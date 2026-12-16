@@ -181,7 +181,7 @@ func (d *ProgramDispatcher) recordRejection(operation toolcontract.BoundOperatio
 // decides. When the stop has no recorded refusal and the evaluation carries
 // its own, that one is reported instead. Without a stop the first refusal
 // stands, since admission closes behind it.
-func (d *ProgramDispatcher) programRejection(stop *commandprogram.HostStop, evaluationRefused bool) *nativeRejection {
+func (d *ProgramDispatcher) programRejection(stop *commandprogram.HostStop, evalErr error) *nativeRejection {
 	d.shared.mu.Lock()
 	defer d.shared.mu.Unlock()
 	if len(d.shared.rejected) == 0 {
@@ -193,7 +193,16 @@ func (d *ProgramDispatcher) programRejection(stop *commandprogram.HostStop, eval
 				return &rejection
 			}
 		}
-		if evaluationRefused {
+		// A refusal raised while preparing an operation's streams stops the
+		// redirect's own execution; the operation's rejection carries the same
+		// typed refusal the evaluation returned.
+		for _, rejection := range d.shared.rejected {
+			if reject := toolrejection.AsToolReject(rejection.cause); reject != nil && errors.Is(evalErr, reject) {
+				return &rejection
+			}
+		}
+		var refused *commandprogram.EvaluationRefusal
+		if errors.As(evalErr, &refused) || toolrejection.AsToolReject(evalErr) != nil {
 			return nil
 		}
 	}
