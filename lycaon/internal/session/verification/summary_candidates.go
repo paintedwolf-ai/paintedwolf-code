@@ -422,10 +422,7 @@ func screenedDetailRef(ref string, screen func(string) string) string {
 	if ref == "" {
 		return ""
 	}
-	if strings.ContainsAny(ref, " \t\r\n") {
-		return ""
-	}
-	if !strings.HasPrefix(ref, "output:") && !strings.HasPrefix(ref, "tool-output/") && !strings.HasPrefix(ref, "artifact:") && !strings.HasPrefix(ref, "receipt:") {
+	if !invocation.IsOutputReference(ref) {
 		return ""
 	}
 	return runeclamp.ClampBytes(strings.TrimSpace(screen(ref)), 240)

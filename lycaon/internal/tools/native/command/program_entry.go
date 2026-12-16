@@ -463,7 +463,7 @@ func (r *ProgramRuntime) bindProgramCapture(ctx context.Context, run *programRun
 		if err != nil {
 			return err
 		}
-		output := invocation.RetainedOutput{ExecutionID: executionID, Stream: stream, Reference: "output:" + executionID + ":" + stream, Complete: complete && spill.Complete, Redacted: redacted}
+		output := invocation.RetainedOutput{ExecutionID: executionID, Stream: stream, Reference: invocation.ExecutionOutputReference(executionID, stream), Complete: complete && spill.Complete, Redacted: redacted}
 		_, err = outputs.Attach(ctx, root.Identity.ProgramID, output, spill)
 		return errors.Join(err, spill.Close())
 	}
@@ -679,7 +679,7 @@ func beginProgramWithObjective(
 }
 
 func (r *ProgramRuntime) beginProgram(ctx context.Context, run *programRun, outputs *invocation.ProgramOutputRetention, plan commandsurface.ProgramSnapshot, scope captureprojection.Scope, screening captureprojection.StreamOptions) error {
-	sourceRef := "output:program-source:" + run.root.Identity.ProgramID
+	sourceRef := invocation.ProgramSourceReference(run.root.Identity.ProgramID)
 	var nodes []toolcontract.ProgramNode
 	for _, location := range commandsurface.ExecutionLocations(plan.Statements) {
 		nodes = append(nodes, toolcontract.ProgramNode{ID: string(location.ID), SourceUnitID: "submitted", Span: location.Span})
@@ -718,7 +718,7 @@ func (r *ProgramRuntime) retainScreened(ctx context.Context, memory *toolcontrac
 // settleProgram records the evaluator's aggregate; a supervisor stop or loss
 // overrides it with the interruption RunProgram reported.
 func settleProgram(ctx context.Context, recorder *invocation.SQLRecorder, run *programRun, result toolcontract.ProducerResult, evaluated commandprogram.ProgramOutcome, stopped bool) error {
-	settlement := evaluated.Settlement("output:program-source:" + run.root.Identity.ProgramID)
+	settlement := evaluated.Settlement(invocation.ProgramSourceReference(run.root.Identity.ProgramID))
 	settlement.Status = &result.Status
 	if stopped || result.Terminal == toolcontract.ProducerInterrupted {
 		status := 130

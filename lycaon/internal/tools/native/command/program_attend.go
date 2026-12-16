@@ -444,7 +444,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		}
 		if run.tc.Execution.VerificationCheck && run.tc.Effects.Out.SourceRun != nil {
 			outcome.Outcome = run.tc.Effects.Out.SourceRun.Verdict
-			outcome.Verification = &ProgramVerification{Scope: "program", ProgramID: outcome.ProgramID, SourceRef: "output:program-source:" + outcome.ProgramID, Verdict: outcome.Outcome}
+			outcome.Verification = &ProgramVerification{Scope: "program", ProgramID: outcome.ProgramID, SourceRef: invocation.ProgramSourceReference(outcome.ProgramID), Verdict: outcome.Outcome}
 		}
 	} else {
 		delayed.onOutcome(ctx, outcome)

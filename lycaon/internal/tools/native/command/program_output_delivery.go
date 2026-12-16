@@ -311,7 +311,7 @@ func programRunOutputReach(ctx context.Context, run *programRun) toolreach.Reque
 func attachProgramStream(ctx context.Context, recorder *invocation.SQLRecorder, run *programRun, outputs *invocation.ProgramOutputRetention, output *screenedProgramOutput) error {
 	stream, spill, name, redacted := output.stream, output.spill, output.name, output.redacted
 	program := run.root.Identity.ProgramID
-	reference := "output:program:" + program + ":" + name
+	reference := invocation.ProgramOutputReference(program, name)
 	outputPath := "$output/" + program + "." + name
 	body, err := spill.Open(ctx)
 	if err != nil {
@@ -610,7 +610,7 @@ func reWindowProgramStream(ctx context.Context, run *programRun, output *screene
 		budget = 1
 	}
 	program := run.root.Identity.ProgramID
-	reference := "output:program:" + program + ":" + output.name
+	reference := invocation.ProgramOutputReference(program, output.name)
 	outputPath := "$output/" + program + "." + output.name
 	complete := !output.stream.truncated && output.spill.Complete
 	sub := output.sample.shrink(budget)
