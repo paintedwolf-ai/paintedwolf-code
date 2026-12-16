@@ -1,14 +1,8 @@
 package repochange
 
-import "context"
-
 // RegisterCredentialObserver subscribes to consumer-only credential events
 // routed from catalog boundary paths without invalidating source caches.
 func RegisterCredentialObserver(obs Observer) func() { return credentialBus.register(obs) }
-
-// notifyCredential publishes a credential-only event on the credential epoch
-// sequence without advancing the shared source worktree epoch.
-func notifyCredential(ctx context.Context, ev Event) { credentialBus.notify(ctx, ev) }
 
 // CurrentCredentialEpochByKey returns the current credential-only generation
 // for a pre-resolved physical key without performing filesystem I/O.

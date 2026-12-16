@@ -116,8 +116,8 @@ func TestWatcherPrivateFilterDoesNotFollowOverlayLinks(t *testing.T) {
 	}
 	t.Cleanup(RegisterObserver(observe))
 	t.Cleanup(RegisterCredentialObserver(observe))
-	for _, publish := range []func(context.Context, Event){Notify, notifyCredential} {
-		publish(t.Context(), Event{ProjectDir: root, Source: SourceWatcher, Kind: WorktreeChanged, Changes: slices.Clone(changes)})
+	for _, bus := range []*eventBus{sharedBus, credentialBus} {
+		bus.notify(t.Context(), Event{ProjectDir: root, Source: SourceWatcher, Kind: WorktreeChanged, Changes: slices.Clone(changes)})
 	}
 	if delivered != 2 {
 		t.Fatal("expected both shared and credential-only publication")
