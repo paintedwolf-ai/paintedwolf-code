@@ -4,12 +4,15 @@
   "kind": "runtime_service",
   "workstream": "web-research-flow",
   "disposition": "retain",
-  "reason": "Retain the 19-method, 407-line standing-surface ledger. Family completion is a pure catalog operation within the existing turn transaction; request lifetime, cold boundaries, restore, and locking remain in the ledger. Focused lifetime and family contracts bound this responsibility.",
-  "reviewed_commit": "655e22133e9396805819a601fbd788f77270eecb",
-  "ceiling": 19,
+  "reason": "Retain the 23-method standing-surface ledger. Family completion is a pure catalog operation within the existing turn transaction. OfferOrder records the session's tool offer order under the same lock as the standing set it orders; its sequence rules are pure functions in offer_order.go. Request lifetime, cold boundaries, restore, offer order and locking remain in the ledger. Focused lifetime, family, continuity and offer-prefix contracts bound this responsibility.",
+  "reviewed_commit": "d2acf3e454b45de060a1377917122c2d3b03c1a8",
+  "ceiling": 23,
   "boundaries": {
-    "lycaon/internal/coordinator/turnload/families_test.go": "1a6625af96d6d943bc7ec9190e9e8ca3b8cd0e98a5c144ee29f887102019311f",
-    "lycaon/internal/coordinator/turnload/ledger_test.go": "c72faa320b91a4fc73c9315bfdaafcff8b84ed60a6f461bd0ab4c64fc7c44db4"
+    "lycaon/internal/coordinator/turnload/continuity_test.go": "165eb59a14421e8a917db19c2caf10fb606b1667c471bdd6cdefe0501858f6ab",
+    "lycaon/internal/coordinator/turnload/families_test.go": "edd62d39e8faaaf1b16c4a059eae2c4b82dc6b75d9a6cb80616333e5a5403bea",
+    "lycaon/internal/coordinator/turnload/ledger_test.go": "df7b2645a23e8f7f8cbf49b8222480681ea9cd3432b69079eeb4bbfaa82d616e",
+    "lycaon/internal/coordinator/turnload/visibility_test.go": "fc049d82bf144732bfeeeb651e9dd8dcac0311a63f3c9fe05d76cd56b4bf42ed",
+    "lycaon/internal/coordinator/promptloop/worker_tool_plan_test.go": "220cfa1d1db7704be3454caa63327024a3ea11730ea2c72ed4ed4c437f66c92d"
   },
-  "reviewed_shape": "b564db8d79bc2232236b80d53ebc53d7abc1485591a2d63e2c854c55a093f10e"
+  "reviewed_shape": "1e0511f0bbe732bf134d02a689cc88886b9270074b47704de66d7ecae339a9df"
 }
