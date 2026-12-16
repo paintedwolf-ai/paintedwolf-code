@@ -44,16 +44,22 @@ func newTestCatalogWithWatch(t *testing.T, rootID string) (*Catalog, Root, func(
 	return c, Root{ID: rootID, Path: rootPath}, startWatch
 }
 
+// testDeadlineWait leaves deadlock protection to the test harness. A
+// successful wait still requires actual delivery or readiness. With
+// -timeout=0 the test's context controls cancellation.
+func testDeadlineWait(t *testing.T) time.Duration {
+	if deadline, ok := t.Deadline(); ok {
+		return time.Until(deadline)
+	}
+	return time.Duration(math.MaxInt64)
+}
+
 // settleWatchedChanges waits until the watcher has delivered every change made
 // under rootPath so far. A later delivery would correctly invalidate a read the
 // test expects to complete. The harness deadline bounds the wait.
 func settleWatchedChanges(t *testing.T, rootPath string) {
 	t.Helper()
-	wait := time.Duration(math.MaxInt64)
-	if deadline, ok := t.Deadline(); ok {
-		wait = time.Until(deadline)
-	}
-	if status := repochange.SettleRootStatus(t.Context(), rootPath, wait); status != repochange.SettleQuiet {
+	if status := repochange.SettleRootStatus(t.Context(), rootPath, testDeadlineWait(t)); status != repochange.SettleQuiet {
 		t.Fatalf("settle watcher delivery for %s: %v", rootPath, status)
 	}
 }
