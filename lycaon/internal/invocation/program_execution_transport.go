@@ -25,10 +25,6 @@ type executionTransportDescriptor struct {
 	Transport api.CommandExecutionTransport `json:"transport"`
 }
 
-func executionTransportReference(execution string) string {
-	return "output:" + execution + ":transport"
-}
-
 // AttachExecutionTransport persists the verified transport mediation summary and attempts for one child execution.
 func (r *ProgramOutputRetention) AttachExecutionTransport(ctx context.Context, program, execution string, transport api.CommandExecutionTransport) (err error) {
 	if execution == "" || transport.Cause == "" {
