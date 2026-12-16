@@ -2,7 +2,6 @@
 from contextlib import contextmanager
 import os
 from pathlib import Path
-import select
 import shutil
 import signal
 import subprocess
@@ -49,30 +48,28 @@ class SourceSnapshotTests(unittest.TestCase):
 
     def snapshot(self, *command, env=None, **options):
         argv = ["bash", str(self.repo / "scripts" / "test-source-snapshot.sh"), "run-commit", self.commit, "--", *command]
-        return subprocess.run(argv, env={**self.env, **(env or {})}, capture_output=True, text=True, timeout=60, **options)
+        return subprocess.run(argv, env={**self.env, **(env or {})}, capture_output=True, text=True, **options)
 
     @contextmanager
     def held_snapshot(self, *, interrupt=False):
         # Pipes signal startup and release. EOF reports early exit without
-        # waiting for a FIFO peer. Timeouts are watchdogs for hung processes.
+        # waiting for a FIFO peer; the run's backstop ends a real hang.
         argv = ["bash", str(self.repo / "scripts" / "test-source-snapshot.sh"), "run-commit", self.commit,
                 "--", "bash", "-c", 'pwd; read -r line']
         with subprocess.Popen(argv, env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, start_new_session=True, text=True) as process:
             try:
-                if not select.select([process.stdout], [], [], 60)[0]:
-                    self.fail("snapshot did not announce its checkout")
                 announcement = os.read(process.stdout.fileno(), 65536).decode().strip()
                 if not announcement:
-                    _, errors = process.communicate(timeout=60)
+                    _, errors = process.communicate()
                     self.fail(f"snapshot exited before startup: {errors}")
                 if interrupt:
                     process.kill()
-                    process.wait(timeout=60)
+                    process.wait()
                 try:
                     yield Path(announcement)
                 finally:
-                    _, errors = process.communicate(input="release\n", timeout=60)
+                    _, errors = process.communicate(input="release\n")
                 self.assertEqual(process.returncode, -signal.SIGKILL if interrupt else 0, errors)
             finally:
                 # A failed setup can leave the child holding the lease even
@@ -82,7 +79,7 @@ class SourceSnapshotTests(unittest.TestCase):
                         os.killpg(process.pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
-                    process.wait(timeout=60)
+                    process.wait()
 
     def fifo(self, name):
         path = self.work / name
