@@ -62,7 +62,7 @@ func TestFixtureAwaitsBothNamesOfARenameAndARemovedPath(t *testing.T) {
 	f.Await(t)
 }
 
-func TestFixtureAwaitsSymlinksAndModeChanges(t *testing.T) {
+func TestFixtureAwaitsDirectoriesSymlinksAndModeChanges(t *testing.T) {
 	root := t.TempDir()
 	d := RecordDeliveries(t, root)
 	f := d.Begin()
@@ -70,9 +70,10 @@ func TestFixtureAwaitsSymlinksAndModeChanges(t *testing.T) {
 	f.Symlink(t, "one.go", "dir/link.go")
 	f.Symlink(t, "../dir", "links/dir")
 	f.Chmod(t, "dir", 0o700)
-	deliver(t, root, 0, content("dir"), content("dir/one.go"), content("dir/link.go"), content("links"))
-	wantMissing(t, f, "links/dir")
-	deliver(t, root, 0, content("links/dir"))
+	f.Mkdir(t, "empty/nested")
+	deliver(t, root, 0, content("dir"), content("dir/one.go"), content("dir/link.go"), content("links"), content("empty"))
+	wantMissing(t, f, "empty/nested", "links/dir")
+	deliver(t, root, 0, content("links/dir"), content("empty/nested"))
 	wantMissing(t, f)
 	f.Await(t)
 }

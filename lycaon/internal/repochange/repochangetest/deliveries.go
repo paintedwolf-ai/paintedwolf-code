@@ -91,6 +91,18 @@ func (f *Fixture) Rename(t testing.TB, from, to string) {
 	f.want = append(f.want, from, to)
 }
 
+// Mkdir creates the directory rel. It and every directory it creates must be
+// delivered before Await returns.
+func (f *Fixture) Mkdir(t testing.TB, rel string) {
+	t.Helper()
+	rel = filepath.ToSlash(filepath.Clean(rel))
+	f.expectNewParents(rel)
+	abs := filepath.Join(f.d.root, rel)
+	testutil.FailErr(t, "create fixture parent", os.MkdirAll(filepath.Dir(abs), 0o750))
+	testutil.FailErr(t, "create fixture directory", os.Mkdir(abs, 0o750))
+	f.want = append(f.want, rel)
+}
+
 // Remove deletes the file rel, which must be delivered before Await returns.
 func (f *Fixture) Remove(t testing.TB, rel string) {
 	t.Helper()
