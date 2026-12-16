@@ -3,6 +3,7 @@ package loading
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +36,21 @@ func (s *decisionReceiptStore) LatestTurnLoadReceipt(context.Context, string) (s
 		return store.TurnLoadReceipt{}, false, nil
 	}
 	return s.receipts[len(s.receipts)-1], true, nil
+}
+
+func (s *decisionReceiptStore) ListTurnLoadReceiptsForTurns(_ context.Context, openings []string) ([]store.TurnLoadReceipt, error) {
+	var out []store.TurnLoadReceipt
+	for _, r := range s.receipts {
+		if slices.Contains(openings, r.OpeningMessageID) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+func (s *decisionReceiptStore) HasTurnDecision(_ context.Context, sessionID string) (bool, error) {
+	return slices.ContainsFunc(s.receipts, func(r store.TurnLoadReceipt) bool {
+		return r.SessionID == sessionID && r.Trigger == store.TurnLoadTriggerTurn
+	}), nil
 }
 
 func TestLatestDecisionIsTheSessionsNewestReceipt(t *testing.T) {

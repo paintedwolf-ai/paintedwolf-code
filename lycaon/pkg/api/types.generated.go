@@ -12140,7 +12140,7 @@ type TurnComparisonSource struct {
 type TurnLoad struct {
 	SessionID string          `json:"session_id"`
 	Trigger   TurnLoadTrigger `json:"trigger"`
-	// The user message that opened the turn the decision belongs to.
+	// The transcript message that opened the turn the decision belongs to: a person's prompt, a worker assignment, or a standing watch run's prompt.
 	OpeningMessageID string `json:"opening_message_id"`
 	// The model call that asked: the request_tools or skills_read call, or the loadable tool call of a tool_event. Omitted for a turn decision.
 	ToolCallID string `json:"tool_call_id,omitempty"`

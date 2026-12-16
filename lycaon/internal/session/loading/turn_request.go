@@ -101,6 +101,24 @@ func NewestUserInstruction(history []api.Message) (api.Message, bool) {
 	return api.Message{}, false
 }
 
+// visibleTurnOpening anchors a run that decides nothing to the visible turn
+// it belongs to. A run that just recorded a visible turn opener, such as a
+// standing watch run's prompt, belongs to it; otherwise the run continues its
+// request's opening, or the newest visible opener when there is none.
+func visibleTurnOpening(sess *api.Session, recorded, requested string, history []api.Message) string {
+	if sess.IsWorkerChild() {
+		return requested
+	}
+	newest, found := api.LastUserIntentMessage(history)
+	if found && strings.TrimSpace(recorded) != "" && newest.ID == strings.TrimSpace(recorded) {
+		return newest.ID
+	}
+	if requested != "" || !found {
+		return requested
+	}
+	return newest.ID
+}
+
 // RequestDecided preserves standing when prior decisions cannot be read.
 func (m *Service) RequestDecided(ctx context.Context, openingMessageID string) bool {
 	if m == nil || m.turnStore == nil {
@@ -127,14 +145,14 @@ func (m *Service) beginUndecidedTurn(ctx context.Context, sess *api.Session, his
 	}
 	rootCount := m.Workspace.RootCount(ctx, sess)
 	surf, _ := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
-	_, recorded := m.RecordedStanding(ctx, sess.ID)
+	decidedBefore := m.DecidedBefore(ctx, sess.ID)
 	m.Ledger.BeginUndecidedTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: openingMessageID,
 		Immediate:        surf.Immediate,
 		Loadable:         surf.Loadable,
 		Authorized:       surf.Authorized,
 		Identities:       surf.Identities,
-		Boundary:         m.Boundary(ctx, sess, recorded),
+		Boundary:         m.Boundary(ctx, sess, decidedBefore),
 		HistoryEpoch:     m.HistoryEpoch(ctx, sess),
 	})
 }
