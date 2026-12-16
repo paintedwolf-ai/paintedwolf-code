@@ -11,6 +11,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -66,7 +67,7 @@ func TestSW11StandingWatchesEndToEndWalkthrough(t *testing.T) {
 	batchKept, hasKept, err := watch.ReserveCollectBatch(ctx, h.store, watch.Owner{
 		ProjectID: h.projectID,
 		SessionID: "chat-1",
-	}, "req:sw11:kept")
+	}, inject.WatchDestination{Key: "req:sw11:kept"})
 	testutil.FailErr(t, "reserve kept receipt", err)
 	if !hasKept || len(batchKept.Matches) != 1 || batchKept.Matches[0].Outcome != string(watch.OutcomeKept) {
 		t.Fatalf("expected kept receipt for agent collection, got %+v", batchKept)
@@ -265,7 +266,7 @@ func TestSW11StandingWatchesOwnRunExclusionDismissalAndScale(t *testing.T) {
 
 func newSW11RestartedStandingStore(t *testing.T, h *standingHarness) (*watch.Store, *watch.StandingEngine) {
 	t.Helper()
-	restartedStore := watch.NewStore(h.db, h.clock)
+	restartedStore := watch.NewStore(h.db, h.clock, watch.ProjectRootAuthority(h.db))
 	restartedEngine := restartedStore.Standing()
 	restartedEngine.SetCallbacks(watch.StandingCallbacks{
 		ModelPriceCheck: func(_ context.Context, _, _ string) (bool, error) { return true, nil },

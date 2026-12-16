@@ -150,7 +150,7 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 			return req, nil
 		}
 	}
-	promoted, ok, adoptErr := adoptPendingEnrichment(ctx, m, sess, enrichmentBoundaryNecessaryCut)
+	promoted, ok, adoptErr := m.enrichment.adopt(ctx, m.compactionStore, sess, enrichmentBoundaryNecessaryCut)
 	if adoptErr != nil {
 		return req, adoptErr
 	}

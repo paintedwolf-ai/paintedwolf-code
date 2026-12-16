@@ -1,9 +1,9 @@
-package store_test
+package completioncues_test
 
 import (
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -18,11 +18,11 @@ func TestCompletionCueStatePersistsAcrossReadsAndResets(t *testing.T) {
 
 	initial, err := repos.CompletionCues.GetCompletionCueState(ctx, sess.ID)
 	testutil.FailErr(t, "read missing completion cue state", err)
-	if initial != (store.CompletionCueState{}) {
+	if initial != (completioncue.DeliveredState{}) {
 		t.Fatalf("expected zero state, got %+v", initial)
 	}
 
-	want := store.CompletionCueState{
+	want := completioncue.DeliveredState{
 		IntentID:           "intent-1",
 		OutcomeDelivered:   true,
 		FinalItemDelivered: false,
@@ -35,7 +35,7 @@ func TestCompletionCueStatePersistsAcrossReadsAndResets(t *testing.T) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 
-	reset := store.CompletionCueState{
+	reset := completioncue.DeliveredState{
 		IntentID:           "intent-2",
 		OutcomeDelivered:   false,
 		FinalItemDelivered: false,

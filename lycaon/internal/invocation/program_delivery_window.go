@@ -24,15 +24,6 @@ type deliveryWindowDescriptor struct {
 	Window  api.CommandProgramOutputWindow `json:"window"`
 }
 
-// ChangedFilesReference names a program's retained list of changed files.
-func ChangedFilesReference(program string) string {
-	return "output:program:" + program + ":effects"
-}
-
-func deliveryWindowReference(program, stream string) string {
-	return "output:program:" + program + ":window:" + stream
-}
-
 // AttachDeliveryWindow retains a bounded presentation descriptor through P10's
 // existing detail-body lifecycle. Its preview contains the complete descriptor,
 // never execution authority or bytes to feed back into a program.
@@ -62,7 +53,7 @@ func (r *ProgramOutputRetention) AttachDeliveryWindow(ctx context.Context, progr
 
 func validateDeliveryWindow(program string, w api.CommandProgramOutputWindow) error {
 	validOutputPath := w.OutputPath == "$output/"+program+"."+w.Stream || w.OutputPath == "@output/"+program+"."+w.Stream
-	if (w.Stream != "stdout" && w.Stream != "stderr") || w.Ref != "output:program:"+program+":"+w.Stream || !validOutputPath || w.TotalBytes < 0 || w.TotalLines < 0 || w.InlineBudgetBytes < 1 || w.HeadEndByte < 0 || w.TailStartByte < 0 || w.HeadEndLine < 0 || w.TailStartLine < 0 || w.OmittedBytes < 0 || w.OmittedLines < 0 {
+	if (w.Stream != "stdout" && w.Stream != "stderr") || w.Ref != ProgramOutputReference(program, w.Stream) || !validOutputPath || w.TotalBytes < 0 || w.TotalLines < 0 || w.InlineBudgetBytes < 1 || w.HeadEndByte < 0 || w.TailStartByte < 0 || w.HeadEndLine < 0 || w.TailStartLine < 0 || w.OmittedBytes < 0 || w.OmittedLines < 0 {
 		return fmt.Errorf("invalid delivery window identity or bounds")
 	}
 	if w.Truncated && (w.TailStartByte < w.HeadEndByte || w.TailStartByte > w.TotalBytes || w.OmittedBytes != w.TailStartByte-w.HeadEndByte || w.OmittedLines > w.TotalLines) {

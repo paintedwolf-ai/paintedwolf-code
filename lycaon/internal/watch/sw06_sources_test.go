@@ -16,6 +16,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -84,7 +85,7 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 	testutil.FailErr(t, "register failure watch", err)
 
 	// 2. Coordinator works and collects the decision match quietly; then closes the decision and inspects status.
-	batch1, has1, err := ReserveCollectBatch(t.Context(), store, owner, "req:coord:1")
+	batch1, has1, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:coord:1"})
 	testutil.FailErr(t, "reserve decision batch", err)
 	if !has1 || len(batch1.Matches) != 1 || batch1.Matches[0].Outcome != "needs_decision" {
 		t.Fatalf("unexpected collected decision batch: %+v", batch1)
@@ -106,7 +107,7 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 		Options:        []string{"yes", "no"},
 	}))
 	_ = store.RecordWorkerDecisionClosed(t.Context(), "session-1", "fixer", "job-1", "retried")
-	batch2, has2, err := ReserveCollectBatch(t.Context(), store, owner, "req:coord:2")
+	batch2, has2, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:coord:2"})
 	testutil.FailErr(t, "reserve second decision batch", err)
 	if !has2 || batch2.DecisionStatus[decWatch.Handle]["fixer"] != "retried" {
 		t.Fatalf("expected retried decision status in batch, got %+v", batch2)
@@ -218,7 +219,7 @@ func TestSW06AnchoredTimersCalendarDSTExpiryTieAndMissedCatchup(t *testing.T) {
 
 	clock.Advance(10*time.Second + 370*time.Millisecond)
 	testutil.FailErr(t, "advance first tick", store.AdvanceDue(t.Context()))
-	batch1, has1, err := ReserveCollectBatch(t.Context(), store, owner, "req:timer:1")
+	batch1, has1, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:timer:1"})
 	testutil.FailErr(t, "collect tick 1", err)
 	if !has1 || len(batch1.Matches) != 1 {
 		t.Fatalf("expected 1 match at first tick, got %+v", batch1)
@@ -228,7 +229,7 @@ func TestSW06AnchoredTimersCalendarDSTExpiryTieAndMissedCatchup(t *testing.T) {
 	// Advance 9630ms more (total 20.000s from anchor): proves second tick stayed anchored at anchor+20s, not +20.37s.
 	clock.Advance(9630 * time.Millisecond)
 	testutil.FailErr(t, "advance anchored second tick", store.AdvanceDue(t.Context()))
-	batch2, has2, err := ReserveCollectBatch(t.Context(), store, owner, "req:timer:2")
+	batch2, has2, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:timer:2"})
 	testutil.FailErr(t, "collect tick 2", err)
 	if !has2 || len(batch2.Matches) != 1 {
 		t.Fatalf("expected drift-free tick at anchor+20s, got %+v", batch2)
@@ -238,7 +239,7 @@ func TestSW06AnchoredTimersCalendarDSTExpiryTieAndMissedCatchup(t *testing.T) {
 	// Jump 45s across restart (ticks at +30s, +40s, +50s, +60s = 4 due ticks -> 3 missed).
 	clock.Advance(45 * time.Second)
 	testutil.FailErr(t, "recover across missed ticks", store.Recover(t.Context()))
-	batch3, has3, err := ReserveCollectBatch(t.Context(), store, owner, "req:timer:3")
+	batch3, has3, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:timer:3"})
 	testutil.FailErr(t, "collect catchup batch", err)
 	if !has3 || len(batch3.Matches) != 1 {
 		t.Fatalf("expected 1 coalesced catch-up match, got %+v", batch3)
@@ -399,9 +400,9 @@ func TestSW06SamplerDeduplicationDomainIsolationOwnerTeardownAndRevocation(t *te
 	// Permission revocation redacts evidence on Inspect and Collect and terminates probing with source_lost.
 	var revoked atomic.Bool
 	revoked.Store(true)
-	store.SetAuthorityChecker(func(_ context.Context, reg Registration) (bool, string, error) {
+	setTestAuthority(store, func(_ context.Context, reg Registration) (bool, AuthorityReason, error) {
 		if reg.Owner.SessionID == owner1.SessionID && revoked.Load() {
-			return false, "EGRESS_REVOKED", nil
+			return false, AuthorityReasonSourceUnavailable, nil
 		}
 		return true, "", nil
 	})
@@ -410,7 +411,7 @@ func TestSW06SamplerDeduplicationDomainIsolationOwnerTeardownAndRevocation(t *te
 	if inspectedRevoked.LatestMatch == nil || !inspectedRevoked.LatestMatch.Restricted || len(inspectedRevoked.RetainedRefs) == 0 {
 		t.Fatalf("expected redacted restricted match on inspect: %+v", inspectedRevoked)
 	}
-	revBatch, hasRev, err := ReserveCollectBatch(t.Context(), store, owner1, "req:revoked:1")
+	revBatch, hasRev, err := ReserveCollectBatch(t.Context(), store, owner1, inject.WatchDestination{Key: "req:revoked:1"})
 	testutil.FailErr(t, "collect after revocation", err)
 	if !hasRev || !revBatch.Matches[0].Restricted || strings.Contains(string(revBatch.Matches[0].Evidence), srv.URL) {
 		t.Fatalf("revoked batch leaked URL or missed restriction: %+v", revBatch)
@@ -461,7 +462,7 @@ func TestSW06SamplerFairRoundRobinAndOwnerTeardown(t *testing.T) {
 	testutil.FailErr(t, "advance round-robin slice 1", store.AdvanceDue(t.Context()))
 	clock.Advance(SamplerMinInterval)
 	testutil.FailErr(t, "advance round-robin slice 2", store.AdvanceDue(t.Context()))
-	jobBatch, hasJobBatch, err := ReserveCollectBatch(t.Context(), store, jobOwner, "req:job:ports")
+	jobBatch, hasJobBatch, err := ReserveCollectBatch(t.Context(), store, jobOwner, inject.WatchDestination{Key: "req:job:ports"})
 	testutil.FailErr(t, "collect all 6 port_ready matches", err)
 	if !hasJobBatch || len(jobBatch.Matches) != 6 {
 		t.Fatalf("expected all 6 port_ready watches to be served fairly across 2 slices, got %d", len(jobBatch.Matches))

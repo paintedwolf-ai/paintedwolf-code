@@ -322,7 +322,7 @@ func TestAmbientWakeRollingHourlyBudgetAndRestartedCoalescedRetry(t *testing.T) 
 	}
 
 	// Simulate restart: a fresh Store recovers the persisted wake_retry_due_at into its heap.
-	restarted := NewStore(database, clock)
+	restarted := NewStore(database, clock, ProjectRootAuthority(database))
 	restarted.SetAmbientWakeGate(gate)
 	testutil.FailErr(t, "recover before due", restarted.Recover(t.Context()))
 	if len(admittedBatches) != DefaultHourlyWakeBudget {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -67,7 +68,7 @@ func TestWholeSetPresentationScopeCollectDecisionAndIdle(t *testing.T) {
 		t.Fatal("expected first explicit decision to claim presentation")
 	}
 
-	batch1, ok, err := ReserveCollectBatch(ctx, store, owner, "req-dec-1")
+	batch1, ok, err := ReserveCollectBatch(ctx, store, owner, inject.WatchDestination{Key: "req-dec-1"})
 	testutil.FailErr(t, "ReserveCollectBatch ep1", err)
 	if !ok || len(batch1.Matches) != 2 {
 		t.Fatalf("ReserveCollectBatch ep1 = (ok=%v, matches=%d), want 2 reserved watch matches", ok, len(batch1.Matches))
@@ -83,7 +84,7 @@ func TestWholeSetPresentationScopeCollectDecisionAndIdle(t *testing.T) {
 	}
 	// Release restores both watches before commit; re-reserve and commit exhausts both watches.
 	testutil.FailErr(t, "ReleaseCollectBatch ep1", ReleaseCollectBatch(ctx, store, owner.SessionID, batch1.DeliveryID))
-	batch1, ok, err = ReserveCollectBatch(ctx, store, owner, "req-dec-1-retry")
+	batch1, ok, err = ReserveCollectBatch(ctx, store, owner, inject.WatchDestination{Key: "req-dec-1-retry"})
 	testutil.FailErr(t, "ReserveCollectBatch ep1 retry", err)
 	if !ok || len(batch1.Matches) != 2 || len(PresentedMatches(batch1)) != 1 {
 		t.Fatalf("ReserveCollectBatch ep1 retry = (ok=%v, reserved=%d, presented=%d), want (true, 2, 1)", ok, len(batch1.Matches), len(PresentedMatches(batch1)))
@@ -146,7 +147,7 @@ func TestWholeSetPresentationScopeCollectDecisionAndIdle(t *testing.T) {
 	if !claimedDec2 {
 		t.Fatal("later distinct decision must not be suppressed on explicit decision watches")
 	}
-	batch2, ok, err := ReserveCollectBatch(ctx, store, owner, "req-dec-2")
+	batch2, ok, err := ReserveCollectBatch(ctx, store, owner, inject.WatchDestination{Key: "req-dec-2"})
 	testutil.FailErr(t, "ReserveCollectBatch ep2", err)
 	if !ok || len(batch2.Matches) != 2 {
 		t.Fatalf("ReserveCollectBatch ep2 = (ok=%v, matches=%d), want 2 reserved watch matches", ok, len(batch2.Matches))
@@ -211,7 +212,9 @@ func TestWholeSetPresentationScopeWakeCommitAndRevocation(t *testing.T) {
 		t.Fatalf("wake decision batch = (ok=%v, reserved=%d, presented=%+v), want (true, 2, 1 for %q)", ok, len(wBatch.Matches), PresentedMatches(wBatch), occA)
 	}
 	// Authority revocation between reserve and commit withdraws the wake cleanly.
-	wStore.SetAuthorityChecker(func(context.Context, Registration) (bool, string, error) { return false, "revoked", nil })
+	setTestAuthority(wStore, func(context.Context, Registration) (bool, AuthorityReason, error) {
+		return false, AuthorityReasonOwnerAccessRevoked, nil
+	})
 	txRev, err := wDB.BeginTx(wCtx, nil)
 	testutil.FailErr(t, "BeginTx revoked wake", err)
 	revBatch := wBatch
@@ -221,7 +224,7 @@ func TestWholeSetPresentationScopeWakeCommitAndRevocation(t *testing.T) {
 	if !errors.Is(err, errWakeWithdrawn) {
 		t.Fatalf("commitAmbientWakeTx under revoked authority = %v, want errWakeWithdrawn", err)
 	}
-	wStore.SetAuthorityChecker(nil)
+	setTestAuthority(wStore, ProjectRootAuthority(wStore.db))
 
 	txOK, err := wDB.BeginTx(wCtx, nil)
 	testutil.FailErr(t, "BeginTx commit wake decision", err)
@@ -267,7 +270,7 @@ func TestWholeSetPresentationScopeBoundedBatchDuplicateRetirement(t *testing.T) 
 	bigReq := api.WorkerDecisionRequest{Question: strings.Repeat("q", 1500), Options: []string{"yes", "no"}}
 	_, err := bStore.RecordWorkerDecisionOpened(bCtx, bOwner.SessionID, "worker-b", "job-bounded-1", bigReq)
 	testutil.FailErr(t, "RecordWorkerDecisionOpened bounded", err)
-	first, ok, err := ReserveCollectBatch(bCtx, bStore, bOwner, "req-bounded-1")
+	first, ok, err := ReserveCollectBatch(bCtx, bStore, bOwner, inject.WatchDestination{Key: "req-bounded-1"})
 	testutil.FailErr(t, "ReserveCollectBatch bounded first", err)
 	if !ok || len(first.Matches) == 0 || len(first.Matches) >= watchCount || len(PresentedMatches(first)) != 1 {
 		t.Fatalf("bounded first batch = (ok=%v, reserved=%d, presented=%d), want partial batch (<%d) with 1 presentation", ok, len(first.Matches), len(PresentedMatches(first)), watchCount)
@@ -275,7 +278,7 @@ func TestWholeSetPresentationScopeBoundedBatchDuplicateRetirement(t *testing.T) 
 	testutil.FailErr(t, "CommitCollectBatch bounded first", CommitCollectBatch(bCtx, bStore, bOwner.SessionID, first.DeliveryID))
 
 	// Second batch sees the deferred duplicate, retires it without presenting, and leaves zero pending matches.
-	second, ok, err := ReserveCollectBatch(bCtx, bStore, bOwner, "req-bounded-2")
+	second, ok, err := ReserveCollectBatch(bCtx, bStore, bOwner, inject.WatchDestination{Key: "req-bounded-2"})
 	testutil.FailErr(t, "ReserveCollectBatch bounded second", err)
 	if ok || len(second.Matches) != 0 {
 		t.Fatalf("deferred admitted duplicate presented = (ok=%v, matches=%+v), want (false, 0)", ok, second.Matches)
@@ -284,7 +287,7 @@ func TestWholeSetPresentationScopeBoundedBatchDuplicateRetirement(t *testing.T) 
 	nextReq := api.WorkerDecisionRequest{Question: "Next decision?", Options: []string{"ok"}}
 	_, err = bStore.RecordWorkerDecisionOpened(bCtx, bOwner.SessionID, "worker-b", "job-bounded-2", nextReq)
 	testutil.FailErr(t, "RecordWorkerDecisionOpened bounded next", err)
-	third, ok, err := ReserveCollectBatch(bCtx, bStore, bOwner, "req-bounded-3")
+	third, ok, err := ReserveCollectBatch(bCtx, bStore, bOwner, inject.WatchDestination{Key: "req-bounded-3"})
 	testutil.FailErr(t, "ReserveCollectBatch bounded third", err)
 	if !ok || len(PresentedMatches(third)) != 1 {
 		t.Fatalf("distinct later decision after bounded retirement = (ok=%v, presented=%d), want (true, 1)", ok, len(PresentedMatches(third)))
@@ -301,13 +304,13 @@ func TestWholeSetPresentationScopeIndependentLocalEpisodes(t *testing.T) {
 
 	// Watch A emits all_workers_idle:0:ep1, releases once, retries, and commits.
 	registerWholeSetWatch(t, iCtx, iStore, iOwner, "all_workers_idle", "", false, iExp)
-	batchA, ok, err := ReserveCollectBatch(iCtx, iStore, iOwner, "req-local-a-1")
+	batchA, ok, err := ReserveCollectBatch(iCtx, iStore, iOwner, inject.WatchDestination{Key: "req-local-a-1"})
 	testutil.FailErr(t, "ReserveCollectBatch watch A", err)
 	if !ok || len(batchA.Matches) != 1 || batchA.Matches[0].SharedPresentation {
 		t.Fatalf("watch A first batch = (ok=%v, matches=%+v), want 1 non-shared match", ok, batchA.Matches)
 	}
 	testutil.FailErr(t, "ReleaseCollectBatch watch A", ReleaseCollectBatch(iCtx, iStore, iOwner.SessionID, batchA.DeliveryID))
-	batchA, ok, err = ReserveCollectBatch(iCtx, iStore, iOwner, "req-local-a-2")
+	batchA, ok, err = ReserveCollectBatch(iCtx, iStore, iOwner, inject.WatchDestination{Key: "req-local-a-2"})
 	testutil.FailErr(t, "ReserveCollectBatch watch A retry", err)
 	if !ok || len(batchA.Matches) != 1 || batchA.Matches[0].SharedPresentation {
 		t.Fatalf("watch A retry batch = (ok=%v, matches=%+v), want 1 non-shared match", ok, batchA.Matches)
@@ -316,7 +319,7 @@ func TestWholeSetPresentationScopeIndependentLocalEpisodes(t *testing.T) {
 
 	// Watch B registers later and emits its own all_workers_idle:0:ep1; committing A must not retire B.
 	registerWholeSetWatch(t, iCtx, iStore, iOwner, "all_workers_idle", "", false, iExp)
-	batchB, ok, err := ReserveCollectBatch(iCtx, iStore, iOwner, "req-local-b")
+	batchB, ok, err := ReserveCollectBatch(iCtx, iStore, iOwner, inject.WatchDestination{Key: "req-local-b"})
 	testutil.FailErr(t, "ReserveCollectBatch watch B", err)
 	if !ok || len(batchB.Matches) != 1 || batchB.Matches[0].OccurrenceID != batchA.Matches[0].OccurrenceID || batchB.Matches[0].SharedPresentation {
 		t.Fatalf("watch B batch = (ok=%v, matches=%+v), want independent match %q", ok, batchB.Matches, batchA.Matches[0].OccurrenceID)
@@ -343,7 +346,7 @@ func TestWholeSetPresentationScopeOpaqueOccurrenceIntent(t *testing.T) {
 	if !ok {
 		t.Fatal("expected unclaimed match on watch A")
 	}
-	batchLocalA, ok, err := ReserveCollectBatch(oCtx, oStore, oOwner, "req-opaque-local-a")
+	batchLocalA, ok, err := ReserveCollectBatch(oCtx, oStore, oOwner, inject.WatchDestination{Key: "req-opaque-local-a"})
 	testutil.FailErr(t, "ReserveCollectBatch opaque local A", err)
 	if !ok || len(batchLocalA.Matches) != 1 || batchLocalA.Matches[0].SharedPresentation {
 		t.Fatalf("opaque local A = (ok=%v, matches=%+v), want 1 non-shared match", ok, batchLocalA.Matches)
@@ -360,7 +363,7 @@ func TestWholeSetPresentationScopeOpaqueOccurrenceIntent(t *testing.T) {
 	if !ok {
 		t.Fatal("expected unclaimed match on watch B")
 	}
-	batchLocalB, ok, err := ReserveCollectBatch(oCtx, oStore, oOwner, "req-opaque-local-b")
+	batchLocalB, ok, err := ReserveCollectBatch(oCtx, oStore, oOwner, inject.WatchDestination{Key: "req-opaque-local-b"})
 	testutil.FailErr(t, "ReserveCollectBatch opaque local B", err)
 	if !ok || len(batchLocalB.Matches) != 1 || batchLocalB.Matches[0].SharedPresentation {
 		t.Fatalf("opaque local B = (ok=%v, matches=%+v), want 1 independent non-shared match", ok, batchLocalB.Matches)
@@ -384,7 +387,7 @@ func TestWholeSetPresentationScopeOpaqueOccurrenceIntent(t *testing.T) {
 	if !ok {
 		t.Fatal("expected producer-claimed match on watch B")
 	}
-	batchShared, ok, err := ReserveCollectBatch(oCtx, oStore, oOwner, "req-opaque-shared")
+	batchShared, ok, err := ReserveCollectBatch(oCtx, oStore, oOwner, inject.WatchDestination{Key: "req-opaque-shared"})
 	testutil.FailErr(t, "ReserveCollectBatch opaque shared", err)
 	if !ok || len(batchShared.Matches) != 2 || len(PresentedMatches(batchShared)) != 1 || !PresentedMatches(batchShared)[0].SharedPresentation {
 		t.Fatalf("opaque shared = (ok=%v, reserved=%d, presented=%+v), want (true, 2, 1 shared)", ok, len(batchShared.Matches), PresentedMatches(batchShared))
@@ -496,7 +499,9 @@ func TestWholeSetPresentationScopeSimultaneousTwoHandleSelection(t *testing.T) {
 		t.Fatalf("immediate visible receipt handles = %v, want [%q]", immHandles, repImm.Matches[0].ReceiptHandle)
 	}
 	// Replay under revoked authority redacts the winner report and strips all receipt handles.
-	mStore.SetAuthorityChecker(func(context.Context, Registration) (bool, string, error) { return false, "revoked", nil })
+	setTestAuthority(mStore, func(context.Context, Registration) (bool, AuthorityReason, error) {
+		return false, AuthorityReasonOwnerAccessRevoked, nil
+	})
 	selReplay, err := mStore.SelectOrPark(mCtx, SelectRequest{
 		Owner:     mOwner,
 		Handles:   []string{d1.Handle, d2.Handle},
@@ -517,7 +522,7 @@ func TestWholeSetPresentationScopeSimultaneousTwoHandleSelection(t *testing.T) {
 	if got := WinnerMatchReceiptHandles(selReplay.Winner.Report); len(got) != 0 {
 		t.Fatalf("revoked replay visible receipt handles = %v, want empty", got)
 	}
-	mStore.SetAuthorityChecker(nil)
+	setTestAuthority(mStore, ProjectRootAuthority(mStore.db))
 
 	// Exhaustion after simultaneous immediate selection.
 	selExhausted, err := mStore.SelectOrPark(mCtx, SelectRequest{Owner: mOwner, Handles: []string{d1.Handle, d2.Handle}, AllowPark: false})

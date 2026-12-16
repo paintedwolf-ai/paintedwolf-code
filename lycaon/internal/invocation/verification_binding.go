@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // VerificationBindingStore persists admitted program objective bindings and
@@ -34,7 +35,7 @@ type ProgramObjectiveBinding struct {
 	RootSessionID  string
 	ToolCallID     string
 	ToolName       string
-	RunDisposition string // "exact" or "related"
+	RunDisposition api.VerificationRunDisposition // exact or related
 	DisplayName    string
 	Objective      progress.VerificationObjective
 	DeclaredAt     time.Time
@@ -52,10 +53,10 @@ type VerificationSettlement struct {
 	ObjectiveID          string
 	ToolCallID           string
 	ChildReceiptID       string
-	RunDisposition       string // exact | related | configured_project_check | observation
-	ExecutionState       string // unstarted | running | executed | unknown
-	ObservedVerdict      string // "" | passed | failed | unverifiable | skipped
-	ObjectiveDecision    string // "" | verified | failed | unverified | skipped
+	RunDisposition       api.VerificationRunDisposition
+	ExecutionState       api.VerificationExecutionState
+	ObservedVerdict      api.VerificationObservedVerdict // empty until a verdict is observed
+	ObjectiveDecision    api.VerificationDecision        // empty unless progress decided this receipt
 	ExitCode             *int
 	AssertionSatisfied   *bool
 	SourceRevision       string

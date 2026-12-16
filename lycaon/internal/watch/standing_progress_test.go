@@ -40,12 +40,12 @@ func reopenProgressStore(t *testing.T, h *ww07StandingHarness) {
 	testutil.FailErr(t, "locate durable store", h.db.QueryRowContext(t.Context(), "PRAGMA database_list").Scan(&n, &name, &path))
 	testutil.FailErr(t, "close durable store", h.db.Close())
 	h.db = testdbfixture.OpenPath(t, path)
-	h.attachStore(NewStore(h.db, h.clock))
+	h.attachStore(NewStore(h.db, h.clock, ProjectRootAuthority(h.db)))
 	h.store.SetEventOutbox(eventoutbox.New(h.db, nil))
 	testutil.FailErr(t, "recover reopened store", h.store.Recover(t.Context()))
 }
 
-func TestWW07PagedSleepAndRestart(t *testing.T) {
+func TestStandingPagedSleepAndRestart(t *testing.T) {
 	for _, restart := range []bool{false, true} {
 		t.Run(fmt.Sprintf("restart=%t", restart), func(t *testing.T) {
 			h := newWW07StandingHarness(t, time.Date(2026, 1, 1, 0, 0, 0, 123, time.UTC))
@@ -93,7 +93,7 @@ func TestWW07PagedSleepAndRestart(t *testing.T) {
 	}
 }
 
-func TestWW06TimerProgressIsAtomic(t *testing.T) {
+func TestStandingTimerProgressIsAtomic(t *testing.T) {
 	for _, point := range []string{"BEFORE UPDATE OF cursors_json ON watch_registrations", "AFTER UPDATE OF cursors_json ON watch_registrations", "AFTER INSERT ON event_outbox"} {
 		t.Run(point, func(t *testing.T) {
 			ctx := t.Context()
@@ -124,7 +124,7 @@ func TestWW06TimerProgressIsAtomic(t *testing.T) {
 	}
 }
 
-func TestWW07StalePageAndFractionalAlternatives(t *testing.T) {
+func TestStandingStalePageAndFractionalAlternatives(t *testing.T) {
 	ctx := t.Context()
 	h := newWW07StandingHarness(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	a, b := h.clock.Now().Add(time.Minute+time.Nanosecond), h.clock.Now().Add(time.Minute+2*time.Nanosecond)
@@ -150,7 +150,7 @@ func TestWW07StalePageAndFractionalAlternatives(t *testing.T) {
 	}
 }
 
-func TestWW07CoalescedRetryPreservesPayload(t *testing.T) {
+func TestStandingCoalescedRetryPreservesPayload(t *testing.T) {
 	ctx := t.Context()
 	h := newWW07StandingHarness(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	sw := createProgressWatch(t, h, "Coalesce", nil, awaitstore.Condition{Kind: "file_change", Root: "repo", Path: "watched.txt"})
@@ -188,7 +188,7 @@ func TestWW07CoalescedRetryPreservesPayload(t *testing.T) {
 	}
 }
 
-func TestWW02GateFailureDoesNotStrandDeadlines(t *testing.T) {
+func TestGateFailureDoesNotStrandDeadlines(t *testing.T) {
 	ctx := t.Context()
 	h := newWW07StandingHarness(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	gate := awaitstore.Condition{Kind: "git_ref", Root: "repo", Ref: "refs/heads/main"}
@@ -246,7 +246,7 @@ func TestWW02GateFailureDoesNotStrandDeadlines(t *testing.T) {
 	}
 }
 
-func TestWW02BoundedPassRetainsOrder(t *testing.T) {
+func TestBoundedDuePassRetainsOrder(t *testing.T) {
 	h := NewDeadlineHeap()
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for i := range deadlinePassLimit + 1 {
@@ -259,7 +259,7 @@ func TestWW02BoundedPassRetainsOrder(t *testing.T) {
 	}
 }
 
-func TestSW06TimerAlternativesAndCivilTime(t *testing.T) {
+func TestStandingTimerAlternativesAndCivilTime(t *testing.T) {
 	store, clock, _, owner := openTestWatchStore(t)
 	now := clock.Now()
 	if _, err := parseTimerCondition("timer", map[string]any{"delay_ms": 60000}, now, now.Add(time.Minute)); err == nil {
@@ -301,7 +301,7 @@ func TestSW06TimerAlternativesAndCivilTime(t *testing.T) {
 	}
 }
 
-func TestSW06FailedProbeLeavesIndependentGroupsRunnable(t *testing.T) {
+func TestFailedProbeLeavesIndependentGroupsRunnable(t *testing.T) {
 	ctx := t.Context()
 	h := newWW07StandingHarness(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	names := []string{"main", "feature", "docs", "test", "review", "build"}
@@ -342,7 +342,7 @@ func TestSW06FailedProbeLeavesIndependentGroupsRunnable(t *testing.T) {
 	assertRuns(len(names))
 }
 
-func TestWW07DispatchRetryIsIndependentOfTimer(t *testing.T) {
+func TestStandingDispatchRetryIsIndependentOfTimer(t *testing.T) {
 	ctx := t.Context()
 	h := newWW07StandingHarness(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	sw := createProgressWatch(t, h, "Dispatch retry", nil)
@@ -368,7 +368,7 @@ func TestWW07DispatchRetryIsIndependentOfTimer(t *testing.T) {
 	}
 }
 
-func TestWW06FailedAgentOutboxRetriesExactlyOnce(t *testing.T) {
+func TestFailedAgentOutboxRetriesExactlyOnce(t *testing.T) {
 	ctx := t.Context()
 	s, clock, database, owner := openTestWatchStore(t)
 	receipt, err := s.Register(ctx, RegisterRequest{Owner: owner, Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 1000}}})
@@ -397,7 +397,7 @@ func TestWW06FailedAgentOutboxRetriesExactlyOnce(t *testing.T) {
 	}
 }
 
-func TestSW06CivilMinuteAcrossDateBoundaries(t *testing.T) {
+func TestCivilMinuteAcrossDateBoundaries(t *testing.T) {
 	for _, tc := range []struct{ zone, raw, utc string }{
 		{"America/Los_Angeles", "2040-12-31T01:00", "2040-12-31T09:00:00Z"},
 		{"America/Los_Angeles", "2041-01-01T01:00", "2041-01-01T09:00:00Z"},

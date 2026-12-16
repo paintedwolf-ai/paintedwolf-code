@@ -173,9 +173,8 @@ func SnapshotFromHistorySnapshot(
 	return snap, nil
 }
 
-// ValidateHistoryContinuityFromSnapshot classifies history continuity against
-// one consistent store read-transaction snapshot, so no fact comes from a
-// separate uncoordinated read.
+// ValidateHistoryContinuityFromSnapshot decides whether a prior projected
+// prefix still holds, from one consistent store read-transaction snapshot.
 func ValidateHistoryContinuityFromSnapshot(
 	prior *PriorHistorySnapshot,
 	snap store.HistorySnapshot,

@@ -7,6 +7,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -168,7 +169,7 @@ func (f receiptFacts) reserveVerification(out *ProgramOutcome) {
 }
 
 func programVerification(programID, verdict string) *ProgramVerification {
-	return &ProgramVerification{Scope: "program", ProgramID: programID, SourceRef: "output:program-source:" + programID, Verdict: verdict}
+	return &ProgramVerification{Scope: "program", ProgramID: programID, SourceRef: invocation.ProgramSourceReference(programID), Verdict: verdict}
 }
 
 // share is the inline budget the changed files take from total beside present

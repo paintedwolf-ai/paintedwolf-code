@@ -142,10 +142,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-          - new_chat
-          - existing_chat
+          $ref: standing-watch-target-kind.generated.yaml#/components/schemas/StandingWatchTargetKind
         session_id:
           type: string
           format: uuid
@@ -785,9 +782,7 @@ components:
           minLength: 1
         state:
           x-go-pointer: true
-          type: string
-          enum:
-          - enabled
+          $ref: standing-watch-update-state.generated.yaml#/components/schemas/StandingWatchUpdateState
     StandingWatchRevisionRequest:
       x-go-generate: true
       type: object

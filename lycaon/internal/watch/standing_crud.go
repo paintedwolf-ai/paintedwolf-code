@@ -385,7 +385,7 @@ func mergeStandingPatch(current StandingWatch, patch StandingWatchPatch) (merged
 	}
 	if patch.Target != nil {
 		merged.Target = patch.Target
-		if patch.Target.Kind == "existing_chat" {
+		if patch.Target.Kind == api.StandingWatchTargetKindExistingChat {
 			merged.ModelID = nil
 			merged.WorkflowID = api.DefaultWorkflowID
 		}

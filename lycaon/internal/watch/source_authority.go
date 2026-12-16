@@ -38,7 +38,7 @@ func (auth Authority) WorkerBranch(root string) (Authority, error) {
 func bindAgentSources(req *RegisterRequest) error {
 	req.Conditions = slices.Clone(req.Conditions)
 	for i, cond := range req.Conditions {
-		if cond.Kind != "file_change" && cond.Kind != "git_ref" {
+		if !conditionNeedsRootGrant(cond.Kind) {
 			continue
 		}
 		grant, ok := resolveWatchRootGrant(req.Authority, cond.Root)

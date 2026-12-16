@@ -3,9 +3,9 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -44,7 +44,7 @@ func (h *Watches) handleGetProjectWatchSnapshot(w http.ResponseWriter, r *http.R
 		return
 	}
 	now := h.watches.Clock().Now()
-	runsByWatch, err := watch.ListWatchRunsWindow(ctx, h.watches, proj.ID, now.Add(-24*time.Hour))
+	runsByWatch, err := watch.ListWatchRunsWindow(ctx, h.watches, proj.ID, now.Add(-watch.RecentRunWindow))
 	if err != nil {
 		h.responses.InternalError(w, r, err)
 		return
@@ -170,7 +170,7 @@ func (h *Watches) handleGetProjectWatch(w http.ResponseWriter, r *http.Request) 
 			h.failWatchLookupError(w, r, sErr)
 			return
 		}
-		runsByWatch, readErr := watch.ListWatchRunsWindow(ctx, h.watches, proj.ID, h.watches.Clock().Now().Add(-24*time.Hour))
+		runsByWatch, readErr := watch.ListWatchRunsWindow(ctx, h.watches, proj.ID, h.watches.Clock().Now().Add(-watch.RecentRunWindow))
 		if readErr != nil {
 			h.responses.InternalError(w, r, readErr)
 			return
@@ -224,8 +224,8 @@ func (h *Watches) handleUpdateStandingWatch(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	caller := requestscope.Caller(r)
-	if req.State != nil && *req.State != "enabled" {
-		h.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "only disabled watches can be enabled here")
+	if req.State != nil && !slices.Contains(wire.AllStandingWatchUpdateStateValues(), *req.State) {
+		h.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "state must be enabled")
 		return
 	}
 	patch, err := watch.UpdateRequestToPatch(req)
@@ -239,7 +239,7 @@ func (h *Watches) handleUpdateStandingWatch(w http.ResponseWriter, r *http.Reque
 		h.failMutationWatchError(w, r, err)
 		return
 	}
-	runsByWatch, readErr := watch.ListWatchRunsWindow(r.Context(), h.watches, proj.ID, h.watches.Clock().Now().Add(-24*time.Hour))
+	runsByWatch, readErr := watch.ListWatchRunsWindow(r.Context(), h.watches, proj.ID, h.watches.Clock().Now().Add(-watch.RecentRunWindow))
 	if readErr != nil {
 		h.responses.InternalError(w, r, readErr)
 		return
@@ -304,7 +304,7 @@ func (h *Watches) handlePauseStandingWatch(w http.ResponseWriter, r *http.Reques
 		h.failActionWatchError(w, r, err)
 		return
 	}
-	runsByWatch, readErr := watch.ListWatchRunsWindow(r.Context(), h.watches, proj.ID, h.watches.Clock().Now().Add(-24*time.Hour))
+	runsByWatch, readErr := watch.ListWatchRunsWindow(r.Context(), h.watches, proj.ID, h.watches.Clock().Now().Add(-watch.RecentRunWindow))
 	if readErr != nil {
 		h.responses.InternalError(w, r, readErr)
 		return
@@ -340,7 +340,7 @@ func (h *Watches) handleResumeStandingWatch(w http.ResponseWriter, r *http.Reque
 		h.failMutationWatchError(w, r, err)
 		return
 	}
-	runsByWatch, readErr := watch.ListWatchRunsWindow(r.Context(), h.watches, proj.ID, h.watches.Clock().Now().Add(-24*time.Hour))
+	runsByWatch, readErr := watch.ListWatchRunsWindow(r.Context(), h.watches, proj.ID, h.watches.Clock().Now().Add(-watch.RecentRunWindow))
 	if readErr != nil {
 		h.responses.InternalError(w, r, readErr)
 		return

@@ -170,7 +170,7 @@ func (m *Service) evaluateCredentialCandidates(ctx context.Context, sess *api.Se
 		}
 		var contribution guidance.ToolResultFacts
 		output, contribution = m.feedback.DeliverPostToolResult(ctx, oar.AnchorCredentialAssignment, output, res)
-		facts = mergePostToolFacts(facts, contribution)
+		facts = facts.Then(contribution)
 		if !facts.Succeeded() {
 			break
 		}

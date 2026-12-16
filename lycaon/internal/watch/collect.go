@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 )
 
 // CollectedBatch holds matches reserved for one model request and committed after its response.
@@ -30,7 +31,7 @@ type redactedMatchEvidence struct {
 	Reason      string `json:"reason,omitempty"`
 }
 
-func redactRecordedMatch(m RecordedMatch, watchID, reason string) RecordedMatch {
+func redactRecordedMatch(m RecordedMatch, watchID string, reason AuthorityReason) RecordedMatch {
 	ref := "restricted:" + strings.TrimSpace(watchID)
 	m.ReceiptHandle = ""
 	m.OccurrenceID = ""
@@ -39,7 +40,7 @@ func redactRecordedMatch(m RecordedMatch, watchID, reason string) RecordedMatch 
 		Outcome:     "redacted",
 		Restricted:  true,
 		RetainedRef: ref,
-		Reason:      strings.TrimSpace(reason),
+		Reason:      string(reason),
 	})
 	if err != nil {
 		raw = []byte(`{"outcome":"redacted","restricted":true}`)
@@ -51,14 +52,23 @@ func redactRecordedMatch(m RecordedMatch, watchID, reason string) RecordedMatch 
 	return m
 }
 
+// requestAttemptColumns stores a destination's provider attempt, or NULLs when
+// the render belongs to no attempt.
+func requestAttemptColumns(destination inject.WatchDestination) (attemptID, iteration any) {
+	if destination.Attempt.AttemptID == "" {
+		return nil, nil
+	}
+	return destination.Attempt.AttemptID, destination.Attempt.Iteration
+}
+
 // ReserveCollectBatch reserves a bounded batch of pending matches for an eligible model request.
-// Replaying the same requestKey returns the identical frozen batch.
-func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, requestKey string) (CollectedBatch, bool, error) {
+// Replaying the same destination key returns the identical frozen batch.
+func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination inject.WatchDestination) (CollectedBatch, bool, error) {
 	if !s.Configured() {
 		return CollectedBatch{}, false, nil
 	}
 	owner = owner.Normalized()
-	requestKey = strings.TrimSpace(requestKey)
+	requestKey := strings.TrimSpace(destination.Key)
 	if owner.SessionID == "" || requestKey == "" {
 		return CollectedBatch{}, false, nil
 	}
@@ -193,10 +203,11 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, requestKey 
 	if err != nil {
 		return CollectedBatch{}, false, err
 	}
+	attemptID, iteration := requestAttemptColumns(destination)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO watch_deliveries
-		(delivery_id, session_id, worker_job_id, destination_kind, destination_id, match_ids_json, watch_ids_json, payload_json, state, created_at)
-		VALUES (?, ?, NULLIF(?, ''), 'request', ?, ?, ?, ?, 'reserved', ?)`,
-		deliveryID, owner.SessionID, owner.WorkerJobID, requestKey,
+		(delivery_id, session_id, worker_job_id, destination_kind, destination_id, request_attempt_id, request_iteration, match_ids_json, watch_ids_json, payload_json, state, created_at)
+		VALUES (?, ?, NULLIF(?, ''), 'request', ?, ?, ?, ?, ?, ?, 'reserved', ?)`,
+		deliveryID, owner.SessionID, owner.WorkerJobID, requestKey, attemptID, iteration,
 		string(mJSON), string(wJSON), string(pJSON), nowStr); err != nil {
 		return CollectedBatch{}, false, err
 	}

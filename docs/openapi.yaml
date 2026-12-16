@@ -30139,10 +30139,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-            - new_chat
-            - existing_chat
+          $ref: '#/components/schemas/StandingWatchTargetKind'
         session_id:
           type: string
           format: uuid
@@ -30795,9 +30792,7 @@ components:
           minLength: 1
         state:
           x-go-pointer: true
-          type: string
-          enum:
-            - enabled
+          $ref: '#/components/schemas/StandingWatchUpdateState'
     StandingWatchRevisionRequest:
       x-go-generate: true
       type: object
@@ -32696,6 +32691,14 @@ components:
           type: integer
           minimum: 1
           description: Inclusive 1-based last line of a path_file reference's scope.
+    VerificationDecision:
+      type: string
+      description: The host decision on a declared verification objective.
+      enum:
+        - verified
+        - failed
+        - unverified
+        - skipped
     ProgressVerification:
       x-go-generate: true
       type: object
@@ -32704,7 +32707,7 @@ components:
         - status
       properties:
         status:
-          type: string
+          $ref: '#/components/schemas/VerificationDecision'
         reason:
           type: string
         receipt_id:
@@ -33192,14 +33195,41 @@ components:
         expected:
           type: string
         decision:
-          type: string
-          enum:
-            - verified
-            - failed
-            - unverified
-            - skipped
+          $ref: '#/components/schemas/VerificationDecision'
         reason:
           type: string
+    VerificationRunDisposition:
+      type: string
+      description: How a verification attempt relates to the declared objective.
+      enum:
+        - exact
+        - related
+        - configured_project_check
+        - observation
+    VerificationExecutionState:
+      type: string
+      description: How far a verification attempt ran.
+      enum:
+        - unstarted
+        - running
+        - executed
+        - unknown
+    VerificationObservedVerdict:
+      type: string
+      description: The verdict a settled verification attempt observed.
+      enum:
+        - passed
+        - failed
+        - unverifiable
+        - skipped
+    VerificationCoverage:
+      type: string
+      description: What a verification attempt covers, derived from its run disposition.
+      enum:
+        - declared_objective
+        - related_attempt
+        - project_check
+        - undeclared
     CompletionReportVerificationAttempt:
       x-go-generate: true
       type: object
@@ -33229,33 +33259,13 @@ components:
         observed_version:
           type: string
         objective_decision:
-          type: string
-          enum:
-            - verified
-            - failed
-            - unverified
-            - skipped
+          $ref: '#/components/schemas/VerificationDecision'
         run_disposition:
-          type: string
-          enum:
-            - exact
-            - related
-            - configured_project_check
-            - observation
+          $ref: '#/components/schemas/VerificationRunDisposition'
         execution_state:
-          type: string
-          enum:
-            - unstarted
-            - running
-            - executed
-            - unknown
+          $ref: '#/components/schemas/VerificationExecutionState'
         observed_verdict:
-          type: string
-          enum:
-            - passed
-            - failed
-            - unverifiable
-            - skipped
+          $ref: '#/components/schemas/VerificationObservedVerdict'
         exit_code:
           x-go-pointer: true
           type: integer
@@ -33269,12 +33279,7 @@ components:
             - different_source
             - unknown
         coverage:
-          type: string
-          enum:
-            - declared_objective
-            - related_attempt
-            - project_check
-            - undeclared
+          $ref: '#/components/schemas/VerificationCoverage'
         prior_user_intent:
           type: boolean
         detail_ref:
@@ -48245,6 +48250,17 @@ components:
           format: uuid
         view:
           $ref: '#/components/schemas/SourceView'
+    StandingWatchTargetKind:
+      type: string
+      description: Where a standing watch run delivers its work.
+      enum:
+        - new_chat
+        - existing_chat
+    StandingWatchUpdateState:
+      type: string
+      description: State a standing watch update may request.
+      enum:
+        - enabled
     EventScopeKind:
       type: string
       enum:

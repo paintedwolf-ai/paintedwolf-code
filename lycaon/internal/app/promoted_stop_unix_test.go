@@ -40,7 +40,7 @@ func TestAbortParkedPromotedCommandReapsTreeAndSettlesWait(t *testing.T) {
 	cluster := store.NewSQL(f.Database)
 	mgr := session.NewHost(cluster, session.Models{Limits: settings.DefaultSessionLimits()}, nil)
 	mgr.SetBackgroundRegistry(f.Background)
-	watches := watch.NewStore(f.Database, nil)
+	watches := watch.NewStore(f.Database, nil, watch.ProjectRootAuthority(f.Database))
 	mgr.Stops.SetWatchStop(watchTreeStopAdapter{store: watches})
 	srv := contractfixture.NewServerForTest(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Database: f.Database, Store: cluster, Projects: project.NewSQLRegistry(f.Database), Sessions: mgr}})
 	f.Runtime.DerivedWatches = derivedCommandWatchAdapter{store: watches}
@@ -109,7 +109,7 @@ func TestAbortParkedPromotedCommandReapsTreeAndSettlesWait(t *testing.T) {
 	var filename string
 	testutil.FailErr(t, "locate disposable database", f.Database.QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name='main'").Scan(&filename))
 	reopened := testdbfixture.OpenPath(t, filename)
-	view, err := watch.NewStore(reopened, nil).Inspect(ctx, owner, running.WatchHandle)
+	view, err := watch.NewStore(reopened, nil, watch.ProjectRootAuthority(reopened)).Inspect(ctx, owner, running.WatchHandle)
 	testutil.FailErr(t, "reopened watch", err)
 	var state, leaseStatus string
 	testutil.FailErr(t, "reopened canceled wait", reopened.QueryRowContext(ctx, "SELECT status FROM wait_leases WHERE id=?", park.Lease.ID).Scan(&leaseStatus))

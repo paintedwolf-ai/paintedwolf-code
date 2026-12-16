@@ -2595,14 +2595,14 @@ type CompletionReportRating struct {
 
 // CompletionReportRequestedCheck Primary declared verification objective for the closeout.
 type CompletionReportRequestedCheck struct {
-	ObjectiveID string `json:"objective_id"`
-	Subject     string `json:"subject"`
-	Version     string `json:"version,omitempty"`
-	Assertion   string `json:"assertion,omitempty"`
-	Selector    string `json:"selector,omitempty"`
-	Expected    string `json:"expected,omitempty"`
-	Decision    string `json:"decision"`
-	Reason      string `json:"reason,omitempty"`
+	ObjectiveID string               `json:"objective_id"`
+	Subject     string               `json:"subject"`
+	Version     string               `json:"version,omitempty"`
+	Assertion   string               `json:"assertion,omitempty"`
+	Selector    string               `json:"selector,omitempty"`
+	Expected    string               `json:"expected,omitempty"`
+	Decision    VerificationDecision `json:"decision"`
+	Reason      string               `json:"reason,omitempty"`
 }
 
 // CompletionReportSetAside Scanner groups accounted for together: named by id, or selected as every group one scanner reported entirely inside the listed path globs.
@@ -2618,23 +2618,23 @@ type CompletionReportSetAside struct {
 type CompletionReportVerificationAttempt struct {
 	CheckRef string `json:"check_ref"`
 	// Host tool-call identifier in the session transcript when this attempt originated from an inspectable tool call; absent otherwise.
-	ToolCallID         string `json:"tool_call_id,omitempty"`
-	DisplayName        string `json:"display_name"`
-	ObjectiveID        string `json:"objective_id,omitempty"`
-	Subject            string `json:"subject,omitempty"`
-	ObservedVersion    string `json:"observed_version,omitempty"`
-	ObjectiveDecision  string `json:"objective_decision,omitempty"`
-	RunDisposition     string `json:"run_disposition"`
-	ExecutionState     string `json:"execution_state"`
-	ObservedVerdict    string `json:"observed_verdict,omitempty"`
-	ExitCode           *int   `json:"exit_code,omitempty"`
-	AssertionSatisfied *bool  `json:"assertion_satisfied,omitempty"`
-	SourceMatch        string `json:"source_match"`
-	Coverage           string `json:"coverage"`
-	PriorUserIntent    bool   `json:"prior_user_intent,omitempty"`
-	DetailRef          string `json:"detail_ref,omitempty"`
-	StaleReason        string `json:"stale_reason,omitempty"`
-	RefusalCode        string `json:"refusal_code,omitempty"`
+	ToolCallID         string                      `json:"tool_call_id,omitempty"`
+	DisplayName        string                      `json:"display_name"`
+	ObjectiveID        string                      `json:"objective_id,omitempty"`
+	Subject            string                      `json:"subject,omitempty"`
+	ObservedVersion    string                      `json:"observed_version,omitempty"`
+	ObjectiveDecision  VerificationDecision        `json:"objective_decision,omitempty"`
+	RunDisposition     VerificationRunDisposition  `json:"run_disposition"`
+	ExecutionState     VerificationExecutionState  `json:"execution_state"`
+	ObservedVerdict    VerificationObservedVerdict `json:"observed_verdict,omitempty"`
+	ExitCode           *int                        `json:"exit_code,omitempty"`
+	AssertionSatisfied *bool                       `json:"assertion_satisfied,omitempty"`
+	SourceMatch        string                      `json:"source_match"`
+	Coverage           VerificationCoverage        `json:"coverage"`
+	PriorUserIntent    bool                        `json:"prior_user_intent,omitempty"`
+	DetailRef          string                      `json:"detail_ref,omitempty"`
+	StaleReason        string                      `json:"stale_reason,omitempty"`
+	RefusalCode        string                      `json:"refusal_code,omitempty"`
 }
 
 // CompletionReportVerificationSummary Host-authored verification summary projected from progress objectives, durable verification settlements, and source-check evidence.
@@ -7110,12 +7110,12 @@ type ProgressUpdateSummary struct {
 
 // ProgressVerification
 type ProgressVerification struct {
-	Status    string `json:"status"`
-	Reason    string `json:"reason,omitempty"`
-	ReceiptID string `json:"receipt_id,omitempty"`
-	Subject   string `json:"subject,omitempty"`
-	Version   string `json:"version,omitempty"`
-	Assertion string `json:"assertion,omitempty"`
+	Status    VerificationDecision `json:"status"`
+	Reason    string               `json:"reason,omitempty"`
+	ReceiptID string               `json:"receipt_id,omitempty"`
+	Subject   string               `json:"subject,omitempty"`
+	Version   string               `json:"version,omitempty"`
+	Assertion string               `json:"assertion,omitempty"`
 }
 
 // Project
@@ -11707,8 +11707,8 @@ type StandingWatchRevisionRequest struct {
 
 // StandingWatchTarget
 type StandingWatchTarget struct {
-	Kind      string `json:"kind"`
-	SessionID string `json:"session_id,omitempty"`
+	Kind      StandingWatchTargetKind `json:"kind"`
+	SessionID string                  `json:"session_id,omitempty"`
 }
 
 // StartWorkflowRunRequest
@@ -12454,13 +12454,13 @@ type UpdateStandingWatchRequest struct {
 	MinGapMinutes *int                 `json:"min_gap_minutes,omitempty"`
 	Target        *StandingWatchTarget `json:"target,omitempty"`
 	// A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow.
-	WorkflowID           *string `json:"workflow_id,omitempty"`
-	ModelID              *string `json:"model_id,omitempty"`
-	RunSpendLimitNanoUsd *int64  `json:"run_spend_limit_nano_usd,omitempty"`
-	AllowUnpriced        *bool   `json:"allow_unpriced,omitempty"`
-	DailyRunCap          *int    `json:"daily_run_cap,omitempty"`
-	TimeZone             *string `json:"time_zone,omitempty"`
-	State                *string `json:"state,omitempty"`
+	WorkflowID           *string                   `json:"workflow_id,omitempty"`
+	ModelID              *string                   `json:"model_id,omitempty"`
+	RunSpendLimitNanoUsd *int64                    `json:"run_spend_limit_nano_usd,omitempty"`
+	AllowUnpriced        *bool                     `json:"allow_unpriced,omitempty"`
+	DailyRunCap          *int                      `json:"daily_run_cap,omitempty"`
+	TimeZone             *string                   `json:"time_zone,omitempty"`
+	State                *StandingWatchUpdateState `json:"state,omitempty"`
 }
 
 // UpdateTrustSettingsRequest

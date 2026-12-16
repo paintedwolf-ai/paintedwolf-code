@@ -78,7 +78,7 @@ func (m *ToolResults) EnrichTool(
 		output, postFacts = m.Policy.AfterTool(
 			ctx, sess, tool, args, output, doomCompletionCountAfter, raised,
 		)
-		facts = facts.Merge(postFacts)
+		facts = facts.Then(postFacts)
 	}
 	// A parked call still crosses post-tool policy, but its operation is unfinished.
 	if !facts.Succeeded() || m.Enricher == nil || loopwake.ParkedCompletionEndsCycle(completion) {

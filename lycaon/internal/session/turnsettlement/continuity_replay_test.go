@@ -211,7 +211,7 @@ func (f *replayFixture) mountHostServices() {
 		Progress:        f.progressStore,
 	})
 	f.awaitDB = &awaitstore.Store{DB: f.sqlDB}
-	f.watchDB = watch.NewStore(f.sqlDB, f.clock)
+	f.watchDB = watch.NewStore(f.sqlDB, f.clock, watch.ProjectRootAuthority(f.sqlDB))
 	f.resumeCh = make(chan loopwake.WaitDelivery, 8)
 
 	f.rt = coordinator.NewRuntime(coordinator.RuntimeDeps{})

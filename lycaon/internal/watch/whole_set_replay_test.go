@@ -17,7 +17,7 @@ func newWholeSetReplayFixture(t *testing.T, name string) (*db.Store, *Store, Own
 	database := testdbfixture.Open(t, name+".db")
 	parentID := "parent-" + name
 	testdbseed.InsertSession(t, database, parentID, testdbseed.DefaultProjectID)
-	return database, NewStore(database, nil), Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: parentID}, time.Now().UTC().Add(5 * time.Minute)
+	return database, NewStore(database, nil, ProjectRootAuthority(database)), Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: parentID}, time.Now().UTC().Add(5 * time.Minute)
 }
 
 func setSnapshotSequence(store *Store, steps ...func() WorkerWatchStateSnapshot) {

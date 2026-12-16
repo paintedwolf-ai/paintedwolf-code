@@ -315,7 +315,7 @@ func applyProbeGroupResult(s *Store, ctx context.Context, snapshot *probeGroup, 
 	for _, sub := range subs {
 		var changed bool
 		var err error
-		if snapshot.condition.Kind == "file_change" || snapshot.condition.Kind == "git_ref" {
+		if conditionNeedsRootGrant(snapshot.condition.Kind) {
 			if seenWatch[sub.watchID] {
 				continue
 			}

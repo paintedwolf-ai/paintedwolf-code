@@ -78,7 +78,7 @@ func (r *ProgramRuntime) retainChangedFiles(ctx context.Context, run *programRun
 		return files, nil
 	}
 	program := run.root.Identity.ProgramID
-	retained := invocation.RetainedOutput{Stream: "effects", Reference: invocation.ChangedFilesReference(program), Complete: true, Redacted: redacted}
+	retained := invocation.RetainedOutput{Stream: "effects", Reference: invocation.ProgramOutputReference(program, "effects"), Complete: true, Redacted: redacted}
 	if _, err := outputs.Attach(ctx, program, retained, spill); err != nil {
 		return changedFiles{}, err
 	}

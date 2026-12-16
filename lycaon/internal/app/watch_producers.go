@@ -18,9 +18,6 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 	if b == nil || watchStore == nil {
 		return
 	}
-	watchStore.SetAuthorityChecker(func(ctx context.Context, reg watch.Registration) (bool, string, error) {
-		return checkWatchAuthority(b, ctx, reg)
-	})
 	watchStore.SetCoordinatorStateLookup(func(ctx context.Context, sessionID string) (watch.WorkerWatchStateSnapshot, error) {
 		return lookupCoordinatorWatchState(b, ctx, sessionID)
 	})

@@ -3,19 +3,16 @@ package watch
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"strings"
-
-	"github.com/lycaon/lycaon/internal/coordinator/inject"
 )
 
 type reservedRequest struct {
-	session, delivery, worker, key string
+	session, delivery, worker, attempt string
+	iteration                          int
 }
 
 func recoverRequests(ctx context.Context, s *Store) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT session_id,delivery_id,COALESCE(worker_job_id,''),destination_id FROM watch_deliveries
+	rows, err := s.db.QueryContext(ctx, `SELECT session_id,delivery_id,COALESCE(worker_job_id,''),COALESCE(request_attempt_id,''),COALESCE(request_iteration,0) FROM watch_deliveries
  WHERE destination_kind='request' AND state='reserved'`)
 	if err != nil {
 		return err
@@ -24,7 +21,7 @@ func recoverRequests(ctx context.Context, s *Store) error {
 	var requests []reservedRequest
 	for rows.Next() {
 		var r reservedRequest
-		if err := rows.Scan(&r.session, &r.delivery, &r.worker, &r.key); err != nil {
+		if err := rows.Scan(&r.session, &r.delivery, &r.worker, &r.attempt, &r.iteration); err != nil {
 			return err
 		}
 		requests = append(requests, r)
@@ -40,16 +37,17 @@ func recoverRequests(ctx context.Context, s *Store) error {
 	return nil
 }
 
+// reconcile commits a reservation whose provider request was admitted, keeps
+// one whose attempt or worker is still outstanding, and releases the rest.
 func (r reservedRequest) reconcile(ctx context.Context, s *Store) error {
-	var request inject.WatchRequest
-	release := strings.HasPrefix(r.key, "render:")
-	if json.Unmarshal([]byte(r.key), &request) == nil && request.AttemptID != "" {
+	release := true
+	if r.attempt != "" {
 		var admitted, outstanding bool
 		err := s.db.QueryRowContext(ctx, `SELECT
  EXISTS(SELECT 1 FROM model_outputs WHERE session_id=? AND turn_attempt_id=? AND iteration=?),
  EXISTS(SELECT 1 FROM turn_attempts a JOIN turns t ON t.id=a.turn_id
  WHERE t.session_id=? AND t.active_attempt_id=a.id AND t.status IN ('running','recovering')
- AND a.id=? AND a.status='running')`, r.session, request.AttemptID, request.Iteration, r.session, request.AttemptID).Scan(&admitted, &outstanding)
+ AND a.id=? AND a.status='running')`, r.session, r.attempt, r.iteration, r.session, r.attempt).Scan(&admitted, &outstanding)
 		if err != nil {
 			return err
 		}
