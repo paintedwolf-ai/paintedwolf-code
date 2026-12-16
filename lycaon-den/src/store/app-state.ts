@@ -39,6 +39,7 @@ import { createSessionActivityActions, mutateSessionActivity } from "./session-a
 import { createSessionCoordinationActions } from "./session-coordination-actions.ts";
 import { createGitCacheActions } from "./git-cache-actions.ts";
 import { type AppState, type AppStoreActions, type AppStore, type CodeScanSubscription } from "./app-state-model.ts";
+import { isWorkerStatusTerminal } from "../api/vocab-groups.generated.ts";
 import { MESSAGE_ROLE, SESSION_STATUS, WORKER_STATUS } from "../api/vocab.generated.ts";
 
 export const INITIAL_APP_STATE: Readonly<AppState> = {
@@ -740,7 +741,7 @@ export function createAppStore(
     updateWorker(event) {
       const taskId = event.worker_id?.trim();
       if (!taskId) return;
-      if (event.status === WORKER_STATUS.COMPLETE || event.status === WORKER_STATUS.FAILED || event.status === WORKER_STATUS.CANCELED) {
+      if (isWorkerStatusTerminal(event.status)) {
         notifyWorkerRoundCompleted(taskId);
       }
       let boundChildSessionId: string | undefined;

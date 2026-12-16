@@ -1,5 +1,6 @@
 import { binarySize } from "../format/format-bytes.ts";
 import type { SourceOperationStatus } from "../api/types.ts";
+import { isSourceOperationStateStopped } from "../api/vocab-groups.generated.ts";
 import { SOURCE_OPERATION_STATE } from "../api/vocab.generated.ts";
 import { FILE_OPERATION_PHASE_LABELS } from "./file-operation-phase.generated.ts";
 
@@ -45,7 +46,7 @@ export function fileOperationDetail(state: SourceOperationStatus): string {
 }
 
 export function fileOperationRetryable(state: SourceOperationStatus): boolean {
-  if (state.state === SOURCE_OPERATION_STATE.INTERRUPTED || state.state === SOURCE_OPERATION_STATE.CANCELED) return true;
+  if (isSourceOperationStateStopped(state.state)) return true;
   if (state.state !== SOURCE_OPERATION_STATE.FAILED) return false;
   return state.error?.retryable === true;
 }

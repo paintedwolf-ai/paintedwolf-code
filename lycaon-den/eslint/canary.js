@@ -10,6 +10,7 @@ import { cases as statusCases } from "./rules/no-http-error-status-branching.js"
 import { cases as draftCases } from "./rules/no-keyed-settings-draft.js";
 import { cases as scrollCases } from "./rules/no-native-smooth-scroll.js";
 import { cases as leakCases } from "./rules/no-show-accessor-prop-leak.js";
+import { cases as groupCases } from "./rules/no-redeclared-vocab-groups.js";
 import { cases as vocabLiteralCases } from "./rules/no-vocab-literal-comparisons.js";
 import { cases as vocabExhaustiveCases } from "./rules/require-exhaustive-vocab-defaults.js";
 
@@ -42,6 +43,7 @@ const cases = [
     ["den/no-keyed-settings-draft", draftCases],
     ["den/no-native-smooth-scroll", scrollCases],
     ["den/no-show-accessor-prop-leak", leakCases],
+    ["den/no-redeclared-vocab-groups", groupCases],
     ["den/no-vocab-literal-comparisons", vocabLiteralCases],
     ["den/require-exhaustive-vocab-defaults", vocabExhaustiveCases],
   ].flatMap(([rule, ruleCases]) => ruleCases.map((entry) => ({ ...entry, label: rule, rule }))),

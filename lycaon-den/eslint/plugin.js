@@ -4,6 +4,7 @@ import noHttpErrorStatusBranching from "./rules/no-http-error-status-branching.j
 import noKeyedSettingsDraft from "./rules/no-keyed-settings-draft.js";
 import noNativeSmoothScroll from "./rules/no-native-smooth-scroll.js";
 import noShowAccessorPropLeak from "./rules/no-show-accessor-prop-leak.js";
+import noRedeclaredVocabGroups from "./rules/no-redeclared-vocab-groups.js";
 import noVocabLiteralComparisons from "./rules/no-vocab-literal-comparisons.js";
 import requireExhaustiveVocabDefaults from "./rules/require-exhaustive-vocab-defaults.js";
 import invariants from "./rules/invariants.js";
@@ -16,6 +17,7 @@ export default {
     "no-keyed-settings-draft": noKeyedSettingsDraft,
     "no-native-smooth-scroll": noNativeSmoothScroll,
     "no-show-accessor-prop-leak": noShowAccessorPropLeak,
+    "no-redeclared-vocab-groups": noRedeclaredVocabGroups,
     "no-vocab-literal-comparisons": noVocabLiteralComparisons,
     "require-exhaustive-vocab-defaults": requireExhaustiveVocabDefaults,
     invariants,

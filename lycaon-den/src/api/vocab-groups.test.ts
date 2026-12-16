@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import * as vocab from "./vocab-groups.generated.ts";
+import { CODE_SCAN_STATUS } from "./vocab.generated.ts";
 import { isProjectedAttachmentKind, isReferenceKind, type ComposerPendingKind } from "../chat/composer/composer-attachments.ts";
 import { isTerminalProgressStep } from "../chat/progress/progress-model.ts";
 import { isWorkerTaskActive } from "../chat/session/session-activity.ts";
@@ -11,7 +12,7 @@ import { SCANNER_SLOTS, slotCandidates } from "../settings/extensions/scanners-c
 import type { ScanCategory, SearchHitKind, WorkerTask, WorkflowRun } from "./types.ts";
 import { TRANSCRIPT_ITEM_KIND_META, isTranscriptItemKind, type TranscriptItemKind } from "../chat/transcript/projection/transcript-item-model.ts";
 import { ledgerStateIsAbsent } from "../lib/ledger-display.ts";
-import { isActiveScanStatus, isTerminalScanStatus } from "../lib/scan-display.ts";
+import { liveScanWantsListRefresh, scansWantLiveRefresh } from "../lib/scan-display.ts";
 import { isBackendReachable, isSidecarDisconnected, isSidecarEstablished } from "../platform/connection/sidecar-status.ts";
 import { SEARCH_HIT_KIND_META, normalizeSearchHitKind } from "../search/search-result-types.ts";
 import { webResearchKindRequiresCredential } from "../settings/research/web-research-providers-model.ts";
@@ -211,10 +212,19 @@ describe("generated vocabulary groupings", () => {
       expect(typeof isSidecarDisconnected(status)).toBe("boolean");
     }
 
-    for (const status of ["pending", "running", "complete", "failed", "timed_out", "canceled", "superseded"] as const) {
-      expect(isActiveScanStatus(status) !== isTerminalScanStatus(status)).toBe(true);
+    const statuses = Object.values(CODE_SCAN_STATUS);
+    expect(statuses.length).toBeGreaterThan(0);
+    for (const status of statuses) {
+      const active = vocab.isCodeScanStatusActive(status);
+      const terminal = vocab.isCodeScanStatusTerminal(status);
+      expect(active).not.toBe(terminal);
+      expect(scansWantLiveRefresh([], {
+        scan_id: "current", status, categories: [], findings_count: 0, long_running: false,
+      })).toBe(active);
+      expect(liveScanWantsListRefresh(true, true, status)).toBe(terminal);
+      expect(liveScanWantsListRefresh(true, false, status)).toBe(false);
+      expect(liveScanWantsListRefresh(false, false, status)).toBe(true);
     }
-    expect(isActiveScanStatus(undefined)).toBe(false);
 
     for (const kind of ["keyless", "keyed", "keyed_extra", "keyless_endpoint"] as const) {
       expect(webResearchKindRequiresCredential(kind)).toBe(kind === "keyed" || kind === "keyed_extra");
