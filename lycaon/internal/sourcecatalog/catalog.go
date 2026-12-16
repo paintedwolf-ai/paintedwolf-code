@@ -40,6 +40,8 @@ type record struct {
 	done                chan struct{}
 	cancel              context.CancelFunc
 	lastUsed            time.Time
+	// admissionRefused reports that the last build ended without admission.
+	admissionRefused bool
 	// validatedAt is the last successful filesystem walk. It bounds reuse when
 	// watcher coverage is incomplete and epoch equality cannot prove freshness.
 	validatedAt time.Time
