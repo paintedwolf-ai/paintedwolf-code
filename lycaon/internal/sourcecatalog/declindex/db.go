@@ -18,11 +18,28 @@ const (
 	journalSizeLimit = 64 << 20
 )
 
+// declarationStates is every persisted state. issueStates are the states
+// whose files carry no usable declarations; the partial index covers them.
+var (
+	declarationStates = []DeclarationState{DeclarationStateComplete, DeclarationStateEmpty, DeclarationStateError, DeclarationStateOversized}
+	issueStates       = []DeclarationState{DeclarationStateError, DeclarationStateOversized}
+	issueStateList    = sqlStateList(issueStates)
+)
+
+// sqlStateList renders states as a SQL literal list such as 'error','oversized'.
+func sqlStateList(states []DeclarationState) string {
+	quoted := make([]string, len(states))
+	for i, s := range states {
+		quoted[i] = "'" + string(s) + "'"
+	}
+	return strings.Join(quoted, ",")
+}
+
 // schema is the derived SQLite schema for persisted per-revision source
 // declarations. No source line text or credential values are stored.
 // The incarnation belongs only to this derived database. It survives handle
 // eviction but changes if the database is recreated, including inode reuse.
-const schema = `
+var schema = strings.NewReplacer("{states}", sqlStateList(declarationStates), "{issue_states}", issueStateList).Replace(`
 CREATE TABLE IF NOT EXISTS decl_incarnation (
     id INTEGER PRIMARY KEY CHECK(id=1),
     token BLOB NOT NULL CHECK(length(token)=16)
@@ -45,12 +62,12 @@ CREATE TABLE IF NOT EXISTS decl_files (
 	path TEXT PRIMARY KEY,
 	revision_key TEXT NOT NULL,
 	parser_version TEXT NOT NULL,
-	state TEXT NOT NULL CHECK(state IN ('complete','empty','error','oversized')),
+	state TEXT NOT NULL CHECK(state IN ({states})),
 	error_msg TEXT NOT NULL DEFAULT '',
 	verified_seq INTEGER NOT NULL DEFAULT 0,
 	write_gen INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS decl_files_issues ON decl_files(path) WHERE state IN ('error','oversized');
+CREATE INDEX IF NOT EXISTS decl_files_issues ON decl_files(path) WHERE state IN ({issue_states});
 CREATE TABLE IF NOT EXISTS decl_rows (
 	name TEXT NOT NULL,
 	fold_key TEXT NOT NULL,
@@ -63,7 +80,7 @@ CREATE TABLE IF NOT EXISTS decl_rows (
 CREATE INDEX IF NOT EXISTS decl_by_name ON decl_rows(name, path, line, kind, ordinal);
 CREATE INDEX IF NOT EXISTS decl_by_fold ON decl_rows(fold_key, path, line, kind, ordinal);
 CREATE INDEX IF NOT EXISTS decl_by_path ON decl_rows(path);
-`
+`)
 
 // openDB opens and initializes a declaration SQLite database in a single DDL transaction.
 func openDB(ctx context.Context, file string) (*sql.DB, error) {
@@ -380,7 +397,7 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 // full decl_files load on the warm selective fast path.
 func loadFileIssues(ctx context.Context, db *sql.DB) ([]fileIssue, error) {
 	rows, err := db.QueryContext(ctx,
-		"SELECT path, state, error_msg FROM decl_files INDEXED BY decl_files_issues WHERE state IN ('error','oversized') ORDER BY path")
+		"SELECT path, state, error_msg FROM decl_files INDEXED BY decl_files_issues WHERE state IN ("+issueStateList+") ORDER BY path")
 	if err != nil {
 		return nil, err
 	}

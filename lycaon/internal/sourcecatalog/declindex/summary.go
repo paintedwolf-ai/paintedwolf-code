@@ -331,7 +331,7 @@ func verifyDeclFilesAdmittedTx(
 	var issueCount int64
 	if err := tx.QueryRowContext(
 		ctx,
-		"SELECT COUNT(*) FROM decl_files INDEXED BY decl_files_issues WHERE state IN ('error','oversized')",
+		"SELECT COUNT(*) FROM decl_files INDEXED BY decl_files_issues WHERE state IN ("+issueStateList+")",
 	).Scan(&issueCount); err != nil {
 		return false, err
 	}
