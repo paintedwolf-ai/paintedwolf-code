@@ -100,7 +100,7 @@ func filterDeliveryTx(ctx context.Context, s *Store, tx *sql.Tx, owner Owner, ma
 			if !allowed {
 				reason = why
 				if reason == "" {
-					reason = "SOURCE_UNAVAILABLE"
+					reason = AuthorityReasonSourceUnavailable
 				}
 			}
 			reasons[m.WatchID] = reason
