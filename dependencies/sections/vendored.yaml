@@ -131,5 +131,5 @@ rows:
     friction_reason: |
       Patched via `[patch.crates-io]` in `lycaon-den/src-tauri/Cargo.toml`; provenance and
       checksums live in `lycaon-den/src-tauri/vendor/glib-0.18.5-provenance.json` and
-      `lycaon-den/src-tauri/vendor/glib-0.18.5.md`. Remove once Linux GTK3/WebKitGTK moves
-      off the `0.18.x` line.
+      `lycaon-den/src-tauri/vendor/glib-0.18.5.md`; `./task den:test:rust` verifies the vendored
+      bytes against them. Remove once Linux GTK3/WebKitGTK moves off the `0.18.x` line.

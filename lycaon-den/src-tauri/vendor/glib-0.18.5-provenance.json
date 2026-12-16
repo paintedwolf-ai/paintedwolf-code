@@ -10,5 +10,6 @@
   "upstream_merge_commit": "05dff0ee696f9bcd8617cd48c4b812d046d440cb",
   "patch_file": "glib-0.18.5-variant-str-iter.patch",
   "patch_sha256": "f0aeb82842673f354e05cb2ddfd2404f01b1ebb2f78a8147bdd1d71fc7f2cdbd",
-  "patched_variant_iter_sha256": "a0f5ee8acb8faa089bcdfbc9a57372609fce7654026ccef7d9a224d05a654ccc"
+  "patched_variant_iter_sha256": "a0f5ee8acb8faa089bcdfbc9a57372609fce7654026ccef7d9a224d05a654ccc",
+  "tree_sha256": "95f5e214bc401522e246f5cd03b8bbabeee783ae72521e9b473b7c97bc17ca43"
 }
