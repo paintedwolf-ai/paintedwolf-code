@@ -431,7 +431,7 @@ describe("terminal background command wait delivery presentation", () => {
       termination_reason: "exited",
     });
 
-    appStore.actions.setActivity({ ...waitAct, wait_delivery: "report_pending" });
+    appStore.actions.setActivity({ ...waitAct, wait_delivery: "report_pending", seq: waitAct.seq + 1 });
     flush();
     expect(cmdSpan!.getAttribute("data-status")).toBe("done");
     expect(cmdRow.getAttribute("data-status")).toBe("done");
