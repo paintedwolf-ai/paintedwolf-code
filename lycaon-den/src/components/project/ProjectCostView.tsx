@@ -55,6 +55,8 @@ import { createResidentActivity } from "../../ui/resident-activity.ts";
 import { ProjectCostCompositionPanel } from "./ProjectCostComposition.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
 import { SettingsGovernedGroup } from "../settings/SettingsGovernedGroup.tsx";
+import { ProjectSettingsRejected } from "../settings/ProjectSettingsRejected.tsx";
+import { limitsRejectedConsequence } from "../../settings/project-settings-rejected-copy.ts";
 import {
   buildProjectCostCSV,
   costUsesUsdBasis,
@@ -199,9 +201,9 @@ export function ProjectCostView(props: Props) {
   // Sync the form only from full loads.
   const loadedLimits = createMemo(() => data()?.limits);
 
-  createEffect(loadedLimits, (limits) => {
-    if (!limits) return;
-    setEnabled(limits.spend_ceiling_enabled === true);
+  // The governed fields hold only what is saved while the limit is off, so a
+  // locked edit is never sent.
+  const resetGovernedFields = (limits: SettingsLimitsResponse) => {
     const ceilingUsd = limits.session_spend_ceiling_nano_usd != null
       ? limits.session_spend_ceiling_nano_usd / NANO_PER_USD
       : DEFAULT_SPEND_LIMIT_USD;
@@ -210,9 +212,16 @@ export function ProjectCostView(props: Props) {
       String(Math.round((limits.spend_warning_ratio ?? SPEND_CEILING_WARN_RATIO) * 100)),
     );
     setSoftStop(limits.spend_soft_stop);
+  };
+
+  createEffect(loadedLimits, (limits) => {
+    if (!limits) return;
+    setEnabled(limits.spend_ceiling_enabled === true);
+    resetGovernedFields(limits);
     setSaveState("idle");
     setSaveError(undefined);
   });
+  const rejected = () => data()?.limits.rejected ?? [];
 
   const report = () => data()?.report;
   const summary = () => report()?.summary;
@@ -523,6 +532,11 @@ export function ProjectCostView(props: Props) {
                             ? "At the limit, a running session can land its work before pausing."
                             : "At the limit, a running session closes out without another tool round."} This is a per-session limit.</p>
                           <p>Warnings and stops require priced usage. Unpriced usage is never presented as protected.</p>
+                          <ProjectSettingsRejected
+                            rows={rejected()}
+                            consequence={limitsRejectedConsequence(rejected())}
+                            testId="project-cost-rejected"
+                          />
                           <Show when={deviceStop()}>
                             {(amount) => (
                               <p class="project-cost-policy-note">
@@ -536,6 +550,8 @@ export function ProjectCostView(props: Props) {
                             data-testid="project-cost-guardrail-enabled"
                             onChange={(event) => {
                               setEnabled(event.currentTarget.checked);
+                              const limits = data()?.limits;
+                              if (!event.currentTarget.checked && limits) resetGovernedFields(limits);
                               setSaveState("idle");
                             }}
                           >
@@ -600,6 +616,11 @@ export function ProjectCostView(props: Props) {
                             </p>
                           </Show>
                           </SettingsGovernedGroup>
+                          <Show when={!enabled()}>
+                            <p class="project-cost-policy-note" data-testid="project-cost-guardrail-off-note">
+                              Turn on the spend limit to set when this project warns and how it lands.
+                            </p>
+                          </Show>
                           <Show when={enabled() && !guardrailError()}>
                             <div class="project-cost-guardrails__sequence" data-testid="project-cost-guardrail-sequence" aria-label={`Warn at ${formatUSD(ceilingNumber() * warningNumber() / 100)} then ${allowsLanding() ? "land" : "close out"} at ${formatUSD(ceilingNumber())}`}>
                               <span>Start</span>
@@ -622,7 +643,7 @@ export function ProjectCostView(props: Props) {
                               variant="primary"
                               compact
                               data-testid="project-cost-save-guardrails"
-                              disabled={!guardrailDirty() || Boolean(guardrailError()) || saveState() === "saving"}
+                              disabled={!guardrailDirty() || Boolean(guardrailError()) || rejected().length > 0 || saveState() === "saving"}
                               onClick={() => void saveGuardrails()}
                             >
                               Save guardrails
