@@ -1,7 +1,7 @@
 import { For, Show, untrack } from "solid-js";
 import type { WatchGate } from "../../api/types.ts";
 import type { ConditionDraft } from "../../watches/watch-conditions.ts";
-import { WEEKDAYS, isValidTimeZone, type Day } from "../../watches/watch-format.ts";
+import { DAY_LABELS, WEEKDAYS, isValidTimeZone, type Day } from "../../watches/watch-format.ts";
 import { formatLocalDateTimeInput, resolveWatchInstant } from "../../watches/watch-instant.ts";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
@@ -24,8 +24,8 @@ const modes = [
   { value: "at", label: "One-time date" },
 ];
 const presets = [
-  { value: "every_day", label: "Every day" },
-  { value: "weekdays", label: "Weekdays" },
+  { value: "every_day", label: DAY_LABELS.every_day },
+  { value: "weekdays", label: DAY_LABELS.weekdays },
   { value: "custom", label: "Choose days" },
 ];
 
@@ -147,7 +147,7 @@ export function StandingWatchConditionFields(props: Props) {
                             <For each={WEEKDAYS}>{day =>
                               <DenCheckbox checked={days().includes(day)}
                                 onChange={event => setDays(event.currentTarget.checked ? [...days(), day] : days().filter(d => d !== day))}>
-                                {day.charAt(0).toUpperCase() + day.slice(1)}
+                                {DAY_LABELS[day]}
                               </DenCheckbox>
                             }</For>
                           </div>
