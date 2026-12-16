@@ -204,17 +204,6 @@ func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEnt
 	if slot.noTagger {
 		return tagParseResult{noTagger: true}
 	}
-	if group, _ := ctx.Value(analysisKey{}).(*analysisScope); !retainTree && group != nil {
-		var facts TreeFacts
-		err := group.borrow(ctx, entry, src, slot, scope, nil, func(_ *gotreesitter.Tree, f TreeFacts) error { facts = f; return nil })
-		if err == nil {
-			return tagParseResult{facts: facts}
-		}
-		if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
-			return tagParseResult{failure: failure}
-		}
-		return tagParseResult{failure: parseFailure(err, entry.Name, len(src))}
-	}
 	tree, err := tsparse.Parse(ctx, slot.language, src, tsparse.Analysis)
 	if err != nil {
 		return tagParseResult{failure: parseFailure(err, entry.Name, len(src))}
