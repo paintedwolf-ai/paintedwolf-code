@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/config"
@@ -139,29 +138,16 @@ func (c SelectorCatalog) members(term map[string]any) ([]string, error) {
 		if slices.ContainsFunc(groups, func(group []string) bool { return !slices.Contains(group, name) }) {
 			continue
 		}
-		if argument == "" || acceptsArgument(entry.Schema, argument, required) {
-			matches = append(matches, name)
+		if argument != "" {
+			facts, ok := entry.DeclaredArgument(argument)
+			if !ok || facts.ThroughItems || required && !facts.Required {
+				continue
+			}
 		}
+		matches = append(matches, name)
 	}
 	if len(matches) == 0 {
 		return nil, fmt.Errorf("no callable tool matches")
 	}
 	return matches, nil
-}
-
-func acceptsArgument(schema map[string]any, path string, required bool) bool {
-	for _, name := range strings.Split(path, ".") {
-		if required {
-			keys, _ := schema["required"].([]any)
-			if !slices.Contains(keys, any(name)) {
-				return false
-			}
-		}
-		properties, _ := schema["properties"].(map[string]any)
-		schema, _ = properties[name].(map[string]any)
-		if schema == nil {
-			return false
-		}
-	}
-	return true
 }

@@ -2,24 +2,42 @@ package toolschema
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
-// checkPathArguments requires every declared path argument to name a schema
-// property, with EgressItems standing for array elements.
+// ArgumentPath records how a schema declares an argument.
+type ArgumentPath struct {
+	Required     bool
+	ThroughItems bool
+}
+
+// DeclaredArgument follows explicit properties and array item segments.
+func (e Entry) DeclaredArgument(path string) (ArgumentPath, bool) {
+	node := e.Schema
+	facts := ArgumentPath{Required: true}
+	for _, segment := range strings.Split(path, ".") {
+		if segment == EgressItems {
+			facts.ThroughItems = true
+			facts.Required = false
+			node, _ = node["items"].(map[string]any)
+		} else {
+			keys, _ := node["required"].([]any)
+			facts.Required = facts.Required && slices.Contains(keys, any(segment))
+			props, _ := node["properties"].(map[string]any)
+			node, _ = props[segment].(map[string]any)
+		}
+		if node == nil {
+			return ArgumentPath{}, false
+		}
+	}
+	return facts, true
+}
+
 func (e Entry) checkPathArguments() error {
 	for _, path := range e.PathArguments {
-		node := e.Schema
-		for _, segment := range strings.Split(path, ".") {
-			if segment == EgressItems {
-				node, _ = node["items"].(map[string]any)
-			} else {
-				props, _ := node["properties"].(map[string]any)
-				node, _ = props[segment].(map[string]any)
-			}
-			if node == nil {
-				return fmt.Errorf("path_arguments: %q is not a schema argument", path)
-			}
+		if _, ok := e.DeclaredArgument(path); !ok {
+			return fmt.Errorf("path_arguments: %q is not a schema argument", path)
 		}
 	}
 	return nil

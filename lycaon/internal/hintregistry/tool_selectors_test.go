@@ -67,6 +67,22 @@ func TestSelectorMembershipDrivesDispatch(t *testing.T) {
 	check("second", "other")
 	terms = append(terms, map[string]any{"class": "readers", "argument": "handle"})
 	check("first", "second", "other")
+	for name, entry := range catalog.Schemas {
+		child := map[string]any{"properties": map[string]any{"identifier": map[string]any{"type": "string"}}}
+		if name != "other" {
+			child["required"] = []any{"identifier"}
+		}
+		props := entry.Schema["properties"].(map[string]any)
+		props["payload"] = child
+		props["records"] = map[string]any{"items": child}
+		if name != "first" {
+			entry.Schema["required"] = []any{"payload"}
+		}
+	}
+	terms = []any{map[string]any{"argument": "payload.identifier", "required": true}}
+	check("second")
+	terms = []any{map[string]any{"argument": "payload.identifier"}}
+	check("first", "second", "other")
 	mixed := maps.Clone(rule)
 	mixed["selector"] = map[string]any{"tools": []string{"other"}, "x-paintedwolf-tools": terms}
 	if err := catalog.Lower(mixed); err == nil {
@@ -75,6 +91,7 @@ func TestSelectorMembershipDrivesDispatch(t *testing.T) {
 	for _, bad := range []any{
 		nil, []any{}, []any{nil},
 		[]any{map[string]any{"argument": "absent"}},
+		[]any{map[string]any{"argument": "records.[].identifier"}},
 		[]any{map[string]any{"required": true}},
 		[]any{map[string]any{"class": "unknown"}},
 		[]any{map[string]any{"class": "readers", "unknown": false}},
