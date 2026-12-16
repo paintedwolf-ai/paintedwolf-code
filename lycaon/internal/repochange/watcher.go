@@ -240,17 +240,23 @@ func (w *worktreeWatcher) forgetRemovedTree(path string) {
 		if watched != path && !strings.HasPrefix(watched, prefix) {
 			continue
 		}
-		_ = w.watcher.Remove(watched)
-		delete(w.watched, watched)
-		delete(w.watchOwners, watched)
-		w.refs.forget(watched)
-		w.spent -= cost
-		w.budget.Give(cost)
-		if watched == w.root {
-			w.rootWatchRemoved = true
-		}
+		w.removeWatchLocked(watched, cost)
 	}
 	w.cred.forgetTree(path, prefix)
+}
+
+// removeWatchLocked drops one physical watch and returns its descriptor cost.
+func (w *worktreeWatcher) removeWatchLocked(watched string, cost int) {
+	_ = w.watcher.Remove(watched)
+	delete(w.watched, watched)
+	delete(w.watchOwners, watched)
+	w.cred.deleteWatchedInfo(watched)
+	w.refs.forget(watched)
+	w.spent -= cost
+	w.budget.Give(cost)
+	if watched == w.root {
+		w.rootWatchRemoved = true
+	}
 }
 
 // Zero truncation clears the shortfall and re-arms its warning.

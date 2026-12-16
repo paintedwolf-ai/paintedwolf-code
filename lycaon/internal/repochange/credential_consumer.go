@@ -80,9 +80,11 @@ func (s *credentialWatchState) forgetTree(path, prefix string) {
 	}
 }
 
-// maxTrackedCredMissing bounds per-watcher missing-path bookkeeping while
-// preserving exact shortfall counts via credMissingOverflow.
-const maxTrackedCredMissing = 8192
+// maxTrackedCredMissing bounds per-watcher missing-path bookkeeping. No more
+// directories than the watch budget can ever be registered, so naming more
+// missing paths than that would not let coverage recover any sooner; the
+// overflow counters keep the shortfall exact.
+const maxTrackedCredMissing = descriptors.MaxWatchDirectories
 
 // watchStartup tracks whether a bound watcher is still reserving its opening
 // cut or waiting for its opening resync publication to finish.
@@ -725,51 +727,29 @@ func (w *worktreeWatcher) releaseSubtreeFor(path string, consumer watchConsumers
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	prefix := path + string(os.PathSeparator)
-	for watched, cost := range w.watched {
-		if watched != path && !strings.HasPrefix(watched, prefix) {
-			continue
-		}
-		owners := w.consumersOfLocked(watched) &^ consumer
-		if owners != 0 {
-			if w.watchOwners == nil {
-				w.watchOwners = map[string]watchConsumers{}
-			}
-			w.watchOwners[watched] = owners
-			continue
-		}
-		_ = w.watcher.Remove(watched)
-		delete(w.watched, watched)
-		delete(w.watchOwners, watched)
-		w.cred.deleteWatchedInfo(watched)
-		w.refs.forget(watched)
-		w.spent -= cost
-		w.budget.Give(cost)
-		if watched == w.root {
-			w.rootWatchRemoved = true
-		}
-	}
+	w.releaseLocked(consumer, func(watched string) bool {
+		return watched == path || strings.HasPrefix(watched, prefix)
+	})
 }
 
 func (w *worktreeWatcher) releaseConsumerLocked(consumer watchConsumers) {
+	w.releaseLocked(consumer, func(string) bool { return true })
+}
+
+func (w *worktreeWatcher) releaseLocked(consumer watchConsumers, match func(string) bool) {
 	for watched, cost := range w.watched {
-		owners := w.consumersOfLocked(watched) &^ consumer
-		if owners != 0 {
-			if w.watchOwners == nil {
-				w.watchOwners = map[string]watchConsumers{}
-			}
-			w.watchOwners[watched] = owners
+		if !match(watched) {
 			continue
 		}
-		_ = w.watcher.Remove(watched)
-		delete(w.watched, watched)
-		delete(w.watchOwners, watched)
-		w.cred.deleteWatchedInfo(watched)
-		w.refs.forget(watched)
-		w.spent -= cost
-		w.budget.Give(cost)
-		if watched == w.root {
-			w.rootWatchRemoved = true
+		owners := w.consumersOfLocked(watched) &^ consumer
+		if owners == 0 {
+			w.removeWatchLocked(watched, cost)
+			continue
 		}
+		if w.watchOwners == nil {
+			w.watchOwners = map[string]watchConsumers{}
+		}
+		w.watchOwners[watched] = owners
 	}
 }
 
