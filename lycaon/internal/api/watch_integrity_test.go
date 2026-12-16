@@ -80,7 +80,7 @@ func TestWatchInvalidRequestsPreserveRevisionAndProposal(t *testing.T) {
 	testutil.FailErr(t, "decode keep", json.Unmarshal(rec.Body.Bytes(), &kept))
 	sw := kept.StandingWatch
 	detail := projectPath + "/" + sw.WatchID
-	rec = env.doJSON(t, http.MethodPatch, detail, wire.UpdateStandingWatchRequest{Revision: sw.Revision, State: new("paused")})
+	rec = env.doJSON(t, http.MethodPatch, detail, wire.UpdateStandingWatchRequest{Revision: sw.Revision, State: new(wire.StandingWatchUpdateState("paused"))})
 	assertErrorResponse(t, rec, http.StatusBadRequest, "invalid_request")
 	rec = env.doJSON(t, http.MethodPost, detail+"/run", map[string]any{"revision": "invalid"})
 	if rec.Code != http.StatusBadRequest {

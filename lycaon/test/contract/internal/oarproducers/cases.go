@@ -399,6 +399,7 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 				Facts: []string{
 					"paintedwolf.python_outside_attempts",
 					"paintedwolf.python_outside_paths_display",
+					"paintedwolf.python_outside_withheld",
 					"paintedwolf.python_folders_display",
 				},
 				Values: []any{int32(0), int32(1)},
@@ -917,6 +918,7 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 					"python_outside_read_route": o.pythonOutsideRoute,
 				})
 				gc.ObservationData["python_outside_paths_display"] = `"/etc/hosts"`
+				gc.ObservationData["python_outside_withheld"] = false
 				gc.ObservationData["python_folders_display"] = "$repo"
 				return nil
 			})

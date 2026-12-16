@@ -17,7 +17,7 @@ func watchChoiceError(field, message string) error {
 
 func resolveWatchExecution(ctx context.Context, b *serveBuilder, sw watch.StandingWatch) (string, error) {
 	model := sw.ModelID
-	if sw.Target.Kind == "existing_chat" {
+	if sw.Target.Kind == api.StandingWatchTargetKindExistingChat {
 		if b.storage.Sessions == nil || b.storage.Sessions.Sessions == nil {
 			return "", watchChoiceError("target.session_id", "choose an available project chat")
 		}
@@ -87,7 +87,7 @@ func watchWorkflow(ctx context.Context, ambient *workflow.Ambient, projectDir, s
 }
 
 func attachWatchWorkflow(ctx context.Context, ambient *workflow.Ambient, sessionID string, sw watch.StandingWatch) error {
-	if sw.Target.Kind == "existing_chat" || sw.WorkflowID == "" || sw.WorkflowID == api.DefaultWorkflowID {
+	if sw.Target.Kind == api.StandingWatchTargetKindExistingChat || sw.WorkflowID == "" || sw.WorkflowID == api.DefaultWorkflowID {
 		_, err := ambient.EnsureSessionWorkflow(ctx, sessionID)
 		return err
 	}

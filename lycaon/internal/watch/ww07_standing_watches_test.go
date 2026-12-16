@@ -90,7 +90,7 @@ func newWW07StandingHarness(t *testing.T, start time.Time) *ww07StandingHarness 
 		targetBusy:    map[string]bool{},
 		targetMissing: map[string]bool{},
 	}
-	h.attachStore(NewStore(sqlDB, clock))
+	h.attachStore(NewStore(sqlDB, clock, ProjectRootAuthority(sqlDB)))
 	return h
 }
 
@@ -181,7 +181,7 @@ func (h *ww07StandingHarness) attachStore(store *Store) {
 
 func (h *ww07StandingHarness) restartStore(ctx context.Context) {
 	h.t.Helper()
-	h.attachStore(NewStore(h.db, h.clock))
+	h.attachStore(NewStore(h.db, h.clock, ProjectRootAuthority(h.db)))
 	testutil.FailErr(h.t, "recover restarted store", h.store.Recover(ctx))
 }
 

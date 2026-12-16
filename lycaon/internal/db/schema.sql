@@ -5559,6 +5559,8 @@ CREATE TABLE watch_deliveries (
     worker_job_id TEXT REFERENCES worker_jobs(id) ON DELETE CASCADE,
     destination_kind TEXT NOT NULL CHECK (destination_kind IN ('request','lease','final_receipt','ambient_wake')),
     destination_id TEXT NOT NULL CHECK (destination_id != ''),
+    request_attempt_id TEXT CHECK (request_attempt_id IS NULL OR (destination_kind = 'request' AND request_attempt_id != '')),
+    request_iteration INTEGER CHECK ((request_iteration IS NULL) = (request_attempt_id IS NULL)),
     match_ids_json TEXT NOT NULL CHECK (json_valid(match_ids_json)),
     watch_ids_json TEXT NOT NULL CHECK (json_valid(watch_ids_json)),
     payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),

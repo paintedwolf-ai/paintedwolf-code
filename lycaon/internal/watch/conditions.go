@@ -20,20 +20,56 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-var allWatchConditionKinds = map[string]bool{
-	"next_worker_done":        true,
-	"all_workers_idle":        true,
-	"overlay_promote_pending": true,
-	"worker_decision_needed":  true,
-	"worker_failed":           true,
-	"scan_done":               true,
-	"process_done":            true,
-	"process_output":          true,
-	"http_ready":              true,
-	"port_ready":              true,
-	"file_change":             true,
-	"git_ref":                 true,
-	"timer":                   true,
+// conditionKindTraits declares each watch condition kind once. rootBound kinds
+// observe a project folder and need a root grant; standing kinds may run
+// unattended as standing watches.
+type conditionKindTraits struct {
+	rootBound bool
+	standing  bool
+}
+
+var allWatchConditionKinds = map[string]conditionKindTraits{
+	"next_worker_done":        {},
+	"all_workers_idle":        {},
+	"overlay_promote_pending": {},
+	"worker_decision_needed":  {},
+	"worker_failed":           {},
+	"scan_done":               {},
+	"process_done":            {},
+	"process_output":          {},
+	"http_ready":              {},
+	"port_ready":              {},
+	"file_change":             {rootBound: true, standing: true},
+	"git_ref":                 {rootBound: true, standing: true},
+	"timer":                   {standing: true},
+}
+
+func isWatchConditionKind(kind string) bool {
+	_, ok := allWatchConditionKinds[kind]
+	return ok
+}
+
+func conditionNeedsRootGrant(kind string) bool { return allWatchConditionKinds[kind].rootBound }
+
+// NeedsRootGrant reports whether any condition reads a granted root, so the
+// owner's current roots must cover the registration.
+func (r Registration) NeedsRootGrant() bool { return hasStandingSourceCondition(r.Conditions) }
+
+func conditionStandingEligible(kind string) bool { return allWatchConditionKinds[kind].standing }
+
+// standingConditionKindList renders the standing-eligible kinds for rejection reasons.
+func standingConditionKindList() string {
+	kinds := make([]string, 0, len(allWatchConditionKinds))
+	for kind, traits := range allWatchConditionKinds {
+		if traits.standing {
+			kinds = append(kinds, kind)
+		}
+	}
+	sort.Strings(kinds)
+	if len(kinds) < 2 {
+		return strings.Join(kinds, "")
+	}
+	return strings.Join(kinds[:len(kinds)-1], ", ") + ", or " + kinds[len(kinds)-1]
 }
 
 var validCalendarWeekdays = map[string]bool{
@@ -71,7 +107,7 @@ func parseConditionsArg(raw any, now, effectiveExpiry time.Time, deps ToolDeps, 
 		if !ok || kind == "" {
 			return nil, invalidField(prefix+".kind", "condition kind is required")
 		}
-		if kind == ConditionWatchMatch || kind == "program_done" || !allWatchConditionKinds[kind] {
+		if kind == ConditionWatchMatch || kind == "program_done" || !isWatchConditionKind(kind) {
 			return nil, invalidField(prefix+".kind", fmt.Sprintf("condition kind %q is not valid for watch", kind))
 		}
 		if allowed != nil && !allowed[kind] {
@@ -96,7 +132,7 @@ func allowedConditionsForCall(profiles map[string]map[string]bool, profileID str
 		if !v {
 			continue
 		}
-		if rootless && (k == "file_change" || k == "git_ref") {
+		if rootless && conditionNeedsRootGrant(k) {
 			continue
 		}
 		out[k] = true
@@ -524,8 +560,8 @@ func parseStandingDraftArg(raw any, conditions []awaitstore.Condition, delivery 
 		return nil, invalidDraft("standing watch drafts force delivery=collect and cannot use delivery=wake", "standing", "delivery")
 	}
 	for i, cond := range conditions {
-		if cond.Kind != "timer" && cond.Kind != "git_ref" && cond.Kind != "file_change" {
-			return nil, invalidDraft("standing drafts allow only timer, git_ref, or file_change conditions", "standing", fmt.Sprintf("conditions.%d.kind", i))
+		if !conditionStandingEligible(cond.Kind) {
+			return nil, invalidDraft("standing drafts allow only "+standingConditionKindList()+" conditions", "standing", fmt.Sprintf("conditions.%d.kind", i))
 		}
 		if cond.Kind == "file_change" && cond.IncludeOwn {
 			return nil, invalidDraft("standing file_change watches cannot set include_own", "standing", fmt.Sprintf("conditions.%d.include_own", i))

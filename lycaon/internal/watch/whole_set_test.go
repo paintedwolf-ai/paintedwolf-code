@@ -29,7 +29,7 @@ func bumpWatchParentGen(t *testing.T, database *db.Store, parentID string) int64
 func TestAllWorkersIdleWatchRespectsInterruptsAndUnknown(t *testing.T) {
 	database := testdbfixture.Open(t, "watch_whole_set.db")
 	testdbseed.InsertSession(t, database, "parent-w1", testdbseed.DefaultProjectID)
-	store := NewStore(database, nil)
+	store := NewStore(database, nil, ProjectRootAuthority(database))
 	ctx := t.Context()
 	expires := time.Now().UTC().Add(5 * time.Minute)
 
@@ -151,7 +151,7 @@ func TestAllWorkersIdleWatchRespectsInterruptsAndUnknown(t *testing.T) {
 func TestAllWorkersIdleWatchGenerationGuardInitialAndRescanRaces(t *testing.T) {
 	database := testdbfixture.Open(t, "watch_gen_race.db")
 	testdbseed.InsertSession(t, database, "parent-gen-race", testdbseed.DefaultProjectID)
-	store := NewStore(database, nil)
+	store := NewStore(database, nil, ProjectRootAuthority(database))
 	ctx := t.Context()
 	owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-gen-race"}
 	expires := time.Now().UTC().Add(5 * time.Minute)
@@ -270,7 +270,7 @@ func TestAllWorkersIdleWatchGenerationGuardInitialAndRescanRaces(t *testing.T) {
 func TestAllWorkersIdleBusyToIdleRegistrationRace(t *testing.T) {
 	database := testdbfixture.Open(t, "watch_busy_to_idle_race.db")
 	testdbseed.InsertSession(t, database, "parent-busy-idle", testdbseed.DefaultProjectID)
-	store := NewStore(database, nil)
+	store := NewStore(database, nil, ProjectRootAuthority(database))
 	ctx := t.Context()
 	owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-busy-idle"}
 	expires := time.Now().UTC().Add(5 * time.Minute)
@@ -324,7 +324,7 @@ func TestAllWorkersIdleBusyToIdleRegistrationRace(t *testing.T) {
 func TestAllWorkersIdleDelayedOldBusyAndInterruptNeverRearmCursor(t *testing.T) {
 	database := testdbfixture.Open(t, "watch_delayed_rearm.db")
 	testdbseed.InsertSession(t, database, "parent-delayed-rearm", testdbseed.DefaultProjectID)
-	store := NewStore(database, nil)
+	store := NewStore(database, nil, ProjectRootAuthority(database))
 	ctx := t.Context()
 	owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-delayed-rearm"}
 	expires := time.Now().UTC().Add(5 * time.Minute)

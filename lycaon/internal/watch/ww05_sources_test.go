@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -38,7 +39,7 @@ func openWW05WatchStore(t *testing.T, start time.Time) (*Store, *ww02ManualClock
 	testdbseed.InsertSession(t, database, "session-1", testdbseed.DefaultProjectID)
 	testdbseed.InsertSession(t, database, "session-2", testdbseed.DefaultProjectID)
 	clk := newWW02ManualClock(start)
-	store := NewStore(database, clk)
+	store := NewStore(database, clk, ProjectRootAuthority(database))
 	owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
 	return store, clk, database, owner
 }
@@ -165,7 +166,7 @@ func TestWW05_C14_ProcessOutputCursorBurstWrapAndHostTrailer(t *testing.T) {
 	}
 
 	// Collect and commit burst before testing retention wrap.
-	b1, has1, err := ReserveCollectBatch(t.Context(), store, owner, "req:c14:burst")
+	b1, has1, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:c14:burst"})
 	testutil.FailErr(t, "collect c14 burst", err)
 	if !has1 {
 		t.Fatal("expected collected burst batch")
@@ -197,7 +198,7 @@ func TestWW05_C14_ProcessOutputCursorBurstWrapAndHostTrailer(t *testing.T) {
 	}
 
 	// Drain wDefault pending wrap match before testing silent exit.
-	b2, has2, err := ReserveCollectBatch(t.Context(), store, owner, "req:c14:wrap")
+	b2, has2, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:c14:wrap"})
 	testutil.FailErr(t, "collect c14 wrap", err)
 	if !has2 {
 		t.Fatal("expected collected wrap batch")
@@ -401,7 +402,7 @@ func TestWW05_C15_FileAttributionIncludeOwn(t *testing.T) {
 
 func collectWW05FileAttribution(t *testing.T, store *Store, owner Owner, watchHandle string) []map[string]any {
 	t.Helper()
-	batch, hasBatch, err := ReserveCollectBatch(t.Context(), store, owner, "req:c15:actors")
+	batch, hasBatch, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:c15:actors"})
 	testutil.FailErr(t, "collect c15 attribution batch", err)
 	if !hasBatch {
 		t.Fatal("expected collected attribution batch")
@@ -465,7 +466,7 @@ func TestWW05_C15_OverlayGlobSymlinkNoUI(t *testing.T) {
 	clk.Advance(SamplerMinInterval)
 	testutil.FailErr(t, "reconcile reappear", store.AdvanceDue(t.Context()))
 
-	lifeBatch, hasLife, err := ReserveCollectBatch(t.Context(), store, coordOwner, "req:c15:life")
+	lifeBatch, hasLife, err := ReserveCollectBatch(t.Context(), store, coordOwner, inject.WatchDestination{Key: "req:c15:life"})
 	testutil.FailErr(t, "collect lifecycle batch", err)
 	if !hasLife || len(lifeBatch.Matches) != 4 {
 		t.Fatalf("expected 4 lifecycle matches (create, rename, delete, reappear), got %d", len(lifeBatch.Matches))
@@ -538,7 +539,7 @@ func TestWW05_C15_OverlayGlobSymlinkNoUI(t *testing.T) {
 		}},
 	}
 
-	store.SetAuthorityChecker(checkFixtureRoots(trunkAuth, workerAuth))
+	setTestAuthority(store, checkFixtureRoots(trunkAuth, workerAuth))
 	wTrunkDist, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      coordOwner,
 		Authority:  trunkAuth,
@@ -603,7 +604,7 @@ func TestWW05_C16_GitLoosePackedWorktree(t *testing.T) {
 		Roots:      []WatchRootGrant{{Label: "wtrepo", RootID: "root-wt-git", Path: wtDir, BranchID: "wt-1"}},
 	}
 
-	store.SetAuthorityChecker(checkFixtureRoots(mainAuth, wtAuth))
+	setTestAuthority(store, checkFixtureRoots(mainAuth, wtAuth))
 	wMain, err := store.Register(t.Context(), RegisterRequest{
 		Owner:     owner,
 		Authority: mainAuth,
@@ -681,7 +682,7 @@ func TestWW05_C16_GitLoosePackedWorktree(t *testing.T) {
 	clk.Advance(SamplerMinInterval)
 	testutil.FailErr(t, "reconcile after recover", store.AdvanceDue(t.Context()))
 
-	batch, hasBatch, err := ReserveCollectBatch(t.Context(), store, owner, "req:c16:git")
+	batch, hasBatch, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:c16:git"})
 	testutil.FailErr(t, "collect c16 git matches", err)
 	if !hasBatch {
 		t.Fatal("expected collected git_ref matches")
@@ -810,7 +811,7 @@ func TestWW05_C17_TimersInProcess(t *testing.T) {
 	// Verify anchored repeat has zero drift: advance to 10.370s, collect, then advance 9.630s (total 20.000s).
 	clk.Advance(5*time.Second + 370*time.Millisecond)
 	testutil.FailErr(t, "advance to 10.370s", store.AdvanceDue(t.Context()))
-	b1, has1, err := ReserveCollectBatch(t.Context(), store, owner, "req:c17:t1")
+	b1, has1, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:c17:t1"})
 	testutil.FailErr(t, "collect t1", err)
 	if !has1 {
 		t.Fatal("expected batch at 10.370s")
@@ -829,7 +830,7 @@ func TestWW05_C17_TimersInProcess(t *testing.T) {
 	if rep2Ev["scheduled_at"] != base.Add(20*time.Second).Format(time.RFC3339Nano) {
 		t.Fatalf("tick 2 scheduled_at=%v, want %s", rep2Ev["scheduled_at"], base.Add(20*time.Second).Format(time.RFC3339Nano))
 	}
-	b2, _, err := ReserveCollectBatch(t.Context(), store, owner, "req:c17:t2")
+	b2, _, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:c17:t2"})
 	testutil.FailErr(t, "collect t2", err)
 	testutil.FailErr(t, "commit t2", CommitCollectBatch(t.Context(), store, owner.SessionID, b2.DeliveryID))
 
@@ -840,7 +841,7 @@ func TestWW05_C17_TimersInProcess(t *testing.T) {
 	if vAt, _ := store.Inspect(t.Context(), owner, wAt.Handle); vAt.PendingMatches != 1 || vAt.State != StateTerminal {
 		t.Fatalf("absolute at timer did not fire at +30s: %+v", vAt)
 	}
-	b3, _, err := ReserveCollectBatch(t.Context(), store, owner, "req:c17:t3")
+	b3, _, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:c17:t3"})
 	testutil.FailErr(t, "collect t3", err)
 	testutil.FailErr(t, "commit t3", CommitCollectBatch(t.Context(), store, owner.SessionID, b3.DeliveryID))
 
@@ -861,7 +862,7 @@ func TestWW05_C17_TimersInProcess(t *testing.T) {
 	if jumpEv["tick_count"] != float64(3) || jumpEv["missed_ticks"] != float64(2) {
 		t.Fatalf("unexpected clock jump evidence: %+v", jumpEv)
 	}
-	b4, _, err := ReserveCollectBatch(t.Context(), store, owner, "req:c17:jump")
+	b4, _, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:c17:jump"})
 	testutil.FailErr(t, "collect jump", err)
 	testutil.FailErr(t, "commit jump", CommitCollectBatch(t.Context(), store, owner.SessionID, b4.DeliveryID))
 
@@ -973,9 +974,9 @@ func TestWW05_C18_SourceLossBudgetsAndRevocation(t *testing.T) {
 	// Revoke grant -> Inspect and Collect redact URL + mark Restricted; next probe transitions to source_lost.
 	var revoked atomic.Bool
 	revoked.Store(true)
-	store.SetAuthorityChecker(func(_ context.Context, reg Registration) (bool, string, error) {
+	setTestAuthority(store, func(_ context.Context, reg Registration) (bool, AuthorityReason, error) {
 		if reg.WatchID == wHTTP.WatchID && revoked.Load() {
-			return false, "EGRESS_REVOKED", nil
+			return false, AuthorityReasonSourceUnavailable, nil
 		}
 		return true, "", nil
 	})
@@ -984,7 +985,7 @@ func TestWW05_C18_SourceLossBudgetsAndRevocation(t *testing.T) {
 	if vRev.LatestMatch == nil || !vRev.LatestMatch.Restricted || strings.Contains(string(vRev.LatestMatch.Evidence), srv.URL) {
 		t.Fatalf("revoked inspect leaked URL or missed Restricted flag: %+v", vRev)
 	}
-	revBatch, hasRev, err := ReserveCollectBatch(t.Context(), store, owner, "req:c18:revoked")
+	revBatch, hasRev, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:c18:revoked"})
 	testutil.FailErr(t, "collect revoked http batch", err)
 	if !hasRev {
 		t.Fatal("expected revoked batch")

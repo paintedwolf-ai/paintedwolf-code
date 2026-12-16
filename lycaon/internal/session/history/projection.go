@@ -23,202 +23,40 @@ func (m *Service) Project(ctx context.Context, sess *api.Session) ([]api.Message
 		copy := *sess
 		sess = &copy
 	}
-	rows, snap, eval, hasSnap, err := projectSnapshot(ctx, m, sess, false)
+	rows, snap, eval, err := m.projectSnapshot(ctx, sess, false)
 	if err != nil {
 		return nil, err
 	}
-	if hasSnap {
-		out := applyViewWithSnapshot(ctx, m, sess, rows, snap.View, snap.ViewCurrent)
-		m.continuity.commit(sess.ID, eval)
-		return out, nil
-	}
-	return m.ApplyView(ctx, sess, rows), nil
+	out := m.applyViewWithSnapshot(ctx, sess, rows, snap.View, snap.ViewCurrent)
+	m.continuity.commit(sess.ID, eval)
+	return out, nil
 }
 
 func (m *Service) project(ctx context.Context, sess *api.Session, refresh bool) ([]api.Message, error) {
-	rows, _, eval, hasSnap, err := projectSnapshot(ctx, m, sess, refresh)
+	rows, _, eval, err := m.projectSnapshot(ctx, sess, refresh)
 	if err != nil {
 		return nil, err
 	}
-	if hasSnap {
-		m.continuity.commit(sess.ID, eval)
-	}
+	m.continuity.commit(sess.ID, eval)
 	return rows, nil
 }
 
-func projectSnapshot(ctx context.Context, m *Service, sess *api.Session, refresh bool) ([]api.Message, store.HistorySnapshot, continuityEvaluation, bool, error) {
+func (m *Service) projectSnapshot(ctx context.Context, sess *api.Session, refresh bool) ([]api.Message, store.HistorySnapshot, continuityEvaluation, error) {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.compactionStore == nil) || sess == nil {
-		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, fmt.Errorf("session store and session are required")
+		return nil, store.HistorySnapshot{}, continuityEvaluation{}, fmt.Errorf("session store and session are required")
 	}
 	if refresh && !m.cutoffs.hasSession(sess.ID) {
-		if _, _, err := adoptPendingEnrichment(ctx, m, sess, enrichmentBoundaryColdOpen); err != nil {
-			return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
+		if _, _, err := m.enrichment.adopt(ctx, m.compactionStore, sess, enrichmentBoundaryColdOpen); err != nil {
+			return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
 		}
 	}
 	cfg := m.compactionConfig(ctx, sess)
 	bounds := canonicalTailBounds(cfg)
-	snap, hasSnap, err := readHistorySnapshot(ctx, m, sess, bounds.maxRows)
+	snap, err := m.compactionStore.ReadHistorySnapshot(ctx, sess.ID, bounds.maxRows)
 	if err != nil {
-		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
+		return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
 	}
-	if hasSnap {
-		return projectFromConsistentSnapshot(ctx, m, sess, snap, cfg, refresh)
-	}
-	rows, err := projectFallbackRevalidated(ctx, m, sess, refresh)
-	return rows, store.HistorySnapshot{}, continuityEvaluation{}, false, err
-}
-
-func projectFallbackRevalidated(ctx context.Context, m *Service, sess *api.Session, refresh bool) ([]api.Message, error) {
-	view, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID)
-	if err != nil {
-		return nil, err
-	}
-	if !ok || view.Generation < sess.CompactionGeneration {
-		return m.loadBoundedCanonicalPromptHistory(ctx, sess, refresh)
-	}
-	current, err := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq)
-	if err != nil {
-		return nil, err
-	}
-	if !current {
-		if refresh {
-			m.Schedule(ctx, sess)
-		}
-		return m.loadBoundedCanonicalPromptHistory(ctx, sess, refresh)
-	}
-	// Background publication may advance the caller's session snapshot.
-	sess.CompactionGeneration = view.Generation
-	cfg := m.compactionConfig(ctx, sess)
-	if restored, ok, err := m.restoreCanonicalTail(ctx, sess, view, cfg); err != nil {
-		return nil, err
-	} else if ok {
-		return restored, nil
-	}
-	rows, err := m.loadViewHistory(ctx, sess, view, cfg, refresh)
-	if err != nil {
-		return nil, err
-	}
-	// Bounded revalidation: if a concurrent edit invalidated the view while
-	// reading the tail, fall back immediately to canonical history.
-	stillCurrent, err := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq)
-	if err != nil {
-		return nil, err
-	}
-	if !stillCurrent {
-		if refresh {
-			m.Schedule(ctx, sess)
-		}
-		return m.loadBoundedCanonicalPromptHistory(ctx, sess, refresh)
-	}
-	return rows, nil
-}
-
-// loadViewHistory reads the canonical rows a valid view does not replace, plus
-// the canonical copies of its retained assistant rows for replay fields. Those
-// copies sit before the opener: the rows after it are the contiguous working tail.
-func (m *Service) loadViewHistory(ctx context.Context, sess *api.Session, view *store.CompactionView, cfg compaction.CompactionConfig, refresh bool) ([]api.Message, error) {
-	covered := viewEffectiveCoveredThrough(view, nil)
-	bounds := canonicalTailBounds(cfg)
-	tail, truncated, limitDim, err := m.readCanonicalTailWithLimit(ctx, sess.ID, bounds, viewTailStop(covered, activeTurnAllocation(cfg)))
-	if err != nil {
-		return nil, err
-	}
-	tail, truncated, tailAdvanced := m.cutoffs.holdTail(m.cutoffKey(ctx, sess, cfg, view), sess.ID, tail, truncated, limitDim, bounds)
-	oldest := int64(0)
-	if len(tail) > 0 {
-		oldest = tail[0].Ord
-	}
-	if _, ok := api.LastUserIntentMessage(tail); !ok {
-		if tail, err = withCurrentRequest(ctx, m.sessionStore, m.transcriptStore, sess, tail); err != nil {
-			return nil, err
-		}
-	}
-	workStart, workAdvanced := m.cutoffs.holdWorkingSetWithAdvance(m.cutoffKey(ctx, sess, cfg, view), sess.ID, tail, activeTurnAllocation(cfg))
-	if refresh && (tailAdvanced || workAdvanced) {
-		promoted, ok, adoptErr := adoptPendingEnrichment(ctx, m, sess, enrichmentBoundaryNecessaryCut)
-		if adoptErr != nil {
-			return nil, adoptErr
-		}
-		if ok && promoted != nil {
-			if restored, restoredOK, restErr := m.restoreCanonicalTail(ctx, sess, promoted, cfg); restErr != nil {
-				return nil, restErr
-			} else if restoredOK {
-				return restored, nil
-			}
-			// Recompute tail, working set, and splice coherently from the promoted view.
-			return m.loadViewHistory(ctx, sess, promoted, cfg, false)
-		}
-	}
-	splice := planViewSplice(tail, view, workStart)
-	viewBounds := indexDraftExchanges(view.Messages)
-	var out []api.Message
-	for _, row := range view.Messages {
-		if row.Ord <= 0 || row.Role != api.MessageRoleAssistant || row.CompactedChunk != nil || viewBounds.maxOrdFor(row) > splice.replacedThrough {
-			continue
-		}
-		canonical, err := m.transcriptStore.GetMessage(ctx, sess.ID, row.ID)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, canonical)
-	}
-	if truncated {
-		retained := make([]api.Message, 0, len(out)+len(tail))
-		retained = append(retained, out...)
-		retained = append(retained, tail...)
-		notices, err := tailOmissionNotices(ctx, m.recallAvailable, sess, covered, oldest, retained)
-		if err != nil {
-			return nil, err
-		}
-		if len(notices) > 0 {
-			if refresh {
-				m.Schedule(ctx, sess)
-			}
-			return append(out, insertHistoryCoverageNotices(tail, notices, oldest)...), nil
-		}
-	}
-	return append(out, tail...), nil
-}
-
-func (m *Service) loadBoundedCanonicalPromptHistory(ctx context.Context, sess *api.Session, refresh bool) ([]api.Message, error) {
-	cfg := m.compactionConfig(ctx, sess)
-	bounds := canonicalTailBounds(cfg)
-	history, truncated, limitDim, err := m.readCanonicalTailWithLimit(ctx, sess.ID, bounds, nil)
-	if err != nil {
-		return nil, err
-	}
-	var tailAdvanced bool
-	history, _, tailAdvanced = m.cutoffs.holdTail(m.cutoffKey(ctx, sess, cfg, nil), sess.ID, history, truncated, limitDim, bounds)
-	if refresh && tailAdvanced {
-		promoted, ok, adoptErr := adoptPendingEnrichment(ctx, m, sess, enrichmentBoundaryNecessaryCut)
-		if adoptErr != nil {
-			return nil, adoptErr
-		}
-		if ok && promoted != nil {
-			if restored, restoredOK, restErr := m.restoreCanonicalTail(ctx, sess, promoted, cfg); restErr != nil {
-				return nil, restErr
-			} else if restoredOK {
-				return restored, nil
-			}
-			return m.loadViewHistory(ctx, sess, promoted, cfg, false)
-		}
-	}
-	if len(history) == 0 || history[0].Ord <= 1 {
-		return history, nil
-	}
-	firstTailOrd := history[0].Ord
-	history, err = withCurrentRequest(ctx, m.sessionStore, m.transcriptStore, sess, history)
-	if err != nil {
-		return nil, err
-	}
-	if refresh {
-		m.Schedule(ctx, sess)
-	}
-	notices, err := tailOmissionNotices(ctx, m.recallAvailable, sess, 0, firstTailOrd, history)
-	if err != nil || len(notices) == 0 {
-		return history, err
-	}
-	return insertHistoryCoverageNotices(history, notices, firstTailOrd), nil
+	return m.projectFromConsistentSnapshot(ctx, sess, snap, cfg, refresh)
 }
 
 // Fit assembles prompt history and schedules durable compaction.
@@ -250,10 +88,10 @@ func (m *Service) ApplyView(ctx context.Context, sess *api.Session, history []ap
 	if currentErr != nil || !current {
 		return history
 	}
-	return applyViewWithSnapshot(ctx, m, sess, history, view, true)
+	return m.applyViewWithSnapshot(ctx, sess, history, view, true)
 }
 
-func applyViewWithSnapshot(ctx context.Context, m *Service, sess *api.Session, history []api.Message, view *store.CompactionView, viewCurrent bool) []api.Message {
+func (m *Service) applyViewWithSnapshot(ctx context.Context, sess *api.Session, history []api.Message, view *store.CompactionView, viewCurrent bool) []api.Message {
 	if m == nil || sess == nil || view == nil || !viewCurrent || view.Generation < sess.CompactionGeneration {
 		return history
 	}
@@ -263,12 +101,12 @@ func applyViewWithSnapshot(ctx context.Context, m *Service, sess *api.Session, h
 	if restored, ok := m.applyRestoredReceiverView(ctx, sess, view, history, cfg); ok {
 		return restored
 	}
+	recall := effectiveRecallAvailable(ctx, m.recallAvailable, sess)
 	continuationText := ""
 	if view.Continuation != nil {
 		record := messageview.CloneContinuation(view.Continuation)
 		record.Window = cfg.ModelContextWindow
 		record.Receiver = sess.Model
-		recall := effectiveRecallAvailable(ctx, m.recallAvailable, sess)
 		text, renderErr := compaction.RenderContinuation(ctx, record, recall, 0)
 		if renderErr != nil {
 			sess.CompactionGeneration = origGen
@@ -276,6 +114,18 @@ func applyViewWithSnapshot(ctx context.Context, m *Service, sess *api.Session, h
 		}
 		continuationText = text
 	}
+	workStart := m.cutoffs.holdWorkingSet(m.cutoffKey(ctx, sess, cfg, view), sess.ID, history, activeTurnAllocation(cfg))
+	out, err := spliceView(ctx, history, view, continuationText, workStart, m.recallAvailable != nil && m.recallAvailable(ctx, sess))
+	if err != nil {
+		sess.CompactionGeneration = origGen
+		return history
+	}
+	return out
+}
+
+// spliceView composes the persisted view with canonical rows beyond its
+// replaced range, keeping the request intent and coverage notices in place.
+func spliceView(ctx context.Context, history []api.Message, view *store.CompactionView, continuationText string, workStart int64, recall bool) ([]api.Message, error) {
 	byID := make(map[string]api.Message, len(history))
 	for _, msg := range history {
 		byID[msg.ID] = msg
@@ -286,7 +136,7 @@ func applyViewWithSnapshot(ctx context.Context, m *Service, sess *api.Session, h
 			viewByID[msg.ID] = msg
 		}
 	}
-	splice := planViewSplice(history, view, m.cutoffs.holdWorkingSet(m.cutoffKey(ctx, sess, cfg, view), sess.ID, history, activeTurnAllocation(cfg)))
+	splice := planViewSplice(history, view, workStart)
 	bounds := indexDraftExchanges(history)
 	viewBounds := indexDraftExchanges(view.Messages)
 	var head, older, within []api.Message
@@ -350,11 +200,9 @@ func applyViewWithSnapshot(ctx context.Context, m *Service, sess *api.Session, h
 	combined := append(append(out, within...), tail...)
 	if len(notices) > 0 {
 		effectiveCovered := viewEffectiveCoveredThrough(view, history)
-		recall := m.recallAvailable != nil && m.recallAvailable(ctx, sess)
 		postNotices, noticeErr := postViewOmissionNotices(ctx, recall, notices, effectiveCovered, combined)
 		if noticeErr != nil {
-			sess.CompactionGeneration = origGen
-			return history
+			return nil, noticeErr
 		}
 		if len(postNotices) > 0 {
 			fallbackOrd := int64(0)
@@ -381,7 +229,7 @@ func applyViewWithSnapshot(ctx context.Context, m *Service, sess *api.Session, h
 			combined = insertHistoryCoverageNotices(combined, postNotices, fallbackOrd)
 		}
 	}
-	return api.FilterPromptHistory(combined)
+	return api.FilterPromptHistory(combined), nil
 }
 
 // withCurrentRequest restores the active human opener when it predates the tail.

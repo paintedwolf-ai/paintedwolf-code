@@ -12,6 +12,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -73,7 +74,7 @@ func TestSamplerCapacityIsAtomicAcrossOwnersAndRecovery(t *testing.T) {
 	_, err = register(owner, 2)
 	testutil.FailErr(t, "reserve two slots", err)
 	assertCount(MaxSamplerSubscribers)
-	store = NewStore(database, clock)
+	store = NewStore(database, clock, ProjectRootAuthority(database))
 	testutil.FailErr(t, "recover full sampler", store.Recover(ctx))
 	reg, dir := newWW04ToolRegistry(t, store)
 	testutil.FailErr(t, "seed selector", os.WriteFile(filepath.Join(dir, "tracked.txt"), []byte("baseline"), 0o644))
@@ -110,7 +111,7 @@ func TestSourceAlternativesRepeatAcrossReversalRestartAndConcurrentNotifications
 	for index, value := range []string{"2", "1", "2"} {
 		write(value)
 		if index == 2 {
-			store = NewStore(database, clock)
+			store = NewStore(database, clock, ProjectRootAuthority(database))
 			testutil.FailErr(t, "recover changed sources", store.Recover(ctx))
 		}
 		done := make(chan error, 2)
@@ -166,10 +167,10 @@ func TestRegistrationGapAndRecoveryUseSameProducerFacts(t *testing.T) {
 	if receipt.PendingMatches != 4 {
 		t.Fatalf("subscription did not close producer gaps: %+v", receipt)
 	}
-	store = NewStore(database, clock)
+	store = NewStore(database, clock, ProjectRootAuthority(database))
 	configure(store, false)
 	testutil.FailErr(t, "recover observed sources", store.Recover(ctx))
-	batch, has, err := ReserveCollectBatch(ctx, store, owner, "observe")
+	batch, has, err := ReserveCollectBatch(ctx, store, owner, inject.WatchDestination{Key: "observe"})
 	testutil.FailErr(t, "collect recovered sources", err)
 	if !has || len(batch.Matches) != 4 {
 		t.Fatalf("history leaked or fact replayed: %+v", batch)

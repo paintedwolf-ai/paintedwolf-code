@@ -98,8 +98,8 @@ func (s Settler) RecordPreSpawnRefusal(
 	}
 	occID := PreSpawnRefusalOccurrenceKey(tc.Identity.ToolCallID)
 	rev, rootDigest := sourceledger.VerificationState(settleCtx, tc.Source.Observations, tools.HostWriteRoot(tc))
-	decisionStatus := ""
-	if binding.RunDisposition == "exact" && s.ProgressStore != nil {
+	var decisionStatus api.VerificationDecision
+	if binding.RunDisposition == api.VerificationRunDispositionExact && s.ProgressStore != nil {
 		actual := progress.VerificationArtifact{
 			Kind:     binding.Objective.Artifact.Kind,
 			Identity: rootDigest,
@@ -138,8 +138,7 @@ func (s Settler) RecordPreSpawnRefusal(
 			ToolCallID:           tc.Identity.ToolCallID,
 			ChildReceiptID:       tc.Identity.ToolCallID,
 			RunDisposition:       binding.RunDisposition,
-			ExecutionState:       "unstarted",
-			ObservedVerdict:      "",
+			ExecutionState:       api.VerificationExecutionStateUnstarted,
 			ObjectiveDecision:    decisionStatus,
 			SourceRevision:       rev,
 			SourceRootDigest:     rootDigest,
@@ -243,7 +242,7 @@ func (s Settler) SettleProgram(
 	screenedSubject := ScreenDisplayText(settleCtx, binding.Objective.Artifact.Identity)
 
 	// Related runs NEVER certify the objective.
-	if binding.RunDisposition != "exact" {
+	if binding.RunDisposition != api.VerificationRunDispositionExact {
 		if bindings != nil {
 			_, err := bindings.RecordVerificationSettlement(settleCtx, invocation.VerificationSettlement{
 				ProgramID:            outcome.ProgramID,
@@ -253,8 +252,8 @@ func (s Settler) SettleProgram(
 				TurnID:               binding.Objective.TurnID,
 				ObjectiveID:          binding.Objective.ItemID,
 				ToolCallID:           tc.Identity.ToolCallID,
-				RunDisposition:       "related",
-				ExecutionState:       "executed",
+				RunDisposition:       api.VerificationRunDispositionRelated,
+				ExecutionState:       api.VerificationExecutionStateExecuted,
 				ObservedVerdict:      observedVerdict,
 				ExitCode:             &exitCode,
 				SourceRevision:       rev,
@@ -288,7 +287,9 @@ func (s Settler) evaluateExact(
 	tc tools.ToolContext,
 	outcome TerminalOutcome,
 	sourceRun *tools.SourceRunCapture,
-	occID, detailRef, rev, rootDigest, observedVerdict, screenedDisplay, screenedSubject string,
+	occID, detailRef, rev, rootDigest string,
+	observedVerdict api.VerificationObservedVerdict,
+	screenedDisplay, screenedSubject string,
 	exitCode int,
 ) (invocation.VerificationSettlement, error) {
 	o := binding.Objective
@@ -300,8 +301,8 @@ func (s Settler) evaluateExact(
 		TurnID:               o.TurnID,
 		ObjectiveID:          o.ItemID,
 		ToolCallID:           tc.Identity.ToolCallID,
-		RunDisposition:       "exact",
-		ExecutionState:       "executed",
+		RunDisposition:       api.VerificationRunDispositionExact,
+		ExecutionState:       api.VerificationExecutionStateExecuted,
 		ObservedVerdict:      observedVerdict,
 		ExitCode:             &exitCode,
 		SourceRevision:       rev,
@@ -380,12 +381,12 @@ func (s Settler) evaluateExact(
 	}
 
 	decision := o.Evaluate(actual, obs)
-	satisfied := decision.Status == "verified"
+	satisfied := decision.Status == api.VerificationDecisionVerified
 	settlement.AssertionSatisfied = &satisfied
 	if o.Predicate.Kind == "suite" && !satisfied && childExit == 0 && (decision.Reason == "no_tests_executed" || decision.Reason == "assertion_not_executed") {
-		settlement.ObservedVerdict = "unverifiable"
-	} else if decision.Status == "skipped" {
-		settlement.ObservedVerdict = "skipped"
+		settlement.ObservedVerdict = api.VerificationObservedVerdictUnverifiable
+	} else if decision.Status == api.VerificationDecisionSkipped {
+		settlement.ObservedVerdict = api.VerificationObservedVerdictSkipped
 	}
 	applied, applyErr := s.ProgressStore.Apply(ctx, o.SessionID, progress.Mutation{}, progress.ApplyOptions{
 		CurrentArtifact: actual,
@@ -403,24 +404,24 @@ func (s Settler) evaluateExact(
 	return settlement, nil
 }
 
-func settlementObservedVerdict(sourceRun *tools.SourceRunCapture, outcome TerminalOutcome) string {
+func settlementObservedVerdict(sourceRun *tools.SourceRunCapture, outcome TerminalOutcome) api.VerificationObservedVerdict {
 	if sourceRun != nil {
 		switch sourceRun.Verdict {
 		case api.SourceVerdictPassed:
-			return "passed"
+			return api.VerificationObservedVerdictPassed
 		case api.SourceVerdictFailed:
-			return "failed"
+			return api.VerificationObservedVerdictFailed
 		case api.SourceVerdictUnverifiable:
-			return "unverifiable"
+			return api.VerificationObservedVerdictUnverifiable
 		}
 	}
 	if outcome.RefusalCode != "" || outcome.State == "interrupted" || outcome.State == "rejected" {
-		return "unverifiable"
+		return api.VerificationObservedVerdictUnverifiable
 	}
 	if outcome.Status == 0 && outcome.NonzeroCount == 0 {
-		return "passed"
+		return api.VerificationObservedVerdictPassed
 	}
-	return "failed"
+	return api.VerificationObservedVerdictFailed
 }
 
 func usableDetailRef(outcome TerminalOutcome) string {

@@ -2,7 +2,6 @@ package history
 
 import (
 	"context"
-	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -28,7 +27,10 @@ type Transcript interface {
 	ReadSourceTurn(ctx context.Context, id string, number int) (messageview.SourceTurn, error)
 }
 
+// Compaction is the compaction store. Every projection reads one consistent
+// history snapshot from it.
 type Compaction interface {
+	store.HistorySnapshotReader
 	CompactionViewCurrent(ctx context.Context, sessionID string, coveredThroughOrd int64, coveredThroughID string, sourceSeq int64) (bool, error)
 	GetChunkProjection(ctx context.Context, sessionID, messageID string) (messageview.ChunkProjection, bool, error)
 	GetCompactionAttempt(ctx context.Context, sessionID string) (messageview.CompactionAttempt, bool, error)
@@ -44,25 +46,24 @@ type Compaction interface {
 
 // Service projects bounded history and schedules durable compaction.
 type Service struct {
-	sessionStore       Sessions
-	transcriptStore    Transcript
-	compactionStore    Compaction
-	Gate               *lifecycle.State
-	Workspace          *sessionscope.Service
-	Limits             *limits.Service
-	Compactor          compaction.ContextCompactor
-	Runner             *Runner
-	router             *llm.StaticModelRouter
-	dataDir            string
-	scratch            *scratch.Folders
-	calibration        scopedstore.LRU[tokenCalibration]
-	synthesisAttempts  scopedstore.LRU[synthesisSource]
-	enrichmentAdoption scopedstore.LRU[enrichmentAdoptionState]
-	enrichmentSeq      atomic.Int64
-	cutoffs            cutoffTracker
-	continuity         continuityTracker
-	adoptions          adoptionLog
-	recallAvailable    func(context.Context, *api.Session) bool
+	sessionStore      Sessions
+	transcriptStore   Transcript
+	compactionStore   Compaction
+	Gate              *lifecycle.State
+	Workspace         *sessionscope.Service
+	Limits            *limits.Service
+	Compactor         compaction.ContextCompactor
+	Runner            *Runner
+	router            *llm.StaticModelRouter
+	dataDir           string
+	scratch           *scratch.Folders
+	calibration       scopedstore.LRU[tokenCalibration]
+	synthesisAttempts scopedstore.LRU[synthesisSource]
+	enrichment        pendingEnrichment
+	cutoffs           cutoffTracker
+	continuity        continuityTracker
+	adoptions         adoptionLog
+	recallAvailable   func(context.Context, *api.Session) bool
 }
 
 func New(sessionStore Sessions, transcriptStore Transcript, compactionStore Compaction, gate *lifecycle.State, workspace *sessionscope.Service, limits *limits.Service, router *llm.StaticModelRouter, recall func(context.Context, *api.Session) bool) *Service {
@@ -79,7 +80,7 @@ func (m *Service) SetScratch(folders *scratch.Folders) { m.scratch = folders }
 func (m *Service) ForgetSessionState(sessionID string) {
 	m.calibration.Delete(sessionID)
 	m.synthesisAttempts.Delete(sessionID)
-	m.enrichmentAdoption.Delete(sessionID)
+	m.enrichment.forget(sessionID)
 	m.cutoffs.sessions.Delete(sessionID)
 	m.continuity.forget(sessionID)
 	m.adoptions.forget(sessionID)

@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestWW07KeepReviewAndReplay(t *testing.T) {
+func TestStandingKeepReviewAndReplay(t *testing.T) {
 	ctx := t.Context()
 	h := newWW07StandingHarness(t, time.Date(2026, 11, 24, 14, 0, 0, 0, time.UTC))
 	basis, err := h.engine.Create(ctx, h.ownerID, StandingWatchInput{
@@ -63,7 +63,7 @@ func TestWW07KeepReviewAndReplay(t *testing.T) {
 	}
 }
 
-func TestWW07KeepSingleZoneAndCompetingEnd(t *testing.T) {
+func TestStandingKeepSingleZoneAndCompetingEnd(t *testing.T) {
 	h := newWW07StandingHarness(t, time.Date(2026, 11, 24, 14, 0, 0, 0, time.UTC))
 	ctx := t.Context()
 	source := func(name string) string {
@@ -112,7 +112,7 @@ func TestWW07KeepSingleZoneAndCompetingEnd(t *testing.T) {
 	}
 }
 
-func TestWW07ExecutionChoiceAtAdmission(t *testing.T) {
+func TestStandingExecutionChoiceAtAdmission(t *testing.T) {
 	h := newWW07StandingHarness(t, time.Date(2026, 11, 24, 14, 0, 0, 0, time.UTC))
 	ctx := t.Context()
 	model := "mock:priced"
@@ -155,7 +155,7 @@ func TestWW07ExecutionChoiceAtAdmission(t *testing.T) {
 	}
 }
 
-func TestWW07KeptDelayPreservesLaterFoldInstant(t *testing.T) {
+func TestStandingKeptDelayPreservesLaterFoldInstant(t *testing.T) {
 	ctx := t.Context()
 	// 01:00:15 PDT plus 89 minutes reaches 01:29:15 PST on the repeated hour.
 	now := time.Date(2026, 11, 1, 8, 0, 15, 0, time.UTC)

@@ -133,7 +133,7 @@ func TestPendingEnrichmentAdoptedOnInjectedNecessaryCut(t *testing.T) {
 	testutil.FailErr(t, "initial load", err)
 	view1, _, err := sqlStore.Compaction.GetCompactionView(ctx, sess.ID)
 	testutil.FailErr(t, "get baseline", err)
-	_ = claimDiscretionaryAdoption(svc, sess.ID, "prior-episode")
+	_ = svc.enrichment.claimDiscretionary(sess.ID, "prior-episode")
 
 	// Stage valid enrichment behind the held prefix.
 	enriched := messageview.CloneContinuation(view1.Continuation)
@@ -297,7 +297,7 @@ func TestPendingEnrichmentFirstSerializedRequestAtCutAndRollback(t *testing.T) {
 	// Establish active prefix at gen 1 and spend discretionary budget.
 	loaded, err := svc.Load(ctx, sess)
 	testutil.FailErr(t, "initial load", err)
-	_ = claimDiscretionaryAdoption(svc, sess.ID, "prior-ep")
+	_ = svc.enrichment.claimDiscretionary(sess.ID, "prior-ep")
 
 	promotedSummary := "PROMOTED_EXTENDED_COVERAGE_SUMMARY"
 	promotedRecord := &messageview.Continuation{
@@ -383,7 +383,7 @@ func TestRealSynthesisOutOfOrderSameWatermarkMonotonicRevision(t *testing.T) {
 	// real synthesis runs stage into pending_compaction_enrichments.
 	_, err := svc.Load(ctx, sess)
 	testutil.FailErr(t, "initial load", err)
-	_ = claimDiscretionaryAdoption(svc, sess.ID, "prior-ep")
+	_ = svc.enrichment.claimDiscretionary(sess.ID, "prior-ep")
 
 	view1, ok, err := sqlStore.Compaction.GetCompactionView(ctx, sess.ID)
 	testutil.FailErr(t, "get baseline view", err)
@@ -471,7 +471,7 @@ func (f *failingGetPendingCompaction) GetPendingCompactionEnrichment(ctx context
 // TestPendingEnrichmentRestartWithDamagedStageAndRevisionErrorPropagation
 // verifies cold-open restart cleanup of a damaged pending row (reclaiming its
 // unreferenced spill while keeping active view intact) and error propagation
-// from nextEnrichmentRevision.
+// from the enrichment revision clock.
 func TestPendingEnrichmentRestartWithDamagedStageAndRevisionErrorPropagation(t *testing.T) {
 	ctx := t.Context()
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
@@ -540,32 +540,26 @@ func TestPendingEnrichmentRestartWithDamagedStageAndRevisionErrorPropagation(t *
 		t.Fatalf("damaged row spill should have been reclaimed, got err=%v", err)
 	}
 
-	// Verify nextEnrichmentRevision propagates lookup errors instead of swallowing them.
+	// Verify the revision clock propagates lookup errors instead of swallowing them.
 	lookupErr := errors.New("pending lookup storage error")
 	restartedSvc.compactionStore = &failingGetPendingCompaction{Compaction: restartedStore.Compaction, getErr: lookupErr}
-	if _, err := nextEnrichmentRevision(ctx, restartedSvc, sess.ID); !errors.Is(err, lookupErr) {
-		t.Fatalf("nextEnrichmentRevision error = %v, want %v", err, lookupErr)
+	if _, err := restartedSvc.enrichment.nextRevision(ctx, restartedSvc.compactionStore, sess.ID); !errors.Is(err, lookupErr) {
+		t.Fatalf("nextRevision error = %v, want %v", err, lookupErr)
 	}
 }
 
 // TestConsistentSnapshotNecessaryCutPromotesPendingEnrichmentAndHoldsReserve
-// exercises the real SQLite single-snapshot continuity path (ReadHistorySnapshot
-// -> projectFromConsistentSnapshot) together with reserve-qualified cutoff
-// advancement and necessary-cut pending enrichment promotion.
+// exercises the real SQLite single-snapshot projection together with
+// reserve-qualified cutoff advancement and necessary-cut pending enrichment
+// promotion.
 func TestConsistentSnapshotNecessaryCutPromotesPendingEnrichmentAndHoldsReserve(t *testing.T) {
 	ctx := t.Context()
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 65536, 40000, 20000
 	svc, sqlStore, sess, canonical := seedEnrichmentFixture(t, cfg)
 
-	// Confirm the real SQLite store implements HistorySnapshotReader so we are
-	// exercising projectFromConsistentSnapshot directly.
-	if _, ok := sqlStore.Compaction.(store.HistorySnapshotReader); !ok {
-		t.Fatal("expected SQL compaction store to implement HistorySnapshotReader")
-	}
-
-	// Initial Load establishes both cutoff state and continuity state via
-	// the single-snapshot path.
+	// Initial Load establishes both cutoff and continuity state from one
+	// snapshot.
 	_, err := svc.Load(ctx, sess)
 	testutil.FailErr(t, "initial consistent-snapshot load", err)
 	if _, hasPrior := svc.continuity.priorSnapshot(sess.ID); !hasPrior {
@@ -579,7 +573,7 @@ func TestConsistentSnapshotNecessaryCutPromotesPendingEnrichmentAndHoldsReserve(
 	}
 
 	// Spend discretionary budget so a new enrichment waits durably in the stage.
-	_ = claimDiscretionaryAdoption(svc, sess.ID, "prior-ep")
+	_ = svc.enrichment.claimDiscretionary(sess.ID, "prior-ep")
 	deferredFact := "CONSISTENT_SNAPSHOT_PROMOTED_FACT"
 	enriched := messageview.CloneContinuation(view1.Continuation)
 	enriched.SummaryThroughOrd = canonical[len(canonical)-1].Ord
@@ -630,7 +624,7 @@ func TestConsistentSnapshotNecessaryCutPromotesPendingEnrichmentAndHoldsReserve(
 }
 
 func publishTestSynthesis(ctx context.Context, svc *Service, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation) error {
-	chunkRevision, err := nextEnrichmentRevision(ctx, svc, info.ID)
+	chunkRevision, err := svc.enrichment.nextRevision(ctx, svc.compactionStore, info.ID)
 	if err != nil {
 		return err
 	}

@@ -28,6 +28,7 @@ const (
 	MaxConsecutiveFailures      = 3
 	CompletedRetentionWindow    = 30 * 24 * time.Hour
 	MaxCatchupWindow            = 24 * time.Hour
+	RecentRunWindow             = 24 * time.Hour
 	standingTimerPrefix         = "standing-timer:"
 	standingGapPrefix           = "standing-gap:"
 	standingRetryPrefix         = "standing-retry:"
@@ -56,9 +57,12 @@ const (
 	RunMissed           WatchRunStatus = "missed"
 )
 
+// DefaultWorkflowID selects the ambient workflow of the chat a run uses.
+const DefaultWorkflowID = "default"
+
 type StandingTarget struct {
-	Kind      string `json:"kind"`
-	SessionID string `json:"session_id,omitempty"`
+	Kind      api.StandingWatchTargetKind `json:"kind"`
+	SessionID string                      `json:"session_id,omitempty"`
 }
 
 type StandingKeptFrom struct {

@@ -511,7 +511,7 @@ func UpdateRequestToPatch(req wire.UpdateStandingWatchRequest) (StandingWatchPat
 	}
 	patch.Target = watchTargetFromWire(req.Target)
 	patch.RunSpendLimitUSD = watchSpendFromWire(req.RunSpendLimitNanoUsd)
-	if req.State != nil && *req.State == string(StateEnabled) {
+	if req.State != nil && *req.State == wire.StandingWatchUpdateStateEnabled {
 		patch.Enable = true
 	}
 	return patch, nil

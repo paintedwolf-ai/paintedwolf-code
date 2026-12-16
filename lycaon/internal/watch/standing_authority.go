@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ProjectAuthority returns only roots a project watch may observe.
@@ -69,7 +70,7 @@ func boundWatchRoot(auth Authority, id string) (WatchRootGrant, bool) {
 // Covers compares only the selected roots. Renaming a label cannot change a stored binding.
 func (auth Authority) Covers(saved Authority, conditions []awaitstore.Condition, gate *awaitstore.Condition) bool {
 	covers := func(c awaitstore.Condition) bool {
-		if c.Kind != "file_change" && c.Kind != "git_ref" {
+		if !conditionNeedsRootGrant(c.Kind) {
 			return true
 		}
 		old, ok := boundWatchRoot(saved, c.Root)
@@ -169,7 +170,7 @@ func (e *StandingEngine) reviewedWatch(ctx context.Context, q db.DBTX, actor, pr
 // CreateReserved selects exactly the primary project root for a new chat.
 // Existing sessions remain valid after the last folder is detached.
 func verifyNewChatRoot(ctx context.Context, q db.DBTX, projectID string, target StandingTarget) error {
-	if target.Kind != "new_chat" {
+	if target.Kind != api.StandingWatchTargetKindNewChat {
 		return nil
 	}
 	_, err := db.New(q).GetPrimaryProjectRoot(ctx, projectID)

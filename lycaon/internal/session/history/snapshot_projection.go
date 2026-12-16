@@ -142,40 +142,18 @@ func (c *continuityTracker) forget(sessionID string) {
 	c.sessions.Delete(sessionID)
 }
 
-func readHistorySnapshot(ctx context.Context, m *Service, sess *api.Session, maxRows int) (store.HistorySnapshot, bool, error) {
-	reader, ok := m.compactionStore.(store.HistorySnapshotReader)
-	if !ok {
-		return store.HistorySnapshot{}, false, nil
-	}
-	if _, isSQLTranscript := m.transcriptStore.(store.TranscriptRepository); !isSQLTranscript {
-		return store.HistorySnapshot{}, false, nil
-	}
-	snap, err := reader.ReadHistorySnapshot(ctx, sess.ID, maxRows)
-	if err != nil {
-		return store.HistorySnapshot{}, false, err
-	}
-	return snap, true, nil
-}
-
-func renderingAuthorityKey(ctx context.Context, m *Service, sess *api.Session, cfg compaction.CompactionConfig) string {
+func (m *Service) renderingAuthorityKey(ctx context.Context, sess *api.Session, cfg compaction.CompactionConfig) string {
 	recall := effectiveRecallAvailable(ctx, m.recallAvailable, sess)
 	provider, model := m.Model(ctx, sess)
 	return fmt.Sprintf("recall=%t|provider=%s|model=%s|window=%d|hard=%d|target=%d",
 		recall, provider, model, cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens)
 }
 
-func projectFromConsistentSnapshot(
-	ctx context.Context,
-	m *Service,
-	sess *api.Session,
-	snap store.HistorySnapshot,
-	cfg compaction.CompactionConfig,
-	refresh bool,
-) ([]api.Message, store.HistorySnapshot, continuityEvaluation, bool, error) {
-	authority := renderingAuthorityKey(ctx, m, sess, cfg)
+func (m *Service) projectFromConsistentSnapshot(ctx context.Context, sess *api.Session, snap store.HistorySnapshot, cfg compaction.CompactionConfig, refresh bool) ([]api.Message, store.HistorySnapshot, continuityEvaluation, error) {
+	authority := m.renderingAuthorityKey(ctx, sess, cfg)
 	eval, err := m.continuity.evaluate(sess.ID, snap, authority, time.Now().UTC())
 	if err != nil {
-		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
+		return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
 	}
 	if eval.hadPrior && !eval.regressed && eval.decision.ReprojectCanonical {
 		switch eval.decision.State {
@@ -188,88 +166,67 @@ func projectFromConsistentSnapshot(
 			// Retain cutoffs; only boundary loss, covered-source change, or unprovable continuity invalidates them.
 		}
 	}
-	if snap.View == nil || snap.View.Generation < sess.CompactionGeneration {
-		rows, tailAdvanced, err := loadBoundedCanonicalFromSlice(ctx, m, sess, snap.Canonical, snap.CurrentIntentRow, snap.Truncated, cfg, refresh)
-		if err != nil {
-			return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
-		}
-		if refresh && tailAdvanced {
-			if promoted, ok, adoptErr := adoptPendingEnrichment(ctx, m, sess, enrichmentBoundaryNecessaryCut); adoptErr != nil {
-				return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, adoptErr
-			} else if ok && promoted != nil {
-				return reprojectAfterSnapshotPromotion(ctx, m, sess, cfg)
-			}
-		}
-		snap.View = nil
-		snap.ViewCurrent = false
-		return rows, snap, eval, true, nil
-	}
-	if !snap.ViewCurrent {
-		if refresh {
+	usable := snap.View != nil && snap.View.Generation >= sess.CompactionGeneration
+	if !usable || !snap.ViewCurrent {
+		if usable && refresh {
 			m.Schedule(ctx, sess)
 		}
-		rows, tailAdvanced, err := loadBoundedCanonicalFromSlice(ctx, m, sess, snap.Canonical, snap.CurrentIntentRow, snap.Truncated, cfg, refresh)
-		if err != nil {
-			return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
+		rows, advanced, schedule, err := projectCanonicalTail(ctx, &m.cutoffs, m.cutoffKey(ctx, sess, cfg, nil), m.recallAvailable, sess, snap, cfg)
+		if refresh && schedule {
+			m.Schedule(ctx, sess)
 		}
-		if refresh && tailAdvanced {
-			if promoted, ok, adoptErr := adoptPendingEnrichment(ctx, m, sess, enrichmentBoundaryNecessaryCut); adoptErr != nil {
-				return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, adoptErr
-			} else if ok && promoted != nil {
-				return reprojectAfterSnapshotPromotion(ctx, m, sess, cfg)
+		if err != nil {
+			return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
+		}
+		if refresh && advanced {
+			if rows, snap, eval, ok, err := m.reprojectAfterNecessaryCut(ctx, sess, cfg); err != nil || ok {
+				return rows, snap, eval, err
 			}
 		}
 		snap.View = nil
 		snap.ViewCurrent = false
-		return rows, snap, eval, true, nil
+		return rows, snap, eval, nil
 	}
 	// Background publication may advance the caller's session snapshot.
 	sess.CompactionGeneration = snap.View.Generation
 	if restored, ok := restoreCanonicalTailFromCanonical(snap.View, snap.Canonical, snap.CurrentIntentRow, cfg); ok {
-		return restored, snap, eval, true, nil
+		return restored, snap, eval, nil
 	}
-	rows, cutAdvanced, err := loadViewHistoryFromSnapshot(ctx, m, sess, snap, cfg, refresh)
+	rows, advanced, schedule, err := projectViewTail(ctx, &m.cutoffs, m.cutoffKey(ctx, sess, cfg, snap.View), m.recallAvailable, sess, snap, cfg)
+	if refresh && schedule {
+		m.Schedule(ctx, sess)
+	}
 	if err != nil {
-		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
+		return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
 	}
-	if refresh && cutAdvanced {
-		if promoted, ok, adoptErr := adoptPendingEnrichment(ctx, m, sess, enrichmentBoundaryNecessaryCut); adoptErr != nil {
-			return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, adoptErr
-		} else if ok && promoted != nil {
-			return reprojectAfterSnapshotPromotion(ctx, m, sess, cfg)
+	if refresh && advanced {
+		if rows, snap, eval, ok, err := m.reprojectAfterNecessaryCut(ctx, sess, cfg); err != nil || ok {
+			return rows, snap, eval, err
 		}
 	}
-	return rows, snap, eval, true, nil
+	return rows, snap, eval, nil
 }
 
-func reprojectAfterSnapshotPromotion(
-	ctx context.Context,
-	m *Service,
-	sess *api.Session,
-	cfg compaction.CompactionConfig,
-) ([]api.Message, store.HistorySnapshot, continuityEvaluation, bool, error) {
-	bounds := canonicalTailBounds(cfg)
-	newSnap, hasSnap, err := readHistorySnapshot(ctx, m, sess, bounds.maxRows)
+// reprojectAfterNecessaryCut adopts staged enrichment at a cutoff advance and,
+// when one was promoted, projects again from a fresh snapshot.
+func (m *Service) reprojectAfterNecessaryCut(ctx context.Context, sess *api.Session, cfg compaction.CompactionConfig) ([]api.Message, store.HistorySnapshot, continuityEvaluation, bool, error) {
+	promoted, ok, err := m.enrichment.adopt(ctx, m.compactionStore, sess, enrichmentBoundaryNecessaryCut)
+	if err != nil || !ok || promoted == nil {
+		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
+	}
+	snap, err := m.compactionStore.ReadHistorySnapshot(ctx, sess.ID, canonicalTailBounds(cfg).maxRows)
 	if err != nil {
 		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
 	}
-	if hasSnap {
-		return projectFromConsistentSnapshot(ctx, m, sess, newSnap, cfg, false)
-	}
-	rows, err := projectFallbackRevalidated(ctx, m, sess, false)
-	return rows, store.HistorySnapshot{}, continuityEvaluation{}, false, err
+	rows, snap, eval, err := m.projectFromConsistentSnapshot(ctx, sess, snap, cfg, false)
+	return rows, snap, eval, true, err
 }
 
-func loadViewHistoryFromSnapshot(
-	ctx context.Context,
-	m *Service,
-	sess *api.Session,
-	snap store.HistorySnapshot,
-	cfg compaction.CompactionConfig,
-	refresh bool,
-) ([]api.Message, bool, error) {
+// projectViewTail applies held cutoffs to the canonical tail beyond a current
+// view and reports whether a cutoff advanced and whether compaction is due.
+func projectViewTail(ctx context.Context, cutoffs *cutoffTracker, key cutoffKey, recall func(context.Context, *api.Session) bool, sess *api.Session, snap store.HistorySnapshot, cfg compaction.CompactionConfig) ([]api.Message, bool, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	view := snap.View
 	canonical := snap.Canonical
@@ -277,7 +234,7 @@ func loadViewHistoryFromSnapshot(
 	bounds := canonicalTailBounds(cfg)
 	tail, truncated, limitDim := trimCanonicalTailWithLimit(canonical, bounds, viewTailStop(covered, activeTurnAllocation(cfg)))
 	truncated = truncated || (snap.Truncated && len(tail) > 0 && tail[0].Ord > covered+1)
-	tail, truncated, tailAdvanced := m.cutoffs.holdTail(m.cutoffKey(ctx, sess, cfg, view), sess.ID, tail, truncated, limitDim, bounds)
+	tail, truncated, tailAdvanced := cutoffs.holdTail(key, sess.ID, tail, truncated, limitDim, bounds)
 	oldest := int64(0)
 	if len(tail) > 0 {
 		oldest = tail[0].Ord
@@ -285,7 +242,7 @@ func loadViewHistoryFromSnapshot(
 	if _, ok := api.LastUserIntentMessage(tail); !ok && snap.CurrentIntentRow != nil && api.IsUserIntentMessage(*snap.CurrentIntentRow) {
 		tail = messageview.PreserveRequestIntent(tail, []api.Message{*snap.CurrentIntentRow})
 	}
-	workStart, workAdvanced := m.cutoffs.holdWorkingSetWithAdvance(m.cutoffKey(ctx, sess, cfg, view), sess.ID, tail, activeTurnAllocation(cfg))
+	workStart, workAdvanced := cutoffs.holdWorkingSetWithAdvance(key, sess.ID, tail, activeTurnAllocation(cfg))
 	splice := planViewSplice(tail, view, workStart)
 	viewBounds := indexDraftExchanges(view.Messages)
 	byID := make(map[string]api.Message, len(canonical))
@@ -311,60 +268,46 @@ func loadViewHistoryFromSnapshot(
 		retained := make([]api.Message, 0, len(out)+len(tail))
 		retained = append(retained, out...)
 		retained = append(retained, tail...)
-		notices, err := tailOmissionNotices(ctx, m.recallAvailable, sess, covered, oldest, retained)
+		notices, err := tailOmissionNotices(ctx, recall, sess, covered, oldest, retained)
 		if err != nil {
-			return nil, false, err
+			return nil, false, false, err
 		}
 		if len(notices) > 0 {
-			if refresh {
-				m.Schedule(ctx, sess)
-			}
-			return append(out, insertHistoryCoverageNotices(tail, notices, oldest)...), tailAdvanced || workAdvanced, nil
+			return append(out, insertHistoryCoverageNotices(tail, notices, oldest)...), tailAdvanced || workAdvanced, true, nil
 		}
 	}
-	return append(out, tail...), tailAdvanced || workAdvanced, nil
+	return append(out, tail...), tailAdvanced || workAdvanced, false, nil
 }
 
-func loadBoundedCanonicalFromSlice(
-	ctx context.Context,
-	m *Service,
-	sess *api.Session,
-	canonical []api.Message,
-	currentIntent *api.Message,
-	snapshotTruncated bool,
-	cfg compaction.CompactionConfig,
-	refresh bool,
-) ([]api.Message, bool, error) {
+// projectCanonicalTail applies held cutoffs to the canonical tail when no
+// current view covers it and reports whether a cutoff advanced and whether
+// compaction is due.
+func projectCanonicalTail(ctx context.Context, cutoffs *cutoffTracker, key cutoffKey, recall func(context.Context, *api.Session) bool, sess *api.Session, snap store.HistorySnapshot, cfg compaction.CompactionConfig) ([]api.Message, bool, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
+	canonical, currentIntent, snapshotTruncated := snap.Canonical, snap.CurrentIntentRow, snap.Truncated
 	bounds := canonicalTailBounds(cfg)
 	history, truncated, limitDim := trimCanonicalTailWithLimit(canonical, bounds, nil)
 	truncated = truncated || (snapshotTruncated && len(history) > 0 && history[0].Ord > 1)
 	var tailAdvanced bool
-	history, _, tailAdvanced = m.cutoffs.holdTail(m.cutoffKey(ctx, sess, cfg, nil), sess.ID, history, truncated, limitDim, bounds)
+	history, _, tailAdvanced = cutoffs.holdTail(key, sess.ID, history, truncated, limitDim, bounds)
 	if len(history) == 0 {
 		if snapshotTruncated && currentIntent != nil && api.IsUserIntentMessage(*currentIntent) {
-			history = []api.Message{*currentIntent}
-			if refresh {
-				m.Schedule(ctx, sess)
-			}
+			return []api.Message{*currentIntent}, tailAdvanced, true, nil
 		}
-		return history, tailAdvanced, nil
+		return history, tailAdvanced, false, nil
 	}
 	if history[0].Ord <= 1 {
-		return history, tailAdvanced, nil
+		return history, tailAdvanced, false, nil
 	}
 	firstTailOrd := history[0].Ord
 	if currentIntent != nil && api.IsUserIntentMessage(*currentIntent) {
 		history = messageview.PreserveRequestIntent(history, []api.Message{*currentIntent})
 	}
-	if refresh {
-		m.Schedule(ctx, sess)
-	}
-	notices, err := tailOmissionNotices(ctx, m.recallAvailable, sess, 0, firstTailOrd, history)
+	notices, err := tailOmissionNotices(ctx, recall, sess, 0, firstTailOrd, history)
 	if err != nil || len(notices) == 0 {
-		return history, tailAdvanced, err
+		return history, tailAdvanced, true, err
 	}
-	return insertHistoryCoverageNotices(history, notices, firstTailOrd), tailAdvanced, nil
+	return insertHistoryCoverageNotices(history, notices, firstTailOrd), tailAdvanced, true, nil
 }

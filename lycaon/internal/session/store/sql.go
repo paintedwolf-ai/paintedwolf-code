@@ -6,11 +6,13 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/people/peoplestore"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
+	"github.com/lycaon/lycaon/internal/session/store/completioncues"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -77,7 +79,7 @@ type Repositories struct {
 	Transcript         TranscriptRepository
 	Compaction         CompactionRepository
 	Turns              TurnRepository
-	CompletionCues     CompletionCueRepository
+	CompletionCues     completioncue.Store
 	MidTurnNoteRepairs MidTurnNoteRepairRepository
 	Submissions        SubmissionRepository
 	Attachments        AttachmentRepository
@@ -152,7 +154,7 @@ func NewSQL(database db.ReadHandle) *Repositories {
 		Transcript:         transcript,
 		Compaction:         &sqlCompaction{core: core},
 		Turns:              &sqlTurns{core: core},
-		CompletionCues:     &sqlCompletionCues{core: core},
+		CompletionCues:     completioncues.New(database),
 		MidTurnNoteRepairs: &sqlMidTurnNoteRepairs{core: core, transcript: transcript},
 		Submissions:        &sqlSubmissions{core: core},
 		Attachments:        &sqlAttachmentBlobs{core: core},

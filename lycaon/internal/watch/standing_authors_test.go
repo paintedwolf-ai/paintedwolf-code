@@ -15,12 +15,12 @@ import (
 )
 
 func TestStandingAuthorshipAfterTurnRetention(t *testing.T) {
-	for _, kind := range []string{"new_chat", "existing_chat"} {
-		t.Run(kind, func(t *testing.T) {
+	for _, kind := range api.AllStandingWatchTargetKindValues() {
+		t.Run(string(kind), func(t *testing.T) {
 			h := newStandingHarness(t, time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC))
 			ctx := t.Context()
 			target := &watch.StandingTarget{Kind: kind}
-			if kind == "existing_chat" {
+			if kind == api.StandingWatchTargetKindExistingChat {
 				target.SessionID = "chat-1"
 			}
 			ledger := sourceledger.New(h.db, t.TempDir(), sourceledger.Timing{})

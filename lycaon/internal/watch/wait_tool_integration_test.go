@@ -19,7 +19,7 @@ func TestWaitWithWatchMatchModeTimeoutsUntilCompleteAndResume(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "session-1", testdbseed.DefaultProjectID)
 	clock := testutil.NewFakeClock(time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC))
-	watchStore := watch.NewStore(database, clock)
+	watchStore := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	waitStore := &awaitstore.Store{DB: database}
 
 	loop := loopwake.NewLoopEngine()

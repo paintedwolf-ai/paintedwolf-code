@@ -27,7 +27,7 @@ func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api
 			strings.TrimSpace(obj.SessionID) == "" ||
 			strings.TrimSpace(obj.TurnID) == "" ||
 			obj.Artifact.Kind != "source_tree" ||
-			!strings.EqualFold(strings.TrimSpace(row.Verification.Decision.Status), "failed") ||
+			row.Verification.Decision.Status != api.VerificationDecisionFailed ||
 			strings.TrimSpace(row.Verification.Decision.ReceiptID) == "" {
 			continue
 		}
@@ -86,13 +86,9 @@ func hasCurrentFailedSettlement(
 			strings.TrimSpace(s.ObjectiveID) != wantItem {
 			continue
 		}
-		if !strings.EqualFold(strings.TrimSpace(s.RunDisposition), "exact") {
-			continue
-		}
-		if !strings.EqualFold(strings.TrimSpace(s.ExecutionState), "executed") {
-			continue
-		}
-		if !strings.EqualFold(strings.TrimSpace(s.ObjectiveDecision), "failed") {
+		if s.RunDisposition != api.VerificationRunDispositionExact ||
+			s.ExecutionState != api.VerificationExecutionStateExecuted ||
+			s.ObjectiveDecision != api.VerificationDecisionFailed {
 			continue
 		}
 		if strings.TrimSpace(s.ChildReceiptID) != receiptID {

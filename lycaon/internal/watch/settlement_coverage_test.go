@@ -19,7 +19,7 @@ func TestArmedLeaseWakeTimeoutRecoveryAndErrorFormatting(t *testing.T) {
 	testdbseed.InsertSession(t, database, "sess-1", testdbseed.DefaultProjectID)
 
 	clock := testutil.NewFakeClock(now)
-	store := watch.NewStore(database, clock)
+	store := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	var woke []awaitstore.Condition
 	store.SetLeaseWakeHandler(func(_ context.Context, _ awaitstore.Lease, winner awaitstore.Condition) {
 		woke = append(woke, winner)

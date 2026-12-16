@@ -480,7 +480,7 @@ func TestCommandCompletionPresentationClaimsAcrossWaitWatchAndKick(t *testing.T)
 	testdbseed.InsertSession(t, database, "session", testdbseed.DefaultProjectID)
 	now := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
 	clock := testutil.NewFakeClock(now)
-	watches := watch.NewStore(database, clock)
+	watches := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "session"}
 
 	f := &completionFixture{}

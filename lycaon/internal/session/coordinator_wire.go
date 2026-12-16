@@ -64,7 +64,7 @@ func acquireCoordinatorSources(m *Host, store *sessionstore.Repositories, client
 func bindCoordinatorRuntime(m *Host, store *sessionstore.Repositories) {
 	runtime := coordinator.NewRuntime(m.Coordinator.RuntimeDependencies())
 	if store != nil && store.CompletionCues != nil {
-		runtime.CompletionCues().SetStore(completionCueStoreAdapter{repo: store.CompletionCues})
+		runtime.CompletionCues().SetStore(store.CompletionCues)
 	}
 	if m.Verification != nil {
 		cues := runtime.CompletionCues()
@@ -124,28 +124,4 @@ func bindCoordinatorRuntime(m *Host, store *sessionstore.Repositories) {
 
 	m.Coordinator.Profiles = m.Profiles
 	m.Coordinator.ToolPolicy = m.ToolPolicy
-}
-
-type completionCueStoreAdapter struct {
-	repo sessionstore.CompletionCueRepository
-}
-
-func (a completionCueStoreAdapter) GetCompletionCueState(ctx context.Context, sessionID string) (completioncue.DeliveredState, error) {
-	st, err := a.repo.GetCompletionCueState(ctx, sessionID)
-	if err != nil {
-		return completioncue.DeliveredState{}, err
-	}
-	return completioncue.DeliveredState{
-		IntentID:           st.IntentID,
-		OutcomeDelivered:   st.OutcomeDelivered,
-		FinalItemDelivered: st.FinalItemDelivered,
-	}, nil
-}
-
-func (a completionCueStoreAdapter) SaveCompletionCueState(ctx context.Context, sessionID string, state completioncue.DeliveredState) error {
-	return a.repo.SaveCompletionCueState(ctx, sessionID, sessionstore.CompletionCueState{
-		IntentID:           state.IntentID,
-		OutcomeDelivered:   state.OutcomeDelivered,
-		FinalItemDelivered: state.FinalItemDelivered,
-	})
 }

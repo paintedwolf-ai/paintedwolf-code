@@ -1,10 +1,14 @@
 package watch
 
-import "context"
+import (
+	"context"
+
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 // Resolve a copy for this admission so a later project change still applies to an empty override.
 func resolveStandingExecution(ctx context.Context, e *StandingEngine, sw StandingWatch, defaultModel string) (StandingWatch, error) {
-	if sw.Target.Kind == "new_chat" && sw.ModelID == "" {
+	if sw.Target.Kind == api.StandingWatchTargetKindNewChat && sw.ModelID == "" {
 		sw.ModelID = defaultModel
 	}
 	if resolve := e.callbacks().ResolveExecution; resolve != nil {

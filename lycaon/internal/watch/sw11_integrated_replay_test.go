@@ -14,6 +14,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -125,7 +126,7 @@ func TestSW11IntegratedBuildFileWorkerAndRestartWalkthrough(t *testing.T) {
 	if decView.PendingMatches != 1 {
 		t.Fatalf("expected independent pending worker decision receipt, got %+v", decView)
 	}
-	batchDec, hasDec, err := ReserveCollectBatch(t.Context(), store, owner, "req:dec:1")
+	batchDec, hasDec, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:dec:1"})
 	testutil.FailErr(t, "reserve decision batch", err)
 	if !hasDec || len(batchDec.Matches) != 1 || batchDec.Matches[0].SourceKind != "worker_decision_needed" {
 		t.Fatalf("expected worker_decision_needed batch, got %+v", batchDec)
@@ -150,7 +151,7 @@ func TestSW11IntegratedBuildFileWorkerAndRestartWalkthrough(t *testing.T) {
 	testutil.FailErr(t, "write trunk v2 during park", os.WriteFile(filepath.Join(trunkDir, "generated.js"), []byte("bundle-v2\n"), 0o644))
 
 	// Simulated restart clears all in-memory hints over the same durable database.
-	restarted := NewStore(database, clock)
+	restarted := NewStore(database, clock, ProjectRootAuthority(database))
 	var restartedLeaseWakes atomic.Int32
 	var restartedWinner awaitstore.Condition
 	restarted.SetLeaseWakeHandler(func(_ context.Context, _ awaitstore.Lease, winner awaitstore.Condition) {
@@ -188,7 +189,7 @@ func TestSW11IntegratedBuildFileWorkerAndRestartWalkthrough(t *testing.T) {
 		Evidence:     map[string]any{"exit_code": 0},
 	}, nil)
 	testutil.FailErr(t, "settle build watch", err)
-	bBuild, _, err := ReserveCollectBatch(t.Context(), restarted, owner, "req:build:done")
+	bBuild, _, err := ReserveCollectBatch(t.Context(), restarted, owner, inject.WatchDestination{Key: "req:build:done"})
 	testutil.FailErr(t, "reserve build completion", err)
 	testutil.FailErr(t, "commit build completion", CommitCollectBatch(t.Context(), restarted, owner.SessionID, bBuild.DeliveryID))
 
@@ -286,7 +287,7 @@ func TestSW11StalledTurnRecoverySessionReplay(t *testing.T) {
 		t.Fatalf("expected cmd-6 occurrence, got %+v", resCmd6)
 	}
 	testutil.FailErr(t, "commit cmd-6 selection", CommitCollectBatch(t.Context(), store, owner.SessionID, resCmd6.DeliveryID))
-	if _, hasExtra, _ := ReserveCollectBatch(t.Context(), store, owner, "req:after-cmd6"); hasExtra {
+	if _, hasExtra, _ := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:after-cmd6"}); hasExtra {
 		t.Fatalf("duplicate completion remained after late selection")
 	}
 }
@@ -353,7 +354,7 @@ func TestSW11StalledTurnHostTrailerAndQuietCollection(t *testing.T) {
 
 	// At 08:37:06 quiet collection delivers exactly one terminal completion receipt.
 	clock.Set(time.Date(2026, 11, 23, 16, 37, 6, 0, time.UTC))
-	batch13, has13, err := ReserveCollectBatch(t.Context(), store, owner, "req:cmd13:collect")
+	batch13, has13, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:cmd13:collect"})
 	testutil.FailErr(t, "collect cmd-13", err)
 	if !has13 || len(batch13.Matches) != 1 || batch13.Matches[0].OccurrenceID != cmd13Handle+":exit:0" {
 		t.Fatalf("expected single cmd-13 terminal occurrence, got %+v", batch13)

@@ -14,6 +14,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -244,7 +245,7 @@ func TestSW07FileChangeOwnExclusionActorsAndSymlinkBudget(t *testing.T) {
 	clock.Advance(SamplerMinInterval)
 	testutil.FailErr(t, "advance sampler for rename", store.AdvanceDue(t.Context()))
 
-	batchDef, hasDef, err := ReserveCollectBatch(t.Context(), store, owner, "req:file:actors")
+	batchDef, hasDef, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:file:actors"})
 	testutil.FailErr(t, "collect wDefault matches", err)
 	defMatches := batchDef.Matches[:0:0]
 	for _, m := range batchDef.Matches {
@@ -397,7 +398,7 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 	}
 
 	// Coordinator watches trunk dist and decisions; worker watches its private overlay dist.
-	store.SetAuthorityChecker(checkFixtureRoots(trunkAuth, workerAuth))
+	setTestAuthority(store, checkFixtureRoots(trunkAuth, workerAuth))
 	coordFileWatch, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      coordOwner,
 		Authority:  trunkAuth,
@@ -533,10 +534,10 @@ func recordAndFetchLatestEffectID(t *testing.T, database db.Handle, ledger *sour
 }
 
 func checkFixtureRoots(trunk, isolated Authority) AuthorityChecker {
-	return func(_ context.Context, reg Registration) (bool, string, error) {
+	return func(_ context.Context, reg Registration) (bool, AuthorityReason, error) {
 		if trunk.Covers(reg.Authority, reg.Conditions, nil) || isolated.Covers(reg.Authority, reg.Conditions, nil) {
 			return true, "", nil
 		}
-		return false, "SOURCE_UNAVAILABLE", nil
+		return false, AuthorityReasonSourceUnavailable, nil
 	}
 }
