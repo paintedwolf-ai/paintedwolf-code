@@ -14,6 +14,34 @@ import (
 // CellCostLimit bounds a cell's candidate cost as a multiple of its base cost.
 var CellCostLimit = big.NewRat(105, 100)
 
+// Check identifies the contract violated by a capture.
+type Check string
+
+const (
+	checkReuse              Check = "reusable_tokens"
+	checkInput              Check = "input_window"
+	checkTail               Check = "volatile_tail"
+	checkRequestMarker      Check = "request_marker"
+	checkCell               Check = "cell_cost"
+	checkSuite              Check = "suite_cost"
+	checkComparable         Check = "equivalent_work"
+	checkWindowMissing      Check = "missing_compaction_window"
+	checkWindowBounds       Check = "compaction_window_bounds"
+	checkBaseIntegrity      Check = "base_integrity"
+	checkCandidateIntegrity Check = "candidate_integrity"
+	checkNegative           Check = "negative_accepted"
+)
+
+// Failure links the diagnostic to its owning check.
+type Failure struct {
+	Check  Check  `json:"check"`
+	Detail string `json:"detail"`
+}
+
+func failure(check Check, format string, args ...any) Failure {
+	return Failure{Check: check, Detail: fmt.Sprintf(format, args...)}
+}
+
 // StepReport is one candidate step.
 type StepReport struct {
 	Sequence    int     `json:"sequence"`
@@ -28,7 +56,7 @@ type StepReport struct {
 	Efficiency  float64 `json:"efficiency,omitempty"`
 	Cost        string  `json:"cost"`
 	// Violations lists the host properties the step breaks.
-	Violations []string `json:"violations,omitempty"`
+	Violations []Failure `json:"violations,omitempty"`
 }
 
 // CellReport is one base/candidate pair.
@@ -41,7 +69,7 @@ type CellReport struct {
 	MaxWindowUse  float64      `json:"max_window_use"`
 	Steps         []StepReport `json:"steps"`
 	BaseSteps     []StepReport `json:"base_steps"`
-	Failures      []string     `json:"failures,omitempty"`
+	Failures      []Failure    `json:"failures,omitempty"`
 
 	base, candidate *big.Rat
 	efficiencies    []efficiencySample
@@ -89,7 +117,7 @@ type Report struct {
 	SavingsPercent   string           `json:"savings_percent"`
 	SuiteFloorPassed bool             `json:"suite_floor_passed"`
 	Negatives        []NegativeReport `json:"negatives"`
-	Failures         []string         `json:"failures,omitempty"`
+	Failures         []Failure        `json:"failures,omitempty"`
 	Passed           bool             `json:"passed"`
 }
 
@@ -126,7 +154,7 @@ func Run(baseDir, candidateDir, negativeDir string) (Report, error) {
 		samples = append(samples, cell.efficiencies...)
 		baseSamples = append(baseSamples, baseCell.efficiencies...)
 		for _, f := range cell.Failures {
-			rep.Failures = append(rep.Failures, cell.Cell+": "+f)
+			rep.Failures = append(rep.Failures, failure(f.Check, "%s: %s", cell.Cell, f.Detail))
 		}
 	}
 	rep.Efficiency = splitDistribution(samples)
@@ -139,7 +167,7 @@ func Run(baseDir, candidateDir, negativeDir string) (Report, error) {
 	}
 	rep.SuiteFloorPassed = candTotal.Cmp(baseTotal) <= 0
 	if !rep.SuiteFloorPassed {
-		rep.Failures = append(rep.Failures, fmt.Sprintf("suite cost %s exceeds base %s", rep.CandidateTotal, rep.BaseTotal))
+		rep.Failures = append(rep.Failures, failure(checkSuite, "suite cost %s exceeds base %s", rep.CandidateTotal, rep.BaseTotal))
 	}
 
 	if negativeDir != "" {
@@ -168,7 +196,7 @@ func Run(baseDir, candidateDir, negativeDir string) (Report, error) {
 			neg := NegativeReport{File: name, Rejected: len(cell.Failures) > 0, Cell: cell}
 			rep.Negatives = append(rep.Negatives, neg)
 			if !neg.Rejected {
-				rep.Failures = append(rep.Failures, "negative control accepted: "+name)
+				rep.Failures = append(rep.Failures, failure(checkNegative, "negative control accepted: %s", name))
 			}
 		}
 	}
@@ -206,17 +234,19 @@ func evaluateCell(basePath, candPath string) (CellReport, CellReport, error) {
 	cell := CellReport{Cell: cand.Summary.CellID, base: baseSide.Cost, candidate: candSide.Cost}
 	cell.BaseCost = baseSide.Cost.FloatString(2)
 	cell.CandidateCost = candSide.Cost.FloatString(2)
-	fail := func(format string, args ...any) { cell.Failures = append(cell.Failures, fmt.Sprintf(format, args...)) }
+	fail := func(check Check, format string, args ...any) {
+		cell.Failures = append(cell.Failures, failure(check, format, args...))
+	}
 
 	// Equivalent work: both runs completed the same verified work on the same cell.
 	for _, r := range comparability(base, cand) {
-		fail("comparability: %s", r)
+		fail(r.Check, "comparability: %s", r.Detail)
 	}
 	for _, r := range baseSide.Integrity {
-		fail("base integrity: %s", r)
+		fail(checkBaseIntegrity, "base integrity: %s", r)
 	}
 	for _, r := range candSide.Integrity {
-		fail("candidate integrity: %s", r)
+		fail(checkCandidateIntegrity, "candidate integrity: %s", r)
 	}
 
 	// Per-cell modeled cost.
@@ -224,7 +254,7 @@ func evaluateCell(basePath, candPath string) (CellReport, CellReport, error) {
 		ratio := new(big.Rat).Quo(candSide.Cost, baseSide.Cost)
 		cell.CostRatio = ratio.FloatString(4)
 		if ratio.Cmp(CellCostLimit) > 0 {
-			fail("cost %s exceeds base %s by more than the %s cell limit", cell.CandidateCost, cell.BaseCost, CellCostLimit.FloatString(2))
+			fail(checkCell, "cost %s exceeds base %s by more than the %s cell limit", cell.CandidateCost, cell.BaseCost, CellCostLimit.FloatString(2))
 		}
 	}
 
@@ -238,14 +268,14 @@ func evaluateCell(basePath, candPath string) (CellReport, CellReport, error) {
 			// The ideal and the simulator share one unit and block identity, so
 			// a step owes every reusable token.
 			if s.Read < s.IdealReuse {
-				fail("step %d reads %d of %d reusable tokens", s.StepIndex, s.Read, s.IdealReuse)
+				fail(checkReuse, "step %d reads %d of %d reusable tokens", s.StepIndex, s.Read, s.IdealReuse)
 			}
 		}
 		if cand.Summary.WindowTokens > 0 {
 			cell.MaxWindowUse = max(cell.MaxWindowUse, float64(s.TotalInput)/float64(cand.Summary.WindowTokens))
 		}
 		for _, v := range sr.Violations {
-			fail("step %d %s", s.StepIndex, v)
+			fail(v.Check, "step %d %s", s.StepIndex, v.Detail)
 		}
 		cell.Steps = append(cell.Steps, sr)
 	}
@@ -275,19 +305,19 @@ func stepReport(s Step, window int) StepReport {
 		sr.Efficiency = float64(s.Read) / float64(s.IdealReuse)
 	}
 	if window > 0 && s.TotalInput > window {
-		sr.Violations = append(sr.Violations, fmt.Sprintf("input %d exceeds the %d-token window", s.TotalInput, window))
+		sr.Violations = append(sr.Violations, failure(checkInput, "input %d exceeds the %d-token window", s.TotalInput, window))
 	}
 	if s.VolatileTailMarked > 0 {
-		sr.Violations = append(sr.Violations, "marks its volatile tail")
+		sr.Violations = append(sr.Violations, failure(checkTail, "marks its volatile tail"))
 	}
 	if s.TopLevelMarker {
-		sr.Violations = append(sr.Violations, "carries a request-level cache marker")
+		sr.Violations = append(sr.Violations, failure(checkRequestMarker, "carries a request-level cache marker"))
 	}
 	return sr
 }
 
-func comparability(base, cand Capture) []string {
-	var reasons []string
+func comparability(base, cand Capture) []Failure {
+	var reasons []Failure
 	b, c := base.Summary, cand.Summary
 	for _, f := range []struct{ name, b, c string }{
 		{"cell_id", b.CellID, c.CellID},
@@ -298,11 +328,11 @@ func comparability(base, cand Capture) []string {
 		{"decider_mode", b.DeciderMode, c.DeciderMode},
 	} {
 		if f.b == "" || f.b != f.c {
-			reasons = append(reasons, fmt.Sprintf("%s %q versus %q", f.name, f.b, f.c))
+			reasons = append(reasons, failure(checkComparable, "%s %q versus %q", f.name, f.b, f.c))
 		}
 	}
 	if b.WindowTokens <= 0 || b.WindowTokens != c.WindowTokens {
-		reasons = append(reasons, fmt.Sprintf("window_tokens %d versus %d", b.WindowTokens, c.WindowTokens))
+		reasons = append(reasons, failure(checkComparable, "window_tokens %d versus %d", b.WindowTokens, c.WindowTokens))
 	}
 	// A capture must show the window its session ran under, so a reference
 	// recorded under another window cannot pass as this cell.
@@ -311,16 +341,16 @@ func comparability(base, cand Capture) []string {
 		s   Summary
 	}{{"base", b}, {"candidate", c}} {
 		if len(side.s.CompactionWindows) == 0 {
-			reasons = append(reasons, side.tag+" does not record the compaction window it ran under")
+			reasons = append(reasons, failure(checkWindowMissing, "%s does not record the compaction window it ran under", side.tag))
 		}
 		for _, w := range side.s.CompactionWindows {
 			if w <= 0 || w > side.s.WindowTokens {
-				reasons = append(reasons, fmt.Sprintf("%s ran under a %d-token compaction window, outside its declared %d-token window", side.tag, w, side.s.WindowTokens))
+				reasons = append(reasons, failure(checkWindowBounds, "%s ran under a %d-token compaction window, outside its declared %d-token window", side.tag, w, side.s.WindowTokens))
 			}
 		}
 	}
 	if !slices.Equal(b.CompactionWindows, c.CompactionWindows) {
-		reasons = append(reasons, fmt.Sprintf("compaction windows %v versus %v", b.CompactionWindows, c.CompactionWindows))
+		reasons = append(reasons, failure(checkComparable, "compaction windows %v versus %v", b.CompactionWindows, c.CompactionWindows))
 	}
 	for _, side := range []struct {
 		tag string
@@ -328,10 +358,10 @@ func comparability(base, cand Capture) []string {
 	}{{"base", base}, {"candidate", cand}} {
 		s := side.c.Summary
 		if s.Outcome != "complete" {
-			reasons = append(reasons, fmt.Sprintf("%s outcome %q", side.tag, s.Outcome))
+			reasons = append(reasons, failure(checkComparable, "%s outcome %q", side.tag, s.Outcome))
 		}
 		if s.PostBootBlocked > 0 || s.Boot1PostBootBlocked > 0 || s.Boot2PostBootBlocked > 0 || len(s.BlockedEgress) > 0 {
-			reasons = append(reasons, side.tag+" blocked egress")
+			reasons = append(reasons, failure(checkComparable, "%s blocked egress", side.tag))
 		}
 		var coord, worker, utility int
 		for _, ex := range side.c.Exchanges {
@@ -345,15 +375,15 @@ func comparability(base, cand Capture) []string {
 			}
 		}
 		if s.TotalExchanges != len(side.c.Exchanges) || coord != s.CoordinatorCalls || worker != s.WorkerCalls || utility != s.UtilityCalls {
-			reasons = append(reasons, fmt.Sprintf("%s producer counts %d/%d/%d versus summary %d/%d/%d of %d",
+			reasons = append(reasons, failure(checkComparable, "%s producer counts %d/%d/%d versus summary %d/%d/%d of %d",
 				side.tag, coord, worker, utility, s.CoordinatorCalls, s.WorkerCalls, s.UtilityCalls, s.TotalExchanges))
 		}
 	}
 	if b.Completion != c.Completion {
-		reasons = append(reasons, fmt.Sprintf("completed work %+v versus %+v", b.Completion, c.Completion))
+		reasons = append(reasons, failure(checkComparable, "completed work %+v versus %+v", b.Completion, c.Completion))
 	}
 	if b.CoordinatorCalls != c.CoordinatorCalls || b.WorkerCalls != c.WorkerCalls {
-		reasons = append(reasons, fmt.Sprintf("coordinator/worker sends %d/%d versus %d/%d",
+		reasons = append(reasons, failure(checkComparable, "coordinator/worker sends %d/%d versus %d/%d",
 			b.CoordinatorCalls, b.WorkerCalls, c.CoordinatorCalls, c.WorkerCalls))
 	}
 	return reasons

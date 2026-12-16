@@ -73,11 +73,15 @@ func printReport(rep qualify.Report) {
 	}
 	fmt.Printf("\npassed=%v failures=%d\n", rep.Passed, len(rep.Failures))
 	for _, f := range rep.Failures {
-		fmt.Println("  " + f)
+		fmt.Printf("  [%s] %s\n", f.Check, f.Detail)
 	}
 }
 
 func printCell(c qualify.CellReport) {
+	var details []string
+	for _, f := range c.Failures {
+		details = append(details, f.Detail)
+	}
 	fmt.Printf("%s | %s | %s | %s | %.3f | %s\n",
-		c.Cell, c.BaseCost, c.CandidateCost, c.CostRatio, c.MaxWindowUse, strings.Join(c.Failures, "; "))
+		c.Cell, c.BaseCost, c.CandidateCost, c.CostRatio, c.MaxWindowUse, strings.Join(details, "; "))
 }
