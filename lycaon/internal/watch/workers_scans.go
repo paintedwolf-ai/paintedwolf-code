@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -19,7 +20,7 @@ type WorkerWatchStateSnapshot struct {
 	AllWorkersIdle           bool
 	HasWorkerCycle           bool
 	OverlayPromotePending    bool
-	WholeSetInterruptReason  string
+	WholeSetInterruptReason  workeroutcomes.WaitInterruptReason
 	WholeSetInterruptHandles []string
 	ParentGeneration         int64
 	HasParentGeneration      bool
@@ -61,7 +62,7 @@ type WorkerWatchEvent struct {
 	AllWorkersIdle           bool
 	OverlayPromotePending    bool
 	WholeSetUnknown          bool
-	WholeSetInterruptReason  string
+	WholeSetInterruptReason  workeroutcomes.WaitInterruptReason
 	WholeSetInterruptHandles []string
 	ParentGeneration         int64
 	HasParentGeneration      bool

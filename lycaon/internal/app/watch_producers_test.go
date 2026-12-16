@@ -315,7 +315,7 @@ func TestLookupCoordinatorWatchStatePropagatesReadErrorAndInterrupts(t *testing.
 	}
 	snap, err := lookupCoordinatorWatchState(b, t.Context(), parent.ID)
 	testutil.FailErr(t, "lookup asking snapshot", err)
-	if snap.AllWorkersIdle || snap.WholeSetInterruptReason != string(workeroutcomes.WaitInterruptDecision) {
+	if snap.AllWorkersIdle || snap.WholeSetInterruptReason != workeroutcomes.WaitInterruptDecision {
 		t.Fatalf("snap = %+v, want AllWorkersIdle=false and decision_pending", snap)
 	}
 	if len(snap.WholeSetInterruptHandles) != 1 || snap.WholeSetInterruptHandles[0] != "rev-ask" {
