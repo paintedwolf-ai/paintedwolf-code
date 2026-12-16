@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -170,6 +171,35 @@ func vr04ProgressSnapshot(t *testing.T, h *Harness, sessionID string) progress.S
 	snap, err := progress.NewSQLStore(rawDB).Snapshot(t.Context(), sessionID)
 	testutil.FailErr(t, "progress snapshot", err)
 	return snap
+}
+
+// onWaitParked runs onParked once the host publishes the active awaiting-wake
+// lease armed by toolCallID. The returned channel closes after onParked runs or
+// the event stream ends.
+func onWaitParked(t *testing.T, h *Harness, sess *wire.Session, toolCallID string, onParked func()) <-chan struct{} {
+	t.Helper()
+	stream, unsubscribe, err := h.Events.Subscribe(t.Context(), events.Subscription{Project: sess.ProjectID, Viewer: testutil.HostOwner()})
+	testutil.FailErr(t, "subscribe to activity events", err)
+	t.Cleanup(unsubscribe)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer unsubscribe()
+		for env := range stream {
+			if env.Topic != wire.EventTopicActivity {
+				continue
+			}
+			var ev wire.ActivityEvent
+			if json.Unmarshal(env.Data, &ev) != nil {
+				continue
+			}
+			if ev.SessionID == sess.ID && ev.Kind == wire.ActivityKindAwaitingWake && ev.Status == wire.ActivityStatusActive && ev.ToolCallID == toolCallID {
+				onParked()
+				return
+			}
+		}
+	}()
+	return done
 }
 
 func vr04WriteScript(t *testing.T, dir, name, body string) string {
@@ -1050,7 +1080,6 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 	var sawRunningBeforeExit bool
 	var sawTerminalWaitWake bool
 	var sawExitedCode9 bool
-	refusalDone := make(chan struct{})
 	closeoutDone := make(chan struct{})
 	var closeoutOnce sync.Once
 
@@ -1076,35 +1105,10 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 						offeredWaitCond = true
 					}
 				}
-				// Arm a real wait FIRST, and only trigger HandleCommandRefusal once
-				// the wait is durably parked (wait_leases >= 1 && IsSleeping), while
-				// releaseGate is still NOT released.
 				kind, target := "watch_match", watchHandle
 				if target == "" {
 					kind, target = "process_done", ownedHandle
 				}
-				go func(sid, handle string) {
-					defer close(refusalDone)
-					deadline := time.Now().Add(10 * time.Second)
-					for time.Now().Before(deadline) {
-						var leaseCount int
-						_ = h.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM wait_leases WHERE session_id = ?`, sid).Scan(&leaseCount)
-						sleeping := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Waits.IsSleeping(sid)
-						if leaseCount >= 1 && sleeping {
-							refusalWaitParked = true
-							h.Sessions.Manager.Processes.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{
-								SessionID:  sid,
-								Handle:     handle,
-								OriginTool: "command",
-								Mode:       bgprocess.JobModeBackground,
-								StartedAt:  time.Now().UTC(),
-								Unshown:    1,
-							})
-							return
-						}
-						time.Sleep(15 * time.Millisecond)
-					}
-				}(sess.ID, ownedHandle)
 				return []wire.ToolCall{{
 					ID:   "a12-wait-refusal",
 					Name: "wait",
@@ -1217,22 +1221,27 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	AttachDefaultAmbient(t, h, t.Context(), sess.ID)
 
+	// The refusal arrives only once the first wait is durably parked and the
+	// owned job is still running, so its wake cannot be confused with completion.
+	refusalDone := onWaitParked(t, h, sess, "a12-wait-refusal", func() {
+		var leaseCount int
+		_ = h.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM wait_leases WHERE session_id = ? AND status = 'armed'`, sess.ID).Scan(&leaseCount)
+		refusalWaitParked = leaseCount == 1 && h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Waits.IsSleeping(sess.ID)
+		h.Sessions.Manager.Processes.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{
+			SessionID:  sess.ID,
+			Handle:     ownedHandle,
+			OriginTool: "command",
+			Mode:       bgprocess.JobModeBackground,
+			StartedAt:  time.Now().UTC(),
+			Unshown:    1,
+		})
+	})
+
 	_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Run owned job and external render launcher.")
 	testutil.FailErr(t, "prompt", err)
-	<-refusalDone
-	select {
-	case <-closeoutDone:
-	case <-time.After(25 * time.Second):
-		t.Fatalf("A12 timed out waiting for refusal wake + terminal completion closeout")
-	}
-	// Wait briefly for closeout persistence to settle after the final model completion returns.
-	persistDeadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(persistDeadline) {
-		if ms, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID); err == nil && lastAssistantCloseout(ms) != nil {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
+	testutil.AwaitClosed(t, "the first wait parks and the refusal is delivered", refusalDone)
+	testutil.AwaitClosed(t, "the closeout completion is requested", closeoutDone)
+	WaitForSessionIdleGate(t, h, t.Context(), sess.ID)
 
 	// Assert actual structured observations in persisted transcript, wait results, and SQLite.
 	msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)

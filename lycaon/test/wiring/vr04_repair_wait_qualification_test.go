@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -633,10 +632,6 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 		var parkedLeaseCount int
 		var parkedConditions string
 		var parkedOwnerCallID string
-		watchCtx, watchCancel := context.WithCancel(t.Context())
-		defer watchCancel()
-		watcherDone := make(chan struct{})
-		var watcherStarted atomic.Bool
 
 		extractWaitTarget := func(req modelcall.CompletionRequest) {
 			bgHandle = extractJSONHandle(req)
@@ -681,32 +676,6 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 					return "Waiting on " + bgHandle + " after reading [notes.txt:1]."
 				},
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
-					if watcherStarted.CompareAndSwap(false, true) {
-						go func() {
-							defer close(watcherDone)
-							deadline := time.Now().Add(10 * time.Second)
-							for time.Now().Before(deadline) {
-								if watchCtx.Err() != nil {
-									_ = os.WriteFile(releaseGate, []byte("go"), 0o644)
-									return
-								}
-								var cnt int
-								var cond, owner string
-								err := h.DB.QueryRowContext(watchCtx, `
-									SELECT COUNT(*), COALESCE(MAX(conditions_json), ''), COALESCE(MAX(tool_call_id), '')
-									FROM wait_leases WHERE session_id = ? AND status = 'armed'`, sess.ID).Scan(&cnt, &cond, &owner)
-								if err == nil && cnt > 0 {
-									parkedLeaseCount = cnt
-									parkedConditions = cond
-									parkedOwnerCallID = owner
-									_ = os.WriteFile(releaseGate, []byte("go"), 0o644)
-									return
-								}
-								time.Sleep(25 * time.Millisecond)
-							}
-							_ = os.WriteFile(releaseGate, []byte("go"), 0o644)
-						}()
-					}
 					return []wire.ToolCall{{
 						ID:   "a11w-wait-admitted",
 						Name: "wait",
@@ -728,12 +697,21 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 		testutil.FailErr(t, "create session", err)
 		AttachDefaultAmbient(t, h, t.Context(), sess.ID)
 
+		// The background job stays gated until the admitted wait's lease is
+		// armed, so the recorded lease is the parked one, not a settled leftover.
+		releaseJob := func() { _ = os.WriteFile(releaseGate, []byte("go"), 0o644) }
+		t.Cleanup(releaseJob)
+		parked := onWaitParked(t, h, sess, "a11w-wait-admitted", func() {
+			_ = h.DB.QueryRowContext(t.Context(), `
+				SELECT COUNT(*), COALESCE(MAX(conditions_json), ''), COALESCE(MAX(tool_call_id), '')
+				FROM wait_leases WHERE session_id = ? AND status = 'armed'`, sess.ID).Scan(&parkedLeaseCount, &parkedConditions, &parkedOwnerCallID)
+			releaseJob()
+		})
+
 		_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Wait for gated background job.")
-		watchCancel()
-		if watcherStarted.Load() {
-			<-watcherDone
-		}
 		testutil.FailErr(t, "prompt", err)
+		testutil.AwaitClosed(t, "the admitted wait parks", parked)
+		WaitForSessionIdleGate(t, h, t.Context(), sess.ID)
 
 		msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
 		testutil.FailErr(t, "get messages", err)
