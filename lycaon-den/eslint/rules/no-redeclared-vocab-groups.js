@@ -8,12 +8,13 @@ const { vocabularies } = JSON.parse(readFileSync(
   path.resolve(root, "../../schemas/wire_vocabularies.generated.json"), "utf8",
 ));
 
-function matchingGroup(vocab, values) {
+function matchingGroups(vocab, values) {
   const members = new Set(values);
-  if (members.size < 2) return;
-  for (const [name, group] of Object.entries(vocabularies[vocab.name]?.groups ?? {})) {
-    if (members.size === group.length && group.every(value => members.has(value))) return name;
-  }
+  if (members.size < 2) return [];
+  return Object.entries(vocabularies[vocab.name]?.groups ?? {})
+    .filter(([, group]) => members.size === group.length && group.every(value => members.has(value)))
+    .map(([name]) => name)
+    .sort();
 }
 
 function receiver(checker, expression) {
@@ -39,19 +40,20 @@ function comparisons(node, operator, output) {
   }
 }
 
-function booleanColumns(rows) {
+function booleanColumns(checker, rows) {
   const columns = new Map();
   for (const row of rows.properties) {
     if (!ts.isPropertyAssignment(row)) continue;
-    const key = row.name;
-    if (!ts.isStringLiteral(key) && !ts.isIdentifier(key)) continue;
+    const computed = ts.isComputedPropertyName(row.name) && checker.getTypeAtLocation(row.name.expression);
+    const key = computed && computed.isStringLiteral() ? computed.value : row.name.text;
+    if (key === undefined) continue;
     const cells = ts.isObjectLiteralExpression(row.initializer) ? row.initializer.properties : [row];
     for (const cell of cells) {
       if (!ts.isPropertyAssignment(cell)) continue;
       const name = cell === row ? "" : cell.name.getText();
       const column = columns.get(name) ?? new Map();
-      if (cell.initializer.kind === ts.SyntaxKind.TrueKeyword) column.set(key.text, true);
-      if (cell.initializer.kind === ts.SyntaxKind.FalseKeyword) column.set(key.text, false);
+      if (cell.initializer.kind === ts.SyntaxKind.TrueKeyword) column.set(key, true);
+      if (cell.initializer.kind === ts.SyntaxKind.FalseKeyword) column.set(key, false);
       columns.set(name, column);
     }
   }
@@ -62,7 +64,7 @@ export default {
   meta: {
     type: "problem",
     schema: [],
-    messages: { duplicate: "Use the generated predicate for {{vocab}}.{{group}}." },
+    messages: { duplicate: "Membership matches {{vocab}} groups {{groups}}. Select the predicate for this decision." },
   },
   create(context) {
     if (!isScannedDenFile(root, context.filename)) return {};
@@ -72,8 +74,10 @@ export default {
     const registry = getVocabRegistry(program, root);
     const resolve = type => namedGeneratedUnionInTypeNode(checker, registry, root, type, new Set());
     function report(node, vocab, values) {
-      const group = matchingGroup(vocab, values);
-      if (group) context.report({ node, messageId: "duplicate", data: { vocab: vocab.name, group } });
+      const matches = matchingGroups(vocab, values);
+      if (matches.length) {
+        context.report({ node, messageId: "duplicate", data: { vocab: vocab.name, groups: matches.join(", ") } });
+      }
     }
 
     function constant(expression) {
@@ -122,7 +126,7 @@ export default {
         if (!type || !ts.isTypeReferenceNode(type) || type.typeArguments?.length !== 2) return;
         const vocab = resolve(type.typeArguments[0]);
         if (!vocab) return;
-        for (const column of booleanColumns(rows).values()) {
+        for (const column of booleanColumns(checker, rows).values()) {
           if (column.size !== vocab.members.size || ![...vocab.members].every(value => column.has(value))) continue;
           report(node, vocab, [...vocab.members].filter(value => column.get(value)));
         }
@@ -132,18 +136,20 @@ export default {
 };
 
 const declarations = `
-import type { CodeScan, CodeScanStatus } from "./types.ts";
-import { CODE_SCAN_STATUS as S } from "./vocab.generated.ts";
+import type { CodeScan, CodeScanStatus, WorkerStatus } from "./types.ts";
+import { CODE_SCAN_STATUS as S, WORKER_STATUS as W } from "./vocab.generated.ts";
+declare const worker: WorkerStatus;
 declare const a: CodeScan;
 declare const b: CodeScan;
 `;
 export const cases = [
+  { code: "worker === W.PENDING || worker === W.RUNNING", errors: 1, marker: "contends, executing" },
   { code: "a.status === S.PENDING || S.RUNNING === a.status", errors: 1 },
   { code: "a.status !== S.PENDING && a.status !== S.RUNNING", errors: 1 },
   { code: "a.status === S.PENDING || b.status === S.RUNNING", errors: 0 },
   { code: "a.status === S.PENDING || a.status === S.FAILED", errors: 0 },
   { code: `const table = {
-    pending: { live: true }, running: { live: true }, complete: { live: false },
+    [S.PENDING]: { live: true }, running: { live: true }, complete: { live: false },
     failed: { live: false }, timed_out: { live: false }, canceled: { live: false }, superseded: { live: false },
   } as const satisfies Record<CodeScan["status"], {live: boolean}>;`, errors: 1 },
 ].map(entry => ({ ...entry, file: "src/api/http.ts", code: declarations + entry.code }));

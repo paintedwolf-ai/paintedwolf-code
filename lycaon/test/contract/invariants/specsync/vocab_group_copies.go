@@ -11,7 +11,7 @@ import (
 
 type goVocabGroups map[types.Type]map[string][]string
 
-type reportGroup func(token.Pos, string, ...any)
+type reportGroup func(token.Pos, types.Type, []string)
 
 func (groups goVocabGroups) checkNode(info *types.Info, n ast.Node, parents []ast.Node, report reportGroup) int {
 	switch node := n.(type) {
@@ -30,10 +30,14 @@ func (groups goVocabGroups) checkSet(pos token.Pos, typ types.Type, values map[s
 		return
 	}
 	members := slices.Sorted(maps.Keys(values))
+	var matches []string
 	for _, group := range sortedMapKeys(groups[typ]) {
 		if slices.Equal(groups[typ][group], members) {
-			report(pos, "membership duplicates %s.Is%s()", typ, group)
+			matches = append(matches, "Is"+group)
 		}
+	}
+	if len(matches) != 0 {
+		report(pos, typ, matches)
 	}
 }
 

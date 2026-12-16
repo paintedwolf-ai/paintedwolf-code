@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"slices"
 	"testing"
 )
 
@@ -48,10 +49,13 @@ var (
 	if err != nil {
 		t.Fatal(err)
 	}
-	groups := goVocabGroups{pkg.Scope().Lookup("State").Type(): {"Pair": {"a", "b"}}}
+	groups := goVocabGroups{pkg.Scope().Lookup("State").Type(): {"Pair": {"a", "b"}, "Alternate": {"a", "b"}}}
 	got := map[string]int{}
 	ast.PreorderStack(file, nil, func(n ast.Node, parents []ast.Node) bool {
-		report := func(token.Pos, string, ...any) {
+		report := func(_ token.Pos, _ types.Type, matches []string) {
+			if !slices.Equal(matches, []string{"IsAlternate", "IsPair"}) {
+				t.Errorf("ambiguous groups %v", matches)
+			}
 			for _, parent := range parents {
 				if spec, ok := parent.(*ast.ValueSpec); ok {
 					got[spec.Names[0].Name]++

@@ -2,6 +2,7 @@ package specsync
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 	"path"
 	"strings"
@@ -14,6 +15,9 @@ func verifyGroupedVocabGoConsumers(r *invariants.Run, wantGoFuncs map[string]map
 	r.Expect(len(groups), "typed Go vocabularies with declared groups")
 	observed := map[string]int{}
 	program := r.Types()
+	report := func(pos token.Pos, typ types.Type, matches []string) {
+		r.ReportAt(pos, "%s membership matches %s. Select the predicate for this decision.", typ, strings.Join(matches, ", "))
+	}
 	var candidates int
 	for _, path := range program.Order {
 		p := program.Packages[path]
@@ -25,7 +29,7 @@ func verifyGroupedVocabGoConsumers(r *invariants.Run, wantGoFuncs map[string]map
 				continue
 			}
 			ast.PreorderStack(p.Syntax()[i], nil, func(n ast.Node, parents []ast.Node) bool {
-				candidates += groups.checkNode(p.Info, n, parents, r.ReportAt)
+				candidates += groups.checkNode(p.Info, n, parents, report)
 				if node, ok := n.(*ast.Ident); ok {
 					fn, ok := p.Info.Uses[node].(*types.Func)
 					if ok && fn.Pkg() != nil {
