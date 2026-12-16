@@ -3,6 +3,7 @@ package sourcecatalog
 import (
 	"context"
 	"errors"
+	"math"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -16,6 +17,16 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
+
+// testDeadlineWait leaves deadlock protection to the test harness. A
+// successful wait still requires actual delivery or readiness. With
+// -timeout=0 the test's context controls cancellation.
+func testDeadlineWait(t *testing.T) time.Duration {
+	if deadline, ok := t.Deadline(); ok {
+		return time.Until(deadline)
+	}
+	return time.Duration(math.MaxInt64)
+}
 
 func indexStoreCount(cat *Catalog) int {
 	cat.Trees.mu.Lock()
@@ -227,8 +238,11 @@ func TestPassiveOpenReadyIndexDirtyEditRevokedAuthorityDetachedAndReplacedRoot(t
 func checkPassiveDirtyEdit(t *testing.T) {
 	ctx := context.Background()
 	cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-dirty")
-	writeDeclFile(t, root.Path, "a.go", "DECL function OldName\n")
+	deliveries := repochangetest.RecordDeliveries(t, root.Path)
 	startWatch()
+	setup := deliveries.Begin()
+	setup.Write(t, "a.go", []byte("DECL function OldName\n"))
+	setup.Await(t)
 
 	ext := &stubDeclExtractor{version: "passive-v1"}
 	_, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
@@ -252,11 +266,12 @@ func checkPassiveDirtyEdit(t *testing.T) {
 	}
 	defer snap.Close()
 
-	// Mutate file and signal invalidation deterministically.
-	writeDeclFile(t, root.Path, "a.go", "DECL function NewName\n")
-	// Drain the real edit before signaling the explicit invalidation. A
-	// delayed observer would correctly revoke the rebuilt warm result.
-	settleWatchedChanges(t, root.Path)
+	// Mutate file and signal invalidation deterministically. The real edit
+	// is delivered first; a delayed observer would correctly revoke the
+	// rebuilt warm result.
+	edit := deliveries.Begin()
+	edit.Write(t, "a.go", []byte("DECL function NewName\n"))
+	edit.Await(t)
 	repochange.Advance(root.Path)
 	cat.InvalidateRoot(root.Path, "a.go")
 
@@ -455,9 +470,12 @@ func TestPassiveOpenReadyIndexIndependentCatalogDiscoveryBeforeAndAfter(t *testi
 
 	t.Run("declaration lookups before OpenIndex and OpenPathCandidates", func(t *testing.T) {
 		cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-before")
-		writeDeclFile(t, root.Path, "pkg/alpha.go", "DECL function Alpha\n")
-		writeDeclFile(t, root.Path, "pkg/beta.go", "DECL function Beta\n")
+		deliveries := repochangetest.RecordDeliveries(t, root.Path)
 		startWatch()
+		setup := deliveries.Begin()
+		setup.Write(t, "pkg/alpha.go", []byte("DECL function Alpha\n"))
+		setup.Write(t, "pkg/beta.go", []byte("DECL function Beta\n"))
+		setup.Await(t)
 
 		ext := &stubDeclExtractor{version: "passive-v1"}
 		cold, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
@@ -519,8 +537,11 @@ func TestPassiveOpenReadyIndexIndependentCatalogDiscoveryBeforeAndAfter(t *testi
 
 	t.Run("OpenIndex before declaration lookups", func(t *testing.T) {
 		cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-after")
-		writeDeclFile(t, root.Path, "pkg/gamma.go", "DECL function Gamma\n")
+		deliveries := repochangetest.RecordDeliveries(t, root.Path)
 		startWatch()
+		setup := deliveries.Begin()
+		setup.Write(t, "pkg/gamma.go", []byte("DECL function Gamma\n"))
+		setup.Await(t)
 
 		testutil.WaitFor(t, "OpenIndex completes before declaration lookups", func() bool {
 			r, _, oErr := cat.Trees.OpenIndex(ctx, "p-after", root, testDeadlineWait(t))
@@ -566,8 +587,11 @@ func (p staticScopeProvider) Catalog(context.Context, string) *sourcescope.Scope
 
 func TestPassiveOpenReadyIndexInvalidationRacingPublicationNeverResurrectsProof(t *testing.T) {
 	cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-race-pub")
-	writeDeclFile(t, root.Path, "a.go", "DECL function InitialSym\n")
+	deliveries := repochangetest.RecordDeliveries(t, root.Path)
 	startWatch()
+	setup := deliveries.Begin()
+	setup.Write(t, "a.go", []byte("DECL function InitialSym\n"))
+	setup.Await(t)
 
 	ctx := context.Background()
 	store, err := cat.Trees.declarationStoreFor("p-race-pub", root)
@@ -576,9 +600,10 @@ func TestPassiveOpenReadyIndexInvalidationRacingPublicationNeverResurrectsProof(
 	// Race a real edit and explicit invalidation against publication. The
 	// declindex store test separately isolates the guard at a fixed epoch.
 	var fired atomic.Bool
+	raced := deliveries.Begin()
 	store.SetBeforeRecordWatched(func() {
 		if fired.CompareAndSwap(false, true) {
-			writeDeclFile(t, root.Path, "a.go", "DECL function RacedSym\n")
+			raced.Write(t, "a.go", []byte("DECL function RacedSym\n"))
 			cat.InvalidateRoot(root.Path, "a.go")
 		}
 	})
@@ -615,7 +640,7 @@ func TestPassiveOpenReadyIndexInvalidationRacingPublicationNeverResurrectsProof(
 
 	// Only after rejection, let the real observer finish its own invalidation
 	// before rebuilding. A later observer would correctly revoke recovery.
-	settleWatchedChanges(t, root.Path)
+	raced.Await(t)
 	// Next EnumerateDeclarations must NOT hit the fast warm path; it re-walks and sees RacedSym.
 	second, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 		ProjectID: "p-race-pub",
@@ -948,13 +973,17 @@ func TestPassiveNestedDeclarationProofTracksBothEpochs(t *testing.T) {
 
 func checkNestedDeclarationProof(t *testing.T, existing bool) {
 	cat, root, start := newTestCatalogWithWatch(t, "parent")
-	writeDeclFile(t, root.Path, "nested/a.go", "DECL function Initial\n")
+	deliveries := repochangetest.RecordDeliveries(t, root.Path)
 	start()
+	setup := deliveries.Begin()
+	setup.Write(t, "nested/a.go", []byte("DECL function Initial\n"))
+	setup.Await(t)
 	// Exercise the real parent watcher before testing ordered epochs. Its
 	// callbacks must drain before a lookup can assert a stable warm proof.
 	before := repochange.CurrentEpoch(root.Path)
-	writeDeclFile(t, root.Path, "nested/a.go", "DECL function Symbol\n")
-	settleWatchedChanges(t, root.Path)
+	edit := deliveries.Begin()
+	edit.Write(t, "nested/a.go", []byte("DECL function Symbol\n"))
+	edit.Await(t)
 	if repochange.EpochCurrent(root.Path, before) {
 		t.Fatalf("nested edit settled without advancing the parent epoch: before=%+v after=%+v", before, repochange.CurrentEpoch(root.Path))
 	}
@@ -1040,7 +1069,7 @@ func checkNestedDeclarationProof(t *testing.T, existing bool) {
 	writeDeclFile(t, inner.Path, "a.go", "\nDECL function Symbol\n")
 	wantLine = 2
 	repochangetest.Watch(t, root.Path)
-	settleWatchedChanges(t, root.Path)
+	repochangetest.SettleWatch(t, root.Path)
 	lookup(1)
 	lookup(0)
 	// A nested root cannot borrow coverage from another attached watcher.
