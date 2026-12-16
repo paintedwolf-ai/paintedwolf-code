@@ -49,7 +49,7 @@ func TestAnthropicMarksEachTierWithItsLifetime(t *testing.T) {
 		t.Fatal(err)
 	}
 	if marker, ok := top["cache_control"]; ok {
-		t.Fatalf("Decision 001: request-level cache_control must be absent, got %s", marker)
+		t.Fatalf("request-level cache_control must be absent, got %s", marker)
 	}
 	if len(built.System) != 1 || built.System[0].CacheControl == nil || built.System[0].CacheControl.TTL != "1h" {
 		t.Fatalf("standing marker = %+v, want 1h on the system block", built.System)

@@ -239,7 +239,8 @@ type PromptCacheRule struct {
 	Lifetime  *PromptCacheLifetime `yaml:"lifetime,omitempty"`
 	ColdAfter *CacheDuration       `yaml:"cold_after,omitempty"`
 	// DeprecatedRequestMarker keeps released device rules decodable; it has
-	// no effect because Decision 001 sends no request-level marker.
+	// no effect because a request-level marker would cover the volatile
+	// request tail.
 	DeprecatedRequestMarker *bool `yaml:"request_marker,omitempty"`
 }
 

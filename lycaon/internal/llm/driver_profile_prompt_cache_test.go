@@ -125,7 +125,7 @@ func TestShippedPromptCacheModelRules(t *testing.T) {
 }
 
 // A device rule written for a released build still loads, and its
-// request_marker changes nothing a request sends (Decision 001).
+// request_marker changes nothing a request sends.
 func TestDeviceRuleWithRequestMarkerLoadsAndChangesNoProjection(t *testing.T) {
 	ship, err := LoadProviderConfig()
 	testutil.FailErr(t, "load provider kind catalog", err)
