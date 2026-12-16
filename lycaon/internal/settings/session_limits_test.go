@@ -92,40 +92,6 @@ func TestMergeSessionLimitsSoftStopCanOnlyTighten(t *testing.T) {
 	}
 }
 
-func TestProjectSpendOverlayOwnsOnlyATighterGuardrail(t *testing.T) {
-	global := settings.DefaultSessionLimits()
-	global.SpendCeilingEnabled = true
-	global.SessionSpendCeilingUSD = 10
-	global.SpendWarningRatio = 0.8
-
-	request := global
-	request.MaxIterations = 3
-	request.SessionSpendCeilingUSD = 5
-	request.SpendWarningRatio = 0.6
-	overlay := settings.ProjectSpendOverlay(request, global)
-	if overlay.MaxIterations != 0 {
-		t.Fatalf("project overlay captured max_iterations = %d", overlay.MaxIterations)
-	}
-	if !overlay.SpendCeilingEnabled || overlay.SessionSpendCeilingUSD != 5 || overlay.SpendWarningRatio != 0.6 {
-		t.Fatalf("project guardrail overlay = %+v", overlay)
-	}
-	if merged := settings.MergeSessionLimits(global, overlay); merged.SessionSpendCeilingUSD != 5 {
-		t.Fatalf("effective ceiling = %v want 5", merged.SessionSpendCeilingUSD)
-	}
-}
-
-func TestProjectSpendOverlayClearsDisabledGuardrail(t *testing.T) {
-	global := settings.DefaultSessionLimits()
-	global.SpendCeilingEnabled = true
-	global.SessionSpendCeilingUSD = 10
-	request := global
-	request.SpendCeilingEnabled = false
-	request.SessionSpendCeilingUSD = 0
-	if overlay := settings.ProjectSpendOverlay(request, global); overlay != (settings.SessionLimits{}) {
-		t.Fatalf("disabled project guardrail overlay = %+v want empty", overlay)
-	}
-}
-
 func TestSessionLimitsAccessorsDefaultTrue(t *testing.T) {
 	lim := settings.SessionLimits{}
 	if !lim.CoordinatorLoopEnabled() {

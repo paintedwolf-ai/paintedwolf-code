@@ -334,3 +334,36 @@ func TestProjectLimitsPatchRefusesDeviceOnlyFieldsWithoutSaving(t *testing.T) {
 		t.Fatalf("project spend patch did not apply: %+v", saved)
 	}
 }
+
+func TestProjectSpendPatchesTheProjectCannotHoldAreRefused(t *testing.T) {
+	f := newLimitsFixture(t)
+	target := "/v1/settings/limits?scope=project&project_id=" + f.project.ID
+	projectDir := f.project.Roots[0].Path
+	refuse := func(t *testing.T, body string, code wire.ApiErrorCode, field string) {
+		t.Helper()
+		before := f.deps.Settings.Limits.Get(llm.SettingsScopeProject, projectDir)
+		rec := f.serve(http.MethodPatch, target, body)
+		var refusal wire.ErrorResponse
+		testutil.FailErr(t, "decode refusal", json.Unmarshal(rec.Body.Bytes(), &refusal))
+		if rec.Code != http.StatusBadRequest || refusal.Code != code || refusal.Details["field"] != field {
+			t.Fatalf("%s: status=%d body=%s, want %s on %s", body, rec.Code, rec.Body.String(), code, field)
+		}
+		if after := f.deps.Settings.Limits.Get(llm.SettingsScopeProject, projectDir); !reflect.DeepEqual(after, before) {
+			t.Fatalf("%s: refused patch changed project limits: before=%+v after=%+v", body, before, after)
+		}
+	}
+
+	refuse(t, `{"spend_warning_ratio":0.5}`, wire.ApiErrorCodeProjectSpendCeilingRequired, "spend_warning_ratio")
+	refuse(t, `{"spend_soft_stop":false}`, wire.ApiErrorCodeProjectSpendCeilingRequired, "spend_soft_stop")
+
+	f.do(t, http.MethodPatch, "/v1/settings/limits", `{"spend_ceiling_enabled":true,"session_spend_ceiling_nano_usd":5000000000}`)
+	refuse(t, `{"session_spend_ceiling_nano_usd":9000000000}`, wire.ApiErrorCodeProjectSpendLooser, "session_spend_ceiling_nano_usd")
+	refuse(t, `{"spend_ceiling_enabled":false}`, wire.ApiErrorCodeProjectSpendLooser, "spend_ceiling_enabled")
+
+	if got := f.do(t, http.MethodPatch, target, `{"spend_warning_ratio":0.5}`); got.SpendWarningRatio != 0.5 || got.SessionSpendCeilingNanoUSD != 5_000_000_000 {
+		t.Fatalf("warning under the device ceiling = %+v", got)
+	}
+	if got := f.do(t, http.MethodPatch, target, `{"session_spend_ceiling_nano_usd":3000000000}`); got.SessionSpendCeilingNanoUSD != 3_000_000_000 || !got.SpendCeilingEnabled {
+		t.Fatalf("tighter project ceiling = %+v", got)
+	}
+}
