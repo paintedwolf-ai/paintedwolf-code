@@ -348,7 +348,7 @@ func TestGuestWorkSettlementIsIndependentOfCallHistory(t *testing.T) {
 		}
 		return out
 	}
-	for _, iters := range []byte{1, 5, 40, 127} {
+	for _, iters := range []byte{1, 5, 40, 63} { // one-byte signed LEB128 keeps 1..63 positive
 		need := uint64(iters) + 1 // one function entry plus one charge per loop header
 		limits := []uint64{0, need, need - 1, need + 7}
 		fresh := map[uint64]outcome{}
