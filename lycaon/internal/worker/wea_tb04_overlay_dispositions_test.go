@@ -121,7 +121,7 @@ type tb04PendingSessionLister struct {
 func (l tb04PendingSessionLister) ListPendingOverlayPromote(_ context.Context, sessionID string) ([]api.WorkerTask, error) {
 	var out []api.WorkerTask
 	for _, id := range l.ids {
-		task, ok := l.queue.Get(id)
+		task, ok := l.queue.reads.Get(id)
 		if !ok || task == nil {
 			continue
 		}
@@ -172,7 +172,7 @@ func TestWEATB04_W02_ChangedPathProofMatchesOutsideDiffAcrossMutations(t *testin
 		[]string{"rename_old.go", "delete.go"},
 	)
 
-	task, ok := f.svcs.Queue.Get("tb04-w02-proof")
+	task, ok := f.svcs.Queue.reads.Get("tb04-w02-proof")
 	if !ok {
 		t.Fatal("missing tb04-w02-proof")
 	}
@@ -224,7 +224,7 @@ func TestWEATB04_W02_ChangedPathProofMatchesOutsideDiffAcrossMutations(t *testin
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 	})
 	testutil.FailErr(t, "enqueue readonly", err)
-	roTask, ok := f.svcs.Queue.Get("tb04-w02-readonly")
+	roTask, ok := f.svcs.Queue.reads.Get("tb04-w02-readonly")
 	if !ok {
 		t.Fatal("missing readonly task")
 	}
@@ -249,7 +249,7 @@ func TestWEATB04_W02_ChangedPathProofMatchesOutsideDiffAcrossMutations(t *testin
 		t.Fatal("AssessPromotePaths3Way accepted unreadable baseline")
 	}
 	// Work remains pending and primary tree is untouched.
-	stillPending, ok := f.svcs.Queue.Get("tb04-w02-proof")
+	stillPending, ok := f.svcs.Queue.reads.Get("tb04-w02-proof")
 	if !ok || stillPending.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("task status after blocked baseline = %+v, want pending", stillPending)
 	}
@@ -355,7 +355,7 @@ func tb04NewDispositionHarness(t *testing.T, initialFiles map[string][]byte) *tb
 	records := workerrecords.New(f.sqlDB)
 	decisions := sessiondecisions.NewSQL(f.sqlDB)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: f.svcs.Queue, Decisions: decisions},
+		Reader:     workerops.Reader{Records: records, Jobs: f.svcs.Queue.reads, Decisions: decisions},
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    f.svcs.Queue.ReleaseAdmitted,
@@ -363,7 +363,7 @@ func tb04NewDispositionHarness(t *testing.T, initialFiles map[string][]byte) *tb
 	f.merge.Names = records
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "RegisterWorkerTools", RegisterWorkerTools(reg, WorkerToolDeps{
-		Ops: ops, Queue: f.svcs.Queue, Plan: plantest.New(t, plantest.Deps(records)),
+		Ops: ops, Queue: f.svcs.Queue, Tasks: f.svcs.Queue.reads, Plan: plantest.New(t, plantest.Deps(records)),
 	}))
 	testutil.FailErr(t, "RegisterOverlayTools", RegisterOverlayTools(reg, OverlayToolDeps{
 		Merge: f.merge, Results: ops,
@@ -591,7 +591,7 @@ func TestWEATB04_W09_VerificationReceiptsInvalidateOnSourceChange(t *testing.T) 
 		map[string][]byte{"calc.go": []byte("package calc\nfunc Add(a, b int) int { return a + b + 0 }\n")},
 		nil,
 	)
-	task, ok := f.svcs.Queue.Get("tb04-w09-verify")
+	task, ok := f.svcs.Queue.reads.Get("tb04-w09-verify")
 	if !ok {
 		t.Fatal("missing tb04-w09-verify")
 	}
@@ -701,8 +701,8 @@ func TestWEATB04_W09_MultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing
 		}, nil)
 		f.merge.Sessions = tb04PendingSessionLister{queue: f.svcs.Queue, ids: []string{"tb04-plan-1", "tb04-plan-2"}}
 
-		t1, _ := f.svcs.Queue.Get("tb04-plan-1")
-		t2, _ := f.svcs.Queue.Get("tb04-plan-2")
+		t1, _ := f.svcs.Queue.reads.Get("tb04-plan-1")
+		t2, _ := f.svcs.Queue.reads.Get("tb04-plan-2")
 		p1, err := f.merge.PreviewForSession(ctx, f.parent, "tb04-plan-1", "summary", nil)
 		testutil.FailErr(t, "preview plan-1", err)
 		p2, err := f.merge.PreviewForSession(ctx, f.parent, "tb04-plan-2", "summary", nil)
@@ -761,8 +761,8 @@ func TestWEATB04_W09_MultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing
 			"tb04-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
 		}
 
-		t1, _ := f.svcs.Queue.Get("tb04-ov-1")
-		t2, _ := f.svcs.Queue.Get("tb04-ov-2")
+		t1, _ := f.svcs.Queue.reads.Get("tb04-ov-1")
+		t2, _ := f.svcs.Queue.reads.Get("tb04-ov-2")
 		p1, err := f.merge.PreviewForSession(ctx, f.parent, "tb04-ov-1", "summary", nil)
 		testutil.FailErr(t, "preview ov-1", err)
 		p2, err := f.merge.PreviewForSession(ctx, f.parent, "tb04-ov-2", "summary", nil)

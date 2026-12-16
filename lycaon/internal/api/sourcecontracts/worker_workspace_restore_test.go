@@ -38,10 +38,11 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 	branchesDir := enginepaths.WorkerBranchesRootUnder(db.DataDir(database))
 	mgr := workspace.NewManager(branchesDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithIncarnations(reg)
 
-	queue := worker.NewSQLServices(database, 1).Queue
+	queueServices := worker.NewSQLServices(database, 1)
+	queue := queueServices.Queue
 	queue.Branches.SetWorkerWorkspaceManager(mgr)
 
-	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue), func(d *hostapi.Dependencies) {
+	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue, queueServices.Tasks), func(d *hostapi.Dependencies) {
 		d.Core.Database = database
 		d.Core.Store = store.NewSQL(database)
 		d.Core.Projects = project.NewSQLRegistry(database)
@@ -210,10 +211,11 @@ func TestWorkerWorkspaceRestoreReportsSubstitutedAndUnavailableFiles(t *testing.
 	branchesDir := enginepaths.WorkerBranchesRootUnder(dataDir)
 	mgr := workspace.NewManager(branchesDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithIncarnations(reg)
 
-	queue := worker.NewSQLServices(database, 1).Queue
+	queueServices := worker.NewSQLServices(database, 1)
+	queue := queueServices.Queue
 	queue.Branches.SetWorkerWorkspaceManager(mgr)
 
-	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue), func(d *hostapi.Dependencies) {
+	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue, queueServices.Tasks), func(d *hostapi.Dependencies) {
 		d.Core.Database = database
 		d.Core.Store = store.NewSQL(database)
 		d.Core.Projects = project.NewSQLRegistry(database)

@@ -42,7 +42,7 @@ func (p *ProgramPaths) OpenCwd(ctx context.Context) (*os.File, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if p.cwd.Resolved.Abs == "" {
+	if p.cwd.Resolved.Abs == "" || p.cwd.Resolved.Abs == DatabaseDir(p.context) {
 		return nil, invalidOperand("", "invocation cwd is not bound")
 	}
 	file, err := p.bindAuthority(ctx, p.cwd, false).OpenLaunchMetadata(true)

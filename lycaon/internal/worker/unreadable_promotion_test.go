@@ -63,7 +63,7 @@ func TestEntryLeftOutOfTheBranchIsNotAWorkerDeletion(t *testing.T) {
 	if !committed {
 		t.Fatal("completion was not committed")
 	}
-	task, ok := q.Get(id)
+	task, ok := q.reads.Get(id)
 	if !ok {
 		t.Fatal("task missing")
 	}
@@ -72,7 +72,7 @@ func TestEntryLeftOutOfTheBranchIsNotAWorkerDeletion(t *testing.T) {
 	if len(changed) != 1 || changed[0] != "main.go" {
 		t.Fatalf("changes = %v", changed)
 	}
-	svc := &MergeService{Queue: q, Branches: q.Branches, Store: qServices.Promotions, Workspace: mgr, DataDir: t.TempDir()}
+	svc := &MergeService{Queue: q.reads, Branches: q.Branches, Store: qServices.Promotions, Workspace: mgr, DataDir: t.TempDir()}
 	out, err := svc.PromoteOverlay(ctx, "", id, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "promote", err)
 	if out.Status != api.WorkerMergeStatusMerged {

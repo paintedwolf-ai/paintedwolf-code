@@ -116,6 +116,8 @@ type EditorDocumentPath struct {
 // EditorDocumentEdit is one agent edit applied through an open document.
 // ExpectedRevision is the revision the content was computed against.
 type EditorDocumentEdit struct {
+	// RetainDraft accepts the reviewed edit without publishing unrelated draft content.
+	RetainDraft      bool
 	DocumentID       string
 	ExpectedRevision int64
 	ReviewedRevision int64

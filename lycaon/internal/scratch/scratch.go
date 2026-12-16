@@ -23,9 +23,10 @@ var ErrInvalidSessionID = errors.New("invalid session id")
 // Folders locates, creates, measures, and removes both session work areas
 // under one engine state root.
 type Folders struct {
-	stateRoot string
-	names     Names
-	pending   map[string]error
+	stateRoot       string
+	releaseDatabase func(string) (func(bool) error, error)
+	names           Names
+	pending         map[string]error
 }
 
 // New locates session work areas under stateRoot.
@@ -38,7 +39,7 @@ func (f *Folders) BindNames(names Names) { f.names = names }
 
 // Directories carries distinct scratch and output capabilities. Preparing
 // Output adds no command write authority.
-type Directories struct{ Scratch, Output string }
+type Directories struct{ Scratch, Output, Database string }
 
 // Ensure prepares both folders beneath the host state root without following
 // links. No session capability is returned when either preparation fails.
@@ -47,7 +48,7 @@ func (f *Folders) Ensure(sessionID string) (Directories, error) {
 	if err != nil {
 		return Directories{}, err
 	}
-	dirs := Directories{Scratch: enginepaths.SessionScratchUnder(fspath.CanonicalPath(f.stateRoot), id), Output: enginepaths.SessionOutputUnder(fspath.CanonicalPath(f.stateRoot), id)}
+	dirs := Directories{Database: filepath.Join(fspath.CanonicalPath(f.stateRoot), enginepaths.SessionDatabaseDirName, id), Scratch: enginepaths.SessionScratchUnder(fspath.CanonicalPath(f.stateRoot), id), Output: enginepaths.SessionOutputUnder(fspath.CanonicalPath(f.stateRoot), id)}
 	for _, rel := range []string{filepath.Join(enginepaths.ScratchDirName, id, enginepaths.ProgramTempDirName), filepath.Join(enginepaths.SessionOutputDirName, id)} {
 		if _, err := fseffect.MkdirAll(fseffect.Location{Root: f.stateRoot, Rel: rel}, 0700); err != nil {
 			return Directories{}, fmt.Errorf("prepare session folder %q: %w", id, err)
@@ -65,6 +66,15 @@ func (f *Folders) Remove(sessionIDs ...string) error {
 			errs = append(errs, err)
 			continue
 		}
+		var finish func(bool) error
+		if f.releaseDatabase != nil {
+			finish, err = f.releaseDatabase(id)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+		}
+		success := true
 		for _, parent := range workAreaParents {
 			location := fseffect.Location{Root: f.stateRoot, Rel: filepath.Join(parent, id)}
 			identity, err := fspath.EntryIdentity(filepath.Join(location.Root, location.Rel))
@@ -72,7 +82,13 @@ func (f *Folders) Remove(sessionIDs ...string) error {
 				err = fseffect.RemoveTreeGuarded(location, identity)
 			}
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				success = false
 				errs = append(errs, fmt.Errorf("remove session folder %q: %w", id, err))
+			}
+		}
+		if finish != nil {
+			if err := finish(success); err != nil {
+				errs = append(errs, err)
 			}
 		}
 	}
@@ -87,7 +103,8 @@ type Hold func(sessionID string) (release func(), ok bool)
 // folders of sessions in use. It returns the ids it kept.
 func (f *Folders) Reclaim(ctx context.Context, hold Hold) ([]string, error) {
 	names := map[string]bool{}
-	for _, root := range []string{enginepaths.ScratchRootUnder(f.stateRoot), enginepaths.SessionOutputRootUnder(f.stateRoot)} {
+	for _, parent := range workAreaParents {
+		root := filepath.Join(f.stateRoot, parent)
 		entries, err := os.ReadDir(root)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -127,7 +144,8 @@ func (f *Folders) Reclaim(ctx context.Context, hold Hold) ([]string, error) {
 // Inventory reports whether any session work area holds a file and the bytes
 // its files occupy. Empty folders are not content.
 func (f *Folders) Inventory(ctx context.Context) (present bool, bytes int64, err error) {
-	for _, root := range []string{enginepaths.ScratchRootUnder(f.stateRoot), enginepaths.SessionOutputRootUnder(f.stateRoot)} {
+	for _, parent := range workAreaParents {
+		root := filepath.Join(f.stateRoot, parent)
 		err = filepath.WalkDir(root, func(_ string, d fs.DirEntry, walkErr error) error {
 			if errors.Is(walkErr, fs.ErrNotExist) {
 				return nil

@@ -261,8 +261,11 @@ type ArgvReview struct {
 
 // PathTarget is a bound native file operand and its exact access direction.
 type PathTarget struct {
-	Path  string `json:"path"`
-	Write bool   `json:"write"`
+	// Unresolved records a missing reserved path expansion in this field.
+	// It belongs to preparation only and must never reach an approval.
+	Unresolved bool   `json:"-"`
+	Path       string `json:"path"`
+	Write      bool   `json:"write"`
 }
 
 type ReviewedOption struct {

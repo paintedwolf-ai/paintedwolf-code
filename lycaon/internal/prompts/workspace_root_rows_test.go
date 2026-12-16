@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestWorkspaceRootRowsMarkActiveRootByID(t *testing.T) {
@@ -109,5 +111,35 @@ func TestMergeWorkspaceRootsVarsDelegatesToBuilder(t *testing.T) {
 	}
 	if _, ok := empty["project_dir"]; ok {
 		t.Fatalf("empty roots must not set project_dir: %+v", empty)
+	}
+}
+
+// The cross-root example names the first listed folder that is neither the
+// session folder nor readable only with exact approval.
+func TestSiblingExampleVariableSkipsSessionAndApprovalFolders(t *testing.T) {
+	restricted, err := configdir.Root()
+	testutil.FailErr(t, "configdir.Root", err)
+	app := projectroot.RootRef{ID: "a", Label: "app", Variable: "app", Path: "/abs/app", IsPrimary: true}
+	web := projectroot.RootRef{ID: "w", Label: "web", Variable: "web", Path: "/abs/web"}
+	keys := projectroot.RootRef{ID: "k", Label: "keys", Variable: "keys", Path: restricted}
+	for _, c := range []struct {
+		name   string
+		roots  []projectroot.RootRef
+		active string
+		want   string
+	}{
+		{"single root", []projectroot.RootRef{app}, "a", ""},
+		{"sibling after session folder", []projectroot.RootRef{app, web}, "a", "web"},
+		{"session folder listed second", []projectroot.RootRef{app, web}, "w", "app"},
+		{"approval sibling skipped", []projectroot.RootRef{app, keys, web}, "a", "web"},
+		{"only approval siblings", []projectroot.RootRef{app, keys}, "a", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			vars := map[string]any{}
+			prompts.MergeWorkspaceRootsVars(vars, c.roots, c.active)
+			if got := vars["sibling_example_variable"]; got != c.want {
+				t.Fatalf("sibling_example_variable = %q, want %q", got, c.want)
+			}
+		})
 	}
 }

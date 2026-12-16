@@ -112,5 +112,8 @@ func resolveSpec(ctx context.Context, spec toolcontract.CommandSpecification, fi
 		return BoundInvocation{}, false
 	}
 	readOnlyMode, _ := SelectPythonMode(spec, true)
+	if spec.Name == "sqlite3" {
+		readOnlyMode, _ = SelectDatabaseMode(bound, true)
+	}
 	return BoundInvocation{Command: spec.Name, Mode: mode, ReadOnlyMode: readOnlyMode}, true
 }

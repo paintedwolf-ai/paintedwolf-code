@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/blueprint/blueprinttest"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -236,7 +235,7 @@ func TestCreateProviderRejectsInvalidBaseURL(t *testing.T) {
 // List endpoints encode empty collections as arrays.
 
 func TestWorkersEmptyListReturnsArrayNotNull(t *testing.T) {
-	srv := contractfixture.NewWorkersServer(t)
+	srv, _ := contractfixture.NewWorkersServer(t)
 	projectDir := t.TempDir()
 	opened := contractfixture.CreateProjectForTest(t, srv, projectDir)
 
@@ -256,7 +255,7 @@ func TestWorkersEmptyListReturnsArrayNotNull(t *testing.T) {
 }
 
 func TestListWorkersFiltersBySessionID(t *testing.T) {
-	srv := contractfixture.NewWorkersServer(t)
+	srv, queue := contractfixture.NewWorkersServer(t)
 	projectDir := t.TempDir()
 	opened := contractfixture.CreateProjectForTest(t, srv, projectDir)
 
@@ -266,7 +265,6 @@ func TestListWorkersFiltersBySessionID(t *testing.T) {
 	second, err := srv.Admin.SessionAdmin.Lifecycle.SessionStore.Create(ctx, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, opened.ID)
 	testutil.FailErr(t, "create second parent", err)
 	now := time.Now().UTC()
-	queue := srv.Admin.Project.Sandboxes.Workers.(*worker.SQLQueue)
 	if _, err := queue.Enqueue(ctx, wire.WorkerTask{
 		Prompt:          "fixture",
 		Brief:           "fixture",
