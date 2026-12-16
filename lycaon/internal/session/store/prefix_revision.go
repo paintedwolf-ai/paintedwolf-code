@@ -47,13 +47,14 @@ FROM messages WHERE session_id = ? AND ord = ? LIMIT 1`
 	// Explicit "seq > 0" matches partial index idx_messages_session_seq
 	// (messages(session_id, seq) WHERE seq > 0) so SQLite uses an indexed range
 	// seek in ORDER BY seq ASC order without TEMP B-TREE sorting.
-	// Omitting "ord <= ?" from SQL and capping at LIMIT 16 bounds work strictly
-	// to at most 16 index entries even when thousands of later appends exist.
-	prefixSinceSeqRowsSQL = `SELECT ord FROM messages WHERE session_id = ? AND seq > 0 AND seq > ? ORDER BY seq ASC LIMIT 16`
+	// Omitting "ord <= ?" from SQL and binding maxBoundedSuffixRows as the
+	// LIMIT bounds work to that many index entries even when thousands of
+	// later appends exist.
+	prefixSinceSeqRowsSQL = `SELECT ord FROM messages WHERE session_id = ? AND seq > 0 AND seq > ? ORDER BY seq ASC LIMIT ?`
 )
 
 func hasOriginMutationInBoundedIndexScan(ctx context.Context, tx *sql.Tx, query string, sessionID string, since, boundOrd int64) (bool, error) {
-	rows, err := tx.QueryContext(ctx, query, sessionID, since)
+	rows, err := tx.QueryContext(ctx, query, sessionID, since, maxBoundedSuffixRows)
 	if err != nil {
 		return false, err
 	}

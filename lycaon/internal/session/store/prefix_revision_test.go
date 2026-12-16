@@ -159,7 +159,7 @@ func TestPrefixRevisionCrossCoreLaterRowGappedOrdAndIndexedQueryPlans(t *testing
 		t.Fatalf("deleting boundOrd with higher ord present must set PrefixPresent=false, got %+v", afterGap)
 	}
 
-	// 4. Many later appends: append 64 suffix rows (> maxBoundedSuffixRows=16) after SinceSeq
+	// 4. Many later appends: append 64 suffix rows (more than maxBoundedSuffixRows) after SinceSeq
 	// and verify PrefixRevision bounds work to <=16 rows and fails closed (OriginMutated=true).
 	sessMany, err := st1.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create many-appends session", err)
@@ -223,7 +223,7 @@ func assertIndexedPrefixQueryPlans(t *testing.T, ctx context.Context, database *
 		{"maxOrd", prefixMaxOrdSQL, []any{sessID}},
 		{"boundRow", prefixBoundRowSQL, []any{sessID, int64(50)}},
 		{"maxSeq", prefixMaxSeqSQL, []any{sessID}},
-		{"sinceSeqRows", prefixSinceSeqRowsSQL, []any{sessID, int64(100)}},
+		{"sinceSeqRows", prefixSinceSeqRowsSQL, []any{sessID, int64(100), maxBoundedSuffixRows}},
 	}
 	for _, tc := range plans {
 		assertSingleIndexedPlan(t, ctx, database, tc.name, tc.query, tc.args...)
