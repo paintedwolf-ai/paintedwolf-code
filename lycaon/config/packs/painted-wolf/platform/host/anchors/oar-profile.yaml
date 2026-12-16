@@ -1175,6 +1175,10 @@ host_facts:
    type: string
  - name: paintedwolf.conflict_paths
    type: list<string>
+ - name: paintedwolf.confinement_unavailable
+   type: string
+ - name: paintedwolf.confinement_profile
+   type: string
  - name: paintedwolf.unhealthy_count
    type: int
  - name: paintedwolf.unhealthy_in_scope_count

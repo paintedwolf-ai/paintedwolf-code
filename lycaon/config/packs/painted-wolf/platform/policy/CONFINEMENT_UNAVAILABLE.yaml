@@ -1,0 +1,29 @@
+spec_version: "1.0"
+id: CONFINEMENT_UNAVAILABLE
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.confinement_profile, paintedwolf.confinement_unavailable, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "CONFINEMENT_UNAVAILABLE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:tool_owner
+message: the sandbox this action requires is unavailable on this host
+what: This host cannot apply the sandbox that `{{ tool }}` requires, so the action did not run and nothing changed.
+cause: '{% if paintedwolf.confinement_unavailable %}The Linux sandbox reports {{ paintedwolf.confinement_unavailable }}.{% else %}The platform sandbox is unavailable.{% endif %}'
+why: Actions that need the sandbox never run without it.
+fix: 'Ask the person to make the sandbox available on this host{% if paintedwolf.confinement_profile %}; the AppArmor profile {{ paintedwolf.confinement_profile }} lifts this restriction{% endif %}.'
+instead: Do not retry this action until the person reports that the sandbox is available.
+x-paintedwolf-scenarios:
+  - id: platform
+    vars:
+      tool: command
+  - id: apparmor_profile
+    vars:
+      tool: command
+      confinement_unavailable: user_namespaces_denied_apparmor
+      confinement_profile: painted-wolf-code
+  - id: user_namespaces_denied
+    vars:
+      tool: command
+      confinement_unavailable: user_namespaces_denied
