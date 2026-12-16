@@ -230,7 +230,7 @@ func (o *Owners) Prepare(ctx context.Context, request commandprogram.OperationRe
 			}
 			prepared.Mode = "-i"
 			prepared.ManagedWrite = mwReq
-			prepared.Review.PathTargets = []commandprogram.PathTarget{{Path: mwReq.Target, Write: true}}
+			prepared.Review.PathTargets = []commandprogram.PathTarget{projectpaths.PhysicalTarget(mwReq.Target, true)}
 			return prepared, nil
 		}
 		sedPlan, mode, err := o.prepareSed(ctx, spec, request, bound)

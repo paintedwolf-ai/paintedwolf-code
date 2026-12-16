@@ -2531,6 +2531,10 @@ func optString(arg string, prefix string) (bool, string) {
 type hostParseState struct {
 	algoV1        bool
 	historyPath   string
+	historyArg    int
+	historyEnv    bool
+	parsingArgv   bool
+	parsingEnv    bool
 	hasWalkerFlag bool
 }
 
@@ -3135,11 +3139,20 @@ func parseOptionsWithHost(index *int, opts *Options, allArgs []string, host *hos
 			opts.History = nil
 			if host != nil {
 				host.historyPath = ""
+				host.historyArg = 0
+				host.historyEnv = false
 			}
 		case "--history":
 			str, err := nextString("history file path required")
 			if err != nil {
 				return err
+			}
+			if host != nil {
+				host.historyEnv = host.parsingEnv
+				host.historyArg = 0
+				if host.parsingArgv {
+					host.historyArg = i + 1
+				}
 			}
 			if err := setHistory(str); err != nil {
 				return err

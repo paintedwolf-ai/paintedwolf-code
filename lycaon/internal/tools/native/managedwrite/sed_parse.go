@@ -110,7 +110,7 @@ func ParseSedRequest(bound commandprogram.BoundArgv, rawArgv commandprogram.Fiel
 	req := &Request{
 		Kind:        KindGuardedLineReplace,
 		Command:     "sed",
-		Target:      target.Value,
+		Target:      target,
 		GuardedLine: spec,
 	}
 	if len(req.Operands()) == 0 {

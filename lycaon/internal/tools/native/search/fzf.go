@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 
 	fzfassets "github.com/junegunn/fzf"
@@ -61,6 +62,10 @@ func (o *Owners) prepareFzf(ctx context.Context, paths *projectpaths.ProgramPath
 
 	if env != nil {
 		if path := env["FZF_DEFAULT_OPTS_FILE"]; path != "" {
+			target := commandprogram.PathTarget{Path: path, Unresolved: slices.Contains(request.UnresolvedEnvironment, "FZF_DEFAULT_OPTS_FILE")}
+			if err := projectpaths.RequireDevicePath(paths, target); err != nil {
+				return nil, "", err
+			}
 			optFilePath = path
 			bound, err := paths.Bind(ctx, path, false)
 			if err != nil {
@@ -74,7 +79,7 @@ func (o *Owners) prepareFzf(ctx context.Context, paths *projectpaths.ProgramPath
 			captured.Close()
 			boundOpt = bound
 			hasBoundOpt = true
-			review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: path, Write: false})
+			review.PathTargets = append(review.PathTargets, target)
 		}
 	}
 
@@ -94,8 +99,17 @@ func (o *Owners) prepareFzf(ctx context.Context, paths *projectpaths.ProgramPath
 		}
 	}
 
-	if classified.Options != nil && classified.Options.HistoryPath != "" {
-		review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: classified.Options.HistoryPath, Write: true})
+	if opts := classified.Options; opts != nil && opts.HistoryPath != "" {
+		target := commandprogram.PathTarget{Path: opts.HistoryPath, Write: true}
+		if i := opts.HistoryArgument; i > 0 {
+			// The parser reports its 1-based argv index without the command.
+			// This maps directly into request.Argv, including attached options.
+			field := request.Argv[i]
+			target = projectpaths.PhysicalTarget(field.SliceFrom(len(field.Value)-len(opts.HistoryPath)), true)
+		} else if opts.HistoryEnvironment {
+			target.Unresolved = slices.Contains(request.UnresolvedEnvironment, "FZF_DEFAULT_OPTS")
+		}
+		review.PathTargets = append(review.PathTargets, target)
 	}
 
 	mode := string(commandmode.FzfModeEffect)

@@ -472,7 +472,8 @@ Resolved module dependencies pinned in `lycaon/go.mod` for this runtime include
   package-global `sortCriteria` or package-level `algo` functions.
 - `src/options.go` adds `defaultOptionsWithEnv` and `parseOptionsWithHost` so
   host option parsing never consults ambient `os.Getenv`, `os.Stdin`,
-  `os.ReadFile`, `os.Stat`, or history file I/O.
+  `os.ReadFile`, `os.Stat`, or history file I/O. The parser identifies which defaults
+  source or argv field supplied the effective history file operand.
 - `src/hostadapter.go` exports `ParseHostOptions` and `HostMatcher` for
   isolated option parsing, extended query matching, delimiter/field transforms
   (`--delimiter`, `--nth`, `--with-nth`, `--accept-nth`), ANSI handling,

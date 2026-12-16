@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -349,7 +350,19 @@ func TestDatabasePathReview(t *testing.T) {
 			`sed -f "${db_2}./@db/root.db" source.go`,
 		}
 		if !ask {
-			probes = append(probes, `printf data > "$db_2/root.db"`, `printf data > "$db/root.db"`,
+			old := secretmatch.ReferenceToken("01020304-0102-0304-0506-0708090a0b0c")
+			newRef := secretmatch.ReferenceToken("01020304-0102-0304-0506-0708090a0b0d")
+			probes = append(probes,
+				`FZF_DEFAULT_OPTS_FILE="$db/root.db" fzf --filter foo`,
+				`FZF_DEFAULT_OPTS_FILE="$db_2/root.db" fzf --filter foo`,
+				`export FZF_DEFAULT_OPTS_FILE="$db_2/root.db"; fzf --filter foo`,
+				`fzf --history "$db/root.db" --filter foo`,
+				`fzf --history="$db_2/root.db" --filter foo`,
+				`path="$db_2/root.db"; fzf --history "$path" --filter foo`,
+				`FZF_DEFAULT_OPTS="--history=$db_2/root.db" fzf --filter foo`,
+				`sed -i 's|^API_KEY=`+old+`$|API_KEY=`+newRef+`|' "$db_2/root.db"`,
+				`yq -i --arg v '`+newRef+`' '.database.password = $v' "$db_2/root.db"`,
+				`printf data > "$db_2/root.db"`, `printf data > "$db/root.db"`,
 				`patch -d "$db_2/root.db" -i update`, `tar -cf archive.tar -C . @db/root.db`,
 				`external -- curl -T "$db_2/root.db" http://127.0.0.1:9/`,
 				`external -- curl -T "$db/root.db" http://127.0.0.1:9/`,

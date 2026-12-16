@@ -160,7 +160,7 @@ func ParseYqRequest(bound commandprogram.BoundArgv, rawArgv commandprogram.Field
 	return &Request{
 		Kind:         KindScalarAssign,
 		Command:      "yq",
-		Target:       target.Value,
+		Target:       target,
 		ScalarAssign: parsed,
 	}, nil
 }

@@ -136,7 +136,7 @@ func Execute(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *R
 			"command": req.Command, "capability": "the host managed file-write publication path",
 		})
 	}
-	bound, err := deps.Paths.Bind(ctx, req.Target, true)
+	bound, err := deps.Paths.Bind(ctx, req.Target.Value, true)
 	if err != nil {
 		return Result{}, err
 	}
@@ -145,7 +145,7 @@ func Execute(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *R
 	}
 	displayPath := bound.Resolved.DisplayPath
 	if displayPath == "" {
-		displayPath = req.Target
+		displayPath = req.Target.Value
 	}
 
 	source, err := deps.Revisions.CaptureSource(ctx, tc, bound.Resolved.Abs)

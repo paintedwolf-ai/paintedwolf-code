@@ -101,3 +101,33 @@ func TestFzfClassifierUncertaintyPrecedenceAndEffects(t *testing.T) {
 		})
 	}
 }
+
+// History origin must follow the same parser that wins option precedence.
+// Equal values in other argument positions cannot establish file authority.
+func TestFzfHistoryOrigin(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		defaults    string
+		args        []string
+		path        string
+		index       int
+		environment bool
+	}{
+		{"file", "", []string{"--filter", "same"}, "same", 0, false},
+		{"environment", "--history same", []string{"--filter=same"}, "same", 0, true},
+		{"separate", "--history same", []string{"--history", "same", "--filter=same"}, "same", 2, false},
+		{"attached", "--history same", []string{"--filter", "same", "--history=same"}, "same", 3, false},
+		{"disabled", "--history same", []string{"--history=same", "--no-history"}, "", 0, false},
+		{"reenabled", "--no-history", []string{"--history", "same", "--no-history", "--history=last"}, "last", 4, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := map[string]string{"FZF_DEFAULT_OPTS_FILE": "defaults", "FZF_DEFAULT_OPTS": tc.defaults}
+			c, err := commandmode.ClassifyFzfInvocation(append([]string{"fzf"}, tc.args...), env, []byte("--history=same"), true)
+			testutil.FailErr(t, "classify", err)
+			opts := c.Options
+			if opts == nil || opts.HistoryPath != tc.path || opts.HistoryArgument != tc.index || opts.HistoryEnvironment != tc.environment {
+				t.Fatalf("unexpected effective history operand: %+v", opts)
+			}
+		})
+	}
+}

@@ -170,7 +170,7 @@ func (o *Owners) Prepare(program Program, request commandprogram.OperationReques
 			if err != nil {
 				return Prepared{}, err
 			}
-			review.PathTargets = []commandprogram.PathTarget{{Path: mwReq.Target, Write: true}}
+			review.PathTargets = []commandprogram.PathTarget{projectpaths.PhysicalTarget(mwReq.Target, true)}
 			return Prepared{Operation: o.ops[command], Mode: "-i", Argv: bound, Review: review, ManagedWrite: mwReq, owners: o, program: program, request: request, spec: spec, run: utilities[command]}, nil
 		}
 	}
