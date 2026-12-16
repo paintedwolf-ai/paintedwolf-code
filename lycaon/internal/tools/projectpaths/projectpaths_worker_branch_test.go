@@ -56,25 +56,6 @@ func TestResolveWriteUnderMultiRootWorkerBranch(t *testing.T) {
 	}
 }
 
-func TestUnionDiscoveryRootsPrefersWorkerBranch(t *testing.T) {
-	base := t.TempDir()
-	primary := filepath.Join(base, "proj")
-	branch := filepath.Join(base, "branch")
-	testutil.FailErr(t, "mkdir primary", os.MkdirAll(primary, 0o755))
-	testutil.FailErr(t, "mkdir branch", os.MkdirAll(branch, 0o755))
-	tctx := tools.ToolContext{
-		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "p", Path: primary, IsPrimary: true}},
-			ActiveRootID:     "p",
-			WorkerBranchRoot: branch,
-			BranchWorkspace:  testutil.CompleteBranchWorkspace{}},
-	}
-	roots, err := projectpaths.UnionDiscoveryRoots(context.Background(), tctx, ".")
-	testutil.FailErr(t, "UnionDiscoveryRoots", err)
-	if len(roots) != 1 || roots[0].Path != branch {
-		t.Fatalf("roots=%v want branch %q", roots, branch)
-	}
-}
-
 func TestResolveReadAcceptsWorkerBranchAbsolutePath(t *testing.T) {
 	base := t.TempDir()
 	primary := filepath.Join(base, "primary")
@@ -262,11 +243,6 @@ func TestReviewerReadsItsViewAndWritesNothing(t *testing.T) {
 	testutil.FailErr(t, "CommandCwd", err)
 	if cwd != view {
 		t.Fatalf("command cwd = %q", cwd)
-	}
-	roots, err := projectpaths.UnionDiscoveryRoots(context.Background(), tctx, ".")
-	testutil.FailErr(t, "UnionDiscoveryRoots", err)
-	if len(roots) != 1 || roots[0].Path != view {
-		t.Fatalf("discovery roots = %+v", roots)
 	}
 	var reject *toolrejection.ToolReject
 	if _, err := projectpaths.ResolveWrite(context.Background(), nil, tctx, "pkg/x.go"); !errors.As(err, &reject) || reject.Code != projectpaths.ReadOnlyWriteDeniedCode {

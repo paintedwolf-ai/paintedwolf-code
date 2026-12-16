@@ -46,12 +46,8 @@ func (inv *invocation) publishBytes(source *source, destination toolcontract.Exe
 	return inv.publishText(source, destination, string(data), work)
 }
 
-// publishedOperation names jq-edit's own identity; yq -i publishes as a plain
-// write because its operation is a query, not a content mutation.
+// publishedOperation returns empty so yq -i publishes as a plain write.
 func (inv *invocation) publishedOperation() string {
-	if inv.name() == "jq-edit" {
-		return inv.owners.ops[inv.name()]
-	}
 	return ""
 }
 

@@ -11,7 +11,7 @@ func FormCommand(tool string, args map[string]any) (string, bool) {
 
 // ProgramBacked reports whether a callable tool evaluates a portable program.
 func ProgramBacked(tool string) bool {
-	return tool == ProgramTool || tool == "verify" || formArgv[tool] != nil
+	return tool == ProgramTool || tool == "verify" || tool == "code_rewrite"
 }
 
 var formArgv = map[string]func(map[string]any) []string{

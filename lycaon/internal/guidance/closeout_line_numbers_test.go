@@ -107,7 +107,7 @@ func TestUndeliveredCoordinateRepairsToItsPath(t *testing.T) {
 		t.Fatalf("choices offer lines the reader never saw: %+v", choices)
 	}
 	retained := RetainedCloseout{Active: true}
-	retained.Retain(draft)
+	retained.Retain(draft.WithRepairTargets(data))
 	for _, directive := range []string{"[cite: c1 => " + path + "]", "[cite: c1 => read#7]"} {
 		read := ReadCloseoutReport(directive, retained, false, opts)
 		if len(read.RepairDefects) != 0 {
@@ -237,7 +237,7 @@ func TestWorkspaceLinkRepairTakesHandleOrPath(t *testing.T) {
 		t.Fatalf("targets = %+v", targets)
 	}
 	retained := RetainedCloseout{Active: true}
-	retained.Retain(draft)
+	retained.Retain(draft.WithRepairTargets(map[string]any{"repair_targets": targets}))
 	for _, tc := range []struct {
 		name, directive, want string
 		defect                RepairDefectReason
@@ -273,7 +273,8 @@ func TestCoordinateLabelDoesNotOutliveItsCoordinate(t *testing.T) {
 	opts := DraftParseOptions(evidence.CitationRoots{}, ev.Ledger)
 	draft := ParseCloseoutDraft("The handler [cmd/gateway/main.go:19-23](cmd/gateway/main.go#L19-L23) builds it.", opts)
 	retained := RetainedCloseout{Active: true}
-	retained.Retain(draft)
+	resolved := ResolveDraftCitations(evidence.CitationRoots{}, "implement_investigate", draft, ev, nil)
+	retained.Retain(draft.WithRepairTargets(CloseoutRepairHintData(evidence.CitationRoots{}, draft, resolved, ev, nil)))
 	want := "The handler [" + path + "](" + path + ") builds it."
 	for _, directive := range []string{"[cite: c1 => read#3]", "[cite: c1 => " + path + "]"} {
 		read := ReadCloseoutReport(directive, retained, false, opts)
@@ -286,7 +287,6 @@ func TestCoordinateLabelDoesNotOutliveItsCoordinate(t *testing.T) {
 		}
 	}
 	// Unrepaired, as when no turn is left, the unverified lines still do not show.
-	resolved := ResolveDraftCitations(evidence.CitationRoots{}, "implement_investigate", draft, ev, nil)
 	if got := PresentCloseoutMarkdown(draft, resolved); got != "The handler "+path+" builds it." {
 		t.Fatalf("rejected link presented %q", got)
 	}
@@ -348,7 +348,7 @@ func TestRepairOffersWhatTheCoordinatorCanSend(t *testing.T) {
 				t.Fatalf("targets = %+v", targets)
 			}
 			retained := RetainedCloseout{Active: true}
-			retained.Retain(draft)
+			retained.Retain(draft.WithRepairTargets(map[string]any{"repair_targets": targets}))
 			opts := DraftParseOptions(evidence.CitationRoots{}, tc.ev)
 			read := ReadCloseoutReport("[cite: c1 => "+tc.use+"]", retained, false, opts)
 			after := ResolveDraftCitations(evidence.CitationRoots{}, "implement_investigate", read.Draft, ev, nil)

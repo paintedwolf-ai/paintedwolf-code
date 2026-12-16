@@ -1610,6 +1610,30 @@ CREATE TABLE IF NOT EXISTS compaction_spill_refs (
     PRIMARY KEY (session_id, rel_path)
 ) STRICT, WITHOUT ROWID;
 
+CREATE TABLE IF NOT EXISTS session_output_views (
+    host_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    occurrence_key TEXT NOT NULL,
+    tool_name TEXT NOT NULL DEFAULT '',
+    tool_call_id TEXT NOT NULL DEFAULT '',
+    rel_path TEXT NOT NULL,
+    blob_rel_path TEXT NOT NULL,
+    blob_sha256 TEXT NOT NULL CHECK (length(blob_sha256) = 64),
+    representation TEXT NOT NULL CHECK (representation IN ('text','json')),
+    complete INTEGER NOT NULL CHECK (complete IN (0,1)),
+    retained_bytes INTEGER NOT NULL CHECK (retained_bytes >= 0),
+    original_bytes INTEGER NOT NULL CHECK (original_bytes >= 0),
+    origin TEXT NOT NULL DEFAULT '',
+    materialized INTEGER NOT NULL DEFAULT 0 CHECK (materialized IN (0,1)),
+    created_at TEXT NOT NULL,
+    UNIQUE (session_id, occurrence_key),
+    UNIQUE (session_id, rel_path)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_session_output_views_session ON session_output_views(session_id, host_id);
+CREATE INDEX IF NOT EXISTS idx_session_output_views_project_blob ON session_output_views(project_id, blob_rel_path);
+CREATE INDEX IF NOT EXISTS idx_session_output_views_pending ON session_output_views(materialized, host_id) WHERE materialized = 0;
+
 -- Invocation receipts bind every dispatched tool call to its subsystem owner.
 CREATE TABLE IF NOT EXISTS invocation_receipts (
     id TEXT PRIMARY KEY,
@@ -1655,6 +1679,46 @@ CREATE INDEX IF NOT EXISTS idx_invocation_receipts_session_started
     ON invocation_receipts(session_id, started_at, id);
 CREATE INDEX IF NOT EXISTS idx_invocation_receipts_running
     ON invocation_receipts(status, started_at) WHERE status = 'running';
+
+-- Private durable screened outcomes keyed by invocation receipt.
+-- Strictly separate from session_output_views; never materialized under @output/.
+CREATE TABLE IF NOT EXISTS invocation_outcomes (
+    receipt_id TEXT PRIMARY KEY REFERENCES invocation_receipts(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    assistant_message_id TEXT NOT NULL,
+    tool_call_id TEXT NOT NULL,
+    tool_name TEXT NOT NULL,
+    view_name TEXT NOT NULL DEFAULT '',
+    args_digest TEXT NOT NULL,
+    held_handle TEXT NOT NULL DEFAULT '',
+    held_state TEXT NOT NULL DEFAULT '' CHECK (held_state IN ('', 'pending', 'settled')),
+    outcome TEXT NOT NULL CHECK (outcome IN ('completed', 'rejected', 'error')),
+    blob_rel_path TEXT NOT NULL DEFAULT '',
+    blob_sha256 TEXT NOT NULL DEFAULT '' CHECK (blob_sha256 = '' OR length(blob_sha256) = 64),
+    retained_bytes INTEGER NOT NULL DEFAULT 0 CHECK (retained_bytes >= 0),
+    facts_json TEXT NOT NULL DEFAULT '',
+    attribution_json TEXT NOT NULL DEFAULT '',
+    continuation_json TEXT NOT NULL DEFAULT '',
+    export_status TEXT NOT NULL DEFAULT '' CHECK (export_status IN ('', 'succeeded', 'failed')),
+    export_rel_path TEXT NOT NULL DEFAULT '',
+    export_sha256 TEXT NOT NULL DEFAULT '' CHECK (export_sha256 = '' OR length(export_sha256) = 64),
+    export_bytes INTEGER NOT NULL DEFAULT 0 CHECK (export_bytes >= 0),
+    export_error_code TEXT NOT NULL DEFAULT '',
+    export_meta_json TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (session_id, tool_call_id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_invocation_outcomes_session
+    ON invocation_outcomes(session_id, created_at, receipt_id);
+CREATE INDEX IF NOT EXISTS idx_invocation_outcomes_project
+    ON invocation_outcomes(project_id);
+CREATE INDEX IF NOT EXISTS idx_invocation_outcomes_project_blob
+    ON invocation_outcomes(project_id, blob_rel_path) WHERE blob_rel_path <> '';
+CREATE INDEX IF NOT EXISTS idx_invocation_outcomes_held
+    ON invocation_outcomes(session_id, held_handle) WHERE held_handle <> '';
 
 -- Portable programs remain children of the one real model invocation receipt.
 CREATE TABLE IF NOT EXISTS invocation_programs (

@@ -47,7 +47,6 @@ func RegisterWorkerTools(reg *tools.DefaultRegistry, deps WorkerToolDeps) error 
 	for name, h := range map[string]tools.ToolHandler{
 		InstructWorkerTool: instructWorkerHandler(deps),
 		ShelveOverlayTool:  shelveOverlayHandler(deps),
-		WorkerHistoryTool:  workerHistoryHandler(deps),
 	} {
 		if err := reg.Register(name, h); err != nil {
 			return err
@@ -239,24 +238,47 @@ func shelveOverlayHandler(deps WorkerToolDeps) tools.ToolHandler {
 	}
 }
 
+// WorkerHistoryHandler returns the domain handler for paging one worker's
+// messages and rounds independent of executable standalone tool registrations.
+func WorkerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
+	return workerHistoryHandler(deps)
+}
+
+func exactInt64Arg(raw any) (int64, bool) {
+	switch v := raw.(type) {
+	case int:
+		return int64(v), true
+	case int64:
+		return v, true
+	case json.Number:
+		n, err := v.Int64()
+		return n, err == nil
+	case float64:
+		if v == float64(int64(v)) {
+			return int64(v), true
+		}
+	}
+	return 0, false
+}
+
 func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		name := strings.TrimSpace(stringArg(args["worker"]))
 		if name == "" {
 			return "", fmt.Errorf("worker is required")
 		}
-		before, _ := args["before"].(float64)
+		before, _ := exactInt64Arg(args["before"])
 		var beforeRound int64
 		if raw, has := args["before_round"]; has && raw != nil {
-			f, ok := raw.(float64)
-			if !ok || f < 1 || f != float64(int64(f)) {
+			v, ok := exactInt64Arg(raw)
+			if !ok || v < 1 {
 				return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": WorkerHistoryTool, "field": "before_round"}}
 			}
-			beforeRound = int64(f)
+			beforeRound = v
 		}
-		limit, _ := args["limit"].(float64)
+		limit, _ := exactInt64Arg(args["limit"])
 		page, err := deps.Ops.HistoryPaged(ctx, coordinatorActor(tctx), name, workerops.HistoryQuery{
-			BeforeSeq:   int64(before),
+			BeforeSeq:   before,
 			BeforeRound: beforeRound,
 			Limit:       int(limit),
 		})

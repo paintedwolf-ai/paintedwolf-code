@@ -115,6 +115,12 @@ func (l *promptContext) coordinatorToolsForTurn(
 		listCtx = toolpolicy.WithCoordinatorSurface(ctx, surfaceID)
 	}
 	all := l.Deps.Policy.ListForPrompt(listCtx, sess, profileID)
+	if st != nil {
+		st.recallViewGrants, st.recallViewDenies, st.recallRecordOnly, st.recallExplicitlyDenied =
+			toolpolicy.RecallViewPolicy(listCtx, l.Deps.Policy, sess, profileID)
+		st.turnRootCount = l.projectRootCount(ctx, sess)
+		st.turnRootCountKnown = true
+	}
 	if frame.Machine.Compiled() {
 		all = tools.HideSkillsReadWhenEmpty(all, frame.Machine.SkillCount)
 	}
@@ -144,6 +150,9 @@ func (l *promptContext) coordinatorToolsForTurn(
 		}
 		out.Metas, out.Plan = trimPromptToolMetas(filtered), plan
 		out.DeferredSchemas = deferredToolSchemas(plan, all, nil, false, nil)
+		workerReadOnly := sess == nil || sess.Mode != api.SessionModeAgent || (st != nil && st.roundReadOnly)
+		writeAllowed := !workerReadOnly && l.hasTurnScratchWriteAuthority(listCtx, sess, profileID)
+		applySaveAsProjection(&out, sess, frame, workerReadOnly, writeAllowed)
 		return out, nil
 	}
 	profile := surface.TurnProfile{SurfaceID: surfaceID}
@@ -176,6 +185,9 @@ func (l *promptContext) coordinatorToolsForTurn(
 	verdict := phaseVerdictSchema(frame)
 	out.Metas, out.Plan = trimCoordinatorToolMetasForPlan(plan, all, taskAllowlist, verdict), plan
 	out.DeferredSchemas = deferredToolSchemas(plan, all, taskAllowlist, true, verdict)
+	coordReadOnly := ask || sess == nil || sess.Mode != api.SessionModeAgent || (st != nil && st.roundReadOnly)
+	writeAllowed := !coordReadOnly && l.hasTurnScratchWriteAuthority(listCtx, sess, profileID)
+	applySaveAsProjection(&out, sess, frame, coordReadOnly, writeAllowed)
 	return out, nil
 }
 

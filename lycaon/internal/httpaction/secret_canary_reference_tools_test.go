@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -208,7 +209,18 @@ func TestSecretCanaryNeverEchoedByAnyReferenceTool(t *testing.T) {
 	})
 	program.Runtime.Projector.SetManagedSecretGeneration(service.ScreeningGeneration)
 	program.Background.Output.SetCaptureProjector(program.Runtime.Projector)
-	testutil.FailErr(t, "register command output", registry.Register("command_output", (&command.CommandOutputTool{Registry: program.Background}).Run))
+	recallSvc := recall.NewService(program.Database, program.Dir)
+	testutil.FailErr(t, "bind job.output", native.BindRecallDomainViews(recallSvc, native.DomainViewBindings{
+		JobOutput: (&command.CommandOutputTool{Registry: program.Background}).Run,
+	}))
+	recallSvc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(recallSvc.RecordRegistry()))
+	recallSvc.SetRecordOperationGate(func(_ context.Context, caller recall.Caller, view, op string, _ map[string]any) error {
+		if view != "job.output" || op != "command_output" || caller.SessionID != program.Session {
+			return &toolrejection.ToolReject{Code: "RECALL_RECORD_FORBIDDEN"}
+		}
+		return nil
+	})
+	testutil.FailErr(t, "register recall", native.RegisterRecallTool(registry, recallSvc))
 	verifyExecutor.SetProgramEntry("verify", nil)
 	testutil.FailErr(t, "register program verify", program.Runtime.Registry.Register("verify", verify.Run))
 	testutil.FailErr(t, "register command", registry.Register("command", capturedCommand.Run))
@@ -347,9 +359,41 @@ func runCanaryHarnessCall(
 		case <-ctx.Done():
 			t.Fatal("verification completion not published")
 		}
-		out, err = program.Invoke(t, ctx, "command_output", map[string]any{"handle": jobs[0].ProcessID, "cursor": float64(0)}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-			return executor.Invoke(ctx, "command_output", args, tc)
+		out, err = program.Invoke(t, ctx, "recall", map[string]any{
+			"record": map[string]any{
+				"view":   "job.output",
+				"params": map[string]any{"handle": jobs[0].ProcessID, "cursor": float64(0)},
+			},
+		}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			tc.Turn.TurnOfferedToolNames = []string{"recall"}
+			tc.Turn.TurnRootCount = 1
+			tc.Turn.TurnRootCountKnown = true
+			tc.Turn.RecallViewGrants = map[string]bool{"job.output": true}
+			return executor.Invoke(ctx, "recall", args, tc)
 		})
+		testutil.FailErr(t, "recall job.output", err)
+		var env recall.Result
+		testutil.FailErr(t, "decode recall job.output", json.Unmarshal([]byte(out), &env))
+		if env.Record == nil || env.Record.View != "job.output" {
+			t.Fatalf("recall record = %+v, want view job.output", env.Record)
+		}
+		rawData, marshalErr := json.Marshal(env.Record.Data)
+		testutil.FailErr(t, "marshal recall job.output data", marshalErr)
+		var delivered struct {
+			Handle string                  `json:"handle"`
+			Chunks []bgprocess.OutputChunk `json:"chunks"`
+		}
+		testutil.FailErr(t, "decode recall job.output data", json.Unmarshal(rawData, &delivered))
+		if delivered.Handle != jobs[0].ProcessID {
+			t.Fatalf("recall record handle = %q, want %q", delivered.Handle, jobs[0].ProcessID)
+		}
+		var stream strings.Builder
+		for _, chunk := range delivered.Chunks {
+			stream.WriteString(chunk.Text)
+		}
+		if !strings.Contains(stream.String(), "plain=") {
+			t.Fatalf("recall job.output chunks missing expected stream marker: %+v", delivered.Chunks)
+		}
 	}
 	if err != nil && toolrejection.AsToolReject(err) == nil && !strings.HasPrefix(tool, "mcp_") {
 		t.Fatalf("%s (%s): %v", tool, call.scheme, err)

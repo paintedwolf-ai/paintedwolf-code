@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -95,16 +96,46 @@ func SnapshotHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		if err != nil {
 			return "", err
 		}
+		saveAs, hasSaveAs, saveErr := tools.SaveAsArg(args)
+		if saveErr != nil {
+			return "", saveErr
+		}
+		if hasSaveAs {
+			effect, replayed, preErr := tools.PreflightSaveAs(ctx, tctx, SnapshotToolName, saveAs)
+			if preErr != nil {
+				return "", preErr
+			}
+			if replayed != nil {
+				return tools.FormatReplayedSaveAs(replayed)
+			}
+			saveAs = effect.RelPath
+		}
 		if err := bg.Terminal.LookupPTY(tctx.Identity.SessionID, in.ID); err != nil {
 			return "", mapTerminalLifecycleReject(err, in.ID)
 		}
 		subject, _ := bg.CommandLine(tctx.Identity.SessionID, in.ID)
 		tctx.SetDisplaySubject(subject)
+		// Single capture preserves visual receipt on tctx.Effects.Out.Visual
+		// and terminal execution receipt whether returned inline or via save_as.
 		payload, err := captureTerminalSnapshot(ctx, bg, tctx, SnapshotToolName, in.ID, in.IdleMS, in.TimeoutMS, in.Caption, false)
 		if err != nil {
 			return "", err
 		}
 		out, _ := literaljson.Marshal(payload)
+		if hasSaveAs {
+			origin := scratchexport.OriginInput{
+				Custody:           scratchexport.CustodyMixed,
+				ExternalUntrusted: true,
+				SourceTool:        SnapshotToolName,
+				ExactMappingValid: false,
+			}
+			meta := map[string]any{
+				"id":      in.ID,
+				"observe": payload.Observe,
+				"running": payload.State.Running,
+			}
+			return tools.PublishSingleJSONResponse(ctx, tctx, saveAs, string(out), origin, meta)
+		}
 		return string(out), nil
 	}
 }

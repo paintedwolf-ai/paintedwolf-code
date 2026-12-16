@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -159,24 +160,39 @@ func TestRetirementsReplacementRoutesAndKeptTools(t *testing.T) {
 
 func verifyFindingsAndHistoryReplacements(t *testing.T, h *wiring.Harness, ctx context.Context, call tools.ToolContext) {
 	t.Helper()
-	call.Identity.ToolCallID = uuid.NewString()
-	pagedRaw, err := h.ToolRegistry.Run(ctx, "read_findings", map[string]any{"findings_after": float64(0)}, call)
-	testutil.FailErr(t, "read_findings page", err)
-	if !strings.Contains(pagedRaw, "Input parser skips empty lines") {
-		t.Fatalf("read_findings page missing finding summary: %s", pagedRaw)
+	recallCall := call
+	recallCall.Turn.TurnOfferedToolNames = []string{"recall"}
+	recallCall.Turn.TurnToolPlan = toolsurface.Compile([]string{"recall"}, nil)
+	recallCall.Turn.RecallViewGrants = map[string]bool{
+		"shared.findings": true, "worker.history": true,
 	}
-	call.Identity.ToolCallID = uuid.NewString()
-	byIDRaw, err := h.ToolRegistry.Run(ctx, "read_findings", map[string]any{"finding_id": float64(1)}, call)
-	testutil.FailErr(t, "read_findings by id", err)
+	recallCall.Turn.TurnRootCount = 1
+	recallCall.Turn.TurnRootCountKnown = true
+
+	recallCall.Identity.ToolCallID = uuid.NewString()
+	pagedRaw, err := h.ToolRegistry.Run(ctx, "recall", map[string]any{
+		"record": map[string]any{"view": "shared.findings", "params": map[string]any{"findings_after": float64(0)}},
+	}, recallCall)
+	testutil.FailErr(t, "recall shared.findings page", err)
+	if !strings.Contains(pagedRaw, "Input parser skips empty lines") {
+		t.Fatalf("recall shared.findings page missing finding summary: %s", pagedRaw)
+	}
+	recallCall.Identity.ToolCallID = uuid.NewString()
+	byIDRaw, err := h.ToolRegistry.Run(ctx, "recall", map[string]any{
+		"record": map[string]any{"view": "shared.findings", "params": map[string]any{"finding_id": float64(1)}},
+	}, recallCall)
+	testutil.FailErr(t, "recall shared.findings by id", err)
 	if !strings.Contains(byIDRaw, "mod.go") {
-		t.Fatalf("read_findings by id missing ref: %s", byIDRaw)
+		t.Fatalf("recall shared.findings by id missing ref: %s", byIDRaw)
 	}
 
-	call.Identity.ToolCallID = uuid.NewString()
-	histRaw, err := h.ToolRegistry.Run(ctx, "worker_history", map[string]any{"worker": "mod-fixer"}, call)
-	testutil.FailErr(t, "worker_history", err)
+	recallCall.Identity.ToolCallID = uuid.NewString()
+	histRaw, err := h.ToolRegistry.Run(ctx, "recall", map[string]any{
+		"record": map[string]any{"view": "worker.history", "params": map[string]any{"worker": "mod-fixer"}},
+	}, recallCall)
+	testutil.FailErr(t, "recall worker.history", err)
 	if !strings.Contains(histRaw, "Scope touches validation too.") {
-		t.Fatalf("worker_history missing worker message: %s", histRaw)
+		t.Fatalf("recall worker.history missing worker message: %s", histRaw)
 	}
 
 	for _, level := range []string{"compact", "forensic"} {

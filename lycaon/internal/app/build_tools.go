@@ -2,7 +2,10 @@ package app
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
@@ -22,12 +25,15 @@ import (
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretspan"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -242,10 +248,16 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}); err != nil {
 		return fmt.Errorf("answer_decision tool: %w", err)
 	}
-	if err := worker.RegisterWorkerTools(b.execution.Host.Registry, worker.WorkerToolDeps{
+	workerToolDeps := worker.WorkerToolDeps{
 		Ops: workerOps, Queue: b.workerRuntime.Queue, Workers: b.worker.cfg, Plan: b.workerRuntime.Plan, BindWorkflowTask: b.workflows.Manager.Fanout.BindWorkflowTask, ComposePrompt: b.composeWorkerAssignment,
-	}); err != nil {
+	}
+	if err := worker.RegisterWorkerTools(b.execution.Host.Registry, workerToolDeps); err != nil {
 		return fmt.Errorf("worker tools: %w", err)
+	}
+	if err := b.boards.BindRecallDomainViews(native.DomainViewBindings{
+		WorkerHistory: worker.WorkerHistoryHandler(workerToolDeps),
+	}); err != nil {
+		return fmt.Errorf("recall worker.history binding: %w", err)
 	}
 	b.execution.Host.Boundary.SetMergeReconcileAllowlister(b.sessions.Manager.Promotion)
 	lanes := &worker.WorkerLanes{
@@ -409,6 +421,10 @@ func (b *serveBuilder) wireMCP() error {
 				Provenance: b.storage.Sessions.Evidence, SourceObserver: b.storage.Sessions.Evidence,
 				SourceRuns: b.sessions.Manager.Verification, ExternalHidden: programSettings.ExternalHidden(),
 				Clock: b.startup.cfg.TestProgramClock, GitStartSSH: b.startup.cfg.TestGitStartSSH,
+				ScratchExport:         b.sessions.Manager.ToolContext.ScratchExport(),
+				VerifyOrigin:          invocation.NewReceiptOriginReader(b.storage.Database),
+				ScratchExportDirs:     b.existingScratchExportDirectories,
+				AuthorizeScratchWrite: b.authorizeScratchWrite,
 			}); err != nil {
 				return err
 			}
@@ -529,4 +545,66 @@ func (a derivedCommandWatchAdapter) ReconcileShellJoin(ctx context.Context, tc t
 		WorkerJobID: tc.Identity.WorkerJobID,
 	}.Normalized()
 	return a.store.ReconcileShellJoin(ctx, owner, commandHandle)
+}
+
+// authorizeScratchWrite enforces verified root authority (via
+// ResolveEffectiveMode), destination validity, and worker write restrictions
+// without calling ToolContext.Build or provisioning session directories.
+func (b *serveBuilder) authorizeScratchWrite(ctx context.Context, sessionID string, dest scratchexport.Destination) error {
+	var policy toolpolicy.Engine
+	if b != nil && b.sessions != nil && b.sessions.Manager != nil && b.sessions.Manager.Coordinator != nil && b.sessions.Manager.Coordinator.Guards != nil {
+		policy = b.sessions.Manager.Coordinator.Guards.Policy()
+	}
+	return b.authorizeScratchWriteWithPolicy(ctx, sessionID, dest, policy)
+}
+
+func (b *serveBuilder) authorizeScratchWriteWithPolicy(ctx context.Context, sessionID string, dest scratchexport.Destination, policy toolpolicy.Engine) error {
+	if _, err := scratchexport.NormalizeDestination(dest.RelPath); err != nil {
+		return err
+	}
+	if b == nil || b.storage.Sessions == nil || b.storage.Sessions.Sessions == nil {
+		return scratchexport.ErrWriteNotAuthorized
+	}
+	rootAuth, err := b.storage.Sessions.ResolveEffectiveMode(ctx, sessionID)
+	if err != nil || rootAuth.RootSessionID == "" || rootAuth.Mode != wire.SessionModeAgent {
+		return scratchexport.ErrWriteNotAuthorized
+	}
+	sess, err := b.storage.Sessions.Sessions.Get(ctx, sessionID)
+	if err != nil || sess == nil {
+		return scratchexport.ErrWriteNotAuthorized
+	}
+	profileID := prompts.CoordinatorProfileID
+	if sess.IsWorkerChild() {
+		resolved, pErr := prompts.ToolProfileForAgent(sess.AgentType)
+		if pErr != nil {
+			return scratchexport.ErrWriteNotAuthorized
+		}
+		profileID = resolved
+	}
+	if !toolpolicy.IsScratchWriteAllowed(ctx, policy, sess, profileID) {
+		return scratchexport.ErrWriteNotAuthorized
+	}
+	if sess.IsWorkerChild() {
+		if !toolpolicy.IsOperationVisible(ctx, policy, sess, "write") {
+			return scratchexport.ErrWriteNotAuthorized
+		}
+		if b.storage.Database == nil {
+			return scratchexport.ErrWriteNotAuthorized
+		}
+		job, jobErr := db.New(b.storage.Database).GetLatestWorkerJobByChildSession(ctx, sql.NullString{String: sessionID, Valid: true})
+		if jobErr != nil || strings.TrimSpace(job.ID) == "" || !job.ScopeJson.Valid || strings.TrimSpace(job.ScopeJson.String) == "" {
+			return scratchexport.ErrWriteNotAuthorized
+		}
+		var scope wire.TaskScope
+		if unmarshalErr := json.Unmarshal([]byte(job.ScopeJson.String), &scope); unmarshalErr != nil || !scope.Normalized().IsWrite() {
+			return scratchexport.ErrWriteNotAuthorized
+		}
+		if b.workerRuntime != nil && b.workerRuntime.Queue != nil {
+			task, found, taskErr := b.workerRuntime.Queue.ReadTask(ctx, job.ID)
+			if taskErr != nil || !found || task == nil || !task.EffectiveScope().IsWrite() {
+				return scratchexport.ErrWriteNotAuthorized
+			}
+		}
+	}
+	return nil
 }

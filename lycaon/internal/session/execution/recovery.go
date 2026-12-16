@@ -2,6 +2,8 @@ package execution
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -112,7 +114,10 @@ func (m *Recovery) RecoverSettledToolResults(ctx context.Context) error {
 	if !ok {
 		return fmt.Errorf("invocation recorder does not support bounded projection recovery")
 	}
-	return m.recoverUnansweredPages(ctx, lister.ListSettledWithoutResult)
+	if err := m.recoverUnansweredPages(ctx, lister.ListSettledWithoutResult); err != nil {
+		return err
+	}
+	return m.recoverBoundCompletedOutcomes(ctx, "")
 }
 
 // ReconcileToolResults restores missing result rows for one session before its
@@ -125,9 +130,99 @@ func (m *Recovery) ReconcileToolResults(ctx context.Context, sessionID string) e
 	if !ok {
 		return nil
 	}
-	return m.recoverUnansweredPages(ctx, func(ctx context.Context) ([]invocation.UnansweredReceipt, error) {
+	if err := m.recoverUnansweredPages(ctx, func(ctx context.Context) ([]invocation.UnansweredReceipt, error) {
 		return lister.ListSettledWithoutResultForSession(ctx, sessionID)
-	})
+	}); err != nil {
+		return err
+	}
+	return m.recoverBoundCompletedOutcomes(ctx, sessionID)
+}
+
+func (m *Recovery) recoverBoundCompletedOutcomes(ctx context.Context, sessionID string) error {
+	if m == nil || m.outcomes == nil || m.transcript == nil {
+		return nil
+	}
+	for {
+		pending, err := m.outcomes.ListCompletedBoundWithoutResult(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		if len(pending) == 0 {
+			return nil
+		}
+		bySession := make(map[string][]api.Message)
+		order := make([]string, 0)
+		for _, item := range pending {
+			if _, seen := bySession[item.SessionID]; !seen {
+				order = append(order, item.SessionID)
+			}
+			bySession[item.SessionID] = append(bySession[item.SessionID], m.boundCompletedOutcomeMessage(ctx, item))
+		}
+		for _, sid := range order {
+			if err := m.transcript.AppendPlain(ctx, sid, bySession[sid]...); err != nil {
+				return err
+			}
+		}
+		if len(pending) < sessionRecoveryPageSize {
+			return nil
+		}
+	}
+}
+
+func (m *Recovery) boundCompletedOutcomeMessage(ctx context.Context, item invocation.UnansweredBoundOutcome) api.Message {
+	rec := item.Receipt
+	loaded, err := m.outcomes.LoadUnansweredBody(ctx, item, m.outcomeAuth)
+	var toolResult *api.ToolResult
+	if errors.Is(err, invocation.ErrOutcomeUnauthorized) {
+		// Current authority revoked or unauthorized: refuse body delivery without re-dispatch.
+		const code = "RECALL_RECORD_FORBIDDEN"
+		content := toolrejection.RenderRejectBlock(code, nil, nil, nil).Error()
+		toolResult = guidance.ComposeToolResult(content, guidance.ToolResultFacts{
+			Outcome: api.ToolResultOutcomeRejected,
+			Codes:   []string{code},
+		}, nil)
+	} else if err != nil {
+		// Fail closed with explicit unavailable outcome; never re-dispatch or invent success.
+		content := toolrejection.RenderRejectBlock(invocation.OutcomeUnavailableCode, nil, nil, nil).Error()
+		toolResult = guidance.ComposeToolResult(content, guidance.ToolResultFacts{
+			Outcome: api.ToolResultOutcomeError,
+			Codes:   []string{invocation.OutcomeUnavailableCode},
+		}, nil)
+	} else if loaded.Record.Export.Status == "succeeded" {
+		// Replay recorded export metadata without inlining the exported body or recreating files.
+		summary, marshalErr := json.Marshal(map[string]any{
+			"export_status":   loaded.Record.Export.Status,
+			"export_rel_path": loaded.Record.Export.RelPath,
+			"export_sha256":   loaded.Record.Export.SHA256,
+			"export_bytes":    loaded.Record.Export.Bytes,
+		})
+		summaryText := `{"export_status":"succeeded"}`
+		if marshalErr == nil {
+			summaryText = string(summary)
+		}
+		toolResult = guidance.ComposeToolResult(summaryText, guidance.ToolResultFacts{
+			Outcome: api.ToolResultOutcomeCompleted,
+		}, nil)
+	} else {
+		outcome := loaded.Record.Outcome
+		if outcome == "" {
+			outcome = api.ToolResultOutcomeCompleted
+		}
+		toolResult = guidance.ComposeToolResult(string(loaded.Body), guidance.ToolResultFacts{
+			Outcome: outcome,
+		}, nil)
+	}
+	toolResult.Tool = rec.Tool
+	toolResult.ToolCallID = rec.ToolCallID
+	toolResult.AssistantMessageID = item.AssistantMessageID
+	toolResult.Invocation = &rec
+	return api.Message{
+		ID:         uuid.NewString(),
+		Role:       api.MessageRoleTool,
+		Content:    toolResult.Content,
+		ToolResult: toolResult,
+		CreatedAt:  time.Now().UTC(),
+	}
 }
 
 func (m *Recovery) recoverUnansweredPages(ctx context.Context, list func(context.Context) ([]invocation.UnansweredReceipt, error)) error {

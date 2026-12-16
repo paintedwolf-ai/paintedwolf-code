@@ -1,0 +1,40 @@
+id: implement
+description: Implementer with live command and terminal controls but without recall job.output or terminal.output views
+command_effects: [read_only, mutation, external_exec, network_egress]
+tools:
+  recall: sticky
+  restore_version: sticky
+  scan_pack: true
+  record_finding: sticky
+  pack_board: sticky
+  request_decision: sticky
+  message_coordinator: sticky
+  web_search: true
+  fetch_url: true
+  command: sticky
+  python: sticky
+  verify: sticky
+  complete_leg: sticky
+  skills_read: sticky
+  terminal_open: sticky
+  terminal_send: true
+  terminal_snapshot: true
+  terminal_close: sticky
+  command_stop: sticky
+  held_stop: true
+  wait: sticky
+  watch: sticky
+  watch_control: true
+deny_tools:
+  - plan_from_blueprint
+  - state_*
+wait_conditions: [process_done, output_idle, watch_match, http_ready, port_ready]
+watch_conditions: [process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]
+recall_views:
+  - shared.findings
+  - workflow.review
+  - source.history
+  - held.call
+deny_recall_views:
+  - job.output
+  - terminal.output

@@ -54,6 +54,24 @@ func Framed(text string) bool {
 	return strings.HasPrefix(strings.TrimSpace(text), "⟪"+token+":")
 }
 
+// ReplaceTrailingSuffix replaces oldSuffix strictly at the end of a framed body
+// (immediately preceding the host closing delimiter) without searching inside
+// untrusted payload bytes.
+func ReplaceTrailingSuffix(text, oldSuffix, newSuffix string) (string, bool) {
+	if !Framed(text) || !strings.HasSuffix(text, "⟫") {
+		return text, false
+	}
+	idx := strings.LastIndex(text, "\n⟪/"+token+":")
+	if idx < 0 {
+		return text, false
+	}
+	inner := text[:idx]
+	if !strings.HasSuffix(inner, oldSuffix) {
+		return text, false
+	}
+	return inner[:len(inner)-len(oldSuffix)] + newSuffix + text[idx:], true
+}
+
 // sanitizeSource drops the delimiter runes and newlines from a label, which
 // could otherwise forge a close and reopen. No real attribution needs them.
 func sanitizeSource(source string) string {

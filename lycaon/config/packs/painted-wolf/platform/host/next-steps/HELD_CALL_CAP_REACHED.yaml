@@ -1,5 +1,8 @@
 steps:
-  - tool: "held_result"
+  - tool: "recall"
+    args:
+      record:
+        view: "held.call"
     say: "Wait on a held call or read it with {% if load %}{{ load }}, then {% endif %}{{ call }}."
     otherwise: "Wait for an active held call to settle."
   - tool: "held_stop"

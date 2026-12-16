@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan"
 )
 
-var scanDrilldownTools = []string{"scan_summary", "scan_query"}
+var scanDrilldownTools = []string{"recall", "scan_summary", "scan_query"}
 
 func attachWorkerScanDigest(ctx context.Context, out inject.WorkerLegContext, projectDir, workflowRunID string, list scan.WorkerScanLister) (inject.WorkerLegContext, error) {
 	if list == nil || strings.TrimSpace(projectDir) == "" || !holdsAny(out.LegTools, scanDrilldownTools) {
