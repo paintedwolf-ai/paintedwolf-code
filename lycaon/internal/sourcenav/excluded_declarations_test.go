@@ -115,11 +115,10 @@ func TestWriteCallExamplesRequireCompleteReadableLists(t *testing.T) {
 	}
 }
 
-func TestDualReachMultiFileCollisionBudget(t *testing.T) {
+func TestReachMultiFileCollisionBudget(t *testing.T) {
 	warmGoGrammar(t)
 	const host = "aa453eab-0abe-40ab-b41c-5bcf2ef7be3e"
 	const pointer = "@output/reach/" + host + ".txt"
-	const alternate = `recall(query="handle:reach#` + host + `")`
 	for _, name := range []string{"Run", "LongCallableNameForRevisionCollision"} {
 		t.Run(name, func(t *testing.T) {
 			// Exercise the actual selector byte limits independently of parse latency.
@@ -127,7 +126,7 @@ func TestDualReachMultiFileCollisionBudget(t *testing.T) {
 				manifest := navcapture.CaptureManifest{ScopeID: "project", RootID: "a", ViewID: "primary", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{
 					{RootID: "a", Path: "caller/use.go", OverlayBytes: []byte("package user\nfunc Use(){" + name + "();Zulu()}\nfunc " + name + "(){}\n")},
 				}}
-				pub := &stubPublisher{pointer: pointer, alternate: alternate, ok: true}
+				pub := &stubPublisher{pointer: pointer, ok: true}
 				svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), stubManifests{manifest: manifest, ok: true}, pub)
 				defer svc.ClearSession("session")
 				changes := []guidance.SourceNavCommittedWrite{{RootID: "a", ViewID: "primary", Path: "pkg/run.go", BeforeAbsent: true, AfterRevision: "after", AfterBytes: []byte("package local\nfunc " + name + "(){}\nfunc Zulu(){}\n")}, {RootID: "a", ViewID: "primary", Path: "z/file.go", BeforeAbsent: true, AfterRevision: "after", AfterBytes: []byte("package another\nfunc Another(){}\n")}}
@@ -138,9 +137,6 @@ func TestDualReachMultiFileCollisionBudget(t *testing.T) {
 				if !strings.HasSuffix(note.DedupKey, "|"+name+",Zulu") || len(pub.bodies) != 1 ||
 					!strings.Contains(pub.bodies[0], "caller/use.go:2 "+name+"\n") || !strings.Contains(pub.bodies[0], "caller/use.go:2 Zulu\n") {
 					t.Fatalf("incorrect changed-name attribution: %+v %q", note, pub.bodies)
-				}
-				if len(name) > 30 && strings.Contains(note.Summary, alternate) {
-					t.Fatal("over-budget selector pair in long-name note")
 				}
 			})
 		})

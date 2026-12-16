@@ -526,26 +526,14 @@ func renderBoundedAdvisory(
 }
 
 func buildAdvisoryPointers(reach toolreach.Request, ret advisoryRetentionResult) (longPtr, shortPtr string) {
-	canReadFile := reach.CanReadOutputFile()
-	canRecall := reach.CanRecallWindow()
-
 	prefix := "Full detail"
 	if !ret.complete {
 		prefix = "Partial detail"
 	}
-	hasFile := canReadFile && ret.outputPath != ""
-	hasRecall := canRecall && ret.evidenceHandle != ""
-
 	switch {
-	case hasFile && hasRecall:
-		longPtr = fmt.Sprintf("%s: %s (or recall handle:%s).", prefix, ret.outputPath, ret.evidenceHandle)
-		shortPtr = fmt.Sprintf("%s: %s.", prefix, ret.outputPath)
-	case hasFile:
+	case reach.CanReadOutputFile() && ret.outputPath != "":
 		longPtr = fmt.Sprintf("%s: %s.", prefix, ret.outputPath)
 		shortPtr = longPtr
-	case hasRecall:
-		longPtr = fmt.Sprintf(`%s: recall(query="handle:%s", window={start_line:1}).`, prefix, ret.evidenceHandle)
-		shortPtr = fmt.Sprintf("%s: recall handle:%s.", prefix, ret.evidenceHandle)
 	case ret.unavailableReason == "quota_exceeded":
 		longPtr = "Full detail unavailable (session output quota exceeded)."
 		shortPtr = "Detail unavailable (quota)."

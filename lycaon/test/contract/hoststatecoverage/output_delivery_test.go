@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
-	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -34,7 +33,6 @@ type deliveryFixture struct {
 	dirs     map[bool]scratch.Directories
 	feedback *policyfeedback.Service
 	views    *outputviews.Manager
-	recall   *recall.Service
 }
 
 func newDeliveryFixture(t *testing.T) *deliveryFixture {
@@ -50,7 +48,7 @@ func newDeliveryFixture(t *testing.T) *deliveryFixture {
 	repos := store.NewSQL(db)
 	repos.SetDataDir(data)
 	f := &deliveryFixture{data: workspace, dirs: make(map[bool]scratch.Directories), feedback: policyfeedback.New(),
-		views: outputviews.New(db, data, outputviews.DefaultMaxSessionOutputBytes), recall: recall.NewService(db, data)}
+		views: outputviews.New(db, data, outputviews.DefaultMaxSessionOutputBytes)}
 	f.feedback.SetRenderer(oar.NewRenderer(nil, nil))
 	f.feedback.SetAdvisoryRetention(policyfeedback.AdvisoryRetentionDeps{
 		DataDir: data, OutputViews: f.views, CommitAdvisoryEvidence: repos.Evidence.CommitAdvisoryDetail,
@@ -105,10 +103,9 @@ func (f *deliveryFixture) deliver(t *testing.T, seed hoststate.OutputSeed, turn 
 	handle, _ := details["advisory_evidence_handle"].(string)
 	wantPath := seed.Grant == "ready" && (seed.Command || seed.Python)
 	hasFile := strings.Contains(wire, "@output/")
-	hasWindow := strings.Contains(wire, "advisory#")
 	if !strings.HasPrefix(wire, original+"\n") || len(wire)-len(original) > guidance.OptionalPostInvokeCeiling(decision.Code) ||
 		(path != "") != (seed.Grant == "ready") || handle == "" || hasFile != wantPath || hasFile && !strings.Contains(wire, path) ||
-		hasWindow && !seed.Window || !wantPath && hasWindow != seed.Window || hasWindow && !strings.Contains(wire, handle) {
+		strings.Contains(wire, "advisory#") {
 		t.Fatalf("seed %+v path=%q handle=%q result=%q", seed, path, handle, wire)
 	}
 	checkProviderDelivery(t, seed, wire, facts)
@@ -121,26 +118,6 @@ func (f *deliveryFixture) deliver(t *testing.T, seed hoststate.OutputSeed, turn 
 			t.Fatalf("seed %+v did not retain omitted advisory separately", seed)
 		}
 		checkProviderDelivery(t, seed, spent, retained)
-	}
-	if hasWindow {
-		caller := recall.Caller{SessionID: turn.Session, ProjectID: testdbseed.DefaultProjectID}
-		if seed.Worker {
-			caller.ParentSessionID = "coord"
-		}
-		start := 1
-		response, err := f.recall.Answer(ctx, recall.Request{Query: "handle:" + handle,
-			Caller: caller, Window: &recall.WindowRequest{StartLine: &start}})
-		contractcheck.FailErr(t, "resolve advertised advisory", err)
-		if response.Window == nil || response.Window.Status != recall.WindowStatusOK || response.Window.CaptureComplete != (seed.Catalog == "complete") {
-			t.Fatalf("seed %+v incorrect recalled coverage %+v", seed, response.Window)
-		}
-		var text strings.Builder
-		for _, segment := range response.Window.Segments {
-			for _, line := range segment.Lines {
-				text.WriteString(line.Text)
-			}
-		}
-		checkDeliveryBody(t, seed, text.String(), key)
 	}
 	return path
 }
@@ -201,7 +178,7 @@ func TestSessionOutputDeliveryMatrix(t *testing.T) {
 		dirs := f.dirs[seed.Worker]
 		turn, err := hoststate.ResolveOutputSeed(t.Context(), seed, dirs.Scratch, dirs.Output)
 		contractcheck.FailErr(t, "resolve frozen output request", err)
-		if turn.Reach.RecallViewAllowed("job.output") != seed.Record || turn.Reach.Program("cat") != seed.Command ||
+		if turn.Reach.Program("cat") != seed.Command ||
 			(turn.Reach.Status("python") == toolreach.Callable) != seed.Python || (turn.ScratchDir != "") != seed.Scratch {
 			t.Fatalf("seed %+v resolved inconsistent reader authority %v", seed, turn.Reach.OfferedNames())
 		}
@@ -223,7 +200,7 @@ func TestSessionOutputDeliveryMatrix(t *testing.T) {
 			probes = append(probes, outputProbe{seed, turn, previous, key})
 		}
 	}
-	if len(seen) != 576 || len(probes) != 288 {
+	if len(seen) != 144 || len(probes) != 72 {
 		t.Fatalf("incomplete matrix: %d cells and %d Python probes", len(seen), len(probes))
 	}
 	t.Run("portable-python", func(t *testing.T) { checkPythonOutputs(t, probes) })

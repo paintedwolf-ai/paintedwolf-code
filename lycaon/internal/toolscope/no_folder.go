@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
-	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 // NoFolderAllowlist returns the tools callable with no folder attached, sorted.
@@ -35,16 +34,4 @@ func AllowedWithNoFolder(name string) bool {
 // RequiresProjectRoots reports whether name needs an attached folder.
 func RequiresProjectRoots(name string) bool {
 	return !AllowedWithNoFolder(name)
-}
-
-var stockRecallOperations = sandbox.KnownRecallViewOperations()
-
-// RecallViewRootAllowed applies the underlying operation's root requirement to
-// stock view hints and recovery actions, just as dispatch does for record reads.
-func RecallViewRootAllowed(view string, count int, known bool) bool {
-	if known && count > 0 {
-		return true
-	}
-	op := stockRecallOperations[view]
-	return op != "" && !RequiresProjectRoots(op)
 }
