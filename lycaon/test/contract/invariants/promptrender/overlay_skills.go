@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/skills"
+	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
 
@@ -35,14 +36,12 @@ func overlaySkills(s *Stock, overlay hoststate.PackOverlay) ([]skills.Skill, err
 	return loaded, nil
 }
 
-// skillsKey identifies a skill roster for memo keys, covering every field
-// consumed by admission filtering and persona/vars projection.
+// skillsKey identifies a skill roster for memo keys: the fields persona and vars projection read
+// plus admission's own key.
 func skillsKey(list []skills.Skill) string {
 	h := sha256.New()
 	for _, sk := range list {
 		h.Write([]byte(sk.Name))
-		h.Write([]byte{0})
-		h.Write([]byte(sk.Description))
 		h.Write([]byte{0})
 		h.Write([]byte(sk.PackID))
 		h.Write([]byte{0})
@@ -55,18 +54,12 @@ func skillsKey(list []skills.Skill) string {
 			h.Write([]byte("P"))
 		}
 		h.Write([]byte{0})
-		h.Write([]byte(sk.Metadata["host_resources"]))
-		h.Write([]byte{0})
-		h.Write([]byte(sk.Metadata["paintedwolf.any_of_tools"]))
-		h.Write([]byte{0})
-		h.Write([]byte(sk.Metadata["any_of_tools"]))
+		h.Write([]byte(toolvocab.SkillAdmissionKey(sk)))
 		h.Write([]byte{0})
 		for _, res := range sk.Resources {
 			h.Write([]byte(res))
 			h.Write([]byte{0})
 		}
-		h.Write([]byte{0})
-		h.Write([]byte(sk.Body))
 		h.Write([]byte{1})
 	}
 	return hex.EncodeToString(h.Sum(nil))
