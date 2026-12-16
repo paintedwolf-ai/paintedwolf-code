@@ -47,6 +47,18 @@ func TestProtectedManifest(t *testing.T) {
 		deny("ALTER TABLE temp.shadow RENAME TO " + name)
 		deny("CREATE INDEX " + name + " ON user_data(calls)")
 		switch o.Kind {
+		case schema.Record:
+			// A record relation refuses every change with its own kind.
+			for _, db := range []string{"", "main.", "other."} {
+				target := db + name
+				for _, q := range []string{"DROP TABLE " + target, "ALTER TABLE " + target + " ADD COLUMN extra", "DELETE FROM " + target, "INSERT INTO " + target + " DEFAULT VALUES", "UPDATE " + target + " SET " + o.Columns[0].Name + " = NULL"} {
+					deny(q)
+					s.statements = 0
+					if err := s.script(t.Context(), strings.NewReader(q)); Kind(err) != RecordsReadOnly {
+						t.Errorf("%q ended in %s, want %s", q, Kind(err), RecordsReadOnly)
+					}
+				}
+			}
 		case schema.Graph, schema.View, schema.Intent:
 			for _, db := range []string{"", "main.", "other."} {
 				target := db + name

@@ -346,7 +346,7 @@ func (p *Plan) read(o Object, y string) {
 func (a Policy) recordWrite(v Action) (string, bool) {
 	db, x, y := Fold(v.Database), Fold(v.X), Fold(v.Y)
 	switch v.Code {
-	case sqlite.AuthInsert, sqlite.AuthUpdate, sqlite.AuthDelete, sqlite.AuthDropTable:
+	case sqlite.AuthInsert, sqlite.AuthUpdate, sqlite.AuthDelete, sqlite.AuthDropTable, sqlite.AuthDropVTable:
 	case sqlite.AuthAlterTable:
 		db, x = x, y
 	case sqlite.AuthCreateIndex, sqlite.AuthDropIndex:

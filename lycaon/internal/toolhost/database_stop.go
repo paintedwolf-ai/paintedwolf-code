@@ -43,11 +43,12 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		data["records_write_target"] = target
 		return &toolrejection.ToolReject{Code: "COMMAND_RECORDS_READ_ONLY", Data: data, NoFallback: true}
 	case shell.RecordsFilterRequired:
-		missing, _ := shell.RecordsFilter(err)
-		data["database_relation"] = string(missing.Relation)
-		data["records_required"] = missing.Column
-		if r, ok := recordrelations.Lookup(string(missing.Relation)); ok {
-			data["records_example"] = r.Example()
+		if missing, ok := shell.RecordsFilter(err); ok {
+			data["database_relation"] = string(missing.Relation)
+			data["records_required"] = missing.Column
+			if r, ok := recordrelations.Lookup(string(missing.Relation)); ok {
+				data["records_example"] = r.Example()
+			}
 		}
 		return &toolrejection.ToolReject{Code: "COMMAND_RECORDS_FILTER_REQUIRED", Data: data, NoFallback: true}
 	}
