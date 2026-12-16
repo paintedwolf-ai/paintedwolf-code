@@ -166,7 +166,7 @@ func TestWorkerCompletionBreaksSleep(t *testing.T) {
 		return &promptresult.Result{}, nil
 	}
 	engine.SetDeps(deps)
-	engine.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(30*time.Minute), "scouts running", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost)
+	engine.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(30*time.Minute), "scouts running", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
 	if !engine.Waits.IsSleeping("s1") {
 		t.Fatal("expected sleeping after wait")
 	}

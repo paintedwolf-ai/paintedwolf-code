@@ -399,6 +399,7 @@ func TestQuiescenceSettlement_RealSuccessorTakesOwnershipWithoutPrematureIdle(t 
 				[]loopwake.WaitTrigger{loopwake.WaitTriggerTimer},
 				nil,
 				loopwake.SleepMoverHost,
+				loopwake.SleepHoldExplicitWait,
 			)
 			h.rt.CoordinatorLoop().Waits.MarkWaitCalled(h.sess.ID)
 			testutil.FailErr(t, "finish parked successor turn", h.svc.Finish(runCtx, h.sess.ID, false, true, ""))

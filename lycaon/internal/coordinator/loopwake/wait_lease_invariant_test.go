@@ -68,10 +68,11 @@ func leaseTestDeps(rec *leaseRecorder) LoopDeps {
 // leaseMatchesSleep checks lease parity with host-mover sleep state.
 func leaseMatchesSleep(t *testing.T, step string, loop *LoopEngine, rec *leaseRecorder, sessionID string) {
 	t.Helper()
-	armedForHost := loop.Waits.IsSleeping(sessionID) && loop.Waits.activeSleepMover(sessionID) == SleepMoverHost
+	record, armed := loop.Waits.ActiveSleepRecord(sessionID)
+	armedForHost := armed && record.HoldOwner == SleepMoverHost
 	if got := waitLeaseOpenForTest(loop.Waits, sessionID); got != armedForHost {
 		t.Fatalf("%s: engine lease open = %v, want %v (sleeping=%v mover=%v)",
-			step, got, armedForHost, loop.Waits.IsSleeping(sessionID), loop.Waits.activeSleepMover(sessionID))
+			step, got, armedForHost, armed, record.HoldOwner)
 	}
 	want := 0
 	if armedForHost {
@@ -88,14 +89,15 @@ func TestWaitLeaseMatchesEveryArm(t *testing.T) {
 		name     string
 		triggers []WaitTrigger
 		mover    SleepMover
+		kind     SleepHoldKind
 	}{
-		{"wait tool default", DefaultCoordinatorWaitTriggers(false), SleepMoverHost},
-		{"workflow obligations", WorkflowObligationWaitTriggers(false), SleepMoverHost},
-		{"host obligation", HostObligationWaitTriggers(false), SleepMoverHost},
-		{"host obligation with overlay", HostObligationWaitTriggers(true), SleepMoverHost},
-		{"awaiting user", AwaitUserWaitTriggers(false), SleepMoverUser},
-		{"awaiting user with overlay", AwaitUserWaitTriggers(true), SleepMoverUser},
-		{"pending user ask", []WaitTrigger{WaitTriggerTimer}, SleepMoverUser},
+		{"wait tool default", DefaultCoordinatorWaitTriggers(false), SleepMoverHost, SleepHoldExplicitWait},
+		{"workflow obligations", WorkflowObligationWaitTriggers(false), SleepMoverHost, SleepHoldWorkflowObligation},
+		{"host obligation", HostObligationWaitTriggers(false), SleepMoverHost, SleepHoldHostObligation},
+		{"host obligation with overlay", HostObligationWaitTriggers(true), SleepMoverHost, SleepHoldHostObligation},
+		{"awaiting user", AwaitUserWaitTriggers(false), SleepMoverUser, SleepHoldIdleAfterHost},
+		{"awaiting user with overlay", AwaitUserWaitTriggers(true), SleepMoverUser, SleepHoldIdleAfterHost},
+		{"pending user ask", []WaitTrigger{WaitTriggerTimer}, SleepMoverUser, SleepHoldPendingAsk},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -103,7 +105,7 @@ func TestWaitLeaseMatchesEveryArm(t *testing.T) {
 			loop := NewLoopEngine()
 			loop.SetDeps(leaseTestDeps(rec))
 
-			loop.Waits.EnterSleep(context.Background(), "sess", deadline, tc.name, tc.triggers, nil, tc.mover)
+			loop.Waits.EnterSleep(context.Background(), "sess", deadline, tc.name, tc.triggers, nil, tc.mover, tc.kind)
 			leaseMatchesSleep(t, "armed", loop, rec, "sess")
 
 			loop.Waits.breakSleep(t.Context(), "sess", "test.break", false)
@@ -116,7 +118,7 @@ func TestWaitLeaseRetiresOnEveryExit(t *testing.T) {
 	arm := func(loop *LoopEngine, rec *leaseRecorder) {
 		loop.Waits.EnterSleep(
 			context.Background(), "sess", time.Now().UTC().Add(30*time.Minute),
-			"waiting", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost,
+			"waiting", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait,
 		)
 		leaseMatchesSleep(t, "armed", loop, rec, "sess")
 	}
@@ -132,7 +134,7 @@ func TestWaitLeaseRetiresOnEveryExit(t *testing.T) {
 			func(loop *LoopEngine) {
 				loop.Waits.EnterSleep(
 					context.Background(), "sess", time.Now().UTC().Add(time.Hour),
-					"awaiting user after idle host turn", AwaitUserWaitTriggers(false), nil, SleepMoverUser,
+					"awaiting user after idle host turn", AwaitUserWaitTriggers(false), nil, SleepMoverUser, SleepHoldIdleAfterHost,
 				)
 			},
 		},
@@ -159,7 +161,7 @@ func TestWaitLeaseRetiresWhenTimerFires(t *testing.T) {
 
 	loop.Waits.EnterSleep(
 		context.Background(), "sess", time.Now().UTC().Add(20*time.Millisecond),
-		"short wait", []WaitTrigger{WaitTriggerTimer}, nil, SleepMoverHost,
+		"short wait", []WaitTrigger{WaitTriggerTimer}, nil, SleepMoverHost, SleepHoldExplicitWait,
 	)
 	if !waitLeaseOpenForTest(loop.Waits, "sess") {
 		t.Fatal("expected an open lease while the sleep is armed")
@@ -246,7 +248,7 @@ func TestDisarmingLastSubscriptionEndsTheWait(t *testing.T) {
 
 	loop.Waits.EnterSleep(
 		context.Background(), "sess", time.Now().UTC().Add(time.Hour),
-		"timer only", []WaitTrigger{WaitTriggerTimer}, nil, SleepMoverHost,
+		"timer only", []WaitTrigger{WaitTriggerTimer}, nil, SleepMoverHost, SleepHoldExplicitWait,
 	)
 	loop.Waits.DisarmTimerBackstop(t.Context(), "sess")
 
@@ -271,7 +273,7 @@ func TestDisarmingOneOfSeveralKeepsTheWait(t *testing.T) {
 
 	loop.Waits.EnterSleep(
 		context.Background(), "sess", time.Now().UTC().Add(time.Hour), "batch work",
-		[]WaitTrigger{WaitTriggerTimer, WaitTriggerAllWorkersIdle}, nil, SleepMoverHost,
+		[]WaitTrigger{WaitTriggerTimer, WaitTriggerAllWorkersIdle}, nil, SleepMoverHost, SleepHoldExplicitWait,
 	)
 	loop.Waits.DisarmTimerBackstop(t.Context(), "sess")
 
@@ -287,8 +289,8 @@ func TestWaitLeaseReArmClosesBeforeOpening(t *testing.T) {
 	loop.SetDeps(leaseTestDeps(rec))
 	deadline := time.Now().UTC().Add(30 * time.Minute)
 
-	loop.Waits.EnterSleep(context.Background(), "sess", deadline, "first", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost)
-	loop.Waits.EnterSleep(context.Background(), "sess", deadline, "second", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost)
+	loop.Waits.EnterSleep(context.Background(), "sess", deadline, "first", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
+	loop.Waits.EnterSleep(context.Background(), "sess", deadline, "second", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
 
 	if got := rec.edgeCount(); got != 3 {
 		t.Fatalf("edges = %d, want 3 (open, close, open)", got)
@@ -316,7 +318,7 @@ func TestWaitLeaseCarriesItsSubscription(t *testing.T) {
 
 	loop.Waits.EnterSleep(
 		context.Background(), "sess", time.Now().UTC().Add(time.Hour), "waiting for a command",
-		[]WaitTrigger{WaitTriggerTimer, WaitTriggerProcessDone}, []string{"handle-1"}, SleepMoverHost,
+		[]WaitTrigger{WaitTriggerTimer, WaitTriggerProcessDone}, []string{"handle-1"}, SleepMoverHost, SleepHoldExplicitWait,
 	)
 
 	rec.mu.Lock()

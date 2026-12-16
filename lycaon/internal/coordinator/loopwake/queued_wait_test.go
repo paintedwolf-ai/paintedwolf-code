@@ -53,7 +53,7 @@ func (f *queuedWaitFixture) arm(t *testing.T) {
 	})
 	testutil.FailErr(t, "arm wait", err)
 	f.lease = lease
-	f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "command", []WaitTrigger{WaitTriggerTimer, WaitTriggerProcessDone}, []string{"target"}, SleepMoverHost)
+	f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "command", []WaitTrigger{WaitTriggerTimer, WaitTriggerProcessDone}, []string{"target"}, SleepMoverHost, SleepHoldExplicitWait)
 	f.loop.Waits.MarkWaitCalled("session")
 	if f.loop.Waits.OnTurnComplete(t.Context(), "session", UserTurnFacts()) != UserTurnContinues {
 		t.Fatal("wait settled the visible turn")

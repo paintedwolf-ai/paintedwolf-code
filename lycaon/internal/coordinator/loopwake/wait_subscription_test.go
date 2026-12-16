@@ -143,7 +143,7 @@ func TestLoopNeedsDecisionWakesThroughAllWorkersIdleWait(t *testing.T) {
 		return api.WakeReasonNonActionable
 	}
 	loop.SetDeps(deps)
-	loop.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(30*time.Minute), "waiting for all workers", []WaitTrigger{WaitTriggerTimer, WaitTriggerAllWorkersIdle}, nil, SleepMoverHost)
+	loop.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(30*time.Minute), "waiting for all workers", []WaitTrigger{WaitTriggerTimer, WaitTriggerAllWorkersIdle}, nil, SleepMoverHost, SleepHoldExplicitWait)
 
 	var env anchor.Envelope
 	env.WithWorkerDecision(api.WorkerDecisionRequest{
@@ -186,7 +186,7 @@ func TestLoopSubscriptionFiltersPerJobWake(t *testing.T) {
 	loop.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(30*time.Minute), "batch scouts", []WaitTrigger{
 		WaitTriggerTimer,
 		WaitTriggerAllWorkersIdle,
-	}, nil, SleepMoverHost)
+	}, nil, SleepMoverHost, SleepHoldExplicitWait)
 	loop.Nudges.NudgeAfterWorkerJobTerminal(context.Background(), "s1", "job-1", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
 	if prompts != 0 {
 		t.Fatalf("prompts=%d want 0 filtered wake", prompts)

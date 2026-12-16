@@ -79,7 +79,7 @@ func TestWorkflowCompletionSettlesAfterExecutionDrains(t *testing.T) {
 			workers := &settlementWorkerQueue{}
 			workers.idle.Store(blocker != "workers")
 			mgr.SetWorkerQueue(workers, nil)
-			loop.Waits.EnterSleep(ctx, sess.ID, time.Now().Add(time.Hour), "phase wait", loopwake.HostObligationWaitTriggers(false), nil, loopwake.SleepMoverHost)
+			loop.Waits.EnterSleep(ctx, sess.ID, time.Now().Add(time.Hour), "phase wait", loopwake.HostObligationWaitTriggers(false), nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
 			unblock := func() {}
 			switch blocker {
 			case "execution":

@@ -190,17 +190,7 @@ func (l *Waits) isStaleIdleAfterHostSleep(ctx context.Context, sessionID string)
 	if !sleepArmedLocked(st, l.nowUTC()) {
 		return false
 	}
-	if st.holdKind == SleepHoldIdleAfterHost {
-		return true
-	}
-	// Legacy or directly-injected idle-after-host sleeps carry no tool caller,
-	// SleepMoverUser, and no timer trigger.
-	if st.holdKind == SleepHoldNone && st.mover == SleepMoverUser && strings.TrimSpace(st.caller.tool) == "" && strings.TrimSpace(st.caller.toolCallID) == "" {
-		if _, hasTimer := waitTriggerSet(st.waitTriggers)[WaitTriggerTimer]; !hasTimer {
-			return true
-		}
-	}
-	return false
+	return st.holdKind == SleepHoldIdleAfterHost
 }
 
 // clearStaleGenuineHoldSleep breaks an armed genuine-hold sleep when its

@@ -207,7 +207,7 @@ func (hostObligationParkWF) HostObligationHoldKinds(context.Context, string) []s
 func TestOnTurnCompleteSkipsWhenWaitCalled(t *testing.T) {
 	loop := NewLoopEngine()
 	until := time.Now().UTC().Add(5 * time.Minute)
-	loop.Waits.EnterSleep(context.Background(), "sess-3", until, "worker in flight", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost)
+	loop.Waits.EnterSleep(context.Background(), "sess-3", until, "worker in flight", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
 	loop.Waits.MarkWaitCalled("sess-3")
 	continuation := loop.Waits.OnTurnComplete(context.Background(), "sess-3", HostTurnFacts())
 	if continuation != UserTurnContinues {

@@ -83,6 +83,7 @@ func TestScanFinishedNotifiesUnwokenWatchSessions(t *testing.T) {
 		[]loopwake.WaitTrigger{loopwake.WaitTriggerScanDone},
 		nil,
 		loopwake.SleepMoverHost,
+		loopwake.SleepHoldExplicitWait,
 	)
 
 	var watched []string

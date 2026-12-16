@@ -64,7 +64,7 @@ func TestLoopSkipTurnRearmsWithoutKickOrPrompt(t *testing.T) {
 	engine.Waits.EnterSleep(context.Background(), "s1", time.Now().UTC().Add(30*time.Minute), "batch work", []WaitTrigger{
 		WaitTriggerTimer,
 		WaitTriggerNextWorkerDone,
-	}, nil, SleepMoverHost)
+	}, nil, SleepMoverHost, SleepHoldExplicitWait)
 	engine.Nudges.NudgeAfterWorkerJobTerminal(
 		context.Background(),
 		"s1",

@@ -264,7 +264,7 @@ func closeBuiltHostWithArmedWait(t *testing.T) weak.Pointer[session.Host] {
 	testutil.FailErr(t, "create waiting session", err)
 	host := app.Sessions.Manager
 	waits := host.Coordinator.Runtime.CoordinatorLoop().Waits
-	waits.EnterSleep(t.Context(), sess.ID, time.Now().Add(time.Hour), "fixture", []loopwake.WaitTrigger{loopwake.WaitTriggerTimer}, nil, loopwake.SleepMoverHost)
+	waits.EnterSleep(t.Context(), sess.ID, time.Now().Add(time.Hour), "fixture", []loopwake.WaitTrigger{loopwake.WaitTriggerTimer}, nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
 	if !waits.IsSleeping(sess.ID) {
 		t.Fatal("coordinator wait was not armed before Close")
 	}

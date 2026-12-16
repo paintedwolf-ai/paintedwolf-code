@@ -493,8 +493,8 @@ func TestNudgeCoordinatorScanDoneWakesOnlyTheSessionThatRequestedTheScan(t *test
 	loop := mgr.Coordinator.Runtime.CoordinatorLoop()
 	deadline := time.Now().UTC().Add(10 * time.Minute)
 	scanTriggers := []loopwake.WaitTrigger{loopwake.WaitTriggerTimer, loopwake.WaitTriggerScanDone}
-	loop.Waits.EnterSleep(context.Background(), requester.ID, deadline, "waiting for scan", scanTriggers, nil, loopwake.SleepMoverHost)
-	loop.Waits.EnterSleep(context.Background(), sameProject.ID, deadline, "waiting for scan", scanTriggers, nil, loopwake.SleepMoverHost)
+	loop.Waits.EnterSleep(context.Background(), requester.ID, deadline, "waiting for scan", scanTriggers, nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
+	loop.Waits.EnterSleep(context.Background(), sameProject.ID, deadline, "waiting for scan", scanTriggers, nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
 
 	mgr.Coordinator.Scans.Finished(context.Background(), api.CodeScan{
 		ID:            "scan-1",

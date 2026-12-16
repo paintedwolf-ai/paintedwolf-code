@@ -51,7 +51,7 @@ func TestWorkerRoundNoticeAndMessageNeedsReplyWakeWaitingCoordinator(t *testing.
 	nilWorkers.MessageNeedsReply(t.Context(), "parent-nil", "job-1")
 	nilWorkers.PrerequisiteBlocked(t.Context(), "parent-nil", "job-c", "job-p", "failed")
 
-	loop.Waits.EnterSleep(t.Context(), "parent-empty-job", deadline, "waiting", triggers, nil, loopwake.SleepMoverHost)
+	loop.Waits.EnterSleep(t.Context(), "parent-empty-job", deadline, "waiting", triggers, nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
 	workers.RoundNotice(t.Context(), "", kick.WorkerRoundNoticeFacts{JobID: "job-1"})
 	workers.RoundNotice(t.Context(), "parent-empty-job", kick.WorkerRoundNoticeFacts{})
 	workers.MessageNeedsReply(t.Context(), "", "job-1")
@@ -62,7 +62,7 @@ func TestWorkerRoundNoticeAndMessageNeedsReplyWakeWaitingCoordinator(t *testing.
 		t.Fatal("empty job id woke a sleeping coordinator")
 	}
 
-	loop.Waits.EnterSleep(t.Context(), "parent-notice", deadline, "waiting", triggers, nil, loopwake.SleepMoverHost)
+	loop.Waits.EnterSleep(t.Context(), "parent-notice", deadline, "waiting", triggers, nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
 	workers.RoundNotice(t.Context(), "parent-notice", kick.WorkerRoundNoticeFacts{
 		JobID:      "job-1",
 		AgentType:  "implementer",
@@ -73,13 +73,13 @@ func TestWorkerRoundNoticeAndMessageNeedsReplyWakeWaitingCoordinator(t *testing.
 		t.Fatalf("round notice did not wake coordinator: sleeping=%v inform=%q", loop.Waits.IsSleeping("parent-notice"), informs["parent-notice"])
 	}
 
-	loop.Waits.EnterSleep(t.Context(), "parent-reply", deadline, "waiting", triggers, nil, loopwake.SleepMoverHost)
+	loop.Waits.EnterSleep(t.Context(), "parent-reply", deadline, "waiting", triggers, nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
 	workers.MessageNeedsReply(t.Context(), "parent-reply", "job-2")
 	if loop.Waits.IsSleeping("parent-reply") {
 		t.Fatal("message needs reply did not wake coordinator")
 	}
 
-	loop.Waits.EnterSleep(t.Context(), "parent-blocked", deadline, "waiting", triggers, nil, loopwake.SleepMoverHost)
+	loop.Waits.EnterSleep(t.Context(), "parent-blocked", deadline, "waiting", triggers, nil, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
 	workers.PrerequisiteBlocked(t.Context(), "parent-blocked", "job-c", "job-p", "failed")
 	if loop.Waits.IsSleeping("parent-blocked") {
 		t.Fatal("prerequisite blocked did not wake coordinator")
