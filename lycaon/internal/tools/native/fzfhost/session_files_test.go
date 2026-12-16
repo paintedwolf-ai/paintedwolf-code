@@ -312,7 +312,7 @@ func TestSessionFilesConflictingEffectOwners(t *testing.T) {
 				_ = p.Close()
 			}
 			var refusal *RefusalError
-			if !errors.As(err, &refusal) || refusal.Code != "FZF_AUTHORITY_CONFLICT" || p != nil {
+			if !errors.Is(err, errConflictingEffectOwners) || errors.As(err, &refusal) || p != nil {
 				t.Fatalf("conflicting effects unexpectedly accepted: %v", err)
 			}
 		})

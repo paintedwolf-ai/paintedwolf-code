@@ -72,6 +72,10 @@ type NativePTY struct {
 	cleanupOnce    sync.Once
 }
 
+// errConflictingEffectOwners reports host wiring that gives a session both
+// HostAuthority and a separate effect owner; it is a host fault, not a refusal.
+var errConflictingEffectOwners = errors.New("fzf session wiring has more than one effect owner")
+
 // StartSession classifies argv/env/option-file with the shared commandmode
 // classifier, verifies revision bindings, and starts an isolated native fzf PTY.
 func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
@@ -86,7 +90,7 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 
 	hostAuth := cfg.HostAuthority
 	if hostAuth != nil && (cfg.Authorizer != nil || cfg.ExecCommand != nil || cfg.WriteClipboard != nil) {
-		return nil, &RefusalError{Code: "FZF_AUTHORITY_CONFLICT", Effect: "session", Reason: "multiple_effect_owners"}
+		return nil, errConflictingEffectOwners
 	}
 	runCtx, runCancel := context.WithCancel(ctx)
 	var auth effectAuthorizer
