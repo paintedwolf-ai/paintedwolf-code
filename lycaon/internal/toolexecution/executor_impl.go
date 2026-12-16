@@ -155,7 +155,10 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 		if tc.Effects.Out != nil && strings.TrimSpace(tc.Effects.Out.OwnerRef) != "" {
 			ownerRef = tc.Effects.Out.OwnerRef
 		}
-		tr := toolrejection.OwnerFailure(qualifiedName, ownerRef, err)
+		tr := toolrejection.OwnerFault(qualifiedName, ownerRef, err)
+		if tr == nil {
+			tr = toolrejection.OwnerFailure(qualifiedName, ownerRef, err)
+		}
 		if e.Rejections.blockPlane != nil {
 			if ferr := e.Rejections.blockPlane.RejectObservation(ctx, qualifiedName, profileID, canonicalArgs, tr); ferr != nil {
 				return out, ferr

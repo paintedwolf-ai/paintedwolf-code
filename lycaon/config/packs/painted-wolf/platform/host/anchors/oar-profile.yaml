@@ -1175,6 +1175,26 @@ host_facts:
    type: string
  - name: paintedwolf.conflict_paths
    type: list<string>
+ - name: paintedwolf.confinement_unavailable
+   type: string
+ - name: paintedwolf.confinement_profile
+   type: string
+ - name: paintedwolf.confinement_remedy
+   type: string
+ - name: paintedwolf.confinement_remedy_install_package
+   type: bool
+ - name: paintedwolf.confinement_remedy_load_engine_profile
+   type: bool
+ - name: paintedwolf.confinement_remedy_enable_user_namespaces
+   type: bool
+ - name: paintedwolf.confinement_remedy_review_namespace_limits
+   type: bool
+ - name: paintedwolf.confinement_remedy_review_host_policy
+   type: bool
+ - name: paintedwolf.confinement_remedy_upgrade_kernel
+   type: bool
+ - name: paintedwolf.confinement_remedy_allow_descendant_inspection
+   type: bool
  - name: paintedwolf.unhealthy_count
    type: int
  - name: paintedwolf.unhealthy_in_scope_count

@@ -2,6 +2,7 @@
 
 from contextlib import closing, redirect_stdout
 import io
+import json
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -12,6 +13,58 @@ from wea import tb03_tb04_sidecar_runner as workers
 
 
 class TestWorkerSidecarProductControls(unittest.TestCase):
+    def test_worker_edit_requires_the_exact_change_in_the_returned_snapshot(self):
+        edit = workers.WorkerEdit("target.txt", "base", "alpha")
+        row = {"path": edit.path, "before": "head\nbase\ntail\n", "after": "head\nalpha\ntail\n"}
+        for edits in ([row], [], [row, row], [dict(row, path="other.txt")], [dict(row, after=row["before"])],
+                      [dict(row, after="alpha")], [dict(row, deleted=True)], [dict(row, before="base base")]):
+            with self.subTest(edits=edits), patch.object(workers, "_send_tool_call") as send:
+                send.return_value = ("result", {"outcome": "completed", "file_edits": edits}, {})
+                if edits == [row]:
+                    workers._call_tool(None, "child", "command", {"command": edit})
+                    self.assertEqual(send.call_args.args[3], {"command": edit.program()})
+                else:
+                    with self.assertRaises(AssertionError):
+                        workers._call_tool(None, "child", "command", {"command": edit})
+        for invalid in (workers.WorkerEdit("../outside", "a", "b"), workers.WorkerEdit("a", "x", "x"),
+                        workers.WorkerEdit("a", ".*", "b")):
+            with self.assertRaises(ValueError):
+                invalid.program()
+
+    def test_primary_edit_settles_as_the_exact_change_or_a_structured_confinement_refusal(self):
+        reason = {"confinement_unavailable": "user_namespaces_denied_apparmor", "confinement_remedy": "install_package"}
+
+        def refused(code="CONFINEMENT_UNAVAILABLE", details=reason, edits=None):
+            body = {"state": "rejected", "status": 2, "refusal": {"code": code, "feedback": "Rejected.", "details": details}}
+            return {"outcome": "rejected", "file_edits": edits, "content": "[command#2]\n" + json.dumps(body)}
+
+        changed = {"outcome": "completed", "content": "[command#2]\n{}",
+                   "file_edits": [{"path": "t.txt", "before": "base\n", "after": "alpha\n"}]}
+        cases = [
+            ("refused, untouched", "base\n", refused(), "confinement_refused"),
+            ("changed on disk", "alpha\n", changed, "changed"),
+            ("refused but changed", "alpha\n", refused(), None),
+            ("refused with edits", "base\n", refused(edits=changed["file_edits"]), None),
+            ("refused with a backup left", "base\n", refused(), None),
+            ("other code", "base\n", refused(code="TOOL_OWNER_FAILED"), None),
+            ("refusal without its reason", "base\n", refused(details={}), None),
+            ("reported edit not on disk", "base\n", changed, None),
+            ("no-op success", "base\n", dict(changed, file_edits=[]), None),
+        ]
+        for name, body, result, settlement in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as root, \
+                    patch.object(workers, "_send_tool_call", return_value=("r", result, {})):
+                (Path(root) / "t.txt").write_text(body, encoding="utf-8")
+                if "backup" in name:
+                    (Path(root) / "t.txt.bak").write_text(body, encoding="utf-8")
+                edit = workers.PrimaryEdit("t.txt", "base", "alpha", Path(root))
+                if settlement is None:
+                    with self.assertRaises(AssertionError):
+                        workers._call_tool(None, "coordinator", "command", {"command": edit})
+                else:
+                    workers._call_tool(None, "coordinator", "command", {"command": edit})
+                    self.assertEqual(edit.outcome(result), settlement)
+
     def test_open_coordinator_requires_structured_pending_progress(self):
         for defect in (None, "progress refused", "progress missing"):
             with self.subTest(defect=defect):
@@ -62,7 +115,7 @@ class TestWorkerSidecarProductControls(unittest.TestCase):
                     db.execute("INSERT INTO worker_jobs VALUES ('job', 'complete', ?)", ("different" if defect == "wrong job" else child,))
                     db.execute("INSERT INTO messages VALUES ('m', 'assistant', ?, '{}')", (child,))
                     if defect == "child result copied to parent":
-                        db.execute("INSERT INTO messages VALUES ('leak', 'tool', 'parent', ?)", ('{"command":"edit --path target.txt","result":"alpha"}',))
+                        db.execute("INSERT INTO messages VALUES ('leak', 'tool', 'parent', ?)", ('{"command":"sed -i s/base/alpha/ target.txt","result":"alpha"}',))
                 witness = {
                     "job_id": "job",
                     "child_sid": child,
@@ -90,6 +143,37 @@ class TestWorkerSidecarProductControls(unittest.TestCase):
                     self.assertEqual(result["typed_result"]["job"]["child_session_id"], "child")
                     self.assertEqual(result["independent_observation"]["outside_diff"]["returncode"], 0)
                 close.assert_called_once_with(app, "parent")
+
+    def test_worker_history_requires_a_recall_delivery_of_the_settled_changed_round(self):
+        round_ = {"changed": True, "overlay_id": "result", "round": 1, "settled": True}
+        record = {"view": "worker.history", "status": "ok", "data": {"worker": "w05-hist", "rounds": [round_]}}
+
+        def delivered(record, tag="[recall#1]\n"):
+            return tag + json.dumps({"record": record, "resolution": "matched"})
+
+        for defect, content, failed in (
+            (None, delivered(record), []),
+            ("coverage tag", delivered(record, '[recall#2 "a b.txt":3-4]\n'), []),
+            ("untagged", json.dumps({"record": record}), ["returned_worker", "settled_result"]),
+            ("other tool", delivered(record, "[command#1]\n"), ["returned_worker", "settled_result"]),
+            ("malformed", "[recall#1]\n{", ["returned_worker", "settled_result"]),
+            ("other worker", delivered(dict(record, data={**record["data"], "worker": "other"})), ["returned_worker"]),
+            ("not ok", delivered(dict(record, status="unavailable")), ["returned_worker"]),
+            ("unsettled", delivered(dict(record, data={**record["data"], "rounds": [dict(round_, settled=False)]})), ["settled_result"]),
+            ("unchanged", delivered(dict(record, data={**record["data"], "rounds": [dict(round_, changed=False)]})), ["settled_result"]),
+            ("other overlay", delivered(dict(record, data={**record["data"], "rounds": [dict(round_, overlay_id="x")]})), ["settled_result"]),
+        ):
+            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as tmp:
+                spec = workers.select_slots(slot="W05-sidecar-04")[0]
+                ctx = workers.SlotContext("run", spec, Path(tmp), Mock(), Path(tmp), None, None, None)
+                result = {"outcome": "completed", "content": content}
+                with patch.object(workers, "_open_coordinator", return_value=("parent", "project", "root")), \
+                        patch.object(workers, "_run_write_worker_edit", return_value={"worker_name": "w05-hist", "result_handle": "result"}), \
+                        patch.object(workers, "_call_tool", return_value=("call", result, "")) as tool, \
+                        patch.object(workers, "_finish_session"):
+                    checks = spec.fn(ctx)["checks"]
+                self.assertEqual(tool.call_args.args[2:], ("recall", {"record": {"view": "worker.history", "params": {"worker": "w05-hist"}}}))
+                self.assertEqual([c["name"] for c in checks if not c["passed"]], failed)
 
     def test_cli_requires_at_least_one_verified_and_successful_slot(self):
         for verified, observed, failed, expected in ((True, 1, 0, 0), (True, 0, 0, 1), (False, 1, 0, 1), (True, 1, 1, 1)):
