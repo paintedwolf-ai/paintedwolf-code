@@ -185,8 +185,8 @@ def _wait_tool_result(
 ) -> dict[str, Any] | None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        for tr in _query_tool_results(db_path, session_id, tool_name):
-            if tr.get("tool_call_id") == call_id:
-                return tr
+        replies = _query_tool_results(db_path, session_id, tool_name, call_id)
+        if replies:
+            return replies[0]
         time.sleep(0.05)
     return None

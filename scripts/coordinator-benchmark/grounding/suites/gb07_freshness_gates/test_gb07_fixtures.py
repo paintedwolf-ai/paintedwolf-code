@@ -26,7 +26,6 @@ from grounding.suites.gb07_freshness_gates.full_runner import (
     _extract_source_checks_from_pending,
     _init_plain_workspace,
     _install_verify_gate_workflow_overlay,
-    _parse_workflow_advance_result,
     _query_branch_head_state,
     _query_head_snapshot_state,
     _unwrap_closeout_grounding,
@@ -280,17 +279,6 @@ class TestGB07CatalogAndFixtures(unittest.TestCase):
         assert sc is not None
         self.assertEqual(sc["checks"][0]["source_match"], "different_source")
         self.assertIsNone(_extract_source_checks_from_pending({"messages": [{"role": "user", "content": "hi"}]}))
-
-        adv = _parse_workflow_advance_result(
-            [
-                {
-                    "tool_name": "workflow_advance",
-                    "content": '{"error":"phase_gate_unmet","failed_leaves":["evidence_passed:verify"],"phase":"verify"}',
-                }
-            ]
-        )
-        self.assertEqual(adv["error"], "phase_gate_unmet")
-        self.assertEqual(adv["failed_leaves"], ["evidence_passed:verify"])
 
         with tempfile.TemporaryDirectory(prefix="gb07-churn-") as td:
             ws = pathlib.Path(td) / "ws"

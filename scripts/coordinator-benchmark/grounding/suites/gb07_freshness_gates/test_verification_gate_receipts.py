@@ -12,10 +12,6 @@ from grounding.friction_probe import CounterObservation, FrictionSnapshot
 from . import full_runner, sidecar_support, slots_freshness
 
 
-STALE = {"error": "phase_gate_unmet", "failed_leaves": ["evidence_passed:verify"]}
-FRESH = {"run": {"current_phase": "done"}}
-
-
 class FreshnessEngine:
     def __init__(self, workspace, *, stale, freshness):
         self.workspace = workspace
@@ -27,6 +23,7 @@ class FreshnessEngine:
         self.responses = []
         self.verifications = []
         self.advances = []
+        self.advance_ids = {}
         self.settled = []
         self.workflow_phases = {}
 
@@ -59,6 +56,7 @@ class FreshnessEngine:
         session = request_id.split(":")[0]
         for call in tool_calls:
             if call["name"] == "workflow_advance":
+                self.advance_ids[session] = call['id']
                 self.advances.append((session, (self.workspace / "unrelated.go").read_bytes()))
             if call["args"].get("verification") is True:
                 self.verifications.append((session, (self.workspace / "gate.go").read_bytes()))
@@ -83,11 +81,15 @@ class FreshnessEngine:
         return {"status": "running" if stale else "completed", "revision": 7,
                 "current_phase": "check" if stale else "done"}
 
-    def tool_result(self, _path, session, tool):
-        assert tool == "workflow_advance"
-        assert any(observed_session == session for observed_session, _ in self.advances)
-        result = STALE if session == "conservative-gate" or self.stale else FRESH
-        return [{"content": "fixture envelope\n" + json.dumps(result)}]
+    def tool_result(self, _path, session, tool, call_id):
+        assert tool == "workflow_advance" and self.advance_ids[session] == call_id
+        run = session + "-workflow"
+        if self.workflow_phases[run]:
+            return [{"completion": {"operation": tool, "state": "blocked"}, "outcome": "completed",
+                     "codes": ["WORKFLOW_GATE_BLOCKED"], "feedback": [{"code": "WORKFLOW_GATE_BLOCKED",
+                     "details": {"phase": "check", "failed_leaves": ["evidence_passed:verify"]}}]}]
+        return [{"completion": {"operation": tool, "state": "advanced", "resource_id": run,
+                                "resource_kind": "workflow_run"}, "codes": [], "feedback": [], "outcome": "completed"}]
 
 
 class VerificationGateReceipts(unittest.TestCase):

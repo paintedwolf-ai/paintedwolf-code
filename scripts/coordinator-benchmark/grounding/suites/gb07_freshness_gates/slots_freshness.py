@@ -100,16 +100,17 @@ def _run_freshness_slot(
             tool_calls=[tool_call(str(uuid.uuid4()), "request_tools", {"need": "workflow_advance"})],
         )
         req_gate_ready = client.wait_pending(sid_gate, timeout=120.0)
+    advance_id = str(uuid.uuid4())
     client.respond(
         req_gate_ready["id"],
-        tool_calls=[tool_call(str(uuid.uuid4()), "workflow_advance", {})],
+        tool_calls=[tool_call(advance_id, "workflow_advance", {})],
     )
     req_gate_close = client.wait_pending(sid_gate, timeout=120.0)
     # `workflow_advance` has already executed and committed before the next pending LLM request.
     # Read both the tool result and workflow run state now; an open required gate will keep
     # nudging the coordinator if we wait for idle, so cancel/exit cleanly after recording.
-    adv_tool_results = _query_tool_results(sidecar.store_db_path, sid_gate, "workflow_advance")
-    adv_res = _parse_workflow_advance_result(adv_tool_results)
+    adv_tool_results = _query_tool_results(sidecar.store_db_path, sid_gate, "workflow_advance", advance_id)
+    adv_res = _parse_workflow_advance_result(adv_tool_results, wf_run_id)
     run_after = client.request(f"/v1/workflow-runs/{wf_run_id}") if wf_run_id else {}
     if wf_run_id and str(run_after.get("status") or "") in load_wire_enum_group("WorkflowRunStatus", "active"):
         with contextlib.suppress(Exception):
@@ -132,7 +133,7 @@ def _run_freshness_slot(
         and str(run_after.get("current_phase") or "") == "check"
     )
     gate_advanced = (
-        not adv_error
+        adv_res.get("advanced") is True
         and str(run_after.get("current_phase") or "") == "done"
     )
 
@@ -276,13 +277,14 @@ def _run_freshness_slot(
                 tool_calls=[tool_call(str(uuid.uuid4()), "request_tools", {"need": "workflow_advance"})],
             )
             req_cg_after = client.wait_pending(sid_cg, timeout=120.0)
+        cg_advance_id = str(uuid.uuid4())
         client.respond(
             req_cg_after["id"],
-            tool_calls=[tool_call(str(uuid.uuid4()), "workflow_advance", {})],
+            tool_calls=[tool_call(cg_advance_id, "workflow_advance", {})],
         )
         req_cg_close = client.wait_pending(sid_cg, timeout=120.0)
         cg_adv_res = _parse_workflow_advance_result(
-            _query_tool_results(sidecar.store_db_path, sid_cg, "workflow_advance")
+            _query_tool_results(sidecar.store_db_path, sid_cg, "workflow_advance", cg_advance_id), cg_wf_id,
         )
         cg_run_after = client.request(f"/v1/workflow-runs/{cg_wf_id}") if cg_wf_id else {}
         if cg_wf_id and str(cg_run_after.get("status") or "") in load_wire_enum_group("WorkflowRunStatus", "active"):

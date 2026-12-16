@@ -94,29 +94,30 @@ def _extract_source_checks_from_pending(req: Mapping[str, Any]) -> dict[str, Any
     return None
 
 
-def _parse_workflow_advance_result(tool_results: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """Parse the latest `workflow_advance` JSON payload from stored tool results."""
-    for row in reversed(tool_results):
-        content = str(row.get("content") or "")
-        if not content.strip():
-            continue
-        decoder = json.JSONDecoder()
-        idx = 0
-        while True:
-            brace = content.find("{", idx)
-            if brace == -1:
-                break
-            try:
-                parsed, end = decoder.raw_decode(content, brace)
-            except ValueError:
-                idx = brace + 1
-                continue
-            if isinstance(parsed, Mapping) and (
-                "error" in parsed or "run" in parsed or "failed_leaves" in parsed or "already_advanced" in parsed
-            ):
-                return dict(parsed)
-            idx = max(brace + 1, end)
-    return {}
+def _parse_workflow_advance_result(
+    tool_results: Sequence[Mapping[str, Any]], run_id: str,
+) -> dict[str, Any]:
+    if len(tool_results) != 1 or not run_id:
+        return {}
+    row = tool_results[0]
+    completion = row.get("completion")
+    if not isinstance(completion, Mapping) or completion.get("operation") != "workflow_advance":
+        return {}
+    blocked = [item for item in row["feedback"] if item["code"] == "WORKFLOW_GATE_BLOCKED"]
+    if completion.get("state") == "advanced":
+        if (row["outcome"] == "completed" and "WORKFLOW_GATE_BLOCKED" not in row["codes"]
+                and completion.get("resource_kind") == "workflow_run" and completion.get("resource_id") == run_id):
+            return {"advanced": True}
+        return {}
+    if completion.get("state") != "blocked" or len(blocked) != 1 or row["outcome"] not in ("completed", "rejected"):
+        return {}
+    details = blocked[0].get("details")
+    if not isinstance(details, Mapping) or details.get("phase") != "check":
+        return {}
+    leaves = details.get("failed_leaves")
+    if not isinstance(leaves, list) or not all(isinstance(leaf, str) and leaf for leaf in leaves):
+        return {}
+    return {"error": "phase_gate_unmet", "failed_leaves": leaves}
 
 
 def _init_plain_workspace(workspace: pathlib.Path) -> None:

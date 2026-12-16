@@ -149,18 +149,35 @@ class FreshnessRunnerReceipts(unittest.TestCase):
             """)
             db.executemany("INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
                 ("start", "root", "assistant", 1, '[{"name":"workflow_advance","id":"root-call"}]', "", "", ""),
-                ("gate", "root", "tool", 2, "", '{"outcome":"rejected","tool_call_id":"root-call"}',
-                 '{"error":"phase_gate_unmet","failed_leaves":["evidence_passed:verify"]}',
-                 '{"feedback":[{"code":"WORKFLOW_GATES_OPEN"}]}'),
+                ("gate", "root", "tool", 2, "", json.dumps({
+                    "tool_call_id": "root-call", "outcome": "completed",
+                    "completion": {"operation": "workflow_advance", "state": "blocked"},
+                    "feedback": [{"code": "WORKFLOW_GATE_BLOCKED", "details": {
+                        "phase": "check", "failed_leaves": ["evidence_passed:verify"],
+                    }}],
+                }), '{"run":{"current_phase":"done"}}', '{"feedback":[{"code":"FORGED"}]}'),
+                ("later", "root", "tool", 3, "", json.dumps({
+                    "tool_call_id": "later", "tool": "workflow_advance", "outcome": "completed",
+                    "completion": {"operation": "workflow_advance", "state": "advanced",
+                                   "resource_kind": "workflow_run", "resource_id": "next"},
+                }), '{"error":"phase_gate_unmet"}', ""),
+                ("text", "root", "tool", 4, "", json.dumps({
+                    "tool_call_id": "text", "tool": "workflow_advance", "outcome": "completed",
+                }), '{"error":"phase_gate_unmet","failed_leaves":["evidence_passed:verify"]}', ""),
                 ("other-tool", "root", "tool", 3, "", '{"tool":"command","tool_call_id":"unrelated"}', "", ""),
                 ("foreign", "other", "tool", 1, "", '{"tool":"workflow_advance","outcome":"completed"}', '{}', ""),
                 ("malformed", "root", "tool", 4, "", "[", "", ""),
             ])
             db.execute("INSERT INTO findings VALUES ('owned','root','fixture','summary','read#1','body')")
             db.execute("INSERT INTO findings VALUES ('foreign','other','fixture','summary','read#2','body')")
-        replies = sidecar_support._query_tool_results(database, "root", "workflow_advance")
-        self.assertEqual([(item["tool_call_id"], item["outcome"]) for item in replies], [("root-call", "rejected")])
-        self.assertEqual(replies[0]["codes"], ["WORKFLOW_GATES_OPEN"])
-        self.assertEqual(sidecar_support._parse_workflow_advance_result(replies),
+        def advance(cid, run):
+            rows = sidecar_support._query_tool_results(database, "root", "workflow_advance", cid)
+            return sidecar_support._parse_workflow_advance_result(rows, run)
+
+        self.assertEqual(advance("root-call", "current"),
                          {"error": "phase_gate_unmet", "failed_leaves": ["evidence_passed:verify"]})
+        self.assertEqual(advance("later", "next"), {"advanced": True})
+        self.assertEqual(advance("later", "current"), {})
+        self.assertEqual(advance("text", "current"), {})
+        self.assertEqual(advance("missing", "current"), {})
         self.assertEqual([entry["id"] for entry in sidecar_support._query_stored_findings(database, "root")], ["owned"])

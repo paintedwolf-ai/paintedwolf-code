@@ -7,8 +7,6 @@ import pathlib
 import sqlite3
 from typing import Any, Mapping
 
-from grounding.sidecar_codes import extract_codes_from_blob
-
 
 def query_stored_findings(db_path: pathlib.Path, session_id: str) -> list[dict[str, Any]]:
     if not db_path.is_file():
@@ -25,78 +23,77 @@ def query_stored_findings(db_path: pathlib.Path, session_id: str) -> list[dict[s
         return [dict(r) for r in rows]
 
 
+def _json_value(raw: str) -> Any:
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _receipt(result: Mapping[str, Any], tool_name: str) -> dict[str, Any] | None:
+    codes = result.get("codes", [])
+    feedback = result.get("feedback", [])
+    outcome = result.get("outcome")
+    if not isinstance(codes, list) or not isinstance(feedback, list) or not isinstance(outcome, str) or not outcome:
+        return None
+    if any(not isinstance(item, dict) for item in feedback):
+        return None
+    codes = codes + [item.get("code") for item in feedback]
+    if any(not isinstance(code, str) or not code or code != code.strip() for code in codes):
+        return None
+    receipt = {
+        "tool_call_id": result["tool_call_id"], "tool_name": tool_name,
+        "outcome": outcome, "codes": sorted(set(codes)),
+    }
+    if tool_name == "workflow_advance":
+        receipt["completion"] = result.get("completion")
+        receipt["feedback"] = feedback
+    return receipt
+
+
 def query_tool_results(
-    db_path: pathlib.Path, session_id: str, tool_name: str, *, typed_only: bool = False,
+    db_path: pathlib.Path, session_id: str, tool_name: str, call_id: str, *additional_ids: str,
 ) -> list[dict[str, Any]]:
-    if not db_path.is_file():
+    """Require one unambiguous settlement per issued call, returned in issue order."""
+    requested = (call_id, *additional_ids)
+    if not db_path.is_file() or not all(requested) or len(set(requested)) != len(requested):
         return []
-    out: list[dict[str, Any]] = []
     with contextlib.closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as conn:
-        conn.row_factory = sqlite3.Row
-        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-        if "messages" not in tables:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(messages)")}
+        if not {"session_id", "role", "tool_result_json", "id"} <= cols:
             return []
-        cols = {r[1] for r in conn.execute("PRAGMA table_info(messages)").fetchall()}
-        sel_cols = ["id", "role"]
-        for opt in ("tool_calls_json", "tool_result_json", "content", "content_parts_json", "workflow_feedback_json"):
-            if opt in cols:
-                sel_cols.append(opt)
-        order_col = "ord, id" if "ord" in cols else "rowid"
+        calls = "tool_calls_json" if "tool_calls_json" in cols else "NULL"
+        order = "ord, id" if "ord" in cols else "rowid"
         rows = conn.execute(
-            f"SELECT {', '.join(sel_cols)} FROM messages WHERE session_id = ? ORDER BY {order_col}",
+            f"SELECT id, role, {calls}, tool_result_json FROM messages WHERE session_id = ? ORDER BY {order}",
             (session_id,),
-        ).fetchall()
-
-        matching_call_ids: set[str] = set()
-        for r in rows:
-            tc_raw = r["tool_calls_json"] if "tool_calls_json" in cols else ""
-            if tc_raw:
-                try:
-                    tcs = json.loads(tc_raw)
-                except (TypeError, ValueError):
-                    tcs = []
-                if isinstance(tcs, list):
-                    for tc in tcs:
-                        if isinstance(tc, Mapping) and str(tc.get("name") or "") == tool_name:
-                            cid = str(tc.get("id") or "")
-                            if cid:
-                                matching_call_ids.add(cid)
-
-        for r in rows:
-            tr_raw = r["tool_result_json"] if "tool_result_json" in cols else ""
-            if not tr_raw:
+        )
+        issuers = {}
+        receipts = {}
+        for row_id, role, calls_raw, result_raw in rows:
+            if role == "assistant" and calls_raw:
+                batch = _json_value(calls_raw)
+                if not isinstance(batch, list):
+                    continue
+                for call in batch:
+                    if not isinstance(call, dict) or call.get("id") not in requested:
+                        continue
+                    cid = call["id"]
+                    if cid in issuers or cid in receipts or call.get("name") != tool_name:
+                        return []
+                    issuers[cid] = row_id
+            if role != "tool" or not result_raw:
                 continue
-            try:
-                tr = json.loads(tr_raw)
-            except (TypeError, ValueError):
+            result = _json_value(result_raw)
+            if not isinstance(result, dict) or result.get("tool_call_id") not in requested:
                 continue
-            if not isinstance(tr, Mapping):
-                continue
-            tname = str(tr.get("tool_name") or tr.get("tool") or "")
-            cid = str(tr.get("tool_call_id") or "")
-            if tname != tool_name and cid not in matching_call_ids:
-                continue
-            if typed_only:
-                typed_codes = tr.get("codes")
-                codes = {code for code in typed_codes if isinstance(code, str)} if isinstance(typed_codes, list) else set()
-                feedback = tr.get("feedback")
-                if isinstance(feedback, list):
-                    codes.update(
-                        item["code"] for item in feedback
-                        if isinstance(item, Mapping) and isinstance(item.get("code"), str)
-                    )
-            else:
-                codes = set(extract_codes_from_blob(tr_raw))
-                for col in ("content", "content_parts_json", "workflow_feedback_json"):
-                    if col in cols and r[col]:
-                        codes.update(extract_codes_from_blob(str(r[col])))
-            out.append(
-                {
-                    "tool_call_id": cid,
-                    "tool_name": tname or tool_name,
-                    "outcome": str(tr.get("outcome") or ""),
-                    "codes": sorted(codes),
-                    "content": str(r["content"] or "") if "content" in cols else "",
-                }
-            )
-    return out
+            cid = result["tool_call_id"]
+            if cid in receipts or result.get("tool", tool_name if cid in issuers else None) != tool_name:
+                return []
+            if cid in issuers and result.get("assistant_message_id", issuers[cid]) != issuers[cid]:
+                return []
+            receipt = _receipt(result, tool_name)
+            if receipt is None:
+                return []
+            receipts[cid] = receipt
+    return [receipts[cid] for cid in requested] if len(receipts) == len(requested) else []

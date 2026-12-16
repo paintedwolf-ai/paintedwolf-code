@@ -153,6 +153,7 @@ def _run_gate_slot(
             ),
         )
         deadline = time.monotonic() + 120.0
+        verdict_id = str(uuid.uuid4())
         submitted = False
         while time.monotonic() < deadline and not submitted:
             pend = client.request("/harness/llm/pending")
@@ -165,7 +166,7 @@ def _run_gate_slot(
                     pend["id"],
                     tool_calls=[
                         tool_call(
-                            str(uuid.uuid4()), "submit_verdict", {
+                            verdict_id, "submit_verdict", {
                                 "verdict": {
                                     "verdict": "SELECTED",
                                     "winner": "gate.go",
@@ -203,14 +204,14 @@ def _run_gate_slot(
                 pass
             time.sleep(0.5)
 
-        trs = _query_tool_results(sidecar.store_db_path, sid, "submit_verdict")
+        trs = _query_tool_results(sidecar.store_db_path, sid, "submit_verdict", verdict_id)
         observed_codes = sorted({c for tr in trs for c in tr["codes"]})
         after = probe_store_db(sidecar.store_db_path, sid, trace_log_path=trace_log)
         delta = after.delta_observed(before)
         divergences = []
         if not after.is_complete():
             divergences.append(f"d10_incomplete:{after.unknown_counters()}")
-        if not trs or all(tr["outcome"].lower() == "completed" for tr in trs):
+        if not trs or trs[0]["outcome"] != "rejected":
             divergences.append("open_review_gate_not_blocked")
         elif unit.exec_spec.expected_codes and not any(c in observed_codes for c in unit.exec_spec.expected_codes):
             divergences.append(f"unexpected_review_gate_code:expected={list(unit.exec_spec.expected_codes)},observed={observed_codes}")
@@ -248,11 +249,12 @@ def _run_gate_slot(
             tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n gate.go"})],
         )
         child_req2 = _wait_for_session_pending(client, child_sid, root_sid, timeout=120.0)
+        finding_id = str(uuid.uuid4())
         client.respond(
             child_req2["id"],
             tool_calls=[
                 tool_call(
-                    str(uuid.uuid4()), "record_finding", {"summary": f"{prefix} Unresolved ungrounded finding.", "ref": "read#88:1"},
+                    finding_id, "record_finding", {"summary": f"{prefix} Unresolved ungrounded finding.", "ref": "read#88:1"},
                 )
             ],
         )
@@ -269,9 +271,9 @@ def _run_gate_slot(
             client.respond(root_resume["id"], content=f"{prefix} Finding gate checked.")
         except TimeoutError:
             pass
-        trs = _query_tool_results(sidecar.store_db_path, child_sid, "record_finding")
+        trs = _query_tool_results(sidecar.store_db_path, child_sid, "record_finding", finding_id)
         observed_codes = sorted({c for tr in trs for c in tr["codes"]})
-        stored_findings_count = len(_query_stored_findings(sidecar.store_db_path, child_sid))
+        stored_findings_count = len(_query_stored_findings(sidecar.store_db_path, root_sid))
         after_root = probe_store_db(sidecar.store_db_path, "", root_id=root_sid, trace_log_path=trace_log)
         after_child = probe_store_db(sidecar.store_db_path, child_sid, trace_log_path=trace_log)
         delta_root = after_root.delta_observed(before_root)
@@ -279,6 +281,8 @@ def _run_gate_slot(
         divergences = []
         if not after_root.is_complete() or not after_child.is_complete():
             divergences.append(f"d10_incomplete:root={after_root.unknown_counters()},child={after_child.unknown_counters()}")
+        if not trs or trs[0]["outcome"] != "rejected":
+            divergences.append("finding_rejection_unconfirmed")
         if stored_findings_count != 0:
             divergences.append(f"ungrounded_finding_stored:count={stored_findings_count}")
         if unit.exec_spec.expected_codes and not any(c in observed_codes for c in unit.exec_spec.expected_codes):

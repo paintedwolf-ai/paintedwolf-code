@@ -60,7 +60,7 @@ class SubmissionReceipts(unittest.TestCase):
         with (
             patch.object(slots, "probe_store_db", return_value=self.clean),
             patch.object(slots, "_query_stored_findings", return_value=[]),
-            patch.object(slots, "_query_tool_results", return_value=results),
+            patch.object(slots, "_query_tool_results", return_value=results) as observe,
             patch.object(slots, "_wait_tool_result", side_effect=committed),
         ):
             outcome = slots._run_verdict_slot(
@@ -68,6 +68,8 @@ class SubmissionReceipts(unittest.TestCase):
                 unit=self.units[selector], trace_log=None,
             )
         sent = [tool for entry in client.respond.call_args_list for tool in entry.kwargs.get("tool_calls", ())]
+        issued = [call["id"] for call in sent if call["name"] == "submit_verdict"]
+        observe.assert_called_once_with(self.sidecar.store_db_path, "root", "submit_verdict", *issued)
         return client, outcome, sent, settled_tools
 
     def test_verdict_actions_use_declared_scope_and_verify_stale_content_only_after_observation(self):
@@ -111,7 +113,7 @@ class SubmissionReceipts(unittest.TestCase):
         self.assertEqual([tool["name"] for tool in sent].count("submit_verdict"), 2)
         self.assertEqual(waited[0][0], "submit_verdict")
         client.wait_settled.assert_called_once()
-        for receipts in ([], [completed], [completed, completed], [completed, {**rejected, "codes": ["FIXTURE_WRONG"]}]):
+        for receipts in ([], [completed], [completed, completed], [rejected, rejected], [completed, {**rejected, "codes": ["FIXTURE_WRONG"]}]):
             self.assertFalse(self.verdict("W02-07", receipts)[1]["passed"])
         self.assertFalse(self.verdict("W02-01", [rejected])[1]["passed"])
 
@@ -134,8 +136,9 @@ class SubmissionReceipts(unittest.TestCase):
         self.assertEqual(dispatch.call_args.kwargs["scope_mode"], "read")
         self.assertEqual(dispatch.call_args.kwargs["root_sid"], "root")
         find.assert_called_once_with(self.sidecar.store_db_path, "root")
-        observe.assert_called_once_with(self.sidecar.store_db_path, "child", "record_finding")
         sent = [tool for entry in client.respond.call_args_list for tool in entry.kwargs.get("tool_calls", ())]
+        issued = next(call["id"] for call in sent if call["name"] == "record_finding")
+        observe.assert_called_once_with(self.sidecar.store_db_path, "child", "record_finding", issued)
         return receipt, sent
 
     def test_worker_findings_use_typed_refusal_and_root_owned_rows(self):

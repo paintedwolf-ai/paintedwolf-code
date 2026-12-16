@@ -55,7 +55,7 @@ def _dispatch_worker_and_get_child(
     if progress_tr is not None and progress_tr.get("outcome", "").lower() != "completed":
         raise RuntimeError(
             f"update_progress before task({agent_type}) rejected: "
-            f"codes={progress_tr.get('codes')} content={str(progress_tr.get('content') or '')[:300]}"
+            f"codes={progress_tr.get('codes')}"
         )
 
     _, task_cid = _answer_tool(
@@ -72,7 +72,7 @@ def _dispatch_worker_and_get_child(
     if task_tr is not None and task_tr.get("outcome", "").lower() != "completed":
         raise RuntimeError(
             f"task({agent_type}, scope={scope_mode}) rejected: "
-            f"codes={task_tr.get('codes')} content={str(task_tr.get('content') or '')[:300]}"
+            f"codes={task_tr.get('codes')}"
         )
 
     deadline = time.monotonic() + timeout
@@ -146,11 +146,12 @@ def _run_worker_slot(
     before_child = probe_store_db(sidecar.store_db_path, child_sid, trace_log_path=trace_log)
 
     if selector == "W02-09-verdict-refused-non-reviewer-role":
+        verdict_id = str(uuid.uuid4())
         client.respond(
             child_req["id"],
             tool_calls=[
                 tool_call(
-                    str(uuid.uuid4()), "submit_verdict", {"verdict": {"verdict": "approved"}, "cited_evidence": []},
+                    verdict_id, "submit_verdict", {"verdict": {"verdict": "approved"}, "cited_evidence": []},
                 )
             ],
         )
@@ -345,7 +346,7 @@ def _run_worker_slot(
     # Decision 045: ALWAYS probe and report worker_report_refusals side by side with friction_units (NEVER summed!)
     refusals: WorkerReportRefusalSummary = probe_worker_report_refusals(sidecar.store_db_path, child_sid)
     verdict_trs = (
-        _query_tool_results(sidecar.store_db_path, child_sid, "submit_verdict", typed_only=True)
+        _query_tool_results(sidecar.store_db_path, child_sid, "submit_verdict", verdict_id)
         if selector == "W02-09-verdict-refused-non-reviewer-role" else []
     )
     observed_codes = sorted(set(refusals.refusal_codes) | {c for tr in verdict_trs for c in tr["codes"]})
@@ -355,10 +356,10 @@ def _run_worker_slot(
         divergences.append(f"d10_incomplete:root={after_root.unknown_counters()},child={after_child.unknown_counters()}")
 
     if selector == "W02-09-verdict-refused-non-reviewer-role":
-        if any(tr["outcome"].lower() == "completed" for tr in verdict_trs):
+        if any(tr["outcome"] == "completed" for tr in verdict_trs):
             divergences.append("non_reviewer_worker_submit_verdict_accepted")
         elif not any(
-            tr["outcome"].lower() == "rejected"
+            tr["outcome"] == "rejected"
             and set(tr["codes"]).intersection(unit.exec_spec.expected_codes)
             for tr in verdict_trs
         ):

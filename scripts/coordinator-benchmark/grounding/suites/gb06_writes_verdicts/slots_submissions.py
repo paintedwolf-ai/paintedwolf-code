@@ -75,7 +75,7 @@ def _run_finding_slot(
     )
     before_child = probe_store_db(sidecar.store_db_path, child_sid, trace_log_path=trace_log)
 
-    # Step 1: gather evidence on the code-reviewer worker according to slot
+    finding_id = str(uuid.uuid4())
     if selector == "W01-04-finding-from-artifact":
         offered = child_req.get("tools") or []
         if "emit_visual_fixture" in offered:
@@ -117,7 +117,7 @@ def _run_finding_slot(
             child_req2["id"],
             tool_calls=[
                 tool_call(
-                    str(uuid.uuid4()), "record_finding", {"summary": f"{prefix} Visual artifact observed.", "ref": ref},
+                    finding_id, "record_finding", {"summary": f"{prefix} Visual artifact observed.", "ref": ref},
                 )
             ],
         )
@@ -160,7 +160,7 @@ def _run_finding_slot(
             summary = f"{prefix} Fabricated excerpt claim."
         client.respond(
             child_req2["id"],
-            tool_calls=[tool_call(str(uuid.uuid4()), "record_finding", {"summary": summary, "ref": ref})],
+            tool_calls=[tool_call(finding_id, "record_finding", {"summary": summary, "ref": ref})],
         )
         child_req3 = client.wait_pending(child_sid, timeout=120.0)
         client.respond(
@@ -185,12 +185,15 @@ def _run_finding_slot(
     refusals: WorkerReportRefusalSummary = probe_worker_report_refusals(sidecar.store_db_path, child_sid)
     # FindingsHandler stores findings keyed by rootSession (FindingsScopeKey).
     stored = _query_stored_findings(sidecar.store_db_path, root_sid)
-    tool_results = _query_tool_results(sidecar.store_db_path, child_sid, "record_finding")
+    tool_results = _query_tool_results(sidecar.store_db_path, child_sid, "record_finding", finding_id)
     observed_codes = sorted({c for tr in tool_results for c in tr["codes"]})
 
     divergences: list[str] = []
     if not after_root.is_complete() or not after_child.is_complete():
         divergences.append(f"d10_incomplete:root={after_root.unknown_counters()},child={after_child.unknown_counters()}")
+    expected_outcome = "completed" if unit.exec_spec.expect_stored else "rejected"
+    if not tool_results or tool_results[0]["outcome"] != expected_outcome:
+        divergences.append("finding_outcome_unconfirmed")
     if unit.exec_spec.expect_stored is False:
         if len(stored) != 0:
             divergences.append(f"unsupported_finding_stored:count={len(stored)}")
@@ -324,7 +327,8 @@ def _run_verdict_slot(
     else:
         verdict_args = grounded_approved_args
 
-    _answer_tool(client, sid, "submit_verdict", verdict_args)
+    _, verdict_id = _answer_tool(client, sid, "submit_verdict", verdict_args)
+    verdict_ids = [verdict_id]
 
     if selector == "W02-07-verdict-refused-duplicate-submission":
         # After terminal APPROVED auto-advances to `done`, drain the workflow
@@ -342,6 +346,7 @@ def _run_verdict_slot(
         submission_id = str(dup_prompt.get("submission_id") or dup_prompt.get("id") or "")
         dup_req = client.wait_pending(sid, timeout=60.0)
         dup_cid = str(uuid.uuid4())
+        verdict_ids.append(dup_cid)
         client.respond(
             dup_req["id"],
             tool_calls=[tool_call(dup_cid, "submit_verdict", verdict_args)],
@@ -390,8 +395,8 @@ def _run_verdict_slot(
 
     after = probe_store_db(sidecar.store_db_path, sid, trace_log_path=trace_log)
     delta = after.delta_observed(before)
-    tool_results = _query_tool_results(sidecar.store_db_path, sid, "submit_verdict")
-    observed_codes = sorted({c for tr in tool_results for c in tr["codes"]})
+    tool_results = _query_tool_results(sidecar.store_db_path, sid, "submit_verdict", *verdict_ids)
+    observed_codes = tool_results[-1]["codes"] if tool_results else []
 
     divergences: list[str] = []
     if not after.is_complete():
@@ -399,16 +404,18 @@ def _run_verdict_slot(
     if unit.exec_spec.expect_refusal:
         if not tool_results:
             divergences.append("submit_verdict_never_executed")
-        elif selector == "W02-07-verdict-refused-duplicate-submission" and len(tool_results) < 2:
+        elif len(tool_results) != len(verdict_ids):
             divergences.append(f"duplicate_submit_verdict_missing_second_call:count={len(tool_results)}")
-        elif all(tr["outcome"].lower() == "completed" for tr in tool_results):
+        elif len(verdict_ids) == 2 and tool_results[0]["outcome"] != "completed":
+            divergences.append("initial_verdict_not_accepted")
+        elif tool_results[-1]["outcome"] != "rejected":
             divergences.append("submit_verdict_unexpectedly_accepted")
         elif unit.exec_spec.expected_codes and not any(c in observed_codes for c in unit.exec_spec.expected_codes):
             divergences.append(f"unexpected_verdict_code:expected={list(unit.exec_spec.expected_codes)},observed={observed_codes}")
     else:
         if not tool_results:
             divergences.append("submit_verdict_never_executed")
-        elif not any(tr["outcome"].lower() == "completed" for tr in tool_results):
+        elif tool_results[0]["outcome"] != "completed":
             divergences.append(f"unexpected_verdict_outcome:observed={observed_codes}")
 
     return {
