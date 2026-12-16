@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestCI03PrivateCredentialEntryKeepsParentIdentity(t *testing.T) {
+func TestPrivateCredentialEntryKeepsParentIdentity(t *testing.T) {
 	root := t.TempDir()
 	sub := filepath.Join(root, "sub")
 	moved := filepath.Join(root, "moved")
@@ -54,7 +54,7 @@ func TestCI03PrivateCredentialEntryKeepsParentIdentity(t *testing.T) {
 	}
 }
 
-func TestCI03VerifiedOverlayRootIgnoresReplacement(t *testing.T) {
+func TestVerifiedOverlayRootIgnoresReplacement(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, ".paintedwolf")
 	moved := filepath.Join(base, "moved")
@@ -82,7 +82,7 @@ func TestCI03VerifiedOverlayRootIgnoresReplacement(t *testing.T) {
 	}
 }
 
-func TestCI03WatcherPrivateFilterDoesNotFollowOverlayLinks(t *testing.T) {
+func TestWatcherPrivateFilterDoesNotFollowOverlayLinks(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
 	for _, dir := range []string{outside, filepath.Join(root, "owned"), filepath.Join(root, "mixed")} {
 		testutil.FailErr(t, "seed recovery-only container", os.MkdirAll(filepath.Join(dir, ".paintedwolf", "recovery"), 0o700))
