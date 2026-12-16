@@ -4,17 +4,19 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcenav"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestPrepareReusesAuthorizedParseAcrossInterveningSettlementDelay(t *testing.T) {
 	t.Parallel()
 
-	svc := sourcenav.NewService(nil, nil, nil)
+	svc := functionalService(nil, nil, nil)
 	src := []byte("package sample\n\nfunc Target() int {\n\treturn 42\n}\n")
 	parsed := &guidance.SourceNavParsedUnits{
 		RootID:   "r1",
@@ -101,7 +103,7 @@ func TestPrepareExhaustedBudgetAndExpiredDeadlineDoNotRetryAndPreserveSettlement
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			svc := sourcenav.NewService(nil, nil, nil)
+			svc := functionalService(nil, nil, nil)
 			cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
 				SessionID:   "s-exp",
 				TurnID:      "t1",
@@ -171,7 +173,7 @@ func TestPrepareRejectsStaleOrMismatchedParsedUnits(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			svc := sourcenav.NewService(nil, nil, nil)
+			svc := functionalService(nil, nil, nil)
 			cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
 				SessionID: "s-mismatch",
 				TurnID:    "t1",
@@ -200,7 +202,7 @@ func TestPrepareRejectsStaleOrMismatchedParsedUnits(t *testing.T) {
 func TestPrepareReusesNoUnitParsedResultWithoutReparsing(t *testing.T) {
 	t.Parallel()
 
-	svc := sourcenav.NewService(nil, nil, nil)
+	svc := functionalService(nil, nil, nil)
 	// SourceBytes contains a function that would emit a note if reparsed, but
 	// matching ParsedUnits explicitly records a completed parse with zero units.
 	src := []byte("package sample\n\nfunc WouldEmitIfReparsed() int {\n\tx := 1\n\ty := 2\n\treturn x + y\n}\n")
@@ -241,7 +243,7 @@ func TestPrepareReusesNoUnitParsedResultWithoutReparsing(t *testing.T) {
 func TestPrepareRejectsPostDeadlineEvaluationEvenWithParsedUnits(t *testing.T) {
 	t.Parallel()
 
-	svc := sourcenav.NewService(nil, nil, nil)
+	svc := functionalService(nil, nil, nil)
 	src := []byte("package sample\n\nfunc Target() int {\n\tx := 1\n\ty := 2\n\treturn x + y\n}\n")
 	parsed := &guidance.SourceNavParsedUnits{
 		RootID:   "r1",
@@ -293,77 +295,73 @@ func (f reachPublisherFunc) PublishReach(ctx context.Context, req sourcenav.Reac
 func TestReachSettlementLifetimeAndDeadline(t *testing.T) {
 	for _, mode := range []string{"deadline", "suppressed", "cleared_before_settlement", "cleared_while_waiting", "invalidated_before_settlement"} {
 		t.Run(mode, func(t *testing.T) {
-			entered := make(chan struct{})
-			started := make(chan struct{})
-			canceled := make(chan struct{})
-			withdrawn := make(chan struct{})
-			release := make(chan struct{})
-			publisher := reachPublisherFunc(func(ctx context.Context, _ sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
-				close(entered)
-				if mode == "deadline" {
-					<-ctx.Done()
-					<-release
-				}
-				return sourcenav.PublishedReach{Path: "@output/reach/pinned.txt",
-					Advance:  func(context.Context, string) bool { t.Error("unsettled or revoked generation advanced"); return false },
-					Withdraw: func() { close(withdrawn) }}
-			})
-			provider := stubManifests{ok: true, manifest: navcapture.CaptureManifest{ScopeID: "scope", RootID: "r", ViewID: "primary", IncompleteReason: "indexing",
-				AwaitFirst: func(ctx context.Context) (navcapture.CaptureManifest, bool) {
-					close(started)
-					<-ctx.Done()
-					close(canceled)
-					return navcapture.CaptureManifest{}, false
-				}}}
-			captures := navcapture.NewCaptureIndex(nil, nil, 32, 1<<20)
-			svc := sourcenav.NewService(captures, provider, publisher)
-			defer svc.ClearSession("session")
-			input := sourcenav.EvaluateInput{SessionID: "session", TurnID: "turn", ForegroundBudget: time.Second, Observation: guidance.SourceNavObservation{
-				AreaReads: []guidance.SourceNavAreaRead{{RootID: "r", ViewID: "primary", Path: "pkg/source.go", Dir: "pkg", FirstLine: 1, LastLine: 3, Language: "go", DeclaredCallables: []string{"Target"}}},
-			}}
-			wait := func(ch <-chan struct{}, what string) {
-				t.Helper()
-				select {
-				case <-ch:
-				case <-time.After(time.Second):
-					t.Fatalf("timeout waiting for %s", what)
-				}
-			}
-			ready := make(chan struct{})
-			var pending sourcenav.PendingNote
-			go func() { pending, _ = svc.Prepare(t.Context(), input); close(ready) }()
-			wait(entered, "publisher")
-			wait(ready, "bounded foreground return")
-			close(release)
-			if mode == "deadline" {
-				if pending.HasNote() {
-					t.Fatalf("expired publisher delivered: %+v", pending.Note)
-				}
-			} else {
-				if !pending.HasNote() || pending.Note.Pointer == "" {
-					t.Fatalf("no authorized staged pointer: %+v", pending.Note)
-				}
-				if mode == "cleared_before_settlement" {
-					svc.ClearSession("session")
-				}
-				if mode == "invalidated_before_settlement" {
-					captures.InvalidateScope("scope")
-				}
-				svc.Settle(pending, true, mode != "suppressed")
-				if mode == "cleared_while_waiting" {
-					wait(started, "admitted wait")
-					svc.ClearSession("session")
-					wait(canceled, "wait cancellation")
-				}
-			}
-			wait(withdrawn, "withdrawal")
-			if mode != "cleared_while_waiting" {
-				select {
-				case <-started:
-					t.Fatal("unadmitted background work")
-				default:
-				}
-			}
+			synctest.Test(t, func(t *testing.T) { checkSettlementLifetime(t, mode) })
 		})
+	}
+}
+
+func checkSettlementLifetime(t *testing.T, mode string) {
+	entered := make(chan struct{})
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	withdrawn := make(chan struct{})
+	release := make(chan struct{})
+	publisher := reachPublisherFunc(func(ctx context.Context, _ sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
+		close(entered)
+		if mode == "deadline" {
+			<-ctx.Done()
+			<-release
+		}
+		return sourcenav.PublishedReach{Path: "@output/reach/pinned.txt",
+			Advance:  func(context.Context, string) bool { t.Error("unsettled or revoked generation advanced"); return false },
+			Withdraw: func() { close(withdrawn) }}
+	})
+	provider := stubManifests{ok: true, manifest: navcapture.CaptureManifest{ScopeID: "scope", RootID: "r", ViewID: "primary", IncompleteReason: "indexing",
+		AwaitFirst: func(ctx context.Context) (navcapture.CaptureManifest, bool) {
+			close(started)
+			<-ctx.Done()
+			close(canceled)
+			return navcapture.CaptureManifest{}, false
+		}}}
+	captures := navcapture.NewCaptureIndex(nil, nil, 32, 1<<20)
+	svc := sourcenav.NewService(captures, provider, publisher)
+	defer svc.ClearSession("session")
+	input := sourcenav.EvaluateInput{SessionID: "session", TurnID: "turn", ForegroundBudget: time.Second, Observation: guidance.SourceNavObservation{
+		AreaReads: []guidance.SourceNavAreaRead{{RootID: "r", ViewID: "primary", Path: "pkg/source.go", Dir: "pkg", FirstLine: 1, LastLine: 3, Language: "go", DeclaredCallables: []string{"Target"}}},
+	}}
+	ready := make(chan struct{})
+	var pending sourcenav.PendingNote
+	go func() { pending, _ = svc.Prepare(t.Context(), input); close(ready) }()
+	testutil.AwaitClosed(t, "publisher", entered)
+	testutil.AwaitClosed(t, "bounded foreground return", ready)
+	close(release)
+	if mode == "deadline" {
+		if pending.HasNote() {
+			t.Fatalf("expired publisher delivered: %+v", pending.Note)
+		}
+	} else {
+		if !pending.HasNote() || pending.Note.Pointer == "" {
+			t.Fatalf("no authorized staged pointer: %+v", pending.Note)
+		}
+		if mode == "cleared_before_settlement" {
+			svc.ClearSession("session")
+		}
+		if mode == "invalidated_before_settlement" {
+			captures.InvalidateScope("scope")
+		}
+		svc.Settle(pending, true, mode != "suppressed")
+		if mode == "cleared_while_waiting" {
+			testutil.AwaitClosed(t, "admitted wait", started)
+			svc.ClearSession("session")
+			testutil.AwaitClosed(t, "wait cancellation", canceled)
+		}
+	}
+	testutil.AwaitClosed(t, "withdrawal", withdrawn)
+	if mode != "cleared_while_waiting" {
+		select {
+		case <-started:
+			t.Fatal("unadmitted background work")
+		default:
+		}
 	}
 }
