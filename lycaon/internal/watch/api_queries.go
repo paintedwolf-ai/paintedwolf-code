@@ -232,7 +232,7 @@ func IsAgentWatchKeepable(reg Registration) bool {
 		return false
 	}
 	for _, c := range reg.Conditions {
-		if c.Kind != "timer" && c.Kind != "git_ref" && c.Kind != "file_change" {
+		if !conditionStandingEligible(c.Kind) {
 			return false
 		}
 	}

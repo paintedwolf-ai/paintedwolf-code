@@ -69,7 +69,7 @@ func boundWatchRoot(auth Authority, id string) (WatchRootGrant, bool) {
 // Covers compares only the selected roots. Renaming a label cannot change a stored binding.
 func (auth Authority) Covers(saved Authority, conditions []awaitstore.Condition, gate *awaitstore.Condition) bool {
 	covers := func(c awaitstore.Condition) bool {
-		if c.Kind != "file_change" && c.Kind != "git_ref" {
+		if !conditionNeedsRootGrant(c.Kind) {
 			return true
 		}
 		old, ok := boundWatchRoot(saved, c.Root)
