@@ -75,6 +75,7 @@
       "codegen:tool-command-equivalence:check",
       "codegen:toolchain-catalog:check",
       "codegen:vocabulary-catalog:check",
+      "codegen:dependency-inventory:check",
       "codegen:guidance-registry:check",
       "oar:vendor:check",
       "scan:rules:vendor:check",
@@ -1853,6 +1854,13 @@
     }
   },
   "ready_drift": {
+    "codegen:dependency-inventory:check": {
+      "run": [
+        "codegen:dependency-inventory:check"
+      ],
+      "generators": ["./cmd/codegen-dependency-inventory"],
+      "inputs": ["*"]
+    },
     "codegen:vocabulary-catalog:check": {
       "run": [
         "codegen:vocabulary-catalog:check"

@@ -243,6 +243,10 @@ def taskfile():
     return load("Taskfile.yml")["tasks"]
 
 
+def generator_guards():
+    return {name for name in taskfile() if name.startswith("codegen:") and name.endswith(":check")}
+
+
 @cache
 def plan():
     return json.loads((ROOT / "scripts/verification-plan.json").read_text())

@@ -1,11 +1,12 @@
 import copy
+import shlex
 from contextlib import ExitStack
 import unittest
 import verification_plan
 from unittest.mock import patch
 
 from ci_policy import ready_scope
-from verification_tests.ci.workflows import ROOT, load
+from verification_tests.ci.workflows import ROOT, generator_guards, load
 
 CONTRACTS = ['./task', 'test:contract', '--', './test/contract/...']
 INTEGRATION = ['./task', 'test:integration:changes']
@@ -192,9 +193,7 @@ class ReadyDriftTests(unittest.TestCase):
         check = {stage['name'] for stage in verification_plan.expand(['check'])}
         inspected = set()
         with patch.object(ready_scope, 'catalog', return_value=plan), patch('ci_policy.impact.go_scope', return_value=[]):
-            for guard in plan['groups']['check:drift']:
-                if not guard.startswith('codegen:'):
-                    continue
+            for guard in generator_guards():
                 self.assertIn(guard, check)
                 self.assertIn([guard], full)
                 for key, changed in self.generation_files(manifest, guard):
@@ -204,11 +203,21 @@ class ReadyDriftTests(unittest.TestCase):
                         inspected.add(key)
         self.assertEqual(inspected, {'sources', 'generates'})
 
-    def test_shared_generation_guard_follows_each_producer_and_wire_outputs(self):
-        for producer in ('./cmd/codegen-reader-facts', './cmd/codegen-guidance-registry', './cmd/codegen-policy-codes'):
-            with self.subTest(producer=producer), patch('ci_policy.impact.go_scope', return_value=[producer]):
+    def test_each_direct_go_producer_selects_its_guard(self):
+        manifest = load('Taskfile.yml')
+        producers = set()
+        for guard in generator_guards():
+            for command in manifest['tasks'][guard]['cmds']:
+                args = shlex.split(command if isinstance(command, str) else command['cmd'])
+                if args[:2] == ['go', 'run']:
+                    producers.add((guard, args[2]))
+        self.assertTrue(producers)
+        for guard, producer in producers:
+            with self.subTest(guard=guard, producer=producer), patch('ci_policy.impact.go_scope', return_value=[producer]):
                 runs = ready_scope.drift_runs({'full': False, 'paths': ['lycaon/internal/fixture/input.go']})
-                self.assertEqual(runs.count(['codegen:guidance-registry:check']), 1)
+                self.assertEqual(runs.count([guard]), 1)
+
+    def test_wire_guard_covers_catalog_scripts_and_projected_files(self):
         with patch('ci_policy.impact.go_scope', return_value=[]):
             for path in ('schemas/wire_vocabularies.generated.json', 'scripts/codegen-wire-enums.sh',
                          'lycaon/internal/db/queries/read.sql', 'lycaon/internal/domain/kind.generated.go'):
