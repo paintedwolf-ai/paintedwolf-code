@@ -42,13 +42,7 @@ fn completed_exchange_starts_a_new_process_even_when_the_receipt_cannot_be_writt
 #[test]
 fn helpers_do_not_launch_for_uncommitted_or_consumed_restart_intent() {
     let root = crate::test_support::TempDir::new("update-relaunch-intent");
-    for phase in [
-        Phase::Prepared,
-        Phase::Committed,
-        Phase::Activated,
-        Phase::StartupConfirmed,
-        Phase::Failed,
-    ] {
+    for phase in Phase::ALL {
         for relaunch in [false, true] {
             if phase == Phase::Activated && relaunch {
                 continue;

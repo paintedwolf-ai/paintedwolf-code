@@ -1,5 +1,6 @@
 import { Show, createMemo } from "solid-js";
 import type { CostSummary } from "../api/types.ts";
+import { COST_ESTIMATE_COVERAGE } from "../api/vocab.generated.ts";
 import { estimateView, joinReasons } from "./cost-format.ts";
 
 type Props = {
@@ -16,7 +17,7 @@ export function CostAmount(props: Props) {
   return (
     <span class="den-cost-amount" data-coverage={view().coverage}>
       <span data-testid={props.testId}>{view().amount ?? props.unpricedText}</span>
-      <Show when={view().coverage === "lower_bound"}>
+      <Show when={view().coverage === COST_ESTIMATE_COVERAGE.LOWER_BOUND}>
         <span
           class="den-status-mark"
           data-tone="warning"

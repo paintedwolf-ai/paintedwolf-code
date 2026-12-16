@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/testutil/exposure"
-
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -19,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -28,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"github.com/lycaon/lycaon/internal/testutil/prompttest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -301,7 +301,7 @@ func TestBuildCompletionMessagesWorkerLeg(t *testing.T) {
 	}
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{AssemblyDeps: func() assembly.AssemblyDeps { return withFixtureReader(deps) }})
 	msgs, err := rt.BuildCompletionMessages(context.Background(), &api.Session{
-		ID: "child", ParentSessionID: "parent", WorkspacePath: t.TempDir(),
+		ID: "child", ParentSessionID: "parent", WorkspacePath: t.TempDir(), AgentType: "implementer",
 	}, []api.Message{{Role: api.MessageRoleUser, Content: "work"}}, nil)
 	testutil.FailErr(t, "rt.BuildCompletionMessages failed", err)
 	foundLeg := false
@@ -536,7 +536,7 @@ func TestAssemblyWorkerLegInjectUsesRenderer(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\n"), 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	child := &api.Session{ID: "child-1", ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild, WorkspacePath: dir}
+	child := &api.Session{ID: "child-1", ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild, WorkspacePath: dir, AgentType: "implementer"}
 	msgs, err := rt.BuildCompletionMessages(context.Background(), child, nil, nil)
 	testutil.FailErr(t, "rt.BuildCompletionMessages failed", err)
 	foundLeg := false
@@ -688,7 +688,7 @@ func TestTransitionInjectOncePerPromptTurn(t *testing.T) {
 	root := kickTestRoot(t)
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	store := surface.NewExecutionModeStateStore()
-	store.Save("s1", surface.ExecutionModeFamilyInvestigate)
+	store.Save("s1", surfacecatalog.ExecutionModeInvestigate)
 	deps := assembly.AssemblyDeps{
 		Prompts:        pe,
 		Injects:        prompts.NewInjectRenderer(pe),
@@ -705,7 +705,7 @@ func TestTransitionInjectOncePerPromptTurn(t *testing.T) {
 	rt.BeginPromptTurn("s1", "")
 	rt.PushModeTransitionCause("s1", surface.ModeTransitionCause{
 		Kind: surface.ModeTransitionCauseWorkflowDefault,
-		Mode: surface.ExecutionModeFamilyOrchestrate,
+		Mode: surfacecatalog.ExecutionModeOrchestrate,
 	})
 	history := []api.Message{{Role: api.MessageRoleUser, Content: "fix auth in src/auth.go"}}
 	msgs1, err := rt.BuildCompletionMessages(ctx, sess, history, nil)

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestParameterOperatorsFollowShellSemantics(t *testing.T) {
@@ -59,7 +60,7 @@ func TestParameterErrorOperatorRefusesUnsetValue(t *testing.T) {
 		word := parsedWords(t, source)[1]
 		_, err := expander.ExpandFields(t.Context(), scope, word)
 		var refusal *ExpansionError
-		if !errors.As(err, &refusal) || refusal.Code != codeOperandInvalid {
+		if !errors.As(err, &refusal) || refusal.Code.String() != policycode.CommandOperandInvalid.String() {
 			t.Fatalf("%s: error = %v", source, err)
 		}
 	}
@@ -96,7 +97,7 @@ func TestArithmeticExpansionUsesIntegerSemantics(t *testing.T) {
 		expander, _ := fixtureExpander(t, commandsurface.OSGlobFiles{Dir: t.TempDir()}, memory)
 		_, err := expander.ExpandFields(t.Context(), testScope(t, memory, environment), parsedWords(t, source)[1])
 		var refusal *ExpansionError
-		if !errors.As(err, &refusal) || refusal.Code != codeOperandInvalid {
+		if !errors.As(err, &refusal) || refusal.Code.String() != policycode.CommandOperandInvalid.String() {
 			t.Fatalf("%s: error = %v", source, err)
 		}
 	}

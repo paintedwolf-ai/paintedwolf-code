@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/sony/gobreaker"
 	"testing"
@@ -13,7 +14,7 @@ func TestBreakerRecoveryKeepsOpenAndProbeStatesDistinct(t *testing.T) {
 		probe bool
 	}{{gobreaker.ErrOpenState, false}, {gobreaker.ErrTooManyRequests, true}} {
 		var reject *toolrejection.ToolReject
-		if !errors.As(breakerReject("provider", "tool", tc.cause), &reject) || reject.Code != MCPTransportUnavailableCode || reject.Data["mcp_probe_in_flight"] != tc.probe {
+		if !errors.As(breakerReject("provider", "tool", tc.cause), &reject) || reject.Code != policycode.McpTransportUnavailable || reject.Data["mcp_probe_in_flight"] != tc.probe {
 			t.Fatalf("wrong breaker state: %+v", reject)
 		}
 	}

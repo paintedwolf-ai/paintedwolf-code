@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Scope identifies notice placement.
@@ -113,8 +114,8 @@ func (n Notice) validate() error {
 	default:
 		return fmt.Errorf("scope must be app, project, or session (got %q)", n.Scope)
 	}
-	if n.Action != "" && n.Action != "retry_contribution_frame" {
-		return fmt.Errorf("action must be retry_contribution_frame (got %q)", n.Action)
+	if n.Action != "" && !slices.Contains(api.AllNoticeActionValues(), api.NoticeAction(n.Action)) {
+		return fmt.Errorf("action must be one of %v (got %q)", api.AllNoticeActionValues(), n.Action)
 	}
 	if n.StartFailure != nil && !slices.Contains(StartFailureRecoveries(), n.StartFailure.Recovery) {
 		return fmt.Errorf("start_failure.recovery must be one of %v (got %q)", StartFailureRecoveries(), n.StartFailure.Recovery)

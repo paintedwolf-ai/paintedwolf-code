@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonnative"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
@@ -543,7 +544,7 @@ func (r *NativeEngineRuntime) classifyNativeOutcome(
 		res.CleanCompletion = runRes.ExitCode == 0
 	case pythonnative.StatusFuelExhausted:
 		latch.Trigger(TerminalStop{
-			Code:   StopWorkLimitExceeded,
+			Code:   policycode.PythonWorkLimitExceeded,
 			Reason: fmt.Sprintf("guest work fuel exhausted (limit %d)", fuelBudget),
 		})
 		res.Stop = latch.Stop()
@@ -556,7 +557,7 @@ func (r *NativeEngineRuntime) classifyNativeOutcome(
 		res.CleanCompletion = false
 	case pythonnative.StatusMemoryLimit:
 		latch.Trigger(TerminalStop{
-			Code:   StopMemoryLimitExceeded,
+			Code:   policycode.PythonMemoryLimitExceeded,
 			Reason: "guest linear memory limit exceeded",
 		})
 		res.Stop = latch.Stop()
@@ -564,7 +565,7 @@ func (r *NativeEngineRuntime) classifyNativeOutcome(
 		res.CleanCompletion = false
 	case pythonnative.StatusHostStop:
 		latch.Trigger(TerminalStop{
-			Code:   StopEffectNotAllowed,
+			Code:   policycode.CommandEffectNotAllowed,
 			Reason: "host stopped guest execution",
 		})
 		res.Stop = latch.Stop()
@@ -630,7 +631,7 @@ func (r *NativeEngineRuntime) buildPreopens(
 // contextEndedStop is the stop a run records when its context ends.
 func contextEndedStop(err error) TerminalStop {
 	if errors.Is(err, context.DeadlineExceeded) {
-		return TerminalStop{Code: StopCancelled, Reason: "execution timed out"}
+		return TerminalStop{Code: policycode.PythonCancelled, Reason: "execution timed out"}
 	}
-	return TerminalStop{Code: StopCancelled, Reason: "execution canceled"}
+	return TerminalStop{Code: policycode.PythonCancelled, Reason: "execution canceled"}
 }

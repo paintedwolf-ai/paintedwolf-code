@@ -3,7 +3,6 @@ package sourcecontracts
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/workeridentity"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -26,11 +25,23 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
-
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
+
+func requireWorkerWorkspaceError(t *testing.T, rec *httptest.ResponseRecorder, status int, code wire.ApiErrorCode) {
+	t.Helper()
+	if rec.Code != status {
+		t.Fatalf("worker workspace response = %d %s, want %d", rec.Code, rec.Body.String(), status)
+	}
+	var response wire.ErrorResponse
+	testutil.FailErr(t, "decode workspace refusal", json.Unmarshal(rec.Body.Bytes(), &response))
+	if response.Code != code {
+		t.Fatalf("workspace refusal = %q, want %q", response.Code, code)
+	}
+}
 
 func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 	database := testdbfixture.Open(t, "worker_workspace_restore.db")
@@ -67,7 +78,8 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 	}
 
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		ID: "job-restore-http", Prompt: "edit", Brief: "edit", ProjectID: p.ID, ParentSessionID: sess.ID,
+		AgentType: "implementer",
+		ID:        "job-restore-http", Prompt: "edit", Brief: "edit", ProjectID: p.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary, WorkspaceRoot: branch.Root,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
@@ -139,14 +151,7 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 
 	// 5. Subsequent read with the old incarnation fails with 409 worker_workspace_replaced.
 	rec = readSource(inc1)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("read with old incarnation = %d %s, want 409", rec.Code, rec.Body.String())
-	}
-	var replacedErr wire.ErrorResponse
-	testutil.FailErr(t, "decode replaced err", json.Unmarshal(rec.Body.Bytes(), &replacedErr))
-	if replacedErr.Code != wire.ApiErrorCodeWorkerWorkspaceReplaced {
-		t.Fatalf("old incarnation code = %q, want worker_workspace_replaced", replacedErr.Code)
-	}
+	requireWorkerWorkspaceError(t, rec, http.StatusConflict, wire.ApiErrorCodeWorkerWorkspaceReplaced)
 
 	// 6. Subsequent read with the new incarnation succeeds with the restored worker bytes.
 	rec = readSource(inc2)
@@ -161,14 +166,7 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 
 	// 7. Restore on another chat's workspace returns 404 worker_workspace_not_found.
 	rec = postRestore(otherSess.ID, workspaceKey)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("cross-chat restore = %d %s, want 404", rec.Code, rec.Body.String())
-	}
-	var notFoundErr wire.ErrorResponse
-	testutil.FailErr(t, "decode not found err", json.Unmarshal(rec.Body.Bytes(), &notFoundErr))
-	if notFoundErr.Code != wire.ApiErrorCodeWorkerWorkspaceNotFound {
-		t.Fatalf("cross-chat restore code = %q, want worker_workspace_not_found", notFoundErr.Code)
-	}
+	requireWorkerWorkspaceError(t, rec, http.StatusNotFound, wire.ApiErrorCodeWorkerWorkspaceNotFound)
 
 	// 8. Restore on a gone workspace (evicted with no checkpoint/overlay) returns 410 worker_workspace_gone.
 	goneBranch := workertest.NewBranch(t, database)
@@ -177,7 +175,8 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 		SnapshotComplete: true,
 	}))
 	goneJobID, err := queue.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		Prompt: "gone", Brief: "gone", ProjectID: p.ID, ParentSessionID: sess.ID,
+		AgentType: "implementer",
+		Prompt:    "gone", Brief: "gone", ProjectID: p.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary, WorkspaceRoot: goneBranch,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
@@ -187,14 +186,7 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 	goneKey := workeridentity.WorkspaceKey(p.ID, "", goneJobID)
 
 	rec = postRestore(sess.ID, goneKey)
-	if rec.Code != http.StatusGone {
-		t.Fatalf("gone restore = %d %s, want 410", rec.Code, rec.Body.String())
-	}
-	var goneErr wire.ErrorResponse
-	testutil.FailErr(t, "decode gone err", json.Unmarshal(rec.Body.Bytes(), &goneErr))
-	if goneErr.Code != wire.ApiErrorCodeWorkerWorkspaceGone {
-		t.Fatalf("gone restore code = %q, want worker_workspace_gone", goneErr.Code)
-	}
+	requireWorkerWorkspaceError(t, rec, http.StatusGone, wire.ApiErrorCodeWorkerWorkspaceGone)
 
 	// 9. Malformed workspace_key returns 400 invalid_request.
 	rec = postRestore(sess.ID, "not-a-uuid")
@@ -242,7 +234,8 @@ func TestWorkerWorkspaceRestoreReportsSubstitutedAndUnavailableFiles(t *testing.
 	testutil.FailErr(t, "seed branch big-missing.bin", os.WriteFile(filepath.Join(branchRoot, "big-missing.bin"), large, 0o600))
 
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		ID: "job-opaque-restore", Prompt: "opaque", Brief: "opaque", ProjectID: p.ID, ParentSessionID: sess.ID,
+		AgentType: "implementer",
+		ID:        "job-opaque-restore", Prompt: "opaque", Brief: "opaque", ProjectID: p.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary, WorkspaceRoot: branchRoot,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})

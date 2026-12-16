@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/approvals"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/settings"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -76,15 +75,8 @@ func (s *Inventory) approvalGrants(chat string) []hitl.ApprovalGrant {
 		grant := &domainGrants[i]
 		if grant.Predicate.Category == string(settings.ApprovalCategoryHostResource) {
 			for _, mode := range s.HostResources.ConnectionModes(strings.Split(grant.Predicate.Pattern, ",")) {
-				switch mode {
-				case hostresources.ConnectionNone, hostresources.ConnectionProxy, hostresources.ConnectionSOCKS,
-					hostresources.ConnectionBaselineLoopback, hostresources.ConnectionDynamic,
-					hostresources.ConnectionCredentialStore:
-					continue
-				case hostresources.ConnectionLocalService:
-					grant.ElevatedEffects = append(grant.ElevatedEffects, wire.ElevatedAccessEffectLocalService)
-				case hostresources.ConnectionDirectIP:
-					grant.ElevatedEffects = append(grant.ElevatedEffects, wire.ElevatedAccessEffectDirectNetwork)
+				if effect, ok := mode.ElevatedAccessEffect(); ok {
+					grant.ElevatedEffects = append(grant.ElevatedEffects, effect)
 				}
 			}
 		}

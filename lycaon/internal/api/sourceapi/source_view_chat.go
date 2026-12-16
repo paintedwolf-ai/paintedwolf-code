@@ -68,7 +68,7 @@ func (s *Trees) selectTreeChat(ctx context.Context, view *sourceView, chatID str
 	view.projectionRevision = uuid.NewString()
 	view.failure = nil
 	if !view.reviewing.reviewPreparing {
-		view.state = "ready"
+		view.state = wire.SourceViewStateReady
 	}
 	return nil
 }

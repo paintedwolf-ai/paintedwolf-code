@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestWholeSearchResultCacheReplay(t *testing.T) {
@@ -97,8 +99,8 @@ func TestWholeSearchResultCacheSeparatesEffectiveProviderConfiguration(t *testin
 		normalizeSearchResultCacheKey("same query", CurrentPeriod(), 10, differentTimeout, "hn") {
 		t.Fatal("explicit-provider cache key aliases different timeouts")
 	}
-	if normalizeSearchResultCacheKey("same query", CurrentPeriod(), 10, base, directWireProviderID) ==
-		normalizeSearchResultCacheKey("same query", CurrentPeriod(), 10, differentEndpoint, directWireProviderID) {
+	if normalizeSearchResultCacheKey("same query", CurrentPeriod(), 10, base, string(api.WebSearchProviderDirect)) ==
+		normalizeSearchResultCacheKey("same query", CurrentPeriod(), 10, differentEndpoint, string(api.WebSearchProviderDirect)) {
 		t.Fatal("pinned Direct cache key aliases different seed-provider endpoints")
 	}
 	if strings.Contains(key, "key-one") {

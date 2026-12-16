@@ -161,11 +161,11 @@ func (c *Service) recordFrictionLocked(sessionID, rootID string, prompt closeout
 
 func (m *Service) BeginPrompt(ctx context.Context, sess *api.Session, in promptinput.Input) {
 	hasInput := strings.TrimSpace(in.Text) != "" || len(in.ContentParts) > 0 || len(in.ArtifactIDs) > 0
-	if in.HostSignal == nil && !in.Continuation && !sess.IsWorkerChild() && hasInput {
+	if !in.IsHostTurn() && !in.Continuation && !sess.IsWorkerChild() && hasInput {
 		m.BeginIntent(ctx, sess.ID)
 		return
 	}
-	if !sess.IsWorkerChild() && in.HostSignal != nil && in.HostSignal.Kind == api.MessageKindHostLoopWake && in.HostSignal.ID == string(anchor.LoopWake) {
+	if !sess.IsWorkerChild() && in.IsHostTurn() && in.HostSignal.Kind == api.MessageKindHostLoopWake && in.HostSignal.ID == string(anchor.LoopWake) {
 		m.ResumeWork(ctx, sess.ID)
 	}
 	m.beginPrompt(sess.ID)

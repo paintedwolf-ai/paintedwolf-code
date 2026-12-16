@@ -5,6 +5,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // ObservedCitation is one ledger token used for citation membership.
@@ -108,8 +110,10 @@ func (rec *Record) touchPath(roots CitationRoots, token, tier string) {
 	if rec == nil {
 		return
 	}
-	if tier == "" {
-		tier = FidelityStructured
+	// A path observed at no declared tier is not recorded: an omitted tier must
+	// not read as the most trusted one.
+	if fidelityRank(tier) == 0 {
+		return
 	}
 	id := ResolvePathIdentity(roots, token)
 	if id.ScopeRel == "" {
@@ -276,10 +280,9 @@ func pathTrustOnRecord(rec Record, path string) string {
 			return t
 		}
 	}
-	if t := strings.TrimSpace(rec.Fidelity); t != "" {
-		return t
-	}
-	return FidelityStructured
+	// No tier on the path or the record claims none; callers fall back to the
+	// record's declared shape tier rather than the highest one.
+	return strings.TrimSpace(rec.Fidelity)
 }
 
 func IndexedPathsForRecord(rec Record) []string {
@@ -407,12 +410,7 @@ func ReplacesWholeFileCustody(rec Record) bool {
 	case "delete":
 		return true
 	case "write":
-		switch strings.ToLower(strings.TrimSpace(rec.SourceTool)) {
-		case "edit", "replace_lines", "jq_edit", "code_rewrite":
-			return false
-		default:
-			return len(rec.LineRanges) == 0
-		}
+		return !toolcontract.IsClass(rec.SourceTool, toolcontract.ClassPartialFileChange) && len(rec.LineRanges) == 0
 	case "http_response", "web":
 		return rec.Custody.External
 	default:

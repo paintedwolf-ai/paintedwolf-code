@@ -1,15 +1,18 @@
 package reach
 
 import (
+	"go/ast"
 	"go/constant"
 	"go/token"
 	"go/types"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/archlint"
 
+	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
 )
 
@@ -29,12 +32,13 @@ func scanFunction(fset *token.FileSet, fn *ssa.Function, cfg Config, p *pass) {
 	for _, b := range fn.Blocks {
 		for _, instr := range b.Instrs {
 			for _, op := range instr.Operands(nil) {
-				if c, ok := (*op).(*ssa.Const); ok && c.Value != nil && c.Value.Kind() == constant.String {
-					for _, m := range tableRead.FindAllStringSubmatch(constant.StringVal(c.Value), -1) {
-						if m[1] == "" {
-							p.reads[strings.ToLower(m[2])] = true
-						}
+				switch v := (*op).(type) {
+				case *ssa.Const:
+					if v.Value != nil && v.Value.Kind() == constant.String {
+						p.recordReads(constant.StringVal(v.Value))
 					}
+				case *ssa.Global:
+					p.recordReads(p.embedded[v.Object()])
 				}
 			}
 			call, ok := instr.(*ssa.Call)
@@ -59,6 +63,47 @@ func scanFunction(fset *token.FileSet, fn *ssa.Function, cfg Config, p *pass) {
 			}
 		}
 	}
+}
+
+// recordReads notes each table the SQL text reads.
+func (p *pass) recordReads(sql string) {
+	for _, m := range tableRead.FindAllStringSubmatch(sql, -1) {
+		if m[1] == "" {
+			p.reads[strings.ToLower(m[2])] = true
+		}
+	}
+}
+
+// embeddedStrings maps each package-level variable a //go:embed directive
+// fills to its file's text, so a statement kept in a .sql file counts as a
+// read where a reachable function loads the variable.
+func embeddedStrings(initial []*packages.Package) map[types.Object]string {
+	out := map[types.Object]string{}
+	packages.Visit(initial, nil, func(p *packages.Package) {
+		for _, file := range p.Syntax {
+			dir := filepath.Dir(p.Fset.Position(file.Pos()).Filename)
+			for _, decl := range file.Decls {
+				gen, ok := decl.(*ast.GenDecl)
+				if !ok || gen.Tok != token.VAR || gen.Doc == nil {
+					continue
+				}
+				for _, comment := range gen.Doc.List {
+					name, ok := strings.CutPrefix(comment.Text, "//go:embed ")
+					if !ok {
+						continue
+					}
+					// The compiler has already read the file, so it exists.
+					body, _ := os.ReadFile(filepath.Join(dir, strings.TrimSpace(name))) // #nosec G304 -- a //go:embed source in the loaded module
+					for _, spec := range gen.Specs {
+						for _, id := range spec.(*ast.ValueSpec).Names {
+							out[p.TypesInfo.Defs[id]] = string(body)
+						}
+					}
+				}
+			}
+		}
+	})
+	return out
 }
 
 // keyID names a context key by its constant value, global or named type, and

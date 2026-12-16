@@ -12,15 +12,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-)
-
-const (
-	TokenNotHeldCode       = "HTTP_REQUEST_TOKEN_NOT_HELD"
-	TokenJarFailedCode     = "HTTP_REQUEST_TOKEN_JAR_FAILED"
-	TokenCaptureFailedCode = "HTTP_REQUEST_TOKEN_CAPTURE_FAILED"
 )
 
 var (
@@ -136,7 +131,7 @@ func openTokenJar(ctx context.Context, deps Deps, tctx tools.ToolContext, args m
 	}
 	if deps.Jars == nil || deps.Secrets == nil {
 		return nil, secretcap.TokenJarRequest{}, &toolrejection.ToolReject{
-			Code: TokenJarFailedCode, Data: map[string]any{"jar": name, "token_jar_name": name, "reason": "managed secrets are unavailable"},
+			Code: policycode.HttpRequestTokenJarFailed, Data: map[string]any{"jar": name, "token_jar_name": name, "reason": "managed secrets are unavailable"},
 		}
 	}
 	req := secretcap.TokenJarRequest{
@@ -146,7 +141,7 @@ func openTokenJar(ctx context.Context, deps Deps, tctx tools.ToolContext, args m
 	jar, err := deps.Jars.OpenTokenJar(ctx, req)
 	if err != nil {
 		return nil, req, &toolrejection.ToolReject{
-			Code: TokenJarFailedCode, Data: map[string]any{"jar": name, "token_jar_name": name, "reason": err.Error()},
+			Code: policycode.HttpRequestTokenJarFailed, Data: map[string]any{"jar": name, "token_jar_name": name, "reason": err.Error()},
 		}
 	}
 	return jar, req, nil
@@ -159,21 +154,21 @@ func checkTokenJarState(ctx context.Context, deps Deps, req secretcap.TokenJarRe
 	meta, err := deps.Secrets.Describe(ctx, req.ProjectID, req.ChatSessionID, jar.Reference)
 	if err != nil {
 		return &toolrejection.ToolReject{
-			Code: TokenJarFailedCode, Data: map[string]any{"jar": jar.Name, "token_jar_name": jar.Name, "reason": err.Error()},
+			Code: policycode.HttpRequestTokenJarFailed, Data: map[string]any{"jar": jar.Name, "token_jar_name": jar.Name, "reason": err.Error()},
 		}
 	}
 	switch meta.State {
 	case secretcap.StateRevoked:
 		return &toolrejection.ToolReject{
-			Code: TokenJarFailedCode, Data: map[string]any{"jar": jar.Name, "token_jar_name": jar.Name, "reason": secretcap.ErrRevoked.Error()},
+			Code: policycode.HttpRequestTokenJarFailed, Data: map[string]any{"jar": jar.Name, "token_jar_name": jar.Name, "reason": secretcap.ErrRevoked.Error()},
 		}
 	case secretcap.StateAgentUseExpired:
 		return &toolrejection.ToolReject{
-			Code: TokenJarFailedCode, Data: map[string]any{"jar": jar.Name, "token_jar_name": jar.Name, "reason": secretcap.ErrAgentUseExpired.Error()},
+			Code: policycode.HttpRequestTokenJarFailed, Data: map[string]any{"jar": jar.Name, "token_jar_name": jar.Name, "reason": secretcap.ErrAgentUseExpired.Error()},
 		}
 	case secretcap.StateUnavailable:
 		return &toolrejection.ToolReject{
-			Code: TokenJarFailedCode, Data: map[string]any{"jar": jar.Name, "token_jar_name": jar.Name, "reason": secretcap.ErrValueMissing.Error()},
+			Code: policycode.HttpRequestTokenJarFailed, Data: map[string]any{"jar": jar.Name, "token_jar_name": jar.Name, "reason": secretcap.ErrValueMissing.Error()},
 		}
 	}
 	return nil
@@ -302,7 +297,7 @@ func captureResponseTokens(
 	captured, missing := extractTokens(resp, rules)
 	if len(missing) > 0 {
 		return nil, &toolrejection.ToolReject{
-			Code: TokenCaptureFailedCode,
+			Code: policycode.HttpRequestTokenCaptureFailed,
 			Data: map[string]any{"jar": jar.Name, "missing": missing},
 		}
 	}

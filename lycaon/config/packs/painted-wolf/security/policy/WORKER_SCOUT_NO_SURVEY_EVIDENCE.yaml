@@ -6,7 +6,7 @@ selector: {}
 requires_facts: [paintedwolf.agent_is_scout, paintedwolf.next_steps, paintedwolf.scout_survey_evidence_present, paintedwolf.session_role]
 when: paintedwolf.session_role == "worker" && paintedwolf.agent_is_scout && !paintedwolf.scout_survey_evidence_present
 effect: block
-# agent_is_scout narrows this to the explore_readonly archetype.
+# agent_is_scout narrows this to archetypes declaring survey_evidence_required.
 x-paintedwolf-audience:
   - explore_readonly
 x-paintedwolf-category: recoverable

@@ -1,15 +1,15 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
-
-	"github.com/lycaon/lycaon/internal/tools"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -26,7 +26,7 @@ func (r *memoryDirectIPRuntime) IssuePermit(identity hitl.EffectPermitIdentity, 
 			req, conf string
 		}{}
 	}
-	key := identity.Key() + "|" + actionDigest
+	key := identity.SessionID + "|" + identity.ToolCallID + "|" + identity.ExecutionID + "|" + actionDigest
 	r.permits[key] = struct {
 		req, conf string
 	}{req: requestDigest, conf: confinementDigest}
@@ -40,7 +40,7 @@ func (*memoryDirectIPRuntime) GrantChat(string, hitl.DirectIPLease, string, stri
 }
 
 func (r *memoryDirectIPRuntime) ConsumePermit(identity hitl.EffectPermitIdentity, actionDigest, requestDigest, confinementDigest string) (bool, error) {
-	key := identity.Key() + "|" + actionDigest
+	key := identity.SessionID + "|" + identity.ToolCallID + "|" + identity.ExecutionID + "|" + actionDigest
 	if r.used == nil {
 		r.used = map[string]bool{}
 	}
@@ -59,7 +59,7 @@ func (r *memoryDirectIPRuntime) ConsumePermit(identity hitl.EffectPermitIdentity
 }
 
 func (r *memoryDirectIPRuntime) Authorized(identity hitl.EffectPermitIdentity, actionDigest string) bool {
-	key := identity.Key() + "|" + actionDigest
+	key := identity.SessionID + "|" + identity.ToolCallID + "|" + identity.ExecutionID + "|" + actionDigest
 	if r.used[key] {
 		return false
 	}
@@ -140,7 +140,7 @@ func TestParseSocksProxyArg(t *testing.T) {
 		t.Fatalf("false = (%v, %v)", ok, reject)
 	}
 	_, reject = capabilityrequest.ParseSocksProxyArg(map[string]any{"socks_proxy": "yes"})
-	if reject == nil || reject.Code != "SANDBOX_SOCKS_PROXY_INVALID" {
+	if reject == nil || reject.Code != policycode.SandboxSocksProxyInvalid {
 		t.Fatalf("non-bool reject = %+v", reject)
 	}
 }
@@ -161,7 +161,7 @@ func TestFinalizeDirectIPForSpawnMismatch(t *testing.T) {
 	if reject == nil {
 		t.Fatal("expected mismatch reject")
 	}
-	if reject.Code != "SANDBOX_DIRECT_IP_AUTHORIZATION_CHANGED" {
+	if reject.Code != policycode.SandboxDirectIpAuthorizationChanged {
 		t.Fatalf("reject code = %q", reject.Code)
 	}
 }

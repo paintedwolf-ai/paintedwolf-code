@@ -422,7 +422,7 @@ func sandboxServicePermission() *hitl.SecretPermission {
 		Predicate:          hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySecret, Pattern: secretmatch.FingerprintDigest([]secretmatch.SecretFingerprint{"value"})},
 		SecretFingerprints: []string{"value"}, SecretRecipients: []secretmatch.Recipient{recipient}, Witness: hitl.SecretReleaseWitness([]secretmatch.Recipient{recipient})}
 	return &hitl.SecretPermission{ConnectPorts: []uint16{8080}, Fingerprints: []secretmatch.SecretFingerprint{"value"},
-		Screen: hitl.SecretScreen{Managed: true, SecretNames: []string{"Service password"}, Recipients: []secretmatch.Recipient{recipient}, DestinationID: recipient.ID, DestinationLabel: recipient.Label, DestinationKind: recipient.Kind, OriginKind: secretmatch.OriginField, SourcePath: "arguments"},
+		Screen: hitl.SecretScreen{Surface: string(recipient.Surface), Managed: true, SecretNames: []string{"Service password"}, Recipients: []secretmatch.Recipient{recipient}, DestinationID: recipient.ID, DestinationLabel: recipient.Label, DestinationKind: recipient.Kind, OriginKind: secretmatch.OriginField, SourcePath: "arguments"},
 		Offers: []hitl.ApprovalGrantOffer{{ID: grant.ID, Rung: hitl.ApprovalRungChat, Scope: grant.Scope, Grant: grant, Coverage: "service password at the named origin"}},
 	}
 }
@@ -540,7 +540,7 @@ func TestFailedExecutionsReportOnceAndRetainTypedErrors(t *testing.T) {
 			case "prompt":
 				_, err = mgr.Submissions.Prompt(ctx, sess.ID, "Continue.")
 			case "submission":
-				in := promptinput.Input{Text: "Continue."}
+				in := promptinput.Input{TurnKind: promptinput.TurnUser, Text: "Continue."}
 				row, _, admitErr := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), in, in)
 				testutil.FailErr(t, "admit failure submission", admitErr)
 				_, err = mgr.Submissions.RunPromptSubmission(ctx, row.ID)
@@ -591,7 +591,7 @@ func TestFailedTurnBlocksAutomaticAdmissionButAllowsExplicitRetry(t *testing.T) 
 			}
 		}
 		admitted := false
-		_, err = mgr.Submissions.HostTurnWithAdmission(t.Context(), sess.ID, store.PromptSubmissionOriginLoopWake, promptinput.Input{}, func() error { admitted = true; return nil })
+		_, err = mgr.Submissions.HostTurnWithAdmission(t.Context(), sess.ID, store.PromptSubmissionOriginLoopWake, promptinput.Input{TurnKind: promptinput.TurnHostSignal, HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: "loop_wake"}}, func() error { admitted = true; return nil })
 		testutil.FailErr(t, "held automatic turn", err)
 		if admitted || failures != attempt {
 			t.Fatalf("automatic retry: admitted=%v failures=%d", admitted, failures)

@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -1012,8 +1013,8 @@ raise RuntimeError("py10 boom before settlement")
 			Limits:       pythonruntime.ResourceLimits{MaxGuestWork: 20_000_000},
 		})
 		contractcheck.FailErr(t, "execute fuel limit test", err)
-		if respFuel.CleanCompletion || respFuel.Stop == nil || respFuel.Stop.Code != pythonruntime.StopWorkLimitExceeded {
-			t.Fatalf("expected %s, got clean=%v stop=%+v", pythonruntime.StopWorkLimitExceeded, respFuel.CleanCompletion, respFuel.Stop)
+		if respFuel.CleanCompletion || respFuel.Stop == nil || respFuel.Stop.Code != policycode.PythonWorkLimitExceeded {
+			t.Fatalf("expected %s, got clean=%v stop=%+v", policycode.PythonWorkLimitExceeded, respFuel.CleanCompletion, respFuel.Stop)
 		}
 
 		// 3. Subsequent fresh guest on the SAME Service succeeds cleanly

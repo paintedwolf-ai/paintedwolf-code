@@ -1,6 +1,7 @@
 package catalogload
 
 import (
+	"github.com/lycaon/lycaon/pkg/api"
 	"reflect"
 	"strings"
 
@@ -52,8 +53,8 @@ var sessionCatalog = []invariants.Invariant{{
 			for _, def := range m.PhaseDefs {
 				policy := workflowdef.EffectiveAdvancePolicy(m, def)
 				for _, leaf := range def.Gates {
-					auto[leaf] = auto[leaf] || policy == workflowdef.AdvanceWhenGateMetAuto
-					coordinator[leaf] = coordinator[leaf] || policy == workflowdef.AdvanceWhenGateMetCoordinator
+					auto[leaf] = auto[leaf] || policy == api.AdvanceWhenGateMetAuto
+					coordinator[leaf] = coordinator[leaf] || policy == api.AdvanceWhenGateMetCoordinator
 				}
 			}
 		}

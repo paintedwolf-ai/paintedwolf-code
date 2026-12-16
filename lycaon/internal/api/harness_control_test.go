@@ -106,7 +106,15 @@ func TestHarnessSecretSeedDerivesFactsFromTheSurface(t *testing.T) {
 		wantRedac bool
 		wantBreak bool
 	}{
+		{"", false, secretmatch.DestinationModelProvider, true, false},
+		{"unknown", false, "", false, false},
+		{"web_search", false, secretmatch.DestinationService, true, true},
+		{"fetch_url", true, secretmatch.DestinationService, true, true},
+		{"mcp", false, secretmatch.DestinationService, true, true},
 		{"model_request", false, secretmatch.DestinationModelProvider, true, false},
+		{"visual_perception", true, secretmatch.DestinationModelProvider, true, false},
+		{"terminal", false, secretmatch.DestinationProcess, false, false},
+		{"file", true, secretmatch.DestinationFile, false, true},
 		{"http_request", true, secretmatch.DestinationService, true, true},
 		{"command", true, secretmatch.DestinationProcess, false, false},
 	}
@@ -115,7 +123,7 @@ func TestHarnessSecretSeedDerivesFactsFromTheSurface(t *testing.T) {
 		applyHarnessSecretScreen(&cpReq, harnessToolApprovalReq{
 			Secret: &harnessSecretReq{Surface: tc.surface, Managed: tc.managed},
 		}, "", "")
-		screen := cpReq.SecretScreen
+		screen := hitl.PayloadAs[*hitl.SecretScreen](cpReq.Payload)
 		if screen == nil {
 			t.Fatalf("%s: no secret payload", tc.surface)
 		}

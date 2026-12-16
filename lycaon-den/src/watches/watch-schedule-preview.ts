@@ -1,3 +1,5 @@
+import { WATCH_CONDITION_KIND } from "../api/vocab.generated.ts";
+import { watchTimerSchedule } from "./watch-timer-schedule.ts";
 import type {
   AgentWatch,
   StandingWatch,
@@ -8,19 +10,10 @@ import {
   DEFAULT_DAILY_RUN_CAP,
   DEFAULT_MIN_GAP_MINUTES,
   DEFAULT_RUN_SPEND_LIMIT_NANO_USD,
+  isCalendarWeekday,
   isValidTimeZone,
   viewerTimeZone,
 } from "./watch-format.ts";
-
-const WEEKDAY_ORDER = [
-  "monday",
-  "tuesday",
-  "wednesday",
-  "thursday",
-  "friday",
-  "saturday",
-  "sunday",
-] as const;
 
 type LocalParts = {
   year: number;
@@ -47,7 +40,7 @@ function getLocalParts(ms: number, timeZone: string): LocalParts {
   let day = 1;
   let hour = 0;
   let minute = 0;
-  let weekday = "thursday";
+  let weekday = "";
   for (const p of fmt.formatToParts(new Date(ms))) {
     if (p.type === "year") year = Number(p.value);
     else if (p.type === "month") month = Number(p.value);
@@ -139,7 +132,7 @@ function calendarMatchesWeekday(
     return (
       weekday !== "saturday" &&
       weekday !== "sunday" &&
-      WEEKDAY_ORDER.includes(weekday as (typeof WEEKDAY_ORDER)[number])
+      isCalendarWeekday(weekday)
     );
   }
   return days.includes(weekday);
@@ -157,11 +150,10 @@ export function previewNextRuns(
   const candidates: number[] = [];
 
   for (const cond of conditions) {
-    if (cond.kind !== "timer") continue;
-    if (cond.at) {
-      const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(
-        cond.at.trim(),
-      );
+    if (cond.kind !== WATCH_CONDITION_KIND.TIMER) continue;
+    const schedule = watchTimerSchedule(cond);
+    if (schedule.mode === "at") {
+      const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(schedule.at);
       if (m) {
         const ts = resolveLocalMinuteInZone(
           Number(m[1]),
@@ -173,16 +165,16 @@ export function previewNextRuns(
         );
         if (ts > nowMs) candidates.push(ts);
       }
-    } else if (cond.every_minutes != null && cond.every_minutes >= 15) {
-      const stepMs = cond.every_minutes * 60_000;
+    } else if (schedule.mode === "every" && schedule.everyMinutes >= 15) {
+      const stepMs = schedule.everyMinutes * 60_000;
       const base = Number.isFinite(anchorMs) && anchorMs > 0 ? anchorMs : nowMs;
       const elapsed = Math.max(0, nowMs - base);
       const firstIndex = Math.floor(elapsed / stepMs) + 1;
       for (let i = 0; i < count; i += 1) {
         candidates.push(base + (firstIndex + i) * stepMs);
       }
-    } else if (cond.calendar && cond.calendar.times.length > 0) {
-      const parsedTimes = cond.calendar.times
+    } else if (schedule.mode === "calendar" && schedule.calendar.times.length > 0) {
+      const parsedTimes = schedule.calendar.times
         .map((t) => /^(\d{2}):(\d{2})$/.exec(t.trim()))
         .filter((m): m is RegExpExecArray => m !== null)
         .map((m) => ({ hour: Number(m[1]), minute: Number(m[2]) }))
@@ -196,7 +188,7 @@ export function previewNextRuns(
           Date.UTC(startParts.year, startParts.month - 1, startParts.day + dayOffset, 12, 0, 0),
         );
         const dayParts = getLocalParts(probeDate.getTime(), tz);
-        if (!calendarMatchesWeekday(cond.calendar.days, dayParts.weekday)) {
+        if (!calendarMatchesWeekday(schedule.calendar.days, dayParts.weekday)) {
           continue;
         }
         for (const t of parsedTimes) {
@@ -257,7 +249,7 @@ export function convertAgentConditionForStanding(
   cond: WatchCondition,
   opts: { repeat: boolean; baseMs: number; timeZone: string },
 ): WatchCondition {
-  if (cond.kind !== "timer") return { ...cond };
+  if (cond.kind !== WATCH_CONDITION_KIND.TIMER) return { ...cond };
   if (cond.delay_ms != null && cond.delay_ms > 0) {
     if (opts.repeat) {
       const mins = Math.min(10_080, Math.max(15, Math.ceil(cond.delay_ms / 60_000)));

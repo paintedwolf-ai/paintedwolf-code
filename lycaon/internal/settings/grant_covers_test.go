@@ -22,7 +22,7 @@ func TestGrantCoversRequiresAnActualLease(t *testing.T) {
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
 			Tool: "network",
-			Args: map[string]any{"host": "example.org", "transport": "http-connect"},
+			Args: map[string]any{"host": "example.org", "transport": "http_request"},
 		},
 		Scope: hitl.ActionScope{
 			ProjectID: "proj-1",
@@ -151,7 +151,7 @@ func TestPackageCoordinateLeaseCoversFlagAndEnvVariants(t *testing.T) {
 		Manager:   "npm",
 		Operation: packageexec.OperationDependencyInstall,
 		Packages: []packageexec.Package{
-			{System: "npm", Name: "lodash", RequestedVersion: "4.17.21", Status: packageexec.IdentityResolved},
+			{System: "npm", Name: "lodash", RequestedVersion: "4.17.21", Status: api.PackageIdentityResolved},
 		},
 	}
 	pattern := hitl.PackageCoordinatePattern(pkgExecBase)
@@ -189,7 +189,7 @@ func TestPackageCoordinateLeaseCoversFlagAndEnvVariants(t *testing.T) {
 		Manager:   "npm",
 		Operation: packageexec.OperationDependencyInstall,
 		Packages: []packageexec.Package{
-			{System: "npm", Name: "lodash", RequestedVersion: "4.17.21", Status: packageexec.IdentityResolved},
+			{System: "npm", Name: "lodash", RequestedVersion: "4.17.21", Status: api.PackageIdentityResolved},
 		},
 	}
 	action2 := hitl.ProposedAction{

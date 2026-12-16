@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
@@ -384,13 +384,13 @@ func fixtureDeclaration(host *EngineDeclaration, in FixtureInput) (*EngineDeclar
 	}
 	decl := &EngineDeclaration{
 		Host:               "fixture",
-		Profiles:           []string{oarcopy.ProfileFilesystem, oarcopy.ProfileContentSafety, oarcopy.ProfileMCP},
+		Profiles:           slices.Sorted(maps.Keys(oarcore.StandardProfiles())),
 		Window:             16,
-		Detectors:          []string{"detector://noop", "detector://error", "detector://fixture"},
+		Detectors:          oarcore.ReservedDetectors(),
 		ExpressionNodesMax: 256,
 		ProfileMap:         AnchorProfileMap{Version: SupportedSpecVersion, Core: map[string]string{}, Unsupported: []string{}},
 	}
-	for _, core := range coreAnchors {
+	for _, core := range oarcore.CoreAnchors() {
 		decl.ProfileMap.Core[core] = core
 	}
 	if len(in.Profile) > 0 {
@@ -424,7 +424,7 @@ func hostFixtureDeclaration(host *EngineDeclaration, in FixtureInput) (*EngineDe
 	decl := *host
 	decl.HostFacts = append([]HostFactDecl(nil), host.HostFacts...)
 	decl.Detectors = append([]string(nil), host.Detectors...)
-	for _, ref := range []string{"detector://noop", "detector://error", "detector://fixture"} {
+	for _, ref := range oarcore.ReservedDetectors() {
 		if !slices.Contains(decl.Detectors, ref) {
 			decl.Detectors = append(decl.Detectors, ref)
 		}
@@ -498,7 +498,9 @@ func corpusActual(res *PipelineResult, store *CounterStore, session string) map[
 	actual["counters"] = counters
 	if d := res.Decision; d != nil {
 		actual["decision"] = string(d.Effect)
-		actual["code"] = d.Code
+		// The standard's decision code is the winning rule's id, which a
+		// corpus rule need not declare in the policy catalog.
+		actual["code"] = d.Rule[strings.LastIndex(d.Rule, "/")+1:]
 		var onFire []string
 		for _, a := range d.OnFire {
 			onFire = append(onFire, string(a))

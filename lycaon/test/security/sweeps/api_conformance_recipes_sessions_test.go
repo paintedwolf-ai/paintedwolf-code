@@ -15,7 +15,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/blueprint"
-	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostcmd"
@@ -62,11 +61,11 @@ var sessionRecipes = map[string]successRecipe{
 	"resolveCheckpoint":              {prepare: sessionPrepareResolveCheckpoint},
 	"beginCheckpointUnlockChallenge": {prepare: sessionPrepareUnlockChallenge},
 
-	"listWorkers":      {seed: sessionSeedWorkers},
-	"cancelWorker":     {prepare: sessionPrepareCancelWorker},
-	"getWorkerChanges": {prepare: sessionPrepareWorkerChanges},
-	"getWorkerHistory": {prepare: sessionPrepareWorkerHistory},
-
+	"listWorkers":            {seed: sessionSeedWorkers},
+	"cancelWorker":           {prepare: sessionPrepareCancelWorker},
+	"getWorkerChanges":       {prepare: sessionPrepareWorkerChanges},
+	"getWorkerHistory":       {prepare: sessionPrepareWorkerHistory},
+	"getWorkerJobWorkspace":  {prepare: sessionPrepareWorkerJobWorkspace},
 	"restoreWorkerWorkspace": {prepare: sessionPrepareRestoreWorkspace},
 	// Other deletes address the fixture chat, so it goes last.
 	"deleteSession":         {stage: stageDelete, order: 1},
@@ -190,7 +189,7 @@ func sessionRegisterManifests(s *conformanceSweep) error {
 			ID: sessionFeedbackWorkflow, Version: "1.0.0",
 			PhaseDefs: []workflowdef.PhaseDef{{
 				ID: "clarify", CompleteWhen: "user_feedback_received:clarify",
-				AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetAuto, Next: "done",
+				AdvanceWhenGateMet: wire.AdvanceWhenGateMetAuto, Next: "done",
 				OnEnter: workflowdef.PhaseOnEnter{RequestUserFeedback: &workflowdef.UserFeedbackPrompt{Prompt: "REST or GraphQL?"}},
 			}, {ID: "done"}},
 		})
@@ -198,9 +197,9 @@ func sessionRegisterManifests(s *conformanceSweep) error {
 			ID: sessionDecisionWorkflow, Version: "1.0.0",
 			PhaseDefs: []workflowdef.PhaseDef{{
 				ID: "confirm", CompleteWhen: "user_decision:confirm,yes",
-				AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetAuto,
+				AdvanceWhenGateMet: wire.AdvanceWhenGateMetAuto,
 				OnEnter: workflowdef.PhaseOnEnter{RequestUserFeedback: &workflowdef.UserFeedbackPrompt{
-					Prompt: "Proceed?", ResponseType: workflowdef.FeedbackResponseSingleChoice, Options: []string{"yes", "no"},
+					Prompt: "Proceed?", ResponseType: wire.FeedbackResponseSingleChoice, Options: []string{"yes", "no"},
 				}},
 			}},
 		})
@@ -401,7 +400,7 @@ func sessionPrepareWorkflowSecret(ctx context.Context, s *conformanceSweep, op *
 		return successInputs{}, err
 	}
 	ask, err := s.host.Workflows.Manager.Asks.RequestUserInput(s.host.OwnerCtx(s.fixture.t, ctx), run.session, workflowinputs.UserInputRequest{
-		Prompt: "Provide the registry key", ResponseType: workflowdef.FeedbackResponseSecret, ToolCallID: "conformance-" + sessionSuffix(),
+		Prompt: "Provide the registry key", ResponseType: wire.FeedbackResponseSecret, ToolCallID: "conformance-" + sessionSuffix(),
 		Secret: &workflowdef.SecretInputSpec{Name: "Registry key", Purpose: "Publish the fixture", Scope: "chat"},
 	})
 	if err != nil {
@@ -587,7 +586,8 @@ func sessionPrepareUnlockChallenge(ctx context.Context, s *conformanceSweep, _ *
 		Secrets: []hitl.HeldSecret{{SecretID: uuid.NewString(), Version: 1, Name: "Deploy key"}},
 	}
 	plan, err := hitl.NewUnlockPlan(action, held, &hitl.SecretScreen{
-		Surface: "http_request", SurfaceLabel: "HTTP request", CanRedact: true, Managed: true, Recipients: recipients,
+		Surface: string(recipients[0].Surface), DestinationKind: recipients[0].Kind,
+		SurfaceLabel: "HTTP request", CanRedact: true, Managed: true, Recipients: recipients,
 	})
 	if err != nil {
 		return successInputs{}, err
@@ -688,7 +688,8 @@ func sessionPrepareRestoreWorkspace(ctx context.Context, s *conformanceSweep, _ 
 			return bound{}, err
 		}
 		job, err := s.host.Workers.Queue.Enqueue(ctx, wire.WorkerTask{
-			ID: jobID, Prompt: "conformance", Brief: "conformance", ParentSessionID: chat,
+			AgentType: "implementer",
+			ID:        jobID, Prompt: "conformance", Brief: "conformance", ParentSessionID: chat,
 			ProjectID: proj.ID, WorkspacePath: root.Path, WorkspaceRoot: branch.Root,
 			Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 		})
@@ -1062,7 +1063,7 @@ func sessionPrepareInvokeSessionCommand(ctx context.Context, s *conformanceSweep
 	}
 	for _, command := range frame.View.Contributions.Commands() {
 		resolved, ok := frame.View.Contributions.ResolveCommand(command)
-		if !ok || resolved.Action.Kind != contribution.ActionEditorAction || !strings.HasSuffix(command.ID, ":editor-verb-summarize") {
+		if !ok || resolved.Action.Kind != wire.ContributionActionEditorAction || !strings.HasSuffix(command.ID, ":editor-verb-summarize") {
 			continue
 		}
 		return sessionJSON(map[string]string{"id": s.fixture.session.ID, "command_id": command.ID}, map[string]any{

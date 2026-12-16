@@ -7,7 +7,7 @@ import (
 )
 
 func syntaxOverrideCommands(tool string) []string {
-	if tool != "command" {
+	if !toolcontract.IsClass(tool, toolcontract.ClassProgramExecution) {
 		return nil
 	}
 	catalog, err := toolcontract.ReadOnlyLanguageV1()

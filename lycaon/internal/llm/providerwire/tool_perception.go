@@ -25,10 +25,6 @@ const (
 	PerceptionNotEncodable PerceptionOutcome = "not_encodable"
 )
 
-// perceptionFactSource labels the host fact appended to a tool result that
-// carried an image.
-const perceptionFactSource = "perception"
-
 // PrepareMessagesForVision decides, for every tool result with a
 // perceive-flagged image, whether this request attaches its pixels. An
 // attached image holds normalized inline bytes a transport sends as is.
@@ -131,7 +127,7 @@ func withPerceptionFact(m api.Message, artifactID string, outcome PerceptionOutc
 	part := transcript.ProjectContentParts(api.MessageRoleTool, []api.MessageContentPart{{
 		Content: string(body), Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,
-		Source: perceptionFactSource,
+		Source: api.ContentSourcePerception,
 	}})
 	if strings.TrimSpace(content) == "" {
 		return part

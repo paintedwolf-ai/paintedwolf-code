@@ -58,7 +58,7 @@ func (m *Service) AppendContinuation(ctx context.Context, sessionID string, in p
 	} else if stored, getErr := m.transcriptStore.GetMessage(ctx, sessionID, msg.ID); getErr == nil && stored.ID != "" {
 		msg = stored
 	}
-	if m.workflows != nil && in.Recovery == nil && api.IsUserInstructionMessage(msg) {
+	if m.workflows != nil && !in.IsRecoveryTurn() && api.IsUserInstructionMessage(msg) {
 		if err := m.workflows.Feedback.TryResolveUserFeedback(ctx, sessionID, msg.ID, msg.AuthorPersonID, msg.Content); err != nil {
 			return api.Message{}, fmt.Errorf("resolve user feedback from continuation: %w", err)
 		}

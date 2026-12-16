@@ -2,6 +2,7 @@ package contribution
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -9,10 +10,6 @@ import (
 )
 
 // Leader sequences store a symbolic prefix and one bare key.
-
-var chordModifiers = map[string]bool{
-	"Mod": true, "Ctrl": true, "Alt": true, "Shift": true, "Super": true,
-}
 
 var namedKeys = map[string]bool{
 	"Enter": true, "Escape": true, "Tab": true, "Space": true,
@@ -61,7 +58,7 @@ func validateChord(chord string) error {
 	for i, token := range tokens {
 		last := i == len(tokens)-1
 		if !last {
-			if !chordModifiers[token] {
+			if !slices.Contains(shellVocabulary.ChordModifiers, token) {
 				return fmt.Errorf("chord %q: unknown modifier %q", chord, token)
 			}
 			if seen[token] {
@@ -84,7 +81,7 @@ func validateKey(key string) error {
 	if namedKeys[key] {
 		return nil
 	}
-	if chordModifiers[key] {
+	if slices.Contains(shellVocabulary.ChordModifiers, key) {
 		return fmt.Errorf("%q is a modifier, not a key", key)
 	}
 	runes := []rune(key)
@@ -119,12 +116,10 @@ func chordIdentity(binding string) string {
 	return orderModifiers(binding, func(a, b string) bool { return a < b })
 }
 
-// Published bindings use a fixed modifier order.
-var canonicalOrder = map[string]int{"Mod": 0, "Ctrl": 1, "Alt": 2, "Shift": 3, "Super": 4}
-
 func canonicalChord(binding string) string {
 	return orderModifiers(binding, func(a, b string) bool {
-		return canonicalOrder[a] < canonicalOrder[b]
+		order := shellVocabulary.ChordModifiers
+		return slices.Index(order, a) < slices.Index(order, b)
 	})
 }
 

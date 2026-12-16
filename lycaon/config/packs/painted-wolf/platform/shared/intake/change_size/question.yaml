@@ -1,2 +1,3 @@
 question: "How large is this change?"
 options: [small, medium, large]
+auto_approve: medium

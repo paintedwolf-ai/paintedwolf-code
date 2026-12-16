@@ -31,8 +31,8 @@ func TestUnscreenedImageCardKeepsLadderAndDisablesRedaction(t *testing.T) {
 		ScreeningGap: gap,
 	})
 	testutil.FailErr(t, "ask secret screen", err)
-	if mgr.req.SecretScreen == nil || mgr.req.SecretScreen.CanRedact || mgr.req.SecretScreen.ScreeningGap != gap {
-		t.Fatalf("secret screen payload = %+v", mgr.req.SecretScreen)
+	if hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload) == nil || hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload).CanRedact || hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload).ScreeningGap != gap {
+		t.Fatalf("secret screen payload = %+v", hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload))
 	}
 	if !strings.HasPrefix(mgr.req.Title, "Image text could not be screened") {
 		t.Fatalf("title = %q", mgr.req.Title)

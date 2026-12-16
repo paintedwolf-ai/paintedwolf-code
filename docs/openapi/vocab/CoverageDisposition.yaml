@@ -1,0 +1,20 @@
+name: CoverageDisposition
+go_const_prefix: CoverageDisposition
+description: A reviewer's assessment of a coverage obligation or gap.
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/complete_leg.yaml
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/submit_verdict.yaml
+groups:
+  obligation: A disposition available to an obligation.
+  gap: A disposition available to a gap.
+values:
+  - id: satisfied
+    groups: [obligation]
+  - id: covered
+    groups: [gap]
+  - id: immaterial
+    groups: [gap]
+  - id: material_open
+    groups: [obligation, gap]
+  - id: essential_open
+    groups: [obligation, gap]

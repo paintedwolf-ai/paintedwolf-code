@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/itchyny/gojq"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
 
@@ -66,7 +67,7 @@ func Edit(ctx context.Context, req EditRequest) (EditResult, error) {
 	}
 	program, err := CompileProgram(req.Query, ProgramOptions{Variables: sortedVariables(req.Vars)})
 	if err != nil {
-		return EditResult{}, safecmd.Reject("JQ_QUERY_INVALID", map[string]any{
+		return EditResult{}, safecmd.Reject(policycode.JqQueryInvalid, map[string]any{
 			"query": req.Query, "detail": err.Error(),
 		})
 	}
@@ -75,10 +76,10 @@ func Edit(ctx context.Context, req EditRequest) (EditResult, error) {
 		return EditResult{}, err
 	}
 	if len(results) == 0 {
-		return EditResult{}, safecmd.Reject("JQ_EDIT_EMPTY", map[string]any{"path": req.Path, "query": req.Query})
+		return EditResult{}, safecmd.Reject(policycode.JqEditEmpty, map[string]any{"path": req.Path, "query": req.Query})
 	}
 	if len(doc.inputs()) == 1 && len(results) > 1 {
-		return EditResult{}, safecmd.Reject("JQ_EDIT_RESULT_COUNT", map[string]any{
+		return EditResult{}, safecmd.Reject(policycode.JqEditResultCount, map[string]any{
 			"path": req.Path, "count": len(results),
 		})
 	}
@@ -124,7 +125,7 @@ func lossyOrDepth(err error) bool {
 
 func editParseReject(path, format, parsedAs string, err error) error {
 	if errors.Is(err, errDocumentDepthExceeded) {
-		return safecmd.Reject("JQ_DOCUMENT_DEPTH", map[string]any{"path": path, "max_depth": maxDocumentDepth})
+		return safecmd.Reject(policycode.JqDocumentDepth, map[string]any{"path": path, "max_depth": maxDocumentDepth})
 	}
 	var lossy *errLossy
 	if errors.As(err, &lossy) {
@@ -133,7 +134,7 @@ func editParseReject(path, format, parsedAs string, err error) error {
 	if parsedAs != "" {
 		format = parsedAs
 	}
-	return safecmd.Reject("JQ_PARSE", map[string]any{"path": path, "format": format, "detail": err.Error()})
+	return safecmd.Reject(policycode.JqParse, map[string]any{"path": path, "format": format, "detail": err.Error()})
 }
 
 func editEncodeReject(path, format string, err error) error {
@@ -141,7 +142,7 @@ func editEncodeReject(path, format string, err error) error {
 	if errors.As(err, &lossy) {
 		return lossyReject(path, format, lossy)
 	}
-	return safecmd.Reject("JQ_EDIT_ENCODE", map[string]any{"path": path, "format": format, "detail": err.Error()})
+	return safecmd.Reject(policycode.JqEditEncode, map[string]any{"path": path, "format": format, "detail": err.Error()})
 }
 
 func lossyReject(path, format string, lossy *errLossy) error {
@@ -149,7 +150,7 @@ func lossyReject(path, format string, lossy *errLossy) error {
 	if lossy.line > 0 {
 		data["line"] = lossy.line
 	}
-	return safecmd.Reject("JQ_EDIT_LOSSY", data)
+	return safecmd.Reject(policycode.JqEditLossy, data)
 }
 
 // runEditQuery keeps every result; a stream past the scan cap is refused
@@ -162,17 +163,17 @@ func runEditQuery(ctx context.Context, program *Program, inputs []any, req EditR
 	for i, input := range inputs {
 		halt, err := program.Run(runCtx, gojq.FromGo(input), func(v any) error {
 			if len(results) >= safecmd.JQScanCap {
-				return safecmd.Reject("JQ_EDIT_STREAM_CAP", map[string]any{"path": req.Path, "cap": safecmd.JQScanCap})
+				return safecmd.Reject(policycode.JqEditStreamCap, map[string]any{"path": req.Path, "cap": safecmd.JQScanCap})
 			}
 			results = append(results, editValue{value: gojq.ToGo(v), input: i})
 			return nil
 		})
 		if runCtx.Err() != nil && ctx.Err() == nil {
-			return nil, safecmd.Reject("JQ_TIMEOUT", map[string]any{"query": req.Query, "timeout_ms": caps.Timeout.Milliseconds()})
+			return nil, safecmd.Reject(policycode.JqTimeout, map[string]any{"query": req.Query, "timeout_ms": caps.Timeout.Milliseconds()})
 		}
 		var queryErr *QueryError
 		if errors.As(err, &queryErr) {
-			return nil, safecmd.Reject("JQ_QUERY_ERROR", map[string]any{"query": req.Query, "detail": queryErr.Error()})
+			return nil, safecmd.Reject(policycode.JqQueryError, map[string]any{"query": req.Query, "detail": queryErr.Error()})
 		}
 		if err != nil {
 			return nil, err

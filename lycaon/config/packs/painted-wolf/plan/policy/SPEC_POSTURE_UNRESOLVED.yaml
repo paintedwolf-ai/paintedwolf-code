@@ -10,6 +10,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:spec
+x-paintedwolf-families: [host_block, spec_posture]
 message: Establish spec posture via /plan or write a blueprint file first
 what: Establish spec posture via /plan or write a blueprint file first
 cause: Establish spec posture via /plan or write a blueprint file first

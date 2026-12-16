@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -303,16 +304,27 @@ func TestWorkerValidationEvidenceUnavailablePreservesDelivery(t *testing.T) {
 	mgr.Verification.SetEvidenceStore(unavailableWorkerEvidence{})
 	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	task := &api.WorkerTask{ChildSessionID: sess.ID}
-	proof, _ := mgr.Workers.Summaries.Proof(t.Context(), task, nil, "")
-	if !proof.Verification.Valid() || proof.Verification.Method != verification.Blocked {
-		t.Fatalf("unavailable validation not recorded: %+v", proof)
-	}
-	proof.ChangedPaths = []string{"material"}
-	report := workercompletion.EnrichWorkerCompletionReport(workercompletion.WorkerCompletionReport{LegStatus: "complete"}, proof, "complete")
-	if report.LegStatus != "complete" || len(report.EvidenceObligations) != 1 ||
-		report.EvidenceObligations[0].Status != workercompletion.EvidenceStatusUnmet ||
-		report.EvidenceObligations[0].Reason != proof.Verification.Reason {
-		t.Fatalf("delivery or limitation lost: %+v", report)
+	root := t.TempDir()
+	baseline := testbaseline.Capture(t, "root", root)
+	testbaseline.RecordBranch(t, "root", root, root)
+	task := &api.WorkerTask{ChildSessionID: sess.ID, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkspaceRoot: root, WorkspaceBaselinePath: baseline}
+	testutil.FailErr(t, "edit workspace", os.WriteFile(filepath.Join(root, "material.txt"), []byte("worker change"), 0o600))
+	for _, missing := range []bool{false, true} {
+		if missing {
+			task.WorkspaceRoot = filepath.Join(root, "gone")
+		}
+		proof, observed := mgr.Workers.Summaries.Proof(t.Context(), task, nil, "")
+		if (observed.Err != nil) != missing || !proof.WorkspaceDirty || (proof.Changed == nil) != missing {
+			t.Fatalf("workspace missing=%t: proof=%+v inspection=%+v", missing, proof, observed)
+		}
+		if !proof.Verification.Valid() || proof.Verification.Method != verification.Blocked {
+			t.Fatalf("unavailable validation not recorded: %+v", proof)
+		}
+		report := workercompletion.EnrichWorkerCompletionReport(workercompletion.WorkerCompletionReport{LegStatus: "complete"}, proof, "complete")
+		if report.LegStatus != "complete" || len(report.EvidenceObligations) != 1 ||
+			report.EvidenceObligations[0].Status != workercompletion.EvidenceStatusUnmet ||
+			report.EvidenceObligations[0].Reason != proof.Verification.Reason {
+			t.Fatalf("delivery or limitation lost: %+v", report)
+		}
 	}
 }

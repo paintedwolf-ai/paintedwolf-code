@@ -2,6 +2,7 @@ package hitl
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -16,9 +17,17 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+var errUndeclaredApprovalPayload = errors.New("undeclared approval payload")
+
 // CompileCheckpointApprovalPlan composes every contribution already resolved
 // for a checkpoint into the single plan persisted, rendered and applied.
 func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error) {
+	screen, isSecret := req.Payload.(*SecretScreen)
+	if isSecret {
+		if err := screen.validateDestinations(); err != nil {
+			return nil, err
+		}
+	}
 	if req.ApprovalPlan != nil {
 		return req.ApprovalPlan, nil
 	}
@@ -48,13 +57,14 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 	title := text.title
 	stage := ApprovalStagePreSpawn
 	var subject ApprovalSubject
-	if req.DeclaredEndpoints == nil {
+	declared := PayloadAs[*DeclaredEndpoints](req.Payload)
+	if declared == nil {
 		subject, err = genericApprovalSubject(displayAction, title)
 	} else {
 		if hasSpecializedExecutionSubject(action, req) {
 			return nil, fmt.Errorf("declared destinations cannot be combined with another approval subject")
 		}
-		subject, err = req.DeclaredEndpoints.approvalSubject(title, action)
+		subject, err = declared.approvalSubject(title, action)
 		stage = ApprovalStagePreDial
 	}
 	if err != nil {
@@ -84,49 +94,33 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		if subject, err = packageExecutionSubject(displayAction, title); err != nil {
 			return nil, err
 		}
-	case req.SocketCapability != nil:
-		subject = socketApprovalSubject(title, req.SocketCapability.Targets)
-		options = socketApprovalOptions(req, action)
-	case req.DirectIPCapability != nil:
-		subject = directIPApprovalSubject(title, req.DirectIPCapability)
-		directIPOptions, err := directIPApprovalOptions(req)
-		if err != nil {
-			return nil, err
-		}
-		options = directIPOptions
-	case req.SecretScreen != nil:
-		presentation.IgnoreCandidateID = req.SecretScreen.IgnoreCandidateID
-		stage = ApprovalStagePreSend
-		subject = secretApprovalSubject(title, req.SecretScreen)
-		options = attachSecretServiceConnections(action, req.SecretScreen, secretApprovalOptions(req.SecretScreen, req.GrantOffers))
-		// Secret cards render the reviewed surface label.
-		if label := strings.TrimSpace(req.SecretScreen.SurfaceLabel); label != "" {
-			presentation.Action = "Send " + label
-			presentation.Tool = label
-		}
-		if !req.SecretScreen.CanRedact {
-			presentation.OptionNote = strings.TrimSpace(req.SecretScreen.RedactionNote)
-			// The note also names a held grant that could not answer.
-			if req.SecretScreen.StandingRedactionHeld {
-				presentation.OptionNote = strings.TrimSpace(
-					presentation.OptionNote + " " + NoteStandingRedactionHeld,
-				)
+	case req.Payload != nil:
+		switch payload := req.Payload.(type) {
+		case *SocketCapability:
+			subject = socketApprovalSubject(title, payload.Targets)
+			options = socketApprovalOptions(req, payload, action)
+		case *DirectIPCapability:
+			subject = directIPApprovalSubject(title, payload)
+			directIPOptions, err := directIPApprovalOptions(req, payload)
+			if err != nil {
+				return nil, err
 			}
+			options = directIPOptions
+		case *DeclaredEndpoints:
+			// Subject and stage are already set above after validation.
+		case *SecretScreen:
+			stage = ApprovalStagePreSend
+			subject = secretApprovalSubject(title, payload)
+			options = attachSecretServiceConnections(action, payload, secretApprovalOptions(payload, req.GrantOffers))
+			presentSecretScreen(&presentation, payload)
+		default:
+			return nil, fmt.Errorf("%w: %T", errUndeclaredApprovalPayload, payload)
 		}
-		if req.SecretScreen.Contested {
-			presentation.OptionNote = strings.TrimSpace(
-				NoteContestedRedaction + " " + presentation.OptionNote,
-			)
-		}
-		if cmd := strings.TrimSpace(req.SecretScreen.CommandLine); cmd != "" {
-			presentation.Command = cmd
-		}
-		presentation.Location = compileSecretLocation(req.SecretScreen)
 	case action.Execution.Contained.HostExecution:
 		subject = ApprovalSubject{
 			Kind:    ApprovalSubjectHostExecution,
 			Title:   firstNonEmpty(title, HostExecutionTitle),
-			Targets: []ApprovalTarget{{Kind: string(ApprovalSubjectHostExecution), Label: action.Presentation.Command}},
+			Targets: []ApprovalTarget{{Kind: api.ApprovalTargetKindHostExecution, Label: action.Presentation.Command}},
 		}
 		presentation.Impact = HostExecutionWhat
 		presentation.IfWrong = HostExecutionIfWrong
@@ -135,7 +129,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		subject = ApprovalSubject{
 			Kind:    ApprovalSubjectProcessControl,
 			Title:   firstNonEmpty(title, ProcessControlTitle),
-			Targets: []ApprovalTarget{{Kind: string(ApprovalSubjectProcessControl), Label: action.Presentation.Command}},
+			Targets: []ApprovalTarget{{Kind: api.ApprovalTargetKindProcessControl, Label: action.Presentation.Command}},
 		}
 		presentation.Impact = ProcessControlWhat
 		presentation.IfWrong = ProcessControlIfWrong
@@ -144,7 +138,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		subject = ApprovalSubject{
 			Kind:    ApprovalSubjectCredentialStore,
 			Title:   firstNonEmpty(title, CredentialStoreTitle),
-			Targets: []ApprovalTarget{{Kind: string(ApprovalSubjectCredentialStore), Label: action.Presentation.Command}},
+			Targets: []ApprovalTarget{{Kind: api.ApprovalTargetKindCredentialStore, Label: action.Presentation.Command}},
 		}
 		presentation.Impact = CredentialStoreWhat
 		presentation.IfWrong = CredentialStoreIfWrong
@@ -152,7 +146,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 	}
 
 	options = append(options, checkpointQuietOptions(action, req)...)
-	if req.SecretScreen != nil && len(req.SecretScreen.Recipients) > 1 {
+	if screen != nil && len(screen.Recipients) > 1 {
 		for i := range options {
 			if options[i].Kind == ApprovalOptionQuiet {
 				options[i].Disabled = true
@@ -165,18 +159,46 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		return nil, fmt.Errorf("approval plan has no valid affirmative option")
 	}
 	face := FaceContext{}
-	if req.SecretScreen != nil {
-		face.SecretManaged = req.SecretScreen.Managed
+	if screen != nil {
+		face.SecretManaged = screen.Managed
 	}
 	plan, err := NewApprovalPlan(action, stage, subject, presentation, reasons, options, face)
-	if err != nil || req.SecretScreen == nil {
+	if err != nil || screen == nil {
 		return plan, err
 	}
-	return plan.WithHeld(req.SecretScreen.Held)
+	return plan.WithHeld(screen.Held)
+}
+
+// presentSecretScreen renders the reviewed surface, redaction note and
+// location of an outbound secret card.
+func presentSecretScreen(presentation *ApprovalPresentation, screen *SecretScreen) {
+	presentation.IgnoreCandidateID = screen.IgnoreCandidateID
+	if label := strings.TrimSpace(screen.SurfaceLabel); label != "" {
+		presentation.Action = "Send " + label
+		presentation.Tool = label
+	}
+	if !screen.CanRedact {
+		presentation.OptionNote = strings.TrimSpace(screen.RedactionNote)
+		// The note also names a held grant that could not answer.
+		if screen.StandingRedactionHeld {
+			presentation.OptionNote = strings.TrimSpace(
+				presentation.OptionNote + " " + NoteStandingRedactionHeld,
+			)
+		}
+	}
+	if screen.Contested {
+		presentation.OptionNote = strings.TrimSpace(
+			NoteContestedRedaction + " " + presentation.OptionNote,
+		)
+	}
+	if cmd := strings.TrimSpace(screen.CommandLine); cmd != "" {
+		presentation.Command = cmd
+	}
+	presentation.Location = compileSecretLocation(screen)
 }
 
 func hasSpecializedExecutionSubject(action ProposedAction, req CheckpointRequest) bool {
-	return req.SecretScreen != nil || req.SocketCapability != nil || req.DirectIPCapability != nil ||
+	return PayloadAs[*SecretScreen](req.Payload) != nil || PayloadAs[*SocketCapability](req.Payload) != nil || PayloadAs[*DirectIPCapability](req.Payload) != nil ||
 		action.Execution.PackageExecution != nil ||
 		action.Execution.Contained.HostExecution || action.Execution.Contained.ProcessControl ||
 		action.Execution.Contained.CredentialStore
@@ -185,7 +207,7 @@ func hasSpecializedExecutionSubject(action ProposedAction, req CheckpointRequest
 // filesystemPathSubjects returns the path subjects of a checkpoint that asks
 // only about files, so it is presented as one path access card.
 func filesystemPathSubjects(action ProposedAction, req CheckpointRequest) []pathgrant.Subject {
-	if req.DeclaredEndpoints != nil || hasSpecializedExecutionSubject(action, req) || !gate.IsFilesystem(req.Decision.Primary) {
+	if PayloadAs[*DeclaredEndpoints](req.Payload) != nil || hasSpecializedExecutionSubject(action, req) || !gate.IsFilesystem(req.Decision.Primary) {
 		return nil
 	}
 	return compilePathSubjects(action, req)
@@ -207,13 +229,9 @@ func compiledPathAccessPlan(subjects []pathgrant.Subject, action, displayAction 
 	)
 }
 
-// leadFactKeys orders the facts shown on the approval card. A missing target
-// leads: the human must see the path is not there before weighing a grant.
-var leadFactKeys = []string{"file.exists", "destination.state", "session.state", "effect.class"}
-
 // leadFact lifts the primary gate's most distinguishing citation onto the face.
 func leadFact(primary api.ApprovalGate, cited []PresentedFact) string {
-	for _, key := range leadFactKeys {
+	for _, key := range gate.LeadFactKeys() {
 		for _, fact := range cited {
 			if fact.Gate == primary && fact.Key == key && strings.TrimSpace(fact.Value) != "" {
 				return sentenceCase(fact.Value)
@@ -290,7 +308,7 @@ func packageExecutionSubject(action ProposedAction, title string) (ApprovalSubje
 		}
 		details := map[string]any{
 			"system": pkg.System, "manager": execution.Manager,
-			"operation": execution.Operation, "identity_status": pkg.Status,
+			"operation":                   execution.Operation,
 			"ambient_credentials_removed": boundary.AmbientCredentialsRemoved,
 			"protected_reads_denied":      boundary.ProtectedReadsDenied,
 			"approved_read_paths":         boundary.ApprovedReadPaths,
@@ -323,7 +341,7 @@ func packageExecutionSubject(action ProposedAction, title string) (ApprovalSubje
 		if pkg.StatusDetail != "" {
 			details["identity_detail"] = pkg.StatusDetail
 		}
-		targets = append(targets, ApprovalTarget{Kind: "package", Label: label, Details: details})
+		targets = append(targets, ApprovalTarget{Kind: api.ApprovalTargetKindPackage, Label: label, IdentityStatus: pkg.Status, Details: details})
 	}
 	return ApprovalSubject{
 		Kind:    ApprovalSubjectPackageSet,
@@ -333,15 +351,15 @@ func packageExecutionSubject(action ProposedAction, title string) (ApprovalSubje
 	}, nil
 }
 
-func socketApprovalOptions(req CheckpointRequest, action ProposedAction) []ApprovalOption {
-	targets := make([]ApprovalSocketTarget, 0, len(req.SocketCapability.Targets))
-	for _, target := range req.SocketCapability.Targets {
+func socketApprovalOptions(req CheckpointRequest, socket *SocketCapability, action ProposedAction) []ApprovalOption {
+	targets := make([]ApprovalSocketTarget, 0, len(socket.Targets))
+	for _, target := range socket.Targets {
 		targets = append(targets, ApprovalSocketTarget{
 			ApprovedPath: target.ApprovedPath,
 			ResolvedPath: target.ResolvedPath, Binding: target.Binding,
 		})
 	}
-	permit := SocketOnceGrantDelta(action.ChatSession(), EffectPermitIdentity{SessionID: req.SessionID, ToolCallID: req.ToolCallID}, GrantKey(action), targets)
+	permit := SocketOnceGrantDelta(action.ChatSession(), EffectPermitIdentity{SessionID: req.SessionID, ToolCallID: req.ToolCallID}, GrantKey(action).String(), targets)
 	once := ApprovalOption{
 		ID: "approve_socket_set_once", Kind: ApprovalOptionCurrentAction, Rung: ApprovalRungOnce,
 		Title: TitleAllowOnce, Coverage: "only these local services for this action",
@@ -355,7 +373,7 @@ func socketApprovalOptions(req CheckpointRequest, action ProposedAction) []Appro
 	return options
 }
 
-func directIPApprovalOptions(req CheckpointRequest) ([]ApprovalOption, error) {
+func directIPApprovalOptions(req CheckpointRequest, direct *DirectIPCapability) ([]ApprovalOption, error) {
 	var lease *DirectIPLease
 	for _, offer := range req.GrantOffers {
 		for _, authority := range offer.Authority {
@@ -372,8 +390,8 @@ func directIPApprovalOptions(req CheckpointRequest) ([]ApprovalOption, error) {
 	if lease == nil {
 		return nil, fmt.Errorf("direct-IP approval requires a complete host lease")
 	}
-	if req.DirectIPCapability != nil && req.DirectIPCapability.ActionDigest != "" {
-		lease.ActionDigest = req.DirectIPCapability.ActionDigest
+	if direct != nil && direct.ActionDigest != "" {
+		lease.ActionDigest = direct.ActionDigest
 	}
 	permit := DirectIPOnceGrantDelta(EffectPermitIdentity{SessionID: req.SessionID, ToolCallID: req.ToolCallID}, *lease)
 	once := ApprovalOption{
@@ -436,7 +454,7 @@ func genericApprovalSubject(action ProposedAction, title string) (ApprovalSubjec
 		return ApprovalSubject{
 			Kind:    ApprovalSubjectAction,
 			Title:   firstNonEmpty(title, "Allow network: "+host),
-			Targets: []ApprovalTarget{{Kind: "destination", Label: host, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
+			Targets: []ApprovalTarget{{Kind: api.ApprovalTargetKindDestination, Label: host, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
 		}, nil
 	}
 	label := strings.TrimSpace(action.Presentation.Command)
@@ -452,7 +470,7 @@ func genericApprovalSubject(action ProposedAction, title string) (ApprovalSubjec
 	}
 	return ApprovalSubject{
 		Kind: ApprovalSubjectAction, Title: firstNonEmpty(title, "Approve "+action.Invocation.Tool),
-		Targets: []ApprovalTarget{{Kind: "action", Label: label, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
+		Targets: []ApprovalTarget{{Kind: api.ApprovalTargetKindAction, Label: label, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
 	}, nil
 }
 
@@ -460,7 +478,7 @@ func socketApprovalSubject(title string, sockets []SocketCapabilityTarget) Appro
 	targets := make([]ApprovalTarget, 0, len(sockets))
 	for _, socket := range sockets {
 		// Subject paths are display; the authority deltas keep the exact bytes.
-		targets = append(targets, ApprovalTarget{Kind: "socket", Label: reviewDisplayText(socket.ApprovedPath), Details: map[string]any{
+		targets = append(targets, ApprovalTarget{Kind: api.ApprovalTargetKindSocket, Label: reviewDisplayText(socket.ApprovedPath), Details: map[string]any{
 			"approved_path": reviewDisplayText(socket.ApprovedPath), "resolved_path": reviewDisplayText(socket.ResolvedPath),
 			"already_chat_granted": socket.AlreadyChatGranted,
 		}})
@@ -474,7 +492,7 @@ func directIPApprovalSubject(title string, direct *DirectIPCapability) ApprovalS
 		label = "Direct outbound networking"
 	}
 	return ApprovalSubject{Kind: ApprovalSubjectDirectIP, Title: firstNonEmpty(title, "Allow direct network access"), Targets: []ApprovalTarget{{
-		Kind: "direct_ip", Label: label, Details: map[string]any{
+		Kind: api.ApprovalTargetKindDirectIP, Label: label, Details: map[string]any{
 			"visibility": direct.Visibility, "af_unix": direct.AFUnix,
 			"declared_destinations": direct.DeclaredDestinations,
 		},
@@ -493,7 +511,7 @@ func secretApprovalSubject(title string, secret *SecretScreen) ApprovalSubject {
 		details["occurrences"] = secret.Occurrences
 	}
 	return ApprovalSubject{Kind: ApprovalSubjectSecret, Title: firstNonEmpty(title, "Review detected credential"), Targets: []ApprovalTarget{{
-		Kind: "secret", Label: secretEvidenceLabel(secret), Details: details,
+		Kind: api.ApprovalTargetKindSecret, Label: secretEvidenceLabel(secret), Details: details,
 	}}}
 }
 

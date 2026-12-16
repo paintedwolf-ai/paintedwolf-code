@@ -35,7 +35,7 @@ func secretCard(t *testing.T, screen *hitl.SecretScreen, offers ...hitl.Approval
 		}},
 	}
 	plan, err := hitl.CompileCheckpointApprovalPlan(hitl.CheckpointRequest{
-		ProposedAction: &action, Decision: decision, SecretScreen: screen, GrantOffers: offers,
+		ProposedAction: &action, Decision: decision, Payload: screen, GrantOffers: offers,
 		Title: "Fixture",
 	})
 	testutil.FailErr(t, "CompileCheckpointApprovalPlan", err)

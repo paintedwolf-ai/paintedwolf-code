@@ -136,15 +136,14 @@ func (c Config) validateAskAllowed() error {
 		if c.Lifecycle[tool] == LifecycleJournaledMutation {
 			return fmt.Errorf("ask_allowed: %s has a protected effect", tool)
 		}
-		if tool == "command" {
+		if slices.Contains(c.ToolClasses["ask_read_only_surface"], tool) {
 			continue
 		}
 		if slices.Contains(c.SpawnsProcess, tool) {
 			return fmt.Errorf("ask_allowed: %s has a protected effect", tool)
 		}
 		for _, capability := range c.ExecutionCapabilities[tool] {
-			switch capability {
-			case "file_change", "write_root", "process_control", "credential_store", "host_execution":
+			if executionCapabilities[capability].protected {
 				return fmt.Errorf("ask_allowed: %s has protected capability %s", tool, capability)
 			}
 		}
@@ -154,8 +153,8 @@ func (c Config) validateAskAllowed() error {
 
 // ToolContractRows returns the exact sorted runtime contract table.
 func (c Config) ToolContractRows() []ToolContractRow {
-	chunkable := make(map[string]bool, len(c.ChunkablePayload))
-	for _, tool := range c.ChunkablePayload {
+	chunkable := make(map[string]bool, len(c.Properties.ChunkablePayload))
+	for _, tool := range c.Properties.ChunkablePayload {
 		chunkable[strings.TrimSpace(tool)] = true
 	}
 	neutral := make(map[string]bool, len(c.SurveyNeutral))
@@ -196,6 +195,10 @@ func (c Config) ToolContractRows() []ToolContractRow {
 
 			SecretReferenceSurface: strings.TrimSpace(c.SecretReferenceSurface[tool]),
 			SecretReferenceArgs:    append([]string(nil), c.SecretReferenceArgs[tool]...),
+			PaginatedArguments:     append([]string(nil), c.Properties.PaginatedArguments[tool]...),
+			KeystrokeArg:           strings.TrimSpace(c.Properties.KeystrokeArg[tool]),
+			DisplayOnlyArgs:        append([]string(nil), c.Properties.DisplayOnlyArgs[tool]...),
+			ProgramResultVersion:   c.Properties.ProgramResultVersion[tool],
 		})
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Tool < rows[j].Tool })
@@ -233,4 +236,91 @@ type ToolContractRow struct {
 	SecretReferenceSurface string
 	// SecretReferenceArgs names the value slots resolved when SecretReferenceSurface is SecretSurfaceFile.
 	SecretReferenceArgs []string
+	// PaginatedArguments names pagination arguments checked on unpaginated survey overflow.
+	PaginatedArguments []string
+	// KeystrokeArg names the argument carrying terminal keystrokes for decoding and masking.
+	KeystrokeArg string
+	// DisplayOnlyArgs names arguments omitted from invocation argument digests.
+	DisplayOnlyArgs []string
+	// ProgramResultVersion names a non-default command-program result version emitted by a tool.
+	ProgramResultVersion int
+}
+
+// ValidateToolClasses checks each tool_classes list: a snake_case class name
+// and unique, known members.
+func (c Config) ValidateToolClasses(known func(string) bool) error {
+	for _, class := range c.ToolClassNames() {
+		if !snakeCaseName(class) {
+			return fmt.Errorf("tool_classes: class name %q is not snake_case", class)
+		}
+		if len(c.ToolClasses[class]) == 0 {
+			return fmt.Errorf("tool_classes: class %s lists no tools", class)
+		}
+		if err := validateToolList("tool_classes."+class, c.ToolClasses[class], known); err != nil {
+			return err
+		}
+	}
+	return c.validateExecutionReceipts()
+}
+
+// ValidateRetiredToolClasses requires each retired_tool_classes entry to name
+// a retired tool with no live row, and declared classes.
+func (c Config) ValidateRetiredToolClasses(retired, known func(string) bool) error {
+	for tool, classes := range c.RetiredToolClasses {
+		if !retired(tool) || known(tool) {
+			return fmt.Errorf("retired_tool_classes: %s is not a retired tool without a live row", tool)
+		}
+		for _, class := range classes {
+			if _, ok := c.ToolClasses[class]; !ok {
+				return fmt.Errorf("retired_tool_classes.%s: unknown class %q", tool, class)
+			}
+		}
+	}
+	return nil
+}
+
+// validateExecutionReceipts requires every execution_receipt tool to start a
+// host process or poll work one started: a receipt row reports a program run.
+// A spawning tool need not produce one; renderers and page tools spawn
+// helpers without running the caller's program.
+func (c Config) validateExecutionReceipts() error {
+	for _, tool := range c.ToolClasses["execution_receipt"] {
+		if !slices.Contains(c.SpawnsProcess, tool) && !slices.Contains(c.ToolClasses["polls_work"], tool) {
+			return fmt.Errorf("tool_classes.execution_receipt: %s neither spawns a process nor polls work", tool)
+		}
+	}
+	return nil
+}
+
+// ToolClassNames returns the declared tool classes, sorted.
+func (c Config) ToolClassNames() []string {
+	out := make([]string, 0, len(c.ToolClasses))
+	for class := range c.ToolClasses {
+		out = append(out, class)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ToolClassesOf returns the sorted classes that list tool.
+func (c Config) ToolClassesOf(tool string) []string {
+	var out []string
+	for _, class := range c.ToolClassNames() {
+		if slices.ContainsFunc(c.ToolClasses[class], func(member string) bool { return strings.TrimSpace(member) == tool }) {
+			out = append(out, class)
+		}
+	}
+	return out
+}
+
+func snakeCaseName(name string) bool {
+	if name == "" || name[0] == '_' || name[len(name)-1] == '_' {
+		return false
+	}
+	for _, r := range name {
+		if (r < 'a' || r > 'z') && r != '_' {
+			return false
+		}
+	}
+	return true
 }

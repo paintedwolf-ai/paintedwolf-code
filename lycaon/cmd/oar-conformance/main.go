@@ -30,7 +30,10 @@ func main() {
 	if dir == "" {
 		dir = oar.FindCorpusDir("")
 	}
-	if code := auditDeclarationReferences(os.Stderr, oar.AuditDeclarationReferences); code != 0 {
+	if code := verifyInstalledHostBindings(os.Stderr, func() error {
+		_, err := oar.HostBindings(oar.InstalledEngineDeclaration())
+		return err
+	}); code != 0 {
 		os.Exit(code)
 	}
 	outcomes, err := oar.RunCorpusDir(context.Background(), dir)
@@ -72,19 +75,11 @@ func main() {
 	}
 }
 
-// auditDeclarationReferences enforces the structural invariant that every
-// declared host fact has a reference outside the declaration and projection
-// plumbing, reporting violations and returning the process exit code.
-func auditDeclarationReferences(report io.Writer, audit func() ([]string, error)) int {
-	unreferenced, err := audit()
-	if err != nil {
-		fmt.Fprintf(report, "oar-conformance: declaration reference audit: %v\n", err)
-		return 2
-	}
-	for _, name := range unreferenced {
-		fmt.Fprintf(report, "oar-conformance: declared fact %q has no reference outside declaration plumbing\n", name)
-	}
-	if len(unreferenced) != 0 {
+// verifyInstalledHostBindings enforces that every declared host fact and
+// observation function resolves to a validated typed binding.
+func verifyInstalledHostBindings(report io.Writer, check func() error) int {
+	if err := check(); err != nil {
+		fmt.Fprintf(report, "oar-conformance: host bindings: %v\n", err)
 		return 1
 	}
 	return 0

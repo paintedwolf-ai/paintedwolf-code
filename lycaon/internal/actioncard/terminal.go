@@ -3,17 +3,13 @@ package actioncard
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func init() {
-	register(terminalResult, "terminal_open", "terminal_send", "terminal_read", "terminal_snapshot", "terminal_close")
-}
-
-// terminalStep names each terminal tool in a session's step sequence.
-var terminalStep = map[string]string{
-	"terminal_open": "open", "terminal_send": "send", "terminal_read": "read",
-	"terminal_snapshot": "snapshot", "terminal_close": "close",
+	register(terminalResult, toolcontract.ToolsByOwner(toolcontract.OwnerTerminals)...)
 }
 
 // terminalResult describes one call of a terminal session. Calls on one
@@ -24,17 +20,13 @@ func terminalResult(in ResultInput) Parts {
 	if command, ok := result.ToolArgs["command"].(string); ok && strings.TrimSpace(command) != "" {
 		parts.Ran = command
 	}
-	step := terminalStep[result.Tool]
+	step := toolpresentation.SessionStep(result.Tool)
 	parts.Facts = append(parts.Facts, api.ActionFact{Kind: api.ActionFactSteps, Count: 1, Unit: "actions", Sequence: []string{step}})
-	switch {
-	case resultStatus(result) == statusError:
+	parts.RequireStatedResult = true
+	if resultStatus(result) == statusError {
 		parts.Row = []api.ActionFactKind{api.ActionFactResult}
-	case result.Tool == "terminal_close":
-		parts.Facts = append(parts.Facts, resultFact("completed"))
+	} else {
 		parts.Row = []api.ActionFactKind{api.ActionFactResult, api.ActionFactSteps}
-	default:
-		parts.Facts = append(parts.Facts, processFact("running"))
-		parts.Row = []api.ActionFactKind{api.ActionFactSteps}
 	}
 	if handle := terminalHandle(result); handle != "" {
 		parts.Opener = &api.ActionOpener{Kind: "terminal", ProcessHandle: handle}

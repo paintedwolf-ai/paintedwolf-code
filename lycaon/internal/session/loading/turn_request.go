@@ -26,7 +26,7 @@ func (m *Service) ResolvedRequest(ctx context.Context, sess *api.Session) (workf
 // the request it continues has no decision yet: a workflow started from a
 // slash command, or a user turn the host parked before any model call.
 func (m *Service) Request(ctx context.Context, in promptinput.Input, history []api.Message, openingMessageID string, resolvedRequest workflowfacts.ResolvedWorkflowRequest) (string, string, bool) {
-	if in.HostSignal == nil {
+	if !in.IsHostTurn() {
 		if text := in.UserInstruction(); text != "" {
 			if strings.TrimSpace(openingMessageID) == "" {
 				openingMessageID = NewestUserMessageID(history)

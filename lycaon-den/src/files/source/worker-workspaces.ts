@@ -9,6 +9,7 @@ import type {
   WorkerWorkspaceRoot,
   WorkerWorkspaceState,
 } from "../../api/types.ts";
+import { WORKER_WORKSPACE_CHANGE_KIND, WORKER_WORKSPACE_STATE } from "../../api/vocab.generated.ts";
 
 export type WorkerFileChangeFact = {
   workerChange?: WorkerWorkspaceChangeKind;
@@ -185,7 +186,7 @@ export function recordWorkerWorkspaces(
       changed = true;
     }
     if (
-      ws.state !== "ready" ||
+      ws.state !== WORKER_WORKSPACE_STATE.READY ||
       (prev &&
         (prev.incarnation !== ws.incarnation ||
           prev.changes_unavailable !== ws.changes_unavailable ||
@@ -442,36 +443,44 @@ export function workerWorkspaceLabel(
 /** Full state copy for non-ready workspace rows (aria-label, data-tip, and banner). */
 export function workerWorkspaceStateCopy(state: WorkerWorkspaceState | undefined): string {
   switch (state) {
-    case "preparing":
+    case WORKER_WORKSPACE_STATE.PREPARING:
       return "Preparing workspace";
-    case "recovering":
+    case WORKER_WORKSPACE_STATE.RECOVERING:
       return "Recovering workspace";
-    case "volume_unavailable":
+    case WORKER_WORKSPACE_STATE.VOLUME_UNAVAILABLE:
       return "Drive not connected";
-    case "cleared":
+    case WORKER_WORKSPACE_STATE.CLEARED:
       return "Cleared to save space";
-    case "gone":
+    case WORKER_WORKSPACE_STATE.GONE:
       return "No longer available";
-    default:
+    case WORKER_WORKSPACE_STATE.READY:
+    case undefined:
       return "";
+    default:
+      state satisfies never;
+      return "Workspace state unknown";
   }
 }
 
 /** Compact visible state copy for narrow workspace tree rows (full copy stays in aria-label / data-tip). */
 export function workerWorkspaceShortStateCopy(state: WorkerWorkspaceState | undefined): string {
   switch (state) {
-    case "preparing":
+    case WORKER_WORKSPACE_STATE.PREPARING:
       return "Preparing";
-    case "recovering":
+    case WORKER_WORKSPACE_STATE.RECOVERING:
       return "Recovering";
-    case "volume_unavailable":
+    case WORKER_WORKSPACE_STATE.VOLUME_UNAVAILABLE:
       return "Not connected";
-    case "cleared":
+    case WORKER_WORKSPACE_STATE.CLEARED:
       return "Cleared";
-    case "gone":
+    case WORKER_WORKSPACE_STATE.GONE:
       return "Unavailable";
-    default:
+    case WORKER_WORKSPACE_STATE.READY:
+    case undefined:
       return "";
+    default:
+      state satisfies never;
+      return "Unknown";
   }
 }
 
@@ -497,11 +506,11 @@ export function workerDocumentChangeStatusCopy(args: {
   workspaceState?: WorkerWorkspaceState;
   hasFault?: boolean;
 }): string {
-  if (args.hasFault || (args.workspaceState && args.workspaceState !== "ready")) {
+  if (args.hasFault || (args.workspaceState && args.workspaceState !== WORKER_WORKSPACE_STATE.READY)) {
     return "";
   }
   if (args.changesUnavailable) return "Change status unavailable";
-  if (args.workerChange === "renamed" && args.renamedFrom?.trim()) {
+  if (args.workerChange === WORKER_WORKSPACE_CHANGE_KIND.RENAMED && args.renamedFrom?.trim()) {
     return `Renamed from ${args.renamedFrom.trim()}`;
   }
   if (args.workerChange) return "Changed in this workspace";
@@ -525,8 +534,8 @@ export function workerChangeAccessibleLabel(
   renamedFrom: string | undefined,
   containsChanges: boolean | undefined,
 ): string {
-  if (changeKind === "added") return "added";
-  if (changeKind === "changed") return "changed";
+  if (changeKind === WORKER_WORKSPACE_CHANGE_KIND.ADDED) return "added";
+  if (changeKind === WORKER_WORKSPACE_CHANGE_KIND.CHANGED) return "changed";
   if (changeKind === "renamed") {
     return renamedFrom?.trim() ? `renamed from ${renamedFrom.trim()}` : "renamed";
   }

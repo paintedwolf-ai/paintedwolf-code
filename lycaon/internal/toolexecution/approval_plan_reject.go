@@ -1,17 +1,16 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/toolprofiles"
-
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // ApprovalPlanInvalid reports a malformed host approval plan.
@@ -32,9 +31,9 @@ func (e *Approvals) rejectApprovalErr(
 	return err
 }
 
-func isolationCheckpointReject(deniedCode string, final *hitl.CheckpointResponse) *toolrejection.ToolReject {
+func isolationCheckpointReject(deniedCode policycode.Code, final *hitl.CheckpointResponse) *toolrejection.ToolReject {
 	if final == nil {
-		return &toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable, Data: map[string]any{
+		return &toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{
 			"reason": "capability approval returned no decision",
 		}}
 	}
@@ -45,9 +44,74 @@ func isolationCheckpointReject(deniedCode string, final *hitl.CheckpointResponse
 		}
 		return reject
 	}
-	return &toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable, Data: map[string]any{
+	return &toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{
 		"reason": "capability approval ended with status " + string(final.Status),
 	}}
+}
+
+// checkPolicyDecision requires an installed policy engine to return a non-nil
+// decision with exactly one invocation disposition (Allowed, Blocked, or
+// RequiresApproval) and validates any blocked refusal before denial audit or
+// rendering.
+func (e *Approvals) checkPolicyDecision(
+	ctx context.Context,
+	eval platform.PolicyContext,
+	decision *platform.PolicyDecision,
+) error {
+	if !validInvocationPolicyDecision(decision) {
+		return &toolprofiles.InvalidPolicyDecisionError{Tool: eval.ToolName, ProfileID: eval.ProfileID}
+	}
+	if decision.Blocked {
+		return e.rejectBlockedDecision(ctx, eval, decision, decision.Approval)
+	}
+	return nil
+}
+
+// checkProgramEntryPolicyDecision validates a program-entry profile decision,
+// requiring an explicit Allowed disposition once any block has been handled.
+func (e *Approvals) checkProgramEntryPolicyDecision(
+	ctx context.Context,
+	eval platform.PolicyContext,
+	decision *platform.PolicyDecision,
+) error {
+	if err := e.checkPolicyDecision(ctx, eval, decision); err != nil {
+		return err
+	}
+	if !decision.Allowed {
+		return &toolprofiles.InvalidPolicyDecisionError{Tool: eval.ToolName, ProfileID: eval.ProfileID}
+	}
+	return nil
+}
+
+func validInvocationPolicyDecision(decision *platform.PolicyDecision) bool {
+	if decision == nil {
+		return false
+	}
+	dispositions := 0
+	if decision.Allowed {
+		dispositions++
+	}
+	if decision.Blocked {
+		dispositions++
+	}
+	if decision.RequiresApproval {
+		dispositions++
+	}
+	return dispositions == 1
+}
+
+func (e *Approvals) rejectBlockedDecision(
+	ctx context.Context,
+	eval platform.PolicyContext,
+	decision *platform.PolicyDecision,
+	approval *hitl.ApprovalResult,
+) error {
+	reject, err := toolprofiles.PolicyBlockReject(decision, eval.ToolName, eval.ProfileID)
+	if err != nil {
+		return err
+	}
+	e.recordToolDenied(ctx, eval, decision, approval)
+	return e.Rejections.rejectBeforeInvoke(ctx, eval.ToolName, eval.ProfileID, eval.ToolArgs, reject)
 }
 
 func (e *Approvals) rejectBoundaryPolicyDeny(
@@ -62,11 +126,9 @@ func (e *Approvals) rejectBoundaryPolicyDeny(
 		ProjectID: tc.Identity.ProjectID, ProjectDir: tc.ActiveRootPath(),
 		SessionID: tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
 	}
-	decision := &platform.PolicyDecision{
-		Blocked: true, RejectCode: approval.DenyCode,
-		RejectData: denyRejectData(eval, approval), BlockReason: approval.DenyCode,
-		Approval: approval,
+	decision, err := ruleDenyDecision(eval, approval)
+	if err != nil {
+		return err
 	}
-	e.recordToolDenied(ctx, eval, decision, approval)
-	return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, toolprofiles.PolicyBlockReject(decision, tool, tc.Identity.Agent))
+	return e.rejectBlockedDecision(ctx, eval, decision, approval)
 }

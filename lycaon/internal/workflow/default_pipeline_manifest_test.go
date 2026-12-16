@@ -16,7 +16,7 @@ func TestBugbashManifestBindsAndAdvances(t *testing.T) {
 	testutil.FailErr(t, "conditions.NewDefaultRegistry failed", err)
 	manifests, err := workflowdef.RegistryFromDirs("")
 	testutil.FailErr(t, "RegistryFromDirs failed", err)
-	manifest, err := manifests.Get("bugbash", "1.1.0")
+	manifest, err := manifests.Get("bugbash", "1.1.1")
 	testutil.FailErr(t, "manifests.Get failed", err)
 
 	wantBinds := map[string]string{
@@ -53,7 +53,7 @@ func TestBugbashManifestBindsAndAdvances(t *testing.T) {
 	mgr.SetConditionRegistry(reg)
 	mgr.Resolver.Overlay = manifests
 	ctx := context.Background()
-	run, err := startRun(ctx, mgr, "sess-1", "bugbash", "1.1.0")
+	run, err := startRun(ctx, mgr, "sess-1", "bugbash", "1.1.1")
 	testutil.FailErr(t, "startRun failed", err)
 	if run.CurrentPhase != "hunt" {
 		t.Fatalf("phase = %q want hunt", run.CurrentPhase)
@@ -129,7 +129,7 @@ func TestBugbashApprovedBlueprintRunsImplementChildAndCompletes(t *testing.T) {
 	setTestRegistry(t, mgr, blueprintMgr, deps)
 	ctx := workflowCaller(t, repositories)
 
-	parent, err := startRun(ctx, mgr, "sess-1", "bugbash", "1.1.0")
+	parent, err := startRun(ctx, mgr, "sess-1", "bugbash", "1.1.1")
 	testutil.FailErr(t, "start bugbash", err)
 	for _, stage := range []string{"hunt_correctness", "hunt_edges", "hunt_races", "triage"} {
 		testutil.FailErr(t, "complete topology stage "+stage, mgr.Phases.MarkTopologyStageComplete(ctx, parent.ID, stage, stage+" complete", ""))
@@ -161,8 +161,8 @@ func TestBugbashApprovedBlueprintRunsImplementChildAndCompletes(t *testing.T) {
 	if !ok || blueprintRow.Blueprint == nil {
 		t.Fatal("expected Blueprint transcript while child runs")
 	}
-	if blueprintRow.Blueprint.PhaseLabel != "fix" {
-		t.Fatalf("Blueprint phase label = %q want parent phase %q", blueprintRow.Blueprint.PhaseLabel, parent.CurrentPhase)
+	if fix, _ := bugbashPhase(t, "fix"); blueprintRow.Blueprint.PhaseLabel != fix.ActivityLabel {
+		t.Fatalf("Blueprint phase label = %q want the fix phase's activity label %q", blueprintRow.Blueprint.PhaseLabel, fix.ActivityLabel)
 	}
 	testutil.FailErr(t, "orient implement child", mgr.Fanout.RecordBoardOrientReady(ctx, child.SessionID, "test-orient"))
 	child, err = mgr.Store.Runs.Get(ctx, child.ID)
@@ -186,9 +186,23 @@ func TestBugbashApprovedBlueprintRunsImplementChildAndCompletes(t *testing.T) {
 	msgs, err = mgr.TranscriptStore.GetMessages(ctx, parent.SessionID)
 	testutil.FailErr(t, "get completed Blueprint transcript", err)
 	blueprintRow, ok = findBlueprintTranscriptMessage(msgs, parent.BlueprintPath)
-	if !ok || blueprintRow.Blueprint == nil || blueprintRow.Blueprint.PhaseLabel != "Done" {
-		t.Fatalf("completed Blueprint transcript = %+v want Done", blueprintRow.Blueprint)
+	done, _ := bugbashPhase(t, "done")
+	if !ok || blueprintRow.Blueprint == nil || blueprintRow.Blueprint.PhaseLabel != done.ActivityLabel {
+		t.Fatalf("completed Blueprint transcript = %+v want %q", blueprintRow.Blueprint, done.ActivityLabel)
 	}
+}
+
+func bugbashPhase(t *testing.T, id string) (workflowdef.PhaseDef, bool) {
+	t.Helper()
+	reg, err := workflowdef.RegistryFromDirs("")
+	testutil.FailErr(t, "load workflow registry", err)
+	for _, m := range reg.All() {
+		if m.ID == "bugbash" {
+			return m.PhaseByID(id)
+		}
+	}
+	t.Fatal("bugbash manifest not found")
+	return workflowdef.PhaseDef{}, false
 }
 
 func findBlueprintTranscriptMessage(messages []api.Message, path string) (api.Message, bool) {

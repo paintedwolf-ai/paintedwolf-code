@@ -1,4 +1,6 @@
+import { WATCH_CONDITION_KIND } from "../api/vocab.generated.ts";
 import { LycaonApiError } from "../api/http.ts";
+import { watchTimerSchedule } from "./watch-timer-schedule.ts";
 import type {
   StandingWatch,
   WatchCalendarSchedule,
@@ -10,15 +12,18 @@ export const DEFAULT_RUN_SPEND_LIMIT_NANO_USD = 2_000_000_000;
 export const DEFAULT_DAILY_RUN_CAP = 8;
 export const DEFAULT_MIN_GAP_MINUTES = 15;
 
-const WEEKDAY_LABELS: Record<string, string> = {
-  monday: "Monday",
-  tuesday: "Tuesday",
-  wednesday: "Wednesday",
-  thursday: "Thursday",
-  friday: "Friday",
-  saturday: "Saturday",
-  sunday: "Sunday",
-};
+// Calendar wire days are the lowercase English weekday names, independent
+// of the viewer's locale. Derive labels from the same calendar as preview.
+const weekdayFormat = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long" });
+const weekdayLabels = new Map<string, string>();
+for (let day = 1; day <= 7; day++) {
+  const label = weekdayFormat.format(Date.UTC(1970, 0, day));
+  weekdayLabels.set(label.toLowerCase(), label);
+}
+
+export function isCalendarWeekday(day: string): boolean {
+  return weekdayLabels.has(day);
+}
 
 export function viewerTimeZone(): string {
   try {
@@ -65,7 +70,7 @@ function formatCalendarSchedule(
   } else if (cal.days.includes("weekdays")) {
     daysLabel = "Weekdays";
   } else if (cal.days.length > 0) {
-    daysLabel = cal.days.map((d) => WEEKDAY_LABELS[d] ?? d).join(", ");
+    daysLabel = cal.days.map((d) => weekdayLabels.get(d) ?? d).join(", ");
   }
   const timesLabel = cal.times.join(", ");
   const zoneSuffix = timeZone?.trim() ? ` (${timeZone.trim()})` : "";
@@ -78,56 +83,60 @@ function formatWatchCondition(
 ): string {
   const tz = opts?.timeZone?.trim();
   switch (cond.kind) {
-    case "timer": {
-      if (cond.calendar) return formatCalendarSchedule(cond.calendar, tz);
-      if (cond.every_minutes != null && cond.every_minutes > 0) {
-        return formatEveryMinutes(cond.every_minutes);
-      }
-      if (cond.at) {
-        const suffix = tz ? ` (${tz})` : "";
-        return `At ${cond.at.replace("T", " ")}${suffix}`;
-      }
-      if (cond.delay_ms != null && cond.delay_ms > 0) {
-        if (cond.delay_ms % 60_000 === 0) {
-          const mins = cond.delay_ms / 60_000;
-          return opts?.repeat
-            ? formatEveryMinutes(mins)
-            : mins === 1
-              ? "In 1 minute"
-              : `In ${mins} minutes`;
+    case WATCH_CONDITION_KIND.TIMER: {
+      const schedule = watchTimerSchedule(cond);
+      switch (schedule.mode) {
+        case "calendar":
+          return formatCalendarSchedule(schedule.calendar, tz);
+        case "every":
+          return formatEveryMinutes(schedule.everyMinutes);
+        case "at": {
+          const suffix = tz ? ` (${tz})` : "";
+          return `At ${schedule.at.replace("T", " ")}${suffix}`;
         }
-        const secs = Math.round(cond.delay_ms / 1_000);
-        return opts?.repeat ? `Every ${secs}s` : `In ${secs}s`;
+        case "delay": {
+          if (schedule.delayMs % 60_000 === 0) {
+            const mins = schedule.delayMs / 60_000;
+            return opts?.repeat
+              ? formatEveryMinutes(mins)
+              : mins === 1
+                ? "In 1 minute"
+                : `In ${mins} minutes`;
+          }
+          const secs = Math.round(schedule.delayMs / 1_000);
+          return opts?.repeat ? `Every ${secs}s` : `In ${secs}s`;
+        }
+        case "unknown":
+          return "Timer";
       }
-      return "Timer";
     }
-    case "git_ref":
+    case WATCH_CONDITION_KIND.GIT_REF:
       return `When \`${cond.ref ?? "HEAD"}\` changes`;
-    case "file_change":
+    case WATCH_CONDITION_KIND.FILE_CHANGE:
       return `When files in \`${cond.path || "."}\` change`;
-    case "process_done":
+    case WATCH_CONDITION_KIND.PROCESS_DONE:
       return cond.process_id
         ? `When command ${cond.process_id} finishes`
         : "When command finishes";
-    case "process_output":
+    case WATCH_CONDITION_KIND.PROCESS_OUTPUT:
       return cond.process_id
         ? `When command ${cond.process_id} writes output`
         : "When command writes output";
-    case "http_ready":
+    case WATCH_CONDITION_KIND.HTTP_READY:
       return `When ${cond.url ?? "endpoint"} responds`;
-    case "port_ready":
+    case WATCH_CONDITION_KIND.PORT_READY:
       return `When ${cond.host ?? "127.0.0.1"}:${cond.port ?? 0} opens`;
-    case "next_worker_done":
+    case WATCH_CONDITION_KIND.NEXT_WORKER_DONE:
       return "When next worker finishes";
-    case "all_workers_idle":
+    case WATCH_CONDITION_KIND.ALL_WORKERS_IDLE:
       return "When all workers are idle";
-    case "worker_decision_needed":
+    case WATCH_CONDITION_KIND.WORKER_DECISION_NEEDED:
       return "When a worker needs a decision";
-    case "worker_failed":
+    case WATCH_CONDITION_KIND.WORKER_FAILED:
       return "When a worker fails";
-    case "overlay_promote_pending":
+    case WATCH_CONDITION_KIND.OVERLAY_PROMOTE_PENDING:
       return "When worker changes are ready";
-    case "scan_done":
+    case WATCH_CONDITION_KIND.SCAN_DONE:
       return "When scan finishes";
   }
 }

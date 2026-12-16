@@ -61,6 +61,18 @@ func TestScanDeltaPagesRecipientsWithoutDuplicatingWorkflowEvidence(t *testing.T
 
 func TestScanFinishedNotifiesUnwokenWatchSessions(t *testing.T) {
 	setupanchor.Install()
+	terminal := api.CodeScanStatusTerminalValues()
+	if len(terminal) == 0 {
+		t.Fatal("no terminal scan delivery can discharge a wait")
+	}
+	for _, status := range terminal {
+		t.Run(string(status), func(t *testing.T) {
+			verifyScanWake(t, status)
+		})
+	}
+}
+
+func verifyScanWake(t *testing.T, terminal api.CodeScanStatus) {
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
 		LoopWakeDeps: func() loopwake.LoopDeps {
 			return loopwake.LoopDeps{
@@ -101,12 +113,21 @@ func TestScanFinishedNotifiesUnwokenWatchSessions(t *testing.T) {
 			return true
 		},
 	}
+	for _, status := range append(api.CodeScanStatusActiveValues(), "", "future") {
+		scans.Finished(t.Context(), api.CodeScan{ID: "scan-1", Status: status})
+		if !loop.Waits.IsSleeping("sleeping-sess") || len(watched) != 0 {
+			t.Fatalf("scan status %q consumed a wait or notified %v", status, watched)
+		}
+	}
 	scans.Finished(t.Context(), api.CodeScan{
 		ID:            "scan-1",
-		Status:        api.CodeScanStatusComplete,
+		Status:        terminal,
 		Categories:    []api.ScanCategory{"security"},
 		FindingsCount: 2,
 	})
+	if loop.Waits.IsSleeping("sleeping-sess") {
+		t.Fatal("terminal delivery left the subscribed session asleep")
+	}
 	if !reflect.DeepEqual(watched, []string{"watch-sess"}) {
 		t.Fatalf("watched scan sessions = %v, want [watch-sess]", watched)
 	}

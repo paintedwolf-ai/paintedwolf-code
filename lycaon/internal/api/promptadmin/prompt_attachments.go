@@ -214,7 +214,7 @@ func (s *Submission) preparePromptAdmission(
 			s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "Recovery cannot add attachments, references, or secrets; send them as a new message")
 			return promptAdmission{}, false
 		}
-		return promptAdmission{input: promptinput.Input{Text: text, Recovery: req.Recovery, RecoveryContinuationID: req.RecoveryContinuationID}}, true
+		return promptAdmission{input: promptinput.Input{TurnKind: promptinput.TurnRecovery, Text: text, Recovery: req.Recovery, RecoveryContinuationID: req.RecoveryContinuationID}}, true
 	}
 
 	caps := s.Caps
@@ -277,7 +277,8 @@ func (s *Submission) preparePromptAdmission(
 
 	return promptAdmission{
 		input: promptinput.Input{
-			Text: text, ArtifactIDs: artifactIDs, Recovery: req.Recovery, RecoveryContinuationID: req.RecoveryContinuationID,
+			TurnKind: promptinput.TurnUser,
+			Text:     text, ArtifactIDs: artifactIDs, RecoveryContinuationID: req.RecoveryContinuationID,
 			SourceContext: refResult.SourceContext(),
 			ContentParts:  PromptContentParts(userProse, ingested.Parts, refResult.Parts, secretParts),
 		},
@@ -337,41 +338,13 @@ func PromptContentParts(prose string, attachments, references []promptattach.Fra
 		Origin:    wire.MessageOriginHost,
 		Authority: wire.ContentAuthoritySystem,
 		TrustTier: wire.ContentTrustTierTrusted,
-		Source:    promptattach.SubjectBindingSource,
+		Source:    wire.ContentSourceAttachmentSubjectBinding,
 	})
 	for _, framed := range attachments {
-		parts = append(parts, wire.MessageContentPart{
-			Content:    strings.TrimSpace(framed.Fence),
-			Origin:     wire.MessageOriginAttachment,
-			Authority:  wire.ContentAuthorityNone,
-			TrustTier:  wire.ContentTrustTierUntrusted,
-			Source:     strings.TrimSpace(framed.Source),
-			MediaType:  strings.TrimSpace(framed.MediaType),
-			BlobID:     strings.TrimSpace(framed.BlobID),
-			ArtifactID: framed.ArtifactID,
-			Path:       strings.TrimSpace(framed.Path),
-			SizeBytes:  framed.SizeBytes,
-		})
+		parts = append(parts, framedContentPart(framed, wire.MessageOriginAttachment))
 	}
 	for _, framed := range references {
-		parts = append(parts, wire.MessageContentPart{
-			Content:         strings.TrimSpace(framed.Fence),
-			Origin:          wire.MessageOriginRetrieval,
-			Authority:       wire.ContentAuthorityNone,
-			TrustTier:       wire.ContentTrustTierUntrusted,
-			Source:          strings.TrimSpace(framed.Source),
-			MediaType:       strings.TrimSpace(framed.MediaType),
-			Path:            strings.TrimSpace(framed.Path),
-			RootID:          strings.TrimSpace(framed.RootID),
-			SizeBytes:       framed.SizeBytes,
-			ReferenceKind:   framed.ReferenceKind,
-			ArtifactID:      framed.ArtifactID,
-			HitKind:         strings.TrimSpace(framed.HitKind),
-			SourceRef:       strings.TrimSpace(framed.SourceRef),
-			SourceSessionID: strings.TrimSpace(framed.SourceSessionID),
-			StartLine:       framed.StartLine,
-			EndLine:         framed.EndLine,
-		})
+		parts = append(parts, framedContentPart(framed, wire.MessageOriginRetrieval))
 	}
 	parts = append(parts, secrets...)
 	return parts
@@ -410,3 +383,26 @@ func (s *Submission) publishAttachmentNotice(ctx context.Context, sessionID stri
 
 // ErrAttachmentScannedNoText marks attachments without extractable text.
 var ErrAttachmentScannedNoText error = noticeerr.NewSentinel("attachment_scanned_no_text", wire.NoticeCodeAttachmentScannedNoText)
+
+func framedContentPart(framed promptattach.FramedPart, origin wire.MessageOrigin) wire.MessageContentPart {
+	return wire.MessageContentPart{
+		Content:         strings.TrimSpace(framed.Fence),
+		Origin:          origin,
+		Authority:       wire.ContentAuthorityNone,
+		TrustTier:       wire.ContentTrustTierUntrusted,
+		Source:          strings.TrimSpace(framed.Source),
+		MediaType:       strings.TrimSpace(framed.MediaType),
+		AttachmentKind:  framed.AttachmentKind,
+		BlobID:          strings.TrimSpace(framed.BlobID),
+		Path:            strings.TrimSpace(framed.Path),
+		RootID:          strings.TrimSpace(framed.RootID),
+		SizeBytes:       framed.SizeBytes,
+		ReferenceKind:   framed.ReferenceKind,
+		ArtifactID:      framed.ArtifactID,
+		HitKind:         strings.TrimSpace(framed.HitKind),
+		SourceRef:       strings.TrimSpace(framed.SourceRef),
+		SourceSessionID: strings.TrimSpace(framed.SourceSessionID),
+		StartLine:       framed.StartLine,
+		EndLine:         framed.EndLine,
+	}
+}

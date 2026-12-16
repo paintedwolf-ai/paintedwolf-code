@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -221,5 +222,30 @@ func TestCompactionFallsBackInOneMeasurementUnit(t *testing.T) {
 	testutil.FailErr(t, "replacement estimate", err)
 	if got.Method != "estimated" || got.Before != oldEstimate || got.After != newEstimate {
 		t.Fatalf("mixed or unlabeled measurement: %+v", got)
+	}
+}
+
+func TestCompactionTextEncodingRespectsProviderNamespaceScope(t *testing.T) {
+	const model = "accounts/fireworks/models/gpt-oss-120b"
+	if got := compactionTextEncoding(SessionInfo{
+		Model:                  model,
+		ProviderNamespaceKnown: true,
+		ModelIDNamespace:       providerkind.ModelIDNamespaceFireworksAccount,
+	}); got == "" {
+		t.Fatalf("fireworks namespace encoding = %q, want resolved encoding", got)
+	}
+	if got := compactionTextEncoding(SessionInfo{
+		Model:                  model,
+		ProviderNamespaceKnown: true,
+		ModelIDNamespace:       providerkind.ModelIDNamespaceNone,
+	}); got != "" {
+		t.Fatalf("none namespace encoding = %q, want empty (must not inherit fireworks prefix)", got)
+	}
+	if got := compactionTextEncoding(SessionInfo{
+		Model:                  model,
+		ProviderNamespaceKnown: true,
+		ModelIDNamespace:       providerkind.ModelIDNamespaceVendorSlash,
+	}); got != "" {
+		t.Fatalf("foreign vendor_slash namespace encoding = %q, want empty", got)
 	}
 }

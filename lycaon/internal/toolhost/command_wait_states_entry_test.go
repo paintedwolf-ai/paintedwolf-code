@@ -19,10 +19,11 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
@@ -466,7 +467,7 @@ func TestCommandEntryStopEndsTheProgramsBackgroundJobs(t *testing.T) {
 	testutil.FailErr(t, "join the stopped program", err)
 	output, err := f.Background.Output.ReadCommandOutput(t.Context(), f.Session, running.Handle, 0)
 	testutil.FailErr(t, "read the stopped program's result", err)
-	if output.ProgramStopCode != toolrejection.ToolOwnerInterruptedCode || output.TerminationReason != bgprocess.TerminationStoppedByAgent {
+	if output.ProgramStopCode != policycode.ToolOwnerInterrupted.String() || output.TerminationReason != bgprocess.TerminationStoppedByAgent {
 		t.Fatalf("stopped program %+v", output)
 	}
 }

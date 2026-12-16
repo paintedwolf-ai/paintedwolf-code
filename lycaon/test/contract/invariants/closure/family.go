@@ -27,7 +27,7 @@ import (
 )
 
 // Family is the closure rule table.
-var Family = invariants.Family{Name: "closure", Invariants: []invariants.Invariant{
+var Family = invariants.Family{Name: "closure", NeedsTypes: true, Invariants: []invariants.Invariant{
 	{Name: "capture-scripts-name-only-catalog-files", Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files")}, Check: captureScriptsNameOnlyCatalogFiles},
 	{Name: "evidence-producers-match-fingerprint-arms", Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "buildEvidenceRecord")}, Check: evidenceProducersMatchFingerprintArms},
 	{Name: "summarize-caps-are-read", Anchors: []invariants.Anchor{invariants.Decl("internal/summarize", "Caps")}, Exempt: []invariants.Exemption{
@@ -274,10 +274,10 @@ func productCatalog(r *invariants.Run) []api.WorkflowSummary {
 // The launch workflows are catalog-visible with their triggers; implement,
 // which only session creation attaches, is not offered.
 func launchWorkflowsAreInTheProductCatalog(r *invariants.Run) {
-	if m, ok := manifests(r)["bugbash@1.1.0"]; !ok {
-		r.Report("bugbash@1.1.0 is not bundled")
+	if m, ok := manifests(r)["bugbash@1.1.1"]; !ok {
+		r.Report("bugbash@1.1.1 is not bundled")
 	} else if s := m.Summary(); m.Topology != "bugbash" || !m.IsCatalogVisible() || s.Topology != "bugbash" || s.Trigger != "/bugbash" {
-		r.Report("bugbash@1.1.0: topology %q, visible %t, summary %+v; want topology bugbash, visible, trigger /bugbash", m.Topology, m.IsCatalogVisible(), s)
+		r.Report("bugbash@1.1.1: topology %q, visible %t, summary %+v; want topology bugbash, visible, trigger /bugbash", m.Topology, m.IsCatalogVisible(), s)
 	}
 	want := map[string]string{"bugbash": "/bugbash", "options": "/options", "plan": ""}
 	for _, row := range productCatalog(r) {

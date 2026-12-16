@@ -14,34 +14,31 @@ independently verifies:
 """
 
 import argparse
-import hashlib
-import http.server
 import json
 import os
 import platform
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import urllib.error
 import urllib.request
+
+sys.path.insert(0, str(os.path.dirname(os.path.abspath(__file__))))
+from pathlib import Path
+
+ROOT = str(Path(__file__).resolve().parents[3])
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from scripts.harness.workflow_requests import done_phase, workflow_request
+import qual_runtime
+from qual_runtime import free_port, sha256_file
+from qual_wire import ApiRequestError, CHECKPOINT_PENDING_STATUSES, SESSION_PREPARING_CODE
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
-from pathlib import Path
-
-def sha256_file(p: Path) -> str:
-    return hashlib.sha256(p.read_bytes()).hexdigest()
-
-
-def free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
 
 def parse_execution_response(text: str) -> dict | None:
     for candidate in (text, *text.splitlines()):
@@ -57,108 +54,11 @@ def parse_execution_response(text: str) -> dict | None:
 
 
 def start_deterministic_provider(req_log_path: Path, tool_result_path: Path):
-    """Start a local loopback Ollama-compatible /api/chat + /api/show server."""
-    state = {"calls": 0, "tool_results": []}
-    lock = threading.Lock()
-
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def log_message(self, fmt, *args):
-            pass
-
-        def do_GET(self):
-            if self.path.endswith("/api/tags"):
-                resp = {"models": [{"name": "qual-deterministic", "model": "qual-deterministic"}]}
-            elif self.path.endswith("/v1/models") or self.path.endswith("/models"):
-                resp = {"object": "list", "data": [{"id": "qual-deterministic", "object": "model"}]}
-            else:
-                resp = {"status": "ok"}
-            payload = json.dumps(resp).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
-
-        def do_POST(self):
-            length = int(self.headers.get("Content-Length", "0"))
-            raw = self.rfile.read(length) if length > 0 else b"{}"
-            try:
-                body = json.loads(raw.decode("utf-8"))
-            except Exception:
-                body = {"raw": raw.decode("utf-8", errors="replace")}
-
-            if self.path.endswith("/api/show"):
-                resp = {
-                    "capabilities": ["completion", "tools"],
-                    "model_info": {
-                        "general.context_length": 65536,
-                        "qwen3.context_length": 65536,
-                    },
-                }
-                payload = json.dumps(resp).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
-                return
-
-            if self.path.endswith("/api/chat"):
-                with lock:
-                    state["calls"] += 1
-                    with req_log_path.open("a", encoding="utf-8") as f:
-                        f.write(json.dumps(body, sort_keys=True) + "\n")
-                    messages = body.get("messages") or []
-                    tool_msgs = [m for m in messages if m.get("role") == "tool"]
-                    if not tool_msgs:
-                        chunk = {
-                            "message": {
-                                "role": "assistant",
-                                "content": "",
-                                "tool_calls": [
-                                    {
-                                        "function": {
-                                            "name": "python",
-                                            "arguments": {"script": "workbook.py"},
-                                        }
-                                    }
-                                ],
-                            },
-                            "done": True,
-                            "prompt_eval_count": 120,
-                            "eval_count": 16,
-                        }
-                    else:
-                        content = str(tool_msgs[-1].get("content") or "")
-                        state["tool_results"].append(content)
-                        if parse_execution_response(content) is not None:
-                            tool_result_path.write_text(content, encoding="utf-8")
-                        chunk = {
-                            "message": {
-                                "role": "assistant",
-                                "content": "Workbook generated and verified.",
-                            },
-                            "done": True,
-                            "prompt_eval_count": 240,
-                            "eval_count": 8,
-                        }
-
-                payload = (json.dumps(chunk) + "\n").encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/x-ndjson")
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
-                return
-
-            self.send_response(404)
-            self.end_headers()
-
-    port = free_port()
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    t = threading.Thread(target=srv.serve_forever, daemon=True)
-    t.start()
-    return srv, port, state
+    return qual_runtime.start_provider(
+        req_log_path, tool_result_path, script="workbook.py",
+        completion="Workbook generated and verified.", eval_count=8,
+        execution_parser=parse_execution_response,
+    )
 
 
 class PwClient:
@@ -191,7 +91,7 @@ class PwClient:
         except urllib.error.HTTPError as e:
             with e:
                 err_body = e.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"{method} {path} -> HTTP {e.code}: {err_body}") from e
+            raise ApiRequestError(method, path, e.code, err_body) from e
 
 
 WORKBOOK_WORKFLOW = "portable-python-workbook"
@@ -202,6 +102,7 @@ def stage_workbook_workflow(workspace: Path) -> None:
     """Bind the stock implement profile in the disposable fixture project."""
     workflow_dir = workspace / ".paintedwolf" / "workflows" / WORKBOOK_WORKFLOW
     workflow_dir.mkdir(parents=True)
+    done = done_phase("Workbook verified")
     manifest = {
         "id": WORKBOOK_WORKFLOW,
         "version": WORKBOOK_WORKFLOW_VERSION,
@@ -221,26 +122,19 @@ def stage_workbook_workflow(workspace: Path) -> None:
                 "complete_when": "gates_satisfied",
                 "gates": ["evidence_passed:verify"],
                 "advance": {"when_gate_met": "coordinator"},
-                "next": "done",
+                "next": done["id"],
             },
-            {
-                "id": "done",
-                "activity_label": "Workbook verified",
-                "terminal": True,
-                "complete_when": "orchestration_complete",
-            },
+            done,
         ],
     }
     (workflow_dir / "workflow.yaml").write_text(json.dumps(manifest), encoding="utf-8")
 
 
 def start_workbook_workflow(client: PwClient, session_id: str) -> None:
-    _, run = client.req("POST", f"/v1/sessions/{session_id}/workflow-runs", {
-        "operation_id": str(uuid.uuid4()),
-        "workflow_id": WORKBOOK_WORKFLOW,
-        "workflow_version": WORKBOOK_WORKFLOW_VERSION,
-        "request": "Generate the frozen Portable Python workbook.",
-    })
+    request = workflow_request(
+        WORKBOOK_WORKFLOW, WORKBOOK_WORKFLOW_VERSION, "Generate the frozen Portable Python workbook.",
+    )
+    _, run = client.req("POST", f"/v1/sessions/{session_id}/workflow-runs", request)
     if run.get("current_phase") != "workbook":
         raise AssertionError(f"workbook workflow started in unexpected phase: {run.get('current_phase')}")
 
@@ -419,24 +313,7 @@ def main():
         token = uuid.uuid4().hex + uuid.uuid4().hex
 
         # Minimal clean env with PW_PORTABLE_PYTHON_IMAGE_DIR and PW_PORTABLE_PYTHON_ENGINE_DIR UNSET!
-        env = {
-            "HOME": str(scratch),
-            "PATH": "/usr/bin:/bin",
-            "LYCAON_ADDR": f"127.0.0.1:{pw_port}",
-            "LYCAON_CONFIG_DIR": str(cfg_dir),
-            "LYCAON_ENGINE_ROOT": str(engine_root),
-            "LYCAON_API_TOKEN": token,
-            "LYCAON_DEV": "1",
-            "LYCAON_LLM_DEBUG": "1",
-            "LYCAON_LLM_DEBUG_FILE": str(llm_debug_file),
-            "NO_PROXY": "127.0.0.1,localhost",
-        }
-        # Locate sibling staged pw-document-core sidecar if present (as Tauri provides to Painted Wolf Code engine.app).
-        doc_core_candidates = sorted((repo_root / "lycaon-den" / "src-tauri" / "binaries").glob("pw-document-core*"))
-        if doc_core_candidates:
-            env["LYCAON_DOCUMENT_CORE_BINARY"] = str(doc_core_candidates[0])
-        assert "PW_PORTABLE_PYTHON_IMAGE_DIR" not in env
-        assert "PW_PORTABLE_PYTHON_ENGINE_DIR" not in env
+        env = qual_runtime.server_environment(repo_root, scratch, cfg_dir, engine_root, pw_port, token, llm_debug_file)
 
         srv_log_path = out_dir / f"{label}-pw-server.log"
         srv_log = srv_log_path.open("w", encoding="utf-8")
@@ -452,24 +329,7 @@ def main():
             wait_for_health(base_url, timeout_s=60.0)
             client = PwClient(base_url, token)
 
-            client.req("POST", "/v1/providers", {
-                "id": "ollama",
-                "kind": "ollama",
-                "base_url": f"http://127.0.0.1:{prov_port}/v1",
-                "requires_api_key": False,
-                "models": [{"id": "qual-deterministic"}],
-            })
-            _, proj = client.req("POST", "/v1/projects", {
-                "name": f"b2t-{label}",
-                "roots": [{"path": str(ws), "is_primary": True}],
-            })
-            _, sess = client.req("POST", "/v1/sessions", {
-                "project_id": proj["id"],
-                "posture": "build",
-                "provider_id": "ollama",
-                "model": "qual-deterministic",
-            })
-            sess_id = sess["id"]
+            _, sess_id = qual_runtime.open_build_session(client, prov_port, ws, f"b2t-{label}")
             start_workbook_workflow(client, sess_id)
 
             op_id = str(uuid.uuid4())
@@ -481,8 +341,8 @@ def main():
                         "text": "Run workbook.py using the python tool to generate repositories.xlsx.",
                     })
                     break
-                except RuntimeError as exc:
-                    if "session_preparing" in str(exc) and time.time() < prep_deadline:
+                except ApiRequestError as exc:
+                    if exc.error_code == SESSION_PREPARING_CODE and time.time() < prep_deadline:
                         time.sleep(0.5)
                         continue
                     raise
@@ -499,23 +359,15 @@ def main():
                     continue
 
                 try:
-                    _, boot = client.req("GET", f"/v1/sessions/{sess_id}/bootstrap")
+                    _, ck_resp = client.req("GET", f"/v1/sessions/{sess_id}/checkpoints?status=pending")
                 except Exception:
-                    boot = {}
+                    ck_resp = {}
 
-                pending = []
-                for container in (boot, detail):
-                    if isinstance(container, dict):
-                        for k in ("pending_checkpoints", "checkpoints"):
-                            if isinstance(container.get(k), list):
-                                pending.extend(container[k])
-                        for k in ("checkpoint", "active_checkpoint"):
-                            if isinstance(container.get(k), dict):
-                                pending.append(container[k])
+                pending = ck_resp.get("checkpoints") if isinstance(ck_resp, dict) and isinstance(ck_resp.get("checkpoints"), list) else []
                 for ck in pending:
                     cid = ck.get("id")
-                    st = ck.get("status", "pending")
-                    if cid and st in ("pending", "open", "waiting", "") and cid not in approved_ids:
+                    st = ck.get("status")
+                    if cid and st in CHECKPOINT_PENDING_STATUSES and cid not in approved_ids:
                         payload = {"kind": ck.get("kind", "tool_approval"), "action": "approve"}
                         opts = (ck.get("plan") or {}).get("options") or ck.get("options") or []
                         for opt in opts:

@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/actioncard"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -70,7 +71,7 @@ func projectContent(msg api.Message) projectedContent {
 		// Tool output is carried only by ToolResult; portable command programs
 		// also keep inline content on the message for API consumers.
 		out.Content, out.ContentParts = "", nil
-		if result.Tool == "command" || result.CommandProgram != nil {
+		if toolcontract.ProgramResultTool(result.Tool) || result.CommandProgram != nil {
 			out.Content = result.Content
 		}
 	}
@@ -92,15 +93,13 @@ func argumentPreview(tool, callID string, args map[string]any, prefix string, me
 	// oversized scripts or purposes stay compact without losing their title or
 	// masking a late redaction.
 	preview := map[string]any{}
-	if tool == "python" {
-		for _, key := range []string{"purpose", "module", "script"} {
-			raw, ok := args[key].(string)
-			if !ok || len(fieldMarks(meta, prefix+"."+key)) > 0 {
-				continue
-			}
-			if bounded := actioncard.BoundPythonTitleValue(raw); bounded != "" {
-				preview[key] = bounded
-			}
+	for _, key := range toolpresentation.PreviewTitleKeys(tool) {
+		raw, ok := args[key].(string)
+		if !ok || len(fieldMarks(meta, prefix+"."+key)) > 0 {
+			continue
+		}
+		if bounded := actioncard.BoundPythonTitleValue(raw); bounded != "" {
+			preview[key] = bounded
 		}
 	}
 	return preview, &ref
@@ -137,7 +136,7 @@ func RetainedContent(msg api.Message, field, callID string) (string, []api.Redac
 }
 
 func protectedOutput(tool string) bool {
-	return tool == "secret_generate" || tool == "secret_list" || tool == "secret_revoke"
+	return toolcontract.IsOwner(tool, toolcontract.OwnerSecrets)
 }
 
 func contentSpans(msg api.Message, field string) []api.RedactedSpan {

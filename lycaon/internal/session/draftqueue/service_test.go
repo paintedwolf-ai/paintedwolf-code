@@ -27,7 +27,7 @@ func (s editedReceipt) UpdateQueuedPromptSubmissionInputs(context.Context, []sto
 }
 
 func TestInlineEditRefusalLeavesDraftAndRevisionUnchanged(t *testing.T) {
-	raw, err := json.Marshal(promptinput.Input{Text: "original"})
+	raw, err := json.Marshal(promptinput.Input{TurnKind: promptinput.TurnUser, Text: "original"})
 	if err != nil {
 		t.Fatalf("encode input: %v", err)
 	}

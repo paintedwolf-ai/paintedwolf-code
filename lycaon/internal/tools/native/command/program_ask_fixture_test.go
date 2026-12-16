@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -156,13 +157,13 @@ func (f *askComposedFixture) catOperation() command.NativeOperation {
 			var raw bytes.Buffer
 			if len(operands) == 0 {
 				if _, err := io.Copy(&raw, streams.Input); err != nil {
-					return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+					return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 				}
 			} else {
 				for _, op := range operands {
 					data, err := os.ReadFile(f.resolveOperandPath(paths, op))
 					if err != nil {
-						return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+						return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 					}
 					raw.Write(data)
 				}
@@ -175,7 +176,7 @@ func (f *askComposedFixture) catOperation() command.NativeOperation {
 					_, _ = fmt.Fprintf(streams.Output, "%6d\t%s\n", lineNo, scanner.Text())
 				}
 			}
-			return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+			return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 		}}, nil
 	}}
 }
@@ -208,7 +209,7 @@ func (f *askComposedFixture) sedOperation() command.NativeOperation {
 				return toolcontract.ProducerResult{}, errors.New("sed -i must not run in Ask mode")
 			}
 			if len(operands) == 0 {
-				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, errors.New("missing sed script")
+				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, errors.New("missing sed script")
 			}
 			var data []byte
 			var readErr error
@@ -218,13 +219,13 @@ func (f *askComposedFixture) sedOperation() command.NativeOperation {
 				data, readErr = io.ReadAll(streams.Input)
 			}
 			if readErr != nil {
-				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, readErr
+				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, readErr
 			}
 			if strings.HasPrefix(operands[0], "s/") {
 				parts := strings.Split(operands[0], "/")
 				if len(parts) >= 3 {
 					_, _ = io.WriteString(streams.Output, strings.ReplaceAll(string(data), parts[1], parts[2]))
-					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 				}
 			}
 			startLine, endLine := parseSedRange(operands[0])
@@ -232,7 +233,7 @@ func (f *askComposedFixture) sedOperation() command.NativeOperation {
 			for idx := startLine; idx <= endLine && idx >= 1 && idx <= len(lines); idx++ {
 				_, _ = fmt.Fprintln(streams.Output, lines[idx-1])
 			}
-			return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+			return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 		}}, nil
 	}}
 }
@@ -258,14 +259,14 @@ func (f *askComposedFixture) rgOperation() command.NativeOperation {
 		return command.NativePrepared{Mode: "search", Review: bound.Review("grep"), Invoke: func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			data, err := os.ReadFile(f.resolveOperandPath(paths, operands[1]))
 			if err != nil {
-				return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+				return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 			}
 			for i, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
 				if strings.Contains(line, operands[0]) {
 					_, _ = fmt.Fprintf(streams.Output, "%d:%s\n", i+1, line)
 				}
 			}
-			return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+			return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 		}}, nil
 	}}
 }
@@ -313,7 +314,7 @@ func (f *askComposedFixture) findOperation() command.NativeOperation {
 				}
 				return walkErr
 			})
-			return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+			return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 		}}, nil
 	}}
 }
@@ -329,7 +330,7 @@ func (f *askComposedFixture) jqOperation() command.NativeOperation {
 		return command.NativePrepared{Mode: "query", Review: bound.Review("jq"), Invoke: func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			data, err := os.ReadFile(f.resolveOperandPath(paths, operands[1]))
 			if err != nil {
-				return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+				return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 			}
 			var parsed struct {
 				Items []struct {
@@ -337,10 +338,10 @@ func (f *askComposedFixture) jqOperation() command.NativeOperation {
 				} `json:"items"`
 			}
 			if err := json.Unmarshal(data, &parsed); err != nil || len(parsed.Items) == 0 {
-				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 			}
 			_, _ = fmt.Fprintln(streams.Output, parsed.Items[0].Name)
-			return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+			return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 		}}, nil
 	}}
 }
@@ -384,7 +385,7 @@ func (f *askComposedFixture) gitOperation() command.NativeOperation {
 	return command.NativeOperation{Tools: gitTools, Prepare: func(_ context.Context, paths *projectpaths.ProgramPaths, _ commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
 		spec, ok, err := commandprogram.ResolveCommand(req.Argv)
 		if err != nil || !ok || !strings.HasPrefix(spec.Name, "git ") {
-			return command.NativePrepared{}, &toolrejection.ToolReject{Code: "COMMAND_NATIVE_FORM_UNSUPPORTED", Data: map[string]any{"command": "git"}}
+			return command.NativePrepared{}, &toolrejection.ToolReject{Code: policycode.CommandNativeFormUnsupported, Data: map[string]any{"command": "git"}}
 		}
 		bound, err := commandprogram.CatalogBinder{}.Bind(spec, req.Argv)
 		if err != nil {
@@ -404,7 +405,7 @@ func (f *askComposedFixture) gitOperation() command.NativeOperation {
 			if tc.Identity.WorkerJobID != "" && strings.TrimSpace(tc.Source.WorkerBranchRoot) != "" && f.privateGit != nil {
 				_, finish, _, viewErr := privategit.PrepareManagerViewOperation(ctx, f.privateGit, tools.HostWriteRoot(tc), tc.Identity.WorkerJobID)
 				if viewErr != nil && !errors.Is(viewErr, fs.ErrNotExist) && !errors.Is(viewErr, privategit.ErrNoSourceRepository) {
-					return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, viewErr
+					return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, viewErr
 				}
 				if finish != nil {
 					defer func() { _ = finish() }()
@@ -412,7 +413,7 @@ func (f *askComposedFixture) gitOperation() command.NativeOperation {
 			}
 			plan, release, launchErr := command.BindAgentLaunch(ctx, tc, "git", cmdLine, nil)
 			if launchErr != nil {
-				return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, launchErr
+				return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, launchErr
 			}
 			f.launchMu.Lock()
 			f.launches = append(f.launches, plan)
@@ -421,12 +422,12 @@ func (f *askComposedFixture) gitOperation() command.NativeOperation {
 			ctx = gitexec.WithAgentLaunch(ctx, gitexec.AgentLaunch{Plan: plan})
 			diagnostics, status, readErr := (git.CommandReader{}).ReadCommand(ctx, paths.Cwd().Abs, subArgs, nil, streams.Output)
 			if readErr != nil {
-				return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, readErr
+				return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, readErr
 			}
 			if len(diagnostics) > 0 && streams.Error != nil {
 				_, _ = streams.Error.Write(diagnostics)
 			}
-			return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: status == 0, EffectCertainty: toolcontract.NoEffect}, nil
+			return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: status == 0, EffectCertainty: toolcontract.EffectNone}, nil
 		}}, nil
 	}}
 }

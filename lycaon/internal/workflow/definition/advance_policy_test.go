@@ -37,7 +37,7 @@ phases:
 	if !ok {
 		t.Fatal("missing research")
 	}
-	if research.AdvanceWhenGateMet != workflowdef.AdvanceWhenGateMetCoordinator {
+	if research.AdvanceWhenGateMet != api.AdvanceWhenGateMetCoordinator {
 		t.Fatalf("advance = %q", research.AdvanceWhenGateMet)
 	}
 	if research.LoopExit != workflowdef.LoopExitNext {
@@ -67,9 +67,9 @@ func TestParsePhaseAdvanceEnumsAcceptOnlyDeclaredValues(t *testing.T) {
 			name:  "advance.when_gate_met",
 			block: func(v string) string { return "    advance:\n      when_gate_met: " + v + "\n" },
 			valid: map[string]func(workflowdef.PhaseDef) bool{
-				"auto": func(p workflowdef.PhaseDef) bool { return p.AdvanceWhenGateMet == workflowdef.AdvanceWhenGateMetAuto },
+				"auto": func(p workflowdef.PhaseDef) bool { return p.AdvanceWhenGateMet == api.AdvanceWhenGateMetAuto },
 				"coordinator": func(p workflowdef.PhaseDef) bool {
-					return p.AdvanceWhenGateMet == workflowdef.AdvanceWhenGateMetCoordinator
+					return p.AdvanceWhenGateMet == api.AdvanceWhenGateMetCoordinator
 				},
 			},
 		},
@@ -103,13 +103,13 @@ func TestEffectiveAdvancePolicy(t *testing.T) {
 		name     string
 		controls string
 		advance  string
-		want     workflowdef.AdvanceWhenGateMet
+		want     api.AdvanceWhenGateMet
 	}{
-		{name: "default is the coordinator", want: workflowdef.AdvanceWhenGateMetCoordinator},
-		{name: "host phase advance defaults to auto", controls: "host", want: workflowdef.AdvanceWhenGateMetAuto},
-		{name: "phase auto wins over the default", advance: "auto", want: workflowdef.AdvanceWhenGateMetAuto},
-		{name: "phase coordinator wins over host", controls: "host", advance: "coordinator", want: workflowdef.AdvanceWhenGateMetCoordinator},
-		{name: "phase auto under host", controls: "host", advance: "auto", want: workflowdef.AdvanceWhenGateMetAuto},
+		{name: "default is the coordinator", want: api.AdvanceWhenGateMetCoordinator},
+		{name: "host phase advance defaults to auto", controls: "host", want: api.AdvanceWhenGateMetAuto},
+		{name: "phase auto wins over the default", advance: "auto", want: api.AdvanceWhenGateMetAuto},
+		{name: "phase coordinator wins over host", controls: "host", advance: "coordinator", want: api.AdvanceWhenGateMetCoordinator},
+		{name: "phase auto under host", controls: "host", advance: "auto", want: api.AdvanceWhenGateMetAuto},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := "id: policy\nversion: 1.0.0\n"
@@ -129,7 +129,7 @@ func TestEffectiveAdvancePolicy(t *testing.T) {
 			if got := workflowdef.EffectiveAdvancePolicy(m, phase); got != tc.want {
 				t.Fatalf("EffectiveAdvancePolicy = %q want %q", got, tc.want)
 			}
-			if got := workflowdef.PhaseHostPhaseAdvance(m, "x"); got != (tc.want == workflowdef.AdvanceWhenGateMetAuto) {
+			if got := workflowdef.PhaseHostPhaseAdvance(m, "x"); got != (tc.want == api.AdvanceWhenGateMetAuto) {
 				t.Fatalf("PhaseHostPhaseAdvance = %v for policy %q", got, tc.want)
 			}
 		})
@@ -152,7 +152,7 @@ func TestRegistryLoadRejectsInvalidAdvanceValue(t *testing.T) {
 	testutil.FailErr(t, "load registry with a valid overlay", err)
 	m, err := reg.Get("advance-probe", "1.0.0")
 	testutil.FailErr(t, "Get advance-probe", err)
-	if phase, _ := m.PhaseByID("x"); phase.AdvanceWhenGateMet != workflowdef.AdvanceWhenGateMetAuto {
+	if phase, _ := m.PhaseByID("x"); phase.AdvanceWhenGateMet != api.AdvanceWhenGateMetAuto {
 		t.Fatalf("overlay advance = %q want auto", phase.AdvanceWhenGateMet)
 	}
 	if _, err := load("never"); err == nil {

@@ -69,7 +69,7 @@ func TestRecentToolNamesNewestFirstAndDistinct(t *testing.T) {
 
 func TestAttachmentKindsNameMediaMajorTypes(t *testing.T) {
 	t.Parallel()
-	in := promptinput.Input{
+	in := promptinput.Input{TurnKind: promptinput.TurnUser,
 		ArtifactIDs: []string{"a"},
 		ContentParts: []api.MessageContentPart{
 			{MediaType: "image/png"},
@@ -141,6 +141,17 @@ func TestManagerWithoutLedgerOrDeciderAbstains(t *testing.T) {
 	var m *Service
 	if m.LoadedTools("s") != nil {
 		t.Fatal("nil manager must report nothing loaded")
+	}
+	if m.RequiredLoadedTools("s") != nil {
+		t.Fatal("nil manager must report no required loaded tools")
+	}
+	svc := &Service{Ledger: turnload.NewLedger()}
+	svc.Ledger.BeginTurn("s", turnload.TurnOpening{Loadable: []string{"task"}}, turnload.Decision{Failure: turnload.RankingUnavailable})
+	if got := svc.RequiredLoadedTools("s"); len(got) != 0 {
+		t.Fatalf("RequiredLoadedTools = %+v, want empty", got)
+	}
+	if !svc.FullCatalog("s") || !svc.LoadedTools("s")["task"] {
+		t.Fatalf("RequiredLoadedTools mutated durable standing: full=%v loaded=%+v", svc.FullCatalog("s"), svc.LoadedTools("s"))
 	}
 	if (&Service{}).Decider().Available() {
 		t.Fatal("an unwired decider must be absent")
