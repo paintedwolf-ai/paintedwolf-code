@@ -134,7 +134,7 @@ func (p *secretScreenedProvider) currentPolicyRevision(ctx context.Context, proj
 
 func (p *secretScreenedProvider) screenOnce(ctx context.Context, baseReq modelcall.CompletionRequest, reprepared bool) (modelcall.CompletionRequest, screenBasis, error) {
 	started := time.Now()
-	ctx, span := observability.BeginBlockingPhase(ctx, "outbound_screen", nil, "reprepared", reprepared)
+	ctx, span := observability.BeginBlockingPhase(ctx, observability.PhaseOutboundScreen, observability.PhaseOwner{}, nil, "reprepared", reprepared)
 	dest := p.currentDestination()
 	prepared := baseReq
 	if reprepared && p.registry != nil {
@@ -218,7 +218,7 @@ func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelca
 	}
 
 	queueStart := time.Now()
-	admitCtx, admitSpan := observability.BeginBlockingPhase(waitCtx, "dispatch_admission", nil, "foreground", adm.foreground)
+	admitCtx, admitSpan := observability.BeginBlockingPhase(waitCtx, observability.PhaseDispatchAdmission, observability.PhaseOwner{}, nil, "foreground", adm.foreground)
 	release, waited, rescreened, admitErr := adm.plane.lanes.admitWithRevalidate(
 		admitCtx, adm.capacityKey, adm.singleFlight, laneRequest{foreground: adm.foreground, preempt: preemptCancel, waitForIdle: adm.preemptable && adm.class != UtilityClassOverlay}, checkFresh, rescreen,
 	)

@@ -140,7 +140,6 @@ func TestPhaseTraceHeartbeatCancellationAndIndependentUtilityIdentity(t *testing
 		AttemptID: "attempt-1",
 		CallID:    "call-coord-1",
 		Role:      CallRoleCoordinator,
-		Purpose:   "model_turn",
 	})
 
 	// Separate utility call must have its own CallID and no parent span from coordinator.
@@ -151,13 +150,13 @@ func TestPhaseTraceHeartbeatCancellationAndIndependentUtilityIdentity(t *testing
 	if utilID.ParentSpanID != "" {
 		t.Fatalf("utility ParentSpanID = %q, want empty for independent call", utilID.ParentSpanID)
 	}
-	_, utilSpan := BeginBlockingPhase(utilCtx, "utility_call", nil)
+	_, utilSpan := BeginBlockingPhase(utilCtx, PhaseHistoryRead, PhaseOwner{}, nil)
 	utilSpan.End(nil)
 
 	// Coordinator blocking phase emits entered, 5s heartbeat, 30s heartbeat, and canceled terminal record.
 	// Also verifies duplicate key collapse (owner_job_seq updated from 1 to 2) and full redaction of sensitive counts.
 	var heartbeatCount int
-	_, span := beginBlockingPhaseWithClock(coordCtx, "credential_wait", spanClock, func() []any {
+	_, span := beginBlockingPhaseWithClock(coordCtx, PhaseCredentialWait, PhaseOwner{}, spanClock, func() []any {
 		heartbeatCount++
 		return []any{
 			"owner_job_seq", heartbeatCount + 1,

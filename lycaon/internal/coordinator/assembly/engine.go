@@ -258,7 +258,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 		frame = *turnFrame
 		prompt.seedState(frame.SessionState)
 	} else if coordinator && deps.CoordinatorFrame != nil {
-		frameCtx, frameSpan := observability.BeginBlockingPhase(ctx, "assembly_turn_frame", nil)
+		frameCtx, frameSpan := observability.BeginBlockingPhase(ctx, observability.PhaseAssemblyTurnFrame, observability.PhaseOwner{}, nil)
 		frame, err = deps.CoordinatorFrame.BuildCoordinatorTurnFrame(frameCtx, sess.ID, sess)
 		frameSpan.End(err)
 		if err != nil {
@@ -268,7 +268,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	coordinatorSurface := coordinator && (!frame.Machine.Compiled() || frame.Machine.ProfileID == orchestration.ProfileCoordinator)
 	boardBlock := ""
 	if coordinator && !sess.IsWorkerChild() {
-		boardCtx, boardSpan := observability.BeginBlockingPhase(ctx, "assembly_board", nil)
+		boardCtx, boardSpan := observability.BeginBlockingPhase(ctx, observability.PhaseAssemblyBoard, observability.PhaseOwner{}, nil)
 		frame, boardBlock, err = contextAssembler.prepareCoordinatorBoard(boardCtx, sess, frame, history, turn)
 		boardSpan.End(err)
 		if err != nil {
@@ -285,7 +285,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	if turn != nil {
 		pendingKickIDs = turn.PendingKickIDs
 	}
-	prefixCtx, prefixSpan := observability.BeginBlockingPhase(ctx, "assembly_system_prefix", nil)
+	prefixCtx, prefixSpan := observability.BeginBlockingPhase(ctx, observability.PhaseAssemblySystemPrefix, observability.PhaseOwner{}, nil)
 	rendered, err := prompt.renderSystemPrefix(prefixCtx, sess, frame, history, turn, deps.ModelVision)
 	prefixSpan.End(err)
 	if err != nil {
@@ -296,12 +296,12 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 
 	// The standing prefix ends after the pre-history injects; its read point
 	// survives a rewritten history.
-	preHistCtx, preHistSpan := observability.BeginBlockingPhase(ctx, "assembly_pre_history_injects", nil)
+	preHistCtx, preHistSpan := observability.BeginBlockingPhase(ctx, observability.PhaseAssemblyPreHistoryInject, observability.PhaseOwner{}, nil)
 	out, prefixIdx := contextAssembler.appendPreHistorySystemInjects(preHistCtx, sess, turn, out, 0)
 	preHistSpan.End(nil)
 	lastStableIdx := prefixIdx
 
-	policyCtx, policySpan := observability.BeginBlockingPhase(ctx, "assembly_policy_chain", nil)
+	policyCtx, policySpan := observability.BeginBlockingPhase(ctx, observability.PhaseAssemblyPolicyChain, observability.PhaseOwner{}, nil)
 	policyDelivery, err := contextAssembler.agentsMDChainInject(policyCtx, sess, history, turn)
 	policySpan.End(err)
 	if err != nil {
@@ -313,7 +313,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 		lastStableIdx = len(out) - 1
 	}
 
-	tailCtx, tailSpan := observability.BeginBlockingPhase(ctx, "assembly_tail_injects", nil)
+	tailCtx, tailSpan := observability.BeginBlockingPhase(ctx, observability.PhaseAssemblyTailInjects, observability.PhaseOwner{}, nil)
 	tailInjects, err := contextAssembler.buildTailSystemInjects(
 		tailCtx, sess, coordinatorSurface, frame, pendingKickIDs, history, turn, tailPolicies,
 	)

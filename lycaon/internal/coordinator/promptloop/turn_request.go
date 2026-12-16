@@ -55,7 +55,7 @@ func (l *modelTurn) buildTurnRequest(
 		return coordinatorTurnRequest{}, fmt.Errorf("build messages not configured")
 	}
 	frame := st.requestFrame()
-	asmCtx, asmSpan := observability.BeginBlockingPhase(ctx, "message_assembly", nil)
+	asmCtx, asmSpan := observability.BeginBlockingPhase(ctx, observability.PhaseMessageAssembly, observability.PhaseOwner{}, nil)
 	messages, err := l.Context.Deps.BuildMessages(asmCtx, sess, history, frame)
 	asmSpan.End(err)
 	if err != nil {
@@ -70,7 +70,7 @@ func (l *modelTurn) buildTurnRequest(
 	if st != nil && st.proseTurn(sess, iterIndex, maxIter) {
 		st.proseFinish = true
 	}
-	toolCtx, toolSpan := observability.BeginBlockingPhase(ctx, "tool_projection", nil)
+	toolCtx, toolSpan := observability.BeginBlockingPhase(ctx, observability.PhaseToolProjection, observability.PhaseOwner{}, nil)
 	projection, err := l.Context.coordinatorToolsForTurn(
 		toolCtx, sess, profileID, history, iterIndex, maxIter, frameValue, st,
 	)
@@ -102,7 +102,7 @@ func (l *modelTurn) buildTurnRequest(
 		toolUse = modelcall.ToolUseForbidden
 		callable = []tools.ToolMeta{}
 	}
-	readerCtx, readerSpan := observability.BeginBlockingPhase(ctx, "reader_projection", nil)
+	readerCtx, readerSpan := observability.BeginBlockingPhase(ctx, observability.PhaseReaderProjection, observability.PhaseOwner{}, nil)
 	reader, readerErr := l.Context.requestReader(readerCtx, sess, projection, callable)
 	if readerErr != nil {
 		readerSpan.End(readerErr)
@@ -159,7 +159,7 @@ func (l *modelTurn) buildTurnRequest(
 	req.ToolUse = toolUse
 	var policyBinding tools.AgentPolicyBinding
 	if l.Context.Deps.PrepareAgentPolicy != nil {
-		policyCtx, policySpan := observability.BeginBlockingPhase(ctx, "policy_binding", nil)
+		policyCtx, policySpan := observability.BeginBlockingPhase(ctx, observability.PhasePolicyBinding, observability.PhaseOwner{}, nil)
 		var bindErr error
 		policyBinding, bindErr = l.Context.Deps.PrepareAgentPolicy(policyCtx, sess, req.Messages)
 		policySpan.End(bindErr)
@@ -168,7 +168,7 @@ func (l *modelTurn) buildTurnRequest(
 		}
 	}
 	if l.Deps.FitRequest != nil {
-		fitCtx, fitSpan := observability.BeginBlockingPhase(ctx, "history_fit", nil)
+		fitCtx, fitSpan := observability.BeginBlockingPhase(ctx, observability.PhaseHistoryFit, observability.PhaseOwner{}, nil)
 		req, err = l.Deps.FitRequest(fitCtx, sess, history, req)
 		fitSpan.End(err)
 		if err != nil {

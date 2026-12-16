@@ -210,7 +210,7 @@ func (m *Service) startOrJoinBuild(ctx context.Context, sessionID, workspacePath
 		defer m.bgWG.Done()
 		defer stopLife()
 		defer cancel()
-		spanCtx, buildSpan := observability.BeginBlockingPhase(buildCtx, "policy_index_build", nil,
+		spanCtx, buildSpan := observability.BeginBlockingPhase(buildCtx, observability.PhasePolicyIndexBuild, observability.PhaseOwner{}, nil,
 			"wait_mode", "owner",
 			"root_hash", rootHash,
 			"job_seq", b.seq,
@@ -293,12 +293,10 @@ func (m *Service) ensureState(ctx context.Context, sessionID, workspacePath stri
 	if joining {
 		waitMode = "waiter"
 	}
-	_, waitSpan := observability.BeginBlockingPhase(ctx, "policy_index_wait", nil,
+	_, waitSpan := observability.BeginBlockingPhase(ctx, observability.PhasePolicyIndexWait,
+		observability.PhaseOwner{JobSeq: b.seq, CallID: b.callID, Role: observability.CallRole(b.role)}, nil,
 		"wait_mode", waitMode,
 		"root_hash", rootHash,
-		"owner_job_seq", b.seq,
-		"owner_call_id", b.callID,
-		"owner_role", b.role,
 	)
 	if m.onWait != nil {
 		m.onWait(observability.CallIdentityFromContext(ctx).CallID, waitMode)

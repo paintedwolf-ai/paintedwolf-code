@@ -11,77 +11,46 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-type fakePrepTimer struct {
-	deadline time.Time
-	ch       chan time.Time
-	fired    bool
+func phaseClock(c *testutil.FakeClock) PhaseClock {
+	return PhaseClock{Now: c.Now, After: c.After}
 }
 
-type fakePrepClock struct {
-	mu     sync.Mutex
-	now    time.Time
-	timers []*fakePrepTimer
-	armed  chan struct{}
+func newPrepClock() *testutil.FakeClock {
+	return testutil.NewFakeClock(time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC))
 }
 
-func newFakePrepClock(start time.Time) *fakePrepClock {
-	return &fakePrepClock{
-		now:   start,
-		armed: make(chan struct{}, 32),
-	}
+// stalledStates collects the monitor's stall transitions.
+func stalledStates(ctx context.Context) (context.Context, <-chan PrepProgressState) {
+	ch := make(chan PrepProgressState, 8)
+	return WithPrepStateObserver(ctx, func(st PrepProgressState) {
+		if st.Stalled {
+			ch <- st
+		}
+	}), ch
 }
 
-func (c *fakePrepClock) PhaseClock() PhaseClock {
-	return PhaseClock{
-		Now: func() time.Time {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			return c.now
-		},
-		After: func(d time.Duration) <-chan time.Time {
-			c.mu.Lock()
-			t := &fakePrepTimer{
-				deadline: c.now.Add(d),
-				ch:       make(chan time.Time, 1),
-			}
-			if d <= 0 {
-				t.fired = true
-				t.ch <- c.now
-			} else {
-				c.timers = append(c.timers, t)
-			}
-			c.mu.Unlock()
-			select {
-			case c.armed <- struct{}{}:
-			default:
-			}
-			return t.ch
-		},
-	}
-}
-
-func (c *fakePrepClock) waitArmed(t *testing.T) {
+func awaitStalled(t *testing.T, ch <-chan PrepProgressState) PrepProgressState {
 	t.Helper()
 	select {
-	case <-c.armed:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for fake clock timer registration")
+	case st := <-ch:
+		return st
+	case <-time.After(10 * time.Second):
+		t.Fatal("monitor reported no stall")
 	}
+	return PrepProgressState{}
 }
 
-func (c *fakePrepClock) advance(d time.Duration) {
-	c.mu.Lock()
-	c.now = c.now.Add(d)
-	now := c.now
-	for _, t := range c.timers {
-		if !t.fired && !t.deadline.After(now) {
-			t.fired = true
-			t.ch <- now
-		}
+func awaitDone(t *testing.T, ctx context.Context, what string) {
+	t.Helper()
+	select {
+	case <-ctx.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal(what)
 	}
-	c.mu.Unlock()
 }
 
 type syncLogBuffer struct {
@@ -101,92 +70,60 @@ func (b *syncLogBuffer) String() string {
 	return b.buf.String()
 }
 
-func TestPrepProgressMonitor30sStalledAnd90sCancelWithFakeClock(t *testing.T) {
+func TestPrepProgressMonitorStallsAt30sAndCancelsAt90s(t *testing.T) {
 	var buf syncLogBuffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
-	clock := newFakePrepClock(time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC))
-	stalledCh := make(chan PrepStallSnapshot, 2)
+	clock := newPrepClock()
 	baseCtx := WithCallIdentity(t.Context(), CallIdentity{
-		SessionID: "sess-a9",
-		TurnID:    "turn-a9",
-		AttemptID: "att-a9",
-		CallID:    "call-a9",
+		SessionID: "sess-stall",
+		TurnID:    "turn-stall",
+		AttemptID: "att-stall",
+		CallID:    "call-stall",
 		Role:      CallRoleCoordinator,
-		Purpose:   "model_turn",
 	})
-	baseCtx = WithPrepStallObserver(baseCtx, func(snap PrepStallSnapshot) {
-		stalledCh <- snap
-	})
-
-	monCtx, mon := BeginPrepProgressMonitorWithClock(baseCtx, "turn_preparation", clock.PhaseClock())
+	baseCtx, stalled := stalledStates(baseCtx)
+	monCtx, mon := BeginPrepProgressMonitorWithClock(baseCtx, PhaseTurnPreparation, phaseClock(clock))
 	defer mon.Stop()
-	clock.waitArmed(t)
 
-	// Enter a required child with owner info.
-	childCtx, childSpan := BeginBlockingPhase(monCtx, "credential_wait", nil,
-		"owner_job_seq", uint64(7),
-		"owner_call_id", "owner-call-7",
-		"owner_role", "coordinator",
-		"joined_job_id", "cred-job-7",
-	)
+	owner := PhaseOwner{JobSeq: 7, CallID: "owner-call-7", Role: CallRoleCoordinator, JoinedJob: "cred-job-7"}
+	_, childSpan := BeginBlockingPhase(monCtx, PhaseCredentialWait, owner, nil)
 	defer childSpan.End(nil)
-	clock.waitArmed(t)
 
-	// 5s heartbeat must NOT reset the no-progress clock.
-	clock.advance(5 * time.Second)
+	// Heartbeats do not count as progress.
+	clock.Advance(5 * time.Second)
 	if monCtx.Err() != nil {
 		t.Fatalf("monitor canceled early at 5s: %v", context.Cause(monCtx))
 	}
-
-	// Empty jobID must be rejected and must NOT reset the no-progress clock.
-	if RecordPrepWorkUnit(childCtx, "", 5) {
-		t.Fatal("empty jobID unexpectedly reset prep progress")
+	// Unrelated and empty jobs do not count as progress.
+	if mon.RecordCumulativeWork("", 5) || mon.RecordCumulativeWork("unrelated-title-job", 5) {
+		t.Fatal("work on a job this attempt did not join reset its progress")
 	}
+	// Restarting an already entered phase does not count as progress.
+	mon.enterChild("sp-restart", PhaseCredentialWait, owner)
+	mon.exitChild("sp-restart")
 
-	// Unrelated utility completion must NOT reset the no-progress clock.
-	if RecordPrepWorkUnit(childCtx, "unrelated-title-job", 5) {
-		t.Fatal("unrelated job completion unexpectedly reset prep progress")
-	}
-
-	// Repeated restart of the same phase must NOT reset the no-progress clock.
-	mon.EnterChild("sp-restart", "credential_wait", 7, "owner-call-7", "coordinator", "cred-job-7")
-	mon.ExitChild("sp-restart")
-
-	// Advance to 30s total without progress -> typed stalled phase surfaced.
-	clock.advance(25 * time.Second)
-	var snap PrepStallSnapshot
-	select {
-	case snap = <-stalledCh:
-	case <-time.After(2 * time.Second):
-		t.Fatal("expected stalled snapshot at 30s")
-	}
-	if snap.Phase != "credential_wait" || snap.OwnerJobSeq != 7 || snap.OwnerCallID != "owner-call-7" || snap.Cancel == nil {
-		t.Fatalf("unexpected stalled snapshot: %+v", snap)
+	clock.Advance(25 * time.Second)
+	if st := awaitStalled(t, stalled); st.Phase != PhaseCredentialWait {
+		t.Fatalf("stalled phase = %s, want credential_wait", st.Phase)
 	}
 	if monCtx.Err() != nil {
 		t.Fatalf("monitor canceled at 30s instead of 90s: %v", context.Cause(monCtx))
 	}
 
-	// Advance another 60s (90s total without progress) -> retryable local cancel.
-	clock.waitArmed(t)
-	clock.advance(60 * time.Second)
-	select {
-	case <-monCtx.Done():
-	case <-time.After(2 * time.Second):
-		t.Fatal("expected monitor cancellation at 90s")
-	}
+	clock.AwaitTimers(t, PrepNoProgressCancelTimeout-PrepStallThreshold, 1)
+	clock.Advance(PrepNoProgressCancelTimeout - PrepStallThreshold)
+	awaitDone(t, monCtx, "monitor did not cancel at 90s")
 	cause := context.Cause(monCtx)
 	stalledErr, ok := AsLocalPreparationStalled(cause)
-	if !ok || !stalledErr.Retryable() || stalledErr.Phase != "credential_wait" || stalledErr.OwnerJobSeq != 7 {
-		t.Fatalf("unexpected cancellation cause: %v", cause)
+	if !ok || stalledErr.Phase != PhaseCredentialWait || stalledErr.Owner != owner {
+		t.Fatalf("cancellation cause = %v", cause)
 	}
 	mon.Stop()
 	childSpan.End(cause)
 
-	// Verify structured slog records include waiting, stalled, and canceled without raw paths.
 	var sawStalled, sawCanceled bool
 	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
 		if strings.TrimSpace(line) == "" {
@@ -196,54 +133,44 @@ func TestPrepProgressMonitor30sStalledAnd90sCancelWithFakeClock(t *testing.T) {
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
 			t.Fatalf("invalid json log line: %v", err)
 		}
-		if rec["phase"] == "credential_wait" && rec["state"] == string(PhaseStateStalled) && rec["cancelable"] == true {
-			sawStalled = true
+		if rec["phase"] != "credential_wait" || rec["owner_job_seq"] != float64(7) || rec["joined_job_id"] != "cred-job-7" {
+			continue
 		}
-		if rec["phase"] == "credential_wait" && rec["state"] == string(PhaseStateCanceled) && rec["local_preparation_stalled"] == true && rec["retryable"] == true {
-			sawCanceled = true
-		}
+		sawStalled = sawStalled || rec["state"] == string(PhaseStateStalled)
+		sawCanceled = sawCanceled || (rec["state"] == string(PhaseStateCanceled) && rec["local_preparation_stalled"] == true)
 	}
 	if !sawStalled || !sawCanceled {
-		t.Fatalf("missing expected log states: stalled=%v canceled=%v", sawStalled, sawCanceled)
+		t.Fatalf("missing owner-attributed log states: stalled=%v canceled=%v", sawStalled, sawCanceled)
 	}
 }
 
 func TestPrepProgressMonitorIntermittentProgressAndShorterDeadline(t *testing.T) {
-	clock := newFakePrepClock(time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC))
-	monCtx, mon := BeginPrepProgressMonitorWithClock(t.Context(), "turn_preparation", clock.PhaseClock())
+	clock := newPrepClock()
+	monCtx, mon := BeginPrepProgressMonitorWithClock(t.Context(), PhaseTurnPreparation, phaseClock(clock))
 	defer mon.Stop()
-	clock.waitArmed(t)
 
-	mon.EnterChild("sp-job-1", "credential_wait", 1, "owner-1", "coordinator", "job-1")
-	// Intermittent completed work units every 25s keep the attempt alive past 90s.
-	for range 4 {
-		clock.advance(25 * time.Second)
-		if !RecordPrepWorkUnit(monCtx, "job-1", 1) {
-			t.Fatal("joined job work unit was rejected")
+	mon.enterChild("sp-job-1", PhaseCredentialWait, PhaseOwner{JobSeq: 1, JoinedJob: "job-1"})
+	// Joined work every 25s keeps the attempt alive past 90s.
+	for n := range int64(4) {
+		clock.AwaitTimers(t, PrepStallThreshold, 1)
+		clock.Advance(25 * time.Second)
+		if !mon.RecordCumulativeWork("job-1", n+1) {
+			t.Fatal("joined job work was rejected")
 		}
-		clock.waitArmed(t)
 	}
 	if monCtx.Err() != nil {
 		t.Fatalf("progressing attempt was canceled: %v", context.Cause(monCtx))
 	}
 
-	// Shorter existing parent deadline must be respected without real-time waits.
-	shortClock := newFakePrepClock(time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC))
-	shortCtx := newControllableDeadlineContext(t.Context(), shortClock.now.Add(20*time.Millisecond))
-	monShortCtx, monShort := BeginPrepProgressMonitorWithClock(shortCtx, "turn_preparation", shortClock.PhaseClock())
+	// A shorter parent deadline still applies.
+	shortCtx := newControllableDeadlineContext(t.Context(), clock.Now().Add(20*time.Millisecond))
+	monShortCtx, monShort := BeginPrepProgressMonitorWithClock(shortCtx, PhaseTurnPreparation, phaseClock(clock))
 	defer monShort.Stop()
-	shortClock.waitArmed(t)
-	select {
-	case <-monShortCtx.Done():
+	if monShortCtx.Err() != nil {
 		t.Fatalf("monitor canceled before parent deadline expired: %v", monShortCtx.Err())
-	default:
 	}
 	shortCtx.expire()
-	select {
-	case <-monShortCtx.Done():
-	case <-time.After(2 * time.Second):
-		t.Fatal("shorter parent deadline was not respected")
-	}
+	awaitDone(t, monShortCtx, "shorter parent deadline was not respected")
 	if !errors.Is(monShortCtx.Err(), context.DeadlineExceeded) {
 		t.Fatalf("got err %v, want DeadlineExceeded", monShortCtx.Err())
 	}
@@ -282,144 +209,101 @@ func (c *controllableDeadlineContext) expire() {
 }
 
 func TestPrepProgressMonitorNestedStackUtilityIsolationAndSlowObserver(t *testing.T) {
-	clock := newFakePrepClock(time.Date(2026, 12, 14, 14, 0, 0, 0, time.UTC))
-	observerStarted := make(chan struct{})
+	clock := newPrepClock()
+	observerStarted := make(chan PrepProgressState, 1)
 	observerBlock := make(chan struct{})
 	observerRelease := sync.OnceFunc(func() { close(observerBlock) })
 	defer observerRelease()
-
-	var observedPhase string
-	var observedOwner uint64
-	var observedMu sync.Mutex
 
 	baseCtx := WithCallIdentity(t.Context(), CallIdentity{
 		SessionID: "sess-nested",
 		CallID:    "coord-call-1",
 		Role:      CallRoleCoordinator,
 	})
-	baseCtx = WithPrepStallObserver(baseCtx, func(snap PrepStallSnapshot) {
-		observedMu.Lock()
-		observedPhase = snap.Phase
-		observedOwner = snap.OwnerJobSeq
-		observedMu.Unlock()
-		close(observerStarted)
-		// Deliberately block observer to prove slow observers cannot block the 90s deadline.
+	baseCtx = WithPrepStateObserver(baseCtx, func(st PrepProgressState) {
+		if !st.Stalled {
+			return
+		}
+		observerStarted <- st
+		// A slow observer must not hold the 90s deadline.
 		<-observerBlock
 	})
 
-	monCtx, mon := BeginPrepProgressMonitorWithClock(baseCtx, "turn_preparation", clock.PhaseClock())
+	monCtx, mon := BeginPrepProgressMonitorWithClock(baseCtx, PhaseTurnPreparation, phaseClock(clock))
 	defer mon.Stop()
-	clock.waitArmed(t)
 
-	// Enter parent phase, then nested child that completes quickly.
-	parentCtx, parentSpan := BeginBlockingPhase(monCtx, "parent_required_wait", nil,
-		"owner_job_seq", uint64(42),
-		"owner_call_id", "owner-42",
-		"owner_role", "coordinator",
-		"joined_job_id", "parent-job-42",
-	)
+	owner := PhaseOwner{JobSeq: 42, CallID: "owner-42", Role: CallRoleCoordinator, JoinedJob: "parent-job-42"}
+	parentCtx, parentSpan := BeginBlockingPhase(monCtx, PhasePolicyIndexWait, owner, nil)
 	defer parentSpan.End(nil)
-	clock.waitArmed(t)
-
-	_, nestedSpan := BeginBlockingPhase(parentCtx, "nested_helper_step", nil)
+	_, nestedSpan := BeginBlockingPhase(parentCtx, PhasePolicyIndexBuild, PhaseOwner{}, nil)
 	nestedSpan.End(nil)
 
-	// Independent utility derived from parentCtx via WithoutCancel + WithIndependentCall
-	// must NOT mask the parent phase or reset the foreground stall clock.
+	// An independent utility call neither masks the parent phase nor counts as its progress.
 	utilCtx, _ := WithIndependentCall(context.WithoutCancel(parentCtx), CallRoleUtility, "session_title", "sess-nested")
-	_, utilSpan := BeginBlockingPhase(utilCtx, "utility_title_phase", nil, "joined_job_id", "parent-job-42")
-	if RecordPrepWorkUnit(utilCtx, "parent-job-42", 10) {
-		t.Fatal("utility context unexpectedly reset foreground prep progress")
-	}
+	utilPhaseCtx, utilSpan := BeginBlockingPhase(utilCtx, PhaseHistoryRead, owner, nil)
+	RecordPhaseWork(utilPhaseCtx, 10)
 	utilSpan.End(nil)
 
-	// Advance 30s -> parent_required_wait (restored on stack) must be surfaced,
-	// not nested_helper_step or utility_title_phase.
-	clock.advance(30 * time.Second)
+	clock.Advance(PrepStallThreshold)
 	select {
-	case <-observerStarted:
-	case <-time.After(2 * time.Second):
-		t.Fatal("expected stalled observer at 30s")
-	}
-	observedMu.Lock()
-	gotPhase, gotOwner := observedPhase, observedOwner
-	observedMu.Unlock()
-	if gotPhase != "parent_required_wait" || gotOwner != 42 {
-		t.Fatalf("stalled phase = (%q, owner=%d), want (parent_required_wait, owner=42)", gotPhase, gotOwner)
+	case st := <-observerStarted:
+		if st.Phase != PhasePolicyIndexWait {
+			t.Fatalf("stalled phase = %s, want the restored parent phase", st.Phase)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("expected stall at 30s")
 	}
 
-	// Even while observer is still blocked, advancing another 60s (90s total) must cancel monCtx!
-	clock.waitArmed(t)
-	clock.advance(60 * time.Second)
-	select {
-	case <-monCtx.Done():
-	case <-time.After(2 * time.Second):
-		t.Fatal("slow stall observer blocked 90s cancellation deadline")
-	}
+	clock.AwaitTimers(t, PrepNoProgressCancelTimeout-PrepStallThreshold, 1)
+	clock.Advance(PrepNoProgressCancelTimeout - PrepStallThreshold)
+	awaitDone(t, monCtx, "slow state observer blocked the 90s cancellation")
 	stalledErr, ok := AsLocalPreparationStalled(context.Cause(monCtx))
-	if !ok || stalledErr.Phase != "parent_required_wait" || stalledErr.OwnerJobSeq != 42 {
+	if !ok || stalledErr.Phase != PhasePolicyIndexWait || stalledErr.Owner.JobSeq != 42 {
 		t.Fatalf("unexpected 90s cause: %v", context.Cause(monCtx))
 	}
 }
 
 func TestPrepProgressMonitorCumulativeWorkAndRunnerIsolation(t *testing.T) {
-	clock := newFakePrepClock(time.Date(2026, 12, 14, 17, 0, 0, 0, time.UTC))
+	clock := newPrepClock()
 	baseCtx := WithCallIdentity(t.Context(), CallIdentity{
 		SessionID: "sess-cum",
 		CallID:    "coord-cum-1",
 		Role:      CallRoleCoordinator,
 	})
-	stalledCh := make(chan PrepStallSnapshot, 2)
-	baseCtx = WithPrepStallObserver(baseCtx, func(snap PrepStallSnapshot) {
-		stalledCh <- snap
-	})
-	monCtx, mon := BeginPrepProgressMonitorWithClock(baseCtx, "outbound_gate", clock.PhaseClock())
+	baseCtx, stalled := stalledStates(baseCtx)
+	monCtx, mon := BeginPrepProgressMonitorWithClock(baseCtx, PhaseOutboundGate, phaseClock(clock))
 	defer mon.Stop()
-	clock.waitArmed(t)
 
-	_, waitSpan := BeginBlockingPhase(monCtx, "credential_wait", nil,
-		"owner_job_seq", uint64(3),
-		"owner_call_id", "bg-owner-3",
-		"owner_role", "background",
-		"joined_job_id", "credential:p1:r1:9:3",
-	)
+	job := "credential:p1:r1:9:3"
+	_, waitSpan := BeginBlockingPhase(monCtx, PhaseCredentialWait, PhaseOwner{JobSeq: 3, CallID: "bg-owner-3", Role: CallRoleBackground, JoinedJob: job}, nil)
 	defer waitSpan.End(nil)
-	clock.waitArmed(t)
 
-	// Independent runner derived with WithoutPrepProgressMonitor keeps CallIdentity
-	// but does not push onto the foreground monitor's phase stack.
+	// A runner detached from the monitor keeps its identity but stays off the phase stack.
 	runnerCtx := WithoutPrepProgressMonitor(context.WithoutCancel(monCtx))
 	if got := CallIdentityFromContext(runnerCtx).CallID; got != "coord-cum-1" {
 		t.Fatalf("runner CallID = %q, want coord-cum-1", got)
 	}
 	if PrepProgressMonitorFromContext(runnerCtx) != nil {
-		t.Fatal("runner context still carries foreground PrepProgressMonitor")
+		t.Fatal("runner context still carries the foreground monitor")
 	}
-	_, stepSpan := BeginBlockingPhase(runnerCtx, "credential_step", nil)
+	_, stepSpan := BeginBlockingPhase(runnerCtx, PhaseCredentialStep, PhaseOwner{}, nil)
 	defer stepSpan.End(nil)
 
-	// Monotonic cumulative progress advances; duplicate/lower/unrelated/empty reports do not.
-	if !mon.RecordCumulativeWork("credential:p1:r1:9:3", 1) {
+	if !mon.RecordCumulativeWork(job, 1) {
 		t.Fatal("first cumulative unit was rejected")
 	}
-	if mon.RecordCumulativeWork("credential:p1:r1:9:3", 1) {
-		t.Fatal("duplicate cumulative unit unexpectedly accepted")
+	for _, rejected := range []struct {
+		job   string
+		total int64
+	}{{job, 1}, {job, 0}, {"credential:p1:r1:9:4", 2}, {"", 2}} {
+		if mon.RecordCumulativeWork(rejected.job, rejected.total) {
+			t.Fatalf("non-advancing or unrelated work %+v was accepted", rejected)
+		}
 	}
-	if mon.RecordCumulativeWork("credential:p1:r1:9:3", 0) {
-		t.Fatal("zero cumulative unit unexpectedly accepted")
-	}
-	if mon.RecordCumulativeWork("credential:p1:r1:9:4", 2) {
-		t.Fatal("unrelated job cumulative unit unexpectedly accepted")
-	}
-	if mon.RecordCumulativeWork("", 2) {
-		t.Fatal("empty job cumulative unit unexpectedly accepted")
-	}
-
-	// Advancing 20s + recording cumulative unit 2..6 keeps attempt alive beyond 90s.
 	for u := int64(2); u <= 6; u++ {
-		clock.waitArmed(t)
-		clock.advance(20 * time.Second)
-		if !mon.RecordCumulativeWork("credential:p1:r1:9:3", u) {
+		clock.AwaitTimers(t, PrepStallThreshold, 1)
+		clock.Advance(20 * time.Second)
+		if !mon.RecordCumulativeWork(job, u) {
 			t.Fatalf("cumulative unit %d rejected", u)
 		}
 	}
@@ -427,19 +311,14 @@ func TestPrepProgressMonitorCumulativeWorkAndRunnerIsolation(t *testing.T) {
 		t.Fatalf("monitor canceled despite monotonic cumulative progress: %v", context.Cause(monCtx))
 	}
 
-	// Duplicate count 6 does not reset the 30s stall timer; stalled phase must
-	// still be credential_wait (not credential_step).
-	if mon.RecordCumulativeWork("credential:p1:r1:9:3", 6) {
-		t.Fatal("duplicate unit 6 unexpectedly accepted")
+	// A repeated count does not reset the stall clock, and the stall names the
+	// foreground wait rather than the detached runner's step.
+	if mon.RecordCumulativeWork(job, 6) {
+		t.Fatal("repeated count accepted")
 	}
-	clock.waitArmed(t)
-	clock.advance(30 * time.Second)
-	select {
-	case snap := <-stalledCh:
-		if snap.Phase != "credential_wait" || snap.JoinedJobID != "credential:p1:r1:9:3" || snap.OwnerJobSeq != 3 || snap.OwnerRole != "background" {
-			t.Fatalf("stalled snapshot = %+v", snap)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("expected stalled snapshot at 30s after duplicate cumulative count")
+	clock.AwaitTimers(t, PrepStallThreshold, 1)
+	clock.Advance(PrepStallThreshold)
+	if st := awaitStalled(t, stalled); st.Phase != PhaseCredentialWait {
+		t.Fatalf("stalled phase = %s, want credential_wait", st.Phase)
 	}
 }

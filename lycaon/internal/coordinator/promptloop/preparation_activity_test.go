@@ -18,17 +18,17 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type ci05ActivityRecorder struct {
+type activityRecorder struct {
 	mu     sync.Mutex
 	events []api.ActivityEvent
 	ch     chan api.ActivityEvent
 }
 
-func newCI05ActivityRecorder() *ci05ActivityRecorder {
-	return &ci05ActivityRecorder{ch: make(chan api.ActivityEvent, 64)}
+func newActivityRecorder() *activityRecorder {
+	return &activityRecorder{ch: make(chan api.ActivityEvent, 64)}
 }
 
-func (r *ci05ActivityRecorder) ObserveActivity(ev api.ActivityEvent) {
+func (r *activityRecorder) ObserveActivity(ev api.ActivityEvent) {
 	r.mu.Lock()
 	r.events = append(r.events, ev)
 	r.mu.Unlock()
@@ -38,7 +38,7 @@ func (r *ci05ActivityRecorder) ObserveActivity(ev api.ActivityEvent) {
 	}
 }
 
-func (r *ci05ActivityRecorder) waitFor(t *testing.T, desc string, pred func(api.ActivityEvent) bool) api.ActivityEvent {
+func (r *activityRecorder) waitFor(t *testing.T, desc string, pred func(api.ActivityEvent) bool) api.ActivityEvent {
 	t.Helper()
 	deadline := time.After(5 * time.Second)
 	for {
@@ -57,7 +57,7 @@ func (r *ci05ActivityRecorder) waitFor(t *testing.T, desc string, pred func(api.
 	}
 }
 
-func newCI05PromptLoop(
+func newPreparationPromptLoop(
 	pub *events.Publisher,
 	modelDeps ModelDeps,
 	buildMessages func(context.Context, *api.Session, []api.Message, *inject.CoordinatorTurnFrame) ([]api.Message, error),
@@ -84,16 +84,15 @@ func newCI05PromptLoop(
 	})
 }
 
-func TestCI05PrepStallRecoverySamePhaseAndDelayedCallbackRejection(t *testing.T) {
-	clock := newPrepTestClock(time.Date(2026, 12, 14, 22, 0, 0, 0, time.UTC))
-	rec := newCI05ActivityRecorder()
+func TestPreparationActivityStallsAndRecoversInTheSamePhase(t *testing.T) {
+	clock := newPrepClock()
+	rec := newActivityRecorder()
 	pub := &events.Publisher{ActivityObserver: rec}
 
 	enteredPolicy := make(chan context.Context, 1)
 	releasePolicy := make(chan struct{})
 	dispatched := make(chan struct{})
 	releaseDispatch := make(chan struct{})
-	stallSnapCh := make(chan observability.PrepStallSnapshot, 4)
 
 	provider := &prepScreenedProvider{
 		onStream: func(context.Context) {
@@ -103,23 +102,18 @@ func TestCI05PrepStallRecoverySamePhaseAndDelayedCallbackRejection(t *testing.T)
 	}
 	llmSvc := buildScreenedPromptLoopService(t, provider, nil)
 
-	loop := newCI05PromptLoop(
+	loop := newPreparationPromptLoop(
 		pub,
 		ModelDeps{
 			LLMService: llmSvc,
-			PrepClock:  clock.PhaseClock(),
-			OnPrepStall: func(snap observability.PrepStallSnapshot) {
-				stallSnapCh <- snap
-			},
+			PrepClock:  prepPhaseClock(clock),
 		},
 		func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 			return history, nil
 		},
 		func(ctx context.Context, _ *api.Session, _ []api.Message) (tools.AgentPolicyBinding, error) {
-			childCtx, span := observability.BeginBlockingPhase(ctx, "policy_binding", nil,
-				"owner_call_id", "owner-policy",
-				"owner_role", string(observability.CallRoleCoordinator),
-				"joined_job_id", "policy-job-1")
+			childCtx, span := observability.BeginBlockingPhase(ctx, observability.PhasePolicyBinding,
+				observability.PhaseOwner{CallID: "owner-policy", Role: observability.CallRoleCoordinator}, nil)
 			defer span.End(nil)
 			enteredPolicy <- childCtx
 			select {
@@ -131,11 +125,11 @@ func TestCI05PrepStallRecoverySamePhaseAndDelayedCallbackRejection(t *testing.T)
 		},
 	)
 
-	sess := &api.Session{ID: "sess-ci05", ProjectID: "proj-1", Posture: api.SessionPostureBuild}
+	sess := &api.Session{ID: "sess-prep", ProjectID: "proj-1", Posture: api.SessionPostureBuild}
 	done := make(chan error, 1)
 	go func() {
 		_, err := loop.Run(t.Context(), PromptRunInput{
-			SessionID: sess.ID, Session: sess, TurnID: "turn-ci05", AttemptID: "attempt-ci05",
+			SessionID: sess.ID, Session: sess, TurnID: "turn-prep", AttemptID: "attempt-prep",
 			History:   []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "hello"}},
 			ProfileID: "explore_readonly",
 			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
@@ -147,7 +141,7 @@ func TestCI05PrepStallRecoverySamePhaseAndDelayedCallbackRejection(t *testing.T)
 	opened := rec.waitFor(t, "initial preparing_context lease", func(ev api.ActivityEvent) bool {
 		return ev.Kind == api.ActivityKindPreparingContext && ev.Status == api.ActivityStatusActive && ev.LocalPhase == api.ActivityLocalPhaseTurnPreparation
 	})
-	if opened.TurnID != "turn-ci05" || opened.AttemptID != "attempt-ci05" || opened.CallID == "" || opened.Role != api.ActivityCallRoleCoordinator || opened.Stalled {
+	if opened.TurnID != "turn-prep" || opened.AttemptID != "attempt-prep" || opened.CallID == "" || opened.Role != api.ActivityCallRoleCoordinator || opened.Stalled {
 		t.Fatalf("unexpected opened lease: %+v", opened)
 	}
 
@@ -158,19 +152,16 @@ func TestCI05PrepStallRecoverySamePhaseAndDelayedCallbackRejection(t *testing.T)
 	})
 
 	// 3. Advance 30s without progress -> stalled=true in policy_binding.
-	clock.advance(observability.PrepStallThreshold)
+	clock.Advance(observability.PrepStallThreshold)
 	stalledEv := rec.waitFor(t, "stalled policy_binding lease", func(ev api.ActivityEvent) bool {
 		return ev.ActivityID == opened.ActivityID && ev.Status == api.ActivityStatusActive && ev.Stalled && ev.LocalPhase == api.ActivityLocalPhasePolicyBinding
 	})
-	if stalledEv.TurnID != "turn-ci05" || stalledEv.AttemptID != "attempt-ci05" {
+	if stalledEv.TurnID != "turn-prep" || stalledEv.AttemptID != "attempt-prep" {
 		t.Fatalf("stalled lease lost correlation: %+v", stalledEv)
 	}
-	staleSnap := <-stallSnapCh
 
 	// 4. Work resumes in the SAME phase -> clears stalled=false on the open lease.
-	if !observability.RecordPrepWorkUnit(policyCtx, "policy-job-1", 1) {
-		t.Fatal("expected joined job work unit to record progress")
-	}
+	observability.RecordPhaseWork(policyCtx, 1)
 	rec.waitFor(t, "same-phase stall recovery", func(ev api.ActivityEvent) bool {
 		return ev.ActivityID == opened.ActivityID && ev.Status == api.ActivityStatusActive && !ev.Stalled && ev.LocalPhase == api.ActivityLocalPhasePolicyBinding
 	})
@@ -180,11 +171,6 @@ func TestCI05PrepStallRecoverySamePhaseAndDelayedCallbackRejection(t *testing.T)
 	rec.waitFor(t, "outbound_gate transition", func(ev api.ActivityEvent) bool {
 		return ev.ActivityID == opened.ActivityID && ev.Status == api.ActivityStatusActive && !ev.Stalled && ev.LocalPhase == api.ActivityLocalPhaseOutboundGate
 	})
-
-	// Delayed Cancel() from superseded stall snapshot must NOT cancel live outbound/transport.
-	if staleSnap.Cancel != nil {
-		staleSnap.Cancel()
-	}
 
 	// 6. Provider dispatch closes preparing_context cleanly.
 	<-dispatched
@@ -201,32 +187,28 @@ func TestCI05PrepStallRecoverySamePhaseAndDelayedCallbackRejection(t *testing.T)
 	}
 }
 
-func TestCI05CumulativeWorkRecoveryClearsCredentialStallWithoutLateRestall(t *testing.T) {
-	clock := newPrepTestClock(time.Date(2026, 12, 14, 22, 5, 0, 0, time.UTC))
-	rec := newCI05ActivityRecorder()
+func TestCumulativeCredentialWorkClearsStallWithoutLateRestall(t *testing.T) {
+	clock := newPrepClock()
+	rec := newActivityRecorder()
 	pub := &events.Publisher{ActivityObserver: rec}
 
 	enteredCred := make(chan context.Context, 1)
 	releaseCred := make(chan struct{})
-	stallSnapCh := make(chan observability.PrepStallSnapshot, 4)
 
 	provider := &prepScreenedProvider{}
 	llmSvc := buildScreenedPromptLoopService(t, provider, nil)
 
-	loop := newCI05PromptLoop(
+	loop := newPreparationPromptLoop(
 		pub,
 		ModelDeps{
 			LLMService: llmSvc,
-			PrepClock:  clock.PhaseClock(),
-			OnPrepStall: func(snap observability.PrepStallSnapshot) {
-				stallSnapCh <- snap
-			},
+			PrepClock:  prepPhaseClock(clock),
 		},
 		func(ctx context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
-			childCtx, span := observability.BeginBlockingPhase(ctx, "credential_wait", nil,
-				"joined_job_id", "credential:proj-1:r1:1:1")
+			childCtx, span := observability.BeginBlockingPhase(ctx, observability.PhaseCredentialWait,
+				observability.PhaseOwner{JoinedJob: "credential:proj-1:r1:1:1"}, nil)
 			defer span.End(nil)
-			// Verify WithoutPrepProgressMonitor detaches the foreground monitor and observers.
+			// A detached context carries no foreground monitor.
 			detached := observability.WithoutPrepProgressMonitor(childCtx)
 			if observability.PrepProgressMonitorFromContext(detached) != nil {
 				t.Error("WithoutPrepProgressMonitor did not detach monitor")
@@ -242,7 +224,7 @@ func TestCI05CumulativeWorkRecoveryClearsCredentialStallWithoutLateRestall(t *te
 		nil,
 	)
 
-	sess := &api.Session{ID: "sess-ci05-cum", ProjectID: "proj-1", Posture: api.SessionPostureBuild}
+	sess := &api.Session{ID: "sess-prep-cum", ProjectID: "proj-1", Posture: api.SessionPostureBuild}
 	done := make(chan error, 1)
 	go func() {
 		_, err := loop.Run(t.Context(), PromptRunInput{
@@ -263,11 +245,10 @@ func TestCI05CumulativeWorkRecoveryClearsCredentialStallWithoutLateRestall(t *te
 	})
 
 	// Stall after 30s without progress in credential_wait.
-	clock.advance(observability.PrepStallThreshold)
+	clock.Advance(observability.PrepStallThreshold)
 	rec.waitFor(t, "stalled credential_wait", func(ev api.ActivityEvent) bool {
 		return ev.ActivityID == opened.ActivityID && ev.Stalled && ev.LocalPhase == api.ActivityLocalPhaseCredentialWait
 	})
-	staleSnap := <-stallSnapCh
 
 	// Accepted cumulative progress in the SAME credential_wait phase must clear stalled=false.
 	mon := observability.PrepProgressMonitorFromContext(credCtx)
@@ -281,9 +262,6 @@ func TestCI05CumulativeWorkRecoveryClearsCredentialStallWithoutLateRestall(t *te
 	// Non-advancing cumulative count must be ignored and not re-stall.
 	if mon.RecordCumulativeWork("credential:proj-1:r1:1:1", 4) {
 		t.Fatal("duplicate cumulative count should be ignored")
-	}
-	if staleSnap.Cancel != nil {
-		staleSnap.Cancel()
 	}
 
 	// Verify live snapshot stays un-stalled (no late re-stall from previous sequence).
@@ -301,7 +279,7 @@ func TestCI05CumulativeWorkRecoveryClearsCredentialStallWithoutLateRestall(t *te
 	}
 }
 
-func TestCI05ActivityLeaseRejectsDelayedSupersededMonitorAndSeq(t *testing.T) {
+func TestActivityLeaseRejectsDelayedSupersededMonitorUpdates(t *testing.T) {
 	var published []api.ActivityEvent
 	lease := &activityLease{
 		event: api.ActivityEvent{
@@ -345,34 +323,34 @@ func TestCI05ActivityLeaseRejectsDelayedSupersededMonitorAndSeq(t *testing.T) {
 	}
 }
 
-type ci05NoCallClient struct {
+type noCallClient struct {
 	t *testing.T
 }
 
-func (c *ci05NoCallClient) Complete(context.Context, modelcall.CompletionRequest) (*modelcall.Completion, error) {
+func (c *noCallClient) Complete(context.Context, modelcall.CompletionRequest) (*modelcall.Completion, error) {
 	c.t.Error("provider Complete must not be called after 90s local prep stall cancellation")
 	return nil, errors.New("unexpected provider call")
 }
 
-func (c *ci05NoCallClient) Stream(context.Context, modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+func (c *noCallClient) Stream(context.Context, modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 	c.t.Error("provider Stream must not be called after 90s local prep stall cancellation")
 	return nil, errors.New("unexpected provider call")
 }
 
-func TestCI05PrepNoProgressCancelClosesLeaseWithoutDispatch(t *testing.T) {
-	clock := newPrepTestClock(time.Date(2026, 12, 14, 22, 10, 0, 0, time.UTC))
-	rec := newCI05ActivityRecorder()
+func TestNoProgressCancelClosesLeaseWithoutDispatch(t *testing.T) {
+	clock := newPrepClock()
+	rec := newActivityRecorder()
 	pub := &events.Publisher{ActivityObserver: rec}
 
 	entered := make(chan struct{})
-	loop := newCI05PromptLoop(
+	loop := newPreparationPromptLoop(
 		pub,
 		ModelDeps{
-			LLM:       &ci05NoCallClient{t: t},
-			PrepClock: clock.PhaseClock(),
+			LLM:       &noCallClient{t: t},
+			PrepClock: prepPhaseClock(clock),
 		},
 		func(ctx context.Context, _ *api.Session, _ []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
-			_, span := observability.BeginBlockingPhase(ctx, "history_read", nil)
+			_, span := observability.BeginBlockingPhase(ctx, observability.PhaseHistoryRead, observability.PhaseOwner{}, nil)
 			defer span.End(nil)
 			close(entered)
 			<-ctx.Done()
@@ -381,7 +359,7 @@ func TestCI05PrepNoProgressCancelClosesLeaseWithoutDispatch(t *testing.T) {
 		nil,
 	)
 
-	sess := &api.Session{ID: "sess-ci05-cancel", ProjectID: "proj-1", Posture: api.SessionPostureBuild}
+	sess := &api.Session{ID: "sess-prep-cancel", ProjectID: "proj-1", Posture: api.SessionPostureBuild}
 	errCh := make(chan error, 1)
 	go func() {
 		_, err := loop.Run(t.Context(), PromptRunInput{
@@ -397,12 +375,13 @@ func TestCI05PrepNoProgressCancelClosesLeaseWithoutDispatch(t *testing.T) {
 		return ev.Kind == api.ActivityKindPreparingContext && ev.Status == api.ActivityStatusActive
 	})
 	<-entered
-	clock.advance(observability.PrepStallThreshold)
+	clock.Advance(observability.PrepStallThreshold)
 	rec.waitFor(t, "stalled history_read", func(ev api.ActivityEvent) bool {
 		return ev.ActivityID == opened.ActivityID && ev.Stalled && ev.LocalPhase == api.ActivityLocalPhaseHistoryRead
 	})
 
-	clock.advance(observability.PrepNoProgressCancelTimeout - observability.PrepStallThreshold)
+	clock.AwaitTimers(t, observability.PrepNoProgressCancelTimeout-observability.PrepStallThreshold, 1)
+	clock.Advance(observability.PrepNoProgressCancelTimeout - observability.PrepStallThreshold)
 	err := <-errCh
 	if _, ok := observability.AsLocalPreparationStalled(err); !ok {
 		t.Fatalf("expected LocalPreparationStalledError, got %v", err)

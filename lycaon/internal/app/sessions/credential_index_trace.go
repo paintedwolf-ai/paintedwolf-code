@@ -409,7 +409,8 @@ func (i *credentialIndex) newWaitSpan(ctx context.Context, root *credentialRoot,
 	if i.onWait != nil {
 		i.onWait(root.id, waitMode)
 	}
-	_, span := observability.BeginBlockingPhase(ctx, "credential_wait", func() []any {
+	phaseOwner := observability.PhaseOwner{JobSeq: owner.jobSeq, CallID: owner.callID, Role: observability.CallRole(owner.role), JoinedJob: joinedJobID}
+	_, span := observability.BeginBlockingPhase(ctx, observability.PhaseCredentialWait, phaseOwner, func() []any {
 		i.mu.Lock()
 		curOwner := root.trace.owner
 		curStep := root.trace.stepSeq
@@ -429,14 +430,10 @@ func (i *credentialIndex) newWaitSpan(ctx context.Context, root *credentialRoot,
 		"project_id", root.projectID,
 		"root_id", root.id,
 		"wait_mode", waitMode,
-		"joined_job_id", joinedJobID,
 		"initial_owner_job_seq", owner.jobSeq,
 		"initial_owner_call_id", owner.callID,
 		"initial_owner_role", owner.role,
-		"owner_job_seq", owner.jobSeq,
 		"owner_step_seq", stepSeq,
-		"owner_call_id", owner.callID,
-		"owner_role", owner.role,
 	)
 	return span
 }
@@ -512,7 +509,7 @@ func (step credentialStep) endEpoch() repochange.Epoch {
 
 func (i *credentialIndex) awaitPublication(ctx context.Context, root *credentialRoot, step credentialStep) {
 	pubStarted := i.now()
-	_, pubSpan := observability.BeginBlockingPhase(ctx, "credential_publication_wait", nil,
+	_, pubSpan := observability.BeginBlockingPhase(ctx, observability.PhaseCredentialPublicationWait, observability.PhaseOwner{}, nil,
 		"project_id", root.projectID, "root_id", root.id, "stream", step.streamName(),
 		"job_seq", step.jobSeq, "step_number", step.stepNumber,
 		"input_epoch", step.inputEpoch.Value, "producer_reason", step.producerReason,
@@ -571,7 +568,8 @@ func (step credentialStep) toRecord(root *credentialRoot, stats *credentialStepS
 }
 
 func (i *credentialIndex) startBuildSpan(ctx context.Context, root *credentialRoot, step credentialStep, stats *credentialStepStats) (context.Context, *observability.PhaseSpan) {
-	return observability.BeginBlockingPhase(ctx, "credential_step", func() []any {
+	owner := observability.PhaseOwner{CallID: step.ownerCallID, Role: observability.CallRole(step.ownerRole)}
+	return observability.BeginBlockingPhase(ctx, observability.PhaseCredentialStep, owner, func() []any {
 		return []any{
 			"enumerations", stats.enumerations.Load(), "directories", stats.directories.Load(),
 			"credential_candidates", stats.candidates.Load(), "credential_bytes", stats.bytes.Load(),
@@ -579,7 +577,6 @@ func (i *credentialIndex) startBuildSpan(ctx context.Context, root *credentialRo
 	},
 		"project_id", root.projectID, "root_id", root.id, "stream", step.streamName(), "trigger_stream", step.triggerStreamName(),
 		"job_seq", step.jobSeq, "step_number", step.stepNumber,
-		"owner_call_id", step.ownerCallID, "owner_role", step.ownerRole,
 		"input_epoch", step.inputEpoch.Value, "start_epoch", step.inputEpoch.Value,
 		"end_epoch", step.endEpoch().Value, "epoch_boot_id", step.endEpoch().BootID,
 		"cred_input_epoch", step.credInputEpoch.Value, "cred_end_epoch", step.credEpoch.Value, "cred_epoch_boot_id", step.credEpoch.BootID,

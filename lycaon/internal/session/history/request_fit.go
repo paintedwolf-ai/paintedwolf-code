@@ -41,7 +41,7 @@ func requestReachFromCompletionRequest(req modelcall.CompletionRequest) toolreac
 // FitRequest reserves the live frame before allocating history and output, and
 // reports where fitted history starts so prefix reuse can be attributed.
 func (m *Service) FitRequest(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies) (fittedReq modelcall.CompletionRequest, retErr error) {
-	ctx, span := observability.BeginBlockingPhase(ctx, "history_fit_request", nil, "joined_job_id", "history_fit_request")
+	ctx, span := observability.BeginBlockingPhase(ctx, observability.PhaseHistoryFitRequest, observability.PhaseOwner{}, nil)
 	defer func() { span.End(retErr) }()
 	ctx = toolreach.WithRequest(ctx, requestReachFromCompletionRequest(req))
 	history, req, err := prepareRequestHistory(ctx, m, sess, history, req)
@@ -89,7 +89,7 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 	measure := func(candidate modelcall.CompletionRequest) modelcall.RequestBudget {
 		budget := modelcall.RequestBudget{Window: cfg.ModelContextWindow, Input: modelcall.EstimateRequestInput(candidate), Output: modelcall.OrchestrationMaxTokens, Headroom: min(1024, max(0, cfg.ModelContextWindow/8))}
 		if budgets != nil {
-			measureCtx, measureSpan := observability.BeginBlockingPhase(ctx, "history_budget_measure", nil)
+			measureCtx, measureSpan := observability.BeginBlockingPhase(ctx, observability.PhaseHistoryBudgetMeasure, observability.PhaseOwner{}, nil)
 			budget = budgets.RequestBudget(measureCtx, provider, candidate)
 			measureSpan.End(budget.Err)
 		}
@@ -163,7 +163,7 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 		if err != nil {
 			return req, err
 		}
-		observability.RecordPrepWorkUnit(ctx, "history_fit_request", 1)
+		observability.RecordPhaseWork(ctx, 1)
 		candidate := req
 		candidate.Messages = projection.replace(rows)
 		budget = measure(candidate)

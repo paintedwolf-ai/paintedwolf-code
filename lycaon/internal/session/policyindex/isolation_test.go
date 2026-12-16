@@ -288,19 +288,21 @@ func TestColdIndexDoesNotHijackCoordinatorPrepMonitor(t *testing.T) {
 	})
 
 	clk := newPolicyFakeClock(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
-	stalledCh := make(chan string, 8)
+	stalledCh := make(chan observability.PrepPhase, 8)
 	baseCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{
 		CallID: "coord-call-1", Role: observability.CallRoleCoordinator, SessionID: sess.ID,
 	})
-	baseCtx = observability.WithPrepStallObserver(baseCtx, func(snap observability.PrepStallSnapshot) {
-		stalledCh <- snap.Phase
+	baseCtx = observability.WithPrepStateObserver(baseCtx, func(st observability.PrepProgressState) {
+		if st.Stalled {
+			stalledCh <- st.Phase
+		}
 	})
-	prepCtx, mon := observability.BeginPrepProgressMonitorWithClock(baseCtx, "turn_preparation", clk.phaseClock())
+	prepCtx, mon := observability.BeginPrepProgressMonitorWithClock(baseCtx, observability.PhaseTurnPreparation, clk.phaseClock())
 	defer mon.Stop()
 	<-clk.armed
 
 	// Active foreground child being monitored.
-	fgCtx, fgSpan := observability.BeginBlockingPhase(prepCtx, "history_read", nil)
+	fgCtx, fgSpan := observability.BeginBlockingPhase(prepCtx, observability.PhaseHistoryRead, observability.PhaseOwner{}, nil)
 	defer fgSpan.End(nil)
 
 	// Cold Index from monitored coordinator WITHOUT pre-starting Warm.
@@ -321,8 +323,8 @@ func TestColdIndexDoesNotHijackCoordinatorPrepMonitor(t *testing.T) {
 	clk.advance(6 * time.Second)
 	select {
 	case phase := <-stalledCh:
-		if phase != "history_read" {
-			t.Fatalf("stalled phase = %q, want history_read (background build hijacked monitor)", phase)
+		if phase != observability.PhaseHistoryRead {
+			t.Fatalf("stalled phase = %s, want history_read (background build hijacked monitor)", phase)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected stall callback at original 30s deadline after background build completed")

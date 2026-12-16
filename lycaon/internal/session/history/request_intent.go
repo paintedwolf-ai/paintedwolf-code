@@ -19,7 +19,7 @@ func prepareRequestHistory(ctx context.Context, service *Service, sess *api.Sess
 	recall := toolreach.FromContext(ctx).Status("recall") == toolreach.Callable
 	var view *store.CompactionView
 	if service != nil && (service.sessionStore != nil && service.transcriptStore != nil && service.compactionStore != nil) && sess != nil {
-		readCtx, readSpan := observability.BeginBlockingPhase(ctx, "history_read", nil)
+		readCtx, readSpan := observability.BeginBlockingPhase(ctx, observability.PhaseHistoryRead, observability.PhaseOwner{}, nil)
 		var err error
 		history, err = withCurrentRequest(readCtx, service.sessionStore, service.transcriptStore, sess, history)
 		readSpan.End(err)

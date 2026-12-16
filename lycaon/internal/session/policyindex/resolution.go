@@ -160,10 +160,10 @@ func (m *Service) resolveFiles(ctx context.Context, roots []projectroot.RootRef,
 		}
 		valid = append(valid, scope)
 	}
-	resolveCtx, resolveSpan := observability.BeginBlockingPhase(ctx, "policy_scope_resolve", nil, "joined_job_id", "policy_scope_resolve")
+	resolveCtx, resolveSpan := observability.BeginBlockingPhase(ctx, observability.PhasePolicyScopeResolve, observability.PhaseOwner{}, nil)
 	files, err := governance.ResolveScopes(resolveCtx, valid, m.maxBodyBytes())
 	if len(files) > 0 {
-		observability.RecordPrepWorkUnit(resolveCtx, "policy_scope_resolve", int64(len(files)))
+		observability.RecordPhaseWork(resolveCtx, int64(len(files)))
 	}
 	resolveSpan.End(err)
 	failures = append(failures, err)

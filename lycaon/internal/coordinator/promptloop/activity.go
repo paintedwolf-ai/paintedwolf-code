@@ -23,31 +23,6 @@ type activityLease struct {
 	finished        bool
 }
 
-func mapPrepPhaseToLocalPhase(phase string) api.ActivityLocalPhase {
-	switch strings.TrimSpace(phase) {
-	case "turn_preparation":
-		return api.ActivityLocalPhaseTurnPreparation
-	case "message_assembly", "assembly_turn_frame", "assembly_board", "assembly_system_prefix",
-		"assembly_pre_history_injects", "assembly_policy_chain", "assembly_tail_injects":
-		return api.ActivityLocalPhaseMessageAssembly
-	case "tool_projection", "reader_projection":
-		return api.ActivityLocalPhaseToolProjection
-	case "policy_binding", "policy_binding_prepare", "policy_scope_resolve",
-		"policy_index_wait", "policy_index_build":
-		return api.ActivityLocalPhasePolicyBinding
-	case "history_read":
-		return api.ActivityLocalPhaseHistoryRead
-	case "history_fit", "history_fit_request", "history_budget_measure":
-		return api.ActivityLocalPhaseHistoryFit
-	case "outbound_gate", "dispatch_admission", "outbound_screen":
-		return api.ActivityLocalPhaseOutboundGate
-	case "credential_wait", "evidence_wait", "credential_publication_wait", "credential_step":
-		return api.ActivityLocalPhaseCredentialWait
-	default:
-		return api.ActivityLocalPhaseStalled
-	}
-}
-
 // beginActivity opens one host-observed activity lease.
 func (l *turnProjection) beginActivity(
 	ctx context.Context,

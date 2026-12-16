@@ -183,7 +183,7 @@ func (b *Runtime) ModelScreeningValuesForWait(ctx context.Context, wait tools.Cr
 	if wait.ParentSpanID == "" {
 		wait.ParentSpanID = id.SpanID
 	}
-	ctx, span := observability.BeginBlockingPhase(ctx, "evidence_wait", nil, "project_id", wait.ProjectID)
+	ctx, span := observability.BeginBlockingPhase(ctx, observability.PhaseEvidenceWait, observability.PhaseOwner{}, nil, "project_id", wait.ProjectID)
 	defer func() { span.End(retErr) }()
 	wait.ParentSpanID = span.Identity().SpanID
 	if b.CredentialFiles != nil {

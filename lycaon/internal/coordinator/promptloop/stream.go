@@ -321,22 +321,12 @@ func (l *modelTurn) completeStream(
 	)
 }
 
-func (l *modelTurn) withPrepStallObserver(ctx context.Context, prepLease *activityLease, sessionID, turnID, attemptID, llmCallID string) context.Context {
-	logBaseCtx := context.WithoutCancel(ctx)
-	prepBaseCtx := observability.WithPrepStateObserver(ctx, func(st observability.PrepProgressState) {
-		prepLease.reportLocalPhase(st.MonitorID, st.StateSeq, mapPrepPhaseToLocalPhase(st.Phase), st.Stalled)
+// withPrepStateObserver projects the preparation monitor's phase and stall
+// state onto the turn's preparing-context lease.
+func withPrepStateObserver(ctx context.Context, prepLease *activityLease) context.Context {
+	return observability.WithPrepStateObserver(ctx, func(st observability.PrepProgressState) {
+		prepLease.reportLocalPhase(st.MonitorID, st.StateSeq, st.Phase.Local(), st.Stalled)
 	})
-	prepBaseCtx = observability.WithPrepStallObserver(prepBaseCtx, func(snap observability.PrepStallSnapshot) {
-		prepLease.reportLocalPhase(snap.MonitorID, snap.StateSeq, mapPrepPhaseToLocalPhase(snap.Phase), true)
-		slog.WarnContext(logBaseCtx, "local preparation stalled",
-			"session_id", sessionID, "turn_id", turnID, "attempt_id", attemptID, "call_id", llmCallID,
-			"phase", snap.Phase, "owner_job_seq", snap.OwnerJobSeq, "owner_call_id", snap.OwnerCallID,
-			"owner_role", snap.OwnerRole, "no_progress_ms", snap.NoProgressFor.Milliseconds(), "cancelable", snap.Cancel != nil)
-	})
-	if l.Deps.OnPrepStall != nil {
-		prepBaseCtx = observability.WithPrepStallObserver(prepBaseCtx, l.Deps.OnPrepStall)
-	}
-	return prepBaseCtx
 }
 
 func contextCauseOrErr(ctx context.Context) error {
@@ -375,9 +365,9 @@ func (l *modelTurn) prepareTurnWithMonitor(
 	st *promptLoopTurnState,
 ) (coordinatorTurnRequest, error) {
 	preparationStarted := time.Now()
-	prepCtx, prepMon := observability.BeginPrepProgressMonitorWithClock(prepBaseCtx, "turn_preparation", l.Deps.PrepClock)
+	prepCtx, prepMon := observability.BeginPrepProgressMonitorWithClock(prepBaseCtx, observability.PhaseTurnPreparation, l.Deps.PrepClock)
 	prepLease.advanceMonitor(prepMon.ID(), api.ActivityLocalPhaseTurnPreparation)
-	prepCtx, prepSpan := observability.BeginBlockingPhase(prepCtx, "turn_preparation", nil)
+	prepCtx, prepSpan := observability.BeginBlockingPhase(prepCtx, observability.PhaseTurnPreparation, observability.PhaseOwner{}, nil)
 	prepSpan.MarkInfoTerminal()
 	turn, err := l.buildTurnRequest(prepCtx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st)
 	prepMon.Stop()
@@ -416,7 +406,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	finishPreparing := prepLease.finish
 	defer finishPreparing()
-	prepBaseCtx := l.withPrepStallObserver(ctx, prepLease, sessionID, turnID, attemptID, llmCallID)
+	prepBaseCtx := withPrepStateObserver(ctx, prepLease)
 	turn, err := l.prepareTurnWithMonitor(ctx, prepBaseCtx, prepLease, sess, sessionID, turnID, attemptID, llmCallID, callRole, history, profileID, iterIndex, maxIter, hostTurn, st)
 	if err != nil {
 		if !overflowRecovered {
@@ -446,7 +436,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	// Measure the coordinator's outbound gate separately from local assembly
 	// and stop the local no-progress monitor as soon as transport dispatch begins.
-	gateCtx, gateMon := observability.BeginPrepProgressMonitorWithClock(prepBaseCtx, "outbound_gate", l.Deps.PrepClock)
+	gateCtx, gateMon := observability.BeginPrepProgressMonitorWithClock(prepBaseCtx, observability.PhaseOutboundGate, l.Deps.PrepClock)
 	prepLease.advanceMonitor(gateMon.ID(), api.ActivityLocalPhaseOutboundGate)
 	defer gateMon.Stop()
 	var dispatched atomic.Bool

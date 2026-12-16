@@ -23,7 +23,7 @@ func (m *Service) PrepareBinding(ctx context.Context, sess *api.Session, message
 	if m == nil || m.roots == nil || sess == nil {
 		return nil, nil
 	}
-	ctx, span := observability.BeginBlockingPhase(ctx, "policy_binding_prepare", nil)
+	ctx, span := observability.BeginBlockingPhase(ctx, observability.PhasePolicyBindingPrepare, observability.PhaseOwner{}, nil)
 	defer func() { span.End(retErr) }()
 	records := m.policyRecords(messages)
 	roots, err := m.sessionRoots(ctx, sess)

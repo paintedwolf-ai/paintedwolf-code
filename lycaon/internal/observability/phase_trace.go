@@ -149,7 +149,6 @@ func WithIndependentCall(ctx context.Context, role CallRole, purpose, sessionID 
 	}
 	ctx = WithCallIdentity(ctx, id)
 	ctx = context.WithValue(ctx, prepMonitorKey{}, nil)
-	ctx = context.WithValue(ctx, prepStallObserverKey{}, nil)
 	ctx = context.WithValue(ctx, prepStateObserverKey{}, nil)
 	return ctx, id
 }
@@ -157,7 +156,8 @@ func WithIndependentCall(ctx context.Context, role CallRole, purpose, sessionID 
 // PhaseSpan tracks one instrumented execution or wait phase with optional periodic heartbeats.
 type PhaseSpan struct {
 	ctx          context.Context
-	phase        string
+	phase        PrepPhase
+	owner        PhaseOwner
 	identity     CallIdentity
 	clock        PhaseClock
 	started      time.Time
@@ -173,12 +173,13 @@ type PhaseSpan struct {
 	endOnce sync.Once
 }
 
-// BeginBlockingPhase opens a child phase span, emits entered, and schedules 5s/30s wait heartbeats.
-func BeginBlockingPhase(ctx context.Context, phase string, heartbeatAttrs func() []any, attrs ...any) (context.Context, *PhaseSpan) {
-	return beginBlockingPhaseWithClock(ctx, phase, PhaseClock{}, heartbeatAttrs, attrs...)
+// BeginBlockingPhase opens a child phase span, emits entered, and schedules
+// 5s/30s wait heartbeats. owner names the job the phase waits on, if any.
+func BeginBlockingPhase(ctx context.Context, phase PrepPhase, owner PhaseOwner, heartbeatAttrs func() []any, attrs ...any) (context.Context, *PhaseSpan) {
+	return beginBlockingPhaseWithClock(ctx, phase, owner, PhaseClock{}, heartbeatAttrs, attrs...)
 }
 
-func beginBlockingPhaseWithClock(ctx context.Context, phase string, clock PhaseClock, heartbeatAttrs func() []any, attrs ...any) (context.Context, *PhaseSpan) {
+func beginBlockingPhaseWithClock(ctx context.Context, phase PrepPhase, owner PhaseOwner, clock PhaseClock, heartbeatAttrs func() []any, attrs ...any) (context.Context, *PhaseSpan) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -198,6 +199,7 @@ func beginBlockingPhaseWithClock(ctx context.Context, phase string, clock PhaseC
 	span := &PhaseSpan{
 		ctx:       context.WithoutCancel(childCtx),
 		phase:     phase,
+		owner:     owner,
 		identity:  child,
 		clock:     clock,
 		started:   clock.Now(),
@@ -206,8 +208,7 @@ func beginBlockingPhaseWithClock(ctx context.Context, phase string, clock PhaseC
 	}
 	span.emit(childCtx, slog.LevelDebug, PhaseStateEntered, "", 0, nil)
 	if mon != nil {
-		ownerSeq, ownerCallID, ownerRole, joinedJobID := extractOwnerAttrs(attrs)
-		mon.EnterChild(child.SpanID, phase, ownerSeq, ownerCallID, ownerRole, joinedJobID)
+		mon.enterChild(child.SpanID, phase, owner)
 	}
 	span.startHeartbeat(childCtx, heartbeatAttrs)
 	return childCtx, span
@@ -287,7 +288,7 @@ func (s *PhaseSpan) EndWithResult(result PhaseResult, err error, extraAttrs ...a
 	}
 	s.endOnce.Do(func() {
 		if s.monitor != nil {
-			s.monitor.ExitChild(s.identity.SpanID)
+			s.monitor.exitChild(s.identity.SpanID)
 		}
 		s.stopHeartbeat()
 		elapsed := max(int64(0), s.clock.Now().Sub(s.started).Milliseconds())
@@ -313,7 +314,7 @@ func (s *PhaseSpan) EndWithResult(result PhaseResult, err error, extraAttrs ...a
 func (s *PhaseSpan) emit(ctx context.Context, level slog.Level, state PhaseState, result PhaseResult, durationMS int64, extra []any) {
 	fields := make([]any, 0, 18+len(s.baseAttrs)+len(extra))
 	fields = append(fields,
-		"phase", s.phase,
+		"phase", s.phase.String(),
 		"state", string(state),
 	)
 	if result != "" {
@@ -323,6 +324,7 @@ func (s *PhaseSpan) emit(ctx context.Context, level slog.Level, state PhaseState
 		fields = append(fields, "duration_ms", durationMS)
 	}
 	fields = appendIdentityAttrs(fields, s.identity)
+	fields = s.owner.appendAttrs(fields)
 	fields = append(fields, s.baseAttrs...)
 	fields = append(fields, extra...)
 	slog.Log(ctx, level, "host phase", dedupeKeyValues(fields)...)
