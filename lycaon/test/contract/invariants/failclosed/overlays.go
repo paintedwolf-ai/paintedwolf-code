@@ -11,64 +11,108 @@ import (
 
 const securityOverlayDir = "internal/securityoverlay"
 
-// hostFileReads are the calls through which a package reads a device or
-// project file, the source of every overlay layer.
 var hostFileReads = map[string]bool{"ReadFile": true, "ReadDir": true, "Open": true}
 
-// A package that reads a bundled security catalog (it names a config path
-// under the security host directory) and also reads host files merges an
-// overlay into that catalog. Every such package merges through the
-// securityoverlay package, whose merges add new IDs or add set members and
-// refuse an entry that reuses an ID, so no overlay replaces or loosens what
-// the bundled catalog declares.
 func securityOverlaysOnlyTighten(r *invariants.Run) {
-	configPkg := r.TypedPackage("config")
-	host, ok := configPkg.Types.Scope().Lookup("SecurityHost").(*types.Const)
+	config := r.TypedPackage("config").Types
+	host, ok := config.Scope().Lookup("SecurityHost").(*types.Const)
 	if !ok {
 		r.Fatalf("config.SecurityHost is not a constant")
 	}
-	prefix := constant.StringVal(host.Val())
-	overlayPkg := r.TypedPackage(securityOverlayDir).Types
+	prefix := constant.StringVal(host.Val()) + "/"
+	overlay := r.TypedPackage(securityOverlayDir).Types
+	_, union := overlay.Scope().Lookup("Union").(*types.Func)
+	_, add := overlay.Scope().Lookup("AddNew").(*types.Func)
+	if !union || !add {
+		r.Fatalf("missing security overlay merge functions")
+	}
 	selected := 0
 	for _, pkg := range r.TypedPackages(invariants.Source...) {
-		if pkg.Types == overlayPkg || pkg.Types == configPkg.Types {
+		if pkg.Types == overlay || pkg.Types == config {
 			continue
 		}
-		var readsCatalog, readsHost, merges bool
-		for _, obj := range pkg.Info.Uses {
+		readsHost := false
+		catalogs := make(map[*ast.Ident]string)
+		for id, obj := range pkg.Info.Uses {
 			switch o := obj.(type) {
 			case *types.Const:
-				if o.Pkg() == configPkg.Types && o.Val().Kind() == constant.String && strings.HasPrefix(constant.StringVal(o.Val()), prefix) {
-					readsCatalog = true
+				if o.Pkg() == config && o.Val().Kind() == constant.String && (o == host || strings.HasPrefix(constant.StringVal(o.Val()), prefix)) {
+					catalogs[id] = o.Name()
 				}
 			case *types.Func:
-				if o.Pkg() == nil {
-					continue
-				}
-				if o.Pkg().Path() == "os" && hostFileReads[o.Name()] {
+				if o.Pkg() != nil && o.Pkg().Path() == "os" && hostFileReads[o.Name()] {
 					readsHost = true
 				}
-				if o.Pkg() == overlayPkg {
-					merges = true
+			}
+		}
+		if !readsHost || len(catalogs) == 0 {
+			continue
+		}
+		selected += len(catalogs)
+		checkCatalogOwners(r, pkg, overlay, catalogs)
+	}
+	r.Expect(selected, "security catalog uses in packages reading host files")
+}
+
+func checkCatalogOwners(r *invariants.Run, pkg *invariants.TypedPackage, overlay *types.Package, catalogs map[*ast.Ident]string) {
+	merged := mergedCatalogReaders(pkg, overlay)
+	for i, file := range pkg.Syntax() {
+		check := func(node ast.Node, owner string, fn *types.Func) {
+			var uses []*ast.Ident
+			bound := make(map[*ast.Ident]bool)
+			ast.Inspect(node, func(n ast.Node) bool {
+				switch e := n.(type) {
+				case *ast.CallExpr:
+					if pkg.Callee(e) == overlay.Scope().Lookup("AddNew") && len(e.Args) > 0 {
+						bound[catalogArgument(e.Args[0])] = true
+					}
+				case *ast.Ident:
+					if catalogs[e] != "" && !bound[e] {
+						uses = append(uses, e)
+					}
+				}
+				return true
+			})
+			for _, id := range uses {
+				if len(uses) == 1 && merged[fn] {
+					continue
+				}
+				key := pkg.Files[i].Rel + ":" + owner + ":" + catalogs[id]
+				if !r.Exempt(key) {
+					r.ReportAt(id.Pos(), "%s reads a security catalog alongside host files without a verified overlay merge", key)
 				}
 			}
 		}
-		if !readsCatalog || !readsHost {
-			continue
-		}
-		selected++
-		dir := strings.TrimPrefix(pkg.Path, r.Go().Module+"/")
-		if merges || r.Exempt(dir) {
-			continue
-		}
-		pos := pkg.Syntax()[0].Package
-		for _, file := range pkg.Syntax() {
-			if !ast.IsGenerated(file) {
-				pos = file.Package
-				break
+		for _, decl := range file.Decls {
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				fn, _ := pkg.Info.Defs[d.Name].(*types.Func)
+				check(d, invariants.FuncName(d), fn)
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					switch v := spec.(type) {
+					case *ast.ValueSpec:
+						check(v, v.Names[0].Name, nil)
+					case *ast.TypeSpec:
+						check(v, v.Name.Name, nil)
+					}
+				}
 			}
 		}
-		r.ReportAt(pos, "%s reads a bundled security catalog and host files but merges no overlay through securityoverlay", dir)
 	}
-	r.Expect(selected, "packages that read a bundled security catalog and host files")
+}
+
+// AddNew binds a named catalog path, optionally rendered through Rel.String.
+func catalogArgument(expr ast.Expr) *ast.Ident {
+	expr = ast.Unparen(expr)
+	if call, ok := expr.(*ast.CallExpr); ok && len(call.Args) == 0 {
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "String" {
+			expr = ast.Unparen(sel.X)
+		}
+	}
+	if sel, ok := expr.(*ast.SelectorExpr); ok {
+		return sel.Sel
+	}
+	id, _ := expr.(*ast.Ident)
+	return id
 }
