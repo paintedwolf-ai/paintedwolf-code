@@ -106,8 +106,9 @@ func (s *procSubstScope) add(entry *procSubstEntry) {
 func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope, request SubstitutionRequest) (*ProcessSubstitution, error) {
 	view, ok := scope.(frameScope)
 	f := view.frame
-	if !ok || f.e != e {
-		return nil, errors.New("process substitution scope is not a frame of this evaluation")
+	// Every statement owns a scope that settles its substitutions.
+	if !ok || f.e != e || f.procSubst == nil {
+		return nil, errors.New("process substitution scope is not a statement frame of this evaluation")
 	}
 	part := request.Unit
 	op := part.Operator
@@ -132,7 +133,11 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 		run.close(ctx)
 		return nil, err
 	}
-	g, release, err := f.isolate(subCtx, nil)
+	latch := f.state.latch
+	if op == "<(" {
+		latch = latch.Stream()
+	}
+	g, release, err := f.isolate(subCtx, latch)
 	if err != nil {
 		cancel()
 		activity.finish()
@@ -172,9 +177,7 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 		cancel: cancel,
 		done:   make(chan struct{}),
 	}
-	if f.procSubst != nil {
-		f.procSubst.add(entry)
-	}
+	f.procSubst.add(entry)
 	go func() {
 		defer g.wait.finish()
 		defer entry.complete()
@@ -204,16 +207,6 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 		}
 		entry.err = runErr
 	}()
-	if f.procSubst == nil {
-		_ = pipe.CloseConsumer()
-		_ = pipe.CloseProducer(nil)
-		waitErr := entry.wait(ctx, f.wait)
-		e.releaseProcSubstFD(fd)
-		if waitErr != nil {
-			return nil, waitErr
-		}
-		return subst, entry.settle(ctx, f)
-	}
 	return subst, nil
 }
 
@@ -237,6 +230,7 @@ func (s *procSubstScope) finish(ctx context.Context, f *frame, stmtErr error) er
 		if entry.part.Operator == ">(" {
 			_ = entry.pipe.CloseProducer(incomplete)
 		} else {
+			entry.frame.state.latch.Abandon()
 			_ = entry.pipe.CloseConsumer()
 		}
 		if stmtErr != nil || stopped {
@@ -270,6 +264,11 @@ func (entry *procSubstEntry) settle(ctx context.Context, f *frame) error {
 	}
 	entry.run.settle(ctx, result, err)
 	f.publish.mark(result.PublicationEligible)
+	if g.state.latch.Contained() {
+		// The consumer closed the stream; the producer's receipt keeps the
+		// interruption and the consuming program continues.
+		err = nil
+	}
 	if stop, ok := f.state.latch.Stop(); ok {
 		if err != nil {
 			return err

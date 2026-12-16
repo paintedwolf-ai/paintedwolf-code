@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/hostenv"
 	"github.com/lycaon/lycaon/internal/tools/native/literal"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/native/query"
 	"github.com/lycaon/lycaon/internal/tools/native/search"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil"
@@ -188,7 +189,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 					Invoke: func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 						admittedPaths, err := frame.Rebind(ctx, admitted)
 						if err != nil {
-							return toolcontract.ProducerResult{}, err
+							return nativeutility.Settle(err, 0, false), err
 						}
 						currentTC = admitted
 						publication.Program.Paths = admittedPaths
