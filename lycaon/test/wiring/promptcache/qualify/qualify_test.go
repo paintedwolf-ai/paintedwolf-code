@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // cellShape is a synthetic coordinator session: a large cached standing
@@ -23,6 +22,8 @@ type cellShape struct {
 	toolChars  int
 	mutateBody func(step int, body map[string]any)
 	mutateSum  func(s map[string]any)
+	// mutateExchange edits an exchange record after its causal order is set.
+	mutateExchange func(step int, ex map[string]any)
 }
 
 const (
@@ -107,7 +108,6 @@ func writeCapture(t *testing.T, dir string, shape cellShape) string {
 	}
 	routeID := "fixture-" + shape.route
 	var lines []string
-	t0 := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	for step := 1; step <= shape.steps; step++ {
 		var body map[string]any
 		if shape.route == routeAutomatic {
@@ -122,12 +122,16 @@ func writeCapture(t *testing.T, dir string, shape cellShape) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rec := map[string]any{"record_type": "exchange", "exchange": map[string]any{
-			"sequence": step, "timestamp": t0.Add(time.Duration(step) * 2 * time.Second).Format(time.RFC3339Nano),
-			"method": "POST", "path": path, "route": "POST " + path, "route_id": routeID, "model": model,
+		ex := map[string]any{
+			"sequence": step, "method": "POST", "path": path, "route": "POST " + path, "route_id": routeID, "model": model,
 			"producer": "coordinator", "session_id": "s1", "step_index": step, "host": "loopback",
 			"headers": map[string][]string{}, "raw_body": json.RawMessage(raw), "status_code": 200,
-		}}
+			"sent_after_responses": step - 1, "response_rank": step,
+		}
+		if shape.mutateExchange != nil {
+			shape.mutateExchange(step, ex)
+		}
+		rec := map[string]any{"record_type": "exchange", "exchange": ex}
 		line, _ := json.Marshal(rec)
 		lines = append(lines, string(line))
 	}
@@ -461,5 +465,90 @@ func TestReusableTokensFollowsDocumentedRules(t *testing.T) {
 	cur = []position{pos("a", minimum-1, true), pos("x", 10, true)}
 	if got := reusableTokens(explicit, prior, cur, counter); got != 0 {
 		t.Fatalf("reuse below the provider minimum = %d, want 0", got)
+	}
+}
+
+func TestRunRefusesCapturesWithoutCausalOrder(t *testing.T) {
+	for name, mutate := range map[string]func(step int, ex map[string]any){
+		"missing": func(step int, ex map[string]any) { delete(ex, "response_rank") },
+		"finished before arrival": func(step int, ex map[string]any) {
+			if step == 2 {
+				ex["sent_after_responses"] = 2
+			}
+		},
+		"duplicate rank": func(step int, ex map[string]any) {
+			if step == 3 {
+				ex["response_rank"] = 2
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			shape := defaultShape(routeAutomatic)
+			shape.mutateExchange = mutate
+			bd, cd := suite(t, nil, map[string]cellShape{routeAutomatic: shape})
+			rep := mustRun(t, bd, cd, "")
+			if rep.Passed || len(failuresMatching(rep, "candidate integrity")) == 0 {
+				t.Fatalf("capture with broken causal order accepted: %v", rep.Failures)
+			}
+		})
+	}
+}
+
+// Two workers fork from one parent and run at once. Whether the second reads
+// the first's prefix depends only on whether the first's response had finished
+// when the second arrived.
+func TestReplayReadsOnlyPrefixesFinishedBeforeArrival(t *testing.T) {
+	sched, err := Tariff()
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err := Profile(routeAutomatic, "gpt-5.4", sched)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := []any{map[string]any{"role": "system", "content": filler("standing", 14000)}}
+	first := append(append([]any(nil), parent...), map[string]any{"role": "user", "content": filler("shared brief", 9000)})
+	second := append(append([]any(nil), first...), map[string]any{"role": "user", "content": filler("second worker", 2000)})
+	body := func(msgs []any) json.RawMessage {
+		raw, err := json.Marshal(map[string]any{"model": "gpt-5.4", "messages": msgs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	capture := func(secondSentAfter int) Capture {
+		ints := func(n int) *int { return &n }
+		ex := func(seq int, sess string, msgs []any, after, rank int) Exchange {
+			return Exchange{Sequence: seq, Method: "POST", Path: "/v1/chat/completions", Route: "POST /v1/chat/completions",
+				RouteID: "fixture-route", Model: "gpt-5.4", Producer: "worker", SessionID: sess, StepIndex: 1, Host: "loopback",
+				Headers: map[string][]string{}, RawBody: body(msgs), StatusCode: 200,
+				SentAfterResponses: ints(after), ResponseRank: ints(rank)}
+		}
+		return Capture{
+			Summary: Summary{CellID: "fixture/concurrent", Route: routeAutomatic, RouteID: "fixture-route", Model: "gpt-5.4"},
+			Exchanges: []Exchange{
+				ex(1, "parent", parent, 0, 1),
+				ex(2, "worker-a", first, 1, 2),
+				ex(3, "worker-b", second, secondSentAfter, 3),
+			},
+		}
+	}
+	replay := func(c Capture) Step {
+		side, err := Replay(c, profile, Counter(), "fixture")
+		if err != nil || len(side.Integrity) > 0 || len(side.Steps) != 3 {
+			t.Fatalf("replay: %v %v %d steps", err, side.Integrity, len(side.Steps))
+		}
+		return side.Steps[2]
+	}
+	concurrent, ordered := replay(capture(1)), replay(capture(2))
+	if concurrent.Read == 0 || concurrent.Read >= ordered.Read {
+		t.Fatalf("concurrent sibling read %d, ordered sibling read %d; want only the parent prefix while the first worker is in flight", concurrent.Read, ordered.Read)
+	}
+	if concurrent.IdealReuse >= ordered.IdealReuse || concurrent.Read != concurrent.IdealReuse || ordered.Read != ordered.IdealReuse {
+		t.Fatalf("ideal follows causal order: concurrent %d/%d, ordered %d/%d (read/ideal)",
+			concurrent.Read, concurrent.IdealReuse, ordered.Read, ordered.IdealReuse)
+	}
+	if again := replay(capture(1)); again.Read != concurrent.Read || again.IdealReuse != concurrent.IdealReuse {
+		t.Fatalf("replay is not deterministic: %+v then %+v", concurrent, again)
 	}
 }

@@ -80,8 +80,8 @@ type Step struct {
 	WriteByTTL map[time.Duration]int
 	Cost       *big.Rat
 	// IdealReuse is the longest prefix, in tokens, this request shares with any
-	// earlier request in the same resolved cache namespace whose response was
-	// published before this request started, or zero when that prefix is below
+	// earlier request in the same resolved cache namespace whose response had
+	// finished when this request arrived, or zero when that prefix is below
 	// the provider's minimum cacheable length.
 	IdealReuse int
 	// IdealFromSession reports whether that best earlier request belongs to the
@@ -124,15 +124,89 @@ type priorSend struct {
 	positions []position
 }
 
+// causalTiming orders every arrival and finished response on one logical
+// timeline: a request arriving after n finished responses comes after the
+// n-th finish and before the next. A prefix is published when its response
+// finishes, so a request reads only what was finished before it arrived,
+// whatever the wall clock said.
+func causalTiming(exchanges []Exchange, origin time.Time) ([]promptcachesim.RequestTiming, []string) {
+	var reasons []string
+	finished := 0
+	for i, ex := range exchanges {
+		if ex.SentAfterResponses == nil || ex.ResponseRank == nil {
+			reasons = append(reasons, fmt.Sprintf("exchange[%d]: no causal order recorded", i))
+			continue
+		}
+		if *ex.ResponseRank > 0 {
+			finished++
+		}
+	}
+	if len(reasons) > 0 {
+		return nil, reasons
+	}
+	type event struct {
+		after, kind, index int
+	}
+	events := make([]event, 0, 2*len(exchanges))
+	rankSeen := make([]bool, finished+1)
+	for i, ex := range exchanges {
+		after, rank := *ex.SentAfterResponses, *ex.ResponseRank
+		switch {
+		case after < 0 || after > finished:
+			reasons = append(reasons, fmt.Sprintf("exchange[%d]: sent after %d of %d responses", i, after, finished))
+		case rank < 0 || rank > finished || (rank > 0 && rankSeen[rank]):
+			reasons = append(reasons, fmt.Sprintf("exchange[%d]: response rank %d", i, rank))
+		case rank > 0 && rank <= after:
+			reasons = append(reasons, fmt.Sprintf("exchange[%d]: response rank %d does not follow its arrival after %d", i, rank, after))
+		default:
+			events = append(events, event{after: after, kind: 1, index: i})
+			if rank > 0 {
+				rankSeen[rank] = true
+				events = append(events, event{after: rank, kind: 0, index: i})
+			}
+		}
+	}
+	if len(reasons) > 0 {
+		return nil, reasons
+	}
+	slices.SortFunc(events, func(a, b event) int {
+		if a.after != b.after {
+			return a.after - b.after
+		}
+		if a.kind != b.kind {
+			return a.kind - b.kind
+		}
+		return a.index - b.index
+	})
+	never := origin.Add(time.Duration(len(events)+1) * time.Millisecond)
+	timings := make([]promptcachesim.RequestTiming, len(exchanges))
+	for i := range timings {
+		timings[i] = promptcachesim.RequestTiming{Publish: never, Complete: never}
+	}
+	for n, e := range events {
+		at := origin.Add(time.Duration(n) * time.Millisecond)
+		if e.kind == 1 {
+			timings[e.index].Start, timings[e.index].Access = at, at
+		} else {
+			timings[e.index].Publish, timings[e.index].Complete = at, at
+		}
+	}
+	return timings, nil
+}
+
 // Replay runs every exchange of a capture, in recorded order, through a fresh
-// simulator.
+// simulator on the capture's causal timeline.
 func Replay(c Capture, profile promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter, account string) (Side, error) {
-	clock := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC))
-	sim := promptcachesim.NewSimulator(clock)
+	origin := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	sim := promptcachesim.NewSimulator(promptcachesim.NewFakeClock(origin))
 	side := Side{Cost: new(big.Rat)}
-	var prevTS time.Time
 	var priors []priorSend
 	paths := routePaths(c.Summary.Route)
+	timings, reasons := causalTiming(c.Exchanges, origin)
+	if len(reasons) > 0 {
+		side.Integrity = reasons
+		return side, nil
+	}
 
 	for i, ex := range c.Exchanges {
 		var reasons []string
@@ -148,15 +222,8 @@ func Replay(c Capture, profile promptcachesim.ResolvedProfile, counter promptcac
 		if ex.Model == "" || ex.Model != c.Summary.Model {
 			reasons = append(reasons, fmt.Sprintf("exchange[%d]: model %q", i, ex.Model))
 		}
-		reqTime := clock.Now()
-		if ts, err := time.Parse(time.RFC3339Nano, ex.Timestamp); err != nil || (!prevTS.IsZero() && ts.Before(prevTS)) {
-			reasons = append(reasons, fmt.Sprintf("exchange[%d]: timestamp %q", i, ex.Timestamp))
-		} else {
-			reqTime = ts
-			if len(reasons) == 0 {
-				prevTS = ts
-			}
-		}
+		timing := timings[i]
+		reqTime := timing.Start
 		side.Integrity = append(side.Integrity, reasons...)
 		if len(strings.TrimSpace(string(ex.RawBody))) == 0 {
 			side.Integrity = append(side.Integrity, fmt.Sprintf("exchange[%d]: empty body", i))
@@ -191,12 +258,7 @@ func Replay(c Capture, profile promptcachesim.ResolvedProfile, counter promptcac
 			Profile:   profile,
 			Counter:   counter,
 			Parsed:    parsed,
-			Timing: promptcachesim.RequestTiming{
-				Start:    reqTime,
-				Access:   reqTime,
-				Publish:  reqTime.Add(10 * time.Millisecond),
-				Complete: reqTime.Add(20 * time.Millisecond),
-			},
+			Timing:    timing,
 		})
 		if err != nil {
 			side.Integrity = append(side.Integrity, fmt.Sprintf("exchange[%d]: simulate: %v", i, err))
@@ -227,7 +289,7 @@ func Replay(c Capture, profile promptcachesim.ResolvedProfile, counter promptcac
 			}
 		}
 		priors = append(priors, priorSend{namespace: nsKey, session: ex.SessionID,
-			published: reqTime.Add(10 * time.Millisecond), positions: positions})
+			published: timing.Publish, positions: positions})
 
 		step := Step{
 			Sequence:         ex.Sequence,
@@ -250,7 +312,6 @@ func Replay(c Capture, profile promptcachesim.ResolvedProfile, counter promptcac
 		}
 		side.Steps = append(side.Steps, step)
 		side.Cost.Add(side.Cost, res.Cost.BaseEquivalent)
-		clock.Advance(2 * time.Second)
 	}
 	return side, nil
 }

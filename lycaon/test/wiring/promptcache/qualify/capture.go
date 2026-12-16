@@ -15,7 +15,6 @@ import (
 // Exchange is one recorded model request.
 type Exchange struct {
 	Sequence   int                 `json:"sequence"`
-	Timestamp  string              `json:"timestamp"`
 	Method     string              `json:"method"`
 	Path       string              `json:"path"`
 	Route      string              `json:"route"`
@@ -28,6 +27,12 @@ type Exchange struct {
 	Headers    map[string][]string `json:"headers"`
 	RawBody    json.RawMessage     `json:"raw_body,omitempty"`
 	StatusCode int                 `json:"status_code"`
+	// SentAfterResponses is how many responses the loopback provider had
+	// finished when this request arrived.
+	SentAfterResponses *int `json:"sent_after_responses"`
+	// ResponseRank is the order in which the provider finished this
+	// exchange's response, from 1; zero means it never finished.
+	ResponseRank *int `json:"response_rank"`
 }
 
 // Completion is the work a capture's host run verified before teardown.
