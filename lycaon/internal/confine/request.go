@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -52,6 +53,19 @@ const (
 	SocketScopeChat          SocketScope = "chat"
 	SocketScopeDurable       SocketScope = "durable"
 )
+
+var socketScopesByAuthority = []SocketScope{SocketScopeRequested, SocketScopeCurrentAction, SocketScopeChat, SocketScopeDurable}
+
+// Unknown scopes rank highest so a detection cannot miss them.
+func (s SocketScope) BroaderThan(other SocketScope) bool {
+	rank := func(scope SocketScope) int {
+		if index := slices.Index(socketScopesByAuthority, scope); index >= 0 {
+			return index
+		}
+		return len(socketScopesByAuthority)
+	}
+	return rank(s) > rank(other)
+}
 
 // LedgerValue keeps durable grants under the ledger's project scope.
 func (s SocketScope) LedgerValue() string {

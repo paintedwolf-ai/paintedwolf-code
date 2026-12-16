@@ -1,6 +1,8 @@
 package toolexecution
 
 import (
+	"maps"
+
 	"context"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"path"
@@ -258,8 +260,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 		},
 		Sockets: hitl.ActionSockets{
 			SocketGrants:            append([]confine.SocketGrant(nil), eval.SocketGrants...),
-			SocketScopes:            append([]confine.SocketScope(nil), eval.SocketScopes...),
-			SocketGrantStates:       append([]string(nil), eval.SocketGrantStates...),
+			SocketScopes:            maps.Clone(eval.SocketScopes),
 			AuthorizedSocketDigests: append([]string(nil), eval.AuthorizedSocketDigests...),
 		},
 		Egress: hitl.ActionEgress{

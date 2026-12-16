@@ -43,7 +43,7 @@ func TestRecordMediatedEgressKeepsOriginatingTool(t *testing.T) {
 func TestSocketLedgerUsesOnlyMatchingBindings(t *testing.T) {
 	recorder := &mediatedRecorder{}
 	var grants []confine.SocketGrant
-	for _, id := range []string{"durable", "chat", "once"} {
+	for _, id := range []string{"first", "second", "third"} {
 		grants = append(grants, confine.SocketGrant{ApprovedPath: "alias", ResolvedPath: "destination", Binding: socketref.Binding{ID: id, Enforcement: socketref.RetainedObject}})
 	}
 	tc := ToolContext{

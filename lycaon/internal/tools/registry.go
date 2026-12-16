@@ -349,9 +349,7 @@ type InvocationHost struct {
 type InvocationSocket struct {
 	// SocketGrants are host-authorized AF_UNIX literals for this invocation (set by executor preflight).
 	SocketGrants []confine.SocketGrant
-	// SocketScopes and SocketGrantStates share indexes.
-	SocketScopes      []confine.SocketScope
-	SocketGrantStates []string
+	SocketScopes map[string]confine.SocketScope
 	// DurableSocketGrants are project/device exact AF_UNIX overlays stamped at preflight.
 	DurableSocketGrants []confine.SocketGrant
 	// AuthorizedSocketDigests are digests already covered by chat overlay or current-call permit.

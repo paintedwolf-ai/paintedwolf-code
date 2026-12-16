@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -593,20 +592,11 @@ func sortedKeys(m map[string]any) []string {
 	return keys
 }
 
-var socketScopesByAuthority = []string{string(confine.SocketScopeRequested), string(confine.SocketScopeCurrentAction), string(confine.SocketScopeChat), string(confine.SocketScopeDurable)}
-
-// socketCapability is the broadest scope among scopes. A scope outside the
-// declared set reads as the broadest, never as none, so a rule over
-// SocketCapability cannot miss it.
 func socketCapability(scopes []string) string {
-	best, rank := "none", -1
-	for _, scope := range scopes {
-		r := slices.Index(socketScopesByAuthority, scope)
-		if r < 0 {
-			r = len(socketScopesByAuthority)
-		}
-		if r > rank {
-			best, rank = scope, r
+	best := "none"
+	for i, scope := range scopes {
+		if i == 0 || confine.SocketScope(scope).BroaderThan(confine.SocketScope(best)) {
+			best = scope
 		}
 	}
 	return best

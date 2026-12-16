@@ -1,6 +1,8 @@
 package toolexecution
 
 import (
+	"maps"
+
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -75,8 +77,7 @@ func DirectIPReview(tool string, args map[string]any, tc tools.ToolContext, decl
 		},
 		Sockets: hitl.ActionSockets{
 			SocketGrants:            append([]confine.SocketGrant(nil), tc.Socket.SocketGrants...),
-			SocketScopes:            append([]confine.SocketScope(nil), tc.Socket.SocketScopes...),
-			SocketGrantStates:       append([]string(nil), tc.Socket.SocketGrantStates...),
+			SocketScopes:            maps.Clone(tc.Socket.SocketScopes),
 			AuthorizedSocketDigests: append([]string(nil), tc.Socket.AuthorizedSocketDigests...),
 		},
 		Execution: hitl.ActionExecution{

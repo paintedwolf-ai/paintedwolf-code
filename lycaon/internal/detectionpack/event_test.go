@@ -4,9 +4,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/socketref"
 )
 
 func TestNormalizeCommandLine(t *testing.T) {
@@ -264,6 +266,7 @@ detection:
 	source := NewGateSource(NewMatcher(&Catalog{Packs: []Pack{{
 		ID: "native", Enabled: true, Rules: []Rule{boundaryRule, toolRule},
 	}}}))
+	grant := confine.SocketGrant{ApprovedPath: "/tmp/db.sock", ResolvedPath: "/tmp/db.sock"}
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
 			Tool: "write",
@@ -272,8 +275,8 @@ detection:
 			Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressProxy},
 		},
 		Sockets: hitl.ActionSockets{
-			SocketGrants: []confine.SocketGrant{{ApprovedPath: "/tmp/db.sock", ResolvedPath: "/tmp/db.sock"}},
-			SocketScopes: []confine.SocketScope{"durable"},
+			SocketGrants: []confine.SocketGrant{grant},
+			SocketScopes: map[string]confine.SocketScope{capabilitygrants.SocketGrantPairKey(grant): confine.SocketScopeDurable},
 		},
 	}
 	match, ok := source.MatchAction(action, "strict")
@@ -617,4 +620,26 @@ func stringSlicesEqual(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+func TestSocketObservationRetainsOnlyMatchedBindings(t *testing.T) {
+	source := NewGateSource(nil)
+	chat := confine.SocketGrant{ApprovedPath: "chat", ResolvedPath: "chat", Binding: socketref.Binding{ID: "one", Enforcement: socketref.RetainedObject}}
+	other := chat
+	other.Binding.ID = "two"
+	durable := confine.SocketGrant{ApprovedPath: "permanent", ResolvedPath: "permanent"}
+	newGrant := confine.SocketGrant{ApprovedPath: "new", ResolvedPath: "new"}
+	scopes := capabilitygrants.SocketOverlays([]confine.SocketGrant{chat, durable}, []confine.SocketGrant{durable})
+	scopes[capabilitygrants.SocketGrantPairKey(newGrant)] = confine.SocketScopeRequested
+	for _, first := range []confine.SocketGrant{chat, other} {
+		action := hitl.ProposedAction{Sockets: hitl.ActionSockets{SocketGrants: []confine.SocketGrant{first, newGrant, durable}, SocketScopes: scopes}}
+		observed := source.observationFor(action).Sockets
+		want, state := string(confine.SocketScopeChat), "existing"
+		if first == other {
+			want, state = "", ""
+		}
+		if len(observed) != 3 || observed[0].Scope != want || observed[0].GrantState != state || observed[1].Scope != string(confine.SocketScopeRequested) || observed[1].GrantState != "new" || observed[2].Scope != string(confine.SocketScopeDurable) || observed[2].GrantState != "existing" {
+			t.Fatalf("scope by binding: %+v", observed)
+		}
+	}
 }
