@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -41,6 +42,8 @@ type Lease struct {
 	RootID   string
 	Path     string
 	Source   relation.Source
+	// Records binds the record relations this root serves. Nil binds none.
+	Records  *recordrelations.Readers
 	ReadOnly bool
 	// New grants exclusive bootstrap authority. Memory additionally
 	// forbids disk creation and requires a read-only user connection.

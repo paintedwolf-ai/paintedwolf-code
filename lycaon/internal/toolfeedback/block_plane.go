@@ -138,7 +138,7 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 			return err
 		}
 	}
-	if tr.Code == "COMMAND_DATABASE_STOPPED" {
+	if tr.Code == "COMMAND_DATABASE_STOPPED" || tr.Code == "COMMAND_RECORDS_FILTER_REQUIRED" {
 		// Discovery is a live host projection. Never replay observations
 		// from historical arguments or stored rejection details.
 		delete(gc.ObservationData, "database_discovery")

@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/graphsql"
+	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"modernc.org/sqlite"
@@ -51,6 +52,7 @@ type session struct {
 	retired    map[string]bool
 	result     Result
 	module     *graphsql.Module
+	records    *recordsql.Module
 	release    func()
 }
 
@@ -132,6 +134,13 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 		return nil, err
 	}
 	if err := s.module.Bind("main", main.RootID, main.Source, in.Budget); err != nil {
+		return nil, err
+	}
+	s.records, err = recordsql.Register(s.store.driver)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.records.Bind("main", main.Records); err != nil {
 		return nil, err
 	}
 	s.store.policy = admit.Policy{ReadOnly: readonly || main.ReadOnly, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, "howl": true}}

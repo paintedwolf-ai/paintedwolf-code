@@ -156,12 +156,25 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					if reason == shell.ReviewDenied && gate.Challenged() {
 						cause.Data["database_review"] = true
 					}
+					operand := "@" + frame.Namespace() + "/" + entry.Name
+					if reason == shell.RecordsReadOnly && allow && !opts.ReadOnly {
+						// The opened root database is where this session saves lasting work.
+						cause.Data["database_roots"] = operand
+					}
+					if missing, ok := shell.RecordsFilter(err); ok {
+						cause.DatabaseDiscovery = func(ctx context.Context, session, profile string) (string, string) {
+							if session == "" || session != tc.Identity.SessionID || profile != tc.ProfileID() || check(ctx) != nil {
+								return "", ""
+							}
+							return operand, string(missing.Relation)
+						}
+					}
 					if relation, ok := shell.Discovery(err); ok && scope.Standalone && !result.Partial() && len(result.Commits) == 0 {
 						cause.DatabaseDiscovery = func(ctx context.Context, session, profile string) (string, string) {
 							if session == "" || session != tc.Identity.SessionID || profile != tc.ProfileID() || check(ctx) != nil {
 								return "", ""
 							}
-							return "@" + frame.Namespace() + "/" + entry.Name, relation
+							return operand, relation
 						}
 					}
 					outcome.Terminal = toolcontract.ProducerRefused

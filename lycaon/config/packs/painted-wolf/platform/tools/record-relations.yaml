@@ -1,0 +1,312 @@
+# Relation catalog: one entry per host record relation served by the record
+# module. Only the platform pack declares relations; a pack that ships this file
+# is refused at load. Columns and their types come from the product DDL,
+# lycaon/internal/howl/schema/schema.sql; an entry names columns only by role.
+# Codegen: ./task codegen:record-relations
+#
+# database      root (each root database) or records (the reserved records database)
+# kind          record kind, the permission axis: session | sandbox | root | coordination | review
+# owner         subsystem owner, from the native-tools.yaml owner vocabulary
+# evidence      kind from guidance/evidence-kinds.yaml with identity and content columns, or kind none
+# untrusted     columns that may carry text the host did not write
+# persistable   rows may be copied into a root database
+# completeness  delivery_only | retained_body | ledger_window | git_history | inventory_revision
+# requires      columns a read must pin by equality, each with the relation and
+#               column a host-built example takes a value from (newest by order)
+# fields        reader result fields that are not a same-named column: mapped to
+#               a column, or dropped with the reason
+
+relations:
+  git_commits:
+    database: root
+    kind: root
+    owner: filesystem
+    evidence: { kind: none }
+    untrusted: [subject]
+    persistable: true
+    completeness: git_history
+  git_commit_files:
+    database: root
+    kind: root
+    owner: filesystem
+    evidence: { kind: none }
+    untrusted: []
+    persistable: true
+    completeness: git_history
+  git_refs:
+    database: root
+    kind: root
+    owner: filesystem
+    evidence: { kind: none }
+    untrusted: []
+    persistable: true
+    completeness: git_history
+  git_status:
+    database: root
+    kind: root
+    owner: filesystem
+    evidence: { kind: none }
+    untrusted: []
+    persistable: true
+    completeness: git_history
+
+  messages:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: recall, identity: [message_id], content: [body] }
+    untrusted: [body]
+    persistable: false
+    completeness: retained_body
+  message_parts:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: recall, identity: [message_id, part_ord], content: [body] }
+    untrusted: [body]
+    persistable: false
+    completeness: retained_body
+  observations:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: [snippet]
+    persistable: false
+    completeness: delivery_only
+  observation_lines:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: recall, identity: [session_id, handle_id, line_no], content: [text] }
+    untrusted: [text]
+    persistable: false
+    completeness: retained_body
+    requires:
+      - { column: handle_id, from: { relation: observations, column: handle_id, order: created_at } }
+  held_calls:
+    database: records
+    kind: session
+    owner: held_calls
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+
+  source_files:
+    database: records
+    kind: root
+    owner: source_ledger
+    evidence: { kind: none }
+    untrusted: []
+    persistable: true
+    completeness: ledger_window
+  source_changes:
+    database: records
+    kind: root
+    owner: source_ledger
+    evidence: { kind: provenance, identity: [ordinal], content: [path] }
+    untrusted: []
+    persistable: true
+    completeness: ledger_window
+  source_lines:
+    database: records
+    kind: root
+    owner: source_ledger
+    evidence: { kind: provenance, identity: [root_id, path, start_line], content: [actor] }
+    untrusted: []
+    persistable: true
+    completeness: ledger_window
+  source_diff:
+    database: records
+    kind: root
+    owner: source_ledger
+    evidence: { kind: provenance, identity: [path, base_version_id, head_version_id, hunk], content: [text] }
+    untrusted: []
+    persistable: true
+    completeness: ledger_window
+    requires:
+      - { column: path, from: { relation: source_changes, column: path, order: ordinal } }
+      - { column: base_version_id, from: { relation: source_changes, column: parent_version_id, order: ordinal } }
+      - { column: head_version_id, from: { relation: source_changes, column: version_id, order: ordinal } }
+
+  workers:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+  worker_rounds:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: [text]
+    persistable: false
+    completeness: delivery_only
+  overlay_paths:
+    database: records
+    kind: coordination
+    owner: worker_merge
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+  shared_findings:
+    database: records
+    kind: coordination
+    owner: findings
+    evidence: { kind: none }
+    untrusted: [body]
+    persistable: false
+    completeness: delivery_only
+
+  review_runs:
+    database: records
+    kind: review
+    owner: board
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+  review_assignments:
+    database: records
+    kind: review
+    owner: board
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+  review_subjects:
+    database: records
+    kind: review
+    owner: board
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+
+  scan_runs:
+    database: records
+    kind: root
+    owner: scans
+    evidence: { kind: none }
+    untrusted: [error]
+    persistable: true
+    completeness: delivery_only
+  scan_findings:
+    database: records
+    kind: root
+    owner: scans
+    evidence: { kind: scan, identity: [scan_id, fingerprint], content: [rule_id, summary] }
+    untrusted: [summary]
+    persistable: true
+    completeness: delivery_only
+  scan_groups:
+    database: records
+    kind: root
+    owner: scans
+    evidence: { kind: none }
+    untrusted: [message]
+    persistable: true
+    completeness: delivery_only
+  scan_coverage:
+    database: records
+    kind: root
+    owner: scans
+    evidence: { kind: none }
+    untrusted: [detail]
+    persistable: true
+    completeness: delivery_only
+  scan_totals:
+    database: records
+    kind: root
+    owner: scans
+    evidence: { kind: scan, identity: [scan_id, severity, state, scanner], content: [finding_count] }
+    untrusted: []
+    persistable: true
+    completeness: delivery_only
+    requires:
+      - { column: scan_id, from: { relation: scan_runs, column: scan_id, order: started_at } }
+  scan_totals_for_pass:
+    database: records
+    kind: root
+    owner: scans
+    evidence: { kind: scan, identity: [pass_id, scan_id, severity, state, scanner], content: [finding_count] }
+    untrusted: []
+    persistable: true
+    completeness: delivery_only
+    requires:
+      - { column: pass_id, from: { relation: scan_runs, column: pass_id, order: started_at } }
+  scan_comparison:
+    database: records
+    kind: root
+    owner: scans
+    evidence: { kind: scan, identity: [new_scan_id, fingerprint], content: [change_kind] }
+    untrusted: []
+    persistable: true
+    completeness: delivery_only
+    requires:
+      - { column: new_scan_id, from: { relation: scan_runs, column: scan_id, order: started_at } }
+  scan_accounting:
+    database: records
+    kind: root
+    owner: scans
+    evidence: { kind: none }
+    untrusted: []
+    persistable: true
+    completeness: inventory_revision
+    requires:
+      - { column: selector, from: { relation: scan_groups, column: group_id, order: group_id } }
+      - { column: inventory_revision, from: { relation: scan_groups, column: inventory_revision, order: group_id } }
+
+  host_resources:
+    database: records
+    kind: sandbox
+    owner: processes
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+  sandbox_roots:
+    database: records
+    kind: sandbox
+    owner: processes
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+  grants:
+    database: records
+    kind: sandbox
+    owner: processes
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+  processes:
+    database: records
+    kind: sandbox
+    owner: processes
+    evidence: { kind: none }
+    untrusted: [name]
+    persistable: false
+    completeness: delivery_only
+  listening_ports:
+    database: records
+    kind: sandbox
+    owner: processes
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+  system_info:
+    database: records
+    kind: sandbox
+    owner: processes
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only

@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"modernc.org/sqlite"
 )
@@ -26,6 +27,14 @@ func Reference() string { return ddl }
 
 func Digest() string { return fmt.Sprintf("%x", sha256.Sum256([]byte(Reference()))) }
 
+// RecordModule is the virtual table module behind record relations, and
+// RecordsSchema the schema this reference uses for the records database.
+// Inside the records database its relations live in main.
+const (
+	RecordModule  = "record"
+	RecordsSchema = "records"
+)
+
 type Kind uint8
 
 const (
@@ -34,25 +43,33 @@ const (
 	Index
 	Catalog
 	Intent
+	Record
 )
 
 type Column struct {
 	Name, Type string
 	Required   bool
 	Key        int
-	domain     map[any]bool
+	// Hidden columns carry table-valued arguments of a record relation.
+	Hidden bool
+	domain map[any]bool
 }
 type Object struct {
 	Name, Owner string
 	Kind        Kind
 	SQL         string
 	Columns     []Column
-	unique      [][]int
+	// Records marks a relation of the records database.
+	Records bool
+	unique  [][]int
 }
 
 func (obj Object) Qualified() string {
-	if obj.Kind == Catalog {
+	switch {
+	case obj.Kind == Catalog:
 		return "howl." + obj.Name
+	case obj.Records:
+		return RecordsSchema + "." + obj.Name
 	}
 	return obj.Name
 }
@@ -68,6 +85,8 @@ func (obj Object) PhysicalSQL() string {
 	switch obj.Kind {
 	case Graph:
 		return "CREATE VIRTUAL TABLE " + obj.Name + " USING howl_graph"
+	case Record:
+		return "CREATE VIRTUAL TABLE " + obj.Name + " USING " + RecordModule
 	case Index:
 		return "" // Logical lookups live in the virtual table module.
 	case Catalog:
@@ -79,16 +98,27 @@ func (obj Object) PhysicalSQL() string {
 
 var manifest = sync.OnceValues(inspect)
 
-// Objects returns a private copy in creation order.
+// Objects returns a private copy of the root database objects in creation order.
 func Objects() ([]Object, error) {
+	return copyObjects(func(o Object) bool { return !o.Records })
+}
+
+// Records returns a private copy of the records database relations.
+func Records() ([]Object, error) {
+	return copyObjects(func(o Object) bool { return o.Records })
+}
+
+func copyObjects(keep func(Object) bool) ([]Object, error) {
 	objects, err := manifest()
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Object, len(objects))
-	for i, o := range objects {
-		out[i] = o
-		out[i].Columns = append([]Column(nil), o.Columns...)
+	var out []Object
+	for _, o := range objects {
+		if keep(o) {
+			o.Columns = append([]Column(nil), o.Columns...)
+			out = append(out, o)
+		}
 	}
 	return out, nil
 }
@@ -104,7 +134,7 @@ func inspect() ([]Object, error) {
 		return nil, fmt.Errorf("compile reference schema: %w", err)
 	}
 	var out []Object
-	for _, namespace := range []string{"main", "howl"} {
+	for _, namespace := range []string{"main", "howl", RecordsSchema} {
 		objects, err := readObjects(ctx, c, namespace)
 		if err != nil {
 			return nil, err
@@ -122,6 +152,8 @@ func readObjects(ctx context.Context, c *sql.Conn, namespace string) ([]Object, 
 		query = fields + "main" + visible
 	case "howl":
 		query = fields + "howl" + visible
+	case RecordsSchema:
+		query = fields + RecordsSchema + visible
 	default:
 		return nil, fmt.Errorf("unexpected schema %q", namespace)
 	}
@@ -144,6 +176,10 @@ func readObjects(ctx context.Context, c *sql.Conn, namespace string) ([]Object, 
 			obj.Kind = View
 		case namespace == "howl":
 			obj.Kind = Catalog
+		case namespace == RecordsSchema && typ == "table":
+			obj.Kind, obj.Records = Record, true
+		case typ == "table" && isRootRecord(obj.Name):
+			obj.Kind = Record
 		case obj.Name == "rename_requests" || obj.Name == "retarget_requests":
 			obj.Kind = Intent
 		case typ == "table":
@@ -165,7 +201,7 @@ func readObjects(ctx context.Context, c *sql.Conn, namespace string) ([]Object, 
 			return nil, err
 		}
 		out[i].Columns = cols
-		if obj.Kind == Graph {
+		if obj.Kind == Graph || obj.Kind == Record {
 			if err := out[i].constraints(ctx, c); err != nil {
 				return nil, err
 			}
@@ -185,6 +221,7 @@ func columns(ctx context.Context, c *sql.Conn, namespace, table string) ([]Colum
 		if err := rows.Scan(&col.Name, &col.Type, &col.Required, &col.Key); err != nil {
 			return nil, err
 		}
+		col.Type, col.Hidden = strings.CutSuffix(col.Type, " HIDDEN")
 		cols = append(cols, col)
 	}
 	if err := rows.Err(); err != nil {
@@ -194,4 +231,10 @@ func columns(ctx context.Context, c *sql.Conn, namespace, table string) ([]Colum
 		return nil, fmt.Errorf("empty relation %s", table)
 	}
 	return cols, nil
+}
+
+// isRootRecord reports a root database relation the record catalog declares.
+func isRootRecord(name string) bool {
+	r, ok := recordrelations.Lookup(name)
+	return ok && r.Database == recordrelations.RootDatabase
 }

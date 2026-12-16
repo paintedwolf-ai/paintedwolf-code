@@ -18,7 +18,7 @@ func (s *workspaceStore) validateSchema(ctx context.Context, alias string) error
 		required["howl_affected"] = affectedSchema
 	}
 	for _, o := range s.policy.Objects {
-		if o.Kind == schema.Graph || o.Kind == schema.Intent || o.Kind == schema.View {
+		if o.Kind == schema.Graph || o.Kind == schema.Record || o.Kind == schema.Intent || o.Kind == schema.View {
 			required[o.Name] = o.PhysicalSQL()
 		}
 	}

@@ -118,6 +118,8 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		}
 		s.module.Begin(ctx)
 		defer s.module.End()
+		s.records.Begin(ctx)
+		defer s.records.End()
 		defer func() { s.store.tracing = nil }()
 		if len(p.Writes) != 0 {
 			clear(s.store.evaluated)
@@ -137,6 +139,9 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			return errors.New("incomplete edit selection")
 		}
 		if err := s.execute(ctx, p, deps); err != nil {
+			if cause := s.records.Failure(); cause != nil {
+				return errors.Join(cause, err)
+			}
 			return err
 		}
 		if p.Persistent() && !p.DDL && p.Intent == "" {

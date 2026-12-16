@@ -1,0 +1,47 @@
+spec_version: "1.0"
+id: COMMAND_RECORDS_FILTER_REQUIRED
+kind: policy
+on: tool.rejected
+selector:
+  tools: [command, verify]
+requires_facts: [paintedwolf.database_commits, paintedwolf.database_statement, paintedwolf.database_discovery, paintedwolf.database_relation, paintedwolf.records_required, paintedwolf.records_example, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "COMMAND_RECORDS_FILTER_REQUIRED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_composition_redirect
+message: Record read needs a value
+what: >-
+  {% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} read {% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}a record relation{% endif %} without {% if paintedwolf.records_required %}a value for {{ paintedwolf.records_required }}{% else %}a value it requires{% endif %} and did not run.
+cause: >-
+  The host reads {% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}this relation{% endif %} only for a value the query names with an equality, or as an argument in parentheses after the relation name.
+why: >-
+  {% if paintedwolf.database_commits %}Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}. {% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %}Completed program effects remain.{% if paintedwolf.program_uncertain_effects %} {% endif %}{% endif %}{% if paintedwolf.program_uncertain_effects %}Uncertain program effects may remain.{% endif %}{% if not paintedwolf.program_completed_effects and not paintedwolf.program_uncertain_effects %}No other program effects occurred.{% endif %}{% else %}Earlier program effects may remain.{% endif %}
+fix: >-
+  Name {% if paintedwolf.records_required %}{{ paintedwolf.records_required }}{% else %}the required value{% endif %} in the query.{% if paintedwolf.records_example %} This query has the right shape: {{ paintedwolf.records_example }}{% endif %}{% if paintedwolf.database_commits %} Keep the confirmed commits and do not replay them.{% endif %} {{ paintedwolf.next_steps }}
+instead: ''
+x-paintedwolf-scenarios:
+  - id: missing-filter
+    vars:
+      tool: command
+      database_statement: 1
+      database_relation: observation_lines
+      records_required: handle_id
+      records_example: "SELECT r.* FROM (SELECT handle_id AS v0 FROM observations WHERE handle_id IS NOT NULL ORDER BY created_at DESC LIMIT 1) AS s0 CROSS JOIN observation_lines AS r WHERE r.handle_id = s0.v0 LIMIT 20"
+      database_discovery: '@db/records.db'
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: missing-argument
+    vars:
+      tool: command
+      database_statement: 2
+      database_commits: 1
+      database_relation: scan_comparison
+      records_required: new_scan_id
+      records_example: "SELECT r.* FROM (SELECT scan_id AS v0 FROM scan_runs WHERE scan_id IS NOT NULL ORDER BY started_at DESC LIMIT 1) AS s0 CROSS JOIN scan_comparison AS r WHERE r.new_scan_id = s0.v0 LIMIT 20"
+      program_effects_final: true
+      program_completed_effects: 1
+      program_uncertain_effects: 0
+  - id: facts-empty
+    vars:
+      tool: command

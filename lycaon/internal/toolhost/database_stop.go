@@ -3,6 +3,7 @@ package toolhost
 import (
 	"errors"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -37,6 +38,18 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		data["database_limit"] = true
 	case shell.ReviewDenied, shell.Admission, shell.Execution, shell.Interrupted:
 		// These outcomes carry only the typed cause and operation facts.
+	case shell.RecordsReadOnly:
+		target, _ := shell.RecordsWrite(err)
+		data["records_write_target"] = target
+		return &toolrejection.ToolReject{Code: "COMMAND_RECORDS_READ_ONLY", Data: data, NoFallback: true}
+	case shell.RecordsFilterRequired:
+		missing, _ := shell.RecordsFilter(err)
+		data["database_relation"] = string(missing.Relation)
+		data["records_required"] = missing.Column
+		if r, ok := recordrelations.Lookup(string(missing.Relation)); ok {
+			data["records_example"] = r.Example()
+		}
+		return &toolrejection.ToolReject{Code: "COMMAND_RECORDS_FILTER_REQUIRED", Data: data, NoFallback: true}
 	}
 	return &toolrejection.ToolReject{Code: "COMMAND_DATABASE_STOPPED", Data: data, NoFallback: true}
 }

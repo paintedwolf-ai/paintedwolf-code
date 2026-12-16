@@ -191,6 +191,15 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 		if o.DB == "howl" {
 			continue
 		}
+		if s.store.policy.Objects[o.Name].Kind == schema.Record {
+			// A record relation is read by its cursor; planning reads nothing.
+			for alias, l := range s.store.leases {
+				if o.DB == "" || o.DB == alias {
+					deps.add(Source{Root: l.RootID, Relation: o.Name})
+				}
+			}
+			continue
+		}
 		if s.store.policy.Objects[o.Name].Kind == schema.Graph {
 			if metadataOnly {
 				for alias, l := range s.store.leases {

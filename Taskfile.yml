@@ -1397,6 +1397,32 @@ tasks:
         --out-go ./internal/tools/worker_branch_tools.generated.go
         --check
 
+  codegen:record-relations:
+    desc: >-
+      Generate the compiled relation catalog, typed rows and reader slots from
+      pack record-relations.yaml and the product DDL
+    dir: '{{.GO_DIR}}'
+    sources:
+      - config/packs/painted-wolf/platform/tools/record-relations.yaml
+      - internal/howl/schema/schema.sql
+      - cmd/codegen-record-relations/**/*
+      - internal/recordrelations/**/*
+    generates:
+      - internal/recordrelations/relations.generated.go
+    cmds:
+      - >-
+        go run ./cmd/codegen-record-relations
+        --out-go ./internal/recordrelations/relations.generated.go
+
+  codegen:record-relations:check:
+    desc: Fail if record-relations codegen output is stale
+    dir: '{{.GO_DIR}}'
+    cmds:
+      - >-
+        go run ./cmd/codegen-record-relations
+        --out-go ./internal/recordrelations/relations.generated.go
+        --check
+
   codegen:tool-presentation:
     desc: >-
       Generate Den tool activity copy + host/Den transcript visibility lists from

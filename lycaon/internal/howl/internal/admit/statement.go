@@ -54,6 +54,10 @@ func (p *Plan) Check(code sqlite.AuthorizerActionCode, x, y, db, origin string) 
 type Refusal struct {
 	Code     sqlite.AuthorizerActionCode
 	ReadOnly bool
+	// Records is set for a write to a record relation or into the records
+	// database; Target names the object the statement tried to change.
+	Records bool
+	Target  string
 }
 
 func (r *Refusal) Error() string { return fmt.Sprintf("managed SQLite refused operation %d", r.Code) }
@@ -75,6 +79,8 @@ func (a Policy) readOnlyViolation(v Action) bool {
 type Policy struct {
 	Objects  map[string]schema.Object
 	ReadOnly bool
+	// Records marks main as the records database, which holds no saved work.
+	Records  bool
 	Schemas  map[string]bool
 	metadata bool
 }
@@ -152,6 +158,9 @@ func (a Policy) Compile(c *sql.Conn, text string, tokens []string) (*Plan, error
 			action := Action{code, x, y, db, origin}
 			if !a.record(p, action) {
 				denied = &Refusal{Code: code, ReadOnly: a.readOnlyViolation(action)}
+				if target, ok := a.recordWrite(action); ok {
+					denied.Records, denied.Target = true, target
+				}
 				return sqlite.AuthorizerDeny
 			}
 			p.actions[action] = true
@@ -229,7 +238,7 @@ func (a Policy) record(p *Plan, v Action) bool {
 	case sqlite.AuthRead:
 		// SQLite sometimes omits the schema for count(*) or EXISTS.
 		// Every graph-bearing schema is a possible origin in that case.
-		if db == "" && a.Objects[x].Kind == schema.Graph {
+		if db == "" && (a.Objects[x].Kind == schema.Graph || a.Objects[x].Kind == schema.Record) {
 			for alias := range a.Schemas {
 				if alias != "temp" && alias != "howl" {
 					p.read(Object{alias, x}, y)
@@ -330,4 +339,28 @@ func (p *Plan) read(o Object, y string) {
 		p.Reads[o] = map[string]bool{}
 	}
 	p.Reads[o][y] = true
+}
+
+// recordWrite reports a refused change to a record relation, or a persistent
+// change into the records database, and the object it named.
+func (a Policy) recordWrite(v Action) (string, bool) {
+	db, x, y := Fold(v.Database), Fold(v.X), Fold(v.Y)
+	switch v.Code {
+	case sqlite.AuthInsert, sqlite.AuthUpdate, sqlite.AuthDelete, sqlite.AuthDropTable:
+	case sqlite.AuthAlterTable:
+		db, x = x, y
+	case sqlite.AuthCreateIndex, sqlite.AuthDropIndex:
+		x = y
+	case sqlite.AuthCreateTable, sqlite.AuthCreateView, sqlite.AuthDropView:
+		if a.Records && db == "main" {
+			return x, true
+		}
+		return "", false
+	default:
+		return "", false
+	}
+	if a.Objects[x].Kind == schema.Record || a.Records && db == "main" {
+		return x, true
+	}
+	return "", false
 }
