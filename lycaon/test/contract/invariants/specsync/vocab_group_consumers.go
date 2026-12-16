@@ -10,37 +10,36 @@ import (
 	"github.com/odvcencio/gotreesitter"
 )
 
-// verifyGroupedVocabGoConsumers observes non-generated production Go references to
-// generated vocabulary group helpers across internal/ and cmd/, keeping
-// consumer coverage distinct from export parity.
-func verifyGroupedVocabGoConsumers(r *invariants.Run, wantGoFuncs map[string]map[string]bool) {
+func verifyGroupedVocabGoConsumers(r *invariants.Run, wantGoFuncs map[string]map[string]bool, groups goVocabGroups) {
+	r.Expect(len(groups), "typed Go vocabularies with declared groups")
 	observed := map[string]int{}
-	for _, p := range r.TypedPackages("internal", "cmd") {
-		for _, f := range p.Files {
+	program := r.Types()
+	var candidates int
+	for _, path := range program.Order {
+		p := program.Packages[path]
+		if p == nil || p.Info == nil {
+			continue
+		}
+		for i, f := range p.Files {
 			if isGeneratedGoFile(f.Rel) {
 				continue
 			}
-			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				id, ok := n.(*ast.Ident)
-				if !ok {
-					return true
-				}
-				fn, ok := p.Info.Uses[id].(*types.Func)
-				if !ok || fn.Pkg() == nil {
-					return true
-				}
-				pkgFuncs := wantGoFuncs[fn.Pkg().Path()]
-				if pkgFuncs == nil {
-					return true
-				}
-				key := funcSymbolKey(fn)
-				if pkgFuncs[key] {
-					observed[fn.Pkg().Path()+"."+key]++
+			ast.PreorderStack(p.Syntax()[i], nil, func(n ast.Node, parents []ast.Node) bool {
+				candidates += groups.checkNode(p.Info, n, parents, r.ReportAt)
+				if node, ok := n.(*ast.Ident); ok {
+					fn, ok := p.Info.Uses[node].(*types.Func)
+					if ok && fn.Pkg() != nil {
+						key := funcSymbolKey(fn)
+						if wantGoFuncs[fn.Pkg().Path()][key] {
+							observed[fn.Pkg().Path()+"."+key]++
+						}
+					}
 				}
 				return true
 			})
 		}
 	}
+	r.Expect(candidates, "production comparisons and tables on grouped Go vocabularies")
 	r.Expect(len(observed), "non-generated production Go references to generated vocabulary group helpers")
 }
 

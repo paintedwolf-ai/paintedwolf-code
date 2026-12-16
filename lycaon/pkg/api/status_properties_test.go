@@ -50,6 +50,35 @@ func TestWorkerOutputStateIsDeclaredForEveryWorkerAndResultStatus(t *testing.T) 
 	}
 }
 
+func TestWriteDependenciesFollowMergeAvailability(t *testing.T) {
+	seen := make(map[api.WorkerDependencyState]bool)
+	for _, result := range api.AllWorkerSummaryStatusValues() {
+		if !result.IsSucceeded() {
+			continue
+		}
+		task := &api.WorkerTask{
+			Status: api.WorkerStatusComplete,
+			Result: &api.WorkerResult{Status: string(result)},
+			Scope:  &api.TaskScope{Mode: api.TaskScopeModeWrite},
+		}
+		for _, merge := range api.AllWorkerMergeStatusValues() {
+			task.MergeStatus = merge
+			state := api.WorkerOutputState(task)
+			seen[state] = true
+			if (state == api.WorkerDependencyStateBlocked) != merge.IsUnlanded() ||
+				(state == api.WorkerDependencyStateWaiting) != merge.IsInFlight() ||
+				(state == api.WorkerDependencyStateReady) != api.WorkerOutputReady(task) {
+				t.Fatalf("result %q, merge %q: dependency %q", result, merge, state)
+			}
+		}
+	}
+	for _, state := range api.AllWorkerDependencyStateValues() {
+		if !seen[state] {
+			t.Errorf("no completed write exercised dependency %q", state)
+		}
+	}
+}
+
 func TestWorkerDispatchDefaultsOnlyApplyToOmissions(t *testing.T) {
 	t.Parallel()
 	for _, target := range api.AllExecutionTargetValues() {

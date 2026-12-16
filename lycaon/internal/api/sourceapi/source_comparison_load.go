@@ -132,7 +132,7 @@ func (s *Comparisons) loadCommitComparison(ctx context.Context, p *project.Proje
 		}
 		projected, checkout, errCode, errMsg, resolved := s.Git.ResolveCheckoutProject(ctx, baseProject, source.WorktreeID)
 		if !resolved {
-			if source.ExpectedAfterSHA256 != nil && (errCode == wire.ApiErrorCodeWorktreeUnavailable || errCode == wire.ApiErrorCodeWorktreeNotFound) {
+			if source.ExpectedAfterSHA256 != nil && errCode.IsWorktreeMissing() {
 				checkoutUnavailable = true
 				fallbackBeforeRootAbs = baseRootAbs
 			} else {
