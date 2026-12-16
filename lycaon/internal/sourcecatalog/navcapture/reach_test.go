@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
@@ -143,11 +145,7 @@ func TestReachFamiliesAmbiguityAndOverlays(t *testing.T) {
 	removed := cat.Captures.StartPreparation(t.Context(), req)
 	defer removed.Unsubscribe()
 	for sub, want := range map[*navcapture.ReachPreparation]int{present: 2, removed: 1} {
-		select {
-		case <-sub.Done():
-		case <-time.After(5 * time.Second):
-			t.Fatal("preparation timed out")
-		}
+		testutil.AwaitClosed(t, "preparation", sub.Done())
 		got := sub.Snapshot()
 		if !got.Coverage.Complete || got.DistinctSites != 2 || got.Ambiguity.VisibleDeclarations["render"] != want || got.Ambiguity.Ambiguous != (want > 1) || len(got.Ambiguity.VisibleDeclarations) != 1 {
 			t.Fatalf("excluded declarations crossed subscriber boundary (want %d): %+v", want, got)
@@ -400,11 +398,7 @@ func TestSharedPreparationProgressiveGenerationsDifferentTargets(t *testing.T) {
 	defer prepBeta.Unsubscribe()
 
 	// Wait until c.go starts parsing — a.go and b.go have already published intermediate generations.
-	select {
-	case <-enteredC:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for blocked final file c.go")
-	}
+	testutil.AwaitClosed(t, "final file c.go enters analyzer", enteredC)
 
 	// Mutate a.go on disk while build is in progress; pinned overlay identity must hold.
 	writeTestFile(t, root, "a.go", "package p\nfunc CallA() { DiskMutated() }\n")
@@ -486,11 +480,7 @@ func TestInvalidateScopeFencesBlockedParseAndPreservesOtherScopes(t *testing.T) 
 	defer alivePrep.Unsubscribe()
 
 	// Wait until rev.go is blocked inside the analyzer.
-	select {
-	case <-enteredBlocked:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for rev.go parse to block")
-	}
+	testutil.AwaitClosed(t, "rev.go enters analyzer", enteredBlocked)
 
 	// Revoke scope-revoked while its parse is blocked.
 	cat.Captures.InvalidateScope("scope-revoked")
@@ -592,26 +582,6 @@ func TestLateSubscriberAsyncCatchUpEvictionAndRevocation(t *testing.T) {
 	writeTestFile(t, root, "a.go", "package p\nfunc CallA() { TargetLate() }\n")
 	writeTestFile(t, root, "b.go", "package p\nfunc CallB() { TargetOther() }\n")
 
-	// Tiny LRU entry limit (maxEntries=1) guarantees a.go is evicted once b.go is parsed.
-	idx := navcapture.NewCaptureIndex(nil, nil, 1, 1<<20)
-
-	var aParses atomic.Int64
-	catchupBlocked := make(chan struct{})
-	releaseCatchup := make(chan struct{})
-	gatedAnalyzer := func(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
-		if path == "a.go" {
-			if aParses.Add(1) == 2 {
-				close(catchupBlocked)
-				select {
-				case <-releaseCatchup:
-				case <-ctx.Done():
-					return navcapture.FileCapture{}, ctx.Err()
-				}
-			}
-		}
-		return outlineCaptureAnalyzer(ctx, path, src)
-	}
-
 	manifest := navcapture.CaptureManifest{
 		ScopeID: "late-scope", ViewID: "v1", Revision: 1, Enumerated: true,
 		Files: []navcapture.PinnedFile{
@@ -619,82 +589,87 @@ func TestLateSubscriberAsyncCatchUpEvictionAndRevocation(t *testing.T) {
 			pinDiskFile(t, "r1", root, "b.go"),
 		},
 	}
-
-	// First subscriber runs the shared build to completion (a.go gets evicted by b.go).
-	sub1 := idx.StartPreparation(t.Context(), navcapture.ReachRequest{
-		Manifest: manifest, Language: "go", TargetNames: []string{"TargetOther"}, Analyzer: gatedAnalyzer,
-	})
-	defer sub1.Unsubscribe()
-	<-sub1.Done()
-	if !sub1.Snapshot().Coverage.Complete {
-		t.Fatalf("sub1 expected complete, got %+v", sub1.Snapshot().Coverage)
+	// Keep shared grammar pools outside the scheduling bubble. The index
+	// still resolves its pinned bytes, evicts captures and orders reanalysis.
+	captures := map[string]navcapture.FileCapture{}
+	for _, f := range manifest.Files {
+		src, err := f.ReadBytes(t.Context())
+		testutil.FailErr(t, "read fixture", err)
+		fc, err := outlineCaptureAnalyzer(t.Context(), f.Path, src)
+		testutil.FailErr(t, "analyze fixture", err)
+		captures[f.Path] = fc
 	}
+	for _, scenario := range []string{"complete", "revoke"} {
+		t.Run(scenario, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				idx := navcapture.NewCaptureIndex(nil, nil, 1, 1<<20)
+				var parses atomic.Int64
+				entered, gate := make(chan struct{}), make(chan struct{})
+				release := sync.OnceFunc(func() { close(gate) })
+				start := func(target string) *navcapture.ReachPreparation {
+					return idx.StartPreparation(t.Context(), navcapture.ReachRequest{
+						Manifest: manifest, Language: "go", TargetNames: []string{target},
+						Analyzer: func(_ context.Context, path string, _ []byte) (navcapture.FileCapture, error) {
+							if path == "a.go" && parses.Add(1) == 2 {
+								close(entered)
+								// Ignore cancellation to exercise publication after revocation.
+								<-gate
+							}
+							return captures[path], nil
+						},
+					})
+				}
+				first := start("TargetOther")
+				defer first.Unsubscribe()
+				<-first.Done()
+				if snap := first.Snapshot(); !snap.Coverage.Complete || idx.Stats().Evictions == 0 {
+					t.Fatalf("expected completed build with eviction: %+v stats=%+v", snap.Coverage, idx.Stats())
+				}
 
-	// Late subscriber attaches AFTER sub1's build finished; foreground StartPreparation
-	// must return immediately without blocking on evicted a.go re-parse.
-	start := time.Now()
-	subLate := idx.StartPreparation(t.Context(), navcapture.ReachRequest{
-		Manifest: manifest, Language: "go", TargetNames: []string{"TargetLate"}, Analyzer: gatedAnalyzer,
-	})
-	defer subLate.Unsubscribe()
-	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
-		t.Fatalf("StartPreparation blocked foreground call for %s", elapsed)
-	}
-
-	select {
-	case <-catchupBlocked:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for async catch-up to re-parse evicted a.go")
-	}
-
-	// While catch-up is blocked, subLate MUST remain partial even though shared build is finished.
-	partialSnap := subLate.Snapshot()
-	if partialSnap.Coverage.Complete || partialSnap.Coverage.State != "partial" || partialSnap.Coverage.PendingFiles == 0 {
-		t.Fatalf("late subscriber must remain partial during catch-up: %+v", partialSnap.Coverage)
-	}
-
-	// Release catch-up and verify truthful transition from partial -> complete.
-	close(releaseCatchup)
-	<-subLate.Done()
-	finalSnap := subLate.Snapshot()
-	if !finalSnap.Coverage.Complete || finalSnap.DistinctSites != 1 || finalSnap.Rows[0].Path != "a.go" {
-		t.Fatalf("late subscriber final = %+v (rows=%+v), want complete with a.go match", finalSnap.Coverage, finalSnap.Rows)
-	}
-
-	// Revocation during blocked late catch-up fences and stops immediately.
-	idx2 := navcapture.NewCaptureIndex(nil, nil, 1, 1<<20)
-	var aParses2 atomic.Int64
-	revBlocked := make(chan struct{})
-	revRelease := make(chan struct{})
-	revAnalyzer := func(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
-		if path == "a.go" && aParses2.Add(1) == 2 {
-			close(revBlocked)
-			<-revRelease
-			return outlineCaptureAnalyzer(context.Background(), path, src)
-		}
-		return outlineCaptureAnalyzer(ctx, path, src)
-	}
-	subRev1 := idx2.StartPreparation(t.Context(), navcapture.ReachRequest{
-		Manifest: manifest, Language: "go", TargetNames: []string{"TargetOther"}, Analyzer: revAnalyzer,
-	})
-	defer subRev1.Unsubscribe()
-	<-subRev1.Done()
-
-	subRevLate := idx2.StartPreparation(t.Context(), navcapture.ReachRequest{
-		Manifest: manifest, Language: "go", TargetNames: []string{"TargetLate"}, Analyzer: revAnalyzer,
-	})
-	defer subRevLate.Unsubscribe()
-	select {
-	case <-revBlocked:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for revocable late catch-up")
-	}
-	idx2.InvalidateScope("late-scope")
-	close(revRelease)
-	<-subRevLate.Done()
-	revSnap := subRevLate.Snapshot()
-	if revSnap.Coverage.Complete || revSnap.Coverage.PartialReason != "scope_invalidated" || len(revSnap.Rows) != 0 {
-		t.Fatalf("revoked late catch-up leaked data: %+v", revSnap)
+				// Quiescence proves the foreground call returned while analysis
+				// remained blocked. A synchronous implementation cannot satisfy both.
+				returned := make(chan *navcapture.ReachPreparation, 1)
+				go func() { returned <- start("TargetLate") }()
+				defer release()
+				synctest.Wait()
+				var late *navcapture.ReachPreparation
+				select {
+				case late = <-returned:
+				default:
+					release()
+					(<-returned).Unsubscribe()
+					t.Fatal("foreground waited for evicted capture")
+				}
+				defer late.Unsubscribe()
+				select {
+				case <-entered:
+				default:
+					t.Fatal("late subscriber did not reanalyze evicted capture")
+				}
+				select {
+				case <-late.Done():
+					t.Fatal("late subscriber finished before analysis")
+				default:
+				}
+				partial := late.Snapshot()
+				if partial.Coverage.Complete || partial.Coverage.State != "partial" || partial.Coverage.PendingFiles == 0 {
+					t.Fatalf("missing pending capture: %+v", partial.Coverage)
+				}
+				if scenario == "revoke" {
+					idx.InvalidateScope(manifest.ScopeID)
+				}
+				release()
+				<-late.Done()
+				final := late.Snapshot()
+				if scenario == "revoke" {
+					if final.Coverage.Complete || final.Coverage.PartialReason != "scope_invalidated" || len(final.Rows) != 0 {
+						t.Fatalf("revoked late catch-up leaked data: %+v", final)
+					}
+				} else if !final.Coverage.Complete || final.DistinctSites != 1 || len(final.Rows) != 1 || final.Rows[0].Path != "a.go" {
+					t.Fatalf("expected completed a.go match: %+v", final)
+				}
+			})
+		})
 	}
 }
 
@@ -1264,11 +1239,7 @@ func checkBlockedTail(t *testing.T, read bool) {
 			}
 			active := idx.StartPreparation(ctx, req)
 			defer active.Unsubscribe()
-			select {
-			case <-enter:
-			case <-time.After(5 * time.Second):
-				t.Fatal("tail never started")
-			}
+			testutil.AwaitClosed(t, "tail enters gated work", enter)
 			second := "B"
 			if first == "B" {
 				second = "A"
@@ -1276,18 +1247,10 @@ func checkBlockedTail(t *testing.T, read bool) {
 			req.TargetNames = []string{second}
 			late := idx.StartPreparation(ctx, req)
 			defer late.Unsubscribe()
-			deadline, stop := context.WithTimeout(ctx, 5*time.Second)
-			defer stop()
-			for snap := late.Snapshot(); ; {
-				if snap.DistinctSites == 1 && snap.Rows[0].Name == second && !snap.Coverage.Complete {
-					break
-				}
-				next, ok := late.WaitGeneration(deadline, snap.Generation)
-				if !ok {
-					t.Fatalf("late selector failed behind pending I/O: %+v", snap)
-				}
-				snap = next
-			}
+			testutil.WaitFor(t, "late selector catches up during blocked tail", func() bool {
+				snap := late.Snapshot()
+				return snap.DistinctSites == 1 && snap.Rows[0].Name == second && !snap.Coverage.Complete
+			})
 			close(release)
 			<-late.Done()
 			<-active.Done()
@@ -1305,7 +1268,7 @@ func TestPreparationDropsReadBytesAcrossAdmissionFence(t *testing.T) {
 			writeTestFile(t, root, "tail.go", "package p\nfunc F(){ A() }\n")
 			broker := backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{backgroundwork.ResourceCPU: {Total: 2, InteractiveReserve: 1}, backgroundwork.ResourceIO: {Total: 1}})
 			idx := navcapture.NewCaptureIndex(nil, broker, 16, 1<<20)
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			enter, proceed := make(chan struct{}), make(chan struct{})
 			file := pinDiskFile(t, "r", root, "tail.go")
