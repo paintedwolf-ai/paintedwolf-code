@@ -9,9 +9,11 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// arrivalDispatch admits gated children in a fixed arrival order: each one
-// waits until the child before it has returned from its owner. "refuse CODE"
-// is a refusing owner.
+// arrivalDispatch admits gated children in a fixed arrival order. No gated
+// child proceeds until all of them have entered, so none can be stopped before
+// it arrives; then each waits until the one before it has returned from its
+// owner. "refuse CODE" is a refusing owner. Gated children write nothing,
+// since a pipe write returns only once its consumer reads.
 type arrivalDispatch struct {
 	inner Dispatch
 	run   *arrivals
@@ -19,6 +21,7 @@ type arrivalDispatch struct {
 
 type arrivals struct {
 	mu         sync.Mutex
+	entered    sync.WaitGroup
 	done       map[string]chan struct{}
 	order      []string
 	dispatched map[string]string
@@ -34,15 +37,23 @@ func (a *arrivals) gate(ctx context.Context, key string) (func(), error) {
 	}
 	done := a.done[key]
 	a.mu.Unlock()
+	if done == nil {
+		return func() {}, nil
+	}
+	a.entered.Done()
+	all := make(chan struct{})
+	go func() { a.entered.Wait(); close(all) }()
+	select {
+	case <-all:
+	case <-ctx.Done():
+		return func() { close(done) }, ctx.Err()
+	}
 	if prev != nil {
 		select {
 		case <-prev:
 		case <-ctx.Done():
-			return func() {}, ctx.Err()
+			return func() { close(done) }, ctx.Err()
 		}
-	}
-	if done == nil {
-		return func() {}, nil
 	}
 	return func() { close(done) }, nil
 }
@@ -108,9 +119,9 @@ func TestPipelineStopIsIndependentOfStageArrivalOrder(t *testing.T) {
 	}{
 		{program: "refuse A | refuse B", gated: []string{"refuse A", "refuse B"}, refused: []string{"refuse A", "refuse B"}},
 		{program: "refuse A | refuse B | refuse C", gated: []string{"refuse A", "refuse B", "refuse C"}, refused: []string{"refuse A", "refuse B", "refuse C"}},
-		{program: "echo x | refuse B | refuse C", gated: []string{"echo x", "refuse B", "refuse C"}, refused: []string{"refuse B", "refuse C"}},
-		{program: "{ echo x; refuse A; } | refuse B", gated: []string{"echo x", "refuse B"}, refused: []string{"refuse A", "refuse B"}},
-		{program: "refuse A | { echo x; refuse B; }", gated: []string{"refuse A", "echo x"}, refused: []string{"refuse A", "refuse B"}},
+		{program: "cd x | refuse B | refuse C", gated: []string{"cd x", "refuse B", "refuse C"}, refused: []string{"refuse B", "refuse C"}},
+		{program: "{ cd x; refuse A; } | refuse B", gated: []string{"cd x", "refuse B"}, refused: []string{"refuse A", "refuse B"}},
+		{program: "refuse A | { cd x; refuse B; }", gated: []string{"refuse A", "cd x"}, refused: []string{"refuse A", "refuse B"}},
 	} {
 		for _, order := range permutations(tc.gated) {
 			t.Run(tc.program+"/"+strings.Join(order, ","), func(t *testing.T) {
@@ -119,6 +130,7 @@ func TestPipelineStopIsIndependentOfStageArrivalOrder(t *testing.T) {
 				for _, key := range order {
 					run.done[key] = make(chan struct{})
 				}
+				run.entered.Add(len(order))
 				f.ports.Dispatch = &arrivalDispatch{inner: f.ports.Dispatch, run: run}
 				out, _ := f.run(t, t.Context(), tc.program+"; echo after")
 				for _, key := range tc.refused {
