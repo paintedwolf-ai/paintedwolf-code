@@ -125,7 +125,7 @@ func strictSupersetDomains(vocabs *invariants.VocabIndex, s LiteralSet) []*invar
 	if s.Domain != "" {
 		name, group, grouped := strings.Cut(s.Domain, ".")
 		if resolved, ok := vocabs.ByName(name); ok && (!grouped || resolved.Groups[group] != nil) {
-			if !resolved.IsAuthoritative(s.File) {
+			if !resolved.DeclaresSequence(s.File, s.Location) {
 				if okSup, _ := isStrictSuperset(resolved, s.Members); okSup {
 					return []*invariants.Vocabulary{resolved}
 				}
@@ -135,7 +135,7 @@ func strictSupersetDomains(vocabs *invariants.VocabIndex, s LiteralSet) []*invar
 	}
 	var out []*invariants.Vocabulary
 	for _, v := range vocabs.All() {
-		if len(v.Values) < 3 || v.IsAuthoritative(s.File) {
+		if len(v.Values) < 3 || v.DeclaresSequence(s.File, s.Location) {
 			continue
 		}
 		if okSup, _ := isStrictSuperset(v, s.Members); okSup {

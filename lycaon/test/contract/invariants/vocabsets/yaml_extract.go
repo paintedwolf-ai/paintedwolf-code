@@ -52,7 +52,7 @@ func walkYAMLNode(node *yaml.Node, rel, parentKey, location string, out *[]Liter
 	if node.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(node.Content); i += 2 {
 			key := node.Content[i].Value
-			walkYAMLNode(node.Content[i+1], rel, key, location+"/"+strings.NewReplacer("~", "~0", "/", "~1").Replace(key), out)
+			walkYAMLNode(node.Content[i+1], rel, key, invariants.YAMLChild(location, key), out)
 		}
 		return
 	}

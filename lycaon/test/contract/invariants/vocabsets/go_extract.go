@@ -20,14 +20,15 @@ func extractGoSets(r *invariants.Run) []LiteralSet {
 	vocabs := r.Vocabularies()
 	for _, f := range files {
 		rel := "lycaon/" + f.Rel
-		if isGeneratedPath(rel) || isGeneratedGoHeader(string(f.Bytes())) {
+		file := f.Syntax()
+		if isGeneratedPath(rel) || ast.IsGenerated(file) {
 			continue
 		}
 		var info *types.Info
 		if pkg := prog.Packages[f.Pkg]; pkg != nil {
 			info = pkg.Info
 		}
-		ast.PreorderStack(f.Syntax(), nil, func(n ast.Node, parents []ast.Node) bool {
+		ast.PreorderStack(file, nil, func(n ast.Node, parents []ast.Node) bool {
 			lit, ok := n.(*ast.CompositeLit)
 			if !ok || len(lit.Elts) < 2 {
 				return true

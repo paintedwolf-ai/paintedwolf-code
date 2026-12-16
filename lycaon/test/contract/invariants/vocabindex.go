@@ -12,33 +12,25 @@ import (
 // Vocabulary is one closed set of string identifiers declared by an OpenAPI
 // vocabulary file or a bundled host catalog.
 type Vocabulary struct {
-	Name        string
-	Kind        string // "wire-vocab" or "catalog"
-	Source      string // repo-relative path of the source file or directory
-	Values      map[string]bool
-	Retired     map[string]bool
-	GoPackage   string
-	ToolSchemas []string
-	Groups      map[string]map[string]bool
-	// LoaderPrefixes lists repo-relative path prefixes that define, generate,
-	// or load this vocabulary and are therefore authoritative rather than copies.
-	LoaderPrefixes []string
+	Name         string
+	Kind         string // "wire-vocab" or "catalog"
+	Source       string // repo-relative primary source
+	Values       map[string]bool
+	Retired      map[string]bool
+	GoPackage    string
+	ToolSchemas  []string
+	Groups       map[string]map[string]bool
+	declarations map[string]map[string]bool
 }
 
-// IsAuthoritative reports whether rel (repo-relative slash path) is a declared
-// source, generated reader, or loader for this vocabulary.
-func (v *Vocabulary) IsAuthoritative(rel string) bool {
-	rel = cleanRel(rel)
-	if rel == v.Source || strings.HasPrefix(rel, v.Source+"/") {
-		return true
-	}
-	for _, prefix := range v.LoaderPrefixes {
-		p := cleanRel(prefix)
-		if rel == p || strings.HasPrefix(rel, p+"/") {
-			return true
-		}
-	}
-	return false
+// DeclaresSequence recognizes only the YAML sequence that supplied the members.
+func (v *Vocabulary) DeclaresSequence(file, location string) bool {
+	return v.declarations[file][location]
+}
+
+// YAMLChild appends a mapping key as one JSON Pointer token.
+func YAMLChild(location, key string) string {
+	return location + "/" + strings.NewReplacer("~", "~0", "/", "~1").Replace(key)
 }
 
 // ContainsAll reports whether every member is a declared value of v.
@@ -163,26 +155,18 @@ func loadWireVocabs(c *Corpus) ([]*Vocabulary, error) {
 			continue
 		}
 		goPkg := "pkg/api"
-		loaders := []string{
-			"docs/openapi",
-			"lycaon/cmd/codegen-wire-enums",
-			"lycaon/pkg/api",
-			"lycaon-den/src/api/types.ts",
-		}
 		if pkgDir := strings.Trim(doc.GoPackage, "/"); pkgDir != "" {
 			goPkg = strings.TrimPrefix(pkgDir, "lycaon/")
-			loaders = append(loaders, pkgDir)
 		}
 		out = append(out, &Vocabulary{
-			Name:           doc.Name,
-			Kind:           "wire-vocab",
-			Source:         rel,
-			Values:         vals,
-			Retired:        retired,
-			GoPackage:      goPkg,
-			ToolSchemas:    doc.ToolSchemas,
-			Groups:         groups,
-			LoaderPrefixes: loaders,
+			Name:        doc.Name,
+			Kind:        "wire-vocab",
+			Source:      rel,
+			Values:      vals,
+			Retired:     retired,
+			GoPackage:   goPkg,
+			ToolSchemas: doc.ToolSchemas,
+			Groups:      groups,
 		})
 	}
 	return out, nil

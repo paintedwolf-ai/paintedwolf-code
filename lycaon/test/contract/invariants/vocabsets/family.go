@@ -262,7 +262,7 @@ func literalSetsDoNotCopyDeclaredVocabularies(r *invariants.Run) {
 			continue
 		}
 		for _, v := range collectionDomains(vocabs, s) {
-			if v.IsAuthoritative(s.File) {
+			if v.DeclaresSequence(s.File, s.Location) {
 				continue
 			}
 			key := copyIdentity(s.File, s.Location, s.Shape, v.Name, s.Members)
@@ -299,10 +299,9 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 		if s.NonSet != "" || completeProjection(vocabs, s) || len(s.Members) < 3 || isOperatorTokenSet(s.Members) {
 			continue
 		}
-		// Skip sets inside a vocabulary's own authoritative source/loader.
 		authoritative := false
 		for _, v := range collectionDomains(vocabs, s) {
-			if v.IsAuthoritative(s.File) {
+			if v.DeclaresSequence(s.File, s.Location) {
 				authoritative = true
 				break
 			}

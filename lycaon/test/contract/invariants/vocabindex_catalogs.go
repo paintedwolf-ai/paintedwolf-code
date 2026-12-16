@@ -23,7 +23,6 @@ func loadCatalogVocabs(c *Corpus) ([]*Vocabulary, error) {
 				"coordinator-surfaces",
 				"lycaon/config/packs/painted-wolf/platform/host/coordinator-surfaces.yaml",
 				"internal/coordinator/surfacecatalog",
-				[]string{"lycaon/internal/coordinator/surfacecatalog", "lycaon/config/packs/painted-wolf/platform/host/coordinator-surfaces.yaml"},
 			)
 		},
 		func(c *Corpus) (*Vocabulary, error) {
@@ -32,7 +31,6 @@ func loadCatalogVocabs(c *Corpus) ([]*Vocabulary, error) {
 				"lycaon/config/packs/painted-wolf/platform/host/session-postures.yaml",
 				"postures",
 				"internal/sessionposture",
-				[]string{"lycaon/internal/sessionposture", "lycaon/config/packs/painted-wolf/platform/host/session-postures.yaml"},
 			)
 		},
 		func(c *Corpus) (*Vocabulary, error) {
@@ -41,7 +39,6 @@ func loadCatalogVocabs(c *Corpus) ([]*Vocabulary, error) {
 				"lycaon/config/packs/painted-wolf/platform/guidance/evidence-kinds.yaml",
 				"evidence_kinds",
 				"internal/evidence",
-				[]string{"lycaon/internal/evidence", "lycaon/config/packs/painted-wolf/platform/guidance/evidence-kinds.yaml"},
 			)
 		},
 		loadWebResearchProvidersCatalog,
@@ -78,7 +75,9 @@ func loadToolNamesCatalog(c *Corpus) (*Vocabulary, error) {
 	}
 
 	vals := map[string]bool{}
-	for _, list := range nativeDoc.Native {
+	native := map[string]bool{}
+	for group, list := range nativeDoc.Native {
+		native[YAMLChild("/native", group)] = true
 		for _, id := range list {
 			if id != "" {
 				vals[id] = true
@@ -94,16 +93,14 @@ func loadToolNamesCatalog(c *Corpus) (*Vocabulary, error) {
 		return nil, fmt.Errorf("tool names catalog loaded only %d entries", len(vals))
 	}
 	return &Vocabulary{
-		Name:      "tool-names",
-		Kind:      "catalog",
-		Source:    nativePath,
-		Values:    vals,
-		GoPackage: "internal/toolcontract",
-		LoaderPrefixes: []string{
-			"lycaon/config/packs/painted-wolf/platform/tools",
-			"lycaon/cmd/codegen-native-tool-contracts",
-			"lycaon/internal/toolcontract",
-			"lycaon/internal/toolpresentation",
+		Name:         "tool-names",
+		Kind:         "catalog",
+		Source:       nativePath,
+		Values:       vals,
+		GoPackage:    "internal/toolcontract",
+		declarations: map[string]map[string]bool{
+			nativePath: native,
+			lycaonPath: {"/tools": true},
 		},
 	}, nil
 }
@@ -147,16 +144,6 @@ func loadPolicyCodesCatalog(c *Corpus) (*Vocabulary, error) {
 		Values:    vals,
 		Retired:   retired,
 		GoPackage: "internal/policycode",
-		LoaderPrefixes: []string{
-			registryPath,
-			outcomesPath,
-			retiredPath,
-			"lycaon/cmd/codegen-guidance-registry",
-			"lycaon/cmd/codegen-policy-codes",
-			"lycaon/internal/guidance",
-			"lycaon/internal/policycode",
-			"lycaon/internal/approvaloutcome",
-		},
 	}, nil
 }
 
@@ -238,13 +225,6 @@ func loadProviderKindsCatalog(c *Corpus) (*Vocabulary, error) {
 		Source:    src,
 		Values:    vals,
 		GoPackage: "internal/llm",
-		LoaderPrefixes: []string{
-			src,
-			"lycaon/config/packs/painted-wolf/platform/host/providers.yaml",
-			"lycaon/internal/llm/providerkind",
-			"lycaon/internal/llm/providerprofile",
-			"lycaon/internal/llm/providers",
-		},
 	}, nil
 }
 
@@ -267,7 +247,7 @@ func parseProviderKindsCatalog(raw []byte) (map[string]bool, error) {
 	return vals, nil
 }
 
-func loadTopLevelKeysCatalog(c *Corpus, name, src, goPkg string, loaders []string) (*Vocabulary, error) {
+func loadTopLevelKeysCatalog(c *Corpus, name, src, goPkg string) (*Vocabulary, error) {
 	var raw map[string]yaml.Node
 	if err := yaml.Unmarshal(c.Bytes(src), &raw); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", src, err)
@@ -282,16 +262,15 @@ func loadTopLevelKeysCatalog(c *Corpus, name, src, goPkg string, loaders []strin
 		return nil, fmt.Errorf("%s catalog loaded only %d entries", name, len(vals))
 	}
 	return &Vocabulary{
-		Name:           name,
-		Kind:           "catalog",
-		Source:         src,
-		Values:         vals,
-		GoPackage:      goPkg,
-		LoaderPrefixes: loaders,
+		Name:      name,
+		Kind:      "catalog",
+		Source:    src,
+		Values:    vals,
+		GoPackage: goPkg,
 	}, nil
 }
 
-func loadNestedMapKeysCatalog(c *Corpus, name, src, key, goPkg string, loaders []string) (*Vocabulary, error) {
+func loadNestedMapKeysCatalog(c *Corpus, name, src, key, goPkg string) (*Vocabulary, error) {
 	var raw map[string]map[string]yaml.Node
 	if err := yaml.Unmarshal(c.Bytes(src), &raw); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", src, err)
@@ -307,12 +286,11 @@ func loadNestedMapKeysCatalog(c *Corpus, name, src, key, goPkg string, loaders [
 		return nil, fmt.Errorf("%s catalog loaded only %d entries", name, len(vals))
 	}
 	return &Vocabulary{
-		Name:           name,
-		Kind:           "catalog",
-		Source:         src,
-		Values:         vals,
-		GoPackage:      goPkg,
-		LoaderPrefixes: loaders,
+		Name:      name,
+		Kind:      "catalog",
+		Source:    src,
+		Values:    vals,
+		GoPackage: goPkg,
 	}, nil
 }
 
@@ -341,11 +319,5 @@ func loadWebResearchProvidersCatalog(c *Corpus) (*Vocabulary, error) {
 		Source:    src,
 		Values:    vals,
 		GoPackage: "pkg/api",
-		LoaderPrefixes: []string{
-			src,
-			"lycaon/cmd/codegen-web-research-catalog",
-			"lycaon/pkg/api/webresearch_provider_ids.generated.go",
-			"lycaon-den/src/settings/web-research-catalog.generated.ts",
-		},
 	}, nil
 }

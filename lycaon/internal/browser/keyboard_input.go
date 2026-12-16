@@ -20,16 +20,18 @@ type keyStroke struct {
 }
 
 type modifierKey struct {
-	name string
-	info input.KeyInfo
-	bit  int
+	name  BrowserModifier
+	alias string
+	info  input.KeyInfo
+	bit   int
 }
 
-var modifierKeys = map[string]modifierKey{
-	"alt":     {name: string(browserModifierAlt), info: input.AltLeft.Info(), bit: input.ModifierAlt},
-	"control": {name: string(browserModifierControl), info: input.ControlLeft.Info(), bit: input.ModifierControl},
-	"meta":    {name: string(browserModifierMeta), info: input.MetaLeft.Info(), bit: input.ModifierMeta},
-	"shift":   {name: string(browserModifierShift), info: input.ShiftLeft.Info(), bit: input.ModifierShift},
+// Physical modifiers follow Cocoa's editing-command order.
+var modifierKeys = []modifierKey{
+	{name: browserModifierShift, info: input.ShiftLeft.Info(), bit: input.ModifierShift},
+	{name: browserModifierControl, alias: "ctrl", info: input.ControlLeft.Info(), bit: input.ModifierControl},
+	{name: browserModifierAlt, alias: "option", info: input.AltLeft.Info(), bit: input.ModifierAlt},
+	{name: browserModifierMeta, alias: "cmd", info: input.MetaLeft.Info(), bit: input.ModifierMeta},
 }
 
 var namedKeys = map[string]input.Key{
@@ -53,11 +55,12 @@ func modifierWith(name string, keyboard hostos.Conventions) (modifierKey, bool) 
 	if n == strings.ToLower(string(browserModifierMod)) {
 		n = string(keyboard.ShortcutModifier)
 	}
-	if n == "ctrl" || n == "cmd" || n == "option" {
-		n = map[string]string{"ctrl": "control", "cmd": "meta", "option": "alt"}[n]
+	for _, key := range modifierKeys {
+		if n == strings.ToLower(string(key.name)) || (key.alias != "" && n == key.alias) {
+			return key, true
+		}
 	}
-	m, ok := modifierKeys[n]
-	return m, ok
+	return modifierKey{}, false
 }
 
 // parseChord reads "Enter", "a", or "Mod+Shift+K": modifiers first, one key last.
@@ -181,10 +184,10 @@ func pressStroke(page *rod.Page, stroke keyStroke) error {
 
 func editingCommandKey(stroke keyStroke) string {
 	parts := make([]string, 0, len(stroke.modifiers)+1)
-	for _, name := range []string{"Shift", "Control", "Alt", "Meta"} {
+	for _, key := range modifierKeys {
 		for _, m := range stroke.modifiers {
-			if m.name == name {
-				parts = append(parts, name)
+			if m.name == key.name {
+				parts = append(parts, string(key.name))
 			}
 		}
 	}

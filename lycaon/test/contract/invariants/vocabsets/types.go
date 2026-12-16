@@ -36,25 +36,7 @@ type LiteralSet struct {
 // that acts as a projection of a declared source.
 func isGeneratedPath(rel string) bool {
 	base := path.Base(rel)
-	if strings.Contains(base, ".generated.") || strings.HasSuffix(base, "_generated.go") {
-		return true
-	}
-	if rel == "lycaon-den/src/api/types.ts" {
-		return true
-	}
-	if strings.HasPrefix(rel, "lycaon/internal/db/sqlc/") {
-		return true
-	}
-	return false
-}
-
-// isGeneratedGoHeader reports whether the leading comment marks generated Go.
-func isGeneratedGoHeader(src string) bool {
-	head := src
-	if len(head) > 512 {
-		head = head[:512]
-	}
-	return strings.Contains(head, "Code generated") && strings.Contains(head, "DO NOT EDIT")
+	return strings.Contains(base, ".generated.") || strings.HasSuffix(base, "_generated.go") || rel == "lycaon-den/src/api/types.ts"
 }
 
 // isTestScriptPath reports whether a repo-relative Python path is a test file.
