@@ -16,7 +16,7 @@ func TestCompletedWorkflowClosesItsActivityLease(t *testing.T) {
 	loop := NewLoopEngine()
 	rec := newLeaseRecorder()
 	loop.SetDeps(leaseTestDeps(rec))
-	loop.Waits.EnterSleep(t.Context(), "sess", time.Now().Add(time.Hour), "phase held", HostObligationWaitTriggers(false), nil, SleepMoverHost)
+	loop.Waits.EnterSleep(t.Context(), "sess", time.Now().Add(time.Hour), "phase held", HostObligationWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
 	ready, err := loop.Subscriptions.CloseCompletedWorkflowWait(t.Context(), "sess")
 	testutil.FailErr(t, "close workflow wait", err)
 	if !ready || loop.Waits.IsSleeping("sess") || rec.openCount() != 0 || rec.edgeCount() != 2 {
@@ -39,7 +39,7 @@ func TestCompletedWorkflowPreservesArmedToolWait(t *testing.T) {
 	rec := newLeaseRecorder()
 	loop.SetDeps(leaseTestDeps(rec))
 	loop.Subscriptions.SetWaitStore(waits)
-	loop.Waits.EnterSleep(t.Context(), "sess", time.Now().Add(time.Hour), "tool wait", []WaitTrigger{WaitTriggerPortReady}, nil, SleepMoverHost)
+	loop.Waits.EnterSleep(t.Context(), "sess", time.Now().Add(time.Hour), "tool wait", []WaitTrigger{WaitTriggerPortReady}, nil, SleepMoverHost, SleepHoldExplicitWait)
 	ready, err := loop.Subscriptions.CloseCompletedWorkflowWait(t.Context(), "sess")
 	testutil.FailErr(t, "consider workflow completion", err)
 	if ready || !loop.Waits.IsSleeping("sess") || rec.openCount() != 1 {
@@ -66,7 +66,7 @@ func TestCompletedWorkflowPreservesStateOnWorkerLookupFailure(t *testing.T) {
 	want := errors.New("worker ledger unavailable")
 	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return false, want }
 	loop.SetDeps(deps)
-	loop.Waits.EnterSleep(t.Context(), "sess", time.Now().Add(time.Hour), "phase held", HostObligationWaitTriggers(false), nil, SleepMoverHost)
+	loop.Waits.EnterSleep(t.Context(), "sess", time.Now().Add(time.Hour), "phase held", HostObligationWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
 	ready, err := loop.Subscriptions.CloseCompletedWorkflowWait(t.Context(), "sess")
 	if ready || !errors.Is(err, want) || rec.openCount() != 1 {
 		t.Fatalf("ready=%v err=%v open=%d", ready, err, rec.openCount())

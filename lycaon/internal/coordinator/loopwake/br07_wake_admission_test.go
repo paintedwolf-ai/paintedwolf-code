@@ -119,7 +119,7 @@ func TestBR07Rows29To43StaleCompletionReplay(t *testing.T) {
 	testutil.FailErr(t, "arm wait", err)
 	f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "books",
 		[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone, WaitTriggerAllWorkersIdle},
-		nil, SleepMoverHost)
+		nil, SleepMoverHost, SleepHoldExplicitWait)
 	f.loop.Waits.MarkWaitCalled("session")
 	if f.loop.Waits.OnTurnComplete(t.Context(), "session", UserTurnFacts()) != UserTurnContinues {
 		t.Fatal("wait settled the visible turn")
@@ -285,7 +285,7 @@ func TestBR07Decision003SettledBetweenValidWakeAndKickStaging(t *testing.T) {
 	})
 	testutil.FailErr(t, "arm wait", err)
 	f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "app",
-		[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost)
+		[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
 
 	// Queue kick for the completion and admit the wake while job-app is still owed.
 	bus.Emit(t.Context(), "session", anchor.WorkerTaskFinished, anchor.Envelope{Subject: "job-app"})
@@ -540,7 +540,7 @@ func runBR07InvariantI8Seed(t *testing.T, reg *anchor.Registry, seed uint64, cov
 				})
 				if armErr == nil {
 					h.f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "wait",
-						[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost)
+						[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
 					h.mu.Lock()
 					h.waitParked = true
 					h.mu.Unlock()
@@ -648,7 +648,7 @@ func TestBR07WakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision(t *te
 	})
 	testutil.FailErr(t, "arm wait", err)
 	f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "decision",
-		[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost)
+		[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
 
 	// 1. Transient decision-store read failure: wake is deferred/preserved and
 	// automatic retry is scheduled; wait is NOT settled on unavailable state.

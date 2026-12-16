@@ -158,7 +158,7 @@ func TestWaitResumeRearmsInterruptedSleep(t *testing.T) {
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
 	loop.SetDeps(busyWaitLoopDeps())
 	interrupted := time.Now().UTC().Add(7 * time.Minute)
-	loop.Waits.EnterSleep(context.Background(), "s1", interrupted, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost)
+	loop.Waits.EnterSleep(context.Background(), "s1", interrupted, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
 	loop.Waits.breakSleep(t.Context(), "s1", "worker_task_finished", true)
 
 	reg := tools.NewDefaultRegistry()
@@ -257,7 +257,7 @@ func TestUserPromptClearsInterruptedSleepAndPendingWake(t *testing.T) {
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
 	interrupted := time.Now().UTC().Add(9 * time.Minute)
 	loop.Nudges.enqueuePending("s1", pendingLoopWake{wake: anchor.WaitTimerFired, seq: loop.Nudges.nudgeSeq.Add(1)})
-	loop.Waits.EnterSleep(context.Background(), "s1", interrupted, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost)
+	loop.Waits.EnterSleep(context.Background(), "s1", interrupted, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
 	loop.Waits.InterruptSleep(t.Context(), "s1")
 	if _, ok := loop.Nudges.Pending("s1"); ok {
 		t.Fatal("user interrupt must clear pending loop nudges")
@@ -271,12 +271,12 @@ func TestBreakSleepStashesDeadlineOnlyForNudge(t *testing.T) {
 	loop := NewLoopEngine()
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
 	deadline := time.Now().UTC().Add(4 * time.Minute)
-	loop.Waits.EnterSleep(context.Background(), "s1", deadline, "host cycle complete", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost)
+	loop.Waits.EnterSleep(context.Background(), "s1", deadline, "host cycle complete", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
 	loop.Waits.breakSleep(t.Context(), "s1", "user_prompt", false)
 	if !interruptedUntilForTest(loop.Waits, "s1").IsZero() {
 		t.Fatal("user prompt must not stash a deadline")
 	}
-	loop.Waits.EnterSleep(context.Background(), "s1", deadline, "host cycle complete", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost)
+	loop.Waits.EnterSleep(context.Background(), "s1", deadline, "host cycle complete", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
 	loop.Waits.breakSleep(t.Context(), "s1", "worker_task_finished", true)
 	if got := interruptedUntilForTest(loop.Waits, "s1"); !got.Equal(deadline) {
 		t.Fatalf("stashed deadline = %v want %v", got, deadline)

@@ -70,7 +70,7 @@ func TestTerminalAcknowledgementSettlesOnlySubscribedCoordinatorWaits(t *testing
 				})
 				testutil.FailErr(t, "arm subscribed wait", err)
 				triggers, handles := triggersFromConditions(conditions)
-				loop.Waits.EnterSleep(t.Context(), id, deadline, "fixture", triggers, handles, SleepMoverHost)
+				loop.Waits.EnterSleep(t.Context(), id, deadline, "fixture", triggers, handles, SleepMoverHost, SleepHoldExplicitWait)
 			}
 			loop.Cycles.OnWorkerCycleTerminal(t.Context(), id, "canceled-job")
 			loop.Cycles.OnWorkerCycleTerminal(t.Context(), id, "canceled-job")

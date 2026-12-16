@@ -315,40 +315,26 @@ func TestCaseC_IdleBoundaryRecheckCancelsObsoleteIdleOnLateWorkerResult(t *testi
 	}
 }
 
-// Case C3a: Stale idle-after-host (typed and legacy) yields immediately.
+// Case C3a: Stale idle-after-host yields immediately.
 func TestCaseC_StaleIdleAfterHostYieldsImmediately(t *testing.T) {
-	for _, legacy := range []bool{false, true} {
-		name := "typed"
-		if legacy {
-			name = "legacy_injected"
-		}
-		t.Run(name, func(t *testing.T) {
-			h := newWholeSetHarness(t, "sess-stale-"+name)
-			h.setReading(workeroutcomes.ParentReading{Known: true}, nil)
-			if legacy {
-				h.loop.Waits.EnterSleep(t.Context(), h.sessionID, h.clock.Now().Add(3*time.Hour),
-					idleAfterHostReason, AwaitUserWaitTriggers(false), nil, SleepMoverUser)
-			} else {
-				cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, HostTurnFacts())
-				if cont != UserTurnSettled {
-					t.Fatalf("setup continuation = %v, want UserTurnSettled", cont)
-				}
-			}
-			if !h.loop.Waits.IsSleeping(h.sessionID) {
-				t.Fatal("expected idle-after-host sleep armed before replay")
-			}
+	h := newWholeSetHarness(t, "sess-stale-idle")
+	h.setReading(workeroutcomes.ParentReading{Known: true}, nil)
+	if cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, HostTurnFacts()); cont != UserTurnSettled {
+		t.Fatalf("setup continuation = %v, want UserTurnSettled", cont)
+	}
+	if !h.loop.Waits.IsSleeping(h.sessionID) {
+		t.Fatal("expected idle-after-host sleep armed before replay")
+	}
 
-			h.loop.Nudges.NudgeAfterWorkerJobTerminal(
-				t.Context(), h.sessionID, "job-7",
-				anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
-			)
-			testutil.WaitFor(t, "stale idle yields to owed worker result", func() bool {
-				return h.promptCount.Load() == 1
-			})
-			if h.loop.Waits.IsSleeping(h.sessionID) {
-				t.Fatal("stale idle-after-host sleep must be broken on yield")
-			}
-		})
+	h.loop.Nudges.NudgeAfterWorkerJobTerminal(
+		t.Context(), h.sessionID, "job-7",
+		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
+	)
+	testutil.WaitFor(t, "stale idle yields to owed worker result", func() bool {
+		return h.promptCount.Load() == 1
+	})
+	if h.loop.Waits.IsSleeping(h.sessionID) {
+		t.Fatal("stale idle-after-host sleep must be broken on yield")
 	}
 }
 
@@ -458,7 +444,7 @@ func TestCaseC_ExplicitStopAndActiveSiblingPreserveIsolation(t *testing.T) {
 			}},
 		}, nil)
 		h.loop.Waits.EnterSleep(t.Context(), h.sessionID, time.Now().UTC().Add(10*time.Minute),
-			"waiting on workers", []WaitTrigger{WaitTriggerTimer, WaitTriggerAllWorkersIdle}, nil, SleepMoverHost)
+			"waiting on workers", []WaitTrigger{WaitTriggerTimer, WaitTriggerAllWorkersIdle}, nil, SleepMoverHost, SleepHoldExplicitWait)
 
 		h.loop.Nudges.NudgeAfterWorkerJobTerminal(
 			t.Context(), h.sessionID, "job-1",

@@ -49,7 +49,7 @@ func TestWorkerCompletionAcrossWaitRegistrationResumesOnce(t *testing.T) {
 			if boundary == "before sleep" {
 				complete()
 			}
-			f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "research", []WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost)
+			f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "research", []WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
 			f.loop.Waits.MarkWaitCalled("session")
 			if boundary == "after sleep" {
 				complete()

@@ -72,7 +72,7 @@ func (bf *batchResumeBarrierFixture) armWait(t *testing.T, toolCallID, label str
 	})
 	testutil.FailErr(t, "arm wait", err)
 	bf.lease = lease
-	bf.loop.Waits.EnterSleep(t.Context(), "session", deadline, label, triggers, nil, SleepMoverHost)
+	bf.loop.Waits.EnterSleep(t.Context(), "session", deadline, label, triggers, nil, SleepMoverHost, SleepHoldExplicitWait)
 	bf.loop.Waits.MarkWaitCalled("session")
 	if bf.loop.Waits.OnTurnComplete(t.Context(), "session", UserTurnFacts()) != UserTurnContinues {
 		t.Fatal("wait settled the visible turn")

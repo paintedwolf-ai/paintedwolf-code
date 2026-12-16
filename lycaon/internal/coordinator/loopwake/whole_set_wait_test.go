@@ -33,6 +33,7 @@ type wholeSetHarness struct {
 	clock     *testutil.FakeClock
 	sessionID string
 	projectID string
+	deps      LoopDeps
 
 	mu          sync.Mutex
 	reading     workeroutcomes.ParentReading
@@ -112,6 +113,7 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 		}
 		return ""
 	}
+	h.deps = deps
 	h.loop.SetDeps(deps)
 	err := RegisterWaitTool(h.reg, h.loop.Subscriptions, WaitToolDeps{
 		Store:          h.awaitDB,
@@ -134,6 +136,11 @@ func (h *wholeSetHarness) bumpGen() int64 {
 	testutil.FailErr(h.t, "ParentGenerationFromTx", err)
 	testutil.FailErr(h.t, "Commit", tx.Commit())
 	return gen
+}
+
+func (h *wholeSetHarness) setWorkflow(source *WorkflowDomains) {
+	h.deps.WorkflowSource = source
+	h.loop.SetDeps(h.deps)
 }
 
 func (h *wholeSetHarness) setReading(r workeroutcomes.ParentReading, err error) {

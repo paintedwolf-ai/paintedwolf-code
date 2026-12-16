@@ -67,7 +67,7 @@ func TestCoordinatorWaitDeliverySurvivesOptionalWakeGates(t *testing.T) {
 				testutil.FailErr(t, "settle before recovery", err)
 				testutil.FailErr(t, "recover pending wait", RecoverWaitLeases(t.Context(), loop.Subscriptions, store))
 			} else {
-				loop.Waits.EnterSleep(t.Context(), id, deadline, "server startup", []WaitTrigger{WaitTriggerTimer, WaitTriggerProcessDone}, []string{"server"}, SleepMoverHost)
+				loop.Waits.EnterSleep(t.Context(), id, deadline, "server startup", []WaitTrigger{WaitTriggerTimer, WaitTriggerProcessDone}, []string{"server"}, SleepMoverHost, SleepHoldExplicitWait)
 				if event == "process" {
 					loop.Nudges.NudgeProcessFinished(t.Context(), id, "server", anchor.Envelope{})
 				}

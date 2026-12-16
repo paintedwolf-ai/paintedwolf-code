@@ -205,7 +205,7 @@ func waitSources() []waitSource {
 			name: "workflow obligation sleep", mover: SleepMoverHost,
 			arm: func(t *testing.T, s *clockedSession) {
 				s.loop.Waits.EnterSleep(t.Context(), s.id, time.Now().UTC().Add(time.Hour), "workflow obligations open",
-					WorkflowObligationWaitTriggers(false), nil, SleepMoverHost)
+					WorkflowObligationWaitTriggers(false), nil, SleepMoverHost, SleepHoldWorkflowObligation)
 				s.loop.Waits.MarkWaitCalled(s.id)
 			},
 		},
@@ -213,7 +213,7 @@ func waitSources() []waitSource {
 			name: "awaiting user", mover: SleepMoverUser,
 			arm: func(t *testing.T, s *clockedSession) {
 				s.loop.Waits.EnterSleep(t.Context(), s.id, time.Now().UTC().Add(time.Hour), "awaiting user",
-					AwaitUserWaitTriggers(false), nil, SleepMoverUser)
+					AwaitUserWaitTriggers(false), nil, SleepMoverUser, SleepHoldIdleAfterHost)
 			},
 		},
 	}

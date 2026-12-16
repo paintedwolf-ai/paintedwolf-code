@@ -80,7 +80,7 @@ func TestWaitResumePostAckExcludesConcurrentSiblingWake(t *testing.T) {
 	f.lease = lease
 	f.loop.Waits.EnterSleep(
 		t.Context(), "session", deadline, "waiting for workers",
-		[]WaitTrigger{WaitTriggerTimer, WaitTriggerAllWorkersIdle}, nil, SleepMoverHost,
+		[]WaitTrigger{WaitTriggerTimer, WaitTriggerAllWorkersIdle}, nil, SleepMoverHost, SleepHoldExplicitWait,
 	)
 	f.loop.Waits.MarkWaitCalled("session")
 	if f.loop.Waits.OnTurnComplete(t.Context(), "session", UserTurnFacts()) != UserTurnContinues {
@@ -172,7 +172,7 @@ func TestWaitResumePostAckPreservesActionableDeferredWake(t *testing.T) {
 	f.lease = lease
 	f.loop.Waits.EnterSleep(
 		t.Context(), "session", deadline, "waiting for workers",
-		[]WaitTrigger{WaitTriggerTimer, WaitTriggerAllWorkersIdle}, nil, SleepMoverHost,
+		[]WaitTrigger{WaitTriggerTimer, WaitTriggerAllWorkersIdle}, nil, SleepMoverHost, SleepHoldExplicitWait,
 	)
 	f.loop.Waits.MarkWaitCalled("session")
 	if f.loop.Waits.OnTurnComplete(t.Context(), "session", UserTurnFacts()) != UserTurnContinues {
