@@ -336,7 +336,8 @@ func TestWorkerWatchesClassifyEveryStatusAlikeLiveAndOnReplay(t *testing.T) {
 	parent, err := repos.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent session", err)
 
-	ws := watch.NewStore(database, testutil.NewFakeClock(time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)))
+	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC))
+	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
 		LoopWakeDeps: func() loopwake.LoopDeps {
 			return loopwake.LoopDeps{

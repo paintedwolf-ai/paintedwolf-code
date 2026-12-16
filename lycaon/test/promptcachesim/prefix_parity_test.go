@@ -77,27 +77,25 @@ func newPrefixParityEngine(t *testing.T) *assembly.AssemblyEngine {
 		}},
 		WorkspaceRoots: roots,
 		AgentsMD: assembly.AgentsMD{
-			Index: func(context.Context, *api.Session) (api.Message, bool) {
-				return api.Message{
+			Index: func(context.Context, *api.Session, bool) assembly.AgentsMDIndex {
+				return assembly.AgentsMDIndex{Message: api.Message{
 					Role:      api.MessageRoleSystem,
 					Content:   "Available AGENTS.md files:\n- AGENTS.md\n- sub/AGENTS.md",
 					Origin:    api.MessageOriginProject,
 					Authority: api.ContentAuthorityDeveloper,
 					TrustTier: api.ContentTrustTierTrusted,
-				}, true
+				}, RootOnly: false}
 			},
 			RootPolicies: func(context.Context, *api.Session) assembly.AgentsMDPolicyDelivery {
 				return assembly.AgentsMDPolicyDelivery{
-					Messages:            []api.Message{rootPolicy, overlayPolicy},
-					ActiveRootID:        "r1",
-					ActiveRootHasNested: true,
+					Messages:     []api.Message{rootPolicy, overlayPolicy},
+					ActiveRootID: "r1",
 				}
 			},
 			Policies: func(context.Context, *api.Session, []api.Message) (assembly.AgentsMDPolicyDelivery, error) {
 				return assembly.AgentsMDPolicyDelivery{
-					Messages:            []api.Message{rootPolicy, nestedPolicy, overlayPolicy},
-					ActiveRootID:        "r1",
-					ActiveRootHasNested: true,
+					Messages:     []api.Message{rootPolicy, nestedPolicy, overlayPolicy},
+					ActiveRootID: "r1",
 				}, nil
 			},
 		},
