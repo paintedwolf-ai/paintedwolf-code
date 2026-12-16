@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -27,7 +28,9 @@ func TestSourceAPIColdToWarmDeclarationTransitionWithoutPrewarming(t *testing.T)
 	t.Setenv("XDG_CONFIG_HOME", cfgDir)
 	t.Setenv("HOME", cfgDir)
 
-	root := t.TempDir()
+	// Watch the path the project attaches, so the settled watch is the one
+	// its declaration proofs consult even where the temp dir is a link.
+	root := fspath.CanonicalPath(t.TempDir())
 	testutil.FailErr(t, "write alpha.go", os.WriteFile(filepath.Join(root, "alpha.go"),
 		[]byte("package p\n\ntype ColdToWarmTarget struct{}\n\nfunc ColdToWarmHelper() {}\n"), 0o600))
 	testutil.FailErr(t, "write beta.go", os.WriteFile(filepath.Join(root, "beta.go"),
@@ -179,7 +182,7 @@ func TestSourceAPISymbolSearchIndexedMatchesLiveAbbreviationsRankingAndCase(t *t
 			t.Setenv("XDG_CONFIG_HOME", cfgDir)
 			t.Setenv("HOME", cfgDir)
 
-			root := t.TempDir()
+			root := fspath.CanonicalPath(t.TempDir())
 			testutil.FailErr(t, "write config.go", os.WriteFile(filepath.Join(root, "config.go"), []byte(
 				"package p\n\nfunc ParseConfig() {}\nfunc ParseCfg() {}\nfunc MyParseCfgHelper() {}\nfunc CaféHandler() {}\n",
 			), 0o600))
