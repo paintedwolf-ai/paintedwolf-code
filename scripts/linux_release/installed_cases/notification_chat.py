@@ -8,7 +8,7 @@ import threading
 import time
 from pathlib import Path
 
-from .desktop_ui import DesktopUI
+from .desktop_ui import DesktopUI, retry_inventory
 from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable
 from .ui_adapter import GuiToolTurn
@@ -107,10 +107,15 @@ def _await_activated_chat(ui, env: dict, xdotool: str, window: str, identity: di
     while time.monotonic() < deadline:
         if ui._x11_window_is_owned_active(env, xdotool, window, identity):
             observations['owned_window_raised'] = True
-            for _, frame in ui.windows(deadline):
-                if any(_shows_fixture_reply(ui, node) for node in ui.descendants(frame, deadline)):
-                    observations['visible_fixture_reply'] = True
-                    return
+            # Activation re-renders the restored chat, so earlier nodes may vanish mid-scan.
+            try:
+                for _, frame in ui.windows(deadline):
+                    if any(_shows_fixture_reply(ui, node) for node in ui.descendants(frame, deadline)):
+                        observations['visible_fixture_reply'] = True
+                        return
+            except Exception as error:
+                if not retry_inventory(ui.app, error):
+                    raise
         time.sleep(0.1)
     raise CaseFailed('notification activation did not raise the installed window and restore the completed chat')
 
