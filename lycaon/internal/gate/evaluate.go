@@ -25,6 +25,8 @@ const (
 
 // Decision combines all approval reasons for one action.
 type Decision struct {
+	// File pins the crossing the filesystem gate selected for review.
+	File    *FileTarget `json:"-"`
 	Primary api.ApprovalGate
 	Also    []api.ApprovalGate
 	// Cited is every input that made this fire. A Decision with none is invalid.
@@ -408,7 +410,17 @@ func Evaluate(f Facts, p Posture) (Verdict, *Decision) {
 			}
 		}
 	}
+	var selected *FileTarget
+	if IsFilesystem(fired[0]) && f.File != nil {
+		target := *f.File
+		if target.Exists != nil {
+			exists := *target.Exists
+			target.Exists = &exists
+		}
+		selected = &target
+	}
 	return Ask, &Decision{
+		File:      selected,
 		Primary:   fired[0],
 		Also:      fired[1:],
 		Cited:     cited,

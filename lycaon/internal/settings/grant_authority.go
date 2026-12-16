@@ -71,7 +71,7 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 		return append(offers, g.hostResourceGroupOffers(action, false)...)
 	}
 	if gate.IsFilesystem(result.Decision.Primary) {
-		target := g.declaredFileTarget(g.effectiveConfig(action), action)
+		target := result.Decision.File
 		if target == nil {
 			return g.hostResourceGroupOffers(action, false)
 		}
