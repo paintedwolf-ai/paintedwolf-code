@@ -87,47 +87,6 @@ func (i *Inventory) ScanRecent(ctx context.Context, roots []string, maxAge time.
 	return i.scan(ctx, roots, maxAge)
 }
 
-// SetWalk overrides the recursive AGENTS.md directory walker.
-func (i *Inventory) SetWalk(fn func(context.Context, string) ([]governance.ResolvedAgentsMD, error)) {
-	if i == nil || fn == nil {
-		return
-	}
-	i.mu.Lock()
-	i.walk = fn
-	i.mu.Unlock()
-}
-
-// PublishedSnapshot consumes already-published discovery indices without
-// blocking on or joining an in-flight recursive walk. Missing or stale roots
-// trigger background refresh and report ready=false when unpublished.
-func (i *Inventory) PublishedSnapshot(ctx context.Context, roots []string) (Manifest, bool, error) {
-	if err := i.ctx.Err(); err != nil {
-		return Manifest{}, false, err
-	}
-	roots = cleanRoots(roots)
-	indices := make(map[string][]governance.ResolvedAgentsMD, len(roots))
-	allReady := true
-	for _, root := range roots {
-		index, ready, err := i.peekOrSchedule(ctx, root)
-		if err != nil {
-			return Manifest{}, false, err
-		}
-		if !ready {
-			allReady = false
-			continue
-		}
-		indices[root] = index
-	}
-	if !allReady {
-		return Manifest{}, false, nil
-	}
-	manifest, err := i.buildManifest(ctx, roots, indices)
-	if err != nil {
-		return Manifest{}, false, err
-	}
-	return manifest, true, nil
-}
-
 func (i *Inventory) scan(ctx context.Context, roots []string, maxAge time.Duration) (Manifest, error) {
 	if err := i.ctx.Err(); err != nil {
 		return Manifest{}, err
@@ -240,44 +199,6 @@ func (i *Inventory) changed(_ context.Context, ev repochange.Event) {
 }
 
 func keepEither(a, _ struct{}) struct{} { return a }
-
-func (i *Inventory) peekOrSchedule(ctx context.Context, root string) ([]governance.ResolvedAgentsMD, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, false, err
-	}
-	root, err := filepath.Abs(root)
-	if err != nil {
-		return nil, false, err
-	}
-	if canonical := fspath.CanonicalPath(root); canonical != "" {
-		root = canonical
-	}
-	repochange.EnsureRoot(ctx, root)
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	if err := i.ctx.Err(); err != nil {
-		return nil, false, err
-	}
-	entry := i.roots[root]
-	if entry == nil {
-		if len(i.roots) >= inventoryRoots*2 {
-			return nil, false, nil
-		}
-		entry = &inventoryRoot{full: true, dirty: make(map[string]struct{})}
-		i.roots[root] = entry
-	}
-	if entry.denied != nil {
-		return nil, false, entry.denied
-	}
-	entry.touched = time.Now()
-	if entry.flight == nil && (!entry.ready || entry.full || len(entry.dirty) > 0) {
-		i.startFlightLocked(ctx, root, entry)
-	}
-	if !entry.ready {
-		return nil, false, nil
-	}
-	return slices.Clone(entry.index), true, nil
-}
 
 func (i *Inventory) startFlightLocked(ctx context.Context, root string, entry *inventoryRoot) *inventoryFlight {
 	full, dirty, previous := entry.full, entry.dirty, entry.index
