@@ -492,6 +492,7 @@ class DenObserver:
         screenshot_sha256: str = "",
         blocked_reason: str = "",
         os_error: str = "",
+        os_error_number: int | None = None,
     ) -> None:
         self.data = {
             "observer": "den",
@@ -508,6 +509,8 @@ class DenObserver:
             "blocked_reason": blocked_reason,
             "os_error": os_error,
         }
+        if os_error_number is not None:
+            self.data["os_error_number"] = os_error_number
 
     def snapshot(self) -> dict[str, Any]:
         return {**self.data, "sha256": canonical_sha256(self.data)}

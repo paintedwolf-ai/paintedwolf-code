@@ -9,9 +9,8 @@ Sidecar lane slots (live against `lycaon-dev`):
 Native Den guest/host helper (`--native-den-guest`):
   - Drives the real Linux Ubuntu Noble Xvfb native Den window
     (`pw-bbash-den-noble:20261126-native` + `dbus-run-session -- xvfb-run`)
-    or the real macOS native Den window in `gui/501` (`launchctl asuser 501 ...`).
-  - Per D10, browser runs are recorded as browser slots (`satisfies_native_slot=False`)
-    and NEVER satisfy C29/C30 native slots.
+    or the native macOS window in the selected GUI session.
+  - Browser runs leave native slots open.
 """
 from __future__ import annotations
 
@@ -55,7 +54,7 @@ from wait_watch.driver import (  # noqa: E402
     _host_identity,
     _make_wait_watch_app_factory,
 )
-from wait_watch.native_den import accessibility_denied  # noqa: E402
+from wait_watch import macos_navigation  # noqa: E402
 from wait_watch.observers import (  # noqa: E402
     DenObserver,
     RenderedInputObserver,
@@ -1031,108 +1030,40 @@ def _run_native_den_macos(
     out_dir: pathlib.Path,
     *,
     app_name: str = "Painted Wolf Code",
-    gui_uid: int = 501,
+    gui_uid: int | None = None,
 ) -> dict[str, Any]:
-    """Drive C29/C30 native Den checks on macOS inside `gui/<uid>` (`launchctl asuser <uid>`)."""
-    osascript = shutil.which("osascript")
-    if not osascript:
-        return {
-            "slot_family": "C29+C30",
-            "surface": "macos-tauri-wkwebview",
-            "satisfies_native_slot": True,
-            "gui_domain": f"gui/{gui_uid}",
-            "den": DenObserver(
-                status="blocked",
-                surface="macos-tauri-wkwebview",
-                os_name="Darwin",
-                blocked_reason="osascript not available",
-                os_error="command not found: osascript",
-            ).snapshot(),
-        }
+    prefix = []
+    if gui_uid is not None:
+        launchctl = shutil.which("launchctl")
+        if launchctl and gui_uid > 0:
+            prefix = [launchctl, "asuser", str(gui_uid)]
+    if gui_uid is not None and not prefix:
+        observation = macos_navigation.Blocked(macos_navigation.Failure.GUI_DOMAIN)
+    else:
+        observation = macos_navigation.navigate(app_name, prefix, reverse=True)
+    receipt = {
+        "slot_family": "WW02-native-keyboard-smoke",
+        "surface": "macos-tauri-wkwebview",
+        "satisfies_native_slot": False,
+        "c29_slot_status": "open",
+        "c30_slot_status": "open",
+        "scenario_verified": False,
+        "gui_domain": f"gui/{gui_uid}" if gui_uid is not None else "current",
+        "used_launchctl_asuser": bool(prefix),
+    }
+    if isinstance(observation, macos_navigation.Blocked):
+        return {**receipt, "ww02_keyboard_smoke_status": "blocked", "den": observation.snapshot()}
 
-    probe_script = (
-        'tell application "System Events"\n'
-        '  set uiEnabled to UI elements enabled\n'
-        f'  set appRunning to (exists process "{app_name}")\n'
-        '  if not uiEnabled then error "TCC_ACCESSIBILITY_DENIED: Assistive access is not enabled"\n'
-        f'  if not appRunning then error "WINDOW_NOT_RUNNING: process {app_name} is not running"\n'
-        f'  tell process "{app_name}"\n'
-        '    set frontmost to true\n'
-        '    set winCount to count of windows\n'
-        '    if winCount < 1 then error "WINDOW_NOT_VISIBLE: no open window"\n'
-        '    set winName to name of window 1\n'
-        '    key code 48\n'
-        '    delay 0.2\n'
-        '    key code 48 using shift down\n'
-        '    return winName\n'
-        '  end tell\n'
-        'end tell\n'
-    )
-
-    launchctl = shutil.which("launchctl")
-    cmd = [osascript, "-e", probe_script]
-    used_asuser = False
-    if launchctl and gui_uid > 0:
-        # Run inside the logged-in user's gui/<uid> bootstrap domain (preserving existing permissions).
-        cmd = [launchctl, "asuser", str(gui_uid), osascript, "-e", probe_script]
-        used_asuser = True
-
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if proc.returncode != 0 and used_asuser and "Permission denied" in (proc.stderr or ""):
-        # Fallback to direct osascript in the current user session if already in gui/<uid>.
-        used_asuser = False
-        proc = subprocess.run([osascript, "-e", probe_script], capture_output=True, text=True, check=False)
-
-    if proc.returncode != 0:
-        err_text = (proc.stderr or proc.stdout or "").strip()
-        if accessibility_denied(err_text):
-            reason = "macOS Accessibility/TCC permission denied in gui/501 session"
-        elif any(tok in err_text for tok in ("-1743", "not authorized to send Apple events")):
-            reason = "macOS Automation/AppleEvents TCC permission denied in gui/501 session"
-        elif "WINDOW_NOT_RUNNING" in err_text or "WINDOW_NOT_VISIBLE" in err_text:
-            reason = f"native Den window ({app_name}) is not running in gui/{gui_uid}"
-        else:
-            reason = f"macOS native Den automation unavailable in gui/{gui_uid}"
-        return {
-            "slot_family": "C29+C30",
-            "surface": "macos-tauri-wkwebview",
-            "satisfies_native_slot": True,
-            "gui_domain": f"gui/{gui_uid}",
-            "used_launchctl_asuser": used_asuser,
-            "den": DenObserver(
-                status="blocked",
-                surface="macos-tauri-wkwebview",
-                os_name="Darwin",
-                blocked_reason=reason,
-                os_error=err_text,
-            ).snapshot(),
-        }
-
-    win_name = proc.stdout.strip()
-    pid_script = (
-        f'tell application "System Events" to get unix id of process "{app_name}"'
-    )
-    pid_cmd = [launchctl, "asuser", str(gui_uid), osascript, "-e", pid_script] if used_asuser and launchctl else [osascript, "-e", pid_script]
-    pid_proc = subprocess.run(pid_cmd, capture_output=True, text=True, check=False)
-    window_pid = int(pid_proc.stdout.strip()) if pid_proc.returncode == 0 and pid_proc.stdout.strip().isdigit() else None
+    win_name = observation.window
+    window_pid = observation.pid
     exe_path_str = ""
     exe_sha = ""
-    if window_pid is not None:
-        ps_proc = subprocess.run(["ps", "-p", str(window_pid), "-o", "comm="], capture_output=True, text=True, check=False)
-        if ps_proc.returncode == 0 and ps_proc.stdout.strip():
-            exe_path_str = ps_proc.stdout.strip()
-            exe_sha = optional_file_sha256(pathlib.Path(exe_path_str))
-
+    ps_proc = subprocess.run(["ps", "-p", str(window_pid), "-o", "comm="], capture_output=True, text=True, check=False)
+    if ps_proc.returncode == 0 and ps_proc.stdout.strip():
+        exe_path_str = ps_proc.stdout.strip()
+        exe_sha = optional_file_sha256(pathlib.Path(exe_path_str))
     screenshot_path = out_dir / "ww08-native-den-macos.png"
-    screencapture = shutil.which("screencapture")
-    if screencapture:
-        cap_cmd = (
-            [launchctl, "asuser", str(gui_uid), screencapture, "-x", str(screenshot_path)]
-            if used_asuser and launchctl
-            else [screencapture, "-x", str(screenshot_path)]
-        )
-        subprocess.run(cap_cmd, capture_output=True, check=False)
-
+    screenshot_sha = macos_navigation.capture(screenshot_path, prefix)
     den_snap = DenObserver(
         status="passed",
         surface="macos-tauri-wkwebview",
@@ -1145,26 +1076,16 @@ def _run_native_den_macos(
             DenObserver.keyboard_action("Shift+Tab", key_code=48),
         ],
         after_tree=[["window", win_name]],
-        screenshot_path=str(screenshot_path) if screenshot_path.is_file() else "",
-        screenshot_sha256=optional_file_sha256(screenshot_path),
+        screenshot_path=str(screenshot_path) if screenshot_sha else "",
+        screenshot_sha256=screenshot_sha,
     ).snapshot()
     return {
-        "slot_family": "WW02-native-keyboard-smoke",
-        "surface": "macos-tauri-wkwebview",
-        "satisfies_native_slot": False,
+        **receipt,
         "ww02_keyboard_smoke_status": "passed",
-        "c29_slot_status": "open",
-        "c30_slot_status": "open",
-        "scenario_verified": False,
-        "grading_note": (
-            "Graded as WW02-native-keyboard-smoke only. C29/C30 remain open until seeded "
-            "watch/proposal scenario, targeted keyboard action, and independent state observation pass."
-        ),
+        "grading_note": "Keyboard navigation leaves the watch and proposal scenarios unverified.",
         "window_pid": window_pid,
         "executable_path": exe_path_str,
         "executable_sha256": exe_sha,
-        "gui_domain": f"gui/{gui_uid}",
-        "used_launchctl_asuser": used_asuser,
         "den": den_snap,
     }
 
@@ -1175,7 +1096,7 @@ def run_native_den_guest(
     platform_name: str = "auto",
     surface: str = "native",
     window_title: str = "Painted Wolf Code",
-    gui_uid: int = 501,
+    gui_uid: int | None = None,
 ) -> dict[str, Any]:
     """Run the native Den guest/host helper (recording browser slots separately per D10)."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1237,7 +1158,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--native-den-guest",
         action="store_true",
-        help="Run the native Den guest/host probe (Linux Ubuntu Noble Xvfb or macOS gui/501) instead of sidecar slots.",
+        help="Run the native Den guest/host probe (Linux Ubuntu Noble Xvfb or macOS) instead of sidecar slots.",
     )
     parser.add_argument(
         "--platform",
@@ -1252,7 +1173,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Surface tag for --native-den-guest (per D10, browser never satisfies native slots).",
     )
     parser.add_argument("--window-title", default="Painted Wolf Code", help="Native Den window title / app name.")
-    parser.add_argument("--gui-uid", type=int, default=501, help="macOS gui/<uid> bootstrap domain UID (default: 501).")
+    parser.add_argument("--gui-uid", type=int, help="Run the macOS probe with launchctl asuser for this UID.")
     return parser
 
 

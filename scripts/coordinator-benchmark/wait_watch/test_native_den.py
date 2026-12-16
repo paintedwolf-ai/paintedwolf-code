@@ -13,7 +13,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from wait_watch import cli, native_den
+from wait_watch import cli, native_den, suite_ww08
+from wait_watch.macos_navigation import Failure
 
 
 class Accessible(list):
@@ -109,34 +110,85 @@ class NativeDenReceiptTests(unittest.TestCase):
                 self.assertIn(reason, result["blocked_reason"])
                 self.assertFalse(result["screenshot_path"])
 
-    def test_macos_probe_distinguishes_native_observation_from_a_blocker(self):
-        for code, title, error, expected in (
-            (0, "Wait report\n", "", "passed"),
-            (0, "", "", "no window name"),
-            (1, "", "TCC_ACCESSIBILITY_DENIED", "Accessibility/TCC"),
-            (1, "", "WINDOW_NOT_VISIBLE", "not running"),
-            (1, "", "other osascript error", "automation unavailable"),
+    def test_macos_observers_accept_only_structured_navigation_receipts(self):
+        for status, output, diagnostic, failure, number in (
+            (0, "window\t236\tWait report\n", "", None, None),
+            (0, "window\t236\t", "", Failure.MALFORMED, None),
+            (0, "window\t0\tWait report", "", Failure.MALFORMED, None),
+            (0, "accessibility", "", Failure.ACCESSIBILITY, None),
+            (0, "missing", "", Failure.WINDOW, None),
+            (0, "error\t-25211\tdenied", "", Failure.ACCESSIBILITY, -25211),
+            (0, "error\t-1743\tdenied", "", Failure.AUTOMATION, -1743),
+            (0, "error\t-1719\t-25211", "", Failure.SYSTEM, -1719),
+            (0, "error\t-252110\tdenied", "", Failure.SYSTEM, -252110),
+            (0, "error\t-1743x\tdenied", "", Failure.MALFORMED, None),
+            (0, "error\t -1743\tdenied", "", Failure.MALFORMED, None),
+            (0, "other\t23\ttitle", "", Failure.MALFORMED, None),
+            (1, "window\t236\tWait report", "Permission denied -25211", Failure.LAUNCH, None),
         ):
-            with self.subTest(title=title, error=error):
+            with self.subTest(status=status, output=output):
                 def command(argv, **kwargs):
-                    if argv[0] == "osascript":
-                        return subprocess.CompletedProcess(argv, code, title, error)
+                    if "osascript" in argv:
+                        return subprocess.CompletedProcess(argv, status, output, diagnostic)
+                    if argv[0] == "ps":
+                        return subprocess.CompletedProcess(argv, 1, "", "")
                     Path(argv[-1]).write_bytes(b"window screenshot")
                     return subprocess.CompletedProcess(argv, 0, b"", b"")
 
                 with patch.object(native_den.platform, "system", return_value="Darwin"), \
                         patch.object(native_den.shutil, "which", side_effect=lambda tool: tool), \
-                        patch.object(native_den.subprocess, "run", side_effect=command):
-                    result = native_den.run_native_smoke(self.out)
-                if expected == "passed":
-                    self.assertEqual(result["status"], expected)
-                    self.assertEqual(result["window_id"], title.strip())
-                    self.assertEqual(result["actions"][0]["key_code"], 48)
-                    self.assertEqual(result["screenshot_sha256"], hashlib.sha256(b"window screenshot").hexdigest())
-                else:
-                    self.assertEqual(result["status"], "blocked")
-                    self.assertIn(expected, result["blocked_reason"])
-                    self.assertFalse(result["screenshot_path"])
+                        patch.object(native_den.subprocess, "run", side_effect=command) as run:
+                    direct = native_den.run_native_smoke(self.out)
+                    guest = suite_ww08.run_native_den_guest(self.out, gui_uid=743)
+                self.assertFalse(guest["satisfies_native_slot"])
+                self.assertFalse(guest["scenario_verified"])
+                probes = [call.args[0] for call in run.call_args_list if "osascript" in call.args[0]]
+                self.assertEqual(len(probes), 2)
+                self.assertEqual(probes[1][:3], ["launchctl", "asuser", "743"])
+                for result in (direct, guest["den"]):
+                    if failure is None:
+                        self.assertEqual(result["status"], "passed")
+                        self.assertEqual(result["window_id"], "Wait report")
+                        self.assertEqual(result["actions"][0]["key_code"], 48)
+                        self.assertEqual(result["screenshot_sha256"], hashlib.sha256(b"window screenshot").hexdigest())
+                        self.assertEqual(guest["window_pid"], 236)
+                    else:
+                        self.assertEqual(result["status"], "blocked")
+                        self.assertEqual(result["blocked_reason"], failure.value)
+                        self.assertEqual(result.get("os_error_number"), number)
+                        if number is not None:
+                            self.assertEqual(result["os_error"], output.split("\t", 2)[2])
+                        if status:
+                            self.assertEqual(result["os_error"], diagnostic)
+                        self.assertFalse(result["screenshot_path"])
+
+    def test_macos_missing_launchers_do_not_change_the_target_session(self):
+        with patch.object(native_den.shutil, "which", return_value=None), \
+                patch.object(native_den.subprocess, "run") as run:
+            current = suite_ww08.run_native_den_guest(self.out, platform_name="macos")
+            requested = suite_ww08.run_native_den_guest(self.out, platform_name="macos", gui_uid=275)
+        run.assert_not_called()
+        self.assertEqual(current["den"]["blocked_reason"], Failure.OSASCRIPT.value)
+        self.assertEqual(requested["den"]["blocked_reason"], Failure.GUI_DOMAIN.value)
+        self.assertFalse(requested["satisfies_native_slot"])
+
+    def test_macos_failed_capture_cannot_reuse_prior_image(self):
+        target = self.out / "ww08-native-den-macos.png"
+        target.write_bytes(b"earlier image")
+        executable = self.out / "app"
+        executable.write_bytes(b"app")
+        replies = [
+            subprocess.CompletedProcess([], 0, "window\t42\tDocument", ""),
+            subprocess.CompletedProcess([], 0, str(executable), ""),
+            subprocess.CompletedProcess([], 1, b"", b""),
+        ]
+        with patch.object(native_den.shutil, "which", side_effect=lambda tool: tool), \
+                patch.object(native_den.subprocess, "run", side_effect=replies):
+            guest = suite_ww08.run_native_den_guest(self.out, platform_name="macos")
+        self.assertFalse(guest["den"]["screenshot_path"])
+        self.assertFalse(guest["den"]["screenshot_sha256"])
+        self.assertEqual(guest["executable_sha256"], hashlib.sha256(b"app").hexdigest())
+        self.assertEqual(target.read_bytes(), b"earlier image")
 
     def test_cli_keeps_a_blocked_native_receipt_and_exits_unsuccessfully(self):
         with patch.object(native_den.platform, "system", return_value="Other"), redirect_stdout(io.StringIO()):
