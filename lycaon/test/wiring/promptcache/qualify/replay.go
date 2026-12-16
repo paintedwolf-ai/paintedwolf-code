@@ -105,6 +105,18 @@ type Step struct {
 	// OwedHandles are the unaccounted worker results the send's host progress
 	// snapshot lists.
 	OwedHandles []string
+	// Occurrences lists, for every content unit of a coordinator send that
+	// names a completion, how often it names each one.
+	Occurrences []UnitOccurrences
+}
+
+// UnitOccurrences counts completion identities in one content unit.
+type UnitOccurrences struct {
+	Unit    int            `json:"unit"`
+	Role    string         `json:"role"`
+	New     bool           `json:"new"`
+	Label   string         `json:"label"`
+	Handles map[string]int `json:"handles"`
 }
 
 // Writes is the step's total cache-write tokens.
@@ -128,6 +140,7 @@ type position struct {
 	framing string
 	tokens  int
 	text    string
+	legal   bool
 }
 
 type priorSend struct {
@@ -146,6 +159,8 @@ func Replay(c Capture, profile promptcachesim.ResolvedProfile, counter promptcac
 	var prevTS time.Time
 	var priors []priorSend
 	seenUnits := map[string]map[string]bool{}
+	coordinatorUnits := map[int][]contentUnit{}
+	var handles []string
 	paths := routePaths(c.Summary.Route)
 
 	for i, ex := range c.Exchanges {
@@ -225,21 +240,20 @@ func Replay(c Capture, profile promptcachesim.ResolvedProfile, counter promptcac
 
 		positions := make([]position, len(parsed.Positions))
 		for j, p := range parsed.Positions {
-			positions[j] = position{key: p.FramingKey + "\x00" + p.ContentHash, framing: p.FramingKey, tokens: p.Tokens, text: p.RawText}
+			positions[j] = position{key: p.FramingKey + "\x00" + p.ContentHash, framing: p.FramingKey,
+				tokens: p.Tokens, text: p.RawText, legal: p.LegalForMarker}
 		}
 		nsKey := res.Namespace.Key()
+		lifetime := cacheLifetime(profile)
 		ideal, fromSession := 0, false
 		for _, prior := range priors {
-			if prior.namespace != nsKey || prior.published.After(reqTime) {
+			if prior.namespace != nsKey || prior.published.After(reqTime) || prior.published.Add(lifetime).Before(reqTime) {
 				continue
 			}
-			if shared := sharedPrefixTokens(prior.positions, positions, counter); shared > ideal ||
-				(shared == ideal && prior.session == ex.SessionID) {
-				ideal, fromSession = shared, prior.session == ex.SessionID
+			if reusable := reusableTokens(profile, prior.positions, positions, counter); reusable > ideal ||
+				(reusable == ideal && prior.session == ex.SessionID) {
+				ideal, fromSession = reusable, prior.session == ex.SessionID
 			}
-		}
-		if profile.Bounds.Known && ideal < profile.Bounds.MinEligible {
-			ideal = 0
 		}
 		priors = append(priors, priorSend{namespace: nsKey, session: ex.SessionID,
 			published: reqTime.Add(10 * time.Millisecond), positions: positions})
@@ -269,20 +283,48 @@ func Replay(c Capture, profile promptcachesim.ResolvedProfile, counter promptcac
 				seen = map[string]bool{}
 				seenUnits[ex.SessionID] = seen
 			}
-			for _, u := range contentUnits(ex.RawBody) {
-				if seen[u.key] {
+			units := contentUnits(ex.RawBody)
+			for _, u := range units {
+				handles = appendUnique(handles, acknowledgedHandles(u.text)...)
+				handles = appendUnique(handles, owedHandles(u.text)...)
+			}
+			coordinatorUnits[len(side.Steps)] = units
+			for i := range units {
+				units[i].isNew = !seen[units[i].key]
+				if !units[i].isNew {
 					continue
 				}
-				seen[u.key] = true
-				if handles := acknowledgedHandles(u.text); len(handles) > 0 {
-					step.CompletionNotices = append(step.CompletionNotices, handles)
+				seen[units[i].key] = true
+				if found := acknowledgedHandles(units[i].text); len(found) > 0 {
+					step.CompletionNotices = append(step.CompletionNotices, found)
 				}
-				step.OwedHandles = appendUnique(step.OwedHandles, owedHandles(u.text)...)
+				step.OwedHandles = appendUnique(step.OwedHandles, owedHandles(units[i].text)...)
 			}
 		}
 		side.Steps = append(side.Steps, step)
 		side.Cost.Add(side.Cost, res.Cost.BaseEquivalent)
 		clock.Advance(2 * time.Second)
+	}
+	// Completion identities are counted on every unit once the capture's whole
+	// set is known.
+	for idx, units := range coordinatorUnits {
+		for i, u := range units {
+			counts := map[string]int{}
+			for _, h := range handles {
+				if n := strings.Count(u.text, h); n > 0 {
+					counts[h] = n
+				}
+			}
+			if len(counts) == 0 {
+				continue
+			}
+			label, _, _ := strings.Cut(strings.TrimSpace(u.text), "\n")
+			if len(label) > 60 {
+				label = label[:60]
+			}
+			side.Steps[idx].Occurrences = append(side.Steps[idx].Occurrences,
+				UnitOccurrences{Unit: i, Role: u.role, New: u.isNew, Label: label, Handles: counts})
+		}
 	}
 	return side, nil
 }
@@ -295,8 +337,10 @@ func parseWire(ex Exchange, profile promptcachesim.ResolvedProfile, counter prom
 }
 
 type contentUnit struct {
-	key  string
-	text string
+	key   string
+	role  string
+	text  string
+	isNew bool
 }
 
 // contentUnits splits a chat request into its system and message content
@@ -317,7 +361,7 @@ func contentUnits(raw json.RawMessage) []contentUnit {
 	add := func(role string, content json.RawMessage) {
 		var text string
 		if json.Unmarshal(content, &text) == nil {
-			units = append(units, contentUnit{key: unitKey(role, content), text: text})
+			units = append(units, contentUnit{key: unitKey(role, content), role: role, text: text})
 			return
 		}
 		var blocks []json.RawMessage
@@ -325,7 +369,7 @@ func contentUnits(raw json.RawMessage) []contentUnit {
 			return
 		}
 		for _, b := range blocks {
-			units = append(units, contentUnit{key: unitKey(role, b), text: blockText(b)})
+			units = append(units, contentUnit{key: unitKey(role, b), role: role, text: blockText(b)})
 		}
 	}
 	if len(req.System) > 0 {
@@ -374,6 +418,58 @@ func unitKey(role string, content json.RawMessage) string {
 	}
 	sum := sha256.Sum256(append([]byte(role+"\x00"), content...))
 	return hex.EncodeToString(sum[:])
+}
+
+// cacheLifetime is the longest a cached prefix can survive under the profile:
+// the longest allowed explicit lifetime, or the automatic route's residency.
+func cacheLifetime(profile promptcachesim.ResolvedProfile) time.Duration {
+	if profile.Lookup == promptcachesim.LookupAutomaticPrefix && profile.Residency != nil && profile.Residency.ColdAfter > 0 {
+		return profile.Residency.ColdAfter
+	}
+	life := max(profile.TTL.FixedTTL, profile.TTL.DefaultTTL)
+	for _, ttl := range profile.TTL.AllowedTTLs {
+		life = max(life, ttl)
+	}
+	return life
+}
+
+// reusableTokens is the most of cur the provider could serve from a cache
+// entry prior wrote, with both requests placing markers optimally under the
+// profile's documented rules. Automatic routes cache whole blocks of the
+// shared prefix. Explicit routes cache through a marker, which sits only on a
+// legal position boundary; one slot in each request and a lookback distance
+// of zero suffice, so slot and lookback limits never bind for one prior.
+// Either way the prefix must reach the provider minimum and stay within its
+// maximum.
+func reusableTokens(profile promptcachesim.ResolvedProfile, prior, cur []position, counter promptcachesim.UnitCounter) int {
+	var n int
+	switch profile.Lookup {
+	case promptcachesim.LookupAutomaticPrefix:
+		n = sharedPrefixTokens(prior, cur, counter)
+		if profile.Residency != nil && profile.Residency.BlockSizeTokens > 0 {
+			n -= n % profile.Residency.BlockSizeTokens
+		}
+	case promptcachesim.LookupExplicitLookback, promptcachesim.LookupExplicitExact:
+		total := 0
+		for i, p := range cur[:samePositions(prior, cur)] {
+			total += p.tokens
+			withinMax := !profile.Bounds.Known || profile.Bounds.MaxEligible == 0 || total <= profile.Bounds.MaxEligible
+			if p.legal && prior[i].legal && profile.MaxSlots > 0 && withinMax {
+				n = total
+			}
+		}
+	default:
+		return 0
+	}
+	if profile.Bounds.Known {
+		if n < profile.Bounds.MinEligible {
+			return 0
+		}
+		if profile.Bounds.MaxEligible > 0 && profile.Lookup == promptcachesim.LookupAutomaticPrefix {
+			n = min(n, profile.Bounds.MaxEligible)
+		}
+	}
+	return n
 }
 
 // samePositions counts the leading positions two requests share exactly.
