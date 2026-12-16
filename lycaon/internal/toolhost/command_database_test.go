@@ -496,3 +496,48 @@ func TestDatabaseOutputRecoversOnlyItsOwnConsumerStop(t *testing.T) {
 		}
 	}
 }
+
+// Each stop kind projects at most one classification flag, and the operation
+// facts come from this invocation's result alone.
+func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
+	flags := map[shell.ErrorKind]string{
+		shell.ReadOnly: "database_readonly", shell.Syntax: "database_invalid", shell.UnknownObject: "database_invalid",
+		shell.Unsupported: "database_invalid", shell.Uncertain: "database_uncertain", shell.AlreadyPublished: "database_replay",
+		shell.Stale: "database_stale", shell.Missing: "database_stale", shell.Recovery: "database_recovery",
+		shell.BudgetExceeded: "database_limit", shell.ReviewDenied: "", shell.Admission: "", shell.Execution: "", shell.Interrupted: "",
+	}
+	classifications := map[string]bool{}
+	for _, flag := range flags {
+		if flag != "" {
+			classifications[flag] = true
+		}
+	}
+	// A charged graph limit reached by a statement stops as a budget limit.
+	limit := &shell.StatementError{Index: 3, Err: fmt.Errorf("graph view: %w", graph.ErrLimit)}
+	if kind := shell.Kind(limit); kind != shell.BudgetExceeded {
+		t.Fatalf("graph limit kind = %q", kind)
+	}
+	result := shell.Result{OutputTruncated: true, Commits: []shell.Commit{{Generation: 4}, {Generation: 7}}}
+	for kind, want := range flags {
+		stop := DatabaseStop(kind, limit, result)
+		if stop.Code != "COMMAND_DATABASE_STOPPED" || !stop.NoFallback || stop.Data["database_kind"] != string(kind) ||
+			stop.Data["database_commits"] != int64(2) || stop.Data["database_generation"] != int64(7) ||
+			stop.Data["database_partial"] != true || stop.Data["database_statement"] != int64(3) {
+			t.Fatalf("%s: facts %v", kind, stop.Data)
+		}
+		for flag := range classifications {
+			if _, set := stop.Data[flag]; set != (flag == want) {
+				t.Fatalf("%s: %s set=%v in %v", kind, flag, set, stop.Data)
+			}
+		}
+	}
+	bare := DatabaseStop(shell.Stale, errors.New("lease lost"), shell.Result{})
+	for _, fact := range []string{"database_statement", "database_generation"} {
+		if _, set := bare.Data[fact]; set {
+			t.Fatalf("stop without statement or commit carried %s: %v", fact, bare.Data)
+		}
+	}
+	if bare.Data["database_commits"] != int64(0) || bare.Data["database_partial"] != false {
+		t.Fatalf("bare stop facts %v", bare.Data)
+	}
+}
