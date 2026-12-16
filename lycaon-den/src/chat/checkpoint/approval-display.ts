@@ -5,6 +5,7 @@ import type {
   ToolResult,
 } from "../../api/types.ts";
 import type { PendingCheckpoint } from "./checkpoint-model.ts";
+import { APPROVAL_SUBJECT_KIND } from "../../api/vocab.generated.ts";
 
 export function approvalToolName(
   payload: ToolApprovalPayload | undefined,
@@ -144,7 +145,7 @@ export function checkpointMetaFromPending(
       approvalToolName(toolApproval) ||
       call?.name?.trim() ||
       undefined;
-    const isSecret = toolApproval.plan.subject.kind === "secret";
+    const isSecret = toolApproval.plan.subject.kind === APPROVAL_SUBJECT_KIND.SECRET;
     const subject = isSecret
       ? approvalIdentity(toolApproval)
       : approvalCommand(toolApproval) ||

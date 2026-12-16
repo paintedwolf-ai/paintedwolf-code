@@ -13,14 +13,16 @@ import (
 const commitApprovalCheckpoint = `-- name: CommitApprovalCheckpoint :execrows
 UPDATE checkpoints
 SET status = 'approved', result_json = ?1,
-    resolved_at = ?2, resolved_by = ?3,
-    resolved_by_person_id = ?4
-WHERE id = ?5 AND session_id = ?6
+    carries_guidance = ?2,
+    resolved_at = ?3, resolved_by = ?4,
+    resolved_by_person_id = ?5
+WHERE id = ?6 AND session_id = ?7
   AND status = 'pending'
 `
 
 type CommitApprovalCheckpointParams struct {
 	ResultJson         sql.NullString `json:"result_json"`
+	CarriesGuidance    int64          `json:"carries_guidance"`
 	ResolvedAt         sql.NullString `json:"resolved_at"`
 	ResolvedBy         sql.NullString `json:"resolved_by"`
 	ResolvedByPersonID sql.NullString `json:"resolved_by_person_id"`
@@ -31,6 +33,7 @@ type CommitApprovalCheckpointParams struct {
 func (q *Queries) CommitApprovalCheckpoint(ctx context.Context, arg CommitApprovalCheckpointParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, commitApprovalCheckpoint,
 		arg.ResultJson,
+		arg.CarriesGuidance,
 		arg.ResolvedAt,
 		arg.ResolvedBy,
 		arg.ResolvedByPersonID,
@@ -827,15 +830,17 @@ func (q *Queries) ReadCheckpointAuthority(ctx context.Context, arg ReadCheckpoin
 const resolveCheckpointForSession = `-- name: ResolveCheckpointForSession :execrows
 UPDATE checkpoints
 SET status = ?1, result_json = ?2,
-    resolved_at = ?3, resolved_by = ?4,
-    resolved_by_person_id = ?5
-WHERE id = ?6 AND session_id = ?7
-  AND status = ?8
+    carries_guidance = ?3,
+    resolved_at = ?4, resolved_by = ?5,
+    resolved_by_person_id = ?6
+WHERE id = ?7 AND session_id = ?8
+  AND status = ?9
 `
 
 type ResolveCheckpointForSessionParams struct {
 	NewStatus          string         `json:"new_status"`
 	ResultJson         sql.NullString `json:"result_json"`
+	CarriesGuidance    int64          `json:"carries_guidance"`
 	ResolvedAt         sql.NullString `json:"resolved_at"`
 	ResolvedBy         sql.NullString `json:"resolved_by"`
 	ResolvedByPersonID sql.NullString `json:"resolved_by_person_id"`
@@ -848,6 +853,7 @@ func (q *Queries) ResolveCheckpointForSession(ctx context.Context, arg ResolveCh
 	result, err := q.db.ExecContext(ctx, resolveCheckpointForSession,
 		arg.NewStatus,
 		arg.ResultJson,
+		arg.CarriesGuidance,
 		arg.ResolvedAt,
 		arg.ResolvedBy,
 		arg.ResolvedByPersonID,

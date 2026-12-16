@@ -1,4 +1,5 @@
 import type { ManagedSecret } from "../../api/types.ts";
+import { MANAGED_SECRET_ORIGIN, MANAGED_SECRET_SCOPE } from "../../api/vocab.generated.ts";
 
 export type SecretStateFilter = "live" | "all" | "revoked";
 export type SecretOriginFilter = "all" | ManagedSecret["origin"];
@@ -80,12 +81,12 @@ export function needsValue(secret: ManagedSecret): boolean {
 
 /** A jar is kept from service responses; a person revokes one rather than replace it. */
 export function canReplaceValue(secret: ManagedSecret): boolean {
-  return secret.origin !== "cookie_jar" && secret.origin !== "token_jar";
+  return secret.origin !== MANAGED_SECRET_ORIGIN.COOKIE_JAR && secret.origin !== MANAGED_SECRET_ORIGIN.TOKEN_JAR;
 }
 
 /** Only a chat capability can widen, and only to the project. */
 export function canPromote(secret: ManagedSecret): boolean {
-  return secret.scope === "chat" && !isRevoked(secret);
+  return secret.scope === MANAGED_SECRET_SCOPE.CHAT && !isRevoked(secret);
 }
 
 /** Only a value the host supplied can be held, and a jar never takes a reviewed release. */

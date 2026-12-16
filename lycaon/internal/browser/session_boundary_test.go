@@ -3,14 +3,15 @@ package browser
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/browserengine"
-	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/testutil"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // enforceConfinement puts this test in the posture where the host applies a
@@ -34,7 +35,7 @@ func TestBrowserBoundaryRefusesWhenConfinementCannotBeBuilt(t *testing.T) {
 		t.Fatalf("refusal returned a boundary: conf=%v confined=%v", conf, confined)
 	}
 	rej := &browserengine.RejectError{}
-	if !errors.As(err, &rej) || rej.Code != "BROWSER_UNAVAILABLE" {
+	if !errors.As(err, &rej) || rej.Code != policycode.BrowserUnavailable {
 		t.Fatalf("err = %T %v, want a BROWSER_UNAVAILABLE reject", err, err)
 	}
 	if reason, _ := rej.Data["reason"].(string); reason != "confinement_unavailable" {

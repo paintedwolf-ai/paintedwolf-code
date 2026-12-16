@@ -148,7 +148,10 @@ func wireApprovalPlan(plan *ApprovalPlan) api.ApprovalPlan {
 		})
 	}
 	for _, target := range plan.Subject.Targets {
-		out.Subject.Targets = append(out.Subject.Targets, api.ApprovalTarget{Kind: target.Kind, Label: target.Label, Details: cloneArgs(target.Details)})
+		out.Subject.Targets = append(out.Subject.Targets, api.ApprovalTarget{
+			Kind: target.Kind, Label: target.Label, IdentityStatus: target.IdentityStatus,
+			Holders: slices.Clone(target.Holders), Details: cloneArgs(target.Details),
+		})
 	}
 	for _, option := range plan.Options {
 		out.Options = append(out.Options, api.ApprovalOption{

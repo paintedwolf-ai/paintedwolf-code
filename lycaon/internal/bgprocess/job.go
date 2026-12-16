@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/indexwatch"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // JobMode describes how a command enters the process registry.
@@ -22,7 +23,7 @@ const (
 type TerminationReason string
 
 const (
-	TerminationExited          TerminationReason = "exited"
+	TerminationExited          TerminationReason = confine.TerminationExited
 	TerminationTimedOut        TerminationReason = "timed_out"
 	TerminationStoppedByAgent  TerminationReason = "stopped_by_agent"
 	TerminationStoppedByUser   TerminationReason = "stopped_by_user"
@@ -239,7 +240,7 @@ type Completion struct {
 	// BoundaryRefusal attributes a failed run to confinement.
 	BoundaryRefusal string
 	// GuidanceCodes classify a confinement refusal.
-	GuidanceCodes []string
+	GuidanceCodes []policycode.Code
 	// Observation records the confinement boundary.
 	Observation confine.Observation
 	// UnshownRefusals counts the refusals no result or notice showed.

@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/egressclass"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/preflight"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -17,8 +18,8 @@ const noticesDir = "lycaon/config/packs/painted-wolf/platform/host/user-notices"
 // preflightProbeCodes are the codes the readiness probes raise.
 var preflightProbeCodes = []string{
 	preflight.CodeOSBelowFloor, preflight.CodeConfigDirUnwritable, preflight.CodeHostFileLimitReached,
-	preflight.CodeDiskSpaceLow, preflight.CodeCommandPathLimited, preflight.CodeGitEngineUnavailable,
-	preflight.CodeScannerEngineUnavailable, preflight.CodeBrowserEngineUnavailable, preflight.CodeDecisionEngineUnavailable,
+	preflight.CodeDiskSpaceLow, preflight.CodeCommandPathLimited, policycode.GitEngineUnavailable.String(),
+	preflight.CodeScannerEngineUnavailable, policycode.BrowserEngineUnavailable.String(), preflight.CodeDecisionEngineUnavailable,
 	preflight.CodeOCREngineUnavailable, preflight.CodeNoProviderConfigured, preflight.CodeLiteUnavailable,
 }
 
@@ -195,7 +196,7 @@ var noticeClosure = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "RegistryFromDirs")},
 	Check: func(r *invariants.Run) {
 		all := manifests(r)
-		for _, key := range []string{"plan@1.0.1", "plan@1.0.0", "security-survey@2.0.1", "recon-pack@1.0.1", "recon-pack@1.0.0", "bugbash@1.1.0", "options@1.0.0", "implement@1.0.0"} {
+		for _, key := range []string{"plan@1.0.1", "plan@1.0.0", "security-survey@2.0.1", "recon-pack@1.0.1", "recon-pack@1.0.0", "bugbash@1.1.1", "bugbash@1.1.0", "options@1.0.1", "options@1.0.0", "implement@1.0.0"} {
 			if _, ok := all[key]; !ok {
 				r.Report("the bundled catalog has no %s", key)
 			}

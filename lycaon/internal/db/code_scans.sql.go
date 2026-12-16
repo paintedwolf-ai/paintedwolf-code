@@ -15,7 +15,9 @@ const bindPublishedAssessmentSnapshot = `-- name: BindPublishedAssessmentSnapsho
 UPDATE security_assessments
 SET source_snapshot_id = ?1
 WHERE id IN (SELECT assessment_id FROM assessment_scan_bindings WHERE scan_id = ?2)
-  AND source_snapshot_id = 'warming'
+  AND source_snapshot_id =
+    -- codegen:ScanSourceSnapshot=warming:start
+    'warming'
 `
 
 type BindPublishedAssessmentSnapshotParams struct {
@@ -33,7 +35,9 @@ UPDATE code_scans
 SET source_snapshot_id = ?1
 WHERE id = ?2
   AND status = 'pending'
-  AND source_snapshot_id = 'warming'
+  AND source_snapshot_id =
+    -- codegen:ScanSourceSnapshot=warming:start
+    'warming'
 `
 
 type BindPublishedScanSnapshotParams struct {
@@ -222,9 +226,12 @@ func (q *Queries) CodeScanPageWatermark(ctx context.Context) (int64, error) {
 }
 
 const codeScanSourceSnapshotID = `-- name: CodeScanSourceSnapshotID :one
+;
+
 SELECT source_snapshot_id FROM code_scans WHERE id = ?1
 `
 
+// codegen:ScanSourceSnapshot=warming:end
 func (q *Queries) CodeScanSourceSnapshotID(ctx context.Context, id string) (string, error) {
 	row := q.db.QueryRowContext(ctx, codeScanSourceSnapshotID, id)
 	var source_snapshot_id string
@@ -305,7 +312,11 @@ SELECT id, canonical_path, categories_json, scanner_id, claimed_by, claim_token,
 FROM code_scans
 WHERE delegation_id = ?1
   AND categories_json = ?2
-  AND status IN ('pending', 'running')
+  AND status IN (
+      -- codegen:CodeScanStatus.active:start
+      'pending', 'running'
+      -- codegen:CodeScanStatus.active:end
+  )
   AND source_snapshot_id = ?3
   AND paths_json = ?4
 ORDER BY created_at DESC, rowid DESC
@@ -369,7 +380,11 @@ FROM code_scans AS scan
 JOIN session_scan_bindings AS binding ON binding.scan_id = scan.id
 WHERE binding.session_id = ?1
   AND scan.categories_json = ?2
-  AND scan.status IN ('pending', 'running')
+  AND scan.status IN (
+      -- codegen:CodeScanStatus.active:start
+      'pending', 'running'
+      -- codegen:CodeScanStatus.active:end
+  )
   AND scan.source_snapshot_id = ?3
   AND scan.paths_json = ?4
 ORDER BY scan.created_at DESC, scan.rowid DESC
@@ -432,7 +447,11 @@ FROM code_scans
 WHERE delegation_id = ''
   AND canonical_path = ?1
   AND scanner_id = ?2
-  AND status IN ('pending', 'running', 'complete')
+  AND status IN (
+      -- codegen:CodeScanStatus.answers_request:start
+      'pending', 'running', 'complete'
+      -- codegen:CodeScanStatus.answers_request:end
+  )
   AND source_snapshot_id = ?3
   AND reuse_key = ?4
   -- A later observation of another generation or execution moved the ledger.
@@ -1012,7 +1031,11 @@ WHERE fs.canonical_path = ?1
   AND fs.scanner_id = ?2
   AND fs.execution_fingerprint = ?3
   AND fs.fingerprint_scheme = ?4
-  AND fs.coverage_status IN ('complete', 'bounded')
+  AND fs.coverage_status IN (
+      -- codegen:ScanCoverageStatus.establishes_absence:start
+      'complete', 'bounded'
+      -- codegen:ScanCoverageStatus.establishes_absence:end
+  )
   AND fs.source_snapshot_id = (SELECT rf.base_snapshot_id FROM scan_run_facts rf WHERE rf.scan_id = ?5 AND rf.base_snapshot_id != '')
 ORDER BY fs.created_at DESC, fs.rowid DESC
 LIMIT 1
@@ -1147,7 +1170,11 @@ SELECT id, canonical_path, categories_json, scanner_id, claimed_by, claim_token,
        delegation_id, head_sha, source_snapshot_id, replacement_scan_id, trigger, completed_at, paths_json, reuse_key, error,
        guidance_json, ingest_json, runtime_json, progress_json, delta_json, started_at, long_running_at
 FROM code_scans
-WHERE status IN ('pending', 'running')
+WHERE status IN (
+    -- codegen:CodeScanStatus.active:start
+    'pending', 'running'
+    -- codegen:CodeScanStatus.active:end
+)
 ORDER BY created_at, rowid
 `
 
@@ -1208,7 +1235,11 @@ SELECT binding.workflow_run_id, scan.id AS scan_id
 FROM workflow_scan_bindings AS binding
 JOIN code_scans AS scan ON scan.id = binding.scan_id
 WHERE binding.terminal_notified_at IS NULL
-  AND scan.status IN ('complete', 'failed', 'timed_out', 'canceled')
+  AND scan.status IN (
+      -- codegen:CodeScanStatus.terminal:start
+      'complete', 'failed', 'timed_out', 'canceled', 'superseded'
+      -- codegen:CodeScanStatus.terminal:end
+  )
   AND (CAST(?1 AS TEXT) = '' OR scan.id = CAST(?1 AS TEXT))
 ORDER BY scan.completed_at, scan.id, binding.workflow_run_id
 LIMIT ?2
@@ -1586,13 +1617,47 @@ func (q *Queries) MarkWorkflowScanTerminalNotified(ctx context.Context, arg Mark
 const nextPendingScanID = `-- name: NextPendingScanID :one
 SELECT id FROM code_scans
 WHERE status = 'pending'
-  AND source_snapshot_id != 'warming'
-ORDER BY CASE WHEN scanner_id = 'lycaon-sast' THEN 1 ELSE 0 END, created_at
+  AND source_snapshot_id !=
+    -- codegen:ScanSourceSnapshot=warming:start
+    'warming'
+    -- codegen:ScanSourceSnapshot=warming:end
+ORDER BY created_at
 LIMIT 1
 `
 
 func (q *Queries) NextPendingScanID(ctx context.Context) (string, error) {
 	row := q.db.QueryRowContext(ctx, nextPendingScanID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const nextPendingScanIDExcept = `-- name: NextPendingScanIDExcept :one
+SELECT id FROM code_scans
+WHERE status = 'pending'
+  AND source_snapshot_id !=
+    -- codegen:ScanSourceSnapshot=warming:start
+    'warming'
+    -- codegen:ScanSourceSnapshot=warming:end
+  AND (scanner_id IS NULL OR scanner_id NOT IN (/*SLICE:claim_last_scanner_ids*/?))
+ORDER BY created_at
+LIMIT 1
+`
+
+// Scanners the catalog declares claim_last wait behind every other pending
+// scan: the runner asks for the oldest scan outside them first.
+func (q *Queries) NextPendingScanIDExcept(ctx context.Context, claimLastScannerIds []sql.NullString) (string, error) {
+	query := nextPendingScanIDExcept
+	var queryParams []interface{}
+	if len(claimLastScannerIds) > 0 {
+		for _, v := range claimLastScannerIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:claim_last_scanner_ids*/?", strings.Repeat(",?", len(claimLastScannerIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:claim_last_scanner_ids*/?", "NULL", 1)
+	}
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
 	var id string
 	err := row.Scan(&id)
 	return id, err
@@ -1615,7 +1680,11 @@ SELECT id, canonical_path, categories_json, scanner_id, claimed_by, claim_token,
        delegation_id, head_sha, source_snapshot_id, replacement_scan_id, trigger, completed_at, paths_json, reuse_key, error,
        guidance_json, ingest_json, runtime_json, progress_json, delta_json, started_at, long_running_at
 FROM code_scans
-WHERE canonical_path = ? AND status IN ('pending', 'running')
+WHERE canonical_path = ? AND status IN (
+    -- codegen:CodeScanStatus.active:start
+    'pending', 'running'
+    -- codegen:CodeScanStatus.active:end
+)
 ORDER BY created_at
 `
 
@@ -1839,6 +1908,8 @@ func (q *Queries) SetScanRunFailure(ctx context.Context, arg SetScanRunFailurePa
 }
 
 const setScanSourceFacts = `-- name: SetScanSourceFacts :exec
+;
+
 UPDATE scan_run_facts
 SET source_capture_quality = ?1,
     source_admission_mode = ?2
@@ -1851,6 +1922,7 @@ type SetScanSourceFactsParams struct {
 	ScanID               string `json:"scan_id"`
 }
 
+// codegen:ScanSourceSnapshot=warming:end
 func (q *Queries) SetScanSourceFacts(ctx context.Context, arg SetScanSourceFactsParams) error {
 	_, err := q.db.ExecContext(ctx, setScanSourceFacts, arg.SourceCaptureQuality, arg.SourceAdmissionMode, arg.ScanID)
 	return err
@@ -1913,7 +1985,10 @@ func (q *Queries) TransferWorkflowScanBindings(ctx context.Context, arg Transfer
 const warmingObligationIDs = `-- name: WarmingObligationIDs :many
 SELECT cs.id
 FROM code_scans cs
-WHERE cs.status = 'pending' AND cs.source_snapshot_id = 'warming'
+WHERE cs.status = 'pending' AND cs.source_snapshot_id =
+    -- codegen:ScanSourceSnapshot=warming:start
+    'warming'
+    -- codegen:ScanSourceSnapshot=warming:end
 ORDER BY cs.created_at, cs.rowid
 LIMIT ?
 `

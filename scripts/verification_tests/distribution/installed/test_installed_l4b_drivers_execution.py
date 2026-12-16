@@ -118,7 +118,8 @@ class InstalledL4bDriversTests(unittest.TestCase):
             def submit(self):
                 pass
 
-            def wait(self):
+            def wait(self, *, include_result=False):
+                assert include_result is True
                 payload = (self.project / 'fixture.txt').read_bytes()
                 digest = hashlib.sha256(payload).hexdigest()
                 saved = self.project / 'chosen-downloads' / 'qualification-attachment.txt'
@@ -178,7 +179,7 @@ class InstalledL4bDriversTests(unittest.TestCase):
                 patch.object(ui_adapter, 'invocations', return_value=rows) as observed:
             clock.monotonic.side_effect = [0, 0]
             clock.sleep.side_effect = AssertionError('a complete result must settle on its first observation')
-            self.assertEqual(turn.wait(), rows)
+            self.assertEqual(turn.wait(include_result=True), rows)
         observed.assert_called_once()
         self.assertEqual(observed.call_args.args[2], ['capture_page'])
         self.assertTrue(observed.call_args.kwargs['include_result'])

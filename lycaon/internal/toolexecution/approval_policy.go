@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 // ApprovalPolicyEngine evaluates sandbox profiles then user approval rules.
@@ -77,7 +79,7 @@ func (p *ApprovalPolicyEngine) Evaluate(ctx context.Context, eval platform.Polic
 		return nil, err
 	}
 	if approval.Denied {
-		return ruleDenyDecision(eval, approval), nil
+		return ruleDenyDecision(eval, approval)
 	}
 	if approval.Required() && !hitl.CurrentActionReviewCovers(action, approval.Decision, approval.DetectionCitation, approval.MatchedRules) {
 		return &platform.PolicyDecision{
@@ -91,14 +93,18 @@ func (p *ApprovalPolicyEngine) Evaluate(ctx context.Context, eval platform.Polic
 }
 
 // ruleDenyDecision is the policy decision for an action a deny rule refuses.
-func ruleDenyDecision(eval platform.PolicyContext, approval *hitl.ApprovalResult) *platform.PolicyDecision {
+func ruleDenyDecision(eval platform.PolicyContext, approval *hitl.ApprovalResult) (*platform.PolicyDecision, error) {
+	if approval == nil || approval.DenyCode.IsZero() {
+		return nil, &toolprofiles.InvalidPolicyDecisionError{Tool: eval.ToolName, ProfileID: eval.ProfileID}
+	}
 	return &platform.PolicyDecision{
 		Blocked:     true,
 		RejectCode:  approval.DenyCode,
 		RejectData:  denyRejectData(eval, approval),
-		BlockReason: approval.DenyCode,
+		BlockReason: approval.DenyCode.String(),
 		Approval:    approval,
-	}
+	}, nil
+
 }
 
 // stageDenyRule refuses a program stage that a deny rule names, before the
@@ -115,9 +121,11 @@ func (e *Executor) stageDenyRule(ctx context.Context, tool, profileID string, ar
 	if err != nil || !approval.Denied {
 		return err
 	}
-	decision := ruleDenyDecision(eval, approval)
-	e.Approvals.recordToolDenied(ctx, eval, decision, approval)
-	return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolprofiles.PolicyBlockReject(decision, tool, profileID))
+	decision, err := ruleDenyDecision(eval, approval)
+	if err != nil {
+		return err
+	}
+	return e.Approvals.rejectBlockedDecision(ctx, eval, decision, approval)
 }
 
 func executionBoundaryDigestForPolicy(confReq confine.Request) string {
@@ -142,17 +150,22 @@ func normalizedPolicyConfineRequestFromParts(
 	return confReq
 }
 
-// pathArgKeys are the scalar/list argument names that name a file a tool will touch.
-var pathArgKeys = []string{"path", "paths", "dest"}
+// bundledToolSchemas declare each bundled tool's path arguments.
+var bundledToolSchemas = sync.OnceValues(toolschema.LoadBundled)
 
-// pairArgKeys identify batch file-operation arguments.
-var pairArgKeys = []string{"copies", "moves"}
-
-// pairPathKeys are the canonical endpoints inside a pair.
-var pairPathKeys = []string{"from", "to"}
-
-// commandStreamTools bind stream files through a command plan.
-var commandStreamTools = map[string]bool{"command": true, "verify": true, "terminal_open": true}
+// toolPathEntry returns the tool's bundled schema, or nil when it has none:
+// then every string argument names a file.
+func toolPathEntry(tool string) *toolschema.Entry {
+	schemas, err := bundledToolSchemas()
+	if err != nil || schemas == nil {
+		return nil
+	}
+	entry, ok := schemas.Tools[tool]
+	if !ok {
+		return nil
+	}
+	return &entry
+}
 
 // Path rules include scalar, list, and batch endpoints, and every file a
 // command plan streams to or from.
@@ -167,37 +180,14 @@ func filesFromArgs(tool string, args map[string]any) []string {
 		}
 		return files
 	}
-	if commandStreamTools[tool] {
+	if toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) {
 		return commandStreamFiles(args)
 	}
 	switch tool {
 	case "page_open", "measure_page":
 		return staticPageFiles(args)
 	}
-	var files []string
-	appendString := func(v any) {
-		if s, ok := v.(string); ok && s != "" {
-			files = append(files, s)
-		}
-	}
-	for _, key := range pathArgKeys {
-		v, ok := args[key]
-		if !ok {
-			continue
-		}
-		switch t := v.(type) {
-		case string:
-			appendString(t)
-		case []any:
-			for _, item := range t {
-				appendString(item)
-			}
-		case []string:
-			files = append(files, t...)
-		}
-	}
-	files = append(files, pairFilesFromArgs(args)...)
-	return files
+	return toolschema.PathArgumentValues(toolPathEntry(tool), args)
 }
 
 // nativePathTargetsFromArgs consumes the owner-bound projection. It never
@@ -206,18 +196,19 @@ func nativePathTargetsFromArgs(tool string, args map[string]any) []hitl.NativePa
 	if tool == "capture_page" {
 		return capturePathTargets(args)
 	}
-	raw, present := args["path_targets"]
+	paths, present := toolcontract.CommandPathsFrom(args)
 	if !present {
 		return nil
 	}
-	targets := []hitl.NativePathTarget{}
-	groups, _ := raw.(map[string]any)
-	for _, direction := range []string{"read", "write"} {
-		paths, _ := groups[direction].([]any)
-		for _, item := range paths {
-			if path, _ := item.(string); path != "" {
-				targets = append(targets, hitl.NativePathTarget{Path: path, Write: direction == "write"})
-			}
+	targets := make([]hitl.NativePathTarget, 0, len(paths.Reads)+len(paths.Writes))
+	for _, path := range paths.Reads {
+		if path != "" {
+			targets = append(targets, hitl.NativePathTarget{Path: path})
+		}
+	}
+	for _, path := range paths.Writes {
+		if path != "" {
+			targets = append(targets, hitl.NativePathTarget{Path: path, Write: true})
 		}
 	}
 	return targets
@@ -234,29 +225,6 @@ func commandStreamFiles(args map[string]any) []string {
 	for _, key := range []string{"stdout_to", "stderr_to", "stdin_from"} {
 		if s, ok := args[key].(string); ok && strings.TrimSpace(s) != "" {
 			files = append(files, strings.TrimSpace(s))
-		}
-	}
-	return files
-}
-
-// pairFilesFromArgs pulls both endpoints out of a batch-of-pairs argument.
-func pairFilesFromArgs(args map[string]any) []string {
-	var files []string
-	for _, key := range pairArgKeys {
-		items, ok := args[key].([]any)
-		if !ok {
-			continue
-		}
-		for _, item := range items {
-			pair, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			for _, field := range pairPathKeys {
-				if s, ok := pair[field].(string); ok && s != "" {
-					files = append(files, s)
-				}
-			}
 		}
 	}
 	return files

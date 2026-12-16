@@ -133,15 +133,19 @@ components:
           x-go-name: "UiVisibility"
           $ref: "#/components/schemas/ToolResultUiVisibility"
           description: >
-            Quiet-chrome for Den verbose prefs. Host stamps from the policy
-            registry (`guard:` emit, advisory/informational/expected_behavior
-            categories, info|warning severity) or a structured reject `code` with
-            no registry row. `benign` hides unless verbose; `normal` stays
-            visible (worker_dispatch, SPEC_POSTURE, …).
+            Quiet-chrome for Den verbose prefs. The host stamps the visibility
+            the raised code's category, severity and emit channel declare in
+            the policy vocabulary, or its approval outcome declares; a result
+            with no code is `normal`. `benign` hides unless verbose; `normal`
+            stays visible (worker_dispatch, SPEC_POSTURE, …).
         dispatch:
           x-go-pointer: true
           $ref: "#/components/schemas/WorkerDispatch"
           description: Producer-stated worker dispatch identity.
+        instruction:
+          x-go-pointer: true
+          $ref: "#/components/schemas/WorkerInstructReceipt"
+          description: What an instruct_worker call did.
         completion:
           x-go-pointer: true
           $ref: "#/components/schemas/ToolCompletion"
@@ -271,17 +275,17 @@ components:
         owner:
           type: string
         lifecycle:
-          type: string
-          enum: [read_only, db_transaction, journaled_mutation, durable_job, effect_attempt, ephemeral_control]
+          x-go-type: "string"
+          $ref: "#/components/schemas/InvocationLifecycle"
         reversibility:
-          type: string
-          enum: [reversible, recoverable, irreversible]
+          x-go-type: "string"
+          $ref: "#/components/schemas/InvocationReversibility"
         evidence_policy:
-          type: string
-          enum: [result, commit, journal, job, attempt, control]
+          x-go-type: "string"
+          $ref: "#/components/schemas/InvocationEvidencePolicy"
         recovery_policy:
-          type: string
-          enum: [none, owner, journal, resume, abandon]
+          x-go-type: "string"
+          $ref: "#/components/schemas/InvocationRecoveryPolicy"
         status:
           $ref: "#/components/schemas/InvocationStatus"
         invoked:
@@ -304,8 +308,8 @@ components:
           description: >-
             SHA-256 identity of the workspace root, without exposing its local path.
         source_verdict:
-          type: string
-          enum: [passed, failed, unverifiable]
+          x-go-type: "string"
+          $ref: "#/components/schemas/SourceVerdict"
           description: >-
             Terminal verdict stated by a command or verify subsystem owner, bound to
             source_revision. Absent for every other tool and for a launch that
@@ -389,6 +393,24 @@ components:
         id:
           type: string
           pattern: '^[A-Za-z0-9_.:-]+$'
+    WorkerInstructReceipt:
+      x-go-generate: true
+      type: object
+      required: [outcome, instruction_seq]
+      additionalProperties: false
+      properties:
+        outcome:
+          $ref: '../worker-instruct-outcome.generated.yaml#/components/schemas/WorkerInstructOutcome'
+        round:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The worker round the instruction reached.
+        instruction_seq:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The instruction's place in the worker conversation.
     WorkerDispatch:
       x-go-generate: true
       type: object
@@ -444,8 +466,17 @@ components:
             statement a parked command's program waits at (`sleep 30`,
             `wait %1`). Present only with state parked.
     InvocationStatus:
-      type: string
-      enum: [running, completed, rejected, error, interrupted]
+      $ref: ../invocation-status.generated.yaml#/components/schemas/InvocationStatus
+    InvocationLifecycle:
+      $ref: ../invocation-lifecycle.generated.yaml#/components/schemas/InvocationLifecycle
+    InvocationReversibility:
+      $ref: ../invocation-reversibility.generated.yaml#/components/schemas/InvocationReversibility
+    InvocationEvidencePolicy:
+      $ref: ../invocation-evidence-policy.generated.yaml#/components/schemas/InvocationEvidencePolicy
+    InvocationRecoveryPolicy:
+      $ref: ../invocation-recovery-policy.generated.yaml#/components/schemas/InvocationRecoveryPolicy
+    SourceVerdict:
+      $ref: ../source-verdict.generated.yaml#/components/schemas/SourceVerdict
     InvocationReceiptList:
       x-go-generate: true
       type: object
@@ -612,9 +643,30 @@ components:
           description: The write removed the file; its diff has no current file target.
         path:
           type: string
+        checkout:
+          x-go-pointer: true
+          $ref: "#/components/schemas/FileEditCheckout"
         before:
           type: [string, "null"]
         after:
+          type: string
+    FileEditCheckout:
+      x-go-generate: true
+      type: object
+      required: [worktree_id, root_id, path]
+      additionalProperties: false
+      description: >-
+        Registered Git checkout that holds an edit outside the attached
+        folders, with the attached folder that checkout mirrors and the file's
+        path within it.
+      properties:
+        worktree_id:
+          type: string
+          format: uuid
+        root_id:
+          type: string
+          format: uuid
+        path:
           type: string
     OverlayPromotion:
       x-go-generate: true
@@ -653,8 +705,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum: [this_session, other_session, container_forwarder, external_process, unknown]
+          $ref: ../loopback-holder-kind.generated.yaml#/components/schemas/LoopbackHolderKind
         address:
           type: string
         pid:
@@ -715,8 +766,7 @@ components:
         first hop connected to a loopback address.
       properties:
         kind:
-          type: string
-          enum: [this_session, other_session, container_forwarder, external_process, unknown]
+          $ref: ../loopback-holder-kind.generated.yaml#/components/schemas/LoopbackHolderKind
         address:
           type: string
         connected_address:

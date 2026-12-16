@@ -2,12 +2,13 @@ package native
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/invocation"
-	"github.com/lycaon/lycaon/internal/progress"
 	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -47,7 +48,7 @@ func (t *VerifyTool) Run(ctx context.Context, args map[string]any, tc tools.Tool
 	}
 	if source, _ := program["command"].(string); strings.TrimSpace(source) == "" {
 		if declared == "" {
-			return "", &toolrejection.ToolReject{Code: "VERIFY_COMMAND_UNDECLARED"}
+			return "", &toolrejection.ToolReject{Code: policycode.VerifyCommandUndeclared}
 		}
 		program["command"] = declared
 	}
@@ -63,7 +64,7 @@ func rejectDeclaredCommandOverride(declared string, args map[string]any) error {
 	if strings.TrimSpace(requested) == "" || commandsurface.SameCommandLine(requested, declared) {
 		return nil
 	}
-	return &toolrejection.ToolReject{Code: "VERIFY_DECLARED_COMMAND_OVERRIDE", Data: map[string]any{
+	return &toolrejection.ToolReject{Code: policycode.VerifyDeclaredCommandOverride, Data: map[string]any{
 		"declared": declared, "requested": requested,
 	}}
 }

@@ -55,7 +55,7 @@ func TestStreamReplayRequiresTranscriptMembership(t *testing.T) {
 // rewindFrom truncates a session from anchor through the committed rewind path.
 func rewindFrom(t *testing.T, st interface {
 	PrepareRewind(context.Context, store.RewindOperation) error
-	SetRewindPhase(context.Context, string, string, string) error
+	SetRewindPhase(context.Context, string, store.RewindStatus, string) error
 	CommitRewind(context.Context, string, string, string, wire.RewindSessionResponse) (int, error)
 }, sessionID, anchor string) {
 	t.Helper()

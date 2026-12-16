@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/modelfeed"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/modelfeed/modelfeedtest"
 	"github.com/lycaon/lycaon/internal/pricing"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -33,12 +33,15 @@ func TestModelfeedEligibleModelsPriced(t *testing.T) {
 	table := pricing.RateTableFromDocument(doc)
 	source := &PricedSource{ID: "models-dev", Table: table}
 
-	for _, kind := range modelfeed.MappedKinds() {
+	kinds, err := providerkind.Load()
+	testutil.FailErr(t, "load provider kinds", err)
+	for _, kind := range kinds.Names() {
+		spec, _ := kinds.Lookup(kind)
+		feedKey := spec.FeedKey
+		if feedKey == "" {
+			continue
+		}
 		t.Run(kind, func(t *testing.T) {
-			feedKey, ok := modelfeed.FeedKeyForKind(kind)
-			if !ok {
-				t.Fatalf("kind %q has no feed key mapping", kind)
-			}
 			eligible := doc.EligibleModels(feedKey)
 			if len(eligible) == 0 {
 				t.Fatalf("fixture feed %q has no ConversationEligible models for kind %q", feedKey, kind)

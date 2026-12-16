@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/fatih/semgroup"
@@ -20,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/advisory"
 	"github.com/lycaon/lycaon/internal/advisory/severity"
 	"github.com/lycaon/lycaon/internal/egressclass"
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
@@ -49,11 +49,9 @@ type ScalibrScanner struct {
 	advisories string
 }
 
-// NewScalibrScanner returns a dependency scanner with driver id id.
+// NewScalibrScanner returns a dependency scanner with driver id id, the
+// catalog entry's id.
 func NewScalibrScanner(id string) *ScalibrScanner {
-	if id == "" {
-		id = "lycaon-sca"
-	}
 	return &ScalibrScanner{id: id}
 }
 
@@ -68,7 +66,7 @@ func NewProvisionedScalibrScanner(id, dir string) *ScalibrScanner {
 func (s *ScalibrScanner) ID() string { return s.id }
 
 func (s *ScalibrScanner) Categories() []api.ScanCategory {
-	return []api.ScanCategory{api.ScanCategorySCA, api.ScanCategorySecurity}
+	return scanoutput.SecurityCategories(api.ScanCategorySCA)
 }
 
 func (s *ScalibrScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanoutput.Result, error) {
@@ -150,7 +148,7 @@ func (s *ScalibrScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanou
 // and its GHSA twin both match) into a single row keyed by the canonical id.
 func mapPackageVulns(vulns []*inventory.PackageVuln, projectDir, driverID string) []api.SecurityFinding {
 	out := make([]api.SecurityFinding, 0, len(vulns))
-	categories := []api.ScanCategory{api.ScanCategorySCA, api.ScanCategorySecurity}
+	categories := scanoutput.SecurityCategories(api.ScanCategorySCA)
 	for _, pv := range vulns {
 		if pv == nil || pv.Vulnerability == nil || strings.TrimSpace(pv.Vulnerability.Id) == "" {
 			continue
@@ -196,13 +194,15 @@ func mapPackageVulns(vulns []*inventory.PackageVuln, projectDir, driverID string
 
 func scalibrCapabilities() *plugin.Capabilities {
 	osType := plugin.OSUnknown
-	switch runtime.GOOS {
-	case "linux":
+	switch (hostos.Host{}).CatalogPlatform() {
+	case hostos.CatalogLinux:
 		osType = plugin.OSLinux
-	case "darwin":
+	case hostos.CatalogMacOS:
 		osType = plugin.OSMac
-	case "windows":
+	case hostos.CatalogWindows:
 		osType = plugin.OSWindows
+	case hostos.CatalogUnsupported:
+		osType = plugin.OSUnknown
 	}
 	return &plugin.Capabilities{
 		OS:            osType,
@@ -239,9 +239,6 @@ func NewGitleaksScanner(opts GitleaksOptions) (*GitleaksScanner, error) {
 		return nil, fmt.Errorf("gitleaks allowlist: %w", err)
 	}
 	id := opts.ID
-	if id == "" {
-		id = "lycaon-secrets"
-	}
 	jobs := opts.Jobs
 	if jobs <= 0 {
 		jobs = 2
@@ -252,7 +249,7 @@ func NewGitleaksScanner(opts GitleaksOptions) (*GitleaksScanner, error) {
 func (g *GitleaksScanner) ID() string { return g.id }
 
 func (g *GitleaksScanner) Categories() []api.ScanCategory {
-	return []api.ScanCategory{api.ScanCategorySecret, api.ScanCategorySecurity}
+	return scanoutput.SecurityCategories(api.ScanCategorySecret)
 }
 
 func (g *GitleaksScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanoutput.Result, error) {
@@ -297,7 +294,7 @@ func (g *GitleaksScanner) Run(ctx context.Context, req scan.ScanRequest) (*scano
 	raw = filterGitleaksFindings(g.profile, raw)
 	findings := make([]api.SecurityFinding, 0, len(raw))
 	var identities []scanoutput.SecretIdentity
-	secretCats := []api.ScanCategory{api.ScanCategorySecret, api.ScanCategorySecurity}
+	secretCats := scanoutput.SecurityCategories(api.ScanCategorySecret)
 	for i := range raw {
 		f := &raw[i]
 		secret := f.Secret

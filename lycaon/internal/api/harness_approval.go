@@ -3,7 +3,6 @@ package api
 import (
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -223,7 +223,7 @@ func applyHarnessDeclaredEndpoints(cpReq *hitl.CheckpointRequest, req harnessToo
 		return
 	}
 	action := cpReq.ProposedAction
-	action.Invocation.Tool = "network"
+	action.Invocation.Tool = hitl.NetworkEgressTool
 	cpReq.DeclaredEndpoints, action.Invocation.Args = hitl.BindDeclaredEndpoints(req.DeclaredHosts, &action.Execution.Contained)
 	count := cpReq.DeclaredEndpoints.HostCount
 	noun := "endpoints"

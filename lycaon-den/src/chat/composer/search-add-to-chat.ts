@@ -1,3 +1,4 @@
+import { SEARCH_HIT_KIND } from "../../api/vocab.generated.ts";
 import type { SearchHit } from "../../api/types.ts";
 import {
   basenameOfPath,
@@ -40,7 +41,7 @@ export function chatRefForSearchHit(
   }
 
   const sourceRef = hit.source_ref?.trim() ?? "";
-  if (hit.hit_kind === "artifact" && sourceRef) {
+  if (hit.hit_kind === SEARCH_HIT_KIND.ARTIFACT && sourceRef) {
     return {
       kind: "artifact",
       projectId,

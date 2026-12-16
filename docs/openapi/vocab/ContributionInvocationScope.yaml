@@ -1,0 +1,11 @@
+# ContributionInvocationScope — the invoke route a command uses, fixed by its action kind.
+name: ContributionInvocationScope
+description: Which invoke route a host-executed command uses. Den-executed commands are "den" and never call an invoke route.
+go_const_prefix: ContributionInvocation
+values:
+  - id: den
+    comment: Den-executed; no invoke route.
+  - id: project
+    comment: the project invoke route.
+  - id: session
+    comment: the session invoke route.

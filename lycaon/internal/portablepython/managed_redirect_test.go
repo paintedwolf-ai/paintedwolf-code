@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -56,7 +57,7 @@ func TestManagedRedirectRetainsValueFreeAdmissionHop(t *testing.T) {
 		t.Fatal("expected a first-hop response and one refused redirect")
 	}
 	hop := records[0].Redirects[0]
-	if hop.Admitted || hop.StopCode != "HTTP_REQUEST_FAILED" || !slices.Equal(hop.RedirectSecretReferences, []string{ref}) || hop.FromURL != a.URL+"/start" || hop.ToURL != b.URL+"/landed/"+ref {
+	if hop.Admitted || hop.StopCode != policycode.HttpRequestFailed || !slices.Equal(hop.RedirectSecretReferences, []string{ref}) || hop.FromURL != a.URL+"/start" || hop.ToURL != b.URL+"/landed/"+ref {
 		t.Fatal("unexpected value-free admission evidence")
 	}
 }

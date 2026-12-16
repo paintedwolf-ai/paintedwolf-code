@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -51,7 +52,7 @@ func reviewClientIdentity(ctx context.Context, deps Deps, spec requestSpec, tc t
 	}
 	if resolution.Decision != secretmatch.SendUnchanged {
 		tc.Effects.Secrets.Withhold(ctx)
-		reject := &toolrejection.ToolReject{Code: toolrejection.OutboundSecretDeniedCode, Data: map[string]any{
+		reject := &toolrejection.ToolReject{Code: policycode.OutboundSecretDenied, Data: map[string]any{
 			"surface": "http_request", "rule_id": secretmatch.ManagedRuleID, "host": destinationLabel, "shape": clientIdentityShape,
 		}}
 		toolrejection.AttachUserGuidance(reject, resolution.Guidance)

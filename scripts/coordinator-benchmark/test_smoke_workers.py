@@ -7,10 +7,12 @@ import sys
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from http.server import HTTPServer
 from unittest.mock import Mock, patch
 import yaml
 import focused_outcomes
+from capture_storage import config_directory, ledger_path, outcomes_directory
 from preparation import validate_service_controls, validate_worker_controls
 import smoke
 from smoke_grading import verify_flows
@@ -91,7 +93,8 @@ class CompletionWakeTests(unittest.TestCase):
     def test_progress_args_attaches_latest_revision_and_aligned_item_ids(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
-            with sqlite3.connect(root / 'store.db') as db:
+            config_directory(root).mkdir()
+            with sqlite3.connect(ledger_path(root)) as db:
                 db.execute('CREATE TABLE messages(session_id,ord,tool_result_json)')
                 snapshot = {
                     'revision': 'a' * 64,
@@ -180,7 +183,8 @@ class CompletionWakeTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
-            with sqlite3.connect(root / 'store.db') as db:
+            config_directory(root).mkdir()
+            with sqlite3.connect(ledger_path(root)) as db:
                 db.execute('CREATE TABLE worker_jobs(id, parent_session_id, child_session_id)')
                 db.execute('CREATE TABLE workers(name, child_session_id)')
                 db.execute('CREATE TABLE worker_results(id, worker_job_id)')
@@ -230,7 +234,8 @@ class CompletionWakeTests(unittest.TestCase):
     def test_progress_args_attaches_latest_revision_and_aligned_item_ids(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
-            with sqlite3.connect(root / 'store.db') as db:
+            config_directory(root).mkdir()
+            with sqlite3.connect(ledger_path(root)) as db:
                 db.execute('CREATE TABLE messages(session_id,ord,tool_result_json)')
                 snapshot = {
                     'revision': 'a' * 64,
@@ -282,6 +287,56 @@ class OutcomeControlTests(unittest.TestCase):
         self.assertIs(seen['focused'], execute)
         self.assertIs(seen['fixture'], execute)
         self.assertEqual(count, seen['cases'])
+
+
+class WorkerDecisionRoutingTests(unittest.TestCase):
+    def test_swapped_answers_follow_held_jobs_and_only_reject_unmerged_results(self):
+        dispatches = [{"label": label, "mode": "write", "paths": [label]} for label in ("first", "second")]
+        spec = {"id": "routing", "prompt": "work", "setup": {"dispatches": dispatches}}
+        operation = {"decisions": {"second": {"option": "B"}, "first": {"option": "A"}}}
+        results = [{"dispatch": {"job_id": job}} for job in ("job-8", "job-3")]
+        for status in ("failed", "canceled", "unknown"):
+            with self.subTest(settlement=status), tempfile.TemporaryDirectory() as directory:
+                app = Mock(directory=directory, flows=[])
+                app.prepare_workers.return_value = ("root", directory, {})
+                app.wait_for.side_effect = lambda observe, *_: observe()
+                db_path = ledger_path(directory)
+                db_path.parent.mkdir(parents=True)
+                with closing(sqlite3.connect(db_path)) as db:
+                    db.executescript("""
+                        CREATE TABLE worker_jobs(id TEXT, child_session_id TEXT, status TEXT, merge_status TEXT, error TEXT);
+                        CREATE TABLE workers(child_session_id TEXT, name TEXT);
+                        CREATE TABLE worker_results(id TEXT, worker_job_id TEXT);
+                        INSERT INTO workers VALUES ('s3','Beta'), ('s8','Alpha');
+                        INSERT INTO worker_jobs VALUES ('job-3','s3','held','',NULL), ('job-8','s8','held','pending',NULL);
+                        INSERT INTO worker_results VALUES ('overlay-7','job-8');
+                    """)
+                    answers, rejected = {}, []
+
+                    def invoke(_, session, tool, args):
+                        self.assertEqual(session, "root")
+                        if tool == "answer_decision":
+                            self.assertNotIn(args["worker"], answers)
+                            answers[args["worker"]] = args["answer"]
+                        elif tool == "wait":
+                            self.assertEqual(answers, {"Alpha": "B", "Beta": "A"})
+                            with db:
+                                db.execute("UPDATE worker_jobs SET status=CASE id WHEN 'job-8' THEN 'complete' ELSE ? END", (status,))
+                        elif tool == "reject_overlay":
+                            rejected.append(args["overlay_id"])
+
+                    with patch.object(smoke_workers, "respond", return_value=results), \
+                         patch.object(smoke_workers, "invoke", side_effect=invoke), \
+                         patch.object(smoke_workers, "reconcile_progress"), patch.object(smoke_workers, "finish"):
+                        if status == "failed":
+                            smoke_workers.swapped_decisions(app, spec, operation)
+                            self.assertEqual(rejected, ["overlay-7"])
+                            self.assertEqual(app.flows[0]["must_pass"], ["decision-answer-count"])
+                            self.assertCountEqual(app.flows[0]["must_fail"], ["decision-answered-first", "decision-answered-second"])
+                        else:
+                            with self.assertRaises(RuntimeError):
+                                smoke_workers.swapped_decisions(app, spec, operation)
+                            self.assertEqual(app.flows, [])
 
 
 class ShortcutPrerequisiteTests(unittest.TestCase):
@@ -368,7 +423,8 @@ class WorkerPreflightTests(unittest.TestCase):
 
 class RelationalProgressReconciliationTests(unittest.TestCase):
     def _seed_store(self, root):
-        with sqlite3.connect(root / 'store.db') as db:
+        config_directory(root).mkdir(exist_ok=True)
+        with sqlite3.connect(ledger_path(root)) as db:
             db.execute('CREATE TABLE session_progress_items(session_id, item_id, ord, state, label)')
             db.execute('CREATE TABLE worker_results(id, worker_job_id, created_at)')
             db.execute('CREATE TABLE worker_rounds(job_id)')
@@ -384,7 +440,7 @@ class RelationalProgressReconciliationTests(unittest.TestCase):
 
             def fake_invoke(_app, sess, tool, args):
                 calls.append((tool, args))
-                with sqlite3.connect(root / 'store.db') as db:
+                with sqlite3.connect(ledger_path(root)) as db:
                     if 'replace' in args:
                         db.execute('DELETE FROM session_progress_items WHERE session_id=?', (sess,))
                         for idx, row in enumerate(args['replace']):
@@ -398,7 +454,7 @@ class RelationalProgressReconciliationTests(unittest.TestCase):
                                    (handle, '', '2026-01-01T00:00:00Z'))
                 return {}
 
-            with sqlite3.connect(root / 'store.db') as db:
+            with sqlite3.connect(ledger_path(root)) as db:
                 db.execute('INSERT INTO worker_jobs VALUES(?,?,?)', ('job-1', 'sess-1', '{}'))
                 db.execute('INSERT INTO worker_rounds VALUES(?)', ('job-1',))
                 db.execute('INSERT INTO worker_results VALUES(?,?,?)', ('scout#1', 'job-1', '1'))
@@ -410,7 +466,7 @@ class RelationalProgressReconciliationTests(unittest.TestCase):
                     'acknowledge_results': ['scout#1'],
                 }))
 
-                with sqlite3.connect(root / 'store.db') as db:
+                with sqlite3.connect(ledger_path(root)) as db:
                     db.execute('INSERT INTO worker_jobs VALUES(?,?,?)', ('job-2', 'sess-1', '{}'))
                     db.execute('INSERT INTO worker_rounds VALUES(?)', ('job-2',))
                     db.execute('INSERT INTO worker_results VALUES(?,?,?)', ('impl#1', 'job-2', '2'))
@@ -432,7 +488,7 @@ class RelationalProgressReconciliationTests(unittest.TestCase):
             project.mkdir()
             (project / 'a.txt').write_text('ok')
             self._seed_store(root)
-            with sqlite3.connect(root / 'store.db') as db:
+            with sqlite3.connect(ledger_path(root)) as db:
                 db.execute('INSERT INTO worker_jobs VALUES(?,?,?)', ('j-ok', 'sess-1', '{}'))
                 db.execute('INSERT INTO worker_rounds VALUES(?)', ('j-ok',))
                 db.execute('INSERT INTO worker_results VALUES(?,?,?)', ('impl#1', 'j-ok', '1'))
@@ -469,6 +525,86 @@ class RelationalProgressReconciliationTests(unittest.TestCase):
                 smoke_workers.intended_dispatches(app, 'sess-1', project, dispatches, existing=False)
                 progress_calls = [args for tool, args in invoked if tool == 'update_progress']
                 self.assertEqual(len(progress_calls), 2)
+
+    def test_worker_storage_helpers_read_declared_ledger_and_outcomes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            project = root / 'proj'
+            project.mkdir()
+            (project / 'a.txt').write_text('ok')
+            config_directory(root).mkdir()
+            outcomes_directory(root).mkdir(parents=True)
+            (outcomes_directory(root) / 'job-1.json').write_text(json.dumps([{'kind': 'complete', 'code': 'OK'}]))
+            with sqlite3.connect(ledger_path(root)) as db:
+                db.execute('CREATE TABLE messages(session_id, ord, role, origin, kind, host_signal_id, tool_result_call_id, tool_result_json)')
+                db.execute('CREATE TABLE prompt_submissions(id, session_id, admission_seq)')
+                db.execute('CREATE TABLE worker_jobs(id, parent_session_id, child_session_id, status, merge_status, error, result_json)')
+                db.execute('CREATE TABLE session_progress_items(session_id, item_id, ord, state, label)')
+                db.execute('CREATE TABLE worker_results(id, worker_job_id, created_at)')
+                db.execute('CREATE TABLE worker_rounds(job_id)')
+                db.execute('CREATE TABLE worker_result_dispositions(result_id, change_state, accounted_at)')
+                db.execute(
+                    'INSERT INTO messages VALUES(?,?,?,?,?,?,?,?)',
+                    ('sess-1', 1, 'assistant', 'model', 'completion_report', '', '', None),
+                )
+                db.execute(
+                    'INSERT INTO messages VALUES(?,?,?,?,?,?,?,?)',
+                    ('sess-1', 2, 'user', 'host', 'host_loop_wake', 'loop.wake', 'call-1', json.dumps({'outcome': 'completed'})),
+                )
+                db.execute("INSERT INTO prompt_submissions VALUES('sub-1', 'sess-1', 1)")
+                db.execute(
+                    'INSERT INTO worker_jobs VALUES(?,?,?,?,?,?,?)',
+                    ('job-1', 'sess-1', 'child-1', 'complete', 'merged', '',
+                     json.dumps({'completion_report': {'findings': [{'path': 'app.py', 'line': 1, 'excerpt': 'x'}]}})),
+                )
+                db.execute(
+                    'INSERT INTO worker_jobs VALUES(?,?,?,?,?,?,?)',
+                    ('job-2', 'sess-1', 'child-1', 'complete', 'pending', '', '{}'),
+                )
+            app = Mock(directory=root)
+            app.submission_settled.return_value = True
+            app.request.side_effect = [
+                {'pending': True, 'session_id': 'sess-1', 'id': 'req-1', 'messages': []},
+                {},
+                {'pending': False},
+            ]
+            # First probe exercises pending wake branch; second exercises prompt_submissions settlement.
+            calls_seen = []
+
+            def run_until_true(fn, *_args, **_kwargs):
+                for _ in range(2):
+                    res = fn()
+                    calls_seen.append(res)
+                    if res:
+                        return res
+                self.fail(f'wait_for did not settle within 2 probes: {calls_seen!r}')
+
+            app.wait_for.side_effect = run_until_true
+            smoke_workers.settle(app, 'sess-1', text='Done.', completion_signals={('host_loop_wake', 'loop.wake')})
+            self.assertEqual(calls_seen, [False, True])
+            self.assertEqual(smoke_workers.terminal(app, 'sess-1', 'call-1'), {'outcome': 'completed'})
+            self.assertEqual(smoke_workers.job_row(app, 'job-1')['status'], 'complete')
+            self.assertEqual(smoke_workers.outcome(app, 'job-1'), {'kind': 'complete', 'code': 'OK'})
+            self.assertIsNone(smoke_workers.outcome(app, 'job-missing'))
+
+            # Exercise continue_worker continuation lookup against the declared ledger.
+            with patch.object(smoke_workers, 'invoke', return_value={}):
+                continued = smoke_workers.continue_worker(
+                    app, 'sess-1', project,
+                    {'job_id': 'job-1', 'child_session_id': 'child-1'},
+                    {'stages': [{'kind': 'complete', 'files': {'a.txt': 'ok'}}]},
+                )
+            self.assertEqual(continued, 'job-2')
+
+            # Exercise read-mode intended_dispatches findings verification against the declared ledger.
+            dispatches = [{'label': 'Survey', 'mode': 'read', 'paths': ['app.py'],
+                           'stages': [{'kind': 'complete', 'findings': [{'path': 'app.py', 'line': 1, 'excerpt': 'x'}]}]}]
+            with patch.object(smoke_workers, 'invoke', return_value={}), \
+                    patch.object(smoke_workers, 'respond', return_value=[{'dispatch': {'job_id': 'job-1'}}]), \
+                    patch.object(smoke_workers, 'settled', return_value={'status': 'complete', 'merge_status': '', 'child_session_id': 'child-1', 'error': ''}):
+                observed, _ = smoke_workers.intended_dispatches(app, 'sess-1', project, dispatches, existing=True)
+            self.assertEqual([o['label'] for o in observed], ['Survey'])
+            self.assertEqual([f['path'] for f in observed[0]['findings']], ['app.py'])
 
 
 if __name__ == '__main__':

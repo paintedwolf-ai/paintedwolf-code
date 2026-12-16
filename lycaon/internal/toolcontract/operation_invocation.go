@@ -1,6 +1,11 @@
 package toolcontract
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+
+	"github.com/lycaon/lycaon/internal/policycode"
+)
 
 // ExecutionIdentity separates one static node from each dynamic invocation.
 // Retrying a held execution retains this identity; a new attempt allocates another.
@@ -117,7 +122,7 @@ type DeliveryMapping struct {
 type ProducerResult struct {
 	Status              int
 	Terminal            ProducerTerminal
-	StopCode            string
+	StopCode            policycode.Code
 	Complete            bool
 	PublicationEligible bool
 	PublicationBasis    PublicationBasis
@@ -135,14 +140,7 @@ const (
 	NativeComparisonPublication
 )
 
-type EffectCertainty string
-
-const (
-	NoEffect        EffectCertainty = "none"
-	EffectCompleted EffectCertainty = "completed"
-	EffectAttempted EffectCertainty = "attempted"
-	EffectUnknown   EffectCertainty = "unknown"
-)
+const NoEffect = EffectNone
 
 // OperationEvidence identifies the invoked domain's authoritative terminal and
 // recovery facts. The aggregate records these without settling them again.
@@ -173,12 +171,10 @@ func (r ProducerResult) Validate() error {
 	default:
 		return fmt.Errorf("invalid producer terminal outcome")
 	}
-	switch r.EffectCertainty {
-	case NoEffect, EffectCompleted, EffectAttempted, EffectUnknown:
-	default:
+	if !slices.Contains(allEffectCertaintyValues, r.EffectCertainty) {
 		return fmt.Errorf("invalid effect certainty")
 	}
-	if r.PublicationEligible && (!r.Complete || r.Terminal != ProducerCompleted || r.StopCode != "") {
+	if r.PublicationEligible && (!r.Complete || r.Terminal != ProducerCompleted || !r.StopCode.IsZero()) {
 		return fmt.Errorf("incomplete or stopped producer is not publication eligible")
 	}
 	if r.PublicationEligible {

@@ -1,42 +1,6 @@
 import { parseFilesTreeIntentState } from "../../files/tree/files-tree-intent-state.ts";
 import { parseComposerAttachmentDrafts } from "../../chat/composer/composer-attachment-persistence.ts";
-import {
-  DEFAULT_SESSION_TITLE,
-  DEN_FILES_TREE_LEVELS,
-  APP_STATE_VERSION,
-  EMPTY_APP_STATE_V1,
-  RECENTS_CAP,
-  CACHED_PROJECTS_CAP,
-  TRANSCRIPT_ROW_HEIGHTS_SESSION_CAP,
-  COMPOSER_DRAFTS_SESSION_CAP,
-  CONTEXT_NAV_CATALOG,
-  CHAT_LIST_SORTS,
-  type CachedProject,
-  type ContextNavItemId,
-  type DenAppStateV1,
-  type DenDebugPrefs,
-  type DenChatPrefs,
-  type DenChatListPrefs,
-  type DenContextNavPrefs,
-  type DenDisplayPrefs,
-  type DenEditorPrefs,
-  type DenEditorAgentActivityKinds,
-  type DenEditorScrollbarTickKinds,
-  type DenExternalOpenPrefs,
-  type DenFirstTimeTipsPrefs,
-  type DenNotificationPrefs,
-  type DenOnboardingPrefs,
-  type DenWhatsNewPrefs,
-  type DenAppearancePrefs,
-  isProductTextScale,
-  type DenShortcutPrefs,
-  type DenLayoutPrefs,
-  type DenListPanePrefs,
-  type DenListPanesPrefs,
-  type RecentSession,
-  type SplitPane,
-  type StagePlacement,
-} from "../../../shared/app-state-types.ts";
+import { DEFAULT_SESSION_TITLE, DEN_FILES_TREE_LEVELS, APP_STATE_VERSION, EMPTY_APP_STATE_V1, RECENTS_CAP, CACHED_PROJECTS_CAP, TRANSCRIPT_ROW_HEIGHTS_SESSION_CAP, COMPOSER_DRAFTS_SESSION_CAP, CHAT_LIST_SORTS, type CachedProject, type DenAppStateV1, type DenDebugPrefs, type DenChatPrefs, type DenChatListPrefs, type DenContextNavPrefs, type DenDisplayPrefs, type DenEditorPrefs, type DenEditorAgentActivityKinds, type DenEditorScrollbarTickKinds, type DenExternalOpenPrefs, type DenFirstTimeTipsPrefs, type DenNotificationPrefs, type DenOnboardingPrefs, type DenWhatsNewPrefs, type DenAppearancePrefs, isProductTextScale, type DenShortcutPrefs, type DenLayoutPrefs, type DenListPanePrefs, type DenListPanesPrefs, type RecentSession, type SplitPane, type StagePlacement } from "../../../shared/app-state-types.ts";
 import { SYSTEM_FONT, sanitizeFontFamily } from "../../fonts/font-catalog.ts";
 import { isFirstTimeTipId } from "../../first-time-tips/first-time-tips-catalog.ts";
 import { parseTranscriptRowHeightsSessions } from "../../chat/transcript/layout/transcript-row-heights-persist.ts";
@@ -56,6 +20,7 @@ import { clampListPanePrefs } from "../../list/list-pane-model.ts";
 import { clampNavWidthPx } from "../../shell/shell-layout-model.ts";
 import { normalizeChatWidthPx } from "../../shell/stage-placement.ts";
 import { normalizeBinding } from "../../shortcuts/chord.ts";
+import { CONTEXT_NAV_CATALOG, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 type AppStateDoc = Record<string, unknown>;
 
@@ -352,6 +317,23 @@ export function parseShortcuts(value: unknown): DenShortcutPrefs | undefined {
   return Object.keys(overrides).length > 0 ? { overrides } : undefined;
 }
 
+const SESSION_MODES = {
+  agent: true,
+  ask: true,
+} as const satisfies Record<NonNullable<DenChatPrefs["defaultSessionMode"]>, true>;
+
+const PROJECT_ROOT_KINDS = {
+  draft: true,
+  attached: true,
+} as const satisfies Record<CachedProject["roots"][number]["kind"], true>;
+
+const PROMOTION_PHASES = {
+  queued: true,
+  staged: true,
+  installed: true,
+  committed: true,
+} as const satisfies Record<NonNullable<CachedProject["promotion"]>["phase"], true>;
+
 function parseChat(value: unknown): DenChatPrefs | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const row = value as Partial<DenChatPrefs>;
@@ -359,8 +341,8 @@ function parseChat(value: unknown): DenChatPrefs | undefined {
   if (row.messageTimes === "hover" || row.messageTimes === "always") {
     chat.messageTimes = row.messageTimes;
   }
-  if (row.defaultSessionMode === "agent" || row.defaultSessionMode === "ask") {
-    chat.defaultSessionMode = row.defaultSessionMode;
+  if (typeof row.defaultSessionMode === "string" && Object.hasOwn(SESSION_MODES, row.defaultSessionMode)) {
+    chat.defaultSessionMode = row.defaultSessionMode as NonNullable<DenChatPrefs["defaultSessionMode"]>;
   }
   return Object.keys(chat).length > 0 ? chat : undefined;
 }
@@ -547,7 +529,7 @@ function parseCachedProject(value: unknown): CachedProject | null {
     if (typeof root.is_primary !== "boolean" || typeof root.added_at !== "string") {
       return [];
     }
-    if (root.kind !== "draft" && root.kind !== "attached") return [];
+    if (typeof root.kind !== "string" || !Object.hasOwn(PROJECT_ROOT_KINDS, root.kind)) return [];
     return [
       {
         id: root.id,
@@ -589,9 +571,8 @@ function parseCachedProject(value: unknown): CachedProject | null {
       row.promotion &&
       typeof row.promotion.destination_path === "string" &&
       typeof row.promotion.init_git === "boolean" &&
-      ["queued", "staged", "installed", "committed"].includes(
-        row.promotion.phase,
-      ) &&
+      typeof row.promotion.phase === "string" &&
+      Object.hasOwn(PROMOTION_PHASES, row.promotion.phase) &&
       typeof row.promotion.last_error === "string" &&
       typeof row.promotion.updated_at === "string"
         ? row.promotion

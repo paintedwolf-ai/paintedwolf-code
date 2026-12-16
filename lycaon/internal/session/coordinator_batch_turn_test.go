@@ -8,10 +8,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
+
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session"
@@ -56,7 +57,7 @@ func TestCoordinatorBatchTurn_oneSynthesisPerTurnLatch(t *testing.T) {
 		mgr.Coordinator.Guards.Rejects,
 		mgr.Coordinator.Batch.TurnGuard(sess.ID),
 	)
-	if !block || !strings.Contains(reject, guard.CoordinatorBatchAlreadyClosedCode) {
+	if !block || !strings.Contains(reject, policycode.CoordinatorBatchAlreadyClosed.String()) {
 		t.Fatalf("reject=%q block=%v want latch block before scaffold reads closed", reject, block)
 	}
 }
@@ -151,7 +152,7 @@ func TestExecutionObservationUsesApplicationOwners(t *testing.T) {
 	}
 	q := workertest.OnDatabase(t, database, 1)
 	manager.SetWorkerQueue(q, q.Branches)
-	jobID, err := q.Enqueue(t.Context(), api.WorkerTask{ParentSessionID: parent.ID, ProjectID: parent.ProjectID, Prompt: "work", Brief: "work", ExecutionTarget: api.ExecutionTargetLocal})
+	jobID, err := q.Enqueue(t.Context(), api.WorkerTask{AgentType: "implementer", ParentSessionID: parent.ID, ProjectID: parent.ProjectID, Prompt: "work", Brief: "work", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "enqueue worker", err)
 	check(false)
 	job, err := q.ClaimNext(t.Context(), worker.ClaimRequest{ExecutionTarget: api.ExecutionTargetLocal})

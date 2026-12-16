@@ -2,10 +2,13 @@ package textsearch
 
 import (
 	"errors"
+	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -106,10 +109,10 @@ func TestPOSIXEngineRefusesAndMeters(t *testing.T) {
 	engine, err := NewPOSIXEngine()
 	testutil.FailErr(t, "create POSIX regex engine", err)
 	var pattern *PatternError
-	if _, err := engine.Compile(t.Context(), `\(`, false); !errors.As(err, &pattern) || pattern.Code != CodeRegexInvalid {
+	if _, err := engine.Compile(t.Context(), `\(`, false); !errors.As(err, &pattern) || pattern.Code.String() != policycode.GrepRegexInvalid.String() {
 		t.Fatalf("invalid: %v", err)
 	}
-	if _, err := engine.Compile(t.Context(), `\d`, false); !errors.As(err, &pattern) || pattern.Code != CodeRegexUnsupported {
+	if _, err := engine.Compile(t.Context(), `\d`, false); !errors.As(err, &pattern) || pattern.Code.String() != policycode.GrepRegexUnsupported.String() {
 		t.Fatalf("unsupported: %v", err)
 	}
 	if _, err := engine.Compile(t.Context(), strings.Repeat("a", int(engine.Limits.PatternBytes)+1), true); budgetResource(t, err) != "regex_pattern_bytes" {
@@ -126,5 +129,44 @@ func TestPOSIXEngineRefusesAndMeters(t *testing.T) {
 	testutil.FailErr(t, "compile input-bounded POSIX pattern", err)
 	if _, err := re.Find(t.Context(), []byte("aaa"), 0); budgetResource(t, err) != "regex_input_bytes" {
 		t.Fatalf("input bytes: %v", err)
+	}
+}
+
+func TestNamedClassesMatchStandardPOSIXASCII(t *testing.T) {
+	engine, err := NewPOSIXEngine()
+	testutil.FailErr(t, "create POSIX regex engine", err)
+	if len(posixClasses) == 0 {
+		t.Fatal("posixClasses is empty")
+	}
+	for _, name := range slices.Sorted(maps.Keys(posixClasses)) {
+		t.Run(name, func(t *testing.T) {
+			member, ok := POSIXClass(name)
+			if !ok || member == nil {
+				t.Fatalf("POSIXClass(%q) returned ok=%v, nil=%v; want valid predicate", name, ok, member == nil)
+			}
+			expr := "[[:" + name + ":]]"
+			re, err := engine.Compile(t.Context(), expr, true)
+			testutil.FailErr(t, "compile POSIX class "+name, err)
+			stdRe := regexp.MustCompile(expr)
+			for i := range 128 {
+				buf := []byte{byte(i)}
+				want := stdRe.Match(buf)
+				match, err := re.Find(t.Context(), buf, 0)
+				testutil.FailErr(t, "find POSIX class "+name, err)
+				if got := len(match) > 0; got != want {
+					t.Errorf("class %s, byte 0x%02x: engine match=%v, stdlib regexp=%v", name, i, got, want)
+				}
+				if got := member(byte(i)); got != want {
+					t.Errorf("class %s, byte 0x%02x: POSIXClass=%v, stdlib regexp=%v", name, i, got, want)
+				}
+			}
+		})
+	}
+	if member, ok := POSIXClass("unknown"); ok || member != nil {
+		t.Fatalf("POSIXClass(unknown) returned ok=%v, nil=%v; want false, true", ok, member == nil)
+	}
+	var pattern *PatternError
+	if _, err := engine.Compile(t.Context(), "[[:unknown:]]", true); !errors.As(err, &pattern) || pattern.Code != policycode.GrepRegexInvalid {
+		t.Fatalf("compile unknown POSIX class = %v, want %s", err, policycode.GrepRegexInvalid)
 	}
 }

@@ -9,7 +9,7 @@ import time
 
 from .app import InstalledApp, session_environment
 from .desktop_ui import DesktopUI, interactive_window, retry_inventory
-from .records import CaseFailed, CaseUnavailable, retain
+from .records import CaseFailed, CaseUnavailable, node_observation, retain
 from .x11 import ownership as _x11_ownership
 
 MENU_AND_NOTIFICATION_CASES = frozenset({
@@ -188,21 +188,10 @@ def _verify_point_in_x11_window(
     )
     if geo.returncode != 0:
         raise CaseUnavailable(f"installed-app-x11-window-geometry-unavailable: rc={geo.returncode}")
-    parsed: dict[str, int] = {}
-    for line in geo.stdout.decode("utf-8", errors="replace").splitlines():
-        if "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        key = key.strip().upper()
-        if key in {"X", "Y", "WIDTH", "HEIGHT"}:
-            try:
-                parsed[key] = int(value.strip())
-            except ValueError:
-                raise CaseUnavailable("installed-app-x11-window-geometry-invalid") from None
-    if not {"X", "Y", "WIDTH", "HEIGHT"}.issubset(parsed):
-        raise CaseUnavailable("installed-app-x11-window-geometry-invalid")
-    win_x, win_y = parsed["X"], parsed["Y"]
-    win_w, win_h = parsed["WIDTH"], parsed["HEIGHT"]
+    try:
+        win_x, win_y, win_w, win_h = _x11_ownership.window_rectangle(geo)
+    except ValueError:
+        raise CaseUnavailable("installed-app-x11-window-geometry-invalid") from None
     if win_w <= 0 or win_h <= 0:
         raise CaseUnavailable("installed-app-x11-window-geometry-invalid")
     cx, cy = point
@@ -479,11 +468,7 @@ def execute_app_menu_and_shortcuts(binding: dict, root: Path) -> dict:
 
             with DesktopUI(app) as ui:
                 identity, menu_control = _find_app_menu_control(ui)
-                observations["menu_control"] = {
-                    "pid": identity.get("pid"),
-                    "role": int(menu_control.getRole()),
-                    "name": (menu_control.name or "").strip(),
-                }
+                observations["menu_control"] = node_observation(identity.get("pid"), int(menu_control.getRole()), (menu_control.name or "").strip())
                 candidate_pids = [
                     pid
                     for pid in (identity.get("pid"), getattr(app.process, "pid", None))

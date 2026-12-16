@@ -5,16 +5,21 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/catalogruntime"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerauth"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
 
@@ -56,8 +61,18 @@ type CatalogEntry struct {
 	RejectionReasonsOverride bool
 	// PromptCache is the provider kind's prompt-cache policy.
 	PromptCache providerprofile.PromptCachePolicy
+	// ModelIDNamespaceOverride reports whether this entry explicitly declared
+	// model_id_namespace (including explicit "none") instead of inheriting its kind.
+	ModelIDNamespaceOverride bool
 	// ToolCallRejections is the provider kind's parser rejection policy.
 	ToolCallRejections providerprofile.ToolCallRejectionPolicy
+}
+
+// kind is the declared behaviour of the instance's kind; Reload refuses an
+// instance whose kind is not declared.
+func (e CatalogEntry) kind() providerkind.Kind {
+	k, _ := providerkind.Lookup(e.Kind)
+	return k
 }
 
 // SecretDestinationID is the resolved transport identity outbound secret
@@ -89,25 +104,58 @@ func (e CatalogEntry) LocalRejectionReasons() []ProviderRejectionRule {
 	return append([]ProviderRejectionRule(nil), e.RejectionReasons...)
 }
 
+// UndeclaredKindError refuses a provider whose kind provider-kinds.yaml does
+// not declare.
+type UndeclaredKindError struct{ Kind string }
+
+func (e *UndeclaredKindError) Error() string {
+	return fmt.Sprintf("provider kind %q is not declared", e.Kind)
+}
+
 // ProviderKindTemplate is a ship-catalog kind for the Add AI provider picker.
 type ProviderKindTemplate struct {
-	Kind           string
-	Label          string
-	BaseURL        string
-	EndpointStyle  EndpointStyle
-	RequiresAPIKey bool
-	AmbientAuth    string
-	Platforms      []string
+	Kind                string
+	Label               string
+	BaseURL             string
+	EndpointStyle       EndpointStyle
+	RequiresAPIKey      bool
+	AmbientAuth         string
+	Platforms           []string
+	PickerGroup         api.ProviderPickerGroup
+	RequiresDeployments bool
+	RequiresAccountID   bool
+	APIKeyOptional      bool
+}
+
+type catalogState struct {
+	templates   *catalogruntime.Catalog[ProviderEntry]
+	entries     *catalogruntime.Catalog[CatalogEntry]
+	capacity    CapacityPolicy
+	diagnostics []ProviderCatalogDiagnostic
+	rules       *providerprofile.CatalogRules
 }
 
 // ProviderCatalog holds ship kind templates and local live instances.
 type ProviderCatalog struct {
-	mu         sync.RWMutex
 	mutationMu sync.Mutex
 	localPath  string
-	templates  *catalogruntime.Catalog[ProviderEntry]
-	entries    *catalogruntime.Catalog[CatalogEntry]
-	capacity   CapacityPolicy
+	state      atomic.Pointer[catalogState]
+}
+
+func (c *ProviderCatalog) currentState() *catalogState {
+	if c == nil {
+		return nil
+	}
+	return c.state.Load()
+}
+
+// Diagnostics returns typed settings diagnostics recorded on the last Reload.
+func (c *ProviderCatalog) Diagnostics() []ProviderCatalogDiagnostic {
+	s := c.currentState()
+	if s == nil {
+		return nil
+	}
+	return append([]ProviderCatalogDiagnostic(nil), s.diagnostics...)
 }
 
 // NewProviderCatalogAt loads a catalog from an explicit local path.
@@ -141,12 +189,25 @@ func (c *ProviderCatalog) Reload() error {
 	if err := modelinfo.ValidateThinkingRules(ship.ModelThinking); err != nil {
 		return fmt.Errorf("provider kind catalog: %w", err)
 	}
-	if err := ValidateCutoffRules(ship.ModelCutoff); err != nil {
+	if err := modelinfo.ValidateCutoffRules(ship.ModelCutoff); err != nil {
 		return fmt.Errorf("provider kind catalog: %w", err)
 	}
+	kinds, err := providerkind.Load()
+	if err != nil {
+		return err
+	}
 	for _, p := range ship.Providers {
+		if _, ok := kinds.Lookup(providerEntryKind(p)); !ok {
+			return fmt.Errorf("provider kind catalog: %q: %w", p.ID, &UndeclaredKindError{Kind: providerEntryKind(p)})
+		}
+		if p.ModelIDNamespaceSet {
+			return fmt.Errorf("provider kind catalog: %q: model_id_namespace belongs to provider-kinds.yaml", p.ID)
+		}
 		if !p.EndpointStyle.Validate() {
 			return fmt.Errorf("provider kind catalog: %q: unsupported endpoint_style %q", p.ID, p.EndpointStyle)
+		}
+		if !providerauth.KnownChain(p.AmbientAuth) {
+			return fmt.Errorf("provider kind catalog: %q: unsupported ambient_auth %q", p.ID, p.AmbientAuth)
 		}
 		if p.HTTPRetry.IsZero() {
 			return fmt.Errorf("provider kind catalog: %q: http_retry is required", p.ID)
@@ -182,10 +243,15 @@ func (c *ProviderCatalog) Reload() error {
 	if err != nil {
 		return fmt.Errorf("parse local providers: %w", err)
 	}
-	if err := modelinfo.ValidateThinkingRules(local.ModelThinking); err != nil {
+	var diagnostics []ProviderCatalogDiagnostic
+	localThinking, thinkingDiags := filterLocalThinkingRules(local.ModelThinking)
+	diagnostics = append(diagnostics, thinkingDiags...)
+	if err := modelinfo.ValidateThinkingRules(localThinking); err != nil {
 		return fmt.Errorf("local providers: %w", err)
 	}
-	if err := ValidateCutoffRules(local.ModelCutoff); err != nil {
+	localCutoff, cutoffDiags := filterLocalCutoffRules(local.ModelCutoff)
+	diagnostics = append(diagnostics, cutoffDiags...)
+	if err := modelinfo.ValidateCutoffRules(localCutoff); err != nil {
 		return fmt.Errorf("local providers: %w", err)
 	}
 	if len(local.PromptCacheProfiles) > 0 {
@@ -194,10 +260,12 @@ func (c *ProviderCatalog) Reload() error {
 	if len(local.ToolCallRejectionProfiles) > 0 {
 		return fmt.Errorf("local providers: tool_call_rejection_profiles belong to the provider kind catalog")
 	}
-	promptCacheRules := append(append([]providerprofile.PromptCacheRule(nil), local.ModelPromptCache...), ship.ModelPromptCache...)
-	if err := providerprofile.ValidatePromptCache(ship.PromptCacheProfiles, promptCacheRules); err != nil {
+	localPromptCache, cacheDiags := filterLocalPromptCacheRules(local.ModelPromptCache)
+	diagnostics = append(diagnostics, cacheDiags...)
+	if err := providerprofile.ValidatePromptCache(ship.PromptCacheProfiles, localPromptCache); err != nil {
 		return fmt.Errorf("local providers: %w", err)
 	}
+	promptCacheRules := append(append([]providerprofile.PromptCacheRule(nil), localPromptCache...), ship.ModelPromptCache...)
 
 	shipByKind := preferredProviderTemplates(templates)
 
@@ -235,12 +303,8 @@ func (c *ProviderCatalog) Reload() error {
 	if err != nil {
 		return err
 	}
-	thinkingRules = append(append([]modelinfo.ThinkingRule(nil), local.ModelThinking...), thinkingRules...)
-	cutoffRules = append(append([]CutoffRule(nil), local.ModelCutoff...), cutoffRules...)
-
-	modelinfo.SetThinkingRules(thinkingRules)
-	SetModelCutoffRules(cutoffRules)
-	providerprofile.SetPromptCacheRules(promptCacheRules)
+	thinkingRules = append(append([]modelinfo.ThinkingRule(nil), localThinking...), thinkingRules...)
+	cutoffRules = append(append([]modelinfo.CutoffRule(nil), localCutoff...), cutoffRules...)
 
 	capacity, err := ship.Capacity.Policy()
 	if err != nil {
@@ -253,11 +317,16 @@ func (c *ProviderCatalog) Reload() error {
 		}
 	}
 
-	c.mu.Lock()
-	c.templates = templates
-	c.entries = entries
-	c.capacity = capacity
-	c.mu.Unlock()
+	namespaces := kinds.ModelIDNamespaces()
+	capacity.HoldWaitMs = slices.Clone(capacity.HoldWaitMs)
+	rules := providerprofile.PublishCatalogRules(namespaces, thinkingRules, cutoffRules, promptCacheRules)
+	c.state.Store(&catalogState{
+		templates:   templates,
+		entries:     entries,
+		capacity:    capacity,
+		diagnostics: diagnostics,
+		rules:       rules,
+	})
 	return nil
 }
 
@@ -287,6 +356,10 @@ func resolveLocalEntry(p ProviderEntry, shipByKind map[string]ProviderEntry) (Ca
 			p.Models = modelinfo.CloneEntries(included.Models)
 		}
 		p.LocalFree = true
+	}
+	kindSpec, ok := providerkind.Lookup(providerEntryKind(p))
+	if !ok {
+		return CatalogEntry{}, fmt.Errorf("local providers: %q: %w", p.ID, &UndeclaredKindError{Kind: providerEntryKind(p)})
 	}
 	if !p.EndpointStyle.Validate() {
 		return CatalogEntry{}, fmt.Errorf("local providers: %q: unsupported endpoint_style %q", p.ID, p.EndpointStyle)
@@ -358,28 +431,33 @@ func resolveLocalEntry(p ProviderEntry, shipByKind map[string]ProviderEntry) (Ca
 			return CatalogEntry{}, fmt.Errorf("local providers: %q: %w", p.ID, err)
 		}
 	}
+	if p.ModelIDNamespaceSet {
+		entry.ModelIDNamespaceOverride = true
+		entry.PromptCache.ModelIDNamespace = p.ModelIDNamespace
+	} else {
+		entry.PromptCache.ModelIDNamespace = kindSpec.ModelIDNamespace
+	}
 	return entry, nil
 }
 
 // ResolveEntry projects an instance as Reload would, without storing it.
 func (c *ProviderCatalog) ResolveEntry(p ProviderEntry) (CatalogEntry, error) {
-	c.mu.RLock()
 	shipByKind := map[string]ProviderEntry{}
-	if c.templates != nil {
-		shipByKind = preferredProviderTemplates(c.templates)
+	if s := c.currentState(); s != nil && s.templates != nil {
+		shipByKind = preferredProviderTemplates(s.templates)
 	}
-	c.mu.RUnlock()
 	return resolveLocalEntry(p, shipByKind)
 }
 
 // CapacityPolicy is the schedule Reload resolved.
 func (c *ProviderCatalog) CapacityPolicy() CapacityPolicy {
-	if c == nil {
+	s := c.currentState()
+	if s == nil {
 		return DefaultCapacityPolicy()
 	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.capacity
+	out := s.capacity
+	out.HoldWaitMs = slices.Clone(out.HoldWaitMs)
+	return out
 }
 
 func assembleProviderTemplates(providers []ProviderEntry) (*catalogruntime.Catalog[ProviderEntry], error) {
@@ -470,17 +548,25 @@ func catalogFromEntry(p ProviderEntry) CatalogEntry {
 
 // Get returns one live instance.
 func (c *ProviderCatalog) Get(id string) (CatalogEntry, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	item, ok := c.entries.Get(id)
+	s := c.currentState()
+	if s == nil || s.entries == nil {
+		return CatalogEntry{}, false
+	}
+	item, ok := s.entries.Get(id)
 	return cloneCatalogEntry(item.Spec), ok
 }
 
 // List returns live instances sorted by id.
 func (c *ProviderCatalog) List() []CatalogEntry {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	items := c.entries.Items()
+	s := c.currentState()
+	if s == nil || s.entries == nil {
+		return nil
+	}
+	return listCatalogEntries(s.entries)
+}
+
+func listCatalogEntries(entries *catalogruntime.Catalog[CatalogEntry]) []CatalogEntry {
+	items := entries.Items()
 	out := make([]CatalogEntry, 0, len(items))
 	for _, item := range items {
 		out = append(out, cloneCatalogEntry(item.Spec))
@@ -491,21 +577,25 @@ func (c *ProviderCatalog) List() []CatalogEntry {
 
 // ShipEntryForKind returns the preferred ship kind template (id==kind wins).
 func (c *ProviderCatalog) ShipEntryForKind(kind string) (ProviderEntry, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
+	s := c.currentState()
+	if s == nil || s.templates == nil {
+		return ProviderEntry{}, false
+	}
 	kind = strings.TrimSpace(kind)
 	if kind == "" {
 		return ProviderEntry{}, false
 	}
-	provider, found := preferredProviderTemplates(c.templates)[kind]
+	provider, found := preferredProviderTemplates(s.templates)[kind]
 	return cloneProviderEntry(provider), found
 }
 
 // KindTemplates returns one preferred template per kind.
 func (c *ProviderCatalog) KindTemplates() []ProviderKindTemplate {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	byKind := preferredProviderTemplates(c.templates)
+	s := c.currentState()
+	if s == nil || s.templates == nil {
+		return nil
+	}
+	byKind := preferredProviderTemplates(s.templates)
 	out := make([]ProviderKindTemplate, 0, len(byKind))
 	for kind, p := range byKind {
 		if !PlatformsSupportedHere(p.Platforms) {
@@ -515,14 +605,19 @@ func (c *ProviderCatalog) KindTemplates() []ProviderKindTemplate {
 		if label == "" {
 			label = kind
 		}
+		spec, _ := providerkind.Lookup(kind)
 		out = append(out, ProviderKindTemplate{
-			Kind:           kind,
-			Label:          label,
-			BaseURL:        p.BaseURL,
-			EndpointStyle:  p.EndpointStyle.Normalize(),
-			RequiresAPIKey: p.RequiresKey(),
-			AmbientAuth:    p.AmbientAuth,
-			Platforms:      append([]string(nil), p.Platforms...),
+			Kind:                kind,
+			Label:               label,
+			BaseURL:             p.BaseURL,
+			EndpointStyle:       p.EndpointStyle.Normalize(),
+			RequiresAPIKey:      p.RequiresKey(),
+			AmbientAuth:         p.AmbientAuth,
+			Platforms:           append([]string(nil), p.Platforms...),
+			PickerGroup:         spec.PickerGroup,
+			RequiresDeployments: spec.RequiresDeployments(),
+			RequiresAccountID:   spec.RequiresAccountID,
+			APIKeyOptional:      spec.APIKeyOptional,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Label < out[j].Label })

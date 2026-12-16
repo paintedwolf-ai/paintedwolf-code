@@ -2,6 +2,7 @@ import { For, Show, createSignal, onCleanup } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import type { ActionFact, ActionRan } from "../../api/types.ts";
+import { isActionResultOutcomeUnsuccessful } from "../../api/vocab-groups.generated.ts";
 import { ACTION_FACT_LABELS, formatActionRow, formatFact } from "../../chat/action/action-format.ts";
 import type { CardAction } from "../../chat/action/action-merge.ts";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
@@ -26,6 +27,7 @@ import { visualProducerEntryKey } from "../../chat/visual/visual-artifact-canoni
 import { TranscriptVisualSlot } from "../transcript/TranscriptVisualSlot.tsx";
 import { ActionPreview } from "./ActionPreview.tsx";
 import { activityCoverageNotices, useActionCoverage } from "../../chat/action/action-source-coverage.ts";
+import { ACTION_FACT_KIND, EXTERNAL_ACCESS_DECISION } from "../../api/vocab.generated.ts";
 
 const RAN_FIELD = "ran.text";
 
@@ -54,7 +56,7 @@ export function ActionCard(props: Props) {
   );
   // Hosts the host let through, which the network fact offers to block.
   const allowedHosts = () => new Set(members().flatMap((member) =>
-    (member.externalAccess?.endpoints ?? []).filter((endpoint) => endpoint.decision === "allow").map((endpoint) => endpoint.host)));
+    (member.externalAccess?.endpoints ?? []).filter((endpoint) => endpoint.decision === EXTERNAL_ACCESS_DECISION.ALLOW).map((endpoint) => endpoint.host)));
   const process = () => {
     const sessionId = props.sessionId;
     const handle = jobHandle();
@@ -89,8 +91,8 @@ export function ActionCard(props: Props) {
     return live?.activity?.outcome ?? formatActionRow(action());
   };
   // A live process states its own state, so the card drops the recorded one.
-  const facts = () => (process() ? action().facts.filter((fact) => fact.kind !== "process") : action().facts);
-  const port = () => props.action.facts.find((fact) => fact.kind === "process")?.port;
+  const facts = () => (process() ? action().facts.filter((fact) => fact.kind !== ACTION_FACT_KIND.PROCESS) : action().facts);
+  const port = () => props.action.facts.find((fact) => fact.kind === ACTION_FACT_KIND.PROCESS)?.port;
   // A fold keeps only its newest capture; the captured fact names it.
   const capture = () => {
     for (const member of [...members()].reverse()) {
@@ -176,13 +178,13 @@ function ActionFacts(props: { facts: readonly ActionFact[]; allowedHosts: Readon
             <div data-kind={fact.kind} data-tone={dangerous(fact) ? "danger" : undefined}>
               <dt>{ACTION_FACT_LABELS[fact.kind]}</dt>
               <dd>
-                <Show when={fact.kind === "source_observation"} fallback={formatFact(fact)}>
+                <Show when={fact.kind === ACTION_FACT_KIND.SOURCE_OBSERVATION} fallback={formatFact(fact)}>
                   <ul class="den-action-card__observation">
                     <Show when={fact.caption}>{(notice) => <li>{notice()}</li>}</Show>
                     <For each={activityCoverageNotices(fact.source_coverage)}>{(notice) => <li>{notice}</li>}</For>
                   </ul>
                 </Show>
-                <Show when={fact.kind === "network"}>
+                <Show when={fact.kind === ACTION_FACT_KIND.NETWORK}>
                   <BlockHosts hosts={(fact.hosts ?? []).filter((host) => props.allowedHosts.has(host))} />
                 </Show>
               </dd>
@@ -224,8 +226,8 @@ function BlockHosts(props: { hosts: readonly string[] }) {
 }
 
 function dangerous(fact: ActionFact): boolean {
-  if (fact.kind === "result") return fact.outcome === "failed" || fact.outcome === "refused" || fact.outcome === "interrupted" || fact.outcome === "fail";
-  if (fact.kind === "steps") return (fact.failed ?? 0) > 0;
-  if (fact.kind === "found") return (fact.high ?? 0) > 0;
-  return fact.kind === "stopped_by" && fact.by === "host_stop";
+  if (fact.kind === ACTION_FACT_KIND.RESULT) return isActionResultOutcomeUnsuccessful(fact.outcome);
+  if (fact.kind === ACTION_FACT_KIND.STEPS) return (fact.failed ?? 0) > 0;
+  if (fact.kind === ACTION_FACT_KIND.FOUND) return (fact.high ?? 0) > 0;
+  return fact.kind === ACTION_FACT_KIND.STOPPED_BY && fact.by === "host_stop";
 }

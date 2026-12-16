@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -45,11 +46,12 @@ type ContextDeps struct {
 	BuildMessages         func(ctx context.Context, sess *api.Session, history []api.Message, frame *inject.CoordinatorTurnFrame) ([]api.Message, error)
 	ImplementSessionState func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
 	// OrchestrateCounts resolves lightweight worker/result counts without enumerating overlay paths.
-	OrchestrateCounts  func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
-	RefreshToolContext func(ctx context.Context, sess *api.Session, machine inject.Machine) (tools.ToolContext, error)
-	LoadedTools        func(sessionID string) map[string]bool
-	LiveResources      func(ctx context.Context, sessionID string) toolcontract.ResourcePresence
-	ProjectRootCount   func(ctx context.Context, sess *api.Session) int
+	OrchestrateCounts   func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
+	RefreshToolContext  func(ctx context.Context, sess *api.Session, machine inject.Machine) (tools.ToolContext, error)
+	LoadedTools         func(sessionID string) map[string]bool
+	RequiredLoadedTools func(sessionID string) map[string]bool
+	LiveResources       func(ctx context.Context, sessionID string) toolcontract.ResourcePresence
+	ProjectRootCount    func(ctx context.Context, sess *api.Session) int
 	// HostFacts resolves the session facts every request Reader derives from.
 	HostFacts func(ctx context.Context, sess *api.Session) (prompts.HostFacts, error)
 
@@ -82,6 +84,7 @@ type ContextSurfaceDeps struct {
 
 type ModelDeps struct {
 	FitRequest                       func(context.Context, *api.Session, []api.Message, modelcall.CompletionRequest) (modelcall.CompletionRequest, error)
+	PreviewFitRequest                func(context.Context, *api.Session, []api.Message, modelcall.CompletionRequest) error
 	LLM                              modelcall.LLMClient
 	LLMService                       *llm.Service
 	Cost                             cost.CostTracker
@@ -110,6 +113,9 @@ type ToolsDeps struct {
 	CommitProgramObservation    func(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string) (string, error)
 	CommitEvidenceToolResult    func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (handle string, patchedContent string, err error)
 	RecordSourceRunEvidence     func(ctx context.Context, sessionID string, sess *api.Session, toolName string, run tools.SourceRunCapture)
+	// PolicyCode resolves a code carried by identifier against the policy rows
+	// of the session's catalog, including pack and project rows.
+	PolicyCode func(ctx context.Context, sessionID, id string) (policycode.Code, bool)
 }
 
 type CloseoutDeps struct {
@@ -134,6 +140,7 @@ type CloseoutTrackingDeps struct {
 	CitationRoots                       func(ctx context.Context, sess *api.Session) evidence.CitationRoots
 	OnGroundedSynthesisAccepted         func(ctx context.Context, sess *api.Session, sessionID string)
 	MaxCloseoutCitationGroundingRetries int
+	RenderRepairKick                    func(ctx context.Context, reader prompts.Reader, kickID string, data map[string]any) (string, error)
 	RenderHostKick                      func(ctx context.Context, reader prompts.Reader, kickID string, data map[string]any) (string, error)
 	BeginCloseoutIntent                 func(ctx context.Context, sessionID string)
 	RecordGroundingFriction             func(ctx context.Context, sessionID string) guidance.GroundingFriction

@@ -4,13 +4,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// GateVerdicts that satisfy a gate when anchors are present.
-var passVerdicts = map[evidence.GateVerdict]bool{
-	evidence.GateVerdictPassed:   true,
-	evidence.GateVerdictApproved: true,
-}
 
 // AdvisoryTypes never satisfy dispatch or closeout gates alone.
 var advisoryTypes = map[evidence.GateType]bool{
@@ -23,7 +18,7 @@ func EvidenceAnchored(rec evidence.Record) (bool, string) {
 	if advisoryTypes[rec.TypedGateType()] {
 		return false, "advisory evidence type"
 	}
-	if !passVerdicts[rec.TypedGateVerdict()] {
+	if verdict := rec.TypedGateVerdict(); verdict != evidence.GateVerdictPassed && verdict != evidence.GateVerdictApproved {
 		return false, "verdict not passing"
 	}
 	switch rec.TypedGateType() {
@@ -51,7 +46,7 @@ func EvidenceAnchored(rec evidence.Record) (bool, string) {
 		if strings.TrimSpace(coverage) == "" {
 			return false, "missing coverage_status anchor"
 		}
-		if coverage != "complete" {
+		if api.ScanCoverageStatus(coverage) != api.ScanCoverageComplete {
 			return false, "security scan coverage is " + coverage
 		}
 		if fingerprint, _ := rec.Artifacts["execution_fingerprint"].(string); strings.TrimSpace(fingerprint) == "" {

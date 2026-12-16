@@ -3,6 +3,7 @@ import { createSignal } from "solid-js";
 import { invalidateContributionFrame } from "../contributions/contribution-store.ts";
 import type { NoticeAction } from "../api/types.ts";
 import type { NoticeScope } from "./notice-scope.ts";
+import { NOTICE_ACTION } from "../api/vocab.generated.ts";
 
 /** A catalog-declared action resolved to a button. */
 type NoticeActionButton = {
@@ -65,14 +66,16 @@ function promptActionsFor(scope: NoticeScope | undefined): SessionPromptActions 
   return stack?.[stack.length - 1] ?? null;
 }
 
+const NOTICE_ACTIONS = {
+  open_ai_providers: true,
+  retry_contribution_frame: true,
+  prompt_retry: true,
+  prompt_keep_going: true,
+  prompt_rewind_and_retry: true,
+} as const satisfies Record<NoticeAction, true>;
+
 function isNoticeAction(value: string): value is NoticeAction {
-  return (
-    value === "open_ai_providers" ||
-    value === "retry_contribution_frame" ||
-    value === "prompt_retry" ||
-    value === "prompt_keep_going" ||
-    value === "prompt_rewind_and_retry"
-  );
+  return Object.hasOwn(NOTICE_ACTIONS, value);
 }
 
 function actionFor(
@@ -81,31 +84,31 @@ function actionFor(
   code?: string,
 ): NoticeActionButton | null {
   switch (kind) {
-    case "open_ai_providers": {
+    case NOTICE_ACTION.OPEN_AI_PROVIDERS: {
       const open = shellSinks?.openAIProviders;
       return open
         ? { id: kind, label: "Open AI providers", variant: "secondary", run: open }
         : null;
     }
-    case "retry_contribution_frame":
+    case NOTICE_ACTION.RETRY_CONTRIBUTION_FRAME:
       return {
         id: kind,
         label: "Retry",
         variant: "primary",
         run: () => void invalidateContributionFrame(),
       };
-    case "prompt_retry": {
+    case NOTICE_ACTION.PROMPT_RETRY: {
       const chat = promptActionsFor(scope);
       return chat ? { id: kind, label: "Retry", variant: "primary", run: chat.retry } : null;
     }
-    case "prompt_keep_going": {
+    case NOTICE_ACTION.PROMPT_KEEP_GOING: {
       const id = code === "coordinator_not_continued" && scope?.kind === "session" ? currentContinuationId(scope.sessionId) : undefined;
       const chat = promptActionsFor(scope);
       return chat
         ? { id: kind, label: "Keep going", variant: "primary", run: id ? () => chat.keepGoing(id) : chat.keepGoing }
         : null;
     }
-    case "prompt_rewind_and_retry": {
+    case NOTICE_ACTION.PROMPT_REWIND_AND_RETRY: {
       const chat = promptActionsFor(scope);
       return chat
         ? {

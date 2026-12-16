@@ -84,7 +84,7 @@ func (m *Feedback) resolveUserFeedback(ctx context.Context, answererID, sessionI
 		return nil, runstate.ErrNotFound
 	}
 	if run.Status != api.WorkflowRunStatusRunning {
-		if runstate.IsTerminal(run.Status) {
+		if run.Status.IsTerminal() {
 			return nil, fmt.Errorf("%w: %q", runstate.ErrFeedbackNotPending, phaseID)
 		}
 		return nil, fmt.Errorf("%w: run %s is not running", runstate.ErrRevisionConflict, run.ID)
@@ -191,7 +191,7 @@ func (m *Feedback) ResolveUserDecision(ctx context.Context, sessionID, runID, ph
 		return nil, runstate.ErrNotFound
 	}
 	if run.Status != api.WorkflowRunStatusRunning {
-		if runstate.IsTerminal(run.Status) {
+		if run.Status.IsTerminal() {
 			return nil, fmt.Errorf("%w: %q", runstate.ErrDecisionNotPending, phaseID)
 		}
 		return nil, fmt.Errorf("%w: run %s is not running", runstate.ErrRevisionConflict, run.ID)

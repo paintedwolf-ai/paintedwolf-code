@@ -285,17 +285,19 @@ func TestPortablePythonPlatformAdapterBoundaryNegativeControl(t *testing.T) {
 	t.Parallel()
 	r := invariantstest.Rule(t, forbiddencalls.Family, "command-environment-platform-code-lives-in-adapters")
 	cleanTree := map[string]string{
-		"lycaon/internal/app/localmodels/startup.go":   "package localmodels\n",
-		"lycaon/internal/browser/keyboard.go":          "package browser\n",
-		"lycaon/internal/logview/view.go":              "package logview\n",
-		"lycaon/internal/projectroot/roots.go":         "package projectroot\n",
-		"lycaon/internal/commandsurface/surface.go":    "package commandsurface\n",
-		"lycaon/internal/commandprogram/program.go":    "package commandprogram\n",
-		"lycaon/internal/portablepython/service.go":    "package portablepython\n",
-		"lycaon/internal/pythonruntime/runtime.go":     "package pythonruntime\n",
-		"lycaon/internal/tools/tool.go":                "package tools\n",
-		"lycaon/internal/toolhost/host.go":             "package toolhost\n",
-		"lycaon/internal/pythonnative/facts_darwin.go": "//go:build darwin\n\npackage pythonnative\n\nimport \"runtime\"\n\nfunc OS() string { return runtime.GOOS }\n",
+		"lycaon/internal/app/localmodels/startup.go":       "package localmodels\n",
+		"lycaon/internal/browser/keyboard.go":              "package browser\n",
+		"lycaon/internal/logview/view.go":                  "package logview\n",
+		"lycaon/internal/projectroot/roots.go":             "package projectroot\n",
+		"lycaon/internal/commandsurface/surface.go":        "package commandsurface\n",
+		"lycaon/internal/commandprogram/program.go":        "package commandprogram\n",
+		"lycaon/internal/extpacks/install.go":              "package extpacks\n",
+		"lycaon/internal/portablepython/service.go":        "package portablepython\n",
+		"lycaon/internal/pythonruntime/runtime.go":         "package pythonruntime\n",
+		"lycaon/internal/scan/drivers/library/scanners.go": "package library\n",
+		"lycaon/internal/tools/tool.go":                    "package tools\n",
+		"lycaon/internal/toolhost/host.go":                 "package toolhost\n",
+		"lycaon/internal/pythonnative/facts_darwin.go":     "//go:build darwin\n\npackage pythonnative\n\nimport \"runtime\"\n\nfunc OS() string { return runtime.GOOS }\n",
 	}
 
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, cleanTree), r), invariantstest.Passes, 0)

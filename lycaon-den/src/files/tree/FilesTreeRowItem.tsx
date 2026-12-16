@@ -18,6 +18,7 @@ import {
   workerChangeAccessibleLabel,
   workerWorkspaceLabel,
 } from "../source/worker-workspaces.ts";
+import { WORKER_WORKSPACE_CHANGE_KIND } from "../../api/vocab.generated.ts";
 
 export { ShowLatest };
 
@@ -232,7 +233,7 @@ export function FileEntryRow(props: {
     workerChangeAccessibleLabel(row().workerChange, row().renamedFrom, undefined);
   const workerFileTip = () => {
     const renamedFrom = row().renamedFrom?.trim();
-    return row().workerChange === "renamed" && renamedFrom
+    return row().workerChange === WORKER_WORKSPACE_CHANGE_KIND.RENAMED && renamedFrom
       ? `Renamed from ${renamedFrom}`
       : undefined;
   };

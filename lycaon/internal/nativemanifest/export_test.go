@@ -6,3 +6,6 @@ func MultiRootCapabilities() []string {
 	copy(out, multiRootCapabilities)
 	return out
 }
+
+// Absorb merges part into c as Load merges each manifest.
+func (c *Config) Absorb(part Config) error { return c.absorb(part) }

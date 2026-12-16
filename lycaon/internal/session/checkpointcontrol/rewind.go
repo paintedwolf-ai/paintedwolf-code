@@ -144,10 +144,10 @@ func (m *Rewinds) replayRewind(ctx context.Context, operationID, sessionID, anch
 	if op.SessionID != sessionID || op.AnchorMessageID != anchorMessageID || op.InputDigest != digest {
 		return nil, true, ErrRewindOperationConflict
 	}
-	if op.Status == "rolled_back" {
+	if op.Status == store.RewindRolledBack {
 		return nil, false, nil
 	}
-	if op.Status != "committed" {
+	if op.Status != store.RewindCommitted {
 		return nil, true, fmt.Errorf("rewind operation %s is %s", operationID, op.Status)
 	}
 	var response api.RewindSessionResponse
@@ -186,21 +186,21 @@ func (m *Rewinds) executeRewind(ctx context.Context, cpStore *sessioncheckpoint.
 	}
 	err = m.rewindStore.PrepareRewind(ctx, store.RewindOperation{
 		ID: operationID, SessionID: sessionID, AnchorMessageID: anchorMessageID,
-		InputDigest: inputDigest, ProjectDir: cpStore.ProjectDir(), Status: string(sessioncheckpoint.PhasePrepared),
+		InputDigest: inputDigest, ProjectDir: cpStore.ProjectDir(), Status: store.RewindPrepared,
 		CheckpointAnchorIDs: anchorIDs,
 	})
 	if err != nil {
 		return 0, err
 	}
-	if err := m.rewindStore.SetRewindPhase(ctx, operationID, string(sessioncheckpoint.PhaseApplying), ""); err != nil {
+	if err := m.rewindStore.SetRewindPhase(ctx, operationID, store.RewindApplying, ""); err != nil {
 		return 0, err
 	}
 	rollback := func(cause error) error {
 		rollbackErr := journal.Rollback()
-		status := "rolled_back"
+		status := store.RewindRolledBack
 		detail := cause.Error()
 		if rollbackErr != nil {
-			status = "diverged"
+			status = store.RewindDiverged
 			detail = rollbackErr.Error()
 		}
 		_ = m.rewindStore.SetRewindPhase(ctx, operationID, status, detail)
@@ -214,7 +214,7 @@ func (m *Rewinds) executeRewind(ctx context.Context, cpStore *sessioncheckpoint.
 		return 0, rollback(err)
 	}
 	result.RestoredPaths = restored
-	if err := m.rewindStore.SetRewindPhase(ctx, operationID, string(sessioncheckpoint.PhaseFilesApplied), ""); err != nil {
+	if err := m.rewindStore.SetRewindPhase(ctx, operationID, store.RewindFilesApplied, ""); err != nil {
 		return 0, rollback(err)
 	}
 	removed, err := m.rewindStore.CommitRewind(ctx, operationID, sessionID, anchorMessageID, rewindResultAPI(result))
@@ -227,7 +227,7 @@ func (m *Rewinds) executeRewind(ctx context.Context, cpStore *sessioncheckpoint.
 		if committed == nil {
 			return 0, errors.Join(err, fmt.Errorf("resolve ambiguous rewind commit: receipt missing"))
 		}
-		if committed.Status == "committed" {
+		if committed.Status == store.RewindCommitted {
 			var response api.RewindSessionResponse
 			if decodeErr := json.Unmarshal([]byte(committed.ResponseJSON), &response); decodeErr != nil {
 				return 0, decodeErr
@@ -287,7 +287,7 @@ func (m *Rewinds) resolveOneRewindOperation(ctx context.Context, op store.Rewind
 	checkpoint := sessioncheckpoint.New(m.captures.dataDir, op.ProjectDir, m.rewindStore)
 	if checkpoint == nil {
 		err := fmt.Errorf("rewind operation %s names no project root", op.ID)
-		_ = m.rewindStore.SetRewindPhase(ctx, op.ID, "diverged", err.Error())
+		_ = m.rewindStore.SetRewindPhase(ctx, op.ID, store.RewindDiverged, err.Error())
 		return err
 	}
 	journal, loadErr := sessioncheckpoint.LoadOperationJournal(m.captures.dataDir, op)
@@ -297,14 +297,14 @@ func (m *Rewinds) resolveOneRewindOperation(ctx context.Context, op store.Rewind
 	if err := m.bindSourceRewindJournal(ctx, journal); err != nil {
 		return err
 	}
-	if op.Status == string(sessioncheckpoint.PhaseFilesApplied) || journal.Phase == sessioncheckpoint.PhaseFilesApplied {
+	if op.Status == store.RewindFilesApplied || journal.Phase == sessioncheckpoint.PhaseFilesApplied {
 		return m.completeRecoveredRewind(ctx, op, journal, checkpoint)
 	}
 	if err := journal.Rollback(); err != nil {
-		_ = m.rewindStore.SetRewindPhase(ctx, op.ID, "diverged", err.Error())
+		_ = m.rewindStore.SetRewindPhase(ctx, op.ID, store.RewindDiverged, err.Error())
 		return fmt.Errorf("rollback rewind %s: %w", op.ID, err)
 	}
-	if err := m.rewindStore.SetRewindPhase(ctx, op.ID, "rolled_back", "recovered interrupted rewind"); err != nil {
+	if err := m.rewindStore.SetRewindPhase(ctx, op.ID, store.RewindRolledBack, "recovered interrupted rewind"); err != nil {
 		return fmt.Errorf("resolve rewind %s: %w", op.ID, err)
 	}
 	return nil
@@ -316,11 +316,11 @@ func (m *Rewinds) completeRecoveredRewind(ctx context.Context, op store.RewindOp
 		return err
 	}
 	if err := journal.VerifyTargets(); err != nil {
-		_ = m.rewindStore.SetRewindPhase(ctx, op.ID, "diverged", err.Error())
+		_ = m.rewindStore.SetRewindPhase(ctx, op.ID, store.RewindDiverged, err.Error())
 		return fmt.Errorf("verify rewind %s: %w", op.ID, err)
 	}
-	if op.Status != string(sessioncheckpoint.PhaseFilesApplied) {
-		if err := m.rewindStore.SetRewindPhase(ctx, op.ID, string(sessioncheckpoint.PhaseFilesApplied), ""); err != nil {
+	if op.Status != store.RewindFilesApplied {
+		if err := m.rewindStore.SetRewindPhase(ctx, op.ID, store.RewindFilesApplied, ""); err != nil {
 			return fmt.Errorf("advance rewind %s: %w", op.ID, err)
 		}
 	}

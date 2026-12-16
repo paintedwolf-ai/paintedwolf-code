@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/report"
 )
 
@@ -46,7 +47,7 @@ func AssertReportInput(t testing.TB, input report.ReportInput) {
 			requireNonEmpty(t, field+".value", f.Value)
 			// The reserved citation channels are not schema members; projecting
 			// one as a field prints a raw record where a value belongs.
-			if f.Name == "cited_evidence" || f.Name == "cited_urls" {
+			if evidence.IsCitationChannel(f.Name) {
 				t.Fatalf("%s.name = %q: a reserved citation channel is not a verdict field", field, f.Name)
 			}
 		}

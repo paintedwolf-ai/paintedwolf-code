@@ -32,7 +32,7 @@ import {
   type SharedComposerDocument,
 } from "./shared-composer-document.ts";
 import { windowViewId } from "../../platform/windows/window-subject.ts";
-import { composerAttachmentCapabilities } from "./composer-attachments.ts";
+import { composerAttachmentCapabilities, isByteAttachment } from "./composer-attachments.ts";
 import { INLINE_TEXT_TOO_LARGE_MESSAGE, inlineTextWithinLimit } from "./large-text-paste.ts";
 
 type StageResult = { ok: true } | { ok: false; reason: string };
@@ -117,9 +117,11 @@ export async function acquireComposerDocumentLease(
   }
 }
 
+/** The project a reference chip belongs to; payload bytes belong to no project. */
 function referenceProject(
   attachment: ComposerPendingAttachment,
 ): string | undefined {
+  if (isByteAttachment(attachment)) return undefined;
   switch (attachment.kind) {
     case "path-file":
     case "path-folder":
@@ -127,9 +129,8 @@ function referenceProject(
     case "external-folder":
     case "artifact":
     case "search-hit":
+    case "secret":
       return attachment.projectId.trim();
-    default:
-      return undefined;
   }
 }
 

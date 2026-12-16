@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/google/uuid"
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -80,7 +81,8 @@ func TestMessageNavigationUsesWorkerTree(t *testing.T) {
 		Roots: []workspace.JobMetaRoot{{ID: rootID, Label: proj.Roots[0].Label, Path: primary, IsPrimary: true}}, SnapshotComplete: true,
 	}))
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
-		Prompt: "fixture", Brief: "fixture", ProjectID: proj.ID, ParentSessionID: sess.ID,
+		AgentType: "implementer",
+		Prompt:    "fixture", Brief: "fixture", ProjectID: proj.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary, WorkspaceRoot: branch,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
@@ -132,13 +134,15 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 		d.Core.Projects = project.NewSQLRegistry(database)
 		d.Workflow.Workers = queue
 	})
-	srv.Admin.SessionAdmin.Navigation.WorkerWorkspaces = workerworkspace.New(workerworkspace.Dependencies{
+	workspaces := workerworkspace.New(workerworkspace.Dependencies{
 		Database: database,
 		Sessions: srv.Admin.SessionAdmin.Navigation.SessionStore,
 		Workers:  queue,
 		Branches: branchCounter,
 		Projects: srv.Sources.Workspace.ProjectRegistry,
 	})
+	srv.Admin.SessionAdmin.Navigation.WorkerWorkspaces = workspaces
+	srv.Admin.SessionAdmin.WorkerWorkspaces.Workspaces = workspaces
 
 	proj := contractfixture.CreateProjectForTest(t, srv, primary)
 	rootID := proj.Roots[0].ID
@@ -154,7 +158,8 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	}))
 
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
-		Prompt: "w", Brief: "w", ProjectID: proj.ID, ParentSessionID: sess.ID,
+		AgentType: "implementer",
+		Prompt:    "w", Brief: "w", ProjectID: proj.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary, WorkspaceRoot: branch,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
@@ -163,7 +168,8 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	expectedKey := workeridentity.WorkspaceKey(proj.ID, "", jobID)
 
 	goneJobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
-		Prompt: "g", Brief: "g", ProjectID: proj.ID, ParentSessionID: sess.ID,
+		AgentType: "implementer",
+		Prompt:    "g", Brief: "g", ProjectID: proj.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary, WorkspaceRoot: goneBranch,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
@@ -171,7 +177,8 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	workertest.BindBranch(t, database, goneJobID, goneBranch)
 
 	sharedJobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
-		Prompt: "s", Brief: "s", ProjectID: proj.ID, ParentSessionID: sess.ID,
+		AgentType: "repo-researcher",
+		Prompt:    "s", Brief: "s", ProjectID: proj.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary,
 		Scope:         &wire.TaskScope{Mode: wire.TaskScopeModeRead, Paths: []string{"."}},
 	})
@@ -218,6 +225,8 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	if bulk.References[1].Status != wire.NavigationMissing {
 		t.Fatalf("bulk ref-1 (primary-only) = %+v, want missing (no fallback to project trunk)", bulk.References[1])
 	}
+
+	checkJobWorkspaceNavigation(t, srv, sess.ID, jobID, sharedJobID, bulk)
 
 	// 2. Evict worker tree with a retained checkpoint (cleared). Single-reference activation
 	// revalidates without persisting and reports workspace_cleared with zero rebuilds.
@@ -268,5 +277,31 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	// 5. Zero rebuilds throughout navigation resolution and link activation.
 	if got := branchCounter.calls.Load(); got != 0 {
 		t.Fatalf("navigation called EnsureWorkerBranch %d times, want 0", got)
+	}
+}
+
+func checkJobWorkspaceNavigation(t *testing.T, srv http.Handler, sessionID, jobID, sharedJobID string, bulk wire.MessageNavigationResponse) {
+	t.Helper()
+	getJobWorkspace := func(job string) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/sessions/"+sessionID+"/workers/"+job+"/workspace", nil))
+		return rec
+	}
+	jobRec := getJobWorkspace(jobID)
+	var jobWorkspace wire.WorkerWorkspaceDescriptor
+	if jobRec.Code != http.StatusOK || json.Unmarshal(jobRec.Body.Bytes(), &jobWorkspace) != nil ||
+		jobWorkspace.WorkspaceKey != bulk.References[0].WorkspaceKey || jobWorkspace.Incarnation != bulk.References[0].Incarnation {
+		t.Fatalf("GET job workspace = %d %s, want the navigation key %q and incarnation %q", jobRec.Code, jobRec.Body.String(), bulk.References[0].WorkspaceKey, bulk.References[0].Incarnation)
+	}
+	for _, job := range []string{sharedJobID, uuid.NewString()} {
+		rec := getJobWorkspace(job)
+		var apiErr wire.ErrorResponse
+		if rec.Code != http.StatusNotFound || json.Unmarshal(rec.Body.Bytes(), &apiErr) != nil || apiErr.Code != wire.ApiErrorCodeWorkerWorkspaceNotFound {
+			t.Fatalf("GET job workspace for %s = %d %s, want worker_workspace_not_found", job, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := getJobWorkspace("not-a-uuid"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("GET job workspace with a malformed job = %d, want 400", rec.Code)
 	}
 }

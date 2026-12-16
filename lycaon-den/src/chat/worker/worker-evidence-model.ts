@@ -4,12 +4,14 @@ import type {
   WorkerSummaryMeta,
   WorkerTask,
 } from "../../api/types.ts";
+import { isWorkerStatusUnsuccessful } from "../../api/vocab-groups.generated.ts";
 import { citationGroundingPresent } from "../grounding/citation-grounding-model.ts";
 import { matchesWorkerIdentity, workerJobRef } from "./worker-identity.ts";
 import {
   workerFailureDisplay,
   workerFailureStatusLines,
 } from "./worker-failure-model.ts";
+import { WORKER_STATUS } from "../../api/vocab.generated.ts";
 
 export type WorkerEvidenceOutcome = "traced" | "partial" | "evidence_optional" | "pending" | "failed";
 
@@ -50,10 +52,10 @@ export function workerReviewedResultHandle(
 function workerStillRunning(worker?: WorkerTask): boolean {
   if (!worker) return false;
   return (
-    worker.status === "running" ||
-    worker.status === "pending" ||
-    worker.status === "waiting" ||
-    worker.status === "held"
+    worker.status === WORKER_STATUS.RUNNING ||
+    worker.status === WORKER_STATUS.PENDING ||
+    worker.status === WORKER_STATUS.WAITING ||
+    worker.status === WORKER_STATUS.HELD
   );
 }
 
@@ -98,7 +100,7 @@ export function buildWorkerEvidenceFallbackView(
   const grounding = resolveCitationGrounding(meta, worker, jobId);
   if (citationGroundingPresent(grounding)) return undefined;
 
-  if (worker?.status === "failed" || worker?.status === "canceled") {
+  if (isWorkerStatusUnsuccessful(worker?.status)) {
     const failure = workerFailureDisplay(worker);
     return {
       jobId,

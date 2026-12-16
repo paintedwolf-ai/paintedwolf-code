@@ -61,11 +61,11 @@ func intentHasSettledCloseout(history []api.Message) bool {
 		m := history[i]
 		if m.Role == api.MessageRoleAssistant && m.Visibility == api.MessageVisibilityTranscript {
 			switch {
+			case m.DraftStatus == api.DraftStatusStep:
+				// A later tool step reopens the intent.
+				lastCloseout = -1
 			case isCloseoutAnswer(m):
 				lastCloseout = i
-			case len(m.ToolCalls) > 0:
-				// A later tool step, such as ask_user, reopens the intent.
-				lastCloseout = -1
 			}
 		}
 		if m.WorkerSummary != nil {
@@ -76,11 +76,7 @@ func intentHasSettledCloseout(history []api.Message) bool {
 }
 
 // isCloseoutAnswer reports a completion report or a committed prose draft.
-// Retried tool steps also commit as drafts; their tool calls await results.
 func isCloseoutAnswer(m api.Message) bool {
-	if len(m.ToolCalls) > 0 {
-		return false
-	}
 	return m.Kind == api.MessageKindCompletionReport ||
 		(m.Kind == api.MessageKindDraft && m.DraftStatus == api.DraftStatusCommitted)
 }

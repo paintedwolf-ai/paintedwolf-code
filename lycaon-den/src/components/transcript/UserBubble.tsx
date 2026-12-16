@@ -2,11 +2,11 @@ import { useNoticesOptional } from "../../notices/notice-reporter.tsx";
 import { For, Show, createMemo, createSignal } from "solid-js";
 import { useTranscriptEntry } from "../../chat/transcript/presentation/transcript-entry.ts";
 import type { HostSecretRedactionMeta, MessageContentPart, ViewContext } from "../../api/types.ts";
-import { attachmentKindGlyph } from "../../chat/composer/composer-attachments.ts";
 import { REDACTION_FIELD_CONTENT } from "../../chat/transcript/content/redaction-spans.ts";
 import { RedactedText } from "./RedactionMark.tsx";
 import {
   projectUserMessageParts,
+  transcriptChipGlyph,
   transcriptChipTarget,
   type TranscriptAttachmentChip,
 } from "../../chat/transcript/content/user-message-parts.ts";
@@ -22,6 +22,7 @@ import { messageTimesPref } from "../../settings/chat/chat-prefs.ts";
 import { MessageTime } from "./TranscriptTimeRows.tsx";
 import type { PendingSend } from "../../chat/send/pending-sends.ts";
 import { useChatDestinationScope } from "../../chat/composer/chat-destination-scope.tsx";
+import { WORKER_WORKSPACE_STATE } from "../../api/vocab.generated.ts";
 
 export type MessageRecoveryHandlers = {
   /** The host rejects edit and rewind until the session is idle. */
@@ -93,7 +94,7 @@ export function UserBubble(props: {
     let expectedIncarnation: string | undefined;
     if (target.workspaceKey) {
       const descriptor = workerWorkspaceDescriptor(projectId, target.workspaceKey);
-      if (descriptor && descriptor.state !== "ready") {
+      if (descriptor && descriptor.state !== WORKER_WORKSPACE_STATE.READY) {
         chipNotices?.publish({
           severity: "warning",
           title: `${target.workerName ?? descriptor.worker_name ?? "Worker"} workspace unavailable`,
@@ -195,7 +196,7 @@ export function UserBubble(props: {
                         data-tip-when-clipped=".den-composer-chip-label, .den-composer-chip-detail"
                       >
                         <span class="den-composer-chip-glyph" aria-hidden="true">
-                          {attachmentKindGlyph(chip.kind)}
+                          {transcriptChipGlyph(chip.kind)}
                         </span>
                         <span class="den-composer-chip-label">{chip.label}</span>
                         <Show when={chip.detail}>
@@ -229,7 +230,7 @@ export function UserBubble(props: {
                       }}
                     >
                       <span class="den-composer-chip-glyph" aria-hidden="true">
-                        {attachmentKindGlyph(chip.kind)}
+                        {transcriptChipGlyph(chip.kind)}
                       </span>
                       <span class="den-composer-chip-label">{chip.label}</span>
                       <Show when={chip.detail}>

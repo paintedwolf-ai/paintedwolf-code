@@ -8,6 +8,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
@@ -15,40 +17,42 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func setCutoffRules(t *testing.T, rules []CutoffRule) {
+func setCutoffRules(t *testing.T, rules []modelinfo.CutoffRule) {
 	t.Helper()
-	prev := activeModelCutoffRules()
-	SetModelCutoffRules(rules)
-	t.Cleanup(func() { SetModelCutoffRules(prev) })
+	providerprofile.PublishCatalogRules(nil, nil, rules, nil)
+	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
 }
 
-func TestResolveModelCutoffFirstMatchWins(t *testing.T) {
-	setCutoffRules(t, []CutoffRule{
-		{Match: []string{"kimi-k2p7"}, Cutoff: "2025-10"},
-		{Match: []string{"kimi"}, Cutoff: "2025-04"},
+func TestResolveModelCutoffExactAndLongestPrefixWins(t *testing.T) {
+	setCutoffRules(t, []modelinfo.CutoffRule{
+		{Prefixes: []string{"kimi"}, Cutoff: "2025-04"},
+		{Prefixes: []string{"kimi-k2p7"}, Cutoff: "2025-10"},
 	})
-	if got := ResolveModelCutoff("accounts/fireworks/models/KIMI-K2P7-code"); got != "2025-10" {
-		t.Fatalf("cutoff = %q want specific rule (case-insensitive)", got)
+	if got := providerprofile.ActiveCatalogRules().ResolveModelCutoffFor(providerkind.ModelIDNamespaceFireworksAccount, "accounts/fireworks/models/KIMI-K2P7-code"); got != "2025-10" {
+		t.Fatalf("cutoff = %q want longest prefix rule (case-insensitive)", got)
 	}
-	if got := ResolveModelCutoff("kimi-k2-instruct"); got != "2025-04" {
-		t.Fatalf("cutoff = %q want family catch-all", got)
+	if got := providerprofile.ActiveCatalogRules().ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "kimi-k2-instruct"); got != "2025-04" {
+		t.Fatalf("cutoff = %q want shorter prefix rule", got)
 	}
-	if got := ResolveModelCutoff("gpt-oss-120b"); got != "" {
+	if got := providerprofile.ActiveCatalogRules().ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "gpt-oss-120b"); got != "" {
 		t.Fatalf("cutoff = %q want empty for unmatched model", got)
 	}
 }
 
 func TestValidateCutoffRules(t *testing.T) {
-	if err := ValidateCutoffRules([]CutoffRule{{Match: []string{"kimi"}, Cutoff: "2025-10"}}); err != nil {
+	if err := modelinfo.ValidateCutoffRules([]modelinfo.CutoffRule{{Prefixes: []string{"kimi"}, Cutoff: "2025-10"}}); err != nil {
 		t.Fatalf("valid rule rejected: %v", err)
 	}
-	if err := ValidateCutoffRules([]CutoffRule{{Cutoff: "2025-10"}}); err == nil {
-		t.Fatal("empty match list accepted")
+	if err := modelinfo.ValidateCutoffRules([]modelinfo.CutoffRule{{Cutoff: "2025-10"}}); err == nil {
+		t.Fatal("empty models and prefixes accepted")
 	}
-	if err := ValidateCutoffRules([]CutoffRule{{Match: []string{" "}, Cutoff: "2025-10"}}); err == nil {
-		t.Fatal("blank match pattern accepted")
+	if err := modelinfo.ValidateCutoffRules([]modelinfo.CutoffRule{{Prefixes: []string{" "}, Cutoff: "2025-10"}}); err == nil {
+		t.Fatal("blank prefix accepted")
 	}
-	if err := ValidateCutoffRules([]CutoffRule{{Match: []string{"kimi"}, Cutoff: "October 2025"}}); err == nil {
+	if err := modelinfo.ValidateCutoffRules([]modelinfo.CutoffRule{{LegacyMatch: []string{"kimi"}, Cutoff: "2025-10"}}); err == nil {
+		t.Fatal("legacy match accepted")
+	}
+	if err := modelinfo.ValidateCutoffRules([]modelinfo.CutoffRule{{Prefixes: []string{"kimi"}, Cutoff: "October 2025"}}); err == nil {
 		t.Fatal("non-YYYY-MM cutoff accepted")
 	}
 }
@@ -109,7 +113,7 @@ func (c *captureProvider) Models() []modelcall.ModelInfo { return []modelcall.Mo
 func (c *captureProvider) Profile() providerprofile.Profile { return providerprofile.Profile{} }
 
 func TestSummarizeInjectsTodayLine(t *testing.T) {
-	setCutoffRules(t, []CutoffRule{{Match: []string{"lite"}, Cutoff: "2025-06"}})
+	setCutoffRules(t, []modelinfo.CutoffRule{{Models: []string{"lite"}, Cutoff: "2025-06"}})
 	provider := &captureProvider{id: "lite"}
 	r := newTestRegistrySummarizer(t, provider)
 

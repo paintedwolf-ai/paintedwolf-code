@@ -3,9 +3,14 @@ package vertexexpress
 import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 )
 
 func (p *Provider) resolveRequestControls(req modelcall.CompletionRequest, model string) (cfg vertexExpressGenerationConfig) {
+	return p.resolveRequestControlsWith(req.EffectiveCatalogRules(), req, model)
+}
+
+func (p *Provider) resolveRequestControlsWith(rules *providerprofile.CatalogRules, req modelcall.CompletionRequest, model string) (cfg vertexExpressGenerationConfig) {
 	defer func() {
 		if req.AttemptBudget == nil {
 			return
@@ -13,12 +18,12 @@ func (p *Provider) resolveRequestControls(req modelcall.CompletionRequest, model
 		reducedReq := req
 		reducedReq.AttemptBudget = nil
 		reducedReq.ReasoningRecovery = true
-		reduced := p.resolveRequestControls(reducedReq, model)
+		reduced := p.resolveRequestControlsWith(rules, reducedReq, model)
 		req.RecordBudget(cfg.MaxOutputTokens, cfg.ThinkingConfig, reduced.ThinkingConfig)
 	}()
 
 	entry, _ := p.ModelEntry(model)
-	mt := modelcall.ResolveModelThinking(p.profile, entry, model)
+	mt := modelcall.ResolveModelThinkingWith(rules, p.profile, entry, model)
 	strict := req.ReduceReasoning()
 	level := modelcall.ResolveThinkLevel(req, entry.ReasoningEffort, strict)
 	maxTokens := modelcall.CompletionTokenLimit(req, entry.MaxTokens, vertexExpressDefaultMaxTokens, level, mt.Style != modelinfo.ThinkStyleNone)
@@ -42,7 +47,7 @@ func (p *Provider) resolveRequestControls(req modelcall.CompletionRequest, model
 	}
 	if mt.Style == modelinfo.ThinkStyleBudgetTokens {
 		if level == modelcall.ThinkOff && strict {
-			capabilities := modelcall.ResolveThinkingCapabilities(p.profile, entry, model)
+			capabilities := modelcall.ResolveThinkingCapabilitiesWith(rules, p.profile, entry, model)
 			budget := 1024
 			if capabilities.Budget != nil {
 				budget = capabilities.Budget.Min

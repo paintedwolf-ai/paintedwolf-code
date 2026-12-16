@@ -1,0 +1,9 @@
+# WatchDeliveryState: stored in watch_deliveries.state.
+name: WatchDeliveryState
+go_package: lycaon/internal/db
+go_const_prefix: WatchDeliveryState
+description: The state of one watch delivery.
+values:
+  - id: reserved
+  - id: committed
+  - id: released

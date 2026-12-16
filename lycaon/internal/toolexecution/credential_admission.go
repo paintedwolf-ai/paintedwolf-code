@@ -5,6 +5,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -45,7 +46,7 @@ func admitCredentialFiles(ctx context.Context, tool string, tc tools.ToolContext
 		return nil, ctxErr
 	}
 	return &toolrejection.ToolReject{
-		Code: toolrejection.OutboundSecretScreenFailedCode,
+		Code: policycode.OutboundSecretScreenFailed,
 		Data: map[string]any{
 			"surface":     tool,
 			"fault_stage": secretmatch.FaultStageManagedSecretStore,

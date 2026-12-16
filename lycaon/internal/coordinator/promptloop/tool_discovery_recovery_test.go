@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -64,7 +65,7 @@ func TestUnknownToolRecoveryPagesAndLoadsThroughProductionLoader(t *testing.T) {
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s", Agent: "coordinator"}, Turn: tools.InvocationTurn{TurnSurfaceID: "fixture", TurnOfferedToolNames: []string{"request_tools", names[0]}, TurnToolPlan: toolsurface.Compile([]string{"request_tools"}, allowed)}}
 	loop := discoveryRecoveryLoop(t, reg, active.Active)
 	sess := &api.Session{ID: "s"}
-	rejected := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{Name: "create_file", Args: map[string]any{"payload": strings.Repeat("private", 10000)}}, tctx, "TOOL_NOT_OFFERED", nil)
+	rejected := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{Name: "create_file", Args: map[string]any{"payload": strings.Repeat("private", 10000)}}, tctx, policycode.ToolNotOffered, nil)
 	tr := toolrejection.AsToolReject(rejected)
 	page, ok := tr.Data["discovery"].(*turnload.Discovery)
 	if !ok || page.Total != 23 || page.NextNeed == "" || page.Status != "catalog" || page.Failure != "" {
@@ -119,7 +120,7 @@ func TestUnknownToolRecoveryPagesAndLoadsThroughProductionLoader(t *testing.T) {
 		}
 	}
 	withEscalation := *rejected
-	withEscalation.Facts = rejected.Facts.Merge(guidance.ToolResultFacts{}.WithFeedback("REPEATED_REJECTION", map[string]any{"detail": strings.Repeat("x", 40<<10)}, nil))
+	withEscalation.Facts = rejected.Facts.Merge(guidance.ToolResultFacts{}.WithFeedback(policycode.ToolArgsInvalid, map[string]any{"detail": strings.Repeat("x", 40<<10)}, nil))
 	escalated := loop.Tools.toolRejectMessage("create_file", "call", "assistant", nil, &withEscalation)
 	if escalated.ToolResult.Feedback[0].Code != "TOOL_NOT_OFFERED" {
 		t.Fatal("escalation displaced primary recovery")
@@ -193,7 +194,7 @@ func TestUnknownToolDiscoveryGuidanceRequiresProjectedCurrentCatalog(t *testing.
 			if tc.setup != nil {
 				tc.setup(&ctx, &loop.Context.Deps, &call)
 			}
-			reject := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, call, ctx, "TOOL_NOT_OFFERED", nil)
+			reject := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, call, ctx, policycode.ToolNotOffered, nil)
 			tr := toolrejection.AsToolReject(reject)
 			page, hasPage := tr.Data["discovery"].(*turnload.Discovery)
 			if hasPage && strings.Contains(page.Instruction, "next_need") {
@@ -221,13 +222,13 @@ func TestRetiredToolNameReportsItsCommandForms(t *testing.T) {
 	active := tools.NewMemoryActivation()
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s", Agent: "coordinator"}, Turn: tools.InvocationTurn{TurnSurfaceID: "fixture", TurnOfferedToolNames: []string{"command", "request_tools"}, TurnToolPlan: toolsurface.Compile([]string{"command", "request_tools"}, nil)}}
 	loop := discoveryRecoveryLoop(t, reg, active.Active)
-	rejected := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, api.ToolCall{Name: "read", Args: map[string]any{"path": "a"}}, tctx, "TOOL_NOT_OFFERED", nil)
+	rejected := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, api.ToolCall{Name: "read", Args: map[string]any{"path": "a"}}, tctx, policycode.ToolNotOffered, nil)
 	data := toolrejection.AsToolReject(rejected).Data
 	forms, _ := data["tool_command_forms"].([]string)
 	if data["tool_retired_to_command"] != true || !slices.Contains(forms, "cat") || data["tool_loadable"] != false {
 		t.Fatalf("retired facts = %+v", data)
 	}
-	current := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, api.ToolCall{Name: "task"}, tctx, "TOOL_NOT_OFFERED", nil)
+	current := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, api.ToolCall{Name: "task"}, tctx, policycode.ToolNotOffered, nil)
 	if _, retired := toolrejection.AsToolReject(current).Data["tool_retired_to_command"]; retired {
 		t.Fatal("a current tool was reported as retired")
 	}

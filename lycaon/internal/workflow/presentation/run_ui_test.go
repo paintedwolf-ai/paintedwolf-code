@@ -203,8 +203,11 @@ func TestApplyAutoApproveEffectsSkipsApproval(t *testing.T) {
 		"research_depth": "none",
 		"auto_approve":   "true",
 	})
-	vars = runstate.ApplyAutoApproveEffects(vars, plan)
-	if !conditions.DotPathTruthy(vars, "phase_skipped.approve") {
-		t.Fatalf("auto_approve must skip approval; vars=%v", vars)
+	vars, err = runstate.ApplyAutoApproveEffects(vars, plan)
+	testutil.FailErr(t, "ApplyAutoApproveEffects", err)
+	for _, def := range plan.PhaseDefs {
+		if (def.HumanApproval != nil) != conditions.DotPathTruthy(vars, "phase_skipped."+def.ID) {
+			t.Fatalf("phase %s: auto_approve skips exactly the human approval phases; vars=%v", def.ID, vars)
+		}
 	}
 }

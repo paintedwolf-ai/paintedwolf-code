@@ -241,18 +241,53 @@ fn valid_id(value: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | ':'))
 }
 
-fn validate_seed(seed: &ComposerDocumentSeed) -> Result<(), String> {
+#[derive(Debug, PartialEq, Eq)]
+enum SharedComposerError {
+    CrossProjectReference,
+    Message(String),
+}
+
+impl std::fmt::Display for SharedComposerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::CrossProjectReference => {
+                f.write_str("shared composer reference belongs to another project")
+            }
+            Self::Message(msg) => f.write_str(msg),
+        }
+    }
+}
+
+impl From<String> for SharedComposerError {
+    fn from(msg: String) -> Self {
+        Self::Message(msg)
+    }
+}
+
+impl From<&str> for SharedComposerError {
+    fn from(msg: &str) -> Self {
+        Self::Message(msg.to_owned())
+    }
+}
+
+impl From<SharedComposerError> for String {
+    fn from(err: SharedComposerError) -> Self {
+        err.to_string()
+    }
+}
+
+fn validate_seed(seed: &ComposerDocumentSeed) -> Result<(), SharedComposerError> {
     if !valid_id(&seed.project_id) || !valid_id(&seed.session_id) {
         return Err("invalid shared composer document identity".into());
     }
     validate_attachments(&seed.project_id, &seed.attachments)?;
-    validate_content(&seed.draft, &seed.attachments)
+    validate_content(&seed.draft, &seed.attachments).map_err(SharedComposerError::Message)
 }
 
 fn validate_attachments(
     project_id: &str,
     attachments: &[ComposerAttachment],
-) -> Result<(), String> {
+) -> Result<(), SharedComposerError> {
     for attachment in attachments {
         if !valid_id(&attachment.id)
             || attachment.name.trim().is_empty()
@@ -263,7 +298,7 @@ fn validate_attachments(
         if attachment.kind.is_project_reference()
             && attachment.project_id.as_deref() != Some(project_id)
         {
-            return Err("shared composer reference belongs to another project".into());
+            return Err(SharedComposerError::CrossProjectReference);
         }
         if matches!(
             attachment.kind,
@@ -483,7 +518,7 @@ fn apply_mutation_in_map(
     seed: ComposerDocumentSeed,
     attachments: Vec<ComposerAttachment>,
     draft_prefill: Option<String>,
-) -> Result<SharedComposerDocument, String> {
+) -> Result<SharedComposerDocument, SharedComposerError> {
     validate_seed(&seed)?;
     validate_attachments(&seed.project_id, &attachments)?;
     if draft_prefill
@@ -520,7 +555,8 @@ pub fn apply_shared_composer_document_mutation(
         let mut documents = DOCUMENTS
             .lock()
             .map_err(|_| "shared composer document lock poisoned".to_string())?;
-        apply_mutation_in_map(&mut documents, seed, attachments, draft_prefill)?
+        apply_mutation_in_map(&mut documents, seed, attachments, draft_prefill)
+            .map_err(|e| e.to_string())?
     };
     emit_document(&app, &document);
     Ok(document)

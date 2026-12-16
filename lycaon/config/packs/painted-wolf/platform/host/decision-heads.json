@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "heads": [
+    {"name": "turn-load", "summary": "Turn decisions: which loadable tools a request needs and the turn kind."},
+    {"name": "unit-rank", "summary": "Unit ranking: skill cards and loadable tool schemas against a request."},
+    {"name": "code-rank", "summary": "Code ranking: files, definitions, symbols, search hits."},
+    {"name": "web-rank", "summary": "Web ranking: fetched pages and search snippets."},
+    {"name": "retention", "summary": "Optional continuation detail ranking."}
+  ]
+}
