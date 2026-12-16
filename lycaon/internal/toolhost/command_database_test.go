@@ -484,7 +484,7 @@ func TestDatabaseOutputRecoversOnlyItsOwnConsumerStop(t *testing.T) {
 	sink := &closingSink{err: fmt.Errorf("pipe: %w", commandprogram.ErrConsumerClosed)}
 	out := &databaseOutput{sink: sink}
 	_, stop := out.Write([]byte("row\n"))
-	if _, again := out.Write([]byte("more\n")); again != stop || sink.writes != 1 {
+	if _, again := out.Write([]byte("more\n")); !errors.Is(again, stop) || sink.writes != 1 {
 		t.Fatalf("write after stop: err=%v sink writes=%d", again, sink.writes)
 	}
 	foreign := &databaseOutput{sink: &closingSink{err: commandprogram.ErrConsumerClosed}}
