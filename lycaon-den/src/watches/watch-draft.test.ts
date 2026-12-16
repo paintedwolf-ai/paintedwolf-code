@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SCHEMA_BOUNDS } from "../api/schema-bounds.generated.ts";
 import { draftFromSeed, editPatch, normalizeDraft, type WatchDraft } from "./watch-draft.ts";
 import { boundFolder, prepareSelector } from "./watch-selectors.ts";
 import { resolveWatchInstant } from "./watch-instant.ts";
@@ -19,6 +20,9 @@ const seed: StandingWatchEditorSeed = {
   modelId: "override", dailyRunCap: 8, minGapMinutes: 15,
   runSpendLimitNanoUsd: 2_000_000_000, allowUnpriced: true, changedFields: new Set(),
 };
+const bounds = SCHEMA_BOUNDS.CreateStandingWatchRequest;
+const interval = SCHEMA_BOUNDS.WatchCondition.every_minutes;
+const usd = (nanoUsd: number) => (nanoUsd / 1e9).toFixed(2);
 const normalize = (changes: Partial<WatchDraft> = {}) =>
   normalizeDraft({ ...draftFromSeed(seed), ...changes }, folders, ["default"], true, now);
 const patch = (changes: Partial<WatchDraft>) => {
@@ -62,21 +66,30 @@ describe("watch writes", () => {
   });
 
   it("counts trimmed code points, validates whole numbers and computes integer cents", () => {
-    const name = "😀".repeat(80);
-    const prompt = "😀".repeat(8000);
-    expect(normalize({ name: " " + name, prompt: prompt + " ", spendUsd: "0.10", dailyRunCap: "3" }))
-      .toMatchObject({ name, prompt, run_spend_limit_nano_usd: 100_000_000, daily_run_cap: 3 });
+    const name = "😀".repeat(bounds.name.maxLength);
+    const prompt = "😀".repeat(bounds.prompt.maxLength);
+    const spend = bounds.run_spend_limit_nano_usd;
+    const { min_gap_minutes: gap, daily_run_cap: cap } = bounds;
+    expect(normalize({ name: " " + name, prompt: prompt + " ", spendUsd: usd(spend.minimum), dailyRunCap: "3" }))
+      .toMatchObject({ name, prompt, run_spend_limit_nano_usd: spend.minimum, daily_run_cap: 3 });
     expect(normalize({ name: name + "😀" })).toMatchObject({ field: "name" });
     expect(normalize({ prompt: prompt + "😀" })).toMatchObject({ field: "prompt" });
-    for (const spendUsd of ["", ".", "1.", "0.09", "1.001", "100.01", "1e2"]) {
+    const cent = 10_000_000;
+    for (const spendUsd of ["", ".", "1.", usd(spend.minimum - cent), "1.001", usd(spend.maximum + cent), "1e2"]) {
       expect(normalize({ spendUsd })).toMatchObject({ field: "spend" });
     }
-    for (const dailyRunCap of ["", "0", "1.5", "97"]) expect(normalize({ dailyRunCap })).toMatchObject({ field: "cap" });
-    for (const minGapMinutes of ["", "14", "1441"]) expect(normalize({ minGapMinutes })).toMatchObject({ field: "gap" });
-    expect(normalize({ dailyRunCap: "96", spendUsd: "100.00", minGapMinutes: "1440" })).toMatchObject({
-      run_spend_limit_nano_usd: 100_000_000_000, min_gap_minutes: 1440, daily_run_cap: 96,
+    for (const dailyRunCap of ["", String(cap.minimum - 1), "1.5", String(cap.maximum + 1)]) {
+      expect(normalize({ dailyRunCap })).toMatchObject({ field: "cap" });
+    }
+    for (const minGapMinutes of ["", String(gap.minimum - 1), String(gap.maximum + 1)]) {
+      expect(normalize({ minGapMinutes })).toMatchObject({ field: "gap" });
+    }
+    expect(normalize({
+      dailyRunCap: String(cap.maximum), spendUsd: usd(spend.maximum), minGapMinutes: String(gap.maximum),
+    })).toMatchObject({
+      run_spend_limit_nano_usd: spend.maximum, min_gap_minutes: gap.maximum, daily_run_cap: cap.maximum,
     });
-    expect(normalize({ dailyRunCap: "1" })).toMatchObject({ daily_run_cap: 1 });
+    expect(normalize({ dailyRunCap: String(cap.minimum) })).toMatchObject({ daily_run_cap: cap.minimum });
   });
 
   it("resolves unique labels without guessing detached folders or accepting escape paths", () => {
@@ -99,12 +112,12 @@ describe("watch writes", () => {
 
   it("requires a single timer mode with distinct days and times", () => {
     const timer = { id: 8, kind: "timer" as const };
-    for (const every_minutes of ["", "14", "10081", "15.5"]) {
+    for (const every_minutes of ["", String(interval.minimum - 1), String(interval.maximum + 1), "15.5"]) {
       expect(normalize({ conditions: [{ ...timer, every_minutes }] })).toMatchObject({ field: "condition-8-minutes" });
     }
-    for (const interval of [15, 10080]) {
-      expect(normalize({ conditions: [{ ...timer, every_minutes: String(interval) }] }))
-        .toMatchObject({ conditions: [{ every_minutes: interval }] });
+    for (const minutes of [interval.minimum, interval.maximum]) {
+      expect(normalize({ conditions: [{ ...timer, every_minutes: String(minutes) }] }))
+        .toMatchObject({ conditions: [{ every_minutes: minutes }] });
     }
     for (const entry of [timer, { ...timer, at: "", every_minutes: "30" }]) {
       expect(normalize({ conditions: [entry] })).toMatchObject({ field: "condition-8-mode" });

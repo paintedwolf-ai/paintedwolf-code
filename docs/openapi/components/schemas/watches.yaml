@@ -2,6 +2,7 @@ components:
   schemas:
     WatchCalendarSchedule:
       x-go-generate: true
+      x-den-bounds: true
       type: object
       required:
       - days
@@ -33,6 +34,7 @@ components:
             pattern: '^\d{2}:\d{2}$'
     WatchCondition:
       x-go-generate: true
+      x-den-bounds: true
       type: object
       required:
       - kind
@@ -647,6 +649,7 @@ components:
           type: string
     CreateStandingWatchRequest:
       x-go-generate: true
+      x-den-bounds: true
       type: object
       required:
       - name
