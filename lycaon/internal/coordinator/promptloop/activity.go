@@ -23,23 +23,6 @@ type activityLease struct {
 	finished        bool
 }
 
-func activityCallRole(role observability.CallRole) api.ActivityCallRole {
-	switch role {
-	case observability.CallRoleCoordinator:
-		return api.ActivityCallRoleCoordinator
-	case observability.CallRoleWorker:
-		return api.ActivityCallRoleWorker
-	case observability.CallRoleUtility:
-		return api.ActivityCallRoleUtility
-	case observability.CallRoleTool:
-		return api.ActivityCallRoleTool
-	case observability.CallRoleBackground:
-		return api.ActivityCallRoleBackground
-	default:
-		return ""
-	}
-}
-
 func mapPrepPhaseToLocalPhase(phase string) api.ActivityLocalPhase {
 	switch strings.TrimSpace(phase) {
 	case "turn_preparation":
@@ -89,7 +72,7 @@ func (l *turnProjection) beginActivity(
 		TurnID:     strings.TrimSpace(id.TurnID),
 		AttemptID:  strings.TrimSpace(id.AttemptID),
 		CallID:     strings.TrimSpace(id.CallID),
-		Role:       activityCallRole(id.Role),
+		Role:       id.Role.Activity(),
 	}
 	if kind == api.ActivityKindPreparingContext {
 		event.LocalPhase = api.ActivityLocalPhaseTurnPreparation

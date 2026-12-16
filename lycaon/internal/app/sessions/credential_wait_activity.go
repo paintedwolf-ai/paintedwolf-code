@@ -37,23 +37,6 @@ func newCredentialWaitActivity(index *credentialIndex, wait tools.CredentialWait
 	return &credentialWaitActivity{index: index, wait: wait, root: root}
 }
 
-func activityCallRoleFromObservability(role observability.CallRole) api.ActivityCallRole {
-	switch role {
-	case observability.CallRoleCoordinator:
-		return api.ActivityCallRoleCoordinator
-	case observability.CallRoleWorker:
-		return api.ActivityCallRoleWorker
-	case observability.CallRoleUtility:
-		return api.ActivityCallRoleUtility
-	case observability.CallRoleTool:
-		return api.ActivityCallRoleTool
-	case observability.CallRoleBackground:
-		return api.ActivityCallRoleBackground
-	default:
-		return ""
-	}
-}
-
 func stepReasonForActivity(step credentialStep) api.CredentialIndexingStepReason {
 	if step.publication != nil || step.selectedScope == scopePublicationWait || step.producerReason == reasonPublicationWait {
 		return api.CredentialIndexingStepReasonPublicationWait
@@ -90,7 +73,7 @@ func (a *credentialWaitActivity) show(ctx context.Context) {
 			TurnID:     strings.TrimSpace(id.TurnID),
 			AttemptID:  strings.TrimSpace(id.AttemptID),
 			CallID:     strings.TrimSpace(id.CallID),
-			Role:       activityCallRoleFromObservability(id.Role),
+			Role:       id.Role.Activity(),
 			LocalPhase: api.ActivityLocalPhaseCredentialWait,
 		}
 	} else {

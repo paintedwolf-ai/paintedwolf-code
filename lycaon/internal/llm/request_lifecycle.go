@@ -75,7 +75,7 @@ func (p *lifecycleProvider) start(ctx context.Context, req *modelcall.Completion
 	}
 	if id.CallID != callID {
 		role := observability.CallRoleCoordinator
-		if req.Debug.Purpose != "" && req.Debug.Purpose != "model_turn" {
+		if req.Composition == modelcall.CompositionHostUtility {
 			role = observability.CallRoleUtility
 		} else if req.Debug.ParentSessionID != "" {
 			role = observability.CallRoleWorker

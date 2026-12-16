@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // CallRole is a fixed enum identifying why a model or preparation call exists.
@@ -22,9 +23,23 @@ const (
 	CallRoleCoordinator CallRole = "coordinator"
 	CallRoleWorker      CallRole = "worker"
 	CallRoleUtility     CallRole = "utility"
-	CallRoleTool        CallRole = "tool"
 	CallRoleBackground  CallRole = "background"
 )
+
+// Activity returns the wire role of an activity lease opened by this call.
+func (r CallRole) Activity() api.ActivityCallRole {
+	switch r {
+	case CallRoleCoordinator:
+		return api.ActivityCallRoleCoordinator
+	case CallRoleWorker:
+		return api.ActivityCallRoleWorker
+	case CallRoleUtility:
+		return api.ActivityCallRoleUtility
+	case CallRoleBackground:
+		return api.ActivityCallRoleBackground
+	}
+	return ""
+}
 
 // PhaseState is the fixed lifecycle state of a traced phase.
 type PhaseState string

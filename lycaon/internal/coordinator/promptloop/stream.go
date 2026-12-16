@@ -300,7 +300,6 @@ func withTurnCallIdentity(ctx context.Context, sessionID string, isCoordinatorTu
 		AttemptID: attemptID,
 		CallID:    llmCallID,
 		Role:      callRole,
-		Purpose:   "model_turn",
 	})
 	return ctx, llmCallID, callRole, turnID, attemptID
 }
