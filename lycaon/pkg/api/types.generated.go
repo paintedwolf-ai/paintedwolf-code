@@ -9586,11 +9586,11 @@ type SettingsLimitsPatch struct {
 	MaxIterations *int `json:"max_iterations,omitempty"`
 	// Iteration cap for coordinator overlay promote surface.
 	OverlayPromoteMaxIterations *int `json:"overlay_promote_max_iterations,omitempty"`
-	// Tool results larger than this are truncated before LLM history append.
+	// Tool results larger than this are truncated before LLM history append. 0 uses the derived ceiling. A larger value is saved, but the ceiling still applies.
 	MaxToolResultBytes *int `json:"max_tool_result_bytes,omitempty"`
 	// When true (default), host may auto-prompt coordinator after worker legs.
 	CoordinatorLoop *bool `json:"coordinator_loop,omitempty"`
-	// Per workflow run cap on coordinator loop wake cycles.
+	// Per workflow run cap on coordinator loop wake cycles. 0 uses the value derived from the coordinator model's context window.
 	MaxCoordinatorLoopCycles *int `json:"max_coordinator_loop_cycles,omitempty"`
 	// Wall-clock cap (milliseconds) for one LLM stream completion, in whole seconds.
 	LLMTurnTimeoutMs *int `json:"llm_turn_timeout_ms,omitempty"`
@@ -9610,18 +9610,18 @@ type SettingsLimitsPatch struct {
 	SpendSoftStop *bool `json:"spend_soft_stop,omitempty"`
 }
 
-// SettingsLimitsResponse
+// SettingsLimitsResponse Limits in effect for the scope. GET and PATCH both return effective values: the saved preferences under the ceilings derived from the coordinator model's context window and live budget under the scope's model policy. These are the values a session on that scope without a pinned model runs under. The saved preferences themselves are kept unchanged.
 type SettingsLimitsResponse struct {
 	Scope SettingsScope `json:"scope"`
 	// Tool-loop iteration cap per prompt turn.
 	MaxIterations int `json:"max_iterations"`
 	// Iteration cap for coordinator overlay promote surface.
 	OverlayPromoteMaxIterations int `json:"overlay_promote_max_iterations"`
-	// Tool results larger than this are truncated before LLM history append.
+	// Effective size above which tool results are truncated before LLM history append. The saved preference capped at the scope's derived ceiling; the ceiling itself when the preference is 0 or unset.
 	MaxToolResultBytes int `json:"max_tool_result_bytes"`
 	// When true (default), host may auto-prompt coordinator after worker legs.
 	CoordinatorLoop *bool `json:"coordinator_loop,omitempty"`
-	// Per workflow run cap on coordinator loop wake cycles.
+	// Effective per workflow run cap on coordinator loop wake cycles. The saved preference, or the value derived for the scope when the preference is 0 or unset.
 	MaxCoordinatorLoopCycles int `json:"max_coordinator_loop_cycles,omitempty"`
 	// Wall-clock cap (milliseconds) for one LLM stream completion, in whole seconds.
 	LLMTurnTimeoutMs int `json:"llm_turn_timeout_ms"`
