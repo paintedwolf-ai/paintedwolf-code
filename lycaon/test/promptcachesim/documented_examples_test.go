@@ -187,7 +187,7 @@ func claudeMinimumCacheableTokens(t *testing.T) {
 	}
 
 	// Unknown and near-match unsourced Claude models stay explicitly unknown rather than guessing 1024.
-	for _, unknownModel := range []string{"claude-future-99", "claude-opus-4-7", "claude-opus-4-99", "claude-sonnet-4-7"} {
+	for _, unknownModel := range []string{"claude-future-99", "claude-opus-4-9", "claude-opus-4-99", "claude-sonnet-4-7"} {
 		pUnknown := sim.ResolveProfile(pol, sim.GrammarAnthropicMessages, unknownModel)
 		if pUnknown.Bounds.Known || pUnknown.Bounds.MinEligible != 0 {
 			t.Fatalf("unknown/near-match model %q should have Known=false MinEligible=0, got %+v", unknownModel, pUnknown.Bounds)
