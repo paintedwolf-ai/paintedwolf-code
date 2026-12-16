@@ -1,6 +1,7 @@
 package editordoc
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -33,5 +34,43 @@ func TestReviewedDraftRetainsPersonTextWithoutPublishing(t *testing.T) {
 	edit.OperationID = uuid.NewString()
 	if _, err := f.service.ApplyAgentEdit(ctx, edit); err == nil {
 		t.Fatal("accepted stale draft pin")
+	}
+}
+
+// Review status answers only for the operation's own project and root, after
+// its save completed or its draft was held; a retained draft needs a dirty,
+// pinned document at the reviewed revision.
+func TestReviewedEditStatusAnswersForItsOwnSettledOperation(t *testing.T) {
+	ctx := t.Context()
+	const saved = "one\n"
+	f := newAgentFixture(t, map[string]string{"a.txt": saved})
+	clean := f.open(t, "a.txt")
+	retained := agentEdit(clean, "one retained\n")
+	retained.RetainDraft, retained.ReviewedRevision = true, clean.Revision
+	retained.Pin = &ExecutionPin{Revision: clean.Revision, DiskSHA256: clean.BaseSHA256}
+	if _, err := f.service.ApplyAgentEdit(ctx, retained); !errors.Is(err, ErrRevisionConflict) || f.disk(t, "a.txt") != saved {
+		t.Fatalf("retained a draft over a clean document: %v", err)
+	}
+	if yes, settled := f.service.ReviewedEditStatus(ctx, clean.ProjectID, clean.RootID, retained.OperationID); yes || settled {
+		t.Fatal("refused draft reported as reviewed")
+	}
+	edit := agentEdit(clean, "one saved\n")
+	result, err := f.service.ApplyAgentEdit(ctx, edit)
+	testutil.FailErr(t, "save edit", err)
+	if !result.Saved || f.disk(t, "a.txt") != edit.Content {
+		t.Fatalf("agent edit not saved: %+v", result)
+	}
+	for _, c := range []struct {
+		project, root, id string
+		want              bool
+	}{
+		{clean.ProjectID, clean.RootID, edit.OperationID, true},
+		{uuid.NewString(), clean.RootID, edit.OperationID, false},
+		{clean.ProjectID, uuid.NewString(), edit.OperationID, false},
+		{clean.ProjectID, clean.RootID, uuid.NewString(), false},
+	} {
+		if yes, settled := f.service.ReviewedEditStatus(ctx, c.project, c.root, c.id); yes != c.want || settled != c.want {
+			t.Errorf("status for %+v = %v, %v; want %v", c, yes, settled, c.want)
+		}
 	}
 }
