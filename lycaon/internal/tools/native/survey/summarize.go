@@ -32,7 +32,8 @@ type SummarizeTool struct {
 	Caps     summarize.Caps
 	Catalog  *sourcecatalog.Catalog
 	// Rerank blends the decision engine into the pack's task-ranked lists.
-	Rerank decide.Reranker
+	Rerank     decide.Reranker
+	treeOpener summaryTreeOpener
 }
 
 type summarizeAnchor struct {
@@ -232,6 +233,9 @@ func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx
 	defer reads.Close()
 	reads.Observe(in.Observe)
 	gatherer := newSummarizeGatherer(t.Boundary, reads, t.Caps, tctx, t.Catalog, rerank)
+	if t.treeOpener != nil {
+		gatherer.access.trees = t.treeOpener
+	}
 	defer gatherer.trees.closeTrees()
 	engine := summarize.NewEngine(gatherer, t.Caps)
 	engine.Outliner = gatherer.sources
