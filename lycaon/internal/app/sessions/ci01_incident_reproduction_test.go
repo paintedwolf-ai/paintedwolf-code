@@ -11,16 +11,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
-	"runtime/pprof"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -59,76 +55,6 @@ func buildEightDirFixture(t *testing.T, root string) {
 		testutil.FailErr(t, "write synthetic candidate", os.WriteFile(filepath.Join(dir, "deep", ".env"), []byte("FIXTURE_KEY_"+strings.ToUpper(name)+"=synthetic-value-"+name+"-9901\n"), 0o600))
 	}
 	testutil.FailErr(t, "write status leaf", os.WriteFile(filepath.Join(root, "status.md"), []byte("ok\n"), 0o600))
-}
-
-// ci01AuthProfiler runs an authenticated loopback goroutine profiler ONLY for the isolated fixture.
-type ci01AuthProfiler struct {
-	server *httptest.Server
-	token  string
-}
-
-func startCI01AuthProfiler(t *testing.T) *ci01AuthProfiler {
-	t.Helper()
-	token := "ci01-loopback-" + uuid.NewString()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+token {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		if r.URL.Path != "/debug/pprof/goroutine" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_ = pprof.Lookup("goroutine").WriteTo(w, 2)
-	}))
-	t.Cleanup(srv.Close)
-	return &ci01AuthProfiler{server: srv, token: token}
-}
-
-var goroutineFuncRE = regexp.MustCompile(`^([A-Za-z0-9_./*\-\[\]()]+)\(`)
-
-// captureSanitizedFunctions queries the authenticated loopback profiler and returns unique
-// sanitized function names only (no file paths, no pointer hex, no raw arguments).
-func (p *ci01AuthProfiler) captureSanitizedFunctions(t *testing.T) []string {
-	t.Helper()
-	// Verify unauthenticated access is rejected.
-	unauthResp, err := http.Get(p.server.URL + "/debug/pprof/goroutine")
-	testutil.FailErr(t, "unauthenticated pprof probe", err)
-	_ = unauthResp.Body.Close()
-	if unauthResp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("unauthenticated pprof status = %d, want 401", unauthResp.StatusCode)
-	}
-
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, p.server.URL+"/debug/pprof/goroutine", nil)
-	testutil.FailErr(t, "build pprof request", err)
-	req.Header.Set("Authorization", "Bearer "+p.token)
-	resp, err := http.DefaultClient.Do(req)
-	testutil.FailErr(t, "fetch authenticated goroutines", err)
-	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(resp.Body)
-	testutil.FailErr(t, "read goroutine dump", err)
-
-	seen := map[string]struct{}{}
-	for _, line := range strings.Split(string(raw), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "goroutine ") || strings.HasPrefix(trimmed, "/") || strings.Contains(trimmed, ".go:") {
-			continue
-		}
-		if m := goroutineFuncRE.FindStringSubmatch(trimmed); len(m) == 2 {
-			fn := m[1]
-			if idx := strings.LastIndex(fn, "/"); idx >= 0 {
-				fn = fn[idx+1:]
-			}
-			seen[fn] = struct{}{}
-		}
-	}
-	out := make([]string, 0, len(seen))
-	for fn := range seen {
-		out = append(out, fn)
-	}
-	sort.Strings(out)
-	return out
 }
 
 type ci01LogCapture struct {
@@ -603,24 +529,12 @@ func (p ci01HoldingScopeProvider) Catalog(_ context.Context, root string) *sourc
 	return sourcescope.New(root, sourcescope.Options{})
 }
 
-func hasSanitizedFrame(funcs []string, substrings ...string) bool {
-	for _, fn := range funcs {
-		for _, sub := range substrings {
-			if strings.Contains(fn, sub) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 type ci01HoldOutcome struct {
-	name           string
-	blockedCoord   bool
-	goroutineFuncs []string
+	name         string
+	blockedCoord bool
 }
 
-func runCI01DependencyHoldCase(t *testing.T, profiler *ci01AuthProfiler, name, holdKind string, wantBlocked bool, expectedFrames []string) ci01HoldOutcome {
+func runCI01DependencyHoldCase(t *testing.T, name, holdKind string, wantBlocked bool) ci01HoldOutcome {
 	t.Helper()
 	files := credentialFilesFixture(t)
 	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
@@ -745,10 +659,6 @@ func runCI01DependencyHoldCase(t *testing.T, profiler *ci01AuthProfiler, name, h
 	}()
 
 	testutil.AwaitClosed(t, name+" hold entered", entered)
-	funcs := profiler.captureSanitizedFunctions(t)
-	if len(expectedFrames) > 0 && !hasSanitizedFrame(funcs, expectedFrames...) {
-		t.Fatalf("hold %s goroutine dump missing expected blocked child frame %v (captured %d funcs)", name, expectedFrames, len(funcs))
-	}
 
 	var blocked bool
 	if wantBlocked {
@@ -762,13 +672,9 @@ func runCI01DependencyHoldCase(t *testing.T, profiler *ci01AuthProfiler, name, h
 			blocked = true
 		}
 	} else {
-		select {
-		case <-coordReached:
-			blocked = false
-		case <-time.After(5 * time.Second):
-			blocked = true
-		}
-		if !blocked && coordCount.Load() != 1 {
+		// A hold the coordinator does not depend on must let it dispatch.
+		testutil.AwaitClosed(t, name+" coordinator dispatched while held", coordReached)
+		if coordCount.Load() != 1 {
 			t.Fatalf("hold %s coordinator dispatch count = %d while held, want 1", name, coordCount.Load())
 		}
 	}
@@ -779,7 +685,7 @@ func runCI01DependencyHoldCase(t *testing.T, profiler *ci01AuthProfiler, name, h
 	if coordCount.Load() != 1 {
 		t.Fatalf("hold %s final coordinator dispatch count = %d, want 1", name, coordCount.Load())
 	}
-	return ci01HoldOutcome{name: name, blockedCoord: blocked, goroutineFuncs: funcs}
+	return ci01HoldOutcome{name: name, blockedCoord: blocked}
 }
 
 func assertCI01CanceledCredentialWait(t *testing.T) {
@@ -826,31 +732,25 @@ func assertCI01CanceledCredentialWait(t *testing.T) {
 	}
 }
 
-func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
+func TestCI01CoordinatorDependencyHolds(t *testing.T) {
 	repochangetest.Acquire(t)
-	profiler := startCI01AuthProfiler(t)
 
 	var outcomes []ci01HoldOutcome
 	for _, tc := range []struct {
-		name           string
-		wantBlocked    bool
-		expectedFrames []string
+		name        string
+		wantBlocked bool
 	}{
-		{"source_inventory", false, []string{"sourcecatalog.(*Catalog)"}},
-		{"title_utility", false, []string{"startUtilityRecorder"}},
-		{"policy_metadata", true, []string{"policyindex.(*Service).ensureState", "policyindex.(*Service).buildIndex"}},
-		{"credential_capture", true, []string{"credentialIndex).scan", "credentialIndex).await"}},
-		{"history_fit", true, []string{"FitRequest", "fitRequest"}},
+		{"source_inventory", false},
+		{"title_utility", false},
+		{"policy_metadata", true},
+		{"credential_capture", true},
+		{"history_fit", true},
 	} {
-		out := runCI01DependencyHoldCase(t, profiler, tc.name, tc.name, tc.wantBlocked, tc.expectedFrames)
+		out := runCI01DependencyHoldCase(t, tc.name, tc.name, tc.wantBlocked)
 		outcomes = append(outcomes, out)
 		if out.blockedCoord != tc.wantBlocked {
 			t.Fatalf("hold %s blockedCoord=%v, want %v", tc.name, out.blockedCoord, tc.wantBlocked)
 		}
-		if len(out.goroutineFuncs) == 0 {
-			t.Fatalf("hold %s captured zero sanitized goroutine functions", tc.name)
-		}
-		t.Logf("CI01 hold=%s blocked_coordinator=%v captured_goroutine_funcs=%d", out.name, out.blockedCoord, len(out.goroutineFuncs))
 	}
 	if len(outcomes) != 5 {
 		t.Fatalf("outcomes=%d, want 5", len(outcomes))

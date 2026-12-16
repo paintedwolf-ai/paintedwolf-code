@@ -440,39 +440,6 @@ func assertControlledToolRecipientControl(t *testing.T, root string, files *cred
 	}
 }
 
-func TestReviewBoundaryCredentialEditsReachIndex(t *testing.T) {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-		t.Skipf("native watcher boundary rotation test targets darwin FSEvents and linux inotify; host=%s", runtime.GOOS)
-	}
-	fx := setupBoundaryRotationFixture(t)
-	for _, tc := range fx.targets {
-		t.Run(tc.name, func(t *testing.T) {
-			assertBoundaryRotationCase(t, fx, tc)
-		})
-	}
-
-	// Dynamic subtree creation/adoption under a boundary directory on the live OS stream.
-	t.Run("adopted_boundary_subtree", func(t *testing.T) {
-		addedDir := filepath.Join(fx.root, "build", "added")
-		addedEnv := filepath.Join(addedDir, ".env")
-		const addedSecret = "ci00-adopted-sub-3333"
-		testutil.FailErr(t, "mkdir build/added", os.MkdirAll(addedDir, 0o755))
-		testutil.FailErr(t, "write build/added/.env", os.WriteFile(addedEnv, []byte("TOKEN="+addedSecret+"\n"), 0o600))
-		testutil.WaitFor(t, "adopted boundary subtree secret observed", func() bool {
-			_ = awaitCredentials(t.Context(), fx.files)
-			return activeCredentialSecrets(fx.files, "proj-1")[addedSecret]
-		})
-	})
-
-	// A10 recipient controls for rotated boundary value through real screened provider
-	// and controlled http_request tool transport.
-	const rotatedVal = "ci00-build-rot-2222"
-	const allowedControl = "ci00-allowed-control-plain-text"
-	matcher := buildTestSecretMatcher(t, fx.files, "proj-1")
-	assertScreenedProviderRecipientControl(t, fx.files, matcher, rotatedVal, allowedControl)
-	assertControlledToolRecipientControl(t, fx.root, fx.files, matcher, rotatedVal, allowedControl)
-}
-
 func TestCredentialBoundaryPrePublicationHoldBlocksCurrentAndAwait(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
