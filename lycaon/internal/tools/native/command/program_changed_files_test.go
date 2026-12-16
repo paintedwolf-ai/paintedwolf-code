@@ -179,9 +179,6 @@ func TestChangedFilesOverflowListIsRetainedInFirstSeenOrderAndSessionScoped(t *t
 	if budget := CommandOutputBudget(f.run.tc.Host.ModelContextWindow); len(encoded) > budget {
 		t.Fatalf("receipt %d bytes exceeds budget %d", len(encoded), budget)
 	}
-	if f.out.SourceContext == nil || !f.out.SourceContext.Truncated {
-		t.Fatalf("overflow did not mark SourceContext truncated: %+v", f.out.SourceContext)
-	}
 
 	reads := projectpaths.NewReadSession(nil, f.run.tc)
 	defer reads.Close()
@@ -266,8 +263,8 @@ func TestChangedFilesThatCannotBeListedWholeStateTheirPrefixWithoutAList(t *test
 		if fitted.ChangedFilesPath != "" || !fitted.ChangedFilesTruncated || fitted.OmittedChangedFiles != 5 || len(fitted.ChangedFiles) != 20 {
 			t.Fatalf("receipt = %+v, want 20 inline, 5 omitted, truncated, no list", fitted)
 		}
-		if f.out.SourceContext == nil || !f.out.SourceContext.Truncated {
-			t.Fatalf("expected SourceContext.Truncated, got %+v", f.out.SourceContext)
+		if f.out.SourceContext == nil || f.out.SourceContext.Truncated || len(f.out.SourceContext.Locations) != 20 {
+			t.Fatalf("receipt fitting changed the navigation context: %+v", f.out.SourceContext)
 		}
 		if _, err := os.Stat(f.listFile()); !os.IsNotExist(err) {
 			t.Fatalf("an incomplete list was published: %v", err)

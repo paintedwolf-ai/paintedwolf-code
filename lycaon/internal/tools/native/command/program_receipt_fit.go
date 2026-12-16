@@ -21,6 +21,7 @@ type receiptFacts struct {
 	sourceWindow  *hostcmd.SourceWindow
 	drafts        toolcontract.LaunchDrafts
 	resultVersion int
+	unlisted      []string
 	// verified reserves the verification verdict a settled verification run
 	// states after publication.
 	verified bool
@@ -32,6 +33,7 @@ func (f receiptFacts) apply(out *ProgramOutcome) {
 	out.SourceWindow = f.sourceWindow
 	out.LaunchDrafts = f.drafts
 	out.ResultVersion = f.resultVersion
+	out.UnlistedEffects = f.unlisted
 }
 
 // reserveVerification states the widest verdict a verification run can
@@ -146,16 +148,11 @@ func shrinkStreamWindows(ctx context.Context, run *programRun, staged screenedPr
 }
 
 // applyChangedFiles states the fitted changed files on the delivered receipt.
-// A list the receipt does not carry whole also truncates the call's source
-// context, which lists the same files.
-func applyChangedFiles(run *programRun, out, fitted ProgramOutcome, files changedFiles) ProgramOutcome {
+func applyChangedFiles(out, fitted ProgramOutcome) ProgramOutcome {
 	out.ChangedFiles = fitted.ChangedFiles
 	out.OmittedChangedFiles = fitted.OmittedChangedFiles
 	out.ChangedFilesPath = fitted.ChangedFilesPath
 	out.ChangedFilesTruncated = fitted.ChangedFilesTruncated
-	if (out.ChangedFilesTruncated || len(out.ChangedFiles) < len(files.paths)) && run.tc.Effects.Out != nil {
-		run.tc.Effects.Out.TruncateSourceContext()
-	}
 	return out
 }
 

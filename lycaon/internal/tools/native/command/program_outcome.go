@@ -16,6 +16,10 @@ type ProgramBackgroundJob struct {
 	OutputCursor  int64                 `json:"output_cursor"`
 }
 
+// UnlistedExternalProcessWrites marks writes made by an external process the
+// program launched; the host lists only the file changes its own operations made.
+const UnlistedExternalProcessWrites = "external_process_writes"
+
 // ProgramOutcome is the command tool's result for a settled program.
 type ProgramOutcome struct {
 	ResultVersion            int                              `json:"result_version,omitempty"`
@@ -43,7 +47,10 @@ type ProgramOutcome struct {
 	OmittedChangedFiles      int                              `json:"omitted_changed_files,omitempty"`
 	ChangedFilesPath         string                           `json:"changed_files_path,omitempty"`
 	ChangedFilesTruncated    bool                             `json:"changed_files_truncated,omitempty"`
-	NativeGaps               int                              `json:"native_gaps,omitempty"`
+	// UnlistedEffects names the kinds of file change the program may have made
+	// that changed_files does not list.
+	UnlistedEffects []string `json:"unlisted_effects,omitempty"`
+	NativeGaps      int      `json:"native_gaps,omitempty"`
 	// CPUTimeUnmeasured marks a time report whose user and sys count native
 	// operations as zero.
 	CPUTimeUnmeasured bool `json:"cpu_time_unmeasured,omitempty"`

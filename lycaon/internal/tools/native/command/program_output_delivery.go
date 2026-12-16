@@ -137,7 +137,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 			break
 		}
 	}
-	out = applyChangedFiles(run, out, fitted, files)
+	out = applyChangedFiles(out, fitted)
 	if err := r.Provenance.MarkProgramPublicationMaterialized(ctx, target.SessionID, programID); err != nil {
 		return ProgramOutcome{}, err
 	}

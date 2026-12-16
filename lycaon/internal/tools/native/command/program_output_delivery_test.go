@@ -484,7 +484,7 @@ func deliverChangedFiles(run *programRun, base ProgramOutcome, files changedFile
 	if err != nil {
 		return ProgramOutcome{}, err
 	}
-	return applyChangedFiles(run, base, fitted, files), nil
+	return applyChangedFiles(base, fitted), nil
 }
 
 func TestCommandEffectsEndToEndSessionFolderAmbiguityTrimmedFailureAndUncertain(t *testing.T) {

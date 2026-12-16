@@ -431,6 +431,9 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		drafts:        run.drafts.Unsaved(),
 		verified:      run.tc.Execution.VerificationCheck,
 	}
+	if run.window.launchedExternal() {
+		facts.unlisted = []string{UnlistedExternalProcessWrites}
+	}
 	if run.tool == "verify" {
 		facts.resultVersion = 2
 	}
