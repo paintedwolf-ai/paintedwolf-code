@@ -3,6 +3,7 @@ package anthropic
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -277,5 +280,82 @@ func TestAnthropicPhysicalLookbackBoundary19Vs20AndUnpairedOmission(t *testing.T
 	}
 	if len(wire20.Messages) == 0 || len(wire20.Messages[0].Content) == 0 || wire20.Messages[0].Content[0].CacheControl == nil {
 		t.Fatalf("physical dist=20: expected surviving bridge cache_control on h-1 (wire message 0), got %+v", wire20.Messages)
+	}
+}
+
+func TestStablePrefixPlacementAcrossWindowChanges(t *testing.T) {
+	const model = "fixture"
+	for slots := 2; slots <= providerwire.AnthropicExplicitBreakpointLimit; slots++ {
+		for _, compacted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%d/compacted=%t", slots, compacted), func(t *testing.T) {
+				policy := testPolicy
+				policy.Profile = ""
+				policy.Bridge.MaxSlots = slots
+				policy.Bridge.MinPrefixTokens = providerprofile.PrefixMinimum{Tokens: 1}
+				req := modelcall.CompletionRequest{
+					Model: model,
+					Tools: []tools.ToolMeta{{Name: "read"}, {Name: "inspect"}},
+					Messages: []api.Message{
+						{ID: "system", Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
+						{ID: "opening", Role: api.MessageRoleUser, Content: "opening"},
+					},
+				}
+				if compacted {
+					req.Messages = append(req.Messages,
+						api.Message{ID: "checkpoint", Role: api.MessageRoleUser, Content: "checkpoint", CompactionCheckpoint: true},
+						api.Message{ID: "summary", Role: api.MessageRoleAssistant, Content: "summary", ContentParts: []api.MessageContentPart{{Source: messageview.CompactionSummarySource}}},
+						api.Message{ID: messageview.HistoryCoverageNoticeID, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Content: "gap"})
+				}
+				req.Messages = append(req.Messages,
+					api.Message{ID: "recent", Role: api.MessageRoleAssistant, Content: "recent", PromptCacheBreakpoint: api.PromptCacheTierHistory},
+					api.Message{ID: "tail", Role: api.MessageRoleSystem, Content: "tail"})
+				req.ControlCapture = &modelcall.RequestControlCapture{}
+				check := func(policy providerprofile.PromptCachePolicy, heads []string, markTools bool) {
+					t.Helper()
+					provider := New("route", "", "", []modelinfo.Entry{{ID: model}}).WithPromptCache(policy)
+					built := provider.Prepare(req, false)
+					if len(built.System) != 1 || built.System[0].CacheControl == nil || built.System[0].CacheControl.TTL != "1h" {
+						t.Fatal("lost standing checkpoint")
+					}
+					last := built.Tools[len(built.Tools)-1].CacheControl
+					if built.Tools[0].CacheControl != nil || (last != nil) != markTools || last != nil && last.TTL != "1h" {
+						t.Fatalf("incorrect tool marker: %+v", built.Tools)
+					}
+					var marked []string
+					for _, message := range built.Messages {
+						for _, block := range message.Content {
+							if block.CacheControl != nil {
+								if block.CacheControl.TTL != "5m" {
+									t.Fatalf("invalid history lifetime: %+v", block)
+								}
+								marked = append(marked, block.Text)
+							}
+						}
+					}
+					if !slices.Equal(marked, append(heads, "recent")) {
+						t.Fatalf("marked history %v, expected %v and current history", marked, heads)
+					}
+					if _, id, count, ok := req.ControlCapture.LastEmittedHistoryBoundary(); !ok || id != "recent" || count != len(marked) {
+						t.Fatalf("boundary %q count %d, rendered %v", id, count, marked)
+					}
+				}
+				var heads []string
+				if slots > 2 {
+					heads = []string{"opening"}
+					if compacted {
+						heads = []string{"summary"}
+						if slots > 3 {
+							heads = []string{"checkpoint", "summary"}
+						}
+					}
+				}
+				check(policy, heads, slots > 3 && !compacted)
+				policy.Bridge.MaxPrefixTokens = 1
+				check(policy, nil, false)
+				policy.Bridge.MaxPrefixTokens = 0
+				policy.Bridge.MinPrefixTokens = providerprofile.PrefixMinimum{Tokens: 1 << 20}
+				check(policy, nil, false)
+			})
+		}
 	}
 }
