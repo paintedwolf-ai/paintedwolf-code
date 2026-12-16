@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -591,19 +592,12 @@ func TestAnthropicLiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) 
 		Debug:            modelcall.RequestDebug{SessionID: "sess-live-bridge", AgentType: "worker", Purpose: "turn"},
 		Messages: []api.Message{
 			{ID: "sys", Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
+			{ID: "opening", Role: api.MessageRoleUser, Content: "Investigate project changes."},
+			{ID: "assessment", Role: api.MessageRoleAssistant, Content: "The project changes are ready for review."},
 			{ID: "h-1", Role: api.MessageRoleUser, Content: historyText, PromptCacheBreakpoint: api.PromptCacheTierHistory},
 		},
 	}
-	if _, err := captureLLMComplete("anthropic-live", anthropicProf, req1, func() (*modelcall.Completion, error) {
-		return p.Complete(context.Background(), req1)
-	}); err != nil {
-		t.Fatalf("turn 1 Complete: %v", err)
-	}
-
-	msgs2 := []api.Message{
-		{ID: "sys", Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
-		{ID: "h-1", Role: api.MessageRoleUser, Content: historyText},
-	}
+	msgs2 := continuedHistory(req1)
 	for i := range 24 {
 		role := api.MessageRoleAssistant
 		if i%2 == 1 {
@@ -623,17 +617,23 @@ func TestAnthropicLiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) 
 	simProf := promptcachesim.ResolveProfile(anthropicProf.PromptCache, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
 	probeCounter := promptcachesim.NewFixtureCounter("probe", func(s string) int { return max(1, len(s)/4) })
 
-	verifyPreTurn2Isolation(t, srv.URL, anthropicProf, p, req2, simProf, probeCounter)
+	fresh := parsePreparedAnthropicWire(t, p, req2, simProf, probeCounter)
+	prior := parsePreparedAnthropicWire(t, p, req1, simProf, probeCounter)
+	if _, err := captureLLMComplete("anthropic-live", anthropicProf, req1, func() (*modelcall.Completion, error) {
+		return p.Complete(context.Background(), req1)
+	}); err != nil {
+		t.Fatalf("turn 1 Complete: %v", err)
+	}
+
+	verifyPreTurn2Isolation(t, srv.URL, anthropicProf, p, req2, simProf, probeCounter, prior, fresh)
 	if _, err := captureLLMComplete("anthropic-live", anthropicProf, req2, func() (*modelcall.Completion, error) {
 		return p.Complete(context.Background(), req2)
 	}); err != nil {
 		t.Fatalf("turn 2 Complete: %v", err)
 	}
-	if parsedReplay2 := parsePreparedAnthropicWire(t, p, req2, simProf, probeCounter); len(parsedReplay2.Markers) != 2 {
-		t.Fatalf("replay of req2 after Turn 2 advancement must emit 2 markers, got %d", len(parsedReplay2.Markers))
-	}
+	assertBridgePlacement(t, prior, fresh, parsePreparedAnthropicWire(t, p, req2, simProf, probeCounter), false)
 
-	verifySynctestTTLExpiry(t, anthropicProf, req1, req2, simProf, probeCounter)
+	verifySynctestTTLExpiry(t, anthropicProf, req1, req2, simProf, probeCounter, prior, fresh)
 
 	mu.Lock()
 	if len(bodies) < 2 {
@@ -644,34 +644,66 @@ func TestAnthropicLiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) 
 	body1, body2 := bodies[0], bodies[1]
 	mu.Unlock()
 
-	parsed1, prof, counter := verifySimulatedTwoTurnReadWrite(t, anthropicProf, body1, body2)
+	parsed1, prof, counter := verifySimulatedTwoTurnReadWrite(t, anthropicProf, body1, body2, fresh)
 
 	t.Run("30 parallel tool calls hit without bridge via collapsed position distance", func(t *testing.T) {
-		verifyParallelToolsCollapseWithoutBridge(t, anthropicProf, p, req1, standingText, historyText, parsed1, prof, counter)
+		verifyParallelToolsCollapseWithoutBridge(t, anthropicProf, p, req1, parsed1, prof, counter)
 	})
 	t.Run("captureLLMStream terminal path seeds boundary on success and skips on error", func(t *testing.T) {
 		verifyStreamBoundarySeeding(t, anthropicProf, req1, req2)
 	})
 }
 
-func verifyPreTurn2Isolation(t *testing.T, srvURL string, anthropicProf providerprofile.Profile, p *anthropic.Provider, req2 modelcall.CompletionRequest, simProf promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter) {
+func continuedHistory(req modelcall.CompletionRequest) []api.Message {
+	rows := slices.Clone(req.Messages)
+	rows[len(rows)-1].PromptCacheBreakpoint = ""
+	return rows
+}
+
+// Compare the emitted checkpoints with the same send prepared before any write.
+func assertBridgePlacement(t *testing.T, prior, fresh, got *promptcachesim.ParsedRequest, bridged bool) {
 	t.Helper()
-	if parsedSame := parsePreparedAnthropicWire(t, p, req2, simProf, counter); len(parsedSame.Markers) != 3 {
-		t.Fatalf("pre-Turn-2 same-session positive control expected 3 markers (standing+bridge+history), got %d", len(parsedSame.Markers))
+	boundary := len(prior.Positions) - 1
+	if boundary <= 1 || boundary >= len(fresh.Positions)-1 || len(got.Positions) != len(fresh.Positions) {
+		t.Fatal("missing distinct opening, prior and current history positions")
 	}
-	peerReq := req2
-	peerReq.Debug.SessionID = "sess-live-peer-worker-2"
-	if parsedPeer := parsePreparedAnthropicWire(t, p, peerReq, simProf, counter); len(parsedPeer.Markers) != 2 {
-		t.Fatalf("peer worker on same route must emit 2 markers (no inherited bridge), got %d", len(parsedPeer.Markers))
+	previous := prior.Positions[boundary]
+	if previous.Marker == nil || previous.Marker.TTL != 5*time.Minute || fresh.Positions[boundary].Marker != nil || fresh.Positions[boundary].ContentHash != previous.ContentHash {
+		t.Fatal("prior history boundary is not isolated from fresh placement")
 	}
-	pRotated := anthropic.New("anthropic-live", srvURL, "rotated-fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(anthropicProf.PromptCache)
-	t.Cleanup(pRotated.CloseIdleConnections)
-	if parsedRotated := parsePreparedAnthropicWire(t, pRotated, req2, simProf, counter); len(parsedRotated.Markers) != 2 {
-		t.Fatalf("credential rotation on same providerID/model must not reuse prior bridge (want 2 markers, got %d)", len(parsedRotated.Markers))
+	for i, ttl := range map[int]time.Duration{0: time.Hour, 1: 5 * time.Minute, len(fresh.Positions) - 1: 5 * time.Minute} {
+		if m := fresh.Positions[i].Marker; m == nil || m.TTL != ttl {
+			t.Fatalf("fresh marker at %d = %+v, want lifetime %v", i, m, ttl)
+		}
+	}
+	var want []promptcachesim.WireMarker
+	for i, pos := range fresh.Positions {
+		if got.Positions[i].ContentHash != pos.ContentHash {
+			t.Fatalf("wire prefix changed at %d", i)
+		}
+		if bridged && i == boundary {
+			want = append(want, *previous.Marker)
+		} else if pos.Marker != nil {
+			want = append(want, *pos.Marker)
+		}
+	}
+	if len(got.Violations) > 0 || !slices.Equal(got.Markers, want) {
+		t.Fatalf("bridge=%v checkpoints=%+v want %+v violations=%+v", bridged, got.Markers, want, got.Violations)
 	}
 }
 
-func verifySynctestTTLExpiry(t *testing.T, anthropicProf providerprofile.Profile, req1, req2 modelcall.CompletionRequest, simProf promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter) {
+func verifyPreTurn2Isolation(t *testing.T, srvURL string, anthropicProf providerprofile.Profile, p *anthropic.Provider, req2 modelcall.CompletionRequest, simProf promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter, prior, fresh *promptcachesim.ParsedRequest) {
+	t.Helper()
+	assertBridgePlacement(t, prior, fresh, parsePreparedAnthropicWire(t, p, req2, simProf, counter), true)
+	peerReq := req2
+	peerReq.Debug.SessionID = "sess-live-peer-worker-2"
+	assertBridgePlacement(t, prior, fresh, parsePreparedAnthropicWire(t, p, peerReq, simProf, counter), false)
+	pRotated := anthropic.New("anthropic-live", srvURL, "rotated-fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(anthropicProf.PromptCache)
+	t.Cleanup(pRotated.CloseIdleConnections)
+	assertBridgePlacement(t, prior, fresh, parsePreparedAnthropicWire(t, pRotated, req2, simProf, counter), false)
+}
+
+func verifySynctestTTLExpiry(t *testing.T, anthropicProf providerprofile.Profile, req1, req2 modelcall.CompletionRequest, simProf promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter, prior, fresh *promptcachesim.ParsedRequest) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		pExp := anthropic.New("anthropic-synctest-ttl", "https://example.invalid", "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(anthropicProf.PromptCache)
@@ -690,17 +722,13 @@ func verifySynctestTTLExpiry(t *testing.T, anthropicProf providerprofile.Profile
 		}
 		expReq2 := req2
 		expReq2.Debug.SessionID = "sess-live-synctest-ttl"
-		if parsedPreExp := parsePreparedAnthropicWire(t, pExp, expReq2, simProf, counter); len(parsedPreExp.Markers) != 3 {
-			t.Fatalf("pre-expiry positive control expected 3 markers (standing+bridge+history), got %d", len(parsedPreExp.Markers))
-		}
-		time.Sleep(6 * time.Minute)
-		if parsedExp := parsePreparedAnthropicWire(t, pExp, expReq2, simProf, counter); len(parsedExp.Markers) != 2 {
-			t.Fatalf("expired boundary must emit 2 markers (no bridge), got %d", len(parsedExp.Markers))
-		}
+		assertBridgePlacement(t, prior, fresh, parsePreparedAnthropicWire(t, pExp, expReq2, simProf, counter), true)
+		time.Sleep(anthropicProf.PromptCache.Lifetime.History.Duration() + time.Nanosecond)
+		assertBridgePlacement(t, prior, fresh, parsePreparedAnthropicWire(t, pExp, expReq2, simProf, counter), false)
 	})
 }
 
-func verifySimulatedTwoTurnReadWrite(t *testing.T, anthropicProf providerprofile.Profile, body1, body2 []byte) (*promptcachesim.ParsedRequest, promptcachesim.ResolvedProfile, promptcachesim.UnitCounter) {
+func verifySimulatedTwoTurnReadWrite(t *testing.T, anthropicProf providerprofile.Profile, body1, body2 []byte, fresh *promptcachesim.ParsedRequest) (*promptcachesim.ParsedRequest, promptcachesim.ResolvedProfile, promptcachesim.UnitCounter) {
 	t.Helper()
 	clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC))
 	sim := promptcachesim.NewSimulator(clk)
@@ -728,9 +756,7 @@ func verifySimulatedTwoTurnReadWrite(t *testing.T, anthropicProf providerprofile
 	if err != nil {
 		t.Fatalf("parse body2: %v", err)
 	}
-	if len(parsed2.Markers) < 3 {
-		t.Fatalf("turn 2 expected standing + bridge + current history markers (>=3), got %d", len(parsed2.Markers))
-	}
+	assertBridgePlacement(t, parsed1, fresh, parsed2, true)
 	res2, err := sim.Simulate(promptcachesim.SimRequest{
 		Profile:   prof,
 		Namespace: promptcachesim.Namespace{RouteID: "anthropic-live", Model: "claude-sonnet-4-6"},
@@ -740,13 +766,13 @@ func verifySimulatedTwoTurnReadWrite(t *testing.T, anthropicProf providerprofile
 	if err != nil {
 		t.Fatalf("simulate turn 2: %v", err)
 	}
-	if res2.Bins.Read < res1.Bins.TotalWrites() {
+	if res2.Bins.Read != parsed1.TotalTokens || res2.Bins.Read != res1.Bins.TotalWrites() {
 		t.Fatalf("expected live bridge to read full Turn 1 prefix (%d tokens), got read=%d bins=%+v", res1.Bins.TotalWrites(), res2.Bins.Read, res2.Bins)
 	}
 	return parsed1, prof, counter
 }
 
-func verifyParallelToolsCollapseWithoutBridge(t *testing.T, anthropicProf providerprofile.Profile, p *anthropic.Provider, req1 modelcall.CompletionRequest, standingText, historyText string, parsed1 *promptcachesim.ParsedRequest, prof promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter) {
+func verifyParallelToolsCollapseWithoutBridge(t *testing.T, anthropicProf providerprofile.Profile, p *anthropic.Provider, req1 modelcall.CompletionRequest, parsed1 *promptcachesim.ParsedRequest, prof promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter) {
 	t.Helper()
 	clkP := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 9, 5, 0, 0, time.UTC))
 	simP := promptcachesim.NewSimulator(clkP)
@@ -754,11 +780,7 @@ func verifyParallelToolsCollapseWithoutBridge(t *testing.T, anthropicProf provid
 	for i := range 30 {
 		parallelCalls[i] = api.ToolCall{ID: fmt.Sprintf("call_%d", i), Name: "read", Args: map[string]any{"path": fmt.Sprintf("f%d.go", i)}}
 	}
-	msgsP := []api.Message{
-		{ID: "sys", Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
-		{ID: "h-1", Role: api.MessageRoleUser, Content: historyText},
-		{ID: "a-batch", Role: api.MessageRoleAssistant, Content: "batch", ToolCalls: parallelCalls},
-	}
+	msgsP := append(continuedHistory(req1), api.Message{ID: "a-batch", Role: api.MessageRoleAssistant, Content: "batch", ToolCalls: parallelCalls})
 	for i := range 30 {
 		msgsP = append(msgsP, api.Message{
 			ID:         fmt.Sprintf("tr-%d", i),
@@ -808,7 +830,11 @@ func verifyStreamBoundarySeeding(t *testing.T, anthropicProf providerprofile.Pro
 	reqStream := req1
 	reqStream.Debug.SessionID = "sess-stream-bridge"
 	ccStream := &modelcall.RequestControlCapture{}
-	ccStream.RecordEmittedHistoryBoundary(1, "h-1", 1)
+	boundary, id, count, ok := req1.ControlCapture.LastEmittedHistoryBoundary()
+	if !ok || boundary != len(req1.Messages)-1 || req1.Messages[boundary].ID != id {
+		t.Fatal("missing initial history checkpoint")
+	}
+	ccStream.RecordEmittedHistoryBoundary(boundary, id, count)
 	reqStream.ControlCapture = ccStream
 
 	chFail, err := captureLLMStream(context.Background(), "anthropic-live", anthropicProf, reqStream, func() (<-chan modelcall.StreamChunk, error) {
@@ -841,8 +867,8 @@ func verifyStreamBoundarySeeding(t *testing.T, anthropicProf providerprofile.Pro
 	for range chOK {
 	}
 	projOK := providerwire.ProjectPromptCacheForRoute("anthropic-live", reqNext, anthropicProf.PromptCache, modelinfo.ModelCapabilities{})
-	if projOK.BridgeConstraint != providerwire.BridgeApplied || projOK.BridgeIndex != 1 {
-		t.Fatalf("successful stream terminal path must seed bridge at 1, got %+v", projOK)
+	if projOK.BridgeConstraint != providerwire.BridgeApplied || projOK.BridgeIndex != boundary {
+		t.Fatalf("successful stream terminal path must seed bridge at %d, got %+v", boundary, projOK)
 	}
 }
 
