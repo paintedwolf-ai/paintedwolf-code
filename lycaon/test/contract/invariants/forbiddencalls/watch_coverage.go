@@ -155,9 +155,9 @@ func inspectFallbackEpochFunc(f *invariants.GoFile, repochangePkg string, fn *as
 		case *ast.CallExpr:
 			if pkgPath, selName, ok := f.Qualified(node.Fun); ok {
 				switch {
-				case pkgPath == repochangePkg && selName == "EpochCurrent":
+				case pkgPath == repochangePkg && (selName == "EpochCurrent" || selName == "TryEpochSnapshot"):
 					out.comparesEpochs = true
-				case pkgPath == repochangePkg && (selName == "Coverage" || selName == "DirWatched"):
+				case pkgPath == repochangePkg && (selName == "Coverage" || selName == "TryCoverage" || selName == "DirWatched"):
 					out.consults = true
 				case selName != "":
 					out.calls = append(out.calls, epochCall{name: selName, pkgPath: pkgPath})

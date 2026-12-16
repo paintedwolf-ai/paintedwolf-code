@@ -317,10 +317,12 @@ func (f *Fixture) Executions(t *testing.T) map[string]string {
 	return out
 }
 
-func (f *Fixture) AwaitIdleWindow(t testing.TB, commands *sourceledger.Commands) string {
+// AwaitIdleWindow waits for a gap between launches. A parked program has already
+// returned to its caller, so it passes nil for done.
+func (f *Fixture) AwaitIdleWindow(t testing.TB, commands *sourceledger.Commands, done PendingCall) string {
 	t.Helper()
 	var id string
-	testutil.WaitFor(t, "command window goes idle", func() bool {
+	done.waitFor(t, "command window goes idle", func() bool {
 		windows := commands.OpenSessionWindows(testdbseed.DefaultProjectID, f.Session)
 		if len(windows) != 1 || windows[0].Active || windows[0].Closing {
 			return false
