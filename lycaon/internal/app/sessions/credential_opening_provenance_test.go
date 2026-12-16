@@ -51,7 +51,8 @@ func runOpeningDeterministicExactOneBaselineControl(t *testing.T) {
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
 	testutil.FailErr(t, "write .env before watch start", os.WriteFile(filepath.Join(root, ".env"), []byte("API_KEY=opening-det-init-1111\n"), 0o600))
-	openedEp := repochange.Advance(root)
+	opened := repochangetest.Touch(t, root)
+	openedEp := repochange.Epoch{BootID: opened.EpochBootID, Value: opened.WorktreeEpoch}
 	files.index.register = func(context.Context, string) func() { return func() {} }
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		return repochange.CredentialWatchCoverage{
@@ -81,17 +82,13 @@ func runOpeningDeterministicExactOneBaselineControl(t *testing.T) {
 	beforeDupIdx := len(steps)
 	stepMu.Unlock()
 	beforeDupEp := repochange.CurrentEpoch(root).Value
-	dupEp := repochange.Advance(root)
 	repochange.Notify(t.Context(), repochange.Event{
-		ProjectDir:         root,
-		Kind:               repochange.WorktreeChanged,
-		Source:             repochange.SourceWatcher,
-		ProducerCause:      repochange.CauseOpeningBind,
-		Opening:            repochange.OpeningProvenance{Incarnation: 7, Epoch: openedEp},
-		Changes:            []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
-		FirstWorktreeEpoch: dupEp.Value,
-		WorktreeEpoch:      dupEp.Value,
-		EpochBootID:        dupEp.BootID,
+		ProjectDir:    root,
+		Kind:          repochange.WorktreeChanged,
+		Source:        repochange.SourceWatcher,
+		ProducerCause: repochange.CauseOpeningBind,
+		Opening:       repochange.OpeningProvenance{Incarnation: 7, Epoch: openedEp},
+		Changes:       []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
 	})
 	testutil.FailErr(t, "await after deterministic pure opening", awaitCredentials(t.Context(), files))
 	if got := rootPasses(t, files, "proj-1", "r1"); got != 1 {
@@ -235,16 +232,12 @@ func TestCredentialPureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 
 	// An opening-caused resync without opening provenance must not suppress
 	// reconciliation.
-	nextEp := repochange.Advance(root)
 	repochange.Notify(t.Context(), repochange.Event{
-		ProjectDir:         root,
-		Kind:               repochange.WorktreeChanged,
-		Source:             repochange.SourceWatcher,
-		ProducerCause:      repochange.CauseOpeningBind,
-		Changes:            []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
-		FirstWorktreeEpoch: nextEp.Value,
-		WorktreeEpoch:      nextEp.Value,
-		EpochBootID:        nextEp.BootID,
+		ProjectDir:    root,
+		Kind:          repochange.WorktreeChanged,
+		Source:        repochange.SourceWatcher,
+		ProducerCause: repochange.CauseOpeningBind,
+		Changes:       []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
 	})
 	testutil.FailErr(t, "await after resync without opening provenance", awaitCredentials(t.Context(), files))
 	if got := rootPasses(t, files, "proj-1", "r1"); got <= beforeResyncPasses {
@@ -331,17 +324,13 @@ func TestCredentialConservativeReconciliationOnLossReplacementAliasGapAndUnregis
 		cov := repochange.CredentialCoverage(root)
 		opened := repochange.Coverage(root).Opened
 		testutil.FailErr(t, "rotate .env", os.WriteFile(envPath, []byte("TOKEN=opening-alias-rot-2222\n"), 0o600))
-		nextEp := repochange.Advance(root)
 		repochange.Notify(t.Context(), repochange.Event{
-			ProjectDir:         alias,
-			Kind:               repochange.WorktreeChanged,
-			Source:             repochange.SourceWatcher,
-			ProducerCause:      repochange.CauseCoverageResync,
-			Opening:            repochange.OpeningProvenance{Incarnation: cov.Incarnation, Epoch: opened},
-			Changes:            []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
-			FirstWorktreeEpoch: nextEp.Value,
-			WorktreeEpoch:      nextEp.Value,
-			EpochBootID:        nextEp.BootID,
+			ProjectDir:    alias,
+			Kind:          repochange.WorktreeChanged,
+			Source:        repochange.SourceWatcher,
+			ProducerCause: repochange.CauseCoverageResync,
+			Opening:       repochange.OpeningProvenance{Incarnation: cov.Incarnation, Epoch: opened},
+			Changes:       []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
 		})
 
 		testutil.FailErr(t, "await after alias opening", awaitCredentials(t.Context(), files))
@@ -364,19 +353,13 @@ func TestCredentialConservativeReconciliationOnLossReplacementAliasGapAndUnregis
 		cov := repochange.CredentialCoverage(root)
 		opened := repochange.Coverage(root).Opened
 		testutil.FailErr(t, "rotate .env", os.WriteFile(envPath, []byte("TOKEN=opening-gap-rot-2222\n"), 0o600))
-		// Skip one generation so the incoming pure-looking opening is not contiguous.
-		_ = repochange.Advance(root)
-		nextEp := repochange.Advance(root)
-		repochange.Notify(t.Context(), repochange.Event{
-			ProjectDir:         root,
-			Kind:               repochange.WorktreeChanged,
-			Source:             repochange.SourceWatcher,
-			ProducerCause:      repochange.CauseCoverageResync,
-			Opening:            repochange.OpeningProvenance{Incarnation: cov.Incarnation, Epoch: opened},
-			Changes:            []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
-			FirstWorktreeEpoch: nextEp.Value,
-			WorktreeEpoch:      nextEp.Value,
-			EpochBootID:        nextEp.BootID,
+		publishAheadOfPendingChange(t, repochange.Event{
+			ProjectDir:    root,
+			Kind:          repochange.WorktreeChanged,
+			Source:        repochange.SourceWatcher,
+			ProducerCause: repochange.CauseCoverageResync,
+			Opening:       repochange.OpeningProvenance{Incarnation: cov.Incarnation, Epoch: opened},
+			Changes:       []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
 		})
 
 		testutil.FailErr(t, "await after missing generation", awaitCredentials(t.Context(), files))

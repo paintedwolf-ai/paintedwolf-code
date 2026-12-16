@@ -454,16 +454,16 @@ func TestCredentialTwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 
 	// Exercise an opening-caused resync, watcher overflow, and a real epoch gap.
 	injectDot := func(cause repochange.ProducerCause, gap bool) {
-		if gap {
-			repochange.Advance(root1)
-		}
-		nextEp := repochange.Advance(root1)
-		repochange.Notify(t.Context(), repochange.Event{
+		ev := repochange.Event{
 			ProjectDir: root1, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
 			ProducerCause: cause,
 			Changes:       []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
-			WorktreeEpoch: nextEp.Value, FirstWorktreeEpoch: nextEp.Value, EpochBootID: nextEp.BootID,
-		})
+		}
+		if gap {
+			publishAheadOfPendingChange(t, ev)
+		} else {
+			repochangetest.Publish(t, ev)
+		}
 		testutil.FailErr(t, "settle injected "+string(cause), awaitCredentials(t.Context(), files))
 	}
 	injectDot(repochange.CauseOpeningBind, false)
@@ -756,4 +756,16 @@ func TestCredentialCoordinatorDependencyHolds(t *testing.T) {
 		t.Fatalf("outcomes=%d, want 5", len(outcomes))
 	}
 	assertIncidentCanceledCredentialWait(t)
+}
+
+// Hold a watcher publication until the next generation reaches the consumer.
+func publishAheadOfPendingChange(t *testing.T, ev repochange.Event) {
+	t.Helper()
+	restore := repochange.UseDebounce(t.Context(), time.Hour)
+	done := repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), ev.ProjectDir, []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}}, repochange.SourceWatcher, repochange.CauseWatcherEvent)
+	func() {
+		defer restore()
+		repochangetest.Publish(t, ev)
+	}()
+	testutil.AwaitClosed(t, "pending change delivered", done)
 }

@@ -588,18 +588,16 @@ func TestCredentialCoverageIncompletePolicyAndHeadShortcut(t *testing.T) {
 		t.Fatal("stable incomplete coverage expired before 15 minutes")
 	}
 
-	// A delta event must NOT renew the 15-minute validation timestamp.
-	deltaEpoch := repochange.Advance(root)
-	files.index.changed(t.Context(), repochange.Event{
+	// Only a full validation renews the coverage window.
+	publishToCredentialIndex(t, files, repochange.Event{
 		ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{"build/unrelated.txt"},
-		EpochBootID: deltaEpoch.BootID, WorktreeEpoch: deltaEpoch.Value,
 	})
 	testutil.FailErr(t, "await delta", awaitCredentials(t.Context(), files))
 	if got := passes(); got != 1 {
 		t.Fatalf("delta event triggered full pass: passes=%d", got)
 	}
 
-	// Reaching 15 minutes since initial full validation (1s after delta!) MUST expire.
+	// Expiry is relative to the original validation.
 	now = now.Add(time.Second)
 	cur, err = files.Current(t.Context(), "proj-1")
 	testutil.FailErr(t, "current at 15m", err)
@@ -611,11 +609,9 @@ func TestCredentialCoverageIncompletePolicyAndHeadShortcut(t *testing.T) {
 		t.Fatalf("15m expiry did not run full pass: passes=%d", got)
 	}
 
-	// HeadMoved under StableIncomplete MUST NOT bypass full repair.
-	headEpoch := repochange.Advance(root)
-	files.index.changed(t.Context(), repochange.Event{
+	// Incomplete coverage requires a full repair after a head move.
+	publishToCredentialIndex(t, files, repochange.Event{
 		ProjectDir: root, Kind: repochange.HeadMoved,
-		EpochBootID: headEpoch.BootID, WorktreeEpoch: headEpoch.Value,
 	})
 	testutil.FailErr(t, "await head move under incomplete", awaitCredentials(t.Context(), files))
 	if got := passes(); got != 3 {
@@ -1036,10 +1032,8 @@ func TestCredentialDeltaRetiresKnownDescendantsOnSymlinkReplacementAndFailsOnPer
 	testutil.FailErr(t, "remove build", os.RemoveAll(buildDir))
 	testutil.FailErr(t, "symlink build to outside", os.Symlink(outside, buildDir))
 
-	ep := repochange.Advance(root)
-	files.index.changed(t.Context(), repochange.Event{
+	publishToCredentialIndex(t, files, repochange.Event{
 		ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{"build"},
-		EpochBootID: ep.BootID, WorktreeEpoch: ep.Value,
 	})
 	testutil.FailErr(t, "await symlink replacement delta", awaitCredentials(t.Context(), files))
 	active := activeCredentialSecrets(files, "proj-1")
@@ -1059,10 +1053,8 @@ func TestCredentialDeltaRetiresKnownDescendantsOnSymlinkReplacementAndFailsOnPer
 	testutil.FailErr(t, "chmod locked", os.Chmod(locked, 0o000))
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
 
-	ep2 := repochange.Advance(root)
-	files.index.changed(t.Context(), repochange.Event{
+	publishToCredentialIndex(t, files, repochange.Event{
 		ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{"locked/.env"},
-		EpochBootID: ep2.BootID, WorktreeEpoch: ep2.Value,
 	})
 	if err := awaitCredentials(t.Context(), files); err == nil {
 		t.Fatal("permission-denied delta scan succeeded silently instead of failing closed")

@@ -248,14 +248,21 @@ func TestCredentialIndexWaitsForPublishingPath(t *testing.T) {
 	}
 }
 
+// An unstarted index subscribes only for this publication.
+func publishToCredentialIndex(t *testing.T, files *credentialFiles, ev repochange.Event) {
+	t.Helper()
+	stop := repochange.RegisterObserver(files.index.changed)
+	defer stop()
+	repochangetest.Publish(t, ev)
+}
+
 func TestCredentialIndexReconcilesMissedGenerations(t *testing.T) {
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
 	testutil.FailErr(t, "admit root", awaitCredentials(t.Context(), files))
 	testutil.FailErr(t, "write missed credential", os.WriteFile(filepath.Join(root, ".env"), []byte("TOKEN=missed-value-4411"), 0600))
-	repochange.Advance(root)
-	epoch := repochange.Advance(root)
-	files.index.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{"unrelated.txt"}, EpochBootID: epoch.BootID, WorktreeEpoch: epoch.Value})
+	repochangetest.Touch(t, root)
+	publishToCredentialIndex(t, files, repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{"unrelated.txt"}})
 	testutil.FailErr(t, "process later event", awaitCredentials(t.Context(), files))
 	values := files.harvest.FileValues("proj-1")
 	if len(values) != 1 || values[0].Secret() != "missed-value-4411" {
@@ -311,8 +318,7 @@ func TestCredentialIndexEpochOnlyEventsSkipWalks(t *testing.T) {
 		return files.index.roots[credentialRootKey("proj-1", "r1")].passes
 	}
 	notify := func(kind repochange.Kind) {
-		epoch := repochange.Advance(root)
-		files.index.changed(t.Context(), repochange.Event{ProjectDir: root, Kind: kind, EpochBootID: epoch.BootID, WorktreeEpoch: epoch.Value})
+		publishToCredentialIndex(t, files, repochange.Event{ProjectDir: root, Kind: kind})
 		testutil.FailErr(t, "settle event", awaitCredentials(t.Context(), files))
 	}
 	notify(repochange.IndexChanged)

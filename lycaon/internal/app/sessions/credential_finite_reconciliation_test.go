@@ -69,7 +69,7 @@ func rootCounters(files *credentialFiles, projectID, rootID string) credentialRo
 func TestCredentialFiniteBatchReplayExactCounts(t *testing.T) {
 	repochangetest.Acquire(t)
 
-	setup := func(t *testing.T) (*credentialFiles, string, *credentialRoot, uint64) {
+	setup := func(t *testing.T, subscribe bool) (*credentialFiles, string, *credentialRoot, uint64) {
 		t.Helper()
 		files := credentialFilesFixture(t)
 		rootDir := attachCredentialRoot(t, files)
@@ -83,7 +83,9 @@ func TestCredentialFiniteBatchReplayExactCounts(t *testing.T) {
 				Incarnation: inc,
 			}
 		}
-		files.startCredentialIndex()
+		if subscribe {
+			files.startCredentialIndex()
+		}
 		t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 		// Admit without binding a competing real OS filesystem watcher so exact
 		// synthetic visit/open counts are deterministic across platforms.
@@ -102,7 +104,7 @@ func TestCredentialFiniteBatchReplayExactCounts(t *testing.T) {
 	}
 
 	t.Run("quiet", func(t *testing.T) {
-		files, _, r, _ := setup(t)
+		files, _, r, _ := setup(t, true)
 		got := rootCounters(files, "proj-1", "r1")
 		if got.Passes != 1 || got.TotalDirectories != 8 || got.TotalCandidateOpens != 3 {
 			t.Fatalf("quiet counters = %+v, want passes=1 dirs=8 opens=3", got)
@@ -116,7 +118,7 @@ func TestCredentialFiniteBatchReplayExactCounts(t *testing.T) {
 	})
 
 	t.Run("irrelevant-leaf-content", func(t *testing.T) {
-		files, rootDir, r, _ := setup(t)
+		files, rootDir, r, _ := setup(t, true)
 		before := rootCounters(files, "proj-1", "r1")
 		testutil.FailErr(t, "edit status.md", os.WriteFile(filepath.Join(rootDir, "status.md"), []byte("updated\n"), 0o600))
 		repochange.Notify(t.Context(), repochange.Event{
@@ -133,7 +135,7 @@ func TestCredentialFiniteBatchReplayExactCounts(t *testing.T) {
 	})
 
 	t.Run("one-subtree-rotation", func(t *testing.T) {
-		files, rootDir, r, _ := setup(t)
+		files, rootDir, r, _ := setup(t, true)
 		envPath := filepath.Join(rootDir, "worktrees", "a", "deep", ".env")
 		testutil.FailErr(t, "rotate a/.env", os.WriteFile(envPath, []byte("TOKEN=checkout-a-rotated-2222\n"), 0o600))
 		repochange.Notify(t.Context(), repochange.Event{
@@ -163,7 +165,7 @@ func TestCredentialFiniteBatchReplayExactCounts(t *testing.T) {
 	})
 
 	t.Run("covered-opening-suppressed", func(t *testing.T) {
-		files, rootDir, r, inc := setup(t)
+		files, rootDir, r, inc := setup(t, true)
 		files.index.mu.Lock()
 		valEpoch := r.validatedEpoch
 		files.index.mu.Unlock()
@@ -184,17 +186,14 @@ func TestCredentialFiniteBatchReplayExactCounts(t *testing.T) {
 	})
 
 	t.Run("gap-triggers-repair", func(t *testing.T) {
-		files, rootDir, r, _ := setup(t)
+		files, rootDir, r, _ := setup(t, false)
 		// Create an unexplained epoch gap before delivering an event.
-		repochange.Advance(rootDir)
-		ep := repochange.Advance(rootDir)
-		files.index.changed(t.Context(), repochange.Event{
-			ProjectDir:    rootDir,
-			Kind:          repochange.WorktreeChanged,
-			Source:        repochange.SourceWatcher,
-			Changes:       []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
-			EpochBootID:   ep.BootID,
-			WorktreeEpoch: ep.Value,
+		repochangetest.Touch(t, rootDir)
+		publishToCredentialIndex(t, files, repochange.Event{
+			ProjectDir: rootDir,
+			Kind:       repochange.WorktreeChanged,
+			Source:     repochange.SourceWatcher,
+			Changes:    []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
 		})
 		awaitReplay(t, "await gap repair", files, r)
 		got := rootCounters(files, "proj-1", "r1")
@@ -204,12 +203,12 @@ func TestCredentialFiniteBatchReplayExactCounts(t *testing.T) {
 	})
 
 	t.Run("burst-deduplicates-overlapping-scopes-and-preserves-post-cut", func(t *testing.T) {
-		files, rootDir, r, _ := setup(t)
+		files, rootDir, r, _ := setup(t, false)
 		runAdmissionFiniteBatchBurstOverlap(t, files, rootDir, r, awaitReplay)
 	})
 
 	t.Run("burst-with-resync-folds-into-single-full-cut", func(t *testing.T) {
-		files, rootDir, r, _ := setup(t)
+		files, rootDir, r, _ := setup(t, false)
 		runAdmissionFiniteBatchResyncFold(t, files, rootDir, r, awaitReplay)
 	})
 }
@@ -229,15 +228,13 @@ func runAdmissionFiniteBatchBurstOverlap(
 		{Path: "worktrees/a", Kind: repochange.WorktreeChangeStructural},
 		{Path: "status.md", Kind: repochange.WorktreeChangeContent},
 	} {
-		ep := repochange.Advance(rootDir)
-		evs = append(evs, repochange.Event{
-			ProjectDir:    rootDir,
-			Kind:          repochange.WorktreeChanged,
-			Source:        repochange.SourceWatcher,
-			Changes:       []repochange.WorktreeChange{ch},
-			EpochBootID:   ep.BootID,
-			WorktreeEpoch: ep.Value,
+		ev := repochangetest.Publish(t, repochange.Event{
+			ProjectDir: rootDir,
+			Kind:       repochange.WorktreeChanged,
+			Source:     repochange.SourceWatcher,
+			Changes:    []repochange.WorktreeChange{ch},
 		})
+		evs = append(evs, ev)
 	}
 	files.index.mu.Lock()
 	now := files.index.now()
@@ -338,15 +335,13 @@ func runAdmissionFiniteBatchResyncFold(
 		{Path: "status.md", Kind: repochange.WorktreeChangeContent},
 		{Path: ".", Kind: repochange.WorktreeChangeResync},
 	} {
-		ep := repochange.Advance(rootDir)
-		evs = append(evs, repochange.Event{
-			ProjectDir:    rootDir,
-			Kind:          repochange.WorktreeChanged,
-			Source:        repochange.SourceWatcher,
-			Changes:       []repochange.WorktreeChange{ch},
-			EpochBootID:   ep.BootID,
-			WorktreeEpoch: ep.Value,
+		ev := repochangetest.Publish(t, repochange.Event{
+			ProjectDir: rootDir,
+			Kind:       repochange.WorktreeChanged,
+			Source:     repochange.SourceWatcher,
+			Changes:    []repochange.WorktreeChange{ch},
 		})
+		evs = append(evs, ev)
 	}
 	files.index.mu.Lock()
 	now := files.index.now()

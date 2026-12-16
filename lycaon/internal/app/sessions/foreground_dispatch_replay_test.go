@@ -272,10 +272,8 @@ func holdReplayCredentialRotation(t *testing.T, files *credentialFiles, root, ro
 	testutil.FailErr(t, "settle previous credential", awaitCredentials(t.Context(), files))
 	testutil.FailErr(t, "rotate synthetic credential", os.WriteFile(path, []byte("API_TOKEN="+rotated+"\n"), 0o600))
 	armed.Store(true)
-	epoch := repochange.Advance(root)
-	files.index.changed(t.Context(), repochange.Event{
+	publishToCredentialIndex(t, files, repochange.Event{
 		ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{".env"},
-		EpochBootID: epoch.BootID, WorktreeEpoch: epoch.Value,
 	})
 	return started, resume
 }
