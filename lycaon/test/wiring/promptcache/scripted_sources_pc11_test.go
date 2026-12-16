@@ -396,10 +396,10 @@ func pc11RecallToolReach() (toolreach.Request, error) {
 }
 
 // pc11RenderScriptedCompactionReplacement independently renders the 2-row
-// compaction replacement (checkpoint bridge + compaction.RenderContinuation,
-// compactor.go:142-175,212-214, session_reduction.go:54-64,143-173,
-// continuation_render.go:15-23) strictly from the actual dropped scripted turns
-// and any prior continuation — zero fabricated summary prose or truncated counts.
+// compaction replacement (compactionReplacement's checkpoint bridge plus the
+// continuationFor record rendered by compaction.RenderContinuation) strictly
+// from the actual dropped scripted turns and any prior continuation — zero
+// fabricated summary prose or truncated counts.
 func pc11RenderScriptedCompactionReplacement(
 	windowTokens int,
 	prior *messageview.Continuation,
@@ -415,8 +415,6 @@ func pc11RenderScriptedCompactionReplacement(
 	if prior != nil {
 		record.ThroughOrd = prior.ThroughOrd
 		record.RemovedRows = prior.RemovedRows
-		record.RecordedRows = prior.RecordedRows
-		record.SummaryThroughOrd = prior.SummaryThroughOrd
 		record.Sources = append(record.Sources, prior.Sources...)
 	}
 	for _, t := range dropped {
@@ -433,7 +431,7 @@ func pc11RenderScriptedCompactionReplacement(
 			if modNum <= 0 {
 				modNum = t.readIdx
 			}
-			// summary_pages.go:141-157 emits one ContinuationSource per canonical
+			// prepareContinuationSources emits one ContinuationSource per canonical
 			// removed row: assistant tool_call row (Tool="command", no handles)
 			// followed by tool result row (Tool="command", Handles + Execution).
 			asstOrd := int64(t.startOrd)
@@ -466,11 +464,10 @@ func pc11RenderScriptedCompactionReplacement(
 				},
 			}
 			record.Sources = append(record.Sources, src)
-			if prior == nil || hiOrd > prior.ThroughOrd {
-				record.RecordedRows++
-			}
 		}
 	}
+	// continuationFor derives SummaryThroughOrd from non-reference sources;
+	// every scripted source stays a reference, so it remains zero.
 	if record.SummaryThroughOrd < record.ThroughOrd {
 		record.Reason = "references_only"
 	}

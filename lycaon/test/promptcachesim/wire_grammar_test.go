@@ -243,7 +243,6 @@ func TestOpenAIAndProxyWireGrammar(t *testing.T) {
 			SessionKey:     true,
 			AffinityHeader: "x-session-id",
 			Marker:         providerprofile.PromptCacheMarkerCacheControl,
-			RequestMarker:  true,
 		}
 		prof := sim.ResolveProfile(pol, sim.GrammarOpenAIChat, "anthropic/claude-sonnet-4-5")
 		body := `{

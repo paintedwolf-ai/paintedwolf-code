@@ -17,7 +17,6 @@ func TestPromptCachePolicyValidateRejectsFieldsItsModeCannotRead(t *testing.T) {
 	}{
 		{"unknown mode", PromptCachePolicy{Mode: "sometimes"}, "unsupported mode"},
 		{"session key off automatic", PromptCachePolicy{Mode: PromptCacheLocalKV, SessionKey: true}, "need mode automatic_prefix"},
-		{"request marker without cache_control", PromptCachePolicy{Mode: PromptCacheAutomaticPrefix, Marker: PromptCacheMarkerBreakpoint, RequestMarker: true}, "needs marker cache_control"},
 		{"keep alive off local", PromptCachePolicy{Mode: PromptCacheAutomaticPrefix, KeepAlive: "24h"}, "need mode local_kv"},
 		{"explicit with one tier named", PromptCachePolicy{Mode: PromptCacheExplicitBreakpoints, Lifetime: PromptCacheLifetime{Standing: CacheDuration(time.Hour)}}, "must be 5m or 1h"},
 		{"explicit with an unsupported lifetime", PromptCachePolicy{Mode: PromptCacheExplicitBreakpoints, Lifetime: PromptCacheLifetime{Standing: CacheDuration(30 * time.Minute), History: CacheDuration(5 * time.Minute)}}, "must be 5m or 1h"},

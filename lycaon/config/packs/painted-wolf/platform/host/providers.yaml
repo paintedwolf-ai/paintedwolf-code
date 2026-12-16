@@ -245,7 +245,6 @@ model_prompt_cache:
   - profiles: [openrouter]
     match: ["anthropic/"]
     marker: cache_control
-    request_marker: true
     cold_after: 5m
   - profiles: [openrouter]
     match: ["google/gemini", "qwen/"]
