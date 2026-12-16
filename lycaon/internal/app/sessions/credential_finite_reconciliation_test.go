@@ -249,6 +249,8 @@ func runAdmissionFiniteBatchBurstOverlap(
 	if got.Passes != 1 || got.TotalDirectories != 16 {
 		t.Fatalf("burst dedup counters = %+v, want passes=1 dirs=16 (8+1+7)", got)
 	}
+	// Subsequent changes must reach the running consumer while a scan is in flight.
+	files.startCredentialIndex()
 	testutil.FailErr(t, "post-cut rotation", os.WriteFile(filepath.Join(rootDir, "worktrees", "b", "deep", ".env"), []byte("TOKEN=post-cut-3333\n"), 0o600))
 	repochange.Notify(t.Context(), repochange.Event{
 		ProjectDir: rootDir,
