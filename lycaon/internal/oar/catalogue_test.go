@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 var expensiveFacts = map[string]struct{}{
@@ -30,7 +31,11 @@ func PublishedFactName(name string) string {
 }
 
 func TestFactCatalogueMatchesConditionEnvironment(t *testing.T) {
-	for _, f := range FactCatalogue() {
+	facts := FactCatalogue()
+	if len(facts) == 0 {
+		t.Fatal("fact catalogue is empty")
+	}
+	for _, f := range facts {
 		var expr string
 		switch f.Type {
 		case "bool":
@@ -124,6 +129,37 @@ func TestFactCatalogue_PortableFactsMatchOARCopy(t *testing.T) {
 		wantPortable := d.tier != FactTierHost
 		if got := oarcopy.IsPortableFact(d.name); got != wantPortable {
 			t.Errorf("fact %q (tier %q): oarcopy.IsPortableFact = %v, want %v", d.name, d.tier, got, wantPortable)
+		}
+	}
+}
+
+func TestFactCatalogue_StandardProfilesDerivedAndPublished(t *testing.T) {
+	profiles := oarcore.StandardProfiles()
+	if len(profiles) == 0 {
+		t.Fatal("standard profile catalogue is empty")
+	}
+	declared := make(map[string]factDecl, len(factDecls))
+	for _, d := range factDecls {
+		declared[d.name] = d
+	}
+	published := mustActivation(t, NewGuardContext())
+	for profileName, def := range profiles {
+		if len(def.Facts) == 0 {
+			t.Fatalf("standard profile %q declares no facts", profileName)
+		}
+		for factName, wantType := range def.Facts {
+			if val, ok := published[factName]; !ok || !matchesGoType(wantType, val) {
+				t.Errorf("standard profile %q fact %q published=%t type=%T, want %s", profileName, factName, ok, val, wantType)
+			}
+			got, ok := declared[factName]
+			if !ok {
+				t.Errorf("standard profile %q fact %q missing from factDecls", profileName, factName)
+				continue
+			}
+			if got.tier != FactTierStandard || got.profile != profileName || got.typ != wantType {
+				t.Errorf("fact %q = {tier:%q profile:%q type:%q}, want {tier:%q profile:%q type:%q}",
+					factName, got.tier, got.profile, got.typ, FactTierStandard, profileName, wantType)
+			}
 		}
 	}
 }
