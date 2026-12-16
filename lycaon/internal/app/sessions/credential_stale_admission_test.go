@@ -365,28 +365,16 @@ func TestCredentialSingleRootPostCutRotationAfterObserveBlocksBothRecipients(t *
 		}
 	}}.install(files.index)
 	provInitialWait, cmdInitialWait := make(chan struct{}), make(chan struct{})
-	provRenewedWait, cmdRenewedWait := make(chan struct{}), make(chan struct{})
-	var provInitOnce, cmdInitOnce, provRenewOnce, cmdRenewOnce sync.Once
-	var baseReleased atomic.Bool
+	var provInitOnce, cmdInitOnce sync.Once
 	captureRedactedLogs(t).onPhase(observability.PhaseCredentialWait, observability.PhaseStateEntered, func(rec map[string]any) {
-		callID := rec["call_id"]
 		if rec["root_id"] != "r1" {
 			return
 		}
-		if !baseReleased.Load() {
-			switch callID {
-			case "prov-caller":
-				provInitOnce.Do(func() { close(provInitialWait) })
-			case "cmd-caller":
-				cmdInitOnce.Do(func() { close(cmdInitialWait) })
-			}
-			return
-		}
-		switch callID {
+		switch rec["call_id"] {
 		case "prov-caller":
-			provRenewOnce.Do(func() { close(provRenewedWait) })
+			provInitOnce.Do(func() { close(provInitialWait) })
 		case "cmd-caller":
-			cmdRenewOnce.Do(func() { close(cmdRenewedWait) })
+			cmdInitOnce.Do(func() { close(cmdInitialWait) })
 		}
 	})
 	baseStepOK := make(chan struct{})
@@ -427,13 +415,23 @@ func TestCredentialSingleRootPostCutRotationAfterObserveBlocksBothRecipients(t *
 	testutil.FailErr(t, "rotate deep/.env v2", os.WriteFile(filepath.Join(rootA, "deep", ".env"), []byte("API_SECRET=single-new-v2-8822\n"), 0o600))
 	publishAdmissionStreamChange(t.Context(), rootA, "deep/.env", repochange.WorktreeChangeContent)
 
-	// Release baseline, wait for baseline to settle, and synchronize EACH caller
-	// on either premature return (immediate fail) or renewed wait on r1.
-	baseReleased.Store(true)
+	// Release baseline and let it settle. Whether the callers join a later job
+	// depends on when the held rotation reached the runner, so only their
+	// return is checked here; an early return would dispatch the stale value
+	// the body check below rejects.
 	releaseObsOnce()
 	testutil.AwaitClosed(t, "prior baseline step completed OK", baseStepOK)
 	awaitAdmissionRootSettled(t, files, "r1", func(r *credentialRoot) bool { return r.ready && r.passes == 1 })
-	awaitAdmissionBothRenewedWaits(t, "single-root-post-cut", provDone, cmdDone, provRenewedWait, cmdRenewedWait, sent, cmdInvoked)
+	select {
+	case err := <-provDone:
+		t.Fatalf("premature provider return while the rotation was held: err=%v http=%d", err, sent.Load())
+	case err := <-cmdDone:
+		t.Fatalf("premature command return while the rotation was held: err=%v cmd=%d", err, cmdInvoked.Load())
+	default:
+	}
+	if sent.Load() != 0 || cmdInvoked.Load() != 0 {
+		t.Fatalf("recipient dispatch while the rotation was held: http=%d cmd=%d", sent.Load(), cmdInvoked.Load())
+	}
 
 	restoreDebounce()
 	testutil.FailErr(t, "provider completion after flush", testutil.Receive(t, "provider done", provDone))
