@@ -629,7 +629,7 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 			w.debounce.NotifyWorktreeChanges(ctx, w.root, changes, SourceWatcher)
 			return
 		}
-		if w.scope.BoundaryDir(relSlash) != "" && w.isCredentialRegistered() && !isGitMetadataPath(relSlash) && !privateCredentialWatch(w.root, relSlash) && !w.scope.InControlPlane(relSlash) && !w.isWatchedBy(ev.Name, watchConsumerCredential) {
+		if w.scope.BoundaryDir(relSlash) != "" && w.isCredentialRegistered() && !w.credentialExcluded(relSlash) && !w.isWatchedBy(ev.Name, watchConsumerCredential) {
 			credChanges := w.adoptCredentialTree(ev.Name, relSlash)
 			if len(credChanges) > 0 && credChanges[0].Path == "." && credChanges[0].Kind == WorktreeChangeResync && w.cred.debounce != nil {
 				w.cred.debounce.NotifyWorktreeChanges(ctx, w.root, credChanges, SourceWatcher)

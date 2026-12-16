@@ -43,9 +43,6 @@ type watcherRegistry struct {
 	work           workscope.Group
 	debounce       *debouncer
 	credDebounce   *debouncer
-	// Test-only hook invoked outside locks between publishing a new watcher
-	// binding and reserving its opening epoch.
-	beforeOpeningReserve func()
 }
 
 // newWatcherRegistry returns an empty registry.
@@ -58,7 +55,7 @@ func newWatcherRegistry() *watcherRegistry {
 		maxDirs:       descriptors.MaxWatchDirectories,
 		budget:        descriptors.NewWatchRegistrations(descriptors.MaxWatchDirectories),
 		debounce:      newDebouncer(DefaultDebounce),
-		credDebounce:  newStreamDebouncer(DefaultDebounce, credentialDebounceStream),
+		credDebounce:  newStreamDebouncer(DefaultDebounce, credentialBus),
 	}
 }
 
@@ -138,7 +135,6 @@ func (r *watcherRegistry) NotifyCoverageResync(ctx context.Context, root string)
 		Changes: []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}}
 	if c := r.Coverage(root); c.Watching && !c.Faulted && c.Truncated == 0 && c.Incarnation != 0 && c.Opened.BootID != "" && c.Opened.Value != 0 {
 		ev.Opening = OpeningProvenance{Incarnation: c.Incarnation, Epoch: c.Opened}
-		ev.OpenedEpoch = c.Opened.Value
 	}
 	Notify(ctx, ev)
 }
@@ -272,7 +268,7 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 		r.debounce = newDebouncer(DefaultDebounce)
 	}
 	if r.credDebounce == nil {
-		r.credDebounce = newStreamDebouncer(DefaultDebounce, credentialDebounceStream)
+		r.credDebounce = newStreamDebouncer(DefaultDebounce, credentialBus)
 	}
 	w.debounce = r.debounce
 	w.cred.debounce = r.credDebounce
@@ -284,11 +280,7 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	}
 	w.loopContext = loopCtx
 	r.byDir[key] = w
-	hook := r.beforeOpeningReserve
 	r.mu.Unlock()
-	if hook != nil {
-		hook()
-	}
 	// Reserve the exact opening epoch before returning so concurrent callers
 	// never sample a later CurrentEpoch or take a cut before the opening cut.
 	initial, reserved := w.debounce.NotifyOpeningResync(loopCtx, key, w.incarnation)

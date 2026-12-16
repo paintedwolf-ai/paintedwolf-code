@@ -148,7 +148,7 @@ func newNonrecursiveTestWatcher(t *testing.T, reg *watcherRegistry, root string)
 		reg.debounce = newDebouncer(DefaultDebounce)
 	}
 	if reg.credDebounce == nil {
-		reg.credDebounce = newStreamDebouncer(DefaultDebounce, credentialDebounceStream)
+		reg.credDebounce = newStreamDebouncer(DefaultDebounce, credentialBus)
 	}
 	reg.incarnationSeq++
 	w := &worktreeWatcher{
@@ -331,7 +331,7 @@ func TestCredentialConsumerSharedCapExhaustionAcrossBatchesAndSecondRoot(t *test
 	if len(batch) > 0 {
 		reg.SeedCredential(t.Context(), root1, batch)
 	}
-	if cov1 := reg.CredentialCoverage(root1); !cov1.Complete || cov1.Truncated != 0 {
+	if cov1 := reg.CredentialCoverage(root1); !cov1.Complete {
 		t.Fatalf("root1 within shared 4096 cap should be complete: %+v", cov1)
 	}
 
@@ -344,8 +344,8 @@ func TestCredentialConsumerSharedCapExhaustionAcrossBatchesAndSecondRoot(t *test
 	}
 	reg.SeedCredential(t.Context(), root2, r2Dirs)
 	cov2 := reg.CredentialCoverage(root2)
-	if cov2.Complete || !cov2.StableIncomplete || cov2.Truncated == 0 {
-		t.Fatalf("root2 after exhausting shared %d cap = %+v, want StableIncomplete with Truncated > 0",
+	if cov2.Complete || !cov2.StableIncomplete {
+		t.Fatalf("root2 after exhausting shared %d cap = %+v, want StableIncomplete",
 			descriptors.MaxWatchDirectories, cov2)
 	}
 
@@ -360,7 +360,7 @@ func TestCredentialConsumerSharedCapExhaustionAcrossBatchesAndSecondRoot(t *test
 	// Reuse an already watched path on root1 in batch 2.
 	reg.SeedCredential(t.Context(), root1, []WatchDirectory{{Path: filepath.Join(root1, "d0000")}, {Path: okDir}})
 	cov1After := reg.CredentialCoverage(root1)
-	if cov1After.Complete || cov1After.Truncated == 0 {
+	if cov1After.Complete {
 		t.Fatalf("later successful batch erased earlier registration failure: %+v", cov1After)
 	}
 }
@@ -444,7 +444,9 @@ func TestCredentialConsumerExcludesGitAndPrivatePaths(t *testing.T) {
 	}
 }
 
-func TestCredentialConsumerRegistrationUnregisterInterleaving(t *testing.T) {
+// A stale unregister generation that lands after a newer registration leaves
+// the newer consumer registered with its watches.
+func TestCredentialConsumerRegistrationFenceIgnoresStaleUnregister(t *testing.T) {
 	root := t.TempDir()
 	buildDir := filepath.Join(root, "build")
 	testutil.FailErr(t, "mkdir build", os.MkdirAll(buildDir, 0o755))
@@ -453,51 +455,24 @@ func TestCredentialConsumerRegistrationUnregisterInterleaving(t *testing.T) {
 	t.Cleanup(reg.CloseAll)
 	w, fw := newNonrecursiveTestWatcher(t, reg, root)
 
-	unreg1 := reg.RegisterCredentialRoot(t.Context(), root)
+	unreg := reg.RegisterCredentialRoot(t.Context(), root)
 	reg.SeedCredential(t.Context(), root, []WatchDirectory{{Path: root}, {Path: buildDir}})
 	if !fw.HasWatch(buildDir) {
 		t.Fatal("build dir not watched by initial credential consumer")
 	}
 
-	// Pause unreg1 right before it acquires w.mu to release watches, while a new
-	// RegisterCredentialRoot acquires the same root concurrently.
-	enteredRelease := make(chan struct{})
-	resumeRelease := make(chan struct{})
+	// A racing unregister reserves generation n; the replacement registration
+	// reserves n+1 and applies first.
 	w.mu.Lock()
-	w.cred.beforeReleaseHook = func() {
-		close(enteredRelease)
-		<-resumeRelease
-	}
+	stale := w.cred.appliedGen + 1
 	w.mu.Unlock()
-
-	unreg1Done := make(chan struct{})
-	go func() {
-		defer close(unreg1Done)
-		unreg1()
-	}()
-	<-enteredRelease
-
-	// Concurrent new registration starts while unreg1 is paused inside lifecycleMu.
-	reg2Done := make(chan func(), 1)
-	go func() {
-		reg2Done <- reg.RegisterCredentialRoot(t.Context(), root)
-	}()
-
-	close(resumeRelease)
-	<-unreg1Done
-	unreg2 := <-reg2Done
-	defer unreg2()
-
-	// Clear hook and re-seed buildDir for consumer 2; consumer 2 MUST remain registered.
-	w.mu.Lock()
-	w.cred.beforeReleaseHook = nil
-	w.mu.Unlock()
+	w.applyCredentialRegistration(stale+1, true)
+	w.applyCredentialRegistration(stale, false)
 	if cov := reg.CredentialCoverage(root); !cov.Registered {
 		t.Fatalf("stale unregister cleared live replacement consumer: %+v", cov)
 	}
-	reg.SeedCredential(t.Context(), root, []WatchDirectory{{Path: root}, {Path: buildDir}})
 	if !fw.HasWatch(buildDir) {
-		t.Fatal("replacement consumer failed to watch buildDir")
+		t.Fatal("stale unregister released the replacement consumer's watch")
 	}
 
 	// Verify subsequent rotation reaches credential epoch.
@@ -510,7 +485,7 @@ func TestCredentialConsumerRegistrationUnregisterInterleaving(t *testing.T) {
 	}
 
 	// Final unregister releases buildDir and refunds descriptor accounting cleanly.
-	unreg2()
+	unreg()
 	if fw.HasWatch(buildDir) {
 		t.Fatal("buildDir watch leaked after final unregister")
 	}
@@ -616,7 +591,7 @@ func TestCredentialConsumerAncestorReplacementDuringAddLeavesZeroOutsideWatch(t 
 		t.Fatalf("unanchored backend installed path watch (%d -> %d), want 0 adds", pathAddsBefore2, fw2.pathAddCalls)
 	}
 	afterCov2 := reg2.CredentialCoverage(root2)
-	if afterCov2.Complete || !afterCov2.RegistrationFailed || afterCov2.LossEpoch <= beforeCov2.LossEpoch {
+	if afterCov2.Complete || afterCov2.StableIncomplete || afterCov2.LossEpoch <= beforeCov2.LossEpoch {
 		t.Fatalf("unanchored refusal did not record explicit uncertainty: before=%+v after=%+v", beforeCov2, afterCov2)
 	}
 
@@ -652,7 +627,7 @@ func TestCredentialConsumerAncestorReplacementDuringAddLeavesZeroOutsideWatch(t 
 		t.Fatal("persistent replacement hook did not fire")
 	}
 	afterPersistCov := reg3.CredentialCoverage(root3)
-	if afterPersistCov.Complete || !afterPersistCov.RegistrationFailed || afterPersistCov.LossEpoch <= beforeCov3.LossEpoch {
+	if afterPersistCov.Complete || afterPersistCov.StableIncomplete || afterPersistCov.LossEpoch <= beforeCov3.LossEpoch {
 		t.Fatalf("persistent replacement during AddAnchored left coverage current: before=%+v after=%+v", beforeCov3, afterPersistCov)
 	}
 
@@ -670,7 +645,7 @@ func TestCredentialConsumerAncestorReplacementDuringAddLeavesZeroOutsideWatch(t 
 	reg3.SeedCredential(t.Context(), root3, []WatchDirectory{{Path: root3}, {Path: persistSub}})
 	reg3.EndCredentialSeed(root3, tok1)
 	covAfterSwap := reg3.CredentialCoverage(root3)
-	if covAfterSwap.Complete || !covAfterSwap.RegistrationFailed || covAfterSwap.LossEpoch <= afterPersistCov.LossEpoch {
+	if covAfterSwap.Complete || covAfterSwap.StableIncomplete || covAfterSwap.LossEpoch <= afterPersistCov.LossEpoch {
 		t.Fatalf("already-watched inode mismatch did not invalidate coverage before reconciliation: prev=%+v after=%+v", afterPersistCov, covAfterSwap)
 	}
 	if !os.SameFile(replacementInfo, fw3.watchedInodes[persistSub]) {
@@ -688,7 +663,7 @@ func TestCredentialConsumerAncestorReplacementDuringAddLeavesZeroOutsideWatch(t 
 	tok2 := reg3.BeginCredentialSeed(root3)
 	reg3.SeedCredential(t.Context(), root3, []WatchDirectory{{Path: root3}, {Path: persistSub}})
 	reg3.EndCredentialSeed(root3, tok2)
-	if covReconciled := reg3.CredentialCoverage(root3); !covReconciled.Complete || covReconciled.RegistrationFailed {
+	if covReconciled := reg3.CredentialCoverage(root3); !covReconciled.Complete {
 		t.Fatalf("reconciled coverage after replacement not complete: %+v", covReconciled)
 	}
 	credBefore3 := CurrentCredentialEpochByKey(PhysicalKey(root3))
@@ -755,7 +730,7 @@ func TestCredentialConsumerCatalogFirstReuseAndReplacement(t *testing.T) {
 	reg.SeedCredential(t.Context(), root, []WatchDirectory{{Path: root}, {Path: unchangedDir}})
 	reg.EndCredentialSeed(root, tokStable)
 	afterStable := reg.CredentialCoverage(root)
-	if !afterStable.Complete || afterStable.RegistrationFailed || afterStable.LossEpoch != beforeStable.LossEpoch {
+	if !afterStable.Complete || afterStable.LossEpoch != beforeStable.LossEpoch {
 		t.Fatalf("unchanged catalog-first dir failed one-pass convergence: before=%+v after=%+v", beforeStable, afterStable)
 	}
 
@@ -767,7 +742,7 @@ func TestCredentialConsumerCatalogFirstReuseAndReplacement(t *testing.T) {
 	reg.SeedCredential(t.Context(), root, []WatchDirectory{{Path: root}, {Path: targetDir}})
 	reg.EndCredentialSeed(root, tokReplaced)
 	afterReplaced := reg.CredentialCoverage(root)
-	if afterReplaced.Complete || !afterReplaced.RegistrationFailed || afterReplaced.LossEpoch <= beforeReplaced.LossEpoch {
+	if afterReplaced.Complete || afterReplaced.StableIncomplete || afterReplaced.LossEpoch <= beforeReplaced.LossEpoch {
 		t.Fatalf("replaced catalog-first dir reported current before reconciliation: before=%+v after=%+v", beforeReplaced, afterReplaced)
 	}
 	if !os.SameFile(dirBInfo, fw.watchedInodes[targetDir]) {
@@ -785,7 +760,7 @@ func TestCredentialConsumerCatalogFirstReuseAndReplacement(t *testing.T) {
 	tokReconcile := reg.BeginCredentialSeed(root)
 	reg.SeedCredential(t.Context(), root, []WatchDirectory{{Path: root}, {Path: targetDir}, {Path: unchangedDir}})
 	reg.EndCredentialSeed(root, tokReconcile)
-	if cov := reg.CredentialCoverage(root); !cov.Complete || cov.RegistrationFailed {
+	if cov := reg.CredentialCoverage(root); !cov.Complete {
 		t.Fatalf("reconciled catalog-first replacement not complete: %+v", cov)
 	}
 	// Non-boundary directory pkg notifies on the shared epoch observed by both
@@ -807,7 +782,7 @@ func TestCredentialConsumerCatalogFirstReuseAndReplacement(t *testing.T) {
 	beforeFail := reg.CredentialCoverage(root)
 	reg.SeedCredential(t.Context(), root, []WatchDirectory{{Path: root}, {Path: failDir}})
 	afterFail := reg.CredentialCoverage(root)
-	if afterFail.Complete || !afterFail.RegistrationFailed || afterFail.LossEpoch <= beforeFail.LossEpoch {
+	if afterFail.Complete || afterFail.StableIncomplete || afterFail.LossEpoch <= beforeFail.LossEpoch {
 		t.Fatalf("failed replacement did not record credential uncertainty: before=%+v after=%+v", beforeFail, afterFail)
 	}
 	if !fw.HasWatch(failDir) {

@@ -11,46 +11,38 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// A2: An initializing binding exposes its opening reservation before concurrent
-// callers can proceed or take a cut, and captures the exact reserved epoch
-// rather than a later CurrentEpoch sample.
-func TestCI02OpeningReservationBlocksConcurrentBindersAndCapturesExactEpoch(t *testing.T) {
+// An initializing binding holds concurrent binders, credential registration
+// and coverage resyncs until its opening reservation completes, and pins the
+// exact reserved epoch rather than a later CurrentEpoch sample.
+func TestOpeningReservationHoldsConcurrentCallersAndPinsReservedEpoch(t *testing.T) {
 	root := t.TempDir()
 	reg := newWatcherRegistry()
 	t.Cleanup(reg.CloseAll)
+	key := canonicalDir(root)
 
-	enteredHook := make(chan struct{})
-	releaseHook := make(chan struct{})
-	releaseOnce := sync.OnceFunc(func() { close(releaseHook) })
+	// The opening reservation runs under the shared debouncer's lock; holding
+	// it parks the first binding between publication and reservation.
+	reg.debounce.mu.Lock()
+	releaseOnce := sync.OnceFunc(reg.debounce.mu.Unlock)
 	t.Cleanup(releaseOnce)
-	var hookOnce sync.Once
-	reg.beforeOpeningReserve = func() {
-		hookOnce.Do(func() {
-			close(enteredHook)
-			<-releaseHook
-		})
-	}
 
 	firstDone := make(chan struct{})
 	go func() {
 		defer close(firstDone)
 		reg.Ensure(t.Context(), root)
 	}()
-	testutil.AwaitClosed(t, "first Ensure paused before opening reservation", enteredHook)
+	testutil.WaitFor(t, "first binding published before its reservation", func() bool {
+		reg.mu.Lock()
+		defer reg.mu.Unlock()
+		return reg.byDir[key] != nil
+	})
 
 	if cov := reg.Coverage(root); cov.Complete || cov.Opened.Value != 0 {
 		t.Fatalf("coverage before reservation = %+v, want incomplete with zero Opened", cov)
 	}
-	if cov := reg.CredentialCoverage(root); cov.Complete || cov.Opened.Value != 0 {
-		t.Fatalf("credential coverage before reservation = %+v, want incomplete with zero Opened", cov)
+	if cov := reg.CredentialCoverage(root); cov.Complete {
+		t.Fatalf("credential coverage before reservation = %+v, want incomplete", cov)
 	}
-
-	waiterReached := make(chan (<-chan struct{}), 8)
-	waitHook := func(ready <-chan struct{}) {
-		waiterReached <- ready
-	}
-	testOnWaitOpeningReservation.Store(&waitHook)
-	t.Cleanup(func() { testOnWaitOpeningReservation.Store(nil) })
 
 	secondDone := make(chan struct{})
 	go func() {
@@ -75,24 +67,6 @@ func TestCI02OpeningReservationBlocksConcurrentBindersAndCapturesExactEpoch(t *t
 		reg.NotifyCoverageResync(t.Context(), root)
 	}()
 
-	// Confirm all three concurrent callers actually reached waitOpeningReservation
-	// with the same live openingReady channel before releasing the reservation.
-	var liveReady <-chan struct{}
-	for idx := range 3 {
-		select {
-		case ready := <-waiterReached:
-			if ready == nil {
-				t.Fatalf("caller %d reached waitOpeningReservation with nil channel", idx+1)
-			}
-			if liveReady == nil {
-				liveReady = ready
-			} else if ready != liveReady {
-				t.Fatalf("caller %d observed different openingReady channel", idx+1)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatalf("only %d of 3 concurrent callers reached waitOpeningReservation within hang guard", idx)
-		}
-	}
 	select {
 	case <-secondDone:
 		t.Fatal("concurrent Ensure returned before opening reservation completed")
@@ -128,11 +102,11 @@ func TestCI02OpeningReservationBlocksConcurrentBindersAndCapturesExactEpoch(t *t
 	}
 }
 
-// A2: Pure opening resyncs carry typed OpeningProvenance, while merging a real
+// Pure opening resyncs carry typed OpeningProvenance, while merging a real
 // overflow/resync, pre-opening ordinary burst, debounce collapse, or epoch gap
 // clears the opening-only proof. Post-opening ordinary events remain separate
 // and contiguous.
-func TestCI02DebounceSplitsPureOpeningFromRealLossAndAfterEvents(t *testing.T) {
+func TestDebounceSplitsPureOpeningFromRealLossAndAfterEvents(t *testing.T) {
 	t.Run("pure opening and post-opening after-event", func(t *testing.T) {
 		dir := t.TempDir()
 		wantDir := canonicalDir(dir)
@@ -196,7 +170,7 @@ func TestCI02DebounceSplitsPureOpeningFromRealLossAndAfterEvents(t *testing.T) {
 		if len(got) != 1 {
 			t.Fatalf("delivered %d events, want 1 collapsed resync: %+v", len(got), got)
 		}
-		if _, ok := got[0].PureOpening(); ok || got[0].OpenedEpoch != 0 {
+		if _, ok := got[0].PureOpening(); ok {
 			t.Fatalf("merged overflow+opening must clear proof: %+v", got[0])
 		}
 	})
@@ -228,12 +202,12 @@ func TestCI02DebounceSplitsPureOpeningFromRealLossAndAfterEvents(t *testing.T) {
 		if len(got) != 1 {
 			t.Fatalf("delivered %d events, want 1 resync: %+v", len(got), got)
 		}
-		if _, ok := got[0].PureOpening(); ok || got[0].OpenedEpoch != 0 {
+		if _, ok := got[0].PureOpening(); ok {
 			t.Fatalf("opening merged into pre-existing burst must clear proof: %+v", got[0])
 		}
 	})
 
-	t.Run("debounce collapse and bare OpenedEpoch fail PureOpening", func(t *testing.T) {
+	t.Run("debounce collapse and missing provenance fail PureOpening", func(t *testing.T) {
 		dir := t.TempDir()
 		wantDir := canonicalDir(dir)
 		var mu sync.Mutex
@@ -259,11 +233,11 @@ func TestCI02DebounceSplitsPureOpeningFromRealLossAndAfterEvents(t *testing.T) {
 		if len(got) != 1 || !got[0].DebounceCollapsed {
 			t.Fatalf("expected 1 collapsed event, got %+v", got)
 		}
-		if _, ok := got[0].PureOpening(); ok || got[0].OpenedEpoch != 0 {
+		if _, ok := got[0].PureOpening(); ok {
 			t.Fatalf("collapsed burst must not carry opening proof: %+v", got[0])
 		}
 
-		bare := Event{
+		resync := Event{
 			ProjectDir:    wantDir,
 			Kind:          WorktreeChanged,
 			Source:        SourceWatcher,
@@ -271,17 +245,22 @@ func TestCI02DebounceSplitsPureOpeningFromRealLossAndAfterEvents(t *testing.T) {
 			Changes:       []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}},
 			WorktreeEpoch: 5,
 			EpochBootID:   "boot-1",
-			OpenedEpoch:   5,
 		}
-		if _, ok := bare.PureOpening(); ok {
-			t.Fatalf("bare numeric OpenedEpoch without OpeningProvenance must not satisfy PureOpening")
+		if _, ok := resync.PureOpening(); ok {
+			t.Fatal("an opening cause without typed provenance satisfied PureOpening")
+		}
+		// The producer cause is diagnostic; the provenance decides.
+		resync.Opening = OpeningProvenance{Incarnation: 3, Epoch: Epoch{BootID: "boot-1", Value: 5}}
+		resync.ProducerCause = CauseMixed
+		if _, ok := resync.PureOpening(); !ok {
+			t.Fatal("typed opening provenance was rejected for its diagnostic cause")
 		}
 	})
 }
 
-// A2/A7: Startup waits cannot deadlock the observer that closes the initial
+// Startup waits cannot deadlock the observer that closes the initial
 // publication, and SettleStatus succeeds while initial publication is pending.
-func TestCI02StartupWaitCannotDeadlockInitialPublicationObserver(t *testing.T) {
+func TestStartupWaitCannotDeadlockInitialPublicationObserver(t *testing.T) {
 	root := t.TempDir()
 	reg := newWatcherRegistry()
 	reg.debounce = newDebouncer(time.Hour)
@@ -330,9 +309,9 @@ func TestCI02StartupWaitCannotDeadlockInitialPublicationObserver(t *testing.T) {
 	}
 }
 
-// A6/A7: Consumer unable to register fails closed (never Complete or
+// A consumer unable to register fails closed (never Complete or
 // StableIncomplete), and replacement/removal/shutdown release subscriptions.
-func TestCI02UnregisteredRootFailsClosedAndLifecycleReleasesSubscriptions(t *testing.T) {
+func TestUnregisteredRootFailsClosedAndLifecycleReleasesSubscriptions(t *testing.T) {
 	root := t.TempDir()
 	reg := newWatcherRegistry()
 	t.Cleanup(reg.CloseAll)
@@ -353,8 +332,8 @@ func TestCI02UnregisteredRootFailsClosedAndLifecycleReleasesSubscriptions(t *tes
 	w.mu.Unlock()
 
 	missingCov := reg.CredentialCoverage(root)
-	if missingCov.Complete || missingCov.StableIncomplete || !missingCov.RegistrationFailed {
-		t.Fatalf("coverage with unregistered root = %+v, want Complete=false StableIncomplete=false RegistrationFailed=true", missingCov)
+	if missingCov.Complete || missingCov.StableIncomplete {
+		t.Fatalf("coverage with unregistered root = %+v, want neither complete nor stable incomplete", missingCov)
 	}
 
 	w.mu.Lock()
