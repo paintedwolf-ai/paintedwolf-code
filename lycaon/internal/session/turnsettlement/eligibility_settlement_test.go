@@ -195,7 +195,7 @@ func TestFinish_OnTurnCompleteObservesEligibilityForOrdinaryAndSideReply(t *test
 	}
 }
 
-func TestFinish_DC03DC04DispositionGovernsIdleSleepRegistration(t *testing.T) {
+func TestFinishDispositionGovernsIdleSleepRegistration(t *testing.T) {
 	cases := []struct {
 		name          string
 		disp          *promptresult.EligibilityDisposition

@@ -81,9 +81,9 @@ func (w *toggleHoldWF) setHolds(ask, approval, host bool) {
 	w.mu.Unlock()
 }
 
-// Case C1a: Three-hour awaiting-user branch is unreachable with any outstanding
+// Three-hour awaiting-user branch is unreachable with any outstanding
 // work, open progress, unknown read, or non-settled disposition.
-func TestCaseC_IneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
+func TestIneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 	boolFalse := false
 	ineligibleCases := []struct {
 		name    string
@@ -194,10 +194,10 @@ func TestCaseC_IneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 	}
 }
 
-// Case C1b: Side reply with open progress schedules assignment continuation;
+// Side reply with open progress schedules assignment continuation;
 // a normal settled host turn records host-derived metadata with no fabricated
 // tool ID and stays quiet past the full 3-hour CoordinatorMaxSleep limit.
-func TestCaseC_SideReplyAndSettledHostTurnClockExpiry(t *testing.T) {
+func TestSideReplyAndSettledHostTurnClockExpiry(t *testing.T) {
 
 	t.Run("side reply with open progress settles reply and schedules assignment continuation", func(t *testing.T) {
 		h := newWholeSetHarness(t, "sess-side-reply")
@@ -263,10 +263,10 @@ func TestCaseC_SideReplyAndSettledHostTurnClockExpiry(t *testing.T) {
 	})
 }
 
-// Case C2: Generation-guarded idle installation aborts or cancels obsolete idle
+// Generation-guarded idle installation aborts or cancels obsolete idle
 // projection when a late worker result commits before or across registration,
 // and drains the owed event to an ordinary coordinator turn.
-func TestCaseC_IdleBoundaryRecheckCancelsObsoleteIdleOnLateWorkerResult(t *testing.T) {
+func TestIdleBoundaryRecheckCancelsObsoleteIdleOnLateWorkerResult(t *testing.T) {
 	for _, phase := range []string{"before_tx_verify", "after_register"} {
 		t.Run(phase, func(t *testing.T) {
 			h := newWholeSetHarness(t, "sess-race-"+phase)
@@ -315,8 +315,8 @@ func TestCaseC_IdleBoundaryRecheckCancelsObsoleteIdleOnLateWorkerResult(t *testi
 	}
 }
 
-// Case C3a: Stale idle-after-host yields immediately.
-func TestCaseC_StaleIdleAfterHostYieldsImmediately(t *testing.T) {
+// Stale idle-after-host yields immediately.
+func TestStaleIdleAfterHostYieldsImmediately(t *testing.T) {
 	h := newWholeSetHarness(t, "sess-stale-idle")
 	h.setReading(workeroutcomes.ParentReading{Known: true}, nil)
 	if cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, HostTurnFacts()); cont != UserTurnSettled {
@@ -338,9 +338,9 @@ func TestCaseC_StaleIdleAfterHostYieldsImmediately(t *testing.T) {
 	}
 }
 
-// Case C3b: Pending ask_user, human approval, and host obligation stay quiet
+// Pending ask_user, human approval, and host obligation stay quiet
 // until released and then drain still-owed work once via DrainPending.
-func TestCaseC_GenuineHoldsDrainOnceOnRelease(t *testing.T) {
+func TestGenuineHoldsDrainOnceOnRelease(t *testing.T) {
 	genuineHoldCases := []struct {
 		name     string
 		ask      bool
@@ -412,8 +412,8 @@ func TestCaseC_GenuineHoldsDrainOnceOnRelease(t *testing.T) {
 	}
 }
 
-// Case C3c: Explicit stop never reopens; active sibling keeps all_workers_idle quiet.
-func TestCaseC_ExplicitStopAndActiveSiblingPreserveIsolation(t *testing.T) {
+// Explicit stop never reopens; active sibling keeps all_workers_idle quiet.
+func TestExplicitStopAndActiveSiblingPreserveIsolation(t *testing.T) {
 
 	t.Run("explicit stop never reopens on late worker finish", func(t *testing.T) {
 		h := newWholeSetHarness(t, "sess-explicit-stop")
@@ -464,9 +464,9 @@ func TestCaseC_ExplicitStopAndActiveSiblingPreserveIsolation(t *testing.T) {
 	})
 }
 
-// Case C4: When an unrelated process/program wait owns the durable lease,
+// When an unrelated process/program wait owns the durable lease,
 // turn settlement and unrelated worker finishes preserve its deadline and delivery.
-func TestCaseC_UnrelatedProcessWaitPreservesDeadlineAndDelivery(t *testing.T) {
+func TestUnrelatedProcessWaitPreservesDeadlineAndDelivery(t *testing.T) {
 	h := newWholeSetHarness(t, "sess-proc-lease")
 	h.loop.Subscriptions.SetClock(fakeProgramClock{h.clock})
 	h.setReading(workeroutcomes.ParentReading{Known: true}, nil)
@@ -525,10 +525,10 @@ func TestCaseC_UnrelatedProcessWaitPreservesDeadlineAndDelivery(t *testing.T) {
 	}
 }
 
-// Case C5: Deduplication keys by (owner, run, job, outcome, lease) and never
+// Deduplication keys by (owner, run, job, outcome, lease) and never
 // collapses distinct jobs for the same worker name; accounted completions and
 // stale batch generations cannot reopen a turn.
-func TestCaseC_DeduplicationByJobAndAccountedStaleCannotReopen(t *testing.T) {
+func TestDeduplicationByJobAndAccountedStaleCannotReopen(t *testing.T) {
 	t.Run("duplicate deliveries for same job collapse while distinct jobs for same worker both run", func(t *testing.T) {
 		h := newWholeSetHarness(t, "sess-dedup")
 		h.setReading(workeroutcomes.ParentReading{Known: true}, nil)
@@ -597,9 +597,9 @@ func TestCaseC_DeduplicationByJobAndAccountedStaleCannotReopen(t *testing.T) {
 	})
 }
 
-// Case C6a: Fresh-process restart recovers pre-migration unaccounted results
+// Fresh-process restart recovers unaccounted results
 // with zero sessions.worker_generation and no armed wait lease.
-func TestCaseC_RestartRecoveryFromPreMigrationUnaccountedResult(t *testing.T) {
+func TestRestartRecoveryFromUnaccountedResult(t *testing.T) {
 	h := newWholeSetHarness(t, "sess-restart-owed")
 	_, err := h.db.ExecContext(t.Context(), `
 		INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
@@ -640,14 +640,14 @@ func TestCaseC_RestartRecoveryFromPreMigrationUnaccountedResult(t *testing.T) {
 	fresh.SetDeps(deps)
 
 	testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), fresh.Subscriptions, h.awaitDB))
-	testutil.WaitFor(t, "fresh loop recovers pre-migration unaccounted outcome without armed lease", func() bool {
+	testutil.WaitFor(t, "fresh loop recovers an unaccounted outcome without armed lease", func() bool {
 		return freshPrompts.Load() == 1
 	})
 }
 
-// Case C6b: Fresh-process boot recovery retries transient read failure and
+// Fresh-process boot recovery retries transient read failure and
 // refuses to reawaken durably stopped or superseded assignments.
-func TestCaseC_RestartRecoveryRetriesTransientReadAndRespectsStop(t *testing.T) {
+func TestRestartRecoveryRetriesTransientReadAndRespectsStop(t *testing.T) {
 	t.Run("transient read failure retries and wakes on recovery", func(t *testing.T) {
 		h := newWholeSetHarness(t, "sess-restart-retry")
 		_, err := h.db.ExecContext(t.Context(), `
@@ -755,8 +755,8 @@ func TestCaseC_RestartRecoveryRetriesTransientReadAndRespectsStop(t *testing.T) 
 	}
 }
 
-// Case C6c: Unknown state uses bounded recovery and surfaces host failure on exhaustion.
-func TestCaseC_UnknownStateUsesBoundedRecoveryAndSurfacesFailure(t *testing.T) {
+// Unknown state uses bounded recovery and surfaces host failure on exhaustion.
+func TestUnknownStateUsesBoundedRecoveryAndSurfacesFailure(t *testing.T) {
 	h := newWholeSetHarness(t, "sess-unknown-exhaust")
 	var readCalls atomic.Int32
 	var exhaustedCount atomic.Int32
@@ -829,9 +829,9 @@ func TestCaseC_UnknownStateUsesBoundedRecoveryAndSurfacesFailure(t *testing.T) {
 	}
 }
 
-// Case C7: Concurrent race interleaving of OnTurnComplete, worker finishes,
+// Concurrent race interleaving of OnTurnComplete, worker finishes,
 // duplicate deliveries, and DrainPending under -race.
-func TestCaseC_ConcurrentSettlementAndLateWorkerDeliveryRace(t *testing.T) {
+func TestConcurrentSettlementAndLateWorkerDeliveryRace(t *testing.T) {
 	h := newWholeSetHarness(t, "sess-race-stress")
 	h.setReading(workeroutcomes.ParentReading{Known: true, Generation: 0}, nil)
 
@@ -877,10 +877,10 @@ func TestCaseC_ConcurrentSettlementAndLateWorkerDeliveryRace(t *testing.T) {
 	}
 }
 
-// Case C8: A new pending progress row committed to SQLite after the initial
+// A new pending progress row committed to SQLite after the initial
 // progress read and before or across idle-sleep installation aborts/cancels
 // idle sleep and schedules a continuation turn.
-func TestCaseC_ProgressVersionChangeAbortsIdleSleepAndSchedulesContinuation(t *testing.T) {
+func TestProgressVersionChangeAbortsIdleSleepAndSchedulesContinuation(t *testing.T) {
 	for _, phase := range []string{"before_tx_verify", "after_register"} {
 		t.Run(phase, func(t *testing.T) {
 			h := newWholeSetHarness(t, "sess-prog-race-"+phase)
@@ -934,11 +934,11 @@ func TestCaseC_ProgressVersionChangeAbortsIdleSleepAndSchedulesContinuation(t *t
 	}
 }
 
-// Case C9: Liveness when ordinaryEligible is false and there is NO future
+// Liveness when ordinaryEligible is false and there is NO future
 // worker event (no lease, no pending wake, no workflow obligation, no human
 // hold): actually schedules bounded continuation turns and surfaces honest
 // blockage after the unchanged-state bound (2) is exhausted.
-func TestCaseC_LivenessWithoutFutureWorkerEventsAndBoundedHonestBlockage(t *testing.T) {
+func TestLivenessWithoutFutureWorkerEventsAndBoundedHonestBlockage(t *testing.T) {
 	h := newWholeSetHarness(t, "sess-liveness-no-worker")
 	h.loop.Subscriptions.SetClock(fakeProgramClock{h.clock})
 	h.setReading(workeroutcomes.ParentReading{Known: true, Generation: 0}, nil)
@@ -1008,10 +1008,10 @@ func TestCaseC_LivenessWithoutFutureWorkerEventsAndBoundedHonestBlockage(t *test
 	}
 }
 
-// Case C10: Transient read failure at OnTurnComplete recovers via bounded
+// Transient read failure at OnTurnComplete recovers via bounded
 // infrastructure retry and schedules the next turn; persistent read failure
 // exhausts bounded recovery and surfaces a recoverable host failure.
-func TestCaseC_TransientAndPersistentReadFailureLivenessAtSettlement(t *testing.T) {
+func TestTransientAndPersistentReadFailureLivenessAtSettlement(t *testing.T) {
 	t.Run("transient read failure recovers and schedules next turn", func(t *testing.T) {
 		h := newWholeSetHarness(t, "sess-transient-read")
 		h.loop.Subscriptions.SetClock(fakeProgramClock{h.clock})

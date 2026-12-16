@@ -167,7 +167,7 @@ func (f *tb03RoundsFixture) runTool(t *testing.T, tool, callID string, args map[
 	var roster tools.TurnWorkerRoster
 	if tool == InstructWorkerTool && f.ops != nil {
 		aff, err := f.ops.Reader.SessionAffordances(t.Context(), f.coord, workerops.AffordanceScope{})
-		testutil.FailErr(t, "tb03 observe worker roster", err)
+		testutil.FailErr(t, "observe worker roster", err)
 		roster = tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
 	}
 	return f.runToolWithRoster(t, tool, callID, args, askMode, roster)

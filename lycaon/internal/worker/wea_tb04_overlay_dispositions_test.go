@@ -459,7 +459,7 @@ func (h *tb04DispositionHarness) runTool(t *testing.T, toolName, callID string, 
 	if toolName == InstructWorkerTool && h.ops != nil {
 		actor := workerrecords.Actor{SessionID: h.parent, Role: workerrecords.RoleCoordinator, PrincipalID: h.parent}
 		aff, err := h.ops.Reader.SessionAffordances(t.Context(), actor, workerops.AffordanceScope{})
-		testutil.FailErr(t, "tb04 observe worker roster", err)
+		testutil.FailErr(t, "observe worker roster", err)
 		roster = tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
 	}
 	return h.reg.Run(t.Context(), toolName, args, tools.ToolContext{
