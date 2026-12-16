@@ -33,15 +33,15 @@ type StepReport struct {
 
 // CellReport is one base/candidate pair.
 type CellReport struct {
-	Cell          string                 `json:"cell"`
-	File          string                 `json:"file"`
-	BaseCost      string                 `json:"base_cost"`
-	CandidateCost string                 `json:"candidate_cost"`
-	CostRatio     string                 `json:"cost_ratio"`
-	MaxWindowUse  float64                `json:"max_window_use"`
-	Steps         []StepReport           `json:"steps"`
-	BaseSteps     []StepReport           `json:"base_steps"`
-	Failures      []string               `json:"failures,omitempty"`
+	Cell          string       `json:"cell"`
+	File          string       `json:"file"`
+	BaseCost      string       `json:"base_cost"`
+	CandidateCost string       `json:"candidate_cost"`
+	CostRatio     string       `json:"cost_ratio"`
+	MaxWindowUse  float64      `json:"max_window_use"`
+	Steps         []StepReport `json:"steps"`
+	BaseSteps     []StepReport `json:"base_steps"`
+	Failures      []string     `json:"failures,omitempty"`
 
 	base, candidate *big.Rat
 	efficiencies    []efficiencySample

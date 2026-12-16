@@ -41,29 +41,25 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
-type pc03SessionOwnerStub struct{ sess *api.Session }
+type sessionOwnerStub struct{ sess *api.Session }
 
-func (s pc03SessionOwnerStub) Get(context.Context, string) (*api.Session, error) { return s.sess, nil }
+func (s sessionOwnerStub) Get(context.Context, string) (*api.Session, error) { return s.sess, nil }
 
-type pc03RegistryPolicy struct {
+type registryPolicy struct {
 	metas []tools.ToolMeta
 }
 
-func (p pc03RegistryPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
+func (p registryPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
 	return append([]tools.ToolMeta(nil), p.metas...)
 }
 
-func (pc03RegistryPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
-	return nil
-}
-
-type pc03SequentialClient struct {
+type sequentialClient struct {
 	mu          sync.Mutex
 	completions []*modelcall.Completion
 	requests    []modelcall.CompletionRequest
 }
 
-func (c *pc03SequentialClient) Complete(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+func (c *sequentialClient) Complete(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	idx := len(c.requests)
@@ -74,7 +70,7 @@ func (c *pc03SequentialClient) Complete(_ context.Context, req modelcall.Complet
 	return c.completions[idx], nil
 }
 
-func (c *pc03SequentialClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+func (c *sequentialClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 	comp, err := c.Complete(ctx, req)
 	if err != nil {
 		return nil, err
@@ -88,13 +84,13 @@ func (c *pc03SequentialClient) Stream(ctx context.Context, req modelcall.Complet
 	return ch, nil
 }
 
-type pc03RecordingEnrichmentSummarizer struct {
+type recordingEnrichmentSummarizer struct {
 	calls atomic.Int64
 	mu    sync.Mutex
 	kinds []modelcall.SessionProducerKind
 }
 
-func (s *pc03RecordingEnrichmentSummarizer) Summarize(ctx context.Context, _, _ string, _ int) (string, error) {
+func (s *recordingEnrichmentSummarizer) Summarize(ctx context.Context, _, _ string, _ int) (string, error) {
 	n := s.calls.Add(1)
 	s.mu.Lock()
 	s.kinds = append(s.kinds, modelcall.SessionProducerKindFromContext(ctx))
@@ -113,12 +109,12 @@ func findImplementationLongSpec(t *testing.T) WorkloadScript {
 	return WorkloadScript{}
 }
 
-// TestPC03RealHostLifecycleEpisodesAndSettlement pairs the declared
+// TestRealHostLifecycleEpisodesAndSettlement pairs the declared
 // implementation_long occurrence counts with real production host lifecycle
 // settlement: real 8-wide tool execution + wire settlement, real loopwake
 // park -> verification completion -> resume, and real history.Service
 // 2 full reductions + 2 late enrichments publishing durable CompactionViews.
-func TestPC03RealHostLifecycleEpisodesAndSettlement(t *testing.T) {
+func TestRealHostLifecycleEpisodesAndSettlement(t *testing.T) {
 	spec := findImplementationLongSpec(t)
 	if spec.WideBatchToolCount != 8 || spec.FullReductionCount != 2 || spec.LateEnrichmentCount != 2 || spec.ParkedVerificationSteps != 1 {
 		t.Fatalf("unexpected implementation_long spec: %+v", spec)
@@ -204,7 +200,7 @@ func verifyRealHostWideBatchSettlement(t *testing.T, wideCount int) {
 		wiring.WithDecider(&decidetest.Fake{}),
 	)
 	winSpec := host48WindowSpec{ID: "131k_auto", WindowTokens: 131072, WindowSource: "auto"}
-	client := registerHost48Route(t, h, "automatic_prefix", srv.URL, "pc03-wb8-route", "gpt-5.4", "pc03-wb8", winSpec, 10)
+	client := registerHost48Route(t, h, "automatic_prefix", srv.URL, "fixture-wb8-route", "gpt-5.4", "fixture-wb8", winSpec, 10)
 
 	workspaceDir := t.TempDir()
 	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(workspaceDir, "pkg"), 0o700))
@@ -264,12 +260,12 @@ func verifyRealHostParkedVerificationSettlement(t *testing.T, wantEpisodes int) 
 
 		pf := programtest.New(t, programtest.Options{})
 		testdbseed.InsertSession(t, pf.Database, sess.ID, testdbseed.DefaultProjectID)
-		pf.Runtime.Sessions = pc03SessionOwnerStub{sess: sess}
+		pf.Runtime.Sessions = sessionOwnerStub{sess: sess}
 		pf.Session = sess.ID
 		clock := programtest.NewManualClock()
 		pf.Runtime.Clock = clock
 		entered, release := make(chan struct{}), make(chan struct{})
-		wantStdout := fmt.Sprintf("pc03-parked-verification-ep%d-ok\n", ep)
+		wantStdout := fmt.Sprintf("fixture-parked-verification-ep%d-ok\n", ep)
 		pf.Runtime.Evaluate = func(_ context.Context, _ commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
 			close(entered)
 			<-release
@@ -304,7 +300,7 @@ func verifyRealHostParkedVerificationSettlement(t *testing.T, wantEpisodes int) 
 			return pf.CallArgs(t, ctx, args)
 		}))
 
-		client := &pc03SequentialClient{completions: []*modelcall.Completion{
+		client := &sequentialClient{completions: []*modelcall.Completion{
 			{ToolCalls: []api.ToolCall{{ID: fmt.Sprintf("cmd-park-%d", ep), Name: "command", Args: map[string]any{"command": "verify-suite", "until_complete": true}}}},
 			{Content: "unexpected intermediate model call while parked"},
 		}}
@@ -312,7 +308,7 @@ func verifyRealHostParkedVerificationSettlement(t *testing.T, wantEpisodes int) 
 		deps := promptloop.PromptLoopDeps{
 			Context: promptloop.ContextDeps{
 				Tools:                reg,
-				Policy:               pc03RegistryPolicy{metas: reg.List()},
+				Policy:               registryPolicy{metas: reg.List()},
 				ResolveEffectiveMode: storage.ResolveEffectiveMode,
 				Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 				BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
@@ -396,7 +392,7 @@ func verifyRealHostParkedVerificationSettlement(t *testing.T, wantEpisodes int) 
 func verifyRealHostReductionAndEnrichmentSettlement(t *testing.T, wantReductions, wantEnrichments int) {
 	t.Helper()
 	h := wiring.BuildForTest(t)
-	summarizer := &pc03RecordingEnrichmentSummarizer{}
+	summarizer := &recordingEnrichmentSummarizer{}
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.TargetTokens = 256
 	cfg.HardCeilingTokens = 1024
@@ -422,7 +418,7 @@ func verifyRealHostReductionAndEnrichmentSettlement(t *testing.T, wantReductions
 	for ep := 1; ep <= wantReductions; ep++ {
 		msgs := make([]api.Message, 0, 128)
 		for i := 1; i <= 64; i++ {
-			callID := fmt.Sprintf("pc03-ep%d-call-%d", ep, i)
+			callID := fmt.Sprintf("fixture-ep%d-call-%d", ep, i)
 			cmdText := fmt.Sprintf("cat pkg/ep%d_mod%02d.go", ep, i)
 			msgs = append(msgs,
 				api.Message{

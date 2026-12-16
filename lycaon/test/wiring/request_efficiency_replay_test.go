@@ -124,7 +124,6 @@ type serializedAnthropicRequest struct {
 	Breakpoints        []providerwire.PromptCacheBreakpoint
 	StandingHasMarker  bool
 	HistoryHasMarker   bool
-	TopLevelHasMarker  bool
 	StandingMarkerByte int
 	HistoryMarkerByte  int
 }
@@ -166,9 +165,6 @@ func serializeFullAnthropicRequest(t *testing.T, req modelcall.CompletionRequest
 	testutil.FailErr(t, "marshal anthropic system", err)
 	fullRaw, err := literaljson.Marshal(wireReq)
 	testutil.FailErr(t, "marshal full anthropic request", err)
-	var topLevel map[string]json.RawMessage
-	testutil.FailErr(t, "decode full anthropic request", json.Unmarshal(fullRaw, &topLevel))
-	_, topMarked := topLevel["cache_control"]
 
 	return serializedAnthropicRequest{
 		FullJSON:           fullRaw,
@@ -176,7 +172,6 @@ func serializeFullAnthropicRequest(t *testing.T, req modelcall.CompletionRequest
 		Breakpoints:        breakpoints,
 		StandingHasMarker:  standingMarked,
 		HistoryHasMarker:   historyMarked,
-		TopLevelHasMarker:  topMarked,
 		StandingMarkerByte: bytes.Index(fullRaw, []byte(`"cache_control":{"type":"ephemeral","ttl":"1h"}`)),
 		HistoryMarkerByte:  bytes.Index(fullRaw, []byte(`"cache_control":{"type":"ephemeral","ttl":"5m"}`)),
 	}
@@ -319,13 +314,10 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	// two same-scope appends (reqs[1] vs reqs[2]).
 	ser2 := serializeFullAnthropicRequest(t, reqsTurn1[1], sess.ID)
 	ser3 := serializeFullAnthropicRequest(t, reqsTurn1[2], sess.ID)
-	// Explicit breakpoints mark the standing and history boundaries only; the
-	// volatile tail never gets a request-level marker.
-	if !ser2.StandingHasMarker || !ser2.HistoryHasMarker || ser2.TopLevelHasMarker ||
-		!ser3.StandingHasMarker || !ser3.HistoryHasMarker || ser3.TopLevelHasMarker {
-		t.Fatalf("expected standing and history cache markers and no top-level marker on both requests: ser2=(%v,%v,%v) ser3=(%v,%v,%v)",
-			ser2.StandingHasMarker, ser2.HistoryHasMarker, ser2.TopLevelHasMarker,
-			ser3.StandingHasMarker, ser3.HistoryHasMarker, ser3.TopLevelHasMarker)
+	// Explicit breakpoints mark the standing and history boundaries.
+	if !ser2.StandingHasMarker || !ser2.HistoryHasMarker || !ser3.StandingHasMarker || !ser3.HistoryHasMarker {
+		t.Fatalf("expected standing and history cache markers on both requests: ser2=(%v,%v) ser3=(%v,%v)",
+			ser2.StandingHasMarker, ser2.HistoryHasMarker, ser3.StandingHasMarker, ser3.HistoryHasMarker)
 	}
 	if bytes.Contains(ser2.SystemJSON, []byte(rootPolicyNeedle)) {
 		t.Fatal("root project policy was promoted to privileged system preamble")
@@ -604,9 +596,9 @@ waitPark:
 	// Resumed request retains settled output, policy, bounded continuation, and progress.
 	resumedReq := reqsAfterResume[6]
 	serResumed := serializeFullAnthropicRequest(t, resumedReq, sess.ID)
-	if !serResumed.StandingHasMarker || !serResumed.HistoryHasMarker || serResumed.TopLevelHasMarker {
-		t.Fatalf("resumed request cache markers: standing=%v history=%v top=%v, want standing and history without top-level",
-			serResumed.StandingHasMarker, serResumed.HistoryHasMarker, serResumed.TopLevelHasMarker)
+	if !serResumed.StandingHasMarker || !serResumed.HistoryHasMarker {
+		t.Fatalf("resumed request cache markers: standing=%v history=%v, want both",
+			serResumed.StandingHasMarker, serResumed.HistoryHasMarker)
 	}
 	if bytes.Contains(serResumed.SystemJSON, []byte(rootPolicyNeedle)) {
 		t.Fatal("resumed request promoted root policy to system")

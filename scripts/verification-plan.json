@@ -2460,14 +2460,6 @@
         "go": [
           "internal/confine/package_cache_roots_other_test.go:TestStandardCacheDataRootsOther"
         ]
-      },
-      {
-        "reason": "manual PC11 qualification validators requiring externally staged 48-cell capture or sharded inventory directories via PW_PAIRED_BASE_DIR, PW_PAIRED_CANDIDATE_DIR, or PW_COMBINED_48CELL_INVENTORY_DIR",
-        "go": [
-          "test/wiring/promptcache/paired_candidate_export_test.go:TestPC11ReplayPairedCapturesFromEnv",
-          "test/wiring/promptcache/reference_ceiling_gate_pc11_test.go:TestPC11IndependentReferenceCeilingsFromEnv",
-          "test/wiring/promptcache/inventory_validation_pc11_test.go:TestPC11ValidateCombined48CellInventoryFromEnv"
-        ]
       }
     ]
   },

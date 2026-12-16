@@ -50,12 +50,12 @@ type stubSettingsProvider struct {
 
 func (s stubSettingsProvider) SessionLimits(string) settings.SessionLimits { return s.lim }
 
-// pc10AnthropicLoopbackClient registers ONE stable per-cell direct-Anthropic
+// anthropicLoopbackClient registers ONE stable per-cell direct-Anthropic
 // provider on the host llm.Registry once per boot with the cell's declared
 // physical context window and a stable fixture credential, passing correlation
 // outside auth via a loopback-only RoundTripper, establishing controls before
 // production screening, and letting Registry.Get perform outbound screening.
-type pc10AnthropicLoopbackClient struct {
+type anthropicLoopbackClient struct {
 	loopbackURL  string
 	policy       providerprofile.PromptCachePolicy
 	providerID   string
@@ -72,7 +72,7 @@ type pc10AnthropicLoopbackClient struct {
 	rawProv   *anthropic.Provider
 }
 
-func (c *pc10AnthropicLoopbackClient) CloseIdleConnections() {
+func (c *anthropicLoopbackClient) CloseIdleConnections() {
 	if c != nil && c.rawProv != nil {
 		c.rawProv.CloseIdleConnections()
 	}
@@ -80,12 +80,12 @@ func (c *pc10AnthropicLoopbackClient) CloseIdleConnections() {
 
 // Register eagerly registers the stable direct-Anthropic provider on the host
 // llm.Registry before session creation or pricing resolution.
-func (c *pc10AnthropicLoopbackClient) Register() error {
+func (c *anthropicLoopbackClient) Register() error {
 	_, _, _, err := c.resolveRoute()
 	return err
 }
 
-func (c *pc10AnthropicLoopbackClient) resolveRoute() (modelcall.Provider, string, string, error) {
+func (c *anthropicLoopbackClient) resolveRoute() (modelcall.Provider, string, string, error) {
 	c.initOnce.Do(func() {
 		reg := c.registryFn()
 		if reg == nil {
@@ -94,7 +94,7 @@ func (c *pc10AnthropicLoopbackClient) resolveRoute() (modelcall.Provider, string
 		}
 		provID := strings.TrimSpace(c.providerID)
 		if provID == "" {
-			provID = "pc10-claude-route"
+			provID = "fixture-claude-route"
 		}
 		modelID := strings.TrimSpace(c.modelID)
 		if modelID == "" {
@@ -130,7 +130,7 @@ func (c *pc10AnthropicLoopbackClient) resolveRoute() (modelcall.Provider, string
 	return c.decorated, c.providerID, c.modelID, c.initErr
 }
 
-func (c *pc10AnthropicLoopbackClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+func (c *anthropicLoopbackClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
 	decorated, routeID, modelID, err := c.resolveRoute()
 	if err != nil {
 		return nil, err
@@ -166,7 +166,7 @@ func (c *pc10AnthropicLoopbackClient) Complete(ctx context.Context, req modelcal
 	return decorated.Complete(ctx, req)
 }
 
-func (c *pc10AnthropicLoopbackClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+func (c *anthropicLoopbackClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 	comp, err := c.Complete(ctx, req)
 	if err != nil {
 		return nil, err
@@ -334,7 +334,7 @@ func extractSpillRelPath(content string) string {
 	return rest[:end]
 }
 
-func TestPC10Decision007WindowDerivationAutoAndExplicit(t *testing.T) {
+func TestWindowDerivationAutoAndExplicit(t *testing.T) {
 	windows := modelinfo.DefaultModelContextWindows()
 	cases := []struct {
 		name              string
@@ -429,7 +429,7 @@ func TestPC10Decision007WindowDerivationAutoAndExplicit(t *testing.T) {
 	}
 }
 
-func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
+func TestUTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	// 1. Worker summaries count Unicode code points (runes), not UTF-8 bytes.
 	// 16384 4-byte emoji = 65536 UTF-8 bytes, still exactly 16384 code points -> legal!
 	root := testutil.CheckoutRoot(t)
@@ -488,7 +488,7 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
 	clk := promptcachesim.NewFakeClock(t0)
 	sim := promptcachesim.NewSimulator(clk)
-	counter := promptcachesim.NewFixtureCounter("pc10-utf8", func(s string) int { return max(1, len(s)/4) })
+	counter := promptcachesim.NewFixtureCounter("fixture-utf8", func(s string) int { return max(1, len(s)/4) })
 	claudePolicy := providerprofile.PromptCachePolicy{
 		Profile: "anthropic",
 		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
@@ -504,7 +504,7 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	attemptCounts := make(map[string]int)
 	var captured []capturedAnthropicSend
 
-	const utf8RouteID = "pc10-utf8-claude-route"
+	const utf8RouteID = "fixture-utf8-claude-route"
 	const utf8ModelID = "claude-sonnet-4-6"
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -584,13 +584,13 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	hostDir := t.TempDir()
 	wiring.CleanupBundledRuntime(t, filepath.Join(hostDir, "config"))
 	var h *wiring.Harness
-	client := &pc10AnthropicLoopbackClient{
+	client := &anthropicLoopbackClient{
 		loopbackURL:  srv.URL,
 		policy:       claudePolicy,
 		providerID:   utf8RouteID,
 		modelID:      utf8ModelID,
 		windowTokens: 131072,
-		bootID:       "pc10-utf8-boot1",
+		bootID:       "fixture-utf8-boot1",
 		registryFn: func() *llm.Registry {
 			if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
 				return nil
@@ -808,7 +808,7 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	})
 }
 
-func TestPC10Decision007RepeatedAdapterBlocksAndRequestAdmission(t *testing.T) {
+func TestRepeatedAdapterBlocksAndRequestAdmission(t *testing.T) {
 	// Aggregate a logical tool result split across 3 repeated adapter content blocks.
 	blocks := []string{
 		strings.Repeat("a", 200_000),
@@ -967,7 +967,7 @@ func TestPC10Decision007RepeatedAdapterBlocksAndRequestAdmission(t *testing.T) {
 	}
 }
 
-// TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult drives the
+// TestExplicitWindowAboveLiveMaximumWithExcessiveInlineToolResult drives the
 // real production host (wiring.BuildForTestAt + real read tool + real Anthropic
 // wire adapter) under 1M explicit mode, retains EVERY physical send with its
 // real dispatch CallID/StepIndex/AttemptIndex, waits for full workload
@@ -982,7 +982,7 @@ func TestPC10Decision007RepeatedAdapterBlocksAndRequestAdmission(t *testing.T) {
 //	(e) clean qualification against the pre-declared independent reference, and
 //	(f) injecting an extra helper send, a physical retry, and a cold rewrite
 //	    through the real capture boundary each fail against the unchanged reference.
-func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testing.T) {
+func TestExplicitWindowAboveLiveMaximumWithExcessiveInlineToolResult(t *testing.T) {
 	const (
 		explicitWindow         = 1048576
 		providerUsableAfterRes = 1043456 // 1048576 - 4096 output - 1024 headroom
@@ -995,7 +995,7 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 	t0 := time.Date(2026, 12, 13, 11, 0, 0, 0, time.UTC)
 	clk := promptcachesim.NewFakeClock(t0)
 	sim := promptcachesim.NewSimulator(clk)
-	counter := promptcachesim.NewFixtureCounter("pc10-1m-explicit", func(s string) int { return max(1, len(s)/4) })
+	counter := promptcachesim.NewFixtureCounter("fixture-1m-explicit", func(s string) int { return max(1, len(s)/4) })
 	claudePolicy := providerprofile.PromptCachePolicy{
 		Profile: "anthropic",
 		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
@@ -1012,7 +1012,7 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 	var captured []capturedAnthropicSend
 
 	const (
-		explicitRouteID = "pc10-explicit-1m-claude-route"
+		explicitRouteID = "fixture-explicit-1m-claude-route"
 		explicitModelID = "claude-sonnet-4-6"
 	)
 
@@ -1094,13 +1094,13 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 	hostDir := t.TempDir()
 	wiring.CleanupBundledRuntime(t, filepath.Join(hostDir, "config"))
 	var h *wiring.Harness
-	client := &pc10AnthropicLoopbackClient{
+	client := &anthropicLoopbackClient{
 		loopbackURL:  srv.URL,
 		policy:       claudePolicy,
 		providerID:   explicitRouteID,
 		modelID:      explicitModelID,
 		windowTokens: explicitWindow,
-		bootID:       "pc10-explicit1m-boot1",
+		bootID:       "fixture-explicit1m-boot1",
 		registryFn: func() *llm.Registry {
 			if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
 				return nil
@@ -1624,18 +1624,18 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 	}
 }
 
-// TestPC10CorrelationIndependenceAndCredentialRotationIsolation proves that:
+// TestCorrelationIndependenceAndCredentialRotationIsolation proves that:
 //  1. Changing loopback correlation metadata alone (same route, same stable
 //     credential) preserves x-api-key, ControlCapture.CredentialGeneration, and
 //     provider cache hits (correlation never perturbs cache identity).
 //  2. Rotating the actual provider credential (apiKey) changes both x-api-key
 //     and ControlCapture.CredentialGeneration, isolating bridge/cache identity
 //     across distinct credentials.
-func TestPC10CorrelationIndependenceAndCredentialRotationIsolation(t *testing.T) {
+func TestCorrelationIndependenceAndCredentialRotationIsolation(t *testing.T) {
 	t0 := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	clk := promptcachesim.NewFakeClock(t0)
 	sim := promptcachesim.NewSimulator(clk)
-	counter := promptcachesim.NewFixtureCounter("pc10-cred-iso", func(s string) int { return max(1, len(s)/4) })
+	counter := promptcachesim.NewFixtureCounter("fixture-cred-iso", func(s string) int { return max(1, len(s)/4) })
 	claudePolicy := providerprofile.PromptCachePolicy{
 		Profile: "anthropic",
 		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
@@ -1660,7 +1660,7 @@ func TestPC10CorrelationIndependenceAndCredentialRotationIsolation(t *testing.T)
 		res, sErr := sim.Simulate(promptcachesim.SimRequest{
 			Profile: claudeProf,
 			Namespace: promptcachesim.Namespace{
-				RouteID:      "pc10-cred-iso-route",
+				RouteID:      "fixture-cred-iso-route",
 				Model:        parsed.Model,
 				AccountScope: apiKey, // real credential scopes provider residency
 			},
@@ -1701,7 +1701,7 @@ func TestPC10CorrelationIndependenceAndCredentialRotationIsolation(t *testing.T)
 			ThinkingOverride: &modelcall.ThinkingOverride{Enabled: &thinkOff},
 			ControlCapture:   &modelcall.RequestControlCapture{},
 			Debug: modelcall.RequestDebug{
-				SessionID:    "pc10-cred-iso-sess",
+				SessionID:    "fixture-cred-iso-sess",
 				AgentType:    "coordinator",
 				ProducerKind: modelcall.ProducerCoordinator,
 				CallID:       callID,
@@ -1716,18 +1716,18 @@ func TestPC10CorrelationIndependenceAndCredentialRotationIsolation(t *testing.T)
 
 	// 1. Same stable credential ("fixture-key-v1"), two distinct correlation tokens ->
 	//    identical x-api-key, identical CredentialGeneration, warm cache hit on call 2.
-	p1 := anthropic.New("pc10-cred-iso-route", srv.URL, "fixture-key-v1", []modelinfo.Entry{{ID: "claude-sonnet-4-6", ContextLength: 131072}}).
+	p1 := anthropic.New("fixture-cred-iso-route", srv.URL, "fixture-key-v1", []modelinfo.Entry{{ID: "claude-sonnet-4-6", ContextLength: 131072}}).
 		WithPromptCache(claudePolicy).
 		WithHTTPClient(&http.Client{Transport: &correlationRoundTripper{base: http.DefaultTransport}})
 	t.Cleanup(p1.CloseIdleConnections)
 
 	req1 := makeReq("call-1")
-	ctx1 := withWireCorrelation(context.Background(), wireCorrelation{logicalID: "boot1:call-1", producer: modelcall.ProducerCoordinator, step: 1, routeID: "pc10-cred-iso-route"})
+	ctx1 := withWireCorrelation(context.Background(), wireCorrelation{logicalID: "boot1:call-1", producer: modelcall.ProducerCoordinator, step: 1, routeID: "fixture-cred-iso-route"})
 	_, err := p1.Complete(ctx1, req1)
 	testutil.FailErr(t, "call 1 with key v1", err)
 
 	req2 := makeReq("call-2")
-	ctx2 := withWireCorrelation(context.Background(), wireCorrelation{logicalID: "boot1:call-2-different-corr", producer: modelcall.ProducerCoordinator, step: 2, routeID: "pc10-cred-iso-route"})
+	ctx2 := withWireCorrelation(context.Background(), wireCorrelation{logicalID: "boot1:call-2-different-corr", producer: modelcall.ProducerCoordinator, step: 2, routeID: "fixture-cred-iso-route"})
 	_, err = p1.Complete(ctx2, req2)
 	testutil.FailErr(t, "call 2 with key v1 and different correlation", err)
 
@@ -1739,13 +1739,13 @@ func TestPC10CorrelationIndependenceAndCredentialRotationIsolation(t *testing.T)
 
 	// 2. Rotated actual credential ("fixture-key-v2") -> distinct x-api-key,
 	//    distinct CredentialGeneration, and 0 cross-credential cache reads.
-	p2 := anthropic.New("pc10-cred-iso-route", srv.URL, "fixture-key-v2", []modelinfo.Entry{{ID: "claude-sonnet-4-6", ContextLength: 131072}}).
+	p2 := anthropic.New("fixture-cred-iso-route", srv.URL, "fixture-key-v2", []modelinfo.Entry{{ID: "claude-sonnet-4-6", ContextLength: 131072}}).
 		WithPromptCache(claudePolicy).
 		WithHTTPClient(&http.Client{Transport: &correlationRoundTripper{base: http.DefaultTransport}})
 	t.Cleanup(p2.CloseIdleConnections)
 
 	req3 := makeReq("call-3")
-	ctx3 := withWireCorrelation(context.Background(), wireCorrelation{logicalID: "boot1:call-3", producer: modelcall.ProducerCoordinator, step: 3, routeID: "pc10-cred-iso-route"})
+	ctx3 := withWireCorrelation(context.Background(), wireCorrelation{logicalID: "boot1:call-3", producer: modelcall.ProducerCoordinator, step: 3, routeID: "fixture-cred-iso-route"})
 	_, err = p2.Complete(ctx3, req3)
 	testutil.FailErr(t, "call 3 with rotated key v2", err)
 

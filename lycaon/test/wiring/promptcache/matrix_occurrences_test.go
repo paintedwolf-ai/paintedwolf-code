@@ -593,12 +593,12 @@ func captureImplementationLongBaseline(t *testing.T) occurrenceBaseline {
 	}
 	oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
 	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
-	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
-	route := matrixRouteSpec{name: "automatic_prefix", routeID: "pc03-neg-oai-route", routePath: "/chat/completions", modelID: "gpt-5.4", isClaude: false}
+	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(openAIResidency()))
+	route := matrixRouteSpec{name: "automatic_prefix", routeID: "fixture-neg-oai-route", routePath: "/chat/completions", modelID: "gpt-5.4", isClaude: false}
 
 	clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 14, 0, 0, 0, time.UTC))
 	sim := promptcachesim.NewSimulator(clk)
-	counter := promptcachesim.NewFixtureCounter("pc03-neg-occ", func(s string) int { return max(1, len(s)/4) })
+	counter := promptcachesim.NewFixtureCounter("fixture-neg-occ", func(s string) int { return max(1, len(s)/4) })
 	loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf, route.routeID, route.modelID)
 
 	standingText := strings.Repeat("standing policy rule block ", 420)
@@ -610,7 +610,7 @@ func captureImplementationLongBaseline(t *testing.T) occurrenceBaseline {
 		req := modelcall.CompletionRequest{
 			Model: route.modelID,
 			Debug: modelcall.RequestDebug{
-				SessionID:    "pc03-neg-impl",
+				SessionID:    "fixture-neg-impl",
 				AgentType:    "coordinator",
 				Purpose:      "turn",
 				ProducerKind: modelcall.ProducerCoordinator,
@@ -626,7 +626,7 @@ func captureImplementationLongBaseline(t *testing.T) occurrenceBaseline {
 	}
 	dispatchWorkloadDeclaredEpisodes(
 		t, reg, loop.server.URL, route, claudePolicy, oaiPolicy,
-		w, "pc03-neg-impl", "neg", standingText, nestedText, historyTurn1, historyTurn2,
+		w, "fixture-neg-impl", "neg", standingText, nestedText, historyTurn1, historyTurn2,
 	)
 
 	loop.mu.Lock()
@@ -655,13 +655,13 @@ func assertUndersizedWideBatchFails(t *testing.T, base occurrenceBaseline, w Wor
 	t.Helper()
 	clk7 := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 14, 5, 0, 0, time.UTC))
 	sim7 := promptcachesim.NewSimulator(clk7)
-	counter7 := promptcachesim.NewFixtureCounter("pc03-neg-wb7", func(s string) int { return max(1, len(s)/4) })
+	counter7 := promptcachesim.NewFixtureCounter("fixture-neg-wb7", func(s string) int { return max(1, len(s)/4) })
 	loop7 := newMatrixLoopbackCapture(t, sim7, clk7, counter7, base.claudeProf, base.oaiProf, base.route.routeID, base.route.modelID)
 
 	req7 := modelcall.CompletionRequest{
 		Model: base.route.modelID,
 		Debug: modelcall.RequestDebug{
-			SessionID:    "pc03-neg-wb7",
+			SessionID:    "fixture-neg-wb7",
 			AgentType:    "coordinator",
 			Purpose:      "turn",
 			ProducerKind: modelcall.ProducerCoordinator,
@@ -732,10 +732,10 @@ func assertWireToolIDNegativeControls(t *testing.T) {
 	}
 }
 
-// TestPC03DeclaredOccurrenceAndWideBatchNegativeControls verifies that dropping
+// TestDeclaredOccurrenceAndWideBatchNegativeControls verifies that dropping
 // a second declared episode, omitting or repeating a parked episode, sending an
 // undersized wide-batch turn, or duplicating/reordering tool IDs all fail.
-func TestPC03DeclaredOccurrenceAndWideBatchNegativeControls(t *testing.T) {
+func TestDeclaredOccurrenceAndWideBatchNegativeControls(t *testing.T) {
 	base := captureImplementationLongBaseline(t)
 	w := base.manifest.Script
 
