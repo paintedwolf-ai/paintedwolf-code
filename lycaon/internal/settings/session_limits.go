@@ -75,9 +75,10 @@ func MergeSessionLimits(base, overlay SessionLimits) SessionLimits {
 	if overlay.MaxToolSpillBytes > 0 {
 		out.MaxToolSpillBytes = overlay.MaxToolSpillBytes
 	}
-	// Project overlays can only tighten the device spend ceiling.
+	// Project overlays can only tighten an armed device spend ceiling; a
+	// disarmed device amount is a preference, not a guardrail.
 	if overlay.SessionSpendCeilingUSD > 0 &&
-		(out.SessionSpendCeilingUSD <= 0 || overlay.SessionSpendCeilingUSD < out.SessionSpendCeilingUSD) {
+		(!out.SpendCeilingEnabled || out.SessionSpendCeilingUSD <= 0 || overlay.SessionSpendCeilingUSD < out.SessionSpendCeilingUSD) {
 		out.SessionSpendCeilingUSD = overlay.SessionSpendCeilingUSD
 	}
 	if overlay.SpendCeilingEnabled {
