@@ -3,6 +3,10 @@ package app
 import (
 	"context"
 	"errors"
+	"net"
+	"net/http"
+	"time"
+
 	"github.com/lycaon/lycaon/internal/clisocket"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fileoutline"
@@ -10,9 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
-	"net"
-	"net/http"
-	"time"
 )
 
 type runtimeResources struct {
@@ -28,18 +29,23 @@ type runtimeResources struct {
 func newRuntimeResources() *runtimeResources {
 	resources := &runtimeResources{lifecycle: resourcelifecycle.New()}
 	releaseWatchers := repochange.AcquireWatcherLifetime()
-	resources.Track("source-watchers", 85, releaseWatchers)
+	resources.Track(string(repochange.WatcherLifetimeResource), 85, releaseWatchers)
 	resources.Track("debug-captures", 150, func(context.Context) error { observability.CloseDebugCaptures(); return nil })
 	return resources
 }
 
 func (r *runtimeResources) Track(name string, order int, cleanup func(context.Context) error) {
+	r.TrackDependent(name, order, cleanup)
+}
+
+// TrackDependent tracks a resource that releases before each resource it depends on.
+func (r *runtimeResources) TrackDependent(name string, order int, cleanup func(context.Context) error, dependsOn ...resourcelifecycle.Dependency) {
 	if r == nil || r.lifecycle == nil || cleanup == nil {
 		return
 	}
 	_ = r.lifecycle.Track(resourcelifecycle.DeviceScope(), name, order, func(ctx context.Context, _ resourcelifecycle.Scope) error {
 		return cleanup(ctx)
-	})
+	}, dependsOn...)
 }
 
 func (r *runtimeResources) setMCP(registry *mcp.Runtime) {

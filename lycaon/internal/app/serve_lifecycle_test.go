@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/descriptors"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -88,6 +89,27 @@ func TestBuiltAppClosesDurableStateLast(t *testing.T) {
 			t.Errorf("release order has no %s (order %v)", name, order)
 		} else if index > database {
 			t.Errorf("%s releases after the database (order %v)", name, order)
+		}
+	}
+}
+
+// Every resource whose work posts changes or ensures watched roots declares the
+// watcher lifetime, and releases before it.
+func TestBuiltAppRetiresWatchersAfterTheirProducers(t *testing.T) {
+	app := buildServeAppForTest(t)
+	scope := resourcelifecycle.DeviceScope()
+	order := app.resources.lifecycle.Tracked(scope)
+	watchers := slices.Index(order, string(repochange.WatcherLifetimeResource))
+	if watchers < 0 {
+		t.Fatalf("release order %v has no watcher lifetime", order)
+	}
+	producers := app.resources.lifecycle.DependentsOf(scope, repochange.WatcherLifetimeResource)
+	if len(producers) == 0 {
+		t.Fatal("no resource declares the watcher lifetime as a dependency")
+	}
+	for _, name := range producers {
+		if slices.Index(order, name) > watchers {
+			t.Errorf("%s releases after the watcher lifetime (order %v)", name, order)
 		}
 	}
 }

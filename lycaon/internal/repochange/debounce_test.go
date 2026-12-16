@@ -45,6 +45,7 @@ func TestDebouncer_CoalescesWorktreeBurst(t *testing.T) {
 }
 
 func TestNotifyWorktreeDebounced_EmitsWithSource(t *testing.T) {
+	holdWatcherLifetime(t)
 	t.Cleanup(func() { ResetDebouncerForTest(context.Background()) }) // t.Context() is already canceled during cleanup
 
 	var got Event
@@ -70,6 +71,7 @@ func TestNotifyWorktreeDebounced_EmitsWithSource(t *testing.T) {
 
 // Flush callbacks may queue more work while the lock is released.
 func TestFlushForTestDeliversWorkQueuedDuringTheFlush(t *testing.T) {
+	holdWatcherLifetime(t)
 	t.Cleanup(func() { ResetDebouncerForTest(context.Background()) })
 
 	dir := t.TempDir()
@@ -147,5 +149,42 @@ func TestStructuralPathsDistinguishesContentOnlyFromResync(t *testing.T) {
 	unknown := Event{Kind: WorktreeChanged, Paths: []string{"file.go"}}
 	if structural := StructuralPaths(unknown); structural.Full || len(structural.Paths) != 1 || structural.Paths[0] != "file.go" {
 		t.Fatalf("unknown structural paths = %+v, want path-conservative", structural)
+	}
+}
+
+// holdWatcherLifetime keeps the process registry and its debouncer open for the
+// test, as an engine does, whatever an earlier test released.
+func holdWatcherLifetime(t *testing.T) {
+	t.Helper()
+	release := AcquireWatcherLifetime()
+	t.Cleanup(func() { testutil.FailErr(t, "release watcher lifetime", release(context.Background())) })
+}
+
+// A change posted after the last lifetime retired reaches observers once, at
+// once, instead of entering the retired debouncer.
+func TestChangeAfterWatcherRetirementIsDelivered(t *testing.T) {
+	release := AcquireWatcherLifetime()
+	testutil.FailErr(t, "retire watcher lifetime", release(t.Context()))
+	dir := t.TempDir()
+	wantDir := canonicalDir(dir)
+	var mu sync.Mutex
+	var paths [][]string
+	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+		if ev.ProjectDir != wantDir || ev.Kind != WorktreeChanged {
+			return
+		}
+		mu.Lock()
+		paths = append(paths, ev.Paths)
+		mu.Unlock()
+	}))
+	for range 2 {
+		delivered := processWatchers().debounce.NotifyWorktreeChanges(t.Context(), dir,
+			[]WorktreeChange{{Path: "late.go", Kind: WorktreeChangeContent}}, SourceMutation)
+		testutil.AwaitClosed(t, "the retired debouncer reports delivery", delivered)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(paths) != 2 || len(paths[0]) != 1 || paths[0][0] != "late.go" || len(paths[1]) != 1 || paths[1][0] != "late.go" {
+		t.Fatalf("changes after retirement delivered %v, want late.go once per post", paths)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 
@@ -209,5 +210,50 @@ func TestRegistryTrackedListsReleaseOrder(t *testing.T) {
 	}
 	if got := registry.Tracked(SessionScope("unknown")); len(got) != 0 {
 		t.Fatalf("Tracked on an unknown scope = %v, want none", got)
+	}
+}
+
+// Whatever orders resources declare, each releases before every resource it
+// depends on, resources without that relation keep their order, and Tracked
+// matches the release.
+func TestRegistryReleasesDependentsBeforeTheirDependency(t *testing.T) {
+	orders := []int{10, 20, 30}
+	for _, watchers := range orders {
+		for _, producer := range orders {
+			for _, other := range orders {
+				t.Run(fmt.Sprintf("watchers=%d/producer=%d/other=%d", watchers, producer, other), func(t *testing.T) {
+					registry := New()
+					scope := DeviceScope()
+					var released []string
+					track := func(name string, order int, dependsOn ...Dependency) {
+						testutil.FailErr(t, "track "+name, registry.Track(scope, name, order, func(context.Context, Scope) error {
+							released = append(released, name)
+							return nil
+						}, dependsOn...))
+					}
+					track("watchers", watchers)
+					track("producer", producer, "watchers")
+					track("catalog", other, "watchers")
+					track("storage", 25)
+					tracked := registry.Tracked(scope)
+					if got := registry.DependentsOf(scope, "watchers"); !reflect.DeepEqual(got, []string{"catalog", "producer"}) {
+						t.Fatalf("DependentsOf = %v, want catalog and producer", got)
+					}
+					testutil.FailErr(t, "dispose", registry.Dispose(t.Context(), scope))
+					if !reflect.DeepEqual(released, tracked) {
+						t.Fatalf("released %v, Tracked listed %v", released, tracked)
+					}
+					index := func(name string) int { return slices.Index(released, name) }
+					for _, dependent := range []string{"producer", "catalog"} {
+						if index(dependent) > index("watchers") {
+							t.Fatalf("%s released after its dependency: %v", dependent, released)
+						}
+					}
+					if (other < 25) != (index("catalog") < index("storage")) {
+						t.Fatalf("catalog and storage lost their order: %v", released)
+					}
+				})
+			}
+		}
 	}
 }

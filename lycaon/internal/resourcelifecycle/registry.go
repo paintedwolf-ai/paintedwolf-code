@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -33,11 +34,17 @@ func SessionScope(id string) Scope { return Scope{Kind: ScopeSession, ID: string
 // Cleanup releases what a rule or tracked resource holds for scope.
 type Cleanup func(context.Context, Scope) error
 
+// Dependency names a tracked resource that must stay available until every
+// resource declaring it has released.
+type Dependency string
+
 type entry struct {
 	name    string
 	order   int
 	cleanup Cleanup
 	tracked bool
+	// dependsOn names resources that release only after this one.
+	dependsOn []Dependency
 	// disposalOnly runs only when the scope is disposed, not on each release.
 	disposalOnly bool
 }
@@ -89,8 +96,9 @@ func (r *Registry) register(kind ScopeKind, rule entry) error {
 	return nil
 }
 
-// Track records one resource under an exact scope.
-func (r *Registry) Track(scope Scope, name string, order int, cleanup Cleanup) error {
+// Track records one resource under an exact scope. It releases in order, and
+// always before each resource it depends on.
+func (r *Registry) Track(scope Scope, name string, order int, cleanup Cleanup, dependsOn ...Dependency) error {
 	if r == nil || strings.TrimSpace(string(scope.Kind)) == "" || strings.TrimSpace(scope.ID) == "" || strings.TrimSpace(name) == "" || cleanup == nil {
 		return fmt.Errorf("tracked resource needs scope, name, and function")
 	}
@@ -105,7 +113,7 @@ func (r *Registry) Track(scope Scope, name string, order int, cleanup Cleanup) e
 	if state.tracked == nil {
 		state.tracked = make(map[string]entry)
 	}
-	state.tracked[name] = entry{name: name, order: order, cleanup: cleanup, tracked: true}
+	state.tracked[name] = entry{name: name, order: order, cleanup: cleanup, tracked: true, dependsOn: dependsOn}
 	state.gate.Unlock()
 	r.releaseScope(scope, state, false)
 	return nil
@@ -125,7 +133,7 @@ func (r *Registry) Tracked(scope Scope) []string {
 	removable := state.forgotten || (!state.disposed && len(state.tracked) == 0)
 	state.gate.Unlock()
 	r.releaseScope(scope, state, removable)
-	sortEntries(entries)
+	entries = releaseOrder(entries)
 	names := make([]string, 0, len(entries))
 	for _, candidate := range entries {
 		names = append(names, candidate.name)
@@ -133,13 +141,51 @@ func (r *Registry) Tracked(scope Scope) []string {
 	return names
 }
 
-func sortEntries(entries []entry) {
-	sort.SliceStable(entries, func(i, j int) bool {
-		if entries[i].order == entries[j].order {
-			return entries[i].name < entries[j].name
+// DependentsOf lists the resources tracked on scope that declare name as a dependency.
+func (r *Registry) DependentsOf(scope Scope, name Dependency) []string {
+	if r == nil {
+		return nil
+	}
+	state := r.acquireScope(scope)
+	state.gate.Lock()
+	var names []string
+	for _, candidate := range state.tracked {
+		if slices.Contains(candidate.dependsOn, name) {
+			names = append(names, candidate.name)
 		}
-		return entries[i].order < entries[j].order
+	}
+	removable := state.forgotten || (!state.disposed && len(state.tracked) == 0)
+	state.gate.Unlock()
+	r.releaseScope(scope, state, removable)
+	sort.Strings(names)
+	return names
+}
+
+// releaseOrder sorts by order and name, then holds each resource back until
+// every resource depending on it has gone. A dependency cycle falls back to order.
+func releaseOrder(entries []entry) []entry {
+	pending := slices.Clone(entries)
+	sort.SliceStable(pending, func(i, j int) bool {
+		if pending[i].order == pending[j].order {
+			return pending[i].name < pending[j].name
+		}
+		return pending[i].order < pending[j].order
 	})
+	ordered := make([]entry, 0, len(pending))
+	for len(pending) > 0 {
+		next := 0
+		for index, candidate := range pending {
+			if !slices.ContainsFunc(pending, func(other entry) bool {
+				return slices.Contains(other.dependsOn, Dependency(candidate.name))
+			}) {
+				next = index
+				break
+			}
+		}
+		ordered = append(ordered, pending[next])
+		pending = slices.Delete(pending, next, next+1)
+	}
+	return ordered
 }
 
 // Release runs cleanup rules while leaving the scope reusable.
@@ -199,7 +245,7 @@ func (r *Registry) release(ctx context.Context, scope Scope, terminal bool) erro
 	}
 	state.tracked = nil
 
-	sortEntries(entries)
+	entries = releaseOrder(entries)
 	var errs []error
 	failedTracked := make([]entry, 0)
 	for index, candidate := range entries {
