@@ -27,7 +27,7 @@ type observedSourceChecks struct {
 	checks *verification.SourceCheckObservations
 }
 
-func (s observedSourceChecks) SourceObservations(context.Context, *api.Session, []api.Message) *verification.SourceCheckObservations {
+func (s observedSourceChecks) AssemblySourceObservations(context.Context, *api.Session, []api.Message) *verification.SourceCheckObservations {
 	return s.checks
 }
 

@@ -56,6 +56,10 @@ func IsPrivatePath(path string) bool {
 		return false
 	}
 	path = filepath.ToSlash(filepath.Join(fspath.CanonicalPath(filepath.Dir(path)), filepath.Base(path)))
+	return heldPrivateTreeLocked(path)
+}
+
+func heldPrivateTreeLocked(path string) bool {
 	for root := range privateTrees.paths {
 		if path == root || strings.HasPrefix(path, root+"/") {
 			return true
@@ -103,10 +107,5 @@ func (f *PrivateDirectoryFilter) Contains(name string) bool {
 		return true
 	}
 	path := filepath.ToSlash(filepath.Join(f.canonical, name))
-	for root := range privateTrees.paths {
-		if path == root || strings.HasPrefix(path, root+"/") {
-			return true
-		}
-	}
-	return false
+	return heldPrivateTreeLocked(path)
 }

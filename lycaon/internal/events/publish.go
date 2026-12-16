@@ -104,6 +104,7 @@ type Publisher struct {
 	closed            atomic.Bool
 	activitiesMu      sync.Mutex
 	activities        map[string]map[string]api.ActivityEvent
+	closedActivities  map[string]*closedActivityRing
 
 	messagePatchesMu sync.Mutex
 	messagePatches   *messagePatchCoalescer
@@ -303,7 +304,11 @@ func (p *Publisher) PublishActivity(ctx context.Context, projectIDOrDir, session
 	}
 	ev.SessionID = strings.TrimSpace(sessionID)
 	ev = describeActivityProgram(ev)
-	p.observeActivity(ev)
+	var accepted bool
+	ev, accepted = p.observeActivity(ev)
+	if !accepted {
+		return
+	}
 	if p.ActivityObserver != nil {
 		p.ActivityObserver.ObserveActivity(ev)
 	}
