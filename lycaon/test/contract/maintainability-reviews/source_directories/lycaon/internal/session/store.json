@@ -4,15 +4,17 @@
   "kind": "module",
   "workstream": "session-persistence-boundaries",
   "disposition": "retain",
-  "reason": "Eight named persistence repositories share database transactions and session mutation serialization. Consumers select domain interfaces at construction; no runtime bundle forwards persistence methods. Keep the 66-file SQL module together because child creation, transcript publication, rewind and evidence projection commit across its tables. Focused rollback, ordinal, submission and rewind contracts protect those boundaries.",
-  "reviewed_commit": "22943c4fadb7d24de06f32a8695e917b0da7ec3d",
-  "ceiling": 66,
+  "reason": "Retain the SQL persistence module at 75 files, the measurement at its change base and the category limit. Repositories here share database transactions and session mutation serialization: child creation, transcript publication, rewind and evidence projection commit across their tables, and consumers select domain interfaces at construction. Completion cues, which own one table, share no transaction and implement a contract declared in the coordinator, moved to their own store package; the mid-turn note repair repository and the prefix-revision proof each have their own file instead of sharing unrelated ones. Rollback, ordinal, submission, rewind, note repair and prefix proof contracts protect the membership; growth past the limit needs a real sub-boundary.",
+  "reviewed_commit": "904f96e34406fdb14366fda79c164fb798152202",
+  "ceiling": 75,
   "boundaries": {
-    "lycaon/internal/session/store/child_creation_test.go": "c28d7c33defd54f7c913835ad61e72aa6b69a0415b2cb1d7bc74ac2da15e377d",
     "lycaon/internal/session/store/append_ids_test.go": "f65b2aeccb76d8d5ab9e31fe19e4772aa072a7529249b24792fa538c98628ba2",
-    "lycaon/internal/session/store/evidence_ledger_test.go": "16c92b7806675056ecc974f8521a785c54f652e8c5b7a66a44b49e90e2817aa0",
-    "lycaon/internal/session/store/rewind_test.go": "a34c60988764cc67b440b095ca2be589f5ec37e77a608085a0bc4e97ed48dff8",
-    "lycaon/internal/session/store/prompt_submission_test.go": "ace24186ec61bf66857bd8b6e7174b42f6ed8d1cfaf398602bf3d492540cab0d"
+    "lycaon/internal/session/store/child_creation_test.go": "488d28a53099b58e0b8f743966ed6e3bd84b3487e307a05f22db96cdefec97f7",
+    "lycaon/internal/session/store/evidence_ledger_test.go": "4ca6c951d9f92e251172406c74f8f637fee19bf2baa1572c79784707da4cd7e6",
+    "lycaon/internal/session/store/prompt_submission_test.go": "ace24186ec61bf66857bd8b6e7174b42f6ed8d1cfaf398602bf3d492540cab0d",
+    "lycaon/internal/session/store/rewind_test.go": "ebb7563095afae0456346470705f37427670fe80697363e78661ed930ec6b884",
+    "lycaon/internal/session/store/mid_turn_note_repairs_test.go": "411d3009c3611342283638eaceb431d49395735269ef256c5b5ee66d50a46489",
+    "lycaon/internal/session/store/prefix_revision_test.go": "b926b1ab8c30e79488b09aaf32e18826ad81da9ad78d572ea587815d80ebbfd0"
   },
-  "reviewed_shape": "85d769c251c47f77ea897932d88fa706a1b2da5b8e9710bc2b4e82b867fff810"
+  "reviewed_shape": "0c89ee65c51b4b618870ce7185a1732c8f210618ee382f21239207d4e41edc96"
 }
