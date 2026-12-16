@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
+	"github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -73,7 +74,7 @@ type ContextDeps struct {
 }
 
 type ContextSurfaceDeps struct {
-	BatchSnapshot func(sessionID, leaseID string) (int, bool)
+	BatchSnapshot func(sessionID, leaseID string) (int, await.BatchClaims)
 	ObservePrompt func(ctx context.Context, sessionID string) func(inject.CoordinatorTurnFrame)
 	// CommitTurnContext advances delivered findings and messages after a successful response.
 	CommitTurnContext  func(context.Context, string, string) error

@@ -285,11 +285,13 @@ func TestBatchSettlementPreservesLateAndUnmatchedClaims(t *testing.T) {
 	route(1, "current", 1)
 	route(2, "stale", 2)
 	route(3, "unknown", 0)
-	count, active := deliveries.BatchSnapshot(session, lease)
-	if !active || count != 3 {
-		t.Fatalf("snapshot (%d,%v)", count, active)
-	}
+	count, claims := deliveries.BatchSnapshot(session, lease)
 	route(4, "late", 1)
+	_, current := claims[awaitstore.WorkerClaim{JobID: "current", Attempt: 1}]
+	_, stale := claims[awaitstore.WorkerClaim{JobID: "stale", Attempt: 2}]
+	if !current || !stale || count != 3 || len(claims) != 2 {
+		t.Fatalf("snapshot (%d,%v)", count, claims)
+	}
 	observe(inject.CoordinatorTurnFrame{ObservedWorkerResults: settledBatchResults("current", "stale", "unknown", "late"), BatchWakeCount: count})
 	omitted := deliveries.takeRecoveryBatchWakes(session, entry)
 	if len(omitted) != 3 {

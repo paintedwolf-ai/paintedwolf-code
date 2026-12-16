@@ -3,12 +3,14 @@ package loopwake
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -67,7 +69,7 @@ func (l *WaitDeliveries) rememberWaitWinner(ctx context.Context, sessionID, proj
 	l.rememberWaitDelivery(context.WithoutCancel(ctx), sessionID, projectID, leaseID, winner, WaitLease{})
 }
 
-func (l *WaitDeliveries) rememberWaitDelivery(ctx context.Context, sessionID, projectID, leaseID string, winner awaitstore.Condition, activity WaitLease) *waitWinner {
+func (l *WaitDeliveries) rememberWaitDelivery(ctx context.Context, sessionID, projectID, leaseID string, winner awaitstore.Condition, activity WaitLease, routed ...pendingLoopWake) *waitWinner {
 	if l == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(winner.Kind) == "" {
 		return nil
 	}
@@ -76,6 +78,12 @@ func (l *WaitDeliveries) rememberWaitDelivery(ctx context.Context, sessionID, pr
 		ProjectID: strings.TrimSpace(projectID),
 		Condition: winner,
 		activity:  activity,
+	}
+	if winner.Kind == awaitstore.AllWorkersIdle {
+		entry.claims = awaitstore.BatchClaims{}
+		for _, w := range routed {
+			w.addClaim(entry.claims)
+		}
 	}
 	l.deliveryMu.Lock()
 	l.retireBatchResumeForReplacementLocked(sessionID)
@@ -361,19 +369,31 @@ func (l *WaitDeliveries) takeRecoveryBatchWakes(sessionID string, entry *activeB
 	return out
 }
 
-// BatchSnapshot bounds retirement to tickets already routed before settlement.
-func (l *WaitDeliveries) BatchSnapshot(sessionID, leaseID string) (int, bool) {
+func (w pendingLoopWake) addClaim(claims awaitstore.BatchClaims) {
+	if w.wake != anchor.WorkerTaskFinished || w.env.HasWorkerDecision() || w.completingJobID == "" || w.env.WorkerAttempt < 1 {
+		return
+	}
+	claims[awaitstore.WorkerClaim{JobID: w.completingJobID, Attempt: w.env.WorkerAttempt}] = struct{}{}
+}
+
+// Freeze ownership before dispatch. The prefix bounds subsequent retirement.
+func (l *WaitDeliveries) BatchSnapshot(sessionID, leaseID string) (int, awaitstore.BatchClaims) {
 	if l == nil {
-		return 0, false
+		return 0, nil
 	}
 	l.deliveryMu.Lock()
 	defer l.deliveryMu.Unlock()
 	value, _ := l.batchResumes.Load(sessionID)
 	entry, _ := value.(*activeBatchResume)
 	if entry == nil || entry.leaseID != leaseID {
-		return 0, false
+		return 0, nil
 	}
-	return len(entry.routed), true
+	claims := awaitstore.BatchClaims{}
+	maps.Copy(claims, entry.winner.claims)
+	for _, w := range entry.routed {
+		w.addClaim(claims)
+	}
+	return len(entry.routed), claims
 }
 func (l *WaitDeliveries) observeBatchResumeForLease(sessionID, leaseID string, results []api.WorkerResultRef, count int) {
 	if l == nil {

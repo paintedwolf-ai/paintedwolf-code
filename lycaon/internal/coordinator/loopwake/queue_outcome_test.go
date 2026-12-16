@@ -76,7 +76,6 @@ func TestWorkerDeliveryIdentitySurvivesRelease(t *testing.T) {
 					engine.Nudges.scheduleReadRetry(t.Context(), "parent", &wake, nil, nil)
 				case "queued":
 					queue.push(wake)
-					queue.push(wake)
 				case "deferred":
 					queue.deferWorker(wake)
 				case "held":
@@ -85,6 +84,9 @@ func TestWorkerDeliveryIdentitySurvivesRelease(t *testing.T) {
 				return wake
 			}
 			first := submit(1, 1)
+			if path == "queued" {
+				queue.push(first)
+			}
 			duplicate := submit(2, 1)
 			next := submit(3, 2)
 			record, err := duplicate.ticket.Await(t.Context())
