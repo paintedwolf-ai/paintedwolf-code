@@ -112,7 +112,8 @@ func TestIndexReadsCountReadinessWaitsPerOperation(t *testing.T) {
 			hold()
 		}
 	}
-	const operation = "readiness-wait-test"
+	// Counts are process-wide; a key per fixture keeps repeated runs separate.
+	operation := "readiness-wait-test-" + filepath.Base(filepath.Dir(root.Path))
 	ctx := workcount.Operation(t.Context(), operation)
 	waits := workcount.For("blocking_waits")
 	operationWaits := func() map[string]int64 {
