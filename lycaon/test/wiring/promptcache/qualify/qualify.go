@@ -30,6 +30,7 @@ type StepReport struct {
 	Writes      int     `json:"writes"`
 	Uncached    int     `json:"uncached"`
 	IdealReuse  int     `json:"ideal_reuse"`
+	SameSession bool    `json:"same_session,omitempty"`
 	Efficiency  float64 `json:"efficiency,omitempty"`
 	Cost        string  `json:"cost"`
 	NoticeUnits int     `json:"notice_units,omitempty"`
@@ -71,6 +72,7 @@ type efficiencySample struct {
 	step                  int
 	ideal, read           int
 	value                 float64
+	sameSession           bool
 }
 
 // Distribution summarizes per-step placement efficiency.
@@ -83,6 +85,10 @@ type Distribution struct {
 	Median  float64            `json:"median"`
 	ByRoute map[string]float64 `json:"min_by_route"`
 	Lowest  []string           `json:"lowest"`
+	// SameSession and CrossSession split the steps by whether the best
+	// earlier request came from the step's own session.
+	SameSession  *Distribution `json:"same_session,omitempty"`
+	CrossSession *Distribution `json:"cross_session,omitempty"`
 }
 
 // NegativeReport is one negative control: the candidate set with one cell
@@ -143,8 +149,8 @@ func Run(baseDir, candidateDir, negativeDir string, opts Options) (Report, error
 			rep.Failures = append(rep.Failures, cell.Cell+": "+f)
 		}
 	}
-	rep.Efficiency = distribution(samples)
-	rep.BaseEfficiency = distribution(baseSamples)
+	rep.Efficiency = splitDistribution(samples)
+	rep.BaseEfficiency = splitDistribution(baseSamples)
 	rep.BaseTotal = baseTotal.FloatString(2)
 	rep.CandidateTotal = candTotal.FloatString(2)
 	if baseTotal.Sign() > 0 {
@@ -247,13 +253,13 @@ func evaluateCell(basePath, candPath string, opts Options) (CellReport, CellRepo
 		sr := StepReport{
 			Sequence: s.Sequence, Step: s.StepIndex, Producer: s.Producer,
 			TotalInput: s.TotalInput, Read: s.Read, Writes: s.Writes(), Uncached: s.Uncached,
-			IdealReuse: s.IdealReuse, Cost: s.Cost.FloatString(2), NoticeUnits: len(s.CompletionNotices),
+			IdealReuse: s.IdealReuse, SameSession: s.IdealFromSession, Cost: s.Cost.FloatString(2), NoticeUnits: len(s.CompletionNotices),
 		}
 		if s.IdealReuse > 0 {
 			sr.Efficiency = float64(s.Read) / float64(s.IdealReuse)
 			cell.efficiencies = append(cell.efficiencies, efficiencySample{
 				cell: cell.Cell, route: cand.Summary.Route, producer: s.Producer, step: s.StepIndex,
-				ideal: s.IdealReuse, read: s.Read, value: sr.Efficiency,
+				ideal: s.IdealReuse, read: s.Read, value: sr.Efficiency, sameSession: s.IdealFromSession,
 			})
 			if opts.EfficiencySlack != nil {
 				floor := new(big.Rat).Sub(big.NewRat(1, 1), opts.EfficiencySlack)
@@ -284,6 +290,7 @@ func evaluateCell(basePath, candPath string, opts Options) (CellReport, CellRepo
 			baseCell.efficiencies = append(baseCell.efficiencies, efficiencySample{
 				cell: baseCell.Cell, route: base.Summary.Route, producer: s.Producer, step: s.StepIndex,
 				ideal: s.IdealReuse, read: s.Read, value: float64(s.Read) / float64(s.IdealReuse),
+				sameSession: s.IdealFromSession,
 			})
 		}
 	}
@@ -375,6 +382,21 @@ func presentation(steps []Step) CompletionPresentation {
 	return p
 }
 
+func splitDistribution(samples []efficiencySample) Distribution {
+	d := distribution(samples)
+	var same, cross []efficiencySample
+	for _, s := range samples {
+		if s.sameSession {
+			same = append(same, s)
+		} else {
+			cross = append(cross, s)
+		}
+	}
+	sd, cd := distribution(same), distribution(cross)
+	d.SameSession, d.CrossSession = &sd, &cd
+	return d
+}
+
 func distribution(samples []efficiencySample) Distribution {
 	d := Distribution{Steps: len(samples), ByRoute: map[string]float64{}}
 	if len(samples) == 0 {
@@ -390,7 +412,7 @@ func distribution(samples []efficiencySample) Distribution {
 		}
 	}
 	for _, s := range sorted[:min(15, len(sorted))] {
-		d.Lowest = append(d.Lowest, fmt.Sprintf("%s step %d %s read %d of %d (%.4f)", s.cell, s.step, s.producer, s.read, s.ideal, s.value))
+		d.Lowest = append(d.Lowest, fmt.Sprintf("%s step %d %s read %d of %d (%.4f) same_session=%v", s.cell, s.step, s.producer, s.read, s.ideal, s.value, s.sameSession))
 	}
 	return d
 }

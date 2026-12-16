@@ -1,6 +1,8 @@
 package qualify
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -85,9 +87,13 @@ type Step struct {
 	WriteByTTL map[time.Duration]int
 	Cost       *big.Rat
 	// IdealReuse is the longest prefix, in tokens, this request shares with any
-	// earlier request in the same cache namespace, or zero when that prefix is
-	// below the provider's minimum cacheable length.
+	// earlier request in the same resolved cache namespace whose response was
+	// published before this request started, or zero when that prefix is below
+	// the provider's minimum cacheable length.
 	IdealReuse int
+	// IdealFromSession reports whether that best earlier request belongs to the
+	// same session.
+	IdealFromSession bool
 	// VolatileTailMarked counts cache markers placed on the request's final
 	// position, which every send replaces.
 	VolatileTailMarked int
@@ -126,6 +132,8 @@ type position struct {
 
 type priorSend struct {
 	namespace string
+	session   string
+	published time.Time
 	positions []position
 }
 
@@ -137,7 +145,7 @@ func Replay(c Capture, profile promptcachesim.ResolvedProfile, counter promptcac
 	side := Side{Cost: new(big.Rat)}
 	var prevTS time.Time
 	var priors []priorSend
-	lastCoordinator := map[string][]position{}
+	seenUnits := map[string]map[string]bool{}
 	paths := routePaths(c.Summary.Route)
 
 	for i, ex := range c.Exchanges {
@@ -219,17 +227,22 @@ func Replay(c Capture, profile promptcachesim.ResolvedProfile, counter promptcac
 		for j, p := range parsed.Positions {
 			positions[j] = position{key: p.FramingKey + "\x00" + p.ContentHash, framing: p.FramingKey, tokens: p.Tokens, text: p.RawText}
 		}
-		nsKey := ns.Key()
-		ideal := 0
+		nsKey := res.Namespace.Key()
+		ideal, fromSession := 0, false
 		for _, prior := range priors {
-			if prior.namespace == nsKey {
-				ideal = max(ideal, sharedPrefixTokens(prior.positions, positions, counter))
+			if prior.namespace != nsKey || prior.published.After(reqTime) {
+				continue
+			}
+			if shared := sharedPrefixTokens(prior.positions, positions, counter); shared > ideal ||
+				(shared == ideal && prior.session == ex.SessionID) {
+				ideal, fromSession = shared, prior.session == ex.SessionID
 			}
 		}
 		if profile.Bounds.Known && ideal < profile.Bounds.MinEligible {
 			ideal = 0
 		}
-		priors = append(priors, priorSend{namespace: nsKey, positions: positions})
+		priors = append(priors, priorSend{namespace: nsKey, session: ex.SessionID,
+			published: reqTime.Add(10 * time.Millisecond), positions: positions})
 
 		step := Step{
 			Sequence:       ex.Sequence,
@@ -242,6 +255,7 @@ func Replay(c Capture, profile promptcachesim.ResolvedProfile, counter promptcac
 			WriteByTTL:     res.Bins.WriteByTTL,
 			Cost:           res.Cost.BaseEquivalent,
 			IdealReuse:     ideal,
+			IdealFromSession: fromSession,
 			TopLevelMarker: contract.TopLevelMarker != nil,
 		}
 		for _, v := range contract.Violations {
@@ -250,15 +264,21 @@ func Replay(c Capture, profile promptcachesim.ResolvedProfile, counter promptcac
 			}
 		}
 		if ex.Producer == producerCoordinator {
-			prev := lastCoordinator[ex.SessionID]
-			added := positions[samePositions(prev, positions):]
-			for _, p := range added {
-				if handles := acknowledgedHandles(p.text); len(handles) > 0 {
+			seen := seenUnits[ex.SessionID]
+			if seen == nil {
+				seen = map[string]bool{}
+				seenUnits[ex.SessionID] = seen
+			}
+			for _, u := range contentUnits(ex.RawBody) {
+				if seen[u.key] {
+					continue
+				}
+				seen[u.key] = true
+				if handles := acknowledgedHandles(u.text); len(handles) > 0 {
 					step.CompletionNotices = append(step.CompletionNotices, handles)
 				}
-				step.OwedHandles = appendUnique(step.OwedHandles, owedHandles(p.text)...)
+				step.OwedHandles = appendUnique(step.OwedHandles, owedHandles(u.text)...)
 			}
-			lastCoordinator[ex.SessionID] = positions
 		}
 		side.Steps = append(side.Steps, step)
 		side.Cost.Add(side.Cost, res.Cost.BaseEquivalent)
@@ -272,6 +292,88 @@ func parseWire(ex Exchange, profile promptcachesim.ResolvedProfile, counter prom
 		return promptcachesim.ParseOpenAIRequest(ex.RawBody, http.Header(ex.Headers), profile, counter, opts)
 	}
 	return promptcachesim.ParseAnthropicRequest(ex.RawBody, profile, counter, opts)
+}
+
+type contentUnit struct {
+	key  string
+	text string
+}
+
+// contentUnits splits a chat request into its system and message content
+// units: a string content is one unit, an array content one unit per block.
+// Both supported grammars share this shape.
+func contentUnits(raw json.RawMessage) []contentUnit {
+	var req struct {
+		System   json.RawMessage `json:"system"`
+		Messages []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if json.Unmarshal(raw, &req) != nil {
+		return nil
+	}
+	var units []contentUnit
+	add := func(role string, content json.RawMessage) {
+		var text string
+		if json.Unmarshal(content, &text) == nil {
+			units = append(units, contentUnit{key: unitKey(role, content), text: text})
+			return
+		}
+		var blocks []json.RawMessage
+		if json.Unmarshal(content, &blocks) != nil {
+			return
+		}
+		for _, b := range blocks {
+			units = append(units, contentUnit{key: unitKey(role, b), text: blockText(b)})
+		}
+	}
+	if len(req.System) > 0 {
+		add("system", req.System)
+	}
+	for _, m := range req.Messages {
+		add(m.Role, m.Content)
+	}
+	return units
+}
+
+func blockText(raw json.RawMessage) string {
+	var b struct {
+		Text    string          `json:"text"`
+		Content json.RawMessage `json:"content"`
+	}
+	if json.Unmarshal(raw, &b) != nil {
+		return ""
+	}
+	if len(b.Content) == 0 {
+		return b.Text
+	}
+	var s string
+	if json.Unmarshal(b.Content, &s) == nil {
+		return b.Text + s
+	}
+	var parts []struct {
+		Text string `json:"text"`
+	}
+	_ = json.Unmarshal(b.Content, &parts)
+	out := b.Text
+	for _, p := range parts {
+		out += p.Text
+	}
+	return out
+}
+
+func unitKey(role string, content json.RawMessage) string {
+	var v any
+	if json.Unmarshal(content, &v) == nil {
+		// Cache markers are not content.
+		if m, ok := v.(map[string]any); ok {
+			delete(m, "cache_control")
+		}
+		content, _ = json.Marshal(v)
+	}
+	sum := sha256.Sum256(append([]byte(role+"\x00"), content...))
+	return hex.EncodeToString(sum[:])
 }
 
 // samePositions counts the leading positions two requests share exactly.

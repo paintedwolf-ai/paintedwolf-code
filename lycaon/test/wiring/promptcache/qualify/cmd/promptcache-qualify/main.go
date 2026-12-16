@@ -67,7 +67,10 @@ func printReport(rep qualify.Report) {
 	for _, d := range []struct {
 		name string
 		d    qualify.Distribution
-	}{{"base", rep.BaseEfficiency}, {"candidate", rep.Efficiency}} {
+	}{
+		{"base", rep.BaseEfficiency}, {"base same-session", *rep.BaseEfficiency.SameSession}, {"base cross-session", *rep.BaseEfficiency.CrossSession},
+		{"candidate", rep.Efficiency}, {"candidate same-session", *rep.Efficiency.SameSession}, {"candidate cross-session", *rep.Efficiency.CrossSession},
+	} {
 		fmt.Printf("\n%s placement efficiency over %d steps: min %.4f p01 %.4f p05 %.4f p10 %.4f median %.4f min by route %v\n",
 			d.name, d.d.Steps, d.d.Min, d.d.P01, d.d.P05, d.d.P10, d.d.Median, d.d.ByRoute)
 		for _, l := range d.d.Lowest {
