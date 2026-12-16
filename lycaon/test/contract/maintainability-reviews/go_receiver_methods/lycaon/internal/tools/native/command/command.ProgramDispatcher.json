@@ -4,11 +4,11 @@
   "kind": "runtime_service",
   "workstream": "large-command-resources",
   "disposition": "retain",
-  "reason": "Retain reached-child preparation, review, execution and failure translation in the dispatcher. The added wiring passes reviewed value sinks into typed external request reconstruction while preserving captured cwd and stage attribution. The reconstruction helper owns value validation, not operation authority. Exact argument/process boundaries and changed-shape refusal contracts support this boundary.",
-  "reviewed_commit": "1da0705c31dcb167e8a38f16761ff8a4b8e1f033",
-  "ceiling": 48,
+  "reason": "Retain reached-child preparation, review, execution and failure translation in the dispatcher at 1144 receiver lines and 43 methods. Child effect classification (childEffects) and per-program publication and output admission (programPublication) have their own owners, which callers reach directly; publication returns to child receipts only through a narrow port. Exact argument/process boundaries and changed-shape refusal contracts support this boundary.",
+  "reviewed_commit": "7ffb678c8bcd3f3307436e878d84b1350607d544",
+  "ceiling": 43,
   "boundaries": {
-    "lycaon/internal/tools/native/command/program_external_values_test.go": "7e8b072a74b2682508fa3d6fb39825a924a24f78e9ffd10478c22ee7e058cf8c"
+    "lycaon/internal/tools/native/command/program_external_values_test.go": "fbe32ec05212921d374c94b3aba1abd3d38d62c6c08261df8100b9b3031b96f8"
   },
-  "reviewed_shape": "3707bea0e7f2ff71426bf76662f9e81801ba74afea7cfd633c2cdea38253faba"
+  "reviewed_shape": "c84e1a17e126c5ec65897b2c37a0b3c77abe25d8e10072b2937d51fbf56d744e"
 }
