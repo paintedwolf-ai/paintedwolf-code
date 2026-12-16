@@ -526,11 +526,10 @@ func runCoordinatorStandingBoundaryVariants(
 		}
 		vars["host_unconfined"] = tr.ExecutionModeEntered == "orchestrate"
 		vars["agent_host_resources_omitted"] = 2
-		vars["workspace_roots"] = []map[string]any{
+		prompts.SetWorkspaceRootRows(vars, []map[string]any{
 			{"variable": "checkout", "label": "checkout", "is_active": true},
 			{"variable": "config", "label": "Config", "requires_exact_approval": true},
-		}
-		vars["workspace_roots_omitted_count"] = 1
+		}, 1)
 		if tr.ExecutionModeEntered == "orchestrate" {
 			vars["full_skill_catalog"] = false
 			vars["surface_card_label"] = "orchestrate"

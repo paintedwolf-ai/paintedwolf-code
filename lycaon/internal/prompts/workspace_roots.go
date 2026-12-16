@@ -47,15 +47,37 @@ func activeWorkspaceRoot(roots []projectroot.RootRef, activeRootID string) (proj
 	return projectroot.RootRef{}, false
 }
 
-// MergeWorkspaceRootsVars adds workspace_roots, project_dir, and
-// workspace_roots_omitted_count for workspace-roots.md.
+// SetWorkspaceRootRows adds the prompt rows and the facts derived from them
+// for workspace-roots.md.
+func SetWorkspaceRootRows(vars map[string]any, rows []map[string]any, omitted int) {
+	vars["workspace_roots"] = rows
+	vars["workspace_roots_omitted_count"] = omitted
+	vars["sibling_example_variable"] = siblingExampleVariable(rows)
+}
+
+// siblingExampleVariable names the first listed root a cross-root example can
+// read without approval: not the session folder and not exact-approval only.
+// It is empty when no such root is listed.
+func siblingExampleVariable(rows []map[string]any) string {
+	for _, r := range rows {
+		if r["is_active"] == true || r["requires_exact_approval"] == true {
+			continue
+		}
+		if v, _ := r["variable"].(string); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// MergeWorkspaceRootsVars adds the workspace root rows, their derived facts,
+// and project_dir for workspace-roots.md.
 func MergeWorkspaceRootsVars(vars map[string]any, roots []projectroot.RootRef, activeRootID string) {
 	if vars == nil {
 		return
 	}
 	rows, omitted := WorkspaceRootRows(roots, activeRootID)
-	vars["workspace_roots"] = rows
-	vars["workspace_roots_omitted_count"] = omitted
+	SetWorkspaceRootRows(vars, rows, omitted)
 	if active, ok := activeWorkspaceRoot(roots, activeRootID); ok && active.Path != "" && !confine.PathObservationRestricted(active.Path) {
 		vars["project_dir"] = active.Path
 	}
