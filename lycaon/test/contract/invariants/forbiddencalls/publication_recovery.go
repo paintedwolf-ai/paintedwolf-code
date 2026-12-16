@@ -15,6 +15,8 @@ const (
 	toolExecPkg      = "github.com/lycaon/lycaon/internal/toolexecution"
 	bgProcessPkg     = "github.com/lycaon/lycaon/internal/bgprocess"
 	internalExecPkg  = "github.com/lycaon/lycaon/internal/exec"
+	scratchDir       = "internal/scratch"
+	scratchPkg       = "github.com/lycaon/lycaon/internal/scratch"
 )
 
 var recoveryRootNames = map[string]bool{
@@ -47,7 +49,35 @@ var publicationRecovery = []invariants.Invariant{{
 		invariants.Func(nativeCommandDir, "ProgramRuntime.materializeProgramOutputs"),
 	},
 	Check: checkPublicationRecoveryIsolation,
+}, {
+	// Every $output file is a retained program output: its bytes were
+	// screened before retention and recovery replays it after a restart.
+	// Materialization is therefore the only writer of the session's view.
+	Name: "command-outputs-publish-through-materialization",
+	Anchors: []invariants.Anchor{
+		invariants.Func(scratchDir, "PublishCommandOutput"),
+		invariants.Func(nativeCommandDir, "ProgramRuntime.materializeProgramOutputs"),
+	},
+	Check: checkCommandOutputPublisher,
 }}
+
+func checkCommandOutputPublisher(r *invariants.Run) {
+	const door = "ProgramRuntime.materializeProgramOutputs"
+	refs := 0
+	for _, f := range r.GoFiles(invariants.Production, ".") {
+		f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
+			if pkg != scratchPkg || name != "PublishCommandOutput" {
+				return
+			}
+			if fn := f.EnclosingFunc(sel.Pos()); f.Dir == nativeCommandDir && fn != nil && invariants.FuncName(fn) == door {
+				refs++
+				return
+			}
+			r.ReportAt(sel.Pos(), "scratch.PublishCommandOutput must be reached through %s, which publishes only retained, screened program outputs", door)
+		})
+	}
+	r.Expect(refs, "scratch.PublishCommandOutput references inside "+door)
+}
 
 type recoveryNode struct {
 	fn   *types.Func

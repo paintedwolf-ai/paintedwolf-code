@@ -39,6 +39,7 @@ type programWindow struct {
 
 	mu                  sync.Mutex
 	missed              bool
+	launched            bool
 	gitRoots            []gitrepo.AttachedRoot
 	launchedOutside     []string
 	launchedOutsideSpec []sourceledger.OutsideRootSpec
@@ -85,6 +86,7 @@ func (w *programWindow) enter(ctx context.Context, launch tools.ToolContext, bou
 	}
 	launchOutside := outsideSpecsForWorkspace(launch, outsideRootSpecs(launch))
 	w.mu.Lock()
+	w.launched = true
 	w.launchedOutside = append(w.launchedOutside, outsidePaths(launchOutside)...)
 	w.launchedOutsideSpec = append(w.launchedOutsideSpec, launchOutside...)
 	w.mu.Unlock()
@@ -175,6 +177,16 @@ func (w *programWindow) settle(ctx context.Context) {
 // that failed has nothing to state, unless a launch went ahead without it, which
 // leaves every folder not observed: a launch stopped during the open started no
 // process.
+// launchedExternal reports whether the program launched an external process.
+func (w *programWindow) launchedExternal() bool {
+	if w == nil {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.launched
+}
+
 func (w *programWindow) fact() *hostcmd.SourceWindow {
 	var fact *hostcmd.SourceWindow
 	select {

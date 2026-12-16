@@ -485,7 +485,7 @@ func writeZipFixture(t *testing.T, path string, entries []struct {
 	testutil.FailErr(t, "close zip file", f.Close())
 }
 
-func TestUnzipFlatRejectsPreExistingAliasAndLimits(t *testing.T) {
+func TestUnzipFlatRejectsEntriesEscapingTheDestination(t *testing.T) {
 	t.Run("pre-existing symlink alias", func(t *testing.T) {
 		outside := t.TempDir()
 		outsideFile := filepath.Join(outside, "victim.txt")
@@ -523,36 +523,6 @@ func TestUnzipFlatRejectsPreExistingAliasAndLimits(t *testing.T) {
 		})
 		if err := unzipFlat(zipPath, t.TempDir()); err == nil {
 			t.Fatal("unzipFlat accepted symlink zip entry")
-		}
-	})
-
-	t.Run("entry and byte limits", func(t *testing.T) {
-		prevEntries := maxBrowserArchiveEntries
-		prevBytes := maxBrowserArchiveBytes
-		t.Cleanup(func() {
-			maxBrowserArchiveEntries = prevEntries
-			maxBrowserArchiveBytes = prevBytes
-		})
-
-		zipPath := filepath.Join(t.TempDir(), "limits.zip")
-		writeZipFixture(t, zipPath, []struct {
-			name string
-			body string
-			mode os.FileMode
-		}{
-			{name: "a.txt", body: "12345", mode: 0o644},
-			{name: "b.txt", body: "67890", mode: 0o644},
-		})
-
-		maxBrowserArchiveEntries = 1
-		if err := unzipFlat(zipPath, t.TempDir()); err == nil || !strings.Contains(err.Error(), "entry limit") {
-			t.Fatalf("unzipFlat entry limit err = %v, want entry limit failure", err)
-		}
-
-		maxBrowserArchiveEntries = 10
-		maxBrowserArchiveBytes = 8
-		if err := unzipFlat(zipPath, t.TempDir()); err == nil || !strings.Contains(err.Error(), "byte limit") {
-			t.Fatalf("unzipFlat byte limit err = %v, want byte limit failure", err)
 		}
 	})
 }

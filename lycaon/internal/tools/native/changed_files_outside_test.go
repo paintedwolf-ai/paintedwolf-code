@@ -43,10 +43,9 @@ func touchCatalogSpec(t *testing.T) toolcontract.CommandSpecification {
 	return toolcontract.CommandSpecification{}
 }
 
-// TestRenameListsOnlyDestinationInChangedFiles verifies that renameAgentEntry
-// records only the destination in ChangedFiles while FromAbsPath keeps its
-// existing SourceContext recording.
-func TestRenameListsOnlyDestinationInChangedFiles(t *testing.T) {
+// A rename changes both its source and its destination, and both stay
+// navigable.
+func TestRenameListsSourceAndDestinationInChangedFiles(t *testing.T) {
 	ctx := t.Context()
 	_, tctx, inside, _ := outsideNativeFixture(t)
 
@@ -57,8 +56,8 @@ func TestRenameListsOnlyDestinationInChangedFiles(t *testing.T) {
 	tctx.Effects.Out = &tools.ToolInvocationOut{}
 	testutil.FailErr(t, "rename file", renameAgentEntry(ctx, tctx, testMutationTarget(src), testMutationTarget(dst), 0, nil, nil))
 
-	if !slices.Equal(tctx.Effects.Out.ChangedFiles.Paths, []string{dst}) {
-		t.Fatalf("ChangedFiles.Paths = %v, want destination only [%s]", tctx.Effects.Out.ChangedFiles.Paths, dst)
+	if !slices.Equal(tctx.Effects.Out.ChangedFiles.Paths, []string{dst, src}) {
+		t.Fatalf("ChangedFiles.Paths = %v, want [%s %s]", tctx.Effects.Out.ChangedFiles.Paths, dst, src)
 	}
 	if tctx.Effects.Out.SourceContext == nil {
 		t.Fatal("expected SourceContext to be populated for rename")

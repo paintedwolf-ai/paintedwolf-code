@@ -251,6 +251,10 @@ func TestProgramPublicationBudgetFitsNonzeroChildAndEscapedStream(t *testing.T) 
 		var programID string
 		testutil.FailErr(t, "read program id", f.Database.QueryRowContext(ctx, `SELECT id FROM invocation_programs`).Scan(&programID))
 
+		effectsFile := filepath.Join(f.OutputDir, programID+".effects")
+		if _, err := os.Stat(effectsFile); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("uncommitted changed files have a public list: %v", err)
+		}
 		before, err := f.Recorder.ProjectProgram(ctx, f.Session, programID, 4)
 		testutil.FailErr(t, "project pending program", err)
 		if len(before.Program.Outputs) != 0 {
@@ -277,6 +281,20 @@ func TestProgramPublicationBudgetFitsNonzeroChildAndEscapedStream(t *testing.T) 
 		testutil.FailErr(t, "project recovered program", err)
 		if len(after.Program.Outputs) != 1 || len(after.Nonzero) != 1 || len(after.Nonzero[0].Receipt.Outputs) == 0 {
 			t.Fatalf("recovered program missing fitted window or child output: outputs=%+v nonzero=%+v", after.Program.Outputs, after.Nonzero)
+		}
+		list, err := os.Open(effectsFile)
+		testutil.FailErr(t, "open recovered changed files list", err)
+		defer func() { _ = list.Close() }()
+		var recovered []string
+		sc := bufio.NewScanner(list)
+		for sc.Scan() {
+			var p string
+			testutil.FailErr(t, "decode recovered list line", json.Unmarshal(sc.Bytes(), &p))
+			recovered = append(recovered, p)
+		}
+		testutil.FailErr(t, "scan recovered list", sc.Err())
+		if !slices.Equal(recovered, mutatedNames) {
+			t.Fatalf("recovered changed files list = %v, want %v", recovered, mutatedNames)
 		}
 	})
 }

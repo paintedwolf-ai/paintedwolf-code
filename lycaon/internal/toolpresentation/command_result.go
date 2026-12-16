@@ -70,6 +70,7 @@ type commandResultMetadata struct {
 	OmittedChangedFiles      int                            `json:"omitted_changed_files,omitempty"`
 	ChangedFilesPath         string                         `json:"changed_files_path,omitempty"`
 	ChangedFilesTruncated    bool                           `json:"changed_files_truncated,omitempty"`
+	UnlistedEffects          []string                       `json:"unlisted_effects,omitempty"`
 	CPUTimeUnmeasured        bool                           `json:"cpu_time_unmeasured,omitempty"`
 	Refusal                  *commandRefusalMetadata        `json:"refusal,omitempty"`
 }
