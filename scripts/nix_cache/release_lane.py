@@ -4,14 +4,16 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 
+from . import records
 from . import adapter, publication, release_authority
-from scripts.linux_release.nix_closure_notices import SYSTEMS
+from scripts.linux_release.support_matrix import nix_systems
 
 from .admission import public_key, validate_scope
 from .r2 import R2Transport
@@ -45,9 +47,13 @@ def credential(secret: str | None, policy_path: Path = POLICY) -> str:
     if not secret or name != KEY_NAME or not separator or len(raw) != 64:
         raise ValueError(f"{SECRET} must be the {KEY_NAME} secret written by nix-store --generate-binary-cache-key")
     public = f"{KEY_NAME}:{base64.b64encode(raw[32:]).decode()}"
-    if public not in trust_policy(policy_path)["public_keys"]:
+    matched = next(
+        (key for key in trust_policy(policy_path)["public_keys"] if hmac.compare_digest(key, public)),
+        None,
+    )
+    if matched is None:
         raise ValueError(f"{SECRET} does not match the public key in packaging/linux/nix-cache-trust.json")
-    return public
+    return matched
 
 
 def linux_public(catalog: Path = ROOT / "packaging/release-platforms.json") -> bool:
@@ -72,9 +78,9 @@ def request(source_commit: str, version: str, system: str, outputs: list[str], l
             rehearsal=False, cache_prefix='nix-cache') -> dict:
     if type(rehearsal) is not bool:
         raise ValueError('Nix cache requires an explicit trust mode')
-    return {"schema_version": 1, "mode": "rehearsal" if rehearsal else "production", "version": version, "application_commit": source_commit,
-            "flake_lock_sha256": hashlib.sha256(lock.read_bytes()).hexdigest(), "system": system,
-            "outputs": outputs, "cache_prefix": cache_prefix}
+    return records.CacheRequest(schema_version=1, mode="rehearsal" if rehearsal else "production", version=version, application_commit=source_commit,
+            flake_lock_sha256=hashlib.sha256(lock.read_bytes()).hexdigest(), system=system,
+            outputs=outputs, cache_prefix=cache_prefix)
 
 
 def publish(outputs: dict[str, list[str]], source_commit: str, version: str, work: Path, key: Path, qualified, *,
@@ -88,11 +94,11 @@ def publish(outputs: dict[str, list[str]], source_commit: str, version: str, wor
         raise ValueError('production publication cannot replace maintained cache trust')
     policy = maintained
     validate_scope('rehearsal' if rehearsal else 'production', cache_prefix, policy)
-    if sorted(outputs) != sorted(SYSTEMS.values()):
+    if sorted(outputs) != sorted(nix_systems().values()):
         raise ValueError("Nix cache publication requires every native Linux system's closure")
     selection = {"source_commit": source_commit, "version": version}
     receipts = []
-    for system in SYSTEMS.values():
+    for system in nix_systems().values():
         selected = request(source_commit, version, system, outputs[system], lock, rehearsal=rehearsal, cache_prefix=cache_prefix)
         report = construct(selected, policy, key, work / ("cache-" + system))
 
@@ -138,7 +144,7 @@ def main():
             def admit(source):
                 require_publishable(args.version)
                 release_qualification.require(source)
-            outputs = {system: (args.outputs / (system + ".txt")).read_text().split() for system in SYSTEMS.values()}
+            outputs = {system: (args.outputs / (system + ".txt")).read_text().split() for system in nix_systems().values()}
             with signing_key() as key, tempfile.TemporaryDirectory(prefix="paintedwolf-nix-cache-") as work:
                 result = publish(outputs, args.source_commit, args.version, Path(work), key, admit)
                 args.output.write_text(json.dumps(result, indent=2) + "\n")

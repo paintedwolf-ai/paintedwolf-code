@@ -3,11 +3,11 @@ package workercompletion
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/runeclamp"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -18,12 +18,12 @@ const maxSummaryExcerptBytes = 600
 
 // WorkerCompletionProof is structured host proof compiled from a worker child session.
 type WorkerCompletionProof struct {
-	ChangedPaths   []string            `json:"changed_paths,omitempty"`
-	Changed        *ChangedPathSummary `json:"changed,omitempty"`
-	WorkspaceDirty bool                `json:"workspace_dirty,omitempty"`
-	MutationTools  []string            `json:"mutation_tools,omitempty"`
-	SurveyTools    []string            `json:"survey_tools,omitempty"`
-	ReceiptCount   int                 `json:"receipt_count,omitempty"`
+	ChangedPaths   []string                `json:"changed_paths,omitempty"`
+	Changed        *api.ChangedPathSummary `json:"changed,omitempty"`
+	WorkspaceDirty bool                    `json:"workspace_dirty,omitempty"`
+	MutationTools  []string                `json:"mutation_tools,omitempty"`
+	SurveyTools    []string                `json:"survey_tools,omitempty"`
+	ReceiptCount   int                     `json:"receipt_count,omitempty"`
 	// VisualArtifactIDs excludes live recordings.
 	VisualArtifactIDs []string `json:"visual_artifact_ids,omitempty"`
 	// InvocationReceipts retain observed validation outcomes.
@@ -80,7 +80,11 @@ func BuildWorkerCompletionProof(
 	}
 	if len(changedPaths) > 0 {
 		proof.ChangedPaths = changedPaths
-		summary := SummarizeChangedEntries(ChangedEntriesFromPaths(changedPaths), nil)
+		entries := make([]ChangedEntry, 0, len(changedPaths))
+		for _, p := range changedPaths {
+			entries = append(entries, ChangedEntry{Path: p, Kind: ChangedEntryKindFile})
+		}
+		summary := SummarizeChangedEntries(entries, nil)
 		if !summary.Empty() {
 			proof.Changed = &summary
 		}
@@ -121,30 +125,35 @@ func collectInvocationReceipts(msgs []api.Message) []WorkerInvocationReceipt {
 
 // WithSourceRuns projects a process's terminal result over its launch-only receipt.
 func (p WorkerCompletionProof) WithSourceRuns(runs []WorkerInvocationReceipt) WorkerCompletionProof {
-	p.InvocationReceipts = append([]WorkerInvocationReceipt(nil), p.InvocationReceipts...)
-	indices := make(map[string]int)
-	for i, receipt := range p.InvocationReceipts {
-		if receipt.CheckID != "" {
-			indices[receipt.CheckID] = i
+	// A launch can appear in the transcript while an older check exists only
+	// in the terminal ledger. Preserve settlement order when joining them.
+	last := make(map[string]int, len(runs))
+	for i, run := range runs {
+		if run.CheckID != "" && run.Verdict != "" {
+			last[run.CheckID] = i
 		}
 	}
-	for _, run := range runs {
-		if run.CheckID == "" || run.Verdict == "" {
-			continue
-		}
-		if i, ok := indices[run.CheckID]; ok {
-			p.InvocationReceipts[i] = run
-		} else {
-			indices[run.CheckID] = len(p.InvocationReceipts)
-			p.InvocationReceipts = append(p.InvocationReceipts, run)
+	if len(last) == 0 {
+		return p
+	}
+	joined := make([]WorkerInvocationReceipt, 0, len(p.InvocationReceipts)+len(last))
+	for _, receipt := range p.InvocationReceipts {
+		if _, replaced := last[receipt.CheckID]; !replaced {
+			joined = append(joined, receipt)
 		}
 	}
+	for i, run := range runs {
+		if index, ok := last[run.CheckID]; ok && index == i {
+			joined = append(joined, run)
+		}
+	}
+	p.InvocationReceipts = joined
 	return p
 }
 
 func receiptIsCheck(tool string, args map[string]any) bool {
 	isCheck, _ := args["verification"].(bool)
-	return tool == "verify" || isCheck
+	return tool == toolcontract.ToolVerify || isCheck
 }
 
 func receiptCwd(args map[string]any) string {
@@ -200,7 +209,7 @@ func collectMutationTools(msgs []api.Message) []string {
 				continue
 			}
 			for _, name := range pending {
-				if toolcontract.MutatesContent(name) || name == "restore_version" {
+				if toolcontract.ChangesFiles(name) {
 					seen[name] = struct{}{}
 				}
 			}

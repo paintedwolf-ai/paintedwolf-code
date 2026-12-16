@@ -10,6 +10,7 @@ import {
   bufferChildMessageEvent,
   takeBufferedMessageEvents,
 } from "./worker-child-message-buffer.ts";
+import { MESSAGE_ROLE } from "../../../api/vocab.generated.ts";
 
 /** Apply transcript SSE or buffer it until the target session is ready. */
 export function applyMessageEvent(appStore: AppStore, event: MessageEvent): boolean {
@@ -95,7 +96,7 @@ function clearStaleLlmTurnActivity(
     return;
   }
 
-  if (row.role === "assistant" && row.content.trim()) {
+  if (row.role === MESSAGE_ROLE.ASSISTANT && row.content.trim()) {
     appStore.actions.clearLlmTurn(sessionId);
   }
 }

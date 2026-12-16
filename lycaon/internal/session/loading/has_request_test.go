@@ -27,7 +27,7 @@ func (unreadableWorkflow) ResolvedRequest(context.Context, string) (workflowfact
 func TestHasRequestMatchesTheRequestATurnWouldDecideFor(t *testing.T) {
 	coordinator := &api.Session{ID: "chat"}
 	instruction := api.Message{ID: "opening", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Map this codebase"}
-	wake := promptinput.Input{HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: "loop_wake"}}
+	wake := promptinput.Input{TurnKind: promptinput.TurnHostSignal, HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: "loop_wake"}}
 	hostNote := api.Message{ID: "note", Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Content: "Phase entered"}
 	parentStart := api.Message{ID: "parent-start", Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, WorkflowRunID: "parent-run", Content: "Workflow started"}
 	for _, tc := range []struct {

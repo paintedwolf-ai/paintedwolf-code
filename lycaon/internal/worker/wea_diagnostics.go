@@ -28,9 +28,6 @@ func observeCommittedPromotionWEA(in promoteFinishInput) bool {
 		workerID = strings.TrimSpace(task.WorkerRecordID)
 	}
 	sessionID := strings.TrimSpace(in.sessionID)
-	if sessionID == "" {
-		sessionID = strings.TrimSpace(task.ParentSessionID)
-	}
 
 	// Read settled changed-path proof from the owning worker record ONLY.
 	// Never fall back to in.landed (which would self-confirm).

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/workcount"
@@ -205,8 +206,10 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 				errMsg = rec.Error
 			}
 		case api.CodeScanStatusComplete:
-		default:
+		case api.CodeScanStatusPending, api.CodeScanStatusRunning:
 			anyRunning = true
+		default:
+			return ScanPackToolResult{}, fmt.Errorf("scan_pack: unknown code scan status %q for %s", rec.Status, rec.ID)
 		}
 		perScan = append(perScan, row)
 	}
@@ -337,7 +340,7 @@ func scanPathsIdentity(paths []string) string {
 
 func dedupePackGuidance(rows []api.ScanGuidanceSummary) []api.ScanGuidanceSummary {
 	sort.SliceStable(rows, func(i, j int) bool {
-		return api.FindingLevelRank(scanfindings.NormalizeVendorSeverity(rows[i].Severity)) < api.FindingLevelRank(scanfindings.NormalizeVendorSeverity(rows[j].Severity))
+		return api.FindingLevelRank(scanfindings.NormalizeVendorSeverity(string(rows[i].Severity))) < api.FindingLevelRank(scanfindings.NormalizeVendorSeverity(string(rows[j].Severity)))
 	})
 	seen := make(map[string]struct{}, len(rows))
 	out := make([]api.ScanGuidanceSummary, 0, len(rows))
@@ -374,11 +377,11 @@ func loadScanPackRecords(ctx context.Context, store *scanbase.ReadStore, scanIDs
 			return nil, err
 		}
 		if record == nil {
-			return nil, &scanbase.DrilldownReject{Code: scanbase.DrilldownRejectNotFound, Data: map[string]any{"scan_id": id}}
+			return nil, &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": id}}
 		}
 		if record.Status != api.CodeScanStatusComplete {
 			return nil, &scanbase.DrilldownReject{
-				Code: scanbase.DrilldownRejectNotComplete,
+				Code: policycode.ScanNotComplete,
 				Data: map[string]any{"scan_id": id, "status": string(record.Status)},
 			}
 		}

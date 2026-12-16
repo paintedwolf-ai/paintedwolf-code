@@ -90,6 +90,7 @@ func (p *Provider) WithHTTPRetry(policy providerretry.ProviderHTTPRetry) *Provid
 // WithPromptCache sets the provider's prompt-cache policy.
 func (p *Provider) WithPromptCache(policy providerprofile.PromptCachePolicy) *Provider {
 	p.profile.PromptCache = policy
+	p.profile.ModelIDNamespace = policy.ModelIDNamespace
 	return p
 }
 
@@ -314,7 +315,7 @@ func (p *Provider) buildConverseInput(req modelcall.CompletionRequest, model str
 	req.Messages = providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
 	// The model family's policy decides whether checkpoints are sent.
 	req.Model = model
-	proj := providerwire.ProjectPromptCache(req, p.profile.PromptCache, entry.EffectiveCapabilities())
+	proj := providerwire.ProjectPromptCacheWith(req.EffectiveCatalogRules(), req, p.profile.PromptCache, entry.EffectiveCapabilities())
 	checkpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.BedrockCacheCheckpointLimit)
 	system, messages := ProjectMessages(req.Messages, checkpoints, vision, req.Debug.SessionID)
 

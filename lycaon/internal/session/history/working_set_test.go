@@ -411,7 +411,9 @@ func TestOneLiveConfigBoundsEveryRequestAC_KV_09(t *testing.T) {
 
 	t.Run("feed resolving after load keeps one capped budget", func(t *testing.T) {
 		svc, sqlStore, sess := setup(t, true)
-		for _, tc := range []struct{ window, live int }{{0, 196608}, {providerWindow, 196608}, {32768, 24576}} {
+		// An unknown window takes the catalog's one fallback.
+		unknown := modelinfo.DefaultModelContextWindows().FallbackTrueWindow * compaction.DefaultCompactionConfig().LiveBudgetPct / 100
+		for _, tc := range []struct{ window, live int }{{0, unknown}, {providerWindow, 196608}, {32768, 24576}} {
 			feed.window = tc.window
 			cfg := svc.compactionConfig(t.Context(), sess)
 			if cfg.ModelContextWindow != tc.live || cfg.HardCeilingTokens != tc.live*85/100 {

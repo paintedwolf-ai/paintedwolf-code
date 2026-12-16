@@ -2,6 +2,7 @@ import type { Message } from "../../../api/types.ts";
 import { PROGRAM_ACTIVITY_TOOLS, toolDrawsWhileRunning } from "../../tool/tool-transcript-visibility.ts";
 import type { ToolPartView } from "../../tool/tool-part-model.ts";
 import type { RawTranscriptItem, TranscriptBuildOptions, TranscriptItem } from "./transcript-item-model.ts";
+import { MESSAGE_KIND } from "../../../api/vocab.generated.ts";
 
 /**
  * Where rows sit. A row keeps the place it is first drawn at: the ordinal of the message that
@@ -28,7 +29,7 @@ export function buildTranscriptOrder(
   }
   // A note sits with the carrier the host named; one without a stored carrier keeps its own place.
   for (const msg of messages) {
-    const carrier = msg.kind === "agent_note" && msg.note_carrier_id ? byId.get(msg.note_carrier_id) : undefined;
+    const carrier = msg.kind === MESSAGE_KIND.AGENT_NOTE && msg.note_carrier_id ? byId.get(msg.note_carrier_id) : undefined;
     if (carrier?.tool_calls?.length) {
       ordById.set(msg.id, carrier.ord ?? 0);
       noteIds.add(msg.id);

@@ -1,6 +1,9 @@
 package api
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestSessionIsWorkerChild(t *testing.T) {
 	if (&Session{ParentSessionID: "parent-1"}).IsWorkerChild() != true {
@@ -16,95 +19,80 @@ func TestSessionIsWorkerChild(t *testing.T) {
 }
 
 func TestWorkerTaskLegStatusUsesHostGrade(t *testing.T) {
-	cases := []struct {
-		name string
-		task WorkerTask
-		want string
-	}{
-		{
-			name: "running non-terminal",
-			task: WorkerTask{Status: WorkerStatusRunning},
-			want: "running",
-		},
-		{
-			name: "failed terminal",
-			task: WorkerTask{Status: WorkerStatusFailed},
-			want: "failed",
-		},
-		{
-			name: "canceled terminal",
-			task: WorkerTask{Status: WorkerStatusCanceled},
-			want: "canceled",
-		},
-		{
-			name: "complete no result",
-			task: WorkerTask{Status: WorkerStatusComplete},
-			want: "unreported",
-		},
-		{
-			name: "complete nil report",
-			task: WorkerTask{Status: WorkerStatusComplete, Result: &WorkerResult{}},
-			want: "unreported",
-		},
-		{
-			name: "complete host grade partial",
-			task: WorkerTask{
-				Status: WorkerStatusComplete,
-				Result: &WorkerResult{
-					CompletionReport: &WorkerCompletionReport{LegStatus: "partial"},
-				},
-			},
-			want: "partial",
-		},
-		{
-			name: "complete host grade complete",
-			task: WorkerTask{
-				Status: WorkerStatusComplete,
-				Result: &WorkerResult{
-					CompletionReport: &WorkerCompletionReport{LegStatus: "complete"},
-				},
-			},
-			want: "complete",
-		},
+	t.Parallel()
+	statuses, legs := AllWorkerStatusValues(), AllCompletionLegStatusValues()
+	if !slices.Contains(statuses, WorkerStatusComplete) || !WorkerStatusComplete.IsTerminal() ||
+		!slices.Contains(legs, CompletionLegStatusComplete) || len(legs) < 2 {
+		t.Fatal("worker lifecycle must support both full and unfinished host grades")
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := WorkerTaskLegStatus(tc.task)
-			if got != tc.want {
-				t.Fatalf("WorkerTaskLegStatus() = %q, want %q", got, tc.want)
+	reachable := map[string]bool{}
+	check := func(task WorkerTask, want string, success bool) {
+		t.Helper()
+		got := WorkerTaskLegStatus(task)
+		if got != want || WorkerReviewSucceeded(task) != success {
+			t.Fatalf("worker %q with grade %q: leg %q, review success %v", task.Status, want, got, WorkerReviewSucceeded(task))
+		}
+		if task.Status.IsTerminal() && (want == WorkerLegUnreported || task.Status != WorkerStatusComplete || slices.Contains(legs, CompletionLegStatus(want))) {
+			reachable[got] = true
+		}
+	}
+	for _, status := range append(statuses, "", "future") {
+		task := WorkerTask{Status: status}
+		missing := string(status)
+		if status == WorkerStatusComplete {
+			missing = WorkerLegUnreported
+		}
+		check(task, missing, false)
+		task.Result = &WorkerResult{}
+		check(task, missing, false)
+		for _, leg := range append(legs, "", "future_grade") {
+			task.Result.CompletionReport = &WorkerCompletionReport{LegStatus: leg}
+			want := string(status)
+			if status == WorkerStatusComplete {
+				want = string(leg)
 			}
-		})
+			check(task, want, status == WorkerStatusComplete && leg == CompletionLegStatusComplete)
+		}
+	}
+	outcomes := WorkerLegOutcomes()
+	if len(outcomes) != len(reachable) {
+		t.Fatalf("terminal outcomes %v, reachable grades %v", outcomes, reachable)
+	}
+	for _, outcome := range outcomes {
+		if !reachable[outcome] {
+			t.Fatalf("unreachable or duplicate terminal outcome %q", outcome)
+		}
+		delete(reachable, outcome)
 	}
 }
 
-func TestReviewRequiresHostGradedComplete(t *testing.T) {
-	taskComplete := WorkerTask{
-		Status: WorkerStatusComplete,
-		Result: &WorkerResult{
-			CompletionReport: &WorkerCompletionReport{LegStatus: "complete"},
-		},
+func TestReviewSettlementRequiresClosedOverlay(t *testing.T) {
+	t.Parallel()
+	task := WorkerTask{Status: WorkerStatusComplete, Result: &WorkerResult{
+		CompletionReport: &WorkerCompletionReport{LegStatus: CompletionLegStatusComplete},
+	}}
+	if WorkerTaskOverlayOpen(nil) {
+		t.Fatal("missing task held a write overlay")
 	}
-	if !WorkerReviewSucceeded(taskComplete) {
-		t.Fatal("expected WorkerReviewSucceeded to be true for complete leg")
-	}
-
-	taskPartial := WorkerTask{
-		Status: WorkerStatusComplete,
-		Result: &WorkerResult{
-			CompletionReport: &WorkerCompletionReport{LegStatus: "partial"},
-		},
-	}
-	if WorkerReviewSucceeded(taskPartial) {
-		t.Fatal("expected WorkerReviewSucceeded to be false for partial leg")
-	}
-
-	taskFailed := WorkerTask{
-		Status: WorkerStatusFailed,
-		Result: &WorkerResult{
-			CompletionReport: &WorkerCompletionReport{LegStatus: "complete"},
-		},
-	}
-	if WorkerReviewSucceeded(taskFailed) {
-		t.Fatal("expected WorkerReviewSucceeded to be false for failed task")
+	const unknown WorkerMergeStatus = "future"
+	for _, merge := range append(AllWorkerMergeStatusValues(), "", unknown) {
+		task.MergeStatus = merge
+		if err := ValidateWorkerMergeStatus(merge); (err != nil) != (merge == unknown) {
+			t.Fatalf("merge %q storage acceptance mismatch: %v", merge, err)
+		}
+		wantOpen := merge == unknown || slices.Contains(WorkerMergeStatusInFlightValues(), merge)
+		for _, status := range append(AllWorkerStatusValues(), "", "future") {
+			if status == WorkerStatusComplete {
+				continue
+			}
+			stale := task
+			stale.Status = status
+			if WorkerTaskOverlayOpen(&stale) || WorkerReviewSucceeded(stale) {
+				t.Errorf("stale grade on %q with merge %q changed settlement", status, merge)
+			}
+		}
+		if WorkerTaskOverlayOpen(&task) != wantOpen || WorkerReviewSucceeded(task) == wantOpen {
+			t.Errorf("merge %q: open=%v, review success=%v", merge, WorkerTaskOverlayOpen(&task), WorkerReviewSucceeded(task))
+		}
 	}
 }

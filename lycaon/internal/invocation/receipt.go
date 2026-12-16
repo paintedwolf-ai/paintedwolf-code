@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -393,30 +394,33 @@ func ArgsDigest(args map[string]any) (string, error) {
 }
 
 // ToolArgsDigest identifies the execution-relevant arguments for one tool call,
-// omitting display-only metadata such as python's purpose.
+// omitting display-only metadata declared on the tool contract.
 func ToolArgsDigest(tool string, args map[string]any) (string, error) {
-	if strings.EqualFold(strings.TrimSpace(tool), "python") && args != nil {
-		if _, hasPurpose := args["purpose"]; hasPurpose {
-			filtered := make(map[string]any, len(args)-1)
-			for k, v := range args {
-				if k != "purpose" {
-					filtered[k] = v
+	if args != nil {
+		if contract, ok := toolcontract.Lookup(strings.TrimSpace(strings.ToLower(tool))); ok && len(contract.DisplayOnlyArgs) > 0 {
+			omit := false
+			for _, key := range contract.DisplayOnlyArgs {
+				if _, exists := args[key]; exists {
+					omit = true
+					break
 				}
 			}
-			return ArgsDigest(filtered)
+			if omit {
+				filtered := make(map[string]any, len(args))
+				for k, v := range args {
+					if !slices.Contains(contract.DisplayOnlyArgs, k) {
+						filtered[k] = v
+					}
+				}
+				return ArgsDigest(filtered)
+			}
 		}
 	}
 	return ArgsDigest(args)
 }
 
 func terminalStatus(status api.InvocationStatus) bool {
-	switch status {
-	case api.InvocationStatusCompleted, api.InvocationStatusRejected,
-		api.InvocationStatusError, api.InvocationStatusInterrupted:
-		return true
-	default:
-		return false
-	}
+	return status.IsTerminal()
 }
 
 func receiptFromRow(row db.InvocationReceipts) (*api.InvocationReceipt, error) {

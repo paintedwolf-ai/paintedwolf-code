@@ -579,12 +579,45 @@ func runCoordinatorStandingBoundaryVariants(
 	return nil
 }
 
+// A schema override can independently withhold each local-service grant.
+// Render through a real worker projection, including the no-grants variant.
+func renderWorkerRunnerCapabilities(ctx context.Context, s *Stock, sum *CartesianSummary) error {
+	meta, ok := s.Schemas.ToolMeta("command")
+	if !ok {
+		return fmt.Errorf("missing command schema for worker capability projections")
+	}
+	host := prompts.HostFacts{SessionMode: string(api.SessionModeAgent), Profiles: s.Profiles, Schemas: s.Schemas, RootCount: 1, HasGit: true}
+	for _, removed := range [][]string{
+		nil,
+		{"capability_request.local_listen"},
+		{"capability_request.loopback_connect"},
+		{"capability_request.local_listen", "capability_request.loopback_connect"},
+	} {
+		reader, err := prompts.NewReader(host, prompts.TurnProjection{
+			ProfileID: "implement", Declared: true, Offered: []string{"command"},
+			ProjectedSchemas: map[string]map[string]any{"command": withoutFields(meta.ArgsSchema, removed...)},
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := prompts.RenderPersona(ctx, s.Engine(), "implementer", reader, workerPersonaOccurrence(reader, nil)); err != nil {
+			return err
+		}
+		sum.markCase(fmt.Sprintf("implementer command projection without %v", removed))
+		sum.WorkerArtifactCount++
+	}
+	return nil
+}
+
 func runWorkerPersonaAndInjectMatrix(
 	ctx context.Context,
 	s *Stock,
 	cache *hoststate.RenderCache,
 	sum *CartesianSummary,
 ) error {
+	if err := renderWorkerRunnerCapabilities(ctx, s, sum); err != nil {
+		return err
+	}
 	engine := s.Engine()
 	injRenderer := prompts.NewInjectRenderer(engine)
 	checkedDesc := map[string]bool{}

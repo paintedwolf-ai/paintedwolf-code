@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -46,7 +47,7 @@ func TestCommandRecoveryPreservesUnitAndPriorEffects(t *testing.T) {
 			f := newRecoveryFixture(t)
 			_, err := f.call(t, t.Context(), "printf before > retained; "+body)
 			rejected := toolrejection.AsToolReject(err)
-			if rejected == nil || rejected.Code != "COMMAND_SYNTAX_INVALID" || rejected.Data["command_execution"] != "not_started" {
+			if rejected == nil || rejected.Code != policycode.CommandSyntaxInvalid || rejected.Data["command_execution"] != "not_started" {
 				t.Fatalf("top-level refusal: %#v / %v", rejected, err)
 			}
 			if _, err := os.Stat(filepath.Join(f.Dir, "retained")); !errors.Is(err, os.ErrNotExist) {
@@ -173,7 +174,7 @@ func newCurlRecoveryFixture(t *testing.T, ownedPorts ...uint16) *programFixture 
 						tc.Local.OwnedLoopbackPorts = append([]uint16(nil), ownedPorts...)
 						ex, err := httpaction.Perform(ctx, httpaction.Deps{Boundary: boundary}, map[string]any{"url": targetURL, "redirects": "safe"}, tc, httpaction.ExchangeOptions{})
 						if err != nil {
-							certainty := toolcontract.NoEffect
+							certainty := toolcontract.EffectNone
 							var exchangeErr *outboundhttp.ExchangeError
 							if errors.As(err, &exchangeErr) {
 								switch {
@@ -183,7 +184,7 @@ func newCurlRecoveryFixture(t *testing.T, ownedPorts ...uint16) *programFixture 
 									certainty = toolcontract.EffectCompleted
 								}
 							}
-							if reject := toolrejection.AsToolReject(err); reject != nil && (reject.Code == "HTTP_REQUEST_HOST_DENIED" || reject.Code == "SANDBOX_TRY_LOOPBACK_CONNECT") {
+							if reject := toolrejection.AsToolReject(err); reject != nil && (reject.Code == policycode.HttpRequestHostDenied || reject.Code == policycode.SandboxTryLoopbackConnect) {
 								return toolcontract.ProducerResult{Status: 7, Terminal: toolcontract.ProducerRefused, StopCode: reject.Code, EffectCertainty: certainty}, err
 							}
 							return toolcontract.ProducerResult{Status: 52, Terminal: toolcontract.ProducerFailed, EffectCertainty: certainty}, err

@@ -123,13 +123,15 @@ func (s *History) seenRows(ctx context.Context, projectID string, roots map[stri
 // which no editor presents.
 func (s *History) seenFile(ctx context.Context, projectID string, row seenRow, withoutUserEdits bool) (SeenFile, bool, error) {
 	file := SeenFile{FileID: row.fileID, RootID: row.rootID, Path: row.path, ThroughOrdinal: row.through}
-	switch row.state {
-	case "content", "link":
+	switch api.SourceVersionState(row.state) {
+	case api.SourceVersionStateContent, api.SourceVersionStateLink:
 		file.Tip = Tip{State: api.SourceTipStateContent, SHA256: row.contentSHA256}
-	case "absent":
+	case api.SourceVersionStateAbsent:
 		file.Tip = Tip{State: api.SourceTipStateAbsent}
-	default:
+	case api.SourceVersionStateDirectory, api.SourceVersionStateUnresolved:
 		return SeenFile{}, false, nil
+	default:
+		return SeenFile{}, false, fmt.Errorf("unknown source version state %q", row.state)
 	}
 	file.SeenAt, _ = time.Parse(time.RFC3339Nano, row.seenTS)
 	rows, err := s.queries.ListSourceEffectsForFileRange(ctx, db.ListSourceEffectsForFileRangeParams{

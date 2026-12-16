@@ -11,9 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
@@ -196,7 +197,7 @@ func TestBB05_M09_ReconnectWithoutRestartAndRestartAfterParkedWork(t *testing.T)
 		testutil.FailErr(t, "read lost parked program", err)
 		var lost command.ProgramOutcome
 		testutil.FailErr(t, "decode lost outcome", json.Unmarshal([]byte(lostRaw), &lost))
-		if lost.ProgramID != parked.ProgramID || lost.State != "interrupted" || lost.Status != 130 || lost.StopCode != toolrejection.ToolOwnerInterruptedCode || host2.programCount(t) != 1 {
+		if lost.ProgramID != parked.ProgramID || lost.State != "interrupted" || lost.Status != 130 || lost.StopCode != policycode.ToolOwnerInterrupted.String() || host2.programCount(t) != 1 {
 			t.Fatalf("lost parked program = %+v count=%d", lost, host2.programCount(t))
 		}
 		freshRaw, err := host2.call(t, ctx, "echo recovered-after-park")

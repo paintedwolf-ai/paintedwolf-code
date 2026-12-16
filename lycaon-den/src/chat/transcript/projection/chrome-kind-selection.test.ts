@@ -18,7 +18,7 @@ const PAYLOADS: { [K in keyof ChromePayloads]-?: { kinds: MessageKind[]; value: 
     value: { prompt: "Which one?", response_type: "single_choice", options: ["A", "B"] },
   },
   workflow_explain: { kinds: ["workflow_explain"], value: { phase_id: "p", summary: "Held", body: "Waiting" } },
-  index_warming: { kinds: ["index_warming"], value: { trigger: "startup" } },
+  index_warming: { kinds: ["index_warming"], value: { trigger: "bootstrap" } },
   blueprint: {
     kinds: ["blueprint"],
     value: {

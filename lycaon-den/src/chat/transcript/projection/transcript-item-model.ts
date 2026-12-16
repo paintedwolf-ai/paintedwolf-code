@@ -226,3 +226,55 @@ export type TranscriptBuildOptions = {
   /** Precomputed transcript order when raw items are already sorted. */
   order?: import("./transcript-item-order.ts").TranscriptOrder;
 };
+
+export type TranscriptItemKind = TranscriptItem["kind"];
+
+export type TranscriptItemKindMeta = {
+  readonly prose: boolean;
+  readonly message: boolean;
+  readonly prompt: boolean;
+  readonly marker: boolean;
+  readonly timeItem: boolean;
+  readonly ordinal: boolean;
+  readonly refreshable: boolean;
+};
+
+const ROW = (overrides: Partial<TranscriptItemKindMeta> = {}): TranscriptItemKindMeta => ({
+  prose: false,
+  message: false,
+  prompt: false,
+  marker: false,
+  timeItem: false,
+  ordinal: true,
+  refreshable: false,
+  ...overrides,
+});
+
+/** Single exhaustive property table for every TranscriptItem kind. */
+export const TRANSCRIPT_ITEM_KIND_META = {
+  user: ROW({ message: true, prompt: true }),
+  pending_user: ROW({ message: true, prompt: true, ordinal: false }),
+  assistant: ROW({ prose: true, message: true }),
+  draft: ROW({ prose: true }),
+  workflow_feedback: ROW({ refreshable: true }),
+  workflow_explain: ROW(),
+  index_warming: ROW(),
+  progress_complete: ROW(),
+  progress_update: ROW(),
+  tool: ROW({ refreshable: true }),
+  turn_load: ROW({ ordinal: false }),
+  activity_group: ROW(),
+  worker_file_edit: ROW({ ordinal: false }),
+  blueprint_card: ROW(),
+  checkpoint: ROW({ ordinal: false }),
+  fallback: ROW({ message: true }),
+  workflow_boundary: ROW(),
+  host_notice: ROW(),
+  time_marker: ROW({ marker: true, timeItem: true, ordinal: false }),
+  unread_marker: ROW({ marker: true, timeItem: true, ordinal: false }),
+  turn_tail: ROW({ timeItem: true, ordinal: false }),
+} as const satisfies Record<TranscriptItemKind, TranscriptItemKindMeta>;
+
+export function isTranscriptItemKind(kind: string | undefined): kind is TranscriptItemKind {
+  return kind !== undefined && Object.hasOwn(TRANSCRIPT_ITEM_KIND_META, kind);
+}

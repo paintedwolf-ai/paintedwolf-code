@@ -31,7 +31,7 @@ func (p ApprovalPlan) Validate() error {
 		return fmt.Errorf("approval plan subject %q is invalid at stage %q", p.Subject.Kind, p.Stage)
 	}
 	for _, target := range p.Subject.Targets {
-		if strings.TrimSpace(target.Kind) == "" || strings.TrimSpace(target.Label) == "" {
+		if target.Kind == "" || strings.TrimSpace(target.Label) == "" {
 			return fmt.Errorf("approval plan target is incomplete")
 		}
 		if p.Subject.Kind == ApprovalSubjectSecret {
@@ -236,8 +236,8 @@ func validApprovalStage(stage ApprovalStage) bool {
 }
 
 func validApprovalSubjectKind(kind ApprovalSubjectKind) bool {
-	for _, candidate := range approvalSubjectKinds {
-		if candidate == kind {
+	for _, candidate := range api.AllApprovalSubjectKinds() {
+		if ApprovalSubjectKind(candidate) == kind {
 			return true
 		}
 	}

@@ -204,7 +204,7 @@ func TestBB04M11L05CheckpointResumeBoundary(t *testing.T) {
 		gate := &bb04CheckpointGate{
 			await: func(_ context.Context, _ tools.LoopbackConnectAsk) (tools.LoopbackConnectResult, error) {
 				return tools.LoopbackConnectResult{}, &toolcontract.ProgramMemoryLimitError{
-					Account:  "state",
+					LimitID:  toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountState),
 					Maximum:  64 << 20,
 					Observed: (64 << 20) + 1,
 				}

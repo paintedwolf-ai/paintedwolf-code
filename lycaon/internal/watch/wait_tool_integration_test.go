@@ -43,7 +43,7 @@ func TestWaitWithWatchMatchModeTimeoutsUntilCompleteAndResume(t *testing.T) {
 	})
 	testutil.FailErr(t, "register wait tool", err)
 
-	owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
+	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
 	w1, err := watchStore.Register(t.Context(), watch.RegisterRequest{
 		Owner:      owner,
 		Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"cmd-known"}}},

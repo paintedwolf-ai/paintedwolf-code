@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -74,6 +75,7 @@ func TestParentSessionWorkerCycleWaitsForTerminalOutcomeDelivery(t *testing.T) {
 	q := workertest.NewQueue(t, 1, testdbseed.DefaultProjectID, "parent-outcome")
 	parent := "parent-outcome"
 	jobID, err := q.Enqueue(ctx, api.WorkerTask{
+		AgentType:       "implementer",
 		ParentSessionID: parent, ProjectID: testdbseed.DefaultProjectID,
 		Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal,
 	})
@@ -132,7 +134,7 @@ func TestObserveTaskDispatchParallelCap(t *testing.T) {
 
 		gc := oartest.ToolCallContext("task", nil)
 		testutil.FailErr(t, "Observe after enqueue", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, readScoutArgs), gc))
-		blocked := evaluateHasCode(t, gc, workeradmission.CoordinatorWorkerInFlightCode)
+		blocked := evaluateHasCode(t, gc, policycode.CoordinatorWorkerInFlight.String())
 		if i < cap-1 {
 			if blocked || gc.Workers.WorkerSpawnBlocked {
 				t.Fatalf("expected allow with %d in-flight jobs", i+1)
@@ -168,7 +170,7 @@ func TestObserveTaskDispatch(t *testing.T) {
 		"agent_type": "path-explorer",
 		"brief":      testTaskBrief("scout"),
 	}), gc))
-	if evaluateHasCode(t, gc, workeradmission.CoordinatorWorkerInFlightCode) {
+	if evaluateHasCode(t, gc, policycode.CoordinatorWorkerInFlight.String()) {
 		t.Fatal("expected allow with no in-flight jobs")
 	}
 
@@ -192,10 +194,10 @@ func TestObserveTaskDispatch(t *testing.T) {
 			"paths": []any{"internal/auth/**"},
 		},
 	}), gc))
-	if !evaluateHasCode(t, gc, workeradmission.CoordinatorWorkerInFlightCode) {
+	if !evaluateHasCode(t, gc, policycode.CoordinatorWorkerInFlight.String()) {
 		t.Fatal("expected COORDINATOR_WORKER_IN_FLIGHT")
 	}
-	formatted, err := guidance.NewStaticRejectFormatter(cfg).Format(workeradmission.CoordinatorWorkerInFlightCode, gc.RejectData[workeradmission.CoordinatorWorkerInFlightCode])
+	formatted, err := guidance.NewStaticRejectFormatter(cfg).Format(policycode.CoordinatorWorkerInFlight.String(), gc.RejectData[policycode.CoordinatorWorkerInFlight.String()])
 	testutil.FailErr(t, "Format", err)
 	if !strings.Contains(formatted, "Rejected:") {
 		t.Fatalf("expected formatted reject block: %v", formatted)
@@ -228,7 +230,7 @@ func TestObserveTaskDispatchAllowsUnderCap(t *testing.T) {
 	testutil.FailErr(t, "Observe under cap", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, map[string]any{
 		"agent_type": "path-explorer",
 	}), gc))
-	if evaluateHasCode(t, gc, workeradmission.CoordinatorWorkerInFlightCode) {
+	if evaluateHasCode(t, gc, policycode.CoordinatorWorkerInFlight.String()) {
 		t.Fatal("expected allow with one in-flight job under cap")
 	}
 }

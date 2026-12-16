@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from capture_storage import ledger_path
 from wait_watch import suite_ww04, suite_ww05, suite_ww06, suite_ww07, suite_ww08
 from wait_watch.barriers import BarrierTimeoutError
 
@@ -73,7 +74,7 @@ class WatchStorageControls(unittest.TestCase):
         rows = suite_ww05._parse_watch_match_rows(snapshot, "watch")
         self.assertEqual([row["evidence"] for row in rows], [evidence, {}])
 
-    def test_missing_prompt_history_cannot_satisfy_stop_fence_idle(self):
+    def test_stop_fence_requires_terminal_history_only_for_the_selected_session(self):
         with tempfile.TemporaryDirectory() as temp:
             app = Mock(directory=Path(temp))
             with self.assertRaises(BarrierTimeoutError) as error:
@@ -83,7 +84,8 @@ class WatchStorageControls(unittest.TestCase):
             self.assertEqual(error.exception.to_dict()["diagnostics"], {"available": False})
             app.request.assert_not_called()
 
-            with closing(sqlite3.connect(app.directory / "store.db")) as db:
+            ledger_path(app.directory).parent.mkdir(exist_ok=True)
+            with closing(sqlite3.connect(ledger_path(app.directory))) as db:
                 db.executescript(
                     "CREATE TABLE prompt_submissions(session_id TEXT, status TEXT, completed_at TEXT);"
                     "INSERT INTO prompt_submissions VALUES('sid', 'running', NULL);"
@@ -102,6 +104,19 @@ class WatchStorageControls(unittest.TestCase):
                 app.request.assert_called_once_with(
                     "/harness/llm/respond", {"id": "follow-up", "content": "Acknowledged."},
                 )
+                # A completion timestamp on a sibling cannot hide unresolved work.
+                db.execute("INSERT INTO prompt_submissions VALUES('sid', ?, 'stamp')", ("queued",))
+                for state in ("queued", "running", "unknown", None):
+                    with self.subTest(state=state):
+                        db.execute("UPDATE prompt_submissions SET status=? WHERE completed_at IS NOT NULL", (state,))
+                        db.commit()
+                        with self.assertRaises(BarrierTimeoutError):
+                            suite_ww06._wait_session_idle(
+                                app, "sid", phase="stop.idle", timeout_s=0.01, dump_state=dict,
+                            )
+                db.execute("UPDATE prompt_submissions SET status='interrupted' WHERE completed_at IS NOT NULL")
+                db.commit()
+                suite_ww06._wait_session_idle(app, "sid", phase="stop.idle", timeout_s=0.5, dump_state=dict)
                 untouched = db.execute("SELECT status FROM prompt_submissions WHERE session_id='other'").fetchone()
                 self.assertEqual(untouched, ("running",))
 

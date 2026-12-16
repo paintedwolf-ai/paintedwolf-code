@@ -1,25 +1,23 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/pathgrant"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
-
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
-
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"maps"
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // applyPreInvokeBoundary prepares and reviews confinement.
@@ -95,9 +93,9 @@ func (e *Executor) applyPreInvokeBoundary(
 	}
 	tc.Effects.Secrets = secrets
 	ctx = secretcap.WithResolution(ctx, secrets)
-	if tc.Invocation.Contract.SecretReferenceSurface.IsFile() && tool != "jq_edit" && secrets != nil && secrets.HasUnsafeFileBytes() {
+	if tc.Invocation.Contract.SecretReferenceSurface.IsFile() && tool != toolcontract.ToolJqEdit && secrets != nil && secrets.HasUnsafeFileBytes() {
 		return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, &toolrejection.ToolReject{
-			Code: "SECRET_REFERENCE_VALUE_UNSAFE",
+			Code: policycode.SecretReferenceValueUnsafe,
 			Data: map[string]any{"tool": tool},
 		})
 	}
@@ -105,6 +103,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	if reject != nil {
 		return nil, tc, false, reject
 	}
+	tc.Execution.OSCredentialStores = e.Boundary.osCredentialStores
 	if request != nil {
 		tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = request.ProcessControl, request.CredentialStore, request.HostExecution
 	}
@@ -322,9 +321,8 @@ func (e *Executor) applyPreInvokePolicy(
 	if err != nil {
 		return nil, err
 	}
-	if decision.Blocked {
-		e.Approvals.recordToolDenied(ctx, policyEval, decision, decision.Approval)
-		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolprofiles.PolicyBlockReject(decision, tool, profileID))
+	if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision); err != nil {
+		return nil, err
 	}
 	if len(tc.Files.PolicyWriteGrants) != 0 && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
 		return nil, fmt.Errorf("agent policy write requires the approval gate")
@@ -341,11 +339,11 @@ func (e *Executor) applyPreInvokePolicy(
 		return args, nil
 	}
 	// Process operations review their resolved instances inside the owner.
-	if tool == "process_list" || tool == "process_signal" {
+	if toolcontract.IsClass(tool, toolcontract.ClassProcessControl) {
 		return args, nil
 	}
 	if decision.RequiresApproval {
-		recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(policyEval)), "")
+		recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(policyEval)).String(), "")
 		if slot, ok := ctx.Value(preInvokeToolPolicyCaptureKey{}).(**hitl.ApprovalResult); ok && slot != nil {
 			*slot = decision.Approval
 		}
@@ -378,9 +376,8 @@ func (e *Executor) applyPreInvokePolicy(
 		if err != nil {
 			return nil, err
 		}
-		if decision.Blocked {
-			e.Approvals.recordToolDenied(ctx, policyEval, decision, decision.Approval)
-			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolprofiles.PolicyBlockReject(decision, tool, profileID))
+		if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision); err != nil {
+			return nil, err
 		}
 	}
 	return args, nil

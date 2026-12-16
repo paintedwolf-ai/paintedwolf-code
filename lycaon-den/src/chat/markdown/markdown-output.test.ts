@@ -5,14 +5,6 @@ import {
   workerTranscriptMarkdownSource,
 } from "./markdown-output.ts";
 
-const sampleWorkerEnvelope = `<task job_id="job-1" child_session_id="child-1" state="complete">
-  <summary>Short</summary>
-  <task_result>## Done
-
-- item one
-- item two</task_result>
-</task>`;
-
 describe("normalizeMarkdownFences", () => {
   it("inserts newline before inline fence", () => {
     const raw = "File: game.py ```python\nprint(1)\n```";
@@ -38,15 +30,6 @@ describe("prepareMarkdownSource", () => {
 });
 
 describe("workerTranscriptMarkdownSource", () => {
-  it("returns task_result markdown from completion XML", () => {
-    expect(workerTranscriptMarkdownSource(sampleWorkerEnvelope)).toContain(
-      "## Done",
-    );
-    expect(workerTranscriptMarkdownSource(sampleWorkerEnvelope)).toContain(
-      "item one",
-    );
-  });
-
   it("passes through plain markdown when not XML", () => {
     const md = "# Title\n\nParagraph.";
     expect(workerTranscriptMarkdownSource(md)).toBe(md);

@@ -12,8 +12,9 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/session/workeradmission"
+
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
@@ -197,8 +198,8 @@ func TestCoordinatorBatchOverCapRejectedInSameTurnE2E(t *testing.T) {
 	if got := countTaskEnqueuedToolMessages(msgs); got != spawn.MaxInFlightTaskWorkers {
 		t.Fatalf("enqueued = %d want %d before cap reject", got, spawn.MaxInFlightTaskWorkers)
 	}
-	if !messageContains(msgs, workeradmission.CoordinatorWorkerInFlightCode) {
-		t.Fatalf("expected %s on over-cap task() in batch, msgs=%+v", workeradmission.CoordinatorWorkerInFlightCode, msgs)
+	if !messageContains(msgs, policycode.CoordinatorWorkerInFlight.String()) {
+		t.Fatalf("expected %s on over-cap task() in batch, msgs=%+v", policycode.CoordinatorWorkerInFlight, msgs)
 	}
 
 	inFlight, err := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID, api.WorkerStatusPending, api.WorkerStatusRunning)

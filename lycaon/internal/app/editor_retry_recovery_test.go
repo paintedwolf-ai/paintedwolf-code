@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -24,10 +25,10 @@ func TestCommandReadResolvesIdenticalRejectedEdit(t *testing.T) {
 	for response := range loopguard.DoomLoopMaxSameCodeRejects {
 		_, err := f.write.Run(ctx, args, f.tctx)
 		reject := toolrejection.AsToolReject(err)
-		if reject == nil || reject.Code != "EDITOR_DOCUMENT_READ_REQUIRED" {
+		if reject == nil || reject.Code != policycode.EditorDocumentReadRequired {
 			t.Fatalf("missing read refusal: %v", err)
 		}
-		testutil.FailErr(t, "record read prerequisite", guard.RecordAttempt(ctx, f.session, fmt.Sprint(response), "write", args, &api.InvocationFailure{Code: reject.Code, Details: reject.Data}, false))
+		testutil.FailErr(t, "record read prerequisite", guard.RecordAttempt(ctx, f.session, fmt.Sprint(response), "write", args, &api.InvocationFailure{Code: reject.Code.String(), Details: reject.Data}, false))
 	}
 
 	texts, err := textutil.NewOwners(f.revisions, f.recorder)

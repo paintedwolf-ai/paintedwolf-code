@@ -95,11 +95,7 @@ type testDerivedAdapter struct {
 }
 
 func (a testDerivedAdapter) HandoffCommand(ctx context.Context, tc tools.ToolContext, commandHandle string, outputCursor int64) (command.DerivedCommandHandoff, bool, error) {
-	owner := watch.Owner{
-		ProjectID:   tc.Identity.ProjectID,
-		SessionID:   tc.Identity.SessionID,
-		WorkerJobID: tc.Identity.WorkerJobID,
-	}.Normalized()
+	owner := watch.ScopeOwner(tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.WorkerJobID)
 	h, err := a.store.HandoffDerivedCommand(ctx, owner, watch.Authority{}, commandHandle, outputCursor)
 	if err != nil {
 		return command.DerivedCommandHandoff{}, false, err
@@ -113,11 +109,7 @@ func (a testDerivedAdapter) HandoffCommand(ctx context.Context, tc tools.ToolCon
 }
 
 func (a testDerivedAdapter) ReconcileShellJoin(ctx context.Context, tc tools.ToolContext, commandHandle string) error {
-	owner := watch.Owner{
-		ProjectID:   tc.Identity.ProjectID,
-		SessionID:   tc.Identity.SessionID,
-		WorkerJobID: tc.Identity.WorkerJobID,
-	}.Normalized()
+	owner := watch.ScopeOwner(tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.WorkerJobID)
 	return a.store.ReconcileShellJoin(ctx, owner, commandHandle)
 }
 
@@ -150,7 +142,7 @@ func newDerivedWatchProgramHarness(t *testing.T) (*programtest.Fixture, *watch.S
 
 func TestBashDerivedWatchesFastExitSameCallAndLaterJoins(t *testing.T) {
 	f, watchStore, _, env, _ := newDerivedWatchProgramHarness(t)
-	owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: f.Session}
+	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: f.Session}
 
 	// 1. Same-call join and quoted/unexecuted ampersands create zero derived watches and zero kicks.
 	rawSameCall, err := f.CallArgs(t, t.Context(), map[string]any{
@@ -235,7 +227,7 @@ func TestBashDerivedWatchesFastExitSameCallAndLaterJoins(t *testing.T) {
 
 func TestBashDerivedWatchesQuotaBypassCancelCoalescingContinuationAndWorkerCollect(t *testing.T) {
 	f, watchStore, _, env, _ := newDerivedWatchProgramHarness(t)
-	owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: f.Session}
+	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: f.Session}
 
 	// Fill all 8 explicit live watch slots; & job handoff still succeeds without consuming explicit quota.
 	for i := range watch.MaxLiveExplicitWatches {

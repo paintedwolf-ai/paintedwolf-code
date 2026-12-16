@@ -63,7 +63,7 @@ func TestUnixSocketPendingRestartWithdrawsStaleCardAndFreshApprovalExecutes(t *t
 	_, decision := gate.Evaluate(gate.Facts{Stage: gate.StagePreSpawn, Ran: gate.ProducerApprovalRequest, ApprovalRequest: &gate.ApprovalRequest{Count: 1}}, gate.DefaultPosture)
 	request := func(grant confine.SocketGrant) (hitl.CheckpointRequest, hitl.ProposedAction) {
 		action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "http_request", Args: map[string]any{"url": "http://service.invalid/", "unix_socket": path}}, Scope: hitl.ActionScope{ProjectID: testdbseed.DefaultProjectID, ProjectDir: workspace, SessionID: "root-1", RootSessionID: "root-1"}, Sockets: hitl.ActionSockets{SocketGrants: []confine.SocketGrant{grant}}}
-		return hitl.CheckpointRequest{Decision: decision, SessionID: "root-1", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call", Kind: wire.CheckpointKindToolApproval, ProposedAction: &action, CoalesceChat: "root-1", CoalesceGrantKey: "same-service", SocketCapability: &hitl.SocketCapability{Targets: []hitl.SocketCapabilityTarget{{ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding}}, EffectiveAuthority: hitl.SocketAuthorityOutsideSandboxDaemon}, GrantOffers: capabilitygrants.SocketExecutionGrantOffers(action, []confine.SocketGrant{grant})}, action
+		return hitl.CheckpointRequest{Decision: decision, SessionID: "root-1", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call", Kind: wire.CheckpointKindToolApproval, ProposedAction: &action, CoalesceChat: "root-1", CoalesceGrantKey: "same-service", Payload: &hitl.SocketCapability{Targets: []hitl.SocketCapabilityTarget{{ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding}}, EffectiveAuthority: hitl.SocketAuthorityOutsideSandboxDaemon}, GrantOffers: capabilitygrants.SocketExecutionGrantOffers(action, []confine.SocketGrant{grant})}, action
 	}
 	oldGrant, oldOwner := capture()
 	old := newManager()
@@ -119,7 +119,7 @@ func TestUnixSocketPendingRestartWithdrawsStaleCardAndFreshApprovalExecutes(t *t
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "implement", Tools: map[string]bool{"http_request": true}}})
 	testutil.FailErr(t, "register restarted native owner", httpactiontest.Register(registry, httpaction.Deps{Boundary: boundary}))
 	operation, scope := socketref.WithScope(ctx)
-	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "root-1", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call", Agent: "implement"}, Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: workspace, IsPrimary: true}}, ActiveRootID: "root"}, Socket: tools.InvocationSocket{SocketGrants: []confine.SocketGrant{freshGrant}, SocketActionDigest: hitl.GrantKey(action), SocketCapabilityRuntime: runtime}}
+	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "root-1", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call", Agent: "implement"}, Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: workspace, IsPrimary: true}}, ActiveRootID: "root"}, Socket: tools.InvocationSocket{SocketGrants: []confine.SocketGrant{freshGrant}, SocketActionDigest: hitl.GrantKey(action).String(), SocketCapabilityRuntime: runtime}}
 	_, err = registry.Run(operation, "http_request", action.Invocation.Args, tc)
 	scope.Close()
 	testutil.FailErr(t, "execute fresh approved native request", err)

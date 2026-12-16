@@ -8,6 +8,7 @@ import type { AppStore } from "../../store/app-state-model.ts";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
 import { SessionModeSwitch } from "./SessionModeSwitch.tsx";
 import { SESSION_MODE_UPGRADE_REFUSAL } from "./session-mode-copy.ts";
+import { SESSION_MODE } from "../../api/vocab.generated.ts";
 
 const MODE_EXIT_REST_MS = 200;
 const MODE_EXIT_FADE_MS = 180;
@@ -116,7 +117,7 @@ export function createChatViewMode(
       return;
     }
     const client = connectedClient();
-    if (client && mode === "agent") {
+    if (client && mode === SESSION_MODE.AGENT) {
       void upgradeSessionMode(appStore, client, id).catch(() => {
         reportError()(new Error(SESSION_MODE_UPGRADE_REFUSAL));
       });

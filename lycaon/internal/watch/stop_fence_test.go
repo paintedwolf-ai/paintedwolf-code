@@ -227,7 +227,7 @@ func TestHumanCancelSelectedWaitVsIdleWakeAndRestartStopReconcile(t *testing.T) 
 	}
 
 	// 3. Race registration, match, durable fence, and simulated crash before reconciliation; Recover finishes cleanup.
-	raceOwner := Owner{ProjectID: owner.ProjectID, SessionID: "session-2"}
+	raceOwner := Owner{Kind: OwnerSession, ProjectID: owner.ProjectID, SessionID: "session-2"}
 	raceRec, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      raceOwner,
 		Delivery:   DeliveryWake,

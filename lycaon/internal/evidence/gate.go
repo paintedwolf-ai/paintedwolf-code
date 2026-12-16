@@ -10,6 +10,11 @@ const (
 	CitedURLsArtifactKey     = "cited_urls"
 )
 
+// IsCitationChannel reports whether key is one of the reserved citation channels.
+func IsCitationChannel(key string) bool {
+	return key == CitedEvidenceArtifactKey || key == CitedURLsArtifactKey
+}
+
 // GateRecord builds an inspector gate row in the unified Record shape.
 func GateRecord(
 	gateType GateType,

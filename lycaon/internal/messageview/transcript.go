@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/lycaon/lycaon/internal/actioncard"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -41,7 +42,7 @@ func describeActions(projected projectedContent, callOrigin api.MessageOrigin) a
 				call.Args = projected.callArgs[i]
 			}
 			var purposeMarks []api.RedactedSpan
-			if call.Name == "python" {
+			if toolcontract.IsClass(call.Name, toolcontract.ClassPythonExecution) {
 				purposeMarks = fieldMarks(msg.HostSecretRedaction, "tool_calls."+strconv.Itoa(i)+".args.purpose")
 			}
 			calls[i].Action = actioncard.ForCall(call, purposeMarks...)
@@ -68,7 +69,7 @@ func describeActions(projected projectedContent, callOrigin api.MessageOrigin) a
 	}
 	if result.ToolArgsRef == nil || result.Action == nil {
 		resultMarks := marks
-		if presenterResult.Tool == "python" {
+		if toolcontract.IsClass(presenterResult.Tool, toolcontract.ClassPythonExecution) {
 			resultMarks = fieldMarks(msg.HostSecretRedaction, "tool_result.tool_args.purpose")
 		}
 		result.Action = actioncard.ForResult(actioncard.ResultInput{
@@ -141,7 +142,7 @@ func ProjectLegacyTruncation(msg api.Message) api.Message {
 		return msg
 	}
 	for _, part := range msg.ContentParts {
-		if part.Source == "output_truncated" && part.Origin == api.MessageOriginHost && part.Authority == api.ContentAuthorityNone && part.TrustTier == api.ContentTrustTierTrusted {
+		if part.Source == api.ContentSourceOutputTruncated && part.Origin == api.MessageOriginHost && part.Authority.Effective() == api.ContentAuthorityNone && part.TrustTier.Effective() == api.ContentTrustTierTrusted {
 			msg.Content = api.UnconfirmedStepNotice
 			msg.ContentParts = []api.MessageContentPart{{Content: msg.Content, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted}}
 			return msg

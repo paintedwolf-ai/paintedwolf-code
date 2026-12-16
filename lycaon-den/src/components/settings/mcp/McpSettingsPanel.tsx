@@ -1,3 +1,4 @@
+import { MCP_CHECK_ROW_STATUS } from "../../../api/vocab.generated.ts";
 import { createMcpProviderTools } from "./mcp-provider-tools.ts";
 import { createMcpConnectionEditor } from "./mcp-connection-editor.ts";
 import { createMcpAddProvider } from "./mcp-add-provider.ts";
@@ -328,12 +329,12 @@ export function McpSettingsPanel(props: Props) {
                           </span>
                           <span
                             class="den-settings-provider-status"
-                            data-status={row.status === "healthy" ? "ok" : row.status}
-                            data-configured={row.status === "healthy"}
+                            data-status={row.status === MCP_CHECK_ROW_STATUS.HEALTHY ? "ok" : row.status}
+                            data-configured={row.status === MCP_CHECK_ROW_STATUS.HEALTHY}
                           >
-                            {row.status === "healthy"
+                            {row.status === MCP_CHECK_ROW_STATUS.HEALTHY
                               ? MCP_SETTINGS_COPY.statusOk
-                              : row.status === "disabled"
+                              : row.status === MCP_CHECK_ROW_STATUS.DISABLED
                                 ? MCP_SETTINGS_COPY.statusDisabled
                                 : MCP_SETTINGS_COPY.statusError}
                           </span>

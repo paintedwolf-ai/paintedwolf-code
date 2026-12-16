@@ -1,9 +1,11 @@
+import { SOURCE_RETAINED_COMPARISON } from "./vocab.generated.ts";
 import type { LycaonClient } from "./client.ts";
 import type { SourceComparisonTarget } from "./http-capabilities/source-history.ts";
 import { SourceComparisonSession, type ComparisonBoundary } from "./source-comparison-session.ts";
 import type { SourceComparisonDetails, SourceComparisonIntent, SourceComparisonSearchPage, SourceComparisonSelector, SourceComparisonSummary, SourceComparisonView } from "./types.ts";
 
-export type ComparisonReference = { view: SourceComparisonView; source: SourceComparisonSelector; session_id?: string };
+/** A prepared comparison view; `kind` tells it from a selector, whose kinds are the host's comparison sources. */
+export type ComparisonReference = { kind: "reference"; view: SourceComparisonView; source: SourceComparisonSelector; session_id?: string };
 export type ComparisonSnapshot = SourceComparisonDetails & { reference?: ComparisonReference };
 export type SourceReaderAccess = {
   release?(): void;
@@ -26,9 +28,9 @@ export function sourceReaderAccess(client: LycaonClient, projectId: string,
   request: SourceComparisonSelector | ComparisonReference, sessionId?: string, resolveSource?: () => Promise<SourceComparisonSelector>): SourceReaderAccess {
   let cache = readers.get(client);
   if (!cache) { cache = new Map(); readers.set(client, cache); }
-  const reference = "view" in request ? request : undefined;
-  const source = reference?.source ?? request as SourceComparisonSelector;
-  const transient = source.kind === "current" || source.kind === "text" || source.kind === "scope" || source.kind === "commit" || source.kind === "retained" && source.comparison === "current";
+  const reference = request.kind === "reference" ? request : undefined;
+  const source = request.kind === "reference" ? request.source : request;
+  const transient = source.kind === "current" || source.kind === "text" || source.kind === "scope" || source.kind === "commit" || source.kind === "retained" && source.comparison === SOURCE_RETAINED_COMPARISON.CURRENT;
   const key = `${projectId}\0${reference?.session_id ?? sessionId ?? ""}\0${reference?.view.id ?? (transient ? `snapshot:${++requestSerial}` : JSON.stringify(source))}`;
   const held = cache.get(key);
   if (held) { cache.delete(key); cache.set(key, held); return held.access; }
@@ -44,7 +46,7 @@ export function sourceReaderAccess(client: LycaonClient, projectId: string,
   };
   const access: SourceReaderAccess = {
     release: () => { dispose(); cache?.delete(key); },
-    reference: async () => { const current = get(); await current.refresh(); return { view: await current.ready(), source, session_id: reference?.session_id ?? sessionId }; },
+    reference: async () => { const current = get(); await current.refresh(); return { kind: "reference", view: await current.ready(), source, session_id: reference?.session_id ?? sessionId }; },
     async summary() {
       const state = await get().ready();
       if (!state.comparison?.summary) throw new Error("This comparison has no readable source.");
@@ -85,7 +87,7 @@ export async function loadComparisonSnapshot(client: LycaonClient, projectId: st
     const view = await session.ready(signal);
     signal?.throwIfAborted();
     if (!view.comparison) throw new Error("The comparison details are missing.");
-    const result: ComparisonSnapshot = { ...view.comparison, reference: { view, source, session_id: sessionId } };
+    const result: ComparisonSnapshot = { ...view.comparison, reference: { kind: "reference", view, source, session_id: sessionId } };
     sourceReaderAccess(client, projectId, result.reference!);
     session.forget();
     return result;

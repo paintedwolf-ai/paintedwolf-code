@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -23,7 +24,7 @@ func (e *promptSurface) renderCoordinatorStablePrompt(
 	vars map[string]any,
 ) (string, error) {
 	profile, implState := e.coordinatorProfile(ctx, sess, frame, history, turn)
-	current := surface.ExecutionModeFamily(profile.SurfaceID)
+	current := surfacecatalog.ExecutionMode(profile.SurfaceID)
 	if turn != nil {
 		turn.CurrentExecutionModeFamily = current
 	}

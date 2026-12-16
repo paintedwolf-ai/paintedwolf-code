@@ -5,14 +5,15 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"gopkg.in/yaml.v3"
 )
 
 func withThinkingRules(t *testing.T, rules []modelinfo.ThinkingRule) {
 	t.Helper()
-	modelinfo.SetThinkingRules(rules)
-	t.Cleanup(func() { modelinfo.SetThinkingRules(nil) })
+	providerprofile.PublishCatalogRules(nil, rules, nil, nil)
+	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
 }
 func bundledThinkingRules(t *testing.T) []modelinfo.ThinkingRule {
 	t.Helper()

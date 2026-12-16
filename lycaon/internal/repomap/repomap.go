@@ -23,9 +23,6 @@ const (
 
 	// parseThreshold switches from symbols to a directory map.
 	parseThreshold = 400
-
-	emptyRepoMapHintCode = "REPO_MAP_EMPTY"
-	noFilesHintCode      = "REPO_MAP_NO_FILES"
 )
 
 // Tag identifies a definition; Kind omits the query capture's "definition." prefix.

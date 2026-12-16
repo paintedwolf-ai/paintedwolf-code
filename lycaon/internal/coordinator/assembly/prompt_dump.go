@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/capability"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -70,7 +71,7 @@ func RenderPromptDump(
 	implState := surface.ImplementSessionState{}
 	profile := tripartiteFixtureProfile(opts.FixtureName, frame.RunContext, sess, history, implState)
 	previous := strings.TrimSpace(opts.PreviousFamily)
-	current := surface.ExecutionModeFamily(profile.SurfaceID)
+	current := surfacecatalog.ExecutionMode(profile.SurfaceID)
 	transition := surface.ComputeModeTransition(previous, current, opts.Causes)
 
 	occ := map[string]any{"project_dir": sess.WorkspacePath}

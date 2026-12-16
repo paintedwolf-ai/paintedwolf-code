@@ -17,6 +17,7 @@ import { scopeBaseline, scopeChangeKindFor, scopeComparisonTarget, scopeEffectFo
 import { comparisonEndpoints } from "../source/source-comparison.ts";
 import type { EditorView } from "@codemirror/view";
 import type { CodeScanEvent } from "../../api/types.ts";
+import { SOURCE_CONTENT_AVAILABILITY } from "../../api/vocab.generated.ts";
 
 type EditorComparisonOptions = FilesEditorScope & {
   editorScopeRevision: () => string;
@@ -109,7 +110,7 @@ export function observeEditorComparison(options: EditorComparisonOptions) {
           if (baseline === "presentation" && d.file_id && d.presentation_after_ordinal != null) {
             presentedRange = { fileId: d.file_id, afterOrdinal: d.presentation_after_ordinal };
           }
-          if (before.availability !== "available") {
+          if (before.availability !== SOURCE_CONTENT_AVAILABILITY.AVAILABLE) {
             clear();
             dropCondense();
             return;
@@ -119,7 +120,7 @@ export function observeEditorComparison(options: EditorComparisonOptions) {
           if (head !== (buffer().baseSha256 ?? "").trim()) return;
           applyEditorScopeDiff(binding.view, {
             original: before.content ?? "",
-            tip: after.availability === "available" ? after.content ?? "" : null,
+            tip: after.availability === SOURCE_CONTENT_AVAILABILITY.AVAILABLE ? after.content ?? "" : null,
             attribution: d.attribution,
           });
           displayedComparisonRevision = comparisonRevision;

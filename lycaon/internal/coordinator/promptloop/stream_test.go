@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/llm/providers/ollama"
 	"github.com/lycaon/lycaon/internal/llm/responserecovery"
@@ -239,7 +241,7 @@ func outputPolicyEvaluator(t *testing.T, pipeline *oar.GuardPipeline) func(conte
 			return nil, false
 		}
 		decision := result.Decision
-		body, err := guidance.RenderPolicyCopy(ctx, decision.Code, string(decision.Effect), decision.Copy, decision.Data)
+		body, err := guidance.RenderPolicyCopy(ctx, decision.Code.String(), string(decision.Effect), decision.Copy, decision.Data)
 		testutil.FailErr(t, "render output policy", err)
 		return guidance.NewRefusal(decision.Code, body).WithPolicyCopy(decision.Copy).WithDetails(decision.Data, nil), true
 	}
@@ -257,7 +259,7 @@ func boolInt(b bool) int {
 func TestDroppedToolCallNeedsItsPolicyDecision(t *testing.T) {
 	cause := &failure.ProviderToolCallUnparsedError{ProviderID: "desktop", Model: "m", Cause: io.ErrUnexpectedEOF}
 	req := modelcall.CompletionRequest{Tools: []tools.ToolMeta{{Name: "read"}}}
-	other := guidance.NewRefusal("SECRET_IN_OUTPUT", "withheld")
+	other := guidance.NewRefusal(policycode.ToolArgsInvalid, "withheld")
 	for _, tc := range []struct {
 		decision *guidance.Refusal
 		want     error
@@ -314,14 +316,18 @@ func TestPolicyBindingUsesTheFinalFittedRequest(t *testing.T) {
 
 type selectedProviderClient struct {
 	modelcall.LLMClient
-	providerID string
-	model      string
-	think      modelcall.ThinkLevel
+	providerID   string
+	model        string
+	think        modelcall.ThinkLevel
+	catalogRules *providerprofile.CatalogRules
 }
 
 func (c *selectedProviderClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 	req.Model = c.model
 	req.Think = c.think
+	if c.catalogRules != nil {
+		req.CatalogRules = c.catalogRules
+	}
 	ch, err := c.LLMClient.Stream(ctx, req)
 	if err != nil {
 		return nil, err
@@ -344,8 +350,7 @@ func (c *selectedProviderClient) Stream(ctx context.Context, req modelcall.Compl
 func TestLoopAnthropicOmittedThinkingMultiTurnToolContinuation(t *testing.T) {
 	catalog, err := llm.LoadProviderConfig()
 	testutil.FailErr(t, "load provider catalog", err)
-	modelinfo.SetThinkingRules(catalog.ModelThinking)
-	t.Cleanup(func() { modelinfo.SetThinkingRules(nil) })
+	rules := providerprofile.NewCatalogRules(nil, catalog.ModelThinking, catalog.ModelCutoff, catalog.ModelPromptCache)
 
 	var turnCount atomic.Int32
 	var sawReplayedThinking atomic.Bool
@@ -435,9 +440,10 @@ func TestLoopAnthropicOmittedThinkingMultiTurnToolContinuation(t *testing.T) {
 			MaxTokens:     16384,
 			ThinkStyle:    string(modelinfo.ThinkStyleAdaptive),
 		}}),
-		providerID: "anthropic",
-		model:      "claude-opus-4-7",
-		think:      modelcall.ThinkHigh,
+		providerID:   "anthropic",
+		model:        "claude-opus-4-7",
+		think:        modelcall.ThinkHigh,
+		catalogRules: rules,
 	}
 	deps := PromptLoopDeps{
 		Context: ContextDeps{

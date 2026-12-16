@@ -3,6 +3,7 @@ description: >-
   then workflow_advance. Stamping records the plan only; it does not enqueue workers.
   In the worker phase, dispatch each leg with task and its host-issued
   workflow_work_id. Recover incomplete legs within the plan's attempt allowance.
+path_arguments: []
 schema:
   type: object
   required: [legs]
@@ -39,7 +40,7 @@ schema:
               mode:
                 description: "read or write scope mode for this leg."
                 type: string
-                enum: [read, write]
+                enum: [read, write]  # codegen:TaskScopeMode
               paths:
                 description: "Optional focus globs resolved in each leg's session (bare = leg session folder, `@label/path` = a leg-attached folder); never an access boundary."
                 type: array

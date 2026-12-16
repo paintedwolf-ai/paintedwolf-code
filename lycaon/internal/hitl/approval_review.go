@@ -19,7 +19,7 @@ func ApprovalReviewKeys(req CheckpointRequest) []string {
 	if req.CoalesceGrantKey != "" {
 		keys = append(keys, req.CoalesceGrantKey)
 	} else if req.ProposedAction != nil {
-		keys = append(keys, GrantKey(*req.ProposedAction))
+		keys = append(keys, GrantKey(*req.ProposedAction).String())
 	}
 	slices.Sort(keys)
 	keys = slices.Compact(keys)

@@ -16,7 +16,7 @@ func projectCommandResult(message api.Message, parts []api.MessageContentPart) [
 	}
 	part := parts[0]
 	result := message.ToolResult
-	if part.Origin != api.MessageOriginTool || part.Authority != api.ContentAuthorityNone || !toolpresentation.CommandResultProjectsStreams(result.Tool) || len(part.Content) > maxCommandProjectionBytes {
+	if part.Origin != api.MessageOriginTool || part.Authority.Effective() != api.ContentAuthorityNone || !toolpresentation.CommandResultProjectsStreams(result.Tool) || len(part.Content) > maxCommandProjectionBytes {
 		return parts
 	}
 	if !commandReceiptBound(result) {

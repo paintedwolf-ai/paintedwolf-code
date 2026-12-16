@@ -7,6 +7,7 @@ import {
   streamingMessageId,
   type PaintedLiveTarget,
 } from "./session-live-stream.ts";
+import { SESSION_STATUS } from "../../api/vocab.generated.ts";
 
 export type PaintInterestOpts = {
   appStore: AppStore;
@@ -55,7 +56,7 @@ function paintedLiveTargets(opts: PaintInterestOpts): PaintedLiveTarget[] {
   if (parentSessionId) {
     const busy =
       opts.appStore.state.currentSession?.id === parentSessionId &&
-      (opts.appStore.state.currentSession.status === "busy" ||
+      (opts.appStore.state.currentSession.status === SESSION_STATUS.BUSY ||
         opts.appStore.state.sessionActivity[parentSessionId]?.llmTurn?.status ===
           "active" ||
         hasPromptInFlight(opts.appStore.state.sessionActivity[parentSessionId]));

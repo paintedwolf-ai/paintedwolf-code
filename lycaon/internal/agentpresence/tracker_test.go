@@ -130,6 +130,25 @@ func TestTurnEndClearsTheTurnsReads(t *testing.T) {
 	}
 }
 
+// An idle event ends the turn exactly when it declares a disposition: every
+// disposition, with or without a host error, ends it; a host error alone does not.
+func TestTurnEndFollowsTheDeclaredDisposition(t *testing.T) {
+	dispositions := append(api.AllSessionIdleDispositionValues(), "")
+	for _, disposition := range dispositions {
+		for _, hostError := range []*api.SessionHostError{nil, {}} {
+			tracker, _, _ := newFixture()
+			ctx := t.Context()
+			tracker.ObserveSession(ctx, api.SessionEvent{ID: "chat", Status: api.SessionStatusBusy, CurrentTurn: 1})
+			tracker.ReadsReturned(ctx, Call{SessionID: "chat", ToolCallID: "c1", Tool: "read"}, []Read{{Target: Target{RootID: "root", Path: "a.go"}, Extent: api.AgentPresenceExtentWholeFile}})
+			tracker.ObserveSession(ctx, api.SessionEvent{ID: "chat", Status: api.SessionStatusIdle, IdleDisposition: disposition, HostError: hostError})
+			ended := len(snapshot(tracker).Sessions) == 0
+			if ended != (disposition != "") {
+				t.Fatalf("disposition %q host error %v: turn ended = %v", disposition, hostError != nil, ended)
+			}
+		}
+	}
+}
+
 func TestIntentsFollowApprovalAndLanding(t *testing.T) {
 	tracker, _, rec := newFixture()
 	ctx := t.Context()
@@ -201,6 +220,28 @@ func deliver(t *testing.T, tracker *Tracker, topic api.EventTopic, payload any) 
 }
 
 func TestWorkerDraftsProgressAndSettle(t *testing.T) {
+	selected := 0
+	for _, landing := range api.WorkerMergeStatusInFlightValues() {
+		// Pending is the ready edge before the first attempt.
+		if landing == api.WorkerMergeStatusPending {
+			continue
+		}
+		for _, end := range api.AllWorkerMergeStatusValues() {
+			if end.IsInFlight() {
+				continue
+			}
+			selected++
+			t.Run(string(landing)+"/"+string(end), func(t *testing.T) {
+				verifyWorkerDraftLifecycle(t, landing, end)
+			})
+		}
+	}
+	if selected == 0 {
+		t.Fatal("no landing and settlement transitions selected")
+	}
+}
+
+func verifyWorkerDraftLifecycle(t *testing.T, landing, end api.WorkerMergeStatus) {
 	tracker, _, rec := newFixture()
 	ctx := t.Context()
 	a := Target{RootID: "root", Path: "a.go"}
@@ -239,14 +280,26 @@ func TestWorkerDraftsProgressAndSettle(t *testing.T) {
 	if len(draft) != 1 || draft[0].State != api.AgentWorkerDraftStateReady || draft[0].Extent != api.AgentPresenceExtentRange || *draft[0].Insertions != 4 || draft[0].DocumentID != "doc-a" {
 		t.Fatalf("ready draft = %+v", draft)
 	}
-	deliver(t, tracker, api.EventTopicWorker, api.WorkerEvent{WorkerID: "job-1", ParentSessionID: "chat", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusApplying})
-	if got := state(); got != api.AgentWorkerDraftStateLanding {
-		t.Fatalf("while applying state = %s", got)
+	advance := func(phase api.WorkerMergeStatus) {
+		t.Helper()
+		deliver(t, tracker, api.EventTopicWorker, api.WorkerEvent{WorkerID: "job-1", ParentSessionID: "chat", Status: api.WorkerStatusComplete, MergeStatus: phase})
 	}
-	deliver(t, tracker, api.EventTopicWorker, api.WorkerEvent{WorkerID: "job-1", ParentSessionID: "chat", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusMerged})
+	advance("future")
+	if got := state(); got != api.AgentWorkerDraftStateReady {
+		t.Fatalf("unknown phase changed ready draft to %s", got)
+	}
+	advance(landing)
+	if got := state(); got != api.AgentWorkerDraftStateLanding {
+		t.Fatalf("while %s state = %s", landing, got)
+	}
+	advance("future")
+	if got := state(); got != api.AgentWorkerDraftStateLanding {
+		t.Fatalf("unknown phase changed landing draft to %s", got)
+	}
+	advance(end)
 	tracker.Settle()
 	if len(snapshot(tracker).Sessions) != 0 {
-		t.Fatal("merged job left presence")
+		t.Fatalf("job settled as %s left presence", end)
 	}
 }
 
@@ -345,5 +398,28 @@ func TestChatTitlesFollowRenamesWithOrWithoutPresence(t *testing.T) {
 	tracker.ObserveSession(ctx, api.SessionEvent{ID: "chat", Title: "Renamed"})
 	if got := rec.last(t).Presence.Title; got != "Renamed" {
 		t.Fatalf("title after rename = %q", got)
+	}
+}
+
+func TestObserveDeliveredIgnoresUnrelatedTopicsAndRejectsMalformedPayloads(t *testing.T) {
+	tracker, _, rec := newFixture()
+	ctx := t.Context()
+
+	if err := tracker.ObserveDelivered(ctx, api.EventTopicMessage, []byte(`{not-json`)); err != nil {
+		t.Fatalf("unrelated topic returned error: %v", err)
+	}
+	tracker.Settle()
+	rec.mu.Lock()
+	eventCount := len(rec.events)
+	rec.mu.Unlock()
+	if eventCount != 0 {
+		t.Fatalf("unrelated topic published %d events, want 0", eventCount)
+	}
+
+	if err := tracker.ObserveDelivered(ctx, api.EventTopicWorker, []byte(`{not-json`)); err == nil {
+		t.Fatal("malformed worker payload = nil error, want decode error")
+	}
+	if err := tracker.ObserveDelivered(ctx, api.EventTopicSourceChanged, []byte(`{not-json`)); err == nil {
+		t.Fatal("malformed source_changed payload = nil error, want decode error")
 	}
 }

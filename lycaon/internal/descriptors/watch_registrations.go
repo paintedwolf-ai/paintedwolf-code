@@ -1,7 +1,6 @@
 package descriptors
 
 import (
-	"runtime"
 	"sync"
 )
 
@@ -30,7 +29,7 @@ func (b *WatchRegistrations) Take(n int) bool {
 	if n < 0 || n > b.remaining {
 		return false
 	}
-	if WatchEntryDescriptors || runtime.GOOS == "windows" {
+	if watchReservesProcessSlots {
 		c := Process()
 		c.mu.Lock()
 		if !c.reserveLocked(Watch, n) {

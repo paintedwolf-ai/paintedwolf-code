@@ -4,14 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/advisory"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -228,8 +229,8 @@ func TestCompareRejectSameScan(t *testing.T) {
 
 	_, err := coord.Compare(context.Background(), id, id)
 	var reject *scan.CompareReject
-	if !errors.As(err, &reject) || reject.Code != scan.CompareRejectSameScan {
-		t.Fatalf("err = %v want %s", err, scan.CompareRejectSameScan)
+	if !errors.As(err, &reject) || reject.Code.String() != policycode.ScanCompareSameScan.String() {
+		t.Fatalf("err = %v want %s", err, policycode.ScanCompareSameScan)
 	}
 }
 
@@ -241,8 +242,8 @@ func TestCompareRejectProjectMismatch(t *testing.T) {
 
 	_, err := coord.Compare(context.Background(), oldID, newID)
 	var reject *scan.CompareReject
-	if !errors.As(err, &reject) || reject.Code != scan.CompareRejectProjectMismatch {
-		t.Fatalf("err = %v want %s", err, scan.CompareRejectProjectMismatch)
+	if !errors.As(err, &reject) || reject.Code.String() != policycode.ScanCompareProjectMismatch.String() {
+		t.Fatalf("err = %v want %s", err, policycode.ScanCompareProjectMismatch)
 	}
 }
 

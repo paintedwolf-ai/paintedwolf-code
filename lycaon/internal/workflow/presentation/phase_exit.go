@@ -1,6 +1,7 @@
 package presentation
 
 import (
+	"github.com/lycaon/lycaon/pkg/api"
 	"net/url"
 	"strings"
 
@@ -51,6 +52,10 @@ type PhaseExitView struct {
 	// CoordinatorAdvances reports whether workflow_advance is the coordinator's
 	// call on this phase, or the host's.
 	CoordinatorAdvances bool
+	// AdvancesOnGates reports whether the phase moves on once its gates pass. A
+	// terminal phase has nowhere to go and a human approval phase waits for the
+	// person.
+	AdvancesOnGates bool
 	// OpenGates are declared gates evaluated and not yet satisfied.
 	OpenGates []string
 	// DormantGates are event-scoped gates that have not activated. They are not
@@ -83,7 +88,7 @@ func ProjectPhaseExit(manifest workflowdef.Manifest, phase workflowdef.PhaseDef,
 	auth := string(workflowdef.EffectiveAdvancePolicy(manifest, phase))
 	out := PhaseExitView{
 		AdvanceAuthority:    auth,
-		CoordinatorAdvances: auth == string(workflowdef.AdvanceWhenGateMetCoordinator),
+		CoordinatorAdvances: auth == string(api.AdvanceWhenGateMetCoordinator),
 		DepthParam:          strings.TrimSpace(phase.DepthParam),
 	}
 
@@ -92,6 +97,7 @@ func ProjectPhaseExit(manifest workflowdef.Manifest, phase workflowdef.PhaseDef,
 		out.Kind = PhaseExitKindTerminal
 	case phase.ReviewLoop != nil:
 		out.Kind = PhaseExitKindReviewLoop
+		out.AdvancesOnGates = true
 		out.ReviewLoopKey = strings.TrimSpace(phase.ReviewLoop.EvidenceKey)
 		out.ReviewLoopCap = phase.ReviewLoop.IterationCap
 		if phase.ReviewLoop.FollowupAttempts > 0 {
@@ -102,7 +108,7 @@ func ProjectPhaseExit(manifest workflowdef.Manifest, phase workflowdef.PhaseDef,
 			reviewAgents = runstate.DedupeReviewAgents(phase.ReviewLoop.RequiredAgents, phase.ReviewLoop.IfSpawnable)
 		}
 		out.ReviewAgents = append([]string(nil), reviewAgents...)
-		if phase.ReviewLoop.AssignmentBinding == "explicit" {
+		if phase.ReviewLoop.AssignmentBinding == workflowdef.AssignmentBindingExplicit {
 			out.ReviewWorkIDs = map[string]string{}
 			for _, agent := range reviewAgents {
 				out.ReviewWorkIDs[agent] = "review/" + url.PathEscape(agent)
@@ -113,9 +119,11 @@ func ProjectPhaseExit(manifest workflowdef.Manifest, phase workflowdef.PhaseDef,
 		out.HumanApproval = true
 	case phase.InvokeWorkflow != nil:
 		out.Kind = PhaseExitKindInvoke
+		out.AdvancesOnGates = true
 		out.InvokeWorkflowID = strings.TrimSpace(phase.InvokeWorkflow.WorkflowID)
 	default:
 		out.Kind = PhaseExitKindProof
+		out.AdvancesOnGates = true
 		out.OpenGates = openProofGates(phase.Gates, gates)
 		out.DormantGates = dormantProofGates(gates)
 		if cw := strings.TrimSpace(phase.CompleteWhen); cw != "" &&
@@ -186,6 +194,7 @@ func (exit PhaseExitView) InjectView() *inject.PhaseExitView {
 		ReviewWorkIDs:       exit.ReviewWorkIDs,
 		DepthParam:          exit.DepthParam,
 		CoordinatorAdvances: exit.CoordinatorAdvances,
+		AdvancesOnGates:     exit.AdvancesOnGates,
 		OpenGates:           append([]string(nil), exit.OpenGates...),
 		DormantGates:        append([]string(nil), exit.DormantGates...),
 		CompleteWhen:        exit.CompleteWhen,

@@ -1,6 +1,7 @@
 package workercompletion
 
 import (
+	"bytes"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -116,9 +117,8 @@ func ParseWorkerCompletionEnvelope(content string) (WorkerCompletionEnvelope, bo
 		Digest:      strings.TrimSpace(doc.Digest),
 	}
 	if proofJSON := strings.TrimSpace(doc.ProofJSON); proofJSON != "" {
-		var parent ParentProof
-		if err := json.Unmarshal([]byte(proofJSON), &parent); err == nil {
-			env.Proof = parent.Proof()
+		if proof, ok := parseParentProofJSON(proofJSON); ok {
+			env.Proof = proof
 		}
 	}
 	if reportJSON := strings.TrimSpace(doc.ReportJSON); reportJSON != "" {
@@ -136,6 +136,41 @@ func ParseWorkerCompletionEnvelope(content string) (WorkerCompletionEnvelope, bo
 		return WorkerCompletionEnvelope{}, false
 	}
 	return env, true
+}
+
+// parseParentProofJSON decodes a parent proof_json payload in a single pass
+// while preserving explicit modern summaries (including empty ones) over legacy
+// changed_paths. Legacy changed_paths is only decoded when changed is absent or
+// JSON null, so malformed legacy data cannot discard an otherwise valid modern
+// proof.
+func parseParentProofJSON(proofJSON string) (WorkerCompletionProof, bool) {
+	var parsed struct {
+		ParentProof
+		LegacyChangedPaths json.RawMessage `json:"changed_paths"`
+	}
+	if err := json.Unmarshal([]byte(proofJSON), &parsed); err != nil {
+		return WorkerCompletionProof{}, false
+	}
+	proof := parsed.Proof()
+	if parsed.Changed != nil {
+		return proof, true
+	}
+	rawPaths := bytes.TrimSpace(parsed.LegacyChangedPaths)
+	if len(rawPaths) == 0 || bytes.Equal(rawPaths, []byte("null")) {
+		return proof, true
+	}
+	var legacyPaths []string
+	if err := json.Unmarshal(rawPaths, &legacyPaths); err != nil || len(legacyPaths) == 0 {
+		return proof, true
+	}
+	entries := make([]ChangedEntry, 0, len(legacyPaths))
+	for _, p := range legacyPaths {
+		entries = append(entries, ChangedEntry{Path: p, Kind: ChangedEntryKindFile})
+	}
+	if summary := SummarizeChangedEntries(entries, nil); !summary.Empty() {
+		proof.Changed = &summary
+	}
+	return proof, true
 }
 
 func defaultWorkerCompletionSummary(state, agentType string) string {

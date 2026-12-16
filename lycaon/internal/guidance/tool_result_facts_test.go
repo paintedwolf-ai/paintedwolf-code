@@ -3,6 +3,7 @@ package guidance
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,7 +22,7 @@ func TestToolResultFactsResolutionIsTotal(t *testing.T) {
 	if !(ToolResultFacts{Outcome: api.ToolResultOutcomeError}).UnstatedNonSuccess() {
 		t.Fatal("error without a code is unstated")
 	}
-	if (ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode("TOOL_OWNER_FAILED")).UnstatedNonSuccess() {
+	if (ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(policycode.ToolOwnerFailed)).UnstatedNonSuccess() {
 		t.Fatal("error with a code is stated")
 	}
 	if (ToolResultFacts{}).UnstatedNonSuccess() {
@@ -58,58 +59,58 @@ func TestToolResultFactsOutcomeMergeIsOrderIndependent(t *testing.T) {
 
 func TestToolResultFactsCodesKeepOrderAndDropRepeats(t *testing.T) {
 	facts := ToolResultFacts{}.
-		WithCode("FIRST").
-		WithCode("SECOND").
-		WithCode("FIRST").
-		WithCode("  ")
+		WithCode(policycode.ToolArgsInvalid).
+		WithCode(policycode.ToolOutputTruncated).
+		WithCode(policycode.ToolArgsInvalid).
+		WithCode(policycode.Code{})
 	if len(facts.Codes) != 2 {
 		t.Fatalf("codes = %v want the two distinct codes", facts.Codes)
 	}
-	if facts.Codes[0] != "FIRST" || facts.Codes[1] != "SECOND" {
+	if facts.Codes[0] != policycode.ToolArgsInvalid || facts.Codes[1] != policycode.ToolOutputTruncated {
 		t.Fatalf("codes = %v want raise order", facts.Codes)
 	}
-	if !facts.HasCode("SECOND") || facts.HasCode("THIRD") {
+	if !facts.HasCode(policycode.ToolOutputTruncated) || facts.HasCode(policycode.McpToolError) {
 		t.Fatal("HasCode disagrees with the raised set")
 	}
-	if facts.PrimaryCode() != "FIRST" {
+	if facts.PrimaryCode() != policycode.ToolArgsInvalid {
 		t.Fatalf("primary = %q", facts.PrimaryCode())
 	}
 }
 
 // Facts pass by value, so a producer cannot reach back into a caller's copy.
 func TestToolResultFactsWithCodeDoesNotMutateTheReceiver(t *testing.T) {
-	base := ToolResultFacts{}.WithCode("BASE")
-	left := base.WithCode("LEFT")
-	right := base.WithCode("RIGHT")
+	base := ToolResultFacts{}.WithCode(policycode.ToolArgsInvalid)
+	left := base.WithCode(policycode.ToolOutputTruncated)
+	right := base.WithCode(policycode.McpToolError)
 	if len(base.Codes) != 1 {
 		t.Fatalf("base codes = %v want untouched", base.Codes)
 	}
-	if left.HasCode("RIGHT") || right.HasCode("LEFT") {
+	if left.HasCode(policycode.McpToolError) || right.HasCode(policycode.ToolOutputTruncated) {
 		t.Fatalf("branches share backing storage: left=%v right=%v", left.Codes, right.Codes)
 	}
 }
 
 func TestToolResultFactsMergeFoldsOutcomeAndCodes(t *testing.T) {
-	tool := ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode("SANDBOX_TRY_WRITE_ROOT")
-	enriched := ToolResultFacts{}.WithCode("SPEC_POSTURE_PROGRESS")
+	tool := ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(policycode.SandboxTryWriteRoot)
+	enriched := ToolResultFacts{}.WithCode(policycode.SpecPostureProgress)
 	merged := tool.Merge(enriched)
 	if merged.Resolution() != api.ToolResultOutcomeError {
 		t.Fatalf("resolution = %q want the decisive outcome kept", merged.Resolution())
 	}
-	if len(merged.Codes) != 2 || merged.Codes[0] != "SANDBOX_TRY_WRITE_ROOT" {
+	if len(merged.Codes) != 2 || merged.Codes[0] != policycode.SandboxTryWriteRoot {
 		t.Fatalf("codes = %v want both, tool first", merged.Codes)
 	}
 }
 
 func TestNewRefusalCarriesItsCodeAndFallsBackToIt(t *testing.T) {
-	r := NewRefusal("PROGRESS_MISSING", "Rejected: no checklist yet")
-	if r.Code() != "PROGRESS_MISSING" {
+	r := NewRefusal(policycode.ProgressMissing, "Rejected: no checklist yet")
+	if r.Code() != policycode.ProgressMissing {
 		t.Fatalf("code = %q", r.Code())
 	}
 	if r.Facts.Resolution() != api.ToolResultOutcomeRejected {
 		t.Fatalf("resolution = %q want rejected", r.Facts.Resolution())
 	}
-	bare := NewRefusal("PROGRESS_MISSING", "")
+	bare := NewRefusal(policycode.ProgressMissing, "")
 	if bare.Body != "PROGRESS_MISSING" {
 		t.Fatalf("body = %q want the code as the fallback body", bare.Body)
 	}
@@ -122,8 +123,8 @@ func TestRefusalFromErrorOnlyMatchesRefusals(t *testing.T) {
 	if _, ok := RefusalFromError(errNotARefusal{}); ok {
 		t.Fatal("an ordinary failure is not a refusal")
 	}
-	got, ok := RefusalFromError(NewRefusal("CODE", "body"))
-	if !ok || got.Code() != "CODE" {
+	got, ok := RefusalFromError(NewRefusal(policycode.ToolArgsInvalid, "body"))
+	if !ok || got.Code() != policycode.ToolArgsInvalid {
 		t.Fatalf("RefusalFromError did not recover the refusal: %v %v", got, ok)
 	}
 }
@@ -139,7 +140,7 @@ func TestWorkflowAdvancementSurvivesFactEnrichmentWithoutSharingProducerState(t 
 	if merged.WorkflowAdvanced == nil || *merged.WorkflowAdvanced {
 		t.Fatal("producer mutation changed captured advancement")
 	}
-	enriched := merged.Merge((ToolResultFacts{}).WithCode("DIAGNOSTIC"))
+	enriched := merged.Merge((ToolResultFacts{}).WithCode(policycode.ToolOutputTruncated))
 	if enriched.WorkflowAdvanced == nil || *enriched.WorkflowAdvanced {
 		t.Fatal("enrichment discarded neutral advancement")
 	}

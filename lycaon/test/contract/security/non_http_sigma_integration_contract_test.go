@@ -249,7 +249,7 @@ func TestNonHTTPContractCorrelationIDNeverAuthorizationIdentity(t *testing.T) {
 	other := match
 	other.CorrelationID = "corr-2"
 	a, b := action(match), action(other)
-	if hitl.GrantKey(a) != hitl.GrantKey(b) {
+	if hitl.GrantKey(a).String() != hitl.GrantKey(b).String() {
 		t.Fatal("correlation id changed GrantKey")
 	}
 	if !hitl.CurrentActionReviewCovers(a, decision, &other, nil) {

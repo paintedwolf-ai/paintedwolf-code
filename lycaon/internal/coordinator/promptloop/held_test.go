@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -133,14 +134,14 @@ func TestHeldCallSettlesWithTheOutcomeOfItsOwnResult(t *testing.T) {
 		<-release
 		return toolInvocation{
 			content: "Rejected: SURVEY_GLOB_INVALID",
-			facts:   guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.WithCode("SURVEY_GLOB_INVALID"),
+			facts:   guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.WithCode(policycode.SurveyGlobInvalid),
 		}
 	})
 	result := heldHandoffResult(t, runHeldTestCall(heldTestLoop(held), call))
 	releaseCall()
 
 	final := settledHeldResult(t, held, settled, result.Handle)
-	if final.Outcome != api.ToolResultOutcomeRejected || len(final.Facts.Codes) != 1 || final.Facts.Codes[0] != "SURVEY_GLOB_INVALID" {
+	if final.Outcome != api.ToolResultOutcomeRejected || len(final.Facts.Codes) != 1 || final.Facts.Codes[0] != policycode.SurveyGlobInvalid {
 		t.Fatalf("settled = %+v, want the rejection and its code", final)
 	}
 }

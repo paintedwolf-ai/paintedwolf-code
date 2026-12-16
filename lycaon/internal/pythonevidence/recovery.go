@@ -4,19 +4,15 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
+	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
-)
-
-// OAR policy and ordinary-failure codes handled by the PY05 recovery contract.
-const (
-	StopPythonToolRequired   pythonruntime.StopCode = "PYTHON_TOOL_REQUIRED"
-	StopHTTPHostDenied       pythonruntime.StopCode = "HTTP_REQUEST_HOST_DENIED"
-	StopWritePathDenied      pythonruntime.StopCode = "WRITE_PATH_DENIED"
-	StopPythonException      pythonruntime.StopCode = "PYTHON_RUNTIME_EXCEPTION"
-	StopProjectRunnerFailure pythonruntime.StopCode = "PROJECT_RUNNER_FAILURE"
-	StopShellStageFailure    pythonruntime.StopCode = "SHELL_STAGE_FAILURE"
 )
 
 // RuntimeKind classifies the child operation or stage independently of the
@@ -66,7 +62,7 @@ func ReachableSurfaceFromRequest(req toolreach.Request, readOnly bool, admittedP
 // RecoveryStopContext captures the initiating tool, stopped stage/child facts,
 // and prior effects needed to populate pack-owned OAR recovery facts.
 type RecoveryStopContext struct {
-	PolicyCode            pythonruntime.StopCode          `json:"policy_code"`
+	PolicyCode            policycode.Code                 `json:"policy_code"`
 	InitiatingTool        string                          `json:"initiating_tool,omitempty"`
 	StageName             string                          `json:"stage_name,omitempty"`
 	ChildOperation        string                          `json:"child_operation,omitempty"`
@@ -81,7 +77,7 @@ type RecoveryStopContext struct {
 }
 
 // DirectPythonCallForm declares the exact projected schema arguments for the
-// direct `python` tool (`code` | `script` | `module`, with optional `cwd`, `args`).
+// direct `python` tool: the arguments selecting its mode and its optional ones.
 type DirectPythonCallForm struct {
 	Tool         string   `json:"tool"`
 	ModeArgs     []string `json:"mode_args"`
@@ -118,7 +114,7 @@ type NativeReadCallForm struct {
 // InitiatingTool (`Invocation.Tool`) and stage/runtime facts are preserved
 // independently; no inline Go recovery prose is generated.
 type OARRecoveryFacts struct {
-	PolicyCode             pythonruntime.StopCode          `json:"policy_code"`
+	PolicyCode             policycode.Code                 `json:"policy_code"`
 	InitiatingTool         string                          `json:"initiating_tool,omitempty"`
 	StageName              string                          `json:"stage_name,omitempty"`
 	ChildOperation         string                          `json:"child_operation,omitempty"`
@@ -156,19 +152,17 @@ func BuildOARRecoveryFacts(surface ReachableSurface, ctx RecoveryStopContext) OA
 	}
 
 	switch {
-	case ctx.PolicyCode == StopPythonToolRequired:
-		populatePythonToolRequired(surface, &facts)
-	case ctx.PolicyCode == StopPythonException || (facts.InitiatingTool == "python" && facts.RuntimeKind == RuntimeKindPortablePython && ctx.PolicyCode == ""):
+	case facts.InitiatingTool == "python" && facts.RuntimeKind == RuntimeKindPortablePython && ctx.PolicyCode.IsZero():
 		populateDirectPythonException(surface, &facts)
-	case ctx.PolicyCode == StopProjectRunnerFailure || facts.RuntimeKind == RuntimeKindProjectRunner:
+	case facts.RuntimeKind == RuntimeKindProjectRunner:
 		populateProjectRunnerFailure(surface, &facts)
-	case ctx.PolicyCode == StopShellStageFailure || facts.RuntimeKind == RuntimeKindShellStage:
+	case facts.RuntimeKind == RuntimeKindShellStage:
 		facts.DiagnosticPreserved = true
-	case ctx.PolicyCode == StopHTTPHostDenied || ctx.PolicyCode == StopWritePathDenied:
+	case ctx.PolicyCode == policycode.HttpRequestHostDenied || ctx.PolicyCode == policycode.WritePathDenied:
 		// Switching languages cannot grant permission; preserve denial and any held op.
-	case ctx.PolicyCode == pythonruntime.StopRevisionConflict:
+	case ctx.PolicyCode == policycode.CommandRevisionConflict:
 		populateRevisionConflict(surface, ctx, &facts)
-	case ctx.PolicyCode == pythonruntime.StopEffectNotAllowed:
+	case ctx.PolicyCode == policycode.CommandEffectNotAllowed:
 		populateEffectNotAllowed(surface, ctx, &facts)
 	default:
 		if !surface.ReadOnly && surface.DirectPythonOffered && facts.PendingHeldOperationID == "" {
@@ -184,14 +178,63 @@ func BuildOARRecoveryFacts(surface ReachableSurface, ctx RecoveryStopContext) OA
 	return facts
 }
 
+// directPythonForm is the python tool's call form, read from its schema.
 func directPythonForm() *DirectPythonCallForm {
-	return &DirectPythonCallForm{
-		Tool:         "python",
-		ModeArgs:     []string{"code", "script", "module"},
-		OptionalArgs: []string{"cwd", "args"},
-		CallableForm: `python(code=...|script=...|module=..., cwd=..., args=[...])`,
-	}
+	form := pythonCallForm()
+	form.ModeArgs = slices.Clone(form.ModeArgs)
+	form.OptionalArgs = slices.Clone(form.OptionalArgs)
+	return &form
 }
+
+// pythonCallForm reads the python tool schema: each one-of branch requires the
+// argument naming the run's mode; the other declared arguments, apart from
+// those a grant identity ignores, are optional. An array argument is spelled
+// as a list.
+var pythonCallForm = sync.OnceValue(func() DirectPythonCallForm {
+	form := DirectPythonCallForm{Tool: "python"}
+	data, err := config.Read(config.ToolSchemasDir.Join(form.Tool + ".yaml"))
+	if err != nil {
+		return form
+	}
+	var doc struct {
+		Schema struct {
+			Properties yaml.Node `yaml:"properties"`
+			OneOf      []struct {
+				Required []string `yaml:"required"`
+			} `yaml:"oneOf"`
+		} `yaml:"schema"`
+	}
+	if yaml.Unmarshal(data, &doc) != nil {
+		return form
+	}
+	for _, branch := range doc.Schema.OneOf {
+		form.ModeArgs = append(form.ModeArgs, branch.Required...)
+	}
+	neutral := toolcontract.GrantIdentityNeutralArgs(form.Tool)
+	var modes, optional []string
+	for _, mode := range form.ModeArgs {
+		modes = append(modes, mode+"=...")
+	}
+	properties := doc.Schema.Properties.Content
+	for i := 0; i+1 < len(properties); i += 2 {
+		name := properties[i].Value
+		if slices.Contains(form.ModeArgs, name) || slices.Contains(neutral, name) {
+			continue
+		}
+		var property struct {
+			Type string `yaml:"type"`
+		}
+		_ = properties[i+1].Decode(&property)
+		form.OptionalArgs = append(form.OptionalArgs, name)
+		if property.Type == "array" {
+			optional = append(optional, name+"=[...]")
+		} else {
+			optional = append(optional, name+"=...")
+		}
+	}
+	form.CallableForm = form.Tool + "(" + strings.Join(append([]string{strings.Join(modes, "|")}, optional...), ", ") + ")"
+	return form
+})
 
 func requestPythonNeedForm() *RequestToolsCallForm {
 	return &RequestToolsCallForm{
@@ -227,15 +270,6 @@ func populateDirectPythonException(surface ReachableSurface, facts *OARRecoveryF
 
 func populateProjectRunnerFailure(surface ReachableSurface, facts *OARRecoveryFacts) {
 	facts.DiagnosticPreserved = true
-	facts.AdmittedExternalRunner = admittedRunnerForm(surface)
-}
-
-func populatePythonToolRequired(surface ReachableSurface, facts *OARRecoveryFacts) {
-	if surface.DirectPythonOffered {
-		facts.ReachableDirectPython = directPythonForm()
-	} else if surface.RequestToolsAvailable && slices.Contains(surface.RequestableTools, "python") {
-		facts.RequestableNeed = requestPythonNeedForm()
-	}
 	facts.AdmittedExternalRunner = admittedRunnerForm(surface)
 }
 

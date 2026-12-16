@@ -16,7 +16,14 @@ import json
 import pathlib
 import re
 import subprocess
+import sys
 from typing import Any, Mapping
+
+
+_SCRIPTS = str(pathlib.Path(__file__).resolve().parents[2])
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
+from verification_results import GO_EXECUTED_ACTIONS
 
 
 D1_EXPECTED_COMMIT: str = "3bb1464d22dd0a38a149d37610810e7a0324e8cf"
@@ -243,13 +250,17 @@ def _retain_managed_receipt(
     return receipt, events
 
 
+def executed_test(event: Mapping[str, Any]) -> bool:
+    return bool(event.get("Test")) and event.get("Action") in GO_EXECUTED_ACTIONS
+
+
 def _retain_execution_count(
     output: pathlib.Path, events: str, expected: int | None, results_path: pathlib.Path | None,
 ) -> bool:
     go_events = [json.loads(line) for line in events.splitlines() if line.startswith("{")]
     skipped = [event["Test"] for event in go_events if event.get("Test") and event["Action"] == "skip"]
     if results_path is None:
-        count = sum(event.get("Test", "").count("/") == 2 and event["Action"] in ("pass", "fail")
+        count = sum(executed_test(event) and event["Test"].count("/") == 2
                     for event in go_events)
     elif results_path.is_file():
         with results_path.open(encoding="utf-8") as stream:

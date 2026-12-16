@@ -224,7 +224,7 @@ func (m *Results) ProjectResult(ctx context.Context, task SummaryInput, result a
 	task.Status = result.Status
 	task.HintCode = result.HintCode
 	task.PolicyFeedback = result.PolicyFeedback
-	task.ReportEvaluated = result.Grounding != nil || result.PolicyFeedback != nil
+	task.ReportEvaluated = result.ReportEvaluated
 	grounding := api.CitationGrounding{}
 	if result.Grounding != nil {
 		grounding = *result.Grounding
@@ -240,7 +240,7 @@ func (m *Results) ProjectFailure(ctx context.Context, task SummaryInput, failure
 		risk = strings.TrimSpace(failure.Error())
 	}
 	report := task.Report
-	report.LegStatus = "blocked"
+	report.LegStatus = string(api.CompletionLegStatusBlocked)
 	if report.Brief == "" {
 		report.Brief = "Worker coverage is incomplete."
 	}

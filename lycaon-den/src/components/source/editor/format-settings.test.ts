@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { FormatSettingsSource, FormatTool } from "../../../api/types.ts";
-import { formattersForPath } from "./codemirror-lang.ts";
+import { FORMAT_TOOL } from "../../../api/vocab.generated.ts";
+import { formattersForPath, prettyLayoutCatalog } from "./codemirror-lang.ts";
 import {
   declaredLineWidth,
   editorConfigSettings,
@@ -24,9 +25,44 @@ describe("declared line width", () => {
     expect(declaredLineWidth(sources.slice(0, 2), formattersForPath("web/app.ts"))).toBe(100);
   });
 
-  it("keeps the language's order between formatters at the same depth", () => {
-    const sources = [source("black", "pyproject.toml", 100), source("ruff", "ruff.toml", 110)];
-    expect(declaredLineWidth(sources, formattersForPath("tool.py"))).toBe(110);
+  it("resolves every language against all host tools regardless of discovery order", () => {
+    const tools = Object.values(FORMAT_TOOL);
+    const sources = tools.map((tool, index) => source(tool, "config", 80 + index));
+    const width = (tool: FormatTool) => 80 + tools.indexOf(tool);
+    const used = new Set<FormatTool>([FORMAT_TOOL.EDITORCONFIG]);
+    for (const { ext } of prettyLayoutCatalog()) {
+      const path = `example.${ext}`;
+      const priority = formattersForPath(path);
+      expect(new Set(priority).size, path).toBe(priority.length);
+      expect(priority, path).not.toContain(FORMAT_TOOL.EDITORCONFIG);
+      // The API reports every tool it finds, in catalog order. Unrelated
+      // tools must never override this language's configuration or fallback.
+      const fallback = sources.filter(({ tool }) => !priority.includes(tool));
+      expect(declaredLineWidth(fallback, priority), path).toBe(width(FORMAT_TOOL.EDITORCONFIG));
+      for (const tool of priority) {
+        used.add(tool);
+        const remaining = sources.filter((entry) => !priority.slice(0, priority.indexOf(tool)).includes(entry.tool));
+        expect(declaredLineWidth(remaining.reverse(), priority), path).toBe(width(tool));
+        const closer = sources.map((entry) => entry.tool === tool ? source(tool, "sub/config", 132) : entry);
+        expect(declaredLineWidth(closer, priority), path).toBe(132);
+      }
+    }
+    expect(used).toEqual(new Set(tools));
+  });
+
+  it("uses the language preference over wire order at equal depth", () => {
+    const sources = [
+      source(FORMAT_TOOL.PRETTIER, ".prettierrc", 80),
+      source(FORMAT_TOOL.CLANG_FORMAT, ".clang-format", 90),
+      source(FORMAT_TOOL.PHPCS, "phpcs.xml", 100),
+      source(FORMAT_TOOL.CHECKSTYLE, "checkstyle.xml", 110),
+    ];
+    for (const order of [sources, sources.slice().reverse()]) {
+      expect(declaredLineWidth(order, formattersForPath("main.php"))).toBe(100);
+      expect(declaredLineWidth(order, formattersForPath("Main.java"))).toBe(110);
+      expect(declaredLineWidth(order, formattersForPath("main.ts"))).toBe(80);
+      expect(declaredLineWidth(order, formattersForPath("main.cpp"))).toBe(90);
+    }
   });
 
   it("ignores formatters of other languages and falls back to EditorConfig", () => {
