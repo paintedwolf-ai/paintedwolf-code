@@ -1032,10 +1032,12 @@ func awaitForegroundStalledClearedOnCredentialWait(t *testing.T, pub *events.Pub
 	})
 }
 
-// foregroundJoinedScan pauses a background credential scan after each reported
-// work unit: the joined job's progress waiter marks a report, and the scan
-// waits at its next directory read until the test steps it.
+// foregroundJoinedScan holds a background credential scan at its first
+// directory read, then pauses it after each reported work unit: the joined
+// job's progress waiter marks a report, and the scan waits at its next
+// directory read until the test steps it.
 type foregroundJoinedScan struct {
+	hold     func()
 	logs     *incidentLogCapture
 	entered  chan phaseOwnerAttrs
 	work     chan int64
@@ -1063,6 +1065,7 @@ func (j *foregroundJoinedScan) install(t *testing.T, files *credentialFiles) {
 		}
 	})
 	walkFSHooks{readDir: func(string) {
+		j.hold()
 		if !j.reported.Swap(false) {
 			return
 		}
@@ -1110,6 +1113,11 @@ func TestCredentialJoinedProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 	var holdEnabled atomic.Bool
 	holdEnabled.Store(true)
 	scan := &foregroundJoinedScan{
+		hold: func() {
+			if holdEnabled.Load() {
+				_ = bgHold.block(t.Context())
+			}
+		},
 		logs:     captureRedactedLogs(t),
 		entered:  make(chan phaseOwnerAttrs, 4),
 		work:     make(chan int64, 32),
@@ -1126,11 +1134,6 @@ func TestCredentialJoinedProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 		})
 	}
 
-	files.index.onScan = func(_, _ string) {
-		if holdEnabled.Load() {
-			_ = bgHold.block(t.Context())
-		}
-	}
 	scan.install(t, files)
 	files.startCredentialIndex()
 	t.Cleanup(func() {
