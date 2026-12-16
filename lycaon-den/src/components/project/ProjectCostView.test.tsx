@@ -334,8 +334,8 @@ describe("ProjectCostView", () => {
     const warning = await screen.findByTestId("project-cost-warning-percent") as HTMLInputElement;
     fireEvent.input(warning, { target: { value: "70" } });
     fireEvent.click(screen.getByTestId("project-cost-guardrail-enabled"));
-    expect(warning.value).toBe("80");
-    expect(screen.getByTestId("project-cost-guardrail-off-note")).toBeTruthy();
+    await waitFor(() => expect(warning.value).toBe("80"));
+    expect(await screen.findByTestId("project-cost-guardrail-off-note")).toBeTruthy();
     fireEvent.click(screen.getByTestId("project-cost-save-guardrails"));
     await waitFor(() => expect(client.updateLimitsSettings).toHaveBeenCalledOnce());
     expect(client.updateLimitsSettings).toHaveBeenCalledWith({ spend_ceiling_enabled: false }, "project-1");
