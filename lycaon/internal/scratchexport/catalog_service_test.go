@@ -142,11 +142,19 @@ func TestServicePreflightFailClosedNilAuthorizerAndDestinationEffect(t *testing.
 	}
 
 	// DestinationEffect includes normalized path in preview, grant, conflict key, and audit.
+	// Every producer's effect names its own tool in the grant identity.
+	for producer := range eligibleTools {
+		eff, err := BuildDestinationEffect(producer, "@scratch/reports/findings.jsonl")
+		testutil.FailErr(t, "BuildDestinationEffect "+producer, err)
+		if eff.GrantIdentity != "save_as:"+producer+":@scratch/reports/findings.jsonl" ||
+			!strings.Contains(eff.ApprovalPreview, producer) || eff.AuditFields["save_as_tool"] != producer {
+			t.Fatalf("%s: unexpected DestinationEffect: %+v", producer, eff)
+		}
+	}
 	eff, err := BuildDestinationEffect("command_output", "@scratch/reports/findings.jsonl")
 	testutil.FailErr(t, "BuildDestinationEffect", err)
 	if eff.NormalizedPath != "@scratch/reports/findings.jsonl" ||
 		eff.BatchConflictKey != "scratch_write:@scratch/reports/findings.jsonl" ||
-		eff.GrantIdentity != "save_as:recall:@scratch/reports/findings.jsonl" ||
 		!strings.Contains(eff.ApprovalPreview, "@scratch/reports/findings.jsonl") ||
 		eff.AuditFields["save_as_normalized"] != "@scratch/reports/findings.jsonl" {
 		t.Fatalf("unexpected DestinationEffect: %+v", eff)

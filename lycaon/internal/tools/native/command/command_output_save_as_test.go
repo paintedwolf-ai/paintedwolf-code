@@ -20,8 +20,7 @@ import (
 // leaves the job unread, a saved read files the exact response, and a replay
 // of the occurrence returns the recorded response without reading again.
 func TestCommandOutputSaveAsReadsTheJobOnce(t *testing.T) {
-	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
-	t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
+	registry := newScreenedBackgroundRegistry(t)
 	handle, err := registry.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
 		SessionID: "sess",
 		Run: func(_ context.Context, out, _ io.Writer) (bgprocess.ProgramJobResult, error) {
