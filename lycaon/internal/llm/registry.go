@@ -430,18 +430,16 @@ func (r *Registry) RenderRequest(ctx context.Context, providerID, model string, 
 	if !ok {
 		return "", nil, fmt.Errorf("render request: provider %q is not configured", providerID)
 	}
-	driver, err := driverFactories.Build(ctx, entry.Kind, providerBuild{localRuntime: r.localRuntime, entry: entry, resolved: ResolveProvider(entry, "")})
+	driver, err := newDriverForEntry(ctx, providerBuild{localRuntime: r.localRuntime, cloudflareUsage: r.cloudflareUsage, discoveryClient: r.discoveryClient, entry: entry})
 	if err != nil {
-		return entry.Kind, nil, fmt.Errorf("render request for %s: %w", entry.ID, err)
-	}
-	if err := configureReasoningWire(driver, entry.ReasoningWire); err != nil {
 		return entry.Kind, nil, fmt.Errorf("render request for %s: %w", entry.ID, err)
 	}
 	renderer, ok := driver.(modelcall.RequestRenderer)
 	if !ok {
 		return entry.Kind, nil, fmt.Errorf("render request: provider kind %q has no offline request serializer", entry.Kind)
 	}
-	req.Model, req.ControlCapture = model, nil
+	req = dispatchedRequest(req, model)
+	req.ControlCapture = nil
 	var declared modelinfo.Entry
 	for _, candidate := range entry.Models {
 		if candidate.ID == model {
@@ -455,6 +453,13 @@ func (r *Registry) RenderRequest(ctx context.Context, providerID, model string, 
 	}
 	body, err := renderer.RenderRequest(ctx, req)
 	return entry.Kind, body, err
+}
+
+// dispatchedRequest is the request a registry dispatch hands its provider.
+func dispatchedRequest(req modelcall.CompletionRequest, model string) modelcall.CompletionRequest {
+	req.Model = model
+	req.Messages = transcript.Project(req.Messages)
+	return req
 }
 
 // StreamWithSelection streams from the configured provider.
@@ -478,9 +483,7 @@ func (r *Registry) streamWithSelectionAdmitted(ctx context.Context, sel *ModelSe
 	if err != nil {
 		return nil, err
 	}
-	req.Model = sel.Model
-	req.Messages = transcript.Project(req.Messages)
-	return streamWithAdmission(ctx, p, req, adm)
+	return streamWithAdmission(ctx, p, dispatchedRequest(req, sel.Model), adm)
 }
 
 var _ modelcall.ProviderRegistry = (*Registry)(nil)

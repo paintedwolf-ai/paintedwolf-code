@@ -32,10 +32,14 @@ func (g *modelGenerator) Generate(ctx context.Context, invocation Invocation) (s
 	if invocation.Requested {
 		class = llm.UtilityClassRequested
 	}
+	kind, err := modelcall.ProducerForPurpose(invocation.Purpose)
+	if err != nil {
+		return "", "", "", err
+	}
 	summarizer := &llm.RegistrySummarizer{
 		Cost:         g.cost,
 		Purpose:      invocation.Purpose,
-		ProducerKind: modelcall.SessionProducerKindForPurpose(invocation.Purpose),
+		ProducerKind: kind,
 		Class:        class,
 	}
 	if invocation.ProjectID != "" {

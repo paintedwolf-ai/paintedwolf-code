@@ -66,13 +66,10 @@ func (r *RegistrySummarizer) utilityRequest(ctx context.Context, req modelcall.C
 		req.Debug.Purpose = r.Purpose
 	}
 	if req.Debug.ProducerKind == "" {
-		if kind := modelcall.SessionProducerKindFromContext(ctx); kind != "" {
-			req.Debug.ProducerKind = kind
-		} else if r != nil && r.ProducerKind != "" {
-			req.Debug.ProducerKind = r.ProducerKind
-		} else {
-			req.Debug.ProducerKind = modelcall.SessionProducerKindForPurpose(req.Debug.Purpose)
-		}
+		req.Debug.ProducerKind = modelcall.SessionProducerKindFromContext(ctx)
+	}
+	if req.Debug.ProducerKind == "" && r != nil {
+		req.Debug.ProducerKind = r.ProducerKind
 	}
 	if r != nil {
 		req.Debug.ProjectID = firstNonEmpty(req.Debug.ProjectID, r.ProjectID)

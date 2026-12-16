@@ -139,6 +139,56 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 	}
 }
 
+// ErrAdmissionClosed reports a single attempt withheld because the shared
+// rate gate would make it wait; nothing was sent.
+var ErrAdmissionClosed = errors.New("provider rate admission closed")
+
+// RunSingleAttempt sends a request that must not wait or repeat. It takes rate
+// admission only when the shared gate is open, reports the outcome to that
+// gate, and never retries or reserves a capacity wakeup. Faults come back
+// typed, so a capacity status is a ProviderOverloadedError.
+func RunSingleAttempt(ctx context.Context, a ProviderAttempt) (*http.Response, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	admission, delay, err := a.tryAdmission(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if delay > 0 {
+		return nil, ErrAdmissionClosed
+	}
+	obsCtx, readObs := httpclient.Observe(ctx)
+	started := a.Policy.now()
+	resp, err := a.Send(obsCtx)
+	fault := ClassifyAttempt(ctx, resp, readObs(), a.Policy.now().Sub(started), err)
+	if fault.Kind == FaultNone {
+		if err := admission.Succeeded(ctx); err != nil {
+			_ = resp.Body.Close()
+			return nil, err
+		}
+		return resp, nil
+	}
+	var body []byte
+	if resp != nil {
+		body, _ = io.ReadAll(io.LimitReader(resp.Body, providerErrorBodyLimit))
+		_ = resp.Body.Close()
+		fault = a.refineFault(fault, body)
+	}
+	if fault.Kind == FaultCanceled {
+		return nil, fault.Err
+	}
+	if fault.Kind == FaultModelRefused {
+		return nil, a.refused(fault, body)
+	}
+	if fault.Kind == FaultRateLimited {
+		if err := admission.Limited(ctx, fault.Header, a.Policy); err != nil {
+			return nil, err
+		}
+	}
+	return nil, a.exhausted(fault, body, 1)
+}
+
 // AwaitFaultWithLease checks the capacity deadline, observes, sleeps, and
 // reacquires scarce dispatch resources using the single resolved delay.
 // Both HTTP and SDK-backed provider loops share this path so jitter is never
@@ -244,8 +294,8 @@ func (p ProviderHTTPRetry) ApplyRetryAfter(err error, fault Fault, retryAfter ti
 	wait := retryAfter
 	if wait <= 0 {
 		waitHeaders := p.WaitHeaders
-		if fault.Kind == FaultCapacity && p.Capacity != nil {
-			waitHeaders = p.Capacity.WaitHeaders
+		if fault.Kind == FaultCapacity {
+			waitHeaders = p.capacityWaitHeaders()
 		}
 		if parsed, ok := headerWaitAt(waitHeaders, fault.Header, p.now()); ok {
 			wait = parsed

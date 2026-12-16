@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/projectview"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/settings"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -44,9 +45,10 @@ func (s *Verification) detectVerifyAsync(parent context.Context, projectID strin
 			ProjectDir: primary,
 			Cost:       s.Sessions.Coordinator.Model.Cost,
 			// An unavailable model leaves the proposal unset.
-			Fallback: compaction.UnavailableSummarizer{},
-			Purpose:  "verify_detect",
-			Class:    llm.UtilityClassOverlay,
+			Fallback:     compaction.UnavailableSummarizer{},
+			Purpose:      "verify_detect",
+			ProducerKind: modelcall.ProducerVerifyDetect,
+			Class:        llm.UtilityClassOverlay,
 		})
 		cand, outcome := settings.DetectVerifyCommandLLM(ctx, summarizer, roots)
 		if !outcome.Ran() {

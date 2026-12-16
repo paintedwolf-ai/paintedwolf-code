@@ -632,7 +632,7 @@ function providerRetryNote(
   const count = retry.maxAttempts && retry.maxAttempts > 0
     ? `${retry.attempt}/${retry.maxAttempts}`
     : `${retry.attempt}`;
-  if (retry.reason === "hold" || retry.reason === "cooldown") {
+  if (retry.reason === "cooldown") {
     return THINKING_BUSY_VERB;
   }
   if (retry.reason === "silent") {

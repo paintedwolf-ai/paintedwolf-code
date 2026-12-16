@@ -1,17 +1,16 @@
 package llm
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"path/filepath"
-	"reflect"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/credentials/credentialstest"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
-	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -186,19 +185,14 @@ func TestDeviceRulesKeepTheCatalogBridge(t *testing.T) {
 	}
 }
 
-// A device rule written for a released build still loads, and its
-// request_marker changes nothing a request sends.
-func TestDeviceRuleWithRequestMarkerLoadsAndChangesNoProjection(t *testing.T) {
-	ship, err := LoadProviderConfig()
-	testutil.FailErr(t, "load provider kind catalog", err)
-	var policy providerprofile.PromptCachePolicy
-	for _, p := range ship.Providers {
-		if p.Kind == "openrouter" {
-			policy = p.PromptCache
-		}
-	}
+// A released device rule with request_marker loads through the local
+// providers file, warns once with no successor, and renders the same wire body
+// as the rule without it: both cache parts marked, no request-level marker.
+func TestReleasedRequestMarkerRuleRendersTheSameMarkedParts(t *testing.T) {
+	const model = "anthropic/claude-sonnet-5"
+	const rule = "providers:\n  - id: openrouter\n    kind: openrouter\n    models:\n      - id: " + model + "\n" +
+		"model_prompt_cache:\n  - profiles: [openrouter]\n    match: [\"anthropic/\"]\n    marker: cache_control\n"
 	req := modelcall.CompletionRequest{
-		Model: "anthropic/claude-sonnet-5",
 		Messages: []api.Message{
 			{Role: api.MessageRoleSystem, Content: "stable", PromptCacheBreakpoint: api.PromptCacheTierStanding},
 			{Role: api.MessageRoleUser, Content: "go", PromptCacheBreakpoint: api.PromptCacheTierHistory},
@@ -206,20 +200,59 @@ func TestDeviceRuleWithRequestMarkerLoadsAndChangesNoProjection(t *testing.T) {
 		},
 		Debug: modelcall.RequestDebug{SessionID: "sess-device"},
 	}
-	project := func(local string) providerwire.PromptCacheProjection {
-		cfg, err := decodeProviderConfig([]byte(local))
-		testutil.FailErr(t, "decode device rules", err)
-		rules := append(append([]providerprofile.PromptCacheRule(nil), cfg.ModelPromptCache...), ship.ModelPromptCache...)
-		testutil.FailErr(t, "validate device rules", providerprofile.ValidatePromptCache(ship.PromptCacheProfiles, rules))
-		providerprofile.SetPromptCacheRules(rules)
-		t.Cleanup(func() { providerprofile.SetPromptCacheRules(nil) })
-		return providerwire.ProjectPromptCache(req, policy, modelinfo.ModelCapabilities{})
+	t.Cleanup(func() { providerprofile.SetPromptCacheRules(nil) })
+	render := func(local string, wantNotices int) []byte {
+		t.Helper()
+		_, notices, err := decodeDeviceProviderConfig([]byte(local))
+		testutil.FailErr(t, "decode device file", err)
+		if len(notices) != wantNotices {
+			t.Fatalf("retired key notices = %+v, want %d", notices, wantNotices)
+		}
+		for _, notice := range notices {
+			if notice.Location != "model_prompt_cache[0].request_marker" || notice.Key.Successor != "" {
+				t.Fatalf("request_marker notice = %+v", notice)
+			}
+		}
+		tmp := t.TempDir()
+		localPath := filepath.Join(tmp, "providers.local.yaml")
+		writeProvidersLocal(t, localPath, []byte(local))
+		catalog, err := NewProviderCatalogAt(localPath)
+		testutil.FailErr(t, "load device file", err)
+		registry, err := fixtureRegistry(t, catalog, credentialstest.Open(t, filepath.Join(tmp, "credential-vault.age")), nil)
+		testutil.FailErr(t, "new registry", err)
+		registry.SetOutboundSecretScreen(NewModelSecretScreen(nil, nil))
+		_, body, err := registry.RenderRequest(t.Context(), "openrouter", model, req)
+		testutil.FailErr(t, "render request", err)
+		return body
 	}
-	const rule = "model_prompt_cache:\n  - profiles: [openrouter]\n    match: [\"anthropic/\"]\n    marker: prompt_cache_breakpoint\n"
-	without := project(rule)
-	with := project(rule + "    request_marker: true\n")
-	if with.Marker != providerprofile.PromptCacheMarkerBreakpoint || len(with.Breakpoints) != 2 || !reflect.DeepEqual(with, without) {
-		t.Fatalf("projection with request_marker = %+v, without = %+v", with, without)
+	without := render(rule, 0)
+	with := render(rule+"    request_marker: true\n", 1)
+	if !bytes.Equal(with, without) {
+		t.Fatalf("body with request_marker = %s\nwithout = %s", with, without)
+	}
+	var wire struct {
+		CacheControl json.RawMessage `json:"cache_control"`
+		Messages     []struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	testutil.FailErr(t, "decode request", json.Unmarshal(with, &wire))
+	marked := 0
+	for _, m := range wire.Messages {
+		var parts []struct {
+			CacheControl json.RawMessage `json:"cache_control"`
+		}
+		if json.Unmarshal(m.Content, &parts) != nil {
+			continue
+		}
+		for _, part := range parts {
+			if len(part.CacheControl) > 0 {
+				marked++
+			}
+		}
+	}
+	if marked != 2 || len(wire.CacheControl) > 0 {
+		t.Fatalf("part markers = %d, request marker = %s; want 2 and none: %s", marked, wire.CacheControl, with)
 	}
 }
 

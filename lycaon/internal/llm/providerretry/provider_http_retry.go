@@ -235,21 +235,9 @@ func validateHTTPRetryTransport(t *ProviderTransportRetry) error {
 	return nil
 }
 
-// ShouldRetry checks the status retry budget.
-func ShouldRetry(policy ProviderHTTPRetry, attempt int, status int) bool {
-	if !policy.AllowsStatus(status) {
-		return false
-	}
-	if policy.Capacity != nil && policy.Capacity.AllowsStatus(status) {
-		return policy.AllowsCapacityRetry(status)
-	}
-	if policy.MaxRetries <= 0 {
-		return false
-	}
-	return attempt < policy.MaxRetries
-}
-
-// ShouldRetryFault checks the matching retry budget.
+// ShouldRetryFault is the one retry decision for a fault. A capacity
+// rejection retries only on the capacity schedule, whose window and deadline
+// the scheduler then applies; every other fault spends its own budget.
 func ShouldRetryFault(policy ProviderHTTPRetry, attempt int, fault Fault) bool {
 	// A written request that expires before response headers has uncertain
 	// delivery outcome and terminates automatic replay under every policy.
@@ -270,8 +258,10 @@ func ShouldRetryFault(policy ProviderHTTPRetry, attempt int, fault Fault) bool {
 			return false
 		}
 		return attempt < t.MaxRetries
+	case FaultCapacity:
+		return policy.AllowsCapacityRetry(fault.Status)
 	default:
-		return ShouldRetry(policy, attempt, fault.Status)
+		return slices.Contains(policy.Statuses, fault.Status) && attempt < policy.MaxRetries
 	}
 }
 

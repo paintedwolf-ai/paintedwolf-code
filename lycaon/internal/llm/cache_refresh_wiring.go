@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -482,7 +483,7 @@ func (s *Service) makeRefreshTryAdmitHook(
 		if ctx.Err() != nil {
 			return nil, false
 		}
-		if s.Capacity != nil && (s.Capacity.InCooldown(providerID, model) || s.Capacity.InCooldown(providerID, "")) {
+		if s.Capacity != nil && s.Capacity.InCooldown(providerID, model) {
 			return nil, false
 		}
 		capKey := providerID
@@ -528,10 +529,16 @@ func (s *Service) makeRefreshDispatchHook(
 			req.ControlCapture = &modelcall.RequestControlCapture{}
 		}
 		comp, err := p.Complete(ctx, req)
+		if errors.Is(err, providerretry.ErrAdmissionClosed) {
+			return cacherefresh.DispatchResult{Deferred: true, Err: err}
+		}
+		// A refresh outcome is slot evidence, read as foreground routing reads it.
 		if err != nil {
+			s.Capacity.NoteFailure(binding.providerID, req.Model, err)
 			accepted := comp != nil || req.ControlCapture.PhysicalAttemptCount() > 0
 			return cacherefresh.DispatchResult{Accepted: accepted, Err: err}
 		}
+		s.Capacity.NoteSuccess(binding.providerID, req.Model)
 		if comp == nil {
 			return cacherefresh.DispatchResult{Accepted: true, Err: context.Canceled}
 		}

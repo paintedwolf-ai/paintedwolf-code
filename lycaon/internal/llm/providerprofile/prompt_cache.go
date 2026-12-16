@@ -326,10 +326,6 @@ type PromptCacheRule struct {
 	// MinPrefixTokens replaces only the bridge's minimum prefix, for model
 	// families that share a provider's other bridge facts.
 	MinPrefixTokens *PrefixMinimum `yaml:"min_prefix_tokens,omitempty"`
-	// DeprecatedRequestMarker keeps released device rules decodable; it has
-	// no effect because a request-level marker would cover the volatile
-	// request tail.
-	DeprecatedRequestMarker *bool `yaml:"request_marker,omitempty"`
 }
 
 func (r PromptCacheRule) matches(profile, model string) bool {

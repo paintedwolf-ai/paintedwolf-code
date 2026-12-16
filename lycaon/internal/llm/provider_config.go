@@ -28,7 +28,7 @@ type ProviderConfig struct {
 	// ModelPromptCache is the ordered model-family refinement of those
 	// policies.
 	ModelPromptCache []providerprofile.PromptCacheRule `yaml:"model_prompt_cache,omitempty"`
-	// Capacity is the turn-level hold and provider-slot cooldown.
+	// Capacity is the host capacity retry schedule and provider-slot cooldown.
 	Capacity ProviderCapacityConfig `yaml:"provider_capacity,omitempty"`
 	// ToolCallRejectionProfiles are named ship-catalog grammars for errors a
 	// provider's tool-call parser reports after dropping a model's call.
@@ -180,11 +180,43 @@ func (p ProviderEntry) validateThinkingControls() error {
 	return fmt.Errorf("unsupported adaptive_orchestration_effort %q for provider kind %q", p.AdaptiveOrchestrationEffort, providerEntryKind(p))
 }
 
-func decodeProviderConfig(data []byte) (ProviderConfig, error) {
+// strictDecodeProviderConfig refuses any key ProviderConfig does not declare.
+func strictDecodeProviderConfig(data []byte) (ProviderConfig, error) {
 	var cfg ProviderConfig
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&cfg); err != nil {
+		return ProviderConfig{}, err
+	}
+	return cfg, nil
+}
+
+// decodeDeviceProviderConfig decodes a device providers file. Keys a
+// released build accepted and this build retired are removed before the
+// strict decode and reported, so they apply nothing.
+func decodeDeviceProviderConfig(data []byte) (ProviderConfig, []RetiredKeyNotice, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return ProviderConfig{}, nil, err
+	}
+	notices := stripRetiredKeys(&doc, retiredProviderConfigKeys)
+	if len(notices) > 0 {
+		stripped, err := yaml.Marshal(&doc)
+		if err != nil {
+			return ProviderConfig{}, nil, err
+		}
+		data = stripped
+	}
+	cfg, err := decodeProviderConfig(data)
+	if err != nil {
+		return ProviderConfig{}, nil, err
+	}
+	return cfg, notices, nil
+}
+
+func decodeProviderConfig(data []byte) (ProviderConfig, error) {
+	cfg, err := strictDecodeProviderConfig(data)
+	if err != nil {
 		return ProviderConfig{}, err
 	}
 	for _, provider := range cfg.Providers {

@@ -136,16 +136,27 @@ func (s *Service) Namer(purpose, projectDir, sessionID, projectID string) Utilit
 	if s == nil {
 		return nil
 	}
+	kind, err := modelcall.ProducerForPurpose(purpose)
+	if err != nil {
+		return unregisteredNamer{err: err}
+	}
 	sum := s.BindSummarizer(&RegistrySummarizer{
 		Scope:        SettingsScopeProject,
 		ProjectID:    projectID,
 		ProjectDir:   projectDir,
 		Purpose:      purpose,
-		ProducerKind: modelcall.SessionProducerKindForPurpose(purpose),
+		ProducerKind: kind,
 		Class:        UtilityClassGift,
 	})
 	if sessionID != "" {
 		sum.Cost = nil // session cost is attached by the caller when needed
 	}
 	return PlaneNamer{Summarizer: sum}
+}
+
+// unregisteredNamer refuses every name for a purpose no producer declares.
+type unregisteredNamer struct{ err error }
+
+func (n unregisteredNamer) Name(context.Context, string, string) (string, error) {
+	return "", n.err
 }

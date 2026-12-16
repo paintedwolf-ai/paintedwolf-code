@@ -152,8 +152,8 @@ type Options struct {
 	// ModelFeedDocument is a models.dev document the shared model feed serves
 	// in place of fetching it.
 	ModelFeedDocument string
-	// UtilityCalls overrides the process utility-call dispatch policy at startup
-	// when non-zero; UtilityCallsDefault preserves default env-driven behavior.
+	// UtilityCalls is the configuration's test seam; hosts leave it at
+	// UtilityCallsDefault, which the environment decides.
 	UtilityCalls llm.UtilityCallsPolicy
 }
 

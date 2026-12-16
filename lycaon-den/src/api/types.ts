@@ -7157,10 +7157,10 @@ export interface components {
          */
         LLMCallTerminalCause: "ok" | "canceled" | "capacity_exhausted" | "response_header_timeout" | "uncertain_delivery" | "provider_error";
         /**
-         * @description Why a provider request is being reissued: status (throttle / transient 5xx), capacity (503/529), hold (turn-level wait), cooldown (slot), unreachable (the request never reached the provider), or silent (the provider took the request and sent no response headers), or empty_completion (the provider completed without assistant text or a tool call). The last three carry no HTTP status, so a client must not expect one alongside them.
+         * @description Why a provider request is being reissued: status (throttle / transient 5xx), capacity (503/529), cooldown (slot), unreachable (the request never reached the provider), silent (the provider took the request and sent no response headers), empty_completion (the provider completed without assistant text or a tool call), or interrupted (the response failed after its headers arrived). The last four carry no HTTP status, so a client must not expect one alongside them.
          * @enum {string}
          */
-        LLMRetryReason: "status" | "capacity" | "hold" | "cooldown" | "unreachable" | "silent" | "empty_completion";
+        LLMRetryReason: "status" | "capacity" | "cooldown" | "unreachable" | "silent" | "empty_completion" | "interrupted";
         /**
          * @description append adds a new transcript row; patch replaces the row with the same message id.
          * @enum {string}

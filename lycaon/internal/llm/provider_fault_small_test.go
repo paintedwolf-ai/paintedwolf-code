@@ -136,7 +136,7 @@ func TestStatusFaultsKeepTheirExistingSchedule(t *testing.T) {
 		Capacity: &providerretry.ProviderCapacityMapping{
 			Statuses: []int{503}, WaitHeaders: []string{"Retry-After"},
 		},
-	}
+	}.BindCapacitySchedule(testCapacityPolicy().Retry)
 	for _, tc := range []struct {
 		name    string
 		status  int

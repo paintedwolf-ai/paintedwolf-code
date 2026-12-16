@@ -23,6 +23,7 @@ const (
 	waitLabelsPath    = "lycaon-den/src/chat/session/thinking-activity-label.ts"
 	waitToolSchema    = toolSchemasDir + "/wait.yaml"
 	redactionSourceIn = "internal/secretmatch"
+	retryReasonsIn    = "internal/llm/providerretry"
 )
 
 var enumRules = []invariants.Invariant{
@@ -31,6 +32,7 @@ var enumRules = []invariants.Invariant{
 
 	{Name: "string-enums-match-openapi-and-types", Anchors: []invariants.Anchor{openAPI, denTypes, apiPkg}, Check: stringEnumsMatch},
 	{Name: "redaction-sources-match-the-wire", Anchors: []invariants.Anchor{invariants.Decl(redactionSourceIn, "RedactionSource"), invariants.Decl("pkg/api", "RedactionSource")}, Check: redactionSourcesMatchTheWire},
+	{Name: "retry-reasons-match-the-wire", Anchors: []invariants.Anchor{invariants.Decl(retryReasonsIn, "RetryReason"), invariants.Decl("pkg/api", "LLMRetryReason")}, Check: retryReasonsMatchTheWire},
 	{Name: "scanner-slots-match-go", Anchors: []invariants.Anchor{invariants.File(scannerSlotsPath)}, Check: scannerSlotsMatchGo},
 	{Name: "wait-triggers-agree", Anchors: []invariants.Anchor{invariants.File(waitToolSchema), invariants.File(waitLabelsPath)}, Check: waitTriggersAgree},
 	{Name: "verdict-coverage-matches-the-wire", Anchors: []invariants.Anchor{openAPI, invariants.File(toolSchemasDir + "/submit_verdict.yaml")}, Check: verdictCoverageMatchesTheWire},
@@ -97,6 +99,21 @@ func redactionSourcesMatchTheWire(r *invariants.Run) {
 			r.Report("secretmatch.%s = %q has no api.RedactionSource", name, value)
 		}
 	}
+}
+
+// LLM call events republish the provider retry reason through a string cast,
+// so the provider reasons and the wire values are one set: each reason is a
+// wire value and each wire value has a producer.
+func retryReasonsMatchTheWire(r *invariants.Run) {
+	values := func(dir, typeName string) []string {
+		var out []string
+		for _, value := range stringConsts(r, dir, typeName) {
+			out = append(out, value)
+		}
+		return out
+	}
+	r.Diff("providerretry.RetryReason vs api.LLMRetryReason",
+		values(retryReasonsIn, "RetryReason"), values("pkg/api", "LLMRetryReason"))
 }
 
 var scannerSlotsTS = regexp.MustCompile(`export const SCANNER_SLOTS = \[([^\]]*)\] as const;`)

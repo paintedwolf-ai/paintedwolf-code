@@ -19,9 +19,6 @@ func TestRegisteredSessionProducersCompleteAndUnique(t *testing.T) {
 			t.Fatalf("duplicate SessionProducerKind %q", spec.Kind)
 		}
 		seen[spec.Kind] = true
-		if spec.BudgetSource == "" {
-			t.Fatalf("producer %q missing BudgetSource", spec.Kind)
-		}
 		looked, ok := LookupSessionProducer(spec.Kind)
 		if !ok || looked.Kind != spec.Kind {
 			t.Fatalf("LookupSessionProducer(%q) = (%+v, %v)", spec.Kind, looked, ok)
@@ -30,39 +27,44 @@ func TestRegisteredSessionProducersCompleteAndUnique(t *testing.T) {
 }
 
 func TestResolveSessionProducerBudget(t *testing.T) {
-	// Config-capped producer respects config cap when smaller than residual window.
-	compSpec, ok := LookupSessionProducer(ProducerCompactionInitial)
-	if !ok {
-		t.Fatal("compaction_initial not registered")
-	}
-	comp := compSpec.ResolveBudget(ProducerBudgetInput{
-		RouteWindow: 32768,
-	})
-	if comp.UsesResidualCap || comp.EffectiveInputCap != 8192 {
-		t.Fatalf("compaction_initial = %+v, want config cap 8192", comp)
-	}
-
-	// Config-capped producer clamps down to residual capacity when route window is tiny.
-	tight := compSpec.ResolveBudget(ProducerBudgetInput{
-		RouteWindow: 4096,
-	})
-	if tight.EffectiveInputCap != 4096-1536-1024 {
-		t.Fatalf("tight compaction_initial = %+v, want clamped residual %d", tight, 4096-1536-1024)
-	}
-
-	// Residual-capped producer derives cap from route window minus reserves.
-	curateSpec, ok := LookupSessionProducer(ProducerCurate)
+	spec, ok := LookupSessionProducer(ProducerCurate)
 	if !ok {
 		t.Fatal("curate not registered")
 	}
-	curate := curateSpec.ResolveBudget(ProducerBudgetInput{
-		RouteWindow:       16384,
-		OutputReserve:     1024,
-		Headroom:          1024,
-		InstructionTokens: 512,
-	})
-	if !curate.UsesResidualCap || curate.EffectiveInputCap != 16384-1024-1024-512 {
-		t.Fatalf("curate = %+v, want residual cap %d", curate, 16384-1024-1024-512)
+	got := spec.ResolveBudget(ProducerBudgetInput{RouteWindow: 16384, OutputReserve: 1024, Headroom: 512})
+	if got.EffectiveInputCap != 16384-1024-512 || got.OutputReserve != 1024 || got.Headroom != 512 {
+		t.Fatalf("curate = %+v, want residual cap %d", got, 16384-1024-512)
+	}
+	defaulted := spec.ResolveBudget(ProducerBudgetInput{RouteWindow: 4096})
+	if defaulted.Headroom != defaultProducerHeadroomTokens || defaulted.EffectiveInputCap != 4096-defaultProducerHeadroomTokens {
+		t.Fatalf("defaulted = %+v", defaulted)
+	}
+	if exhausted := spec.ResolveBudget(ProducerBudgetInput{RouteWindow: 1000, OutputReserve: 2000}); exhausted.EffectiveInputCap != 0 {
+		t.Fatalf("exhausted window cap = %d, want 0", exhausted.EffectiveInputCap)
+	}
+}
+
+// Every registered purpose resolves to its producer when exactly one producer
+// declares it; a shared or undeclared purpose names no producer.
+func TestProducerForPurposeFollowsTheRegistry(t *testing.T) {
+	owners := map[string][]SessionProducerKind{}
+	for _, spec := range registeredSessionProducers {
+		owners[spec.Purpose] = append(owners[spec.Purpose], spec.Kind)
+	}
+	for purpose, kinds := range owners {
+		got, err := ProducerForPurpose(purpose)
+		if len(kinds) == 1 {
+			if err != nil || got != kinds[0] {
+				t.Fatalf("ProducerForPurpose(%q) = (%q, %v), want %q", purpose, got, err, kinds[0])
+			}
+			continue
+		}
+		if err == nil {
+			t.Fatalf("ProducerForPurpose(%q) = %q for a purpose shared by %v", purpose, got, kinds)
+		}
+	}
+	if got, err := ProducerForPurpose("undeclared_purpose"); err == nil {
+		t.Fatalf("ProducerForPurpose(undeclared) = %q, want an error", got)
 	}
 }
 
@@ -73,27 +75,5 @@ func TestSessionProducerKindContextRoundTrip(t *testing.T) {
 	ctx := WithSessionProducerKind(context.Background(), ProducerCompactionRetry)
 	if got := SessionProducerKindFromContext(ctx); got != ProducerCompactionRetry {
 		t.Fatalf("SessionProducerKindFromContext = %q want %q", got, ProducerCompactionRetry)
-	}
-}
-
-func TestSessionProducerKindForPurpose(t *testing.T) {
-	cases := map[string]SessionProducerKind{
-		"compaction":         ProducerCompactionInitial,
-		"file_briefing":      ProducerFileBriefing,
-		"tool_activity":      ProducerBriefingToolActivity,
-		"worker_result":      ProducerBriefingWorkerResult,
-		"source_step":        ProducerBriefingSourceStep,
-		"approval_rationale": ProducerBriefingApprovalRationale,
-		"curate":             ProducerCurate,
-		"session_title":      ProducerSessionTitle,
-		"project_name":       ProducerProjectName,
-		"warm_seed":          ProducerWarmSeed,
-		"refresh":            ProducerRefresh,
-		"unknown":            "",
-	}
-	for purpose, want := range cases {
-		if got := SessionProducerKindForPurpose(purpose); got != want {
-			t.Fatalf("SessionProducerKindForPurpose(%q) = %q want %q", purpose, got, want)
-		}
 	}
 }
