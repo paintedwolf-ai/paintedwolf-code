@@ -316,7 +316,7 @@ func (d *childDispatch) InvokeEvaluator(ctx context.Context, request commandprog
 }
 
 func invokeSearch(o *Owners, ctx context.Context, tc tools.ToolContext, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-	prepared, err := o.Prepare(paths, dispatch, request)
+	prepared, err := o.Prepare(ctx, paths, dispatch, request)
 	if err != nil {
 		result := toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
 		if reject := toolrejection.AsToolReject(err); reject != nil {

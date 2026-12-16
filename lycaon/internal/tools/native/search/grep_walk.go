@@ -149,6 +149,12 @@ func (r *grepRun) searchOperand(field commandprogram.Field, implicit, multiple b
 		e.display = ""
 	}
 	if r.rg && r.mode == modeFileList {
+		if !multiple {
+			handled, err := r.tryRgFilesTypedPipeline(e)
+			if err != nil || handled {
+				return err
+			}
+		}
 		handled, err := r.newIndexedRgTraversal().run(e)
 		if err != nil || handled {
 			return err

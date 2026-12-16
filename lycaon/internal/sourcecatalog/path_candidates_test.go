@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -38,8 +39,23 @@ func newTestCatalogWithWatch(t *testing.T, rootID string) (*Catalog, Root, func(
 			cov := repochange.Coverage(rootPath)
 			return cov.Watching && cov.Complete && !cov.Faulted
 		})
+		settleWatchedChanges(t, rootPath)
 	}
 	return c, Root{ID: rootID, Path: rootPath}, startWatch
+}
+
+// settleWatchedChanges waits until the watcher has delivered every change made
+// under rootPath so far. A later delivery would correctly invalidate a read the
+// test expects to complete. The harness deadline bounds the wait.
+func settleWatchedChanges(t *testing.T, rootPath string) {
+	t.Helper()
+	wait := time.Duration(math.MaxInt64)
+	if deadline, ok := t.Deadline(); ok {
+		wait = time.Until(deadline)
+	}
+	if status := repochange.SettleRootStatus(t.Context(), rootPath, wait); status != repochange.SettleQuiet {
+		t.Fatalf("settle watcher delivery for %s: %v", rootPath, status)
+	}
 }
 
 func collectAllCandidates(t *testing.T, ctx context.Context, it *PathCandidateIterator) []PathCandidate {
@@ -566,13 +582,26 @@ func TestPathCandidatesSelectiveNestedAncestorRevocationReplacementAndFinalProbe
 		writeIndexFile(t, root.Path, "p2/sub/target.go", "package p2\n")
 		startWatch()
 		waitIndex(t, c, root)
-		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
-			Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
-			RequiredLiterals:      []string{"target.go"},
-			LiteralsCaseSensitive: true,
-			PageSize:              1,
+		// The watcher may still deliver the setup writes, and the fixture
+		// invalidates what they name. An invalidated parent is a live frontier
+		// that the iterator leaves to the ordinary walk, so wait for a pinned
+		// generation that indexes both parents.
+		var it *PathCandidateIterator
+		testutil.WaitFor(t, "a pinned generation indexes both nested parents", func() bool {
+			opened, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
+				Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
+				RequiredLiterals:      []string{"target.go"},
+				LiteralsCaseSensitive: true,
+				PageSize:              1,
+			})
+			testutil.FailErr(t, "open selective nested", err)
+			if len(opened.Frontier()) > 0 {
+				_ = opened.Close()
+				return false
+			}
+			it = opened
+			return true
 		})
-		testutil.FailErr(t, "open selective nested", err)
 		t.Cleanup(func() { _ = it.Close() })
 		page1, err := it.NextPage(t.Context())
 		testutil.FailErr(t, "selective page 1", err)
@@ -836,6 +865,7 @@ func TestPathCandidatesDisjointOrderedSequenceAcrossMutations(t *testing.T) {
 	writeIndexFile(t, rootPath, "src/created.go", "package src\n")
 	testutil.FailErr(t, "rename", os.Rename(filepath.Join(rootPath, "src/sub/util.go"), filepath.Join(rootPath, "src/sub/renamed.go")))
 	testutil.FailErr(t, "delete", os.Remove(filepath.Join(rootPath, "src/delete_me.go")))
+	settleWatchedChanges(t, rootPath)
 	c.InvalidateRoot(rootPath, "src", "src/sub")
 	waitIndex(t, c, root)
 	verifyExactOrderedDisjoint("mutated-human", humanAll, false)
@@ -846,6 +876,7 @@ func TestPathCandidatesDisjointOrderedSequenceAcrossMutations(t *testing.T) {
 		writeIndexFile(t, rootPath, "locked/inner.txt", "secret")
 		testutil.FailErr(t, "chmod locked", os.Chmod(refusedDir, 0o000))
 		t.Cleanup(func() { _ = os.Chmod(refusedDir, 0o755) })
+		settleWatchedChanges(t, rootPath)
 		c.InvalidateRoot(rootPath, ".", "locked")
 		waitIndex(t, c, root)
 
@@ -982,7 +1013,8 @@ func TestScopeCoverageProofSurfacesWatcherGapInvalidationWarmingAndDetach(t *tes
 
 func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 	c, root := indexFixture(t)
-	root.ID = "cand-telemetry-root"
+	// Walk counters are process-wide; an ID per fixture keeps repeated runs separate.
+	root.ID = "cand-telemetry-" + filepath.Base(filepath.Dir(root.Path))
 	writeIndexFile(t, root.Path, "src/a.go", "package src\n")
 	writeIndexFile(t, root.Path, "src/b.go", "package src\n")
 	repochangetest.Watch(t, root.Path)
@@ -990,6 +1022,7 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 		cov := repochange.Coverage(root.Path)
 		return cov.Watching && cov.Complete && !cov.Faulted
 	})
+	settleWatchedChanges(t, root.Path)
 	waitIndex(t, c, root)
 
 	walks := func() (started, full, completed int64) {
@@ -1048,7 +1081,7 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 	// Ordinary named invalidation on a root without unattributed epoch drift:
 	// zero new full passes (started=2, full=1, completed=2).
 	cNamed, namedRoot := indexFixture(t)
-	namedRoot.ID = "cand-named-inv-root"
+	namedRoot.ID = "cand-named-inv-" + filepath.Base(filepath.Dir(namedRoot.Path))
 	writeIndexFile(t, namedRoot.Path, "src/a.go", "package src\n")
 	waitIndex(t, cNamed, namedRoot)
 	namedWalks := func() (started, full, completed int64) {

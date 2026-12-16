@@ -119,45 +119,105 @@ func definitionSpans(raw []gotreesitter.Tag) []DefinitionSpan {
 }
 
 // tagWithRecover returns only complete bounded parses.
-func tagWithRecover(tg *gotreesitter.Tagger, parse func() (*gotreesitter.Tree, error)) (tags []gotreesitter.Tag, err error) {
+func tagWithRecover(
+	q *gotreesitter.Query,
+	parse func() (*gotreesitter.Tree, error),
+	retainTree bool,
+) (tags []gotreesitter.Tag, tree *gotreesitter.Tree, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
+			if tree != nil {
+				tree.Release()
+				tree = nil
+			}
 			tags, err = nil, &tsparse.Failure{Reason: "panic", Cause: fmt.Errorf("tag extraction panic: %v", recovered)}
 		}
 	}()
-	tree, err := parse()
+	parsed, err := parse()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer tree.Release()
-	return tg.TagTree(tree), nil
+	tree = parsed
+	if !retainTree {
+		defer func() {
+			if tree != nil {
+				tree.Release()
+				tree = nil
+			}
+		}()
+	}
+	tags = tagTreeWithQuery(q, tree)
+	return tags, tree, nil
+}
+
+func tagTreeWithQuery(q *gotreesitter.Query, tree *gotreesitter.Tree) []gotreesitter.Tag {
+	if q == nil || tree == nil || tree.RootNode() == nil {
+		return nil
+	}
+	matches := q.Execute(tree)
+	if len(matches) == 0 {
+		return nil
+	}
+	source := tree.Source()
+	tags := make([]gotreesitter.Tag, 0, len(matches))
+	for _, m := range matches {
+		tag := extractTagFromMatch(m, source)
+		if tag.Kind != "" {
+			tags = append(tags, tag)
+		}
+	}
+	return tags
+}
+
+func extractTagFromMatch(m gotreesitter.QueryMatch, source []byte) gotreesitter.Tag {
+	var tag gotreesitter.Tag
+	for _, c := range m.Captures {
+		switch {
+		case c.Name == "name":
+			tag.Name = c.Node.Text(source)
+			tag.NameRange = c.Node.Range()
+		case strings.HasPrefix(c.Name, "definition.") || strings.HasPrefix(c.Name, "reference."):
+			tag.Kind = c.Name
+			tag.Range = c.Node.Range()
+		}
+	}
+	if tag.Kind != "" && tag.Name == "" {
+		tag.Name = string(source[tag.Range.StartByte:tag.Range.EndByte])
+		tag.NameRange = tag.Range
+	}
+	return tag
 }
 
 func tagSourceWithGrammar(ctx context.Context, rel string, src []byte, entry grammars.LangEntry, cache *taggerCache) FileTagOutcome {
-	parsed := cache.tag(ctx, entry, src)
+	outcome, _ := tagSourceWithGrammarTree(ctx, rel, src, entry, cache, false)
+	return outcome
+}
+
+func tagSourceWithGrammarTree(ctx context.Context, rel string, src []byte, entry grammars.LangEntry, cache *taggerCache, retainTree bool) (FileTagOutcome, *gotreesitter.Tree) {
+	parsed := cache.tagWithOptions(ctx, entry, src, retainTree)
 	if parsed.noTagger {
 		return FileTagOutcome{
 			Language: entry.Name,
 			Skip:     SkipStats{NoTagger: 1},
-		}
+		}, nil
 	}
 	if parsed.failure != nil {
 		skip := SkipStats{ParseFailed: 1}
 		if parsed.failure.Incomplete() {
 			skip = SkipStats{ParseIncomplete: 1}
 		}
-		return FileTagOutcome{Language: entry.Name, Skip: skip, Failure: parsed.failure}
+		return FileTagOutcome{Language: entry.Name, Skip: skip, Failure: parsed.failure}, nil
 	}
 	tags := definitionTags(rel, entry.Name, parsed.tags, src)
 	if len(tags) == 0 {
 		return FileTagOutcome{
 			Language: entry.Name,
 			Skip:     SkipStats{NoTags: 1},
-		}
+		}, parsed.tree
 	}
 	return FileTagOutcome{
 		Tags:        tags,
 		Definitions: definitionSpans(parsed.tags),
 		Language:    entry.Name,
-	}
+	}, parsed.tree
 }

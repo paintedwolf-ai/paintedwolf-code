@@ -26,6 +26,9 @@ type Conventions struct {
 	// TextEditingCommands is true where a text field runs a named editing
 	// command, not the raw key, for common key chords.
 	TextEditingCommands bool
+	// CRLFLineEndings is true where line-delimited text streams use CRLF
+	// endings and a trailing CR is trimmed before line matching.
+	CRLFLineEndings bool
 }
 
 // Shell names the platform's command interpreter.
@@ -74,6 +77,7 @@ var conventions = map[CatalogPlatform]Conventions{
 		ArgumentBatchBytes: 8 << 10,
 		Shell:              Shell{Variable: "ComSpec", Default: "cmd.exe", CommandFlag: "/C"},
 		ShortcutModifier:   ModifierControl,
+		CRLFLineEndings:    true,
 	},
 }
 
