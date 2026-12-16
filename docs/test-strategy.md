@@ -24,9 +24,14 @@ and the scripts it names; this page explains why they are shaped that way.
 | Performance | `cmd/lycaon-perf`, Go benchmarks | Resource stability, recovery and bounded work at scale; latency is reported, not gated |
 | Coordinator benchmark | `scripts/coordinator-benchmark/` | Opt-in paid runs of candidate models, graded on environment outcomes ([coordinator benchmark](coordinator-benchmark.md)) |
 
-A test belongs in the cheapest layer that can prove its promise. Do not use a repository scan in place of behavior or an end-to-end journey for a parser branch.
+A test belongs in the cheapest layer that can prove its promise. A repository
+scan passes while behavior is broken; an end-to-end journey proving a parser
+branch makes every edit wait on a slow tier and fails far from the cause.
 
-The OpenAPI tree under `docs/openapi/**` is the hand-edited wire source. Contract tests verify bidirectional tri-sync between spec schemas, generated Go `pkg/api` structs and `types.ts` (or a reasoned exemption), and require every spec definition to be reachable from `root.yaml` so unreferenced sources cannot hide drift.
+The OpenAPI tree under `docs/openapi/**` is the hand-edited wire source,
+checked against generated Go and TypeScript in both directions as drawn below.
+Every spec definition must be reachable from `root.yaml`: unreferenced source
+never enters the bundle, so every generated-output check would be blind to it.
 
 ```mermaid
 flowchart LR
@@ -74,13 +79,18 @@ flowchart LR
 
 ### Prompt-cache qualification
 
-Prompt-cache contracts are qualified offline on deterministic serialized wire captures, an independent workload oracle and a sourced provider cache simulator (`lycaon/test/promptcachesim`, `lycaon/test/wiring/promptcache`), never by live-model spend gates. Source correctness, physical reuse and exact rational input pricing are asserted independently; missing rates stay unpriced rather than zeroed, and modeled input cost is reported separately from observed billed usage and output cost. Retained unit and contract coverage (standing-key reflection, adapter grammar and legal-boundary examples, provider preparation failure paths, constrained-window mechanics and replay behavior) stays enforced alongside fault-injection and paired baseline-vs-candidate comparisons.
+Prompt-cache behavior is qualified offline, never by live-model spend:
+deterministic wire captures, an independent workload oracle and a provider cache
+simulator (`lycaon/test/promptcachesim`, `lycaon/test/wiring/promptcache`) check
+source correctness, physical reuse and input pricing independently. A missing
+rate stays unpriced rather than zero, and modeled input cost is reported apart
+from billed usage.
 
 ### Engine work counts
 
-Performance cases judge countable work, not elapsed time or rates. The engine counts started work in named monotonic families (process launches, store statements, source change batches, scans, catalog walks, API requests, waited admissions, startup tasks, model discovery) at `GET /v1/diagnostics/work` and, when `diagnostics.work_snapshot: true`, writes `engine-work.json` per batch. Fixed-period loops declare their period and statements per wake so idle store work equals wakes times declared statements.
+Performance cases judge countable work, not elapsed time or rates. The engine counts started work in named monotonic [families](../lycaon/internal/workcount/) at `GET /v1/diagnostics/work`; with `diagnostics.work_snapshot: true` it also writes an owner-only `engine-work.json` per batch. Fixed-period loops declare their period and statements per wake, so idle store work equals wakes times declared statements and nothing else counts.
 
-Blocking waits (`blocking_waits`) and polls (`poll_iterations`) count against the waiting API operation, startup or turn; detached catalog refreshes and model discovery count their own work. `declared_waits` bounds designed waits per operation, and performance cases require zero polls.
+`blocking_waits` (anything that blocked the caller) and `poll_iterations` (each recheck after a sleep) count against the operation, startup or turn that waits; detached refreshes and model discovery count their own. `declared_waits` bounds designed waits per operation, and performance cases require zero polls.
 
 ## Shared test infrastructure
 
