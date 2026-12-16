@@ -169,7 +169,8 @@ func (m *Service) beginDeciding(ctx context.Context, sess *api.Session, sessionI
 }
 
 // recordTurnLoad writes one receipt under the session's current turn and
-// publishes it to the transcript.
+// publishes it to the transcript. Every receipt names the message that opened
+// its turn, so nothing is recorded before a turn opens.
 func (m *Service) recordTurnLoad(ctx context.Context, sess *api.Session, sessionID string, receipt store.TurnLoadReceipt) {
 	if m == nil || (m.sessionStore == nil || m.compactionStore == nil || m.turnStore == nil) || sess == nil {
 		return
@@ -177,6 +178,9 @@ func (m *Service) recordTurnLoad(ctx context.Context, sess *api.Session, session
 	receipt.SessionID = sessionID
 	if receipt.OpeningMessageID == "" {
 		receipt.OpeningMessageID = m.Ledger.TurnMessageID(sessionID)
+	}
+	if receipt.OpeningMessageID == "" {
+		return
 	}
 	if receipt.Standing == "" {
 		receipt.Standing = marshalJSON(m.Ledger.Standing(sessionID))

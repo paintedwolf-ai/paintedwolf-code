@@ -21,12 +21,8 @@ func (m *Service) ResolvedRequest(ctx context.Context, sess *api.Session) (workf
 
 // Request reuses the decision recorded for an opening, including an abstention.
 func (m *Service) Request(ctx context.Context, in promptinput.Input, history []api.Message, openingMessageID string, resolvedRequest workflowfacts.ResolvedWorkflowRequest) (string, string, bool) {
-	if in.Recovery != nil && in.WorkerJobID == "" {
-		if msg, ok := api.LastUserIntentMessage(history); ok {
-			text := strings.TrimSpace(api.MessageUserInstructionContent(msg))
-			return msg.ID, text, msg.ID != "" && text != "" && !m.RequestDecided(ctx, msg.ID)
-		}
-		return "", "", false
+	if in.WorkerJobID == "" && in.HostSignal != nil && in.HostSignal.TranscriptVisible && in.HostSignal.Kind == api.MessageKindStandingWatchPrompt {
+		return strings.TrimSpace(openingMessageID), "", false
 	}
 	if in.HostSignal == nil && in.Recovery == nil {
 		if text := in.UserInstruction(); text != "" {
@@ -37,15 +33,15 @@ func (m *Service) Request(ctx context.Context, in promptinput.Input, history []a
 			return opening, text, opening == "" || !m.RequestDecided(ctx, opening)
 		}
 	}
-	opening, text := continuedOpening(in.WorkerJobID, history, resolvedRequest)
+	opening, text := continuedOpening(in, history, resolvedRequest)
 	return opening, text, opening != "" && text != "" && !m.RequestDecided(ctx, opening)
 }
 
 // A reused child can contain assignments from several worker jobs.
-func continuedOpening(jobID string, history []api.Message, request workflowfacts.ResolvedWorkflowRequest) (string, string) {
-	jobID = strings.TrimSpace(jobID)
+func continuedOpening(in promptinput.Input, history []api.Message, request workflowfacts.ResolvedWorkflowRequest) (string, string) {
+	jobID := strings.TrimSpace(in.WorkerJobID)
 	if jobID == "" {
-		return RequestOpening(history, request)
+		return requestOpening(history, request, in.Recovery != nil)
 	}
 	for i := len(history) - 1; i >= 0; i-- {
 		msg := history[i]
@@ -66,39 +62,41 @@ func (m *Service) HasRequest(ctx context.Context, sess *api.Session, history []a
 		turnLoadLog.Warn("workflow request unreadable", "session_id", sess.ID, "error", err)
 		return true
 	}
-	opening, text := RequestOpening(history, request)
-	return opening != "" && text != ""
+	opening, _ := requestOpening(history, request, false)
+	return opening != ""
 }
 
-func RequestOpening(history []api.Message, request workflowfacts.ResolvedWorkflowRequest) (string, string) {
+// A watch supplies its own request. Its visible prompt anchors receipts without
+// ranking the host text as a person's instruction.
+func requestOpening(history []api.Message, request workflowfacts.ResolvedWorkflowRequest, recovery bool) (string, string) {
 	for i := len(history) - 1; i >= 0; i-- {
 		msg := history[i]
+		if msg.Kind == api.MessageKindStandingWatchPrompt && msg.Origin == api.MessageOriginHost && api.IsUserIntentMessage(msg) &&
+			(request.RunID == "" || msg.WorkflowRunID == request.RunID || msg.ID == request.OpeningMessageID) {
+			return msg.ID, ""
+		}
 		if request.OpeningMessageID != "" && msg.ID == request.OpeningMessageID && request.Text != "" {
 			return msg.ID, request.Text
 		}
 		if request.RunID != "" && msg.WorkflowRunID != request.RunID {
 			continue
 		}
+		// Recovery resumes the visible turn. A wake may reuse a later direction.
+		if recovery && !api.IsUserIntentMessage(msg) {
+			continue
+		}
 		if isUserInstruction(msg) {
 			return msg.ID, strings.TrimSpace(api.MessageUserInstructionContent(msg))
 		}
+	}
+	if request.Text == "" {
+		return "", ""
 	}
 	return request.OpeningMessageID, request.Text
 }
 
 func isUserInstruction(msg api.Message) bool {
 	return api.IsUserInstructionMessage(msg) && strings.TrimSpace(msg.ID) != "" && strings.TrimSpace(api.MessageUserInstructionContent(msg)) != ""
-}
-
-// NewestUserInstruction is the last message a person wrote.
-func NewestUserInstruction(history []api.Message) (api.Message, bool) {
-	for i := len(history) - 1; i >= 0; i-- {
-		msg := history[i]
-		if isUserInstruction(msg) {
-			return msg, true
-		}
-	}
-	return api.Message{}, false
 }
 
 // RequestDecided preserves standing when prior decisions cannot be read.
@@ -121,20 +119,17 @@ func (m *Service) RequestDecided(ctx context.Context, openingMessageID string) b
 }
 
 // beginUndecidedTurn preserves applicable guidance when no task can be resolved.
-func (m *Service) beginUndecidedTurn(ctx context.Context, sess *api.Session, history []api.Message, surfaceID, profileID, openingMessageID string) {
-	if strings.TrimSpace(openingMessageID) == "" {
-		openingMessageID = NewestUserMessageID(history)
-	}
+func (m *Service) beginUndecidedTurn(ctx context.Context, sess *api.Session, surfaceID, profileID, openingMessageID string) {
 	rootCount := m.Workspace.RootCount(ctx, sess)
 	surf, _ := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
-	_, recorded := m.RecordedStanding(ctx, sess.ID)
+	decidedBefore := m.DecidedBefore(ctx, sess.ID)
 	m.Ledger.BeginUndecidedTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: openingMessageID,
 		Immediate:        surf.Immediate,
 		Loadable:         surf.Loadable,
 		Authorized:       surf.Authorized,
 		Identities:       surf.Identities,
-		Boundary:         m.Boundary(ctx, sess, recorded),
+		Boundary:         m.Boundary(ctx, sess, decidedBefore),
 		HistoryEpoch:     m.HistoryEpoch(ctx, sess),
 	})
 }

@@ -278,16 +278,16 @@ func tailPipeOperation() command.NativeOperation {
 	}
 }
 
-// TestI5PipelineDeclarationsOncePerCallProperty verifies one card per call across the fixed
+// TestPipelineDeclarationsRaiseOneCardPerCall verifies one card per call across the fixed
 // dev-store `swift build 2>&1 | tail -n 30` call (iter == 0)
 // and generated pipelines of 2–5 steps combining declared write roots, read
 // paths, direct network, known hosts, and host execution — checking both
 // approval (at most one card) and decline (refused once, zero grants installed).
-func TestI5PipelineDeclarationsOncePerCallProperty(t *testing.T) {
+func TestPipelineDeclarationsRaiseOneCardPerCall(t *testing.T) {
 	seed := int64(20261207)
-	if raw := strings.TrimSpace(os.Getenv("I5_SEED")); raw != "" {
+	if raw := strings.TrimSpace(os.Getenv("ONE_CARD_SEED")); raw != "" {
 		parsed, err := strconv.ParseInt(raw, 10, 64)
-		testutil.FailErr(t, "parse I5_SEED", err)
+		testutil.FailErr(t, "parse ONE_CARD_SEED", err)
 		seed = parsed
 	}
 	rng := rand.New(rand.NewSource(seed))
@@ -396,7 +396,7 @@ func TestI5PipelineDeclarationsOncePerCallProperty(t *testing.T) {
 		}
 		cards := mgr.cardCount()
 		if cards > 1 {
-			t.Fatalf("I5 VIOLATION seed=%d iter=%d steps=%d (write=%d read=%d directIP=%v host=%v hostExec=%v): raised %d cards before run, want <= 1",
+			t.Fatalf("one-card violation seed=%d iter=%d steps=%d (write=%d read=%d directIP=%v host=%v hostExec=%v): raised %d cards before run, want <= 1",
 				seed, iter, steps, numWriteRoots, numReadPaths, withDirectIP, withKnownHost, withHostExec, cards)
 		}
 		if iter == 0 {
@@ -452,16 +452,16 @@ var loweredPolicyForms = []string{
 	"f() { %s; }; f",
 }
 
-// TestI5LoweredToolPolicyOneCardProperty drives real command calls through the
+// TestLoweredToolPolicyRaisesOneCardPerCall drives real command calls through the
 // dispatcher for every cataloged native program. Tool policy on the identity a
 // program runs as, on the command entry, or on both, with or without a declared
 // capability, raises at most one card for the call; a deny on a reached
 // identity refuses before any card and before that operation runs.
-func TestI5LoweredToolPolicyOneCardProperty(t *testing.T) {
+func TestLoweredToolPolicyRaisesOneCardPerCall(t *testing.T) {
 	seed := int64(20261207)
-	if raw := strings.TrimSpace(os.Getenv("I5_SEED")); raw != "" {
+	if raw := strings.TrimSpace(os.Getenv("ONE_CARD_SEED")); raw != "" {
 		parsed, err := strconv.ParseInt(raw, 10, 64)
-		testutil.FailErr(t, "parse I5_SEED", err)
+		testutil.FailErr(t, "parse ONE_CARD_SEED", err)
 		seed = parsed
 	}
 	rng := rand.New(rand.NewSource(seed))
@@ -540,7 +540,7 @@ func (d loweredPolicyDraw) run(t *testing.T) {
 	draw := fmt.Sprintf("seed=%d program=%q tool=%s line=%q rules=%v effect=%s directIP=%v", d.seed, d.prog.Command, d.prog.Tool, line, d.patterns, d.effect, d.directIP)
 	cards := mgr.cardCount()
 	if cards > 1 {
-		t.Errorf("I5 VIOLATION %s: %d cards for one call (%s), err=%v", draw, cards, cardTitles(mgr), invokeErr)
+		t.Errorf("one-card violation %s: %d cards for one call (%s), err=%v", draw, cards, cardTitles(mgr), invokeErr)
 	}
 	if d.effect == settings.ApprovalEffectDeny && reached.count(d.prog.Tool) > 0 && containsPattern(d.patterns, d.prog.Tool) {
 		t.Fatalf("%s: denied identity %s ran", draw, d.prog.Tool)

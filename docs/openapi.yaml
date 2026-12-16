@@ -25288,7 +25288,7 @@ components:
         opening_message_id:
           type: string
           format: uuid
-          description: The user message that opened the turn the decision belongs to.
+          description: 'The transcript message that opened the turn the decision belongs to: a person''s prompt, a worker assignment, or a standing watch run''s prompt.'
         tool_call_id:
           type: string
           pattern: ^[A-Za-z0-9_.:-]+$
