@@ -2,24 +2,25 @@ package hitl
 
 import "github.com/lycaon/lycaon/pkg/api"
 
+// ApprovalGrantCategory identifies a grant in the host authority ledger.
+type ApprovalGrantCategory string
+
 // Additional grant category identifiers shared across settings and capability admin.
 // Overlapping categories reuse the authoritative wire constants from pkg/api.
 const (
-	ApprovalGrantCategoryTool         = string(api.ApprovalGrantCategoryTool)
-	ApprovalGrantCategoryCommand      = string(api.ApprovalCategoryCommand)
-	ApprovalGrantCategoryHostResource = string(api.ApprovalGrantCategoryHostResource)
-	ApprovalGrantCategoryAgentPolicy  = string(api.ApprovalGrantCategoryAgentPolicy)
+	ApprovalGrantCategoryTool         = ApprovalGrantCategory(api.ApprovalGrantCategoryTool)
+	ApprovalGrantCategoryCommand      = ApprovalGrantCategory(api.ApprovalCategoryCommand)
+	ApprovalGrantCategoryHostResource = ApprovalGrantCategory(api.ApprovalGrantCategoryHostResource)
+	ApprovalGrantCategoryAgentPolicy  = ApprovalGrantCategory(api.ApprovalGrantCategoryAgentPolicy)
 )
 
 // ApprovalGrantCategorySpec declares the shared host behavior of one grant category.
 type ApprovalGrantCategorySpec struct {
-	Category string
+	Category ApprovalGrantCategory
 	// WireCategory is the wire enum value emitted when projecting this grant to
 	// Settings/API. Empty means the category is strictly host-internal and must
 	// never leak onto the wire.
 	WireCategory api.ApprovalGrantCategory
-	// InternalOnly marks categories outside the public api.ApprovalGrantCategory enum.
-	InternalOnly bool
 	// Reusable marks categories that may carry multi-call lease authority (chat,
 	// project, or device). Non-reusable categories are limited to single-use permits
 	// or external provider-trust deltas and never persist as reusable grants.
@@ -48,8 +49,7 @@ var approvalGrantCategoryRegistry = []ApprovalGrantCategorySpec{
 		Reusable:     true,
 	},
 	{
-		Category:     ApprovalGrantCategoryCommand,
-		InternalOnly: true,
+		Category: ApprovalGrantCategoryCommand,
 	},
 	{
 		Category:          ApprovalGrantCategoryMCP,
@@ -99,7 +99,6 @@ var approvalGrantCategoryRegistry = []ApprovalGrantCategorySpec{
 	{
 		Category:                ApprovalGrantCategorySocketCapability,
 		WireCategory:            api.ApprovalGrantCategorySocketPath,
-		InternalOnly:            true,
 		Reusable:                true,
 		TypedOverlayMatcher:     true,
 		RuntimeChatBound:        true,
@@ -147,19 +146,17 @@ var approvalGrantCategoryRegistry = []ApprovalGrantCategorySpec{
 		Reusable:     true,
 	},
 	{
-		Category:     ApprovalGrantCategoryControlPlane,
-		InternalOnly: true,
+		Category: ApprovalGrantCategoryControlPlane,
 	},
 	{
-		Category:     ApprovalGrantCategoryTrustDestination,
-		InternalOnly: true,
+		Category: ApprovalGrantCategoryTrustDestination,
 	},
 }
 
 var approvalGrantCategoryIndex = buildApprovalGrantCategoryIndex()
 
-func buildApprovalGrantCategoryIndex() map[string]ApprovalGrantCategorySpec {
-	idx := make(map[string]ApprovalGrantCategorySpec, len(approvalGrantCategoryRegistry))
+func buildApprovalGrantCategoryIndex() map[ApprovalGrantCategory]ApprovalGrantCategorySpec {
+	idx := make(map[ApprovalGrantCategory]ApprovalGrantCategorySpec, len(approvalGrantCategoryRegistry))
 	for _, spec := range approvalGrantCategoryRegistry {
 		idx[spec.Category] = spec
 	}
@@ -167,7 +164,7 @@ func buildApprovalGrantCategoryIndex() map[string]ApprovalGrantCategorySpec {
 }
 
 // ApprovalGrantCategorySpecFor returns the declared specification for category.
-func ApprovalGrantCategorySpecFor(category string) (ApprovalGrantCategorySpec, bool) {
+func ApprovalGrantCategorySpecFor(category ApprovalGrantCategory) (ApprovalGrantCategorySpec, bool) {
 	spec, ok := approvalGrantCategoryIndex[category]
 	return spec, ok
 }

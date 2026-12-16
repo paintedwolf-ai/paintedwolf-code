@@ -2,10 +2,8 @@ package enumclosure
 
 import (
 	"go/ast"
-	"go/constant"
 	"go/types"
 	"slices"
-	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -15,6 +13,7 @@ var (
 		Name: "approval-grant-categories-are-registered",
 		Anchors: []invariants.Anchor{
 			invariants.Decl("internal/hitl", "approvalGrantCategoryRegistry"),
+			invariants.Decl("internal/hitl", "ApprovalGrantCategory"),
 			invariants.Decl("pkg/api", "ApprovalGrantCategory"),
 		},
 		Check: approvalGrantCategoriesAreRegistered,
@@ -37,27 +36,17 @@ var (
 	}
 )
 
-// Every ApprovalGrantCategory* constant in internal/hitl is registered in
-// approvalGrantCategoryRegistry and vice versa, and every wire
-// api.ApprovalGrantCategory value is represented in the registry.
 func approvalGrantCategoriesAreRegistered(r *invariants.Run) {
-	declared := consts(r, "internal/hitl", func(c *types.Const) bool {
-		return strings.HasPrefix(c.Name(), "ApprovalGrantCategory")
-	})
-	registered := fieldIdentsInSlice(r.Declaration("internal/hitl", "approvalGrantCategoryRegistry").Node, "Category")
+	declared := typedConsts(r, "internal/hitl", "ApprovalGrantCategory")
+	registered := fieldIdentsInSlice(r, r.Declaration("internal/hitl", "approvalGrantCategoryRegistry").Node, "Category")
 	r.Expect(len(registered), "approvalGrantCategoryRegistry entries")
 	compareConstRegistrationBothWays(r, "internal/hitl", "approvalGrantCategoryRegistry", declared, registered)
 
-	declaredValues := map[string]string{}
-	for _, name := range sortedKeys(declared) {
-		if declared[name].Val().Kind() == constant.String {
-			declaredValues[constant.StringVal(declared[name].Val())] = name
-		}
-	}
+	declaredValues := stringConstValues(r, "internal/hitl", declared)
 	wireValues := stringEnumValues(r, "pkg/api", "ApprovalGrantCategory")
 	for _, value := range sortedKeys(wireValues) {
 		if _, ok := declaredValues[value]; !ok {
-			r.Report("pkg/api.%s (%q) has no matching ApprovalGrantCategory* declaration in internal/hitl", wireValues[value], value)
+			r.Report("pkg/api.%s (%q) has no matching ApprovalGrantCategory declaration in internal/hitl", wireValues[value], value)
 		}
 	}
 }
@@ -65,14 +54,8 @@ func approvalGrantCategoriesAreRegistered(r *invariants.Run) {
 // Every ExecutionCapability constant in internal/hitl is registered in
 // executionCapabilityRegistry and vice versa.
 func executionCapabilitiesAreRegistered(r *invariants.Run) {
-	named, ok := r.TypedPackage("internal/hitl").Types.Scope().Lookup("ExecutionCapability").(*types.TypeName)
-	if !ok {
-		r.Fatalf("internal/hitl.ExecutionCapability is not a type in the typed package")
-	}
-	declared := consts(r, "internal/hitl", func(c *types.Const) bool {
-		return types.Identical(c.Type(), named.Type())
-	})
-	registered := fieldIdentsInSlice(r.Declaration("internal/hitl", "executionCapabilityRegistry").Node, "Capability")
+	declared := typedConsts(r, "internal/hitl", "ExecutionCapability")
+	registered := fieldIdentsInSlice(r, r.Declaration("internal/hitl", "executionCapabilityRegistry").Node, "Capability")
 	r.Expect(len(registered), "executionCapabilityRegistry entries")
 	compareConstRegistrationBothWays(r, "internal/hitl", "executionCapabilityRegistry", declared, registered)
 }
@@ -80,14 +63,8 @@ func executionCapabilitiesAreRegistered(r *invariants.Run) {
 // Every ApprovalTargetKind constant in pkg/api is registered in
 // internal/hitl.approvalTargetRegistry and vice versa.
 func approvalTargetKindsAreRegistered(r *invariants.Run) {
-	named, ok := r.TypedPackage("pkg/api").Types.Scope().Lookup("ApprovalTargetKind").(*types.TypeName)
-	if !ok {
-		r.Fatalf("pkg/api.ApprovalTargetKind is not a type in the typed package")
-	}
-	declared := consts(r, "pkg/api", func(c *types.Const) bool {
-		return types.Identical(c.Type(), named.Type())
-	})
-	registered := fieldIdentsInSlice(r.Declaration("internal/hitl", "approvalTargetRegistry").Node, "Kind")
+	declared := typedConsts(r, "pkg/api", "ApprovalTargetKind")
+	registered := fieldIdentsInSlice(r, r.Declaration("internal/hitl", "approvalTargetRegistry").Node, "Kind")
 	r.Expect(len(registered), "approvalTargetRegistry entries")
 	compareConstRegistrationBothWays(r, "pkg/api", "internal/hitl.approvalTargetRegistry", declared, registered)
 }
@@ -112,7 +89,7 @@ func compareConstRegistrationBothWays(r *invariants.Run, pkgDir, registryName st
 
 // fieldIdentsInSlice extracts identifier values assigned to fieldName inside
 // struct elements of a slice composite literal.
-func fieldIdentsInSlice(node ast.Node, fieldName string) []string {
+func fieldIdentsInSlice(r *invariants.Run, node ast.Node, fieldName string) []string {
 	var out []string
 	ast.Inspect(node, func(n ast.Node) bool {
 		lit, ok := n.(*ast.CompositeLit)
@@ -125,8 +102,10 @@ func fieldIdentsInSlice(node ast.Node, fieldName string) []string {
 		for _, elt := range lit.Elts {
 			item, ok := elt.(*ast.CompositeLit)
 			if !ok {
+				r.ReportAt(elt.Pos(), "expected a registry literal with %s", fieldName)
 				continue
 			}
+			start := len(out)
 			for _, field := range item.Elts {
 				kv, ok := field.(*ast.KeyValueExpr)
 				if !ok {
@@ -142,6 +121,9 @@ func fieldIdentsInSlice(node ast.Node, fieldName string) []string {
 				case *ast.SelectorExpr:
 					out = append(out, val.Sel.Name)
 				}
+			}
+			if len(out) == start {
+				r.ReportAt(item.Pos(), "expected a named constant for %s", fieldName)
 			}
 		}
 		return false

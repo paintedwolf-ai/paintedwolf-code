@@ -56,20 +56,10 @@ func TestApprovalConfigHasContentReflectsAllFields(t *testing.T) {
 }
 
 func TestGrantCategoryConsumersFollowDeclaredSpecs(t *testing.T) {
-	wireCats, err := enumvalues.Of[api.ApprovalGrantCategory]()
+	allCats, err := enumvalues.Of[hitl.ApprovalGrantCategory]()
 	if err != nil {
-		t.Fatalf("enumvalues.Of[ApprovalGrantCategory]: %v", err)
+		t.Fatal(err)
 	}
-	allCats := make([]string, 0, len(wireCats)+4)
-	for _, c := range wireCats {
-		allCats = append(allCats, string(c))
-	}
-	allCats = append(allCats,
-		hitl.ApprovalGrantCategoryCommand,
-		hitl.ApprovalGrantCategorySocketCapability,
-		hitl.ApprovalGrantCategoryControlPlane,
-		hitl.ApprovalGrantCategoryTrustDestination,
-	)
 	g := &RuleApprovalGate{}
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{Tool: "tool"},
@@ -80,13 +70,15 @@ func TestGrantCategoryConsumersFollowDeclaredSpecs(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing spec for %q", cat)
 		}
-		if got := deviceRungCategory(ApprovalCategory(cat)); got != spec.DeviceRungAllowed {
-			t.Errorf("category %q deviceRungCategory = %v, want %v", cat, got, spec.DeviceRungAllowed)
-		}
-		if spec.InternalOnly {
-			if got := durableSlotScope(ApprovalCategory(cat), gate.Reuse{Scope: gate.ScopeDevice}); got == hitl.ApprovalGrantScopeDevice {
-				t.Errorf("internal-only category %q acquired device scope from durableSlotScope", cat)
+		want := hitl.ApprovalGrantScopeProject
+		if spec.DeviceRungAllowed {
+			if spec.WireCategory != api.ApprovalGrantCategory(cat) {
+				t.Errorf("nonpublic category %q allows device scope", cat)
 			}
+			want = hitl.ApprovalGrantScopeDevice
+		}
+		if got := durableSlotScope(ApprovalCategory(cat), gate.Reuse{Shape: gate.ReusePredicate, Scope: gate.ScopeDevice}); got != want {
+			t.Errorf("device request for %q acquired %q, want %q", cat, got, want)
 		}
 		if spec.TypedOverlayMatcher {
 			grant := hitl.ApprovalGrant{
@@ -99,7 +91,7 @@ func TestGrantCategoryConsumersFollowDeclaredSpecs(t *testing.T) {
 		}
 		if spec.StoredInExternalRuntime {
 			grant := hitl.ApprovalGrant{
-				ID:        "g-" + cat,
+				ID:        "g-" + string(cat),
 				Scope:     hitl.ApprovalGrantScopeProject,
 				ProjectID: "proj-1",
 				Predicate: hitl.ApprovalGrantPredicate{Category: cat, Pattern: "1.2.3.4"},
@@ -164,29 +156,6 @@ func TestRealGrantDecisionsAcrossCategoriesAndScopes(t *testing.T) {
 	gateImpl := NewRuleApprovalGate(store, Sources{}).(*RuleApprovalGate)
 	now := time.Now().UTC()
 
-	// 1. Durable slot scope respects DeviceRungAllowed and never upgrades tool or internal-only categories to device.
-	deviceReuse := gate.Reuse{Shape: gate.ReusePredicate, Scope: gate.ScopeDevice}
-	scopeCases := []struct {
-		cat  ApprovalCategory
-		want hitl.ApprovalGrantScope
-	}{
-		{ApprovalCategoryHost, hitl.ApprovalGrantScopeDevice},
-		{ApprovalCategoryPath, hitl.ApprovalGrantScopeDevice},
-		{ApprovalCategoryMCP, hitl.ApprovalGrantScopeDevice},
-		{ApprovalCategoryHostResource, hitl.ApprovalGrantScopeDevice},
-		{ApprovalCategoryTool, hitl.ApprovalGrantScopeProject},
-		{ApprovalCategoryCommand, hitl.ApprovalGrantScopeProject},
-		{ApprovalCategory(hitl.ApprovalGrantCategoryControlPlane), hitl.ApprovalGrantScopeProject},
-		{ApprovalCategory(hitl.ApprovalGrantCategoryTrustDestination), hitl.ApprovalGrantScopeProject},
-		{ApprovalCategory(hitl.ApprovalGrantCategorySocketCapability), hitl.ApprovalGrantScopeProject},
-	}
-	for _, tc := range scopeCases {
-		if got := durableSlotScope(tc.cat, deviceReuse); got != tc.want {
-			t.Errorf("durableSlotScope(%q, device) = %q, want %q", tc.cat, got, tc.want)
-		}
-	}
-
-	// 2. Real ApplyGrant + GrantCovers for chat vs project vs device on ordinary categories.
 	matchingToolAction := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{Tool: "web_search"},
 		Scope:      hitl.ActionScope{ProjectID: "proj-1", SessionID: "chat-1"},
@@ -231,19 +200,25 @@ func TestRealGrantDecisionsAcrossCategoriesAndScopes(t *testing.T) {
 		t.Fatalf("FindGrantByID(host device) = (%+v, %v), want device grant", found, ok)
 	}
 
-	// 3. Non-reusable internal categories cannot acquire chat, project, or device authority.
-	for _, cat := range []string{
-		hitl.ApprovalGrantCategoryCommand,
-		hitl.ApprovalGrantCategoryControlPlane,
-		hitl.ApprovalGrantCategoryTrustDestination,
-	} {
+	categories, err := enumvalues.Of[hitl.ApprovalGrantCategory]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cat := range categories {
+		spec, ok := hitl.ApprovalGrantCategorySpecFor(cat)
+		if !ok {
+			t.Fatalf("missing category %q", cat)
+		}
+		if spec.Reusable {
+			continue
+		}
 		for _, scope := range []hitl.ApprovalGrantScope{
 			hitl.ApprovalGrantScopeChat,
 			hitl.ApprovalGrantScopeProject,
 			hitl.ApprovalGrantScopeDevice,
 		} {
 			applied, err := gateImpl.ApplyGrant(hitl.ApprovalGrant{
-				ID:            "grant-internal-" + cat + "-" + string(scope),
+				ID:            "grant-internal-" + string(cat) + "-" + string(scope),
 				Scope:         scope,
 				ChatSessionID: "chat-1",
 				ProjectID:     "proj-1",

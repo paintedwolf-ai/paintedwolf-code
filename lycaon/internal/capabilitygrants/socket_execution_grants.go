@@ -44,7 +44,7 @@ func socketProjectDayCarrier(task hitl.ApprovalGrantOffer, action hitl.ProposedA
 	day.Grant.ProjectDir = action.Scope.ProjectDir
 	sum := sha256.Sum256([]byte(strings.Join([]string{
 		string(hitl.ApprovalGrantScopeProject),
-		hitl.ApprovalGrantCategorySocketCapability,
+		string(hitl.ApprovalGrantCategorySocketCapability),
 		task.Grant.Predicate.Pattern,
 		action.Scope.ProjectID,
 	}, "\x00")))
@@ -110,7 +110,7 @@ func socketProjectGrantOffer(task hitl.ApprovalGrantOffer, action hitl.ProposedA
 	project.Grant.ExpiresWhen = project.ExpiresWhen
 	sum := sha256.Sum256([]byte(strings.Join([]string{
 		string(hitl.ApprovalGrantScopeProject),
-		hitl.ApprovalGrantCategorySocketCapability,
+		string(hitl.ApprovalGrantCategorySocketCapability),
 		task.Grant.Predicate.Pattern,
 		action.Scope.ProjectID,
 	}, "\x00")))
@@ -132,7 +132,7 @@ func socketProjectAuthorities(
 	for _, socket := range grants {
 		sum := sha256.Sum256([]byte(strings.Join([]string{
 			string(hitl.ApprovalGrantScopeProject),
-			hitl.ApprovalGrantCategorySocketPath,
+			string(hitl.ApprovalGrantCategorySocketPath),
 			socket.ApprovedPath,
 			socket.ResolvedPath,
 			socket.Binding.Key(),
@@ -193,7 +193,7 @@ func socketChatGrantOffer(action hitl.ProposedAction, grants []confine.SocketGra
 	}
 	sum := sha256.Sum256([]byte(strings.Join([]string{
 		string(hitl.ApprovalGrantScopeChat),
-		hitl.ApprovalGrantCategorySocketCapability,
+		string(hitl.ApprovalGrantCategorySocketCapability),
 		confine.SocketPathsDigest(grants),
 		action.Scope.ChatSession(),
 	}, "\x00")))

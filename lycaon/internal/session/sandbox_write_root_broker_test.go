@@ -738,7 +738,7 @@ func assertCrossGatePathAgreementRow(t *testing.T, projectDir, name, grantPath s
 			ProjectID:     projectID,
 			ProjectDir:    projectDir,
 			Predicate: hitl.ApprovalGrantPredicate{
-				Category: string(settings.ApprovalCategoryPath),
+				Category: hitl.ApprovalGrantCategoryPath,
 				Pattern:  grantPath,
 				Path:     &pathgrant.Path{Path: grantPath, Access: pathgrant.AccessWrite, Tree: true},
 			},
@@ -760,7 +760,7 @@ func assertCrossGatePathAgreementRow(t *testing.T, projectDir, name, grantPath s
 			ProjectID:     projectID,
 			ProjectDir:    projectDir,
 			Predicate: hitl.ApprovalGrantPredicate{
-				Category: string(settings.ApprovalCategoryPath),
+				Category: hitl.ApprovalGrantCategoryPath,
 				Pattern:  grantPath,
 			},
 			Witness:   hitl.BoundaryWitness(hitl.Contained{}),

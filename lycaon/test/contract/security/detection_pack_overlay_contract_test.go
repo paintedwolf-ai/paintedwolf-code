@@ -137,7 +137,7 @@ func TestDetectionOverlayNeverAllowsDenyOrSuppress(t *testing.T) {
 		Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: hostAction.Scope.ChatSession(),
 		ProjectDir: hostAction.Scope.ProjectDir, Title: hitl.TitleAllowForThisChat,
 		Coverage: "connections to `api.example.com`", ExpiresWhen: hitl.ExpiresWhenChatDeleted,
-		Predicate: hitl.ApprovalGrantPredicate{Category: string(settings.ApprovalCategoryHost), Pattern: "api.example.com"},
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryHost, Pattern: "api.example.com"},
 		Witness: hitl.ApprovalGrantWitness{
 			FSJailed: hostAction.Execution.Contained.FSJailed, Egress: hostAction.Execution.Contained.Egress,
 		},

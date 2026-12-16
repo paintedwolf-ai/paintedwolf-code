@@ -538,7 +538,7 @@ func autoPathChatGrant(action hitl.ProposedAction, path string, access pathgrant
 		shape = "tree"
 	}
 	raw := strings.Join([]string{
-		string(hitl.ApprovalGrantScopeChat), hitl.ApprovalGrantCategoryPath,
+		string(hitl.ApprovalGrantScopeChat), string(hitl.ApprovalGrantCategoryPath),
 		path, string(access), shape, action.Scope.ChatSession(),
 	}, "\x00")
 	sum := sha256.Sum256([]byte(raw))

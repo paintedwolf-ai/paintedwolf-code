@@ -287,7 +287,7 @@ func (d *DeferredGate) ReleaseRun(chatSessionID string) {
 }
 
 // ReleaseOnceCategory delegates to the sealed inner gate and is a no-op before the seal.
-func (d *DeferredGate) ReleaseOnceCategory(chatSessionID, category string) {
+func (d *DeferredGate) ReleaseOnceCategory(chatSessionID string, category hitl.ApprovalGrantCategory) {
 	if store := d.capabilityStore(); store != nil {
 		store.ReleaseOnceCategory(chatSessionID, category)
 	}

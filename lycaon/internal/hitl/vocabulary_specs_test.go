@@ -44,31 +44,29 @@ func TestExecutionCapabilitySpecsAndElevatedEffects(t *testing.T) {
 	}
 }
 
-func TestApprovalGrantCategorySpecsComplete(t *testing.T) {
-	if len(approvalGrantCategoryRegistry) == 0 {
-		t.Fatal("approvalGrantCategoryRegistry is empty")
-	}
-	for _, entry := range approvalGrantCategoryRegistry {
-		cat := entry.Category
-		spec, ok := ApprovalGrantCategorySpecFor(cat)
-		if !ok || spec.Category != cat {
-			t.Fatalf("ApprovalGrantCategorySpecFor(%q) = (%+v, %v)", cat, spec, ok)
-		}
-		if spec.InternalOnly {
-			if spec.DeviceRungAllowed {
-				t.Errorf("internal-only category %q must not allow device rung", cat)
-			}
-		} else if spec.WireCategory != api.ApprovalGrantCategory(cat) {
-			t.Errorf("public category %q WireCategory = %q, want %q", cat, spec.WireCategory, cat)
-		}
-		grant := ApprovalGrant{Predicate: ApprovalGrantPredicate{Category: cat}}
-		gotEffects := ElevatedGrantEffects(grant)
+func TestGrantEffectsPreserveDeclaredAndRecordedAuthority(t *testing.T) {
+	for _, spec := range approvalGrantCategoryRegistry {
+		recorded := []api.ElevatedAccessEffect{api.ElevatedAccessEffectProcessControl, api.ElevatedAccessEffectProcessControl}
+		grant := ApprovalGrant{Predicate: ApprovalGrantPredicate{Category: spec.Category}, ElevatedEffects: recorded}
 		if spec.ElevatedEffect != "" {
-			if !slices.Equal(gotEffects, []api.ElevatedAccessEffect{spec.ElevatedEffect}) {
-				t.Errorf("%q ElevatedGrantEffects = %v, want [%s]", cat, gotEffects, spec.ElevatedEffect)
+			grant.ElevatedEffects = append(grant.ElevatedEffects, spec.ElevatedEffect)
+		}
+		before := slices.Clone(grant.ElevatedEffects)
+		effects := ElevatedGrantEffects(grant)
+		if err := ValidateElevatedEffects(effects); err != nil {
+			t.Fatalf("%q invalid effects: %v", spec.Category, err)
+		}
+		if !slices.Equal(before, grant.ElevatedEffects) || !slices.IsSorted(effects) || len(slices.Compact(slices.Clone(effects))) != len(effects) {
+			t.Errorf("%q changed recorded effects or returned noncanonical effects %q", spec.Category, effects)
+		}
+		for _, effect := range before {
+			if !slices.Contains(effects, effect) {
+				t.Errorf("%q lost %q", spec.Category, effect)
 			}
-		} else if len(gotEffects) != 0 {
-			t.Errorf("%q ElevatedGrantEffects = %v, want empty", cat, gotEffects)
+		}
+		grant.ElevatedEffects = recorded
+		if !slices.Equal(ElevatedGrantEffects(grant), effects) {
+			t.Errorf("%q fixed effect depends on persisted copy", spec.Category)
 		}
 	}
 }

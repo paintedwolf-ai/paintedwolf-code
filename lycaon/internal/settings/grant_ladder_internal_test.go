@@ -485,7 +485,7 @@ func TestWriteRootGrantOffersDespiteFilesystemPrimary(t *testing.T) {
 	if offers[0].TTLSeconds == 0 || offers[0].Title != hitl.TitleAllowFor1Day {
 		t.Fatalf("first offer = %+v, want the day rung", offers[0])
 	}
-	if offers[0].Grant.Predicate.Category != string(ApprovalCategoryPath) || offers[0].Grant.Predicate.Path == nil {
+	if offers[0].Grant.Predicate.Category != hitl.ApprovalGrantCategoryPath || offers[0].Grant.Predicate.Path == nil {
 		t.Fatalf("day predicate = %+v, want path", offers[0].Grant.Predicate)
 	}
 	if offers[0].Grant.ProjectID != "proj-wr" {
@@ -613,7 +613,7 @@ func TestAbsorbedHostResourceOffersDeviceOnUnobservedChannel(t *testing.T) {
 	})
 	var sawDevice, sawProject, sawTask bool
 	for _, offer := range offers {
-		if offer.Grant.Predicate.Category != string(ApprovalCategoryHostResource) {
+		if offer.Grant.Predicate.Category != hitl.ApprovalGrantCategoryHostResource {
 			continue
 		}
 		if offer.Group != hitl.GroupHostResources {

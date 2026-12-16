@@ -410,7 +410,7 @@ func writeRootGrantCovers(g *RuleApprovalGate, durable []ApprovalGrant, action h
 	tree := confine.ClassifyBlockedWrite(root).Kind == confine.WriteSubjectOrdinary
 	now := time.Now()
 	matches := func(grant hitl.ApprovalGrant) bool {
-		if grant.Predicate.Category != string(ApprovalCategoryPath) || grant.Predicate.Path == nil || grant.Predicate.Path.Access != pathgrant.AccessWrite {
+		if grant.Predicate.Category != hitl.ApprovalGrantCategoryPath || grant.Predicate.Path == nil || grant.Predicate.Path.Access != pathgrant.AccessWrite {
 			return false
 		}
 		if grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) {
@@ -469,7 +469,7 @@ func hostResourceGrantCovers(g *RuleApprovalGate, durable []ApprovalGrant, actio
 }
 
 func hostResourceGrantApplies(grant hitl.ApprovalGrant, action hitl.ProposedAction) bool {
-	if grant.Predicate.Category != string(ApprovalCategoryHostResource) {
+	if grant.Predicate.Category != hitl.ApprovalGrantCategoryHostResource {
 		return false
 	}
 	if grant.ExpiresAt != nil && !grant.ExpiresAt.After(time.Now()) {

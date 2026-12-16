@@ -307,9 +307,9 @@ rules:
 	var ordinary, hostResource *hitl.ApprovalGrantOffer
 	for i := range offers {
 		switch offers[i].Grant.Predicate.Category {
-		case string(settings.ApprovalCategoryTool):
+		case hitl.ApprovalGrantCategoryTool:
 			ordinary = &offers[i]
-		case string(settings.ApprovalCategoryHostResource):
+		case hitl.ApprovalGrantCategoryHostResource:
 			hostResource = &offers[i]
 		}
 	}
@@ -390,7 +390,7 @@ func TestRuleApprovalGateCapabilityLeasesComposeWithoutWidening(t *testing.T) {
 		result, evalErr := approvalGate.Evaluate(context.Background(), action)
 		testutil.FailErr(t, "evaluate "+id, evalErr)
 		offers := approvalGate.GrantOffers(action, result)
-		if len(offers) == 0 || offers[0].Grant.Predicate.Category != string(settings.ApprovalCategoryHostResource) {
+		if len(offers) == 0 || offers[0].Grant.Predicate.Category != hitl.ApprovalGrantCategoryHostResource {
 			t.Fatalf("capability offer for %s = %+v", id, offers)
 		}
 		_, applyErr := approvalGate.ApplyGrant(offers[0].Grant)
@@ -503,7 +503,7 @@ func TestHostResourceDeviceLeaseCoversOtherProject(t *testing.T) {
 	}
 	var device *hitl.ApprovalGrantOffer
 	for _, offer := range approvalGate.GrantOffers(first, result) {
-		if offer.Grant.Predicate.Category == string(settings.ApprovalCategoryHostResource) &&
+		if offer.Grant.Predicate.Category == hitl.ApprovalGrantCategoryHostResource &&
 			offer.Scope == hitl.ApprovalGrantScopeDevice {
 			copy := offer
 			device = &copy
@@ -571,7 +571,7 @@ func TestHostResourceLeaseDoesNotSatisfyToolAsk(t *testing.T) {
 	testutil.FailErr(t, "evaluate", err)
 	var hostResource *hitl.ApprovalGrantOffer
 	for _, offer := range approvalGate.GrantOffers(action, first) {
-		if offer.Grant.Predicate.Category == string(settings.ApprovalCategoryHostResource) &&
+		if offer.Grant.Predicate.Category == hitl.ApprovalGrantCategoryHostResource &&
 			offer.Scope == hitl.ApprovalGrantScopeChat {
 			copy := offer
 			hostResource = &copy

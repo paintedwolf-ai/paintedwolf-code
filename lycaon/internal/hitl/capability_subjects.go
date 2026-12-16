@@ -288,11 +288,11 @@ func ControlPlaneOncePermitKey(identity confine.ControlPlaneInvocation, actionDi
 }
 
 // OnceGrantID derives a deterministic opaque id for a scope=once grant.
-func OnceGrantID(category string, key identitykey.Key) string {
+func OnceGrantID(category ApprovalGrantCategory, key identitykey.Key) string {
 	if key == "" {
 		return ""
 	}
-	sum := sha256.Sum256([]byte("once\x00" + category + "\x00" + key.String()))
+	sum := sha256.Sum256([]byte("once\x00" + string(category) + "\x00" + key.String()))
 	return "grant_once_" + hex.EncodeToString(sum[:8])
 }
 

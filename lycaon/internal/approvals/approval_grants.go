@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
-	"github.com/lycaon/lycaon/internal/settings"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -60,21 +59,21 @@ func ApprovalGrants(grants []hitl.ApprovalGrant) []wire.ApprovalGrant {
 
 func populateGrantSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
 	switch grant.Predicate.Category {
-	case string(settings.ApprovalCategoryPath):
+	case hitl.ApprovalGrantCategoryPath:
 		populatePathSubject(row, grant)
-	case string(settings.ApprovalCategoryLocalPort):
+	case hitl.ApprovalGrantCategoryLocalPort:
 		populateLocalPortSubject(row, grant)
-	case string(settings.ApprovalCategorySocketPath), hitl.ApprovalGrantCategorySocketCapability:
+	case hitl.ApprovalGrantCategorySocketPath, hitl.ApprovalGrantCategorySocketCapability:
 		annotateSocketGrant(row, grant)
 	case hitl.ApprovalGrantCategoryDirectIP:
 		populateDirectIPSubject(row, grant)
-	case string(settings.ApprovalCategoryHost):
+	case hitl.ApprovalGrantCategoryHost:
 		populateHostSubject(row, grant)
 	case hitl.ApprovalGrantCategoryActionSet:
 		populateActionSetSubject(row, grant)
-	case string(settings.ApprovalCategoryHostResource):
+	case hitl.ApprovalGrantCategoryHostResource:
 		populateHostResourceSubject(row, grant)
-	case string(settings.ApprovalCategorySecret), string(settings.ApprovalCategorySecretRedact):
+	case hitl.ApprovalGrantCategorySecret, hitl.ApprovalGrantCategorySecretRedact:
 		populateSecretSubject(row, grant)
 	case hitl.ApprovalGrantCategoryPackageCoordinate:
 		label := fallbackLabel(grant.Predicate.Pattern, grant.Title)
@@ -347,7 +346,6 @@ func secretGrantPattern(count int) string {
 }
 
 func annotateSocketGrant(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
-	row.Category = wire.ApprovalGrantCategorySocketPath
 	approved := strings.TrimSpace(grant.ApprovedPath)
 	resolved := strings.TrimSpace(grant.ResolvedPath)
 	if approved == "" {

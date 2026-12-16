@@ -5,7 +5,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const ApprovalGrantCategoryExecutionCapability = string(api.ApprovalGrantCategoryExecutionCapability)
+const ApprovalGrantCategoryExecutionCapability = ApprovalGrantCategory(api.ApprovalGrantCategoryExecutionCapability)
 
 // ExecutionCapability names a declared execution-boundary capability lease.
 type ExecutionCapability string

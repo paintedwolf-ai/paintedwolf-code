@@ -158,14 +158,14 @@ func assertHostEgressEnforcement(t *testing.T, egressCmd confine.EgressCommand, 
 //
 //nolint:funlen // One revocation checked across every projection it must clear.
 func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
-	for _, category := range []string{
+	for _, category := range []hitl.ApprovalGrantCategory{
 		hitl.ApprovalGrantCategoryPath,
 		hitl.ApprovalGrantCategoryLocalPort,
 		hitl.ApprovalGrantCategorySocketPath,
 		hitl.ApprovalGrantCategoryDirectIP,
 		hitl.ApprovalGrantCategoryHost,
 	} {
-		t.Run(category, func(t *testing.T) {
+		t.Run(string(category), func(t *testing.T) {
 			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 			testutil.FailErr(t, "create approval store", err)
 			gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)

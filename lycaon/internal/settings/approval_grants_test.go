@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/approvals"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -15,13 +16,14 @@ import (
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func durableGrant(category settings.ApprovalCategory, pattern string, scope hitl.ApprovalGrantScope, projectID string) settings.ApprovalGrant {
 	witness := hitl.ApprovalGrantWitness{FSJailed: true, Egress: hitl.ContainedEgressProxy}
 	return settings.ApprovalGrant{
 		GrantedByPersonID: testutil.HostOwner().ID,
-		ID:                hitl.ApprovalGrantID(scope, string(category), pattern, "", projectID, witness, nil),
+		ID:                hitl.ApprovalGrantID(scope, hitl.ApprovalGrantCategory(category), pattern, "", projectID, witness, nil),
 		Scope:             scope, Category: category, Pattern: pattern, ProjectID: projectID,
 		Title: "Allow bounded action", Coverage: pattern, GrantedAt: time.Now().UTC(),
 		ExpiresWhen: "when revoked", ReaskWhen: "security state changes", Witness: witness,
@@ -209,7 +211,7 @@ func TestSocketPathDeviceGrantIsCrossProject(t *testing.T) {
 	witness := hitl.ApprovalGrantWitness{FSJailed: true, Egress: hitl.ContainedEgressProxy}
 	grant := settings.ApprovalGrant{
 		GrantedByPersonID: testutil.HostOwner().ID,
-		ID: hitl.ApprovalGrantID(hitl.ApprovalGrantScopeDevice, string(settings.ApprovalCategorySocketPath),
+		ID: hitl.ApprovalGrantID(hitl.ApprovalGrantScopeDevice, hitl.ApprovalGrantCategorySocketPath,
 			sockPath+"\x00"+resolved, "", "", witness, nil),
 		Scope: hitl.ApprovalGrantScopeDevice, Category: settings.ApprovalCategorySocketPath,
 		Pattern: sockPath, Title: "Allow local service", Coverage: sockPath,
@@ -231,6 +233,25 @@ func TestSocketPathDeviceGrantIsCrossProject(t *testing.T) {
 			t.Fatalf("device socket for %s = %+v", id, got)
 		}
 	}
+	store.Close()
+	reopened, err := settings.NewApprovalStoreAt(global)
+	testutil.FailErr(t, "reopen saved socket", err)
+	defer reopened.Close()
+	gate := settings.NewRuleApprovalGate(reopened, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	defer gate.Close()
+	restored, ok := gate.FindGrantByID(grant.ID)
+	if !ok || restored.Predicate.Category != hitl.ApprovalGrantCategorySocketPath || !restored.Unavailable || len(reopened.SocketPathsForProject("proj-a")) != 0 {
+		t.Fatalf("restored socket %#v", restored)
+	}
+	alias := hitl.ApprovalGrantID(grant.Scope, hitl.ApprovalGrantCategorySocketCapability, sockPath+"\x00"+resolved, "", "", witness, nil)
+	if _, ok := gate.FindGrantByID(alias); ok {
+		t.Fatal("wire projection made a different host key usable")
+	}
+	rows := approvals.ApprovalGrants([]hitl.ApprovalGrant{restored})
+	if len(rows) != 1 || rows[0].ID != grant.ID || rows[0].Category != api.ApprovalGrantCategorySocketPath || !rows[0].Unavailable {
+		t.Fatalf("socket projection after reopen: %+v", rows)
+	}
+
 }
 
 func TestSocketPathProjectGrantStaysInProject(t *testing.T) {
@@ -252,7 +273,7 @@ func TestSocketPathProjectGrantStaysInProject(t *testing.T) {
 	witness := hitl.ApprovalGrantWitness{FSJailed: true, Egress: hitl.ContainedEgressProxy}
 	grant := settings.ApprovalGrant{
 		GrantedByPersonID: testutil.HostOwner().ID,
-		ID: hitl.ApprovalGrantID(hitl.ApprovalGrantScopeProject, string(settings.ApprovalCategorySocketPath),
+		ID: hitl.ApprovalGrantID(hitl.ApprovalGrantScopeProject, hitl.ApprovalGrantCategorySocketPath,
 			sockPath+"\x00"+resolved, "", "proj-a", witness, nil),
 		Scope: hitl.ApprovalGrantScopeProject, Category: settings.ApprovalCategorySocketPath,
 		Pattern: sockPath, ProjectID: "proj-a", Title: "Allow local service", Coverage: sockPath,

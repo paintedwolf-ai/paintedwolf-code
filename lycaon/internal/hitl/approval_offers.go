@@ -21,8 +21,8 @@ const (
 // ApprovalGrantID derives the stable identity of one reusable grant from the
 // facts a lease binds to. Every mint site and Settings row shares it, so an
 // offer, its installed grant, and the ledger name one authority.
-func ApprovalGrantID(scope ApprovalGrantScope, category, pattern, chatSessionID, projectID string, witness ApprovalGrantWitness, exactActions []string) string {
-	raw := strings.Join([]string{string(scope), category, pattern, chatSessionID, projectID,
+func ApprovalGrantID(scope ApprovalGrantScope, category ApprovalGrantCategory, pattern, chatSessionID, projectID string, witness ApprovalGrantWitness, exactActions []string) string {
+	raw := strings.Join([]string{string(scope), string(category), pattern, chatSessionID, projectID,
 		fmt.Sprintf("%t", witness.FSJailed), witness.Egress, witness.RootsDigest,
 		strings.Join(exactActions, "\x1f")}, "\x00")
 	sum := sha256.Sum256([]byte(raw))

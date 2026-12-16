@@ -91,7 +91,7 @@ func agentPolicyGrantCovers(g *RuleApprovalGate, action hitl.ProposedAction, pos
 }
 
 func agentPolicyGrantApplies(grant hitl.ApprovalGrant, action hitl.ProposedAction, posture gate.Posture, surface, file string) bool {
-	if grant.Predicate.Category != string(ApprovalCategoryAgentPolicy) || grant.Scope != hitl.ApprovalGrantScopeChat {
+	if grant.Predicate.Category != hitl.ApprovalGrantCategoryAgentPolicy || grant.Scope != hitl.ApprovalGrantScopeChat {
 		return false
 	}
 	if grant.ExpiresAt != nil && !grant.ExpiresAt.After(time.Now()) {

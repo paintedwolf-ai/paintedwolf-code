@@ -117,7 +117,7 @@ func (s *Grants) HandleCreateApprovalGrant(w http.ResponseWriter, r *http.Reques
 	witness := hitl.ApprovalGrantWitness{FSJailed: true, Egress: hitl.ContainedEgressProxy}
 	id := hitl.ApprovalGrantID(
 		hitl.ApprovalGrantScope(req.Scope),
-		string(settings.ApprovalCategorySocketPath),
+		hitl.ApprovalGrantCategorySocketPath,
 		resolved.ApprovedPath+"\x00"+resolved.ResolvedPath+"\x00"+resolved.Binding.Key(),
 		"",
 		projectID,
@@ -200,7 +200,7 @@ func (s *Grants) createHostGrant(w http.ResponseWriter, r *http.Request, req wir
 	}
 	witness := hitl.ApprovalGrantWitness{FSJailed: true, Egress: hitl.ContainedEgressProxy}
 	persisted := settings.ApprovalGrant{
-		ID:                hitl.ApprovalGrantID(hitl.ApprovalGrantScope(req.Scope), string(settings.ApprovalCategoryHost), pattern, "", projectID, witness, nil),
+		ID:                hitl.ApprovalGrantID(hitl.ApprovalGrantScope(req.Scope), hitl.ApprovalGrantCategoryHost, pattern, "", projectID, witness, nil),
 		Scope:             hitl.ApprovalGrantScope(req.Scope),
 		Category:          settings.ApprovalCategoryHost,
 		Pattern:           pattern,

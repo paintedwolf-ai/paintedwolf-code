@@ -121,7 +121,7 @@ func TestNonHTTPContractCapabilityGrantsCannotSuppressDetection(t *testing.T) {
 		ChatSessionID: action.Scope.ChatSession(), ProjectDir: action.Scope.ProjectDir,
 		Title: hitl.TitleAllowForThisChat, Coverage: "connections to `api.example.com`",
 		ExpiresWhen: hitl.ExpiresWhenChatDeleted,
-		Predicate:   hitl.ApprovalGrantPredicate{Category: string(settings.ApprovalCategoryHost), Pattern: "api.example.com"},
+		Predicate:   hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryHost, Pattern: "api.example.com"},
 		Witness: hitl.ApprovalGrantWitness{
 			FSJailed: action.Execution.Contained.FSJailed, Egress: action.Execution.Contained.Egress,
 		},

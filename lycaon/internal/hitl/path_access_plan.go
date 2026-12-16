@@ -468,7 +468,7 @@ func pathGrantID(action ProposedAction, p pathgrant.Path, scope ApprovalGrantSco
 		shape = "tree"
 	}
 	sum := sha256.Sum256([]byte(strings.Join([]string{
-		string(scope), string(rung), ApprovalGrantCategoryPath, p.Path, string(p.Access), shape,
+		string(scope), string(rung), string(ApprovalGrantCategoryPath), p.Path, string(p.Access), shape,
 		action.Scope.ChatSession(), action.Scope.ProjectID,
 	}, "\x00")))
 	return "grant_" + hex.EncodeToString(sum[:8])
