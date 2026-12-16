@@ -7,6 +7,7 @@ import runpy
 import shutil
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -97,7 +98,8 @@ class CandidateTreeTests(unittest.TestCase):
             shutil.copytree(src, dst)
             (pathlib.Path(dst) / "stray.md").write_text("stray\n")
 
-        with mock.patch.object(wc.shutil, "copytree", drifting):
+        # Replace only the stager's reference; shutil recurses through its own name.
+        with mock.patch.object(wc, "shutil", types.SimpleNamespace(copytree=drifting, rmtree=shutil.rmtree)):
             with self.assertRaisesRegex(ValueError, "drift"):
                 wc.stage(self.tmp / "drift", "stock", "tables")
         self.assertFalse((self.tmp / "drift").exists())
