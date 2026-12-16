@@ -68,7 +68,8 @@ func (w *refObserver) arm(register func(string) addOutcome) {
 	if w.dirs == nil {
 		w.dirs = map[string]struct{}{}
 	}
-	if w.states == nil {
+	initial := w.states == nil
+	if initial {
 		w.states = map[string]refFileState{}
 	}
 	w.mu.Unlock()
@@ -82,7 +83,12 @@ func (w *refObserver) arm(register func(string) addOutcome) {
 			w.mu.Unlock()
 		}
 	}
-	w.seedRefState(repo)
+	// A directory event may replay after a ref write reaches disk but
+	// before its notification arrives. Only the first registration sets
+	// the baseline. Even an unseen path may be a pending creation.
+	if initial {
+		w.seedRefState(repo)
+	}
 }
 
 // discover reports the repository in the root's namespace, so ref
@@ -183,7 +189,7 @@ func (w *refObserver) observe(ctx context.Context, ev fsnotify.Event, register f
 
 func (w *refObserver) seedRefState(repo gitrepo.Repo) {
 	for _, path := range refStateFiles(repo, nil) {
-		w.seedUnseenRef(path)
+		w.rememberRefState(path)
 	}
 }
 
@@ -277,15 +283,10 @@ func refStateFiles(repo gitrepo.Repo, branchDir func(string)) []string {
 	return files
 }
 
-// A replayed .git create can re-arm an existing watch after a write has
-// reached disk but before its event arrives. Preserve the last observation
-// so the pending event or the next reconciliation can detect the change.
-func (w *refObserver) seedUnseenRef(path string) {
+func (w *refObserver) rememberRefState(path string) {
 	state := readRefFileState(path)
 	w.mu.Lock()
-	if _, known := w.states[path]; !known {
-		w.states[path] = state
-	}
+	w.states[path] = state
 	w.mu.Unlock()
 }
 

@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/lycaon/lycaon/internal/sourcescope"
@@ -110,24 +112,96 @@ func TestRefsAreReconciledAfterADroppedEventWindow(t *testing.T) {
 	}
 }
 
-// A recursive stream can deliver a directory creation after the root has
-// already been armed and the next Git operation has reached disk.
-func TestRefWatchReplayedDirectoryPreservesIndexTransition(t *testing.T) {
+// Registration is observationally neutral. For each Git surface, inserting
+// directory replays between the disk change and its delivery must preserve
+// the same notification trace, even if only reconciliation sees the change.
+// The oracle uses bytes written by the test, independent of watcher state.
+func TestRefWatchRegistrationPreservesTransitions(t *testing.T) {
+	for _, surface := range []struct {
+		name string
+		kind Kind
+	}{
+		{"index", IndexChanged},
+		{"HEAD", HeadMoved},
+		{"packed-refs", HeadMoved},
+		{"refs/heads/main", HeadMoved},
+		{"refs/heads/topic", HeadMoved},
+		{"logs/HEAD", HeadMoved},
+	} {
+		for _, delivery := range []string{"event", "resync", "overflow", "error"} {
+			for _, replays := range []int{0, 1, 3} {
+				name := fmt.Sprintf("%s/%s/replays=%d", surface.name, delivery, replays)
+				t.Run(name, func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						checkRefTrace(t, surface.name, surface.kind, delivery, replays)
+					})
+				})
+			}
+		}
+	}
+}
+
+func checkRefTrace(t *testing.T, name string, kind Kind, delivery string, replays int) {
+	t.Helper()
 	f := newGitWatchFixture(t)
-	var changes atomic.Int32
-	t.Cleanup(RegisterObserver(func(_ context.Context, event Event) {
-		if event.ProjectDir == f.root && event.Kind == IndexChanged {
-			changes.Add(1)
+	var got, want []Kind
+	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+		if ev.ProjectDir == f.root && (ev.Kind == HeadMoved || ev.Kind == IndexChanged) {
+			got = append(got, ev.Kind)
 		}
 	}))
-	index := filepath.Join(f.gitDir, "index")
-	for i, content := range []string{"first", "second", "second"} {
-		testutil.FailErr(t, "write index", os.WriteFile(index, []byte(content), 0o600))
-		f.platform.events <- fsnotify.Event{Name: f.gitDir, Op: fsnotify.Create}
-		f.platform.events <- fsnotify.Event{Name: index, Op: fsnotify.Write}
-		f.settle()
-		if got, want := changes.Load(), int32(min(i+1, 2)); got != want {
-			t.Fatalf("index write %d: got %d notifications, want %d", i+1, got, want)
+	path := filepath.Join(f.gitDir, name)
+	previous, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	a, b := strings.Repeat("b", 40)+"\n", strings.Repeat("c", 40)+"\n"
+	contents := []string{a, a, b, a}
+	// Removing HEAD invalidates repository discovery itself.
+	if name != "HEAD" {
+		contents = append(contents, "", a)
+	}
+	for step, next := range contents {
+		op := fsnotify.Write
+		switch {
+		case next == "":
+			op = fsnotify.Remove
+			testutil.FailErr(t, "remove ref", os.Remove(path))
+		default:
+			if len(previous) == 0 {
+				op = fsnotify.Create
+			}
+			testutil.FailErr(t, "write ref", os.WriteFile(path, []byte(next), 0o600))
+		}
+		if next != string(previous) {
+			want = append(want, kind)
+		}
+		previous = []byte(next)
+		for range replays {
+			f.platform.events <- fsnotify.Event{Name: f.gitDir, Op: fsnotify.Create}
+		}
+		event := fsnotify.Event{Name: path, Op: op}
+		switch delivery {
+		case "event":
+			f.platform.events <- event
+		case "resync":
+			f.platform.resync <- struct{}{}
+		case "overflow":
+			f.platform.errors <- fsnotify.ErrEventOverflow
+		case "error":
+			f.platform.errors <- errors.New("stream failed")
+		}
+		for turn := range 2 {
+			f.settle()
+			time.Sleep(2 * refNotifyDebounce)
+			synctest.Wait()
+			if !slices.Equal(got, want) {
+				t.Fatalf("step %d delivery %d: notifications %v, want %v", step, turn, got, want)
+			}
+			if turn == 0 {
+				// Even a late original event after recovery must be quiet.
+				f.platform.events <- event
+			}
 		}
 	}
 }
