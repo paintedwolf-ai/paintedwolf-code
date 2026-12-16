@@ -171,14 +171,16 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 		actionGroup := ""
 		if isWorkerFinished {
 			subject := strings.TrimSpace(kicks.StagedSubject(sessionID))
+			var subjectObserved workeroutcomes.CompletionObservation
 			if subject != "" && subject == observedSubject {
+				subjectObserved = observed
 				itemRenderCtx.DecisionPending = observed.Facts.DecisionPending
 				itemRenderCtx.ObservedWorker = &kick.WorkerObservation{Attempt: observed.Attempt, Decision: observed.Decision}
 				if observed.HasNotice {
 					itemRenderCtx.CompletedResult = observed.Notice
 				}
 			}
-			actionGroup = workerFinishedActionGroup(itemRenderCtx)
+			actionGroup = workerFinishedActionGroup(subjectObserved)
 			if actionGroup != "" && seenWorkerActionGroups[actionGroup] {
 				itemRenderCtx.SuppressGroupAction = true
 			}
@@ -208,13 +210,13 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 // workerFinishedActionGroup classifies one worker-finished kick so mixed wakes
 // preserve distinct required actions (unresolved decisions, pending overlays,
 // and ordinary results) in any order while avoiding duplicate group wrappers.
-func workerFinishedActionGroup(rc kick.CoordinatorKickRenderContext) string {
-	if rc.DecisionPending {
+func workerFinishedActionGroup(observed workeroutcomes.CompletionObservation) string {
+	if observed.Facts.DecisionPending {
 		// Unresolved decisions are never suppressed by sibling kicks.
 		return ""
 	}
-	if disp, _ := rc.CompletedResult["disposition"].(string); strings.TrimSpace(disp) == "pending" {
-		if handle, _ := rc.CompletedResult["result_handle"].(string); strings.TrimSpace(handle) != "" {
+	if observed.Facts.OverlayPending() {
+		if handle, _ := observed.Notice["result_handle"].(string); strings.TrimSpace(handle) != "" {
 			return "overlay:" + strings.TrimSpace(handle)
 		}
 		return "overlay"

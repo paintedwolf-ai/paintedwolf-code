@@ -151,9 +151,6 @@ func buildWakeDedupKey(sessionID, runID string, wake anchor.ID, legID, completin
 	if env.HasWorkerDecision() {
 		outcome += ":decision"
 	}
-	if status, ok := env.Vars["status"].(string); ok && strings.TrimSpace(status) != "" {
-		outcome += ":" + strings.TrimSpace(status)
-	}
 	return wakeDedupKey{
 		owner:   strings.TrimSpace(sessionID),
 		runID:   strings.TrimSpace(runID),
