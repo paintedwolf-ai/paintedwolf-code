@@ -25,7 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-func TestCI03FIFOSubstitutionAtBeforeOpenDoesNotBlockAndRecovers(t *testing.T) {
+func TestCredentialFIFOSubstitutionAtBeforeOpenDoesNotBlockAndRecovers(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
@@ -89,7 +89,7 @@ func TestCI03FIFOSubstitutionAtBeforeOpenDoesNotBlockAndRecovers(t *testing.T) {
 	}
 }
 
-func TestCI03NestedDeniedCandidateRetainsFullRelativeProbePath(t *testing.T) {
+func TestCredentialNestedDeniedCandidateRetainsFullRelativeProbePath(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
@@ -175,7 +175,7 @@ func TestCI03NestedDeniedCandidateRetainsFullRelativeProbePath(t *testing.T) {
 
 // The harness backstop guards these synchronous calls. There is deliberately
 // no FIFO writer and no elapsed-time assertion.
-func TestCI03DirectoryFIFOSubstitutionAfterLstat(t *testing.T) {
+func TestCredentialDirectoryFIFOSubstitutionAfterLstat(t *testing.T) {
 	base := t.TempDir()
 	path := filepath.Join(base, "child")
 	moved := filepath.Join(base, "original")

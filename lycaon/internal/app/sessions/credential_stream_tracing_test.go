@@ -26,7 +26,7 @@ type dualStreamSeamFixture struct {
 	unregBlocker func()
 	mu           sync.Mutex
 	records      []credentialStepRecord
-	logs         *ci01LogCapture
+	logs         *incidentLogCapture
 }
 
 func newDualStreamSeamFixture(t *testing.T) *dualStreamSeamFixture {
@@ -131,13 +131,13 @@ func (f *dualStreamSeamFixture) assertPublicationWaitRecord(t *testing.T) {
 	t.Fatal("missing credential publication_wait step record")
 }
 
-func TestCI00CI01CredentialPublicationWaitTracing(t *testing.T) {
+func TestCredentialPublicationWaitTracing(t *testing.T) {
 	f := newDualStreamSeamFixture(t)
 	f.exerciseHeldPublicationWait(t)
 	f.assertPublicationWaitRecord(t)
 }
 
-func TestCI00CI01NativeBoundaryRotationTracing(t *testing.T) {
+func TestCredentialNativeBoundaryRotationTracing(t *testing.T) {
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
 	buildDir := filepath.Join(root, "build")

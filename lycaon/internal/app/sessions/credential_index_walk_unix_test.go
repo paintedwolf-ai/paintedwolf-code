@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestCI03WalkDirectoryAdmission(t *testing.T) {
+func TestCredentialWalkDirectoryAdmission(t *testing.T) {
 	for _, mode := range []string{"native", "no-lease", "cancel", "replace-before-use"} {
 		t.Run(mode, func(t *testing.T) {
 			files := credentialFilesFixture(t)
@@ -87,7 +87,7 @@ func TestCI03WalkDirectoryAdmission(t *testing.T) {
 	}
 }
 
-func TestCI03WalkChildSubstitution(t *testing.T) {
+func TestCredentialWalkChildSubstitution(t *testing.T) {
 	for _, mode := range []string{"fifo", "symlink", "directory", "leaf"} {
 		t.Run(mode, func(t *testing.T) {
 			base := t.TempDir()

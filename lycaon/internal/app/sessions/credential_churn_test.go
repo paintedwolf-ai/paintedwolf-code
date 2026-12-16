@@ -39,7 +39,7 @@ import (
 
 // Create one immutable matcher configuration before indexing or starting
 // providers. Stream lifecycle logging may overlap setup of the next recipient.
-func ci06CredentialRuntime(t *testing.T) (*credentialFiles, *security.Runtime) {
+func coverageCredentialRuntime(t *testing.T) (*credentialFiles, *security.Runtime) {
 	t.Helper()
 	files := credentialFilesFixture(t)
 	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
@@ -52,7 +52,7 @@ func ci06CredentialRuntime(t *testing.T) (*credentialFiles, *security.Runtime) {
 	return files, rt
 }
 
-func ci06ModelScreen(rt *security.Runtime, ask secretmatch.AskFunc) *llm.ModelSecretScreen {
+func coverageModelScreen(rt *security.Runtime, ask secretmatch.AskFunc) *llm.ModelSecretScreen {
 	if ask == nil {
 		ask = func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
 			return secretmatch.Resolution{Decision: secretmatch.SendRedacted}, nil
@@ -67,7 +67,7 @@ func ci06ModelScreen(rt *security.Runtime, ask secretmatch.AskFunc) *llm.ModelSe
 	return screen
 }
 
-func buildCI06ScreenedAnthropicProvider(
+func buildCoverageScreenedAnthropicProvider(
 	t *testing.T,
 	baseURL string,
 	rt *security.Runtime,
@@ -83,7 +83,7 @@ func buildCI06ScreenedAnthropicProvider(
 	if disableCache {
 		raw.WithPromptCache(providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheNone})
 	}
-	screen := ci06ModelScreen(rt, ask)
+	screen := coverageModelScreen(rt, ask)
 	catalog, err := llm.NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.json"))
 	testutil.FailErr(t, "open provider catalog", err)
 	reg, err := llm.NewRegistry(t.Context(), catalog, nil, nil)
@@ -95,7 +95,7 @@ func buildCI06ScreenedAnthropicProvider(
 	return p
 }
 
-func buildCI06PromptLoopDeps(provider modelcall.Provider) promptloop.PromptLoopDeps {
+func buildCoveragePromptLoopDeps(provider modelcall.Provider) promptloop.PromptLoopDeps {
 	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 	return promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
@@ -109,9 +109,9 @@ func buildCI06PromptLoopDeps(provider modelcall.Provider) promptloop.PromptLoopD
 			},
 		},
 		Model: promptloop.ModelDeps{
-			LLM: &ci01RoutingClient{provider: provider, model: "claude-opus-4-7"},
+			LLM: &incidentRoutingClient{provider: provider, model: "claude-opus-4-7"},
 			FitRequest: func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
-				return histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
+				return histSvc.FitRequest(ctx, s, h, req, incidentBudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
 					return modelcall.RequestBudget{Window: 200000, Input: 256, Output: 1024, Headroom: 512}
 				}), nil)
 			},
@@ -123,20 +123,20 @@ func buildCI06PromptLoopDeps(provider modelcall.Provider) promptloop.PromptLoopD
 	}
 }
 
-type ci06ChurnMode struct {
+type coverageChurnMode struct {
 	name              string
 	simulatedCoverage bool
 	causal            bool
 	structuralChurn   bool
 }
 
-type ci06PubSnapshot struct {
+type coveragePubSnapshot struct {
 	fsContent int64
 	fsStruct  int64
 	observed  int64
 }
 
-type ci06WriterHandle struct {
+type coverageWriterHandle struct {
 	stop            func()
 	waitStopped     func(t *testing.T)
 	triggerCausal   func()
@@ -149,15 +149,15 @@ type ci06WriterHandle struct {
 	err             error
 }
 
-func (w *ci06WriterHandle) snapshot() ci06PubSnapshot {
-	return ci06PubSnapshot{
+func (w *coverageWriterHandle) snapshot() coveragePubSnapshot {
+	return coveragePubSnapshot{
 		fsContent: w.fsContentWrites.Load(),
 		fsStruct:  w.fsStructuralOps.Load(),
 		observed:  w.observedEvents.Load(),
 	}
 }
 
-func (w *ci06WriterHandle) publishAndAwaitCausal(structural bool, timeout time.Duration) bool {
+func (w *coverageWriterHandle) publishAndAwaitCausal(structural bool, timeout time.Duration) bool {
 	before := w.snapshot()
 	w.triggerCausal()
 	hangGuard := time.After(timeout)
@@ -174,7 +174,7 @@ func (w *ci06WriterHandle) publishAndAwaitCausal(structural bool, timeout time.D
 	}
 }
 
-func (w *ci06WriterHandle) setErr(err error) {
+func (w *coverageWriterHandle) setErr(err error) {
 	if err == nil {
 		return
 	}
@@ -185,7 +185,7 @@ func (w *ci06WriterHandle) setErr(err error) {
 	w.errMu.Unlock()
 }
 
-func (w *ci06WriterHandle) checkErr(t *testing.T) {
+func (w *coverageWriterHandle) checkErr(t *testing.T) {
 	t.Helper()
 	w.errMu.Lock()
 	err := w.err
@@ -193,19 +193,19 @@ func (w *ci06WriterHandle) checkErr(t *testing.T) {
 	testutil.FailErr(t, "unrelated writer filesystem operations", err)
 }
 
-// startCI06MovingTreeWriter continuously writes content-only edits (and
+// startCoverageMovingTreeWriter continuously writes content-only edits (and
 // optionally create/rename/delete of unrelated siblings) without stopping for a
 // quiet interval until stop() is called after HTTP write and command execution.
 // In causal mode, no periodic ticker is used; each publication is triggered
 // causally from reconciliation progress through dispatch.
-func startCI06MovingTreeWriter(t *testing.T, rootDir string, mode ci06ChurnMode) *ci06WriterHandle {
+func startCoverageMovingTreeWriter(t *testing.T, rootDir string, mode coverageChurnMode) *coverageWriterHandle {
 	t.Helper()
 	stopCh := make(chan struct{})
 	doneCh := make(chan struct{})
 	readyCh := make(chan struct{})
 	causalCh := make(chan struct{}, 1)
 	var readyOnce sync.Once
-	h := &ci06WriterHandle{
+	h := &coverageWriterHandle{
 		obsNotify: make(chan struct{}, 1),
 		stop:      sync.OnceFunc(func() { close(stopCh) }),
 		waitStopped: func(t *testing.T) {
@@ -315,7 +315,7 @@ func startCI06MovingTreeWriter(t *testing.T, rootDir string, mode ci06ChurnMode)
 	return h
 }
 
-func assertCI06NoLogLeakage(t *testing.T, logs *ci01LogCapture, rootDir string, secrets ...string) {
+func assertCoverageNoLogLeakage(t *testing.T, logs *incidentLogCapture, rootDir string, secrets ...string) {
 	t.Helper()
 	for idx, rec := range logs.records(t) {
 		fullRaw, _ := json.Marshal(rec)
@@ -350,7 +350,7 @@ func assertCI06NoLogLeakage(t *testing.T, logs *ci01LogCapture, rootDir string, 
 	}
 }
 
-func runCI06A10WarmReuseAndPolicyControls(
+func runCoverageWarmReuseAndPolicyControls(
 	t *testing.T,
 	rt *security.Runtime,
 	sess *api.Session,
@@ -363,7 +363,7 @@ func runCI06A10WarmReuseAndPolicyControls(
 	t.Helper()
 	beforeWarmScans := scanCalls.Load()
 	_, err := promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
-		SessionID: sess.ID, Session: sess, TurnID: "turn-ci06-warm", AttemptID: "att-2",
+		SessionID: sess.ID, Session: sess, TurnID: "turn-coverage-warm", AttemptID: "att-2",
 		History:   []api.Message{{ID: "u2", Role: api.MessageRoleUser, Content: "Warm unchanged follow-up"}},
 		ProfileID: "explore_readonly",
 		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
@@ -384,7 +384,7 @@ func runCI06A10WarmReuseAndPolicyControls(
 		t.Fatalf("recorder counts: coord=%d util=%d, want 2 and 1", coordCount.Load(), utilCount.Load())
 	}
 
-	denyProvider := buildCI06ScreenedAnthropicProvider(t, coordSrvURL, rt, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
+	denyProvider := buildCoverageScreenedAnthropicProvider(t, coordSrvURL, rt, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
 		return secretmatch.Resolution{Decision: secretmatch.Withhold}, nil
 	}, true)
 	beforeDeny := coordCount.Load()
@@ -400,7 +400,7 @@ func runCI06A10WarmReuseAndPolicyControls(
 		t.Fatalf("denied request reached HTTP recorder: before=%d after=%d", beforeDeny, coordCount.Load())
 	}
 
-	allowProvider := buildCI06ScreenedAnthropicProvider(t, coordSrvURL, rt, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
+	allowProvider := buildCoverageScreenedAnthropicProvider(t, coordSrvURL, rt, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
 		return secretmatch.Resolution{Decision: secretmatch.SendUnchanged}, nil
 	}, true)
 	_, allowErr := allowProvider.Complete(t.Context(), modelcall.CompletionRequest{
@@ -418,19 +418,17 @@ func runCI06A10WarmReuseAndPolicyControls(
 	}
 }
 
-// TestCI06JoinedA4A10CoordinatorAndCommandUnderChurn verifies A4 + A10
-// deterministically using explicit churn steps, held work, counters, and frozen
-// recipient snapshots (zero real-time tickers or elapsed-time pass/fail gates).
-// Real 80ms cadence workloads and 5s dispatch budgets live in the separate
-// dedicated-host qualification harness and coordination/a4-report.md.
-func TestCI06JoinedA4A10CoordinatorAndCommandUnderChurn(t *testing.T) {
-	modes := []ci06ChurnMode{
+// TestCredentialJoinedCoordinatorAndCommandUnderChurn verifies coordinator and
+// command recipients under active churn using explicit churn steps, held work,
+// counters and frozen recipient snapshots, with no real-time gates.
+func TestCredentialJoinedCoordinatorAndCommandUnderChurn(t *testing.T) {
+	modes := []coverageChurnMode{
 		{name: "deterministic-content-only-churn", simulatedCoverage: true, causal: true, structuralChurn: false},
 		{name: "deterministic-structural-and-content-churn", simulatedCoverage: true, causal: true, structuralChurn: true},
 	}
 	for _, mode := range modes {
 		t.Run(mode.name, func(t *testing.T) {
-			runCI06JoinedA4A10Subtest(t, mode)
+			runCoverageJoinedSubtest(t, mode)
 		})
 	}
 }
@@ -444,14 +442,14 @@ func awaitClosedBounded(t *testing.T, label string, ch <-chan struct{}, timeout 
 	}
 }
 
-func assertCI06StrictOrder(t *testing.T, label string, beforeSeq, afterSeq int64) {
+func assertCoverageStrictOrder(t *testing.T, label string, beforeSeq, afterSeq int64) {
 	t.Helper()
 	if beforeSeq <= 0 || afterSeq <= 0 || afterSeq <= beforeSeq {
 		t.Fatalf("%s violated strict causal order: before_seq=%d after_seq=%d", label, beforeSeq, afterSeq)
 	}
 }
 
-func awaitCI06WriterProgress(t *testing.T, label string, writer *ci06WriterHandle, mode ci06ChurnMode, beforeFS, beforeStruct, beforeObs int64) {
+func awaitCoverageWriterProgress(t *testing.T, label string, writer *coverageWriterHandle, mode coverageChurnMode, beforeFS, beforeStruct, beforeObs int64) {
 	t.Helper()
 	if mode.causal {
 		writer.triggerCausal()
@@ -463,22 +461,22 @@ func awaitCI06WriterProgress(t *testing.T, label string, writer *ci06WriterHandl
 	})
 }
 
-func assertCI06FrozenOverlap(t *testing.T, label string, before, atRecipient ci06PubSnapshot, structural bool) {
+func assertCoverageFrozenOverlap(t *testing.T, label string, before, atRecipient coveragePubSnapshot, structural bool) {
 	t.Helper()
 	if atRecipient.fsContent <= before.fsContent || (structural && atRecipient.fsStruct <= before.fsStruct) || atRecipient.observed <= before.observed {
 		t.Fatalf("%s frozen recipient snapshot did not advance past release baseline: before=%+v atRecipient=%+v", label, before, atRecipient)
 	}
 }
 
-func runCI06CoordTurnUnderChurn(
+func runCoverageCoordTurnUnderChurn(
 	t *testing.T,
 	sess *api.Session,
 	deps promptloop.PromptLoopDeps,
-	writer *ci06WriterHandle,
-	mode ci06ChurnMode,
+	writer *coverageWriterHandle,
+	mode coverageChurnMode,
 	atBaseline <-chan struct{},
 	releaseBaseline func(),
-	getFirstHTTP func() (string, int64, ci06PubSnapshot),
+	getFirstHTTP func() (string, int64, coveragePubSnapshot),
 	getBaselineCommitSeq func() int64,
 	diagState func() string,
 ) {
@@ -486,7 +484,7 @@ func runCI06CoordTurnUnderChurn(
 	coordDone := make(chan error, 1)
 	go func() {
 		_, err := promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
-			SessionID: sess.ID, Session: sess, TurnID: "turn-ci06-1", AttemptID: "att-1",
+			SessionID: sess.ID, Session: sess, TurnID: "turn-coverage-1", AttemptID: "att-1",
 			History:   []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Status check with synthetic secret synthetic-value-a-9901 in prompt."}},
 			ProfileID: "explore_readonly",
 			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
@@ -494,7 +492,7 @@ func runCI06CoordTurnUnderChurn(
 		coordDone <- err
 	}()
 	awaitClosedBounded(t, "baseline scan active during coordinator admission", atBaseline, 15*time.Second)
-	awaitCI06WriterProgress(t, "writer fs edits and observed events during coordinator admission", writer, mode,
+	awaitCoverageWriterProgress(t, "writer fs edits and observed events during coordinator admission", writer, mode,
 		writer.fsContentWrites.Load(), writer.fsStructuralOps.Load(), writer.observedEvents.Load())
 	releaseSnap := writer.snapshot()
 	releaseBaseline()
@@ -506,26 +504,26 @@ func runCI06CoordTurnUnderChurn(
 	}
 
 	firstBody, httpSeq, httpPubSnap := getFirstHTTP()
-	assertCI06StrictOrder(t, "coordinator commit -> HTTP recipient", getBaselineCommitSeq(), httpSeq)
+	assertCoverageStrictOrder(t, "coordinator commit -> HTTP recipient", getBaselineCommitSeq(), httpSeq)
 	if mode.causal {
-		assertCI06FrozenOverlap(t, "coordinator HTTP recipient", releaseSnap, httpPubSnap, mode.structuralChurn)
+		assertCoverageFrozenOverlap(t, "coordinator HTTP recipient", releaseSnap, httpPubSnap, mode.structuralChurn)
 	}
 	if strings.Contains(firstBody, "synthetic-value-a-9901") || !strings.Contains(firstBody, "Status check") || strings.Contains(firstBody, `"cache_control"`) {
 		t.Fatalf("final serialized HTTP screening/cache check failed")
 	}
 }
 
-func runCI06CmdProbeUnderChurn(
+func runCoverageCmdProbeUnderChurn(
 	t *testing.T,
 	f *programtest.Fixture,
 	rootDir string,
-	writer *ci06WriterHandle,
-	mode ci06ChurnMode,
+	writer *coverageWriterHandle,
+	mode coverageChurnMode,
 	orderSeq *atomic.Int64,
 	cmdHoldArmed, cmdHoldReleased *atomic.Bool,
 	atCmdHold, cmdEnteredAwait <-chan struct{},
 	releaseCmdHold func(),
-	getCmdExec func() (int64, ci06PubSnapshot),
+	getCmdExec func() (int64, coveragePubSnapshot),
 	getCmdCommitSeq func() int64,
 ) {
 	t.Helper()
@@ -558,7 +556,7 @@ func runCI06CmdProbeUnderChurn(
 	case <-time.After(5 * time.Second):
 		t.Fatal("programtest command did not reach CredentialFiles.Await within timeout")
 	}
-	awaitCI06WriterProgress(t, "writer fs edits and observed events inside command admission window", writer, mode,
+	awaitCoverageWriterProgress(t, "writer fs edits and observed events inside command admission window", writer, mode,
 		writer.fsContentWrites.Load(), writer.fsStructuralOps.Load(), writer.observedEvents.Load())
 	releaseSnap := writer.snapshot()
 	cmdHoldReleased.Store(true)
@@ -576,14 +574,14 @@ func runCI06CmdProbeUnderChurn(
 	}
 	execSeq, execPubSnap := getCmdExec()
 	cCommitSeq := getCmdCommitSeq()
-	assertCI06StrictOrder(t, "command commit -> handler entry", cCommitSeq, execSeq)
-	assertCI06StrictOrder(t, "command handler entry -> result receipt", execSeq, cmdResultSeq)
+	assertCoverageStrictOrder(t, "command commit -> handler entry", cCommitSeq, execSeq)
+	assertCoverageStrictOrder(t, "command handler entry -> result receipt", execSeq, cmdResultSeq)
 	if mode.causal {
-		assertCI06FrozenOverlap(t, "command handler entry", releaseSnap, execPubSnap, mode.structuralChurn)
+		assertCoverageFrozenOverlap(t, "command handler entry", releaseSnap, execPubSnap, mode.structuralChurn)
 	}
 }
 
-func setupCI06A4Fixture(t *testing.T, mode ci06ChurnMode) (*programtest.Fixture, string, *credentialFiles, *security.Runtime, *ci01LogCapture) {
+func setupCoverageFixture(t *testing.T, mode coverageChurnMode) (*programtest.Fixture, string, *credentialFiles, *security.Runtime, *incidentLogCapture) {
 	t.Helper()
 	repochangetest.Acquire(t)
 	if mode.simulatedCoverage {
@@ -596,7 +594,7 @@ func setupCI06A4Fixture(t *testing.T, mode ci06ChurnMode) (*programtest.Fixture,
 	rootDir := gitrepo.CanonicalDir(f.Dir)
 	buildEightDirFixture(t, rootDir)
 
-	files, rt := ci06CredentialRuntime(t)
+	files, rt := coverageCredentialRuntime(t)
 	testutil.FailErr(t, "attach programtest root", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
 		ID: "r1", ProjectID: "proj-1", Path: rootDir, Label: "root", IsPrimary: 1, AddedAt: "2026-01-01T00:00:00Z", Kind: "attached",
 	}))
@@ -621,7 +619,7 @@ func setupCI06A4Fixture(t *testing.T, mode ci06ChurnMode) (*programtest.Fixture,
 	return f, rootDir, files, rt, logs
 }
 
-func ci06DiagState(files *credentialFiles, rootDir string) string {
+func coverageDiagState(files *credentialFiles, rootDir string) string {
 	cov := files.index.sampleCoverage(rootDir)
 	counts := rootCounters(files, "proj-1", "r1")
 	files.index.mu.Lock()
@@ -640,17 +638,17 @@ func ci06DiagState(files *credentialFiles, rootDir string) string {
 	return s
 }
 
-func registerCI06A4Command(
+func registerCoverageCommand(
 	t *testing.T,
 	f *programtest.Fixture,
 	files *credentialFiles,
 	orderSeq *atomic.Int64,
-	writerPtr **ci06WriterHandle,
-) (<-chan struct{}, func() (int64, ci06PubSnapshot)) {
+	writerPtr **coverageWriterHandle,
+) (<-chan struct{}, func() (int64, coveragePubSnapshot)) {
 	t.Helper()
 	var cmdExecMu sync.Mutex
 	var cmdExecSeq int64
-	var cmdExecPubSnap ci06PubSnapshot
+	var cmdExecPubSnap coveragePubSnapshot
 	testutil.FailErr(t, "register command on executor registry", f.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 		cmdExecMu.Lock()
 		if cmdExecSeq == 0 {
@@ -676,25 +674,25 @@ func registerCI06A4Command(
 		tc.Identity.ProjectID = "proj-1"
 		tc.Effects.CredentialFiles = cmdFiles
 	}
-	return cmdEnteredAwait, func() (int64, ci06PubSnapshot) {
+	return cmdEnteredAwait, func() (int64, coveragePubSnapshot) {
 		cmdExecMu.Lock()
 		defer cmdExecMu.Unlock()
 		return cmdExecSeq, cmdExecPubSnap
 	}
 }
 
-func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
-	f, rootDir, files, rt, logs := setupCI06A4Fixture(t, mode)
+func runCoverageJoinedSubtest(t *testing.T, mode coverageChurnMode) {
+	f, rootDir, files, rt, logs := setupCoverageFixture(t, mode)
 
 	var orderSeq atomic.Int64
-	var writer *ci06WriterHandle
-	cmdEnteredAwait, getCmdExec := registerCI06A4Command(t, f, files, &orderSeq, &writer)
+	var writer *coverageWriterHandle
+	cmdEnteredAwait, getCmdExec := registerCoverageCommand(t, f, files, &orderSeq, &writer)
 
 	var bodyMu sync.Mutex
 	var recordedBodies []string
 	var firstHTTPSeq int64
-	var firstHTTPPubSnap ci06PubSnapshot
-	coordSrv, coordCount := startCI04AnthropicBodyRecorder(t, func(body string) {
+	var firstHTTPPubSnap coveragePubSnapshot
+	coordSrv, coordCount := startForegroundAnthropicBodyRecorder(t, func(body string) {
 		bodyMu.Lock()
 		if len(recordedBodies) == 0 {
 			firstHTTPSeq = orderSeq.Add(1)
@@ -706,8 +704,8 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 		bodyMu.Unlock()
 	})
 	utilSrv, utilCount := startUtilityRecorder(t, nil)
-	coordProvider := buildCI06ScreenedAnthropicProvider(t, coordSrv.URL, rt, nil, true)
-	utilProvider := buildCI06ScreenedAnthropicProvider(t, utilSrv.URL, rt, nil, true)
+	coordProvider := buildCoverageScreenedAnthropicProvider(t, coordSrv.URL, rt, nil, true)
+	utilProvider := buildCoverageScreenedAnthropicProvider(t, utilSrv.URL, rt, nil, true)
 
 	if !mode.simulatedCoverage {
 		unreg := repochange.RegisterCredentialRoot(t.Context(), rootDir)
@@ -717,7 +715,7 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 		})
 	}
 
-	writer = startCI06MovingTreeWriter(t, rootDir, mode)
+	writer = startCoverageMovingTreeWriter(t, rootDir, mode)
 	atBaseline, releaseBaselineCh := make(chan struct{}), make(chan struct{})
 	releaseBaseline := sync.OnceFunc(func() { close(releaseBaselineCh) })
 	t.Cleanup(releaseBaseline)
@@ -779,11 +777,11 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 		}
 	}
 
-	sess := &api.Session{ID: "sess-ci06-" + mode.name, ProjectID: "proj-1", WorkspacePath: rootDir, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild}
-	deps := buildCI06PromptLoopDeps(coordProvider)
+	sess := &api.Session{ID: "sess-coverage-" + mode.name, ProjectID: "proj-1", WorkspacePath: rootDir, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild}
+	deps := buildCoveragePromptLoopDeps(coordProvider)
 
-	runCI06CoordTurnUnderChurn(t, sess, deps, writer, mode, atBaseline, releaseBaseline,
-		func() (string, int64, ci06PubSnapshot) {
+	runCoverageCoordTurnUnderChurn(t, sess, deps, writer, mode, atBaseline, releaseBaseline,
+		func() (string, int64, coveragePubSnapshot) {
 			bodyMu.Lock()
 			defer bodyMu.Unlock()
 			if len(recordedBodies) != 1 {
@@ -799,9 +797,9 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 			}
 			return baselineCommitSeq
 		},
-		func() string { return ci06DiagState(files, rootDir) },
+		func() string { return coverageDiagState(files, rootDir) },
 	)
-	runCI06CmdProbeUnderChurn(t, f, rootDir, writer, mode, &orderSeq, &cmdHoldArmed, &cmdHoldReleased, atCmdHold, cmdEnteredAwait, releaseCmdHold,
+	runCoverageCmdProbeUnderChurn(t, f, rootDir, writer, mode, &orderSeq, &cmdHoldArmed, &cmdHoldReleased, atCmdHold, cmdEnteredAwait, releaseCmdHold,
 		getCmdExec,
 		func() int64 {
 			stepMu.Lock()
@@ -821,16 +819,16 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 	testutil.FailErr(t, "settle after churn", awaitCredentials(t.Context(), files))
 	counters := rootCounters(files, "proj-1", "r1")
 	if counters.Passes != 1 || counters.Epoch <= counters.ValidatedEpoch {
-		t.Fatalf("A4(%s) counters = %+v, want passes=1 and churn committed after the baseline", mode.name, counters)
+		t.Fatalf("churn(%s) counters = %+v, want passes=1 and churn committed after the baseline", mode.name, counters)
 	}
 	if !mode.simulatedCoverage && (counters.TotalDirectories < 8 || counters.TotalDirectories > 10 || counters.TotalCandidateOpens != 3) {
-		t.Fatalf("A4(%s) real-coverage walk counts = dirs:%d cands:%d, want baseline 8 dirs (+ targeted worktrees/b probe <=10) and 3 candidate opens", mode.name, counters.TotalDirectories, counters.TotalCandidateOpens)
+		t.Fatalf("churn(%s) real-coverage walk counts = dirs:%d cands:%d, want baseline 8 dirs (+ targeted worktrees/b probe <=10) and 3 candidate opens", mode.name, counters.TotalDirectories, counters.TotalCandidateOpens)
 	}
 
-	runCI06A10WarmReuseAndPolicyControls(t, rt, sess, deps, coordSrv.URL, coordCount, utilCount, &scanCalls, utilProvider, func() string {
+	runCoverageWarmReuseAndPolicyControls(t, rt, sess, deps, coordSrv.URL, coordCount, utilCount, &scanCalls, utilProvider, func() string {
 		bodyMu.Lock()
 		defer bodyMu.Unlock()
 		return recordedBodies[len(recordedBodies)-1]
 	})
-	assertCI06NoLogLeakage(t, logs, rootDir, "synthetic-value-a-9901", "synthetic-value-b-9901", "synthetic-value-c-9901")
+	assertCoverageNoLogLeakage(t, logs, rootDir, "synthetic-value-a-9901", "synthetic-value-b-9901", "synthetic-value-c-9901")
 }

@@ -26,7 +26,7 @@ func rootPasses(t *testing.T, files *credentialFiles, projectID, rootID string) 
 	return root.passes
 }
 
-func startCI02Fixture(t *testing.T) (*credentialFiles, string, func()) {
+func startOpeningFixture(t *testing.T) (*credentialFiles, string, func()) {
 	t.Helper()
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
@@ -46,11 +46,11 @@ func startCI02Fixture(t *testing.T) (*credentialFiles, string, func()) {
 // Deterministic exact-one-baseline control under continuous synthetic coverage:
 // with zero post-bind native writes, cold startup completes in exactly 1 full pass
 // and a subsequent proven pure opening advances the epoch with 0 enumerations.
-func runCI02DeterministicExactOneBaselineControl(t *testing.T) {
+func runOpeningDeterministicExactOneBaselineControl(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
-	testutil.FailErr(t, "write .env before watch start", os.WriteFile(filepath.Join(root, ".env"), []byte("API_KEY=ci02-det-init-1111\n"), 0o600))
+	testutil.FailErr(t, "write .env before watch start", os.WriteFile(filepath.Join(root, ".env"), []byte("API_KEY=opening-det-init-1111\n"), 0o600))
 	openedEp := repochange.Advance(root)
 	files.index.register = func(context.Context, string) func() { return func() {} }
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
@@ -113,23 +113,23 @@ func runCI02DeterministicExactOneBaselineControl(t *testing.T) {
 
 	// The same covered generation still needs a targeted read for an
 	// actual content rotation, with no second full enumeration.
-	testutil.FailErr(t, "rotate fixture", os.WriteFile(filepath.Join(root, ".env"), []byte("API_KEY=ci02-det-rotated-2222\n"), 0o600))
+	testutil.FailErr(t, "rotate fixture", os.WriteFile(filepath.Join(root, ".env"), []byte("API_KEY=opening-det-rotated-2222\n"), 0o600))
 	repochange.Notify(t.Context(), repochange.Event{
 		ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
 		Changes: []repochange.WorktreeChange{{Path: ".env", Kind: repochange.WorktreeChangeContent}},
 	})
 	testutil.FailErr(t, "admit after rotation", awaitCredentials(t.Context(), files))
 	active := activeCredentialSecrets(files, "proj-1")
-	if rootPasses(t, files, "proj-1", "r1") != 1 || !active["ci02-det-rotated-2222"] || active["ci02-det-init-1111"] {
+	if rootPasses(t, files, "proj-1", "r1") != 1 || !active["opening-det-rotated-2222"] || active["opening-det-init-1111"] {
 		t.Fatal("covered opening and rotation did not preserve one baseline and current evidence")
 	}
 }
 
-// A2: A proven pure opening resync on the same continuously covered watcher
+// A proven pure opening resync on the same continuously covered watcher
 // incarnation advances the delivery epoch with zero enumerations, whereas a
 // resync without typed opening provenance reconciles.
-func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
-	t.Run("deterministic-exact-one-baseline-under-continuous-coverage", runCI02DeterministicExactOneBaselineControl)
+func TestCredentialPureOpeningSuppressedWithoutEnumeration(t *testing.T) {
+	t.Run("deterministic-exact-one-baseline-under-continuous-coverage", runOpeningDeterministicExactOneBaselineControl)
 
 	// Native watcher control: preserve the strict passes == 1 baseline whenever
 	// no qualifying root-scope structural watcher event arrives after the
@@ -140,7 +140,7 @@ func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
-	testutil.FailErr(t, "write .env before watch start", os.WriteFile(filepath.Join(root, ".env"), []byte("API_KEY=ci02-opening-init-1111\n"), 0o600))
+	testutil.FailErr(t, "write .env before watch start", os.WriteFile(filepath.Join(root, ".env"), []byte("API_KEY=opening-opening-init-1111\n"), 0o600))
 
 	var evMu sync.Mutex
 	var sharedEvs []repochange.Event
@@ -252,20 +252,20 @@ func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 	}
 }
 
-// A2/A6: Real overflow alongside an opening, watch replacement at the same
+// Real overflow alongside an opening, watch replacement at the same
 // path, symlink alias, missing generation, and consumer unable to register each
 // force conservative reconciliation (or fail closed).
-func TestCI02ConservativeReconciliationOnLossReplacementAliasGapAndUnregistered(t *testing.T) {
+func TestCredentialConservativeReconciliationOnLossReplacementAliasGapAndUnregistered(t *testing.T) {
 	t.Run("overflow alongside opening", func(t *testing.T) {
-		files, root, _ := startCI02Fixture(t)
+		files, root, _ := startOpeningFixture(t)
 
 		envPath := filepath.Join(root, ".env")
-		testutil.FailErr(t, "write initial .env", os.WriteFile(envPath, []byte("TOKEN=ci02-ovf-init-1111\n"), 0o600))
+		testutil.FailErr(t, "write initial .env", os.WriteFile(envPath, []byte("TOKEN=opening-ovf-init-1111\n"), 0o600))
 		testutil.FailErr(t, "initial await", awaitCredentials(t.Context(), files))
 		beforePasses := rootPasses(t, files, "proj-1", "r1")
 
 		// Rotate secret, then merge an opening bind with a watcher overflow in one burst.
-		testutil.FailErr(t, "rotate .env", os.WriteFile(envPath, []byte("TOKEN=ci02-ovf-rot-2222\n"), 0o600))
+		testutil.FailErr(t, "rotate .env", os.WriteFile(envPath, []byte("TOKEN=opening-ovf-rot-2222\n"), 0o600))
 		restore := repochange.UseDebounce(t.Context(), 10*time.Second)
 		var restoreOnce sync.Once
 		releaseDebounce := func() { restoreOnce.Do(restore) }
@@ -284,23 +284,23 @@ func TestCI02ConservativeReconciliationOnLossReplacementAliasGapAndUnregistered(
 		if got := rootPasses(t, files, "proj-1", "r1"); got <= beforePasses {
 			t.Fatalf("passes = %d, want > %d after overflow alongside opening", got, beforePasses)
 		}
-		if !activeCredentialSecrets(files, "proj-1")["ci02-ovf-rot-2222"] {
+		if !activeCredentialSecrets(files, "proj-1")["opening-ovf-rot-2222"] {
 			t.Fatalf("rotated secret not observed after overflow+opening: %v", activeCredentialSecrets(files, "proj-1"))
 		}
 	})
 
 	t.Run("watch replacement at same path", func(t *testing.T) {
-		files, root, _ := startCI02Fixture(t)
+		files, root, _ := startOpeningFixture(t)
 
 		envPath := filepath.Join(root, ".env")
-		testutil.FailErr(t, "write initial .env", os.WriteFile(envPath, []byte("TOKEN=ci02-rep-init-1111\n"), 0o600))
+		testutil.FailErr(t, "write initial .env", os.WriteFile(envPath, []byte("TOKEN=opening-rep-init-1111\n"), 0o600))
 		testutil.FailErr(t, "initial await", awaitCredentials(t.Context(), files))
 		beforePasses := rootPasses(t, files, "proj-1", "r1")
 		beforeInc := repochange.CredentialCoverage(root).Incarnation
 
 		// Close and rebind the watcher at the same path while rotating .env.
 		repochange.CloseRoot(root)
-		testutil.FailErr(t, "rotate .env while unwatched", os.WriteFile(envPath, []byte("TOKEN=ci02-rep-rot-2222\n"), 0o600))
+		testutil.FailErr(t, "rotate .env while unwatched", os.WriteFile(envPath, []byte("TOKEN=opening-rep-rot-2222\n"), 0o600))
 		repochange.EnsureRoot(t.Context(), root)
 		testutil.WaitFor(t, "rebound watcher complete", func() bool {
 			cov := repochange.CredentialCoverage(root)
@@ -311,26 +311,26 @@ func TestCI02ConservativeReconciliationOnLossReplacementAliasGapAndUnregistered(
 		if got := rootPasses(t, files, "proj-1", "r1"); got <= beforePasses {
 			t.Fatalf("passes = %d, want > %d after watch replacement", got, beforePasses)
 		}
-		if !activeCredentialSecrets(files, "proj-1")["ci02-rep-rot-2222"] {
+		if !activeCredentialSecrets(files, "proj-1")["opening-rep-rot-2222"] {
 			t.Fatalf("rotated secret not observed after watch replacement: %v", activeCredentialSecrets(files, "proj-1"))
 		}
 	})
 
 	t.Run("symlink alias", func(t *testing.T) {
-		files, root, _ := startCI02Fixture(t)
+		files, root, _ := startOpeningFixture(t)
 
 		aliasParent := t.TempDir()
 		alias := filepath.Join(aliasParent, "root-alias")
 		testutil.FailErr(t, "symlink alias", os.Symlink(root, alias))
 
 		envPath := filepath.Join(root, ".env")
-		testutil.FailErr(t, "write initial .env", os.WriteFile(envPath, []byte("TOKEN=ci02-alias-init-1111\n"), 0o600))
+		testutil.FailErr(t, "write initial .env", os.WriteFile(envPath, []byte("TOKEN=opening-alias-init-1111\n"), 0o600))
 		testutil.FailErr(t, "initial await", awaitCredentials(t.Context(), files))
 		beforePasses := rootPasses(t, files, "proj-1", "r1")
 
 		cov := repochange.CredentialCoverage(root)
 		opened := repochange.Coverage(root).Opened
-		testutil.FailErr(t, "rotate .env", os.WriteFile(envPath, []byte("TOKEN=ci02-alias-rot-2222\n"), 0o600))
+		testutil.FailErr(t, "rotate .env", os.WriteFile(envPath, []byte("TOKEN=opening-alias-rot-2222\n"), 0o600))
 		nextEp := repochange.Advance(root)
 		repochange.Notify(t.Context(), repochange.Event{
 			ProjectDir:         alias,
@@ -348,22 +348,22 @@ func TestCI02ConservativeReconciliationOnLossReplacementAliasGapAndUnregistered(
 		if got := rootPasses(t, files, "proj-1", "r1"); got <= beforePasses {
 			t.Fatalf("alias opening was suppressed (passes=%d, want > %d)", got, beforePasses)
 		}
-		if !activeCredentialSecrets(files, "proj-1")["ci02-alias-rot-2222"] {
+		if !activeCredentialSecrets(files, "proj-1")["opening-alias-rot-2222"] {
 			t.Fatalf("rotated secret not observed after alias event: %v", activeCredentialSecrets(files, "proj-1"))
 		}
 	})
 
 	t.Run("missing generation", func(t *testing.T) {
-		files, root, _ := startCI02Fixture(t)
+		files, root, _ := startOpeningFixture(t)
 
 		envPath := filepath.Join(root, ".env")
-		testutil.FailErr(t, "write initial .env", os.WriteFile(envPath, []byte("TOKEN=ci02-gap-init-1111\n"), 0o600))
+		testutil.FailErr(t, "write initial .env", os.WriteFile(envPath, []byte("TOKEN=opening-gap-init-1111\n"), 0o600))
 		testutil.FailErr(t, "initial await", awaitCredentials(t.Context(), files))
 		beforePasses := rootPasses(t, files, "proj-1", "r1")
 
 		cov := repochange.CredentialCoverage(root)
 		opened := repochange.Coverage(root).Opened
-		testutil.FailErr(t, "rotate .env", os.WriteFile(envPath, []byte("TOKEN=ci02-gap-rot-2222\n"), 0o600))
+		testutil.FailErr(t, "rotate .env", os.WriteFile(envPath, []byte("TOKEN=opening-gap-rot-2222\n"), 0o600))
 		// Skip one generation so the incoming pure-looking opening is not contiguous.
 		_ = repochange.Advance(root)
 		nextEp := repochange.Advance(root)
@@ -383,13 +383,13 @@ func TestCI02ConservativeReconciliationOnLossReplacementAliasGapAndUnregistered(
 		if got := rootPasses(t, files, "proj-1", "r1"); got <= beforePasses {
 			t.Fatalf("missing generation was suppressed (passes=%d, want > %d)", got, beforePasses)
 		}
-		if !activeCredentialSecrets(files, "proj-1")["ci02-gap-rot-2222"] {
+		if !activeCredentialSecrets(files, "proj-1")["opening-gap-rot-2222"] {
 			t.Fatalf("rotated secret not observed after missing generation: %v", activeCredentialSecrets(files, "proj-1"))
 		}
 	})
 
 	t.Run("consumer unable to register fails closed", func(t *testing.T) {
-		files, root, _ := startCI02Fixture(t)
+		files, root, _ := startOpeningFixture(t)
 
 		files.index.register = noNativeCredentialRegistration
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
@@ -414,12 +414,12 @@ func TestCI02ConservativeReconciliationOnLossReplacementAliasGapAndUnregistered(
 	})
 }
 
-// A2/A7: Startup wait in credentialIndex.run cannot deadlock the observer that
+// Startup wait in credentialIndex.run cannot deadlock the observer that
 // closes the initial opening publication, even when that observer queries index
 // readiness and watch coverage before returning.
-func TestCI02StartupWaitDoesNotDeadlockInitialPublicationObserver(t *testing.T) {
-	files, root, _ := startCI02Fixture(t)
-	testutil.FailErr(t, "write .env", os.WriteFile(filepath.Join(root, ".env"), []byte("KEY=ci02-startup-1111\n"), 0o600))
+func TestCredentialStartupWaitDoesNotDeadlockInitialPublicationObserver(t *testing.T) {
+	files, root, _ := startOpeningFixture(t)
+	testutil.FailErr(t, "write .env", os.WriteFile(filepath.Join(root, ".env"), []byte("KEY=opening-startup-1111\n"), 0o600))
 
 	// Hold the initial opening publication in the debouncer until credentialIndex.run
 	// has proven it reached the endCov.Ready startup wait.
@@ -472,15 +472,15 @@ func TestCI02StartupWaitDoesNotDeadlockInitialPublicationObserver(t *testing.T) 
 	if got := rootPasses(t, files, "proj-1", "r1"); got != 1 {
 		t.Fatalf("passes after startup = %d, want 1", got)
 	}
-	if !activeCredentialSecrets(files, "proj-1")["ci02-startup-1111"] {
+	if !activeCredentialSecrets(files, "proj-1")["opening-startup-1111"] {
 		t.Fatalf("startup secret not harvested: %v", activeCredentialSecrets(files, "proj-1"))
 	}
 }
 
-// A7: Watch subscriptions are released cleanly on root replacement, removal,
+// Watch subscriptions are released cleanly on root replacement, removal,
 // and index shutdown.
-func TestCI02SubscriptionReleaseOnReplacementRemovalAndShutdown(t *testing.T) {
-	files, root1, closeIndex := startCI02Fixture(t)
+func TestCredentialSubscriptionReleaseOnReplacementRemovalAndShutdown(t *testing.T) {
+	files, root1, closeIndex := startOpeningFixture(t)
 
 	testutil.FailErr(t, "await root1", awaitCredentials(t.Context(), files))
 	if !repochange.CredentialCoverage(root1).Registered {

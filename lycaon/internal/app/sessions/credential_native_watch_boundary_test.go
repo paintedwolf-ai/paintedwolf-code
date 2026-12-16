@@ -12,11 +12,11 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// A5/A11: Real OS watched writes inside nested checkouts (.git file and dir)
+// Real OS watched writes inside nested checkouts (.git file and dir)
 // and curated boundaries (build, node_modules, .venv) invalidate credential
 // evidence with unchanged catalog geometry and private paths excluded.
-func TestCI02WatchedNestedAndCuratedBoundaryWritesPreserveCatalogGeometry(t *testing.T) {
-	files, root, _ := startCI02Fixture(t)
+func TestCredentialWatchedNestedAndCuratedBoundaryWritesPreserveCatalogGeometry(t *testing.T) {
+	files, root, _ := startOpeningFixture(t)
 
 	cfg, err := sourcescope.DefaultConfig()
 	testutil.FailErr(t, "load default sourcescope config", err)
@@ -32,8 +32,8 @@ func TestCI02WatchedNestedAndCuratedBoundaryWritesPreserveCatalogGeometry(t *tes
 		{
 			name:    "nested_git_file",
 			rel:     "worktree-file/.env",
-			initial: "ci02-nested-file-init-1111",
-			rotated: "ci02-nested-file-rot-2222",
+			initial: "opening-nested-file-init-1111",
+			rotated: "opening-nested-file-rot-2222",
 			setup: func() {
 				dir := filepath.Join(root, "worktree-file")
 				testutil.FailErr(t, "mkdir worktree-file", os.MkdirAll(dir, 0o755))
@@ -43,8 +43,8 @@ func TestCI02WatchedNestedAndCuratedBoundaryWritesPreserveCatalogGeometry(t *tes
 		{
 			name:    "nested_git_dir",
 			rel:     "worktree-dir/.env",
-			initial: "ci02-nested-dir-init-1111",
-			rotated: "ci02-nested-dir-rot-2222",
+			initial: "opening-nested-dir-init-1111",
+			rotated: "opening-nested-dir-rot-2222",
 			setup: func() {
 				testutil.FailErr(t, "mkdir worktree-dir/.git", os.MkdirAll(filepath.Join(root, "worktree-dir", ".git"), 0o755))
 			},
@@ -52,8 +52,8 @@ func TestCI02WatchedNestedAndCuratedBoundaryWritesPreserveCatalogGeometry(t *tes
 		{
 			name:    "build_boundary",
 			rel:     "build/.env",
-			initial: "ci02-build-init-1111",
-			rotated: "ci02-build-rot-2222",
+			initial: "opening-build-init-1111",
+			rotated: "opening-build-rot-2222",
 			setup: func() {
 				testutil.FailErr(t, "mkdir build", os.MkdirAll(filepath.Join(root, "build"), 0o755))
 			},
@@ -61,8 +61,8 @@ func TestCI02WatchedNestedAndCuratedBoundaryWritesPreserveCatalogGeometry(t *tes
 		{
 			name:    "node_modules_boundary",
 			rel:     "node_modules/pkg/.env",
-			initial: "ci02-nm-init-1111",
-			rotated: "ci02-nm-rot-2222",
+			initial: "opening-nm-init-1111",
+			rotated: "opening-nm-rot-2222",
 			setup: func() {
 				testutil.FailErr(t, "mkdir node_modules/pkg", os.MkdirAll(filepath.Join(root, "node_modules", "pkg"), 0o755))
 			},
@@ -70,8 +70,8 @@ func TestCI02WatchedNestedAndCuratedBoundaryWritesPreserveCatalogGeometry(t *tes
 		{
 			name:    "venv_boundary",
 			rel:     ".venv/.env",
-			initial: "ci02-venv-init-1111",
-			rotated: "ci02-venv-rot-2222",
+			initial: "opening-venv-init-1111",
+			rotated: "opening-venv-rot-2222",
 			setup: func() {
 				testutil.FailErr(t, "mkdir .venv", os.MkdirAll(filepath.Join(root, ".venv"), 0o755))
 			},
@@ -130,7 +130,7 @@ func TestReviewBoundaryCredentialEditsReachIndex(t *testing.T) {
 	t.Run("adopted_boundary_subtree", func(t *testing.T) {
 		addedDir := filepath.Join(fx.root, "build", "added")
 		addedEnv := filepath.Join(addedDir, ".env")
-		const addedSecret = "ci00-adopted-sub-3333"
+		const addedSecret = "seam-adopted-sub-3333"
 		testutil.FailErr(t, "mkdir build/added", os.MkdirAll(addedDir, 0o755))
 		testutil.FailErr(t, "write build/added/.env", os.WriteFile(addedEnv, []byte("TOKEN="+addedSecret+"\n"), 0o600))
 		testutil.WaitFor(t, "adopted boundary subtree secret observed", func() bool {
@@ -139,10 +139,10 @@ func TestReviewBoundaryCredentialEditsReachIndex(t *testing.T) {
 		})
 	})
 
-	// A10 recipient controls for rotated boundary value through real screened provider
+	// Recipient controls for rotated boundary value through real screened provider
 	// and controlled http_request tool transport.
-	const rotatedVal = "ci00-build-rot-2222"
-	const allowedControl = "ci00-allowed-control-plain-text"
+	const rotatedVal = "seam-build-rot-2222"
+	const allowedControl = "seam-allowed-control-plain-text"
 	matcher := buildTestSecretMatcher(t, fx.files, "proj-1")
 	assertScreenedProviderRecipientControl(t, fx.files, matcher, rotatedVal, allowedControl)
 	assertControlledToolRecipientControl(t, fx.root, fx.files, matcher, rotatedVal, allowedControl)

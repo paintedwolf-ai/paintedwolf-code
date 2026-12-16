@@ -93,8 +93,8 @@ func setupBoundaryRotationFixture(t *testing.T) *boundaryRotationFixture {
 		{
 			name:    "nested_git_file",
 			rel:     "nested-file/.env",
-			initial: "ci00-nested-file-init-1111",
-			rotated: "ci00-nested-file-rot-2222",
+			initial: "seam-nested-file-init-1111",
+			rotated: "seam-nested-file-rot-2222",
 			setup: func(t *testing.T, root string) {
 				dir := filepath.Join(root, "nested-file")
 				testutil.FailErr(t, "mkdir nested-file", os.MkdirAll(dir, 0o755))
@@ -104,8 +104,8 @@ func setupBoundaryRotationFixture(t *testing.T) *boundaryRotationFixture {
 		{
 			name:    "nested_git_dir",
 			rel:     "nested-dir/.env",
-			initial: "ci00-nested-dir-init-1111",
-			rotated: "ci00-nested-dir-rot-2222",
+			initial: "seam-nested-dir-init-1111",
+			rotated: "seam-nested-dir-rot-2222",
 			setup: func(t *testing.T, root string) {
 				testutil.FailErr(t, "mkdir nested-dir/.git", os.MkdirAll(filepath.Join(root, "nested-dir", ".git"), 0o755))
 			},
@@ -113,8 +113,8 @@ func setupBoundaryRotationFixture(t *testing.T) *boundaryRotationFixture {
 		{
 			name:    "build",
 			rel:     "build/.env",
-			initial: "ci00-build-init-1111",
-			rotated: "ci00-build-rot-2222",
+			initial: "seam-build-init-1111",
+			rotated: "seam-build-rot-2222",
 			setup: func(t *testing.T, root string) {
 				testutil.FailErr(t, "mkdir build", os.MkdirAll(filepath.Join(root, "build"), 0o755))
 			},
@@ -122,8 +122,8 @@ func setupBoundaryRotationFixture(t *testing.T) *boundaryRotationFixture {
 		{
 			name:    "node_modules",
 			rel:     "node_modules/pkg/.env",
-			initial: "ci00-node-modules-init-1111",
-			rotated: "ci00-node-modules-rot-2222",
+			initial: "seam-node-modules-init-1111",
+			rotated: "seam-node-modules-rot-2222",
 			setup: func(t *testing.T, root string) {
 				testutil.FailErr(t, "mkdir node_modules/pkg", os.MkdirAll(filepath.Join(root, "node_modules", "pkg"), 0o755))
 			},
@@ -131,8 +131,8 @@ func setupBoundaryRotationFixture(t *testing.T) *boundaryRotationFixture {
 		{
 			name:    "venv",
 			rel:     ".venv/.env",
-			initial: "ci00-venv-init-1111",
-			rotated: "ci00-venv-rot-2222",
+			initial: "seam-venv-init-1111",
+			rotated: "seam-venv-rot-2222",
 			setup: func(t *testing.T, root string) {
 				testutil.FailErr(t, "mkdir .venv", os.MkdirAll(filepath.Join(root, ".venv"), 0o755))
 			},
@@ -140,8 +140,8 @@ func setupBoundaryRotationFixture(t *testing.T) *boundaryRotationFixture {
 		{
 			name:    "root_control",
 			rel:     ".env",
-			initial: "ci00-root-ctrl-init-1111",
-			rotated: "ci00-root-ctrl-rot-2222",
+			initial: "seam-root-ctrl-init-1111",
+			rotated: "seam-root-ctrl-rot-2222",
 		},
 	}
 

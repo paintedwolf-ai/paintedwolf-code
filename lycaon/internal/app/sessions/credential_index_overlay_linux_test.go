@@ -14,7 +14,7 @@ import (
 
 // Inotify is nonrecursive. A recovery-only container must be covered before
 // the first ordinary sibling appears, even when a populated tree moves in.
-func TestCI03OverlayNativeSiblingLifecycle(t *testing.T) {
+func TestCredentialOverlayNativeSiblingLifecycle(t *testing.T) {
 	for _, tc := range []struct{ name, parent, moved string }{
 		{"baseline", "", ""},
 		{"new-container", "", ".paintedwolf"},

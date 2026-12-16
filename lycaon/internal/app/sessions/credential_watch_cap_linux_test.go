@@ -18,11 +18,11 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// TestCI06A11NonrecursiveSharedWatchCapExhaustion verifies the shared 4,096
+// TestCredentialNonrecursiveSharedWatchCapExhaustion verifies the shared 4,096
 // watch registration budget across two attached roots on nonrecursive Linux
 // hosts: explicit incomplete status, zero false proof, and full validation at
 // expiry. Recursive watch platforms have no such budget.
-func TestCI06A11NonrecursiveSharedWatchCapExhaustion(t *testing.T) {
+func TestCredentialNonrecursiveSharedWatchCapExhaustion(t *testing.T) {
 	repochangetest.Acquire(t)
 	t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
 

@@ -32,14 +32,14 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func attachCI03Root(t *testing.T, files *credentialFiles, id, path string, isPrimary int64) {
+func attachAdmissionRoot(t *testing.T, files *credentialFiles, id, path string, isPrimary int64) {
 	t.Helper()
 	testutil.FailErr(t, "attach root "+id, files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
 		ID: id, ProjectID: "proj-1", Path: path, Label: id, IsPrimary: isPrimary, AddedAt: "2026-01-01T00:00:00Z", Kind: "attached",
 	}))
 }
 
-func setupCI03StaleAdmissionIndex(t *testing.T, roots ...string) *credentialFiles {
+func setupStaleAdmissionIndex(t *testing.T, roots ...string) *credentialFiles {
 	t.Helper()
 	files := credentialFilesFixture(t)
 	for idx, r := range roots {
@@ -47,7 +47,7 @@ func setupCI03StaleAdmissionIndex(t *testing.T, roots ...string) *credentialFile
 		if idx == 0 {
 			isPrimary = 1
 		}
-		attachCI03Root(t, files, "r"+string(rune('1'+idx)), r, isPrimary)
+		attachAdmissionRoot(t, files, "r"+string(rune('1'+idx)), r, isPrimary)
 	}
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 121}
@@ -62,12 +62,12 @@ func setupCI03StaleAdmissionIndex(t *testing.T, roots ...string) *credentialFile
 	return files
 }
 
-func publishCI03StreamChange(ctx context.Context, rootDir, rel string, kind repochange.WorktreeChangeKind) {
+func publishAdmissionStreamChange(ctx context.Context, rootDir, rel string, kind repochange.WorktreeChangeKind) {
 	ch := []repochange.WorktreeChange{{Path: rel, Kind: kind}}
 	repochange.NotifyWorktreeChangesDebouncedWithCause(ctx, rootDir, ch, repochange.SourceWatcher, repochange.CauseWatcherEvent)
 }
 
-func buildCI03ScreenedHTTPProvider(t *testing.T, files *credentialFiles) (modelcall.Provider, *atomic.Int64, func() string) {
+func buildAdmissionScreenedHTTPProvider(t *testing.T, files *credentialFiles) (modelcall.Provider, *atomic.Int64, func() string) {
 	t.Helper()
 	t.Setenv("LYCAON_LLM_MOCK", "0")
 	t.Setenv("LYCAON_LLM_MANUAL", "0")
@@ -81,7 +81,7 @@ func buildCI03ScreenedHTTPProvider(t *testing.T, files *credentialFiles) (modelc
 		bodyMu.Unlock()
 		sent.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"msg_ci03","type":"message","role":"assistant","model":"claude-opus-4-7","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`))
+		_, _ = w.Write([]byte(`{"id":"msg_admission","type":"message","role":"assistant","model":"claude-opus-4-7","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`))
 	}))
 	t.Cleanup(srv.Close)
 
@@ -115,7 +115,7 @@ func buildCI03ScreenedHTTPProvider(t *testing.T, files *credentialFiles) (modelc
 	}
 }
 
-func configureCI03TrackedCommandFixture(t *testing.T, f *programtest.Fixture, files *credentialFiles) (<-chan struct{}, *atomic.Int64) {
+func configureAdmissionTrackedCommandFixture(t *testing.T, f *programtest.Fixture, files *credentialFiles) (<-chan struct{}, *atomic.Int64) {
 	t.Helper()
 	var cmdInvoked atomic.Int64
 	testutil.FailErr(t, "register tracked command", f.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
@@ -139,7 +139,7 @@ func configureCI03TrackedCommandFixture(t *testing.T, f *programtest.Fixture, fi
 	return cmdEnteredAwait, &cmdInvoked
 }
 
-func awaitCI03RootSettled(t *testing.T, files *credentialFiles, rootID string, check func(*credentialRoot) bool) {
+func awaitAdmissionRootSettled(t *testing.T, files *credentialFiles, rootID string, check func(*credentialRoot) bool) {
 	t.Helper()
 	testutil.WaitFor(t, "root "+rootID+" settled cleanly", func() bool {
 		files.index.mu.Lock()
@@ -152,7 +152,7 @@ func awaitCI03RootSettled(t *testing.T, files *credentialFiles, rootID string, c
 	})
 }
 
-func awaitCI03BothRenewedWaits(
+func awaitAdmissionBothRenewedWaits(
 	t *testing.T,
 	label string,
 	provDone, cmdDone <-chan error,
@@ -189,7 +189,7 @@ func awaitCI03BothRenewedWaits(
 	}
 }
 
-func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
+func TestCredentialMultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 	for _, stream := range []struct {
 		name       string
 		credStream bool
@@ -209,7 +209,7 @@ func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 			testutil.FailErr(t, "write A/deep/.env v1", os.WriteFile(filepath.Join(rootA, "deep", ".env"), []byte("API_SECRET=rotated-old-v1-9911\n"), 0o600))
 			testutil.FailErr(t, "write B/readme.md", os.WriteFile(filepath.Join(rootB, "readme.md"), []byte("ok\n"), 0o600))
 
-			files := setupCI03StaleAdmissionIndex(t, rootA, rootB)
+			files := setupStaleAdmissionIndex(t, rootA, rootB)
 			if stream.credStream {
 				// Use the real credential-only watcher registration on rootA so
 				// rotating A/deep/.env flows through w.cred.debounce (debounced
@@ -222,8 +222,8 @@ func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 			}
 			testutil.FailErr(t, "initial baseline A+B", awaitCredentials(t.Context(), files))
 
-			cmdEnteredAwait, cmdInvoked := configureCI03TrackedCommandFixture(t, f, files)
-			provider, sent, getBody := buildCI03ScreenedHTTPProvider(t, files)
+			cmdEnteredAwait, cmdInvoked := configureAdmissionTrackedCommandFixture(t, f, files)
+			provider, sent, getBody := buildAdmissionScreenedHTTPProvider(t, files)
 
 			atBScan, releaseBScan := make(chan struct{}), make(chan struct{})
 			releaseBOnce := sync.OnceFunc(func() { close(releaseBScan) })
@@ -280,7 +280,7 @@ func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 			})
 
 			testutil.FailErr(t, "write B/trigger.txt", os.WriteFile(filepath.Join(rootB, "trigger.txt"), []byte("x\n"), 0o600))
-			publishCI03StreamChange(t.Context(), rootB, "trigger.txt", repochange.WorktreeChangeStructural)
+			publishAdmissionStreamChange(t.Context(), rootB, "trigger.txt", repochange.WorktreeChangeStructural)
 			testutil.AwaitClosed(t, "B delta held in onScan", atBScan)
 
 			provCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{CallID: "prov-caller", Role: observability.CallRoleCoordinator})
@@ -288,7 +288,7 @@ func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 			go func() {
 				_, err := provider.Complete(provCtx, modelcall.CompletionRequest{
 					Model: "claude-opus-4-7",
-					Debug: modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "s-ci03-ab", RootSessionID: "s-ci03-ab", CallID: "prov-caller"},
+					Debug: modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "s-admission-ab", RootSessionID: "s-admission-ab", CallID: "prov-caller"},
 					Messages: []api.Message{{
 						Role: api.MessageRoleUser, Content: "Check rotated secret rotated-new-v2-9922 payload-ok",
 					}},
@@ -310,7 +310,7 @@ func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 			// Rotate A/deep/.env while both callers are waiting on B; hold A's refresh.
 			testutil.FailErr(t, "rotate A/deep/.env v2", os.WriteFile(filepath.Join(rootA, "deep", ".env"), []byte("API_SECRET=rotated-new-v2-9922\n"), 0o600))
 			if !stream.credStream {
-				publishCI03StreamChange(t.Context(), rootA, "deep/.env", repochange.WorktreeChangeContent)
+				publishAdmissionStreamChange(t.Context(), rootA, "deep/.env", repochange.WorktreeChangeContent)
 			}
 			testutil.AwaitClosed(t, "A rotated delta held in onScan", atADelta)
 
@@ -319,8 +319,8 @@ func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 			bReleased.Store(true)
 			releaseBOnce()
 			testutil.AwaitClosed(t, "B delta step completed OK", bStepOK)
-			awaitCI03RootSettled(t, files, "r2", func(r *credentialRoot) bool { return r.epoch.Value >= bStepEnd.Load() })
-			awaitCI03BothRenewedWaits(t, "multi-root("+stream.name+")", provDone, cmdDone, provRenewedR1, cmdRenewedR1, sent, cmdInvoked)
+			awaitAdmissionRootSettled(t, files, "r2", func(r *credentialRoot) bool { return r.epoch.Value >= bStepEnd.Load() })
+			awaitAdmissionBothRenewedWaits(t, "multi-root("+stream.name+")", provDone, cmdDone, provRenewedR1, cmdRenewedR1, sent, cmdInvoked)
 
 			releaseAOnce()
 			testutil.FailErr(t, "provider completion after A rotation", testutil.Receive(t, "provider done", provDone))
@@ -339,7 +339,7 @@ func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 	}
 }
 
-func TestCI03SingleRootPostCutRotationAfterObserveBlocksBothRecipients(t *testing.T) {
+func TestCredentialSingleRootPostCutRotationAfterObserveBlocksBothRecipients(t *testing.T) {
 	repochangetest.Acquire(t)
 	restoreDebounce := sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Hour))
 	t.Cleanup(restoreDebounce)
@@ -350,9 +350,9 @@ func TestCI03SingleRootPostCutRotationAfterObserveBlocksBothRecipients(t *testin
 	testutil.FailErr(t, "mkdir deep", os.MkdirAll(filepath.Join(rootA, "deep"), 0o755))
 	testutil.FailErr(t, "write deep/.env v1", os.WriteFile(filepath.Join(rootA, "deep", ".env"), []byte("API_SECRET=single-old-v1-8811\n"), 0o600))
 
-	files := setupCI03StaleAdmissionIndex(t, rootA)
-	cmdEnteredAwait, cmdInvoked := configureCI03TrackedCommandFixture(t, f, files)
-	provider, sent, getBody := buildCI03ScreenedHTTPProvider(t, files)
+	files := setupStaleAdmissionIndex(t, rootA)
+	cmdEnteredAwait, cmdInvoked := configureAdmissionTrackedCommandFixture(t, f, files)
+	provider, sent, getBody := buildAdmissionScreenedHTTPProvider(t, files)
 
 	// Hold once deep/.env v1 has been read, before baseline settles.
 	atAfterObserve, releaseAfterObserve := make(chan struct{}), make(chan struct{})
@@ -402,7 +402,7 @@ func TestCI03SingleRootPostCutRotationAfterObserveBlocksBothRecipients(t *testin
 	go func() {
 		_, err := provider.Complete(provCtx, modelcall.CompletionRequest{
 			Model: "claude-opus-4-7",
-			Debug: modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "s-ci03-single", RootSessionID: "s-ci03-single", CallID: "prov-caller"},
+			Debug: modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "s-admission-single", RootSessionID: "s-admission-single", CallID: "prov-caller"},
 			Messages: []api.Message{{
 				Role: api.MessageRoleUser, Content: "Check rotated single-new-v2-8822 single-payload-ok",
 			}},
@@ -425,15 +425,15 @@ func TestCI03SingleRootPostCutRotationAfterObserveBlocksBothRecipients(t *testin
 
 	// Rotate deep/.env AFTER it was already observed by baseline, while debouncer holds delivery.
 	testutil.FailErr(t, "rotate deep/.env v2", os.WriteFile(filepath.Join(rootA, "deep", ".env"), []byte("API_SECRET=single-new-v2-8822\n"), 0o600))
-	publishCI03StreamChange(t.Context(), rootA, "deep/.env", repochange.WorktreeChangeContent)
+	publishAdmissionStreamChange(t.Context(), rootA, "deep/.env", repochange.WorktreeChangeContent)
 
 	// Release baseline, wait for baseline to settle, and synchronize EACH caller
 	// on either premature return (immediate fail) or renewed wait on r1.
 	baseReleased.Store(true)
 	releaseObsOnce()
 	testutil.AwaitClosed(t, "prior baseline step completed OK", baseStepOK)
-	awaitCI03RootSettled(t, files, "r1", func(r *credentialRoot) bool { return r.ready && r.passes == 1 })
-	awaitCI03BothRenewedWaits(t, "single-root-post-cut", provDone, cmdDone, provRenewedWait, cmdRenewedWait, sent, cmdInvoked)
+	awaitAdmissionRootSettled(t, files, "r1", func(r *credentialRoot) bool { return r.ready && r.passes == 1 })
+	awaitAdmissionBothRenewedWaits(t, "single-root-post-cut", provDone, cmdDone, provRenewedWait, cmdRenewedWait, sent, cmdInvoked)
 
 	restoreDebounce()
 	testutil.FailErr(t, "provider completion after flush", testutil.Receive(t, "provider done", provDone))
@@ -450,7 +450,7 @@ func TestCI03SingleRootPostCutRotationAfterObserveBlocksBothRecipients(t *testin
 	}
 }
 
-func TestCI03StaleAdmissionCancelAndFailureControls(t *testing.T) {
+func TestCredentialStaleAdmissionCancelAndFailureControls(t *testing.T) {
 	repochangetest.Acquire(t)
 	restoreDebounce := sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Hour))
 	t.Cleanup(restoreDebounce)
@@ -460,7 +460,7 @@ func TestCI03StaleAdmissionCancelAndFailureControls(t *testing.T) {
 	testutil.FailErr(t, "write deep/.env", os.WriteFile(filepath.Join(rootA, "deep", ".env"), []byte("API_SECRET=ctrl-v1-7711\n"), 0o600))
 
 	var faulted atomic.Bool
-	files := setupCI03StaleAdmissionIndex(t, rootA)
+	files := setupStaleAdmissionIndex(t, rootA)
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		if faulted.Load() {
 			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Faulted: true, Incarnation: 121}
@@ -470,9 +470,9 @@ func TestCI03StaleAdmissionCancelAndFailureControls(t *testing.T) {
 	testutil.FailErr(t, "baseline", awaitCredentials(t.Context(), files))
 
 	testutil.FailErr(t, "rotate deep/.env", os.WriteFile(filepath.Join(rootA, "deep", ".env"), []byte("API_SECRET=ctrl-v2-7722\n"), 0o600))
-	publishCI03StreamChange(t.Context(), rootA, "deep/.env", repochange.WorktreeChangeContent)
+	publishAdmissionStreamChange(t.Context(), rootA, "deep/.env", repochange.WorktreeChangeContent)
 
-	assertCI03AwaitBlocksUntilCanceled(t, files, "canceled await with undelivered rotation")
+	assertAdmissionAwaitBlocksUntilCanceled(t, files, "canceled await with undelivered rotation")
 
 	faulted.Store(true)
 	restoreDebounce()
@@ -482,7 +482,7 @@ func TestCI03StaleAdmissionCancelAndFailureControls(t *testing.T) {
 	}
 }
 
-func TestCI03AnchoredStructuralProbeAndUnlockedWindowControls(t *testing.T) {
+func TestCredentialAnchoredStructuralProbeAndUnlockedWindowControls(t *testing.T) {
 	t.Run("intermediate symlink escape and replaced root rejected", func(t *testing.T) {
 		rootA := gitrepo.CanonicalDir(t.TempDir())
 		outside := gitrepo.CanonicalDir(t.TempDir())
@@ -541,7 +541,7 @@ func TestCI03AnchoredStructuralProbeAndUnlockedWindowControls(t *testing.T) {
 		testutil.FailErr(t, "write unrelated.txt", os.WriteFile(filepath.Join(rootA, "unrelated.txt"), []byte("x\n"), 0o600))
 
 		var faulted atomic.Bool
-		files := setupCI03StaleAdmissionIndex(t, rootA)
+		files := setupStaleAdmissionIndex(t, rootA)
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 			if faulted.Load() {
 				return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Faulted: true, Incarnation: 121}
@@ -574,7 +574,7 @@ func TestCI03AnchoredStructuralProbeAndUnlockedWindowControls(t *testing.T) {
 			probeRan.Store(true)
 			faulted.Store(true)
 		}}.install(files.index)
-		publishCI03StreamChange(t.Context(), rootA, "unrelated.txt", repochange.WorktreeChangeStructural)
+		publishAdmissionStreamChange(t.Context(), rootA, "unrelated.txt", repochange.WorktreeChangeStructural)
 		guardCtx, guardCancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer guardCancel()
 		err := awaitCredentials(guardCtx, files)
@@ -600,11 +600,11 @@ func TestCI03AnchoredStructuralProbeAndUnlockedWindowControls(t *testing.T) {
 	})
 
 	t.Run("unlocked-window root replacement rejected", func(t *testing.T) {
-		for _, tc := range []ci03RootReplacementCase{
+		for _, tc := range []admissionRootReplacementCase{
 			{name: "guaranteed-different-identity-via-rename", deleteFirst: false, secret: "replaced-root-secret-6611", rotated: "replaced-root-rotated-6622"},
 			{name: "delete-and-immediate-recreate-with-live-pin", deleteFirst: true, secret: "recycled-analog-secret-8833", rotated: "recycled-analog-rotated-8844"},
 		} {
-			t.Run(tc.name, func(t *testing.T) { runCI03UnlockedRootReplacementControl(t, tc) })
+			t.Run(tc.name, func(t *testing.T) { runAdmissionUnlockedRootReplacementControl(t, tc) })
 		}
 	})
 
@@ -615,30 +615,30 @@ func TestCI03AnchoredStructuralProbeAndUnlockedWindowControls(t *testing.T) {
 
 		rootA := gitrepo.CanonicalDir(t.TempDir())
 		testutil.FailErr(t, "write status.md", os.WriteFile(filepath.Join(rootA, "status.md"), []byte("v1\n"), 0o600))
-		files := setupCI03StaleAdmissionIndex(t, rootA)
+		files := setupStaleAdmissionIndex(t, rootA)
 		testutil.FailErr(t, "baseline", awaitCredentials(t.Context(), files))
 
 		testutil.FailErr(t, "update status.md", os.WriteFile(filepath.Join(rootA, "status.md"), []byte("v2\n"), 0o600))
 		testutil.FailErr(t, "write unrelated.txt", os.WriteFile(filepath.Join(rootA, "unrelated.txt"), []byte("x\n"), 0o600))
-		publishCI03StreamChange(t.Context(), rootA, "status.md", repochange.WorktreeChangeContent)
-		publishCI03StreamChange(t.Context(), rootA, "unrelated.txt", repochange.WorktreeChangeStructural)
+		publishAdmissionStreamChange(t.Context(), rootA, "status.md", repochange.WorktreeChangeContent)
+		publishAdmissionStreamChange(t.Context(), rootA, "unrelated.txt", repochange.WorktreeChangeStructural)
 
 		testutil.FailErr(t, "proven unrelated churn must converge", awaitCredentials(t.Context(), files))
 
 		testutil.FailErr(t, "mkdir newdir", os.MkdirAll(filepath.Join(rootA, "newdir"), 0o755))
-		publishCI03StreamChange(t.Context(), rootA, "newdir", repochange.WorktreeChangeStructural)
-		assertCI03AwaitBlocksUntilCanceled(t, files, "undelivered new directory")
+		publishAdmissionStreamChange(t.Context(), rootA, "newdir", repochange.WorktreeChangeStructural)
+		assertAdmissionAwaitBlocksUntilCanceled(t, files, "undelivered new directory")
 		restoreDebounce()
 		testutil.FailErr(t, "newdir converges after flush", awaitCredentials(t.Context(), files))
 	})
 }
 
-func assertCI03AwaitBlocksUntilCanceled(t *testing.T, files *credentialFiles, label string) {
+func assertAdmissionAwaitBlocksUntilCanceled(t *testing.T, files *credentialFiles, label string) {
 	t.Helper()
-	enteredWait := credentialWaitEntered(t, "", "ci03-cancel-waiter")
+	enteredWait := credentialWaitEntered(t, "", "admission-cancel-waiter")
 
 	cancelCtx, cancel := context.WithCancel(observability.WithCallIdentity(t.Context(), observability.CallIdentity{
-		CallID: "ci03-cancel-waiter",
+		CallID: "admission-cancel-waiter",
 		Role:   observability.CallRoleCoordinator,
 	}))
 	defer cancel()
@@ -669,14 +669,14 @@ func assertCI03AwaitBlocksUntilCanceled(t *testing.T, files *credentialFiles, la
 	}
 }
 
-type ci03RootReplacementCase struct {
+type admissionRootReplacementCase struct {
 	name        string
 	deleteFirst bool
 	secret      string
 	rotated     string
 }
 
-func runCI03UnlockedRootReplacementControl(t *testing.T, tc ci03RootReplacementCase) {
+func runAdmissionUnlockedRootReplacementControl(t *testing.T, tc admissionRootReplacementCase) {
 	t.Helper()
 	repochangetest.Acquire(t)
 	restoreDebounce := sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Hour))
@@ -684,7 +684,7 @@ func runCI03UnlockedRootReplacementControl(t *testing.T, tc ci03RootReplacementC
 
 	rootA := gitrepo.CanonicalDir(t.TempDir())
 	testutil.FailErr(t, "write unrelated.txt", os.WriteFile(filepath.Join(rootA, "unrelated.txt"), []byte("x\n"), 0o600))
-	files := setupCI03StaleAdmissionIndex(t, rootA)
+	files := setupStaleAdmissionIndex(t, rootA)
 	testutil.FailErr(t, "baseline", awaitCredentials(t.Context(), files))
 
 	files.index.mu.Lock()
@@ -722,8 +722,8 @@ func runCI03UnlockedRootReplacementControl(t *testing.T, tc ci03RootReplacementC
 			anchorLiveDuringHook.Store(!origAnchor.isClosed() && origAnchor.refCount() >= 2)
 		})
 	}}.install(files.index)
-	publishCI03StreamChange(t.Context(), rootA, "unrelated.txt", repochange.WorktreeChangeStructural)
-	assertCI03AwaitBlocksUntilCanceled(t, files, "unlocked-window root replacement "+tc.name)
+	publishAdmissionStreamChange(t.Context(), rootA, "unrelated.txt", repochange.WorktreeChangeStructural)
+	assertAdmissionAwaitBlocksUntilCanceled(t, files, "unlocked-window root replacement "+tc.name)
 	testutil.FailErr(t, "replace root setup", replaceErr)
 	if !anchorLiveDuringHook.Load() {
 		t.Fatal("original pinned anchor was not live with an active reader ref during unlocked replacement")
@@ -746,7 +746,7 @@ func runCI03UnlockedRootReplacementControl(t *testing.T, tc ci03RootReplacementC
 
 	// Prove a subsequent rotation on the replacement root is observed and harvested.
 	testutil.FailErr(t, "rotate replacement root secret", os.WriteFile(filepath.Join(rootA, "deep", ".env"), []byte("API_SECRET="+tc.rotated+"\n"), 0o600))
-	publishCI03StreamChange(t.Context(), rootA, "deep/.env", repochange.WorktreeChangeContent)
+	publishAdmissionStreamChange(t.Context(), rootA, "deep/.env", repochange.WorktreeChangeContent)
 	testutil.FailErr(t, "await replacement root rotation", awaitCredentials(t.Context(), files))
 	if !harvestContainsSecret(files, "proj-1", tc.rotated) {
 		t.Fatalf("rotated secret %q on replacement root was not harvested", tc.rotated)
@@ -768,7 +768,7 @@ func harvestContainsSecret(files *credentialFiles, projectID, secret string) boo
 	return false
 }
 
-func TestCI03PinnedRootReplacementRealWatcherContinuity(t *testing.T) {
+func TestCredentialPinnedRootReplacementRealWatcherContinuity(t *testing.T) {
 	repochangetest.Acquire(t)
 	t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
 
@@ -789,7 +789,7 @@ func TestCI03PinnedRootReplacementRealWatcherContinuity(t *testing.T) {
 	if !harvestContainsSecret(files, "proj-1", "real-watch-v1-1101") {
 		t.Fatal("initial secret not harvested")
 	}
-	baselineCov := waitCI03CoverageComplete(t, attachedRoot, 0)
+	baselineCov := waitAdmissionCoverageComplete(t, attachedRoot, 0)
 
 	files.index.mu.Lock()
 	origAnchor := files.index.roots[credentialRootKey("proj-1", "r1")].anchor
@@ -825,7 +825,7 @@ func TestCI03PinnedRootReplacementRealWatcherContinuity(t *testing.T) {
 	if !harvestContainsSecret(files, "proj-1", "real-watch-v2-2202") {
 		t.Fatal("replacement root secret not harvested after real-watcher recovery")
 	}
-	repCov := waitCI03CoverageComplete(t, attachedRoot, baselineCov.Incarnation)
+	repCov := waitAdmissionCoverageComplete(t, attachedRoot, baselineCov.Incarnation)
 	if repCov.Incarnation == baselineCov.Incarnation {
 		t.Fatalf("replacement watcher reused old incarnation %d", baselineCov.Incarnation)
 	}
@@ -867,7 +867,7 @@ func TestCI03PinnedRootReplacementRealWatcherContinuity(t *testing.T) {
 	}
 }
 
-func waitCI03CoverageComplete(t *testing.T, root string, rejectIncarnation uint64) repochange.CredentialWatchCoverage {
+func waitAdmissionCoverageComplete(t *testing.T, root string, rejectIncarnation uint64) repochange.CredentialWatchCoverage {
 	t.Helper()
 	var cov repochange.CredentialWatchCoverage
 	testutil.WaitFor(t, "credential coverage complete", func() bool {
@@ -877,11 +877,11 @@ func waitCI03CoverageComplete(t *testing.T, root string, rejectIncarnation uint6
 	return cov
 }
 
-func TestCI03PinnedAnchorConcurrentPublishAndTimedOutClose(t *testing.T) {
+func TestCredentialPinnedAnchorConcurrentPublishAndTimedOutClose(t *testing.T) {
 	t.Run("concurrent admission does not clobber newer generation", func(t *testing.T) {
 		repochangetest.Acquire(t)
 		rootA := gitrepo.CanonicalDir(t.TempDir())
-		files := setupCI03StaleAdmissionIndex(t, rootA)
+		files := setupStaleAdmissionIndex(t, rootA)
 		testutil.FailErr(t, "baseline", awaitCredentials(t.Context(), files))
 
 		watchBefore := descriptors.Process().Snapshot().ByClass[descriptors.Watch]
@@ -948,7 +948,7 @@ func TestCI03PinnedAnchorConcurrentPublishAndTimedOutClose(t *testing.T) {
 		repochangetest.Acquire(t)
 		watchBaseline := descriptors.Process().Snapshot().ByClass[descriptors.Watch]
 		rootA := gitrepo.CanonicalDir(t.TempDir())
-		files := setupCI03StaleAdmissionIndex(t, rootA)
+		files := setupStaleAdmissionIndex(t, rootA)
 
 		paused := make(chan struct{})
 		release := make(chan struct{})

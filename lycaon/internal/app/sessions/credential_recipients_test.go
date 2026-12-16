@@ -35,15 +35,15 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type ci06A10BodyRecorder struct {
+type coverageBodyRecorder struct {
 	srv    *httptest.Server
 	mu     sync.Mutex
 	bodies []string
 }
 
-func startCI06A10AnthropicRecorder(t *testing.T, onFirstOverflow func()) *ci06A10BodyRecorder {
+func startCoverageAnthropicRecorder(t *testing.T, onFirstOverflow func()) *coverageBodyRecorder {
 	t.Helper()
-	rec := &ci06A10BodyRecorder{}
+	rec := &coverageBodyRecorder{}
 	var reqNum atomic.Int64
 	rec.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		bodyBytes, err := io.ReadAll(r.Body)
@@ -68,7 +68,7 @@ func startCI06A10AnthropicRecorder(t *testing.T, onFirstOverflow func()) *ci06A1
 			_, _ = w.Write([]byte(
 				"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_a10\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-4-7\",\"content\":[],\"usage\":{\"input_tokens\":10,\"output_tokens\":0}}}\n\n" +
 					"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
-					"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"A10 acknowledged.\"}}\n\n" +
+					"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Recipient acknowledged.\"}}\n\n" +
 					"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n" +
 					"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":4}}\n\n" +
 					"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
@@ -76,19 +76,19 @@ func startCI06A10AnthropicRecorder(t *testing.T, onFirstOverflow func()) *ci06A1
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"msg_a10_json","type":"message","role":"assistant","model":"claude-opus-4-7","content":[{"type":"text","text":"A10 title."}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":4}}`))
+		_, _ = w.Write([]byte(`{"id":"msg_recipient_json","type":"message","role":"assistant","model":"claude-opus-4-7","content":[{"type":"text","text":"Recipient title."}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":4}}`))
 	}))
 	t.Cleanup(rec.srv.Close)
 	return rec
 }
 
-func (r *ci06A10BodyRecorder) snapshot() []string {
+func (r *coverageBodyRecorder) snapshot() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]string(nil), r.bodies...)
 }
 
-func buildCI06A10ScreenedRegistry(
+func buildCoverageScreenedRegistry(
 	t *testing.T,
 	endpoints map[string]string,
 	rt *security.Runtime,
@@ -97,7 +97,7 @@ func buildCI06A10ScreenedRegistry(
 	t.Helper()
 	t.Setenv("LYCAON_LLM_MOCK", "0")
 	t.Setenv("LYCAON_LLM_MANUAL", "0")
-	screen := ci06ModelScreen(rt, ask)
+	screen := coverageModelScreen(rt, ask)
 	catalog, err := llm.NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.json"))
 	testutil.FailErr(t, "open catalog", err)
 	reg, err := llm.NewRegistry(t.Context(), catalog, nil, nil)
@@ -113,7 +113,7 @@ func buildCI06A10ScreenedRegistry(
 	return reg
 }
 
-func assertCI06A10BodyScreened(t *testing.T, label, body, allowSentinel string, denySecrets ...string) {
+func assertCoverageBodyScreened(t *testing.T, label, body, allowSentinel string, denySecrets ...string) {
 	t.Helper()
 	if !strings.Contains(body, allowSentinel) {
 		t.Fatalf("%s missing allow sentinel %q (body_len=%d)", label, allowSentinel, len(body))
@@ -128,7 +128,7 @@ func assertCI06A10BodyScreened(t *testing.T, label, body, allowSentinel string, 
 	}
 }
 
-func rotateCI06A10Candidate(t *testing.T, root, relPath, secret string) {
+func rotateCoverageCandidate(t *testing.T, root, relPath, secret string) {
 	t.Helper()
 	abs := filepath.Join(root, filepath.FromSlash(relPath))
 	testutil.FailErr(t, "rotate "+relPath, os.WriteFile(abs, []byte("TOKEN="+secret+"\n"), 0o600))
@@ -139,22 +139,22 @@ func rotateCI06A10Candidate(t *testing.T, root, relPath, secret string) {
 	})
 }
 
-// ci06OverflowClient forwards both attempts through the real screened Anthropic
+// coverageOverflowClient forwards both attempts through the real screened Anthropic
 // provider and injects the typed ProviderContextTooSmallError boundary when
 // attempt 1 receives HTTP 400 overflow, since anthropic.Provider does not
 // itself classify HTTP 400 bodies into ProviderContextTooSmallError.
-type ci06OverflowClient struct {
+type coverageOverflowClient struct {
 	provider     modelcall.Provider
 	model        string
 	injectedOnce atomic.Bool
 }
 
-func (c *ci06OverflowClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+func (c *coverageOverflowClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
 	req.Model = c.model
 	return c.provider.Complete(ctx, req)
 }
 
-func (c *ci06OverflowClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+func (c *coverageOverflowClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 	req.Model = c.model
 	ch, err := c.provider.Stream(ctx, req)
 	if err != nil {
@@ -180,7 +180,7 @@ func (c *ci06OverflowClient) Stream(ctx context.Context, req modelcall.Completio
 	return out, nil
 }
 
-func runCI06A10OverflowRetryControl(
+func runCoverageOverflowRetryControl(
 	t *testing.T,
 	rt *security.Runtime,
 	root string,
@@ -190,11 +190,11 @@ func runCI06A10OverflowRetryControl(
 	t.Helper()
 	var rotErrMu sync.Mutex
 	var rotErr error
-	overflowRec := startCI06A10AnthropicRecorder(t, func() {
+	overflowRec := startCoverageAnthropicRecorder(t, func() {
 		// Between attempt 1 (HTTP 400 overflow) and attempt 2 (post-refit retry),
 		// rotate an existing nested candidate and propagate any write error to the test goroutine.
 		abs := filepath.Join(root, "worktrees", "a", "deep", ".env")
-		err := os.WriteFile(abs, []byte("TOKEN=a10-retry-rot-3344\n"), 0o600)
+		err := os.WriteFile(abs, []byte("TOKEN=recipient-retry-rot-3344\n"), 0o600)
 		rotErrMu.Lock()
 		rotErr = err
 		rotErrMu.Unlock()
@@ -206,12 +206,12 @@ func runCI06A10OverflowRetryControl(
 			})
 		}
 	})
-	reg := buildCI06A10ScreenedRegistry(t, map[string]string{"anthropic-overflow": overflowRec.srv.URL}, rt, nil)
+	reg := buildCoverageScreenedRegistry(t, map[string]string{"anthropic-overflow": overflowRec.srv.URL}, rt, nil)
 	prov, err := reg.Get("anthropic-overflow")
 	testutil.FailErr(t, "get overflow provider", err)
 
-	deps := buildCI06PromptLoopDeps(prov)
-	deps.Model.LLM = &ci06OverflowClient{provider: prov, model: "claude-opus-4-7"}
+	deps := buildCoveragePromptLoopDeps(prov)
+	deps.Model.LLM = &coverageOverflowClient{provider: prov, model: "claude-opus-4-7"}
 	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 	var fitCalls atomic.Int64
 	var fit2InHadDroppable, fit2OutHadDroppable atomic.Bool
@@ -232,18 +232,18 @@ func runCI06A10OverflowRetryControl(
 			// input capacity while both history entries fit in the 6000-token window
 			// on attempt 1 and u-old-2 survives recoverFromContextOverflow.
 			window = 1200
-			if hasMarker(req.Messages, "a10-droppable-history-marker-2026") || hasMarker(h, "a10-droppable-history-marker-2026") {
+			if hasMarker(req.Messages, "recipient-droppable-history-marker-2026") || hasMarker(h, "recipient-droppable-history-marker-2026") {
 				fit2InHadDroppable.Store(true)
 			}
 		}
-		fitted, fitErr := histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(_ context.Context, _ string, candidate modelcall.CompletionRequest) modelcall.RequestBudget {
+		fitted, fitErr := histSvc.FitRequest(ctx, s, h, req, incidentBudgetFunc(func(_ context.Context, _ string, candidate modelcall.CompletionRequest) modelcall.RequestBudget {
 			inputTokens := 16
 			for _, m := range candidate.Messages {
 				inputTokens += max(1, len(m.Content)/4)
 			}
 			return modelcall.RequestBudget{Window: window, Input: inputTokens, Output: 1024, Headroom: 512}
 		}), nil)
-		if call > 1 && fitErr == nil && hasMarker(fitted.Messages, "a10-droppable-history-marker-2026") {
+		if call > 1 && fitErr == nil && hasMarker(fitted.Messages, "recipient-droppable-history-marker-2026") {
 			fit2OutHadDroppable.Store(true)
 		}
 		return fitted, fitErr
@@ -253,16 +253,16 @@ func runCI06A10OverflowRetryControl(
 	// Two-tier history: u-old-1 (~1920 tokens) is compacted by recoverFromContextOverflow
 	// (maxTokens ≈ beforeTokens/2 ≈ 1530), leaving u-old-2 (~1100 tokens) to enter
 	// FitRequest call #2 where Window 1200 forces FitRequest itself to drop it.
-	compactedOld := "a10-compacted-history-marker-2026 " + strings.Repeat("older-compacted-context ", 320)
-	droppable := "a10-droppable-history-marker-2026 " + strings.Repeat("padding-context-entry ", 200)
+	compactedOld := "recipient-compacted-history-marker-2026 " + strings.Repeat("older-compacted-context ", 320)
+	droppable := "recipient-droppable-history-marker-2026 " + strings.Repeat("padding-context-entry ", 200)
 	_, err = promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
-		SessionID: sess.ID, Session: sess, TurnID: "turn-a10-overflow-retry", AttemptID: "att-1",
+		SessionID: sess.ID, Session: sess, TurnID: "turn-recipient-overflow-retry", AttemptID: "att-1",
 		History: []api.Message{
 			{ID: "u-old-1", Role: api.MessageRoleUser, Content: compactedOld},
 			{ID: "a-old-1", Role: api.MessageRoleAssistant, Content: "Earlier assistant acknowledgement one."},
 			{ID: "u-old-2", Role: api.MessageRoleUser, Content: droppable},
 			{ID: "a-old-2", Role: api.MessageRoleAssistant, Content: "Earlier assistant acknowledgement two."},
-			{ID: "u-ovf", Role: api.MessageRoleUser, Content: "a10-allow-retry-2026 synthetic-value-a-9901 a10-retry-rot-3344"},
+			{ID: "u-ovf", Role: api.MessageRoleUser, Content: "recipient-allow-retry-2026 synthetic-value-a-9901 recipient-retry-rot-3344"},
 		},
 		ProfileID: "explore_readonly",
 		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
@@ -284,17 +284,17 @@ func runCI06A10OverflowRetryControl(
 	}
 	// Attempt 1 predates rotation: droppable history AND prospective secret MUST be visible,
 	// while the already-active secret is redacted.
-	assertCI06A10BodyScreened(t, "overflow-attempt-1", bodies[0], "a10-allow-retry-2026", "synthetic-value-a-9901")
-	if !strings.Contains(bodies[0], "a10-droppable-history-marker-2026") {
+	assertCoverageBodyScreened(t, "overflow-attempt-1", bodies[0], "recipient-allow-retry-2026", "synthetic-value-a-9901")
+	if !strings.Contains(bodies[0], "recipient-droppable-history-marker-2026") {
 		t.Fatalf("overflow-attempt-1 missing droppable history marker before refit (body_len=%d)", len(bodies[0]))
 	}
-	if !strings.Contains(bodies[0], "a10-retry-rot-3344") {
+	if !strings.Contains(bodies[0], "recipient-retry-rot-3344") {
 		t.Fatalf("overflow-attempt-1 missing prospective secret before rotation (body_len=%d)", len(bodies[0]))
 	}
 	// Attempt 2 post-refit & post-rotation: droppable history MUST be absent, retained user marker
 	// MUST survive, and the newly rotated secret MUST now be redacted.
-	assertCI06A10BodyScreened(t, "overflow-attempt-2", bodies[1], "a10-allow-retry-2026", "a10-retry-rot-3344")
-	if strings.Contains(bodies[1], "a10-droppable-history-marker-2026") {
+	assertCoverageBodyScreened(t, "overflow-attempt-2", bodies[1], "recipient-allow-retry-2026", "recipient-retry-rot-3344")
+	if strings.Contains(bodies[1], "recipient-droppable-history-marker-2026") {
 		t.Fatalf("overflow-attempt-2 retained droppable history marker after smaller-window refit (body_len=%d)", len(bodies[1]))
 	}
 	if scanCalls.Load() <= beforeWarm {
@@ -302,7 +302,7 @@ func runCI06A10OverflowRetryControl(
 	}
 }
 
-func runCI06A10FallbackWorkerAndTitleControls(
+func runCoverageFallbackWorkerAndTitleControls(
 	t *testing.T,
 	rt *security.Runtime,
 	root string,
@@ -310,17 +310,17 @@ func runCI06A10FallbackWorkerAndTitleControls(
 	scanCalls *atomic.Int64,
 ) {
 	t.Helper()
-	primaryRec := startCI06A10AnthropicRecorder(t, nil)
-	fallbackRec := startCI06A10AnthropicRecorder(t, nil)
-	titleRec := startCI06A10AnthropicRecorder(t, nil)
+	primaryRec := startCoverageAnthropicRecorder(t, nil)
+	fallbackRec := startCoverageAnthropicRecorder(t, nil)
+	titleRec := startCoverageAnthropicRecorder(t, nil)
 	endpoints := map[string]string{
 		"anthropic-primary":  primaryRec.srv.URL,
 		"anthropic-fallback": fallbackRec.srv.URL,
 		"anthropic-title":    titleRec.srv.URL,
 	}
-	reg := buildCI06A10ScreenedRegistry(t, endpoints, rt, nil)
+	reg := buildCoverageScreenedRegistry(t, endpoints, rt, nil)
 	var denials atomic.Int64
-	withholdReg := buildCI06A10ScreenedRegistry(t, endpoints, rt, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
+	withholdReg := buildCoverageScreenedRegistry(t, endpoints, rt, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
 		denials.Add(1)
 		return secretmatch.Resolution{Decision: secretmatch.Withhold}, nil
 	})
@@ -337,7 +337,7 @@ func runCI06A10FallbackWorkerAndTitleControls(
 	c1, err := dynClient.Complete(t.Context(), modelcall.CompletionRequest{
 		Model:    "claude-opus-4-7",
 		Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: sess.ID, RootSessionID: sess.ID, Purpose: "coordinator_primary"},
-		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "a10-allow-primary-2026 synthetic-value-b-9901"}},
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "recipient-allow-primary-2026 synthetic-value-b-9901"}},
 	})
 	testutil.FailErr(t, "primary complete", err)
 	if c1.Fallback || len(primaryRec.snapshot()) != 1 || len(fallbackRec.snapshot()) != 0 {
@@ -346,20 +346,20 @@ func runCI06A10FallbackWorkerAndTitleControls(
 	if scanCalls.Load() != beforeWarm {
 		t.Fatalf("warm primary send added discovery walks: %d -> %d", beforeWarm, scanCalls.Load())
 	}
-	assertCI06A10BodyScreened(t, "primary-warm", primaryRec.snapshot()[0], "a10-allow-primary-2026", "synthetic-value-b-9901")
+	assertCoverageBodyScreened(t, "primary-warm", primaryRec.snapshot()[0], "recipient-allow-primary-2026", "synthetic-value-b-9901")
 
-	rotateCI06A10Candidate(t, root, "worktrees/b/deep/.env", "a10-fallback-rot-4455")
+	rotateCoverageCandidate(t, root, "worktrees/b/deep/.env", "recipient-fallback-rot-4455")
 	routeFallback.Store(true)
 	c2, err := dynClient.Complete(t.Context(), modelcall.CompletionRequest{
 		Model:    "claude-opus-4-7",
 		Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: sess.ID, RootSessionID: sess.ID, Purpose: "coordinator_fallback"},
-		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "a10-allow-fallback-2026 a10-fallback-rot-4455"}},
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "recipient-allow-fallback-2026 recipient-fallback-rot-4455"}},
 	})
 	testutil.FailErr(t, "fallback complete", err)
 	if !c2.Fallback || len(primaryRec.snapshot()) != 1 || len(fallbackRec.snapshot()) != 1 {
 		t.Fatalf("recipient transition failed: fallback=%v primary=%d fallbackRec=%d", c2.Fallback, len(primaryRec.snapshot()), len(fallbackRec.snapshot()))
 	}
-	assertCI06A10BodyScreened(t, "recipient-fallback", fallbackRec.snapshot()[0], "a10-allow-fallback-2026", "a10-fallback-rot-4455")
+	assertCoverageBodyScreened(t, "recipient-fallback", fallbackRec.snapshot()[0], "recipient-allow-fallback-2026", "recipient-fallback-rot-4455")
 
 	fbWithhold := llm.NewRoutingClient(withholdReg, nil, nil, nil, nil, nil, func(context.Context) (*llm.ModelSelection, error) {
 		return &llm.ModelSelection{ProviderID: "anthropic-fallback", Model: "claude-opus-4-7", Fallback: true}, nil
@@ -367,7 +367,7 @@ func runCI06A10FallbackWorkerAndTitleControls(
 	if _, err := fbWithhold.Complete(t.Context(), modelcall.CompletionRequest{
 		Model:    "claude-opus-4-7",
 		Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: sess.ID, RootSessionID: sess.ID, Purpose: "coordinator_fallback_withhold"},
-		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "a10-fallback-rot-4455"}},
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "recipient-fallback-rot-4455"}},
 	}); !errors.Is(err, llm.ErrModelRequestSecretWithheld) || len(fallbackRec.snapshot()) != 1 || len(primaryRec.snapshot()) != 1 {
 		t.Fatalf("fallback withhold failed to block dispatch: error type=%T count=%d", err, len(fallbackRec.snapshot()))
 	}
@@ -376,13 +376,13 @@ func runCI06A10FallbackWorkerAndTitleControls(
 	workerProv, err := reg.Get("anthropic-fallback")
 	testutil.FailErr(t, "get worker provider", err)
 	workerSess := &api.Session{
-		ID: "sess-a10-worker", ParentSessionID: sess.ID, ProjectID: "proj-1",
+		ID: "sess-recipient-worker", ParentSessionID: sess.ID, ProjectID: "proj-1",
 		WorkspacePath: root, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild,
 	}
 	beforeWorkerWarm := scanCalls.Load()
-	_, err = promptloop.NewPromptLoop(buildCI06PromptLoopDeps(workerProv)).Run(t.Context(), promptloop.PromptRunInput{
-		SessionID: workerSess.ID, Session: workerSess, TurnID: "turn-a10-worker-warm", AttemptID: "att-w1",
-		History:   []api.Message{{ID: "uw1", Role: api.MessageRoleUser, Content: "a10-allow-worker-warm-2026 a10-fallback-rot-4455"}},
+	_, err = promptloop.NewPromptLoop(buildCoveragePromptLoopDeps(workerProv)).Run(t.Context(), promptloop.PromptRunInput{
+		SessionID: workerSess.ID, Session: workerSess, TurnID: "turn-recipient-worker-warm", AttemptID: "att-w1",
+		History:   []api.Message{{ID: "uw1", Role: api.MessageRoleUser, Content: "recipient-allow-worker-warm-2026 recipient-fallback-rot-4455"}},
 		ProfileID: "explore_readonly",
 		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: workerSess.ID}},
 	})
@@ -394,12 +394,12 @@ func runCI06A10FallbackWorkerAndTitleControls(
 	if len(fbBodies) != 2 {
 		t.Fatalf("fallback recorder count after warm worker = %d, want 2", len(fbBodies))
 	}
-	assertCI06A10BodyScreened(t, "worker-warm", fbBodies[1], "a10-allow-worker-warm-2026", "a10-fallback-rot-4455")
+	assertCoverageBodyScreened(t, "worker-warm", fbBodies[1], "recipient-allow-worker-warm-2026", "recipient-fallback-rot-4455")
 
-	rotateCI06A10Candidate(t, root, "worktrees/c/deep/.env", "a10-worker-rot-5566")
-	_, err = promptloop.NewPromptLoop(buildCI06PromptLoopDeps(workerProv)).Run(t.Context(), promptloop.PromptRunInput{
-		SessionID: workerSess.ID, Session: workerSess, TurnID: "turn-a10-worker-rot", AttemptID: "att-w2",
-		History:   []api.Message{{ID: "uw2", Role: api.MessageRoleUser, Content: "a10-allow-worker-rot-2026 a10-worker-rot-5566"}},
+	rotateCoverageCandidate(t, root, "worktrees/c/deep/.env", "recipient-worker-rot-5566")
+	_, err = promptloop.NewPromptLoop(buildCoveragePromptLoopDeps(workerProv)).Run(t.Context(), promptloop.PromptRunInput{
+		SessionID: workerSess.ID, Session: workerSess, TurnID: "turn-recipient-worker-rot", AttemptID: "att-w2",
+		History:   []api.Message{{ID: "uw2", Role: api.MessageRoleUser, Content: "recipient-allow-worker-rot-2026 recipient-worker-rot-5566"}},
 		ProfileID: "explore_readonly",
 		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: workerSess.ID}},
 	})
@@ -408,14 +408,14 @@ func runCI06A10FallbackWorkerAndTitleControls(
 	if len(fbBodies) != 3 {
 		t.Fatalf("fallback recorder count after rotated worker = %d, want 3", len(fbBodies))
 	}
-	assertCI06A10BodyScreened(t, "worker-rotated", fbBodies[2], "a10-allow-worker-rot-2026", "a10-worker-rot-5566")
+	assertCoverageBodyScreened(t, "worker-rotated", fbBodies[2], "recipient-allow-worker-rot-2026", "recipient-worker-rot-5566")
 
 	deniedWorker, err := withholdReg.Get("anthropic-fallback")
 	testutil.FailErr(t, "get worker withhold provider", err)
 	beforeDenials, beforeScans := denials.Load(), scanCalls.Load()
-	result, err := promptloop.NewPromptLoop(buildCI06PromptLoopDeps(deniedWorker)).Run(t.Context(), promptloop.PromptRunInput{
-		SessionID: workerSess.ID, Session: workerSess, TurnID: "turn-a10-worker-deny", AttemptID: "att-w3",
-		History:   []api.Message{{ID: "uw3", Role: api.MessageRoleUser, Content: "a10-worker-rot-5566"}},
+	result, err := promptloop.NewPromptLoop(buildCoveragePromptLoopDeps(deniedWorker)).Run(t.Context(), promptloop.PromptRunInput{
+		SessionID: workerSess.ID, Session: workerSess, TurnID: "turn-recipient-worker-deny", AttemptID: "att-w3",
+		History:   []api.Message{{ID: "uw3", Role: api.MessageRoleUser, Content: "recipient-worker-rot-5566"}},
 		ProfileID: "explore_readonly",
 		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: workerSess.ID}},
 	})
@@ -425,34 +425,34 @@ func runCI06A10FallbackWorkerAndTitleControls(
 	}
 
 	// 3. Dedicated title utility with its own fresh rotation before admission + withhold control.
-	rotateCI06A10Candidate(t, root, "build/.env", "a10-title-rot-6677")
+	rotateCoverageCandidate(t, root, "build/.env", "recipient-title-rot-6677")
 	titleProv, err := reg.Get("anthropic-title")
 	testutil.FailErr(t, "get title provider", err)
 	titleCtx, titleID := observability.WithIndependentCall(t.Context(), observability.CallRoleUtility, "session_title", sess.ID)
 	_, err = titleProv.Complete(titleCtx, modelcall.CompletionRequest{
 		Model:    "claude-opus-4-7",
 		Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: sess.ID, RootSessionID: sess.ID, CallID: titleID.CallID, Purpose: "session_title"},
-		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "a10-allow-title-rot-2026 a10-title-rot-6677"}},
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "recipient-allow-title-rot-2026 recipient-title-rot-6677"}},
 	})
 	testutil.FailErr(t, "rotated title utility complete", err)
 	titleBodies := titleRec.snapshot()
 	if len(titleBodies) != 1 {
 		t.Fatalf("title recorder count = %d, want 1", len(titleBodies))
 	}
-	assertCI06A10BodyScreened(t, "title-rotated", titleBodies[0], "a10-allow-title-rot-2026", "a10-title-rot-6677")
+	assertCoverageBodyScreened(t, "title-rotated", titleBodies[0], "recipient-allow-title-rot-2026", "recipient-title-rot-6677")
 
 	titleWithhold, err := withholdReg.Get("anthropic-title")
 	testutil.FailErr(t, "get title withhold provider", err)
 	if _, err := titleWithhold.Complete(titleCtx, modelcall.CompletionRequest{
 		Model:    "claude-opus-4-7",
 		Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: sess.ID, RootSessionID: sess.ID, CallID: titleID.CallID, Purpose: "session_title"},
-		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "a10-title-rot-6677"}},
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "recipient-title-rot-6677"}},
 	}); !errors.Is(err, llm.ErrModelRequestSecretWithheld) || len(titleRec.snapshot()) != 1 {
 		t.Fatalf("title withhold failed to block dispatch: error type=%T count=%d", err, len(titleRec.snapshot()))
 	}
 }
 
-func runCI06A10CommandAndTerminalControls(
+func runCoverageCommandAndTerminalControls(
 	t *testing.T,
 	files *credentialFiles,
 	root string,
@@ -464,14 +464,14 @@ func runCI06A10CommandAndTerminalControls(
 	var entrySawRotated, commandSawRotated atomic.Bool
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register command tool", reg.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		if activeCredentialSecrets(files, "proj-1")["a10-command-rot-8899"] {
+		if activeCredentialSecrets(files, "proj-1")["recipient-command-rot-8899"] {
 			commandSawRotated.Store(true)
 		}
 		cmdRan.Add(1)
 		return "command-ok", nil
 	}))
 	testutil.FailErr(t, "register terminal_open tool", reg.Register("terminal_open", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		if activeCredentialSecrets(files, "proj-1")["a10-term-rot-7788"] {
+		if activeCredentialSecrets(files, "proj-1")["recipient-term-rot-7788"] {
 			entrySawRotated.Store(true)
 		}
 		termRan.Add(1)
@@ -479,7 +479,7 @@ func runCI06A10CommandAndTerminalControls(
 	}))
 	exec := toolexecution.NewExecutor(nil, reg, "")
 	tc := tools.ToolContext{
-		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-a10-tools", ToolCallID: "tc-1"},
+		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-recipient-tools", ToolCallID: "tc-1"},
 		Effects:  tools.InvocationEffects{CredentialFiles: files},
 	}
 
@@ -499,7 +499,7 @@ func runCI06A10CommandAndTerminalControls(
 		t.Fatalf("warm command/terminal_open added discovery walks: %d -> %d", beforeWarm, got)
 	}
 
-	rotateCI06A10Candidate(t, root, "build/.env", "a10-command-rot-8899")
+	rotateCoverageCandidate(t, root, "build/.env", "recipient-command-rot-8899")
 	out, err = exec.Invoke(t.Context(), "command", map[string]any{"command": "echo ok"}, tc)
 	testutil.FailErr(t, "post-rotation command", err)
 	if out != "command-ok" || cmdRan.Load() != 2 || !commandSawRotated.Load() {
@@ -507,7 +507,7 @@ func runCI06A10CommandAndTerminalControls(
 	}
 
 	// Rotated build/.env MUST be active AT terminal_open handler entry.
-	rotateCI06A10Candidate(t, root, "build/.env", "a10-term-rot-7788")
+	rotateCoverageCandidate(t, root, "build/.env", "recipient-term-rot-7788")
 	out, err = exec.Invoke(t.Context(), "terminal_open", map[string]any{"command": "sh"}, tc)
 	testutil.FailErr(t, "post-rotation terminal_open invoke", err)
 	if out != "terminal-open-ok" || termRan.Load() != 2 || !entrySawRotated.Load() {
@@ -536,7 +536,7 @@ func runCI06A10CommandAndTerminalControls(
 	}
 }
 
-func assertCI06A10NoLeakage(t *testing.T, logs *ci01LogCapture, steps []credentialStepRecord, forbidden ...string) {
+func assertCoverageNoLeakage(t *testing.T, logs *incidentLogCapture, steps []credentialStepRecord, forbidden ...string) {
 	t.Helper()
 	recs := logs.records(t)
 	if len(recs) == 0 || len(steps) == 0 {
@@ -564,16 +564,16 @@ func assertCI06A10NoLeakage(t *testing.T, logs *ci01LogCapture, steps []credenti
 	}
 }
 
-func TestCI06A10RetryFallbackWorkerTitleAndTerminalConsumers(t *testing.T) {
+func TestCredentialRetryFallbackWorkerTitleAndTerminalConsumers(t *testing.T) {
 	repochangetest.Acquire(t)
 	logs := captureRedactedLogs(t)
-	files, rt := ci06CredentialRuntime(t)
+	files, rt := coverageCredentialRuntime(t)
 	files.index.register = func(context.Context, string) func() { return func() {} }
 	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
 	buildEightDirFixture(t, root)
 	// Seed build/.env before baseline so title and terminal controls rotate an existing fixture path.
 	testutil.FailErr(t, "mkdir build", os.MkdirAll(filepath.Join(root, "build"), 0o755))
-	testutil.FailErr(t, "seed build/.env", os.WriteFile(filepath.Join(root, "build", ".env"), []byte("TOKEN=a10-build-init-1122\n"), 0o600))
+	testutil.FailErr(t, "seed build/.env", os.WriteFile(filepath.Join(root, "build", ".env"), []byte("TOKEN=recipient-build-init-1122\n"), 0o600))
 
 	var covMu sync.Mutex
 	curCov := repochange.CredentialWatchCoverage{Root: root, Watching: true, Registered: true, Complete: true, Incarnation: 1}
@@ -604,10 +604,10 @@ func TestCI06A10RetryFallbackWorkerTitleAndTerminalConsumers(t *testing.T) {
 
 	testutil.FailErr(t, "initial warm await", awaitCredentials(t.Context(), files))
 	sess := &api.Session{
-		ID: "sess-a10-main", ProjectID: "proj-1", WorkspacePath: root, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild,
+		ID: "sess-recipient-main", ProjectID: "proj-1", WorkspacePath: root, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild,
 	}
 
-	runCI06A10OverflowRetryControl(t, rt, root, sess, &scanCalls)
+	runCoverageOverflowRetryControl(t, rt, root, sess, &scanCalls)
 
 	// Start diagnostic capture after the intentionally visible pre-rotation
 	// request. Every value below is protected by the time it is sent again.
@@ -616,23 +616,23 @@ func TestCI06A10RetryFallbackWorkerTitleAndTerminalConsumers(t *testing.T) {
 	t.Setenv("LYCAON_LLM_DEBUG_FILE", filepath.Join(captureDir, "requests.jsonl"))
 	observability.CloseLLMDebug()
 	t.Cleanup(observability.CloseLLMDebug)
-	runCI06A10FallbackWorkerAndTitleControls(t, rt, root, sess, &scanCalls)
-	runCI06A10CommandAndTerminalControls(t, files, root, &scanCalls, setCoverage)
+	runCoverageFallbackWorkerAndTitleControls(t, rt, root, sess, &scanCalls)
+	runCoverageCommandAndTerminalControls(t, files, root, &scanCalls, setCoverage)
 
 	stepMu.Lock()
 	gotSteps := append([]credentialStepRecord(nil), stepRecords...)
 	stepMu.Unlock()
 	forbidden := []string{
-		"synthetic-value-a-9901", "synthetic-value-b-9901", "synthetic-value-c-9901", "a10-build-init-1122", "a10-command-rot-8899",
-		"a10-retry-rot-3344", "a10-fallback-rot-4455", "a10-worker-rot-5566",
-		"a10-title-rot-6677", "a10-term-rot-7788", root,
+		"synthetic-value-a-9901", "synthetic-value-b-9901", "synthetic-value-c-9901", "recipient-build-init-1122", "recipient-command-rot-8899",
+		"recipient-retry-rot-3344", "recipient-fallback-rot-4455", "recipient-worker-rot-5566",
+		"recipient-title-rot-6677", "recipient-term-rot-7788", root,
 	}
-	assertCI06A10NoLeakage(t, logs, gotSteps, forbidden...)
+	assertCoverageNoLeakage(t, logs, gotSteps, forbidden...)
 	observability.CloseLLMDebug()
-	assertCI06A10Artifacts(t, captureDir, forbidden)
+	assertCoverageArtifacts(t, captureDir, forbidden)
 }
 
-func assertCI06A10Artifacts(t *testing.T, dir string, forbidden []string) {
+func assertCoverageArtifacts(t *testing.T, dir string, forbidden []string) {
 	t.Helper()
 	files, err := os.ReadDir(dir)
 	testutil.FailErr(t, "list diagnostic captures", err)
@@ -658,7 +658,7 @@ func assertCI06A10Artifacts(t *testing.T, dir string, forbidden []string) {
 			delete(required, file.Name())
 		}
 		if file.Name() == "requests.jsonl" {
-			for _, marker := range []string{"a10-allow-primary-2026", "a10-allow-fallback-2026", "a10-allow-worker-rot-2026", "a10-allow-title-rot-2026"} {
+			for _, marker := range []string{"recipient-allow-primary-2026", "recipient-allow-fallback-2026", "recipient-allow-worker-rot-2026", "recipient-allow-title-rot-2026"} {
 				if !strings.Contains(raw, marker) {
 					t.Fatalf("missing allowed marker %q from provider capture", marker)
 				}

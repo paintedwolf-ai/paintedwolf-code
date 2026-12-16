@@ -78,14 +78,14 @@ type phaseHook struct {
 
 // onPhase runs fn synchronously, on the logging goroutine, for every later
 // "host phase" record of phase in state.
-func (c *ci01LogCapture) onPhase(phase observability.PrepPhase, state observability.PhaseState, fn func(map[string]any)) {
+func (c *incidentLogCapture) onPhase(phase observability.PrepPhase, state observability.PhaseState, fn func(map[string]any)) {
 	c.mu.Lock()
 	c.phases = append(c.phases, phaseHook{phase: phase, state: state, fn: fn})
 	c.mu.Unlock()
 }
 
 // phaseRecords returns captured "host phase" records of phase in state.
-func (c *ci01LogCapture) phaseRecords(t *testing.T, phase observability.PrepPhase, state observability.PhaseState) []map[string]any {
+func (c *incidentLogCapture) phaseRecords(t *testing.T, phase observability.PrepPhase, state observability.PhaseState) []map[string]any {
 	t.Helper()
 	var out []map[string]any
 	for _, rec := range c.records(t) {
@@ -98,7 +98,7 @@ func (c *ci01LogCapture) phaseRecords(t *testing.T, phase observability.PrepPhas
 
 // awaitPhase waits for a "host phase" record of phase in state that match
 // accepts; a nil match accepts the first.
-func (c *ci01LogCapture) awaitPhase(t *testing.T, step string, phase observability.PrepPhase, state observability.PhaseState, match func(map[string]any) bool) map[string]any {
+func (c *incidentLogCapture) awaitPhase(t *testing.T, step string, phase observability.PrepPhase, state observability.PhaseState, match func(map[string]any) bool) map[string]any {
 	t.Helper()
 	var found map[string]any
 	testutil.WaitFor(t, step, func() bool {
@@ -261,7 +261,7 @@ func phaseClock(c *testutil.FakeClock) observability.PhaseClock {
 }
 
 // awaitPhaseCount waits for the nth "host phase" record of phase in state.
-func (c *ci01LogCapture) awaitPhaseCount(t *testing.T, step string, phase observability.PrepPhase, state observability.PhaseState, n int) map[string]any {
+func (c *incidentLogCapture) awaitPhaseCount(t *testing.T, step string, phase observability.PrepPhase, state observability.PhaseState, n int) map[string]any {
 	t.Helper()
 	var found map[string]any
 	testutil.WaitFor(t, step, func() bool {

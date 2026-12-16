@@ -20,7 +20,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// TestCI06A2A4DuplicateNotificationsVsGenuineLossControl verifies:
+// TestCredentialDuplicateNotificationsVsGenuineLossControl verifies:
 //   - >=75 actual covered duplicate notifications interleaved with per-producer
 //     and mixed churn add zero extra discovery walks (asserted per producer and mixed).
 //   - >=75 genuine loss notifications with corresponding LossEpoch advances
@@ -31,13 +31,13 @@ import (
 //     stream progresses proves the delay with a barrier, observes the pre-cut
 //     value first, and never dispatches a stale HTTP send after post-observation
 //     rotation.
-func TestCI06A2A4DuplicateNotificationsVsGenuineLossControl(t *testing.T) {
-	t.Run("75-covered-duplicates-interleaved-per-producer-and-mixed", runCI06CoveredDuplicatesMatrix)
-	t.Run("75-genuine-loss-transitions-and-real-recipient-zero-dispatch", runCI06GenuineLossControl)
-	t.Run("delayed-single-stream-delivery-and-post-observation-rotation", runCI06DelayedSingleStreamControl)
+func TestCredentialDuplicateNotificationsVsGenuineLossControl(t *testing.T) {
+	t.Run("75-covered-duplicates-interleaved-per-producer-and-mixed", runCoverageCoveredDuplicatesMatrix)
+	t.Run("75-genuine-loss-transitions-and-real-recipient-zero-dispatch", runCoverageGenuineLossControl)
+	t.Run("delayed-single-stream-delivery-and-post-observation-rotation", runCoverageDelayedSingleStreamControl)
 }
 
-func runCI06CoveredDuplicatesMatrix(t *testing.T) {
+func runCoverageCoveredDuplicatesMatrix(t *testing.T) {
 	repochangetest.Acquire(t)
 	t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
 	files := credentialFilesFixture(t)
@@ -118,11 +118,11 @@ func runCI06CoveredDuplicatesMatrix(t *testing.T) {
 	}
 }
 
-func runCI06GenuineLossControl(t *testing.T) {
+func runCoverageGenuineLossControl(t *testing.T) {
 	repochangetest.Acquire(t)
 	t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
 
-	files, rt := ci06CredentialRuntime(t)
+	files, rt := coverageCredentialRuntime(t)
 	attachedRoot := attachCredentialRoot(t, files)
 	root := gitrepo.CanonicalDir(attachedRoot)
 	buildEightDirFixture(t, root)
@@ -143,12 +143,12 @@ func runCI06GenuineLossControl(t *testing.T) {
 
 	var bodyMu sync.Mutex
 	var bodies []string
-	coordSrv, coordCount := startCI04AnthropicBodyRecorder(t, func(body string) {
+	coordSrv, coordCount := startForegroundAnthropicBodyRecorder(t, func(body string) {
 		bodyMu.Lock()
 		bodies = append(bodies, body)
 		bodyMu.Unlock()
 	})
-	coordProvider := buildCI06ScreenedAnthropicProvider(t, coordSrv.URL, rt, nil, true)
+	coordProvider := buildCoverageScreenedAnthropicProvider(t, coordSrv.URL, rt, nil, true)
 
 	// Deliver >=75 genuine loss notifications, each advancing LossEpoch, into
 	// one controlled admission episode, then inject 2 distinct in-repair
@@ -173,7 +173,7 @@ func runCI06GenuineLossControl(t *testing.T) {
 		})
 	}
 
-	const lossSentinel = "ci06-loss-recovery-sentinel-2026"
+	const lossSentinel = "coverage-loss-recovery-sentinel-2026"
 	req := modelcall.CompletionRequest{
 		Model:    "claude-opus-4-7",
 		Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "sess-loss", RootSessionID: "sess-loss", CallID: "call-loss-1"},
@@ -221,7 +221,7 @@ func runCI06GenuineLossControl(t *testing.T) {
 	}
 }
 
-func runCI06DelayedSingleStreamControl(t *testing.T) {
+func runCoverageDelayedSingleStreamControl(t *testing.T) {
 	repochangetest.Acquire(t)
 	t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
 
@@ -241,7 +241,7 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 	})
 	t.Cleanup(unregCred)
 
-	files, rt := ci06CredentialRuntime(t)
+	files, rt := coverageCredentialRuntime(t)
 	attachedRoot := attachCredentialRoot(t, files)
 	root := gitrepo.CanonicalDir(attachedRoot)
 	buildEightDirFixture(t, root)
@@ -325,10 +325,10 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 	// waiter barrier so we synchronize on this exact caller ("call-rot") blocking
 	// inside credentialIndex.await on r1 before asserting zero stale HTTP dispatch
 	// and releasing delivery.
-	assertCI06DelayedSendRedactsRotatedSecret(t, rt, rotatedSecret, sendEnteredInternalWait, releaseCred)
+	assertCoverageDelayedSendRedactsRotatedSecret(t, rt, rotatedSecret, sendEnteredInternalWait, releaseCred)
 }
 
-func assertCI06DelayedSendRedactsRotatedSecret(
+func assertCoverageDelayedSendRedactsRotatedSecret(
 	t *testing.T,
 	rt *security.Runtime,
 	rotatedSecret string,
@@ -338,22 +338,22 @@ func assertCI06DelayedSendRedactsRotatedSecret(
 	t.Helper()
 	var bodyMu sync.Mutex
 	var bodies []string
-	coordSrv, coordCount := startCI04AnthropicBodyRecorder(t, func(body string) {
+	coordSrv, coordCount := startForegroundAnthropicBodyRecorder(t, func(body string) {
 		bodyMu.Lock()
 		bodies = append(bodies, body)
 		bodyMu.Unlock()
 	})
-	coordProvider := buildCI06ScreenedAnthropicProvider(t, coordSrv.URL, rt, nil, true)
+	coordProvider := buildCoverageScreenedAnthropicProvider(t, coordSrv.URL, rt, nil, true)
 	sendCtx, sendCancel := context.WithCancel(t.Context())
 	sendDone := make(chan error, 1)
 	sendFinished := make(chan struct{})
-	const delayedSentinel = "ci06-delayed-stream-sentinel-2026"
+	const delayedSentinel = "coverage-delayed-stream-sentinel-2026"
 	go func() {
 		defer close(sendFinished)
 		callCtx := observability.WithCallIdentity(sendCtx, observability.CallIdentity{
 			CallID:  "call-rot",
 			Role:    observability.CallRoleCoordinator,
-			Purpose: "ci06_delayed_single_stream",
+			Purpose: "coverage_delayed_single_stream",
 		})
 		_, err := coordProvider.Complete(callCtx, modelcall.CompletionRequest{
 			Model:    "claude-opus-4-7",

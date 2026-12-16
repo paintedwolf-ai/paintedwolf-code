@@ -57,13 +57,13 @@ func buildEightDirFixture(t *testing.T, root string) {
 	testutil.FailErr(t, "write status leaf", os.WriteFile(filepath.Join(root, "status.md"), []byte("ok\n"), 0o600))
 }
 
-type ci01LogCapture struct {
+type incidentLogCapture struct {
 	mu     sync.Mutex
 	buf    bytes.Buffer
 	phases []phaseHook
 }
 
-func (c *ci01LogCapture) Write(p []byte) (int, error) {
+func (c *incidentLogCapture) Write(p []byte) (int, error) {
 	c.mu.Lock()
 	n, err := c.buf.Write(p)
 	hooks := c.phases
@@ -81,7 +81,7 @@ func (c *ci01LogCapture) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (c *ci01LogCapture) records(t *testing.T) []map[string]any {
+func (c *incidentLogCapture) records(t *testing.T) []map[string]any {
 	t.Helper()
 	c.mu.Lock()
 	raw := c.buf.String()
@@ -130,9 +130,9 @@ func (c *ci01LogCapture) records(t *testing.T) []map[string]any {
 	return out
 }
 
-func captureRedactedLogs(t *testing.T) *ci01LogCapture {
+func captureRedactedLogs(t *testing.T) *incidentLogCapture {
 	t.Helper()
-	cap := &ci01LogCapture{}
+	cap := &incidentLogCapture{}
 	prev := slog.Default()
 	slog.SetDefault(slog.New(observability.NewRedactingHandler(slog.NewJSONHandler(cap, &slog.HandlerOptions{Level: slog.LevelDebug}))))
 	t.Cleanup(func() { slog.SetDefault(prev) })
@@ -151,7 +151,7 @@ func startAnthropicRecorder(t *testing.T, onRequest func()) (*httptest.Server, *
 		_, _ = io.WriteString(w, strings.Join([]string{
 			`data: {"type":"message_start","message":{"usage":{"input_tokens":16}}}`,
 			`data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
-			`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ci01 recorded reply"}}`,
+			`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"incident recorded reply"}}`,
 			`data: {"type":"content_block_stop","index":0}`,
 			`data: {"type":"message_delta","usage":{"output_tokens":6}}`,
 			`data: {"type":"message_stop"}`,
@@ -171,39 +171,39 @@ func startUtilityRecorder(t *testing.T, onRequest func()) (*httptest.Server, *at
 			onRequest()
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"id":"msg_util","type":"message","role":"assistant","content":[{"type":"text","text":"CI01 Fixture Session"}],"usage":{"input_tokens":8,"output_tokens":4}}`)
+		_, _ = io.WriteString(w, `{"id":"msg_util","type":"message","role":"assistant","content":[{"type":"text","text":"incident Fixture Session"}],"usage":{"input_tokens":8,"output_tokens":4}}`)
 	}))
 	t.Cleanup(srv.Close)
 	return srv, &count
 }
 
-type ci01RoutingClient struct {
+type incidentRoutingClient struct {
 	provider modelcall.Provider
 	model    string
 }
 
-func (c *ci01RoutingClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+func (c *incidentRoutingClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
 	req.Model = c.model
 	return c.provider.Complete(ctx, req)
 }
 
-func (c *ci01RoutingClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+func (c *incidentRoutingClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 	req.Model = c.model
 	return c.provider.Stream(ctx, req)
 }
 
-type ci01PolicyRoots struct {
+type incidentPolicyRoots struct {
 	roots []projectroot.RootRef
 }
 
-func (r ci01PolicyRoots) Applies(context.Context, string, *api.Session) bool { return true }
-func (r ci01PolicyRoots) Roots(context.Context, *api.Session) ([]projectroot.RootRef, error) {
+func (r incidentPolicyRoots) Applies(context.Context, string, *api.Session) bool { return true }
+func (r incidentPolicyRoots) Roots(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 	return r.roots, nil
 }
 
-type ci01BudgetFunc func(context.Context, string, modelcall.CompletionRequest) modelcall.RequestBudget
+type incidentBudgetFunc func(context.Context, string, modelcall.CompletionRequest) modelcall.RequestBudget
 
-func (f ci01BudgetFunc) RequestBudget(ctx context.Context, provider string, req modelcall.CompletionRequest) modelcall.RequestBudget {
+func (f incidentBudgetFunc) RequestBudget(ctx context.Context, provider string, req modelcall.CompletionRequest) modelcall.RequestBudget {
 	return f(ctx, provider, req)
 }
 
@@ -234,7 +234,7 @@ func buildScreenedAnthropicProvider(t *testing.T, baseURL string, files *credent
 	return p
 }
 
-func TestCI01UnforcedControlAndSeparateCallIdentities(t *testing.T) {
+func TestCredentialUnforcedControlAndSeparateCallIdentities(t *testing.T) {
 	repochangetest.Acquire(t)
 	logs := captureRedactedLogs(t)
 	files := credentialFilesFixture(t)
@@ -259,7 +259,7 @@ func TestCI01UnforcedControlAndSeparateCallIdentities(t *testing.T) {
 	sess := &api.Session{ID: "sess-unforced-1234", ProjectID: "proj-1", WorkspacePath: root, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild}
 	asmEngine := &assembly.AssemblyEngine{}
 	asmEngine.SetDeps(assembly.AssemblyDeps{})
-	polSvc := policyindex.New(nil, ci01PolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}}, governance.ListIndex)
+	polSvc := policyindex.New(nil, incidentPolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}}, governance.ListIndex)
 	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 
 	reg := toolstest.NewRegistry()
@@ -278,9 +278,9 @@ func TestCI01UnforcedControlAndSeparateCallIdentities(t *testing.T) {
 			},
 		},
 		Model: promptloop.ModelDeps{
-			LLM: &ci01RoutingClient{provider: coordProvider, model: "claude-opus-4-7"},
+			LLM: &incidentRoutingClient{provider: coordProvider, model: "claude-opus-4-7"},
 			FitRequest: func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
-				return histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(_ context.Context, _ string, r modelcall.CompletionRequest) modelcall.RequestBudget {
+				return histSvc.FitRequest(ctx, s, h, req, incidentBudgetFunc(func(_ context.Context, _ string, r modelcall.CompletionRequest) modelcall.RequestBudget {
 					return modelcall.RequestBudget{Window: 200000, Input: 128, Output: 1024, Headroom: 512}
 				}), nil)
 			},
@@ -318,7 +318,7 @@ func TestCI01UnforcedControlAndSeparateCallIdentities(t *testing.T) {
 	if coordCount.Load() != 1 || utilCount.Load() != 1 {
 		t.Fatalf("recording provider counts: coord=%d util=%d, want 1, 1", coordCount.Load(), utilCount.Load())
 	}
-	if res.LastAssistantContent != "ci01 recorded reply" {
+	if res.LastAssistantContent != "incident recorded reply" {
 		t.Fatalf("coordinator content = %q", res.LastAssistantContent)
 	}
 
@@ -365,7 +365,7 @@ func TestCI01UnforcedControlAndSeparateCallIdentities(t *testing.T) {
 	}
 }
 
-func TestCI01TwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
+func TestCredentialTwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 	repochangetest.Acquire(t)
 	logs := captureRedactedLogs(t)
 	files := credentialFilesFixture(t)
@@ -517,23 +517,23 @@ func TestCI01TwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 	}
 }
 
-type ci01HoldingScopeProvider struct {
+type incidentHoldingScopeProvider struct {
 	onCatalog func()
 }
 
-func (p ci01HoldingScopeProvider) Catalog(_ context.Context, root string) *sourcescope.Scope {
+func (p incidentHoldingScopeProvider) Catalog(_ context.Context, root string) *sourcescope.Scope {
 	if p.onCatalog != nil {
 		p.onCatalog()
 	}
 	return sourcescope.New(root, sourcescope.Options{})
 }
 
-type ci01HoldOutcome struct {
+type incidentHoldOutcome struct {
 	name         string
 	blockedCoord bool
 }
 
-func runCI01DependencyHoldCase(t *testing.T, name, holdKind string, wantBlocked bool) ci01HoldOutcome {
+func runIncidentDependencyHoldCase(t *testing.T, name, holdKind string, wantBlocked bool) incidentHoldOutcome {
 	t.Helper()
 	files := credentialFilesFixture(t)
 	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
@@ -576,15 +576,15 @@ func runCI01DependencyHoldCase(t *testing.T, name, holdKind string, wantBlocked 
 			return []governance.ResolvedAgentsMD{{Path: "AGENTS.md"}}, nil
 		}
 	}
-	polSvc := policyindex.New(nil, ci01PolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}}, listIndex)
+	polSvc := policyindex.New(nil, incidentPolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}}, listIndex)
 	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 
-	// Real production source catalog inventory on the same project root (A8 control).
+	// Real production source catalog inventory on the same project root.
 	catalog := sourcecatalog.New()
 	t.Cleanup(func() { _ = catalog.Drain(context.Background()) })
 	invErrCh := make(chan error, 1)
 	if holdKind == "source_inventory" {
-		releaseScopes := catalog.SetScopes(ci01HoldingScopeProvider{onCatalog: triggerHold})
+		releaseScopes := catalog.SetScopes(incidentHoldingScopeProvider{onCatalog: triggerHold})
 		t.Cleanup(func() { _ = releaseScopes(context.Background()) })
 		go func() {
 			_, invErr := catalog.Snapshot(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
@@ -631,9 +631,9 @@ func runCI01DependencyHoldCase(t *testing.T, name, holdKind string, wantBlocked 
 			},
 		},
 		Model: promptloop.ModelDeps{
-			LLM: &ci01RoutingClient{provider: coordProvider, model: "claude-opus-4-7"},
+			LLM: &incidentRoutingClient{provider: coordProvider, model: "claude-opus-4-7"},
 			FitRequest: func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
-				return histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
+				return histSvc.FitRequest(ctx, s, h, req, incidentBudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
 					if holdKind == "history_fit" {
 						triggerHold()
 					}
@@ -685,10 +685,10 @@ func runCI01DependencyHoldCase(t *testing.T, name, holdKind string, wantBlocked 
 	if coordCount.Load() != 1 {
 		t.Fatalf("hold %s final coordinator dispatch count = %d, want 1", name, coordCount.Load())
 	}
-	return ci01HoldOutcome{name: name, blockedCoord: blocked}
+	return incidentHoldOutcome{name: name, blockedCoord: blocked}
 }
 
-func assertCI01CanceledCredentialWait(t *testing.T) {
+func assertIncidentCanceledCredentialWait(t *testing.T) {
 	t.Helper()
 	logs := captureRedactedLogs(t)
 	files := credentialFilesFixture(t)
@@ -732,10 +732,10 @@ func assertCI01CanceledCredentialWait(t *testing.T) {
 	}
 }
 
-func TestCI01CoordinatorDependencyHolds(t *testing.T) {
+func TestCredentialCoordinatorDependencyHolds(t *testing.T) {
 	repochangetest.Acquire(t)
 
-	var outcomes []ci01HoldOutcome
+	var outcomes []incidentHoldOutcome
 	for _, tc := range []struct {
 		name        string
 		wantBlocked bool
@@ -746,7 +746,7 @@ func TestCI01CoordinatorDependencyHolds(t *testing.T) {
 		{"credential_capture", true},
 		{"history_fit", true},
 	} {
-		out := runCI01DependencyHoldCase(t, tc.name, tc.name, tc.wantBlocked)
+		out := runIncidentDependencyHoldCase(t, tc.name, tc.name, tc.wantBlocked)
 		outcomes = append(outcomes, out)
 		if out.blockedCoord != tc.wantBlocked {
 			t.Fatalf("hold %s blockedCoord=%v, want %v", tc.name, out.blockedCoord, tc.wantBlocked)
@@ -755,5 +755,5 @@ func TestCI01CoordinatorDependencyHolds(t *testing.T) {
 	if len(outcomes) != 5 {
 		t.Fatalf("outcomes=%d, want 5", len(outcomes))
 	}
-	assertCI01CanceledCredentialWait(t)
+	assertIncidentCanceledCredentialWait(t)
 }

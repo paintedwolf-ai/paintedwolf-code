@@ -14,7 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestCI03AnchoredListingAcrossAncestorSwap(t *testing.T) {
+func TestCredentialAnchoredListingAcrossAncestorSwap(t *testing.T) {
 	for _, mode := range []string{"native", "eager-fstatat"} {
 		t.Run(mode, func(t *testing.T) {
 			files := credentialFilesFixture(t)

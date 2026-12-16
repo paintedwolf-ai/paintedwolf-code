@@ -18,13 +18,13 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-type ci06BatchStore struct {
+type coverageBatchStore struct {
 	failingFileValueStore
 	failAfter atomic.Int32
 	failures  atomic.Int32
 }
 
-func (s *ci06BatchStore) Set(id, value string) error {
+func (s *coverageBatchStore) Set(id, value string) error {
 	if limit := s.failAfter.Load(); limit > 0 && s.sets.Load() >= limit {
 		s.failures.Add(1)
 		return errors.New("synthetic persistence failure")
@@ -32,27 +32,27 @@ func (s *ci06BatchStore) Set(id, value string) error {
 	return s.failingFileValueStore.Set(id, value)
 }
 
-func TestCI06A6A7FailedRetirementAndWithdrawal(t *testing.T) {
+func TestCredentialFailedRetirementAndWithdrawal(t *testing.T) {
 	// The deletion is always last. Place it exactly at the 64th entry
 	// or after a successful 64-file commit and one additional new value.
 	for _, added := range []int{credentialBatchFiles - 1, credentialBatchFiles + 1} {
 		for _, detach := range []bool{false, true} {
 			t.Run(fmt.Sprintf("added-%d/detach-%t", added, detach), func(t *testing.T) {
-				ci06FailedRetirement(t, added, detach)
+				coverageFailedRetirement(t, added, detach)
 			})
 		}
 	}
 }
 
 const (
-	ci06OldValue = "ci06-former-candidate-3012"
-	ci06Authored = "ci06-model-authored-8375"
+	coverageOldValue = "coverage-former-candidate-3012"
+	coverageAuthored = "coverage-model-authored-8375"
 )
 
-func ci06FailedRetirement(t *testing.T, added int, detach bool) {
+func coverageFailedRetirement(t *testing.T, added int, detach bool) {
 	ctx := t.Context()
-	files, root, _ := ci06ControlledCoverage(t)
-	store := &ci06BatchStore{}
+	files, root, _ := coverageControlledCoverage(t)
+	store := &coverageBatchStore{}
 	testutil.FailErr(t, "attach storage", files.harvest.RestoreFiles(store))
 	var loss atomic.Uint64
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
@@ -72,13 +72,13 @@ func ci06FailedRetirement(t *testing.T, added int, detach bool) {
 		}
 	}
 	old := filepath.Join(root, ".env")
-	testutil.FailErr(t, "seed prior binding", os.WriteFile(old, []byte("TOKEN="+ci06OldValue+"\n"), 0600))
+	testutil.FailErr(t, "seed prior binding", os.WriteFile(old, []byte("TOKEN="+coverageOldValue+"\n"), 0600))
 	testutil.FailErr(t, "baseline", awaitCredentials(ctx, files))
 	if store.sets.Load() != 1 {
 		t.Fatal("missing baseline persistence")
 	}
 	testutil.FailErr(t, "remove prior binding", os.Remove(old))
-	ci06WriteBatch(t, files, root, added)
+	coverageWriteBatch(t, files, root, added)
 	committed := added / credentialBatchFiles
 	store.failAfter.Store(int32(1 + committed))
 	loss.Add(1)
@@ -100,7 +100,7 @@ func ci06FailedRetirement(t *testing.T, added int, detach bool) {
 	if slot == nil || !slot.known[".env"] || len(slot.known) != 1+credentialBatchFiles*committed {
 		t.Fatal("failed batch published its path changes")
 	}
-	ci06RequireBindings(t, files.harvest, 1+credentialBatchFiles*committed, 0, false)
+	coverageRequireBindings(t, files.harvest, 1+credentialBatchFiles*committed, 0, false)
 	store.failAfter.Store(0)
 	files.RetryCoverage("proj-1")
 	if detach {
@@ -116,14 +116,14 @@ func ci06FailedRetirement(t *testing.T, added int, detach bool) {
 		if !slot.withdrawn || len(slot.known) != 0 {
 			t.Fatal("withdrawn root retained bindings")
 		}
-		ci06RequireBindings(t, files.harvest, 0, 1+credentialBatchFiles*committed, true)
+		coverageRequireBindings(t, files.harvest, 0, 1+credentialBatchFiles*committed, true)
 	} else {
 		testutil.FailErr(t, "retry absent deletion", awaitCredentials(ctx, files))
 		testutil.FailErr(t, "join successful retry", files.index.work.Wait(ctx))
 		if slot.known[".env"] || len(slot.known) != added {
 			t.Fatal("retry did not publish current paths")
 		}
-		ci06RequireBindings(t, files.harvest, added, 1, true)
+		coverageRequireBindings(t, files.harvest, added, 1, true)
 	}
 	// Store format retains values without liveness. Only rediscovery
 	// establishes active bindings in a new runtime.
@@ -133,40 +133,40 @@ func ci06FailedRetirement(t *testing.T, added int, detach bool) {
 	if detach {
 		retained = 1 + credentialBatchFiles*committed
 	}
-	ci06RequireBindings(t, restored, 0, retained, true)
+	coverageRequireBindings(t, restored, 0, retained, true)
 	testutil.FailErr(t, "delete project evidence", files.ForgetProject(ctx, "proj-1"))
 	if len(files.harvest.FileValues("proj-1")) != 0 || len(store.IDs()) != 0 {
 		t.Fatal("forgotten project retained file evidence")
 	}
 }
 
-func ci06WriteBatch(t *testing.T, files *credentialFiles, root string, added int) {
+func coverageWriteBatch(t *testing.T, files *credentialFiles, root string, added int) {
 	t.Helper()
 	// A single chain gives the same file order on every filesystem.
 	testutil.FailErr(t, "record authorship", files.Authored(t.Context(), tools.AuthoredCredentialValues{
-		ProjectID: "proj-1", RootSessionID: "root", SessionID: "root", ToolCallID: "call", RootID: "r1", Path: "d/.env", Values: []string{ci06Authored},
+		ProjectID: "proj-1", RootSessionID: "root", SessionID: "root", ToolCallID: "call", RootID: "r1", Path: "d/.env", Values: []string{coverageAuthored},
 	}))
 	dir := root
 	for n := range added {
 		dir = filepath.Join(dir, "d")
 		testutil.FailErr(t, "create child", os.Mkdir(dir, 0700))
-		payload := fmt.Sprintf("TOKEN=ci06-batch-value-%04d\n", n)
+		payload := fmt.Sprintf("TOKEN=coverage-batch-value-%04d\n", n)
 		if n == 0 {
-			payload += "AUTHORED=" + ci06Authored + "\n"
+			payload += "AUTHORED=" + coverageAuthored + "\n"
 		}
 		testutil.FailErr(t, "seed child", os.WriteFile(filepath.Join(dir, ".env"), []byte(payload), 0600))
 	}
 }
 
-func ci06RequireBindings(t *testing.T, h *secretharvest.Runtime, active, retired int, oldRetired bool) {
+func coverageRequireBindings(t *testing.T, h *secretharvest.Runtime, active, retired int, oldRetired bool) {
 	t.Helper()
 	var live, former int
 	var sawOld bool
 	for _, v := range h.FileValues("proj-1") {
-		if v.Secret() == ci06Authored {
+		if v.Secret() == coverageAuthored {
 			t.Fatal("authored value became harvested evidence")
 		}
-		if v.Secret() == ci06OldValue {
+		if v.Secret() == coverageOldValue {
 			sawOld = v.Retired == oldRetired
 		}
 		if v.Retired {

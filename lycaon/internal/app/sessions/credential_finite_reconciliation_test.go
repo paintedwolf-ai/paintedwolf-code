@@ -66,7 +66,7 @@ func rootCounters(files *credentialFiles, projectID, rootID string) credentialRo
 	}
 }
 
-func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
+func TestCredentialFiniteBatchReplayExactCounts(t *testing.T) {
 	repochangetest.Acquire(t)
 
 	setup := func(t *testing.T) (*credentialFiles, string, *credentialRoot, uint64) {
@@ -205,16 +205,16 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 
 	t.Run("burst-deduplicates-overlapping-scopes-and-preserves-post-cut", func(t *testing.T) {
 		files, rootDir, r, _ := setup(t)
-		runCI03FiniteBatchBurstOverlap(t, files, rootDir, r, awaitReplay)
+		runAdmissionFiniteBatchBurstOverlap(t, files, rootDir, r, awaitReplay)
 	})
 
 	t.Run("burst-with-resync-folds-into-single-full-cut", func(t *testing.T) {
 		files, rootDir, r, _ := setup(t)
-		runCI03FiniteBatchResyncFold(t, files, rootDir, r, awaitReplay)
+		runAdmissionFiniteBatchResyncFold(t, files, rootDir, r, awaitReplay)
 	})
 }
 
-func runCI03FiniteBatchBurstOverlap(
+func runAdmissionFiniteBatchBurstOverlap(
 	t *testing.T,
 	files *credentialFiles,
 	rootDir string,
@@ -322,7 +322,7 @@ func runCI03FiniteBatchBurstOverlap(
 	}
 }
 
-func runCI03FiniteBatchResyncFold(
+func runAdmissionFiniteBatchResyncFold(
 	t *testing.T,
 	files *credentialFiles,
 	rootDir string,
@@ -363,7 +363,7 @@ func runCI03FiniteBatchResyncFold(
 	}
 }
 
-func TestCI03UnrelatedContentEventsAcrossColdToolAndWarmAdmission(t *testing.T) {
+func TestCredentialUnrelatedContentEventsAcrossColdToolAndWarmAdmission(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
@@ -427,7 +427,7 @@ func TestCI03UnrelatedContentEventsAcrossColdToolAndWarmAdmission(t *testing.T) 
 	}
 }
 
-func TestCI03PendingBoundsAndUnrelatedRootResponsiveness(t *testing.T) {
+func TestCredentialPendingBoundsAndUnrelatedRootResponsiveness(t *testing.T) {
 	// 1. O(N log N) deduplicateScopes with 65,536 unrelated siblings must stay fast
 	// and preserve distinct spellings without string-prefix false subsumption.
 	const n = maxPendingBatchPaths
@@ -466,7 +466,7 @@ func TestCI03PendingBoundsAndUnrelatedRootResponsiveness(t *testing.T) {
 	}
 }
 
-func TestCI03OversizeIdentityReplacementAndSafeErrors(t *testing.T) {
+func TestCredentialOversizeIdentityReplacementAndSafeErrors(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
@@ -616,7 +616,7 @@ func (s *failingFileValueStore) Delete(id string) error {
 	return nil
 }
 
-func TestCI03TransientStorageBudgetAndFailedDeletionRetry(t *testing.T) {
+func TestCredentialTransientStorageBudgetAndFailedDeletionRetry(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	store := &failingFileValueStore{values: map[string]string{}}
@@ -709,7 +709,7 @@ func TestCI03TransientStorageBudgetAndFailedDeletionRetry(t *testing.T) {
 	}
 }
 
-func TestCI03MultiRootRecheckAndRootReplacement(t *testing.T) {
+func TestCredentialMultiRootRecheckAndRootReplacement(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	rootA := attachCredentialRoot(t, files)
@@ -755,7 +755,7 @@ func TestCI03MultiRootRecheckAndRootReplacement(t *testing.T) {
 	}
 }
 
-func TestCI03AnchoredSymlinksPrivateDirsAndCaseSemantics(t *testing.T) {
+func TestCredentialAnchoredSymlinksPrivateDirsAndCaseSemantics(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
@@ -838,7 +838,7 @@ func TestCI03AnchoredSymlinksPrivateDirsAndCaseSemantics(t *testing.T) {
 	}
 }
 
-func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
+func TestCredentialDeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 	repochangetest.Acquire(t)
 
 	t.Run("swap-before-open-invalidates-and-repairs-without-counting-unproven-open", func(t *testing.T) {
@@ -949,11 +949,11 @@ func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 		}
 	})
 
-	t.Run("large-directory-streaming-and-cancellation", runCI03WideDirStreamingSubtest)
-	t.Run("failed-alias-lookup-blocks-readiness-then-recovers", runCI03FailedAliasLookupSubtest)
+	t.Run("large-directory-streaming-and-cancellation", runAdmissionWideDirStreamingSubtest)
+	t.Run("failed-alias-lookup-blocks-readiness-then-recovers", runAdmissionFailedAliasLookupSubtest)
 }
 
-func runCI03WideDirStreamingSubtest(t *testing.T) {
+func runAdmissionWideDirStreamingSubtest(t *testing.T) {
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
 	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
@@ -1008,7 +1008,7 @@ func runCI03WideDirStreamingSubtest(t *testing.T) {
 	}
 }
 
-func runCI03FailedAliasLookupSubtest(t *testing.T) {
+func runAdmissionFailedAliasLookupSubtest(t *testing.T) {
 	// Probe mode-0 directory enforcement outside the watched tree so the probe
 	// never mutates rootDir.
 	probeDir := filepath.Join(t.TempDir(), "permprobe")
@@ -1119,7 +1119,7 @@ func runCI03FailedAliasLookupSubtest(t *testing.T) {
 	}
 }
 
-func TestCI03RootIdentityRevalidationAndConcurrentRootAddition(t *testing.T) {
+func TestCredentialRootIdentityRevalidationAndConcurrentRootAddition(t *testing.T) {
 	repochangetest.Acquire(t)
 
 	t.Run("failed-identity-lookup-and-different-dir-recovery-with-unchanged-epochs", func(t *testing.T) {
@@ -1289,7 +1289,7 @@ func TestCI03RootIdentityRevalidationAndConcurrentRootAddition(t *testing.T) {
 	})
 }
 
-func TestCI03ProductionPathOverlappingBurstAndPostCutRotation(t *testing.T) {
+func TestCredentialProductionPathOverlappingBurstAndPostCutRotation(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
@@ -1442,7 +1442,7 @@ func (a *awaitingSignalCredentialFiles) Await(ctx context.Context, wait tools.Cr
 	return a.credentialFiles.Await(ctx, wait)
 }
 
-type ci03A4ChurnWriter struct {
+type admissionChurnWriter struct {
 	stopOnce         func()
 	done             chan struct{}
 	sendPulse        func(label string)
@@ -1451,7 +1451,7 @@ type ci03A4ChurnWriter struct {
 	err              func() error
 }
 
-func startCI03A4ChurnWriter(t *testing.T, rootDir string) ci03A4ChurnWriter {
+func startAdmissionChurnWriter(t *testing.T, rootDir string) admissionChurnWriter {
 	t.Helper()
 	stopWriter := make(chan struct{})
 	stopOnce := sync.OnceFunc(func() { close(stopWriter) })
@@ -1539,7 +1539,7 @@ func startCI03A4ChurnWriter(t *testing.T, rootDir string) ci03A4ChurnWriter {
 		}
 	})
 	testutil.AwaitClosed(t, "writer started", writerReady)
-	return ci03A4ChurnWriter{
+	return admissionChurnWriter{
 		stopOnce:         stopOnce,
 		done:             writerDone,
 		sendPulse:        sendPulse,
@@ -1553,13 +1553,13 @@ func startCI03A4ChurnWriter(t *testing.T, rootDir string) ci03A4ChurnWriter {
 	}
 }
 
-func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T) {
+func TestCredentialProductionPathCoordinatorAndCommandUnderActiveChurn(t *testing.T) {
 	t.Run("deterministic-writer", func(t *testing.T) {
-		runCI03A4DeterministicChurn(t)
+		runAdmissionDeterministicChurn(t)
 	})
 }
 
-func configureCI03A4CommandFixture(t *testing.T, f *programtest.Fixture, files *credentialFiles) <-chan struct{} {
+func configureAdmissionCommandFixture(t *testing.T, f *programtest.Fixture, files *credentialFiles) <-chan struct{} {
 	t.Helper()
 	testutil.FailErr(t, "register command on executor registry", f.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 		return f.Runtime.Run(ctx, "command", args, tc)
@@ -1581,7 +1581,7 @@ func configureCI03A4CommandFixture(t *testing.T, f *programtest.Fixture, files *
 	return cmdEnteredAwait
 }
 
-func runCI03A4DeterministicChurn(t *testing.T) {
+func runAdmissionDeterministicChurn(t *testing.T) {
 	repochangetest.Acquire(t)
 	t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
 	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
@@ -1604,9 +1604,9 @@ func runCI03A4DeterministicChurn(t *testing.T) {
 		testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
 	})
 
-	cmdEnteredAwait := configureCI03A4CommandFixture(t, f, files)
+	cmdEnteredAwait := configureAdmissionCommandFixture(t, f, files)
 
-	writer := startCI03A4ChurnWriter(t, rootDir)
+	writer := startAdmissionChurnWriter(t, rootDir)
 
 	var withhold atomic.Bool
 	admitted := make(chan struct{})
@@ -1722,16 +1722,16 @@ func runCI03A4DeterministicChurn(t *testing.T) {
 	}
 }
 
-func TestCI03TargetedSpellingAndWideParentCaching(t *testing.T) {
+func TestCredentialTargetedSpellingAndWideParentCaching(t *testing.T) {
 	repochangetest.Acquire(t)
 
-	t.Run("old-spelling-only-delivery-and-ancestor-case-rename", runCI03OldSpellingSubtest)
-	t.Run("multiple-targeted-candidates-in-wide-parent-single-enum", runCI03WideParentSubtest)
-	t.Run("unresolved-successful-lookup-fails-closed-and-reconciles", runCI03UnresolvedLookupSubtest)
-	t.Run("unicode-nfc-nfd-alias-resolves-by-identity", runCI03UnicodeAliasSubtest)
+	t.Run("old-spelling-only-delivery-and-ancestor-case-rename", runAdmissionOldSpellingSubtest)
+	t.Run("multiple-targeted-candidates-in-wide-parent-single-enum", runAdmissionWideParentSubtest)
+	t.Run("unresolved-successful-lookup-fails-closed-and-reconciles", runAdmissionUnresolvedLookupSubtest)
+	t.Run("unicode-nfc-nfd-alias-resolves-by-identity", runAdmissionUnicodeAliasSubtest)
 }
 
-func runCI03OldSpellingSubtest(t *testing.T) {
+func runAdmissionOldSpellingSubtest(t *testing.T) {
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
 	probeLower := filepath.Join(rootDir, "caseprobe")
@@ -1816,7 +1816,7 @@ func runCI03OldSpellingSubtest(t *testing.T) {
 	}
 }
 
-func runCI03WideParentSubtest(t *testing.T) {
+func runAdmissionWideParentSubtest(t *testing.T) {
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
 	wideDir := filepath.Join(rootDir, "wide")
@@ -1897,7 +1897,7 @@ func runCI03WideParentSubtest(t *testing.T) {
 	}
 }
 
-func runCI03UnresolvedLookupSubtest(t *testing.T) {
+func runAdmissionUnresolvedLookupSubtest(t *testing.T) {
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
 	subDir := filepath.Join(rootDir, "sub")
@@ -1977,7 +1977,7 @@ func runCI03UnresolvedLookupSubtest(t *testing.T) {
 	}
 }
 
-func runCI03UnicodeAliasSubtest(t *testing.T) {
+func runAdmissionUnicodeAliasSubtest(t *testing.T) {
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
 	nfdName := "cafe\u0301"

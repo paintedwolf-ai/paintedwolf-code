@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestCI03OverlayRecoveryExclusionAndMixedSibling(t *testing.T) {
+func TestCredentialOverlayRecoveryExclusionAndMixedSibling(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	files.index.register = func(context.Context, string) func() { return func() {} }
