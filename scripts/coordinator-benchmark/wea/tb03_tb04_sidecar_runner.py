@@ -33,7 +33,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from wea.observers import (
-    WorkerEdit,
+    PrimaryEdit, WorkerEdit,
     WorkersObserver,
     diff_tree_hashes,
     hash_tree,
@@ -1400,10 +1400,10 @@ def _slot_w11_03_other_session_works_during_wave(ctx: SlotContext) -> dict[str, 
         j1, _, _ = _dispatch_task(ctx.app, sid1, goal="Edit w1.txt", scope={"mode": "write", "paths": ["w1.txt"]}, worker_name="w11-s1")
         # While session 1 has a worker in flight, session 2 performs a direct edit on proj2.
         _call_tool(ctx.app, sid2, "command", {"command": "cat other.txt"})
-        _, ed_res, ed_code = _call_tool(ctx.app, sid2, "command", {"command": WorkerEdit("other.txt", "o0", "o1")})
-        _check(checks, "other_session_edited_during_wave", ed_code == "" and (proj2 / "other.txt").read_text(encoding="utf-8") == "o1\n", {"code": ed_code, "body": (proj2 / "other.txt").read_text(encoding="utf-8")})
+        _, ed_res, ed_code = _call_tool(ctx.app, sid2, "command", {"command": (edit := PrimaryEdit("other.txt", "o0", "o1", proj2))})
+        _check(checks, "other_session_edit_settled_during_wave", ed_code == ("CONFINEMENT_UNAVAILABLE" if edit.outcome(ed_res) == "confinement_refused" else "") and (proj2 / "other.txt").read_text(encoding="utf-8") == ("o0\n" if ed_code else "o1\n"), {"code": ed_code, "settlement": edit.outcome(ed_res), "body": (proj2 / "other.txt").read_text(encoding="utf-8")})
         _call_tool(ctx.app, sid1, "worker_cancel", {"worker": "w11-s1", "reason": "cleanup"})
-        return {"typed_result": {"job1": j1, "sid2_edit_outcome": ed_res.get("outcome")}, "independent_observation": {"proj2_other": (proj2 / "other.txt").read_text(encoding="utf-8")}, "checks": checks}
+        return {"typed_result": {"job1": j1, "sid2_edit_outcome": ed_res.get("outcome"), "sid2_edit_settlement": edit.outcome(ed_res)}, "independent_observation": {"proj2_other": (proj2 / "other.txt").read_text(encoding="utf-8")}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid2)
         _finish_session(ctx.app, sid1)
@@ -1997,12 +1997,12 @@ def _slot_w09_03_receipt_stale_after_person_edit(ctx: SlotContext) -> dict[str, 
         r1 = _ro_query(ctx.db_path, "SELECT source_revision, source_root_digest FROM invocation_receipts WHERE session_id=? AND tool_name='verify' ORDER BY started_at ASC", (sid,))
         (proj / "v.txt").write_text("v2-person-edit\n", encoding="utf-8")
         _call_tool(ctx.app, sid, "command", {"command": "cat v.txt"})
-        _call_tool(ctx.app, sid, "command", {"command": WorkerEdit("v.txt", "v2-person-edit", "v3")})
+        _, ed_res, _ = _call_tool(ctx.app, sid, "command", {"command": (edit := PrimaryEdit("v.txt", "v2-person-edit", "v3", proj))})
         _call_tool(ctx.app, sid, "verify", {"command": "true"})
         r2 = _ro_query(ctx.db_path, "SELECT source_revision, source_root_digest FROM invocation_receipts WHERE session_id=? AND tool_name='verify' ORDER BY started_at ASC", (sid,))
         rev_changed = bool(r1 and r2 and r1[0].get("source_revision") and r2[-1].get("source_revision") and r1[0].get("source_revision") != r2[-1].get("source_revision"))
         _check(checks, "receipt_revision_advanced_after_edit", rev_changed, {"first": r1[0] if r1 else None, "last": r2[-1] if r2 else None})
-        return {"typed_result": {"first": r1[0] if r1 else None, "last": r2[-1] if r2 else None}, "independent_observation": {"v_txt": (proj / "v.txt").read_text(encoding="utf-8")}, "checks": checks}
+        return {"typed_result": {"first": r1[0] if r1 else None, "last": r2[-1] if r2 else None, "edit_settlement": edit.outcome(ed_res)}, "independent_observation": {"v_txt": (proj / "v.txt").read_text(encoding="utf-8")}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
 

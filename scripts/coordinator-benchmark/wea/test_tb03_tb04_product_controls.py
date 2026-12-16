@@ -31,6 +31,40 @@ class TestWorkerSidecarProductControls(unittest.TestCase):
             with self.assertRaises(ValueError):
                 invalid.program()
 
+    def test_primary_edit_settles_as_the_exact_change_or_a_structured_confinement_refusal(self):
+        reason = {"confinement_unavailable": "user_namespaces_denied_apparmor", "confinement_remedy": "install_package"}
+
+        def refused(code="CONFINEMENT_UNAVAILABLE", details=reason, edits=None):
+            body = {"state": "rejected", "status": 2, "refusal": {"code": code, "feedback": "Rejected.", "details": details}}
+            return {"outcome": "rejected", "file_edits": edits, "content": "[command#2]\n" + json.dumps(body)}
+
+        changed = {"outcome": "completed", "content": "[command#2]\n{}",
+                   "file_edits": [{"path": "t.txt", "before": "base\n", "after": "alpha\n"}]}
+        cases = [
+            ("refused, untouched", "base\n", refused(), "confinement_refused"),
+            ("changed on disk", "alpha\n", changed, "changed"),
+            ("refused but changed", "alpha\n", refused(), None),
+            ("refused with edits", "base\n", refused(edits=changed["file_edits"]), None),
+            ("refused with a backup left", "base\n", refused(), None),
+            ("other code", "base\n", refused(code="TOOL_OWNER_FAILED"), None),
+            ("refusal without its reason", "base\n", refused(details={}), None),
+            ("reported edit not on disk", "base\n", changed, None),
+            ("no-op success", "base\n", dict(changed, file_edits=[]), None),
+        ]
+        for name, body, result, settlement in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as root, \
+                    patch.object(workers, "_send_tool_call", return_value=("r", result, {})):
+                (Path(root) / "t.txt").write_text(body, encoding="utf-8")
+                if "backup" in name:
+                    (Path(root) / "t.txt.bak").write_text(body, encoding="utf-8")
+                edit = workers.PrimaryEdit("t.txt", "base", "alpha", Path(root))
+                if settlement is None:
+                    with self.assertRaises(AssertionError):
+                        workers._call_tool(None, "coordinator", "command", {"command": edit})
+                else:
+                    workers._call_tool(None, "coordinator", "command", {"command": edit})
+                    self.assertEqual(edit.outcome(result), settlement)
+
     def test_open_coordinator_requires_structured_pending_progress(self):
         for defect in (None, "progress refused", "progress missing"):
             with self.subTest(defect=defect):

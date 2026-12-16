@@ -92,6 +92,46 @@ class WorkerEdit:
             raise AssertionError(f"worker edit of {self.path} did not make the expected single change")
 
 
+def confinement_refusal(result: dict[str, Any]) -> dict[str, Any]:
+    """The structured reason a command was refused for unavailable confinement, or {}."""
+    content = str(result.get("content") or "")
+    position = 0
+    while tag := _EVIDENCE_TAG.match(content, position):
+        position = tag.end()
+    try:
+        body, _ = json.JSONDecoder().raw_decode(content[position:])
+    except ValueError:
+        return {}
+    refusal = body.get("refusal") if isinstance(body, dict) else None
+    if not isinstance(refusal, dict) or refusal.get("code") != "CONFINEMENT_UNAVAILABLE":
+        return {}
+    details = refusal.get("details")
+    return details if isinstance(details, dict) and details.get("confinement_unavailable") else {}
+
+
+@dataclasses.dataclass(frozen=True)
+class PrimaryEdit(WorkerEdit):
+    """A coordinator edit of its own project root. Where the platform reports that it
+    cannot confine the editor, the host must refuse with that structured reason and
+    leave the file untouched; otherwise the file must change exactly as expected."""
+
+    root: pathlib.Path = pathlib.Path()
+
+    def outcome(self, result: dict[str, Any]) -> str:
+        return "confinement_refused" if confinement_refusal(result) else "changed"
+
+    def verify(self, result: dict[str, Any]) -> None:
+        target = self.root / self.path
+        body = target.read_text(encoding="utf-8")
+        if self.outcome(result) == "changed":
+            super().verify(result)
+            if self.after not in body or self.before in body:
+                raise AssertionError(f"{self.path} on disk does not hold the reported edit")
+        elif (result.get("file_edits") or body.count(self.before) != 1 or self.after in body
+              or any(target.parent.glob(target.name + "?*"))):
+            raise AssertionError(f"confinement refusal of {self.path} still changed the project")
+
+
 # Mirrors hostmarker.EvidenceHandlePattern and EvidenceCoveragePattern: the host-issued tag
 # that leads a delivered tool result.
 _EVIDENCE_TAG = re.compile(
