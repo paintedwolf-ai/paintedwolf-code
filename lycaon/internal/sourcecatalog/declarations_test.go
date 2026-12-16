@@ -350,7 +350,7 @@ func TestDeclarationsBackgroundWarmCoalescing(t *testing.T) {
 	parse := &stubDeclExtractor{version: "test-v1"}
 	ext := &stubDeclExtractor{version: parse.version}
 	var first sync.Once
-	ext.extract = func(run context.Context, path string, data []byte) DeclarationExtraction {
+	ext.extract = func(run context.Context, path string, data []byte) declindex.DeclarationExtraction {
 		// The catalog has no broker. The manager cancels the worker context
 		// under the store lock after clearing the warming state.
 		first.Do(func() { started <- run.Done() })
@@ -358,7 +358,7 @@ func TestDeclarationsBackgroundWarmCoalescing(t *testing.T) {
 		case <-release:
 			return parse.ExtractDeclarations(run, path, data)
 		case <-run.Done():
-			return DeclarationExtraction{Err: run.Err()}
+			return declindex.DeclarationExtraction{Err: run.Err()}
 		}
 	}
 	cat.Trees.WarmDeclarations(ctx, "p1", root, FileScope{}, ext)
