@@ -1,11 +1,13 @@
 package db
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/session/turnkind"
@@ -89,4 +91,31 @@ func TestReleasedJournalsAcquireOnlyMissingDiscriminators(t *testing.T) {
 			t.Errorf("upgrade produced %v, want %v", after, before)
 		}
 	}
+}
+
+// Only the new discriminator may differ from a released journal.
+func expectedJournalInput(t *testing.T, input string) string {
+	t.Helper()
+	if input == "" {
+		return input
+	}
+	var payload any
+	testutil.FailErr(t, "decode released journal", json.Unmarshal([]byte(input), &payload))
+	fields, object := payload.(map[string]any)
+	if _, present := fields["turn_kind"]; !object || present {
+		return input
+	}
+	for _, fact := range turnkind.Facts() {
+		if fact.Recovery != (fields["recovery"] != nil) || fact.HostSignal != (fields["host_signal"] != nil) {
+			continue
+		}
+		var compact bytes.Buffer
+		testutil.FailErr(t, "compact released journal", json.Compact(&compact, []byte(input)))
+		head := strings.TrimSuffix(compact.String(), "}")
+		if len(fields) > 0 {
+			head += ","
+		}
+		return head + fmt.Sprintf(`"turn_kind":%q}`, fact.Kind)
+	}
+	return input
 }
