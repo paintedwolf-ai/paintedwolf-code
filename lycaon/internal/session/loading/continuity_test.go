@@ -172,11 +172,11 @@ func TestBeginUndecidedTurnPreservesRequestedAcrossFloor(t *testing.T) {
 	svc.Ledger.Activate(sess.ID, []string{"instruct_worker", "web_search"}, "continue work")
 
 	// Undecided turn on implement_park preserves standing, then returning to investigate restores active.
-	svc.beginUndecidedTurn(t.Context(), sess, []api.Message{{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "go"}}, "implement_park", "coordinator", "u1")
+	svc.beginUndecidedTurn(t.Context(), sess, "implement_park", "coordinator", "u1")
 	if len(svc.Ledger.Active(sess.ID)) != 0 {
 		t.Fatalf("park undecided active = %v, want empty", svc.Ledger.Active(sess.ID))
 	}
-	svc.beginUndecidedTurn(t.Context(), sess, []api.Message{{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "go"}}, "implement_investigate", "coordinator", "u1")
+	svc.beginUndecidedTurn(t.Context(), sess, "implement_investigate", "coordinator", "u1")
 	if !svc.Ledger.Active(sess.ID)["instruct_worker"] || !svc.Ledger.Active(sess.ID)["web_search"] {
 		t.Fatalf("investigate undecided lost requested tools: %v", svc.Ledger.Active(sess.ID))
 	}

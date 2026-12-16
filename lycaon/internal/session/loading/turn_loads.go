@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/transcript"
+	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -164,11 +165,12 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 
 // Begin ranks tools for a new opening and reconciles visibility on replay.
 func (m *Service) Begin(
-	ctx context.Context, sess *api.Session, sessionID string, in promptinput.Input, history []api.Message, surfaceID, profileID, openingMessageID string,
+	ctx context.Context, sess *api.Session, in promptinput.Input, source, history []api.Message, surfaceID, profileID, openingMessageID string,
 ) *Decision {
 	if m == nil || m.Ledger == nil || sess == nil || ctx.Err() != nil {
 		return nil
 	}
+	sessionID := sess.ID
 	rootCount := m.Workspace.RootCount(ctx, sess)
 	surf, cards := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
 	var availability turnload.RankingFailure
@@ -177,19 +179,20 @@ func (m *Service) Begin(
 	}
 	request, err := m.ResolvedRequest(ctx, sess)
 	if err != nil {
-		// The turn still decides for its own instruction or the history's newest one.
 		turnLoadLog.Warn("workflow request unreadable", "session_id", sessionID, "error", err)
+		// Without a run binding, only the newly admitted input can identify its turn.
+		source = nil
+		request = workflowfacts.ResolvedWorkflowRequest{}
 	}
-	recordedOpening := openingMessageID
-	openingMessageID, text, ok := m.Request(ctx, in, history, openingMessageID, request)
+	openingMessageID, text, ok := m.Request(ctx, in, source, openingMessageID, request)
 	if !ok {
-		m.reconcileVisibility(ctx, sess, visibleTurnOpening(sess, recordedOpening, openingMessageID, history), surfaceID, surf, availability)
+		m.reconcileVisibility(ctx, sess, openingMessageID, surfaceID, surf, availability)
 		return nil
 	}
 	if sess.IsWorkerChild() {
-		text, ok = m.WorkerRequest(sess, in.WorkerJobID, openingMessageID, history)
+		text, ok = m.WorkerRequest(sess, in.WorkerJobID, openingMessageID, source)
 		if !ok {
-			m.beginUndecidedTurn(ctx, sess, history, surfaceID, profileID, openingMessageID)
+			m.beginUndecidedTurn(ctx, sess, surfaceID, profileID, openingMessageID)
 			m.Ledger.ExposeCatalog(sessionID, availability)
 			return nil
 		}
@@ -261,12 +264,6 @@ func (m *Service) decideTurn(ctx context.Context, sess *api.Session, profileID, 
 	defer release()
 	decision.decision = turnload.Decide(ctx, d, decision.catalog.Turn, decision.state, candidates)
 	m.selectSkillPreload(ctx, sess, profileID, text, decision)
-}
-
-// NewestUserMessageID is the id of the last message a person wrote.
-func NewestUserMessageID(history []api.Message) string {
-	msg, _ := NewestUserInstruction(history)
-	return strings.TrimSpace(msg.ID)
 }
 
 func nameSet(names []string) map[string]bool {
