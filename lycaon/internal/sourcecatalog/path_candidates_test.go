@@ -566,13 +566,26 @@ func TestPathCandidatesSelectiveNestedAncestorRevocationReplacementAndFinalProbe
 		writeIndexFile(t, root.Path, "p2/sub/target.go", "package p2\n")
 		startWatch()
 		waitIndex(t, c, root)
-		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
-			Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
-			RequiredLiterals:      []string{"target.go"},
-			LiteralsCaseSensitive: true,
-			PageSize:              1,
+		// The watcher may still deliver the setup writes, and the fixture
+		// invalidates what they name. An invalidated parent is a live frontier
+		// that the iterator leaves to the ordinary walk, so wait for a pinned
+		// generation that indexes both parents.
+		var it *PathCandidateIterator
+		testutil.WaitFor(t, "a pinned generation indexes both nested parents", func() bool {
+			opened, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
+				Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
+				RequiredLiterals:      []string{"target.go"},
+				LiteralsCaseSensitive: true,
+				PageSize:              1,
+			})
+			testutil.FailErr(t, "open selective nested", err)
+			if len(opened.Frontier()) > 0 {
+				_ = opened.Close()
+				return false
+			}
+			it = opened
+			return true
 		})
-		testutil.FailErr(t, "open selective nested", err)
 		t.Cleanup(func() { _ = it.Close() })
 		page1, err := it.NextPage(t.Context())
 		testutil.FailErr(t, "selective page 1", err)
