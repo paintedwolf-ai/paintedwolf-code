@@ -126,6 +126,7 @@ class ProcessesGuiDriverTests(unittest.TestCase):
         missing_close_invocations = all_four_invocations[:-1]
 
         observed = {"rows": all_four_invocations, "error": None}
+        events: list[str] = []
 
         class FixtureProvider(_FakeProvider):
             def observed_lifecycle(self, rows):
@@ -135,6 +136,7 @@ class ProcessesGuiDriverTests(unittest.TestCase):
 
         class ApiTurn(_FakeTurn):
             def results(self):
+                events.append("results")
                 return list(all_four_invocations)
 
         def run_term(
@@ -150,6 +152,7 @@ class ProcessesGuiDriverTests(unittest.TestCase):
             app = _FakeApp(health_status=health, capture_complete=capture_complete, private_api_available=private_api)
             observed.update(rows=all_four_invocations if expected_rows is None else expected_rows,
                             error=observation_error)
+            events.clear()
 
             def on_submit(ws: Path):
                 if witness is not None:
@@ -167,15 +170,17 @@ class ProcessesGuiDriverTests(unittest.TestCase):
                 mock.patch.object(dpg, "TerminalProvider", FixtureProvider),
                 mock.patch.object(dpg, "GuiToolTurn", side_effect=lambda a, p, w: _FakeTurn(a, p, w, on_submit=on_submit)),
                 mock.patch.object(dpg, "ToolTurn", side_effect=lambda a, p, w: ApiTurn(a, p, w, on_submit=on_submit)),
-                mock.patch.object(dpg, "wait_settled", return_value=None) as settled,
+                mock.patch.object(dpg, "wait_settled", side_effect=lambda *a: events.append("settled")),
                 mock.patch.object(dpg, "observe_invocations", return_value=all_four_invocations if invocations_rows is None else invocations_rows),
                 mock.patch.object(dpg.time, "sleep", return_value=None),
                 mock.patch.object(dpg.time, "monotonic", side_effect=fast_mono),
             ):
-                outcome = dpg.terminal_interaction_gui(BINDING)
-                # The private API turn is read only after the engine settles.
-                self.assertEqual(settled.called, private_api)
-                return outcome
+                try:
+                    return dpg.terminal_interaction_gui(BINDING)
+                finally:
+                    # The private API turn is read only after the engine settles;
+                    # the GUI path reads the profile and never the API turn.
+                    self.assertEqual(events, ["settled", "results"] if private_api else [])
 
         status, obs, _ = run_term(good_witness)
         self.assertEqual(status, "passed")
