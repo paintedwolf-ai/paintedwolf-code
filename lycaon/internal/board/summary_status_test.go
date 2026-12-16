@@ -146,3 +146,31 @@ func TestWorkerOutcomeConservationAcrossStateProduct(t *testing.T) {
 		slices.Reverse(corpus)
 	}
 }
+
+func TestBoardOverlayCountsSurviveProjection(t *testing.T) {
+	var tasks []api.WorkerTask
+	expected := make(map[api.WorkerMergeStatus]int)
+	for i, status := range api.AllWorkerMergeStatusValues() {
+		for range i + 1 {
+			tasks = append(tasks, api.WorkerTask{MergeStatus: status})
+		}
+		if status == api.WorkerMergeStatusApplying {
+			status = api.WorkerMergeStatusPending
+		}
+		expected[status] += i + 1
+	}
+	if got := packboard.CountOverlayMerges(tasks); !reflect.DeepEqual(got, expected) {
+		t.Fatalf("overlay counts %v, want %v", got, expected)
+	}
+	snapshot := api.BoardSnapshot{Workers: &api.BoardWorkersSlice{"tasks": tasks}}
+	summary := BuildBoardSummary(snapshot)
+	orientation := strings.Join(packboard.BuildOrientationLines(snapshot, packboard.OrientOpts{}), "\n")
+	for status, n := range expected {
+		if !strings.Contains(summary, fmt.Sprintf("%d overlay(s) %s", n, status)) || !strings.Contains(orientation, fmt.Sprintf("%d %s", n, status)) {
+			t.Errorf("lost %d %s across board outputs: %s / %s", n, status, summary, orientation)
+		}
+	}
+	if got := packboard.FormatBranchMergeLine([]api.WorkerTask{{}, {MergeStatus: "future"}}); got != "" {
+		t.Errorf("invented a known merge state for missing or unknown data: %s", got)
+	}
+}

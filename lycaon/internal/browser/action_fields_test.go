@@ -1,7 +1,12 @@
 package browser
 
 import (
+	"encoding/json"
 	"errors"
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -10,6 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolpresentation"
+	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 func TestValidateActionsNamesFieldsAStepDoesNotRead(t *testing.T) {
@@ -114,4 +121,80 @@ func schemaStepKinds(node any) []string {
 		}
 	}
 	return nil
+}
+
+func TestLocatorFieldsReachDriverAndActionTitle(t *testing.T) {
+	t.Parallel()
+	fields := reflect.TypeFor[ActionLocator]()
+	values := map[string]any{}
+	for i := range fields.NumField() {
+		field := fields.Field(i)
+		if !field.IsExported() {
+			continue
+		}
+		key, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if key == "-" {
+			continue
+		}
+		if key == "" || values[key] != nil {
+			t.Fatalf("missing or duplicate JSON key for %s", field.Name)
+		}
+		values[key] = "target-" + key
+	}
+	if len(values) == 0 || !slices.Equal(slices.Sorted(maps.Keys(values)), slices.Sorted(slices.Values(locatorFields))) {
+		t.Fatalf("locator JSON keys %v and accepted fields %v disagree", values, locatorFields)
+	}
+	for _, name := range []string{"page_act", "capture_page"} {
+		raw, err := config.ReadEmbedded(config.ToolSchemasDir.Join(name + ".yaml"))
+		testutil.FailErr(t, "read tool", err)
+		entry, err := toolschema.ParseEntry(name, raw)
+		testutil.FailErr(t, "parse tool", err)
+		n := entry.Schema
+		for _, key := range []string{"properties", "actions", "items", "properties"} {
+			n, _ = n[key].(map[string]any)
+		}
+		to, _ := n["to"].(map[string]any)
+		props, _ := to["properties"].(map[string]any)
+		if len(props) != len(values) {
+			t.Fatalf("%s drop locator fields %v", name, slices.Sorted(maps.Keys(props)))
+		}
+		for key := range values {
+			for _, object := range []map[string]any{n, props} {
+				property, _ := object[key].(map[string]any)
+				if property["type"] != "string" {
+					t.Fatalf("%s does not offer locator %q", name, key)
+				}
+			}
+		}
+	}
+	b, err := json.Marshal(values)
+	testutil.FailErr(t, "encode locator", err)
+	var loc ActionLocator
+	testutil.FailErr(t, "decode locator", json.Unmarshal(b, &loc))
+	if !maps.Equal(loc.driverArgs(), values) {
+		t.Fatalf("driver target %v, want %v", loc.driverArgs(), values)
+	}
+	assertTarget := func(args map[string]any, key string) {
+		t.Helper()
+		action := maps.Clone(args)
+		action["type"] = ActionClick
+		title := toolpresentation.Title("page_act", map[string]any{"actions": []any{action}})
+		if !strings.Contains(title, values[key].(string)) {
+			t.Errorf("target %s not presented in %q", key, title)
+		}
+	}
+	for key, value := range values {
+		assertTarget(map[string]any{key: value}, key)
+	}
+	assertTarget(values, "label")
+}
+
+func TestWaitForDrivesEveryAcceptedField(t *testing.T) {
+	t.Parallel()
+	action := CaptureAction{Type: browserStepWaitFor, ActionLocator: ActionLocator{Selector: "#done", Text: "settled"}, Gone: true}
+	args := action.waitForArgs()
+	fields := stepKinds[action.Type].fields
+	if !slices.Equal(slices.Sorted(maps.Keys(args)), slices.Sorted(slices.Values(fields))) || args["gone"] != action.Gone || args["text"] != action.Text || args["selector"] != action.Selector {
+		t.Fatalf("wait_for fields %v projected as %v", fields, args)
+	}
 }

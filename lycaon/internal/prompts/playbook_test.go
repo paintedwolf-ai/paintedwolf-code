@@ -3,6 +3,7 @@ package prompts_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,35 +29,31 @@ func TestMatchForAgent(t *testing.T) {
 	}
 }
 
-func TestMatchPlaybookByPhase(t *testing.T) {
+func TestPlaybookPhaseSelectionAndPrecedenceAcrossTopologies(t *testing.T) {
 	m := loadTestPlaybookMatcher(t)
-	got, err := m.MatchPlaybook([]string{"worker-leg-default", "implement-addenda"}, "pipeline", "implement")
-	testutil.FailErr(t, "m.MatchPlaybook failed", err)
-	if !containsAll(got, "Run tests and the worker's external-state commands", "Branch on rejection Code:") {
-		t.Fatalf("checklist = %v", got)
+	match := func(ids []string, topology, phase string) []string {
+		t.Helper()
+		rows, err := m.MatchPlaybook(ids, topology, phase)
+		testutil.FailErr(t, "match playbooks", err)
+		return rows
 	}
-}
-
-func TestPlaybookFallback(t *testing.T) {
-	m := loadTestPlaybookMatcher(t)
-	got, err := m.MatchPlaybook([]string{"worker-leg-default", "implement-addenda"}, "pipeline", "unknown-phase-xyz")
-	testutil.FailErr(t, "m.MatchPlaybook failed", err)
-	if containsAny(got, "Run tests and the worker's external-state commands") {
-		t.Fatalf("addenda leaked on unknown phase: %v", got)
+	base := match(nil, "pipeline", "implement")
+	withPhase := match([]string{"implement-addenda"}, "pipeline", "implement")
+	if len(base) == 0 || len(withPhase) <= len(base) || !slices.Equal(withPhase[:len(base)], base) {
+		t.Fatal("expected the fallback first, followed by distinct implementation entries")
 	}
-	if !containsAll(got, "Branch on rejection Code:", "Claim evidence_passed:* only from inspector JSONL anchors") {
-		t.Fatalf("fallback missing: %v", got)
-	}
-}
-
-func TestPlaybookExtendsMerge(t *testing.T) {
-	m := loadTestPlaybookMatcher(t)
-	got, err := m.MatchPlaybook([]string{"worker-leg-default", "implement-addenda"}, "pipeline", "implement")
-	testutil.FailErr(t, "m.MatchPlaybook failed", err)
-	idxBase := indexOf(got, "Branch on rejection Code:")
-	idxAddenda := indexOf(got, "Run tests and the worker's external-state commands")
-	if idxBase < 0 || idxAddenda < 0 || idxBase > idxAddenda {
-		t.Fatalf("order wrong: %v", got)
+	for _, topology := range []string{"pipeline", "default-pipeline", "debate", "custom", ""} {
+		for _, ids := range [][]string{
+			{"worker-leg-default", "implement-addenda"},
+			{"implement-addenda", "worker-leg-default", "implement-addenda"},
+		} {
+			if !slices.Equal(match(ids, topology, "implement"), withPhase) {
+				t.Errorf("topology %q changed phase selection or precedence for %q", topology, ids)
+			}
+			if !slices.Equal(match(ids, topology, "other-phase"), base) {
+				t.Errorf("topology %q applied an unrelated phase for %q", topology, ids)
+			}
+		}
 	}
 }
 
@@ -91,32 +88,4 @@ func writePlaybook(t *testing.T, dir, name, body string) {
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-}
-
-func containsAll(items []string, subs ...string) bool {
-	joined := strings.Join(items, "\n")
-	for _, s := range subs {
-		if !strings.Contains(joined, s) {
-			return false
-		}
-	}
-	return true
-}
-
-func containsAny(items []string, sub string) bool {
-	for _, item := range items {
-		if strings.Contains(item, sub) {
-			return true
-		}
-	}
-	return false
-}
-
-func indexOf(items []string, sub string) int {
-	for i, item := range items {
-		if strings.Contains(item, sub) {
-			return i
-		}
-	}
-	return -1
 }

@@ -396,7 +396,7 @@ const maxChildDepth = 4
 // alone. A dispatcher contributes its own child's effects, and a child that
 // needs a nested command it does not name counts as every effect.
 func (d *ProgramDispatcher) commandEffects(ctx context.Context, argv []string, depth int) toolcontract.CommandEffects {
-	every, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec, toolcontract.CommandNetworkEgress)
+	every := toolcontract.AllCommandEffects()
 	spec, ok := d.childSpec(argv)
 	if !ok || depth >= maxChildDepth {
 		return every

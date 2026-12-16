@@ -1,14 +1,16 @@
 package oar
 
 import (
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/oarcore"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
-	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -26,6 +28,11 @@ func TestHostCapabilityDocumentCoversEveryCoreAnchor(t *testing.T) {
 	if p.ProfileMap.Version != "1.0" {
 		t.Fatalf("oar_profile_version = %q, want 1.0", p.ProfileMap.Version)
 	}
+	for core := range hostCoreAdapters {
+		if !oarcore.IsCoreAnchor(core) {
+			t.Errorf("host adapter has no declared anchor: %s", core)
+		}
+	}
 	for _, core := range oarcore.CoreAnchors() {
 		_, mapped := p.ProfileMap.Core[core]
 		unsupported := false
@@ -39,6 +46,9 @@ func TestHostCapabilityDocumentCoversEveryCoreAnchor(t *testing.T) {
 		}
 	}
 	for core, local := range p.ProfileMap.Core {
+		if got := hostCoreAdapters[core]; got != local {
+			t.Errorf("anchor %s: host dispatch %q differs from declared mapping %q", core, got, local)
+		}
 		if err := anchorcatalog.Require(local); err != nil {
 			t.Errorf("core anchor %q maps to %q, which is not in catalog.yaml", core, local)
 		}
@@ -160,5 +170,23 @@ func TestShippedRuleAnchorsResolveThroughTheCapabilityDocument(t *testing.T) {
 	testutil.FailErr(t, "resolve model.input", err)
 	if got != "content.input" {
 		t.Fatalf("model.input → %q", got)
+	}
+}
+
+func TestDefaultFixtureProvidesEveryDeclaredStandardProfile(t *testing.T) {
+	ensureCatalog(t)
+	host, err := LoadEngineDeclaration(hostCapabilityDocumentPath(t))
+	testutil.FailErr(t, "load host profile", err)
+	fixture, err := fixtureDeclaration(nil, FixtureInput{})
+	testutil.FailErr(t, "build standard fixture", err)
+	want := slices.Sorted(maps.Keys(oarcore.StandardProfiles()))
+	if len(want) == 0 {
+		t.Fatal("standard profile catalog empty")
+	}
+	for _, decl := range []*EngineDeclaration{host, fixture} {
+		got := slices.Sorted(slices.Values(decl.Profiles))
+		if !slices.Equal(got, want) {
+			t.Errorf("host %q provides %q, want %q", decl.Host, got, want)
+		}
 	}
 }

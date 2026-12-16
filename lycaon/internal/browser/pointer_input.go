@@ -75,12 +75,12 @@ func aim(page *rod.Page, loc ActionLocator, require string, timeoutMS int) (aimR
 }
 
 func mouseButton(name string) (proto.InputMouseButton, error) {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "", "left":
+	switch BrowserButton(strings.ToLower(strings.TrimSpace(name))) {
+	case "", browserButtonLeft:
 		return proto.InputMouseButtonLeft, nil
-	case "right":
+	case browserButtonRight:
 		return proto.InputMouseButtonRight, nil
-	case "middle":
+	case browserButtonMiddle:
 		return proto.InputMouseButtonMiddle, nil
 	default:
 		return "", fmt.Errorf("unknown mouse button %q", name)

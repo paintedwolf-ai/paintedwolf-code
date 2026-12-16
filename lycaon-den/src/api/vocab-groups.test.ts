@@ -7,7 +7,8 @@ import { isProjectedAttachmentKind, isReferenceKind, type ComposerPendingKind } 
 import { isTerminalProgressStep } from "../chat/progress/progress-model.ts";
 import { isWorkerTaskActive } from "../chat/session/session-activity.ts";
 import { canCancelWorker } from "../chat/worker/workers-model.ts";
-import type { SearchHitKind, WorkerTask, WorkflowRun } from "./types.ts";
+import { SCANNER_SLOTS, slotCandidates } from "../settings/extensions/scanners-catalog-model.ts";
+import type { ScanCategory, SearchHitKind, WorkerTask, WorkflowRun } from "./types.ts";
 import { TRANSCRIPT_ITEM_KIND_META, isTranscriptItemKind, type TranscriptItemKind } from "../chat/transcript/projection/transcript-item-model.ts";
 import { ledgerStateIsAbsent } from "../lib/ledger-display.ts";
 import { isActiveScanStatus, isTerminalScanStatus } from "../lib/scan-display.ts";
@@ -90,6 +91,24 @@ function loadDeclaredGroupedVocabs(): readonly DeclaredGroupedVocab[] {
 }
 
 describe("generated vocabulary groupings", () => {
+  it("offers each catalog scanner in its declared slot and preserves empty slots in display order", () => {
+    const doc = parseYaml(fs.readFileSync(path.join(VOCAB_DIR, "ScanCategory.yaml"), "utf8")) as DeclaredVocabYaml;
+    const slots = doc.values.filter(({ groups }) => groups?.includes("slot")).map(({ id }) => id);
+    expect(slots.length).toBeGreaterThan(0);
+    expect(SCANNER_SLOTS).toEqual(slots);
+    const catalog = doc.values.map(({ id }) => ({
+      id,
+      label: id,
+      binary: id,
+      binary_found: false,
+      categories: [id as ScanCategory],
+      added: false,
+    }));
+    for (const slot of SCANNER_SLOTS) {
+      expect(slotCandidates(slot, [], catalog).map(({ id }) => id)).toEqual([slot]);
+    }
+  });
+
   it("derives all grouped vocabularies from docs/openapi/vocab and verifies bidirectional membership", () => {
     const declared = loadDeclaredGroupedVocabs();
     expect(declared.length, "at least one grouped vocabulary should be declared").toBeGreaterThan(0);

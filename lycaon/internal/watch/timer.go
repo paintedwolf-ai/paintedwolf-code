@@ -189,9 +189,9 @@ func calendarMatchesWeekday(days []string, wd time.Weekday) bool {
 	name := strings.ToLower(wd.String())
 	for _, entry := range days {
 		switch strings.ToLower(strings.TrimSpace(entry)) {
-		case "every_day":
+		case calendarEveryDay:
 			return true
-		case "weekdays":
+		case calendarWeekdays:
 			return wd >= time.Monday && wd <= time.Friday
 		case name:
 			return true

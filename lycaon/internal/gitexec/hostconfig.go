@@ -151,15 +151,7 @@ func runHostConfigQuery(ctx context.Context, cfgPath string, argv func(cfgPath s
 		Dir:            dir,
 		Timeout:        hostConfigQueryTimeout,
 		MaxOutputBytes: 64 << 10,
-		AppendEnv: append([]string{
-			"GIT_CONFIG_GLOBAL=/dev/null",
-			"GIT_CONFIG_SYSTEM=/dev/null",
-			"GIT_CONFIG_NOSYSTEM=1",
-			"GIT_TERMINAL_PROMPT=0",
-			"GIT_ASKPASS=",
-			"SSH_ASKPASS=",
-			"GIT_PAGER=cat",
-		}, toolchain...),
+		AppendEnv:      append(noAskpassEnv(), toolchain...),
 	})
 	if err != nil || code != 0 {
 		return nil, false

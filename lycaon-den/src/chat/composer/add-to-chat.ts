@@ -1,5 +1,6 @@
 /** One explicit destination boundary for Add-to-chat actions and chat drops. */
 
+import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import { createSignal } from "solid-js";
 import {
   byteAttachmentIntakeReject,
@@ -232,7 +233,7 @@ function resolveLiteralRootFile(
   if (normalizedRel.split("/").includes("..")) return null;
   const rootN = normalizePathForJail(rootPath, platform);
   if (!rootN || !isAbsolutePath(rootN, platform)) return null;
-  const windows = platform === "windows";
+  const windows = platform === TAURI_PLATFORM.WINDOWS;
   const sep = windows ? "\\" : "/";
   const relOs = windows ? normalizedRel.replace(/\//g, "\\") : normalizedRel;
   const base = rootN.endsWith(sep) ? rootN.slice(0, -1) : rootN;

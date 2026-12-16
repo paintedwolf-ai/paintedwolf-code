@@ -56,3 +56,16 @@ func TestSubjectTitles(t *testing.T) {
 		}
 	}
 }
+
+func TestWaitTitleUsesCatalogPriorityRegardlessOfSubscriptionOrder(t *testing.T) {
+	for i, kind := range waitConditionPriority {
+		var conditions []any
+		for j := len(waitConditionPriority) - 1; j >= i; j-- {
+			conditions = append(conditions, map[string]any{"kind": waitConditionPriority[j]})
+		}
+		got := Title("wait", map[string]any{"conditions": conditions})
+		if got == "" || got != waitConditionLabels[kind] {
+			t.Errorf("title for %v = %q, want label for %s", conditions, got, kind)
+		}
+	}
+}

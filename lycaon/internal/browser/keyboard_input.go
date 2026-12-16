@@ -26,10 +26,10 @@ type modifierKey struct {
 }
 
 var modifierKeys = map[string]modifierKey{
-	"alt":     {name: "Alt", info: input.AltLeft.Info(), bit: input.ModifierAlt},
-	"control": {name: "Control", info: input.ControlLeft.Info(), bit: input.ModifierControl},
-	"meta":    {name: "Meta", info: input.MetaLeft.Info(), bit: input.ModifierMeta},
-	"shift":   {name: "Shift", info: input.ShiftLeft.Info(), bit: input.ModifierShift},
+	"alt":     {name: string(browserModifierAlt), info: input.AltLeft.Info(), bit: input.ModifierAlt},
+	"control": {name: string(browserModifierControl), info: input.ControlLeft.Info(), bit: input.ModifierControl},
+	"meta":    {name: string(browserModifierMeta), info: input.MetaLeft.Info(), bit: input.ModifierMeta},
+	"shift":   {name: string(browserModifierShift), info: input.ShiftLeft.Info(), bit: input.ModifierShift},
 }
 
 var namedKeys = map[string]input.Key{
@@ -50,7 +50,7 @@ func modifierFor(name string) (modifierKey, bool) { return modifierWith(name, ho
 
 func modifierWith(name string, keyboard hostos.Conventions) (modifierKey, bool) {
 	n := strings.ToLower(strings.TrimSpace(name))
-	if n == "mod" {
+	if n == strings.ToLower(string(browserModifierMod)) {
 		n = string(keyboard.ShortcutModifier)
 	}
 	if n == "ctrl" || n == "cmd" || n == "option" {
