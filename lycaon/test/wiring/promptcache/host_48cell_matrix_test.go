@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -585,18 +586,6 @@ func logHost48TokenBounds(t *testing.T, cellID string, attempts []ObservedWireAt
 	t.Logf("%s token bounds: first_coord=%d max_coord=%d first_worker=%d max_worker=%d", cellID, firstCoord, maxCoord, firstWorker, maxWorker)
 }
 
-func countCompletedCommandToolResults(msgs []api.Message) int {
-	n := 0
-	for _, m := range msgs {
-		if m.Role == api.MessageRoleTool && m.ToolResult != nil &&
-			m.ToolResult.Tool == "command" &&
-			m.ToolResult.Outcome == api.ToolResultOutcomeCompleted {
-			n++
-		}
-	}
-	return n
-}
-
 // verifyCompletedCommandSequence verifies that durable completed `command`
 // tool results in SQLite match the exact expected ordered command strings with
 // no duplicates or missing steps.
@@ -1126,6 +1115,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		totalCacheReads := 0
 		jobSends := make(map[string]int)
 		jobPayloads := make(map[string]string)
+		briefs := make(map[string]fanoutRead)
 		var captured []ObservedWireAttempt
 		inFlightDistinct := make(map[string]int)
 		peakDistinctWorkers := 0
@@ -1309,6 +1299,14 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 					return
 				}
 				mu.Lock()
+				read := fanoutRead{session: workerSessionID, path: filePath}
+				if prev, seen := briefs[jobID]; seen && prev != read {
+					mu.Unlock()
+					ledger.fail("worker brief %q changed scope from %+v to %+v", jobID, prev, read)
+					http.Error(w, "worker brief changed scope", http.StatusBadRequest)
+					return
+				}
+				briefs[jobID] = read
 				jobSends[jobID]++
 				sendsForJob := jobSends[jobID]
 				if routeKind == "direct_claude" {
@@ -1547,14 +1545,9 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		peak := peakDistinctWorkers
 		gotAckHandles := ackHandlesCount
 		gotMissingWire := append([]string(nil), missingWireAckHandles...)
-		gotSends := make(map[string]int, len(jobSends))
-		for k, v := range jobSends {
-			gotSends[k] = v
-		}
-		gotPayloads := make(map[string]string, len(jobPayloads))
-		for k, v := range jobPayloads {
-			gotPayloads[k] = v
-		}
+		gotSends := maps.Clone(jobSends)
+		gotPayloads := maps.Clone(jobPayloads)
+		gotBriefs := maps.Clone(briefs)
 		mu.Unlock()
 
 		if len(gotMissingWire) > 0 {
@@ -1589,18 +1582,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		}
 		testutil.FailErr(t, cellID+" worker payloads", verifyWorkerFanoutResults(gotSends, gotPayloads, expectedSendsPerJob, expectedHiddenByJob))
 		testutil.FailErr(t, cellID+" terminal result coverage", verifyFanoutPresentations(ctx, h.DB, sess.ID, len(expectedHiddenByJob)))
-		// Derive FilesRead from durable worker child session transcripts.
-		durableWorkerReads := 0
-		if jobs, jErr := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID, api.WorkerStatusComplete); jErr == nil {
-			for _, job := range jobs {
-				if job.ChildSessionID == "" {
-					continue
-				}
-				if wMsgs, wErr := h.Store.Transcript.GetMessages(ctx, job.ChildSessionID); wErr == nil {
-					durableWorkerReads += countCompletedCommandToolResults(wMsgs)
-				}
-			}
-		}
+		completedJobs, durableWorkerReads := verifyFanoutCompletions(t, ctx, h, sess.ProjectID, sess.ID, gotBriefs, expectedHiddenByJob)
 
 		manifest := AllowanceManifest{
 			WorkloadID:   workload,
