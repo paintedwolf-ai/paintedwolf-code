@@ -259,7 +259,7 @@ func TestCI01UnforcedControlAndSeparateCallIdentities(t *testing.T) {
 	sess := &api.Session{ID: "sess-unforced-1234", ProjectID: "proj-1", WorkspacePath: root, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild}
 	asmEngine := &assembly.AssemblyEngine{}
 	asmEngine.SetDeps(assembly.AssemblyDeps{})
-	polSvc := policyindex.New(nil, ci01PolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}})
+	polSvc := policyindex.New(nil, ci01PolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}}, governance.ListIndex)
 	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 
 	reg := toolstest.NewRegistry()
@@ -452,24 +452,23 @@ func TestCI01TwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 	testutil.AwaitClosed(t, "debounced mixed burst delivered", mixDone)
 	testutil.FailErr(t, "settle mixed burst", awaitCredentials(t.Context(), files))
 
-	// Exercise pure opening (OpenedEpoch set), watcher overflow, and real epoch gap.
-	ep := repochange.CurrentEpoch(root1)
-	injectDot := func(cause repochange.ProducerCause, opened uint64, gap bool) {
+	// Exercise an opening-caused resync, watcher overflow, and a real epoch gap.
+	injectDot := func(cause repochange.ProducerCause, gap bool) {
 		if gap {
 			repochange.Advance(root1)
 		}
 		nextEp := repochange.Advance(root1)
 		repochange.Notify(t.Context(), repochange.Event{
 			ProjectDir: root1, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
-			ProducerCause: cause, OpenedEpoch: opened,
+			ProducerCause: cause,
 			Changes:       []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
 			WorktreeEpoch: nextEp.Value, FirstWorktreeEpoch: nextEp.Value, EpochBootID: nextEp.BootID,
 		})
 		testutil.FailErr(t, "settle injected "+string(cause), awaitCredentials(t.Context(), files))
 	}
-	injectDot(repochange.CauseOpeningBind, ep.Value, false)
-	injectDot(repochange.CauseWatcherOverflow, 0, false)
-	injectDot(repochange.CauseWatcherEvent, 0, true)
+	injectDot(repochange.CauseOpeningBind, false)
+	injectDot(repochange.CauseWatcherOverflow, false)
+	injectDot(repochange.CauseWatcherEvent, true)
 
 	stepMu.Lock()
 	recorded := append([]credentialStepRecord(nil), steps...)
@@ -570,13 +569,14 @@ func runCI01DependencyHoldCase(t *testing.T, name, holdKind string, wantBlocked 
 	utilProvider := buildScreenedAnthropicProvider(t, utilSrv.URL, files)
 
 	sess := &api.Session{ID: "sess-hold-" + name, ProjectID: "proj-1", WorkspacePath: root, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild}
-	polSvc := policyindex.New(nil, ci01PolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}})
+	listIndex := governance.ListIndex
 	if holdKind == "policy_metadata" {
-		polSvc.SetListIndex(func(string) ([]governance.ResolvedAgentsMD, error) {
+		listIndex = func(context.Context, string) ([]governance.ResolvedAgentsMD, error) {
 			triggerHold()
 			return []governance.ResolvedAgentsMD{{Path: "AGENTS.md"}}, nil
-		})
+		}
 	}
+	polSvc := policyindex.New(nil, ci01PolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}}, listIndex)
 	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 
 	// Real production source catalog inventory on the same project root (A8 control).

@@ -56,7 +56,7 @@ func runCI02DeterministicExactOneBaselineControl(t *testing.T) {
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		return repochange.CredentialWatchCoverage{
 			Root: root, Watching: true, Registered: true, Complete: true,
-			Incarnation: 7, Opened: openedEp,
+			Incarnation: 7,
 		}
 	}
 	var stepMu sync.Mutex
@@ -87,7 +87,6 @@ func runCI02DeterministicExactOneBaselineControl(t *testing.T) {
 		Kind:               repochange.WorktreeChanged,
 		Source:             repochange.SourceWatcher,
 		ProducerCause:      repochange.CauseOpeningBind,
-		OpenedEpoch:        openedEp.Value,
 		Opening:            repochange.OpeningProvenance{Incarnation: 7, Epoch: openedEp},
 		Changes:            []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
 		FirstWorktreeEpoch: dupEp.Value,
@@ -115,7 +114,7 @@ func runCI02DeterministicExactOneBaselineControl(t *testing.T) {
 	// The same covered generation still needs a targeted read for an
 	// actual content rotation, with no second full enumeration.
 	testutil.FailErr(t, "rotate fixture", os.WriteFile(filepath.Join(root, ".env"), []byte("API_KEY=ci02-det-rotated-2222\n"), 0o600))
-	repochange.NotifyCredential(t.Context(), repochange.Event{
+	repochange.Notify(t.Context(), repochange.Event{
 		ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
 		Changes: []repochange.WorktreeChange{{Path: ".env", Kind: repochange.WorktreeChangeContent}},
 	})
@@ -128,7 +127,7 @@ func runCI02DeterministicExactOneBaselineControl(t *testing.T) {
 
 // A2: A proven pure opening resync on the same continuously covered watcher
 // incarnation advances the delivery epoch with zero enumerations, whereas a
-// bare numeric OpenedEpoch without typed OpeningProvenance reconciles.
+// resync without typed opening provenance reconciles.
 func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 	t.Run("deterministic-exact-one-baseline-under-continuous-coverage", runCI02DeterministicExactOneBaselineControl)
 
@@ -234,24 +233,22 @@ func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 		t.Fatalf("expected scoped opening_suppressed epoch_only step advancing past %d with 0 enumerations; got %+v", beforeDupEp, dupSteps)
 	}
 
-	// A bare numeric OpenedEpoch without typed OpeningProvenance must NOT
-	// suppress reconciliation.
-	cov := repochange.CredentialCoverage(root)
+	// An opening-caused resync without opening provenance must not suppress
+	// reconciliation.
 	nextEp := repochange.Advance(root)
 	repochange.Notify(t.Context(), repochange.Event{
 		ProjectDir:         root,
 		Kind:               repochange.WorktreeChanged,
 		Source:             repochange.SourceWatcher,
 		ProducerCause:      repochange.CauseOpeningBind,
-		OpenedEpoch:        cov.Opened.Value,
 		Changes:            []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
 		FirstWorktreeEpoch: nextEp.Value,
 		WorktreeEpoch:      nextEp.Value,
 		EpochBootID:        nextEp.BootID,
 	})
-	testutil.FailErr(t, "await after bare OpenedEpoch", awaitCredentials(t.Context(), files))
+	testutil.FailErr(t, "await after resync without opening provenance", awaitCredentials(t.Context(), files))
 	if got := rootPasses(t, files, "proj-1", "r1"); got <= beforeResyncPasses {
-		t.Fatalf("bare numeric OpenedEpoch without OpeningProvenance was suppressed (passes=%d, want >%d)", got, beforeResyncPasses)
+		t.Fatalf("resync without opening provenance was suppressed (passes=%d, want >%d)", got, beforeResyncPasses)
 	}
 }
 
@@ -332,6 +329,7 @@ func TestCI02ConservativeReconciliationOnLossReplacementAliasGapAndUnregistered(
 		beforePasses := rootPasses(t, files, "proj-1", "r1")
 
 		cov := repochange.CredentialCoverage(root)
+		opened := repochange.Coverage(root).Opened
 		testutil.FailErr(t, "rotate .env", os.WriteFile(envPath, []byte("TOKEN=ci02-alias-rot-2222\n"), 0o600))
 		nextEp := repochange.Advance(root)
 		repochange.Notify(t.Context(), repochange.Event{
@@ -339,8 +337,7 @@ func TestCI02ConservativeReconciliationOnLossReplacementAliasGapAndUnregistered(
 			Kind:               repochange.WorktreeChanged,
 			Source:             repochange.SourceWatcher,
 			ProducerCause:      repochange.CauseCoverageResync,
-			Opening:            repochange.OpeningProvenance{Incarnation: cov.Incarnation, Epoch: cov.Opened},
-			OpenedEpoch:        cov.Opened.Value,
+			Opening:            repochange.OpeningProvenance{Incarnation: cov.Incarnation, Epoch: opened},
 			Changes:            []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
 			FirstWorktreeEpoch: nextEp.Value,
 			WorktreeEpoch:      nextEp.Value,
@@ -365,6 +362,7 @@ func TestCI02ConservativeReconciliationOnLossReplacementAliasGapAndUnregistered(
 		beforePasses := rootPasses(t, files, "proj-1", "r1")
 
 		cov := repochange.CredentialCoverage(root)
+		opened := repochange.Coverage(root).Opened
 		testutil.FailErr(t, "rotate .env", os.WriteFile(envPath, []byte("TOKEN=ci02-gap-rot-2222\n"), 0o600))
 		// Skip one generation so the incoming pure-looking opening is not contiguous.
 		_ = repochange.Advance(root)
@@ -374,8 +372,7 @@ func TestCI02ConservativeReconciliationOnLossReplacementAliasGapAndUnregistered(
 			Kind:               repochange.WorktreeChanged,
 			Source:             repochange.SourceWatcher,
 			ProducerCause:      repochange.CauseCoverageResync,
-			Opening:            repochange.OpeningProvenance{Incarnation: cov.Incarnation, Epoch: cov.Opened},
-			OpenedEpoch:        cov.Opened.Value,
+			Opening:            repochange.OpeningProvenance{Incarnation: cov.Incarnation, Epoch: opened},
 			Changes:            []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
 			FirstWorktreeEpoch: nextEp.Value,
 			WorktreeEpoch:      nextEp.Value,
@@ -397,12 +394,11 @@ func TestCI02ConservativeReconciliationOnLossReplacementAliasGapAndUnregistered(
 		files.index.register = noNativeCredentialRegistration
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 			return repochange.CredentialWatchCoverage{
-				Root:               root,
-				Watching:           true,
-				Registered:         false,
-				RegistrationFailed: true,
-				Complete:           false,
-				StableIncomplete:   false,
+				Root:             root,
+				Watching:         true,
+				Registered:       false,
+				Complete:         false,
+				StableIncomplete: false,
 			}
 		}
 

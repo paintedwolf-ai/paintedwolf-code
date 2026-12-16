@@ -266,7 +266,7 @@ func TestCredentialIndexReconcilesMissedGenerations(t *testing.T) {
 func TestCredentialIndexRevalidatesIncompleteWatchCoverage(t *testing.T) {
 	now := time.Unix(1700000000, 0)
 	root := &credentialRoot{validated: now}
-	incomplete := repochange.CredentialWatchCoverage{Watching: true, Registered: true, StableIncomplete: true, Truncated: 1}
+	incomplete := repochange.CredentialWatchCoverage{Watching: true, Registered: true, StableIncomplete: true}
 	if root.coverageInvalid(incomplete, now.Add(repochange.CoverageRevalidationInterval-time.Nanosecond)) {
 		t.Fatal("recent incomplete coverage expired")
 	}

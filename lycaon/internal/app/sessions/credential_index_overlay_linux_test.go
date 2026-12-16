@@ -43,7 +43,7 @@ func TestCI03OverlayNativeSiblingLifecycle(t *testing.T) {
 			t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 			testutil.FailErr(t, "await baseline", awaitCredentials(t.Context(), files))
 			testutil.WaitFor(t, "complete native coverage", func() bool { return repochange.CredentialCoverage(root).Complete })
-			if tc.moved == "" && repochange.CredentialCoverage(root).Watched != 2 {
+			if tc.moved == "" && repochange.Coverage(root).Watched != 2 {
 				t.Fatal("expected watches on root and overlay container only")
 			}
 

@@ -13,8 +13,8 @@ import (
 
 const (
 	// maxPendingBatchPaths bounds both unique paths and total retained path
-	// occurrences per root stream, matching the debouncer's per-batch cap.
-	maxPendingBatchPaths = 65536
+	// occurrences per root stream at the debouncer's per-flush cap.
+	maxPendingBatchPaths = repochange.MaxDebouncePaths
 	// maxPendingBatchEvents bounds queued generation metadata per root stream.
 	maxPendingBatchEvents = 4096
 )
@@ -384,10 +384,10 @@ func classifyContiguousEventLocked(
 	reason = producerReasonForEvent(ev)
 	switch ev.Kind {
 	case repochange.IndexChanged:
-		return frozenEpochOnly, causeIndexOnly, reason, ev.OpenedEpoch
+		return frozenEpochOnly, causeIndexOnly, reason, ev.Opening.Epoch.Value
 	case repochange.HeadMoved:
 		if !isCredStream && cov.Complete && !root.coverageInvalid(cov, now) {
-			return frozenEpochOnly, causeHeadCovered, reason, ev.OpenedEpoch
+			return frozenEpochOnly, causeHeadCovered, reason, ev.Opening.Epoch.Value
 		}
 		return frozenFull, causeFullRequested, reason, 0
 	case repochange.WorktreeChanged:
@@ -403,12 +403,12 @@ func classifyContiguousEventLocked(
 			return frozenFull, causeResync, reason, 0
 		}
 		if isProvenIrrelevantContent(root, ev) {
-			return frozenEpochOnly, causeIrrelevantContent, reason, ev.OpenedEpoch
+			return frozenEpochOnly, causeIrrelevantContent, reason, ev.Opening.Epoch.Value
 		}
 		if !appendEventScopesLocked(root, ev, scopes) {
 			return frozenFull, causeFullRequested, reason, 0
 		}
-		return frozenDelta, causeNone, reason, ev.OpenedEpoch
+		return frozenDelta, causeNone, reason, ev.Opening.Epoch.Value
 	default:
 		return frozenFull, causeFullRequested, reason, 0
 	}

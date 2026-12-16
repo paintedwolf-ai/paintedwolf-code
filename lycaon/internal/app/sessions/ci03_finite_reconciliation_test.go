@@ -175,7 +175,6 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 			ProducerCause: repochange.CauseOpeningBind,
 			Changes:       []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
 			Opening:       repochange.OpeningProvenance{Incarnation: inc, Epoch: valEpoch},
-			OpenedEpoch:   valEpoch.Value,
 		})
 		awaitReplay(t, "await covered opening", files, r)
 		got := rootCounters(files, "proj-1", "r1")

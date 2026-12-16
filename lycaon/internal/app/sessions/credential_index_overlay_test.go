@@ -30,7 +30,7 @@ func TestCI03OverlayRecoveryExclusionAndMixedSibling(t *testing.T) {
 		t.Fatalf("recovery-only discovery visited %d dirs and opened %d candidates", got.TotalDirectories, got.TotalCandidateOpens)
 	}
 	testutil.FailErr(t, "add ordinary sibling", os.WriteFile(filepath.Join(overlay, ".env"), []byte("KEY=mixed-overlay-8131\n"), 0o600))
-	repochange.NotifyCredential(t.Context(), repochange.Event{
+	repochange.Notify(t.Context(), repochange.Event{
 		ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
 		Changes: []repochange.WorktreeChange{{Path: ".paintedwolf", Kind: repochange.WorktreeChangeStructural}},
 	})

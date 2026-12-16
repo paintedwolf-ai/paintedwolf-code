@@ -132,7 +132,7 @@ func TestCredentialEvidenceConsumersShareOneBuildAcrossCallerCancellation(t *tes
 	files.index.now = func() time.Time { return time.Unix(0, now.Load()) }
 	files.index.register = noNativeCredentialRegistration
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
-		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, StableIncomplete: true, Truncated: 1}
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, StableIncomplete: true}
 	}
 
 	armed := make(chan chan time.Time, 8)

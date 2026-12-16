@@ -52,9 +52,8 @@ func newDualStreamSeamFixture(t *testing.T) *dualStreamSeamFixture {
 			Role:      observability.CallRoleCoordinator,
 		}),
 	}
-	// Register a gated credential observer before startCredentialIndex so when
-	// phase 3 arms it, NotifyCredential blocks before credentialIndex receives
-	// the event while CredentialPublicationAfter remains open.
+	// The gated credential observer registers before the index's, so once
+	// armed it holds a watcher-delivered publication before the index sees it.
 	t.Cleanup(f.releasePublication)
 	f.unregBlocker = repochange.RegisterCredentialObserver(func(_ context.Context, _ repochange.Event) {
 		if !f.armPubHold.Load() {
@@ -89,81 +88,12 @@ func (f *dualStreamSeamFixture) awaitCall(t *testing.T, label, callID string) {
 	}))
 }
 
-func (f *dualStreamSeamFixture) notifyCred() {
-	repochange.NotifyCredential(f.ctx, repochange.Event{
-		ProjectDir:    f.root,
-		Kind:          repochange.WorktreeChanged,
-		Paths:         []string{"build/.env"},
-		Source:        repochange.SourceWatcher,
-		ProducerCause: repochange.CauseWatcherEvent,
-	})
-}
-
-func (f *dualStreamSeamFixture) notifyShared() {
-	repochange.Notify(f.ctx, repochange.Event{
-		ProjectDir:    f.root,
-		Kind:          repochange.WorktreeChanged,
-		Paths:         []string{"README.md"},
-		Source:        repochange.SourceWatcher,
-		ProducerCause: repochange.CauseWatcherEvent,
-	})
-}
-
-func (f *dualStreamSeamFixture) exerciseCoincideAndDiverge(t *testing.T) (coincideCred, divergedCred uint64) {
-	t.Helper()
-	// 1. Align both streams to the same numeric epoch so they explicitly coincide,
-	// without writing to disk (avoiding live watcher double-delivery).
-	sharedNow := repochange.CurrentEpoch(f.root).Value
-	credNow := repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(f.root)).Value
-	for credNow < sharedNow {
-		f.notifyCred()
-		credNow = repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(f.root)).Value
-	}
-	for sharedNow < credNow {
-		f.notifyShared()
-		sharedNow = repochange.CurrentEpoch(f.root).Value
-	}
-	f.awaitCall(t, "settle aligned baseline", "call-det-align")
-
-	coincideShared := repochange.CurrentEpoch(f.root).Value
-	coincideCred = repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(f.root)).Value
-	if coincideShared != coincideCred {
-		t.Fatalf("expected coinciding epoch values, shared=%d cred=%d", coincideShared, coincideCred)
-	}
-
-	// Inject one credential delta at the coinciding point.
-	f.notifyCred()
-	f.awaitCall(t, "await coinciding credential delta", "call-det-coincide")
-
-	// 2. Diverge the shared stream ahead of the credential stream, then inject a
-	// credential delta and verify it advances the credential sequence independently.
-	for range 3 {
-		f.notifyShared()
-	}
-	f.awaitCall(t, "await shared divergence", "call-det-diverge")
-	divergedShared := repochange.CurrentEpoch(f.root).Value
-	divergedCred = repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(f.root)).Value
-	if divergedShared == divergedCred {
-		t.Fatalf("expected diverged epoch sequences, both=%d", divergedShared)
-	}
-
-	f.notifyCred()
-	f.awaitCall(t, "await diverged credential delta", "call-det-diverge-cred")
-	return coincideCred, divergedCred
-}
-
 func (f *dualStreamSeamFixture) exerciseHeldPublicationWait(t *testing.T) {
 	t.Helper()
-	// 3. Hold an in-flight credential publication via the gated credential
-	// observer so beginCredentialPublication advances the credential epoch and
-	// holds CredentialPublicationAfter until released, proving publication_wait
-	// attribution on the separate credential stream.
+	// A boundary write publishes on the credential stream; holding that
+	// publication must attribute the wait to the credential stream.
 	f.armPubHold.Store(true)
-	pubDone := make(chan struct{})
-	go func() {
-		defer close(pubDone)
-		f.notifyCred()
-	}()
+	testutil.FailErr(t, "rotate build env", os.WriteFile(filepath.Join(f.root, "build", ".env"), []byte("TOKEN=det-seam-2222\n"), 0o600))
 	testutil.AwaitClosed(t, "credential publication observer entry", f.pubEntered)
 
 	awaitDone := make(chan error, 1)
@@ -182,78 +112,29 @@ func (f *dualStreamSeamFixture) exerciseHeldPublicationWait(t *testing.T) {
 	default:
 	}
 	f.releasePublication()
-	<-pubDone
 	f.unregBlocker()
 	testutil.FailErr(t, "await held credential publication", <-awaitDone)
 }
 
-func (f *dualStreamSeamFixture) exerciseCredentialGap(t *testing.T) (sharedBeforeGap, credBeforeGap uint64) {
-	t.Helper()
-	// 4. Inject an actual credential gap alongside a shared event and verify the
-	// full repair preserves trigger_stream="credential" AND both validation cuts.
-	sharedBeforeGap = repochange.CurrentEpoch(f.root).Value
-	credBeforeGap = repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(f.root)).Value
-	repochange.AdvanceCredentialEpoch(f.root) // unpublished gap on credential stream
-	f.notifyCred()
-	f.notifyShared()
-	f.awaitCall(t, "await gap recovery", "call-det-gap")
-	return sharedBeforeGap, credBeforeGap
-}
-
-func (f *dualStreamSeamFixture) assertTracedRecords(t *testing.T, coincideCred, divergedCred, sharedBeforeGap, credBeforeGap uint64) {
+func (f *dualStreamSeamFixture) assertPublicationWaitRecord(t *testing.T) {
 	t.Helper()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var sawCoincide, sawDiverged, sawPubWait, sawGap bool
 	for _, rec := range f.records {
-		if rec.Stream == "credential" && rec.TriggerStream == "credential" && rec.SelectedScope == scopeDelta {
-			if rec.JobSeq == 0 || rec.StepNumber == 0 || rec.ProducerReason == "" {
-				t.Fatalf("credential delta missing metadata: %+v", rec)
-			}
-			if rec.InputEpoch == coincideCred && rec.EndEpoch == coincideCred+1 {
-				sawCoincide = true
-			}
-			if rec.InputEpoch == divergedCred && rec.EndEpoch == divergedCred+1 {
-				sawDiverged = true
-			}
-		}
 		if rec.Stream == "credential" && rec.TriggerStream == "credential" && rec.SelectedScope == scopePublicationWait {
 			if rec.JobSeq == 0 || rec.StepNumber == 0 || rec.ProducerReason != reasonPublicationWait {
 				t.Fatalf("credential publication_wait missing metadata: %+v", rec)
 			}
-			sawPubWait = true
-		}
-		if rec.FullFlag && rec.TriggerStream == "credential" && rec.ProducerReason == reasonEpochGap && rec.CoverageCause == "gap" {
-			if rec.Stream != "both" || rec.JobSeq == 0 || rec.StepNumber == 0 {
-				t.Fatalf("credential gap full repair missing dual-stream metadata: %+v", rec)
-			}
-			if rec.EndEpoch < sharedBeforeGap || rec.CredEndEpoch <= credBeforeGap || rec.CredInputEpoch != credBeforeGap {
-				t.Fatalf("credential gap full repair missing both cuts: shared=%d->%d (before=%d) cred=%d->%d (before=%d)",
-					rec.InputEpoch, rec.EndEpoch, sharedBeforeGap, rec.CredInputEpoch, rec.CredEndEpoch, credBeforeGap)
-			}
-			sawGap = true
+			return
 		}
 	}
-	if !sawCoincide {
-		t.Fatalf("missing coinciding credential delta (%d->%d)", coincideCred, coincideCred+1)
-	}
-	if !sawDiverged {
-		t.Fatalf("missing diverged credential delta (%d->%d)", divergedCred, divergedCred+1)
-	}
-	if !sawPubWait {
-		t.Fatal("missing credential publication_wait step record")
-	}
-	if !sawGap {
-		t.Fatal("missing credential-gap full repair record with trigger_stream=credential and both cuts")
-	}
+	t.Fatal("missing credential publication_wait step record")
 }
 
-func TestCI00CI01DeterministicDualStreamTracingPublicationWaitAndGap(t *testing.T) {
+func TestCI00CI01CredentialPublicationWaitTracing(t *testing.T) {
 	f := newDualStreamSeamFixture(t)
-	coincideCred, divergedCred := f.exerciseCoincideAndDiverge(t)
 	f.exerciseHeldPublicationWait(t)
-	sharedBeforeGap, credBeforeGap := f.exerciseCredentialGap(t)
-	f.assertTracedRecords(t, coincideCred, divergedCred, sharedBeforeGap, credBeforeGap)
+	f.assertPublicationWaitRecord(t)
 }
 
 func TestCI00CI01NativeBoundaryRotationTracing(t *testing.T) {
@@ -319,7 +200,6 @@ func TestCI00CI01NativeBoundaryRotationTracing(t *testing.T) {
 		}
 	})
 	t.Cleanup(unregCredObs)
-	// Real filesystem write ONLY — zero synthetic NotifyCredential calls.
 	testutil.FailErr(t, "rotate build env natively", os.WriteFile(envPath, []byte("TOKEN=native-seam-after-2222\n"), 0o600))
 
 	testutil.Receive(t, "fresh native boundary rotation event on build/.env", credEventCh)

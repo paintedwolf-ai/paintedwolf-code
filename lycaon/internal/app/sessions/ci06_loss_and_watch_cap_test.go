@@ -277,51 +277,23 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 		return repochange.CredentialCoverage(attachedRoot).Complete
 	})
 
-	// 1. Write pre-cut value and prove it was ACTUALLY observed into harvest
-	// before rotating so the first read cannot accidentally satisfy the rotation check.
+	// 1. Write the pre-cut value and prove the native watcher delivered it into
+	// harvest before rotating, so the first read cannot satisfy the rotation check.
 	envPath := filepath.Join(root, "worktrees", "a", "deep", ".env")
 	const preCutSecret = "pre-cut-value-4411"
 	testutil.FailErr(t, "pre-cut edit", os.WriteFile(envPath, []byte("FIXTURE_KEY_A="+preCutSecret+"\n"), 0o600))
-	repochange.NotifyCredential(t.Context(), repochange.Event{
-		ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
-		Changes: []repochange.WorktreeChange{{Path: "worktrees/a/deep/.env", Kind: repochange.WorktreeChangeContent}},
-	})
-	preCutCtx, preCutCancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer preCutCancel()
-	testutil.FailErr(t, "await pre-cut observation", awaitCredentials(preCutCtx, files))
-	observedPreCut := false
-	for _, v := range files.harvest.FileValues("proj-1") {
-		if v.Secret() == preCutSecret {
-			observedPreCut = true
-			break
+	testutil.WaitFor(t, "pre-cut secret observed in harvest", func() bool {
+		if awaitCredentials(t.Context(), files) != nil {
+			return false
 		}
-	}
-	if !observedPreCut {
-		t.Fatalf("pre-cut secret %q was not observed in harvest before rotation", preCutSecret)
-	}
+		return activeCredentialSecrets(files, "proj-1")[preCutSecret]
+	})
 
-	// 2. Arm single-stream delivery hold BEFORE writing the rotated file so
-	// native watcher delivery cannot win the race, then publish on the
-	// credential stream (reserving its epoch while holding delivery).
+	// 2. Arm the credential-stream hold before the rotated write, so its
+	// native delivery reserves the credential epoch and then waits.
 	holdCred.Store(true)
 	const rotatedSecret = "post-cut-rotated-7741"
 	testutil.FailErr(t, "post-observation rotation", os.WriteFile(envPath, []byte("FIXTURE_KEY_A="+rotatedSecret+"\n"), 0o600))
-	credNotifyDone := make(chan struct{})
-	go func() {
-		defer close(credNotifyDone)
-		repochange.NotifyCredential(t.Context(), repochange.Event{
-			ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
-			Changes: []repochange.WorktreeChange{{Path: "worktrees/a/deep/.env", Kind: repochange.WorktreeChangeContent}},
-		})
-	}()
-	t.Cleanup(func() {
-		releaseCred()
-		select {
-		case <-credNotifyDone:
-		case <-time.After(5 * time.Second):
-			t.Error("credential notify goroutine did not exit within cleanup bound")
-		}
-	})
 	awaitClosedBounded(t, "credential stream delivery held after epoch reservation", credHeld, 5*time.Second)
 
 	// 3. Prove the OTHER stream (worktree stream) progresses while credential
@@ -353,7 +325,7 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 	// waiter barrier so we synchronize on this exact caller ("call-rot") blocking
 	// inside credentialIndex.await on r1 before asserting zero stale HTTP dispatch
 	// and releasing delivery.
-	assertCI06DelayedSendRedactsRotatedSecret(t, rt, rotatedSecret, sendEnteredInternalWait, credNotifyDone, releaseCred)
+	assertCI06DelayedSendRedactsRotatedSecret(t, rt, rotatedSecret, sendEnteredInternalWait, releaseCred)
 }
 
 func assertCI06DelayedSendRedactsRotatedSecret(
@@ -361,7 +333,6 @@ func assertCI06DelayedSendRedactsRotatedSecret(
 	rt *security.Runtime,
 	rotatedSecret string,
 	sendEnteredInternalWait <-chan struct{},
-	credNotifyDone <-chan struct{},
 	releaseCred func(),
 ) {
 	t.Helper()
@@ -419,7 +390,6 @@ func assertCI06DelayedSendRedactsRotatedSecret(
 	}
 
 	releaseCred()
-	awaitClosedBounded(t, "credential notify finished", credNotifyDone, 5*time.Second)
 	select {
 	case err := <-sendDone:
 		testutil.FailErr(t, "screened send after single-stream delay release", err)

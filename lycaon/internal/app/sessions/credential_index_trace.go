@@ -235,7 +235,7 @@ func worktreeProducerReason(ev repochange.Event) credentialProducerReason {
 	if ev.ProducerCause != "" && ev.ProducerCause != repochange.CauseUnknown {
 		return credentialProducerReason(ev.ProducerCause)
 	}
-	if ev.OpenedEpoch != 0 {
+	if ev.Opening.Epoch.Value != 0 {
 		return credentialProducerReason(repochange.CauseOpeningBind)
 	}
 	hasResync := false

@@ -132,7 +132,7 @@ func rotateCI06A10Candidate(t *testing.T, root, relPath, secret string) {
 	t.Helper()
 	abs := filepath.Join(root, filepath.FromSlash(relPath))
 	testutil.FailErr(t, "rotate "+relPath, os.WriteFile(abs, []byte("TOKEN="+secret+"\n"), 0o600))
-	repochange.NotifyCredential(t.Context(), repochange.Event{
+	repochange.Notify(t.Context(), repochange.Event{
 		ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
 		Paths:   []string{relPath},
 		Changes: []repochange.WorktreeChange{{Path: relPath, Kind: repochange.WorktreeChangeContent}},
@@ -199,7 +199,7 @@ func runCI06A10OverflowRetryControl(
 		rotErr = err
 		rotErrMu.Unlock()
 		if err == nil {
-			repochange.NotifyCredential(context.Background(), repochange.Event{
+			repochange.Notify(context.Background(), repochange.Event{
 				ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
 				Paths:   []string{"worktrees/a/deep/.env"},
 				Changes: []repochange.WorktreeChange{{Path: "worktrees/a/deep/.env", Kind: repochange.WorktreeChangeContent}},
@@ -516,7 +516,7 @@ func runCI06A10CommandAndTerminalControls(
 
 	// Definite unresolved coverage failure fails closed with OutboundSecretScreenFailedCode and zero handler entries.
 	setCoverage(repochange.CredentialWatchCoverage{
-		Root: root, Watching: false, Registered: false, Complete: false, RegistrationFailed: true, LossEpoch: 5, Incarnation: 99,
+		Root: root, Watching: false, Registered: false, Complete: false, LossEpoch: 5, Incarnation: 99,
 	})
 	for _, call := range []struct {
 		name string

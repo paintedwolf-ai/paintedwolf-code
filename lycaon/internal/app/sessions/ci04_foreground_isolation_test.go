@@ -257,9 +257,25 @@ func (ci04MaterializedRepoProvider) Busy() bool                           { retu
 func (ci04MaterializedRepoProvider) Stop()                                {}
 func (ci04MaterializedRepoProvider) Close() error                         { return nil }
 
+// ci04ListIndex lists policy files; a held case swaps in a blocking lister.
+type ci04ListIndex func(context.Context, string) ([]governance.ResolvedAgentsMD, error)
+
+func ci04SwappableListIndex() *atomic.Pointer[ci04ListIndex] {
+	var p atomic.Pointer[ci04ListIndex]
+	def := ci04ListIndex(governance.ListIndex)
+	p.Store(&def)
+	return &p
+}
+
+func stopPolicyIndex(svc *policyindex.Service) {
+	svc.Stop()
+	_ = svc.Wait(context.Background())
+}
+
 type ci04OptionalSharedServices struct {
 	sess         *api.Session
 	polSvc       *policyindex.Service
+	listIndex    *atomic.Pointer[ci04ListIndex]
 	catalog      *sourcecatalog.Catalog
 	trustInv     *projectcontrib.Inventory
 	boardBuilder *board.SnapshotBuilder
@@ -297,12 +313,13 @@ func startCI04OptionalHolds(
 	sess := shared.sess
 
 	if h := activeHolds["global_policy_listing"]; h != nil {
-		shared.polSvc.SetIndexLister(func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
+		hold := ci04ListIndex(func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
 			if err := h.block(ctx); err != nil {
 				return nil, err
 			}
 			return []governance.ResolvedAgentsMD{{Path: "AGENTS.md"}, {Path: "sub/AGENTS.md"}}, nil
 		})
+		shared.listIndex.Store(&hold)
 		go func() {
 			shared.polSvc.Warm(t.Context(), sess)
 			h.done <- nil
@@ -442,12 +459,15 @@ func setupCI04OptionalSharedServices(
 	histSvc.SetCompactor(compaction.NewSimpleCompactor(compaction.DefaultCompactionConfig(), nil))
 	t.Cleanup(histSvc.Wait)
 
+	listIndex := ci04SwappableListIndex()
 	polSvc := policyindex.New(nil, ci04PolicyRoots{
 		roots:   []projectroot.RootRef{{ID: "r1", Label: "main", Path: root, IsPrimary: true}},
 		applies: trustEnabled,
+	}, func(ctx context.Context, root string) ([]governance.ResolvedAgentsMD, error) {
+		return (*listIndex.Load())(ctx, root)
 	})
 	polSvc.SetRenderer(pe)
-	t.Cleanup(polSvc.Close)
+	t.Cleanup(func() { stopPolicyIndex(polSvc) })
 
 	catalog := sourcecatalog.New()
 	t.Cleanup(func() { _ = catalog.Drain(context.Background()) })
@@ -476,6 +496,7 @@ func setupCI04OptionalSharedServices(
 	return ci04OptionalSharedServices{
 		sess:         sess,
 		polSvc:       polSvc,
+		listIndex:    listIndex,
 		catalog:      catalog,
 		trustInv:     trustInv,
 		boardBuilder: boardBuilder,
@@ -537,7 +558,7 @@ func runCI04OptionalEnrichmentCase(t *testing.T, pe *prompts.FileTemplateEngine,
 				if _, err := shared.boardBuilder.Build(ctx, "proj-1", root, s.ID, api.BoardDetailLevelCompact, roots); err != nil {
 					return nil, err
 				}
-				_, _ = shared.polSvc.Index(ctx, s)
+				_ = shared.polSvc.Index(ctx, s, true)
 				delivery, err := shared.polSvc.ResolveCurrent(ctx, s, h)
 				if err != nil {
 					return nil, err
@@ -728,8 +749,8 @@ func runCI04RequiredChildCase(t *testing.T, name, wantPhase string) {
 	coordSrv, coordCount := startCI04AnthropicBodyRecorder(t, nil)
 	coordSvc := buildScreenedAnthropicService(t, coordSrv.URL, files)
 	sess := &api.Session{ID: "sess-req-" + name, ProjectID: "proj-1", WorkspacePath: root, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild}
-	polSvc := policyindex.New(nil, ci04PolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}, applies: true})
-	defer polSvc.Close()
+	polSvc := policyindex.New(nil, ci04PolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}, applies: true}, governance.ListIndex)
+	defer stopPolicyIndex(polSvc)
 
 	deps := buildCI04RequiredChildDeps(name, polSvc, coordSvc, hold, &holdEnabled)
 	fakeClock := testutil.NewFakeClock(time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC))
@@ -1139,8 +1160,8 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 	coordSrv, coordCount := startCI04AnthropicBodyRecorder(t, nil)
 	coordSvc := buildScreenedAnthropicService(t, coordSrv.URL, files)
 	sess := &api.Session{ID: "sess-bg-join", ProjectID: "proj-1", WorkspacePath: root, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild}
-	polSvc := policyindex.New(nil, ci04PolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}, applies: true})
-	defer polSvc.Close()
+	polSvc := policyindex.New(nil, ci04PolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}, applies: true}, governance.ListIndex)
+	defer stopPolicyIndex(polSvc)
 	pub := &events.Publisher{}
 	deps := buildCI04RequiredChildDeps("bg_join", polSvc, coordSvc, bgHold, &holdEnabled)
 	deps.Projection.Events = pub
