@@ -38,6 +38,16 @@ type Cleanup func(context.Context, Scope) error
 // resource declaring it has released.
 type Dependency string
 
+// DependencyCycleError refuses a resource whose dependencies lead back to it.
+type DependencyCycleError struct {
+	// Resources lists the cycle from the refused resource back to itself.
+	Resources []string
+}
+
+func (e *DependencyCycleError) Error() string {
+	return "resource dependency cycle: " + strings.Join(e.Resources, " -> ")
+}
+
 type entry struct {
 	name    string
 	order   int
@@ -110,6 +120,11 @@ func (r *Registry) Track(scope Scope, name string, order int, cleanup Cleanup, d
 		r.releaseScope(scope, state, removable)
 		return fmt.Errorf("scope already disposed: %s/%s", scope.Kind, scope.ID)
 	}
+	if cycle := dependencyCycle(state.tracked, name, dependsOn); cycle != nil {
+		state.gate.Unlock()
+		r.releaseScope(scope, state, false)
+		return &DependencyCycleError{Resources: cycle}
+	}
 	if state.tracked == nil {
 		state.tracked = make(map[string]entry)
 	}
@@ -161,8 +176,30 @@ func (r *Registry) DependentsOf(scope Scope, name Dependency) []string {
 	return names
 }
 
+// dependencyCycle returns the path from name back to itself if tracking name
+// with dependsOn would close a cycle, or nil.
+func dependencyCycle(tracked map[string]entry, name string, dependsOn []Dependency) []string {
+	var walk func(path []string, next []Dependency) []string
+	walk = func(path []string, next []Dependency) []string {
+		for _, dependency := range next {
+			if string(dependency) == name {
+				return append(slices.Clone(path), name)
+			}
+			if slices.Contains(path, string(dependency)) {
+				continue
+			}
+			if found := walk(append(path, string(dependency)), tracked[string(dependency)].dependsOn); found != nil {
+				return found
+			}
+		}
+		return nil
+	}
+	return walk([]string{name}, dependsOn)
+}
+
 // releaseOrder sorts by order and name, then holds each resource back until
-// every resource depending on it has gone. A dependency cycle falls back to order.
+// every resource depending on it has gone. Track refuses cycles, so some
+// pending resource is always free.
 func releaseOrder(entries []entry) []entry {
 	pending := slices.Clone(entries)
 	sort.SliceStable(pending, func(i, j int) bool {

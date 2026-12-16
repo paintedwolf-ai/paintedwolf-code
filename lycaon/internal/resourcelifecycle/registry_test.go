@@ -257,3 +257,36 @@ func TestRegistryReleasesDependentsBeforeTheirDependency(t *testing.T) {
 		}
 	}
 }
+
+// A dependency that leads back to the resource is refused with the cycle, and
+// the refused resource is not tracked.
+func TestRegistryRefusesDependencyCycles(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		existing  map[string][]Dependency
+		resource  string
+		dependsOn []Dependency
+		want      []string
+	}{
+		{name: "self", resource: "a", dependsOn: []Dependency{"a"}, want: []string{"a", "a"}},
+		{name: "pair", existing: map[string][]Dependency{"b": {"a"}}, resource: "a", dependsOn: []Dependency{"b"}, want: []string{"a", "b", "a"}},
+		{name: "chain", existing: map[string][]Dependency{"b": {"c"}, "c": {"a"}}, resource: "a", dependsOn: []Dependency{"b"}, want: []string{"a", "b", "c", "a"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry := New()
+			scope := DeviceScope()
+			noop := func(context.Context, Scope) error { return nil }
+			for name, dependsOn := range tc.existing {
+				testutil.FailErr(t, "track "+name, registry.Track(scope, name, 10, noop, dependsOn...))
+			}
+			err := registry.Track(scope, tc.resource, 10, noop, tc.dependsOn...)
+			var cycle *DependencyCycleError
+			if !errors.As(err, &cycle) || !reflect.DeepEqual(cycle.Resources, tc.want) {
+				t.Fatalf("Track = %v, want the cycle %v", err, tc.want)
+			}
+			if slices.Contains(registry.Tracked(scope), tc.resource) {
+				t.Fatalf("refused resource %s is tracked", tc.resource)
+			}
+		})
+	}
+}

@@ -43,9 +43,14 @@ func (r *runtimeResources) TrackDependent(name string, order int, cleanup func(c
 	if r == nil || r.lifecycle == nil || cleanup == nil {
 		return
 	}
-	_ = r.lifecycle.Track(resourcelifecycle.DeviceScope(), name, order, func(ctx context.Context, _ resourcelifecycle.Scope) error {
+	err := r.lifecycle.Track(resourcelifecycle.DeviceScope(), name, order, func(ctx context.Context, _ resourcelifecycle.Scope) error {
 		return cleanup(ctx)
 	}, dependsOn...)
+	// Engine wiring is static, so a dependency cycle is a programming error.
+	var cycle *resourcelifecycle.DependencyCycleError
+	if errors.As(err, &cycle) {
+		panic(err)
+	}
 }
 
 func (r *runtimeResources) setMCP(registry *mcp.Runtime) {
