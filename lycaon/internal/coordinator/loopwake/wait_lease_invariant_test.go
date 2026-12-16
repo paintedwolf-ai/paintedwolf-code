@@ -57,11 +57,9 @@ func leaseTestDeps(rec *leaseRecorder) LoopDeps {
 			return settings.DefaultSessionLimits()
 		},
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-		WorkerCycleIdle: func(context.Context, *api.Session, string) (bool, error) {
-			return true, nil
-		},
-		QueueInform:      func(context.Context, string, anchor.ID, anchor.Envelope) {},
-		PublishWaitLease: rec.publish,
+		ParentWorkerReading:  idleParentReading,
+		QueueInform:          func(context.Context, string, anchor.ID, anchor.Envelope) {},
+		PublishWaitLease:     rec.publish,
 	}
 }
 
@@ -352,7 +350,7 @@ func TestOnTurnCompleteWithWorkersDoesNotInventWaitLease(t *testing.T) {
 	rec := newLeaseRecorder()
 	loop := NewLoopEngine()
 	deps := leaseTestDeps(rec)
-	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return false, nil }
+	deps.ParentWorkerReading = busyParentReading
 	loop.SetDeps(deps)
 	if loop.Waits.OnTurnComplete(t.Context(), "sess", HostTurnFacts()) != UserTurnContinues {
 		t.Fatal("unfinished workers settled the visible turn")

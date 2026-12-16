@@ -45,7 +45,7 @@ func newGuidanceFixture(t *testing.T) *guidanceFixture {
 	bus := anchor.NewBus(&f.kicks)
 	bus.SetRegistry(registry)
 	f.deps.QueueInform = bus.Emit
-	f.deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return true, nil }
+	f.deps.ParentWorkerReading = idleParentReading
 	f.deps.CompletionOwed = func(context.Context, string, string) (bool, error) {
 		return (workeroutcomes.ResultFacts{Acknowledged: f.settled.Load()}).Owed(), nil
 	}

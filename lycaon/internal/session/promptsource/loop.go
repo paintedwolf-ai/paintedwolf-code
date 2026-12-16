@@ -100,15 +100,6 @@ func (m *Loop) Build() loopwake.LoopDeps {
 				Ledger:               m.Workers,
 			})
 		},
-		WorkerCycleIdle: func(ctx context.Context, sess *api.Session, completingJobID string) (bool, error) {
-			if m == nil || sess == nil {
-				return true, nil
-			}
-			if m.State != nil {
-				return m.State.WorkerCycleIdle(ctx, sess, completingJobID)
-			}
-			return workeroutcomes.ParentSessionWorkerCycleIdle(ctx, m.Workers, sess.ProjectID, sess.ID, completingJobID)
-		},
 		PublishWaitLease: m.PublishWaitLease,
 		HostWakeActionable: loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
 			GetMessages: func(ctx context.Context, sessionID string) ([]api.Message, error) {

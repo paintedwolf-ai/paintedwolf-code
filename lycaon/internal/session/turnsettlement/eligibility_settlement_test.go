@@ -157,9 +157,13 @@ func TestFinish_OnTurnCompleteObservesEligibilityForOrdinaryAndSideReply(t *test
 				GetSession: func(context.Context, string) (*api.Session, error) {
 					return sess, nil
 				},
-				WorkerCycleIdle: func(context.Context, *api.Session, string) (bool, error) {
+				ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
 					observedInOnTurnComplete = svc.Eligibility(sess.ID)
-					return tc.workersIdle, nil
+					reading := workeroutcomes.ParentReading{Known: true, Generation: tc.disp.WorkerGeneration}
+					if !tc.workersIdle {
+						reading.PendingDeliveryJobs = []string{"job-busy"}
+					}
+					return reading, nil
 				},
 			})
 

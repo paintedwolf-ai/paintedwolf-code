@@ -252,46 +252,20 @@ func (l *Waits) evaluateTurnSettlementWorkers(
 ) (workeroutcomes.EligibilityInputs, bool, error) {
 	if facts.Workers != nil {
 		elig := *facts.Workers
-		hasGen := l.Cycles.hasParentWorkerReading() && elig.Known
 		if !elig.Known {
 			return elig, false, unknownReadError(elig.Unknown, elig.Unknown, sessionID, "worker state unknown at turn settlement")
 		}
-		return elig, hasGen, nil
+		return elig, true, nil
 	}
-	if l.Cycles.hasParentWorkerReading() {
-		reading, hasGen, err := l.Cycles.ReadParent(ctx, sessionID)
-		if err != nil || !reading.Known {
-			return workeroutcomes.EligibilityInputs{
-				CoordinatorSessionID: sessionID,
-				Known:                false,
-				Unknown:              unknownReadError(err, reading.Unknown, sessionID, "parent worker reading failed at turn settlement"),
-			}, false, err
-		}
-		return reading.EligibilityInputs(0, facts.RunID, ""), hasGen, nil
-	}
-	proj, hasGen, err := l.Cycles.WholeSetWait(ctx, sessionID, "")
-	if err != nil || !proj.Known {
+	reading, hasGen, err := l.Cycles.ReadParent(ctx, sessionID)
+	if err != nil || !reading.Known {
 		return workeroutcomes.EligibilityInputs{
 			CoordinatorSessionID: sessionID,
 			Known:                false,
-			Unknown:              unknownReadError(err, proj.Unknown, sessionID, "whole-set worker reading failed at turn settlement"),
-			WholeSet:             proj,
+			Unknown:              unknownReadError(err, reading.Unknown, sessionID, "parent worker reading failed at turn settlement"),
 		}, false, err
 	}
-	return workeroutcomes.EligibilityInputs{
-		CoordinatorSessionID: sessionID,
-		WorkerGeneration:     proj.Generation,
-		Known:                true,
-		WholeSet:             proj,
-		Obligations: workeroutcomes.ObligationsProjection{
-			Known:                      true,
-			Generation:                 proj.Generation,
-			HasActiveWork:              len(proj.OutstandingWorkers) > 0,
-			HasAskingDecisions:         len(proj.AskingWorkers) > 0,
-			HasActionablePrerequisites: len(proj.ActionableDependents) > 0,
-			HasPendingDeliveries:       len(proj.OutstandingDeliveryJobs) > 0,
-		},
-	}, hasGen, nil
+	return reading.EligibilityInputs(0, facts.RunID, ""), hasGen, nil
 }
 
 func workersEligibleForOrdinarySettlement(elig workeroutcomes.EligibilityInputs) bool {
@@ -586,24 +560,14 @@ func (l *Waits) idleProjectionBecameObsolete(
 			return true
 		}
 	}
-	if l.Cycles.hasParentWorkerReading() {
-		after, _, err := l.Cycles.ReadParent(ctx, sessionID)
-		if err != nil || !after.Known {
-			return true
-		}
-		if hasGen && after.Generation != observedGen {
-			return true
-		}
-		if !workersEligibleForOrdinarySettlement(after.EligibilityInputs(0, "", "")) {
-			return true
-		}
-	} else if l.Cycles.hasWorkerStateSource() {
-		proj, _, err := l.Cycles.WholeSetWait(ctx, sessionID, "")
-		if err != nil || !proj.Known || !proj.Satisfied {
-			return true
-		}
+	after, _, err := l.Cycles.ReadParent(ctx, sessionID)
+	if err != nil || !after.Known {
+		return true
 	}
-	return false
+	if hasGen && after.Generation != observedGen {
+		return true
+	}
+	return !workersEligibleForOrdinarySettlement(after.EligibilityInputs(0, "", ""))
 }
 
 func (l *Waits) drainAfterIdleRace(ctx context.Context, sessionID string, facts TurnSettlementFacts, elig workeroutcomes.EligibilityInputs, reason string) UserTurnContinuation {

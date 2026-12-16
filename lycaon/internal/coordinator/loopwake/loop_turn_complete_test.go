@@ -17,9 +17,7 @@ func TestOnTurnCompleteHostProseOnlyDoesNotAutoPark(t *testing.T) {
 		GetSession: func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: "sess-1"}, nil
 		},
-		WorkerCycleIdle: func(context.Context, *api.Session, string) (bool, error) {
-			return false, nil
-		},
+		ParentWorkerReading: busyParentReading,
 	})
 	continuation := loop.Waits.OnTurnComplete(context.Background(), "sess-1", HostTurnFacts())
 	if continuation != UserTurnContinues {
@@ -36,9 +34,7 @@ func TestOnTurnCompleteHostIdleParksWithoutTimer(t *testing.T) {
 		GetSession: func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: "sess-idle"}, nil
 		},
-		WorkerCycleIdle: func(context.Context, *api.Session, string) (bool, error) {
-			return true, nil
-		},
+		ParentWorkerReading: idleParentReading,
 	})
 	continuation := loop.Waits.OnTurnComplete(context.Background(), "sess-idle", HostTurnFacts())
 	if continuation != UserTurnSettled {
@@ -58,6 +54,12 @@ func TestOnTurnCompleteHostIdleParksWithoutTimer(t *testing.T) {
 
 func TestOnTurnCompleteUserProseOnlyDoesNotPark(t *testing.T) {
 	loop := NewLoopEngine()
+	loop.SetDeps(LoopDeps{
+		GetSession: func(context.Context, string) (*api.Session, error) {
+			return &api.Session{ID: "sess-chat"}, nil
+		},
+		ParentWorkerReading: idleParentReading,
+	})
 	continuation := loop.Waits.OnTurnComplete(context.Background(), "sess-chat", UserTurnFacts())
 	if continuation != UserTurnSettled {
 		t.Fatalf("continuation = %v want prose-only user turn settled", continuation)
@@ -73,9 +75,7 @@ func TestOnTurnCompleteParksForHumanApproval(t *testing.T) {
 		GetSession: func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: "sess-hitl"}, nil
 		},
-		WorkerCycleIdle: func(context.Context, *api.Session, string) (bool, error) {
-			return true, nil
-		},
+		ParentWorkerReading: idleParentReading,
 		WorkflowSource: workflowFixturePorts(humanApprovalParkWF{
 			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "decide"},
 		}),
@@ -124,9 +124,7 @@ func TestOnTurnCompleteParksForHostObligation(t *testing.T) {
 		GetSession: func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: "sess-ob"}, nil
 		},
-		WorkerCycleIdle: func(context.Context, *api.Session, string) (bool, error) {
-			return true, nil
-		},
+		ParentWorkerReading: idleParentReading,
 		// Host holds outrank workflow retry timers.
 		LoopWakeSignalDeps: LoopWakeSignalDeps{
 			WorkflowObligationsOpen: func(context.Context, string) bool { return true },
@@ -161,9 +159,7 @@ func TestLoopWakeDeniedWhileHostObligationHeld(t *testing.T) {
 		Limits: func(context.Context, *api.Session) settings.SessionLimits {
 			return settings.DefaultSessionLimits()
 		},
-		WorkerCycleIdle: func(context.Context, *api.Session, string) (bool, error) {
-			return true, nil
-		},
+		ParentWorkerReading: idleParentReading,
 		WorkflowSource: workflowFixturePorts(hostObligationParkWF{
 			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "ingest"},
 		}),
@@ -245,9 +241,7 @@ func TestOnTurnCompleteObligationsOpenArmsWorkflowRetry(t *testing.T) {
 		GetSession: func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: "sess-oblig"}, nil
 		},
-		WorkerCycleIdle: func(context.Context, *api.Session, string) (bool, error) {
-			return true, nil
-		},
+		ParentWorkerReading: idleParentReading,
 		LoopWakeSignalDeps: LoopWakeSignalDeps{
 			WorkflowObligationsOpen: func(context.Context, string) bool { return true },
 		},
@@ -278,9 +272,7 @@ func TestOnTurnCompleteObligationsOpenAppliesToUserTurns(t *testing.T) {
 		GetSession: func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: "sess-oblig-user"}, nil
 		},
-		WorkerCycleIdle: func(context.Context, *api.Session, string) (bool, error) {
-			return true, nil
-		},
+		ParentWorkerReading: idleParentReading,
 		LoopWakeSignalDeps: LoopWakeSignalDeps{
 			WorkflowObligationsOpen: func(context.Context, string) bool { return true },
 		},
@@ -300,9 +292,7 @@ func TestOnTurnCompleteObligationsSettledParksForUser(t *testing.T) {
 		GetSession: func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: "sess-settled"}, nil
 		},
-		WorkerCycleIdle: func(context.Context, *api.Session, string) (bool, error) {
-			return true, nil
-		},
+		ParentWorkerReading: idleParentReading,
 		LoopWakeSignalDeps: LoopWakeSignalDeps{
 			WorkflowObligationsOpen: func(context.Context, string) bool { return false },
 		},
@@ -327,10 +317,8 @@ func TestLoopWakeBusyUsesPromptExecutionNotVisibleTurnStatus(t *testing.T) {
 		Limits: func(context.Context, *api.Session) settings.SessionLimits {
 			return settings.DefaultSessionLimits()
 		},
-		WorkerCycleIdle: func(context.Context, *api.Session, string) (bool, error) {
-			return true, nil
-		},
-		WorkflowSource: workflowFixturePorts(activeLoopWorkflow{}),
+		ParentWorkerReading: idleParentReading,
+		WorkflowSource:      workflowFixturePorts(activeLoopWorkflow{}),
 	})
 
 	allow, busy := evaluateForTest(loop.Admission, context.Background(), "sess-live", anchor.PhaseAdvanced)
@@ -360,11 +348,9 @@ func TestUserTurnSettlementClaimOrdersLaterWakeAfterBoundary(t *testing.T) {
 		Limits: func(context.Context, *api.Session) settings.SessionLimits {
 			return settings.DefaultSessionLimits()
 		},
-		WorkerCycleIdle: func(context.Context, *api.Session, string) (bool, error) {
-			return true, nil
-		},
-		WorkflowSource:     workflowFixturePorts(activeLoopWorkflow{}),
-		HostWakeActionable: func(context.Context, HostWakeActionableInput) api.WakeReason { return "" },
+		ParentWorkerReading: idleParentReading,
+		WorkflowSource:      workflowFixturePorts(activeLoopWorkflow{}),
+		HostWakeActionable:  func(context.Context, HostWakeActionableInput) api.WakeReason { return "" },
 		RunPrompt: func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 			prompts++
 			return &promptresult.Result{}, nil

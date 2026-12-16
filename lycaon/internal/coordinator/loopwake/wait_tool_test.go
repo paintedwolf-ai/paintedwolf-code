@@ -419,7 +419,7 @@ func busyWaitLoopDeps() LoopDeps {
 	deps.GetSession = func(context.Context, string) (*api.Session, error) {
 		return &api.Session{ID: "s1", Status: api.SessionStatusBusy}, nil
 	}
-	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return false, nil }
+	deps.ParentWorkerReading = busyParentReading
 	return deps
 }
 
