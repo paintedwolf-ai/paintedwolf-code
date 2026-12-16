@@ -324,7 +324,7 @@
  					val, ok, idx := r.c.parseTime(v, int(r.parseFmtIdx[i]))
 --- /dev/null
 +++ b/session.go
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,181 @@
 +package sqlite
 +
 +import (
@@ -424,6 +424,27 @@
 +	sessionFilters.mu.Unlock()
 +	sqlite3.Xsqlite3session_delete(s.c.tls, s.p)
 +	s.p = 0
++}
++
++// ApplyChangeset applies a changeset to the connection's main database.
++// Any conflict aborts the whole application: it never replaces or omits.
++func (c *conn) ApplyChangeset(changeset []byte) error {
++	if len(changeset) == 0 {
++		return nil
++	}
++	p, err := copyIn(c.tls, changeset)
++	if err != nil {
++		return err
++	}
++	defer sqlite3.Xsqlite3_free(c.tls, p)
++	if rc := sqlite3.Xsqlite3changeset_apply(c.tls, c.db, int32(len(changeset)), p, 0, cFuncPointer(abortOnConflict), 0); rc != sqlite3.SQLITE_OK {
++		return c.errstr(rc)
++	}
++	return nil
++}
++
++func abortOnConflict(_ *libc.TLS, _ uintptr, _ int32, _ uintptr) int32 {
++	return sqlite3.SQLITE_CHANGESET_ABORT
 +}
 +
 +// ConcatChangesets combines two changesets recorded in order into one with
