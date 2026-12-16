@@ -1,6 +1,7 @@
 package oar
 
 import (
+	"github.com/lycaon/lycaon/internal/confine/linuxsandbox"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -9,10 +10,13 @@ import (
 var occurrenceFactDecls = buildOccurrenceFactDecls()
 
 func buildOccurrenceFactDecls() []factDecl {
-	out := make([]factDecl, 0, len(staticOccurrenceFactDecls)+len(toolcontract.CapabilityRequestFields()))
+	out := make([]factDecl, 0, len(staticOccurrenceFactDecls)+len(toolcontract.CapabilityRequestFields())+len(linuxsandbox.Remedies()))
 	out = append(out, staticOccurrenceFactDecls...)
 	for _, field := range toolcontract.CapabilityRequestFields() {
 		out = append(out, factDecl{"missing_capability_" + field, oarcore.TypeBool, FactTierHost, ""})
+	}
+	for _, remedy := range linuxsandbox.Remedies() {
+		out = append(out, factDecl{"confinement_remedy_" + string(remedy), oarcore.TypeBool, FactTierHost, ""})
 	}
 	return out
 }
@@ -319,6 +323,9 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"results_pending", oarcore.TypeInt, FactTierHost, ""},
 	{"direct_work_returns", oarcore.TypeBool, FactTierHost, ""},
 	{"conflict_paths", oarcore.TypeListString, FactTierHost, ""},
+	{"confinement_unavailable", oarcore.TypeString, FactTierHost, ""},
+	{"confinement_profile", oarcore.TypeString, FactTierHost, ""},
+	{"confinement_remedy", oarcore.TypeString, FactTierHost, ""},
 	{"unhealthy_count", oarcore.TypeInt, FactTierHost, ""},
 	{"unhealthy_in_scope_count", oarcore.TypeInt, FactTierHost, ""},
 	{"content_type", oarcore.TypeString, FactTierHost, ""},

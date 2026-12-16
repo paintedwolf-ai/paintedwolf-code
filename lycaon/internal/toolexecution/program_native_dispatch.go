@@ -362,6 +362,17 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if invalid := result.Producer.Validate(); invalid != nil {
 		return result, errors.Join(err, invalid)
 	}
+	// A failed write must state why. Other operations keep their shell status:
+	// their owners report ordinary failures on stderr and the program continues.
+	typed := toolrejection.ConfinementFault(facts.Identity, facts.Contract.Owner, err)
+	if mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation); typed == nil && bound.Effects().Allows(mutation) {
+		typed = toolrejection.OwnerFault(facts.Identity, facts.Contract.Owner, err)
+	}
+	if typed != nil {
+		result.Producer.Status, result.Producer.Terminal, result.Producer.StopCode = 2, toolcontract.ProducerRefused, typed.Code
+		result.Producer.Complete, result.Producer.PublicationEligible = false, false
+		err = typed
+	}
 	if e.Rejections.takeCapabilityDenial(tc.Identity.SessionID, tc.Identity.ToolCallID, tc.EffectActionID()) {
 		result.HostStopCode = approvaloutcome.CodeApprovalDenied
 		err = errors.Join(err, e.Approvals.approvalRefusal(approvaloutcome.CodeApprovalDenied))

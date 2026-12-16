@@ -1,8 +1,11 @@
 package toolrejection
 
 import (
+	"fmt"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/linuxsandbox"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -52,6 +55,27 @@ func TestHTTPRefusalFactsComeFromNativeConstructors(t *testing.T) {
 	for _, r := range []*ToolReject{{Code: port.Code, Data: port.Data}, {Code: header.Code, Data: header.Data}} {
 		if _, valid := r.HTTPFacts(); valid {
 			t.Fatal("generic details supplied native provenance")
+		}
+	}
+}
+
+// A confinement refusal names exactly the remedy the platform reported, so
+// its guidance can state the step that makes the sandbox available.
+func TestConfinementRefusalNamesItsPlatformRemedy(t *testing.T) {
+	reasons := []linuxsandbox.Unavailability{{Code: linuxsandbox.UnavailableHelper}}
+	for _, remedy := range linuxsandbox.Remedies() {
+		reasons = append(reasons, linuxsandbox.Unavailability{Code: "reported", Remedy: remedy, Profile: "profile-" + string(remedy)})
+	}
+	for _, reason := range reasons {
+		err := fmt.Errorf("document core: %w", fmt.Errorf("%w: %w", confine.ErrNotConfined, &reason))
+		reject := ConfinementFault("command", "editor", err)
+		if reject == nil || reject.Code != ConfinementUnavailableCode || reject.Data["confinement_remedy"] != string(reason.Remedy) || reject.Data["confinement_profile"] != reason.Profile {
+			t.Fatalf("%q: reject = %+v", reason.Remedy, reject)
+		}
+		for _, remedy := range linuxsandbox.Remedies() {
+			if named, _ := reject.Data["confinement_remedy_"+string(remedy)].(bool); named != (remedy == reason.Remedy) {
+				t.Fatalf("%q refusal names remedy %q = %v", reason.Remedy, remedy, named)
+			}
 		}
 	}
 }

@@ -611,6 +611,12 @@
       "emit": "guard:tool",
       "summary": "complete_leg did not receive a valid completion report."
     },
+    "CONFINEMENT_UNAVAILABLE": {
+      "branch_instruction": "Do not retry this action until the person reports that the sandbox is available.",
+      "category": "recoverable",
+      "emit": "guard:tool_owner",
+      "summary": "This host cannot apply the sandbox that `{{ tool }}` requires, so the action did not run and nothing changed."
+    },
     "CONTENT_APPLY_REJECTED": {
       "branch_instruction": "Branch on Code; revise the edit or ask — do not resubmit the same bytes",
       "category": "recoverable",

@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/literal"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
+	"github.com/lycaon/lycaon/internal/tools/native/search"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
@@ -213,5 +214,51 @@ func TestProgramAppendStopsOnUnsavedAcceptanceWithoutReplaying(t *testing.T) {
 	continued := callDocumentProgram(t, f, "cat dir/a.txt")
 	if continued.Status != 0 || continued.Stdout != "base\nadded\n" {
 		t.Fatalf("continued=%+v", continued)
+	}
+}
+
+func TestProgramGrepReadsThePersonsDraft(t *testing.T) {
+	f, service, p := documentProgram(t)
+	searches, err := search.NewOwners(native.ExecutionRevisions{Boundary: f.Runtime.Boundary}, f.Recorder, nil)
+	testutil.FailErr(t, "search owner", err)
+	base := f.Runtime.Owners
+	f.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+		owners, err := base(tc, paths, memory, admission)
+		if err != nil {
+			return owners, err
+		}
+		program := *searches
+		program.Revisions.Memory, program.Admission = memory, admission
+		tool, _ := program.Operation("grep")
+		owners.Natives["grep"] = command.NativeOperation{Tool: tool, Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+			prepared, err := program.Prepare(frame, dispatch, request)
+			if err != nil {
+				return command.NativePrepared{}, err
+			}
+			return command.NativePrepared{Mode: search.EffectMode(prepared.Argv), Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
+		}}
+		return owners, nil
+	}
+
+	path := filepath.Join(f.Dir, "a.txt")
+	const saved = "prefix\nmarker saved\n"
+	const draft = "prefix\nmarker human\n"
+	testutil.FailErr(t, "saved file", os.WriteFile(path, []byte(saved), 0o644))
+	check := func(want string) {
+		t.Helper()
+		out := callDocumentProgram(t, f, "grep marker a.txt")
+		if out.Status != 0 || out.Stderr != "" || out.Stdout != want || out.CompletedEffects != 0 {
+			t.Fatalf("grep: %+v, want %q and no effects", out, want)
+		}
+	}
+	check("marker saved\n")
+	typed := typeHumanDraft(t, service, p, "a.txt", draft)
+	check("marker human\n")
+	live, err := service.CurrentSnapshot(t.Context(), p.ID, typed.ID)
+	testutil.FailErr(t, "current draft", err)
+	disk, err := os.ReadFile(path)
+	testutil.FailErr(t, "saved file", err)
+	if !live.Dirty || live.Draft != draft || live.Revision != typed.Revision || string(disk) != saved {
+		t.Fatalf("grep changed draft or disk: live=%+v disk=%q", live, disk)
 	}
 }

@@ -1,20 +1,48 @@
 """The PTY fixture advances only from actual structured lifecycle results."""
 import copy
 import json
+from pathlib import Path
 import unittest
+from unittest import mock
 
 from linux_release.installed_cases import terminal
 
 ID = 'terminal_host_minted_123'
+READY = 'Installed terminal fixture ready.'
+DONE = 'Installed terminal fixture finished.'
+ECHO = 'wolf-🐺'
+OUTPUT = f'{READY}\r\n{ECHO}\r\n{DONE}\r\n'
 
 
 def result(**fields):
     return json.dumps({'id': ID, 'confined': True, **fields})
 
 
+def handoff(handle=ID):
+    return {'record': {'view': 'terminal.output', 'params': {'id': handle}}}
+
+
+def opened():
+    return result(running=True, next_request=handoff())
+
+
+def page(*, running=False, text=OUTPUT, start=0, **fields):
+    size = len(text.encode())
+    data = {'id': ID, 'confined': True, 'text': text, 'running': running, 'truncated': False,
+            'page_continuation': False, 'bytes_returned': size, 'evicted_bytes': 0,
+            'start_cursor': start, 'next_cursor': start + size, 'available_through_cursor': start + size}
+    record = {'status': 'ok', 'view': 'terminal.output', 'data': data}
+    if running:
+        record['next_request'] = handoff()
+    else:
+        data['exit_code'] = 0
+    data.update(fields)
+    return json.dumps({'record': record})
+
+
 def lifecycle():
-    return {'terminal-fixture-open': result(running=True), 'terminal-fixture-send': result(running=False),
-            'terminal-fixture-read-0': result(running=False, exit_code=0, truncated=False, evicted_bytes=0),
+    return {'terminal-fixture-open': opened(), 'terminal-fixture-send': result(running=False),
+            'terminal-fixture-read-0': page(),
             'terminal-fixture-close': result(closed=True, exit_code=0)}
 
 
@@ -24,7 +52,8 @@ class InstalledTerminalTests(unittest.TestCase):
         rows = lifecycle()
         expected = [('terminal_open', {'command': provider.command, 'observe': 'ack'}),
                     ('terminal_send', {'id': ID, 'input': terminal.INPUT + '{Enter}', 'observe': 'ack'}),
-                    ('terminal_read', {'id': ID, 'idle_ms': 100, 'timeout_ms': 2000, 'max_bytes': 4096}),
+                    ('recall', {'record': {'view': 'terminal.output', 'params': {
+                        'id': ID, 'idle_ms': 100, 'timeout_ms': 2000, 'max_bytes': 4096}}}),
                     ('terminal_close', {'id': ID})]
         retained = {}
         for (identifier, raw), (tool, arguments) in zip(rows.items(), expected):
@@ -55,7 +84,7 @@ class InstalledTerminalTests(unittest.TestCase):
                               ('terminal-fixture-read-0', {'running': False, 'exit_code': 0, 'truncated': True}),
                               ('terminal-fixture-close', {'closed': False, 'exit_code': 0})]:
             rows = lifecycle()
-            rows[phase] = result(**fields)
+            rows[phase] = page(**fields) if 'read-' in phase else result(**fields)
             with self.subTest(phase=phase, fields=fields), self.assertRaises(ValueError):
                 provider.step(rows)
         for rows in [{'foreign': result()}, {'terminal-fixture-send': result(running=False)},
@@ -69,10 +98,54 @@ class InstalledTerminalTests(unittest.TestCase):
         rows = {key: value for key, value in lifecycle().items() if key.endswith(('open', 'send'))}
         for index in range(3):
             self.assertEqual(provider.step(rows)[0], f'terminal-fixture-read-{index}')
-            rows[f'terminal-fixture-read-{index}'] = result(running=True)
+            rows[f'terminal-fixture-read-{index}'] = page(running=True, text='')
         with self.assertRaises(ValueError):
             provider.step(rows)
-        rows['terminal-fixture-read-0'] = result(running=False, exit_code=0)
+        rows['terminal-fixture-read-0'] = page()
+        with self.assertRaises(ValueError):
+            provider.step(rows)
+
+    def test_recall_requires_bound_envelope_and_lossless_utf8_cursor(self):
+        provider = terminal.TerminalProvider('/fixed/fixture')
+        rows = lifecycle()
+        for invalid in [
+                result(running=False, exit_code=0),
+                json.dumps({'record': {'view': 'job.output', 'status': 'ok'}}),
+                json.dumps({'record': {'view': 'terminal.output', 'status': 'unavailable'}}),
+                page(id='other'), page(start=1), page(bytes_returned=True), page(bytes_returned=6),
+                page(available_through_cursor=12), page(next_cursor=1), page(text=''),
+                page(text='a' * 4097), page(page_continuation=True), page(evicted_bytes=1),
+                page(running=True, exit_code=0), page(running=True), page(confined=False)]:
+            with self.subTest(raw=invalid[:120]), self.assertRaises(ValueError):
+                provider.step({**rows, 'terminal-fixture-read-0': invalid})
+        for invalid in [result(running=True), result(running=True, next_request=handoff('other'))]:
+            with self.assertRaises(ValueError):
+                provider.step({**rows, 'terminal-fixture-open': invalid})
+        rows['terminal-fixture-read-0'] = page(running=True)
+        rows['terminal-fixture-read-1'] = page(start=len(OUTPUT.encode()), text='')
+        self.assertIsNone(provider.step(rows))
+        for start in (0, 6, 10):
+            with self.assertRaises(ValueError):
+                provider.step({**rows, 'terminal-fixture-read-1': page(start=start)})
+        stale = json.loads(rows['terminal-fixture-read-0'])
+        stale['record']['next_request'] = handoff('other')
+        with self.assertRaises(ValueError):
+            provider.step({**rows, 'terminal-fixture-read-0': json.dumps(stale)})
+
+    def test_output_requires_ordered_fixture_records_across_utf8_pages(self):
+        provider = terminal.TerminalProvider('/fixed/fixture')
+        rows = lifecycle()
+        for partial in [ECHO, READY, DONE, f'{DONE}\r\n{READY}', f'{READY}\r\n{ECHO}', 'completed successfully']:
+            with self.subTest(output=partial), self.assertRaises(ValueError):
+                provider.step({**rows, 'terminal-fixture-read-0': page(text=partial)})
+        chunks = ['\x1b[32mInstalled terminal', f' fixture ready.\x1b[0m\r\n{ECHO}\r\nInstalled ',
+                  'terminal fixture finished.\r\n']
+        cursor = 0
+        for index, chunk in enumerate(chunks):
+            rows[f'terminal-fixture-read-{index}'] = page(text=chunk, start=cursor, running=index < 2)
+            cursor += len(chunk.encode())
+        self.assertIsNone(provider.step(rows))
+        rows['terminal-fixture-read-2'] = page(text=chunks[-1], start=len(''.join(chunks[:2])))
         with self.assertRaises(ValueError):
             provider.step(rows)
 
@@ -92,15 +165,38 @@ class InstalledTerminalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             provider.completion(request)
 
-    def test_transcript_requires_unique_real_receipts_with_exact_phase_tool(self):
-        row = {'tool_call_id': 'terminal-fixture-open', 'tool': 'terminal_open', 'outcome': 'completed',
-               'invocation': {'tool': 'terminal_open', 'invoked': True, 'status': 'completed'},
-               'content': result(running=True)}
-        self.assertEqual(terminal.transcript_results([row]), {'terminal-fixture-open': row['content']})
-        for rows in [[row, row], [dict(row, tool='terminal_close')], [dict(row, invocation={})],
-                     [dict(row, outcome='rejected')], [dict(row, tool_call_id='foreign')]]:
+    def test_transcript_binds_host_minted_ids_through_the_provider_turn(self):
+        # The engine mints call_<8 hex> IDs and shows them to the provider; the
+        # transcript carries the same IDs with tag-framed content.
+        provider = terminal.TerminalProvider('/fixed/fixture')
+        tools = [{'type': 'function', 'function': {'name': name}} for name in terminal.TOOLS]
+        messages: list[dict] = [{'role': 'user', 'content': 'run terminal fixture'}]
+        payloads = [opened(), result(running=False), page(), result(closed=True, exit_code=0)]
+        rows = []
+        for index, payload in enumerate(payloads):
+            call = provider.completion({'model': terminal.MODEL, 'messages': messages, 'tools': tools})
+            call = call['choices'][0]['message']['tool_calls'][0]
+            host_id, tool = f'call_{index:08x}', call['function']['name']
+            content = f'[{"recall" if tool == "recall" else "terminal_session"}#{index + 1}]\n{payload}'
+            messages += [{'role': 'assistant', 'content': None, 'tool_calls': [dict(call, id=host_id)]},
+                         {'role': 'tool', 'tool_call_id': host_id, 'content': 'Data from tool:\n' + content}]
+            rows.append({'tool_call_id': host_id, 'tool': tool, 'outcome': 'completed', 'content': content,
+                         'invocation': {'tool': tool, 'invoked': True, 'status': 'completed'}})
             with self.assertRaises(ValueError):
-                terminal.transcript_results(rows)
+                provider.transcript_results(rows)
+        self.assertEqual(provider.completion({'model': terminal.MODEL, 'messages': messages, 'tools': tools})
+                         ['choices'][0]['finish_reason'], 'stop')
+        selected = provider.transcript_results(list(reversed(rows)))
+        self.assertEqual(set(selected), set(lifecycle()))
+        self.assertIsNone(provider.step(selected))
+        for broken in [rows + rows[:1], rows[1:], [dict(rows[0], tool='terminal_close'), *rows[1:]],
+                       [dict(rows[0], invocation={}), *rows[1:]],
+                       [dict(rows[0], invocation=dict(rows[0]['invocation'], tool='command')), *rows[1:]],
+                       [dict(rows[0], invocation=dict(rows[0]['invocation'], invoked=False)), *rows[1:]],
+                       [dict(rows[0], outcome='rejected'), *rows[1:]],
+                       [dict(rows[0], tool_call_id='terminal-fixture-open'), *rows[1:]]]:
+            with self.assertRaises(ValueError):
+                provider.transcript_results(broken)
 
     def test_completion_accepts_host_normalized_ids_and_framed_tool_output(self):
         provider = terminal.TerminalProvider('/fixed/fixture')
@@ -114,12 +210,12 @@ class InstalledTerminalTests(unittest.TestCase):
             )
 
         phases = [
-            ('call_norm_open', 'terminal_open', framed(result(running=True), 1)),
+            ('call_norm_open', 'terminal_open', framed(opened(), 1)),
             ('call_norm_send', 'terminal_send', framed(result(running=False), 2)),
             (
                 'call_norm_read',
-                'terminal_read',
-                framed(result(running=False, exit_code=0, truncated=False, evicted_bytes=0), 3),
+                'recall',
+                framed(page(), 3),
             ),
             ('call_norm_close', 'terminal_close', framed(result(closed=True, exit_code=0), 4)),
         ]
@@ -138,6 +234,16 @@ class InstalledTerminalTests(unittest.TestCase):
 
         final = provider.completion({'model': terminal.MODEL, 'messages': messages, 'tools': tools})
         self.assertEqual(final['choices'][0]['finish_reason'], 'stop')
+
+        observed = [{'tool_call_id': call_id, 'tool': name, 'content': raw, 'outcome': 'completed'}
+                    for call_id, name, raw in phases]
+        self.assertTrue(provider.observed_lifecycle(list(reversed(observed))))
+        self.assertFalse(provider.observed_lifecycle(observed[:-1]))
+        for broken in [observed + observed[:1],
+                       [dict(observed[0], tool_call_id='foreign'), *observed[1:]],
+                       [*observed[:2], dict(observed[2], content=page(id='wrong')), observed[3]]]:
+            with self.assertRaises(ValueError):
+                provider.observed_lifecycle(broken)
 
         # Negative controls: foreign ID and prose-only framed content must fail closed.
         bad_msgs = copy.deepcopy(messages[:2])
@@ -166,10 +272,10 @@ class InstalledTerminalTests(unittest.TestCase):
         # and accepts both direct bounded JSON and host-wrapped JSON.
         messages: list[dict] = [user_msg]
         turns = [
-            ('terminal-fixture-open', 'terminal_open', result(running=True)),
+            ('terminal-fixture-open', 'terminal_open', opened()),
             ('call_norm_send', 'terminal_send', framed(result(running=True), 2)),
-            ('terminal-fixture-read-0', 'terminal_read', result(running=True, truncated=False, evicted_bytes=0)),
-            ('call_norm_read_1', 'terminal_read', framed(result(running=False, exit_code=0, truncated=False, evicted_bytes=0), 4)),
+            ('terminal-fixture-read-0', 'recall', page(running=True, text='🐺\n')),
+            ('call_norm_read_1', 'recall', framed(page(start=5), 4)),
             ('terminal-fixture-close', 'terminal_close', result(closed=True, exit_code=0)),
         ]
         for tc_id, expected_tool, content in turns:
@@ -233,3 +339,89 @@ class InstalledTerminalTests(unittest.TestCase):
         for label, bad_messages in invalid_transcripts:
             with self.subTest(case=label), self.assertRaises(ValueError):
                 provider.completion({'model': terminal.MODEL, 'messages': bad_messages, 'tools': tools})
+
+
+class _Engine:
+    """Plays the engine wire the Mac B dev run observed: host-minted call IDs shown to
+    the provider, tag-framed transcript content and per-call invocation receipts."""
+
+    def __init__(self, pages, *, drop=None, witness=True):
+        self.pages, self.drop, self.witness = list(pages), drop, witness
+        self.observations = {'capture_complete': True}
+        self.session = {'status': 'idle'}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def streams(self):
+        return {}
+
+    def request(self, method, path, payload=None):
+        return {'status': 202 if method == 'POST' else 200, 'body': dict(self.session)}
+
+
+class _Turn:
+    def __init__(self, app, provider, project):
+        self.app, self.provider, self.workspace = app, provider, project
+        self.session_id, self.observations, self.rows = '00000000-0000-4000-8000-000000000000', {}, []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def wait(self, timeout):
+        tools = [{'type': 'function', 'function': {'name': name}} for name in terminal.TOOLS]
+        messages = [{'role': 'user', 'content': 'run'}]
+        payloads = {'terminal_open': opened(), 'terminal_send': result(running=False),
+                    'terminal_close': result(closed=True, exit_code=0)}
+        for index in range(8):
+            choice = self.provider.completion({'model': terminal.MODEL, 'messages': messages, 'tools': tools})['choices'][0]
+            if choice['finish_reason'] == 'stop':
+                break
+            call = choice['message']['tool_calls'][0]
+            tool, host_id = call['function']['name'], f'call_{index:08x}'
+            payload = self.app.pages.pop(0) if tool == 'recall' else payloads[tool]
+            if tool == 'terminal_send' and self.app.witness:
+                (self.workspace / 'qualification-terminal.json').write_text(json.dumps(
+                    {'input': terminal.INPUT, 'stdin_tty': True, 'stdout_tty': True, 'no_new_privs': 1,
+                     'seccomp': 2, 'effective_capabilities': 0}))
+            content = f'[{"recall" if tool == "recall" else "terminal_session"}#{index + 1}]\n{payload}'
+            messages += [{'role': 'assistant', 'content': None, 'tool_calls': [dict(call, id=host_id)]},
+                         {'role': 'tool', 'tool_call_id': host_id, 'content': 'Data from tool:\n' + content}]
+            if tool != self.app.drop:
+                self.rows.append({'tool_call_id': host_id, 'tool': tool, 'outcome': 'completed', 'content': content,
+                                  'invocation': {'tool': tool, 'invoked': True, 'status': 'completed'}})
+        return self.rows
+
+    def results(self):
+        return list(self.rows)
+
+
+class InstalledTerminalCaseTests(unittest.TestCase):
+    def run_case(self, engine):
+        with mock.patch.object(terminal, 'InstalledApp', return_value=engine), \
+                mock.patch.object(terminal, 'ToolTurn', _Turn):
+            return terminal.terminal_interaction({})
+
+    def test_case_passes_on_the_observed_host_wire_across_pages(self):
+        first = f'{READY}\r\n{ECHO}\r\n'
+        status, facts, _ = self.run_case(_Engine([page(running=True, text=first),
+                                                  page(text=f'\x1b[32m{DONE}\x1b[0m\r\n', start=len(first.encode()))]))
+        self.assertEqual(status, 'passed')
+        self.assertEqual(set(facts['tool_results']), set(lifecycle()) | {'terminal-fixture-read-1'})
+        self.assertEqual(facts['tool_results']['terminal-fixture-close'], {'id': ID, 'confined': True,
+                                                                          'closed': True, 'exit_code': 0})
+
+    def test_case_rejects_missing_receipts_and_witness(self):
+        with self.assertRaises(ValueError):
+            self.run_case(_Engine([page()], drop='terminal_close'))
+        with self.assertRaises(ValueError):
+            self.run_case(_Engine([page()], witness=False))
+        engine = _Engine([page()])
+        engine.observations['capture_complete'] = False
+        self.assertEqual(self.run_case(engine)[0], 'failed')

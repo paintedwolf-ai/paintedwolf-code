@@ -62,6 +62,9 @@ func (p *programPublication) prepareOutput(ctx context.Context, destination comm
 	}
 	if refusal != nil {
 		defer child.release()
+		if typed := toolrejection.OwnerFault(operation.Facts().Identity, operation.Facts().Contract.Owner, refusal); typed != nil {
+			refusal = typed
+		}
 		p.noteRefusal(bound, refusal)
 		return tools.CommandOutputWrite{}, joinSettle(refusal, p.children.settle(ctx, child, ownerFailure(refusal), false, ""))
 	}
@@ -73,6 +76,10 @@ func (p *programPublication) prepareOutput(ctx context.Context, destination comm
 		if apply == nil {
 			result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
 			if cause != nil {
+				if typed := toolrejection.OwnerFault(operation.Facts().Identity, operation.Facts().Contract.Owner, cause); typed != nil {
+					cause = typed
+					p.noteRefusal(bound, typed)
+				}
 				result = ownerFailure(cause)
 			} else {
 				result.Evidence = toolcontract.OperationEvidence{Owner: operation.Facts().Contract.Owner, Kind: toolcontract.OutputWithheld}

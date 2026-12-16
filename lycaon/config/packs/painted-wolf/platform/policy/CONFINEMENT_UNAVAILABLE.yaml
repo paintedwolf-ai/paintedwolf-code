@@ -1,0 +1,64 @@
+spec_version: "1.0"
+id: CONFINEMENT_UNAVAILABLE
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.confinement_profile, paintedwolf.confinement_remedy, paintedwolf.confinement_remedy_allow_descendant_inspection, paintedwolf.confinement_remedy_enable_user_namespaces, paintedwolf.confinement_remedy_install_package, paintedwolf.confinement_remedy_load_engine_profile, paintedwolf.confinement_remedy_review_host_policy, paintedwolf.confinement_remedy_review_namespace_limits, paintedwolf.confinement_remedy_upgrade_kernel, paintedwolf.confinement_unavailable, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "CONFINEMENT_UNAVAILABLE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:tool_owner
+message: the sandbox this action requires is unavailable on this host
+what: This host cannot apply the sandbox that `{{ tool }}` requires, so the action did not run and nothing changed.
+cause: '{% if paintedwolf.confinement_unavailable %}The Linux sandbox reports {{ paintedwolf.confinement_unavailable }}.{% else %}The platform sandbox is unavailable.{% endif %}'
+why: Actions that need the sandbox never run without it.
+fix: '{% if paintedwolf.confinement_remedy %}{% if paintedwolf.confinement_remedy_install_package %}Ask the person to install the Painted Wolf Code Linux package. Its AppArmor profile {{ paintedwolf.confinement_profile }} lets the installed program use the sandbox; it does not apply to a copy built from source.{% endif %}{% if paintedwolf.confinement_remedy_load_engine_profile %}Ask the person to have an administrator load the AppArmor profile at {{ paintedwolf.confinement_profile }}, which this installed version provides for its engine.{% endif %}{% if paintedwolf.confinement_remedy_enable_user_namespaces %}Ask the person to have an administrator allow unprivileged user namespaces on this host.{% endif %}{% if paintedwolf.confinement_remedy_review_namespace_limits %}Ask the person to have an administrator check the user namespace limit on this host and what is using it up.{% endif %}{% if paintedwolf.confinement_remedy_review_host_policy %}Ask the person to have an administrator find the host policy that denies user namespaces.{% endif %}{% if paintedwolf.confinement_remedy_upgrade_kernel %}Ask the person to update this host to a Linux kernel the sandbox supports.{% endif %}{% if paintedwolf.confinement_remedy_allow_descendant_inspection %}Ask the person to have an administrator let programs inspect their own child processes on this host.{% endif %}{% else %}Ask the person to make the sandbox available on this host.{% endif %}'
+instead: Do not retry this action until the person reports that the sandbox is available.
+x-paintedwolf-scenarios:
+  - id: platform
+    vars:
+      tool: command
+  - id: remedy_install_package
+    vars:
+      tool: command
+      confinement_unavailable: user_namespaces_denied_apparmor
+      confinement_remedy: install_package
+      confinement_remedy_install_package: true
+      confinement_profile: painted-wolf-code
+  - id: remedy_load_engine_profile
+    vars:
+      tool: command
+      confinement_unavailable: user_namespaces_denied_apparmor
+      confinement_remedy: load_engine_profile
+      confinement_remedy_load_engine_profile: true
+      confinement_profile: /nix/store/0abc-painted-wolf-code/share/painted-wolf-code/apparmor/paintedwolf-engine-5f2c
+  - id: remedy_enable_user_namespaces
+    vars:
+      tool: command
+      confinement_unavailable: user_namespaces_denied
+      confinement_remedy: enable_user_namespaces
+      confinement_remedy_enable_user_namespaces: true
+  - id: remedy_review_namespace_limits
+    vars:
+      tool: command
+      confinement_unavailable: namespace_limit_reached
+      confinement_remedy: review_namespace_limits
+      confinement_remedy_review_namespace_limits: true
+  - id: remedy_review_host_policy
+    vars:
+      tool: command
+      confinement_unavailable: user_namespaces_denied
+      confinement_remedy: review_host_policy
+      confinement_remedy_review_host_policy: true
+  - id: remedy_upgrade_kernel
+    vars:
+      tool: command
+      confinement_unavailable: landlock_unavailable
+      confinement_remedy: upgrade_kernel
+      confinement_remedy_upgrade_kernel: true
+  - id: remedy_allow_descendant_inspection
+    vars:
+      tool: command
+      confinement_unavailable: supervisor_unavailable
+      confinement_remedy: allow_descendant_inspection
+      confinement_remedy_allow_descendant_inspection: true
