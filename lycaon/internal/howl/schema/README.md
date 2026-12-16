@@ -79,6 +79,31 @@ CREATE TABLE calls(caller TEXT NOT NULL, callee TEXT NOT NULL, path TEXT NOT NUL
 CREATE TABLE unresolved_calls(site_id TEXT NOT NULL PRIMARY KEY, caller_id TEXT, spelling TEXT, path TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, reason TEXT NOT NULL, bounded INTEGER NOT NULL CHECK(bounded IN (0,1)));
 ```
 
+Every call site without a unique proven callee is listed here instead of in calls, with exactly one reason. When an incomplete read of calls leaves sites out, its diagnostic ends with `unresolved_calls=N`, the number of such sites in the statement's path and caller scope.
+
+| reason | meaning |
+|---|---|
+| `dynamic_receiver` | A member call whose receiver is a run-time value: a variable, the current instance, an element, a call result or a name bound to a parameter or local value. It is never looked up by member name. |
+| `dynamic_dispatch` | The callee is a computed expression, not a name or member path. |
+| `shadowed_binding` | The callee name is rebound in its scope before the call. |
+| `unresolved_target` | No declaration or import binds the callee or receiver name in scope. |
+| `lexical_binding` | A local declaration binds the name, but no candidate accepts the call's arguments. |
+| `conflicting_binding` | The name is both imported and declared in the same scope. |
+| `wildcard_import` | A wildcard import in scope could supply the name. |
+| `import_binding` | The name is imported, but the indexed origin has no unique exported callable of that name. |
+| `ambiguous_import` | The imported module is missing, has several origins or belongs to an incomplete index. |
+| `ambiguous_module` | The import specifier resolves to no module or to several. |
+| `conflicting_export` | A reexported name is also declared directly by a module on the chain. |
+| `reexport_limit` | The reexport chain is longer than the candidate limit. |
+| `unproven_submodule` | The member of an imported package names a submodule that is not proven imported, or that has no unique exported function of that name. |
+| `incomplete_package` | A package-level name was read while the package or module index was incomplete. |
+| `static_member` | A member of a declared class or module that is not exactly one function. |
+| `template_scope` | A template event handler, resolved against the component instance rather than the module. |
+| `unknown_callable` | The only candidate is not a function. |
+| `ambiguous_target` | Several candidates remain, all listed in call_candidates. |
+| `candidate_overflow` | More candidates exist than call_candidates retains. |
+| `candidate_budget` | The file's candidate budget was exhausted before every candidate was retained. |
+
 ## call_candidates
 
 ```sql

@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
 )
 
@@ -104,4 +105,35 @@ func lastIdentifier(s string) string {
 	end := strings.LastIndexFunc(s, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' }) + 1
 	begin := strings.LastIndexFunc(s[:end], func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' }) + 1
 	return s[begin:end]
+}
+
+// Every reason a grammar emits for an unresolved site has a documented
+// meaning.
+func TestUnresolvedReasonsAreDocumented(t *testing.T) {
+	w := workspace{}
+	for _, s := range grammar.Samples {
+		w["samples/"+s.Lang+"/"+s.Path] = s.Text
+	}
+	for lang, s := range grammar.Receivers {
+		w["receivers/"+lang+"/"+s.Path] = s.Text
+	}
+	c := managed(t, w)
+	// Partial grammars make the read incomplete; the rows present still count.
+	out, _ := c.queryStreams(t, "SELECT DISTINCT reason FROM unresolved_calls ORDER BY reason", 3)
+	known := map[string]bool{}
+	for _, r := range relation.UnresolvedReasons {
+		if known[r.Name] {
+			t.Errorf("reason %s defined twice", r.Name)
+		}
+		known[r.Name] = true
+	}
+	reasons := strings.Fields(out)
+	for _, reason := range reasons {
+		if !known[reason] {
+			t.Errorf("unresolved reason %s has no documented meaning", reason)
+		}
+	}
+	if !slices.Contains(reasons, "dynamic_receiver") {
+		t.Fatalf("samples emitted no receiver site: %v", reasons)
+	}
 }
