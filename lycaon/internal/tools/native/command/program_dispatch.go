@@ -120,7 +120,6 @@ type ProgramDispatcher struct {
 type dispatchShared struct {
 	mu          sync.Mutex
 	definitions map[string]toolcontract.OperationDefinition
-	// rejected holds typed owner refusals in arrival order.
 	rejected    []nativeRejection
 	evaluated   map[string]evaluatedChild
 	// stopWritten records that a stopped statement's stderr already carries
@@ -169,6 +168,7 @@ type nativeRejection struct {
 	cause     error
 }
 
+// recordRejection keeps typed owner refusals in arrival order.
 func (d *ProgramDispatcher) recordRejection(operation toolcontract.BoundOperation, cause error) {
 	d.shared.mu.Lock()
 	defer d.shared.mu.Unlock()
