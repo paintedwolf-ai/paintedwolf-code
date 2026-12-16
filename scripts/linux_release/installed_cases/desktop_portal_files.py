@@ -450,19 +450,22 @@ def _select_portal_folder_via_ui(env: dict[str, str], portal_wid: str, target_di
     return missing
 
 
+def _small_screen_unavailable(precondition: str) -> CaseUnavailable:
+    error = CaseUnavailable("small-screen-viewport-and-folder-return-fixture-not-configured-in-session")
+    error.precondition = precondition
+    return error
+
+
 def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
     """Constrain X11 viewport to 800x600 and verify real portal folder selection return (Response uint32 0)."""
     import urllib.parse
 
     xrandr_bin = shutil.which("xrandr")
     xdotool_bin = shutil.which("xdotool")
-    if (
-        not xrandr_bin
-        or not xdotool_bin
-        or not os.environ.get("DISPLAY")
-        or os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland"
-    ):
-        raise CaseUnavailable("small-screen-viewport-and-folder-return-fixture-not-configured-in-session")
+    # The measured session supplies DISPLAY below; the controller's own
+    # environment need not belong to the graphical session.
+    if not xrandr_bin or not xdotool_bin:
+        raise _small_screen_unavailable("x11-tools-missing")
 
     app = InstalledApp(binding)
     orig_mode: str | None = None
@@ -475,7 +478,7 @@ def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
             env.update(session_environment(session))
             session_type = (session.get("Type") or env.get("XDG_SESSION_TYPE") or "").lower()
             if session_type == "wayland" or not env.get("DISPLAY"):
-                raise CaseUnavailable("small-screen-viewport-and-folder-return-fixture-not-configured-in-session")
+                raise _small_screen_unavailable("session-not-x11")
             _check_portal_available(env)
 
             xr_cur = subprocess.run(
@@ -483,7 +486,7 @@ def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
                 env=env, capture_output=True, text=True, timeout=5, check=False,
             )
             if xr_cur.returncode != 0 or "800x600" not in xr_cur.stdout:
-                raise CaseUnavailable("small-screen-viewport-and-folder-return-fixture-not-configured-in-session")
+                raise _small_screen_unavailable("800x600-mode-unavailable")
             m_orig = re.search(r"current\s+(\d+)\s+x\s+(\d+)", xr_cur.stdout)
             if m_orig:
                 orig_mode = f"{m_orig.group(1)}x{m_orig.group(2)}"
@@ -493,7 +496,7 @@ def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
                 env=env, capture_output=True, text=True, timeout=5, check=False,
             )
             if xr_set.returncode != 0:
-                raise CaseUnavailable("small-screen-viewport-and-folder-return-fixture-not-configured-in-session")
+                raise _small_screen_unavailable("800x600-mode-refused")
             mode_changed = True
             time.sleep(0.8)
 
@@ -641,6 +644,7 @@ def execute_small_screen_folder_picker(binding: dict, root: Path) -> dict:
             status = "passed"
         except CaseUnavailable as error:
             observations["sub_assertions"]["small_screen_geometry_and_folder_return"] = f"unverified: {error}"
+            observations["small_screen_precondition"] = getattr(error, "precondition", None)
             observations["reason"] = str(error)
             status = "unverified"
     except CaseUnavailable as error:

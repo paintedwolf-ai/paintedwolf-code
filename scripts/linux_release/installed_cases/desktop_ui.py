@@ -20,10 +20,17 @@ class _InventoryChanged(Exception):
     pass
 
 
-def retry_inventory(app, error) -> bool:
+def native_desktop_error(error) -> dict | None:
+    """Return the GLib domain and code of an AT-SPI or D-Bus transport error."""
     domain, code = getattr(error, 'domain', None), getattr(error, 'code', None)
-    native = (isinstance(domain, str) and domain in {'atspi_error', 'g-dbus-error-quark', 'g-io-error-quark'}
-              and type(code) is int and 0 <= code < 1 << 31)
+    if (isinstance(domain, str) and domain in {'atspi_error', 'g-dbus-error-quark', 'g-io-error-quark'}
+            and type(code) is int and 0 <= code < 1 << 31):
+        return {'domain': domain, 'code': code}
+    return None
+
+
+def retry_inventory(app, error) -> bool:
+    native = native_desktop_error(error)
     if not isinstance(error, (IndexError, _InventoryChanged)) and not native:
         return False
     expected = app.observations['launch_identity']
@@ -33,8 +40,7 @@ def retry_inventory(app, error) -> bool:
         raise CaseFailed('captured installed desktop disappeared during native observation') from None
     if actual != expected:
         raise CaseFailed('captured installed desktop identity changed during native observation')
-    app.observations['desktop_inventory_retry'] = {'exception_type': type(error).__name__,
-        **({'domain': domain, 'code': code} if native else {})}
+    app.observations['desktop_inventory_retry'] = {'exception_type': type(error).__name__, **(native or {})}
     return True
 
 
