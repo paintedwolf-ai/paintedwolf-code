@@ -15,14 +15,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import venv
 
 from coverage_policy import is_test_code
 from toolchain import python_tools
 
 REQUIREMENTS = Path(__file__).resolve().with_name("requirements.txt")
 STARTUP = """import os, sys
-sys.path.extend({tools!r})
 os.environ["COVERAGE_PROCESS_START"] = {rc!r}
 # A parent's coverage.py hands an exec'd child its own configuration this way; this hook decides.
 os.environ.pop("COVERAGE_PROCESS_CONFIG", None)
@@ -81,15 +79,8 @@ def environment(work, tools, files, *, base_python=None, data=None):
     include = "".join(f"\n    */{path}" for path in files)
     rc.write_text(f"[run]\ndata_file = {data / '.coverage'}\nparallel = True\nsigterm = True\n"
                   f"patch = _exit, execv, fork\ninclude ={include}\n")
-    home = work / "python"
-    if python_tools.same_interpreter(base_python):
-        venv.EnvBuilder(with_pip=False, symlinks=os.name != "nt", clear=True).create(home)
-    else:
-        subprocess.run([str(base_python), "-I", "-m", "venv", "--without-pip", "--clear", str(home)], check=True)
-    python = home / ("Scripts/python.exe" if os.name == "nt" else "bin/python3")
-    purelib = Path(subprocess.run([str(python), "-I", "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
-                                  capture_output=True, text=True, check=True).stdout.strip())
-    startup = STARTUP.format(tools=[str(t) for t in tools], rc=str(rc), data=str(data))
+    python, purelib = python_tools.suite_environment(work / "python", tools, base_python=base_python)
+    startup = STARTUP.format(rc=str(rc), data=str(data))
     (purelib / "_pw_coverage_startup.py").write_text(startup)
     (purelib / "_pw_coverage_startup.pth").write_text("import _pw_coverage_startup\n")
     return python, data

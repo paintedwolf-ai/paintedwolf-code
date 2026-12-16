@@ -1,8 +1,10 @@
 """Run verification unittest discovery with its pinned dependencies, or every declared script suite."""
 
+import os
 from pathlib import Path
+import subprocess
 import sys
-import unittest
+import tempfile
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
@@ -35,8 +37,16 @@ def main(argv=None):
         packages = python_tools.prepared(requirements)
     except ValueError as error:
         raise SystemExit(f"{error}; run ./task setup-dev -- --ci-inputs analysis") from error
-    sys.path[:0] = [str(packages), str(SCRIPTS.parent), str(SCRIPTS)]
-    unittest.main(module=None, argv=discovery_arguments(args))
+    with tempfile.TemporaryDirectory(prefix="runner-") as directory:
+        # A measured run needs its existing interpreter and coverage startup.
+        python = Path(sys.executable)
+        if not python_tools.suite_has(packages):
+            python, _ = python_tools.suite_environment(Path(directory) / "python", [packages])
+        env = {**os.environ, "PATH": f"{python.parent}{os.pathsep}{os.environ.get('PATH', '')}",
+               "PYTHONPATH": os.pathsep.join((str(SCRIPTS.parent), str(SCRIPTS)))}
+        status = subprocess.call([str(python), "-m", *discovery_arguments(args)], cwd=SCRIPTS.parent, env=env)
+        if status:
+            raise SystemExit(status)
 
 
 if __name__ == "__main__":

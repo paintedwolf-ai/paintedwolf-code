@@ -9,6 +9,7 @@ import subprocess
 import sys
 import sysconfig
 import tomllib
+import venv
 
 from artifact_paths import bin_dir
 
@@ -141,6 +142,28 @@ def select_python(project_dir=None, *, spec=None):
     if version_satisfies(platform.python_version(), required):
         return Path(sys.executable)
     return _resolve_spec(required)
+
+
+# Site reads .pth files in order. Make dependencies visible before coverage starts.
+SUITE_PATHS = "00-pw-suite.pth"
+
+
+def suite_environment(home, packages, *, base_python=None):
+    """Keep the declared packages visible to isolated child interpreters."""
+    if same_interpreter(base_python):
+        venv.EnvBuilder(with_pip=False, symlinks=os.name != "nt", clear=True).create(home)
+    else:
+        subprocess.run([str(base_python), "-I", "-m", "venv", "--without-pip", "--clear", str(home)], check=True)
+    python = home / ("Scripts/python.exe" if os.name == "nt" else "bin/python3")
+    purelib = Path(subprocess.run([str(python), "-I", "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
+                                  capture_output=True, text=True, check=True).stdout.strip())
+    (purelib / SUITE_PATHS).write_text("".join(f"{Path(path).resolve()}\n" for path in packages))
+    return python, purelib
+
+
+def suite_has(packages):
+    declaration = Path(sysconfig.get_path("purelib")) / SUITE_PATHS
+    return declaration.is_file() and str(packages.resolve()) in declaration.read_text().splitlines()
 
 
 def directory(requirements, python=None):

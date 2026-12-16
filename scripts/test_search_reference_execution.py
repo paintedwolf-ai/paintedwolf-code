@@ -152,15 +152,19 @@ class VerificationPythonInputsTest(unittest.TestCase):
         self.assertEqual(arguments, ["unittest", "discover", "-s", str(runner_tests.SCRIPTS / "fixture"),
                                      "-p", "contract_*.py", "-k", "chosen"])
 
-    def test_discovery_loads_pinned_yaml_and_preserves_selection(self):
-        with mock.patch.object(runner_tests.python_tools, "prepared", return_value=Path("/fixture/packages")), mock.patch.object(runner_tests.unittest, "main") as run, mock.patch.object(runner_tests.sys, "path", []):
+    def test_measured_discovery_keeps_its_interpreter_and_propagates_failure(self):
+        packages = Path("/fixture/packages")
+        with mock.patch.object(runner_tests.python_tools, "prepared", return_value=packages), \
+                mock.patch.object(runner_tests.python_tools, "suite_has", return_value=True), \
+                mock.patch.object(runner_tests.subprocess, "call", return_value=1) as run, \
+                self.assertRaises(SystemExit) as failed:
             runner_tests.main(["-k", "chosen case"])
-            self.assertEqual(runner_tests.sys.path[:3], ["/fixture/packages", str(runner_tests.SCRIPTS.parent), str(runner_tests.SCRIPTS)])
-        self.assertEqual(run.call_args.kwargs["argv"][-2:], ["-k", "chosen case"])
-        self.assertEqual(run.call_args.kwargs["module"], None)
+        self.assertEqual(failed.exception.code, 1)
+        self.assertEqual(run.call_args.args[0][0], sys.executable)
+        self.assertEqual(run.call_args.args[0][-2:], ["-k", "chosen case"])
 
     def test_missing_preparation_fails_before_discovery(self):
-        with mock.patch.object(runner_tests.python_tools, "prepared", side_effect=ValueError("not prepared")), mock.patch.object(runner_tests.unittest, "main") as run:
+        with mock.patch.object(runner_tests.python_tools, "prepared", side_effect=ValueError("not prepared")), mock.patch.object(runner_tests.subprocess, "call") as run:
             with self.assertRaisesRegex(SystemExit, r"run \./task setup-dev -- --ci-inputs analysis"):
                 runner_tests.main([])
         run.assert_not_called()

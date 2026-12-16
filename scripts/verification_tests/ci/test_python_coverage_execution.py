@@ -449,19 +449,43 @@ class DeclaredSuiteTests(unittest.TestCase):
         self.assertEqual(runner_tests.discovery_arguments([]),
                          ["unittest", "discover", "-s", str(ROOT / suite["start"]), "-p", suite["pattern"]])
 
-    def test_runner_prepares_and_uses_its_declared_requirements(self):
-        suite = coverage_policy.python_suites()["test:runner"]
-        requirements = ROOT / suite["requirements"]
-        with patch.object(python_tools, "provision") as provision, \
-                patch.object(python_tools, "prepared", return_value=Path("/tools/runner")) as prepared, \
-                patch.object(runner_tests.unittest, "main") as discovery, patch.object(sys, "path", sys.path[:]):
-            runner_tests.main(["--provision"])
-            provision.assert_called_once_with(requirements)
-            discovery.assert_not_called()
-            runner_tests.main([])
-            prepared.assert_called_once_with(requirements)
-            self.assertEqual(sys.path[0], "/tools/runner")
-            discovery.assert_called_once()
+    def test_selected_runner_and_its_isolated_children_receive_declared_packages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            packages = root / "packages"
+            packages.mkdir()
+            (packages / "declared_tool.py").write_text("value = 42\n")
+            (root / "ambient_tool.py").write_text("value = -1\n")
+            (scripts / "test_tools.py").write_text("""
+import subprocess
+import sys
+import unittest
+import declared_tool
+
+class ToolTests(unittest.TestCase):
+    def test_selected(self):
+        self.assertEqual(declared_tool.value, 42)
+        subprocess.run([sys.executable, "-I", "-c",
+                        "import declared_tool, importlib.util, pathlib; "
+                        "assert importlib.util.find_spec('ambient_tool') is None; "
+                        "pathlib.Path('observed').write_text(str(declared_tool.value))"], env={}, check=True)
+
+    def test_unselected(self):
+        self.fail("Selection was lost")
+""")
+            suite = {"start": "scripts", "pattern": "test_*.py", "requirements": "requirements.txt"}
+            with patch.object(runner_tests, "SCRIPTS", scripts), \
+                    patch.object(coverage_policy, "python_suites", return_value={"test:runner": suite}), \
+                    patch.object(python_tools, "provision") as provision, \
+                    patch.object(python_tools, "prepared", return_value=packages) as prepared:
+                runner_tests.main(["--provision"])
+                provision.assert_called_once_with(root / suite["requirements"])
+                prepared.assert_not_called()
+                runner_tests.main(["-k", "test_selected"])
+                prepared.assert_called_once_with(root / suite["requirements"])
+            self.assertEqual((root / "observed").read_text(), "42")
 
     def test_every_suite_runs_with_its_requirements_and_failures_are_named(self):
         suites = {"test:runner": {"start": "scripts", "pattern": "test_*execution.py", "requirements": "runner.txt",
@@ -487,7 +511,7 @@ class DeclaredSuiteTests(unittest.TestCase):
         for failed, exits in (([], False), (["harness"], True)):
             with self.subTest(failed=failed), \
                     patch.object(runner_tests.python_coverage, "run", return_value=failed) as run, \
-                    patch.object(runner_tests.unittest, "main") as discovery:
+                    patch.object(runner_tests.subprocess, "call") as discovery:
                 if exits:
                     with self.assertRaisesRegex(SystemExit, "harness"):
                         runner_tests.main([runner_tests.EVERY_SUITE])
