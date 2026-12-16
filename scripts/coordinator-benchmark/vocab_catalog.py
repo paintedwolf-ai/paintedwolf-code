@@ -358,6 +358,14 @@ def require_live_policy_codes(codes: _PolicyCodeContainerT) -> _PolicyCodeContai
     return _validate_live_policy_codes(codes)
 
 
+def require_guidance_codes(*codes: str) -> tuple[str, ...]:
+    """Keep a scenario's expected refusals independent while checking their published identities."""
+    unknown = set(codes) - load_guidance_hint_codes()
+    if unknown:
+        raise ValueError(f"undeclared guidance codes: {sorted(unknown)}")
+    return codes
+
+
 def guidance_codes_with_prefix(*prefixes: str) -> frozenset[str]:
     codes = load_guidance_hint_codes()
     matched = frozenset(c for c in codes if any(c.startswith(p) for p in prefixes))
