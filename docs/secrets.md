@@ -87,7 +87,7 @@ Credential files (`.env`, keys, cloud and registry configuration) are indexed pe
 - **Opening a workspace.** A repeated opening notification costs no extra walk when the same watcher has continuously covered the root since the recorded opening. Missing provenance, a new boot or lost events require reconciliation before admission.
 - **Changes.** Unrelated content edits can advance the event counter without a directory walk. The index groups overlapping structural changes into one walk per affected subtree. Changes arriving after that batch remain pending.
 - **Traversal.** Directory and file operations use the attached root’s handle to guard against path replacement and symlink escapes.
-- **Lost coverage.** If fresh losses invalidate two repair passes, admission stops with a retryable error. Restore coverage or request a retry. On macOS, even a loss reported on a private flush marker invalidates coverage.
+- **Lost coverage.** If fresh losses invalidate two repair passes, admission stops with a retryable error. Restore coverage or request a retry.
 - **Watch limits.** Nonrecursive watchers share 4,096 registrations across attached roots. Exhaustion reports incomplete coverage. A stable incomplete root needs a full validation on the first admission at or after its 15-minute expiry.
 
 ## Protected user responses

@@ -40,10 +40,10 @@ func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, maxWait
 	r.mu.Unlock()
 	status := SettleQuiet
 	if w != nil {
-		// Expedite a freshly bound watcher's opening resync before flushing so
-		// its event loop starts immediately instead of waiting on DefaultDebounce.
+		// Both opening streams must drain before the watcher can flush.
 		if w.isStarting() {
 			r.debounce.expedite(key)
+			r.credDebounce.expedite(key)
 		}
 		status = w.flushStatus(settleCtx)
 		if status == SettleUnsettled {
