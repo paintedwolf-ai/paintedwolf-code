@@ -20,17 +20,16 @@ from built_runtime import engine_path
 from capture_storage import PRIVATE_INPUTS
 import vocab_catalog
 
-CLOUD_PROVIDER_KINDS = tuple(sorted(vocab_catalog.cloud_provider_kinds()))
-
 
 def load_plan(path):
     plan=json.loads(path.read_text())
     if set(plan)!={'schema','repetitions','providers'} or plan['schema']!=1 or type(plan['repetitions']) is not int or plan['repetitions']<1:
         raise ValueError('invalid provider-check plan')
+    cloud_kinds = vocab_catalog.provider_kinds_in_group("cloud")
     kinds=set()
     if not isinstance(plan['providers'],list) or not plan['providers']:raise ValueError('reference providers are required')
     for provider in plan['providers']:
-        if set(provider)!={'kind','models'} or provider['kind'] not in CLOUD_PROVIDER_KINDS or provider['kind'] in kinds:
+        if set(provider)!={'kind','models'} or provider['kind'] not in cloud_kinds or provider['kind'] in kinds:
             raise ValueError('expected unique cloud provider kinds')
         kinds.add(provider['kind'])
         if not isinstance(provider['models'],list) or not 1<=len(provider['models'])<=2:

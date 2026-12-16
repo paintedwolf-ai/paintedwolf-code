@@ -133,25 +133,34 @@ class WorkerTerminalStatusTests(unittest.TestCase):
 
 
 class TypedOracleRegressionTests(unittest.TestCase):
-    def test_scheduler_uses_declared_local_provider_kinds(self) -> None:
-        providers = [
-            {"id": "local-lm", "kind": "lmstudio", "base_url": "http://127.0.0.1:1234/v1"},
-            {"id": "cloud-oa", "kind": "openai", "base_url": "https://api.openai.com/v1"},
-        ]
-        models = [
-            {
-                "id": "m1",
-                "configuration": {
-                    "coordinator": {"provider": "local-lm"},
-                    "lite": {"provider": "cloud-oa"},
-                    "workers": [],
-                },
-            }
-        ]
-        policy = scheduler.execution_policy(models, providers)
-        by_prov = {p: r for r in policy["resources"] for p in r["providers"]}
-        self.assertEqual(by_prov["local-lm"]["max_active"], 1)
-        self.assertEqual(by_prov["cloud-oa"]["kind"], "cloud")
+    def test_provider_group_controls_admission_and_cloud_checks(self) -> None:
+        providers = [{"id": k, "kind": k, "base_url": f"https://{k}.example"}
+                     for k in ("first", "second")]
+        models = [{"id": "model", "configuration": {
+            "coordinator": {"provider": "first"}, "lite": {"provider": "second"}, "workers": [],
+        }}]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            vocab_catalog, "host_catalog_directory", return_value=pathlib.Path(tmp)
+        ):
+            catalog = pathlib.Path(tmp) / "provider-kinds.yaml"
+            path = pathlib.Path(tmp) / "plan.json"
+            for local, cloud in (("first", "second"), ("second", "first")):
+                catalog.write_text(
+                    f"kinds:\n  {local}: {{picker_group: local}}\n"
+                    f"  {cloud}: {{picker_group: cloud}}\n  extra: {{picker_group: custom}}\n"
+                )
+                policy = scheduler.execution_policy(models, providers, max_active=3)
+                limits = {p: r["max_active"] for r in policy["resources"] for p in r["providers"]}
+                self.assertEqual(limits, {local: 1, cloud: 3})
+                for kind in (local, cloud, "extra"):
+                    provider = {"kind": kind, "models": [{"id": "model", "covers": ["replay"]}]}
+                    plan = {"schema": 1, "repetitions": 1, "providers": [provider]}
+                    path.write_text(json.dumps(plan))
+                    if kind == cloud:
+                        self.assertEqual(provider_checks.load_plan(path), plan)
+                    else:
+                        with self.assertRaises(ValueError):
+                            provider_checks.load_plan(path)
 
     def test_report_observed_controls_rejects_unknown_call_kind(self) -> None:
         case = {"session_id": "root"}
@@ -170,7 +179,6 @@ class TypedOracleRegressionTests(unittest.TestCase):
         self.assertTrue(recovery.availability_failure({"kind": "provider", "code": "provider_rate_limited"}))
         self.assertFalse(recovery.availability_failure({"kind": "provider", "code": "provider_not_found"}))
         self.assertEqual(sampling.family("COMMAND_NOT_ARGV"), "guard:command_surface")
-        self.assertIn("openai", provider_checks.CLOUD_PROVIDER_KINDS)
 
     def test_friction_probe_fails_closed_on_missing_columns(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

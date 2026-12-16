@@ -63,16 +63,7 @@ class VocabCatalogTests(unittest.TestCase):
             vc.guidance_codes_by_emit("guard:no_such_emit_xyz")
         self.assertTrue(vc.load_workflow_vocabulary())
 
-    def test_providers_decisions_and_tiers(self) -> None:
-        all_kinds = vc.all_provider_kinds()
-        local_kinds = vc.local_provider_kinds()
-        cloud_kinds = vc.cloud_provider_kinds()
-        self.assertIn("ollama", local_kinds)
-        self.assertIn("openai", cloud_kinds)
-        self.assertIn("vertex", cloud_kinds)
-        self.assertFalse(local_kinds & cloud_kinds)
-        self.assertEqual(local_kinds | cloud_kinds, all_kinds)
-
+    def test_decisions_and_tiers(self) -> None:
         self.assertIn("turn-load", vc.decision_head_names())
         self.assertIn("answer_only", vc.decision_kind_names())
         self.assertEqual(vc.nativegen_tier_short_names(), ("e4b", "12b", "26b"))

@@ -51,17 +51,6 @@ def native_tool_class(name: str) -> frozenset[str]:
     return frozenset(members)
 
 
-def _strip_yaml_scalar(raw: str) -> str:
-    value = raw.strip()
-    if not value:
-        return ""
-    if value[0] in ("'", '"') and len(value) >= 2 and value[-1] == value[0]:
-        return value[1:-1]
-    if " #" in value:
-        value = value.split(" #", 1)[0].rstrip()
-    return value
-
-
 def wire_vocabularies_path() -> Path:
     override = os.environ.get("PW_WIRE_VOCABULARIES_PATH", "").strip()
     if override:
@@ -188,59 +177,19 @@ def load_guidance_hint_codes(*, registry_path: Path | None = None) -> frozenset[
     return frozenset(hint_codes)
 
 
-def _parse_yaml_mapping_keys(path: Path, top_key: str, *, allow_empty: bool = False) -> frozenset[str]:
-    if not path.is_file():
-        raise FileNotFoundError(f"policy catalog not found: {path}")
-    raw = path.read_text(encoding="utf-8")
-    try:
-        import yaml
-    except ModuleNotFoundError:
-        yaml = None
+def _catalog_mapping(path: Path, top_key: str, *, allow_empty: bool = False) -> dict:
+    import yaml
 
-    if yaml is not None:
-        doc = yaml.safe_load(raw)
-        if not isinstance(doc, dict):
-            raise ValueError(f"{path} must contain a top-level mapping")
-        mapping = doc.get(top_key)
-        if not isinstance(mapping, dict) or (not allow_empty and not mapping):
-            raise ValueError(f"{path} missing {top_key!r} mapping")
-        keys: set[str] = set()
-        for key in mapping.keys():
-            if not isinstance(key, str) or not key or key != key.strip():
-                raise ValueError(f"{path} contains invalid {top_key!r} key: {key!r}")
-            keys.add(key)
-        return frozenset(keys)
-
-    # Pure-Python fallback for environments without PyYAML: read 2-space indented mapping keys
-    # directly under ``<top_key>:``.
-    keys = set()
-    found_section = False
-    in_section = False
-    for line in raw.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        indent = len(line) - len(line.lstrip(" "))
-        if indent == 0:
-            if stripped == f"{top_key}:":
-                found_section = True
-                in_section = True
-                continue
-            if stripped.startswith(f"{top_key}:") and stripped[len(top_key) + 1 :].strip() == "{}":
-                found_section = True
-                in_section = False
-                continue
-            if in_section:
-                break
-            continue
-        if in_section and indent == 2 and ":" in stripped and not stripped.startswith("- "):
-            key = _strip_yaml_scalar(stripped.split(":", 1)[0])
-            if not key or key != key.strip():
-                raise ValueError(f"{path} contains invalid {top_key!r} key: {key!r}")
-            keys.add(key)
-    if not found_section or (not allow_empty and not keys):
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(doc, dict):
+        raise ValueError(f"{path} must contain a top-level mapping")
+    mapping = doc.get(top_key)
+    if not isinstance(mapping, dict) or (not allow_empty and not mapping):
         raise ValueError(f"{path} missing {top_key!r} mapping")
-    return frozenset(keys)
+    for key in mapping:
+        if not isinstance(key, str) or not key or key != key.strip():
+            raise ValueError(f"{path} contains invalid {top_key!r} key: {key!r}")
+    return mapping
 
 
 @lru_cache(maxsize=8)
@@ -250,8 +199,8 @@ def _load_policy_codes_catalog_cached(
     retired_path_str: str,
 ) -> tuple[frozenset[str], frozenset[str]]:
     hint_codes = load_guidance_hint_codes(registry_path=Path(registry_path_str))
-    outcomes = _parse_yaml_mapping_keys(Path(outcomes_path_str), "approval_outcomes")
-    retired = _parse_yaml_mapping_keys(Path(retired_path_str), "retired_codes", allow_empty=True)
+    outcomes = frozenset(_catalog_mapping(Path(outcomes_path_str), "approval_outcomes"))
+    retired = frozenset(_catalog_mapping(Path(retired_path_str), "retired_codes", allow_empty=True))
     live = hint_codes | outcomes
     overlap = sorted(live & retired)
     if overlap:
@@ -274,13 +223,13 @@ def _policy_catalog_paths(
 def load_approval_outcome_codes(*, outcomes_path: Path | None = None) -> frozenset[str]:
     """Return declared live approval outcome policy IDs from ``approval-outcome-codes.yaml``."""
     path = outcomes_path if outcomes_path is not None else approval_outcome_codes_path()
-    return _parse_yaml_mapping_keys(path.resolve(), "approval_outcomes")
+    return frozenset(_catalog_mapping(path.resolve(), "approval_outcomes"))
 
 
 def load_retired_policy_codes(*, retired_path: Path | None = None) -> frozenset[str]:
     """Return retired policy IDs from ``retired-policy-codes.yaml``."""
     path = retired_path if retired_path is not None else retired_policy_codes_path()
-    return _parse_yaml_mapping_keys(path.resolve(), "retired_codes", allow_empty=True)
+    return frozenset(_catalog_mapping(path.resolve(), "retired_codes", allow_empty=True))
 
 
 def load_live_policy_codes(
@@ -408,79 +357,17 @@ def load_workflow_vocabulary() -> tuple[dict, ...]:
     return tuple(entries)
 
 
-@lru_cache(maxsize=1)
-def load_providers_catalog() -> tuple[dict[str, object], ...]:
-    """Parse ``providers:`` entries from the host providers catalog YAML."""
-    path = host_catalog_directory() / "providers.yaml"
-    if not path.is_file():
-        raise FileNotFoundError(f"providers catalog not found: {path}")
-    entries: list[dict[str, object]] = []
-    in_providers = False
-    current: dict[str, object] | None = None
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        stripped = raw_line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        indent = len(raw_line) - len(raw_line.lstrip(" "))
-        if indent == 0:
-            if stripped == "providers:":
-                in_providers = True
-                continue
-            if in_providers:
-                break
-            continue
-        if not in_providers:
-            continue
-        if indent == 2 and stripped.startswith("- "):
-            if current is not None:
-                entries.append(current)
-            current = {}
-            rest = stripped[2:].strip()
-            if ":" in rest:
-                key, val = rest.split(":", 1)
-                current[key.strip()] = _parse_simple_yaml_value(val)
-        elif indent == 4 and current is not None and ":" in stripped:
-            key, val = stripped.split(":", 1)
-            current[key.strip()] = _parse_simple_yaml_value(val)
-    if current is not None:
-        entries.append(current)
-    if not entries:
-        raise ValueError(f"no providers declared in {path}")
-    return tuple(entries)
-
-
-def _parse_simple_yaml_value(raw: str) -> object:
-    scalar = _strip_yaml_scalar(raw)
-    if scalar == "true":
-        return True
-    if scalar == "false":
-        return False
-    return scalar
-
-
-@lru_cache(maxsize=1)
-def all_provider_kinds() -> frozenset[str]:
-    return frozenset(
-        str(entry["kind"]) for entry in load_providers_catalog() if entry.get("kind")
-    )
-
-
-@lru_cache(maxsize=1)
-def local_provider_kinds() -> frozenset[str]:
-    return frozenset(
-        str(entry["kind"])
-        for entry in load_providers_catalog()
-        if entry.get("kind")
-        and (
-            entry.get("local_free") is True
-            or entry.get("http_retry_profile") == "local-runtime"
-        )
-    )
-
-
-@lru_cache(maxsize=1)
-def cloud_provider_kinds() -> frozenset[str]:
-    return all_provider_kinds() - local_provider_kinds()
+def provider_kinds_in_group(group: str) -> frozenset[str]:
+    """Use declared picker membership independently of configured templates."""
+    path = host_catalog_directory() / "provider-kinds.yaml"
+    members = set()
+    for kind, spec in _catalog_mapping(path, "kinds").items():
+        picker = spec.get("picker_group") if isinstance(spec, dict) else None
+        if not isinstance(picker, str) or not picker or picker != picker.strip():
+            raise ValueError(f"{path} contains invalid picker_group for {kind!r}")
+        if picker == group:
+            members.add(kind)
+    return frozenset(members)
 
 
 @lru_cache(maxsize=1)
