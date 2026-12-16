@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const standingWatchColumns = `wr.watch_id, wr.project_id, COALESCE(wr.owner_person_id, ''),
@@ -386,7 +387,7 @@ func mergeStandingPatch(current StandingWatch, patch StandingWatchPatch) (merged
 		merged.Target = patch.Target
 		if patch.Target.Kind == "existing_chat" {
 			merged.ModelID = nil
-			merged.WorkflowID = "default"
+			merged.WorkflowID = api.DefaultWorkflowID
 		}
 	}
 	if patch.WorkflowID != nil {

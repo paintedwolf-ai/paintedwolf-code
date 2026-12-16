@@ -1,6 +1,7 @@
+import { SCHEMA_CONSTANTS } from "../api/schema-bounds.generated.ts";
 import type { AgentWatch, StandingWatch, WatchCondition, WatchGate } from "../api/types.ts";
 import {
-  DEFAULT_DAILY_RUN_CAP, DEFAULT_MIN_GAP_MINUTES, DEFAULT_RUN_SPEND_LIMIT_NANO_USD, DEFAULT_WORKFLOW_ID, WEEKDAYS,
+  DEFAULT_DAILY_RUN_CAP, DEFAULT_MIN_GAP_MINUTES, DEFAULT_RUN_SPEND_LIMIT_NANO_USD, WEEKDAYS,
   isValidTimeZone, viewerTimeZone,
 } from "./watch-format.ts";
 import { getLocalParts, resolveLocalMinuteInZone, resolveWatchInstant } from "./watch-instant.ts";
@@ -182,7 +183,7 @@ export function createBlankEditorSeed(): StandingWatchEditorSeed {
     minGapMinutes: DEFAULT_MIN_GAP_MINUTES,
     targetKind: "new_chat",
     targetSessionId: "",
-    workflowId: DEFAULT_WORKFLOW_ID,
+    workflowId: SCHEMA_CONSTANTS.DefaultWorkflowId,
     modelId: "",
     runSpendLimitNanoUsd: DEFAULT_RUN_SPEND_LIMIT_NANO_USD,
     allowUnpriced: false,

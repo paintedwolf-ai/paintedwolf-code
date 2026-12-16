@@ -247,8 +247,8 @@ bundled-or-absent rule ([dependencies](dependencies.md)).
   name, `x-go-type` supplies an explicit representation, and `x-go-field-order`
   is needed only when Go order differs from schema order. Unsupported shapes
   fail generation rather than inventing a representation.
-- **Den bounds:** schemas marked `x-den-bounds` are projected by
-  `lycaon/cmd/codegen-operations`.
+- **Den bounds and wire constants:** schemas marked `x-den-bounds` or
+  `x-wire-constant` are projected by `lycaon/cmd/codegen-operations`.
 - **Person actions:** every non-read operation declares `x-person-action:
   record` or `none` ([who acted](authorization.md#who-acted)).
 - **Closed wire enums:** edit `docs/openapi/vocab/<Enum>.yaml` →
