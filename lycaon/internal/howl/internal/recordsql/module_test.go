@@ -112,9 +112,9 @@ func TestMetadataCallsNoReader(t *testing.T) {
 	for _, rel := range recordrelations.Relations() {
 		name := string(rel.Name)
 		for query, want := range map[string]int{
-			"PRAGMA table_info(" + name + ")":                  len(rel.Columns),
-			"PRAGMA table_xinfo(" + name + ")":                 len(rel.Columns) + len(rel.Arguments),
-			"EXPLAIN QUERY PLAN SELECT * FROM " + name:         -1,
+			"PRAGMA table_info(" + name + ")":                         len(rel.Columns),
+			"PRAGMA table_xinfo(" + name + ")":                        len(rel.Columns) + len(rel.Arguments),
+			"EXPLAIN QUERY PLAN SELECT * FROM " + name:                -1,
 			"SELECT sql FROM sqlite_schema WHERE name='" + name + "'": 1,
 		} {
 			n, err := drain(ctx, c, query)

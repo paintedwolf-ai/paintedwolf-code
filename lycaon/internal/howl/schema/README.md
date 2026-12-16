@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 995e90e384faac1c8567428465cd0e54cb7b1ce1496c81db504b97dda598a002
+DDL SHA-256 e1b2a0737d00d39efca516c67dbd488e8b71dce1599c28fb60c88428b3cfd456
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -9,6 +9,8 @@ Graph relations are read-only virtual tables. Their logical indexes describe pla
 A graph read requires access to every referenced root. Coverage applies to projected columns and to columns used only by filters or ordering. An unknown call result use affects calls.returned and calls.result_use. Check coverage and diagnostics before interpreting an empty result.
 
 Catalog rows describe authorized investigations and edit previews. Request tables accept reviewed intent inputs. Neither table family grants permission to change project files.
+
+Record relations are read-only virtual tables over host records, one per entry in the relation catalog. The git relations live in each root database. The relations headed records. live in the main schema of the records database. A HIDDEN column is a table-valued argument.
 
 ## snapshot
 
@@ -269,6 +271,30 @@ CREATE TABLE rename_requests(snapshot_id TEXT NOT NULL, definition_id TEXT NOT N
 CREATE TABLE retarget_requests(snapshot_id TEXT NOT NULL, site_id TEXT NOT NULL, expected_callee_id TEXT NOT NULL, replacement_id TEXT NOT NULL);
 ```
 
+## git_commits
+
+```sql
+CREATE TABLE git_commits(sha TEXT NOT NULL PRIMARY KEY, author_time TEXT NOT NULL, commit_time TEXT NOT NULL, subject TEXT NOT NULL, parent_count INTEGER NOT NULL, first_parent TEXT);
+```
+
+## git_commit_files
+
+```sql
+CREATE TABLE git_commit_files(sha TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL, old_path TEXT, added INTEGER, deleted INTEGER, PRIMARY KEY(sha,path));
+```
+
+## git_refs
+
+```sql
+CREATE TABLE git_refs(name TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, sha TEXT NOT NULL, is_head INTEGER NOT NULL);
+```
+
+## git_status
+
+```sql
+CREATE TABLE git_status(path TEXT NOT NULL PRIMARY KEY, index_status TEXT NOT NULL, worktree_status TEXT NOT NULL, has_editor_draft INTEGER NOT NULL);
+```
+
 ## howl.investigations
 
 ```sql
@@ -297,4 +323,184 @@ CREATE TABLE edit_plans(plan_id TEXT NOT NULL PRIMARY KEY, snapshot_id TEXT NOT 
 
 ```sql
 CREATE TABLE edit_hunks(plan_id TEXT NOT NULL, ordinal INTEGER NOT NULL, path TEXT NOT NULL, start_byte INTEGER NOT NULL, end_byte INTEGER NOT NULL, evidence_id TEXT, preview TEXT NOT NULL, PRIMARY KEY(plan_id,ordinal));
+```
+
+## records.messages
+
+```sql
+CREATE TABLE messages(message_id TEXT NOT NULL PRIMARY KEY, ord INTEGER NOT NULL, role TEXT NOT NULL, kind TEXT, worker_id TEXT, created_at TEXT NOT NULL, source_seq INTEGER NOT NULL, body TEXT NOT NULL);
+```
+
+## records.message_parts
+
+```sql
+CREATE TABLE message_parts(message_id TEXT NOT NULL, part_ord INTEGER NOT NULL, kind TEXT NOT NULL, tool TEXT, handle_id TEXT, arguments TEXT, body TEXT, PRIMARY KEY(message_id,part_ord));
+```
+
+## records.observations
+
+```sql
+CREATE TABLE observations(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, message_id TEXT, worker_id TEXT, agent_type TEXT, leg_id TEXT, run_id TEXT, tool TEXT NOT NULL, operation TEXT, kind TEXT NOT NULL, root_id TEXT, path TEXT, line INTEGER, end_line INTEGER, url TEXT, status TEXT NOT NULL, exit_code INTEGER, rejection_code TEXT, untrusted INTEGER NOT NULL, trust TEXT, verified INTEGER NOT NULL, resolution TEXT NOT NULL, is_current INTEGER, line_count INTEGER NOT NULL, complete INTEGER NOT NULL, snippet TEXT, created_at TEXT NOT NULL, scope TEXT HIDDEN, PRIMARY KEY(session_id,handle_id));
+```
+
+## records.observation_lines
+
+```sql
+CREATE TABLE observation_lines(handle_id TEXT NOT NULL, session_id TEXT NOT NULL, line_no INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY(session_id,handle_id,line_no));
+```
+
+## records.held_calls
+
+```sql
+CREATE TABLE held_calls(held_id TEXT NOT NULL PRIMARY KEY, tool TEXT NOT NULL, state TEXT NOT NULL, outcome TEXT, rejection_codes TEXT, stopped INTEGER NOT NULL, elapsed_ms INTEGER NOT NULL, result_handle TEXT, started_at TEXT NOT NULL, settled_at TEXT);
+```
+
+## records.source_files
+
+```sql
+CREATE TABLE source_files(root_id TEXT NOT NULL, path TEXT NOT NULL, branch TEXT, current_version_id TEXT, head_version_id TEXT, baseline_version_id TEXT, tip_state TEXT, tip_sha256_12 TEXT, head_path TEXT, baseline_path TEXT, last_actor TEXT, change_count INTEGER NOT NULL, unrecorded INTEGER NOT NULL, settled INTEGER NOT NULL, PRIMARY KEY(root_id,path));
+```
+
+## records.source_changes
+
+```sql
+CREATE TABLE source_changes(ordinal INTEGER NOT NULL PRIMARY KEY, root_id TEXT, path TEXT NOT NULL, actor TEXT NOT NULL, effect_kind TEXT NOT NULL, detail TEXT, turn INTEGER, tool TEXT, cause TEXT, from_path TEXT, git_kind TEXT, git_from_ref TEXT, git_to_ref TEXT, git_from_commit TEXT, git_to_commit TEXT, git_detail TEXT, version_id TEXT, parent_version_id TEXT, version_path TEXT, parent_version_path TEXT, worker_id TEXT, timestamp TEXT NOT NULL);
+```
+
+## records.source_lines
+
+```sql
+CREATE TABLE source_lines(root_id TEXT NOT NULL, path TEXT NOT NULL, start_line INTEGER NOT NULL, end_line INTEGER NOT NULL, actor TEXT NOT NULL, detail TEXT, turn INTEGER, at TEXT, PRIMARY KEY(root_id,path,start_line));
+```
+
+## records.source_diff
+
+```sql
+CREATE TABLE source_diff(hunk INTEGER NOT NULL, old_line INTEGER, new_line INTEGER, op TEXT NOT NULL, actor TEXT, text TEXT NOT NULL, path TEXT HIDDEN, base_version_id TEXT HIDDEN, head_version_id TEXT HIDDEN);
+```
+
+## records.workers
+
+```sql
+CREATE TABLE workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, agent_type TEXT, scope_mode TEXT, role TEXT NOT NULL, state TEXT NOT NULL, reason TEXT, brief TEXT, started_at TEXT NOT NULL, ended_at TEXT);
+```
+
+## records.worker_rounds
+
+```sql
+CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER NOT NULL, seq INTEGER NOT NULL, agent_type TEXT, scope_mode TEXT, from_actor TEXT NOT NULL, text TEXT, settled INTEGER NOT NULL, changed INTEGER NOT NULL, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to INTEGER, result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
+```
+
+## records.overlay_paths
+
+```sql
+CREATE TABLE overlay_paths(overlay_id TEXT NOT NULL, worker_id TEXT NOT NULL, root_id TEXT NOT NULL, path TEXT NOT NULL, change_kind TEXT NOT NULL, conflict INTEGER NOT NULL, PRIMARY KEY(overlay_id,root_id,path));
+```
+
+## records.shared_findings
+
+```sql
+CREATE TABLE shared_findings(finding_id TEXT NOT NULL PRIMARY KEY, seq INTEGER NOT NULL, worker_id TEXT, agent TEXT, summary TEXT NOT NULL, body TEXT NOT NULL, ref TEXT, created_at TEXT NOT NULL);
+```
+
+## records.review_runs
+
+```sql
+CREATE TABLE review_runs(run_id TEXT NOT NULL PRIMARY KEY, phase TEXT NOT NULL, revision TEXT, work_ids TEXT, questions TEXT, review_prerequisite TEXT);
+```
+
+## records.review_assignments
+
+```sql
+CREATE TABLE review_assignments(assignment_id TEXT NOT NULL PRIMARY KEY, run_id TEXT NOT NULL, work_id TEXT, agent TEXT, purpose TEXT, job_status TEXT, revision TEXT, predecessor_job_ids TEXT);
+```
+
+## records.review_subjects
+
+```sql
+CREATE TABLE review_subjects(assignment_id TEXT NOT NULL PRIMARY KEY, purpose TEXT, coverage_required INTEGER, revision TEXT, facts TEXT, candidate TEXT, subject TEXT NOT NULL);
+```
+
+## records.scan_runs
+
+```sql
+CREATE TABLE scan_runs(scan_id TEXT NOT NULL PRIMARY KEY, pass_id TEXT, scanner TEXT NOT NULL, root_id TEXT, canonical_path TEXT, state TEXT NOT NULL, coverage_state TEXT NOT NULL, fingerprint_scheme TEXT NOT NULL, target_kind TEXT, failure_code TEXT, error TEXT, head_sha TEXT, source_snapshot_id TEXT, replacement_scan_id TEXT, workflow_run_id TEXT, created_at TEXT, started_at TEXT NOT NULL, completed_at TEXT);
+```
+
+## records.scan_findings
+
+```sql
+CREATE TABLE scan_findings(fingerprint TEXT NOT NULL, scan_id TEXT NOT NULL, scanner TEXT NOT NULL, kind TEXT NOT NULL, rule_id TEXT NOT NULL, code TEXT, advisory_id TEXT, level TEXT NOT NULL, severity TEXT NOT NULL, severity_rank INTEGER NOT NULL, state TEXT NOT NULL, root_id TEXT, path TEXT, line INTEGER, end_line INTEGER, summary TEXT NOT NULL, introduced_at TEXT, introduced_scan_id TEXT, fixed_at TEXT, PRIMARY KEY(scan_id,fingerprint));
+```
+
+## records.scan_groups
+
+```sql
+CREATE TABLE scan_groups(group_id TEXT NOT NULL PRIMARY KEY, scan_id TEXT NOT NULL, rule_id TEXT NOT NULL, kind TEXT, scanner TEXT, level TEXT, message TEXT, state TEXT NOT NULL, finding_count INTEGER NOT NULL, inventory_revision TEXT);
+```
+
+## records.scan_coverage
+
+```sql
+CREATE TABLE scan_coverage(scan_id TEXT NOT NULL, scanner TEXT NOT NULL, path TEXT, line INTEGER, warning_kind TEXT NOT NULL, construct TEXT, rule_id TEXT, detail TEXT);
+```
+
+## records.scan_totals
+
+```sql
+CREATE TABLE scan_totals(severity TEXT, state TEXT, finding_count INTEGER NOT NULL, scanner TEXT, pass_phase TEXT, scan_id TEXT HIDDEN);
+```
+
+## records.scan_totals_for_pass
+
+```sql
+CREATE TABLE scan_totals_for_pass(scan_id TEXT NOT NULL, severity TEXT, state TEXT, finding_count INTEGER NOT NULL, scanner TEXT, pass_phase TEXT, pass_id TEXT HIDDEN);
+```
+
+## records.scan_comparison
+
+```sql
+CREATE TABLE scan_comparison(change_kind TEXT NOT NULL, fingerprint TEXT NOT NULL, severity TEXT NOT NULL, rule_id TEXT NOT NULL, path TEXT, line INTEGER, new_scan_id TEXT HIDDEN, old_scan_id TEXT HIDDEN);
+```
+
+## records.scan_accounting
+
+```sql
+CREATE TABLE scan_accounting(group_id TEXT NOT NULL, status TEXT NOT NULL, selected INTEGER NOT NULL, candidate INTEGER NOT NULL, locationless INTEGER NOT NULL, mixed_locations INTEGER NOT NULL, workflow_revision TEXT, selector TEXT HIDDEN, inventory_revision TEXT HIDDEN);
+```
+
+## records.host_resources
+
+```sql
+CREATE TABLE host_resources(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL, host_support TEXT NOT NULL, connection_mode TEXT NOT NULL, access_policy TEXT NOT NULL, required_grant TEXT);
+```
+
+## records.sandbox_roots
+
+```sql
+CREATE TABLE sandbox_roots(path TEXT NOT NULL, access TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(path,access));
+```
+
+## records.grants
+
+```sql
+CREATE TABLE grants(name TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL, scope TEXT, ask_required INTEGER NOT NULL);
+```
+
+## records.processes
+
+```sql
+CREATE TABLE processes(pid INTEGER NOT NULL PRIMARY KEY, ppid INTEGER NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL, owned INTEGER NOT NULL, job_id TEXT, started_at TEXT);
+```
+
+## records.listening_ports
+
+```sql
+CREATE TABLE listening_ports(port INTEGER NOT NULL, protocol TEXT NOT NULL, address TEXT NOT NULL, pid INTEGER, owned INTEGER NOT NULL, job_id TEXT, PRIMARY KEY(port,protocol,address));
+```
+
+## records.system_info
+
+```sql
+CREATE TABLE system_info(os TEXT NOT NULL, arch TEXT NOT NULL, os_version TEXT NOT NULL, cpu_count INTEGER NOT NULL, memory_bytes INTEGER NOT NULL);
 ```

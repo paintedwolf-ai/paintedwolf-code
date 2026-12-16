@@ -542,6 +542,16 @@
       "emit": "guard:command_composition_redirect",
       "summary": "env.PWD ({{ paintedwolf.pwd }}) does not match the resolved working directory ({{ paintedwolf.cwd }}) for this {{ tool }} call."
     },
+    "COMMAND_RECORDS_FILTER_REQUIRED": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "{% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} read {% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}a record relation{% endif %} without {% if paintedwolf.records_required %}a value for {{ paintedwolf.records_required }}{% else %}a value it requires{% endif %} and did not run."
+    },
+    "COMMAND_RECORDS_READ_ONLY": {
+      "category": "recoverable",
+      "emit": "guard:command_composition_redirect",
+      "summary": "{% if paintedwolf.database_statement %}Statement {{ paintedwolf.database_statement }}{% else %}The statement{% endif %} tried to change {% if paintedwolf.records_write_target %}{{ paintedwolf.records_write_target }} in {% endif %}host records and did not run."
+    },
     "COMMAND_REDIRECTION_UNSUPPORTED": {
       "branch_instruction": "{% if paintedwolf.can_command %}The offered command tool accepts Bash redirections in program text without capture.{% endif %}",
       "category": "recoverable",

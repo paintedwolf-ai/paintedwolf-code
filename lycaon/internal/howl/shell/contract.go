@@ -39,9 +39,9 @@ type Broker interface {
 // session, scope and attachment incarnation. Authorize checks historical
 // dependencies by opaque ID, including peers absent from the SQL connection.
 type Lease struct {
-	RootID   string
-	Path     string
-	Source   relation.Source
+	RootID string
+	Path   string
+	Source relation.Source
 	// Records binds the record relations this root serves. Nil binds none.
 	Records  *recordrelations.Readers
 	ReadOnly bool
