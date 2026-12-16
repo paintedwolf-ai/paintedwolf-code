@@ -285,14 +285,14 @@ func scanLooseShardCandidates(srcRoot *os.Root, shard, objectsDir string) ([]loo
 	subDst := filepath.Join(objectsDir, strings.ToLower(shard))
 	sInfo, sErr := srcRoot.Lstat(shard)
 	if sErr != nil {
-		return nil, mapRootAccessError(sErr)
+		return nil, rootAccessError(srcRoot, shard, false, sErr, ErrUnauthorizedGitTarget)
 	}
 	if sInfo.Mode()&fs.ModeSymlink != 0 || !sInfo.IsDir() {
 		return nil, ErrUnauthorizedGitTarget
 	}
 	subDir, rErr := srcRoot.Open(shard)
 	if rErr != nil {
-		return nil, mapRootAccessError(rErr)
+		return nil, rootAccessError(srcRoot, shard, true, rErr, ErrUnauthorizedGitTarget)
 	}
 	openedInfo, stErr := subDir.Stat()
 	if stErr != nil || !openedInfo.IsDir() || !os.SameFile(sInfo, openedInfo) {
@@ -382,14 +382,14 @@ func importStorePacksFromRoot(ctx context.Context, s *RetainedObjectStore, srcRo
 		if os.IsNotExist(err) {
 			return nil, nil, nil, nil
 		}
-		return nil, nil, nil, mapRootAccessError(err)
+		return nil, nil, nil, rootAccessError(srcRoot, "pack", false, err, ErrUnauthorizedGitTarget)
 	}
 	if packInfo.Mode()&fs.ModeSymlink != 0 || !packInfo.IsDir() {
 		return nil, nil, nil, ErrUnauthorizedGitTarget
 	}
 	packDirFile, err := srcRoot.Open("pack")
 	if err != nil {
-		return nil, nil, nil, mapRootAccessError(err)
+		return nil, nil, nil, rootAccessError(srcRoot, "pack", true, err, ErrUnauthorizedGitTarget)
 	}
 	openedPackInfo, stErr := packDirFile.Stat()
 	if stErr != nil || !openedPackInfo.IsDir() || !os.SameFile(packInfo, openedPackInfo) {
@@ -433,7 +433,7 @@ func importStorePacksFromRoot(ctx context.Context, s *RetainedObjectStore, srcRo
 		dstFile := filepath.Join(packDstDir, e.Name())
 		info, sErr := srcRoot.Lstat(srcRel)
 		if sErr != nil {
-			return added, packNames, addedPackBases, mapRootAccessError(sErr)
+			return added, packNames, addedPackBases, rootAccessError(srcRoot, srcRel, false, sErr, ErrUnauthorizedGitTarget)
 		}
 		if info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			return added, packNames, addedPackBases, ErrUnauthorizedGitTarget
