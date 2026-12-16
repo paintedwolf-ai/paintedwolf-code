@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
@@ -25,8 +24,25 @@ import (
 )
 
 // compileWorkerToolPlan starts from profile-filtered capabilities, never the coordinator roster.
-func (l *promptContext) compileWorkerToolPlan(ctx context.Context, sess *api.Session, metas []tools.ToolMeta, activated map[string]bool) toolsurface.Plan {
-	mcp := tools.PlanMCPTools(metas, activated)
+// It also returns the floor, the plan before loaded and resource-implied tools join it.
+func (l *promptContext) compileWorkerToolPlan(ctx context.Context, sess *api.Session, metas []tools.ToolMeta, activated map[string]bool) (plan, floor toolsurface.Plan) {
+	floor = l.workerToolFloor(metas)
+	plan = floor
+	for name := range activated {
+		if plan.Addressable(name) {
+			plan = plan.Promote(name)
+		}
+	}
+	for _, name := range toolcontract.Implied(l.liveResources(ctx, sess)) {
+		if plan.Addressable(name) {
+			plan = plan.Promote(name)
+		}
+	}
+	return plan, floor
+}
+
+func (l *promptContext) workerToolFloor(metas []tools.ToolMeta) toolsurface.Plan {
+	mcp := tools.PlanMCPTools(metas, nil)
 	var immediate, deferred []string
 	for _, meta := range metas {
 		if !l.webSearchEnabled() && (meta.Name == webresearch.SearchToolName || meta.Name == webresearch.FetchURLToolName) {
@@ -42,18 +58,7 @@ func (l *promptContext) compileWorkerToolPlan(ctx context.Context, sess *api.Ses
 			deferred = append(deferred, meta.Name)
 		}
 	}
-	plan := toolsurface.Compile(immediate, deferred)
-	for name := range activated {
-		if plan.Addressable(name) {
-			plan = plan.Promote(name)
-		}
-	}
-	for _, name := range toolcontract.Implied(l.liveResources(ctx, sess)) {
-		if plan.Addressable(name) {
-			plan = plan.Promote(name)
-		}
-	}
-	return plan
+	return toolsurface.Compile(immediate, deferred)
 }
 
 func (l *promptContext) webSearchEnabled() bool {
@@ -133,7 +138,7 @@ func (l *promptContext) coordinatorToolsForTurn(
 	}
 	if !isCoordinator || profileID != prompts.CoordinatorProfileID {
 		activated := l.activeDeferredTools(sess)
-		plan := l.compileWorkerToolPlan(ctx, sess, all, activated)
+		plan, floor := l.compileWorkerToolPlan(ctx, sess, all, activated)
 		if sess != nil && sess.Mode == api.SessionModeAsk {
 			plan = clampAskMode(plan, all)
 		}
@@ -143,6 +148,7 @@ func (l *promptContext) coordinatorToolsForTurn(
 				filtered = append(filtered, meta)
 			}
 		}
+		filtered = l.orderOffered(sess, filtered, floor)
 		if st != nil && st.proseTurn(sess, iterIndex, maxIter) {
 			filtered = workerProseToolMetas(filtered, sess)
 			var names []string
@@ -167,6 +173,7 @@ func (l *promptContext) coordinatorToolsForTurn(
 		taskAllowlist = readOnlySpawnAllowlist(taskAllowlist)
 		plan = addAskWorkflowTools(plan, frame.RunContext, rootCount)
 	}
+	floor := plan
 	openWorld := plan.Immediate("request_tools")
 	activated := l.activeDeferredTools(sess)
 	mcpPlan := tools.PlanMCPTools(all, activated)
@@ -182,7 +189,7 @@ func (l *promptContext) coordinatorToolsForTurn(
 	}
 	plan = filterToolPlanForPermitted(plan, all, taskAllowlist)
 	verdict := phaseVerdictSchema(frame)
-	out.Metas, out.Plan = trimCoordinatorToolMetasForPlan(plan, all, taskAllowlist, verdict), plan
+	out.Metas, out.Plan = l.orderOffered(sess, trimCoordinatorToolMetasForPlan(plan, all, taskAllowlist, verdict), floor), plan
 	out.DeferredSchemas = deferredToolSchemas(plan, all, taskAllowlist, true, verdict)
 	out.WorkerRoster = tools.TurnWorkerRoster{
 		Known:      workerAff.Roster.Known,
@@ -291,7 +298,34 @@ func trimCoordinatorToolMetasForPlan(plan toolsurface.Plan, all []tools.ToolMeta
 		}
 		out = append(out, outMeta)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// orderOffered orders a request's tools for the provider's cached tools
+// prefix: the floor's tools by name, then the tools that joined the floor in
+// the order they joined the session's requests, so a tool that joins
+// mid-session goes last.
+func (l *promptContext) orderOffered(sess *api.Session, metas []tools.ToolMeta, floor toolsurface.Plan) []tools.ToolMeta {
+	var floorNames, joined []string
+	byName := make(map[string]tools.ToolMeta, len(metas))
+	for _, meta := range metas {
+		byName[meta.Name] = meta
+		if floor.Immediate(meta.Name) {
+			floorNames = append(floorNames, meta.Name)
+		} else {
+			joined = append(joined, meta.Name)
+		}
+	}
+	slices.Sort(floorNames)
+	if l != nil && l.Deps.OfferOrder != nil && sess != nil {
+		joined = l.Deps.OfferOrder(sess.ID, joined)
+	} else {
+		slices.Sort(joined)
+	}
+	out := make([]tools.ToolMeta, 0, len(metas))
+	for _, name := range slices.Concat(floorNames, joined) {
+		out = append(out, byName[name])
+	}
 	return out
 }
 
@@ -383,7 +417,6 @@ func trimPromptToolMetas(metas []tools.ToolMeta) []tools.ToolMeta {
 	for i, meta := range metas {
 		out[i] = tools.ProjectProviderToolMeta(meta)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
 
