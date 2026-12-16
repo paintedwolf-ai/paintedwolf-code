@@ -50,6 +50,7 @@ type Summary struct {
 	Workload             string     `json:"workload"`
 	WindowMode           string     `json:"window_mode"`
 	WindowTokens         int        `json:"window_tokens"`
+	CompactionWindows    []int      `json:"observed_compaction_windows"`
 	Route                string     `json:"route"`
 	RouteID              string     `json:"route_id"`
 	Model                string     `json:"model"`

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -170,6 +171,9 @@ type candidatePairedRecorder struct {
 	workerCalls     int
 	utilityCalls    int
 	firstCoordTools int
+	// compactionWindows holds each distinct compaction window the host
+	// resolved for the cell's session.
+	compactionWindows []int
 }
 
 func newCandidatePairedRecorder(
@@ -205,6 +209,19 @@ func newCandidatePairedRecorderWithGuard(
 		routeID:         routeID,
 		modelID:         modelID,
 		hasVolatileTail: routeKind == "direct_claude",
+	}
+}
+
+// ObserveCompactionWindow records the compaction window the host resolved for
+// the cell's session.
+func (rec *candidatePairedRecorder) ObserveCompactionWindow(window int) {
+	if rec == nil || !rec.enabled {
+		return
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if !slices.Contains(rec.compactionWindows, window) {
+		rec.compactionWindows = append(rec.compactionWindows, window)
 	}
 }
 
@@ -384,6 +401,7 @@ func (rec *candidatePairedRecorder) ExportToFile(
 			WindowMode:           rec.winSpec.ID,
 			WindowTokens:         rec.winSpec.WindowTokens,
 			WindowSource:         rec.winSpec.WindowSource,
+			CompactionWindows:    slices.Clone(rec.compactionWindows),
 			Route:                rec.routeKind,
 			RouteID:              rec.routeID,
 			Model:                rec.modelID,
@@ -692,6 +710,7 @@ type PairedCaptureSummary struct {
 	WindowMode           string                   `json:"window_mode"`
 	WindowTokens         int                      `json:"window_tokens"`
 	WindowSource         string                   `json:"window_source"`
+	CompactionWindows    []int                    `json:"observed_compaction_windows"`
 	Route                string                   `json:"route"`
 	RouteID              string                   `json:"route_id"`
 	Model                string                   `json:"model"`

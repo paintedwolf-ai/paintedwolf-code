@@ -135,7 +135,8 @@ func writeCapture(t *testing.T, dir string, shape cellShape) string {
 		"cell_id": cell, "workload": "fixture", "window_mode": "32k_auto", "window_tokens": shape.window,
 		"route": shape.route, "route_id": routeID, "model": model, "decider_mode": "fixture", "outcome": "complete",
 		"total_exchanges": shape.steps, "coordinator_calls": shape.steps,
-		"completion": map[string]any{"files_read": shape.steps},
+		"completion":                  map[string]any{"files_read": shape.steps},
+		"observed_compaction_windows": []int{shape.window},
 	}
 	if shape.mutateSum != nil {
 		shape.mutateSum(sum)
@@ -402,6 +403,26 @@ func TestRunRejectsIncomparableCells(t *testing.T) {
 	}
 }
 
+// A reference recorded under a larger window than its cell declares, or one
+// that does not record its window, cannot qualify a candidate.
+func TestRunRejectsCellsRecordedUnderAnotherWindow(t *testing.T) {
+	mislabeled := defaultShape(routeAutomatic)
+	mislabeled.mutateSum = func(s map[string]any) { s["observed_compaction_windows"] = []int{196608} }
+	bd, cd := suite(t, map[string]cellShape{routeAutomatic: mislabeled}, nil)
+	rep := mustRun(t, bd, cd, "")
+	if len(failuresMatching(rep, "base ran under a 196608-token compaction window")) != 1 {
+		t.Fatalf("a mislabeled base must be refused, failures: %v", rep.Failures)
+	}
+
+	unrecorded := defaultShape(routeExplicit)
+	unrecorded.mutateSum = func(s map[string]any) { delete(s, "observed_compaction_windows") }
+	bd, cd = suite(t, nil, map[string]cellShape{routeExplicit: unrecorded})
+	rep = mustRun(t, bd, cd, "")
+	if len(failuresMatching(rep, "candidate does not record the compaction window")) != 1 {
+		t.Fatalf("a capture without its window must be refused, failures: %v", rep.Failures)
+	}
+}
+
 func TestReusableTokensFollowsDocumentedRules(t *testing.T) {
 	sched, err := Tariff()
 	if err != nil {
@@ -420,22 +441,24 @@ func TestReusableTokensFollowsDocumentedRules(t *testing.T) {
 		return position{key: key, framing: "f", tokens: tokens, legal: legal}
 	}
 	block := auto.Residency.BlockSizeTokens
-	min := explicit.Bounds.MinEligible
+	minimum := explicit.Bounds.MinEligible
 
-	prior := []position{pos("a", 3*block+5, true), pos("b", 50, true)}
-	cur := []position{pos("a", 3*block+5, true), pos("c", 50, true)}
-	if got := reusableTokens(auto, prior, cur, counter); got != 3*block {
-		t.Fatalf("automatic reuse = %d, want whole blocks %d", got, 3*block)
+	// Above the documented minimum, reuse is floored to whole blocks.
+	blocks := auto.Bounds.MinEligible/block + 2
+	prior := []position{pos("a", blocks*block+5, true), pos("b", 50, true)}
+	cur := []position{pos("a", blocks*block+5, true), pos("c", 50, true)}
+	if got := reusableTokens(auto, prior, cur, counter); got != blocks*block {
+		t.Fatalf("automatic reuse = %d, want whole blocks %d", got, blocks*block)
 	}
 
-	prior = []position{pos("a", min, true), pos("b", 100, false), pos("c", 10, true)}
-	cur = []position{pos("a", min, true), pos("b", 100, false), pos("d", 10, true)}
-	if got := reusableTokens(explicit, prior, cur, counter); got != min {
-		t.Fatalf("explicit reuse = %d, want the last legal shared boundary %d", got, min)
+	prior = []position{pos("a", minimum, true), pos("b", 100, false), pos("c", 10, true)}
+	cur = []position{pos("a", minimum, true), pos("b", 100, false), pos("d", 10, true)}
+	if got := reusableTokens(explicit, prior, cur, counter); got != minimum {
+		t.Fatalf("explicit reuse = %d, want the last legal shared boundary %d", got, minimum)
 	}
 
-	prior = []position{pos("a", min-1, true)}
-	cur = []position{pos("a", min-1, true), pos("x", 10, true)}
+	prior = []position{pos("a", minimum-1, true)}
+	cur = []position{pos("a", minimum-1, true), pos("x", 10, true)}
 	if got := reusableTokens(explicit, prior, cur, counter); got != 0 {
 		t.Fatalf("reuse below the provider minimum = %d, want 0", got)
 	}
