@@ -97,14 +97,22 @@ func (b *Boundary) WithToolProfileSnapshot(ctx context.Context, profileID string
 	if !ok {
 		return ctx, fmt.Errorf("unknown tool profile %q", profileID)
 	}
+	// A nested capture must preserve the identity of the original lookup,
+	// even if the caller has since changed its context session.
+	if snap, ok := toolProfileSnapshotFromContext(ctx); ok && snap.boundary == b && snap.profile.ID == profileID {
+		return ctx, nil
+	}
 	prof.Tools = maps.Clone(prof.Tools)
 	prof.StickyTools = maps.Clone(prof.StickyTools)
 	prof.DeferredTools = maps.Clone(prof.DeferredTools)
 	prof.DenyTools = append([]string(nil), prof.DenyTools...)
+	prof.RecallViewGrants = maps.Clone(prof.RecallViewGrants)
+	prof.RecallViewDenies = maps.Clone(prof.RecallViewDenies)
 	prof.MCPDeny = append([]string(nil), prof.MCPDeny...)
 	prof.ReadGlobs = append([]string(nil), prof.ReadGlobs...)
 	prof.WriteGlobs = append([]string(nil), prof.WriteGlobs...)
-	return withToolProfileSnapshot(ctx, toolProfileSnapshot{boundary: b, profile: prof}), nil
+	prof.RecallViews = append([]string(nil), prof.RecallViews...)
+	return withToolProfileSnapshot(ctx, toolProfileSnapshot{session: SessionIDFromContext(ctx), boundary: b, profile: prof}), nil
 }
 
 // WithListingProfile pins both successful and missing profile lookups for one tool list.
@@ -113,7 +121,7 @@ func (b *Boundary) WithListingProfile(ctx context.Context, profileID string) con
 	if err == nil {
 		return frozen
 	}
-	return withToolProfileSnapshot(ctx, toolProfileSnapshot{boundary: b, profile: ToolProfile{ID: profileID}, missing: true})
+	return withToolProfileSnapshot(ctx, toolProfileSnapshot{session: SessionIDFromContext(ctx), boundary: b, profile: ToolProfile{ID: profileID}, missing: true})
 }
 
 // NamedWriteGlobs returns the configured allow globs for a named scope.
@@ -201,26 +209,22 @@ func (b *Boundary) AssertReadGlobs(ctx context.Context, relPath, profileID strin
 	if !ok {
 		return fmt.Errorf("unknown tool profile %q", profileID)
 	}
-	if len(prof.ReadGlobs) == 0 {
-		return nil
-	}
-	globs := SubstituteScopeGlobs(prof.ReadGlobs, ScopeTokensFromContext(ctx))
-	if !matchAnyGlob(globs, relPath) {
+	if !resolveScope(ctx, prof.ReadGlobs).allows(relPath) {
 		return newOutsideReadScope(relPath, profileID)
 	}
 	return nil
 }
 
-// WriteGlobsForProfile returns resolved write globs for profileID (empty when
-// unrestricted). It reads the session-effective profile so a rejection message
-// cites the same globs the enforcement in AssertWriteScope applied — including
-// an extension-pack or project overlay that narrowed the base profile.
-func (b *Boundary) WriteGlobsForProfile(ctx context.Context, profileID string) []string {
+// WriteScopeForProfile returns usable patterns for diagnostics and separately
+// indicates whether the copy fast path must enforce per-entry authorization.
+// A missing profile or a configured scope without usable rules is restricted.
+func (b *Boundary) WriteScopeForProfile(ctx context.Context, profileID string) (patterns []string, restricted bool) {
 	prof, ok := b.lookupProfile(ctx, profileID)
-	if !ok || len(prof.WriteGlobs) == 0 {
-		return nil
+	if !ok {
+		return nil, true
 	}
-	return append([]string(nil), prof.WriteGlobs...)
+	scope := resolveScope(ctx, prof.WriteGlobs)
+	return scope.patterns, scope.configured
 }
 
 // AssertWriteScope enforces profile write scope when configured.
@@ -232,14 +236,11 @@ func (b *Boundary) AssertWriteScope(ctx context.Context, projectDir, relPath, pr
 	if !ok {
 		return fmt.Errorf("unknown tool profile %q", profileID)
 	}
-	if len(prof.WriteGlobs) > 0 {
-		globs := SubstituteScopeGlobs(prof.WriteGlobs, ScopeTokensFromContext(ctx))
-		if !matchAnyGlob(globs, relPath) {
-			if b.mergeReconcile != nil && profileID == "coordinator" {
-				if sid := SessionIDFromContext(ctx); sid != "" && b.mergeReconcile.Allowed(sid, relPath) {
-					return nil
-				}
-			}
+	scope := resolveScope(ctx, prof.WriteGlobs)
+	if !scope.allows(relPath) {
+		sid := SessionIDFromContext(ctx)
+		if len(scope.patterns) == 0 || profileID != "coordinator" || b.mergeReconcile == nil ||
+			sid == "" || !b.mergeReconcile.Allowed(sid, relPath) {
 			return newOutsideWriteScope(relPath, profileID)
 		}
 	}
@@ -255,6 +256,29 @@ func (b *Boundary) ProfileAllowsTool(profileID, toolName string) bool {
 		return false
 	}
 	return b.AssertToolAllowed(context.Background(), profileID, toolName, ToolAccessProfile) == nil
+}
+
+// RecallRecordOnly reports whether profileID projects recall in record-only mode
+// within the session/project catalog bound to ctx.
+func (b *Boundary) RecallRecordOnly(ctx context.Context, profileID string) bool {
+	if b == nil {
+		return false
+	}
+	prof, ok := b.lookupProfile(ctx, profileID)
+	return ok && prof.RecallRecordOnlyProjection()
+}
+
+// RecallViewPolicy returns the profile's translated recall view grants/denies,
+// record-only flag, and whole-successor denial within the catalog bound to ctx.
+func (b *Boundary) RecallViewPolicy(ctx context.Context, profileID string) (grants, denies map[string]bool, recordOnly, recallDenied bool) {
+	if b == nil {
+		return nil, nil, false, false
+	}
+	prof, ok := b.lookupProfile(ctx, profileID)
+	if !ok {
+		return nil, nil, false, false
+	}
+	return maps.Clone(prof.RecallViewGrants), maps.Clone(prof.RecallViewDenies), prof.RecallRecordOnlyProjection(), prof.ToolDenied("recall")
 }
 
 // AssertToolAllowed checks tool profile allow/deny lists.

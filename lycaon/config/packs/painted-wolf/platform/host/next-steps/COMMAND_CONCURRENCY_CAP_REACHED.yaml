@@ -1,7 +1,8 @@
 steps:
-  - tool: "command_output"
-    pick:
-      handle: "paintedwolf.live_command_handles"
+  - tool: "recall"
+    args:
+      record:
+        view: "job.output"
     say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} to inspect an existing handle."
     otherwise: "Wait for an active command to finish before starting another."
   - tool: "command_stop"

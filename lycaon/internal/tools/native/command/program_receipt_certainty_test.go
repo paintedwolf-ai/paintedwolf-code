@@ -42,6 +42,20 @@ func TestProgramReceiptReportsWeakestChildEffectCertainty(t *testing.T) {
 	}
 }
 
+// An admission refusal can prove only its own lack of effects. Pipelines
+// may settle either stage first and report child receipts in either order.
+func TestProgramReceiptPreservesSiblingEffectsAcrossRefusal(t *testing.T) {
+	refusal := ProgramExecutionOutcome{State: "rejected", EffectCertainty: string(toolcontract.NoEffect)}
+	for _, want := range []toolcontract.EffectCertainty{toolcontract.EffectUnknown, toolcontract.EffectAttempted, toolcontract.EffectCompleted, toolcontract.NoEffect} {
+		sibling := ProgramExecutionOutcome{OwnerStarted: true, OwnerInvoked: true, EffectCertainty: string(want)}
+		for _, order := range [][]ProgramExecutionOutcome{{refusal, sibling}, {sibling, refusal}} {
+			if got := programReceiptCertainty(ProgramOutcome{NonzeroExecutions: order}); got != want {
+				t.Errorf("receipt %q, want sibling %q in %+v", got, want, order)
+			}
+		}
+	}
+}
+
 func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
 	t.Parallel()
 
@@ -68,10 +82,7 @@ func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
 	}
 
 	catalog := map[string]toolcontract.CommandSpecification{
-		"curl":          {Name: "curl", Forms: []toolcontract.OptionForm{{Spellings: []string{"-H"}, Arity: 1, ValueRole: "header"}}},
-		"edit":          {Name: "edit", Forms: []toolcontract.OptionForm{{Spellings: []string{"--new-string"}, Arity: 1}}},
-		"replace-lines": {Name: "replace-lines", Forms: []toolcontract.OptionForm{{Spellings: []string{"--content"}, Arity: 1}}},
-		"jq-edit":       {Name: "jq-edit", Forms: []toolcontract.OptionForm{{Spellings: []string{"--arg"}, Arity: 1}}},
+		"curl": {Name: "curl", Forms: []toolcontract.OptionForm{{Spellings: []string{"-H"}, Arity: 1, ValueRole: "header"}}},
 	}
 
 	cases := []struct {
@@ -82,9 +93,6 @@ func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
 	}{
 		{"external_prefix_assignment", "echo " + ref + "\nTOKEN='" + ref + "' ./run", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
 		{"catalog_curl_header", "echo " + ref + "\ncurl -H 'Authorization: Bearer " + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
-		{"catalog_edit_new_string", "echo " + ref + "\nedit --new-string '" + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
-		{"catalog_replace_lines_content", "echo " + ref + "\nreplace-lines --content '" + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
-		{"catalog_jq_edit_arg", "echo " + ref + "\njq-edit --arg '" + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
 		{"only_refused_span", "echo " + ref, toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, false},
 		{"dynamic_arg_not_static", "echo " + ref + "\ncurl -H \"Bearer $X\"", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, false},
 		{"unparseable_source", "if then fi (", toolcontract.SourceSpan{}, false},

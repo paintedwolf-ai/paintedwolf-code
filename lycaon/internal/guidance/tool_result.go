@@ -27,7 +27,7 @@ func feedbackForFacts(facts ToolResultFacts) []api.ToolFeedback {
 	out := make([]api.ToolFeedback, 0, len(facts.Feedback))
 	seen := map[string]bool{}
 	for _, item := range facts.Feedback {
-		out = append(out, api.ToolFeedback{Code: item.Code, Details: cloneDetails(item.Details), Subject: cloneFeedbackSubject(item.Subject)})
+		out = append(out, cloneFeedback(item))
 		seen[item.Code] = true
 	}
 	for _, code := range facts.Codes {

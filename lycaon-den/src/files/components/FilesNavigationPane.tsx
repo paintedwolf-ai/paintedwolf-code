@@ -1,4 +1,5 @@
 import { Show } from "solid-js";
+import { SessionDatabasesPanel } from "../../components/databases/SessionDatabasesPanel.tsx";
 import type { ComponentProps } from "@solidjs/web";
 import { editorRevealInTreePref } from "../../settings/editor/editor-prefs.ts";
 import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
@@ -67,6 +68,25 @@ export function FilesNavigationPane(props: Props) {
       walkInitialFile={props.walkInitialFile}
       summarySelection={props.summarySelection}
       onOpenSummaryLocation={props.onOpenSummaryLocation}
+      databases={
+        <Show when={!props.hidden && props.client} keyed>{(client) =>
+          <Show when={props.chatId} keyed>{(session) =>
+            <SessionDatabasesPanel
+              projectId={props.projectId}
+              client={client}
+              sessionId={session}
+              review={props.paneMode === "review"}
+              revision={JSON.stringify([
+                props.appStore.state.sessionViewEpoch, props.appStore.state.approvalsRevision,
+                props.appStore.state.projectTrustRevision, props.appStore.state.gitWorktreeEpoch,
+                props.appStore.state.currentSession?.mode, props.scopeMarksVersion,
+                props.roots.map((root) => [root.id, root.label]),
+                Object.keys(props.appStore.state.sessionActivity?.[session]?.activities ?? {}),
+              ])}
+            />
+          }</Show>
+        }</Show>
+      }
       review={
         <ReviewLens
           projectId={props.projectId}

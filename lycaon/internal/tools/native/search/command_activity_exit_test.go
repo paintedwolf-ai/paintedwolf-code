@@ -64,7 +64,7 @@ func newActivityExitFixture(t *testing.T) *programtest.Fixture {
 	f := programtest.New(t, programtest.Options{Tools: []string{"grep"}})
 	owners, err := search.NewOwners(native.ExecutionRevisions{Boundary: f.Boundary}, f.Recorder, nil)
 	testutil.FailErr(t, "create native grep owner", err)
-	literals, err := literal.NewOwners(native.ExecutionRevisions{Boundary: f.Boundary}, f.Recorder, literal.DomainOwners{})
+	literals, err := literal.NewOwners(native.ExecutionRevisions{Boundary: f.Boundary}, f.Recorder)
 	testutil.FailErr(t, "create native head owner", err)
 	f.Runtime.Owners = func(_ tools.ToolContext, _ *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
 		grep := *owners
@@ -82,7 +82,7 @@ func newActivityExitFixture(t *testing.T) *programtest.Fixture {
 		}, "grep": {
 			Tool: "grep",
 			Prepare: func(_ context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-				prepared, err := grep.Prepare(paths, dispatch, request)
+				prepared, err := grep.Prepare(t.Context(), paths, dispatch, request)
 				if err != nil {
 					return command.NativePrepared{}, err
 				}

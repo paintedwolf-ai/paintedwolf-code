@@ -261,8 +261,11 @@ type ArgvReview struct {
 
 // PathTarget is a bound native file operand and its exact access direction.
 type PathTarget struct {
-	Path  string `json:"path"`
-	Write bool   `json:"write"`
+	// Unresolved records a missing reserved path expansion in this field.
+	// It belongs to preparation only and must never reach an approval.
+	Unresolved bool   `json:"-"`
+	Path       string `json:"path"`
+	Write      bool   `json:"write"`
 }
 
 type ReviewedOption struct {
@@ -462,6 +465,8 @@ func (b *argvBinding) options(scope string) error {
 		return b.psOptions()
 	case "python":
 		return b.pythonOptions(scope)
+	case "readtags":
+		return b.readtagsOptions(scope)
 	}
 	operandsOnly := false
 	for b.index < len(b.argv) {
@@ -508,6 +513,32 @@ func (b *argvBinding) pythonOptions(scope string) error {
 			}
 			if isCodeOrModule {
 				operandsOnly = true
+			}
+		}
+	}
+	return nil
+}
+
+func (b *argvBinding) readtagsOptions(scope string) error {
+	operandsOnly := false
+	for b.index < len(b.argv) {
+		word := b.argv[b.index]
+		switch {
+		case operandsOnly:
+			b.index++
+			operand := word
+			b.bound.Items = append(b.bound.Items, BoundItem{Operand: &operand})
+		case word.Value == "-":
+			b.index++
+			b.bound.EndOfOptions = true
+			operandsOnly = true
+		case !optionWord(word.Value):
+			b.index++
+			operand := word
+			b.bound.Items = append(b.bound.Items, BoundItem{Operand: &operand})
+		default:
+			if err := b.option(word, scope); err != nil {
+				return err
 			}
 		}
 	}

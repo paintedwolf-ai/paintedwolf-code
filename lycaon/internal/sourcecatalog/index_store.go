@@ -178,6 +178,10 @@ func hiddenIndexPath(rel string) bool {
 	return false
 }
 
+func indexStoreKey(projectID string, root Root) string {
+	return "index\x00" + rootKey(projectID, root)
+}
+
 func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root) (*indexStore, error) {
 	cleaned, err := cleanRoots([]Root{root})
 	if err != nil {
@@ -188,7 +192,7 @@ func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root
 	if err := policy.scope.Err(); err != nil {
 		return nil, err
 	}
-	key := "index\x00" + rootKey(projectID, root)
+	key := indexStoreKey(projectID, root)
 	if c.watch != nil && !root.OnDemand {
 		if err := c.watchNewIndexRoot(ctx, projectID, root, key); err != nil {
 			return nil, err
@@ -281,13 +285,17 @@ func admitStore[S any](ctx context.Context, c *TreeStores, admit func(createdDir
 
 // IndexReader pins one read transaction over a published file index generation.
 type IndexReader struct {
-	db     *sql.DB
-	tx     *sql.Tx
-	Status TreeStatus
-	// RowsRead counts rows this reader returned across its queries.
-	RowsRead int
+	db       *sql.DB
+	tx       *sql.Tx
+	Status   TreeStatus
+	rowsRead atomic.Int64
 	cleanup  func() error
 	store    *indexStore
+}
+
+// RowsRead counts rows read across all queries sharing this pinned generation.
+func (r *IndexReader) RowsRead() int {
+	return int(r.rowsRead.Load())
 }
 
 // Close releases the pinned generation.
@@ -337,6 +345,64 @@ func (c *TreeStores) RootFileCount(ctx context.Context, projectID string, root R
 		return RootFiles{}, err
 	}
 	return RootFiles{Count: count, Measured: coverage.Exhaustive()}, nil
+}
+
+// openReadyIndex passively opens a read transaction on an already-admitted,
+// complete, non-retired indexStore for (projectID, root). It never creates a
+// store, attaches a watch, or starts background discovery.
+func (c *TreeStores) openReadyIndex(ctx context.Context, projectID string, root Root) (*IndexReader, bool) {
+	if c == nil || ctx.Err() != nil {
+		return nil, false
+	}
+	cleaned, err := cleanRoots([]Root{root})
+	if err != nil {
+		return nil, false
+	}
+	root = cleaned[0]
+	if c.isRootFenced(projectID, root.Path) {
+		return nil, false
+	}
+	key := indexStoreKey(projectID, root)
+	workcount.LockCounted(ctx, &c.mu)
+	s, ok := c.trees[key].(*indexStore)
+	if ok && s != nil {
+		s.lastUsed = time.Now()
+	}
+	c.mu.Unlock()
+	if !ok || s == nil {
+		return nil, false
+	}
+
+	workcount.LockCounted(ctx, &s.mu)
+	// The store key omits Within. Never borrow a different attachment's watcher.
+	sameWatch := s.root.watchRoot() == root.watchRoot()
+	retired := s.retired || s.pins.drained
+	status := s.status
+	status.Instance = s.instance
+	status.Refreshing = s.refreshingLocked()
+	s.mu.Unlock()
+	if !sameWatch || retired || status.State != StateReady || !status.Complete || c.isRootFenced(projectID, root.Path) {
+		return nil, false
+	}
+
+	db, tx, status, err := s.readTx(ctx, status)
+	if err != nil {
+		return nil, false
+	}
+	if status.State != StateReady || !status.Complete || c.isRootFenced(projectID, root.Path) {
+		_ = tx.Rollback()
+		_ = db.Close()
+		return nil, false
+	}
+	s.mu.Lock()
+	retired = s.retired || s.pins.drained
+	s.mu.Unlock()
+	if retired {
+		_ = tx.Rollback()
+		_ = db.Close()
+		return nil, false
+	}
+	return &IndexReader{db: db, tx: tx, Status: status, store: s}, true
 }
 
 // OpenIndex returns the latest generation, or nil before the first batch.
@@ -428,7 +494,7 @@ func (r *IndexReader) FilePage(ctx context.Context, scope FileScope, after strin
 	rowsRead := 0
 	defer func() {
 		if rowsRead > 0 {
-			r.RowsRead += rowsRead
+			r.rowsRead.Add(int64(rowsRead))
 			if r.store != nil {
 				r.store.work.rowsRead.Add(int64(rowsRead))
 			}
@@ -564,7 +630,7 @@ func (r *IndexReader) filePaths(ctx context.Context, scope FileScope, index, cla
 	rowsRead := 0
 	defer func() {
 		if rowsRead > 0 {
-			r.RowsRead += rowsRead
+			r.rowsRead.Add(int64(rowsRead))
 			if r.store != nil {
 				r.store.work.rowsRead.Add(int64(rowsRead))
 			}
@@ -586,7 +652,7 @@ func (r *IndexReader) filePaths(ctx context.Context, scope FileScope, index, cla
 func (r *IndexReader) FileCount(ctx context.Context, scope FileScope) (int, error) {
 	var count int
 	err := r.tx.QueryRowContext(ctx, "SELECT "+scope.countColumn()+" FROM totals WHERE id=1").Scan(&count)
-	r.RowsRead++
+	r.rowsRead.Add(1)
 	if r.store != nil {
 		r.store.work.rowsRead.Add(1)
 	}

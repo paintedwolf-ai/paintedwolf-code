@@ -1,6 +1,9 @@
 package tools
 
 import (
+	"bytes"
+
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -95,9 +98,16 @@ func (o *ToolInvocationOut) MergeChild(child *ToolInvocationOut, scope MergeScop
 		o.Facts.Confine = o.Facts.Confine.Merge(child.Facts.Confine)
 		fallthrough // Both outcomes retain the published reference places.
 	case MergeStageFailed:
+		o.mergeSourceWrites(child)
 		o.Facts = o.Facts.WithPythonReferencePlaces(child.Facts.PythonUnresolvedPlaces...)
 	case MergeProgram:
-		o.Facts = o.Facts.Merge(child.Facts)
+		facts := child.Facts
+		facts.SourceNav.Writes = nil
+		o.Facts = o.Facts.Merge(facts)
+		if o.Facts.SourceNav.InvocationID == "" && len(child.Facts.SourceNav.Writes) > 0 {
+			o.Facts.SourceNav.InvocationID = child.Facts.SourceNav.InvocationID
+		}
+		o.mergeSourceWrites(child)
 		o.CommandStarted = o.CommandStarted || child.CommandStarted
 		if child.CommandDeliveryReject != nil {
 			o.CommandDeliveryReject = child.CommandDeliveryReject
@@ -113,6 +123,9 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	// A parked or promoted program can still change the same paths.
+	// Publish durable effects, never optional advice about a partial chain.
+	o.DiscardSourceWrites()
 	taken.FileEdits, o.FileEdits = o.FileEdits, nil
 	taken.FileEditsOmitted, o.FileEditsOmitted = o.FileEditsOmitted, 0
 	taken.omittedFileEdits = o.omittedFileEdits.TakeCommitted()
@@ -154,6 +167,56 @@ func (o *ToolInvocationOut) WithLock(write func(*ToolInvocationOut)) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	write(o)
+}
+
+// RecordSourceWrite snapshots a committed mutation before its producer releases
+// the input buffers. Keep nil (unknown) distinct from a known empty revision.
+func (o *ToolInvocationOut) RecordSourceWrite(invocationID string, write guidance.SourceNavCommittedWrite) {
+	if !o.reserveSourceWrite(write) {
+		return
+	}
+	write.BeforeBytes = bytes.Clone(write.BeforeBytes)
+	write.AfterBytes = bytes.Clone(write.AfterBytes)
+	nav := &o.Facts.SourceNav
+	if nav.InvocationID == "" {
+		nav.InvocationID = invocationID
+	}
+	nav.Writes = append(nav.Writes, write)
+}
+
+// DiscardSourceWrites permanently suppresses this program's optional write
+// advice. An incomplete chain could describe a superseded intermediate state.
+func (o *ToolInvocationOut) DiscardSourceWrites() {
+	o.sourceWritesIncomplete = true
+	o.Facts.SourceNav.Writes = nil
+}
+
+func (o *ToolInvocationOut) reserveSourceWrite(write guidance.SourceNavCommittedWrite) bool {
+	if o.sourceWritesIncomplete {
+		return false
+	}
+	n := len(write.BeforeBytes) + len(write.AfterBytes)
+	if len(o.Facts.SourceNav.Writes) >= api.MaxFileEdits || n > api.MaxFileEditBytes-o.sourceWriteBytes {
+		o.DiscardSourceWrites()
+		return false
+	}
+	o.sourceWriteBytes += n
+	return true
+}
+
+// Keep commit order, including repeated transitions (A→B→A→B). A child's
+// private reads and execution ID do not belong to the program's delivery.
+func (o *ToolInvocationOut) mergeSourceWrites(child *ToolInvocationOut) {
+	if child.sourceWritesIncomplete {
+		o.DiscardSourceWrites()
+		return
+	}
+	for _, write := range child.Facts.SourceNav.Writes {
+		if !o.reserveSourceWrite(write) {
+			return
+		}
+		o.Facts.SourceNav.Writes = append(o.Facts.SourceNav.Writes, write)
+	}
 }
 
 // AddSourceDelivery records one tag per handle, up to MaxSourceDeliveryTags.

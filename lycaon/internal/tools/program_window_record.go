@@ -24,7 +24,7 @@ type ProgramWindow struct {
 // ProgramWindows collects one program's windows until its output is delivered.
 type ProgramWindows struct {
 	mu   sync.Mutex
-	rows []ProgramWindow
+	Rows []ProgramWindow
 }
 
 // Take returns the windows recorded so far and clears them.
@@ -34,8 +34,8 @@ func (w *ProgramWindows) Take() []ProgramWindow {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	rows := w.rows
-	w.rows = nil
+	rows := w.Rows
+	w.Rows = nil
 	return rows
 }
 
@@ -46,21 +46,9 @@ func WithProgramWindows(ctx context.Context, windows *ProgramWindows) context.Co
 	return context.WithValue(ctx, programWindowsKey{}, windows)
 }
 
-// RecordProgramWindow notes a window; outside a program it does nothing.
-func RecordProgramWindow(ctx context.Context, window ProgramWindow) {
-	windows, _ := ctx.Value(programWindowsKey{}).(*ProgramWindows)
-	if windows == nil {
-		return
-	}
-	windows.mu.Lock()
-	defer windows.mu.Unlock()
-	windows.rows = append(windows.rows, window)
-}
-
 // MatchesWholeDocumentWindow reports whether a 1-based numbered window covers
-// the exact complete text of doc. For CRLF documents, summarize preserves '\r'
-// at CRLF line ends while EditorDocumentText.Text is LF-normalized, so CRLF
-// documents match either LF-normalized or exact CRLF-suffixed numbered rows.
+// the exact complete text of doc. For CRLF documents, preserved '\r' line ends
+// match alongside LF-normalized numbered rows.
 func MatchesWholeDocumentWindow(doc EditorDocumentText, lines []string, startLine, endLine int, body string) bool {
 	if startLine != 1 || body == "" || endLine != len(lines) {
 		return false

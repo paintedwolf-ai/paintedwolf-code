@@ -1,13 +1,14 @@
 package bgprocess
 
 import (
+	"context"
 	"sync"
 	"time"
 )
 
 // BeginPersonWait marks a job as waiting on a person, such as an approval
 // card, until the returned func runs. Overlapping waits count once.
-func (r *Registry) BeginPersonWait(sessionID, handle string) func() {
+func (r *Registry) BeginPersonWait(ctx context.Context, sessionID, handle string) func() {
 	if r == nil {
 		return func() {}
 	}
@@ -21,15 +22,17 @@ func (r *Registry) BeginPersonWait(sessionID, handle string) func() {
 		proc.personWaitSince = time.Now().UTC()
 	}
 	r.jobs.mu.Unlock()
+	r.Output.scheduleLiveOutput(ctx, proc, true)
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			r.jobs.mu.Lock()
-			defer r.jobs.mu.Unlock()
 			proc.personWaits--
 			if proc.personWaits == 0 {
 				proc.personWaited += time.Now().UTC().Sub(proc.personWaitSince)
 			}
+			r.jobs.mu.Unlock()
+			r.Output.scheduleLiveOutput(ctx, proc, true)
 		})
 	}
 }

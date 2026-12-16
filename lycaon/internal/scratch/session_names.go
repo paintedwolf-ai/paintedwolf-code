@@ -20,7 +20,7 @@ var ErrMigrationPending = errors.New("session work area migration is pending")
 // ErrNameUnavailable marks a session without a usable durable work-area name.
 var ErrNameUnavailable = errors.New("session work area name is unavailable")
 
-var workAreaParents = []string{enginepaths.ScratchDirName, enginepaths.SessionOutputDirName}
+var workAreaParents = []string{enginepaths.ScratchDirName, enginepaths.SessionOutputDirName, enginepaths.SessionDatabaseDirName}
 
 // SessionName returns the current work-area name if both legacy paths have moved.
 func (f *Folders) SessionName(ctx context.Context, id string) (string, error) {
@@ -38,6 +38,109 @@ func (f *Folders) SessionName(ctx context.Context, id string) (string, error) {
 		return "", err
 	}
 	return name, nil
+}
+
+// ExistingOutputDir resolves the session's existing output directory without
+// creating any scratch or output directories. It returns ("", false, nil) only
+// when the session genuinely has no assigned work-area name or its output
+// directory does not exist on disk. Missing name providers, operational errors,
+// pending migrations, ownership mismatches, and non-directory paths fail closed.
+func (f *Folders) ExistingOutputDir(ctx context.Context, sessionID string) (string, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return "", false, err
+	}
+	if f == nil || f.names == nil {
+		return "", false, ErrNameUnavailable
+	}
+	name, found, err := f.names.NameFor(ctx, sessionID)
+	if err != nil {
+		return "", false, err
+	}
+	if !found || name == "" {
+		return "", false, nil
+	}
+	if err := f.requireMoved(sessionID, name); err != nil {
+		return "", false, err
+	}
+	id, err := f.sessionID(name)
+	if err != nil {
+		return "", false, err
+	}
+	owner, ownerFound, err := f.SessionFor(ctx, id)
+	if err != nil {
+		return "", false, err
+	}
+	if !ownerFound || owner != sessionID {
+		return "", false, fmt.Errorf("session output directory %q is not owned by session %q", id, sessionID)
+	}
+	dir := enginepaths.SessionOutputUnder(fspath.CanonicalPath(f.stateRoot), id)
+	info, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if !info.IsDir() {
+		return "", false, fmt.Errorf("session output path %q is not a directory", dir)
+	}
+	return dir, true, nil
+}
+
+// ExistingScratchExportDirs returns an existing session's scratch and host-owned
+// export-meta directories for boot recovery without creating any folders.
+func (f *Folders) ExistingScratchExportDirs(ctx context.Context, sessionID string) (scratchDir, exportMetaDir string, exists bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return "", "", false, err
+	}
+	if f == nil || f.names == nil {
+		return "", "", false, ErrNameUnavailable
+	}
+	name, found, err := f.names.NameFor(ctx, sessionID)
+	if err != nil {
+		return "", "", false, err
+	}
+	if !found || name == "" {
+		return "", "", false, nil
+	}
+	if err := f.requireMoved(sessionID, name); err != nil {
+		return "", "", false, err
+	}
+	id, err := f.sessionID(name)
+	if err != nil {
+		return "", "", false, err
+	}
+	owner, ownerFound, err := f.SessionFor(ctx, id)
+	if err != nil {
+		return "", "", false, err
+	}
+	if !ownerFound || owner != sessionID {
+		return "", "", false, fmt.Errorf("session scratch directory %q is not owned by session %q", id, sessionID)
+	}
+	root := fspath.CanonicalPath(f.stateRoot)
+	scratchDir = enginepaths.SessionScratchUnder(root, id)
+	exportMetaDir = enginepaths.ScratchExportMetaUnder(root, id)
+	metaInfo, err := os.Lstat(exportMetaDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	if !metaInfo.IsDir() {
+		return "", "", false, fmt.Errorf("session scratch export-meta path %q is not a directory", exportMetaDir)
+	}
+	scratchInfo, err := os.Lstat(scratchDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	if !scratchInfo.IsDir() {
+		return "", "", false, fmt.Errorf("session scratch path %q is not a directory", scratchDir)
+	}
+	return scratchDir, exportMetaDir, true, nil
 }
 
 // SessionFor returns the usable session associated with a folder name.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,11 +15,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/app/execution"
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/decide"
@@ -28,13 +31,18 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
 // countingListener wraps a net.Listener and counts raw TCP accepts so denied
@@ -219,30 +227,13 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 	testutil.FailErr(t, "run managed pytest via command tool", err)
 	// On hardened macOS (wazero interpreter), pytest import can exceed the
 	// synchronous command parking threshold (~30s) and return state="running"
-	// with a handle; poll command_output until completion.
+	// with a handle; poll recall(job.output) until completion.
 	var parked struct {
 		State  string `json:"state"`
 		Handle string `json:"handle"`
 	}
 	if json.Unmarshal([]byte(outPytest), &parked) == nil && parked.State == "running" && parked.Handle != "" {
-		deadline := time.Now().Add(180 * time.Second)
-		for time.Now().Before(deadline) {
-			time.Sleep(1 * time.Second)
-			polled, pollErr := fixture.Invoke(t, ctx, "command_output", map[string]any{"handle": parked.Handle}, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-				tc.Identity.Agent = "implement"
-				tc.Turn.TurnOfferedToolNames = []string{"command", "command_output"}
-				tc.Host.SessionScratchDir = scratchDir
-				return rt.Host.Registry.Run(callCtx, "command_output", args, tc)
-			})
-			testutil.FailErr(t, "poll parked managed pytest via command_output", pollErr)
-			outPytest = polled
-			var nextState struct {
-				Running bool `json:"running"`
-			}
-			if json.Unmarshal([]byte(polled), &nextState) != nil || !nextState.Running {
-				break
-			}
-		}
+		outPytest = pollParkedCommandOutputViaRecall(t, ctx, fixture, rt, scratchDir, parked.Handle, nil)
 	}
 	if !strings.Contains(outPytest, "1 passed") {
 		t.Fatalf("expected managed pytest via command tool to pass, got: %q", outPytest)
@@ -267,6 +258,172 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 	}
 }
 
+func pollParkedCommandOutputViaRecall(
+	t *testing.T,
+	ctx context.Context,
+	fixture *programtest.Fixture,
+	rt execution.Runtime,
+	scratchDir, handle string,
+	onRunningPage func(collected, nextCursor string, hasContinuation bool),
+) string {
+	t.Helper()
+	var combined strings.Builder
+	var cursor any = "0"
+	deadline := time.Now().Add(180 * time.Second)
+	for time.Now().Before(deadline) {
+		reqArgs := map[string]any{
+			"record": map[string]any{
+				"view":   "job.output",
+				"params": map[string]any{"handle": handle, "cursor": cursor},
+			},
+		}
+		polled, pollErr := fixture.Invoke(t, ctx, "recall", reqArgs, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			offered := []string{"command", "recall"}
+			tc.Identity.Agent = "implement"
+			tc.Turn.TurnOfferedToolNames = offered
+			tc.Turn.TurnToolPlan = toolsurface.Compile(offered, nil)
+			tc.Turn.RecallViewGrants = map[string]bool{"job.output": true}
+			tc.Turn.TurnRootCount = 1
+			tc.Turn.TurnRootCountKnown = true
+			tc.Host.SessionScratchDir = scratchDir
+			callCtx = toolreach.WithRequest(callCtx, tools.TurnReach(tc))
+			return rt.Host.Registry.Run(callCtx, "recall", args, tc)
+		})
+		testutil.FailErr(t, "poll parked command via recall job.output", pollErr)
+		var env recall.Result
+		dec := json.NewDecoder(strings.NewReader(polled))
+		dec.UseNumber()
+		testutil.FailErr(t, "decode recall job.output envelope", dec.Decode(&env))
+		if env.Record == nil || env.Record.View != "job.output" || env.Record.Status != "ok" {
+			t.Fatalf("unexpected recall job.output envelope: %+v", env.Record)
+		}
+		dataBytes, err := json.Marshal(env.Record.Data)
+		testutil.FailErr(t, "marshal recall job.output data", err)
+		var page struct {
+			Running    bool        `json:"running"`
+			Truncated  bool        `json:"truncated"`
+			NextCursor json.Number `json:"next_cursor"`
+			Chunks     []struct {
+				Text string `json:"text"`
+			} `json:"chunks"`
+		}
+		dataDec := json.NewDecoder(strings.NewReader(string(dataBytes)))
+		dataDec.UseNumber()
+		testutil.FailErr(t, "decode recall job.output data", dataDec.Decode(&page))
+		for _, ch := range page.Chunks {
+			combined.WriteString(ch.Text)
+		}
+		prevCursor := cursor.(string)
+		nextCursor := ""
+		if env.Record.NextRequest != nil {
+			switch rawCur := env.Record.NextRequest.Record.Params["cursor"].(type) {
+			case string:
+				nextCursor = strings.TrimSpace(rawCur)
+			case json.Number:
+				nextCursor = strings.TrimSpace(rawCur.String())
+			}
+		}
+		if nextCursor == "" && page.NextCursor.String() != "" {
+			nextCursor = page.NextCursor.String()
+		}
+		if !page.Running {
+			if env.Record.NextRequest != nil {
+				if nextCursor == "" || nextCursor == prevCursor {
+					t.Fatalf("settled recall(job.output) returned continuation without cursor progress (prev=%q next=%q)", prevCursor, nextCursor)
+				}
+				cursor = nextCursor
+				continue
+			}
+			if page.Truncated {
+				t.Fatalf("settled recall(job.output) reported truncated output with no continuation (handle=%s collected=%q)", handle, combined.String())
+			}
+			return combined.String()
+		}
+		if onRunningPage != nil {
+			onRunningPage(combined.String(), nextCursor, env.Record.NextRequest != nil)
+		}
+		if nextCursor != "" {
+			cursor = nextCursor
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("timed out polling parked handle %s via recall job.output (collected=%q)", handle, combined.String())
+	return ""
+}
+
+func TestParkedCommandOutputPollsViaRegisteredRecallJobOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix background command fixture")
+	}
+	ctx := t.Context()
+	cfgDir := t.TempDir()
+	t.Setenv(configdir.EnvConfigDir, cfgDir)
+	approvalStore, err := settings.NewApprovalStoreAt(filepath.Join(cfgDir, "approvals.yaml"))
+	testutil.FailErr(t, "create approval store", err)
+	testutil.FailErr(t, "configure posture", approvalStore.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureBalanced}))
+	catalog := extpackstest.StockCatalog(t)
+	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))
+	testutil.FailErr(t, "execution.Build runtime", err)
+	fixture := bindInstalledCommandFixture(t, rt)
+	scratchDir := fixture.ScratchDir
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseNow := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseNow)
+
+	handle, err := fixture.Background.StartProgram(ctx, bgprocess.ProgramJobSpec{
+		SessionID:   fixture.Session,
+		ProjectID:   "proj-parked-recall",
+		CommandLine: "parked-recall-job",
+		OriginTool:  "command",
+		ToolCallID:  "call-parked-recall",
+		Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			_, _ = io.WriteString(stdout, "PARKED_PAGE_1\n")
+			close(started)
+			<-release
+			_, _ = io.WriteString(stdout, "PARKED_RECALL_UNCONDITIONAL_OK\n")
+			return bgprocess.ProgramJobResult{ExitCode: 0}, nil
+		},
+	})
+	testutil.FailErr(t, "start parked background job", err)
+	<-started
+
+	// Negative control: without job.output grant, registered recall refuses with RECALL_SCOPE_NOT_PERMITTED.
+	_, denyErr := fixture.Invoke(t, ctx, "recall", map[string]any{
+		"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": handle, "cursor": "0"}},
+	}, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		offered := []string{"command", "recall"}
+		tc.Identity.Agent = "implement"
+		tc.Turn.TurnOfferedToolNames = offered
+		tc.Turn.TurnToolPlan = toolsurface.Compile(offered, nil)
+		tc.Turn.TurnRootCount = 1
+		tc.Turn.TurnRootCountKnown = true
+		callCtx = toolreach.WithRequest(callCtx, tools.TurnReach(tc))
+		return rt.Host.Registry.Run(callCtx, "recall", args, tc)
+	})
+	if rej := toolrejection.AsToolReject(denyErr); rej == nil || rej.Code != "RECALL_SCOPE_NOT_PERMITTED" {
+		t.Fatalf("expected RECALL_SCOPE_NOT_PERMITTED refusal without job.output grant, got %v", denyErr)
+	}
+
+	// Deterministically release the producer only after observing a running
+	// record containing page 1 and a valid non-zero continuation cursor.
+	observedRunningPage1 := false
+	got := pollParkedCommandOutputViaRecall(t, ctx, fixture, rt, scratchDir, handle, func(collected, nextCursor string, hasContinuation bool) {
+		if strings.Contains(collected, "PARKED_PAGE_1") && hasContinuation && nextCursor != "" && nextCursor != "0" {
+			observedRunningPage1 = true
+			releaseNow()
+		}
+	})
+	if !observedRunningPage1 {
+		t.Fatal("never observed running recall(job.output) page 1 with valid continuation before settlement")
+	}
+	if strings.Count(got, "PARKED_PAGE_1") != 1 || strings.Count(got, "PARKED_RECALL_UNCONDITIONAL_OK") != 1 {
+		t.Fatalf("expected each marker exactly once without duplicate page 1, got %q", got)
+	}
+}
+
 func bindInstalledCommandFixture(t *testing.T, rt execution.Runtime) *programtest.Fixture {
 	t.Helper()
 	fixture := programtest.New(t, programtest.Options{})
@@ -281,6 +438,23 @@ func bindInstalledCommandFixture(t *testing.T, rt execution.Runtime) *programtes
 		SourceObserver: orig.SourceObserver,
 	}))
 	rt.Host.Commands.SetBackgroundRegistry(fixture.Background)
+	recallSvc := recall.NewService(fixture.Database, "")
+	recallSvc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(recallSvc.RecordRegistry()))
+	recallSvc.SetRecordOperationGate(func(_ context.Context, caller recall.Caller, view, operation string, params map[string]any) error {
+		handle, _ := params["handle"].(string)
+		known, _ := fixture.Background.State(caller.SessionID, handle)
+		if view != "job.output" || operation != "command_output" || caller.SessionID != fixture.Session || handle == "" || !known {
+			return &toolrejection.ToolReject{
+				Code: "RECALL_SCOPE_NOT_PERMITTED",
+				Data: map[string]any{"view": view, "operation": operation, "handle": handle},
+			}
+		}
+		return nil
+	})
+	testutil.FailErr(t, "bind recall job.output view", native.BindRecallDomainViews(recallSvc, native.DomainViewBindings{
+		JobOutput: (&command.CommandOutputTool{Registry: fixture.Background}).Run,
+	}))
+	testutil.FailErr(t, "register recall tool", native.RegisterRecallTool(rt.Host.Registry, recallSvc))
 	return fixture
 }
 
@@ -388,8 +562,7 @@ func requireInstalledReadOnlyListing(t *testing.T, entry, out, want string) {
 	if entry == "python" {
 		var listing portablepython.ToolResponse
 		testutil.FailErr(t, "decode Python listing", json.Unmarshal([]byte(out), &listing))
-		stderr := strings.TrimPrefix(listing.Stderr, "Could not find platform dependent libraries <exec_prefix>\n")
-		if !listing.CleanCompletion || listing.ExitCode != 0 || listing.Stop != nil || stderr != "" || listing.Stdout != want {
+		if !listing.CleanCompletion || listing.ExitCode != 0 || listing.Stop != nil || listing.Stderr != "" || listing.Stdout != want {
 			t.Fatalf("read-only Python listing = %s, want clean completion with exactly %q", out, want)
 		}
 		return

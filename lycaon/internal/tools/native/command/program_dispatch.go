@@ -49,6 +49,7 @@ type NativeOperation struct {
 // NativePrepared is one bound owner invocation: its review record and the
 // single owner call admission reaches.
 type NativePrepared struct {
+	DatabaseBatch toolcontract.DatabaseBatch
 	// Mode is the catalog effect mode the bound form selects; empty uses the
 	// evaluator's single declared mode.
 	Mode string
@@ -73,6 +74,9 @@ type NativePrepared struct {
 	// LaunchesConfined marks a form whose owner starts a confined process; it
 	// is admitted with the call's launch capabilities, as an external launch is.
 	LaunchesConfined bool
+	// ManagedWrite carries a validated deferred managed-secret file write
+	// request compiled by a restricted native sink (sed or yq).
+	ManagedWrite *tools.FileSecretWriteRequest
 }
 
 // ProgramOwners is one program's host owner set. Publication and Input serve
@@ -253,7 +257,8 @@ func (d *ProgramDispatcher) pathOperation(spec toolcontract.CommandSpecification
 			return NativePrepared{}, err
 		}
 		review := bound.Review(spec.Name)
-		for _, path := range bound.Operands().Values() {
+		for _, field := range bound.Operands() {
+			path := field.Value
 			if spec.Name == "cd" && path == "-" {
 				previous, ok := frame.PreviousDirectory()
 				if !ok {
@@ -261,7 +266,16 @@ func (d *ProgramDispatcher) pathOperation(spec toolcontract.CommandSpecification
 				}
 				path = previous
 			}
-			review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: path})
+			if spec.Name == "cd" {
+				if abs, managed := projectpaths.DatabasePath(frame, path); managed && abs != "" && abs == projectpaths.DatabaseDir(frame.ToolContext()) {
+					if review.PathTargets == nil {
+						review.PathTargets = []commandprogram.PathTarget{}
+					}
+					continue
+				}
+			}
+			field.Value = path
+			review.PathTargets = append(review.PathTargets, projectpaths.PhysicalTarget(field, false))
 		}
 		return NativePrepared{Review: review, Tool: spec.Name, Invoke: func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			result, err := frame.Invoke(ctx, request, streams)
@@ -322,6 +336,10 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	if len(argv) == 0 {
 		return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": "requires a program"})
 	}
+	if missingDatabaseNamespace(request.Argv) || projectpaths.DatabaseMention(d.paths, argv) || !d.paths.DeviceDatabaseAllowed(ctx, argv) {
+		reject := toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
+		return d.refuseArgv(ctx, spec, request, reject, streams)
+	}
 	definition, err := d.run.externalDefinition()
 	if err != nil {
 		return refusedResult("TOOL_OWNER_FAILED"), err
@@ -376,6 +394,9 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 					observe := func(stage tools.ToolContext, stamped confine.StampedRefusal, hosts []confine.EgressHost, directIPApplied bool) {
 						d.recordExternalStage(stage, stamped, hosts, directIPApplied)
 						opTrackerFromContext(ctx).addNetworkRead(reachedNetworkURLs(hosts))
+					}
+					if !d.paths.DeviceDatabaseAllowed(ctx, externalArgv(execution.Argv.Values())) {
+						return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
 					}
 					return ExternalStages{ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.baseEnv, ObserveStage: observe, DeclareLaunch: d.declareLaunch, window: d.run.window}.Launch(ctx, execution, streams)
 				})
@@ -453,6 +474,9 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		mode = request.EffectMode
 	}
 	mode = selectEffectMode(spec, mode)
+	if err := checkPhysicalTargets(d.paths, prepared.Review.PathTargets); err != nil {
+		return d.refuseArgv(ctx, spec, request, err, streams)
+	}
 	prepared.Review.PathTargets = nativeReviewPathTargets(ctx, d.run.tc, spec.Name, d.paths.Cwd().Abs, prepared.Review.PathTargets)
 	if err := d.checkPreparedPolicy(ctx, d.run.tc, spec, mode, request, d.paths.Cwd(), prepared.Review); err != nil {
 		return d.refuseArgv(ctx, spec, request, err, streams)
@@ -486,7 +510,6 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	}
 	review := prepared.Review
 	review.OperationID = operationDef.Facts().Identity
-	review.PathTargets = nativeReviewPathTargets(ctx, d.run.tc, spec.Name, d.paths.Cwd().Abs, review.PathTargets)
 	tracker := &trackingWriter{w: nonNilWriter(streams.Error)}
 	runStreams := streams
 	runStreams.Error = tracker
@@ -499,10 +522,16 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 			disclosed.Release()
 		}
 	}()
+	stage := toolcontract.ExecutionStage{ExecutionID: request.Invocation.Identity.ExecutionID, OperationID: operationDef.Facts().Identity, Argv: request.Argv.Values(), DatabaseBatch: prepared.DatabaseBatch}
+	if stage.OperationID == "sqlite3" {
+		stage.CommandLine = (lycexec.Stage{Name: stage.Argv[0], Args: stage.Argv[1:]}).CommandLine()
+		stage.PipelineCommandLine = stage.CommandLine
+	}
 	effect := toolexecution.NativeEffect{
 		Operation: bound, Streams: runStreams, Arguments: inputs, Argv: &review, Inspection: d.run.capture,
 		CheckOutputs: request.CheckOutputAdmission,
-		Stage:        toolcontract.ExecutionStage{ExecutionID: request.Invocation.Identity.ExecutionID, OperationID: operationDef.Facts().Identity, Argv: request.Argv.Values()},
+		ManagedWrite: prepared.ManagedWrite,
+		Stage:        stage,
 		ValidateCandidate: func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool) {
 			return d.validateCandidateAlternative(ctx, request, argv)
 		},
@@ -522,6 +551,12 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 				if err != nil {
 					return toolexecution.PreparedNativeEffect{}, err
 				}
+				if err := checkPhysicalTargets(frame, actual.Review.PathTargets); err != nil {
+					if actual.Release != nil {
+						actual.Release()
+					}
+					return toolexecution.PreparedNativeEffect{}, err
+				}
 				actual.Review.OperationID = operationDef.Facts().Identity
 				actual.Review.PathTargets = nativeReviewPathTargets(ctx, admitted, spec.Name, frame.Cwd().Abs, actual.Review.PathTargets)
 			}
@@ -534,6 +569,12 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 					actual.Release()
 				}
 				return toolexecution.PreparedNativeEffect{}, err
+			}
+			if actual.DatabaseBatch != prepared.DatabaseBatch {
+				if disclosed == nil && actual.Release != nil {
+					actual.Release()
+				}
+				return toolexecution.PreparedNativeEffect{}, fmt.Errorf("native database batch changed after approval")
 			}
 			if prepared.DeferredSource && disclosed == nil && !reflect.DeepEqual(actual.Review.PathTargets, review.PathTargets) {
 				prior := actual.Review

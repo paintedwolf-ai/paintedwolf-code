@@ -539,7 +539,13 @@ func workerRepsBy(reps []workerRep, keep func(workerRep) bool, key func(workerRe
 func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := workerRepsBy(e.wReps, func(workerRep) bool { return true },
 		func(wr workerRep) string {
-			return fmt.Sprintf("%t|%s|%v", wr.auth.Reader.Held()["command_mutation"], offers(wr.auth, "read_review", "scan_query", "record_finding", "read_findings"), wr.auth.Reader.Facts()["worker_check_ins"])
+			facts := wr.auth.Reader.Facts()
+			return fmt.Sprintf("%t|%s|%v|%v|%v",
+				wr.auth.Reader.Held()["command_mutation"],
+				offers(wr.auth, "recall", "record_finding"),
+				facts["profile_has_recall_workflow_review"],
+				facts["profile_has_recall_scan_findings"],
+				facts["worker_check_ins"])
 		})
 	knobs := []casegen.Knob{
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),

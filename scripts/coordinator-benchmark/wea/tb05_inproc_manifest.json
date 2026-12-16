@@ -20,7 +20,7 @@
   "test_only_overlay_files": [
     {
       "path": "lycaon/test/wea/tb05_edits_test.go",
-      "sha256": "749d7c9013aae5f2386595bf070db3935df35ae5bf8696aba2d7e445dcc4482c",
+      "sha256": "f55ed6a5e437734156c8f5ffb86acb40df87992977c9c69eca01a147a783c2e9",
       "test_only": true
     }
   ],

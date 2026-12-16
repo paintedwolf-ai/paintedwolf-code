@@ -226,6 +226,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	}
 	captures := checkpointcontrol.NewCapture(m.Workspace.DataDir, store.Sessions, store.Rewind, m.Workspace)
 	m.ToolContext = toolcontext.New(store.Sessions, store.Transcript, m.Workspace, m.Limits, m.Profiles, captures, turnExecution)
+	m.ToolContext.SetSourceNavDisabled(m.ToolPolicy.AllSourceNavDisabled)
 	m.ToolPolicy.SetScratchAvailable(func(ctx context.Context, sess *api.Session) bool {
 		return strings.TrimSpace(m.ToolContext.ScratchDir(ctx, sess)) != ""
 	})
@@ -239,6 +240,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	})
 	interruptions := execution.NewRecovery(store.Sessions, store.Turns, turnTranscript, turnStatus, rewinds)
 	m.Resources = resources.New(&resources.Work{Execution: turnExecution, Curation: turnCuration, History: turnHistory.Runner, Research: research}, &resources.TurnState{Capture: &captures.Capture, Streams: turnTranscript.Streams, ProgressClosure: m.Coordinator.ProgressClosure, Closeouts: turnCloseouts, Spend: turnSpend, Promotion: m.Promotion, History: turnHistory, Gate: gate, PolicyIndex: m.Coordinator.PolicyIndex, Protection: protection}, &resources.ToolState{Policy: m.ToolPolicy}, &resources.Authority{}, queueStore)
+	_ = m.Resources.RegisterDisposal("session-databases", 99, m.Workspace.DisposeDatabases)
 	m.Chats = chats.New(store.Sessions, m.Coordinator.PolicyIndex, &turnExecution.Prompt, queueStore, m.Resources.Registry, chats.Lifecycle{Gate: gate, Captures: captures, Naming: namingService, Research: research, Protection: protection, Recovery: recovery, Rewinds: rewinds, Drafts: drafts})
 	m.Stops = stopping.New(store.Sessions, store.Submissions, gate, turnExecution, m.Chats, queueStore, drafts, interruptions, turnStatus)
 	workerDigests := workeroutcomes.NewDigests()
@@ -309,6 +311,7 @@ func (m *Host) BeginEngineShutdown() {
 	if m == nil {
 		return
 	}
+	_ = m.Workspace.CloseDatabases()
 	m.ContextPreparation.Stop()
 	m.Runner.Settlement.BeginShutdown()
 	m.Coordinator.Runtime.StopSleepTimers()
@@ -338,6 +341,6 @@ func (m *Host) WaitForEngineShutdown(ctx context.Context) error {
 	if m.Runner.History != nil && m.Runner.History.Runner != nil {
 		errs = append(errs, m.Runner.History.Runner.WaitContext(ctx))
 	}
-	errs = append(errs, m.Catalog.Wait(ctx))
+	errs = append(errs, m.Catalog.Wait(ctx), m.Workspace.CloseDatabases())
 	return errors.Join(errs...)
 }

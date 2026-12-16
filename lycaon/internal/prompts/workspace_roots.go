@@ -20,6 +20,7 @@ func WorkspaceRootRows(roots []projectroot.RootRef, activeRootID string) ([]map[
 	rows := make([]map[string]any, 0, limit)
 	for _, r := range roots[:limit] {
 		row := map[string]any{
+			"id":         r.ID,
 			"label":      r.Label,
 			"variable":   r.Variable,
 			"path":       r.Path,
@@ -68,7 +69,7 @@ func MergeWorkspaceRootsVars(vars map[string]any, roots []projectroot.RootRef, a
 func RootsChangedKickData(change projectroot.RootChange, after []projectroot.RootRef, activeRootID string) map[string]any {
 	rows := make([]map[string]any, 0, len(change.Added)+len(change.Retired)+len(change.Renamed))
 	for _, r := range change.Added {
-		rows = append(rows, map[string]any{"kind": "added", "label": r.Label, "variable": r.Variable})
+		rows = append(rows, map[string]any{"id": r.ID, "kind": "added", "label": r.Label, "variable": r.Variable})
 	}
 	for _, r := range change.Retired {
 		if r.Reason != projectroot.RootDetached {
@@ -78,7 +79,7 @@ func RootsChangedKickData(change projectroot.RootChange, after []projectroot.Roo
 	}
 	for _, r := range change.Renamed {
 		rows = append(rows, map[string]any{
-			"kind":         "renamed",
+			"id": r.ID, "kind": "renamed",
 			"label":        r.NewLabel,
 			"old_label":    r.OldLabel,
 			"variable":     r.NewVariable,
@@ -92,6 +93,7 @@ func RootsChangedKickData(change projectroot.RootChange, after []projectroot.Roo
 	}
 	activeID := ""
 	data := map[string]any{
+		"root_notice":     true,
 		"changes":         rows,
 		"changes_omitted": omitted,
 		"generation":      change.Generation,
@@ -122,10 +124,11 @@ func rootsKickRows(roots []projectroot.RootRef, activeID string) []map[string]an
 	out := make([]map[string]any, 0, limit)
 	for _, r := range roots[:limit] {
 		row := map[string]any{
-			"id":        r.ID,
-			"label":     r.Label,
-			"variable":  r.Variable,
-			"is_active": activeID != "" && r.ID == activeID,
+			"id":                r.ID,
+			"database_location": databaseLocation(r.Path),
+			"label":             r.Label,
+			"variable":          r.Variable,
+			"is_active":         activeID != "" && r.ID == activeID,
 		}
 		if confine.PathObservationRestricted(r.Path) {
 			row["requires_exact_approval"] = true

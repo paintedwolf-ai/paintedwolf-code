@@ -1,0 +1,199 @@
+// Package graphsql exposes already-authorized facts through read-only
+// SQLite cursors. Only the command owner may prepare a new statement.
+package graphsql
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/howl/internal/evidence"
+	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"modernc.org/sqlite"
+	lib "modernc.org/sqlite/lib"
+	"modernc.org/sqlite/vtab"
+)
+
+// Module and its cursors run on one pinned SQLite connection.
+type Module struct {
+	declarations uint64
+	objects      map[string]schema.Object
+	aliases      map[string]*scope
+	statement    context.Context
+	scans        map[tableKey]*scan
+	work         Work
+}
+type scope struct {
+	budget relation.Budget
+	rootID string
+	cache  cached
+	source relation.Source
+	id     string
+}
+type tableKey struct{ alias, name string }
+type scan struct {
+	projection, digest string
+	rows               [][]any
+	indexes            map[int]map[string][]int
+}
+
+func Register(d *sqlite.Driver) (*Module, error) {
+	objects, err := schema.Objects()
+	if err != nil {
+		return nil, err
+	}
+	m := &Module{objects: make(map[string]schema.Object), aliases: make(map[string]*scope)}
+	for _, o := range objects {
+		if o.Kind == schema.Graph {
+			m.objects[o.Name] = o
+		}
+	}
+	if err := d.RegisterModule("howl_graph", m); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+func (m *Module) Bind(alias, rootID string, source relation.Source, budget relation.Budget) error {
+	if budget == nil || rootID == "" || alias == "" || alias != strings.ToLower(alias) || source == nil || m.aliases[alias] != nil {
+		return errors.New("invalid or duplicate database binding")
+	}
+	m.aliases[alias] = &scope{source: source, rootID: rootID, budget: budget}
+	return nil
+}
+func (m *Module) Unbind(alias string) {
+	if old := m.aliases[alias]; old != nil {
+		old.clear()
+	}
+	delete(m.aliases, alias)
+}
+func (m *Module) Begin(ctx context.Context) {
+	m.statement = ctx
+	m.scans = make(map[tableKey]*scan)
+	m.work = Work{}
+}
+func (m *Module) End() { m.statement = nil; m.scans = nil }
+
+// Load validates an entire relation before publishing even its first row.
+// A source can include extra evidence in the returned snapshot. SQL can
+// only open relations observed by the statement authorizer.
+func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relation.Snapshot, error) {
+	root := m.aliases[alias]
+	if root == nil || m.statement == nil {
+		return relation.Snapshot{}, errors.New("unbound graph scope")
+	}
+	if err := m.statement.Err(); err != nil {
+		return relation.Snapshot{}, err
+	}
+	names = slices.Clone(names)
+	slices.Sort(names)
+	for _, name := range names {
+		if _, ok := m.objects[name]; !ok {
+			return relation.Snapshot{}, fmt.Errorf("unknown relation %q", name)
+		}
+	}
+	for k := range m.scans {
+		if k.alias == alias {
+			return relation.Snapshot{}, errors.New("duplicate graph preparation")
+		}
+	}
+	key := strings.Join(names, "/")
+	load := root.source.Load
+	if len(names) == 1 && alias == "main" {
+		switch {
+		case relation.PathLocal(names[0]):
+			if v, ok := root.source.(relation.PathSource); ok && scope.Path != "" {
+				key += "\x00path\x00" + scope.Path
+				load = func(ctx context.Context, names []string) (relation.Snapshot, error) {
+					return v.LoadPath(ctx, names, scope.Path)
+				}
+			}
+		case names[0] == "calls":
+			if v, ok := root.source.(relation.CalleeSource); ok && scope.Callee != "" {
+				key += "\x00callee\x00" + scope.Callee
+				load = func(ctx context.Context, names []string) (relation.Snapshot, error) {
+					return v.LoadCallee(ctx, names, scope.Callee)
+				}
+			}
+		}
+	}
+	if root.cache.names == key && root.cache.scans != nil {
+		for name, scan := range root.cache.scans {
+			m.scans[tableKey{alias, name}] = scan
+		}
+		m.work.Hits++
+		return root.cache.snapshot, nil
+	}
+	root.clear()
+	snapshot, err := load(m.statement, names)
+	if err != nil {
+		return relation.Snapshot{}, err
+	}
+	if snapshot.ID == "" || (root.id != "" && root.id != snapshot.ID) {
+		return relation.Snapshot{}, errors.New("graph generation changed")
+	}
+	release, err := m.reserve(m.statement, root, snapshot)
+	if err != nil {
+		return relation.Snapshot{}, err
+	}
+	defer func() {
+		if release != nil {
+			release()
+		}
+	}()
+	for name, rows := range snapshot.Tables {
+		m.work.Validated += int64(len(rows))
+		o, ok := m.objects[name]
+		if !ok {
+			return relation.Snapshot{}, fmt.Errorf("unknown graph relation %s", name)
+		}
+		if err := o.Validate(m.statement, rows); err != nil {
+			return relation.Snapshot{}, err
+		}
+	}
+	if rows, ok := snapshot.Tables["snapshot"]; ok && (len(rows) != 1 || rows[0][0] != int64(relation.SchemaVersion) || rows[0][1] != snapshot.ID) {
+		return relation.Snapshot{}, errors.New("invalid snapshot metadata")
+	}
+	for _, name := range names {
+		if _, ok := snapshot.Tables[name]; !ok {
+			return relation.Snapshot{}, fmt.Errorf("missing graph relation %s", name)
+		}
+	}
+	if err := m.statement.Err(); err != nil {
+		return relation.Snapshot{}, err
+	}
+	root.id = snapshot.ID
+	root.cache = cached{names: key, release: release, scans: map[string]*scan{}, snapshot: snapshot}
+	release = nil
+	for _, name := range names {
+		entry := &scan{rows: snapshot.Tables[name]}
+		m.scans[tableKey{alias, name}] = entry
+		root.cache.scans[name] = entry
+	}
+	return snapshot, nil
+}
+
+func (m *Module) Create(c vtab.Context, args []string) (vtab.Table, error) { return m.Connect(c, args) }
+func (m *Module) Connect(c vtab.Context, args []string) (vtab.Table, error) {
+	if len(args) != 3 || args[0] != "howl_graph" || m.aliases[args[1]] == nil {
+		return nil, errors.New("invalid module binding")
+	}
+	o, ok := m.objects[args[2]]
+	if !ok {
+		return nil, errors.New("unknown graph declaration")
+	}
+	if err := c.Config(lib.SQLITE_VTAB_INNOCUOUS); err != nil {
+		return nil, err
+	}
+	m.declarations++
+	if err := c.Declare(o.SQL); err != nil {
+		return nil, err
+	}
+	return &table{m, tableKey{args[1], o.Name}, o}, nil
+}
+
+// Declarations counts calls into SQLite's virtual schema parser.
+func (m *Module) Declarations() uint64 { return m.declarations }

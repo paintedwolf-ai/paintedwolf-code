@@ -50,14 +50,14 @@ func TestSchemaRejectsMissingRequiredFields(t *testing.T) {
 	}
 }
 
-func TestRetiredEditSchemaRejectCarriesCommandOperationCode(t *testing.T) {
+func TestRetiredWriteSchemaRejectCarriesCommandOperationCode(t *testing.T) {
 	root := contractcheck.RepoRoot(t)
 	schemas, err := toolschema.LoadSchemaDir(filepath.Join(root, "lycaon", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
 	contractcheck.FailErr(t, "LoadSchemaDir failed", err)
 	exec := toolfixture.ContractToolExecutor(t)
 	exec.Metadata.SetToolSchemas(schemas)
 
-	_, err = exec.Invoke(context.Background(), "edit", map[string]any{"path": "ntp_check.py", "symbol": "query_server"}, tools.ToolContext{
+	_, err = exec.Invoke(context.Background(), "write", map[string]any{"path": "ntp_check.py", "content": "x\n"}, tools.ToolContext{
 		Identity: tools.InvocationIdentity{Agent: "implementer"},
 		Turn: tools.InvocationTurn{
 			TurnOfferedToolNames: []string{"command"},
@@ -65,7 +65,7 @@ func TestRetiredEditSchemaRejectCarriesCommandOperationCode(t *testing.T) {
 		},
 	})
 	if err == nil {
-		t.Fatal("expected edit schema reject")
+		t.Fatal("expected write command-operation reject")
 	}
 	assertStructuredRejectCode(t, err, "TOOL_COMMAND_OPERATION")
 }

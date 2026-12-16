@@ -343,7 +343,7 @@ func (e *Approvals) recordToolDenied(
 		Invocation: hitl.ActionInvocation{
 			Tool:          eval.ToolName,
 			Args:          eval.ToolArgs,
-			Files:         filesFromArgs(eval.ToolName, eval.ToolArgs),
+			Files:         filesForAction(eval.ToolName, eval.ToolArgs, eval.NativePathTargets, eval.NativeOperation, eval.BoundStages),
 			ResolvedFiles: eval.ResolvedFiles,
 		},
 		Scope: hitl.ActionScope{

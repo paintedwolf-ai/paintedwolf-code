@@ -67,10 +67,11 @@ func TestCoordinatorResourcePresenceImpliesCommandFamily(t *testing.T) {
 	for _, name := range compiled {
 		got[name] = struct{}{}
 	}
-	for _, name := range []string{"command_output", "command_stop"} {
-		if _, ok := got[name]; !ok {
-			t.Fatalf("live command jobs must imply %s; got %v", name, compiled)
-		}
+	if _, ok := got["command_stop"]; !ok {
+		t.Fatalf("live command jobs must imply command_stop; got %v", compiled)
+	}
+	if _, ok := got["command_output"]; ok {
+		t.Fatalf("live command jobs must not imply retired command_output: %v", compiled)
 	}
 	if _, ok := got["command"]; ok {
 		t.Fatalf("live command jobs must not imply command: %v", compiled)
@@ -89,17 +90,13 @@ func TestCommandFamilyGrantedWhereverCommandIsGranted(t *testing.T) {
 			continue
 		}
 		granted++
-		for _, name := range []string{"command_output", "command_stop"} {
-			if !prof.Tools[name] {
-				t.Errorf("profile %s grants command but does not grant %s", prof.ID, name)
-				continue
-			}
-			if prof.ID == "coordinator" {
-				continue
-			}
-			if prof.ToolDeferred(name) {
-				t.Errorf("profile %s grants command but defers %s", prof.ID, name)
-			}
+		if !prof.RecallViewAllowed("job.output") {
+			t.Errorf("profile %s grants command but does not allow recall view job.output", prof.ID)
+		}
+		if !prof.Tools["command_stop"] {
+			t.Errorf("profile %s grants command but does not grant command_stop", prof.ID)
+		} else if prof.ID != "coordinator" && prof.ToolDeferred("command_stop") {
+			t.Errorf("profile %s grants command but defers command_stop", prof.ID)
 		}
 	}
 	if granted == 0 {

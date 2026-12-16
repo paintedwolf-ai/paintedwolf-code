@@ -4,18 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/toolprofiles"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-
-	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 )
 
@@ -34,46 +27,13 @@ func TestRejectReturnsToolReject(t *testing.T) {
 }
 
 func TestRejectNilDataIsEmptyMap(t *testing.T) {
-	err := Reject("JQ_PATH_REQUIRED", nil)
+	err := Reject("JQ_TIMEOUT", nil)
 	var rej *toolrejection.ToolReject
 	if !errors.As(err, &rej) {
 		t.Fatal("expected ToolReject")
 	}
 	if rej.Data == nil {
 		t.Fatal("Data must be non-nil empty map")
-	}
-}
-
-func TestResolvePathRejectsDotDot(t *testing.T) {
-	dir := t.TempDir()
-	b := testBoundary(t)
-	_, err := ResolvePath(context.Background(), b, testCtx(dir), "../etc/passwd")
-	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != "SURVEY_PATH_ESCAPE" {
-		t.Fatalf("err = %v, want SURVEY_PATH_ESCAPE", err)
-	}
-}
-
-func TestResolvePathReadsUnderRoot(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "a.txt")
-	testutil.FailErr(t, "write", os.WriteFile(path, []byte("hi"), 0o644))
-	b := testBoundary(t)
-	resolved, err := ResolvePath(context.Background(), b, testCtx(dir), "a.txt")
-	testutil.FailErr(t, "resolve", err)
-	if resolved.Abs != path {
-		t.Fatalf("Abs = %q want %q", resolved.Abs, path)
-	}
-}
-
-func TestResolvePathAllowsDotsInsideFilename(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "notes..draft.txt")
-	testutil.FailErr(t, "write dotted file", os.WriteFile(path, []byte("hi"), 0o644))
-	resolved, err := ResolvePath(context.Background(), testBoundary(t), testCtx(dir), "notes..draft.txt")
-	testutil.FailErr(t, "resolve dotted file", err)
-	if resolved.Abs != path {
-		t.Fatalf("abs = %q want %q", resolved.Abs, path)
 	}
 }
 
@@ -140,27 +100,5 @@ func TestConfineDelegates(t *testing.T) {
 	c, ok := Confine(nil)
 	if ok || c != nil {
 		t.Fatalf("empty roots: got (%v, %v), want (nil, false)", c, ok)
-	}
-}
-
-func testBoundary(t *testing.T) *sandbox.Boundary {
-	t.Helper()
-	return sandbox.NewBoundary(sandbox.Config{
-		ProjectRootRequired: true,
-		RejectSymlinkEscape: true,
-	}, []sandbox.ToolProfile{{
-		ID:    toolprofiles.DefaultToolProfileID,
-		Tools: map[string]bool{"stat": true},
-	}})
-}
-
-func testCtx(dir string) tools.ToolContext {
-	return tools.ToolContext{
-		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}},
-			ActiveRootID:       "r1",
-			RepoFileCount:      100,
-			RepoFileCountKnown: true},
-		Identity: tools.InvocationIdentity{Agent: toolprofiles.DefaultToolProfileID,
-			SessionID: "test-session"},
 	}
 }

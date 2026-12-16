@@ -91,28 +91,29 @@ type ResourceUsage struct {
 
 // Invocation configures one fresh guest execution.
 type Invocation struct {
-	ExecutionID    string
-	Actor          string
-	View           string
-	Surface        string
-	Mode           ExecutionMode
-	Code           string
-	Script         string
-	Module         string
-	CLI            string
-	ConsoleEntry   string
-	CWD            string
-	Args           []string
-	Env            map[string]string
-	Stdin          io.Reader
-	Stdout         io.Writer
-	Stderr         io.Writer
-	Limits         ResourceLimits
-	Workspace      WorkspaceAdapter
-	Observer       OperationObserver
-	StopLatch      *StopLatch
-	ExtraSysMounts map[string]experimentalsys.FS
-	HTTPBridgePath string
+	ExecutionID       string
+	Actor             string
+	View              string
+	Surface           string
+	Mode              ExecutionMode
+	Code              string
+	Script            string
+	Module            string
+	CLI               string
+	ConsoleEntry      string
+	CWD               string
+	Args              []string
+	Env               map[string]string
+	Stdin             io.Reader
+	Stdout            io.Writer
+	Stderr            io.Writer
+	Limits            ResourceLimits
+	Workspace         WorkspaceAdapter
+	Observer          OperationObserver
+	StopLatch         *StopLatch
+	ExtraSysMounts    map[string]experimentalsys.FS
+	HTTPBridgePath    string
+	DatabaseNamespace string
 }
 
 // Validate checks that exactly one execution mode is configured with its
@@ -308,6 +309,17 @@ func settlePythonWorkspace(ctx context.Context, workspace WorkspaceAdapter, res 
 			}
 			if report.PartialFailure != nil {
 				res.CleanCompletion = false
+				var reject interface {
+					error
+					RejectionCode() string
+				}
+				if errors.As(report.PartialFailure, &reject) && reject.RejectionCode() != "" {
+					latch.Trigger(TerminalStop{
+						Code:   StopCode(reject.RejectionCode()),
+						Reason: reject.Error(),
+					})
+					res.Stop = latch.Stop()
+				}
 				res.Diagnostics = append(res.Diagnostics, fmt.Sprintf("workspace settlement partial failure: %v", report.PartialFailure))
 			}
 		}

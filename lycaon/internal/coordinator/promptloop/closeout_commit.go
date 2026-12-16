@@ -194,7 +194,7 @@ func (l *turnCloseout) rejectCloseoutGrounding(
 	budget := l.closeoutRetryBudget(ctx, sessionID, st, code, draft)
 	// Retries retain their count and report across runs.
 	if l.Deps.NoteCloseoutGroundingReject != nil {
-		l.Deps.NoteCloseoutGroundingReject(ctx, sessionID, code, key, draft, unread)
+		l.Deps.NoteCloseoutGroundingReject(ctx, sessionID, code, key, draft.WithRepairTargets(hintData), unread)
 	}
 	exhausted := !retryEligible || stuck || budget.exhausted() || st.closeoutRetry.noFurtherTurn
 	renderDecision := *decision
@@ -206,7 +206,8 @@ func (l *turnCloseout) rejectCloseoutGrounding(
 	// The repair turn offers the closed turn's tools unless that was the final
 	// turn, so repair copy may name them.
 	renderDecision.Data["resume_work_allowed"] = !st.proseFinish && len(st.offeredToolNames) > 0
-	renderDecision.Data["can_recall"] = st.requestReach().Status("recall") == toolreach.Callable
+	reach := st.requestReach()
+	renderDecision.Data["can_recall"] = reach.Status("recall") == toolreach.Callable && reach.AcceptsField("recall", "query")
 	decision = &renderDecision
 	nudge, err := guard.FormatCloseoutGroundingReject(
 		ctx,

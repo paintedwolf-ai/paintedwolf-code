@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
+	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
@@ -35,7 +36,6 @@ import (
 	"github.com/lycaon/lycaon/internal/visualscreen"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/internal/worker"
-	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 )
 
 // Dependencies holds the domain runtimes and services needed by boards.
@@ -76,6 +76,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 	provider := r.RepoProvider
 	r.deps.Resources.Track("repo-provider", 70, func(context.Context) error { return provider.Close() })
 	r.deps.Resources.Track("source-catalog", 86, sourcecatalog.Process().Drain)
+	sourcecatalog.Process().Trees.SetDeclarationExtractor(projectsource.DefaultDeclarationExtractor())
 	r.deps.Sessions.Manager.SetRepoProvider(r.RepoProvider)
 	r.deps.Workers.SetRepoProvider(r.RepoProvider)
 
@@ -125,9 +126,6 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		ChangedSummary:     r.deps.Sessions.Manager.Workers.Digests.ChangedSummary,
 	}); err != nil {
 		return fmt.Errorf("board tools: %w", err)
-	}
-	if err := workflowreview.RegisterReadReviewTool(r.deps.Execution.Host.Registry, r.deps.Workflows.Manager.Assignments.View); err != nil {
-		return fmt.Errorf("read_review tool: %w", err)
 	}
 
 	r.deps.Sessions.Manager.Coordinator.Loading.SetLedger(r.deps.Execution.TurnLoads)

@@ -17,7 +17,9 @@ Swift recovery must inspect erroneous `if_statement` and `while_statement`
 parents even when those statement nodes exist. Otherwise, an optional-binding
 condition can absorb its body as a trailing closure and prevent recovery of the
 complete source. The existing recovery pass reparses with synthetic parentheses
-and remaps the tree to the original source coordinates.
+and remaps the tree to the original source coordinates. Recovery also handles
+an intact nested condition under an error node and brackets only the final
+expression in a comma-separated list of conditions.
 
 The PowerShell grammar requires a statement in its program production, rejecting
 valid scripts containing only comments or whitespace. The local compatibility
@@ -30,6 +32,14 @@ errors. Regression cases live in
 TypeScript and TSX finalization stays inside the active parse whenever a timeout
 or cancellation flag is set. The upstream lazy finalizer creates a new parser
 without those limits, so deferring it would escape the caller's budget.
+
+The language's existing immutable parser tables also own recovery lookup.
+All inputs are dense or small action tables and counts already in that
+memo's read set. The memo is scoped to a loaded grammar. No source, tree,
+scanner, timeout or cancellation state is shared. The derived-table tests
+cover fresh builds, post-load changes, concurrent first use, separate
+grammars and retained bytes. Run them through the repository scheduler
+with the package github.com/odvcencio/gotreesitter.
 
 The host regression fixtures are in
 [`swift_test.go`](../lycaon/internal/syntaxhealth/swift_test.go) and its adjacent
@@ -408,4 +418,75 @@ Upstream module checksum: `h1:1vpOPAdECmoT2KmZ8u+ukO/jfvDjMEUNYhA2F1jGJtI=`.
 The upstream `LICENSE` and source notices remain in the module directory.
 `lycaon/internal/layeredfs/nfsserver` translates NFSv3 and MOUNTv3 RPCs against
 `lycaon/internal/layeredfs` using this pinned module.
+
+
+## SQLite driver
+
+`sqlite/` is the production source of [modernc.org/sqlite v1.63.0](https://gitlab.com/cznic/sqlite/-/tree/v1.63.0),
+commit `65d59984f4cd1416aad39e11a0d25c20e7f190b5`. The complete upstream
+module was verified before applying [sqlite.patch](sqlite.patch).
+
+* Module checksum `h1:ClxazqRFNfr7XPHTVLbyzTVz2PjWPz+BfJNu2e8JDMs=`
+* Module metadata checksum `h1:Jzjh1mt4s0HuQ0KvtB1LIuHiGRmU2D5pgj8dUhW7/SE=`
+
+The replacement in `lycaon/go.mod` keeps one driver for application storage
+and workspace SQL. The patch exposes SQLite's tokenizer and single-statement
+prepare metadata, autocommit state, and statement effects. It keeps a scoped
+work limit active through prepare, stepping and finalization alongside normal
+context cancellation. Workspace connections opt into raw text and a row byte
+limit before copying variable-width results. Their private virtual table
+registrations must be released after closing all statements and connections.
+Ordinary application connections retain their conversions and module namespace.
+
+To refresh, verify the selected release with `go mod download -json` outside
+the replaced module. Record its commit, Sum and GoModSum above. In a writable
+copy of the verified source, review and apply the patch with `git apply`
+from the module root, removing changes already absorbed upstream. Retain
+`go.mod`, `go.sum`, `AUTHORS`, `CONTRIBUTORS`, `LICENSE*`, `vendor.json` and
+all non-test Go files in the root, `internal/`, `lib/`, `pcache/`, `vec/`,
+`vfs/` and `vtab/` except the port generator `addport.go`. Include every
+platform. Review new packages and embedded files before replacing the
+directory. [vendor.json](sqlite/vendor.json) records the upstream generated
+library inputs and digest before the local patch adds `lib/lex.go`.
+
+Update the require version and dependency inventory together. Exercise
+workspace query admission, cancellation, bounded reads and private registration
+teardown, and run the ordinary storage lifecycle and stress suites through
+`./task`. Remove the copy and local replacement once upstream supplies the
+required controls and both connection modes pass qualification.
+
+## fzf fuzzy finder
+
+`fzf/` contains the runtime Go module subset of `github.com/junegunn/fzf`
+v0.73.1, annotated tag `d3be1c9bfd547be77995536f0d374dcdfe9929dd`, commit
+`ce4bef75954bebd87e0886435bcf8c6904328ab0` (MIT).
+
+Upstream module checksum: `h1:Ni9jaVMxsehcx9IwJ4ZAL/sr2c4dOEg1DHIAwPUVlyo=`.
+The upstream `LICENSE`, `src/LICENSE`, and source notices remain in the module
+directory. `fzf/UPSTREAM-MANIFEST.json` records every file in the pinned
+upstream commit, its SHA-256 digest, and whether it is included.
+
+[fzf.patch](fzf/fzf.patch) records the host isolation changes:
+
+- `src/algo/algo.go` replaces mutable package-global scoring tables with
+  immutable `*Scheme` values initialized once per scheme (`default`, `path`,
+  `history`) from pristine defaults. `algo.SchemeByName` returns the selected
+  immutable scheme without mutating package state.
+- `src/result.go` and `src/pattern.go` pass per-invocation sort criteria and
+  `*algo.Scheme` through pattern compilation and scoring instead of reading
+  package-global `sortCriteria` or package-level `algo` functions.
+- `src/options.go` adds `defaultOptionsWithEnv` and `parseOptionsWithHost` so
+  host option parsing never consults ambient `os.Getenv`, `os.Stdin`,
+  `os.ReadFile`, `os.Stat`, or history file I/O. The parser identifies which defaults
+  source or argv field supplied the effective history file operand.
+- `src/hostadapter.go` exports `ParseHostOptions` and `HostMatcher` for
+  isolated option parsing, extended query matching, delimiter/field transforms
+  (`--delimiter`, `--nth`, `--with-nth`, `--accept-nth`), ANSI handling,
+  tiebreak criteria, and per-worker `HostSlab` scratch.
+
+To update this copy, verify the release commit and module checksum above,
+extract the same runtime subset into a clean directory, and apply `fzf.patch`
+with `patch -p1`. Regenerate `fzf.patch` and `UPSTREAM-MANIFEST.json` whenever
+owned module files change, and run `./task test:digest -- -race
+./internal/tools/native/search/... ./internal/commandmode/...`.
 

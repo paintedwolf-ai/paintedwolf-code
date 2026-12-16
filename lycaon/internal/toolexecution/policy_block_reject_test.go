@@ -192,7 +192,7 @@ func TestAskExecutorAdmitsOnlyRegisteredReadTools(t *testing.T) {
 		allowed    bool
 	}{
 		{name: "command", registered: true, allowed: true},
-		{name: "command_output", registered: true, allowed: true},
+		{name: "recall", registered: true, allowed: true},
 		{name: "command_stop", registered: true, allowed: true},
 		{name: "verify", registered: true},
 		{name: "write", registered: true},

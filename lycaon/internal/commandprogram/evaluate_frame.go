@@ -56,7 +56,7 @@ type frame struct {
 	positional []string
 	// prefix holds a function call's NAME=value prefixes: visible to the body
 	// and exported to its dispatches, never stored in the caller's frame.
-	prefix            map[string]string
+	prefix            map[string]scalarAssignment
 	substs            *substitutionStatus
 	procSubst         *procSubstScope
 	producerPipe      *BytePipe
@@ -175,7 +175,7 @@ func (f *frame) isolate(ctx context.Context, latch *OutcomeLatch) (*frame, func(
 		return nil, nil, err
 	}
 	for name, value := range f.prefix {
-		err := vars.Assign(ctx, name, value)
+		err := value.apply(ctx, vars, name, false)
 		if err == nil {
 			err = vars.Export(ctx, name)
 		}
@@ -236,7 +236,7 @@ type DirectoryFrame interface {
 
 func (f *frame) Variable(name string) (string, bool) {
 	if value, ok := f.prefix[name]; ok {
-		return value, true
+		return value.value, true
 	}
 	return f.state.vars.Variable(name)
 }
@@ -257,31 +257,32 @@ func (f *frame) LastBackground() (string, bool) {
 // environment is the exported NAME=value list for one dispatch, with this
 // frame's function prefixes and the statement's own prefixes applied to that
 // dispatch only.
-func (f *frame) environment(ctx context.Context, prefix []assignment) ([]string, func(), error) {
+func (f *frame) environment(ctx context.Context, prefix []assignment) ([]string, []string, func(), error) {
 	release, err := f.e.ports.Memory.Reserve(ctx, int64(len(f.prefix)+len(prefix))*64)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer release()
-	overrides := make(map[string]string, len(f.prefix)+len(prefix))
+	overrides := make(map[string]scalarAssignment, len(f.prefix)+len(prefix))
 	for name, value := range f.prefix {
 		overrides[name] = value
 	}
 	for _, a := range prefix {
-		overrides[a.name] = a.value
+		overrides[a.name] = a.scalar()
 	}
 	return f.state.vars.Environment(ctx, overrides)
 }
 
 type assignment struct {
-	loc         commandsurface.SyntaxLocation
-	name, value string
-	unset       []UnsetExpansion
-	index       int64
-	hasIndex    bool
-	appendMode  bool
-	array       bool
-	items       []string
+	missingFolder string
+	loc           commandsurface.SyntaxLocation
+	name, value   string
+	unset         []UnsetExpansion
+	index         int64
+	hasIndex      bool
+	appendMode    bool
+	array         bool
+	items         []scalarAssignment
 }
 
 // syncWriter serializes concurrent stage writes to one shared stream.

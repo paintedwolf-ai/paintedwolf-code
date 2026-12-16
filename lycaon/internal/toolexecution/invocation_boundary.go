@@ -1,6 +1,7 @@
 package toolexecution
 
 import (
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 
@@ -89,9 +90,17 @@ func (e *Executor) applyPreInvokeBoundary(
 	// worker branch paths and expanded session operands, without mutating args.
 	inspectArgs = e.Boundary.inspectionArgsForFolderVariables(ctx, tool, args, tc)
 	// Capture one immutable version for both review and execution; cards retain references.
-	secrets, resolveErr := e.Secrets.resolveSecretReferences(ctx, tool, inspectArgs, tc)
-	if resolveErr != nil {
-		return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, secretReferenceReject(resolveErr))
+	// Deferred managed-write sinks (sed / yq) resolve privately after admission, target,
+	// grant, revision, and sink validation all succeed.
+	var secrets *secretcap.Resolution
+	if tc.Invocation.DeferredManagedWrite != nil {
+		secrets = &secretcap.Resolution{Arguments: inspectArgs}
+	} else {
+		var resolveErr error
+		secrets, resolveErr = e.Secrets.resolveSecretReferences(ctx, tool, inspectArgs, tc)
+		if resolveErr != nil {
+			return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, secretReferenceReject(resolveErr))
+		}
 	}
 	tc.Effects.Secrets = secrets
 	ctx = secretcap.WithResolution(ctx, secrets)
@@ -322,16 +331,22 @@ func (e *Executor) applyPreInvokePolicy(
 	if err != nil {
 		return nil, err
 	}
+	// Preserve the actual admission decision on this operation. A later
+	// rejection from an invoked owner cannot make this assertion.
+	rejectPolicy := func(rej *toolrejection.ToolReject) error {
+		rej.BeforeEffect = true
+		return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, rej)
+	}
 	if decision.Blocked {
 		e.Approvals.recordToolDenied(ctx, policyEval, decision, decision.Approval)
-		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolprofiles.PolicyBlockReject(decision, tool, profileID))
+		return nil, rejectPolicy(toolprofiles.PolicyBlockReject(decision, tool, profileID))
 	}
 	if len(tc.Files.PolicyWriteGrants) != 0 && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
-		return nil, fmt.Errorf("agent policy write requires the approval gate")
+		return nil, rejectPolicy(&toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable})
 	}
 	if tc.Invocation.Contract.Supports(toolcontract.CapabilityFileChange) {
 		if decision.RequiresApproval && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
-			return nil, fmt.Errorf("file change approval checkpoints not configured")
+			return nil, rejectPolicy(&toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable})
 		}
 		if decision.Approval != nil {
 			tc.Files.PreparedFileAccess = append([]pathgrant.Path(nil), decision.Approval.FileAccess...)
@@ -352,7 +367,7 @@ func (e *Executor) applyPreInvokePolicy(
 	}
 	for decision.RequiresApproval {
 		if e.Approvals.checkpointMgr == nil {
-			return nil, fmt.Errorf("tool approval checkpoints not configured")
+			return nil, rejectPolicy(&toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable})
 		}
 		reviewedApproval := decision.Approval
 		runArgs, err := e.Approvals.awaitApproval(ctx, tool, args, *tc, reviewedApproval, confReq)
@@ -380,7 +395,7 @@ func (e *Executor) applyPreInvokePolicy(
 		}
 		if decision.Blocked {
 			e.Approvals.recordToolDenied(ctx, policyEval, decision, decision.Approval)
-			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolprofiles.PolicyBlockReject(decision, tool, profileID))
+			return nil, rejectPolicy(toolprofiles.PolicyBlockReject(decision, tool, profileID))
 		}
 	}
 	return args, nil

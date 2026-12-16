@@ -63,10 +63,17 @@ func PruneWaitConditionSchema(schema map[string]any, allowed []string) map[strin
 	kind, _ := itemProperties["kind"].(map[string]any)
 	if kind != nil {
 		values := make([]any, 0, len(allowed))
+		allowOutputIdle := false
 		for _, value := range allowed {
 			values = append(values, value)
+			if value == "output_idle" {
+				allowOutputIdle = true
+			}
 		}
 		kind["enum"] = values
+		if !allowOutputIdle {
+			delete(itemProperties, "idle_ms")
+		}
 	}
 	return cloned
 }
@@ -170,6 +177,24 @@ func findFieldSchemas(node map[string]any, prefix, target string, depth int) []m
 			}
 		}
 	}
+	return out
+}
+
+// ProjectRecallRecordOnlySchema narrows a recall argument schema to record-only
+// mode by retaining only the record selector property and removing query/history/widen.
+func ProjectRecallRecordOnlySchema(schema map[string]any) map[string]any {
+	if schema == nil {
+		return nil
+	}
+	out := cloneSchemaMap(schema)
+	props, _ := out["properties"].(map[string]any)
+	recordProp, hasRecord := props["record"]
+	if !hasRecord {
+		return out
+	}
+	out["properties"] = map[string]any{"record": recordProp}
+	out["required"] = []any{"record"}
+	out["additionalProperties"] = false
 	return out
 }
 

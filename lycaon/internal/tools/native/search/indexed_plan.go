@@ -1,0 +1,465 @@
+package search
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
+)
+
+// errRetryOrdinary signals that coverage was invalidated before any output or
+// frontier side effect occurred, so the caller should run ordinary traversal.
+var errRetryOrdinary = errors.New("retry ordinary traversal")
+
+// resolveCatalogScope checks whether dir is eligible for indexed candidate
+// traversal under the current PlanMode and watcher coverage.
+func resolveCatalogScope(w *walker, dir entry) (catID, catPath, catRel string, ok bool) {
+	if w.inv.owners.PlanMode == PlanModeForceOff {
+		return "", "", "", false
+	}
+	catalog := w.inv.owners.Catalog
+	if catalog == nil || catalog.Trees == nil || dir.followed {
+		return "", "", "", false
+	}
+	if !dir.bound.Resolved.External {
+		root := dir.bound.Resolved.Root
+		if root.ID == "" || root.Path == "" {
+			return "", "", "", false
+		}
+		catID, catPath, catRel = root.ID, root.Path, dir.bound.Resolved.ScopeRel
+	} else {
+		if w.hasRestrictedReadGlobs() || dir.catalog == nil || !dir.catalog.Valid() {
+			return "", "", "", false
+		}
+		catID, catPath, catRel = dir.catalog.RootID, dir.catalog.RootPath, dir.catalog.Rel
+	}
+	catRel = normalizeCatalogRel(catRel)
+	if isVCSRel(catRel) {
+		return "", "", "", false
+	}
+	if w.inv.owners.PlanMode == PlanModeAuto {
+		cov := repochange.Coverage(catPath)
+		if !cov.Complete || cov.Faulted {
+			return "", "", "", false
+		}
+	}
+	return catID, catPath, catRel, true
+}
+
+func normalizeCatalogRel(rel string) string {
+	rel = strings.TrimPrefix(filepath.ToSlash(rel), "./")
+	rel = strings.Trim(rel, "/")
+	if rel == "" || rel == "." {
+		return "."
+	}
+	return rel
+}
+
+func isVCSRel(rel string) bool {
+	for seg := range strings.SplitSeq(rel, "/") {
+		if sandbox.IsVCSDirBaseName(seg) {
+			return true
+		}
+	}
+	return false
+}
+
+func joinCatalogRel(base, child string) string {
+	if base == "" || base == "." {
+		return child
+	}
+	if child == "" || child == "." {
+		return base
+	}
+	return base + "/" + child
+}
+
+func relUnderRoot(base, full string) string {
+	if base == "" || base == "." {
+		if full == "." {
+			return ""
+		}
+		return full
+	}
+	if full == base {
+		return ""
+	}
+	return strings.TrimPrefix(full, base+"/")
+}
+
+func relDepth(base, full string) int {
+	sub := relUnderRoot(base, full)
+	if sub == "" {
+		return 0
+	}
+	return strings.Count(sub, "/") + 1
+}
+
+func isDescendantRel(candidate, ancestor string) bool {
+	if ancestor == "." {
+		return candidate != "."
+	}
+	return strings.HasPrefix(candidate, ancestor+"/")
+}
+
+func coversWholeSubtree(frontiers []sourcecatalog.LiveFrontierScope, subtree string) bool {
+	for _, f := range frontiers {
+		if f.Path == subtree || isDescendantRel(subtree, f.Path) {
+			return true
+		}
+	}
+	return false
+}
+
+// appendRootVCSFrontier injects a live frontier for .git under catRel when
+// hidden entries are in scope, because sourcecatalog excludes VCS metadata.
+func appendRootVCSFrontier(frontiers []sourcecatalog.LiveFrontierScope, catPath, catRel string) []sourcecatalog.LiveFrontierScope {
+	gitRel := joinCatalogRel(catRel, ".git")
+	for _, f := range frontiers {
+		if f.Path == gitRel || isDescendantRel(gitRel, f.Path) {
+			return frontiers
+		}
+	}
+	gitAbs := filepath.Join(catPath, filepath.FromSlash(gitRel))
+	if _, err := os.Lstat(gitAbs); err != nil {
+		return frontiers
+	}
+	out := append(slices.Clone(frontiers), sourcecatalog.LiveFrontierScope{
+		Path:   gitRel,
+		Reason: sourcecatalog.FrontierUnindexedBoundary,
+		Detail: "vcs metadata",
+	})
+	slices.SortFunc(out, func(a, b sourcecatalog.LiveFrontierScope) int {
+		if cmp := sourcecatalog.CompareTraversalOrder(a.Path, b.Path); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(string(a.Reason), string(b.Reason))
+	})
+	return out
+}
+
+// isRecoveryExcluded mirrors BoundDir.VisibleChild for a root-relative path.
+func isRecoveryExcluded(rootPath, rel string) bool {
+	if !strings.Contains(rel, settingsoverlay.DirName()) {
+		return false
+	}
+	abs := filepath.Join(rootPath, filepath.FromSlash(rel))
+	return settingsoverlay.HasRecoverySegment(abs) || settingsoverlay.IsRecoveryOnlyDir(abs)
+}
+
+func maxTraversalCursor(a, b string) string {
+	if a == "" {
+		return b
+	}
+	if b == "" {
+		return a
+	}
+	if sourcecatalog.CompareTraversalOrder(a, b) >= 0 {
+		return a
+	}
+	return b
+}
+
+// mergeCandidatesAndFrontiers streams pages from it and merges disjoint live
+// frontier scopes in exact component-wise traversal order. When NextPage
+// reports ErrCoverageInvalidated, it returns errRetryOrdinary if nothing has
+// been emitted or walked yet, or adopts the full updated Frontier() with a
+// monotonic ResumeAfter cursor so already-emitted output and already-consumed
+// frontiers are never repeated.
+func mergeCandidatesAndFrontiers(
+	it *sourcecatalog.PathCandidateIterator,
+	w *walker,
+	catRel string,
+	initialFrontiers []sourcecatalog.LiveFrontierScope,
+	started *bool,
+	highWater *string,
+	onCandidate func(sourcecatalog.PathCandidate) error,
+	onFrontier func(sourcecatalog.LiveFrontierScope) error,
+) (resumed bool, err error) {
+	frontiers := slices.Clone(initialFrontiers)
+	fIdx := 0
+	var page []sourcecatalog.PathCandidate
+	pIdx := 0
+	pageNum := 0
+	eof := false
+
+	adoptInvalidatedFrontiers := func() {
+		cursor := maxTraversalCursor(*highWater, it.LastEmittedPath())
+		latest := it.Frontier()
+		remaining := make([]sourcecatalog.LiveFrontierScope, 0, len(latest))
+		for _, f := range latest {
+			effResume := maxTraversalCursor(f.ResumeAfter, cursor)
+			if effResume != "" &&
+				sourcecatalog.CompareTraversalOrder(f.Path, effResume) <= 0 &&
+				f.Path != catRel &&
+				!isDescendantRel(effResume, f.Path) {
+				continue
+			}
+			f.ResumeAfter = effResume
+			remaining = append(remaining, f)
+		}
+		slices.SortFunc(remaining, func(a, b sourcecatalog.LiveFrontierScope) int {
+			if cmp := sourcecatalog.CompareTraversalOrder(a.Path, b.Path); cmp != 0 {
+				return cmp
+			}
+			return strings.Compare(string(a.Reason), string(b.Reason))
+		})
+		frontiers = append(frontiers[:fIdx], remaining...)
+	}
+
+	coveredByFrontier := func(candPath string) bool {
+		if fIdx > 0 {
+			prev := frontiers[fIdx-1]
+			if candPath == prev.Path || isDescendantRel(candPath, prev.Path) {
+				return true
+			}
+		}
+		if fIdx < len(frontiers) {
+			cur := frontiers[fIdx]
+			if candPath == cur.Path || isDescendantRel(candPath, cur.Path) {
+				return true
+			}
+		}
+		return false
+	}
+
+	for {
+		if err := w.inv.ctx.Err(); err != nil {
+			return resumed, err
+		}
+		if pIdx >= len(page) && !eof {
+			next, nextErr := it.NextPage(w.inv.ctx)
+			if nextErr != nil {
+				if errors.Is(nextErr, sourcecatalog.ErrCoverageInvalidated) {
+					if !*started {
+						return false, errRetryOrdinary
+					}
+					resumed = true
+					eof = true
+					page = nil
+					pIdx = 0
+					adoptInvalidatedFrontiers()
+					continue
+				}
+				return resumed, nextErr
+			}
+			if len(next) == 0 {
+				eof = true
+				page = nil
+			} else {
+				page = next
+				pIdx = 0
+				pageNum++
+				if hook := w.inv.owners.onIndexedPage; hook != nil {
+					hook(pageNum)
+				}
+			}
+		}
+		hasCand := pIdx < len(page)
+		hasFront := fIdx < len(frontiers)
+		if !hasCand && !hasFront {
+			return resumed, nil
+		}
+		if hasCand {
+			cand := page[pIdx]
+			if coveredByFrontier(cand.Path) {
+				pIdx++
+				continue
+			}
+			if !hasFront || sourcecatalog.CompareTraversalOrder(cand.Path, frontiers[fIdx].Path) < 0 {
+				pIdx++
+				*highWater = maxTraversalCursor(*highWater, cand.Path)
+				if err := onCandidate(cand); err != nil {
+					return resumed, err
+				}
+				continue
+			}
+		}
+		front := frontiers[fIdx]
+		fIdx++
+		*started = true
+		if front.ResumeAfter == "" {
+			*highWater = maxTraversalCursor(*highWater, front.Path)
+		}
+		if err := onFrontier(front); err != nil {
+			return resumed, err
+		}
+	}
+}
+
+// globAnalysis holds necessary literal conditions extracted from one shell glob.
+type globAnalysis struct {
+	exact          string
+	prefix         string
+	literals       []string
+	longestLiteral string
+}
+
+func analyzeGlob(pat string) globAnalysis {
+	var out globAnalysis
+	var cur strings.Builder
+	hasMeta := false
+	prefixDone := false
+
+	flush := func() {
+		if cur.Len() == 0 {
+			return
+		}
+		s := cur.String()
+		out.literals = append(out.literals, s)
+		if len(s) > len(out.longestLiteral) {
+			out.longestLiteral = s
+		}
+		if !prefixDone {
+			out.prefix = s
+		}
+		cur.Reset()
+	}
+
+	for i := 0; i < len(pat); {
+		ch := pat[i]
+		switch ch {
+		case '\\':
+			if i+1 < len(pat) {
+				cur.WriteByte(pat[i+1])
+				i += 2
+				continue
+			}
+			hasMeta = true
+			flush()
+			prefixDone = true
+			i++
+		case '*', '?':
+			hasMeta = true
+			flush()
+			prefixDone = true
+			i++
+		case '[':
+			hasMeta = true
+			flush()
+			prefixDone = true
+			j := i + 1
+			if j < len(pat) && (pat[j] == '!' || pat[j] == '^') {
+				j++
+			}
+			if j < len(pat) && pat[j] == ']' {
+				j++
+			}
+			closed := false
+			for j < len(pat) {
+				if pat[j] == '\\' && j+1 < len(pat) {
+					j += 2
+					continue
+				}
+				if pat[j] == '[' && j+1 < len(pat) && (pat[j+1] == ':' || pat[j+1] == '=' || pat[j+1] == '.') {
+					delim := pat[j+1]
+					k := j + 2
+					nestedClosed := false
+					for k+1 < len(pat) {
+						if pat[k] == delim && pat[k+1] == ']' {
+							k += 2
+							nestedClosed = true
+							break
+						}
+						k++
+					}
+					if !nestedClosed {
+						return out
+					}
+					j = k
+					continue
+				}
+				if pat[j] == ']' {
+					j++
+					closed = true
+					break
+				}
+				j++
+			}
+			if !closed {
+				return out
+			}
+			i = j
+		default:
+			cur.WriteByte(ch)
+			i++
+		}
+	}
+	flush()
+	if !hasMeta {
+		out.exact = out.prefix
+	}
+	return out
+}
+
+// commonGlobLiteral returns a non-empty literal substring shared by every glob
+// in patterns, or "" if no non-trivial common literal exists.
+func commonGlobLiteral(patterns []string) string {
+	if len(patterns) == 0 {
+		return ""
+	}
+	first := analyzeGlob(patterns[0])
+	if len(first.literals) == 0 {
+		return ""
+	}
+	if len(patterns) == 1 {
+		return first.longestLiteral
+	}
+	allLits := make([][]string, len(patterns))
+	allLits[0] = first.literals
+	for i := 1; i < len(patterns); i++ {
+		a := analyzeGlob(patterns[i])
+		if len(a.literals) == 0 {
+			return ""
+		}
+		allLits[i] = a.literals
+	}
+	best := ""
+	for _, cand := range first.literals {
+		for start := 0; start < len(cand); start++ {
+			for end := len(cand); end > start+len(best); end-- {
+				sub := cand[start:end]
+				if len(sub) < 2 {
+					continue
+				}
+				matchedAll := true
+				for i := 1; i < len(allLits); i++ {
+					if !slices.ContainsFunc(allLits[i], func(lit string) bool { return strings.Contains(lit, sub) }) {
+						matchedAll = false
+						break
+					}
+				}
+				if matchedAll {
+					best = sub
+					break
+				}
+			}
+		}
+	}
+	return best
+}
+
+func syntheticEntry(root entry, scopeRel, display, name string, mode fs.FileMode, link bool) entry {
+	bound := root.bound
+	bound.Resolved.ScopeRel = scopeRel
+	bound.Resolved.DisplayPath = display
+	if bound.Resolved.Root.Path != "" {
+		bound.Resolved.Abs = filepath.Join(bound.Resolved.Root.Path, filepath.FromSlash(scopeRel))
+	}
+	return entry{
+		display: display,
+		name:    name,
+		bound:   bound,
+		stat:    fseffect.EntryStat{Mode: mode},
+		start:   root.start,
+		link:    link,
+	}
+}

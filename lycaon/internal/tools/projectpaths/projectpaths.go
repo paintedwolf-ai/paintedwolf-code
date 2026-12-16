@@ -76,8 +76,8 @@ func ResolveWrite(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolConte
 	return resolved, nil
 }
 
-// ResolveGitStage checks staging scope without applying content-write policy or recording file edits.
-func ResolveGitStage(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
+// ResolveReview checks staging scope without applying content-write policy or recording file edits.
+func ResolveReview(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
 	resolved, err := resolveMutationScope(ctx, b, tctx, modelPath)
 	if err != nil {
 		return Resolved{}, err
@@ -97,6 +97,9 @@ func resolveMutationScope(ctx context.Context, b *sandbox.Boundary, tctx tools.T
 	}
 	resolved, err := resolve(ctx, b, tctx, modelPath, sandbox.PathOpWrite)
 	if err != nil {
+		return Resolved{}, err
+	}
+	if err := checkResolvedLink(ctx, tctx, resolved); err != nil {
 		return Resolved{}, err
 	}
 	// Resolution can expose repository metadata hidden by its input spelling.
@@ -356,41 +359,6 @@ func readOnlyWriteReject(path string) error {
 	return &toolrejection.ToolReject{Code: ReadOnlyWriteDeniedCode, Data: map[string]any{"path": filepath.ToSlash(strings.TrimSpace(path))}}
 }
 
-// UnionDiscoveryRoots returns roots for a union walk when modelPath is a union sentinel.
-func UnionDiscoveryRoots(ctx context.Context, tctx tools.ToolContext, modelPath string) ([]projectroot.RootRef, error) {
-	if reject := tools.ValidateAttachedRootsForAction(actionRootPaths(tctx)); reject != nil {
-		return nil, reject
-	}
-	if len(tctx.Source.Roots) == 0 {
-		return nil, noRootsReject()
-	}
-	if projectroot.IsUnionDiscoveryPath(modelPath) {
-		if branch := strings.TrimSpace(tctx.Source.WorkerBranchRoot); branch != "" {
-			if len(tctx.Source.Roots) > 1 {
-				refs := make([]projectroot.RootRef, 0, len(tctx.Source.Roots))
-				for _, r := range tctx.Source.Roots {
-					dir, err := projectroot.BranchDirForID(r.ID)
-					if err != nil {
-						continue
-					}
-					r.Path = filepath.Join(branch, dir)
-					refs = append(refs, r)
-				}
-				if len(refs) > 0 {
-					return refs, nil
-				}
-			}
-			return []projectroot.RootRef{{ID: projectroot.WorkerBranchRootID, Path: branch, IsPrimary: true}}, nil
-		}
-		return tctx.Source.Roots, nil
-	}
-	res, err := ResolveRead(ctx, nil, tctx, modelPath)
-	if err != nil {
-		return nil, err
-	}
-	return []projectroot.RootRef{res.Root}, nil
-}
-
 // QualifyAbs formats an absolute path with multi-root display qualifiers
 // keyed on the session's active root.
 func QualifyAbs(tctx tools.ToolContext, root projectroot.RootRef, abs string) string {
@@ -422,6 +390,9 @@ func FolderVariables(tctx tools.ToolContext) map[string]string {
 	}
 	if output := strings.TrimSpace(tctx.Host.SessionOutputDir); output != "" {
 		vars[projectroot.VirtualOutputLabel] = filepath.Clean(output)
+	}
+	if f := tctx.Host.Databases; f != nil {
+		vars[f.Namespace()] = DatabaseDir(tctx)
 	}
 	return vars
 }
@@ -556,6 +527,14 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 		compressed = tooloutput.IsBlobstoreCompressedRel(scopeRel)
 		toolOutput = strings.HasPrefix(scopeRel, tooloutput.ToolOutputSpillDir+"/") ||
 			strings.HasPrefix(scopeRel, tooloutput.PromoteSpillDir+"/")
+	}
+	if rootID == projectroot.VirtualOutputLabel && op == sandbox.PathOpRead && scopeRel != "" && tctx.Host.SessionOutputViews != nil {
+		if err := tctx.Host.SessionOutputViews.VerifyAndRepairView(ctx, tctx.Identity.SessionID, filepath.Clean(dir), scopeRel); err != nil {
+			return Resolved{}, false, &toolrejection.ToolReject{
+				Code: tools.CommandOutputReadUnavailableCode,
+				Data: map[string]any{"path": display, "reason": err.Error()},
+			}
+		}
 	}
 	return Resolved{Abs: abs, DisplayPath: display, ScopeRel: scopeRel, Root: projectroot.RootRef{ID: rootID, Label: area, Path: filepath.Clean(dir)}, External: true, Compressed: compressed, ToolOutput: toolOutput}, true, nil
 }

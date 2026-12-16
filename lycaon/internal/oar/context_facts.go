@@ -198,6 +198,8 @@ type SourceFacts struct {
 	ReproducedSourcePath      string
 	ReproducedSourceStartLine int64
 	ReproducedSourceEndLine   int64
+	SourceNavPolicy           string
+	SourceNavSummary          string
 }
 
 type AccessFacts struct {
@@ -232,7 +234,6 @@ type RejectionFacts struct {
 	BinaryDenied      bool
 	ModeDenied        bool
 	PathEscape        bool
-	BeyondEOF         bool
 	NotRunning        bool
 	Unsupported       bool
 	ResourceLimit     bool

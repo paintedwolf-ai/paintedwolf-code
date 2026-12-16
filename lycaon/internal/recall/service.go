@@ -32,9 +32,13 @@ const ToolName = "recall"
 
 // Service answers recall requests over the store projection.
 type Service struct {
-	db      db.Handle
-	router  *search.Router
-	dataDir string
+	db               db.Handle
+	router           *search.Router
+	dataDir          string
+	records          *RecordRegistry
+	recordAuth       RecordAuthorizer
+	recordVisibility RecordAuthorizer
+	recordGate       RecordOperationGate
 }
 
 // NewService builds a store-only recall service. The nil code and symbol
@@ -45,16 +49,52 @@ func NewService(database db.Handle, dataDir string) *Service {
 		db:      database,
 		router:  search.NewRouter(search.NewStoreExecutor(database), nil, nil),
 		dataDir: dataDir,
+		records: NewStockRecordRegistry(),
 	}
 }
 
+// RecordRegistry returns the service's declarative typed record view registry.
+func (s *Service) RecordRegistry() *RecordRegistry {
+	if s.records == nil {
+		s.records = NewStockRecordRegistry()
+	}
+	return s.records
+}
+
+// SetRecordAuthorizer configures the per-view authorization predicate consulted
+// for record listing, scoped help, and view dispatch.
+func (s *Service) SetRecordAuthorizer(auth RecordAuthorizer) {
+	s.recordAuth = auth
+}
+
+// SetRecordVisibility configures an optional side-effect-free visibility
+// predicate consulted during help listing and scoped help detail.
+func (s *Service) SetRecordVisibility(vis RecordAuthorizer) {
+	s.recordVisibility = vis
+}
+
+// SetRecordOperationGate configures an optional operation-specific admission
+// gate evaluated before dispatching a validated and authorized record view.
+func (s *Service) SetRecordOperationGate(gate RecordOperationGate) {
+	s.recordGate = gate
+}
+
+// ExportMaxHits bounds an unwindowed recall save_as export when no explicit
+// limit is provided, selecting more hits than the default inline cap.
+const ExportMaxHits = 1000
+
 // Request is one recall call.
 type Request struct {
-	History *HistoryRequest
-	Query   string
-	Widen   Widen
-	Limit   int
-	Caller  Caller
+	Reach      ReachReader
+	OutputDir  string
+	History    *HistoryRequest
+	Record     *RecordRequest
+	Window     *WindowRequest
+	Query      string
+	Widen      Widen
+	Limit      int
+	ExportMode bool
+	Caller     Caller
 }
 
 // Answer runs one recall and states a total resolution.
@@ -62,8 +102,39 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 	if s == nil || s.db == nil {
 		return nil, fmt.Errorf("recall: service unavailable")
 	}
+	if req.Record != nil {
+		if req.History != nil || strings.TrimSpace(req.Query) != "" || req.Widen != WidenDefault || req.Limit != 0 || req.Window != nil {
+			return nil, &ErrRecordInvalid{
+				Field:  "record",
+				View:   req.Record.View,
+				Reason: "record cannot be combined with query, history, window, widen, or limit",
+			}
+		}
+		recRes, err := s.RecordRegistry().DispatchWithVisibilityAndGate(ctx, req.Caller, s.recordAuth, s.recordVisibility, s.recordGate, *req.Record)
+		if err != nil {
+			return nil, err
+		}
+		return &Result{
+			Record:      recRes,
+			Resolution:  ResolutionMatched,
+			ScopeStated: "record view " + recRes.View,
+			Count:       Count{Value: 1, Relation: RelationExact},
+			Receipt:     Receipt{Tool: ToolName},
+		}, nil
+	}
 	if req.History != nil {
+		if req.Window != nil {
+			return nil, &ErrWindowInvalid{Field: "window", Reason: "window cannot be combined with history"}
+		}
 		return s.history(ctx, req)
+	}
+	if req.Window != nil {
+		if err := ValidateWindowRequest(req); err != nil {
+			return nil, err
+		}
+	}
+	if reachSelector.MatchString(req.Query) {
+		return answerReach(ctx, req)
 	}
 	if err := validateQuery(req.Query); err != nil {
 		return nil, err
@@ -74,11 +145,19 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 	}
 
 	limit := req.Limit
-	if limit <= 0 {
-		limit = DefaultLimit
-	}
-	if limit > MaxLimit {
-		limit = MaxLimit
+	if req.ExportMode {
+		if limit <= 0 {
+			limit = ExportMaxHits
+		} else if limit > ExportMaxHits {
+			limit = ExportMaxHits
+		}
+	} else {
+		if limit <= 0 {
+			limit = DefaultLimit
+		}
+		if limit > MaxLimit {
+			limit = MaxLimit
+		}
 	}
 
 	plan, err := search.CompileQuery(strings.TrimSpace(req.Query), s.compileContext(scope))
@@ -115,7 +194,7 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 		out.Resolution = ResolutionExecutorDegraded
 		out.NextAction = "The index did not fully answer. Do not read this as absence — retry, or ask the leg that would know."
 		var bodyIssues []string
-		out.Hits, bodyIssues = s.decorate(ctx, req.Caller, scope, live)
+		out.Hits, bodyIssues = s.decorateWithOptions(ctx, req.Caller, scope, live, req.ExportMode)
 		out.Issues = append(out.Issues, bodyIssues...)
 		out.Count = Count{Value: len(out.Hits), Relation: RelationAtLeast}
 		out.Receipt = receiptFor(req, scope, len(out.Hits), bodyBytes(out.Hits), true)
@@ -129,11 +208,14 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 			live = ledgerHits
 		}
 	}
+	if req.Window != nil {
+		return s.executeWindow(ctx, req, scope, out, live, removed)
+	}
 	if len(live) == 0 {
 		return s.emptyResult(ctx, req, scope, out, removed)
 	}
 
-	hits, bodyIssues := s.decorate(ctx, req.Caller, scope, live)
+	hits, bodyIssues := s.decorateWithOptions(ctx, req.Caller, scope, live, req.ExportMode)
 	out.Resolution = ResolutionMatched
 	out.Hits = hits
 	out.Count = Count{Value: len(hits), Relation: relationFor(truncated)}

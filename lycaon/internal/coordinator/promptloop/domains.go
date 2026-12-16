@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -94,6 +95,7 @@ type ToolsDeps struct {
 	// ProgramReach freezes which native programs and modes a model turn admits.
 	ProgramReach                func(ctx context.Context, profileID, surfaceID string) *toolreach.ProgramTable
 	Invocations                 invocation.Recorder
+	InvocationOutcomes          *invocation.OutcomeStore
 	VisualStore                 visual.Store
 	AgentPresence               *agentpresence.Tracker
 	DesignateProjectCover       func(ctx context.Context, projectID, rootSessionID, artifactID string) error
@@ -109,7 +111,15 @@ type ToolsDeps struct {
 	HeldCallBudget              time.Duration
 	CommitProgramObservation    func(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string) (string, error)
 	CommitEvidenceToolResult    func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (handle string, patchedContent string, err error)
+	ResolveEvidenceHandleFull   func(ctx context.Context, sessionID, handle, expectedSHA256 string, expectedBytes int64) bool
 	RecordSourceRunEvidence     func(ctx context.Context, sessionID string, sess *api.Session, toolName string, run tools.SourceRunCapture)
+	OutputViews                 OutputViewPublisher
+}
+
+// OutputViewPublisher commits and materializes shortened tool-result views
+// under a session's @output/results/<host-id>/body.{txt,json} namespace.
+type OutputViewPublisher interface {
+	Publish(ctx context.Context, req outputviews.PublishRequest) (outputviews.View, error)
 }
 
 type CloseoutDeps struct {

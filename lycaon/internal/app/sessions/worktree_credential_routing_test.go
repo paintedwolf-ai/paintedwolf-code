@@ -238,8 +238,8 @@ func wireSiblingSearchTest(t *testing.T, f *programtest.Fixture, files *credenti
 		natives := map[string]command.NativeOperation{}
 		for _, name := range s.Commands() {
 			tool, _ := s.Operation(name)
-			natives[name] = command.NativeOperation{Tool: tool, Prepare: func(_ context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-				prepared, prepErr := s.Prepare(paths, dispatch, request)
+			natives[name] = command.NativeOperation{Tool: tool, Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+				prepared, prepErr := s.Prepare(ctx, paths, dispatch, request)
 				if prepErr != nil {
 					return command.NativePrepared{}, prepErr
 				}

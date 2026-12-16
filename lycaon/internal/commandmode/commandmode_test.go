@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -15,6 +16,24 @@ func TestEveryMultiModeCatalogCommandHasExplicitModeAndUnrecognizedFailsClosed(t
 		if len(spec.Effects) < 2 {
 			continue
 		}
+		if spec.Name == "sqlite3" {
+			for _, sample := range []struct {
+				words []string
+				mode  string
+			}{
+				{[]string{"sqlite3", "root.db"}, "session"},
+				{[]string{"sqlite3", "-readonly", "root.db"}, "query"},
+			} {
+				got, ok := Resolve(t.Context(), sample.words)
+				if !ok || got.Mode != sample.mode || got.ReadOnlyMode != "query" {
+					t.Fatalf("%v = %+v, %v", sample.words, got, ok)
+				}
+			}
+			if _, ok := Resolve(t.Context(), []string{"sqlite3"}); ok {
+				t.Fatal("missing database selected a mode")
+			}
+			continue
+		}
 		if spec.Name == "sed" {
 			got, ok := Resolve(t.Context(), []string{"sed", "p", "file.txt"})
 			if !ok || got.Mode != "stream-script" {
@@ -23,6 +42,27 @@ func TestEveryMultiModeCatalogCommandHasExplicitModeAndUnrecognizedFailsClosed(t
 			gotW, okW := Resolve(t.Context(), []string{"sed", "w out", "file.txt"})
 			if !okW || gotW.Mode != "w-command" {
 				t.Fatalf("sed 'w out' = %+v, %v", gotW, okW)
+			}
+			continue
+		}
+		if spec.Name == "fzf" {
+			// Unknown defaults withhold read-only reach (never advertising empty mode as selected).
+			if got, ok := Resolve(t.Context(), []string{"fzf", "-f", "alpha"}); ok || got.Mode != "" {
+				t.Fatalf("fzf -f alpha with unknown defaults = %+v, %v; want unresolved", got, ok)
+			}
+			// Explicit effect argv resolves to "effect".
+			if gotE, okE := Resolve(t.Context(), []string{"fzf", "--preview", "cat"}); !okE || gotE.Mode != "effect" {
+				t.Fatalf("fzf --preview cat = %+v, %v; want effect", gotE, okE)
+			}
+			// Trusted invocation env resolves read-only, interactive, and effect modes cleanly.
+			if c, err := ClassifyFzfInvocation([]string{"fzf", "-f", "alpha"}, map[string]string{}, nil, true); err != nil || !c.Known || c.Mode != FzfModeReadOnly {
+				t.Fatalf("trusted filter = %+v, %v", c, err)
+			}
+			if c, err := ClassifyFzfInvocation([]string{"fzf"}, map[string]string{}, nil, true); err != nil || !c.Known || c.Mode != FzfModeInteractive {
+				t.Fatalf("trusted interactive = %+v, %v", c, err)
+			}
+			if c, err := ClassifyFzfInvocation([]string{"fzf", "--history", "h"}, map[string]string{}, nil, true); err != nil || !c.Known || c.Mode != FzfModeEffect {
+				t.Fatalf("trusted effect = %+v, %v", c, err)
 			}
 			continue
 		}
@@ -122,5 +162,120 @@ func TestPythonEffectModeUsesDeclaredAuthority(t *testing.T) {
 		if mode, ok := SelectPythonMode(spec, readOnly); ok || mode != "" {
 			t.Errorf("pytest readOnly=%t accepted undeclared mode (%q, %t)", readOnly, mode, ok)
 		}
+	}
+}
+
+func TestSelectSedModeManagedSecretReferences(t *testing.T) {
+	completeRef := secretmatch.ReferenceToken("11111111-1111-1111-1111-111111111111")
+	malformedRef := completeRef[:len(completeRef)-4] + "ZZZZ"
+	if !secretmatch.ContainsReferenceToken(completeRef) {
+		t.Fatalf("completeRef precondition failed")
+	}
+	if secretmatch.ContainsReferenceToken(malformedRef) || !secretmatch.ContainsMalformedReferenceToken(malformedRef) {
+		t.Fatalf("malformedRef precondition failed")
+	}
+
+	spec := loadCatalogLookup().specs["sed"]
+	binder := commandprogram.CatalogBinder{}
+
+	cases := []struct {
+		name     string
+		words    []string
+		wantMode string
+		wantOK   bool
+	}{
+		{
+			name:     "positional_complete_ref_in_place",
+			words:    []string{"sed", "-i", "s|^KEY=old$|KEY=" + completeRef + "|", "app.env"},
+			wantMode: "-i",
+			wantOK:   true,
+		},
+		{
+			name:     "positional_complete_ref_without_in_place",
+			words:    []string{"sed", "s|^KEY=old$|KEY=" + completeRef + "|", "app.env"},
+			wantMode: "",
+			wantOK:   false,
+		},
+		{
+			name:     "positional_malformed_ref_in_place",
+			words:    []string{"sed", "-i", "s|^KEY=old$|KEY=" + malformedRef + "|", "app.env"},
+			wantMode: "-i",
+			wantOK:   true,
+		},
+		{
+			name:     "positional_malformed_ref_without_in_place",
+			words:    []string{"sed", "s|^KEY=old$|KEY=" + malformedRef + "|", "app.env"},
+			wantMode: "",
+			wantOK:   false,
+		},
+		{
+			name:     "option_e_complete_ref_in_place",
+			words:    []string{"sed", "-i", "-e", "s|^KEY=old$|KEY=" + completeRef + "|", "app.env"},
+			wantMode: "-i",
+			wantOK:   true,
+		},
+		{
+			name:     "option_e_complete_ref_without_in_place",
+			words:    []string{"sed", "-e", "s|^KEY=old$|KEY=" + completeRef + "|", "app.env"},
+			wantMode: "",
+			wantOK:   false,
+		},
+		{
+			name:     "option_e_malformed_ref_in_place",
+			words:    []string{"sed", "-i", "-e", "s|^KEY=old$|KEY=" + malformedRef + "|", "app.env"},
+			wantMode: "-i",
+			wantOK:   true,
+		},
+		{
+			name:     "option_e_malformed_ref_without_in_place",
+			words:    []string{"sed", "-e", "s|^KEY=old$|KEY=" + malformedRef + "|", "app.env"},
+			wantMode: "",
+			wantOK:   false,
+		},
+		{
+			name:     "nonsecret_positional_in_place_control",
+			words:    []string{"sed", "-i", "s/old/new/", "app.env"},
+			wantMode: "-i",
+			wantOK:   true,
+		},
+		{
+			name:     "nonsecret_positional_stream_control",
+			words:    []string{"sed", "s/old/new/", "app.env"},
+			wantMode: "stream-script",
+			wantOK:   true,
+		},
+		{
+			name:     "nonsecret_option_e_stream_control",
+			words:    []string{"sed", "-e", "s/old/new/", "app.env"},
+			wantMode: "stream-script",
+			wantOK:   true,
+		},
+		{
+			name:     "nonsecret_option_e_in_place_control",
+			words:    []string{"sed", "-i", "-e", "s/old/new/", "app.env"},
+			wantMode: "-i",
+			wantOK:   true,
+		},
+		{
+			name:     "nonsecret_option_e_w_command_control",
+			words:    []string{"sed", "-e", "w out.txt", "app.env"},
+			wantMode: "w-command",
+			wantOK:   true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fields := make(commandprogram.Fields, len(tc.words))
+			for i, w := range tc.words {
+				fields[i] = commandprogram.Field{Value: w}
+			}
+			bound, err := binder.Bind(spec, fields)
+			testutil.FailErr(t, "Bind", err)
+			mode, ok := SelectSedMode(t.Context(), bound)
+			if mode != tc.wantMode || ok != tc.wantOK {
+				t.Fatalf("SelectSedMode(%q) = (%q, %v), want (%q, %v)", tc.name, mode, ok, tc.wantMode, tc.wantOK)
+			}
+		})
 	}
 }

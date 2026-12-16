@@ -2,17 +2,20 @@ package toolhost
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -49,8 +52,49 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 		})
 	}
 	if scratchDir := strings.TrimSpace(tc.Host.SessionScratchDir); scratchDir != "" {
+		cleanScratch := filepath.Clean(scratchDir)
+		metaDir := strings.TrimSpace(tc.Host.SessionScratchExportMetaDir)
+		sessionID := strings.TrimSpace(tc.Identity.SessionID)
+		scratchExport := tc.Host.ScratchExport
+		out := tc.Effects.Out
 		roots = append(roots, pythondocuments.HostRootConfig{
-			ID: projectroot.VirtualScratchLabel, Dir: filepath.Clean(scratchDir), ReadOnly: readOnly,
+			ID: projectroot.VirtualScratchLabel, Dir: cleanScratch, ReadOnly: readOnly,
+			AdmitPath: func(readCtx context.Context, rel string, write, directory bool) error {
+				if write || directory || strings.TrimSpace(rel) == "" {
+					return nil
+				}
+				evidence.ReportContentFlow(readCtx, evidence.ContentFlow{
+					Source: filepath.Join(cleanScratch, filepath.FromSlash(rel)),
+				})
+				if scratchExport == nil || metaDir == "" || sessionID == "" {
+					return nil
+				}
+				assessment, err := scratchExport.Inspect(metaDir, cleanScratch, sessionID, rel, true)
+				if err != nil {
+					return err
+				}
+				isExternal := (assessment.Found || assessment.PendingIntent) &&
+					(assessment.ExternalUntrusted ||
+						assessment.Custody == scratchexport.CustodyExternal ||
+						assessment.Custody == scratchexport.CustodyMixed ||
+						assessment.PendingIntent)
+				if isExternal && out != nil && strings.TrimSpace(out.RetrievedFrom) == "" {
+					if len(assessment.SourceURLs) > 0 {
+						out.RetrievedFrom = assessment.SourceURLs[0]
+					} else {
+						sourceTool := strings.TrimSpace(assessment.Record.SourceTool)
+						if sourceTool == "" {
+							sourceTool = "unknown"
+						}
+						custody := string(assessment.Custody)
+						if custody == "" {
+							custody = string(scratchexport.CustodyExternal)
+						}
+						out.RetrievedFrom = fmt.Sprintf("scratch-export:%s:%s", sourceTool, custody)
+					}
+				}
+				return nil
+			},
 		})
 		specs = append(specs, pythondocuments.RootSpec{
 			ID: projectroot.VirtualScratchLabel, Label: projectroot.VirtualScratchLabel, ReadOnly: readOnly,
@@ -74,17 +118,15 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 func buildPythonFolderEnv(tc tools.ToolContext) map[string]string {
 	env := make(map[string]string, len(tc.Source.Roots)+2)
 	for _, root := range tc.Source.Roots {
-		if root.Outside || root.Path == "" || root.ID == "" || root.Variable == "" {
-			continue
-		}
-		if confine.PathObservationRestricted(root.Path) {
+		key := root.PythonVariable()
+		if key == "" {
 			continue
 		}
 		label := root.Label
 		if label == "" {
 			label = root.ID
 		}
-		env[root.Variable] = pythonruntime.DefaultGuestWorkspaceMount + "/@" + label
+		env[key] = pythonruntime.DefaultGuestWorkspaceMount + "/@" + label
 	}
 	if strings.TrimSpace(tc.Host.SessionScratchDir) != "" {
 		env[projectroot.VirtualScratchLabel] = pythonruntime.DefaultGuestWorkspaceMount + "/@" + projectroot.VirtualScratchLabel
@@ -243,7 +285,7 @@ func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Bounda
 	// Runtime settlement may outlive the guest context. Keep the call's frozen
 	// profile, document policy and turn scope when publishing its staged changes.
 	authorityCtx = context.WithoutCancel(authorityCtx)
-	if len(boundary.ReadGlobsForProfile(authorityCtx, profile)) != 0 {
+	if boundary.ReadScopeRestricted(authorityCtx, profile) {
 		config.AdmitListLink = func(rel string) error {
 			return boundary.AssertReadGlobs(authorityCtx, filepath.ToSlash(filepath.Join(scopePrefix, rel)), profile)
 		}

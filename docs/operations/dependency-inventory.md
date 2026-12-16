@@ -21,17 +21,13 @@ Pinned values are read from the tree when this page is generated. Upstream value
 
 Critical- and high-urgency entries whose pinned version trails the upstream snapshot.
 
-* **`isomorphic-dompurify`** (critical): `4.9.0` → `4.10.0`
-* **`dompurify` · via `isomorphic-dompurify`** (critical): `3.5.0` → `3.5.1`
 * **`filippo.io/age`** (critical): `v1.3.2` → `v1.4.0`
 * **`tauri`** (critical): `2.12.7` → `2.13.0`
 * **`tauri-build` · build** (critical): `2.7.6` → `2.8.0`
 * **Opengrep** (high): `1.30.0+paintedwolf.40` → `2.1.0`
-* **Tesseract OCR engine (Linux)** (high): `5.5.3+paintedwolf.1` → `5.5.5`
 * **Document core** (high): `0.27.4` → `0.28.2`
 * **`third_party/go-nfs`** (high): `v0.0.4` → `v0.1.0`
 * **`marked`** (high): `18.3.0` → `18.4.0`
-* **`undici` · override** (high): `8.13.1` → `8.14.1`
 * **`yjs`** (high): `13.6.32` → `13.6.33`
 * **`github.com/aws/aws-sdk-go-v2`** (high): `v1.48.1` → `v1.49.0`
 * **`github.com/aws/aws-sdk-go-v2/config`** (high): `v1.33.22` → `v1.33.26`
@@ -81,8 +77,8 @@ An entry counts as high urgency when rated Critical or High, and as high frictio
 
 | Quadrant | Stance | Entries |
 |---|---|---|
-| **High urgency, high friction** | Planned precision updates. Watch upstream advisories continuously. Run each update as an isolated task with full cross-platform regression testing. | 7 |
-| **High urgency, low or moderate friction** | Fast-follow. The nightly `lint:vuln:fresh` run, Dependabot, and the behind-upstream list surface these; take patches promptly. | 45 |
+| **High urgency, high friction** | Planned precision updates. Watch upstream advisories continuously. Run each update as an isolated task with full cross-platform regression testing. | 8 |
+| **High urgency, low or moderate friction** | Fast-follow. The nightly `lint:vuln:fresh` run, Dependabot, and the behind-upstream list surface these; take patches promptly. | 44 |
 | **Low or moderate urgency, high friction** | Deliberate upgrades only. Do not chase releases. Upgrade when a defect, required feature, or security fix calls for it. | 16 |
 | **Low or moderate urgency, low or moderate friction** | Opportunistic maintenance during routine windows. | 69 |
 
@@ -105,6 +101,7 @@ Held packages, restricted update policies, and high-friction upgrades, even when
 | `overlayscrollbars` | `2.16.0` + local patch | `2.17.1` | **Low** | **High** | Held | Themed scrollbar chrome. |
 | `typescript` · dev | `6.0.3` | `7.0.2` | **Moderate** | **High** | No majors | TypeScript 7 is the native compiler port. `typescript-eslint` and the Solid toolchain must support it first; plan it as dedicated work. |
 | `yjs` | `13.6.32` | `13.6.33` | **High** | **High** | Held | Den's replica of the editor document. Must stay update-compatible with the host's `yrs`; bump both together and test end to end against the WASM core. |
+| `modernc.org/sqlite` | `v1.63.0` → `../third_party/sqlite` | `v1.64.0` | **High** | **High** |  | **Urgency:** This pure Go driver serves session storage, ledgers, history and untrusted workspace SQL. FTS5 is built in.<br>**Friction:** Reapply and review [the driver patch](../../third_party/README.md#sqlite-driver) at every upgrade. Verify workspace SQL limits and ordinary connection behavior alongside randomized lifecycle properties in `./task test:integration` and `./task test:stress`. |
 | Charm v2 (`charm.land/bubbletea/v2`, `charm.land/bubbles/v2`) | — | bubbletea `v2.2.0`<br>bubbles `v2.2.2` | **Low** | **High** | — | New import paths and a breaking redesign. Migrate the whole log browser at once, and only when it is scheduled. |
 | `objc2` · macOS | `0.6.5` | current | **Moderate** | **High** |  | Cocoa, WebKit, LocalAuthentication, and notification bindings. Treat 0.x minor bumps as breaking. |
 | `objc2-app-kit` · macOS | `0.3.2` | current | **Moderate** | **High** |  |  |
@@ -130,7 +127,7 @@ Policy files retain every declared entry, package rating, rationale, and verific
 | Development, build, and verification tools | 10 | [Policy](../../dependencies/sections/tools.yaml) | Declared pin sources in policy |
 | Vendored catalogs, datasets, and specifications | 7 | [Policy](../../dependencies/sections/vendored.yaml) | Declared pin sources in policy |
 | Frontend packages (`lycaon-den`) | 71 | [Policy](../../dependencies/sections/frontend.yaml) | [Manifest](../../lycaon-den/package.json) · [Lockfile](../../lycaon-den/bun.lock) |
-| Backend Go modules (`lycaon`) | 85 | [Policy](../../dependencies/sections/backend-go.yaml) | [Manifest](../../lycaon/go.mod) |
+| Backend Go modules (`lycaon`) | 86 | [Policy](../../dependencies/sections/backend-go.yaml) | [Manifest](../../lycaon/go.mod) |
 | Tauri shell crates (`lycaon-den/src-tauri`) | 46 | [Policy](../../dependencies/sections/tauri.yaml) | [Manifest](../../lycaon-den/src-tauri/Cargo.toml) · [Lockfile](../../lycaon-den/src-tauri/Cargo.lock) |
 | Bialy decision engine crates (`lycaon/internal/decide/native`) | 10 | [Policy](../../dependencies/sections/decision-engine.yaml) | [Manifest](../../lycaon/internal/decide/native/Cargo.toml) · [Lockfile](../../lycaon/internal/decide/native/Cargo.lock) |
 | Document core crates (`lycaon/internal/documentcore/native`) | 4 | [Policy](../../dependencies/sections/document-core.yaml) | [Manifest](../../lycaon/internal/documentcore/native/Cargo.toml) · [Lockfile](../../lycaon/internal/documentcore/native/Cargo.lock) |

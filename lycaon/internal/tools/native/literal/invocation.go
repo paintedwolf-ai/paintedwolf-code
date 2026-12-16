@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"sync"
 	"syscall"
 
@@ -19,18 +18,19 @@ import (
 
 // invocation is one utility run: its bound argv, streams and pins.
 type invocation struct {
-	ctx     context.Context
-	owners  *Owners
-	tc      tools.ToolContext
-	paths   *projectpaths.ProgramPaths
-	request commandprogram.OperationRequest
-	spec    toolcontract.CommandSpecification
-	argv    commandprogram.BoundArgv
-	closers []io.Closer
-	input   io.Reader
-	stderr  io.Writer
-	out     *output
-	status  int
+	ctx      context.Context
+	owners   *Owners
+	tc       tools.ToolContext
+	paths    *projectpaths.ProgramPaths
+	request  commandprogram.OperationRequest
+	spec     toolcontract.CommandSpecification
+	argv     commandprogram.BoundArgv
+	listings databaseListings
+	closers  []io.Closer
+	input    io.Reader
+	stderr   io.Writer
+	out      *output
+	status   int
 	// comparison marks diff's and cmp's complete status-one result as
 	// publishable.
 	comparison    bool
@@ -59,7 +59,7 @@ func (inv *invocation) closeInputs() {
 }
 
 func newInvocation(ctx context.Context, p Prepared, tc tools.ToolContext, streams commandprogram.Streams) *invocation {
-	inv := &invocation{ctx: ctx, owners: p.owners, tc: tc, paths: p.paths, request: p.request, spec: p.spec, argv: p.Argv, input: streams.Input, stderr: streams.Error}
+	inv := &invocation{ctx: ctx, owners: p.owners, tc: tc, paths: p.paths, request: p.request, spec: p.spec, argv: p.Argv, listings: p.listings, input: streams.Input, stderr: streams.Error}
 	if inv.input == nil {
 		inv.input = commandprogram.NullInput()
 	}
@@ -117,15 +117,6 @@ func (inv *invocation) usage(word, reason string) error {
 	return &toolrejection.ToolReject{Code: "COMMAND_OPERAND_INVALID", Data: map[string]any{
 		"command": inv.name(), "word": word, "expected": reason, "reason": reason, "expected_form": inv.spec.Argv,
 	}}
-}
-
-// pinOpened records the published revision of a file a domain owner opens.
-func (inv *invocation) pinOpened(resolved projectpaths.Resolved, file *os.File) error {
-	revision, ok, err := inv.owners.Revisions.PinOpened(inv.ctx, resolved, file)
-	if err != nil || !ok {
-		return err
-	}
-	return inv.recordPin(revision)
 }
 
 // platformUnavailable refuses metadata this platform cannot observe; it never

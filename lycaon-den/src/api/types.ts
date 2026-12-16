@@ -489,6 +489,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sessions/{id}/archives": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inspect or approve a scoped database export, import or checkpoint restoration */
+        post: operations["reviewSessionDatabaseArchive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{id}/investigations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find committed tables eligible for a worker handoff */
+        get: operations["listSessionInvestigations"];
+        put?: never;
+        /** Copy one reviewed investigation into a new table */
+        post: operations["transferSessionInvestigation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sessions/{id}/rewind": {
         parameters: {
             query?: never;
@@ -785,6 +820,40 @@ export interface paths {
         get: operations["getSessionProgress"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{id}/databases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List authorized chat database metadata and source preview dispositions */
+        get: operations["listSessionDatabases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{id}/databases/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inspect, explicitly apply or cancel one source edit proposal by digest */
+        post: operations["reviewSessionDatabase"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6016,6 +6085,69 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        InvestigationOffer: {
+            owner: string;
+            digest: string;
+            worker: string;
+            table: string;
+            adopt: boolean;
+            /** Format: int64 */
+            source_generation: number;
+            /** Format: int64 */
+            destination_generation: number;
+            partial: boolean;
+        };
+        InvestigationOptions: {
+            next_cursor?: string;
+            offers: components["schemas"]["InvestigationOffer"][];
+        };
+        InvestigationTransfer: {
+            /** @enum {string} */
+            action: "copy" | "check";
+            /** Format: uuid */
+            root_id: string;
+            adopt: boolean;
+            /** Format: uuid */
+            operation_id: string;
+            owner: string;
+            digest: string;
+            destination: string;
+        };
+        InvestigationReceipt: {
+            /** Format: int64 */
+            generation: number;
+            partial: boolean;
+        };
+        DatabaseArchiveRequest: {
+            /** @enum {string} */
+            action: "export" | "import" | "restore";
+            /** @enum {string} */
+            mode: "inspect" | "apply" | "check";
+            /** Format: uuid */
+            root_id: string;
+            /** Format: int64 */
+            generation: number;
+            /** Format: uuid */
+            operation_id: string;
+            table: string;
+            digest: string;
+            /** @description Base64 of the approved SQLite file for import */
+            image: string;
+        };
+        DatabaseArchiveResult: {
+            /** Format: int64 */
+            generation: number;
+            /** Format: int64 */
+            source_generation: number;
+            digest: string;
+            tables: string[];
+            sources: string[];
+            /** Format: int64 */
+            replaced_rows: number;
+            partial: boolean;
+            /** @description Base64 SQLite image only on approved export */
+            image: string;
+        };
         /** @description A human who acts on this host. Durable authorship names a person by id; the window or tab they used is a separate client id. */
         Person: {
             /** Format: uuid */
@@ -6994,60 +7126,6 @@ export interface components {
         };
         DenPerfEventsRequest: {
             events: components["schemas"]["DenPerfEvent"][];
-        };
-        SummarizeAnchor: {
-            /** @description Minted summarize#N handle after tool completion */
-            handle?: string;
-            path: string;
-            line: number;
-            /** @description Verbatim line the anchor cites */
-            excerpt: string;
-        };
-        SummarizeNextAction: {
-            tool: string;
-            /** @description Arguments accepted directly by the named tool */
-            args: {
-                /** @description Complete portable command program for an inspection action */
-                command?: string;
-                path?: string;
-                paths?: string[];
-                task?: string;
-                pattern?: string;
-                cursor?: string;
-                offset?: number;
-                limit?: number;
-            };
-            /** @enum {string} */
-            kind: "inspect" | "continue";
-            reason: string;
-        };
-        SummarizeResponse: {
-            task: string;
-            coverage: components["schemas"]["SummarizeCoverage"];
-            pack: components["schemas"]["SummarizePack"];
-            anchors?: components["schemas"]["SummarizeAnchor"][];
-            /** @description Concrete follow-up tool calls — what to do next */
-            next_actions?: components["schemas"]["SummarizeNextAction"][];
-            sources_touched?: string[];
-            /** @description Gather-phase report (operator visibility) */
-            gather?: {
-                /** @description inline | repo | hybrid */
-                mode?: string;
-                path?: string;
-                paths?: string[];
-                pattern?: string;
-                candidates?: number;
-                bytes?: number;
-                /** @description Pattern-matching lines examined when pattern is set */
-                match_count?: number;
-                /** @description First grep hit lines when pattern is set — verbatim path/line/content so agents can verify RE2 matches before trusting the pack. */
-                sample_matches?: {
-                    path: string;
-                    line: number;
-                    /** @description Verbatim matched line (may be truncated when very long) */
-                    content: string;
-                }[];
-            };
         };
         TokenTotals: {
             /** @description Reported cache-read input tokens, included in prompt. */
@@ -9326,6 +9404,52 @@ export interface components {
         ArtifactListFacets: {
             /** @description Producer session IDs for live artifacts in the project, newest first. */
             session_ids: string[];
+        };
+        SessionDatabases: {
+            entries: components["schemas"]["SessionDatabase"][];
+        };
+        SessionDatabase: {
+            /** Format: uuid */
+            root_id: string;
+            label: string;
+            name: string;
+            /** Format: int64 */
+            generation: number;
+            /** Format: int64 */
+            bytes: number;
+            last_commit: string;
+            partial: boolean;
+            read_only: boolean;
+            plans: components["schemas"]["DatabasePlan"][];
+        };
+        DatabaseImpact: {
+            table: string;
+            effect: string;
+            /** Format: int64 */
+            existing_rows: number;
+        };
+        DatabasePlan: {
+            proposal_id: string;
+            digest: string;
+            operation: string;
+            state: string;
+            files: number;
+            reason: string;
+            /** Format: int64 */
+            generation: number;
+            parameter_count: number;
+            impacts: components["schemas"]["DatabaseImpact"][];
+        };
+        DatabaseReviewRequest: {
+            /** Format: uuid */
+            root_id: string;
+            proposal_id: string;
+            digest: string;
+            action: string;
+        };
+        DatabaseReviewResult: {
+            plan: components["schemas"]["DatabasePlan"];
+            changes: components["schemas"]["ApprovalFileChange"][];
         };
         ArtifactListResponse: {
             artifacts: components["schemas"]["ArtifactListItem"][];
@@ -12666,6 +12790,8 @@ export interface components {
         };
         ToolFeedback: {
             code: string;
+            /** @description The host applied the optional post-invocation advisory budget to this occurrence. Keep its details and subject for host use. The model receives only the budgeted text, which may be empty. */
+            advisory_inline_only?: boolean;
             details?: {
                 [key: string]: unknown;
             };
@@ -12946,7 +13072,7 @@ export interface components {
             /** @description Author's allowed-tools frontmatter. Shown so a skill that declares tool limits reads honestly; this host never honors it as a permission. */
             allowed_tools?: string;
         };
-        /** @description A background handle the tool returned instead of an exit: a command job, or a read-only call that outlived its foreground wait and keeps running. The calling agent polls a command with command_output and a held call with held_result, and can sleep on either with wait(conditions=[{"kind":"process_done"}]); Den binds its chicklet to the session process mirror through the handle. */
+        /** @description A command job or read-only call that outlived its foreground wait. The caller uses the job.output record view of recall with handle and cursor for a command, or held.call with handle for a held call. Both support the process_done condition of wait. Den uses the handle to connect the tool card to the session process mirror. */
         ToolProcessHandle: {
             /** @description Live background handle, a command job or a held call, to poll, wait on, or stop. */
             handle: string;
@@ -19614,79 +19740,6 @@ export interface components {
              */
             topic: "watch_run.updated";
         };
-        /** @description Indexed coverage and represented material; warming views have unknown totals */
-        SummarizeCoverage: {
-            /** @description warming | ready | failed; omitted for file, pattern, or inline summaries */
-            catalog_state?: string;
-            /** @description Counts describe a completed indexed generation while reconciliation runs */
-            catalog_refreshing?: boolean;
-            complete: boolean;
-            /** Format: int64 */
-            catalog_revision?: number;
-            /** @description Indexed files for directory views */
-            files_total?: number;
-            files_represented?: number;
-            definitions_total?: number;
-            anchors_returned?: number;
-            /** @description Matching files observed across pattern pages */
-            matching_files_observed?: number;
-            /** @description Matching lines observed so far within source read budgets, including prior pattern pages */
-            matches_observed?: number;
-            match_samples_returned?: number;
-            children_total?: number;
-            children_returned?: number;
-            /** @description Cursor used for this view */
-            cursor?: string;
-            /** @description Scope-bound continuation for the next directory or pattern page */
-            next_cursor?: string;
-        };
-        /** @description Tiered briefing material the host assembles deterministically under a token budget. The coordinator synthesizes prose from this pack inline — there is no host-side LLM summary. Anchors and next_actions are derived from this same pack. */
-        SummarizePack: {
-            /** @description Per-source orientation — path, size, language */
-            identity?: {
-                path: string;
-                /** @description file | dir_map | inline */
-                kind: string;
-                line_count?: number;
-                language?: string;
-                outline_source?: string;
-                import_path?: string;
-                log_digest?: string;
-            }[];
-            /** @description Ranked definitions (or directory-map rows) */
-            skeleton?: {
-                path: string;
-                kind: string;
-                name: string;
-                line?: number;
-            }[];
-            /** @description Symbol-anchored source windows (verbatim, line-numbered) */
-            substance?: {
-                path: string;
-                /** @description Evidence handle for this source window */
-                handle?: string;
-                start_line?: number;
-                end_line?: number;
-                symbol?: string;
-                body: string;
-            }[];
-            /** @description One-hop module edges */
-            imports?: {
-                from: string;
-                to: string;
-                /** @description outbound | inbound */
-                kind?: string;
-            }[];
-            call_sites?: {
-                path: string;
-                line?: number;
-                excerpt: string;
-            }[];
-            neighbors?: {
-                path: string;
-                why?: string;
-            }[];
-        };
     };
     responses: {
         /** @description Route exists but does not support the request method */
@@ -20873,6 +20926,105 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    reviewSessionDatabaseArchive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabaseArchiveRequest"];
+            };
+        };
+        responses: {
+            /** @description Review details or final operation result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseArchiveResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listSessionInvestigations: {
+        parameters: {
+            query: {
+                root_id: string;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized parent and worker transfers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvestigationOptions"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            default: components["responses"]["Error"];
+        };
+    };
+    transferSessionInvestigation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvestigationTransfer"];
+            };
+        };
+        responses: {
+            /** @description Committed destination generation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvestigationReceipt"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            429: components["responses"]["TooManyRequests"];
+            default: components["responses"]["Error"];
+        };
+    };
     rewindSession: {
         parameters: {
             query?: never;
@@ -21311,6 +21463,63 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listSessionDatabases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Committed metadata without SQL, query rows or private paths */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionDatabases"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    reviewSessionDatabase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatabaseReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Exact source diff for review or settled disposition */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseReviewResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
             default: components["responses"]["Error"];
         };
     };
@@ -34006,6 +34215,12 @@ export interface operations {
 // ---------------------------------------------------------------------------
 // Flat named exports — call sites import these names directly.
 // ---------------------------------------------------------------------------
+export type InvestigationOffer = components["schemas"]["InvestigationOffer"];
+export type InvestigationOptions = components["schemas"]["InvestigationOptions"];
+export type InvestigationTransfer = components["schemas"]["InvestigationTransfer"];
+export type InvestigationReceipt = components["schemas"]["InvestigationReceipt"];
+export type DatabaseArchiveRequest = components["schemas"]["DatabaseArchiveRequest"];
+export type DatabaseArchiveResult = components["schemas"]["DatabaseArchiveResult"];
 export type Person = components["schemas"]["Person"];
 export type PersonRole = components["schemas"]["PersonRole"];
 export type HostInfo = components["schemas"]["HostInfo"];
@@ -34092,9 +34307,6 @@ export type ProjectCostReport = components["schemas"]["ProjectCostReport"];
 export type ProjectCostSession = components["schemas"]["ProjectCostSession"];
 export type DenPerfEvent = components["schemas"]["DenPerfEvent"];
 export type DenPerfEventsRequest = components["schemas"]["DenPerfEventsRequest"];
-export type SummarizeAnchor = components["schemas"]["SummarizeAnchor"];
-export type SummarizeNextAction = components["schemas"]["SummarizeNextAction"];
-export type SummarizeResponse = components["schemas"]["SummarizeResponse"];
 export type TokenTotals = components["schemas"]["TokenTotals"];
 export type LegStatus = components["schemas"]["LegStatus"];
 export type LogDigest = components["schemas"]["LogDigest"];
@@ -34305,6 +34517,12 @@ export type ExternalAccessDirectScope = components["schemas"]["ExternalAccessDir
 export type ExternalAccessDetection = components["schemas"]["ExternalAccessDetection"];
 export type ArtifactListItem = components["schemas"]["ArtifactListItem"];
 export type ArtifactListFacets = components["schemas"]["ArtifactListFacets"];
+export type SessionDatabases = components["schemas"]["SessionDatabases"];
+export type SessionDatabase = components["schemas"]["SessionDatabase"];
+export type DatabaseImpact = components["schemas"]["DatabaseImpact"];
+export type DatabasePlan = components["schemas"]["DatabasePlan"];
+export type DatabaseReviewRequest = components["schemas"]["DatabaseReviewRequest"];
+export type DatabaseReviewResult = components["schemas"]["DatabaseReviewResult"];
 export type ArtifactListResponse = components["schemas"]["ArtifactListResponse"];
 export type WorkerSummaryStatus = components["schemas"]["WorkerSummaryStatus"];
 export type WorkerBlockerClass = components["schemas"]["WorkerBlockerClass"];
@@ -35250,5 +35468,3 @@ export type SourceViewEvent = components["schemas"]["SourceViewEvent"];
 export type EventEnvelopeSourceView = components["schemas"]["EventEnvelopeSourceView"];
 export type EventEnvelopeWatchUpdated = components["schemas"]["EventEnvelopeWatchUpdated"];
 export type EventEnvelopeWatchRunUpdated = components["schemas"]["EventEnvelopeWatchRunUpdated"];
-export type SummarizeCoverage = components["schemas"]["SummarizeCoverage"];
-export type SummarizePack = components["schemas"]["SummarizePack"];

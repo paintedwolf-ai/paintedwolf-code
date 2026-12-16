@@ -23,8 +23,10 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -49,7 +51,7 @@ type Dependencies struct {
 }
 
 // Build creates the session manager, prompt engine, and crash recovery handlers.
-func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
+func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) {
 	if configdir.IsHarnessChannel() && deps.Providers.Service != nil {
 		preparation, err := harnessfixture.NewPreludeController(deps.Storage.Directory, deps.Storage.Sessions.Transcript)
 		if err != nil {
@@ -73,6 +75,14 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	invocations := invocation.NewSQLRecorder(deps.Storage.Database)
 	invocations.SetRoots(mgr.Workspace.DisplayRoots)
 	mgr.SetInvocationRecorder(invocations)
+	outcomes := invocation.NewOutcomeStore(deps.Storage.Database, deps.Storage.Directory)
+	outcomeAuth := newOutcomeAuthorizer(deps.Storage.Sessions, mgr)
+	mgr.SetInvocationOutcomes(outcomes)
+	mgr.SetInvocationOutcomeAuthorizer(outcomeAuth)
+	mgr.ToolContext.SetScratchExport(scratchexport.NewService(
+		scratchexport.NewSessionQuota(256<<20),
+		invocation.NewScratchExportOutcomeAdapter(outcomes),
+	))
 
 	if deps.RegisterRecovery != nil {
 		if err := deps.RegisterRecovery(bootrecovery.Entry{
@@ -136,6 +146,18 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		}
 		slog.WarnContext(ctx, "session work areas awaiting migration", "error", err)
 	}
+	complete := false
+	defer func() {
+		if !complete {
+			if err := mgr.Workspace.CloseDatabases(); err != nil {
+				buildErr = errors.Join(buildErr, err)
+			}
+		}
+	}()
+	if err := mgr.Workspace.BindDatabases(ctx, folders, deps.Execution.Host.Boundary); err != nil {
+		return nil, fmt.Errorf("restore session database reservations: %w", err)
+	}
+	mgr.Workspace.BindDatabasePython(func() bool { return deps.Execution.Host.Commands.PortablePython().WorkspaceAvailable() }, mgr.ToolContext.DatabasePythonReady)
 	mgr.SetScratchFolders(folders)
 	if deps.Storage.Sessions != nil {
 		deps.Storage.Sessions.SetDataDir(deps.Storage.Directory)
@@ -171,12 +193,63 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		mgr.Runner.History.SetCompactor(compactor)
 	}
 
+	complete = true
 	return &Runtime{
 		Manager:      mgr,
 		Store:        deps.Storage.Sessions,
 		PromptEngine: promptEngine,
 		Invocations:  invocations,
+		Outcomes:     outcomes,
+		OutcomeAuth:  outcomeAuth,
 	}, nil
+}
+
+// newOutcomeAuthorizer builds the production target-aware authorization callback
+// for durable invocation outcomes, capturing one policy engine instance per check.
+func newOutcomeAuthorizer(sessionsStore *store.Repositories, mgr *session.Host) invocation.OutcomeAuthorizer {
+	return func(c context.Context, tuple invocation.OutcomeTuple) error {
+		if sessionsStore == nil || sessionsStore.Sessions == nil ||
+			mgr == nil || mgr.Coordinator == nil || mgr.Coordinator.Guards == nil {
+			return invocation.ErrOutcomeUnauthorized
+		}
+		pol := mgr.Coordinator.Guards.Policy()
+		if pol == nil {
+			return invocation.ErrOutcomeUnauthorized
+		}
+		sess, err := sessionsStore.Sessions.Get(c, tuple.SessionID)
+		if err != nil || sess == nil || sess.ProjectID != tuple.ProjectID {
+			return invocation.ErrOutcomeUnauthorized
+		}
+		target := strings.TrimSpace(tuple.TargetHandle)
+		if target == "" {
+			return invocation.ErrOutcomeUnauthorized
+		}
+		var op string
+		opArgs := map[string]any{}
+		recParams := map[string]any{}
+		switch tuple.ViewName {
+		case "job.output":
+			op = "command_output"
+			opArgs["handle"] = target
+			opArgs["cursor"] = "0"
+			recParams["handle"] = target
+			recParams["cursor"] = "0"
+		case "terminal.output":
+			op = "terminal_read"
+			opArgs["id"] = target
+			recParams["id"] = target
+		default:
+			return invocation.ErrOutcomeUnauthorized
+		}
+		recArgs := map[string]any{"record": map[string]any{"view": tuple.ViewName, "params": recParams}}
+		if err := pol.EvaluateInvoke(c, sess, "recall", recArgs); err != nil {
+			return invocation.ErrOutcomeUnauthorized
+		}
+		if err := pol.EvaluateInvoke(c, sess, op, opArgs); err != nil {
+			return invocation.ErrOutcomeUnauthorized
+		}
+		return nil
+	}
 }
 
 func wireSessionToolSources(mgr *session.Host, host *toolhost.Runtime, hostResources *hostresources.Service) {

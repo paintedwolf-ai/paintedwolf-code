@@ -42,7 +42,7 @@ func TestCommandSurfaceRejectsRenderGuidance(t *testing.T) {
 			reject: &toolrejection.ToolReject{Code: "COMMAND_IN_FLIGHT", Data: map[string]any{
 				"handles": []string{"command-1"}, "handles_text": "command-1",
 			}},
-			want: []string{"command-1", "command_output"},
+			want: []string{"command-1", "job.output"},
 		},
 		{
 			tool: "command",
@@ -81,7 +81,7 @@ func TestCommandSurfaceRejectsRenderGuidance(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.reject.Code, func(t *testing.T) {
-			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{tc.tool, "command_output", "command_stop"}))
+			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{tc.tool, "recall", "command_stop"}).WithRecallViews(map[string]bool{"job.output": true}))
 			err := bp.RejectObservation(ctx, tc.tool, "implement", map[string]any{}, tc.reject)
 			if err == nil {
 				t.Fatalf("%s produced no Decision — the agent would receive the bare code", tc.reject.Code)
@@ -170,31 +170,57 @@ func TestSandboxCapabilityRejectsRenderGuidance(t *testing.T) {
 
 func TestDuplicateCommandRecoveryRequiresOfferedControlsAndObservedExit(t *testing.T) {
 	bp := stockBlockPlane(t)
+	recallModes := []struct {
+		name     string
+		offer    bool
+		grantJob bool
+	}{
+		{name: "no_recall", offer: false, grantJob: false},
+		{name: "recall_withheld_job_output", offer: true, grantJob: false},
+		{name: "recall_granted_job_output", offer: true, grantJob: true},
+	}
 	for _, tool := range []string{"command", "verify"} {
-		for offered := 0; offered < 4; offered++ {
-			names := []string{}
-			if offered&1 != 0 {
-				names = append(names, "command_output")
-			}
-			if offered&2 != 0 {
-				names = append(names, "command_stop")
-			}
-			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
-			err := bp.RejectObservation(ctx, tool, "implement", nil, &toolrejection.ToolReject{
-				Code: "COMMAND_DUPLICATE_RUNNING", Data: map[string]any{"handles_text": "command-1", "can_command_output": true, "can_command_stop": true},
-			})
-			if err == nil {
-				t.Fatal("duplicate command was not rejected")
-			}
-			text := err.Error()
-			for i, name := range []string{"command_output", "command_stop"} {
-				if strings.Contains(text, "`"+name+"(") != (offered&(1<<i) != 0) {
-					t.Errorf("%s offered=%v: %s", name, names, text)
+		for _, rm := range recallModes {
+			for _, offerStop := range []bool{false, true} {
+				names := []string{}
+				if rm.offer {
+					names = append(names, "recall")
 				}
-			}
-			for _, required := range []string{"command-1"} {
-				if !strings.Contains(text, required) {
-					t.Errorf("missing %q: %s", required, text)
+				if offerStop {
+					names = append(names, "command_stop")
+				}
+				reach := toolreach.Offered(names)
+				if rm.offer {
+					views := map[string]bool{}
+					if rm.grantJob {
+						views["job.output"] = true
+					}
+					reach = reach.WithRecallViews(views)
+				}
+				ctx := toolreach.WithRequest(t.Context(), reach)
+				err := bp.RejectObservation(ctx, tool, "implement", nil, &toolrejection.ToolReject{
+					Code: "COMMAND_DUPLICATE_RUNNING", Data: map[string]any{"handles_text": "command-1"},
+				})
+				if err == nil {
+					t.Fatal("duplicate command was not rejected")
+				}
+				text := err.Error()
+				if strings.Contains(text, "command_output") {
+					t.Errorf("retired command_output rendered for %s/%s/stop=%v: %s", tool, rm.name, offerStop, text)
+				}
+				if strings.Contains(text, "job.output") != rm.grantJob {
+					t.Errorf("job.output for %s/%s/stop=%v: %s", tool, rm.name, offerStop, text)
+				}
+				if !rm.grantJob && !strings.Contains(text, "Wait for the existing job's observed exit.") {
+					t.Errorf("missing unavailable/withheld fallback for %s/%s/stop=%v: %s", tool, rm.name, offerStop, text)
+				}
+				if strings.Contains(text, "`command_stop(") != offerStop {
+					t.Errorf("command_stop for %s/%s/stop=%v: %s", tool, rm.name, offerStop, text)
+				}
+				for _, required := range []string{"command-1", "does not establish exit"} {
+					if !strings.Contains(text, required) {
+						t.Errorf("missing %q for %s/%s/stop=%v: %s", required, tool, rm.name, offerStop, text)
+					}
 				}
 			}
 		}

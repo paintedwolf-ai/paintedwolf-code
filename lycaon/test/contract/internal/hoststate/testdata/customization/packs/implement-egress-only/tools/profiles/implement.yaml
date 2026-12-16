@@ -19,7 +19,6 @@ tools:
   complete_leg: sticky
   skills_read: sticky
   terminal_snapshot: sticky
-  command_output: sticky
   command_stop: sticky
   held_result: true
   held_stop: true
@@ -28,3 +27,5 @@ deny_tools:
   - plan_from_blueprint
   - state_*
 wait_conditions: [process_done, http_ready, port_ready]
+recall_views:
+  - job.output

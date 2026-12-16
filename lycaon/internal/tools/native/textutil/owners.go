@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -38,6 +39,8 @@ type Owners struct {
 	// Regex is the shared POSIX BRE/ERE engine sed compiles with. Without
 	// it sed refuses rather than run on another engine.
 	Regex PosixRegexEngine
+	// Write is the shared host write door used by the managed-secret sed sink.
+	Write *native.WriteTool
 
 	catalog toolcontract.LanguageCatalog
 	specs   map[string]toolcontract.CommandSpecification
@@ -170,6 +173,7 @@ type Prepared struct {
 	Review         commandprogram.ArgvReview
 	Mode           string
 	DeferredSource bool
+	ManagedWrite   *managedwrite.Request
 	owners         *Owners
 	request        commandprogram.OperationRequest
 	spec           toolcontract.CommandSpecification
@@ -219,6 +223,16 @@ func (o *Owners) Prepare(ctx context.Context, request commandprogram.OperationRe
 	}
 	prepared := Prepared{Argv: bound, Review: bound.Review(spec.Name), owners: o, request: request, spec: spec, run: utilities[command]}
 	if command == "sed" {
+		if complete, malformed := managedwrite.InspectArgvSecrets(request.Argv); complete || malformed {
+			mwReq, err := managedwrite.ParseSedRequest(bound, request.Argv)
+			if err != nil {
+				return Prepared{}, err
+			}
+			prepared.Mode = "-i"
+			prepared.ManagedWrite = mwReq
+			prepared.Review.PathTargets = []commandprogram.PathTarget{projectpaths.PhysicalTarget(mwReq.Target, true)}
+			return prepared, nil
+		}
 		sedPlan, mode, err := o.prepareSed(ctx, spec, request, bound)
 		if err != nil {
 			return Prepared{}, tools.CommandResourceRejection(err)
@@ -267,6 +281,9 @@ func (o *Owners) PrepareNative(ctx context.Context, frame *projectpaths.ProgramP
 			continue
 		}
 		for _, value := range item.Option.Values {
+			if err := projectpaths.RequireDevicePath(frame, projectpaths.PhysicalTarget(value, false)); err != nil {
+				return Prepared{}, err
+			}
 			if _, err := frame.Bind(ctx, value.Value, false); err != nil {
 				// The bound -f operand is already a typed read target. Defer
 				// loading until that target has passed child admission.
@@ -388,7 +405,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, ports Ports, streams commandp
 	}
 	err = tools.CommandResourceRejection(err)
 	result := nativeutility.Settle(err, inv.status, false)
-	if (p.Mode == "-i" || p.Mode == "w-files" || p.Mode == "w-command" || p.Mode == "-o" || p.Mode == "OUTPUT-supplied") && result.Terminal == toolcontract.ProducerCompleted && inv.status == 0 {
+	if (p.Mode == "-i" || p.Mode == "w-files" || p.Mode == "w-command" || p.Mode == "-o" || p.Mode == "OUTPUT-supplied") && result.Terminal == toolcontract.ProducerCompleted && inv.status == 0 && p.ManagedWrite == nil {
 		result.EffectCertainty = toolcontract.EffectCompleted
 	}
 	if inv.uncertain {

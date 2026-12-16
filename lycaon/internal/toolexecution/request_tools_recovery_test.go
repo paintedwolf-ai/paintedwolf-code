@@ -162,7 +162,7 @@ func requireUnmatchedToolRequest(t *testing.T, err error) *toolrejection.ToolRej
 func TestRequestCommandLoadsOnlyTheSelectedTool(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	activation := tools.NewMemoryActivation()
-	names := []string{"command", "command_output", "command_stop", "git_checkout", "http_request", "process_list", "process_signal"}
+	names := []string{"command", "command_stop", "git_checkout", "http_request", "process_list", "process_signal"}
 	for _, name := range names {
 		testutil.FailErr(t, "register "+name, reg.Register(name, func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil }))
 	}

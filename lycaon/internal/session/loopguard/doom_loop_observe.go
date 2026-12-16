@@ -89,11 +89,40 @@ func ObserveDoomLoopWarn(gc *oar.GuardContext, count, maxAttempts int, tool stri
 }
 
 func putCommandOutputRepeatData(data map[string]any, tool string, args map[string]any) {
-	if data == nil || strings.TrimSpace(tool) != "command_output" || args == nil {
+	if data == nil || args == nil {
 		return
 	}
-	handle, _ := args["handle"].(string)
-	if handle = strings.TrimSpace(handle); handle != "" {
-		data["handle"] = handle
+	switch strings.TrimSpace(tool) {
+	case "command_output":
+		handle, _ := args["handle"].(string)
+		if handle = strings.TrimSpace(handle); handle != "" {
+			data["handle"] = handle
+		}
+	case "recall":
+		rec := unwrapRecallRecordArg(args["record"])
+		if rec == nil {
+			return
+		}
+		view, _ := rec["view"].(string)
+		if strings.TrimSpace(view) != "job.output" {
+			return
+		}
+		params, _ := rec["params"].(map[string]any)
+		handle, _ := params["handle"].(string)
+		if handle = strings.TrimSpace(handle); handle != "" {
+			data["handle"] = handle
+		}
+	}
+}
+
+func unwrapRecallRecordArg(raw any) map[string]any {
+	switch v := raw.(type) {
+	case map[string]any:
+		return v
+	case interface{ RawJSONObject() (map[string]any, int) }:
+		obj, _ := v.RawJSONObject()
+		return obj
+	default:
+		return nil
 	}
 }

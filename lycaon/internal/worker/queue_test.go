@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -96,5 +97,42 @@ func TestRunnerTargetNotClaimedLocally(t *testing.T) {
 
 	if _, err := localClaim(ctx, q); !errors.Is(err, ErrNoPendingJobs) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// Exercise every wire lifecycle state, including durable waits that release
+// the claim. Lease membership uses a fixed queue clock, never elapsed time.
+func TestDatabaseWorkerEligibility(t *testing.T) {
+	now := time.Unix(100, 0).UTC()
+	s := SQLStore{now: func() time.Time { return now }}
+	job := db.WorkerJobs{ID: "id", ProjectID: "proj", ParentSessionID: db.NullString("parent"), ChildSessionID: db.NullString("child"), Attempt: 1, ClaimToken: db.NullString("token"), LeaseExpiresAt: db.NullString(now.AddDate(0, 0, 1).Format(time.RFC3339Nano))}
+	valid := func(row db.WorkerJobs) bool { return s.validDatabaseJob(row, "proj", "parent", "child") }
+	for _, status := range api.AllWorkerStatusValues() {
+		job.Status = string(status)
+		want := status == api.WorkerStatusRunning || status == api.WorkerStatusComplete
+		if valid(job) != want {
+			t.Errorf("assignment status %s eligible, want %v", status, want)
+		}
+		cancelled := job
+		cancelled.CancelRequestedAt = db.NullString("requested")
+		if valid(cancelled) {
+			t.Errorf("canceled assignment remained eligible as %s", status)
+		}
+	}
+	job.Status = string(api.WorkerStatusRunning)
+	for _, change := range []func(*db.WorkerJobs){
+		func(j *db.WorkerJobs) { j.Attempt = 0 },
+		func(j *db.WorkerJobs) { j.ClaimToken = db.NullString("") },
+		func(j *db.WorkerJobs) { j.ProjectID = "other" },
+		func(j *db.WorkerJobs) { j.ChildSessionID = db.NullString("other") },
+		func(j *db.WorkerJobs) { j.ParentSessionID = db.NullString("other") },
+		func(j *db.WorkerJobs) { j.LeaseExpiresAt = db.NullString("malformed") },
+		func(j *db.WorkerJobs) { j.LeaseExpiresAt = db.NullString(now.Format(time.RFC3339Nano)) },
+	} {
+		changed := job
+		change(&changed)
+		if valid(changed) {
+			t.Fatal("ineligible job retained authority")
+		}
 	}
 }

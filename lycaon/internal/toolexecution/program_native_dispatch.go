@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/egressgate"
+	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
@@ -73,6 +74,7 @@ type NativeEffect struct {
 	CheckOutputs      func(context.Context) error
 	PrepareReviewed   func(context.Context, map[string]any, tools.ToolContext) (PreparedNativeEffect, error)
 	ValidateCandidate func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool)
+	ManagedWrite      *tools.FileSecretWriteRequest
 }
 
 // InvokeNative is reached-effect admission, not an interpreter or JSON tool call.
@@ -112,6 +114,11 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	}
 	if err := surface.ValidateOperation(bound); err != nil {
 		return result, err
+	}
+	if effect.ManagedWrite != nil {
+		if err := checkManagedWriteLegacyDenials(ctx, e.Metadata, surface.profile, bound, effect.ManagedWrite); err != nil {
+			return result, err
+		}
 	}
 	if effect.Stage.ExecutionID != invocation.Identity.ExecutionID || effect.Stage.OperationID != facts.Identity || len(effect.Stage.Argv) == 0 || !stageMatchesOperation(bound, effect.Stage.Argv) {
 		return result, fmt.Errorf("native stage does not match bound operation")
@@ -190,7 +197,9 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if err := validateNativeArguments(facts, effect.Argv, arguments.values, tc); err != nil {
 		return result, err
 	}
-	if err := validateNativeSecretSlotsDetailed(facts, effect.Argv, arguments.values); err != nil {
+	if effect.ManagedWrite != nil {
+		tc.Invocation.DeferredManagedWrite = effect.ManagedWrite
+	} else if err := validateNativeSecretSlotsDetailed(facts, effect.Argv, arguments.values); err != nil {
 		return result, err
 	}
 	// The external operation is bound to the command owner. Retain the
@@ -344,6 +353,9 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if err := e.recheckNativeOwnerAdmission(ctx, frame, surface.profile, bound, progressFacts, tc); err != nil {
 		return result, err
 	}
+	if effect.ManagedWrite != nil {
+		tc.Effects.ResolveFileSecretWrite = managedFileWriteResolver(e.Secrets)
+	}
 	ownerStarted, result.OwnerInvoked = true, true
 	result.Producer, err = prepared.InvokeOwner(ctx, tc, effect.Streams)
 	err = toolsecrets.ReferenceEchoesInError(tc.Effects.Secrets, err)
@@ -379,6 +391,11 @@ func checkLiveProgramProgress(ctx context.Context, provider ProgramProgressFacts
 }
 
 func nativeAdmissionFailure(err error, certainty toolcontract.EffectCertainty) toolcontract.ProducerResult {
+	// A direct refusal carries the pre-effect decision of this stage only.
+	// Do not infer certainty from one member of a joined error.
+	if direct := errornode.Direct[*toolrejection.ToolReject](err); direct != nil && direct.BeforeEffect {
+		certainty = toolcontract.NoEffect
+	}
 	result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: certainty}
 	if rejected := toolrejection.AsToolReject(err); rejected != nil {
 		result.Terminal, result.StopCode = toolcontract.ProducerRefused, rejected.Code

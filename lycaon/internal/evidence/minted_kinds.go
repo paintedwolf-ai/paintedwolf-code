@@ -67,6 +67,9 @@ func (b *Binding) MintedKinds(reachable map[string]bool) (map[string]bool, error
 			if tool == "command" && strings.TrimSpace(variant.WhenArgPresent) == "terminal_capture" && !reachable[toolcontract.ReachCommandExternalExec] {
 				continue
 			}
+			if len(variant.WhenRecordView) > 0 && !anyRecallViewReachable(reachable, variant.WhenRecordView) {
+				continue
+			}
 			if kind := strings.TrimSpace(variant.Kind); kind != "" {
 				out[kind] = true
 			}
@@ -82,4 +85,13 @@ func (b *Binding) MintedKinds(reachable map[string]bool) (map[string]bool, error
 		}
 	}
 	return out, nil
+}
+
+func anyRecallViewReachable(reachable map[string]bool, views []string) bool {
+	for _, view := range views {
+		if reachable[toolcontract.RecallViewReachKey(view)] {
+			return true
+		}
+	}
+	return false
 }

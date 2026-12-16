@@ -25,3 +25,66 @@ func nounFor(tool string) string {
 	}
 	return "target"
 }
+
+const maxActionCardRecordPayloadBytes = 16 * 1024
+
+func recallRecordView(args map[string]any) string {
+	if args == nil {
+		return ""
+	}
+	rawRecord, exists := args["record"]
+	if !exists {
+		return ""
+	}
+	for key := range args {
+		if key != "record" {
+			return ""
+		}
+	}
+	var rec map[string]any
+	switch rv := rawRecord.(type) {
+	case map[string]any:
+		rec = rv
+	case interface{ RawJSONObject() (map[string]any, int) }:
+		m, rawBytes := rv.RawJSONObject()
+		if rawBytes > maxActionCardRecordPayloadBytes {
+			return ""
+		}
+		rec = m
+	default:
+		return ""
+	}
+	if rec == nil {
+		return ""
+	}
+	for key, val := range rec {
+		switch key {
+		case "view":
+		case "params":
+			if val != nil {
+				if _, ok := val.(map[string]any); !ok {
+					return ""
+				}
+			}
+		default:
+			return ""
+		}
+	}
+	view, _ := rec["view"].(string)
+	return view
+}
+
+func recallScanViewPresentation(args map[string]any) (label, noun string, ok bool) {
+	switch recallRecordView(args) {
+	case "scan.list":
+		return "Scan list", "scan", true
+	case "scan.summary":
+		return "Scan results", "scan", true
+	case "scan.findings":
+		return "Scan findings", "scan", true
+	case "scan.compare":
+		return "Compare scans", "scan", true
+	default:
+		return "", "", false
+	}
+}
