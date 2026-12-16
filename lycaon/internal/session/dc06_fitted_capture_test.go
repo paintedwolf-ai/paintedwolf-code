@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -93,6 +94,7 @@ type dc06SessionHarness struct {
 	prog  progress.Store
 	sess  *wire.Session
 	llm   *dc06ScriptedClient
+	jobs  *settledRounds
 }
 
 type dc06Summarizer struct{}
@@ -275,7 +277,7 @@ func newDC06SessionHarness(t *testing.T, limits settings.SessionLimits, steps []
 	testutil.FailErr(t, "SetAgentType", mgr.Chats.SetAgentType(t.Context(), sess.ID, orchestration.ProfileCoordinator))
 	sess.AgentType = orchestration.ProfileCoordinator
 	testdbseed.InsertWorkflowRun(t, sqlDB, "run-"+sess.ID, sess.ID, testdbseed.DefaultProjectID)
-	return dc06SessionHarness{mgr: mgr, store: st, prog: prog, sess: sess, llm: client}
+	return dc06SessionHarness{mgr: mgr, store: st, prog: prog, sess: sess, llm: client, jobs: newSettledRounds(mgr)}
 }
 
 type dc06FittedMetrics struct {
@@ -396,12 +398,54 @@ func seedArgs(labels ...string) map[string]any {
 
 func deliverRealWorkerKick(t *testing.T, h dc06SessionHarness, jobID, digest string, vars map[string]any) {
 	t.Helper()
-	h.mgr.Coordinator.Guidance.Emit(t.Context(), h.sess.ID, anchor.WorkerTaskFinished, anchor.Envelope{
-		Subject:      jobID,
-		WorkerDigest: digest,
-		Vars:         vars,
+	h.jobs.deliver(t, h.mgr, h.sess.ID, jobID, digest, vars)
+}
+
+// settledAttempt is the job claim each delivered worker result settles.
+const settledAttempt = 1
+
+// settledRounds reports each delivered worker's settled round to its
+// coordinator, as the worker roster does, so worker guidance can tie a result
+// to the live claim.
+type settledRounds struct {
+	mu      sync.Mutex
+	notices map[string]map[string]any
+}
+
+func newSettledRounds(mgr *session.Host) *settledRounds {
+	r := &settledRounds{notices: map[string]map[string]any{}}
+	mgr.SetWorkerResultNotices(r.notice)
+	return r
+}
+
+func (r *settledRounds) notice(_ context.Context, jobID string) (map[string]any, int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	notice, ok := r.notices[jobID]
+	if !ok {
+		return nil, 0, nil
+	}
+	return maps.Clone(notice), settledAttempt, nil
+}
+
+// deliver settles the job's round and delivers its result under that claim.
+// Without a worker_result fact the round settles unacknowledged.
+func (r *settledRounds) deliver(t *testing.T, mgr *session.Host, sessionID, jobID, digest string, vars map[string]any) {
+	t.Helper()
+	notice := map[string]any{"worker": "implementer", "leg_status": "complete", "disposition": "none", "acknowledged": false}
+	if result, ok := vars["worker_result"].(map[string]any); ok {
+		notice = result
+	}
+	r.mu.Lock()
+	r.notices[jobID] = maps.Clone(notice)
+	r.mu.Unlock()
+	mgr.Coordinator.Guidance.Emit(t.Context(), sessionID, anchor.WorkerTaskFinished, anchor.Envelope{
+		Subject:       jobID,
+		WorkerDigest:  digest,
+		WorkerAttempt: settledAttempt,
+		Vars:          vars,
 	})
-	testutil.FailErr(t, "DeliverPending", h.mgr.Coordinator.Guidance.DeliverPending(t.Context(), h.sess.ID))
+	testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(t.Context(), sessionID))
 }
 
 func appendResolvedWake(t *testing.T, h dc06SessionHarness) {
