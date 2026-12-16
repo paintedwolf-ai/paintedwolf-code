@@ -7,14 +7,13 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
-// A returned union preserves its first input. Follow that value through a
-// field selection and a local merge helper to its catalog reader.
+// Follow a local reader result into the first argument of a returned union
+// or a helper that returns the union of every slice field.
 func mergedCatalogReaders(pkg *invariants.TypedPackage, overlay *types.Package) map[*types.Func]bool {
-	readers := make(map[*types.Func]bool)
 	union := overlay.Scope().Lookup("Union")
-	merges := make(map[*types.Func]bool)
 	origins := make(map[types.Object]*types.Func)
 	written := make(map[types.Object]bool)
+	merges := make(map[*types.Func]bool)
 	var returned []*ast.CallExpr
 	for _, file := range pkg.Syntax() {
 		for _, decl := range file.Decls {
@@ -26,15 +25,15 @@ func mergedCatalogReaders(pkg *invariants.TypedPackage, overlay *types.Package) 
 			if !ok {
 				continue
 			}
-			params := owner.Signature().Params()
+			var results []ast.Expr
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				switch stmt := n.(type) {
 				case *ast.FuncLit:
 					return false
 				case *ast.AssignStmt:
 					for _, lhs := range stmt.Lhs {
-						if id, ok := lhs.(*ast.Ident); ok && pkg.Info.Uses[id] != nil {
-							written[pkg.Info.Uses[id]] = true
+						if obj := assignedRoot(pkg, lhs); obj != nil {
+							written[obj] = true
 						}
 					}
 					id, ok := stmt.Lhs[0].(*ast.Ident)
@@ -45,29 +44,32 @@ func mergedCatalogReaders(pkg *invariants.TypedPackage, overlay *types.Package) 
 						origins[pkg.Info.Defs[id]] = pkg.Callee(call)
 					}
 				case *ast.ReturnStmt:
-					for _, expr := range stmt.Results {
-						ast.Inspect(expr, func(node ast.Node) bool {
-							call, ok := node.(*ast.CallExpr)
-							if !ok {
-								return true
-							}
-							returned = append(returned, call)
-							if pkg.Callee(call) == union && params.Len() > 0 &&
-								firstInput(pkg, call) == params.At(0) {
-								merges[owner] = true
-							}
-							return false
-						})
+					if len(stmt.Results) == 0 {
+						results = append(results, nil)
+						break
+					}
+					result := ast.Unparen(stmt.Results[0])
+					results = append(results, result)
+					if call, ok := result.(*ast.CallExpr); ok && len(call.Args) > 0 {
+						returned = append(returned, call)
 					}
 				}
 				return true
 			})
+			params := owner.Signature().Params()
+			if params.Len() > 0 && !written[params.At(0)] && len(results) == 1 {
+				merges[owner] = returnsUnion(pkg, union, params.At(0), results[0])
+			}
 		}
 	}
+	readers := make(map[*types.Func]bool)
 	for _, call := range returned {
 		fn := pkg.Callee(call)
-		if fn == union || merges[fn] {
-			input := firstInput(pkg, call)
+		if fn != union && !merges[fn] {
+			continue
+		}
+		if id, ok := ast.Unparen(call.Args[0]).(*ast.Ident); ok {
+			input := pkg.Info.Uses[id]
 			if origin := origins[input]; origin != nil && !written[input] {
 				readers[origin] = true
 			}
@@ -76,16 +78,70 @@ func mergedCatalogReaders(pkg *invariants.TypedPackage, overlay *types.Package) 
 	return readers
 }
 
-func firstInput(pkg *invariants.TypedPackage, call *ast.CallExpr) types.Object {
-	if len(call.Args) == 0 {
-		return nil
-	}
-	arg := ast.Unparen(call.Args[0])
-	if field, ok := arg.(*ast.SelectorExpr); ok {
-		arg = ast.Unparen(field.X)
-	}
-	if id, ok := arg.(*ast.Ident); ok {
-		return pkg.Info.Uses[id]
+func assignedRoot(pkg *invariants.TypedPackage, lhs ast.Expr) types.Object {
+	switch e := ast.Unparen(lhs).(type) {
+	case *ast.Ident:
+		return pkg.Info.Uses[e]
+	case *ast.SelectorExpr:
+		return assignedRoot(pkg, e.X)
+	case *ast.IndexExpr:
+		return assignedRoot(pkg, e.X)
+	case *ast.StarExpr:
+		return assignedRoot(pkg, e.X)
 	}
 	return nil
+}
+
+func returnsUnion(pkg *invariants.TypedPackage, union types.Object, base *types.Var, result ast.Expr) bool {
+	if result == nil {
+		return false
+	}
+	isUnion := func(expr ast.Expr, field *types.Var) bool {
+		call, ok := ast.Unparen(expr).(*ast.CallExpr)
+		if !ok || pkg.Callee(call) != union || len(call.Args) == 0 {
+			return false
+		}
+		arg := ast.Unparen(call.Args[0])
+		if field != nil {
+			sel, ok := arg.(*ast.SelectorExpr)
+			if !ok || pkg.Info.Uses[sel.Sel] != field {
+				return false
+			}
+			arg = ast.Unparen(sel.X)
+		}
+		id, ok := arg.(*ast.Ident)
+		return ok && pkg.Info.Uses[id] == base
+	}
+	lit, ok := result.(*ast.CompositeLit)
+	if !ok {
+		return isUnion(result, nil)
+	}
+	record, ok := base.Type().Underlying().(*types.Struct)
+	if !ok || !types.Identical(base.Type(), pkg.Info.TypeOf(lit)) {
+		return false
+	}
+	fields := make(map[*types.Var]bool)
+	for field := range record.Fields() {
+		if _, ok := field.Type().Underlying().(*types.Slice); ok {
+			fields[field] = true
+		}
+	}
+	if len(fields) == 0 {
+		return false
+	}
+	for _, elt := range lit.Elts {
+		item, ok := elt.(*ast.KeyValueExpr)
+		if !ok {
+			return false
+		}
+		key, ok := item.Key.(*ast.Ident)
+		if !ok {
+			return false
+		}
+		field, _ := pkg.Info.Uses[key].(*types.Var)
+		if fields[field] && isUnion(item.Value, field) {
+			delete(fields, field)
+		}
+	}
+	return len(fields) == 0
 }

@@ -37,6 +37,15 @@ func load(path string) []string {
 	raw, _ := os.ReadFile(path)
 	return combine(base, []string{string(raw)})
 }
+type policy struct { read, write []string }
+func stock() policy { return policy{read: []string{cfg.Rules}} }
+func tighten(base, extra policy) policy {
+	return policy{read: merge.Union(base.read, extra.read), write: merge.Union(base.write, extra.write)}
+}
+func effective(extra policy) policy {
+	base := stock()
+	return tighten(base, extra)
+}
 func rules(extra []string) []string { return merge.AddNew(cfg.Rules, nil, extra) }
 `,
 	}
@@ -61,6 +70,28 @@ func replace(extra []string) []string {
 	base = nil
 	return combine(base, extra)
 }
+func changedField() policy { return policy{read: []string{cfg.Rules}} }
+func overwrite(extra policy) policy {
+	base := changedField()
+	base.read = nil
+	return tighten(base, extra)
+}
+func partialReader() policy { return policy{write: []string{cfg.Rules}} }
+func partial(base, extra policy) policy {
+	return policy{read: merge.Union(base.read, extra.read), write: extra.write}
+}
+func relax(extra policy) policy {
+	base := partialReader()
+	return partial(base, extra)
+}
+func wrongReader() policy { return policy{write: []string{cfg.Rules}} }
+func wrongField(base, extra policy) policy {
+	return policy{read: merge.Union(base.read, extra.read), write: merge.Union(base.read, extra.write)}
+}
+func misroute(extra policy) policy {
+	base := wrongReader()
+	return wrongField(base, extra)
+}
 `
-	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tree), rule), invariantstest.Violates, 4)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tree), rule), invariantstest.Violates, 7)
 }
