@@ -131,11 +131,7 @@ func (d *ProgramDispatcher) publishDocument(ctx context.Context, parent toolcont
 	marker := &invocation.ProgramAdmissionRecorder{Recorder: d.run.recorder, Inputs: d.run.capture}
 	result, runErr := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, d.run.tc)
 	if toolrejection.AsToolReject(runErr) != nil {
-		d.shared.mu.Lock()
-		if d.shared.rejected == nil {
-			d.shared.rejected = &nativeRejection{operation: bound, cause: runErr}
-		}
-		d.shared.mu.Unlock()
+		d.recordRejection(bound, runErr)
 	}
 	settlement := toolcontract.ProgramChildSettlement{Result: result.Producer, OwnerInvoked: result.OwnerInvoked || marker.OwnerStartRecorded, HostStopCode: result.HostStopCode}
 	if saved.Saved {

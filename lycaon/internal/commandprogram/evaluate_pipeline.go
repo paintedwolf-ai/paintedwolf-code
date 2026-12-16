@@ -43,6 +43,9 @@ type stageResult struct {
 // byte pipes. Each stage closes its own endpoints when it settles, and every
 // pipe is closed before return, so cancellation or an early consumer can never
 // leave a producer blocked. SettlePipeline keeps every producer's outcome.
+// Each stage admits against its own latch, so a sibling's stop never depends on
+// which stage reached admission first; the leftmost stopped stage stops the
+// pipeline once every stage has settled.
 func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c commandsurface.BinaryCommand) error {
 	stages := pipelineStages(c)
 	if int64(len(stages)) > f.e.limits["pipeline_stages"] {
@@ -84,6 +87,7 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 	}
 	stderr := &syncWriter{w: f.io.streams.Error}
 	frames := make([]*frame, len(stages))
+	latches := make([]*OutcomeLatch, len(stages))
 	releases := make([]func(), 0, len(stages))
 	defer func() {
 		for i := len(releases) - 1; i >= 0; i-- {
@@ -91,7 +95,8 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 		}
 	}()
 	for i := range stages {
-		g, release, err := f.isolate(pctx, nil)
+		latches[i] = &OutcomeLatch{}
+		g, release, err := f.isolate(pctx, latches[i])
 		if err != nil {
 			return f.stateRefusal(s.SyntaxLocation, err)
 		}
@@ -132,6 +137,7 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 		}(i)
 	}
 	wg.Wait()
+	f.state.latch.settleStages(latches)
 	return f.settlePipeline(ctx, run, pipes, results)
 }
 
