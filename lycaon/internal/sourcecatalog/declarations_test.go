@@ -6,36 +6,38 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type stubDeclExtractor struct {
 	version string
 	calls   atomic.Int64
-	extract func(ctx context.Context, relPath string, content []byte) DeclarationExtraction
+	extract func(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction
 }
 
 func (e *stubDeclExtractor) ParserVersion() string { return e.version }
 
-func (e *stubDeclExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
+func (e *stubDeclExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	e.calls.Add(1)
 	if e.extract != nil {
 		return e.extract(ctx, relPath, content)
 	}
-	var decls []ExtractedDeclaration
+	var decls []declindex.ExtractedDeclaration
 	lines := strings.Split(string(content), "\n")
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "DECL ") {
 			parts := strings.Fields(trimmed)
 			if len(parts) >= 3 {
-				decls = append(decls, ExtractedDeclaration{
+				decls = append(decls, declindex.ExtractedDeclaration{
 					Kind:    parts[1],
 					Name:    parts[2],
 					Line:    i + 1,
@@ -43,7 +45,7 @@ func (e *stubDeclExtractor) ExtractDeclarations(ctx context.Context, relPath str
 				})
 			}
 		} else if strings.HasPrefix(trimmed, "BROKEN") {
-			return DeclarationExtraction{
+			return declindex.DeclarationExtraction{
 				Supported:    true,
 				Partial:      true,
 				Declarations: decls,
@@ -51,7 +53,7 @@ func (e *stubDeclExtractor) ExtractDeclarations(ctx context.Context, relPath str
 			}
 		}
 	}
-	return DeclarationExtraction{
+	return declindex.DeclarationExtraction{
 		Supported:    true,
 		Declarations: decls,
 	}
@@ -208,7 +210,7 @@ func TestDeclarationsCancellationRetainsCompletedWork(t *testing.T) {
 	var seen atomic.Int64
 	ext := &stubDeclExtractor{
 		version: "test-v1",
-		extract: func(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
+		extract: func(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 			n := seen.Add(1)
 			if n == 7 {
 				cancel()
@@ -268,7 +270,7 @@ func TestDeclarationsSessionDraftOverlayIsolation(t *testing.T) {
 		ProjectID: "p1",
 		Root:      root,
 		Extractor: ext,
-		Drafts: DeclarationDraftOverlay{
+		Drafts: declindex.DeclarationDraftOverlay{
 			"svc.go": []byte("\n\nDECL function DraftRenamed\n"),
 			"new.go": []byte("DECL type UnsavedType\n"),
 		},
@@ -314,10 +316,10 @@ func TestDeclarationsParserVersionUpgradeDiscardsStaleRows(t *testing.T) {
 	// Upgrade to parser-v2 that extracts an additional symbol: stale v1 rows must be discarded and rebuilt.
 	extV2 := &stubDeclExtractor{
 		version: "parser-v2",
-		extract: func(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
-			return DeclarationExtraction{
+		extract: func(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
+			return declindex.DeclarationExtraction{
 				Supported: true,
-				Declarations: []ExtractedDeclaration{
+				Declarations: []declindex.ExtractedDeclaration{
 					{Name: "FooV2", Kind: "function", Line: 1, Ordinal: 0},
 				},
 			}
@@ -339,28 +341,43 @@ func TestDeclarationsBackgroundWarmCoalescing(t *testing.T) {
 	root := Root{ID: "r1", Path: rootDir}
 	writeDeclFile(t, rootDir, "bg.go", "DECL function BackgroundSym\n")
 
-	ext := &stubDeclExtractor{version: "test-v1"}
-	ctx := context.Background()
+	ctx := t.Context()
+	started := make(chan (<-chan struct{}), 1)
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
 
-	// Multiple concurrent WarmDeclarations calls coalesce cleanly.
-	cat.Trees.WarmDeclarations(ctx, "p1", root, FileScope{}, ext)
-	cat.Trees.WarmDeclarations(ctx, "p1", root, FileScope{}, ext)
-
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		res, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-			ProjectID: "p1",
-			Root:      root,
-			Extractor: ext,
-			WarmOnly:  true,
-		})
-		testutil.FailErr(t, "warm poll", err)
-		if !res.Incomplete && len(res.Rows) == 1 && res.Rows[0].Name == "BackgroundSym" {
-			return
+	parse := &stubDeclExtractor{version: "test-v1"}
+	ext := &stubDeclExtractor{version: parse.version}
+	var first sync.Once
+	ext.extract = func(run context.Context, path string, data []byte) declindex.DeclarationExtraction {
+		// The catalog has no broker. The manager cancels the worker context
+		// under the store lock after clearing the warming state.
+		first.Do(func() { started <- run.Done() })
+		select {
+		case <-release:
+			return parse.ExtractDeclarations(run, path, data)
+		case <-run.Done():
+			return declindex.DeclarationExtraction{Err: run.Err()}
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("background warm did not complete before deadline")
+	cat.Trees.WarmDeclarations(ctx, "p1", root, FileScope{}, ext)
+	done := testutil.Receive(t, "initial background extraction", started)
+	cat.Trees.WarmDeclarations(ctx, "p1", root, FileScope{}, ext)
+	q := DeclarationQuery{ProjectID: "p1", Root: root, Extractor: ext, WarmOnly: true}
+	pending, err := cat.Trees.EnumerateDeclarations(ctx, q)
+	testutil.FailErr(t, "warm while extracting", err)
+	if !pending.Incomplete || !slices.Contains(pending.IncompleteReasons, "warm_only_warming") || len(pending.Rows) != 0 || pending.FilesScanned != 0 {
+		t.Fatalf("warm query exposed in-flight work: %+v", pending)
+	}
+
+	unblock()
+	testutil.AwaitClosed(t, "background publication", done)
+	res, err := cat.Trees.EnumerateDeclarations(ctx, q)
+	testutil.FailErr(t, "completed warm", err)
+	if res.Incomplete || len(res.Rows) != 1 || res.Rows[0].Name != "BackgroundSym" || res.FilesScanned != 0 || ext.calls.Load() != 1 {
+		t.Fatalf("warm result = %+v, extractions = %d", res, ext.calls.Load())
+	}
 }
 
 func TestDeclarationsSubseqAbbreviationsUnicodeAndDraftOverlay(t *testing.T) {
@@ -423,7 +440,7 @@ func TestDeclarationsSubseqAbbreviationsUnicodeAndDraftOverlay(t *testing.T) {
 	resDraft, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 		ProjectID: "p1", Root: root, Extractor: ext,
 		Subseq: "pc", FoldCase: true,
-		Drafts: DeclarationDraftOverlay{
+		Drafts: declindex.DeclarationDraftOverlay{
 			"unicode.go": []byte("DECL function DraftParseConfig\n"),
 		},
 	})
@@ -482,7 +499,7 @@ type versionedDeclExtractor struct {
 
 func (e *versionedDeclExtractor) ParserVersion() string { return e.version }
 
-func (e *versionedDeclExtractor) ExtractDeclarations(_ context.Context, _ string, content []byte) DeclarationExtraction {
+func (e *versionedDeclExtractor) ExtractDeclarations(_ context.Context, _ string, content []byte) declindex.DeclarationExtraction {
 	base := (&stubDeclExtractor{version: e.version}).ExtractDeclarations(context.Background(), "", content)
 	for i := range base.Declarations {
 		base.Declarations[i].Name += e.suffix

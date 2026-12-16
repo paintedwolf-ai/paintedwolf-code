@@ -399,9 +399,9 @@ func TestDeclarationsCancellationAfterInvalidationPreservesDirtyState(t *testing
 	cancelCtx, cancel := context.WithCancel(ctx)
 	cancelExt := &stubDeclExtractor{
 		version: "test-v1",
-		extract: func(c context.Context, relPath string, content []byte) DeclarationExtraction {
+		extract: func(c context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 			cancel()
-			return DeclarationExtraction{Supported: true}
+			return declindex.DeclarationExtraction{Supported: true}
 		},
 	}
 	_, err = cat.Trees.EnumerateDeclarations(cancelCtx, DeclarationQuery{
@@ -659,7 +659,8 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 	// Bulk-insert 100,000 files and 100,000 declarations in one SQLite transaction:
 	// - 10 files with prefix "TargetTen_"
 	// - 250 files with prefix "Prefix250_"
-	// - 99,740 ordinary files with "OrdinarySym_XXXXXX"
+	// - 10 exact duplicate names and 10 longer names sharing their prefix
+	// - 99,720 ordinary files with "OrdinarySym_XXXXXX"
 	const totalFiles = 100_000
 	tx, err := db.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin bulk tx", err)
@@ -684,6 +685,10 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 			name = fmt.Sprintf("TargetTen_%02d", i)
 		case i < 260:
 			name = fmt.Sprintf("Prefix250_%03d", i-10)
+		case i%10_000 == 9_999:
+			name = "RepeatedTarget"
+		case i%10_000 == 9_998:
+			name = "RepeatedTargetSuffix"
 		default:
 			name = fmt.Sprintf("OrdinarySym_%06d", i)
 		}
@@ -721,6 +726,11 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 		t.Fatalf("seed reused %d scanned %d incomplete %v", verified.FilesReused, verified.FilesScanned, verified.Incomplete)
 	}
 
+	checkWarmDeclarationQueries(t, ctx, cat, root, ext)
+}
+
+func checkWarmDeclarationQueries(t *testing.T, ctx context.Context, cat *Catalog, root Root, ext *stubDeclExtractor) {
+	t.Helper()
 	// Repeated reads must reuse the same complete generation without opening files.
 	for i := range 35 {
 		res, qErr := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
@@ -753,6 +763,25 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 			resExact.Rows, resExact.RowsExamined, resExact.TreeWalks, resExact.FilesScanned, ext.calls.Load())
 	}
 
+	// Match a name shared by ten different directories. A prefix lookup would
+	// also deliver the longer name planted next to each hit.
+	repeated, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-100k", Root: root, Name: "RepeatedTarget", Extractor: ext,
+	})
+	testutil.FailErr(t, "warm 100k duplicate exact name", err)
+	if repeated.Incomplete || repeated.Limited || len(repeated.Errors) != 0 || repeated.FilesErrored != 0 ||
+		len(repeated.Rows) != 10 || repeated.RowsExamined != 10 || repeated.FilesReused != 100_000 ||
+		repeated.TreeWalks != 0 || repeated.FilesScanned != 0 || ext.calls.Load() != 0 || repeated.Revision != resExact.Revision {
+		t.Fatalf("duplicate exact lookup = %+v, extractions = %d, prior revision = %d", repeated, ext.calls.Load(), resExact.Revision)
+	}
+	for i, row := range repeated.Rows {
+		fileIndex := (i+1)*10_000 - 1
+		want := fmt.Sprintf("d%03d/f%06d.go", fileIndex/100, fileIndex)
+		if row.Name != "RepeatedTarget" || row.Path != want || row.Line != 3 || row.FromDraft {
+			t.Fatalf("duplicate row %d = %+v, want RepeatedTarget in %s:3", i, row, want)
+		}
+	}
+
 	// Verify 250-hit prefix query delivers ALL 250 rows with O(250) rows examined.
 	res250, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 		ProjectID: "p-100k",
@@ -772,7 +801,7 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 		Root:      root,
 		Prefix:    "TargetTen_",
 		Extractor: ext,
-		Drafts: DeclarationDraftOverlay{
+		Drafts: declindex.DeclarationDraftOverlay{
 			"d000/f000000.go": []byte("DECL function TargetTen_Drafted\n"),
 		},
 	})
@@ -795,14 +824,14 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 }
 
 type recordingDeclExtractor struct {
-	inner DeclarationExtractor
+	inner declindex.DeclarationExtractor
 	mu    sync.Mutex
 	seen  []string
 }
 
 func (r *recordingDeclExtractor) ParserVersion() string { return r.inner.ParserVersion() }
 
-func (r *recordingDeclExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
+func (r *recordingDeclExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	r.mu.Lock()
 	r.seen = append(r.seen, relPath)
 	r.mu.Unlock()
@@ -890,7 +919,7 @@ func TestDeclarationsRestrictedCommandAuthorityIsolationAndWarmFastPath(t *testi
 		SubtreePrefix: "secret",
 		Admits:        admits,
 		AdmitsDir:     admitsDir,
-		Drafts: DeclarationDraftOverlay{
+		Drafts: declindex.DeclarationDraftOverlay{
 			"secret/cred.go": []byte("DECL function DraftSecretSym\n"),
 			"denied_file.go": []byte("DECL function DraftDeniedSym\n"),
 		},
@@ -1055,7 +1084,7 @@ type statefulNonConcurrentExtractor struct {
 
 func (e *statefulNonConcurrentExtractor) ParserVersion() string { return "stateful-seq-v1" }
 
-func (e *statefulNonConcurrentExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
+func (e *statefulNonConcurrentExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	e.total++
 	e.calls[relPath]++
 	return e.inner.ExtractDeclarations(ctx, relPath, content)
@@ -1071,7 +1100,7 @@ type concurrentSafeStubExtractor struct {
 func (e *concurrentSafeStubExtractor) ParserVersion() string { return "concurrent-safe-v1" }
 func (e *concurrentSafeStubExtractor) ConcurrentSafe() bool  { return true }
 
-func (e *concurrentSafeStubExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
+func (e *concurrentSafeStubExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	cur := e.inFly.Add(1)
 	for {
 		prev := e.maxFly.Load()
@@ -1174,7 +1203,7 @@ func TestDeclarationForegroundParallelSafetyAndStatefulCallbacks(t *testing.T) {
 	// Two simultaneous queries with tight MaxFileBytes must both observe oversized
 	// file as incomplete and return identical deterministic rows.
 	var wg sync.WaitGroup
-	results := make([]DeclarationResult, 2)
+	results := make([]declindex.DeclarationResult, 2)
 	errs := make([]error, 2)
 	for i := range 2 {
 		wg.Add(1)
@@ -1251,4 +1280,13 @@ func TestDeclarationDirectoryAdmissionOrderingAndSiblingRevocation(t *testing.T)
 	if _, ok := storedFiles["ok_dir/a.go"]; !ok || len(storedFiles) != 1 {
 		t.Fatalf("expected only ok_dir/a.go published before revocation, stored=%v", storedFiles)
 	}
+}
+
+func (c *TreeStores) declarationStoreFor(projectID string, root Root) (*declindex.Store, error) {
+	cleaned, err := cleanRoots([]Root{root})
+	if err != nil {
+		return nil, err
+	}
+	root = cleaned[0]
+	return c.declManager().StoreFor(rootKey(projectID, root), projectID, root.ID, root.Path)
 }
