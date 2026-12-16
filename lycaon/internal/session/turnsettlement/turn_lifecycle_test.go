@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/turnclock"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -40,6 +41,25 @@ func (stubWorkflowPolicy) AssertSessionCompletion(context.Context, string) error
 	return errors.New("workflow incomplete")
 }
 func (stubWorkflowPolicy) CurrentPhase(context.Context, string) string { return "plan" }
+
+// idleWorkersRuntime builds a coordinator runtime whose parent reading reports
+// no outstanding workers.
+func idleWorkersRuntime(sessions loopwakeSessions) *coordinator.Runtime {
+	return coordinator.NewRuntime(coordinator.RuntimeDeps{
+		LoopWakeDeps: func() loopwake.LoopDeps {
+			return loopwake.LoopDeps{
+				GetSession: sessions.Get,
+				ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+					return workeroutcomes.ParentReading{Known: true}, nil
+				},
+			}
+		},
+	})
+}
+
+type loopwakeSessions interface {
+	Get(context.Context, string) (*api.Session, error)
+}
 
 func TestFinishAndSettlePendingPreservesCloseoutBlockedWithoutFailingTurn(t *testing.T) {
 	sessionStore := storetest.New(t, "proj-1")
@@ -135,7 +155,7 @@ func TestFinishHostTurnWithOpenOrUnknownProgressDoesNotArmUserSleep(t *testing.T
 
 			status := execution.NewStatus(sessionStore.Sessions, sessionStore.Transcript)
 			status.SetPublisher(&events.Publisher{Hub: events.NewMemoryHub()})
-			rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
+			rt := idleWorkersRuntime(sessionStore.Sessions)
 			svc := New(sessionStore.Sessions, stubGate{}, &promptstate.MutexRegistry{}, status, nil, &batchcontrol.Service{})
 			svc.SetRuntime(rt)
 			svc.SetProgress(tc.prog)
@@ -159,7 +179,7 @@ func TestFinishSettledHostTurnRecordsHostDerivedReasonAndNoFabricatedToolID(t *t
 
 	status := execution.NewStatus(sessionStore.Sessions, sessionStore.Transcript)
 	status.SetPublisher(&events.Publisher{Hub: events.NewMemoryHub()})
-	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
+	rt := idleWorkersRuntime(sessionStore.Sessions)
 	svc := New(sessionStore.Sessions, stubGate{}, &promptstate.MutexRegistry{}, status, nil, &batchcontrol.Service{})
 	svc.SetRuntime(rt)
 	svc.SetProgress(stubProgressReader{snap: progress.NewSnapshot("run-1",

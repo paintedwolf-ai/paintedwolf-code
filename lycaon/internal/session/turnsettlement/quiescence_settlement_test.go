@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -84,6 +85,9 @@ func newQuiescenceHarness(
 	deps := loopwake.LoopDeps{
 		GetSession: func(gCtx context.Context, sessionID string) (*api.Session, error) {
 			return st.Sessions.Get(gCtx, sessionID)
+		},
+		ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+			return workeroutcomes.ParentReading{Known: true}, nil
 		},
 		Limits: func(context.Context, *api.Session) settings.SessionLimits {
 			return settings.DefaultSessionLimits()
@@ -399,6 +403,7 @@ func TestQuiescenceSettlement_RealSuccessorTakesOwnershipWithoutPrematureIdle(t 
 				[]loopwake.WaitTrigger{loopwake.WaitTriggerTimer},
 				nil,
 				loopwake.SleepMoverHost,
+				loopwake.SleepHoldExplicitWait,
 			)
 			h.rt.CoordinatorLoop().Waits.MarkWaitCalled(h.sess.ID)
 			testutil.FailErr(t, "finish parked successor turn", h.svc.Finish(runCtx, h.sess.ID, false, true, ""))

@@ -284,7 +284,7 @@ func TestCompactionViewOmittedWorkerJobExcludedFromObservedIDs(t *testing.T) {
 		api.Message{ID: "u1", Role: api.MessageRoleUser, Content: "intent"},
 		api.Message{
 			ID: "w1", Role: api.MessageRoleTool, Content: "result",
-			WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "job-compacted-by-view", Status: api.WorkerSummaryStatusComplete, Envelope: completeEnv},
+			WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "job-compacted-by-view", ResultHandle: "old", Status: api.WorkerSummaryStatusComplete, Envelope: completeEnv},
 		},
 	))
 	covered, err := sessionStore.Transcript.GetMessages(ctx, sess.ID)
@@ -304,7 +304,7 @@ func TestCompactionViewOmittedWorkerJobExcludedFromObservedIDs(t *testing.T) {
 		api.Message{ID: "u2", Role: api.MessageRoleUser, Content: "follow-up intent"},
 		api.Message{
 			ID: "w2", Role: api.MessageRoleTool, Content: "result",
-			WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "job-post-watermark", Status: api.WorkerSummaryStatusComplete, Envelope: completeEnv},
+			WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "job-post-watermark", ResultHandle: "new", Status: api.WorkerSummaryStatusComplete, Envelope: completeEnv},
 		},
 	))
 	sess, err = sessionStore.Sessions.Get(ctx, sess.ID)
@@ -313,9 +313,9 @@ func TestCompactionViewOmittedWorkerJobExcludedFromObservedIDs(t *testing.T) {
 	suffix, err := mgr.Runner.History.Load(ctx, sess)
 	testutil.FailErr(t, "load prompt suffix", err)
 	assembled := mgr.Runner.History.ApplyView(ctx, sess, suffix)
-	got := workercompletion.CompleteActionableJobIDs(assembled)
-	if len(got) != 1 || got[0] != "job-post-watermark" {
-		t.Fatalf("CompleteActionableJobIDs(ApplyView) = %v, want [job-post-watermark] (job-compacted-by-view must be excluded)", got)
+	got := workercompletion.CompleteActionableResults(assembled)
+	if len(got) != 1 || got[0].JobID != "job-post-watermark" || got[0].ResultID != "new" {
+		t.Fatalf("CompleteActionableResults(ApplyView) = %v, want [job-post-watermark] (job-compacted-by-view must be excluded)", got)
 	}
 }
 

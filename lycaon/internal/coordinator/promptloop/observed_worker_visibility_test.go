@@ -45,7 +45,7 @@ func completeSummaryMessage(id, jobID, state, legStatus string) api.Message {
 		Role:    api.MessageRoleTool,
 		Content: "result",
 		WorkerSummary: &api.WorkerSummaryMeta{
-			WorkerID: jobID,
+			WorkerID: jobID, ResultHandle: "result-" + jobID,
 			Status:   api.WorkerSummaryStatus(state),
 			Envelope: env,
 		},
@@ -99,7 +99,12 @@ func TestObservePromptStampsActualRequestWorkerJobIDsAfterFit(t *testing.T) {
 		st := &promptLoopTurnState{
 			turnStreamState: turnStreamState{
 				observePrompt: func(frame inject.CoordinatorTurnFrame) {
-					observed = append([]string(nil), frame.ObservedWorkerJobIDs...)
+					for _, ref := range frame.ObservedWorkerResults {
+						if ref.ResultID != "result-"+ref.JobID {
+							t.Errorf("wrong result owner: %+v", ref)
+						}
+						observed = append(observed, ref.JobID)
+					}
 				},
 			},
 		}
@@ -109,7 +114,7 @@ func TestObservePromptStampsActualRequestWorkerJobIDsAfterFit(t *testing.T) {
 			t.Fatalf("runAssistantStreamTurn: %v", err)
 		}
 		if !slices.Equal(observed, []string{"job-visible"}) {
-			t.Fatalf("ObservedWorkerJobIDs = %v, want [job-visible]", observed)
+			t.Fatalf("ObservedWorkerResults = %v, want [job-visible]", observed)
 		}
 	})
 
@@ -140,7 +145,12 @@ func TestObservePromptStampsActualRequestWorkerJobIDsAfterFit(t *testing.T) {
 		st := &promptLoopTurnState{
 			turnStreamState: turnStreamState{
 				observePrompt: func(frame inject.CoordinatorTurnFrame) {
-					observed = append([]string(nil), frame.ObservedWorkerJobIDs...)
+					for _, ref := range frame.ObservedWorkerResults {
+						if ref.ResultID != "result-"+ref.JobID {
+							t.Errorf("wrong result owner: %+v", ref)
+						}
+						observed = append(observed, ref.JobID)
+					}
 				},
 			},
 		}
@@ -150,7 +160,7 @@ func TestObservePromptStampsActualRequestWorkerJobIDsAfterFit(t *testing.T) {
 			t.Fatalf("runAssistantStreamTurn: %v", err)
 		}
 		if !slices.Equal(observed, []string{"job-recent"}) {
-			t.Fatalf("ObservedWorkerJobIDs = %v, want [job-recent] (job-compacted-by-view must stay deliverable)", observed)
+			t.Fatalf("ObservedWorkerResults = %v, want [job-recent] (job-compacted-by-view must stay deliverable)", observed)
 		}
 	})
 }
@@ -188,7 +198,12 @@ func TestObservePromptStampsActualRequestWorkerJobIDsAfterRetryAndNonWait(t *tes
 		st := &promptLoopTurnState{
 			turnStreamState: turnStreamState{
 				observePrompt: func(frame inject.CoordinatorTurnFrame) {
-					observed = append([]string(nil), frame.ObservedWorkerJobIDs...)
+					for _, ref := range frame.ObservedWorkerResults {
+						if ref.ResultID != "result-"+ref.JobID {
+							t.Errorf("wrong result owner: %+v", ref)
+						}
+						observed = append(observed, ref.JobID)
+					}
 				},
 			},
 		}
@@ -201,7 +216,7 @@ func TestObservePromptStampsActualRequestWorkerJobIDsAfterRetryAndNonWait(t *tes
 			t.Fatalf("expected 2 LLM attempts (initial overflow + retry), got %d", llmStub.calls)
 		}
 		if !slices.Equal(observed, []string{"job-a"}) {
-			t.Fatalf("ObservedWorkerJobIDs = %v, want [job-a] from succeeding retry request", observed)
+			t.Fatalf("ObservedWorkerResults = %v, want [job-a] from succeeding retry request", observed)
 		}
 	})
 
@@ -226,11 +241,16 @@ func TestObservePromptStampsActualRequestWorkerJobIDsAfterRetryAndNonWait(t *tes
 		}
 		st := &promptLoopTurnState{
 			coordinatorFrame: inject.CoordinatorTurnFrame{
-				ObservedWorkerJobIDs: []string{"job-stale-from-prior-attempt"},
+				ObservedWorkerResults: []api.WorkerResultRef{{JobID: "job-stale-from-prior-attempt"}},
 			},
 			turnStreamState: turnStreamState{
 				observePrompt: func(frame inject.CoordinatorTurnFrame) {
-					observed = append([]string(nil), frame.ObservedWorkerJobIDs...)
+					for _, ref := range frame.ObservedWorkerResults {
+						if ref.ResultID != "result-"+ref.JobID {
+							t.Errorf("wrong result owner: %+v", ref)
+						}
+						observed = append(observed, ref.JobID)
+					}
 				},
 			},
 		}

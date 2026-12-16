@@ -91,6 +91,7 @@ func (m *Control) ParkBlockedLiveCommands(ctx context.Context, sessionID string)
 		[]loopwake.WaitTrigger{loopwake.WaitTriggerTimer, loopwake.WaitTriggerProcessDone},
 		handles,
 		loopwake.SleepMoverHost,
+		loopwake.SleepHoldParkedProgram,
 	)
 	loop.Waits.MarkWaitCalled(sessionID)
 	// Completion between the job snapshot and EnterSleep needs an explicit wake.

@@ -25,12 +25,12 @@ func TestWorkerCycleReadFailureNeverTreatsCycleAsIdle(t *testing.T) {
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 	})
-	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) {
+	deps.ParentWorkerReading = failingParentReading(func() error {
 		if readFailed.Load() {
-			return false, errors.New("worker queue read failed")
+			return errors.New("worker queue read failed")
 		}
-		return true, nil
-	}
+		return nil
+	})
 	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		prompts.Add(1)
 		return &promptresult.Result{}, nil
@@ -67,9 +67,7 @@ func TestWorkerCycleGenuinelyBusyStillDefers(t *testing.T) {
 		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
 		})
-		deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) {
-			return false, nil
-		}
+		deps.ParentWorkerReading = busyParentReading
 		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 			prompts.Add(1)
 			return &promptresult.Result{}, nil

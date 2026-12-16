@@ -82,7 +82,7 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 	}
 	loop.SetDeps(deps)
 	loop.Waits.EnterSleep(t.Context(), sess.ID, time.Time{}, "waiting for command",
-		[]loopwake.WaitTrigger{loopwake.WaitTriggerProcessDone}, []string{"command-1"}, loopwake.SleepMoverHost)
+		[]loopwake.WaitTrigger{loopwake.WaitTriggerProcessDone}, []string{"command-1"}, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
 	ctx := t.Context()
 	if offered != nil {
 		ctx = toolreach.WithRequest(ctx, toolreach.Offered(offered))
@@ -224,7 +224,7 @@ func TestCommandCompletionWakesWorkerProcessWait(t *testing.T) {
 	testutil.FailErr(t, "create waiting worker session", err)
 	loop := mgr.Coordinator.Runtime.CoordinatorLoop()
 	loop.Waits.EnterSleep(t.Context(), sess.ID, time.Time{}, "waiting for command completion",
-		[]loopwake.WaitTrigger{loopwake.WaitTriggerProcessDone}, []string{"command-1"}, loopwake.SleepMoverHost)
+		[]loopwake.WaitTrigger{loopwake.WaitTriggerProcessDone}, []string{"command-1"}, loopwake.SleepMoverHost, loopwake.SleepHoldExplicitWait)
 	mgr.Processes.HandleCommandCompletion(t.Context(), bgprocess.Completion{SessionID: sess.ID, Handle: "other"})
 	if !loop.Waits.IsSleeping(sess.ID) {
 		t.Fatal("unrelated completion broke worker wait")

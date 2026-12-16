@@ -131,6 +131,42 @@ func TestWorkerCycleReadyConditionEvaluation(t *testing.T) {
 		})
 	}
 
+	for _, withState := range []bool{true, false} {
+		mode := "queue_fallback"
+		if withState {
+			mode = "worker_state"
+		}
+		t.Run(mode+"_parked_worker_holds_until_the_set_settles", func(t *testing.T) {
+			t.Parallel()
+			rt, queue, _ := buildWorkerCycleConditionRuntime(t, true, withState)
+			settled := enqueueAndCompletePendingDelivery(t, queue, "w-settled")
+			parkedID, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+				ParentSessionID: "session", ProjectID: testdbseed.DefaultProjectID,
+				WorkerName: "w-parked", AgentType: "path-explorer", Prompt: "p", Brief: "b",
+				ExecutionTarget: api.ExecutionTargetLocal,
+			})
+			testutil.FailErr(t, "enqueue parked", err)
+			claimed, err := queue.ClaimNext(t.Context(), worker.ClaimRequest{
+				ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "t", ExecutionTarget: api.ExecutionTargetLocal,
+			})
+			testutil.FailErr(t, "claim parked", err)
+			if won, err := queue.Park(t.Context(), claimed); err != nil || !won {
+				t.Fatalf("park: won=%t err=%v", won, err)
+			}
+			if ok, err := evalWorkerCycleReady(t, rt, settled); err != nil || ok {
+				t.Fatalf("settled publisher with parked sibling: ok=%t err=%v, want false nil", ok, err)
+			}
+			testutil.FailErr(t, "deliver settled outcome", queue.MarkOutcomeDelivered(t.Context(), settled))
+			if ok, err := evalWorkerCycleReady(t, rt, ""); err != nil || ok {
+				t.Fatalf("delivered sibling with parked worker: ok=%t err=%v, want false nil", ok, err)
+			}
+			testutil.FailErr(t, "cancel parked", queue.Cancel(t.Context(), parkedID, nil))
+			if ok, err := evalWorkerCycleReady(t, rt, parkedID); err != nil || !ok {
+				t.Fatalf("last worker settled as publisher: ok=%t err=%v, want true nil", ok, err)
+			}
+		})
+	}
+
 	t.Run("nil queue disabled path succeeds without typed-nil dereference", func(t *testing.T) {
 		t.Parallel()
 		rt, _, _ := buildWorkerCycleConditionRuntime(t, false, false)

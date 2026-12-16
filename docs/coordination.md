@@ -95,11 +95,9 @@ Each write result has an explicit disposition:
 
 ## Progress and waves
 
-The coordinator writes one progress item per deliverable before dispatch. A dependent leg starts only after every named upstream worker delivers a complete result and lands it; a partial, failed or held upstream never releases it silently.
+The coordinator writes one progress item per deliverable before dispatch. A dependent leg starts only after every named upstream worker delivers a complete result and lands it; a partial, failed or held upstream never releases it silently. A completion can wake the coordinator directly or join an all-workers-idle resume.
 
-Each worker completion reaches the coordinator exactly once, keyed by its completion identity, whatever wake path or retry delivers it. Either it opens a turn with its own finished notice, or a batch resume that was already admitted shows it to the model and covers it; never both and never neither. One wake may carry several completions, one notice each. The progress snapshot is the standing account rather than a presentation: it lists every owed result on each request until the coordinator accounts for it.
-
-Kicks and wakes are decided at delivery, not when the worker finished. When a turn opens, the host asks whether the completion is still owed (not acknowledged, not dispositioned, no open decision) and renders the result and live worker counts as they are then. The same question decides whether a queued completion ends a parked wait, so a completion both wakes and informs, or does neither.
+The host checks live worker state at delivery. A completion counts as presented once a model response commits with its result notice or a completed worker summary on the admitted batch resume. An omitted sibling remains eligible for its own wake. Presentation leaves acknowledgements, open decisions and pending changes independent.
 
 The root checklist is the single human-visible account. Until the coordinator accounts for a completed result, by acknowledging its handle or acting on it, further dispatch and source changes are refused with `PROGRESS_RECONCILIATION_REQUIRED`. A committed review verdict accounts only for the worker results it accepts and leaves their changes unlanded.
 

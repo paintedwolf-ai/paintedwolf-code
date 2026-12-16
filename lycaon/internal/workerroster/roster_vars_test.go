@@ -1,14 +1,13 @@
 package workerroster_test
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/internal/workerstate"
 )
 
-func TestRosterVarsSeparateTerminalStatusAndNormalizeParkedSubject(t *testing.T) {
+func TestRosterVarsSeparateTerminalStatusAndKeepParkedReasonVerbatim(t *testing.T) {
 	roster := workerroster.Roster{
 		Rows: []workerroster.Row{
 			{
@@ -44,10 +43,10 @@ func TestRosterVarsSeparateTerminalStatusAndNormalizeParkedSubject(t *testing.T)
 	if got := vars[0]["result_disposition"]; got != "accounted" {
 		t.Fatalf("result_disposition = %v, want accounted", got)
 	}
-	if got, _ := vars[1]["parked_reason"].(string); got != "" {
-		t.Fatalf("generic parked_reason = %q, want empty (no duplicated Waiting)", got)
-	}
-	if got, _ := vars[2]["parked_reason"].(string); !strings.EqualFold(got, "command: go test") {
-		t.Fatalf("real parked_reason = %q, want %q", got, "command: go test")
+	// The reason is the model's park argument, presented as written.
+	for i, want := range map[int]string{1: "Waiting", 2: "command: go test"} {
+		if got, _ := vars[i]["parked_reason"].(string); got != want {
+			t.Fatalf("parked_reason = %q, want %q", got, want)
+		}
 	}
 }

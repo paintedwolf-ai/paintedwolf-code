@@ -441,7 +441,7 @@ func (r Roster) Vars() []map[string]any {
 			"workspace_state": row.WorkspaceState, "workspace_label": row.WorkspaceLabel,
 			"state": string(row.State), "reason": strings.ReplaceAll(string(row.Reason), "_", " "),
 			"state_label": row.StateLabel, "updated_at": row.UpdatedAt, "about": row.About,
-			"question": row.Question, "parked_reason": normalizeParkedSubject(row.ParkedReason),
+			"question": row.Question, "parked_reason": strings.TrimSpace(row.ParkedReason),
 			"shelve_reason": row.ShelveReason,
 			"read":          row.Read.Shown, "read_omitted": row.Read.Omitted,
 			"changed": row.Changed.Shown, "changed_omitted": row.Changed.Omitted,
@@ -455,16 +455,6 @@ func (r Roster) Vars() []map[string]any {
 		out = append(out, m)
 	}
 	return out
-}
-
-// normalizeParkedSubject drops generic placeholders so the roster never renders
-// duplicated "parked, parked on Waiting" or invents a subject name.
-func normalizeParkedSubject(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || strings.EqualFold(trimmed, "waiting") || strings.EqualFold(trimmed, "parked") {
-		return ""
-	}
-	return trimmed
 }
 
 // Template builds the roster as template rows for a request frame.

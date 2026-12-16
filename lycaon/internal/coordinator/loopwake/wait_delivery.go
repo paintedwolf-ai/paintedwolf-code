@@ -25,6 +25,7 @@ type WaitDelivery struct {
 }
 
 type waitWinner struct {
+	claims         awaitstore.BatchClaims
 	handoff        actionoutcome.Handoff
 	LeaseID        string
 	ProjectID      string

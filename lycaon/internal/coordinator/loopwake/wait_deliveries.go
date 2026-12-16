@@ -3,12 +3,14 @@ package loopwake
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -67,7 +69,7 @@ func (l *WaitDeliveries) rememberWaitWinner(ctx context.Context, sessionID, proj
 	l.rememberWaitDelivery(context.WithoutCancel(ctx), sessionID, projectID, leaseID, winner, WaitLease{})
 }
 
-func (l *WaitDeliveries) rememberWaitDelivery(ctx context.Context, sessionID, projectID, leaseID string, winner awaitstore.Condition, activity WaitLease) *waitWinner {
+func (l *WaitDeliveries) rememberWaitDelivery(ctx context.Context, sessionID, projectID, leaseID string, winner awaitstore.Condition, activity WaitLease, routed ...pendingLoopWake) *waitWinner {
 	if l == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(winner.Kind) == "" {
 		return nil
 	}
@@ -76,6 +78,12 @@ func (l *WaitDeliveries) rememberWaitDelivery(ctx context.Context, sessionID, pr
 		ProjectID: strings.TrimSpace(projectID),
 		Condition: winner,
 		activity:  activity,
+	}
+	if winner.Kind == awaitstore.AllWorkersIdle {
+		entry.claims = awaitstore.BatchClaims{}
+		for _, w := range routed {
+			w.addClaim(entry.claims)
+		}
 	}
 	l.deliveryMu.Lock()
 	l.retireBatchResumeForReplacementLocked(sessionID)
@@ -360,7 +368,34 @@ func (l *WaitDeliveries) takeRecoveryBatchWakes(sessionID string, entry *activeB
 	}
 	return out
 }
-func (l *WaitDeliveries) observeBatchResumeForLease(sessionID, leaseID string, observedJobIDs []string) {
+
+func (w pendingLoopWake) addClaim(claims awaitstore.BatchClaims) {
+	if w.wake != anchor.WorkerTaskFinished || w.env.HasWorkerDecision() || w.completingJobID == "" || w.env.WorkerAttempt < 1 {
+		return
+	}
+	claims[awaitstore.WorkerClaim{JobID: w.completingJobID, Attempt: w.env.WorkerAttempt}] = struct{}{}
+}
+
+// Freeze ownership before dispatch. The prefix bounds subsequent retirement.
+func (l *WaitDeliveries) BatchSnapshot(sessionID, leaseID string) (int, awaitstore.BatchClaims) {
+	if l == nil {
+		return 0, nil
+	}
+	l.deliveryMu.Lock()
+	defer l.deliveryMu.Unlock()
+	value, _ := l.batchResumes.Load(sessionID)
+	entry, _ := value.(*activeBatchResume)
+	if entry == nil || entry.leaseID != leaseID {
+		return 0, nil
+	}
+	claims := awaitstore.BatchClaims{}
+	maps.Copy(claims, entry.winner.claims)
+	for _, w := range entry.routed {
+		w.addClaim(claims)
+	}
+	return len(entry.routed), claims
+}
+func (l *WaitDeliveries) observeBatchResumeForLease(sessionID, leaseID string, results []api.WorkerResultRef, count int) {
 	if l == nil {
 		return
 	}
@@ -369,10 +404,10 @@ func (l *WaitDeliveries) observeBatchResumeForLease(sessionID, leaseID string, o
 	if trimmedSession == "" || trimmedLease == "" {
 		return
 	}
-	observed := make(map[string]struct{}, len(observedJobIDs))
-	for _, id := range observedJobIDs {
-		if trimmed := strings.TrimSpace(id); trimmed != "" {
-			observed[trimmed] = struct{}{}
+	observed := make(map[string]int, len(results))
+	for _, result := range results {
+		if result.JobID != "" && result.Attempt > 0 && result.ResultID != "" {
+			observed[result.JobID] = result.Attempt
 		}
 	}
 	var retired *activeBatchResume
@@ -383,8 +418,8 @@ func (l *WaitDeliveries) observeBatchResumeForLease(sessionID, leaseID string, o
 		if entry, valid := value.(*activeBatchResume); valid && entry != nil && entry.leaseID == trimmedLease {
 			if l.batchResumes.CompareAndDelete(trimmedSession, entry) {
 				retired = entry
-				for _, w := range entry.routed {
-					if _, seen := observed[strings.TrimSpace(w.completingJobID)]; seen {
+				for index, w := range entry.routed {
+					if attempt, seen := observed[strings.TrimSpace(w.completingJobID)]; index < count && seen && attempt == w.env.WorkerAttempt {
 						covered = append(covered, w)
 					} else {
 						entry.omitted = append(entry.omitted, w)
@@ -410,6 +445,9 @@ func (l *WaitDeliveries) retainBatchCompletion(sessionID string, pending pending
 		return false
 	}
 	entry := value.(*activeBatchResume)
+	if pending.alreadyPending(entry.routed) {
+		return true
+	}
 	pending.ticket.Record(api.WakeStateQueued, "", "", "")
 	entry.routed = append(entry.routed, pending)
 	return true

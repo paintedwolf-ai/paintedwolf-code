@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -36,7 +37,7 @@ func buildRecordWorkerReading(
 	}
 	for _, jobID := range summary.UnaccountedJobs {
 		if req.Ledger != nil {
-			if job, ok := req.Ledger.Get(jobID); ok && job != nil && api.WorkerTaskLegStatus(*job) == "complete" {
+			if job, ok := req.Ledger.Get(jobID); ok && job != nil && api.WorkerTaskLegStatus(*job) == workercompletion.LegStatusComplete {
 				f.UnaccountedComplete = true
 				break
 			}
@@ -177,10 +178,7 @@ func deriveRoundFacts(
 	out := &workerstate.Round{Settled: latest.SettledAt != ""}
 	if out.Settled {
 		if job != nil {
-			switch api.WorkerTaskLegStatus(*job) {
-			case "complete", "partial", "blocked":
-				out.Reported = true
-			}
+			out.Reported = workercompletion.IsLegStatus(api.WorkerTaskLegStatus(*job))
 		}
 		return out, nil
 	}
@@ -251,10 +249,7 @@ func buildJobWorkerReading(
 
 	round := &workerstate.Round{Settled: task.Status.IsTerminal()}
 	if round.Settled {
-		switch api.WorkerTaskLegStatus(task) {
-		case "complete", "partial", "blocked":
-			round.Reported = true
-		}
+		round.Reported = workercompletion.IsLegStatus(api.WorkerTaskLegStatus(task))
 	} else {
 		if task.ChildSessionID != "" && req.Facts.Decisions != nil {
 			dec, ok, err := req.Facts.Decisions.Get(ctx, task.ChildSessionID)

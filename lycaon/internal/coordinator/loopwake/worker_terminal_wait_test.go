@@ -42,7 +42,10 @@ func TestTerminalAcknowledgementSettlesOnlySubscribedCoordinatorWaits(t *testing
 				return &api.Session{ID: id, Status: api.SessionStatusBusy}, nil
 			}
 			deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
-			deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return tt.idle, nil }
+			deps.ParentWorkerReading = busyParentReading
+			if tt.idle {
+				deps.ParentWorkerReading = idleParentReading
+			}
 			deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
 				if delivery.Condition.Kind != tt.condition || delivery.Condition.Outcome != "satisfied" {
 					t.Errorf("unexpected wait result: %+v", delivery.Condition)
@@ -70,7 +73,7 @@ func TestTerminalAcknowledgementSettlesOnlySubscribedCoordinatorWaits(t *testing
 				})
 				testutil.FailErr(t, "arm subscribed wait", err)
 				triggers, handles := triggersFromConditions(conditions)
-				loop.Waits.EnterSleep(t.Context(), id, deadline, "fixture", triggers, handles, SleepMoverHost)
+				loop.Waits.EnterSleep(t.Context(), id, deadline, "fixture", triggers, handles, SleepMoverHost, SleepHoldExplicitWait)
 			}
 			loop.Cycles.OnWorkerCycleTerminal(t.Context(), id, "canceled-job")
 			loop.Cycles.OnWorkerCycleTerminal(t.Context(), id, "canceled-job")

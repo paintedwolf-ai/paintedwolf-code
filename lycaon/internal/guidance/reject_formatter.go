@@ -98,3 +98,14 @@ func (f *StaticRejectFormatter) lookup(code string) (HintEntry, bool) {
 	entry, ok := f.hints.HintCodes[code]
 	return entry, ok
 }
+
+// Notice returns the person-facing message of a catalog entry, the copy a host
+// notice for code shows.
+func (f *StaticRejectFormatter) Notice(code string) (string, bool) {
+	entry, ok := f.lookup(strings.TrimSpace(code))
+	if !ok {
+		return "", false
+	}
+	message := strings.TrimSpace(entry.Message)
+	return message, message != ""
+}

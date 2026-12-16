@@ -24,7 +24,9 @@ type guidanceCapture struct {
 func (c *guidanceCapture) RenderKick(_ context.Context, _ prompts.Reader, id string, data map[string]any) (string, error) {
 	c.digest, _ = data["worker_digest"].(string)
 	_, c.decision = data["last_worker_decision_request"]
-	return id, nil
+	// Like the catalog template, emit the part boundary when the kick asks for it.
+	boundary, _ := data["split_parts"].(string)
+	return id + boundary + c.digest, nil
 }
 
 type guidanceFixture struct {
@@ -45,7 +47,7 @@ func newGuidanceFixture(t *testing.T) *guidanceFixture {
 	bus := anchor.NewBus(&f.kicks)
 	bus.SetRegistry(registry)
 	f.deps.QueueInform = bus.Emit
-	f.deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return true, nil }
+	f.deps.ParentWorkerReading = idleParentReading
 	f.deps.CompletionOwed = func(context.Context, string, string) (bool, error) {
 		return (workeroutcomes.ResultFacts{Acknowledged: f.settled.Load()}).Owed(), nil
 	}

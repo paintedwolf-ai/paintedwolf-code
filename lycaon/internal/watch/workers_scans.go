@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -19,7 +20,7 @@ type WorkerWatchStateSnapshot struct {
 	AllWorkersIdle           bool
 	HasWorkerCycle           bool
 	OverlayPromotePending    bool
-	WholeSetInterruptReason  string
+	WholeSetInterruptReason  workeroutcomes.WaitInterruptReason
 	WholeSetInterruptHandles []string
 	ParentGeneration         int64
 	HasParentGeneration      bool
@@ -39,6 +40,28 @@ type SettledWorkerFact struct {
 	JobID        string
 	Status       string
 	Summary      string
+}
+
+// Outcomes a settled worker round reports to its watches.
+const (
+	WorkerOutcomeSatisfied     = "satisfied"
+	WorkerOutcomeFailed        = "failed"
+	WorkerOutcomeNeedsDecision = "needs_decision"
+)
+
+// TerminalWorkerOutcome classifies a settled worker round's status into the
+// outcome its watches report. A live event carries the round's summary status
+// and a replay carries its job status; the failed values of the two sets are
+// the same word, so both classify through this one function.
+func TerminalWorkerOutcome(status string) string {
+	switch status {
+	case string(api.WorkerSummaryStatusFailed):
+		return WorkerOutcomeFailed
+	case string(api.WorkerSummaryStatusNeedsDecision):
+		return WorkerOutcomeNeedsDecision
+	default:
+		return WorkerOutcomeSatisfied
+	}
 }
 
 // ScanDoneFact describes a requested code scan for reconciliation or terminal notification.
@@ -61,7 +84,7 @@ type WorkerWatchEvent struct {
 	AllWorkersIdle           bool
 	OverlayPromotePending    bool
 	WholeSetUnknown          bool
-	WholeSetInterruptReason  string
+	WholeSetInterruptReason  workeroutcomes.WaitInterruptReason
 	WholeSetInterruptHandles []string
 	ParentGeneration         int64
 	HasParentGeneration      bool
@@ -174,7 +197,7 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 						continue
 					}
 				}
-				if w.Status != "failed" || !workerHandleSelected(cond.Handles, w.WorkerHandle, w.JobID) {
+				if TerminalWorkerOutcome(w.Status) != WorkerOutcomeFailed || !workerHandleSelected(cond.Handles, w.WorkerHandle, w.JobID) {
 					continue
 				}
 				handle := nonEmptyHandle(w.WorkerHandle, w.JobID)
@@ -209,10 +232,7 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 					continue
 				}
 				handle := nonEmptyHandle(w.WorkerHandle, w.JobID)
-				outcome := "satisfied"
-				if w.Status == "failed" {
-					outcome = "failed"
-				}
+				outcome := TerminalWorkerOutcome(w.Status)
 				out = append(out, MatchInput{
 					SourceKind:   "next_worker_done",
 					OccurrenceID: "worker_terminal:" + w.JobID,

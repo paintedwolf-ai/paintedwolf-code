@@ -125,34 +125,39 @@ func TestObserveCompletionSingleCoherentSnapshot(t *testing.T) {
 	}
 }
 
-// CompletionOwed evaluates the exact truth table over disposition x acknowledged x decision_pending
-// and reflects state mutations immediately on subsequent calls.
+// Admission and kick staging must agree across independent obligations.
 func TestCompletionOwedTruthTableAndLiveMutation(t *testing.T) {
 	dispositions := []string{"pending", "landed", "rejected", "shelved", "none"}
 	for _, disp := range dispositions {
 		for _, ack := range []bool{false, true} {
 			for _, dec := range []bool{false, true} {
-				decisions := &stubDecisions{byJob: map[string]api.WorkerDecisionRequest{}}
-				if dec {
-					decisions.byJob["job-1"] = api.WorkerDecisionRequest{Question: "Proceed?"}
-				}
-				results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Decisions: decisions})
-				results.SetResultNotices(func(_ context.Context, _ string) (map[string]any, int, error) {
-					return map[string]any{
-						"disposition":  disp,
-						"acknowledged": ack,
-					}, 1, nil
-				})
-				owed, facts, err := results.CompletionOwed(t.Context(), "coord", "job-1")
-				if err != nil {
-					t.Fatalf("disp=%s ack=%v dec=%v: unexpected error: %v", disp, ack, dec, err)
-				}
-				wantOwed := !(ack && disp != "pending" && !dec)
-				if owed != wantOwed {
-					t.Fatalf("disp=%s ack=%v dec=%v: owed=%v want %v (facts=%+v)", disp, ack, dec, owed, wantOwed, facts)
-				}
-				if facts.Disposition != disp || facts.Acknowledged != ack || facts.DecisionPending != dec {
-					t.Fatalf("facts = %+v, want {Disposition:%s Acknowledged:%v DecisionPending:%v}", facts, disp, ack, dec)
+				for _, presented := range []bool{false, true} {
+					decisions := &stubDecisions{byJob: map[string]api.WorkerDecisionRequest{}}
+					if dec {
+						decisions.byJob["job-1"] = api.WorkerDecisionRequest{Question: "Proceed?"}
+					}
+					results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Decisions: decisions, Presentation: func(context.Context, string, string) (int, bool, error) { return 1, presented, nil }})
+					results.SetResultNotices(func(_ context.Context, _ string) (map[string]any, int, error) {
+						return map[string]any{
+							"disposition":  disp,
+							"acknowledged": ack,
+						}, 1, nil
+					})
+					owed, facts, err := results.CompletionOwed(t.Context(), "coord", "job-1")
+					if err != nil {
+						t.Fatalf("disp=%s ack=%v dec=%v: unexpected error: %v", disp, ack, dec, err)
+					}
+					wantOwed := dec || disp == "pending" || !(ack || presented)
+					observation, err := results.ObserveCompletion(t.Context(), "coord", "job-1")
+					if err != nil || observation.Facts != facts || observation.Owed != wantOwed || observation.Attempt != 1 {
+						t.Fatalf("staging disagrees with admission %+v vs %+v (%v)", observation, facts, err)
+					}
+					if owed != wantOwed {
+						t.Fatalf("disp=%s ack=%v dec=%v: owed=%v want %v (facts=%+v)", disp, ack, dec, owed, wantOwed, facts)
+					}
+					if facts.Presented != presented || facts.Disposition != disp || facts.Acknowledged != ack || facts.DecisionPending != dec {
+						t.Fatalf("facts = %+v, want {Disposition:%s Acknowledged:%v DecisionPending:%v}", facts, disp, ack, dec)
+					}
 				}
 			}
 		}

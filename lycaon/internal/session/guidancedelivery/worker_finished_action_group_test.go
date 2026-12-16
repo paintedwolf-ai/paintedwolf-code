@@ -3,27 +3,30 @@ package guidancedelivery
 import (
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/coordinator/kick"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 )
 
 func TestWorkerFinishedActionGroupPreservesDistinctDispositionsInBothOrders(t *testing.T) {
-	ordinary1 := kick.CoordinatorKickRenderContext{
-		CompletedResult: map[string]any{"worker": "w1", "result_handle": "r1", "disposition": "none"},
+	ordinary1 := workeroutcomes.CompletionObservation{
+		Facts:  workeroutcomes.ResultFacts{Disposition: "none", DecisionPending: false},
+		Notice: map[string]any{"worker": "w1", "result_handle": "r1"},
 	}
-	ordinary2 := kick.CoordinatorKickRenderContext{
-		CompletedResult: map[string]any{"worker": "w2", "result_handle": "r2", "disposition": "none"},
+	ordinary2 := workeroutcomes.CompletionObservation{
+		Facts:  workeroutcomes.ResultFacts{Disposition: "none", DecisionPending: false},
+		Notice: map[string]any{"worker": "w2", "result_handle": "r2"},
 	}
-	overlay := kick.CoordinatorKickRenderContext{
-		CompletedResult: map[string]any{"worker": "w3", "result_handle": "r3", "disposition": "pending"},
+	overlay := workeroutcomes.CompletionObservation{
+		Facts:  workeroutcomes.ResultFacts{Disposition: string(workeroutcomes.OverlayPending), DecisionPending: false},
+		Notice: map[string]any{"worker": "w3", "result_handle": "r3"},
 	}
-	decision := kick.CoordinatorKickRenderContext{
-		DecisionPending: true,
-		CompletedResult: map[string]any{"worker": "w4", "result_handle": "r4", "disposition": "none"},
+	decision := workeroutcomes.CompletionObservation{
+		Facts:  workeroutcomes.ResultFacts{Disposition: "none", DecisionPending: true},
+		Notice: map[string]any{"worker": "w4", "result_handle": "r4"},
 	}
 
 	runOrder := func(name string, seq []struct {
 		label string
-		rc    kick.CoordinatorKickRenderContext
+		rc    workeroutcomes.CompletionObservation
 		want  bool // wantSuppress
 	}) {
 		t.Helper()
@@ -43,7 +46,7 @@ func TestWorkerFinishedActionGroupPreservesDistinctDispositionsInBothOrders(t *t
 	// Order 1: ordinary -> ordinary -> overlay -> decision
 	runOrder("ordinary-overlay-decision", []struct {
 		label string
-		rc    kick.CoordinatorKickRenderContext
+		rc    workeroutcomes.CompletionObservation
 		want  bool
 	}{
 		{"ordinary1", ordinary1, false},
@@ -55,7 +58,7 @@ func TestWorkerFinishedActionGroupPreservesDistinctDispositionsInBothOrders(t *t
 	// Order 2: decision -> overlay -> ordinary -> ordinary
 	runOrder("decision-overlay-ordinary", []struct {
 		label string
-		rc    kick.CoordinatorKickRenderContext
+		rc    workeroutcomes.CompletionObservation
 		want  bool
 	}{
 		{"decision", decision, false},
@@ -67,7 +70,7 @@ func TestWorkerFinishedActionGroupPreservesDistinctDispositionsInBothOrders(t *t
 	// Two distinct unresolved decisions are never suppressed by each other.
 	runOrder("two-decisions", []struct {
 		label string
-		rc    kick.CoordinatorKickRenderContext
+		rc    workeroutcomes.CompletionObservation
 		want  bool
 	}{
 		{"decision1", decision, false},

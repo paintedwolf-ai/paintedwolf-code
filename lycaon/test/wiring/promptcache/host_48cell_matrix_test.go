@@ -1588,11 +1588,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			t.Fatalf("%s expected warm prompt-cache reads > 0", cellID)
 		}
 		testutil.FailErr(t, cellID+" worker payloads", verifyWorkerFanoutResults(gotSends, gotPayloads, expectedSendsPerJob, expectedHiddenByJob))
-		var completedJobs int
-		_ = h.DB.QueryRowContext(ctx, "SELECT count(*) FROM worker_jobs WHERE parent_session_id = ? AND status = 'complete'", sess.ID).Scan(&completedJobs)
-		if completedJobs != 3 {
-			t.Fatalf("%s durable worker_jobs complete = %d, want 3", cellID, completedJobs)
-		}
+		testutil.FailErr(t, cellID+" terminal result coverage", verifyFanoutPresentations(ctx, h.DB, sess.ID, len(expectedHiddenByJob)))
 		// Derive FilesRead from durable worker child session transcripts.
 		durableWorkerReads := 0
 		if jobs, jErr := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID, api.WorkerStatusComplete); jErr == nil {

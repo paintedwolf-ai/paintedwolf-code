@@ -38,7 +38,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type tb03BarrierExecutor struct {
+type roundsBarrierExecutor struct {
 	executeFn func(ctx context.Context, task api.WorkerTask, run WorkerRunContext) (api.WorkerResult, error)
 	abortFn   func(ctx context.Context, task api.WorkerTask) error
 
@@ -46,7 +46,7 @@ type tb03BarrierExecutor struct {
 	abortCalls   atomic.Int32
 }
 
-func (e *tb03BarrierExecutor) Execute(ctx context.Context, task api.WorkerTask, run WorkerRunContext) (api.WorkerResult, error) {
+func (e *roundsBarrierExecutor) Execute(ctx context.Context, task api.WorkerTask, run WorkerRunContext) (api.WorkerResult, error) {
 	e.executeCalls.Add(1)
 	if e.executeFn != nil {
 		return e.executeFn(ctx, task, run)
@@ -54,7 +54,7 @@ func (e *tb03BarrierExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	return api.WorkerResult{Status: "complete", Summary: "ok"}, nil
 }
 
-func (e *tb03BarrierExecutor) AbortWorkerRuntime(ctx context.Context, task api.WorkerTask) error {
+func (e *roundsBarrierExecutor) AbortWorkerRuntime(ctx context.Context, task api.WorkerTask) error {
 	e.abortCalls.Add(1)
 	if e.abortFn != nil {
 		return e.abortFn(ctx, task)
@@ -62,20 +62,20 @@ func (e *tb03BarrierExecutor) AbortWorkerRuntime(ctx context.Context, task api.W
 	return nil
 }
 
-func tb03OpenQueue(t *testing.T, maxRunning int, extraSessions ...string) (*db.Store, *SQLQueue) {
+func roundsOpenQueue(t *testing.T, maxRunning int, extraSessions ...string) (*db.Store, *SQLQueue) {
 	t.Helper()
 	database := testdbfixture.Open(t, "store.db")
-	testdbseed.InsertSession(t, database, "tb03-parent", testdbseed.DefaultProjectID)
+	testdbseed.InsertSession(t, database, "rounds-parent", testdbseed.DefaultProjectID)
 	for _, sess := range extraSessions {
 		testdbseed.InsertSession(t, database, sess, testdbseed.DefaultProjectID)
 	}
 	return database, NewSQLServices(database, maxRunning).Queue
 }
 
-func tb03EnqueueTask(t *testing.T, q *SQLQueue, task api.WorkerTask) string {
+func roundsEnqueueTask(t *testing.T, q *SQLQueue, task api.WorkerTask) string {
 	t.Helper()
 	if task.ParentSessionID == "" {
-		task.ParentSessionID = "tb03-parent"
+		task.ParentSessionID = "rounds-parent"
 	}
 	if task.ProjectID == "" {
 		task.ProjectID = testdbseed.DefaultProjectID
@@ -84,60 +84,60 @@ func tb03EnqueueTask(t *testing.T, q *SQLQueue, task api.WorkerTask) string {
 		task.AgentType = "implementer"
 	}
 	if task.Prompt == "" {
-		task.Prompt = "tb03 worker task"
+		task.Prompt = "worker task"
 	}
 	if task.Brief == "" {
-		task.Brief = "tb03 worker brief"
+		task.Brief = "worker brief"
 	}
 	if task.ExecutionTarget == "" {
 		task.ExecutionTarget = api.ExecutionTargetLocal
 	}
 	id, err := q.EnqueueWithProjectID(t.Context(), task.ProjectID, task)
-	testutil.FailErr(t, "tb03 enqueue task", err)
+	testutil.FailErr(t, "enqueue task", err)
 	return id
 }
 
-func tb03ClaimNext(t *testing.T, q *SQLQueue) *api.WorkerTask {
+func roundsClaimNext(t *testing.T, q *SQLQueue) *api.WorkerTask {
 	t.Helper()
 	task, err := q.ClaimNext(t.Context(), ClaimRequest{
-		ClaimedBy:       "tb03-poller",
+		ClaimedBy:       "rounds-poller",
 		ExecutionTarget: api.ExecutionTargetLocal,
 	})
-	testutil.FailErr(t, "tb03 claim next", err)
+	testutil.FailErr(t, "claim next", err)
 	return task
 }
 
-func tb03CountResults(t *testing.T, database *db.Store, jobID string) (int, []string) {
+func roundsCountResults(t *testing.T, database *db.Store, jobID string) (int, []string) {
 	t.Helper()
 	rows, err := database.QueryContext(t.Context(), `SELECT status FROM worker_results WHERE worker_job_id = ? ORDER BY created_at ASC`, jobID)
-	testutil.FailErr(t, "tb03 query worker_results", err)
+	testutil.FailErr(t, "query worker_results", err)
 	defer func() { _ = rows.Close() }()
 	var statuses []string
 	for rows.Next() {
 		var status string
-		testutil.FailErr(t, "tb03 scan worker_results", rows.Scan(&status))
+		testutil.FailErr(t, "scan worker_results", rows.Scan(&status))
 		statuses = append(statuses, status)
 	}
-	testutil.FailErr(t, "tb03 iterate worker_results", rows.Err())
+	testutil.FailErr(t, "iterate worker_results", rows.Err())
 	return len(statuses), statuses
 }
 
-func tb03CountAttempts(t *testing.T, database *db.Store, jobID string) (int, []string) {
+func roundsCountAttempts(t *testing.T, database *db.Store, jobID string) (int, []string) {
 	t.Helper()
 	rows, err := database.QueryContext(t.Context(), `SELECT status FROM worker_attempts WHERE worker_job_id = ? ORDER BY started_at ASC`, jobID)
-	testutil.FailErr(t, "tb03 query worker_attempts", err)
+	testutil.FailErr(t, "query worker_attempts", err)
 	defer func() { _ = rows.Close() }()
 	var statuses []string
 	for rows.Next() {
 		var status string
-		testutil.FailErr(t, "tb03 scan worker_attempts", rows.Scan(&status))
+		testutil.FailErr(t, "scan worker_attempts", rows.Scan(&status))
 		statuses = append(statuses, status)
 	}
-	testutil.FailErr(t, "tb03 iterate worker_attempts", rows.Err())
+	testutil.FailErr(t, "iterate worker_attempts", rows.Err())
 	return len(statuses), statuses
 }
 
-func tb03AssertRejectCode(t *testing.T, err error, wantCode string) {
+func roundsAssertRejectCode(t *testing.T, err error, wantCode string) {
 	t.Helper()
 	if err == nil {
 		t.Fatalf("expected ToolReject %q, got nil", wantCode)
@@ -151,26 +151,26 @@ func tb03AssertRejectCode(t *testing.T, err error, wantCode string) {
 	}
 }
 
-func tb03ExpireClaim(t *testing.T, database *db.Store, jobID string) {
+func roundsExpireClaim(t *testing.T, database *db.Store, jobID string) {
 	t.Helper()
 	past := time.Now().UTC().Add(-2 * time.Minute)
 	_, err := database.ExecContext(t.Context(), `UPDATE worker_jobs SET lease_expires_at = ? WHERE id = ?`, past.Format(time.RFC3339Nano), jobID)
-	testutil.FailErr(t, "tb03 expire claim", err)
+	testutil.FailErr(t, "expire claim", err)
 }
 
 // Slot 1: Cancel before claim.
-func TestWEATB03_W06_01_CancelBeforeClaim(t *testing.T) {
-	database, q := tb03OpenQueue(t, 1)
-	exec := &tb03BarrierExecutor{}
+func TestCancelBeforeClaim(t *testing.T) {
+	database, q := roundsOpenQueue(t, 1)
+	exec := &roundsBarrierExecutor{}
 	poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	q.SetRunningCancel(poller.Abort)
 
-	jobID := tb03EnqueueTask(t, q, api.WorkerTask{
+	jobID := roundsEnqueueTask(t, q, api.WorkerTask{
 		WorkspacePath: t.TempDir(),
 	})
 
 	svc := &CancelService{Queue: q}
-	res, err := svc.CancelForSession(t.Context(), "tb03-parent", jobID, "canceled before claim")
+	res, err := svc.CancelForSession(t.Context(), "rounds-parent", jobID, "canceled before claim")
 	testutil.FailErr(t, "cancel before claim", err)
 	if res.Status != api.WorkerStatusCanceled {
 		t.Fatalf("cancel result status = %q, want %q", res.Status, api.WorkerStatusCanceled)
@@ -188,23 +188,23 @@ func TestWEATB03_W06_01_CancelBeforeClaim(t *testing.T) {
 		t.Fatalf("executor called %d times for pre-claim canceled job, want 0", exec.executeCalls.Load())
 	}
 
-	if _, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "tb03-poller"}); !errors.Is(err, ErrNoPendingJobs) {
+	if _, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "rounds-poller"}); !errors.Is(err, ErrNoPendingJobs) {
 		t.Fatalf("ClaimNext after cancel err = %v, want ErrNoPendingJobs", err)
 	}
 
-	resCount, resStatuses := tb03CountResults(t, database, jobID)
-	attCount, _ := tb03CountAttempts(t, database, jobID)
+	resCount, resStatuses := roundsCountResults(t, database, jobID)
+	attCount, _ := roundsCountAttempts(t, database, jobID)
 	if resCount != 1 || resStatuses[0] != "canceled" || attCount != 0 {
 		t.Fatalf("results=%v attempts=%d, want 1 canceled result and 0 attempts", resStatuses, attCount)
 	}
 }
 
 // Slot 2: Cancel mid-round (barrier while running).
-func TestWEATB03_W06_02_CancelMidRound(t *testing.T) {
-	database, q := tb03OpenQueue(t, 1, "tb03-child-mid")
+func TestCancelMidRound(t *testing.T) {
+	database, q := roundsOpenQueue(t, 1, "rounds-child-mid")
 	srcDir := t.TempDir()
 	testutil.FailErr(t, "seed source file", os.WriteFile(filepath.Join(srcDir, "work.txt"), []byte("base\n"), 0o644))
-	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "tb03-root-mid", srcDir)
+	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "rounds-root-mid", srcDir)
 
 	dataDir := testbaseline.DataDir(t, database)
 	selector := platform.NewSelector(platform.Config{})
@@ -231,14 +231,14 @@ func TestWEATB03_W06_02_CancelMidRound(t *testing.T) {
 	release := make(chan struct{})
 	var runtimeExited atomic.Bool
 
-	jobID := tb03EnqueueTask(t, q, api.WorkerTask{
+	jobID := roundsEnqueueTask(t, q, api.WorkerTask{
 		WorkspacePath:   srcDir,
-		WorkspaceRootID: "tb03-root-mid",
+		WorkspaceRootID: "rounds-root-mid",
 		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"work.txt"}},
 	})
-	testutil.FailErr(t, "bind child session", q.SetChildSessionID(t.Context(), jobID, "tb03-child-mid"))
+	testutil.FailErr(t, "bind child session", q.SetChildSessionID(t.Context(), jobID, "rounds-child-mid"))
 
-	exec := &tb03BarrierExecutor{
+	exec := &roundsBarrierExecutor{
 		executeFn: func(ctx context.Context, task api.WorkerTask, _ WorkerRunContext) (api.WorkerResult, error) {
 			branched, err := q.Branches.ClaimWorkerBranch(ctx, task.ID)
 			if err != nil {
@@ -316,23 +316,23 @@ func TestWEATB03_W06_02_CancelMidRound(t *testing.T) {
 	if !ok || got.Status != api.WorkerStatusCanceled || got.Attempt != 1 {
 		t.Fatalf("final job = %+v, want canceled attempt=1", got)
 	}
-	resCount, resStatuses := tb03CountResults(t, database, jobID)
-	attCount, attStatuses := tb03CountAttempts(t, database, jobID)
+	resCount, resStatuses := roundsCountResults(t, database, jobID)
+	attCount, attStatuses := roundsCountAttempts(t, database, jobID)
 	if resCount != 1 || resStatuses[0] != "canceled" || attCount != 1 || attStatuses[0] != "canceled" {
 		t.Fatalf("results=%v attempts=%v, want 1 canceled each", resStatuses, attStatuses)
 	}
 }
 
 // Slot 3: Cancel during decision hold.
-func TestWEATB03_W06_03_CancelDuringDecisionHold(t *testing.T) {
-	database, q := tb03OpenQueue(t, 1, "tb03-child-decision")
-	jobID := tb03EnqueueTask(t, q, api.WorkerTask{})
-	claimed := tb03ClaimNext(t, q)
-	testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), jobID, "tb03-child-decision"))
+func TestCancelDuringDecisionHold(t *testing.T) {
+	database, q := roundsOpenQueue(t, 1, "rounds-child-decision")
+	jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
+	claimed := roundsClaimNext(t, q)
+	testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), jobID, "rounds-child-decision"))
 
 	decisions := sessiondecisions.NewSQL(database)
 	testutil.FailErr(t, "put decision", decisions.Put(t.Context(), api.WorkerDecisionRequest{
-		ChildSessionID: "tb03-child-decision",
+		ChildSessionID: "rounds-child-decision",
 		WorkerID:       jobID,
 		Question:       "Choose architecture option",
 		Options:        []string{"A", "B"},
@@ -351,14 +351,14 @@ func TestWEATB03_W06_03_CancelDuringDecisionHold(t *testing.T) {
 	if !ok || held.Status != api.WorkerStatusHeld {
 		t.Fatalf("held job = %+v, want status held", held)
 	}
-	decisionBefore, pendingBefore, err := decisions.Get(t.Context(), "tb03-child-decision")
+	decisionBefore, pendingBefore, err := decisions.Get(t.Context(), "rounds-child-decision")
 	testutil.FailErr(t, "read pending decision", err)
 	if !pendingBefore {
 		t.Fatal("expected pending decision before cancel")
 	}
 
 	svc := &CancelService{Queue: q}
-	res, err := svc.CancelForSession(t.Context(), "tb03-parent", jobID, "decision no longer needed")
+	res, err := svc.CancelForSession(t.Context(), "rounds-parent", jobID, "decision no longer needed")
 	testutil.FailErr(t, "cancel during decision hold", err)
 	if res.Status != api.WorkerStatusCanceled {
 		t.Fatalf("cancel result status = %q, want canceled", res.Status)
@@ -369,7 +369,7 @@ func TestWEATB03_W06_03_CancelDuringDecisionHold(t *testing.T) {
 		t.Fatalf("job after cancel = %+v, want canceled", got)
 	}
 
-	_, pendingAfter, err := decisions.Get(t.Context(), "tb03-child-decision")
+	_, pendingAfter, err := decisions.Get(t.Context(), "rounds-child-decision")
 	testutil.FailErr(t, "read decision after cancel", err)
 	if pendingAfter {
 		t.Fatal("pending decision survived cancellation")
@@ -382,32 +382,32 @@ func TestWEATB03_W06_03_CancelDuringDecisionHold(t *testing.T) {
 		t.Fatal("expected error resolving decision for canceled job")
 	}
 
-	resCount, resStatuses := tb03CountResults(t, database, jobID)
+	resCount, resStatuses := roundsCountResults(t, database, jobID)
 	if resCount != 1 || resStatuses[0] != "canceled" {
 		t.Fatalf("results=%v, want 1 canceled result", resStatuses)
 	}
 }
 
 // Slot 4: Cancel during parked wait.
-func TestWEATB03_W06_04_CancelDuringParkedWait(t *testing.T) {
-	database, q := tb03OpenQueue(t, 1, "tb03-child-wait")
+func TestCancelDuringParkedWait(t *testing.T) {
+	database, q := roundsOpenQueue(t, 1, "rounds-child-wait")
 	var interrupted atomic.Int32
 	q.SetRunningCancel(func(context.Context, string) error {
 		interrupted.Add(1)
 		return nil
 	})
 
-	jobID := tb03EnqueueTask(t, q, api.WorkerTask{})
-	testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), jobID, "tb03-child-wait"))
-	claimed := tb03ClaimNext(t, q)
+	jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
+	testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), jobID, "rounds-child-wait"))
+	claimed := roundsClaimNext(t, q)
 
 	waits := &awaitstore.Store{DB: database}
 	lease, err := waits.Arm(t.Context(), awaitstore.Lease{
-		SessionID:     "tb03-child-wait",
-		RootSessionID: "tb03-parent",
+		SessionID:     "rounds-child-wait",
+		RootSessionID: "rounds-parent",
 		ProjectID:     testdbseed.DefaultProjectID,
 		WorkerJobID:   jobID,
-		ToolCallID:    "tb03-wait-call",
+		ToolCallID:    "rounds-wait-call",
 		ProfileID:     "implement",
 		Deadline:      time.Now().UTC().Add(5 * time.Minute),
 		Conditions:    []awaitstore.Condition{{Kind: "port_ready", Host: "127.0.0.1", Port: 9999}},
@@ -424,7 +424,7 @@ func TestWEATB03_W06_04_CancelDuringParkedWait(t *testing.T) {
 	}
 
 	svc := &CancelService{Queue: q}
-	res, err := svc.CancelForSession(t.Context(), "tb03-parent", jobID, "abort parked wait")
+	res, err := svc.CancelForSession(t.Context(), "rounds-parent", jobID, "abort parked wait")
 	testutil.FailErr(t, "cancel parked wait", err)
 	if res.Status != api.WorkerStatusCanceled {
 		t.Fatalf("cancel status = %q, want canceled", res.Status)
@@ -449,21 +449,21 @@ func TestWEATB03_W06_04_CancelDuringParkedWait(t *testing.T) {
 	if !ok || got.Status != api.WorkerStatusCanceled {
 		t.Fatalf("final job = %+v, want canceled", got)
 	}
-	resCount, resStatuses := tb03CountResults(t, database, jobID)
+	resCount, resStatuses := roundsCountResults(t, database, jobID)
 	if resCount != 1 || resStatuses[0] != "canceled" {
 		t.Fatalf("results=%v, want 1 canceled result", resStatuses)
 	}
 }
 
 // Slot 5: Race cancel vs completion (both deterministic critical orders + concurrent race).
-func TestWEATB03_W06_05_RaceCancelVsCompletion(t *testing.T) {
+func TestRaceCancelVsCompletion(t *testing.T) {
 	t.Run("cancel_wins_first", func(t *testing.T) {
-		database, q := tb03OpenQueue(t, 1)
+		database, q := roundsOpenQueue(t, 1)
 		ready := make(chan struct{})
 		var claimedTask api.WorkerTask
 		var claimedMu sync.Mutex
 
-		exec := &tb03BarrierExecutor{
+		exec := &roundsBarrierExecutor{
 			executeFn: func(ctx context.Context, task api.WorkerTask, _ WorkerRunContext) (api.WorkerResult, error) {
 				claimedMu.Lock()
 				claimedTask = task
@@ -477,7 +477,7 @@ func TestWEATB03_W06_05_RaceCancelVsCompletion(t *testing.T) {
 		poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
 		q.SetRunningCancel(poller.Abort)
 
-		jobID := tb03EnqueueTask(t, q, api.WorkerTask{})
+		jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 		poller.claimAvailable(t.Context())
 		<-ready
 
@@ -504,16 +504,16 @@ func TestWEATB03_W06_05_RaceCancelVsCompletion(t *testing.T) {
 			t.Fatal("late Complete overwrote canceled job")
 		}
 
-		resCount, resStatuses := tb03CountResults(t, database, jobID)
-		attCount, attStatuses := tb03CountAttempts(t, database, jobID)
+		resCount, resStatuses := roundsCountResults(t, database, jobID)
+		attCount, attStatuses := roundsCountAttempts(t, database, jobID)
 		if resCount != 1 || resStatuses[0] != "canceled" || attCount != 1 || attStatuses[0] != "canceled" {
 			t.Fatalf("cancel_wins_first mismatch: results=%v attempts=%v", resStatuses, attStatuses)
 		}
 	})
 
 	t.Run("completion_wins_first", func(t *testing.T) {
-		database, q := tb03OpenQueue(t, 1)
-		exec := &tb03BarrierExecutor{
+		database, q := roundsOpenQueue(t, 1)
+		exec := &roundsBarrierExecutor{
 			executeFn: func(ctx context.Context, task api.WorkerTask, _ WorkerRunContext) (api.WorkerResult, error) {
 				return api.WorkerResult{Status: "complete", Summary: "completion won first"}, nil
 			},
@@ -521,20 +521,20 @@ func TestWEATB03_W06_05_RaceCancelVsCompletion(t *testing.T) {
 		poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
 		q.SetRunningCancel(poller.Abort)
 
-		jobID := tb03EnqueueTask(t, q, api.WorkerTask{})
+		jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 		poller.claimAvailable(t.Context())
 		poller.inflight.Wait()
 
 		svc := &CancelService{Queue: q}
 		_, cancelErr := svc.CancelJob(t.Context(), jobID, "late cancel after completion")
-		tb03AssertRejectCode(t, cancelErr, WorkerCancelTerminalCode)
+		roundsAssertRejectCode(t, cancelErr, WorkerCancelTerminalCode)
 
 		got, ok := q.Get(jobID)
 		if !ok || got.Status != api.WorkerStatusComplete {
 			t.Fatalf("job after completion_wins_first = %+v, want complete", got)
 		}
-		resCount, resStatuses := tb03CountResults(t, database, jobID)
-		attCount, attStatuses := tb03CountAttempts(t, database, jobID)
+		resCount, resStatuses := roundsCountResults(t, database, jobID)
+		attCount, attStatuses := roundsCountAttempts(t, database, jobID)
 		if resCount != 1 || resStatuses[0] != "complete" || attCount != 1 || attStatuses[0] != "succeeded" {
 			t.Fatalf("completion_wins_first mismatch: results=%v attempts=%v", resStatuses, attStatuses)
 		}
@@ -544,11 +544,11 @@ func TestWEATB03_W06_05_RaceCancelVsCompletion(t *testing.T) {
 		const iterations = 8
 		for iter := range iterations {
 			t.Run(fmt.Sprintf("iter_%02d", iter), func(t *testing.T) {
-				database, q := tb03OpenQueue(t, 1)
+				database, q := roundsOpenQueue(t, 1)
 				ready := make(chan struct{})
 				goBarrier := make(chan struct{})
 
-				exec := &tb03BarrierExecutor{
+				exec := &roundsBarrierExecutor{
 					executeFn: func(ctx context.Context, task api.WorkerTask, _ WorkerRunContext) (api.WorkerResult, error) {
 						close(ready)
 						<-goBarrier
@@ -558,7 +558,7 @@ func TestWEATB03_W06_05_RaceCancelVsCompletion(t *testing.T) {
 				poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
 				q.SetRunningCancel(poller.Abort)
 
-				jobID := tb03EnqueueTask(t, q, api.WorkerTask{})
+				jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 				poller.claimAvailable(t.Context())
 				<-ready
 
@@ -581,8 +581,8 @@ func TestWEATB03_W06_05_RaceCancelVsCompletion(t *testing.T) {
 				if !ok {
 					t.Fatalf("job %s missing after race", jobID)
 				}
-				resCount, resStatuses := tb03CountResults(t, database, jobID)
-				attCount, attStatuses := tb03CountAttempts(t, database, jobID)
+				resCount, resStatuses := roundsCountResults(t, database, jobID)
+				attCount, attStatuses := roundsCountAttempts(t, database, jobID)
 				if resCount != 1 {
 					t.Fatalf("worker_results count = %d (%v), want exactly 1", resCount, resStatuses)
 				}
@@ -592,7 +592,7 @@ func TestWEATB03_W06_05_RaceCancelVsCompletion(t *testing.T) {
 
 				switch got.Status {
 				case api.WorkerStatusComplete:
-					tb03AssertRejectCode(t, cancelErr, WorkerCancelTerminalCode)
+					roundsAssertRejectCode(t, cancelErr, WorkerCancelTerminalCode)
 					if resStatuses[0] != "complete" || attStatuses[0] != "succeeded" {
 						t.Fatalf("complete winner mismatch: results=%v attempts=%v", resStatuses, attStatuses)
 					}
@@ -613,16 +613,16 @@ func TestWEATB03_W06_05_RaceCancelVsCompletion(t *testing.T) {
 }
 
 // Slot 6: Race cancel vs failure (both deterministic critical orders + concurrent race).
-func TestWEATB03_W06_06_RaceCancelVsFailure(t *testing.T) {
+func TestRaceCancelVsFailure(t *testing.T) {
 	nonRetryable := &failure.ProviderEmptyCompletionError{Retryable: false, Attempts: 2}
 
 	t.Run("cancel_wins_first", func(t *testing.T) {
-		database, q := tb03OpenQueue(t, 1)
+		database, q := roundsOpenQueue(t, 1)
 		ready := make(chan struct{})
 		var claimedTask api.WorkerTask
 		var claimedMu sync.Mutex
 
-		exec := &tb03BarrierExecutor{
+		exec := &roundsBarrierExecutor{
 			executeFn: func(ctx context.Context, task api.WorkerTask, _ WorkerRunContext) (api.WorkerResult, error) {
 				claimedMu.Lock()
 				claimedTask = task
@@ -635,7 +635,7 @@ func TestWEATB03_W06_06_RaceCancelVsFailure(t *testing.T) {
 		poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
 		q.SetRunningCancel(poller.Abort)
 
-		jobID := tb03EnqueueTask(t, q, api.WorkerTask{})
+		jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 		poller.claimAvailable(t.Context())
 		<-ready
 
@@ -662,16 +662,16 @@ func TestWEATB03_W06_06_RaceCancelVsFailure(t *testing.T) {
 			t.Fatal("late Fail overwrote canceled job")
 		}
 
-		resCount, resStatuses := tb03CountResults(t, database, jobID)
-		attCount, attStatuses := tb03CountAttempts(t, database, jobID)
+		resCount, resStatuses := roundsCountResults(t, database, jobID)
+		attCount, attStatuses := roundsCountAttempts(t, database, jobID)
 		if resCount != 1 || resStatuses[0] != "canceled" || attCount != 1 || attStatuses[0] != "canceled" {
 			t.Fatalf("cancel_wins_first mismatch: results=%v attempts=%v", resStatuses, attStatuses)
 		}
 	})
 
 	t.Run("failure_wins_first", func(t *testing.T) {
-		database, q := tb03OpenQueue(t, 1)
-		exec := &tb03BarrierExecutor{
+		database, q := roundsOpenQueue(t, 1)
+		exec := &roundsBarrierExecutor{
 			executeFn: func(ctx context.Context, task api.WorkerTask, _ WorkerRunContext) (api.WorkerResult, error) {
 				return api.WorkerResult{}, nonRetryable
 			},
@@ -679,20 +679,20 @@ func TestWEATB03_W06_06_RaceCancelVsFailure(t *testing.T) {
 		poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
 		q.SetRunningCancel(poller.Abort)
 
-		jobID := tb03EnqueueTask(t, q, api.WorkerTask{})
+		jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 		poller.claimAvailable(t.Context())
 		poller.inflight.Wait()
 
 		svc := &CancelService{Queue: q}
 		_, cancelErr := svc.CancelJob(t.Context(), jobID, "late cancel after failure")
-		tb03AssertRejectCode(t, cancelErr, WorkerCancelTerminalCode)
+		roundsAssertRejectCode(t, cancelErr, WorkerCancelTerminalCode)
 
 		got, ok := q.Get(jobID)
 		if !ok || got.Status != api.WorkerStatusFailed {
 			t.Fatalf("job after failure_wins_first = %+v, want failed", got)
 		}
-		resCount, resStatuses := tb03CountResults(t, database, jobID)
-		attCount, attStatuses := tb03CountAttempts(t, database, jobID)
+		resCount, resStatuses := roundsCountResults(t, database, jobID)
+		attCount, attStatuses := roundsCountAttempts(t, database, jobID)
 		if resCount != 1 || resStatuses[0] != "failed" || attCount != 1 || attStatuses[0] != "terminal_failed" {
 			t.Fatalf("failure_wins_first mismatch: results=%v attempts=%v", resStatuses, attStatuses)
 		}
@@ -702,11 +702,11 @@ func TestWEATB03_W06_06_RaceCancelVsFailure(t *testing.T) {
 		const iterations = 8
 		for iter := range iterations {
 			t.Run(fmt.Sprintf("iter_%02d", iter), func(t *testing.T) {
-				database, q := tb03OpenQueue(t, 1)
+				database, q := roundsOpenQueue(t, 1)
 				ready := make(chan struct{})
 				goBarrier := make(chan struct{})
 
-				exec := &tb03BarrierExecutor{
+				exec := &roundsBarrierExecutor{
 					executeFn: func(ctx context.Context, task api.WorkerTask, _ WorkerRunContext) (api.WorkerResult, error) {
 						close(ready)
 						<-goBarrier
@@ -716,7 +716,7 @@ func TestWEATB03_W06_06_RaceCancelVsFailure(t *testing.T) {
 				poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
 				q.SetRunningCancel(poller.Abort)
 
-				jobID := tb03EnqueueTask(t, q, api.WorkerTask{})
+				jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 				poller.claimAvailable(t.Context())
 				<-ready
 
@@ -739,8 +739,8 @@ func TestWEATB03_W06_06_RaceCancelVsFailure(t *testing.T) {
 				if !ok {
 					t.Fatalf("job %s missing after race", jobID)
 				}
-				resCount, resStatuses := tb03CountResults(t, database, jobID)
-				attCount, attStatuses := tb03CountAttempts(t, database, jobID)
+				resCount, resStatuses := roundsCountResults(t, database, jobID)
+				attCount, attStatuses := roundsCountAttempts(t, database, jobID)
 				if resCount != 1 {
 					t.Fatalf("worker_results count = %d (%v), want exactly 1", resCount, resStatuses)
 				}
@@ -750,7 +750,7 @@ func TestWEATB03_W06_06_RaceCancelVsFailure(t *testing.T) {
 
 				switch got.Status {
 				case api.WorkerStatusFailed:
-					tb03AssertRejectCode(t, cancelErr, WorkerCancelTerminalCode)
+					roundsAssertRejectCode(t, cancelErr, WorkerCancelTerminalCode)
 					if resStatuses[0] != "failed" || attStatuses[0] != "terminal_failed" {
 						t.Fatalf("failed winner mismatch: results=%v attempts=%v", resStatuses, attStatuses)
 					}
@@ -774,7 +774,7 @@ func TestWEATB03_W06_06_RaceCancelVsFailure(t *testing.T) {
 }
 
 // Slot 7: Race cancel vs provider response (cancellation outranks late provider completion/error).
-func TestWEATB03_W06_07_RaceCancelVsProviderResponse(t *testing.T) {
+func TestRaceCancelVsProviderResponse(t *testing.T) {
 	cases := []struct {
 		name   string
 		result api.WorkerResult
@@ -792,11 +792,11 @@ func TestWEATB03_W06_07_RaceCancelVsProviderResponse(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			database, q := tb03OpenQueue(t, 1)
+			database, q := roundsOpenQueue(t, 1)
 			inProviderCall := make(chan struct{})
 			providerReply := make(chan struct{})
 
-			exec := &tb03BarrierExecutor{
+			exec := &roundsBarrierExecutor{
 				executeFn: func(ctx context.Context, task api.WorkerTask, _ WorkerRunContext) (api.WorkerResult, error) {
 					close(inProviderCall)
 					// Simulate an in-flight provider HTTP call that ignores ctx cancellation
@@ -808,7 +808,7 @@ func TestWEATB03_W06_07_RaceCancelVsProviderResponse(t *testing.T) {
 			poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
 			q.SetRunningCancel(poller.Abort)
 
-			jobID := tb03EnqueueTask(t, q, api.WorkerTask{})
+			jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 			poller.claimAvailable(t.Context())
 			<-inProviderCall
 
@@ -830,7 +830,7 @@ func TestWEATB03_W06_07_RaceCancelVsProviderResponse(t *testing.T) {
 			if cancelErr := <-cancelDone; cancelErr != nil {
 				// If the poller settled the fenced cancellation to canceled before CancelJob's
 				// initial status check, CancelJob returns WORKER_CANCEL_TERMINAL.
-				tb03AssertRejectCode(t, cancelErr, WorkerCancelTerminalCode)
+				roundsAssertRejectCode(t, cancelErr, WorkerCancelTerminalCode)
 			}
 			poller.inflight.Wait()
 
@@ -838,8 +838,8 @@ func TestWEATB03_W06_07_RaceCancelVsProviderResponse(t *testing.T) {
 			if !ok || got.Status != api.WorkerStatusCanceled || got.Attempt != 1 {
 				t.Fatalf("job after provider race = %+v, want canceled attempt=1", got)
 			}
-			resCount, resStatuses := tb03CountResults(t, database, jobID)
-			attCount, attStatuses := tb03CountAttempts(t, database, jobID)
+			resCount, resStatuses := roundsCountResults(t, database, jobID)
+			attCount, attStatuses := roundsCountAttempts(t, database, jobID)
 			if resCount != 1 || resStatuses[0] != "canceled" || attCount != 1 || attStatuses[0] != "canceled" {
 				t.Fatalf("results=%v attempts=%v, want 1 canceled each", resStatuses, attStatuses)
 			}
@@ -848,11 +848,11 @@ func TestWEATB03_W06_07_RaceCancelVsProviderResponse(t *testing.T) {
 }
 
 // Slot 8: Stale attempt cannot complete replacement.
-func TestWEATB03_W06_08_StaleAttemptCannotCompleteReplacement(t *testing.T) {
-	database, q := tb03OpenQueue(t, 1)
-	jobID := tb03EnqueueTask(t, q, api.WorkerTask{})
+func TestStaleAttemptCannotCompleteReplacement(t *testing.T) {
+	database, q := roundsOpenQueue(t, 1)
+	jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 
-	stale := tb03ClaimNext(t, q)
+	stale := roundsClaimNext(t, q)
 	if stale.Attempt != 1 {
 		t.Fatalf("initial attempt = %d, want 1", stale.Attempt)
 	}
@@ -862,7 +862,7 @@ func TestWEATB03_W06_08_StaleAttemptCannotCompleteReplacement(t *testing.T) {
 		t.Fatal("retry attempt 1 did not win")
 	}
 
-	replacement := tb03ClaimNext(t, q)
+	replacement := roundsClaimNext(t, q)
 	if replacement.Attempt != 2 || replacement.ClaimToken == stale.ClaimToken {
 		t.Fatalf("replacement = %+v, want attempt=2 with new claim token", replacement)
 	}
@@ -891,25 +891,25 @@ func TestWEATB03_W06_08_StaleAttemptCannotCompleteReplacement(t *testing.T) {
 	if !ok || got.Status != api.WorkerStatusComplete || got.Result == nil || got.Result.Summary != "replacement completion" {
 		t.Fatalf("final job = %+v, want replacement completion", got)
 	}
-	resCount, resStatuses := tb03CountResults(t, database, jobID)
+	resCount, resStatuses := roundsCountResults(t, database, jobID)
 	if resCount != 1 || resStatuses[0] != "complete" {
 		t.Fatalf("results=%v, want 1 complete result", resStatuses)
 	}
 }
 
 // Slot 9: Stale attempt cannot fail replacement.
-func TestWEATB03_W06_09_StaleAttemptCannotFailReplacement(t *testing.T) {
-	database, q := tb03OpenQueue(t, 1)
-	jobID := tb03EnqueueTask(t, q, api.WorkerTask{})
+func TestStaleAttemptCannotFailReplacement(t *testing.T) {
+	database, q := roundsOpenQueue(t, 1)
+	jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 
-	stale := tb03ClaimNext(t, q)
+	stale := roundsClaimNext(t, q)
 	retried, err := q.Retry(t.Context(), stale, errors.New("transient attempt 1 failure"))
 	testutil.FailErr(t, "retry attempt 1", err)
 	if !retried {
 		t.Fatal("retry attempt 1 did not win")
 	}
 
-	replacement := tb03ClaimNext(t, q)
+	replacement := roundsClaimNext(t, q)
 
 	// Stale attempt tries to fail and retry the replacement.
 	failWon, err := q.Fail(t.Context(), stale, errors.New("stale terminal failure"))
@@ -934,27 +934,27 @@ func TestWEATB03_W06_09_StaleAttemptCannotFailReplacement(t *testing.T) {
 		t.Fatal("replacement failed to complete after stale fail")
 	}
 
-	resCount, resStatuses := tb03CountResults(t, database, jobID)
+	resCount, resStatuses := roundsCountResults(t, database, jobID)
 	if resCount != 1 || resStatuses[0] != "complete" {
 		t.Fatalf("results=%v, want 1 complete result", resStatuses)
 	}
 }
 
 // Slot 10: Stale attempt cannot cancel replacement.
-func TestWEATB03_W06_10_StaleAttemptCannotCancelReplacement(t *testing.T) {
-	database, q := tb03OpenQueue(t, 1)
-	exec := &tb03BarrierExecutor{}
+func TestStaleAttemptCannotCancelReplacement(t *testing.T) {
+	database, q := roundsOpenQueue(t, 1)
+	exec := &roundsBarrierExecutor{}
 	poller := NewLocalWorkerPoller(q, exec, DefaultWorkersConfig(), discardOutcomeRecorder{})
 
-	jobID := tb03EnqueueTask(t, q, api.WorkerTask{})
-	stale := tb03ClaimNext(t, q)
+	jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
+	stale := roundsClaimNext(t, q)
 	retried, err := q.Retry(t.Context(), stale, errors.New("transient attempt 1 failure"))
 	testutil.FailErr(t, "retry attempt 1", err)
 	if !retried {
 		t.Fatal("retry attempt 1 did not win")
 	}
 
-	replacement := tb03ClaimNext(t, q)
+	replacement := roundsClaimNext(t, q)
 
 	// Stale attempt tries to fence cancellation on its old claim and settle cancellation through the poller.
 	won, err := q.RequestClaimCancellation(t.Context(), stale)
@@ -982,23 +982,23 @@ func TestWEATB03_W06_10_StaleAttemptCannotCancelReplacement(t *testing.T) {
 		t.Fatal("replacement failed to complete after stale cancel")
 	}
 
-	resCount, resStatuses := tb03CountResults(t, database, jobID)
+	resCount, resStatuses := roundsCountResults(t, database, jobID)
 	if resCount != 1 || resStatuses[0] != "complete" {
 		t.Fatalf("results=%v, want 1 complete result", resStatuses)
 	}
 }
 
 // Slot 11: Retry reuses same job, child session, and workspace (attempt increments).
-func TestWEATB03_W06_11_RetryReusesJobChildSessionAndWorkspace(t *testing.T) {
-	database, q := tb03OpenQueue(t, 1, "tb03-child-retry")
-	jobID := tb03EnqueueTask(t, q, api.WorkerTask{})
+func TestRetryReusesJobChildSessionAndWorkspace(t *testing.T) {
+	database, q := roundsOpenQueue(t, 1, "rounds-child-retry")
+	jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 
-	attempt1 := tb03ClaimNext(t, q)
+	attempt1 := roundsClaimNext(t, q)
 	if attempt1.Attempt != 1 {
 		t.Fatalf("attempt1 = %d, want 1", attempt1.Attempt)
 	}
 
-	testutil.FailErr(t, "bind child session", q.SetChildSessionID(t.Context(), jobID, "tb03-child-retry"))
+	testutil.FailErr(t, "bind child session", q.SetChildSessionID(t.Context(), jobID, "rounds-child-retry"))
 	branchRoot := filepath.Join(testbaseline.DataDir(t, database), "worker-branches", jobID)
 	testutil.FailErr(t, "mkdir branch root", os.MkdirAll(branchRoot, 0o755))
 	markerPath := filepath.Join(branchRoot, "progress.txt")
@@ -1022,7 +1022,7 @@ func TestWEATB03_W06_11_RetryReusesJobChildSessionAndWorkspace(t *testing.T) {
 		t.Fatal("retry attempt 1 did not win")
 	}
 
-	attempt2 := tb03ClaimNext(t, q)
+	attempt2 := roundsClaimNext(t, q)
 	if attempt2.ID != jobID {
 		t.Fatalf("attempt2.ID = %q, want %q", attempt2.ID, jobID)
 	}
@@ -1032,8 +1032,8 @@ func TestWEATB03_W06_11_RetryReusesJobChildSessionAndWorkspace(t *testing.T) {
 	if attempt2.ClaimToken == attempt1.ClaimToken {
 		t.Fatal("attempt2 reused attempt1 ClaimToken")
 	}
-	if attempt2.ChildSessionID != "tb03-child-retry" {
-		t.Fatalf("attempt2.ChildSessionID = %q, want tb03-child-retry", attempt2.ChildSessionID)
+	if attempt2.ChildSessionID != "rounds-child-retry" {
+		t.Fatalf("attempt2.ChildSessionID = %q, want rounds-child-retry", attempt2.ChildSessionID)
 	}
 	if attempt2.WorkspaceRoot != beforeRetry.WorkspaceRoot || attempt2.WorkspaceRoot != branchRoot {
 		t.Fatalf("attempt2.WorkspaceRoot = %q, want %q", attempt2.WorkspaceRoot, branchRoot)
@@ -1055,11 +1055,11 @@ func TestWEATB03_W06_11_RetryReusesJobChildSessionAndWorkspace(t *testing.T) {
 		t.Fatal("attempt 2 did not complete")
 	}
 
-	attCount, attStatuses := tb03CountAttempts(t, database, jobID)
+	attCount, attStatuses := roundsCountAttempts(t, database, jobID)
 	if attCount != 2 || attStatuses[0] != "retryable_failed" || attStatuses[1] != "succeeded" {
 		t.Fatalf("attempts = %v, want [retryable_failed succeeded]", attStatuses)
 	}
-	resCount, resStatuses := tb03CountResults(t, database, jobID)
+	resCount, resStatuses := roundsCountResults(t, database, jobID)
 	if resCount != 1 || resStatuses[0] != "complete" {
 		t.Fatalf("results = %v, want 1 complete result", resStatuses)
 	}
@@ -1067,81 +1067,81 @@ func TestWEATB03_W06_11_RetryReusesJobChildSessionAndWorkspace(t *testing.T) {
 
 // Slot 12: WORKER_CANCEL_TERMINAL and WORKER_CANCEL_NOT_RUNNING typed refusals
 // + restart mid-cancellation prevents new execution attempt.
-func TestWEATB03_W06_12_TypedRefusalsAndRestartMidCancellation(t *testing.T) {
+func TestTypedRefusalsAndRestartMidCancellation(t *testing.T) {
 	t.Run("WORKER_CANCEL_TERMINAL", func(t *testing.T) {
-		_, q := tb03OpenQueue(t, 1)
+		_, q := roundsOpenQueue(t, 1)
 		svc := &CancelService{Queue: q}
 
 		// Terminal complete job.
-		completeID := tb03EnqueueTask(t, q, api.WorkerTask{})
-		claimedComplete := tb03ClaimNext(t, q)
+		completeID := roundsEnqueueTask(t, q, api.WorkerTask{})
+		claimedComplete := roundsClaimNext(t, q)
 		won, err := q.Complete(t.Context(), claimedComplete, api.WorkerResult{Status: "complete", Summary: "done"})
 		testutil.FailErr(t, "complete job", err)
 		if !won {
 			t.Fatal("complete did not win")
 		}
 		_, err = svc.CancelJob(t.Context(), completeID, "too late")
-		tb03AssertRejectCode(t, err, WorkerCancelTerminalCode)
-		_, err = svc.CancelForSession(t.Context(), "tb03-parent", completeID, "too late")
-		tb03AssertRejectCode(t, err, WorkerCancelTerminalCode)
+		roundsAssertRejectCode(t, err, WorkerCancelTerminalCode)
+		_, err = svc.CancelForSession(t.Context(), "rounds-parent", completeID, "too late")
+		roundsAssertRejectCode(t, err, WorkerCancelTerminalCode)
 
 		// Terminal failed job.
-		failedID := tb03EnqueueTask(t, q, api.WorkerTask{})
-		claimedFailed := tb03ClaimNext(t, q)
+		failedID := roundsEnqueueTask(t, q, api.WorkerTask{})
+		claimedFailed := roundsClaimNext(t, q)
 		won, err = q.Fail(t.Context(), claimedFailed, errors.New("boom"))
 		testutil.FailErr(t, "fail job", err)
 		if !won {
 			t.Fatal("fail did not win")
 		}
-		_, err = svc.CancelForSession(t.Context(), "tb03-parent", failedID, "too late")
-		tb03AssertRejectCode(t, err, WorkerCancelTerminalCode)
+		_, err = svc.CancelForSession(t.Context(), "rounds-parent", failedID, "too late")
+		roundsAssertRejectCode(t, err, WorkerCancelTerminalCode)
 
 		// Terminal canceled job.
-		canceledID := tb03EnqueueTask(t, q, api.WorkerTask{})
+		canceledID := roundsEnqueueTask(t, q, api.WorkerTask{})
 		_, err = svc.CancelJob(t.Context(), canceledID, "first cancel")
 		testutil.FailErr(t, "first cancel", err)
-		_, err = svc.CancelForSession(t.Context(), "tb03-parent", canceledID, "second cancel")
-		tb03AssertRejectCode(t, err, WorkerCancelTerminalCode)
+		_, err = svc.CancelForSession(t.Context(), "rounds-parent", canceledID, "second cancel")
+		roundsAssertRejectCode(t, err, WorkerCancelTerminalCode)
 	})
 
 	t.Run("WORKER_CANCEL_NOT_RUNNING", func(t *testing.T) {
 		database := testdbfixture.Open(t, "store.db")
-		testdbseed.InsertSession(t, database, "tb03-coord", testdbseed.DefaultProjectID)
+		testdbseed.InsertSession(t, database, "rounds-coord", testdbseed.DefaultProjectID)
 		now := timelayout.Format(time.Now().UTC())
 		_, err := database.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
-			VALUES ('tb03-idle-child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'tb03-coord', 'repo-researcher', ?, ?, ?, 'tb03-coord', NULL)`,
+			VALUES ('rounds-idle-child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'rounds-coord', 'repo-researcher', ?, ?, ?, 'rounds-coord', NULL)`,
 			testdbseed.DefaultProjectID, now, now, now)
 		testutil.FailErr(t, "insert idle child", err)
 
 		rootDir := t.TempDir()
-		testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "tb03-root", rootDir)
+		testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "rounds-root", rootDir)
 
 		services := NewSQLServices(database, 1)
 		records := workerrecords.New(database)
 		decisions := sessiondecisions.NewSQL(database)
-		coord := workerrecords.Actor{SessionID: "tb03-coord", Role: workerrecords.RoleCoordinator, PrincipalID: "tb03-coord"}
-		w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "tb03-create"}, workerrecords.WorkerSpec{
-			Name: "idle-worker", AgentType: "repo-researcher", ScopeMode: "read", ChildSessionID: "tb03-idle-child",
+		coord := workerrecords.Actor{SessionID: "rounds-coord", Role: workerrecords.RoleCoordinator, PrincipalID: "rounds-coord"}
+		w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "rounds-create"}, workerrecords.WorkerSpec{
+			Name: "idle-worker", AgentType: "repo-researcher", ScopeMode: "read", ChildSessionID: "rounds-idle-child",
 		})
 		testutil.FailErr(t, "create worker", err)
 
 		// Deliver one settled round so the worker is idle (not running).
 		testutil.FailErr(t, "insert settled job", services.Queue.store.InsertTask(t.Context(), api.WorkerTask{
-			ID: "tb03-settled-job", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "tb03-coord", ChildSessionID: "tb03-idle-child",
+			ID: "rounds-settled-job", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "rounds-idle-child",
 			AgentType: "repo-researcher", Status: api.WorkerStatusRunning, ExecutionTarget: api.ExecutionTargetLocal,
 			Prompt: "survey", Brief: "survey",
 		}))
-		_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "tb03-admit"}, w.WorkerID, workerrecords.RoundSpec{
-			JobID: "tb03-settled-job", ExecutionTarget: "local",
+		_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "rounds-admit"}, w.WorkerID, workerrecords.RoundSpec{
+			JobID: "rounds-settled-job", ExecutionTarget: "local",
 		})
 		testutil.FailErr(t, "admit round", err)
 		report, _ := json.Marshal(api.WorkerResult{Status: "complete", CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}})
-		_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`, string(report), now, "tb03-settled-job")
+		_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`, string(report), now, "rounds-settled-job")
 		testutil.FailErr(t, "complete job", err)
-		_, err = database.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "res-tb03-settled", "tb03-settled-job", now)
+		_, err = database.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "res-rounds-settled", "rounds-settled-job", now)
 		testutil.FailErr(t, "insert result", err)
 		_, err = db.New(database).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
-			SettledAt: db.NullString(now), CheckpointID: "", JobID: "tb03-settled-job",
+			SettledAt: db.NullString(now), CheckpointID: "", JobID: "rounds-settled-job",
 		})
 		testutil.FailErr(t, "settle round", err)
 
@@ -1158,16 +1158,16 @@ func TestWEATB03_W06_12_TypedRefusalsAndRestartMidCancellation(t *testing.T) {
 		}))
 
 		_, err = reg.Run(t.Context(), "worker_cancel", map[string]any{"worker": "idle-worker", "reason": "nothing running"}, tools.ToolContext{
-			Identity: tools.InvocationIdentity{SessionID: "tb03-coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "tb03-cancel-idle"},
-			Source:   tools.InvocationSource{ActiveRootID: "tb03-root", Roots: []projectroot.RootRef{{ID: "tb03-root", Path: rootDir, IsPrimary: true}}},
+			Identity: tools.InvocationIdentity{SessionID: "rounds-coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "rounds-cancel-idle"},
+			Source:   tools.InvocationSource{ActiveRootID: "rounds-root", Roots: []projectroot.RootRef{{ID: "rounds-root", Path: rootDir, IsPrimary: true}}},
 		})
-		tb03AssertRejectCode(t, err, "WORKER_CANCEL_NOT_RUNNING")
+		roundsAssertRejectCode(t, err, "WORKER_CANCEL_NOT_RUNNING")
 	})
 
 	t.Run("restart_mid_cancellation_prevents_new_attempt", func(t *testing.T) {
-		database, qBeforeRestart := tb03OpenQueue(t, 1)
-		jobID := tb03EnqueueTask(t, qBeforeRestart, api.WorkerTask{})
-		claimed := tb03ClaimNext(t, qBeforeRestart)
+		database, qBeforeRestart := roundsOpenQueue(t, 1)
+		jobID := roundsEnqueueTask(t, qBeforeRestart, api.WorkerTask{})
+		claimed := roundsClaimNext(t, qBeforeRestart)
 		if claimed.Attempt != 1 {
 			t.Fatalf("attempt before restart = %d, want 1", claimed.Attempt)
 		}
@@ -1178,11 +1178,11 @@ func TestWEATB03_W06_12_TypedRefusalsAndRestartMidCancellation(t *testing.T) {
 		if !fenced {
 			t.Fatal("expected cancellation fence to succeed")
 		}
-		tb03ExpireClaim(t, database, jobID)
+		roundsExpireClaim(t, database, jobID)
 
 		// Restart: new SQLQueue + new LocalWorkerPoller backed by the same SQLite database.
 		qAfterRestart := NewSQLServices(database, 1).Queue
-		execAfterRestart := &tb03BarrierExecutor{}
+		execAfterRestart := &roundsBarrierExecutor{}
 		pollerAfterRestart := NewLocalWorkerPoller(qAfterRestart, execAfterRestart, DefaultWorkersConfig(), discardOutcomeRecorder{})
 		qAfterRestart.SetRunningCancel(pollerAfterRestart.Abort)
 
@@ -1198,8 +1198,8 @@ func TestWEATB03_W06_12_TypedRefusalsAndRestartMidCancellation(t *testing.T) {
 		if !ok || got.Status != api.WorkerStatusCanceled || got.Attempt != 1 {
 			t.Fatalf("job after restart recovery = %+v, want canceled attempt=1", got)
 		}
-		resCount, resStatuses := tb03CountResults(t, database, jobID)
-		attCount, attStatuses := tb03CountAttempts(t, database, jobID)
+		resCount, resStatuses := roundsCountResults(t, database, jobID)
+		attCount, attStatuses := roundsCountAttempts(t, database, jobID)
 		if resCount != 1 || resStatuses[0] != "canceled" || attCount != 1 || attStatuses[0] != "canceled" {
 			t.Fatalf("results=%v attempts=%v, want 1 canceled each", resStatuses, attStatuses)
 		}

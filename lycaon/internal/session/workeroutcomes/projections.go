@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -411,13 +412,12 @@ func (r ParentReading) DeliveredJobIDs() []string {
 }
 
 func isPartialOrFailedOutcome(w WorkerReading) bool {
-	if w.State == workerstate.Failed {
-		return true
-	}
-	switch strings.ToLower(strings.TrimSpace(w.OutcomeStatus)) {
-	case "partial", "blocked", "failed":
-		return true
-	default:
-		return false
-	}
+	return w.State == workerstate.Failed || outcomeLeftWorkOpen(w.OutcomeStatus)
+}
+
+// outcomeLeftWorkOpen reports whether a settled round's outcome status, its
+// leg status or else its task status, leaves part of the assignment open.
+func outcomeLeftWorkOpen(status string) bool {
+	return status == string(api.WorkerStatusFailed) ||
+		workercloseout.StateFromLegStatus(status) == string(api.WorkerSummaryStatusPartial)
 }

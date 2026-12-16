@@ -234,8 +234,8 @@ func TestBeforeFinishPrioritizesOpenProgressAndStopsOnExhaustion(t *testing.T) {
 		reject, blocked := svc.BeforeFinish(
 			t.Context(), sess, history, "Final summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,
 		)
-		if !blocked || reject == nil || reject.Code() != progressOpenBeforeCloseoutCode {
-			t.Fatalf("attempt %d: got blocked=%v reject=%v, want %s", i+1, blocked, reject, progressOpenBeforeCloseoutCode)
+		if !blocked || reject == nil || reject.Code() != guard.ProgressOpenBeforeCloseoutCode {
+			t.Fatalf("attempt %d: got blocked=%v reject=%v, want %s", i+1, blocked, reject, guard.ProgressOpenBeforeCloseoutCode)
 		}
 		if errors.Is(reject, guidance.ErrCloseoutStopped) {
 			t.Fatalf("attempt %d: expected normal corrective decision before exhaustion", i+1)
@@ -251,7 +251,7 @@ func TestBeforeFinishPrioritizesOpenProgressAndStopsOnExhaustion(t *testing.T) {
 	reject, blocked := svc.BeforeFinish(
 		t.Context(), sess, history, "Final summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,
 	)
-	if !blocked || reject == nil || reject.Code() != progressOpenBeforeCloseoutCode || !errors.Is(reject, guidance.ErrCloseoutStopped) {
+	if !blocked || reject == nil || reject.Code() != guard.ProgressOpenBeforeCloseoutCode || !errors.Is(reject, guidance.ErrCloseoutStopped) {
 		t.Fatalf("after %d retries on unchanged pending row: got blocked=%v reject=%v, want ErrCloseoutStopped (no waiver)", synthesisDelayMaxPerPrompt, blocked, reject)
 	}
 
@@ -265,8 +265,8 @@ func TestBeforeFinishPrioritizesOpenProgressAndStopsOnExhaustion(t *testing.T) {
 	reject, blocked = svc.BeforeFinish(
 		t.Context(), sess, history, "Updated checklist summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,
 	)
-	if !blocked || reject == nil || reject.Code() != progressOpenBeforeCloseoutCode || errors.Is(reject, guidance.ErrCloseoutStopped) {
-		t.Fatalf("substantive checklist change: got blocked=%v reject=%v, want normal corrective %s", blocked, reject, progressOpenBeforeCloseoutCode)
+	if !blocked || reject == nil || reject.Code() != guard.ProgressOpenBeforeCloseoutCode || errors.Is(reject, guidance.ErrCloseoutStopped) {
+		t.Fatalf("substantive checklist change: got blocked=%v reject=%v, want normal corrective %s", blocked, reject, guard.ProgressOpenBeforeCloseoutCode)
 	}
 
 	// A new user intent resets the cycle allowance.
@@ -274,8 +274,8 @@ func TestBeforeFinishPrioritizesOpenProgressAndStopsOnExhaustion(t *testing.T) {
 	reject, blocked = svc.BeforeFinish(
 		t.Context(), sess, history, "Next turn summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,
 	)
-	if !blocked || reject == nil || reject.Code() != progressOpenBeforeCloseoutCode || errors.Is(reject, guidance.ErrCloseoutStopped) {
-		t.Fatalf("new user intent: got blocked=%v reject=%v, want normal corrective %s", blocked, reject, progressOpenBeforeCloseoutCode)
+	if !blocked || reject == nil || reject.Code() != guard.ProgressOpenBeforeCloseoutCode || errors.Is(reject, guidance.ErrCloseoutStopped) {
+		t.Fatalf("new user intent: got blocked=%v reject=%v, want normal corrective %s", blocked, reject, guard.ProgressOpenBeforeCloseoutCode)
 	}
 }
 

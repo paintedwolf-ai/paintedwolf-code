@@ -35,6 +35,7 @@ func (l *Waits) enterSleep(ctx context.Context, sessionID string, arm sleepArm) 
 	closed, hadLease := closeWaitLeaseLocked(st, sessionID)
 	cancelSleepTimerLocked(st)
 	st.armed = true
+	st.brokenArm = sleepArm{}
 	st.untilComplete = arm.untilComplete
 	st.until = arm.until.UTC()
 	st.interruptedUntil = time.Time{}
