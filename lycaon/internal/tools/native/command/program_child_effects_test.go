@@ -17,13 +17,13 @@ import (
 func TestDispatcherPreflightClassifiesItsChild(t *testing.T) {
 	catalog, err := toolcontract.ReadOnlyLanguageV1()
 	testutil.FailErr(t, "catalog", err)
-	d := &ProgramDispatcher{binder: commandprogram.CatalogBinder{}, run: &programRun{commands: commandIndex(catalog)}}
+	c := &childEffects{binder: commandprogram.CatalogBinder{}, commands: commandIndex(catalog)}
 	effects := func(source string) toolcontract.CommandEffects {
 		var argv commandprogram.Fields
 		for _, word := range strings.Fields(source) {
 			argv = append(argv, commandprogram.Field{Value: word})
 		}
-		return d.boundChildEffects(t.Context(), d.run.commands[argv[0].Value], commandprogram.OperationRequest{Argv: argv})
+		return c.boundChild(t.Context(), c.commands[argv[0].Value], commandprogram.OperationRequest{Argv: argv})
 	}
 	has := func(set toolcontract.CommandEffects, class toolcontract.CommandEffectClass) bool {
 		for _, c := range set.Classes() {
@@ -76,14 +76,14 @@ func TestDispatcherPreflightUsesTheChildsSelectedMode(t *testing.T) {
 		}
 		return "", false
 	}
-	d := &ProgramDispatcher{binder: commandprogram.CatalogBinder{}, run: &programRun{commands: commandIndex(catalog)},
+	c := &childEffects{binder: commandprogram.CatalogBinder{}, commands: commandIndex(catalog),
 		natives: map[string]NativeOperation{"sort": {SelectMode: selector}, "yq": {SelectMode: selector}}}
 	effects := func(source string) toolcontract.CommandEffects {
 		var argv commandprogram.Fields
 		for _, word := range strings.Fields(source) {
 			argv = append(argv, commandprogram.Field{Value: word})
 		}
-		return d.boundChildEffects(t.Context(), d.run.commands[argv[0].Value], commandprogram.OperationRequest{Argv: argv})
+		return c.boundChild(t.Context(), c.commands[argv[0].Value], commandprogram.OperationRequest{Argv: argv})
 	}
 	mutates := func(set toolcontract.CommandEffects) bool {
 		return slices.Contains(set.Classes(), toolcontract.CommandMutation)
