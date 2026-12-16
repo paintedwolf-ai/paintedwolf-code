@@ -208,7 +208,7 @@ func (m *Loop) Build() loopwake.LoopDeps {
 func (m *Loop) onReadRecoveryExhausted(ctx context.Context, sessionID string, cause error) {
 	slog.ErrorContext(ctx, "coordinator read recovery exhausted", "session_id", sessionID, "error", cause)
 	if m != nil && m.Settlement != nil {
-		if err := m.Settlement.SettleBlocked(ctx, sessionID, api.SessionIdleDispositionTurnError, turnsettlement.ReadFailureCode, turnsettlement.ReadFailureNotice); err != nil {
+		if err := m.Settlement.SettleBlocked(ctx, sessionID, api.SessionIdleDispositionTurnError, turnsettlement.ReadFailureCode); err != nil {
 			slog.ErrorContext(ctx, "settle read-recovery exhaustion", "session_id", sessionID, "error", err)
 		}
 	}
@@ -218,10 +218,9 @@ func (m *Loop) onReadRecoveryExhausted(ctx context.Context, sessionID string, ca
 }
 
 func (m *Loop) onSettlementBlocked(ctx context.Context, sessionID, reason string) {
-	notice := "Coordinator paused because required work remains open after bounded continuation attempts."
 	slog.WarnContext(ctx, "coordinator settlement continuation exhausted", "session_id", sessionID, "reason", reason)
 	if m != nil && m.Settlement != nil {
-		if err := m.Settlement.SettleBlocked(ctx, sessionID, api.SessionIdleDispositionCompleted, "COORDINATOR_CONTINUATION_EXHAUSTED", notice); err != nil {
+		if err := m.Settlement.SettleBlocked(ctx, sessionID, api.SessionIdleDispositionCompleted, turnsettlement.ContinuationExhaustedCode); err != nil {
 			slog.ErrorContext(ctx, "settle bounded continuation exhaustion", "session_id", sessionID, "error", err)
 		}
 	}

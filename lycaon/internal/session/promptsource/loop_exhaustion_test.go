@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/execution"
@@ -39,7 +39,7 @@ func TestLoopBuildWiresProductionReadAndContinuationExhaustionSettlement(t *test
 		name            string
 		invoke          func(deps loopwake.LoopDeps, ctx context.Context, sessionID string)
 		wantDisposition api.SessionIdleDisposition
-		wantNoticePart  string
+		wantCode        string
 	}{
 		{
 			name: "OnReadRecoveryExhausted settles session idle with turn_error and visible notice",
@@ -50,7 +50,7 @@ func TestLoopBuildWiresProductionReadAndContinuationExhaustionSettlement(t *test
 				deps.OnReadRecoveryExhausted(ctx, sessionID, errors.New("sqlite unavailable"))
 			},
 			wantDisposition: api.SessionIdleDispositionTurnError,
-			wantNoticePart:  "state recovery failed",
+			wantCode:        turnsettlement.ReadFailureCode,
 		},
 		{
 			name: "OnSettlementBlocked settles session idle with visible incomplete blockage notice",
@@ -61,9 +61,13 @@ func TestLoopBuildWiresProductionReadAndContinuationExhaustionSettlement(t *test
 				deps.OnSettlementBlocked(ctx, sessionID, "bounded_continuation_exhausted")
 			},
 			wantDisposition: api.SessionIdleDispositionCompleted,
-			wantNoticePart:  "required work remains open",
+			wantCode:        turnsettlement.ContinuationExhaustedCode,
 		},
 	}
+
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load stock catalog", err)
+	notices := guidance.NewStaticRejectFormatter(hints)
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -85,6 +89,7 @@ func TestLoopBuildWiresProductionReadAndContinuationExhaustionSettlement(t *test
 			settlement := turnsettlement.New(st.Sessions, stubSettlementGate{}, &promptstate.MutexRegistry{}, status, nil, &batchcontrol.Service{})
 			settlement.Clocks = turnclock.New(st.Sessions, st.Turns)
 			settlement.SetRuntime(coordinator.NewRuntime(coordinator.RuntimeDeps{}))
+			settlement.SetNotices(notices)
 
 			loop := &Loop{
 				SessionStore:    st.Sessions,
@@ -121,8 +126,8 @@ func TestLoopBuildWiresProductionReadAndContinuationExhaustionSettlement(t *test
 			if ev.IdleDisposition != tc.wantDisposition {
 				t.Fatalf("disposition = %q, want %q", ev.IdleDisposition, tc.wantDisposition)
 			}
-			if !strings.Contains(strings.ToLower(ev.LastMessage), tc.wantNoticePart) {
-				t.Fatalf("visible notice = %q, want substring %q", ev.LastMessage, tc.wantNoticePart)
+			if want, ok := notices.Notice(tc.wantCode); !ok || ev.LastMessage != want {
+				t.Fatalf("visible notice = %q, want the %s catalog copy %q", ev.LastMessage, tc.wantCode, want)
 			}
 		})
 	}
