@@ -23,18 +23,17 @@ import (
 )
 
 func TestSymbolExecutorFiltersBeforeRetainingBoundedResults(t *testing.T) {
-	e, p, leg := symbolProgressFixture(t, 1)
+	e, p, leg := symbolProgressFixture(t, 0)
+	fixture := watchDeclarationRoot(t, p).Begin()
 	var source strings.Builder
 	source.WriteString("package p\n")
 	for i := range 201 {
 		fmt.Fprintf(&source, "func TargetExcluded%03d() {}\n", i)
 	}
 	source.WriteString("func TargetWanted() {}\n")
-	root := p.Roots[0]
-	testutil.FailErr(t, "write filtered declarations", os.WriteFile(filepath.Join(root.Path, "f000.go"), []byte(source.String()), 0600))
-	repochange.Advance(root.Path)
-	sourcecatalog.Process().InvalidateRootChange(root.Path, []string{"f000.go"}, repochange.StructuralPathSet{})
-	settleDeclarationRoot(t, p)
+	fixture.Write(t, "f000.go", []byte(source.String()))
+	fixture.Await(t)
+	awaitDeclarationIndex(t, p)
 	leg.Flags.WholeWord = false
 	leg.Query = search.AndExpr{Exprs: []search.Node{
 		search.TextExpr{Text: "Target"},
@@ -50,18 +49,17 @@ func TestSymbolExecutorFiltersBeforeRetainingBoundedResults(t *testing.T) {
 }
 
 func TestSymbolExecutorExcludedExactNameDoesNotStopAbbreviations(t *testing.T) {
-	e, p, leg := symbolProgressFixture(t, 2)
-	root := p.Roots[0]
+	e, p, leg := symbolProgressFixture(t, 0)
+	fixture := watchDeclarationRoot(t, p).Begin()
 	for name, content := range map[string]string{
 		"f000.go": "package p\nfunc PC() {}\n",
 		"f001.go": "package p\nfunc ParseConfig() {}\n",
 	} {
-		testutil.FailErr(t, "write abbreviation fixture", os.WriteFile(filepath.Join(root.Path, name), []byte(content), 0600))
+		fixture.Write(t, name, []byte(content))
 	}
-	repochange.Advance(root.Path)
-	sourcecatalog.Process().InvalidateRootChange(root.Path, []string{"f000.go", "f001.go"}, repochange.StructuralPathSet{})
+	fixture.Await(t)
 	leg.Name = "pc"
-	settleDeclarationRoot(t, p)
+	awaitDeclarationIndex(t, p)
 	leg.Flags.WholeWord = false
 	leg.Query = search.AndExpr{Exprs: []search.Node{
 		search.TextExpr{Text: "pc"},
@@ -229,18 +227,34 @@ func TestSymbolProgressInvalidatesMembership(t *testing.T) {
 	}
 }
 
-func settleDeclarationRoot(t *testing.T, p *project.Project) {
+// watchDeclarationRoot opens and settles the watch before a test writes the
+// files it searches. Writes made after the watch opens are delivered or
+// replaced by a resync, so a test can wait until no late event remains to
+// invalidate the read under test.
+func watchDeclarationRoot(t *testing.T, p *project.Project) *repochangetest.Deliveries {
 	t.Helper()
 	root := p.Roots[0]
+	deliveries := repochangetest.RecordDeliveries(t, root.Path)
 	repochangetest.Watch(t, root.Path)
 	repochangetest.SettleWatch(t, root.Path)
+	return deliveries
+}
+
+func awaitDeclarationIndex(t *testing.T, p *project.Project) {
+	t.Helper()
+	root := p.Roots[0]
 	testutil.FailErr(t, "settle membership", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: root.ID, Path: root.Path}))
 }
 
 func settledSymbolProgressFixture(t *testing.T, count int) (*SymbolExecutor, *project.Project, *search.SymbolPlanLeg) {
 	t.Helper()
-	e, p, leg := symbolProgressFixture(t, count)
-	settleDeclarationRoot(t, p)
+	e, p, leg := symbolProgressFixture(t, 0)
+	fixture := watchDeclarationRoot(t, p).Begin()
+	for i := range count {
+		fixture.Write(t, fmt.Sprintf("f%03d.go", i), []byte("package p\nfunc Target() {}\n"))
+	}
+	fixture.Await(t)
+	awaitDeclarationIndex(t, p)
 	return e, p, leg
 }
 
