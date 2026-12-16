@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
@@ -17,24 +16,10 @@ import (
 
 const synthesisDelayMaxPerPrompt = 2
 
-// OpenProgress checks whether open progress rows block closeout on non-synthesis surfaces.
-// It allows at most two normal corrective decisions per unchanged blocked state
-// and settles with a typed incomplete/stopped refusal on exhaustion rather than
-// waiving unfinished work into success.
-func (m *Service) OpenProgress(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string, workersIdle bool, implState surface.ImplementSessionState, invokeAllowed bool) (*guidance.Refusal, bool) {
-	if m == nil || m.progress == nil || sess == nil || !invokeAllowed || !workersIdle {
-		return nil, false
-	}
-	decision, _ := m.evaluateFinishEligibility(ctx, sess, history, surfaceID, nil)
-	if !decision.WorkersIdleForCloseout() {
-		return nil, false
-	}
-	if decision.PendingProgressCount == 0 && implState.ProgressOpenCount > 0 {
-		decision.PendingProgressCount = implState.ProgressOpenCount
-	}
-	return m.openProgressForDecision(ctx, sess, surfaceID, decision, invokeAllowed)
-}
-
+// openProgressForDecision holds a closeout back while plan rows are open on a
+// surface that finishes with user prose. It allows at most two normal
+// corrective decisions per unchanged blocked state, then settles as stopped
+// rather than waiving unfinished work into success.
 func (m *Service) openProgressForDecision(
 	ctx context.Context,
 	sess *api.Session,
