@@ -38,6 +38,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 func TestWorkspaceManifestProviderMultiRootBoundaryAndCancellation(t *testing.T) {
@@ -239,7 +240,7 @@ func checkCaptureClock(t *testing.T, ctx context.Context, nav guidance.SourceNav
 func setup63FileSourceNavFixture(t *testing.T) (string, *api.Session, []projectroot.RootRef, sourcenav.EvaluateInput) {
 	t.Helper()
 	// Warm the Go grammar independently of catalog captures.
-	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
+	_, _ = sourcenav.AnalyzeSource(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
 
 	rootDir := t.TempDir()
 	before := "package pkg\n\nfunc Compute(x int) int {\n\treturn x + 1\n}\n"
@@ -590,7 +591,7 @@ func (noopTurnSurface) PromptTurnSurfaceID(string) string { return "" }
 
 func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 	// Warm the Go grammar independently of command delivery.
-	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
+	_, _ = sourcenav.AnalyzeSource(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
 
 	f, proj, rootRef, outputViews, sess, pfSvc, getLastOut := setupEndToEndSourceNavFixture(t)
 
@@ -1000,7 +1001,10 @@ func TestLargeDiskCallerDefersAndOversizeIsSkipped(t *testing.T) {
 	idx := navcapture.NewCaptureIndex(nil, nil, 16, 4<<20)
 	req := navcapture.ReachRequest{Manifest: manifest, Language: "go", TargetNames: []string{"Compute"}, MaxParseFiles: 8, MaxForegroundBytes: sourcenav.MaxRevisionBytes,
 		Analyzer: func(ctx context.Context, path string, source []byte) (navcapture.FileCapture, error) {
-			out := repomap.TagsFromBytes(ctx, path, source)
+			out, tree := repomap.TagsFromBytesWithGrammar(ctx, path, source, grammars.DetectLanguageByName("go"), repomap.NavigationFacts)
+			if tree != nil {
+				tree.Release()
+			}
 			if out.Failure != nil || len(out.Calls) != 1 || len(source) != sourcenav.MaxRevisionBytes+1 {
 				return navcapture.FileCapture{}, fmt.Errorf("invalid caller %s", path)
 			}

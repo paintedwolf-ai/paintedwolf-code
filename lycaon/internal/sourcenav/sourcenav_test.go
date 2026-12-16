@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	ts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 func TestMain(m *testing.M) {
@@ -31,7 +32,7 @@ func TestMain(m *testing.M) {
 
 func warmGoGrammar(t *testing.T) {
 	t.Helper()
-	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
+	_, _ = sourcenav.AnalyzeSource(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
 }
 
 type stubManifests struct {
@@ -311,7 +312,10 @@ func TestWriteCalls63FileFixtureAndCommentOnlySuppression(t *testing.T) {
 		TargetNames: []string{"Compute"},
 		Role:        navcapture.ReachRoleCall,
 		Analyzer: func(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
-			out := repomap.TagsFromBytes(ctx, path, src)
+			out, tree := repomap.TagsFromBytesWithGrammar(ctx, path, src, grammars.DetectLanguageByName("go"), repomap.NavigationFacts)
+			if tree != nil {
+				tree.Release()
+			}
 			fc := navcapture.FileCapture{Language: out.Language}
 			for _, d := range out.Definitions {
 				fc.Definitions = append(fc.Definitions, navcapture.CaptureDefinition{

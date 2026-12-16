@@ -31,7 +31,10 @@ func analyzeRevision(ctx context.Context, path string, src []byte, limit int) (r
 	}
 	// The owner derives Markdown section boundaries from its Markdown parser.
 	if entry.Name == "markdown" {
-		out := repomap.TagsFromBytes(ctx, path, src)
+		out, tree := repomap.TagsFromBytesWithGrammar(ctx, path, src, entry, repomap.NavigationFacts)
+		if tree != nil {
+			tree.Release()
+		}
 		if out.Failure != nil {
 			return repomap.FileTagOutcome{}, out.Failure
 		}

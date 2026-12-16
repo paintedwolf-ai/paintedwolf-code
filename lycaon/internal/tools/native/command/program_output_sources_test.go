@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcenav"
 	"os"
@@ -208,7 +207,7 @@ func TestBeginProgramRedactedSourceClearsSourceExact(t *testing.T) {
 func TestCollectBoundedAreaReadControlsAndDeliveredRange(t *testing.T) {
 	ctx := context.Background()
 	// Warm Go grammar once before timing producer work.
-	_ = repomap.TagsFromBytes(ctx, "warm.go", []byte("package warm\nfunc w() {}\n"))
+	_, _ = sourcenav.AnalyzeSource(ctx, "warm.go", []byte("package warm\nfunc w() {}\n"))
 
 	root := t.TempDir()
 	outside := t.TempDir()
@@ -495,7 +494,7 @@ func TestProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *test
 
 func checkProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *testing.T) {
 	ctx := context.Background()
-	_ = repomap.TagsFromBytes(ctx, "warm.go", []byte("package warm\nfunc w() {}\n"))
+	_, _ = sourcenav.AnalyzeSource(ctx, "warm.go", []byte("package warm\nfunc w() {}\n"))
 
 	fx := seedProducerReachFixture(t, ctx)
 
@@ -598,7 +597,7 @@ func TestRecordSourceNavReadDeliveryPassesPolicyContext(t *testing.T) {
 
 func checkRecordSourceNavReadDeliveryPassesPolicyContext(t *testing.T) {
 	ctx := context.Background()
-	_ = repomap.TagsFromBytes(ctx, "warm.go", []byte("package warm\nfunc w() {}\n"))
+	_, _ = sourcenav.AnalyzeSource(ctx, "warm.go", []byte("package warm\nfunc w() {}\n"))
 
 	root := t.TempDir()
 	sub := filepath.Join(root, "pkg")
@@ -798,7 +797,7 @@ func TestReadParseParentCancellationAndWorkerExit(t *testing.T) {
 func TestRecordSourceNavReadDeliveryReusesParseAndSkipsWhenDisabled(t *testing.T) {
 	// Initialize shared grammar tables outside the clock and before parallel
 	// tests can compete for parse slots. Real wall time is measured separately.
-	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc W() {}\n"))
+	_, _ = sourcenav.AnalyzeSource(t.Context(), "warm.go", []byte("package warm\nfunc W() {}\n"))
 	synctest.Test(t, func(t *testing.T) {
 		// Charge real capture work through the directory policy hook. The virtual
 		// clock advances only during this work and the ordinary settlement delay.
@@ -954,7 +953,7 @@ func checkRecordSourceNavReadDeliveryExhaustedBudgetAndNoUnits(t *testing.T) {
 		},
 	}
 
-	_ = repomap.TagsFromBytes(ctx, "warm.go", []byte("package warm\nfunc W() {}\n"))
+	_, _ = sourcenav.AnalyzeSource(ctx, "warm.go", []byte("package warm\nfunc W() {}\n"))
 
 	// No-unit file caches a non-nil empty ParsedUnits and reuses it on repeat delivery.
 	recordSourceNavReadDelivery(ctx, run, emptyPin, emptySrc, emptyObs)

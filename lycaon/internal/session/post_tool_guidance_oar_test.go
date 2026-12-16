@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/repomap"
 	_ "github.com/lycaon/lycaon/internal/repomap/gtsqueries"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -557,7 +556,7 @@ func TestCommandSettledProcessesGuidanceSelectsOnlyAboveZero(t *testing.T) {
 
 func TestSourceNavPoliciesFireThroughPostToolOAR(t *testing.T) {
 	// Warm the Go tree-sitter grammar so steady-state 25 ms foreground budget is exercised.
-	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
+	_, _ = sourcenav.AnalyzeSource(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
 	mgr := newPostToolGuidanceManager(t)
 	sess := &api.Session{ID: "sess-nav-1"}
 	turnCtx := func(turnID, occKey string) context.Context {

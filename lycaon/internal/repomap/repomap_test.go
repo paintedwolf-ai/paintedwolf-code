@@ -34,7 +34,7 @@ func TestWalkSourceFilesExtractsOnlyAdmittedDefinitions(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		out := TagsFromBytes(t.Context(), rel, src)
+		out := navigationTags(t.Context(), rel, src)
 		if out.Failure != nil || len(out.Tags) == 0 || out.Skip != (SkipStats{}) {
 			t.Fatalf("incomplete extraction for %s: %+v", rel, out)
 		}

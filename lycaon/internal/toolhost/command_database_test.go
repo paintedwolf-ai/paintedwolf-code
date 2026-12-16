@@ -37,6 +37,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	ts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 type databaseRegistry struct{ workspace.Inventory }
@@ -292,10 +293,18 @@ func TestDatabaseAnalysisCohort(t *testing.T) {
 				}
 				var output bytes.Buffer
 				var result shell.Result
-				var sqlErr, tagErr error
+				var sqlErr, tagErr, peerErr error
 				var structure repomap.FileTagOutcome
 				var outline fileoutline.Result
 				var navErr error
+				goEntry := grammars.DetectLanguageByName("go")
+				// Scoped navigation borrower: the non-retaining reader that shares a parse.
+				borrowTags := func(ctx context.Context, out *repomap.FileTagOutcome) error {
+					return repomap.BorrowFacts(ctx, *goEntry, src, repomap.NavigationFacts, func(_ *ts.Tree, facts repomap.TreeFacts) error {
+						*out = facts.FileTags("sample.go", goEntry.Name)
+						return nil
+					})
+				}
 				var defs []repomap.DefinitionSpan
 				jobs := map[string]func(){
 					"sql": func() {
@@ -321,13 +330,14 @@ func TestDatabaseAnalysisCohort(t *testing.T) {
 				cancel()
 				synctest.Wait()
 				var peer repomap.FileTagOutcome
-				go func() { peer = repomap.TagsFromBytes(peerContext, "sample.go", src) }()
+				go func() { peerErr = borrowTags(peerContext, &peer) }()
 				synctest.Wait()
 				close(release)
 				synctest.Wait()
 				testutil.FailErr(t, "sql", sqlErr)
 				testutil.FailErr(t, "tags", tagErr)
 				testutil.FailErr(t, "navigation", navErr)
+				testutil.FailErr(t, "peer", peerErr)
 				if stopped == nil || !reflect.DeepEqual(cold, structure) || !reflect.DeepEqual(outline.Definitions, solo.Definitions) || !reflect.DeepEqual(defs, solo.Definitions) || outline.Parses == nil || !*outline.Parses || len(outline.Calls) != 0 {
 					t.Fatalf("shared evidence diverged from isolated projections or canceled sibling completed: %v", stopped)
 				}

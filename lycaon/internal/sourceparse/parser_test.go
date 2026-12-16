@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	ts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 var embeddedSpans = map[string]string{"event_handler": "f()", "script_setup": "function f(){}"}
@@ -95,13 +96,21 @@ func TestConcurrentTagReaderAndGraphShareOneTree(t *testing.T) {
 		src := []byte("def one():\n    return 1\n")
 		var tags repomap.FileTagOutcome
 		var syn graph.Syntax
-		var err error
-		go func() { tags = repomap.TagsFromBytes(ctx, f.Path, src) }()
+		var err, tagErr error
+		entry := grammars.DetectLanguageByName("python")
+		// A scoped navigation borrower: the non-retaining reader the graph shares.
+		go func() {
+			tagErr = repomap.BorrowFacts(ctx, *entry, src, repomap.NavigationFacts, func(_ *ts.Tree, facts repomap.TreeFacts) error {
+				tags = facts.FileTags(f.Path, entry.Name, src)
+				return nil
+			})
+		}()
 		go func() { syn, err = p.Parse(ctx, f, src) }()
 		synctest.Wait()
 		close(release)
 		synctest.Wait()
 		testutil.FailErr(t, "project graph", err)
+		testutil.FailErr(t, "borrow navigation", tagErr)
 		if parses.Load() != 1 || len(syn.Declarations) != 1 || len(tags.Tags) != 1 || tags.Tags[0].Name != "one" {
 			t.Fatalf("wanted a single shared parse with definition: %d %+v %+v", parses.Load(), syn, tags)
 		}

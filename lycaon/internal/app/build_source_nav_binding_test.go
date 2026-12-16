@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcenav"
@@ -138,7 +137,7 @@ func checkBindingOrder(t *testing.T, first string, aliasOnly bool) {
 	pf.SetSourceNav(svc)
 	_, err := cat.Snapshot(t.Context(), proj.ID, []sourcecatalog.Root{{ID: root.ID, Path: root.Path}})
 	testutil.FailErr(t, "warm inventory", err)
-	_ = repomap.TagsFromBytes(t.Context(), "warm.py", []byte(before))
+	_, _ = sourcenav.AnalyzeSource(t.Context(), "warm.py", []byte(before))
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: proj.ID}, Host: tools.InvocationHost{SessionOutputDir: f.OutputDir, SessionOutputViews: views}}
 	var delayed sourcenav.PendingNote
 	deliver := func(occurrence string) string {

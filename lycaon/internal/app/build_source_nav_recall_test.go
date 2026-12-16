@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recall"
-	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -185,7 +184,7 @@ func checkReachGeneration(t *testing.T, view sourcenav.PublishedReach, lookup re
 
 func TestDualReachDeliveryAndRecall(t *testing.T) {
 	// This checks steady-state presentation. The cold lifecycle has its own fixture.
-	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w(){}\n"))
+	_, _ = sourcenav.AnalyzeSource(t.Context(), "warm.go", []byte("package warm\nfunc w(){}\n"))
 	f, proj, root, manager, sess, svc, last := setupEndToEndSourceNavFixture(t)
 	provider := workspaceManifestProvider{
 		getSession: func(context.Context, string) (*api.Session, error) { return sess, nil },
