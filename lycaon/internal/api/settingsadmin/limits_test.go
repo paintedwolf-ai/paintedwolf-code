@@ -2,9 +2,11 @@ package settingsadmin
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -164,60 +166,122 @@ func TestHandleUpdateApprovalsUpdatesGlobalAndProjectPosture(t *testing.T) {
 	}
 }
 
-func TestHandleUpdateAndGetLimitsPreserveStoredPreferenceAndCapEffectiveCeiling(t *testing.T) {
+type contextWindows map[llm.ModelRef]int
+
+func (w contextWindows) ContextLength(provider, model string) int {
+	return w[llm.ModelRef{ProviderID: provider, Model: model}]
+}
+
+// limitsFixture wires the settings handler to the session limits a dispatch
+// resolves, with a project whose model policy differs from the global one.
+type limitsFixture struct {
+	deps    apitestdeps.Deps
+	handler *Handler
+	project *project.Project
+}
+
+func newLimitsFixture(t *testing.T) limitsFixture {
+	t.Helper()
 	deps := apitestdeps.Deps{}
 	apitestdeps.Fill(t, &deps)
-	h := &Handler{
-		Deps: Deps{
-			Events:   deps.Events,
-			Projects: deps.Projects,
-			Sessions: deps.Sessions,
-			Service:  deps.Settings,
+	proj, err := deps.Projects.Create(t.Context(), project.CreateParams{
+		Name:  "p",
+		Roots: []project.AttachRootParams{{Path: t.TempDir()}},
+	})
+	testutil.FailErr(t, "create project for limits", err)
+	globalModel := llm.ModelRef{ProviderID: "global-provider", Model: "global-model"}
+	projectModel := llm.ModelRef{ProviderID: "project-provider", Model: "project-model"}
+	policies, err := llm.NewPolicyStoreAt(filepath.Join(t.TempDir(), "model-policy.yaml"))
+	testutil.FailErr(t, "model policy store", err)
+	testutil.FailErr(t, "global model policy", policies.PutGlobal(llm.ModelPolicy{Coordinator: globalModel}))
+	testutil.FailErr(t, "project model policy", policies.PutProject(proj.Roots[0].Path, llm.ModelPolicy{Coordinator: projectModel}))
+	trust, err := settings.NewTrustSurfacesStoreAt(filepath.Join(t.TempDir(), "trust-surfaces.yaml"))
+	testutil.FailErr(t, "trust surfaces", err)
+	deps.Sessions.Workspace.SetTrust(trust)
+	deps.Sessions.Limits.SetProvider(settings.ProjectLimitsAdapter{Store: deps.Settings.Limits})
+	deps.Sessions.Limits.SetModelSources(policies, contextWindows{globalModel: 64000, projectModel: 32000})
+	return limitsFixture{
+		deps:    deps,
+		project: proj,
+		handler: &Handler{
+			Deps: Deps{
+				Events:   deps.Events,
+				Projects: deps.Projects,
+				Sessions: deps.Sessions,
+				Service:  deps.Settings,
+			},
+			responses: &httpio.Responder{Logger: slog.New(slog.DiscardHandler)},
 		},
-		responses: &httpio.Responder{Logger: slog.New(slog.DiscardHandler)},
+	}
+}
+
+func (f limitsFixture) do(t *testing.T, method, target, body string) wire.SettingsLimitsResponse {
+	t.Helper()
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	if method == http.MethodGet {
+		f.handler.HandleGetLimits(rec, req)
+	} else {
+		f.handler.HandleUpdateLimits(rec, req)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s %s status=%d body=%s", method, target, rec.Code, rec.Body.String())
+	}
+	var dto wire.SettingsLimitsResponse
+	testutil.FailErr(t, "decode limits response", json.Unmarshal(rec.Body.Bytes(), &dto))
+	return dto
+}
+
+func requireDispatchLimits(t *testing.T, label string, got wire.SettingsLimitsResponse, dispatch settings.SessionLimits) {
+	t.Helper()
+	if got.MaxToolResultBytes != dispatch.MaxToolResultBytes || got.MaxCoordinatorLoopCycles != dispatch.MaxCoordinatorLoopCycles || got.MaxIterations != dispatch.MaxIterations {
+		t.Fatalf("%s response = tool bytes %d, loop cycles %d, iterations %d; dispatch resolves %d, %d, %d", label,
+			got.MaxToolResultBytes, got.MaxCoordinatorLoopCycles, got.MaxIterations,
+			dispatch.MaxToolResultBytes, dispatch.MaxCoordinatorLoopCycles, dispatch.MaxIterations)
+	}
+}
+
+func TestLimitsResponsesMatchDispatchAndKeepStoredPreference(t *testing.T) {
+	f := newLimitsFixture(t)
+	globalTarget := "/v1/settings/limits"
+	projectTarget := "/v1/settings/limits?scope=project&project_id=" + f.project.ID
+	globalSession := &wire.Session{ID: "global-session"}
+	projectSession := &wire.Session{ID: "project-session", ProjectID: f.project.ID}
+	dispatch := func(sess *wire.Session) settings.SessionLimits {
+		return f.deps.Sessions.Limits.Effective(t.Context(), sess)
 	}
 
-	// Patch a value above the 524,288 derived ceiling: stored preference is preserved,
-	// effective DTO returned by PATCH and GET is capped at 524,288.
-	patchReq := httptest.NewRequest(http.MethodPatch, "/v1/settings/limits", strings.NewReader(`{"max_tool_result_bytes":2000000}`))
-	patchReq.Header.Set("Content-Type", "application/json")
-	patchRec := httptest.NewRecorder()
-	h.HandleUpdateLimits(patchRec, patchReq)
-	if patchRec.Code != http.StatusOK {
-		t.Fatalf("PATCH status=%d body=%s", patchRec.Code, patchRec.Body.String())
+	globalCeiling, projectCeiling := dispatch(globalSession), dispatch(projectSession)
+	if projectCeiling.MaxToolResultBytes >= globalCeiling.MaxToolResultBytes || projectCeiling.MaxCoordinatorLoopCycles == globalCeiling.MaxCoordinatorLoopCycles {
+		t.Fatalf("project model policy must lower the derived ceilings: global=%+v project=%+v", globalCeiling, projectCeiling)
 	}
-	var patchDTO wire.SettingsLimitsResponse
-	testutil.FailErr(t, "decode PATCH response", json.Unmarshal(patchRec.Body.Bytes(), &patchDTO))
-	if patchDTO.MaxToolResultBytes != 524288 {
-		t.Fatalf("PATCH effective max_tool_result_bytes = %d want 524288", patchDTO.MaxToolResultBytes)
-	}
-	if stored := deps.Settings.Limits.Get(llm.SettingsScopeGlobal, ""); stored.MaxToolResultBytes != 2000000 {
-		t.Fatalf("stored preference max_tool_result_bytes = %d want 2000000", stored.MaxToolResultBytes)
-	}
+	requireDispatchLimits(t, "global GET with unset preferences", f.do(t, http.MethodGet, globalTarget, ""), globalCeiling)
+	requireDispatchLimits(t, "project GET with unset preferences", f.do(t, http.MethodGet, projectTarget, ""), projectCeiling)
 
-	getReq := httptest.NewRequest(http.MethodGet, "/v1/settings/limits", nil)
-	getRec := httptest.NewRecorder()
-	h.HandleGetLimits(getRec, getReq)
-	if getRec.Code != http.StatusOK {
-		t.Fatalf("GET status=%d body=%s", getRec.Code, getRec.Body.String())
+	above := globalCeiling.MaxToolResultBytes + 1
+	capped := f.do(t, http.MethodPatch, globalTarget, fmt.Sprintf(`{"max_tool_result_bytes":%d}`, above))
+	if capped.MaxToolResultBytes != globalCeiling.MaxToolResultBytes {
+		t.Fatalf("override above the ceiling exposed %d, want ceiling %d", capped.MaxToolResultBytes, globalCeiling.MaxToolResultBytes)
 	}
-	var getDTO wire.SettingsLimitsResponse
-	testutil.FailErr(t, "decode GET response", json.Unmarshal(getRec.Body.Bytes(), &getDTO))
-	if getDTO.MaxToolResultBytes != 524288 {
-		t.Fatalf("GET effective max_tool_result_bytes = %d want 524288", getDTO.MaxToolResultBytes)
+	if stored := f.deps.Settings.Limits.Get(llm.SettingsScopeGlobal, ""); stored.MaxToolResultBytes != above {
+		t.Fatalf("stored max_tool_result_bytes = %d want %d", stored.MaxToolResultBytes, above)
 	}
+	requireDispatchLimits(t, "global PATCH above ceiling", capped, dispatch(globalSession))
+	requireDispatchLimits(t, "global GET after PATCH", f.do(t, http.MethodGet, globalTarget, ""), dispatch(globalSession))
 
-	// Smaller positive override remains effective.
-	smallReq := httptest.NewRequest(http.MethodPatch, "/v1/settings/limits", strings.NewReader(`{"max_tool_result_bytes":123456}`))
-	smallReq.Header.Set("Content-Type", "application/json")
-	smallRec := httptest.NewRecorder()
-	h.HandleUpdateLimits(smallRec, smallReq)
-	if smallRec.Code != http.StatusOK {
-		t.Fatalf("PATCH small status=%d body=%s", smallRec.Code, smallRec.Body.String())
+	// A device preference between the two ceilings stays effective globally and
+	// is capped for the project, whose model policy derives the lower ceiling.
+	between := projectCeiling.MaxToolResultBytes + 1
+	kept := f.do(t, http.MethodPatch, globalTarget, fmt.Sprintf(`{"max_tool_result_bytes":%d}`, between))
+	if kept.MaxToolResultBytes != between {
+		t.Fatalf("override below the global ceiling exposed %d, want %d", kept.MaxToolResultBytes, between)
 	}
-	var smallDTO wire.SettingsLimitsResponse
-	testutil.FailErr(t, "decode small PATCH response", json.Unmarshal(smallRec.Body.Bytes(), &smallDTO))
-	if smallDTO.MaxToolResultBytes != 123456 {
-		t.Fatalf("small effective max_tool_result_bytes = %d want 123456", smallDTO.MaxToolResultBytes)
+	requireDispatchLimits(t, "global PATCH below ceiling", kept, dispatch(globalSession))
+	projectLimits := f.do(t, http.MethodGet, projectTarget, "")
+	if projectLimits.MaxToolResultBytes != projectCeiling.MaxToolResultBytes {
+		t.Fatalf("project exposed %d, want its ceiling %d", projectLimits.MaxToolResultBytes, projectCeiling.MaxToolResultBytes)
 	}
+	requireDispatchLimits(t, "project GET", projectLimits, dispatch(projectSession))
+	requireDispatchLimits(t, "project PATCH", f.do(t, http.MethodPatch, projectTarget, `{}`), dispatch(projectSession))
 }
