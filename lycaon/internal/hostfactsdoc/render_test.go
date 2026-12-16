@@ -106,7 +106,7 @@ func TestGenerateDistinguishesCompatibilityOnlyFactsFromActiveFacts(t *testing.T
 		t.Fatal("installed engine declaration is nil")
 	}
 	env, err := decl.Environment()
-	testutil.FailErr(t, "Environment", err)
+	testutil.FailErr(t, "decl.Environment", err)
 	schemaDir := filepath.Join(filepath.Dir(moduleRoot), "schemas")
 	consumers, err := oar.IndexEffectiveConsumers(eff, schemaDir, decl)
 	testutil.FailErr(t, "IndexEffectiveConsumers", err)
@@ -114,77 +114,98 @@ func TestGenerateDistinguishesCompatibilityOnlyFactsFromActiveFacts(t *testing.T
 	raw, err := Generate(context.Background(), moduleRoot, eff)
 	testutil.FailErr(t, "Generate", err)
 
-	factRows := map[string][]string{}
+	hostRows := map[string][]string{}
 	fnRows := map[string][]string{}
 	section := ""
 	for _, line := range strings.Split(string(raw), "\n") {
-		if strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "### ") {
-			section = line
+		switch {
+		case line == "### Host facts":
+			section = "host_facts"
+			continue
+		case line == "## Open Agent Rules (OAR) observation functions":
+			section = "functions"
+			continue
+		case strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "### "):
+			section = ""
 			continue
 		}
-		if !strings.HasPrefix(line, "| `") {
+		if section == "" || !strings.HasPrefix(line, "| `") {
 			continue
 		}
 		parts := strings.Split(strings.Trim(line, "|"), "|")
 		for i := range parts {
 			parts[i] = strings.TrimSpace(parts[i])
 		}
-		if len(parts) < 6 {
-			continue
-		}
 		name := strings.Trim(parts[0], "`")
 		switch section {
-		case "### Host facts":
-			factRows[name] = parts
-		case "## Open Agent Rules (OAR) observation functions":
-			fnRows[name] = parts
+		case "host_facts":
+			if len(parts) == 6 {
+				hostRows[name] = parts
+			}
+		case "functions":
+			if len(parts) == 7 {
+				fnRows[name] = parts
+			}
 		}
 	}
 
 	var compatCount, activeExtOnlyCount, fnCount int
 	for _, f := range decl.HostFacts {
-		if _, isFn := env.Functions[f.Name]; isFn {
-			fnCount++
-			if _, ok := fnRows[f.Name]; !ok {
-				t.Fatalf("missing generated observation-function row for %s", f.Name)
+		_, isFact := env.Facts[f.Name]
+		_, isFn := env.Functions[f.Name]
+		switch {
+		case isFact:
+			cells, ok := hostRows[f.Name]
+			if !ok {
+				t.Fatalf("missing generated reference row in ### Host facts for %s", f.Name)
 			}
-			if _, inFacts := factRows[f.Name]; inFacts {
+			typeCell, sourceCell, captureCell, consumerCell := cells[1], cells[2], cells[4], cells[5]
+			if f.CompatibilityOnly {
+				compatCount++
+				if typeCell != "`"+f.Type+"`" {
+					t.Fatalf("%s type = %s, want `%s`", f.Name, typeCell, f.Type)
+				}
+				if !strings.Contains(captureCell, "`zero_default`") || !strings.Contains(captureCell, "`diagnostic`") {
+					t.Fatalf("%s capture/absence = %s, want zero_default and diagnostic preserved", f.Name, captureCell)
+				}
+				if sourceCell != compatibilityOnlySourceNote || strings.Contains(sourceCell, "FactsFromData") {
+					t.Fatalf("%s source = %q, want compatibility-only status without generic FactsFromData producer", f.Name, sourceCell)
+				}
+				if consumerCell != compatibilityOnlyLabel || consumerCell == extensionOnlyLabel {
+					t.Fatalf("%s consumers = %q, want compatibility-only consumer status distinct from extension-only", f.Name, consumerCell)
+				}
+				continue
+			}
+			if len(consumers.ConsumersForFact(f.Name)) == 0 {
+				activeExtOnlyCount++
+				if sourceCell == compatibilityOnlySourceNote {
+					t.Fatalf("active fact %s must not be marked compatibility-only", f.Name)
+				}
+				if consumerCell != extensionOnlyLabel {
+					t.Fatalf("active extension-only fact %s consumers = %q, want %q", f.Name, consumerCell, extensionOnlyLabel)
+				}
+			}
+		case isFn:
+			fnCount++
+			cells, ok := fnRows[f.Name]
+			if !ok {
+				t.Fatalf("missing generated reference row in observation functions section for %s", f.Name)
+			}
+			if _, inFacts := hostRows[f.Name]; inFacts {
 				t.Fatalf("observation function %s unexpectedly rendered under Host facts", f.Name)
 			}
-			continue
-		}
-		if _, isFact := env.Facts[f.Name]; !isFact {
-			t.Fatalf("declared host entry %s missing from both env.Facts and env.Functions", f.Name)
-		}
-		cells, ok := factRows[f.Name]
-		if !ok {
-			t.Fatalf("missing generated reference row for host fact %s", f.Name)
-		}
-		typeCell, sourceCell, captureCell, consumerCell := cells[1], cells[2], cells[4], cells[5]
-		if f.CompatibilityOnly {
-			compatCount++
-			if typeCell != "`"+f.Type+"`" {
-				t.Fatalf("%s type = %s, want `%s`", f.Name, typeCell, f.Type)
+			if f.CompatibilityOnly {
+				t.Fatalf("observation function %s unexpectedly marked compatibility_only", f.Name)
 			}
-			if !strings.Contains(captureCell, "`zero_default`") || !strings.Contains(captureCell, "`diagnostic`") {
-				t.Fatalf("%s capture/absence = %s, want zero_default and diagnostic preserved", f.Name, captureCell)
-			}
-			if sourceCell != compatibilityOnlySourceNote || strings.Contains(sourceCell, "FactsFromData") {
-				t.Fatalf("%s source = %q, want compatibility-only status without generic FactsFromData producer", f.Name, sourceCell)
-			}
-			if consumerCell != compatibilityOnlyLabel || consumerCell == extensionOnlyLabel {
-				t.Fatalf("%s consumers = %q, want compatibility-only consumer status distinct from extension-only", f.Name, consumerCell)
-			}
-			continue
-		}
-		if len(consumers.ConsumersForFact(f.Name)) == 0 {
-			activeExtOnlyCount++
+			sourceCell, consumerCell := cells[3], cells[6]
 			if sourceCell == compatibilityOnlySourceNote {
-				t.Fatalf("active fact %s must not be marked compatibility-only", f.Name)
+				t.Fatalf("active function %s must not be marked compatibility-only", f.Name)
 			}
-			if consumerCell != extensionOnlyLabel {
-				t.Fatalf("active extension-only fact %s consumers = %q, want %q", f.Name, consumerCell, extensionOnlyLabel)
+			if len(consumers.ConsumersForFunction(f.Name)) == 0 && consumerCell != extensionOnlyLabel {
+				t.Fatalf("active extension-only function %s consumers = %q, want %q", f.Name, consumerCell, extensionOnlyLabel)
 			}
+		default:
+			t.Fatalf("host_facts declaration %s missing from compiled OAR environment (neither env.Facts nor env.Functions)", f.Name)
 		}
 	}
 	if compatCount == 0 {
@@ -194,6 +215,6 @@ func TestGenerateDistinguishesCompatibilityOnlyFactsFromActiveFacts(t *testing.T
 		t.Fatal("expected at least one active extension-only host fact with zero shipped consumers")
 	}
 	if fnCount == 0 {
-		t.Fatal("expected at least one host observation function in installed declaration")
+		t.Fatal("expected at least one host-declared observation function in installed declaration")
 	}
 }
