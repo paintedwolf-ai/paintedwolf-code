@@ -76,7 +76,8 @@ func OpenWrite(loc Location, appendMode bool, mode os.FileMode) (*os.File, error
 }
 
 func openReplacementParent(req ReplaceRequest) (*openedParent, error) {
-	parent, err := openParent(req.Location, req.ExpectedParentIdentity == "", req.dirMode())
+	create := req.ExpectedParentIdentity == "" && !req.RequireExistingParent
+	parent, err := openParent(req.Location, create, req.dirMode())
 	if err != nil {
 		return nil, err
 	}
@@ -195,19 +196,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err := injectAt(inject, stageValidated); err != nil {
 			return result, err
 		}
-		stagingUnchanged := false
-		if stagedStatOK {
-			var currentStat unix.Stat_t
-			if err := unix.Fstatat(parent.fd, tmpName, &currentStat, unix.AT_SYMLINK_NOFOLLOW); err == nil {
-				stagingUnchanged = currentStat.Dev == stagedStat.Dev &&
-					currentStat.Ino == stagedStat.Ino &&
-					currentStat.Mode == stagedStat.Mode &&
-					currentStat.Nlink == 1 &&
-					currentStat.Size == result.Bytes &&
-					currentStat.Mtim == stagedStat.Mtim &&
-					currentStat.Ctim == stagedStat.Ctim
-			}
-		}
+		stagingUnchanged := stagedStatOK && stagedFileMatchesStat(parent.fd, tmpName, stagedStat, result.Bytes, true)
 		if req.ReviewStaged != nil && !stagingUnchanged {
 			stagedParent := *parent
 			stagedParent.name = tmpName
@@ -215,7 +204,11 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 				return result, fmt.Errorf("reviewed staging changed: %w", err)
 			}
 		}
-		if err := unix.Renameat(parent.fd, tmpName, parent.fd, parent.name); err != nil {
+		rename := unix.Renameat
+		if req.NoReplace {
+			rename = renameNoReplace
+		}
+		if err := rename(parent.fd, tmpName, parent.fd, parent.name); err != nil {
 			return result, fmt.Errorf("commit replacement: %w", err)
 		}
 		committed = true
@@ -230,17 +223,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err := injectAt(inject, stageDirSynced); err != nil {
 			return result, err
 		}
-		verifiedFast := false
-		if stagingUnchanged {
-			var postStat unix.Stat_t
-			if err := unix.Fstatat(parent.fd, parent.name, &postStat, unix.AT_SYMLINK_NOFOLLOW); err == nil {
-				verifiedFast = postStat.Dev == stagedStat.Dev &&
-					postStat.Ino == stagedStat.Ino &&
-					postStat.Mode == stagedStat.Mode &&
-					postStat.Size == result.Bytes &&
-					postStat.Mtim == stagedStat.Mtim
-			}
-		}
+		verifiedFast := stagingUnchanged && stagedFileMatchesStat(parent.fd, parent.name, stagedStat, result.Bytes, false)
 		if !verifiedFast {
 			if err := verifyTarget(targetAt{parent: parent}, result, req.CopyBuffer); err != nil {
 				return result, err
@@ -250,6 +233,20 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		return result, injectAt(inject, stageVerified)
 	}
 	return staged, result, nil
+}
+
+func stagedFileMatchesStat(parentFD int, name string, want unix.Stat_t, wantBytes int64, checkStaging bool) bool {
+	var got unix.Stat_t
+	if err := unix.Fstatat(parentFD, name, &got, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return false
+	}
+	if got.Dev != want.Dev || got.Ino != want.Ino || got.Mode != want.Mode || got.Size != wantBytes || got.Mtim != want.Mtim {
+		return false
+	}
+	if checkStaging && (got.Nlink != 1 || got.Ctim != want.Ctim) {
+		return false
+	}
+	return true
 }
 
 func posixChmodMode(mode os.FileMode) uint32 {
@@ -429,7 +426,16 @@ func RelocateGuarded(from, to Location, expected string) error {
 	if expected == "" {
 		return ErrPostcondition
 	}
-	return relocateEntry(from, to, false, expected)
+	return relocateEntry(from, to, false, true, expected)
+}
+
+// RelocateGuardedExistingParent moves an identified entry between held roots
+// without replacing a destination and without creating missing destination parents.
+func RelocateGuardedExistingParent(from, to Location, expected string) error {
+	if expected == "" {
+		return ErrPostcondition
+	}
+	return relocateEntry(from, to, false, false, expected)
 }
 
 // ReplaceByRelocateGuarded moves an identified entry over a destination.
@@ -437,14 +443,14 @@ func ReplaceByRelocateGuarded(from, to Location, expected string) error {
 	if expected == "" {
 		return ErrPostcondition
 	}
-	return relocateEntry(from, to, true, expected)
+	return relocateEntry(from, to, true, true, expected)
 }
 
 func renameEntry(root, fromRel, toRel string, replace bool, expected string) error {
-	return relocateEntry(Location{Root: root, Rel: fromRel}, Location{Root: root, Rel: toRel}, replace, expected)
+	return relocateEntry(Location{Root: root, Rel: fromRel}, Location{Root: root, Rel: toRel}, replace, true, expected)
 }
 
-func relocateEntry(source, destination Location, replace bool, expected string) error {
+func relocateEntry(source, destination Location, replace, createDestParent bool, expected string) error {
 	from, err := openParent(source, false, 0)
 	if err != nil {
 		return err
@@ -458,7 +464,7 @@ func relocateEntry(source, destination Location, replace bool, expected string) 
 		cp.name = filepath.Base(cleanDst.Rel)
 		to = &cp
 	} else {
-		to, err = openParent(destination, true, 0o755)
+		to, err = openParent(destination, createDestParent, 0o755)
 		if err != nil {
 			return err
 		}

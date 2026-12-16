@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
@@ -28,7 +30,6 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -118,10 +119,14 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		resolvedArgs["script"] = guestScript
 	}
 
-	req := buildPortablePythonRequest(ctx, boundary, http, secrets, tc, "python", false)
+	req, outputReady := buildPortablePythonRequest(ctx, boundary, http, secrets, tc, "python", false)
 	req.RawArgs = resolvedArgs
 
-	env, err := guestEnvironment(ctx, secrets, tc, buildPythonFolderEnv(tc))
+	folderEnv := buildPythonFolderEnv(tc)
+	if !outputReady {
+		delete(folderEnv, projectroot.VirtualOutputLabel)
+	}
+	env, err := guestEnvironment(ctx, secrets, tc, folderEnv)
 	if err != nil {
 		return "", err
 	}
@@ -196,7 +201,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		return command.PythonExecutionResponse{}, errors.New("portable python runtime is not configured")
 	}
 
-	req := buildPortablePythonRequest(ctx, boundary, http, secrets, cmdReq.ToolCtx, "command", cmdReq.ReadOnly)
+	req, outputReady := buildPortablePythonRequest(ctx, boundary, http, secrets, cmdReq.ToolCtx, "command", cmdReq.ReadOnly)
 	req.Mode = cmdReq.Mode
 	req.Code = cmdReq.Code
 	req.Script = cmdReq.Script
@@ -204,7 +209,15 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	req.CLI = cmdReq.CLI
 	req.CWD = cmdReq.CWD
 	req.Args = cmdReq.Args
-	env, err := guestEnvironment(ctx, secrets, cmdReq.ToolCtx, cmdReq.Env)
+	exportedEnv := buildPythonFolderEnv(cmdReq.ToolCtx)
+	if exportedEnv == nil && len(cmdReq.Env) > 0 {
+		exportedEnv = make(map[string]string, len(cmdReq.Env))
+	}
+	maps.Copy(exportedEnv, cmdReq.Env)
+	if !outputReady {
+		delete(exportedEnv, projectroot.VirtualOutputLabel)
+	}
+	env, err := guestEnvironment(ctx, secrets, cmdReq.ToolCtx, exportedEnv)
 	if err != nil {
 		return command.PythonExecutionResponse{}, err
 	}
@@ -231,7 +244,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 			Default:  true,
 			ReadOnly: req.ReadOnly,
 		}}
-		req.MutationDoor = native.NewPythonMutationDoor(cmdReq.ToolCtx, req.Roots)
+		req.MutationDoor = native.NewPythonMutationDoor(cmdReq.ToolCtx, req.Roots).WithOperation("command")
 	}
 
 	resp, err := executePortablePython(ctx, svc, cmdReq.ToolCtx, req)
@@ -254,8 +267,43 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		out.Redirects = resp.Stop.Redirects
 		out.RedirectSecretReferences = resp.Stop.RedirectSecretReferences
 		out.SecretRequestPosition = resp.Stop.SecretRequestPosition
+		if resp.Settlement != nil {
+			if resp.Stop.Code == pythonruntime.StopRevisionConflict && len(resp.Settlement.Conflicts) > 0 {
+				conflict := resp.Settlement.Conflicts[0]
+				out.StopReject = &toolrejection.ToolReject{
+					Code: string(pythonruntime.StopRevisionConflict),
+					Data: map[string]any{
+						"tool":                     "command",
+						"python_guest":             true,
+						"stopped_operation":        "workspace publication",
+						"path":                     conflict.Target.RelPath,
+						"expected_revision":        conflict.ExpectedRevision,
+						"observed_revision":        conflict.ActualRevision,
+						"revision_change_observed": true,
+						"prior_completed_effects":  len(resp.Settlement.Published),
+					},
+				}
+			} else if reject := toolrejection.AsToolReject(resp.Settlement.PartialFailure); reject != nil && reject.Code == string(resp.Stop.Code) {
+				out.StopReject = cloneSettlementRejectForCommand(resp, reject)
+			}
+		}
 	}
 	return out, nil
+}
+
+func cloneSettlementRejectForCommand(resp *portablepython.ToolResponse, reject *toolrejection.ToolReject) *toolrejection.ToolReject {
+	cloned := *reject
+	data := make(map[string]any, len(reject.Data)+3)
+	for k, v := range reject.Data {
+		data[k] = v
+	}
+	data["python_guest"] = true
+	data["stopped_operation"] = "workspace publication"
+	if resp != nil && resp.Settlement != nil {
+		data["prior_completed_effects"] = len(resp.Settlement.Published)
+	}
+	cloned.Data = data
+	return &cloned
 }
 
 func recordDirectPythonPlaces(out *tools.ToolInvocationOut, resp *portablepython.ToolResponse) {
@@ -310,7 +358,7 @@ func buildPortablePythonRequest(
 	tc tools.ToolContext,
 	initiatingTool string,
 	readOnly bool,
-) portablepython.ToolRequest {
+) (portablepython.ToolRequest, bool) {
 	ctx = sandbox.WithSessionID(ctx, tc.Identity.SessionID)
 	allowedEffects := resolvePythonAllowedEffects(ctx, boundary, tc)
 	source := toolcontract.PythonSource{
@@ -327,13 +375,14 @@ func buildPortablePythonRequest(
 		AllowNetworkEgress: allowedEffects.Allows(pyEffectNetwork),
 		AllowExternalExec:  allowedEffects.Allows(pyEffectExternalExec),
 	}
+	outputReady := preparePythonOutputDir(ctx, &tc)
 	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, readOnly)
 
 	var mutationDoor pythondocuments.MutationDoor
 	if len(roots) > 0 {
-		mutationDoor = native.NewPythonMutationDoor(tc, roots)
+		mutationDoor = native.NewPythonMutationDoor(tc, roots).WithOperation(initiatingTool)
 	}
-	editorBridge := newEditorDocumentsBridge(tc)
+	editorBridge := newEditorDocumentsBridgeForOperation(tc, initiatingTool)
 
 	http.Tool = tc
 	return portablepython.ToolRequest{
@@ -354,7 +403,24 @@ func buildPortablePythonRequest(
 		RootSpecs:          rootSpecs,
 		Editor:             editorBridge,
 		MutationDoor:       mutationDoor,
+	}, outputReady
+}
+
+func preparePythonOutputDir(ctx context.Context, tc *tools.ToolContext) bool {
+	if tc == nil || strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
+		return false
 	}
+	if tc.Host.SessionOutputViews == nil {
+		return true
+	}
+	if err := tc.Host.SessionOutputViews.EnsureSessionViews(ctx, tc.Identity.SessionID, tc.Host.SessionOutputDir); err != nil {
+		// Withhold the @output mount and its environment binding when view
+		// verification/repair fails so the Python guest cannot consume
+		// unverified or stale files, while preserving unaffected workspace reads.
+		tc.Host.SessionOutputDir = ""
+		return false
+	}
+	return true
 }
 
 func renderWorkspaceHelp(ctx context.Context, namespace, basename string) (string, error) {
@@ -452,11 +518,7 @@ func resolvePythonAllowedEffects(ctx context.Context, boundary *sandbox.Boundary
 var formTools = []struct {
 	name string
 	argv func(map[string]any) []string
-}{
-	{"summarize", toolreach.SummarizeArgv},
-	{"survey_repo", toolreach.SurveyRepoArgv},
-	{"code_rewrite", toolreach.CodeRewriteArgv},
-}
+}{}
 
 func registerCommandToolsWithPython(
 	reg *tools.DefaultRegistry,
@@ -506,9 +568,6 @@ func registerCommandToolsWithPython(
 		return err
 	}
 	if err := reg.Register("verify", (*verifyTool).Run); err != nil {
-		return err
-	}
-	if err := reg.Register("command_output", (*commandOutputTool).Run); err != nil {
 		return err
 	}
 	return reg.Register("command_stop", (*commandStopTool).Run)

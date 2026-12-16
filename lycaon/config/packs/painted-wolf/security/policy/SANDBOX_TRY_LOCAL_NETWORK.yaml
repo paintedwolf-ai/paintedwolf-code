@@ -8,7 +8,7 @@ selector:
   tools:
     - command
     - verify
-requires_facts: [paintedwolf.confine_applied, paintedwolf.destination, paintedwolf.failed_stages, paintedwolf.missing_capability_local_listen, paintedwolf.next_steps, paintedwolf.process_running, paintedwolf.refused_connect_ports, paintedwolf.refused_listen_ports, paintedwolf.refused_terminal_read_paths, paintedwolf.refused_terminal_write_paths]
+requires_facts: [paintedwolf.can_recall, paintedwolf.confine_applied, paintedwolf.destination, paintedwolf.failed_stages, paintedwolf.missing_capability_local_listen, paintedwolf.next_steps, paintedwolf.process_running, paintedwolf.refused_connect_ports, paintedwolf.refused_listen_ports, paintedwolf.refused_terminal_read_paths, paintedwolf.refused_terminal_write_paths]
 when: >-
   paintedwolf.confine_applied && (size(paintedwolf.refused_connect_ports) > 0 || size(paintedwolf.refused_listen_ports) > 0) && (size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running)
 effect: warn

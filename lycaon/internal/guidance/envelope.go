@@ -83,7 +83,15 @@ func withHintReachFacts(ctx context.Context, data map[string]any) map[string]any
 		out["can_"+name] = true
 	}
 	cmdCallable := reach.Status(toolreach.ProgramTool) == toolreach.Callable
+	pyCallable := reach.Status("python") == toolreach.Callable
+	readCallable := reach.Status("read") == toolreach.Callable
+	recallCallable := reach.Status("recall") == toolreach.Callable
 	out["can_command"] = cmdCallable
+	out["can_python"] = pyCallable
+	out["can_read"] = readCallable
+	out["can_recall"] = recallCallable
+	out["python_only"] = pyCallable && !cmdCallable
+	out["can_read_files"] = cmdCallable || pyCallable || readCallable
 	out["command_sed_reachable"] = cmdCallable && reach.ProgramInvocation(ctx, "sed", "-n", "1,10p", "FILE")
 	return out
 }

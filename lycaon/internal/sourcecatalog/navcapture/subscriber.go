@@ -184,10 +184,11 @@ func (p *ReachPreparation) Snapshot() ReachResult {
 	p.mu.Unlock()
 
 	res := ReachResult{
-		Generation: gen,
-		ScopeID:    b.scopeID,
-		ViewID:     b.viewID,
-		Revision:   b.revision,
+		Generation:      gen,
+		ScopeGeneration: b.invalidationGen, Finished: finished && !catchingUp,
+		ScopeID:  b.scopeID,
+		ViewID:   b.viewID,
+		Revision: b.revision,
 		Coverage: ReachCoverage{
 			State:               "partial",
 			ManifestEnumerated:  enumerated,
@@ -224,7 +225,7 @@ func (p *ReachPreparation) Snapshot() ReachResult {
 	res.Ambiguity = computeAmbiguity(visibleCopy, p.normTargets)
 
 	if enumerated {
-		totalForSub := countRemainingEligible(b.manifest.Files, b.family, p.req.ExcludeRootID, p.excludePath, p.excludeSubtree)
+		totalForSub := p.eligible()
 		remaining := totalForSub - processedEligible
 		if remaining < 0 {
 			remaining = 0
@@ -253,16 +254,15 @@ func (p *ReachPreparation) WaitGeneration(ctx context.Context, afterGen uint64) 
 	b := p.build
 	for {
 		b.mu.Lock()
+		generation, finished, invalidated, ch := b.generation, b.finished, b.invalidated, b.changed
+		b.mu.Unlock()
 		p.mu.Lock()
 		subDone := !p.catchingUp
 		subInv := p.catchupInvalidated
 		p.mu.Unlock()
-		if b.generation > afterGen || (b.finished && subDone) || b.invalidated || subInv {
-			b.mu.Unlock()
+		if generation > afterGen || (finished && subDone) || invalidated || subInv {
 			return p.Snapshot(), true
 		}
-		ch := b.changed
-		b.mu.Unlock()
 
 		select {
 		case <-ctx.Done():
@@ -362,6 +362,8 @@ func isExcludedFile(rootID, rel, excludeRootID, excludePath, excludeSubtree stri
 func snapshotBuildKey(manifest CaptureManifest, family string) string {
 	return strings.Join([]string{
 		manifest.ScopeID,
+		manifest.Visibility,
+		manifest.RootID,
 		manifest.ViewID,
 		strconv.FormatUint(manifest.Revision, 10),
 		family,

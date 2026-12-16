@@ -4,9 +4,9 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
-    - source_history
+    - recall
     - restore_version
-requires_facts: [paintedwolf.detail, paintedwolf.next_steps, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.can_recall, paintedwolf.detail, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SOURCE_VERSION_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
@@ -23,7 +23,7 @@ x-paintedwolf-scenarios:
       detail: version v_missing was not found
       profile: implement
       source_history_offered: true
-      tool: source_history
+      tool: recall
   - id: without_source_history
     vars:
       detail: version v_missing was not found

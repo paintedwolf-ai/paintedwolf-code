@@ -2,6 +2,7 @@
 package toolkit
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -33,6 +34,12 @@ func BoundedIntArg(args map[string]any, key string, defaultVal, min, max int) Bo
 		v := int(raw)
 		requested = &v
 		effective = v
+	case json.Number:
+		if n, err := raw.Int64(); err == nil {
+			v := int(n)
+			requested = &v
+			effective = v
+		}
 	}
 	clamped := false
 	if requested != nil {
@@ -51,15 +58,6 @@ func BoundedIntArg(args map[string]any, key string, defaultVal, min, max int) Bo
 // ClampIntArg is BoundedIntArg for callers that only need the effective value.
 func ClampIntArg(args map[string]any, key string, defaultVal, min, max int) int {
 	return BoundedIntArg(args, key, defaultVal, min, max).Effective
-}
-
-// BoolArg reads a boolean tool argument, falling back to defaultVal when the key
-// is absent or not a JSON boolean.
-func BoolArg(args map[string]any, key string, defaultVal bool) bool {
-	if v, ok := args[key].(bool); ok {
-		return v
-	}
-	return defaultVal
 }
 
 // MissingArg is the fail-closed last line when a catalog schema should have

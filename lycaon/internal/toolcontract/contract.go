@@ -4,6 +4,7 @@ package toolcontract
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"path"
 	"strconv"
 	"strings"
 
@@ -384,8 +385,85 @@ func BatchGroupableCalls(aName string, aArgs map[string]any, a Contract, bName s
 	if !a.ConcurrentFor(aArgs) || !b.ConcurrentFor(bArgs) {
 		return false
 	}
+	if saveAsArgsConflict(aArgs, bArgs) {
+		return false
+	}
 	if a.Batch == BatchSameTool || b.Batch == BatchSameTool {
 		return aName == bName && a.Batch == BatchSameTool && b.Batch == BatchSameTool
 	}
 	return a.Batch == BatchShared && b.Batch == BatchShared
+}
+
+// saveAsArgsConflict serializes sibling calls that target the same normalized
+// scratch save_as destination (or when one writes a scratch destination that
+// the other reads/writes, or when a save_as value cannot normalize cleanly).
+func saveAsArgsConflict(aArgs, bArgs map[string]any) bool {
+	aDest, aHas, aOK := normalizedSaveAsDest(aArgs)
+	bDest, bHas, bOK := normalizedSaveAsDest(bArgs)
+	if !aHas && !bHas {
+		return false
+	}
+	if (aHas && !aOK) || (bHas && !bOK) {
+		return true
+	}
+	if aHas && bHas && aDest == bDest {
+		return true
+	}
+	if aHas && argsReferenceScratchDest(bArgs, aDest) {
+		return true
+	}
+	if bHas && argsReferenceScratchDest(aArgs, bDest) {
+		return true
+	}
+	return false
+}
+
+func normalizedSaveAsDest(args map[string]any) (string, bool, bool) {
+	if args == nil {
+		return "", false, true
+	}
+	raw, exists := args["save_as"]
+	if !exists || raw == nil {
+		return "", false, true
+	}
+	s, ok := raw.(string)
+	if !ok {
+		return "", true, false
+	}
+	s = strings.TrimSpace(strings.ReplaceAll(s, "\\", "/"))
+	s = strings.TrimPrefix(s, "@scratch/")
+	if s == "" || strings.HasPrefix(s, "/") {
+		return "", true, false
+	}
+	cleaned := path.Clean(s)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", true, false
+	}
+	return "@scratch/" + cleaned, true, true
+}
+
+func argsReferenceScratchDest(args map[string]any, canonicalDest string) bool {
+	if args == nil {
+		return false
+	}
+	for _, key := range []string{"path", "dest", "stdin_from", "stdout_to", "stderr_to"} {
+		if s, ok := args[key].(string); ok {
+			if norm, ok := normalizeScratchRef(s); ok && norm == canonicalDest {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func normalizeScratchRef(raw string) (string, bool) {
+	s := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
+	if !strings.HasPrefix(s, "@scratch/") {
+		return "", false
+	}
+	rel := path.Clean(strings.TrimPrefix(s, "@scratch/"))
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+		return "", false
+	}
+	return "@scratch/" + rel, true
 }

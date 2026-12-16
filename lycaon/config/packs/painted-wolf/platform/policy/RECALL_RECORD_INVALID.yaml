@@ -1,0 +1,22 @@
+spec_version: "1.0"
+id: RECALL_RECORD_INVALID
+kind: schema
+on: tool.rejected
+selector:
+  tools: [recall]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.rejection_field, paintedwolf.rejection_reason]
+when: paintedwolf.rejection_code == "RECALL_RECORD_INVALID"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:recall
+message: The recall record request is invalid.
+what: 'The record request was rejected: {{ paintedwolf.rejection_reason }}.'
+cause: The record selector, view name, parameters, or argument combination failed closed host validation.
+why: Record views enforce strict per-view schemas and cannot be mixed with query, history, window, widen, or limit.
+fix: >-
+  Use record on its own with a valid authorized view and closed params matching that view's schema.
+  Call {"record":{"view":"help"}} to list authorized views or {"record":{"view":"help","params":{"view":"<name>"}}} for a view's schema.
+instead: Correct the rejected record arguments and retry only that call
+x-paintedwolf-scenarios:
+  - id: default
+    vars: {profile: coordinator, tool: recall}

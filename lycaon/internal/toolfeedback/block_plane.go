@@ -272,8 +272,6 @@ func applyObservationToken(gc *oar.GuardContext, obs string) {
 		gc.Rejection.ModeDenied = true
 	case "path_escape":
 		gc.Rejection.PathEscape = true
-	case "beyond_eof":
-		gc.Rejection.BeyondEOF = true
 	case "not_running":
 		gc.Rejection.NotRunning = true
 	case "unsupported":

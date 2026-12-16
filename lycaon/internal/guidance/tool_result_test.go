@@ -1,6 +1,8 @@
 package guidance
 
 import (
+	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
@@ -70,12 +72,6 @@ func TestComposeToolResultUiVisibilityFollowsRegistry(t *testing.T) {
 			outcome: api.ToolResultOutcomeRejected,
 			vis:     api.ToolResultUiVisibilityNormal,
 		},
-		"informational banner on a completed call is benign": {
-			hints:   bundled,
-			facts:   ToolResultFacts{Codes: []string{"REPO_MAP_EMPTY"}},
-			outcome: api.ToolResultOutcomeCompleted,
-			vis:     api.ToolResultUiVisibilityBenign,
-		},
 		"phase exit required is visible": {
 			hints:   bundled,
 			facts:   ToolResultFacts{Codes: []string{"WORKFLOW_PHASE_EXIT_REQUIRED"}},
@@ -99,6 +95,59 @@ func TestComposeToolResultUiVisibilityFollowsRegistry(t *testing.T) {
 }
 
 // Every raised code reaches the wire in raise order.
+// v1.0.2 (b6120abc3035) repomap and survey/directory_map produced these
+// diagnostics. A stored result can carry a host-stamped code independently
+// of the opaque content that survives recovery of an invocation body.
+func TestCompletedMapReplayPreservesEvidence(t *testing.T) {
+	hints, err := LoadHintConfigStock()
+	testutil.FailErr(t, "load stock policies", err)
+	for code, wire := range map[string]string{
+		"REPO_MAP_EMPTY":    `{"tool":"list_dir","content":"{\"view\":\"tags\",\"source_files\":2,\"tags\":[],\"diagnostics\":{\"hint_code\":\"REPO_MAP_EMPTY\"}}","outcome":"completed","codes":["REPO_MAP_EMPTY"],"ui_visibility":"benign"}`,
+		"REPO_MAP_NO_FILES": `{"tool":"list_dir","content":"{\"view\":\"map\",\"files_scanned\":0,\"source_files\":0,\"diagnostics\":{\"hint_code\":\"REPO_MAP_NO_FILES\"}}","outcome":"completed","codes":["REPO_MAP_NO_FILES"],"ui_visibility":"benign"}`,
+	} {
+		if _, active := hints.HintCodes[code]; active {
+			t.Fatalf("retired diagnostic %s still advertises a live policy", code)
+		}
+		var saved api.ToolResult
+		testutil.FailErr(t, "decode released tool result", json.Unmarshal([]byte(wire), &saved))
+		if saved.Tool != "list_dir" || saved.Content == "" || saved.PrimaryCode() != code || saved.Outcome != api.ToolResultOutcomeCompleted || saved.UiVisibility != api.ToolResultUiVisibilityBenign {
+			t.Fatalf("lost saved observation %s: %+v", code, saved)
+		}
+		tr := ComposeToolResult(saved.Content, ToolResultFacts{Codes: saved.Codes}, hints)
+		if tr == nil || tr.Content != saved.Content || tr.Outcome != saved.Outcome || tr.UiVisibility != saved.UiVisibility || len(tr.Codes) != 1 || tr.PrimaryCode() != code || len(tr.Feedback) != 1 || tr.Feedback[0].Code != code {
+			t.Fatalf("replayed %s as %+v", code, tr)
+		}
+		bodyOnly := ComposeToolResult(saved.Content, ToolResultFacts{Outcome: saved.Outcome}, nil)
+		if bodyOnly == nil || bodyOnly.Content != saved.Content || bodyOnly.Outcome != saved.Outcome || bodyOnly.UiVisibility != api.ToolResultUiVisibilityNormal || len(bodyOnly.Codes) != 0 || len(bodyOnly.Feedback) != 0 {
+			t.Fatalf("promoted body diagnostic %s into host feedback: %+v", code, bodyOnly)
+		}
+	}
+}
+
+func TestHistoricalRefusalsRetainRecordedEvidence(t *testing.T) {
+	hints, err := LoadHintConfigStock()
+	testutil.FailErr(t, "load stock policies", err)
+	// Preserve distinct observations for repeated historical refusals in order.
+	// Stable tags supply the full guard inventory in
+	// releasecontract.TestStableTagsPreservePublicHints.
+	for tool, code := range map[string]string{
+		"fetch_url": "FETCH_URL_DEST_DENIED",
+		"grep":      "GREP_REGEX_INVALID",
+		"read":      "SOURCE_PARSE_INCOMPLETE",
+	} {
+		t.Run(tool, func(t *testing.T) {
+			facts := ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.
+				WithFeedback(code, map[string]any{"operation": tool, "path": "a"}, nil).
+				WithFeedback(code, map[string]any{"operation": tool, "path": "b"}, nil)
+			result := ComposeToolResult("Code: "+code, facts, hints)
+			if result == nil || result.Outcome != facts.Outcome || result.PrimaryCode() != code || len(result.Codes) != 1 || len(result.Feedback) != 2 ||
+				!reflect.DeepEqual(result.Codes, facts.Codes) || !reflect.DeepEqual(result.Feedback, facts.Feedback) {
+				t.Fatalf("replay changed refusal: %+v", result)
+			}
+		})
+	}
+}
+
 func TestComposeToolResultCarriesEveryRaisedCode(t *testing.T) {
 	facts := ToolResultFacts{}.
 		WithCode("BANNER_TASK_QUEUED").

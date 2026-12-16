@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -37,19 +38,29 @@ func New(stateRoot string) *Folders {
 // BindNames installs the session store before session work areas are opened.
 func (f *Folders) BindNames(names Names) { f.names = names }
 
-// Directories carries distinct scratch and output capabilities. Preparing
-// Output adds no command write authority.
-type Directories struct{ Scratch, Output, Database string }
+// Directories carries distinct scratch, host-owned export metadata, and output
+// capabilities. Preparing Output or ExportMeta adds no command write authority.
+type Directories struct{ Scratch, Output, ExportMeta, Database string }
 
-// Ensure prepares both folders beneath the host state root without following
-// links. No session capability is returned when either preparation fails.
+// Ensure prepares folders beneath the host state root without following links.
+// No session capability is returned when preparation fails.
 func (f *Folders) Ensure(sessionID string) (Directories, error) {
 	id, err := f.sessionID(sessionID)
 	if err != nil {
 		return Directories{}, err
 	}
-	dirs := Directories{Database: filepath.Join(fspath.CanonicalPath(f.stateRoot), enginepaths.SessionDatabaseDirName, id), Scratch: enginepaths.SessionScratchUnder(fspath.CanonicalPath(f.stateRoot), id), Output: enginepaths.SessionOutputUnder(fspath.CanonicalPath(f.stateRoot), id)}
-	for _, rel := range []string{filepath.Join(enginepaths.ScratchDirName, id, enginepaths.ProgramTempDirName), filepath.Join(enginepaths.SessionOutputDirName, id)} {
+	canonRoot := fspath.CanonicalPath(f.stateRoot)
+	dirs := Directories{
+		Scratch:    enginepaths.SessionScratchUnder(canonRoot, id),
+		Output:     enginepaths.SessionOutputUnder(canonRoot, id),
+		ExportMeta: enginepaths.ScratchExportMetaUnder(canonRoot, id),
+		Database:   filepath.Join(canonRoot, enginepaths.SessionDatabaseDirName, id),
+	}
+	for _, rel := range []string{
+		filepath.Join(enginepaths.ScratchDirName, id, enginepaths.ProgramTempDirName),
+		filepath.Join(enginepaths.SessionOutputDirName, id),
+		filepath.Join(enginepaths.ScratchExportMetaDirName, id),
+	} {
 		if _, err := fseffect.MkdirAll(fseffect.Location{Root: f.stateRoot, Rel: rel}, 0700); err != nil {
 			return Directories{}, fmt.Errorf("prepare session folder %q: %w", id, err)
 		}
@@ -57,8 +68,20 @@ func (f *Folders) Ensure(sessionID string) (Directories, error) {
 	return dirs, nil
 }
 
-// Remove deletes the folders of the given sessions. A missing folder is not an error.
+// RemoveScratch deletes only the writable scratch folder and its host-owned
+// export metadata of the given sessions, leaving host-owned output views
+// untouched. A missing folder is not an error.
+func (f *Folders) RemoveScratch(sessionIDs ...string) error {
+	return f.removeParents([]string{enginepaths.ScratchDirName, enginepaths.ScratchExportMetaDirName}, sessionIDs...)
+}
+
+// Remove deletes scratch, export metadata, and output folders of the given sessions.
+// A missing folder is not an error.
 func (f *Folders) Remove(sessionIDs ...string) error {
+	return f.removeParents(append(append([]string(nil), workAreaParents...), enginepaths.ScratchExportMetaDirName), sessionIDs...)
+}
+
+func (f *Folders) removeParents(parents []string, sessionIDs ...string) error {
 	var errs []error
 	for _, session := range sessionIDs {
 		id, err := f.sessionID(session)
@@ -67,7 +90,7 @@ func (f *Folders) Remove(sessionIDs ...string) error {
 			continue
 		}
 		var finish func(bool) error
-		if f.releaseDatabase != nil {
+		if f.releaseDatabase != nil && slices.Contains(parents, enginepaths.SessionDatabaseDirName) {
 			finish, err = f.releaseDatabase(id)
 			if err != nil {
 				errs = append(errs, err)
@@ -75,7 +98,7 @@ func (f *Folders) Remove(sessionIDs ...string) error {
 			}
 		}
 		success := true
-		for _, parent := range workAreaParents {
+		for _, parent := range parents {
 			location := fseffect.Location{Root: f.stateRoot, Rel: filepath.Join(parent, id)}
 			identity, err := fspath.EntryIdentity(filepath.Join(location.Root, location.Rel))
 			if err == nil {
@@ -99,11 +122,13 @@ func (f *Folders) Remove(sessionIDs ...string) error {
 // the session is in use; release ends the claim.
 type Hold func(sessionID string) (release func(), ok bool)
 
-// Reclaim removes the folder of every session hold claims and keeps the
-// folders of sessions in use. It returns the ids it kept.
+// Reclaim clears session scratch, its export metadata and private databases.
+// Published output views have a separate lifetime.
+var reclaimParents = []string{enginepaths.ScratchDirName, enginepaths.SessionDatabaseDirName, enginepaths.ScratchExportMetaDirName}
+
 func (f *Folders) Reclaim(ctx context.Context, hold Hold) ([]string, error) {
 	names := map[string]bool{}
-	for _, parent := range workAreaParents {
+	for _, parent := range reclaimParents {
 		root := filepath.Join(f.stateRoot, parent)
 		entries, err := os.ReadDir(root)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -132,7 +157,7 @@ func (f *Folders) Reclaim(ctx context.Context, hold Hold) ([]string, error) {
 			kept = append(kept, name)
 			continue
 		}
-		err := f.Remove(name)
+		err := f.removeParents(reclaimParents, name)
 		release()
 		if err != nil {
 			errs = append(errs, err)
@@ -141,10 +166,10 @@ func (f *Folders) Reclaim(ctx context.Context, hold Hold) ([]string, error) {
 	return kept, errors.Join(errs...)
 }
 
-// Inventory reports whether any session work area holds a file and the bytes
+// Inventory reports whether any reclaimable area holds a file and the bytes
 // its files occupy. Empty folders are not content.
 func (f *Folders) Inventory(ctx context.Context) (present bool, bytes int64, err error) {
-	for _, parent := range workAreaParents {
+	for _, parent := range reclaimParents {
 		root := filepath.Join(f.stateRoot, parent)
 		err = filepath.WalkDir(root, func(_ string, d fs.DirEntry, walkErr error) error {
 			if errors.Is(walkErr, fs.ErrNotExist) {

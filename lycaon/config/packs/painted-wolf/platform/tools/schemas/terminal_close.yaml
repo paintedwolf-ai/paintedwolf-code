@@ -1,5 +1,5 @@
 tags: [terminal]
-description: Tear down a held pty (graceful then kill). It returns lifecycle acknowledgement only; use terminal_read or terminal_snapshot before closing when output matters.
+description: Tear down a held pty (graceful then kill). It returns lifecycle acknowledgement only; use recall(record={view:"terminal.output",...}) or terminal_snapshot before closing when output matters.
 schema:
   type: object
   properties:

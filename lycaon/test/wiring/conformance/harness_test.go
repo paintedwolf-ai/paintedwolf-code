@@ -18,12 +18,15 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/commandconformance"
 	"github.com/lycaon/lycaon/test/referenceuserland"
@@ -252,11 +255,34 @@ func (r *conformanceRunner) joinRunningProgram(t *testing.T, projectID, sessionI
 	background := r.h.Sessions.Manager.Processes.Background
 	status, _, err := background.Lifecycle.Wait(t.Context(), sessionID, running.Handle)
 	testutil.FailErr(t, "wait for program settlement", err)
-	raw, err := r.h.ToolRegistry.Run(t.Context(), "command_output", map[string]any{"handle": running.Handle, "cursor": 0},
-		tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: projectID, SessionID: sessionID}})
-	testutil.FailErr(t, "read settled program output", err)
+	offered := []string{"recall"}
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: projectID, SessionID: sessionID},
+		Turn: tools.InvocationTurn{
+			TurnOfferedToolNames: offered,
+			TurnToolPlan:         toolsurface.Compile(offered, nil),
+			RecallViewGrants:     map[string]bool{"job.output": true},
+			TurnRootCount:        1,
+			TurnRootCountKnown:   true,
+		},
+	}
+	callCtx := toolreach.WithRequest(t.Context(), tools.TurnReach(tctx))
+	raw, err := r.h.ToolRegistry.Run(callCtx, "recall", map[string]any{
+		"record": map[string]any{
+			"view":   "job.output",
+			"params": map[string]any{"handle": running.Handle, "cursor": 0},
+		},
+	}, tctx)
+	testutil.FailErr(t, "read settled program output via recall job.output", err)
+	var envelope recall.Result
+	testutil.FailErr(t, "decode recall job.output envelope", json.Unmarshal([]byte(raw), &envelope))
+	if envelope.Record == nil || envelope.Record.View != "job.output" || envelope.Record.Status != "ok" {
+		t.Fatalf("unexpected recall job.output envelope: %+v", envelope.Record)
+	}
+	dataBytes, err := json.Marshal(envelope.Record.Data)
+	testutil.FailErr(t, "marshal recall job.output data", err)
 	var page outputPage
-	testutil.FailErr(t, "decode settled program output", json.Unmarshal([]byte(raw), &page))
+	testutil.FailErr(t, "decode settled program output", json.Unmarshal(dataBytes, &page))
 	if page.Running {
 		t.Fatalf("program %s still reports running after settlement", running.ProgramID)
 	}

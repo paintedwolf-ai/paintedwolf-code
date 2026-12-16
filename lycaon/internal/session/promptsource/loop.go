@@ -175,6 +175,7 @@ func (m *Loop) Build() loopwake.LoopDeps {
 		LoopProcessDeps: loopwake.LoopProcessDeps{
 			ProcessRunning: m.Processes.HandlesRunning,
 			ProcessState:   m.Processes.HandleState,
+			OutputActivity: m.Processes.HandleOutputActivity,
 			ProcessSubject: m.Processes.HandleSubject,
 			ProcessReport:  m.Processes.Report,
 			ObserveProcess: m.Processes.Observe,

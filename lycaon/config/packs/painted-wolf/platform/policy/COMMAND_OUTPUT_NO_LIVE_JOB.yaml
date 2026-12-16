@@ -4,7 +4,7 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
-    - command_output
+    - recall
     - command_stop
 requires_facts: [paintedwolf.handle, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_OUTPUT_NO_LIVE_JOB"
@@ -23,4 +23,4 @@ x-paintedwolf-scenarios:
       handle: command-1
       path: src/main.go
       profile: coordinator
-      tool: command_output
+      tool: recall

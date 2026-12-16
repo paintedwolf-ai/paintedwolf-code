@@ -88,7 +88,7 @@ func (p *GuardPipeline) EvaluateBlock(ctx context.Context, anchor string, gc *Gu
 	}
 	unlock := p.counters.beginOccurrence(gc.Session.SessionID)
 	defer unlock()
-	rules := p.effectiveRules(ctx, gc.Session.SessionID)
+	rules := p.EffectiveRules(ctx, gc.Session.SessionID)
 	if rules == nil {
 		return res, nil
 	}

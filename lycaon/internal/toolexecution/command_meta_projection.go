@@ -59,6 +59,36 @@ func ProjectCommandMeta(meta tools.ToolMeta, effects toolcontract.CommandEffects
 	return meta
 }
 
+// ProfileScratchWriteAllowed reports whether filter's profile and captured
+// coordinator surface admit scratch writes:
+//   - FreezeCommandEffects must succeed (requiring a captured coordinator
+//     surface and never falling back to broader effects on error),
+//   - admitted effects must allow CommandMutation (restriction, never
+//     sufficient alone), AND
+//   - "write" must not be explicitly denied by profile or runtime policy.
+//
+// Fails closed on any lookup error or missing policy boundary.
+func (e *Metadata) ProfileScratchWriteAllowed(ctx context.Context, filter platform.ToolFilter) bool {
+	if e == nil || e.policy == nil || strings.TrimSpace(filter.ProfileID) == "" {
+		return false
+	}
+	if e.listingProfile != nil {
+		ctx = e.listingProfile(ctx, filter.ProfileID)
+	}
+	frozenCtx, allowed, err := e.FreezeCommandEffects(ctx, filter)
+	if err != nil || !allowed.Allows(commandEffectMutation) {
+		return false
+	}
+	checker, ok := e.policy.(interface {
+		ExplicitToolDenied(context.Context, string, string) (bool, error)
+	})
+	if !ok {
+		return false
+	}
+	denied, err := checker.ExplicitToolDenied(frozenCtx, filter.ProfileID, "write")
+	return err == nil && !denied
+}
+
 func (e *Metadata) commandEffectsForFilter(ctx context.Context, filter platform.ToolFilter) toolcontract.CommandEffects {
 	if e == nil || e.policy == nil {
 		return 0

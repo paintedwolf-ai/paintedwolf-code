@@ -59,8 +59,29 @@ type ollamaToolCall struct {
 }
 
 type ollamaToolCallFunction struct {
-	Name      string         `json:"name"`
-	Arguments map[string]any `json:"arguments"`
+	Name               string         `json:"name"`
+	Arguments          map[string]any `json:"arguments"`
+	ArgumentsMalformed bool           `json:"-"`
+}
+
+func (f *ollamaToolCallFunction) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	f.Name = raw.Name
+	if len(raw.Arguments) > 0 {
+		args, malformed := providerwire.DecodeUniqueJSONObject(raw.Arguments)
+		if !malformed && strings.TrimSpace(f.Name) == "recall" {
+			providerwire.AttachRawFieldSize(args, raw.Arguments, "record")
+		}
+		f.Arguments = args
+		f.ArgumentsMalformed = malformed
+	}
+	return nil
 }
 
 type ollamaChatResponse struct {
@@ -169,10 +190,15 @@ func ollamaToolCallsToAPI(calls []ollamaToolCall) []api.ToolCall {
 	// The wire pairs calls positionally; host-minted IDs stay off the wire.
 	out := make([]api.ToolCall, 0, len(calls))
 	for _, tc := range calls {
+		args := tc.Function.Arguments
+		if tc.Function.ArgumentsMalformed {
+			args = nil
+		}
 		out = append(out, api.ToolCall{
-			ID:   providerwire.NewToolCallID(),
-			Name: tc.Function.Name,
-			Args: tc.Function.Arguments,
+			ID:            providerwire.NewToolCallID(),
+			Name:          tc.Function.Name,
+			Args:          args,
+			ArgsMalformed: tc.Function.ArgumentsMalformed,
 		})
 	}
 	return out
