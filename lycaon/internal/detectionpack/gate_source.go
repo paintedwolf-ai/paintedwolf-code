@@ -67,10 +67,7 @@ func (s *GateSource) observationFor(action hitl.ProposedAction) ActionObservatio
 		}
 		if scope, ok := action.Sockets.SocketScopes[capabilitygrants.SocketGrantPairKey(grant)]; ok {
 			observation.Scope = string(scope)
-			observation.GrantState = "existing"
-			if scope == confine.SocketScopeRequested {
-				observation.GrantState = "new"
-			}
+			observation.GrantState = scope.ObservationState()
 		}
 		sockets = append(sockets, observation)
 	}

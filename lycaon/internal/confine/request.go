@@ -67,6 +67,17 @@ func (s SocketScope) BroaderThan(other SocketScope) bool {
 	return rank(s) > rank(other)
 }
 
+// ObservationState never reports an unknown scope as existing authority.
+func (s SocketScope) ObservationState() string {
+	if s == SocketScopeRequested {
+		return "new"
+	}
+	if slices.Contains(socketScopesByAuthority, s) {
+		return "existing"
+	}
+	return ""
+}
+
 // LedgerValue keeps durable grants under the ledger's project scope.
 func (s SocketScope) LedgerValue() string {
 	if s == SocketScopeDurable {

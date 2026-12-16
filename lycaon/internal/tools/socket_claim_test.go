@@ -7,11 +7,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 )
 
 type socketPermitChange struct {
@@ -92,5 +94,41 @@ func TestSocketClaimKeepsReviewedBindingAcrossPermitConsumption(t *testing.T) {
 				t.Fatalf("claim %+v rejection %v applied %+v", selected, reject, recorder.applied)
 			}
 		})
+	}
+}
+
+func TestSocketScopeObservationsCannotAuthorizeAClaim(t *testing.T) {
+	path := filepath.Join(shortTempDir(t), "review")
+	listenUnixSocket(t, path)
+	ctx, owner := socketref.WithScope(t.Context())
+	defer owner.Close()
+	grant, err := confine.ResolveSocketRequest(path)
+	testutil.FailErr(t, "resolve socket", err)
+	grant, err = confine.CaptureSocketGrant(ctx, grant)
+	testutil.FailErr(t, "capture socket", err)
+	another, err := socketref.Capture(path)
+	testutil.FailErr(t, "capture second reference", err)
+	defer another.Close()
+	distinct := grant
+	distinct.Binding = another.Binding()
+	recorder := &mediatedRecorder{}
+	tc := ToolContext{
+		Identity: InvocationIdentity{SessionID: "session", ToolCallID: "claim"},
+		Local:    InvocationLocal{AuthzRecorder: recorder},
+		Socket:   InvocationSocket{SocketGrants: []confine.SocketGrant{grant}, DurableSocketGrants: []confine.SocketGrant{distinct}, SocketCapabilityRuntime: &memorySocketRuntime{task: []confine.SocketGrant{distinct}}, SocketActionDigest: "digest"},
+	}
+	scopes, err := enumvalues.Of[confine.SocketScope]()
+	testutil.FailErr(t, "declared socket scopes", err)
+	for _, scope := range append(scopes, "", "unknown") {
+		for _, key := range []string{"", "malformed", capabilitygrants.SocketGrantPairKey(grant)} {
+			tc.Socket.SocketScopes = map[string]confine.SocketScope{key: scope}
+			if claimed, reject := ClaimDeclaredSocket(ctx, tc, path); reject == nil || reject.Code != policycode.SandboxSocketPermitRequired || claimed.Binding.ID != "" || len(recorder.applied) != 0 {
+				t.Fatalf("observed %q acquired authority: %+v %v", scope, claimed, reject)
+			}
+		}
+	}
+	tc.Socket.DurableSocketGrants = []confine.SocketGrant{grant}
+	if claimed, reject := ClaimDeclaredSocket(ctx, tc, path); reject != nil || claimed.Binding != grant.Binding || len(recorder.applied) != 1 {
+		t.Fatalf("exact binding failed: %+v %v", claimed, reject)
 	}
 }

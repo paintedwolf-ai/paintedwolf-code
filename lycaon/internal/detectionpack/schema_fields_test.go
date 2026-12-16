@@ -44,6 +44,11 @@ func TestSocketCapabilityIsTheBroadestScope(t *testing.T) {
 	}
 	declared, err := enumvalues.Of[confine.SocketScope]()
 	testutil.FailErr(t, "declared socket scopes", err)
+	for _, unknown := range []confine.SocketScope{"", "unlisted"} {
+		if unknown.ObservationState() != "" {
+			t.Fatalf("unknown %q was assigned authority", unknown)
+		}
+	}
 	var ordered []string
 	for _, value := range declared {
 		scope := string(value)
