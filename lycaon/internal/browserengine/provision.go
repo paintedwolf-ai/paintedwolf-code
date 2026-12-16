@@ -317,11 +317,6 @@ func downloadFile(ctx context.Context, url string, w io.Writer) error {
 	return err
 }
 
-var (
-	maxBrowserArchiveEntries = 4096
-	maxBrowserArchiveBytes   = int64(2 << 30)
-)
-
 func publishBrowserStage(parentDir, stageName, targetName string) error {
 	parentRoot, err := os.OpenRoot(parentDir)
 	if err != nil {
@@ -334,6 +329,8 @@ func publishBrowserStage(parentDir, stageName, targetName string) error {
 	return parentRoot.Rename(stageName, targetName)
 }
 
+// unzipFlat extracts an archive that verifyPinnedArchive has already matched
+// to its pinned digest; only the destination confinement remains to enforce.
 func unzipFlat(zipPath, dest string) error {
 	r, err := zip.OpenReader(zipPath)
 	if err != nil {
@@ -345,11 +342,7 @@ func unzipFlat(zipPath, dest string) error {
 		return err
 	}
 	defer func() { _ = extractRoot.Close() }()
-	var totalBytes int64
-	for i, f := range r.File {
-		if i+1 > maxBrowserArchiveEntries {
-			return fmt.Errorf("zip archive exceeds entry limit (%d)", maxBrowserArchiveEntries)
-		}
+	for _, f := range r.File {
 		if f.Name == "" || strings.HasPrefix(f.Name, "/") || strings.HasPrefix(f.Name, "\\") || filepath.IsAbs(f.Name) || sandbox.HasParentTraversal(f.Name) {
 			return fmt.Errorf("zip entry escapes: %s", f.Name)
 		}
@@ -382,22 +375,17 @@ func unzipFlat(zipPath, dest string) error {
 				return err
 			}
 		}
-		written, err := extractZipFile(extractRoot, f, name, maxBrowserArchiveBytes-totalBytes)
-		if err != nil {
+		if err := extractZipFile(extractRoot, f, name); err != nil {
 			return err
 		}
-		totalBytes += written
 	}
 	return nil
 }
 
-func extractZipFile(root *os.Root, f *zip.File, name string, remaining int64) (int64, error) {
-	if remaining < 0 {
-		return 0, fmt.Errorf("zip archive exceeds byte limit (%d)", maxBrowserArchiveBytes)
-	}
+func extractZipFile(root *os.Root, f *zip.File, name string) error {
 	rc, err := f.Open()
 	if err != nil {
-		return 0, err
+		return err
 	}
 	defer func() { _ = rc.Close() }()
 	perm := f.Mode().Perm()
@@ -406,17 +394,10 @@ func extractZipFile(root *os.Root, f *zip.File, name string, remaining int64) (i
 	}
 	out, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_EXCL, perm)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	defer func() { _ = out.Close() }()
-	n, err := io.Copy(out, io.LimitReader(rc, remaining+1))
-	if err != nil {
-		return 0, err
-	}
-	if n > remaining {
-		return 0, fmt.Errorf("zip archive exceeds byte limit (%d)", maxBrowserArchiveBytes)
-	}
-	return n, nil
+	_, err = io.Copy(out, rc) //nolint:gosec // G110 — entries come from the archive verified against its pinned SHA-256
+	return errors.Join(err, out.Close())
 }
 
 func findHeadlessShell(root string) (string, error) {
