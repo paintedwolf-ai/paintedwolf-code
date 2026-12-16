@@ -77,9 +77,13 @@ func TestStandingFlagCacheServesLastLoadUnderIncompleteCoverage(t *testing.T) {
 		t.Fatal("unwatched fixture reports complete coverage")
 	}
 
-	for range 3 {
-		if got := cache.peekOrWarm(t.Context(), dir, rules); len(got) != 0 {
-			t.Fatalf("cold read = %+v, want absence", got)
+	if got := cache.peekOrWarm(t.Context(), dir, rules); len(got) != 0 {
+		t.Fatalf("cold read = %+v, want absence", got)
+	}
+	// Reads racing the first load see absence or that load, never another.
+	for range 2 {
+		if got := cache.peekOrWarm(t.Context(), dir, rules); len(got) > 1 || len(got) == 1 && got[0].Count != 1 {
+			t.Fatalf("read during the first load = %+v, want absence or that load", got)
 		}
 	}
 	cache.settle()
