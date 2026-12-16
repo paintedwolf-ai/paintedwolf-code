@@ -21,7 +21,7 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode string,
 	directory := paths.Cwd().Abs
 	addOperand := func(field commandprogram.Field, write bool) {
 		target := projectpaths.PhysicalTarget(field, write)
-		if !target.Unresolved && (field.Value == "" || field.Value == "-") {
+		if !target.Unresolved && !projectpaths.DeviceOperand(field, write) {
 			return
 		}
 		if projectpaths.DatabaseAddress(paths, field.Value) {

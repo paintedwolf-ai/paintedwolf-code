@@ -172,16 +172,14 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, request commandprogra
 				continue
 			}
 		}
-		if operand.Value != "-" {
-			review.PathTargets = append(review.PathTargets, projectpaths.PhysicalTarget(operand, false))
-		}
+		projectpaths.AddFileTarget(&review.PathTargets, operand, false)
 	}
 	for _, item := range bound.Items {
 		if item.Option == nil || item.Option.ValueRole != "path" {
 			continue
 		}
 		for _, value := range item.Option.Values {
-			review.PathTargets = append(review.PathTargets, projectpaths.PhysicalTarget(value, false))
+			projectpaths.AddFileTarget(&review.PathTargets, value, false)
 		}
 	}
 	return Prepared{Operation: o.ops[command], Argv: bound, Review: review, owners: o, paths: paths, request: request, spec: spec, run: utilities[command], listings: listings}, nil
