@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"slices"
 	"sync"
 	"time"
 
@@ -117,62 +116,6 @@ func MergeSessionLimits(base, overlay SessionLimits) SessionLimits {
 		out.AwaitParentWorkersTimeoutSec = overlay.AwaitParentWorkersTimeoutSec
 	}
 	return NormalizeSessionLimits(out)
-}
-
-type projectLimitRule struct {
-	fields []string
-	apply  func(overlay *SessionLimits, request, global SessionLimits)
-}
-
-// projectLimitRules are the only limits a project overlay holds, keyed by their
-// settings patch fields. Every other limit is a device setting.
-var projectLimitRules = []projectLimitRule{
-	{[]string{"session_spend_ceiling_nano_usd", "spend_ceiling_enabled"}, func(overlay *SessionLimits, request, global SessionLimits) {
-		globalArmed := global.SpendCeilingEnabled && global.SessionSpendCeilingUSD > 0
-		if !globalArmed || request.SessionSpendCeilingUSD < global.SessionSpendCeilingUSD {
-			overlay.SessionSpendCeilingUSD = request.SessionSpendCeilingUSD
-			overlay.SpendCeilingEnabled = true
-		}
-	}},
-	{[]string{"spend_warning_ratio"}, func(overlay *SessionLimits, request, global SessionLimits) {
-		if request.SpendWarningRatio >= 0.1 && request.SpendWarningRatio <= 0.95 &&
-			request.SpendWarningRatio != global.SpendWarningRatio {
-			overlay.SpendWarningRatio = request.SpendWarningRatio
-		}
-	}},
-	{[]string{"spend_soft_stop"}, func(overlay *SessionLimits, request, global SessionLimits) {
-		if request.SpendSoftStop != nil && !*request.SpendSoftStop && global.SpendSoftStopEnabled() {
-			off := false
-			overlay.SpendSoftStop = &off
-		}
-	}},
-}
-
-// ProjectSpendOverlay retains only a project's tighter spend guardrail.
-func ProjectSpendOverlay(request, global SessionLimits) SessionLimits {
-	if !request.SpendCeilingEnabled || request.SessionSpendCeilingUSD <= 0 {
-		return SessionLimits{}
-	}
-	overlay := SessionLimits{}
-	for _, rule := range projectLimitRules {
-		rule.apply(&overlay, request, global)
-	}
-	return overlay
-}
-
-// DeviceOnlyLimitFields returns, sorted, the settings patch fields a project
-// overlay cannot hold.
-func DeviceOnlyLimitFields(fields []string) []string {
-	var deviceOnly []string
-	for _, field := range fields {
-		if !slices.ContainsFunc(projectLimitRules, func(rule projectLimitRule) bool {
-			return slices.Contains(rule.fields, field)
-		}) {
-			deviceOnly = append(deviceOnly, field)
-		}
-	}
-	slices.Sort(deviceOnly)
-	return deviceOnly
 }
 
 // NormalizeSessionLimits fills numeric defaults except continuous budgets derived from true_window.

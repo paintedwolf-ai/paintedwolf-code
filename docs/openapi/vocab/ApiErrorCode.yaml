@@ -546,13 +546,26 @@ values:
   - id: project_settings_need_repair
     status: 409
     comment: >-
-      the project's .paintedwolf/limits.yaml, verify.yaml, or review.yaml could
-      not be read; saving would replace it, so the file must be fixed first
+      the project's .paintedwolf/limits.yaml, verify.yaml, or review.yaml has
+      content the host did not apply; saving would replace it, so the file must
+      be fixed first
   - id: project_limits_device_only
     status: 400
     comment: >-
       a project-scope limits patch set limits that only the device setting holds;
       details.fields lists them and nothing was saved
+  - id: project_spend_looser
+    status: 400
+    comment: >-
+      a project-scope limits patch would loosen the device's spend guardrail
+      (a higher or disabled ceiling, or a soft landing the device turned off);
+      details.field names the field and nothing was saved
+  - id: project_spend_ceiling_required
+    status: 400
+    comment: >-
+      a project-scope limits patch changed a spend setting a project holds only
+      with its spend ceiling on; details.field names the field and nothing was
+      saved
   - id: project_approvals_need_repair
     status: 409
     comment: >-

@@ -10,16 +10,20 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
-// ErrProjectSettingsNeedRepair refuses a write over a project settings file the
-// host could not read: saving would replace what the person wrote.
-var ErrProjectSettingsNeedRepair = errors.New("project settings file could not be read; fix it before saving")
+// ErrProjectSettingsNeedRepair refuses a write over project settings content
+// the host did not apply: saving would replace what the person wrote.
+var ErrProjectSettingsNeedRepair = errors.New("project settings file has content that was not applied; fix it before saving")
 
-// ProjectSettingsUnreadable is the shared overlay rejection code for a file
-// none of which applied.
-const ProjectSettingsUnreadable = "project_unreadable"
+// Shared overlay rejection codes: a file none of which applied, and keys a
+// project cannot hold that were ignored while the rest applied.
+const (
+	ProjectSettingsUnreadable      = "project_unreadable"
+	ProjectSettingsFieldsForbidden = "project_fields_forbidden"
+)
 
-// ProjectRejection is a project settings file the host did not apply.
+// ProjectRejection is project settings content the host did not apply.
 type ProjectRejection struct {
+	Code   string
 	Detail string
 }
 
@@ -35,7 +39,7 @@ func readProjectFile[T any](projectDir, basename string, load func(path string) 
 		return zero, false, nil
 	default:
 		var zero T
-		return zero, false, &ProjectRejection{Detail: fmt.Sprintf("%s: %v", settingsoverlay.Rel(basename), err)}
+		return zero, false, &ProjectRejection{Code: ProjectSettingsUnreadable, Detail: fmt.Sprintf("%s: %v", settingsoverlay.Rel(basename), err)}
 	}
 }
 
