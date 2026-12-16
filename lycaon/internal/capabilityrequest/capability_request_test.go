@@ -65,19 +65,29 @@ func TestSocketResolutionFailuresRefuseWithTheirCode(t *testing.T) {
 	}
 }
 
-func TestSocketResolutionEvidenceDoesNotInventDetails(t *testing.T) {
-	t.Parallel()
+func TestSocketResolutionRefusalPreservesAvailablePath(t *testing.T) {
+	const requested = "/run/service.sock"
+	const resolved = "/run/resolved.sock"
+	missing := &confine.SocketResolveError{Code: confine.SocketResolveNotFound, Path: resolved}
 	var absent *confine.SocketResolveError
-	for _, err := range []error{nil, absent, errors.Join(errors.New("resolve failed"), absent)} {
-		reject := capabilityrequest.SocketResolveReject(err)
-		if reject == nil || reject.Code != policycode.SandboxSocketPathRefused || !reject.BeforeEffect || !reject.ArgumentValidation || len(reject.Data) != 0 {
-			t.Fatalf("absent resolution %T produced %+v", err, reject)
+	for _, tc := range []struct {
+		err  error
+		want policycode.Code
+		path string
+	}{
+		{errors.Join(errors.New("stat failed"), missing), policycode.SandboxSocketPathNotFound, resolved},
+		{errors.New("sandbox_socket_path_not_found"), policycode.SandboxSocketPathRefused, requested},
+		{absent, policycode.SandboxSocketPathRefused, requested},
+		{nil, policycode.SandboxSocketPathRefused, requested},
+	} {
+		reject := capabilityrequest.SocketPathReject(requested, tc.err)
+		if reject == nil || reject.Code != tc.want || reject.Data["path"] != tc.path || !reject.ArgumentValidation || !reject.BeforeEffect {
+			t.Fatalf("socket failure %v = %+v, want %s for %s before effect", tc.err, reject, tc.want, tc.path)
 		}
 	}
-	err := errors.New("stat failed")
-	reject := capabilityrequest.SocketResolveReject(err)
-	if reject == nil || reject.Code != policycode.SandboxSocketPathRefused || !reject.BeforeEffect || !reject.ArgumentValidation || len(reject.Data) != 1 || reject.Data["reason"] != err.Error() {
-		t.Fatalf("unstructured failure lost its reason or gained a path: %+v", reject)
+	reject := capabilityrequest.SocketResolveReject(absent)
+	if reject == nil || reject.Code != policycode.SandboxSocketPathRefused || len(reject.Data) != 0 || !reject.ArgumentValidation || !reject.BeforeEffect {
+		t.Fatalf("absent resolution = %+v, want refusal without invented details", reject)
 	}
 }
 
@@ -106,12 +116,17 @@ func TestEveryCapabilityRequestFieldRecordsItsCapabilityOrRefuses(t *testing.T) 
 		map[string]any{}, map[string]any{"ports": []any{float64(8080)}}, map[string]any{"unknown": true},
 		[]any{}, []any{"gpu"}, []any{"/tmp/sample"},
 	}
-	for _, field := range toolcontract.CapabilityRequestFieldTable[*toolrejection.ToolReject]() {
-		recorded := false
+	fields := toolcontract.CapabilityRequestFieldTable[*toolrejection.ToolReject]()
+	if len(fields) == 0 {
+		t.Fatal("no declared capability fields")
+	}
+	for _, field := range fields {
+		recorded, refused := false, false
 		for _, value := range values {
 			args := map[string]any{"capability_request": map[string]any{field.Field: value}}
 			request, reject := capabilityrequest.ParseCapabilityRequest(args)
 			if reject != nil {
+				refused = true
 				if request != nil || reject.Code.IsZero() || !reject.ArgumentValidation {
 					t.Fatalf("%s %#v = (%v, %+v), want a typed argument refusal alone", field.Field, value, request, reject)
 				}
@@ -128,8 +143,8 @@ func TestEveryCapabilityRequestFieldRecordsItsCapabilityOrRefuses(t *testing.T) 
 				t.Fatalf("%s %#v refused by a contract declaring its capability: %+v", field.Field, value, reject)
 			}
 		}
-		if !recorded {
-			t.Fatalf("no value shape records %s", field.Field)
+		if !recorded || !refused {
+			t.Fatalf("%s did not exercise both outcomes: recorded=%t refused=%t", field.Field, recorded, refused)
 		}
 	}
 }

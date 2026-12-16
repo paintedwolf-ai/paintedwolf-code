@@ -11,14 +11,22 @@ unknown keys; its schema is the reference for every field.
    `deprecated` / `successor`.
 2. Run `./task codegen:wire-enums`, then `./task openapi:bundle`, then
    `./task codegen:den-types`.
-3. Each `EventTopic` value declares a payload component and a `den_dispatch` route. The generator emits
-   the event envelope, the Den payload map and the JSON Schema refs; Den's
-   event dispatch in `lycaon-den/src/api/events.ts` still needs the new topic.
+3. Each `EventTopic` value declares a payload component and a `den_dispatch`
+   route. The generator emits the event envelope, the Den payload map and the
+   JSON Schema refs; Den's event dispatch in `lycaon-den/src/api/events.ts`
+   still needs the new topic.
 4. `./task codegen:wire-enums:check` stays green; the gate runs it.
 
 Never hand-edit the generated outputs (`*.generated.yaml`, the Go files under
 `lycaon/pkg/api/`, the generated Den files and event schemas). Hint codes and
-agent ids do not belong here.
+agent ids are not listed here; an enum of policy codes declares its family.
+
+## Policy code enums
+
+An enum that declares `policy_family: <family>` lists no `values`. The
+generator emits every stock policy code that declares that family, sorted, with
+the policy's `message` as the constant's comment, so the policy units stay the
+one definition of their codes.
 
 ## One HTTP status per code
 
@@ -29,16 +37,83 @@ status everywhere. `ApiErrorCode` values are lowercase snake_case, a 404 code is
 `<resource>_not_found`, and a removed code is deleted rather than marked
 deprecated; contract tests enforce all three.
 
-## SQL check lists
+## Groups and ranks
 
-An enum declares the schema path and constrained column in a top-level `sql_check`. The generator fills its marked `IN` list with the enum values.
+`groups:` names subsets of the values, each with the property its members share,
+and each value lists its groups. The generator emits `Is<Group>()` in Go, fills
+the group's SQL regions and tool schema lists, and with `ts_groups` exports each
+group to Den as a set typed against the wire enum. `ranks:` names orderings;
+every value gives its position with `rank: {<rank>: <n>}`. Empty groups,
+undeclared names and shared positions are errors.
+
+## SQL regions
+
+`schema.sql` and every other `.sql` source under `lycaon/internal`, except
+frozen migration steps, read vocabularies through generated regions. The
+generator rewrites the line between `-- codegen:<ref>:start` and
+`-- codegen:<ref>:end`; the surrounding SQL supplies the column and operator.
+
+```sql
+status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN (
+    -- codegen:SessionStatus:start
+    'preparing', 'idle', 'busy', 'error'
+    -- codegen:SessionStatus:end
+)),
+```
+
+| Reference | Region body |
+|---|---|
+| `<Enum>` | every value a stored row may hold, retired ones included |
+| `<Enum>.<group>` | the group's values |
+| `<Enum>=<value>` | one current value, for a single comparison |
+| `<Enum>#<rank>` | one `WHEN '<value>' THEN <n>` arm per value |
+| `<Predicate>[@<alias>]` | the predicate's expression over that row alias |
+
+Run `./task db:sqlc` afterwards. A changed list in `schema.sql` changes the
+store shape and needs a migration step. A schema list whose values come from a
+Go type with no YAML names that type on the line before them
+(`-- values:internal/project.RootKind`). The `sqlschema` invariants
+`enum-columns-match-go` and `vocabulary-lists-have-declared-sources` refuse
+lists without a declared source.
+
+## Predicates
+
+`predicates/<Name>.yaml` declares a row rule once as a conjunction of clauses:
+a `column` and Go `field` whose `vocabulary` value is `in` or `not_in` a list,
+or an `unset` flag. The generator emits `Is<Name>(row <go_type>)` in `pkg/api`
+and the SQL expression for `codegen:<Name>` regions, so Go and SQL classify rows
+by the same definition.
+
+## Tool schemas
+
+`tool_schemas:` lists pack tool schemas. The flow sequence on a line marked
+`# codegen:<Enum>` or `# codegen:<Enum>.<group>` is rewritten to the current
+values in declaration order.
+
+## Restrictive values
+
+A vocabulary that a security decision reads names `restrictive: <value>`, the
+reading that grants the least; it must be a current value. The generator emits
+`Effective()`, which returns a current value unchanged and the restrictive
+value for the zero value, a retired value or an undeclared one. The
+`fail-closed` invariant `restrictive-vocabularies-decide-on-effective-values`
+requires production decisions on such a value to read it through `Effective()`.
+
+## Storage vocabularies
+
+A vocabulary that is stored but not on the wire sets `go_package:` to the
+directory of the package that uses it. Its Go goes there, and it renders no
+OpenAPI schema unless it sets `openapi: true`. `go_type:` renames its Go type and
+`go_untyped: true` emits plain string constants. A value a published build wrote
+but nothing writes now is `retired: true`: it stays in full lists and
+`All<Enum>Values` so stored rows remain readable, while groups, value regions,
+tool schemas and `Effective()` exclude it.
 
 ## State machines
 
-An enum may declare its legal transitions once, and the generator projects that
-table three ways: Go validators for the store that writes the state, the SQL
-`CHECK` constraint between codegen markers in `schema.sql`, and a Den transition
-table.
+An enum may declare its legal transitions once. The generator projects that
+table as Go validators for the store that writes the state and as a Den
+transition table; it requires `json_schema` and `ts_file`.
 
 ```yaml
 state_machine:
@@ -47,17 +122,6 @@ state_machine:
   transitions:
     preparing: [idle, error]
     idle: [busy, error]
-```
-
-In `lycaon/internal/db/schema.sql`, keep the column expression outside the
-generated region. Only the values between the markers come from the declaration.
-
-```sql
-status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN (
-    -- codegen:SessionStatus:start
-    'preparing', 'idle', 'busy', 'error'
-    -- codegen:SessionStatus:end
-)),
 ```
 
 The Den projection is narrower on purpose. The store validates creation and
