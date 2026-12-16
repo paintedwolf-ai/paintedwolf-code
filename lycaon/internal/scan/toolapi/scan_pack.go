@@ -49,7 +49,6 @@ type ScanPackToolResult struct {
 	Findings        []api.SecurityFinding     `json:"findings,omitempty"`
 	Message         string                    `json:"message,omitempty"`
 	WaitTimedOut    bool                      `json:"wait_timed_out,omitempty"`
-	NextRequests    map[string]map[string]any `json:"next_requests,omitempty"`
 }
 
 type ReceiptOptions struct {
@@ -103,7 +102,6 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 	case waiting:
 		out.Status = api.CodeScanStatusPending
 		out.FindingsStored, out.Findings, out.GuidancePreview = 0, nil, nil
-		out.NextRequests = nil
 		if options.waitTimedOut {
 			out.WaitTimedOut = true
 			out.Message = "scan wait timed out; the full pass continues in the background. Wait with a scan_done condition, then call scan_summary with this pass_id. Do not re-run scan_pack for the same scope."
@@ -113,7 +111,6 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 	case len(missing) > 0:
 		out.Status = api.CodeScanStatusFailed
 		out.FindingsStored, out.Findings, out.GuidancePreview = 0, nil, nil
-		out.NextRequests = nil
 		out.Error = fmt.Sprintf("scanner(s) %s did not start", strings.Join(missing, ", "))
 		out.Message = "one or more scanners did not start, so this pass covers less than was requested; read per_scan"
 	}
