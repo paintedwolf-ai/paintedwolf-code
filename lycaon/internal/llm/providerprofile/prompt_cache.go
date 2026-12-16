@@ -238,10 +238,6 @@ type PromptCacheRule struct {
 	Retention *string              `yaml:"retention,omitempty"`
 	Lifetime  *PromptCacheLifetime `yaml:"lifetime,omitempty"`
 	ColdAfter *CacheDuration       `yaml:"cold_after,omitempty"`
-	// DeprecatedRequestMarker keeps released device rules decodable; it has
-	// no effect because a request-level marker would cover the volatile
-	// request tail.
-	DeprecatedRequestMarker *bool `yaml:"request_marker,omitempty"`
 }
 
 func (r PromptCacheRule) matches(profile, model string) bool {

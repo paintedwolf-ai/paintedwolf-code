@@ -144,9 +144,17 @@ func TestDeviceRuleWithRequestMarkerLoadsAndChangesNoProjection(t *testing.T) {
 		},
 		Debug: modelcall.RequestDebug{SessionID: "sess-device"},
 	}
-	project := func(local string) providerwire.PromptCacheProjection {
-		cfg, err := decodeProviderConfig([]byte(local))
+	project := func(local string, wantNotices int) providerwire.PromptCacheProjection {
+		cfg, notices, err := decodeDeviceProviderConfig([]byte(local))
 		testutil.FailErr(t, "decode device rules", err)
+		if len(notices) != wantNotices {
+			t.Fatalf("retired key notices = %+v, want %d", notices, wantNotices)
+		}
+		for _, notice := range notices {
+			if notice.Location != "model_prompt_cache[0].request_marker" || notice.Key.Successor != "" {
+				t.Fatalf("request_marker notice = %+v", notice)
+			}
+		}
 		rules := append(append([]providerprofile.PromptCacheRule(nil), cfg.ModelPromptCache...), ship.ModelPromptCache...)
 		testutil.FailErr(t, "validate device rules", providerprofile.ValidatePromptCache(ship.PromptCacheProfiles, rules))
 		providerprofile.SetPromptCacheRules(rules)
@@ -154,8 +162,8 @@ func TestDeviceRuleWithRequestMarkerLoadsAndChangesNoProjection(t *testing.T) {
 		return providerwire.ProjectPromptCache(req, policy, modelinfo.ModelCapabilities{})
 	}
 	const rule = "model_prompt_cache:\n  - profiles: [openrouter]\n    match: [\"anthropic/\"]\n    marker: prompt_cache_breakpoint\n"
-	without := project(rule)
-	with := project(rule + "    request_marker: true\n")
+	without := project(rule, 0)
+	with := project(rule+"    request_marker: true\n", 1)
 	if with.Marker != providerprofile.PromptCacheMarkerBreakpoint || len(with.Breakpoints) != 2 || !reflect.DeepEqual(with, without) {
 		t.Fatalf("projection with request_marker = %+v, without = %+v", with, without)
 	}
