@@ -382,7 +382,7 @@ func (h *ua06Harness) toolContext(callID string) tools.ToolContext {
 	}
 }
 
-// TestI5OneCardPerCallRandomizedProperty verifies systemic invariant I5
+// TestDeclaredCapabilitiesRaiseOneCardPerCall verifies the systemic invariant
 // ("One tool call raises at most one card before it runs") across the fixed
 // dev-store curl call (iter == 0) and randomized
 // combinations of write roots, read paths, direct network, known hosts,
@@ -392,11 +392,11 @@ func (h *ua06Harness) toolContext(callID string) tools.ToolContext {
 // (zero cards raised).
 //
 //nolint:funlen // One randomized property over every card a call can raise.
-func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
+func TestDeclaredCapabilitiesRaiseOneCardPerCall(t *testing.T) {
 	seed := int64(20261207)
-	if raw := strings.TrimSpace(os.Getenv("I5_SEED")); raw != "" {
+	if raw := strings.TrimSpace(os.Getenv("ONE_CARD_SEED")); raw != "" {
 		parsed, err := strconv.ParseInt(raw, 10, 64)
-		testutil.FailErr(t, "parse I5_SEED", err)
+		testutil.FailErr(t, "parse ONE_CARD_SEED", err)
 		seed = parsed
 	}
 	rng := rand.New(rand.NewSource(seed))
@@ -589,7 +589,7 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 		// 1. Approve path: at most 1 card, handler runs, pre-approved hops
 		// raise 0 cards, and chat-rung approvals install path grants. Reached
 		// stages run through the real dispatcher in the command package's
-		// TestI5LoweredToolPolicyOneCardProperty.
+		// TestLoweredToolPolicyRaisesOneCardPerCall.
 		h := newUA06Harness(t, rules)
 		h.readDenyPaths = readDenyPaths
 		h.mgr.chooseRung = chooseRung
@@ -626,7 +626,7 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 		}
 		cards := h.mgr.cardCount()
 		if cards > 1 {
-			t.Fatalf("I5 VIOLATION seed=%d iter=%d tool=%s (write=%d read=%d directIP=%v host=%v hostExec=%v pkg=%v policy=%v): raised %d cards before run, want <= 1",
+			t.Fatalf("one-card violation seed=%d iter=%d tool=%s (write=%d read=%d directIP=%v host=%v hostExec=%v pkg=%v policy=%v): raised %d cards before run, want <= 1",
 				seed, iter, toolName, numWriteRoots, numReadPaths, withDirectIP, withKnownHost, withHostExec, withPkgInstall, withToolPolicy, cards)
 		}
 		if h.mgr.lastChosenRung == hitl.ApprovalRungChat && !isHTTP && !withHostExec {
