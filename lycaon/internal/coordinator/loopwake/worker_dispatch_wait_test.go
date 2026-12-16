@@ -57,7 +57,7 @@ func TestWorkerCompletionAcrossWaitRegistrationResumesOnce(t *testing.T) {
 			if f.prompts.Load() != 0 || resumes.Load() != 0 {
 				t.Fatal("worker completion started overlapping coordinator execution")
 			}
-			if f.loop.Waits.OnTurnComplete(t.Context(), "session", false) != UserTurnContinues {
+			if f.loop.Waits.OnTurnComplete(t.Context(), "session", UserTurnFacts()) != UserTurnContinues {
 				t.Fatal("worker wait settled the visible turn")
 			}
 			f.drain(t, finish)

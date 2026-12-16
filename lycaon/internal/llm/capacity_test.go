@@ -11,10 +11,12 @@ import (
 
 func testCapacityPolicy() CapacityPolicy {
 	return CapacityPolicy{
-		HoldMax:       2,
-		HoldWaitMs:    []int{1, 1},
-		HoldMaxWaitMs: 10,
-		CooldownMs:    5,
+		Retry: providerretry.CapacityRetrySchedule{
+			WindowMs:         500,
+			InitialBackoffMs: 1,
+			MaxBackoffMs:     10,
+		},
+		CooldownMs: 5,
 	}
 }
 
@@ -22,14 +24,17 @@ func TestValidateCapacityPolicy(t *testing.T) {
 	if err := ValidateCapacityPolicy(DefaultCapacityPolicy()); err != nil {
 		t.Fatalf("default: %v", err)
 	}
-	disabled := CapacityPolicy{HoldMax: 0, CooldownMs: 30}
-	if err := ValidateCapacityPolicy(disabled); err != nil {
-		t.Fatalf("holds disabled: %v", err)
+	disabled := CapacityPolicy{
+		Retry:      providerretry.CapacityRetrySchedule{WindowMs: 0},
+		CooldownMs: 30,
 	}
-	short := DefaultCapacityPolicy()
-	short.HoldWaitMs = []int{1000}
-	if err := ValidateCapacityPolicy(short); err == nil {
-		t.Fatal("expected wait_ms length error")
+	if err := ValidateCapacityPolicy(disabled); err != nil {
+		t.Fatalf("capacity retries disabled: %v", err)
+	}
+	invalid := DefaultCapacityPolicy()
+	invalid.Retry.InitialBackoffMs = 0
+	if err := ValidateCapacityPolicy(invalid); err == nil {
+		t.Fatal("expected initial_backoff_ms error when window_ms > 0")
 	}
 }
 
@@ -40,8 +45,60 @@ func TestProviderCapacityConfigDefault(t *testing.T) {
 		t.Fatalf("zero policy: %v", err)
 	}
 	want := DefaultCapacityPolicy()
-	if p.HoldMax != want.HoldMax || p.CooldownMs != want.CooldownMs {
+	if p.Retry != want.Retry || p.CooldownMs != want.CooldownMs || p.SilentMs != want.SilentMs {
 		t.Fatalf("zero policy = %+v want default %+v", p, want)
+	}
+}
+
+func TestShippedProviderCapacityMatchesDefaultAndCustomPropagates(t *testing.T) {
+	shipped, err := LoadProviderConfig()
+	if err != nil {
+		t.Fatalf("LoadProviderConfig: %v", err)
+	}
+	if shipped.Capacity.IsZero() {
+		t.Fatal("shipped providers.yaml must declare provider_capacity explicitly")
+	}
+	got, err := shipped.Capacity.Policy()
+	if err != nil {
+		t.Fatalf("shipped capacity policy: %v", err)
+	}
+	want := DefaultCapacityPolicy()
+	if got != want {
+		t.Fatalf("shipped providers.yaml capacity = %+v, want DefaultCapacityPolicy() = %+v", got, want)
+	}
+
+	customCfg := ProviderCapacityConfig{
+		Retry: providerretry.CapacityRetrySchedule{
+			WindowMs:         120_000,
+			InitialBackoffMs: 500,
+			MaxBackoffMs:     15_000,
+		},
+		Cooldown: CapacityCooldownConfig{
+			OverloadedMs: 10_000,
+			SilentMs:     25_000,
+		},
+	}
+	custom, err := customCfg.Policy()
+	if err != nil {
+		t.Fatalf("custom capacity policy: %v", err)
+	}
+	t0 := time.Date(2026, 12, 14, 18, 0, 0, 0, time.UTC)
+	now := t0
+	core := &registryCore{catalog: &ProviderCatalog{capacity: custom}}
+	bound := core.providerRetryPolicy(CatalogEntry{
+		ID:        "gateway",
+		HTTPRetry: hostedRetryProfileForTest().HTTPRetry,
+	}).BindClockAndSleep(func() time.Time { return now }, nil, func(time.Duration) time.Duration { return 0 })
+
+	budget := &providerretry.DeliveryBudget{}
+	delay, _, allowed, _ := bound.PlanCapacityRetry(context.Background(), budget, "gateway", "m", providerretry.Fault{Status: 503})
+	if !allowed || delay != 500*time.Millisecond {
+		t.Fatalf("first custom retry = (allowed=%v, delay=%v), want (true, 500ms)", allowed, delay)
+	}
+	now = t0.Add(119_900 * time.Millisecond)
+	_, _, allowed, _ = bound.PlanCapacityRetry(context.Background(), budget, "gateway", "m", providerretry.Fault{Status: 503})
+	if allowed {
+		t.Fatal("expected custom 120s window to reject retry past remaining budget")
 	}
 }
 
@@ -50,33 +107,9 @@ func TestCapacityGateNilIsNoop(t *testing.T) {
 	if err := g.Await(context.Background(), "p", "m"); err != nil {
 		t.Fatalf("Await: %v", err)
 	}
-	if g.ShouldHold(&failure.ProviderOverloadedError{Status: 503}, 0) {
-		t.Fatal("nil gate must not hold")
-	}
 	g.NoteFailure("p", "m", &failure.ProviderOverloadedError{Status: 503})
 	g.NoteSuccess("p", "m")
 	g.Reset()
-}
-
-func TestCapacityGateRespectsTransportDelivery(t *testing.T) {
-	g := NewCapacityGate(testCapacityPolicy())
-	for _, tc := range []struct {
-		name string
-		err  error
-		want bool
-	}{
-		{"rate limited", &failure.ProviderRateLimitedError{Status: 429}, false},
-		{"overloaded", &failure.ProviderOverloadedError{Status: 503}, true},
-		{"silent", &failure.ProviderSilentError{ProviderID: "p", Silence: time.Minute}, false},
-		{"unreachable", &failure.ProviderUnreachableError{ProviderID: "p"}, true},
-		{"empty completion", &failure.ProviderEmptyCompletionError{ProviderID: "p"}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := g.ShouldHold(tc.err, 0); got != tc.want {
-				t.Fatalf("ShouldHold(%T) = %v, want %v", tc.err, got, tc.want)
-			}
-		})
-	}
 }
 
 // Silence rests a slot longer than an overload: it costs the whole header bound
@@ -111,7 +144,7 @@ func TestCapacityGateCoolsSilenceLongerThanOverload(t *testing.T) {
 // An absent silent_ms reuses the overload schedule rather than disabling the cooldown.
 func TestCapacityCooldownDefaultsSilenceToTheOverloadSchedule(t *testing.T) {
 	cfg := ProviderCapacityConfig{
-		Hold:     CapacityHoldConfig{MaxHolds: 1, WaitMs: []int{10}, MaxWaitMs: 10},
+		Retry:    providerretry.DefaultCapacityRetrySchedule(),
 		Cooldown: CapacityCooldownConfig{OverloadedMs: 30000},
 	}
 	policy, err := cfg.Policy()
@@ -120,36 +153,6 @@ func TestCapacityCooldownDefaultsSilenceToTheOverloadSchedule(t *testing.T) {
 	}
 	if policy.SilentMs != 30000 {
 		t.Fatalf("SilentMs = %d, want the overload cooldown 30000", policy.SilentMs)
-	}
-}
-
-func TestCapacityGateHoldOnlyOverloaded(t *testing.T) {
-	g := NewCapacityGate(testCapacityPolicy())
-	if g.ShouldHold(&failure.ProviderRateLimitedError{Status: 429}, 0) {
-		t.Fatal("429 must not hold")
-	}
-	if !g.ShouldHold(&failure.ProviderOverloadedError{Status: 503}, 0) {
-		t.Fatal("503 should hold")
-	}
-	if !g.ShouldHold(&failure.ProviderOverloadedError{Status: 503}, 1) {
-		t.Fatal("second hold should be allowed")
-	}
-	if g.ShouldHold(&failure.ProviderOverloadedError{Status: 503}, 2) {
-		t.Fatal("hold budget is 2")
-	}
-}
-
-func TestCapacityGateHoldSleeps(t *testing.T) {
-	g := NewCapacityGate(testCapacityPolicy())
-	var seen []providerretry.RetryAttempt
-	ctx := providerretry.WithRetryObserver(context.Background(), func(a providerretry.RetryAttempt) {
-		seen = append(seen, a)
-	})
-	if err := g.Hold(ctx, 0); err != nil {
-		t.Fatalf("Hold: %v", err)
-	}
-	if len(seen) != 1 || seen[0].Reason != providerretry.RetryReasonHold || seen[0].Wait != time.Millisecond {
-		t.Fatalf("observed %+v want one 1ms hold", seen)
 	}
 }
 
@@ -168,8 +171,37 @@ func TestCapacityGateCooldown(t *testing.T) {
 	if err := g.Await(ctx, "together", "gpt-oss"); err != nil {
 		t.Fatalf("Await: %v", err)
 	}
-	if len(seen) != 1 || seen[0].Reason != providerretry.RetryReasonCooldown || seen[0].Wait <= 0 {
-		t.Fatalf("observed %+v want one positive cooldown wait", seen)
+	if len(seen) != 1 || seen[0].Reason != providerretry.RetryReasonCooldown || seen[0].Wait <= 0 || seen[0].MaxAttempts != 0 {
+		t.Fatalf("observed %+v want one positive cooldown wait with MaxAttempts=0", seen)
+	}
+	if seen[0].NextRetryAt.IsZero() || seen[0].Delivery.Writes != 0 {
+		t.Fatalf("cooldown must publish non-zero NextRetryAt and 0 writes before first send: %+v", seen[0])
+	}
+
+	// Verify reserved NextRetryAt includes spacing for a second peer on the same scope.
+	t0 := time.Date(2026, 12, 13, 6, 0, 0, 0, time.UTC)
+	spaced := NewCapacityGate(CapacityPolicy{
+		CooldownMs: 5000,
+		Retry:      providerretry.CapacityRetrySchedule{WindowMs: 300000, InitialBackoffMs: 2000, MaxBackoffMs: 60000},
+	})
+	spaced.now = func() time.Time { return t0 }
+	spaced.wait = func(context.Context, time.Duration) error { return nil }
+	spaced.NoteFailure("together", "gpt-oss", &failure.ProviderOverloadedError{Status: 503})
+	var peer1, peer2 []providerretry.RetryAttempt
+	if err := spaced.Await(providerretry.WithRetryObserver(t.Context(), func(a providerretry.RetryAttempt) { peer1 = append(peer1, a) }), "together", "gpt-oss"); err != nil {
+		t.Fatalf("peer1 Await: %v", err)
+	}
+	if err := spaced.Await(providerretry.WithRetryObserver(t.Context(), func(a providerretry.RetryAttempt) { peer2 = append(peer2, a) }), "together", "gpt-oss"); err != nil {
+		t.Fatalf("peer2 Await: %v", err)
+	}
+	if len(peer1) != 1 || len(peer2) != 1 {
+		t.Fatalf("peer1=%+v peer2=%+v, want 1 event each", peer1, peer2)
+	}
+	if !peer1[0].NextRetryAt.Equal(t0.Add(5 * time.Second)) {
+		t.Fatalf("peer1 NextRetryAt = %v, want %v", peer1[0].NextRetryAt, t0.Add(5*time.Second))
+	}
+	if !peer2[0].NextRetryAt.After(peer1[0].NextRetryAt) || peer2[0].Delivery.Writes != 0 {
+		t.Fatalf("peer2 NextRetryAt = %v (writes=%d), want strictly spaced after peer1 (%v) with 0 writes", peer2[0].NextRetryAt, peer2[0].Delivery.Writes, peer1[0].NextRetryAt)
 	}
 
 	g.NoteFailure("together", "gpt-oss", &failure.ProviderOverloadedError{Status: 503})

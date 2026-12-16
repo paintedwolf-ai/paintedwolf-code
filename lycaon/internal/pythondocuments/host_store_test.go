@@ -218,6 +218,25 @@ func (d *testMutationDoor) MkdirPath(_ context.Context, req PublishMkdirRequest)
 	return PublishResult{CommittedRevision: DocumentRevision{RootID: req.Target.RootID, Branch: req.Target.Branch, DocumentRevision: "dir:created"}}, nil
 }
 
+func (d *testMutationDoor) SetTimesPath(_ context.Context, req PublishSetTimesRequest) (PublishResult, error) {
+	rel := cleanRelPath(req.Target.RelPath)
+	if _, err := fseffect.ChangeTimes(fseffect.TimesRequest{
+		Location: fseffect.Location{Root: d.rootDir, Rel: filepath.FromSlash(rel)},
+		Access:   req.Access,
+		Modify:   req.Modify,
+	}); err != nil {
+		return PublishResult{}, err
+	}
+	d.mu.Lock()
+	d.recorded = append(d.recorded, "set_times:"+rel)
+	d.mu.Unlock()
+	rev := req.BaseRevision
+	if !rev.HasIdentity() {
+		rev = DocumentRevision{RootID: req.Target.RootID, Branch: req.Target.Branch, DocumentRevision: "meta:set_times"}
+	}
+	return PublishResult{CommittedRevision: rev, BytesWritten: 0}, nil
+}
+
 func TestHostDocumentStoreRealDiskAndEditorDraftLifecycle(t *testing.T) {
 	ctx := context.Background()
 	rootDir := t.TempDir()

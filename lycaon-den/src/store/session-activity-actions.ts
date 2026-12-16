@@ -1,6 +1,7 @@
 import { observeCommandActivity, clearCommandActivities } from "../chat/tool/command-activity-live.ts";
 import type { StoreSetter } from "solid-js";
-import type { AppState, AppStoreActions, PromptSubmissionHold, SessionActivity } from "./app-state-model.ts";
+import type { LLMCallEvent } from "../api/types.ts";
+import type { AppState, AppStoreActions, LlmTurnActivity, PromptSubmissionHold, SessionActivity } from "./app-state-model.ts";
 
 function heldSubmissions(state: AppState, sessionId: string): readonly PromptSubmissionHold[] {
   return state.sessionActivity[sessionId]?.promptSubmissions ?? [];
@@ -37,7 +38,229 @@ export function mutateSessionActivity(
   draft.sessionActivity[sessionId] = entry;
 }
 
-export function createSessionActivityActions(state: AppState, setState: StoreSetter<AppState>): Pick<AppStoreActions,
+const MAX_TERMINATED_LLM_CALL_IDS = 32;
+
+interface LlmCallOrderState {
+  epoch?: string;
+  retiredEpochs: Set<string>;
+  highWaterSeq?: number;
+  terminatedCallIds: string[];
+}
+
+export type LlmCallOrderTracker = Map<string, LlmCallOrderState>;
+
+export function createLlmCallOrderTracker(): LlmCallOrderTracker {
+  return new Map();
+}
+
+function orderStateFor(tracker: LlmCallOrderTracker, sessionId: string): LlmCallOrderState {
+  let state = tracker.get(sessionId);
+  if (!state) {
+    state = { retiredEpochs: new Set(), terminatedCallIds: [] };
+    tracker.set(sessionId, state);
+  }
+  return state;
+}
+
+function rememberTerminatedCallId(order: LlmCallOrderState, callId: string | undefined): void {
+  const id = callId?.trim();
+  if (!id || order.terminatedCallIds.includes(id)) return;
+  order.terminatedCallIds.push(id);
+  if (order.terminatedCallIds.length > MAX_TERMINATED_LLM_CALL_IDS) {
+    order.terminatedCallIds.splice(0, order.terminatedCallIds.length - MAX_TERMINATED_LLM_CALL_IDS);
+  }
+}
+
+/** Projects a host LLMCallEvent (live or bootstrap snapshot) into LlmTurnActivity. */
+function projectLlmCallEvent(event: LLMCallEvent): LlmTurnActivity {
+  const status =
+    event.status === "active"
+      ? "active"
+      : event.status === "ok"
+        ? "done"
+        : "error";
+  const isActive = status === "active";
+  const maxAttempts =
+    event.max_attempts && event.max_attempts > 0 ? event.max_attempts : undefined;
+  return {
+    callId: event.call_id?.trim() || undefined,
+    seq: event.seq && event.seq > 0 ? event.seq : undefined,
+    status,
+    provider: event.provider?.trim() || undefined,
+    waitPhase: isActive ? event.wait_phase : undefined,
+    startedAt: event.started_at,
+    nextRetryAt: isActive ? event.next_retry_at : undefined,
+    writes: event.writes,
+    scheduledAttempt: isActive ? event.scheduled_attempt : undefined,
+    terminalCause: isActive ? undefined : event.terminal_cause,
+    uncertainDelivery: isActive ? undefined : event.uncertain_delivery,
+    retry:
+      isActive && event.attempt
+        ? {
+            attempt: event.attempt,
+            maxAttempts,
+            reason: event.retry_reason,
+            silenceMs: event.silence_ms,
+          }
+        : undefined,
+    guarded: event.coordinator_loop?.guarded ?? false,
+    provisionalHidden: event.coordinator_loop?.provisional_hidden ?? false,
+  };
+}
+
+/**
+ * Applies a live LLMCallEvent onto a session's activity entry,
+ * discarding stale/out-of-order deliveries and preventing terminated or
+ * replaced calls from being resurrected.
+ */
+function applyLlmCallToEntry(
+  tracker: LlmCallOrderTracker,
+  sessionId: string,
+  entry: SessionActivity,
+  event: LLMCallEvent,
+): boolean {
+  const order = orderStateFor(tracker, sessionId);
+  const callId = event.call_id?.trim() || undefined;
+  const seq = event.seq && event.seq > 0 ? event.seq : undefined;
+  const epoch = event.epoch?.trim() || undefined;
+
+  // Live events cannot authorize switching to a different or retired epoch.
+  if (epoch) {
+    if (order.retiredEpochs.has(epoch)) {
+      return false;
+    }
+    if (order.epoch && epoch !== order.epoch) {
+      return false;
+    }
+    if (!order.epoch) {
+      order.epoch = epoch;
+    }
+  }
+
+  if (callId && order.terminatedCallIds.includes(callId)) {
+    return false;
+  }
+  if (seq !== undefined && order.highWaterSeq !== undefined && seq <= order.highWaterSeq) {
+    return false;
+  }
+
+  if (event.status === "active") {
+    const prevCallId = entry.llmTurn?.callId?.trim();
+    if (prevCallId && callId && prevCallId !== callId) {
+      rememberTerminatedCallId(order, prevCallId);
+    }
+    entry.llmTurn = projectLlmCallEvent(event);
+    if (seq !== undefined) order.highWaterSeq = seq;
+    return true;
+  }
+
+  rememberTerminatedCallId(order, callId);
+  if (seq !== undefined) order.highWaterSeq = seq;
+
+  const currentCallId = entry.llmTurn?.callId?.trim();
+  if (currentCallId && callId && currentCallId !== callId) {
+    return false;
+  }
+  if (entry.llmTurn) {
+    entry.llmTurn = {
+      ...entry.llmTurn,
+      seq: seq ?? entry.llmTurn.seq,
+      status: event.status === "ok" ? "done" : "error",
+      waitPhase: undefined,
+      nextRetryAt: undefined,
+      scheduledAttempt: undefined,
+      retry: undefined,
+      writes: event.writes ?? entry.llmTurn.writes,
+      startedAt: event.started_at ?? entry.llmTurn.startedAt,
+      terminalCause: event.terminal_cause,
+      uncertainDelivery: event.uncertain_delivery,
+    };
+  }
+  return true;
+}
+
+/**
+ * Reconciles an authoritative SessionBootstrap LLM call snapshot onto a session.
+ * Only authoritative bootstrap responses may transition the publisher epoch (e.g.
+ * after a host restart), and retired epochs are never re-entered. Both active
+ * and empty snapshots carry an authoritative sequence floor.
+ */
+export function reconcileBootstrapLlmCall(
+  tracker: LlmCallOrderTracker,
+  sessionId: string,
+  entry: SessionActivity,
+  activeCall: LLMCallEvent | undefined,
+  sessionBusy: boolean,
+  bootstrapSeq?: number,
+  bootstrapEpoch?: string,
+): void {
+  const order = orderStateFor(tracker, sessionId);
+  const snapEpoch = bootstrapEpoch?.trim() || activeCall?.epoch?.trim() || undefined;
+  const snapSeq =
+    bootstrapSeq !== undefined && bootstrapSeq > 0
+      ? bootstrapSeq
+      : activeCall?.seq && activeCall.seq > 0
+        ? activeCall.seq
+        : undefined;
+
+  if (snapEpoch) {
+    if (order.retiredEpochs.has(snapEpoch)) {
+      // Stale bootstrap response from a pre-restart epoch: ignore completely.
+      return;
+    }
+    if (order.epoch && snapEpoch !== order.epoch) {
+      // Authoritative host restart: retire old epoch and reset sequence floor.
+      order.retiredEpochs.add(order.epoch);
+      order.epoch = snapEpoch;
+      order.highWaterSeq = undefined;
+      order.terminatedCallIds = [];
+    } else if (!order.epoch) {
+      order.epoch = snapEpoch;
+    }
+  }
+
+  // Reject stale or unsequenced snapshots behind sequenced events in the same epoch.
+  if (order.highWaterSeq !== undefined && (snapSeq === undefined || snapSeq < order.highWaterSeq)) {
+    return;
+  }
+
+  if (activeCall && activeCall.status === "active") {
+    const callId = activeCall.call_id?.trim() || undefined;
+    const callSeq = activeCall.seq && activeCall.seq > 0 ? activeCall.seq : undefined;
+    const alreadyTerminated = Boolean(callId && order.terminatedCallIds.includes(callId));
+    const floorAdvances =
+      snapSeq !== undefined && (order.highWaterSeq === undefined || snapSeq > order.highWaterSeq);
+    if (!alreadyTerminated) {
+      if (order.highWaterSeq === undefined || (callSeq !== undefined && callSeq > order.highWaterSeq) || floorAdvances) {
+        const prevCallId = entry.llmTurn?.callId?.trim();
+        if (prevCallId && callId && prevCallId !== callId) {
+          rememberTerminatedCallId(order, prevCallId);
+        }
+        entry.llmTurn = projectLlmCallEvent(activeCall);
+      }
+    }
+    const nextFloor = Math.max(order.highWaterSeq ?? 0, callSeq ?? 0, snapSeq ?? 0);
+    if (nextFloor > 0) order.highWaterSeq = nextFloor;
+    return;
+  }
+
+  // Empty snapshot (no active call): advance sequence floor and clear stale call state.
+  if (snapSeq !== undefined && (order.highWaterSeq === undefined || snapSeq > order.highWaterSeq)) {
+    order.highWaterSeq = snapSeq;
+  }
+  if (entry.llmTurn?.callId) {
+    rememberTerminatedCallId(order, entry.llmTurn.callId);
+  }
+  if (!sessionBusy || entry.llmTurn) {
+    entry.llmTurn = undefined;
+  }
+}
+
+export function createSessionActivityActions(
+  state: AppState,
+  setState: StoreSetter<AppState>,
+  llmCallOrder: LlmCallOrderTracker = createLlmCallOrderTracker(),
+): Pick<AppStoreActions,
   "clearLlmTurn" | "holdPromptSubmission" | "admitPromptSubmission" | "releasePromptSubmissionsThrough" | "releasePromptSubmission" | "setSessionStopping" | "clearSessionActivity" | "addPendingSend" | "patchPendingSend" | "removePendingSends" | "setLLMCallStatus" | "setActivity"> {
   return {
     clearLlmTurn(sessionId) {
@@ -139,35 +362,17 @@ export function createSessionActivityActions(state: AppState, setState: StoreSet
       setState((draft) => {
         // Background calls do not repaint foreground summaries.
         const foreground = draft.currentSession?.id === sessionId;
-        if (event.coordinator_loop && foreground) {
+        let applied = false;
+        mutateSessionActivity(draft, sessionId, (entry) => {
+          applied = applyLlmCallToEntry(llmCallOrder, sessionId, entry, event);
+        });
+        if (!applied) return;
+        if (event.status === "active" && event.coordinator_loop && foreground) {
           draft.coordinatorLoopProgress = event.coordinator_loop;
-        }
-        if (event.status === "active") {
-          mutateSessionActivity(draft, sessionId, (entry) => {
-            entry.llmTurn = {
-              callId: event.call_id,
-              status: "active",
-              provider: event.provider?.trim() || undefined,
-              // Missing attempt metadata clears retry state.
-              retry: event.attempt
-                ? {
-                    attempt: event.attempt,
-                    maxAttempts: event.max_attempts ?? event.attempt,
-                    reason: event.retry_reason,
-                    silenceMs: event.silence_ms,
-                  }
-                : undefined,
-              guarded: event.coordinator_loop?.guarded ?? false,
-              provisionalHidden:
-                event.coordinator_loop?.provisional_hidden ?? false,
-            };
-          });
         } else if (event.status === "ok") {
-          mutateSessionActivity(draft, sessionId, (entry) => {
-            if (entry.llmTurn) {
-              entry.llmTurn = { ...entry.llmTurn, status: "done" };
-            }
-          });
+          if (event.coordinator_loop && foreground) {
+            draft.coordinatorLoopProgress = event.coordinator_loop;
+          }
           // The latest prompt updates foreground context occupancy.
           if (event.tokens?.prompt && foreground) {
             draft.contextUsage = {
@@ -180,11 +385,6 @@ export function createSessionActivityActions(state: AppState, setState: StoreSet
           if (event.coordinator_loop && foreground) {
             draft.coordinatorLoopProgress = undefined;
           }
-          mutateSessionActivity(draft, sessionId, (entry) => {
-            if (entry.llmTurn) {
-              entry.llmTurn = { ...entry.llmTurn, status: "error" };
-            }
-          });
         }
       });
     },

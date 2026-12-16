@@ -14,24 +14,28 @@ import (
 	"github.com/lycaon/lycaon/internal/session/closeoutevidence"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnguards"
 	"github.com/lycaon/lycaon/internal/session/turnnudges"
+	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type Closeout struct {
-	Batch      *batchcontrol.Service
-	Closeout   *closeoutassembly.Service
-	Closeouts  *closeouts.Service
-	Evidence   *closeoutevidence.Service
-	Guards     *turnguards.Service
-	Hints      *guidance.HintConfig
-	Nudges     *turnnudges.Service
-	Policy     *policyfacts.Service
-	Rejects    *guidance.StaticRejectFormatter
-	RenderKick func(context.Context, prompts.Reader, string, map[string]any) (string, error)
-	Reports    ReportDocuments
+	Batch              *batchcontrol.Service
+	Closeout           *closeoutassembly.Service
+	Closeouts          *closeouts.Service
+	Evidence           *closeoutevidence.Service
+	MidTurnNoteRepairs store.MidTurnNoteRepairRepository
+	Guards             *turnguards.Service
+	Hints              *guidance.HintConfig
+	Nudges             *turnnudges.Service
+	Policy             *policyfacts.Service
+	Rejects            *guidance.StaticRejectFormatter
+	RenderKick         func(context.Context, prompts.Reader, string, map[string]any) (string, error)
+	Reports            ReportDocuments
+	Verification       *verification.Service
 }
 
 func (m *Closeout) Build() promptloop.CloseoutDeps {
@@ -56,11 +60,13 @@ func (m *Closeout) Build() promptloop.CloseoutDeps {
 	deps.TurnCloseoutNudge = m.Nudges.Closeout
 	deps.IterationRunwayNudge = m.Nudges.IterationRunway
 	deps.BeforeFinishNoToolTurn = m.Guards.BeforeFinish
+	deps.CheckReportEligibility = m.Guards.CheckReportEligibility
 	deps.AssertCompletion = m.Guards.AssertCompletion
 	deps.OnGroundedSynthesisAccepted = func(ctx context.Context, _ *api.Session, sessionID string) {
 		m.Batch.AcceptSynthesis(ctx, sessionID)
 	}
 	deps.EvidenceLedger = m.Evidence
+	deps.MidTurnNoteRepairs = m.MidTurnNoteRepairs
 	deps.MaxCloseoutCitationGroundingRetries = limits.DefaultCitationGroundingRetries
 	deps.RenderHostKick = m.RenderKick
 	deps.BeginCloseoutIntent = m.Closeouts.BeginIntent
@@ -71,6 +77,9 @@ func (m *Closeout) Build() promptloop.CloseoutDeps {
 
 	if m.Reports != nil {
 		deps.CheckRunReportDocument = m.Reports.CheckRunReportDocument
+	}
+	if m.Verification != nil {
+		deps.VerificationSummary = m.Verification.VerificationSummary
 	}
 	deps.ClearCloseoutStall = m.Closeouts.ClearCloseoutStall
 	deps.AssembleLedgerCloseout = func(ctx context.Context, sessionID, surfaceID string, forcedBy []string, draft guidance.CloseoutDraft, retryCount int) (guidance.CoordinatorCompletionReport, *api.CitationGrounding) {

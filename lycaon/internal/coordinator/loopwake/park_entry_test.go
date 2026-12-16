@@ -96,7 +96,7 @@ func TestCommandEntryParksAndResumesWithTheCompleteResult(t *testing.T) {
 	if !armed || lease.ID != parked.LeaseID || lease.Conditions[0].ProgramID != parked.ProgramID {
 		t.Fatalf("armed lease %+v", lease)
 	}
-	if f.loop.Waits.OnTurnComplete(t.Context(), f.Session, false) != UserTurnContinues {
+	if f.loop.Waits.OnTurnComplete(t.Context(), f.Session, UserTurnFacts()) != UserTurnContinues {
 		t.Fatal("the parked turn did not end on its wait")
 	}
 
@@ -137,7 +137,7 @@ func TestCommandEntryUserInputInterruptsAParkedSleep(t *testing.T) {
 	f := newEntryFixture(t, programtest.NewWaitingProgram(programtest.NewManualClock(), programtest.SleepState(600*time.Second)))
 	parked := f.parkCall(t, "sleep 600")
 	f.loop.Waits.InterruptSleep(t.Context(), f.Session)
-	ended := f.loop.Deliveries.TakeEndedWaits(f.Session)
+	ended := f.loop.Deliveries.TakeEndedWaits(t.Context(), f.Session)
 	if len(ended) != 1 || ended[0].Outcome != "interrupted" || ended[0].Code != toolrejection.ToolOwnerInterruptedCode {
 		t.Fatalf("ended waits %+v", ended)
 	}

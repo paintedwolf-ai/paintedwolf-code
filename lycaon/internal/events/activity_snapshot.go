@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -55,4 +56,104 @@ func (p *Publisher) SessionActivities(sessionID string) []api.ActivityEvent {
 		return strings.Compare(a.ActivityID, b.ActivityID)
 	})
 	return result
+}
+
+func cloneLLMCall(event api.LLMCallEvent) api.LLMCallEvent {
+	if event.CoordinatorLoop != nil {
+		cp := *event.CoordinatorLoop
+		event.CoordinatorLoop = &cp
+	}
+	if event.StartedAt != nil {
+		t := *event.StartedAt
+		event.StartedAt = &t
+	}
+	if event.NextRetryAt != nil {
+		t := *event.NextRetryAt
+		event.NextRetryAt = &t
+	}
+	return event
+}
+
+const maxTerminatedLLMCallsPerSession = 64
+
+func (p *Publisher) isLLMCallTerminatedLocked(sessionID, callID string) bool {
+	if callID == "" {
+		return false
+	}
+	return slices.Contains(p.llmTerminated[sessionID], callID)
+}
+
+func (p *Publisher) markLLMCallTerminatedLocked(sessionID, callID string) {
+	if callID == "" {
+		return
+	}
+	if p.llmTerminated == nil {
+		p.llmTerminated = make(map[string][]string)
+	}
+	list := p.llmTerminated[sessionID]
+	if slices.Contains(list, callID) {
+		return
+	}
+	list = append(list, callID)
+	if len(list) > maxTerminatedLLMCallsPerSession {
+		list = list[len(list)-maxTerminatedLLMCallsPerSession:]
+	}
+	p.llmTerminated[sessionID] = list
+}
+
+func (p *Publisher) ensureLLMCallEpochLocked() string {
+	if p.llmCallEpoch == "" {
+		p.llmCallEpoch = uuid.NewString()
+	}
+	return p.llmCallEpoch
+}
+
+func (p *Publisher) observeLLMCall(event api.LLMCallEvent) (api.LLMCallEvent, bool) {
+	p.llmCallsMu.Lock()
+	defer p.llmCallsMu.Unlock()
+	epoch := p.ensureLLMCallEpochLocked()
+	if event.SessionID == "" {
+		event.Epoch = epoch
+		event.Seq = p.llmCallSeq.Add(1)
+		return event, true
+	}
+	if p.isLLMCallTerminatedLocked(event.SessionID, event.CallID) {
+		// Reject late callbacks for a terminated or replaced call before
+		// assigning a sequence or mutating the active snapshot.
+		return event, false
+	}
+	event.Epoch = epoch
+	event.Seq = p.llmCallSeq.Add(1)
+	if event.Status == api.LLMCallStatusActive {
+		if p.llmCalls == nil {
+			p.llmCalls = make(map[string]api.LLMCallEvent)
+		}
+		if cur, ok := p.llmCalls[event.SessionID]; ok && cur.CallID != "" && cur.CallID != event.CallID {
+			p.markLLMCallTerminatedLocked(event.SessionID, cur.CallID)
+		}
+		p.llmCalls[event.SessionID] = cloneLLMCall(event)
+		return event, true
+	}
+	p.markLLMCallTerminatedLocked(event.SessionID, event.CallID)
+	if cur, ok := p.llmCalls[event.SessionID]; ok && (cur.CallID == event.CallID || event.CallID == "") {
+		delete(p.llmCalls, event.SessionID)
+	}
+	return event, true
+}
+
+// SessionLLMCallSnapshot atomically returns the active logical model call (if
+// any), the publisher's current sequence floor, and its epoch identifier.
+func (p *Publisher) SessionLLMCallSnapshot(sessionID string) (active *api.LLMCallEvent, seq int64, epoch string) {
+	if p == nil {
+		return nil, 0, ""
+	}
+	p.llmCallsMu.Lock()
+	defer p.llmCallsMu.Unlock()
+	epoch = p.ensureLLMCallEpochLocked()
+	seq = p.llmCallSeq.Load()
+	if ev, ok := p.llmCalls[strings.TrimSpace(sessionID)]; ok {
+		cp := cloneLLMCall(ev)
+		active = &cp
+	}
+	return active, seq, epoch
 }

@@ -26,6 +26,9 @@ func (m *Host) SetWebResearchConfig(cfg *webresearch.ConfigStore) {
 	}
 	m.Coordinator.Context.WebResearch = cfg
 	m.Coordinator.Assembly.WebResearch = cfg
+	m.Coordinator.Loading.SetWebSearchEnabled(func() bool {
+		return cfg == nil || cfg.SearchEnabled()
+	})
 
 }
 
@@ -52,7 +55,7 @@ func acquireCoordinatorSources(m *Host, store *sessionstore.Repositories, client
 	if usage, ok := tracker.(promptsource.RoundUsage); ok {
 		m.Coordinator.Nudging.RoundUsage = usage
 	}
-	m.Coordinator.Completion = &promptsource.Closeout{Batch: m.Coordinator.Batch, Closeout: m.Coordinator.Closeout, Closeouts: m.Runner.Closeouts, Evidence: m.Verification.Evidence, Guards: m.Coordinator.Guards, Hints: nil, Nudges: m.Coordinator.Nudges, Policy: m.ToolPolicy, Rejects: nil, RenderKick: m.Workers.RenderKick, Reports: nil}
+	m.Coordinator.Completion = &promptsource.Closeout{Batch: m.Coordinator.Batch, Closeout: m.Coordinator.Closeout, Closeouts: m.Runner.Closeouts, Evidence: m.Verification.Evidence, MidTurnNoteRepairs: store.MidTurnNoteRepairs, Guards: m.Coordinator.Guards, Hints: nil, Nudges: m.Coordinator.Nudges, Policy: m.ToolPolicy, Rejects: nil, RenderKick: m.Workers.RenderKick, Reports: nil, Verification: m.Verification}
 	m.Coordinator.Assembly = &promptsource.Assembly{Messages: store.Transcript.ReadMessageWindow, Briefs: m.SourceBriefs, Catalog: &m.Catalog, Closeout: m.Coordinator.Closeout, Feedback: nil, Frame: nil, Guards: m.Coordinator.Guards, Hints: nil, Limits: m.Limits, Loading: m.Coordinator.Loading, Model: m.Coordinator.Model, Notes: m.Workers.Notes, PolicyIndex: m.Coordinator.PolicyIndex, Processes: m.Processes, Profiles: m.Profiles, Prompts: nil, Repository: nil, Runtime: nil, Scan: nil, Stash: stash, State: m.Workers.State, WebResearch: nil, WorkerContext: nil, Workspace: m.Workspace, Workspaces: m.Workers.Workspaces, ToolContext: m.ToolContext}
 	m.Coordinator.Loop = &promptsource.Loop{ActiveRuns: nil, Admission: m.Admission, Clocks: m.Runner.Clocks, Events: nil, Frame: nil, Grounding: nil, Guidance: m.Coordinator.Guidance, Limits: m.Limits, Loading: m.Coordinator.Loading, Processes: m.Processes, Runtime: nil, ScanInFlight: scanInFlight, SessionStore: store.Sessions, TranscriptStore: store.Transcript, Settlement: m.Runner.Settlement, State: m.Workers.State, Results: m.Workers.Results, Submissions: m.Submissions, Turns: m.Runner.Turns, Workers: nil, Workflow: nil}
 }
@@ -106,6 +109,7 @@ func bindCoordinatorRuntime(m *Host, store *sessionstore.Repositories) {
 	m.Coordinator.Nudges.SetSurface(runtime)
 	m.ReaderFacts.Bind(m.Coordinator.Context.WebSearchEnabled, m.Coordinator.Context.AllowedAgents)
 	m.Coordinator.Guidance.SetRequestReader(m.Coordinator.Context.NextRequestReader)
+	m.Coordinator.Guidance.SetCanResumeWait(runtime.CoordinatorLoop().Waits.HasInterruptedWait)
 	m.Workers.SetRequestReader(m.Coordinator.Context.NextRequestReader)
 	m.Coordinator.Guards.SetSurface(runtime)
 	m.Coordinator.Batch.SetLoop(runtime.CoordinatorLoop().Waits)

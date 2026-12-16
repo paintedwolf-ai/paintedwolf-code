@@ -536,7 +536,7 @@ func assertFitRequestCallbackWithoutRecallTool(t *testing.T, budgets RequestBudg
 		ThroughOrd:        canonical[3].Ord,
 		SummaryThroughOrd: canonical[3].Ord,
 		Reason:            "summarized",
-		Summary:           messageview.ContinuationSummary{Facts: []string{"service port is 8080"}},
+		Summary:           messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "service port is 8080", StartOrd: canonical[0].Ord, EndOrd: canonical[3].Ord}}},
 		Sources:           []messageview.ContinuationSource{{MessageID: canonical[0].ID, Tool: "read", Handles: []string{"read#3"}}},
 	}
 	summaryMsg := api.Message{
@@ -603,7 +603,7 @@ func assertFitRequestBroadContextOverriddenByQueryOnly(t *testing.T, budgets Req
 		ThroughOrd:        canonical[3].Ord,
 		SummaryThroughOrd: canonical[3].Ord,
 		Reason:            "summarized",
-		Summary:           messageview.ContinuationSummary{Facts: []string{"config loaded"}},
+		Summary:           messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "config loaded", StartOrd: canonical[0].Ord, EndOrd: canonical[3].Ord}}},
 		Sources: []messageview.ContinuationSource{
 			{MessageID: canonical[0].ID, Tool: "read", Handles: []string{"read#3"}},
 			{MessageID: canonical[2].ID, Tool: "command"},

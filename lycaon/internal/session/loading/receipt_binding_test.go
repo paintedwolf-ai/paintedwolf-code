@@ -83,8 +83,8 @@ func TestContinuationVisibilityRecordsOnlyChangedSurfaces(t *testing.T) {
 	service := &Service{sessionStore: repository, compactionStore: repository, turnStore: repository, Ledger: turnload.NewLedger()}
 	sess := &api.Session{ID: "session"}
 	service.Ledger.Restore(sess.ID, turnload.Standing{}, nil)
-	service.reconcileVisibility(t.Context(), sess, "opening", "implement", []string{"command"}, []string{"task", "search"}, turnload.RankingUnavailable)
-	service.reconcileVisibility(t.Context(), sess, "opening", "implement", []string{"command"}, []string{"task", "search"}, turnload.RankingUnavailable)
+	service.reconcileVisibility(t.Context(), sess, "opening", "implement", turnload.Surface{Immediate: []string{"command"}, Loadable: []string{"task", "search"}}, turnload.RankingUnavailable)
+	service.reconcileVisibility(t.Context(), sess, "opening", "implement", turnload.Surface{Immediate: []string{"command"}, Loadable: []string{"task", "search"}}, turnload.RankingUnavailable)
 	if len(repository.receipts) != 1 {
 		t.Fatalf("unchanged continuation duplicated receipts: %+v", repository.receipts)
 	}
@@ -96,10 +96,14 @@ func TestContinuationVisibilityRecordsOnlyChangedSurfaces(t *testing.T) {
 	testutil.FailErr(t, "decode visibility", json.Unmarshal([]byte(receipt.Standing), &standing))
 	restored := turnload.NewLedger()
 	restored.Restore(sess.ID, standing, nil)
-	if !restored.FullCatalog(sess.ID) || len(restored.Active(sess.ID)) != 2 || len(restored.Needed(sess.ID)) != 0 {
-		t.Fatalf("restored visibility = %+v", restored.Standing(sess.ID))
+	if !restored.FullCatalog(sess.ID) || len(restored.Standing(sess.ID).Tools) != 2 || len(restored.Active(sess.ID)) != 0 || len(restored.Needed(sess.ID)) != 0 {
+		t.Fatalf("restored visibility before reconciliation = %+v active=%v", restored.Standing(sess.ID), restored.Active(sess.ID))
 	}
-	service.reconcileVisibility(t.Context(), sess, "opening", "implement", []string{"command"}, []string{"task"}, "")
+	restored.ReconcileCatalog(sess.ID, turnload.Surface{Immediate: []string{"command"}, Loadable: []string{"task", "search"}}, "")
+	if len(restored.Active(sess.ID)) != 2 {
+		t.Fatalf("restored active after reconciliation = %v", restored.Active(sess.ID))
+	}
+	service.reconcileVisibility(t.Context(), sess, "opening", "implement", turnload.Surface{Immediate: []string{"command"}, Loadable: []string{"task"}}, "")
 	if len(repository.receipts) != 2 || service.Ledger.Active(sess.ID)["search"] {
 		t.Fatal("scope restriction was not recorded")
 	}

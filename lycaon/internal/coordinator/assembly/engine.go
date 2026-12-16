@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -239,12 +240,11 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	}
 
 	turn := e.cache.LoadTurn(sess.ID)
-	hadWatchReservation := turn.PendingWatches.DeliveryID != ""
 	if err := contextAssembler.prepareWatchDelivery(ctx, sess, turn); err != nil {
 		return nil, err
 	}
 	defer func() {
-		if retErr != nil && !hadWatchReservation && turn.PendingWatches.DeliveryID != "" && deps.Deliveries.Watches != nil {
+		if retErr != nil && turn.PendingWatches.DeliveryID != "" && deps.Deliveries.Watches != nil {
 			_ = deps.Deliveries.Watches.ReleaseWatches(context.WithoutCancel(ctx), sess.ID, turn.PendingWatches)
 			turn.PendingWatches = inject.WatchDelivery{}
 		}
@@ -341,7 +341,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	}
 
 	if boardBlock != "" {
-		out = append(out, api.Message{Role: api.MessageRoleSystem, Content: boardBlock})
+		out = append(out, api.Message{ID: hostmarker.BoardBlockID, Role: api.MessageRoleSystem, Content: boardBlock})
 	}
 
 	out = contextAssembler.appendExecutionState(ctx, sess, coordinatorSurface, frame, history, turn, out)
@@ -464,7 +464,6 @@ func (e *AssemblyEngine) CommitTurnContext(ctx context.Context, sessionID, respo
 			return err
 		}
 		turn.PendingWatches = inject.WatchDelivery{}
-		turn.WatchRequestSeq++
 	}
 	return nil
 }

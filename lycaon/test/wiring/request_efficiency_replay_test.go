@@ -22,7 +22,9 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -98,13 +100,6 @@ func (s *countingReplaySummarizer) Summarize(ctx context.Context, _, _ string, _
 				"Recorded 64 module inspection receipts and program completion records in session transcript.",
 				"Verified idle prefix preparation matches live completion assembly when root policy is active.",
 			},
-			"pending": {
-				"Execute slow verification script in sub with explicit until_complete disposition.",
-				"Confirm zero intermediate model dispatches while verification command waits past inline budget.",
-				"Inspect settled command output together with applicable policy and surviving continuation.",
-				"Close out verification progress checklist item once terminal command output is observed.",
-				"Verify reopen reuse of valid enriched continuation view and recovery from damaged view state.",
-			},
 			"reacquire": {
 				"command#25: recall(query=\"handle:command#25\") for module 26 inspection output details.",
 				"command#30: recall(query=\"handle:command#30\") for module 20 boundary verification notes.",
@@ -114,13 +109,6 @@ func (s *countingReplaySummarizer) Summarize(ctx context.Context, _, _ string, _
 				"command#50: recall(query=\"handle:command#50\") for module 40 wire serialization check.",
 				"command#55: recall(query=\"handle:command#55\") for module 45 store migration verification.",
 				"command#60: recall(query=\"handle:command#60\") for module 50 session recovery verification.",
-			},
-			"constraints": {
-				"Always run verification through ./task rather than raw tool invocations.",
-				"Keep project guidance in a system message with the project origin, developer authority, and trusted tier.",
-				"Preserve exact evidence handles and receipt identifiers across compaction cycles.",
-				"Update checklist items to completed before emitting final build-posture summary.",
-				"Avoid polling background processes when explicit completion disposition is available.",
 			},
 		}
 		raw, err := json.Marshal(payload)
@@ -610,10 +598,7 @@ waitPark:
 		time.Sleep(30 * time.Millisecond)
 	}
 
-	// Assert the single resumed request (reqsAfterResume[6]) carries ALL THREE together:
-	// 1. Settled command terminal report ("settled-verification-pass").
-	// 2. Applicable policy (root AGENTS.md in pre-history user-role prefix + sub/AGENTS.md in tail + exact manifest).
-	// 3. Surviving enriched continuation ("Root policy verified" + compacted source handle) and progress checklist.
+	// Resumed request retains settled output, policy, bounded continuation, and progress.
 	resumedReq := reqsAfterResume[6]
 	serResumed := serializeFullAnthropicRequest(t, resumedReq, sess.ID)
 	if !serResumed.StandingHasMarker || !serResumed.HistoryHasMarker || !serResumed.TopLevelHasMarker {
@@ -635,28 +620,75 @@ waitPark:
 	}
 
 	var joinedResumed strings.Builder
-	for _, m := range resumedReq.Messages {
+	var resumedContinuation *wire.Message
+	summaryCount := 0
+	for i := range resumedReq.Messages {
+		m := &resumedReq.Messages[i]
 		joinedResumed.WriteString(m.Content)
 		joinedResumed.WriteByte('\n')
+		if messageview.IsCompactionSummary(m.ContentParts) {
+			summaryCount++
+			resumedContinuation = m
+		}
 	}
 	resumedText := joinedResumed.String()
 	for _, want := range []string{
 		"settled-verification-pass",
-		"Root policy verified",
-		"command#25",
 		"Run verification",
 	} {
 		if !strings.Contains(resumedText, want) {
-			t.Fatalf("resumed request missing %q from tool names or the continuation", want)
+			t.Fatalf("resumed request missing %q", want)
 		}
 	}
+	if summaryCount != 1 || resumedContinuation == nil || resumedContinuation.CompactedChunk != nil || strings.TrimSpace(resumedContinuation.Content) == "" {
+		t.Fatalf("resumed request continuation invalid: count=%d msg=%+v", summaryCount, resumedContinuation)
+	}
 
-	// Phase 4: Reopen valid view (reused), then simulate damaged view and reopen twice (rebuilt once, then reused).
+	// Phase 4: Verify durable continuation recovery and view reopen/repair.
 	histSvc.Wait()
 	validBeforeClose, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, sess.ID)
 	testutil.FailErr(t, "read valid view before close", err)
 	if !ok || validBeforeClose.Continuation == nil {
 		t.Fatal("expected valid continuation view before close")
+	}
+	if validBeforeClose.Continuation.RenderTokens <= 0 || validBeforeClose.Continuation.SummaryThroughOrd <= 0 {
+		t.Fatalf("expected bounded enriched continuation, got %+v", validBeforeClose.Continuation)
+	}
+	if got := tokenest.EstimateDefault(resumedContinuation.Content); got > validBeforeClose.Continuation.RenderTokens {
+		t.Fatalf("resumed continuation grew beyond RenderTokens: got=%d cap=%d", got, validBeforeClose.Continuation.RenderTokens)
+	}
+	if len(validBeforeClose.Continuation.Summary.Facts) != 8 {
+		t.Fatalf("durable continuation facts = %d, want 8", len(validBeforeClose.Continuation.Summary.Facts))
+	}
+	var retainedSource *messageview.ContinuationSource
+	for i := range validBeforeClose.Continuation.Sources {
+		src := &validBeforeClose.Continuation.Sources[i]
+		if src.MessageID == "seed-tool-26" && slices.Contains(src.Handles, "command#25") {
+			retainedSource = src
+			break
+		}
+	}
+	if retainedSource == nil {
+		t.Fatal("durable continuation record missing seeded source seed-tool-26 (command#25)")
+	}
+	rawRecall, err := h.ToolRegistry.Run(
+		ownerCtx,
+		recall.ToolName,
+		map[string]any{
+			"history": map[string]any{
+				"through_ord": validBeforeClose.Continuation.ThroughOrd,
+				"message_id":  retainedSource.MessageID,
+				"format":      "record",
+			},
+		},
+		h.CoordinatorToolContext(t, ownerCtx, sess, workspace),
+	)
+	testutil.FailErr(t, "recall retained compacted source", err)
+	var recalled recall.Result
+	testutil.FailErr(t, "decode recall result", json.Unmarshal([]byte(rawRecall), &recalled))
+	if recalled.Resolution != recall.ResolutionMatched || recalled.History == nil || len(recalled.History.Entries) != 1 ||
+		!strings.Contains(recalled.History.Entries[0].Content, "File 26 body:") {
+		t.Fatalf("recall did not recover underlying evidence for %s: %+v", retainedSource.MessageID, recalled)
 	}
 	testutil.FailErr(t, "close initial host", h.Close())
 

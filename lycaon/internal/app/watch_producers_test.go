@@ -2,6 +2,9 @@ package app
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -14,18 +17,23 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
+	"github.com/lycaon/lycaon/internal/session/scope"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -72,18 +80,84 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 	wireWatchProducers(b, ws)
 	wireProcessOutputWatchProducer(b, ws)
 
-	if ok, code := checkWatchAuthority(b, t.Context(), watch.Registration{Owner: watch.Owner{Kind: watch.OwnerPerson}}); !ok || code != "" {
+	if ok, code, err := checkWatchAuthority(b, t.Context(), watch.Registration{Owner: watch.Owner{Kind: watch.OwnerPerson, ProjectID: testdbseed.DefaultProjectID, OwnerPersonID: testdbseed.OwnerID(t, database)}}); err != nil || !ok || code != "" {
 		t.Fatalf("person authority = (%v, %q), want (true, \"\")", ok, code)
 	}
-	if ok, code := checkWatchAuthority(b, t.Context(), watch.Registration{Owner: watch.Owner{Kind: watch.OwnerSession, SessionID: "missing"}}); ok || code != "SESSION_UNAVAILABLE" {
+	if ok, code, err := checkWatchAuthority(b, t.Context(), watch.Registration{Owner: watch.Owner{Kind: watch.OwnerSession, SessionID: "missing"}}); err != nil || ok || code != "SESSION_UNAVAILABLE" {
 		t.Fatalf("missing session authority = (%v, %q), want (false, SESSION_UNAVAILABLE)", ok, code)
 	}
-	if ok, code := checkWatchAuthority(b, t.Context(), watch.Registration{Owner: watch.Owner{Kind: watch.OwnerSession, SessionID: parent.ID, ProjectID: "other-proj"}}); ok || code != "PROJECT_MISMATCH" {
+	if ok, code, err := checkWatchAuthority(b, t.Context(), watch.Registration{Owner: watch.Owner{Kind: watch.OwnerSession, SessionID: parent.ID, ProjectID: "other-proj"}}); err != nil || ok || code != "PROJECT_MISMATCH" {
 		t.Fatalf("project mismatch authority = (%v, %q), want (false, PROJECT_MISMATCH)", ok, code)
 	}
-	if ok, code := checkWatchAuthority(b, t.Context(), watch.Registration{Owner: watch.Owner{Kind: watch.OwnerSession, SessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID}}); !ok || code != "" {
+	if ok, code, err := checkWatchAuthority(b, t.Context(), watch.Registration{Owner: watch.Owner{Kind: watch.OwnerSession, SessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID}}); err != nil || !ok || code != "" {
 		t.Fatalf("valid session authority = (%v, %q), want (true, \"\")", ok, code)
 	}
+
+	b.sessions.Manager.Workspace = scope.New(repos.Sessions)
+	checkSource := func(reg watch.Registration, wantCode string) {
+		t.Helper()
+		ok, code, err := checkWatchAuthority(b, t.Context(), reg)
+		if err != nil || ok != (wantCode == "") || code != wantCode {
+			t.Fatalf("%s authority = (%v,%q,%v), want code %q", reg.Owner.Kind, ok, code, err, wantCode)
+		}
+	}
+	auth, err := watch.ProjectAuthority(t.Context(), database, parent.ProjectID)
+	testutil.FailErr(t, "current roots", err)
+	root := auth.Roots[0]
+	reg := watch.Registration{
+		Owner:     watch.Owner{Kind: watch.OwnerSession, SessionID: parent.ID, ProjectID: parent.ProjectID},
+		Authority: auth, Conditions: []awaitstore.Condition{{Kind: "file_change", Root: root.RootID, Path: "README.md"}},
+	}
+	checkSource(reg, "")
+	reg.Authority.Roots[0].BranchID = "old-branch"
+	checkSource(reg, "SOURCE_UNAVAILABLE")
+	reg.Authority.Roots[0] = root
+	reg.Owner.SessionID = "child-prod-1"
+	checkSource(reg, "JOB_MISMATCH")
+	b.workerRuntime.Queue = worker.NewSQLServices(database, 1).Queue
+	reg.Owner.Kind = watch.OwnerJob
+	reg.Owner.WorkerJobID = "job-p1"
+	checkSource(reg, "JOB_UNAVAILABLE")
+	_, err = database.ExecContext(t.Context(), "UPDATE worker_jobs SET status='running' WHERE id='job-p1'")
+	testutil.FailErr(t, "activate job", err)
+	checkSource(reg, "")
+	branchRel := filepath.Join(enginepaths.WorkerBranchesDirName, "job-p1")
+	branch := filepath.Join(db.DataDir(database), branchRel)
+	testutil.FailErr(t, "create branch", os.MkdirAll(branch, 0700))
+	_, err = database.ExecContext(t.Context(), "UPDATE worker_jobs SET workspace_relpath=? WHERE id='job-p1'", branchRel)
+	testutil.FailErr(t, "assign branch", err)
+	setLayout := func(id, path string) {
+		t.Helper()
+		testutil.FailErr(t, "worker roots", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), workspace.JobMeta{
+			SnapshotComplete: true,
+			Roots:            []workspace.JobMetaRoot{{ID: id, Label: "worker", Path: path, IsPrimary: true}},
+		}))
+	}
+	setLayout(root.RootID, root.Path)
+	checkSource(reg, "SOURCE_UNAVAILABLE")
+	reg.Authority, err = auth.WorkerBranch(branch)
+	testutil.FailErr(t, "capture worker root", err)
+	if len(reg.Authority.Roots) != 1 || reg.Authority.Roots[0].Path != branch {
+		t.Fatalf("watch must probe the worker tree: %+v", reg.Authority)
+	}
+	checkSource(reg, "")
+	otherPath := t.TempDir()
+	otherID := testdbseed.InsertProjectRoot(t, database, parent.ProjectID, otherPath)
+	setLayout(otherID, otherPath)
+	checkSource(reg, "SOURCE_UNAVAILABLE")
+	reg.Authority = auth
+	_, err = database.ExecContext(t.Context(), "UPDATE worker_jobs SET status='complete' WHERE id='job-p1'")
+	testutil.FailErr(t, "complete job", err)
+	checkSource(reg, "JOB_UNAVAILABLE")
+	reg.Owner = watch.Owner{Kind: watch.OwnerPerson, ProjectID: parent.ProjectID, OwnerPersonID: "removed"}
+	checkSource(reg, "OWNER_ACCESS_REVOKED")
+	reg.Owner.OwnerPersonID = testdbseed.OwnerID(t, database)
+	checkSource(reg, "")
+	_, err = database.ExecContext(t.Context(), "UPDATE project_roots SET path=? WHERE id=?", t.TempDir(), root.RootID)
+	testutil.FailErr(t, "move project root", err)
+	checkSource(reg, "SOURCE_UNAVAILABLE")
+	reg.Owner = watch.Owner{Kind: watch.OwnerSession, SessionID: parent.ID, ProjectID: parent.ProjectID}
+	checkSource(reg, "SOURCE_UNAVAILABLE")
 
 	snap, err := lookupCoordinatorWatchState(b, t.Context(), parent.ID)
 	testutil.FailErr(t, "lookup coordinator watch state", err)
@@ -184,4 +258,59 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 
 	repochange.Notify(t.Context(), repochange.Event{Kind: repochange.WorktreeChanged, ProjectDir: rootDir})
 	testutil.FailErr(t, "close resources", (&ServeApp{resources: res}).Close())
+}
+
+func TestLookupCoordinatorWatchStatePropagatesReadErrorAndInterrupts(t *testing.T) {
+	database := testdbfixture.Open(t, "watch_state_reading.db")
+	rootDir := t.TempDir()
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, rootDir)
+	repos := sessionstore.NewSQL(database)
+
+	parent, err := repos.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent session", err)
+
+	var reading workeroutcomes.ParentReading
+	var readErr error
+	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
+		LoopWakeDeps: func() loopwake.LoopDeps {
+			return loopwake.LoopDeps{
+				GetSession: repos.Sessions.Get,
+				ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+					return reading, readErr
+				},
+			}
+		},
+	})
+	procs := processcontrol.New(database, repos.Sessions, nil, nil, nil)
+	b := newTestWatchProducerBuilder(t, database, repos, procs, rt)
+
+	// 1. Read error propagates instead of fabricating idle.
+	readErr = errors.New("db unavailable")
+	if _, err := lookupCoordinatorWatchState(b, t.Context(), parent.ID); err == nil {
+		t.Fatal("expected error from lookupCoordinatorWatchState on read failure")
+	}
+
+	// 2. Asking worker surfaces decision_pending interrupt reason and handles.
+	readErr = nil
+	reading = workeroutcomes.ParentReading{
+		ProjectID: testdbseed.DefaultProjectID, CoordinatorSessionID: parent.ID, Known: true, Generation: 3,
+		Workers: []workeroutcomes.WorkerReading{
+			{
+				Key:             workeroutcomes.WorkerRoundKey{WorkerID: "w-1", WorkerName: "rev-ask", JobID: "job-ask"},
+				State:           workerstate.Asking,
+				DecisionPending: true,
+			},
+		},
+	}
+	snap, err := lookupCoordinatorWatchState(b, t.Context(), parent.ID)
+	testutil.FailErr(t, "lookup asking snapshot", err)
+	if snap.AllWorkersIdle || snap.WholeSetInterruptReason != string(workeroutcomes.WaitInterruptDecision) {
+		t.Fatalf("snap = %+v, want AllWorkersIdle=false and decision_pending", snap)
+	}
+	if len(snap.WholeSetInterruptHandles) != 1 || snap.WholeSetInterruptHandles[0] != "rev-ask" {
+		t.Fatalf("handles = %v, want [rev-ask]", snap.WholeSetInterruptHandles)
+	}
+	if !snap.HasParentGeneration || snap.ParentGeneration != 3 {
+		t.Fatalf("generation = (%v, %d), want (true, 3)", snap.HasParentGeneration, snap.ParentGeneration)
+	}
 }

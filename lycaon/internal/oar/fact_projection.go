@@ -67,6 +67,19 @@ func activation(gc *GuardContext) map[string]any {
 		oarcopy.PublishInvocationRecovery(out, gc.Invocation.Tool, gc.Invocation.ToolArgs, gc.Invocation.CapabilityContract)
 		narrowCapabilityRecoveryByProjectedSchema(out, gc.Reach, gc.Invocation.Tool)
 		oarcopy.PublishDiagnosticKnowledge(out, gc.ObservationData)
+		if route, ok := out["paintedwolf.python_outside_read_route"].(string); ok {
+			switch route {
+			case "command", "read", "attach":
+				out["paintedwolf.python_outside_route_command"] = route == "command"
+				out["paintedwolf.python_outside_route_read"] = route == "read"
+			default:
+				delete(out, "paintedwolf.python_outside_route_command")
+				delete(out, "paintedwolf.python_outside_route_read")
+			}
+		} else {
+			delete(out, "paintedwolf.python_outside_route_command")
+			delete(out, "paintedwolf.python_outside_route_read")
+		}
 		// A sandbox refusal names its sockets outside the observation data.
 		if len(gc.Refusals.RefusedSocketPaths) > 0 {
 			oarcopy.PublishSocketReferences(out, gc.Refusals.RefusedSocketPaths)
@@ -124,7 +137,6 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"mid_turn_citation_attempted":         gc.Session.MidTurnCitationAttempted,
 		"mid_turn_evidence_unreadable":        gc.Session.MidTurnEvidenceUnreadable,
 		"last_assistant":                      gc.Session.LastAssistant,
-		"turn_tools":                          strList(gc.Session.TurnTools),
 		"session_posture":                     gc.Session.SessionPosture,
 		"session_mode":                        gc.Session.SessionMode,
 		"ask_worker_writes":                   gc.Workers.AskWorkerWrites,
@@ -204,8 +216,6 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"worker_artifact_measured":            gc.Grounding.WorkerArtifactMeasured,
 		"repeated_rejection_code":             gc.Counters.RepeatedRejectCode,
 		"worker_attempted_mutation":           gc.Workers.WorkerAttemptedMutation,
-		"batch_ready_ignoring_progress":       gc.Workflow.BatchReadyIgnoringProgress,
-		"synthesis_delay_count":               gc.Workflow.SynthesisDelayCount,
 		"scope_mode":                          gc.Workers.ScopeMode,
 		"profile_mutation_capable":            gc.Workers.ProfileMutationCapable,
 		"base_overlay_id":                     gc.Workers.BaseOverlayID,

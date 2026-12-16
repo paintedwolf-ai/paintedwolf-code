@@ -2164,7 +2164,9 @@ export interface paths {
          *     nearest configuration file between the path's directory and the root.
          *     A nearer configuration the host cannot read, such as a JavaScript
          *     file, means that tool declares nothing for the path. The file itself
-         *     need not exist; unrecognized keys and values are ignored.
+         *     need not exist; unrecognized keys and values are ignored. When
+         *     `root_id` matches the project's outside root, returns 200 with empty
+         *     `sources`.
          */
         get: operations["getProjectSourceFormatSettings"];
         put?: never;
@@ -5845,10 +5847,22 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List agent watches and person-owned standing watches for a project */
-        get: operations["listProjectWatches"];
+        /** Get the project watch snapshot */
+        get: operations["getProjectWatchSnapshot"];
         put?: never;
-        /** Create a person-owned standing watch in a project */
+        /**
+         * Create a person-owned standing watch in a project
+         * @description A run consumes one daily start when its prompt is admitted. The allowance
+         *     resets at watch-local midnight. A zone change defers the current reset to
+         *     the first midnight in the new zone at or after the previous reset time.
+         *
+         *     The daily estimate assumes the current schedule and configured limits.
+         *     Actual charges can differ. A priced run counts estimated provider usage
+         *     from its own chat turn, workers and checkpoint continuations. Paid calls
+         *     already in flight can finish above the limit. Missing or unpriced usage
+         *     stops further paid calls. Allowing unpriced execution disables the run
+         *     limit and leaves the cumulative session ceiling in effect.
+         */
         post: operations["createStandingWatch"];
         delete?: never;
         options?: never;
@@ -5867,7 +5881,12 @@ export interface paths {
         get: operations["getProjectWatch"];
         put?: never;
         post?: never;
-        /** Delete a standing watch and its stored run history */
+        /**
+         * Remove a standing watch from the project and cancel future starts
+         * @description Deleting a watch preserves its chats and their origin. Admitted work
+         *     keeps its slot and spend guard until it settles. The host clears prompt
+         *     and gate snapshots after the completed-run retention window.
+         */
         delete: operations["deleteStandingWatch"];
         options?: never;
         head?: never;
@@ -6572,6 +6591,31 @@ export interface components {
              * @description How long the previous attempt went unanswered after its request was delivered, in milliseconds. Present only with retry_reason silent. This is the number that separates a slow model from a stalled one: both look identical while a turn is open, and only this says which.
              */
             silence_ms?: number;
+            /**
+             * Format: int64
+             * @description Monotonic host-assigned sequence within epoch so clients can reject stale or out-of-order deliveries.
+             */
+            seq?: number;
+            /** @description Opaque host publisher instance identifier scoping seq across host restarts. A changed epoch resets client sequence watermarks. */
+            epoch?: string;
+            wait_phase?: components["schemas"]["LLMCallWaitPhase"];
+            /**
+             * Format: date-time
+             * @description Host UTC timestamp when the logical model call began. Preserved across retry attempts and reconnect snapshots.
+             */
+            started_at?: string;
+            /**
+             * Format: date-time
+             * @description Host UTC timestamp for the next scheduled retry attempt during capacity_backoff or timed backoff. Client countdowns format this timestamp only and never assert a send when it reaches zero.
+             */
+            next_retry_at?: string;
+            /** @description Actual request writes observed on the wire so far for this logical call. A scheduled retry does not increment writes until its send occurs. */
+            writes?: number;
+            /** @description 1-based ordinal of a future attempt scheduled during backoff before its request write occurs. */
+            scheduled_attempt?: number;
+            terminal_cause?: components["schemas"]["LLMCallTerminalCause"];
+            /** @description True on a terminal failure when a request was written on the wire without receiving response headers. */
+            uncertain_delivery?: boolean;
         };
         /** @description One session-scoped host activity lease. The active edge opens the lease and the done edge with the same activity_id closes it. Further active edges replace measured progress on that lease; arguments remain on the canonical transcript tool call. A lease outlives the turn that opened it: an awaiting_wake lease spans an idle session, so a client closes leases on their done edge or an authoritative session activity snapshot, never on a session status change. */
         ActivityEvent: {
@@ -7098,6 +7142,16 @@ export interface components {
         LogFormat: "json_lines" | "logfmt" | "syslog_rfc5424" | "syslog_rfc3164" | "cef" | "leef" | "clf" | "combined";
         /** @enum {string} */
         LLMCallStatus: "active" | "ok" | "error";
+        /**
+         * @description Host-authoritative wait phase for an active logical model call. awaiting_response begins when a request write is observed on the wire and clears when response headers arrive; capacity_backoff begins on a classified capacity rejection and carries next_retry_at. Omitted once headers arrive, during normal streaming between headers and first output, or on terminal status.
+         * @enum {string}
+         */
+        LLMCallWaitPhase: "awaiting_response" | "capacity_backoff";
+        /**
+         * @description Structured host cause when a logical model call reaches a terminal status. Omitted while status is active.
+         * @enum {string}
+         */
+        LLMCallTerminalCause: "ok" | "canceled" | "capacity_exhausted" | "response_header_timeout" | "uncertain_delivery" | "provider_error";
         /**
          * @description Why a provider request is being reissued: status (throttle / transient 5xx), capacity (503/529), hold (turn-level wait), cooldown (slot), unreachable (the request never reached the provider), or silent (the provider took the request and sent no response headers), or empty_completion (the provider completed without assistant text or a tool call). The last three carry no HTTP status, so a client must not expect one alongside them.
          * @enum {string}
@@ -8113,9 +8167,11 @@ export interface components {
          *     continuation; retrying the same query advances it.
          *     `symbol_budget`: a terminal declaration resource bound stopped discovery,
          *     so more declarations may match; retrying alone does not resolve it.
+         *     `watch_unproven`: a resumed multi-page scan continued without complete
+         *     ordered watch coverage, so changes on earlier pages may not be reflected.
          * @enum {string}
          */
-        SearchIssueReason: "result_limit" | "executor_error" | "files_skipped" | "time_budget" | "catalog_warming" | "catalog_incomplete" | "catalog_bounded" | "catalog_failed" | "catalog_refresh_failed" | "catalog_refreshing" | "index_warming" | "symbol_pending" | "symbol_budget";
+        SearchIssueReason: "result_limit" | "executor_error" | "files_skipped" | "time_budget" | "catalog_warming" | "catalog_incomplete" | "catalog_bounded" | "catalog_failed" | "catalog_refresh_failed" | "catalog_refreshing" | "index_warming" | "symbol_pending" | "symbol_budget" | "watch_unproven";
         SearchIssue: {
             executor: string;
             reason: components["schemas"]["SearchIssueReason"];
@@ -8740,6 +8796,15 @@ export interface components {
             continuations?: components["schemas"]["ActionContinuation"][];
             /** @description Current host work leases for this session. Omitted when no leases remain. */
             activities?: components["schemas"]["ActivityEvent"][];
+            /** @description Current active logical model call for this session, including wait phase and host timestamps. Omitted when no model call is active. */
+            active_llm_call?: components["schemas"]["LLMCallEvent"];
+            /**
+             * Format: int64
+             * @description Authoritative host LLM call sequence at snapshot capture, carried even when active_llm_call is absent so clients can reject stale empty snapshots and delayed pre-snapshot events.
+             */
+            active_llm_call_seq?: number;
+            /** @description Opaque host publisher instance identifier scoping active_llm_call_seq across host restarts. */
+            active_llm_call_epoch?: string;
             transcript: components["schemas"]["SessionTranscriptPage"];
             progress: components["schemas"]["ProgressDigest"];
             turn_clock: components["schemas"]["TurnClock"];
@@ -11530,8 +11595,10 @@ export interface components {
             url?: string;
             host?: string;
             port?: number;
+            time_zone?: string;
             /** Format: int64 */
             delay_ms?: number;
+            /** @description A local wall minute in the watch time zone or an RFC 3339 instant with an explicit offset. */
             at?: string;
             /** Format: int64 */
             every_minutes?: number;
@@ -11629,6 +11696,15 @@ export interface components {
             updated_at: string;
         };
         WatchRun: {
+            /**
+             * Format: int64
+             * @description Monotone project watch event position, independent of the editable watch revision.
+             */
+            sequence: number;
+            /** @enum {string} */
+            watch_state: "enabled" | "paused" | "disabled" | "completed" | "deleted";
+            /** Format: date-time */
+            reserved_at?: string;
             /** Format: uuid */
             run_id: string;
             /** Format: uuid */
@@ -11676,12 +11752,17 @@ export interface components {
             /** Format: int64 */
             run_spend_limit_nano_usd: number;
             allow_unpriced: boolean;
+            /**
+             * Format: date-time
+             * @description UTC instant when the current run allowance resets.
+             */
+            daily_reset_at?: string;
             daily_run_cap: number;
             time_zone: string;
             /** @enum {string} */
             state: "enabled" | "paused" | "disabled" | "completed";
             /** @enum {string|null} */
-            state_reason?: "person" | "consecutive_failures" | "target_unavailable" | "owner_access_revoked" | null;
+            state_reason?: "person" | "consecutive_failures" | "target_unavailable" | "source_unavailable" | "owner_access_revoked" | null;
             kept_from?: components["schemas"]["StandingWatchOrigin"];
             /** Format: date-time */
             next_run_at?: string | null;
@@ -11708,7 +11789,19 @@ export interface components {
             agent_watch?: components["schemas"]["AgentWatch"];
             standing_watch?: components["schemas"]["StandingWatch"];
         };
-        ProjectWatchListResponse: {
+        /**
+         * @description Watches and recent runs share an event position for reconciliation.
+         *     The owner filter selects watches. Agent-only snapshots return an
+         *     empty runs array. Spend estimates include all enabled standing watches in the project.
+         */
+        ProjectWatchSnapshot: {
+            /**
+             * Format: int64
+             * @description Monotone project watch event position, independent of the editable watch revision.
+             */
+            sequence: number;
+            /** @description Outstanding standing runs and all runs ended in the last 24 hours, including completed or deleted watches. */
+            runs: components["schemas"]["WatchRun"][];
             watches: components["schemas"]["ProjectWatch"][];
             /** Format: int64 */
             daily_spend_cap_nano_usd: number;
@@ -11754,7 +11847,7 @@ export interface components {
             daily_run_cap?: number;
             time_zone?: string;
             /** @enum {string} */
-            state?: "enabled" | "paused";
+            state?: "enabled";
         };
         StandingWatchRevisionRequest: {
             revision: number;
@@ -11767,6 +11860,8 @@ export interface components {
             name?: string;
             prompt?: string;
             conditions?: components["schemas"]["WatchCondition"][];
+            /** @description Clear the replacement gate. Do not send a gate with this option. */
+            clear_gate?: boolean;
             gate?: components["schemas"]["WatchGate"];
             min_gap_minutes?: number;
             target?: components["schemas"]["StandingWatchTarget"];
@@ -11777,7 +11872,10 @@ export interface components {
             allow_unpriced?: boolean;
             daily_run_cap?: number;
             time_zone?: string;
+            /** @description Required when replacing a standing watch. Use the revision reviewed by the person. */
             revision?: number;
+            /** @description Explicitly enable and take ownership of a disabled replacement. Only valid for a disabled watch. */
+            enable?: boolean;
         };
         KeepWatchResponse: {
             standing_watch: components["schemas"]["StandingWatch"];
@@ -11796,6 +11894,11 @@ export interface components {
             deleted: boolean;
         };
         WatchEvent: {
+            /**
+             * Format: int64
+             * @description Monotone project watch event position, independent of the editable watch revision.
+             */
+            sequence: number;
             /** @enum {string} */
             action: "updated" | "deleted";
             /** Format: uuid */
@@ -11824,7 +11927,7 @@ export interface components {
          * @description Closed machine-readable error identity emitted by the private Den-sidecar API.
          * @enum {string}
          */
-        ApiErrorCode: "approval_capacity_exceeded" | "source_view_not_found" | "source_view_revision_changed" | "source_view_capacity" | "source_view_frame_too_large" | "source_view_preparing" | "trust_review_changed" | "project_inventory_unavailable" | "source_analysis_incomplete" | "source_analysis_unavailable" | "invalid_page_cursor" | "unsupported_media_type" | "method_not_allowed" | "background_process_not_found" | "body_too_large" | "prompt_text_too_large" | "diagnostics_export_failed" | "pricing_no_source" | "backup_invalid" | "backup_incomplete" | "backup_incompatible" | "backup_unavailable" | "store_incompatible" | "export_format_invalid" | "checkpoint_not_found" | "approval_grant_not_found" | "session_not_idle" | "prompt_recovery_stale" | "rewind_anchor_not_found" | "rewind_anchor_ineligible" | "rewind_blocked" | "rewind_plan_changed" | "rewind_mode_unsupported" | "clone_failed" | "folder_exists" | "folder_not_empty" | "project_mutation_in_progress" | "promotion_conflict" | "promotion_not_found" | "project_not_draft" | "draft_root_immutable" | "project_busy" | "checkpoint_not_pending" | "feedback_not_pending" | "feedback_response_required" | "briefing_disabled" | "briefing_target_unavailable" | "briefing_busy" | "briefing_unavailable" | "briefing_record_not_found" | "file_briefing_disabled" | "file_briefing_not_found" | "file_briefing_unavailable" | "source_version_unavailable" | "choice_transition_not_found" | "choice_transition_actor_denied" | "choice_transition_not_armed" | "choice_transition_pending_input" | "decision_choice_invalid" | "not_choice_phase" | "git_checkout_failed" | "git_commit_failed" | "git_discard_failed" | "git_init_failed" | "git_pull_failed" | "git_push_failed" | "git_no_changes" | "git_draft_failed" | "git_repo_not_found" | "git_stash_failed" | "worktree_not_bound" | "worktree_already_bound" | "worktree_branch_exists" | "worktree_dirty" | "worktree_stale" | "worktree_land_blocked" | "worktree_not_found" | "worktree_unavailable" | "git_state_changed" | "internal_error" | "invalid_json" | "invalid_path" | "blueprint_content_conflict" | "idempotency_conflict" | "home_start_not_found" | "home_start_conflict" | "home_start_closed" | "home_start_admitted" | "invalid_arguments" | "invalid_query" | "command_disabled" | "choice_source_not_found" | "choice_source_failed" | "choice_source_invalid" | "contribution_source_unavailable" | "search_source_not_found" | "contribution_search_failed" | "contribution_search_invalid" | "operation_output_invalid" | "source_mutation_diverged" | "source_history_changed" | "workflow_run_not_active" | "cursor_generation_expired" | "event_replay_unavailable" | "invalid_request" | "provider_catalog_unavailable" | "invalid_workflow_transition" | "invalid_workflow_target" | "invalid_workflow_revision" | "invalid_workflow_replacement_target" | "message_not_found" | "command_program_not_found" | "not_found" | "path_not_found" | "persist_not_confirmed" | "phase_gate_unmet" | "blueprint_not_draft" | "blueprint_not_editable" | "blueprint_not_found" | "blueprint_path_taken" | "blueprint_run_active" | "detection_pack_not_removable" | "detection_pack_id_collision" | "blueprint_launch_incompatible" | "blueprint_launch_unsupported" | "human_approval_not_ready" | "project_not_found" | "extension_suggestion_changed" | "extension_suggestion_invalid" | "overlay_format_unsupported" | "overlay_format_invalid" | "project_settings_need_repair" | "project_approvals_need_repair" | "root_not_found" | "root_busy" | "duplicate_root" | "duplicate_root_label" | "project_removal_assessment_changed" | "extension_state_changed" | "extension_candidate_rejected" | "contributions_unavailable" | "command_not_found" | "invocation_scope_mismatch" | "contribution_frame_changed" | "command_unavailable" | "contribution_not_authorized" | "mcp_call_failed" | "path_missing" | "trust_surface_off" | "artifact_empty" | "artifact_too_large" | "artifact_foreign" | "artifact_unavailable" | "artifact_deleted" | "artifact_not_found" | "backup_restore_pending" | "recording_duration_invalid" | "recording_start_invalid" | "user_image_not_visible" | "unsupported_attachment" | "attachment_too_large" | "attachment_undecodable" | "attachment_not_found" | "attachment_unavailable" | "reference_out_of_jail" | "attachment_scanned_no_text" | "no_project_root" | "source_path_denied" | "source_path_protected" | "source_move_incomplete" | "source_path_busy" | "source_trash_recovery_unavailable" | "source_recovery_failed" | "source_not_found" | "source_binary_denied" | "source_read_only" | "source_binary" | "unsupported_encoding" | "source_raw_not_image" | "source_raw_too_large" | "source_workspace_mismatch" | "source_write_conflict" | "source_permission_change_failed" | "editor_revision_conflict" | "editor_replica_epoch" | "editor_replica_identity" | "editor_root_detached" | "source_presentation_effect_changed" | "source_already_exists" | "source_cross_root" | "source_not_empty" | "source_inventory_pending" | "source_trash_failed" | "source_unavailable" | "worker_workspace_not_found" | "worker_workspace_replaced" | "worker_workspace_cleared" | "worker_workspace_gone" | "worker_workspace_volume_unavailable" | "provider_not_found" | "provider_in_use" | "provider_not_configured" | "provider_credential_rejected" | "provider_configuration_changed" | "provider_empty_completion" | "provider_response_interrupted" | "provider_context_too_small" | "provider_tool_calls_unsupported" | "provider_tool_calls_in_prose" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "thinking_override_unavailable" | "provider_request_rejected" | "provider_unreachable" | "provider_silent" | "model_refused" | "model_catalog_unreachable" | "model_catalog_refresh_failed" | "mcp_provider_unreachable" | "mcp_sync_failed" | "mcp_tool_pin_unreadable" | "mcp_id_required" | "mcp_transport_required" | "mcp_transport_conflict" | "mcp_provider_not_found" | "mcp_update_empty" | "mcp_oauth_unavailable" | "mcp_oauth_failed" | "mcp_oauth_not_supported" | "mcp_oauth_registration_required" | "mcp_recipe_not_found" | "mcp_persist_failed" | "remote_requires_https" | "invalid_url" | "project_stdio_forbidden" | "project_headers_forbidden" | "project_remote_forbidden" | "project_enable_forbidden" | "overlay_unknown_field" | "unreadable_layer" | "rate_limited" | "queue_revision_conflict" | "queue_empty" | "queue_send_pending" | "queue_send_reserved" | "queue_no_send_to_cancel" | "scan_not_complete" | "scan_not_found" | "no_scanner_available" | "invalid_entry" | "community_driver_forbidden" | "community_parser_forbidden" | "mapper_missing" | "project_fields_forbidden" | "argv_project_path_forbidden" | "argv_shell_forbidden" | "duplicate_id" | "search_query_invalid" | "search_pattern_invalid" | "search_export_invalid_format" | "search_export_sarif_scope" | "security_disabled" | "grounding_escalated" | "session_spend_ceiling_reached" | "coordinator_not_continued" | "turn_settlement_pending" | "prompt_file_limit" | "prompt_failed" | "turn_closeout_tool_call" | "host_fault" | "worker_model_timeout" | "worker_execute_failed" | "worker_workspace_disk_full" | "worker_owner_unsettled" | "worker_workspace_unavailable" | "session_archived" | "session_mode_locked" | "session_mode_unavailable" | "session_ask_mode_workflow_requires_agent" | "session_not_found" | "session_not_pinned" | "session_preparation_failed" | "session_preparing" | "session_stopping" | "session_workflow_not_found" | "unauthorized" | "forbidden" | "worker_not_found" | "worker_not_cancelable" | "decision_not_pending" | "workflow_active" | "workflow_revision_conflict" | "workflow_replacement_target_required" | "workflow_start_requires_human_approval" | "blueprint_draft_required" | "workflow_not_found" | "workflow_not_runnable" | "workflow_version_unavailable" | "workflow_run_not_found" | "report_not_found" | "managed_secret_revoked" | "managed_secret_agent_use_expired" | "presence_unavailable" | "presence_denied" | "presence_required" | "presence_not_required" | "presence_challenge_not_found" | "managed_secret_value_changed" | "managed_secret_value_unavailable" | "auth_unavailable" | "recovery_snapshot_invalid" | "source_text_too_large" | "source_content_too_large" | "source_version_changed" | "source_path_ambiguous" | "file_operation_unavailable" | "file_operation_capacity" | "file_operation_not_cancelable" | "ignore_file_changed" | "stock_pack_immutable" | "message_references_changed" | "chat_content_changed" | "history_preview_changed" | "pricing_source_invalid" | "pricing_source_unreachable" | "pricing_source_not_found" | "pricing_source_disabled" | "sandbox_socket_path_invalid" | "sandbox_socket_path_not_found" | "sandbox_socket_path_not_socket" | "sandbox_socket_path_refused" | "sandbox_socket_path_limit" | "sandbox_socket_path_changed" | "ask_user_rejected" | "workflow_validation_failed" | "managed_secret_not_found" | "source_history_not_found" | "source_presentation_not_found" | "source_pin_not_found" | "source_effect_not_found" | "source_version_not_found" | "source_commit_not_found" | "source_file_not_found" | "git_movement_not_found" | "editor_document_not_found" | "file_operation_not_found" | "research_provider_not_found" | "research_credential_not_found" | "scanner_not_found" | "scanner_catalog_entry_not_found" | "detection_pack_not_found" | "host_resource_not_found" | "ignore_entry_not_found" | "secret_review_not_found" | "extension_pack_not_found" | "extension_unit_not_found" | "extension_meta_pack_not_found" | "extension_profile_not_found" | "extension_suggestion_not_found" | "project_removal_not_found" | "chat_content_not_found" | "manual_llm_request_not_found" | "preparation_receipt_not_found" | "history_protection_not_found" | "watch_not_found" | "watch_revision_conflict" | "watch_run_active" | "watch_daily_cap_reached" | "watch_name_taken" | "watch_spend_unenforceable" | "watch_not_owner" | "watch_not_person_owned" | "watch_keep_unavailable" | "watch_condition_invalid";
+        ApiErrorCode: "approval_capacity_exceeded" | "source_view_not_found" | "source_view_revision_changed" | "source_view_capacity" | "source_view_frame_too_large" | "source_view_preparing" | "trust_review_changed" | "project_inventory_unavailable" | "source_analysis_incomplete" | "source_analysis_unavailable" | "invalid_page_cursor" | "unsupported_media_type" | "method_not_allowed" | "background_process_not_found" | "body_too_large" | "prompt_text_too_large" | "diagnostics_export_failed" | "pricing_no_source" | "backup_invalid" | "backup_incomplete" | "backup_incompatible" | "backup_unavailable" | "store_incompatible" | "export_format_invalid" | "checkpoint_not_found" | "approval_grant_not_found" | "session_not_idle" | "prompt_recovery_stale" | "rewind_anchor_not_found" | "rewind_anchor_ineligible" | "rewind_blocked" | "rewind_plan_changed" | "rewind_mode_unsupported" | "clone_failed" | "folder_exists" | "folder_not_empty" | "project_mutation_in_progress" | "promotion_conflict" | "promotion_not_found" | "project_not_draft" | "draft_root_immutable" | "project_busy" | "checkpoint_not_pending" | "feedback_not_pending" | "feedback_response_required" | "briefing_disabled" | "briefing_target_unavailable" | "briefing_busy" | "briefing_unavailable" | "briefing_record_not_found" | "file_briefing_disabled" | "file_briefing_not_found" | "file_briefing_unavailable" | "source_version_unavailable" | "choice_transition_not_found" | "choice_transition_actor_denied" | "choice_transition_not_armed" | "choice_transition_pending_input" | "decision_choice_invalid" | "not_choice_phase" | "git_checkout_failed" | "git_commit_failed" | "git_discard_failed" | "git_init_failed" | "git_pull_failed" | "git_push_failed" | "git_no_changes" | "git_draft_failed" | "git_repo_not_found" | "git_stash_failed" | "worktree_not_bound" | "worktree_already_bound" | "worktree_branch_exists" | "worktree_dirty" | "worktree_stale" | "worktree_land_blocked" | "worktree_not_found" | "worktree_unavailable" | "git_state_changed" | "internal_error" | "invalid_json" | "invalid_path" | "blueprint_content_conflict" | "idempotency_conflict" | "home_start_not_found" | "home_start_conflict" | "home_start_closed" | "home_start_admitted" | "invalid_arguments" | "invalid_query" | "command_disabled" | "choice_source_not_found" | "choice_source_failed" | "choice_source_invalid" | "contribution_source_unavailable" | "search_source_not_found" | "contribution_search_failed" | "contribution_search_invalid" | "operation_output_invalid" | "source_mutation_diverged" | "source_history_changed" | "workflow_run_not_active" | "cursor_generation_expired" | "event_replay_unavailable" | "invalid_request" | "provider_catalog_unavailable" | "invalid_workflow_transition" | "invalid_workflow_target" | "invalid_workflow_revision" | "invalid_workflow_replacement_target" | "message_not_found" | "command_program_not_found" | "not_found" | "path_not_found" | "persist_not_confirmed" | "phase_gate_unmet" | "blueprint_not_draft" | "blueprint_not_editable" | "blueprint_not_found" | "blueprint_path_taken" | "blueprint_run_active" | "detection_pack_not_removable" | "detection_pack_id_collision" | "blueprint_launch_incompatible" | "blueprint_launch_unsupported" | "human_approval_not_ready" | "project_not_found" | "extension_suggestion_changed" | "extension_suggestion_invalid" | "overlay_format_unsupported" | "overlay_format_invalid" | "project_settings_need_repair" | "project_approvals_need_repair" | "root_not_found" | "root_busy" | "duplicate_root" | "duplicate_root_label" | "project_removal_assessment_changed" | "extension_state_changed" | "extension_candidate_rejected" | "contributions_unavailable" | "command_not_found" | "invocation_scope_mismatch" | "contribution_frame_changed" | "command_unavailable" | "contribution_not_authorized" | "mcp_call_failed" | "path_missing" | "trust_surface_off" | "artifact_empty" | "artifact_too_large" | "artifact_foreign" | "artifact_unavailable" | "artifact_deleted" | "artifact_not_found" | "backup_restore_pending" | "recording_duration_invalid" | "recording_start_invalid" | "user_image_not_visible" | "unsupported_attachment" | "attachment_too_large" | "attachment_undecodable" | "attachment_not_found" | "attachment_unavailable" | "reference_out_of_jail" | "attachment_scanned_no_text" | "no_project_root" | "source_path_denied" | "source_path_protected" | "source_move_incomplete" | "source_path_busy" | "source_trash_recovery_unavailable" | "source_recovery_failed" | "source_not_found" | "source_binary_denied" | "source_read_only" | "source_binary" | "unsupported_encoding" | "source_raw_not_image" | "source_raw_too_large" | "source_workspace_mismatch" | "source_write_conflict" | "source_permission_change_failed" | "editor_revision_conflict" | "editor_replica_epoch" | "editor_replica_identity" | "editor_root_detached" | "source_presentation_effect_changed" | "source_already_exists" | "source_cross_root" | "source_not_empty" | "source_inventory_pending" | "source_trash_failed" | "source_unavailable" | "worker_workspace_not_found" | "worker_workspace_replaced" | "worker_workspace_cleared" | "worker_workspace_gone" | "worker_workspace_volume_unavailable" | "provider_not_found" | "provider_in_use" | "provider_not_configured" | "provider_credential_rejected" | "provider_configuration_changed" | "provider_empty_completion" | "provider_response_interrupted" | "provider_context_too_small" | "provider_tool_calls_unsupported" | "provider_tool_calls_in_prose" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "thinking_override_unavailable" | "provider_request_rejected" | "provider_unreachable" | "provider_silent" | "model_refused" | "model_catalog_unreachable" | "model_catalog_refresh_failed" | "mcp_provider_unreachable" | "mcp_sync_failed" | "mcp_tool_pin_unreadable" | "mcp_id_required" | "mcp_transport_required" | "mcp_transport_conflict" | "mcp_provider_not_found" | "mcp_update_empty" | "mcp_oauth_unavailable" | "mcp_oauth_failed" | "mcp_oauth_not_supported" | "mcp_oauth_registration_required" | "mcp_recipe_not_found" | "mcp_persist_failed" | "remote_requires_https" | "invalid_url" | "project_stdio_forbidden" | "project_headers_forbidden" | "project_remote_forbidden" | "project_enable_forbidden" | "overlay_unknown_field" | "unreadable_layer" | "rate_limited" | "queue_revision_conflict" | "queue_empty" | "queue_send_pending" | "queue_send_reserved" | "queue_no_send_to_cancel" | "scan_not_complete" | "scan_not_found" | "no_scanner_available" | "invalid_entry" | "community_driver_forbidden" | "community_parser_forbidden" | "mapper_missing" | "project_fields_forbidden" | "argv_project_path_forbidden" | "argv_shell_forbidden" | "duplicate_id" | "search_query_invalid" | "search_pattern_invalid" | "search_export_invalid_format" | "search_export_sarif_scope" | "security_disabled" | "grounding_escalated" | "session_spend_ceiling_reached" | "coordinator_not_continued" | "turn_settlement_pending" | "prompt_file_limit" | "prompt_failed" | "turn_closeout_tool_call" | "host_fault" | "worker_model_timeout" | "worker_execute_failed" | "worker_workspace_disk_full" | "worker_owner_unsettled" | "worker_workspace_unavailable" | "session_archived" | "session_mode_locked" | "session_mode_unavailable" | "session_ask_mode_workflow_requires_agent" | "session_not_found" | "session_not_pinned" | "session_preparation_failed" | "session_preparing" | "session_stopping" | "session_workflow_not_found" | "unauthorized" | "forbidden" | "worker_not_found" | "worker_not_cancelable" | "decision_not_pending" | "workflow_active" | "workflow_revision_conflict" | "workflow_replacement_target_required" | "workflow_start_requires_human_approval" | "blueprint_draft_required" | "workflow_not_found" | "workflow_not_runnable" | "workflow_version_unavailable" | "workflow_run_not_found" | "report_not_found" | "managed_secret_revoked" | "managed_secret_agent_use_expired" | "presence_unavailable" | "presence_denied" | "presence_required" | "presence_not_required" | "presence_challenge_not_found" | "managed_secret_value_changed" | "managed_secret_value_unavailable" | "auth_unavailable" | "recovery_snapshot_invalid" | "source_text_too_large" | "source_content_too_large" | "source_version_changed" | "source_path_ambiguous" | "file_operation_unavailable" | "file_operation_capacity" | "file_operation_not_cancelable" | "ignore_file_changed" | "stock_pack_immutable" | "message_references_changed" | "chat_content_changed" | "history_preview_changed" | "pricing_source_invalid" | "pricing_source_unreachable" | "pricing_source_not_found" | "pricing_source_disabled" | "sandbox_socket_path_invalid" | "sandbox_socket_path_not_found" | "sandbox_socket_path_not_socket" | "sandbox_socket_path_refused" | "sandbox_socket_path_limit" | "sandbox_socket_path_changed" | "ask_user_rejected" | "workflow_validation_failed" | "managed_secret_not_found" | "source_history_not_found" | "source_presentation_not_found" | "source_pin_not_found" | "source_effect_not_found" | "source_version_not_found" | "source_commit_not_found" | "source_file_not_found" | "git_movement_not_found" | "editor_document_not_found" | "file_operation_not_found" | "research_provider_not_found" | "research_credential_not_found" | "scanner_not_found" | "scanner_catalog_entry_not_found" | "detection_pack_not_found" | "host_resource_not_found" | "ignore_entry_not_found" | "secret_review_not_found" | "extension_pack_not_found" | "extension_unit_not_found" | "extension_meta_pack_not_found" | "extension_profile_not_found" | "extension_suggestion_not_found" | "project_removal_not_found" | "chat_content_not_found" | "manual_llm_request_not_found" | "preparation_receipt_not_found" | "history_protection_not_found" | "watch_not_found" | "watch_revision_conflict" | "watch_run_active" | "watch_daily_cap_reached" | "watch_name_taken" | "watch_spend_unenforceable" | "watch_not_owner" | "watch_not_person_owned" | "watch_keep_unavailable" | "watch_condition_invalid" | "watch_capacity_reached";
         /** @enum {string} */
         NoticeAction: "open_ai_providers" | "retry_contribution_frame" | "prompt_retry" | "prompt_keep_going" | "prompt_rewind_and_retry";
         /** @enum {string} */
@@ -12567,6 +12670,52 @@ export interface components {
             /** @description How many subjects there are; larger than the sample when it was capped. */
             count?: number;
         };
+        /** @description Primary declared verification objective for the closeout. */
+        CompletionReportRequestedCheck: {
+            objective_id: string;
+            subject: string;
+            version?: string;
+            assertion?: string;
+            selector?: string;
+            expected?: string;
+            /** @enum {string} */
+            decision: "verified" | "failed" | "unverified" | "skipped";
+            reason?: string;
+        };
+        /** @description One host-observed verification attempt or check observation. */
+        CompletionReportVerificationAttempt: {
+            check_ref: string;
+            /** @description Host tool-call identifier in the session transcript when this attempt originated from an inspectable tool call; absent otherwise. */
+            tool_call_id?: string;
+            display_name: string;
+            objective_id?: string;
+            subject?: string;
+            observed_version?: string;
+            /** @enum {string} */
+            objective_decision?: "verified" | "failed" | "unverified" | "skipped";
+            /** @enum {string} */
+            run_disposition: "exact" | "related" | "configured_project_check" | "observation";
+            /** @enum {string} */
+            execution_state: "unstarted" | "running" | "executed" | "unknown";
+            /** @enum {string} */
+            observed_verdict?: "passed" | "failed" | "unverifiable" | "skipped";
+            exit_code?: number;
+            assertion_satisfied?: boolean;
+            /** @enum {string} */
+            source_match: "current" | "different_source" | "unknown";
+            /** @enum {string} */
+            coverage: "declared_objective" | "related_attempt" | "project_check" | "undeclared";
+            prior_user_intent?: boolean;
+            detail_ref?: string;
+            stale_reason?: string;
+            refusal_code?: string;
+        };
+        /** @description Host-authored verification summary projected from progress objectives, durable verification settlements, and source-check evidence. */
+        CompletionReportVerificationSummary: {
+            requested_check?: components["schemas"]["CompletionReportRequestedCheck"];
+            attempts: components["schemas"]["CompletionReportVerificationAttempt"][];
+            omitted_count: number;
+        };
         /** @description Identity of a grounded completion report. Present on every message of kind completion_report. Only a run-scoped completion from a workflow with enabled reports can produce a PDF; session and phase completions are ordinary replies without document downloads. */
         CompletionReportMeta: {
             scope: components["schemas"]["CompletionReportScope"];
@@ -12588,6 +12737,8 @@ export interface components {
             set_asides?: components["schemas"]["CompletionReportSetAside"][];
             /** @description Run scope only. The document requirements this report still failed when its repairs ran out and the host stored it as drafted, one per failing requirement. Absent on a report the host accepted; a report that carries defects ends its run as not accepted. */
             defects?: components["schemas"]["CompletionReportDefect"][];
+            /** @description Host-authored bounded verification summary captured at closeout. Persisted once on the completion message so reload reads the historical snapshot. */
+            verification_summary?: components["schemas"]["CompletionReportVerificationSummary"];
         };
         IndexWarmingMeta: {
             trigger: string;
@@ -13035,6 +13186,11 @@ export interface components {
              * @description Host-recorded logical identity for a file outside the project folders.
              */
             file_id?: string;
+            /**
+             * Format: uuid
+             * @description Host-recorded visible chat location identifier that admitted an outside target.
+             */
+            location_id?: string;
             entry_kind: components["schemas"]["NavigationEntryKind"];
             /** Format: uuid */
             worker_id?: string;
@@ -13104,6 +13260,11 @@ export interface components {
              * @description Host-recorded logical identity for a file outside the project folders.
              */
             file_id?: string;
+            /**
+             * Format: uuid
+             * @description Host-recorded visible chat location identifier that admitted an outside reference.
+             */
+            location_id?: string;
             entry_kind?: components["schemas"]["NavigationEntryKind"];
             status: components["schemas"]["NavigationStatus"];
             unavailable_reason?: components["schemas"]["NavigationUnavailableReason"];
@@ -25733,13 +25894,15 @@ export interface operations {
     };
     listProjectSourceSymbols: {
         parameters: {
-            query: {
+            query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
-                /** @description Root-relative path */
-                path: string;
+                /** @description Recorded file ID. Required for outside files. Use without path or root_id. */
+                file_id?: string;
+                /** @description Attached-root-relative path. Required when file_id is omitted. */
+                path?: string;
                 /** @description Pin the read to one attached root */
                 root_id?: string;
             };
@@ -33533,7 +33696,7 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
-    listProjectWatches: {
+    getProjectWatchSnapshot: {
         parameters: {
             query?: {
                 owner?: "agent" | "person" | "all";
@@ -33546,13 +33709,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Project watches and daily spend ceiling summary */
+            /** @description Project watches, standing run history, event position and daily spend estimate */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProjectWatchListResponse"];
+                    "application/json": components["schemas"]["ProjectWatchSnapshot"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -33631,7 +33794,9 @@ export interface operations {
     };
     deleteStandingWatch: {
         parameters: {
-            query?: never;
+            query: {
+                revision: number;
+            };
             header?: never;
             path: {
                 id: components["parameters"]["ProjectId"];
@@ -33782,9 +33947,13 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StandingWatchRevisionRequest"];
+            };
+        };
         responses: {
-            /** @description Created and dispatched standing-watch run */
+            /** @description Recorded standing-watch run with its current admission status */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -33798,6 +33967,8 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["ContentTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
             default: components["responses"]["Error"];
         };
@@ -34105,6 +34276,8 @@ export type LogDigestFieldStat = components["schemas"]["LogDigestFieldStat"];
 export type LogDigestTimeSpan = components["schemas"]["LogDigestTimeSpan"];
 export type LogFormat = components["schemas"]["LogFormat"];
 export type LLMCallStatus = components["schemas"]["LLMCallStatus"];
+export type LLMCallWaitPhase = components["schemas"]["LLMCallWaitPhase"];
+export type LLMCallTerminalCause = components["schemas"]["LLMCallTerminalCause"];
 export type LLMRetryReason = components["schemas"]["LLMRetryReason"];
 export type MessageChangeOp = components["schemas"]["MessageChangeOp"];
 export type AgentPool = components["schemas"]["AgentPool"];
@@ -34520,7 +34693,7 @@ export type AgentWatch = components["schemas"]["AgentWatch"];
 export type WatchRun = components["schemas"]["WatchRun"];
 export type StandingWatch = components["schemas"]["StandingWatch"];
 export type ProjectWatch = components["schemas"]["ProjectWatch"];
-export type ProjectWatchListResponse = components["schemas"]["ProjectWatchListResponse"];
+export type ProjectWatchSnapshot = components["schemas"]["ProjectWatchSnapshot"];
 export type AgentWatchListResponse = components["schemas"]["AgentWatchListResponse"];
 export type WatchRunListResponse = components["schemas"]["WatchRunListResponse"];
 export type CreateStandingWatchRequest = components["schemas"]["CreateStandingWatchRequest"];
@@ -34609,6 +34782,9 @@ export type CompletionReportRating = components["schemas"]["CompletionReportRati
 export type CompletionReportSetAside = components["schemas"]["CompletionReportSetAside"];
 export type CompletionReportDefectCode = components["schemas"]["CompletionReportDefectCode"];
 export type CompletionReportDefect = components["schemas"]["CompletionReportDefect"];
+export type CompletionReportRequestedCheck = components["schemas"]["CompletionReportRequestedCheck"];
+export type CompletionReportVerificationAttempt = components["schemas"]["CompletionReportVerificationAttempt"];
+export type CompletionReportVerificationSummary = components["schemas"]["CompletionReportVerificationSummary"];
 export type CompletionReportMeta = components["schemas"]["CompletionReportMeta"];
 export type IndexWarmingMeta = components["schemas"]["IndexWarmingMeta"];
 export type InvocationStatus = components["schemas"]["InvocationStatus"];

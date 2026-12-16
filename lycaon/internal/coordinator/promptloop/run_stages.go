@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/workerprogress"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -92,8 +93,10 @@ type turnBatchState struct {
 	statusCursorPaths      []string
 	statusCursorGroupDepth int
 	turnToolPlan           toolsurface.Plan
+	turnWorkerRoster       tools.TurnWorkerRoster
 	turnPrograms           *toolreach.ProgramTable
 	deliveryCoverage       map[string]string
+	midTurnRepairPending   bool
 }
 
 type turnCloseoutState struct {
@@ -112,6 +115,7 @@ type turnCloseoutState struct {
 	closeoutCauseText    string
 	proseFinishDelivered bool
 	closeoutRetry        closeoutRetryState
+	eligibility          *promptresult.EligibilityDisposition
 }
 
 type turnProvenanceState struct {
@@ -239,6 +243,12 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 	st.lastAssistantContent = assistantMsg.Content
 	st.history = append(st.history, assistantMsg)
 
+	if handled, repairOut, err := l.handleMidTurnNoteRepair(ctx, sess, sessionID, surfaceID, st, assistantMsg, completion); err != nil {
+		return out, err
+	} else if handled {
+		return repairOut, nil
+	}
+
 	if completion != nil && len(completion.ToolCalls) > 0 && st.proseTurn(sess, step, maxIter) {
 		offered := workerProseOfferedTools(sess)
 		kept := retainOfferedToolCalls(st.history, assistantMsg.ID, completion.ToolCalls, offered)
@@ -252,118 +262,64 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 		}
 	}
 
-	if completion == nil || len(completion.ToolCalls) == 0 {
-		l.Projection.touchProgress(ctx, st)
-		if sess.IsWorkerChild() {
-			st.toollessResponses++
-			if st.toollessResponses >= l.Nudges.toollessResponseBound() {
-				st.turnEndedGuidanceReject = true
-				out.breakLoop = true
-				out.exit = loopExitReportMissing
-				return out, nil
-			}
-		}
-		read, err := l.Closeout.readCloseoutDraft(ctx, sess, surfaceID, st, st.history, assistantMsg)
-		if err != nil {
-			return out, err
-		}
-		invokeAllowed := !st.proseTurn(sess, step, maxIter)
-		var blocked bool
-		var refusal *guidance.Refusal
-		st.history, refusal, blocked, err = l.Tools.tryRejectNoToolTurn(
-			ctx, sess, st.history, st.lastAssistantContent, read.Draft, surfaceID, st.turnTools, sessionID, st.lastAssistantID, st, invokeAllowed, st.output.rejection,
-		)
-		if err != nil {
-			return out, err
-		}
-		lastTurn := !sess.IsWorkerChild() && step+1 >= maxIter
-		if blocked {
-			// With no further turn the refusal cannot be answered; the answer still can be.
-			if lastTurn {
-				// Text the output gate blocked is never the answer.
-				if st.output.rejection != nil && refusal == st.output.rejection {
-					return l.Closeout.endWithClosing(ctx, sess, sessionID, surfaceID, st)
-				}
-				return l.Closeout.applyAssembledFinalTurn(ctx, sess, sessionID, surfaceID, st, read.Draft, assistantMsg.Content, refusal)
-			}
-			if refusal != nil && !sess.IsWorkerChild() && st.noteBlockedBatch(refusal.Code(), "") {
-				out.breakLoop = true
-				out.exit = loopExitBlockedLoop
-				return out, nil
-			}
-			out.continueLoop = true
-			return out, nil
-		}
-		if read.Draft.HasAnswer() {
-			st.closeoutRetry.noFurtherTurn = lastTurn
-			return l.Closeout.applyAcceptedCloseoutReport(ctx, sess, sessionID, surfaceID, st, assistantMsg, read)
-		}
-	} else {
-		if st != nil {
-			st.toollessResponses = 0
-		}
-		settleRetained := l.Closeout.keepRetainedForObservers(ctx, sessionID, st, completion.ToolCalls)
-		if st != nil && st.turnID != "" && st.attemptID != "" && l.Projection.Deps.CheckpointTurn != nil {
-			checkpoint := fmt.Sprintf(`{"model_output_id":%q,"assistant_message_id":%q}`, st.output.id, assistantMsg.ID)
-			if err := l.Projection.Deps.CheckpointTurn(ctx, st.turnID, st.attemptID, store.TurnPhaseTools, checkpoint); err != nil {
-				return out, err
-			}
-		}
-		batchResult, err := l.Batch.executeToolCallsInTurn(
-			ctx, sess, sessionID, completion.ToolCalls, in.ToolCtx, st.history, userPrompt, st.lastAssistantID, surfaceID, st,
-		)
-		st.history = batchResult.history
-		if err != nil {
-			return out, err
-		}
-		l.observeBatchCompletionCue(sess, sessionID, st, st.history, batchResult)
-		settleRetained(st.history, assistantMsg.ID)
-		batchTurnTools := batchResult.turnTools
-		taskEnqueuedThisTurn := batchResult.taskEnqueuedThisTurn
-		breakToolLoop := batchResult.breakToolLoop
-		batchProgress := batchResult.progress
-		if batchProgress.Advanced {
-			st.clearBlockedStreak()
-			st.repeatedInvalidRecovery.reset()
-			st.noteBatchLifecycle(judgeBatch(l.Context.Deps.Tools, st.history, assistantMsg.ID))
-		} else if batchProgress.Blocked {
-			if repeatErr := st.repeatedInvalidRecovery.observeBatch(st.history, assistantMsg.ID, st.turnID, completion.ToolArgsDiagnostics); repeatErr != nil {
-				_ = l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, assistantMsg.ID)
-				return out, repeatErr
-			}
-			code, tool := batchRejectCode(st.history, assistantMsg.ID)
-			if !schemaRejectExemptFromBlockedLoop(code) && st.noteBlockedBatch(code, tool) {
-				out.breakLoop = true
-				out.exit = loopExitBlockedLoop
-				return out, nil
-			}
-		}
-		// Close the slot; the next model turn opens a fresh one.
-		if err := l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, assistantMsg.ID); err != nil {
-			return out, err
-		}
-		if sess != nil && sess.IsWorkerChild() && batchHasUnsettledOwner(st.history, assistantMsg.ID) {
-			return out, ErrOwnerUnsettled
-		}
-		st.turnTools = append(st.turnTools, batchTurnTools...)
-		st.tasksDispatchedCount += taskEnqueuedThisTurn
-		if breakToolLoop {
+	if completion != nil && len(completion.ToolCalls) > 0 {
+		return l.processPromptLoopToolTurn(ctx, sess, sessionID, in, surfaceID, userPrompt, st, assistantMsg, completion)
+	}
+
+	l.Projection.touchProgress(ctx, st)
+	if sess.IsWorkerChild() {
+		st.toollessResponses++
+		if st.toollessResponses >= l.Nudges.toollessResponseBound() {
+			st.turnEndedGuidanceReject = true
 			out.breakLoop = true
-			out.exit = loopExitToolBoundary
+			out.exit = loopExitReportMissing
 			return out, nil
 		}
-		st.history, err = l.Tools.reloadHistoryAfterToolCompaction(ctx, sessionID, sess, surfaceID, st.history, st)
-		if err != nil {
-			return out, err
+	}
+	read, err := l.Closeout.readCloseoutDraft(ctx, sess, surfaceID, st, st.history, assistantMsg)
+	if err != nil {
+		return out, err
+	}
+	invokeAllowed := !st.proseTurn(sess, step, maxIter)
+	if !sess.IsWorkerChild() && l.Closeout.Deps.CheckReportEligibility != nil {
+		st.eligibility = l.Closeout.Deps.CheckReportEligibility(ctx, sess, st.history, surfaceID, st.turnTools)
+	}
+	var blocked bool
+	var refusal *guidance.Refusal
+	st.history, refusal, blocked, err = l.Tools.tryRejectNoToolTurn(
+		ctx, sess, st.history, st.lastAssistantContent, read.Draft, surfaceID, st.turnTools, sessionID, st.lastAssistantID, st, invokeAllowed, st.output.rejection,
+	)
+	if err != nil {
+		return out, err
+	}
+	lastTurn := !sess.IsWorkerChild() && step+1 >= maxIter
+	if blocked {
+		// With no further turn the refusal cannot be answered; the answer still can be.
+		if lastTurn {
+			// Text the output gate blocked is never the answer.
+			if st.output.rejection != nil && refusal == st.output.rejection {
+				return l.Closeout.endWithClosing(ctx, sess, sessionID, surfaceID, st)
+			}
+			return l.Closeout.applyAssembledFinalTurn(ctx, sess, sessionID, surfaceID, st, read.Draft, assistantMsg.Content, refusal)
+		}
+		if refusal != nil && !sess.IsWorkerChild() && st.noteBlockedBatch(refusal.Code(), "") {
+			out.breakLoop = true
+			out.exit = loopExitBlockedLoop
+			return out, nil
 		}
 		out.continueLoop = true
 		return out, nil
+	}
+	if read.Draft.HasAnswer() && !st.eligibility.IsSideReply() {
+		st.closeoutRetry.noFurtherTurn = lastTurn
+		return l.Closeout.applyAcceptedCloseoutReport(ctx, sess, sessionID, surfaceID, st, assistantMsg, read)
 	}
 
 	if st != nil && !toolreach.FromContext(ctx).Known() {
 		ctx = toolreach.WithRequest(ctx, st.requestReach())
 	}
-	committed, err := l.Projection.commitGuardedAssistantTurn(ctx, sess, sessionID, st.history, surfaceID, assistantMsg)
+	skipCompletionBarrier := st != nil && st.eligibility.IsSideReply()
+	committed, err := l.Projection.commitGuardedAssistantTurnWithCheck(ctx, sess, sessionID, st.history, surfaceID, assistantMsg, skipCompletionBarrier, nil, nil)
 	if err != nil {
 		return out, err
 	}
@@ -380,6 +336,78 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 	}
 	out.breakLoop = true
 	out.exit = loopExitCompleted
+	return out, nil
+}
+
+func (l *PromptLoop) processPromptLoopToolTurn(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID string,
+	in PromptRunInput,
+	surfaceID, userPrompt string,
+	st *promptLoopTurnState,
+	assistantMsg api.Message,
+	completion *modelcall.Completion,
+) (promptLoopAssistantTurnResult, error) {
+	var out promptLoopAssistantTurnResult
+	if st != nil {
+		st.toollessResponses = 0
+	}
+	settleRetained := l.Closeout.keepRetainedForObservers(ctx, sessionID, st, completion.ToolCalls)
+	if st != nil && st.turnID != "" && st.attemptID != "" && l.Projection.Deps.CheckpointTurn != nil {
+		checkpoint := fmt.Sprintf(`{"model_output_id":%q,"assistant_message_id":%q}`, st.output.id, assistantMsg.ID)
+		if err := l.Projection.Deps.CheckpointTurn(ctx, st.turnID, st.attemptID, store.TurnPhaseTools, checkpoint); err != nil {
+			return out, err
+		}
+	}
+	batchResult, err := l.Batch.executeToolCallsInTurn(
+		ctx, sess, sessionID, completion.ToolCalls, in.ToolCtx, st.history, userPrompt, st.lastAssistantID, surfaceID, st,
+	)
+	st.history = batchResult.history
+	if err != nil {
+		return out, err
+	}
+	l.observeBatchCompletionCue(sess, sessionID, st, st.history, batchResult)
+	settleRetained(st.history, assistantMsg.ID)
+	batchTurnTools := batchResult.turnTools
+	taskEnqueuedThisTurn := batchResult.taskEnqueuedThisTurn
+	breakToolLoop := batchResult.breakToolLoop
+	batchProgress := batchResult.progress
+	if batchProgress.Advanced {
+		st.clearBlockedStreak()
+		st.repeatedInvalidRecovery.reset()
+		st.noteBatchLifecycle(judgeBatch(l.Context.Deps.Tools, st.history, assistantMsg.ID))
+	} else if batchProgress.Blocked {
+		if repeatErr := st.repeatedInvalidRecovery.observeBatch(st.history, assistantMsg.ID, st.turnID, completion.ToolArgsDiagnostics); repeatErr != nil {
+			_ = l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, assistantMsg.ID)
+			return out, repeatErr
+		}
+		code, tool := batchRejectCode(st.history, assistantMsg.ID)
+		if !schemaRejectExemptFromBlockedLoop(code) && st.noteBlockedBatch(code, tool) {
+			out.breakLoop = true
+			out.exit = loopExitBlockedLoop
+			return out, nil
+		}
+	}
+	// Close the slot; the next model turn opens a fresh one.
+	if err := l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, assistantMsg.ID); err != nil {
+		return out, err
+	}
+	if sess != nil && sess.IsWorkerChild() && batchHasUnsettledOwner(st.history, assistantMsg.ID) {
+		return out, ErrOwnerUnsettled
+	}
+	st.turnTools = append(st.turnTools, batchTurnTools...)
+	st.tasksDispatchedCount += taskEnqueuedThisTurn
+	if breakToolLoop {
+		out.breakLoop = true
+		out.exit = loopExitToolBoundary
+		return out, nil
+	}
+	st.history, err = l.Tools.reloadHistoryAfterToolCompaction(ctx, sessionID, sess, surfaceID, st.history, st)
+	if err != nil {
+		return out, err
+	}
+	out.continueLoop = true
 	return out, nil
 }
 
@@ -455,7 +483,8 @@ func workersIdleForSynthesis(l *promptContext, ctx context.Context, sess *api.Se
 	if l == nil || l.Deps.ImplementSessionState == nil {
 		return true
 	}
-	return l.Deps.ImplementSessionState(ctx, sess).WorkersInFlight == 0
+	state := l.Deps.ImplementSessionState(ctx, sess)
+	return !state.WorkerReadUnknown && state.WorkersInFlight == 0
 }
 
 func (l *turnCloseout) maybeNotifyGroundedSynthesisAccepted(
@@ -532,6 +561,11 @@ func (l *PromptLoop) finalizePromptLoopRun(
 	if err := l.Inbox.takePolicyFeedback(ctx, sessionID, st); err != nil {
 		return nil, err
 	}
+	if loopExit != loopExitToolBoundary {
+		if err := l.retirePendingMidTurnNoteRepair(ctx, sessionID, st); err != nil {
+			return nil, err
+		}
+	}
 	if st.lastAssistantID == "" && !st.turnEndedGuidanceReject && loopExit != loopExitSecretWithheld && loopExit != loopExitOutputTruncated && l.Closeout.canCloseWithoutAnswer(sess) {
 		if _, err := l.Closeout.endWithClosing(ctx, sess, sessionID, l.Context.promptTurnSurface(sessionID), st); err != nil {
 			return nil, err
@@ -551,6 +585,7 @@ func (l *PromptLoop) finalizePromptLoopRun(
 			TasksDispatchedCount: st.tasksDispatchedCount,
 			Outcome:              outcome,
 			OutputTruncated:      st.output.truncatedOutcome,
+			Eligibility:          st.eligibility,
 		}, nil
 	}
 	return &PromptRunResult{
@@ -562,5 +597,6 @@ func (l *PromptLoop) finalizePromptLoopRun(
 		TasksDispatchedCount: st.tasksDispatchedCount,
 		Outcome:              outcome,
 		OutputTruncated:      st.output.truncatedOutcome,
+		Eligibility:          st.eligibility,
 	}, nil
 }

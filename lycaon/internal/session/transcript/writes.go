@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -41,6 +42,17 @@ func (m *Service) AppendMessage(ctx context.Context, sessionID string, msg api.M
 }
 
 func (m *Service) Update(ctx context.Context, sessionID, messageID string, msg api.Message) error {
+	return m.updateWithGuard(ctx, sessionID, messageID, msg, nil)
+}
+
+// PromoteIfCurrent promotes a message to the transcript only if the durable
+// worker parent generation and progress document version still match guard
+// inside the same immediate SQLite write transaction.
+func (m *Service) PromoteIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message, guard store.PromotionVersionGuard) error {
+	return m.updateWithGuard(ctx, sessionID, messageID, msg, &guard)
+}
+
+func (m *Service) updateWithGuard(ctx context.Context, sessionID, messageID string, msg api.Message, guard *store.PromotionVersionGuard) error {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) {
 		return fmt.Errorf("session store not configured")
 	}
@@ -68,7 +80,16 @@ func (m *Service) Update(ctx context.Context, sessionID, messageID string, msg a
 	if m.Outboxed() {
 		merged = m.Streams.StampMessage(sessionID, merged)
 	}
-	stored, err := m.transcriptStore.UpdateMessage(ctx, sessionID, messageID, merged)
+	var stored api.Message
+	if guard != nil {
+		if promoter, ok := m.transcriptStore.(store.GuardedMessagePromoter); ok {
+			stored, err = promoter.PromoteMessageIfCurrent(ctx, sessionID, messageID, merged, *guard)
+		} else {
+			stored, err = m.transcriptStore.UpdateMessage(ctx, sessionID, messageID, merged)
+		}
+	} else {
+		stored, err = m.transcriptStore.UpdateMessage(ctx, sessionID, messageID, merged)
+	}
 	if err != nil {
 		return err
 	}

@@ -157,6 +157,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	}
 	confReq := e.Boundary.actionConfineRequest(ctx, tc)
 	tc.Files.GrantedWriteRoots = append([]string(nil), confReq.GrantedWriteRoots...)
+	tc.Files.StandingWriteRoots = e.Boundary.standingWriteRoots(ctx, tc)
 	if socketPreflight != nil && socketPreflight.ReviewedApproval != nil {
 		tc.Files.ApprovedFileAccess = append(tc.Files.ApprovedFileAccess, socketPreflight.ReviewedApproval.FileAccess...)
 		tc.RecordCurrentActionReview(args, confReq, socketPreflight.ReviewedAction, socketPreflight.ReviewedApproval)
@@ -260,6 +261,7 @@ func (e *Executor) ReviewProgramCallCapabilities(
 	}
 	confReq := e.Boundary.actionConfineRequest(ctx, tc)
 	tc.Files.GrantedWriteRoots = append([]string(nil), confReq.GrantedWriteRoots...)
+	tc.Files.StandingWriteRoots = e.Boundary.standingWriteRoots(ctx, tc)
 	return ctx, args, tc, nil
 }
 
@@ -355,7 +357,7 @@ func (e *Executor) applyPreInvokePolicy(
 			return nil, fmt.Errorf("tool approval checkpoints not configured")
 		}
 		reviewedApproval := decision.Approval
-		runArgs, err := e.Approvals.awaitApproval(ctx, tool, args, *tc, reviewedApproval, confReq)
+		runArgs, err := e.Approvals.awaitApproval(ctx, tool, args, tc, reviewedApproval, confReq)
 		if err != nil {
 			return nil, err
 		}

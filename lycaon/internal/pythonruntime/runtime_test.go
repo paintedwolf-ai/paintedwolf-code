@@ -205,6 +205,7 @@ func TestWazeroRuntimeFreshInstantiationAndSettle(t *testing.T) {
 	rt, err := NewWazeroRuntime(ctx, RuntimeConfig{
 		WasmBytes:          wasmFreshCounterModule(),
 		EnforceImportAudit: true,
+		WorkspaceMount:     "/test-ws",
 		Clock:              clk,
 		Entropy:            NewDeterministicEntropy(42),
 	})
@@ -255,7 +256,7 @@ func TestWazeroRuntimeMemoryLimit(t *testing.T) {
 		{"growth inside the limit", wasmStartModule(1, slices.Concat(growOne, growOne, growOne)), false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rt, err := NewWazeroRuntime(ctx, RuntimeConfig{WasmBytes: tc.module, DefaultMemoryLimitPages: 4})
+			rt, err := NewWazeroRuntime(ctx, RuntimeConfig{WasmBytes: tc.module, WorkspaceMount: "/test-ws", DefaultMemoryLimitPages: 4})
 			testutil.FailErr(t, "new wazero runtime with memory limit", err)
 			defer rt.Close(ctx)
 			ws := &stubWorkspaceAdapter{}

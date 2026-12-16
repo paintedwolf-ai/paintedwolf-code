@@ -2,6 +2,7 @@ package sourceledger
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
+	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -35,10 +37,14 @@ func openLedgerOnDisk(t *testing.T) (*Store, context.Context, string) {
 // openDiskLedger also keeps the content dir so a second store can share it.
 func openDiskLedger(t *testing.T) diskLedger {
 	t.Helper()
+	cat, err := sensitivepath.Load(sensitivepath.Bundled())
+	testutil.FailErr(t, "load bundled sensitivepath", err)
+	releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 	sqlDB := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertProject(t, sqlDB, "p1")
 	root := t.TempDir()
-	_, err := sqlDB.ExecContext(t.Context(), `
+	_, err = sqlDB.ExecContext(t.Context(), `
 		INSERT INTO project_roots (id, project_id, path, label, is_primary, added_at, kind)
 		VALUES ('r1', 'p1', ?, 'root', 1, ?, 'attached')
 	`, root, timelayout.Format(time.Now().UTC()))
@@ -49,7 +55,7 @@ func openDiskLedger(t *testing.T) diskLedger {
 	// waits at its start for events on their way nor, closed and still owing a
 	// pass, waits out the settle period.
 	setWindowTimer(store.Commands, func() <-chan time.Time { return time.After(0) })
-	store.Commands.startUnprovenGrace, store.Commands.startQuietWait = 0, 0
+	store.Commands.startQuietWait = 0
 	return diskLedger{store: store, sqlDB: sqlDB, contentDir: contentDir, root: root}
 }
 
@@ -408,7 +414,7 @@ func TestInterruptedWindowsSettleWhenAFreshProcessOpensOne(t *testing.T) {
 	// A new process holds no memory of either window.
 	fresh := New(ledger.sqlDB, ledger.contentDir, Timing{})
 	setWindowTimer(fresh.Commands, func() <-chan time.Time { return time.After(0) })
-	fresh.Commands.startUnprovenGrace, fresh.Commands.startQuietWait = 0, 0
+	fresh.Commands.startQuietWait = 0
 	next, err := fresh.Commands.OpenCommandWindow(ctx, CommandWindowInput{
 		ProjectID: "p1", Roots: onDiskRoots(root), SessionID: "s2", Turn: 1,
 		ToolName: "command", CommandLine: "cargo build",

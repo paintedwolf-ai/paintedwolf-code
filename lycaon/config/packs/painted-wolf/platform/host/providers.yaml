@@ -39,6 +39,12 @@ model_thinking:
     always_on: true
     default_on: true
     controls: {state: supported, efforts: [low, medium, high, xhigh, max], default_effort: high}
+  - match: ["claude-sonnet-5-5", "claude-sonnet-5.5"]
+    style: adaptive
+    continuation_policy: require_fields
+    always_on: true
+    default_on: true
+    controls: {state: supported, efforts: [low, medium, high, xhigh, max], default_effort: high}
   - match: ["claude-sonnet-5"]
     style: adaptive
     continuation_policy: require_fields
@@ -130,14 +136,14 @@ model_thinking:
 # Cutoff rules are ordered; the first match wins.
 model_cutoff: []
 
-# Hold and cooldown after a provider slot stops serving. A slot closes on an
-# overload, on silence, and on an unreachable host: all three mean the next
-# request to that slot is not worth sending yet.
+# Capacity retry schedule and per-slot cooldown. All providers share the host
+# capacity retry window and backoff; per-provider profiles declare only the
+# status codes and wait headers their protocol uses.
 provider_capacity:
-  hold:
-    max_holds: 2
-    wait_ms: [20000, 20000]
-    max_wait_ms: 45000
+  retry:
+    window_ms: 300000
+    initial_backoff_ms: 2000
+    max_backoff_ms: 60000
   cooldown:
     overloaded_ms: 30000
     # Silence costs the whole response-header bound before we learn anything,
@@ -329,9 +335,6 @@ http_retry_profiles:
       statuses: [429, 500, 502, 504]
       wait_headers: [Retry-After, retry-after-ms]
       capacity:
-        max_retries: 2
-        max_wait_ms: 60000
-        backoff_ms: [2000, 8000]
         statuses: [503]
         wait_headers: [Retry-After, retry-after-ms]
   hosted-gateway:
@@ -344,9 +347,6 @@ http_retry_profiles:
       statuses: [429, 500, 502, 504]
       wait_headers: [x-ratelimit-reset, Retry-After, retry-after-ms]
       capacity:
-        max_retries: 2
-        max_wait_ms: 60000
-        backoff_ms: [2000, 8000]
         statuses: [503]
         wait_headers: [x-ratelimit-reset, Retry-After, retry-after-ms]
   hosted-adaptive-model:
@@ -362,9 +362,6 @@ http_retry_profiles:
       statuses: [429, 500, 502, 504]
       wait_headers: [x-ratelimit-reset, Retry-After, retry-after-ms]
       capacity:
-        max_retries: 2
-        max_wait_ms: 60000
-        backoff_ms: [2000, 8000]
         statuses: [503]
         wait_headers: [Retry-After]
   hosted-patient:
@@ -377,9 +374,6 @@ http_retry_profiles:
       statuses: [429, 500, 502, 504]
       wait_headers: [Retry-After, retry-after-ms]
       capacity:
-        max_retries: 2
-        max_wait_ms: 60000
-        backoff_ms: [2000, 8000]
         statuses: [503]
         wait_headers: [Retry-After, retry-after-ms]
   hosted-anthropic:
@@ -392,9 +386,6 @@ http_retry_profiles:
       statuses: [429, 500, 502, 504]
       wait_headers: [Retry-After]
       capacity:
-        max_retries: 2
-        max_wait_ms: 60000
-        backoff_ms: [2000, 8000]
         statuses: [503, 529]
         wait_headers: [Retry-After]
   hosted-request-timeout:
@@ -407,9 +398,6 @@ http_retry_profiles:
       statuses: [429, 408, 500, 502, 504]
       wait_headers: [retry-after-ms, Retry-After]
       capacity:
-        max_retries: 2
-        max_wait_ms: 60000
-        backoff_ms: [2000, 8000]
         statuses: [503]
         wait_headers: [retry-after-ms, Retry-After]
   local-runtime:
@@ -422,9 +410,6 @@ http_retry_profiles:
       statuses: [429]
       wait_headers: [Retry-After]
       capacity:
-        max_retries: 1
-        max_wait_ms: 5000
-        backoff_ms: [2000]
         statuses: [503]
         wait_headers: [Retry-After]
       # Retry startup failures and terminal responses with no usable output;
@@ -444,8 +429,8 @@ http_retry_profiles:
       statuses: [429]
       wait_headers: [Retry-After]
       capacity:
-        max_retries: 0
         statuses: [503]
+        wait_headers: [Retry-After]
 
 providers:
   - id: openai

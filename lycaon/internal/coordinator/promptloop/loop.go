@@ -71,6 +71,7 @@ type PromptRunResult struct {
 	Outcome              promptresult.Outcome
 	OutputTruncated      *promptresult.OutputTruncatedOutcome
 	CloseoutBlocked      *promptresult.CloseoutBlocked
+	Eligibility          *promptresult.EligibilityDisposition
 }
 
 type promptLoopSetup struct {
@@ -133,6 +134,11 @@ loop:
 		sentBeforeCall, err := l.Inbox.takeTurnInput(ctx, id, st, &userPrompt)
 		if err != nil {
 			return nil, err
+		}
+		if sentBeforeCall {
+			if err := l.retirePendingMidTurnNoteRepair(ctx, id, st); err != nil {
+				return nil, err
+			}
 		}
 		modeUpgraded := l.Context.observeModeUpgrade(sess, id, previous, authority.Mode, st.history)
 		if sentBeforeCall || !firstModelTurn || previous != authority.Mode || modeUpgraded {
@@ -231,21 +237,16 @@ loop:
 			l.Nudges.publishWorkerProgress(turnCtx, sess, st.workerJobID, st.progress().CompleteRound(completed, usage), true)
 			l.Nudges.maybeConsumptionNotice(turnCtx, sess, st.workerJobID, completed)
 		}
-		if sent, sendErr := l.Inbox.takeUserSend(turnCtx, id, st, &userPrompt); sendErr != nil {
+		if sent, sendErr := l.handleInterveningUserSend(turnCtx, id, st, &userPrompt, assistantMsg.Content, true); sendErr != nil {
 			return nil, sendErr
 		} else if sent {
-			if withdrawErr := l.Nudges.withdrawCoordinatorDraft(
-				context.WithoutCancel(turnCtx), id, st, assistantMsg.Content,
-			); withdrawErr != nil {
-				return nil, withdrawErr
-			}
 			continue
 		}
 		turnResult, err := l.processPromptLoopAssistantTurn(turnCtx, sess, id, in, step, maxIter, surfaceID, userPrompt, st, assistantMsg, completion)
 		if err != nil {
 			return nil, err
 		}
-		if sent, sendErr := l.Inbox.takeUserSend(turnCtx, id, st, &userPrompt); sendErr != nil {
+		if sent, sendErr := l.handleInterveningUserSend(turnCtx, id, st, &userPrompt, "", false); sendErr != nil {
 			return nil, sendErr
 		} else if sent {
 			continue
@@ -261,6 +262,32 @@ loop:
 
 	closeoutCtx := hostctx.WithRoundMode(ctx, id, sess.Mode)
 	return l.finalizePromptLoopRun(closeoutCtx, sess, id, profileID, userPrompt, maxIter, closeoutNudgeSent, loopExit, in, st)
+}
+
+// handleInterveningUserSend drains any queued user send that arrived during a
+// model or tool step, retiring any pending mid-turn note repair target and
+// optionally withdrawing an uncommitted coordinator draft.
+func (l *PromptLoop) handleInterveningUserSend(
+	ctx context.Context,
+	sessionID string,
+	st *promptLoopTurnState,
+	userPrompt *string,
+	draftContent string,
+	withdrawDraft bool,
+) (bool, error) {
+	sent, err := l.Inbox.takeUserSend(ctx, sessionID, st, userPrompt)
+	if err != nil || !sent {
+		return sent, err
+	}
+	if err := l.retirePendingMidTurnNoteRepair(ctx, sessionID, st); err != nil {
+		return false, err
+	}
+	if withdrawDraft {
+		if err := l.Nudges.withdrawCoordinatorDraft(context.WithoutCancel(ctx), sessionID, st, draftContent); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func (l *turnInbox) takeTurnInput(ctx context.Context, id string, st *promptLoopTurnState, userPrompt *string) (bool, error) {
@@ -332,6 +359,9 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 		return nil, err
 	}
 	setup.state.history = history
+	if err := l.reconcileMidTurnNoteRepairOnStart(ctx, setup.sess, setup.sessionID, setup.state); err != nil {
+		return nil, err
+	}
 	if guard.IsCoordinatorProfile(setup.profileID) && l.Closeout.Deps.CloseoutStallState != nil {
 		retained := l.Closeout.Deps.CloseoutStallState(ctx, setup.sessionID)
 		setup.state.closeoutRetry = closeoutRetryState{

@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/promptassembly"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -238,6 +239,8 @@ func (m *Service) ScheduleChunks(ctx context.Context, sess *api.Session) error {
 	return nil
 }
 
+// Wait blocks until in-flight baseline compaction passes finish. Callers that
+// require asynchronous continuation synthesis to settle use Runner.WaitContext.
 func (m *Service) Wait() {
 	if m != nil && m.Runner != nil {
 		m.Runner.Wait()
@@ -265,6 +268,14 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 		WorkingSetStartOrd:   activeWorkingSetStart(originals, activeTurnAllocation(m.compactionConfig(ctx, sess)), m.cutoffs.heldWorkingSet(sess.ID)),
 	}
 	info.ProviderID, info.Model = m.Model(ctx, sess)
+	if m.scratch != nil {
+		areasFor := projectroot.MemoizeSessionAreas(func(id string) projectroot.SessionAreas {
+			areas, _ := m.scratch.SessionAreasFor(ctx, id)
+			return areas
+		})
+		info.SessionAreas = areasFor(sess.ID)
+		info.AreasForSession = areasFor
+	}
 	if prior, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID); err == nil && ok {
 		current, err := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, prior.CoveredThroughOrd, prior.CoveredThroughID, prior.SourceSeq)
 		if err == nil && current {

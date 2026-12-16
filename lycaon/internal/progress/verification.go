@@ -49,6 +49,7 @@ type VerificationPredicate struct {
 type VerificationObservation struct {
 	InspectionNote string                `json:"inspection_note,omitempty"`
 	Mismatch       bool                  `json:"mismatch,omitempty"`
+	RefusalCode    string                `json:"refusal_code,omitempty"`
 	ReceiptID      string                `json:"receipt_id"`
 	Objective      VerificationObjective `json:"objective"`
 	Method         string                `json:"method"`
@@ -105,7 +106,7 @@ func (o VerificationObjective) Validate() error {
 
 func (o VerificationObjective) Evaluate(current VerificationArtifact, observed VerificationObservation) VerificationDecision {
 	d := VerificationDecision{Status: "unverified"}
-	if o.Validate() != nil || current != o.Artifact {
+	if o.Validate() != nil {
 		d.Reason = "unavailable_or_stale_subject"
 		return d
 	}
@@ -114,6 +115,15 @@ func (o VerificationObjective) Evaluate(current VerificationArtifact, observed V
 		return d
 	}
 	d.ReceiptID = observed.ReceiptID
+	if !observed.Executed && observed.RefusalCode != "" {
+		d.Reason = "blocked"
+		return d
+	}
+	if current != o.Artifact {
+		d.ReceiptID = ""
+		d.Reason = "unavailable_or_stale_subject"
+		return d
+	}
 	if observed.Method == "manual_inspection" {
 		d.Reason = "manual_inspection"
 		return d

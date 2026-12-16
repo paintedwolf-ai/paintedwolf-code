@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceref"
@@ -149,8 +150,12 @@ func (l *modelTurn) runAssistantStreamTurn(
 		return api.Message{}, nil, err
 	}
 	clearStream()
+	var areas projectroot.SessionAreas
+	if l.Deps.SessionAreasFor != nil {
+		areas = l.Deps.SessionAreasFor(ctx, sessionID)
+	}
 	promptAssistant, err := l.Projection.settleAssistantStreamTurn(
-		ctx, sessionID, st, assistantMsg, completion, tokens, outputID, modelIteration, sess != nil && !sess.IsWorkerChild(),
+		ctx, sessionID, st, assistantMsg, completion, tokens, outputID, modelIteration, sess != nil && !sess.IsWorkerChild(), areas,
 	)
 	if err != nil {
 		return api.Message{}, completion, withdrawFailedDraft(err)
@@ -172,9 +177,10 @@ func (l *turnProjection) settleAssistantStreamTurn(
 	outputID string,
 	iteration int,
 	coordinatorSpeaks bool,
+	areas projectroot.SessionAreas,
 ) (api.Message, error) {
 	assistantMsg.Content = completion.Content
-	assistantMsg.SourceContext = sourceref.Mentioned(completion.SourceContext, completion.Content)
+	assistantMsg.SourceContext = sourceref.MentionedWithAreas(completion.SourceContext, completion.Content, areas)
 	assistantMsg.ModelReasoning = completion.ModelReasoning()
 	assistantMsg.ToolCalls = sanitizeToolCallsForExecution(completion.ToolCalls)
 	if len(assistantMsg.ToolCalls) == 0 {
@@ -341,6 +347,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	if st != nil {
 		st.turnToolPlan = turn.ToolPlan
+		st.turnWorkerRoster = turn.WorkerRoster
 		if resolve := l.Tools.Deps.ProgramReach; resolve != nil {
 			reachCtx := ctx
 			if strings.TrimSpace(sessionID) != "" {
@@ -353,14 +360,26 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	// One id joins usage and completion records.
 	req.Debug.CallID = llmCallID
 	callProvider, callModel := l.resolveUsageMeta(sess, &modelcall.Completion{}) //nolint:contextcheck // pure registry lookup
-	defer beginTurnCallLedger(ctx, l.Deps.Cost, sess, llmCallID, callProvider, callModel)()
+	closeReceipt, receiptErr := beginTurnCallLedger(ctx, l.Deps.Cost, sess, llmCallID, callProvider, callModel)
+	if receiptErr != nil {
+		return nil, nil, receiptErr
+	}
+	defer closeReceipt()
 	proseFinish := st.proseTurn(sess, iterIndex, maxIter)
 	progressIterIndex := currentModelIteration(st, iterIndex) - 1
 	loopProgress := func() *api.CoordinatorLoopProgress {
 		return coordinatorLLMLoopProgress(profileID, surfaceID, l.Context.coordinatorSurfaceActivityLabel(surfaceID), hostTurn, progressIterIndex, maxIter, proseFinish)
 	}
-	ctx = attachStreamObservers(ctx, l, sess, sessionID, llmCallID, callProvider, callModel, isCoordinatorTurn, finishPreparing, loopProgress)
-	callFailed := l.streamCallFailedFunc(ctx, sess, sessionID, llmCallID, callProvider, callModel, isCoordinatorTurn, loopProgress)
+	ctx = providerretry.WithDeliveryBudget(ctx)
+	callStartedAt := time.Now().UTC()
+	ctx = attachStreamObservers(ctx, l, sess, sessionID, llmCallID, callProvider, callModel, callStartedAt, isCoordinatorTurn, finishPreparing, loopProgress)
+	var terminalErr error
+	callFailed := l.streamCallFailedFunc(ctx, sess, sessionID, llmCallID, callProvider, callModel, callStartedAt, isCoordinatorTurn, loopProgress, func() error {
+		if terminalErr != nil {
+			return terminalErr
+		}
+		return err
+	})
 	suppressCallFailed := false
 	// Publish one terminal event even after cancellation.
 	defer func() {
@@ -372,6 +391,12 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	req.EmptyResponseRecovery = l.emptyResponseRecovery(sess, req, st)
 	req = trainingcapture.Prepare(ctx, req, l.trainingCapturePolicy(ctx, sess, turnReader(st)))
 	req, sourceRequest := modelcall.CaptureSourceRequest(req)
+	if l.Deps.SessionAreasFor != nil {
+		areasFor := projectroot.MemoizeSessionAreas(func(id string) projectroot.SessionAreas {
+			return l.Deps.SessionAreasFor(ctx, id)
+		})
+		sourceRequest.WithSessionAreas(areasFor(sessionID), areasFor)
+	}
 	if st != nil {
 		st.output.recoveryAdmitted = false
 	}
@@ -379,6 +404,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	callProvider, callModel = collected.providerID, collected.model
 	trainingcapture.Observe(ctx, collected.completion, collectErr != nil, callProvider, callModel)
 	if collectErr != nil {
+		terminalErr = collectErr
 		if !overflowRecovered {
 			if tooSmall, ok := failure.AsProviderContextTooSmall(collectErr); ok && tooSmall != nil {
 				suppressCallFailed = true
@@ -422,33 +448,55 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		l.Deps.RecordCompactionTokenObservation(sessionID, callProvider, callModel, input, transcriptEstimate)
 	}
 	if proseFinish {
-		kept := retainOfferedToolCalls(nil, "", completion.ToolCalls, workerProseOfferedTools(sess))
-		if len(kept) == 0 && len(completion.ToolCalls) > 0 && strings.TrimSpace(completion.Content) == "" && allBookkeepingToolCalls(completion.ToolCalls) {
-			if retryComp, retryTokens, ok := l.retryProseFinishAfterBookkeeping(ctx, sess, client, req, onProgress, llmCallID, providerID, model); ok {
-				retryComp.SourceContext = sourceRequest.ForCompletion(retryComp)
-				if st != nil {
-					st.output.sourceContext = retryComp.SourceContext
-				}
-				completion = retryComp
-				tokens = retryTokens
-			}
+		completion, tokens, err = l.finalizeProseFinishCompletion(
+			ctx, sess, st, client, req, sourceRequest, onProgress, llmCallID, providerID, model, completion, tokens,
+		)
+		if err != nil {
+			return nil, nil, err
 		}
-		// Calls the final turn will not run are the model's miss, not a silent provider.
-		if len(kept) == 0 && len(completion.ToolCalls) > 0 && strings.TrimSpace(completion.Content) == "" {
-			return nil, nil, &ProseTurnToolCallError{ProviderID: providerID, Model: model, Tools: proseTurnToolNames(completion.ToolCalls), CloseoutReason: st.closeoutCauseTextOrEmpty()}
-		}
-		completion.ToolCalls = kept
 	}
 	// Empty completions fail before the terminal event.
 	if !modelcall.CompletionHasPayload(completion) {
 		return completion, nil, emptyOrTruncatedCompletionError(ctx, l, req, providerID, model, completion)
 	}
 	if isCoordinatorTurn {
-		l.publishLLMCallOK(ctx, sess, sessionID, llmCallID, providerID, model, completion.Usage,
+		writes := providerretry.RequestDeliveryBudget(ctx, nil).Writes()
+		l.publishLLMCallOK(ctx, sess, sessionID, llmCallID, providerID, model, callStartedAt, writes, completion.Usage,
 			coordinatorLLMLoopProgress(profileID, surfaceID, l.Context.coordinatorSurfaceActivityLabel(surfaceID), hostTurn, progressIterIndex, maxIter, proseFinish))
 	}
 	completion.ProviderID = providerID
 	completion.Model = model
+	return completion, tokens, nil
+}
+
+func (l *modelTurn) finalizeProseFinishCompletion(
+	ctx context.Context,
+	sess *api.Session,
+	st *promptLoopTurnState,
+	client modelcall.LLMClient,
+	req modelcall.CompletionRequest,
+	sourceRequest *modelcall.SourceRequestCapture,
+	onProgress func(*modelcall.Completion),
+	llmCallID, providerID, model string,
+	completion *modelcall.Completion,
+	tokens []string,
+) (*modelcall.Completion, []string, error) {
+	kept := retainOfferedToolCalls(nil, "", completion.ToolCalls, workerProseOfferedTools(sess))
+	if len(kept) == 0 && len(completion.ToolCalls) > 0 && strings.TrimSpace(completion.Content) == "" && allBookkeepingToolCalls(completion.ToolCalls) {
+		if retryComp, retryTokens, ok := l.retryProseFinishAfterBookkeeping(ctx, sess, client, req, onProgress, llmCallID, providerID, model); ok {
+			retryComp.SourceContext = sourceRequest.ForCompletion(retryComp)
+			if st != nil {
+				st.output.sourceContext = retryComp.SourceContext
+			}
+			completion = retryComp
+			tokens = retryTokens
+		}
+	}
+	// Distinguish unoffered tool calls from an empty completion.
+	if len(kept) == 0 && len(completion.ToolCalls) > 0 && strings.TrimSpace(completion.Content) == "" {
+		return nil, nil, &ProseTurnToolCallError{ProviderID: providerID, Model: model, Tools: proseTurnToolNames(completion.ToolCalls), CloseoutReason: st.closeoutCauseTextOrEmpty()}
+	}
+	completion.ToolCalls = kept
 	return completion, tokens, nil
 }
 
@@ -474,33 +522,36 @@ func (l *modelTurn) checkModelOutput(ctx context.Context, sess *api.Session, st 
 
 func (l *modelTurn) streamCallFailedFunc(
 	ctx context.Context, sess *api.Session, sessionID, llmCallID, callProvider, callModel string,
-	isCoordinatorTurn bool, loopProgress func() *api.CoordinatorLoopProgress,
+	callStartedAt time.Time, isCoordinatorTurn bool, loopProgress func() *api.CoordinatorLoopProgress,
+	causeFn func() error,
 ) func() {
 	return func() {
 		if isCoordinatorTurn {
-			l.publishLLMCallError(ctx, sess, sessionID, llmCallID, callProvider, callModel, loopProgress())
+			var causeErr error
+			if causeFn != nil {
+				causeErr = causeFn()
+			}
+			budget := providerretry.RequestDeliveryBudget(ctx, nil)
+			l.publishLLMCallError(ctx, sess, sessionID, llmCallID, callProvider, callModel, callStartedAt, budget, causeErr, loopProgress())
 		}
 	}
 }
 
-func beginTurnCallLedger(ctx context.Context, costDep any, sess *api.Session, llmCallID, callProvider, callModel string) func() {
-	ledger, ok := costDep.(cost.CallLedger)
-	if !ok {
-		return func() {}
-	}
-	if beginErr := ledger.BeginCall(ctx, cost.UsageEvent{
+func beginTurnCallLedger(ctx context.Context, costDep any, sess *api.Session, llmCallID, callProvider, callModel string) (func(), error) {
+	id, err := cost.OpenReceipt(ctx, costDep, cost.UsageEvent{
 		ID: llmCallID, SessionID: sess.ID, ParentSessionID: strings.TrimSpace(sess.ParentSessionID),
 		ProjectID: sess.ProjectID, ProviderID: callProvider, Model: callModel,
 		Caller: promptLoopUsageCaller(sess), StartedAt: time.Now().UTC(),
-	}); beginErr != nil {
-		slog.WarnContext(ctx, "open llm call receipt", "call_id", llmCallID, "error", beginErr)
-		return func() {}
+	})
+	ledger, ok := costDep.(cost.CallLedger)
+	if id == "" || !ok {
+		return func() {}, err
 	}
 	return func() {
 		if unknownErr := ledger.MarkCallUnknown(context.WithoutCancel(ctx), llmCallID); unknownErr != nil {
 			slog.WarnContext(context.WithoutCancel(ctx), "mark interrupted llm call unknown", "call_id", llmCallID, "error", unknownErr)
 		}
-	}
+	}, nil
 }
 
 func attachStreamObservers(
@@ -508,10 +559,12 @@ func attachStreamObservers(
 	l *modelTurn,
 	sess *api.Session,
 	sessionID, llmCallID, callProvider, callModel string,
+	callStartedAt time.Time,
 	isCoordinatorTurn bool,
 	finishPreparing func(),
 	loopProgress func() *api.CoordinatorLoopProgress,
 ) context.Context {
+	started := callStartedAt.UTC()
 	ctx = llm.WithDispatchObserver(ctx, func() {
 		if isCoordinatorTurn {
 			actionoutcome.Dispatch(ctx)
@@ -525,6 +578,27 @@ func attachStreamObservers(
 			Provider:        callProvider,
 			Model:           callModel,
 			Status:          api.LLMCallStatusActive,
+			StartedAt:       &started,
+			Writes:          providerretry.RequestDeliveryBudget(ctx, nil).Writes(),
+			CoordinatorLoop: loopProgress(),
+		})
+	})
+	ctx = providerretry.WithWaitObserver(ctx, func(w providerretry.WaitEvent) {
+		if l.Projection.Deps.Events == nil || !isCoordinatorTurn {
+			return
+		}
+		var phase api.LLMCallWaitPhase
+		if w.Phase == providerretry.WaitPhaseAwaitingResponse {
+			phase = api.LLMCallWaitPhaseAwaitingResponse
+		}
+		l.Projection.Deps.Events.PublishLLM(ctx, sessionProjectKey(sess), sessionID, api.LLMCallEvent{
+			CallID:          llmCallID,
+			Provider:        callProvider,
+			Model:           callModel,
+			Status:          api.LLMCallStatusActive,
+			WaitPhase:       phase,
+			StartedAt:       &started,
+			Writes:          w.Writes,
 			CoordinatorLoop: loopProgress(),
 		})
 	})
@@ -532,17 +606,31 @@ func attachStreamObservers(
 		if l.Projection.Deps.Events == nil || !isCoordinatorTurn {
 			return
 		}
+		var waitPhase api.LLMCallWaitPhase
+		if a.Reason == providerretry.RetryReasonCapacity || a.Reason == providerretry.RetryReasonCooldown {
+			waitPhase = api.LLMCallWaitPhaseCapacityBackoff
+		}
+		var nextRetryAt *time.Time
+		if !a.NextRetryAt.IsZero() {
+			t := a.NextRetryAt.UTC()
+			nextRetryAt = &t
+		}
 		l.Projection.Deps.Events.PublishLLM(ctx, sessionProjectKey(sess), sessionID, api.LLMCallEvent{
-			CallID:          llmCallID,
-			Provider:        callProvider,
-			Model:           callModel,
-			Status:          api.LLMCallStatusActive,
-			Attempt:         a.Attempt,
-			MaxAttempts:     a.MaxAttempts,
-			RetryWaitMs:     a.Wait.Milliseconds(),
-			RetryReason:     api.LLMRetryReason(a.Reason),
-			SilenceMs:       a.Silence.Milliseconds(),
-			CoordinatorLoop: loopProgress(),
+			CallID:           llmCallID,
+			Provider:         callProvider,
+			Model:            callModel,
+			Status:           api.LLMCallStatusActive,
+			WaitPhase:        waitPhase,
+			StartedAt:        &started,
+			NextRetryAt:      nextRetryAt,
+			Writes:           a.Delivery.Writes,
+			ScheduledAttempt: a.Attempt,
+			Attempt:          a.Attempt,
+			MaxAttempts:      a.MaxAttempts,
+			RetryWaitMs:      a.Wait.Milliseconds(),
+			RetryReason:      api.LLMRetryReason(a.Reason),
+			SilenceMs:        a.Silence.Milliseconds(),
+			CoordinatorLoop:  loopProgress(),
 		})
 	})
 }
@@ -575,13 +663,23 @@ func (l *modelTurn) collectPromptStream(
 	}
 	streamCtx, cancelStall := context.WithCancelCause(streamCtx)
 	defer cancelStall(nil)
+	streamCtx = providerretry.WithDeliveryBudget(streamCtx)
 
 	ch, err := client.Stream(streamCtx, req)
 	if ctx.Err() != nil {
 		err = context.Cause(ctx)
 	}
 	if err != nil {
-		l.voidCostReceipt(context.WithoutCancel(ctx), callID)
+		// Never claim zero cost when a written request is currently unanswered
+		// (header timeout or cancellation after write). Answered rejections
+		// (definite 503/refusal) still void the receipt cleanly.
+		silent, isSilent := failure.AsProviderSilent(err)
+		unanswered := providerretry.RequestDeliveryBudget(streamCtx, nil).HasUnansweredWrite()
+		if (isSilent && silent.Uncertain()) || unanswered {
+			l.markCostReceiptUnknown(context.WithoutCancel(ctx), callID)
+		} else {
+			l.voidCostReceipt(context.WithoutCancel(ctx), callID)
+		}
 		return result, err
 	}
 	ch = modelcall.GuardStreamStall(streamCtx, ch, stall, func() { cancelStall(modelcall.ErrStreamStall) })

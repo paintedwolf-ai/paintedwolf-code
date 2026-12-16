@@ -1,0 +1,20 @@
+spec_version: "1.0"
+id: MID_TURN_NOTE_REPAIR_PUBLISHED
+kind: invariant
+on: coordinator.mid_turn_note
+selector: {}
+requires_facts: [paintedwolf.reject_observation]
+when: paintedwolf.reject_observation == "mid_turn_note_repair_published"
+effect: warn
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:mid_turn_note
+message: Corrected mid-turn note published.
+what: 'Your corrected mid-turn update has been published to the user.'
+cause: 'The [repair-note] control matched the pending draft and all citations resolved against its pre-dispatch evidence boundary.'
+why: 'The original tool receipts remain intact; no tools were re-run.'
+fix: 'Continue normal work from the recorded results.'
+instead: 'Branch on Code MID_TURN_NOTE_REPAIR_PUBLISHED; continue from the recorded results'
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      session_role: 'coordinator'

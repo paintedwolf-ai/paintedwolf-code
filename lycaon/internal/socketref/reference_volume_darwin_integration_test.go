@@ -21,14 +21,14 @@ import (
 func TestRetainedSocketAcrossActualMountedVolumes(t *testing.T) {
 	root := endpointFixtureRoot(t)
 	image := filepath.Join(t.TempDir(), "service-volume.sparseimage")
-	run := func(args ...string) {
+	run := func(op string, args ...string) {
 		t.Helper()
-		output, err := exec.CommandContext(t.Context(), "/usr/bin/hdiutil", args...).CombinedOutput()
+		output, err := exec.CommandContext(t.Context(), "/usr/bin/hdiutil", append([]string{op}, args...)...).CombinedOutput()
 		if err != nil {
-			t.Fatalf("prepare owned service volume: %v: %s", err, output)
+			t.Fatalf("prepare owned service volume (hdiutil %s): %v: %s", op, err, output)
 		}
 	}
-	run("create", "-quiet", "-size", "128m", "-fs", "APFS", "-type", "SPARSE", "-volname", "Painted Wolf socket fixture", image)
+	run("create", "-size", "128m", "-fs", "APFS", "-type", "SPARSE", "-volname", "Painted Wolf socket fixture", image)
 	mount := filepath.Join(root, "volume")
 	testutil.FailErr(t, "create owned volume mountpoint", os.Mkdir(mount, 0700))
 	var original unix.Stat_t
@@ -45,7 +45,7 @@ func TestRetainedSocketAcrossActualMountedVolumes(t *testing.T) {
 			t.Errorf("detach owned socket fixture volume: %v: %s", err, output)
 		}
 	})
-	run("attach", "-quiet", "-nobrowse", "-mountpoint", mount, image)
+	run("attach", "-nobrowse", "-mountpoint", mount, image)
 	var mounted unix.Stat_t
 	testutil.FailErr(t, "inspect attached service volume", unix.Stat(mount, &mounted))
 	if mounted.Dev == original.Dev {

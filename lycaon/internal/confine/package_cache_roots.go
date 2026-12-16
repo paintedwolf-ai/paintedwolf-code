@@ -9,6 +9,14 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
+// platformRootLayout declares platform user cache and state roots once per OS
+// so confinement defaults and outside-observation exclusions share one
+// authoritative definition without altering OS write permissions.
+type platformRootLayout struct {
+	Cache []string
+	State []string
+}
+
 // packageCacheHomeRelRoots are home-relative package stores allowed as default
 // write roots. Each names the store, not the tool home, because install and bin
 // directories execute outside the sandbox.
@@ -17,6 +25,28 @@ var packageCacheHomeRelRoots = []string{
 	".npm/_cacache",
 	".cargo/registry",
 	".cargo/git",
+}
+
+// packageCacheDataRelRoots are narrow package stores below the effective user
+// data directory. Shared across all platforms for both default write roots and
+// outside-observation exclusions without granting the parent data directory.
+var packageCacheDataRelRoots = []string{
+	"pnpm/store",
+	"NuGet/http-cache",
+	"NuGet/plugin-cache",
+}
+
+// packageCacheDataRootsUnder returns the narrow package store paths under base
+// when base is an absolute directory path. It never returns base itself.
+func packageCacheDataRootsUnder(base string) []string {
+	if !filepath.IsAbs(base) {
+		return nil
+	}
+	roots := make([]string, 0, len(packageCacheDataRelRoots))
+	for _, rel := range packageCacheDataRelRoots {
+		roots = append(roots, filepath.Join(base, rel))
+	}
+	return roots
 }
 
 // toolchainStateRoots are state directories a toolchain writes on every run
@@ -92,4 +122,32 @@ func (r *FilesystemRules) closeTemporaryCacheOverlap(c Confinement, roots []stri
 		}
 		r.add(fsRule{op: opWrite, matches: []fsMatch{{subpath: location, except: except, layer: FloorOutsideWriteRoots}}})
 	}
+}
+
+// OutsideObservationExcludedRoots returns host-defined roots excluded from
+// outside-project recording and directory observation: key material,
+// credential stores, configured read-deny roots, platform cache/state stores,
+// toolchain state, and environment write roots.
+func OutsideObservationExcludedRoots() []string {
+	home, _ := os.UserHomeDir()
+	layout := platformRoots(home)
+	var roots []string
+	roots = append(roots, KeyMaterialWritePaths()...)
+	roots = append(roots, KeyMaterialReadDenyPaths()...)
+	roots = append(roots, CredentialStorePaths()...)
+	if !secretReadDenyDisabled() {
+		roots = append(roots, configuredReadDenyRoots()...)
+	}
+	roots = append(roots, platformPackageCacheDataRoots(home)...)
+	roots = append(roots, layout.Cache...)
+	roots = append(roots, layout.State...)
+	for _, rel := range packageCacheHomeRelRoots {
+		roots = append(roots, packageCacheHomePath(home, rel))
+	}
+	if userCache := strings.TrimSpace(platformUserCache()); filepath.IsAbs(userCache) {
+		roots = append(roots, userCache)
+	}
+	roots = append(roots, toolchainStateRoots()...)
+	roots = append(roots, environmentWriteRoots()...)
+	return roots
 }

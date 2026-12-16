@@ -715,6 +715,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     scratch_name TEXT NOT NULL DEFAULT '' CHECK (
         scratch_name = '' OR (length(scratch_name) = 10 AND scratch_name NOT GLOB '*[^a-z2-7]*')
     ),
+    worker_generation INTEGER NOT NULL DEFAULT 0 CHECK (worker_generation >= 0),
     CHECK (
         (provider_id IS NULL AND model IS NULL) OR
         (provider_id IS NOT NULL AND model IS NOT NULL AND
@@ -5112,6 +5113,153 @@ CREATE INDEX idx_worker_operations_session ON worker_operations(session_id);
 CREATE TRIGGER worker_operations_immutable BEFORE UPDATE ON worker_operations
 BEGIN SELECT RAISE(ABORT, 'operation receipts are immutable'); END;
 
+-- Durable monotonic worker generation triggers on sessions.worker_generation.
+-- All triggers are UPDATE-only so no trigger inserts rows into any table.
+CREATE TRIGGER worker_parent_gen_jobs_insert AFTER INSERT ON worker_jobs
+WHEN NEW.parent_session_id IS NOT NULL AND NEW.parent_session_id != ''
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = NEW.parent_session_id;
+END;
+
+CREATE TRIGGER worker_parent_gen_jobs_update AFTER UPDATE OF status, merge_status, child_session_id, parent_session_id ON worker_jobs
+WHEN OLD.status IS NOT NEW.status
+  OR OLD.merge_status IS NOT NEW.merge_status
+  OR OLD.child_session_id IS NOT NEW.child_session_id
+  OR OLD.parent_session_id IS NOT NEW.parent_session_id
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = NEW.parent_session_id
+      AND NEW.parent_session_id IS NOT NULL AND NEW.parent_session_id != '';
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = OLD.parent_session_id
+      AND OLD.parent_session_id IS NOT NULL AND OLD.parent_session_id != ''
+      AND OLD.parent_session_id IS NOT NEW.parent_session_id;
+END;
+
+CREATE TRIGGER worker_parent_gen_jobs_delete AFTER DELETE ON worker_jobs
+WHEN OLD.parent_session_id IS NOT NULL AND OLD.parent_session_id != ''
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = OLD.parent_session_id;
+END;
+
+CREATE TRIGGER worker_parent_gen_results_insert AFTER INSERT ON worker_results
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = NEW.worker_job_id);
+END;
+
+CREATE TRIGGER worker_parent_gen_deliveries_insert AFTER INSERT ON worker_outcome_deliveries
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = NEW.worker_job_id);
+END;
+
+CREATE TRIGGER worker_parent_gen_deliveries_delete AFTER DELETE ON worker_outcome_deliveries
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = OLD.worker_job_id);
+END;
+
+CREATE TRIGGER worker_parent_gen_decisions_insert AFTER INSERT ON worker_decisions
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = NEW.job_id);
+END;
+
+CREATE TRIGGER worker_parent_gen_decisions_update AFTER UPDATE OF job_id, decision_json ON worker_decisions
+WHEN OLD.job_id IS NOT NEW.job_id OR OLD.decision_json IS NOT NEW.decision_json
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = NEW.job_id);
+END;
+
+CREATE TRIGGER worker_parent_gen_decisions_delete AFTER DELETE ON worker_decisions
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = OLD.job_id);
+END;
+
+CREATE TRIGGER worker_parent_gen_workers_insert AFTER INSERT ON workers
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = NEW.session_id;
+END;
+
+CREATE TRIGGER worker_parent_gen_workers_update AFTER UPDATE OF closed_at, child_session_id ON workers
+WHEN OLD.closed_at IS NOT NEW.closed_at OR OLD.child_session_id IS NOT NEW.child_session_id
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = NEW.session_id;
+END;
+
+CREATE TRIGGER worker_parent_gen_rounds_insert AFTER INSERT ON worker_rounds
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = (SELECT w.session_id FROM workers w WHERE w.id = NEW.worker_id);
+END;
+
+CREATE TRIGGER worker_parent_gen_rounds_update AFTER UPDATE OF settled_at, checkpoint_id ON worker_rounds
+WHEN OLD.settled_at IS NOT NEW.settled_at OR OLD.checkpoint_id IS NOT NEW.checkpoint_id
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = (SELECT w.session_id FROM workers w WHERE w.id = NEW.worker_id);
+END;
+
+CREATE TRIGGER worker_parent_gen_dispositions_insert AFTER INSERT ON worker_result_dispositions
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = (SELECT w.session_id FROM workers w WHERE w.id = NEW.worker_id);
+END;
+
+CREATE TRIGGER worker_parent_gen_dispositions_update AFTER UPDATE OF accounted_at, change_state ON worker_result_dispositions
+WHEN OLD.accounted_at IS NOT NEW.accounted_at OR OLD.change_state IS NOT NEW.change_state
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = (SELECT w.session_id FROM workers w WHERE w.id = NEW.worker_id);
+END;
+
+CREATE TRIGGER worker_parent_gen_dependencies_insert AFTER INSERT ON worker_dependencies
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = (SELECT w.session_id FROM workers w WHERE w.id = NEW.worker_id);
+END;
+
+CREATE TRIGGER worker_parent_gen_dependencies_delete AFTER DELETE ON worker_dependencies
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = (SELECT w.session_id FROM workers w WHERE w.id = OLD.worker_id);
+END;
+
+CREATE TRIGGER worker_parent_gen_prerequisites_insert AFTER INSERT ON worker_prerequisites
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = NEW.worker_job_id);
+END;
+
+CREATE TRIGGER worker_parent_gen_prerequisites_delete AFTER DELETE ON worker_prerequisites
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = (SELECT j.parent_session_id FROM worker_jobs j WHERE j.id = OLD.worker_job_id);
+END;
+
+CREATE TRIGGER worker_parent_gen_checkpoints_insert AFTER INSERT ON checkpoints
+WHEN NEW.status = 'pending'
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = (SELECT s.parent_session_id FROM sessions s WHERE s.id = NEW.session_id)
+      AND id IS NOT NULL;
+END;
+
+CREATE TRIGGER worker_parent_gen_checkpoints_update AFTER UPDATE OF status ON checkpoints
+WHEN OLD.status IS NOT NEW.status AND (OLD.status = 'pending' OR NEW.status = 'pending')
+BEGIN
+    UPDATE sessions SET worker_generation = worker_generation + 1
+    WHERE id = (SELECT s.parent_session_id FROM sessions s WHERE s.id = NEW.session_id)
+      AND id IS NOT NULL;
+END;
+
 -- Command evidence settlement precedes publication of retained output.
 CREATE TABLE invocation_program_publications (
     program_id TEXT PRIMARY KEY REFERENCES invocation_programs(id) ON DELETE CASCADE,
@@ -5165,7 +5313,7 @@ CREATE TABLE watch_registrations (
     repeat INTEGER NOT NULL DEFAULT 0 CHECK (repeat IN (0,1)),
     expires_at TEXT,
     state TEXT NOT NULL CHECK (state IN ('live','terminal','enabled','paused','disabled','completed')),
-    state_reason TEXT CHECK (state_reason IS NULL OR state_reason IN ('person','consecutive_failures','target_unavailable','owner_access_revoked')),
+    state_reason TEXT CHECK (state_reason IS NULL OR state_reason IN ('person','consecutive_failures','target_unavailable','source_unavailable','owner_access_revoked')),
     terminal_outcome TEXT CHECK (terminal_outcome IS NULL OR terminal_outcome IN ('completed','expired','canceled','source_lost','kept','dismissed')),
     slot_released INTEGER NOT NULL DEFAULT 0 CHECK (slot_released IN (0,1)),
     match_seq INTEGER NOT NULL DEFAULT 0 CHECK (match_seq >= 0),
@@ -5213,7 +5361,9 @@ CREATE TABLE standing_watch_settings (
     model_id TEXT NOT NULL DEFAULT '',
     run_spend_limit_usd REAL NOT NULL DEFAULT 2.00 CHECK (run_spend_limit_usd >= 0.10 AND run_spend_limit_usd <= 100.00),
     allow_unpriced INTEGER NOT NULL DEFAULT 0 CHECK (allow_unpriced IN (0,1)),
-    daily_run_cap INTEGER NOT NULL DEFAULT 24 CHECK (daily_run_cap >= 1 AND daily_run_cap <= 96),
+    billing_start_ns INTEGER NOT NULL DEFAULT 0,
+    billing_reset_ns INTEGER NOT NULL DEFAULT 0,
+    daily_run_cap INTEGER NOT NULL DEFAULT 8 CHECK (daily_run_cap >= 1 AND daily_run_cap <= 96),
     time_zone TEXT NOT NULL CHECK (time_zone != ''),
     interval_anchor TEXT NOT NULL,
     consecutive_failures INTEGER NOT NULL DEFAULT 0 CHECK (consecutive_failures >= 0),
@@ -5226,9 +5376,19 @@ CREATE TABLE standing_watch_settings (
 
 CREATE INDEX idx_standing_watch_settings_project_fk ON standing_watch_settings(project_id);
 
+CREATE TABLE watch_project_sequences (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    sequence INTEGER NOT NULL CHECK (sequence > 0)
+) STRICT;
+
 CREATE TABLE watch_runs (
+    sequence INTEGER NOT NULL DEFAULT 0 CHECK (sequence >= 0),
+    watch_name TEXT NOT NULL DEFAULT '',
     run_id TEXT PRIMARY KEY,
-    watch_id TEXT NOT NULL REFERENCES watch_registrations(watch_id) ON DELETE CASCADE,
+    watch_id TEXT NOT NULL,
+    billing_start_ns INTEGER,
+    created_session_id TEXT,
+    checkpoint_id TEXT,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     run_key TEXT NOT NULL UNIQUE CHECK (run_key != ''),
     status TEXT NOT NULL CHECK (status IN (
@@ -5236,6 +5396,9 @@ CREATE TABLE watch_runs (
         'fenced','canceled','skipped_overlap','skipped_unchanged','skipped_daily_cap',
         'skipped_busy','missed'
     )),
+    config_generation INTEGER NOT NULL DEFAULT 1 CHECK (config_generation > 0),
+    execution_json TEXT CHECK (execution_json IS NULL OR json_valid(execution_json)),
+    reserved_at TEXT,
     scheduled_for TEXT NOT NULL,
     session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
     missed_count INTEGER NOT NULL DEFAULT 0 CHECK (missed_count >= 0),
@@ -5249,9 +5412,79 @@ CREATE TABLE watch_runs (
     ended_at TEXT
 ) STRICT;
 
-CREATE INDEX idx_watch_runs_watch_fk ON watch_runs(watch_id, created_at DESC);
+CREATE UNIQUE INDEX idx_watch_runs_active_watch ON watch_runs(watch_id)
+    WHERE reserved_at IS NOT NULL OR status IN ('running','waiting_for_owner');
+CREATE UNIQUE INDEX idx_watch_runs_active_session ON watch_runs(session_id)
+    WHERE session_id IS NOT NULL AND (reserved_at IS NOT NULL OR status IN ('running','waiting_for_owner'));
+CREATE INDEX idx_watch_runs_watch_fk ON watch_runs(watch_id, rtrim(scheduled_for,'Z') || '!' || rtrim(created_at,'Z') || '!' || run_id DESC);
+CREATE INDEX idx_watch_runs_project_ended ON watch_runs(project_id, rtrim(ended_at,'Z')) WHERE ended_at IS NOT NULL;
 CREATE INDEX idx_watch_runs_project_status ON watch_runs(project_id, status, scheduled_for);
 CREATE INDEX idx_watch_runs_session_fk ON watch_runs(session_id) WHERE session_id IS NOT NULL;
+
+CREATE TABLE watch_run_workers (
+    job_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES watch_runs(run_id) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX idx_watch_run_workers_run_fk ON watch_run_workers(run_id);
+
+CREATE INDEX idx_watch_runs_day ON watch_runs(watch_id, billing_start_ns);
+
+-- Bind a call once, before provider I/O. Reusing the chat or worker for a
+-- later run must not move a delayed receipt to that run. Retention may
+-- compact the original receipt before a long-lived checkpoint resumes.
+CREATE TABLE watch_run_charges (
+    call_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES watch_runs(run_id) ON DELETE CASCADE,
+    estimated_nano_usd INTEGER NOT NULL,
+    missing INTEGER NOT NULL CHECK (missing IN (0,1))
+) STRICT;
+CREATE INDEX idx_watch_run_charges_run_fk ON watch_run_charges(run_id);
+
+CREATE VIEW watch_billable_sessions AS
+SELECT s.id AS session_id, r.run_id
+FROM sessions s JOIN watch_runs r ON s.root_session_id = r.session_id
+WHERE r.status IN ('running','waiting_for_owner') AND (
+    s.id = r.session_id OR EXISTS (
+        SELECT 1 FROM worker_jobs j JOIN watch_run_workers w ON j.id = w.job_id
+        WHERE j.child_session_id = s.id AND j.status IN ('running','waiting') AND w.run_id = r.run_id
+    )
+);
+
+CREATE VIEW watch_call_estimates AS
+SELECT id, CASE WHEN no_charge = 1 THEN 0 ELSE COALESCE(estimated_nano_usd, 0) END AS amount,
+    (no_charge = 0 AND status != 'started' AND
+     (status = 'unknown' OR unpriced = 1 OR unpriced_tokens > 0 OR unpriced_cache_tokens > 0
+      OR estimated_nano_usd IS NULL OR usage_source = 'provider_partial')) AS missing
+FROM llm_calls;
+
+CREATE TRIGGER watch_charge_started AFTER INSERT ON llm_calls
+BEGIN
+    INSERT INTO watch_run_charges(call_id, run_id, estimated_nano_usd, missing)
+    SELECT NEW.id, s.run_id, c.amount, c.missing
+    FROM watch_billable_sessions s JOIN watch_call_estimates c ON c.id = NEW.id
+    WHERE s.session_id = NEW.session_id
+    ON CONFLICT(call_id) DO NOTHING;
+END;
+
+CREATE TRIGGER watch_charge_reported AFTER UPDATE ON llm_calls
+BEGIN
+    UPDATE watch_run_charges SET (estimated_nano_usd, missing) =
+        (SELECT amount, missing FROM watch_call_estimates WHERE id = NEW.id)
+    WHERE call_id = NEW.id;
+END;
+
+CREATE TRIGGER watch_charge_void AFTER DELETE ON llm_calls WHEN OLD.status = 'started'
+BEGIN
+    DELETE FROM watch_run_charges WHERE call_id = OLD.id;
+END;
+
+CREATE TABLE watch_run_invocations (
+    session_id TEXT NOT NULL,
+    tool_call_id TEXT NOT NULL,
+    run_id TEXT NOT NULL REFERENCES watch_runs(run_id) ON DELETE CASCADE,
+    PRIMARY KEY (session_id, tool_call_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX idx_watch_run_invocations_run_fk ON watch_run_invocations(run_id);
 
 CREATE TABLE standing_watch_chat_provenance (
     session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
@@ -5441,3 +5674,89 @@ CREATE TABLE IF NOT EXISTS python_receipts (
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_python_receipts_session_id ON python_receipts(session_id);
+
+CREATE TABLE invocation_program_objectives (
+    program_id TEXT PRIMARY KEY REFERENCES invocation_programs(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    root_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    turn_id TEXT NOT NULL,
+    objective_id TEXT NOT NULL,
+    tool_call_id TEXT NOT NULL,
+    tool_name TEXT NOT NULL CHECK (tool_name IN ('command','verify')),
+    run_disposition TEXT NOT NULL CHECK (run_disposition IN ('exact','related')),
+    artifact_kind TEXT NOT NULL,
+    artifact_identity TEXT NOT NULL,
+    artifact_version TEXT NOT NULL,
+    predicate_kind TEXT NOT NULL,
+    predicate_checker TEXT NOT NULL DEFAULT '',
+    predicate_selector TEXT NOT NULL DEFAULT '',
+    predicate_expected TEXT NOT NULL DEFAULT '',
+    display_name TEXT NOT NULL DEFAULT '',
+    declared_at TEXT NOT NULL,
+    admitted_at TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX idx_invocation_program_objectives_session
+    ON invocation_program_objectives(session_id, objective_id);
+
+CREATE INDEX idx_invocation_program_objectives_root
+    ON invocation_program_objectives(root_session_id, objective_id);
+
+CREATE TABLE verification_settlements (
+    program_id TEXT NOT NULL,
+    terminal_occurrence_id TEXT NOT NULL,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    root_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    turn_id TEXT NOT NULL DEFAULT '',
+    objective_id TEXT NOT NULL DEFAULT '',
+    tool_call_id TEXT NOT NULL DEFAULT '',
+    child_receipt_id TEXT NOT NULL DEFAULT '',
+    run_disposition TEXT NOT NULL CHECK (run_disposition IN ('exact','related','configured_project_check','observation')),
+    execution_state TEXT NOT NULL CHECK (execution_state IN ('unstarted','running','executed','unknown')),
+    observed_verdict TEXT NOT NULL DEFAULT '' CHECK (observed_verdict IN ('','passed','failed','unverifiable','skipped')),
+    objective_decision TEXT NOT NULL DEFAULT '' CHECK (objective_decision IN ('','verified','failed','unverified','skipped')),
+    exit_code INTEGER,
+    assertion_satisfied INTEGER CHECK (assertion_satisfied IS NULL OR assertion_satisfied IN (0,1)),
+    source_revision TEXT NOT NULL DEFAULT '',
+    source_root_digest TEXT NOT NULL DEFAULT '',
+    subject TEXT NOT NULL DEFAULT '',
+    detail_ref TEXT NOT NULL DEFAULT '',
+    refusal_code TEXT NOT NULL DEFAULT '',
+    display_name TEXT NOT NULL DEFAULT '',
+    settled_at TEXT NOT NULL,
+    PRIMARY KEY (program_id, terminal_occurrence_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX idx_verification_settlements_session
+    ON verification_settlements(session_id, settled_at);
+
+CREATE INDEX idx_verification_settlements_root
+    ON verification_settlements(root_session_id, settled_at);
+
+CREATE INDEX idx_verification_settlements_objective
+    ON verification_settlements(root_session_id, objective_id, settled_at);
+
+CREATE TABLE IF NOT EXISTS mid_turn_note_repairs (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    carrier_id TEXT NOT NULL CHECK (carrier_id != ''),
+    draft_revision INTEGER NOT NULL CHECK (draft_revision >= 1),
+    intent_id TEXT NOT NULL DEFAULT '',
+    token TEXT NOT NULL CHECK (token != ''),
+    surface_id TEXT NOT NULL DEFAULT '',
+    screened_draft_ref TEXT NOT NULL DEFAULT '',
+    screened_draft_text TEXT NOT NULL DEFAULT '',
+    evidence_boundary_json TEXT NOT NULL CHECK (json_valid(evidence_boundary_json)),
+    status TEXT NOT NULL CHECK (status IN ('pending', 'published', 'exhausted', 'retired')),
+    published_note_id TEXT NOT NULL DEFAULT '',
+    published_content_sha256 TEXT NOT NULL DEFAULT '',
+    accepted_body_sha256 TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (session_id, carrier_id, draft_revision)
+) STRICT, WITHOUT ROWID;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mid_turn_note_repairs_session_token
+    ON mid_turn_note_repairs(session_id, token);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mid_turn_note_repairs_pending
+    ON mid_turn_note_repairs(session_id) WHERE status = 'pending';

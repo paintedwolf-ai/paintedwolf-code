@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/grounding"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/workerplan"
@@ -146,15 +147,24 @@ func (m *Service) PlanCloseout(ctx context.Context, sess *api.Session, workersId
 }
 
 // AssertCompletion also covers host-assembled and forced closeouts.
+// It requires a positive known worker reading; unknown reads never bypass
+// idle-only completion gates.
 func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session) error {
 	if m == nil || sess == nil || sess.IsWorkerChild() {
 		return nil
 	}
-	implState := m.state.ForSession(ctx, sess)
+	decision, implState := m.evaluateFinishEligibility(ctx, sess, nil, "", nil)
+	if decision.Status == promptresult.EligibilityStatusUnknown || implState.WorkerReadUnknown {
+		cause := guidance.ErrCloseoutStopped
+		if decision.Inputs.Unknown != nil {
+			cause = errors.Join(cause, decision.Inputs.Unknown)
+		}
+		return guidance.NewRefusal("", cause.Error()).WithCause(cause)
+	}
 	if reject, blocked := m.PendingOverlays(ctx, sess, implState, false); blocked {
 		return reject
 	}
-	idle := implState.WorkersInFlight == 0
+	idle := decision.WorkersIdleForCloseout()
 	if reject, blocked := m.PlanCloseout(ctx, sess, idle, false); blocked {
 		return reject
 	}

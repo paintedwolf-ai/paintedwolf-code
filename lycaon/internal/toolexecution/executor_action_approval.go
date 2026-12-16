@@ -13,16 +13,18 @@ import (
 	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func (e *Approvals) awaitApproval(
 	ctx context.Context,
 	tool string,
 	args map[string]any,
-	tc tools.ToolContext,
+	tcPtr *tools.ToolContext,
 	approvalResult *hitl.ApprovalResult,
 	confReq confine.Request,
 ) (map[string]any, error) {
+	tc := *tcPtr
 	action := hitl.ProposedAction{
 		Mutations: hitl.ActionMutations{
 			AgentPolicy: policyWriteTargets(confReq, tc.ActiveRootPath()),
@@ -86,15 +88,33 @@ func (e *Approvals) awaitApproval(
 	} else if tool == "command" || tool == "verify" || tool == "terminal_open" {
 		action.Presentation.Command = commandsurface.PrimaryCommandLine(args, nil)
 	} else if tool == "python" {
-		if script, _ := args["script"].(string); strings.TrimSpace(script) != "" {
-			if abs, err := tools.ApprovalFolderVariablePath(tc, script); err == nil && abs != "" {
-				action.Presentation.Command = abs
-			} else {
-				action.Presentation.Command = script
+		rawCwd, _ := args["cwd"].(string)
+		script, _ := args["script"].(string)
+		mod, _ := args["module"].(string)
+		isHelpOrPip := strings.TrimSpace(mod) == "pip" || strings.TrimSpace(mod) == "portablepython.help"
+		layout := projectpaths.BuildPythonLayout(tc, tc.Source.ReadOnly || tc.Source.AskMode)
+		var boundInv projectpaths.PythonBoundInvocation
+		if projectpaths.PythonRequiresCWDBinding(rawCwd, script, isHelpOrPip) {
+			boundCwd, cwdErr := projectpaths.BindPythonCWD(ctx, tc, layout, rawCwd)
+			if cwdErr != nil {
+				return nil, cwdErr
 			}
-		} else if mod, _ := args["module"].(string); strings.TrimSpace(mod) != "" {
+			boundInv.CWD = boundCwd
+			boundInv.HasCWD = true
+			if script != "" {
+				boundScript, scriptErr := projectpaths.BindPythonScript(ctx, tc, layout, boundCwd, script)
+				if scriptErr != nil {
+					return nil, scriptErr
+				}
+				boundInv.Script = boundScript
+				boundInv.HasScript = true
+				action.Presentation.Command = boundScript.GuestPath
+			}
+		}
+		if action.Presentation.Command == "" && strings.TrimSpace(mod) != "" {
 			action.Presentation.Command = "-m " + mod
 		}
+		tcPtr.Host.BoundPython = &boundInv
 	}
 	if tool == "command_stop" && e.backgroundCommand != nil {
 		handle, _ := args["handle"].(string)

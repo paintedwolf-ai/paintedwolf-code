@@ -8,17 +8,22 @@ import (
 	"strconv"
 	"strings"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // WorkerWatchStateSnapshot provides initial reconciliation facts for coordinator worker and scan watches.
 type WorkerWatchStateSnapshot struct {
-	OpenDecisions         []OpenWorkerDecisionFact
-	SettledWorkers        []SettledWorkerFact
-	AllWorkersIdle        bool
-	HasWorkerCycle        bool
-	OverlayPromotePending bool
-	CompletedScans        []ScanDoneFact
+	OpenDecisions            []OpenWorkerDecisionFact
+	SettledWorkers           []SettledWorkerFact
+	AllWorkersIdle           bool
+	HasWorkerCycle           bool
+	OverlayPromotePending    bool
+	WholeSetInterruptReason  string
+	WholeSetInterruptHandles []string
+	ParentGeneration         int64
+	HasParentGeneration      bool
+	CompletedScans           []ScanDoneFact
 }
 
 // OpenWorkerDecisionFact describes an already-open worker decision at registration time.
@@ -46,22 +51,27 @@ type ScanDoneFact struct {
 
 // WorkerWatchEvent describes a live worker lifecycle event delivered to a coordinator session.
 type WorkerWatchEvent struct {
-	Kind                  string
-	WorkerHandle          string
-	JobID                 string
-	Outcome               string
-	Status                string
-	Summary               string
-	OccurrenceID          string
-	AllWorkersIdle        bool
-	OverlayPromotePending bool
+	Kind                     string
+	WorkerHandle             string
+	JobID                    string
+	Outcome                  string
+	Status                   string
+	Summary                  string
+	OccurrenceID             string
+	AllWorkersIdle           bool
+	OverlayPromotePending    bool
+	WholeSetUnknown          bool
+	WholeSetInterruptReason  string
+	WholeSetInterruptHandles []string
+	ParentGeneration         int64
+	HasParentGeneration      bool
 }
 
 // CoordinatorStateLookup resolves initial snapshot facts for coordinator watches on registration.
 type CoordinatorStateLookup func(ctx context.Context, sessionID string) (WorkerWatchStateSnapshot, error)
 
 // AuthorityChecker rechecks whether a watch owner still holds the grants and scope required by reg.
-type AuthorityChecker func(ctx context.Context, reg Registration) (allowed bool, reason string)
+type AuthorityChecker func(ctx context.Context, reg Registration) (allowed bool, reason string, err error)
 
 func DecisionOccurrenceID(jobID string, req api.WorkerDecisionRequest) string {
 	sum := sha256.Sum256([]byte(strings.TrimSpace(jobID) + "\x00" + strings.TrimSpace(req.Question) + "\x00" + strings.Join(req.Options, "\x1f")))
@@ -80,25 +90,47 @@ func levelEpisodeCursorKey(kind string, altIdx int) string {
 	return fmt.Sprintf("level:%s:ep:%d", kind, altIdx)
 }
 
-func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req RegisterRequest) ([]MatchInput, map[string]string, error) {
-	if req.Owner.Kind != OwnerSession {
-		return nil, nil, nil
-	}
-	needsSnapshot := false
-	for _, cond := range req.Conditions {
+func needsCoordinatorFacts(conditions []awaitstore.Condition) bool {
+	for _, cond := range conditions {
 		switch cond.Kind {
-		case "worker_decision_needed", "worker_failed", "next_worker_done", "all_workers_idle", "overlay_promote_pending", "scan_done":
-			needsSnapshot = true
+		case "all_workers_idle", "worker_decision_needed", "worker_failed", "next_worker_done", "overlay_promote_pending", "scan_done":
+			return true
 		}
 	}
-	if !needsSnapshot {
-		return nil, nil, nil
+	return false
+}
+
+func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req RegisterRequest) ([]MatchInput, map[string]string, *awaitstore.ParentGenerationGuard, error) {
+	if req.Owner.Kind != OwnerSession {
+		return nil, nil, nil, nil
+	}
+	if !needsCoordinatorFacts(req.Conditions) {
+		return nil, nil, nil, nil
+	}
+	watchesAllWorkersIdle := false
+	for _, cond := range req.Conditions {
+		if cond.Kind == "all_workers_idle" {
+			watchesAllWorkersIdle = true
+			break
+		}
 	}
 	snap, ok, err := lookupCoordinatorState(s, ctx, req.Owner.SessionID)
 	if err != nil || !ok {
-		return nil, nil, err
+		return nil, nil, nil, err
+	}
+	var guard *awaitstore.ParentGenerationGuard
+	if watchesAllWorkersIdle && snap.HasParentGeneration && strings.TrimSpace(req.Owner.SessionID) != "" {
+		guard = &awaitstore.ParentGenerationGuard{
+			ParentSessionID: strings.TrimSpace(req.Owner.SessionID),
+			Expected:        snap.ParentGeneration,
+		}
 	}
 
+	matches, cursors := coordinatorSnapshotMatches(req, snap, false)
+	return matches, cursors, guard, nil
+}
+
+func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapshot, replay bool) ([]MatchInput, map[string]string) {
 	var out []MatchInput
 	cursors := map[string]string{}
 	for altIdx, cond := range req.Conditions {
@@ -112,9 +144,10 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 				handle := nonEmptyHandle(dec.WorkerHandle, dec.JobID)
 				cursors[decisionStatusCursorKey(handle)] = "open"
 				out = append(out, MatchInput{
-					SourceKind:   "worker_decision_needed",
-					OccurrenceID: occ,
-					Outcome:      "needs_decision",
+					SourceKind:        "worker_decision_needed",
+					OccurrenceID:      occ,
+					Outcome:           "needs_decision",
+					ClaimPresentation: true,
 					Evidence: map[string]any{
 						"kind":            "worker_decision_needed",
 						"worker":          handle,
@@ -126,21 +159,28 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 					},
 				})
 				if !req.Repeat {
-					return out, cursors, nil
+					return out, cursors
 				}
 			}
 		case "worker_failed":
-			if len(cond.Handles) == 0 {
-				continue
-			}
 			for _, w := range snap.SettledWorkers {
+				if len(cond.Handles) == 0 {
+					key := "worker:baseline:" + w.JobID
+					if !replay {
+						cursors[key] = "seen"
+						continue
+					}
+					if req.Cursors[key] != "" {
+						continue
+					}
+				}
 				if w.Status != "failed" || !workerHandleSelected(cond.Handles, w.WorkerHandle, w.JobID) {
 					continue
 				}
 				handle := nonEmptyHandle(w.WorkerHandle, w.JobID)
 				out = append(out, MatchInput{
 					SourceKind:   "worker_failed",
-					OccurrenceID: "worker_failed:" + w.JobID,
+					OccurrenceID: "worker_terminal:" + w.JobID,
 					Outcome:      "failed",
 					Evidence: map[string]any{
 						"kind":    "worker_failed",
@@ -150,14 +190,21 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 					},
 				})
 				if !req.Repeat {
-					return out, cursors, nil
+					return out, cursors
 				}
 			}
 		case "next_worker_done":
-			if len(cond.Handles) == 0 {
-				continue
-			}
 			for _, w := range snap.SettledWorkers {
+				if len(cond.Handles) == 0 {
+					key := "worker:baseline:" + w.JobID
+					if !replay {
+						cursors[key] = "seen"
+						continue
+					}
+					if req.Cursors[key] != "" {
+						continue
+					}
+				}
 				if !workerHandleSelected(cond.Handles, w.WorkerHandle, w.JobID) {
 					continue
 				}
@@ -179,24 +226,26 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 					},
 				})
 				if !req.Repeat {
-					return out, cursors, nil
+					return out, cursors
 				}
 			}
 		case "all_workers_idle":
-			if snap.HasWorkerCycle && snap.AllWorkersIdle {
-				cursors[levelArmedCursorKey("all_workers_idle", altIdx)] = "false"
-				cursors[levelEpisodeCursorKey("all_workers_idle", altIdx)] = "1"
-				out = append(out, MatchInput{
-					SourceKind:   "all_workers_idle",
-					OccurrenceID: fmt.Sprintf("all_workers_idle:%d:ep1", altIdx),
-					Outcome:      "satisfied",
-					Evidence:     map[string]any{"kind": "all_workers_idle"},
-				})
+			if replay {
+				continue
+			}
+			if match, matchCursors, ok := initialAllWorkersIdleMatch(req.Owner.SessionID, snap, altIdx); ok {
+				for k, v := range matchCursors {
+					cursors[k] = v
+				}
+				out = append(out, match)
 				if !req.Repeat {
-					return out, cursors, nil
+					return out, cursors
 				}
 			}
 		case "overlay_promote_pending":
+			if replay {
+				continue
+			}
 			if snap.OverlayPromotePending {
 				cursors[levelArmedCursorKey("overlay_promote_pending", altIdx)] = "false"
 				cursors[levelEpisodeCursorKey("overlay_promote_pending", altIdx)] = "1"
@@ -207,7 +256,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 					Evidence:     map[string]any{"kind": "overlay_promote_pending"},
 				})
 				if !req.Repeat {
-					return out, cursors, nil
+					return out, cursors
 				}
 			}
 		case "scan_done":
@@ -225,12 +274,12 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 					},
 				})
 				if !req.Repeat {
-					return out, cursors, nil
+					return out, cursors
 				}
 			}
 		}
 	}
-	return out, cursors, nil
+	return out, cursors
 }
 
 // RecordWorkerDecisionOpened delivers an open worker decision to matching coordinator watches
@@ -245,45 +294,9 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 	}
 	handle := nonEmptyHandle(workerHandle, jobID)
 	occ := DecisionOccurrenceID(jobID, req)
-	owner := SessionOwner(parentSessionID)
 	claimedAny := false
 
 	for _, reg := range regs {
-		matched := false
-		for _, cond := range reg.Conditions {
-			if (cond.Kind == "worker_decision_needed" || cond.Kind == "next_worker_done") &&
-				workerHandleSelected(cond.Handles, workerHandle, jobID) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			continue
-		}
-		dec, cErr := ClaimPresentation(ctx, s, owner, occ, ClaimWatchEvidence, false, "")
-		if cErr != nil {
-			return claimedAny, cErr
-		}
-		if dec.AlreadyAdmitted {
-			_, _ = recordAlreadyAdmittedMatch(s, ctx, reg.WatchID, MatchInput{
-				SourceKind:   "worker_decision_needed",
-				OccurrenceID: occ,
-				Outcome:      "needs_decision",
-				RetainedRef:  dec.ExistingReceiptID,
-				Evidence: map[string]any{
-					"kind":            "worker_decision_needed",
-					"worker":          handle,
-					"job_id":          jobID,
-					"question":        req.Question,
-					"decision_status": "open",
-				},
-			}, map[string]string{decisionStatusCursorKey(handle): "open"}, dec.ExistingReceiptID)
-			claimedAny = true
-			continue
-		}
-		if !dec.Granted {
-			continue
-		}
 		for _, cond := range reg.Conditions {
 			if cond.Kind != "worker_decision_needed" && cond.Kind != "next_worker_done" {
 				continue
@@ -291,7 +304,7 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 			if !workerHandleSelected(cond.Handles, workerHandle, jobID) {
 				continue
 			}
-			_, ok, rErr := s.RecordMatch(ctx, reg.WatchID, MatchInput{
+			_, ok, rErr := recordObservation(ctx, s, reg.WatchID, MatchInput{
 				SourceKind:   cond.Kind,
 				OccurrenceID: occ,
 				Outcome:      "needs_decision",
@@ -304,7 +317,7 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 					"blocker_class":   string(req.BlockerClass),
 					"decision_status": "open",
 				},
-			}, map[string]string{decisionStatusCursorKey(handle): "open"})
+			}, map[string]string{decisionStatusCursorKey(handle): "open"}, &PresentationDecision{})
 			if rErr != nil {
 				return claimedAny, rErr
 			}
@@ -330,42 +343,7 @@ func recordWorkerDecisionClosed(ctx context.Context, s *Store, parentSessionID, 
 	if status == "" {
 		status = "closed"
 	}
-	handle := nonEmptyHandle(workerHandle, jobID)
-	key := decisionStatusCursorKey(handle)
-
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+registrationColumns+` FROM watch_registrations WHERE session_id = ? AND owner_kind = 'session' ORDER BY seq ASC`,
-		strings.TrimSpace(parentSessionID))
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	var targetIDs []string
-	for rows.Next() {
-		reg, sErr := scanRegistration(rows)
-		if sErr != nil {
-			continue
-		}
-		if reg.Cursors[key] != "" {
-			targetIDs = append(targetIDs, reg.WatchID)
-			continue
-		}
-		for _, cond := range reg.Conditions {
-			if cond.Kind == "worker_decision_needed" && workerHandleSelected(cond.Handles, workerHandle, jobID) {
-				targetIDs = append(targetIDs, reg.WatchID)
-				break
-			}
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	_ = rows.Close()
-
-	for _, id := range targetIDs {
-		_ = updateWatchCursor(s, ctx, id, key, status)
-	}
-	return nil
+	return closeDecisionStatus(ctx, s, strings.TrimSpace(parentSessionID), "", nonEmptyHandle(workerHandle, jobID), status)
 }
 
 // RecordWorkerEvent records worker completion, failure, notice, message, idle, and overlay transitions.
@@ -382,7 +360,6 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 	if occ == "" && ev.JobID != "" {
 		occ = fmt.Sprintf("worker_%s:%s", ev.Kind, ev.JobID)
 	}
-	owner := SessionOwner(parentSessionID)
 	claimed := false
 
 	for _, reg := range regs {
@@ -395,7 +372,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					if outcome == "" {
 						outcome = "satisfied"
 					}
-					if ok, err := claimAndRecordSessionWatch(s, ctx, owner, reg.WatchID, occ, MatchInput{
+					if ok, err := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
 						SourceKind:   "next_worker_done",
 						OccurrenceID: occ,
 						Outcome:      outcome,
@@ -420,7 +397,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					if failOcc == "" {
 						failOcc = "worker_failed:" + ev.JobID
 					}
-					if ok, err := claimAndRecordSessionWatch(s, ctx, owner, reg.WatchID, failOcc, MatchInput{
+					if ok, err := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
 						SourceKind:   "worker_failed",
 						OccurrenceID: failOcc,
 						Outcome:      "failed",
@@ -437,7 +414,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					}
 				}
 			case "all_workers_idle":
-				ok, err := evaluateLevelCondition(s, ctx, reg, altIdx, "all_workers_idle", ev.AllWorkersIdle)
+				ok, err := evaluateAllWorkersIdleEvent(s, ctx, reg, altIdx, ev)
 				if err != nil {
 					return claimed, err
 				}
@@ -486,22 +463,8 @@ func evaluateLevelCondition(s *Store, ctx context.Context, reg Registration, alt
 	return ok, err
 }
 
-func claimAndRecordSessionWatch(s *Store, ctx context.Context, owner Owner, watchID, occ string, input MatchInput) (bool, error) {
-	if occ != "" {
-		dec, err := ClaimPresentation(ctx, s, owner, occ, ClaimWatchEvidence, false, "")
-		if err != nil {
-			return false, err
-		}
-		if dec.AlreadyAdmitted {
-			input.RetainedRef = dec.ExistingReceiptID
-			ok, rErr := recordAlreadyAdmittedMatch(s, ctx, watchID, input, nil, dec.ExistingReceiptID)
-			return ok, rErr
-		}
-		if !dec.Granted {
-			return false, nil
-		}
-	}
-	_, ok, err := s.RecordMatch(ctx, watchID, input, nil)
+func claimAndRecordSessionWatch(s *Store, ctx context.Context, watchID string, input MatchInput) (bool, error) {
+	_, ok, err := recordObservation(ctx, s, watchID, input, nil, &PresentationDecision{})
 	return ok, err
 }
 
@@ -515,7 +478,6 @@ func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanD
 		return false, err
 	}
 	occ := "scan_done:" + strings.TrimSpace(scan.ScanID)
-	owner := SessionOwner(sessionID)
 	claimed := false
 	for _, reg := range regs {
 		hasScan := false
@@ -528,7 +490,7 @@ func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanD
 		if !hasScan {
 			continue
 		}
-		ok, rErr := claimAndRecordSessionWatch(s, ctx, owner, reg.WatchID, occ, MatchInput{
+		ok, rErr := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
 			SourceKind:   "scan_done",
 			OccurrenceID: occ,
 			Outcome:      "satisfied",

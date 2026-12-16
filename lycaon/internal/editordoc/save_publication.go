@@ -280,7 +280,7 @@ func (c savePublisher) publishMutation(ctx context.Context, p *project.Project, 
 	if m.Creates() {
 		return projectsource.ApplySourceWriteCreate(liveP, req)
 	}
-	return projectsource.ApplySourceWriteCAS(liveP, req)
+	return projectsource.ApplySourceWriteCAS(ctx, liveP, req)
 }
 
 // Creates reports a publication that expects no file at its path.

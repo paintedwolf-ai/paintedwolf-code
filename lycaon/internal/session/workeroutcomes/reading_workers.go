@@ -1,0 +1,434 @@
+package workeroutcomes
+
+import (
+	"context"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+func buildRecordWorkerReading(
+	ctx context.Context,
+	req ReadParentRequest,
+	actor workerrecords.Actor,
+	projectID, parentID string,
+	w workerrecords.Worker,
+	summary workerrecords.StateSummary,
+	pendingDeliveryByJob map[string]api.WorkerTask,
+	pendingOverlayByJob map[string]api.WorkerTask,
+) (WorkerReading, error) {
+	f := workerstate.Facts{
+		Closed:         w.ClosedAt != "",
+		Planned:        w.LegID != "" && !summary.HasRounds,
+		Role:           workerstate.RoleUnbound,
+		OpenChanges:    summary.HasOpenChanges,
+		ShelvedChanges: summary.HasShelvedChanges,
+	}
+	if w.LegID != "" || w.WorkflowWorkID != "" {
+		f.Role = workerstate.RolePlanned
+	}
+	if summary.HasReviewerRound {
+		f.Role = workerstate.RoleReviewer
+	}
+	for _, jobID := range summary.UnaccountedJobs {
+		if req.Ledger != nil {
+			if job, ok := req.Ledger.Get(jobID); ok && job != nil && api.WorkerTaskLegStatus(*job) == "complete" {
+				f.UnaccountedComplete = true
+				break
+			}
+		}
+	}
+	if !f.Closed && w.ChildSessionID == "" && summary.HasSettledRound {
+		f.SessionUnusable = true
+	}
+
+	var latestJob *api.WorkerTask
+	if summary.LatestRound != nil {
+		if req.Ledger != nil && summary.LatestRound.JobID != "" {
+			if j, found := req.Ledger.Get(summary.LatestRound.JobID); found && j != nil {
+				copied := *j
+				latestJob = &copied
+			}
+		}
+		roundFacts, err := deriveRoundFacts(ctx, req, w.ChildSessionID, *summary.LatestRound, latestJob)
+		if err != nil {
+			return WorkerReading{}, err
+		}
+		f.Latest = roundFacts
+	}
+	if req.Facts.Readiness != nil && !f.Closed {
+		recovery, err := req.Facts.Readiness(ctx, actor, w.ID)
+		if err != nil {
+			return WorkerReading{}, err
+		}
+		f.Recovery = recovery
+	}
+	view := workerstate.Derive(f)
+
+	wr := WorkerReading{
+		Key: WorkerRoundKey{
+			ProjectID:            projectID,
+			CoordinatorSessionID: parentID,
+			WorkerID:             w.ID,
+			WorkerName:           w.Name,
+		},
+		ChildSessionID:   w.ChildSessionID,
+		AgentType:        w.AgentType,
+		ScopeMode:        api.TaskScopeMode(w.ScopeMode),
+		Role:             f.Role,
+		State:            view.State,
+		Reason:           view.Reason,
+		Ops:              append([]workerstate.Operation(nil), view.Ops...),
+		RecoveryRequired: f.Recovery,
+		Closed:           f.Closed || f.SessionUnusable,
+		Planned:          f.Planned,
+		Reusable:         !f.Closed && !f.SessionUnusable,
+	}
+
+	if summary.LatestRound != nil {
+		wr.Key.Ordinal = summary.LatestRound.Ordinal
+		wr.Key.JobID = summary.LatestRound.JobID
+		if summary.LatestRound.ResultID != "" {
+			wr.ResultID = summary.LatestRound.ResultID
+		}
+		if latestJob != nil {
+			wr.job = latestJob
+			wr.JobStatus = latestJob.Status
+			wr.ScopeMode = latestJob.EffectiveScope().Mode
+			wr.Isolated = latestJob.EffectiveScope().IsWrite() && strings.TrimSpace(latestJob.WorkspaceRoot) != ""
+			wr.OutcomeStatus = outcomeStatusFromJob(*latestJob)
+		}
+	}
+
+	if f.Latest != nil {
+		wr.DecisionPending = f.Latest.DecisionPending
+		wr.ApprovalWait = f.Latest.ApprovalWait
+		wr.Parked = f.Latest.Parked
+		wr.Queued = f.Latest.Queued
+		if f.Latest.Held {
+			prereq, err := resolvePrerequisiteState(ctx, req, latestJob)
+			if err != nil {
+				return WorkerReading{}, err
+			}
+			wr.Prerequisite = prereq
+		}
+	}
+
+	for _, jobID := range summary.UnaccountedJobs {
+		if id := strings.TrimSpace(jobID); id != "" && !slices.Contains(wr.UnaccountedJobs, id) {
+			wr.UnaccountedJobs = append(wr.UnaccountedJobs, id)
+		}
+	}
+	if summary.LatestResult != nil {
+		if wr.ResultID == "" {
+			wr.ResultID = summary.LatestResult.ResultID
+		}
+		wr.LatestResultJobID = strings.TrimSpace(summary.LatestResult.JobID)
+		wr.LatestResultOrdinal = summary.LatestResult.Ordinal
+		latestAccounted := summary.LatestResultDisp.AccountedAt != ""
+		if !latestAccounted && summary.LatestResult.SettledAt != "" {
+			if id := wr.LatestResultJobID; id != "" && !slices.Contains(wr.UnaccountedJobs, id) {
+				wr.UnaccountedJobs = append(wr.UnaccountedJobs, id)
+			}
+		}
+		wr.Accounted = latestAccounted && len(wr.UnaccountedJobs) == 0
+		if wr.OutcomeStatus == "" && req.Ledger != nil && summary.LatestResult.JobID != "" {
+			if j, found := req.Ledger.Get(summary.LatestResult.JobID); found && j != nil {
+				wr.OutcomeStatus = outcomeStatusFromJob(*j)
+			}
+		}
+	}
+	sort.Strings(wr.UnaccountedJobs)
+	wr.Unaccounted = len(wr.UnaccountedJobs) > 0
+
+	wr.Overlay = resolveOverlayDisposition(f, summary, latestJob, pendingOverlayByJob)
+	if wr.Key.JobID != "" {
+		if _, ok := pendingDeliveryByJob[wr.Key.JobID]; ok {
+			wr.DeliveryOutstanding = true
+			wr.PendingDeliveryJobs = append(wr.PendingDeliveryJobs, wr.Key.JobID)
+		}
+		if _, ok := pendingOverlayByJob[wr.Key.JobID]; ok {
+			wr.PendingOverlayJobs = append(wr.PendingOverlayJobs, wr.Key.JobID)
+			wr.Overlay = OverlayPending
+		}
+	}
+	if summary.LatestChangedSettled != nil && summary.LatestChangedSettled.JobID != "" && summary.LatestChangedSettled.JobID != wr.Key.JobID {
+		if _, pending := pendingOverlayByJob[summary.LatestChangedSettled.JobID]; pending {
+			wr.PendingOverlayJobs = append(wr.PendingOverlayJobs, summary.LatestChangedSettled.JobID)
+			wr.Overlay = OverlayPending
+		}
+	}
+	sort.Strings(wr.PendingDeliveryJobs)
+	sort.Strings(wr.PendingOverlayJobs)
+	return wr, nil
+}
+
+func deriveRoundFacts(
+	ctx context.Context,
+	req ReadParentRequest,
+	childSessionID string,
+	latest workerrecords.Round,
+	job *api.WorkerTask,
+) (*workerstate.Round, error) {
+	out := &workerstate.Round{Settled: latest.SettledAt != ""}
+	if out.Settled {
+		if job != nil {
+			switch api.WorkerTaskLegStatus(*job) {
+			case "complete", "partial", "blocked":
+				out.Reported = true
+			}
+		}
+		return out, nil
+	}
+	if childSessionID != "" && req.Facts.Decisions != nil {
+		dec, ok, err := req.Facts.Decisions.Get(ctx, childSessionID)
+		if err != nil {
+			return nil, err
+		}
+		out.DecisionPending = ok && dec.WorkerID == latest.JobID
+	}
+	if job != nil {
+		switch job.Status {
+		case api.WorkerStatusHeld:
+			out.Held = !out.DecisionPending
+		case api.WorkerStatusPending:
+			waiting, err := jobPrerequisitePending(ctx, req, *job)
+			if err != nil {
+				return nil, err
+			}
+			out.Held, out.Queued = waiting, !waiting
+		case api.WorkerStatusWaiting:
+			out.Parked = true
+		default:
+		}
+	}
+	if childSessionID != "" && req.Facts.ApprovalWait != nil {
+		out.ApprovalWait = req.Facts.ApprovalWait(ctx, childSessionID)
+	}
+	return out, nil
+}
+
+func buildJobWorkerReading(
+	ctx context.Context,
+	req ReadParentRequest,
+	projectID, parentID string,
+	task api.WorkerTask,
+	pendingDeliveryByJob map[string]api.WorkerTask,
+	pendingOverlayByJob map[string]api.WorkerTask,
+) (WorkerReading, error) {
+	copied := task
+	wr := WorkerReading{
+		Key: WorkerRoundKey{
+			ProjectID:            projectID,
+			CoordinatorSessionID: parentID,
+			WorkerID:             task.ID,
+			Ordinal:              1,
+			JobID:                task.ID,
+		},
+		ChildSessionID: task.ChildSessionID,
+		AgentType:      task.AgentType,
+		ScopeMode:      task.EffectiveScope().Mode,
+		Isolated:       task.EffectiveScope().IsWrite() && strings.TrimSpace(task.WorkspaceRoot) != "",
+		Role:           workerstate.RoleUnbound,
+		JobStatus:      task.Status,
+		OutcomeStatus:  outcomeStatusFromJob(task),
+		Reusable:       true,
+		job:            &copied,
+	}
+
+	if _, ok := pendingDeliveryByJob[task.ID]; ok {
+		wr.DeliveryOutstanding = true
+		wr.PendingDeliveryJobs = []string{task.ID}
+	}
+	if _, ok := pendingOverlayByJob[task.ID]; ok {
+		wr.Overlay = OverlayPending
+		wr.PendingOverlayJobs = []string{task.ID}
+	}
+
+	round := &workerstate.Round{Settled: task.Status.IsTerminal()}
+	if round.Settled {
+		switch api.WorkerTaskLegStatus(task) {
+		case "complete", "partial", "blocked":
+			round.Reported = true
+		}
+	} else {
+		if task.ChildSessionID != "" && req.Facts.Decisions != nil {
+			dec, ok, err := req.Facts.Decisions.Get(ctx, task.ChildSessionID)
+			if err != nil {
+				return WorkerReading{}, err
+			}
+			round.DecisionPending = ok && dec.WorkerID == task.ID
+		}
+		if task.ChildSessionID != "" && req.Facts.ApprovalWait != nil {
+			round.ApprovalWait = req.Facts.ApprovalWait(ctx, task.ChildSessionID)
+		}
+		switch task.Status {
+		case api.WorkerStatusHeld:
+			round.Held = !round.DecisionPending
+		case api.WorkerStatusPending:
+			waiting, err := jobPrerequisitePending(ctx, req, task)
+			if err != nil {
+				return WorkerReading{}, err
+			}
+			round.Held, round.Queued = waiting, !waiting
+		case api.WorkerStatusWaiting:
+			round.Parked = true
+		default:
+		}
+	}
+
+	facts := workerstate.Facts{
+		Role:        workerstate.RoleUnbound,
+		Latest:      round,
+		OpenChanges: wr.Overlay == OverlayPending,
+	}
+	view := workerstate.Derive(facts)
+	wr.State = view.State
+	wr.Reason = view.Reason
+	wr.Ops = append([]workerstate.Operation(nil), view.Ops...)
+	wr.DecisionPending = round.DecisionPending
+	wr.ApprovalWait = round.ApprovalWait
+	wr.Parked = round.Parked
+	wr.Queued = round.Queued
+	if round.Held {
+		prereq, err := resolvePrerequisiteState(ctx, req, &copied)
+		if err != nil {
+			return WorkerReading{}, err
+		}
+		wr.Prerequisite = prereq
+	}
+	return wr, nil
+}
+
+func resolveOverlayDisposition(
+	facts workerstate.Facts,
+	summary workerrecords.StateSummary,
+	latestJob *api.WorkerTask,
+	pendingOverlayByJob map[string]api.WorkerTask,
+) OverlayDisposition {
+	if facts.OpenChanges {
+		return OverlayPending
+	}
+	if latestJob != nil {
+		if _, ok := pendingOverlayByJob[latestJob.ID]; ok {
+			return OverlayPending
+		}
+		switch latestJob.MergeStatus {
+		case api.WorkerMergeStatusPending:
+			if isPendingWriteOverlay(*latestJob) {
+				return OverlayPending
+			}
+		case api.WorkerMergeStatusMerged:
+			return OverlayLanded
+		case api.WorkerMergeStatusRejected:
+			return OverlayRejected
+		case api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing, api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusAborted:
+		}
+	}
+	if facts.ShelvedChanges {
+		return OverlayShelved
+	}
+	if summary.LatestChangedSettled != nil {
+		switch summary.LatestChangedDisp.ChangeState {
+		case workerrecords.ChangeLanded:
+			return OverlayLanded
+		case workerrecords.ChangeRejected:
+			return OverlayRejected
+		case workerrecords.ChangeShelved:
+			return OverlayShelved
+		}
+	}
+	return OverlayNone
+}
+
+func jobPrerequisitePending(ctx context.Context, req ReadParentRequest, job api.WorkerTask) (bool, error) {
+	for _, afterID := range job.AfterWorkers {
+		latestID := afterID
+		if req.Facts.Records != nil {
+			resolved, err := req.Facts.Records.LatestRoundJob(ctx, afterID)
+			if err != nil {
+				return false, err
+			}
+			latestID = resolved
+		}
+		var upstream *api.WorkerTask
+		if req.Ledger != nil {
+			upstream, _ = req.Ledger.Get(latestID)
+		}
+		if !api.WorkerOutputReady(upstream) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func resolvePrerequisiteState(ctx context.Context, req ReadParentRequest, job *api.WorkerTask) (PrerequisiteState, error) {
+	st := PrerequisiteState{Held: true}
+	if job == nil || len(job.AfterWorkers) == 0 {
+		// Held without any active producer cannot make forward progress on its own.
+		st.ActionableFailure = true
+		return st, nil
+	}
+	for _, afterID := range job.AfterWorkers {
+		latestID := afterID
+		if req.Facts.Records != nil {
+			resolved, err := req.Facts.Records.LatestRoundJob(ctx, afterID)
+			if err != nil {
+				return PrerequisiteState{}, err
+			}
+			latestID = resolved
+		}
+		var upstream *api.WorkerTask
+		if req.Ledger != nil {
+			upstream, _ = req.Ledger.Get(latestID)
+		}
+		ready := api.WorkerOutputReady(upstream)
+		active := upstream != nil && isJobActiveProducer(upstream.Status)
+		blocked := !ready && !active
+		pd := ProducerDisposition{
+			JobID:   latestID,
+			Ready:   ready,
+			Active:  active,
+			Blocked: blocked,
+		}
+		if upstream != nil {
+			pd.JobStatus = upstream.Status
+		}
+		if req.Facts.Records != nil && latestID != "" {
+			if names, ok, err := req.Facts.Records.NamesByJob(ctx, latestID); err == nil && ok {
+				pd.WorkerName = names.Worker
+			}
+		}
+		if active {
+			st.HasActiveProducer = true
+		}
+		if blocked {
+			st.ActionableFailure = true
+		}
+		st.Producers = append(st.Producers, pd)
+	}
+	return st, nil
+}
+
+func isJobActiveProducer(status api.WorkerStatus) bool {
+	switch status {
+	case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld:
+		return true
+	default:
+		return false
+	}
+}
+
+func outcomeStatusFromJob(task api.WorkerTask) string {
+	if !task.Status.IsTerminal() {
+		return ""
+	}
+	if leg := strings.TrimSpace(api.WorkerTaskLegStatus(task)); leg != "" {
+		return leg
+	}
+	return string(task.Status)
+}

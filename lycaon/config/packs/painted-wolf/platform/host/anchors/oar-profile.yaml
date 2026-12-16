@@ -134,8 +134,6 @@ host_facts:
    type: bool
  - name: paintedwolf.last_assistant
    type: string
- - name: paintedwolf.turn_tools
-   type: list<string>
  - name: paintedwolf.surface
    type: string
  - name: paintedwolf.session_role
@@ -356,10 +354,6 @@ host_facts:
    type: int
  - name: paintedwolf.worker_attempted_mutation
    type: bool
- - name: paintedwolf.batch_ready_ignoring_progress
-   type: bool
- - name: paintedwolf.synthesis_delay_count
-   type: int
  - name: paintedwolf.review_verdict_gate_open
    type: bool
  - name: paintedwolf.verdict_delay_count
@@ -744,6 +738,24 @@ host_facts:
    type: int
  - name: paintedwolf.secret_unresolved_places_display
    type: string
+ - name: paintedwolf.python_outside_attempts
+   type: int
+   observation: Saturating 32-bit count of post-activation filesystem operations refused by Portable Python's catch-all root mount in this tool call.
+ - name: paintedwolf.python_outside_paths_display
+   type: string
+   observation: Bounded, screened, quoted and control-escaped display of up to eight first-seen refused outside paths within 128 UTF-8 bytes.
+ - name: paintedwolf.python_folders_display
+   type: string
+   observation: Bounded list of usable Python folder variables for the invocation with the active folder first within 80 UTF-8 bytes, or its mounted folders when none apply.
+ - name: paintedwolf.python_outside_read_route
+   type: string
+   observation: Recovery route enum (command, read, or attach) selected from the invocation's offered capabilities.
+ - name: paintedwolf.python_outside_route_command
+   type: bool
+   observation: True when paintedwolf.python_outside_read_route selects command with native cat.
+ - name: paintedwolf.python_outside_route_read
+   type: bool
+   observation: True when paintedwolf.python_outside_read_route selects the read tool.
  - name: paintedwolf.secret_variables
    type: list<string>
  - name: paintedwolf.secret_variables_omitted
@@ -1415,6 +1427,10 @@ host_facts:
  - name: paintedwolf.reference_required
    type: bool
  - name: paintedwolf.observed_handles_sample
+   type: string
+ - name: paintedwolf.mid_turn_repair_token
+   type: string
+ - name: paintedwolf.mid_turn_repair_reason
    type: string
  - name: paintedwolf.remaining_overlay_paths
    type: list<string>

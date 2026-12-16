@@ -1,5 +1,6 @@
 [workspace]
 members = ["crates/wheel-glide", "crates/webkit-harness", "crates/desktop-settings-observer", "crates/composite-layers", "crates/host-conditions"]
+exclude = ["vendor/glib-0.18.5"]
 resolver = "2"
 
 # Share Apple bindings across the shell, wheel glide, layer and host readers, and WebKit harness.
@@ -180,6 +181,7 @@ windows = { version = "0.62.2", features = [
   "Win32_Foundation",
   "Win32_System_WinRT",
 ] }
+windows-future = "0.3.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-local-authentication = { version = "0.3.2", default-features = false, features = [
@@ -201,3 +203,8 @@ objc2.workspace = true
 objc2-foundation.workspace = true
 objc2-app-kit.workspace = true
 objc2-web-kit.workspace = true
+
+# Backport gtk-rs/gtk-rs-core#1343 (GHSA-wrw7-89jp-8q8g) to the GTK3/WebKitGTK 0.18.x line.
+# Cargo applies this patch only to semver-compatible 0.18.x edges; glib 0.22.11 stays on crates.io.
+[patch.crates-io]
+glib = { path = "vendor/glib-0.18.5" }

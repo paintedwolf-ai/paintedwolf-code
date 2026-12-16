@@ -164,6 +164,17 @@ func (f *tb03RoundsFixture) insertChildSession(t *testing.T, childID, agentType 
 
 func (f *tb03RoundsFixture) runTool(t *testing.T, tool, callID string, args map[string]any, askMode bool) (string, *tools.ToolInvocationOut, error) {
 	t.Helper()
+	var roster tools.TurnWorkerRoster
+	if tool == InstructWorkerTool && f.ops != nil {
+		aff, err := f.ops.Reader.SessionAffordances(t.Context(), f.coord, workerops.AffordanceScope{})
+		testutil.FailErr(t, "tb03 observe worker roster", err)
+		roster = tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
+	}
+	return f.runToolWithRoster(t, tool, callID, args, askMode, roster)
+}
+
+func (f *tb03RoundsFixture) runToolWithRoster(t *testing.T, tool, callID string, args map[string]any, askMode bool, roster tools.TurnWorkerRoster) (string, *tools.ToolInvocationOut, error) {
+	t.Helper()
 	effects := &tools.ToolInvocationOut{}
 	out, err := f.reg.Run(t.Context(), tool, args, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "tb03-coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: callID},
@@ -172,6 +183,7 @@ func (f *tb03RoundsFixture) runTool(t *testing.T, tool, callID string, args map[
 			Roots:        []projectroot.RootRef{{ID: "tb03-root", Label: "root", Path: f.rootDir, IsPrimary: true}},
 			AskMode:      askMode,
 		},
+		Turn:    tools.InvocationTurn{TurnWorkerRoster: roster},
 		Effects: tools.InvocationEffects{Out: effects},
 	})
 	return out, effects, err
@@ -579,9 +591,18 @@ func TestWEATB03_W05_02_InstructWorkerStateGatedRefusals(t *testing.T) {
 		})
 		testutil.FailErr(t, "admit closed round", err)
 		f.settleJobWithCheckpoint(t, "job-closed", "")
+		// Capture the real turn roster before the worker closes, simulating a
+		// turn compiled while closed-w was still live on round 1.
+		affBeforeClose, err := f.ops.Reader.SessionAffordances(t.Context(), f.coord, workerops.AffordanceScope{})
+		testutil.FailErr(t, "observe roster before close", err)
 		_, err = f.db.ExecContext(t.Context(), `UPDATE workers SET child_session_id = NULL WHERE id = ?`, w.WorkerID)
 		testutil.FailErr(t, "clear child session", err)
-		_, _, err = f.runTool(t, InstructWorkerTool, "ref-closed", map[string]any{"worker": "closed-w", "instructions": "go"}, false)
+		_, _, err = f.runToolWithRoster(
+			t, InstructWorkerTool, "ref-closed",
+			map[string]any{"worker": "closed-w", "instructions": "go"},
+			false,
+			tools.TurnWorkerRoster{Known: true, Rounds: affBeforeClose.ObservedRounds},
+		)
 		tb03AssertRejectCode(t, err, "INSTRUCT_WORKER_CLOSED")
 	})
 
