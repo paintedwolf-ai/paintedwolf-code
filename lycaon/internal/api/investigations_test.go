@@ -29,9 +29,22 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// Exercise the real session owner, project registry and worker queue on one
-// application store. Each actor writes only through its own broker.
 func investigationFixture(t *testing.T) (*workerHistoryTestEnv, string, func(string, string) string) {
+	t.Helper()
+	e, root, exec := databaseFixture(t)
+	run := func(sid, sql string) string {
+		t.Helper()
+		out, err := exec(sid, sql, false)
+		testutil.FailErr(t, "actor query", err)
+		return out
+	}
+	return e, root, run
+}
+
+// Exercise the real session owner, project registry and worker queue on one
+// application store. Each actor writes only through its own broker; a gated
+// statement passes the session's destructive write review.
+func databaseFixture(t *testing.T) (*workerHistoryTestEnv, string, func(sid, sql string, gated bool) (string, error)) {
 	t.Helper()
 	ctx := t.Context()
 	e := newWorkerHistoryTestEnv(t)
@@ -57,7 +70,7 @@ func investigationFixture(t *testing.T) (*workerHistoryTestEnv, string, func(str
 	memory, err := toolcontract.NewProgramMemory(limits)
 	testutil.FailErr(t, "memory", err)
 	var root string
-	run := func(sid, sql string) string {
+	exec := func(sid, sql string, gated bool) (string, error) {
 		t.Helper()
 		sess, err := e.store.Sessions.Get(ctx, sid)
 		testutil.FailErr(t, "session", err)
@@ -89,12 +102,15 @@ func investigationFixture(t *testing.T) (*workerHistoryTestEnv, string, func(str
 		in.Args = append(in.Args, sql)
 		in.OperationID = uuid.NewString()
 		in.AdmitWrite = func(context.Context, shell.Write) error { return nil }
+		if gated {
+			in.AdmitWrite = f.WriteGate(entry, nil).Admit
+		}
 		_, err = shell.Run(frozen, in)
-		testutil.FailErr(t, "actor query", err)
-		return out.String()
+		return out.String(), err
 	}
-	run(e.sessionID, "BEGIN;CREATE TABLE tasks(i);INSERT INTO tasks VALUES(42);COMMIT")
-	return e, root, run
+	_, err = exec(e.sessionID, "BEGIN;CREATE TABLE tasks(i);INSERT INTO tasks VALUES(42);COMMIT", false)
+	testutil.FailErr(t, "seed database", err)
+	return e, root, exec
 }
 
 func activeInvestigation(t *testing.T) (*workerHistoryTestEnv, string, func(string, string) string, string) {
