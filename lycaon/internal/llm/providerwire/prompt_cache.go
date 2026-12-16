@@ -40,9 +40,6 @@ type PromptCacheProjection struct {
 	// Marker is the per-part marker an automatic-prefix request places on
 	// each boundary; explicit-breakpoint transports use their own.
 	Marker providerprofile.PromptCacheMarker
-	// RequestMarker enables request-level caching, with RequestLifetime.
-	RequestMarker   bool
-	RequestLifetime time.Duration
 	// PromptCacheKey identifies a reusable prefix. Empty omits it.
 	PromptCacheKey string
 	// PromptCacheRetention requests a cache lifetime when set.
@@ -122,9 +119,6 @@ func ProjectPromptCacheForRoute(providerID string, req modelcall.CompletionReque
 		}
 		if marker != providerprofile.PromptCacheMarkerNone {
 			proj.Marker = marker
-			// Decision 001: never emit a top-level RequestMarker covering a
-			// volatile tail or unmarked/empty history on marker-capable proxies.
-			proj.RequestMarker = false
 			proj.Breakpoints = dedupeBreakpoints(promptCacheBreakpoints(req.Messages, providerprofile.PromptCacheLifetime{}))
 		}
 		proj.PromptCacheRetention = policy.Retention

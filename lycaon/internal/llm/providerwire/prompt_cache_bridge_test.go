@@ -14,7 +14,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestDecision001OmitsTopLevelRequestMarkerCoveringVolatileTail(t *testing.T) {
+func TestDecision001MarksOnlyReusableBoundaries(t *testing.T) {
 	msgs := []api.Message{
 		{Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
 		{Role: api.MessageRoleUser, Content: "history", PromptCacheBreakpoint: api.PromptCacheTierHistory},
@@ -22,7 +22,7 @@ func TestDecision001OmitsTopLevelRequestMarkerCoveringVolatileTail(t *testing.T)
 	}
 	req := modelcall.CompletionRequest{Model: "claude-sonnet-4-6", Messages: msgs}
 
-	// 1. Direct Claude Messages (explicit breakpoints) must NOT set RequestMarker.
+	// 1. Direct Claude Messages (explicit breakpoints).
 	explicitPolicy := providerprofile.PromptCachePolicy{
 		Mode: providerprofile.PromptCacheExplicitBreakpoints,
 		Lifetime: providerprofile.PromptCacheLifetime{
@@ -31,26 +31,18 @@ func TestDecision001OmitsTopLevelRequestMarkerCoveringVolatileTail(t *testing.T)
 		},
 	}
 	proj := ProjectPromptCache(req, explicitPolicy, modelinfo.ModelCapabilities{})
-	if proj.RequestMarker {
-		t.Fatalf("explicit breakpoints must omit top-level RequestMarker covering volatile tail: %+v", proj)
-	}
 	if len(proj.Breakpoints) != 2 || proj.Breakpoints[0].Index != 0 || proj.Breakpoints[1].Index != 1 {
 		t.Fatalf("expected standing + history breakpoints only, got %+v", proj.Breakpoints)
 	}
 
-	// 2. Marker-capable proxy classified as automatic (e.g. OpenRouter Anthropic)
-	// must also omit RequestMarker when explicit boundaries cover prefix before volatile tail.
+	// 2. Marker-capable proxy classified as automatic (e.g. OpenRouter Anthropic).
 	proxyPolicy := providerprofile.PromptCachePolicy{
-		Mode:          providerprofile.PromptCacheAutomaticPrefix,
-		Marker:        providerprofile.PromptCacheMarkerCacheControl,
-		RequestMarker: true,
+		Mode:   providerprofile.PromptCacheAutomaticPrefix,
+		Marker: providerprofile.PromptCacheMarkerCacheControl,
 	}
 	proxyProj := ProjectPromptCache(req, proxyPolicy, modelinfo.ModelCapabilities{})
-	if proxyProj.RequestMarker {
-		t.Fatalf("marker-capable proxy must omit top-level RequestMarker when explicit boundaries precede volatile tail: %+v", proxyProj)
-	}
-	if len(proxyProj.Breakpoints) != 2 {
-		t.Fatalf("expected 2 explicit boundaries on proxy, got %+v", proxyProj.Breakpoints)
+	if len(proxyProj.Breakpoints) != 2 || proxyProj.Breakpoints[0].Index != 0 || proxyProj.Breakpoints[1].Index != 1 {
+		t.Fatalf("expected standing + history boundaries only on proxy, got %+v", proxyProj.Breakpoints)
 	}
 }
 
