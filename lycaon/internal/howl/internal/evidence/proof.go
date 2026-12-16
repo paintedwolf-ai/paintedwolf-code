@@ -9,7 +9,8 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-type Scope struct{ Path, CallerID, CalleeID, Callee string }
+// Prefix holds the literal before the only wildcard of path LIKE 'prefix%'.
+type Scope struct{ Path, Prefix, CallerID, CalleeID, Callee string }
 
 // Recognize requires a complete simple query, never a text fragment inside
 // a view, join, subquery or compound. Bindings are trusted literal values.
@@ -117,7 +118,8 @@ func Recognize(p *admit.Plan, bindings map[string]any) Scope {
 			}
 			rest = rest[2:]
 		}
-		if len(rest) < 3 || (rest[1] != "=" && rest[1] != "==") {
+		like := len(rest) >= 3 && strings.EqualFold(rest[1], "LIKE")
+		if len(rest) < 3 || (rest[1] != "=" && rest[1] != "==" && !like) {
 			return Scope{}
 		}
 		if strings.HasPrefix(rest[0], "'") || !cols[admit.Identifier(rest[0])] {
@@ -148,6 +150,13 @@ func Recognize(p *admit.Plan, bindings map[string]any) Scope {
 		switch admit.Identifier(rest[0]) {
 		case "path":
 			field = &scope.Path
+			if like {
+				prefix, ok := strings.CutSuffix(value, "%")
+				if !ok || prefix == "" || strings.ContainsAny(prefix, "%_") {
+					return Scope{}
+				}
+				field, value = &scope.Prefix, prefix
+			}
 		case "caller_id":
 			field = &scope.CallerID
 		case "callee_id":
@@ -157,7 +166,7 @@ func Recognize(p *admit.Plan, bindings map[string]any) Scope {
 		default:
 			return Scope{}
 		}
-		if *field != "" {
+		if *field != "" || like && field != &scope.Prefix {
 			return Scope{}
 		}
 		*field = value

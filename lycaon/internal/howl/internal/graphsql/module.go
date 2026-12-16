@@ -120,6 +120,12 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 				}
 			}
 		}
+		if v, ok := root.source.(relation.PrefixSource); ok && scope.Prefix != "" && key == names[0] {
+			key += "\x00prefix\x00" + scope.Prefix
+			load = func(ctx context.Context, names []string) (relation.Snapshot, error) {
+				return v.LoadPrefix(ctx, names, scope.Prefix)
+			}
+		}
 	}
 	if root.cache.names == key && root.cache.scans != nil {
 		for name, scan := range root.cache.scans {
@@ -138,7 +144,7 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 	}
 	release, err := m.reserve(m.statement, root, snapshot)
 	if errors.Is(err, graph.ErrLimit) {
-		snapshot, release, err = m.shed(root, names, snapshot)
+		snapshot, release, err = m.shed(root, load, names, snapshot)
 	}
 	if err != nil {
 		return relation.Snapshot{}, err

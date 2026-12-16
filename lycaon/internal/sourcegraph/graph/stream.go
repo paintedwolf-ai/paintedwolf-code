@@ -69,7 +69,7 @@ func (s *Source) streamModules(ctx context.Context, v *moduleView) error {
 				return err
 			}
 		}
-		if bytes+f.Size > maxSummaryBytes || nodes+MaxNodes > maxSummarySyntax || v.visited >= MaxNodes {
+		if bytes+f.Size > maxSummaryBytes || nodes+MaxNodes > maxSummarySyntax {
 			v.omissions = append(v.omissions, omission{f, "summary_limit"})
 			continue
 		}
@@ -91,14 +91,8 @@ func (s *Source) streamModules(ctx context.Context, v *moduleView) error {
 }
 func (s *Source) includeModule(ctx context.Context, v *moduleView, e *entry) error {
 	m := e.module
-	cost := m.sites + len(m.defs)
-	if cost > MaxNodes-v.visited {
-		s.cache.unpin(e)
-		v.omissions = append(v.omissions, omission{m.file, "node_limit"})
-		return nil
-	}
 	s.releases = append(s.releases, func() { s.cache.unpin(e) })
-	v.visited += cost
+	v.visited += m.sites + len(m.defs)
 	v.docs = append(v.docs, m)
 	names := v.packages.moduleNames(m.file)
 	for _, name := range names {

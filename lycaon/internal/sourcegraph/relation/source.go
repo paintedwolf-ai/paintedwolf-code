@@ -58,6 +58,36 @@ type PathSource interface {
 	LoadPath(ctx context.Context, tables []string, path string) (Snapshot, error)
 }
 
+// PrefixSource may answer a proven case-insensitive ASCII prefix predicate on
+// the path of each row's own file, as SQL LIKE 'prefix%' matches it. Only
+// files that can match are analyzed; the rest stay out of the snapshot's
+// rows and coverage, and a call that needs one of them is unresolved.
+type PrefixSource interface {
+	Source
+	LoadPrefix(ctx context.Context, tables []string, prefix string) (Snapshot, error)
+}
+
+// MatchesPrefix reports whether SQL LIKE prefix||'%' can match path. It
+// folds ASCII letters only, as SQLite's built-in LIKE does.
+func MatchesPrefix(path, prefix string) bool {
+	if len(path) < len(prefix) {
+		return false
+	}
+	for i := range len(prefix) {
+		a, b := path[i], prefix[i]
+		if 'A' <= a && a <= 'Z' {
+			a += 'a' - 'A'
+		}
+		if 'A' <= b && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		if a != b {
+			return false
+		}
+	}
+	return true
+}
+
 // CalleeSource may specialize a proven exact qualified-name predicate on
 // calls. The result remains scoped to this literal and immutable generation.
 // The proof must preserve unresolved-site and missing-coverage evidence.
