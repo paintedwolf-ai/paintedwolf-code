@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/specsync"
 	"github.com/lycaon/lycaon/test/contract/invariants/sqlschema"
 	"github.com/lycaon/lycaon/test/contract/invariants/surfacematrix"
+	"github.com/lycaon/lycaon/test/contract/invariants/untypedboundary"
 	"github.com/lycaon/lycaon/test/contract/invariants/vendorpin"
 	"github.com/lycaon/lycaon/test/contract/invariants/vocabsets"
 	"github.com/lycaon/lycaon/test/contract/invariants/vocabtype"
@@ -37,6 +38,7 @@ var coreFamilies = []invariants.Family{
 	densource.Family,
 	closure.Family,
 	failclosed.Family,
+	untypedboundary.Family,
 }
 
 // structuralFamilies registers cross-tree structural invariant families.

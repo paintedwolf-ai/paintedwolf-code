@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -156,7 +157,7 @@ func TestOpenWaitsForWatcherEventsStillArriving(t *testing.T) {
 	repochangetest.Acquire(t)
 	store, ctx, root := openLedgerOnDisk(t)
 	// The wait under test runs on its production values.
-	store.Commands.startUnprovenGrace, store.Commands.startQuietWait = windowStartUnprovenGrace, windowStartQuietWait
+	store.Commands.startUnprovenGrace, store.Commands.startQuietWait = sourcesnapshot.QuietGrace, sourcesnapshot.QuietWait
 	repochangetest.Watch(t, root)
 	t.Cleanup(func() { repochange.CloseRoot(root) })
 	writeRootFile(t, root, "seed.txt", "seed\n")

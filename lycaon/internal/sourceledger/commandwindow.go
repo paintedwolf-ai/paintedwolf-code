@@ -27,11 +27,6 @@ const (
 	// its closing windows: the settle wait plus the final pass. A window still
 	// settling after that is reported, not awaited.
 	WindowSettleBudget = commandWindowSettle + windowFinalPassAllowance
-	// A window's start settles through the watcher barrier up to
-	// windowStartQuietWait, falling back to windowStartUnprovenGrace when a
-	// root's barrier cannot be proven.
-	windowStartUnprovenGrace = 150 * time.Millisecond
-	windowStartQuietWait     = 750 * time.Millisecond
 )
 
 // CommandWindowInput opens one host-run command's observation window.

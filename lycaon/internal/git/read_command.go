@@ -29,10 +29,11 @@ var gitSpecs = sync.OnceValue(func() map[string]toolcontract.CommandSpecificatio
 	return specs
 })
 
-// readForm reports whether args are a catalog Git form that only reads. A
-// command whose every declared mode reads is admitted whole; a command with
-// write modes is admitted only when its bound argv selects a read-only mode.
-func readForm(args []string) bool {
+// ReadForm reports whether args bind to a catalog Git form that only reads:
+// the argv binds through the command's declared grammar, and the command
+// declares only reads or the bound form selects a read-only effect mode or
+// operation mode. An argv the grammar does not bind is never admitted.
+func ReadForm(args []string) bool {
 	if len(args) == 0 {
 		return false
 	}
@@ -47,16 +48,16 @@ func readForm(args []string) bool {
 	if !ok {
 		return false
 	}
-	if spec.ReadsOnly() {
-		return true
-	}
 	argv := commandprogram.Fields{{Value: "git"}}
 	for _, arg := range args {
 		argv = append(argv, commandprogram.Field{Value: arg})
 	}
-	bound, err := commandprogram.CatalogBinder{}.Bind(spec, argv)
+	bound, err := commandmode.BindSearchArgv(spec, argv)
 	if err != nil {
 		return false
+	}
+	if spec.ReadsOnly() {
+		return true
 	}
 	facts := commandmode.Facts(bound)
 	facts.Pathspec = bound.EndOfOptions
@@ -75,7 +76,7 @@ type CommandReader struct{}
 // textconv drivers, fsmonitor and global configuration are disabled, and
 // optional locks are off; config is the caller's allowlisted -c overrides.
 func (CommandReader) ReadCommand(ctx context.Context, dir string, args, config []string, stdout io.Writer) ([]byte, int, error) {
-	if !readForm(args) {
+	if !ReadForm(args) {
 		return nil, -1, fmt.Errorf("git: %q is not a read command", firstArg(args))
 	}
 	if args[0] == "config" {
