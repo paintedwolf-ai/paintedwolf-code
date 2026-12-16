@@ -42,6 +42,9 @@ type inventoryFlight struct {
 	cancel context.CancelFunc
 	index  []governance.ResolvedAgentsMD
 	err    error
+	// superseded is set when a later change replaced this flight; joined
+	// readers then join the replacement instead of taking this result.
+	superseded bool
 }
 
 // Inventory caches discovery paths and captures fresh file bytes on each scan.
@@ -305,64 +308,74 @@ func (i *Inventory) read(ctx context.Context, root string, maxAge time.Duration)
 		root = canonical
 	}
 	repochange.EnsureRoot(ctx, root)
+	for {
+		flight, index, err := i.join(ctx, root, maxAge)
+		if flight == nil {
+			return index, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-flight.done:
+		}
+		if !flight.superseded {
+			return slices.Clone(flight.index), flight.err
+		}
+	}
+}
+
+// join answers from the cached index or returns the flight the caller must
+// wait for.
+func (i *Inventory) join(ctx context.Context, root string, maxAge time.Duration) (*inventoryFlight, []governance.ResolvedAgentsMD, error) {
 	i.mu.Lock()
-	if err := i.ctx.Err(); err != nil {
-		i.mu.Unlock()
-		return nil, err
-	}
-	entry := i.roots[root]
-	if entry == nil {
-		if len(i.roots) >= inventoryRoots*2 {
-			i.mu.Unlock()
-			return nil, errors.New("project inventory is busy; retry after discovery completes")
+	defer i.mu.Unlock()
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
 		}
-		entry = &inventoryRoot{full: true, dirty: make(map[string]struct{})}
-		i.roots[root] = entry
-	}
-	if denied := entry.denied; denied != nil {
-		i.mu.Unlock()
-		changed := denied.AccessChanged()
-		i.mu.Lock()
-		if i.roots[root] != entry {
-			i.mu.Unlock()
-			return i.read(ctx, root, maxAge)
+		if err := i.ctx.Err(); err != nil {
+			return nil, nil, err
 		}
-		if entry.denied == denied {
-			if !changed {
-				i.mu.Unlock()
-				return nil, denied
+		entry := i.roots[root]
+		if entry == nil {
+			if len(i.roots) >= inventoryRoots*2 {
+				return nil, nil, errors.New("project inventory is busy; retry after discovery completes")
 			}
-			entry.denied, entry.ready, entry.full = nil, false, true
+			entry = &inventoryRoot{full: true, dirty: make(map[string]struct{})}
+			i.roots[root] = entry
 		}
-	}
-	entry.touched = time.Now()
-	coverage := i.coverage(root)
-	// A full walk already in flight revalidates the root when it lands.
-	revalidating := entry.flight != nil && entry.flight.full
-	if (!coverage.Complete || !coverage.Recursive) && !revalidating && time.Since(entry.validated) >= repochange.CoverageRevalidationInterval {
-		entry.full = true
-	}
-	if entry.ready && !entry.full && len(entry.dirty) == 0 && entry.flight == nil {
-		index := slices.Clone(entry.index)
-		i.mu.Unlock()
-		return index, nil
-	}
-	// A recent index answers a status read; pending changes wait for the first read past the window.
-	if entry.ready && maxAge > 0 && time.Since(entry.validated) < maxAge {
-		index := slices.Clone(entry.index)
-		i.mu.Unlock()
-		return index, nil
-	}
-	flight := entry.flight
-	if flight == nil {
-		flight = i.startFlightLocked(ctx, root, entry)
-	}
-	i.mu.Unlock()
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-flight.done:
-		return slices.Clone(flight.index), flight.err
+		if denied := entry.denied; denied != nil {
+			i.mu.Unlock()
+			changed := denied.AccessChanged()
+			i.mu.Lock()
+			if i.roots[root] != entry {
+				continue
+			}
+			if entry.denied == denied {
+				if !changed {
+					return nil, nil, denied
+				}
+				entry.denied, entry.ready, entry.full = nil, false, true
+			}
+		}
+		entry.touched = time.Now()
+		coverage := i.coverage(root)
+		// A full walk already in flight revalidates the root when it lands.
+		revalidating := entry.flight != nil && entry.flight.full
+		if (!coverage.Complete || !coverage.Recursive) && !revalidating && time.Since(entry.validated) >= repochange.CoverageRevalidationInterval {
+			entry.full = true
+		}
+		if entry.ready && !entry.full && len(entry.dirty) == 0 && entry.flight == nil {
+			return nil, slices.Clone(entry.index), nil
+		}
+		// A recent index answers a status read; pending changes wait for the first read past the window.
+		if entry.ready && maxAge > 0 && time.Since(entry.validated) < maxAge {
+			return nil, slices.Clone(entry.index), nil
+		}
+		if entry.flight != nil {
+			return entry.flight, nil, nil
+		}
+		return i.startFlightLocked(ctx, root, entry), nil, nil
 	}
 }
 
@@ -382,7 +395,8 @@ func (i *Inventory) refresh(ctx context.Context, cancel context.CancelFunc, root
 	if entry.flight == flight {
 		entry.flight = nil
 	}
-	superseded := i.roots[root] != entry || entry.gen != flight.gen || ctx.Err() != nil
+	flight.superseded = i.roots[root] != entry || entry.gen != flight.gen
+	superseded := flight.superseded || ctx.Err() != nil
 	if flight.err == nil && !superseded {
 		entry.index, entry.ready, entry.validated = flight.index, true, time.Now()
 	} else if flight.err != nil && !superseded {
