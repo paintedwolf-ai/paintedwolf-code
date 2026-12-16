@@ -254,7 +254,7 @@ func runCartesianMatrixUncached(ctx context.Context, s *Stock) (*CartesianSummar
 	if err != nil {
 		return nil, err
 	}
-	calls := newRenderedCallAudit(units, s.Names.KnownName)
+	calls := newRenderedCallAudit(units, s.Names.KnownName, stockCallSchemas(s))
 	tracker.ObserveOutputs(calls.observe)
 
 	restore := tracker.Install()

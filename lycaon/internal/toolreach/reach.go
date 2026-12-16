@@ -3,7 +3,6 @@ package toolreach
 
 import (
 	"context"
-	"encoding/json"
 	"path/filepath"
 	"slices"
 	"strings"

@@ -14,45 +14,52 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/toolvocab"
+	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
-// issuedCalls holds the text of every call and call shape the host built in
-// this process. Observation starts at package init so calls built before a
-// sweep count.
+// issuedCalls holds the text of every call and declared call shape the host
+// built in this process. Observation starts at package init so calls built
+// before a sweep count.
 var issuedCalls = func() *callSet {
-	set := &callSet{texts: map[string]bool{}}
+	set := &callSet{shapes: map[string]bool{}}
 	hostsyntax.ObserveCalls(set.add)
 	return set
 }()
 
 type callSet struct {
-	mu    sync.Mutex
-	texts map[string]bool
+	mu sync.Mutex
+	// shapes maps each issued text to whether it is a declared outline.
+	shapes map[string]bool
 }
 
-func (s *callSet) add(text string) {
+func (s *callSet) add(text string, shape bool) {
 	s.mu.Lock()
-	s.texts[text] = true
+	s.shapes[text] = s.shapes[text] || shape
 	s.mu.Unlock()
 }
 
-func (s *callSet) has(text string) bool {
+func (s *callSet) lookup(text string) (issued, shape bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.texts[text]
+	shape, issued = s.shapes[text]
+	return issued, shape
 }
 
-// authoredUnit is one authored text a reader may receive: a template file, or
-// one string of a YAML document.
+// authoredUnit is one authored text: a template file, or one string of a YAML
+// document. Fixture marks scenario inputs a policy declares for its own
+// checks; a render may show them, but they are not copy.
 type authoredUnit struct {
 	path, text string
+	fixture    bool
 }
 
-// authoredUnits reads the stock config and the site overlay. Released archive
-// versions are fixed by their checksums and are not edited.
+// authoredUnits reads the prompt packs and the site overlay. Released archive
+// versions are fixed by their checksums and are not edited; fixtures are not
+// shown to a reader.
 func authoredUnits(site string) ([]authoredUnit, error) {
-	roots := []string{filepath.Join(configlayout.FindModuleRoot(), "config")}
+	config := filepath.Join(configlayout.FindModuleRoot(), "config")
+	roots := []string{filepath.Join(config, "packs"), filepath.Join(config, "oar-portable-pack")}
 	if hasSiteOverlayFiles(site) {
 		roots = append(roots, site)
 	}
@@ -63,7 +70,7 @@ func authoredUnits(site string) ([]authoredUnit, error) {
 				return err
 			}
 			if d.IsDir() {
-				if d.Name() == "archive" {
+				if d.Name() == "archive" || d.Name() == "fixtures" {
 					return filepath.SkipDir
 				}
 				return nil
@@ -89,45 +96,84 @@ func readAuthored(path string) ([]authoredUnit, error) {
 		return nil, err
 	}
 	if ext == ".md" || ext == ".tmpl" {
-		return []authoredUnit{{path, string(raw)}}, nil
+		return []authoredUnit{{path: path, text: string(raw)}}, nil
 	}
 	var doc any
 	if yaml.Unmarshal(raw, &doc) != nil {
 		return nil, nil
 	}
 	var units []authoredUnit
-	walkStrings(doc, func(text string) { units = append(units, authoredUnit{path, text}) })
+	walkStrings(doc, false, func(text string, fixture bool) {
+		units = append(units, authoredUnit{path: path, text: text, fixture: fixture})
+	})
 	return units, nil
 }
 
-func walkStrings(node any, visit func(string)) {
+// scenarioKey holds a rule's scenario inputs (guidance.HintEntryRule.Scenarios).
+const scenarioKey = "x-paintedwolf-scenarios"
+
+func walkStrings(node any, fixture bool, visit func(string, bool)) {
 	switch v := node.(type) {
 	case string:
-		visit(v)
+		visit(v, fixture)
 	case []any:
 		for _, item := range v {
-			walkStrings(item, visit)
+			walkStrings(item, fixture, visit)
 		}
 	case map[string]any:
-		for _, item := range v {
-			walkStrings(item, visit)
+		for key, item := range v {
+			walkStrings(item, fixture || key == scenarioKey, visit)
 		}
 	}
 }
 
-// splicedAuthoredCalls lists authored calls whose arguments are assembled by
-// template expressions instead of coming whole from one host value.
-func splicedAuthoredCalls(units []authoredUnit, known func(string) bool) []string {
+// authoredCallIssues lists authored calls that are spliced from template
+// expressions, outside the call grammar, or rejected by their tool's schema.
+func authoredCallIssues(units []authoredUnit, known func(string) bool, schema callSchemas) []string {
 	var out []string
 	for _, unit := range units {
+		if unit.fixture {
+			continue
+		}
 		for _, call := range toolvocab.CallsOf(known, unit.text) {
+			text := unit.text[call.Start:call.End]
+			at := relConfigPath(unit.path) + ": " + text
 			if strings.Contains(call.Body, "{{") || strings.Contains(call.Body, "{%") {
-				out = append(out, fmt.Sprintf("%s: %s", relConfigPath(unit.path), unit.text[call.Start:call.End]))
+				out = append(out, "spliced from template expressions: "+at)
+				continue
+			}
+			for _, issue := range schema.issues(text) {
+				out = append(out, issue+": "+at)
 			}
 		}
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// callSchemas checks call text against the grammar NewToolCall emits and the
+// named tool's argument schema. A tool is mentioned by its bare name; a call
+// is a call and must be one the tool accepts.
+type callSchemas func(tool string) (map[string]any, bool)
+
+// stockCallSchemas reads each tool's full argument schema from the stock catalog.
+func stockCallSchemas(s *Stock) callSchemas {
+	return func(tool string) (map[string]any, bool) {
+		meta, ok := s.Schemas.ToolMeta(tool)
+		return meta.ArgsSchema, ok && meta.ArgsSchema != nil
+	}
+}
+
+func (schemas callSchemas) issues(text string) []string {
+	call, err := hostsyntax.ParseToolCall(text)
+	if err != nil {
+		return []string{"outside the call grammar (" + err.Error() + ")"}
+	}
+	schema, ok := schemas(call.Tool)
+	if !ok {
+		return []string{"names a tool with no argument schema"}
+	}
+	return toolvocabtest.ParsedCallIssues(schema, call)
 }
 
 func relConfigPath(path string) string {
@@ -141,38 +187,67 @@ func relConfigPath(path string) string {
 // whole in a template or comes whole from a call an encoder built.
 type renderedCallAudit struct {
 	known    func(string) bool
+	schemas  callSchemas
 	authored []string
 	mu       sync.Mutex
 	checked  int
 	verdicts map[string]bool
+	issued   map[string]string
 	found    map[string]bool
 }
 
-func newRenderedCallAudit(units []authoredUnit, known func(string) bool) *renderedCallAudit {
+func newRenderedCallAudit(units []authoredUnit, known func(string) bool, schemas callSchemas) *renderedCallAudit {
 	authored := make([]string, len(units))
 	for i, unit := range units {
 		authored[i] = unit.text
 	}
-	return &renderedCallAudit{known: known, authored: authored, verdicts: map[string]bool{}, found: map[string]bool{}}
+	return &renderedCallAudit{known: known, schemas: schemas, authored: authored, verdicts: map[string]bool{}, issued: map[string]string{}, found: map[string]bool{}}
 }
 
+// observe checks each call in a render. A host-built call must also be one
+// its tool accepts; a declared shape outlines a call and is not run.
 func (a *renderedCallAudit) observe(name, out string) {
 	for _, call := range toolvocab.CallsOf(a.known, out) {
 		text := out[call.Start:call.End]
-		if issuedCalls.has(text) {
-			a.record(name, text, true)
-			continue
+		issued, shape := issuedCalls.lookup(text)
+		switch {
+		case shape:
+			a.record(name, text, "")
+		case issued:
+			a.record(name, text, a.issuedVerdict(text))
+		case a.isAuthored(text):
+			a.record(name, text, "")
+		default:
+			a.record(name, text, "neither authored whole nor host-built")
 		}
-		a.record(name, text, a.isAuthored(text))
 	}
 }
 
-func (a *renderedCallAudit) record(name, text string, whole bool) {
+// issuedVerdict validates a host-built call once per distinct text.
+func (a *renderedCallAudit) issuedVerdict(text string) string {
+	key := "issued:" + text
+	a.mu.Lock()
+	verdict, seen := a.issued[key]
+	a.mu.Unlock()
+	if seen {
+		return verdict
+	}
+	verdict = strings.Join(a.schemas.issues(text), "; ")
+	if verdict != "" {
+		verdict = "host-built call is rejected: " + verdict
+	}
+	a.mu.Lock()
+	a.issued[key] = verdict
+	a.mu.Unlock()
+	return verdict
+}
+
+func (a *renderedCallAudit) record(name, text, problem string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.checked++
-	if !whole {
-		a.found[fmt.Sprintf("%s: %s", name, text)] = true
+	if problem != "" {
+		a.found[fmt.Sprintf("%s (%s): %s", problem, name, text)] = true
 	}
 }
 
@@ -219,13 +294,13 @@ var hostCallInvariant = invariants.Invariant{
 		units, err := authoredUnits(s.Site)
 		r.Must(err)
 		r.Expect(len(units), "authored prompt units")
-		for _, v := range splicedAuthoredCalls(units, s.Names.KnownName) {
-			r.Report("authored call is spliced from template expressions: %s", v)
+		for _, v := range authoredCallIssues(units, s.Names.KnownName, stockCallSchemas(s)) {
+			r.Report("authored call %s", v)
 		}
 		sum := cartesianSummary(r)
 		r.Expect(sum.RenderedCallCount, "rendered calls checked")
 		for _, v := range sum.HostCallViolations {
-			r.Report("rendered call is neither authored whole nor host-built: %s", v)
+			r.Report("rendered call %s", v)
 		}
 	},
 }

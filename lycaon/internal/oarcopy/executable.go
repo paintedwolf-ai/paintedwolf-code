@@ -26,7 +26,6 @@ var executableFacts = map[string]hostsyntax.Grammar{
 	"python_output_path":           hostsyntax.GrammarPython,
 	"secret_jq_edit_call":          hostsyntax.GrammarShell,
 	"shell_output_path":            hostsyntax.GrammarShell,
-	"tool_recall_call":             hostsyntax.GrammarJSON,
 	"uncompressed_reader_call":     hostsyntax.GrammarToolCall,
 	"watch_inspect_call":           hostsyntax.GrammarToolCall,
 }

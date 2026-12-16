@@ -6,10 +6,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -307,7 +307,7 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 			"ref":     note.Ref,
 		}
 		if note.HasBody && note.ID > 0 {
-			siblingNotes[i]["detail_call"] = recallargs.SharedFindingCall(note.ID)
+			siblingNotes[i]["detail_call"] = FindingDetailCall(note.ID)
 		}
 	}
 	reservedRows, omitted := boundWorkerRows(data.ReservedPaths)
@@ -360,7 +360,7 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 		"has_peer_findings":       data.HasPeerFindings,
 		"sibling_notes_more":      data.SiblingNotesMore,
 		"sibling_notes_after":     data.SiblingNotesAfter,
-		"sibling_notes_next_call": recallargs.SharedFindingsAfterCall(data.SiblingNotesAfter),
+		"sibling_notes_next_call": FindingsAfterCall(data.SiblingNotesAfter),
 		"sibling_notes":           siblingNotes,
 		"reserved_paths":          reservedPaths,
 		"layout_top_level":        layoutTopLevel,
@@ -377,4 +377,15 @@ func boundWorkerRows[T any](rows []T) ([]T, int) {
 
 func workerOmission(name string, count int) string {
 	return name + " (" + strconv.Itoa(count) + " omitted)"
+}
+
+// FindingDetailCall is the read_findings call that reads finding id's body.
+func FindingDetailCall(id int64) hostsyntax.ToolCall {
+	return hostsyntax.NewToolCall("read_findings", map[string]any{"finding_id": id}, false)
+}
+
+// FindingsAfterCall is the read_findings call that pages finding summaries
+// after sequence number after.
+func FindingsAfterCall(after int64) hostsyntax.ToolCall {
+	return hostsyntax.NewToolCall("read_findings", map[string]any{"findings_after": after}, false)
 }

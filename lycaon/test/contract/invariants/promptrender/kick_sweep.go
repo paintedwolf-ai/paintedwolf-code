@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recall/recallargs"
+	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -414,7 +415,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"offenders_omitted":            2,
 		"resume_work_allowed":          true,
 		"held_call_handle":             "held-1",
-		"held_call_read_call":          recallargs.HeldCallCall("held-1"),
+		"held_result_call":             processcontrol.HeldResultCall("held-1"),
 		"command_completion":           "cmd-1 exited 0",
 		"command_refusal":              "SANDBOX_TRY_WRITE_ROOT on /opt",
 		"run_report":                   true,

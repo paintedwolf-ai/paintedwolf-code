@@ -71,11 +71,6 @@ func TestEveryExecutableFactRoundTripsThroughItsConsumer(t *testing.T) {
 	}
 
 	for _, name := range hostsyntaxtest.HostileNames() {
-		value := promptloop.CanonicalRecallRetirementCall("scan.findings", map[string]any{"path": name})
-		add("tool_recall_call", producedFact{label: name, value: value, check: recallContinuationFor("scan.findings")})
-	}
-
-	for _, name := range hostsyntaxtest.HostileNames() {
 		if !utf8.ValidString(name) {
 			continue // tool arguments travel as JSON text, which holds only valid UTF-8
 		}
@@ -212,24 +207,6 @@ func pythonEvaluatesTo(want string) func(*testing.T, factConsumers, string) {
 		t.Helper()
 		if got := consumers.pythonBytes(t, text); !bytes.Equal(got, []byte(want)) {
 			t.Errorf("python path %s evaluated to %q, want %q", text, got, want)
-		}
-	}
-}
-
-func recallContinuationFor(view string) func(*testing.T, factConsumers, string) {
-	return func(t *testing.T, _ factConsumers, text string) {
-		t.Helper()
-		var continuation recall.RecordContinuation
-		if err := json.Unmarshal([]byte(text), &continuation); err != nil {
-			t.Errorf("recall continuation %s is not JSON: %v", text, err)
-			return
-		}
-		req := continuation.Record
-		if recall.NewStockRecordRegistry().ValidateRequest(req) != nil {
-			t.Errorf("recall continuation %s is not a valid record request", text)
-		}
-		if req.View != view && !(req.View == recall.RecordViewHelp && reflect.DeepEqual(req.Params, map[string]any{"view": view})) {
-			t.Errorf("recall continuation %s names neither %s nor its help", text, view)
 		}
 	}
 }

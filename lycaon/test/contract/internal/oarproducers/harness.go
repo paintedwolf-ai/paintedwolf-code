@@ -17,12 +17,9 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/recall"
-	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretmint"
@@ -872,14 +869,4 @@ func defaultOccurrenceSample(rule *oar.Rule) map[string]any {
 		"code":                    rule.ID,
 		"allowed":                 "[auto json yaml toml]",
 	}
-}
-
-// recallHelpContinuation encodes the recall help continuation a retired tool
-// names, the form the host's retirement producer publishes.
-func recallHelpContinuation(view string) hostsyntax.JSON {
-	value, err := hostsyntax.NewJSON(recall.RecordContinuation{Record: recallargs.RecordRequest{View: recall.RecordViewHelp, Params: map[string]any{"view": view}}})
-	if err != nil {
-		panic(err)
-	}
-	return value
 }

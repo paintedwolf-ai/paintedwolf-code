@@ -186,7 +186,7 @@ rules:
         phase_required: "6"
         phase_required_name: Plan approval
         min_required: obtain plan approval before dispatching workers
-        message: obtain plan approval before task() — approval gate still open
+        message: obtain plan approval before task — approval gate still open
 
   - id: spec_posture_handoff_early_stub_valid
     when:
@@ -282,7 +282,7 @@ rules:
         code: SPEC_POSTURE_RESEARCH_REQUIRED
         phase_required: "2"
         phase_required_name: Research tasks
-        min_required: "Dispatch task(repo-researcher|path-explorer), then leave research per Phase exit when facts are enough."
+        min_required: "Dispatch task with agent_type repo-researcher or path-explorer, then leave research per Phase exit when facts are enough."
         max_playbook: one research dispatch is enough; parallel scouts optional
         message: "Research is still open — finish research and leave research per Phase exit before other milestones."
 

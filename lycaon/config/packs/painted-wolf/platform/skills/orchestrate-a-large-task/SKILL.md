@@ -14,10 +14,10 @@ You are a worker: apply decomposition, dependency, and verification within your 
 
 1. **Investigate until you can name** the deliverables, stable interfaces, constraints, likely paths, and open decisions.
 2. **Classify each open fact as blocking or supplemental.** Finish blocking research before dependent builders start.
-3. **Seed deliverables**{% if profile_has_update_progress %} via `update_progress(replace=[…])`{% endif %}{% if profile_has_task %} before first dispatch{% endif %} (one pending row per outcome){% if profile_has_update_progress %}; close rows via `update` and `acknowledge_results`{% endif %}.
+3. **Seed deliverables**{% if profile_has_update_progress %} via `update_progress(replace=[<deliverable row>])`{% endif %}{% if profile_has_task %} before first dispatch{% endif %} (one pending row per outcome){% if profile_has_update_progress %}; close rows via `update` and `acknowledge_results`{% endif %}.
 4. **Choose topology from the work's shape**, not capacity; the host runs at most **{{ max_in_flight }}** workers at once.{% if profile_has_task %}
 5. **Pick `agent_type` from the prompt's spawn roster**, matching effect (read, edit, test, review, run). Unlisted ids fail.
-6. **Give each `task()` one focus and a self-contained `brief`**: goal, facts, constraints, concrete `done_when`.{% if profile_has_instruct_worker %} Reuse an idle worker in that area via `instruct_worker` for follow-ups.{% endif %} Workers share neither this chat nor sibling files.{% else %}
+6. **Give each `task` one focus and a self-contained `brief`**: goal, facts, constraints, concrete `done_when`.{% if profile_has_instruct_worker %} Reuse an idle worker in that area via `instruct_worker` for follow-ups.{% endif %} Workers share neither this chat nor sibling files.{% else %}
 5. **Verify your own assignment against its `done_when` before reporting.**
 6. **Hand back evidence, not prose**: integrated overlays, explicit rejections, or a named blocker.{% endif %}
 7. **Keep dependent stages sequential.**{% if profile_has_record_finding %} `record_finding` shares short grounded findings; it is not a prerequisite channel.{% endif %}
@@ -27,7 +27,7 @@ Stop when every checklist row is closed by an integrated overlay, an explicit re
 
 ## Procedures
 
-{% if profile_has_task %}Read the full procedure before first dispatch for sizing, `task()` fields, and dispatch shape.
+{% if profile_has_task %}Read the full procedure before first dispatch for sizing, `task` fields, and dispatch shape.
 
 - [Orchestrate a large task](references/orchestrate_a_large_task.md): briefing, width, integration. Topologies: [briefs and topologies](references/orchestrate_a_large_task-briefs-and-topologies.md).
 - [Research then implement](references/research_then_implement.md): versions, APIs, or unfamiliar architecture could change the build.

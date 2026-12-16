@@ -26,7 +26,7 @@ func NewToolCall(tool string, args map[string]any, partial bool) ToolCall {
 		parts = append(parts, "…")
 	}
 	text := tool + "(" + strings.Join(parts, ", ") + ")"
-	observeCall(text)
+	observeCall(text, false)
 	return ToolCall{"`" + text + "`"}
 }
 
@@ -40,22 +40,22 @@ func (s CallShape) MarshalText() ([]byte, error) { return []byte(s.text), nil }
 // NewCallShape declares text as a host-built call outline. Only builders that
 // derive the outline from a tool schema call it.
 func NewCallShape(text string) CallShape {
-	observeCall(text)
+	observeCall(text, true)
 	return CallShape{text}
 }
 
-var callObserver atomic.Pointer[func(string)]
+var callObserver atomic.Pointer[func(string, bool)]
 
-func observeCall(text string) {
+func observeCall(text string, shape bool) {
 	if observe := callObserver.Load(); observe != nil {
-		(*observe)(text)
+		(*observe)(text, shape)
 	}
 }
 
-// ObserveCalls passes the unquoted text of each call NewToolCall or
-// NewCallShape builds to observe until restore runs, so a render audit can
-// tell host-built calls from spliced text.
-func ObserveCalls(observe func(text string)) (restore func()) {
+// ObserveCalls passes the unquoted text of each call NewToolCall builds, and
+// of each outline NewCallShape declares (shape true), to observe until
+// restore runs, so a render audit can tell host-built calls from spliced text.
+func ObserveCalls(observe func(text string, shape bool)) (restore func()) {
 	prev := callObserver.Swap(&observe)
 	return func() { callObserver.Store(prev) }
 }

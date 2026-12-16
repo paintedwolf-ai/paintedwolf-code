@@ -5,7 +5,6 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/recall"
-	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -60,7 +59,7 @@ func jobHandoff(ctx context.Context, supervisor *ProgramSupervisor, registrar De
 			job.OutputCursor = h.OutputCursor
 		}
 	}
-	job.NextRequest = &recall.RecordContinuation{Record: recallargs.RecordRequest{
+	job.NextRequest = &recall.RecordContinuation{Record: recall.RecordRequest{
 		View:   "job.output",
 		Params: map[string]any{"handle": handle, "cursor": job.OutputCursor},
 	}}

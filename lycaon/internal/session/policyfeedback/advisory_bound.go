@@ -545,7 +545,7 @@ func buildAdvisoryPointers(reach toolreach.Request, ret advisoryRetentionResult)
 		longPtr = fmt.Sprintf("%s: %s.", prefix, ret.outputPath)
 		shortPtr = longPtr
 	case hasRecall:
-		longPtr = fmt.Sprintf("%s: %s.", prefix, recallargs.HandleWindowCall(ret.evidenceHandle, 1))
+		longPtr = fmt.Sprintf("%s: %s.", prefix, recallargs.HandleCall(ret.evidenceHandle))
 		shortPtr = fmt.Sprintf("%s: recall handle:%s.", prefix, ret.evidenceHandle)
 	case ret.unavailableReason == "quota_exceeded":
 		longPtr = "Full detail unavailable (session output quota exceeded)."
