@@ -238,20 +238,20 @@ var explicitLifetimes = []time.Duration{5 * time.Minute, time.Hour}
 type PromptCacheRule struct {
 	// Profiles lists the prompt_cache_profiles names the rule refines.
 	Profiles []string `yaml:"profiles"`
-	// Models lists case-insensitive exact model IDs.
+	// Exact matches full model IDs before namespace stripping.
+	Exact []string `yaml:"exact,omitempty"`
+	// Models also matches namespace-stripped IDs.
 	Models []string `yaml:"models,omitempty"`
 	// Prefixes lists case-insensitive model ID prefixes.
 	Prefixes []string `yaml:"prefixes,omitempty"`
-	// LegacyMatch captures the retired `match:` key when decoding local config
-	// so local rules can be skipped with a settings diagnostic while shipped
-	// catalogs refuse it at load.
-	LegacyMatch   []string             `yaml:"match,omitempty"`
-	Mode          *PromptCacheStyle    `yaml:"mode,omitempty"`
-	Marker        *PromptCacheMarker   `yaml:"marker,omitempty"`
-	RequestMarker *bool                `yaml:"request_marker,omitempty"`
-	Retention     *string              `yaml:"retention,omitempty"`
-	Lifetime      *PromptCacheLifetime `yaml:"lifetime,omitempty"`
-	ColdAfter     *CacheDuration       `yaml:"cold_after,omitempty"`
+	// LegacyMatch identifies unsupported substring rules in device settings.
+	LegacyMatch   modelinfo.DeviceSubstring `yaml:"match,omitempty"`
+	Mode          *PromptCacheStyle         `yaml:"mode,omitempty"`
+	Marker        *PromptCacheMarker        `yaml:"marker,omitempty"`
+	RequestMarker *bool                     `yaml:"request_marker,omitempty"`
+	Retention     *string                   `yaml:"retention,omitempty"`
+	Lifetime      *PromptCacheLifetime      `yaml:"lifetime,omitempty"`
+	ColdAfter     *CacheDuration            `yaml:"cold_after,omitempty"`
 }
 
 func (r PromptCacheRule) apply(p PromptCachePolicy) PromptCachePolicy {
@@ -295,12 +295,7 @@ func ValidatePromptCache(profiles map[string]PromptCachePolicy, rules []PromptCa
 		if len(rule.Profiles) == 0 {
 			return fmt.Errorf("model_prompt_cache[%d]: profiles is required", i)
 		}
-		specs[i] = modelinfo.ModelIDRuleSpec{
-			Models:      rule.Models,
-			Prefixes:    rule.Prefixes,
-			LegacyMatch: rule.LegacyMatch,
-			Scopes:      rule.Profiles,
-		}
+		specs[i] = rule.ModelIDs()
 		for _, name := range rule.Profiles {
 			base, ok := profiles[name]
 			if !ok {
@@ -323,9 +318,10 @@ func ClonePromptCacheRules(rules []PromptCacheRule) []PromptCacheRule {
 	own := make([]PromptCacheRule, len(rules))
 	for i, r := range rules {
 		r.Profiles = append([]string(nil), r.Profiles...)
+		r.Exact = slices.Clone(r.Exact)
 		r.Models = append([]string(nil), r.Models...)
 		r.Prefixes = append([]string(nil), r.Prefixes...)
-		r.LegacyMatch = append([]string(nil), r.LegacyMatch...)
+		r.LegacyMatch = slices.Clone(r.LegacyMatch)
 		own[i] = r
 	}
 	return own
@@ -341,10 +337,14 @@ func (p PromptCachePolicy) ForModel(model string) PromptCachePolicy {
 // ForModelIn resolves the model's prompt-cache policy against one pinned rule
 // table so correlated readers stay on a single catalog revision.
 func (p PromptCachePolicy) ForModelIn(model string, rules []PromptCacheRule) PromptCachePolicy {
-	if rule, ok := modelinfo.MatchModelRuleFor(p.ModelIDNamespace, model, rules, func(r PromptCacheRule) ([]string, []string, bool) {
-		return r.Models, r.Prefixes, slices.Contains(r.Profiles, p.Profile)
+	if rule, ok := modelinfo.MatchModelRuleFor(p.ModelIDNamespace, model, rules, func(r PromptCacheRule) (modelinfo.ModelIDRuleSpec, bool) {
+		return r.ModelIDs(), slices.Contains(r.Profiles, p.Profile)
 	}); ok {
 		return rule.apply(p)
 	}
 	return p
+}
+
+func (r PromptCacheRule) ModelIDs() modelinfo.ModelIDRuleSpec {
+	return modelinfo.ModelIDRuleSpec{Exact: r.Exact, Models: r.Models, Prefixes: r.Prefixes, LegacyMatch: r.LegacyMatch, Scopes: r.Profiles}
 }

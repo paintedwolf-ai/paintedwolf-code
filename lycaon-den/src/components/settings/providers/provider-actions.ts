@@ -279,9 +279,10 @@ export function createProviderActions(options: ProviderActionsOptions) {
     try {
       const updated = await client().refreshProviderModels(provider.id);
       if (validationVersions.get(provider.id) !== version) return;
-      settingsStore().actions.setProviders(
-        providers().map((p) => (p.id === updated.id ? updated : p)),
-      );
+      settingsStore().actions.setProviders({
+        providers: providers().map((p) => (p.id === updated.id ? updated : p)),
+        model_rule_warnings: settingsStore().state.modelRuleWarnings,
+      });
       patchCard(provider.id, {
         refreshing: false,
         testMessage: MODELS_SETTINGS_COPY.modelsFound(updated.models.length),

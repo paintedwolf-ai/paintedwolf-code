@@ -105,7 +105,7 @@ describe("settings invalidation", () => {
   it("debounces providers and model_policy refetch", async () => {
     vi.useFakeTimers();
     const settingsStore = createSettingsStore();
-    const listProviders = vi.fn().mockResolvedValue([]);
+    const listProviders = vi.fn().mockResolvedValue({ providers: [] });
     const getModelPolicySettings = vi.fn().mockResolvedValue({
       coordinator: { provider_id: "openai", model: "gpt-4o" },
       lite: { provider_id: "openai", model: "gpt-4o-mini" },

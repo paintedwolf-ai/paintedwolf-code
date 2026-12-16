@@ -56,7 +56,7 @@ export interface SettingsClient {
   replaceWebResearchCredential(id: string, apiKey: string): Promise<WebResearchProviderMeta>;
   deleteWebResearchCredential(id: string): Promise<void>;
   testWebResearchProvider(id: string): Promise<ProviderProbeResult>;
-  listProviders(): Promise<ProviderMeta[]>;
+  listProviders(): Promise<ProviderListResponse>;
   listProviderKinds(): Promise<ProviderKindTemplate[]>;
   createProvider(req: CreateProviderRequest): Promise<ProviderMeta>;
   updateProvider(id: string, req: UpdateProviderRequest): Promise<ProviderMeta>;
@@ -108,10 +108,7 @@ export function createSettingsClient(j: JsonRequester): SettingsClient {
     testWebResearchProvider: (id) =>
       j(`/v1/web-research/providers/${encodeURIComponent(id)}/test`, { method: "POST" }),
 
-    listProviders: async () => {
-      const res = await j<ProviderListResponse>("/v1/providers");
-      return res.providers;
-    },
+    listProviders: () => j<ProviderListResponse>("/v1/providers"),
     listProviderKinds: async () => {
       const res = await j<ProviderKindListResponse>("/v1/provider-kinds");
       return res.kinds;

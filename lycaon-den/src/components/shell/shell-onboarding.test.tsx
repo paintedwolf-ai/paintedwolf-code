@@ -8,7 +8,7 @@ import { createSettingsStore } from "../../store/settings-store.ts";
 import type { OnboardingGate } from "../onboarding/OnboardingGate.tsx";
 import { includedProvider, publishedTier } from "../../test/local-generation-fixture.ts";
 const seams = vi.hoisted(() => ({ completed: true, modelCompleted: true, prefsReady: true, frameReady: true, dismiss: vi.fn(async () => undefined),
-  gate: null as unknown as ComponentProps<typeof OnboardingGate>, providers: vi.fn(async () => []), policy: vi.fn(async () => ({})) }));
+  gate: null as unknown as ComponentProps<typeof OnboardingGate>, providers: vi.fn(async () => ({ providers: [] })), policy: vi.fn(async () => ({})) }));
 vi.mock("../../settings/system/onboarding-prefs.ts", () => ({ localModelPromptHandled: () => seams.modelCompleted, firstRunSetupCompletedPref: () => seams.completed, onboardingPrefsReady: () => seams.prefsReady }));
 vi.mock("../../contributions/contribution-store.ts", () => ({ contributionFrameReady: () => seams.frameReady }));
 vi.mock("../../platform/connection/boot-fallback.ts", () => ({ dismissBootFallback: seams.dismiss }));
@@ -42,17 +42,17 @@ describe("shell onboarding authority", () => {
     const { settingsStore } = mountGate();
     expect(screen.getByTestId("workspace")).toBeTruthy();
     const runtime = { state: "idle", recovery_action: "none" } as const;
-    flush(() => settingsStore.actions.setProviders([includedProvider({...runtime, available_models: []})]));
+    flush(() => settingsStore.actions.setProviders({ providers: [includedProvider({...runtime, available_models: []})] }));
     expect(screen.getByTestId("workspace")).toBeTruthy();
-    flush(() => settingsStore.actions.setProviders([includedProvider({...runtime, available_models: [{...publishedTier, download_available: false}]})]));
+    flush(() => settingsStore.actions.setProviders({ providers: [includedProvider({...runtime, available_models: [{...publishedTier, download_available: false}]})] }));
     expect(screen.queryByTestId("setup-gate")).toBeNull();
-    flush(() => settingsStore.actions.setProviders([includedProvider({...runtime, available_models: [{...publishedTier, eligible:false}]})]));
+    flush(() => settingsStore.actions.setProviders({ providers: [includedProvider({...runtime, available_models: [{...publishedTier, eligible:false}]})] }));
     expect(screen.getByTestId("workspace")).toBeTruthy();
-    flush(() => settingsStore.actions.setProviders([includedProvider({...runtime, selected_model: "from-cli", available_models: [publishedTier]})]));
+    flush(() => settingsStore.actions.setProviders({ providers: [includedProvider({...runtime, selected_model: "from-cli", available_models: [publishedTier]})] }));
     expect(screen.queryByTestId("setup-gate")).toBeNull();
-    flush(() => settingsStore.actions.setProviders([includedProvider({...runtime, state:"unavailable", selection_state:"opted_out", available_models:[publishedTier]})]));
+    flush(() => settingsStore.actions.setProviders({ providers: [includedProvider({...runtime, state:"unavailable", selection_state:"opted_out", available_models:[publishedTier]})] }));
     expect(screen.queryByTestId("setup-gate")).toBeNull();
-    flush(() => settingsStore.actions.setProviders([includedProvider({...runtime, available_models: [publishedTier]})]));
+    flush(() => settingsStore.actions.setProviders({ providers: [includedProvider({...runtime, available_models: [publishedTier]})] }));
     expect(screen.getByTestId("setup-gate")).toBeTruthy();
   });
 

@@ -15,10 +15,8 @@ type CutoffRule struct {
 	Models []string `yaml:"models,omitempty"`
 	// Prefixes is a list of case-insensitive model ID prefixes.
 	Prefixes []string `yaml:"prefixes,omitempty"`
-	// LegacyMatch captures the retired `match:` key when decoding local config
-	// so local rules can be skipped with a settings diagnostic while shipped
-	// catalogs refuse it at load.
-	LegacyMatch []string `yaml:"match,omitempty"`
+	// LegacyMatch identifies unsupported substring rules in device settings.
+	LegacyMatch DeviceSubstring `yaml:"match,omitempty"`
 	// Cutoff is the approximate end of the family's training data, "YYYY-MM".
 	Cutoff string `yaml:"cutoff"`
 }
@@ -44,11 +42,7 @@ func cloneCutoffRules(rules []CutoffRule) []CutoffRule {
 func ValidateCutoffRules(rules []CutoffRule) error {
 	specs := make([]ModelIDRuleSpec, len(rules))
 	for i, rule := range rules {
-		specs[i] = ModelIDRuleSpec{
-			Models:      rule.Models,
-			Prefixes:    rule.Prefixes,
-			LegacyMatch: rule.LegacyMatch,
-		}
+		specs[i] = rule.ModelIDs()
 	}
 	if err := ValidateModelRuleSet("model_cutoff", specs); err != nil {
 		return err
@@ -66,11 +60,19 @@ func (s *CatalogSnapshot) ResolveModelCutoffFor(ns providerkind.ModelIDNamespace
 	if s == nil {
 		return ""
 	}
-	rule, ok := MatchModelRuleFor(ns, model, s.cutoffs, func(r CutoffRule) ([]string, []string, bool) {
-		return r.Models, r.Prefixes, true
+	rule, ok := MatchModelRuleFor(ns, model, s.cutoffs, func(r CutoffRule) (ModelIDRuleSpec, bool) {
+		return r.ModelIDs(), true
 	})
 	if !ok {
 		return ""
 	}
 	return strings.TrimSpace(rule.Cutoff)
+}
+
+func (r CutoffRule) ModelIDs() ModelIDRuleSpec {
+	return ModelIDRuleSpec{
+		Models:      r.Models,
+		Prefixes:    r.Prefixes,
+		LegacyMatch: r.LegacyMatch,
+	}
 }

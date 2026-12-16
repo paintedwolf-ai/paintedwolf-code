@@ -128,11 +128,11 @@ type ProviderKindTemplate struct {
 }
 
 type catalogState struct {
-	templates   *catalogruntime.Catalog[ProviderEntry]
-	entries     *catalogruntime.Catalog[CatalogEntry]
-	capacity    CapacityPolicy
-	diagnostics []ProviderCatalogDiagnostic
-	rules       *providerprofile.CatalogRules
+	modelRuleWarnings []api.ModelRuleWarning
+	templates         *catalogruntime.Catalog[ProviderEntry]
+	entries           *catalogruntime.Catalog[CatalogEntry]
+	capacity          CapacityPolicy
+	rules             *providerprofile.CatalogRules
 }
 
 // ProviderCatalog holds ship kind templates and local live instances.
@@ -147,15 +147,6 @@ func (c *ProviderCatalog) currentState() *catalogState {
 		return nil
 	}
 	return c.state.Load()
-}
-
-// Diagnostics returns typed settings diagnostics recorded on the last Reload.
-func (c *ProviderCatalog) Diagnostics() []ProviderCatalogDiagnostic {
-	s := c.currentState()
-	if s == nil {
-		return nil
-	}
-	return append([]ProviderCatalogDiagnostic(nil), s.diagnostics...)
 }
 
 // NewProviderCatalogAt loads a catalog from an explicit local path.
@@ -185,12 +176,6 @@ func (c *ProviderCatalog) Reload() error {
 	ship, err := LoadProviderConfig()
 	if err != nil {
 		return fmt.Errorf("load provider kind catalog: %w", err)
-	}
-	if err := modelinfo.ValidateThinkingRules(ship.ModelThinking); err != nil {
-		return fmt.Errorf("provider kind catalog: %w", err)
-	}
-	if err := modelinfo.ValidateCutoffRules(ship.ModelCutoff); err != nil {
-		return fmt.Errorf("provider kind catalog: %w", err)
 	}
 	kinds, err := providerkind.Load()
 	if err != nil {
@@ -243,14 +228,12 @@ func (c *ProviderCatalog) Reload() error {
 	if err != nil {
 		return fmt.Errorf("parse local providers: %w", err)
 	}
-	var diagnostics []ProviderCatalogDiagnostic
-	localThinking, thinkingDiags := filterLocalThinkingRules(local.ModelThinking)
-	diagnostics = append(diagnostics, thinkingDiags...)
+	var warnings []api.ModelRuleWarning
+	localThinking := supportedDeviceRules(&warnings, api.ModelRuleTableModelThinking, local.ModelThinking)
 	if err := modelinfo.ValidateThinkingRules(localThinking); err != nil {
 		return fmt.Errorf("local providers: %w", err)
 	}
-	localCutoff, cutoffDiags := filterLocalCutoffRules(local.ModelCutoff)
-	diagnostics = append(diagnostics, cutoffDiags...)
+	localCutoff := supportedDeviceRules(&warnings, api.ModelRuleTableModelCutoff, local.ModelCutoff)
 	if err := modelinfo.ValidateCutoffRules(localCutoff); err != nil {
 		return fmt.Errorf("local providers: %w", err)
 	}
@@ -260,8 +243,7 @@ func (c *ProviderCatalog) Reload() error {
 	if len(local.ToolCallRejectionProfiles) > 0 {
 		return fmt.Errorf("local providers: tool_call_rejection_profiles belong to the provider kind catalog")
 	}
-	localPromptCache, cacheDiags := filterLocalPromptCacheRules(local.ModelPromptCache)
-	diagnostics = append(diagnostics, cacheDiags...)
+	localPromptCache := supportedDeviceRules(&warnings, api.ModelRuleTableModelPromptCache, local.ModelPromptCache)
 	if err := providerprofile.ValidatePromptCache(ship.PromptCacheProfiles, localPromptCache); err != nil {
 		return fmt.Errorf("local providers: %w", err)
 	}
@@ -321,11 +303,11 @@ func (c *ProviderCatalog) Reload() error {
 	capacity.HoldWaitMs = slices.Clone(capacity.HoldWaitMs)
 	rules := providerprofile.PublishCatalogRules(namespaces, thinkingRules, cutoffRules, promptCacheRules)
 	c.state.Store(&catalogState{
-		templates:   templates,
-		entries:     entries,
-		capacity:    capacity,
-		diagnostics: diagnostics,
-		rules:       rules,
+		modelRuleWarnings: warnings,
+		templates:         templates,
+		entries:           entries,
+		capacity:          capacity,
+		rules:             rules,
 	})
 	return nil
 }

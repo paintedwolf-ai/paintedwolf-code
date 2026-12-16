@@ -42,11 +42,7 @@ func New(service *llm.Service, projects project.Registry, events events.ReplayHu
 }
 
 func (s *Handler) ListProviders(w http.ResponseWriter, r *http.Request) {
-	providers := s.service.Registry.ListCached(r.Context())
-	if providers == nil {
-		providers = []wire.ProviderMeta{}
-	}
-	httpio.WriteJSON(w, http.StatusOK, wire.ProviderListResponse{Providers: providers})
+	httpio.WriteJSON(w, http.StatusOK, s.service.Registry.ListCached(r.Context()))
 }
 
 // providerFields are the writable fields create and update share; raw tells an

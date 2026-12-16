@@ -1,11 +1,11 @@
 import { createStore } from "solid-js";
 import type { SettingsClient } from "../../../api/http-capabilities/settings.ts";
-import type { ProviderMeta } from "../../../api/types.ts";
+import type { ProviderListResponse, ProviderMeta } from "../../../api/types.ts";
 
 type Client = Pick<SettingsClient, "repairLocalGeneration" | "loadLocalGeneration" | "listProviders">;
 type Operation = { busy: boolean; error?: string };
 
-export function createLocalGenerationActions(client: () => Client, publish: (providers: ProviderMeta[]) => void) {
+export function createLocalGenerationActions(client: () => Client, publish: (providers: ProviderListResponse) => void) {
   const operations = new Map<string, Operation>();
   const [published, publishOperation] = createStore<Record<string, Operation>>({});
   const operation = (id: string) => {

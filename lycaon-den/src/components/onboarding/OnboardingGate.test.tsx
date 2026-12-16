@@ -81,7 +81,7 @@ const policyWithDefault: ModelPolicy = {
 
 function mockClient(overrides: Partial<LycaonClient> = {}): LycaonClient {
   return {
-    listProviders: vi.fn().mockResolvedValue([normalProvider, readyProvider]),
+    listProviders: vi.fn().mockResolvedValue({ providers: [normalProvider, readyProvider] }),
     deleteLocalModel: vi.fn().mockResolvedValue(undefined),
     selectLocalModel: vi.fn(),
     listProviderKinds: vi.fn().mockResolvedValue([
@@ -185,8 +185,8 @@ describe("Local model setup", () => {
     render(() => <OnboardingGate client={client} settingsStore={store} settingsChecked={checked()} />);
     expect(screen.getByTestId("onboarding-waiting")).toBeTruthy();
     expect(screen.queryByTestId("onboarding-local-model")).toBeNull();
-    store.actions.setProviders([includedProvider({state: "repair_required", recovery_action: "repair",
-      offline_installer: true, seed_available: false})]);
+    store.actions.setProviders({ providers: [includedProvider({state: "repair_required", recovery_action: "repair",
+      offline_installer: true, seed_available: false})] });
     setChecked(true);
     expect(await screen.findByTestId("onboarding-layout")).toBeTruthy();
     expect(screen.getByTestId("onboarding-progress").textContent).toBe("1 / 2");
@@ -215,10 +215,10 @@ describe("Local model setup", () => {
     const client = mockClient();
     render(() => <OnboardingGate client={client} settingsStore={store} settingsChecked={true} />);
     expect(screen.getByTestId("onboarding-waiting")).toBeTruthy();
-    store.actions.setProviders([includedProvider({
+    store.actions.setProviders({ providers: [includedProvider({
       state: "idle", recovery_action: "none",
       available_models: [{...publishedTier, download_available: false}],
-    })]);
+    })] });
     expect((await screen.findByTestId("onboarding-progress")).textContent).toBe("1 / 2");
     expect(screen.queryByTestId("onboarding-layout-back")).toBeNull();
     click(screen.getByTestId("onboarding-layout-continue"));

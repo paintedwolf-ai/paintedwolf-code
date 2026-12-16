@@ -149,7 +149,7 @@ export function renderCredentialModeCard(
     <ProvidersPanel
       client={
         {
-          listProviders: vi.fn().mockResolvedValue([provider]),
+          listProviders: vi.fn().mockResolvedValue({ providers: [provider] }),
           listProviderKinds: vi.fn().mockResolvedValue(kindList),
           updateProvider,
           replaceProviderCredential: vi.fn(),

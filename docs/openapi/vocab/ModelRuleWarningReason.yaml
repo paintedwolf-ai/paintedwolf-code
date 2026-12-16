@@ -1,0 +1,6 @@
+name: ModelRuleWarningReason
+description: Reason a device model rule could not be applied.
+go_const_prefix: ModelRuleWarningReason
+values:
+  - id: unsupported_substring
+    comment: Replace the substring selector with explicit model IDs or prefixes.

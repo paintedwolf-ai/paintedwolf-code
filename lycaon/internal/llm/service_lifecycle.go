@@ -154,7 +154,7 @@ func newRegistryWithDiscoveryClient(ctx context.Context, catalog *ProviderCatalo
 	r.cloudflareUsage = openaicompat.NewCloudflareUsageCache()
 	r.discoveryClient = client
 	r.roleExclusions = roleExclusions
-	r.listCache = catalogruntime.NewSnapshotCache(providerListCacheTTL, cloneProviderMetaList)
+	r.listCache = catalogruntime.NewSnapshotCache(providerListCacheTTL, cloneProviderList)
 	// Initial discovery belongs to the allocating startup.
 	if err := r.rebuild(ctx); err != nil {
 		return nil, errors.Join(err, r.Close(context.WithoutCancel(ctx)))

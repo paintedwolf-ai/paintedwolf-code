@@ -1,7 +1,6 @@
 package providerprofile
 
 import (
-	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -98,10 +97,5 @@ func (r *CatalogRules) PromptCacheForModel(base PromptCachePolicy, model string)
 	if r == nil || len(r.promptCache) == 0 {
 		return base
 	}
-	if rule, ok := modelinfo.MatchModelRuleFor(base.ModelIDNamespace, model, r.promptCache, func(rule PromptCacheRule) ([]string, []string, bool) {
-		return rule.Models, rule.Prefixes, slices.Contains(rule.Profiles, base.Profile)
-	}); ok {
-		return rule.apply(base)
-	}
-	return base
+	return base.ForModelIn(model, r.promptCache)
 }

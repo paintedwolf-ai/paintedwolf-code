@@ -56,7 +56,7 @@ type registryCore struct {
 	roleExclusions   RoleExclusions
 	// modelFeed has independent synchronization.
 	modelFeed atomic.Pointer[modelfeed.Feed]
-	listCache *catalogruntime.SnapshotCache[[]api.ProviderMeta]
+	listCache *catalogruntime.SnapshotCache[api.ProviderListResponse]
 	// outboundSecretScreen is the final provider boundary.
 	outboundSecretScreen OutboundSecretScreen
 }

@@ -1,4 +1,9 @@
-/** User-facing AI providers settings copy. */
+import type { ModelRuleWarning } from "../../api/types.ts";
+import { MODEL_RULE_WARNING_REASON } from "../../api/vocab.generated.ts";
+
+const ruleRepairs = {
+  [MODEL_RULE_WARNING_REASON.UNSUPPORTED_SUBSTRING]: "Replace match with explicit model IDs in models or with prefixes.",
+} satisfies Record<ModelRuleWarning["reason"], string>;
 
 /** Named so guidance can point at the control by the label it actually wears. */
 const TEST_CONNECTION_LABEL = "Test connection";
@@ -7,6 +12,8 @@ const CONTINUE_LABEL = "Continue";
 const UNSET_MODEL_LABEL = "---";
 
 export const MODELS_SETTINGS_COPY = {
+  ruleWarning: (warning: ModelRuleWarning) =>
+    `Skipped rule ${warning.index + 1} in ${warning.table} in providers.local.yaml. ${ruleRepairs[warning.reason]}`,
   providersIntro: "Connect AI providers.",
   addProvider: "Add AI provider",
   providersBack: "AI providers",

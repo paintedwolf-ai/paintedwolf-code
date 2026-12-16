@@ -17,7 +17,7 @@ describe("ProvidersPanel API key status", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue(providers),
+            listProviders: vi.fn().mockResolvedValue({ providers }),
             listProviderKinds: vi.fn().mockResolvedValue(kinds),
             replaceProviderCredential: vi.fn(),
             deleteProviderCredential: vi.fn(),

@@ -18,7 +18,7 @@ describe("ProvidersPanel add-form API key", () => {
         <ProvidersPanel
           client={
             {
-              listProviders: vi.fn().mockResolvedValue([]),
+              listProviders: vi.fn().mockResolvedValue({ providers: [] }),
               listProviderKinds: vi.fn().mockResolvedValue(kinds),
               createProvider: vi.fn(),
               replaceProviderCredential: vi.fn(),
@@ -81,8 +81,8 @@ describe("ProvidersPanel add-form API key", () => {
     const replaceProviderCredential = vi.fn().mockResolvedValue({});
     const listProviders = vi
       .fn()
-      .mockResolvedValueOnce([])
-      .mockResolvedValue([
+      .mockResolvedValueOnce({ providers: [] })
+      .mockResolvedValue({ providers: [
         {
           id: "openai-1",
           kind: "openai",
@@ -100,7 +100,7 @@ describe("ProvidersPanel add-form API key", () => {
           },
           models: [providerModel("gpt-4o")],
         },
-      ]);
+      ] });
     const settingsStore = createSettingsStore({
       providers: [],
     });
@@ -185,7 +185,7 @@ describe("ProvidersPanel add-form API key", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue([]),
+            listProviders: vi.fn().mockResolvedValue({ providers: [] }),
             listProviderKinds: vi.fn().mockResolvedValue(kinds),
             createProvider,
             replaceProviderCredential,
@@ -221,7 +221,7 @@ describe("ProvidersPanel add-form API key", () => {
 
   it.each(["create", "credential", "refresh"] as const)("keeps an add failure at %s inside the dialog and permits retry", async (stage) => {
     const client = {
-      listProviders: vi.fn().mockResolvedValue([]),
+      listProviders: vi.fn().mockResolvedValue({ providers: [] }),
       listProviderKinds: vi.fn().mockResolvedValue(kinds),
       createProvider: vi.fn().mockResolvedValue({}),
       replaceProviderCredential: vi.fn().mockResolvedValue({}),
@@ -254,7 +254,7 @@ describe("ProvidersPanel add-form API key", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue([]),
+            listProviders: vi.fn().mockResolvedValue({ providers: [] }),
             listProviderKinds: vi.fn().mockResolvedValue(kinds),
             createProvider,
             replaceProviderCredential,
@@ -298,7 +298,7 @@ describe("ProvidersPanel add-form credential mode", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue([]),
+            listProviders: vi.fn().mockResolvedValue({ providers: [] }),
             listProviderKinds: vi.fn().mockResolvedValue([bedrockKind]),
             createProvider,
             replaceProviderCredential,
@@ -354,7 +354,7 @@ describe("ProvidersPanel add-form credential mode", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue([]),
+            listProviders: vi.fn().mockResolvedValue({ providers: [] }),
             listProviderKinds: vi.fn().mockResolvedValue([bedrockKind]),
             createProvider,
             replaceProviderCredential,

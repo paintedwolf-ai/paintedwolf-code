@@ -22,7 +22,7 @@ const emptyPolicy: ModelPolicy = {
 };
 
 const mockClient = stubClient({
-  listProviders: vi.fn(async () => []),
+  listProviders: vi.fn(async () => ({ providers: [] })),
   getModelPolicySettings: vi.fn(async () => ({ assignments: {}, worker_pool: false })),
   updateModelPolicySettings: vi.fn(async (policy) => policy),
   getProjectTrust: vi.fn(async () => ({
