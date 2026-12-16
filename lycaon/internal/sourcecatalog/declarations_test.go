@@ -663,3 +663,24 @@ func TestBackgroundWarmParkedBehindForegroundStopsOnDrain(t *testing.T) {
 		t.Fatalf("cancelled warm published %+v", res)
 	}
 }
+
+// Re-verifying unchanged files parses nothing, so it never waits behind a
+// foreground query and cannot keep the inventory warming while one runs.
+func TestBackgroundRewarmOfUnchangedFilesDoesNotWaitForForeground(t *testing.T) {
+	run := newYieldWarmRun(t, "r-yield-reverify")
+	run.warm(t.Context())
+	testutil.WaitFor(t, "initial warm finishes", func() bool { return run.finished(t) })
+	held := run.cat.Trees.Foreground()
+	defer held()
+	base := yieldWaits()
+	// Warm marks the store warming before it returns, so finishing below
+	// means this re-verification ran to completion.
+	run.warm(t.Context())
+	testutil.WaitFor(t, "re-verification finishes", func() bool { return run.finished(t) })
+	if got := yieldWaits() - base; got != 0 {
+		t.Fatalf("re-verifying unchanged files waited %d times behind foreground work, want 0", got)
+	}
+	if got := run.ext.calls.Load(); got != yieldWarmFiles {
+		t.Fatalf("re-verification parsed %d files in total, want the initial %d", got, yieldWarmFiles)
+	}
+}
