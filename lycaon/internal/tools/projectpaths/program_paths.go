@@ -188,6 +188,9 @@ func (p *ProgramPaths) adoptDirectories(from *ProgramPaths) {
 // ToolContext returns the path authority bound to this program frame.
 func (p *ProgramPaths) ToolContext() tools.ToolContext { return p.context }
 
+// Boundary returns the profile boundary this program frame resolves against.
+func (p *ProgramPaths) Boundary() *sandbox.Boundary { return p.boundary }
+
 // FolderVariables returns the unexported shell variables seeded for this
 // program frame and its forks.
 func (p *ProgramPaths) FolderVariables() map[string]string { return FolderVariables(p.context) }

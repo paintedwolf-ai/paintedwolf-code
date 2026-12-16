@@ -1,0 +1,28 @@
+spec_version: "1.0"
+id: FZF_FILE_BUDGET_EXCEEDED
+kind: policy
+on: tool.rejected
+selector:
+  tools:
+    - command
+    - terminal_open
+    - verify
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "FZF_FILE_BUDGET_EXCEEDED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:fzf_file_budget_exceeded
+message: fzf input or history file exceeded host budget
+what: '`{{ tool }}()` refused an fzf file operation because it exceeded the host byte budget.'
+cause: An fzf option, input, or history file exceeded the configured host size limit.
+why: Host budgets bound memory and disk consumption for interactive search sessions.
+fix: Narrow the input set or use a smaller file within the host budget.
+instead: Reduce the fzf file size and retry
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      tool: command
+  - id: terminal_open
+    tool: terminal_open
+    vars:
+      tool: terminal_open
