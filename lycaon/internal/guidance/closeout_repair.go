@@ -119,9 +119,10 @@ func citationRepairOffer(roots evidence.CitationRoots, ev evidence.Ledger, citat
 	if citation.Line <= 0 && len(ev.ByPath) > 0 {
 		return nil
 	}
-	path = evidence.LedgerPathKey(roots, path, ev.ByPath)
 	cited, known := evidence.ResolveHandle(ev, citation.Handle)
-	if path == "" && known {
+	if path != "" {
+		path = evidence.LedgerPathKey(roots, path, ev.ByPath)
+	} else if known {
 		path = cited.Path
 	}
 	end := max(citation.EndLine, citation.Line)
