@@ -73,7 +73,7 @@ func capacityTestPolicy(clk *fakeClock, statuses ...int) ProviderHTTPRetry {
 			Statuses:    statuses,
 			WaitHeaders: []string{"Retry-After", "retry-after-ms"},
 		},
-	}.BindCapacitySchedule(DefaultCapacityRetrySchedule()).
+	}.BindCapacitySchedule(CapacityRetrySchedule{WindowMs: 300_000, InitialBackoffMs: 2000, MaxBackoffMs: 60_000}).
 		BindClockAndSleep(clk.Now, clk.Sleep, zeroJitter)
 }
 

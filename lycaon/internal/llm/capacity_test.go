@@ -2,11 +2,13 @@ package llm
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func testCapacityPolicy() CapacityPolicy {
@@ -21,8 +23,8 @@ func testCapacityPolicy() CapacityPolicy {
 }
 
 func TestValidateCapacityPolicy(t *testing.T) {
-	if err := ValidateCapacityPolicy(DefaultCapacityPolicy()); err != nil {
-		t.Fatalf("default: %v", err)
+	if err := ValidateCapacityPolicy(testCapacityPolicy()); err != nil {
+		t.Fatalf("valid: %v", err)
 	}
 	disabled := CapacityPolicy{
 		Retry:      providerretry.CapacityRetrySchedule{WindowMs: 0},
@@ -31,42 +33,67 @@ func TestValidateCapacityPolicy(t *testing.T) {
 	if err := ValidateCapacityPolicy(disabled); err != nil {
 		t.Fatalf("capacity retries disabled: %v", err)
 	}
-	invalid := DefaultCapacityPolicy()
+	invalid := testCapacityPolicy()
 	invalid.Retry.InitialBackoffMs = 0
 	if err := ValidateCapacityPolicy(invalid); err == nil {
 		t.Fatal("expected initial_backoff_ms error when window_ms > 0")
 	}
 }
 
-func TestProviderCapacityConfigDefault(t *testing.T) {
-	var zero ProviderCapacityConfig
-	p, err := zero.Policy()
-	if err != nil {
-		t.Fatalf("zero policy: %v", err)
+// A local block overrides only the keys it declares; the rest keep the ship
+// catalog's values, which are the only source of the schedule.
+func TestLocalCapacityBlockKeepsShipKeysItLeavesOut(t *testing.T) {
+	ship := ProviderCapacityConfig{
+		Retry:    providerretry.CapacityRetrySchedule{WindowMs: 300_000, InitialBackoffMs: 2000, MaxBackoffMs: 60_000},
+		Cooldown: CapacityCooldownConfig{OverloadedMs: 30_000, SilentMs: 60_000},
 	}
-	want := DefaultCapacityPolicy()
-	if p.Retry != want.Retry || p.CooldownMs != want.CooldownMs || p.SilentMs != want.SilentMs {
-		t.Fatalf("zero policy = %+v want default %+v", p, want)
+	shipPolicy, err := ship.Policy()
+	testutil.FailErr(t, "ship policy", err)
+	cooldownOnly, err := ProviderCapacityConfig{Cooldown: CapacityCooldownConfig{OverloadedMs: 10_000}}.Over(shipPolicy)
+	testutil.FailErr(t, "cooldown override", err)
+	if cooldownOnly.Retry != ship.Retry || cooldownOnly.CooldownMs != 10_000 || cooldownOnly.SilentMs != 10_000 {
+		t.Fatalf("cooldown-only override = %+v", cooldownOnly)
+	}
+	retry := providerretry.CapacityRetrySchedule{WindowMs: 120_000, InitialBackoffMs: 500, MaxBackoffMs: 15_000}
+	retryOnly, err := ProviderCapacityConfig{Retry: retry}.Over(shipPolicy)
+	testutil.FailErr(t, "retry override", err)
+	if retryOnly.Retry != retry || retryOnly.CooldownMs != 30_000 || retryOnly.SilentMs != 60_000 {
+		t.Fatalf("retry-only override = %+v", retryOnly)
+	}
+	if none, err := (ProviderCapacityConfig{}).Over(shipPolicy); err != nil || none != shipPolicy {
+		t.Fatalf("absent override = %+v, %v; want %+v", none, err, shipPolicy)
 	}
 }
 
-func TestShippedProviderCapacityMatchesDefaultAndCustomPropagates(t *testing.T) {
-	shipped, err := LoadProviderConfig()
-	if err != nil {
-		t.Fatalf("LoadProviderConfig: %v", err)
+// The ship catalog is the only source of the schedule, so a ship block
+// without its retry schedule or overload cooldown is refused.
+func TestShipCapacityBlockIsRequired(t *testing.T) {
+	complete := ProviderCapacityConfig{
+		Retry:    providerretry.CapacityRetrySchedule{WindowMs: 300_000, InitialBackoffMs: 2000, MaxBackoffMs: 60_000},
+		Cooldown: CapacityCooldownConfig{OverloadedMs: 30_000},
 	}
-	if shipped.Capacity.IsZero() {
-		t.Fatal("shipped providers.yaml must declare provider_capacity explicitly")
+	noRetry := complete
+	noRetry.Retry = providerretry.CapacityRetrySchedule{}
+	noCooldown := complete
+	noCooldown.Cooldown = CapacityCooldownConfig{SilentMs: 60_000}
+	for name, block := range map[string]ProviderCapacityConfig{"absent": {}, "no retry": noRetry, "no cooldown": noCooldown} {
+		if policy, err := block.Policy(); err == nil {
+			t.Fatalf("%s ship block resolved to %+v; want an error", name, policy)
+		}
 	}
-	got, err := shipped.Capacity.Policy()
-	if err != nil {
-		t.Fatalf("shipped capacity policy: %v", err)
+	providers := "providers:\n  - id: hosted\n    kind: openai\n    base_url: https://example.invalid/v1\n    api_key_env: \"\"\n    models: []\n" + MinimalShipHTTPRetryYAML
+	stageShipProviders(t, providers+"provider_capacity:\n  retry:\n    window_ms: 1000\n    initial_backoff_ms: 10\n    max_backoff_ms: 100\n  cooldown:\n    overloaded_ms: 1000\n")
+	if _, err := NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.local.yaml")); err != nil {
+		t.Fatalf("catalog with a complete ship block: %v", err)
 	}
-	want := DefaultCapacityPolicy()
-	if got != want {
-		t.Fatalf("shipped providers.yaml capacity = %+v, want DefaultCapacityPolicy() = %+v", got, want)
+	stageShipProviders(t, providers+"provider_capacity:\n  cooldown:\n    overloaded_ms: 1000\n")
+	if _, err := NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.local.yaml")); err == nil {
+		t.Fatal("catalog with a ship block lacking its retry schedule loaded")
 	}
+}
 
+// The registry binds the catalog's schedule onto every provider's retries.
+func TestCatalogCapacityScheduleBindsProviderRetries(t *testing.T) {
 	customCfg := ProviderCapacityConfig{
 		Retry: providerretry.CapacityRetrySchedule{
 			WindowMs:         120_000,
@@ -99,6 +126,10 @@ func TestShippedProviderCapacityMatchesDefaultAndCustomPropagates(t *testing.T) 
 	_, _, allowed, _ = bound.PlanCapacityRetry(context.Background(), budget, "gateway", "m", providerretry.Fault{Status: 503})
 	if allowed {
 		t.Fatal("expected custom 120s window to reject retry past remaining budget")
+	}
+	unbound := hostedRetryProfileForTest().HTTPRetry
+	if _, _, allowed, _ := unbound.PlanCapacityRetry(context.Background(), &providerretry.DeliveryBudget{}, "gateway", "m", providerretry.Fault{Status: 503}); allowed {
+		t.Fatal("a policy with no bound schedule retried capacity")
 	}
 }
 
@@ -144,7 +175,7 @@ func TestCapacityGateCoolsSilenceLongerThanOverload(t *testing.T) {
 // An absent silent_ms reuses the overload schedule rather than disabling the cooldown.
 func TestCapacityCooldownDefaultsSilenceToTheOverloadSchedule(t *testing.T) {
 	cfg := ProviderCapacityConfig{
-		Retry:    providerretry.DefaultCapacityRetrySchedule(),
+		Retry:    testCapacityPolicy().Retry,
 		Cooldown: CapacityCooldownConfig{OverloadedMs: 30000},
 	}
 	policy, err := cfg.Policy()

@@ -137,7 +137,7 @@ func TestHTTPRetryCapacitySchedule(t *testing.T) {
 			Statuses:    []int{503},
 			WaitHeaders: []string{"Retry-After"},
 		},
-	}
+	}.BindCapacitySchedule(CapacityRetrySchedule{WindowMs: 300_000, InitialBackoffMs: 2000, MaxBackoffMs: 60_000})
 	if err := ValidateHTTPRetry(policy); err != nil {
 		t.Fatalf("valid split policy: %v", err)
 	}

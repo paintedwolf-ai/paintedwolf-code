@@ -11,13 +11,6 @@ import (
 	"time"
 )
 
-// Default capacity retry schedule for interactive model calls.
-const (
-	DefaultCapacityWindowMs         = 5 * 60 * 1000 // 5 minutes
-	DefaultCapacityInitialBackoffMs = 2 * 1000      // 2 seconds
-	DefaultCapacityMaxBackoffMs     = 60 * 1000     // 60 seconds
-)
-
 // ErrScreenBasisUpdated signals that re-screening after a retry wait mutated
 // the outbound request so the caller must re-enter the inner driver with the
 // updated request while preserving the shared delivery and capacity budgets.
@@ -33,16 +26,6 @@ type CapacityRetrySchedule struct {
 	WindowMs         int `yaml:"window_ms"`
 	InitialBackoffMs int `yaml:"initial_backoff_ms"`
 	MaxBackoffMs     int `yaml:"max_backoff_ms"`
-}
-
-// DefaultCapacityRetrySchedule returns the shipped five-minute capacity window
-// with two-second doubling backoff up to a sixty-second ceiling.
-func DefaultCapacityRetrySchedule() CapacityRetrySchedule {
-	return CapacityRetrySchedule{
-		WindowMs:         DefaultCapacityWindowMs,
-		InitialBackoffMs: DefaultCapacityInitialBackoffMs,
-		MaxBackoffMs:     DefaultCapacityMaxBackoffMs,
-	}
 }
 
 // IsZero reports an absent capacity retry schedule block.
@@ -235,12 +218,13 @@ func (p ProviderHTTPRetry) capacityBackoff(retryIndex int, hdr http.Header, now 
 	return delay, serverWait, hasServer
 }
 
-// CapacitySchedule returns the effective host capacity retry schedule.
+// CapacitySchedule returns the bound host capacity retry schedule. An unbound
+// policy has none, so it never retries capacity.
 func (p ProviderHTTPRetry) CapacitySchedule() CapacityRetrySchedule {
 	if p.capacitySchedule != nil {
 		return *p.capacitySchedule
 	}
-	return DefaultCapacityRetrySchedule()
+	return CapacityRetrySchedule{}
 }
 
 // AllowsCapacityRetry reports whether status is eligible for host-scheduled
