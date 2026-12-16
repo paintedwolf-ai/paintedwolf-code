@@ -23,6 +23,7 @@ type moduleView struct {
 	modules     map[string]*moduleSummary
 	omissions   []omission
 	visited     int
+	packages    pythonPackages
 }
 
 func (s *Source) moduleInventory(ctx context.Context) error {
@@ -38,12 +39,14 @@ func (s *Source) moduleInventory(ctx context.Context) error {
 	if err := s.charge(ctx, int64(1024*len(s.inventory))); err != nil {
 		return err
 	}
-	v := &moduleView{projections: map[string]rows{}, exports: map[externalName]*namedPoint{}, modules: map[string]*moduleSummary{}}
+	v := &moduleView{projections: map[string]rows{}, exports: map[externalName]*namedPoint{}, modules: map[string]*moduleSummary{}, packages: packagesOf(s.inventory)}
 	if err := s.streamModules(ctx, v); err != nil {
 		return err
 	}
 	for _, gap := range v.omissions {
-		v.modules[moduleName(gap.file)] = nil
+		for _, name := range v.packages.moduleNames(gap.file) {
+			v.modules[name] = nil
+		}
 	}
 	visited := v.visited
 	if visited < 0 {
@@ -159,7 +162,7 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 		if !requested["calls"] {
 			continue
 		}
-		unknown := m.unknown
+		unresolved := m.unresolved
 		for _, site := range m.calls {
 			var target *namedPoint
 			targetPrefix := prefix
@@ -175,7 +178,7 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 				}
 			}
 			if target == nil || target.kind != "function" {
-				unknown = true
+				unresolved++
 				continue
 			}
 
@@ -190,7 +193,8 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 			}
 			a.emit("calls", owner.qualified, target.qualified, m.file.Path, int64(n.Line), site.returned, id, nodeID(prefix, owner.index, owner.node), nodeID(targetPrefix, target.index, target.node), int64(n.Column), site.use, m.file.Lang)
 		}
-		if unknown {
+		// One row per site keeps the unresolved count without retaining sites.
+		for range unresolved {
 			a.gap(m.file, "calls", "unbounded_dispatch", "resolution", nil, nil, nil)
 		}
 	}

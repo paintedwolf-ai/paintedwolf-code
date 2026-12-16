@@ -26,15 +26,16 @@ type invocation struct {
 	use           string
 }
 type moduleSummary struct {
-	modified           []string
-	py                 pythonModule
-	sites              int
-	file               File
-	module             string
-	nodes              int
-	defs               []namedPoint
-	calls              []invocation
-	unknown, recovered bool
+	modified   []string
+	py         pythonModule
+	sites      int
+	file       File
+	module     string
+	nodes      int
+	defs       []namedPoint
+	calls      []invocation
+	unresolved int
+	recovered  bool
 }
 
 func (m *moduleSummary) bytes() int64 {
@@ -54,8 +55,9 @@ func (m *moduleSummary) bytes() int64 {
 
 // Reuse ordinary declaration lowering, masks, import handling and lexical
 // lookup. Only the cross-module step waits for the complete inventory.
-func summarize(ctx context.Context, u *unit) (*moduleSummary, error) {
+func summarize(ctx context.Context, u *unit, pk pythonPackages) (*moduleSummary, error) {
 	a := newAnalysis(rows{}, demand{})
+	a.pythonPackages = pk
 	if err := a.index(ctx, "", u); err != nil {
 		return nil, err
 	}
@@ -98,7 +100,7 @@ func summarize(ctx context.Context, u *unit) (*moduleSummary, error) {
 		} else if len(options) == 1 && options[0].kind == "function" && options[0].doc == d {
 			site.target = slots[options[0].index]
 		} else {
-			m.unknown = true
+			m.unresolved++
 			continue
 		}
 		site.returned, site.use = d.result(i)
@@ -109,19 +111,20 @@ func summarize(ctx context.Context, u *unit) (*moduleSummary, error) {
 
 func (c *Cache) dropModule(el *list.Element) {
 	e := c.compact.Remove(el).(*entry)
-	delete(c.modules, e.key)
+	delete(c.modules, summaryKey{e.key, e.module.module})
 	c.stats.ModuleEvicted++
 	e.drop()
 }
 
-func (s *Source) readSummary(ctx context.Context, k key) (*entry, error) {
+func (s *Source) readSummary(ctx context.Context, k key, pk pythonPackages) (*entry, error) {
 	c := s.cache
+	sk := summaryKey{k, pk.moduleNames(k.file)[0]}
 	c.mu.Lock()
 	if c.retired[k.root] || c.closed {
 		c.mu.Unlock()
 		return nil, ErrRevoked
 	}
-	if el := c.modules[k]; el != nil {
+	if el := c.modules[sk]; el != nil {
 		c.compact.MoveToFront(el)
 		e := el.Value.(*entry)
 		e.refs++
@@ -140,7 +143,7 @@ func (s *Source) readSummary(ctx context.Context, k key) (*entry, error) {
 		return nil, err
 	}
 	defer free()
-	m, err := summarize(ctx, body.data)
+	m, err := summarize(ctx, body.data, pk)
 	if err != nil {
 		return nil, err
 	}
@@ -161,14 +164,14 @@ func (s *Source) readSummary(ctx context.Context, k key) (*entry, error) {
 	c.stats.SyntaxVisited += uint64(nodes)
 	c.stats.InputBytes += uint64(size)
 	c.stats.ModuleMisses++
-	if el := c.modules[k]; el != nil {
+	if el := c.modules[sk]; el != nil {
 		release()
 		e := el.Value.(*entry)
 		e.refs++
 		return e, nil
 	}
 	e := &entry{key: k, module: m, refs: 2, release: release}
-	c.modules[k] = c.compact.PushFront(e)
+	c.modules[sk] = c.compact.PushFront(e)
 	// Leave space in the shared 64 MiB catalog account for declarations
 	// and other active roots. Pinned syntax retains its charge until release.
 	for c.residentSyntax > 32<<20 && c.lru.Len() > 0 {

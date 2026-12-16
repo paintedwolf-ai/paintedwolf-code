@@ -14,6 +14,9 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	if errors.As(err, &statement) && statement.Index > 0 {
 		data["database_statement"] = int64(statement.Index)
 	}
+	if result.UnresolvedCalls > 0 {
+		data["database_unresolved_calls"] = result.UnresolvedCalls
+	}
 	if len(result.Commits) > 0 {
 		data["database_generation"] = result.Commits[len(result.Commits)-1].Generation
 	}

@@ -167,7 +167,7 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File, visit
 		var summary *declarationSummary
 		cost := a.request.estimate(u)
 		if len(a.request) == 1 && a.request["definitions"] {
-			summary = reader.declarations(e, f)
+			summary = reader.declarations(e, f, a.pythonPackages.moduleNames(f)[0])
 			if summary != nil {
 				cost = 4096 + int64(len(summary.items))*512
 			}

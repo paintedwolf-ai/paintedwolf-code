@@ -2,7 +2,9 @@ package promptrender
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -134,6 +136,14 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 	if (addressing[1] != addressing[2]) != pk.command {
 		return fmt.Errorf("%s: sibling guidance does not track recipient command reach", label)
 	}
+	unresolved, err := engine.Render(ctx, "partials/workspace-unresolved.md", nil)
+	if err != nil {
+		return fmt.Errorf("render unresolved calls pointer: %w", err)
+	}
+	if strings.TrimSpace(unresolved) == "" {
+		return errors.New("unresolved calls pointer rendered empty")
+	}
+	unresolved = strings.TrimSpace(unresolved)
 	for axis, roots := range databaseTopologies {
 		refs := make([]projectroot.RootRef, len(roots))
 		for i, r := range roots {
@@ -246,6 +256,11 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				ranked := !first && (worked || arm == prompts.DatabaseDirect || arm == prompts.DatabaseWithExample || arm == prompts.DatabaseWithScope)
 				if err := checkDatabasePrograms(rendered, roots, disclose, taught && pk.list && visibleDatabases > 1, query, !first && arm == prompts.DatabaseIndex); err != nil {
 					return fmt.Errorf("database commands %s axis %d arm %s: %w", label, axis, arm, err)
+				}
+				// Every lesson naming calls points once to unresolved_calls.
+				calls := !first && !slices.Contains([]prompts.DatabaseDiscovery{prompts.DatabaseIndex, prompts.DatabaseNames, prompts.DatabaseNoCoverage}, arm)
+				if n := strings.Count(rendered, unresolved); n > 1 || (n == 1) != calls {
+					return fmt.Errorf("database %s axis %d arm %s points to unresolved calls %d times", label, axis, arm, n)
 				}
 				if n := len(pythonPrograms(rendered)); (n == 1) != inline || n > 1 {
 					return fmt.Errorf("database Python %s axis %d arm %s rendered %d programs", label, axis, arm, n)

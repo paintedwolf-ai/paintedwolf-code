@@ -188,6 +188,14 @@ func (d *document) invoke(i int) {
 	target := d.unit.target(i)
 	owner := d.definitions[d.owner[i]]
 	args := d.unit.args(i)
+	recv, member := d.unit.receiver(i)
+	if recv >= 0 && member >= 0 && has(memberSyntax[d.unit.file.Lang].invocations, n.Kind) {
+		target = d.unit.name(recv) + "." + d.unit.name(member)
+	}
+	if recv >= 0 && d.dynamicReceiver(i, recv) {
+		d.unresolved(i, target, nil, "dynamic_receiver")
+		return
+	}
 	candidates, basis := d.lookup(i, target, nil)
 	candidates = d.narrow(candidates, args)
 	if len(candidates) != 1 || candidates[0].kind != "function" {

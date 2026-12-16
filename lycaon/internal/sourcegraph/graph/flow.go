@@ -41,8 +41,8 @@ func (d *document) slots(i int) {
 				name := d.unit.name(p)
 				if !isName(d.unit.nodes[p].Kind) {
 					name = d.unit.name(d.unit.field(p, "name", "pattern", "declarator"))
-					if name == "" && d.unit.file.Lang == "cairo" && d.unit.nodes[p].Kind == "parameter" {
-						name = d.unit.name(d.unit.firstName(p))
+					if name == "" {
+						name = d.unit.name(d.unit.paramName(p))
 					}
 				}
 				if name != "" {
@@ -71,6 +71,12 @@ func (d *document) slots(i int) {
 		_, use := d.result(i)
 		if use == "implicit" {
 			d.returnValue(owner, i, 0, true)
+		}
+	}
+	// A jsonnet local without parameters binds a value.
+	if d.unit.file.Lang == "jsonnet" && n.Kind == "bind" && d.unit.field(i, "function") < 0 {
+		if j := d.unit.first[i]; j > 0 && d.unit.nodes[j].Kind == "id" {
+			d.mask(j, d.unit.name(j))
 		}
 	}
 	if d.unit.file.Lang == "lua" && n.Kind == "variable_list" {

@@ -100,4 +100,3 @@ func (d *rowDelivery) flush() error {
 	d.rows = 0
 	return d.emit(data)
 }
-

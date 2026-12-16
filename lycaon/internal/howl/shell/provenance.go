@@ -164,6 +164,7 @@ func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps
 
 func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error) {
 	deps := proof{}
+	s.unresolved = 0
 	demands := map[string][]string{}
 	reads := maps.Clone(p.Reads)
 	for o := range p.Writes {
@@ -243,6 +244,9 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 		for _, name := range names {
 			cols := p.Reads[admit.Object{DB: alias, Name: name}]
 			why := evidence.Reason(data, name, cols, scope)
+			if name == "calls" && why != "" {
+				s.unresolved += evidence.Unresolved(data, scope)
+			}
 			inputs := data.ID
 			if data.ContentDigest != "" && !s.store.policy.ReadOnly {
 				inputs, err = s.module.EvidenceDigest(alias, name, cols)

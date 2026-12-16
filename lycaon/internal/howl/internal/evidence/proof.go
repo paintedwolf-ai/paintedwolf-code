@@ -287,3 +287,29 @@ func Reason(s relation.Snapshot, name string, cols map[string]bool, scope Scope)
 	}
 	return ""
 }
+
+// Unresolved counts call sites in scope that are absent from calls because
+// no unique callee was proven. Each such site has a resolution diagnostic.
+// A compact projection records the sites without their identities.
+func Unresolved(s relation.Snapshot, scope Scope) int64 {
+	g := index(s, scope)
+	var n int64
+	for path, rows := range g.diagnostics {
+		if scope.Path != "" && path != scope.Path {
+			continue
+		}
+		for _, d := range rows {
+			if d[0] == "unbounded_dispatch" {
+				n++
+				continue
+			}
+			id, _ := d[7].(string)
+			site, ok := g.sites[id]
+			if !ok || d[0] != site[6] || scope.CallerID != "" && site[1] != nil && site[1] != scope.CallerID {
+				continue
+			}
+			n++
+		}
+	}
+	return n
+}
