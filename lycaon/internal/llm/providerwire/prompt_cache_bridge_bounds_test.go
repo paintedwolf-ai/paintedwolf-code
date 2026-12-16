@@ -2,7 +2,6 @@ package providerwire
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -14,7 +13,8 @@ import (
 )
 
 // documentedCacheModels names models whose cache rules the provider
-// documentation states; each is tried under every route prefix.
+// documentation states; each is tried under every route prefix. A route is
+// checked only against the models it serves, as the catalog scopes them.
 var documentedCacheModels = []string{
 	"claude-opus-4-6", "claude-opus-4.6", "claude-opus-4-5", "claude-haiku-4-5",
 	"claude-sonnet-4-6", "claude-sonnet-4-5", "claude-sonnet-4", "claude-opus-4-1",
@@ -59,6 +59,18 @@ func TestBridgeRulesMatchDocumentedCacheBounds(t *testing.T) {
 	slices.Sort(models)
 	models = slices.Compact(models)
 
+	// A model the catalog refines for some profiles is served only by routes
+	// on those profiles; a model no rule names belongs to every route.
+	servedBy := map[string][]string{}
+	for _, model := range models {
+		for name, profile := range cat.Profiles {
+			profile.Profile = name
+			if profile.ForModel(model) != profile {
+				servedBy[model] = append(servedBy[model], name)
+			}
+		}
+	}
+
 	checked := 0
 	for _, entry := range cat.Providers {
 		base, ok := cat.Profiles[entry.Profile]
@@ -74,8 +86,7 @@ func TestBridgeRulesMatchDocumentedCacheBounds(t *testing.T) {
 			grammar = sim.GrammarBedrockConverse
 		}
 		for _, model := range models {
-			// The Anthropic API serves Claude only; Nova is a Bedrock model.
-			if entry.Kind == "anthropic" && strings.Contains(model, "amazon.nova-") {
+			if profiles := servedBy[model]; len(profiles) > 0 && !slices.Contains(profiles, entry.Profile) {
 				continue
 			}
 			policy := base.ForModel(model)
