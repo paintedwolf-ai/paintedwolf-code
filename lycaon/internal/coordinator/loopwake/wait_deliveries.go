@@ -425,6 +425,9 @@ func (l *WaitDeliveries) retainBatchCompletion(sessionID string, pending pending
 		return false
 	}
 	entry := value.(*activeBatchResume)
+	if pending.alreadyPending(entry.routed) {
+		return true
+	}
 	pending.ticket.Record(api.WakeStateQueued, "", "", "")
 	entry.routed = append(entry.routed, pending)
 	return true
