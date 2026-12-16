@@ -2,9 +2,9 @@ package promptloop
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"maps"
 	"slices"
 	"strings"
@@ -394,26 +394,18 @@ func retiredRecallViewForTool(name string, reach toolreach.Request, toolCtx tool
 	return view, true
 }
 
-func canonicalRecallRetirementCall(view string, args map[string]any) string {
+func canonicalRecallRetirementCall(view string, args map[string]any) hostsyntax.Value {
 	reg := recall.NewStockRecordRegistry()
 	req := recall.RecordRequest{View: view}
 	if len(args) > 0 {
 		req.Params = args
 	}
-	if err := reg.ValidateRequest(req); err == nil {
-		if raw, err := json.Marshal(recall.RecordContinuation{Record: req}); err == nil {
-			return string(raw)
-		}
+	if reg.ValidateRequest(req) != nil {
+		req = recall.RecordRequest{View: recall.RecordViewHelp, Params: map[string]any{"view": view}}
 	}
-	help := recall.RecordContinuation{
-		Record: recall.RecordRequest{
-			View:   recall.RecordViewHelp,
-			Params: map[string]any{"view": view},
-		},
-	}
-	raw, err := json.Marshal(help)
+	raw, err := hostsyntax.NewJSON(recall.RecordContinuation{Record: req})
 	if err != nil {
-		return ""
+		return nil
 	}
-	return string(raw)
+	return raw
 }

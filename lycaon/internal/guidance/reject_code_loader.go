@@ -125,6 +125,11 @@ func hintConfigFromEntries(entries []hintregistry.Entry) (*HintConfig, error) {
 		if err := config.DecodeYAML(ent.Body, &row); err != nil {
 			return nil, fmt.Errorf("%s: %w", ent.Path, err)
 		}
+		for _, sc := range row.Scenarios {
+			if err := oarcopy.CheckScenarioVars(sc.Vars); err != nil {
+				return nil, fmt.Errorf("%s: scenario %q: %w", ent.Path, sc.ID, err)
+			}
+		}
 		merged.HintCodes[ent.Code] = row
 	}
 	return merged, nil
@@ -174,6 +179,9 @@ func scenarioRows(entry HintEntry) []ScenarioEntry {
 func ScenarioVars(entry HintEntry, sc ScenarioEntry) map[string]any {
 	out := map[string]any{}
 	for k, v := range sc.Vars {
+		if value, ok := oarcopy.ExecutableFixture(k, v); ok {
+			v = value
+		}
 		out[k] = v
 	}
 	if _, ok := out["tool"]; !ok {

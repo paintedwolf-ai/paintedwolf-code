@@ -339,7 +339,7 @@ func (out *ScanPackToolResult) addCoverageRequests(ctx context.Context, full boo
 		offer("findings", "scan.findings", map[string]any{"scan_ids": out.ScanIDs})
 	}
 	if load {
-		out.Message += "; " + toolreach.Load("recall").Text()
+		out.Message += "; " + toolreach.Load("recall").Text().String()
 	}
 }
 

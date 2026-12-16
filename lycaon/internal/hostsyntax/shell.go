@@ -64,6 +64,9 @@ func ShellVariablePath(name, rel string, trailingSlash bool) Shell {
 	return Shell{`"$` + name + `/` + doubleQuoteReplacer.Replace(rel) + suffix + `"`}
 }
 
+// ShellQuotedWord renders one argument word always single-quoted.
+func ShellQuotedWord(word string) Shell { return Shell{singleQuote(word)} }
+
 func singleQuote(word string) string {
 	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
 }

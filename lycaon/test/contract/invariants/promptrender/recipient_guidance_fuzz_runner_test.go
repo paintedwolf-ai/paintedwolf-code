@@ -1078,11 +1078,11 @@ func runOARTwoTurnFuzzCheck(
 			}
 		}
 		if len(obs.NextCalls) > 0 && auth.Reach.Status(obs.NextCalls[0].Tool) != toolreach.Callable {
-			return oarFuzzTurnResult{}, "oar_delivery_observation", fmt.Errorf("OAR %s first delivered next_call %q is not callable on %s", obs.PolicyRule, obs.NextCalls[0].Text(), turnID)
+			return oarFuzzTurnResult{}, "oar_delivery_observation", fmt.Errorf("OAR %s first delivered next_call %q is not callable on %s", obs.PolicyRule, obs.NextCalls[0].Text().String(), turnID)
 		}
 		for _, c := range obs.NextCalls {
-			if !strings.Contains(obs.Body, c.Text()) {
-				return oarFuzzTurnResult{}, "oar_delivery_observation", fmt.Errorf("OAR %s next_call %q absent from delivered body on %s", obs.PolicyRule, c.Text(), turnID)
+			if !strings.Contains(obs.Body, c.Text().String()) {
+				return oarFuzzTurnResult{}, "oar_delivery_observation", fmt.Errorf("OAR %s next_call %q absent from delivered body on %s", obs.PolicyRule, c.Text().String(), turnID)
 			}
 		}
 		if viols := promptrender.EvaluateDeliveredRefusalForTest(bundle.stock, "fuzz/oar/"+obs.PolicyRule+" ("+turnID+")", obs, auth, mode, post, resolveNamed); len(viols) > 0 {

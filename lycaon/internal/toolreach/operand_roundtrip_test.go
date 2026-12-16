@@ -34,10 +34,10 @@ func TestQuotedPathsRoundTripThroughARealShell(t *testing.T) {
 	var operands, want []string
 	for _, name := range operandNames() {
 		for area, dir := range map[string]string{"output": "/session/out", "scratch": "/session/scratch"} {
-			operands = append(operands, QuotePath("@"+area+"/"+name, nil))
+			operands = append(operands, QuotePath("@"+area+"/"+name, nil).String())
 			want = append(want, dir+"/"+name)
 		}
-		operands = append(operands, QuotePath("/abs/"+name, nil))
+		operands = append(operands, QuotePath("/abs/"+name, nil).String())
 		want = append(want, "/abs/"+name)
 	}
 	if got := shellPrintf(t, operands); !slices.Equal(got, want) {
@@ -52,7 +52,7 @@ func TestQuotedPathsRoundTripThroughARealShell(t *testing.T) {
 
 func TestQuotedProgramWordsRoundTripThroughARealShell(t *testing.T) {
 	words := operandNames()
-	cmd := exec.Command("/bin/sh", "-c", QuoteProgram(append([]string{"printf", `%s\0`}, words...)))
+	cmd := exec.Command("/bin/sh", "-c", QuoteProgram(append([]string{"printf", `%s\0`}, words...)).String())
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/nonexistent"}
 	stdout, err := cmd.Output()
 	if err != nil {

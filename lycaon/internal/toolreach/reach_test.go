@@ -70,7 +70,7 @@ func TestCallTextShowsNestedArgumentsAndPartialCalls(t *testing.T) {
 		"background":         true,
 	}}
 	want := "`command(background=true, capability_request.read_path=\"/supplied\", …)`"
-	if got := call.Text(); got != want {
+	if got := call.Text().String(); got != want {
 		t.Fatalf("text = %s", got)
 	}
 }

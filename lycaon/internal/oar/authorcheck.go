@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oarcopy"
 )
 
 // Author-check result codes are stable rule-test outcomes.
@@ -409,6 +410,9 @@ func checkRenderScenarios(rule *Rule) (ran int, mismatch string) {
 	})
 	for _, sc := range rule.Scenarios {
 		ran++
+		if err := oarcopy.CheckScenarioVars(sc.Vars); err != nil {
+			return ran, fmt.Sprintf("scenario %q: %v", sc.ID, err)
+		}
 		body, err := formatter.Format(rule.ID, guidance.ScenarioVars(entry, sc))
 		if err != nil {
 			return ran, fmt.Sprintf("scenario %q: %v", sc.ID, err)

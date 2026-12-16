@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -258,8 +259,8 @@ func TestRetiredScanToolReceivesTypedRecallRemedyOrScopedHelpAndHonorsDenies(t *
 	if validData["tool_retired_to_recall"] != true || validData["tool_recall_view"] != "scan.findings" {
 		t.Fatalf("valid retired scan_query facts = %+v", validData)
 	}
-	if callStr, _ := validData["tool_recall_call"].(string); callStr != `{"record":{"view":"scan.findings","params":{"scan_ids":["scan-1"]}}}` {
-		t.Fatalf("canonical call = %q", callStr)
+	if call, _ := validData["tool_recall_call"].(hostsyntax.JSON); call.String() != `{"record":{"view":"scan.findings","params":{"scan_ids":["scan-1"]}}}` {
+		t.Fatalf("canonical call = %q", call)
 	}
 
 	// Missing required field routes to scoped help without inventing an ID.
@@ -268,8 +269,8 @@ func TestRetiredScanToolReceivesTypedRecallRemedyOrScopedHelpAndHonorsDenies(t *
 		Args: map[string]any{},
 	}, authorizedCtx, "TOOL_NOT_OFFERED", nil)
 	missingData := toolrejection.AsToolReject(missingRej).Data
-	if callStr, _ := missingData["tool_recall_call"].(string); callStr != `{"record":{"view":"help","params":{"view":"scan.findings"}}}` {
-		t.Fatalf("scoped help call = %q", callStr)
+	if call, _ := missingData["tool_recall_call"].(hostsyntax.JSON); call.String() != `{"record":{"view":"help","params":{"view":"scan.findings"}}}` {
+		t.Fatalf("scoped help call = %q", call)
 	}
 
 	// Generic recall without scan.findings authorized must not receive a recall remedy.
@@ -304,7 +305,7 @@ func TestRetiredScanToolReceivesTypedRecallRemedyOrScopedHelpAndHonorsDenies(t *
 		return map[string]any{
 			"tool_retired_to_recall": true,
 			"tool_recall_view":       "scan.findings",
-			"tool_recall_call":       `{"record":{"view":"scan.findings","params":{"scan_ids":["scan-1"]}}}`,
+			"tool_recall_call":       canonicalRecallRetirementCall("scan.findings", map[string]any{"scan_ids": []any{"scan-1"}}),
 			"offered_tools":          []string{"recall"},
 		}
 	}

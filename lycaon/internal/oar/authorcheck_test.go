@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/prompts"
 )
 
@@ -238,6 +239,23 @@ func TestCheckRuleFiles_DeclaredScenarioMismatchFails(t *testing.T) {
 	}
 	if !strings.Contains(got[0].Detail, "words the copy never says") {
 		t.Fatalf("detail should name what was missing: %+v", got[0])
+	}
+}
+
+// The author check refuses a scenario that gives any executable fact as text
+// before rendering it, naming the fact.
+func TestCheckRuleFiles_ExecutableFactAsScenarioTextFails(t *testing.T) {
+	setupAuthorCheckRenderer(t)
+	for fact := range oarcopy.ExecutableFacts() {
+		rule := strings.Replace(authorCheckRuleWithScenarios,
+			"      profile: implementer\n", "      profile: implementer\n      "+fact+": \"cat notes.txt\"\n", 1)
+		got, err := CheckRuleFiles(context.Background(), []string{authorCheckPaths(t, rule, nil)}, authorCheckOpts(t))
+		if err != nil {
+			t.Fatalf("CheckRuleFiles: %v", err)
+		}
+		if len(got) != 1 || got[0].Code != RuleCheckScenarioMismatch || !strings.Contains(got[0].Detail, fact) {
+			t.Errorf("text for executable fact %s: got %+v", fact, got)
+		}
 	}
 }
 

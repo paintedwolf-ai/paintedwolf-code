@@ -572,9 +572,9 @@ func (sr stepResolver) resolve(ctx context.Context, branchPrefix string, stepInd
 // sequenceBindings returns the step's own call text and, when the reader must
 // load its tool first, the loader call text.
 func sequenceBindings(sequence []toolreach.Call) (call, load string) {
-	call = sequence[len(sequence)-1].Text()
+	call = sequence[len(sequence)-1].Text().String()
 	if len(sequence) == 2 {
-		load = sequence[0].Text()
+		load = sequence[0].Text().String()
 	}
 	return call, load
 }

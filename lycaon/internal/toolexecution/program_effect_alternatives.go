@@ -132,7 +132,7 @@ func buildValidatedReadOnlyAlternative(ctx context.Context, surface ProgramSurfa
 	if !candidateTargetsReadable(ctx, candidateBound.Invocation(), candidateReview, tc) {
 		return "", ""
 	}
-	return toolreach.QuoteProgramPaths(freshArgv, pathOperandIndices(freshArgv, candidateReview), projectpaths.FolderVariables(tc)), nextAction
+	return toolreach.QuoteProgramPaths(freshArgv, pathOperandIndices(freshArgv, candidateReview), projectpaths.FolderVariables(tc)).String(), nextAction
 }
 
 func pathOperandIndices(argv []string, review commandprogram.ArgvReview) []int {

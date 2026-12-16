@@ -20,7 +20,7 @@ x-paintedwolf-scenarios:
       tool: read
       tool_retired_to_recall: true
       tool_recall_view: scan.findings
-      tool_recall_call: '{"record":{"view":"help","params":{"view":"scan.findings"}}}'
+      tool_recall_call: {record: {view: help, params: {view: scan.findings}}}
       offered_tools: [recall]
   - id: retired-to-command
     vars:
