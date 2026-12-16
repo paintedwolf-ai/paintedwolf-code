@@ -30,12 +30,14 @@ and updates are in [Release](operations/release.md) and
 qualification are in [`scripts/portable-python/README.md`](../scripts/portable-python/README.md).
 The Nix flake also provides Linux development shells (`nix develop`). Nix builds and admitted release rehearsal children, including the candidate executable, receive only variables in the [release build allowlist](../scripts/linux_release/build_environment.py).
 
-On Linux hosts with `kernel.apparmor_restrict_unprivileged_userns = 1`
-(unchecked by `setup-dev`), installed packages ship `painted-wolf-code`
-([security](security.md)), keeping the sysctl intact. The static
+Linux hosts with `kernel.apparmor_restrict_unprivileged_userns = 1` keep that
+sysctl; `setup-dev` neither checks nor installs AppArmor profiles. Installed
+packages ship the `painted-wolf-code` AppArmor profile, which grants user
+namespaces to the package's own executables ([security](security.md)). For
+development, the static
 [verification profile](../.github/actions/setup-verification/apparmor-verification-userns)
-covers compiled test binaries; [`action.yml`](../.github/actions/setup-verification/action.yml)
-generates additional rules for development sidecars.
+covers compiled test binaries, and [`action.yml`](../.github/actions/setup-verification/action.yml)
+generates further rules for development sidecars.
 
 ## First-time setup
 
