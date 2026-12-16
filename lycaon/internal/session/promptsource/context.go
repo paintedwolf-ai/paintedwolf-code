@@ -138,6 +138,7 @@ func (m *Context) Build() promptloop.ContextDeps {
 		},
 		HostFacts:   m.ReaderFacts.HostFacts,
 		LoadedTools: m.Loading.LoadedTools,
+		OfferOrder:  m.Loading.OfferOrder,
 		WorkerAffordances: func(ctx context.Context, sess *api.Session, history []api.Message) promptloop.WorkerToolAffordances {
 			aff := m.WorkerState.AffordancesForSession(ctx, sess, history)
 			return promptloop.WorkerToolAffordances{

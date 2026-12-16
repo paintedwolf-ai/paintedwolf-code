@@ -235,6 +235,9 @@ func TestRevokedPermissionAndMCPIdentityCollisionPruneStanding(t *testing.T) {
 	if got := sortedActive(l, "s1"); !slices.Equal(got, []string{"instruct_worker"}) {
 		t.Fatalf("after revocation and MCP collision active = %v", got)
 	}
+	if got := l.Needed("s1"); !slices.Equal(got, []string{"instruct_worker"}) {
+		t.Fatalf("revoked and replaced tools kept their requests: %v", got)
+	}
 
 	// Even if web_search becomes authorized again later, it was pruned and must not resurrect.
 	l.ReconcileCatalog("s1", "u1", Surface{Immediate: floor, Loadable: loadable, Authorized: authorized, Identities: idsB}, "")
