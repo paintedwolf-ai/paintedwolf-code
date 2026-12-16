@@ -115,7 +115,9 @@ func newAskComposedFixture(t *testing.T) *askComposedFixture {
 	base.Configure = func(tc *tools.ToolContext) {
 		tc.Source.AskMode, tc.Source.ReadOnly = af.askMode, af.askMode
 		if !af.noReach && len(tc.Turn.TurnOfferedToolNames) == 0 && !tc.Turn.TurnToolPlan.Compiled() && tc.Turn.TurnPrograms == nil {
+			binding, _ := tools.ToolMeta{Name: "command"}.BindingIdentity()
 			tc.Turn.TurnOfferedToolNames = []string{"command"}
+			tc.Turn.TurnOfferedToolBindings = map[string]string{"command": binding}
 			tc.Turn.TurnPrograms = toolreach.TableFromPrograms(func(string) bool { return true })
 		}
 	}
