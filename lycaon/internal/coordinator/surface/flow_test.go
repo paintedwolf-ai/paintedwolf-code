@@ -441,7 +441,6 @@ func TestFlowPresenceRoutesComputedFacts(t *testing.T) {
 		}
 	}
 }
-
 func TestFlowInvalidComparatorCannotSelectSurface(t *testing.T) {
 	t.Parallel()
 	for _, badCmp := range []FlowComparator{-1, flowCmpCount, 99} {
