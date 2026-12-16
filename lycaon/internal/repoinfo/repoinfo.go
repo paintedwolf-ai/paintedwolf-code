@@ -53,6 +53,11 @@ type Brief struct {
 	restored            bool
 	omissions           bool
 	statusUnavailable   bool // transient projection only, never cached
+	// certifiedAt records a background status check that confirmed this
+	// measurement while board peeks could not; certifyFailed records a
+	// terminal status failure instead.
+	certifiedAt   time.Time
+	certifyFailed bool
 }
 
 // Settled also accepts recorded omissions and terminal failures, but a busy
@@ -78,9 +83,9 @@ type Provider interface {
 	SetOnSettled(fn func(projectDir string))
 	// Wait joins analysis, refinement, and their settled callbacks.
 	Wait(ctx context.Context) error
-	// Epoch increases each time background analysis is admitted.
+	// Epoch increases each time background analysis or status work is admitted.
 	Epoch() uint64
-	// Busy reports whether any background analysis is currently running.
+	// Busy reports whether any background analysis or status work is running.
 	Busy() bool
 	// Stop closes admission and cancels background analysis without joining it.
 	Stop()
@@ -117,9 +122,14 @@ func NewProvider(catalog repositoryIndex, resolve CatalogRootResolver, cacheDir 
 }
 
 type fileProvider struct {
-	mu       sync.RWMutex
-	cache    map[string]*Brief
-	warming  map[string]struct{}
+	mu      sync.RWMutex
+	cache   map[string]*Brief
+	warming map[string]struct{}
+	// following holds status checks for briefs that no analysis can settle.
+	following map[string]struct{}
+	// deferred holds revalidations waiting for measurement pacing.
+	deferred map[string]*deferredFollowUp
+	clock    providerClock
 	epoch    uint64
 	closed   bool
 	cacheDir string
@@ -151,8 +161,9 @@ func (p *fileProvider) Brief(ctx context.Context, projectDir string) (*Brief, er
 			p.store(key, cached)
 		}
 	}
+	scheduled := false
 	if cached == nil || !cached.Materialized || cached.restored {
-		p.ensureAnalyze(key)
+		scheduled = p.scheduleAnalysis(key, nil)
 		if cached == nil {
 			return emptyBrief(), nil
 		}
@@ -164,18 +175,31 @@ func (p *fileProvider) Brief(ctx context.Context, projectDir string) (*Brief, er
 		project, root := p.catalogRoot(ctx, key)
 		status, ok := p.catalog.PeekIndexStatus(ctx, project, root)
 		if !ok {
-			// Contention alone establishes neither progress nor failure.
 			shown := cloneBrief(cached)
-			shown.statusUnavailable, shown.Partial = true, true
-			shown.Refreshing = p.scheduleAnalysis(key, nil)
+			if p.scheduleAnalysis(key, nil) {
+				shown.statusUnavailable, shown.Partial, shown.Refreshing = true, true, true
+				return shown, nil
+			}
+			if cached.certifiedRecently(p.now()) {
+				if cached.certifyFailed {
+					shown.Partial, shown.Refreshing = true, false
+				}
+				return shown, nil
+			}
+			// Contention alone establishes neither progress nor failure.
+			shown.statusUnavailable, shown.Partial, shown.Refreshing = true, true, false
+			if !p.hasDeferred(key) {
+				p.scheduleFollowUp(key, cached)
+			}
 			return shown, nil
 		}
+		p.forgetCertification(key, cached)
 		files = generationOf(status)
 		switch {
 		case status.Instance == 0 || status.Instance != cached.catalogInstance:
-			p.scheduleAnalysis(key, cached)
-		case files.pending || briefStale(cached, files, time.Now()):
-			p.ensureAnalyze(key)
+			scheduled = p.scheduleAnalysis(key, cached)
+		case files.pending || briefStale(cached, files, p.now()):
+			scheduled = p.scheduleAnalysis(key, nil)
 		}
 	}
 	briefLog.Debug("repo brief read",
@@ -191,6 +215,9 @@ func (p *fileProvider) Brief(ctx context.Context, projectDir string) (*Brief, er
 		// Measurement pacing must not preserve a current claim across generations.
 		shown.Partial, shown.Refreshing = true, true
 	}
+	if !scheduled && cached.Materialized && !Settled(shown) {
+		p.deferFollowUp(key, cached)
+	}
 	return shown, nil
 }
 
@@ -203,7 +230,7 @@ func (p *fileProvider) stale(ctx context.Context, projectDir string, brief *Brie
 	if err != nil {
 		return false
 	}
-	return briefStale(brief, files, time.Now())
+	return briefStale(brief, files, p.now())
 }
 
 // briefStale schedules settled generations and completed refreshes.
@@ -211,7 +238,7 @@ func briefStale(brief *Brief, files indexGeneration, now time.Time) bool {
 	switch {
 	case brief == nil || !brief.Materialized || brief.restored:
 		return true
-	case now.Sub(brief.GeneratedAt) < max(briefRevalidateAfter, 10*brief.measurementDuration):
+	case now.Sub(brief.GeneratedAt) < measurementPace(brief):
 		return false
 	case brief.Refreshing && files.complete:
 		// Settling can change coverage without publishing another generation.
@@ -279,29 +306,19 @@ func (p *fileProvider) scheduleAnalysis(projectDir string, replaced *Brief) bool
 		p.mu.Unlock()
 		return true
 	}
-	if brief := p.cache[projectDir]; brief != nil && brief != replaced && !brief.restored && brief.Materialized && time.Since(brief.GeneratedAt) < max(briefRevalidateAfter, 10*brief.measurementDuration) {
+	if brief := p.cache[projectDir]; brief != nil && brief != replaced && !brief.restored && brief.Materialized && p.now().Sub(brief.GeneratedAt) < measurementPace(brief) {
 		p.mu.Unlock()
 		return false
 	}
 	if p.warming == nil {
 		p.warming = make(map[string]struct{})
 	}
-	if len(p.warming) == 0 {
-		p.idle = make(chan struct{})
-	}
+	p.beginWorkLocked()
 	p.warming[projectDir] = struct{}{}
-	p.epoch++
 	p.mu.Unlock()
 
 	go func() {
-		defer func() {
-			p.mu.Lock()
-			delete(p.warming, projectDir)
-			if len(p.warming) == 0 {
-				close(p.idle)
-			}
-			p.mu.Unlock()
-		}()
+		defer p.endWork(func() { delete(p.warming, projectDir) })
 		p.loadClassifications(projectDir)
 		// Background refinement ends when discovery settles.
 		deadline := time.Now().Add(briefDiscoveryLimit)
@@ -321,7 +338,7 @@ func (p *fileProvider) scheduleAnalysis(projectDir string, replaced *Brief) bool
 				continue
 			}
 			brief.measurementDuration = time.Since(start)
-			brief.GeneratedAt = time.Now().UTC()
+			brief.GeneratedAt = p.now().UTC()
 			brief.Materialized = true
 			brief.Root = projectDir
 			p.store(projectDir, brief)
@@ -373,7 +390,7 @@ func (p *fileProvider) awaitRefinement(projectDir string, brief *Brief, delay ti
 		if files.complete {
 			return briefDiscoveryPoll, true
 		}
-		if time.Since(brief.GeneratedAt) < max(briefRevalidateAfter, 10*brief.measurementDuration) {
+		if p.now().Sub(brief.GeneratedAt) < measurementPace(brief) {
 			continue
 		}
 		if files.failed {
@@ -502,7 +519,7 @@ func (p *fileProvider) KnownEmpty(ctx context.Context, projectDir string) (bool,
 func (p *fileProvider) Wait(ctx context.Context) error {
 	for {
 		p.mu.RLock()
-		done, idle := p.idle, len(p.warming) == 0
+		done, idle := p.idle, p.idleLocked()
 		p.mu.RUnlock()
 		if idle {
 			return nil
@@ -524,13 +541,17 @@ func (p *fileProvider) Epoch() uint64 {
 func (p *fileProvider) Busy() bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return len(p.warming) > 0
+	return !p.idleLocked()
 }
 
 // Stop closes analysis admission before canceling the current busy interval.
 func (p *fileProvider) Stop() {
 	p.mu.Lock()
 	p.closed = true
+	for key, pending := range p.deferred {
+		pending.stop()
+		delete(p.deferred, key)
+	}
 	p.mu.Unlock()
 	p.cancel()
 }

@@ -175,7 +175,7 @@ func TestTryCoverageObservesTruncationReplacementAndContention(t *testing.T) {
 		t.Fatalf("replacement absent: %+v", c)
 	}
 	l.retired = true
-	if _, ok := l.tryCoverage(root); ok {
-		t.Fatal("retired registry certified a watch")
+	if c, ok := l.tryCoverage(root); !ok || c.Watching || c.Complete || c.Root != root {
+		t.Fatalf("retired registry must report the root known and unwatched: %+v, %v", c, ok)
 	}
 }

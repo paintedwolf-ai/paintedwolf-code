@@ -530,13 +530,15 @@ func checkContendedBrief(t *testing.T, replaced bool) {
 	check("failed", true, false, true)
 	gate.Lock()
 	check("held after failure", true, false, false)
+	testutil.FailErr(t, "join the status check", p.Wait(ctx))
+	check("held and certified as failed", true, false, true)
 	gate.Unlock()
 	check("still failed", true, false, true)
 	index.status = sourcecatalog.TreeStatus{Instance: 1, Revision: 7, Refreshing: true}
 	check("refresh", true, true, false)
 	index.status = sourcecatalog.TreeStatus{Instance: 1, Revision: 7, Complete: true}
 	check("recovered", false, false, true)
-	if p.Epoch() != 0 {
+	if measured.Load() != 0 {
 		t.Fatal("paced measurement restarted")
 	}
 	if replaced {
