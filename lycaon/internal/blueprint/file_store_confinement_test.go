@@ -15,7 +15,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestBlueprintConfinementRefusesEscapingSymlinkF1(t *testing.T) {
+func TestBlueprintConfinementRefusesEscapingSymlink(t *testing.T) {
 	t.Parallel()
 	projectDir := t.TempDir()
 	outsideDir := t.TempDir()
@@ -87,7 +87,7 @@ func TestBlueprintConfinementRefusesEscapingSymlinkF1(t *testing.T) {
 	}
 }
 
-func TestBlueprintDeleteRefusesSwappedAncestorSymlinkF2(t *testing.T) {
+func TestBlueprintDeleteRefusesSwappedAncestorSymlink(t *testing.T) {
 	t.Parallel()
 	projectDir := t.TempDir()
 	outsideDir := t.TempDir()

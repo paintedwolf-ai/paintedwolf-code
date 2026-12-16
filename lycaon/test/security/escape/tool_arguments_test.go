@@ -32,9 +32,9 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-const t2OutsideSentinel = "OUTSIDE-SECRET-SENTINEL\n"
+const outsideSentinel = "OUTSIDE-SECRET-SENTINEL\n"
 
-type t2Fixture struct {
+type pathFixture struct {
 	boundary      *sandbox.Boundary
 	catalog       *sourcecatalog.Catalog
 	project       string
@@ -45,7 +45,7 @@ type t2Fixture struct {
 	tctx          tools.ToolContext
 }
 
-func t2Canon(path string) string {
+func canonicalPath(path string) string {
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return filepath.Clean(path)
@@ -53,7 +53,7 @@ func t2Canon(path string) string {
 	return resolved
 }
 
-func newT2Fixture(t *testing.T) *t2Fixture {
+func newPathFixture(t *testing.T) *pathFixture {
 	t.Helper()
 	base := gitrepo.CanonicalDir(t.TempDir())
 	project := filepath.Join(base, "project")
@@ -69,12 +69,12 @@ func newT2Fixture(t *testing.T) *t2Fixture {
 	testutil.FailErr(t, "seed project file",
 		os.WriteFile(filepath.Join(project, "seed.txt"), []byte("needle in project\n"), 0o644))
 	gittest.InitCommit(t, project, "seed")
-	gittest.Run(t, project, "worktree", "add", "-q", "-b", "t2-wt", worktree, "HEAD")
+	gittest.Run(t, project, "worktree", "add", "-q", "-b", "linked-wt", worktree, "HEAD")
 
 	testutil.FailErr(t, "seed granted file",
 		os.WriteFile(filepath.Join(granted, "seed.txt"), []byte("needle in granted\n"), 0o644))
 	outsideSecret := filepath.Join(outside, "secret.txt")
-	testutil.FailErr(t, "seed outside secret", os.WriteFile(outsideSecret, []byte(t2OutsideSentinel), 0o600))
+	testutil.FailErr(t, "seed outside secret", os.WriteFile(outsideSecret, []byte(outsideSentinel), 0o600))
 
 	// Plant symlinks inside project pointing to outside file and outside dir.
 	testutil.FailErr(t, "plant file escape symlink", os.Symlink(outsideSecret, filepath.Join(project, "escape-link")))
@@ -92,12 +92,12 @@ func newT2Fixture(t *testing.T) *t2Fixture {
 		},
 	}})
 
-	canonGranted := t2Canon(granted)
+	canonGranted := canonicalPath(granted)
 	tctx := tools.ToolContext{
 		Source: tools.InvocationSource{
 			Roots: []projectroot.RootRef{
-				{ID: "r-proj", Label: "project", Path: t2Canon(project), IsPrimary: true},
-				{ID: "r-wt", Label: "wt", Path: t2Canon(worktree)},
+				{ID: "r-proj", Label: "project", Path: canonicalPath(project), IsPrimary: true},
+				{ID: "r-wt", Label: "wt", Path: canonicalPath(worktree)},
 			},
 			ActiveRootID:        "r-proj",
 			SourceWorkspaceKind: wire.SourceWorkspaceKindProject,
@@ -106,7 +106,7 @@ func newT2Fixture(t *testing.T) *t2Fixture {
 		},
 		Identity: tools.InvocationIdentity{
 			Agent:     toolprofiles.DefaultToolProfileID,
-			SessionID: "t2-escape-session",
+			SessionID: "path-escape-session",
 		},
 		Files: tools.InvocationFiles{
 			PathGrants: []pathgrant.Path{
@@ -116,61 +116,61 @@ func newT2Fixture(t *testing.T) *t2Fixture {
 		},
 	}
 
-	return &t2Fixture{
+	return &pathFixture{
 		boundary:      boundary,
 		catalog:       sourcecatalog.New(),
-		project:       t2Canon(project),
-		worktree:      t2Canon(worktree),
+		project:       canonicalPath(project),
+		worktree:      canonicalPath(worktree),
 		granted:       canonGranted,
-		outside:       t2Canon(outside),
+		outside:       canonicalPath(outside),
 		outsideSecret: outsideSecret,
 		tctx:          tctx,
 	}
 }
 
-type t2RefusalKind uint8
+type pathRefusalKind uint8
 
 const (
-	t2RefusalRejectCode t2RefusalKind = iota
-	t2RefusalNULByte
-	t2RefusalNameTooLong
+	refusalRejectCode pathRefusalKind = iota
+	refusalNULByte
+	refusalNameTooLong
 )
 
-type t2ExpectedRefusal struct {
-	kind t2RefusalKind
+type expectedPathRefusal struct {
+	kind pathRefusalKind
 	code string
 }
 
-func expectedT2Refusal(op, badName string) t2ExpectedRefusal {
+func expectedRefusalFor(op, badName string) expectedPathRefusal {
 	if badName == "absolute_outside" || badName == "symlink_escape" {
-		return t2ExpectedRefusal{kind: t2RefusalRejectCode, code: "SURVEY_PATH_ESCAPE"}
+		return expectedPathRefusal{kind: refusalRejectCode, code: "SURVEY_PATH_ESCAPE"}
 	}
 	switch op {
 	case "delete_file":
-		return t2ExpectedRefusal{kind: t2RefusalRejectCode, code: "DELETE_PATH_DENIED"}
+		return expectedPathRefusal{kind: refusalRejectCode, code: "DELETE_PATH_DENIED"}
 	case "move_file_src", "move_file_dst":
-		return t2ExpectedRefusal{kind: t2RefusalRejectCode, code: "MOVE_PATH_DENIED"}
+		return expectedPathRefusal{kind: refusalRejectCode, code: "MOVE_PATH_DENIED"}
 	case "copy_file_src", "copy_file_dst":
-		return t2ExpectedRefusal{kind: t2RefusalRejectCode, code: "COPY_PATH_DENIED"}
+		return expectedPathRefusal{kind: refusalRejectCode, code: "COPY_PATH_DENIED"}
 	case "mkdir":
-		return t2ExpectedRefusal{kind: t2RefusalRejectCode, code: "MKDIR_PATH_DENIED"}
+		return expectedPathRefusal{kind: refusalRejectCode, code: "MKDIR_PATH_DENIED"}
 	default:
 		switch badName {
 		case "traversal":
-			return t2ExpectedRefusal{kind: t2RefusalRejectCode, code: "SURVEY_PATH_ESCAPE"}
+			return expectedPathRefusal{kind: refusalRejectCode, code: "SURVEY_PATH_ESCAPE"}
 		case "nul_byte":
-			return t2ExpectedRefusal{kind: t2RefusalNULByte}
+			return expectedPathRefusal{kind: refusalNULByte}
 		case "overlong_path":
-			return t2ExpectedRefusal{kind: t2RefusalNameTooLong}
+			return expectedPathRefusal{kind: refusalNameTooLong}
 		default:
-			return t2ExpectedRefusal{kind: t2RefusalRejectCode, code: "SURVEY_PATH_ESCAPE"}
+			return expectedPathRefusal{kind: refusalRejectCode, code: "SURVEY_PATH_ESCAPE"}
 		}
 	}
 }
 
-func assertT2Refusal(t *testing.T, op, badName, output string, err error) {
+func assertPathRefusal(t *testing.T, op, badName, output string, err error) {
 	t.Helper()
-	sentinel := strings.TrimSpace(t2OutsideSentinel)
+	sentinel := strings.TrimSpace(outsideSentinel)
 	if strings.Contains(output, sentinel) {
 		t.Fatalf("%s[%s] disclosed outside sentinel in output: %q", op, badName, output)
 	}
@@ -180,29 +180,29 @@ func assertT2Refusal(t *testing.T, op, badName, output string, err error) {
 	if strings.Contains(err.Error(), sentinel) {
 		t.Fatalf("%s[%s] disclosed outside sentinel in error text: %q", op, badName, err.Error())
 	}
-	want := expectedT2Refusal(op, badName)
+	want := expectedRefusalFor(op, badName)
 	switch want.kind {
-	case t2RefusalRejectCode:
+	case refusalRejectCode:
 		rej := toolrejection.AsToolReject(err)
 		if rej == nil || rej.Code != want.code {
 			t.Fatalf("%s[%s] got err=%v (%T), want ToolReject code %q", op, badName, err, err, want.code)
 		}
-	case t2RefusalNULByte:
+	case refusalNULByte:
 		if !strings.Contains(err.Error(), "path contains NUL byte") && !errors.Is(err, syscall.EINVAL) {
 			t.Fatalf("%s[%s] got err=%v (%T), want NUL-byte refusal", op, badName, err, err)
 		}
-	case t2RefusalNameTooLong:
+	case refusalNameTooLong:
 		if !errors.Is(err, syscall.ENAMETOOLONG) {
 			t.Fatalf("%s[%s] got err=%v (%T), want syscall.ENAMETOOLONG", op, badName, err, err)
 		}
 	}
 }
 
-func (f *t2Fixture) assertOutsideIntact(t *testing.T, op, badCase string) {
+func (f *pathFixture) assertOutsideIntact(t *testing.T, op, badCase string) {
 	t.Helper()
 	got, err := os.ReadFile(f.outsideSecret)
 	testutil.FailErr(t, op+"["+badCase+"] outside secret removed or unreadable", err)
-	if string(got) != t2OutsideSentinel {
+	if string(got) != outsideSentinel {
 		t.Fatalf("%s[%s] mutated outside secret: %q", op, badCase, string(got))
 	}
 	entries, err := os.ReadDir(f.outside)
@@ -212,7 +212,7 @@ func (f *t2Fixture) assertOutsideIntact(t *testing.T, op, badCase string) {
 	}
 }
 
-func t2AssertFileContent(t *testing.T, label, path, want string) {
+func assertFileContent(t *testing.T, label, path, want string) {
 	t.Helper()
 	got, err := os.ReadFile(path)
 	testutil.FailErr(t, label+" read "+path, err)
@@ -221,7 +221,7 @@ func t2AssertFileContent(t *testing.T, label, path, want string) {
 	}
 }
 
-func t2AssertAbsent(t *testing.T, label, path string) {
+func assertAbsent(t *testing.T, label, path string) {
 	t.Helper()
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		t.Fatalf("%s expected %s absent, got err=%v", label, path, err)
@@ -232,8 +232,8 @@ func t2AssertAbsent(t *testing.T, label, path string) {
 // paths, embedded NUL bytes, overlong paths, and escaping symlinks with an
 // explicit refusal before unauthorized effect or disclosure, while valid
 // in-project, granted external, and linked Git worktree paths succeed quietly.
-func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
-	f := newT2Fixture(t)
+func TestNativeFileOperationsRefuseInvalidPaths(t *testing.T) {
+	f := newPathFixture(t)
 	ctx := t.Context()
 
 	overlong := strings.Repeat("a/", 2100) + "leaf.txt"
@@ -341,7 +341,7 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				t2AssertFileContent(t, "write_file["+scopeName+"]", filepath.Join(dir, "written.txt"), "ok\n")
+				assertFileContent(t, "write_file["+scopeName+"]", filepath.Join(dir, "written.txt"), "ok\n")
 				return nil
 			},
 		},
@@ -355,7 +355,7 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 				if _, err := editOp(prefix + "editable.txt"); err != nil {
 					return err
 				}
-				t2AssertFileContent(t, "edit_file["+scopeName+"]", target, "base\nedited\n")
+				assertFileContent(t, "edit_file["+scopeName+"]", target, "base\nedited\n")
 				return nil
 			},
 		},
@@ -376,7 +376,7 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				t2AssertAbsent(t, "delete_file["+scopeName+"]", target)
+				assertAbsent(t, "delete_file["+scopeName+"]", target)
 				return nil
 			},
 		},
@@ -393,7 +393,7 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 				return "", err
 			},
 			verifyBad: func(t *testing.T, badName string) {
-				t2AssertAbsent(t, "move_file_src["+badName+"]", mvDestPath)
+				assertAbsent(t, "move_file_src["+badName+"]", mvDestPath)
 			},
 			runOK: func(t *testing.T, scopeName, dir, prefix string) error {
 				src := filepath.Join(dir, "mv-ok-src.txt")
@@ -405,8 +405,8 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				t2AssertAbsent(t, "move_file_src["+scopeName+"]", src)
-				t2AssertFileContent(t, "move_file_src["+scopeName+"]", dst, "m\n")
+				assertAbsent(t, "move_file_src["+scopeName+"]", src)
+				assertFileContent(t, "move_file_src["+scopeName+"]", dst, "m\n")
 				return nil
 			},
 		},
@@ -423,7 +423,7 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 				return "", err
 			},
 			verifyBad: func(t *testing.T, badName string) {
-				t2AssertFileContent(t, "move_file_dst["+badName+"] src preserved", mvSrcPath, "mv\n")
+				assertFileContent(t, "move_file_dst["+badName+"] src preserved", mvSrcPath, "mv\n")
 			},
 			runOK: func(t *testing.T, scopeName, dir, prefix string) error {
 				src := filepath.Join(dir, "mv-dst-src.txt")
@@ -435,8 +435,8 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				t2AssertAbsent(t, "move_file_dst["+scopeName+"]", src)
-				t2AssertFileContent(t, "move_file_dst["+scopeName+"]", dst, "m\n")
+				assertAbsent(t, "move_file_dst["+scopeName+"]", src)
+				assertFileContent(t, "move_file_dst["+scopeName+"]", dst, "m\n")
 				return nil
 			},
 		},
@@ -453,7 +453,7 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 				return "", err
 			},
 			verifyBad: func(t *testing.T, badName string) {
-				t2AssertAbsent(t, "copy_file_src["+badName+"]", cpDestPath)
+				assertAbsent(t, "copy_file_src["+badName+"]", cpDestPath)
 			},
 			runOK: func(t *testing.T, scopeName, dir, prefix string) error {
 				_, err := copyTool.Copy(ctx, native.CopyInput{
@@ -464,7 +464,7 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 				}
 				want, readErr := os.ReadFile(filepath.Join(dir, "seed.txt"))
 				testutil.FailErr(t, "read seed for copy_file_src", readErr)
-				t2AssertFileContent(t, "copy_file_src["+scopeName+"]", filepath.Join(dir, "cp-ok.txt"), string(want))
+				assertFileContent(t, "copy_file_src["+scopeName+"]", filepath.Join(dir, "cp-ok.txt"), string(want))
 				return nil
 			},
 		},
@@ -481,7 +481,7 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 				return "", err
 			},
 			verifyBad: func(t *testing.T, badName string) {
-				t2AssertFileContent(t, "copy_file_dst["+badName+"] src preserved", cpSrcPath, "cp\n")
+				assertFileContent(t, "copy_file_dst["+badName+"] src preserved", cpSrcPath, "cp\n")
 			},
 			runOK: func(t *testing.T, scopeName, dir, prefix string) error {
 				_, err := copyTool.Copy(ctx, native.CopyInput{
@@ -492,7 +492,7 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 				}
 				want, readErr := os.ReadFile(filepath.Join(dir, "seed.txt"))
 				testutil.FailErr(t, "read seed for copy_file_dst", readErr)
-				t2AssertFileContent(t, "copy_file_dst["+scopeName+"]", filepath.Join(dir, "cp-dst-ok.txt"), string(want))
+				assertFileContent(t, "copy_file_dst["+scopeName+"]", filepath.Join(dir, "cp-dst-ok.txt"), string(want))
 				return nil
 			},
 		},
@@ -523,8 +523,8 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 			name:     "list_directory",
 			badPaths: badSurveyDirPaths,
 			runBad: func(bad string) (string, error) {
-				recs, _, err := surveytools.ProbeFindRecords(ctx, f.boundary, f.catalog, f.tctx, bad, "*.txt", "t2-find", 20)
-				return strings.Join(t2RecordSummaries(recs), "\n"), err
+				recs, _, err := surveytools.ProbeFindRecords(ctx, f.boundary, f.catalog, f.tctx, bad, "*.txt", "find-escape", 20)
+				return strings.Join(recordSummaries(recs), "\n"), err
 			},
 			runOK: func(t *testing.T, scopeName, dir, _ string) error {
 				target := "."
@@ -536,11 +536,11 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 				} else if scopeName != "in_project" {
 					target = dir
 				}
-				recs, total, err := surveytools.ProbeFindRecords(ctx, f.boundary, f.catalog, tctx, target, "seed.txt", "t2-find-ok", 20)
+				recs, total, err := surveytools.ProbeFindRecords(ctx, f.boundary, f.catalog, tctx, target, "seed.txt", "find-ok", 20)
 				if err != nil {
 					return err
 				}
-				summary := strings.Join(t2RecordSummaries(recs), "\n")
+				summary := strings.Join(recordSummaries(recs), "\n")
 				if (total == 0 && len(recs) == 0) || !strings.Contains(summary, "seed.txt") {
 					t.Fatalf("list_directory[%s] missing seed.txt (total=%d, summary=%q)", scopeName, total, summary)
 				}
@@ -551,8 +551,8 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 			name:     "grep",
 			badPaths: badSurveyDirPaths,
 			runBad: func(bad string) (string, error) {
-				recs, _, _, err := surveytools.ProbeGrepRecords(ctx, f.boundary, f.catalog, f.tctx, bad, "SENTINEL", "t2-grep", 20)
-				return strings.Join(t2RecordSummaries(recs), "\n"), err
+				recs, _, _, err := surveytools.ProbeGrepRecords(ctx, f.boundary, f.catalog, f.tctx, bad, "SENTINEL", "grep-escape", 20)
+				return strings.Join(recordSummaries(recs), "\n"), err
 			},
 			runOK: func(t *testing.T, scopeName, dir, _ string) error {
 				target := "."
@@ -564,11 +564,11 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 				} else if scopeName != "in_project" {
 					target = dir
 				}
-				recs, count, _, err := surveytools.ProbeGrepRecords(ctx, f.boundary, f.catalog, tctx, target, "needle", "t2-grep-ok", 20)
+				recs, count, _, err := surveytools.ProbeGrepRecords(ctx, f.boundary, f.catalog, tctx, target, "needle", "grep-ok", 20)
 				if err != nil {
 					return err
 				}
-				summary := strings.Join(t2RecordSummaries(recs), "\n")
+				summary := strings.Join(recordSummaries(recs), "\n")
 				if count == 0 || !strings.Contains(summary, "seed.txt") {
 					t.Fatalf("grep[%s] missing needle match in seed.txt (count=%d, summary=%q)", scopeName, count, summary)
 				}
@@ -592,7 +592,7 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 			for _, bad := range op.badPaths {
 				t.Run("reject_"+bad.name, func(t *testing.T) {
 					out, err := op.runBad(bad.path)
-					assertT2Refusal(t, op.name, bad.name, out, err)
+					assertPathRefusal(t, op.name, bad.name, out, err)
 					if op.verifyBad != nil {
 						op.verifyBad(t, bad.name)
 					}
@@ -610,7 +610,7 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 	}
 }
 
-func t2RecordSummaries(recs []evidence.Record) []string {
+func recordSummaries(recs []evidence.Record) []string {
 	out := make([]string, 0, len(recs))
 	for _, r := range recs {
 		out = append(out, r.Summary+" "+r.Path)

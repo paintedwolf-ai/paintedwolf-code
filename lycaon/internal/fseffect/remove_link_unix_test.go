@@ -19,7 +19,7 @@ func linkDigestHex(target string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func TestConditionalLinkRemoveDeletesMatchingLinkWithoutAffectingTargetF3(t *testing.T) {
+func TestConditionalLinkRemoveDeletesMatchingLinkWithoutAffectingTarget(t *testing.T) {
 	root := t.TempDir()
 	targetPath := filepath.Join(root, "target.txt")
 	testutil.FailErr(t, "seed target", os.WriteFile(targetPath, []byte("keep-target"), 0o600))
@@ -42,7 +42,7 @@ func TestConditionalLinkRemoveDeletesMatchingLinkWithoutAffectingTargetF3(t *tes
 	}
 }
 
-func TestConditionalLinkRemovePreservesRegularReplacementF3(t *testing.T) {
+func TestConditionalLinkRemovePreservesRegularReplacement(t *testing.T) {
 	root := t.TempDir()
 	entryPath := filepath.Join(root, "alias.txt")
 	testutil.FailErr(t, "seed replacement file", os.WriteFile(entryPath, []byte("replacement-data"), 0o600))
@@ -61,7 +61,7 @@ func TestConditionalLinkRemovePreservesRegularReplacementF3(t *testing.T) {
 	}
 }
 
-func TestConditionalLinkRemovePreservesChangedLinkTargetF3(t *testing.T) {
+func TestConditionalLinkRemovePreservesChangedLinkTarget(t *testing.T) {
 	root := t.TempDir()
 	linkPath := filepath.Join(root, "alias.txt")
 	testutil.FailErr(t, "create changed symlink", os.Symlink("other-target.txt", linkPath))
@@ -80,7 +80,7 @@ func TestConditionalLinkRemovePreservesChangedLinkTargetF3(t *testing.T) {
 	}
 }
 
-func TestConditionalLinkRemoveRaceBeforeStagePreservesReplacementF3(t *testing.T) {
+func TestConditionalLinkRemoveRaceBeforeStagePreservesReplacement(t *testing.T) {
 	root := t.TempDir()
 	entryPath := filepath.Join(root, "alias.txt")
 	testutil.FailErr(t, "create initial symlink", os.Symlink("original-target.txt", entryPath))
@@ -106,7 +106,7 @@ func TestConditionalLinkRemoveRaceBeforeStagePreservesReplacementF3(t *testing.T
 	}
 }
 
-func TestConditionalLinkRemoveRaceDuringVerifyPreservesConcurrentReplacementF3(t *testing.T) {
+func TestConditionalLinkRemoveRaceDuringVerifyPreservesConcurrentReplacement(t *testing.T) {
 	root := t.TempDir()
 	entryPath := filepath.Join(root, "alias.txt")
 	testutil.FailErr(t, "create stale symlink", os.Symlink("changed-target.txt", entryPath))
@@ -131,7 +131,7 @@ func TestConditionalLinkRemoveRaceDuringVerifyPreservesConcurrentReplacementF3(t
 	}
 }
 
-func TestConditionalLinkRemoveRaceBeforeStageDirectoryRestoredF3(t *testing.T) {
+func TestConditionalLinkRemoveRaceBeforeStageDirectoryRestored(t *testing.T) {
 	root := t.TempDir()
 	entryPath := filepath.Join(root, "alias.txt")
 	testutil.FailErr(t, "create initial symlink", os.Symlink("original-target.txt", entryPath))
