@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"gopkg.in/yaml.v3"
 )
 
@@ -39,6 +40,8 @@ type Binding struct {
 	Render   string
 	HintCode string
 	Tier     string
+	// Parts is how the rendered inform divides into instruction and data.
+	Parts kick.PartLayout
 	// Invariants define template guarantees.
 	Invariants BindingInvariants
 

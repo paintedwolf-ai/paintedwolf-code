@@ -57,6 +57,7 @@ func renderWorkerFinishedForTest(
 	t.Helper()
 	kicks := &kick.KickEngine{}
 	kicks.SetPromptEngine(engine)
+	opts = append(opts, kick.WithTemplateTarget(kick.PartsInstructionThenWorkerData))
 	kicks.QueueDeferred("s1", "coordinator-worker-task-finished", opts...)
 	kicks.TakePendingKickIDUnless("s1", nil)
 	rendered, _, ok, err := kicks.RenderPendingNudgeParts(t.Context(), "s1", rc)
@@ -208,12 +209,14 @@ func TestWorkerTaskFinishedRestrictedAndSuppressedGroup(t *testing.T) {
 		}
 	})
 
-	t.Run("fallback render without valid reader never emits untagged trusted directive", func(t *testing.T) {
+	t.Run("a kick with no reader delivers only its host marker", func(t *testing.T) {
 		t.Parallel()
-		rendered := renderWorkerFinishedForTest(t, engine, kick.CoordinatorKickRenderContext{}, kick.WithSubject("job-fallback"))
-		if len(rendered) != 1 || rendered[0].Authority != api.ContentAuthorityNone ||
-			rendered[0].Source != api.ContentSourceWorkerResultData {
-			t.Fatalf("fallback worker-finished kick must be none-authority data, got %+v", rendered)
+		rendered := renderWorkerFinishedForTest(t, engine, kick.CoordinatorKickRenderContext{
+			CompletedResult: map[string]any{"worker": "scout-c", "result_handle": "r-c"},
+		}, kick.WithSubject("job-unread"))
+		if len(rendered) != 1 || rendered[0].Source != api.ContentSourceKickInstruction ||
+			rendered[0].Content != "[host:coordinator-worker-task-finished]" {
+			t.Fatalf("unread worker-finished kick must be its marker alone, got %+v", rendered)
 		}
 	})
 }
