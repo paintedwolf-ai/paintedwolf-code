@@ -22,21 +22,17 @@ func TestRemoveAtBeforeRejectsRaceReplacementAndParentRebinding(t *testing.T) {
 		oldTime := time.Now().Add(-2 * time.Minute)
 		testutil.FailErr(t, "age old body", os.Chtimes(abs, oldTime, oldTime))
 
-		var raceWriteErr, raceRenameErr error
-		prev := beforeRemoveAtBeforeCommit
-		t.Cleanup(func() { beforeRemoveAtBeforeCommit = prev })
-		beforeRemoveAtBeforeCommit = func() {
-			tmp := abs + ".next"
-			raceWriteErr = os.WriteFile(tmp, []byte("fresh"), 0o600)
-			if raceWriteErr == nil {
-				raceRenameErr = os.Rename(tmp, abs)
-			}
+		cutoff := time.Now().Add(-time.Minute)
+		observed, done, err := store.observeRemoval(filepath.FromSlash(rel), cutoff)
+		if err != nil || done || observed == nil {
+			t.Fatalf("observeRemoval = (%v, %v, %v), want an eligible entry", observed, done, err)
 		}
+		tmp := abs + ".next"
+		testutil.FailErr(t, "write replacement", os.WriteFile(tmp, []byte("fresh"), 0o600))
+		testutil.FailErr(t, "rename replacement", os.Rename(tmp, abs))
 
-		removed, err := store.RemoveAtBefore(rel, time.Now().Add(-time.Minute))
-		testutil.FailErr(t, "write replacement in race hook", raceWriteErr)
-		testutil.FailErr(t, "rename replacement in race hook", raceRenameErr)
-		testutil.FailErr(t, "RemoveAtBefore on raced replacement", err)
+		removed, err := store.commitRemoval(filepath.FromSlash(rel), observed, cutoff)
+		testutil.FailErr(t, "commitRemoval on raced replacement", err)
 		if removed {
 			t.Fatal("RemoveAtBefore removed freshly replaced entry")
 		}
@@ -61,17 +57,18 @@ func TestRemoveAtBeforeRejectsRaceReplacementAndParentRebinding(t *testing.T) {
 		abs := filepath.Join(store.Root, filepath.FromSlash(rel))
 		testutil.FailErr(t, "age old body", os.Chtimes(abs, oldTime, oldTime))
 
-		prev := beforeRemoveAtBeforeCommit
-		t.Cleanup(func() { beforeRemoveAtBeforeCommit = prev })
-		beforeRemoveAtBeforeCommit = func() {
-			parent := filepath.Join(store.Root, "tool-output")
-			_ = os.RemoveAll(parent)
-			_ = os.Symlink(outside, parent)
+		cutoff := time.Now().Add(-time.Minute)
+		observed, done, err := store.observeRemoval(filepath.FromSlash(rel), cutoff)
+		if err != nil || done || observed == nil {
+			t.Fatalf("observeRemoval = (%v, %v, %v), want an eligible entry", observed, done, err)
 		}
+		parent := filepath.Join(store.Root, "tool-output")
+		testutil.FailErr(t, "remove parent", os.RemoveAll(parent))
+		testutil.FailErr(t, "rebind parent", os.Symlink(outside, parent))
 
-		removed, err := store.RemoveAtBefore(rel, time.Now().Add(-time.Minute))
+		removed, err := store.commitRemoval(filepath.FromSlash(rel), observed, cutoff)
 		if err == nil || removed {
-			t.Fatalf("RemoveAtBefore = (%v, %v), want error after parent rebind", removed, err)
+			t.Fatalf("commitRemoval = (%v, %v), want error after parent rebind", removed, err)
 		}
 		got, err := os.ReadFile(victim)
 		testutil.FailErr(t, "read outside victim", err)
@@ -91,21 +88,12 @@ func TestRemoveAtBeforeRejectsRaceReplacementAndParentRebinding(t *testing.T) {
 		// Symlink entry is declined before reaching fseffect.Remove.
 		linkPath := filepath.Join(dir, "link.txt")
 		testutil.FailErr(t, "create symlink", os.Symlink(outside, linkPath))
-		hookCalled := false
-		prev := beforeRemoveAtBeforeCommit
-		t.Cleanup(func() { beforeRemoveAtBeforeCommit = prev })
-		beforeRemoveAtBeforeCommit = func() {
-			hookCalled = true
-			_ = os.Remove(linkPath)
-			_ = os.WriteFile(linkPath, []byte("fresh-regular"), 0o600)
+		if observed, _, err := store.observeRemoval(filepath.FromSlash("tool-output/link.txt"), time.Time{}); err == nil || observed != nil {
+			t.Fatalf("observeRemoval(symlink) = (%v, %v), want refusal before any unlink", observed, err)
 		}
-
 		removed, err := store.RemoveAtBefore("tool-output/link.txt", time.Time{})
 		if err == nil || removed {
 			t.Fatalf("RemoveAtBefore(symlink) = (%v, %v), want error", removed, err)
-		}
-		if hookCalled {
-			t.Fatal("RemoveAtBefore proceeded past non-regular rejection")
 		}
 		if _, lerr := os.Lstat(linkPath); lerr != nil {
 			t.Fatalf("symlink entry was removed: %v", lerr)

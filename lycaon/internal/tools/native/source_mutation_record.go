@@ -334,6 +334,7 @@ func recordAgentMutationPaths(ctx context.Context, tctx tools.ToolContext, m age
 	tctx.RecordChangedFile(ctx, m.AbsPath)
 	if m.FromAbsPath != "" {
 		tctx.RecordWriteSourcePath(m.FromAbsPath, kind)
+		tctx.RecordChangedFile(ctx, m.FromAbsPath)
 	}
 }
 
@@ -374,5 +375,8 @@ func recordCommittedOutsideMutation(ctx context.Context, tc tools.ToolContext, m
 	record(effect.RootID, effect.Path)
 	record(effect.FromRootID, effect.FromPath)
 	tc.RecordChangedFile(ctx, mutation.AbsPath)
+	if mutation.FromAbsPath != "" {
+		tc.RecordChangedFile(ctx, mutation.FromAbsPath)
+	}
 	return true
 }

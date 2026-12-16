@@ -23,7 +23,7 @@ func (r *SQLRecorder) ProgramOutputPublicationFiles(ctx context.Context, session
 		FROM invocation_program_outputs o
 		JOIN invocation_programs p ON p.id=o.program_id
 		JOIN invocation_receipts i ON i.id=p.parent_receipt_id
-		WHERE o.program_id=? AND i.session_id=? AND o.id>? AND o.stream IN ('stdout','stderr')`+publishedProgramOutput+`
+		WHERE o.program_id=? AND i.session_id=? AND o.id>? AND o.stream IN ('stdout','stderr','effects')`+publishedProgramOutput+`
 		ORDER BY o.id LIMIT ?`, program, session, after, outputPublicationPageSize)
 	if err != nil {
 		return nil, err

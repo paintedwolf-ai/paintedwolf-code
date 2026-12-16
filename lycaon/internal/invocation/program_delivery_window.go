@@ -13,7 +13,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const publishedProgramOutput = ` AND (o.stream NOT IN ('stdout','stderr','detail') OR NOT EXISTS (SELECT 1 FROM invocation_program_publications pub WHERE pub.program_id=o.program_id AND pub.state<>'committed'))`
+const publishedProgramOutput = ` AND (o.stream NOT IN ('stdout','stderr','effects','detail') OR NOT EXISTS (SELECT 1 FROM invocation_program_publications pub WHERE pub.program_id=o.program_id AND pub.state<>'committed'))`
 
 const deliveryWindowKind = "command_output_window"
 const deliveryWindowVersion = 1
@@ -22,6 +22,11 @@ type deliveryWindowDescriptor struct {
 	Kind    string                         `json:"kind"`
 	Version int                            `json:"version"`
 	Window  api.CommandProgramOutputWindow `json:"window"`
+}
+
+// ChangedFilesReference names a program's retained list of changed files.
+func ChangedFilesReference(program string) string {
+	return "output:program:" + program + ":effects"
 }
 
 func deliveryWindowReference(program, stream string) string {

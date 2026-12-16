@@ -372,7 +372,7 @@ func registerWatchTx(ctx context.Context, tx *sql.Tx, req RegisterRequest, now t
 	if err != nil {
 		return RegisterReceipt{}, Registration{}, false, err
 	}
-	handle := fmt.Sprintf("watch-%d", seq)
+	handle := watchHandle(seq)
 	watchID := uuid.NewString()
 	condBytes, err := json.Marshal(req.Conditions)
 	if err != nil {
@@ -459,16 +459,13 @@ func buildRegisterReceipt(reg Registration, pending int) RegisterReceipt {
 		state = "matched"
 	}
 	out := RegisterReceipt{
-		WatchID:     reg.WatchID,
-		Handle:      reg.Handle,
-		State:       state,
-		Delivery:    reg.Lifecycle.Delivery,
-		Destination: reg.Owner.Destination(),
-		ExpiresAt:   reg.Lifecycle.ExpiresAt.UTC().Format(time.RFC3339),
-		WaitCondition: awaitstore.Condition{
-			Kind:    ConditionWatchMatch,
-			Handles: []string{reg.Handle},
-		},
+		WatchID:        reg.WatchID,
+		Handle:         reg.Handle,
+		State:          state,
+		Delivery:       reg.Lifecycle.Delivery,
+		Destination:    reg.Owner.Destination(),
+		ExpiresAt:      reg.Lifecycle.ExpiresAt.UTC().Format(time.RFC3339),
+		WaitCondition:  watchMatchCondition(reg.Handle),
 		PendingMatches: pending,
 		Hint:           "When you need this result, pass this condition to wait.",
 	}
@@ -537,6 +534,16 @@ func enforceExplicitCapacityTx(ctx context.Context, tx *sql.Tx, owner Owner) err
 		}
 	}
 	return nil
+}
+
+// watchHandle is the session-scoped handle of the watch allocated seq.
+func watchHandle(seq int) string {
+	return fmt.Sprintf("watch-%d", seq)
+}
+
+// watchMatchCondition is the wait condition a registration receipt offers.
+func watchMatchCondition(handle string) awaitstore.Condition {
+	return awaitstore.Condition{Kind: ConditionWatchMatch, Handles: []string{handle}}
 }
 
 func allocateWatchSeqTx(ctx context.Context, tx *sql.Tx, sessionID string) (int, error) {

@@ -42,14 +42,20 @@ func newProgramStream(ctx context.Context, limit int64, admission tooloutput.Spi
 }
 
 func (r *ProgramRuntime) newProgramStreams(ctx context.Context, run *programRun) (*programStream, *programStream) {
-	var outputLimit int64
-	for _, limit := range run.catalog.Language.Limits {
-		if limit.ID == "spill_bytes" {
-			outputLimit = limit.Maximum
-		}
-	}
+	outputLimit := programSpillLimit(run)
 	admission := r.sessionResources(run.tc.Identity.SessionID)
 	return newProgramStream(ctx, outputLimit, admission, run.memory), newProgramStream(ctx, outputLimit, admission, run.memory)
+}
+
+// programSpillLimit is the catalog's bound on one retained program stream.
+func programSpillLimit(run *programRun) int64 {
+	var maximum int64
+	for _, limit := range run.catalog.Language.Limits {
+		if limit.ID == "spill_bytes" {
+			maximum = limit.Maximum
+		}
+	}
+	return maximum
 }
 
 func (s *programStream) Write(p []byte) (int, error) {

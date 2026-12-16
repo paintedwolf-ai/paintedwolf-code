@@ -18,6 +18,8 @@ type DerivedCommandHandoff struct {
 // DerivedWatchRegistrar registers derived command observations and reconciles shell joins.
 type DerivedWatchRegistrar interface {
 	HandoffCommand(ctx context.Context, tc tools.ToolContext, commandHandle string, outputCursor int64) (DerivedCommandHandoff, bool, error)
+	// HandoffBound is the widest handoff HandoffCommand can return.
+	HandoffBound(commandHandle string, outputCursor int64) DerivedCommandHandoff
 	ReconcileShellJoin(ctx context.Context, tc tools.ToolContext, commandHandle string) error
 }
 
@@ -47,15 +49,27 @@ func handoffBackgroundJobs(ctx context.Context, supervisor *ProgramSupervisor, r
 		if err != nil || !ok {
 			continue
 		}
-		wc := h.WaitCondition
-		handoffs = append(handoffs, ProgramBackgroundJob{
-			Handle:        handle,
-			WatchHandle:   h.WatchHandle,
-			WaitCondition: &wc,
-			OutputCursor:  h.OutputCursor,
-		})
+		handoffs = append(handoffs, backgroundJob(handle, h))
 	}
 	if len(handoffs) > 0 {
 		outcome.BackgroundJobs = handoffs
 	}
+}
+
+// reserveBackgroundJobs is the widest background_jobs handoffBackgroundJobs
+// can state for the call's unjoined jobs, for the receipt fit.
+func reserveBackgroundJobs(supervisor *ProgramSupervisor, registrar DerivedWatchRegistrar, e *programEvaluation) []ProgramBackgroundJob {
+	if e == nil || supervisor == nil || registrar == nil {
+		return nil
+	}
+	var reserved []ProgramBackgroundJob
+	for _, handle := range supervisor.Jobs(e.callTC.Identity.SessionID, e.callTC.Identity.ProjectID).UnjoinedFromCall(e.ctx) {
+		reserved = append(reserved, backgroundJob(handle, registrar.HandoffBound(handle, 0)))
+	}
+	return reserved
+}
+
+func backgroundJob(handle string, h DerivedCommandHandoff) ProgramBackgroundJob {
+	wc := h.WaitCondition
+	return ProgramBackgroundJob{Handle: handle, WatchHandle: h.WatchHandle, WaitCondition: &wc, OutputCursor: h.OutputCursor}
 }

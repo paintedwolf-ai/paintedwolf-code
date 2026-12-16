@@ -528,6 +528,11 @@ func (a derivedCommandWatchAdapter) HandoffCommand(
 	}, true, nil
 }
 
+func (derivedCommandWatchAdapter) HandoffBound(commandHandle string, outputCursor int64) command.DerivedCommandHandoff {
+	h := watch.DerivedCommandHandoffBound(commandHandle, outputCursor)
+	return command.DerivedCommandHandoff{Handle: h.Handle, WatchHandle: h.WatchHandle, WaitCondition: h.WaitCondition, OutputCursor: h.OutputCursor}
+}
+
 func (a derivedCommandWatchAdapter) ReconcileShellJoin(ctx context.Context, tc tools.ToolContext, commandHandle string) error {
 	if !a.store.Configured() {
 		return nil
