@@ -16,7 +16,7 @@ describe("file tab names", () => {
     const base = { name: "index.ts", path: "src/index.ts", rootLabel: "repo" };
     const names = filesTabNames([
       { ...base, key: "one", rootId: "root-one" }, { ...base, key: "two", rootId: "root-two" },
-      { ...base, key: "worker", rootId: "root-one", jobId: "job-one" },
+      { ...base, key: "worker", rootId: "root-one", source: "worker_job" as const, jobId: "job-one" },
     ]);
     expect(new Set([...names.values()].map(name => name.label)).size).toBe(3);
     expect(names.get("worker")?.qualifier).toContain("Worker job-one");
@@ -26,11 +26,12 @@ describe("file tab names", () => {
     const file = { name: "a", path: "a", rootId: "root", rootLabel: "repo" };
     const names = filesTabNames([
       { ...file, key: "project", kind: "text" },
-      { ...file, key: "private", kind: "text", workspaceKey: "ws", workerLabel: "Reviewer" },
-      { ...file, key: "comparison", kind: "diff", jobId: "trust:change" },
+      { ...file, key: "private", kind: "text", source: "worker_job" as const, workspaceKey: "ws", workerLabel: "Reviewer" },
+      { ...file, key: "comparison", kind: "diff", source: "trust_change" as const },
     ]);
     expect(new Set([...names.values()].map(row => row.qualifier)).size).toBe(3);
     expect(names.get("private")?.qualifier).toContain("Reviewer");
+    expect(names.get("comparison")?.qualifier).toContain("Trust");
   });
 
   it("names outside files by their host folders and path", () => {

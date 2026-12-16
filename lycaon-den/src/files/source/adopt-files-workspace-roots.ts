@@ -20,7 +20,7 @@ export function adoptFilesWorkspaceRoots(projectId: string, workspace: SourceWor
     state.rootCheckouts = rootCheckouts;
     for (const key of state.order) {
       const buf = state.byKey[key];
-      if (!buf || isWorkerFileBuffer(buf)) continue;
+      if (!buf || buf.source || isWorkerFileBuffer(buf)) continue;
       const root = rootCheckouts[buf.rootId];
       if (!root) continue;
       if (buf.branchId === undefined && !buf.documentId && !buf.fileId) {

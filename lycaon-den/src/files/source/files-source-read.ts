@@ -1,3 +1,4 @@
+import { isSnapshotBuffer, type FileBufferSource } from "../documents/file-buffer-source.ts";
 import { outsideFileId } from "./outside-namespace.ts";
 import { workerWorkspaceUnavailableError } from "./worker-workspace-unavailable.ts";
 import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
@@ -21,7 +22,7 @@ export function explicitSourceEncoding(
 }
 
 type ByteOrder = NonNullable<ReturnType<typeof explicitSourceEncoding>>;
-type SourceBuffer = Pick<FileBuffer, "encoding" | "path" | "jobId" | "rootId">
+type SourceBuffer = FileBufferSource & Pick<FileBuffer, "encoding" | "path" | "rootId">
   & Partial<Pick<FileBuffer, "fileId" | "worktreeId" | "branchId" | "workspaceKey" | "incarnation">>;
 type OpeningBuffer = SourceBuffer & Partial<Pick<FileBuffer, "documentId" | "writable" | "workspaceId">>;
 
@@ -46,6 +47,7 @@ async function readWithEncoding(
 export async function readFileBufferSource(
   client: LycaonClient, projectId: string, buffer: SourceBuffer, sessionId?: string,
 ) {
+  if (isSnapshotBuffer(buffer.source)) throw new Error("Snapshot content comes from its recorded comparison.");
   const opened = await readWithEncoding(buffer.encoding, undefined,
     (order) => readSource(client, projectId, buffer, sessionId, order));
   return opened.source;
@@ -54,7 +56,9 @@ export async function readFileBufferSource(
 async function readSource(
   client: LycaonClient, projectId: string, buffer: SourceBuffer, sessionId?: string, encoding?: ByteOrder,
 ): Promise<OpenedFileBufferSource> {
-  const { path, jobId, rootId, workspaceKey, incarnation } = buffer;
+  if (isSnapshotBuffer(buffer.source)) throw new Error("Snapshot content comes from its recorded comparison.");
+  const { path, rootId, workspaceKey, incarnation } = buffer;
+  const jobId = buffer.source === "worker_job" ? buffer.jobId : undefined;
   // A worker buffer without a workspaceKey must never fall back to reading the project.
   if (jobId && !workspaceKey) {
     throw workerWorkspaceUnavailableError();
@@ -121,6 +125,7 @@ function isSourceOnly(error: unknown): boolean {
 /** One round trip opens an editable file's host document, requesting only missing state. */
 export async function openFileBufferSource(client: LycaonClient, projectId: string,
   buffer: OpeningBuffer, sessionId?: string, priority: ResidencyPriority = "foreground", current = () => true, requested?: ByteOrder): Promise<OpenedFileBufferSource> {
+  if (isSnapshotBuffer(buffer.source)) throw new Error("Snapshot content comes from its recorded comparison.");
   const reservation = await documentResidency.acquire(documentResourceKey(projectId, buffer), documentOpeningReservation(), priority, current);
   if (!reservation) throw new DOMException("File opening was superseded.", "AbortError");
   try {
