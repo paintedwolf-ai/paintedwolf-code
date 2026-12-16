@@ -60,6 +60,9 @@ class SubmissionReceipts(unittest.TestCase):
             settled_tools.append((name, call_id, source.read_bytes()))
             return {"tool_call_id": call_id, "outcome": "completed"}
 
+        scratch = TemporaryDirectory(dir=self.root)
+        self.addCleanup(scratch.cleanup)
+        sidecar = SimpleNamespace(store_db_path=Path(scratch.name) / "messages.db")
         responses = iter(results)
 
         def respond(request_id, *, tool_calls=(), content=None):
@@ -70,7 +73,7 @@ class SubmissionReceipts(unittest.TestCase):
                 if response is None:
                     continue
                 result = {**response, "tool": call["name"], "tool_call_id": call["id"]}
-                with closing(sqlite3.connect(self.sidecar.store_db_path)) as db, db:
+                with closing(sqlite3.connect(sidecar.store_db_path)) as db, db:
                     db.execute("CREATE TABLE IF NOT EXISTS messages "
                                "(id TEXT, session_id TEXT, role TEXT, tool_result_json TEXT)")
                     db.execute("INSERT INTO messages VALUES (?, 'root', 'tool', ?)", (request_id, json.dumps(result)))
@@ -82,7 +85,7 @@ class SubmissionReceipts(unittest.TestCase):
             patch.object(slots, "_wait_tool_result", side_effect=committed),
         ):
             outcome = slots._run_verdict_slot(
-                client, project_id="project", sidecar=self.sidecar, workspace=self.root,
+                client, project_id="project", sidecar=sidecar, workspace=self.root,
                 unit=self.units[selector], trace_log=None,
             )
         sent = [tool for entry in client.respond.call_args_list for tool in entry.kwargs.get("tool_calls", ())]
@@ -90,9 +93,10 @@ class SubmissionReceipts(unittest.TestCase):
 
     def test_verdict_actions_use_declared_scope_and_verify_stale_content_only_after_observation(self):
         completed = {"outcome": "completed", "codes": []}
-        for selector in ("W02-01", "W02-02", "W02-03", "W02-04", "W02-05", "W02-06", "W02-08"):
+        for selector, unit in self.units.items():
+            if unit.exec_spec.mode != "verdict" or selector == "W02-07":
+                continue
             with self.subTest(selector=selector):
-                unit = self.units[selector]
                 rejected = {"outcome": "rejected", "codes": list(unit.exec_spec.expected_codes)}
                 first = rejected if unit.exec_spec.expect_refusal else completed
                 client, outcome, sent, settled_tools = self.verdict(selector, [first, completed])
@@ -102,6 +106,11 @@ class SubmissionReceipts(unittest.TestCase):
                 self.assertEqual(observed["tool_call_id"], issued)
                 self.assertEqual(observed["outcome"], first["outcome"])
                 self.assertEqual(set(observed["codes"]), set(first["codes"]))
+                if unit.exec_spec.expect_refusal and outcome["workflow_run_id"]:
+                    _, report, attempts, _ = self.verdict(selector, [completed, rejected])
+                    self.assertEqual([call["name"] for call in attempts].count("submit_verdict"), 2)
+                    self.assertFalse(report["passed"])
+                    self.assertFalse(report["observed_codes"])
                 submission = next(tool["args"] for tool in sent if tool["name"] == "submit_verdict")
                 cited = submission["cited_evidence"]
                 if selector == "W02-02":
@@ -136,15 +145,6 @@ class SubmissionReceipts(unittest.TestCase):
         for receipts in ([], [completed], [completed, completed], [rejected, rejected], [completed, {**rejected, "codes": ["FIXTURE_WRONG"]}]):
             self.assertFalse(self.verdict("W02-07", receipts)[1]["passed"])
         self.assertFalse(self.verdict("W02-01", [rejected])[1]["passed"])
-
-    def test_repair_verdict_cannot_supply_the_original_refusal(self):
-        expected = list(self.units["W02-04"].exec_spec.expected_codes)
-        original = {"outcome": "completed", "codes": []}
-        repair = {"outcome": "rejected", "codes": expected}
-        _, report, sent, _ = self.verdict("W02-04", [original, repair])
-        self.assertEqual([call["name"] for call in sent].count("submit_verdict"), 2)
-        self.assertFalse(report["passed"])
-        self.assertFalse(report["observed_codes"])
 
     def finding(self, selector, *, stored, codes, tools=()):
         client = self.fixture_client()
