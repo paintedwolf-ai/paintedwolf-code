@@ -748,7 +748,7 @@ func applyChangedFiles(ctx context.Context, run *programRun, out ProgramOutcome)
 		return fitted, nil
 	}
 	if fitted.ChangedFilesPath != "" {
-		totalUnique, pubErr := publishChangedFilesOverflowWithChunkCap(ctx, run.tc, programID, effects, preOmitted > 0, defaultSpillDedupChunkCap)
+		totalUnique, pubErr := publishChangedFilesOverflow(ctx, run.tc, programID, effects, preOmitted > 0)
 		if pubErr != nil {
 			// Never advertise an incomplete overflow page as complete; preserve
 			// committed effects and truncation without failing the command.

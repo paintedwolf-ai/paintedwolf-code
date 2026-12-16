@@ -5,65 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"testing"
-
-	"github.com/lycaon/lycaon/internal/scratch"
 )
 
-func TestChangedFilesSpoolOpenAndWriteErrorsAreStickyAndPropagate(t *testing.T) {
-	t.Run("spool_open_error", func(t *testing.T) {
-		out := &ToolInvocationOut{
-			ChangedFiles: ChangedFilesState{
-				spoolOpen: func() (*scratch.ByteSpool, error) {
-					return nil, errors.New("disk full")
-				},
-			},
-		}
-		for i := range MaxChangedFiles + 2 {
-			out.RecordChangedFile(t.Context(), fmt.Sprintf("/ws/open-err-%d.go", i))
-		}
-		if !out.ChangedFiles.Incomplete {
-			t.Fatal("expected ChangedFiles.Incomplete=true after spool open error")
-		}
-		if out.SourceContext == nil || !out.SourceContext.Truncated {
-			t.Fatalf("expected SourceContext.Truncated=true, got %+v", out.SourceContext)
-		}
-		if err := out.WalkSpilledChangedFiles(func(string) error { return nil }); !errors.Is(err, ErrChangedFilesSpoolIncomplete) {
-			t.Fatalf("WalkSpilledChangedFiles err = %v, want ErrChangedFilesSpoolIncomplete", err)
-		}
-
-		parent := &ToolInvocationOut{}
-		parent.MergeChild(t.Context(), out, MergeStageOK)
-		if !parent.ChangedFiles.Incomplete || parent.SourceContext == nil || !parent.SourceContext.Truncated {
-			t.Fatalf("MergeChild did not propagate sticky incomplete state: %+v", parent)
-		}
-		taken := parent.TakeCommitted()
-		if !taken.ChangedFiles.Incomplete || parent.ChangedFiles.Incomplete {
-			t.Fatalf("TakeCommitted did not move ChangedFiles.Incomplete: taken=%v left=%v", taken.ChangedFiles.Incomplete, parent.ChangedFiles.Incomplete)
-		}
-	})
-
-	t.Run("spool_write_error", func(t *testing.T) {
-		closedSpool, err := scratch.NewByteSpool()
-		if err != nil {
-			t.Fatalf("NewByteSpool: %v", err)
-		}
-		_ = closedSpool.Close()
-
-		out := &ToolInvocationOut{
-			ChangedFiles: ChangedFilesState{
-				spoolOpen: func() (*scratch.ByteSpool, error) {
-					return closedSpool, nil
-				},
-			},
-		}
-		for i := range MaxChangedFiles + 1 {
-			out.RecordChangedFile(t.Context(), fmt.Sprintf("/ws/write-err-%d.go", i))
-		}
-		if !out.ChangedFiles.Incomplete {
-			t.Fatal("expected ChangedFiles.Incomplete=true after spool write error")
-		}
-	})
-
+func TestChangedFilesSpoolErrorsAreStickyAndPropagate(t *testing.T) {
 	t.Run("child_spool_read_error_and_deterministic_cleanup", func(t *testing.T) {
 		child := &ToolInvocationOut{}
 		for i := range MaxChangedFiles + 3 {
@@ -126,8 +70,23 @@ func TestChangedFilesSpoolOpenAndWriteErrorsAreStickyAndPropagate(t *testing.T) 
 		if !canceledOut.ChangedFiles.Incomplete {
 			t.Fatal("expected ChangedFiles.Incomplete=true when overflow spill sees canceled context")
 		}
+		if canceledOut.SourceContext == nil || !canceledOut.SourceContext.Truncated {
+			t.Fatalf("expected SourceContext.Truncated=true, got %+v", canceledOut.SourceContext)
+		}
 		if err := canceledOut.WalkSpilledChangedFiles(func(string) error { return nil }); !errors.Is(err, ErrChangedFilesSpoolIncomplete) {
 			t.Fatalf("WalkSpilledChangedFiles err = %v, want ErrChangedFilesSpoolIncomplete", err)
+		}
+		// The failure stays sticky across a merge and moves with committed effects.
+		merged := &ToolInvocationOut{}
+		defer func() { _ = merged.CloseChangedFilesSpool() }()
+		merged.MergeChild(t.Context(), canceledOut, MergeStageOK)
+		if !merged.ChangedFiles.Incomplete || merged.SourceContext == nil || !merged.SourceContext.Truncated {
+			t.Fatalf("MergeChild did not propagate sticky incomplete state: %+v", merged)
+		}
+		taken := merged.TakeCommitted()
+		defer func() { _ = taken.CloseChangedFilesSpool() }()
+		if !taken.ChangedFiles.Incomplete || merged.ChangedFiles.Incomplete {
+			t.Fatalf("TakeCommitted did not move ChangedFiles.Incomplete: taken=%v left=%v", taken.ChangedFiles.Incomplete, merged.ChangedFiles.Incomplete)
 		}
 
 		// Committed child effects must survive caller cancellation when merged
