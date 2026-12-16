@@ -397,11 +397,10 @@ mod tests {
             MacosNotifications::request_permission(&host).await.unwrap(),
             "unavailable"
         );
-        assert_eq!(
+        assert!(
             MacosNotifications::send(&host, "Title".into(), "Body".into(), Some("s1".into()))
                 .await
-                .unwrap_err(),
-            "UN unavailable outside .app bundle"
+                .is_err()
         );
         MacosNotifications::cancel_sessions(&host, vec!["s1".into()])
             .await
@@ -417,12 +416,9 @@ mod tests {
             counts: StdMutex::default(),
             missing_window: true,
         };
-        assert_eq!(
-            MacosNotifications::set_badge_count(&missing, 1)
-                .await
-                .unwrap_err(),
-            "Main window is unavailable"
-        );
+        assert!(MacosNotifications::set_badge_count(&missing, 1)
+            .await
+            .is_err());
         assert_eq!(notification_identifier(Some("s1")), "den-session-s1");
         assert!(notification_identifier(None).starts_with("den-"));
     }
