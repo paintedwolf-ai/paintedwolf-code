@@ -985,6 +985,14 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 	if derived.WatchHandle == "" || derived.WaitCondition.Kind != ConditionWatchMatch || derived.OutputCursor != 42 {
 		t.Fatalf("unexpected derived handoff: %+v", derived)
 	}
+	bound := DerivedCommandHandoffBound("cmd-bg-1", 42)
+	boundJSON, err := json.Marshal(bound)
+	testutil.FailErr(t, "marshal handoff bound", err)
+	derivedJSON, err := json.Marshal(derived)
+	testutil.FailErr(t, "marshal derived handoff", err)
+	if len(boundJSON) < len(derivedJSON) || bound.WaitCondition.Kind != derived.WaitCondition.Kind || bound.Handle != derived.Handle {
+		t.Fatalf("handoff bound %s does not cover registered handoff %s", boundJSON, derivedJSON)
+	}
 	explicit, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      owner,
 		Delivery:   DeliveryCollect,

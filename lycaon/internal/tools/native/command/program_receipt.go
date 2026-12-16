@@ -137,6 +137,9 @@ type receiptFacts struct {
 	// verified reserves the verification verdict a settled verification run
 	// states after publication.
 	verified bool
+	// backgroundJobs reserves the handoffs of jobs the call leaves running,
+	// which are registered once the call returns.
+	backgroundJobs []ProgramBackgroundJob
 }
 
 func (f receiptFacts) apply(out *ProgramOutcome) {
@@ -181,7 +184,8 @@ func (f changedFiles) share(total, present int) int {
 	return min(len(encoded), total/(present+1))
 }
 
-// fitReceipt fits the assembled receipt to the command output budget. Inline
+// fitReceipt fits the assembled receipt, with the verdict and background job
+// handoffs settlement adds later reserved, to the command output budget. Inline
 // stream windows shrink until the receipt fits with the changed files overflow
 // pointer reserved; the changed files then keep the longest prefix that fits.
 // Stream windows are refitted whether or not there are changed files, since
@@ -190,6 +194,7 @@ func fitReceipt(ctx context.Context, run *programRun, staged screenedProgramOutp
 	budget := CommandOutputBudget(run.tc.Host.ModelContextWindow)
 	out := assembled
 	facts.reserveVerification(&out)
+	out.BackgroundJobs = facts.backgroundJobs
 	populateOutcomeStreams(&out, staged)
 	fits := func(o ProgramOutcome) (bool, error) {
 		probe := o

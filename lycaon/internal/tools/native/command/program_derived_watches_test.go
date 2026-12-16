@@ -112,6 +112,11 @@ func (a testDerivedAdapter) HandoffCommand(ctx context.Context, tc tools.ToolCon
 	}, true, nil
 }
 
+func (testDerivedAdapter) HandoffBound(commandHandle string, outputCursor int64) command.DerivedCommandHandoff {
+	h := watch.DerivedCommandHandoffBound(commandHandle, outputCursor)
+	return command.DerivedCommandHandoff{Handle: h.Handle, WatchHandle: h.WatchHandle, WaitCondition: h.WaitCondition, OutputCursor: h.OutputCursor}
+}
+
 func (a testDerivedAdapter) ReconcileShellJoin(ctx context.Context, tc tools.ToolContext, commandHandle string) error {
 	owner := watch.Owner{
 		ProjectID:   tc.Identity.ProjectID,
