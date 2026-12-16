@@ -1,7 +1,11 @@
 package providerretry
 
 import (
+	"context"
+	"errors"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -102,7 +106,7 @@ func TestRateHeadersRejectInvalidDurationsAndAcceptFractionalReset(t *testing.T)
 	}
 }
 
-func TestShouldRetry(t *testing.T) {
+func TestShouldRetryFaultSpendsTheStatusBudget(t *testing.T) {
 	policy := ProviderHTTPRetry{
 		MaxRetries:  2,
 		MaxWaitMs:   1000,
@@ -110,18 +114,18 @@ func TestShouldRetry(t *testing.T) {
 		Statuses:    []int{429, 503},
 		WaitHeaders: []string{"Retry-After"},
 	}
-	if !ShouldRetry(policy, 0, 429) {
+	if !ShouldRetryFault(policy, 0, statusFault(429, nil)) {
 		t.Fatal("attempt 0 + 429 should retry")
 	}
-	if ShouldRetry(policy, 2, 429) {
+	if ShouldRetryFault(policy, 2, statusFault(429, nil)) {
 		t.Fatal("attempt 2 should not retry when max_retries=2")
 	}
-	if ShouldRetry(policy, 0, 400) {
+	if ShouldRetryFault(policy, 0, statusFault(400, nil)) {
 		t.Fatal("400 should not retry")
 	}
 	disabled := policy
 	disabled.MaxRetries = 0
-	if ShouldRetry(disabled, 0, 429) {
+	if ShouldRetryFault(disabled, 0, statusFault(429, nil)) {
 		t.Fatal("max_retries 0 should not retry")
 	}
 }
@@ -141,15 +145,15 @@ func TestHTTPRetryCapacitySchedule(t *testing.T) {
 	if err := ValidateHTTPRetry(policy); err != nil {
 		t.Fatalf("valid split policy: %v", err)
 	}
-	if !ShouldRetry(policy, 2, 429) {
+	if !ShouldRetryFault(policy, 2, statusFault(429, nil)) {
 		t.Fatal("throttle attempt 2 of 3 should retry")
 	}
-	if !ShouldRetry(policy, 1, 503) {
+	if !ShouldRetryFault(policy, 1, statusFault(503, nil)) {
 		t.Fatal("capacity status 503 should be eligible for host capacity retry")
 	}
 	disabled := policy.Clone()
 	disabled.Capacity.Disabled = true
-	if ShouldRetry(disabled, 0, 503) {
+	if ShouldRetryFault(disabled, 0, statusFault(503, nil)) {
 		t.Fatal("disabled capacity mapping must not retry 503")
 	}
 	if retryReasonForFault(statusFault(429, nil)) != RetryReasonStatus {
@@ -217,5 +221,65 @@ func TestProviderHTTPRetryIsZeroClone(t *testing.T) {
 	c.Statuses[0] = 500
 	if p.Statuses[0] != 429 {
 		t.Fatal("Clone must deep-copy Statuses")
+	}
+}
+
+// Dispatch retries a fault exactly when ShouldRetryFault allows it. The
+// faults are every class the attempt classifier yields across the HTTP status
+// space, plus an undelivered request, under ordinary, released (capacity
+// status in the ordinary list), mapped and disabled capacity policies.
+func TestDispatchFollowsShouldRetryFault(t *testing.T) {
+	schedule := CapacityRetrySchedule{WindowMs: 300_000, InitialBackoffMs: 2000, MaxBackoffMs: 60_000}
+	base := ProviderHTTPRetry{MaxRetries: 1, MaxWaitMs: 1000, BackoffMs: []int{1}, WaitHeaders: []string{"Retry-After"}}
+	released := base.Clone()
+	released.Statuses = []int{429, 500, 503, HTTPStatusAnthropicOverloaded}
+	unnamed := base.Clone()
+	unnamed.Statuses = []int{429, 500}
+	mapped := unnamed.Clone()
+	mapped.Capacity = &ProviderCapacityMapping{Statuses: []int{503}, WaitHeaders: []string{"Retry-After"}}
+	disabled := mapped.Clone()
+	disabled.Capacity.Disabled = true
+
+	type stimulus struct {
+		fault Fault
+		send  func() (*http.Response, error)
+	}
+	var stimuli []stimulus
+	classes := map[FaultKind]bool{}
+	for status := http.StatusMultipleChoices; status <= 599; status++ {
+		fault := statusFault(status, nil)
+		classes[fault.Kind] = true
+		stimuli = append(stimuli, stimulus{fault: fault, send: func() (*http.Response, error) {
+			return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+		}})
+	}
+	stimuli = append(stimuli, stimulus{fault: Fault{Kind: FaultUnreachable}, send: func() (*http.Response, error) {
+		return nil, errors.New("dial refused")
+	}})
+	if len(classes) < 3 {
+		t.Fatalf("status space yields fault classes %v", classes)
+	}
+
+	for name, policy := range map[string]ProviderHTTPRetry{"released": released, "unnamed": unnamed, "mapped": mapped, "disabled": disabled} {
+		bound := policy.BindCapacitySchedule(schedule).BindClockAndSleep(nil, func(context.Context, time.Duration) error { return nil }, func(time.Duration) time.Duration { return 0 })
+		for _, s := range stimuli {
+			sends := 0
+			resp, _ := RunProviderAttempts(context.Background(), ProviderAttempt{
+				ProviderID: "p", Model: "m", Policy: bound,
+				Send: func(context.Context) (*http.Response, error) {
+					sends++
+					if sends == 1 {
+						return s.send()
+					}
+					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+				},
+			})
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			if want := ShouldRetryFault(bound, 0, s.fault); (sends > 1) != want {
+				t.Errorf("%s policy, %s fault (status %d): dispatch sent %d times, ShouldRetryFault = %v", name, s.fault.Kind, s.fault.Status, sends, want)
+			}
+		}
 	}
 }

@@ -206,13 +206,11 @@ func (p ProviderHTTPRetry) capacityBackoff(retryIndex int, hdr http.Header, now 
 	if ceiling > 0 && delay > ceiling {
 		delay = ceiling
 	}
-	if p.Capacity != nil {
-		if server, ok := headerWaitAt(p.Capacity.WaitHeaders, hdr, now); ok {
-			serverWait = server
-			hasServer = true
-			if server > delay {
-				delay = server
-			}
+	if server, ok := headerWaitAt(p.capacityWaitHeaders(), hdr, now); ok {
+		serverWait = server
+		hasServer = true
+		if server > delay {
+			delay = server
 		}
 	}
 	return delay, serverWait, hasServer
@@ -227,16 +225,35 @@ func (p ProviderHTTPRetry) CapacitySchedule() CapacityRetrySchedule {
 	return CapacityRetrySchedule{}
 }
 
-// AllowsCapacityRetry reports whether status is eligible for host-scheduled
-// capacity retries under this policy.
+// AllowsCapacityRetry reports whether a capacity rejection with status retries
+// on the host capacity schedule. The policy must name the status, in its
+// capacity mapping or in its ordinary statuses as released device files do,
+// and must not disable capacity retry.
 func (p ProviderHTTPRetry) AllowsCapacityRetry(status int) bool {
-	if p.Capacity == nil || p.Capacity.Disabled {
+	if p.Capacity != nil && p.Capacity.Disabled {
 		return false
 	}
-	if !p.Capacity.AllowsStatus(status) {
+	if !p.Capacity.AllowsStatus(status) && !slices.Contains(p.Statuses, status) {
 		return false
 	}
 	return p.CapacitySchedule().Window() > 0
+}
+
+// capacityWaitHeaders names the headers that carry a capacity wait: the
+// mapping's when the policy has one, otherwise the ordinary ones.
+func (p ProviderHTTPRetry) capacityWaitHeaders() []string {
+	if p.Capacity != nil {
+		return p.Capacity.WaitHeaders
+	}
+	return p.WaitHeaders
+}
+
+// capacityServerWait is the wait a capacity rejection's headers ask for.
+func (p ProviderHTTPRetry) capacityServerWait(fault Fault) time.Duration {
+	if server, ok := headerWaitAt(p.capacityWaitHeaders(), fault.Header, p.now()); ok {
+		return server
+	}
+	return 0
 }
 
 // PlanCapacityRetry decides whether a capacity rejection may be retried within
@@ -259,13 +276,8 @@ func (p ProviderHTTPRetry) planCapacityRetry(
 	providerID, model string,
 	fault Fault,
 ) (delay time.Duration, wakeAt time.Time, allowed bool, retryAfter time.Duration) {
-	if !p.AllowsCapacityRetry(fault.Status) {
-		if p.Capacity != nil {
-			if server, ok := headerWaitAt(p.Capacity.WaitHeaders, fault.Header, p.now()); ok {
-				return 0, time.Time{}, false, server
-			}
-		}
-		return 0, time.Time{}, false, 0
+	if !ShouldRetryFault(p, 0, fault) {
+		return 0, time.Time{}, false, p.capacityServerWait(fault)
 	}
 	now := p.now()
 	sched := p.CapacitySchedule()

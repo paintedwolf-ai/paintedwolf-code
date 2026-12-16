@@ -2,7 +2,12 @@ package llm
 
 import (
 	"context"
+	"errors"
+	"io"
+	"net/http"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -118,17 +123,17 @@ func TestCatalogCapacityScheduleBindsProviderRetries(t *testing.T) {
 	}).BindClockAndSleep(func() time.Time { return now }, nil, func(time.Duration) time.Duration { return 0 })
 
 	budget := &providerretry.DeliveryBudget{}
-	delay, _, allowed, _ := bound.PlanCapacityRetry(context.Background(), budget, "gateway", "m", providerretry.Fault{Status: 503})
+	delay, _, allowed, _ := bound.PlanCapacityRetry(context.Background(), budget, "gateway", "m", providerretry.FaultForStatus(503, nil))
 	if !allowed || delay != 500*time.Millisecond {
 		t.Fatalf("first custom retry = (allowed=%v, delay=%v), want (true, 500ms)", allowed, delay)
 	}
 	now = t0.Add(119_900 * time.Millisecond)
-	_, _, allowed, _ = bound.PlanCapacityRetry(context.Background(), budget, "gateway", "m", providerretry.Fault{Status: 503})
+	_, _, allowed, _ = bound.PlanCapacityRetry(context.Background(), budget, "gateway", "m", providerretry.FaultForStatus(503, nil))
 	if allowed {
 		t.Fatal("expected custom 120s window to reject retry past remaining budget")
 	}
 	unbound := hostedRetryProfileForTest().HTTPRetry
-	if _, _, allowed, _ := unbound.PlanCapacityRetry(context.Background(), &providerretry.DeliveryBudget{}, "gateway", "m", providerretry.Fault{Status: 503}); allowed {
+	if _, _, allowed, _ := unbound.PlanCapacityRetry(context.Background(), &providerretry.DeliveryBudget{}, "gateway", "m", providerretry.FaultForStatus(503, nil)); allowed {
 		t.Fatal("a policy with no bound schedule retried capacity")
 	}
 }
@@ -267,5 +272,62 @@ func TestExhaustedHTTPError(t *testing.T) {
 	}
 	if server.ProviderID != "p" || server.Model != "m" || server.Status != 502 || server.Attempts != 3 {
 		t.Fatalf("server error = %+v", server)
+	}
+}
+
+// A released device file that names 503 among its ordinary statuses keeps
+// retrying it, on the ship catalog's capacity schedule rather than its
+// ordinary backoff. A capacity status the policy does not name ends the call
+// after one send with the typed overload.
+func TestReleasedOrdinaryCapacityStatusRetriesOnTheCapacitySchedule(t *testing.T) {
+	provider := func(id, statuses string) string {
+		return "  - id: " + id + "\n    kind: anthropic\n    base_url: https://" + id + ".example\n    api_key_env: ANTHROPIC_API_KEY\n" +
+			"    models:\n      - id: m\n    http_retry:\n      max_retries: 2\n      max_wait_ms: 60000\n" +
+			"      backoff_ms: [1000, 2000]\n      statuses: [" + statuses + "]\n      wait_headers: [Retry-After]\n"
+	}
+	path := filepath.Join(t.TempDir(), "providers.local.yaml")
+	writeProvidersLocal(t, path, []byte("providers:\n"+provider("listed", "429, 500, 502, 503, 504")+provider("unlisted", "429, 500, 502, 504")))
+	catalog, err := NewProviderCatalogAt(path)
+	testutil.FailErr(t, "load released-shape providers", err)
+	schedule := catalog.CapacityPolicy().Retry
+	core := &registryCore{catalog: catalog}
+	for id, want := range map[string]struct {
+		sends int
+		slept []time.Duration
+	}{
+		"listed":   {sends: 2, slept: []time.Duration{schedule.InitialBackoff()}},
+		"unlisted": {sends: 1},
+	} {
+		entry, ok := catalog.Get(id)
+		if !ok {
+			t.Fatalf("%s not loaded", id)
+		}
+		var slept []time.Duration
+		policy := core.providerRetryPolicy(entry).BindClockAndSleep(nil, func(_ context.Context, d time.Duration) error {
+			slept = append(slept, d)
+			return nil
+		}, func(time.Duration) time.Duration { return 0 })
+		sends := 0
+		resp, err := providerretry.RunProviderAttempts(context.Background(), providerretry.ProviderAttempt{
+			ProviderID: id, Model: "m", Policy: policy,
+			Send: func(context.Context) (*http.Response, error) {
+				sends++
+				status := http.StatusOK
+				if sends == 1 {
+					status = http.StatusServiceUnavailable
+				}
+				return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+			},
+		})
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		if sends != want.sends || !slices.Equal(slept, want.slept) {
+			t.Fatalf("%s: sends = %d, waits = %v; want %d sends, waits %v", id, sends, slept, want.sends, want.slept)
+		}
+		var overloaded *failure.ProviderOverloadedError
+		if (want.sends == 1) != errors.As(err, &overloaded) {
+			t.Fatalf("%s: err = %v", id, err)
+		}
 	}
 }
