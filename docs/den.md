@@ -82,9 +82,9 @@ After a restart while a turn is running, the **New** line starts where that read
 
 ## Composer and queue
 
-The composer stays the session's control surface while work runs. Its activity lane shows host state (running turn, foreground preparation, workers, parked question, approval wait, queued turn, stop progress, failure), never text-inferred activity. During local preparation, it projects the preparation phase and active blocking child, surfacing stall and no-progress states without mislabeling local preparation as provider waiting. Background utility leases (title generation, compaction) stay separate and never mask the foreground turn.
+The composer addresses the session and stays its control surface while work runs. Its activity lane shows host state (running turn, workers, a parked question, an approval wait, a queued turn, stop progress, failure), never activity inferred from text. During local preparation it names the preparation phase and whether it has stalled, distinct from waiting on the provider; utility and background leases such as title generation never mask the foreground turn.
 
-Text sent while work is active joins the next-turn queue. **Send** moves its head into the current turn at the next safe boundary without restarting the task; while reserved it holds its transcript seat and Send becomes **Cancel send**. The card names the wait reason from host state, never elapsed time. Stop, Send, Cancel send, Retry and Rewind are separate actions ([Session](session.md#session-recovery-rewind)).
+Text sent while work is active joins the next-turn queue. **Send** on the queue moves its head into the current turn at the host's next safe boundary without restarting the task; while that reservation is outstanding the message holds its transcript seat and Send becomes **Cancel send**. The card names what the wait is for, such as a parked approval, because both facts are host state and not an inference from elapsed time. Stop, Send, Cancel send, Retry and Rewind are separate actions; [Session](session.md#session-recovery-rewind) owns their semantics.
 
 ## Workers
 
@@ -147,9 +147,9 @@ Quit reads the host's active-work count and offers **Quit** or **Keep working**,
 
 ## Composer spinner diagnostics
 
-When perf capture is on as the composer spinner mounts, `chat/stream/spinner-composite-watch.ts` compares its CSS animation with the composited web-view rotation (mid-turn capture starts at the next mount). Each sample sends the spinner's box, last angle and interval to `spinner_rotation`, where `composite-layers` judges whether a composited layer centred on that box advanced, froze or vanished. Centres are compared because a turning box's bounds change and WebKit pads anchors unevenly; cadence drift yields `unjudged` as a fresh reference.
+When perf capture is on as the composer spinner mounts, `chat/stream/spinner-composite-watch.ts` compares the spinner's CSS animation with the rotation the web view composites for it; capture turned on mid-turn starts watching at the next mount. A recurrence is captured only when full debug logging is on before the spinner appears. Each sample sends the spinner's box, the angle seen last and the interval since that read to the shell's `spinner_rotation` command, where the `composite-layers` crate judges whether a composited layer centred on that box advanced, stayed frozen or is missing. Centres are compared because the box measured around a turning element grows and shrinks with the turn, and a layer's centre is taken from its anchor because WebKit pads its bounds unevenly. When the interval drifts from the cadence by more than the crate's tolerance, an unchanged angle may only mean the reads landed a whole number of turns apart, so the verdict is `unjudged` and serves as a fresh reference.
 
-Three consecutive frozen or missing samples record `spinner-composite-lost`; the first advance records `spinner-composite-recovered`. Both records carry:
+After three consecutive frozen or missing samples while the CSS animation runs, the watch records one `spinner-composite-lost`; the first advance after it records one `spinner-composite-recovered`, so the log shows what changed in between. Both records carry:
 
 - `lost_samples`: the lost run's length in samples.
 - `rotation`, with `degrees` for a presented angle, or for `missing` the `animated_layers` count and the closest animated layer as `nearest_layer` (its frame), `nearest_distance` and `nearest_degrees`.
