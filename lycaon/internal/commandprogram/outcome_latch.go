@@ -61,6 +61,15 @@ func (l *OutcomeLatch) Record(executionID string, result toolcontract.ProducerRe
 	return err
 }
 
+// adopt keeps a stop already decided by a nested latch unless one is held.
+func (l *OutcomeLatch) adopt(stop HostStop) {
+	l.mu.Lock()
+	if l.stop == nil {
+		l.stop = &stop
+	}
+	l.mu.Unlock()
+}
+
 func (l *OutcomeLatch) Stop() (HostStop, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

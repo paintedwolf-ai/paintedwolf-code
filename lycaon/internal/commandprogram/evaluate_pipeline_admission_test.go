@@ -1,0 +1,141 @@
+package commandprogram
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
+)
+
+// arrivalDispatch admits gated children in a fixed arrival order: each one
+// waits until the child before it has returned from its owner. "refuse CODE"
+// is a refusing owner.
+type arrivalDispatch struct {
+	inner Dispatch
+	run   *arrivals
+}
+
+type arrivals struct {
+	mu         sync.Mutex
+	done       map[string]chan struct{}
+	order      []string
+	dispatched map[string]string
+}
+
+func (a *arrivals) gate(ctx context.Context, key string) (func(), error) {
+	a.mu.Lock()
+	var prev chan struct{}
+	for i, k := range a.order {
+		if k == key && i > 0 {
+			prev = a.done[a.order[i-1]]
+		}
+	}
+	done := a.done[key]
+	a.mu.Unlock()
+	if prev != nil {
+		select {
+		case <-prev:
+		case <-ctx.Done():
+			return func() {}, ctx.Err()
+		}
+	}
+	if done == nil {
+		return func() {}, nil
+	}
+	return func() { close(done) }, nil
+}
+
+func (d *arrivalDispatch) Fork(ctx context.Context) (Dispatch, func(), error) {
+	inner, release, err := d.inner.Fork(ctx)
+	return &arrivalDispatch{inner: inner, run: d.run}, release, err
+}
+
+func (d *arrivalDispatch) Invoke(ctx context.Context, request OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
+	finish, err := d.run.gate(ctx, strings.Join(request.Argv.Values(), " "))
+	defer finish()
+	if err != nil {
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, err
+	}
+	return d.inner.Invoke(ctx, request, streams)
+}
+
+func (d *arrivalDispatch) Launch(ctx context.Context, request OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
+	argv := request.Argv.Values()
+	key := strings.Join(argv, " ")
+	finish, err := d.run.gate(ctx, key)
+	defer finish()
+	if err != nil {
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, err
+	}
+	if len(argv) == 2 && argv[0] == "refuse" {
+		d.run.mu.Lock()
+		d.run.dispatched[key] = request.Invocation.Identity.ExecutionID
+		d.run.mu.Unlock()
+		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: argv[1], EffectCertainty: toolcontract.NoEffect}, &codedError{argv[1]}
+	}
+	return d.inner.Launch(ctx, request, streams)
+}
+
+func (d *arrivalDispatch) InvokeEvaluator(ctx context.Context, request OperationRequest, streams Streams, body func(context.Context, Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
+	return d.inner.InvokeEvaluator(ctx, request, streams, body)
+}
+
+func permutations(keys []string) [][]string {
+	if len(keys) <= 1 {
+		return [][]string{append([]string(nil), keys...)}
+	}
+	var out [][]string
+	for i := range keys {
+		rest := append(append([]string(nil), keys[:i]...), keys[i+1:]...)
+		for _, tail := range permutations(rest) {
+			out = append(out, append([]string{keys[i]}, tail...))
+		}
+	}
+	return out
+}
+
+// A pipeline's stages admit independently of one another, so the stop a
+// program reports is a function of its source and authority alone: every
+// stage reaches its own admission whichever sibling refuses first, and the
+// leftmost refused stage is the program's stop.
+func TestPipelineStopIsIndependentOfStageArrivalOrder(t *testing.T) {
+	for _, tc := range []struct {
+		program string
+		gated   []string
+		refused []string
+	}{
+		{program: "refuse A | refuse B", gated: []string{"refuse A", "refuse B"}, refused: []string{"refuse A", "refuse B"}},
+		{program: "refuse A | refuse B | refuse C", gated: []string{"refuse A", "refuse B", "refuse C"}, refused: []string{"refuse A", "refuse B", "refuse C"}},
+		{program: "echo x | refuse B | refuse C", gated: []string{"echo x", "refuse B", "refuse C"}, refused: []string{"refuse B", "refuse C"}},
+		{program: "{ echo x; refuse A; } | refuse B", gated: []string{"echo x", "refuse B"}, refused: []string{"refuse A", "refuse B"}},
+		{program: "refuse A | { echo x; refuse B; }", gated: []string{"refuse A", "echo x"}, refused: []string{"refuse A", "refuse B"}},
+	} {
+		for _, order := range permutations(tc.gated) {
+			t.Run(tc.program+"/"+strings.Join(order, ","), func(t *testing.T) {
+				f := newEvalFixture(t)
+				run := &arrivals{done: map[string]chan struct{}{}, order: order, dispatched: map[string]string{}}
+				for _, key := range order {
+					run.done[key] = make(chan struct{})
+				}
+				f.ports.Dispatch = &arrivalDispatch{inner: f.ports.Dispatch, run: run}
+				out, _ := f.run(t, t.Context(), tc.program+"; echo after")
+				for _, key := range tc.refused {
+					if _, ok := run.dispatched[key]; !ok {
+						t.Fatalf("%s never reached admission; dispatched %v", key, run.dispatched)
+					}
+				}
+				leftmost := tc.refused[0]
+				if out.Stop == nil || out.Stop.Kind != StopAuthority || out.Stop.ExecutionID != run.dispatched[leftmost] || out.Stop.Result.StopCode != strings.TrimPrefix(leftmost, "refuse ") {
+					t.Fatalf("stop = %+v, want %s (execution %s)", out.Stop, leftmost, run.dispatched[leftmost])
+				}
+				for _, argv := range f.log.argv() {
+					if argv == "echo after" {
+						t.Fatal("statement after a stopped pipeline was admitted")
+					}
+				}
+			})
+		}
+	}
+}

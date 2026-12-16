@@ -18,15 +18,15 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// feedback renders the first native owner rejection through the program
-// feedback boundary, with the program's completed and uncertain effects.
-func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatcher *ProgramDispatcher, stderr io.Writer, evalErr error) (refusal *ProgramRefusal, release func(), err error) {
+// feedback renders the native owner rejection that stopped the program through
+// the program feedback boundary, with its completed and uncertain effects.
+func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatcher *ProgramDispatcher, stderr io.Writer, stop *commandprogram.HostStop, evalErr error) (refusal *ProgramRefusal, release func(), err error) {
 	defer func() {
 		if release == nil {
 			release = func() {}
 		}
 	}()
-	rejection := dispatcher.firstRejection()
+	rejection := dispatcher.programRejection(stop)
 
 	if rejection == nil {
 		var rejection *toolrejection.ToolReject
