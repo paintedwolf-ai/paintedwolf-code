@@ -55,6 +55,11 @@ func renderSchemaBounds(raw []byte) ([]byte, error) {
 		fmt.Fprintf(&b, "  %s: {\n%s  },\n", name, rows.String())
 	}
 	b.WriteString("} as const;\n")
+	constants, err := loadWireConstants(raw)
+	if err != nil {
+		return nil, err
+	}
+	renderTSConstants(&b, constants)
 	return b.Bytes(), nil
 }
 

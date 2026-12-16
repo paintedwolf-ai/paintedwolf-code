@@ -1721,6 +1721,8 @@ components:
       $ref: components/schemas/workflow.yaml#/components/schemas/WorkflowTemplateParameter
     WorkflowTemplateSummary:
       $ref: components/schemas/workflow.yaml#/components/schemas/WorkflowTemplateSummary
+    DefaultWorkflowId:
+      $ref: components/schemas/watches.yaml#/components/schemas/DefaultWorkflowId
     WatchCalendarSchedule:
       $ref: components/schemas/watches.yaml#/components/schemas/WatchCalendarSchedule
     WatchCondition:

@@ -26,3 +26,8 @@ export const SCHEMA_BOUNDS = {
     time_zone: { minLength: 1 },
   },
 } as const;
+
+/** Wire values declared by the schemas marked x-wire-constant, by schema. */
+export const SCHEMA_CONSTANTS = {
+  DefaultWorkflowId: "default",
+} as const;

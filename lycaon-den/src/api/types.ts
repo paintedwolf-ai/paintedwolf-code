@@ -11586,6 +11586,11 @@ export interface components {
                 [key: string]: components["schemas"]["WorkflowTemplateParameter"];
             };
         };
+        /**
+         * @description The workflow_id that runs a standing watch with the chat's default workflow. A watch that targets an existing chat always uses it.
+         * @constant
+         */
+        DefaultWorkflowId: "default";
         WatchCalendarSchedule: {
             days: ("every_day" | "weekdays" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday")[];
             times: string[];
@@ -11750,6 +11755,7 @@ export interface components {
             gate?: components["schemas"]["WatchGate"];
             min_gap_minutes: number;
             target: components["schemas"]["StandingWatchTarget"];
+            /** @description A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow. */
             workflow_id: string;
             /** @description Model override. An empty value uses the project model when the watch runs. */
             model_id: string;
@@ -11826,6 +11832,7 @@ export interface components {
             gate?: components["schemas"]["WatchGate"];
             min_gap_minutes?: number;
             target?: components["schemas"]["StandingWatchTarget"];
+            /** @description A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow. */
             workflow_id?: string;
             model_id?: string;
             /** Format: int64 */
@@ -11843,6 +11850,7 @@ export interface components {
             clear_gate?: boolean;
             min_gap_minutes?: number;
             target?: components["schemas"]["StandingWatchTarget"];
+            /** @description A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow. */
             workflow_id?: string;
             model_id?: string;
             /** Format: int64 */
@@ -11869,6 +11877,7 @@ export interface components {
             gate?: components["schemas"]["WatchGate"];
             min_gap_minutes?: number;
             target?: components["schemas"]["StandingWatchTarget"];
+            /** @description A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow. */
             workflow_id?: string;
             model_id?: string;
             /** Format: int64 */
@@ -34685,6 +34694,7 @@ export type WorkflowScope = components["schemas"]["WorkflowScope"];
 export type WorkflowSummary = components["schemas"]["WorkflowSummary"];
 export type WorkflowTemplateParameter = components["schemas"]["WorkflowTemplateParameter"];
 export type WorkflowTemplateSummary = components["schemas"]["WorkflowTemplateSummary"];
+export type DefaultWorkflowId = components["schemas"]["DefaultWorkflowId"];
 export type WatchCalendarSchedule = components["schemas"]["WatchCalendarSchedule"];
 export type WatchCondition = components["schemas"]["WatchCondition"];
 export type WatchGate = components["schemas"]["WatchGate"];

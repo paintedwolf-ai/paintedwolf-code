@@ -29997,6 +29997,12 @@ components:
           type: object
           additionalProperties:
             $ref: '#/components/schemas/WorkflowTemplateParameter'
+    DefaultWorkflowId:
+      x-wire-constant: true
+      x-go-name: DefaultWorkflowID
+      description: The workflow_id that runs a standing watch with the chat's default workflow. A watch that targets an existing chat always uses it.
+      type: string
+      const: default
     WatchCalendarSchedule:
       x-go-generate: true
       x-den-bounds: true
@@ -30492,6 +30498,7 @@ components:
         workflow_id:
           type: string
           pattern: ^[A-Za-z0-9@._/-]{1,128}$
+          description: A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow.
         model_id:
           type: string
           pattern: ^[A-Za-z0-9:._/-]{0,160}$
@@ -30695,6 +30702,7 @@ components:
         workflow_id:
           type: string
           pattern: ^[A-Za-z0-9@._/-]{1,128}$
+          description: A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow.
         model_id:
           x-go-pointer: true
           type: string
@@ -30758,6 +30766,7 @@ components:
           x-go-pointer: true
           type: string
           pattern: ^[A-Za-z0-9@._/-]{1,128}$
+          description: A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow.
         model_id:
           x-go-pointer: true
           type: string
@@ -30843,6 +30852,7 @@ components:
         workflow_id:
           type: string
           pattern: ^[A-Za-z0-9@._/-]{1,128}$
+          description: A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow.
         model_id:
           x-go-pointer: true
           type: string

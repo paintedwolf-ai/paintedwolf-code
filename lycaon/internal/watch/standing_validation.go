@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type preparedStandingInput struct {
@@ -139,13 +140,13 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 		modelID = strings.TrimSpace(*in.ModelID)
 	}
 	if target.Kind == "existing_chat" {
-		if modelID != "" || (workflowID != "" && workflowID != "default") {
+		if modelID != "" || (workflowID != "" && workflowID != api.DefaultWorkflowID) {
 			return preparedStandingInput{}, invalidField("target", "an existing chat uses its own model and workflow")
 		}
-		workflowID = "default"
+		workflowID = api.DefaultWorkflowID
 	}
 	if workflowID == "" {
-		workflowID = "default"
+		workflowID = api.DefaultWorkflowID
 	}
 
 	spendLimit := DefaultRunSpendLimitUSD
