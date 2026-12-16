@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/wireschema"
 )
 
 func groupedFixture() EnumDef {
@@ -102,7 +103,7 @@ func TestRenderGoEmitsGroupMembership(t *testing.T) {
 	testutil.FailErr(t, "renderGo", err)
 	s := string(body)
 	for _, group := range e.groupNames() {
-		exported := snakeToExported(group)
+		exported := wireschema.SnakeToExported(group)
 		values, err := e.groupValues(group)
 		testutil.FailErr(t, "group values", err)
 		names := make([]string, len(values))

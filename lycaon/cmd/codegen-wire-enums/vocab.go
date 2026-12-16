@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hintregistry"
+	"github.com/lycaon/lycaon/internal/wireschema"
 )
 
 // EnumDef is one docs/openapi/vocab/<Name>.yaml file.
@@ -163,9 +164,6 @@ func (e *EnumDef) validate(fileName string) error {
 	want := e.Name + ".yaml"
 	if fileName != want {
 		return fmt.Errorf("filename must be %s", want)
-	}
-	if strings.TrimSpace(e.GoConstPrefix) == "" {
-		e.GoConstPrefix = e.Name
 	}
 	if len(e.Values) == 0 {
 		return fmt.Errorf("values required")
@@ -597,52 +595,11 @@ func (e EnumDef) goTypeName() string {
 }
 
 func (e EnumDef) goFileName() string {
-	if f := strings.TrimSpace(e.GoFile); f != "" {
-		return f
-	}
-	return snakeFile(e.Name) + "_ids.generated.go"
+	return wireschema.EnumFile(e.Name, e.GoFile)
 }
 
 func (e EnumDef) constName(v EnumValue) (string, error) {
-	suffix := v.Go
-	if suffix == "" {
-		suffix = snakeToExported(v.ID)
-	}
-	if suffix == "" {
-		return "", fmt.Errorf("cannot derive const name for %s %q", e.Name, v.ID)
-	}
-	return e.GoConstPrefix + suffix, nil
-}
-
-func snakeFile(name string) string {
-	var b strings.Builder
-	for i, r := range name {
-		if i > 0 && r >= 'A' && r <= 'Z' {
-			b.WriteByte('_')
-		}
-		if r >= 'A' && r <= 'Z' {
-			b.WriteRune(r - 'A' + 'a')
-		} else {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
-func snakeToExported(id string) string {
-	parts := strings.Split(id, "_")
-	var b strings.Builder
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
-		}
-		b.WriteString(strings.ToUpper(p[:1]))
-		if len(p) > 1 {
-			b.WriteString(p[1:])
-		}
-	}
-	return b.String()
+	return wireschema.EnumConstant(e.Name, e.GoConstPrefix, v.ID, v.Go)
 }
 
 // policyFamilyValues lists the stock policy codes that declare family, each
@@ -667,7 +624,7 @@ func policyFamilyValues(family hintregistry.Family) ([]EnumValue, error) {
 		if err := yaml.Unmarshal(entry.Body, &body); err != nil {
 			return nil, fmt.Errorf("policy %s: %w", entry.Code, err)
 		}
-		out = append(out, EnumValue{ID: entry.Code, Go: snakeToExported(strings.ToLower(entry.Code)), Comment: strings.TrimSpace(body.Message) + "."})
+		out = append(out, EnumValue{ID: entry.Code, Go: wireschema.SnakeToExported(strings.ToLower(entry.Code)), Comment: strings.TrimSpace(body.Message) + "."})
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("policy family %q declares no codes", family)

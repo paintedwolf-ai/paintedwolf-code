@@ -22,7 +22,7 @@ func extractGoSets(r *invariants.Run) []LiteralSet {
 	for _, f := range files {
 		rel := "lycaon/" + f.Rel
 		file := f.Syntax()
-		if isGeneratedPath(rel) || ast.IsGenerated(file) {
+		if isGeneratedPath(rel) {
 			continue
 		}
 		var info *types.Info

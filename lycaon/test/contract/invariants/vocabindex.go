@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/wireschema"
 	"gopkg.in/yaml.v3"
 )
 
@@ -18,7 +19,8 @@ type Vocabulary struct {
 	Values       map[string]bool
 	Retired      map[string]bool
 	GoPackage    string
-	GoUntyped    bool
+	GoFile       string
+	GoConstants  map[string]string
 	ToolSchemas  []string
 	Groups       map[string]map[string]bool
 	declarations map[string]map[string]bool
@@ -114,9 +116,12 @@ type wireVocabFile struct {
 	Name        string   `yaml:"name"`
 	GoPackage   string   `yaml:"go_package"`
 	GoUntyped   bool     `yaml:"go_untyped"`
+	GoFile      string   `yaml:"go_file"`
+	GoPrefix    string   `yaml:"go_const_prefix"`
 	ToolSchemas []string `yaml:"tool_schemas"`
 	Values      []struct {
 		ID      string   `yaml:"id"`
+		Go      string   `yaml:"go"`
 		Retired bool     `yaml:"retired"`
 		Groups  []string `yaml:"groups"`
 	} `yaml:"values"`
@@ -137,13 +142,25 @@ func loadWireVocabs(c *Corpus) ([]*Vocabulary, error) {
 		vals := make(map[string]bool, len(doc.Values))
 		retired := map[string]bool{}
 		groups := map[string]map[string]bool{}
+		var constants map[string]string
+		if doc.GoUntyped {
+			constants = make(map[string]string)
+		}
 		for _, entry := range doc.Values {
+			entry.ID = strings.TrimSpace(entry.ID)
 			if entry.ID == "" {
 				continue
 			}
 			if entry.Retired {
 				retired[entry.ID] = true
 			} else {
+				if doc.GoUntyped {
+					name, err := wireschema.EnumConstant(doc.Name, doc.GoPrefix, entry.ID, entry.Go)
+					if err != nil {
+						return nil, fmt.Errorf("%s: %w", rel, err)
+					}
+					constants[name] = entry.ID
+				}
 				vals[entry.ID] = true
 				for _, name := range entry.Groups {
 					if groups[name] == nil {
@@ -167,7 +184,8 @@ func loadWireVocabs(c *Corpus) ([]*Vocabulary, error) {
 			Values:      vals,
 			Retired:     retired,
 			GoPackage:   goPkg,
-			GoUntyped:   doc.GoUntyped,
+			GoFile:      wireschema.EnumFile(doc.Name, doc.GoFile),
+			GoConstants: constants,
 			ToolSchemas: doc.ToolSchemas,
 			Groups:      groups,
 		})

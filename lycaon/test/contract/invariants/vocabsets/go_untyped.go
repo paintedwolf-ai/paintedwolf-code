@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/constant"
 	"go/types"
+	"path"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -12,41 +13,27 @@ import (
 func untypedConstantOwners(r *invariants.Run, vocabs *invariants.VocabIndex) map[*types.Const]string {
 	owners := map[*types.Const]string{}
 	for _, v := range vocabs.All() {
-		if !v.GoUntyped {
+		if len(v.GoConstants) == 0 {
 			continue
 		}
 		pkg := r.TypedPackage(v.GoPackage)
-		for _, file := range pkg.Syntax() {
-			if !ast.IsGenerated(file) || !declaresVocabulary(file, v.Source) {
+		for _, file := range pkg.Files {
+			if file.Rel != path.Join(v.GoPackage, v.GoFile) {
 				continue
 			}
-			scope := pkg.Types.Scope()
-			for _, name := range scope.Names() {
-				obj, ok := scope.Lookup(name).(*types.Const)
-				if !ok || obj.Pos() < file.Pos() || obj.Pos() > file.End() {
+			syntax := file.Syntax()
+			for name, id := range v.GoConstants {
+				obj, ok := pkg.Types.Scope().Lookup(name).(*types.Const)
+				if !ok || obj.Pos() < syntax.Pos() || obj.Pos() > syntax.End() {
 					continue
 				}
-				if obj.Val().Kind() == constant.String && v.Values[constant.StringVal(obj.Val())] {
+				if obj.Val().Kind() == constant.String && constant.StringVal(obj.Val()) == id {
 					owners[obj] = v.Name
 				}
 			}
 		}
 	}
 	return owners
-}
-
-func declaresVocabulary(file *ast.File, source string) bool {
-	for _, group := range file.Comments {
-		if group.Pos() > file.Package {
-			break
-		}
-		for _, comment := range group.List {
-			if comment.Text == "// Source: "+source {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // Every key must refer to a generated constant in the same vocabulary.
