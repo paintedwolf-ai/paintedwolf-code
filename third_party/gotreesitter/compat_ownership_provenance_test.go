@@ -10,7 +10,8 @@ import (
 	"testing"
 )
 
-const resultCompatAuthoritativeMainCommit = "cca7215444b29aea8a7046406a928a263fddde0f"
+// Retired entries must be ancestors of the vendored release commit.
+const resultCompatAuthoritativeMainCommit = "2295871057f860598a006d6068588a6303fefb02"
 
 // These are zero-based registry indexes. Keep this map explicit so a later
 // ledger regeneration cannot silently restore a parallel retirement commit.

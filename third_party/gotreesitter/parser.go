@@ -455,7 +455,11 @@ type Parser struct {
 	pendingForkStacks          []glrStack
 	pendingFrontierForkStacks  []glrStack
 	disablePostReduceForkMerge bool
-	stopActionDiag             *parseStopActionDiagnostic
+	// unpooledParseScratch gives each parse empty scratch instead of pooled
+	// scratch. Tests set it to compare runtime counters across parses. It sits
+	// in the padding after the preceding bool, so Parser keeps its size.
+	unpooledParseScratch bool
+	stopActionDiag       *parseStopActionDiagnostic
 	// forestDeclineMemo is the lazy parser cold sidecar. It stores the forest
 	// memo, recovery state, telemetry, and bounded pending-stack reserves.
 	// Parsers that use none of these features pay no sidecar allocation.
@@ -4621,10 +4625,10 @@ func (p *Parser) parseInternal(source []byte, ts TokenSource, reuse *reuseCursor
 		p.logf(ParserLogParse, "start len=%d incremental=%t", len(source), reuse != nil || oldTree != nil)
 	}
 	deferParentLinks := reuse == nil && oldTree == nil
-	scratch := acquireParserScratch()
+	scratch := p.acquireParseScratch()
 	transientReduceParents := p.configureParseScratch(scratch, source, reuse, oldTree, arenaClass, deferParentLinks)
 	scratch.merge.gssOwner = &scratch.gss
-	defer releaseParserScratch(scratch, deferParentLinks)
+	defer p.releaseParseScratch(scratch, deferParentLinks)
 	prevReduceScratch := p.reduceScratch
 	prevMergeScratch := p.mergeScratch
 	prevGoCompatFrames := p.goCompatFrames
