@@ -1,8 +1,8 @@
 package grammar
 
-// Receivers holds, per callable grammar, a call through a receiver whose
-// value is only known at run time. Site is the invocation text and Method
-// the member it names. A same-named declaration is present as a confusable.
+// Receivers holds, per grammar with receiver syntax, a call through a
+// parameter receiver. Site is the invocation text and Method the member it
+// names. A same-named declaration is present as a confusable.
 var Receivers = map[string]struct{ Path, Text, Site, Method string }{
 	"apex":       {"A.cls", "class A { static Integer m(){return 1;} Integer n(){return 2;} Integer h(A o){return o.n();} }", "o.n()", "n"},
 	"c":          {"a.c", "int m(void){return 1;} struct A { int (*m)(void); }; int h(struct A o){return o.m();}", "o.m()", "m"},
@@ -26,7 +26,7 @@ var Receivers = map[string]struct{ Path, Text, Site, Method string }{
 	"perl":       {"a.pl", "package A; sub m { return 1; } sub h { my $o = shift; return $o->m(); }", "$o->m()", "m"},
 	"php":        {"a.php", "<?php function m(){return 1;} class A { function m(){return 2;} } function h($o){return $o->m();}", "$o->m()", "m"},
 	"powershell": {"a.ps1", "function m { 1 }\nfunction h($o) { $o.m() }\n", "$o.m()", "m"},
-	"python":     {"a.py", "def m():\n    return 1\nclass A:\n    def m(self):\n        return 2\n    def g(self):\n        return self.m()\ndef h(o):\n    return o.m()\n", "o.m()", "m"},
+	"python":     {"a.py", "def m():\n    return 1\nclass A:\n    def m(self):\n        return 2\n    def g(self):\n        return self.p.m()\ndef h(o):\n    return o.m()\n", "o.m()", "m"},
 	"ql":         {"a.ql", "predicate m() { any() } class A extends int { A() { this = 1 } int m() { result = 2 } } int h(A o) { result = o.m() }", "o.m()", "m"},
 	"r":          {"a.r", "m <- function() 1\nh <- function(o) o$m()", "o$m()", "m"},
 	"ruby":       {"a.rb", "def m; 1; end\nclass A\n def m; 2; end\nend\ndef h(o)\n o.m()\nend\n", "o.m()", "m"},
@@ -36,13 +36,4 @@ var Receivers = map[string]struct{ Path, Text, Site, Method string }{
 	"swift":      {"a.swift", "func m() -> Int { 1 }\nclass A { func m() -> Int { 2 } }\nfunc h(o: A) -> Int { o.m() }", "o.m()", "m"},
 	"typescript": {"a.ts", "function m(){return 1}\nclass A { m(){return 2} }\nfunction h(o: A){return o.m()}\n", "o.m()", "m"},
 	"vue":        {"a.vue", "<template><b>x</b></template><script setup>function m(){return 1}\nfunction h(o){return o.m()}</script>", "o.m()", "m"},
-}
-
-// NoReceiver names callable grammars without member invocation syntax.
-var NoReceiver = map[string]string{
-	"bash":       "commands have no receiver",
-	"circom":     "templates and functions have no members",
-	"commonlisp": "generic functions dispatch through ordinary call syntax",
-	"promql":     "functions have no receiver",
-	"scheme":     "procedures have no receiver",
 }

@@ -10,67 +10,59 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
 )
 
-// A call through a run-time receiver never binds to a same-named
-// declaration. Where a grammar enumerates call sites completely, the site
-// stays in unresolved_calls under its own spelling; elsewhere its absence
-// is reported as incomplete evidence.
+// A call through a parameter receiver never binds to a same-named
+// declaration. It stays in unresolved_calls under its own spelling as a
+// dynamic receiver.
 func TestReceiverCallsStayUnresolved(t *testing.T) {
 	sample := grammar.Receivers["python"]
 	registry := managed(t, workspace{sample.Path: sample.Text})
-	const callable = "SELECT lang,support FROM capabilities WHERE relation='unresolved_calls' AND support<>'inapplicable' ORDER BY lang"
+	const offered = "SELECT r.lang,r.support,u.support FROM capabilities r JOIN capabilities u ON u.lang=r.lang AND u.relation=r.relation AND u.construct<>r.construct WHERE r.relation='unresolved_calls' AND r.construct='receiver_call' ORDER BY r.lang"
 	var langs []string
-	for _, line := range strings.Split(strings.TrimSpace(registry.query(t, callable, 0)), "\n") {
-		lang, support, _ := strings.Cut(line, "|")
-		langs = append(langs, lang)
-		if _, none := grammar.NoReceiver[lang]; none {
+	for _, line := range strings.Split(strings.TrimSpace(registry.query(t, offered, 0)), "\n") {
+		fields := strings.Split(line, "|")
+		lang, receiver, support := fields[0], fields[1], fields[2]
+		s, ok := grammar.Receivers[lang]
+		if receiver != "supported" {
+			if ok {
+				t.Errorf("receiver obligation for %s, which has no receiver syntax", lang)
+			}
 			continue
 		}
-		s, ok := grammar.Receivers[lang]
+		langs = append(langs, lang)
 		if !ok {
-			t.Errorf("callable grammar %s has no receiver obligation", lang)
+			t.Errorf("grammar %s with receiver syntax has no receiver obligation", lang)
 			continue
 		}
 		t.Run(lang, func(t *testing.T) {
 			files := workspace{s.Path: s.Text}
 			requireWellFormed(t, files)
 			start := strings.LastIndex(s.Text, s.Site)
-			if start < 0 || !strings.Contains(s.Site, s.Method) {
+			member := strings.Index(s.Site, s.Method)
+			if start < 0 || member < 0 {
 				t.Fatalf("invalid receiver marker")
 			}
-			c := managed(t, files)
-			decoys := fmt.Sprintf("SELECT count(*) FROM definitions WHERE name='%s'", s.Method)
-			if got := c.query(t, decoys, map[bool]int{true: 0, false: 3}[support == "supported"]); got == "0\n" {
-				t.Fatalf("no confusable declaration of %s", s.Method)
-			}
-			if got := c.query(t, "SELECT callee FROM calls", 3); got != "" {
-				t.Fatalf("receiver call bound to %q", got)
-			}
-			site := fmt.Sprintf("SELECT u.spelling,u.bounded FROM unresolved_calls u JOIN nodes n ON n.id=u.site_id WHERE n.start_byte<=%d AND n.end_byte>=%d", start+strings.Index(s.Site, s.Method)+len(s.Method), start+strings.Index(s.Site, s.Method))
 			status := 3
 			if support == "supported" {
 				status = 0
 			}
-			got := strings.TrimSpace(c.query(t, site, status))
-			if got == "" {
-				if status == 0 {
-					t.Fatalf("complete enumeration omitted %s", s.Site)
-				}
-				return
+			c := managed(t, files)
+			decoys := fmt.Sprintf("SELECT count(*) FROM definitions WHERE name='%s'", s.Method)
+			if got := c.query(t, decoys, status); got == "0\n" {
+				t.Fatalf("no confusable declaration of %s", s.Method)
 			}
-			spelling, bounded, _ := strings.Cut(got, "|")
-			if bounded != "0" || lastIdentifier(spelling) != s.Method {
-				t.Fatalf("receiver site recorded as %q", got)
+			site := fmt.Sprintf("SELECT u.spelling,u.reason,u.bounded FROM unresolved_calls u JOIN nodes n ON n.id=u.site_id WHERE n.start_byte<=%d AND n.end_byte>=%d", start+member+len(s.Method), start+member)
+			fields := strings.Split(strings.TrimSpace(c.query(t, site, status)), "|")
+			if len(fields) != 3 || lastIdentifier(fields[0]) != s.Method || fields[1] != "dynamic_receiver" || fields[2] != "0" {
+				t.Fatalf("receiver site recorded as %q", fields)
+			}
+			if got := c.query(t, "SELECT callee FROM calls", 3); got != "" {
+				t.Fatalf("receiver call bound to %q", got)
 			}
 		})
 	}
 	for lang := range grammar.Receivers {
 		if !slices.Contains(langs, lang) {
-			t.Errorf("receiver obligation for %s, which has no callable model", lang)
-		}
-	}
-	for lang := range grammar.NoReceiver {
-		if !slices.Contains(langs, lang) {
-			t.Errorf("receiver exclusion for %s, which has no callable model", lang)
+			t.Errorf("receiver obligation for %s, which the registry does not offer", lang)
 		}
 	}
 }

@@ -79,6 +79,25 @@ func (u *unit) formSite(i int) bool {
 		if n.Kind == "selector" {
 			return first > 0 && u.nodes[first].Kind == "argument_part"
 		}
+	case "move":
+		// A dot expression without arguments reads a field.
+		if n.Kind == "dot_expression" {
+			return u.field(i, "arguments") >= 0
+		}
+	case "ql":
+		if n.Kind == "qualified_expr" {
+			_, m := u.receiver(i)
+			return m >= 0 && u.nodes[m].Kind == "predicateName"
+		}
+	case "powershell":
+		if n.Kind == "invokation_expression" {
+			for c := first; c != 0; c = u.next[c] {
+				if u.nodes[c].Kind == "argument_list" {
+					return true
+				}
+			}
+			return false
+		}
 	}
 	return true
 }

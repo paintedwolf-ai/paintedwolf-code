@@ -27,6 +27,32 @@ func (u *unit) params(i int) []int {
 		if j := u.field(i, "declarator"); j > 0 {
 			i = j
 		}
+	case "r":
+		// The definition is the assignment of a function value.
+		if u.nodes[i].Kind == "binary_operator" {
+			if j := u.field(i, "rhs"); j > 0 && u.nodes[j].Kind == "function_definition" {
+				i = j
+			}
+		}
+	case "julia":
+		// f(x) = body declares its parameters in the left-hand call.
+		if head := u.first[i]; u.nodes[i].Kind == "assignment" && head > 0 && u.nodes[head].Kind == "call_expression" {
+			return u.argumentNodes(head, "argument_list")
+		}
+	case "elixir":
+		// def f(x) declares its parameters in the first argument call.
+		if args := u.next[u.first[i]]; u.nodes[i].Kind == "call" && u.first[i] > 0 && args > 0 && u.first[args] > 0 && u.nodes[u.first[args]].Kind == "call" {
+			return u.argumentNodes(u.first[args], "arguments")
+		}
+		return nil
+	case "clojure":
+		// (defn f [x] body) declares its parameters in the first vector.
+		for c := u.first[i]; c > 0; c = u.next[c] {
+			if u.nodes[c].Kind == "vec_lit" {
+				return u.children(c)
+			}
+		}
+		return nil
 	}
 	j := u.field(i, "parameters", "parameter")
 	if j < 0 {
@@ -41,6 +67,26 @@ func (u *unit) params(i int) []int {
 		return nil
 	}
 	return u.children(j)
+}
+
+func (u *unit) argumentNodes(call int, kind string) []int {
+	for c := u.first[call]; c > 0; c = u.next[c] {
+		if u.nodes[c].Kind == kind {
+			return u.children(c)
+		}
+	}
+	return nil
+}
+
+// paramName is a parameter's own name when it has no named field: its
+// first name child other than its type, or a QL variable name.
+func (u *unit) paramName(p int) int {
+	for c := u.first[p]; c > 0; c = u.next[c] {
+		if u.nodes[c].Field != "type" && (isName(u.nodes[c].Kind) || u.nodes[c].Kind == "varName") {
+			return c
+		}
+	}
+	return -1
 }
 
 func (d *document) narrow(options []binding, args []int) []binding {
