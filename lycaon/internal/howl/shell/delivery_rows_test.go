@@ -188,22 +188,30 @@ func TestDeliveryStagesAllChunksUntilCommit(t *testing.T) {
 	}
 }
 
-type noBatchSpace struct{ *testHost }
+// filled lets the session open, then refuses every later reservation, as
+// an account that analysis filled to its last byte would.
+type filled struct {
+	*testHost
+	opened bool
+}
 
-func (h noBatchSpace) Reserve(ctx context.Context, root string, n int64) (func(), error) {
-	if n == deliveryBytes {
+func (h *filled) Reserve(ctx context.Context, root string, n int64) (func(), error) {
+	if h.opened {
 		return nil, ErrQuota
 	}
+	h.opened = true
 	return h.testHost.Reserve(ctx, root, n)
 }
 
-func TestDeliveryFirstRowDoesNotDependOnBatchSpace(t *testing.T) {
-	h := noBatchSpace{fixtureHost(t)}
-	for _, second := range []string{"", " UNION ALL SELECT 2"} {
+// Rows reach the caller whatever room statements left in the account.
+func TestDeliveryNeedsNoRoomAfterOpen(t *testing.T) {
+	for _, n := range []int{1, 2, deliveryRows + 1} {
+		h := &filled{testHost: fixtureHost(t)}
 		var out bytes.Buffer
-		r, err := Run(t.Context(), Invocation{Broker: h, Budget: h, Stdout: &out, Args: []string{mainPath, "SELECT 1" + second}})
-		if (second != "") != errors.Is(err, ErrQuota) || (second == "") != (r.Status == 0) || out.String() != "1\n" || h.bytes != 0 {
-			t.Fatalf("%q status=%d bytes=%d retained=%d err=%v", second, r.Status, out.Len(), h.bytes, err)
+		q := fmt.Sprintf("WITH RECURSIVE t(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM t WHERE x<%d) SELECT 1 FROM t", n)
+		r, err := Run(t.Context(), Invocation{Broker: h, Budget: h, Stdout: &out, Args: []string{mainPath, q}})
+		if err != nil || r.Status != 0 || out.String() != strings.Repeat("1\n", n) || h.bytes != 0 {
+			t.Fatalf("%d rows: status=%d bytes=%d retained=%d err=%v", n, r.Status, out.Len(), h.bytes, err)
 		}
 	}
 }

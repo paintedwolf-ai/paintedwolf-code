@@ -48,16 +48,15 @@ func (s *session) flush(ctx context.Context) error {
 
 // A renderer owns one batch per statement and dependency proof. Emit the
 // first row immediately (including for infinite queries piped to head), then
-// amortize authorization and stream writes. The buffer confers no read
-// authority: emit rechecks every chunk, including deferred commit output.
+// amortize authorization and stream writes. The session holds the batch's
+// memory. The buffer confers no read authority: emit rechecks every chunk,
+// including deferred commit output.
 const (
 	deliveryRows  = 256
 	deliveryBytes = 32 << 10
 )
 
 type rowDelivery struct {
-	reserve func() (func(), error)
-	release func()
 	emit    func([]byte) error
 	started bool
 	rows    int
@@ -82,11 +81,6 @@ func (d *rowDelivery) row(data []byte) error {
 		return nil
 	}
 	if d.pending == nil {
-		release, err := d.reserve()
-		if err != nil {
-			return err
-		}
-		d.release = release
 		d.pending = make([]byte, 0, deliveryBytes)
 	}
 	d.pending = append(d.pending, data...)
@@ -107,8 +101,3 @@ func (d *rowDelivery) flush() error {
 	return d.emit(data)
 }
 
-func (d *rowDelivery) close() {
-	if d.release != nil {
-		d.release()
-	}
-}

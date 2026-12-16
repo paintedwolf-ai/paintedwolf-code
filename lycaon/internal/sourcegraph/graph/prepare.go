@@ -9,6 +9,12 @@ import (
 // A lease pins each unit once. Later statements derive only newly requested
 // rows from those units. Older exported slices are never reused as builders.
 func (s *Source) analyze(ctx context.Context, want demand, navigation *callIndex) error {
+	if navigation == nil && s.live != nil && !s.live.answers(want) && s.trimmable() {
+		// A differently scoped analysis spends the budget differently, so
+		// reusing it would make one statement's rows depend on earlier ones.
+		s.live = nil
+		s.rollback(s.liveMark)
+	}
 	missing := demand{}
 	for _, rel := range semantic {
 		if want[rel] && (navigation != nil || s.live == nil || !s.live.request[rel]) {
@@ -75,6 +81,16 @@ func (s *Source) analyze(ctx context.Context, want demand, navigation *callIndex
 	return nil
 }
 
+// answers reports whether this analysis was built for exactly want's relations.
+func (a *analysis) answers(want demand) bool {
+	for _, rel := range semantic {
+		if want[rel] != a.request[rel] {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Source) cold(ctx context.Context, a *analysis) error {
 	return s.coldFiles(ctx, a, s.inventory, 0)
 }
@@ -88,43 +104,66 @@ func (s *Source) checkpoint(ctx context.Context, i int) error {
 	return ctx.Err()
 }
 
+// Syntax is acquired before any analysis is charged, so parse scratch never
+// competes with the analysis of earlier files. Omissions keep file order.
 func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File, visited int) error {
 	root := fingerprint(s.id.RootID, s.id.Visibility, s.id.SnapshotID, s.version)
 	reader := s.declarationReader()
+	type input struct {
+		entry  *entry
+		reason string
+	}
+	inputs := make([]input, len(files))
+	defer func() {
+		for _, in := range inputs {
+			if in.entry != nil {
+				s.cache.unpin(in.entry)
+			}
+		}
+	}()
 	for ord, f := range files {
 		if err := s.checkpoint(ctx, ord); err != nil {
 			return err
 		}
 		if visited >= MaxNodes {
-			a.omit(f, "node_limit")
+			inputs[ord].reason = "node_limit"
 			continue
 		}
 		if _, ok := providers[f.Lang]; !ok {
-			a.omit(f, "missing_grammar")
+			inputs[ord].reason = "missing_grammar"
 			continue
 		}
 		if f.Size > MaxFileBytes {
-			a.omit(f, "oversized")
+			inputs[ord].reason = "oversized"
 			continue
 		}
 		e, err := s.cache.get(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, s.parser, s.view, s.transient)
 		switch {
 		case errors.Is(err, errParse), errors.Is(err, ErrSyntax):
-			a.omit(f, "parse_error")
+			inputs[ord].reason = "parse_error"
 			continue
 		case errors.Is(err, ErrLimit):
-			a.omit(f, "resource_limit")
+			inputs[ord].reason = "resource_limit"
 			continue
 		case err != nil:
 			return err
 		}
-		u := e.data
-		visited += len(u.nodes)
+		visited += len(e.data.nodes)
 		if visited > MaxNodes {
 			s.cache.unpin(e)
-			a.omit(f, "node_limit")
+			inputs[ord].reason = "node_limit"
 			continue
 		}
+		inputs[ord].entry = e
+	}
+	for ord, f := range files {
+		e := inputs[ord].entry
+		if e == nil {
+			a.omit(f, inputs[ord].reason)
+			continue
+		}
+		inputs[ord].entry = nil
+		u := e.data
 		var summary *declarationSummary
 		cost := a.request.estimate(u)
 		if len(a.request) == 1 && a.request["definitions"] {

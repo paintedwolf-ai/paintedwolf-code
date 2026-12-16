@@ -109,7 +109,10 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err := validLease(ctx, main); err != nil {
 		return nil, err
 	}
-	s.release, err = in.Budget.Reserve(ctx, main.RootID, 32<<20)
+	// The temp store ceiling and one output batch are held for the whole
+	// invocation, so whether rows reach the caller never depends on what
+	// this or an earlier statement loaded.
+	s.release, err = in.Budget.Reserve(ctx, main.RootID, 32<<20+deliveryBytes)
 	if err != nil {
 		return nil, err
 	}

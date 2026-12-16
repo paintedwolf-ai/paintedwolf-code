@@ -16,6 +16,8 @@ type unit struct {
 	decls           []Declaration
 	malformed       bool
 	recoveredPublic bool
+	// scratch is the parse reservation that admitted this unit.
+	scratch int64
 }
 
 func compact(f File, src []byte, syn Syntax) (*unit, error) {

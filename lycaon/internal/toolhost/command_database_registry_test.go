@@ -167,6 +167,8 @@ func exerciseFreshAsk(t *testing.T, ctx context.Context, f *programtest.Fixture,
 		{`cd @db && stat -c '%s' root.db peer.db`, "0\n0\n"},
 		{`cd @db && sqlite3 root.db 'select 6*7'`, "42\n"},
 		{`sqlite3 "$db/root.db" 'select 40+2'`, "42\n"},
+		// A dispatcher's child keeps the read mode sqlite3 selects in Ask.
+		{`env sqlite3 "$db/root.db" 'select 40+2'`, "42\n"},
 		{`sqlite3 "$db/root.db" "select path from files where lang='go'"`, "source.go\n"},
 		{`sqlite3 "$db/root.db" "create temp table t(x);insert into t values(33);select x from t" | cat`, "33\n"},
 		{`sqlite3 "$db/root.db" "attach database '$db/peer.db' as peer;select count(*) from peer.files"`, "0\n"},

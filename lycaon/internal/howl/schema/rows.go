@@ -105,6 +105,43 @@ func (obj Object) Validate(ctx context.Context, rows [][]any) error {
 	return nil
 }
 
+// ValidationBytes bounds the key sets Validate allocates for rows.
+func (obj Object) ValidationBytes(rows [][]any) int64 {
+	var n int64
+	for _, indices := range obj.unique {
+		for _, row := range rows {
+			n += keyEntryBytes
+			if len(indices) == 1 {
+				if len(row) > indices[0] {
+					if _, text := row[indices[0]].(string); !text {
+						n += 20
+					}
+				}
+				continue
+			}
+			var key int64
+			for _, i := range indices {
+				if i >= len(row) {
+					continue
+				}
+				// Each part is a decimal length, a colon and the value.
+				switch v := row[i].(type) {
+				case string:
+					key += int64(len(v)) + 21
+				default:
+					key += 41
+				}
+			}
+			// A builder may hold up to twice the key it returns.
+			n += 2 * key
+		}
+	}
+	return n
+}
+
+// keyEntryBytes covers one Go map entry with a string key and empty value.
+const keyEntryBytes = 64
+
 func keyFor(row []any, indices []int) (string, bool) {
 	var key strings.Builder
 	for _, i := range indices {

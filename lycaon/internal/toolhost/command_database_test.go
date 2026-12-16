@@ -18,6 +18,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -478,5 +479,98 @@ func (j *databaseJourney) checkReadRevocation(t *testing.T, ctx context.Context,
 				t.Fatalf("revoked cursor delivered %v: %v", next, err)
 			}
 		})
+	}
+}
+
+type closingSink struct {
+	writes int
+	err    error
+}
+
+func (s *closingSink) Write(p []byte) (int, error) {
+	s.writes++
+	if s.err != nil {
+		return 0, s.err
+	}
+	return len(p), nil
+}
+
+// Only the output's own stop marker, reached through single-cause wrapping,
+// recovers the consumer's witness; nothing written after the stop reaches the sink.
+func TestDatabaseOutputRecoversOnlyItsOwnConsumerStop(t *testing.T) {
+	open := &databaseOutput{sink: &closingSink{}}
+	if n, err := open.Write([]byte("row\n")); n != 4 || err != nil || open.closure(errors.New("statement failed")) != nil {
+		t.Fatalf("open output write=%d,%v closure=%v", n, err, open.closure(errors.New("x")))
+	}
+
+	sink := &closingSink{err: fmt.Errorf("pipe: %w", commandprogram.ErrConsumerClosed)}
+	out := &databaseOutput{sink: sink}
+	_, stop := out.Write([]byte("row\n"))
+	if _, again := out.Write([]byte("more\n")); again != stop || sink.writes != 1 {
+		t.Fatalf("write after stop: err=%v sink writes=%d", again, sink.writes)
+	}
+	foreign := &databaseOutput{sink: &closingSink{err: commandprogram.ErrConsumerClosed}}
+	_, foreignStop := foreign.Write(nil)
+	for _, tc := range []struct {
+		name    string
+		err     error
+		witness bool
+	}{
+		{"marker", stop, true},
+		{"wrapped marker", fmt.Errorf("statement 2: %w", stop), true},
+		{"single joined cause", errors.Join(fmt.Errorf("cleanup: %w", stop)), true},
+		{"independent settlement failure", errors.Join(stop, errors.New("rollback failed")), false},
+		{"another output's marker", foreignStop, false},
+		{"unrelated failure", errors.New("disk full"), false},
+		{"no error", nil, false},
+	} {
+		if got := out.closure(tc.err); (got != nil) != tc.witness || tc.witness && !errors.Is(got, commandprogram.ErrConsumerClosed) {
+			t.Fatalf("%s: closure = %v (%v)", tc.name, got, tc.err)
+		}
+	}
+}
+
+// Each stop kind projects at most one classification flag, and the operation
+// facts come from this invocation's result alone.
+func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
+	flags := map[shell.ErrorKind]string{
+		shell.ReadOnly: "database_readonly", shell.Syntax: "database_invalid", shell.UnknownObject: "database_invalid",
+		shell.Unsupported: "database_invalid", shell.Uncertain: "database_uncertain", shell.AlreadyPublished: "database_replay",
+		shell.Stale: "database_stale", shell.Missing: "database_stale", shell.Recovery: "database_recovery",
+		shell.BudgetExceeded: "database_limit", shell.ReviewDenied: "", shell.Admission: "", shell.Execution: "", shell.Interrupted: "",
+	}
+	classifications := map[string]bool{}
+	for _, flag := range flags {
+		if flag != "" {
+			classifications[flag] = true
+		}
+	}
+	// A charged graph limit reached by a statement stops as a budget limit.
+	limit := &shell.StatementError{Index: 3, Err: fmt.Errorf("graph view: %w", graph.ErrLimit)}
+	if kind := shell.Kind(limit); kind != shell.BudgetExceeded {
+		t.Fatalf("graph limit kind = %q", kind)
+	}
+	result := shell.Result{OutputTruncated: true, Commits: []shell.Commit{{Generation: 4}, {Generation: 7}}}
+	for kind, want := range flags {
+		stop := DatabaseStop(kind, limit, result)
+		if stop.Code != "COMMAND_DATABASE_STOPPED" || !stop.NoFallback || stop.Data["database_kind"] != string(kind) ||
+			stop.Data["database_commits"] != int64(2) || stop.Data["database_generation"] != int64(7) ||
+			stop.Data["database_partial"] != true || stop.Data["database_statement"] != int64(3) {
+			t.Fatalf("%s: facts %v", kind, stop.Data)
+		}
+		for flag := range classifications {
+			if _, set := stop.Data[flag]; set != (flag == want) {
+				t.Fatalf("%s: %s set=%v in %v", kind, flag, set, stop.Data)
+			}
+		}
+	}
+	bare := DatabaseStop(shell.Stale, errors.New("lease lost"), shell.Result{})
+	for _, fact := range []string{"database_statement", "database_generation"} {
+		if _, set := bare.Data[fact]; set {
+			t.Fatalf("stop without statement or commit carried %s: %v", fact, bare.Data)
+		}
+	}
+	if bare.Data["database_commits"] != int64(0) || bare.Data["database_partial"] != false {
+		t.Fatalf("bare stop facts %v", bare.Data)
 	}
 }
