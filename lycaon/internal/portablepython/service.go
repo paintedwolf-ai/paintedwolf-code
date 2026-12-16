@@ -568,10 +568,10 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 
 	// 1. Read-only pip inventory and on-demand package help directly from the
 	// verified manifest (no WASI startup required).
-	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "pip" {
+	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == pythoncatalog.ModulePip {
 		return s.executePipModule(execID, req.Args, req.ManagedRequestHelp)
 	}
-	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "portablepython.help" {
+	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == pythoncatalog.ModulePackageHelp {
 		var help string
 		if len(req.Args) == 0 {
 			help = s.PackageHelp()
