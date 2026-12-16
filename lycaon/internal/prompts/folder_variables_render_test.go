@@ -77,9 +77,11 @@ func TestFolderVariablesPartialsRenderMatrix(t *testing.T) {
 			combined := ws + "\n" + cs
 
 			if len(tc.roots) > 0 {
+				// A cross-root example expands a listed sibling and is
+				// omitted when the session folder is the only root.
 				sample := tc.roots[min(1, len(tc.roots)-1)].Variable
-				if !strings.Contains(ws, `cat "$`+sample+`/file"`) {
-					t.Fatalf("missing command example for %s in %s", sample, ws)
+				if strings.Contains(ws, `"$`+sample+`/`) != (len(tc.roots) > 1) {
+					t.Fatalf("sibling example for %s disagrees with %d roots in %s", sample, len(tc.roots), ws)
 				}
 			}
 			if strings.Contains(combined, "@") {

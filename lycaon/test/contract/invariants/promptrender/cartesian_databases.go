@@ -118,7 +118,12 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 	// Each real command recipient must observe both sides of the sibling gate.
 	var addressing [3]string
 	for n := 1; n <= 2; n++ {
-		text, err := engine.Render(ctx, "partials/multi-root-addressing.md", map[string]any{"root_count": n, "profile_has_command": pk.command})
+		// Topology rows use the variables src_0, src_1, …
+		rows := make([]map[string]any, n)
+		for i := range rows {
+			rows[i] = map[string]any{"variable": fmt.Sprintf("src_%d", i)}
+		}
+		text, err := engine.Render(ctx, "partials/multi-root-addressing.md", map[string]any{"root_count": n, "profile_has_command": pk.command, "workspace_roots": rows})
 		if err != nil {
 			return err
 		}

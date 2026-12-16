@@ -68,6 +68,17 @@ func MergeWorkspaceRootsVars(vars map[string]any, roots []projectroot.RootRef, a
 // names a host path.
 func RootsChangedKickData(change projectroot.RootChange, after []projectroot.RootRef, activeRootID string) map[string]any {
 	rows := make([]map[string]any, 0, len(change.Added)+len(change.Retired)+len(change.Renamed))
+	bound := make(map[string]bool, len(after))
+	for _, r := range after {
+		bound[r.Variable] = true
+	}
+	// A retired spelling stays usable when another current folder holds it.
+	unbound := func(variable string) string {
+		if variable == "" || bound[variable] {
+			return ""
+		}
+		return variable
+	}
 	for _, r := range change.Added {
 		rows = append(rows, map[string]any{"id": r.ID, "kind": "added", "label": r.Label, "variable": r.Variable})
 	}
@@ -75,15 +86,16 @@ func RootsChangedKickData(change projectroot.RootChange, after []projectroot.Roo
 		if r.Reason != projectroot.RootDetached {
 			continue
 		}
-		rows = append(rows, map[string]any{"kind": "removed", "label": r.Root.Label, "variable": r.Root.Variable})
+		rows = append(rows, map[string]any{"kind": "removed", "label": r.Root.Label, "variable": r.Root.Variable, "unbound_variable": unbound(r.Root.Variable)})
 	}
 	for _, r := range change.Renamed {
 		rows = append(rows, map[string]any{
 			"id": r.ID, "kind": "renamed",
-			"label":        r.NewLabel,
-			"old_label":    r.OldLabel,
-			"variable":     r.NewVariable,
-			"old_variable": r.OldVariable,
+			"label":            r.NewLabel,
+			"old_label":        r.OldLabel,
+			"variable":         r.NewVariable,
+			"old_variable":     r.OldVariable,
+			"unbound_variable": unbound(r.OldVariable),
 		})
 	}
 	omitted := 0
