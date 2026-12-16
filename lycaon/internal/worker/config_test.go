@@ -143,11 +143,11 @@ func TestWorkerPolicyFeedbackSurvivesQueueReopen(t *testing.T) {
 		t.Fatal("worker claim did not commit")
 	}
 	reopened := NewSQLServices(database, 1).Queue
-	task, ok := reopened.Get(id)
+	task, ok := reopened.reads.Get(id)
 	if !ok || task.Result == nil || !reflect.DeepEqual(task.Result.PolicyFeedback, feedback) || task.Result.Grounding == nil {
 		t.Fatalf("frozen feedback lost on reopen: %+v", task)
 	}
-	pending, err := reopened.ListPendingOutcomes(t.Context())
+	pending, err := reopened.reads.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "load pending projection", err)
 	if len(pending) != 1 || !reflect.DeepEqual(pending[0].Result.PolicyFeedback, feedback) {
 		t.Fatalf("pending delivery lost feedback: %+v", pending)

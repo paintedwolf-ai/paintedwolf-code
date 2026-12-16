@@ -16,9 +16,16 @@ type InvestigationReview struct {
 	Table, As, ParentKey, ChildKey      string
 	ParentGeneration, ChildGeneration   int64
 }
-type investigationQueue interface {
-	InvestigationAssignments
+
+// InvestigationTasks reads the persisted task an investigation transfer names.
+type InvestigationTasks interface {
 	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
+}
+
+// SetInvestigations wires reviewed investigation transfers and the task reads
+// that verify each one against durable worker state.
+func (m *Cards) SetInvestigations(tasks InvestigationTasks, assignments InvestigationAssignments) {
+	m.investigationTasks, m.investigations = tasks, assignments
 }
 
 // InvestigationAssignments publishes and lists parent-reviewed transfers.
@@ -50,11 +57,10 @@ func (m *Cards) transferInvestigation(ctx context.Context, parentID string, r In
 	if m == nil || parentID == "" || r.JobID == "" || r.ChildSessionID == "" || r.Attempt <= 0 {
 		return denied, workspace.ErrUnavailable
 	}
-	q, ok := m.queue.(investigationQueue)
-	if !ok {
+	if m.investigationTasks == nil || m.investigations == nil {
 		return denied, workspace.ErrUnavailable
 	}
-	task, ok, err := q.ReadTask(ctx, r.JobID)
+	task, ok, err := m.investigationTasks.ReadTask(ctx, r.JobID)
 	if err != nil || !ok || task == nil || task.ParentSessionID != parentID || task.ChildSessionID != r.ChildSessionID || task.Attempt != r.Attempt {
 		return denied, workspace.ErrStale
 	}
@@ -64,7 +70,7 @@ func (m *Cards) transferInvestigation(ctx context.Context, parentID string, r In
 		a.Input, a.Output = a.Output, a.Input
 		parent, child = child, parent
 	}
-	return q.TransferInvestigation(ctx, *task, r.ResultHandle, parent, child, a)
+	return m.investigations.TransferInvestigation(ctx, *task, r.ResultHandle, parent, child, a)
 }
 
 // InvestigationTasks lists only concrete active or successfully settled
@@ -73,9 +79,8 @@ func (m *Cards) InvestigationTasks(ctx context.Context, project, parent string) 
 	if m == nil || project == "" || parent == "" {
 		return nil, workspace.ErrUnavailable
 	}
-	q, ok := m.queue.(investigationQueue)
-	if !ok {
+	if m.investigations == nil {
 		return nil, workspace.ErrUnavailable
 	}
-	return q.InvestigationTasks(ctx, project, parent)
+	return m.investigations.InvestigationTasks(ctx, project, parent)
 }

@@ -342,7 +342,7 @@ func buildProgramEvaluationPorts(
 ) commandprogram.EvaluationPorts {
 	return commandprogram.EvaluationPorts{
 		Invocation: run.root, Dispatch: dispatcher, Refusals: dispatcher.reportRefusal, Binder: commandprogram.CatalogBinder{}, Files: projectpaths.GlobFiles{Paths: paths},
-		Publication: publication, Input: dispatcher.wrapInputRedirection(owners.Input, paths), Sources: sources,
+		Publication: publication, Input: dispatcher.publication.wrapInput(owners.Input, paths), Sources: sources,
 		DocumentUnresolvable: func(body string) bool {
 			return secretmatch.ContainsReferenceToken(body) || secretmatch.ContainsMalformedReferenceToken(body)
 		},
@@ -534,13 +534,13 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		"pytest":      pytestNativeOperation(run.commands["pytest"], run.pythonRunner, run),
 		"markdown-it": markdownItNativeOperation(run.commands["markdown-it"], run.pythonRunner),
 	}
-	dispatcher := &ProgramDispatcher{run: run, builtins: builtins, natives: natives, binder: commandprogram.CatalogBinder{}, paths: paths, shared: &dispatchShared{}, redirections: owners.Redirections, declareLaunch: owners.DeclareLaunch}
+	dispatcher := newProgramDispatcher(run, builtins, natives, paths, owners)
 	builtins["timeout"] = timeoutBuiltin(run.commands["timeout"], dispatcher, r.clock())
 	natives["nohup"] = nohupOperation(run.commands["nohup"], dispatcher)
 	maps.Copy(natives, owners.Natives)
 	var publication commandprogram.OutputPublication
 	if owners.Publication != nil {
-		publication = dispatcher.wrapOutputPublication(owners.Publication(dispatcher.outputAdmission()), paths)
+		publication = dispatcher.publication.wrapOutput(owners.Publication(dispatcher.publication.admission()), paths)
 	}
 	if r.Builtins != nil {
 		for name, builtin := range r.Builtins(tc, dispatcher, dispatcher) {

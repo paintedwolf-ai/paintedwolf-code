@@ -87,7 +87,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 	})
 
 	r.Snapshot = &board.SnapshotBuilder{
-		Workers:                r.deps.Workers.Queue,
+		Tasks:                  r.deps.Workers.Tasks,
 		Workflow:               &board.WorkflowRunSource{Runs: r.deps.Workflows.Manager.Store.Runs, Presentation: r.deps.Workflows.Manager.Presentation},
 		Repo:                   r.RepoProvider,
 		Git:                    r.deps.GitMgr,

@@ -19,7 +19,8 @@ var _ Substitution = (*evaluation)(nil)
 // retained for the containing command; host stops latch the shared program.
 // ctx carries the substitution depth and reaches nested expansion unchanged.
 func (e *evaluation) Substitute(ctx context.Context, scope ExpansionScope, request SubstitutionRequest, stdout io.Writer) (toolcontract.ProducerResult, error) {
-	f, ok := scope.(*frame)
+	view, ok := scope.(frameScope)
+	f := view.frame
 	if !ok || f.e != e {
 		return toolcontract.ProducerResult{}, errors.New("substitution scope is not a frame of this evaluation")
 	}

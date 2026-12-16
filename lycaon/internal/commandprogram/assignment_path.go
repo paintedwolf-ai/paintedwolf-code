@@ -12,27 +12,8 @@ func (a assignment) scalar() scalarAssignment {
 	return scalarAssignment{value: a.value, missingFolder: a.missingFolder}
 }
 
-func (f *frame) missingFolder(field Field) string {
-	for _, missing := range field.UnsetExpansions() {
-		if f.e.expander.files != nil && f.e.expander.files.ReservedFolder(missing.Name) {
-			return missing.Name
-		}
-	}
-	return ""
-}
-
 func (a scalarAssignment) apply(ctx context.Context, vars *Variables, name string, appendMode bool) error {
 	return vars.assignScalar(ctx, name, a, appendMode)
-}
-
-func (f *frame) MissingFolder(name string, index int64) string {
-	if entry, ok := f.prefix[name]; ok {
-		if index == 0 {
-			return entry.missingFolder
-		}
-		return ""
-	}
-	return f.state.vars.MissingFolder(name, index)
 }
 
 func (v *Variables) MissingFolder(name string, index int64) string {
@@ -46,13 +27,6 @@ func (v *Variables) MissingFolder(name string, index int64) string {
 	return ""
 }
 
-func (f *frame) ElementFolders(name string) []string {
-	if entry, ok := f.prefix[name]; ok {
-		return []string{entry.missingFolder}
-	}
-	return f.state.vars.ElementFolders(name)
-}
-
 func (v *Variables) ElementFolders(name string) []string {
 	entry := v.values[name]
 	if entry.array {
@@ -62,4 +36,15 @@ func (v *Variables) ElementFolders(name string) []string {
 		return []string{entry.missingFolder}
 	}
 	return nil
+}
+
+// missingFolder is the reserved folder an unset expansion in field lost, so
+// an assignment keeps naming it; empty when the field lost none.
+func (e *WordExpander) missingFolder(field Field) string {
+	for _, missing := range field.UnsetExpansions() {
+		if e.files != nil && e.files.ReservedFolder(missing.Name) {
+			return missing.Name
+		}
+	}
+	return ""
 }

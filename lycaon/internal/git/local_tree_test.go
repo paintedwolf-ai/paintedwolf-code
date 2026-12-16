@@ -87,3 +87,68 @@ func TestLocalTreeMetadataAuthority(t *testing.T) {
 	testutil.FailErr(t, "metadata link", os.Symlink(outside, meta))
 	assertDenied()
 }
+
+// A pinned tree opens only from a committed branch or detached commit within
+// its byte bound, follows no metadata link, and bounds each walk by entries.
+func TestLocalTreeRefusesUnboundedOrIndirectReads(t *testing.T) {
+	root := t.TempDir()
+	gittest.Init(t, root)
+	for _, args := range [][]any{{"relative", int64(1 << 20)}, {root, int64(0)}, {root, int64(1 << 20)}} {
+		if tree, err := git.OpenLocalTree(args[0].(string), args[1].(int64)); err == nil {
+			_ = tree.Close()
+			t.Fatalf("opened %v without a committed tree", args)
+		}
+	}
+	for i := range 3 {
+		testutil.FailErr(t, "fixture", os.WriteFile(filepath.Join(root, "f"+strings.Repeat("x", i)+".py"), []byte("x"), 0600))
+	}
+	gittest.CommitAll(t, root, "base")
+	if tree, err := git.OpenLocalTree(root, 8); err == nil {
+		_ = tree.Close()
+		t.Fatal("read a commit object above its byte bound")
+	}
+	tree, err := git.OpenLocalTree(root, 1<<20)
+	testutil.FailErr(t, "open", err)
+	all := func(string, bool) bool { return true }
+	visited := 0
+	if err := tree.Walk(t.Context(), 2, all, func(string, []byte) error { visited++; return nil }); err == nil || visited != 2 {
+		t.Fatalf("walk past its entry bound: %d visited, %v", visited, err)
+	}
+	stop := errors.New("stop")
+	visited = 0
+	if err := tree.Walk(t.Context(), 10, all, func(string, []byte) error { visited++; return stop }); !errors.Is(err, stop) || visited != 1 {
+		t.Fatalf("visit error not returned at once: %d visited, %v", visited, err)
+	}
+	_ = tree.Close()
+
+	head := filepath.Join(root, ".git", "HEAD")
+	commit := strings.TrimSpace(gittest.Run(t, root, "rev-parse", "HEAD"))
+	for _, c := range []struct {
+		head string
+		open bool
+	}{
+		{commit + "\n", true},
+		{"ref: refs/tags/base\n", false},
+		{"ref: refs/heads/unborn\n", false},
+	} {
+		testutil.FailErr(t, "head", os.WriteFile(head, []byte(c.head), 0600))
+		tree, err := git.OpenLocalTree(root, 1<<20)
+		if (err == nil) != c.open {
+			t.Fatalf("HEAD %q opened %v, want %v", c.head, err == nil, c.open)
+		}
+		if err == nil {
+			if tree.Revision() != commit {
+				t.Fatalf("detached revision %s, want %s", tree.Revision(), commit)
+			}
+			_ = tree.Close()
+		}
+	}
+	outside := filepath.Join(t.TempDir(), "HEAD")
+	testutil.FailErr(t, "outside head", os.WriteFile(outside, []byte(commit+"\n"), 0600))
+	testutil.FailErr(t, "remove head", os.Remove(head))
+	testutil.FailErr(t, "link head", os.Symlink(outside, head))
+	if tree, err := git.OpenLocalTree(root, 1<<20); err == nil {
+		_ = tree.Close()
+		t.Fatal("followed a symlinked HEAD outside the metadata directory")
+	}
+}

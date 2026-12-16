@@ -29,7 +29,6 @@ type CriteriaEvaluator func(
 
 // SQLQueue persists admitted worker rounds and their outcomes.
 type SQLQueue struct {
-	workerresults.InvestigationAssignments
 	Branches          *BranchService
 	maxRunning        int
 	defaultTarget     api.ExecutionTarget
@@ -40,8 +39,8 @@ type SQLQueue struct {
 	failureCatalog    ExecuteFailureRenderer
 	criteriaEvaluator CriteriaEvaluator
 	onRoundSettled    func(context.Context, string)
-	db                db.Handle
 	store             *SQLStore
+	reads             *TaskReads
 	mu                sync.Mutex
 	cancelReports     ChangeReportDeps
 	runnable          *runnableSignal
@@ -95,10 +94,13 @@ func (q *SQLQueue) SetRoundDeliveryHooks(
 	q.onRoundSettled = onSettled
 }
 
-// SQLServices binds queue transitions and promotion persistence to one installation.
+// SQLServices binds queue transitions, task reads and promotion persistence
+// to one installation.
 type SQLServices struct {
-	Queue      *SQLQueue
-	Promotions *PromotionStore
+	Queue          *SQLQueue
+	Tasks          *TaskReads
+	Investigations workerresults.InvestigationAssignments
+	Promotions     *PromotionStore
 }
 
 // NewSQLServices constructs components sharing persistence and committed notifications.
@@ -109,14 +111,15 @@ func NewSQLServices(database db.Handle, maxRunning int) SQLServices {
 	store := NewSQLStore(database)
 	changes := &jobChanges{store: store}
 	runnable := newRunnableSignal()
+	branches := &BranchService{store: store, changes: changes, preparations: make(map[string]*api.WorkspacePreparation)}
+	reads := &TaskReads{store: store, branches: branches}
 	q := &SQLQueue{
-		db: database, store: store, changes: changes, runnable: runnable,
-		maxRunning: maxRunning, defaultTarget: api.ExecutionTargetLocal,
-		Branches: &BranchService{store: store, changes: changes, preparations: make(map[string]*api.WorkspacePreparation)},
+		store: store, reads: reads, changes: changes, runnable: runnable,
+		maxRunning: maxRunning, defaultTarget: api.ExecutionTargetLocal, Branches: branches,
 	}
 
-	q.InvestigationAssignments = &investigationAssignments{store: store, admit: q.WithTaskAdmission}
-	return SQLServices{Queue: q, Promotions: &PromotionStore{store: store, changes: changes, runnable: runnable}}
+	investigations := &investigationAssignments{store: store, admit: q.WithTaskAdmission}
+	return SQLServices{Queue: q, Tasks: reads, Investigations: investigations, Promotions: &PromotionStore{store: store, changes: changes, runnable: runnable}}
 }
 
 func (q *SQLQueue) NotifyRunnable() {

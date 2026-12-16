@@ -26,12 +26,14 @@ func registerContractWorkerSurfaceTools(t *testing.T, reg *tools.DefaultRegistry
 		contractcheck.FailErr(t, "worker.RegisterOverlayTools", err)
 	}
 	if err := worker.RegisterAnswerDecisionTool(reg, worker.AnswerDecisionToolDeps{
-		Answer: &worker.AnswerDecisionService{
-			Queue:     workertest.NewQueue(t, 1, testdbseed.DefaultProjectID),
-			Decisions: decisionstest.New(t),
-		},
+		Answer:  answerDecisionService(t),
 		Workers: ops,
 	}); err != nil {
 		contractcheck.FailErr(t, "worker.RegisterAnswerDecisionTool", err)
 	}
+}
+
+func answerDecisionService(t *testing.T) *worker.AnswerDecisionService {
+	queue, tasks := workertest.NewQueue(t, 1, testdbseed.DefaultProjectID)
+	return &worker.AnswerDecisionService{Queue: queue, Tasks: tasks, Decisions: decisionstest.New(t)}
 }

@@ -87,7 +87,7 @@ func ResolveCommand(argv Fields) (toolcontract.CommandSpecification, bool, error
 func (f *frame) expandWords(ctx context.Context, words []commandsurface.DeferredWord) (Fields, error) {
 	var out Fields
 	for _, word := range words {
-		fields, err := f.e.expander.ExpandFields(ctx, f, word)
+		fields, err := f.e.expander.ExpandFields(ctx, f.scope(), word)
 		if err != nil {
 			return nil, err
 		}
@@ -289,7 +289,7 @@ func checkUnsetExternalCredentialSlots(f *frame, s commandsurface.Statement, fie
 
 func (f *frame) predicates() PredicateRuntime {
 	runtime := f.e.ports.Predicates
-	runtime.Expansion, runtime.Scope = f.e.expander, f
+	runtime.Expansion, runtime.Scope = f.e.expander, f.scope()
 	if frame, ok := f.state.dispatch.(FramePredicates); ok {
 		runtime.Files = frame.PredicateFiles()
 	}
@@ -540,12 +540,12 @@ func (f *frame) exportDeclaration(ctx context.Context, s commandsurface.Statemen
 			return err
 		}
 		for _, word := range c.Words {
-			field, err := f.e.expander.ExpandScalarField(ctx, g, word)
+			field, err := f.e.expander.ExpandScalarField(ctx, g.scope(), word)
 			if err != nil {
 				return err
 			}
 			if name, val, hasValue := strings.Cut(field.Value, "="); hasValue {
-				assigns = append(assigns, assignment{loc: word.SyntaxLocation, name: name, value: val, missingFolder: g.missingFolder(field.SliceFrom(len(name) + 1))})
+				assigns = append(assigns, assignment{loc: word.SyntaxLocation, name: name, value: val, missingFolder: g.e.expander.missingFolder(field.SliceFrom(len(name) + 1))})
 			} else {
 				names = append(names, assignment{loc: word.SyntaxLocation, name: name})
 			}

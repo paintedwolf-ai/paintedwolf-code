@@ -33,15 +33,6 @@ func (e *WordExpander) EvaluateArithmeticNode(ctx context.Context, scope Expansi
 }
 
 func scopeArrayElement(scope ExpansionScope, name string, index int64) (string, bool) {
-	if f, ok := scope.(*frame); ok {
-		if value, ok := f.prefix[name]; ok {
-			if index == 0 {
-				return value.value, true
-			}
-			return "", false
-		}
-		return f.state.vars.VariableElement(name, index)
-	}
 	if indexed, ok := scope.(interface {
 		VariableElement(string, int64) (string, bool)
 	}); ok {
@@ -64,12 +55,6 @@ func scopeArrayElement(scope ExpansionScope, name string, index int64) (string, 
 }
 
 func scopeArrayElements(scope ExpansionScope, name string) ([]string, bool) {
-	if f, ok := scope.(*frame); ok {
-		if value, ok := f.prefix[name]; ok {
-			return []string{value.value}, true
-		}
-		return f.state.vars.VariableElements(name)
-	}
 	if indexed, ok := scope.(interface {
 		VariableElements(string) ([]string, bool)
 	}); ok {
@@ -273,13 +258,11 @@ func (r *expansionRun) unboundIndexed(part commandsurface.ParameterPart) (bool, 
 // assignScopeValue assigns a variable, or one indexed array element, in the
 // frame an arithmetic command or assigning parameter operator expands in.
 func assignScopeValue(ctx context.Context, scope ExpansionScope, name string, index *int64, text string, span toolcontract.SourceSpan) error {
-	if f, ok := scope.(*frame); ok {
-		if index != nil {
-			return f.state.vars.assignIndex(ctx, name, *index, scalarAssignment{value: text}, false)
-		}
-		return f.state.vars.Assign(ctx, name, text)
+	vars, ok := scope.(*Variables)
+	if view, isFrame := scope.(frameScope); isFrame {
+		vars, ok = view.frame.state.vars, true
 	}
-	if vars, ok := scope.(*Variables); ok {
+	if ok {
 		if index != nil {
 			return vars.assignIndex(ctx, name, *index, scalarAssignment{value: text}, false)
 		}

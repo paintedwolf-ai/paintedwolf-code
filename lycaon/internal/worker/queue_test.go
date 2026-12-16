@@ -37,7 +37,7 @@ func TestGetLatestByChildSessionIDReturnsNewestRun(t *testing.T) {
 		testutil.FailErr(t, "enqueue worker run", err)
 	}
 
-	got, ok := q.GetLatestByChildSessionID(t.Context(), "child-1")
+	got, ok := q.reads.GetLatestByChildSessionID(t.Context(), "child-1")
 	if !ok || got.ID != "job-new" {
 		t.Fatalf("worker run = %+v, %v", got, ok)
 	}

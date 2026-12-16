@@ -125,12 +125,12 @@ func (q *investigationAssignments) InvestigationTasks(ctx context.Context, proje
 
 // DatabaseAssignment projects only durable identity, without hydrating a
 // task, its evidence, or any result data in the project registry guard.
-func (q *SQLQueue) DatabaseAssignment(ctx context.Context, project, parent, child string) (id string, attempt int64, status api.WorkerStatus, ok bool) {
-	if q == nil || q.store == nil {
+func (r *TaskReads) DatabaseAssignment(ctx context.Context, project, parent, child string) (id string, attempt int64, status api.WorkerStatus, ok bool) {
+	if r == nil || r.store == nil {
 		return "", 0, "", false
 	}
-	row, err := q.store.queries.GetLatestWorkerJobByChildSession(ctx, db.NullString(child))
-	if err != nil || !q.store.validDatabaseJob(row, project, parent, child) {
+	row, err := r.store.queries.GetLatestWorkerJobByChildSession(ctx, db.NullString(child))
+	if err != nil || !r.store.validDatabaseJob(row, project, parent, child) {
 		return "", 0, "", false
 	}
 	return row.ID, row.Attempt, api.WorkerStatus(row.Status), true

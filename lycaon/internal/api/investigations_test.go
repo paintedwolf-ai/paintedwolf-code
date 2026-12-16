@@ -29,15 +29,28 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// Exercise the real session owner, project registry and worker queue on one
-// application store. Each actor writes only through its own broker.
 func investigationFixture(t *testing.T) (*workerHistoryTestEnv, string, func(string, string) string) {
+	t.Helper()
+	e, root, exec := databaseFixture(t)
+	run := func(sid, sql string) string {
+		t.Helper()
+		out, err := exec(sid, sql, false)
+		testutil.FailErr(t, "actor query", err)
+		return out
+	}
+	return e, root, run
+}
+
+// Exercise the real session owner, project registry and worker queue on one
+// application store. Each actor writes only through its own broker; a gated
+// statement passes the session's destructive write review.
+func databaseFixture(t *testing.T) (*workerHistoryTestEnv, string, func(sid, sql string, gated bool) (string, error)) {
 	t.Helper()
 	ctx := t.Context()
 	e := newWorkerHistoryTestEnv(t)
 	q := e.queue
 	host := e.srv.Admin.SessionAdmin.Lifecycle.Sessions
-	host.SetWorkerQueue(q, q.Branches)
+	host.SetWorkerQueue(e.tasks, q, e.investigations, q.Branches)
 	folders := scratch.New(t.TempDir())
 	folders.BindNames(e.store.Sessions)
 	profiles := []sandbox.ToolProfile{}
@@ -57,7 +70,7 @@ func investigationFixture(t *testing.T) (*workerHistoryTestEnv, string, func(str
 	memory, err := toolcontract.NewProgramMemory(limits)
 	testutil.FailErr(t, "memory", err)
 	var root string
-	run := func(sid, sql string) string {
+	exec := func(sid, sql string, gated bool) (string, error) {
 		t.Helper()
 		sess, err := e.store.Sessions.Get(ctx, sid)
 		testutil.FailErr(t, "session", err)
@@ -89,12 +102,15 @@ func investigationFixture(t *testing.T) (*workerHistoryTestEnv, string, func(str
 		in.Args = append(in.Args, sql)
 		in.OperationID = uuid.NewString()
 		in.AdmitWrite = func(context.Context, shell.Write) error { return nil }
+		if gated {
+			in.AdmitWrite = f.WriteGate(entry, nil).Admit
+		}
 		_, err = shell.Run(frozen, in)
-		testutil.FailErr(t, "actor query", err)
-		return out.String()
+		return out.String(), err
 	}
-	run(e.sessionID, "BEGIN;CREATE TABLE tasks(i);INSERT INTO tasks VALUES(42);COMMIT")
-	return e, root, run
+	_, err = exec(e.sessionID, "BEGIN;CREATE TABLE tasks(i);INSERT INTO tasks VALUES(42);COMMIT", false)
+	testutil.FailErr(t, "seed database", err)
+	return e, root, exec
 }
 
 func activeInvestigation(t *testing.T) (*workerHistoryTestEnv, string, func(string, string) string, string) {
@@ -149,8 +165,7 @@ func TestInvestigationRoutePagination(t *testing.T) {
 func TestInvestigationRoute(t *testing.T) {
 	ctx := t.Context()
 	e, root, run, id := activeInvestigation(t)
-	q := e.queue
-	task, ok, err := q.ReadTask(ctx, id)
+	task, ok, err := e.tasks.ReadTask(ctx, id)
 	if !ok || err != nil {
 		t.Fatal("read task", err)
 	}
@@ -209,7 +224,7 @@ func TestInvestigationRoute(t *testing.T) {
 	if run(e.sessionID, "SELECT i FROM tasks") != "42\n" {
 		t.Fatal("worker modified parent")
 	}
-	if ok, err := q.Complete(ctx, task, wire.WorkerResult{Status: "complete"}); !ok || err != nil {
+	if ok, err := e.queue.Complete(ctx, task, wire.WorkerResult{Status: "complete"}); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
 	if !bytes.Equal(receipt, send(e.sessionID, &fork, true)) {
@@ -289,7 +304,7 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 			t.Fatalf("worker projection %+v checks=%d", projection, checks)
 		}
 	}
-	task, found, err := e.queue.ReadTask(ctx, id)
+	task, found, err := e.tasks.ReadTask(ctx, id)
 	if err != nil || !found {
 		t.Fatal("worker", err)
 	}
@@ -301,7 +316,7 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	if host.Workspace.DatabaseFrame(ctx, sess, profile) != nil {
 		t.Fatal("settled job retained command authority")
 	}
-	settled, found, err := e.queue.ReadTask(ctx, id)
+	settled, found, err := e.tasks.ReadTask(ctx, id)
 	if err != nil || !found {
 		t.Fatalf("read settled task: found=%t err=%v", found, err)
 	}
@@ -333,10 +348,10 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	}
 }
 
-type changedDatabaseAttempt struct{ *worker.SQLQueue }
+type changedDatabaseAttempt struct{ *worker.TaskReads }
 
 func (q changedDatabaseAttempt) DatabaseAssignment(ctx context.Context, project, parent, child string) (string, int64, wire.WorkerStatus, bool) {
-	id, attempt, status, ok := q.SQLQueue.DatabaseAssignment(ctx, project, parent, child)
+	id, attempt, status, ok := q.TaskReads.DatabaseAssignment(ctx, project, parent, child)
 	return id, attempt + 1, status, ok
 }
 
@@ -390,7 +405,7 @@ func TestDatabaseWorkerRechecksParentAndAttemptBeforePublication(t *testing.T) {
 	testutil.FailErr(t, "parent restore", err)
 	deny(reader)
 	before := capture(true)
-	host.Workspace.BindDatabaseWorkers(changedDatabaseAttempt{e.queue})
+	host.Workspace.BindDatabaseWorkers(changedDatabaseAttempt{e.tasks})
 	deny(before)
 	after := capture(true)
 	if after.Entries()[0].Key == before.Entries()[0].Key {

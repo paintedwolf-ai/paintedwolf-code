@@ -1,0 +1,16 @@
+{
+  "category": "go_receiver_methods",
+  "artifact": "lycaon/internal/worker/worker.TaskReads",
+  "kind": "runtime_service",
+  "workstream": "worker-admission-settlement",
+  "disposition": "retain",
+  "reason": "Retain 16 read methods on TaskReads: the store reads and branch decoration every consumer of the worker ledger uses, including session pages, task receipts and database assignments. Each method is one query that consumers name through a narrow interface; splitting further would scatter one read model across owners sharing the same store and decoration. No method writes; outcome delivery and every transition stay on SQLQueue.",
+  "reviewed_commit": "027c13666f890512a4b7de51e3550feee063f174",
+  "ceiling": 16,
+  "boundaries": {
+    "lycaon/internal/worker/queue_state_machine_test.go": "adaddbf5d0c7b7b072c953ae2dd4667fa9ef7eefba1ba1e9f86fadea56314b79",
+    "lycaon/internal/worker/session_page_test.go": "f874ab122e469c40c927ffa715a6d3475b28570c8989efea5c95d828c2aaa799",
+    "lycaon/internal/worker/task_receipt_test.go": "22fae8d98ddc770bceea2303c679107bc2833e9beacaa88e37c5c46f5e550a04"
+  },
+  "reviewed_shape": "c70ac36a25865bf76a9cb522c3df84956ce465c45860425129462705a3206fa5"
+}

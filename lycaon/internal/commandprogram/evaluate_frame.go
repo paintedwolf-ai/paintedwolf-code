@@ -232,28 +232,6 @@ type DirectoryFrame interface {
 	Directory() string
 }
 
-// ExpansionScope implementation.
-
-func (f *frame) Variable(name string) (string, bool) {
-	if value, ok := f.prefix[name]; ok {
-		return value.value, true
-	}
-	return f.state.vars.Variable(name)
-}
-func (f *frame) ProgramName() string  { return f.unit }
-func (f *frame) Nounset() bool        { return f.state.options.nounset }
-func (f *frame) Positional() []string { return f.positional }
-func (f *frame) LastStatus() int      { return f.state.control.Status() }
-func (f *frame) PipeStatus() []int {
-	if len(f.state.pipeStatus) > 0 {
-		return f.state.pipeStatus
-	}
-	return []int{f.state.control.Status()}
-}
-func (f *frame) LastBackground() (string, bool) {
-	return f.state.lastJob, f.state.hasJob
-}
-
 // environment is the exported NAME=value list for one dispatch, with this
 // frame's function prefixes and the statement's own prefixes applied to that
 // dispatch only.

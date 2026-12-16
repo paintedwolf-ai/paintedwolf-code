@@ -87,8 +87,8 @@ func (s *Bootstrap) sessionBootstrapWorkersAndCheckpoints(
 	sessionID string,
 ) ([]wire.WorkerTask, []wire.CheckpointEvent, error) {
 	workers := []wire.WorkerTask{}
-	if s.Workers != nil {
-		listed, err := s.Workers.ListBySession(ctx, projectID, sessionID)
+	if s.Tasks != nil {
+		listed, err := s.Tasks.ListBySession(ctx, projectID, sessionID)
 		if err != nil {
 			return nil, nil, err
 		}

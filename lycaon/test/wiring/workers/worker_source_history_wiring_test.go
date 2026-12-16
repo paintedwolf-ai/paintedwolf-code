@@ -400,7 +400,7 @@ func TestSourceHistoryACDF19CredentialDiffMarksTheWorkersSession(t *testing.T) {
 	if !strings.Contains(diff.Diff, "TOKEN") {
 		t.Fatalf("diff = %+v, want the file's text", diff)
 	}
-	job, ok := h.Workers.Queue.Get(jobID)
+	job, ok := h.Workers.Tasks.Get(jobID)
 	if !ok || job.ChildSessionID == "" {
 		t.Fatalf("job = %+v, want its child session", job)
 	}
