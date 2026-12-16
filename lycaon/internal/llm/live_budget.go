@@ -99,14 +99,7 @@ func SizingWindowForBudget(trueWindow, liveBudgetPct, maxLiveBudgetTokens int) i
 	if trueWindow < 1 {
 		trueWindow = 1
 	}
-	pct := liveBudgetPct
-	if pct <= 0 {
-		pct = compaction.DefaultLiveBudgetPct
-	}
-	maxLive := maxLiveBudgetTokens
-	if maxLive <= 0 {
-		maxLive = compaction.DefaultMaxLiveBudgetTokens
-	}
+	pct, maxLive := liveBudgetBounds(liveBudgetPct, maxLiveBudgetTokens)
 	num := new(big.Int).Mul(big.NewInt(int64(maxLive)), big.NewInt(100))
 	capVal := new(big.Int).Quo(num, big.NewInt(int64(pct)))
 	if capVal.Sign() <= 0 {
@@ -119,6 +112,18 @@ func SizingWindowForBudget(trueWindow, liveBudgetPct, maxLiveBudgetTokens int) i
 	return int(capVal.Int64())
 }
 
+// liveBudgetBounds applies the compaction defaults to unset live budget
+// policy values.
+func liveBudgetBounds(pct, maxLive int) (int, int) {
+	if pct <= 0 {
+		pct = compaction.DefaultLiveBudgetPct
+	}
+	if maxLive <= 0 {
+		maxLive = compaction.DefaultMaxLiveBudgetTokens
+	}
+	return pct, maxLive
+}
+
 // ApplyLiveBudget sets CompactionConfig.ModelContextWindow to the live budget
 // (min(true_window × live_budget_pct, max_live_budget_tokens), or the explicit window), re-derives token
 // ceilings, and caps MaxWorkerSummaryChars to the smaller of the derived ceiling
@@ -127,14 +132,7 @@ func ApplyLiveBudget(cfg compaction.CompactionConfig, policy ModelPolicy, lookup
 	trueWindow, _ := ResolveTrueWindow(policy, lookup, windows, cfg)
 
 	overlayWorkerSummary := cfg.MaxWorkerSummaryChars
-	pct := cfg.LiveBudgetPct
-	if pct <= 0 {
-		pct = compaction.DefaultLiveBudgetPct
-	}
-	maxLive := cfg.MaxLiveBudgetTokens
-	if maxLive <= 0 {
-		maxLive = compaction.DefaultMaxLiveBudgetTokens
-	}
+	pct, maxLive := liveBudgetBounds(cfg.LiveBudgetPct, cfg.MaxLiveBudgetTokens)
 	// Content limits follow sizingWindow across both auto and explicit window
 	// sources so a larger window cannot enlarge single tool results or summaries.
 	sizingWindow := SizingWindowForBudget(trueWindow, pct, maxLive)

@@ -106,10 +106,7 @@ func (m *Service) resolveForSession(projectDirs []string, sess *api.Session) (co
 	m.mu.RLock()
 	lookup, fallbackConfig := m.windows, m.fallback
 	m.mu.RUnlock()
-	base := compaction.DefaultCompactionConfig()
-	if fallbackConfig != nil {
-		base = fallbackConfig.Config()
-	}
+	base := baseConfig(fallbackConfig)
 	policy := llm.ModelPolicy{Coordinator: llm.ModelRef{ProviderID: sess.ProviderID, Model: sess.Model}}
 	if resolved, resolvedDerived, err := llm.ApplyLiveBudget(base, policy, lookup, modelinfo.DefaultModelContextWindows()); err == nil {
 		return resolved, resolvedDerived
@@ -126,34 +123,36 @@ func (m *Service) ResolveRoots(projectDirs []string) (compaction.CompactionConfi
 		policySource, lookup, fallbackConfig = m.policy, m.windows, m.fallback
 		m.mu.RUnlock()
 	}
+	base := baseConfig(fallbackConfig)
 	if policySource == nil {
-		return fallbackBudget(fallbackConfig)
+		return fallbackBudget(base)
 	}
 	policy, err := policySource.GetForProjectRoots(projectDirs)
 	if err != nil {
-		return fallbackBudget(fallbackConfig)
-	}
-	base := compaction.DefaultCompactionConfig()
-	if fallbackConfig != nil {
-		base = fallbackConfig.Config()
+		return fallbackBudget(base)
 	}
 	cfg, derived, err := llm.ApplyLiveBudget(base, policy, lookup, modelinfo.DefaultModelContextWindows())
 	if err != nil {
-		return fallbackBudget(fallbackConfig)
+		return fallbackBudget(base)
 	}
 	return cfg, derived
 }
 
-func fallbackBudget(source ConfigSource) (compaction.CompactionConfig, llm.SessionLimitFields) {
-	cfg := compaction.DefaultCompactionConfig()
+func baseConfig(source ConfigSource) compaction.CompactionConfig {
 	if source != nil {
-		cfg = source.Config()
+		return source.Config()
 	}
-	sizingWindow := llm.SizingWindowForBudget(modelinfo.DefaultFallbackTrueWindow, cfg.LiveBudgetPct, cfg.MaxLiveBudgetTokens)
-	derived := llm.ScaleLimitsFromTrueWindow(sizingWindow)
-	derived.MaxCoordinatorLoopCycles = llm.ScaleLimitsFromTrueWindow(modelinfo.DefaultFallbackTrueWindow).MaxCoordinatorLoopCycles
-	if cfg.MaxWorkerSummaryChars <= 0 || cfg.MaxWorkerSummaryChars > derived.MaxWorkerSummaryChars {
-		cfg.MaxWorkerSummaryChars = derived.MaxWorkerSummaryChars
+	return compaction.DefaultCompactionConfig()
+}
+
+// fallbackBudget applies the live budget with no model policy, which sizes
+// from the fallback true window. A base the derivation refuses falls back to
+// the bundled defaults, which are validated when loaded.
+func fallbackBudget(base compaction.CompactionConfig) (compaction.CompactionConfig, llm.SessionLimitFields) {
+	windows := modelinfo.DefaultModelContextWindows()
+	if cfg, derived, err := llm.ApplyLiveBudget(base, llm.ModelPolicy{}, nil, windows); err == nil {
+		return cfg, derived
 	}
+	cfg, derived, _ := llm.ApplyLiveBudget(compaction.DefaultCompactionConfig(), llm.ModelPolicy{}, nil, windows)
 	return cfg, derived
 }
