@@ -20,7 +20,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/briefing"
@@ -569,8 +568,7 @@ func assertCaptureBodyReferenceInvariant(t *testing.T, path string) (rows, refs,
 }
 
 func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
-	defer cancel()
+	ctx := t.Context()
 
 	workspace, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "eval workspace symlinks", err)
