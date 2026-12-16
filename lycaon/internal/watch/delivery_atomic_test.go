@@ -32,7 +32,7 @@ func deliveryMatch(t *testing.T, s *Store, r RegisterReceipt, occ string) Record
 	return m
 }
 
-func TestWW04FrozenDeliveryWinner(t *testing.T) {
+func TestDeliveryWinnerIsFrozen(t *testing.T) {
 	for _, first := range []string{"cancel", "commit", "change", "stop"} {
 		t.Run(first, func(t *testing.T) {
 			ctx := t.Context()
@@ -90,7 +90,7 @@ func TestWW04FrozenDeliveryWinner(t *testing.T) {
 	}
 }
 
-func TestWW06TerminalCapacityFollowsEvidence(t *testing.T) {
+func TestTerminalCapacityFollowsEvidence(t *testing.T) {
 	ctx := t.Context()
 	s, clock, _, o := openTestWatchStore(t)
 	var ids []string
@@ -128,7 +128,7 @@ func TestWW06TerminalCapacityFollowsEvidence(t *testing.T) {
 	deliveryWatch(t, s, o, DeliveryCollect)
 }
 
-func TestWW04AuthorityAtReplayAndClaim(t *testing.T) {
+func TestAuthorityIsRecheckedAtReplayAndClaim(t *testing.T) {
 	ctx := t.Context()
 	s, _, _, o := openTestWatchStore(t)
 	a := deliveryWatch(t, s, o, DeliveryCollect)
@@ -175,7 +175,7 @@ func TestWW04AuthorityAtReplayAndClaim(t *testing.T) {
 	}
 }
 
-func TestWW02BlockedWakeDoesNotBlockDeadlines(t *testing.T) {
+func TestBlockedWakeDoesNotBlockDeadlines(t *testing.T) {
 	h := newWW07StandingHarness(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -213,7 +213,7 @@ func TestWW02BlockedWakeDoesNotBlockDeadlines(t *testing.T) {
 	}
 }
 
-func TestWW06RecoverRequestByAttemptAndSettledOutput(t *testing.T) {
+func TestRecoveryResolvesRequestByAttemptAndSettledOutput(t *testing.T) {
 	for _, settled := range []bool{true, false} {
 		t.Run(fmt.Sprint(settled), func(t *testing.T) {
 			ctx := t.Context()
@@ -279,7 +279,7 @@ func TestRecoveryReleasesRequestReservationWithoutAttempt(t *testing.T) {
 	}
 }
 
-func TestWW04WakeOverflowEligibilityAndAuthority(t *testing.T) {
+func TestWakeOverflowEligibilityAndAuthority(t *testing.T) {
 	ctx := t.Context()
 	s, clock, _, o := openTestWatchStore(t)
 	ready, workflow := false, false

@@ -2025,9 +2025,9 @@ func TestForcedRefitWithNoticeLikeCanonicalRowIDMatchesOrdinaryControl(t *testin
 	}
 }
 
-// ValidateHistoryContinuity is a test-only helper exercising Decision 002 with
-// an explicit compaction repository check (production uses single-transaction
-// ValidateHistoryContinuityFromSnapshot).
+// ValidateHistoryContinuity is a test-only helper that decides prefix
+// continuity with an explicit compaction repository check (production uses
+// single-transaction ValidateHistoryContinuityFromSnapshot).
 func ValidateHistoryContinuity(
 	ctx context.Context,
 	compactionStore store.CompactionRepository,
