@@ -38,7 +38,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type tb03RoundsFixture struct {
+type roundsRoundsFixture struct {
 	db        *db.Store
 	queue     *SQLQueue
 	records   *workerrecords.Store
@@ -50,12 +50,12 @@ type tb03RoundsFixture struct {
 	dataDir   string
 }
 
-func tb03NewRoundsFixture(t *testing.T, maxRunning int) *tb03RoundsFixture {
+func roundsNewRoundsFixture(t *testing.T, maxRunning int) *roundsRoundsFixture {
 	t.Helper()
 	database := testdbfixture.Open(t, "store.db")
-	testdbseed.InsertSession(t, database, "tb03-coord", testdbseed.DefaultProjectID)
+	testdbseed.InsertSession(t, database, "rounds-coord", testdbseed.DefaultProjectID)
 	rootDir := t.TempDir()
-	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "tb03-root", rootDir)
+	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "rounds-root", rootDir)
 
 	dataDir := testbaseline.DataDir(t, database)
 	branchesDir := filepath.Join(dataDir, "worker-branches")
@@ -65,14 +65,14 @@ func tb03NewRoundsFixture(t *testing.T, maxRunning int) *tb03RoundsFixture {
 	}
 	selector.Confinement = nil
 	privateGit, err := workspace.OpenPrivateGit(branchesDir)
-	testutil.FailErr(t, "tb03 open private git", err)
+	testutil.FailErr(t, "open private git", err)
 	recRoot := filepath.Join(branchesDir, ".adapter", "recovery")
 	cpStore, err := checkpoint.NewStore(filepath.Join(recRoot, "checkpoints"))
-	testutil.FailErr(t, "tb03 open checkpoint store", err)
+	testutil.FailErr(t, "open checkpoint store", err)
 	recCoord, err := recovery.NewCoordinator(recovery.CoordinatorConfig{
 		RootDir: recRoot, CheckpointStore: cpStore, GitStore: privateGit.Store(), GitManager: privateGit,
 	})
-	testutil.FailErr(t, "tb03 open recovery coordinator", err)
+	testutil.FailErr(t, "open recovery coordinator", err)
 	manager := workspace.NewManager(branchesDir, selector, workspace.Filesystem{}).WithRecovery(recCoord)
 
 	services := NewSQLServices(database, maxRunning)
@@ -89,7 +89,7 @@ func tb03NewRoundsFixture(t *testing.T, maxRunning int) *tb03RoundsFixture {
 	}
 	reg := tools.NewDefaultRegistry()
 	plan := plantest.New(t, plantest.Deps(records))
-	testutil.FailErr(t, "tb03 register task", RegisterTaskTool(reg, TaskToolDeps{
+	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{
 		Queue:         services.Queue,
 		Agents:        orchestrationtest.Registry(t),
 		Workers:       DefaultWorkersConfig(),
@@ -97,13 +97,13 @@ func tb03NewRoundsFixture(t *testing.T, maxRunning int) *tb03RoundsFixture {
 		Reviews:       ops,
 		Plan:          plan,
 	}))
-	testutil.FailErr(t, "tb03 register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{
+	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{
 		Ops:     ops,
 		Queue:   services.Queue,
 		Workers: DefaultWorkersConfig(),
 		Plan:    plan,
 	}))
-	testutil.FailErr(t, "tb03 register worker_cancel", RegisterWorkerCancelTool(reg, CancelToolDeps{
+	testutil.FailErr(t, "register worker_cancel", RegisterWorkerCancelTool(reg, CancelToolDeps{
 		Cancel:  &CancelService{Queue: services.Queue},
 		Workers: ops,
 	}))
@@ -112,32 +112,32 @@ func tb03NewRoundsFixture(t *testing.T, maxRunning int) *tb03RoundsFixture {
 		Queue:     services.Queue,
 		Decisions: decisions,
 		Resolver:  resolver,
-		Shown:     &tb03ShownTracker{shown: map[string]bool{}},
+		Shown:     &roundsShownTracker{shown: map[string]bool{}},
 	}
-	testutil.FailErr(t, "tb03 register answer_decision", RegisterAnswerDecisionTool(reg, AnswerDecisionToolDeps{
+	testutil.FailErr(t, "register answer_decision", RegisterAnswerDecisionTool(reg, AnswerDecisionToolDeps{
 		Answer:  answers,
 		Workers: ops,
 	}))
 
-	return &tb03RoundsFixture{
+	return &roundsRoundsFixture{
 		db:        database,
 		queue:     services.Queue,
 		records:   records,
 		decisions: decisions,
 		ops:       ops,
 		reg:       reg,
-		coord:     workerrecords.Actor{SessionID: "tb03-coord", Role: workerrecords.RoleCoordinator, PrincipalID: "tb03-coord"},
+		coord:     workerrecords.Actor{SessionID: "rounds-coord", Role: workerrecords.RoleCoordinator, PrincipalID: "rounds-coord"},
 		rootDir:   rootDir,
 		dataDir:   dataDir,
 	}
 }
 
-type tb03ShownTracker struct {
+type roundsShownTracker struct {
 	mu    sync.Mutex
 	shown map[string]bool
 }
 
-func (s *tb03ShownTracker) Take(_ string, jobID string, _ api.WorkerDecisionRequest) bool {
+func (s *roundsShownTracker) Take(_ string, jobID string, _ api.WorkerDecisionRequest) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.shown[jobID] {
@@ -147,22 +147,22 @@ func (s *tb03ShownTracker) Take(_ string, jobID string, _ api.WorkerDecisionRequ
 	return true
 }
 
-func (s *tb03ShownTracker) Hide(_, jobID string) {
+func (s *roundsShownTracker) Hide(_, jobID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.shown, jobID)
 }
 
-func (f *tb03RoundsFixture) insertChildSession(t *testing.T, childID, agentType string) {
+func (f *roundsRoundsFixture) insertChildSession(t *testing.T, childID, agentType string) {
 	t.Helper()
 	now := timelayout.Format(time.Now().UTC())
 	_, err := f.db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
-		VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'tb03-coord', ?, ?, ?, ?, 'tb03-coord', NULL)`,
+		VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'rounds-coord', ?, ?, ?, ?, 'rounds-coord', NULL)`,
 		childID, testdbseed.DefaultProjectID, agentType, now, now, now)
-	testutil.FailErr(t, "tb03 insert child session", err)
+	testutil.FailErr(t, "insert child session", err)
 }
 
-func (f *tb03RoundsFixture) runTool(t *testing.T, tool, callID string, args map[string]any, askMode bool) (string, *tools.ToolInvocationOut, error) {
+func (f *roundsRoundsFixture) runTool(t *testing.T, tool, callID string, args map[string]any, askMode bool) (string, *tools.ToolInvocationOut, error) {
 	t.Helper()
 	var roster tools.TurnWorkerRoster
 	if tool == InstructWorkerTool && f.ops != nil {
@@ -173,14 +173,14 @@ func (f *tb03RoundsFixture) runTool(t *testing.T, tool, callID string, args map[
 	return f.runToolWithRoster(t, tool, callID, args, askMode, roster)
 }
 
-func (f *tb03RoundsFixture) runToolWithRoster(t *testing.T, tool, callID string, args map[string]any, askMode bool, roster tools.TurnWorkerRoster) (string, *tools.ToolInvocationOut, error) {
+func (f *roundsRoundsFixture) runToolWithRoster(t *testing.T, tool, callID string, args map[string]any, askMode bool, roster tools.TurnWorkerRoster) (string, *tools.ToolInvocationOut, error) {
 	t.Helper()
 	effects := &tools.ToolInvocationOut{}
 	out, err := f.reg.Run(t.Context(), tool, args, tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "tb03-coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: callID},
+		Identity: tools.InvocationIdentity{SessionID: "rounds-coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: callID},
 		Source: tools.InvocationSource{
-			ActiveRootID: "tb03-root",
-			Roots:        []projectroot.RootRef{{ID: "tb03-root", Label: "root", Path: f.rootDir, IsPrimary: true}},
+			ActiveRootID: "rounds-root",
+			Roots:        []projectroot.RootRef{{ID: "rounds-root", Label: "root", Path: f.rootDir, IsPrimary: true}},
 			AskMode:      askMode,
 		},
 		Turn:    tools.InvocationTurn{TurnWorkerRoster: roster},
@@ -189,14 +189,14 @@ func (f *tb03RoundsFixture) runToolWithRoster(t *testing.T, tool, callID string,
 	return out, effects, err
 }
 
-func (f *tb03RoundsFixture) countJobs(t *testing.T) int {
+func (f *roundsRoundsFixture) countJobs(t *testing.T) int {
 	t.Helper()
 	var n int
-	testutil.FailErr(t, "tb03 count jobs", f.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM worker_jobs`).Scan(&n))
+	testutil.FailErr(t, "count jobs", f.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM worker_jobs`).Scan(&n))
 	return n
 }
 
-func (f *tb03RoundsFixture) settleJobWithCheckpoint(t *testing.T, jobID, checkpointID string) string {
+func (f *roundsRoundsFixture) settleJobWithCheckpoint(t *testing.T, jobID, checkpointID string) string {
 	t.Helper()
 	now := timelayout.Format(time.Now().UTC())
 	resultID := "result-" + jobID
@@ -206,40 +206,40 @@ func (f *tb03RoundsFixture) settleJobWithCheckpoint(t *testing.T, jobID, checkpo
 		CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
 	})
 	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`, string(report), now, jobID)
-	testutil.FailErr(t, "tb03 complete job", err)
+	testutil.FailErr(t, "complete job", err)
 	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resultID, jobID, now)
-	testutil.FailErr(t, "tb03 insert result", err)
+	testutil.FailErr(t, "insert result", err)
 	if checkpointID != "" {
 		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'pending' WHERE id = ?`, jobID)
-		testutil.FailErr(t, "tb03 mark pending changes", err)
+		testutil.FailErr(t, "mark pending changes", err)
 	}
 	n, err := db.New(f.db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
 		SettledAt: db.NullString(now), CheckpointID: checkpointID, JobID: jobID,
 	})
-	testutil.FailErr(t, "tb03 settle round", err)
+	testutil.FailErr(t, "settle round", err)
 	if n != 1 {
 		t.Fatalf("settle %s touched %d rounds, want 1", jobID, n)
 	}
 	return resultID
 }
 
-func tb03Brief(goal string) map[string]any {
+func roundsBrief(goal string) map[string]any {
 	return map[string]any{"goal": goal, "done_when": []any{"Return grounded results."}}
 }
 
 // ---------------------------------------------------------------------------
-// W01 · Identity, Dispatch, Isolation, Scope Enforcement & Typed Refusals
+// Identity, Dispatch, Isolation, Scope Enforcement & Typed Refusals
 // ---------------------------------------------------------------------------
 
-func TestWEATB03_W01_01_DispatchIdentityAndIsolation(t *testing.T) {
-	f := tb03NewRoundsFixture(t, 4)
+func TestDispatchIdentityAndIsolation(t *testing.T) {
+	f := roundsNewRoundsFixture(t, 4)
 	testutil.FailErr(t, "seed primary shared.txt", os.WriteFile(filepath.Join(f.rootDir, "shared.txt"), []byte("primary-base\n"), 0o644))
 
 	// Dispatch two sibling write-scoped workers and one read-scoped worker.
 	alphaArgs := map[string]any{
 		"agent_type": "implementer", "name": "alpha",
 		"scope": map[string]any{"mode": "write", "paths": []any{"."}},
-		"brief": tb03Brief("edit alpha files"),
+		"brief": roundsBrief("edit alpha files"),
 	}
 	alphaOut, alphaEff, err := f.runTool(t, "task", "w01-alpha", alphaArgs, false)
 	testutil.FailErr(t, "dispatch alpha", err)
@@ -260,7 +260,7 @@ func TestWEATB03_W01_01_DispatchIdentityAndIsolation(t *testing.T) {
 	betaOut, betaEff, err := f.runTool(t, "task", "w01-beta", map[string]any{
 		"agent_type": "implementer", "name": "beta",
 		"scope": map[string]any{"mode": "write", "paths": []any{"."}},
-		"brief": tb03Brief("edit beta files"),
+		"brief": roundsBrief("edit beta files"),
 	}, false)
 	testutil.FailErr(t, "dispatch beta", err)
 	var betaReceipt map[string]any
@@ -272,7 +272,7 @@ func TestWEATB03_W01_01_DispatchIdentityAndIsolation(t *testing.T) {
 	readOut, _, err := f.runTool(t, "task", "w01-scout", map[string]any{
 		"agent_type": "repo-researcher", "name": "scout",
 		"scope": map[string]any{"mode": "read"},
-		"brief": tb03Brief("survey repo"),
+		"brief": roundsBrief("survey repo"),
 	}, false)
 	testutil.FailErr(t, "dispatch scout", err)
 	var readReceipt map[string]any
@@ -299,8 +299,8 @@ func TestWEATB03_W01_01_DispatchIdentityAndIsolation(t *testing.T) {
 	}
 
 	// Claim both write workers and provision their isolated branch workspaces.
-	claim1 := tb03ClaimNext(t, f.queue)
-	claim2 := tb03ClaimNext(t, f.queue)
+	claim1 := roundsClaimNext(t, f.queue)
+	claim2 := roundsClaimNext(t, f.queue)
 	if claim1.ID == claim2.ID {
 		t.Fatalf("claimed duplicate job %s", claim1.ID)
 	}
@@ -338,30 +338,30 @@ func TestWEATB03_W01_01_DispatchIdentityAndIsolation(t *testing.T) {
 	}
 }
 
-func TestWEATB03_W01_02_DispatchTypedRefusalsAndScopeEnforcement(t *testing.T) {
-	f := tb03NewRoundsFixture(t, 4)
+func TestDispatchTypedRefusalsAndScopeEnforcement(t *testing.T) {
+	f := roundsNewRoundsFixture(t, 4)
 
 	// 1. Unknown agent_type -> WORKER_TYPE_UNAVAILABLE.
 	_, _, err := f.runTool(t, "task", "w01-bad-agent", map[string]any{
 		"agent_type": "nonexistent-agent-type",
 		"name":       "ghost",
-		"brief":      tb03Brief("impossible"),
+		"brief":      roundsBrief("impossible"),
 	}, false)
-	tb03AssertRejectCode(t, err, "WORKER_TYPE_UNAVAILABLE")
+	roundsAssertRejectCode(t, err, "WORKER_TYPE_UNAVAILABLE")
 
 	// 2. Missing agent_type on fresh dispatch -> TOOL_ARGS_INVALID.
 	_, _, err = f.runTool(t, "task", "w01-no-agent", map[string]any{
 		"name":  "nameless",
-		"brief": tb03Brief("missing agent"),
+		"brief": roundsBrief("missing agent"),
 	}, false)
-	tb03AssertRejectCode(t, err, "TOOL_ARGS_INVALID")
+	roundsAssertRejectCode(t, err, "TOOL_ARGS_INVALID")
 
 	// 3. Ask mode refuses write-scoped dispatch, admits read-scoped dispatch.
 	_, _, err = f.runTool(t, "task", "w01-ask-write", map[string]any{
 		"agent_type": "implementer",
 		"name":       "ask-writer",
 		"scope":      map[string]any{"mode": "write", "paths": []any{"."}},
-		"brief":      tb03Brief("write in ask mode"),
+		"brief":      roundsBrief("write in ask mode"),
 	}, true)
 	if err == nil {
 		t.Fatal("expected write-scoped task in ask mode to be refused")
@@ -371,7 +371,7 @@ func TestWEATB03_W01_02_DispatchTypedRefusalsAndScopeEnforcement(t *testing.T) {
 		"agent_type": "repo-researcher",
 		"name":       "ask-reader",
 		"scope":      map[string]any{"mode": "read"},
-		"brief":      tb03Brief("read in ask mode"),
+		"brief":      roundsBrief("read in ask mode"),
 	}, true)
 	testutil.FailErr(t, "read-scoped task in ask mode", err)
 	if f.countJobs(t) != 1 {
@@ -383,35 +383,35 @@ func TestWEATB03_W01_02_DispatchTypedRefusalsAndScopeEnforcement(t *testing.T) {
 		"agent_type": "repo-researcher",
 		"name":       "ask-reader",
 		"scope":      map[string]any{"mode": "read"},
-		"brief":      tb03Brief("duplicate name"),
+		"brief":      roundsBrief("duplicate name"),
 	}, false)
-	tb03AssertRejectCode(t, err, TaskWorkerNameTakenCode)
+	roundsAssertRejectCode(t, err, TaskWorkerNameTakenCode)
 	if f.countJobs(t) != 1 {
 		t.Fatalf("duplicate worker name enqueued extra job: count=%d", f.countJobs(t))
 	}
 }
 
 // ---------------------------------------------------------------------------
-// W05 · Multi-Round Reuse, Sequencing, History & State-Gated Refusals
+// Multi-Round Reuse, Sequencing, History & State-Gated Refusals
 // ---------------------------------------------------------------------------
 
-func TestWEATB03_W05_01_MultiRoundReuseSequencingAndHistory(t *testing.T) {
-	f := tb03NewRoundsFixture(t, 2)
-	f.insertChildSession(t, "tb03-w05-child", "repo-researcher")
+func TestMultiRoundReuseSequencingAndHistory(t *testing.T) {
+	f := roundsNewRoundsFixture(t, 2)
+	f.insertChildSession(t, "rounds-child", "repo-researcher")
 
 	// Start round 1 via task tool.
 	_, eff1, err := f.runTool(t, "task", "w05-start", map[string]any{
 		"agent_type": "repo-researcher",
 		"name":       "investigator",
 		"scope":      map[string]any{"mode": "read"},
-		"brief":      tb03Brief("locate bug"),
+		"brief":      roundsBrief("locate bug"),
 	}, false)
 	testutil.FailErr(t, "dispatch round 1", err)
 	job1ID := eff1.Dispatch.WorkerID
-	testutil.FailErr(t, "bind child session", f.queue.SetChildSessionID(t.Context(), job1ID, "tb03-w05-child"))
+	testutil.FailErr(t, "bind child session", f.queue.SetChildSessionID(t.Context(), job1ID, "rounds-child"))
 
 	// Claim and complete round 1 through SQLQueue so round 1 settles with its own result handle.
-	claimed1 := tb03ClaimNext(t, f.queue)
+	claimed1 := roundsClaimNext(t, f.queue)
 	if claimed1.ID != job1ID {
 		t.Fatalf("claimed1=%s want %s", claimed1.ID, job1ID)
 	}
@@ -438,7 +438,7 @@ func TestWEATB03_W05_01_MultiRoundReuseSequencingAndHistory(t *testing.T) {
 	if r2Receipt["outcome"] != string(workerops.OutcomeStarted) || r2Receipt["round"] != float64(2) {
 		t.Fatalf("r2 receipt = %s", r2Out)
 	}
-	if eff2.Dispatch == nil || eff2.Dispatch.ChildSessionID != "tb03-w05-child" || eff2.Dispatch.AgentType != "implementer" {
+	if eff2.Dispatch == nil || eff2.Dispatch.ChildSessionID != "rounds-child" || eff2.Dispatch.AgentType != "implementer" {
 		t.Fatalf("r2 dispatch = %+v, want reused child session + implementer", eff2.Dispatch)
 	}
 
@@ -450,8 +450,8 @@ func TestWEATB03_W05_01_MultiRoundReuseSequencingAndHistory(t *testing.T) {
 	}
 
 	// Claim and complete round 2.
-	claimed2 := tb03ClaimNext(t, f.queue)
-	if claimed2.ID != eff2.Dispatch.WorkerID || claimed2.ChildSessionID != "tb03-w05-child" {
+	claimed2 := roundsClaimNext(t, f.queue)
+	if claimed2.ID != eff2.Dispatch.WorkerID || claimed2.ChildSessionID != "rounds-child" {
 		t.Fatalf("claimed2 = %+v", claimed2)
 	}
 	won, err = f.queue.Complete(t.Context(), claimed2, api.WorkerResult{
@@ -492,32 +492,32 @@ func TestWEATB03_W05_01_MultiRoundReuseSequencingAndHistory(t *testing.T) {
 	}
 }
 
-func TestWEATB03_W05_02_InstructWorkerStateGatedRefusals(t *testing.T) {
+func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 	t.Run("WORKER_NAME_UNKNOWN", func(t *testing.T) {
-		f := tb03NewRoundsFixture(t, 1)
+		f := roundsNewRoundsFixture(t, 1)
 		_, _, err := f.runTool(t, InstructWorkerTool, "ref-unknown", map[string]any{"worker": "nobody", "instructions": "go"}, false)
-		tb03AssertRejectCode(t, err, "WORKER_NAME_UNKNOWN")
+		roundsAssertRejectCode(t, err, "WORKER_NAME_UNKNOWN")
 	})
 
 	t.Run("INSTRUCT_WORKER_PLANNED", func(t *testing.T) {
-		f := tb03NewRoundsFixture(t, 1)
+		f := roundsNewRoundsFixture(t, 1)
 		_, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-planned"}, workerrecords.WorkerSpec{
 			Name: "planned-w", AgentType: "implementer", ScopeMode: "write", DelegationID: "del-1", LegID: "leg-1",
 		})
 		testutil.FailErr(t, "create planned worker", err)
 		_, _, err = f.runTool(t, InstructWorkerTool, "ref-planned", map[string]any{"worker": "planned-w", "instructions": "go"}, false)
-		tb03AssertRejectCode(t, err, "INSTRUCT_WORKER_PLANNED")
+		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_PLANNED")
 	})
 
 	t.Run("INSTRUCT_WORKER_WAITING", func(t *testing.T) {
-		f := tb03NewRoundsFixture(t, 1)
+		f := roundsNewRoundsFixture(t, 1)
 		f.insertChildSession(t, "child-wait", "implementer")
 		w, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-wait"}, workerrecords.WorkerSpec{
 			Name: "waiting-w", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-wait",
 		})
 		testutil.FailErr(t, "create waiting worker", err)
 		testutil.FailErr(t, "insert held job", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
-			ID: "job-wait", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "tb03-coord", ChildSessionID: "child-wait",
+			ID: "job-wait", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "child-wait",
 			AgentType: "implementer", Status: api.WorkerStatusHeld, ExecutionTarget: api.ExecutionTargetLocal,
 			Prompt: "wait", Brief: "wait",
 		}))
@@ -526,18 +526,18 @@ func TestWEATB03_W05_02_InstructWorkerStateGatedRefusals(t *testing.T) {
 		})
 		testutil.FailErr(t, "admit wait round", err)
 		_, _, err = f.runTool(t, InstructWorkerTool, "ref-waiting", map[string]any{"worker": "waiting-w", "instructions": "go"}, false)
-		tb03AssertRejectCode(t, err, "INSTRUCT_WORKER_WAITING")
+		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_WAITING")
 	})
 
 	t.Run("INSTRUCT_WORKER_ASKING", func(t *testing.T) {
-		f := tb03NewRoundsFixture(t, 1)
+		f := roundsNewRoundsFixture(t, 1)
 		f.insertChildSession(t, "child-ask", "implementer")
 		w, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-ask"}, workerrecords.WorkerSpec{
 			Name: "asking-w", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-ask",
 		})
 		testutil.FailErr(t, "create asking worker", err)
 		testutil.FailErr(t, "insert asking job", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
-			ID: "job-ask", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "tb03-coord", ChildSessionID: "child-ask",
+			ID: "job-ask", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "child-ask",
 			AgentType: "implementer", Status: api.WorkerStatusHeld, ExecutionTarget: api.ExecutionTargetLocal,
 			Prompt: "ask", Brief: "ask",
 		}))
@@ -549,18 +549,18 @@ func TestWEATB03_W05_02_InstructWorkerStateGatedRefusals(t *testing.T) {
 			ChildSessionID: "child-ask", WorkerID: "job-ask", Question: "Choose option?",
 		}))
 		_, _, err = f.runTool(t, InstructWorkerTool, "ref-asking", map[string]any{"worker": "asking-w", "instructions": "go"}, false)
-		tb03AssertRejectCode(t, err, "INSTRUCT_WORKER_ASKING")
+		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_ASKING")
 	})
 
 	t.Run("INSTRUCT_WORKER_RECOVERING", func(t *testing.T) {
-		f := tb03NewRoundsFixture(t, 1)
+		f := roundsNewRoundsFixture(t, 1)
 		f.insertChildSession(t, "child-rec", "implementer")
 		w, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-rec"}, workerrecords.WorkerSpec{
 			Name: "recovering-w", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-rec",
 		})
 		testutil.FailErr(t, "create recovering worker", err)
 		testutil.FailErr(t, "insert rec job", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
-			ID: "job-rec", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "tb03-coord", ChildSessionID: "child-rec",
+			ID: "job-rec", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "child-rec",
 			AgentType: "implementer", Status: api.WorkerStatusRunning, ExecutionTarget: api.ExecutionTargetLocal,
 			Prompt: "rec", Brief: "rec",
 		}))
@@ -571,18 +571,18 @@ func TestWEATB03_W05_02_InstructWorkerStateGatedRefusals(t *testing.T) {
 		f.settleJobWithCheckpoint(t, "job-rec", "cp-rec")
 		f.ops.Reader.Readiness = func(context.Context, workerrecords.Actor, string) (bool, error) { return true, nil }
 		_, _, err = f.runTool(t, InstructWorkerTool, "ref-rec", map[string]any{"worker": "recovering-w", "instructions": "go"}, false)
-		tb03AssertRejectCode(t, err, "INSTRUCT_WORKER_RECOVERING")
+		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_RECOVERING")
 	})
 
 	t.Run("INSTRUCT_WORKER_CLOSED", func(t *testing.T) {
-		f := tb03NewRoundsFixture(t, 1)
+		f := roundsNewRoundsFixture(t, 1)
 		f.insertChildSession(t, "child-closed", "implementer")
 		w, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-closed"}, workerrecords.WorkerSpec{
 			Name: "closed-w", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-closed",
 		})
 		testutil.FailErr(t, "create closed worker", err)
 		testutil.FailErr(t, "insert closed job", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
-			ID: "job-closed", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "tb03-coord", ChildSessionID: "child-closed",
+			ID: "job-closed", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "child-closed",
 			AgentType: "implementer", Status: api.WorkerStatusRunning, ExecutionTarget: api.ExecutionTargetLocal,
 			Prompt: "work", Brief: "work",
 		}))
@@ -603,18 +603,18 @@ func TestWEATB03_W05_02_InstructWorkerStateGatedRefusals(t *testing.T) {
 			false,
 			tools.TurnWorkerRoster{Known: true, Rounds: affBeforeClose.ObservedRounds},
 		)
-		tb03AssertRejectCode(t, err, "INSTRUCT_WORKER_CLOSED")
+		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_CLOSED")
 	})
 
 	t.Run("INSTRUCT_WORKER_AGENT_CHANGES_OPEN", func(t *testing.T) {
-		f := tb03NewRoundsFixture(t, 1)
+		f := roundsNewRoundsFixture(t, 1)
 		f.insertChildSession(t, "child-open", "implementer")
 		w, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-open"}, workerrecords.WorkerSpec{
 			Name: "open-changes-w", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-open",
 		})
 		testutil.FailErr(t, "create open changes worker", err)
 		testutil.FailErr(t, "insert open job", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
-			ID: "job-open", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "tb03-coord", ChildSessionID: "child-open",
+			ID: "job-open", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "child-open",
 			AgentType: "implementer", Status: api.WorkerStatusRunning, ExecutionTarget: api.ExecutionTargetLocal,
 			Prompt: "work", Brief: "work",
 		}))
@@ -626,40 +626,40 @@ func TestWEATB03_W05_02_InstructWorkerStateGatedRefusals(t *testing.T) {
 		_, _, err = f.runTool(t, InstructWorkerTool, "ref-open-agent", map[string]any{
 			"worker": "open-changes-w", "instructions": "switch to reader", "agent_type": "repo-researcher",
 		}, false)
-		tb03AssertRejectCode(t, err, "INSTRUCT_WORKER_AGENT_CHANGES_OPEN")
+		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_AGENT_CHANGES_OPEN")
 	})
 }
 
 // ---------------------------------------------------------------------------
-// W07 · Decisions, Pending Hold, Stale Resolution Refusal & Sibling Isolation
+// Decisions, Pending Hold, Stale Resolution Refusal & Sibling Isolation
 // ---------------------------------------------------------------------------
 
-func TestWEATB03_W07_01_DecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
-	f := tb03NewRoundsFixture(t, 2)
-	f.insertChildSession(t, "tb03-w07-child", "implementer")
+func TestDecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
+	f := roundsNewRoundsFixture(t, 2)
+	f.insertChildSession(t, "rounds-child", "implementer")
 
 	_, eff, err := f.runTool(t, "task", "w07-start", map[string]any{
 		"agent_type": "implementer",
 		"name":       "decider",
 		"scope":      map[string]any{"mode": "write", "paths": []any{"."}},
-		"brief":      tb03Brief("implement feature"),
+		"brief":      roundsBrief("implement feature"),
 	}, false)
 	testutil.FailErr(t, "dispatch decider", err)
 	jobID := eff.Dispatch.WorkerID
-	testutil.FailErr(t, "bind child", f.queue.SetChildSessionID(t.Context(), jobID, "tb03-w07-child"))
+	testutil.FailErr(t, "bind child", f.queue.SetChildSessionID(t.Context(), jobID, "rounds-child"))
 
 	// Answering before any decision is raised -> DecisionNotFoundCode.
 	_, _, err = f.runTool(t, "answer_decision", "w07-early-ans", map[string]any{"worker": "decider", "answer": "A"}, false)
-	tb03AssertRejectCode(t, err, DecisionNotFoundCode)
+	roundsAssertRejectCode(t, err, DecisionNotFoundCode)
 
-	claimed := tb03ClaimNext(t, f.queue)
+	claimed := roundsClaimNext(t, f.queue)
 	testutil.FailErr(t, "put decision", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
-		ChildSessionID: "tb03-w07-child",
+		ChildSessionID: "rounds-child",
 		WorkerID:       jobID,
 		Question:       "Use JSON or CBOR?",
 		Options:        []string{"JSON", "CBOR"},
 	}))
-	savedDecision, pending, err := f.decisions.Get(t.Context(), "tb03-w07-child")
+	savedDecision, pending, err := f.decisions.Get(t.Context(), "rounds-child")
 	testutil.FailErr(t, "read saved decision", err)
 	if !pending {
 		t.Fatal("expected pending decision")
@@ -691,10 +691,10 @@ func TestWEATB03_W07_01_DecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 		t.Fatalf("answer response = %s", ansOut)
 	}
 	resumed, ok := f.queue.Get(jobID)
-	if !ok || resumed.Status != api.WorkerStatusPending || resumed.ChildSessionID != "tb03-w07-child" {
+	if !ok || resumed.Status != api.WorkerStatusPending || resumed.ChildSessionID != "rounds-child" {
 		t.Fatalf("resumed job = %+v, want pending with same child session", resumed)
 	}
-	_, stillPending, err := f.decisions.Get(t.Context(), "tb03-w07-child")
+	_, stillPending, err := f.decisions.Get(t.Context(), "rounds-child")
 	testutil.FailErr(t, "check cleared decision", err)
 	if stillPending {
 		t.Fatal("decision still pending after answer_decision")
@@ -702,10 +702,10 @@ func TestWEATB03_W07_01_DecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 
 	// Second answer_decision when no longer asking -> DecisionNotFoundCode.
 	_, _, err = f.runTool(t, "answer_decision", "w07-dup-ans", map[string]any{"worker": "decider", "answer": "CBOR"}, false)
-	tb03AssertRejectCode(t, err, DecisionNotFoundCode)
+	roundsAssertRejectCode(t, err, DecisionNotFoundCode)
 
 	// Re-claim and complete the resumed job, then verify stale/changed resolution fails.
-	claimed2 := tb03ClaimNext(t, f.queue)
+	claimed2 := roundsClaimNext(t, f.queue)
 	won, err = f.queue.Complete(t.Context(), claimed2, api.WorkerResult{Status: "complete", Summary: "used JSON"})
 	testutil.FailErr(t, "complete resumed job", err)
 	if !won {
@@ -720,9 +720,9 @@ func TestWEATB03_W07_01_DecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 	}
 	// If a stale decision row exists for an already-terminal job, Resolve distinguishes job state from a changed question.
 	testutil.FailErr(t, "put stale decision on terminal job", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
-		ChildSessionID: "tb03-w07-child", WorkerID: jobID, Question: "Use JSON or CBOR?", Options: []string{"JSON", "CBOR"},
+		ChildSessionID: "rounds-child", WorkerID: jobID, Question: "Use JSON or CBOR?", Options: []string{"JSON", "CBOR"},
 	}))
-	staleRec, _, err := f.decisions.Get(t.Context(), "tb03-w07-child")
+	staleRec, _, err := f.decisions.Get(t.Context(), "rounds-child")
 	testutil.FailErr(t, "get stale decision", err)
 	err = resolver.Resolve(t.Context(), staleRec, api.Message{Role: api.MessageRoleUser, Content: "CBOR"})
 	var stateErr *DecisionStateError
@@ -735,29 +735,29 @@ func TestWEATB03_W07_01_DecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 	}
 }
 
-func TestWEATB03_W07_02_SiblingIsolationWhenOneAsksOrCancels(t *testing.T) {
-	f := tb03NewRoundsFixture(t, 2)
+func TestSiblingIsolationWhenOneAsksOrCancels(t *testing.T) {
+	f := roundsNewRoundsFixture(t, 2)
 	f.insertChildSession(t, "child-asker", "implementer")
 	f.insertChildSession(t, "child-steady", "repo-researcher")
 
 	_, askerEff, err := f.runTool(t, "task", "w07-asker", map[string]any{
 		"agent_type": "implementer", "name": "asker",
 		"scope": map[string]any{"mode": "write", "paths": []any{"."}},
-		"brief": tb03Brief("needs decision"),
+		"brief": roundsBrief("needs decision"),
 	}, false)
 	testutil.FailErr(t, "dispatch asker", err)
 	_, steadyEff, err := f.runTool(t, "task", "w07-steady", map[string]any{
 		"agent_type": "repo-researcher", "name": "steady",
 		"scope": map[string]any{"mode": "read"},
-		"brief": tb03Brief("independent survey"),
+		"brief": roundsBrief("independent survey"),
 	}, false)
 	testutil.FailErr(t, "dispatch steady", err)
 
 	testutil.FailErr(t, "bind asker child", f.queue.SetChildSessionID(t.Context(), askerEff.Dispatch.WorkerID, "child-asker"))
 	testutil.FailErr(t, "bind steady child", f.queue.SetChildSessionID(t.Context(), steadyEff.Dispatch.WorkerID, "child-steady"))
 
-	c1 := tb03ClaimNext(t, f.queue)
-	c2 := tb03ClaimNext(t, f.queue)
+	c1 := roundsClaimNext(t, f.queue)
+	c2 := roundsClaimNext(t, f.queue)
 	askerClaim, steadyClaim := c1, c2
 	if c1.ID != askerEff.Dispatch.WorkerID {
 		askerClaim, steadyClaim = c2, c1
@@ -803,24 +803,24 @@ func TestWEATB03_W07_02_SiblingIsolationWhenOneAsksOrCancels(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// W08 · Review Workers, Read-Only Snapshot Binding & Refusals
+// Review Workers, Read-Only Snapshot Binding & Refusals
 // ---------------------------------------------------------------------------
 
-func TestWEATB03_W08_01_ReviewWorkerBindsSealedSnapshotAndRefusals(t *testing.T) {
-	f := tb03NewRoundsFixture(t, 4)
+func TestReviewWorkerBindsSealedSnapshotAndRefusals(t *testing.T) {
+	f := roundsNewRoundsFixture(t, 4)
 	targetFile := filepath.Join(f.rootDir, "target.go")
 	testutil.FailErr(t, "seed target.go", os.WriteFile(targetFile, []byte("package target\n"), 0o644))
 
-	f.insertChildSession(t, "tb03-prod-child", "implementer")
-	f.insertChildSession(t, "tb03-rev-child", "repo-researcher")
+	f.insertChildSession(t, "rounds-prod-child", "implementer")
+	f.insertChildSession(t, "rounds-rev-child", "repo-researcher")
 	prod, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-prod"}, workerrecords.WorkerSpec{
-		Name: "producer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "tb03-prod-child",
+		Name: "producer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "rounds-prod-child",
 	})
 	testutil.FailErr(t, "create producer", err)
 
 	admitAndSettle := func(jobID, cp string) string {
 		testutil.FailErr(t, "insert "+jobID, f.queue.store.InsertTask(t.Context(), api.WorkerTask{
-			ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "tb03-coord", ChildSessionID: "tb03-prod-child",
+			ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "rounds-prod-child",
 			AgentType: "implementer", Status: api.WorkerStatusRunning, ExecutionTarget: api.ExecutionTargetLocal,
 			Prompt: "work", Brief: "work",
 		}))
@@ -837,9 +837,9 @@ func TestWEATB03_W08_01_ReviewWorkerBindsSealedSnapshotAndRefusals(t *testing.T)
 		"agent_type": "repo-researcher", "name": "rev-nochanges",
 		"scope":     map[string]any{"mode": "read"},
 		"review_of": noChangesHandle,
-		"brief":     tb03Brief("review empty round"),
+		"brief":     roundsBrief("review empty round"),
 	}, false)
-	tb03AssertRejectCode(t, err, ReviewOfNoChangesCode)
+	roundsAssertRejectCode(t, err, ReviewOfNoChangesCode)
 
 	// Round 2 delivers checkpoint cp-w08-2.
 	changedHandle := admitAndSettle("w08-job-changed", "cp-w08-2")
@@ -849,27 +849,27 @@ func TestWEATB03_W08_01_ReviewWorkerBindsSealedSnapshotAndRefusals(t *testing.T)
 		"agent_type": "repo-researcher", "name": "rev-unknown",
 		"scope":     map[string]any{"mode": "read"},
 		"review_of": "result-does-not-exist",
-		"brief":     tb03Brief("review unknown"),
+		"brief":     roundsBrief("review unknown"),
 	}, false)
-	tb03AssertRejectCode(t, err, "RESULT_HANDLE_UNKNOWN")
+	roundsAssertRejectCode(t, err, "RESULT_HANDLE_UNKNOWN")
 
 	// Write-scoped review -> TOOL_ARGS_INVALID.
 	_, _, err = f.runTool(t, "task", "w08-rev-write", map[string]any{
 		"agent_type": "implementer", "name": "rev-write",
 		"scope":     map[string]any{"mode": "write"},
 		"review_of": changedHandle,
-		"brief":     tb03Brief("mutating review"),
+		"brief":     roundsBrief("mutating review"),
 	}, false)
-	tb03AssertRejectCode(t, err, "TOOL_ARGS_INVALID")
+	roundsAssertRejectCode(t, err, "TOOL_ARGS_INVALID")
 
 	// Stacked review (base_overlay_id + review_of) -> TOOL_ARGS_INVALID.
 	_, _, err = f.runTool(t, "task", "w08-rev-stacked", map[string]any{
 		"agent_type": "repo-researcher", "name": "rev-stacked",
 		"scope":     map[string]any{"mode": "read", "base_overlay_id": changedHandle},
 		"review_of": changedHandle,
-		"brief":     tb03Brief("stacked review"),
+		"brief":     roundsBrief("stacked review"),
 	}, false)
-	tb03AssertRejectCode(t, err, "TOOL_ARGS_INVALID")
+	roundsAssertRejectCode(t, err, "TOOL_ARGS_INVALID")
 
 	// Refused reviews must not have enqueued any jobs (only the 2 producer jobs exist).
 	if f.countJobs(t) != 2 {
@@ -881,7 +881,7 @@ func TestWEATB03_W08_01_ReviewWorkerBindsSealedSnapshotAndRefusals(t *testing.T)
 		"agent_type": "repo-researcher", "name": "reviewer",
 		"scope":     map[string]any{"mode": "read"},
 		"review_of": changedHandle,
-		"brief":     tb03Brief("review cp-w08-2"),
+		"brief":     roundsBrief("review cp-w08-2"),
 	}, false)
 	testutil.FailErr(t, "dispatch valid reviewer", err)
 	var revReceipt map[string]any
@@ -903,12 +903,12 @@ func TestWEATB03_W08_01_ReviewWorkerBindsSealedSnapshotAndRefusals(t *testing.T)
 
 	// Producer starts a later round 3 while reviewer is running; reviewer's subject remains pinned to cp-w08-2,
 	// and reviewer's agent is sealed against switching to implementer.
-	testutil.FailErr(t, "bind rev child", f.queue.SetChildSessionID(t.Context(), revEff.Dispatch.WorkerID, "tb03-rev-child"))
+	testutil.FailErr(t, "bind rev child", f.queue.SetChildSessionID(t.Context(), revEff.Dispatch.WorkerID, "rounds-rev-child"))
 	f.settleJobWithCheckpoint(t, revEff.Dispatch.WorkerID, "")
 	_, _, err = f.runTool(t, InstructWorkerTool, "w08-rev-seal", map[string]any{
 		"worker": "reviewer", "instructions": "modify the code directly", "agent_type": "implementer",
 	}, false)
-	tb03AssertRejectCode(t, err, "INSTRUCT_WORKER_AGENT_SEALED")
+	roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_AGENT_SEALED")
 
 	// Primary tree bytes are untouched.
 	afterBytes, err := os.ReadFile(targetFile)
@@ -925,16 +925,16 @@ func TestWEATB03_W08_01_ReviewWorkerBindsSealedSnapshotAndRefusals(t *testing.T)
 		"agent_type": "repo-researcher", "name": "rev-after-reject",
 		"scope":     map[string]any{"mode": "read"},
 		"review_of": changedHandle,
-		"brief":     tb03Brief("review rejected"),
+		"brief":     roundsBrief("review rejected"),
 	}, false)
-	tb03AssertRejectCode(t, err, ReviewOfNotAdmittedCode)
+	roundsAssertRejectCode(t, err, ReviewOfNotAdmittedCode)
 }
 
 // ---------------------------------------------------------------------------
-// W11 · Outcome Delivery, Parent Projection, Bounded/Idempotent Wakeups & Fan-Out
+// Outcome Delivery, Parent Projection, Bounded/Idempotent Wakeups & Fan-Out
 // ---------------------------------------------------------------------------
 
-type tb03OutcomeBridgeHarness struct {
+type roundsOutcomeBridgeHarness struct {
 	queue *SQLQueue
 
 	mu           sync.Mutex
@@ -948,8 +948,8 @@ type tb03OutcomeBridgeHarness struct {
 	shouldNudge  bool
 }
 
-func tb03NewOutcomeBridgeHarness(q *SQLQueue) *tb03OutcomeBridgeHarness {
-	return &tb03OutcomeBridgeHarness{
+func roundsNewOutcomeBridgeHarness(q *SQLQueue) *roundsOutcomeBridgeHarness {
+	return &roundsOutcomeBridgeHarness{
 		queue:        q,
 		projected:    map[string]int{},
 		proofs:       map[string]int{},
@@ -960,7 +960,7 @@ func tb03NewOutcomeBridgeHarness(q *SQLQueue) *tb03OutcomeBridgeHarness {
 	}
 }
 
-func (h *tb03OutcomeBridgeHarness) TaskByID(jobID string) (workeroutcomes.SummaryInput, bool) {
+func (h *roundsOutcomeBridgeHarness) TaskByID(jobID string) (workeroutcomes.SummaryInput, bool) {
 	task, ok := h.queue.Get(jobID)
 	if !ok || task == nil {
 		return workeroutcomes.SummaryInput{}, false
@@ -973,7 +973,7 @@ func (h *tb03OutcomeBridgeHarness) TaskByID(jobID string) (workeroutcomes.Summar
 	}, true
 }
 
-func (h *tb03OutcomeBridgeHarness) ProjectResult(_ context.Context, in workeroutcomes.SummaryInput, res api.WorkerResult) (string, error) {
+func (h *roundsOutcomeBridgeHarness) ProjectResult(_ context.Context, in workeroutcomes.SummaryInput, res api.WorkerResult) (string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.projected[in.JobID]++
@@ -981,7 +981,7 @@ func (h *tb03OutcomeBridgeHarness) ProjectResult(_ context.Context, in workerout
 	return res.Status, nil
 }
 
-func (h *tb03OutcomeBridgeHarness) ProjectFailure(_ context.Context, in workeroutcomes.SummaryInput, _ error) error {
+func (h *roundsOutcomeBridgeHarness) ProjectFailure(_ context.Context, in workeroutcomes.SummaryInput, _ error) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.projected[in.JobID]++
@@ -989,7 +989,7 @@ func (h *tb03OutcomeBridgeHarness) ProjectFailure(_ context.Context, in workerou
 	return nil
 }
 
-func (h *tb03OutcomeBridgeHarness) RecordTerminalProof(_ context.Context, _ string, jobID, _ string) error {
+func (h *roundsOutcomeBridgeHarness) RecordTerminalProof(_ context.Context, _ string, jobID, _ string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err := h.failProofFor[jobID]; err != nil {
@@ -1001,39 +1001,39 @@ func (h *tb03OutcomeBridgeHarness) RecordTerminalProof(_ context.Context, _ stri
 	return nil
 }
 
-func (h *tb03OutcomeBridgeHarness) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
+func (h *roundsOutcomeBridgeHarness) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
 	return anchor.Envelope{}
 }
 
-func (h *tb03OutcomeBridgeHarness) ShouldNudge(context.Context, string, string, string) bool {
+func (h *roundsOutcomeBridgeHarness) ShouldNudge(context.Context, string, string, string) bool {
 	return h.shouldNudge
 }
 
-func (h *tb03OutcomeBridgeHarness) AfterTerminal(_ context.Context, _ string, jobID string, _ anchor.Envelope) {
+func (h *roundsOutcomeBridgeHarness) AfterTerminal(_ context.Context, _ string, jobID string, _ anchor.Envelope) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.wakes[jobID]++
 	h.order = append(h.order, "wake:"+jobID)
 }
 
-func (h *tb03OutcomeBridgeHarness) Terminal(_ context.Context, _ string, jobID string) {
+func (h *roundsOutcomeBridgeHarness) Terminal(_ context.Context, _ string, jobID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.terminals[jobID]++
 }
 
-func (h *tb03OutcomeBridgeHarness) NudgeLegFinished(context.Context, string, time.Time, string) {}
+func (h *roundsOutcomeBridgeHarness) NudgeLegFinished(context.Context, string, time.Time, string) {}
 
-func (h *tb03OutcomeBridgeHarness) Arm(_ context.Context, _ string, jobID string) {
+func (h *roundsOutcomeBridgeHarness) Arm(_ context.Context, _ string, jobID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.armed = append(h.armed, jobID)
 }
 
-func TestWEATB03_W11_01_OutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
+func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 	const fanoutWidth = 4
-	database, q := tb03OpenQueue(t, fanoutWidth)
-	harness := tb03NewOutcomeBridgeHarness(q)
+	database, q := roundsOpenQueue(t, fanoutWidth)
+	harness := roundsNewOutcomeBridgeHarness(q)
 	bridge := &SessionOutcomeBridge{
 		Workers: harness,
 		Loop:    harness,
@@ -1043,7 +1043,7 @@ func TestWEATB03_W11_01_OutcomeDeliveryParentProjectionAndIdempotentWakes(t *tes
 	}
 
 	var ran atomic.Int32
-	exec := &tb03BarrierExecutor{
+	exec := &roundsBarrierExecutor{
 		executeFn: func(_ context.Context, task api.WorkerTask, _ WorkerRunContext) (api.WorkerResult, error) {
 			ran.Add(1)
 			return api.WorkerResult{Status: "complete", Summary: "done " + task.ID}, nil
@@ -1055,7 +1055,7 @@ func TestWEATB03_W11_01_OutcomeDeliveryParentProjectionAndIdempotentWakes(t *tes
 
 	jobIDs := make([]string, fanoutWidth)
 	for i := range fanoutWidth {
-		jobIDs[i] = tb03EnqueueTask(t, q, api.WorkerTask{
+		jobIDs[i] = roundsEnqueueTask(t, q, api.WorkerTask{
 			Brief: fmt.Sprintf("fanout worker %d", i),
 		})
 	}
@@ -1098,7 +1098,7 @@ func TestWEATB03_W11_01_OutcomeDeliveryParentProjectionAndIdempotentWakes(t *tes
 	harness.mu.Lock()
 	defer harness.mu.Unlock()
 	for i, id := range jobIDs {
-		resCount, resStatuses := tb03CountResults(t, database, id)
+		resCount, resStatuses := roundsCountResults(t, database, id)
 		if resCount != 1 || resStatuses[0] != "complete" {
 			t.Fatalf("job[%d] %s results=%v, want 1 complete", i, id, resStatuses)
 		}
@@ -1117,7 +1117,7 @@ func TestWEATB03_W11_01_OutcomeDeliveryParentProjectionAndIdempotentWakes(t *tes
 	}
 
 	// Explicit context.Canceled failure projects failure + proof without waking the coordinator.
-	cancelJobID := tb03EnqueueTask(t, q, api.WorkerTask{Brief: "explicit cancel no wake"})
+	cancelJobID := roundsEnqueueTask(t, q, api.WorkerTask{Brief: "explicit cancel no wake"})
 	harness.mu.Unlock()
 	testutil.FailErr(t, "OnWorkerFailed canceled", bridge.OnWorkerFailed(t.Context(), cancelJobID, context.Canceled))
 	harness.mu.Lock()
