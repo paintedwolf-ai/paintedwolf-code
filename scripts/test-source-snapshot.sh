@@ -179,39 +179,51 @@ preserve_fixture_refreshes() {
 # Slots are keyed by the repository, so every worktree of one repository shares them.
 slot_path() {
   local common key
-  common="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)"
-  key="$(python3 "$TEST_RUN_LEASE_HELPER" path-key "$common")"
+  common="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)" || return 2
+  key="$(python3 "$TEST_RUN_LEASE_HELPER" path-key "$common")" || return 2
   printf '%s/%s-%s\n' "$SNAPSHOT_PARENT" "$key" "$1"
 }
 
+snapshot_slot_state() {
+  python3 "$TEST_RUN_LEASE_HELPER" "$1" "$ROOT" "$SNAPSHOT_DIR" 7 "${2:-}"
+}
+
 acquire_snapshot_slot() {
-  local slot=0 status
+  local slot=0 status state
   mkdir -p "$SNAPSHOT_PARENT"
   while :; do
     SNAPSHOT_DIR="$(slot_path "$slot")"
     SNAPSHOT_LEASE="${SNAPSHOT_DIR}.lock"
-    exec 7>"$SNAPSHOT_LEASE"
+    slot=$((slot + 1))
+    [[ ! -L "$SNAPSHOT_LEASE" && ( ! -e "$SNAPSHOT_LEASE" || -f "$SNAPSHOT_LEASE" ) ]] || continue
+    exec 7>>"$SNAPSHOT_LEASE"
     if python3 "$TEST_RUN_LEASE_HELPER" try-lock 7; then
-      break
+      # A free lease can still belong to an interrupted Git worktree add.
+      # Never unlock a registration or delete an unrecognized directory.
+      state="$(snapshot_slot_state snapshot-state)"
+      case "$state" in
+        vacant) return 0 ;;
+        owned)
+          git -C "$ROOT" worktree remove "$SNAPSHOT_DIR"
+          return 0
+          ;;
+        occupied) ;;
+        *) return 2 ;;
+      esac
     else
       status=$?
-      [[ "$status" == 1 ]] || return "$status"
+      [[ "$status" == 75 ]] || return "$status" # EX_TEMPFAIL means an active lease
     fi
     exec 7>&-
-    slot=$((slot + 1))
   done
-  # An unused slot can retain a worktree from an interrupted supervisor, or a
-  # checkout whose registration a worktree prune already dropped.
-  if [[ -e "$SNAPSHOT_DIR" ]]; then
-    git -C "$ROOT" worktree remove --force "$SNAPSHOT_DIR" 2>/dev/null || rm -rf "$SNAPSHOT_DIR"
-  fi
 }
 
 cleanup_snapshot() {
   exec 7>&-
-  exec 7>"$SNAPSHOT_LEASE"
-  # Descendant leases protect the source tree until they close.
-  if python3 "$TEST_RUN_LEASE_HELPER" try-lock 7; then
+  exec 7>>"$SNAPSHOT_LEASE"
+  # Descendants retain their lease. Only this live supervisor can discard
+  # test-created outputs. Later orphan recovery requires a clean worktree.
+  if python3 "$TEST_RUN_LEASE_HELPER" try-lock 7 && [[ "$(snapshot_slot_state snapshot-cleanup "$SNAPSHOT_OWNER")" == owned ]]; then
     git -C "$ROOT" worktree remove --force "$SNAPSHOT_DIR" >/dev/null 2>&1 || true
   fi
   exec 7>&- 8>&- 9>&-
@@ -226,10 +238,11 @@ run_commit() {
   [[ $# -gt 0 ]] || usage
   git -C "$ROOT" cat-file -e "${commit}^{commit}"
   acquire_snapshot_slot
-  trap cleanup_snapshot EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  git -C "$ROOT" worktree add --quiet --detach --force "$SNAPSHOT_DIR" "$commit"
+  git -C "$ROOT" worktree add --quiet --detach "$SNAPSHOT_DIR" "$commit"
+  SNAPSHOT_OWNER="$(snapshot_slot_state snapshot-claim)"
+  trap cleanup_snapshot EXIT
   test_run_create_isolation "snapshot-cache"
   # Lint diagnostics record absolute positions, so they belong to the slot and outlive the run.
   PW_TEST_CHECKOUT_CACHE="$(bash "$ROOT/scripts/checkout-cache-dir.sh" "$SNAPSHOT_DIR")"

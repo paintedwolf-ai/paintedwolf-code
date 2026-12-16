@@ -1,7 +1,9 @@
 """Source snapshots: slots, caches, collection locks, leases and fixture write-back."""
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -48,11 +50,36 @@ class SourceSnapshotTests(unittest.TestCase):
         argv = ["bash", str(self.repo / "scripts" / "test-source-snapshot.sh"), "run-commit", self.commit, "--", *command]
         return subprocess.run(argv, env={**self.env, **(env or {})}, capture_output=True, text=True, **options)
 
-    def started(self, *command):
-        argv = ["bash", str(self.repo / "scripts" / "test-source-snapshot.sh"), "run-commit", self.commit, "--", *command]
-        process = subprocess.Popen(argv, env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-        self.addCleanup(lambda: process.poll() is None and (process.kill(), process.wait()))
-        return process
+    @contextmanager
+    def held_snapshot(self, *, interrupt=False):
+        # Pipes signal startup and release. EOF reports early exit without
+        # waiting for a FIFO peer; the run's backstop ends a real hang.
+        argv = ["bash", str(self.repo / "scripts" / "test-source-snapshot.sh"), "run-commit", self.commit,
+                "--", "bash", "-c", 'pwd; read -r line']
+        with subprocess.Popen(argv, env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, start_new_session=True, text=True) as process:
+            try:
+                announcement = os.read(process.stdout.fileno(), 65536).decode().strip()
+                if not announcement:
+                    _, errors = process.communicate()
+                    self.fail(f"snapshot exited before startup: {errors}")
+                if interrupt:
+                    process.kill()
+                    process.wait()
+                try:
+                    yield Path(announcement)
+                finally:
+                    _, errors = process.communicate(input="release\n")
+                self.assertEqual(process.returncode, -signal.SIGKILL if interrupt else 0, errors)
+            finally:
+                # A failed setup can leave the child holding the lease even
+                # after the interrupted supervisor exits.
+                if process.poll() is None or not process.stdout.closed:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait()
 
     def fifo(self, name):
         path = self.work / name
@@ -165,22 +192,100 @@ test_run_prune_abandoned
         self.assertFalse(Path((self.work / "cache").read_text().strip()).exists())
 
     def test_concurrent_runs_take_separate_slots_and_reuse_them(self):
-        started, release = self.fifo("started"), self.fifo("release")
-        first = self.started("bash", "-c", 'printf "%s" "$PWD" > "$1/started"; read -r line < "$1/release"',
-                             "slot-test", str(self.work))
-        with started.open() as announcement:
-            first_path = announcement.read()
-        self.assertTrue((Path(first_path) / "value.go").is_file())
-        second = self.snapshot("pwd")
-        self.assertEqual(second.returncode, 0, second.stderr)
-        self.assertNotEqual(second.stdout.strip(), first_path)
-        with release.open("w") as releasing:
-            releasing.write("release\n")
-        _, errors = first.communicate()
-        self.assertEqual(first.returncode, 0, errors)
+        with self.held_snapshot() as first_path:
+            self.assertTrue((first_path / "value.go").is_file())
+            second = self.snapshot("pwd")
+            self.assertEqual(second.returncode, 0, second.stderr)
+            self.assertNotEqual(Path(second.stdout.strip()), first_path)
         reused = self.snapshot("pwd")
         self.assertEqual(reused.returncode, 0, reused.stderr)
-        self.assertEqual(reused.stdout.strip(), first_path)
+        self.assertEqual(Path(reused.stdout.strip()), first_path)
+
+    def test_unleased_slots_preserve_locked_registrations_and_foreign_contents(self):
+        first = Path(self.snapshot("pwd", check=True).stdout.strip())
+        self.assertFalse(first.exists())
+        git(self.repo, "worktree", "add", "--detach", "--lock", "--reason", "initializing", str(first), self.commit)
+        shutil.rmtree(first)
+        second = first.with_name(first.name.removesuffix("-0") + "-1")
+        second.mkdir()
+        sentinel = second / "user-content"
+        sentinel.write_text("keep")
+        third = second.with_name(second.name.removesuffix("-1") + "-2")
+        git(self.repo, "worktree", "add", "--detach", str(third), self.commit)
+        (third / "value.go").write_text("uncommitted")
+        before = git(self.repo, "worktree", "list", "--porcelain")
+        result = self.snapshot("pwd")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        selected = Path(result.stdout.strip())
+        self.assertNotIn(selected, (first, second, third))
+        self.assertFalse(selected.exists())
+        self.assertFalse(first.exists())
+        self.assertEqual(sentinel.read_text(), "keep")
+        self.assertEqual((third / "value.go").read_text(), "uncommitted")
+        self.assertEqual(git(self.repo, "worktree", "list", "--porcelain"), before)
+
+    def test_abandoned_slot_waits_for_descendants_then_reclaims_only_clean_snapshots(self):
+        for case in ("clean", "edited", "untracked", "locked", "replaced", "managed", "redirected"):
+            with self.subTest(case=case):
+                if case == "managed":
+                    host = self.repo / "lycaon-den"
+                    (host / "src-tauri").mkdir(parents=True)
+                    (host / "src-tauri" / "Cargo.toml").touch()
+                    self.commit_all("host")
+                    (host / "node_modules").mkdir()
+                    (host / "src-tauri" / "binaries").mkdir()
+                with self.held_snapshot(interrupt=True) as path:
+                    other = self.snapshot("pwd", check=True)
+                    self.assertNotEqual(Path(other.stdout.strip()), path)
+                    self.assertTrue((path / "value.go").is_file())
+                if case in ("managed", "redirected"):
+                    self.assertTrue((path / "lycaon-den" / "node_modules").is_symlink())
+                    link = path / "lycaon-den" / "src-tauri" / "binaries"
+                    self.assertTrue(link.is_symlink())
+                    if case == "redirected":
+                        link.unlink()
+                        link.symlink_to(self.work)
+                if case == "edited":
+                    (path / "value.go").write_text("modified")
+                elif case == "untracked":
+                    (path / "notes").write_text("user")
+                elif case == "locked":
+                    git(self.repo, "worktree", "lock", str(path))
+                elif case == "replaced":
+                    git(self.repo, "worktree", "remove", str(path))
+                    git(self.repo, "worktree", "add", "--detach", str(path), self.commit)
+                result = self.snapshot("pwd", check=True)
+                selected = Path(result.stdout.strip())
+                self.assertFalse(selected.exists())
+                if case in ("clean", "managed"):
+                    self.assertEqual(path, selected)
+                    self.assertFalse(path.exists())
+                else:
+                    self.assertNotEqual(path, selected)
+                    self.assertTrue((path / "value.go").is_file())
+                    if case == "edited":
+                        self.assertEqual((path / "value.go").read_text(), "modified")
+                    elif case == "untracked":
+                        self.assertEqual((path / "notes").read_text(), "user")
+                    elif case == "redirected":
+                        self.assertEqual(link.readlink(), self.work)
+                        self.assertTrue((path / "lycaon-den" / "node_modules").is_symlink())
+
+    def test_failed_snapshot_inspection_terminates_before_worktree_creation(self):
+        wrapper = self.work / "git"
+        wrapper.write_text("""#!/bin/sh
+if [ "$3 $4" = "worktree list" ]; then
+    echo "inspection failed" >&2
+    exit 19
+fi
+exec "$REAL_GIT" "$@"
+""")
+        wrapper.chmod(0o755)
+        result = self.snapshot("pwd", env={"REAL_GIT": shutil.which("git"),
+                                          "PATH": str(self.work) + os.pathsep + self.env["PATH"]})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stderr.count("inspection failed"), 1)
+        self.assertEqual(git(self.repo, "worktree", "list", "--porcelain").count("worktree "), 1)
 
     def test_fixture_refresh_copies_back_only_its_own_paths(self):
         golden = Path("lycaon/internal/report/testdata/golden")
