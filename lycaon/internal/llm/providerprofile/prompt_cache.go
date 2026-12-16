@@ -239,19 +239,19 @@ type PromptCacheRule struct {
 	// Profiles lists the prompt_cache_profiles names the rule refines.
 	Profiles []string `yaml:"profiles"`
 	// Exact matches full model IDs before namespace stripping.
-	Exact []string `yaml:"exact,omitempty"`
+	Exact modelinfo.DeviceSelector `yaml:"exact,omitempty"`
 	// Models also matches namespace-stripped IDs.
 	Models []string `yaml:"models,omitempty"`
 	// Prefixes lists case-insensitive model ID prefixes.
 	Prefixes []string `yaml:"prefixes,omitempty"`
 	// LegacyMatch identifies unsupported substring rules in device settings.
-	LegacyMatch   modelinfo.DeviceSubstring `yaml:"match,omitempty"`
-	Mode          *PromptCacheStyle         `yaml:"mode,omitempty"`
-	Marker        *PromptCacheMarker        `yaml:"marker,omitempty"`
-	RequestMarker *bool                     `yaml:"request_marker,omitempty"`
-	Retention     *string                   `yaml:"retention,omitempty"`
-	Lifetime      *PromptCacheLifetime      `yaml:"lifetime,omitempty"`
-	ColdAfter     *CacheDuration            `yaml:"cold_after,omitempty"`
+	LegacyMatch   modelinfo.DeviceSelector `yaml:"match,omitempty"`
+	Mode          *PromptCacheStyle        `yaml:"mode,omitempty"`
+	Marker        *PromptCacheMarker       `yaml:"marker,omitempty"`
+	RequestMarker *bool                    `yaml:"request_marker,omitempty"`
+	Retention     *string                  `yaml:"retention,omitempty"`
+	Lifetime      *PromptCacheLifetime     `yaml:"lifetime,omitempty"`
+	ColdAfter     *CacheDuration           `yaml:"cold_after,omitempty"`
 }
 
 func (r PromptCacheRule) apply(p PromptCachePolicy) PromptCachePolicy {

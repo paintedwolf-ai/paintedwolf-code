@@ -206,6 +206,9 @@ func decodeProviderConfig(data []byte) (ProviderConfig, error) {
 	if err := decoder.Decode(&cfg); err != nil {
 		return ProviderConfig{}, err
 	}
+	if err := cfg.preserveSelectorKeys(data); err != nil {
+		return ProviderConfig{}, err
+	}
 	for i := range cfg.Providers {
 		provider := &cfg.Providers[i]
 		rawNS := strings.TrimSpace(string(provider.ModelIDNamespace))

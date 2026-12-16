@@ -17,7 +17,8 @@ describe("ProvidersPanel configured actions", () => {
     const device = createSettingsStore();
     const settingsStore = createSettingsStore(undefined, device);
     const warnings = Object.values(MODEL_RULE_TABLE).map((table, index) => ({
-      table, index, reason: MODEL_RULE_WARNING_REASON.UNSUPPORTED_SUBSTRING,
+      table, index, reason: table === MODEL_RULE_TABLE.MODEL_PROMPT_CACHE
+        ? MODEL_RULE_WARNING_REASON.EMPTY_EXACT : MODEL_RULE_WARNING_REASON.UNSUPPORTED_SUBSTRING,
     }));
     const client = { listProviderKinds: vi.fn().mockResolvedValue(kinds) };
     render(() => <ProvidersPanel client={client as never} settingsStore={settingsStore}

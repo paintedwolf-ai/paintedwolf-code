@@ -141,7 +141,7 @@ type ThinkingRule struct {
 	// Prefixes is a list of case-insensitive model ID prefixes.
 	Prefixes []string `yaml:"prefixes,omitempty"`
 	// LegacyMatch identifies unsupported substring rules in device settings.
-	LegacyMatch DeviceSubstring `yaml:"match,omitempty"`
+	LegacyMatch DeviceSelector `yaml:"match,omitempty"`
 	// Style names a ThinkStyle constant value.
 	Style string `yaml:"style"`
 	// ContinuationPolicy names a ContinuationPolicy constant value.

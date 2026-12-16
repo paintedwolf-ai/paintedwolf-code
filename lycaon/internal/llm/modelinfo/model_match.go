@@ -180,11 +180,10 @@ func namespaceLookupCandidatesWith(namespaces []providerkind.ModelIDNamespace, m
 	return candidates
 }
 
-// DeviceSubstring preserves an unsupported selector during unrelated provider edits.
-type DeviceSubstring []string
+// DeviceSelector preserves explicitly empty device selectors on save.
+type DeviceSelector []string
 
-// IsZero keeps an explicitly empty match list from becoming an active rule on save.
-func (s DeviceSubstring) IsZero() bool { return s == nil }
+func (s DeviceSelector) IsZero() bool { return s == nil }
 
 // ModelIDRuleSpec declares selectors and their validation scope.
 type ModelIDRuleSpec struct {

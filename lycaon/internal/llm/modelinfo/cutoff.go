@@ -16,7 +16,7 @@ type CutoffRule struct {
 	// Prefixes is a list of case-insensitive model ID prefixes.
 	Prefixes []string `yaml:"prefixes,omitempty"`
 	// LegacyMatch identifies unsupported substring rules in device settings.
-	LegacyMatch DeviceSubstring `yaml:"match,omitempty"`
+	LegacyMatch DeviceSelector `yaml:"match,omitempty"`
 	// Cutoff is the approximate end of the family's training data, "YYYY-MM".
 	Cutoff string `yaml:"cutoff"`
 }

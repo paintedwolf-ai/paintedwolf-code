@@ -4,3 +4,5 @@ go_const_prefix: ModelRuleWarningReason
 values:
   - id: unsupported_substring
     comment: Replace the substring selector with explicit model IDs or prefixes.
+  - id: empty_exact
+    comment: List full model IDs in exact or remove the empty selector.

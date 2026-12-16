@@ -82,6 +82,9 @@ model_thinking:
   - match: []
     models: ["otherwise-active"]
     style: none
+  - match: null
+    models: ["null-match"]
+    style: none
   - models: ["kept-local-model"]
     style: boolean_think
 model_cutoff:
@@ -90,12 +93,23 @@ model_cutoff:
     cutoff: "2025-01"
   - match: ["substring"]
     cutoff: "2025-01"
+  - match: null
+    models: ["null-cutoff"]
+    cutoff: "2025-01"
   - models: ["kept-cutoff-model"]
     cutoff: "2026-02"
 model_prompt_cache:
   - profiles: [openai]
     match: ["legacy-cache"]
     exact: ["legacy-cache"]
+    mode: none
+  - profiles: [openai]
+    match: null
+    exact: ["null-substring"]
+    mode: none
+  - profiles: [openai]
+    exact: null
+    prefixes: ["null-cache"]
     mode: none
   - profiles: [openai]
     exact: [" Kept-Cache-Model "]
@@ -108,9 +122,13 @@ model_prompt_cache:
 	want := []api.ModelRuleWarning{
 		{Table: api.ModelRuleTableModelThinking, Index: 1, Reason: api.ModelRuleWarningReasonUnsupportedSubstring},
 		{Table: api.ModelRuleTableModelThinking, Index: 2, Reason: api.ModelRuleWarningReasonUnsupportedSubstring},
+		{Table: api.ModelRuleTableModelThinking, Index: 3, Reason: api.ModelRuleWarningReasonUnsupportedSubstring},
 		{Table: api.ModelRuleTableModelCutoff, Index: 0, Reason: api.ModelRuleWarningReasonUnsupportedSubstring},
 		{Table: api.ModelRuleTableModelCutoff, Index: 1, Reason: api.ModelRuleWarningReasonUnsupportedSubstring},
+		{Table: api.ModelRuleTableModelCutoff, Index: 2, Reason: api.ModelRuleWarningReasonUnsupportedSubstring},
 		{Table: api.ModelRuleTableModelPromptCache, Index: 0, Reason: api.ModelRuleWarningReasonUnsupportedSubstring},
+		{Table: api.ModelRuleTableModelPromptCache, Index: 1, Reason: api.ModelRuleWarningReasonUnsupportedSubstring},
+		{Table: api.ModelRuleTableModelPromptCache, Index: 2, Reason: api.ModelRuleWarningReasonEmptyExact},
 	}
 	if got := cat.currentState().modelRuleWarnings; !slices.Equal(got, want) {
 		t.Fatalf("rule warnings %+v, want %+v", got, want)
@@ -149,10 +167,24 @@ model_prompt_cache:
 	if got := openaiPolicy.ForModel("kept-cache-model"); got.Mode != providerprofile.PromptCacheNone {
 		t.Fatalf("kept local prompt cache rule = %+v, want none", got)
 	}
+	checkSkipped := func() {
+		t.Helper()
+		rules := cat.currentState().rules
+		if _, ok := rules.MatchThinkingRuleFor(providerkind.ModelIDNamespaceNone, "null-match"); ok || rules.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "null-cutoff") != "" {
+			t.Fatal("null match activated a different model selector")
+		}
+		for _, id := range []string{"null-substring", "null-cache-v2"} {
+			if got := rules.PromptCacheForModel(openaiPolicy, id); got.Mode != providerprofile.PromptCacheAutomaticPrefix {
+				t.Errorf("inactive cache selector changed policy for %s", id)
+			}
+		}
+	}
+	checkSkipped()
 	if removed, err := cat.Remove("custom-local"); err != nil || !removed {
 		t.Fatalf("remove local provider: removed=%v, error=%v", removed, err)
 	}
 	testutil.FailErr(t, "reload after provider edit", cat.Reload())
+	checkSkipped()
 	if first, ok := cat.currentState().rules.MatchThinkingRuleFor(providerkind.ModelIDNamespaceNone, "first-local-model"); !ok || first.Style != string(modelinfo.ThinkStyleNone) {
 		t.Fatal("edit lost selector before the skipped rule")
 	}
@@ -185,9 +217,11 @@ func TestLocalModelRulesDoNotRelaxOtherSelectorValidation(t *testing.T) {
 			writeProvidersLocal(t, path, []byte(valid))
 			_, err := NewProviderCatalogAt(path)
 			testutil.FailErr(t, "load supported settings", err)
-			writeProvidersLocal(t, path, []byte(valid+"    exact: [example]\n"))
-			if _, err := NewProviderCatalogAt(path); err == nil {
-				t.Errorf("unsupported exact selector accepted in %s", table)
+			for _, value := range []string{"[example]", "null"} {
+				writeProvidersLocal(t, path, []byte(valid+"    exact: "+value+"\n"))
+				if _, err := NewProviderCatalogAt(path); err == nil {
+					t.Errorf("unsupported exact selector %s accepted in %s", value, table)
+				}
 			}
 		}
 	}
@@ -205,12 +239,14 @@ func TestShippedModelSelectorsMustBeDeclared(t *testing.T) {
 			_, err := LoadProviderConfig()
 			testutil.FailErr(t, "load declared shipped rule", err)
 			for _, key := range []string{"match", "exact"} {
-				t.Run(key, func(t *testing.T) {
-					stageShipProviders(t, base+"    "+key+": [unsupported]\n")
-					if _, err := LoadProviderConfig(); err == nil {
-						t.Fatal("shipped catalog accepted a device-only selector")
-					}
-				})
+				for _, value := range []string{"[unsupported]", "null", "[]"} {
+					t.Run(key+value, func(t *testing.T) {
+						stageShipProviders(t, base+"    "+key+": "+value+"\n")
+						if _, err := LoadProviderConfig(); err == nil {
+							t.Fatal("shipped catalog accepted a device-only selector")
+						}
+					})
+				}
 			}
 		})
 	}

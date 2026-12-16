@@ -70,7 +70,7 @@ Reasoning belongs to the producing output and its exact provider instance and mo
 
 The `model_thinking`, `model_cutoff` and `model_prompt_cache` tables select reasoning controls, knowledge dates and cache policy. `models` checks full IDs first, then aliases declared by the provider kind’s `model_id_namespace`. The cache table also supports `exact` for full IDs only. Matching ignores case and surrounding whitespace. The longest matching `prefixes` entry wins if no ID matches. These settings grant no tool or filesystem authority.
 
-In `providers.local.yaml`, a substring `match` disables the entire rule. Replace it with explicit IDs or prefixes after checking which models they cover.
+AI Providers identifies skipped rules by table and position in `providers.local.yaml`. A substring `match` or an empty `exact` disables the entire rule. Replace the selector with explicit IDs or prefixes after checking which models they cover.
 
 ### Prompt cache policy
 
