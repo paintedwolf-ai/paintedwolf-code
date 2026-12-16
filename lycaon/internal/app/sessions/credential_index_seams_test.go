@@ -19,19 +19,17 @@ func withCallID(ctx context.Context, callID string) context.Context {
 	return observability.WithCallIdentity(ctx, id)
 }
 
-// stepLog collects settled step records from the index's step sink and still
+// stepLog observes settled step records at the index's step sink, which still
 // emits each through the production sink.
 type stepLog struct {
-	mu   sync.Mutex
-	recs []credentialStepRecord
-	on   func(credentialStepRecord)
+	mu sync.Mutex
+	on func(credentialStepRecord)
 }
 
 func recordSteps(idx *credentialIndex) *stepLog {
 	l := &stepLog{}
 	idx.steps = func(ctx context.Context, rec credentialStepRecord) {
 		l.mu.Lock()
-		l.recs = append(l.recs, rec)
 		on := l.on
 		l.mu.Unlock()
 		logCredentialStep(ctx, rec)
@@ -47,27 +45,6 @@ func (l *stepLog) onRecord(fn func(credentialStepRecord)) {
 	l.mu.Lock()
 	l.on = fn
 	l.mu.Unlock()
-}
-
-func (l *stepLog) snapshot() []credentialStepRecord {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return append([]credentialStepRecord(nil), l.recs...)
-}
-
-func (l *stepLog) await(t *testing.T, step string, match func(credentialStepRecord) bool) credentialStepRecord {
-	t.Helper()
-	var found credentialStepRecord
-	testutil.WaitFor(t, step, func() bool {
-		for _, rec := range l.snapshot() {
-			if match(rec) {
-				found = rec
-				return true
-			}
-		}
-		return false
-	})
-	return found
 }
 
 type phaseHook struct {
