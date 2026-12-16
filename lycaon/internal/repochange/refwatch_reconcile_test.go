@@ -152,8 +152,8 @@ func checkRefTrace(t *testing.T, name string, kind Kind, delivery string, replay
 	}))
 	path := filepath.Join(f.gitDir, name)
 	previous, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		t.Fatal(err)
+	if !errors.Is(err, os.ErrNotExist) {
+		testutil.FailErr(t, "read starting ref", err)
 	}
 	a, b := strings.Repeat("b", 40)+"\n", strings.Repeat("c", 40)+"\n"
 	contents := []string{a, a, b, a}
