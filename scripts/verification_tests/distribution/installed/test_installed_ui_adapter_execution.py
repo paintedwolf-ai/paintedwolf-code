@@ -2120,7 +2120,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
     def test_provider_for_endpoint_litellm_requires_verified_credential_and_keyed_metadata(self):
         from contextlib import nullcontext
         with tempfile.TemporaryDirectory() as tmp:
-            prof = Path(tmp)
+            prof = Path(tmp).resolve(strict=True)
             app = MagicMock()
             yaml_path = prof / 'providers.local.yaml'
             # Missing credential: requires_api_key=true without observed auth must NOT report credential_present=True.

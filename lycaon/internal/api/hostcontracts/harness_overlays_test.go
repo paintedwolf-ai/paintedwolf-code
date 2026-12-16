@@ -37,12 +37,13 @@ func TestHarnessPreparesOverlaysThroughAuthenticatedApplicationRoute(t *testing.
 	sessions := store.NewSQL(database)
 	parent, err := sessions.Sessions.Create(t.Context(), wire.CreateSessionRequest{WorkspaceRootID: attached.Roots[0].ID}, attached.ID)
 	testutil.FailErr(t, "create session", err)
-	queue := worker.NewSQLServices(database, 2).Queue
+	services := worker.NewSQLServices(database, 2)
+	queue := services.Queue
 	ledger := sourceledger.New(database, filepath.Join(testbaseline.DataDir(t, database), "source-content"), sourceledger.Timing{})
 	queue.Branches.SetBaselineStore(ledger.Baselines)
 	queue.Branches.SetProjectStore(projects)
 	queue.Branches.SetWorkerWorkspaceManager(workspace.NewManager(filepath.Join(testbaseline.DataDir(t, database), "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{}))
-	server := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: sessions, Projects: projects}, Workflow: hostapi.WorkflowDependencies{Workers: queue}}), nil, hostapi.TestAPIToken)
+	server := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: sessions, Projects: projects}, Workflow: hostapi.WorkflowDependencies{Workers: queue, Tasks: services.Tasks}}), nil, hostapi.TestAPIToken)
 	payload, err := json.Marshal(harnessfixture.Request{SessionID: parent.ID, Setup: harnessfixture.Setup{Overlays: []harnessfixture.Overlay{
 		{Label: "one", Files: map[string]string{"app.py": "value = 1\n"}},
 		{Label: "two", Files: map[string]string{"app.py": "value = 2\n"}},
@@ -62,7 +63,7 @@ func TestHarnessPreparesOverlaysThroughAuthenticatedApplicationRoute(t *testing.
 		t.Fatalf("prepared overlays: %+v", evidence)
 	}
 	for _, overlay := range evidence.Overlays {
-		task, ok := queue.Get(overlay.JobID)
+		task, ok := services.Tasks.Get(overlay.JobID)
 		if !ok || task.ParentSessionID != parent.ID || task.MergeStatus != wire.WorkerMergeStatusPending {
 			t.Fatalf("application overlay: %+v", task)
 		}

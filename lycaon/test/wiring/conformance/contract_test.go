@@ -62,6 +62,28 @@ var baseContractCases = []contractCase{
 		Stdout: "FIRST\nSECOND\n",
 		Files:  map[string]string{"sub/a.txt": "FIRST\nSECOND\n"},
 	},
+	// The root's protected operand is a native session resource. The stock
+	// SQLite corpus owns stream parity, these cases own full catalog dispatch.
+	{
+		Case: commandconformance.Case{
+			ID:          "query-sqlite-list",
+			Description: "A bound read-only request accepts stdin and handles header, delimiter and null rendering together.",
+			Commands:    []string{"printf", "sqlite3"},
+			Forms:       []string{"sqlite3:-batch", "sqlite3:-bail", "sqlite3:-readonly", "sqlite3:-header", "sqlite3:-list", "sqlite3:-separator", "sqlite3:-nullvalue"},
+			Program:     `printf 'SELECT 42 AS value, NULL AS blank;\n' | sqlite3 -batch -bail -readonly -list -header -separator : -nullvalue NA "$db"/*.db`,
+		},
+		Stdout: "value:blank\n42:NA\n",
+	},
+	{
+		Case: commandconformance.Case{
+			ID:          "query-sqlite-formats",
+			Description: "Successive protected reads select independent output formats without inheriting flags.",
+			Commands:    []string{"sqlite3"},
+			Forms:       []string{"sqlite3:-csv", "sqlite3:-noheader", "sqlite3:-json", "sqlite3:-line", "sqlite3:-column"},
+			Program:     `sqlite3 -csv -noheader "$db"/*.db "SELECT 'a,b',2" && sqlite3 -json "$db"/*.db "SELECT 3 AS n" && sqlite3 -line "$db"/*.db "SELECT 4 AS n" && sqlite3 -column -noheader "$db"/*.db "SELECT 5,6"`,
+		},
+		Stdout: "\"a,b\",2\r\n[{\"n\":3}]\nn: 4\n5  6\n",
+	},
 	{
 		Case: commandconformance.Case{
 			ID:          "query-jq-same-file-transform",
@@ -88,39 +110,6 @@ var baseContractCases = []contractCase{
 	},
 	{
 		Case: commandconformance.Case{
-			ID:          "inspect-file-builtins",
-			Description: "The outline and summarize built-ins return typed results.",
-			Commands:    []string{"outline", "summarize"},
-			Forms:       []string{"outline:--path", "summarize:--path", "summarize:--focus", "summarize:--cursor"},
-			Program:     `outline --path code.go; summarize --path code.go --focus Alpha`,
-		},
-		Validate: verifyInspectFileOutputs,
-	},
-	{
-		// Each map repeats the workspace's absolute path, so the two maps are a
-		// program of their own: together with the file results they can pass
-		// the session's inline result size where that path is long.
-		Case: commandconformance.Case{
-			ID:          "inspect-tree-builtins",
-			Description: "The repo-map and survey-repo built-ins return typed results.",
-			Commands:    []string{"repo-map", "survey-repo"},
-			Forms:       []string{"repo-map:--path", "repo-map:--depth"},
-			Program:     `repo-map --path . --depth 2; survey-repo --path . --depth 1`,
-		},
-		Validate: verifyInspectTreeOutputs,
-	},
-	{
-		Case: commandconformance.Case{
-			ID:          "inspect-domain-tool-arguments",
-			Description: "Forms the summarize and survey_repo tools rely on return typed results.",
-			Commands:    []string{"repo-map", "summarize"},
-			Forms:       []string{"repo-map:--bundle", "summarize:--pattern", "summarize:--content"},
-			Program:     `repo-map --path . --bundle layout_overview; summarize --path code.go --pattern Alpha --focus Alpha; summarize --content 'Alpha beta' --focus Alpha`,
-		},
-		Validate: verifyDomainToolArguments,
-	},
-	{
-		Case: commandconformance.Case{
 			ID:          "paths-native-path-conversion",
 			Description: "native_path converts a path with and without -0.",
 			Commands:    []string{"native_path"},
@@ -132,15 +121,12 @@ var baseContractCases = []contractCase{
 	{
 		Case: commandconformance.Case{
 			ID:          "mutation-domain-builtins",
-			Description: "The edit, replace-lines, code-rewrite and jq-edit built-ins change files.",
-			Commands:    []string{"edit", "replace-lines", "code-rewrite", "jq-edit"},
+			Description: "The sed -i, tee, and yq -i built-ins change files.",
+			Commands:    []string{"sed", "tee", "yq"},
 			Forms: []string{
-				"edit:--path", "edit:--old-string", "edit:--new-string", "edit:--replace-all",
-				"replace-lines:--path", "replace-lines:--start", "replace-lines:--end", "replace-lines:--content",
-				"code-rewrite:--pattern", "code-rewrite:--rewrite", "code-rewrite:--path", "code-rewrite:--recursive", "code-rewrite:--dry-run", "code-rewrite:--lang", "code-rewrite:--syntax-override-reason",
-				"jq-edit:--path", "jq-edit:--query", "jq-edit:--format", "jq-edit:--arg",
+				"sed:-i", "yq:-i", "yq:--arg",
 			},
-			Program: `edit --path sub/a.txt --old-string first --new-string EDITED --replace-all && replace-lines --path sub/b.txt --start 1 --end 1 --content REPLACED && code-rewrite --pattern 'OldName' --rewrite 'NewName' --path sub/nested/deep.go --lang go --syntax-override-reason fixture --dry-run >/dev/null && jq-edit --path config.json --query '.enabled = ($on == "yes")' --format json --arg on yes`,
+			Program: `sed -i 's/first/EDITED/g' sub/a.txt && printf 'REPLACED\nthird\n' | tee sub/b.txt >/dev/null && yq -i --arg on yes '.enabled = ($on == "yes")' config.json`,
 			Tracked: []string{"sub/a.txt", "sub/b.txt", "config.json"},
 		},
 		ReadBefore: []string{"sub/a.txt", "sub/b.txt", "config.json"},

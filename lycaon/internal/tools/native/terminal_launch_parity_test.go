@@ -135,7 +135,7 @@ fi
 	}
 	_, err = registry.Run(t.Context(), terminal.SendToolName, map[string]any{"id": opened.ID, "input": "interactive{Enter}"}, tc)
 	testutil.FailErr(t, "send terminal input", err)
-	_, err = registry.Run(t.Context(), terminal.ReadToolName, map[string]any{"id": opened.ID, "idle_ms": 100.0, "timeout_ms": 2000.0}, tc)
+	_, err = terminal.ReadHandler(f.Background)(t.Context(), map[string]any{"id": opened.ID, "idle_ms": 100.0, "timeout_ms": 2000.0}, tc)
 	testutil.FailErr(t, "observe terminal completion", err)
 	body, err := os.ReadFile(filepath.Join(f.Dir, "sent.txt"))
 	testutil.FailErr(t, "terminal received input", err)

@@ -99,18 +99,18 @@ func (r *trackedInputReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (d *ProgramDispatcher) wrapOutputPublication(pub commandprogram.OutputPublication, paths *projectpaths.ProgramPaths) commandprogram.OutputPublication {
-	if pub == nil || d == nil || d.run == nil {
+func (p *programPublication) wrapOutput(pub commandprogram.OutputPublication, paths *projectpaths.ProgramPaths) commandprogram.OutputPublication {
+	if pub == nil || p == nil || p.run == nil {
 		return pub
 	}
-	return &trackedOutputPublication{inner: pub, paths: paths, run: d.run}
+	return &trackedOutputPublication{inner: pub, paths: paths, run: p.run}
 }
 
-func (d *ProgramDispatcher) wrapInputRedirection(in commandprogram.InputRedirection, paths *projectpaths.ProgramPaths) commandprogram.InputRedirection {
-	if in == nil || d == nil || d.run == nil {
+func (p *programPublication) wrapInput(in commandprogram.InputRedirection, paths *projectpaths.ProgramPaths) commandprogram.InputRedirection {
+	if in == nil || p == nil || p.run == nil {
 		return in
 	}
-	return &trackedInputRedirection{inner: in, paths: paths, run: d.run}
+	return &trackedInputRedirection{inner: in, paths: paths, run: p.run}
 }
 
 func classifyOutputStream(w io.Writer) outputStreamClass {
@@ -156,6 +156,20 @@ func (c countingMappedWriter) RecordSourceMapping(mapping toolcontract.StreamSou
 }
 
 // countProducerStream returns the producer's writer over sink and its count.
+func (w *countingStreamWriter) NegotiateTypedProducer(ctx context.Context, spec commandprogram.TypedPipeProducerSpec) (*commandprogram.TypedPipeSender, bool) {
+	if w == nil || w.w == nil {
+		return nil, false
+	}
+	if prod, ok := w.w.(commandprogram.TypedPipeProducer); ok {
+		return prod.NegotiateTypedProducer(ctx, spec)
+	}
+	return nil, false
+}
+
+func (w countingMappedWriter) NegotiateTypedProducer(ctx context.Context, spec commandprogram.TypedPipeProducerSpec) (*commandprogram.TypedPipeSender, bool) {
+	return w.counter.NegotiateTypedProducer(ctx, spec)
+}
+
 func countProducerStream(sink io.Writer) (io.Writer, *countingStreamWriter) {
 	counter := &countingStreamWriter{w: nonNilWriter(sink)}
 	if mappings, ok := counter.w.(commandprogram.SourceMappingRecorder); ok {
@@ -190,6 +204,18 @@ func newChildStreamView(writer io.Writer) *childStreamView {
 	}
 	ctx, memory := source.MappingAdmission()
 	return &childStreamView{target: source, ctx: ctx, memory: memory}
+}
+
+// NegotiateTypedProducer forwards private-pipe typed stage negotiation to the
+// underlying BytePipe.
+func (v *childStreamView) NegotiateTypedProducer(ctx context.Context, spec commandprogram.TypedPipeProducerSpec) (*commandprogram.TypedPipeSender, bool) {
+	if v == nil || v.target == nil {
+		return nil, false
+	}
+	if prod, ok := v.target.(commandprogram.TypedPipeProducer); ok {
+		return prod.NegotiateTypedProducer(ctx, spec)
+	}
+	return nil, false
 }
 
 // locatedRoot is the stream beneath any child views and counters.

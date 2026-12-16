@@ -14,38 +14,38 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-func (d *ProgramDispatcher) outputAdmission() tools.CommandOutputAdmission {
-	return tools.CommandOutputAdmission{Check: d.checkOutput, Begin: d.beginOutput}
+func (p *programPublication) admission() tools.CommandOutputAdmission {
+	return tools.CommandOutputAdmission{Check: p.checkOutput, Begin: p.beginOutput}
 }
 
-func (d *ProgramDispatcher) checkOutput(ctx context.Context, destination commandprogram.OutputDestination, target tools.CommandOutputTarget) error {
-	definition, ok := d.run.registry.Operation("write")
+func (p *programPublication) checkOutput(ctx context.Context, destination commandprogram.OutputDestination, target tools.CommandOutputTarget) error {
+	definition, ok := p.run.registry.Operation("write")
 	if !ok {
 		return fmt.Errorf("output publication requires write owner")
 	}
-	if err := d.checkOutputProgress(ctx, definition.Operation, destination, target); err != nil {
-		_, err = d.prepareOutput(ctx, destination, target, err)
+	if err := p.checkOutputProgress(ctx, definition.Operation, destination, target); err != nil {
+		_, err = p.prepareOutput(ctx, destination, target, err)
 		return err
 	}
 	return nil
 }
 
-func (d *ProgramDispatcher) checkOutputProgress(ctx context.Context, operation toolcontract.OperationDefinition, destination commandprogram.OutputDestination, target tools.CommandOutputTarget) error {
-	return toolexecution.CheckReachedMutationProgress(ctx, d.run.progress, operation, destination.Invocation, target.AttachedRootID, target.Path)
+func (p *programPublication) checkOutputProgress(ctx context.Context, operation toolcontract.OperationDefinition, destination commandprogram.OutputDestination, target tools.CommandOutputTarget) error {
+	return toolexecution.CheckReachedMutationProgress(ctx, p.run.progress, operation, destination.Invocation, target.AttachedRootID, target.Path)
 }
 
-func (d *ProgramDispatcher) beginOutput(ctx context.Context, destination commandprogram.OutputDestination, target tools.CommandOutputTarget) (tools.CommandOutputWrite, error) {
-	return d.prepareOutput(ctx, destination, target, nil)
+func (p *programPublication) beginOutput(ctx context.Context, destination commandprogram.OutputDestination, target tools.CommandOutputTarget) (tools.CommandOutputWrite, error) {
+	return p.prepareOutput(ctx, destination, target, nil)
 }
 
-func (d *ProgramDispatcher) prepareOutput(ctx context.Context, destination commandprogram.OutputDestination, target tools.CommandOutputTarget, refusal error) (tools.CommandOutputWrite, error) {
-	definition, ok := d.run.registry.Operation("write")
+func (p *programPublication) prepareOutput(ctx context.Context, destination commandprogram.OutputDestination, target tools.CommandOutputTarget, refusal error) (tools.CommandOutputWrite, error) {
+	definition, ok := p.run.registry.Operation("write")
 	if !ok {
 		return tools.CommandOutputWrite{}, fmt.Errorf("output publication requires write owner")
 	}
 	operation := definition.Operation
 	checkProgress := func(ctx context.Context) error {
-		return d.checkOutputProgress(ctx, operation, destination, target)
+		return p.checkOutputProgress(ctx, operation, destination, target)
 	}
 	path := target.Path
 	bound, err := toolcontract.BindPublication(operation, destination.Invocation, toolcontract.RedirectPublication, destination.Redirect.Operator)
@@ -53,7 +53,7 @@ func (d *ProgramDispatcher) prepareOutput(ctx context.Context, destination comma
 		return tools.CommandOutputWrite{}, err
 	}
 	review := commandprogram.ArgvReview{OperationID: operation.Facts().Identity, Command: destination.Redirect.Operator, Operands: []string{path}, Options: []commandprogram.ReviewedOption{}}
-	child, err := d.prepareInvocation(ctx, operation, destination.Invocation, destination.Redirect.Operator+" "+target.DisplayPath, review.Arguments(), nil)
+	child, err := p.children.prepareInvocation(ctx, operation, destination.Invocation, destination.Redirect.Operator+" "+target.DisplayPath, review.Arguments(), nil)
 	if err != nil {
 		return tools.CommandOutputWrite{}, err
 	}
@@ -62,8 +62,11 @@ func (d *ProgramDispatcher) prepareOutput(ctx context.Context, destination comma
 	}
 	if refusal != nil {
 		defer child.release()
-		d.noteOutputRefusal(bound, refusal)
-		return tools.CommandOutputWrite{}, joinSettle(refusal, d.settle(ctx, child, ownerFailure(refusal), false, ""))
+		if typed := toolrejection.OwnerFault(operation.Facts().Identity, operation.Facts().Contract.Owner, refusal); typed != nil {
+			refusal = typed
+		}
+		p.noteRefusal(bound, refusal)
+		return tools.CommandOutputWrite{}, joinSettle(refusal, p.children.settle(ctx, child, ownerFailure(refusal), false, ""))
 	}
 	var once sync.Once
 	var published commandprogram.OutputPublished
@@ -73,14 +76,18 @@ func (d *ProgramDispatcher) prepareOutput(ctx context.Context, destination comma
 		if apply == nil {
 			result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
 			if cause != nil {
+				if typed := toolrejection.OwnerFault(operation.Facts().Identity, operation.Facts().Contract.Owner, cause); typed != nil {
+					cause = typed
+					p.noteRefusal(bound, typed)
+				}
 				result = ownerFailure(cause)
 			} else {
 				result.Evidence = toolcontract.OperationEvidence{Owner: operation.Facts().Contract.Owner, Kind: toolcontract.OutputWithheld}
 			}
-			finalErr = d.settleWith(ctx, child, toolcontract.ProgramChildSettlement{Result: result, HostStopCode: result.StopCode, Conflict: revisionConflict(cause)})
+			finalErr = p.children.settleWith(ctx, child, toolcontract.ProgramChildSettlement{Result: result, HostStopCode: result.StopCode, Conflict: revisionConflict(cause)})
 			return
 		}
-		effect := toolexecution.NativeEffect{Operation: bound, Argv: &review, Inspection: d.run.capture,
+		effect := toolexecution.NativeEffect{Operation: bound, Argv: &review, Inspection: p.run.capture,
 			Stage: toolcontract.ExecutionStage{ExecutionID: destination.Invocation.Identity.ExecutionID, OperationID: definition.Operation.Facts().Identity, Argv: []string{destination.Redirect.Operator, path}},
 			PrepareReviewed: func(ctx context.Context, values map[string]any, tc tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
 				reviewed, err := tc.Invocation.NativeInputs.Reviewed()
@@ -90,7 +97,7 @@ func (d *ProgramDispatcher) prepareOutput(ctx context.Context, destination comma
 				if reviewed.ArgumentsDigest() != child.review.ArgumentsDigest() {
 					return toolexecution.PreparedNativeEffect{}, &toolrejection.ToolReject{Code: toolrejection.ToolOwnerFailedCode, FailureClass: "owner_error", OwnerRef: definition.Operation.Facts().Contract.Owner, Data: map[string]any{"tool": definition.Operation.Facts().Identity, "path": path, "reviewed_inputs_changed": true}}
 				}
-				resolved, release, err := toolcontract.NewReviewedOperationInputs(ctx, d.run.memory, values)
+				resolved, release, err := toolcontract.NewReviewedOperationInputs(ctx, p.run.memory, values)
 				if err != nil {
 					return toolexecution.PreparedNativeEffect{}, err
 				}
@@ -108,10 +115,10 @@ func (d *ProgramDispatcher) prepareOutput(ctx context.Context, destination comma
 				}}, nil
 			},
 		}
-		marker := &invocation.ProgramAdmissionRecorder{Recorder: d.run.recorder, Inputs: d.run.capture}
-		result, err := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, d.run.tc)
-		d.noteOutputRefusal(bound, err)
-		finalErr = errors.Join(err, d.settleWith(ctx, child, toolcontract.ProgramChildSettlement{Result: result.Producer, OwnerInvoked: result.OwnerInvoked || marker.OwnerStartRecorded, HostStopCode: result.HostStopCode, AcceptedRevision: published.AcceptedRevision, PublishedRevision: published.PublishedRevision, Conflict: revisionConflict(err)}))
+		marker := &invocation.ProgramAdmissionRecorder{Recorder: p.run.recorder, Inputs: p.run.capture}
+		result, err := p.run.executor.InvokeNative(ctx, p.run.frame, p.run.surface, p.run.memory, p.run.progress, marker, effect, p.run.tc)
+		p.noteRefusal(bound, err)
+		finalErr = errors.Join(err, p.children.settleWith(ctx, child, toolcontract.ProgramChildSettlement{Result: result.Producer, OwnerInvoked: result.OwnerInvoked || marker.OwnerStartRecorded, HostStopCode: result.HostStopCode, AcceptedRevision: published.AcceptedRevision, PublishedRevision: published.PublishedRevision, Conflict: revisionConflict(err)}))
 	}
 	return tools.CommandOutputWrite{Publish: func(ctx context.Context, apply func(context.Context, tools.ToolContext) (commandprogram.OutputPublished, error)) (commandprogram.OutputPublished, error) {
 		once.Do(func() { settle(ctx, apply, nil) })
@@ -122,13 +129,13 @@ func (d *ProgramDispatcher) prepareOutput(ctx context.Context, destination comma
 	}}, nil
 }
 
-func (d *ProgramDispatcher) noteOutputRefusal(bound toolcontract.BoundOperation, err error) {
+func (p *programPublication) noteRefusal(bound toolcontract.BoundOperation, err error) {
 	if toolrejection.AsToolReject(err) == nil {
 		return
 	}
-	d.shared.mu.Lock()
-	defer d.shared.mu.Unlock()
-	if d.shared.rejected == nil {
-		d.shared.rejected = &nativeRejection{operation: bound, cause: err}
+	p.shared.mu.Lock()
+	defer p.shared.mu.Unlock()
+	if p.shared.rejected == nil {
+		p.shared.rejected = &nativeRejection{operation: bound, cause: err}
 	}
 }

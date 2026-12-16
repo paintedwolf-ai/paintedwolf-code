@@ -31,6 +31,20 @@ func (e *Secrets) ResolverAvailable() bool { return e != nil && e.secretResolver
 type secretBindingsContextKey struct{}
 type secretBindingLoaderContextKey struct{}
 
+// A wake can retain values from a completed command, including a loader
+// closed over the old call's cancelled context. Mask both at the independent
+// invocation boundary. Native stages inside one command still share its view.
+func withoutInheritedProgramBindings(ctx context.Context) context.Context {
+	if _, ok := SecretBindingsFrom(ctx); ok {
+		// A typed nil map denotes an intentionally empty snapshot.
+		ctx = context.WithValue(ctx, secretBindingsContextKey{}, nil)
+	}
+	if _, ok := SecretBindingLoaderFrom(ctx); ok {
+		ctx = WithSecretBindingLoader(ctx, nil)
+	}
+	return ctx
+}
+
 // WithSecretBindings attaches a pre-fetched secret variable snapshot to ctx so
 // declaration validation and program execution observe a single consistent view.
 func WithSecretBindings(ctx context.Context, bindings map[string]string) context.Context {

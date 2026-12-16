@@ -34,6 +34,7 @@ import (
 // TurnAuthority freezes the exact production-projected tool schemas, native
 // program reach, and prompt Reader for one coordinator or worker turn.
 type TurnAuthority struct {
+	PythonRuntime   bool
 	Metas           []tools.ToolMeta
 	Schemas         map[string]map[string]any
 	PostLoadSchemas map[string]map[string]any
@@ -436,7 +437,7 @@ func registerFixtureMCPTool(reg *tools.DefaultRegistry, mcpState MCPState) error
 // native program reach, and Reader for a CoordinatorState through the live
 // toolpolicy.Engine and promptloop.ProjectTurnTools pipeline.
 func FreezeTurnAuthority(ctx context.Context, state CoordinatorState) (TurnAuthority, error) {
-	return FreezeTurnAuthorityWithResources(ctx, state, toolcontract.ResourcePresence{})
+	return FreezeTurnAuthorityWithResources(ctx, state, state.Resources)
 }
 
 // FreezeTurnAuthorityWithResources computes the production tool list, schema
@@ -504,7 +505,10 @@ func FreezeTurnAuthorityWithResources(
 				strings.Join(state.SpawnAllowlist, ","), state.ImplementState, sortedBoolKeys(state.Loaded),
 			)
 		}
-		cacheKey += fmt.Sprintf("|project-chat=%t|resources=%+v|python-host=%+v", state.ProjectChat, resources, state.PythonHost)
+		cacheKey += fmt.Sprintf(
+			"|project-chat=%t|resources=%+v|python-host=%+v|scratch-present=%t",
+			state.ProjectChat, resources, state.PythonHost, strings.TrimSpace(state.SessionScratchDir) != "",
+		)
 		fullKey = fmt.Sprintf(
 			"%s|git=%t/%t|appr=%s|scratch=%s|vision=%t|allowed=%s|roots=%+v",
 			cacheKey, state.HasGit, state.HasAnyGitRoot, state.ApprovalPosture,
@@ -590,7 +594,8 @@ func FreezeTurnAuthorityWithResources(
 	}
 	reader = reader.WithVision(state.Vision)
 
-	assembled := assembleTurnAuthorityFromEntry(proj, reader)
+	assembled := assembleTurnAuthorityFromEntry(proj, reader, profileRecallViews(narrowed, prompts.CoordinatorProfileID, host.RootCount))
+	assembled.PythonRuntime = host.PythonServices.Runtime
 	if fullKey != "" {
 		store.frozenMu.Lock()
 		if len(store.frozenTurns) < 2048 {
@@ -621,7 +626,11 @@ func buildCoordinatorTurnInputs(
 	frame := inject.CoordinatorTurnFrame{
 		RunContext: runCtx,
 		Roster:     roster,
-		Machine:    inject.Machine{ProfileID: prompts.CoordinatorProfileID, SkillCount: 1},
+		Machine: inject.Machine{
+			ProfileID:  prompts.CoordinatorProfileID,
+			SkillCount: 1,
+			Surface:    prompts.AgentPromptSurface{SessionScratchDir: state.SessionScratchDir},
+		},
 	}
 
 	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
@@ -783,14 +792,14 @@ func mergedSchemas(layers ...map[string]map[string]any) map[string]map[string]an
 	return out
 }
 
-func assembleTurnAuthorityFromEntry(proj projectedTurnToolsEntry, reader prompts.Reader) TurnAuthority {
+func assembleTurnAuthorityFromEntry(proj projectedTurnToolsEntry, reader prompts.Reader, recallViews map[string]bool) TurnAuthority {
 	mergedReachSchemas := make(map[string]map[string]any, len(proj.postLoadSchemas)+len(proj.projectedSchemas))
 	maps.Copy(mergedReachSchemas, proj.postLoadSchemas)
 	maps.Copy(mergedReachSchemas, proj.projectedSchemas)
 	effectivePlan := toolsurface.Compile(proj.offered, reader.Requestable())
-	reach := toolreach.Freeze(proj.offered, effectivePlan).WithPrograms(proj.progReach).WithSchemas(mergedReachSchemas)
+	reach := toolreach.Freeze(proj.offered, effectivePlan).WithPrograms(proj.progReach).WithSchemas(mergedReachSchemas).WithRecallViews(recallViews)
 	if proj.progTable != nil {
-		reach = toolreach.Freeze(proj.offered, effectivePlan).WithProgramTable(proj.progTable).WithSchemas(mergedReachSchemas)
+		reach = toolreach.Freeze(proj.offered, effectivePlan).WithProgramTable(proj.progTable).WithSchemas(mergedReachSchemas).WithRecallViews(recallViews)
 	}
 	digest := ""
 	if proj.schemasOK {
@@ -808,4 +817,20 @@ func assembleTurnAuthorityFromEntry(proj projectedTurnToolsEntry, reader prompts
 		Reader:          reader,
 		Digest:          digest,
 	}
+}
+
+func profileRecallViews(profiles []sandbox.ToolProfile, profileID string, rootCount int) map[string]bool {
+	allowed := map[string]bool{}
+	for _, p := range profiles {
+		if p.ID != profileID {
+			continue
+		}
+		for _, c := range toolcontract.BuiltinRecallViewContracts() {
+			if p.RecallViewAllowed(c.Name) && (c.Name == "held.call" || rootCount > 0) {
+				allowed[c.Name] = true
+			}
+		}
+		break
+	}
+	return allowed
 }

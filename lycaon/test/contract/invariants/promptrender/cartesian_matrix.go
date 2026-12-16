@@ -26,6 +26,13 @@ import (
 // CartesianSummary aggregates reach/claim violations, render cache statistics,
 // skill audit metrics, and branch/cell coverage across every recipient host state.
 type CartesianSummary struct {
+	DatabaseCells, DatabaseReuses int
+	databaseProjections           map[databaseProjection]bool
+	databasePython                map[databaseProjection]databasePython
+	// PythonCells counts eligible cells independently of the program map,
+	// which counts the cells teaching each distinct program.
+	PythonCells    int
+	PythonPrograms map[PythonProgram]int
 	// Accumulated across parallel sweeps; merged by mergeAccumulated.
 	Violations                     []string
 	PythonRoutingViolations        []string
@@ -68,6 +75,9 @@ func (sum *CartesianSummary) mergeAccumulated(part *CartesianSummary) {
 	sum.WorkerArtifactCount += part.WorkerArtifactCount
 	sum.KickAndNudgeCount += part.KickAndNudgeCount
 	sum.InjectAndGuidanceCount += part.InjectAndGuidanceCount
+	sum.DatabaseCells += part.DatabaseCells
+	sum.DatabaseReuses += part.DatabaseReuses
+	sum.addPython(databasePython{part.PythonCells, part.PythonPrograms})
 	sum.ToolDescriptionCount += part.ToolDescriptionCount
 	sum.OARRuleEvalCount += part.OARRuleEvalCount
 }
@@ -442,8 +452,6 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 
 	// Each step.when below is computed from the same toolreach.Request
 	// predicate Sequence verifies, so .reach == false cannot occur.
-	tracker.ExpectZeroRuleBranch("PROCESS_UNSUPPORTED", "steps[0].reach", hoststate.ExpectedZeroFalse,
-		"step.when size(paintedwolf.admitted_process_capability_fields) > 0 requires request.AcceptsField(\"command\", ...), which structurally implies Sequence(command) == true")
 	tracker.ExpectZeroRuleBranch("TOOL_ACTION_IN_TEXT", "steps[0].reach", hoststate.ExpectedZeroFalse,
 		"step.when size(paintedwolf.text_action_command_forms) > 0 requires gc.Reach.Status(\"command\") == Callable, which structurally implies Sequence(command) == true")
 	const loaderReach = "toolreach.Request.Status treats a deferred tool as loadable only when request_tools can accept that tool in need; the production guard and the step use that same request"
@@ -453,8 +461,6 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	}
 	tracker.ExpectZeroRuleBranch("SECRET_VARIABLE_UNSET", "steps[0].reach", hoststate.ExpectedZeroFalse,
 		"step.when paintedwolf.ask_user_secret_allowed requires ask_user to be callable or loadable, which structurally implies Sequence(ask_user) == true")
-	tracker.ExpectZeroRuleBranch("PROCESS_UNSUPPORTED", "steps[1].reach", hoststate.ExpectedZeroFalse,
-		"command_loadable_without_schema requires Status(command) == Loadable; "+loaderReach)
 	tracker.ExpectZeroRuleBranch("TOOL_ACTION_IN_TEXT", "steps[1].reach", hoststate.ExpectedZeroFalse,
 		"text_action_loadable_tools contains only targets with Status == Loadable; "+loaderReach)
 	tracker.ExpectZeroRuleBranch("TOOL_COMMAND_OPERATION", "steps[0].reach", hoststate.ExpectedZeroFalse,

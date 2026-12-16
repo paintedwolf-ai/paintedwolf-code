@@ -3575,6 +3575,99 @@ type CurrentComparisonSource struct {
 	DecodeAs   string `json:"decode_as,omitempty"`
 }
 
+// DatabaseArchiveRequest
+type DatabaseArchiveRequest struct {
+	Action      string `json:"action"`
+	Mode        string `json:"mode"`
+	RootID      string `json:"root_id"`
+	Generation  int64  `json:"generation"`
+	OperationID string `json:"operation_id"`
+	Table       string `json:"table"`
+	Digest      string `json:"digest"`
+	// Base64 of the approved SQLite file for import
+	Image string `json:"image"`
+}
+
+// DatabaseArchiveResult
+type DatabaseArchiveResult struct {
+	Generation       int64    `json:"generation"`
+	SourceGeneration int64    `json:"source_generation"`
+	Digest           string   `json:"digest"`
+	Tables           []string `json:"tables"`
+	Sources          []string `json:"sources"`
+	ReplacedRows     int64    `json:"replaced_rows"`
+	Partial          bool     `json:"partial"`
+	// Base64 SQLite image only on approved export
+	Image string `json:"image"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DatabaseArchiveResult) MarshalJSON() ([]byte, error) {
+	type wire DatabaseArchiveResult
+	value := wire(v)
+	if value.Tables == nil {
+		value.Tables = []string{}
+	}
+	if value.Sources == nil {
+		value.Sources = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// DatabaseImpact
+type DatabaseImpact struct {
+	Table        string `json:"table"`
+	Effect       string `json:"effect"`
+	ExistingRows int64  `json:"existing_rows"`
+}
+
+// DatabasePlan
+type DatabasePlan struct {
+	ProposalID     string           `json:"proposal_id"`
+	Digest         string           `json:"digest"`
+	Operation      string           `json:"operation"`
+	State          string           `json:"state"`
+	Files          int              `json:"files"`
+	Reason         string           `json:"reason"`
+	Generation     int64            `json:"generation"`
+	ParameterCount int              `json:"parameter_count"`
+	Impacts        []DatabaseImpact `json:"impacts"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DatabasePlan) MarshalJSON() ([]byte, error) {
+	type wire DatabasePlan
+	value := wire(v)
+	if value.Impacts == nil {
+		value.Impacts = []DatabaseImpact{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// DatabaseReviewRequest
+type DatabaseReviewRequest struct {
+	RootID     string `json:"root_id"`
+	ProposalID string `json:"proposal_id"`
+	Digest     string `json:"digest"`
+	Action     string `json:"action"`
+}
+
+// DatabaseReviewResult
+type DatabaseReviewResult struct {
+	Plan    DatabasePlan         `json:"plan"`
+	Changes []ApprovalFileChange `json:"changes"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DatabaseReviewResult) MarshalJSON() ([]byte, error) {
+	type wire DatabaseReviewResult
+	value := wire(v)
+	if value.Changes == nil {
+		value.Changes = []ApprovalFileChange{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // DenPerfEvent
 type DenPerfEvent struct {
 	// Den-side observation time (RFC 3339)
@@ -5731,6 +5824,51 @@ type IndexWarmingMeta struct {
 	Pages      int      `json:"pages,omitempty"`
 	DurationMs int64    `json:"duration_ms,omitempty"`
 	SkipReason string   `json:"skip_reason,omitempty"`
+}
+
+// InvestigationOffer
+type InvestigationOffer struct {
+	Owner                 string `json:"owner"`
+	Digest                string `json:"digest"`
+	Worker                string `json:"worker"`
+	Table                 string `json:"table"`
+	Adopt                 bool   `json:"adopt"`
+	SourceGeneration      int64  `json:"source_generation"`
+	DestinationGeneration int64  `json:"destination_generation"`
+	Partial               bool   `json:"partial"`
+}
+
+// InvestigationOptions
+type InvestigationOptions struct {
+	NextCursor string               `json:"next_cursor,omitempty"`
+	Offers     []InvestigationOffer `json:"offers"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v InvestigationOptions) MarshalJSON() ([]byte, error) {
+	type wire InvestigationOptions
+	value := wire(v)
+	if value.Offers == nil {
+		value.Offers = []InvestigationOffer{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// InvestigationReceipt
+type InvestigationReceipt struct {
+	Generation int64 `json:"generation"`
+	Partial    bool  `json:"partial"`
+}
+
+// InvestigationTransfer
+type InvestigationTransfer struct {
+	Action      string `json:"action"`
+	RootID      string `json:"root_id"`
+	Adopt       bool   `json:"adopt"`
+	OperationID string `json:"operation_id"`
+	Owner       string `json:"owner"`
+	Digest      string `json:"digest"`
+	Destination string `json:"destination"`
 }
 
 // InvocationEvidence
@@ -9324,6 +9462,44 @@ type SessionContextResponse struct {
 	OversizedChunks      int `json:"oversized_chunks"`
 }
 
+// SessionDatabase
+type SessionDatabase struct {
+	RootID     string         `json:"root_id"`
+	Label      string         `json:"label"`
+	Name       string         `json:"name"`
+	Generation int64          `json:"generation"`
+	Bytes      int64          `json:"bytes"`
+	LastCommit string         `json:"last_commit"`
+	Partial    bool           `json:"partial"`
+	ReadOnly   bool           `json:"read_only"`
+	Plans      []DatabasePlan `json:"plans"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SessionDatabase) MarshalJSON() ([]byte, error) {
+	type wire SessionDatabase
+	value := wire(v)
+	if value.Plans == nil {
+		value.Plans = []DatabasePlan{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// SessionDatabases
+type SessionDatabases struct {
+	Entries []SessionDatabase `json:"entries"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SessionDatabases) MarshalJSON() ([]byte, error) {
+	type wire SessionDatabases
+	value := wire(v)
+	if value.Entries == nil {
+		value.Entries = []SessionDatabase{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SessionEvent
 type SessionEvent struct {
 	ID string `json:"id"`
@@ -11666,32 +11842,6 @@ type SubmitEditorDocumentUpdateRequest struct {
 	StateVector []byte `json:"state_vector,omitempty"`
 }
 
-// SummarizeCoverage Indexed coverage and represented material; warming views have unknown totals
-type SummarizeCoverage struct {
-	// warming | ready | failed; omitted for file, pattern, or inline summaries
-	CatalogState string `json:"catalog_state,omitempty"`
-	// Counts describe a completed indexed generation while reconciliation runs
-	CatalogRefreshing bool   `json:"catalog_refreshing,omitempty"`
-	Complete          bool   `json:"complete"`
-	CatalogRevision   uint64 `json:"catalog_revision,omitempty"`
-	// Indexed files for directory views
-	FilesTotal       int `json:"files_total,omitempty"`
-	FilesRepresented int `json:"files_represented,omitempty"`
-	DefinitionsTotal int `json:"definitions_total,omitempty"`
-	AnchorsReturned  int `json:"anchors_returned,omitempty"`
-	// Matching files observed across pattern pages
-	MatchingFilesObserved int `json:"matching_files_observed,omitempty"`
-	// Matching lines observed so far within source read budgets, including prior pattern pages
-	MatchesObserved      int `json:"matches_observed,omitempty"`
-	MatchSamplesReturned int `json:"match_samples_returned,omitempty"`
-	ChildrenTotal        int `json:"children_total,omitempty"`
-	ChildrenReturned     int `json:"children_returned,omitempty"`
-	// Cursor used for this view
-	Cursor string `json:"cursor,omitempty"`
-	// Scope-bound continuation for the next directory or pattern page
-	NextCursor string `json:"next_cursor,omitempty"`
-}
-
 // SyncEditorDocumentRequest
 type SyncEditorDocumentRequest struct {
 	ClientID    string `json:"client_id"`
@@ -11856,12 +12006,14 @@ type ToolDescriptor struct {
 
 // ToolFeedback
 type ToolFeedback struct {
-	Code    string           `json:"code"`
-	Details map[string]any   `json:"details,omitempty"`
-	Subject *FeedbackSubject `json:"subject,omitempty"`
+	Code string `json:"code"`
+	// The host applied the optional post-invocation advisory budget to this occurrence. Keep its details and subject for host use. The model receives only the budgeted text, which may be empty.
+	AdvisoryInlineOnly bool             `json:"advisory_inline_only,omitempty"`
+	Details            map[string]any   `json:"details,omitempty"`
+	Subject            *FeedbackSubject `json:"subject,omitempty"`
 }
 
-// ToolProcessHandle A background handle the tool returned instead of an exit: a command job, or a read-only call that outlived its foreground wait and keeps running. The calling agent polls a command with command_output and a held call with held_result, and can sleep on either with wait(conditions=[{"kind":"process_done"}]); Den binds its chicklet to the session process mirror through the handle.
+// ToolProcessHandle A command job or read-only call that outlived its foreground wait. The caller uses the job.output record view of recall with handle and cursor for a command, or held.call with handle for a held call. Both support the process_done condition of wait. Den uses the handle to connect the tool card to the session process mirror.
 type ToolProcessHandle struct {
 	// Live background handle, a command job or a held call, to poll, wait on, or stop.
 	Handle string `json:"handle"`

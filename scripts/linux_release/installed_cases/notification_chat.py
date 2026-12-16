@@ -58,6 +58,15 @@ def _background_owned_window(ui, env: dict, xdotool: str, identity: dict) -> str
     raise CaseUnavailable('installed chat window did not enter the background')
 
 
+def _release_background_completion(provider) -> float:
+    # A slow composer may consume the entire interval before Send. Exercise
+    # Den's meaningful-run policy only while a real reply is held in background.
+    time.sleep(5)
+    released_at = time.monotonic()
+    provider.release.set()
+    return released_at
+
+
 def _finished_notice(bus, offset: int, baseline: float) -> dict:
     deadline = baseline + 20
     while time.monotonic() < deadline:
@@ -116,7 +125,6 @@ def notification_chat(app, bus, observations: dict):
     with tempfile.TemporaryDirectory(prefix='pw-notification-chat-') as directory, _HeldCompletion() as provider:
         with GuiToolTurn(app, provider, Path(directory).resolve()) as turn:
             offset = len(bus.events())
-            started = time.monotonic()
             turn.submit()
             try:
                 if not provider.finished.wait(20):
@@ -126,9 +134,7 @@ def notification_chat(app, bus, observations: dict):
                     ui.find(ui.api.ROLE_ENTRY, 'What would you like to work on?')
                     window = _background_owned_window(ui, env, xdotool, identity)
                     observations['background'] = {'original_session_id': turn.session_id, 'alternate_composer': True}
-                    time.sleep(max(0, started + 5 - time.monotonic()))
-                    released_at = time.monotonic()
-                    provider.release.set()
+                    released_at = _release_background_completion(provider)
                     notice = _finished_notice(bus, offset, released_at)
                     if ui._active_x11_window(env, xdotool) == window:
                         raise CaseFailed('installed window returned to the foreground before notification activation')

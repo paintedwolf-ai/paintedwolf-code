@@ -19,7 +19,26 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func registerNativeScanTools(t *testing.T) (*tools.DefaultRegistry, scanbase.ScanCoordinator, *scanbase.SQLStore, string) {
+type scanViewTestRunner struct {
+	handlers scantoolapi.RecordViewHandlers
+}
+
+func (r scanViewTestRunner) Run(ctx context.Context, name string, args map[string]any, tctx tools.ToolContext) (string, error) {
+	switch name {
+	case "scan_list":
+		return r.handlers.List(ctx, args, tctx)
+	case "scan_summary":
+		return r.handlers.Summary(ctx, args, tctx)
+	case "scan_query":
+		return r.handlers.Findings(ctx, args, tctx)
+	case "scan_compare":
+		return r.handlers.Compare(ctx, args, tctx)
+	default:
+		return "", nil
+	}
+}
+
+func registerNativeScanTools(t *testing.T) (scanViewTestRunner, scanbase.ScanCoordinator, *scanbase.SQLStore, string) {
 	t.Helper()
 	sqlDB := testdbfixture.Open(t, "scan-drilldown.db")
 
@@ -27,10 +46,12 @@ func registerNativeScanTools(t *testing.T) (*tools.DefaultRegistry, scanbase.Sca
 	store := scanbase.NewSQLStore(sqlDB)
 	coord := newTestCoordinator(t, store, nil)
 	reg := tools.NewDefaultRegistry()
-	if err := scantoolapi.RegisterScanTools(reg, coord, scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}, &scantest.MockRegistry{Scanner: &scantest.MockScanner{}}, scancadence.New(store, coord, &scantest.MockRegistry{Scanner: &scantest.MockScanner{}}, nil, scancfg.DefaultGatesConfig(), nil), nil, nil, nil); err != nil {
+	views := scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}
+	if err := scantoolapi.RegisterScanTools(reg, coord, views, &scantest.MockRegistry{Scanner: &scantest.MockScanner{}}, scancadence.New(store, coord, &scantest.MockRegistry{Scanner: &scantest.MockScanner{}}, nil, scancfg.DefaultGatesConfig(), nil), nil, nil, nil); err != nil {
 		testutil.FailErr(t, "RegisterScanTools failed", err)
 	}
-	return reg, coord, store, projectDir
+	handlers := scantoolapi.NewRecordViewHandlers(coord, views, nil, nil, nil)
+	return scanViewTestRunner{handlers: handlers}, coord, store, projectDir
 }
 
 func TestNativeScanListReturnsProjectScans(t *testing.T) {

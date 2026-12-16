@@ -15,6 +15,7 @@ func (r *ProgramRuntime) settleParked(ctx context.Context, run *programRun, endi
 	r.recordDetachedSettlement(ctx, run, ending)
 	content, err := ending.content()
 	if err == nil {
+		content = settlePendingVerify(ctx, r, run, content)
 		content = r.renderParkedResult(ctx, run, content, guidance.ToolResultFacts{})
 	}
 	parked.Settle(ctx, content, err)
@@ -56,7 +57,8 @@ func (r *ProgramRuntime) promoteParked(ctx context.Context, e *programEvaluation
 			return tools.PromotedProgram{}, err
 		}
 		body, err := literaljson.Marshal(RunningProgramResult{
-			ProgramID: e.run.root.Identity.ProgramID, State: "running", Handle: handle,
+			ProgramID: e.run.root.Identity.ProgramID, State: "running",
+			ProgramBackgroundJob: jobHandoff(ctx, r.Supervisor, nil, e.callTC, handle),
 		})
 		if err != nil {
 			published(false)

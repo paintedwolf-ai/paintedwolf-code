@@ -11,6 +11,7 @@ import (
 // EvidenceRepository persists evidence publication and its trust and custody state.
 type EvidenceRepository interface {
 	BeginProgramPublication(ctx context.Context, sessionID, programID string) error
+	CommitAdvisoryDetail(ctx context.Context, sessionID, projectID, sourceTool, detail string, truncated bool) (string, error)
 	CommitDeliveredSource(ctx context.Context, sessionID string, observation evidence.DeliveredSourceObservation) (string, error)
 	CommitEvidenceToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content string) (string, string, error)
 	CommitProgramHTTPProvenance(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) (string, error)
@@ -20,6 +21,7 @@ type EvidenceRepository interface {
 	ExternalCustodyURLsForPaths(ctx context.Context, sessionID, projectDir string, paths []string) ([]string, error)
 	ListRecoverableProgramPublications(ctx context.Context, afterProgramID string, limit int) ([]evidence.ProgramPublicationKey, error)
 	LoadLedger(ctx context.Context, sessionID string) (evidence.Ledger, error)
+	ResolveEvidenceHandleFull(ctx context.Context, sessionID, handle, expectedSHA256 string, expectedBytes int64) bool
 	MarkProgramPublicationMaterialized(ctx context.Context, sessionID, programID string) error
 	MarkSecretExposureOnRead(ctx context.Context, sessionID, relPath string) error
 	MintWatchMatchReceiptTx(ctx context.Context, tx *sql.Tx, sessionID, projectID, delivered string) (string, error)

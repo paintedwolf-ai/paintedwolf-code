@@ -2,7 +2,9 @@ package terminal
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"math"
 	"strings"
 	"time"
 
@@ -35,7 +37,10 @@ type TerminalReadResult struct {
 	AvailableThroughCursor int64  `json:"available_through_cursor"`
 	TruncationBanner       string `json:"truncation_banner,omitempty"`
 	confine.Report
-	Receipt surveyreceipt.Receipt `json:"receipt"`
+	Receipt                surveyreceipt.Receipt       `json:"receipt"`
+	ChildReceipts          []bgprocess.PTYChildReceipt `json:"child_receipts,omitempty"`
+	ChildReceiptsTotal     int                         `json:"child_receipts_total,omitempty"`
+	ChildReceiptsTruncated bool                        `json:"child_receipts_truncated,omitempty"`
 }
 
 // ReadHandler builds the terminal_read handler.
@@ -92,6 +97,7 @@ func readTerminal(ctx context.Context, bg *bgprocess.Registry, tctx tools.ToolCo
 	}
 	out.Receipt = terminalReceipt(ReadToolName, tctx, id, res.StartCursor, res.BytesReturned)
 	out.Receipt.Truncated = out.Truncated
+	out.ChildReceipts, out.ChildReceiptsTotal, out.ChildReceiptsTruncated = bg.Terminal.DrainPTYChildReceipts(tctx.Identity.SessionID, id)
 	return out, nil
 }
 
@@ -113,17 +119,39 @@ func parseTerminalReadArgs(args map[string]any) (terminalReadArgs, error) {
 		return terminalReadArgs{}, toolrejection.RejectInvalidArguments("TERMINAL_ID_REQUIRED", map[string]any{"reason": "missing_id"})
 	}
 	out := terminalReadArgs{ID: id}
-	if v, ok := args["idle_ms"].(float64); ok && v > 0 {
-		out.IdleMS = int(v)
+	if v, ok := intArg(args["idle_ms"]); ok && v > 0 {
+		out.IdleMS = v
 	}
-	if v, ok := args["timeout_ms"].(float64); ok && v > 0 {
-		out.TimeoutMS = int(v)
+	if v, ok := intArg(args["timeout_ms"]); ok && v > 0 {
+		out.TimeoutMS = v
 	}
-	if v, ok := args["max_bytes"].(float64); ok {
-		out.MaxBytes = int(v)
+	if v, ok := intArg(args["max_bytes"]); ok {
+		out.MaxBytes = v
 		if out.MaxBytes < 1024 || out.MaxBytes > maxTerminalReadBytes {
 			return terminalReadArgs{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "max_bytes_out_of_range"})
 		}
 	}
 	return out, nil
+}
+
+func intArg(raw any) (int, bool) {
+	switch v := raw.(type) {
+	case int:
+		return v, true
+	case int64:
+		return int(v), true
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || math.Trunc(v) != v {
+			return 0, false
+		}
+		return int(v), true
+	case json.Number:
+		n, err := v.Int64()
+		if err != nil {
+			return 0, false
+		}
+		return int(n), true
+	default:
+		return 0, false
+	}
 }

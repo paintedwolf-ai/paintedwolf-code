@@ -38,7 +38,7 @@ func TestBundledInvestigateLoadsEveryCapabilityItNames(t *testing.T) {
 			t.Fatalf("implement_investigate loadable tools lack %s", want)
 		}
 	}
-	for _, floor := range []string{"command", "request_tools", "source_history"} {
+	for _, floor := range []string{"command", "request_tools", "recall"} {
 		if !contains(row.Floor, floor) {
 			t.Fatalf("implement_investigate floor lacks %s", floor)
 		}
@@ -158,7 +158,7 @@ func TestPublishingSurfaces(t *testing.T) {
 	}
 }
 
-func TestCommandSurfacesCanInspectAndStopContinuations(t *testing.T) {
+func TestCommandSurfacesOmitJobControlsWithoutLiveHandles(t *testing.T) {
 	catalog, err := Load()
 	testutil.FailErr(t, "load command surfaces", err)
 	for _, id := range catalog.SurfaceIDs() {
@@ -168,8 +168,8 @@ func TestCommandSurfacesCanInspectAndStopContinuations(t *testing.T) {
 			continue
 		}
 		for _, name := range []string{"command_output", "command_stop"} {
-			if !contains(row.FloorTools(), name) && !contains(row.LoadableTools(), name) {
-				t.Errorf("%s cannot access %s for a running program", id, name)
+			if contains(row.FloorTools(), name) || contains(row.LoadableTools(), name) {
+				t.Errorf("%s unconditionally offers %s without a live or retained job", id, name)
 			}
 		}
 	}

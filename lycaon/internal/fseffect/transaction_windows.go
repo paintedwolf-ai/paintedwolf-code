@@ -248,7 +248,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 	if req.Source == nil {
 		return nil, Result{}, fmt.Errorf("atomic filesystem effect request is incomplete")
 	}
-	parent, err := openWindowsParent(req.Location, true, true)
+	parent, err := openWindowsParent(req.Location, !req.RequireExistingParent, true)
 	if err != nil {
 		return nil, Result{}, err
 	}
@@ -325,7 +325,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 				return result, fmt.Errorf("reviewed staging changed: %w", err)
 			}
 		}
-		if err := renameWindowsHandle(windows.Handle(tmp.Fd()), parent.handle, parent.name); err != nil {
+		if err := renameWindowsEntry(windows.Handle(tmp.Fd()), parent.handle, parent.name, !req.NoReplace); err != nil {
 			return result, fmt.Errorf("commit replacement: %w", err)
 		}
 		committed = true
@@ -518,7 +518,16 @@ func RelocateGuarded(from, to Location, expected string) error {
 	if expected == "" {
 		return ErrPostcondition
 	}
-	return relocateEntry(from, to, false, expected)
+	return relocateEntry(from, to, false, true, expected)
+}
+
+// RelocateGuardedExistingParent moves an identified entry between held roots
+// without replacing a destination and without creating missing destination parents.
+func RelocateGuardedExistingParent(from, to Location, expected string) error {
+	if expected == "" {
+		return ErrPostcondition
+	}
+	return relocateEntry(from, to, false, false, expected)
 }
 
 // ReplaceByRelocateGuarded moves an identified entry over a destination.
@@ -526,20 +535,20 @@ func ReplaceByRelocateGuarded(from, to Location, expected string) error {
 	if expected == "" {
 		return ErrPostcondition
 	}
-	return relocateEntry(from, to, true, expected)
+	return relocateEntry(from, to, true, true, expected)
 }
 
 func renameEntry(root, fromRel, toRel string, replace bool, expected string) error {
-	return relocateEntry(Location{Root: root, Rel: fromRel}, Location{Root: root, Rel: toRel}, replace, expected)
+	return relocateEntry(Location{Root: root, Rel: fromRel}, Location{Root: root, Rel: toRel}, replace, true, expected)
 }
 
-func relocateEntry(source, destination Location, replace bool, expected string) error {
+func relocateEntry(source, destination Location, replace, createDestParent bool, expected string) error {
 	from, err := openWindowsParent(source, false, true)
 	if err != nil {
 		return err
 	}
 	defer from.close()
-	to, err := openWindowsParent(destination, true, true)
+	to, err := openWindowsParent(destination, createDestParent, true)
 	if err != nil {
 		return err
 	}

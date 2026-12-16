@@ -14,6 +14,8 @@ type discoveryWork struct {
 	metadata, listed, reused, prepared    int64
 	roots, handles, relative, peak, opens int64
 	identityPeak, identityHeld            int64
+	indexedPlans, indexedRows             int64
+	indexedCandidates, indexedFrontiers   int64
 	reader                                *sourcecatalog.DirectoryReader
 	readerRoot                            string
 	restrictedChecked                     bool
@@ -31,7 +33,7 @@ func (w *walker) hasRestrictedReadGlobs() bool {
 	if !w.work.restrictedChecked {
 		w.work.restrictedChecked = true
 		if boundary := w.inv.owners.Revisions.Boundary; boundary != nil {
-			w.work.restrictedRead = len(boundary.ReadGlobsForProfile(w.inv.ctx, w.inv.tc.ProfileID())) > 0
+			w.work.restrictedRead = boundary.ReadScopeRestricted(w.inv.ctx, w.inv.tc.ProfileID())
 		}
 	}
 	return w.work.restrictedRead
@@ -69,6 +71,10 @@ func (w *walker) report() {
 		"held_directory_remaining", w.held, "relative_descriptor_opens", w.work.opens,
 		"identity_descriptor_peak", w.work.identityPeak, "identity_descriptor_remaining", w.work.identityHeld,
 		"relative_child_stats", w.work.relative,
+		"indexed_plans", w.work.indexedPlans,
+		"indexed_rows_examined", w.work.indexedRows,
+		"indexed_candidates", w.work.indexedCandidates,
+		"indexed_frontiers", w.work.indexedFrontiers,
 		"worktree_resolutions", resolutions, "worktree_matches", matches)
 }
 
@@ -130,7 +136,7 @@ func (w *walker) indexedChildren(dir entry, follow bool, opened *projectpaths.Bo
 	}
 	maximum := 0
 	if w.maximum > 0 {
-		maximum = int(max(1, w.maximum-w.visited))
+		maximum = int(max(1, w.maximum-w.logicalVisited))
 	}
 	readerKey := catID + "\x00" + catPath
 	if w.work.reader == nil || w.work.readerRoot != readerKey {

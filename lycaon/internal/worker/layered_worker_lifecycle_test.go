@@ -29,7 +29,6 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -119,9 +118,23 @@ func (f *layeredWorkerFixture) claim(t *testing.T) *api.WorkerTask {
 func surveyedPaths(t *testing.T, branchRoot string) map[string]bool {
 	t.Helper()
 	found := map[string]bool{}
-	err := workspace.OverlaySurveyWalk(t.Context(), branchRoot, sandbox.SurveyOptions{}, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
-		found[entry.Rel] = true
-		return sandbox.SurveyContinue, nil
+	err := filepath.WalkDir(branchRoot, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if p == branchRoot {
+			return nil
+		}
+		rel, err := filepath.Rel(branchRoot, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() && (d.Name() == ".git" || d.Name() == ".paintedwolf") {
+			return filepath.SkipDir
+		}
+		found[rel] = true
+		return nil
 	})
 	testutil.FailErr(t, "survey branch", err)
 	return found
@@ -207,7 +220,7 @@ func TestUnderBudgetMaterializedWorkerRetainsGitAndCheckpointBases(t *testing.T)
 	if won, err := fixture.queue.Complete(t.Context(), task, api.WorkerResult{Status: "complete"}); err != nil || !won {
 		t.Fatalf("Complete: won=%v err=%v", won, err)
 	}
-	completed, ok := fixture.queue.Get(task.ID)
+	completed, ok := fixture.queue.reads.Get(task.ID)
 	if !ok || completed.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("changed worker is not pending review: %+v", completed)
 	}
@@ -381,7 +394,7 @@ func TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion(t *testing.T) {
 	if won, err := fixture.queue.Complete(t.Context(), task, api.WorkerResult{Status: "complete"}); err != nil || !won {
 		t.Fatalf("Complete: won=%v err=%v", won, err)
 	}
-	completed, ok := fixture.queue.Get(task.ID)
+	completed, ok := fixture.queue.reads.Get(task.ID)
 	if !ok || completed.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("changed worker is not pending review: %+v", completed)
 	}
@@ -559,7 +572,7 @@ func TestCompletionPublishesEachWorkerIntoTheRecoveryStoreAndDestroyDropsItsRete
 
 	coordinator := openFixtureRecovery(t, fixture.branches)
 	for task, want := range map[*api.WorkerTask]string{first: "first.go", second: "second.go"} {
-		completed, ok := fixture.queue.Get(task.ID)
+		completed, ok := fixture.queue.reads.Get(task.ID)
 		if !ok || completed.MergeStatus != api.WorkerMergeStatusPending {
 			t.Fatalf("worker %s is not pending review: %+v", task.ID, completed)
 		}
@@ -714,7 +727,7 @@ func TestAWorkerRepositoryIsPrivateAndLeavesTheCheckpoint(t *testing.T) {
 	if won, err := fixture.queue.Complete(t.Context(), task, api.WorkerResult{Status: "complete"}); err != nil || !won {
 		t.Fatalf("Complete: won=%v err=%v", won, err)
 	}
-	completed, _ := fixture.queue.Get(task.ID)
+	completed, _ := fixture.queue.reads.Get(task.ID)
 	_, manifest, published, err := session.OpenTaskCheckpointStore(completed, "")
 	testutil.FailErr(t, "open checkpoint", err)
 	captured := map[string]bool{}

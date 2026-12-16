@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from itertools import count
 import json
 from pathlib import Path
 import subprocess
@@ -146,6 +147,7 @@ class InstalledDesktopA11yTests(unittest.TestCase):
             return dict(session)
 
         self._patches = [
+            patch.object(a11y, "time", SimpleNamespace(monotonic=count(step=0.1).__next__, sleep=lambda _: None)),
             patch.object(
                 a11y,
                 "require_owned_guest",
@@ -677,7 +679,7 @@ class InstalledDesktopA11yTests(unittest.TestCase):
             self.assertEqual(result["status"], "failed")
 
     def test_reduced_motion_stays_unverified_without_app_animation_witness_and_fails_stale_portal(self):
-        portal_values = iter(["(<<true>>,)", "(<<false>>,)"])
+        portal_values = iter(["(<<true>>,)", "(<<false>>,)", "(<<true>>,)"])
 
         def fake_run(argv, **_kwargs):
             if argv[0] == "gsettings" and argv[1] == "get":
@@ -699,7 +701,7 @@ class InstalledDesktopA11yTests(unittest.TestCase):
 
         # With active animated-surface hook: anim_on changes pixels (>0), anim_off suppresses animation (0) -> passed.
         binding_with_anim = {**BINDING, "reduced_motion_animator": lambda _app: nullcontext()}
-        portal_pass = iter(["(<<true>>,)", "(<<false>>,)"])
+        portal_pass = iter(["(<<true>>,)", "(<<false>>,)", "(<<true>>,)"])
 
         def pass_run(argv, **_kwargs):
             if argv[0] == "gsettings" and argv[1] == "get":
@@ -730,7 +732,7 @@ class InstalledDesktopA11yTests(unittest.TestCase):
             self.assertEqual(obs["anim_off_diffs"][1]["changed_pixels"], 0)
 
         # Broken-app negative control: frames STILL animate when enable-animations=false -> MUST FAIL.
-        portal_broken = iter(["(<<true>>,)", "(<<false>>,)"])
+        portal_broken = iter(["(<<true>>,)", "(<<false>>,)", "(<<true>>,)"])
 
         def broken_run(argv, **_kwargs):
             if argv[0] == "gsettings" and argv[1] == "get":
@@ -770,7 +772,7 @@ class InstalledDesktopA11yTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(a11y.shutil, "which", return_value="/usr/bin/tool"), \
-             patch.object(media, "time", Mock(monotonic=Mock(side_effect=[0, 0, 6]))), \
+             patch.object(media, "time", Mock(monotonic=Mock(side_effect=[0, 0, 6, 7]))), \
              patch.object(a11y.subprocess, "run", side_effect=stale_run):
             root = Path(tmp)
             result = a11y.execute(BINDING, "accessibility", "reduced-motion", root)

@@ -157,7 +157,7 @@ func (r *IndexReader) Coverage(ctx context.Context) (IndexCoverage, error) {
 	err := r.tx.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM nodes WHERE refused<>'' AND refused<>?),
 		(SELECT count(*) FROM faults)`, string(sandbox.BoundaryLazy)).Scan(&coverage.BoundedDirectories, &coverage.FailedDirectories)
-	r.RowsRead++
+	r.rowsRead.Add(1)
 	return coverage, err
 }
 

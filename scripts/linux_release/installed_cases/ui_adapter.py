@@ -30,10 +30,11 @@ PROVIDER_NAME_FIELDS = ('Name (optional)', 'Name (optional) e.g. GPU box, Work a
 PROVIDER_URL_FIELDS = ('Endpoint URL', 'Endpoint URL http://127.0.0.1:8080/v1')
 
 
-def _visible_controls(ui: DesktopUI, deadline: float) -> tuple[dict[str, object], dict[str, object]]:
+def _visible_controls(ui: DesktopUI, deadline: float, *, provider_route=False) -> tuple[dict[str, object], dict[str, object]]:
     """Collect visible push buttons and radio buttons in one bounded AT-SPI pass."""
     buttons: dict[str, object] = {}
     radios: dict[str, object] = {}
+    owners = {}
     push_role = ui.api.ROLE_PUSH_BUTTON
     radio_role = getattr(ui.api, 'ROLE_RADIO_BUTTON', None)
     try:
@@ -46,19 +47,31 @@ def _visible_controls(ui: DesktopUI, deadline: float) -> tuple[dict[str, object]
                     name = (node.name or '').strip()
                     if not name:
                         continue
+                    if role == push_role and provider_route and name in {'AI providers', 'Rename display name', 'Add AI provider'}:
+                        if name in owners:
+                            raise CaseUnavailable('ambiguous-provider-navigation-control')
+                        owners[name] = window
                     if role == push_role and name not in buttons:
                         buttons[name] = node
                     elif radio_role is not None and role == radio_role and name not in radios:
                         radios[name] = node
                 except Exception as error:
                     if retry_inventory(ui.app, error):
+                        if provider_route:
+                            return {}, {}
                         continue
                     raise
     except CaseUnavailable:
-        pass
+        if provider_route:
+            return {}, {}
     except Exception as error:
         if not retry_inventory(ui.app, error):
             raise
+        if provider_route:
+            return {}, {}
+    if 'Rename display name' in owners and ('Add AI provider' in owners
+            or owners.get('AI providers') is not owners['Rename display name']):
+        return {}, {}
     return buttons, radios
 
 
@@ -211,12 +224,13 @@ def open_ai_providers_settings(ui, timeout: float = 25.0) -> list[str]:
     deadline = time.monotonic() + timeout
     expanded = getattr(ui.api, 'STATE_EXPANDED', None)
     forward = ('AI providers', 'Add a provider', 'Settings')
-    previous = None
+    previous = section_action = None
+    detail_closed = False
     route = []
     ui.app.observations['provider_route_states'] = route
 
     while ui.app.process.poll() is None and time.monotonic() < deadline:
-        buttons, _ = _visible_controls(ui, min(deadline, time.monotonic() + 5.0))
+        buttons, _ = _visible_controls(ui, min(deadline, time.monotonic() + 5.0), provider_route=True)
         node = buttons.get('Settings')
         try:
             if node is not None:
@@ -249,7 +263,19 @@ def open_ai_providers_settings(ui, timeout: float = 25.0) -> list[str]:
             raise
         if 'Add AI provider' in buttons:
             return nav
-        for label in forward:
+        # Selecting a provider replaces Add with a Back button bearing
+        # the same label as the Settings section. Only act on a distinct
+        # detail control once, then wait for the provider list.
+        if 'Rename display name' in buttons:
+            back = buttons.get('AI providers')
+            if (not detail_closed and back is not None
+                    and (section_action is None or not ui._same_accessible(back, section_action))):
+                if not _activate_control(back):
+                    raise CaseUnavailable('provider-detail-back-refused')
+                detail_closed = True
+                nav.append('AI providers')
+                forward = ()
+        for label in (() if 'Rename display name' in buttons else forward):
             node = buttons.get(label)
             if node is None:
                 continue
@@ -261,17 +287,22 @@ def open_ai_providers_settings(ui, timeout: float = 25.0) -> list[str]:
             if _activate_control(node):
                 if label == 'Settings':
                     previous = node
+                if label == 'AI providers':
+                    section_action = node
                 nav.append(label)
                 forward = forward[:forward.index(label)]
                 break
         time.sleep(0.15)
-    return nav
+    error = CaseUnavailable('provider-list-not-observed')
+    error.navigation = nav
+    raise error
 
 
 def _open_provider_form(ui) -> list[str]:
     onboarding = dismiss_first_run_gate(ui)
-    navigation = open_ai_providers_settings(ui)
+    navigation = []
     try:
+        navigation = open_ai_providers_settings(ui)
         ui.click('Add AI provider')
     except CaseUnavailable as error:
         if isinstance(DesktopUI, type) and isinstance(ui, DesktopUI):
@@ -280,7 +311,7 @@ def _open_provider_form(ui) -> list[str]:
             observations['desktop_control'] = {
                 **observations.get('desktop_control', {}),
                 'onboarding_actions': onboarding[-8:],
-                'settings_navigation': navigation,
+                'settings_navigation': getattr(error, 'navigation', navigation),
                 'visible_route_controls': sorted(buttons.keys() & (SETTLED_SHELL_BUTTONS | {'Add a provider'})),
                 'route_states': ui.app.observations.get('provider_route_states', []),
             }

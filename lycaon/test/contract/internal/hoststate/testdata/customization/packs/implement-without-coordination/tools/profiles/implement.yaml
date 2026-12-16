@@ -2,7 +2,6 @@ id: implement
 description: Implementer without peer findings, decisions, waiting, verify or restore_version, loading terminal_open on request
 command_effects: [read_only, mutation, external_exec, network_egress]
 tools:
-  code_rewrite: sticky
   survey_repo: sticky
   recall: sticky
   scan_pack: true
@@ -31,10 +30,11 @@ tools:
   terminal_open: true
   terminal_snapshot: true
   terminal_send: true
-  terminal_read: true
   terminal_close: sticky
   held_result: true
   held_stop: true
 deny_tools:
   - plan_from_blueprint
   - state_*
+recall_views:
+  - terminal.output

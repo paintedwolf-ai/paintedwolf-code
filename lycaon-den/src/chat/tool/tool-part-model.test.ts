@@ -155,30 +155,23 @@ describe("tool-part-model", () => {
     expect(part.status).toBe("completed");
   });
 
-  it("maps tool_result.outcome to part status", () => {
-    const benignResultMsg: Message = {
-      id: "msg-tool",
-      role: "tool", origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
-      content: '{"board_chars":0}',
-      tool_result: {
-        content: '{"board_chars":0}',
-        outcome: "completed",
-        codes: ["REPO_MAP_EMPTY"],
-        ui_visibility: "benign",
-      },
-      created_at: new Date().toISOString(),
-    };
-    const benignCompleted = toolPartFromCall(
+  it.each(["REPO_MAP_EMPTY", "REPO_MAP_NO_FILES"])("keeps historical %s observations completed", (code) => {
+    const content = JSON.stringify({ diagnostics: { hint_code: code }, files_scanned: 0 });
+    const part = toolPartFromCall(
+      { id: "tc-map", name: "list_dir", args: { path: ".", view: "map" } },
       {
-        id: "tc-board",
-        name: "pack_board",
-        args: {},
+        id: "msg-tool",
+        role: "tool", origin: "tool", authority: "none", trust_tier: "untrusted",
+        content,
+        tool_result: { content, outcome: "completed", codes: [code], ui_visibility: "benign" },
+        created_at: "t",
       },
-      benignResultMsg,
       "msg-asst",
     );
-    expect(benignCompleted.status).toBe("completed");
+    expect(part.status).toBe("completed");
+  });
 
+  it("maps tool_result.outcome to part status", () => {
     const rejected = toolPartFromCall(
       { id: "tc-read", name: "read", args: { path: "x" } },
       {

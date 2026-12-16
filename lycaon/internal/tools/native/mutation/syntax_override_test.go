@@ -29,27 +29,16 @@ func TestMutationSyntaxOverrideIsExplicitAndOperationScoped(t *testing.T) {
 
 }
 
-func TestSourceEditSyntaxOverrideRecordsItsReason(t *testing.T) {
-	const before = "package p\nfunc f() {}\n"
-	for _, command := range []string{"edit", "replace-lines"} {
-		t.Run(command, func(t *testing.T) {
-			h := newHarness(t, map[string]string{"main.go": before})
-			h.tc.Effects.Out = &tools.ToolInvocationOut{}
-			args := []string{command, "--path", "main.go"}
-			if command == "edit" {
-				args = append(args, "--old-string", "func f() {}", "--new-string", "func (")
-			} else {
-				args = append(args, "--start", "2", "--end", "2", "--content", "func (")
-			}
-			args = append(args, "--syntax-override-reason", "intentional intermediate source")
-			result := h.run("", args...)
-			if result.err != nil || !strings.Contains(h.read("main.go"), "func (") {
-				t.Fatalf("edit override: %v", result.err)
-			}
-			if !h.tc.Effects.Out.Facts.HasCode(tools.SyntaxCheckOverriddenCode) {
-				t.Fatal("override not recorded")
-			}
-		})
+func TestMutationSyntaxOverrideRecordsItsReason(t *testing.T) {
+	const broken = "package p\nfunc (\n"
+	h := newHarness(t, map[string]string{"main.go": "package p\nfunc f() {}\n"})
+	h.tc.Effects.Out = &tools.ToolInvocationOut{}
+	result := h.run(broken, "tee", "--syntax-override-reason", "intentional intermediate source", "main.go")
+	if result.err != nil || !strings.Contains(h.read("main.go"), "func (") {
+		t.Fatalf("tee override: %v", result.err)
+	}
+	if !h.tc.Effects.Out.Facts.HasCode(tools.SyntaxCheckOverriddenCode) {
+		t.Fatal("override not recorded")
 	}
 }
 

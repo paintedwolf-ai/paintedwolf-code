@@ -106,12 +106,19 @@ func phaseExitRequiredOnPassedGates(m workflowdef.Manifest, p workflowdef.PhaseD
 	}).CoordinatorPhaseExitRequired()
 }
 
+// restrictedConsumerEvidenceDigest matches formatWorkerCitationDigest's actual
+// output shape delivered via compileReviewLoopDigest to a restricted consumer.
+const restrictedConsumerEvidenceDigest = "## scout citations\n- main.go:1 — package main"
+
 func (k *kickSweep) phaseKick(ctx context.Context, wfKey, phaseID string, ev phaseEvent, cr coordRep) error {
 	for vIdx, pv := range ev.variants {
 		if vIdx > 0 && cr.state.Posture != api.SessionPostureBuild {
 			continue
 		}
 		data := maps.Clone(pv)
+		if _, has := data["evidence_digest"]; has && !cr.auth.Reader.Mints()["read"] {
+			data["evidence_digest"] = restrictedConsumerEvidenceDigest
+		}
 		if err := prompts.MergeCoordinatorKickVarsForTools(data, cr.auth.Reader); err != nil {
 			return err
 		}

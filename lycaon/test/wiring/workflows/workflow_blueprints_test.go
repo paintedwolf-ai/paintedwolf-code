@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -398,11 +399,20 @@ func runGatedWorkflowSubtest(t *testing.T) {
 		return out
 	}
 
-	call.Identity.ToolCallID = uuid.NewString()
-	summaryRaw, err := h.ToolRegistry.Run(ctx, "read_review", map[string]any{"view": "summary"}, call)
-	testutil.FailErr(t, "read_review summary", err)
+	recallCall := call
+	recallCall.Turn.TurnOfferedToolNames = []string{"recall"}
+	recallCall.Turn.TurnToolPlan = toolsurface.Compile([]string{"recall"}, nil)
+	recallCall.Turn.RecallViewGrants = map[string]bool{"workflow.review": true}
+	recallCall.Turn.TurnRootCount = 1
+	recallCall.Turn.TurnRootCountKnown = true
+
+	recallCall.Identity.ToolCallID = uuid.NewString()
+	summaryRaw, err := h.ToolRegistry.Run(ctx, "recall", map[string]any{
+		"record": map[string]any{"view": "workflow.review", "params": map[string]any{"view": "summary"}},
+	}, recallCall)
+	testutil.FailErr(t, "recall workflow.review summary", err)
 	if !strings.Contains(summaryRaw, "review/code-reviewer") {
-		t.Fatalf("read_review summary missing review/code-reviewer: %s", summaryRaw)
+		t.Fatalf("recall workflow.review summary missing review/code-reviewer: %s", summaryRaw)
 	}
 	call.Identity.ToolCallID = uuid.NewString()
 	_, err = h.ToolRegistry.Run(ctx, "submit_verdict", map[string]any{
@@ -423,8 +433,10 @@ func runGatedWorkflowSubtest(t *testing.T) {
 		t.Fatalf("expected closeout_blocked while gates remain open, got %+v", blockedResp)
 	}
 
-	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "read_review", map[string]any{"view": "subject", "assignment_id": "any"}, call)
+	recallCall.Identity.ToolCallID = uuid.NewString()
+	_, err = h.ToolRegistry.Run(ctx, "recall", map[string]any{
+		"record": map[string]any{"view": "workflow.review", "params": map[string]any{"view": "subject", "assignment_id": "any"}},
+	}, recallCall)
 	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != "READ_REVIEW_INVALID" {
 		t.Fatalf("expected READ_REVIEW_INVALID on coordinator subject read, got %v", err)
 	}
@@ -444,14 +456,16 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	testutil.FailErr(t, "dispatch assigned reviewer", err)
 	testutil.FailErr(t, "drain assigned reviewer", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
-	call.Identity.ToolCallID = uuid.NewString()
-	assignRaw, err := h.ToolRegistry.Run(ctx, "read_review", map[string]any{"view": "assignments"}, call)
-	testutil.FailErr(t, "read_review assignments", err)
+	recallCall.Identity.ToolCallID = uuid.NewString()
+	assignRaw, err := h.ToolRegistry.Run(ctx, "recall", map[string]any{
+		"record": map[string]any{"view": "workflow.review", "params": map[string]any{"view": "assignments"}},
+	}, recallCall)
+	testutil.FailErr(t, "recall workflow.review assignments", err)
 	if !strings.Contains(assignRaw, "code-reviewer") {
-		t.Fatalf("read_review assignments = %s", assignRaw)
+		t.Fatalf("recall workflow.review assignments = %s", assignRaw)
 	}
 
-	runTasks, err := h.Workers.Queue.ListByWorkflowRunID(ctx, run.ID)
+	runTasks, err := h.Workers.Tasks.ListByWorkflowRunID(ctx, run.ID)
 	testutil.FailErr(t, "list workflow tasks", err)
 	var revChildID string
 	for _, rt := range runTasks {
@@ -498,7 +512,7 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	if rej := toolrejection.AsToolReject(prepErr); rej == nil || rej.Data["reason"] != "workflow_phase_changed" {
 		t.Fatalf("expected workflow_phase_changed on stale phase, got %v (rej=%v)", prepErr, rej)
 	}
-	priorTasks, err := h.Workers.Queue.ListByWorkflowRunID(ctx, run.ID)
+	priorTasks, err := h.Workers.Tasks.ListByWorkflowRunID(ctx, run.ID)
 	testutil.FailErr(t, "list prior tasks after stale attempt", err)
 	if len(priorTasks) != 3 {
 		t.Fatalf("prior tasks count = %d, want 3 intact", len(priorTasks))

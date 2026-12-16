@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -121,6 +122,37 @@ func (r *programRun) normalizeProvenancePath(root, path string) string {
 		return ""
 	}
 	display := path
+	if root == projectroot.VirtualScratchLabel || root == projectroot.VirtualOutputLabel {
+		cleanRel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(path)), "./")
+		if cleanRel != "" && cleanRel != "." {
+			return "@" + root + "/" + cleanRel
+		}
+		return "@" + root
+	}
+	if root == "" {
+		if rel, ok := strings.CutPrefix(path, "$"+projectroot.VirtualOutputLabel+"/"); ok {
+			cleanRel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(rel)), "./")
+			if cleanRel != "" && cleanRel != "." {
+				return "@" + projectroot.VirtualOutputLabel + "/" + cleanRel
+			}
+			return "@" + projectroot.VirtualOutputLabel
+		}
+		if rel, ok := strings.CutPrefix(path, "$"+projectroot.VirtualScratchLabel+"/"); ok {
+			cleanRel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(rel)), "./")
+			if cleanRel != "" && cleanRel != "." {
+				return "@" + projectroot.VirtualScratchLabel + "/" + cleanRel
+			}
+			return "@" + projectroot.VirtualScratchLabel
+		}
+		if rel, ok := r.scratchRelPath(path); ok {
+			return "@" + projectroot.VirtualScratchLabel + "/" + rel
+		}
+		if outDir := strings.TrimSpace(r.tc.Host.SessionOutputDir); outDir != "" {
+			if rel, relErr := filepath.Rel(filepath.Clean(fspath.CanonicalPath(outDir)), filepath.Clean(fspath.CanonicalPath(path))); relErr == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return "@" + projectroot.VirtualOutputLabel + "/" + filepath.ToSlash(rel)
+			}
+		}
+	}
 	if root != "" {
 		for _, attached := range r.tc.Source.Roots {
 			if attached.ID == root {
@@ -168,7 +200,7 @@ func (r *programRun) observeContentFlow(ctx context.Context, tracker *opProvenan
 	if len(flow.Files) == 0 {
 		return
 	}
-	urls, err := r.lookupCustodyURLs(ctx, []string{source})
+	urls, err := r.lookupCustodyURLs(context.WithoutCancel(ctx), []string{source})
 	if err != nil {
 		r.recordCustodyError(err)
 		return
@@ -267,10 +299,11 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 	}
 
 	// Content read from custody files or by an external process from the
-	// network reaches whichever streams the op wrote.
+	// network reaches whichever streams the op wrote. The op's reads already
+	// happened, so their custody settles even after a stop canceled the op.
 	var streamURLs []string
 	if len(readPaths) > 0 {
-		urls, err := r.lookupCustodyURLs(ctx, readPaths)
+		urls, err := r.lookupCustodyURLs(context.WithoutCancel(ctx), readPaths)
 		if err != nil {
 			r.recordCustodyError(err)
 			return
@@ -328,6 +361,15 @@ func (r *programRun) pipedExternalURLs() []string {
 	r.provenance.mu.Lock()
 	defer r.provenance.mu.Unlock()
 	if !r.provenance.pipedExternalOutput {
+		return nil
+	}
+	return append([]string(nil), r.provenance.externalURLs...)
+}
+
+func (r *programRun) externalOutputURLs() []string {
+	r.provenance.mu.Lock()
+	defer r.provenance.mu.Unlock()
+	if !r.provenance.directExternalOutput && !r.provenance.pipedExternalOutput {
 		return nil
 	}
 	return append([]string(nil), r.provenance.externalURLs...)
@@ -401,8 +443,7 @@ func (r *programRun) custodyError() error {
 	return r.provenance.custodyErr
 }
 
-func (r *ProgramRuntime) programHTTPProvenance(ctx context.Context, run *programRun, hasModelVisibleOutput bool) (evidence.ProgramHTTPProvenance, error) {
-	store := r.Provenance
+func (run *programRun) programHTTPProvenance(ctx context.Context, store ProgramProvenance, hasModelVisibleOutput bool) (evidence.ProgramHTTPProvenance, error) {
 	run.provenance.mu.Lock()
 	if err := run.provenance.custodyErr; err != nil {
 		run.provenance.mu.Unlock()

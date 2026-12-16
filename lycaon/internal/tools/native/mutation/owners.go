@@ -56,7 +56,7 @@ var utilities = map[string]utility{
 	"rm": runRm, "rmdir": runRmdir, "mv": runMv, "cp": runCp, "ln": runLn, "mkdir": runMkdir,
 	"touch": runTouch, "chmod": runChmod, "chown": runChown, "tee": runTee, "mktemp": runMktemp,
 	"tar": runTar, "zip": runZip, "unzip": runUnzip, "gzip": runGzip, "gunzip": runGunzip, "zcat": runZcat,
-	"edit": runEdit, "replace-lines": runReplaceLines, "code-rewrite": runCodeRewrite, "patch": runPatch,
+	"patch": runPatch,
 }
 
 // NewOwners binds the frozen catalog's specifications and operation identities.
@@ -154,8 +154,7 @@ func (o *Owners) Prepare(program Program, request commandprogram.OperationReques
 		return Prepared{}, argvRejection(err, spec)
 	}
 	review := bound.Review(o.ops[command])
-	review.ValueSinks = secretSinkOptions[command]
-	review.PathTargets = mutationPathTargets(bound)
+	review.PathTargets = mutationPathTargets(bound, program.Paths)
 	return Prepared{Operation: o.ops[command], Mode: mutationMode(spec, bound), Argv: bound, Review: review, owners: o, program: program, request: request, spec: spec, run: utilities[command]}, nil
 }
 

@@ -1,6 +1,7 @@
 package toolrejection
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -25,11 +26,12 @@ const (
 
 // ToolReject carries a structured tool-failure observation.
 type ToolReject struct {
-	SecretRequestPosition string                               `json:"-"`
-	ProtectedRedirect     *ProtectedRedirect                   `json:"-"`
-	CapabilityContract    *toolcontract.ToolCapabilitySnapshot `json:"-"`
-	ArgumentValidation    bool                                 `json:"-"`
-	BeforeEffect          bool                                 `json:"-"`
+	DatabaseDiscovery     func(context.Context, string, string) (operand, relation string) `json:"-"`
+	SecretRequestPosition string                                                           `json:"-"`
+	ProtectedRedirect     *ProtectedRedirect                                               `json:"-"`
+	CapabilityContract    *toolcontract.ToolCapabilitySnapshot                             `json:"-"`
+	ArgumentValidation    bool                                                             `json:"-"`
+	BeforeEffect          bool                                                             `json:"-"`
 	// Guest-visible HTTP facts are set by the native refusal constructors.
 	httpRefusal HTTPRefusalFacts
 	// NoFallback marks a policy refusal that stays terminal instead of falling
@@ -41,6 +43,14 @@ type ToolReject struct {
 	FailureClass string
 	Retryable    bool
 	OwnerRef     string
+}
+
+// RejectionCode returns the structured rejection code when r is non-nil.
+func (r *ToolReject) RejectionCode() string {
+	if r == nil {
+		return ""
+	}
+	return r.Code
 }
 
 // ProtectedRedirect carries the already screened facts for a refused redirect.

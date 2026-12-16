@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
@@ -52,7 +53,7 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		state.AgentID, state.ToolProfile, state.RootCount,
 		state.WebSearch, state.CommandExternalHidden, mcpState, sortedBoolKeys(state.Loaded),
 	)
-	cacheKey += fmt.Sprintf("|python-host=%+v", state.PythonHost)
+	cacheKey += fmt.Sprintf("|python-host=%+v|scratch-present=%t", state.PythonHost, strings.TrimSpace(state.SessionScratchDir) != "")
 	fullKey := fmt.Sprintf(
 		"%s|bv=%s|sec=%t|git=%t/%t|on=%t|appr=%s|scratch=%s|vision=%t",
 		cacheKey, state.BranchView, state.SecondaryRootGit, state.HasGit, state.HasAnyGitRoot,
@@ -84,7 +85,11 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 			},
 		}
 		frame := inject.CoordinatorTurnFrame{
-			Machine: inject.Machine{ProfileID: state.ToolProfile, SkillCount: 1},
+			Machine: inject.Machine{
+				ProfileID:  state.ToolProfile,
+				SkillCount: 1,
+				Surface:    prompts.AgentPromptSurface{SessionScratchDir: state.SessionScratchDir},
+			},
 		}
 		turn, pErr := promptloop.ProjectTurnTools(ctx, deps, workerSess, nil, frame)
 		if pErr != nil {
@@ -135,7 +140,8 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		return TurnAuthority{}, fmt.Errorf("worker NewReader: %w", err)
 	}
 	reader = reader.WithVision(state.Vision)
-	assembled := assembleTurnAuthorityFromEntry(proj, reader)
+	assembled := assembleTurnAuthorityFromEntry(proj, reader, profileRecallViews(host.Profiles, state.ToolProfile, host.RootCount))
+	assembled.PythonRuntime = host.PythonServices.Runtime
 	store.frozenMu.Lock()
 	if len(store.frozenWorkers) < 1024 {
 		store.frozenWorkers[fullKey] = assembled

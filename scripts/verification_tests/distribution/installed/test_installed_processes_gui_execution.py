@@ -125,14 +125,31 @@ class ProcessesGuiDriverTests(unittest.TestCase):
         ]
         missing_close_invocations = all_four_invocations[:-1]
 
+        observed = {"rows": all_four_invocations, "error": None}
+
+        class FixtureProvider(_FakeProvider):
+            def observed_lifecycle(self, rows):
+                if observed["error"] is not None:
+                    raise observed["error"]
+                return rows == observed["rows"]
+
+        class ApiTurn(_FakeTurn):
+            def results(self):
+                return list(all_four_invocations)
+
         def run_term(
             witness: dict | None,
             *,
             invocations_rows=None,
             health: int = 200,
             capture_complete: bool = True,
+            private_api: bool = False,
+            expected_rows=None,
+            observation_error=None,
         ):
-            app = _FakeApp(health_status=health, capture_complete=capture_complete)
+            app = _FakeApp(health_status=health, capture_complete=capture_complete, private_api_available=private_api)
+            observed.update(rows=all_four_invocations if expected_rows is None else expected_rows,
+                            error=observation_error)
 
             def on_submit(ws: Path):
                 if witness is not None:
@@ -147,13 +164,18 @@ class ProcessesGuiDriverTests(unittest.TestCase):
             with (
                 mock.patch.object(dpg, "InstalledApp", return_value=app),
                 mock.patch.object(dpg, "interactive_window", return_value={"visible": True}),
-                mock.patch.object(dpg, "TerminalProvider", _FakeProvider),
+                mock.patch.object(dpg, "TerminalProvider", FixtureProvider),
                 mock.patch.object(dpg, "GuiToolTurn", side_effect=lambda a, p, w: _FakeTurn(a, p, w, on_submit=on_submit)),
+                mock.patch.object(dpg, "ToolTurn", side_effect=lambda a, p, w: ApiTurn(a, p, w, on_submit=on_submit)),
+                mock.patch.object(dpg, "wait_settled", return_value=None) as settled,
                 mock.patch.object(dpg, "observe_invocations", return_value=all_four_invocations if invocations_rows is None else invocations_rows),
                 mock.patch.object(dpg.time, "sleep", return_value=None),
                 mock.patch.object(dpg.time, "monotonic", side_effect=fast_mono),
             ):
-                return dpg.terminal_interaction_gui(BINDING)
+                outcome = dpg.terminal_interaction_gui(BINDING)
+                # The private API turn is read only after the engine settles.
+                self.assertEqual(settled.called, private_api)
+                return outcome
 
         status, obs, _ = run_term(good_witness)
         self.assertEqual(status, "passed")
@@ -166,11 +188,16 @@ class ProcessesGuiDriverTests(unittest.TestCase):
             ({**good_witness, "stdin_tty": False}, {}),
             ({**good_witness, "no_new_privs": 0}, {}),
             (good_witness, {"invocations_rows": missing_close_invocations}),
+            (good_witness, {"invocations_rows": [dict(all_four_invocations[0], outcome="rejected")]}),
             (good_witness, {"health": 500}),
             (good_witness, {"capture_complete": False}),
+            (good_witness, {"observation_error": ValueError("foreign row")}),
+            (good_witness, {"private_api": True, "expected_rows": missing_close_invocations}),
         ]:
             with self.assertRaises(CaseFailed):
                 run_term(bad_witness, **kwargs)
+        status, obs, _ = run_term(good_witness, private_api=True)
+        self.assertEqual((status, obs["via_gui"], obs["tool_result_count"]), ("passed", False, 4))
 
     # 2. processes/setsid-and-double-fork (BOTH normal AND engine_sigkill + unrelated survival)
     def test_setsid_and_double_fork_gui_passes_and_negative_controls_fail_closed(self):

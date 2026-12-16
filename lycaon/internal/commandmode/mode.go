@@ -45,11 +45,13 @@ func SelectMultiMode(spec toolcontract.CommandSpecification, bound commandprogra
 			return "listing-or-stream-decode", true
 		}
 		return "create-extract-compress-decompress-to-path", true
-	case "code-rewrite", "patch":
+	case "patch":
 		if hasOpt("--dry-run") {
 			return "dry-run", true
 		}
 		return "mutation", true
+	case "sqlite3":
+		return SelectDatabaseMode(bound, false)
 	case "yq":
 		if hasOpt("-i") {
 			return "-i", true
@@ -57,6 +59,8 @@ func SelectMultiMode(spec toolcontract.CommandSpecification, bound commandprogra
 		return "query", true
 	case "find":
 		return FindMode(bound)
+	case "fzf":
+		return FzfModeFromBound(bound)
 	case "sort", "iconv":
 		if hasOpt("-o") {
 			return "-o", true
@@ -125,8 +129,11 @@ func FindMode(bound commandprogram.BoundArgv) (string, bool) {
 	return "default-predicates-print", true
 }
 
-// BindSearchArgv binds find and search invocations with negative -depth counts preserved.
+// BindSearchArgv binds find, fzf, and search invocations.
 func BindSearchArgv(spec toolcontract.CommandSpecification, argv commandprogram.Fields) (commandprogram.BoundArgv, error) {
+	if spec.Name == "fzf" {
+		return bindFzfArgv(argv)
+	}
 	if spec.Name != "find" {
 		return commandprogram.CatalogBinder{}.Bind(spec, argv)
 	}

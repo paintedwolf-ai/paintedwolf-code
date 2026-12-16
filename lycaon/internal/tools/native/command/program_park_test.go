@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -378,5 +381,49 @@ func TestProgramReceiptResultReportsALostProgram(t *testing.T) {
 	<-recorded.settled
 	if strings.Contains(fmt.Sprint(f.Programs(t)), "completed") {
 		t.Fatalf("a lost program settled after reconciliation: %v", f.Programs(t))
+	}
+}
+
+func TestProgramParkPromotionExposesLiveOutputAndContinuation(t *testing.T) {
+	program := programtest.NewWaitingProgram(programtest.NewManualClock(), programtest.SleepState(120*time.Second))
+	f := newParkFixture(t, program)
+	f.Background.SetLiveOutputSink(jobOutputSink{f.Session, f.OutputDir})
+	refuse := make(chan func(), 1)
+	f.Runtime.Evaluate = func(ctx context.Context, plan commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
+		refuse <- command.HoldStageForRefusal(ctx)
+		return program.Evaluate(ctx, plan, ports)
+	}
+	result := <-f.start(t, map[string]any{"command": "sleep 120; echo done"})
+	testutil.FailErr(t, "park program", result.err)
+	var pending command.ParkedProgramResult
+	testutil.FailErr(t, "decode park", json.Unmarshal([]byte(result.content), &pending))
+	if pending.State != "parked" {
+		t.Fatalf("program did not park: %s", result.content)
+	}
+	parked := <-f.parking.parked
+	(<-refuse)()
+	var promoted settledProgram
+	testutil.WaitFor(t, "refusal promotes parked program", func() bool {
+		select {
+		case promoted = <-parked.settled:
+			return true
+		default:
+			return false
+		}
+	})
+	testutil.FailErr(t, "promote park", promoted.err)
+	var job command.RunningProgramResult
+	testutil.FailErr(t, "decode promotion", json.Unmarshal([]byte(promoted.result), &job))
+	requireJobRequest(t, job.ProgramBackgroundJob, 0)
+	if job.ProgramID != pending.ProgramID || job.OutputPath != "@output/jobs/"+job.Handle+"/" || job.WatchHandle != "" {
+		t.Fatalf("incorrect promotion: %+v", job)
+	}
+	program.EndWait()
+	_, _, err := f.Background.Lifecycle.Wait(t.Context(), f.Session, job.Handle)
+	testutil.FailErr(t, "finish promoted job", err)
+	data, err := os.ReadFile(filepath.Join(f.OutputDir, strings.TrimPrefix(job.OutputPath, "@output/"), "output.txt"))
+	testutil.FailErr(t, "read promoted output", err)
+	if string(data) != "start\ndone\n" {
+		t.Fatalf("promoted output = %q", data)
 	}
 }

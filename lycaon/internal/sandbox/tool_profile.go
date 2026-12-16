@@ -17,14 +17,18 @@ type ToolProfile struct {
 	// StickyTools always load their schemas.
 	StickyTools map[string]bool
 	// DeferredTools load their schemas through request_tools.
-	DeferredTools   map[string]bool
-	DenyTools       []string
-	MCPDeny         []string
-	ReadGlobs       []string
-	WriteGlobs      []string
-	WaitConditions  []string
-	WatchConditions []string
-	CommandEffects  toolcontract.CommandEffects
+	DeferredTools    map[string]bool
+	DenyTools        []string
+	MCPDeny          []string
+	ReadGlobs        []string
+	WriteGlobs       []string
+	WaitConditions   []string
+	WatchConditions  []string
+	RecallViews      []string
+	CommandEffects   toolcontract.CommandEffects
+	RecallViewGrants map[string]bool
+	RecallViewDenies map[string]bool
+	RecallRecordOnly bool
 }
 
 // ToolDeferred reports whether toolName loads on demand. Exact entries win
@@ -118,10 +122,16 @@ type toolProfileFile struct {
 	WaitConditions  []string                          `yaml:"wait_conditions"`
 	WatchConditions []string                          `yaml:"watch_conditions"`
 	CommandEffects  []toolcontract.CommandEffectClass `yaml:"command_effects"`
+	RecallViews     []string                          `yaml:"recall_views"`
+	DenyRecallViews []string                          `yaml:"deny_recall_views"`
 }
 
 // ParseToolProfile parses profile YAML and resolves read_scope / write_scope via scopes.
 func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error) {
+	return parseToolProfileWithLiveCheck(data, scopes, isLiveTool)
+}
+
+func parseToolProfileWithLiveCheck(data []byte, scopes PathScopeRegistry, liveCheck func(string) bool) (ToolProfile, error) {
 	var raw toolProfileFile
 	if err := config.DecodeYAML(data, &raw); err != nil {
 		return ToolProfile{}, err
@@ -137,22 +147,7 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 	if err != nil {
 		return ToolProfile{}, err
 	}
-	tools := make(map[string]bool, len(raw.Tools))
-	var sticky, deferred map[string]bool
-	for name, mode := range raw.Tools {
-		tools[name] = true
-		if mode.Sticky {
-			if sticky == nil {
-				sticky = make(map[string]bool)
-			}
-			sticky[name] = true
-		} else {
-			if deferred == nil {
-				deferred = make(map[string]bool)
-			}
-			deferred[name] = true
-		}
-	}
+	tools, sticky, deferred, denies, viewGrants, viewDenies, recordOnly := applyLegacyRecallCompatibility(raw.Tools, raw.DenyTools, raw.RecallViews, raw.DenyRecallViews, liveCheck)
 	if deferred["request_tools"] {
 		return ToolProfile{}, fmt.Errorf("profile %q: request_tools is the deferral recovery path and cannot itself defer — mark it sticky or omit it", raw.ID)
 	}
@@ -171,24 +166,28 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 		sticky["request_tools"] = true
 	}
 	return ToolProfile{
-		ID:              raw.ID,
-		Description:     raw.Description,
-		Tools:           tools,
-		StickyTools:     sticky,
-		DeferredTools:   deferred,
-		DenyTools:       raw.DenyTools,
-		MCPDeny:         raw.MCPDeny,
-		ReadGlobs:       readGlobs,
-		WriteGlobs:      writeGlobs,
-		WaitConditions:  append([]string(nil), raw.WaitConditions...),
-		WatchConditions: append([]string(nil), raw.WatchConditions...),
-		CommandEffects:  effects,
+		ID:               raw.ID,
+		Description:      raw.Description,
+		Tools:            tools,
+		StickyTools:      sticky,
+		DeferredTools:    deferred,
+		DenyTools:        denies,
+		MCPDeny:          raw.MCPDeny,
+		ReadGlobs:        readGlobs,
+		WriteGlobs:       writeGlobs,
+		WaitConditions:   append([]string(nil), raw.WaitConditions...),
+		WatchConditions:  append([]string(nil), raw.WatchConditions...),
+		RecallViews:      append([]string(nil), raw.RecallViews...),
+		CommandEffects:   effects,
+		RecallViewGrants: viewGrants,
+		RecallViewDenies: viewDenies,
+		RecallRecordOnly: recordOnly,
 	}, nil
 }
 
 var supportedWaitConditions = map[string]struct{}{
 	"next_worker_done": {}, "all_workers_idle": {}, "overlay_promote_pending": {},
-	"scan_done": {}, "process_done": {}, "watch_match": {},
+	"scan_done": {}, "process_done": {}, "output_idle": {}, "watch_match": {},
 	"http_ready": {}, "port_ready": {},
 }
 

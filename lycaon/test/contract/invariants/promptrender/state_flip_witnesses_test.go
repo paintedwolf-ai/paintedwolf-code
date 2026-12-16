@@ -204,7 +204,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 			{investigate(api.SessionModeAgent, api.SessionPostureSpec, hoststate.LoadingAllLoaded, hoststate.RootsSingleGit), false},
 			{dispatchFloor, false},
 		} {
-			calls := toolvocabtest.ParseCallExamples(s.Names, resolveToolCommandOperationForWitness(t, s, tc.st, "edit"))
+			calls := toolvocabtest.ParseCallExamples(s.Names, resolveToolCommandOperationForWitness(t, s, tc.st, "mkdir"))
 			command := slices.ContainsFunc(calls, func(c toolvocabtest.CallExample) bool { return c.Tool == "command" })
 			load := slices.ContainsFunc(calls, func(c toolvocabtest.CallExample) bool { return c.Tool == "request_tools" })
 			if command != tc.command || (tc.command && load) {
@@ -457,7 +457,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 				before:        []projectroot.RootRef{primary, spaced},
 				after:         []projectroot.RootRef{primary, renamed},
 				activeID:      primary.ID,
-				wantSubstrs:   []string{"renamed $client_app (client app) → $web_client (web client)", "variables no longer resolve"},
+				wantSubstrs:   []string{"renamed $client_app (client app) → $web_client (web client)", "$client_app no longer resolves"},
 				forbidSubstrs: []string{"/abs/client-app"},
 			},
 			{
@@ -465,7 +465,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 				before:        []projectroot.RootRef{primary, spaced},
 				after:         []projectroot.RootRef{primary},
 				activeID:      primary.ID,
-				wantSubstrs:   []string{"removed $client_app (client app)", "variables no longer resolve"},
+				wantSubstrs:   []string{"removed $client_app (client app)", "$client_app no longer resolves"},
 				forbidSubstrs: []string{"/abs/client-app"},
 			},
 			{
@@ -480,7 +480,7 @@ func TestGuidanceFollowsSingleHostStateFlips(t *testing.T) {
 				before:      []projectroot.RootRef{primary},
 				after:       manyRoots,
 				activeID:    manyRoots[0].ID,
-				wantSubstrs: []string{"3 more folders are omitted"},
+				wantSubstrs: []string{"3 more folders omitted"},
 			},
 		}
 		for _, tc := range transitions {

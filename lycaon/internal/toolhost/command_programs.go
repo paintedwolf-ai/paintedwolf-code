@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sshproxy"
-	reposurvey "github.com/lycaon/lycaon/internal/survey"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -25,23 +24,25 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/hostenv"
 	"github.com/lycaon/lycaon/internal/tools/native/literal"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/native/query"
 	"github.com/lycaon/lycaon/internal/tools/native/search"
-	"github.com/lycaon/lycaon/internal/tools/native/survey"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // programOwnerTools are the structured tools the command program owners share.
 type programOwnerTools struct {
-	http       httpaction.Deps
-	boundary   *sandbox.Boundary
-	summarize  *survey.SummarizeTool
-	repo       *reposurvey.RepoTool
-	operations mutation.Operations
-	reviewRoot mutation.RedirectRootReview
-	reviewRead mutation.RedirectReadReview
-	catalog    *sourcecatalog.Catalog
+	http                  httpaction.Deps
+	boundary              *sandbox.Boundary
+	operations            mutation.Operations
+	reviewRoot            mutation.RedirectRootReview
+	reviewRead            mutation.RedirectReadReview
+	catalog               *sourcecatalog.Catalog
+	searchPlanMode        search.PlanMode
+	searchStreamBytes     int64
+	onPipelinePlan        func(commandprogram.TypedPipePlan)
+	onBeforePreloadAccept func()
 	// git is the Git owner; nil leaves git to its unsupported refusal.
 	git *git.Manager
 	// privateGit is the manager worker Git forms run their prepared views through.
@@ -72,7 +73,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 	if t.catalog != nil {
 		revisions.Literals = t.catalog.Literals
 	}
-	literalOwners, err := literal.NewOwners(revisions, recorder, literal.DomainOwners{Summarize: t.summarize, Repo: t.repo})
+	literalOwners, err := literal.NewOwners(revisions, recorder)
 	if err != nil {
 		return nil, err
 	}
@@ -89,10 +90,17 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		return nil, err
 	}
 	searchOwners.Catalog = t.catalog
+	searchOwners.PlanMode = t.searchPlanMode
+	if t.searchStreamBytes > 0 {
+		searchOwners.StreamBytes = t.searchStreamBytes
+	}
+	searchOwners.OnPipelinePlan = t.onPipelinePlan
+	searchOwners.OnBeforePreloadAccept = t.onBeforePreloadAccept
 	textOwners, err := textutil.NewOwners(revisions, recorder)
 	if err != nil {
 		return nil, err
 	}
+	textOwners.Write = t.operations.Write
 	if textOwners.Regex, err = textsearch.NewPOSIXEngine(); err != nil {
 		return nil, err
 	}
@@ -126,6 +134,8 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		if t.spills != nil {
 			spills = t.spills(spills)
 		}
+		searchOwners.Spills = spills
+		searchOwners.FzfEffect = &search.HostFzfEffectPort{Cwd: tc.ActiveRootPath()}
 		owners := command.ProgramOwners{
 			PublishDocument: mutationOwners.Operations.Write.PublishAccepted,
 			DeclareLaunch:   mutationOwners.DeclareLaunchInputs,
@@ -157,6 +167,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				return publication, publication
 			},
 		}
+		owners.Natives["sqlite3"] = databaseOperation(t.boundary, t.catalog, memory, paths)
 		for _, name := range textOwners.Commands() {
 			if !textutil.PathUtility(name) {
 				continue
@@ -174,11 +185,11 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				}
 				return command.NativePrepared{
 					Mode: prepared.Mode, Review: prepared.Review, Release: prepared.Close, DeferredSource: prepared.DeferredSource,
-					RecordSourceRead: prepared.RecordSourceRead,
+					RecordSourceRead: prepared.RecordSourceRead, ManagedWrite: prepared.ManagedWrite.ToToolRequest(),
 					Invoke: func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 						admittedPaths, err := frame.Rebind(ctx, admitted)
 						if err != nil {
-							return toolcontract.ProducerResult{}, err
+							return nativeutility.Settle(err, 0, false), err
 						}
 						currentTC = admitted
 						publication.Program.Paths = admittedPaths
@@ -196,19 +207,19 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				if err != nil {
 					return command.NativePrepared{}, err
 				}
-				return command.NativePrepared{Review: prepared.Review, CheckAdmission: prepared.CheckAdmission, Invoke: prepared.InvokeOwner}, nil
+				return command.NativePrepared{Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
 			}}
 		}
 		for _, name := range searchOwners.Commands() {
 			tool, _ := searchOwners.Operation(name)
 			owners.Natives[name] = command.NativeOperation{Tool: tool, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
 				return searchOwners.SelectMode(argv)
-			}, Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-				prepared, err := searchOwners.Prepare(frame, dispatch, request)
+			}, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+				prepared, err := searchOwners.Prepare(ctx, frame, dispatch, request)
 				if err != nil {
 					return command.NativePrepared{}, err
 				}
-				return command.NativePrepared{Mode: search.EffectMode(prepared.Argv), Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
+				return command.NativePrepared{Mode: prepared.Mode, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
 			}}
 		}
 		for _, name := range mutationOwners.Commands() {
@@ -233,7 +244,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				if err != nil {
 					return command.NativePrepared{}, err
 				}
-				return command.NativePrepared{Mode: prepared.Mode, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
+				return command.NativePrepared{Mode: prepared.Mode, Review: prepared.Review, ManagedWrite: prepared.ManagedWrite.ToToolRequest(), Invoke: prepared.InvokeOwner}, nil
 			}}
 		}
 		if httpNative.Prepare != nil {

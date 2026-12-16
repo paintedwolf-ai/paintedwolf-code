@@ -1,6 +1,9 @@
 steps:
-  - tool: "read_review"
+  - tool: "recall"
     args:
-      view: "summary"
+      record:
+        view: "workflow.review"
+        params:
+          view: "summary"
     complete: true
     say: "{% if load %}Call {{ load }}, then read{% else %}Read{% endif %} {{ call }} for current review assignments and exact work identities."

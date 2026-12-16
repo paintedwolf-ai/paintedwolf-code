@@ -16,6 +16,7 @@ type compareSeedOpts struct {
 	categories   []api.ScanCategory
 	delegationID string
 	findings     []api.SecurityFinding
+	warnings     []api.ScanWarning
 	rawCount     int
 }
 
@@ -42,6 +43,7 @@ func seedCompareScan(t *testing.T, store *scanbase.SQLStore, opts compareSeedOpt
 	if _, err := store.Runs.MarkComplete(context.Background(), claimed, &scanoutput.Result{
 		FindingsCount: rawCount,
 		Findings:      opts.findings,
+		Warnings:      opts.warnings,
 	}); err != nil {
 		testutil.FailErr(t, "store.MarkComplete failed", err)
 	}

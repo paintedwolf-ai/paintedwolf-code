@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -18,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
-	reposurvey "github.com/lycaon/lycaon/internal/survey"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -28,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/literal"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
+	"github.com/lycaon/lycaon/internal/tools/native/search"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
@@ -49,11 +48,7 @@ func documentProgram(t *testing.T) (*programtest.Fixture, *editordoc.Service, *p
 		tc.Source.EditorDocuments = editorDocumentsAdapter{service: service}
 		tc.Source.SourceLedger = ledger
 	}
-	repo := &reposurvey.RepoTool{Boundary: f.Runtime.Boundary, Caps: reposurvey.DefaultCaps(), BaseCatalog: &reposurvey.Catalog{Bundles: map[string]reposurvey.Bundle{
-		"layout_overview": {ID: "layout_overview", Probes: []reposurvey.Probe{{Kind: reposurvey.ProbeGrep, Pattern: "marker", Path: ".", Label: "content"}}},
-	}}}
-	testutil.FailErr(t, "register shared repo owner", f.Runtime.Registry.Register("survey_repo", repo.Run))
-	owners, err := literal.NewOwners(native.ExecutionRevisions{Boundary: f.Runtime.Boundary}, f.Recorder, literal.DomainOwners{Repo: repo})
+	owners, err := literal.NewOwners(native.ExecutionRevisions{Boundary: f.Runtime.Boundary}, f.Recorder)
 	testutil.FailErr(t, "literal owners", err)
 	boundary := f.Runtime.Boundary
 	mutations, err := mutation.NewOwners(native.ExecutionRevisions{Boundary: boundary}, f.Recorder, mutation.Operations{
@@ -78,7 +73,7 @@ func documentProgram(t *testing.T) (*programtest.Fixture, *editordoc.Service, *p
 			pub := &mutation.Publication{Owners: mutations, Program: mutation.Program{Paths: frame}, Tools: tc, Admission: admit}
 			return pub, pub
 		}, Natives: map[string]command.NativeOperation{
-			"cat": {Tool: "read", Prepare: prepare}, "repo-map": {Tool: "survey_repo", Prepare: prepare},
+			"cat": {Tool: "read", Prepare: prepare},
 		}}, nil
 	}
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
@@ -150,6 +145,15 @@ func TestProgramWriteSavesThePersonsDraftWithIt(t *testing.T) {
 	f, service, p := documentProgram(t)
 	testutil.FailErr(t, "saved file", os.WriteFile(filepath.Join(f.Dir, "a.txt"), []byte("saved\n"), 0o644))
 	doc := typeHumanDraft(t, service, p, "a.txt", "human unsaved\n")
+	beforeSHA, err := doc.DraftSHA256()
+	testutil.FailErr(t, "draft hash before append", err)
+	var observed *tools.ToolInvocationOut
+	prev := f.Context
+	f.Context = func(dir string, tc *tools.ToolContext) {
+		prev(dir, tc)
+		observed = &tools.ToolInvocationOut{}
+		tc.Effects.Out = observed
+	}
 	appended := callDocumentProgram(t, f, "printf 'agent line\\n' >> a.txt")
 	if appended.Status != 0 || appended.StopCode != "" {
 		t.Fatalf("append=%+v", appended)
@@ -161,6 +165,13 @@ func TestProgramWriteSavesThePersonsDraftWithIt(t *testing.T) {
 	}
 	live, err := service.CurrentSnapshot(t.Context(), p.ID, doc.ID)
 	testutil.FailErr(t, "document after append", err)
+	if observed == nil || len(observed.Facts.SourceNav.Writes) != 1 {
+		t.Fatalf("missing or duplicate draft write: %+v", observed)
+	}
+	write := observed.Facts.SourceNav.Writes[0]
+	if write.Path != "a.txt" || write.RootID != "r1" || write.ViewID != "primary" || write.BeforeAbsent || write.BeforeRevision != beforeSHA || string(write.BeforeBytes) != "human unsaved\n" || string(write.AfterBytes) != live.Draft || write.AfterRevision != live.BaseSHA256 {
+		t.Fatalf("write was not based on accepted editor revisions: %+v", write)
+	}
 	if live.Dirty || live.Draft != "human unsaved\nagent line\n" {
 		t.Fatalf("document=%+v", live)
 	}
@@ -206,22 +217,48 @@ func TestProgramAppendStopsOnUnsavedAcceptanceWithoutReplaying(t *testing.T) {
 	}
 }
 
-// repo-map reads what the person sees, as every other native read does.
-func TestProgramRepoMapReadsThePersonsDraft(t *testing.T) {
+func TestProgramGrepReadsThePersonsDraft(t *testing.T) {
 	f, service, p := documentProgram(t)
-	testutil.FailErr(t, "saved probe content", os.WriteFile(filepath.Join(f.Dir, "a.txt"), []byte("marker saved\n"), 0o644))
-	clean := callDocumentProgram(t, f, "repo-map --path a.txt")
-	if clean.Status != 0 || !strings.Contains(clean.Stdout, "marker saved") || clean.Stderr != "" {
-		t.Fatalf("clean map=%+v", clean)
+	searches, err := search.NewOwners(native.ExecutionRevisions{Boundary: f.Runtime.Boundary}, f.Recorder, nil)
+	testutil.FailErr(t, "search owner", err)
+	base := f.Runtime.Owners
+	f.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+		owners, err := base(tc, paths, memory, admission)
+		if err != nil {
+			return owners, err
+		}
+		program := *searches
+		program.Revisions.Memory, program.Admission = memory, admission
+		tool, _ := program.Operation("grep")
+		owners.Natives["grep"] = command.NativeOperation{Tool: tool, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+			prepared, err := program.Prepare(ctx, frame, dispatch, request)
+			if err != nil {
+				return command.NativePrepared{}, err
+			}
+			return command.NativePrepared{Mode: search.EffectMode(prepared.Argv), Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
+		}}
+		return owners, nil
 	}
-	typed := typeHumanDraft(t, service, p, "a.txt", "marker human\n")
-	dirty := callDocumentProgram(t, f, "repo-map --path a.txt")
-	if dirty.Status != 0 || !strings.Contains(dirty.Stdout, "marker human") || strings.Contains(dirty.Stdout, "marker saved") || dirty.Stderr != "" {
-		t.Fatalf("dirty map=%+v", dirty)
+
+	path := filepath.Join(f.Dir, "a.txt")
+	const saved = "prefix\nmarker saved\n"
+	const draft = "prefix\nmarker human\n"
+	testutil.FailErr(t, "saved file", os.WriteFile(path, []byte(saved), 0o644))
+	check := func(want string) {
+		t.Helper()
+		out := callDocumentProgram(t, f, "grep marker a.txt")
+		if out.Status != 0 || out.Stderr != "" || out.Stdout != want || out.CompletedEffects != 0 {
+			t.Fatalf("grep: %+v, want %q and no effects", out, want)
+		}
 	}
+	check("marker saved\n")
+	typed := typeHumanDraft(t, service, p, "a.txt", draft)
+	check("marker human\n")
 	live, err := service.CurrentSnapshot(t.Context(), p.ID, typed.ID)
-	testutil.FailErr(t, "probe draft", err)
-	if !live.Dirty || live.Draft != "marker human\n" {
-		t.Fatalf("a read changed the draft: %+v", live)
+	testutil.FailErr(t, "current draft", err)
+	disk, err := os.ReadFile(path)
+	testutil.FailErr(t, "saved file", err)
+	if !live.Dirty || live.Draft != draft || live.Revision != typed.Revision || string(disk) != saved {
+		t.Fatalf("grep changed draft or disk: live=%+v disk=%q", live, disk)
 	}
 }

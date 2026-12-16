@@ -142,7 +142,7 @@ func (q *SQLQueue) parkAdmitted(ctx context.Context, claimed *api.WorkerTask) (b
 // ResumeReadyWaits atomically expires deadlines and makes every resolved worker runnable.
 func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 	now := timelayout.Format(time.Now().UTC())
-	tx, err := q.db.BeginTx(ctx, nil)
+	tx, err := q.store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -240,4 +240,10 @@ func (q *SQLQueue) notifyRoundSettled(ctx context.Context, task *api.WorkerTask)
 	if onSettled != nil {
 		onSettled(ctx, task.ParentSessionID)
 	}
+}
+
+// MarkOutcomeDelivered records that a settled round's outcome reached its
+// coordinator.
+func (q *SQLQueue) MarkOutcomeDelivered(ctx context.Context, jobID string) error {
+	return q.store.MarkOutcomeDelivered(ctx, jobID)
 }

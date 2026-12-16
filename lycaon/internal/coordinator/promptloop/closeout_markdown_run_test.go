@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session/closeouts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -618,5 +619,51 @@ func TestCloseoutReferencesScopeToCurrentTurnAndCitations(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A partial citation repair must never retarget the valid links next to the
+// rejected range. Drive the retained session through rejection and retry.
+func TestMarkdownRunRejectsUnissuedTargetsAtomically(t *testing.T) {
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
+	const valid = "[config.go:107](config.go#L107) and [loader.go:270](loader.go#L270)"
+	const report = "Changed [types.go:209-212](types.go#L209-L212), callers " + valid + "."
+	const mixed = report + " [cite: c1 => read#8] [cite: c2 => read#8] [cite: c3 => read#8]"
+	const repair = "[cite: c1 => read#8]"
+	r := newMarkdownRun(t, &modelcall.Completion{Content: report}, &modelcall.Completion{Content: mixed}, &modelcall.Completion{Content: repair})
+	r.deps.Context.Limits = loopTestLimits(4)
+	mgr := closeouts.New(r.store.Sessions)
+	r.deps.Closeout.CloseoutStallState = mgr.CloseoutStallState
+	r.deps.Closeout.ClearCloseoutStall = mgr.ClearCloseoutStall
+	r.deps.Closeout.MaxCloseoutCitationGroundingRetries = 2
+	attempts := 0
+	r.deps.Closeout.NoteCloseoutGroundingReject = func(ctx context.Context, id, code, key string, draft guidance.CloseoutDraft, unread []jsonshape.Issue) (int, string) {
+		attempt, prev := mgr.NoteCloseoutGroundingReject(ctx, id, code, key, draft, unread)
+		attempts++
+		held := mgr.CloseoutStallState(ctx, id)
+		if attempt != attempts || held.Draft.Synthesis != report || held.Revision != 1 || len(held.RepairIDs) != 1 || held.RepairIDs["c1"] != 1 {
+			t.Fatalf("attempt %d damaged retained draft or expanded targets: %q revision=%d targets=%v", attempt, held.Draft.Synthesis, held.Revision, held.RepairIDs)
+		}
+		return attempt, prev
+	}
+	var records []evidence.Record
+	for _, row := range []struct {
+		handle, path string
+		line         int
+	}{{"read#5", "config.go", 107}, {"read#6", "loader.go", 270}, {"read#7", "types.go", 209}, {"read#8", "types.go", 212}} {
+		records = append(records, evidence.Record{Handle: row.handle, Kind: "read", Shape: evidence.ShapeFileRegion, SourceTool: "command", Path: row.path, Body: []string{"observed"}, LineRanges: []evidence.LineRange{{Start: row.line, End: row.line}}, SourceDelivery: &evidence.SourceDelivery{ResponseID: "r", DeliveryID: row.handle, StartLine: row.line, EndLine: row.line, LineNumbered: true}})
+	}
+	r.deps.Closeout.EvidenceLedger = markdownRunLedger{ledger: evidence.AssembleLedger(records)}
+	r.deps.Closeout.EvaluateCloseoutBlock = func(_ context.Context, _ *api.Session, gc *oar.GuardContext) (*oar.Decision, error) {
+		for _, code := range []string{guidance.CitationRepairInvalidCode, guidance.SynthCitationUnverifiableCode} {
+			if data, ok := gc.RejectData[code]; ok {
+				return &oar.Decision{Code: code, Effect: oarcore.EffectBlock, Data: data}, nil
+			}
+		}
+		return nil, nil
+	}
+	_, message := r.run(t, []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Report the rename and both callers."}})
+	if attempts != 2 || len(r.outputs) != 3 || r.outputs[1] != mixed || r.outputs[2] != repair || len(r.versions) != 2 || message.Grounding == nil || !message.Grounding.Traced || message.Grounding.HostAssembled || !strings.Contains(message.Content, "(types.go") || !strings.Contains(message.Content, valid) || strings.Contains(message.Content, "209-212") {
+		t.Fatalf("attempts=%d outputs=%q history=%q display=%q grounding=%+v", attempts, r.outputs, r.versions, message.Content, message.Grounding)
 	}
 }

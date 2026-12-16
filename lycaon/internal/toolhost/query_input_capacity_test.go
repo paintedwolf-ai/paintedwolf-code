@@ -2,6 +2,7 @@ package toolhost
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -39,14 +40,16 @@ func TestCommandWholeFileQueryEditsUseDeclaredCapacity(t *testing.T) {
 		if err != nil || info.Size() != int64(size)<<20 {
 			t.Fatalf("fixture size %v %v", info, err)
 		}
-		out, err := env.Call(t, t.Context(), `jq-edit --path near.json --query '.x = 2'`)
+		out, err := env.Call(t, t.Context(), `yq -i -p json -o json '.x = 2' near.json`)
 		testutil.FailErr(t, "env.Call failed", err)
 		result := decodePipeOutcome(t, out)
 		if result.State != "completed" || result.Status != 0 {
 			t.Fatalf("%d MiB query %+v refusal %+v", size, result, result.Refusal)
 		}
 		actual, err := os.ReadFile(path)
-		if err != nil || string(actual) != "{\"x\":2}\n" {
+		testutil.FailErr(t, "read published json", err)
+		var decoded map[string]int
+		if err := json.Unmarshal(actual, &decoded); err != nil || decoded["x"] != 2 {
 			t.Fatalf("query publication %q err %v", actual, err)
 		}
 		if held := memory().InUse(); held.Working != 0 || held.State > 64<<10 {
@@ -68,7 +71,7 @@ func TestCommandWholeFileQueryEditsUseDeclaredCapacity(t *testing.T) {
 	if err = file.Close(); err != nil {
 		testutil.FailErr(t, "file.Close failed", err)
 	}
-	out, err := env.Call(t, t.Context(), `jq-edit --path over.json --query '.x = 2'`)
+	out, err := env.Call(t, t.Context(), `yq -i -p json -o json '.x = 2' over.json`)
 	testutil.FailErr(t, "env.Call failed", err)
 	result := decodePipeOutcome(t, out)
 	if result.Refusal == nil || result.Refusal.Code != "COMMAND_LIMIT_EXCEEDED" || result.CompletedEffects != 0 {

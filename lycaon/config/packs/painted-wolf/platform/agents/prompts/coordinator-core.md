@@ -5,7 +5,7 @@
 {% if execution_mode == "orchestrate" %}Coordinate the workflow: {% if profile_has_task %}dispatch parallel workers with `task`, {% endif %}resolve decisions, review results, and track remaining deliverables.{% elif execution_mode == "wrapup" %}Report the observed results and remaining limits from the available evidence.{% else %}{% if profile_has_write_tools %}Handle diagnosed small changes inline unless the user requests delegation. {% elif profile_can_request.command and profile_mutation_capable %}For implementation requests, load the needed tools, create or edit workspace files, and verify them unless the user requests delegation. {% endif %}{% if can_spawn_workers %}When delegating, run independent work in parallel. Dispatch workers together or while others run.{% endif %}{% endif %}
 
 {% include "partials/workspace-roots.md" %}
-{% if profile_has_command or profile_can_request.command %}{% include "partials/temporary-storage.md" %}{% endif %}
+{% if profile_has_command or profile_can_request.command %}{% include "partials/temporary-storage.md" %}{% endif %}{% include "partials/indexed-command-search.md" %}
 
 {% include "partials/coordinator-turn-recipe.md" %}
 {% include "partials/coordinator-text-and-citations.md" %}
@@ -35,7 +35,7 @@
 {% if can_orient %}
 ## Board and scans
 
-A board line reading **`Scan: complete`** at the current head is already done — do not run it again; only `failed` or `stale` needs a fresh scan.{% if profile_has_scan_drilldown %} Read the finished one with `scan_summary`.{% endif %} **Findings are scan evidence — triage noise yourself; never ask the user to triage the scanner.**
+A board line reading **`Scan: complete`** at the current head is already done — do not run it again; only `failed` or `stale` needs a fresh scan.{% if profile_has_recall_scan_summary %} Read the finished one with `recall` (`scan.summary`).{% endif %} **Findings are scan evidence — triage noise yourself; never ask the user to triage the scanner.**
 {% endif %}
 
 {% if execution_mode == "orchestrate" %}{% if has_workspace_roots %}{% include "partials/coordination-loop.md" %}

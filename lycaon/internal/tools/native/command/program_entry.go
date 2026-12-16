@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretmint"
 	"github.com/lycaon/lycaon/internal/socketref"
@@ -76,19 +77,24 @@ type ProgramRuntime struct {
 	// Clock times program waits; nil is the system clock.
 	Clock commandprogram.Clock
 	// Effects records the file edits a program makes after its call returns.
-	Effects        tools.ProgramEffectSink
-	PostTool       func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCount int, raised guidance.ToolResultFacts) (string, guidance.ToolResultFacts)
-	PathRefusals   PathRefusalReviewer
-	SourceRuns     SourceRunRecorder
-	FailureTracker *CommandFailureTracker
-	DerivedWatches DerivedWatchRegistrar
+	Effects               tools.ProgramEffectSink
+	PostTool              func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCount int, raised guidance.ToolResultFacts) (string, guidance.ToolResultFacts)
+	ScratchExport         *scratchexport.Service
+	VerifyOrigin          scratchexport.VerifyOriginLookup
+	ScratchExportDirs     func(ctx context.Context, sessionID string) (scratchDir, metaDir string, exists bool, err error)
+	AuthorizeScratchWrite func(ctx context.Context, sessionID string, dest scratchexport.Destination) error
+	PathRefusals          PathRefusalReviewer
+	SourceRuns            SourceRunRecorder
+	FailureTracker        *CommandFailureTracker
+	DerivedWatches        DerivedWatchRegistrar
 	// PortablePython executes managed pytest and markdown-it
 	// command forms inside the curated Portable Python WASI image.
 	PortablePython PythonRunner
 
-	mu        sync.Mutex
-	outputs   map[string]*invocation.ProgramOutputRetention
-	resources map[string]*sessionOutputResources
+	mu             sync.Mutex
+	outputs        map[string]*invocation.ProgramOutputRetention
+	resources      map[string]*sessionOutputResources
+	outputRecovery commandOutputRecovery
 }
 
 func (r *ProgramRuntime) clock() commandprogram.Clock {
@@ -240,15 +246,10 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if preparedProgress != nil {
 		defer preparedProgress.Close()
 	}
-	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
-		return "", toolrejection.RejectInvalidArguments(tools.SessionOutputUnavailableCode, map[string]any{"path": "$output"})
+	ctx, err = prepareProgramOutputAndObservers(ctx, tc, run)
+	if err != nil {
+		return "", err
 	}
-	run.windows = &tools.ProgramWindows{}
-	ctx = tools.WithProgramWindows(ctx, run.windows)
-	ctx = tools.WithCommandReadObserver(ctx, func(ctx context.Context, root, path string) error {
-		run.observeProvenanceFileRead(ctx, root, path)
-		return nil
-	})
 	failureAttempt, verification, err := beginProgramAttempt(ctx, r.FailureTracker, tc, args, paths.Cwd().Abs)
 	if err != nil {
 		return "", err
@@ -273,6 +274,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
 	ctx, err = jobs.BeginProgram(ctx, ProgramJobOrigin{
 		Tool: run.tool, ToolCallID: tc.Identity.ToolCallID, RootSessionID: tc.ChatSessionID(),
+		ProgramID: run.root.Identity.ProgramID, ParentReceiptID: run.parentReceipt,
 		ToolContext: tc, reviewPathRefusals: r.PathRefusals,
 	})
 	if err != nil {
@@ -309,6 +311,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	// when it returns; a detached program's later file edits go to Effects.
 	callTC := tc
 	run.tc.Effects.Out = &tools.ToolInvocationOut{}
+	run.tc.Effects.Out.Facts.SourceNav.InvocationID = tc.Invocation.ID
 	run.tc.Effects.GitNoRepository = &atomic.Bool{}
 	run.tc.Effects.GrepStops = &tools.GrepStops{}
 	park := call.park
@@ -339,7 +342,7 @@ func buildProgramEvaluationPorts(
 ) commandprogram.EvaluationPorts {
 	return commandprogram.EvaluationPorts{
 		Invocation: run.root, Dispatch: dispatcher, Refusals: dispatcher.reportRefusal, Binder: commandprogram.CatalogBinder{}, Files: projectpaths.GlobFiles{Paths: paths},
-		Publication: publication, Input: dispatcher.wrapInputRedirection(owners.Input, paths), Sources: sources,
+		Publication: publication, Input: dispatcher.publication.wrapInput(owners.Input, paths), Sources: sources,
 		DocumentUnresolvable: func(body string) bool {
 			return secretmatch.ContainsReferenceToken(body) || secretmatch.ContainsMalformedReferenceToken(body)
 		},
@@ -531,13 +534,13 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		"pytest":      pytestNativeOperation(run.commands["pytest"], run.pythonRunner, run),
 		"markdown-it": markdownItNativeOperation(run.commands["markdown-it"], run.pythonRunner),
 	}
-	dispatcher := &ProgramDispatcher{run: run, builtins: builtins, natives: natives, binder: commandprogram.CatalogBinder{}, paths: paths, shared: &dispatchShared{}, redirections: owners.Redirections, declareLaunch: owners.DeclareLaunch}
+	dispatcher := newProgramDispatcher(run, builtins, natives, paths, owners)
 	builtins["timeout"] = timeoutBuiltin(run.commands["timeout"], dispatcher, r.clock())
 	natives["nohup"] = nohupOperation(run.commands["nohup"], dispatcher)
 	maps.Copy(natives, owners.Natives)
 	var publication commandprogram.OutputPublication
 	if owners.Publication != nil {
-		publication = dispatcher.wrapOutputPublication(owners.Publication(dispatcher.outputAdmission()), paths)
+		publication = dispatcher.publication.wrapOutput(owners.Publication(dispatcher.publication.admission()), paths)
 	}
 	if r.Builtins != nil {
 		for name, builtin := range r.Builtins(tc, dispatcher, dispatcher) {
@@ -886,4 +889,22 @@ func (r *programRun) setSourceText(unitID, text string) {
 	}
 	r.sources[unitID] = text
 	r.sourcesMu.Unlock()
+}
+
+func prepareProgramOutputAndObservers(ctx context.Context, tc tools.ToolContext, run *programRun) (context.Context, error) {
+	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
+		return ctx, toolrejection.RejectInvalidArguments(tools.SessionOutputUnavailableCode, map[string]any{"path": "$output"})
+	}
+	if tc.Host.SessionOutputViews != nil {
+		if err := tc.Host.SessionOutputViews.EnsureSessionViews(ctx, tc.Identity.SessionID, tc.Host.SessionOutputDir); err != nil {
+			return ctx, err
+		}
+	}
+	run.windows = &tools.ProgramWindows{}
+	ctx = tools.WithProgramWindows(ctx, run.windows)
+	ctx = tools.WithCommandReadObserver(ctx, func(ctx context.Context, root, path string) error {
+		run.observeProvenanceFileRead(ctx, root, path)
+		return nil
+	})
+	return ctx, nil
 }

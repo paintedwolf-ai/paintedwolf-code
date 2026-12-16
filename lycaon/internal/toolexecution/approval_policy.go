@@ -5,6 +5,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -48,6 +50,22 @@ func (p *ApprovalPolicyEngine) CommandEffects(ctx context.Context, profileID str
 		return 0, nil
 	}
 	return p.profile.CommandEffects(ctx, profileID)
+}
+
+// RecallRecordOnly delegates to the underlying profile policy engine.
+func (p *ApprovalPolicyEngine) RecallRecordOnly(ctx context.Context, profileID string) bool {
+	if p == nil || p.profile == nil {
+		return false
+	}
+	return p.profile.RecallRecordOnly(ctx, profileID)
+}
+
+// RecallViewPolicy delegates to the underlying profile policy engine.
+func (p *ApprovalPolicyEngine) RecallViewPolicy(ctx context.Context, profileID string) (grants, denies map[string]bool, recordOnly, recallDenied bool) {
+	if p == nil || p.profile == nil {
+		return nil, nil, false, false
+	}
+	return p.profile.RecallViewPolicy(ctx, profileID)
 }
 
 // EvaluateForList returns tools allowed by the sandbox profile only (not approval ask/deny).
@@ -156,23 +174,46 @@ var commandStreamTools = map[string]bool{"command": true, "verify": true, "termi
 
 // Path rules include scalar, list, and batch endpoints, and every file a
 // command plan streams to or from.
+func filesForAction(tool string, args map[string]any, targets []hitl.NativePathTarget, operation *toolcontract.BoundOperation, stages []toolcontract.ExecutionStage) []string {
+	// An export on its own cannot replace the tool's ordinary operands.
+	if targets != nil && (tool == "capture_page" || ownsPathTargets(operation, stages)) {
+		return targetFiles(targets)
+	}
+	return filesFromArgs(tool, args)
+}
+
+func targetFiles(targets []hitl.NativePathTarget) []string {
+	files := make([]string, 0, len(targets))
+	for _, target := range targets {
+		files = append(files, target.Path)
+	}
+	return files
+}
+
 func filesFromArgs(tool string, args map[string]any) []string {
 	if args == nil {
 		return nil
 	}
-	if targets := nativePathTargetsFromArgs(tool, args); targets != nil {
-		files := make([]string, 0, len(targets))
-		for _, target := range targets {
-			files = append(files, target.Path)
+	appendSaveAs := func(files []string) []string {
+		if dest, ok := saveAsApprovalTarget(tool, args); ok {
+			for _, f := range files {
+				if f == dest {
+					return files
+				}
+			}
+			files = append(files, dest)
 		}
 		return files
 	}
+	if tool == "capture_page" {
+		return targetFiles(capturePathTargets(args))
+	}
 	if commandStreamTools[tool] {
-		return commandStreamFiles(args)
+		return appendSaveAs(commandStreamFiles(args))
 	}
 	switch tool {
 	case "page_open", "measure_page":
-		return staticPageFiles(args)
+		return appendSaveAs(staticPageFiles(args))
 	}
 	var files []string
 	appendString := func(v any) {
@@ -197,27 +238,72 @@ func filesFromArgs(tool string, args map[string]any) []string {
 		}
 	}
 	files = append(files, pairFilesFromArgs(args)...)
-	return files
+	return appendSaveAs(files)
 }
 
-// nativePathTargetsFromArgs consumes the owner-bound projection. It never
-// guesses file operands from an argv word or a command's help prose.
-func nativePathTargetsFromArgs(tool string, args map[string]any) []hitl.NativePathTarget {
+// saveAsApprovalTarget extracts and normalizes an optional save_as destination
+// for pre-invoke approval, grant matching, and audit recording.
+func saveAsApprovalTarget(tool string, args map[string]any) (string, bool) {
+	if _, ok := scratchexport.ToolSupportsSaveAs(tool); !ok || args == nil {
+		return "", false
+	}
+	raw, ok := args[scratchexport.SaveAsArgName].(string)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return "", false
+	}
+	effect, err := scratchexport.BuildDestinationEffect(tool, raw)
+	if err == nil && effect.NormalizedPath != "" {
+		return effect.NormalizedPath, true
+	}
+	return "", false
+}
+
+func ownsPathTargets(operation *toolcontract.BoundOperation, stages []toolcontract.ExecutionStage) bool {
+	return operation != nil && len(stages) > 0
+}
+
+// Native owners bind path_targets after parsing argv. A caller-supplied
+// argument by the same name cannot replace ordinary file declarations.
+func nativePathTargets(tool string, args map[string]any, tc tools.ToolContext) []hitl.NativePathTarget {
 	if tool == "capture_page" {
 		return capturePathTargets(args)
 	}
-	raw, present := args["path_targets"]
-	if !present {
+	var targets []hitl.NativePathTarget
+	if ownsPathTargets(tc.Invocation.NativeOperation, tc.Invocation.NativeStages) {
+		if groups, ok := args["path_targets"].(map[string]any); ok {
+			targets = boundPathTargets(groups)
+		}
+		if targets == nil {
+			return nil
+		}
+	}
+	if dest, ok := saveAsApprovalTarget(tool, args); ok {
+		targets = append(targets, hitl.NativePathTarget{Path: dest, Write: true})
+	}
+	return targets
+}
+
+func boundPathTargets(groups map[string]any) []hitl.NativePathTarget {
+	// ArgvReview emits both arrays even when there are no file operands.
+	// A hosted control-plane read emits only its nonempty exact reads.
+	reads, ok := groups["read"].([]any)
+	if !ok || reads == nil {
 		return nil
 	}
-	targets := []hitl.NativePathTarget{}
-	groups, _ := raw.(map[string]any)
-	for _, direction := range []string{"read", "write"} {
-		paths, _ := groups[direction].([]any)
-		for _, item := range paths {
-			if path, _ := item.(string); path != "" {
-				targets = append(targets, hitl.NativePathTarget{Path: path, Write: direction == "write"})
+	writes, ok := groups["write"].([]any)
+	if len(groups) != 1 || len(reads) == 0 {
+		if len(groups) != 2 || !ok || writes == nil {
+			return nil
+		}
+	}
+	targets := make([]hitl.NativePathTarget, 0, len(reads)+len(writes))
+	for i, items := range [][]any{reads, writes} {
+		for _, item := range items {
+			path, ok := item.(string)
+			if !ok || path == "" {
+				return nil
 			}
+			targets = append(targets, hitl.NativePathTarget{Path: path, Write: i == 1})
 		}
 	}
 	return targets
@@ -276,9 +362,9 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			EntryTool:           eval.EntryTool,
 			BoundStages:         toolcontract.CloneExecutionStages(eval.BoundStages),
 			Args:                eval.ToolArgs,
-			Files:               append(filesFromArgs(eval.ToolName, eval.ToolArgs), policyWritePaths(confReq)...),
+			Files:               append(filesForAction(eval.ToolName, eval.ToolArgs, eval.NativePathTargets, eval.NativeOperation, eval.BoundStages), policyWritePaths(confReq)...),
 			ResolvedFiles:       append(append([]string(nil), eval.ResolvedFiles...), policyWritePaths(confReq)...),
-			NativePathTargets:   append([]hitl.NativePathTarget(nil), eval.NativePathTargets...),
+			NativePathTargets:   slices.Clone(eval.NativePathTargets),
 			ApprovedFileAccess:  append([]pathgrant.Path(nil), eval.ApprovedFileAccess...),
 			CurrentActionReview: eval.CurrentActionReview,
 			ActionID:            eval.ActionID,

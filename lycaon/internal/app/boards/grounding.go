@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/board"
 	"github.com/lycaon/lycaon/internal/briefingstore"
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/renderhandle"
@@ -20,15 +21,18 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/recall"
+	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/decisions"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
 	reporttools "github.com/lycaon/lycaon/internal/tools/native/reporting"
+	surveytools "github.com/lycaon/lycaon/internal/tools/native/survey"
 	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/internal/visualscreen"
@@ -66,7 +70,7 @@ func (r *Runtime) wireGroundingCoordinators() error {
 	}
 	ambientGate := coordgrounding.NewSimpleAmbientGroundingGate(groundingCfg)
 	ambientState := grounding.NewStateStore()
-	ambientCoord := coordgrounding.NewAmbientGroundingCoordinator(r.deps.Workers.Queue, ambientGate, groundingCfg, ambientState, r.deps.Sessions.Manager)
+	ambientCoord := coordgrounding.NewAmbientGroundingCoordinator(r.deps.Workers.Tasks, ambientGate, groundingCfg, ambientState, r.deps.Sessions.Manager)
 	ambientCoord.Events = r.deps.Events.Publisher
 	ambientCoord.Pipeline = r.deps.Sessions.Manager.ToolPolicy.Pipeline
 	ambientCoord.Names = r.WorkerRecords.NameByJob
@@ -118,10 +122,105 @@ func (r *Runtime) wireFindingAndProgressTools() error {
 	if err := native.RegisterCompleteLegTool(r.deps.Execution.Host.Registry, r.deps.DecodeCompleteLeg); err != nil {
 		return fmt.Errorf("complete_leg tool: %w", err)
 	}
-	if err := native.RegisterRecallTool(r.deps.Execution.Host.Registry, recall.NewService(r.deps.Storage.Database, r.deps.Storage.Directory)); err != nil {
-		return fmt.Errorf("recall tool: %w", err)
+	if err := r.wireRecallTool(); err != nil {
+		return err
 	}
 	return nil
+}
+
+func (r *Runtime) wireRecallTool() error {
+	recallSvc := recall.NewService(r.deps.Storage.Database, r.deps.Storage.Directory)
+	r.Recall = recallSvc
+
+	bindings := native.DomainViewBindings{
+		SharedFindings: board.ReadFindingsHandler(board.ToolDeps{
+			Findings:    func() findings.Store { return r.Findings },
+			RootSession: r.rootSessionKey,
+		}),
+	}
+	if r.deps.Execution.Host != nil {
+		bindings.SourceHistory = (&surveytools.SourceHistoryTool{
+			Boundary: r.deps.Execution.Host.Boundary,
+		}).Run
+	}
+	if r.deps.Workflows != nil && r.deps.Workflows.Manager != nil {
+		bindings.WorkflowReview = r.deps.Workflows.Manager.Assignments.View
+	}
+	if r.deps.Scanning != nil {
+		var accounting scantoolapi.InventoryAccounting
+		if r.deps.Workflows != nil && r.deps.Workflows.Manager != nil {
+			accounting = r.deps.Workflows.Manager.Inventory
+		}
+		settingsSvc := r.deps.Settings.Service
+		scanHandlers := r.deps.Scanning.RecordViewHandlers(r.deps.Execution.Rejections, settingsSvc, accounting)
+		bindings.ScanList = scanHandlers.List
+		bindings.ScanSummary = scanHandlers.Summary
+		bindings.ScanFindings = scanHandlers.Findings
+		bindings.ScanCompare = scanHandlers.Compare
+	}
+	if err := native.BindRecallDomainViews(recallSvc, bindings); err != nil {
+		return fmt.Errorf("recall domain views: %w", err)
+	}
+
+	turnAuth := native.TurnReachRecordAuthorizer(recallSvc.RecordRegistry())
+	recallSvc.SetRecordAuthorizer(turnAuth)
+	recallSvc.SetRecordVisibility(func(ctx context.Context, caller recall.Caller, view string) bool {
+		if !turnAuth(ctx, caller, view) {
+			return false
+		}
+		op, ok := recallSvc.RecordRegistry().OperationForView(view)
+		if !ok || op == "" {
+			return false
+		}
+		return r.isRecallOperationVisible(ctx, caller, op)
+	})
+	recallSvc.SetRecordOperationGate(func(ctx context.Context, caller recall.Caller, view, op string, params map[string]any) error {
+		if !turnAuth(ctx, caller, view) {
+			return &recall.ErrRecordDenied{View: view, Reason: "view is not authorized on this turn"}
+		}
+		if op == "" {
+			return &recall.ErrRecordDenied{View: view, Reason: "view has no mapped host operation"}
+		}
+		return r.evaluateRecallOperationAdmission(ctx, caller, op, params)
+	})
+	if err := native.RegisterRecallTool(r.deps.Execution.Host.Registry, recallSvc); err != nil {
+		return fmt.Errorf("recall tool: %w", err)
+	}
+	if r.deps.Execution.Host.Executor != nil && r.deps.Execution.Host.Executor.Metadata != nil {
+		r.deps.Execution.Host.Executor.Metadata.SetRecallRecordRegistry(recallSvc.RecordRegistry())
+	}
+	return nil
+}
+
+// BindRecallDomainViews binds additional domain-service readers (such as
+// worker.history and held.call) directly onto the boards recall service.
+func (r *Runtime) BindRecallDomainViews(bindings native.DomainViewBindings) error {
+	if r == nil || r.Recall == nil {
+		return fmt.Errorf("recall service not initialized")
+	}
+	return native.BindRecallDomainViews(r.Recall, bindings)
+}
+
+func (r *Runtime) isRecallOperationVisible(ctx context.Context, caller recall.Caller, op string) bool {
+	if r == nil || r.deps.Storage.Sessions == nil || r.deps.Sessions == nil || r.deps.Sessions.Manager == nil || r.deps.Sessions.Manager.Coordinator == nil || r.deps.Sessions.Manager.Coordinator.Guards == nil {
+		return false
+	}
+	sess, err := r.deps.Storage.Sessions.Sessions.Get(ctx, caller.SessionID)
+	if err != nil || sess == nil {
+		return false
+	}
+	return toolpolicy.IsOperationVisible(ctx, r.deps.Sessions.Manager.Coordinator.Guards.Policy(), sess, op)
+}
+
+func (r *Runtime) evaluateRecallOperationAdmission(ctx context.Context, caller recall.Caller, op string, params map[string]any) error {
+	if r == nil || r.deps.Storage.Sessions == nil || r.deps.Sessions == nil || r.deps.Sessions.Manager == nil || r.deps.Sessions.Manager.Coordinator == nil || r.deps.Sessions.Manager.Coordinator.Guards == nil {
+		return &recall.ErrRecordDenied{View: op, Reason: "host admission policy is unavailable"}
+	}
+	sess, err := r.deps.Storage.Sessions.Sessions.Get(ctx, caller.SessionID)
+	if err != nil || sess == nil {
+		return &recall.ErrRecordDenied{View: op, Reason: "caller session is unavailable"}
+	}
+	return r.deps.Sessions.Manager.Coordinator.Guards.Policy().EvaluateInvoke(ctx, sess, op, params)
 }
 
 func (r *Runtime) wireVisualAndRenderTools(ctx context.Context) error {
@@ -231,6 +330,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	shown := workerroster.NewShownQuestions()
 	r.AnswerDecision = &worker.AnswerDecisionService{
 		Queue:     r.deps.Workers.Queue,
+		Tasks:     r.deps.Workers.Tasks,
 		Decisions: r.deps.Sessions.Decisions,
 		Resolver:  worker.NewSQLDecisionResolver(r.deps.Storage.Sessions, r.deps.Workers.Queue),
 		Reject:    r.deps.Execution.Rejections,
@@ -259,7 +359,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	r.Snapshot.Touches = r.deps.Sessions.Manager.Workers.Workspaces.Touches
 	r.Snapshot.ActiveReservations = r.deps.Sessions.Manager.Workers.Workspaces.ReservationEntries
 
-	r.deps.Sessions.Manager.SetWorkerQueue(r.deps.Workers.Queue, r.deps.Workers.Queue.Branches)
+	r.deps.Sessions.Manager.SetWorkerQueue(r.deps.Workers.Tasks, r.deps.Workers.Queue, r.deps.Workers.Investigations, r.deps.Workers.Queue.Branches)
 	r.deps.Sessions.Manager.SetWorkerRounds(r.deps.WorkersCfg.RoundPolicy())
 	r.deps.Sessions.Manager.SetSessionWorkerAbort(r.deps.Workers.Cancel)
 	roster := workerroster.Source{
@@ -325,7 +425,7 @@ func (r *Runtime) wireApprovalRationaleAttacher() {
 	}
 	attacher := toolhost.NewApprovalRationaleAttacher(toolhost.ApprovalRationaleDeps{
 		Cause:       briefingstore.NewCausal(r.deps.Storage.Database),
-		Workers:     r.deps.Workers.Queue,
+		Workers:     r.deps.Workers.Tasks,
 		Progress:    r.Progress,
 		Root:        sessionRootResolver{store: r.deps.Storage.Sessions.Sessions},
 		Engine:      briefings.Engine,

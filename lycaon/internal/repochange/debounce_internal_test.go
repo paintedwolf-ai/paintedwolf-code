@@ -132,3 +132,18 @@ func TestDebouncerDoesNotCoverAnUnpublishedEpochBetweenChanges(t *testing.T) {
 		t.Fatal("the delivered burst did not settle its publication")
 	}
 }
+
+func TestCapturedEpochProbeDeclinesContentionAndInvalidation(t *testing.T) {
+	root := t.TempDir()
+	epoch, probe := CaptureEpoch(root)
+	epochMu.Lock()
+	busy := probe.TryCurrent(epoch)
+	epochMu.Unlock()
+	if busy || !probe.TryCurrent(epoch) {
+		t.Fatalf("epoch probe must decline during publication and recover after release, busy=%v", busy)
+	}
+	Advance(root)
+	if probe.TryCurrent(epoch) {
+		t.Fatal("probe retained a stale epoch")
+	}
+}

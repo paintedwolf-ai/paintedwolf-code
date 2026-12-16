@@ -31,7 +31,6 @@ type PinRecorder interface {
 type Owners struct {
 	Revisions native.ExecutionRevisions
 	Pins      PinRecorder
-	Domain    DomainOwners
 	// ReadBytes bounds one captured input; zero selects the read door budget.
 	ReadBytes int64
 	// StreamBytes bounds one invocation's stdout; zero selects stream_bytes.
@@ -56,16 +55,15 @@ var utilities = map[string]utility{
 	"xxd": runXxd, "hexdump": runHexdump, "od": runOd, "strings": runStrings, "base64": runBase64,
 	"cmp": runCmp, "du": runDu, "df": runDf,
 	"shasum": runChecksum, "sha1sum": runChecksum, "sha256sum": runChecksum, "sha512sum": runChecksum, "md5sum": runChecksum,
-	"outline": runOutline, "summarize": runSummarize, "repo-map": runRepoMap,
 }
 
 // NewOwners binds the frozen catalog's specifications and operation identities.
-func NewOwners(revisions native.ExecutionRevisions, pins PinRecorder, domain DomainOwners) (*Owners, error) {
+func NewOwners(revisions native.ExecutionRevisions, pins PinRecorder) (*Owners, error) {
 	catalog, err := toolcontract.ReadOnlyLanguageV1()
 	if err != nil {
 		return nil, err
 	}
-	o := &Owners{Revisions: revisions, Pins: pins, Domain: domain, accounts: &accounts{}, volumes: fseffect.VolumeOf, catalog: catalog, specs: map[string]toolcontract.CommandSpecification{}, ops: map[string]string{}}
+	o := &Owners{Revisions: revisions, Pins: pins, accounts: &accounts{}, volumes: fseffect.VolumeOf, catalog: catalog, specs: map[string]toolcontract.CommandSpecification{}, ops: map[string]string{}}
 	if o.signatures, err = decodeSignatures(catalog.Contracts["signatures"]); err != nil {
 		return nil, err
 	}
@@ -141,6 +139,7 @@ type Prepared struct {
 	request   commandprogram.OperationRequest
 	spec      toolcontract.CommandSpecification
 	run       utility
+	listings  databaseListings
 }
 
 // Prepare binds a reached command through the catalog option grammar. It
@@ -160,28 +159,30 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, request commandprogra
 	}
 	review := bound.Review(o.ops[command])
 	review.PathTargets = []commandprogram.PathTarget{}
-	for _, operand := range bound.Operands() {
-		if operand.Value != "-" {
-			review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: operand.Value})
+	operands := bound.Operands()
+	var listings databaseListings
+	if command == "ls" && len(operands) == 0 && paths.Cwd().Abs != "" && paths.Cwd().Abs == projectpaths.DatabaseDir(paths.ToolContext()) {
+		listings = databaseListings{".": paths.Cwd().Abs}
+	}
+	for _, operand := range operands {
+		if command == "ls" || command == "stat" {
+			if managed, err := listings.bind(paths, operand.Value); err != nil {
+				return Prepared{}, err
+			} else if managed {
+				continue
+			}
 		}
+		projectpaths.AddFileTarget(&review.PathTargets, operand, false)
 	}
 	for _, item := range bound.Items {
 		if item.Option == nil || item.Option.ValueRole != "path" {
 			continue
 		}
 		for _, value := range item.Option.Values {
-			review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: value.Value})
+			projectpaths.AddFileTarget(&review.PathTargets, value, false)
 		}
 	}
-	return Prepared{Operation: o.ops[command], Argv: bound, Review: review, owners: o, paths: paths, request: request, spec: spec, run: utilities[command]}, nil
-}
-
-// CheckAdmission validates repo-map paths using the invocation's admitted roots.
-func (p Prepared) CheckAdmission(ctx context.Context) error {
-	if p.spec.Name == "repo-map" && !p.Argv.Help {
-		return validateRepoMapPath(ctx, p.paths, p.Argv, p.request.Invocation.Span)
-	}
-	return nil
+	return Prepared{Operation: o.ops[command], Argv: bound, Review: review, owners: o, paths: paths, request: request, spec: spec, run: utilities[command], listings: listings}, nil
 }
 
 // InvokeOwner runs the bound utility once and settles its producer outcome.

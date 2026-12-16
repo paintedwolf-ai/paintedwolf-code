@@ -94,7 +94,7 @@ func newPythonCommandFixture(t *testing.T, runner command.PythonRunner) *program
 	fx.Runtime.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
 		return []sandbox.ToolProfile{{
 			ID:             "fixture",
-			Tools:          map[string]bool{"command": true, "python": true, "verify": true, "summarize": true, "survey_repo": true, "code_rewrite": true},
+			Tools:          map[string]bool{"command": true, "python": true, "verify": true, "code_rewrite": true},
 			CommandEffects: classes,
 		}}
 	})

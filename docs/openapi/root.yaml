@@ -139,6 +139,10 @@ paths:
     $ref: paths/sessions/prompts.yaml#/paths/~1v1~1sessions~1{id}~1abort
   /v1/sessions/{id}/rewind/preview:
     $ref: paths/sessions/rewind.yaml#/paths/~1v1~1sessions~1{id}~1rewind~1preview
+  /v1/sessions/{id}/archives:
+    $ref: paths/sessions/archives.yaml#/paths/~1v1~1sessions~1{id}~1archives
+  /v1/sessions/{id}/investigations:
+    $ref: paths/sessions/investigations.yaml#/paths/~1v1~1sessions~1{id}~1investigations
   /v1/sessions/{id}/rewind:
     $ref: paths/sessions/rewind.yaml#/paths/~1v1~1sessions~1{id}~1rewind
   /v1/sessions/{id}/seen:
@@ -171,6 +175,10 @@ paths:
     $ref: paths/sessions/activity.yaml#/paths/~1v1~1sessions~1{id}~1drafts~1{slot_id}~1versions
   /v1/sessions/{id}/progress:
     $ref: paths/sessions/activity.yaml#/paths/~1v1~1sessions~1{id}~1progress
+  /v1/sessions/{id}/databases:
+    $ref: paths/sessions/databases.yaml#/paths/~1v1~1sessions~1{id}~1databases
+  /v1/sessions/{id}/databases/review:
+    $ref: paths/sessions/databases.yaml#/paths/~1v1~1sessions~1{id}~1databases~1review
   /v1/sessions/{id}/artifacts:
     $ref: paths/sessions/artifacts.yaml#/paths/~1v1~1sessions~1{id}~1artifacts
   /v1/sessions/{id}/artifacts/{artifact_id}:
@@ -713,6 +721,18 @@ components:
   securitySchemes:
     $ref: components/securitySchemes.yaml#/components/securitySchemes
   schemas:
+    InvestigationOffer:
+      $ref: components/schemas/session/investigations.yaml#/components/schemas/InvestigationOffer
+    InvestigationOptions:
+      $ref: components/schemas/session/investigations.yaml#/components/schemas/InvestigationOptions
+    InvestigationTransfer:
+      $ref: components/schemas/session/investigations.yaml#/components/schemas/InvestigationTransfer
+    InvestigationReceipt:
+      $ref: components/schemas/session/investigations.yaml#/components/schemas/InvestigationReceipt
+    DatabaseArchiveRequest:
+      $ref: components/schemas/session/archives.yaml#/components/schemas/DatabaseArchiveRequest
+    DatabaseArchiveResult:
+      $ref: components/schemas/session/archives.yaml#/components/schemas/DatabaseArchiveResult
     Person:
       $ref: components/schemas/host.yaml#/components/schemas/Person
     PersonRole:
@@ -885,12 +905,6 @@ components:
       $ref: components/schemas/debug.yaml#/components/schemas/DenPerfEvent
     DenPerfEventsRequest:
       $ref: components/schemas/debug.yaml#/components/schemas/DenPerfEventsRequest
-    SummarizeAnchor:
-      $ref: components/schemas/summarize.yaml#/components/schemas/SummarizeAnchor
-    SummarizeNextAction:
-      $ref: components/schemas/summarize.yaml#/components/schemas/SummarizeNextAction
-    SummarizeResponse:
-      $ref: components/schemas/summarize.yaml#/components/schemas/SummarizeResponse
     TokenTotals:
       $ref: components/schemas/cost.yaml#/components/schemas/TokenTotals
     LegStatus:
@@ -1311,6 +1325,18 @@ components:
       $ref: components/schemas/session/artifacts.yaml#/components/schemas/ArtifactListItem
     ArtifactListFacets:
       $ref: components/schemas/session/artifacts.yaml#/components/schemas/ArtifactListFacets
+    SessionDatabases:
+      $ref: components/schemas/session/databases.yaml#/components/schemas/SessionDatabases
+    SessionDatabase:
+      $ref: components/schemas/session/databases.yaml#/components/schemas/SessionDatabase
+    DatabaseImpact:
+      $ref: components/schemas/session/databases.yaml#/components/schemas/DatabaseImpact
+    DatabasePlan:
+      $ref: components/schemas/session/databases.yaml#/components/schemas/DatabasePlan
+    DatabaseReviewRequest:
+      $ref: components/schemas/session/databases.yaml#/components/schemas/DatabaseReviewRequest
+    DatabaseReviewResult:
+      $ref: components/schemas/session/databases.yaml#/components/schemas/DatabaseReviewResult
     ArtifactListResponse:
       $ref: components/schemas/session/artifacts.yaml#/components/schemas/ArtifactListResponse
     WorkerSummaryStatus:

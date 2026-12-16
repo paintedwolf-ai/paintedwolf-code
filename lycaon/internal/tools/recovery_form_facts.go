@@ -78,23 +78,8 @@ func registerCommandFormRecoveryFacts(ctx context.Context, gc *oar.GuardContext,
 		}
 		return ""
 	})
-	put("admitted_process_capability_fields", func() any {
-		if !request.Known() || !cmdFieldAdmitted || !request.ProgramMode("external", "dispatch") {
-			return []string{}
-		}
-		out := make([]string, 0, 2)
-		for _, field := range []string{"capability_request.process_control", "capability_request.host_execution"} {
-			if request.AcceptsField(toolreach.ProgramTool, field) {
-				out = append(out, field)
-			}
-		}
-		return out
-	})
-	put("command_loadable_without_schema", func() any {
-		return request.Known() && cmdLoaderOnly && request.ProgramMode("external", "dispatch")
-	})
 
-	registerReadFormRecoveryFacts(put, admittedIDs, admittedCalls, admittedCall, loaderOnly)
+	registerReadFormRecoveryFacts(put, admittedIDs, admittedCalls, loaderOnly)
 	registerWriteAndArchiveFormRecoveryFacts(put, admittedIDs, admittedCalls, admittedCall, loaderOnly, cmdFieldAdmitted, cmdLoaderOnly, request)
 	registerSingleProgramReachFacts(ctx, put, cmdCallable, cmdFieldAdmitted, request)
 }
@@ -124,16 +109,16 @@ func registerWriteAndArchiveFormRecoveryFacts(
 	put("archive_tar_extract_call", func() any { return admittedCall(tarExtract...) })
 	put("archive_forms_loadable_without_schema", func() any { return loaderOnly(unzipStream, tarList, tarExtract) })
 
-	editMut := []string{"edit", "--path", "FILE", "--old-string", "OLD", "--new-string", "NEW"}
-	replaceMut := []string{"replace-lines", "--path", "FILE", "--start", "1", "--end", "1", "--content", "NEW"}
-	put("admitted_mutation_forms", func() any { return admittedCalls(editMut, replaceMut) })
-	put("mutation_forms_loadable_without_schema", func() any { return loaderOnly(editMut, replaceMut) })
+	patchMut := []string{"patch", "-p1", "-i", "PATCH"}
+	sedMut := []string{"sed", "-i", "s/OLD/NEW/", "FILE"}
+	teeMut := []string{"tee", "FILE"}
+	put("admitted_mutation_forms", func() any { return admittedCalls(patchMut, sedMut, teeMut) })
+	put("mutation_forms_loadable_without_schema", func() any { return loaderOnly(patchMut, sedMut, teeMut) })
 
-	editSecret := []string{"edit", "--path", "FILE", "--old-string", "OLD", "--new-string", "KEY=<reference>"}
-	replaceSecret := []string{"replace-lines", "--path", "FILE", "--start", "1", "--end", "1", "--content", "KEY=<reference>"}
-	jqSecret := []string{"jq-edit", "--path", "FILE", "--query", ".key = $value", "--arg", "value", "<reference>"}
-	put("admitted_secret_config_forms", func() any { return admittedCalls(editSecret, replaceSecret) })
-	put("secret_jq_edit_call", func() any { return admittedCall(jqSecret...) })
+	sedSecret := []string{"sed", "-i", "s/OLD/KEY=<reference>/", "FILE"}
+	yqSecret := []string{"yq", "-i", ".key = \"<reference>\"", "FILE"}
+	put("admitted_secret_config_forms", func() any { return admittedCalls(sedSecret) })
+	put("secret_jq_edit_call", func() any { return admittedCall(yqSecret...) })
 	put("secret_external_command_admitted", func() any {
 		return cmdFieldAdmitted && request.ProgramMode("external", "dispatch")
 	})
@@ -141,7 +126,7 @@ func registerWriteAndArchiveFormRecoveryFacts(
 		return cmdFieldAdmitted || request.Status("verify") == toolreach.Callable
 	})
 	put("secret_forms_loadable_without_schema", func() any {
-		return loaderOnly(editSecret, replaceSecret, jqSecret) || (cmdLoaderOnly && request.ProgramMode("external", "dispatch"))
+		return loaderOnly(sedSecret, yqSecret) || (cmdLoaderOnly && request.ProgramMode("external", "dispatch"))
 	})
 }
 
@@ -149,7 +134,6 @@ func registerReadFormRecoveryFacts(
 	put func(string, func() any),
 	admittedIDs func(...[]string) []string,
 	admittedCalls func(...[]string) []string,
-	admittedCall func(...string) string,
 	loaderOnly func(...[]string) bool,
 ) {
 	sedLines := []string{"sed", "-n", "1,10p", "FILE"}
@@ -157,19 +141,10 @@ func registerReadFormRecoveryFacts(
 	catFile := []string{"cat", "FILE"}
 	headFile := []string{"head", "FILE"}
 	tailFile := []string{"tail", "FILE"}
-	grepLines := []string{"grep", "-n", "PATTERN", "FILE"}
-	rgLines := []string{"rg", "-n", "PATTERN", "FILE"}
 	grepPlain := []string{"grep", "PATTERN", "FILE"}
-	rgSymbol := []string{"rg", "-n", "SYMBOL", "FILE"}
-
-	put("admitted_source_read_forms", func() any { return admittedCalls(sedLines, catLines) })
-	put("source_read_forms_loadable_without_schema", func() any { return loaderOnly(sedLines, catLines) })
 
 	put("admitted_range_read_forms", func() any { return admittedCalls(sedLines, catLines) })
 	put("range_read_forms_loadable_without_schema", func() any { return loaderOnly(sedLines, catLines) })
-
-	put("admitted_text_search_forms", func() any { return admittedCalls(grepLines, rgLines) })
-	put("text_search_forms_loadable_without_schema", func() any { return loaderOnly(grepLines, rgLines) })
 
 	put("admitted_file_read_forms", func() any { return admittedCalls(catFile, headFile, sedLines) })
 	put("file_read_forms_loadable_without_schema", func() any { return loaderOnly(catFile, headFile, sedLines) })
@@ -179,12 +154,6 @@ func registerReadFormRecoveryFacts(
 
 	put("admitted_large_read_forms", func() any { return admittedIDs(headFile, tailFile, sedLines, grepPlain) })
 	put("large_read_forms_loadable_without_schema", func() any { return loaderOnly(headFile, tailFile, sedLines, grepPlain) })
-
-	put("admitted_read_addressing_forms", func() any { return admittedCalls(rgSymbol, sedLines, headFile, tailFile) })
-	put("read_symbol_call", func() any { return admittedCall(rgSymbol...) })
-	put("read_range_call", func() any { return admittedCall(sedLines...) })
-	put("read_window_calls", func() any { return admittedCalls(headFile, tailFile) })
-	put("read_addressing_forms_loadable_without_schema", func() any { return loaderOnly(rgSymbol, sedLines, headFile, tailFile) })
 }
 
 func registerSingleProgramReachFacts(
@@ -196,7 +165,7 @@ func registerSingleProgramReachFacts(
 ) {
 	callableAdmitted := cmdCallable && cmdFieldAdmitted
 	put("command_jq_edit_reachable", func() any {
-		return cmdFieldAdmitted && request.ProgramInvocation(ctx, "jq-edit", "--path", "FILE", "--query", ".")
+		return cmdFieldAdmitted && request.ProgramInvocation(ctx, "yq", "-i", ".", "FILE")
 	})
 	put("command_git_config_reachable", func() any {
 		return callableAdmitted &&
@@ -208,11 +177,4 @@ func registerSingleProgramReachFacts(
 	put("command_sed_reachable", func() any {
 		return callableAdmitted && request.ProgramInvocation(ctx, "sed", "-n", "1,10p", "FILE")
 	})
-	put("command_find_reachable", func() any {
-		return callableAdmitted && request.ProgramInvocation(ctx, "find", ".", "-type", "f")
-	})
-	put("command_grep_reachable", func() any {
-		return callableAdmitted && request.ProgramInvocation(ctx, "grep", "-n", "PATTERN", "FILE")
-	})
-	put("command_repo_map_reachable", func() any { return callableAdmitted && request.ProgramInvocation(ctx, "repo-map") })
 }

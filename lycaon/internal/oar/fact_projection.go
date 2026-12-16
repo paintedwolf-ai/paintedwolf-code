@@ -48,6 +48,11 @@ func activation(gc *GuardContext) map[string]any {
 		for name, value := range gc.Published {
 			out[name] = value
 		}
+		// Enforce the coupled nonblank-summary invariant on the final effective
+		// source-navigation pair after ObservationData and Published overlays.
+		effPolicy, _ := out["paintedwolf.source_nav_policy"].(string)
+		effSummary, _ := out["paintedwolf.source_nav_summary"].(string)
+		out["paintedwolf.source_nav_policy"] = projectedSourceNavPolicy(effPolicy, effSummary)
 		// The operation is the reached native operation beneath command, otherwise
 		// the actual tool. Selectors name it without impersonating a tool call.
 		operation, _ := out["paintedwolf.native_operation"].(string)
@@ -116,8 +121,6 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"tool_args":                           mapOrEmpty(gc.Invocation.ToolArgs),
 		"command_operation_reachable":         false,
 		"command_external_reachable":          false,
-		"admitted_process_capability_fields":  []string{},
-		"command_loadable_without_schema":     false,
 		"admitted_command_forms":              []string{},
 		"unpublished_tool_text_pending":       gc.Session.UnpublishedToolTextPending,
 		"mid_turn_citations_required":         gc.Session.MidTurnCitationsRequired,
@@ -173,7 +176,6 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"refused_read_grants":                 strList(gc.Refusals.RefusedReadGrants),
 		"refused_multiple_read_grants":        len(gc.Refusals.RefusedReadGrants) > 1,
 		"refused_credential_store_paths":      strList(gc.Refusals.RefusedCredentialStorePaths),
-		"receiving_tool_summarize":            gc.Invocation.Tool == "summarize",
 		"refused_terminal_read_paths":         strList(gc.Refusals.RefusedTerminalReadPaths),
 		"refused_terminal_write_paths":        strList(gc.Refusals.RefusedTerminalWritePaths),
 		"refused_socket_paths":                strList(gc.Refusals.RefusedSocketPaths),
@@ -246,6 +248,8 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"reproduced_source_path":              gc.Source.ReproducedSourcePath,
 		"reproduced_source_start_line":        gc.Source.ReproducedSourceStartLine,
 		"reproduced_source_end_line":          gc.Source.ReproducedSourceEndLine,
+		"source_nav_policy":                   projectedSourceNavPolicy(gc.Source.SourceNavPolicy, gc.Source.SourceNavSummary),
+		"source_nav_summary":                  gc.Source.SourceNavSummary,
 	}
 	maps.Copy(out, counterActivation(gc))
 	maps.Copy(out, mcpActivation(gc))
@@ -254,6 +258,15 @@ func bareActivation(gc *GuardContext) map[string]any {
 	maps.Copy(out, sessionActivation(gc))
 	maps.Copy(out, workflowActivation(gc))
 	return out
+}
+
+// projectedSourceNavPolicy suppresses source-navigation policy routing when no
+// non-empty summary is present, preserving empty-summary suppression in OAR.
+func projectedSourceNavPolicy(policy, summary string) string {
+	if strings.TrimSpace(summary) == "" {
+		return ""
+	}
+	return policy
 }
 
 // counterActivation projects the per-session counts the engine maintains.
@@ -330,7 +343,6 @@ func rejectObservationActivation(gc *GuardContext) map[string]any {
 		"binary_denied":      gc.Rejection.BinaryDenied,
 		"mode_denied":        gc.Rejection.ModeDenied,
 		"path_escape":        gc.Rejection.PathEscape,
-		"beyond_eof":         gc.Rejection.BeyondEOF,
 		"not_running":        gc.Rejection.NotRunning,
 		"unsupported":        gc.Rejection.Unsupported,
 		"resource_limit":     gc.Rejection.ResourceLimit,
