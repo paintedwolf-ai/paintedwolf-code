@@ -5,7 +5,7 @@
   "workstream": "large-command-resources",
   "disposition": "retain",
   "reason": "Retain reached-child preparation, review, execution and failure translation in the dispatcher at 1144 receiver lines and 43 methods. Child effect classification (childEffects) and per-program publication and output admission (programPublication) have their own owners, which callers reach directly; publication returns to child receipts only through a narrow port. Exact argument/process boundaries and changed-shape refusal contracts support this boundary.",
-  "reviewed_commit": "7ffb678c8bcd3f3307436e878d84b1350607d544",
+  "reviewed_commit": "4dce9e36ee1d44ecb2eb50bdd8f0096334d74514",
   "ceiling": 43,
   "boundaries": {
     "lycaon/internal/tools/native/command/program_external_values_test.go": "fbe32ec05212921d374c94b3aba1abd3d38d62c6c08261df8100b9b3031b96f8"

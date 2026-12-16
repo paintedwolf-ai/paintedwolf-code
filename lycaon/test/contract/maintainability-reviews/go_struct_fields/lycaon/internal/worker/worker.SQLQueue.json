@@ -5,7 +5,7 @@
   "workstream": "worker-admission-settlement",
   "disposition": "retain",
   "reason": "Retain 603 receiver lines, 45 methods and 16 fields for session admission, fenced claims, cancellation, terminal settlement and outcome delivery over one SQL adapter. Task reads live on TaskReads, branch preparation and leased promotion persistence have separate components, and each caller names the reads or writes it uses. Keeping admission and settlement together preserves claim-token and outbox atomicity and lets recovery use the ordinary transitions without shared-core embeddings or queue back-references.",
-  "reviewed_commit": "027c13666f890512a4b7de51e3550feee063f174",
+  "reviewed_commit": "51ca3ee64d6b4d4d22cf75c1af12aa3f4ba64413",
   "ceiling": 16,
   "boundaries": {
     "lycaon/internal/worker/cancellation_fence_test.go": "4dd0007bd156be40d7c9a9d4a4a39eddad2070c56aa949137bd17de7855a3609",
