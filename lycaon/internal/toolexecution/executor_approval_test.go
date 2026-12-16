@@ -206,6 +206,7 @@ func TestExecutorAskRuleSuspendsNotHardError(t *testing.T) {
 	mgr := &asyncHITL{requested: make(chan struct{}, 1)}
 	policy := toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate)
 	exec := toolexecution.NewExecutor(policy, reg, "implement")
+	bindApprovalSchemas(t, exec)
 	exec.Approvals.SetCheckpointManager(t.Context(), mgr, gate)
 
 	ctx := t.Context()
@@ -228,6 +229,8 @@ func TestExecutorAskRuleSuspendsNotHardError(t *testing.T) {
 	select {
 	case <-mgr.requested:
 		mgr.approve()
+	case early := <-ch:
+		t.Fatalf("write returned before approval: %v", early.err)
 	case <-ctx.Done():
 		t.Fatal("timed out waiting for approval request")
 	}
@@ -266,7 +269,11 @@ func TestExecutorCarriesApprovalToCheckpointAndRevalidatesAfterReview(t *testing
 		})
 		done <- err
 	}()
-	<-mgr.requested
+	select {
+	case <-mgr.requested:
+	case err := <-done:
+		t.Fatalf("read returned before approval: %v", err)
+	}
 	beforeReview := gate.calls.Load()
 	if beforeReview != 1 {
 		t.Fatalf("approval gate calls before human review = %d, want one evaluation carried to checkpoint", beforeReview)
@@ -371,6 +378,7 @@ func TestExecutorRejectReturnsApprovalDenied(t *testing.T) {
 	outcomes := bundledOutcomes(t)
 	policy := toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate)
 	exec := toolexecution.NewExecutor(policy, reg, "implement")
+	bindApprovalSchemas(t, exec)
 	exec.Approvals.SetCheckpointManager(t.Context(), mgr, gate)
 	exec.Approvals.SetApprovalOutcomeRenderer(outcomes)
 
@@ -427,6 +435,7 @@ func TestExecutorExpiryReturnsTimeoutNotDenial(t *testing.T) {
 	outcomes := bundledOutcomes(t)
 	policy := toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate)
 	exec := toolexecution.NewExecutor(policy, reg, "implement")
+	bindApprovalSchemas(t, exec)
 	exec.Approvals.SetCheckpointManager(t.Context(), mgr, gate)
 	exec.Approvals.SetApprovalOutcomeRenderer(outcomes)
 
@@ -506,8 +515,9 @@ func TestExecutorCheckpointManagerNotConfigured(t *testing.T) {
 
 	policy := toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate)
 	exec := toolexecution.NewExecutor(policy, reg, "implement")
+	bindApprovalSchemas(t, exec)
 
-	_, err = exec.Invoke(context.Background(), "write", map[string]any{"path": "a.txt"}, tools.ToolContext{
+	_, err = exec.Invoke(context.Background(), "write", map[string]any{"path": "a.txt", "content": "x"}, tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: tmp, IsPrimary: true}},
 			ActiveRootID: "r1"},
 		Identity: tools.InvocationIdentity{SessionID: "sess-1",

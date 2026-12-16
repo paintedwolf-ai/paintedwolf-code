@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 func TestAllowOnceWritesExternalFileWithoutReusableAccess(t *testing.T) {
@@ -47,6 +48,7 @@ func TestAllowOnceWritesExternalFileWithoutReusableAccess(t *testing.T) {
 		return writer.Run(ctx, args, tc)
 	}))
 	executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate), reg, "implement")
+	bindApprovalSchemas(t, executor)
 	target := filepath.Join(outside, "new", "nested", "notes.txt")
 	tc := tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: project, IsPrimary: true}},
@@ -67,6 +69,9 @@ func TestAllowOnceWritesExternalFileWithoutReusableAccess(t *testing.T) {
 		select {
 		case <-mgr.requested:
 			mgr.approve()
+		case invokeErr := <-done:
+			cancel()
+			t.Fatalf("write returned before approval: %v", invokeErr)
 		case <-ctx.Done():
 			t.Fatal("external write did not ask for its own approval")
 		}
@@ -113,6 +118,7 @@ func TestWriteToSessionScratchPassesFileChangeReview(t *testing.T) {
 	testutil.FailErr(t, "register native writer", reg.Register("write", writer.Run))
 	executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate), reg, "implement")
 	mgr := &asyncHITL{requested: make(chan struct{}, 1)}
+	bindApprovalSchemas(t, executor)
 	executor.Approvals.SetCheckpointManager(t.Context(), mgr, gate)
 	tc := tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: project, IsPrimary: true}},
@@ -158,6 +164,7 @@ func TestControlPlanePathDeniedBeforeAnyCheckpoint(t *testing.T) {
 	}))
 	executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate), reg, "implement")
 	mgr := &asyncHITL{requested: make(chan struct{}, 1)}
+	bindApprovalSchemas(t, executor)
 	executor.Approvals.SetCheckpointManager(t.Context(), mgr, gate)
 	tc := tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: project, IsPrimary: true}},
@@ -183,4 +190,11 @@ func TestControlPlanePathDeniedBeforeAnyCheckpoint(t *testing.T) {
 	if invoked {
 		t.Fatal("the handler ran for a path the gate denied")
 	}
+}
+
+func bindApprovalSchemas(t *testing.T, executor *toolexecution.Executor) {
+	t.Helper()
+	cfg, err := toolschema.LoadBundled()
+	testutil.FailErr(t, "load approval schemas", err)
+	executor.Metadata.SetToolSchemas(cfg)
 }

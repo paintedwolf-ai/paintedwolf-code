@@ -77,7 +77,9 @@ schema:
 		if test.name != "read" {
 			(toolcontract.CommandPaths{Writes: []string{"injected"}}).Put(args)
 		}
-		metadata.bindPathArguments(t.Context(), test.name, &tc)
+		if _, reject := metadata.bindInvocationSchema(t.Context(), test.name, &tc); reject != nil {
+			t.Fatal(reject)
+		}
 		prev := session
 		session = toolschema.ConfigFromEntries(map[string]toolschema.Entry{})
 		action := proposedActionFromPolicy(b.preInvokePolicyContext(test.name, "", args, tc, confine.Request{}))
@@ -93,10 +95,36 @@ schema:
 				t.Fatalf("%s files %q resolved %q targets %+v", test.name, inv.Files, inv.ResolvedFiles, inv.NativePathTargets)
 			}
 		}
-		metadata.bindPathArguments(t.Context(), test.name, &tc)
+		if _, reject := metadata.bindInvocationSchema(t.Context(), test.name, &tc); reject != nil {
+			t.Fatal(reject)
+		}
 		if test.name == extension && len(ResolvedApprovalFiles(test.name, args, tc)) != 0 {
 			t.Fatal("new invocation inherited withdrawn paths")
 		}
 		session = prev
+	}
+
+	policy := &capturePolicy{}
+	executor := NewExecutor(policy, registry, "implement")
+	executor.Metadata.SetToolSchemas(session)
+	executor.Metadata.SetToolSchemaSource(func(context.Context, string) *toolschema.Config {
+		active := session
+		session = toolschema.ConfigFromEntries(map[string]toolschema.Entry{})
+		return active
+	})
+	args := map[string]any{"items": []any{map[string]any{"source": "bound"}}}
+	for _, want := range [][]string{{"bound"}, nil} {
+		*policy = capturePolicy{}
+		_, err = executor.Invoke(t.Context(), extension, args, tc)
+		testutil.FailErr(t, "invoke extension", err)
+		inv := proposedActionFromPolicy(policy.eval).Invocation
+		if inv.Tool != extension || !slices.Equal(inv.Files, want) {
+			t.Fatalf("reviewed %q, want %q", inv.Files, want)
+		}
+	}
+	session = nil
+	*policy = capturePolicy{}
+	if _, err := executor.Invoke(t.Context(), extension, args, tc); err == nil || policy.eval.ToolName != "" {
+		t.Fatal("unavailable session used boot schemas")
 	}
 }

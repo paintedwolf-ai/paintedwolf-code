@@ -226,6 +226,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	})
 	boundaryStarted = true
 	ctx = egressgate.WithReviewedRecipients(ctx)
+	tc.Invocation.PathArguments = e.Metadata.registry.ApprovalPathArguments(facts.Identity, nil)
 	canonical, tc, boundaryApproved, err := e.applyPreInvokeBoundary(ctx, facts.Identity, surface.profile, arguments.values, tc)
 	if err != nil {
 		return result, err
