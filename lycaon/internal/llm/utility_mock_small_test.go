@@ -329,3 +329,38 @@ func TestUtilityResidualBudgetRefusesBeforeProviderSend(t *testing.T) {
 		t.Fatalf("provider.calls = %d, want 0 before send refusal", provider.calls)
 	}
 }
+
+// An unstamped utility request is bounded like any residual producer, and a
+// kind the registry does not declare is refused; neither reaches the wire.
+func TestUtilityBudgetGateCoversUnstampedAndRefusesUnregisteredProducers(t *testing.T) {
+	provider := &namedStubProvider{id: "tiny-lite"}
+	reg := newTestRegistry()
+	reg.snapshot.Store(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
+		Providers: map[string]modelcall.Provider{"tiny-lite": provider},
+		Entries: map[string]CatalogEntry{
+			"tiny-lite": {ID: "tiny-lite", Kind: "openai", Models: []modelinfo.Entry{{ID: "tiny-model", ContextLength: 2048, MaxTokens: 512}}},
+		},
+	}))
+	huge := []api.Message{{Role: api.MessageRoleUser, Content: strings.Repeat("oversized utility payload segment ", 400)}}
+
+	unstamped := &RegistrySummarizer{Registry: reg, Purpose: "commit_draft", Class: UtilityClassRequested}
+	_, err := unstamped.completeUtility(context.Background(), provider, "tiny-model", modelcall.CompletionRequest{Model: "tiny-model", MaxTokens: 256, Messages: huge})
+	var tooSmall *failure.ProviderContextTooSmallError
+	if !errors.As(err, &tooSmall) {
+		t.Fatalf("unstamped oversized request err = %v, want ProviderContextTooSmallError", err)
+	}
+
+	unregistered := &RegistrySummarizer{Registry: reg, Purpose: "x", ProducerKind: "unregistered_producer", Class: UtilityClassRequested}
+	_, err = unregistered.completeUtility(context.Background(), provider, "tiny-model", modelcall.CompletionRequest{
+		Model: "tiny-model", MaxTokens: 16, Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}},
+	})
+	if err == nil || errors.As(err, &tooSmall) {
+		t.Fatalf("unregistered producer err = %v, want a refusal", err)
+	}
+	if provider.calls != 0 {
+		t.Fatalf("provider.calls = %d, want 0", provider.calls)
+	}
+	if _, err := (&Service{}).Namer("undeclared_purpose", "", "", "").Name(context.Background(), "s", "u"); err == nil {
+		t.Fatal("a namer for an undeclared purpose named without error")
+	}
+}

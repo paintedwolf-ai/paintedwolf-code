@@ -1,0 +1,176 @@
+package forbiddencalls
+
+import (
+	"go/ast"
+	"go/token"
+	"strings"
+
+	"github.com/lycaon/lycaon/test/contract/invariants"
+)
+
+const modelcallDir = "internal/llm/modelcall"
+
+// producerConsumers holds every production dispatch that names a session
+// producer to the producer registry: a RegistrySummarizer, or a RequestDebug
+// naming a ProducerKind. A constant kind must be registered, a constant
+// purpose beside it must be that kind's purpose, and a summarizer naming only
+// a constant purpose must name a registered one. A kind chosen at run time is
+// refused at dispatch instead.
+var producerConsumers = []invariants.Invariant{{
+	Name: "producer-consumers-name-registered-producers",
+	Anchors: []invariants.Anchor{
+		invariants.Decl(modelcallDir, "registeredSessionProducers"),
+		invariants.Decl(modelcallDir, "SessionProducerKind"),
+		invariants.Decl(modelcallDir, "RequestDebug"),
+		invariants.Decl(llmDir, "RegistrySummarizer"),
+	},
+	Check: func(r *invariants.Run) {
+		constants := producerKindConstants(r)
+		registered, purposes := registeredProducers(r, constants)
+		consumers := 0
+		for _, f := range r.GoFiles(invariants.Production, ".") {
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				lit, ok := n.(*ast.CompositeLit)
+				if !ok {
+					return true
+				}
+				summarizer := namesType(f, lit.Type, llmDir, "RegistrySummarizer")
+				if !summarizer && !namesType(f, lit.Type, modelcallDir, "RequestDebug") {
+					return true
+				}
+				purpose, hasPurpose, kindExpr := producerFields(lit, "ProducerKind")
+				if kindExpr == nil {
+					if summarizer && hasPurpose {
+						consumers++
+						if !purposes[purpose] {
+							r.ReportAt(lit.Pos(), "summarizer purpose %q is not a registered producer purpose", purpose)
+						}
+					}
+					return true
+				}
+				name, constant := kindConstant(f, kindExpr, constants)
+				if !constant {
+					return true
+				}
+				consumers++
+				want, ok := registered[name]
+				if !ok {
+					r.ReportAt(lit.Pos(), "producer %s is not registered", name)
+					return true
+				}
+				if hasPurpose && purpose != want {
+					r.ReportAt(lit.Pos(), "purpose %q beside producer %s, whose registered purpose is %q", purpose, name, want)
+				}
+				return true
+			})
+		}
+		r.Expect(consumers, "producer consumers in production code")
+	},
+}}
+
+// producerKindConstants maps each SessionProducerKind constant to its value.
+func producerKindConstants(r *invariants.Run) map[string]string {
+	out := map[string]string{}
+	for _, f := range r.GoFiles(invariants.Production, modelcallDir) {
+		if f.Dir != modelcallDir {
+			continue
+		}
+		for _, decl := range f.Syntax().Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok || invariants.TypeName(vs.Type) != "SessionProducerKind" {
+					continue
+				}
+				for i, name := range vs.Names {
+					if i < len(vs.Values) {
+						if value, ok := invariants.StringLit(vs.Values[i]); ok {
+							out[name.Name] = value
+						}
+					}
+				}
+			}
+		}
+	}
+	r.Expect(len(out), "SessionProducerKind constants")
+	return out
+}
+
+// registeredProducers reads registeredSessionProducers: each registered kind
+// constant's purpose, and the set of registered purposes.
+func registeredProducers(r *invariants.Run, constants map[string]string) (map[string]string, map[string]bool) {
+	decl := r.Declaration(modelcallDir, "registeredSessionProducers")
+	kinds, purposes := map[string]string{}, map[string]bool{}
+	ast.Inspect(decl.Node, func(n ast.Node) bool {
+		lit, ok := n.(*ast.CompositeLit)
+		if !ok {
+			return true
+		}
+		purpose, hasPurpose, kindExpr := producerFields(lit, "Kind")
+		id, ok := kindExpr.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		if _, declared := constants[id.Name]; !declared {
+			r.ReportAt(id.Pos(), "registered producer %s is not a SessionProducerKind constant", id.Name)
+			return true
+		}
+		if !hasPurpose {
+			r.ReportAt(lit.Pos(), "registered producer %s declares no constant purpose", id.Name)
+			return true
+		}
+		kinds[id.Name] = purpose
+		purposes[purpose] = true
+		return false
+	})
+	r.Expect(len(kinds), "registered session producers")
+	return kinds, purposes
+}
+
+// namesType reports whether expr is dir's type name, written bare inside dir
+// or qualified through an import of dir.
+func namesType(f *invariants.GoFile, expr ast.Expr, dir, name string) bool {
+	if id, ok := expr.(*ast.Ident); ok {
+		return f.Dir == dir && id.Name == name
+	}
+	pkg, sel, ok := f.Qualified(expr)
+	return ok && sel == name && strings.HasSuffix(pkg, "/"+dir)
+}
+
+// kindConstant resolves a ProducerKind value to a SessionProducerKind
+// constant name when it names one.
+func kindConstant(f *invariants.GoFile, expr ast.Expr, constants map[string]string) (string, bool) {
+	var name string
+	if id, ok := expr.(*ast.Ident); ok && f.Dir == modelcallDir {
+		name = id.Name
+	} else if pkg, sel, ok := f.Qualified(expr); ok && strings.HasSuffix(pkg, "/"+modelcallDir) {
+		name = sel
+	}
+	_, ok := constants[name]
+	return name, ok
+}
+
+// producerFields returns a literal's constant Purpose and the value of its
+// kindField.
+func producerFields(lit *ast.CompositeLit, kindField string) (purpose string, hasPurpose bool, kind ast.Expr) {
+	for _, elt := range lit.Elts {
+		kv, ok := elt.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		key, ok := kv.Key.(*ast.Ident)
+		if !ok {
+			continue
+		}
+		switch key.Name {
+		case "Purpose":
+			purpose, hasPurpose = invariants.StringLit(kv.Value)
+		case kindField:
+			kind = kv.Value
+		}
+	}
+	return purpose, hasPurpose, kind
+}
