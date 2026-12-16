@@ -67,7 +67,7 @@ func (m *Service) HasRequest(ctx context.Context, sess *api.Session, history []a
 }
 
 // A watch supplies its own request. Its visible prompt anchors receipts without
-// ranking the host text as a person’s instruction.
+// ranking the host text as a person's instruction.
 func requestOpening(history []api.Message, request workflowfacts.ResolvedWorkflowRequest, recovery bool) (string, string) {
 	for i := len(history) - 1; i >= 0; i-- {
 		msg := history[i]
@@ -81,6 +81,7 @@ func requestOpening(history []api.Message, request workflowfacts.ResolvedWorkflo
 		if request.RunID != "" && msg.WorkflowRunID != request.RunID {
 			continue
 		}
+		// Recovery resumes the visible turn. A wake may reuse a later direction.
 		if recovery && !api.IsUserIntentMessage(msg) {
 			continue
 		}

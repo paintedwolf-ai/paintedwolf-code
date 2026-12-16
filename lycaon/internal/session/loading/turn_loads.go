@@ -184,6 +184,10 @@ func (m *Service) Begin(
 		source = nil
 		request = workflowfacts.ResolvedWorkflowRequest{}
 	}
+	if sess.IsWorkerChild() && in.WorkerJobID == "" && openingMessageID == "" {
+		// A reused child cannot infer its job from the previous assignment.
+		source = nil
+	}
 	openingMessageID, text, ok := m.Request(ctx, in, source, openingMessageID, request)
 	if !ok {
 		m.reconcileVisibility(ctx, sess, openingMessageID, surfaceID, surf, availability)
