@@ -4,14 +4,14 @@ kind: policy
 on: tool.rejected
 selector:
   tools: [command, verify]
-requires_facts: [paintedwolf.database_commits, paintedwolf.database_kind, paintedwolf.database_partial, paintedwolf.database_recovery, paintedwolf.database_stale, paintedwolf.database_statement, paintedwolf.database_uncertain, paintedwolf.database_unresolved_calls, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_commits, paintedwolf.database_partial, paintedwolf.database_recovery, paintedwolf.database_stale, paintedwolf.database_statement, paintedwolf.database_uncertain, paintedwolf.database_unresolved_calls, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_DATABASE_STATE_UNVERIFIED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:command_database
 message: Session database state unverified
 what: >-
-  The session database operation stopped{% if paintedwolf.database_statement %} at statement {{ paintedwolf.database_statement }}{% endif %}{% if paintedwolf.database_kind %} ({{ paintedwolf.database_kind }}){% endif %}, and its saved state could not be confirmed.
+  The session database operation stopped{% if paintedwolf.database_statement %} at statement {{ paintedwolf.database_statement }}{% endif %}, and its saved state could not be confirmed.
 cause: >-
   {% if paintedwolf.database_uncertain %}Publication of its changes is uncertain.{% else %}{% if paintedwolf.database_recovery %}The saved database requires recovery.{% else %}The database binding could no longer be verified.{% endif %}{% endif %}
 why: >-
@@ -24,7 +24,6 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_uncertain: true
-      database_kind: uncertain
       database_statement: 2
       database_commits: 1
       program_effects_final: true
@@ -37,7 +36,6 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_stale: true
-      database_kind: stale
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
@@ -47,7 +45,6 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       database_recovery: true
-      database_kind: recovery
       database_statement: 1
       program_effects_final: false
     expect_contains:

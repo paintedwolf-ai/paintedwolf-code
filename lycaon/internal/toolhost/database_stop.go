@@ -47,8 +47,14 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		code = DatabaseStateUnverifiedCode
 	case shell.BudgetExceeded:
 		data["database_limit"] = true
-	case shell.ReviewDenied, shell.Admission, shell.Execution, shell.Interrupted:
-		// These outcomes carry only the typed cause and operation facts.
+	case shell.ReviewDenied:
+		data["database_denied"] = true
+	case shell.Admission:
+		data["database_admission"] = true
+	case shell.Execution:
+		data["database_execution"] = true
+	case shell.Interrupted:
+		data["database_interrupted"] = true
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
 }

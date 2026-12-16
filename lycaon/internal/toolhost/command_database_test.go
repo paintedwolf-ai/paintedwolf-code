@@ -510,14 +510,14 @@ func TestDatabaseOutputRecoversOnlyItsOwnConsumerStop(t *testing.T) {
 	}
 }
 
-// Each stop kind projects at most one classification flag, and the operation
+// Each stop kind projects exactly one classification flag, and the operation
 // facts come from this invocation's result alone.
 func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 	flags := map[shell.ErrorKind]string{
 		shell.ReadOnly: "database_readonly", shell.Syntax: "database_invalid", shell.UnknownObject: "database_invalid",
 		shell.Unsupported: "database_invalid", shell.Uncertain: "database_uncertain", shell.AlreadyPublished: "database_replay",
 		shell.Stale: "database_stale", shell.Missing: "database_stale", shell.Recovery: "database_recovery",
-		shell.BudgetExceeded: "database_limit", shell.ReviewDenied: "", shell.Admission: "", shell.Execution: "", shell.Interrupted: "",
+		shell.BudgetExceeded: "database_limit", shell.ReviewDenied: "database_denied", shell.Admission: "database_admission", shell.Execution: "database_execution", shell.Interrupted: "database_interrupted",
 	}
 	classifications := map[string]bool{}
 	for _, flag := range flags {

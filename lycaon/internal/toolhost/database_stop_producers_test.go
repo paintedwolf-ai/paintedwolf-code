@@ -1,0 +1,64 @@
+package toolhost
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+)
+
+// Stops raised by the real producer and settlement carry the facts their
+// recovery depends on: a committed prefix keeps its effects and gets no
+// discovery, and a binding that changed after capture is reported as
+// unverified state with no inspection offered.
+func TestDatabaseStopsFromRealProducers(t *testing.T) {
+	f := newComposedProgramFixture(t)
+	ctx := t.Context()
+	reg := &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: f.Session, Actor: "agent"}, Roots: []workspace.Root{{ID: "r1", Label: "root", Variable: "root", Authority: "one", Visible: true}}}}
+	dir := filepath.Join(t.TempDir(), "private", "session")
+	testutil.FailErr(t, "storage", os.MkdirAll(dir, 0700))
+	d := workspace.NewDirectory(dir, nil)
+	defer d.Close()
+	frame, err := d.Capture(ctx, reg, reg.Scope)
+	testutil.FailErr(t, "bind", err)
+	f.Configure = func(tc *tools.ToolContext) { tc.Host.Databases = frame }
+	f.Runtime.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), new(observedDatabaseGate)))
+	observations := installDatabaseRecoveryPlane(t, f, nil)
+
+	stop := func(script string) command.ProgramOutcome {
+		t.Helper()
+		*observations = nil
+		raw, err := f.Call(t, ctx, script)
+		testutil.FailErr(t, "settle", err)
+		var out command.ProgramOutcome
+		testutil.FailErr(t, "decode", json.Unmarshal([]byte(raw), &out))
+		if out.Refusal == nil || out.Refusal.Feedback == "" || out.Refusal.DeliveryFailure != nil || len(*observations) != 1 {
+			t.Fatalf("%s: outcome=%+v rejection=%+v observations=%v", script, out, out.Refusal, *observations)
+		}
+		if steps := (*observations)[0]; steps.Err != nil || len(steps.Calls) != 0 {
+			t.Fatalf("%s: recovery offered after effects or a changed binding: %+v", script, steps)
+		}
+		return out
+	}
+
+	prefix := stop(`sqlite3 "$db/root.db" 'CREATE TABLE prefix(i); SELECT unlisted FROM prefix'`)
+	if prefix.Refusal.Code != DatabaseStoppedCode || prefix.CompletedEffects != 1 || prefix.Refusal.Details["database_commits"] != float64(1) {
+		t.Fatalf("committed prefix %+v details=%v", prefix, prefix.Refusal.Details)
+	}
+	if kept := callComposedProgram(t, f, `sqlite3 "$db/root.db" "SELECT COUNT(*) FROM sqlite_schema WHERE name='prefix'"`); kept.Status != 0 || kept.Stdout != "1\n" {
+		t.Fatalf("committed prefix lost %+v", kept)
+	}
+
+	reg.Roots[0].Authority = "two"
+	stale := stop(`sqlite3 "$db/root.db" 'SELECT 1'`)
+	if stale.Refusal.Code != DatabaseStateUnverifiedCode || stale.CompletedEffects != 0 || stale.Refusal.Details["database_stale"] != true {
+		t.Fatalf("changed binding %+v details=%v", stale, stale.Refusal.Details)
+	}
+}

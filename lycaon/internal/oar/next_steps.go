@@ -51,6 +51,10 @@ type NextStep struct {
 	// Probe is the invocation the host checks for reach when Program shows the
 	// reader placeholder words such as a line range. It names the same program.
 	Probe []string `yaml:"probe,omitempty"`
+	// Operands are Program word positions whose rendered value is a command
+	// word the host already quoted, such as a database operand; it is shown
+	// verbatim so its variable expands.
+	Operands []int `yaml:"operands,omitempty"`
 	// Pick maps dotted argument paths to list facts; the reader needs one entry.
 	Pick map[string]string `yaml:"pick,omitempty"`
 	// Complete says Args is the whole call rather than a shape to finish.
@@ -141,6 +145,11 @@ func (l *Loader) validateNextStep(step NextStep, known map[string]bool, selector
 		}
 		if !nativeProgramKnown(step.Program[0]) {
 			return fmt.Errorf("%s: %q is not a native program", where, step.Program[0])
+		}
+	}
+	for _, i := range step.Operands {
+		if i < 1 || i >= len(step.Program) {
+			return fmt.Errorf("%s: operand %d is not an argument of the program", where, i)
 		}
 	}
 	if len(step.Probe) > 0 && (len(step.Program) == 0 || step.Probe[0] != step.Program[0]) {
@@ -587,7 +596,10 @@ func stepCall(step NextStep, gc *GuardContext, facts map[string]any) (toolreach.
 		if !ok {
 			return toolreach.Call{}, false
 		}
-		call := toolreach.ProgramCall(words...)
+		call, ok := toolreach.ProgramCallWithOperands(words, step.Operands)
+		if !ok {
+			return toolreach.Call{}, false
+		}
 		if len(step.Probe) > 0 {
 			probe, ok := renderProgramWords(step.Probe, facts)
 			if !ok {

@@ -171,7 +171,12 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 							if session == "" || session != tc.Identity.SessionID || profile != tc.ProfileID() || check(ctx) != nil {
 								return "", ""
 							}
-							return "@" + frame.Namespace() + "/" + entry.Name, relation
+							// The standing prompt spells the database with this same word.
+							operand, _, _ := frame.Operand(entry.RootID(), entry.Label)
+							if operand == "" {
+								return "", ""
+							}
+							return operand, relation
 						}
 					}
 					outcome.Terminal = toolcontract.ProducerRefused

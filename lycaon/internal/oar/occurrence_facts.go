@@ -18,9 +18,13 @@ func buildOccurrenceFactDecls() []factDecl {
 }
 
 var staticOccurrenceFactDecls = []factDecl{
+	{"database_admission", oarcore.TypeBool, FactTierHost, ""},
 	{"database_commits", oarcore.TypeInt, FactTierHost, ""},
+	{"database_denied", oarcore.TypeBool, FactTierHost, ""},
 	{"database_discovery", oarcore.TypeString, FactTierHost, ""},
+	{"database_execution", oarcore.TypeBool, FactTierHost, ""},
 	{"database_generation", oarcore.TypeInt, FactTierHost, ""},
+	{"database_interrupted", oarcore.TypeBool, FactTierHost, ""},
 	{"database_invalid", oarcore.TypeBool, FactTierHost, ""},
 	{"database_kind", oarcore.TypeString, FactTierHost, ""},
 	{"database_limit", oarcore.TypeBool, FactTierHost, ""},
