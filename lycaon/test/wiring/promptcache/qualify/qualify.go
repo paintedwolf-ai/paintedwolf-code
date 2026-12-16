@@ -11,14 +11,8 @@ import (
 	"strings"
 )
 
-// Options holds the declared limits.
-type Options struct {
-	// CellCostLimit bounds candidate cost per cell as a multiple of base cost.
-	CellCostLimit *big.Rat
-	// EfficiencySlack, when set, fails any candidate step whose reads fall
-	// below (1 - slack) of its ideal reuse. Unset reports the distribution only.
-	EfficiencySlack *big.Rat
-}
+// CellCostLimit bounds a cell's candidate cost as a multiple of its base cost.
+var CellCostLimit = big.NewRat(105, 100)
 
 // StepReport is one candidate step.
 type StepReport struct {
@@ -33,26 +27,8 @@ type StepReport struct {
 	SameSession bool    `json:"same_session,omitempty"`
 	Efficiency  float64 `json:"efficiency,omitempty"`
 	Cost        string  `json:"cost"`
-	NoticeUnits int     `json:"notice_units,omitempty"`
-	// Occurrences counts completion identities in each content unit.
-	Occurrences []UnitOccurrences `json:"completion_occurrences,omitempty"`
 	// Violations lists the host properties the step breaks.
 	Violations []string `json:"violations,omitempty"`
-}
-
-// CompletionPresentation records how a coordinator session presented worker
-// completions.
-type CompletionPresentation struct {
-	// NoticesPerHandle counts the added content units naming each completion.
-	NoticesPerHandle map[string]int `json:"notices_per_handle"`
-	// MaxNoticesPerSend is the most notice units one coordinator send added.
-	MaxNoticesPerSend int `json:"max_notices_per_send"`
-	// NoticeSteps lists the steps that added notice units, with their count.
-	NoticeSteps map[int]int `json:"notice_steps"`
-	// ExactlyOnce lists completions not presented by exactly one notice unit.
-	ExactlyOnce []string `json:"exactly_once_violations,omitempty"`
-	// OnePerSend lists steps adding more than one notice unit.
-	OnePerSend []int `json:"one_per_send_violations,omitempty"`
 }
 
 // CellReport is one base/candidate pair.
@@ -63,7 +39,6 @@ type CellReport struct {
 	CandidateCost string                 `json:"candidate_cost"`
 	CostRatio     string                 `json:"cost_ratio"`
 	MaxWindowUse  float64                `json:"max_window_use"`
-	Completions   CompletionPresentation `json:"completions"`
 	Steps         []StepReport           `json:"steps"`
 	BaseSteps     []StepReport           `json:"base_steps"`
 	Failures      []string               `json:"failures,omitempty"`
@@ -120,7 +95,7 @@ type Report struct {
 
 // Run qualifies every candidate cell against its base and checks that each
 // negative capture is rejected.
-func Run(baseDir, candidateDir, negativeDir string, opts Options) (Report, error) {
+func Run(baseDir, candidateDir, negativeDir string) (Report, error) {
 	files, err := captureFiles(baseDir)
 	if err != nil {
 		return Report{}, err
@@ -140,7 +115,7 @@ func Run(baseDir, candidateDir, negativeDir string, opts Options) (Report, error
 	baseTotal, candTotal := new(big.Rat), new(big.Rat)
 	var samples, baseSamples []efficiencySample
 	for _, name := range files {
-		cell, baseCell, err := evaluateCell(filepath.Join(baseDir, name), filepath.Join(candidateDir, name), opts)
+		cell, baseCell, err := evaluateCell(filepath.Join(baseDir, name), filepath.Join(candidateDir, name))
 		if err != nil {
 			return Report{}, err
 		}
@@ -185,7 +160,7 @@ func Run(baseDir, candidateDir, negativeDir string, opts Options) (Report, error
 			} else if same {
 				return Report{}, fmt.Errorf("negative %s is identical to the candidate", name)
 			}
-			cell, _, err := evaluateCell(filepath.Join(baseDir, name), negPath, opts)
+			cell, _, err := evaluateCell(filepath.Join(baseDir, name), negPath)
 			if err != nil {
 				return Report{}, err
 			}
@@ -201,7 +176,7 @@ func Run(baseDir, candidateDir, negativeDir string, opts Options) (Report, error
 	return rep, nil
 }
 
-func evaluateCell(basePath, candPath string, opts Options) (CellReport, CellReport, error) {
+func evaluateCell(basePath, candPath string) (CellReport, CellReport, error) {
 	base, err := LoadCapture(basePath)
 	if err != nil {
 		return CellReport{}, CellReport{}, err
@@ -248,12 +223,11 @@ func evaluateCell(basePath, candPath string, opts Options) (CellReport, CellRepo
 	if baseSide.Cost.Sign() > 0 {
 		ratio := new(big.Rat).Quo(candSide.Cost, baseSide.Cost)
 		cell.CostRatio = ratio.FloatString(4)
-		if ratio.Cmp(opts.CellCostLimit) > 0 {
-			fail("cost %s exceeds base %s by more than the %s cell limit", cell.CandidateCost, cell.BaseCost, opts.CellCostLimit.FloatString(2))
+		if ratio.Cmp(CellCostLimit) > 0 {
+			fail("cost %s exceeds base %s by more than the %s cell limit", cell.CandidateCost, cell.BaseCost, CellCostLimit.FloatString(2))
 		}
 	}
 
-	cell.Completions = presentation(candSide.Steps)
 	for _, s := range candSide.Steps {
 		sr := stepReport(s, cand.Summary.WindowTokens)
 		if s.IdealReuse > 0 {
@@ -261,11 +235,10 @@ func evaluateCell(basePath, candPath string, opts Options) (CellReport, CellRepo
 				cell: cell.Cell, route: cand.Summary.Route, producer: s.Producer, step: s.StepIndex,
 				ideal: s.IdealReuse, read: s.Read, value: sr.Efficiency, sameSession: s.IdealFromSession,
 			})
-			if opts.EfficiencySlack != nil {
-				floor := new(big.Rat).Sub(big.NewRat(1, 1), opts.EfficiencySlack)
-				if new(big.Rat).SetFrac64(int64(s.Read), int64(s.IdealReuse)).Cmp(floor) < 0 {
-					fail("step %d reads %d of %d reusable tokens", s.StepIndex, s.Read, s.IdealReuse)
-				}
+			// The ideal and the simulator share one unit and block identity, so
+			// a step owes every reusable token.
+			if s.Read < s.IdealReuse {
+				fail("step %d reads %d of %d reusable tokens", s.StepIndex, s.Read, s.IdealReuse)
 			}
 		}
 		if cand.Summary.WindowTokens > 0 {
@@ -297,7 +270,6 @@ func stepReport(s Step, window int) StepReport {
 		Sequence: s.Sequence, Step: s.StepIndex, Producer: s.Producer,
 		TotalInput: s.TotalInput, Read: s.Read, Writes: s.Writes(), Uncached: s.Uncached,
 		IdealReuse: s.IdealReuse, SameSession: s.IdealFromSession, Cost: s.Cost.FloatString(2),
-		NoticeUnits: len(s.CompletionNotices), Occurrences: s.Occurrences,
 	}
 	if s.IdealReuse > 0 {
 		sr.Efficiency = float64(s.Read) / float64(s.IdealReuse)
@@ -346,9 +318,9 @@ func comparability(base, cand Capture) []string {
 		var coord, worker, utility int
 		for _, ex := range side.c.Exchanges {
 			switch ex.Producer {
-			case producerCoordinator:
+			case "coordinator":
 				coord++
-			case producerWorker:
+			case "worker":
 				worker++
 			default:
 				utility++
@@ -367,36 +339,6 @@ func comparability(base, cand Capture) []string {
 			b.CoordinatorCalls, b.WorkerCalls, c.CoordinatorCalls, c.WorkerCalls))
 	}
 	return reasons
-}
-
-func presentation(steps []Step) CompletionPresentation {
-	p := CompletionPresentation{NoticesPerHandle: map[string]int{}, NoticeSteps: map[int]int{}}
-	for _, s := range steps {
-		for _, h := range s.OwedHandles {
-			if _, ok := p.NoticesPerHandle[h]; !ok {
-				p.NoticesPerHandle[h] = 0
-			}
-		}
-		for _, unit := range s.CompletionNotices {
-			for _, h := range unit {
-				p.NoticesPerHandle[h]++
-			}
-		}
-		if n := len(s.CompletionNotices); n > 0 {
-			p.NoticeSteps[s.StepIndex] = n
-			p.MaxNoticesPerSend = max(p.MaxNoticesPerSend, n)
-			if n > 1 {
-				p.OnePerSend = append(p.OnePerSend, s.StepIndex)
-			}
-		}
-	}
-	for h, n := range p.NoticesPerHandle {
-		if n != 1 {
-			p.ExactlyOnce = append(p.ExactlyOnce, fmt.Sprintf("%s:%d", h, n))
-		}
-	}
-	sort.Strings(p.ExactlyOnce)
-	return p
 }
 
 func splitDistribution(samples []efficiencySample) Distribution {

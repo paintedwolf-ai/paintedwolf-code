@@ -95,7 +95,9 @@ Each write result has an explicit disposition:
 
 ## Progress and waves
 
-The coordinator writes one progress item per deliverable before dispatch. A dependent leg starts only after every named upstream worker delivers a complete result and lands it; a partial, failed or held upstream never releases it silently. Each completion wakes the coordinator on its own.
+The coordinator writes one progress item per deliverable before dispatch. A dependent leg starts only after every named upstream worker delivers a complete result and lands it; a partial, failed or held upstream never releases it silently.
+
+Each worker completion reaches the coordinator exactly once, keyed by its completion identity, whatever wake path or retry delivers it. Either it opens a turn with its own finished notice, or a batch resume that was already admitted shows it to the model and covers it; never both and never neither. One wake may carry several completions, one notice each. The progress snapshot is the standing account rather than a presentation: it lists every owed result on each request until the coordinator accounts for it.
 
 Kicks and wakes are decided at delivery, not when the worker finished. When a turn opens, the host asks whether the completion is still owed (not acknowledged, not dispositioned, no open decision) and renders the result and live worker counts as they are then. The same question decides whether a queued completion ends a parked wait, so a completion both wakes and informs, or does neither.
 
