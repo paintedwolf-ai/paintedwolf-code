@@ -8,11 +8,6 @@ import (
 
 var _ relation.CalleeSource = (*Source)(nil)
 
-const (
-	maxSummaryBytes  = 24 << 20
-	maxSummarySyntax = 2_000_000
-)
-
 type moduleView struct {
 	writes      pythonMutations
 	byTarget    rows

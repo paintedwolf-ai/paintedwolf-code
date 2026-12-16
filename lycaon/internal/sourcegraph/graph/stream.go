@@ -16,13 +16,12 @@ type pendingSummary struct {
 }
 
 // Admit at most four files, keeping enough headroom for completed summaries,
-// concurrent graph work and the SQLite image. Publish in path order. Reserve
-// a full parse worth of cumulative work for every in-flight or failed file.
+// concurrent graph work and the SQLite image. Publish in path order. Parses,
+// summaries and retained modules are charged to the budget as they grow.
 func (s *Source) streamModules(ctx context.Context, v *moduleView) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var pending []pendingSummary
-	var scratch, bytes int64
-	nodes := 0
+	var scratch int64
 	defer func() {
 		cancel()
 		for _, job := range pending {
@@ -37,7 +36,6 @@ func (s *Source) streamModules(ctx context.Context, v *moduleView) error {
 		scratch -= job.scratch
 		r := <-job.result
 		if r.err != nil {
-			nodes += MaxNodes
 			switch {
 			case errors.Is(r.err, ErrLimit):
 				v.omissions = append(v.omissions, omission{job.file, "resource_limit"})
@@ -48,7 +46,6 @@ func (s *Source) streamModules(ctx context.Context, v *moduleView) error {
 			}
 			return nil
 		}
-		nodes += r.e.module.nodes
 		return s.includeModule(ctx, v, r.e)
 	}
 	for ord, f := range s.inventory {
@@ -64,16 +61,11 @@ func (s *Source) streamModules(ctx context.Context, v *moduleView) error {
 			continue
 		}
 		cost := parseBytes(f.Size)
-		for len(pending) > 0 && (len(pending) >= MaxWorkers || scratch+cost > 20<<20 || nodes+(len(pending)+1)*MaxNodes > maxSummarySyntax) {
+		for len(pending) > 0 && (len(pending) >= MaxWorkers || scratch+cost > 20<<20) {
 			if err := receive(); err != nil {
 				return err
 			}
 		}
-		if bytes+f.Size > maxSummaryBytes || nodes+MaxNodes > maxSummarySyntax {
-			v.omissions = append(v.omissions, omission{f, "summary_limit"})
-			continue
-		}
-		bytes += f.Size
 		scratch += cost
 		job := pendingSummary{f, cost, make(chan acquired, 1)}
 		pending = append(pending, job)
