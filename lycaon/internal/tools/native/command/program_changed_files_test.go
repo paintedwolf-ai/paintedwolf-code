@@ -169,7 +169,7 @@ func TestChangedFilesOverflowListIsRetainedInFirstSeenOrderAndSessionScoped(t *t
 	if files.total != len(wantAll) || files.incomplete || files.listPath != "$output/"+programID+".effects" {
 		t.Fatalf("retained list = total %d incomplete %v path %q, want %d complete at $output/%s.effects", files.total, files.incomplete, files.listPath, len(wantAll), programID)
 	}
-	fitted, err := applyChangedFiles(f.run, ProgramOutcome{ProgramID: programID, DetailRef: "output:program-source:" + programID, State: "completed", ExecutedChildren: 1, CompletedEffects: len(wantAll)}, files)
+	fitted, err := deliverChangedFiles(f.run, ProgramOutcome{ProgramID: programID, DetailRef: "output:program-source:" + programID, State: "completed", ExecutedChildren: 1, CompletedEffects: len(wantAll)}, files)
 	testutil.FailErr(t, "applyChangedFiles", err)
 	if !fitted.ChangedFilesTruncated || fitted.ChangedFilesPath != files.listPath || len(fitted.ChangedFiles)+fitted.OmittedChangedFiles != len(wantAll) {
 		t.Fatalf("receipt = %d inline + %d omitted at %q truncated %v, want %d at %q", len(fitted.ChangedFiles), fitted.OmittedChangedFiles, fitted.ChangedFilesPath, fitted.ChangedFilesTruncated, len(wantAll), files.listPath)
@@ -235,7 +235,7 @@ func TestChangedFilesScreenSecretShapedPathsInlineAndInTheList(t *testing.T) {
 	if files.incomplete || files.listPath == "" || files.total != tools.MaxChangedFiles+2 {
 		t.Fatalf("retained list = %+v, want a complete published list of %d", files, tools.MaxChangedFiles+2)
 	}
-	fitted, err := applyChangedFiles(f.run, ProgramOutcome{ProgramID: programID, State: "completed", CompletedEffects: files.total}, files)
+	fitted, err := deliverChangedFiles(f.run, ProgramOutcome{ProgramID: programID, State: "completed", CompletedEffects: files.total}, files)
 	testutil.FailErr(t, "applyChangedFiles", err)
 	encoded, err := literaljson.Marshal(fitted)
 	testutil.FailErr(t, "marshal receipt", err)
@@ -261,7 +261,7 @@ func TestChangedFilesThatCannotBeListedWholeStateTheirPrefixWithoutAList(t *test
 		f.out.ChangedFiles.Omitted = 5
 
 		files := f.retain(t)
-		fitted, err := applyChangedFiles(f.run, ProgramOutcome{ProgramID: f.run.root.Identity.ProgramID, State: "completed", CompletedEffects: 25}, files)
+		fitted, err := deliverChangedFiles(f.run, ProgramOutcome{ProgramID: f.run.root.Identity.ProgramID, State: "completed", CompletedEffects: 25}, files)
 		testutil.FailErr(t, "applyChangedFiles", err)
 		if fitted.ChangedFilesPath != "" || !fitted.ChangedFilesTruncated || fitted.OmittedChangedFiles != 5 || len(fitted.ChangedFiles) != 20 {
 			t.Fatalf("receipt = %+v, want 20 inline, 5 omitted, truncated, no list", fitted)

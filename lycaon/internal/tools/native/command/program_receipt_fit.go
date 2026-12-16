@@ -1,0 +1,294 @@
+package command
+
+import (
+	"context"
+
+	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
+)
+
+// receiptNonzeroExecutions is how many nonzero child executions a program
+// receipt lists before it counts the rest as omitted.
+const receiptNonzeroExecutions = 4
+
+// receiptFacts are the receipt fields settlement knows before it publishes
+// the program's outputs, so the receipt is fitted with them in place.
+type receiptFacts struct {
+	refusal       *ProgramRefusal
+	cpuUnmeasured bool
+	sourceWindow  *hostcmd.SourceWindow
+	drafts        toolcontract.LaunchDrafts
+	resultVersion int
+	// verified reserves the verification verdict a settled verification run
+	// states after publication.
+	verified bool
+}
+
+func (f receiptFacts) apply(out *ProgramOutcome) {
+	out.Refusal = f.refusal
+	out.CPUTimeUnmeasured = f.cpuUnmeasured
+	out.SourceWindow = f.sourceWindow
+	out.LaunchDrafts = f.drafts
+	out.ResultVersion = f.resultVersion
+}
+
+// reserveVerification states the widest verdict a verification run can
+// settle with, so the delivered verdict never outgrows the fitted receipt.
+func (f receiptFacts) reserveVerification(out *ProgramOutcome) {
+	if !f.verified {
+		return
+	}
+	var widest string
+	for _, verdict := range []string{api.SourceVerdictPassed, api.SourceVerdictFailed, api.SourceVerdictUnverifiable} {
+		if len(verdict) > len(widest) {
+			widest = verdict
+		}
+	}
+	out.Outcome = widest
+	out.Verification = programVerification(out.ProgramID, widest)
+}
+
+func programVerification(programID, verdict string) *ProgramVerification {
+	return &ProgramVerification{Scope: "program", ProgramID: programID, SourceRef: "output:program-source:" + programID, Verdict: verdict}
+}
+
+// share is the inline budget the changed files take from total beside present
+// output streams: their encoded paths, at most an equal share with each stream.
+func (f changedFiles) share(total, present int) int {
+	if f.empty() {
+		return 0
+	}
+	encoded, err := literaljson.Marshal(f.paths)
+	if err != nil {
+		return total / (present + 1)
+	}
+	return min(len(encoded), total/(present+1))
+}
+
+// fitReceipt fits the assembled receipt to the command output budget. Inline
+// stream windows shrink until the receipt fits with the changed files overflow
+// pointer reserved; the changed files then keep the longest prefix that fits.
+// Stream windows are refitted whether or not there are changed files, since
+// JSON escaping alone can push the receipt over budget.
+func fitReceipt(ctx context.Context, run *programRun, staged screenedProgramOutputs, assembled ProgramOutcome, files changedFiles, facts receiptFacts) (ProgramOutcome, error) {
+	budget := CommandOutputBudget(run.tc.Host.ModelContextWindow)
+	out := assembled
+	facts.reserveVerification(&out)
+	populateOutcomeStreams(&out, staged)
+	fits := func(o ProgramOutcome) (bool, error) {
+		probe := o
+		if !files.empty() {
+			probe.OmittedChangedFiles = max(1, files.total)
+			probe.ChangedFilesPath = files.listPath
+			probe.ChangedFilesTruncated = true
+		}
+		encoded, err := literaljson.Marshal(probe)
+		return len(encoded) <= budget, err
+	}
+	if err := shrinkStreamWindows(ctx, run, staged, &out, fits); err != nil {
+		return ProgramOutcome{}, err
+	}
+	return fitChangedFiles(out, files.paths, files.omitted(), files.incomplete, budget, files.listPath)
+}
+
+// shrinkStreamWindows finds the largest combined inline stream budget whose
+// receipt fits, re-windowing each stream from its retained sample.
+func shrinkStreamWindows(ctx context.Context, run *programRun, staged screenedProgramOutputs, out *ProgramOutcome, fits func(ProgramOutcome) (bool, error)) error {
+	if ok, err := fits(*out); err != nil || ok || len(staged) == 0 {
+		return err
+	}
+	var stdoutTotal, stderrTotal int
+	currentBudget := 0
+	for _, s := range staged {
+		currentBudget += s.budget
+		if s.name == "stdout" {
+			stdoutTotal = int(s.window.TotalBytes)
+		} else {
+			stderrTotal = int(s.window.TotalBytes)
+		}
+	}
+	applyStreamBudget := func(budget int) error {
+		outB, errB := splitStreamBudgets(budget, stdoutTotal, stderrTotal)
+		for i := range staged {
+			b := errB
+			if staged[i].name == "stdout" {
+				b = outB
+			}
+			if err := reWindowProgramStream(ctx, run, &staged[i], max(b, 1)); err != nil {
+				return err
+			}
+		}
+		populateOutcomeStreams(out, staged)
+		return nil
+	}
+	minBudget := len(staged)
+	lo, hi := minBudget, max(minBudget, currentBudget)
+	best := minBudget
+	for lo <= hi {
+		mid := lo + (hi-lo)/2
+		if err := applyStreamBudget(mid); err != nil {
+			return err
+		}
+		ok, err := fits(*out)
+		if err != nil {
+			return err
+		}
+		if ok {
+			best = mid
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	return applyStreamBudget(best)
+}
+
+// applyChangedFiles states the fitted changed files on the delivered receipt.
+// A list the receipt does not carry whole also truncates the call's source
+// context, which lists the same files.
+func applyChangedFiles(run *programRun, out, fitted ProgramOutcome, files changedFiles) ProgramOutcome {
+	out.ChangedFiles = fitted.ChangedFiles
+	out.OmittedChangedFiles = fitted.OmittedChangedFiles
+	out.ChangedFilesPath = fitted.ChangedFilesPath
+	out.ChangedFilesTruncated = fitted.ChangedFilesTruncated
+	if (out.ChangedFilesTruncated || len(out.ChangedFiles) < len(files.paths)) && run.tc.Effects.Out != nil {
+		run.tc.Effects.Out.TruncateSourceContext()
+	}
+	return out
+}
+
+// fitChangedFiles keeps the longest prefix of effects in effect order whose
+// actual serialized JSON receipt bytes (including JSON escaping and overflow
+// metadata when truncated) fit within budget. preOmitted carries any overflow
+// already spilled past tools.MaxChangedFiles; incomplete marks a list the
+// host could not record whole, which is always stated as truncated. When even
+// a zero-prefix overflow receipt exceeds budget, it degrades overflow fields so
+// the serialized outcome still respects budget whenever base itself fits.
+func fitChangedFiles(base ProgramOutcome, effects []string, preOmitted int, incomplete bool, budget int, effectsPath string) (ProgramOutcome, error) {
+	if len(effects) == 0 && preOmitted == 0 && !incomplete {
+		return base, nil
+	}
+	if preOmitted == 0 && !incomplete {
+		full := base
+		full.ChangedFiles = effects
+		encoded, err := literaljson.Marshal(full)
+		if err != nil {
+			return ProgramOutcome{}, err
+		}
+		if len(encoded) <= budget {
+			return full, nil
+		}
+	}
+
+	candidate := func(prefixLen int) ProgramOutcome {
+		c := base
+		if prefixLen > 0 {
+			c.ChangedFiles = effects[:prefixLen]
+		}
+		c.OmittedChangedFiles = preOmitted + (len(effects) - prefixLen)
+		c.ChangedFilesPath = effectsPath
+		c.ChangedFilesTruncated = true
+		return c
+	}
+
+	zero := candidate(0)
+	zeroBytes, err := literaljson.Marshal(zero)
+	if err != nil {
+		return ProgramOutcome{}, err
+	}
+	if len(zeroBytes) > budget {
+		totalOmitted := preOmitted + len(effects)
+		for _, fallback := range []ProgramOutcome{
+			func() ProgramOutcome {
+				c := base
+				c.OmittedChangedFiles = totalOmitted
+				c.ChangedFilesTruncated = true
+				return c
+			}(),
+			func() ProgramOutcome {
+				c := base
+				c.ChangedFilesTruncated = true
+				return c
+			}(),
+		} {
+			b, err := literaljson.Marshal(fallback)
+			if err != nil {
+				return ProgramOutcome{}, err
+			}
+			if len(b) <= budget {
+				return fallback, nil
+			}
+		}
+		return base, nil
+	}
+
+	maxPrefix := len(effects) - 1
+	if preOmitted > 0 || incomplete {
+		maxPrefix = len(effects)
+	}
+	if maxPrefix < 0 {
+		maxPrefix = 0
+	}
+	lo, hi := 0, maxPrefix
+	best := 0
+	for lo <= hi {
+		mid := lo + (hi-lo)/2
+		c := candidate(mid)
+		b, err := literaljson.Marshal(c)
+		if err != nil {
+			return ProgramOutcome{}, err
+		}
+		if len(b) <= budget {
+			best = mid
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	return candidate(best), nil
+}
+
+func populateOutcomeStreams(out *ProgramOutcome, staged screenedProgramOutputs) {
+	out.Outputs = nil
+	out.Truncated = false
+	out.Stdout, out.StdoutRef = "", ""
+	out.Stderr, out.StderrRef = "", ""
+	for _, stream := range staged {
+		window := stream.window
+		if window.OutputPath != "" {
+			out.Outputs = append(out.Outputs, window)
+			out.Truncated = out.Truncated || window.Truncated
+		}
+		if stream.name == "stdout" {
+			out.Stdout, out.StdoutRef = stream.inline, window.Ref
+		} else {
+			out.Stderr, out.StderrRef = stream.inline, window.Ref
+		}
+	}
+}
+
+// reWindowProgramStream derives a tighter window directly from the already
+// retained output.sample without rereading the spill, clamping budget >= 1 so
+// InlineBudgetBytes always satisfies delivery window validation.
+func reWindowProgramStream(ctx context.Context, run *programRun, output *screenedProgramOutput, budget int) error {
+	if budget < 1 {
+		budget = 1
+	}
+	program := run.root.Identity.ProgramID
+	reference := "output:program:" + program + ":" + output.name
+	outputPath := "$output/" + program + "." + output.name
+	complete := !output.stream.truncated && output.spill.Complete
+	sub := output.sample.shrink(budget)
+	inline, window, ranges, err := sub.window(ctx, programRunOutputReach(ctx, run), output.name, reference, outputPath, complete)
+	if err != nil {
+		return err
+	}
+	window.Limit = outputDeliveryLimit(output.spill.Failure)
+	output.budget = budget
+	output.inline = inline
+	output.window = window
+	output.ranges = ranges
+	return nil
+}

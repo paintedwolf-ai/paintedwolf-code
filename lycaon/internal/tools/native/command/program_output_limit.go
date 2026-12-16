@@ -34,19 +34,29 @@ func outputDeliveryLimit(err error) *api.CommandProgramOutputLimit {
 }
 
 func recordOutputScreenLimit(tc tools.ToolContext, out *ProgramOutcome, exit *int, err error) bool {
-	if out.State != "completed" {
+	limit, reject := outputScreenLimit(out.State, exit, out.Outputs, err)
+	if limit == nil {
+		return false
+	}
+	out.OutputLimit = limit
+	tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) { out.CommandDeliveryReject = reject })
+	return true
+}
+
+// outputScreenLimit is the receipt limit and delivery rejection for a stream
+// whose screening stopped at a limit.
+func outputScreenLimit(state string, exit *int, saved []api.CommandProgramOutputWindow, err error) (*api.CommandProgramOutputLimit, *toolrejection.ToolReject) {
+	if state != "completed" {
 		exit = nil
 	}
 	limit := captureprojection.ScreeningLimit(err)
-	reject := rejectOutputScreenLimit(limit, exit, out.Outputs)
+	reject := rejectOutputScreenLimit(limit, exit, saved)
 	if reject == nil {
-		return false
+		return nil, nil
 	}
-	out.OutputLimit = &api.CommandProgramOutputLimit{
+	return &api.CommandProgramOutputLimit{
 		Code: reject.Code, LimitID: limit.Resource, Maximum: limit.Maximum, Observed: limit.Observed,
-	}
-	tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) { out.CommandDeliveryReject = reject })
-	return true
+	}, reject
 }
 
 func rejectOutputScreenLimit(limit *captureprojection.LimitError, exit *int, saved []api.CommandProgramOutputWindow) *toolrejection.ToolReject {
