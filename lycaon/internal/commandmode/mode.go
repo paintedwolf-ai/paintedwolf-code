@@ -24,14 +24,10 @@ func SelectMode(spec toolcontract.CommandSpecification, bound commandprogram.Bou
 	return SelectMultiMode(spec, bound)
 }
 
-// UnresolvedMode returns the mode a command takes while SelectMode cannot
-// settle its invocation. fzf options read from the environment may launch
-// children, so an unsettled fzf takes its effect mode until planning.
+// UnresolvedMode returns the declared mode a command takes while SelectMode
+// cannot settle its invocation.
 func UnresolvedMode(spec toolcontract.CommandSpecification) (string, bool) {
-	if spec.Name == "fzf" {
-		return string(FzfModeEffect), true
-	}
-	return "", false
+	return spec.UnresolvedMode, spec.UnresolvedMode != ""
 }
 
 // SelectMultiMode returns the effect mode a bound multi-mode command selects, or false when unknown.
