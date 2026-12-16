@@ -329,7 +329,7 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 	if r == nil || r.Recorder == nil {
 		return "", fmt.Errorf("command program runtime is not configured")
 	}
-	projection, err := r.Recorder.ProjectProgram(ctx, sessionID, programID, 4)
+	projection, err := r.Recorder.ProjectProgram(ctx, sessionID, programID, receiptNonzeroExecutions)
 	if err != nil {
 		return "", err
 	}
@@ -424,23 +424,29 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		releaseFeedback()
 		return programSettlement{}, errors.Join(feedbackErr, settleErr)
 	}
+	facts := receiptFacts{
+		refusal:       refusal,
+		cpuUnmeasured: evaluated.CPUTimeUnmeasured,
+		sourceWindow:  run.window.fact(),
+		drafts:        run.drafts.Unsaved(),
+		verified:      run.tc.Execution.VerificationCheck,
+	}
+	if run.tool == "verify" {
+		facts.resultVersion = 2
+	}
 	// Settlement and bounded result projection survive cancellation; they cannot
 	// start another program operation.
-	outcome, err := r.outcome(context.WithoutCancel(ctx), run, e.outputs, result, e.stdout, e.stderr, e.scope)
+	outcome, err := r.outcome(context.WithoutCancel(ctx), run, e.outputs, result, e.stdout, e.stderr, e.scope, facts)
 	if err != nil {
 		releaseFeedback()
 		return programSettlement{}, err
 	}
-	outcome.Refusal = refusal
 	if refusal != nil && outcome.State == "rejected" {
 		run.tc.Effects.Out.ProgramRefusal = &tools.ProgramRefusalVisibility{
 			Code:            refusal.Code,
 			BeforeAdmission: !outcome.hasAdmittedActivity && outcome.CompletedEffects == 0 && outcome.UncertainEffects == 0,
 		}
 	}
-	outcome.CPUTimeUnmeasured = evaluated.CPUTimeUnmeasured
-	outcome.SourceWindow = run.window.fact()
-	outcome.LaunchDrafts = run.drafts.Unsaved()
 	if settledNow {
 		recordProgramAttempt(r.FailureTracker, e.failureAttempt, ctx, outcome)
 		stampProgramRun(run.tc, run.source, e.paths.Cwd(), outcome, e.verification)
@@ -450,13 +456,10 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		}
 		if run.tc.Execution.VerificationCheck && run.tc.Effects.Out.SourceRun != nil {
 			outcome.Outcome = run.tc.Effects.Out.SourceRun.Verdict
-			outcome.Verification = &ProgramVerification{Scope: "program", ProgramID: outcome.ProgramID, SourceRef: "output:program-source:" + outcome.ProgramID, Verdict: outcome.Outcome}
+			outcome.Verification = programVerification(outcome.ProgramID, outcome.Outcome)
 		}
 	} else {
 		delayed.onOutcome(ctx, outcome)
-	}
-	if run.tool == "verify" {
-		outcome.ResultVersion = 2
 	}
 	settlement := programSettlement{outcome: outcome, comparison: result.PublicationEligible && result.PublicationBasis == toolcontract.NativeComparisonPublication}
 	if refusal != nil {
