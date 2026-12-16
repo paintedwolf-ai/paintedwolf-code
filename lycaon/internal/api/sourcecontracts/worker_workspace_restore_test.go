@@ -78,10 +78,8 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 	}
 
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		AgentType: "implementer",
-		ID:        "job-restore-http", Prompt: "edit", Brief: "edit", ProjectID: p.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary, WorkspaceRoot: branch.Root,
-		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+		AgentType: "implementer", ID: "job-restore-http", Prompt: "edit", Brief: "edit", ProjectID: p.ID, ParentSessionID: sess.ID,
+		WorkspacePath: primary, WorkspaceRoot: branch.Root, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue worker", err)
 	workertest.BindBranch(t, database, jobID, branch.Root)

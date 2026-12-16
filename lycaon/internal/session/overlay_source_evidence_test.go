@@ -949,3 +949,31 @@ func TestWorkerValidationTracksEachCheckAcrossSourceGenerations(t *testing.T) {
 		check(workercompletion.EvidenceStatusUnmet)
 	}
 }
+
+func TestOverlaySourceProofRefusesUnreadableBaselineWithMatchingReceipt(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	corruptBaseline := filepath.Join(dir, "corrupt-baseline.db")
+	testutil.FailErr(t, "write corrupt baseline", os.WriteFile(corruptBaseline, []byte("not-a-baseline"), 0o600))
+	task := &api.WorkerTask{
+		ID:                    "job-corrupt",
+		ChildSessionID:        "child-corrupt",
+		WorkspacePath:         dir,
+		WorkspaceRoot:         dir,
+		WorkspaceBaselinePath: corruptBaseline,
+	}
+	runs := []workercompletion.WorkerInvocationReceipt{{
+		ID:               "receipt-1",
+		CheckID:          "check-1",
+		IsCheck:          true,
+		Tool:             "verify",
+		Status:           api.InvocationStatusCompleted,
+		Verdict:          api.SourceVerdictPassed,
+		SourceRevision:   "rev-1",
+		SourceRootDigest: "digest-1",
+	}}
+	rev := workercompletion.SourceRevision{Revision: "rev-1", RootDigest: "digest-1"}
+	if _, err := session.OverlaySourceProofWithWorkspaces(t.Context(), nil, task, nil, runs, "", rev); err == nil {
+		t.Fatal("expected unreadable baseline to fail proof inspection rather than certify a clean overlay")
+	}
+}

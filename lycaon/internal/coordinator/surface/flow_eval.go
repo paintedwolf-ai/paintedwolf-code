@@ -61,6 +61,8 @@ func ruleWhenHolds(conds []FlowCondition, vars map[string]any) (bool, error) {
 
 func flowConditionHolds(cond FlowCondition, vars map[string]any) (bool, error) {
 	switch cond.Comparator {
+	case FlowCmpEq:
+		return flowFactEq(vars, cond.Fact, cond.EqBool, cond.EqString), nil
 	case FlowCmpGt0:
 		n, ok := flowFactInt(vars, cond.Fact)
 		return ok && n > 0, nil
@@ -73,7 +75,7 @@ func flowConditionHolds(cond FlowCondition, vars map[string]any) (bool, error) {
 		}
 		return !present, nil
 	default:
-		return flowFactEq(vars, cond.Fact, cond.EqBool, cond.EqString), nil
+		return false, fmt.Errorf("surface: unsupported flow comparator %d", cond.Comparator)
 	}
 }
 

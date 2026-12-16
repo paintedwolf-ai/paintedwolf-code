@@ -107,32 +107,13 @@ func SelectEngineRelease(ctx context.Context, req SelectEngineReleaseRequest) (*
 		rev = 1
 	}
 	version := fmt.Sprintf("%s+paintedwolf.%d", upstreamVer, rev)
-	license := string(desc.License)
-	supplied := strings.TrimSpace(req.License)
-	if req.License != "" && supplied == "" {
-		return nil, errors.New("empty selector license")
-	}
-	if license == "" {
-		if supplied == "" {
-			return nil, errors.New("release descriptor omits license, supply --license for this tag and commit")
-		}
-		license = supplied
-	} else if supplied != "" && supplied != license {
-		return nil, errors.New("selector license conflicts with release descriptor")
+	license, err := resolveReleaseLicense(desc.License, req.License)
+	if err != nil {
+		return nil, err
 	}
 
 	// Determine default base location for resolving archive_name -> url/path.
-	baseDir := ""
-	baseURL := strings.TrimRight(strings.TrimSpace(req.ArtifactBaseURL), "/")
-	if baseURL == "" {
-		if isHTTPSURL(req.DescriptorSource) {
-			if idx := strings.LastIndex(req.DescriptorSource, "/"); idx > len("https://") {
-				baseURL = req.DescriptorSource[:idx]
-			}
-		} else if abs, absErr := filepath.Abs(req.DescriptorSource); absErr == nil {
-			baseDir = filepath.Dir(abs)
-		}
-	}
+	baseURL, baseDir := resolveArtifactBaseLocation(req)
 
 	keys := make([]string, 0, len(desc.Artifacts))
 	for k := range desc.Artifacts {
@@ -225,6 +206,41 @@ func SelectEngineRelease(ctx context.Context, req SelectEngineReleaseRequest) (*
 	}
 
 	return manifest, nil
+}
+
+func resolveReleaseLicense(descLicense ReleaseLicense, rawSupplied string) (string, error) {
+	license := string(descLicense)
+	supplied := strings.TrimSpace(rawSupplied)
+	if rawSupplied != "" && supplied == "" {
+		return "", errors.New("empty selector license")
+	}
+	if license == "" {
+		if supplied == "" {
+			return "", errors.New("release descriptor omits license, supply --license for this tag and commit")
+		}
+		return supplied, nil
+	}
+	if supplied != "" && supplied != license {
+		return "", errors.New("selector license conflicts with release descriptor")
+	}
+	return license, nil
+}
+
+func resolveArtifactBaseLocation(req SelectEngineReleaseRequest) (baseURL, baseDir string) {
+	baseURL = strings.TrimRight(strings.TrimSpace(req.ArtifactBaseURL), "/")
+	if baseURL != "" {
+		return baseURL, ""
+	}
+	if isHTTPSURL(req.DescriptorSource) {
+		if idx := strings.LastIndex(req.DescriptorSource, "/"); idx > len("https://") {
+			return req.DescriptorSource[:idx], ""
+		}
+		return "", ""
+	}
+	if abs, err := filepath.Abs(req.DescriptorSource); err == nil {
+		return "", filepath.Dir(abs)
+	}
+	return "", ""
 }
 
 func writeSelectedEngineManifest(path string, manifest *BundledEngineManifest) error {
