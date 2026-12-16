@@ -138,16 +138,28 @@ class InstalledTerminalTests(unittest.TestCase):
         for partial in [ECHO, READY, DONE, f'{DONE}\r\n{READY}', f'{READY}\r\n{ECHO}', 'completed successfully']:
             with self.subTest(output=partial), self.assertRaises(ValueError):
                 provider.step({**rows, 'terminal-fixture-read-0': page(text=partial)})
-        chunks = ['\x1b[32mInstalled terminal', f' fixture ready.\x1b[0m\r\n{ECHO}\r\nInstalled ',
-                  'terminal fixture finished.\r\n']
-        cursor = 0
-        for index, chunk in enumerate(chunks):
-            rows[f'terminal-fixture-read-{index}'] = page(text=chunk, start=cursor, running=index < 2)
-            cursor += len(chunk.encode())
-        self.assertIsNone(provider.step(rows))
-        rows['terminal-fixture-read-2'] = page(text=chunks[-1], start=len(''.join(chunks[:2])))
-        with self.assertRaises(ValueError):
-            provider.step(rows)
+        # Every placement of the page boundaries, including inside SGR escapes,
+        # CRLF and next to the multibyte echo, must leave the verdict unchanged.
+        styled = f'\x1b[32m{READY}\x1b[0m\r\n{ECHO}\r\n{DONE}\r\n'
+        swapped = f'{DONE}\r\n{ECHO}\r\n{READY}\r\n'
+
+        def paged(text, cuts, *, char_cursor=False):
+            pieces = [text[a:b] for a, b in zip((0, *cuts), (*cuts, len(text)))]
+            out, cursor = dict(rows), 0
+            for index, piece in enumerate(pieces):
+                out[f'terminal-fixture-read-{index}'] = page(text=piece, start=cursor, running=index < len(pieces) - 1)
+                cursor += len(piece) if char_cursor else len(piece.encode())
+            return out
+
+        splits = [(i,) for i in range(1, len(styled))]
+        splits += [(i, j) for i in range(1, len(styled)) for j in range(i + 1, len(styled))]
+        for cuts in splits:
+            self.assertIsNone(provider.step(paged(styled, cuts)), cuts)
+            with self.assertRaises(ValueError):
+                provider.step(paged(swapped, cuts))
+            if len(styled[:cuts[-1]].encode()) != cuts[-1]:
+                with self.assertRaises(ValueError):
+                    provider.step(paged(styled, cuts, char_cursor=True))
 
     def test_model_exchange_never_interprets_prompt_or_output_prose_as_authority(self):
         provider = terminal.TerminalProvider('/fixed/fixture')
