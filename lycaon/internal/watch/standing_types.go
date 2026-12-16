@@ -57,9 +57,6 @@ const (
 	RunMissed           WatchRunStatus = "missed"
 )
 
-// DefaultWorkflowID selects the ambient workflow of the chat a run uses.
-const DefaultWorkflowID = "default"
-
 type StandingTarget struct {
 	Kind      api.StandingWatchTargetKind `json:"kind"`
 	SessionID string                      `json:"session_id,omitempty"`

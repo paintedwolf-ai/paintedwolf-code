@@ -258,7 +258,7 @@ func standingProjectDefaults(b *serveBuilder, roots []string) (string, string, s
 			}
 		}
 	}
-	return watch.DefaultWorkflowID, modelID, tz
+	return api.DefaultWorkflowID, modelID, tz
 }
 
 func dispatchStandingWatchRun(
