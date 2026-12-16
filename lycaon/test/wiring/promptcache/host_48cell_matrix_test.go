@@ -775,13 +775,15 @@ func verifyTwoStepRecallForRoute(
 	}
 }
 
-// observeCompactionWindow records the compaction window the host resolves
-// for the session, so a capture carries the window it actually ran under.
-func observeCompactionWindow(t *testing.T, ctx context.Context, h *wiring.Harness, sessID string, rec *candidatePairedRecorder) {
+// observeBoot records the compaction window the boot resolved for the cell's
+// session, so a capture carries the window it actually ran under, and binds
+// the send ledger to that boot.
+func observeBoot(t *testing.T, ctx context.Context, h *wiring.Harness, sessID string, rec *candidatePairedRecorder, ledger *hostSendLedger) {
 	t.Helper()
 	sess, err := h.Store.Sessions.Get(ctx, sessID)
 	testutil.FailErr(t, "load session for its compaction window", err)
 	rec.ObserveCompactionWindow(h.Sessions.Manager.Limits.Compaction(ctx, sess).ModelContextWindow)
+	ledger.bind(h)
 }
 
 func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winSpec host48WindowSpec, routeKind string) HostWorkloadCellInventory {
@@ -820,6 +822,12 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		},
 	}
 	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+	ledger := newHostSendLedger(func(raw []byte, hdr http.Header) (*promptcachesim.ParsedRequest, error) {
+		if routeKind == "direct_claude" {
+			return promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{})
+		}
+		return promptcachesim.ParseOpenAIRequest(raw, hdr, oaiProf, counter, promptcachesim.ParseOptions{})
+	})
 
 	simulateWire := func(raw []byte, hdr http.Header, actualRouteID string) (*promptcachesim.SimResult, error) {
 		if routeKind == "direct_claude" {
@@ -899,6 +907,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 				StatusCode:   http.StatusOK,
 			})
 			mu.Unlock()
+			ledger.observe(r.Context(), prod, sessIDCorr, r.Header, raw)
 			pairedRec.Record(r, raw, lid, prod, stepIdx, gotRouteID, sessIDCorr, ep, http.StatusOK, res)
 			clk.Advance(1 * time.Second)
 
@@ -1027,7 +1036,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			h.SeedProgress(t, ctx, sess.ID)
 		}
 		verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, winSpec.WindowSource)
-		observeCompactionWindow(t, ctx, h, sess.ID, pairedRec)
+		observeBoot(t, ctx, h, sess.ID, pairedRec, ledger)
 
 		progressFn := func() int {
 			mu.Lock()
@@ -1101,6 +1110,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		inv.ActualHostCompletions = countCompletionsByRole(observed)
 		inv.ReachedWork.FilesRead = observedCmds
 		inv.RecallEvidence = recallEv
+		ledger.check(t, cellID)
 		pairedRec.Export(t, inv, PairedCompletionEvidence{
 			FilesRead:            observedCmds,
 			WriteVerified:        isImpl,
@@ -1228,6 +1238,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 				StatusCode:   http.StatusOK,
 			})
 			mu.Unlock()
+			ledger.observe(r.Context(), prod, workerSessionID, r.Header, raw)
 			pairedRec.Record(r, raw, lid, prod, stepIdx, gotRouteID, workerSessionID, ep, http.StatusOK, res)
 			clk.Advance(1 * time.Second)
 
@@ -1401,7 +1412,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		ctx := h.OwnerCtx(t, workloadCtx)
 		h.SeedProgress(t, ctx, sess.ID)
 		verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, winSpec.WindowSource)
-		observeCompactionWindow(t, ctx, h, sess.ID, pairedRec)
+		observeBoot(t, ctx, h, sess.ID, pairedRec, ledger)
 		_, submitErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, host48FirstPrompt(workload))
 		testutil.FailErr(t, "submit worker fanout prompt", submitErr)
 
@@ -1636,6 +1647,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		inv.ActualHostCompletions = countCompletionsByRole(observed)
 		inv.ReachedWork.FilesRead = durableWorkerReads
 		inv.ReachedWork.WorkerJobsCompleted = completedJobs
+		ledger.check(t, cellID)
 		pairedRec.Export(t, inv, PairedCompletionEvidence{
 			FilesRead:              durableWorkerReads,
 			WorkerJobsCompleted:    completedJobs,
@@ -1691,6 +1703,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 				StatusCode:   http.StatusOK,
 			})
 			mu.Unlock()
+			ledger.observe(r.Context(), prod, sessIDCorr, r.Header, raw)
 			pairedRec.Record(r, raw, lid, prod, stepIdx, gotRouteID, sessIDCorr, ep, http.StatusOK, res)
 			clk.Advance(1 * time.Second)
 
@@ -1786,7 +1799,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			ctx, cancel := context.WithTimeout(h1.OwnerCtx(t, context.Background()), 4*time.Minute)
 			defer cancel()
 			verifySessionAndPlannerBinding(t, ctx, h1, sessID, c1, winSpec.WindowSource)
-			observeCompactionWindow(t, ctx, h1, sessID, pairedRec)
+			observeBoot(t, ctx, h1, sessID, pairedRec, ledger)
 			_, submitErr := h1.Sessions.Manager.Submissions.Prompt(ctx, sessID, host48FirstPrompt(workload))
 			testutil.FailErr(t, "submit boot1 prompt", submitErr)
 			waitForAssistantTextWithProgress(t, ctx, h1, sessID, "H48 boot1 checkpoint at call 150 persisted", 3*time.Minute, 30*time.Second, progressFn)
@@ -1805,7 +1818,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		ctx, cancel := context.WithTimeout(h2.OwnerCtx(t, context.Background()), 4*time.Minute)
 		defer cancel()
 		verifySessionAndPlannerBinding(t, ctx, h2, sessID, c2, winSpec.WindowSource)
-		observeCompactionWindow(t, ctx, h2, sessID, pairedRec)
+		observeBoot(t, ctx, h2, sessID, pairedRec, ledger)
 		_, boot2Prompt := host48RestartBoot2CheckpointAndPrompt()
 		submitPromptWithProgressWatchdog(t, ctx, h2, sessID,
 			boot2Prompt,
@@ -1857,6 +1870,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		inv.ReachedWork.FilesRead = observedReads
 		inv.ReachedWork.RestartBootsComplete = bootsCompleted
 		inv.RecallEvidence = recallEv
+		ledger.check(t, cellID)
 		pairedRec.Export(t, inv, PairedCompletionEvidence{
 			FilesRead:             observedReads,
 			RestartBootsCompleted: bootsCompleted,
