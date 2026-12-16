@@ -6,10 +6,8 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"math/big"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/wiring/promptcache/qualify"
@@ -18,24 +16,14 @@ import (
 func main() {
 	base := flag.String("base", "", "directory of base captures")
 	candidate := flag.String("candidate", "", "directory of candidate captures")
-	negative := flag.String("negative", "", "directory of negative captures, each replacing one candidate cell")
+	negative := flag.String("negative", "", "directory of captures that must be rejected, each replacing one candidate cell")
 	out := flag.String("out", "", "optional path for the JSON report")
-	slack := flag.String("efficiency-slack", "", "fraction of ideal reuse a step may miss; empty reports only")
 	flag.Parse()
 	if *base == "" || *candidate == "" {
 		fmt.Fprintln(os.Stderr, "usage: promptcache-qualify -base DIR -candidate DIR [-negative DIR] [-out FILE]")
 		os.Exit(2)
 	}
-	opts := qualify.Options{CellCostLimit: big.NewRat(105, 100)}
-	if *slack != "" {
-		r, ok := new(big.Rat).SetString(*slack)
-		if !ok || r.Sign() < 0 || r.Cmp(big.NewRat(1, 1)) >= 0 {
-			fmt.Fprintf(os.Stderr, "invalid -efficiency-slack %q\n", *slack)
-			os.Exit(2)
-		}
-		opts.EfficiencySlack = r
-	}
-	rep, err := qualify.Run(*base, *candidate, *negative, opts)
+	rep, err := qualify.Run(*base, *candidate, *negative)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "promptcache-qualify:", err)
 		os.Exit(2)
@@ -60,7 +48,7 @@ func main() {
 }
 
 func printReport(rep qualify.Report) {
-	fmt.Println("CELL | BASE | CANDIDATE | RATIO | MAX WINDOW | NOTICE STEPS | FAILURES")
+	fmt.Println("CELL | BASE | CANDIDATE | RATIO | MAX WINDOW | FAILURES")
 	for _, c := range rep.Cells {
 		printCell(c)
 	}
@@ -90,13 +78,6 @@ func printReport(rep qualify.Report) {
 }
 
 func printCell(c qualify.CellReport) {
-	var steps []string
-	for s, n := range c.Completions.NoticeSteps {
-		steps = append(steps, fmt.Sprintf("%d:%d", s, n))
-	}
-	sort.Strings(steps)
-	fmt.Printf("%s | %s | %s | %s | %.3f | %s once=%v one_per_send=%v | %s\n",
-		c.Cell, c.BaseCost, c.CandidateCost, c.CostRatio, c.MaxWindowUse,
-		strings.Join(steps, ","), c.Completions.ExactlyOnce, c.Completions.OnePerSend,
-		strings.Join(c.Failures, "; "))
+	fmt.Printf("%s | %s | %s | %s | %.3f | %s\n",
+		c.Cell, c.BaseCost, c.CandidateCost, c.CostRatio, c.MaxWindowUse, strings.Join(c.Failures, "; "))
 }

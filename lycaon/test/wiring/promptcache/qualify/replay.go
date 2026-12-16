@@ -1,13 +1,9 @@
 package qualify
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"math/big"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -19,9 +15,6 @@ import (
 const (
 	routeExplicit  = "direct_claude"
 	routeAutomatic = "automatic_prefix"
-
-	producerCoordinator = "coordinator"
-	producerWorker      = "worker"
 )
 
 // Tariff is the synthetic price table every replay uses, in uncached-input units.
@@ -98,25 +91,6 @@ type Step struct {
 	// position, which every send replaces.
 	VolatileTailMarked int
 	TopLevelMarker     bool
-	// CompletionNotices holds, for each content unit this coordinator send adds
-	// to its session, the worker result handles that unit asks the coordinator
-	// to acknowledge.
-	CompletionNotices [][]string
-	// OwedHandles are the unaccounted worker results the send's host progress
-	// snapshot lists.
-	OwedHandles []string
-	// Occurrences lists, for every content unit of a coordinator send that
-	// names a completion, how often it names each one.
-	Occurrences []UnitOccurrences
-}
-
-// UnitOccurrences counts completion identities in one content unit.
-type UnitOccurrences struct {
-	Unit    int            `json:"unit"`
-	Role    string         `json:"role"`
-	New     bool           `json:"new"`
-	Label   string         `json:"label"`
-	Handles map[string]int `json:"handles"`
 }
 
 // Writes is the step's total cache-write tokens.
@@ -158,9 +132,6 @@ func Replay(c Capture, profile promptcachesim.ResolvedProfile, counter promptcac
 	side := Side{Cost: new(big.Rat)}
 	var prevTS time.Time
 	var priors []priorSend
-	seenUnits := map[string]map[string]bool{}
-	coordinatorUnits := map[int][]contentUnit{}
-	var handles []string
 	paths := routePaths(c.Summary.Route)
 
 	for i, ex := range c.Exchanges {
@@ -277,54 +248,9 @@ func Replay(c Capture, profile promptcachesim.ResolvedProfile, counter promptcac
 				step.VolatileTailMarked++
 			}
 		}
-		if ex.Producer == producerCoordinator {
-			seen := seenUnits[ex.SessionID]
-			if seen == nil {
-				seen = map[string]bool{}
-				seenUnits[ex.SessionID] = seen
-			}
-			units := contentUnits(ex.RawBody)
-			for _, u := range units {
-				handles = appendUnique(handles, acknowledgedHandles(u.text)...)
-				handles = appendUnique(handles, owedHandles(u.text)...)
-			}
-			coordinatorUnits[len(side.Steps)] = units
-			for i := range units {
-				units[i].isNew = !seen[units[i].key]
-				if !units[i].isNew {
-					continue
-				}
-				seen[units[i].key] = true
-				if found := acknowledgedHandles(units[i].text); len(found) > 0 {
-					step.CompletionNotices = append(step.CompletionNotices, found)
-				}
-				step.OwedHandles = appendUnique(step.OwedHandles, owedHandles(units[i].text)...)
-			}
-		}
 		side.Steps = append(side.Steps, step)
 		side.Cost.Add(side.Cost, res.Cost.BaseEquivalent)
 		clock.Advance(2 * time.Second)
-	}
-	// Completion identities are counted on every unit once the capture's whole
-	// set is known.
-	for idx, units := range coordinatorUnits {
-		for i, u := range units {
-			counts := map[string]int{}
-			for _, h := range handles {
-				if n := strings.Count(u.text, h); n > 0 {
-					counts[h] = n
-				}
-			}
-			if len(counts) == 0 {
-				continue
-			}
-			label, _, _ := strings.Cut(strings.TrimSpace(u.text), "\n")
-			if len(label) > 60 {
-				label = label[:60]
-			}
-			side.Steps[idx].Occurrences = append(side.Steps[idx].Occurrences,
-				UnitOccurrences{Unit: i, Role: u.role, New: u.isNew, Label: label, Handles: counts})
-		}
 	}
 	return side, nil
 }
@@ -334,90 +260,6 @@ func parseWire(ex Exchange, profile promptcachesim.ResolvedProfile, counter prom
 		return promptcachesim.ParseOpenAIRequest(ex.RawBody, http.Header(ex.Headers), profile, counter, opts)
 	}
 	return promptcachesim.ParseAnthropicRequest(ex.RawBody, profile, counter, opts)
-}
-
-type contentUnit struct {
-	key   string
-	role  string
-	text  string
-	isNew bool
-}
-
-// contentUnits splits a chat request into its system and message content
-// units: a string content is one unit, an array content one unit per block.
-// Both supported grammars share this shape.
-func contentUnits(raw json.RawMessage) []contentUnit {
-	var req struct {
-		System   json.RawMessage `json:"system"`
-		Messages []struct {
-			Role    string          `json:"role"`
-			Content json.RawMessage `json:"content"`
-		} `json:"messages"`
-	}
-	if json.Unmarshal(raw, &req) != nil {
-		return nil
-	}
-	var units []contentUnit
-	add := func(role string, content json.RawMessage) {
-		var text string
-		if json.Unmarshal(content, &text) == nil {
-			units = append(units, contentUnit{key: unitKey(role, content), role: role, text: text})
-			return
-		}
-		var blocks []json.RawMessage
-		if json.Unmarshal(content, &blocks) != nil {
-			return
-		}
-		for _, b := range blocks {
-			units = append(units, contentUnit{key: unitKey(role, b), role: role, text: blockText(b)})
-		}
-	}
-	if len(req.System) > 0 {
-		add("system", req.System)
-	}
-	for _, m := range req.Messages {
-		add(m.Role, m.Content)
-	}
-	return units
-}
-
-func blockText(raw json.RawMessage) string {
-	var b struct {
-		Text    string          `json:"text"`
-		Content json.RawMessage `json:"content"`
-	}
-	if json.Unmarshal(raw, &b) != nil {
-		return ""
-	}
-	if len(b.Content) == 0 {
-		return b.Text
-	}
-	var s string
-	if json.Unmarshal(b.Content, &s) == nil {
-		return b.Text + s
-	}
-	var parts []struct {
-		Text string `json:"text"`
-	}
-	_ = json.Unmarshal(b.Content, &parts)
-	out := b.Text
-	for _, p := range parts {
-		out += p.Text
-	}
-	return out
-}
-
-func unitKey(role string, content json.RawMessage) string {
-	var v any
-	if json.Unmarshal(content, &v) == nil {
-		// Cache markers are not content.
-		if m, ok := v.(map[string]any); ok {
-			delete(m, "cache_control")
-		}
-		content, _ = json.Marshal(v)
-	}
-	sum := sha256.Sum256(append([]byte(role+"\x00"), content...))
-	return hex.EncodeToString(sum[:])
 }
 
 // cacheLifetime is the longest a cached prefix can survive under the profile:
@@ -504,48 +346,4 @@ func sharedPrefixTokens(a, b []position, counter promptcachesim.UnitCounter) int
 		}
 	}
 	return total
-}
-
-var acknowledgeCall = regexp.MustCompile(`acknowledge_results=\["([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"\]`)
-
-// acknowledgedHandles returns the distinct handles named by the host's exact
-// update_progress call strings in one content unit.
-func acknowledgedHandles(text string) []string {
-	var out []string
-	for _, m := range acknowledgeCall.FindAllStringSubmatch(text, -1) {
-		out = appendUnique(out, m[1])
-	}
-	return out
-}
-
-// owedHandles reads the handles of the progress snapshot's
-// unaccounted_results array.
-func owedHandles(text string) []string {
-	const field = `"unaccounted_results":`
-	var out []string
-	for rest := text; ; {
-		i := strings.Index(rest, field)
-		if i < 0 {
-			return out
-		}
-		rest = rest[i+len(field):]
-		var rows []struct {
-			Handle string `json:"handle"`
-		}
-		if err := json.NewDecoder(strings.NewReader(rest)).Decode(&rows); err != nil {
-			continue
-		}
-		for _, r := range rows {
-			out = appendUnique(out, r.Handle)
-		}
-	}
-}
-
-func appendUnique(list []string, values ...string) []string {
-	for _, v := range values {
-		if v != "" && !slices.Contains(list, v) {
-			list = append(list, v)
-		}
-	}
-	return list
 }
