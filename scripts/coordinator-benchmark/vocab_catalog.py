@@ -8,7 +8,6 @@ registries, provider metadata, decision catalogs, and SQLite schema checks.
 from __future__ import annotations
 
 import json
-import os
 import re
 import sqlite3
 import sys
@@ -52,9 +51,6 @@ def native_tool_class(name: str) -> frozenset[str]:
 
 
 def wire_vocabularies_path() -> Path:
-    override = os.environ.get("PW_WIRE_VOCABULARIES_PATH", "").strip()
-    if override:
-        return Path(override)
     return repo_root() / "schemas" / "wire_vocabularies.generated.json"
 
 
