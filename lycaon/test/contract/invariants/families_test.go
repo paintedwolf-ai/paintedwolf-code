@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
 	"github.com/lycaon/lycaon/test/contract/invariants/messageclassifier"
 	"github.com/lycaon/lycaon/test/contract/invariants/outbox"
+	"github.com/lycaon/lycaon/test/contract/invariants/providerboundary"
 	"github.com/lycaon/lycaon/test/contract/invariants/renderedsurface"
 	"github.com/lycaon/lycaon/test/contract/invariants/specsync"
 	"github.com/lycaon/lycaon/test/contract/invariants/sqlschema"
@@ -44,8 +45,9 @@ var structuralFamilies = []invariants.Family{
 	vocabsets.Family,
 	errortext.Family,
 	messageclassifier.Family,
-	vocabtype.Family,
+	providerboundary.Family,
 	renderedsurface.Family,
+	vocabtype.Family,
 }
 
 var families = slices.Concat(coreFamilies, structuralFamilies)
