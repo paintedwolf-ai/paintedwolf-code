@@ -28,15 +28,17 @@ func main() {
 		fatal(err)
 	}
 
-	tsBody, err := renderTypeScript(cat)
+	entries := cat.Entries()
+	tsBody, err := renderTypeScript(entries)
 	if err != nil {
 		fatal(err)
 	}
-	openapiBody, err := renderOpenAPIEnum(cat)
+	providers, err := wireProviders(entries)
 	if err != nil {
 		fatal(err)
 	}
-	goBody, err := renderGoProviderIDs(cat)
+	openapiBody := renderOpenAPIEnum(providers)
+	goBody, err := renderGoProviderIDs(providers)
 	if err != nil {
 		fatal(err)
 	}

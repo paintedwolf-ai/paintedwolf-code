@@ -50,6 +50,7 @@ type CatalogQueryBackoff struct {
 
 // CatalogEntry is one row from web-research-providers.yaml.
 type CatalogEntry struct {
+	GoConstSuffix          string               `yaml:"go_const_suffix,omitempty"`
 	ID                     string               `yaml:"id"`
 	Kind                   ProviderKind         `yaml:"kind"`
 	Label                  string               `yaml:"label"`
