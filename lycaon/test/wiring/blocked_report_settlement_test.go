@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func requireFailedReportQuiescence(t *testing.T, h *Harness, sess *api.Session, script *vr04ScriptLLM) {
+func requireFailedReportQuiescence(t *testing.T, h *Harness, sess *api.Session, script *scriptedTurnLLM) {
 	t.Helper()
 	ctx := t.Context()
 	loop := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop()
@@ -31,7 +31,7 @@ func requireFailedReportQuiescence(t *testing.T, h *Harness, sess *api.Session, 
 	if state.BatchPhase != batch.PhasePreDispatch {
 		t.Errorf("failed verification moved batch to %s", state.BatchPhase)
 	}
-	snap := vr04ProgressSnapshot(t, h, sess.ID)
+	snap := progressSnapshotFor(t, h, sess.ID)
 	if !snap.HasOpenSteps() || len(snap.Rows) != 1 || snap.Rows[0].Verification == nil || snap.Rows[0].Verification.Decision.Status != "failed" {
 		t.Fatal("the failed verification objective must remain open")
 	}
