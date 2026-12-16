@@ -142,21 +142,6 @@ func (c *continuityTracker) forget(sessionID string) {
 	c.sessions.Delete(sessionID)
 }
 
-func readHistorySnapshot(ctx context.Context, m *Service, sess *api.Session, maxRows int) (store.HistorySnapshot, bool, error) {
-	reader, ok := m.compactionStore.(store.HistorySnapshotReader)
-	if !ok {
-		return store.HistorySnapshot{}, false, nil
-	}
-	if _, isSQLTranscript := m.transcriptStore.(store.TranscriptRepository); !isSQLTranscript {
-		return store.HistorySnapshot{}, false, nil
-	}
-	snap, err := reader.ReadHistorySnapshot(ctx, sess.ID, maxRows)
-	if err != nil {
-		return store.HistorySnapshot{}, false, err
-	}
-	return snap, true, nil
-}
-
 func renderingAuthorityKey(ctx context.Context, m *Service, sess *api.Session, cfg compaction.CompactionConfig) string {
 	recall := effectiveRecallAvailable(ctx, m.recallAvailable, sess)
 	provider, model := m.Model(ctx, sess)
@@ -171,11 +156,11 @@ func projectFromConsistentSnapshot(
 	snap store.HistorySnapshot,
 	cfg compaction.CompactionConfig,
 	refresh bool,
-) ([]api.Message, store.HistorySnapshot, continuityEvaluation, bool, error) {
+) ([]api.Message, store.HistorySnapshot, continuityEvaluation, error) {
 	authority := renderingAuthorityKey(ctx, m, sess, cfg)
 	eval, err := m.continuity.evaluate(sess.ID, snap, authority, time.Now().UTC())
 	if err != nil {
-		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
+		return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
 	}
 	if eval.hadPrior && !eval.regressed && eval.decision.ReprojectCanonical {
 		switch eval.decision.State {
@@ -191,18 +176,18 @@ func projectFromConsistentSnapshot(
 	if snap.View == nil || snap.View.Generation < sess.CompactionGeneration {
 		rows, tailAdvanced, err := loadBoundedCanonicalFromSlice(ctx, m, sess, snap.Canonical, snap.CurrentIntentRow, snap.Truncated, cfg, refresh)
 		if err != nil {
-			return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
+			return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
 		}
 		if refresh && tailAdvanced {
 			if promoted, ok, adoptErr := adoptPendingEnrichment(ctx, m, sess, enrichmentBoundaryNecessaryCut); adoptErr != nil {
-				return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, adoptErr
+				return nil, store.HistorySnapshot{}, continuityEvaluation{}, adoptErr
 			} else if ok && promoted != nil {
 				return reprojectAfterSnapshotPromotion(ctx, m, sess, cfg)
 			}
 		}
 		snap.View = nil
 		snap.ViewCurrent = false
-		return rows, snap, eval, true, nil
+		return rows, snap, eval, nil
 	}
 	if !snap.ViewCurrent {
 		if refresh {
@@ -210,36 +195,36 @@ func projectFromConsistentSnapshot(
 		}
 		rows, tailAdvanced, err := loadBoundedCanonicalFromSlice(ctx, m, sess, snap.Canonical, snap.CurrentIntentRow, snap.Truncated, cfg, refresh)
 		if err != nil {
-			return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
+			return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
 		}
 		if refresh && tailAdvanced {
 			if promoted, ok, adoptErr := adoptPendingEnrichment(ctx, m, sess, enrichmentBoundaryNecessaryCut); adoptErr != nil {
-				return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, adoptErr
+				return nil, store.HistorySnapshot{}, continuityEvaluation{}, adoptErr
 			} else if ok && promoted != nil {
 				return reprojectAfterSnapshotPromotion(ctx, m, sess, cfg)
 			}
 		}
 		snap.View = nil
 		snap.ViewCurrent = false
-		return rows, snap, eval, true, nil
+		return rows, snap, eval, nil
 	}
 	// Background publication may advance the caller's session snapshot.
 	sess.CompactionGeneration = snap.View.Generation
 	if restored, ok := restoreCanonicalTailFromCanonical(snap.View, snap.Canonical, snap.CurrentIntentRow, cfg); ok {
-		return restored, snap, eval, true, nil
+		return restored, snap, eval, nil
 	}
 	rows, cutAdvanced, err := loadViewHistoryFromSnapshot(ctx, m, sess, snap, cfg, refresh)
 	if err != nil {
-		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
+		return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
 	}
 	if refresh && cutAdvanced {
 		if promoted, ok, adoptErr := adoptPendingEnrichment(ctx, m, sess, enrichmentBoundaryNecessaryCut); adoptErr != nil {
-			return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, adoptErr
+			return nil, store.HistorySnapshot{}, continuityEvaluation{}, adoptErr
 		} else if ok && promoted != nil {
 			return reprojectAfterSnapshotPromotion(ctx, m, sess, cfg)
 		}
 	}
-	return rows, snap, eval, true, nil
+	return rows, snap, eval, nil
 }
 
 func reprojectAfterSnapshotPromotion(
@@ -247,17 +232,13 @@ func reprojectAfterSnapshotPromotion(
 	m *Service,
 	sess *api.Session,
 	cfg compaction.CompactionConfig,
-) ([]api.Message, store.HistorySnapshot, continuityEvaluation, bool, error) {
+) ([]api.Message, store.HistorySnapshot, continuityEvaluation, error) {
 	bounds := canonicalTailBounds(cfg)
-	newSnap, hasSnap, err := readHistorySnapshot(ctx, m, sess, bounds.maxRows)
+	newSnap, err := m.compactionStore.ReadHistorySnapshot(ctx, sess.ID, bounds.maxRows)
 	if err != nil {
-		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
+		return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
 	}
-	if hasSnap {
-		return projectFromConsistentSnapshot(ctx, m, sess, newSnap, cfg, false)
-	}
-	rows, err := projectFallbackRevalidated(ctx, m, sess, false)
-	return rows, store.HistorySnapshot{}, continuityEvaluation{}, false, err
+	return projectFromConsistentSnapshot(ctx, m, sess, newSnap, cfg, false)
 }
 
 func loadViewHistoryFromSnapshot(

@@ -558,12 +558,6 @@ func TestConsistentSnapshotNecessaryCutPromotesPendingEnrichmentAndHoldsReserve(
 	cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 65536, 40000, 20000
 	svc, sqlStore, sess, canonical := seedEnrichmentFixture(t, cfg)
 
-	// Confirm the real SQLite store implements HistorySnapshotReader so we are
-	// exercising projectFromConsistentSnapshot directly.
-	if _, ok := sqlStore.Compaction.(store.HistorySnapshotReader); !ok {
-		t.Fatal("expected SQL compaction store to implement HistorySnapshotReader")
-	}
-
 	// Initial Load establishes both cutoff state and PC05 continuity state via
 	// the single-snapshot path.
 	_, err := svc.Load(ctx, sess)

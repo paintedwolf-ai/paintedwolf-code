@@ -198,30 +198,6 @@ func (m *Service) readBoundedSuffix(ctx context.Context, sessionID string, after
 	return out, false, nil
 }
 
-func (m *Service) restoreCanonicalTail(ctx context.Context, sess *api.Session, view *store.CompactionView, cfg compaction.CompactionConfig) ([]api.Message, bool, error) {
-	if view == nil || view.Continuation == nil || view.Continuation.Window <= 0 || cfg.ModelContextWindow <= view.Continuation.Window || cfg.TargetTokens <= 0 {
-		return nil, false, nil
-	}
-	bounds := canonicalTailBounds(cfg)
-	bounds.maxTokens = cfg.TargetTokens
-	bounds.maxBytes = min(4<<20, max(64<<10, cfg.TargetTokens*4))
-	tail, err := m.readBoundedCanonicalTail(ctx, sess.ID, bounds)
-	if err != nil || len(tail) == 0 {
-		return nil, false, err
-	}
-	if tail[0].Ord <= 1 {
-		return tail, true, nil
-	}
-	if tail[0].Ord > view.Continuation.ThroughOrd {
-		return nil, false, nil
-	}
-	tail, err = withCurrentRequest(ctx, m.sessionStore, m.transcriptStore, sess, tail)
-	if err != nil {
-		return nil, false, err
-	}
-	return tail, true, nil
-}
-
 func restoreCanonicalTailFromCanonical(view *store.CompactionView, canonical []api.Message, currentIntent *api.Message, cfg compaction.CompactionConfig) ([]api.Message, bool) {
 	if view == nil || view.Continuation == nil || view.Continuation.Window <= 0 || cfg.ModelContextWindow <= view.Continuation.Window || cfg.TargetTokens <= 0 {
 		return nil, false
