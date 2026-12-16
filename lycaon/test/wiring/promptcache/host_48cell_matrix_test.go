@@ -205,14 +205,7 @@ func registerHost48Route(
 	if reg == nil {
 		t.Fatal("fail-closed: host llm.Registry unavailable during eager Anthropic registration")
 	}
-	claudePolicy := providerprofile.PromptCachePolicy{
-		Profile: "anthropic",
-		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
-		Lifetime: providerprofile.PromptCacheLifetime{
-			Standing: providerprofile.CacheDuration(time.Hour),
-			History:  providerprofile.CacheDuration(5 * time.Minute),
-		},
-	}
+	claudePolicy := wiring.CatalogPromptCachePolicy(t, "anthropic", modelID)
 	sharedClient := providerhttp.RequestClient()
 	t.Cleanup(sharedClient.CloseIdleConnections)
 	baseProv := anthropic.New(routeID, loopbackURL, "fixture-anthropic-key", []modelinfo.Entry{{ID: modelID, ContextLength: winSpec.WindowTokens}}).
@@ -813,14 +806,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 
 	oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
 	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(openAIResidency()))
-	claudePolicy := providerprofile.PromptCachePolicy{
-		Profile: "anthropic",
-		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
-		Lifetime: providerprofile.PromptCacheLifetime{
-			Standing: providerprofile.CacheDuration(time.Hour),
-			History:  providerprofile.CacheDuration(5 * time.Minute),
-		},
-	}
+	claudePolicy := wiring.CatalogPromptCachePolicy(t, "anthropic", "claude-sonnet-4-6")
 	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
 	ledger := newHostSendLedger(func(raw []byte, hdr http.Header) (*promptcachesim.ParsedRequest, error) {
 		if routeKind == "direct_claude" {

@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/promptcachesim"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 // Test-only transport headers carry logical dispatch identity, producer kind,
@@ -235,13 +236,7 @@ func TestLoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 
 	clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC))
 	counter := promptcachesim.NewFixtureCounter("fixture-char4", func(s string) int { return max(1, len(s)/4) })
-	claudePolicy := providerprofile.PromptCachePolicy{
-		Mode: providerprofile.PromptCacheExplicitBreakpoints,
-		Lifetime: providerprofile.PromptCacheLifetime{
-			Standing: providerprofile.CacheDuration(time.Hour),
-			History:  providerprofile.CacheDuration(5 * time.Minute),
-		},
-	}
+	claudePolicy := wiring.CatalogPromptCachePolicy(t, "anthropic", "claude-sonnet-4-6")
 	oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
 	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
 	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(openAIResidency()))
