@@ -306,6 +306,7 @@ func (rec *candidatePairedRecorder) Record(
 	gotRouteID, sessionID, ep string,
 	statusCode int,
 	res *promptcachesim.SimResult,
+	facts *hostSendFacts,
 ) {
 	if rec == nil || !rec.enabled {
 		return
@@ -364,6 +365,7 @@ func (rec *candidatePairedRecorder) Record(
 		HasVolatileTail:  rec.hasVolatileTail,
 		SourceProvenance: false,
 		WriteSpans:       buildCandidateWriteSpans(res),
+		HostFacts:        facts,
 	}
 	if json.Valid(raw) {
 		ex.RawBody = append(json.RawMessage(nil), raw...)
@@ -741,6 +743,9 @@ type PairedCapturedExchange struct {
 	HasVolatileTail  bool              `json:"has_volatile_tail,omitempty"`
 	SourceProvenance bool              `json:"source_provenance,omitempty"`
 	WriteSpans       []PairedWriteSpan `json:"write_spans,omitempty"`
+	// HostFacts is the host's layout of the request and the session's recorded
+	// compaction adoptions when it arrived; absent for one-shot utility calls.
+	HostFacts *hostSendFacts `json:"host_facts,omitempty"`
 }
 
 // PairedCaptureSummary mirrors the summary header persisted by

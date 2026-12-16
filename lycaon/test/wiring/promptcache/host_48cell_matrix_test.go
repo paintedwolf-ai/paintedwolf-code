@@ -93,6 +93,7 @@ func (p *anthropicPathCorrelatingProvider) delegateFor(ctx context.Context, req 
 	if bootPrefix == "" {
 		bootPrefix = "boot1"
 	}
+	recordSentLayout(p.routeID, bootPrefix+":"+callID, req)
 	token := fmt.Sprintf("%s%s|%s|%d|%s|%s",
 		corrTokenPrefix, bootPrefix+":"+callID, prodKind, step, p.routeID, strings.TrimSpace(req.Debug.SessionID))
 	subURL := strings.TrimRight(p.loopbackURL, "/") + "/corr/" + url.PathEscape(token)
@@ -808,12 +809,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(openAIResidency()))
 	claudePolicy := wiring.CatalogPromptCachePolicy(t, "anthropic", "claude-sonnet-4-6")
 	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
-	ledger := newHostSendLedger(func(raw []byte, hdr http.Header) (*promptcachesim.ParsedRequest, error) {
-		if routeKind == "direct_claude" {
-			return promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{})
-		}
-		return promptcachesim.ParseOpenAIRequest(raw, hdr, oaiProf, counter, promptcachesim.ParseOptions{})
-	})
+	ledger := newHostSendLedger()
 
 	simulateWire := func(raw []byte, hdr http.Header, actualRouteID string) (*promptcachesim.SimResult, error) {
 		if routeKind == "direct_claude" {
@@ -893,8 +889,8 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 				StatusCode:   http.StatusOK,
 			})
 			mu.Unlock()
-			ledger.observe(r.Context(), prod, sessIDCorr, r.Header, raw)
-			pairedRec.Record(r, raw, lid, prod, stepIdx, gotRouteID, sessIDCorr, ep, http.StatusOK, res)
+			facts := ledger.observe(r.Context(), prod, sessIDCorr, gotRouteID, lid, raw)
+			pairedRec.Record(r, raw, lid, prod, stepIdx, gotRouteID, sessIDCorr, ep, http.StatusOK, res, facts)
 			clk.Advance(1 * time.Second)
 
 			switch {
@@ -1224,8 +1220,8 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 				StatusCode:   http.StatusOK,
 			})
 			mu.Unlock()
-			ledger.observe(r.Context(), prod, workerSessionID, r.Header, raw)
-			pairedRec.Record(r, raw, lid, prod, stepIdx, gotRouteID, workerSessionID, ep, http.StatusOK, res)
+			facts := ledger.observe(r.Context(), prod, workerSessionID, gotRouteID, lid, raw)
+			pairedRec.Record(r, raw, lid, prod, stepIdx, gotRouteID, workerSessionID, ep, http.StatusOK, res, facts)
 			clk.Advance(1 * time.Second)
 
 			switch prod {
@@ -1689,8 +1685,8 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 				StatusCode:   http.StatusOK,
 			})
 			mu.Unlock()
-			ledger.observe(r.Context(), prod, sessIDCorr, r.Header, raw)
-			pairedRec.Record(r, raw, lid, prod, stepIdx, gotRouteID, sessIDCorr, ep, http.StatusOK, res)
+			facts := ledger.observe(r.Context(), prod, sessIDCorr, gotRouteID, lid, raw)
+			pairedRec.Record(r, raw, lid, prod, stepIdx, gotRouteID, sessIDCorr, ep, http.StatusOK, res, facts)
 			clk.Advance(1 * time.Second)
 
 			switch {
