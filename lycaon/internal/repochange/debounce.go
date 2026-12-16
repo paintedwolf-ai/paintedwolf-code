@@ -469,8 +469,10 @@ func (d *debouncer) expedite(dir string) []<-chan struct{} {
 }
 
 const (
-	// maxPendingInspectEntries and maxPendingInspectPaths bound lock-held
-	// inspection of active debounce bursts; larger bursts fall back conservatively.
+	// maxPendingInspectEntries and maxPendingInspectPaths bound the work done
+	// under the debouncer lock when a reader asks for pending changes. Past
+	// them the reader reconciles as if the changes were unknown, so the values
+	// trade lock hold time against extra reconciliation and never correctness.
 	maxPendingInspectEntries = 64
 	maxPendingInspectPaths   = 256
 )
