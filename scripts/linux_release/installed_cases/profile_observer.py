@@ -13,6 +13,9 @@ import time
 import uuid
 import yaml
 
+from scripts.harness.tool_outcomes import TOOL_RESULT_OUTCOMES
+from scripts.harness.wire_vocabularies import load_wire_enum_set
+
 from .products import require_owned_guest
 from .app import engine_image
 
@@ -28,10 +31,7 @@ COLUMNS = {
 
 @cache
 def observed_wire_states():
-    docs = Path(__file__).resolve().parents[3] / "docs"
-    sessions = json.loads((docs / "schemas/events/session-status.generated.json").read_bytes())
-    results = yaml.safe_load((docs / "openapi/components/schemas/session/tool-results.yaml").read_bytes())
-    return frozenset(sessions["enum"]), frozenset(results["components"]["schemas"]["ToolResultOutcome"]["enum"])
+    return load_wire_enum_set("SessionStatus"), TOOL_RESULT_OUTCOMES
 
 
 def tool_document(raw, handle_kind):

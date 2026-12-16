@@ -83,8 +83,8 @@ def read(path: Path):
 CONTROLLER_INPUTS = (
     "scripts/linux_release",
     "packaging/linux",
-    "docs/schemas/events/session-status.generated.json",
-    "docs/openapi/components/schemas/session/tool-results.yaml",
+    "schemas/wire_vocabularies.generated.json",
+    "scripts/harness",
     "packaging/release-platforms.json",
     "Taskfile.yml",
     "scripts/verification-plan.json",

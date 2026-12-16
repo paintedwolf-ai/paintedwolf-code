@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { CommandActivity, CommandProgramReceipt, Message, ToolResultUiVisibility } from "../../../api/types.ts";
+import type { CommandActivity, CommandProgramReceipt, Message, ToolResultOutcome, ToolResultUiVisibility } from "../../../api/types.ts";
+import { TOOL_RESULT_OUTCOME } from "../../../api/vocab.generated.ts";
 import { clearCommandActivities, observeCommandActivity } from "../../tool/command-activity-live.ts";
 import { activitySpanToolParts } from "../../tool/activity-span-model.ts";
 import { PROGRAM_ACTIVITY_TOOLS, shouldOmitToolPartFromTranscript } from "../../tool/tool-transcript-visibility.ts";
@@ -17,7 +18,7 @@ const CATALOG_TOOLS = Object.keys(TOOL_CHICKLET_TITLE_KEYS);
 function settledResult(
   tool: string,
   uiVisibility: ToolResultUiVisibility,
-  outcome: "completed" | "rejected" | "error",
+  outcome: ToolResultOutcome,
 ): Message {
   return {
     id: `result-${tool}-${uiVisibility}-${outcome}`,
@@ -52,7 +53,7 @@ describe("verbose visibility is monotone", () => {
       inFlight.push(tool);
 
       for (const uiVisibility of ["benign", "normal"] as const) {
-        for (const outcome of ["completed", "rejected", "error"] as const) {
+        for (const outcome of Object.values(TOOL_RESULT_OUTCOME)) {
           const hidden = shouldOmitToolPartFromTranscript(
             settledResult(tool, uiVisibility, outcome),
             tool,

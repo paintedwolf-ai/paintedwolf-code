@@ -186,7 +186,7 @@ func programStatus(state api.CommandProgramState) string {
 }
 
 func resultStatus(result api.ToolResult) string {
-	if result.Outcome == api.ToolResultOutcomeRejected || result.Outcome == api.ToolResultOutcomeError {
+	if result.Outcome.IsUnsuccessful() {
 		return statusError
 	}
 	if invocation := result.Invocation; invocation != nil {

@@ -15,7 +15,6 @@ func independentUses() []invariants.Exemption {
 			reviewed = append(reviewed, invariants.Exemption{Key: copyIdentity(file, binding, shape, domain, strings.Fields(tokens)), Reason: reason})
 		}
 	}
-	review("scripts/harness/tool_outcomes.py", "=FAILED_TOOL_OUTCOMES/frozenset()/set", "set", "error rejected", "A failed tool result is independent of the invocation lifecycle, which also admits interruption. The runner contract verifies the Go ToolResult outcomes.", "InvocationStatus")
 	review("scripts/linux_release/installed_cases/native_package/native.py", "command/=buffers/dictionary", "dict", "stderr stdout", "The native package guest always reads both piped descriptors. A size bound is checked on each selected bytearray before extending it.", "InvocationOutputStream")
 	review("scripts/linux_release/campaign/runtime.py", "=PROCESS_STREAMS/tuple", "tuple", "stderr stdout", "The installed package harness captures both OS pipes in a fixed order even if invocation output supports additional streams.", "InvocationOutputStream")
 	review("scripts/bialy/custom_model/data.py", "check_capture/any()/comparison_operator/tuple", "tuple", "developer system", "The training capture must contain a nonempty system or developer instruction before it can serve as a supervised example.", "ContentAuthority")

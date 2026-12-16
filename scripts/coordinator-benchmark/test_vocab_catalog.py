@@ -14,11 +14,12 @@ if str(BENCH_DIR) not in sys.path:
     sys.path.insert(0, str(BENCH_DIR))
 
 import vocab_catalog as vc
+from scripts.harness import wire_vocabularies as wire
 
 
 class VocabCatalogTests(unittest.TestCase):
     def test_wire_enums_load_and_validate(self) -> None:
-        worker_statuses = vc.load_wire_enum("WorkerStatus")
+        worker_statuses = wire.load_wire_enum_set("WorkerStatus")
         self.assertIn("canceled", worker_statuses)
         self.assertNotIn("cancelled", worker_statuses)
         self.assertEqual(vc.worker_terminal_statuses(), frozenset({"complete", "failed", "canceled"}))
@@ -27,10 +28,10 @@ class VocabCatalogTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             vc.require_declared_members("WorkerStatus", ("cancelled",))
         with self.assertRaises(FileNotFoundError):
-            vc.load_wire_enum("NoSuchWireEnumForTest")
+            wire.load_wire_enum_set("NoSuchWireEnumForTest")
 
         self.assertEqual(
-            vc.load_wire_enum_group("InvocationEffectCertainty", "uncertain"),
+            wire.load_wire_enum_group("InvocationEffectCertainty", "uncertain"),
             frozenset({"attempted", "unknown"}),
         )
         self.assertEqual(
@@ -80,9 +81,7 @@ class VocabCatalogTests(unittest.TestCase):
             vc.require_sqlite_columns(conn, "sample", ("id", "missing_col"))
 
     def test_group_changes_in_generated_json_drive_oracle_classification_without_python_edits(self) -> None:
-        base = json.loads(vc.wire_vocabularies_path().read_text(encoding="utf-8"))
-        # Mutate the generated JSON artifact: add a new terminal WorkerStatus, move a SessionStatus,
-        # add a new transient ApiErrorCode, and add a new SourceChangeOp write member.
+        base = json.loads(wire.wire_vocabularies_path().read_text(encoding="utf-8"))
         mutated = json.loads(json.dumps(base))
         mutated["vocabularies"]["WorkerStatus"]["values"].append("timed_out")
         mutated["vocabularies"]["WorkerStatus"]["groups"]["terminal"].append("timed_out")
@@ -106,7 +105,7 @@ class VocabCatalogTests(unittest.TestCase):
 
             # Undeclared group or group referencing an undeclared value fails closed.
             with self.assertRaises(ValueError):
-                vc.load_wire_enum_group("WorkerStatus", "no_such_group", catalog_path=catalog)
+                wire.load_wire_enum_group("WorkerStatus", "no_such_group", catalog_path=catalog)
 
             broken = json.loads(json.dumps(base))
             broken["vocabularies"]["WorkerStatus"]["groups"]["terminal"].append("ghost_status")

@@ -598,14 +598,6 @@ type SpawnChildRequest struct {
 	WorkerJobID string `json:"-"`
 }
 
-type ToolResultOutcome string
-
-const (
-	ToolResultOutcomeCompleted ToolResultOutcome = "completed"
-	ToolResultOutcomeRejected  ToolResultOutcome = "rejected"
-	ToolResultOutcomeError     ToolResultOutcome = "error"
-)
-
 type ToolResultUiVisibility string
 
 const (

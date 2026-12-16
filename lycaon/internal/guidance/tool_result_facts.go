@@ -72,12 +72,7 @@ func (f ToolResultFacts) Succeeded() bool {
 
 // UnstatedNonSuccess reports a non-success outcome with no stated Code.
 func (f ToolResultFacts) UnstatedNonSuccess() bool {
-	switch f.Resolution() {
-	case api.ToolResultOutcomeError, api.ToolResultOutcomeRejected:
-		return f.PrimaryCode().IsZero()
-	default:
-		return false
-	}
+	return f.Resolution().IsUnsuccessful() && f.PrimaryCode().IsZero()
 }
 
 // PrimaryCode drives card selection.

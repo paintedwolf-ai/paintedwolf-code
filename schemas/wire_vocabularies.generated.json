@@ -3014,6 +3014,19 @@
         "fixed"
       ]
     },
+    "ToolResultOutcome": {
+      "values": [
+        "completed",
+        "rejected",
+        "error"
+      ],
+      "groups": {
+        "unsuccessful": [
+          "rejected",
+          "error"
+        ]
+      }
+    },
     "TurnCancellationSource": {
       "values": [
         "user",

@@ -1,7 +1,9 @@
 """Terminal ToolResult.outcome values emitted by the application."""
 
-FAILED_TOOL_OUTCOMES = frozenset({"rejected", "error"})
-TOOL_RESULT_OUTCOMES = FAILED_TOOL_OUTCOMES | {"completed"}
+from .wire_vocabularies import load_wire_enum_group, load_wire_enum_set
+
+TOOL_RESULT_OUTCOMES = load_wire_enum_set("ToolResultOutcome")
+FAILED_TOOL_OUTCOMES = load_wire_enum_group("ToolResultOutcome", "unsuccessful")
 
 
 def failed_tool_outcome(outcome: object) -> bool:

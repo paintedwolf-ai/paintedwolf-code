@@ -27,6 +27,7 @@ import {
   isCommandProgramStateUnsuccessful,
   isInvocationStatusUnsuccessful,
   isMessageOriginExternallyAuthored,
+  isToolResultOutcomeUnsuccessful,
 } from "../../api/vocab-groups.generated.ts";
 import {
   REDACTION_FIELD_TOOL_RESULT_ARGS,
@@ -62,12 +63,6 @@ export function toolPartStableId(
 export type ToolPartKind = ToolCardKind;
 
 export type ToolPartStatus = "running" | "completed" | "error";
-
-const TOOL_RESULT_OUTCOME_IS_ERROR = {
-  completed: false,
-  rejected: true,
-  error: true,
-} as const satisfies Record<ToolResultOutcome, boolean>;
 
 export interface ToolPartView {
   /** Assistant-row and tool-call identity. */
@@ -183,7 +178,7 @@ function statusFromToolResult(
   }
   if (!output && !resultMsg?.tool_result?.content_ref) return "running";
   const outcome = resultMsg?.tool_result?.outcome;
-  if (outcome && TOOL_RESULT_OUTCOME_IS_ERROR[outcome]) return "error";
+  if (isToolResultOutcomeUnsuccessful(outcome)) return "error";
   // A live handle is not completion.
   if (withHandle(resultMsg?.tool_result?.process)?.running) return "running";
   return "completed";

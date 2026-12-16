@@ -32,10 +32,9 @@ func (out *batchProgressOutcome) observe(advanced bool, result *api.ToolResult) 
 	if result == nil {
 		return
 	}
-	switch result.Outcome {
-	case api.ToolResultOutcomeRejected, api.ToolResultOutcomeError:
+	if result.Outcome.IsUnsuccessful() {
 		out.Blocked = true
-	default:
+	} else {
 		out.Advanced = out.Advanced || advanced
 	}
 }

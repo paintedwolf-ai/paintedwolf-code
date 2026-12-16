@@ -45,7 +45,7 @@ class WorkerTerminalStatusTests(unittest.TestCase):
             return observers.wait_child_session(app, path, job["id"], "root")
 
     def test_every_declared_worker_status_in_resolved_and_scripted_checks(self) -> None:
-        all_statuses = vocab_catalog.load_wire_enum("WorkerStatus")
+        all_statuses = vocab_catalog.load_wire_enum_set("WorkerStatus")
         terminal = vocab_catalog.worker_terminal_statuses()
         canceled = vocab_catalog.worker_canceled_status()
         self.assertEqual(canceled, "canceled")

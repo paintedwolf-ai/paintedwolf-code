@@ -15,13 +15,17 @@ import (
 // Exercise the benchmark and installed controls with serialized application
 // results, including a missing outcome and a status from a different domain.
 func TestHarnessClassifiesSerializedToolResults(t *testing.T) {
+	want := api.AllToolResultOutcomeValues()
+	slices.Sort(want)
 	results := []any{
-		api.ToolResult{Outcome: api.ToolResultOutcomeCompleted, Content: string(api.ToolResultOutcomeRejected)},
-		api.ToolResult{Outcome: api.ToolResultOutcomeRejected},
-		api.ToolResult{Outcome: api.ToolResultOutcomeError},
 		api.ToolResult{Content: string(api.ToolResultOutcomeError)},
 		map[string]any{"outcome": api.InvocationStatusInterrupted},
 		map[string]any{"outcome": []api.ToolResultOutcome{api.ToolResultOutcomeRejected}},
+	}
+	failed := make([]bool, len(results))
+	for _, outcome := range want {
+		results = append(results, api.ToolResult{Outcome: outcome, Content: string(api.ToolResultOutcomeRejected)})
+		failed = append(failed, outcome.IsUnsuccessful())
 	}
 	payload, err := json.Marshal(results)
 	testutil.FailErr(t, "encode tool results", err)
@@ -44,9 +48,7 @@ json.dump({
 		Failure    []bool
 	}
 	testutil.FailErr(t, "read classifications", json.Unmarshal(raw, &got))
-	want := []api.ToolResultOutcome{api.ToolResultOutcomeCompleted, api.ToolResultOutcomeError, api.ToolResultOutcomeRejected}
-	slices.Sort(want)
-	if !slices.Equal(got.Recognized, want) || !slices.Equal(got.Failure, []bool{false, true, true, false, false, false}) {
-		t.Fatalf("tool result classifications = %+v, expected outcomes %v with only rejected and error marked failed", got, want)
+	if !slices.Equal(got.Recognized, want) || !slices.Equal(got.Failure, failed) {
+		t.Fatalf("tool result classifications = %+v, want outcomes %v and failures %v", got, want, failed)
 	}
 }

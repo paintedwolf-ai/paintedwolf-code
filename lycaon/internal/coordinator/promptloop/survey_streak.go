@@ -91,10 +91,8 @@ func judgeBatch(reg tools.ToolRegistry, history []api.Message, assistantMessageI
 		if strings.TrimSpace(msg.ToolResult.AssistantMessageID) != assistantMessageID {
 			continue
 		}
-		switch msg.ToolResult.Outcome {
-		case api.ToolResultOutcomeRejected, api.ToolResultOutcomeError:
+		if msg.ToolResult.Outcome.IsUnsuccessful() {
 			continue
-		case api.ToolResultOutcomeCompleted:
 		}
 		name := strings.TrimSpace(msg.ToolResult.Tool)
 		contract, ok := registryContract(reg, name)

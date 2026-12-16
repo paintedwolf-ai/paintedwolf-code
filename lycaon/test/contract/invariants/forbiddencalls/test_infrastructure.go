@@ -2,8 +2,12 @@ package forbiddencalls
 
 import (
 	"go/ast"
+	"go/constant"
 	"go/token"
+	"go/types"
+	"maps"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -608,14 +612,38 @@ var toolIngest = []invariants.Invariant{{
 }}
 
 var toolOutcomes = []invariants.Invariant{{
-	// Catalog tools report refusals through codes; the settled error or
-	// rejected outcome is derived from them, never stated.
 	Name:    "catalog-tools-state-no-uncoded-outcome",
-	Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "ToolResultOutcomeError"), invariants.Decl("pkg/api", "ToolResultOutcomeRejected")},
+	Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "ToolResultOutcome")},
 	Check: func(r *invariants.Run) {
+		vocab, ok := r.Vocabularies().ByName("ToolResultOutcome")
+		if !ok {
+			r.Fatalf("missing ToolResultOutcome vocabulary")
+		}
+		failed := vocab.Groups["unsuccessful"]
+		r.Expect(len(failed), "unsuccessful tool outcomes")
+		api := r.TypedPackage(vocab.GoPackage)
+		scope := api.Types.Scope()
+		outcome := scope.Lookup(vocab.Name)
+		if outcome == nil {
+			r.Fatalf("missing type %s", vocab.Name)
+		}
+		names := map[string]bool{}
+		var resolved []string
+		for _, name := range scope.Names() {
+			value, ok := scope.Lookup(name).(*types.Const)
+			if !ok || !types.Identical(value.Type(), outcome.Type()) || value.Val().Kind() != constant.String {
+				continue
+			}
+			if id := constant.StringVal(value.Val()); failed[id] {
+				names[name] = true
+				resolved = append(resolved, id)
+			}
+		}
+		r.Diff("unsuccessful tool outcomes", slices.Collect(maps.Keys(failed)), resolved)
+		// Tools publish refusal codes. The host derives the terminal outcome.
 		for _, f := range r.GoFiles(invariants.Production, "internal/tools") {
 			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
-				if pkg == "github.com/lycaon/lycaon/pkg/api" && (name == "ToolResultOutcomeError" || name == "ToolResultOutcomeRejected") {
+				if pkg == api.Path && names[name] {
 					r.ReportAt(sel.Pos(), "states %s; return a coded refusal", name)
 				}
 			})

@@ -25,6 +25,11 @@ def repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
+if str(repo_root()) not in sys.path:
+    sys.path.insert(0, str(repo_root()))
+from scripts.harness.wire_vocabularies import load_wire_enum_group, load_wire_enum_set
+
+
 def platform_catalog_directory() -> Path:
     return repo_root() / "lycaon/config/packs/painted-wolf/platform"
 
@@ -48,69 +53,6 @@ def native_tool_class(name: str) -> frozenset[str]:
             or len(set(members)) != len(members)):
         raise ValueError(f"invalid native tool class {name!r}")
     return frozenset(members)
-
-
-def wire_vocabularies_path() -> Path:
-    return repo_root() / "schemas" / "wire_vocabularies.generated.json"
-
-
-@lru_cache(maxsize=8)
-def _load_wire_vocabularies_cached(path_str: str) -> dict:
-    path = Path(path_str)
-    if not path.is_file():
-        raise FileNotFoundError(f"generated wire vocabulary catalog not found: {path}")
-    data = json.loads(path.read_text(encoding="utf-8"))
-    vocabs = data.get("vocabularies")
-    if not isinstance(vocabs, dict) or not vocabs:
-        raise ValueError(f"generated wire vocabulary catalog missing vocabularies mapping: {path}")
-    return vocabs
-
-
-def load_wire_vocabularies(*, catalog_path: Path | None = None) -> dict:
-    path = catalog_path if catalog_path is not None else wire_vocabularies_path()
-    return _load_wire_vocabularies_cached(str(path.resolve()))
-
-
-def load_wire_enum(name: str, *, catalog_path: Path | None = None) -> tuple[str, ...]:
-    """Return the ordered tuple of declared wire IDs for ``name``."""
-    vocabs = load_wire_vocabularies(catalog_path=catalog_path)
-    entry = vocabs.get(name)
-    if not isinstance(entry, dict):
-        raise FileNotFoundError(f"wire vocabulary declaration not found: {name}")
-    values = entry.get("values")
-    if not isinstance(values, list) or not values:
-        raise ValueError(f"wire vocabulary {name!r} declared no values")
-    return tuple(str(v) for v in values)
-
-
-def load_wire_enum_set(name: str, *, catalog_path: Path | None = None) -> frozenset[str]:
-    """Return the frozenset of declared wire IDs for ``name``."""
-    return frozenset(load_wire_enum(name, catalog_path=catalog_path))
-
-
-def load_wire_enum_group(
-    name: str,
-    group: str,
-    *,
-    catalog_path: Path | None = None,
-) -> frozenset[str]:
-    """Return the declared members of ``group`` on wire enum ``name``."""
-    vocabs = load_wire_vocabularies(catalog_path=catalog_path)
-    entry = vocabs.get(name)
-    if not isinstance(entry, dict):
-        raise FileNotFoundError(f"wire vocabulary declaration not found: {name}")
-    groups = entry.get("groups")
-    if not isinstance(groups, dict) or group not in groups:
-        raise ValueError(f"wire vocabulary {name!r} has no declared group {group!r}")
-    members = groups[group]
-    if not isinstance(members, list) or not members:
-        raise ValueError(f"wire vocabulary {name!r} group {group!r} has no members")
-    declared = frozenset(str(v) for v in (entry.get("values") or ()))
-    result = frozenset(str(m) for m in members)
-    unknown = sorted(result - declared)
-    if unknown:
-        raise ValueError(f"wire vocabulary {name!r} group {group!r} references undeclared value(s): {', '.join(unknown)}")
-    return result
 
 
 def require_declared_members(

@@ -49,8 +49,8 @@ class InstalledExecutionInputTests(unittest.TestCase):
             'scripts/linux_release/campaign/execution.py',
             'packaging/linux/payload.json',
             'packaging/linux/support-matrix.json',
-            'docs/schemas/events/session-status.generated.json',
-            'docs/openapi/components/schemas/session/tool-results.yaml',
+            'schemas/wire_vocabularies.generated.json',
+            'scripts/harness/tool_outcomes.py',
             'packaging/release-platforms.json',
             'Taskfile.yml',
             'scripts/verification-plan.json',
@@ -91,8 +91,8 @@ class InstalledExecutionInputTests(unittest.TestCase):
 
             for relative in (
                 'packaging/linux/payload.json',
-                'docs/schemas/events/session-status.generated.json',
-                'docs/openapi/components/schemas/session/tool-results.yaml',
+                'schemas/wire_vocabularies.generated.json',
+                'scripts/harness/tool_outcomes.py',
                 'packaging/linux/support-matrix.json',
                 'packaging/release-platforms.json',
                 'Taskfile.yml',
