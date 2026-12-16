@@ -237,11 +237,18 @@ func TestBridgeLiveScopeDigestNovaAndExpiry(t *testing.T) {
 			Standing: providerprofile.CacheDuration(time.Hour),
 			History:  providerprofile.CacheDuration(5 * time.Minute),
 		},
+		Bridge: providerprofile.PromptCacheBridge{
+			MaxSlots: 4, Lookback: 20, CollapseToolRuns: true,
+			MinPrefixTokens: providerprofile.PrefixMinimum{Tokens: 2048},
+		},
 	}
 	novaPolicy := providerprofile.PromptCachePolicy{
 		Profile:   "bedrock",
 		Mode:      providerprofile.PromptCacheExplicitBreakpoints,
 		ColdAfter: providerprofile.CacheDuration(5 * time.Minute),
+		Bridge: providerprofile.PromptCacheBridge{
+			MaxSlots: 4, MinPrefixTokens: providerprofile.PrefixMinimum{Tokens: 1000}, MaxPrefixTokens: 20000,
+		},
 	}
 
 	t.Run("changed tool args under same ID, changed tool schema, media, or controls invalidate bridge", func(t *testing.T) {
@@ -252,9 +259,6 @@ func TestBridgeLiveScopeDigestNovaAndExpiry(t *testing.T) {
 	})
 	t.Run("Bedrock Nova exact-only lookup and minimum token threshold", func(t *testing.T) {
 		verifyBridgeNovaThresholds(t, novaPolicy)
-	})
-	t.Run("published Claude model minimum bounds including Opus 4.5, older Haiku, and unsourced versions", func(t *testing.T) {
-		verifyBridgeClaudeMinBounds(t)
 	})
 	t.Run("zero cached tokens, standing-only 1h write, or adapter-omitted marker never seed a bridge", func(t *testing.T) {
 		verifyBridgeCoverageGuards(t, claudePolicy, novaPolicy)
@@ -344,29 +348,6 @@ func verifyBridgeNovaThresholds(t *testing.T, novaPolicy providerprofile.PromptC
 	recordCommittedHistoryBoundary("bedrock-1", reqNovaBig, novaPolicy, modelcall.TokenUsage{PromptTokens: 25000, CacheCreationInputTokens: 25000, Present: true}, time.Now().UTC())
 	if proj := ProjectPromptCacheForRoute("bedrock-1", extendBridgeTestAlternating(reqNovaBig, 1), novaPolicy, modelinfo.ModelCapabilities{}); proj.BridgeConstraint != BridgeAboveMaxPrefix || proj.BridgeIndex != -1 {
 		t.Fatalf("Nova above 20000 tokens must report BridgeAboveMaxPrefix, got %+v", proj)
-	}
-}
-
-func verifyBridgeClaudeMinBounds(t *testing.T) {
-	t.Helper()
-	cases := []struct {
-		model   string
-		wantMin int
-	}{
-		{"claude-opus-4-5", 4096},
-		{"claude-opus-4-6", 4096},
-		{"claude-haiku-4-5", 4096},
-		{"claude-sonnet-4-6", 2048},
-		{"claude-3-5-haiku-20241022", 2048},
-		{"claude-3-haiku-20240307", 2048},
-		{"claude-sonnet-4-5", 1024},
-		{"claude-opus-4-1", 1024},
-		{"claude-opus-4-7", 0}, // unsourced version must not guess
-	}
-	for _, tc := range cases {
-		if got := claudeMinEligibleTokens(tc.model); got != tc.wantMin {
-			t.Fatalf("claudeMinEligibleTokens(%q) = %d, want %d", tc.model, got, tc.wantMin)
-		}
 	}
 }
 
@@ -532,9 +513,6 @@ func TestPlanCheckpointsWithBridgeProjectedWirePositions(t *testing.T) {
 	t.Run("unrepresentable prior boundary (omitted unpaired tool or thinking-only) reports BridgeIneligiblePosition", func(t *testing.T) {
 		verifyProjectedUnrepresentablePrior(t)
 	})
-	t.Run("OpenAI preserves 3-slot limit separately from Claude and Bedrock 4-slot limits", func(t *testing.T) {
-		verifyOpenAIAndClaudeSlotLimits(t)
-	})
 }
 
 func verifyProjectedBoundary19Vs20(t *testing.T) {
@@ -671,30 +649,5 @@ func verifyProjectedUnrepresentablePrior(t *testing.T) {
 		if res.UsedBridgeSlot || res.Constraint != BridgeIneligiblePosition {
 			t.Fatalf("priorID=%q: want BridgeIneligiblePosition, got %+v", priorID, res)
 		}
-	}
-}
-
-func verifyOpenAIAndClaudeSlotLimits(t *testing.T) {
-	t.Helper()
-	if OpenAIExplicitBreakpointLimit != 3 {
-		t.Fatalf("OpenAIExplicitBreakpointLimit = %d, want 3", OpenAIExplicitBreakpointLimit)
-	}
-	if AnthropicExplicitBreakpointLimit != 4 || BedrockCacheCheckpointLimit != 4 {
-		t.Fatalf("Anthropic=%d Bedrock=%d, want 4", AnthropicExplicitBreakpointLimit, BedrockCacheCheckpointLimit)
-	}
-	openAIRules := explicitProfileBridgeRules(providerprofile.PromptCachePolicy{
-		Profile: "openai",
-		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
-		Marker:  providerprofile.PromptCacheMarkerBreakpoint,
-	}, "gpt-5.6")
-	if openAIRules.MaxSlots != 3 || openAIRules.LookbackLimit != 0 {
-		t.Fatalf("openAI rules = %+v, want MaxSlots=3 LookbackLimit=0", openAIRules)
-	}
-	claudeRules := explicitProfileBridgeRules(providerprofile.PromptCachePolicy{
-		Profile: "anthropic",
-		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
-	}, "claude-sonnet-4-6")
-	if claudeRules.MaxSlots != 4 || claudeRules.LookbackLimit != 20 {
-		t.Fatalf("claude rules = %+v, want MaxSlots=4 LookbackLimit=20", claudeRules)
 	}
 }

@@ -144,6 +144,9 @@ func resolveProviderPromptCacheProfiles(cfg *ProviderConfig) error {
 	if err := providerprofile.ValidatePromptCache(cfg.PromptCacheProfiles, cfg.ModelPromptCache); err != nil {
 		return err
 	}
+	if err := providerprofile.RequirePromptCacheBridges(cfg.PromptCacheProfiles, cfg.ModelPromptCache); err != nil {
+		return err
+	}
 	for i := range cfg.Providers {
 		entry := &cfg.Providers[i]
 		name := strings.TrimSpace(entry.PromptCacheProfile)

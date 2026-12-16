@@ -13,10 +13,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Explicit breakpoints a request may carry. Anthropic and Bedrock Converse
-// allow up to four explicit checkpoints; OpenAI explicit breakpoints allow up
-// to three. No top-level request marker is emitted, because it would cover the
-// volatile tail.
+// Explicit breakpoints each wire grammar accepts in one request. Anthropic and
+// Bedrock Converse allow up to four explicit checkpoints; OpenAI explicit
+// breakpoints allow up to three. Markers sit only on message parts: neither
+// request structure has a request-level marker.
 const (
 	AnthropicExplicitBreakpointLimit = 4
 	OpenAIExplicitBreakpointLimit    = 3
@@ -71,26 +71,29 @@ func ProjectPromptCacheForRoute(providerID string, req modelcall.CompletionReque
 	policy = policy.ForModel(req.Model)
 	switch policy.Mode {
 	case providerprofile.PromptCacheExplicitBreakpoints:
-		// Explicit checkpoints go only on legal standing and fitted-history
-		// boundaries; a top-level request marker would cover the volatile tail.
+		// Explicit checkpoints go only on standing and fitted-history
+		// boundaries, never on the volatile tail.
 		base := dedupeBreakpoints(promptCacheBreakpoints(req.Messages, policy.Lifetime))
 		proj := PromptCacheProjection{Breakpoints: base, BridgeIndex: -1}
+		if !policy.Bridge.Declared() {
+			return proj
+		}
 		if prior, ok := globalPriorBoundaryStore.lookup(priorBoundaryScopeKey(providerID, req, policy), priorBoundaryNow()); ok {
-			rules := explicitProfileBridgeRules(policy, req.Model)
+			bridge := policy.Bridge
 			plan := PlanCheckpointsWithBridge(BridgePlanInput{
 				Messages:             req.Messages,
 				ProjectedPositions:   projected,
 				BaseBreakpoints:      base,
-				MaxSlots:             rules.MaxSlots,
-				LookbackLimit:        rules.LookbackLimit,
-				CollapseLikeToolRuns: rules.CollapseLikeToolRuns,
+				MaxSlots:             bridge.MaxSlots,
+				LookbackLimit:        bridge.Lookback,
+				CollapseLikeToolRuns: bridge.CollapseToolRuns,
 				PriorBoundaryID:      prior.BoundaryID,
 				PriorPrefixDigest:    prior.PrefixDigest,
 				Request:              &req,
 				Policy:               policy,
 				HistoryLifetime:      policy.Lifetime.History.Duration(),
-				MinPrefixTokens:      rules.MinPrefixTokens,
-				MaxPrefixTokens:      rules.MaxPrefixTokens,
+				MinPrefixTokens:      bridge.MinPrefixTokens.Tokens,
+				MaxPrefixTokens:      bridge.MaxPrefixTokens,
 				PriorPrefixTokens:    prior.PrefixTokens,
 			})
 			proj.Breakpoints = plan.Breakpoints

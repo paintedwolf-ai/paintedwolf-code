@@ -156,6 +156,82 @@ type PromptCachePolicy struct {
 	// Residency is the probe that tells whether a local runner still holds
 	// the model.
 	Residency PromptCacheResidency `yaml:"residency,omitempty"`
+	// Bridge lets an explicit-breakpoint request mark an earlier cached
+	// boundary the provider would otherwise no longer find. Without it no
+	// bridge is placed.
+	Bridge PromptCacheBridge `yaml:"bridge,omitempty"`
+}
+
+// PromptCacheBridge is what an explicit-breakpoint provider documents about
+// finding an earlier cache entry.
+type PromptCacheBridge struct {
+	// MaxSlots is how many checkpoints one request may carry.
+	MaxSlots int `yaml:"max_slots"`
+	// Lookback is how many blocks the provider checks for an earlier entry,
+	// counting the checkpoint's own block. Zero reads only an entry written
+	// at exactly the checkpoint's position.
+	Lookback int `yaml:"lookback"`
+	// CollapseToolRuns counts adjacent tool blocks as one block.
+	CollapseToolRuns bool `yaml:"collapse_tool_runs,omitempty"`
+	// MinPrefixTokens is the shortest prefix the provider caches.
+	MinPrefixTokens PrefixMinimum `yaml:"min_prefix_tokens"`
+	// MaxPrefixTokens is the longest prefix the provider caches; zero means
+	// no documented ceiling.
+	MaxPrefixTokens int `yaml:"max_prefix_tokens,omitempty"`
+}
+
+// Declared reports whether the catalog states bridge facts.
+func (b PromptCacheBridge) Declared() bool { return b != PromptCacheBridge{} }
+
+func (b PromptCacheBridge) validate() error {
+	if b.MaxSlots < 1 {
+		return fmt.Errorf("bridge.max_slots must be at least 1")
+	}
+	if b.Lookback < 0 {
+		return fmt.Errorf("bridge.lookback must not be negative")
+	}
+	if !b.MinPrefixTokens.stated() {
+		return fmt.Errorf("bridge.min_prefix_tokens must be a token count or %q", prefixMinimumUnpublished)
+	}
+	if b.MaxPrefixTokens < 0 || (b.MaxPrefixTokens > 0 && b.MaxPrefixTokens < b.MinPrefixTokens.Tokens) {
+		return fmt.Errorf("bridge.max_prefix_tokens must be zero or at least min_prefix_tokens")
+	}
+	return nil
+}
+
+const prefixMinimumUnpublished = "unpublished"
+
+// PrefixMinimum is a provider's minimum cacheable prefix: a token count, or
+// "unpublished" when the provider documents none. An unpublished minimum
+// constrains nothing, because a provider ignores a checkpoint on a prefix too
+// short to cache rather than rejecting the request.
+type PrefixMinimum struct {
+	Tokens      int
+	Unpublished bool
+}
+
+func (m PrefixMinimum) stated() bool { return (m.Tokens > 0) != m.Unpublished }
+
+// UnmarshalYAML reads a positive token count or "unpublished".
+func (m *PrefixMinimum) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode && node.Value == prefixMinimumUnpublished {
+		*m = PrefixMinimum{Unpublished: true}
+		return nil
+	}
+	var tokens int
+	if err := node.Decode(&tokens); err != nil || tokens < 1 {
+		return fmt.Errorf("min_prefix_tokens %q: want a positive token count or %q", node.Value, prefixMinimumUnpublished)
+	}
+	*m = PrefixMinimum{Tokens: tokens}
+	return nil
+}
+
+// MarshalYAML writes the token count or "unpublished".
+func (m PrefixMinimum) MarshalYAML() (any, error) {
+	if m.Unpublished {
+		return prefixMinimumUnpublished, nil
+	}
+	return m.Tokens, nil
 }
 
 // StandingColdAfter is how long the standing prefix survives idle: the
@@ -213,6 +289,14 @@ func (p PromptCachePolicy) Validate() error {
 	} else if p.Lifetime != (PromptCacheLifetime{}) {
 		return fmt.Errorf("lifetime needs mode explicit_breakpoints")
 	}
+	if p.Bridge.Declared() {
+		if !explicit {
+			return fmt.Errorf("bridge needs mode explicit_breakpoints")
+		}
+		if err := p.Bridge.validate(); err != nil {
+			return err
+		}
+	}
 	if p.Mode == PromptCacheNone && p.ColdAfter != 0 {
 		return fmt.Errorf("cold_after needs a caching mode")
 	}
@@ -238,6 +322,10 @@ type PromptCacheRule struct {
 	Retention *string              `yaml:"retention,omitempty"`
 	Lifetime  *PromptCacheLifetime `yaml:"lifetime,omitempty"`
 	ColdAfter *CacheDuration       `yaml:"cold_after,omitempty"`
+	Bridge    *PromptCacheBridge   `yaml:"bridge,omitempty"`
+	// MinPrefixTokens replaces only the bridge's minimum prefix, for model
+	// families that share a provider's other bridge facts.
+	MinPrefixTokens *PrefixMinimum `yaml:"min_prefix_tokens,omitempty"`
 	// DeprecatedRequestMarker keeps released device rules decodable; it has
 	// no effect because a request-level marker would cover the volatile
 	// request tail.
@@ -283,6 +371,12 @@ func (r PromptCacheRule) apply(p PromptCachePolicy) PromptCachePolicy {
 	if r.ColdAfter != nil {
 		p.ColdAfter = *r.ColdAfter
 	}
+	if r.Bridge != nil {
+		p.Bridge = *r.Bridge
+	}
+	if r.MinPrefixTokens != nil && p.Bridge.Declared() {
+		p.Bridge.MinPrefixTokens = *r.MinPrefixTokens
+	}
 	return p
 }
 
@@ -310,8 +404,31 @@ func ValidatePromptCache(profiles map[string]PromptCachePolicy, rules []PromptCa
 			if !ok {
 				return fmt.Errorf("model_prompt_cache[%d]: unknown profile %q", i, name)
 			}
-			if err := rule.apply(base).Validate(); err != nil {
+			applied := rule.apply(base)
+			if rule.MinPrefixTokens != nil && applied.Mode != PromptCacheExplicitBreakpoints {
+				return fmt.Errorf("model_prompt_cache[%d] on %q: min_prefix_tokens needs mode explicit_breakpoints", i, name)
+			}
+			if err := applied.Validate(); err != nil {
 				return fmt.Errorf("model_prompt_cache[%d] on %q: %w", i, name, err)
+			}
+		}
+	}
+	return nil
+}
+
+// RequirePromptCacheBridges checks that every explicit-breakpoint policy the
+// shipped catalog can resolve, from a profile alone or through a rule,
+// states its bridge facts.
+func RequirePromptCacheBridges(profiles map[string]PromptCachePolicy, rules []PromptCacheRule) error {
+	for name, policy := range profiles {
+		if policy.Mode == PromptCacheExplicitBreakpoints && !policy.Bridge.Declared() {
+			return fmt.Errorf("prompt_cache_profile %q: explicit_breakpoints needs a bridge", name)
+		}
+	}
+	for i, rule := range rules {
+		for _, name := range rule.Profiles {
+			if policy := rule.apply(profiles[name]); policy.Mode == PromptCacheExplicitBreakpoints && !policy.Bridge.Declared() {
+				return fmt.Errorf("model_prompt_cache[%d] on %q: explicit_breakpoints needs a bridge", i, name)
 			}
 		}
 	}
@@ -337,10 +454,29 @@ func SetPromptCacheRules(rules []PromptCacheRule) {
 func (p PromptCachePolicy) ForModel(model string) PromptCachePolicy {
 	promptCacheRules.mu.RLock()
 	defer promptCacheRules.mu.RUnlock()
-	for _, rule := range promptCacheRules.rules {
-		if rule.matches(p.Profile, model) {
-			return rule.apply(p)
+	return resolvePromptCache(p, model, promptCacheRules.rules)
+}
+
+// resolvePromptCache applies the first matching rule. A rule without its own
+// bridge keeps the bridge the following rules give this model, so a device
+// rule changes only the fields it sets; its min_prefix_tokens, if any,
+// replaces that bridge's minimum.
+func resolvePromptCache(p PromptCachePolicy, model string, rules []PromptCacheRule) PromptCachePolicy {
+	for i, rule := range rules {
+		if !rule.matches(p.Profile, model) {
+			continue
 		}
+		out := rule.apply(p)
+		if rule.Bridge != nil || out.Mode != PromptCacheExplicitBreakpoints {
+			return out
+		}
+		if next := resolvePromptCache(p, model, rules[i+1:]); next.Mode == PromptCacheExplicitBreakpoints && next.Bridge.Declared() {
+			out.Bridge = next.Bridge
+		}
+		if rule.MinPrefixTokens != nil && out.Bridge.Declared() {
+			out.Bridge.MinPrefixTokens = *rule.MinPrefixTokens
+		}
+		return out
 	}
 	return p
 }

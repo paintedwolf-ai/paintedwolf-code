@@ -530,6 +530,10 @@ func dualTTLAnthropicProfile() providerprofile.Profile {
 			Standing: providerprofile.CacheDuration(time.Hour),
 			History:  providerprofile.CacheDuration(5 * time.Minute),
 		},
+		Bridge: providerprofile.PromptCacheBridge{
+			MaxSlots: 4, Lookback: 20, CollapseToolRuns: true,
+			MinPrefixTokens: providerprofile.PrefixMinimum{Tokens: 2048},
+		},
 	}
 	return prof
 }

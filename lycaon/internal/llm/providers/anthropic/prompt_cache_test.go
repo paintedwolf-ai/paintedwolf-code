@@ -15,11 +15,15 @@ import (
 )
 
 // testPolicy is the shipped anthropic profile: a long-lived standing prefix
-// ahead of short-lived history.
+// ahead of short-lived history, with Claude's lookup window.
 var testPolicy = providerprofile.PromptCachePolicy{
 	Profile: "anthropic", Mode: providerprofile.PromptCacheExplicitBreakpoints,
 	Lifetime: providerprofile.PromptCacheLifetime{
 		Standing: providerprofile.CacheDuration(time.Hour), History: providerprofile.CacheDuration(5 * time.Minute),
+	},
+	Bridge: providerprofile.PromptCacheBridge{
+		MaxSlots: 4, Lookback: 20, CollapseToolRuns: true,
+		MinPrefixTokens: providerprofile.PrefixMinimum{Tokens: 2048},
 	},
 }
 

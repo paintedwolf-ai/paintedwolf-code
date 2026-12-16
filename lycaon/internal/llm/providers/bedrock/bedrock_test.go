@@ -222,6 +222,10 @@ func newBedrockClaudePhysHarness() *bedrockClaudePhysHarness {
 			Standing: providerprofile.CacheDuration(time.Hour),
 			History:  providerprofile.CacheDuration(5 * time.Minute),
 		},
+		Bridge: providerprofile.PromptCacheBridge{
+			MaxSlots: 4, Lookback: 20, CollapseToolRuns: true,
+			MinPrefixTokens: providerprofile.PrefixMinimum{Tokens: 2048},
+		},
 	}
 	p := New(providerID, "us-east-1", "fixture-key", []modelinfo.Entry{{ID: modelID}}).WithPromptCache(claudePolicy)
 	return &bedrockClaudePhysHarness{

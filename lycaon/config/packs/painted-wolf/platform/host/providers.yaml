@@ -166,9 +166,17 @@ prompt_cache_profiles:
   # The standing prefix changes only when the host re-decides it, so it takes
   # the 1h lifetime and survives a person's pause; writes cost 2x rather than
   # 1.25x. History grows on every call and takes 5m.
+  # A request takes "up to 4 cache breakpoints"; lookup "checks at most 20
+  # positions for each breakpoint, counting the breakpoint itself as the
+  # first". The minimum cacheable prefix is per model, in the rules below.
   anthropic:
     mode: explicit_breakpoints
     lifetime: {standing: 1h, history: 5m}
+    bridge: &claude_bridge
+      max_slots: 4
+      lookback: 20
+      collapse_tool_runs: true
+      min_prefix_tokens: unpublished
   # Converse caches implicitly, best effort; the rules below give checkpoints
   # to the model families that take them.
   bedrock:
@@ -226,6 +234,35 @@ prompt_cache_profiles:
     mode: local_kv
 
 model_prompt_cache:
+  # Minimum cacheable prompt length per Claude model, from
+  # https://platform.claude.com/docs/en/build-with-claude/prompt-caching.
+  # A family substring sits after every more specific id it contains. Claude
+  # Sonnet 4.5, Sonnet 4, Opus 4 and the 3.x models are no longer listed there;
+  # they keep the minimums that page gave while it listed them.
+  - profiles: [anthropic]
+    match: ["claude-fable-5", "claude-mythos-5", "claude-opus-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+    min_prefix_tokens: 512
+  - profiles: [anthropic]
+    match: ["claude-opus-4-6", "claude-opus-4-5", "claude-haiku-4-5"]
+    min_prefix_tokens: 4096
+  - profiles: [anthropic]
+    match: ["claude-opus-4-7", "claude-mythos-preview", "claude-3-5-haiku", "claude-3-haiku"]
+    min_prefix_tokens: 2048
+  - profiles: [anthropic]
+    match:
+      - claude-opus-4-8
+      - claude-sonnet-5
+      - claude-sonnet-4-6
+      - claude-sonnet-4-5
+      - claude-opus-4-1
+      - claude-opus-4-0
+      - claude-opus-4-2025
+      - claude-sonnet-4-0
+      - claude-sonnet-4-2025
+      - claude-3-7-sonnet
+      - claude-3-5-sonnet
+      - claude-3-opus
+    min_prefix_tokens: 1024
   # OpenAI's explicit-breakpoint line, from gpt-5.6; entries stay at least 30
   # minutes after their last use.
   - profiles: [openai]
@@ -266,18 +303,57 @@ model_prompt_cache:
     match: ["anthropic.claude-3-7-sonnet", "anthropic.claude-3-5-sonnet-20241022"]
     mode: explicit_breakpoints
     lifetime: {standing: 5m, history: 5m}
+    bridge: *claude_bridge
+    min_prefix_tokens: 1024
+  # Bedrock's supported-models table gives the minimum tokens per checkpoint;
+  # Opus 4.7 needs more on Bedrock than on the Claude API. Sonnet 4.5, Sonnet
+  # 4 and Opus 4 and 4.1 are no longer in that table and keep the Claude API
+  # minimums.
+  - profiles: [bedrock]
+    match: ["anthropic.claude-fable-5", "anthropic.claude-mythos-5", "anthropic.claude-opus-5", "anthropic.claude-sonnet-5-5", "anthropic.claude-haiku-5-5"]
+    mode: explicit_breakpoints
+    lifetime: {standing: 1h, history: 5m}
+    bridge: *claude_bridge
+    min_prefix_tokens: 512
+  - profiles: [bedrock]
+    match: ["anthropic.claude-opus-4-7", "anthropic.claude-opus-4-6", "anthropic.claude-opus-4-5", "anthropic.claude-haiku-4-5"]
+    mode: explicit_breakpoints
+    lifetime: {standing: 1h, history: 5m}
+    bridge: *claude_bridge
+    min_prefix_tokens: 4096
+  - profiles: [bedrock]
+    match:
+      - anthropic.claude-opus-4-8
+      - anthropic.claude-sonnet-5
+      - anthropic.claude-sonnet-4-6
+      - anthropic.claude-sonnet-4-5
+      - anthropic.claude-opus-4-1
+      - anthropic.claude-opus-4-2025
+      - anthropic.claude-sonnet-4-2025
+    mode: explicit_breakpoints
+    lifetime: {standing: 1h, history: 5m}
+    bridge: *claude_bridge
+    min_prefix_tokens: 1024
   - profiles: [bedrock]
     match: ["anthropic.claude-"]
     mode: explicit_breakpoints
     lifetime: {standing: 1h, history: 5m}
+    bridge: *claude_bridge
   # Nova caches only at explicit checkpoints, fixes their lifetime itself, and
   # rejects a checkpoint that names one; Converse does not cache Nova prefixes
   # on its own. Probed 2026-09-30: a bare cachePoint wrote and then read the
-  # prefix on Nova 2 Lite, and a ttl of 5m was refused.
+  # prefix on Nova 2 Lite, and a ttl of 5m was refused. Bedrock's table gives
+  # 4 checkpoints, a 1K-token minimum and "a maximum of 20K tokens for prompt
+  # caching".
   - profiles: [bedrock]
     match: ["amazon.nova-"]
     mode: explicit_breakpoints
     cold_after: 5m
+    bridge:
+      max_slots: 4
+      lookback: 0
+      min_prefix_tokens: 1000
+      max_prefix_tokens: 20000
 
 # Retry profiles are service-class policy. Every hosted profile retries the
 # bounded transient set; a provider selects a longer schedule or extra statuses
