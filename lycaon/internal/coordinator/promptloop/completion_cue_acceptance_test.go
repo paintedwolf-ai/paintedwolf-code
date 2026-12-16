@@ -124,7 +124,7 @@ func newCompletionCueHarness(t *testing.T, withFeature bool, steps []scriptedSte
 		checkCurrent: true,
 	}
 	if withFeature {
-		h.tracker = completioncue.NewTracker(completionCueTestStore{st: st})
+		h.tracker = completioncue.NewTracker(st.CompletionCues)
 	}
 
 	reg := toolstest.NewRegistry()
@@ -255,34 +255,6 @@ func newCompletionCueHarness(t *testing.T, withFeature bool, steps []scriptedSte
 	}
 	h.loop = promptloop.NewPromptLoopForTest(deps)
 	return h
-}
-
-type completionCueTestStore struct {
-	st *store.Repositories
-}
-
-func (s completionCueTestStore) GetCompletionCueState(ctx context.Context, sessionID string) (completioncue.DeliveredState, error) {
-	st, err := s.st.CompletionCues.GetCompletionCueState(ctx, sessionID)
-	if err != nil {
-		return completioncue.DeliveredState{}, err
-	}
-	return completioncue.DeliveredState{
-		IntentID:           st.IntentID,
-		OutcomeDelivered:   st.OutcomeDelivered,
-		FinalItemDelivered: st.FinalItemDelivered,
-	}, nil
-}
-
-func (s completionCueTestStore) SaveCompletionCueState(ctx context.Context, sessionID string, state completioncue.DeliveredState) error {
-	return s.st.CompletionCues.SaveCompletionCueState(ctx, sessionID, stateToStore(state))
-}
-
-func stateToStore(state completioncue.DeliveredState) store.CompletionCueState {
-	return store.CompletionCueState{
-		IntentID:           state.IntentID,
-		OutcomeDelivered:   state.OutcomeDelivered,
-		FinalItemDelivered: state.FinalItemDelivered,
-	}
 }
 
 func intentHistory(id, content string) []api.Message {
