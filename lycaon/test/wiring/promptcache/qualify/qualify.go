@@ -34,6 +34,10 @@ type StepReport struct {
 	Efficiency  float64 `json:"efficiency,omitempty"`
 	Cost        string  `json:"cost"`
 	NoticeUnits int     `json:"notice_units,omitempty"`
+	// Occurrences counts completion identities in each content unit.
+	Occurrences []UnitOccurrences `json:"completion_occurrences,omitempty"`
+	// Violations lists the host properties the step breaks.
+	Violations []string `json:"violations,omitempty"`
 }
 
 // CompletionPresentation records how a coordinator session presented worker
@@ -61,6 +65,7 @@ type CellReport struct {
 	MaxWindowUse  float64                `json:"max_window_use"`
 	Completions   CompletionPresentation `json:"completions"`
 	Steps         []StepReport           `json:"steps"`
+	BaseSteps     []StepReport           `json:"base_steps"`
 	Failures      []string               `json:"failures,omitempty"`
 
 	base, candidate *big.Rat
@@ -250,13 +255,8 @@ func evaluateCell(basePath, candPath string, opts Options) (CellReport, CellRepo
 
 	cell.Completions = presentation(candSide.Steps)
 	for _, s := range candSide.Steps {
-		sr := StepReport{
-			Sequence: s.Sequence, Step: s.StepIndex, Producer: s.Producer,
-			TotalInput: s.TotalInput, Read: s.Read, Writes: s.Writes(), Uncached: s.Uncached,
-			IdealReuse: s.IdealReuse, SameSession: s.IdealFromSession, Cost: s.Cost.FloatString(2), NoticeUnits: len(s.CompletionNotices),
-		}
+		sr := stepReport(s, cand.Summary.WindowTokens)
 		if s.IdealReuse > 0 {
-			sr.Efficiency = float64(s.Read) / float64(s.IdealReuse)
 			cell.efficiencies = append(cell.efficiencies, efficiencySample{
 				cell: cell.Cell, route: cand.Summary.Route, producer: s.Producer, step: s.StepIndex,
 				ideal: s.IdealReuse, read: s.Read, value: sr.Efficiency, sameSession: s.IdealFromSession,
@@ -269,23 +269,17 @@ func evaluateCell(basePath, candPath string, opts Options) (CellReport, CellRepo
 			}
 		}
 		if cand.Summary.WindowTokens > 0 {
-			use := float64(s.TotalInput) / float64(cand.Summary.WindowTokens)
-			cell.MaxWindowUse = max(cell.MaxWindowUse, use)
-			if s.TotalInput > cand.Summary.WindowTokens {
-				fail("step %d input %d exceeds the %d-token window", s.StepIndex, s.TotalInput, cand.Summary.WindowTokens)
-			}
+			cell.MaxWindowUse = max(cell.MaxWindowUse, float64(s.TotalInput)/float64(cand.Summary.WindowTokens))
 		}
-		if s.VolatileTailMarked > 0 {
-			fail("step %d marks its volatile tail", s.StepIndex)
-		}
-		if s.TopLevelMarker {
-			fail("step %d carries a request-level cache marker", s.StepIndex)
+		for _, v := range sr.Violations {
+			fail("step %d %s", s.StepIndex, v)
 		}
 		cell.Steps = append(cell.Steps, sr)
 	}
 
 	baseCell := CellReport{Cell: base.Summary.CellID}
 	for _, s := range baseSide.Steps {
+		cell.BaseSteps = append(cell.BaseSteps, stepReport(s, base.Summary.WindowTokens))
 		if s.IdealReuse > 0 {
 			baseCell.efficiencies = append(baseCell.efficiencies, efficiencySample{
 				cell: baseCell.Cell, route: base.Summary.Route, producer: s.Producer, step: s.StepIndex,
@@ -295,6 +289,29 @@ func evaluateCell(basePath, candPath string, opts Options) (CellReport, CellRepo
 		}
 	}
 	return cell, baseCell, nil
+}
+
+// stepReport records one replayed step and the host properties it breaks.
+func stepReport(s Step, window int) StepReport {
+	sr := StepReport{
+		Sequence: s.Sequence, Step: s.StepIndex, Producer: s.Producer,
+		TotalInput: s.TotalInput, Read: s.Read, Writes: s.Writes(), Uncached: s.Uncached,
+		IdealReuse: s.IdealReuse, SameSession: s.IdealFromSession, Cost: s.Cost.FloatString(2),
+		NoticeUnits: len(s.CompletionNotices), Occurrences: s.Occurrences,
+	}
+	if s.IdealReuse > 0 {
+		sr.Efficiency = float64(s.Read) / float64(s.IdealReuse)
+	}
+	if window > 0 && s.TotalInput > window {
+		sr.Violations = append(sr.Violations, fmt.Sprintf("input %d exceeds the %d-token window", s.TotalInput, window))
+	}
+	if s.VolatileTailMarked > 0 {
+		sr.Violations = append(sr.Violations, "marks its volatile tail")
+	}
+	if s.TopLevelMarker {
+		sr.Violations = append(sr.Violations, "carries a request-level cache marker")
+	}
+	return sr
 }
 
 func comparability(base, cand Capture) []string {
