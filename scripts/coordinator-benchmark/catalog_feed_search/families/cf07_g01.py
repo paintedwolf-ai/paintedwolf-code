@@ -505,6 +505,8 @@ def evaluate_g01_observation(
                         missing_stable = sorted(always_present - observed)
                         if missing_stable:
                             issues.append(f"{route} omitted stable files without declared gap: {missing_stable[:5]}")
+        elif route in ("find", "rg_files"):
+            issues.append(f"{route} completed output requires an explicit reference window")
         elif route == "grep" and (ref_files_before is not None or ref_files_after is not None):
             if effective_stdout is None:
                 omitted = stdout_meta.get("omitted_lines") if stdout_meta else None
