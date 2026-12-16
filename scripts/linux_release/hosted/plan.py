@@ -10,9 +10,12 @@ from pathlib import Path
 import re
 import subprocess
 
+from ..campaign.execution import CONTROLLER_INPUTS
+
 FIELDS = {'format_version', 'controller_commit', 'controller_tree', 'architecture',
           'candidate_run_id', 'candidate_artifact_id', 'candidate_controller_commit',
           'source_commit', 'source_tree', 'partial'}
+HOSTED_CONTROLLER_INPUTS = (*CONTROLLER_INPUTS, '.github/workflows')
 
 
 def selection(value: object) -> dict:
@@ -39,9 +42,7 @@ def observed_controller(checkout: Path) -> tuple[str, str]:
         result = subprocess.run(['git', '-c', 'safe.directory=' + str(checkout), '-C', str(checkout), *arguments],
                                 capture_output=True, text=True, check=True, timeout=15)
         return result.stdout.strip()
-    if git('status', '--porcelain', '--untracked-files=all', '--', 'scripts/linux_release', 'packaging/linux',
-           'docs/schemas/events/session-status.generated.json', 'docs/openapi/components/schemas/session/tool-results.yaml',
-           'packaging/release-platforms.json', 'Taskfile.yml', 'scripts/verification-plan.json', '.github/workflows'):
+    if git('status', '--porcelain', '--untracked-files=all', '--', *HOSTED_CONTROLLER_INPUTS):
         raise ValueError('hosted controller contains changes outside its immutable Git tree')
     return git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}')
 
