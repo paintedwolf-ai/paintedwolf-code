@@ -14,6 +14,7 @@ from .x11 import ownership as _x11_ownership
 
 # Bounded wait for the entry to report focus again while the page settles after a key.
 FOCUS_CONFIRM_SECONDS = 2.0
+INVENTORY_ERROR_DOMAINS = frozenset({'atspi_error', 'g-dbus-error-quark', 'g-io-error-quark'})
 
 
 class _InventoryChanged(Exception):
@@ -23,7 +24,7 @@ class _InventoryChanged(Exception):
 def native_desktop_error(error) -> dict | None:
     """Return the GLib domain and code of an AT-SPI or D-Bus transport error."""
     domain, code = getattr(error, 'domain', None), getattr(error, 'code', None)
-    if (isinstance(domain, str) and domain in {'atspi_error', 'g-dbus-error-quark', 'g-io-error-quark'}
+    if (isinstance(domain, str) and domain in INVENTORY_ERROR_DOMAINS
             and type(code) is int and 0 <= code < 1 << 31):
         return {'domain': domain, 'code': code}
     return None
