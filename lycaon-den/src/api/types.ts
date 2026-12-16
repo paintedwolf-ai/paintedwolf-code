@@ -17599,8 +17599,26 @@ export interface components {
          * @enum {string}
          */
         ProviderPickerGroup: "local" | "cloud" | "custom";
+        /**
+         * @description Device provider settings table containing a model selector.
+         * @enum {string}
+         */
+        ModelRuleTable: "model_thinking" | "model_cutoff" | "model_prompt_cache";
+        /**
+         * @description Reason a device model rule could not be applied.
+         * @enum {string}
+         */
+        ModelRuleWarningReason: "unsupported_substring" | "empty_exact";
+        ModelRuleWarning: {
+            table: components["schemas"]["ModelRuleTable"];
+            /** @description Zero-based rule position within this table. */
+            index: number;
+            reason: components["schemas"]["ModelRuleWarningReason"];
+        };
         ProviderListResponse: {
             providers: components["schemas"]["ProviderMeta"][];
+            /** @description Device rule locations needing repair. Selector values stay private. */
+            model_rule_warnings?: components["schemas"]["ModelRuleWarning"][];
         };
         ProviderModelConfig: {
             id: string;
@@ -35440,6 +35458,9 @@ export type LocalModelSelectionState = components["schemas"]["LocalModelSelectio
 export type LocalModelTier = components["schemas"]["LocalModelTier"];
 export type LocalGenerationStatus = components["schemas"]["LocalGenerationStatus"];
 export type ProviderPickerGroup = components["schemas"]["ProviderPickerGroup"];
+export type ModelRuleTable = components["schemas"]["ModelRuleTable"];
+export type ModelRuleWarningReason = components["schemas"]["ModelRuleWarningReason"];
+export type ModelRuleWarning = components["schemas"]["ModelRuleWarning"];
 export type ProviderListResponse = components["schemas"]["ProviderListResponse"];
 export type ProviderModelConfig = components["schemas"]["ProviderModelConfig"];
 export type ProviderKindTemplate = components["schemas"]["ProviderKindTemplate"];

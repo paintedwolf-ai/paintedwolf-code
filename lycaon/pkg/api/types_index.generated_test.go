@@ -443,6 +443,7 @@ var generatedDTOs = map[string]any{
 	"ModelPolicyPatch":                      api.ModelPolicyPatch{},
 	"ModelRoleEligibility":                  api.ModelRoleEligibility{},
 	"ModelRoleEligibilitySet":               api.ModelRoleEligibilitySet{},
+	"ModelRuleWarning":                      api.ModelRuleWarning{},
 	"NavigationReference":                   api.NavigationReference{},
 	"NavigationTarget":                      api.NavigationTarget{},
 	"NoticeCopy":                            api.NoticeCopy{},

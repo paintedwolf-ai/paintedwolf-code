@@ -6572,6 +6572,14 @@ type ModelRoleEligibilitySet struct {
 	Lite        ModelRoleEligibility `json:"lite"`
 }
 
+// ModelRuleWarning
+type ModelRuleWarning struct {
+	Table ModelRuleTable `json:"table"`
+	// Zero-based rule position within this table.
+	Index  int                    `json:"index"`
+	Reason ModelRuleWarningReason `json:"reason"`
+}
+
 // NavigationReference A producer destination and its bounded host resolution. Navigation never supplies citation grounding.
 type NavigationReference struct {
 	ID string `json:"id"`
@@ -7717,6 +7725,8 @@ type ProviderKindTemplate struct {
 // ProviderListResponse
 type ProviderListResponse struct {
 	Providers []ProviderMeta `json:"providers"`
+	// Device rule locations needing repair. Selector values stay private.
+	ModelRuleWarnings []ModelRuleWarning `json:"model_rule_warnings,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.

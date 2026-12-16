@@ -2172,6 +2172,19 @@
         ]
       }
     },
+    "ModelRuleTable": {
+      "values": [
+        "model_thinking",
+        "model_cutoff",
+        "model_prompt_cache"
+      ]
+    },
+    "ModelRuleWarningReason": {
+      "values": [
+        "unsupported_substring",
+        "empty_exact"
+      ]
+    },
     "NavigationEntryKind": {
       "values": [
         "file",
