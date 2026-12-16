@@ -438,7 +438,7 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	}
 	authAllowed.Store(true)
 
-	// Restart replay via fresh OutcomeStore returns the exact settled response.
+	// Restart replay through fresh file outcomes returns the exact settled response.
 	freshSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), fixedMetaOutcomes(dataDir))
 	_, replayed1, found1, err := freshSvc.LookupReplay(ctx, f.Session, invID1, scratchDir, metaDir, "verify-parked.json", func(context.Context, scratchexport.Destination) error { return nil })
 	testutil.FailErr(t, "restart LookupReplay parked verify", err)
