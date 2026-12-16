@@ -300,7 +300,8 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 	byMembers := map[string][]LiteralSet{}
 	members := map[string][]string{}
 	for _, s := range sets {
-		if s.ownedOrNonSet(vocabs) || len(s.Members) < 3 || isOperatorTokenSet(s.Members) {
+		// Validated assignments are still sources for cross-file copies.
+		if s.NonSet != "" || completeProjection(vocabs, s) || len(s.Members) < 3 || isOperatorTokenSet(s.Members) {
 			continue
 		}
 		authoritative := false

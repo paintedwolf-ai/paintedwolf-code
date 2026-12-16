@@ -64,7 +64,6 @@ func independentConfiguration() []invariants.Exemption {
 		rows = append(rows, invariants.Exemption{Key: copyIdentity(file, location, "sequence", domain, invariants.SortedMembers(members)), Reason: reason})
 	}
 	add("lycaon/config/oar-portable-pack/read-outside-scope.yaml", "/selector/tools", "evidence-kinds", "The portable example limits attempts by tool name independently of host evidence types.", "read", "grep")
-	add(platform+"tools/native-tools.yaml", "/tool_classes/targeted_inspection", "evidence-kinds", "The targeted inspection class describes tools that can answer a focused request. Evidence kinds describe observations.", "read", "grep")
 	add(platform+"shared/intake/change_size/question.yaml", "/options", "CompletionReportAskEffort", "Intake asks for the size of a change, independent of the estimated effort to act on a completion report.", "small", "medium", "large")
 	add(platform+"tools/native-operations.yaml", "/execution_capabilities/http_request", "ConsequenceCode", "This network operation declares the capabilities it can request. Consequence codes also describe unrelated decisions.", "direct_ip", "loopback_connect")
 	add(platform+"tools/schemas/complete_leg.yaml", "/schema/properties/findings/items/properties/severity/enum", "FindingLevel", "Only vulnerability claims carry a severity band. A scanner finding has a separate scale with critical and informational levels.", "low", "medium", "high")
