@@ -398,7 +398,7 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 	}
 
 	// Coordinator watches trunk dist and decisions; worker watches its private overlay dist.
-	store.SetAuthorityChecker(checkFixtureRoots(trunkAuth, workerAuth))
+	setTestAuthority(store, checkFixtureRoots(trunkAuth, workerAuth))
 	coordFileWatch, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      coordOwner,
 		Authority:  trunkAuth,
@@ -534,10 +534,10 @@ func recordAndFetchLatestEffectID(t *testing.T, database db.Handle, ledger *sour
 }
 
 func checkFixtureRoots(trunk, isolated Authority) AuthorityChecker {
-	return func(_ context.Context, reg Registration) (bool, string, error) {
+	return func(_ context.Context, reg Registration) (bool, AuthorityReason, error) {
 		if trunk.Covers(reg.Authority, reg.Conditions, nil) || isolated.Covers(reg.Authority, reg.Conditions, nil) {
 			return true, "", nil
 		}
-		return false, "SOURCE_UNAVAILABLE", nil
+		return false, AuthorityReasonSourceUnavailable, nil
 	}
 }

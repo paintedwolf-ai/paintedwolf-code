@@ -33,14 +33,14 @@ func ww06OpenStore(t *testing.T, start time.Time) (*Store, *ww02ManualClock, db.
 	testdbseed.InsertSession(t, database, "session-1", testdbseed.DefaultProjectID)
 	testdbseed.InsertSession(t, database, "session-2", testdbseed.DefaultProjectID)
 	clock := newWW02ManualClock(start)
-	store := NewStore(database, clock)
+	store := NewStore(database, clock, ProjectRootAuthority(database))
 	owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
 	return store, clock, database, owner
 }
 
 func ww06RestartStore(t *testing.T, database db.Handle, clock Clock) *Store {
 	t.Helper()
-	restarted := NewStore(database, clock)
+	restarted := NewStore(database, clock, ProjectRootAuthority(database))
 	testutil.FailErr(t, "recover restarted watch store", restarted.Recover(t.Context()))
 	return restarted
 }
@@ -1397,7 +1397,7 @@ func runWW06History(t *testing.T, seed int64, ops []ww06Op, injectFault func(ste
 			}
 
 		case opRestart:
-			store = NewStore(database, clock)
+			store = NewStore(database, clock, ProjectRootAuthority(database))
 			wireWW06ReplayCallbacks(store)
 			if err := store.Recover(ctx); err != nil {
 				return &ww06Divergence{Seed: seed, Step: step, Reason: fmt.Sprintf("Recover error: %v", err), Choices: ops, SourceFacts: map[string]any{"session": sid}}

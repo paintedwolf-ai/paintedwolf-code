@@ -312,7 +312,7 @@ func newWatchPromptHarness(t *testing.T, completions ...*modelcall.Completion) *
 	testutil.FailErr(t, "create session", err)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 12, 6, 17, 19, 0, 0, time.UTC))
-	ws := watch.NewStore(repos.DB(), clock)
+	ws := watch.NewStore(repos.DB(), clock, watch.ProjectRootAuthority(repos.DB()))
 	ws.SetMatchReceiptMint(repos.Evidence.MintWatchMatchReceiptTx)
 
 	ceSvc := closeoutevidence.New(repos.Sessions, repos.Evidence)

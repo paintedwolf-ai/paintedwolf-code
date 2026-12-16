@@ -34,7 +34,7 @@ func openWW04ManualStore(t *testing.T, start time.Time) (*Store, *ww02ManualCloc
 	testdbseed.InsertSession(t, database, "session-1", testdbseed.DefaultProjectID)
 	testdbseed.InsertSession(t, database, "session-2", testdbseed.DefaultProjectID)
 	clk := newWW02ManualClock(start)
-	store := NewStore(database, clk)
+	store := NewStore(database, clk, ProjectRootAuthority(database))
 	owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
 	return store, clk, owner
 }

@@ -40,7 +40,7 @@ func reopenProgressStore(t *testing.T, h *ww07StandingHarness) {
 	testutil.FailErr(t, "locate durable store", h.db.QueryRowContext(t.Context(), "PRAGMA database_list").Scan(&n, &name, &path))
 	testutil.FailErr(t, "close durable store", h.db.Close())
 	h.db = testdbfixture.OpenPath(t, path)
-	h.attachStore(NewStore(h.db, h.clock))
+	h.attachStore(NewStore(h.db, h.clock, ProjectRootAuthority(h.db)))
 	h.store.SetEventOutbox(eventoutbox.New(h.db, nil))
 	testutil.FailErr(t, "recover reopened store", h.store.Recover(t.Context()))
 }

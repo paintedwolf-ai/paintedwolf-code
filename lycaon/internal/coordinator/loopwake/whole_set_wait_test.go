@@ -54,7 +54,7 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 		t:         t,
 		db:        database,
 		awaitDB:   &awaitstore.Store{DB: database},
-		watchDB:   watch.NewStore(database, clock),
+		watchDB:   watch.NewStore(database, clock, watch.ProjectRootAuthority(database)),
 		loop:      NewLoopEngine(),
 		reg:       tools.NewDefaultRegistry(),
 		clock:     clock,

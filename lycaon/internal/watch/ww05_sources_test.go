@@ -39,7 +39,7 @@ func openWW05WatchStore(t *testing.T, start time.Time) (*Store, *ww02ManualClock
 	testdbseed.InsertSession(t, database, "session-1", testdbseed.DefaultProjectID)
 	testdbseed.InsertSession(t, database, "session-2", testdbseed.DefaultProjectID)
 	clk := newWW02ManualClock(start)
-	store := NewStore(database, clk)
+	store := NewStore(database, clk, ProjectRootAuthority(database))
 	owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
 	return store, clk, database, owner
 }
@@ -539,7 +539,7 @@ func TestWW05_C15_OverlayGlobSymlinkNoUI(t *testing.T) {
 		}},
 	}
 
-	store.SetAuthorityChecker(checkFixtureRoots(trunkAuth, workerAuth))
+	setTestAuthority(store, checkFixtureRoots(trunkAuth, workerAuth))
 	wTrunkDist, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      coordOwner,
 		Authority:  trunkAuth,
@@ -604,7 +604,7 @@ func TestWW05_C16_GitLoosePackedWorktree(t *testing.T) {
 		Roots:      []WatchRootGrant{{Label: "wtrepo", RootID: "root-wt-git", Path: wtDir, BranchID: "wt-1"}},
 	}
 
-	store.SetAuthorityChecker(checkFixtureRoots(mainAuth, wtAuth))
+	setTestAuthority(store, checkFixtureRoots(mainAuth, wtAuth))
 	wMain, err := store.Register(t.Context(), RegisterRequest{
 		Owner:     owner,
 		Authority: mainAuth,
@@ -974,9 +974,9 @@ func TestWW05_C18_SourceLossBudgetsAndRevocation(t *testing.T) {
 	// Revoke grant -> Inspect and Collect redact URL + mark Restricted; next probe transitions to source_lost.
 	var revoked atomic.Bool
 	revoked.Store(true)
-	store.SetAuthorityChecker(func(_ context.Context, reg Registration) (bool, string, error) {
+	setTestAuthority(store, func(_ context.Context, reg Registration) (bool, AuthorityReason, error) {
 		if reg.WatchID == wHTTP.WatchID && revoked.Load() {
-			return false, "EGRESS_REVOKED", nil
+			return false, AuthorityReasonSourceUnavailable, nil
 		}
 		return true, "", nil
 	})

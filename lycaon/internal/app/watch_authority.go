@@ -12,7 +12,7 @@ import (
 	"io/fs"
 )
 
-func checkWatchAuthority(b *serveBuilder, ctx context.Context, reg watch.Registration) (bool, string, error) {
+func checkWatchAuthority(b *serveBuilder, ctx context.Context, reg watch.Registration) (bool, watch.AuthorityReason, error) {
 	owner := reg.Owner
 	if b.storage.Database == nil {
 		return false, watch.AuthorityReasonUnavailable, errors.New("watch database unavailable")
@@ -22,11 +22,7 @@ func checkWatchAuthority(b *serveBuilder, ctx context.Context, reg watch.Registr
 		if err != nil || !ok {
 			return false, watch.AuthorityReasonOwnerAccessRevoked, err
 		}
-		current, err := watch.ProjectAuthority(ctx, b.storage.Database, owner.ProjectID)
-		if err != nil || !current.Covers(reg.Authority, reg.Conditions, nil) {
-			return false, watch.AuthorityReasonSourceUnavailable, err
-		}
-		return true, "", nil
+		return watch.ProjectRootAuthority(b.storage.Database)(ctx, reg)
 	}
 	if b.storage.Sessions == nil || b.storage.Sessions.Sessions == nil {
 		return false, watch.AuthorityReasonSessionUnavailable, errors.New("session service unavailable")

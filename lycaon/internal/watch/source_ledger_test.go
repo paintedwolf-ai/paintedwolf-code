@@ -103,7 +103,7 @@ func TestUnrelatedLedgerPageCannotMaskDigestChangeDuringRestart(t *testing.T) {
 		Origin: api.SourceChangeOriginExternal, Op: api.SourceChangeOpCreate, After: []byte("outside selector"),
 	}))
 	for range 2 {
-		store = NewStore(database, clock)
+		store = NewStore(database, clock, ProjectRootAuthority(database))
 		testutil.FailErr(t, "recover digest selector", store.Recover(ctx))
 		view, err := store.Inspect(ctx, owner, receipt.Handle)
 		testutil.FailErr(t, "inspect digest resync", err)
@@ -141,7 +141,7 @@ func TestColdManifestDistinguishesOwnEffectFromUnrecordedChange(t *testing.T) {
 		if i == 1 {
 			write("01", "external")
 		}
-		store = NewStore(database, clock)
+		store = NewStore(database, clock, ProjectRootAuthority(database))
 		testutil.FailErr(t, "recover directory", store.Recover(ctx))
 		view, err := store.Inspect(ctx, owner, receipt.Handle)
 		testutil.FailErr(t, "inspect directory", err)

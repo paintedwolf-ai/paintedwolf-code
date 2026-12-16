@@ -31,7 +31,7 @@ type redactedMatchEvidence struct {
 	Reason      string `json:"reason,omitempty"`
 }
 
-func redactRecordedMatch(m RecordedMatch, watchID, reason string) RecordedMatch {
+func redactRecordedMatch(m RecordedMatch, watchID string, reason AuthorityReason) RecordedMatch {
 	ref := "restricted:" + strings.TrimSpace(watchID)
 	m.ReceiptHandle = ""
 	m.OccurrenceID = ""
@@ -40,7 +40,7 @@ func redactRecordedMatch(m RecordedMatch, watchID, reason string) RecordedMatch 
 		Outcome:     "redacted",
 		Restricted:  true,
 		RetainedRef: ref,
-		Reason:      strings.TrimSpace(reason),
+		Reason:      string(reason),
 	})
 	if err != nil {
 		raw = []byte(`{"outcome":"redacted","restricted":true}`)

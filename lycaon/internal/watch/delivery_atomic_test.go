@@ -136,12 +136,14 @@ func TestAuthorityIsRecheckedAtReplayAndClaim(t *testing.T) {
 	batch, _, err := ReserveCollectBatch(ctx, s, o, inject.WatchDestination{Key: "frozen"})
 	testutil.FailErr(t, "reserve", err)
 	transient := errors.New("unavailable")
-	s.SetAuthorityChecker(func(context.Context, Registration) (bool, string, error) { return false, "", transient })
+	setTestAuthority(s, func(context.Context, Registration) (bool, AuthorityReason, error) { return false, "", transient })
 	if _, _, err := ReserveCollectBatch(ctx, s, o, inject.WatchDestination{Key: "frozen"}); !errors.Is(err, transient) {
 		t.Fatalf("authority fault: %v", err)
 	}
 	revoke := func() {
-		s.SetAuthorityChecker(func(context.Context, Registration) (bool, string, error) { return false, "denied", nil })
+		setTestAuthority(s, func(context.Context, Registration) (bool, AuthorityReason, error) {
+			return false, AuthorityReasonOwnerAccessRevoked, nil
+		})
 	}
 	revoke()
 	replay, _, err := ReserveCollectBatch(ctx, s, o, inject.WatchDestination{Key: "frozen"})
@@ -158,7 +160,7 @@ func TestAuthorityIsRecheckedAtReplayAndClaim(t *testing.T) {
 	if len(selected.Matches) != 1 || !selected.Matches[0].Restricted || strings.Contains(selected.Winner.Report, "private") {
 		t.Fatal(selected)
 	}
-	s.SetAuthorityChecker(nil)
+	setTestAuthority(s, ProjectRootAuthority(s.db))
 	for i := range 5 {
 		deliveryMatch(t, s, a, fmt.Sprintf("private-%d-%s", i, strings.Repeat("x", 1300)))
 	}
@@ -230,7 +232,7 @@ func TestRecoveryResolvesRequestByAttemptAndSettledOutput(t *testing.T) {
 			initial, _, err := ReserveCollectBatch(ctx, s, o, destination)
 			testutil.FailErr(t, "reserve", err)
 			deliveryMatch(t, s, r, "two")
-			s = NewStore(db, clock)
+			s = NewStore(db, clock, ProjectRootAuthority(db))
 			testutil.FailErr(t, "recover outstanding", s.Recover(ctx))
 			frozen, ok, err := ReserveCollectBatch(ctx, s, o, destination)
 			if err != nil || !ok || frozen.DeliveryID != initial.DeliveryID || len(frozen.Matches) != 1 || frozen.Matches[0].MatchID != m.MatchID {
@@ -242,7 +244,7 @@ func TestRecoveryResolvesRequestByAttemptAndSettledOutput(t *testing.T) {
 			}
 			_, err = db.ExecContext(ctx, "UPDATE turn_attempts SET status='interrupted' WHERE id='attempt'")
 			testutil.FailErr(t, "retire attempt", err)
-			s = NewStore(db, clock)
+			s = NewStore(db, clock, ProjectRootAuthority(db))
 			testutil.FailErr(t, "recover retired", s.Recover(ctx))
 			next, _, err := ReserveCollectBatch(ctx, s, o, inject.WatchDestination{Key: "different"})
 			testutil.FailErr(t, "reserve remaining", err)
@@ -269,7 +271,7 @@ func TestRecoveryReleasesRequestReservationWithoutAttempt(t *testing.T) {
 			if _, ok, err := ReserveCollectBatch(ctx, s, o, inject.WatchDestination{Key: key}); err != nil || !ok {
 				t.Fatalf("reserve ok=%v err=%v", ok, err)
 			}
-			s = NewStore(db, clock)
+			s = NewStore(db, clock, ProjectRootAuthority(db))
 			testutil.FailErr(t, "recover", s.Recover(ctx))
 			next, ok, err := ReserveCollectBatch(ctx, s, o, inject.WatchDestination{Key: "after-recovery"})
 			if err != nil || !ok || len(next.Matches) != 1 || next.Matches[0].MatchID != m.MatchID {
@@ -305,8 +307,8 @@ func TestWakeOverflowEligibilityAndAuthority(t *testing.T) {
 	denied, valid := deliveryWatch(t, s, o, DeliveryWake), deliveryWatch(t, s, o, DeliveryWake)
 	deliveryMatch(t, s, denied, "private")
 	deliveryMatch(t, s, valid, "wake-trigger")
-	s.SetAuthorityChecker(func(_ context.Context, r Registration) (bool, string, error) {
-		return r.WatchID != denied.WatchID, "denied", nil
+	setTestAuthority(s, func(_ context.Context, r Registration) (bool, AuthorityReason, error) {
+		return r.WatchID != denied.WatchID, AuthorityReasonOwnerAccessRevoked, nil
 	})
 	for len(s.wakes.queue) > 0 {
 		driveWake(t, s)
