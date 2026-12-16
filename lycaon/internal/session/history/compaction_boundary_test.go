@@ -629,7 +629,7 @@ func TestApplyViewDropsCoveredPreAdoptionNoticesAndPreservesPostViewGaps(t *test
 			}
 		}
 
-		// Step N+1: reload directly from snapshot (loadViewHistoryFromSnapshot + ApplyView).
+		// Step N+1: reload directly from snapshot (projectViewTail + ApplyView).
 		nextTurn := loadProjected(t, svc, sess)
 		for _, m := range nextTurn {
 			if messageview.IsHistoryCoverageNotice(m) {

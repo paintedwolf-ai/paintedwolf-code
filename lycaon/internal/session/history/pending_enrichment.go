@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -28,7 +30,14 @@ type enrichmentAdoptionState struct {
 	discretionaryUsed bool
 }
 
-var enrichmentAdoptionMu sync.Mutex
+// pendingEnrichment owns the staged-enrichment revision clock and each
+// session's discretionary adoption budget. The compaction store remains the
+// durable owner of staged candidates and is passed to each operation.
+type pendingEnrichment struct {
+	mu       sync.Mutex
+	seq      atomic.Int64
+	adoption scopedstore.LRU[enrichmentAdoptionState]
+}
 
 // compactionEpisodeID groups full reduction, chunks, and enrichment for one
 // durable compaction episode on a source generation.
@@ -36,24 +45,24 @@ func compactionEpisodeID(sourceGen int, coveredOrd int64, coveredID string, sour
 	return fmt.Sprintf("ep:%d:%d:%s:%d", sourceGen, coveredOrd, coveredID, sourceSeq)
 }
 
-// nextEnrichmentRevision allocates a strictly monotonic chunk revision for a
-// session, advancing past any valid durably staged revision left from an
-// earlier run or process lifetime so unchanged-coverage enrichments remain
-// ordered. Lookup errors are propagated rather than treated as absence.
-func nextEnrichmentRevision(ctx context.Context, m *Service, sessionID string) (int64, error) {
-	rev := m.enrichmentSeq.Add(1)
-	if m == nil || m.compactionStore == nil || sessionID == "" {
+// nextRevision allocates a strictly monotonic chunk revision for a session,
+// advancing past any valid durably staged revision left from an earlier run
+// or process lifetime so unchanged-coverage enrichments remain ordered.
+// Lookup errors are propagated rather than treated as absence.
+func (p *pendingEnrichment) nextRevision(ctx context.Context, st Compaction, sessionID string) (int64, error) {
+	rev := p.seq.Add(1)
+	if st == nil || sessionID == "" {
 		return rev, nil
 	}
-	existing, ok, err := m.compactionStore.GetPendingCompactionEnrichment(ctx, sessionID)
+	existing, ok, err := st.GetPendingCompactionEnrichment(ctx, sessionID)
 	if err != nil {
 		return 0, err
 	}
 	if ok && existing != nil && !existing.Corrupt && existing.ChunkRevision >= rev {
 		for {
-			cur := m.enrichmentSeq.Load()
+			cur := p.seq.Load()
 			target := max(cur+1, existing.ChunkRevision+1)
-			if m.enrichmentSeq.CompareAndSwap(cur, target) {
+			if p.seq.CompareAndSwap(cur, target) {
 				return target, nil
 			}
 		}
@@ -61,38 +70,38 @@ func nextEnrichmentRevision(ctx context.Context, m *Service, sessionID string) (
 	return rev, nil
 }
 
-func resetDiscretionaryAdoption(m *Service, sessionID string) {
-	if m == nil || sessionID == "" {
+func (p *pendingEnrichment) forget(sessionID string) {
+	if sessionID == "" {
 		return
 	}
-	enrichmentAdoptionMu.Lock()
-	defer enrichmentAdoptionMu.Unlock()
-	m.enrichmentAdoption.Delete(sessionID)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.adoption.Delete(sessionID)
 }
 
-func claimDiscretionaryAdoption(m *Service, sessionID, episodeID string) bool {
-	if m == nil || sessionID == "" {
+func (p *pendingEnrichment) claimDiscretionary(sessionID, episodeID string) bool {
+	if sessionID == "" {
 		return false
 	}
-	enrichmentAdoptionMu.Lock()
-	defer enrichmentAdoptionMu.Unlock()
-	st, ok := m.enrichmentAdoption.Load(sessionID)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	st, ok := p.adoption.Load(sessionID)
 	if ok && st.discretionaryUsed {
 		return false
 	}
-	m.enrichmentAdoption.Store(sessionID, enrichmentAdoptionState{
+	p.adoption.Store(sessionID, enrichmentAdoptionState{
 		episodeID:         episodeID,
 		discretionaryUsed: true,
 	})
 	return true
 }
 
-// stageAndMaybeAdoptEnrichment durably stages completed valid enrichment and
-// promotes it immediately only on cold open (no active rendered prefix) or as
-// the single discretionary adoption permitted for one valid episode without an
-// intervening required break. Otherwise the staged candidate waits durably for
-// the next eligible boundary (necessary cut, cold open, or restart rebuild).
-func stageAndMaybeAdoptEnrichment(ctx context.Context, m *Service, info compaction.SessionInfo, snapshot store.CompactionView, view *store.CompactionView, chunkRevision int64) error {
+// stage durably stages completed valid enrichment and promotes it
+// immediately only on cold open (no active rendered prefix) or as the single
+// discretionary adoption permitted for one valid episode without an
+// intervening required break. Otherwise the staged candidate waits durably
+// for the next eligible boundary (necessary cut, cold open, or restart rebuild).
+func (p *pendingEnrichment) stage(ctx context.Context, st Compaction, coldOpen bool, info compaction.SessionInfo, snapshot store.CompactionView, view *store.CompactionView, chunkRevision int64) error {
 	episodeID := compactionEpisodeID(snapshot.Generation, snapshot.CoveredThroughOrd, snapshot.CoveredThroughID, snapshot.SourceSeq)
 	candidate := store.PendingCompactionEnrichment{
 		SourceGeneration:  snapshot.Generation,
@@ -106,49 +115,45 @@ func stageAndMaybeAdoptEnrichment(ctx context.Context, m *Service, info compacti
 		TokensBefore:      view.TokensBefore,
 		TokensAfter:       view.TokensAfter,
 	}
-	staged, err := m.compactionStore.StagePendingCompactionEnrichment(ctx, info.ID, candidate)
+	staged, err := st.StagePendingCompactionEnrichment(ctx, info.ID, candidate)
 	if err != nil {
 		return err
 	}
 	if !staged {
 		return synthesisStale
 	}
-	// Cold open (no active rendered prefix) adopts immediately without spending
-	// the discretionary budget; an active rendered prefix allows at most one
-	// discretionary adoption until the next required break.
-	if !m.cutoffs.hasSession(info.ID) {
-		_, err := m.compactionStore.PromotePendingCompactionEnrichment(ctx, info.ID, candidate)
-		return err
-	}
-	if claimDiscretionaryAdoption(m, info.ID, episodeID) {
-		_, err := m.compactionStore.PromotePendingCompactionEnrichment(ctx, info.ID, candidate)
+	// Cold open adopts without spending the discretionary budget; an active
+	// rendered prefix allows at most one discretionary adoption until the
+	// next required break.
+	if coldOpen || p.claimDiscretionary(info.ID, episodeID) {
+		_, err := st.PromotePendingCompactionEnrichment(ctx, info.ID, candidate)
 		return err
 	}
 	return nil
 }
 
-// adoptPendingEnrichment validates and atomically promotes any staged
-// enrichment when an eligible boundary is reached. Invalid or superseded
-// candidates are discarded transactionally inside the store.
-func adoptPendingEnrichment(ctx context.Context, m *Service, sess *api.Session, boundary enrichmentBoundary) (*store.CompactionView, bool, error) {
-	if m == nil || m.compactionStore == nil || sess == nil {
+// adopt validates and atomically promotes any staged enrichment when an
+// eligible boundary is reached. Invalid or superseded candidates are
+// discarded transactionally inside the store.
+func (p *pendingEnrichment) adopt(ctx context.Context, st Compaction, sess *api.Session, boundary enrichmentBoundary) (*store.CompactionView, bool, error) {
+	if st == nil || sess == nil {
 		return nil, false, nil
 	}
 	if boundary == enrichmentBoundaryColdOpen || boundary == enrichmentBoundaryNecessaryCut {
-		resetDiscretionaryAdoption(m, sess.ID)
+		p.forget(sess.ID)
 	}
-	pending, ok, err := m.compactionStore.GetPendingCompactionEnrichment(ctx, sess.ID)
+	pending, ok, err := st.GetPendingCompactionEnrichment(ctx, sess.ID)
 	if err != nil || !ok || pending == nil {
 		return nil, false, err
 	}
-	if boundary == enrichmentBoundaryDiscretionary && !claimDiscretionaryAdoption(m, sess.ID, pending.EpisodeID) {
+	if boundary == enrichmentBoundaryDiscretionary && !p.claimDiscretionary(sess.ID, pending.EpisodeID) {
 		return nil, false, nil
 	}
-	promoted, err := m.compactionStore.PromotePendingCompactionEnrichment(ctx, sess.ID, *pending)
+	promoted, err := st.PromotePendingCompactionEnrichment(ctx, sess.ID, *pending)
 	if err != nil || !promoted {
 		return nil, false, err
 	}
-	view, hasView, err := m.compactionStore.GetCompactionView(ctx, sess.ID)
+	view, hasView, err := st.GetCompactionView(ctx, sess.ID)
 	if err != nil || !hasView || view == nil {
 		return nil, false, err
 	}

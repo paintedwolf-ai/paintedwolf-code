@@ -66,7 +66,7 @@ func (m *Service) runSynthesis(ctx context.Context, token lifecycle.Turn, sc *co
 	calls := 0
 	var err error
 	defer func() { logSynthesisOutcome(ctx, info.ID, snapshot.Generation, source, calls, err) }()
-	chunkRevision, revErr := nextEnrichmentRevision(ctx, m, info.ID)
+	chunkRevision, revErr := m.enrichment.nextRevision(ctx, m.compactionStore, info.ID)
 	if revErr != nil {
 		err = revErr
 		return
@@ -156,7 +156,7 @@ func (m *Service) publishSynthesisWithRevision(ctx context.Context, info compact
 	if err := fitSynthesisProjection(ctx, info, view, enriched); err != nil {
 		return err
 	}
-	return stageAndMaybeAdoptEnrichment(ctx, m, info, snapshot, view, chunkRevision)
+	return m.enrichment.stage(ctx, m.compactionStore, !m.cutoffs.hasSession(info.ID), info, snapshot, view, chunkRevision)
 }
 
 // fitSynthesisProjection builds the replacement on a detached view.

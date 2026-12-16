@@ -742,7 +742,7 @@ func TestReadHistorySnapshotIsBoundedForLongSessions(t *testing.T) {
 
 	// Pure append ord 351 -> bounded snapshot of 65 validates pure append with ONLY ord 351.
 	testutil.FailErr(t, "append ord 351", st.Transcript.AppendMessages(ctx, sess.ID, api.Message{ID: "long-351", Role: api.MessageRoleUser, Content: "new tail row"}))
-	snapAfter, err := reader.ReadHistorySnapshot(ctx, sess.ID, 65)
+	snapAfter, err := st.Compaction.ReadHistorySnapshot(ctx, sess.ID, 65)
 	testutil.FailErr(t, "read bounded snapshot after append", err)
 	dec, err := ValidateHistoryContinuityFromSnapshot(&prior, snapAfter, "recall=true", t0.Add(time.Minute), 5*time.Minute)
 	testutil.FailErr(t, "validate bounded pure append", err)
@@ -792,7 +792,7 @@ func TestInterleavedProjectionsAndFailedRenderDoNotRegressOrLeakReceipts(t *test
 		)
 		snapMid := readStoreSnapshot(t, st, sess.ID)
 		// Evaluate mid before newer commits (simulating an in-flight concurrent reader).
-		authority := renderingAuthorityKey(ctx, svc, sess, cfg)
+		authority := svc.renderingAuthorityKey(ctx, sess, cfg)
 		evalMidInFlight, err := svc.continuity.evaluate(sess.ID, snapMid, authority, time.Now().UTC())
 		testutil.FailErr(t, "evaluate mid snapshot", err)
 
