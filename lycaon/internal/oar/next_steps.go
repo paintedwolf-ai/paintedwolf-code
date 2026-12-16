@@ -152,7 +152,7 @@ func (l *Loader) validateNextStep(step NextStep, known map[string]bool, selector
 	if err := l.checkWhen(step.When); err != nil {
 		return fmt.Errorf("%s: when: %w", where, err)
 	}
-	names, err := nextStepRefs(step)
+	names, err := step.FactReferences()
 	if err != nil {
 		return fmt.Errorf("%s: %w", where, err)
 	}
@@ -283,10 +283,6 @@ func nativeProgramKnown(name string) bool {
 // FactReferences returns the facts used by this step's condition,
 // messages, commands, and arguments.
 func (step NextStep) FactReferences() ([]string, error) {
-	return nextStepRefs(step)
-}
-
-func nextStepRefs(step NextStep) ([]string, error) {
 	var refs []string
 	if when := strings.TrimSpace(step.When); when != "" {
 		names, err := oarcore.ConditionReferences(when)
@@ -380,7 +376,7 @@ type ResolvedSteps struct {
 func assembleNextStepFacts(prefix string, steps []NextStep, gc *GuardContext, failed map[string]error) {
 	for i, step := range steps {
 		branch := fmt.Sprintf("%s[%d]", prefix, i)
-		refs, err := nextStepRefs(step)
+		refs, err := step.FactReferences()
 		if err == nil {
 			err = AssembleFacts(gc, refs)
 		}

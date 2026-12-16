@@ -230,11 +230,13 @@ func summarizeRunConditionDetail(detail map[string]any, scheduledFor time.Time) 
 		return "file_change:" + p
 	case "manual":
 		return "run_now"
-	default:
+	case "timer", nil, "":
 		if s, ok := detail["scheduled_for"].(string); ok && s != "" {
 			return "timer:" + s
 		}
 		return "timer:" + scheduledFor.UTC().Format(time.RFC3339)
+	default:
+		return fmt.Sprintf("unknown:%v", detail["kind"])
 	}
 }
 
@@ -417,7 +419,7 @@ func settleStandingRunByID(ctx context.Context, e *StandingEngine, runID, sessio
 					return err
 				}
 			}
-			if isAtOnlyStandingWatch(sw.Conditions) {
+			if isOneShotStandingWatch(sw.Conditions) {
 				if next, _ := PreviewStandingSchedule(sw.Conditions, sw.TimeZone, sw.IntervalAnchor, now, 1); len(next) == 0 {
 					completedOneShot, nextRev = true, nextRev+1
 					if _, err := tx.ExecContext(ctx, `UPDATE watch_registrations SET state = 'completed', state_reason = NULL, ended_at = ?, revision = ?, updated_at = ? WHERE watch_id = ?`, nowStr, nextRev, nowStr, sw.WatchID); err != nil {
@@ -468,7 +470,7 @@ func (e *StandingEngine) NotifySessionClosedOrDeleted(ctx context.Context, sessi
 	sessionID = strings.TrimSpace(sessionID)
 	_ = e.SettleRun(ctx, sessionID, RunCanceled)
 	rows, err := e.store.db.QueryContext(ctx,
-		chatStandingWatchesSQL, sessionID)
+		chatStandingWatchesSQL, string(api.StandingWatchTargetKindExistingChat), sessionID)
 	if err != nil {
 		return err
 	}
@@ -770,12 +772,12 @@ func hasStandingTimer(conds []awaitstore.Condition) bool {
 	return anyCondition(conds, watchkind.IsScheduled)
 }
 
-func isAtOnlyStandingWatch(conds []awaitstore.Condition) bool {
+func isOneShotStandingWatch(conds []awaitstore.Condition) bool {
 	if len(conds) == 0 {
 		return false
 	}
 	for _, c := range conds {
-		if c.Kind != "timer" || strings.TrimSpace(c.At) == "" {
+		if !isTerminalCondition(c) {
 			return false
 		}
 	}

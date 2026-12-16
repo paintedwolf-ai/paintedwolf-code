@@ -14,8 +14,8 @@ func TestFP02RootNotAttachedPolicyBranchesOnAddressInCommand(t *testing.T) {
 	ensureCatalog(t)
 	loader, err := NewLoader(schemaDir(t))
 	testutil.FailErr(t, "NewLoader", err)
-	rs, err := loader.LoadDir(hintsDir(t))
-	testutil.FailErr(t, "LoadDir", err)
+	rs, err := loader.LoadEffectivePolicy()
+	testutil.FailErr(t, "LoadEffectivePolicy", err)
 
 	pipeline := NewGuardPipeline(rs, loader, NewCounterStore())
 	pipeline.EnableAnchor(AnchorToolRejected)

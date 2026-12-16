@@ -28,9 +28,9 @@ func TestSocketResolutionGroupMatchesSocketResolveReject(t *testing.T) {
 			expected = policycode.SandboxSocketPathRefused
 		}
 		err := fmt.Errorf("inspect socket: %w", &confine.SocketResolveError{Code: code, Path: "/run/service.sock"})
-		reject := capabilityrequest.SocketPathReject("/run/service.sock", err)
+		reject := capabilityrequest.SocketResolveReject(err)
 		if reject == nil || reject.Code != expected {
-			t.Fatalf("SocketPathReject(%q) = %+v, want %q", code, reject, expected)
+			t.Fatalf("SocketResolveReject(%q) = %+v, want %q", code, reject, expected)
 		}
 	}
 }

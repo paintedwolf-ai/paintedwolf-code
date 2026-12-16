@@ -1,3 +1,4 @@
+import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import { editorHistory } from "../../components/source/editor/editor-history.ts";
 import { Annotation, Prec, Transaction, type ChangeSpec, type Extension } from "@codemirror/state";
 import { EditorView, ViewPlugin, keymap } from "@codemirror/view";

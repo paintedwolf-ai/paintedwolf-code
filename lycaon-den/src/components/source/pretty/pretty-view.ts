@@ -1,3 +1,4 @@
+import { TAURI_PLATFORM } from "../../../../shared/shell-vocabulary.generated.ts";
 import {
   EditorSelection,
   type EditorState,

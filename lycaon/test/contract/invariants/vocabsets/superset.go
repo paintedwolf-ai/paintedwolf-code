@@ -24,16 +24,6 @@ var paddedVocabExemptions = []invariants.Exemption{
 	},
 	{
 		Key: copyIdentity(
-			"lycaon/internal/coordinator/batch/wire_phase_map.go",
-			"=hostToWirePhase",
-			"map",
-			"CoordinatorBatchPhase",
-			[]string{"closed", "dispatch", "integrate", "pre_dispatch", "synthesize"},
-		),
-		Reason: "Maps host scaffold phases including non-wire pre_dispatch to empty wire string while excluding unknown phases.",
-	},
-	{
-		Key: copyIdentity(
 			"lycaon/internal/await/outcome.go",
 			"=outcomeFailed",
 			"map",

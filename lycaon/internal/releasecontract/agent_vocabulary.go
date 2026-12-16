@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"sort"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
@@ -118,7 +120,9 @@ func checkAgentVocabulary(ctx context.Context, release releaseSource, current re
 	if err := checkContractIdentities(retired.ContentContracts, beforePublic["tools"], afterPublic["tools"], retired.Vocabularies["tools"]); err != nil {
 		return err
 	}
-	for _, kind := range []string{"tools", "workflow_terms", "anchors", "themes", "theme_keys", "virtual_roots"} {
+	kinds := maps.Clone(beforePublic)
+	maps.Copy(kinds, afterPublic)
+	for _, kind := range slices.Sorted(maps.Keys(kinds)) {
 		if err := checkVocabulary(kind, beforePublic[kind], afterPublic[kind], retired.Vocabularies[kind], nil); err != nil {
 			return err
 		}

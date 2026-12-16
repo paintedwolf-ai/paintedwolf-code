@@ -312,7 +312,9 @@ const (
 	// blueprint still a draft. BlueprintTranscriptStatus says whether that was the
 	// human answering no or the run being superseded.
 	BlueprintCardPhaseRejected BlueprintCardPhase = "rejected"
-	BlueprintCardPhaseUnknown  BlueprintCardPhase = "unknown"
+	// BlueprintCardPhaseUnknown is a run on a phase that declares no role the
+	// card can show.
+	BlueprintCardPhaseUnknown BlueprintCardPhase = "unknown"
 )
 
 // PromptCacheTier names the stable boundary a prompt-cache breakpoint closes.

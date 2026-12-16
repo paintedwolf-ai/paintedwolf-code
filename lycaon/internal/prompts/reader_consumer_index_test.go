@@ -74,7 +74,7 @@ func TestResolveReferenceAndIndexReaderFactConsumers(t *testing.T) {
 	if idx1.HasDeclaredScalar("unrelated_local_var") {
 		t.Fatal("unrelated_local_var unexpectedly marked as declared Reader scalar")
 	}
-	if len(idx1.Families[ReaderFamilyProfileHas.Pattern]) == 0 {
+	if len(idx1.ConsumersForFamily(ReaderFamilyProfileHas.Pattern)) == 0 {
 		t.Fatal("expected shipped template consumers for profile_has_{tool}")
 	}
 

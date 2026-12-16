@@ -669,7 +669,7 @@ func TestCompatibilityOnlyFactsCannotSupplyControlDecisions(t *testing.T) {
 		key := NewFactKey[string](tc.full, oarcore.TypeString)
 		for _, sym := range []string{SessionSourceSymbol, InvocationSourceSymbol, CredentialSourceSymbol} {
 			sp, srcErr := pub.forSource(sym)
-			testutil.FailErr(t, "ForSource "+sym, srcErr)
+			testutil.FailErr(t, "forSource "+sym, srcErr)
 			if err := PublishFact(sp, key, "7"); err == nil {
 				t.Fatalf("authoritative source %s unexpectedly published compatibility-only fact %s", sym, tc.full)
 			}

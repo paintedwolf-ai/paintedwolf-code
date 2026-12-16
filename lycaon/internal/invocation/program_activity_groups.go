@@ -194,7 +194,7 @@ func composeActivityGroupsWith(declared activityDeclarations, groups []activityG
 		launched[i] = launch
 		// The job is named by the first process it runs.
 		if _, named := subjects[launch]; !named && primary[i] && g.rule.phase == api.CommandActivityPhaseExecute {
-			if subject := activitySubjectForRule(g.input, rule); subject != "" {
+			if subject := activitySubjectForRule(g.input, g.rule); subject != "" {
 				subjects[launch] = subject
 			}
 			if target := activityProcessTarget(g.input); target != "" {

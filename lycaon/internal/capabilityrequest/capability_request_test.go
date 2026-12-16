@@ -102,7 +102,7 @@ func TestSocketResolutionEvidenceDoesNotInventDetails(t *testing.T) {
 	}
 	err := errors.New("stat failed")
 	reject := capabilityrequest.SocketResolveReject(err)
-	if reject == nil || reject.Code != policycode.SandboxSocketPathRefused || len(reject.Data) != 1 || reject.Data["reason"] != err.Error() {
+	if reject == nil || reject.Code != policycode.SandboxSocketPathRefused || !reject.BeforeEffect || !reject.ArgumentValidation || len(reject.Data) != 1 || reject.Data["reason"] != err.Error() {
 		t.Fatalf("unstructured failure lost its reason or gained a path: %+v", reject)
 	}
 }

@@ -183,9 +183,9 @@ func nextStepsRefs(steps []NextStep) ([]string, error) {
 	var walk func(items []NextStep) error
 	walk = func(items []NextStep) error {
 		for _, step := range items {
-			// nextStepRefs captures When facts plus Say, Otherwise, Program, Probe,
+			// FactReferences captures When facts plus Say, Otherwise, Program, Probe,
 			// Args, and Pick fact dependencies using the runtime checker's semantics.
-			stepRefs, err := nextStepRefs(step)
+			stepRefs, err := step.FactReferences()
 			if err != nil {
 				return err
 			}

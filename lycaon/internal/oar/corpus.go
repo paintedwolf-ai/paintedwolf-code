@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -384,7 +383,7 @@ func fixtureDeclaration(host *EngineDeclaration, in FixtureInput) (*EngineDeclar
 	}
 	decl := &EngineDeclaration{
 		Host:               "fixture",
-		Profiles:           slices.Sorted(maps.Keys(oarcore.StandardProfiles())),
+		Profiles:           StandardProfiles(),
 		Window:             16,
 		Detectors:          oarcore.ReservedDetectors(),
 		ExpressionNodesMax: 256,

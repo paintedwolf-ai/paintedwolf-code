@@ -100,12 +100,7 @@ func redactionSourcesMatchTheWire(r *invariants.Run) {
 
 // Both scanner pickers use the slot order in ScanCategory.
 func scannerSlotsMatchGo(r *invariants.Run) {
-	var doc struct {
-		Values []struct {
-			ID     string   `yaml:"id"`
-			Groups []string `yaml:"groups"`
-		} `yaml:"values"`
-	}
+	var doc groupedVocabDecl
 	must(r, "decode scanner categories", yaml.Unmarshal(r.Bytes(scannerSlotsPath), &doc))
 	var slots []string
 	for _, value := range doc.Values {

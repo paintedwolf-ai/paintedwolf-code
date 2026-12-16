@@ -176,10 +176,7 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 	if tr.ReviewDetails != nil {
 		gc.ReviewObservation = tr.ReviewDetails
 	}
-	if code == policycode.FindingUngrounded && tr.FindingBreakerBlocked {
-		gc.Grounding.GroundingEscalated = true
-	}
-	// [OAR-FACT-10] A handler or host-state failure is not an argument check.
+	// Only argument validation failures inform the next invocation.
 	if tr.ArgumentValidation {
 		gc.Invocation.ArgValidationErrors = AppendUnique(gc.Invocation.ArgValidationErrors, code.String())
 		gc.Invocation.ArgValidationReason, _ = tr.Data["reason"].(string)

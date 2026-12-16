@@ -177,8 +177,8 @@ func TestIndexEffectiveConsumersIndexesStockCatalogDeterministically(t *testing.
 
 	bindings, err := HostBindings(decl)
 	testutil.FailErr(t, "HostBindings", err)
-	if bindings.Environment() == nil || len(bindings.anchors) == 0 {
-		t.Fatal("expected populated BindingSet Environment() and anchors")
+	if bindings.Environment() == nil || len(bindings.Anchors()) == 0 {
+		t.Fatal("expected populated BindingSet Environment() and Anchors()")
 	}
 	if len(bindings.FactBindings("paintedwolf.anchor")) == 0 {
 		t.Fatal("expected FactBindings for paintedwolf.anchor")
