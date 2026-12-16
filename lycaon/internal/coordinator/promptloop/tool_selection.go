@@ -52,32 +52,31 @@ func trimCoordinatorToolMetasForPlan(selection offerSelection, plan toolsurface.
 		if !plan.Immediate(meta.Name) {
 			continue
 		}
-		input := meta
-		var schema modelcall.ToolAuthority
-		var option any
-		if meta.Name == "submit_verdict" {
-			schema, option = modelcall.ToolVerdict, verdictSchema
-			if verdictSchema != nil {
-				meta.ArgsSchema = verdictSchema
-			}
-		}
-		outMeta := tools.ProjectProviderToolMeta(meta)
-		switch meta.Name {
-		case "task":
-			if taskAllowlist != nil && len(taskAllowlist) == 0 {
-				continue
-			}
-			schema, option = modelcall.ToolSpawnScope, taskAllowlist
-			outMeta = guard.ApplySpawnAllowlistSchema(outMeta, taskAllowlist)
-		case "instruct_worker":
-			schema, option = modelcall.ToolSpawnScope, taskAllowlist
-			outMeta = guard.ApplySpawnAllowlistSchema(outMeta, taskAllowlist)
-		case "command":
-			schema, option = modelcall.ToolProgress, plan.Immediate(progress.AuthoringToolID)
-			outMeta = projectCoordinatorCommandProgress(outMeta, plan)
-		}
-		selection.offer(input, outMeta, schema, option)
+		outMeta, schema, option := projectCoordinatorOffer(plan, meta, taskAllowlist, verdictSchema)
+		selection.offer(meta, outMeta, schema, option)
 		out = append(out, outMeta)
 	}
 	return out
+}
+
+// Immediate and deferred offers share the same schema authority.
+func projectCoordinatorOffer(plan toolsurface.Plan, meta tools.ToolMeta, taskAllowlist []string, verdictSchema map[string]any) (tools.ToolMeta, modelcall.ToolAuthority, any) {
+	var schema modelcall.ToolAuthority
+	var option any
+	if meta.Name == "submit_verdict" {
+		schema, option = modelcall.ToolVerdict, verdictSchema
+		if verdictSchema != nil {
+			meta.ArgsSchema = verdictSchema
+		}
+	}
+	outMeta := tools.ProjectProviderToolMeta(meta)
+	switch meta.Name {
+	case "task", "instruct_worker":
+		schema, option = modelcall.ToolSpawnScope, taskAllowlist
+		outMeta = guard.ApplySpawnAllowlistSchema(outMeta, taskAllowlist)
+	case "command":
+		schema, option = modelcall.ToolProgress, plan.Immediate(progress.AuthoringToolID)
+		outMeta = projectCoordinatorCommandProgress(outMeta, plan)
+	}
+	return outMeta, schema, option
 }

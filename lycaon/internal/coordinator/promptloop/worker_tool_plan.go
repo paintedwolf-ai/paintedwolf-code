@@ -197,8 +197,8 @@ func (l *promptContext) coordinatorToolsForTurn(
 		}
 		all = ProjectAskToolMetas(all)
 	}
-	plan = filterToolPlanForPermitted(plan, all, taskAllowlist, selection.decisions)
 	selection.withhold(plan, all)
+	plan = filterToolPlanForPermitted(plan, all, taskAllowlist, selection.decisions)
 	verdict := phaseVerdictSchema(frame)
 	out.Metas, out.Plan = l.orderOffered(sess, trimCoordinatorToolMetasForPlan(selection, plan, all, taskAllowlist, verdict), floor), plan
 	out.DeferredSchemas = deferredToolSchemas(plan, all, taskAllowlist, true, verdict)
@@ -221,22 +221,11 @@ func deferredToolSchemas(plan toolsurface.Plan, all []tools.ToolMeta, taskAllowl
 		if !plan.Deferred(meta.Name) {
 			continue
 		}
-		if meta.Name == "submit_verdict" && verdict != nil {
-			meta.ArgsSchema = verdict
-		}
-		proj := tools.ProjectProviderToolMeta(meta)
+		var proj tools.ToolMeta
 		if coordinator {
-			switch meta.Name {
-			case "task":
-				if taskAllowlist != nil && len(taskAllowlist) == 0 {
-					continue
-				}
-				proj = guard.ApplySpawnAllowlistSchema(proj, taskAllowlist)
-			case "instruct_worker":
-				proj = guard.ApplySpawnAllowlistSchema(proj, taskAllowlist)
-			case "command":
-				proj = projectCoordinatorCommandProgress(proj, plan)
-			}
+			proj, _, _ = projectCoordinatorOffer(plan, meta, taskAllowlist, verdict)
+		} else {
+			proj = tools.ProjectProviderToolMeta(meta)
 		}
 		if proj.ArgsSchema != nil {
 			out[meta.Name] = jsonvalue.CloneMap(proj.ArgsSchema)
@@ -272,6 +261,7 @@ func filterToolPlanForPermitted(plan toolsurface.Plan, all []tools.ToolMeta, tas
 		}
 	}
 	if taskAllowlist != nil && len(taskAllowlist) == 0 {
+		decisions.Withhold("task", modelcall.ToolSpawnScope)
 		plan = plan.Without("task")
 	}
 	return plan
