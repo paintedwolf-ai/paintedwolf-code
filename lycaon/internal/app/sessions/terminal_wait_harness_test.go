@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -186,7 +187,11 @@ func (h *terminalWaitHarness) newLoopEngine() *loopwake.LoopEngine {
 	loop := loopwake.NewLoopEngine()
 	loop.SetDeps(loopwake.LoopDeps{
 		GetSession: h.storage.Sessions.Get,
-		Limits:     func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		// The host's reading for a session with no worker runtime.
+		ParentWorkerReading: func(ctx context.Context, s *api.Session) (workeroutcomes.ParentReading, error) {
+			return workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{ProjectID: s.ProjectID, CoordinatorSessionID: s.ID})
+		},
+		Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		PublishWaitLease: func(context.Context, string, loopwake.WaitLease) {
 			h.parkCalls.Add(1)
 		},

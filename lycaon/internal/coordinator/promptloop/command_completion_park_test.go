@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -46,7 +47,11 @@ func TestPromptLoopCommandUntilCompleteParksWithZeroIntermediateModelDispatches(
 	wakes := loopwake.NewLoopEngine()
 	resumed := make(chan loopwake.WaitDelivery, 1)
 	wakes.SetDeps(loopwake.LoopDeps{
-		GetSession:         storage.Sessions.Get,
+		GetSession: storage.Sessions.Get,
+		// The host's reading for a session with no worker runtime.
+		ParentWorkerReading: func(ctx context.Context, s *api.Session) (workeroutcomes.ParentReading, error) {
+			return workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{ProjectID: s.ProjectID, CoordinatorSessionID: s.ID})
+		},
 		HostWakeActionable: func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason { return "" },
 		RunWaitResume: func(_ context.Context, _ string, delivery loopwake.WaitDelivery) (*promptresult.Result, error) {
 			if err := delivery.Admitted(); err != nil {
