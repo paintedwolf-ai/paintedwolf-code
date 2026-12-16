@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
-	"github.com/lycaon/lycaon/internal/llm/providerwire"
 )
 
 const (
@@ -14,6 +13,11 @@ const (
 	AnthropicLookbackLimit = 20
 	// AnthropicMaxSlots is the maximum cache breakpoints per direct Claude request.
 	AnthropicMaxSlots = 4
+	// BedrockMaxCheckpoints is the maximum cache checkpoints per Converse request.
+	BedrockMaxCheckpoints = 4
+	// OpenAIMaxBreakpoints is the maximum explicit prompt cache breakpoints per
+	// OpenAI-compatible request.
+	OpenAIMaxBreakpoints = 3
 )
 
 // ResolvedProfile combines the catalog PromptCachePolicy (after ForModel),
@@ -122,7 +126,7 @@ func resolveBedrock(p *ResolvedProfile, effective providerprofile.PromptCachePol
 		p.Lookup = LookupExplicitExact
 		p.LookbackLimit = 0
 		p.CollapseLikeToolRuns = false
-		p.MaxSlots = providerwire.BedrockCacheCheckpointLimit
+		p.MaxSlots = BedrockMaxCheckpoints
 		// Bedrock Nova supports system and messages checkpoints (not toolConfig).
 		p.LegalLocations = []MarkerLocation{LocationSystem, LocationMessages}
 		p.TTL = TTLRules{
@@ -141,13 +145,11 @@ func resolveBedrock(p *ResolvedProfile, effective providerprofile.PromptCachePol
 		p.Lookup = LookupExplicitLookback
 		p.LookbackLimit = AnthropicLookbackLimit
 		p.CollapseLikeToolRuns = true
-		p.MaxSlots = providerwire.BedrockCacheCheckpointLimit
+		p.MaxSlots = BedrockMaxCheckpoints
 		p.LegalLocations = []MarkerLocation{LocationTools, LocationSystem, LocationMessages}
 		p.DisallowThinkingMarker = true
 		allowed := []time.Duration{5 * time.Minute, time.Hour}
-		if effective.Lifetime.Standing.Duration() == 5*time.Minute && effective.Lifetime.History.Duration() == 5*time.Minute {
-			allowed = []time.Duration{5 * time.Minute}
-		} else if isBedrock5mOnlyClaude(id) {
+		if isBedrock5mOnlyClaude(id) {
 			allowed = []time.Duration{5 * time.Minute}
 		}
 		p.TTL = TTLRules{
@@ -175,7 +177,7 @@ func resolveOpenAI(p *ResolvedProfile, effective providerprofile.PromptCachePoli
 	case providerprofile.PromptCacheAutomaticPrefix, providerprofile.PromptCacheExplicitBreakpoints:
 		p.Lookup = LookupAutomaticPrefix
 		if effective.Marker != providerprofile.PromptCacheMarkerNone {
-			p.MaxSlots = providerwire.OpenAIExplicitBreakpointLimit
+			p.MaxSlots = OpenAIMaxBreakpoints
 			p.LegalLocations = []MarkerLocation{LocationSystem, LocationMessages}
 		}
 	}

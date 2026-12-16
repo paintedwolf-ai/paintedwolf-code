@@ -6,7 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 )
 
-// BuildAllowanceMatrix constructs the complete independent PC03 manifest
+// BuildAllowanceMatrix constructs the complete independent manifest
 // across all 4 workloads × 6 window cells (24 cells). Every size bound comes
 // from shipped YAML configs and route residual capacity — never from candidate
 // serializers or measured candidate output.
@@ -33,7 +33,6 @@ func buildCellManifest(cfg ConfigBudgetSnapshot, w WorkloadScript, cell WindowCe
 		SendInventory:  inventory,
 		SplitGroups:    buildSplitGroups(),
 		LocalSummarize: buildLocalSummarizeExpectation(cfg, w),
-		Assumptions:    defaultUnresolvedAssumptions(),
 	}
 }
 
@@ -148,30 +147,5 @@ func buildLocalSummarizeExpectation(cfg ConfigBudgetSnapshot, w WorkloadScript) 
 		ProviderSendCount:       0, // Local structural summarizer never emits a provider send.
 		ModelVisiblePayloadMax:  cfg.SummarizeWireBudgetTokens,
 		PreservesRecallPointers: true,
-	}
-}
-
-func defaultUnresolvedAssumptions() []UnresolvedAssumption {
-	return []UnresolvedAssumption{
-		{
-			ID:          "PC01-wire-attempt-provenance",
-			Dependency:  "PC01",
-			Description: "Per-attempt wire capture and source-range side table reconciling 1 serialization to N physical HTTP attempts (including inner retries and pre-send refusals) will bind into this manifest once PC01 merges.",
-		},
-		{
-			ID:          "PC02-calibrated-cache-simulator",
-			Dependency:  "PC02",
-			Description: "Reference cumulative base-input-equivalent cost scoring (direct Claude 5m/1h write/read tiers and automatic prefix route) awaits PC02's calibrated cache simulator.",
-		},
-		{
-			ID:          "PC03-loopback-fake-wiring",
-			Dependency:  "PC01+PC02",
-			Description: "Loopback fake endpoint transport, ManualClock wiring, and negative route-isolation fixture will execute these 4 workloads × 6 window cells once PC01 and PC02 land.",
-		},
-		{
-			ID:          "PC08-cache-refresh-producer",
-			Dependency:  "PC08",
-			Description: "SessionProducerKind ProducerRefresh is registered and classified now; live refresh dispatch and refresh-vs-no-refresh savings assertions activate when optional cache refresh lands.",
-		},
 	}
 }

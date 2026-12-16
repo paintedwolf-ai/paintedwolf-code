@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
-	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 	sim "github.com/lycaon/lycaon/test/promptcachesim"
@@ -33,6 +32,9 @@ func TestCatalogAdapterWireGrammarParity(t *testing.T) {
 				parsed, prof, hdr := parseCatalogAdapterRequest(t, entry.Kind, entry.ID, basePolicy, mc, req)
 				if len(parsed.Violations) != 0 {
 					t.Fatalf("wire violations for %s/%s: %+v", entry.ID, mc.model, parsed.Violations)
+				}
+				if parsed.TopLevelMarker != nil {
+					t.Fatalf("request-level cache marker for %s/%s: %+v", entry.ID, mc.model, parsed.TopLevelMarker)
 				}
 				assertResolvedWireContracts(t, entry.Kind, mc, sessionID, prof, parsed, hdr)
 			})
@@ -113,8 +115,8 @@ func assertResolvedWireContracts(t *testing.T, kind string, mc modelCase, sessio
 			}
 		}
 	default:
-		if len(parsed.Markers) != 0 || parsed.TopLevelMarker != nil {
-			t.Fatalf("marker-free route emitted markers=%+v top=%+v", parsed.Markers, parsed.TopLevelMarker)
+		if len(parsed.Markers) != 0 {
+			t.Fatalf("marker-free route emitted markers=%+v", parsed.Markers)
 		}
 	}
 }
@@ -205,8 +207,8 @@ func TestAdapterSlotLimitsAndBedrockHTTPSerialization(t *testing.T) {
 		req := manyBreakpoints
 		req.Model = "claude-sonnet-4-5"
 		parsed, _, _ := parseCatalogAdapterRequest(t, "anthropic", "anthropic", pol, modelCase{model: req.Model}, req)
-		if len(parsed.Violations) != 0 || len(parsed.Markers) != providerwire.AnthropicExplicitBreakpointLimit {
-			t.Fatalf("markers=%d violations=%+v, want %d markers and 0 violations", len(parsed.Markers), parsed.Violations, providerwire.AnthropicExplicitBreakpointLimit)
+		if len(parsed.Violations) != 0 || len(parsed.Markers) != sim.AnthropicMaxSlots {
+			t.Fatalf("markers=%d violations=%+v, want %d markers and 0 violations", len(parsed.Markers), parsed.Violations, sim.AnthropicMaxSlots)
 		}
 	})
 
@@ -217,8 +219,8 @@ func TestAdapterSlotLimitsAndBedrockHTTPSerialization(t *testing.T) {
 			req := manyBreakpoints
 			req.Model = model
 			parsed, _, _ := parseCatalogAdapterRequest(t, "bedrock", "bedrock", pol, modelCase{model: model}, req)
-			if len(parsed.Violations) != 0 || len(parsed.Markers) != providerwire.BedrockCacheCheckpointLimit {
-				t.Fatalf("%s markers=%d violations=%+v, want %d markers and 0 violations", model, len(parsed.Markers), parsed.Violations, providerwire.BedrockCacheCheckpointLimit)
+			if len(parsed.Violations) != 0 || len(parsed.Markers) != sim.BedrockMaxCheckpoints {
+				t.Fatalf("%s markers=%d violations=%+v, want %d markers and 0 violations", model, len(parsed.Markers), parsed.Violations, sim.BedrockMaxCheckpoints)
 			}
 		}
 	})
@@ -235,8 +237,8 @@ func TestAdapterSlotLimitsAndBedrockHTTPSerialization(t *testing.T) {
 			req := manyBreakpoints
 			req.Model = tc.model
 			parsed, _, _ := parseCatalogAdapterRequest(t, tc.kind, tc.kind, pol, modelCase{model: tc.model}, req)
-			if len(parsed.Violations) != 0 || len(parsed.Markers) != providerwire.OpenAIExplicitBreakpointLimit {
-				t.Fatalf("%s/%s markers=%d violations=%+v, want %d markers and 0 violations", tc.kind, tc.model, len(parsed.Markers), parsed.Violations, providerwire.OpenAIExplicitBreakpointLimit)
+			if len(parsed.Violations) != 0 || len(parsed.Markers) != sim.OpenAIMaxBreakpoints {
+				t.Fatalf("%s/%s markers=%d violations=%+v, want %d markers and 0 violations", tc.kind, tc.model, len(parsed.Markers), parsed.Violations, sim.OpenAIMaxBreakpoints)
 			}
 		}
 	})

@@ -3,9 +3,10 @@ package promptcache
 import (
 	"fmt"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"gopkg.in/yaml.v3"
 )
 
 // WindowSourceMode distinguishes automatic live-budget clamping from explicit
@@ -216,7 +217,7 @@ func loadConfigBudgetSnapshotFromBytes(pbBytes, compBytes, fbBytes, sumBytes []b
 }
 
 // WorkloadScript pins the canonical turns, payloads, events, and behavioral
-// outcomes for one scripted PC03 workload.
+// outcomes for one scripted workload.
 type WorkloadScript struct {
 	ID                       string
 	Description              string
@@ -291,13 +292,6 @@ type LocalSummarizeExpectation struct {
 	PreservesRecallPointers bool
 }
 
-// UnresolvedAssumption documents explicit dependencies pending PC01/PC02/PC04+.
-type UnresolvedAssumption struct {
-	ID          string
-	Dependency  string
-	Description string
-}
-
 // AllowanceManifest is the complete independent oracle for one workload/window cell.
 type AllowanceManifest struct {
 	WorkloadID     string
@@ -308,5 +302,4 @@ type AllowanceManifest struct {
 	SendInventory  []ProducerOccurrenceAllowance
 	SplitGroups    []SplitGroupSpec
 	LocalSummarize LocalSummarizeExpectation
-	Assumptions    []UnresolvedAssumption
 }

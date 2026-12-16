@@ -3,7 +3,6 @@ package promptcache
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 )
 
 // HostWorkloadCellOutcome classifies the verified execution outcome of one cell
@@ -11,9 +10,8 @@ import (
 type HostWorkloadCellOutcome string
 
 const (
-	HostCellOutcomePassedPositive         HostWorkloadCellOutcome = "passed_positive"
-	HostCellOutcomeExpectedPrePC07Refusal HostWorkloadCellOutcome = "expected_pre_pc07_refusal"
-	HostCellOutcomeFailed                 HostWorkloadCellOutcome = "failed"
+	HostCellOutcomePassedPositive HostWorkloadCellOutcome = "passed_positive"
+	HostCellOutcomeFailed         HostWorkloadCellOutcome = "failed"
 )
 
 // HostWorkloadCompletionCounts tracks observed wire completions by producer role.
@@ -40,7 +38,7 @@ type HostWorkloadRecallEvidence struct {
 }
 
 // HostWorkloadCellInventory is the structured per-cell report emitted by the
-// 48-cell host-driven workload runner and archived by PC11 qualification.
+// 48-cell host-driven workload runner and archived by prompt-cache qualification.
 type HostWorkloadCellInventory struct {
 	CellID                string                       `json:"cell_id"`
 	Workload              string                       `json:"workload"`
@@ -52,16 +50,14 @@ type HostWorkloadCellInventory struct {
 	ReachedWork           HostWorkloadReachedWork      `json:"reached_work"`
 	RecallEvidence        HostWorkloadRecallEvidence   `json:"recall_evidence"`
 	ExplicitCapProven     bool                         `json:"explicit_cap_proven"`
-	RefusalReason         string                       `json:"refusal_reason,omitempty"`
 }
 
 // Host48CellInventorySummary aggregates all 48 host-driven cell inventories.
 type Host48CellInventorySummary struct {
-	TotalCells              int                         `json:"total_cells"`
-	PassedPositive          int                         `json:"passed_positive"`
-	ExpectedPrePC07Refusals int                         `json:"expected_pre_pc07_refusals"`
-	Failed                  int                         `json:"failed"`
-	Cells                   []HostWorkloadCellInventory `json:"cells"`
+	TotalCells     int                         `json:"total_cells"`
+	PassedPositive int                         `json:"passed_positive"`
+	Failed         int                         `json:"failed"`
+	Cells          []HostWorkloadCellInventory `json:"cells"`
 }
 
 // BuildHost48CellInventorySummary summarizes per-cell inventories deterministically.
@@ -74,8 +70,6 @@ func BuildHost48CellInventorySummary(cells []HostWorkloadCellInventory) Host48Ce
 		switch c.Outcome {
 		case HostCellOutcomePassedPositive:
 			out.PassedPositive++
-		case HostCellOutcomeExpectedPrePC07Refusal:
-			out.ExpectedPrePC07Refusals++
 		default:
 			out.Failed++
 		}
@@ -84,7 +78,7 @@ func BuildHost48CellInventorySummary(cells []HostWorkloadCellInventory) Host48Ce
 }
 
 // MarshalJSONSummary encodes the inventory summary as indented JSON for logs
-// and PC11 qualification artifacts.
+// and prompt-cache qualification artifacts.
 func (s Host48CellInventorySummary) MarshalJSONSummary() (string, error) {
 	raw, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
@@ -137,37 +131,4 @@ func (s Host48CellInventorySummary) ValidateComplete48Cells(
 			len(seen), len(expected), missing)
 	}
 	return nil
-}
-
-// MergeAndValidateSharded48CellInventories loads one or more sharded
-// Host48CellInventorySummary JSON files produced by -run shards, merges all
-// cell records, and validates 48-cell completeness (unique keys, no duplicates,
-// no missing cells, zero failures). When requireAll48Positive is true (PC11
-// post-PC07 qualification), all 48 cells must have outcome passed_positive.
-func MergeAndValidateSharded48CellInventories(
-	paths []string,
-	expectedWorkloads, expectedWindowModes, expectedRoutes []string,
-	requireAll48Positive bool,
-) (Host48CellInventorySummary, error) {
-	var all []HostWorkloadCellInventory
-	for _, p := range paths {
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			return Host48CellInventorySummary{}, fmt.Errorf("read sharded inventory %q: %w", p, err)
-		}
-		var shard Host48CellInventorySummary
-		if err := json.Unmarshal(raw, &shard); err != nil {
-			return Host48CellInventorySummary{}, fmt.Errorf("decode sharded inventory %q: %w", p, err)
-		}
-		all = append(all, shard.Cells...)
-	}
-	merged := BuildHost48CellInventorySummary(all)
-	if err := merged.ValidateComplete48Cells(expectedWorkloads, expectedWindowModes, expectedRoutes); err != nil {
-		return merged, err
-	}
-	if requireAll48Positive && (merged.PassedPositive != len(expectedWorkloads)*len(expectedWindowModes)*len(expectedRoutes) || merged.ExpectedPrePC07Refusals != 0) {
-		return merged, fmt.Errorf("qualification requires all 48 cells passed_positive, got positive=%d pre_pc07_refusal=%d failed=%d",
-			merged.PassedPositive, merged.ExpectedPrePC07Refusals, merged.Failed)
-	}
-	return merged, nil
 }

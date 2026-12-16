@@ -47,7 +47,7 @@ func WindowSweepCells(cfg ConfigBudgetSnapshot) []WindowCell {
 	return cells
 }
 
-// ScriptedWorkloads returns the 4 canonical PC03 workloads.
+// ScriptedWorkloads returns the 4 canonical workloads.
 func ScriptedWorkloads() []WorkloadScript {
 	return []WorkloadScript{
 		{
