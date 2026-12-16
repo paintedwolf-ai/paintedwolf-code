@@ -659,10 +659,14 @@ func seedRefusalProgramRows(t *testing.T, storeDB db.Handle, programID, receiptI
 	// (owner_invoked = 0, nonzero status, unknown effect_certainty).
 	_, err = storeDB.ExecContext(t.Context(), `
 		INSERT INTO invocation_program_executions (id, program_id, node_id, ordinal, parent_execution_id, actor_id, scope_json, operation_id, definition_digest, arguments_representation, arguments_digest, arguments_ref, canonical, state, owner, lifecycle, owner_invoked, status_code, complete, publication_eligible, effect_certainty, started_at, settled_at)
-		VALUES (?, ?, 'node-1', ?, ?, 'actor-1', '{}', 'command', 'def-1', 'operation_arguments_v1', 'arg-ref', 'ref-ref', 'touch /etc/vr04-denied-probe', 'refused', 'processes', 'durable_job', 0, 126, 0, 0, 'unknown', ?, ?)`,
+		VALUES (?, ?, 'node-1', ?, ?, 'actor-1', '{}', 'command', 'def-1', 'operation_arguments_v1', 'arg-ref', 'ref-ref', 'touch outside/denied.txt', 'refused', 'processes', 'durable_job', 0, 126, 0, 0, 'unknown', ?, ?)`,
 		"child-refused-"+programID, programID, ordinal, "root-"+programID, now, now)
 	testutil.FailErr(t, "seed prepared uninvoked refused child", err)
 }
+
+// refusedChecker is the stored source of a program refused before its owner ran; the
+// settlement reads only the recorded refusal, never the path.
+const refusedChecker = "touch outside/denied.txt"
 
 func TestPreExecutionRefusalWithAdmittedActivityAndZeroChildrenIsUnstarted(t *testing.T) {
 	storeDB := testdbfixture.Open(t, "pre-exec-refusal.db")
@@ -675,7 +679,7 @@ func TestPreExecutionRefusalWithAdmittedActivityAndZeroChildrenIsUnstarted(t *te
 		"add": []any{map[string]any{"label": "Check denied probe"}},
 		"objective": map[string]any{
 			"artifact":  map[string]any{"kind": "source_tree", "identity": "repo/x", "version": "rev-1"},
-			"predicate": map[string]any{"kind": "exit_status", "checker": "touch /etc/vr04-denied-probe", "selector": "probe", "expected": "0"},
+			"predicate": map[string]any{"kind": "exit_status", "checker": refusedChecker, "selector": "probe", "expected": "0"},
 		},
 	})
 	testutil.FailErr(t, "prepare objective", err)
@@ -686,7 +690,7 @@ func TestPreExecutionRefusalWithAdmittedActivityAndZeroChildrenIsUnstarted(t *te
 		ProgramID: "prog-denied-1", SessionID: "sess-1", RootSessionID: "sess-1",
 		ToolCallID: "call-denied-1", ToolName: "command", RunDisposition: "exact", Objective: obj,
 	}
-	seedRefusalProgramRows(t, storeDB, "prog-denied-1", "rec-denied-1", "call-denied-1", "touch /etc/vr04-denied-probe", false)
+	seedRefusalProgramRows(t, storeDB, "prog-denied-1", "rec-denied-1", "call-denied-1", refusedChecker, false)
 	testutil.FailErr(t, "record denied binding", bindings.RecordProgramObjective(t.Context(), binding))
 
 	hasExec, err := bindings.HasProgramExecutions(t.Context(), "prog-denied-1")
@@ -709,7 +713,7 @@ func TestPreExecutionRefusalWithAdmittedActivityAndZeroChildrenIsUnstarted(t *te
 	settler := Settler{Recorder: recorder, ProgressStore: pstore}
 	// Even when NonzeroCount and UncertainEffects reflect the refused
 	// prepared row, durable owner_invoked=0 keeps it unstarted.
-	err = settler.SettleProgram(t.Context(), &binding, "touch /etc/vr04-denied-probe", tc, TerminalOutcome{
+	err = settler.SettleProgram(t.Context(), &binding, refusedChecker, tc, TerminalOutcome{
 		ProgramID: "prog-denied-1", State: "rejected", Status: 126,
 		HasAdmittedActivity: true, CompletedEffects: 0, UncertainEffects: 1, NonzeroCount: 1, RefusalCode: "SURVEY_PATH_ESCAPE",
 	})
@@ -729,7 +733,7 @@ func TestPreExecutionRefusalWithAdmittedActivityAndZeroChildrenIsUnstarted(t *te
 	postChildBinding := binding
 	postChildBinding.ProgramID = "prog-post-child-refusal"
 	postChildBinding.ToolCallID = "call-post-child-refusal"
-	seedRefusalProgramRows(t, storeDB, "prog-post-child-refusal", "rec-post-child", "call-post-child-refusal", "echo ok && touch /etc/vr04-denied-probe", true)
+	seedRefusalProgramRows(t, storeDB, "prog-post-child-refusal", "rec-post-child", "call-post-child-refusal", "echo ok && "+refusedChecker, true)
 	testutil.FailErr(t, "record post-child binding", bindings.RecordProgramObjective(t.Context(), postChildBinding))
 
 	hasExec, err = bindings.HasProgramExecutions(t.Context(), "prog-post-child-refusal")
@@ -744,7 +748,7 @@ func TestPreExecutionRefusalWithAdmittedActivityAndZeroChildrenIsUnstarted(t *te
 	}
 
 	tc.Identity.ToolCallID = "call-post-child-refusal"
-	err = settler.SettleProgram(t.Context(), &postChildBinding, "echo ok && touch /etc/vr04-denied-probe", tc, TerminalOutcome{
+	err = settler.SettleProgram(t.Context(), &postChildBinding, "echo ok && "+refusedChecker, tc, TerminalOutcome{
 		ProgramID: "prog-post-child-refusal", State: "rejected", Status: 126,
 		HasAdmittedActivity: true, CompletedEffects: 0, UncertainEffects: 0, NonzeroCount: 0, RefusalCode: "SURVEY_PATH_ESCAPE",
 	})
