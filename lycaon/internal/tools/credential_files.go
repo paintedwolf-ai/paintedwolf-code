@@ -30,6 +30,11 @@ type CredentialFiles interface {
 // there is one, that is shown the wait.
 type CredentialWait struct {
 	ProjectID, SessionID string
+	CallID               string
+	TurnID               string
+	AttemptID            string
+	Role                 string
+	ParentSpanID         string
 	ObserveRootWait      func(CredentialRootWait)
 }
 

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/cost"
@@ -82,6 +83,11 @@ type SnapshotBuilder struct {
 	Worktree func(ctx context.Context, sessionID string) *api.BoardGitWorktree
 	// NamedWorkers lists the session's open workers; nil leaves them out.
 	NamedWorkers func(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
+	// StandingFlagsLoader overrides standingpatterns.CountFlags on this builder when set.
+	StandingFlagsLoader func(context.Context, string, []standingpatterns.Pattern) []standingpatterns.FlagCount
+
+	flagsOnce  sync.Once
+	flagsCache *standingFlagCache
 }
 
 // Build scopes workers and workflows to the session, and repository facts to the workspace.
@@ -202,7 +208,12 @@ func (b *SnapshotBuilder) standingFlags(ctx context.Context, projectDir string) 
 	if err != nil || len(cfg.Rules) == 0 {
 		return nil
 	}
-	return processStandingFlags.get(ctx, projectDir, cfg.Rules)
+	cache := processStandingFlags
+	if b.StandingFlagsLoader != nil {
+		b.flagsOnce.Do(func() { b.flagsCache = newStandingFlagCache(b.StandingFlagsLoader) })
+		cache = b.flagsCache
+	}
+	return cache.peekOrWarm(ctx, projectDir, cfg.Rules)
 }
 
 func (b *SnapshotBuilder) loadScans(ctx context.Context, canonicalPaths []string) *api.BoardScansSlice {
