@@ -3,18 +3,23 @@ package contract
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -65,42 +70,47 @@ func blockAt(ctx context.Context, plane *toolfeedback.BlockPlane, anchor string)
 	return plane.Evaluate(ctx, anchor, "read", "implement", nil, nil)
 }
 
-// Approval path review reads as a file every value under a declared path
-// argument and every value under a key the tool's schema does not define, for
-// every bundled tool; a tool with no declaration has every string value read.
-func TestUndeclaredArgumentsAreReviewedAsPaths(t *testing.T) {
+func TestApprovalFilesFollowDeclaredOperands(t *testing.T) {
 	schemas, err := toolschema.LoadBundled()
 	testutil.FailErr(t, "load bundled tool schemas", err)
-	if len(schemas.Tools) == 0 {
-		t.Fatal("no bundled tool schema")
-	}
-	const undeclaredKey = "argument_no_schema_defines"
-	declaredPaths := 0
+	root := fspath.CanonicalPath(t.TempDir())
+	subject := filepath.Join(root, "reviewed")
+	opaque := filepath.Join(root, "opaque")
+	unknown := map[string]any{"nested": []any{opaque}}
+	declared := 0
 	for name, entry := range schemas.Tools {
+		tc := tools.ToolContext{}
+		tc.Invocation.PathArguments = entry.PathArguments
+		if got := toolexecution.ResolvedApprovalFiles(name, map[string]any{"unknown": unknown}, tc); len(got) != 0 {
+			t.Errorf("%s treated opaque data as authority: %q", name, got)
+		}
 		for _, path := range entry.PathArguments {
-			declaredPaths++
-			value := name + ":" + path
-			args := argumentAt(strings.Split(path, "."), value).(map[string]any)
-			if got := toolschema.PathArgumentValues(&entry, args); !slices.Contains(got, value) {
-				t.Errorf("%s: value under declared path argument %s is not reviewed: %q", name, path, got)
+			declared++
+			args := argumentAt(strings.Split(path, "."), subject).(map[string]any)
+			args["unknown"] = unknown
+			if got := toolschema.PathArgumentValues(entry.PathArguments, args); !slices.Equal(got, []string{subject}) {
+				t.Errorf("%s %s declared review = %q", name, path, got)
+			}
+			if got := toolschema.PathArgumentValues(nil, args); len(got) != 0 {
+				t.Errorf("%s reviewed fields without declarations: %q", name, got)
+			}
+			want := []string{subject}
+			if name == toolcontract.ToolCapturePage || toolcontract.IsClass(name, toolcontract.ClassStaticPageTarget) {
+				args["project_dir"] = root
+				args["path"] = "reviewed"
+				want = []string{root, subject, filepath.Join(subject, "index.html")}
+			}
+			if got := toolexecution.ResolvedApprovalFiles(name, args, tc); !slices.Equal(got, want) {
+				t.Errorf("%s %s resolved approval = %q, want %q", name, path, got, want)
 			}
 		}
-		undeclared := map[string]any{undeclaredKey: map[string]any{"nested": []any{name + ":undeclared"}}}
-		if got := toolschema.PathArgumentValues(&entry, undeclared); !slices.Equal(got, []string{name + ":undeclared"}) {
-			t.Errorf("%s: value under an undeclared key is not reviewed: %q", name, got)
-		}
-		bare := entry
-		bare.PathArguments = nil
-		every := map[string]any{"a": name + ":a", "b": []any{name + ":b"}}
-		if got := toolschema.PathArgumentValues(&bare, every); len(got) != 2 {
-			t.Errorf("%s without path_arguments reviews %q, want every string value", name, got)
-		}
 	}
-	if declaredPaths == 0 {
-		t.Fatal("no bundled tool declares a path argument")
+	if declared == 0 {
+		t.Fatal("no declared file operands")
 	}
-	if got := toolschema.PathArgumentValues(nil, map[string]any{"a": "x", "b": map[string]any{"c": "y"}}); len(got) != 2 {
-		t.Errorf("a tool without a schema reviews %q, want every string value", got)
+	streams := map[string]any{"command": "echo sample", "stdout_to": subject, "unknown": unknown}
+	if got := toolexecution.ResolvedApprovalFiles("command", streams, tools.ToolContext{}); !slices.Equal(got, []string{subject}) {
+		t.Errorf("command stream review = %q", got)
 	}
 }
 
