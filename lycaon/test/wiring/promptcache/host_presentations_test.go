@@ -12,6 +12,14 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
+type presentationMismatch struct {
+	committed, rows, valid, expected int
+}
+
+func (m presentationMismatch) Error() string {
+	return fmt.Sprintf("terminal result coverage: %d committed, %d presentations, %d with valid ownership, expected %d", m.committed, m.rows, m.valid, m.expected)
+}
+
 // Derive the obligations from committed jobs, independently of acknowledgements.
 func verifyFanoutPresentations(ctx context.Context, handle db.DBTX, parent string, want int) error {
 	var complete, owned, valid int
@@ -42,8 +50,8 @@ func verifyFanoutPresentations(ctx context.Context, handle db.DBTX, parent strin
 	if err != nil {
 		return err
 	}
-	if complete != want || owned != complete || valid != complete {
-		return fmt.Errorf("terminal result coverage: %d committed, %d presentations, %d with valid ownership, expected %d", complete, owned, valid, want)
+	if want < 1 || complete != want || owned != complete || valid != complete {
+		return presentationMismatch{committed: complete, rows: owned, valid: valid, expected: want}
 	}
 	return nil
 }
@@ -84,4 +92,60 @@ func verifyFanoutCompletions(t *testing.T, ctx context.Context, h *wiring.Harnes
 		reads += verifyCompletedCommandReadSequence(t, job.ID, msgs, []string{path})
 	}
 	return len(jobs), reads
+}
+
+// Shadow the durable rows on a single connection so a duplicate can be observed
+// without weakening the store's unique result key.
+func checkFanoutPresentations(t *testing.T, ctx context.Context, handle db.Handle, parent string, count int) {
+	t.Helper()
+	testutil.FailErr(t, "committed presentations", verifyFanoutPresentations(ctx, handle, parent, count))
+	tx, err := handle.BeginTx(ctx, nil)
+	testutil.FailErr(t, "open presentation controls", err)
+	defer func() { _ = tx.Rollback() }()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		_, err := tx.ExecContext(ctx, query, args...)
+		testutil.FailErr(t, "stage presentation control", err)
+	}
+	const recorded = "SELECT result_id, output_id, notice_id, lease_id FROM main.worker_result_presentations"
+	exec("CREATE TEMP TABLE worker_result_presentations AS " + recorded)
+	exec("CREATE TEMP TABLE model_outputs AS SELECT id, session_id, turn_attempt_id FROM main.model_outputs")
+	var first, second, child string
+	err = tx.QueryRowContext(ctx, `
+SELECT min(p.result_id), max(p.result_id), min(j.child_session_id)
+FROM worker_result_presentations p
+JOIN worker_results r ON r.id = p.result_id
+JOIN worker_jobs j ON j.id = r.worker_job_id
+WHERE j.parent_session_id = ?`, parent).Scan(&first, &second, &child)
+	testutil.FailErr(t, "select observed sibling results", err)
+	if first == "" || first == second || child == "" || child == parent {
+		t.Fatal("presentation controls require distinct results and an independent child")
+	}
+	check := func(name string, rows, valid int) {
+		t.Helper()
+		want := presentationMismatch{committed: count, rows: rows, valid: valid, expected: count}
+		if got := verifyFanoutPresentations(ctx, tx, parent, count); got != want {
+			t.Fatalf("%s: got %v, want %v", name, got, want)
+		}
+		t.Logf("rejected %s: %v", name, want)
+	}
+	reset := func() {
+		t.Helper()
+		exec("DELETE FROM temp.worker_result_presentations")
+		exec("INSERT INTO temp.worker_result_presentations " + recorded)
+		testutil.FailErr(t, "unaltered presentation controls", verifyFanoutPresentations(ctx, tx, parent, count))
+	}
+	testutil.FailErr(t, "unmodified presentation snapshot", verifyFanoutPresentations(ctx, tx, parent, count))
+	exec("DELETE FROM temp.worker_result_presentations WHERE result_id = ?", first)
+	check("missing presentation", count-1, count-1)
+	reset()
+	exec("INSERT INTO temp.worker_result_presentations "+recorded+" WHERE result_id = ?", second)
+	check("duplicate presentation", count+1, count)
+	exec("DELETE FROM temp.worker_result_presentations WHERE result_id = ?", first)
+	check("balanced substitution", count, count-1)
+	reset()
+	exec("UPDATE temp.model_outputs SET session_id = ? WHERE session_id = ?", child, parent)
+	check("wrong output owner", count, 0)
+	testutil.FailErr(t, "discard presentation controls", tx.Rollback())
+	testutil.FailErr(t, "retained presentations", verifyFanoutPresentations(ctx, handle, parent, count))
 }
