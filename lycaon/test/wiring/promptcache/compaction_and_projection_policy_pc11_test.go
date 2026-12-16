@@ -1704,7 +1704,7 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	}
 
 	// 3. Scripted compaction continuation populates Execution on command sources
-	//    so HasRecordedDetail() is true and RenderContinuation emits recorded details.
+	//    so HasRecordedDetail() is true and RenderContinuation can describe each result.
 	dropped := []pc11HistTurn{
 		{capTokens: 350, bindingTokens: 370, startOrd: 4, modIdx: 1, readIdx: 1, rows: 2},
 		{capTokens: 350, bindingTokens: 370, startOrd: 6, modIdx: 2, readIdx: 2, rows: 2},
