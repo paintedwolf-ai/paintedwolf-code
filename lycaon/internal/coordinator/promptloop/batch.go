@@ -70,6 +70,7 @@ type toolCallOutcome struct {
 	toolName           string
 	toolArgs           map[string]any
 	toolMsg            api.Message
+	outputBanner       string
 	taskCommitted      bool
 	handleEligible     bool
 	deliveries         []tools.SourceDeliveryTag
@@ -331,6 +332,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 					toolName:       out.toolName,
 					toolArgs:       run[0].Args,
 					toolMsg:        out.toolMsg,
+					outputBanner:   out.outputBanner,
 					handleEligible: out.handleEligible,
 					deliveries:     out.deliveries,
 				}, &lastToolTS, st,
@@ -473,6 +475,7 @@ func (l *toolBatch) runConcurrentToolBatch(
 				toolName:          out.toolName,
 				toolArgs:          call.Args,
 				toolMsg:           out.toolMsg,
+				outputBanner:      out.outputBanner,
 				taskCommitted:     out.taskCommitted,
 				handleEligible:    out.handleEligible,
 				deliveries:        out.deliveries,
@@ -553,6 +556,7 @@ type singleToolOutcome struct {
 	advanced       bool
 	toolName       string
 	toolMsg        api.Message
+	outputBanner   string
 	completion     *api.ToolCompletion
 	taskCommitted  bool
 	handleEligible bool
@@ -638,6 +642,7 @@ func (l *toolBatch) executeOneToolCall(
 		advanced:          toolWorkflowAdvanced(tc.Name, run.facts),
 		toolName:          tc.Name,
 		toolMsg:           toolMsg,
+		outputBanner:      run.outputBanner,
 		completion:        run.captures.completion,
 		taskCommitted:     taskSpawnCommitted(tc.Name, toolMsg.ToolResult, run.succeeded()),
 		handleEligible:    sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),

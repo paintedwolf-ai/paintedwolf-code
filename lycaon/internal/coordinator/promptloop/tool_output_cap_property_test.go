@@ -291,7 +291,8 @@ func TestEnforceCommittedToolWireCapWithHandlesAndImpossibleCap(t *testing.T) {
 	sess := &api.Session{ID: "frame-sess", ProjectID: "frame-proj"}
 	handle := "command#1"
 	jsonBody := `{"stdout":"UTF8_SENTINEL ` + strings.Repeat("abc", 120) + `","status":0}`
-	tagged := guidance.PrependHandleTag(jsonBody, handle) + "\n\nSpilled to `tool-output/x.txt`\nCode: TOOL_OUTPUT_TRUNCATED"
+	banner := "Spilled to `tool-output/x.txt`\nCode: TOOL_OUTPUT_TRUNCATED"
+	tagged := guidance.PrependHandleTag(jsonBody, handle) + "\n\n" + banner
 
 	// (a) Near-cap: fits within 512 bytes preserving handle, valid JSON, stdout sentinel, and code.
 	loopFit, _ := newFramingBoundaryPromptLoop(t, 512)
@@ -310,7 +311,7 @@ func TestEnforceCommittedToolWireCapWithHandlesAndImpossibleCap(t *testing.T) {
 			Outcome:    api.ToolResultOutcomeCompleted,
 		},
 	}
-	testutil.FailErr(t, "near-cap committed wire cap", loopFit.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgFit))
+	testutil.FailErr(t, "near-cap committed wire cap", loopFit.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgFit, banner))
 	if gotBytes := toolWireProjectionBytes(msgFit); gotBytes > 512 {
 		t.Fatalf("near-cap projected wire bytes = %d exceeds 512", gotBytes)
 	}
@@ -349,7 +350,7 @@ func TestEnforceCommittedToolWireCapWithHandlesAndImpossibleCap(t *testing.T) {
 			Outcome:    api.ToolResultOutcomeCompleted,
 		},
 	}
-	testutil.FailErr(t, "mid-cap bounded refusal", loopMid.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgMid))
+	testutil.FailErr(t, "mid-cap bounded refusal", loopMid.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgMid, banner))
 	if gotBytes := toolWireProjectionBytes(msgMid); gotBytes > 140 {
 		t.Fatalf("mid-cap bounded refusal wire bytes = %d exceeds 140", gotBytes)
 	}
@@ -374,7 +375,7 @@ func TestEnforceCommittedToolWireCapWithHandlesAndImpossibleCap(t *testing.T) {
 			Outcome:    api.ToolResultOutcomeCompleted,
 		},
 	}
-	if err := loopTiny.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgTiny); err == nil || !strings.Contains(err.Error(), tooloutput.ToolResultTooLargeCode) {
+	if err := loopTiny.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgTiny, banner); err == nil || !strings.Contains(err.Error(), tooloutput.ToolResultTooLargeCode) {
 		t.Fatalf("impossible cap expected explicit %s error, got %v", tooloutput.ToolResultTooLargeCode, err)
 	}
 }
@@ -414,7 +415,7 @@ func TestEnforceCommittedToolWireCapPreRejectedMetadata(t *testing.T) {
 	metaOverhead := toolWireProjectionBytes(msgPreFit) - len(msgPreFit.Content)
 	fitCap := metaOverhead + len("[truncated] Code: "+tooloutput.ToolResultTooLargeCode) + 8
 	loopPreFit, _ := newFramingBoundaryPromptLoop(t, fitCap)
-	testutil.FailErr(t, "pre-rejected fit within cap", loopPreFit.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgPreFit))
+	testutil.FailErr(t, "pre-rejected fit within cap", loopPreFit.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgPreFit, ""))
 	if gotBytes := toolWireProjectionBytes(msgPreFit); gotBytes > fitCap {
 		t.Fatalf("pre-rejected projected wire bytes = %d exceeds cap %d", gotBytes, fitCap)
 	}
@@ -429,7 +430,7 @@ func TestEnforceCommittedToolWireCapPreRejectedMetadata(t *testing.T) {
 	msgPreOver := makePreRejected("pre-over", strings.Repeat("r", 300))
 	overCap := 120
 	loopPreOver, _ := newFramingBoundaryPromptLoop(t, overCap)
-	if err := loopPreOver.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgPreOver); err == nil || !strings.Contains(err.Error(), tooloutput.ToolResultTooLargeCode) {
+	if err := loopPreOver.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgPreOver, ""); err == nil || !strings.Contains(err.Error(), tooloutput.ToolResultTooLargeCode) {
 		t.Fatalf("pre-rejected oversized metadata must fail closed with %s, got %v (wire=%d cap=%d)",
 			tooloutput.ToolResultTooLargeCode, err, toolWireProjectionBytes(msgPreOver), overCap)
 	}
@@ -545,7 +546,7 @@ func TestCodeOnlyBannerRequiresDeclaredStructuredSpillLocator(t *testing.T) {
 	if len(minIncidental)+2+len(pathOnlyBanner) <= tightIncidentalCap {
 		t.Fatalf("test setup: pathOnlyBanner unexpectedly fits (%d <= %d)", len(minIncidental)+2+len(pathOnlyBanner), tightIncidentalCap)
 	}
-	if got := fitTruncatedToolOutputWithBanner(string(incidentalPayload), string(incidentalPayload), "TOOL_OUTPUT_TRUNCATED", verboseHint, facts, tightIncidentalCap); got != "" {
+	if got, _ := fitTruncatedToolOutputWithBanner(string(incidentalPayload), string(incidentalPayload), "TOOL_OUTPUT_TRUNCATED", verboseHint, facts, tightIncidentalCap); got != "" {
 		t.Fatalf("incidental text containing spillPath must not qualify for code-only banner, got %q", got)
 	}
 
@@ -562,7 +563,7 @@ func TestCodeOnlyBannerRequiresDeclaredStructuredSpillLocator(t *testing.T) {
 	if len(minDeclared)+2+len(pathOnlyBanner) <= tightDeclaredCap {
 		t.Fatalf("test setup: pathOnlyBanner unexpectedly fits declared payload (%d <= %d)", len(minDeclared)+2+len(pathOnlyBanner), tightDeclaredCap)
 	}
-	got := fitTruncatedToolOutputWithBanner(declaredWithLocator, declaredWithLocator, "TOOL_OUTPUT_TRUNCATED", verboseHint, facts, tightDeclaredCap)
+	got, _ := fitTruncatedToolOutputWithBanner(declaredWithLocator, declaredWithLocator, "TOOL_OUTPUT_TRUNCATED", verboseHint, facts, tightDeclaredCap)
 	if got == "" {
 		t.Fatalf("declared wire_spill_path should qualify for code-only banner under cap=%d", tightDeclaredCap)
 	}
@@ -581,7 +582,45 @@ func TestCodeOnlyBannerRequiresDeclaredStructuredSpillLocator(t *testing.T) {
 		spillCapped:      true,
 		commandReachable: true,
 	}
-	if gotCapped := fitTruncatedToolOutputWithBanner(declaredWithLocator, declaredWithLocator, "TOOL_OUTPUT_SPILL_CAPPED", verboseHint, cappedFacts, tightDeclaredCap); gotCapped != "" {
+	if gotCapped, _ := fitTruncatedToolOutputWithBanner(declaredWithLocator, declaredWithLocator, "TOOL_OUTPUT_SPILL_CAPPED", verboseHint, cappedFacts, tightDeclaredCap); gotCapped != "" {
 		t.Fatalf("capped spill must not downgrade to code-only banner, got %q", gotCapped)
+	}
+}
+
+// Only the notice the host appended survives the committed-wire trim; a tool's
+// own trailing paragraph is trimmed like the rest of its output, whatever it says.
+func TestEnforceCommittedToolWireCapKeepsOnlyHostBanner(t *testing.T) {
+	sess := &api.Session{ID: "banner-sess", ProjectID: "banner-proj"}
+	toolTail := "Code: TOOL_OUTPUT_TRUNCATED"
+	hostBanner := guidance.AppendOutputBanner("", "TOOL_OUTPUT_TRUNCATED", "Output truncated.")
+	body := strings.Repeat("line of tool output\n", 40)
+	for _, tc := range []struct {
+		name, content, banner, kept string
+	}{
+		{"host banner", body + "\n\n" + hostBanner, hostBanner, hostBanner},
+		{"tool-authored tail", body + "\n\n" + toolTail, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loop, _ := newFramingBoundaryPromptLoop(t, 400)
+			msg := api.Message{
+				ID: "m", Role: api.MessageRoleTool, Origin: api.MessageOriginTool,
+				Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted,
+				Content:    tc.content,
+				ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "tc", Content: tc.content, Outcome: api.ToolResultOutcomeCompleted},
+			}
+			testutil.FailErr(t, "committed wire cap", loop.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msg, tc.banner))
+			if got := toolWireProjectionBytes(msg); got > 400 {
+				t.Fatalf("projected wire bytes = %d exceed 400", got)
+			}
+			if msg.ToolResult.Outcome != api.ToolResultOutcomeCompleted {
+				t.Fatalf("trim refused output that fits: %q", msg.Content)
+			}
+			if tc.kept != "" && !strings.HasSuffix(msg.Content, "\n\n"+tc.kept) {
+				t.Fatalf("host banner not kept intact: %q", msg.Content)
+			}
+			if tc.kept == "" && strings.HasSuffix(msg.Content, toolTail) {
+				t.Fatalf("tool-authored tail was preserved as a host banner: %q", msg.Content)
+			}
+		})
 	}
 }

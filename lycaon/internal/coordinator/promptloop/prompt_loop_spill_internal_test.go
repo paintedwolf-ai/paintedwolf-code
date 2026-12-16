@@ -178,7 +178,10 @@ func TestFitTruncatedToolOutputWithBannerTinyLimitsPreserveIndicator(t *testing.
 		{"sub_marker_tiny", 5, "[trun"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := fitTruncatedToolOutputWithBanner(preview, preview, code, hint, facts, tc.maxBytes)
+			got, banner := fitTruncatedToolOutputWithBanner(preview, preview, code, hint, facts, tc.maxBytes)
+			if banner == "" || !strings.HasSuffix(got, banner) {
+				t.Fatalf("reported banner %q does not end content %q", banner, got)
+			}
 			if len(got) > tc.maxBytes {
 				t.Fatalf("len=%d exceeds maxBytes=%d: %q", len(got), tc.maxBytes, got)
 			}

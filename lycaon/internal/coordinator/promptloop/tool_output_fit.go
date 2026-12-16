@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -178,7 +179,7 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 		*run = l.Tools.refuseOutputDelivery(ctx, sess, tc, toolCtx, *run, projected.reject.Code, projected.reject.Data)
 		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, *run), true
 	}
-	run.content = projected.content
+	run.content, run.outputBanner = projected.content, projected.outputBanner
 	run.facts = rawFacts.Merge(projected.facts)
 	run.captures.sourceReads = agentpresence.WithinLimit(run.captures.sourceReads, projected.limit)
 	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
@@ -240,7 +241,7 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 			*run = l.Tools.refuseOutputDelivery(ctx, sess, tc, toolCtx, *run, refit.reject.Code, refit.reject.Data)
 			return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, *run), true
 		}
-		run.content = refit.content
+		run.content, run.outputBanner = refit.content, refit.outputBanner
 		run.facts = rawFacts.Merge(refit.facts)
 		run.captures.sourceReads = agentpresence.WithinLimit(run.captures.sourceReads, refit.limit)
 	}
@@ -261,7 +262,7 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 // reporting completed, and never exits silently over-cap: if valid fitting
 // cannot fit, it emits a bounded TOOL_RESULT_TOO_LARGE refusal (or propagates
 // an explicit delivery error when even the minimal refusal exceeds the cap).
-func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.Session, toolName string, stored *api.Message) error {
+func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.Session, toolName string, stored *api.Message, outputBanner string) error {
 	if l == nil || stored == nil {
 		return nil
 	}
@@ -293,11 +294,11 @@ func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.S
 			prefix.WriteString(rest[:len(rest)-len(after)])
 			rest = after
 		}
-		// Preserve any trailing truncation/recall notice banner after "\n\n".
+		// Keep the host notice the fit appended; only the tool's own bytes are trimmed.
 		body, banner := rest, ""
-		if sep := strings.LastIndex(rest, "\n\n"); sep >= 0 && strings.Contains(rest[sep+2:], "Code: ") {
-			body = rest[:sep]
-			banner = rest[sep:]
+		if outputBanner != "" && strings.HasSuffix(rest, outputBanner) {
+			body = strings.TrimSuffix(strings.TrimSuffix(rest, outputBanner), "\n\n")
+			banner = rest[len(body):]
 		}
 		targetBody := len(body) - excess
 		if targetBody <= 0 {
@@ -342,7 +343,7 @@ func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.S
 	if stored.ToolResult != nil {
 		stored.ToolResult.Outcome = api.ToolResultOutcomeRejected
 		stored.ToolResult.Content = refusal
-		if !strings.Contains(strings.Join(stored.ToolResult.Codes, ","), tooloutput.ToolResultTooLargeCode) {
+		if !slices.Contains(stored.ToolResult.Codes, tooloutput.ToolResultTooLargeCode) {
 			stored.ToolResult.Codes = append(stored.ToolResult.Codes, tooloutput.ToolResultTooLargeCode)
 		}
 	}
@@ -371,6 +372,7 @@ func (l *toolBatch) enforceTransientToolWireCap(
 	toolName string,
 	stored *api.Message,
 	transient **api.Message,
+	outputBanner string,
 ) error {
 	if stored == nil || transient == nil || *transient == nil {
 		return nil
@@ -380,7 +382,7 @@ func (l *toolBatch) enforceTransientToolWireCap(
 		return nil
 	}
 	candidate := transientMessageFromStored(*stored, *transient)
-	if err := l.enforceCommittedToolWireCap(ctx, sess, toolName, &candidate); err != nil {
+	if err := l.enforceCommittedToolWireCap(ctx, sess, toolName, &candidate, outputBanner); err != nil {
 		*transient = nil
 		return err
 	}
