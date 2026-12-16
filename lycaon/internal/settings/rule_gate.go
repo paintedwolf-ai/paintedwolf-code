@@ -426,7 +426,7 @@ func IsPathMutatingTool(tool string) bool {
 // controlPlaneDenyResult blocks a declared path inside the host's own state
 // tree. Command tools declare no paths here; confinement answers for them.
 func controlPlaneDenyResult(ctx context.Context, action hitl.ProposedAction) *hitl.ApprovalResult {
-	if IsCommandToolName(action.Invocation.Tool) && action.Invocation.NativePathTargets == nil {
+	if IsCommandToolName(action.Invocation.RegistryTool()) && action.Invocation.NativePathTargets == nil {
 		return nil
 	}
 	write := IsPathMutatingTool(action.Invocation.Tool)

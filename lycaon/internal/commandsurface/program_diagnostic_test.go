@@ -1,6 +1,7 @@
 package commandsurface_test
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -8,6 +9,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/commandsurface/commandsurfacetest"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func TestParserDiagnosticsDescribeStateAcrossSourceUnits(t *testing.T) {
@@ -69,6 +72,26 @@ func TestParserContextPreservesBoundedOriginalBytes(t *testing.T) {
 		}
 		if span.Line != strings.Count(source[:span.StartByte], "\n")+1 || span.Column != span.StartByte-strings.LastIndex(source[:span.StartByte], "\n") {
 			t.Fatalf("context coordinates changed: %#v", context)
+		}
+	}
+}
+
+// Every command's catalog example is a program the command grammar admits:
+// an example agents are taught must not be refused before it runs.
+func TestEveryCatalogExampleIsAdmittedByTheCommandGrammar(t *testing.T) {
+	catalog, err := toolcontract.LanguageV1()
+	testutil.FailErr(t, "load command catalog", err)
+	for _, spec := range catalog.Commands {
+		var example struct {
+			Program string `json:"program"`
+		}
+		testutil.FailErr(t, "decode example for "+spec.Name, json.Unmarshal(spec.Example, &example))
+		if example.Program == "" {
+			t.Errorf("%s has no example program", spec.Name)
+			continue
+		}
+		if _, err := commandsurfacetest.Admit(t, []byte(example.Program), commandsurface.ParseOptions{SourceName: "example"}); err != nil {
+			t.Errorf("%s example %q is refused: %v", spec.Name, example.Program, err)
 		}
 	}
 }

@@ -4670,7 +4670,7 @@
         "child_executions"
       ],
       "example": {
-        "program": "git for-each-ref --format=%(refname) refs/heads",
+        "program": "git for-each-ref --format='%(refname)' refs/heads",
         "stdout": "",
         "status": 0,
         "kind": "documented-output-example; setup defined by fixture corpus; metadata/job identities synthetic",

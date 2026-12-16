@@ -51,7 +51,7 @@ func ClassifyTier(action hitl.ProposedAction) ReversibilityTier {
 	tool := strings.TrimSpace(action.Invocation.Tool)
 
 	// Commands require both confinement boundaries to be recoverable.
-	if IsCommandToolName(tool) {
+	if IsCommandToolName(action.Invocation.RegistryTool()) {
 		if boundaryHolds(action.Execution.Contained) {
 			return TierRecoverable
 		}

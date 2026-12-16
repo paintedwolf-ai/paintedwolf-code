@@ -64,8 +64,11 @@ type ActionInvocation struct {
 	ApprovedFileAccess []pathgrant.Path `json:"-"`
 	// CurrentActionReview carries the exact reasons approved by a human checkpoint for this invocation.
 	CurrentActionReview *CurrentActionReview `json:"-"`
-	ToolCallID          string
-	ActionID            string
+	// CatalogOperation is set when Tool names a command-language catalog
+	// command a program runs as its own execution, not a registry tool.
+	CatalogOperation *CatalogOperation `json:"-"`
+	ToolCallID       string
+	ActionID         string
 }
 
 // CurrentActionReview records the exact policy reasons and subjects reviewed
