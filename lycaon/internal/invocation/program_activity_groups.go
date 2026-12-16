@@ -21,7 +21,7 @@ type activityGroup struct {
 	counts      activityCounts
 }
 
-func readActivityGroups(ctx context.Context, tx *sql.Tx, program string, display func(string) string) ([]activityGroup, error) {
+func readActivityGroups(ctx context.Context, tx *sql.Tx, program string, declared activityDeclarations, display func(string) string) ([]activityGroup, error) {
 	groups, err := readActivityCounts(ctx, tx, program)
 	if err != nil {
 		return nil, err
@@ -35,7 +35,7 @@ func readActivityGroups(ctx context.Context, tx *sql.Tx, program string, display
 		if len(receipts) != 1 {
 			return nil, fmt.Errorf("activity representative is unavailable")
 		}
-		g.input, err = readActivityInput(ctx, tx, receipts[0], display)
+		g.input, err = readActivityInput(ctx, tx, receipts[0], declared, display)
 		if err != nil {
 			return nil, err
 		}

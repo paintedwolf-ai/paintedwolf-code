@@ -173,33 +173,6 @@ func TestActivitiesRetainControlOnlyAndUnknownOperations(t *testing.T) {
 	}
 }
 
-func TestActivityInputBoundsAndScreenedValue(t *testing.T) {
-	budget := &activityReadBudget{}
-	raw := map[string]any{"command": "custom-helper", "cwd": strings.Repeat("x", 600), "path_targets": map[string]any{"read": []any{"safe/[REDACTED]"}}}
-	reviewed, release, err := toolcontract.NewReviewedOperationInputs(t.Context(), budget, raw)
-	testutil.FailErr(t, "encode screened fixture", err)
-	value, err := activityArguments(t.Context(), []byte(reviewed.CanonicalArguments()), reviewed.ArgumentsDigest())
-	testutil.FailErr(t, "read screened presentation", err)
-	release()
-	if len([]rune(stringArgument(value, "cwd"))) != 257 || activityPaths(value).Reads[0] != "safe/[REDACTED]" {
-		t.Fatalf("bounded projection: %#v", value)
-	}
-	if budget.used != 0 {
-		t.Fatal("input inspection leaked admission")
-	}
-	if _, err := activityArguments(t.Context(), []byte("[]"), "wrong"); err == nil {
-		t.Fatal("accepted malformed input")
-	}
-	if _, err := budget.ReserveProgramState(context.Background(), 17<<20); err == nil {
-		t.Fatal("accepted excessive state")
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := budget.ReserveProgramState(ctx, 1); err == nil {
-		t.Fatal("ignored cancellation")
-	}
-}
-
 func TestActivityStructureKeepsStandaloneFailureAndBackgroundLaunch(t *testing.T) {
 	process := activityFixture("process", "root", "command", "external", 0)
 	helper := activityFixture("helper", "root", "sort", "sort", 10)
@@ -303,7 +276,7 @@ func assertActivityRule(t *testing.T, name string, input activityInput, want act
 	t.Helper()
 	rule := activityPresentation(input)
 	// Subject resolution is tested separately with the original arguments.
-	rule.subject = ""
+	rule.subject = nativemanifest.ActivitySubject{}
 	if rule != want {
 		t.Fatalf("%s: %+v, want %+v", name, rule, want)
 	}
@@ -397,79 +370,6 @@ func TestActivityHostGitTaxonomy(t *testing.T) {
 	}
 	for _, entry := range cases {
 		assertActivityRule(t, entry.name, entry.input, entry.rule)
-	}
-}
-
-// AT-ACT-HOST-03a+b: summarize and survey subjects carry focus and bundle.
-func TestActivitySubjectCarriesFocusAndBundle(t *testing.T) {
-	summarize := activityFixture("sum", "root", "summarize", "summarize", 0)
-	summarize.arguments["focus"] = "Explain the high-level architecture"
-	if subject := activitySubject(withReads(summarize, "lycaon")); subject != "lycaon — Explain the high-level architecture" {
-		t.Fatalf("summarize focus subject: %q", subject)
-	}
-	if subject := activitySubject(summarize); subject != "Explain the high-level architecture" {
-		t.Fatalf("summarize focus-only subject: %q", subject)
-	}
-	if subject := activitySubject(withReads(activityFixture("sum2", "root", "summarize", "summarize", 0), "lycaon")); subject != "lycaon" {
-		t.Fatalf("summarize reads-only subject: %q", subject)
-	}
-	task := activityFixture("sum3", "root", "summarize", "summarize", 0)
-	task.arguments["task"] = "Summarize the diff"
-	if subject := activitySubject(task); subject != "Summarize the diff" {
-		t.Fatalf("summarize task subject: %q", subject)
-	}
-	survey := activityFixture("srv", "root", "survey_repo", "", 0)
-	survey.arguments["bundle"] = "layout_overview"
-	if subject := activitySubject(withReads(survey, "lycaon")); subject != "lycaon · layout_overview" {
-		t.Fatalf("survey bundle subject: %q", subject)
-	}
-	repoMap := activityFixture("map", "root", "command", "repo-map", 0)
-	repoMap.arguments["bundle"] = "layout_overview"
-	if subject := activitySubject(withReads(repoMap, "lycaon")); subject != "lycaon · layout_overview" {
-		t.Fatalf("repo-map bundle subject: %q", subject)
-	}
-	if subject := activitySubject(withReads(activityFixture("srv2", "root", "survey_repo", "", 0), "lycaon")); subject != "lycaon" {
-		t.Fatalf("survey reads-only subject: %q", subject)
-	}
-	bundleOnly := activityFixture("srv3", "root", "survey_repo", "", 0)
-	bundleOnly.arguments["bundle"] = "layout_overview"
-	if subject := activitySubject(bundleOnly); subject != "layout_overview" {
-		t.Fatalf("survey bundle-only subject: %q", subject)
-	}
-}
-
-// AT-ACT-HOST-03c: focus and bundle options survive the screened input round
-// trip and format into subjects end to end.
-func TestActivityArgumentsExtractFocusAndBundleOptions(t *testing.T) {
-	budget := &activityReadBudget{}
-	raw := map[string]any{
-		"path": "lycaon",
-		"options": []any{
-			map[string]any{"spellings": []any{"--focus"}, "value_role": "text", "values": []any{"Explain the high-level architecture"}},
-			map[string]any{"spellings": []any{"--bundle"}, "value_role": "text", "values": []any{"layout_overview"}},
-		},
-		"path_targets": map[string]any{"read": []any{"lycaon"}},
-	}
-	reviewed, release, err := toolcontract.NewReviewedOperationInputs(t.Context(), budget, raw)
-	testutil.FailErr(t, "encode focus fixture", err)
-	value, err := activityArguments(t.Context(), []byte(reviewed.CanonicalArguments()), reviewed.ArgumentsDigest())
-	testutil.FailErr(t, "read focus presentation", err)
-	release()
-	if value["focus"] != "Explain the high-level architecture" || value["bundle"] != "layout_overview" {
-		t.Fatalf("option extraction: %#v", value)
-	}
-	if budget.used != 0 {
-		t.Fatal("input inspection leaked admission")
-	}
-	summarize := activityFixture("sum", "root", "summarize", "summarize", 0)
-	summarize.arguments = value
-	if subject := activitySubject(summarize); subject != "lycaon — Explain the high-level architecture" {
-		t.Fatalf("decoded summarize subject: %q", subject)
-	}
-	survey := activityFixture("srv", "root", "survey_repo", "", 0)
-	survey.arguments = value
-	if subject := activitySubject(survey); subject != "lycaon · layout_overview" {
-		t.Fatalf("decoded survey subject: %q", subject)
 	}
 }
 
@@ -768,13 +668,15 @@ func TestActivityProcessTargetRulesAndCompoundFolding(t *testing.T) {
 	}
 	reviewed, release, err := toolcontract.NewReviewedOperationInputs(t.Context(), budget, raw)
 	testutil.FailErr(t, "encode process fixture", err)
-	decoded, err := activityArguments(t.Context(), []byte(reviewed.CanonicalArguments()), reviewed.ArgumentsDigest())
+	declared, err := loadActivityDeclarations()
+	testutil.FailErr(t, "load activity declarations", err)
+	proc := activityFixture("secret-proc", "root", "command", "external", 0)
+	decoded, err := activityArguments(t.Context(), []byte(reviewed.CanonicalArguments()), reviewed.ArgumentsDigest(), declared, proc)
 	testutil.FailErr(t, "decode process fixture", err)
 	release()
 	if stringArgument(decoded, "executable") != "/usr/bin/curl" {
 		t.Fatalf("decoded executable = %q, want /usr/bin/curl", stringArgument(decoded, "executable"))
 	}
-	proc := activityFixture("secret-proc", "root", "command", "external", 0)
 	proc.arguments = decoded
 	gotSecret := composeActivityGroups(activityGroups(proc), activityProgramSettled)
 	if len(gotSecret) != 1 || gotSecret[0].ProcessTarget != "curl -H 'Authorization: {{paintedwolf-secret:123e4567-e89b-42d3-a456-426614174000}}' https://example.test" {

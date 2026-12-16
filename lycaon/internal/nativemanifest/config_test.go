@@ -277,7 +277,7 @@ func TestToolPropertiesValidation(t *testing.T) {
 	}
 }
 
-func TestActivityEntryValidateChecksHeadlineTierRange(t *testing.T) {
+func TestActivityEntryValidatesPresentation(t *testing.T) {
 	base := nativemanifest.ActivityEntry{
 		When:  nativemanifest.ActivityAlways,
 		Group: "Reading files",
@@ -298,6 +298,11 @@ func TestActivityEntryValidateChecksHeadlineTierRange(t *testing.T) {
 		if err := entry.Validate(); err == nil {
 			t.Fatalf("activity phase %q should be rejected", phase)
 		}
+	}
+	invalid := base
+	invalid.Subject = "unknown_subject"
+	if err := invalid.Validate(); err == nil {
+		t.Fatal("accepted undeclared activity subject")
 	}
 	for _, tier := range []int{-1, 3} {
 		entry := base

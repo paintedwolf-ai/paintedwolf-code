@@ -6,14 +6,13 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // readActivityInput decodes an execution's presentation fields. display, when
 // set, renders recorded host paths as workspace paths.
-func readActivityInput(ctx context.Context, tx *sql.Tx, receipt api.CommandExecutionReceipt, display func(string) string) (activityInput, error) {
+func readActivityInput(ctx context.Context, tx *sql.Tx, receipt api.CommandExecutionReceipt, declared activityDeclarations, display func(string) string) (activityInput, error) {
 	input := activityInput{receipt: receipt}
 	var body []byte
 	var digest string
@@ -29,7 +28,7 @@ func readActivityInput(ctx context.Context, tx *sql.Tx, receipt api.CommandExecu
 		return input, err
 	}
 	if len(body) > 0 {
-		arguments, err := activityArguments(ctx, body, digest)
+		arguments, err := activityArguments(ctx, body, digest, declared, input)
 		if err != nil {
 			return input, err
 		}
@@ -86,7 +85,7 @@ func (b *activityReadBudget) ReserveProgramState(ctx context.Context, n int64) (
 	return func() { b.used -= n }, nil
 }
 
-func activityArguments(ctx context.Context, body []byte, digest string) (map[string]any, error) {
+func activityArguments(ctx context.Context, body []byte, digest string, declared activityDeclarations, input activityInput) (map[string]any, error) {
 	budget := &activityReadBudget{}
 	value, release, err := toolcontract.RestoreReviewedOperationInputs(ctx, budget, toolcontract.LosslessOperationArgumentsV1, digest, string(body))
 	if err != nil {
@@ -100,10 +99,13 @@ func activityArguments(ctx context.Context, body []byte, digest string) (map[str
 	defer releaseArguments()
 	// Keep only bounded presentation fields after releasing the inspection value.
 	result := map[string]any{}
-	for _, name := range activityArgumentNames {
+	project := func(name string) {
 		if value := stringArgument(arguments, name); value != "" {
 			result[name] = boundedActivityText(value)
 		}
+	}
+	for _, name := range activityArgumentNames {
+		project(name)
 	}
 	boundPaths, _ := toolcontract.CommandPathsFrom(arguments)
 	boundSlice := func(paths []string) []string {
@@ -120,26 +122,33 @@ func activityArguments(ctx context.Context, body []byte, digest string) (map[str
 		Reads:  boundSlice(boundPaths.Reads),
 		Writes: boundSlice(boundPaths.Writes),
 	}.Put(result)
+	// Path presence participates in entry selection.
+	input.arguments = result
+	subject := activityPresentationWith(declared, input).subject
+	if subject.Argument != "" {
+		project(subject.Argument)
+		if subject.Fallback != "" {
+			project(subject.Fallback)
+		}
+	}
+	haveQuery := false
 	options, _ := arguments["options"].([]any)
 	for _, raw := range options {
 		option, _ := raw.(map[string]any)
-		for _, subject := range []string{nativemanifest.ActivitySubjectFocus, nativemanifest.ActivitySubjectBundle} {
-			// A declared subject argument is spelled as its long option.
-			if optionFlag(option, "--"+subject) {
-				if value := optionValue(option); value != "" {
-					result[subject] = boundedActivityText(value)
-				}
+		if subject.Argument != "" && optionFlag(option, "--"+subject.Argument) {
+			if value := optionValue(option); value != "" {
+				result[subject.Argument] = boundedActivityText(value)
 			}
 		}
 		role := stringArgument(option, "value_role")
-		if !toolcontract.CommandValueRole(role).Subject {
+		if haveQuery || !toolcontract.CommandValueRole(role).Subject {
 			continue
 		}
 		values, _ := option["values"].([]any)
 		if len(values) > 0 {
 			if value, ok := values[0].(string); ok {
 				result["query"] = boundedActivityText(value)
-				break
+				haveQuery = true
 			}
 		}
 	}
@@ -148,7 +157,7 @@ func activityArguments(ctx context.Context, body []byte, digest string) (map[str
 
 // activityArgumentNames are the arguments activity rows present: their
 // subjects, process target and directory.
-var activityArgumentNames = []string{"command", "executable", "cwd", "path", "pattern", "query", "url", "message", "task", nativemanifest.ActivitySubjectFocus, nativemanifest.ActivitySubjectBundle}
+var activityArgumentNames = []string{"command", "executable", "cwd", "path", "pattern", "query", "url", "message"}
 
 // optionFlag reports whether the restored option spells flag, by spellings or name.
 func optionFlag(option map[string]any, flag string) bool {

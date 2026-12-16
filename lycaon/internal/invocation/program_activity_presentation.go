@@ -16,20 +16,22 @@ import (
 // process marks an external process launch so folding, subjects, and row
 // targets never compare display labels.
 type activityRule struct {
-	role, group, label, subject string
-	phase                       api.CommandActivityPhase
-	headlineTier                int
-	process                     bool
+	role, group, label string
+	subject            nativemanifest.ActivitySubject
+	phase              api.CommandActivityPhase
+	headlineTier       int
+	process            bool
 }
 
 func ruleOf(entry nativemanifest.ActivityEntry) activityRule {
+	subject, _ := entry.SubjectFormat()
 	return activityRule{
 		role:         entry.RowRole(),
 		group:        entry.Group,
 		label:        entry.Label,
 		phase:        entry.Phase,
 		headlineTier: entry.HeadlineTier,
-		subject:      entry.Subject,
+		subject:      subject,
 		process:      entry.Process,
 	}
 }
@@ -53,6 +55,9 @@ var loadActivityDeclarations = sync.OnceValues(func() (activityDeclarations, err
 	}
 	manifest, err := nativemanifest.Load()
 	if err != nil {
+		return activityDeclarations{}, err
+	}
+	if err := manifest.ValidateCommandActivity(manifest.KnownTool); err != nil {
 		return activityDeclarations{}, err
 	}
 	out := activityDeclarations{commands: map[string][]nativemanifest.ActivityEntry{}, operations: manifest.CommandActivity.Operations, owners: manifest.Owner, defaults: manifest.CommandActivity.Defaults}
@@ -184,14 +189,19 @@ func activitySubjectForRule(input activityInput, rule activityRule) string {
 	if input.operation == backgroundOperation {
 		return ""
 	}
-	switch rule.subject {
-	case nativemanifest.ActivitySubjectFocus:
-		if subject, ok := summarizeActivitySubject(input); ok {
-			return subject
+	if format := rule.subject; format.Argument != "" {
+		value := stringArgument(input.arguments, format.Argument)
+		if value == "" && format.Fallback != "" {
+			value = stringArgument(input.arguments, format.Fallback)
 		}
-	case nativemanifest.ActivitySubjectBundle:
-		if subject, ok := surveyActivitySubject(input); ok {
-			return subject
+		paths := pathSummary(activityPaths(input.arguments).Reads)
+		switch {
+		case paths != "" && value != "":
+			return boundedActivityText(paths + format.Separator + value)
+		case paths != "":
+			return boundedActivityText(paths)
+		case value != "":
+			return boundedActivityText(value)
 		}
 	}
 	if query := stringArgument(input.arguments, "query"); query != "" {
@@ -229,39 +239,6 @@ func pathSummary(paths []string) string {
 		return paths[0]
 	}
 	return fmt.Sprintf("%s · multiple paths", paths[0])
-}
-
-// Summarize subjects lead with the summarized path and the requested focus.
-func summarizeActivitySubject(input activityInput) (string, bool) {
-	focus := stringArgument(input.arguments, "focus")
-	if focus == "" {
-		focus = stringArgument(input.arguments, "task")
-	}
-	reads := activityPaths(input.arguments).Reads
-	switch {
-	case len(reads) > 0 && focus != "":
-		return boundedActivityText(fmt.Sprintf("%s — %s", pathSummary(reads), focus)), true
-	case len(reads) > 0:
-		return boundedActivityText(pathSummary(reads)), true
-	case focus != "":
-		return boundedActivityText(focus), true
-	}
-	return "", false
-}
-
-// Survey subjects lead with the mapped path and the requested bundle.
-func surveyActivitySubject(input activityInput) (string, bool) {
-	bundle := stringArgument(input.arguments, "bundle")
-	reads := activityPaths(input.arguments).Reads
-	switch {
-	case len(reads) > 0 && bundle != "":
-		return boundedActivityText(fmt.Sprintf("%s · %s", pathSummary(reads), bundle)), true
-	case len(reads) > 0:
-		return boundedActivityText(pathSummary(reads)), true
-	case bundle != "":
-		return boundedActivityText(bundle), true
-	}
-	return "", false
 }
 
 func boundedActivityText(value string) string {

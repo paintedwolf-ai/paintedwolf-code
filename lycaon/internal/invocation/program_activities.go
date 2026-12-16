@@ -56,7 +56,7 @@ func readProgramActivitiesWith(
 	if err != nil {
 		return nil, fmt.Errorf("load activity declarations: %w", err)
 	}
-	groups, err := readActivityGroups(ctx, tx, program.ID, display)
+	groups, err := readActivityGroups(ctx, tx, program.ID, declared, display)
 	if err != nil {
 		return nil, err
 	}

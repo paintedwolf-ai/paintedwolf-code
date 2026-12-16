@@ -153,14 +153,7 @@ func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]to
 	if err := cfg.ValidateToolContracts(); err != nil {
 		return err
 	}
-	// Grant scopes may name native or approval-catalog tools.
-	known := func(tool string) bool {
-		if cfg.HasTool(tool) {
-			return true
-		}
-		_, ok := cfg.Reversibility(tool)
-		return ok
-	}
+	known := cfg.KnownTool
 	for _, check := range []func(func(string) bool) error{
 		cfg.ValidateGrantTargetScopes,
 		cfg.ValidateSpawnsProcess,

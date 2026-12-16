@@ -67,17 +67,29 @@ type ActivityEntry struct {
 	// NeedsReads applies the entry only when the execution names read paths.
 	NeedsReads bool `yaml:"needs_reads,omitempty" json:"needs_reads,omitempty"`
 	// Standalone applies the entry only outside a pipeline stage.
-	Standalone bool `yaml:"standalone,omitempty" json:"standalone,omitempty"`
-	// Subject names the argument that follows the read paths in the row's
-	// subject: focus (or task) for a summary, bundle for a survey.
-	Subject string `yaml:"subject,omitempty" json:"subject,omitempty"`
+	Standalone bool   `yaml:"standalone,omitempty" json:"standalone,omitempty"`
+	Subject    string `yaml:"subject,omitempty" json:"subject,omitempty"`
 }
 
-// Subject arguments an activity entry may declare.
-const (
-	ActivitySubjectFocus  = "focus"
-	ActivitySubjectBundle = "bundle"
-)
+// ActivitySubject describes the argument displayed after the read paths.
+type ActivitySubject struct {
+	Argument  string
+	Fallback  string
+	Separator string
+}
+
+func (e ActivityEntry) SubjectFormat() (ActivitySubject, bool) {
+	switch e.Subject {
+	case "":
+		return ActivitySubject{}, true
+	case "focus":
+		return ActivitySubject{Argument: e.Subject, Fallback: "task", Separator: " — "}, true
+	case "bundle":
+		return ActivitySubject{Argument: e.Subject, Separator: " · "}, true
+	default:
+		return ActivitySubject{}, false
+	}
+}
 
 // Validate refuses an entry with an unknown stage, phase or role, or without
 // display copy.
@@ -95,9 +107,7 @@ func (e ActivityEntry) Validate() error {
 	default:
 		return fmt.Errorf("activity role %q is not declared", e.Role)
 	}
-	switch e.Subject {
-	case "", ActivitySubjectFocus, ActivitySubjectBundle:
-	default:
+	if _, ok := e.SubjectFormat(); !ok {
 		return fmt.Errorf("activity subject %q is not declared", e.Subject)
 	}
 	if e.HeadlineTier < 0 || e.HeadlineTier > 2 {

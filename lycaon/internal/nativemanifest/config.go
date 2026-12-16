@@ -220,6 +220,15 @@ func (c Config) AllTools() []string {
 	return out
 }
 
+// KnownTool includes both native and approval-catalog tools.
+func (c Config) KnownTool(name string) bool {
+	if c.HasTool(name) {
+		return true
+	}
+	_, ok := c.Reversibility(name)
+	return ok
+}
+
 // HasTool reports whether name is listed in the manifest.
 func (c Config) HasTool(name string) bool {
 	for _, group := range c.Native {
