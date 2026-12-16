@@ -1,6 +1,10 @@
 package store
 
-import "time"
+import (
+	"time"
+
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 // TurnOrigin identifies the machine boundary that admitted a durable turn.
 type TurnOrigin string
@@ -90,6 +94,9 @@ type TurnExecution struct {
 
 // ModelOutput is immutable provider output after settlement.
 type ModelOutput struct {
+	WorkerNotices []string
+	ResumeLease   string
+	WorkerResults []api.WorkerResultRef
 	Scripted      bool
 	ID            string
 	TurnAttemptID string

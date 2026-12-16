@@ -19,12 +19,15 @@ type Part struct {
 	Writes func(ctx context.Context, store DBTX, storeBytes uint64) (uint64, error)
 }
 
+//go:embed worker_presentations.sql
+var workerPresentationsSQL []byte
+
 // Revision5 composes the transformations to revision 5. Until a published
 // build holds revision 5, a schema change appends its part here.
 func Revision5() Step {
 	return composeStep(Step{ID: "source-manifests-and-command-records", Revision: 5}, SourceManifestLayout(), VaultUnlockAway(), EffectPermitIdentity(), ProgramReceipts(), SourceLinkKind(), SessionProgressRows(), TurnLoadVisibility(), EvidenceRootID(), ToolResultFileEdits(), Briefings(), LiveModelOutputs(), WorkerRecords(), VersionReclaimProbe(), ProgramPublications(), WorkflowManifestStorage(), OutsideNamespace(), ChatLocations(), CommandWindowCoverage(), SessionMode(), SourceRequestFirstAnswer(), Watches(), WorktreeInventory(), WorktreeChatUsage(), HomeStarts(), CommandCompletions(), CompletionCues(), ScratchNames(),
 		RecoveryFormat(), ProgressVerification(), SecretVariables(), PythonReceipts(), FolderVariables(), SessionDeleteReclamations(),
-		WatchMatchReceipt(), CheckpointFamilyScopes(), PathGrantRecord(), LocalPortGrant(), CapabilityGrantStore(), AuthorityKinds(), WorkerRoundBrief(), SessionEntrySlots(), NoteCarrier(), VerificationBindings(), MidTurnNoteRepairs(), WorkerParentGenerations(), PendingCompactionEnrichment())
+		WatchMatchReceipt(), CheckpointFamilyScopes(), PathGrantRecord(), LocalPortGrant(), CapabilityGrantStore(), AuthorityKinds(), WorkerRoundBrief(), SessionEntrySlots(), NoteCarrier(), VerificationBindings(), MidTurnNoteRepairs(), WorkerParentGenerations(), PendingCompactionEnrichment(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes))
 }
 
 func composeStep(step Step, parts ...Part) Step {

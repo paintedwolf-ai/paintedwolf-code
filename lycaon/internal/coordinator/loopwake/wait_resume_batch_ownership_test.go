@@ -156,7 +156,7 @@ func TestAllWorkersIdleBatchResumeExcludesPostAckPerWorkerKicks(t *testing.T) {
 				}
 				finish := bf.loop.Admission.BeginPromptExecution(ctx, sessionID)
 				bf.loop.Observations.ObservePrompt(ctx, sessionID)(inject.CoordinatorTurnFrame{
-					ObservedWorkerJobIDs: append([]string(nil), tc.order...),
+					ObservedWorkerResults: settledBatchResults(tc.order...), BatchWakeCount: len(tc.order),
 				})
 				bf.resumes.Add(1)
 				bf.settled.Store(true)
@@ -168,14 +168,14 @@ func TestAllWorkersIdleBatchResumeExcludesPostAckPerWorkerKicks(t *testing.T) {
 
 			bf.loop.Nudges.NudgeAfterWorkerJobTerminal(
 				t.Context(), "session", tc.order[0],
-				anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
+				anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1},
 			)
 			bf.waitEntered(t)
 
 			for _, jobID := range tc.order {
 				bf.loop.Nudges.NudgeAfterWorkerJobTerminal(
 					t.Context(), "session", jobID,
-					anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
+					anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1},
 				)
 			}
 			if trail := bf.loop.Outcomes.Trails()["session"]; len(trail.Defects) != 0 {
@@ -206,7 +206,7 @@ func (bf *batchResumeBarrierFixture) admitAndHold(observeBeforeHold, observeAfte
 			finish := bf.loop.Admission.BeginPromptExecution(ctx, sessionID)
 			defer finish()
 			bf.loop.Observations.ObservePrompt(ctx, sessionID)(inject.CoordinatorTurnFrame{
-				ObservedWorkerJobIDs: append([]string(nil), observedIDs...),
+				ObservedWorkerResults: settledBatchResults(observedIDs...), BatchWakeCount: len(observedIDs),
 			})
 			bf.signalEntered()
 			select {
@@ -228,7 +228,7 @@ func (bf *batchResumeBarrierFixture) admitAndHold(observeBeforeHold, observeAfte
 		finish := bf.loop.Admission.BeginPromptExecution(ctx, sessionID)
 		if observeAfterHold {
 			bf.loop.Observations.ObservePrompt(ctx, sessionID)(inject.CoordinatorTurnFrame{
-				ObservedWorkerJobIDs: append([]string(nil), observedIDs...),
+				ObservedWorkerResults: settledBatchResults(observedIDs...), BatchWakeCount: len(observedIDs),
 			})
 		}
 		finish()
@@ -252,17 +252,17 @@ func TestAllWorkersIdleBatchResumeObservationControls(t *testing.T) {
 		bf.armAllWorkersIdle(t)
 
 		bf.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), "session", "job-visible",
-			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1})
 		bf.waitEntered(t)
 
 		visCtx, visAct := actionoutcome.Capture(t.Context(), api.ContinuationActionFeedback)
 		bf.loop.Nudges.NudgeAfterWorkerJobTerminal(visCtx, "session", "job-visible",
-			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1})
 		visAct.Commit(records, "session", nil)
 
 		omitCtx, omitAct := actionoutcome.Capture(t.Context(), api.ContinuationActionFeedback)
 		bf.loop.Nudges.NudgeAfterWorkerJobTerminal(omitCtx, "session", "job-omitted",
-			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1})
 		omitAct.Commit(records, "session", nil)
 
 		bf.drain(t)
@@ -304,12 +304,12 @@ func TestAllWorkersIdleBatchResumeObservationControls(t *testing.T) {
 		bf.armAllWorkersIdle(t)
 
 		bf.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), "session", "job-a",
-			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1})
 		bf.waitEntered(t)
 
 		sibCtx, sibAct := actionoutcome.Capture(t.Context(), api.ContinuationActionFeedback)
 		bf.loop.Nudges.NudgeAfterWorkerJobTerminal(sibCtx, "session", "job-b",
-			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1})
 		sibAct.Commit(records, "session", nil)
 
 		bf.drain(t)
@@ -331,7 +331,7 @@ func TestAllWorkersIdleBatchResumeObservationControls(t *testing.T) {
 		bf.armAllWorkersIdle(t)
 
 		bf.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), "session", "job-covered",
-			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1})
 		bf.waitEntered(t)
 
 		bf.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), "session", "",
@@ -367,10 +367,10 @@ func TestAllWorkersIdleBatchResumeScopeControls(t *testing.T) {
 		bf.armAllWorkersIdle(t)
 
 		bf.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), "session", "job-a",
-			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1})
 		bf.waitEntered(t)
 		bf.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), "session", "job-post-snapshot",
-			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1})
 
 		bf.drain(t)
 		if got := bf.workerFinishedSubjects(); len(got) != 1 || got[0] != "job-post-snapshot" {
@@ -386,14 +386,22 @@ func TestAllWorkersIdleBatchResumeScopeControls(t *testing.T) {
 			[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone})
 
 		bf.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), "session", "job-a",
-			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1})
 		bf.waitEntered(t)
 		bf.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), "session", "job-b",
-			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1})
 
 		bf.drain(t)
 		if got := bf.workerFinishedSubjects(); len(got) != 1 || got[0] != "job-b" {
 			t.Fatalf("expected next_worker_done to preserve sibling job-b kick, got %v", got)
 		}
 	})
+}
+
+func settledBatchResults(ids ...string) []api.WorkerResultRef {
+	var results []api.WorkerResultRef
+	for _, id := range ids {
+		results = append(results, api.WorkerResultRef{JobID: id, ResultID: "result-" + id, Attempt: 1})
+	}
+	return results
 }

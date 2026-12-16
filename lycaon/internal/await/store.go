@@ -569,3 +569,6 @@ func parseWaitDeadline(deadline sql.NullString) (time.Time, error) {
 	}
 	return time.Parse(time.RFC3339Nano, deadline.String)
 }
+
+// AllWorkersIdle identifies a whole-set worker resume.
+const AllWorkersIdle = "all_workers_idle"

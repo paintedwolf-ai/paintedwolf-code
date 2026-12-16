@@ -160,6 +160,7 @@ func (m *Loop) Build() loopwake.LoopDeps {
 				}
 				return name
 			},
+			ObserveCompletion: m.Results.ObserveCompletion,
 			CompletionOwed: func(ctx context.Context, sessionID, jobID string) (bool, error) {
 				if m == nil || m.Results == nil {
 					return true, nil

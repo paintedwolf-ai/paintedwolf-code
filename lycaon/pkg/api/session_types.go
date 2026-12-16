@@ -441,13 +441,22 @@ const (
 	MessageReferenceKindSearchHit      MessageReferenceKind = "search_hit"
 )
 
+// WorkerResultRef binds a result to its winning job claim.
+type WorkerResultRef struct {
+	JobID    string
+	ResultID string
+	Attempt  int
+}
+
 type Message struct {
-	ID        string           `json:"id"`
-	Role      MessageRole      `json:"role"`
-	Content   string           `json:"content"`
-	Origin    MessageOrigin    `json:"origin"`
-	Authority ContentAuthority `json:"authority"`
-	TrustTier ContentTrustTier `json:"trust_tier"`
+	// WorkerNotice binds the staged kick during transcript append.
+	WorkerNotice *WorkerResultRef `json:"-"`
+	ID           string           `json:"id"`
+	Role         MessageRole      `json:"role"`
+	Content      string           `json:"content"`
+	Origin       MessageOrigin    `json:"origin"`
+	Authority    ContentAuthority `json:"authority"`
+	TrustTier    ContentTrustTier `json:"trust_tier"`
 	// AuthorPersonID names the person who wrote a prompt message.
 	AuthorPersonID string `json:"author_person_id,omitempty"`
 	// ContentParts preserves instruction and data boundaries.

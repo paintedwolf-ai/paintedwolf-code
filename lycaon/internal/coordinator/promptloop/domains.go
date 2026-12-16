@@ -73,6 +73,7 @@ type ContextDeps struct {
 }
 
 type ContextSurfaceDeps struct {
+	BatchSnapshot func(sessionID, leaseID string) (int, bool)
 	ObservePrompt func(ctx context.Context, sessionID string) func(inject.CoordinatorTurnFrame)
 	// CommitTurnContext advances delivered findings and messages after a successful response.
 	CommitTurnContext  func(context.Context, string, string) error

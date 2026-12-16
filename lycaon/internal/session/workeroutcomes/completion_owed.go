@@ -14,14 +14,13 @@ import (
 
 // ResultFacts holds live completion facts for a worker job.
 type ResultFacts struct {
+	Presented       bool
 	Disposition     string
 	Acknowledged    bool
 	DecisionPending bool
 }
 
-// Owed reports whether a completion with these facts still owes the
-// coordinator a wake or kick. A completion is owed unless it is acknowledged,
-// its disposition is not pending, and no worker decision is pending.
+// Decisions and pending changes can still require action after presentation.
 func (f ResultFacts) Owed() bool {
 	if f.DecisionPending {
 		return true
@@ -29,7 +28,7 @@ func (f ResultFacts) Owed() bool {
 	if f.OverlayPending() {
 		return true
 	}
-	return !f.Acknowledged
+	return !f.Acknowledged && !f.Presented
 }
 
 // OverlayPending reports whether the result's changes still await promote,
@@ -99,7 +98,8 @@ func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (
 			facts.Disposition = dispositionFromTask(task)
 		}
 	}
-	if m.closureArmedForJob(ctx, sessionID, jobID) {
+	closure := m.closureArmedForJob(ctx, sessionID, jobID)
+	if closure {
 		facts.Acknowledged = false
 	}
 	if m.decisions != nil {
@@ -109,7 +109,14 @@ func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (
 		}
 		facts.DecisionPending = pending
 	}
-	return facts.Owed(), facts, nil
+	if m.presentation != nil {
+		_, presented, err := m.presentation(ctx, sessionID, jobID)
+		if err != nil {
+			return true, ResultFacts{}, err
+		}
+		facts.Presented = presented
+	}
+	return closure || facts.Owed(), facts, nil
 }
 
 // ObserveCompletion takes a single coherent live snapshot of jobID for kick
@@ -181,7 +188,8 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 			facts.Disposition = dispositionFromTask(task)
 		}
 	}
-	if m.closureArmedForJob(ctx, sessionID, jobID) {
+	closure := m.closureArmedForJob(ctx, sessionID, jobID)
+	if closure {
 		facts.Acknowledged = false
 		if notice != nil {
 			notice["acknowledged"] = false
@@ -197,8 +205,21 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 			decision = req
 		}
 	}
+	if m.presentation != nil {
+		ordinal, presented, err := m.presentation(ctx, sessionID, jobID)
+		if err != nil {
+			return CompletionObservation{}, err
+		}
+		if !facts.DecisionPending {
+			if hasNotice && ordinal > 0 && attempt != ordinal {
+				return CompletionObservation{}, ErrTornWorkerRead
+			}
+			attempt = ordinal
+		}
+		facts.Presented = presented
+	}
 	return CompletionObservation{
-		Owed:      facts.Owed(),
+		Owed:      closure || facts.Owed(),
 		Facts:     facts,
 		Notice:    notice,
 		HasNotice: hasNotice,

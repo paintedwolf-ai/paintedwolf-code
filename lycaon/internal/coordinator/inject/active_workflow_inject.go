@@ -31,10 +31,10 @@ type CoordinatorTurnFrame struct {
 	// Machine is the compiled capability state for this turn.
 	Machine Machine
 	// SessionState is the reading the current request was built from.
-	SessionState *surface.ImplementSessionState
-	// ObservedWorkerJobIDs lists completed, decision-free worker job IDs whose
-	// valid structured completion envelopes survived into the actual provider request.
-	ObservedWorkerJobIDs []string
+	SessionState          *surface.ImplementSessionState
+	WorkerNotices         []string
+	ObservedWorkerResults []api.WorkerResultRef
+	BatchWakeCount        int
 }
 
 // RequiresEvidence reports whether the active phase requires an evidence type.

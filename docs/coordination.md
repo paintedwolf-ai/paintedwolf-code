@@ -95,9 +95,9 @@ Each write result has an explicit disposition:
 
 ## Progress and waves
 
-The coordinator writes one progress item per deliverable before dispatch. A dependent leg starts only after every named upstream worker delivers a complete result and lands it; a partial, failed or held upstream never releases it silently. Each completion wakes the coordinator on its own.
+The coordinator writes one progress item per deliverable before dispatch. A dependent leg starts only after every named upstream worker delivers a complete result and lands it; a partial, failed or held upstream never releases it silently. A completion can wake the coordinator directly or join an all-workers-idle resume.
 
-Kicks and wakes are decided at delivery, not when the worker finished. When a turn opens, the host asks whether the completion is still owed (not acknowledged, not dispositioned, no open decision) and renders the result and live worker counts as they are then. The same question decides whether a queued completion ends a parked wait, so a completion both wakes and informs, or does neither.
+The host checks live worker state at delivery. A completion counts as presented once a model response commits with its result notice or a completed worker summary on the admitted batch resume. An omitted sibling remains eligible for its own wake. Presentation leaves acknowledgements, open decisions and pending changes independent.
 
 The root checklist is the single human-visible account. Until the coordinator accounts for a completed result, by acknowledging its handle or acting on it, further dispatch and source changes are refused with `PROGRESS_RECONCILIATION_REQUIRED`. A committed review verdict accounts only for the worker results it accepts and leaves their changes unlanded.
 

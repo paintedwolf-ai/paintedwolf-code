@@ -17,7 +17,7 @@ type WaitTrigger string
 const (
 	WaitTriggerTimer          WaitTrigger = "timer"
 	WaitTriggerNextWorkerDone WaitTrigger = "next_worker_done"
-	WaitTriggerAllWorkersIdle WaitTrigger = "all_workers_idle"
+	WaitTriggerAllWorkersIdle WaitTrigger = awaitstore.AllWorkersIdle
 	WaitTriggerOverlayPromote WaitTrigger = "overlay_promote_pending"
 	WaitTriggerScanDone       WaitTrigger = "scan_done"
 	WaitTriggerProcessDone    WaitTrigger = "process_done"
