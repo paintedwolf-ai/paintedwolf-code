@@ -174,20 +174,17 @@ func deriveFallbackSources(req modelcall.CompletionRequest) []modelcall.PromptSo
 			MessageIndex:  -1,
 		})
 	}
+	// Only a history checkpoint makes messages cached history; an unmarked
+	// request (a utility call) is standing preamble and new tail.
 	standingEnd, historyEnd := SystemPreambleEnd(req.Messages), 0
-	marked := false
 	for i, m := range req.Messages {
 		switch m.PromptCacheBreakpoint {
 		case api.PromptCacheTierNone:
 		case api.PromptCacheTierStanding:
 			standingEnd = i + 1
-			marked = true
 		case api.PromptCacheTierHistory:
 			historyEnd = i + 1
 		}
-	}
-	if !marked && historyEnd == 0 {
-		historyEnd = len(req.Messages)
 	}
 	if historyEnd < standingEnd {
 		historyEnd = standingEnd
