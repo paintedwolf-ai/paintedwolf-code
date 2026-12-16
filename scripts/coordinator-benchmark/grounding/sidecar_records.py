@@ -54,7 +54,7 @@ def _receipt(result: Mapping[str, Any], tool_name: str) -> dict[str, Any] | None
 def query_tool_results(
     db_path: pathlib.Path, session_id: str, tool_name: str, call_id: str, *additional_ids: str,
 ) -> list[dict[str, Any]]:
-    """Require one unambiguous settlement per issued call, returned in issue order."""
+    """Match caller-supplied outbound IDs, in issue order, to unique tool settlements."""
     requested = (call_id, *additional_ids)
     if not db_path.is_file() or not all(requested) or len(set(requested)) != len(requested):
         return []
@@ -68,9 +68,12 @@ def query_tool_results(
             f"SELECT id, role, {calls}, tool_result_json FROM messages WHERE session_id = ? ORDER BY {order}",
             (session_id,),
         )
+        assistant_rows = set()
         issuers = {}
         receipts = {}
         for row_id, role, calls_raw, result_raw in rows:
+            if role == "assistant":
+                assistant_rows.add(row_id)
             if role == "assistant" and calls_raw:
                 batch = _json_value(calls_raw)
                 if not isinstance(batch, list):
@@ -88,10 +91,13 @@ def query_tool_results(
             if not isinstance(result, dict) or result.get("tool_call_id") not in requested:
                 continue
             cid = result["tool_call_id"]
+            # A reused assistant row can lose its original batch. Named results retain tool identity.
             if cid in receipts or result.get("tool", tool_name if cid in issuers else None) != tool_name:
                 return []
-            if cid in issuers and result.get("assistant_message_id", issuers[cid]) != issuers[cid]:
-                return []
+            if "assistant_message_id" in result:
+                origin = result["assistant_message_id"]
+                if not isinstance(origin, str) or origin not in assistant_rows or issuers.get(cid, origin) != origin:
+                    return []
             receipt = _receipt(result, tool_name)
             if receipt is None:
                 return []

@@ -32,10 +32,13 @@ class PersistedRunnerReceipts(unittest.TestCase):
                 ("response", "root", 2, "tool", "", '{"tool_call_id":"call-1","outcome":"rejected","content":"Code: FINDING_UNGROUNDED","args":{"code":"FORGED"}}',
                  '{"details":[{"code":"FINDING_UNGROUNDED"}]}'),
                 ("typed", "root", 3, "tool", "", '{"tool":"record_finding","tool_call_id":"call-3","outcome":"rejected",'
+                 '"assistant_message_id":"request",'
                  '"codes":["FINDING_UNGROUNDED"]}', ""),
                 ("conflict", "root", 3, "assistant", '[{"id":"mismatch","name":"record_finding"}]', "", ""),
                 ("wrong", "root", 4, "tool", "", '{"tool":"command","tool_call_id":"mismatch","outcome":"rejected"}', ""),
                 ("spoof", "root", 4, "user", "", '{"tool":"record_finding","tool_call_id":"call-3","outcome":"completed"}', ""),
+                ("dangling", "root", 4, "tool", "", '{"tool":"record_finding","tool_call_id":"orphan","outcome":"rejected",'
+                 '"assistant_message_id":"foreign","codes":["FINDING_UNGROUNDED"]}', ""),
                 ("unknown", "root", 4, "tool", "", '{"tool_call_id":"call-2","outcome":"completed"}', ""),
                 ("other", "foreign", 1, "tool", "", '{"tool":"record_finding","tool_call_id":"call-3","outcome":"completed"}', ""),
                 ("malformed", "root", 4, "tool", "", "{", ""),
@@ -50,7 +53,7 @@ class PersistedRunnerReceipts(unittest.TestCase):
         receipts = findings("call-3", "call-1")
         self.assertEqual([entry["tool_call_id"] for entry in receipts], ["call-3", "call-1"])
         self.assertEqual([entry["codes"] for entry in receipts], [["FINDING_UNGROUNDED"], []])
-        for unavailable in ("call-2", "mismatch", "missing", "call-3"):
+        for unavailable in ("call-2", "mismatch", "orphan", "missing", "call-3"):
             self.assertEqual(findings("call-3", unavailable), [])
         with closing(sqlite3.connect(database)) as db, db:
             db.execute("INSERT INTO messages SELECT * FROM messages WHERE id = 'typed'")
