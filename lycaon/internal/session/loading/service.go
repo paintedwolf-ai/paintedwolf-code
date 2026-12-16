@@ -30,6 +30,7 @@ type Compaction interface {
 }
 
 type Turns interface {
+	HasTurnDecision(ctx context.Context, sessionID string) (bool, error)
 	LatestTurnLoadReceipt(ctx context.Context, sessionID string) (store.TurnLoadReceipt, bool, error)
 	ListTurnLoadReceiptsForTurns(ctx context.Context, openingMessageIDs []string) ([]store.TurnLoadReceipt, error)
 	PutTurnLoadReceipt(ctx context.Context, r store.TurnLoadReceipt) (store.TurnLoadReceipt, error)

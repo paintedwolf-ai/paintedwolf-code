@@ -180,9 +180,10 @@ func (m *Service) Begin(
 		// The turn still decides for its own instruction or the history's newest one.
 		turnLoadLog.Warn("workflow request unreadable", "session_id", sessionID, "error", err)
 	}
+	recordedOpening := openingMessageID
 	openingMessageID, text, ok := m.Request(ctx, in, history, openingMessageID, request)
 	if !ok {
-		m.reconcileVisibility(ctx, sess, openingMessageID, surfaceID, surf, availability)
+		m.reconcileVisibility(ctx, sess, visibleTurnOpening(sess, recordedOpening, openingMessageID, history), surfaceID, surf, availability)
 		return nil
 	}
 	if sess.IsWorkerChild() {
@@ -236,7 +237,7 @@ func (m *Service) Begin(
 	finishDeciding := m.beginDeciding(ctx, sess, sessionID, api.TurnLoadTriggerTurn, "")
 	m.decideTurn(ctx, sess, profileID, text, decision, candidates)
 	finishDeciding()
-	_, found := m.RecordedStanding(ctx, sessionID)
+	decidedBefore := m.DecidedBefore(ctx, sessionID)
 	decision.opening = turnload.TurnOpening{
 		OpeningMessageID: openingMessageID,
 		Request:          decision.state.User,
@@ -244,7 +245,7 @@ func (m *Service) Begin(
 		Loadable:         surf.Loadable,
 		Authorized:       surf.Authorized,
 		Identities:       surf.Identities,
-		Boundary:         m.Boundary(ctx, sess, found),
+		Boundary:         m.Boundary(ctx, sess, decidedBefore),
 		HistoryEpoch:     epoch,
 	}
 	m.Ledger.BeginTurn(sessionID, decision.opening, decision.decision)
@@ -336,6 +337,20 @@ func (m *Service) LatestDecision(ctx context.Context, sessionID string) (store.T
 		return store.TurnLoadReceipt{}, false, nil
 	}
 	return m.turnStore.LatestTurnLoadReceipt(ctx, sessionID)
+}
+
+// DecidedBefore reports whether the chat recorded a turn decision; receipts
+// that only record visibility changes do not count.
+func (m *Service) DecidedBefore(ctx context.Context, sessionID string) bool {
+	if m == nil || (m.sessionStore == nil || m.compactionStore == nil || m.turnStore == nil) {
+		return false
+	}
+	decided, err := m.turnStore.HasTurnDecision(ctx, sessionID)
+	if err != nil {
+		turnLoadLog.Warn("turn decisions unreadable", "session_id", sessionID, "error", err)
+		return false
+	}
+	return decided
 }
 
 // RecordedStanding returns the standing surface the session's latest

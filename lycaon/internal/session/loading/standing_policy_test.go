@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
+	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -52,6 +53,8 @@ func TestDispatchRecordsWithdrawalsAndRouteChanges(t *testing.T) {
 		testutil.FailErr(t, "register "+def.Meta.Name, reg.RegisterDefinition(def))
 	}
 
+	// A chat no user message opened has no turn to record a route change under.
+	svc.RecordModelFailover(ctx, &api.Session{ID: "sess-unopened"}, "provider", "first", "backup", "second")
 	alpha, _ := reg.Definition("mcp_alpha")
 	opening := turnload.TurnOpening{
 		OpeningMessageID: "opening",
@@ -91,5 +94,56 @@ func TestDispatchRecordsWithdrawalsAndRouteChanges(t *testing.T) {
 	restarted.ReconcileCatalog(sess.ID, opening.OpeningMessageID, opening.Surface(), "")
 	if active := restarted.Active(sess.ID); len(active) != 2 || !active["git_diff"] || !active["mcp_alpha"] {
 		t.Fatalf("restart lost or resurrected grants: %v", active)
+	}
+}
+
+// A route change belongs to the visible turn it happens in, whether a person's
+// prompt or a standing watch run's prompt opened it, and records no decision.
+func TestRouteChangesRecordUnderTheirVisibleTurn(t *testing.T) {
+	ctx := t.Context()
+	repo := &decisionReceiptStore{}
+	svc := &Service{Ledger: turnload.NewLedger(), sessionStore: repo, turnStore: repo, compactionStore: repo}
+	sess := &api.Session{ID: "sess-route"}
+	failover := func(opening string) {
+		t.Helper()
+		before := len(repo.receipts)
+		svc.RecordModelFailover(ctx, sess, "provider", "first", "backup", "second")
+		if len(repo.receipts) != before+1 {
+			t.Fatalf("route change toward %q was not recorded", opening)
+		}
+		last := repo.receipts[before]
+		if last.Reason != string(turnload.ColdModelChanged) || last.OpeningMessageID != opening {
+			t.Fatalf("route change recorded under %q, want %q: %+v", last.OpeningMessageID, opening, last)
+		}
+	}
+	firstTurn := func() bool {
+		return svc.Boundary(ctx, sess, svc.DecidedBefore(ctx, sess.ID)).Reason == turnload.ColdFirstTurn
+	}
+
+	watchPrompt := api.Message{
+		ID: "watch-run", Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Kind: api.MessageKindStandingWatchPrompt,
+		Visibility: api.MessageVisibilityTranscript, Content: "Check the release notes",
+	}
+	watchRun := promptinput.Input{SubmissionID: watchPrompt.ID, Text: watchPrompt.Content, HostSignal: &promptinput.HostSignal{
+		Kind: api.MessageKindStandingWatchPrompt, ID: "standing_watch_run:" + watchPrompt.ID, TranscriptVisible: true,
+	}}
+	history := []api.Message{watchPrompt}
+	svc.Begin(ctx, sess, sess.ID, watchRun, history, "", "coordinator", watchPrompt.ID)
+	failover(watchPrompt.ID)
+	svc.Begin(ctx, sess, sess.ID, promptinput.Input{}, history, "", "coordinator", "")
+	failover(watchPrompt.ID)
+	if !firstTurn() {
+		t.Fatal("a watch run's route changes made the chat's next decided turn warm")
+	}
+
+	person := api.Message{ID: "person", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Summarize what changed"}
+	history = append(history, person)
+	repo.receipts = append(repo.receipts, store.TurnLoadReceipt{SessionID: sess.ID, OpeningMessageID: person.ID, Trigger: store.TurnLoadTriggerTurn})
+	svc.Begin(ctx, sess, sess.ID, promptinput.Input{SubmissionID: person.ID, Text: person.Content}, history, "", "coordinator", person.ID)
+	failover(person.ID)
+	svc.Begin(ctx, sess, sess.ID, promptinput.Input{}, history, "", "coordinator", "")
+	failover(person.ID)
+	if firstTurn() {
+		t.Fatal("a decided turn left the chat's next turn first")
 	}
 }

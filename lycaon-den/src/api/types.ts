@@ -9603,7 +9603,7 @@ export interface components {
             trigger: components["schemas"]["TurnLoadTrigger"];
             /**
              * Format: uuid
-             * @description The user message that opened the turn the decision belongs to.
+             * @description The transcript message that opened the turn the decision belongs to: a person's prompt, a worker assignment, or a standing watch run's prompt.
              */
             opening_message_id: string;
             /** @description The model call that asked: the request_tools or skills_read call, or the loadable tool call of a tool_event. Omitted for a turn decision. */
