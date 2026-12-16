@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +25,9 @@ const wireEstimatorTolerance = 0.25
 // digest, the typed change receipts the history projection attached, and the
 // compaction generation the history was built from.
 type sentLayout struct {
+	call       string
+	selection  modelcall.ToolSelection
+	tools      []modelcall.PromptSourceEntry
 	Generation int                 `json:"generation"`
 	Change     string              `json:"change,omitempty"`
 	Sources    []sentLayoutSource  `json:"sources"`
@@ -39,10 +43,16 @@ type sentLayoutSource struct {
 }
 
 type sentLayoutReceipt struct {
-	Kind    string `json:"kind"`
-	Source  string `json:"source,omitempty"`
-	From    int64  `json:"from,omitempty"`
-	Through int64  `json:"through,omitempty"`
+	Tier     string `json:"tier,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	Previous string `json:"previous,omitempty"`
+	Current  string `json:"current,omitempty"`
+	Before   string `json:"before,omitempty"`
+	After    string `json:"after,omitempty"`
+	Kind     string `json:"kind"`
+	Source   string `json:"source,omitempty"`
+	From     int64  `json:"from,omitempty"`
+	Through  int64  `json:"through,omitempty"`
 }
 
 // hostSendFacts is what a capture records beside the wire: the request's
@@ -52,22 +62,29 @@ type hostSendFacts struct {
 	Adoptions []history.Adoption `json:"adoptions,omitempty"`
 }
 
-// sentLayouts holds each dispatched request's layout until its wire arrives,
-// keyed by route and logical call identity.
+// Each matrix route owns its layouts for the lifetime of the cell.
 var sentLayouts sync.Map
 
 func recordSentLayout(routeID, logicalID string, req modelcall.CompletionRequest) {
-	layout := sentLayout{Generation: req.Debug.HistoryCut.Generation, Change: req.Debug.HistoryCut.Change}
+	owner, ok := sentLayouts.Load(routeID)
+	if !ok {
+		return
+	}
+	layout := sentLayout{call: logicalID, Generation: req.Debug.HistoryCut.Generation, Change: req.Debug.HistoryCut.Change}
 	if prov := req.Provenance; prov != nil {
+		layout.selection = prov.ToolSelection
 		for _, src := range prov.Sources {
+			if src.Tier == modelcall.PromptSourceTierTools {
+				layout.tools = append(layout.tools, src)
+			}
 			layout.Sources = append(layout.Sources, sentLayoutSource{ID: src.SourceID, Tier: string(src.Tier),
 				From: src.OrdFrom, Through: src.OrdThrough, Digest: hex.EncodeToString(src.ContentDigest[:])})
 		}
 		for _, r := range prov.Receipts {
-			layout.Receipts = append(layout.Receipts, sentLayoutReceipt{Kind: string(r.Kind), Source: r.SourceID, From: r.OrdFrom, Through: r.OrdThrough})
+			layout.Receipts = append(layout.Receipts, sentLayoutReceipt{Kind: string(r.Kind), Tier: string(r.Tier), Source: r.SourceID, From: r.OrdFrom, Through: r.OrdThrough})
 		}
 	}
-	sentLayouts.Store(routeID+"\x00"+logicalID, layout)
+	owner.(*hostSendLedger).layouts.Store(logicalID, layout)
 }
 
 // Change receipts that admit a cut in history: a published summary at
@@ -94,6 +111,8 @@ type hostSend struct {
 // adoption (P3) and append-only (P4) properties are judged from the host's
 // recorded layouts, receipts and adoptions, with no predicted numbers.
 type hostSendLedger struct {
+	layouts  sync.Map
+	route    string
 	mu       sync.Mutex
 	harness  *wiring.Harness
 	boot     int
@@ -102,8 +121,13 @@ type hostSendLedger struct {
 	errs     []string
 }
 
-func newHostSendLedger() *hostSendLedger {
-	return &hostSendLedger{triggers: map[string]int{}}
+func newHostSendLedger(t *testing.T, route string) *hostSendLedger {
+	l := &hostSendLedger{route: route, triggers: map[string]int{}}
+	if _, loaded := sentLayouts.LoadOrStore(route, l); loaded {
+		t.Fatalf("duplicate capture route %q", route)
+	}
+	t.Cleanup(func() { sentLayouts.CompareAndDelete(route, l) })
+	return l
 }
 
 // bind points the ledger at the boot now serving the cell.
@@ -129,8 +153,8 @@ func (l *hostSendLedger) observe(ctx context.Context, prod modelcall.SessionProd
 		l.fail("send for session %q arrived before any boot was bound", sessID)
 		return nil
 	}
-	value, ok := sentLayouts.Load(routeID + "\x00" + logicalID)
-	if !ok {
+	value, ok := l.layouts.Load(logicalID)
+	if !ok || l.route != routeID {
 		l.fail("send %s for session %s carries no host layout", logicalID, sessID)
 		return nil
 	}
@@ -149,6 +173,13 @@ func (l *hostSendLedger) observe(ctx context.Context, prod modelcall.SessionProd
 	defer l.mu.Unlock()
 	if _, ok := l.triggers[sessID]; !ok {
 		l.triggers[sessID] = trigger
+	}
+	for i := len(l.sends) - 1; i >= 0; i-- {
+		previous := l.sends[i]
+		if previous.boot == boot && previous.session == sessID {
+			layout.Receipts = slices.Concat(layout.Receipts, transitionReceipts(previous.layout, layout))
+			break
+		}
 	}
 	l.sends = append(l.sends, hostSend{boot: boot, session: sessID, tokens: max(1, len(raw)/4), layout: layout, adoptions: adoptions})
 	return &hostSendFacts{Layout: &layout, Adoptions: adoptions}
@@ -255,11 +286,7 @@ func adoptionFor(adoptions []history.Adoption, generation int) (history.Adoption
 	return history.Adoption{}, false
 }
 
-// checkAppendOnly is P4: between consecutive sends of one session in one boot,
-// every message ahead of the turn-context tier keeps its content and order,
-// except history the later request's receipts name as cut (a published
-// summary, a fit advance, an omission notice) or history rebuilt at a
-// compaction adoption.
+// P4 compares adjacent sends within the same session and boot.
 func checkAppendOnly(t *testing.T, cellID, sessID string, sends []hostSend) {
 	t.Helper()
 	for i := 1; i < len(sends); i++ {
@@ -267,22 +294,28 @@ func checkAppendOnly(t *testing.T, cellID, sessID string, sends []hostSend) {
 		if prev.boot != cur.boot {
 			continue
 		}
-		adopted := cur.layout.Generation != prev.layout.Generation
-		before := keptAheadOfTurn(prev.layout.Sources, cur.layout.Receipts, adopted)
-		after := keptAheadOfTurn(cur.layout.Sources, cur.layout.Receipts, adopted)
-		for k, src := range before {
-			if k >= len(after) {
-				t.Errorf("%s session %s: send %d drops %s (%s tier) of send %d with no cut recorded (change %q, receipts %s)",
-					cellID, sessID, i, src.ID, src.Tier, i-1, cur.layout.Change, receiptKinds(cur.layout.Receipts))
-				break
-			}
-			if after[k].Tier != src.Tier || after[k].Digest != src.Digest {
-				t.Errorf("%s session %s: send %d replaces %s (%s tier) of send %d with %s and no cut recorded (change %q, receipts %s)",
-					cellID, sessID, i, src.ID, src.Tier, i-1, after[k].ID, cur.layout.Change, receiptKinds(cur.layout.Receipts))
-				break
-			}
+		if err := validateAppendOnly(prev.layout, cur.layout); err != nil {
+			t.Errorf("%s session %s: send %d: %v (change %q, receipts %s)", cellID, sessID, i, err, cur.layout.Change, receiptKinds(cur.layout.Receipts))
 		}
 	}
+}
+
+func validateAppendOnly(previous, current sentLayout) error {
+	if err := validateToolTransitions(previous, current); err != nil {
+		return err
+	}
+	adopted := current.Generation != previous.Generation
+	before := keptAheadOfTurn(previous.Sources, current.Receipts, adopted)
+	after := keptAheadOfTurn(current.Sources, current.Receipts, adopted)
+	for k, src := range before {
+		if k >= len(after) {
+			return fmt.Errorf("drops %s (%s tier) with no cut recorded", src.ID, src.Tier)
+		}
+		if after[k].Tier != src.Tier || after[k].Digest != src.Digest {
+			return fmt.Errorf("replaces %s (%s tier) with %s and no cut recorded", src.ID, src.Tier, after[k].ID)
+		}
+	}
+	return nil
 }
 
 // keptAheadOfTurn returns the sources ahead of the turn-context tier that no
@@ -291,7 +324,7 @@ func keptAheadOfTurn(sources []sentLayoutSource, receipts []sentLayoutReceipt, a
 	var out []sentLayoutSource
 	for _, src := range sources {
 		switch modelcall.PromptSourceTier(src.Tier) {
-		case modelcall.PromptSourceTierTail, modelcall.PromptSourceTierProviderInserted:
+		case modelcall.PromptSourceTierTools, modelcall.PromptSourceTierTail, modelcall.PromptSourceTierProviderInserted:
 			continue
 		case modelcall.PromptSourceTierHistory:
 			if adopted || namedAsCut(src, receipts) {
@@ -305,7 +338,7 @@ func keptAheadOfTurn(sources []sentLayoutSource, receipts []sentLayoutReceipt, a
 
 func namedAsCut(src sentLayoutSource, receipts []sentLayoutReceipt) bool {
 	for _, r := range receipts {
-		if !historyCutReceipts[r.Kind] {
+		if r.Tier != string(modelcall.PromptSourceTierHistory) || !historyCutReceipts[r.Kind] {
 			continue
 		}
 		if r.Source != "" && r.Source == src.ID {

@@ -809,7 +809,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(openAIResidency()))
 	claudePolicy := wiring.CatalogPromptCachePolicy(t, "anthropic", "claude-sonnet-4-6")
 	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
-	ledger := newHostSendLedger()
+	ledger := newHostSendLedger(t, routeID)
 
 	simulateWire := func(raw []byte, hdr http.Header, actualRouteID string) (*promptcachesim.SimResult, error) {
 		if routeKind == "direct_claude" {
