@@ -1857,7 +1857,7 @@
       "run": [
         "codegen:vocabulary-catalog:check"
       ],
-      "generator": "./cmd/codegen-vocabulary-catalog",
+      "generators": ["./cmd/codegen-vocabulary-catalog"],
       "inputs": [
         "schemas/workflow_vocabulary.json",
         "schemas/agent-public-retirements.json",
@@ -1869,7 +1869,7 @@
       "run": [
         "codegen:toolchain-catalog:check"
       ],
-      "generator": "./cmd/codegen-toolchain-catalog",
+      "generators": ["./cmd/codegen-toolchain-catalog"],
       "inputs": [
         "lycaon/internal/toolchain/catalog.yaml",
         "lycaon/internal/toolchain/catalog.generated.go",
@@ -1880,20 +1880,26 @@
       "run": [
         "codegen:wire-enums:check"
       ],
-      "generator": "./cmd/codegen-wire-enums",
+      "generators": ["./cmd/codegen-wire-enums"],
       "inputs": [
         "docs/openapi/*",
         "docs/schemas/events/*",
         "lycaon-den/src/*.generated.ts",
-        "lycaon/pkg/api/*.generated.go",
-        "lycaon/internal/db/schema.sql"
+        "lycaon/*.generated.go",
+        "lycaon/internal/*.sql",
+        "lycaon/config/packs/*/platform/tools/schemas/*",
+        "lycaon/config/packs/*/platform/tools/operation-schemas/*",
+        "schemas/wire_vocabularies.generated.json",
+        "scripts/codegen-wire-enums.sh",
+        "scripts/repo-snapshot-lock.sh",
+        "scripts/snapshot-publish.sh"
       ]
     },
     "codegen:web-research-catalog:check": {
       "run": [
         "codegen:web-research-catalog:check"
       ],
-      "generator": "./cmd/codegen-web-research-catalog",
+      "generators": ["./cmd/codegen-web-research-catalog"],
       "inputs": [
         "lycaon/config/packs/*/web-research-providers.yaml",
         "lycaon/internal/webresearch/catalog.go",
@@ -1906,7 +1912,7 @@
       "run": [
         "codegen:contribution-facts:check"
       ],
-      "generator": "./cmd/codegen-contribution-facts",
+      "generators": ["./cmd/codegen-contribution-facts"],
       "inputs": [
         "lycaon/internal/contribution/vocabulary.go",
         "lycaon-den/shared/shell-vocabulary.generated.ts",
@@ -1918,7 +1924,7 @@
       "run": [
         "codegen:contribution-inventory:check"
       ],
-      "generator": "./cmd/codegen-contribution-inventory",
+      "generators": ["./cmd/codegen-contribution-inventory"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/contributions/*",
         "lycaon/internal/theme/*",
@@ -1930,7 +1936,7 @@
       "run": [
         "codegen:theme-tokens:check"
       ],
-      "generator": "./cmd/codegen-theme-tokens",
+      "generators": ["./cmd/codegen-theme-tokens"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/contributions/themes/*",
         "lycaon/internal/theme/*",
@@ -1945,7 +1951,7 @@
       "run": [
         "codegen:den-fonts:check"
       ],
-      "generator": "./cmd/codegen-den-fonts",
+      "generators": ["./cmd/codegen-den-fonts"],
       "inputs": [
         "lycaon/internal/browser/designkit/*",
         "lycaon-den/fonts.yaml",
@@ -1957,7 +1963,7 @@
       "run": [
         "codegen:client-notices:check"
       ],
-      "generator": "./cmd/codegen-client-notices",
+      "generators": ["./cmd/codegen-client-notices"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/host/client-notices/*",
         "lycaon/config/packs/painted-wolf/platform/host/user-notices/*",
@@ -1971,7 +1977,7 @@
       "run": [
         "codegen:host-markers:check"
       ],
-      "generator": "./cmd/codegen-host-markers",
+      "generators": ["./cmd/codegen-host-markers"],
       "inputs": [
         "lycaon/internal/hostmarker/*",
         "lycaon/internal/session/workercompletion/leg_status.go",
@@ -1986,7 +1992,7 @@
       "run": [
         "codegen:credential-names:check"
       ],
-      "generator": "./cmd/codegen-credential-names",
+      "generators": ["./cmd/codegen-credential-names"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/security/host/credential-names.yaml",
         "lycaon/internal/credentialname/*",
@@ -1998,7 +2004,7 @@
       "run": [
         "codegen:detection-packs:check"
       ],
-      "generator": "./cmd/codegen-detection-packs",
+      "generators": ["./cmd/codegen-detection-packs"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/security/host/detection-pack-upstream/*",
         "lycaon/config/packs/painted-wolf/security/host/detection-packs/*"
@@ -2008,7 +2014,7 @@
       "run": [
         "codegen:tool-command-equivalence:check"
       ],
-      "generator": "./cmd/codegen-tool-command-equivalence",
+      "generators": ["./cmd/codegen-tool-command-equivalence"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/tools/*",
         "lycaon/internal/toolcontract/*"
@@ -2018,11 +2024,19 @@
       "run": [
         "codegen:guidance-registry:check"
       ],
-      "generator": "./cmd/codegen-guidance-registry",
+      "generators": [
+        "./cmd/codegen-reader-facts",
+        "./cmd/codegen-guidance-registry",
+        "./cmd/codegen-policy-codes"
+      ],
       "inputs": [
         "lycaon/config/packs/*",
         "schemas/guidance_registry.json",
         "lycaon/internal/prompts/reader_facts.generated.go",
+        "lycaon/internal/prompts/reader_free_templates.generated.go",
+        "lycaon/internal/policycode/codes.generated.go",
+        "lycaon/internal/policycode/stock.generated.go",
+        "lycaon/internal/oar/fact_keys.generated.go",
         "lycaon/internal/workflow/review/facts.generated.go",
         "lycaon/internal/oar/review_bindings.generated.go",
         "docs/generated/host-facts.md"
@@ -2032,20 +2046,26 @@
       "run": [
         "codegen:native-tool-contracts:check"
       ],
-      "generator": "./cmd/codegen-native-tool-contracts",
+      "generators": ["./cmd/codegen-native-tool-contracts"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/tools/native-*.yaml",
+        "lycaon/config/packs/painted-wolf/platform/tools/schemas/*",
+        "lycaon/config/packs/painted-wolf/platform/tools/operation-schemas/*",
         "lycaon/internal/nativemanifest/*",
         "schemas/agent-public-retirements.json",
         "lycaon/internal/settings/approval_tiers.generated.go",
-        "lycaon/internal/toolcontract/contracts.generated.go"
+        "lycaon/internal/toolcontract/contracts.generated.go",
+        "lycaon/internal/watchkind/kinds.generated.go",
+        "lycaon/pkg/api/watch_condition_kinds.generated.go",
+        "docs/openapi/components/schemas/watch-condition-kind.generated.yaml",
+        "lycaon/internal/secretmatch/http_arguments.generated.go"
       ]
     },
     "codegen:worker-branch-tools:check": {
       "run": [
         "codegen:worker-branch-tools:check"
       ],
-      "generator": "./cmd/codegen-worker-branch-tools",
+      "generators": ["./cmd/codegen-worker-branch-tools"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/tools/native-*.yaml",
         "lycaon/internal/nativemanifest/*",
@@ -2056,7 +2076,7 @@
       "run": [
         "codegen:approval-explanations:check"
       ],
-      "generator": "./cmd/codegen-approval-explanations",
+      "generators": ["./cmd/codegen-approval-explanations"],
       "inputs": [
         "lycaon/config/packs/*/approvals/*",
         "lycaon/internal/approvals/*",
@@ -2068,9 +2088,10 @@
       "run": [
         "codegen:tool-presentation:check"
       ],
-      "generator": "./cmd/codegen-tool-presentation",
+      "generators": ["./cmd/codegen-tool-presentation"],
       "inputs": [
         "lycaon/config/packs/painted-wolf/platform/tools/*",
+        "schemas/agent-public-retirements.json",
         "lycaon-den/src/chat/tool/tool-presentation.generated.ts",
         "lycaon/internal/toolpresentation/visibility.generated.go"
       ]
@@ -2079,13 +2100,15 @@
       "run": [
         "codegen:den-types:check"
       ],
-      "generator": "./cmd/codegen-operations",
+      "generators": ["./cmd/codegen-operations"],
       "inputs": [
         "docs/openapi.yaml",
         "lycaon-den/package.json",
         "lycaon-den/src/api/types.ts",
         "scripts/codegen-den-types.sh",
         "scripts/codegen-den-wire.sh",
+        "scripts/repo-snapshot-lock.sh",
+        "scripts/snapshot-publish.sh",
         "lycaon/pkg/api/types_index.generated_test.go",
         "lycaon-den/src/api/operations.generated.ts",
         "lycaon-den/src/api/vocab.generated.ts",

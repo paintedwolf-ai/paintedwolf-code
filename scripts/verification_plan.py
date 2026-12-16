@@ -222,19 +222,21 @@ def valid_scheduling(scheduling):
 
 
 def valid_ready_drift(drift, names, drift_group):
-    """Each entry runs a declared stage when a change reaches its generator package or input globs; every
+    """Each entry runs a declared stage when a change reaches any generator package or input glob; every
     generator check of the drift gate has one, so a new generator cannot skip the fast tier."""
     if not isinstance(drift, dict):
         raise ValueError("ready_drift maps each check to what it runs and the inputs that select it")
     for name, entry in drift.items():
         entry = entry if isinstance(entry, dict) else {"invalid": entry}
-        run, inputs, generator = entry.get("run"), entry.get("inputs"), entry.get("generator", "./")
-        if (set(entry) - {"run", "generator", "inputs"} or not isinstance(run, list) or not run
+        run, inputs, generators = entry.get("run"), entry.get("inputs"), entry.get("generators", [])
+        if (set(entry) - {"run", "generators", "inputs"} or not isinstance(run, list) or not run
                 or not all(isinstance(item, str) and item for item in run) or run[0] not in names
                 or not isinstance(inputs, list) or not inputs
                 or not all(isinstance(item, str) and item for item in inputs)
-                or not isinstance(generator, str) or not generator.startswith("./")):
-            raise ValueError(f"ready_drift {name} needs a declared stage to run, input globs, and a ./ generator")
+                or not isinstance(generators, list) or ("generators" in entry and not generators)
+                or not all(isinstance(path, str) and path.startswith("./") and len(path) > 2 for path in generators)
+                or len(set(generators)) != len(generators)):
+            raise ValueError(f"ready_drift {name} needs a declared stage, input globs and distinct ./ generator paths")
     single = {entry["run"][0] for entry in drift.values() if len(entry["run"]) == 1}
     missing = sorted(stage for stage in drift_group if stage.startswith("codegen:") and stage not in single)
     if missing:

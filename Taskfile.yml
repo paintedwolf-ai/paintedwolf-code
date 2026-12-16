@@ -1354,6 +1354,9 @@ tasks:
       - internal/vocabulary/**
       - ../schemas/agent-public-retirements.json
       - cmd/codegen-vocabulary-catalog/**/*
+    generates:
+      - ../schemas/workflow_vocabulary.json
+      - internal/vocabulary/denied_terms.generated.go
     cmds:
       - >-
         go run ./cmd/codegen-vocabulary-catalog --out ../schemas/workflow_vocabulary.json

@@ -5,6 +5,7 @@ import verification_plan
 from unittest.mock import patch
 
 from ci_policy import ready_scope
+from verification_tests.ci.workflows import ROOT, load
 
 CONTRACTS = ['./task', 'test:contract', '--', './test/contract/...']
 INTEGRATION = ['./task', 'test:integration:changes']
@@ -98,9 +99,9 @@ class ReadyScopeTests(unittest.TestCase):
 
 
 DRIFT = {
-    'registry': {'run': ['codegen:registry:check'], 'generator': './cmd/codegen-registry',
+    'registry': {'run': ['codegen:registry:check'], 'generators': ['./cmd/codegen-registry'],
                  'inputs': ['lycaon/config/packs/*', 'schemas/registry.json']},
-    'bindings': {'run': ['codegen:bindings:check'], 'generator': './cmd/codegen-bindings',
+    'bindings': {'run': ['codegen:bindings:check'], 'generators': ['./cmd/codegen-bindings', './cmd/codegen-index'],
                  'inputs': ['lycaon-den/src/bindings.generated.ts']},
     'corpus': {'run': ['test:digest', '--', './test/contract/release', '--named-tests', 'test:digest/corpus'],
                'inputs': ['lycaon/internal/db/*']},
@@ -120,8 +121,11 @@ class ReadyDriftTests(unittest.TestCase):
         graph.assert_not_called()
 
     def test_a_reached_generator_selects_its_check(self):
-        runs, _ = self.runs(['lycaon/internal/copy/copy.go'], ['./internal/copy', './cmd/codegen-bindings'])
-        self.assertEqual(runs, [['codegen:bindings:check']])
+        producers = DRIFT['bindings']['generators']
+        for reached in ([producers[0]], [producers[1]], producers):
+            with self.subTest(reached=reached):
+                runs, _ = self.runs(['lycaon/internal/copy/copy.go'], ['./internal/copy', *reached])
+                self.assertEqual(runs, [['codegen:bindings:check']])
 
     def test_globs_and_the_go_graph_select_together_in_plan_order(self):
         runs, _ = self.runs(['lycaon/internal/db/schema.sql', 'lycaon/config/packs/a/policy/hint.yaml'],
@@ -167,6 +171,50 @@ class ReadyDriftTests(unittest.TestCase):
                     self.assertIn('codegen:vocabulary-catalog:check', selected[0])
                     self.assertNotIn('codegen:guidance-registry:check', selected[0])
 
+    def generation_files(self, manifest, guard):
+        task = manifest['tasks'][guard.removesuffix(':check')]
+        base = ROOT / task.get('dir', '').replace('{{.GO_DIR}}', manifest['vars']['GO_DIR'])
+        for key in ('sources', 'generates'):
+            for pattern in task.get(key, []):
+                pattern = pattern.replace('{{.SCRIPTS_DIR}}', 'scripts')
+                if pattern.endswith('/**'):
+                    pattern += '/*'
+                files = [path for path in base.glob(pattern) if path.is_file()]
+                self.assertTrue(files, (guard, pattern))
+                for path in files:
+                    if key != 'sources' or path.suffix != '.go':
+                        yield key, path.resolve().relative_to(ROOT).as_posix()
+
+    def test_task_inputs_and_outputs_select_their_full_and_ready_guards(self):
+        manifest = load('Taskfile.yml')
+        plan = verification_plan.catalog()
+        full = ready_scope.drift_runs({'full': True})
+        check = {stage['name'] for stage in verification_plan.expand(['check'])}
+        inspected = set()
+        with patch.object(ready_scope, 'catalog', return_value=plan), patch('ci_policy.impact.go_scope', return_value=[]):
+            for guard in plan['groups']['check:drift']:
+                if not guard.startswith('codegen:'):
+                    continue
+                self.assertIn(guard, check)
+                self.assertIn([guard], full)
+                for key, changed in self.generation_files(manifest, guard):
+                    with self.subTest(guard=guard, path=changed):
+                        runs = ready_scope.drift_runs({'full': False, 'paths': [changed]})
+                        self.assertIn([guard], runs)
+                        inspected.add(key)
+        self.assertEqual(inspected, {'sources', 'generates'})
+
+    def test_shared_generation_guard_follows_each_producer_and_wire_outputs(self):
+        for producer in ('./cmd/codegen-reader-facts', './cmd/codegen-guidance-registry', './cmd/codegen-policy-codes'):
+            with self.subTest(producer=producer), patch('ci_policy.impact.go_scope', return_value=[producer]):
+                runs = ready_scope.drift_runs({'full': False, 'paths': ['lycaon/internal/fixture/input.go']})
+                self.assertEqual(runs.count(['codegen:guidance-registry:check']), 1)
+        with patch('ci_policy.impact.go_scope', return_value=[]):
+            for path in ('schemas/wire_vocabularies.generated.json', 'scripts/codegen-wire-enums.sh',
+                         'lycaon/internal/db/queries/read.sql', 'lycaon/internal/domain/kind.generated.go'):
+                with self.subTest(path=path):
+                    self.assertIn(['codegen:wire-enums:check'], ready_scope.drift_runs({'full': False, 'paths': [path]}))
+
     def test_catalog_refuses_incomplete_drift_declarations(self):
         from verification_tests.ci.fixture_plan import plan
 
@@ -176,7 +224,8 @@ class ReadyDriftTests(unittest.TestCase):
         def replace(**fields):
             return lambda data: data['ready_drift']['release-candidate-corpus'].update(fields)
         for mutate in (drop('codegen:guidance-registry:check'), replace(run=['unknown:stage']), replace(inputs=[]),
-                       replace(generator='cmd/x'), replace(extra=True),
+                       replace(generators=['cmd/x']), replace(generators=[]), replace(generators='./cmd/x'),
+                       replace(generators=['./cmd/x', './cmd/x']), replace(extra=True),
                        lambda data: data['ready_drift'].update(bad=[])):
             with self.subTest(mutate=mutate), plan(mutate=mutate), self.assertRaises(ValueError):
                 verification_plan.catalog()

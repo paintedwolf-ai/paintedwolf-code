@@ -32,7 +32,7 @@ def check_phases(targets, scope):
 
 
 def drift_runs(scope):
-    """The plan's drift checks a change reaches: through an input glob, or through its generator's Go imports,
+    """The plan's drift checks a change reaches: through an input glob, or through its generators' Go imports,
     which include the files the imported packages embed. A scope without a base, or a Go graph that cannot be
     resolved, reaches them all."""
     entries = list(catalog()['ready_drift'].values())
@@ -41,11 +41,11 @@ def drift_runs(scope):
     paths = scope.get('paths', [])
     selected = [entry for entry in entries
                 if any(fnmatchcase(path, pattern) for path in paths for pattern in entry['inputs'])]
-    pending = [entry for entry in entries if 'generator' in entry and entry not in selected]
+    pending = [entry for entry in entries if 'generators' in entry and entry not in selected]
     if pending and any(path.startswith('lycaon/') for path in paths):
         from ci_policy.impact import go_scope
         reached = go_scope(scope)
-        selected += [entry for entry in pending if reached is None or entry['generator'] in reached]
+        selected += [entry for entry in pending if reached is None or any(g in reached for g in entry['generators'])]
     return [entry['run'] for entry in entries if entry in selected]
 
 
