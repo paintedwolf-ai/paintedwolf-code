@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"net/http"
 	"net/http/httptest"
@@ -61,7 +62,7 @@ func TestPromptReplayPrecedesWorkspaceValidation(t *testing.T) {
 	sess := contractfixture.CreateSessionAtPathOnServer(t, srv, dir, wire.SessionPostureBuild)
 	operationID := uuid.NewString()
 	prompt := wire.PromptRequest{OperationID: operationID, Text: "hello"}
-	row, created, err := srv.Admin.SessionAdmin.Lifecycle.Sessions.Submissions.AdmitPrompt(t.Context(), sess.ID, operationID, prompt, promptinput.Input{TurnKind: promptinput.TurnUser, Text: prompt.Text})
+	row, created, err := srv.Admin.SessionAdmin.Lifecycle.Sessions.Submissions.AdmitPrompt(t.Context(), sess.ID, operationID, prompt, promptinput.Input{TurnKind: turnkind.User, Text: prompt.Text})
 	if err != nil {
 		testutil.FailErr(t, "admit prompt", err)
 	}

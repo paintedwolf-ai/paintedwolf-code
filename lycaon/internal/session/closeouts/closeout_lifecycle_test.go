@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -40,18 +41,18 @@ func TestCloseoutPromptBoundary(t *testing.T) {
 		newIntent  bool
 		resumeWork bool
 	}{
-		{name: "recovery continuation", input: promptinput.Input{TurnKind: promptinput.TurnUser, Text: "Keep going", Continuation: true}},
-		{name: "host continuation", input: promptinput.Input{TurnKind: promptinput.TurnHostSignal, Text: "continue", HostSignal: &promptinput.HostSignal{}}},
-		{name: "operational host wake", input: promptinput.Input{TurnKind: promptinput.TurnHostSignal, HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: string(anchor.LoopWake)}}, resumeWork: true},
-		{name: "metadata retry", input: promptinput.Input{TurnKind: promptinput.TurnHostSignal, HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostKick, ID: string(anchor.WorkerCitationGrounding)}}},
-		{name: "unrecognized wake", input: promptinput.Input{TurnKind: promptinput.TurnHostSignal, HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: "other"}}},
-		{name: "worker wake", input: promptinput.Input{TurnKind: promptinput.TurnHostSignal, HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: string(anchor.LoopWake)}}, worker: true},
-		{name: "human direction", input: promptinput.Input{TurnKind: promptinput.TurnUser, Text: "continue"}, newIntent: true},
-		{name: "artifact direction", input: promptinput.Input{TurnKind: promptinput.TurnUser, ArtifactIDs: []string{"artifact"}}, newIntent: true},
-		{name: "attached content", input: promptinput.Input{TurnKind: promptinput.TurnUser, ContentParts: []api.MessageContentPart{{Content: "attachment"}}}, newIntent: true},
+		{name: "recovery continuation", input: promptinput.Input{TurnKind: turnkind.User, Text: "Keep going", Continuation: true}},
+		{name: "host continuation", input: promptinput.Input{TurnKind: turnkind.HostSignal, Text: "continue", HostSignal: &promptinput.HostSignal{}}},
+		{name: "operational host wake", input: promptinput.Input{TurnKind: turnkind.HostSignal, HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: string(anchor.LoopWake)}}, resumeWork: true},
+		{name: "metadata retry", input: promptinput.Input{TurnKind: turnkind.HostSignal, HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostKick, ID: string(anchor.WorkerCitationGrounding)}}},
+		{name: "unrecognized wake", input: promptinput.Input{TurnKind: turnkind.HostSignal, HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: "other"}}},
+		{name: "worker wake", input: promptinput.Input{TurnKind: turnkind.HostSignal, HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: string(anchor.LoopWake)}}, worker: true},
+		{name: "human direction", input: promptinput.Input{TurnKind: turnkind.User, Text: "continue"}, newIntent: true},
+		{name: "artifact direction", input: promptinput.Input{TurnKind: turnkind.User, ArtifactIDs: []string{"artifact"}}, newIntent: true},
+		{name: "attached content", input: promptinput.Input{TurnKind: turnkind.User, ContentParts: []api.MessageContentPart{{Content: "attachment"}}}, newIntent: true},
 		{name: "empty input"},
-		{name: "worker assignment", input: promptinput.Input{TurnKind: promptinput.TurnUser, Text: "assignment"}, worker: true},
-		{name: "worker retry", input: promptinput.Input{TurnKind: promptinput.TurnHostSignal, Text: "retry", HostSignal: &promptinput.HostSignal{}}, worker: true},
+		{name: "worker assignment", input: promptinput.Input{TurnKind: turnkind.User, Text: "assignment"}, worker: true},
+		{name: "worker retry", input: promptinput.Input{TurnKind: turnkind.HostSignal, Text: "retry", HostSignal: &promptinput.HostSignal{}}, worker: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mgr, root, repositories := newSynthesisDelayManager(t)

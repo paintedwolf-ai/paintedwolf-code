@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -129,7 +130,7 @@ func (m *Service) Prepare(ctx context.Context, sessionID string, in promptinput.
 		if err := in.ReadJournal(original.InputJSON); err != nil {
 			return in, fmt.Errorf("decode interrupted request: %w", err)
 		}
-		in.TurnKind, in.Recovery = promptinput.TurnRecovery, action
+		in.TurnKind, in.Recovery = turnkind.Recovery, action
 	} else {
 		in.Text = "Keep going"
 	}

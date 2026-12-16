@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/queue"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 )
 
 type editedReceipt struct {
@@ -27,7 +28,7 @@ func (s editedReceipt) UpdateQueuedPromptSubmissionInputs(context.Context, []sto
 }
 
 func TestInlineEditRefusalLeavesDraftAndRevisionUnchanged(t *testing.T) {
-	raw, err := json.Marshal(promptinput.Input{TurnKind: promptinput.TurnUser, Text: "original"})
+	raw, err := json.Marshal(promptinput.Input{TurnKind: turnkind.User, Text: "original"})
 	if err != nil {
 		t.Fatalf("encode input: %v", err)
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -202,7 +203,7 @@ func TestApplyPromptUserTurnPropagatesFeedbackFailure(t *testing.T) {
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, "project-1")
 	testutil.FailErr(t, "create session", err)
 
-	_, err = mgr.Runner.Instructions.Apply(ctx, sess.ID, promptinput.Input{TurnKind: promptinput.TurnUser, Text: "answer"})
+	_, err = mgr.Runner.Instructions.Apply(ctx, sess.ID, promptinput.Input{TurnKind: turnkind.User, Text: "answer"})
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("prompt user turn error = %v, want feedback failure", err)
 	}

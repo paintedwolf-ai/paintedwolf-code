@@ -2,6 +2,7 @@ package runstate
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -69,10 +70,8 @@ func CoordinatorAskFromVars(vars map[string]any) (CoordinatorAsk, bool) {
 		ClosedReason: strings.TrimSpace(StringValue(raw["closed_reason"])),
 		AnswerType:   api.FeedbackResponseType(strings.TrimSpace(StringValue(raw["answer_type"]))),
 	}
-	// v1.0.2 answered every question in its requested form and stored
-	// no separate answer form.
-	if ask.State == CoordinatorAskAnswered && ask.AnswerType == "" {
-		ask.AnswerType = ask.ResponseType
+	if ask.State == CoordinatorAskAnswered && !slices.Contains(api.AllFeedbackResponseTypeValues(), ask.AnswerType) {
+		return CoordinatorAsk{}, false
 	}
 	if secret, ok := raw["secret"].(map[string]any); ok {
 		ask.Secret = &workflowdef.SecretInputSpec{

@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -356,7 +357,7 @@ func (s *Execution) ExecuteEditorAction(
 		s.responses.InternalError(w, r, err)
 		return 0, wire.CommandInvokeResponse{}, false
 	}
-	input := promptinput.Input{TurnKind: promptinput.TurnUser, Text: text, ToolProfile: boundary.ToolProfile}
+	input := promptinput.Input{TurnKind: turnkind.User, Text: text, ToolProfile: boundary.ToolProfile}
 	if in.Context.Path != "" {
 		refPart := wire.PromptReferencePart{PathFile: &wire.PromptReferencePathFilePart{
 			Kind:      wire.PromptReferencePathFile,

@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -29,7 +30,7 @@ func TestAdmittedHostTurnCancelsBehindTheStopPromptLock(t *testing.T) {
 	id := uuid.NewString()
 	go func() {
 		_, err := svc.HostTurnWithAdmission(ctx, sess.ID, store.PromptSubmissionOriginLoopWake,
-			promptinput.Input{TurnKind: promptinput.TurnHostSignal, SubmissionID: id, Text: "resume worker wait",
+			promptinput.Input{TurnKind: turnkind.HostSignal, SubmissionID: id, Text: "resume worker wait",
 				HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: "loop_wake"}}, func() error {
 				close(admitted)
 				return nil

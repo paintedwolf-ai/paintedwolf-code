@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/submissionstate"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -35,7 +36,7 @@ func TestPromptAdmissionPreservesAuthorshipForEveryOrigin(t *testing.T) {
 		if origin == store.PromptSubmissionOriginUser {
 			t.Run(string(origin), func(t *testing.T) {
 				svc := newAuthorshipService(t, st, owner.ID)
-				in := promptinput.Input{TurnKind: promptinput.TurnUser, Text: "user prompt", AuthorPersonID: uuid.NewString()}
+				in := promptinput.Input{TurnKind: turnkind.User, Text: "user prompt", AuthorPersonID: uuid.NewString()}
 				row, _, err := svc.AdmitPrompt(people.WithCaller(ctx, owner), sess.ID, uuid.NewString(), in, in)
 				testutil.FailErr(t, "admit user turn", err)
 				_, err = svc.RunPromptSubmission(ctx, row.ID)
@@ -54,7 +55,7 @@ func TestPromptAdmissionPreservesAuthorshipForEveryOrigin(t *testing.T) {
 			t.Run(string(origin)+"/"+name, func(t *testing.T) {
 				svc := newAuthorshipService(t, st, wantAuthor)
 				id := uuid.NewString()
-				in := promptinput.Input{TurnKind: promptinput.TurnHostSignal,
+				in := promptinput.Input{TurnKind: turnkind.HostSignal,
 					SubmissionID: id, Text: "host prompt", AuthorPersonID: wantAuthor,
 					HostSignal: &promptinput.HostSignal{
 						Kind: api.MessageKindHostNudge, ID: id,

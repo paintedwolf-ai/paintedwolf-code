@@ -11,13 +11,14 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PromptHostTurn runs a host-initiated turn behind a durable receipt.
 func (m *Service) PromptHostTurn(ctx context.Context, sessionID string, origin store.PromptSubmissionOrigin, text string) (*promptresult.Result, error) {
-	in := promptinput.Input{TurnKind: promptinput.TurnHostSignal, Text: text, HostSignal: hostSignalForOrigin(origin), WorkerJobID: workercontext.Job(ctx)}
+	in := promptinput.Input{TurnKind: turnkind.HostSignal, Text: text, HostSignal: hostSignalForOrigin(origin), WorkerJobID: workercontext.Job(ctx)}
 	if origin == store.PromptSubmissionOriginWorkerCloseout {
 		in.ProseFinish = true
 	}
@@ -33,6 +34,12 @@ func hostSignalForOrigin(origin store.PromptSubmissionOrigin) *promptinput.HostS
 	default:
 		return nil
 	}
+}
+
+// The validated payload determines the kind. Shadow it only in receipt bytes.
+type hostReceipt struct {
+	promptinput.Input
+	TurnKind *turnkind.Kind `json:"turn_kind,omitempty"`
 }
 
 // HostTurnWithAdmission admits and executes one host receipt; onAdmitted, when set, runs once it is admitted.
@@ -61,7 +68,7 @@ func (m *Service) HostTurnWithAdmission(
 	if operationID == "" {
 		operationID = uuid.NewString()
 	}
-	row, _, err := m.admitPrompt(ctx, sessionID, operationID, origin, in.ReceiptIdentity(), in)
+	row, _, err := m.admitPrompt(ctx, sessionID, operationID, origin, hostReceipt{Input: in}, in)
 	if err != nil {
 		return nil, err
 	}

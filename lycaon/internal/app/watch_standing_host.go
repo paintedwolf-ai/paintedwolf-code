@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -359,7 +360,7 @@ func dispatchStandingWatchRun(
 	}
 
 	in := promptinput.Input{
-		TurnKind:       promptinput.TurnHostSignal,
+		TurnKind:       turnkind.HostSignal,
 		SubmissionID:   run.RunID,
 		AuthorPersonID: sw.OwnerPersonID,
 		Text:           promptText,
