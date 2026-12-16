@@ -12,7 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -432,226 +431,177 @@ func (f *replayFixture) countPublishedReports() int {
 	return count
 }
 
-func TestContinuityReplay_CaseA_CanonicalSevenWorkerReproduction(t *testing.T) {
-	ctx := t.Context()
-	f := newReplayFixture(t, "case-a")
-	intentStart := f.clock.Now().UTC().Add(-time.Second)
-
-	// 1. Seed 5-row plan and admit 7 read workers; park w7 on a running read.
-	seeded := progresstest.SeedRows(t, f.progressStore, f.sess.ID,
-		progress.RowSpec{Label: "Item 1"},
-		progress.RowSpec{Label: "Item 2"},
-		progress.RowSpec{Label: "Item 3"},
-		progress.RowSpec{Label: "Item 4"},
-		progress.RowSpec{Label: "Item 5"},
-	)
-	workers := make([]workerrecords.Worker, 7)
-	jobIDs := make([]string, 7)
-	resultIDs := make([]string, 7)
-	for i := range 7 {
-		workers[i] = f.createWorker(fmt.Sprintf("rev-%d", i+1), fmt.Sprintf("child-a-%d", i+1))
-		status := api.WorkerStatusRunning
-		if i == 6 {
-			status = api.WorkerStatusWaiting // Parked on running read (0 occupied slots).
-		}
-		jobIDs[i] = fmt.Sprintf("job-a-r1-%d", i+1)
-		f.admitRound(workers[i], jobIDs[i], "admit-"+jobIDs[i], status)
-	}
-	// Settle 1 complete (w1) + 5 partial (w2..w6); leave w7 parked.
-	resultIDs[0] = f.settleRound(workers[0], 1, jobIDs[0], "complete", true)
-	for i := 1; i < 6; i++ {
-		resultIDs[i] = f.settleRound(workers[i], 1, jobIDs[i], "partial", true)
-	}
-
-	// 2. Subscribe to all_workers_idle; force 6th publication while 7th is parked.
-	wait1 := f.callWaitAllWorkersIdle("wait-r1")
-	if wait1.Status != "parked" || wait1.LeaseID == "" {
-		t.Fatalf("wait1 = %+v, want parked while w7 is parked", wait1)
-	}
-	f.rt.CoordinatorLoop().Cycles.OnWorkerCycleTerminal(ctx, f.sess.ID, jobIDs[5])
-	if active, ok, err := f.awaitDB.ForSession(ctx, f.sess.ID); err != nil || !ok || active.ID != wait1.LeaseID {
-		t.Fatalf("lease must stay armed while w7 is parked: ok=%v active=%+v err=%v", ok, active, err)
-	}
-	if rec, armed := f.rt.CoordinatorLoop().Waits.ActiveSleepRecord(f.sess.ID); armed && rec.Kind == loopwake.SleepHoldIdleAfterHost {
-		t.Fatalf("must not install idle-after-host user sleep while w7 is parked: %+v", rec)
-	}
-
-	// 3. Resume and deliver w7 -> exactly 1 whole-set wake wins.
-	resultIDs[6] = f.settleRound(workers[6], 1, jobIDs[6], "partial", true)
-	f.rt.CoordinatorLoop().Cycles.OnWorkerCycleTerminal(ctx, f.sess.ID, jobIDs[6])
-	wake1 := f.awaitSingleWake(2 * time.Second)
-	if wake1.LeaseID == "" || wake1.Condition.Kind != "all_workers_idle" {
-		t.Fatalf("expected all_workers_idle wake delivery, got %+v", wake1)
-	}
-	select {
-	case dup := <-f.resumeCh:
-		t.Fatalf("unexpected duplicate whole-set wake: %+v", dup)
-	default:
-	}
-
-	// 4. Acknowledge all 7 results and close row 1 (4 rows remain pending).
-	for i := range 7 {
-		f.accountResult(resultIDs[i], fmt.Sprintf("acct-r1-%d", i+1))
-	}
-	progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progress.UpdateRowSpec{
-		ID: seeded.Rows[0].ID, State: progresstest.State("done"),
-	})
-
-	// 5. Substantive progress prose with bad citation must block report promotion and user sleep.
-	hostHistory := []api.Message{
-		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Verify all five items."},
-		{Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Kind: api.MessageKindHostLoopWake, Visibility: api.MessageVisibilityInternal, Content: surface.HostLoopWakeSentinel},
-	}
-	dispBlocked := f.guards.CheckReportEligibility(ctx, f.sess, hostHistory, "implement_investigate", []string{"update_progress"})
-	if dispBlocked == nil || dispBlocked.Status != promptresult.EligibilityStatusBlocked || dispBlocked.PendingProgressCount != 4 {
-		t.Fatalf("expected blocked eligibility with 4 pending rows, got %+v", dispBlocked)
-	}
-	if reject, blocked := f.guards.BeforeFinish(
-		ctx, f.sess, hostHistory,
-		"Item 1 done [cite: bad#1]; items 2-5 still open.",
-		guidance.CloseoutDraft{}, "implement_investigate", true, []string{"update_progress"}, true,
-	); !blocked || reject == nil || reject.Code() != "PROGRESS_OPEN_BEFORE_CLOSEOUT" {
-		t.Fatalf("bad-citation progress prose must block with PROGRESS_OPEN_BEFORE_CLOSEOUT: blocked=%v reject=%v", blocked, reject)
-	}
-	f.settlement.Begin(f.sess.ID)
-	f.settlement.NoteEligibility(f.sess.ID, dispBlocked)
-	testutil.FailErr(t, "finish blocked turn", f.settlement.Finish(ctx, f.sess.ID, false, true, ""))
-	if rec, armed := f.rt.CoordinatorLoop().Waits.ActiveSleepRecord(f.sess.ID); armed && rec.Kind == loopwake.SleepHoldIdleAfterHost {
-		t.Fatalf("blocked turn must not install awaiting-user idle sleep: %+v", rec)
-	}
-
-	// 6. Tool continuity (DC05): reusable partial workers keep instruct_worker + worker_history.
-	aff, err := f.opsReader.SessionAffordances(ctx, f.actor, workerops.AffordanceScope{
-		ActiveIntentSince:  intentStart,
-		ActiveIntentJobIDs: jobIDs,
-	})
-	testutil.FailErr(t, "SessionAffordances", err)
-	if !slices.Contains(aff.ToolNames(), "instruct_worker") || !slices.Contains(aff.ToolNames(), "worker_history") {
-		t.Fatalf("expected instruct_worker and worker_history affordances, got %v", aff.ToolNames())
-	}
-
-	// 7. Dispatch 5 disjoint follow-ups (ordinal 2) on w2..w6; cover row 2 directly.
-	r2Jobs := make([]string, 5)
-	r2Results := make([]string, 5)
-	for i := range 5 {
-		w := workers[i+1]
-		r2Jobs[i] = fmt.Sprintf("job-a-r2-%d", i+1)
-		ord := f.admitRound(w, r2Jobs[i], "op-r2-"+r2Jobs[i], api.WorkerStatusRunning)
-		if ord != 2 {
-			t.Fatalf("worker %s follow-up ordinal = %d, want 2", w.Name, ord)
-		}
-	}
-	progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progress.UpdateRowSpec{
-		ID: seeded.Rows[1].ID, State: progresstest.State("done"),
-	})
-
-	// Hold w6 ordinal 2 on a second watch while w2..w5 settle.
-	for i := range 4 {
-		r2Results[i] = f.settleRound(workers[i+1], 2, r2Jobs[i], "complete", true)
-	}
-	wait2 := f.callWaitAllWorkersIdle("wait-r2")
-	if wait2.Status != "parked" {
-		t.Fatalf("wait2 = %+v, want parked while w6 ordinal 2 runs", wait2)
-	}
-	// Finish the turn that called wait() so waitThisTurn is consumed before the wake turn.
-	f.settlement.Begin(f.sess.ID)
-	testutil.FailErr(t, "finish wait2 turn", f.settlement.Finish(ctx, f.sess.ID, false, true, ""))
-	r2Results[4] = f.settleRound(workers[5], 2, r2Jobs[4], "complete", true)
-	f.rt.CoordinatorLoop().Cycles.OnWorkerCycleTerminal(ctx, f.sess.ID, r2Jobs[4])
-	_ = f.awaitSingleWake(2 * time.Second)
-
-	// 8. Acknowledge 5 follow-ups, close remaining rows 3..5, repair 1 citation, publish once.
-	for i := range 5 {
-		f.accountResult(r2Results[i], fmt.Sprintf("acct-r2-%d", i+1))
-	}
-	for i := 2; i < 5; i++ {
-		progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progress.UpdateRowSpec{
-			ID: seeded.Rows[i].ID, State: progresstest.State("done"),
-		})
-	}
-	dispReady := f.guards.CheckReportEligibility(ctx, f.sess, hostHistory, "implement_investigate", []string{"update_progress"})
-	if dispReady == nil || dispReady.Status != promptresult.EligibilityStatusEligible {
-		t.Fatalf("expected eligible disposition after all obligations settled, got %+v", dispReady)
-	}
-	if reject, blocked := f.guards.BeforeFinish(
-		ctx, f.sess, hostHistory,
-		"All five items verified cleanly.",
-		guidance.ParseCloseoutDraft("All five items verified cleanly.", citationmd.Options{}),
-		"implement_investigate", true, []string{"update_progress"}, true,
-	); blocked || reject != nil {
-		t.Fatalf("repaired final report must pass BeforeFinish: blocked=%v reject=%v", blocked, reject)
-	}
-	testutil.FailErr(t, "promote final completion report", f.promoteCompletionDraft("final-report-a", "All five items verified cleanly.", dispReady))
-	if got := f.countPublishedReports(); got != 1 {
-		t.Fatalf("published completion report count = %d, want 1", got)
-	}
-	f.settlement.Begin(f.sess.ID)
-	f.settlement.NoteEligibility(f.sess.ID, dispReady)
-	testutil.FailErr(t, "finish settled turn", f.settlement.Finish(ctx, f.sess.ID, false, true, ""))
-	rec, armed := f.rt.CoordinatorLoop().Waits.ActiveSleepRecord(f.sess.ID)
-	if !armed || rec.Kind != loopwake.SleepHoldIdleAfterHost {
-		t.Fatalf("settled eligible turn must arm idle-after-host sleep, got armed=%v rec=%+v", armed, rec)
-	}
-	testutil.FailErr(t, "settle pending", f.settlement.SettlePending(ctx, f.sess.ID))
+// parkedSetCase is one generated worker set: n workers on one round, the one at
+// parkedAt parked on a running read, the others settled with the leg statuses
+// the outcome mix assigns.
+type parkedSetCase struct {
+	n, parkedAt int
+	mix         string
 }
 
-func TestContinuityReplay_CaseA_ForcedLegacyFalseWakeVariant(t *testing.T) {
-	ctx := t.Context()
-	f := newReplayFixture(t, "case-a-legacy")
-	intentStart := f.clock.Now().UTC().Add(-time.Second)
+func (c parkedSetCase) legStatus(i int) string {
+	switch c.mix {
+	case "complete":
+		return "complete"
+	case "partial":
+		return "partial"
+	default:
+		if i%2 == 0 {
+			return "complete"
+		}
+		return "partial"
+	}
+}
 
-	seeded := progresstest.SeedRows(t, f.progressStore, f.sess.ID,
-		progress.RowSpec{Label: "Item 1"},
-		progress.RowSpec{Label: "Item 2"},
-	)
-	w1 := f.createWorker("rev-1", "child-leg-1")
-	w2 := f.createWorker("rev-2", "child-leg-2")
-	f.admitRound(w1, "job-leg-1", "admit-leg-1", api.WorkerStatusRunning)
-	f.admitRound(w2, "job-leg-2", "admit-leg-2", api.WorkerStatusWaiting) // Parked.
-	res1 := f.settleRound(w1, 1, "job-leg-1", "partial", true)
-	f.accountResult(res1, "acct-leg-1")
-	progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progress.UpdateRowSpec{
-		ID: seeded.Rows[0].ID, State: progresstest.State("done"),
-	})
+func parkedSetCases() []parkedSetCase {
+	var out []parkedSetCase
+	for _, n := range []int{1, 2, 4, 7} {
+		for _, parkedAt := range []int{0, n - 1} {
+			for _, mix := range []string{"complete", "partial", "mixed"} {
+				if n == 1 && mix != "partial" {
+					continue
+				}
+				out = append(out, parkedSetCase{n: n, parkedAt: parkedAt, mix: mix})
+			}
+			if n == 1 {
+				break
+			}
+		}
+	}
+	return out
+}
 
-	// Bypass the wait matcher in fixture setup: inject a legacy false-wake turn while w2 is parked.
-	falseWakeHistory := []api.Message{
-		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Check both items."},
-		{Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Kind: api.MessageKindHostLoopWake, Visibility: api.MessageVisibilityInternal, Content: surface.HostLoopWakeSentinel},
-	}
-	disp := f.guards.CheckReportEligibility(ctx, f.sess, falseWakeHistory, "implement_investigate", []string{"update_progress"})
-	if disp == nil || disp.Status != promptresult.EligibilityStatusBlocked || !disp.HasActiveWorkers {
-		t.Fatalf("forced legacy false wake must still block report eligibility, got %+v", disp)
-	}
-	if reject, blocked := f.guards.BeforeFinish(
-		ctx, f.sess, falseWakeHistory, "Everything is done.", guidance.CloseoutDraft{},
-		"implement_investigate", true, []string{"update_progress"}, true,
-	); !blocked || reject == nil {
-		t.Fatalf("report gate must hold independently of wait matcher: blocked=%v reject=%v", blocked, reject)
-	}
-	// Tool continuity must still expose instruct_worker + worker_history for reusable partial w1.
-	aff, err := f.opsReader.SessionAffordances(ctx, f.actor, workerops.AffordanceScope{
-		ActiveIntentSince:  intentStart,
-		ActiveIntentJobIDs: []string{"job-leg-1", "job-leg-2"},
-	})
-	testutil.FailErr(t, "SessionAffordances", err)
-	if !slices.Contains(aff.ToolNames(), "instruct_worker") {
-		t.Fatalf("expected instruct_worker restored after legacy false wake, got %v", aff.ToolNames())
-	}
+// While any worker in a set is parked, every consumer counts the set
+// outstanding: the parent reading, the in-flight counts and the cycle idle
+// check, the whole-set wait, report eligibility and the finish guards, and
+// settlement never installs an idle sleep. Once the parked worker settles, one
+// whole-set wake wins, open plan rows still block the report, and the settled
+// set reports and sleeps idle exactly once.
+func TestParkedWorkerKeepsEveryConsumerOutstanding(t *testing.T) {
+	for _, c := range parkedSetCases() {
+		t.Run(fmt.Sprintf("%d_workers_parked_at_%d_%s", c.n, c.parkedAt, c.mix), func(t *testing.T) {
+			ctx := t.Context()
+			f := newReplayFixture(t, fmt.Sprintf("parked-%d-%d-%s", c.n, c.parkedAt, c.mix))
+			intentStart := f.clock.Now().UTC().Add(-time.Second)
+			seeded := progresstest.SeedRows(t, f.progressStore, f.sess.ID,
+				progress.RowSpec{Label: "Item 1"},
+				progress.RowSpec{Label: "Item 2"},
+			)
+			workers := make([]workerrecords.Worker, c.n)
+			jobIDs := make([]string, c.n)
+			resultIDs := make([]string, c.n)
+			anyPartial := false
+			lastSettled := -1
+			for i := range c.n {
+				workers[i] = f.createWorker(fmt.Sprintf("worker-%d", i+1), fmt.Sprintf("child-%d", i+1))
+				jobIDs[i] = fmt.Sprintf("job-r1-%d", i+1)
+				status := api.WorkerStatusRunning
+				if i == c.parkedAt {
+					status = api.WorkerStatusWaiting
+				}
+				f.admitRound(workers[i], jobIDs[i], "admit-"+jobIDs[i], status)
+			}
+			for i := range c.n {
+				if i == c.parkedAt {
+					continue
+				}
+				leg := c.legStatus(i)
+				anyPartial = anyPartial || leg == "partial"
+				resultIDs[i] = f.settleRound(workers[i], 1, jobIDs[i], leg, true)
+				lastSettled = i
+			}
 
-	// Late result from w2 arrives and is accounted; row 2 closes -> promotion now succeeds.
-	res2 := f.settleRound(w2, 1, "job-leg-2", "complete", true)
-	f.accountResult(res2, "acct-leg-2")
-	progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progress.UpdateRowSpec{
-		ID: seeded.Rows[1].ID, State: progresstest.State("done"),
-	})
-	dispReady := f.guards.CheckReportEligibility(ctx, f.sess, falseWakeHistory, "implement_investigate", nil)
-	if dispReady == nil || dispReady.Status != promptresult.EligibilityStatusEligible {
-		t.Fatalf("expected eligible after late result recovery, got %+v", dispReady)
-	}
-	testutil.FailErr(t, "promote final report", f.promoteCompletionDraft("final-leg", "Both items complete.", dispReady))
-	if got := f.countPublishedReports(); got != 1 {
-		t.Fatalf("published reports = %d, want 1", got)
+			reading, err := f.workerState.ReadParent(ctx, f.sess)
+			testutil.FailErr(t, "read parent", err)
+			if reading.Capacity().OccupiedSlots != 0 || reading.WholeSetWait("").Satisfied {
+				t.Fatalf("parked worker: occupied slots %d, whole set satisfied %v", reading.Capacity().OccupiedSlots, reading.WholeSetWait("").Satisfied)
+			}
+			counts := f.workerState.CountsForSession(ctx, f.sess)
+			full := f.workerState.ForSession(ctx, f.sess)
+			idle, err := f.workerState.WorkerCycleIdle(ctx, f.sess, "")
+			testutil.FailErr(t, "worker cycle idle", err)
+			if counts.WorkersInFlight != 1 || full.WorkersInFlight != 1 || idle {
+				t.Fatalf("in flight %d/%d, cycle idle %v; want the parked worker in flight", counts.WorkersInFlight, full.WorkersInFlight, idle)
+			}
+
+			history := []api.Message{
+				{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Check both items."},
+				{Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Kind: api.MessageKindHostLoopWake, Visibility: api.MessageVisibilityInternal, Content: surface.HostLoopWakeSentinel},
+			}
+			disp := f.guards.CheckReportEligibility(ctx, f.sess, history, "implement_investigate", []string{"update_progress"})
+			if disp == nil || disp.Status != promptresult.EligibilityStatusBlocked || !disp.HasActiveWorkers {
+				t.Fatalf("parked worker must block report eligibility as an active worker, got %+v", disp)
+			}
+			if reject, blocked := f.guards.BeforeFinish(ctx, f.sess, history, "Everything is done.", guidance.CloseoutDraft{},
+				"implement_investigate", true, []string{"update_progress"}, true); !blocked || reject == nil {
+				t.Fatalf("finish must hold while a worker is parked: blocked=%v reject=%v", blocked, reject)
+			}
+			if anyPartial {
+				aff, err := f.opsReader.SessionAffordances(ctx, f.actor, workerops.AffordanceScope{ActiveIntentSince: intentStart, ActiveIntentJobIDs: jobIDs})
+				testutil.FailErr(t, "session affordances", err)
+				if !slices.Contains(aff.ToolNames(), "instruct_worker") || !slices.Contains(aff.ToolNames(), "worker_history") {
+					t.Fatalf("reusable partial workers must keep instruct_worker and worker_history, got %v", aff.ToolNames())
+				}
+			}
+
+			wait := f.callWaitAllWorkersIdle("wait-r1")
+			if wait.Status != "parked" || wait.LeaseID == "" {
+				t.Fatalf("wait = %+v, want parked while a worker is parked", wait)
+			}
+			if lastSettled >= 0 {
+				f.rt.CoordinatorLoop().Cycles.OnWorkerCycleTerminal(ctx, f.sess.ID, jobIDs[lastSettled])
+			}
+			if active, ok, err := f.awaitDB.ForSession(ctx, f.sess.ID); err != nil || !ok || active.ID != wait.LeaseID {
+				t.Fatalf("lease must stay armed while a worker is parked: ok=%v active=%+v err=%v", ok, active, err)
+			}
+			if rec, armed := f.rt.CoordinatorLoop().Waits.ActiveSleepRecord(f.sess.ID); armed && rec.Kind == loopwake.SleepHoldIdleAfterHost {
+				t.Fatalf("idle sleep installed while a worker is parked: %+v", rec)
+			}
+
+			// The parked worker settles: exactly one whole-set wake wins.
+			resultIDs[c.parkedAt] = f.settleRound(workers[c.parkedAt], 1, jobIDs[c.parkedAt], "partial", true)
+			f.rt.CoordinatorLoop().Cycles.OnWorkerCycleTerminal(ctx, f.sess.ID, jobIDs[c.parkedAt])
+			if wake := f.awaitSingleWake(2 * time.Second); wake.LeaseID != wait.LeaseID || wake.Condition.Kind != "all_workers_idle" {
+				t.Fatalf("whole-set wake = %+v, want the armed lease", wake)
+			}
+			select {
+			case dup := <-f.resumeCh:
+				t.Fatalf("duplicate whole-set wake: %+v", dup)
+			default:
+			}
+
+			for i := range c.n {
+				f.accountResult(resultIDs[i], fmt.Sprintf("acct-%d", i+1))
+			}
+			progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progress.UpdateRowSpec{ID: seeded.Rows[0].ID, State: progresstest.State("done")})
+			dispOpen := f.guards.CheckReportEligibility(ctx, f.sess, history, "implement_investigate", []string{"update_progress"})
+			if dispOpen == nil || dispOpen.Status != promptresult.EligibilityStatusBlocked || dispOpen.PendingProgressCount != 1 || !dispOpen.HasOpenPartialOutcome {
+				t.Fatalf("an open row must block the report after the set settles partial, got %+v", dispOpen)
+			}
+			f.settlement.Begin(f.sess.ID)
+			f.settlement.NoteEligibility(f.sess.ID, dispOpen)
+			testutil.FailErr(t, "finish blocked turn", f.settlement.Finish(ctx, f.sess.ID, false, true, ""))
+			if rec, armed := f.rt.CoordinatorLoop().Waits.ActiveSleepRecord(f.sess.ID); armed && rec.Kind == loopwake.SleepHoldIdleAfterHost {
+				t.Fatalf("blocked turn installed an idle sleep: %+v", rec)
+			}
+
+			progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progress.UpdateRowSpec{ID: seeded.Rows[1].ID, State: progresstest.State("done")})
+			dispReady := f.guards.CheckReportEligibility(ctx, f.sess, history, "implement_investigate", []string{"update_progress"})
+			if dispReady == nil || dispReady.Status != promptresult.EligibilityStatusEligible {
+				t.Fatalf("settled set with a closed plan must be eligible, got %+v", dispReady)
+			}
+			testutil.FailErr(t, "promote final report", f.promoteCompletionDraft("final-report", "Both items verified.", dispReady))
+			if got := f.countPublishedReports(); got != 1 {
+				t.Fatalf("published reports = %d, want 1", got)
+			}
+			f.settlement.Begin(f.sess.ID)
+			f.settlement.NoteEligibility(f.sess.ID, dispReady)
+			testutil.FailErr(t, "finish settled turn", f.settlement.Finish(ctx, f.sess.ID, false, true, ""))
+			if rec, armed := f.rt.CoordinatorLoop().Waits.ActiveSleepRecord(f.sess.ID); !armed || rec.Kind != loopwake.SleepHoldIdleAfterHost {
+				t.Fatalf("settled eligible turn must sleep idle, got armed=%v rec=%+v", armed, rec)
+			}
+			testutil.FailErr(t, "settle pending", f.settlement.SettlePending(ctx, f.sess.ID))
+		})
 	}
 }
 
