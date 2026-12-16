@@ -43,7 +43,7 @@ func borrowedTags(ctx context.Context, rel string, src []byte) (FileTagOutcome, 
 	entry := detectGrammar(ctx, filepath.Base(rel), src, filekind.DepthDeep)
 	var out FileTagOutcome
 	err := BorrowFacts(ctx, *entry, src, NavigationFacts, func(_ *gotreesitter.Tree, f TreeFacts) error {
-		out = f.FileTags(rel, entry.Name, src)
+		out = f.FileTags(rel, entry.Name)
 		return nil
 	})
 	return out, err

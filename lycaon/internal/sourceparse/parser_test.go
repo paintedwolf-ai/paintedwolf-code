@@ -101,7 +101,7 @@ func TestConcurrentTagReaderAndGraphShareOneTree(t *testing.T) {
 		// A scoped navigation borrower: the non-retaining reader the graph shares.
 		go func() {
 			tagErr = repomap.BorrowFacts(ctx, *entry, src, repomap.NavigationFacts, func(_ *ts.Tree, facts repomap.TreeFacts) error {
-				tags = facts.FileTags(f.Path, entry.Name, src)
+				tags = facts.FileTags(f.Path, entry.Name)
 				return nil
 			})
 		}()
