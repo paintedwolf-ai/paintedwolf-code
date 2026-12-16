@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/repomap"
@@ -169,12 +170,25 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					return outcome, cause
 				}
 				if result.Partial() {
-					// Do not relay diagnostic text from saved or revoked inputs.
-					_, err = fmt.Fprintf(streams.Error, "sqlite3: status=3 incomplete_evidence=%t truncated_output=%t%s\n", result.IncompleteEvidence, result.OutputTruncated, shell.UnresolvedNote(result.UnresolvedCalls))
+					meaning, renderErr := incompleteMeaning(ctx, result)
+					if renderErr != nil {
+						return outcome, renderErr
+					}
+					_, err = fmt.Fprintf(streams.Error, "sqlite3: status=3 incomplete_evidence=%t truncated_output=%t%s\n%s\n", result.IncompleteEvidence, result.OutputTruncated, shell.UnresolvedNote(result.UnresolvedCalls), meaning)
 				}
 				return outcome, err
 			}}, nil
 	}}
+}
+
+// incompleteMeaning renders the pack's explanation of the typed status 3
+// fields. Diagnostic text from saved or revoked inputs is never relayed.
+func incompleteMeaning(ctx context.Context, result shell.Result) (string, error) {
+	return guidance.RenderGuidance(ctx, "enrich/sqlite3-incomplete", map[string]any{
+		"incomplete_evidence": result.IncompleteEvidence,
+		"truncated_output":    result.OutputTruncated,
+		"unresolved_calls":    result.UnresolvedCalls,
+	})
 }
 
 // databaseBroker is shared by managed command and Portable Python. It never

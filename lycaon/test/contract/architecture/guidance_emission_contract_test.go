@@ -1,9 +1,6 @@
 package contract
 
 import (
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -86,72 +83,5 @@ func TestEmissionSitesNameRegisteredCodes(t *testing.T) {
 	sort.Strings(emittedNotRegistered)
 	if len(emittedNotRegistered) > 0 {
 		t.Fatalf("emit sites reference codes missing from hint registry: %v", emittedNotRegistered)
-	}
-}
-
-// The delivery adapter is a direct handoff to the reach-aware pack
-// renderer. The contents of its facts are verified at the projection boundary.
-func workspacePackDelivery(fn *ast.FuncDecl) bool {
-	if len(fn.Body.List) != 1 {
-		return false
-	}
-	ret, ok := fn.Body.List[0].(*ast.ReturnStmt)
-	if !ok || len(ret.Results) != 1 {
-		return false
-	}
-	call, ok := ret.Results[0].(*ast.CallExpr)
-	if !ok || len(call.Args) != 4 {
-		return false
-	}
-	names := func(c *ast.CallExpr, pkg, name string) bool {
-		s, ok := c.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return false
-		}
-		id, ok := s.X.(*ast.Ident)
-		return ok && id.Name == pkg && s.Sel.Name == name
-	}
-	facts, ok := call.Args[3].(*ast.CallExpr)
-	if !ok || !names(call, "guidance", "RenderGuidanceWithReach") || !names(facts, "prompts", "WorkspacePythonFacts") || len(facts.Args) != 2 {
-		return false
-	}
-	params := fn.Type.Params.List
-	if len(params) != 2 || len(params[1].Names) != len(facts.Args) {
-		return false
-	}
-	for i, arg := range facts.Args {
-		id, ok := arg.(*ast.Ident)
-		if !ok || id.Name != params[1].Names[i].Name {
-			return false
-		}
-	}
-	return true
-}
-
-func TestDatabaseGuidanceProducersEmitFactsOnly(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(contractcheck.RepoRoot(t), "lycaon", "internal", "toolhost", "command_registration.go")
-	file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
-	contractcheck.FailErr(t, "parse delivery adapter", err)
-	for _, d := range file.Decls {
-		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == "renderWorkspaceHelp" {
-			if !workspacePackDelivery(fn) {
-				t.Fatal("workspace help must forward the authorized input directly to the pack")
-			}
-			return
-		}
-	}
-	t.Fatal("missing workspace delivery adapter")
-}
-
-func TestDatabaseGuidanceOriginMutations(t *testing.T) {
-	t.Parallel()
-	for _, expr := range []string{"namespace,basename", "basename,namespace", "basename,basename", "delegated(),basename", "namespace,delegated()", "constant,basename", `namespace,"fixture"`, "basename"} {
-		src := `package fixture; func render(ctx Context,namespace,basename string)(string,error){return guidance.RenderGuidanceWithReach(ctx,reach,ref,prompts.WorkspacePythonFacts(` + expr + `))}`
-		file, err := parser.ParseFile(token.NewFileSet(), "fixture.go", src, parser.SkipObjectResolution)
-		contractcheck.FailErr(t, "parse fixture", err)
-		if workspacePackDelivery(file.Decls[0].(*ast.FuncDecl)) != (expr == "namespace,basename") {
-			t.Errorf("wrong origin verdict for %s", expr)
-		}
 	}
 }

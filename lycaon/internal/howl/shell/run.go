@@ -26,7 +26,12 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 		if err != nil {
 			result.Status = 1
 			err = &diagnostic{err}
-			fmt.Fprintf(in.Stderr, "sqlite3: %.512s\n", err.Error())
+			var stmt *StatementError
+			if errors.As(err, &stmt) {
+				fmt.Fprintf(in.Stderr, "sqlite3: status=1 statement=%d kind=%s\n", stmt.Index, Kind(err))
+			} else {
+				fmt.Fprintf(in.Stderr, "sqlite3: status=1 kind=%s\n", Kind(err))
+			}
 		} else if result.Partial() {
 			result.Status = 3
 		}
@@ -160,7 +165,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		s.store.retainViews()
 		if reason := s.result.recordSources(deps); reason != "" {
 			s.result.UnresolvedCalls += s.unresolved
-			fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement %d: incomplete evidence: %.120s%s\n", s.statements, reason, UnresolvedNote(s.unresolved))
+			fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement=%d incomplete_evidence=%s%s\n", s.statements, reason, UnresolvedNote(s.unresolved))
 		}
 		return nil
 	})
@@ -215,7 +220,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 			return errors.New("truncated write output")
 		}
 		s.result.OutputTruncated = true
-		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement %d: output truncated\n", s.statements)
+		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement=%d truncated_output=true\n", s.statements)
 	}
 	return nil
 }

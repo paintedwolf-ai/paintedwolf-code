@@ -90,7 +90,7 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 		return err
 	}
 	if intent.Rename == nil && len(intent.Retarget) == 0 {
-		fmt.Fprintln(s.store.in.Stderr, "empty edit selection, no preview queued")
+		fmt.Fprintln(s.store.in.Stderr, "sqlite3: edit_selection=empty preview_queued=false")
 		return nil
 	}
 	// #nosec G202 -- quote escapes table names and any values use placeholders.

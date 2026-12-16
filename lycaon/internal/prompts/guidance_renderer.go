@@ -59,6 +59,7 @@ func IsZeroToolUtilityTemplate(ref string) bool {
 
 var structuralGuidanceAllowlist = []string{
 	"enrich/overlay-parent-rejected",
+	"enrich/sqlite3-incomplete",
 	"reject/_reject",
 	"reject/spec-posture-block",
 	"survey/grep-empty-structural",

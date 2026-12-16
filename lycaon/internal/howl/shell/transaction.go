@@ -143,7 +143,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	}
 	s.store.releaseWriter()
 	if commit.Partial {
-		fmt.Fprintf(s.store.in.Stderr, "sqlite3: committed partial generation %d\n", commit.Generation)
+		fmt.Fprintf(s.store.in.Stderr, "sqlite3: partial=true committed_generation=%d\n", commit.Generation)
 	}
 	return errors.Join(s.flush(ctx), s.store.deliverIntents(ctx))
 }

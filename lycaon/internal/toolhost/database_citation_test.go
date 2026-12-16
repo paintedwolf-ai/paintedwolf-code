@@ -60,6 +60,14 @@ func checkQueryCitations(t *testing.T, f *programtest.Fixture) {
 		if out.Status != sample.status || strings.TrimSpace(out.Stdout) != sample.shown || len(f.Delivered()) != before || out.UncertainEffects != 0 || out.CompletedEffects != 0 {
 			t.Fatalf("mixed receipt %s status=%d stdout=%d bytes delivered=%d", out.ProgramID, out.Status, len(out.Stdout), len(f.Delivered())-before)
 		}
+		if out.Status == 3 {
+			// Status 3 reaches the model with the pack's meaning of its fields.
+			meaning, err := guidance.RenderGuidance(ctx, "enrich/sqlite3-incomplete", map[string]any{"incomplete_evidence": false, "truncated_output": true, "unresolved_calls": int64(0)})
+			testutil.FailErr(t, "render status 3 meaning", err)
+			if meaning == "" || !strings.Contains(out.Stderr, "truncated_output=true\n"+meaning+"\n") {
+				t.Fatalf("status 3 delivered without its meaning: %q", out.Stderr)
+			}
+		}
 		receipt, err := f.Recorder.ReadProgramPage(ctx, f.Session, out.ProgramID, "", 20)
 		testutil.FailErr(t, "load mixed receipt", err)
 		if receipt.Program.StatusCode == nil || *receipt.Program.StatusCode != out.Status {

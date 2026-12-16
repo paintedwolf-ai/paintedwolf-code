@@ -1,0 +1,496 @@
+package contract
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"runtime"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+	"unicode"
+
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/prompts"
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
+)
+
+var databaseEnginePath = reflect.TypeFor[shell.Invocation]().PkgPath()
+
+// Model-visible text on the managed database path comes from Pongo2, OAR or
+// skill resources. Go producers on that path supply host values and typed
+// codes only. The producer set is derived from the row-key inventory, the
+// facts the database policies alone require, the engine's stderr sink, the
+// guidance renders and streams of code that drives the engine, and renders
+// whose facts the database projection builds.
+func TestDatabaseModelTextProducersEmitFactsOnly(t *testing.T) {
+	t.Parallel()
+	inv := loadDatabaseProducers(t, filepath.Join(contractcheck.RepoRoot(t), "lycaon"))
+	var violations []string
+	for _, p := range inv.producers {
+		violations = append(violations, inv.check(p)...)
+	}
+	for _, lit := range inv.claims {
+		violations = append(violations, inv.checkLiteral(lit.file, lit.lit)...)
+	}
+	names := make([]string, 0, len(inv.producers))
+	for _, p := range inv.producers {
+		names = append(names, p.file.pkg+"."+p.name+" ("+strings.Join(p.roles, ",")+")")
+	}
+	sort.Strings(names)
+	t.Logf("%d producers, %d row keys, %d owned facts, %d claim literals:\n%s", len(names), len(inv.rowKeys), len(inv.facts), len(inv.claims), strings.Join(names, "\n"))
+	if len(names) == 0 || len(inv.facts) == 0 || len(inv.claims) == 0 {
+		t.Fatal("database producer inventory is empty")
+	}
+	if len(violations) > 0 {
+		sort.Strings(violations)
+		t.Fatalf("database producers emit Go-authored text:\n%s", strings.Join(violations, "\n"))
+	}
+}
+
+type producerFile struct {
+	pkg, rel string
+	fset     *token.FileSet
+	ast      *ast.File
+	imports  map[string]string // local name → import path
+}
+
+type producer struct {
+	file  *producerFile
+	name  string
+	body  ast.Node
+	roles []string
+}
+
+type claimLiteral struct {
+	file *producerFile
+	lit  *ast.CompositeLit
+}
+
+type databaseProducers struct {
+	files     []*producerFile
+	funcs     map[string]*ast.FuncDecl // import path + "." + name
+	funcFile  map[*ast.FuncDecl]*producerFile
+	rowKeys   map[string]bool
+	facts     map[string]bool
+	producers []producer
+	claims    []claimLiteral
+}
+
+func loadDatabaseProducers(t *testing.T, module string) *databaseProducers {
+	t.Helper()
+	inv := &databaseProducers{funcs: map[string]*ast.FuncDecl{}, funcFile: map[*ast.FuncDecl]*producerFile{}, rowKeys: map[string]bool{}, facts: map[string]bool{}}
+	err := filepath.WalkDir(filepath.Join(module, "internal"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == "testdata" || d.Name() == "vendor" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(module, path)
+		pf := &producerFile{pkg: "github.com/lycaon/lycaon/" + filepath.ToSlash(filepath.Dir(rel)), rel: filepath.ToSlash(rel), fset: fset, ast: f, imports: map[string]string{}}
+		for _, imp := range f.Imports {
+			ip, _ := strconv.Unquote(imp.Path.Value)
+			name := ip[strings.LastIndex(ip, "/")+1:]
+			if imp.Name != nil {
+				name = imp.Name.Name
+			}
+			pf.imports[name] = ip
+		}
+		for _, decl := range f.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil && fn.Recv == nil {
+				inv.funcs[pf.pkg+"."+fn.Name.Name] = fn
+				inv.funcFile[fn] = pf
+			}
+		}
+		inv.files = append(inv.files, pf)
+		return nil
+	})
+	contractcheck.FailErr(t, "parse internal packages", err)
+
+	for _, key := range prompts.DatabaseRowKeys() {
+		inv.rowKeys[key] = true
+	}
+	// The projection file is the one that declares the row-key inventory.
+	projection := inv.funcFile[inv.funcs[runtime.FuncForPC(reflect.ValueOf(prompts.DatabaseRowKeys).Pointer()).Name()]]
+	if projection == nil {
+		t.Fatal("database projection file not found")
+	}
+	// Facts owned by this path are those only database reject codes require.
+	codes := map[string]bool{}
+	for _, f := range inv.files {
+		if f.drivesEngine() {
+			for _, code := range rejectCodes(f.ast) {
+				codes[code] = true
+			}
+		}
+	}
+	cfg, err := guidance.LoadHintConfigStock()
+	contractcheck.FailErr(t, "load hint registry", err)
+	shared := map[string]bool{}
+	for code, entry := range cfg.HintCodes {
+		for _, fact := range entry.RequiresFacts {
+			name := strings.TrimPrefix(fact, "paintedwolf.")
+			if codes[code] {
+				inv.facts[name] = true
+			} else {
+				shared[name] = true
+			}
+		}
+	}
+	for name := range shared {
+		delete(inv.facts, name)
+	}
+
+	claimTypes := map[string]bool{}
+	for _, f := range inv.files {
+		for _, decl := range f.ast.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			var roles []string
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if key, value, ok := mapWrite(n); ok {
+					if inv.rowKeys[key] {
+						roles = appendRole(roles, "row")
+						if lit, ok := ast.Unparen(value).(*ast.CompositeLit); ok {
+							claimTypes[typeName(lit.Type)] = true
+						}
+					}
+					if inv.facts[key] {
+						roles = appendRole(roles, "feedback")
+					}
+				}
+				if call, ok := n.(*ast.CallExpr); ok {
+					if f.pkg == databaseEnginePath && streamWrite(call, "Stderr") {
+						roles = appendRole(roles, "engine-stderr")
+					}
+					if guidanceRender(f, call) && (f.drivesEngine() || inv.buildsFacts(f, call.Args[len(call.Args)-1], projection)) {
+						roles = appendRole(roles, "guidance")
+					}
+				}
+				return true
+			})
+			if f.drivesEngine() && callsEngine(f, fn.Body) && writesStream(fn.Body, "Error") {
+				roles = appendRole(roles, "command-stderr")
+			}
+			if len(roles) > 0 {
+				inv.producers = append(inv.producers, producer{file: f, name: fn.Name.Name, body: fn.Body, roles: roles})
+			}
+		}
+	}
+	for _, f := range inv.files {
+		ast.Inspect(f.ast, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.CompositeLit); ok && claimTypes[typeName(lit.Type)] {
+				inv.claims = append(inv.claims, claimLiteral{f, lit})
+			}
+			return true
+		})
+	}
+	return inv
+}
+
+// buildsFacts reports a facts argument built by a function of the given file.
+func (inv *databaseProducers) buildsFacts(f *producerFile, facts ast.Expr, file *producerFile) bool {
+	found := false
+	ast.Inspect(facts, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if _, callee := inv.callee(f, call); callee == file {
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+func appendRole(roles []string, role string) []string {
+	if slices.Contains(roles, role) {
+		return roles
+	}
+	return append(roles, role)
+}
+
+func (f *producerFile) drivesEngine() bool {
+	if f.pkg == databaseEnginePath {
+		return true
+	}
+	for _, ip := range f.imports {
+		if ip == databaseEnginePath {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *producerFile) pos(n ast.Node) string {
+	return f.rel + ":" + strconv.Itoa(f.fset.Position(n.Pos()).Line)
+}
+
+func typeName(e ast.Expr) string {
+	switch t := e.(type) {
+	case *ast.Ident:
+		return t.Name
+	case *ast.SelectorExpr:
+		return t.Sel.Name
+	}
+	return ""
+}
+
+// rejectCodes lists the constant codes of reject literals in a file.
+func rejectCodes(f *ast.File) []string {
+	var out []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		lit, ok := n.(*ast.CompositeLit)
+		if !ok || typeName(lit.Type) != "ToolReject" {
+			return true
+		}
+		for _, elt := range lit.Elts {
+			if kv, ok := elt.(*ast.KeyValueExpr); ok && typeName(kv.Key) == "Code" {
+				if s, ok := stringLit(kv.Value); ok {
+					out = append(out, s)
+				}
+			}
+		}
+		return true
+	})
+	return out
+}
+
+func stringLit(e ast.Expr) (string, bool) {
+	lit, ok := ast.Unparen(e).(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	s, err := strconv.Unquote(lit.Value)
+	return s, err == nil
+}
+
+// mapWrite reports a constant-keyed map entry: m["k"] = v or {"k": v}.
+func mapWrite(n ast.Node) (string, ast.Expr, bool) {
+	switch x := n.(type) {
+	case *ast.AssignStmt:
+		if len(x.Lhs) == 1 && len(x.Rhs) == 1 {
+			if idx, ok := x.Lhs[0].(*ast.IndexExpr); ok {
+				if key, ok := stringLit(idx.Index); ok {
+					return key, x.Rhs[0], true
+				}
+			}
+		}
+	case *ast.KeyValueExpr:
+		if key, ok := stringLit(x.Key); ok {
+			return key, x.Value, true
+		}
+	}
+	return "", nil, false
+}
+
+var fprint = map[string]bool{"Fprintf": true, "Fprint": true, "Fprintln": true}
+
+// streamWrite reports fmt.Fprint* or io.WriteString into a selector named field.
+func streamWrite(call *ast.CallExpr, field string) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || len(call.Args) == 0 {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok || !(pkg.Name == "fmt" && fprint[sel.Sel.Name] || pkg.Name == "io" && sel.Sel.Name == "WriteString") {
+		return false
+	}
+	w, ok := ast.Unparen(call.Args[0]).(*ast.SelectorExpr)
+	return ok && w.Sel.Name == field
+}
+
+func writesStream(body ast.Node, field string) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok && streamWrite(call, field) {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+func callsEngine(f *producerFile, body ast.Node) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+				if id, ok := sel.X.(*ast.Ident); ok && f.imports[id.Name] == databaseEnginePath {
+					found = true
+				}
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+func guidanceRender(f *producerFile, call *ast.CallExpr) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	return ok && strings.HasSuffix(f.imports[id.Name], "/internal/guidance") && strings.HasPrefix(sel.Sel.Name, "RenderGuidance")
+}
+
+func (inv *databaseProducers) check(p producer) []string {
+	var out []string
+	ast.Inspect(p.body, func(n ast.Node) bool {
+		if _, value, ok := mapWrite(n); ok {
+			out = append(out, inv.checkValue(p.file, value, 0)...)
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if streamWrite(call, "Stderr") && p.file.pkg == databaseEnginePath || streamWrite(call, "Error") && slices.Contains(p.roles, "command-stderr") {
+			out = append(out, inv.checkLine(p.file, call)...)
+		}
+		if guidanceRender(p.file, call) {
+			facts := call.Args[len(call.Args)-1]
+			out = append(out, inv.checkValue(p.file, facts, 0)...)
+			if ref, ok := stringLit(call.Args[len(call.Args)-2]); !ok || ref == "" {
+				out = append(out, p.file.pos(call)+": guidance reference is not a constant pack template")
+			}
+		}
+		return true
+	})
+	return out
+}
+
+func (inv *databaseProducers) checkLiteral(f *producerFile, lit *ast.CompositeLit) []string {
+	var out []string
+	for _, elt := range lit.Elts {
+		if kv, ok := elt.(*ast.KeyValueExpr); ok {
+			out = append(out, inv.checkValue(f, kv.Value, 0)...)
+		} else {
+			out = append(out, inv.checkValue(f, elt, 0)...)
+		}
+	}
+	return out
+}
+
+var formatVerb = regexp.MustCompile(`%[-+# 0-9.*\[\]]*[a-zA-Z%]`)
+var factToken = regexp.MustCompile(`^([a-z0-9_]+:|[a-z_][a-z0-9_]*=\S*|V+)$`)
+
+// checkLine allows one program prefix followed by key=value tokens whose
+// values are host arguments. Error text is diagnostic prose.
+func (inv *databaseProducers) checkLine(f *producerFile, call *ast.CallExpr) []string {
+	var out []string
+	sel := call.Fun.(*ast.SelectorExpr)
+	args := call.Args[1:]
+	if sel.Sel.Name == "Fprintf" && len(args) > 0 {
+		out = append(out, checkFormat(f, args[0])...)
+		args = args[1:]
+	}
+	for _, arg := range args {
+		if _, ok := stringLit(arg); ok {
+			out = append(out, checkFormat(f, arg)...)
+			continue
+		}
+		out = append(out, inv.checkValue(f, arg, 0)...)
+	}
+	return out
+}
+
+func checkFormat(f *producerFile, e ast.Expr) []string {
+	s, ok := stringLit(e)
+	if !ok {
+		return []string{f.pos(e) + ": stream format is not a constant"}
+	}
+	for _, tok := range strings.Fields(formatVerb.ReplaceAllString(s, "V")) {
+		if !factToken.MatchString(tok) {
+			return []string{f.pos(e) + ": stream line carries prose " + strconv.Quote(s)}
+		}
+	}
+	return nil
+}
+
+// checkValue rejects whitespace-bearing literals and error text, following
+// calls into module functions that build the value.
+func (inv *databaseProducers) checkValue(f *producerFile, e ast.Expr, depth int) []string {
+	var out []string
+	ast.Inspect(e, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.BasicLit:
+			if s, ok := stringLit(x); ok && strings.IndexFunc(s, unicode.IsSpace) >= 0 {
+				out = append(out, f.pos(x)+": literal text "+strconv.Quote(s))
+			}
+		case *ast.CallExpr:
+			sel, isSel := x.Fun.(*ast.SelectorExpr)
+			if isSel && sel.Sel.Name == "Error" && len(x.Args) == 0 {
+				out = append(out, f.pos(x)+": error text")
+				return false
+			}
+			if isSel && typeName(sel.X) == "fmt" && strings.HasPrefix(sel.Sel.Name, "Sprint") && len(x.Args) > 0 {
+				if sel.Sel.Name == "Sprintf" {
+					out = append(out, checkFormat(f, x.Args[0])...)
+				}
+				for _, arg := range x.Args[1:] {
+					out = append(out, inv.checkValue(f, arg, depth)...)
+				}
+				return false
+			}
+			if fn, callee := inv.callee(f, x); fn != nil && depth < 3 {
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					if ret, ok := n.(*ast.ReturnStmt); ok {
+						for _, r := range ret.Results {
+							out = append(out, inv.checkValue(callee, r, depth+1)...)
+						}
+					}
+					if _, ok := n.(*ast.FuncLit); ok {
+						return false
+					}
+					return true
+				})
+			}
+		}
+		return true
+	})
+	return out
+}
+
+func (inv *databaseProducers) callee(f *producerFile, call *ast.CallExpr) (*ast.FuncDecl, *producerFile) {
+	var key string
+	switch fun := call.Fun.(type) {
+	case *ast.Ident:
+		key = f.pkg + "." + fun.Name
+	case *ast.SelectorExpr:
+		id, ok := fun.X.(*ast.Ident)
+		if !ok || f.imports[id.Name] == "" {
+			return nil, nil
+		}
+		key = f.imports[id.Name] + "." + fun.Sel.Name
+	default:
+		return nil, nil
+	}
+	fn := inv.funcs[key]
+	if fn == nil {
+		return nil, nil
+	}
+	return fn, inv.funcFile[fn]
+}
