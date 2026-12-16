@@ -64,6 +64,24 @@ func TestOverlayPromotionSurvivesToolResultRoundTrip(t *testing.T) {
 	}
 }
 
+func TestWorkerInstructReceiptSurvivesToolResultRoundTrip(t *testing.T) {
+	capture := &tools.ToolInvocationOut{Instruction: &api.WorkerInstructReceipt{
+		Outcome:        api.WorkerInstructOutcomeStarted,
+		Round:          2,
+		InstructionSeq: 5,
+	}}
+	result := &api.ToolResult{Content: "instructed", ToolCallID: "instruct-call"}
+	applyToolResultSidecars(context.Background(), nil, nil, "project", "session", "session",
+		"instruct_worker", result.Content, result, toolCapturesFrom(capture))
+	raw, err := json.Marshal(result)
+	testutil.FailErr(t, "marshal instruction result", err)
+	var restored api.ToolResult
+	testutil.FailErr(t, "restore instruction result", json.Unmarshal(raw, &restored))
+	if restored.Instruction == nil || restored.Instruction.Outcome != api.WorkerInstructOutcomeStarted || restored.Instruction.Round != 2 || restored.Instruction.InstructionSeq != 5 {
+		t.Fatalf("instruction receipt missing or altered: %#v", restored.Instruction)
+	}
+}
+
 func TestEvidenceCommitFailureStopsEnrichment(t *testing.T) {
 	failure := errors.New("evidence store unavailable")
 	loop := NewPromptLoop(PromptLoopDeps{

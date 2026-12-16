@@ -68,8 +68,8 @@ const (
 	ScanTriggerAuthorityRefresh ScanTrigger = "authority_refresh"
 )
 
-// FindingLevelRank returns lower values for more severe normalized levels.
-// Empty and undeclared values share the unknown bucket.
+// FindingLevelRank returns lower values for more severe normalized levels. An
+// undeclared level ranks with unknown.
 func FindingLevelRank(level FindingLevel) int {
 	switch level {
 	case FindingLevelCritical:

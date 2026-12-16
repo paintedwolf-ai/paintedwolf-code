@@ -27,7 +27,7 @@ func ruleOf(entry nativemanifest.ActivityEntry) activityRule {
 		role:         entry.RowRole(),
 		group:        entry.Group,
 		label:        entry.Label,
-		phase:        api.CommandActivityPhase(entry.Phase),
+		phase:        entry.Phase,
 		headlineTier: entry.HeadlineTier,
 		subject:      entry.Subject,
 		process:      entry.Process,

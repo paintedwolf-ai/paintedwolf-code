@@ -62,7 +62,7 @@ func groupActivity(g activityGroup) api.CommandActivity {
 	rule := g.rule
 	state := activityStepState(g.counts)
 	outcome := activityStateOutcome(state)
-	if g.input.operation == backgroundOperation && state == api.CommandActivityStateCompleted {
+	if g.input.operation == "program &" && state == api.CommandActivityStateCompleted {
 		outcome = "Started"
 	}
 	var processTarget string

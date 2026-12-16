@@ -1273,6 +1273,7 @@ tasks:
       - internal/oar/review_bindings.generated.go
       - internal/oar/fact_keys.generated.go
       - ../docs/generated/host-facts.md
+      - internal/prompts/reader_free_templates.generated.go
       - internal/policycode/codes.generated.go
       - internal/policycode/stock.generated.go
     cmds:

@@ -241,7 +241,7 @@ func TestEmptyProgramActivityTracksSettlementAndDeclaredRunRule(t *testing.T) {
 	testutil.FailErr(t, "load command activity defaults", err)
 	want, ok := manifest.CommandActivity.Defaults[nativemanifest.ActivityDefaultRun]
 	row := after.Activities[0]
-	if !ok || row.ID != f.program || row.Group != want.Group || row.Label != want.Label || string(row.Phase) != want.Phase || row.HeadlineTier != want.HeadlineTier {
+	if !ok || row.ID != f.program || row.Group != want.Group || row.Label != want.Label || row.Phase != want.Phase || row.HeadlineTier != want.HeadlineTier {
 		t.Fatalf("settled activity = %+v, want default run %+v", row, want)
 	}
 }

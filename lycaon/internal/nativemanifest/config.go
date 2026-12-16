@@ -49,6 +49,7 @@ type Config struct {
 	Operations            map[string][]string `yaml:"operations"`
 	ApprovalReversibility map[string]string   `yaml:"approval_reversibility"`
 	Owner                 map[string]string   `yaml:"owner"`
+	CommandActivity       CommandActivity     `yaml:"command_activity"`
 	BatchPolicy           map[string]string   `yaml:"batch_policy"`
 	// BatchOptInArg names the argument that enables sibling concurrency.
 	BatchOptInArg         map[string]string   `yaml:"batch_opt_in_arg"`
@@ -93,7 +94,6 @@ type Config struct {
 	// HostProducedTools lists rule-plane tools without model schemas.
 	HostProducedTools []string `yaml:"host_produced_tools"`
 	// CommandActivity presents executions in command activity rows.
-	CommandActivity CommandActivity `yaml:"command_activity"`
 	// RuntimeRegisteredPrefixes identify tools registered after boot.
 	RuntimeRegisteredPrefixes []string `yaml:"runtime_registered_prefixes"`
 	// Properties holds additive per-tool argument and result metadata.

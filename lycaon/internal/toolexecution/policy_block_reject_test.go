@@ -371,9 +371,21 @@ func TestExecutorRequiresDecisionsOnNativeAndProgramEntries(t *testing.T) {
 				ran++
 				return "ran", nil
 			}))
-			for _, decision := range []*platform.PolicyDecision{nil, {Blocked: true}} {
+			invalidDecisions := []*platform.PolicyDecision{
+				nil, {}, {Blocked: true},
+				{Allowed: true, Blocked: true, RejectCode: policycode.ToolProfileDenied},
+				{Allowed: true, RequiresApproval: true},
+				{Blocked: true, RequiresApproval: true, RejectCode: policycode.ToolProfileDenied},
+				{Allowed: true, Blocked: true, RequiresApproval: true, RejectCode: policycode.ToolProfileDenied},
+			}
+			if tc.tool == "command" {
+				invalidDecisions = append(invalidDecisions, &platform.PolicyDecision{RequiresApproval: true})
+			}
+			checkpoints := &parityRecordHITL{}
+			for _, decision := range invalidDecisions {
 				exec := NewExecutor(fixedDecisionPolicy{decision: decision}, reg, "implement")
 				exec.SetProgramEntry("command", nil)
+				exec.Approvals.SetCheckpointManager(t.Context(), checkpoints, nil)
 				exec.Approvals.SetAuthzRecorder(authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: store}})
 				tctx := fixtureToolContext(t.TempDir())
 				tctx.Identity.SessionID = "sess-incomplete"
@@ -389,8 +401,21 @@ func TestExecutorRequiresDecisionsOnNativeAndProgramEntries(t *testing.T) {
 			}
 			rows, err := store.ListEvents(t.Context(), "sess-incomplete")
 			testutil.FailErr(t, "list events", err)
-			if len(rows) != 0 {
-				t.Fatalf("incomplete decisions emitted %d authz events", len(rows))
+			if len(rows) != 0 || len(checkpoints.recorded()) != 0 {
+				t.Fatalf("invalid decisions emitted %d authz events and %d checkpoints", len(rows), len(checkpoints.recorded()))
+			}
+			for _, policy := range []platform.PolicyEngine{nil, fixedDecisionPolicy{decision: &platform.PolicyDecision{Allowed: true}}} {
+				ran = 0
+				exec := NewExecutor(policy, reg, "implement")
+				exec.SetProgramEntry("command", nil)
+				exec.Approvals.SetCheckpointManager(t.Context(), checkpoints, nil)
+				tctx := fixtureToolContext(t.TempDir())
+				tctx.Identity.SessionID = "sess-positive"
+				tctx.Identity.Agent = "implement"
+				out, err := exec.Invoke(t.Context(), tc.tool, tc.args, tctx)
+				if err != nil || ran != 1 || out != "ran" || len(checkpoints.recorded()) != 0 {
+					t.Fatalf("policy %T returned %q, %v, calls %d, checkpoints %d", policy, out, err, ran, len(checkpoints.recorded()))
+				}
 			}
 		})
 	}

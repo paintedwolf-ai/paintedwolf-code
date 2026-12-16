@@ -81,6 +81,22 @@ func TestSocketResolutionEvidenceDoesNotInventDetails(t *testing.T) {
 	}
 }
 
+func TestSocketResolutionEvidenceDoesNotInventDetails(t *testing.T) {
+	t.Parallel()
+	var absent *confine.SocketResolveError
+	for _, err := range []error{nil, absent, errors.Join(errors.New("resolve failed"), absent)} {
+		reject := capabilityrequest.SocketResolveReject(err)
+		if reject == nil || reject.Code != policycode.SandboxSocketPathRefused || !reject.BeforeEffect || !reject.ArgumentValidation || len(reject.Data) != 0 {
+			t.Fatalf("absent resolution %T produced %+v", err, reject)
+		}
+	}
+	err := errors.New("stat failed")
+	reject := capabilityrequest.SocketResolveReject(err)
+	if reject == nil || reject.Code != policycode.SandboxSocketPathRefused || len(reject.Data) != 1 || reject.Data["reason"] != err.Error() {
+		t.Fatalf("unstructured failure lost its reason or gained a path: %+v", reject)
+	}
+}
+
 // Each declared field, for every value shape, either records the capability
 // its table entry names, which the tool contract check then requires, or
 // refuses with a typed code. At least one shape must record it.
