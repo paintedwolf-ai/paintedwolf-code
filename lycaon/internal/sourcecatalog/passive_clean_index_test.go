@@ -218,134 +218,134 @@ func TestPassiveOpenReadyIndexReopenedPersistedRootWarmWithoutTreeIndex(t *testi
 	}
 }
 
-func TestPassiveOpenReadyIndexDirtyEditAndRevokedAuthority(t *testing.T) {
-	ctx := context.Background()
-
-	t.Run("dirty edit invalidates watched warm snapshot", func(t *testing.T) {
-		cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-dirty")
-		writeDeclFile(t, root.Path, "a.go", "DECL function OldName\n")
-		startWatch()
-
-		ext := &stubDeclExtractor{version: "passive-v1"}
-		_, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-			ProjectID: "p-dirty",
-			Root:      root,
-			Scope:     FileScope{IncludeHidden: true},
-			Extractor: ext,
-		})
-		testutil.FailErr(t, "initial enumerate", err)
-
-		snap, warmOK, err := cat.Trees.QueryWarmDeclarationsWithSummary(ctx, DeclarationQuery{
-			ProjectID: "p-dirty",
-			Root:      root,
-			Scope:     FileScope{IncludeHidden: true},
-			Prefix:    "Old",
-			Extractor: ext,
-		}, false, false)
-		testutil.FailErr(t, "warm summary before edit", err)
-		if !warmOK {
-			t.Fatal("expected warm summary before edit")
-		}
-		defer snap.Close()
-
-		// Mutate file and signal invalidation deterministically.
-		writeDeclFile(t, root.Path, "a.go", "DECL function NewName\n")
-		repochange.Advance(root.Path)
-		cat.InvalidateRoot(root.Path, "a.go")
-
-		if snap.Revalidate(ctx) {
-			t.Fatal("warm summary Revalidate returned true after dirty edit")
-		}
-		// The live watcher's own delivery of the edit must land before the
-		// recovery walk, or it revokes the rewarmed proof below.
-		if status := repochange.SettleRootStatus(ctx, root.Path, 10*time.Second); status != repochange.SettleQuiet {
-			t.Fatalf("SettleRootStatus after dirty edit = %v, want quiet", status)
-		}
-
-		after, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-			ProjectID: "p-dirty",
-			Root:      root,
-			Scope:     FileScope{IncludeHidden: true},
-			Extractor: ext,
-		})
-		testutil.FailErr(t, "enumerate after dirty edit", err)
-		if len(after.Rows) != 1 || after.Rows[0].Name != "NewName" {
-			t.Fatalf("after dirty edit rows = %+v, want [NewName]", after.Rows)
-		}
-		if got := indexStoreCount(cat); got != 0 {
-			t.Fatalf("dirty edit recovery created %d tree stores, want 0", got)
-		}
-
-		// Subsequent lookup re-enters warm fast path.
-		callsBefore := ext.calls.Load()
-		rewarmed, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-			ProjectID: "p-dirty",
-			Root:      root,
-			Scope:     FileScope{IncludeHidden: true},
-			Name:      "NewName",
-			Extractor: ext,
-		})
-		testutil.FailErr(t, "rewarmed enumerate", err)
-		if rewarmed.TreeWalks != 0 || rewarmed.FilesScanned != 0 || ext.calls.Load() != callsBefore || len(rewarmed.Rows) != 1 {
-			t.Fatalf("rewarmed = walks=%d scanned=%d callsDelta=%d rows=%+v",
-				rewarmed.TreeWalks, rewarmed.FilesScanned, ext.calls.Load()-callsBefore, rewarmed.Rows)
-		}
-	})
-
-	t.Run("revoked authority never leaks cached declarations", func(t *testing.T) {
-		cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-revoke")
-		writeDeclFile(t, root.Path, "public/a.go", "DECL function PublicSym\n")
-		writeDeclFile(t, root.Path, "secret/b.go", "DECL function SecretSym\n")
-		startWatch()
-
-		ext := &stubDeclExtractor{version: "passive-v1"}
-		allowAll := func(string) bool { return true }
-		_, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-			ProjectID:      "p-revoke",
-			Root:           root,
-			Scope:          FileScope{IncludeHidden: true},
-			Extractor:      ext,
-			Admits:         allowAll,
-			AdmitsCacheKey: "scope-all",
-		})
-		testutil.FailErr(t, "warm broad enumerate", err)
-
-		// Revoke secret/b.go.
-		allowPublicOnly := func(rel string) bool { return strings.HasPrefix(rel, "public/") }
-		res, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-			ProjectID:      "p-revoke",
-			Root:           root,
-			Scope:          FileScope{IncludeHidden: true},
-			Extractor:      ext,
-			Admits:         allowPublicOnly,
-			AdmitsCacheKey: "scope-public",
-		})
-		testutil.FailErr(t, "revoked enumerate", err)
-		if len(res.Rows) != 1 || res.Rows[0].Name != "PublicSym" {
-			t.Fatalf("revoked enumerate leaked rows: %+v", res.Rows)
-		}
-
-		// QueryWarmDeclarationsWithSummary must decline when decl_files contains an unadmitted file.
-		snap, warmOK, err := cat.Trees.QueryWarmDeclarationsWithSummary(ctx, DeclarationQuery{
-			ProjectID:      "p-revoke",
-			Root:           root,
-			Scope:          FileScope{IncludeHidden: true},
-			Prefix:         "Secret",
-			Extractor:      ext,
-			Admits:         allowPublicOnly,
-			AdmitsCacheKey: "scope-public",
-		}, false, false)
-		testutil.FailErr(t, "revoked warm summary", err)
-		if warmOK {
-			snap.Close()
-			t.Fatal("QueryWarmDeclarationsWithSummary succeeded despite unadmitted file in store")
-		}
-	})
+func TestPassiveOpenReadyIndexDirtyEditRevokedAuthorityDetachedAndReplacedRoot(t *testing.T) {
+	t.Run("dirty edit invalidates watched warm snapshot", checkPassiveDirtyEdit)
+	t.Run("revoked authority never leaks cached declarations", checkPassiveRevokedAuthority)
+	t.Run("detached and replaced root never leaks or starts background work on replacement", checkPassiveReplacement)
 }
 
-// A detached root's replacement store stays unstarted: passive reads neither
-// reuse the released proof nor begin tree-index work on its behalf.
-func TestPassiveOpenReadyIndexDetachedAndReplacedRoot(t *testing.T) {
+func checkPassiveDirtyEdit(t *testing.T) {
+	ctx := context.Background()
+	cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-dirty")
+	writeDeclFile(t, root.Path, "a.go", "DECL function OldName\n")
+	startWatch()
+
+	ext := &stubDeclExtractor{version: "passive-v1"}
+	_, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-dirty",
+		Root:      root,
+		Scope:     FileScope{IncludeHidden: true},
+		Extractor: ext,
+	})
+	testutil.FailErr(t, "initial enumerate", err)
+
+	snap, warmOK, err := cat.Trees.QueryWarmDeclarationsWithSummary(ctx, DeclarationQuery{
+		ProjectID: "p-dirty",
+		Root:      root,
+		Scope:     FileScope{IncludeHidden: true},
+		Prefix:    "Old",
+		Extractor: ext,
+	}, false, false)
+	testutil.FailErr(t, "warm summary before edit", err)
+	if !warmOK {
+		t.Fatal("expected warm summary before edit")
+	}
+	defer snap.Close()
+
+	// Mutate file and signal invalidation deterministically.
+	writeDeclFile(t, root.Path, "a.go", "DECL function NewName\n")
+	// Drain the real edit before signaling the explicit invalidation. A
+	// delayed observer would correctly revoke the rebuilt warm result.
+	settleWatchedChanges(t, root.Path)
+	repochange.Advance(root.Path)
+	cat.InvalidateRoot(root.Path, "a.go")
+
+	if snap.Revalidate(ctx) {
+		t.Fatal("warm summary Revalidate returned true after dirty edit")
+	}
+
+	after, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-dirty",
+		Root:      root,
+		Scope:     FileScope{IncludeHidden: true},
+		Extractor: ext,
+	})
+	testutil.FailErr(t, "enumerate after dirty edit", err)
+	if len(after.Rows) != 1 || after.Rows[0].Name != "NewName" {
+		t.Fatalf("after dirty edit rows = %+v, want [NewName]", after.Rows)
+	}
+	if got := indexStoreCount(cat); got != 0 {
+		t.Fatalf("dirty edit recovery created %d tree stores, want 0", got)
+	}
+
+	// Subsequent lookup re-enters warm fast path.
+	callsBefore := ext.calls.Load()
+	rewarmed, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-dirty",
+		Root:      root,
+		Scope:     FileScope{IncludeHidden: true},
+		Name:      "NewName",
+		Extractor: ext,
+	})
+	testutil.FailErr(t, "rewarmed enumerate", err)
+	if rewarmed.TreeWalks != 0 || rewarmed.FilesScanned != 0 || ext.calls.Load() != callsBefore || len(rewarmed.Rows) != 1 {
+		t.Fatalf("rewarmed = walks=%d scanned=%d callsDelta=%d rows=%+v",
+			rewarmed.TreeWalks, rewarmed.FilesScanned, ext.calls.Load()-callsBefore, rewarmed.Rows)
+	}
+}
+
+func checkPassiveRevokedAuthority(t *testing.T) {
+	ctx := context.Background()
+	cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-revoke")
+	writeDeclFile(t, root.Path, "public/a.go", "DECL function PublicSym\n")
+	writeDeclFile(t, root.Path, "secret/b.go", "DECL function SecretSym\n")
+	startWatch()
+
+	ext := &stubDeclExtractor{version: "passive-v1"}
+	allowAll := func(string) bool { return true }
+	_, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID:      "p-revoke",
+		Root:           root,
+		Scope:          FileScope{IncludeHidden: true},
+		Extractor:      ext,
+		Admits:         allowAll,
+		AdmitsCacheKey: "scope-all",
+	})
+	testutil.FailErr(t, "warm broad enumerate", err)
+
+	// Revoke secret/b.go.
+	allowPublicOnly := func(rel string) bool { return strings.HasPrefix(rel, "public/") }
+	res, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID:      "p-revoke",
+		Root:           root,
+		Scope:          FileScope{IncludeHidden: true},
+		Extractor:      ext,
+		Admits:         allowPublicOnly,
+		AdmitsCacheKey: "scope-public",
+	})
+	testutil.FailErr(t, "revoked enumerate", err)
+	if len(res.Rows) != 1 || res.Rows[0].Name != "PublicSym" {
+		t.Fatalf("revoked enumerate leaked rows: %+v", res.Rows)
+	}
+
+	// QueryWarmDeclarationsWithSummary must decline when decl_files contains an unadmitted file.
+	snap, warmOK, err := cat.Trees.QueryWarmDeclarationsWithSummary(ctx, DeclarationQuery{
+		ProjectID:      "p-revoke",
+		Root:           root,
+		Scope:          FileScope{IncludeHidden: true},
+		Prefix:         "Secret",
+		Extractor:      ext,
+		Admits:         allowPublicOnly,
+		AdmitsCacheKey: "scope-public",
+	}, false, false)
+	testutil.FailErr(t, "revoked warm summary", err)
+	if warmOK {
+		snap.Close()
+		t.Fatal("QueryWarmDeclarationsWithSummary succeeded despite unadmitted file in store")
+	}
+}
+
+func checkPassiveReplacement(t *testing.T) {
 	ctx := context.Background()
 	cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-detach")
 	writeDeclFile(t, root.Path, "a.go", "DECL function DetachedSym\n")
@@ -614,13 +614,9 @@ func TestPassiveOpenReadyIndexInvalidationRacingPublicationNeverResurrectsProof(
 		t.Fatal("QueryWarmDeclarationsWithSummary succeeded despite invalidation racing publication")
 	}
 
-	// The hook's write also reaches the live watcher, which advances the epoch
-	// on receipt and invalidates only after its debounce. Settle it so that
-	// delivery cannot revoke the recovery proof below.
-	if status := repochange.SettleRootStatus(ctx, root.Path, 10*time.Second); status != repochange.SettleQuiet {
-		t.Fatalf("SettleRootStatus after racing edit = %v, want quiet", status)
-	}
-
+	// Only after rejection, let the real observer finish its own invalidation
+	// before rebuilding. A later observer would correctly revoke recovery.
+	settleWatchedChanges(t, root.Path)
 	// Next EnumerateDeclarations must NOT hit the fast warm path; it re-walks and sees RacedSym.
 	second, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 		ProjectID: "p-race-pub",

@@ -659,7 +659,8 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 	// Bulk-insert 100,000 files and 100,000 declarations in one SQLite transaction:
 	// - 10 files with prefix "TargetTen_"
 	// - 250 files with prefix "Prefix250_"
-	// - 99,740 ordinary files with "OrdinarySym_XXXXXX"
+	// - 10 exact duplicate names and 10 longer names sharing their prefix
+	// - 99,720 ordinary files with "OrdinarySym_XXXXXX"
 	const totalFiles = 100_000
 	tx, err := db.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin bulk tx", err)
@@ -684,6 +685,10 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 			name = fmt.Sprintf("TargetTen_%02d", i)
 		case i < 260:
 			name = fmt.Sprintf("Prefix250_%03d", i-10)
+		case i%10_000 == 9_999:
+			name = "RepeatedTarget"
+		case i%10_000 == 9_998:
+			name = "RepeatedTargetSuffix"
 		default:
 			name = fmt.Sprintf("OrdinarySym_%06d", i)
 		}
@@ -756,6 +761,25 @@ func checkWarmDeclarationQueries(t *testing.T, ctx context.Context, cat *Catalog
 		resExact.RowsExamined != 1 || resExact.TreeWalks != 0 || resExact.FilesScanned != 0 || ext.calls.Load() != 0 {
 		t.Fatalf("exact 1-hit = rows=%+v examined=%d walks=%d scanned=%d extCalls=%d",
 			resExact.Rows, resExact.RowsExamined, resExact.TreeWalks, resExact.FilesScanned, ext.calls.Load())
+	}
+
+	// Match a name shared by ten different directories. A prefix lookup would
+	// also deliver the longer name planted next to each hit.
+	repeated, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-100k", Root: root, Name: "RepeatedTarget", Extractor: ext,
+	})
+	testutil.FailErr(t, "warm 100k duplicate exact name", err)
+	if repeated.Incomplete || repeated.Limited || len(repeated.Errors) != 0 || repeated.FilesErrored != 0 ||
+		len(repeated.Rows) != 10 || repeated.RowsExamined != 10 || repeated.FilesReused != 100_000 ||
+		repeated.TreeWalks != 0 || repeated.FilesScanned != 0 || ext.calls.Load() != 0 || repeated.Revision != resExact.Revision {
+		t.Fatalf("duplicate exact lookup = %+v, extractions = %d, prior revision = %d", repeated, ext.calls.Load(), resExact.Revision)
+	}
+	for i, row := range repeated.Rows {
+		fileIndex := (i+1)*10_000 - 1
+		want := fmt.Sprintf("d%03d/f%06d.go", fileIndex/100, fileIndex)
+		if row.Name != "RepeatedTarget" || row.Path != want || row.Line != 3 || row.FromDraft {
+			t.Fatalf("duplicate row %d = %+v, want RepeatedTarget in %s:3", i, row, want)
+		}
 	}
 
 	// Verify 250-hit prefix query delivers ALL 250 rows with O(250) rows examined.

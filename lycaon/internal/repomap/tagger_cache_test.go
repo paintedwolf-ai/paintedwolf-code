@@ -5,7 +5,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
@@ -114,10 +116,8 @@ func TestTagsFromBytesWithGrammarConcurrentAndRetainsTree(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				var parses int
-				ctx := tsparse.WithParseObserver(t.Context(), func(_ *gotreesitter.Language, _ []byte) {
-					parses++
-				})
+				parsesOp := uuid.NewString()
+				ctx := workcount.Operation(t.Context(), parsesOp)
 				entry := grammars.DetectLanguageByName(fixture.language)
 				outcome, tree := TagsFromBytesWithGrammar(ctx, fixture.file, []byte(fixture.source), entry, NavigationFacts)
 				if tree == nil {
@@ -125,8 +125,8 @@ func TestTagsFromBytesWithGrammarConcurrentAndRetainsTree(t *testing.T) {
 					return
 				}
 				defer tree.Release()
-				if parses != 1 {
-					t.Errorf("%s parses = %d, want 1", fixture.language, parses)
+				if tsparsetest.Total(parsesOp) != 1 || tsparsetest.Parses(parsesOp, entry.Language()) != 1 {
+					t.Errorf("%s parses = %d, want 1 of its grammar", fixture.language, tsparsetest.Total(parsesOp))
 				}
 				if outcome.Failure != nil || outcome.Language != fixture.language || len(outcome.Tags) == 0 {
 					t.Errorf("concurrent %s TagsFromBytesWithGrammar: %+v", fixture.language, outcome)
