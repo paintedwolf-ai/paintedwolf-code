@@ -7,8 +7,6 @@ const WRAPPERS = new Set(["TSNonNullExpression", "TSAsExpression", "TSSatisfiesE
 
 const EXEMPT_SITES = new Map([
   ["src/watches/watch-format.ts:formatHostWatchError", "deduplicates display prefix when formatting error title and message together"],
-  ["src/home/launch/home-outbox.ts:readBlob", "routed finding: awaits tagged Rust home-outbox missing-blob command error"],
-  ["src/search/search-query-model.ts:formatLintMessage", "routed finding: awaits typed empty_query QueryLintError kind instead of message equality"],
 ]);
 
 const DEN_ROOT = path.resolve(import.meta.dirname, "../..");
@@ -64,12 +62,14 @@ export default {
     schema: [],
     messages: {
       errorText: "Do not branch on error message text. Use a typed error class, error code, or structured kind instead.",
+      staleExemption: "Exempt site {{site}} no longer branches on error text. Remove its exemption.",
     },
   },
   create(context) {
     const services = context.sourceCode.parserServices;
     const relFile = path.relative(DEN_ROOT, context.filename).split(path.sep).join("/");
     const scopes = [];
+    const exempted = new Set();
 
     const currentScope = () => scopes[scopes.length - 1];
 
@@ -127,7 +127,10 @@ export default {
     const report = (node) => {
       const scope = currentScope();
       const site = `${relFile}:${scope?.name ?? "<module>"}`;
-      if (EXEMPT_SITES.has(site)) return;
+      if (EXEMPT_SITES.has(site)) {
+        exempted.add(site);
+        return;
+      }
       context.report({ node, messageId: "errorText" });
     };
 
@@ -139,6 +142,13 @@ export default {
     };
 
     return {
+      "Program:exit"(node) {
+        for (const site of EXEMPT_SITES.keys()) {
+          if (site.startsWith(`${relFile}:`) && !exempted.has(site)) {
+            context.report({ node, messageId: "staleExemption", data: { site } });
+          }
+        }
+      },
       FunctionDeclaration: enterFunction,
       "FunctionDeclaration:exit": exitFunction,
       FunctionExpression: enterFunction,
@@ -205,4 +215,7 @@ export const cases = [
   { code: 'export function f() { if (err.message !== "") return 1; return 0; }', errors: 0 },
   { code: 'export function f() { if (err.code === "not_found") return 1; return 0; }', errors: 0 },
   { code: 'export function f() { if (notice.message === "ready") return 1; return 0; }', errors: 0 },
-].map((entry) => ({ ...entry, file: "src/api/http.ts", code: DECLARATIONS + entry.code }));
+].map((entry) => ({ ...entry, file: "src/api/http.ts", code: DECLARATIONS + entry.code })).concat([
+  { file: "src/watches/watch-format.ts", code: "export function formatHostWatchError(err: Error) { return err.message.startsWith(\"x\") ? 1 : 0; }", errors: 0 },
+  { file: "src/watches/watch-format.ts", code: "export function formatHostWatchError(err: Error) { return err.name; }", errors: 1 },
+]);

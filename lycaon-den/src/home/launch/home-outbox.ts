@@ -53,7 +53,10 @@ const nativeOutbox: HomeOutbox = {
       const bytes = await invoke<ArrayBuffer>("read_home_outbox_blob", { itemId });
       return new Blob([bytes]);
     } catch (error) {
-      if (String(error) === "missing") return undefined;
+      // read_home_outbox_blob refuses with a BlobReadError code.
+      const refusal = error as { code?: unknown; message?: unknown } | null;
+      if (refusal?.code === "missing") return undefined;
+      if (refusal?.code === "storage") throw new Error(String(refusal.message));
       throw error;
     }
   },

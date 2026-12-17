@@ -232,15 +232,24 @@ pub async fn put_home_outbox_blob(request: tauri::ipc::Request<'_>) -> Result<()
         .map_err(|e| e.to_string())?
 }
 
+/// Why an attachment copy could not be read.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "code", content = "message")]
+pub enum BlobReadError {
+    /// No copy is stored for the item.
+    Missing,
+    /// Storage refused the read.
+    Storage(String),
+}
+
 #[tauri::command]
-pub async fn read_home_outbox_blob(item_id: String) -> Result<tauri::ipc::Response, String> {
+pub async fn read_home_outbox_blob(item_id: String) -> Result<tauri::ipc::Response, BlobReadError> {
     let bytes = tauri::async_runtime::spawn_blocking(move || root().and_then(|root| read_blob_at(&root, &item_id)))
         .await
-        .map_err(|e| e.to_string())??;
-    match bytes {
-        Some(bytes) => Ok(tauri::ipc::Response::new(bytes)),
-        None => Err("missing".into()),
-    }
+        .map_err(|e| e.to_string())
+        .and_then(|read| read)
+        .map_err(BlobReadError::Storage)?;
+    bytes.map(tauri::ipc::Response::new).ok_or(BlobReadError::Missing)
 }
 
 #[tauri::command]
@@ -335,6 +344,15 @@ mod tests {
         let root = dir.join("home");
         assert!(put_blob_at(&root, "../manifest.json", b"x").is_err());
         assert!(read_blob_at(&root, "..").is_err());
+    }
+
+    #[test]
+    fn blob_read_refusals_carry_their_code() {
+        assert_eq!(serde_json::to_value(BlobReadError::Missing).expect("missing"), json!({"code": "missing"}));
+        assert_eq!(
+            serde_json::to_value(BlobReadError::Storage("denied".into())).expect("storage"),
+            json!({"code": "storage", "message": "denied"}),
+        );
     }
 
     #[test]
