@@ -478,8 +478,16 @@ func TestDeliveryWindowSurvivesRecorderReopenAndRejectsIncompleteDescriptor(t *t
 	reopened := invocation.NewSQLRecorder(f.Database)
 	page, err := reopened.ReadProgramPage(t.Context(), f.Session, outcome.ProgramID, "", 10)
 	testutil.FailErr(t, "read reopened receipt", err)
-	if !reflect.DeepEqual(page.Program.Outputs, outcome.Outputs) || len(page.Program.Outputs) != 1 || page.Program.Outputs[0].InlineBudgetBytes != 12<<10 {
+	if !reflect.DeepEqual(page.Program.Outputs, outcome.Outputs) || len(page.Program.Outputs) != 1 {
 		t.Fatalf("durable windows=%+v model windows=%+v", page.Program.Outputs, outcome.Outputs)
+	}
+	// The receipt's own fields share the budget, so the stream window is
+	// whatever remains once the whole receipt fits.
+	budget := command.CommandOutputBudget(16000)
+	window := outcome.Outputs[0]
+	inline := window.HeadEndByte + window.TotalBytes - window.TailStartByte
+	if window.InlineBudgetBytes <= 0 || window.InlineBudgetBytes > budget || inline > int64(window.InlineBudgetBytes) || len(raw) > budget {
+		t.Fatalf("window=%+v inline=%d receipt=%d budget=%d", window, inline, len(raw), budget)
 	}
 	_, err = f.Database.ExecContext(t.Context(), `UPDATE invocation_program_outputs SET preview_truncated=1 WHERE program_id=? AND reference=?`, outcome.ProgramID, "output:program:"+outcome.ProgramID+":window:stdout")
 	testutil.FailErr(t, "damage descriptor preview", err)
