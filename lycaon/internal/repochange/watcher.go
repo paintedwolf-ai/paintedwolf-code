@@ -73,7 +73,7 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 	if err != nil {
 		return nil, err
 	}
-	fw, err := newPlatformWatcher(root)
+	fw, err := openPlatformWatcher(root)
 	if err != nil {
 		return nil, err
 	}
