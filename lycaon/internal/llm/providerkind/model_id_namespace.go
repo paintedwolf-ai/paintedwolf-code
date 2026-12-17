@@ -35,14 +35,13 @@ func (ns ModelIDNamespace) IsBedrockProfile() bool { return ns.name == bedrockPr
 
 func parseNamespaceName(raw string) (ModelIDNamespace, bool) {
 	name := strings.ToLower(strings.TrimSpace(raw))
-	switch name {
-	case "", "none":
+	if name == "" || name == "none" {
 		return ModelIDNamespaceNone, true
-	case ModelIDNamespaceFireworksAccount.name, ModelIDNamespaceCloudflareScoped.name, ModelIDNamespaceVendorSlash.name, bedrockProfile:
-		return ModelIDNamespace{name: name}, true
-	default:
-		return ModelIDNamespaceNone, false
 	}
+	if _, ok := namespaceForms[name]; ok {
+		return ModelIDNamespace{name: name}, true
+	}
+	return ModelIDNamespaceNone, false
 }
 
 // ParseModelIDNamespace binds explicit provider overrides to the active catalog.
@@ -107,52 +106,61 @@ func (ns ModelIDNamespace) stripProfile(id string) []string {
 	return out
 }
 
+// namespaceForms is the one table of namespace names and their strip forms;
+// parsing and stripping both read it.
+var namespaceForms = map[string]func(ModelIDNamespace, string) []string{
+	ModelIDNamespaceFireworksAccount.name: stripFireworksAccount,
+	ModelIDNamespaceCloudflareScoped.name: stripCloudflareScoped,
+	ModelIDNamespaceVendorSlash.name:      stripVendorSlash,
+	bedrockProfile:                        ModelIDNamespace.stripProfile,
+}
+
 // StripModelID returns the normalized model ID forms produced by stripping ns
 // from modelID, in order from most-specific to bare ID. Parsing is strictly
 // keyed by the declared ModelIDNamespace value; malformed inputs and
 // ModelIDNamespaceNone return nil.
 func (ns ModelIDNamespace) StripModelID(modelID string) []string {
 	id := strings.ToLower(strings.TrimSpace(modelID))
-	if id == "" {
+	strip, ok := namespaceForms[ns.name]
+	if id == "" || !ok {
 		return nil
 	}
-	if ns.IsBedrockProfile() {
-		return ns.stripProfile(id)
-	}
-	switch ns {
-	case ModelIDNamespaceFireworksAccount:
-		rest, ok := strings.CutPrefix(id, "accounts/")
-		if !ok {
-			return nil
-		}
-		for _, segment := range []string{"/models/", "/routers/"} {
-			account, model, found := strings.Cut(rest, segment)
-			if found && account != "" && !strings.Contains(account, "/") && model != "" {
-				return []string{model}
-			}
-		}
-		return nil
-	case ModelIDNamespaceCloudflareScoped:
-		var rest string
-		var ok bool
-		if rest, ok = strings.CutPrefix(id, "@cf/"); !ok {
-			rest, ok = strings.CutPrefix(id, "@hf/")
-		}
-		if !ok {
-			return nil
-		}
-		vendor, model, ok := strings.Cut(rest, "/")
-		if !ok || vendor == "" || model == "" {
-			return nil
-		}
-		return []string{model}
-	case ModelIDNamespaceVendorSlash:
-		vendor, model, ok := strings.Cut(id, "/")
-		if !ok || vendor == "" || model == "" || strings.HasPrefix(vendor, "@") || strings.Contains(model, "/") {
-			return nil
-		}
-		return []string{model}
-	default:
+	return strip(ns, id)
+}
+
+func stripFireworksAccount(_ ModelIDNamespace, id string) []string {
+	rest, ok := strings.CutPrefix(id, "accounts/")
+	if !ok {
 		return nil
 	}
+	for _, segment := range []string{"/models/", "/routers/"} {
+		account, model, found := strings.Cut(rest, segment)
+		if found && account != "" && !strings.Contains(account, "/") && model != "" {
+			return []string{model}
+		}
+	}
+	return nil
+}
+
+func stripCloudflareScoped(_ ModelIDNamespace, id string) []string {
+	rest, ok := strings.CutPrefix(id, "@cf/")
+	if !ok {
+		rest, ok = strings.CutPrefix(id, "@hf/")
+	}
+	if !ok {
+		return nil
+	}
+	vendor, model, ok := strings.Cut(rest, "/")
+	if !ok || vendor == "" || model == "" {
+		return nil
+	}
+	return []string{model}
+}
+
+func stripVendorSlash(_ ModelIDNamespace, id string) []string {
+	vendor, model, ok := strings.Cut(id, "/")
+	if !ok || vendor == "" || model == "" || strings.HasPrefix(vendor, "@") || strings.Contains(model, "/") {
+		return nil
+	}
+	return []string{model}
 }
