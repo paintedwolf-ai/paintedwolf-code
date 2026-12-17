@@ -131,12 +131,12 @@ func (f *Fixture) expectNewParents(rel string) {
 // a resync after Begin replaced them, and every observer has received those
 // deliveries. A quiet settle proves the watcher handled every change, so a
 // path still missing after one fails at once. When the platform cannot prove
-// delivery, only the test deadline bounds the wait; without one it is
-// unbounded.
+// delivery, only testutil.WaitDeadline bounds the wait; without a test
+// deadline it is unbounded.
 func (f *Fixture) Await(t testing.TB) {
 	t.Helper()
 	ctx := t.Context()
-	if deadline, ok := testDeadline(t); ok {
+	if deadline, ok := testutil.WaitDeadline(t); ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithDeadline(ctx, deadline)
 		defer cancel()
@@ -180,18 +180,11 @@ func (f *Fixture) Await(t testing.TB) {
 	}
 }
 
-func testDeadline(t testing.TB) (time.Time, bool) {
-	if timed, ok := t.(interface{ Deadline() (time.Time, bool) }); ok {
-		return timed.Deadline()
-	}
-	return time.Time{}, false
-}
-
-// settle settles root's watch within the test deadline, or without bound when
-// the test has none.
+// settle settles root's watch within testutil.WaitDeadline, or without bound
+// when the test has no deadline.
 func settle(ctx context.Context, t testing.TB, root string) repochange.SettleStatus {
 	wait := time.Duration(math.MaxInt64)
-	if deadline, ok := testDeadline(t); ok {
+	if deadline, ok := testutil.WaitDeadline(t); ok {
 		wait = time.Until(deadline)
 	}
 	return repochange.SettleRootStatus(ctx, root, wait)
