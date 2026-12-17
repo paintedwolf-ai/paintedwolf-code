@@ -44,7 +44,7 @@ func Mint(permit reviewmint.Permit, values map[string]any) (*Details, error) {
 			return nil, fmt.Errorf("reviewdetails: fact %q is not a declared review detail", k)
 		}
 		v := values[k]
-		if !matchesDeclaredType(wantType, v) {
+		if !wantType.AcceptsGoValue(v) {
 			return nil, fmt.Errorf("reviewdetails: fact %q has type %T, want %s", k, v, wantType)
 		}
 		copied[k] = deepCopyReviewValue(v)
@@ -53,26 +53,6 @@ func Mint(permit reviewmint.Permit, values map[string]any) (*Details, error) {
 		values:        copied,
 		authenticated: true,
 	}, nil
-}
-
-func matchesDeclaredType(wantType string, v any) bool {
-	switch wantType {
-	case "string":
-		_, ok := v.(string)
-		return ok
-	case "int":
-		switch v.(type) {
-		case int, int64:
-			return true
-		default:
-			return false
-		}
-	case "list<string>":
-		_, ok := v.([]string)
-		return ok
-	default:
-		return false
-	}
 }
 
 // Authenticated reports whether d was minted through Mint rather than a zero literal.

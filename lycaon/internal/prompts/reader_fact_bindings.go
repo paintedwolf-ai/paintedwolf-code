@@ -702,6 +702,8 @@ func (p *ReaderPublisher) Project() map[string]any {
 	return out
 }
 
+// Reader facts are template inputs declared in reader-facts.yaml with Go type
+// spellings, not OAR facts. Publishers pass exact Go values, so int64 is refused.
 func matchesReaderType(typ string, value any) bool {
 	switch typ {
 	case "bool":

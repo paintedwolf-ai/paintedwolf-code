@@ -52,7 +52,7 @@ func TestMCPProfileActivationProjection(t *testing.T) {
 		zVal, ok := zero[name]
 		if !ok {
 			t.Errorf("zero activation missing standard MCP fact %q", name)
-		} else if !matchesGoType(wantType, zVal) {
+		} else if !wantType.AcceptsGoValue(zVal) {
 			t.Errorf("zero activation fact %q has type %T, want %s", name, zVal, wantType)
 		}
 
@@ -61,7 +61,7 @@ func TestMCPProfileActivationProjection(t *testing.T) {
 			t.Errorf("populated activation missing standard MCP fact %q", name)
 			continue
 		}
-		if !matchesGoType(wantType, pVal) {
+		if !wantType.AcceptsGoValue(pVal) {
 			t.Errorf("populated activation fact %q has type %T, want %s", name, pVal, wantType)
 			continue
 		}

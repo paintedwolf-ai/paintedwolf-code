@@ -133,7 +133,7 @@ func NewFactKey[T any](name string, typ oarcore.FactType) FactKey[T] {
 // NewProfileFactKey constructs a typed scalar fact key with its declared profile.
 func NewProfileFactKey[T any](name string, typ oarcore.FactType, profile string) FactKey[T] {
 	var zero T
-	if !matchesGoType(typ, zero) {
+	if !typ.AcceptsGoValue(zero) {
 		panic(fmt.Sprintf("oar: fact key %q Go type %T does not match declared OAR type %s", name, zero, typ))
 	}
 	return FactKey[T]{Name: name, Type: typ, Profile: profile}
@@ -149,10 +149,10 @@ type FunctionKey[Arg, Ret any] struct {
 func NewFunctionKey[Arg, Ret any](name string, sig oarcore.FunctionSig) FunctionKey[Arg, Ret] {
 	var zeroArg Arg
 	var zeroRet Ret
-	if !matchesGoType(sig.Arg, zeroArg) {
+	if !sig.Arg.AcceptsGoValue(zeroArg) {
 		panic(fmt.Sprintf("oar: function key %q arg Go type %T does not match OAR type %s", name, zeroArg, sig.Arg))
 	}
-	if !matchesGoType(sig.Ret, zeroRet) {
+	if !sig.Ret.AcceptsGoValue(zeroRet) {
 		panic(fmt.Sprintf("oar: function key %q ret Go type %T does not match OAR type %s", name, zeroRet, sig.Ret))
 	}
 	return FunctionKey[Arg, Ret]{Name: name, Sig: sig}
@@ -456,37 +456,6 @@ func (p *FactPublisher) Project() map[string]any {
 		return map[string]any{}
 	}
 	return maps.Clone(p.values)
-}
-
-func matchesGoType(typ oarcore.FactType, sample any) bool {
-	switch typ {
-	case oarcore.TypeBool:
-		_, ok := sample.(bool)
-		return ok
-	case oarcore.TypeInt:
-		switch sample.(type) {
-		case int, int64:
-			return true
-		}
-		return false
-	case oarcore.TypeDouble:
-		_, ok := sample.(float64)
-		return ok
-	case oarcore.TypeString:
-		_, ok := sample.(string)
-		return ok
-	case oarcore.TypeListString:
-		_, ok := sample.([]string)
-		return ok
-	case oarcore.TypeMap:
-		_, ok := sample.(map[string]any)
-		return ok
-	case oarcore.TypeListMap:
-		_, ok := sample.([]map[string]any)
-		return ok
-	default:
-		return false
-	}
 }
 
 func normalizeFactValue(typ oarcore.FactType, value any) (any, bool) {

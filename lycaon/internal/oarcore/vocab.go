@@ -29,6 +29,38 @@ var factTypes = []FactType{
 	TypeBool, TypeInt, TypeDouble, TypeString, TypeListString, TypeMap, TypeListMap,
 }
 
+// AcceptsGoValue reports whether v is a host Go representation of t.
+func (t FactType) AcceptsGoValue(v any) bool {
+	switch t {
+	case TypeBool:
+		_, ok := v.(bool)
+		return ok
+	case TypeInt:
+		switch v.(type) {
+		case int, int64:
+			return true
+		}
+		return false
+	case TypeDouble:
+		_, ok := v.(float64)
+		return ok
+	case TypeString:
+		_, ok := v.(string)
+		return ok
+	case TypeListString:
+		_, ok := v.([]string)
+		return ok
+	case TypeMap:
+		_, ok := v.(map[string]any)
+		return ok
+	case TypeListMap:
+		_, ok := v.([]map[string]any)
+		return ok
+	default:
+		return false
+	}
+}
+
 func isFactType(s string) bool {
 	for _, t := range factTypes {
 		if string(t) == s {
