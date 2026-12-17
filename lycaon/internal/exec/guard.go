@@ -30,6 +30,11 @@ type runGuard interface {
 	terminate(*exec.Cmd)
 	// kill ends the whole tree at once.
 	kill(*exec.Cmd)
+	// confirmEnding reports whether the leader is bound to exit: its exit was
+	// observed, or it accepted a termination signal. When neither holds it
+	// sends a verified SIGKILL to the leader and its group and reports whether
+	// the leader accepted it.
+	confirmEnding(*exec.Cmd) bool
 	// relay delivers one signal to the tree without terminating it.
 	relay(*exec.Cmd, syscall.Signal) bool
 	release()

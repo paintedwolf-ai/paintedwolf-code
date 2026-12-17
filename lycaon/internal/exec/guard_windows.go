@@ -84,6 +84,12 @@ func (g *windowsGuard) wait(cmd *exec.Cmd) error {
 	return cmd.Wait()
 }
 
+// confirmEnding ends the job at once; job termination needs no delivery check.
+func (g *windowsGuard) confirmEnding(cmd *exec.Cmd) bool {
+	g.kill(cmd)
+	return true
+}
+
 func (g *windowsGuard) settledProcesses() int { return 0 }
 func (g *windowsGuard) servedPID() int        { return 0 }
 
