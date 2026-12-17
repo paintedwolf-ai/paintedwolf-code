@@ -2,6 +2,7 @@ package repochange
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -18,6 +19,8 @@ type debouncer struct {
 	pending map[string]*debounceEntry
 	active  map[*debounceEntry]struct{}
 	closed  bool
+	// retiredWriteReported records the first change posted after retirement.
+	retiredWriteReported bool
 	// flushed records when each dir last delivered, so a consumer that trusts
 	// delivered events can wait for the pipeline to drain first.
 	flushed map[string]time.Time
@@ -208,6 +211,18 @@ func (d *debouncer) NotifyWorktree(ctx context.Context, dir string, paths []stri
 	d.NotifyWorktreeChanges(ctx, dir, changes, source)
 }
 
+// RetiredWatcherRefusal is the reason attribute logged when a worktree change
+// arrives after the watcher lifetime retired.
+const RetiredWatcherRefusal = "watcher_lifetime_retired"
+
+// refuseAfterRetirement reports the first change posted after the watcher
+// lifetime retired. Retirement seals admission: a producer still posting is
+// released after its dependency, which the resource order should prevent.
+func refuseAfterRetirement(ctx context.Context, projectDir string) {
+	slog.WarnContext(ctx, "worktree change refused after watcher retirement",
+		"root", projectDir, "reason", RetiredWatcherRefusal)
+}
+
 // NotifyWorktreeChanges schedules a coalesced WorktreeChanged with structured path facts.
 func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, changes []WorktreeChange, source Source) <-chan struct{} {
 	if d == nil {
@@ -227,10 +242,16 @@ func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, chang
 		return nil
 	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.closed {
+		report := !d.retiredWriteReported
+		d.retiredWriteReported = true
+		d.mu.Unlock()
+		if report {
+			refuseAfterRetirement(ctx, projectDir)
+		}
 		return nil
 	}
+	defer d.mu.Unlock()
 	ent := d.pending[key]
 	if ent == nil {
 		done := make(chan struct{})
