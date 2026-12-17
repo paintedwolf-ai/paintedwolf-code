@@ -1,0 +1,9 @@
+surfaces: [closeout_blocked]
+notification: { tier: non_catastrophic, scope: session }
+title: Paused with work still open
+message: >-
+  Painted Wolf Code paused because required work is still open after the
+  allowed continuation attempts.
+scenarios:
+  - id: default
+    vars: {}

@@ -1,0 +1,9 @@
+surfaces: [closeout_blocked]
+notification: { tier: non_catastrophic, scope: session }
+title: Could not read work state
+message: >-
+  Painted Wolf Code stopped because it could not read the session's work
+  state after several tries. Retry when storage is available.
+scenarios:
+  - id: default
+    vars: {}

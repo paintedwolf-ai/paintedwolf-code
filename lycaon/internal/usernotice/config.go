@@ -14,10 +14,11 @@ import (
 const defaultsStem = "defaults"
 
 var allowedSurfaces = map[string]struct{}{
-	"host_error":     {},
-	"http":           {},
-	"worker_failure": {},
-	"preflight":      {},
+	"host_error":       {},
+	"http":             {},
+	"worker_failure":   {},
+	"preflight":        {},
+	"closeout_blocked": {},
 }
 
 var allowedActions = map[string]struct{}{
