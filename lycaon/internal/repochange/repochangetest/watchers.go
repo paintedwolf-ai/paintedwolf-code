@@ -130,3 +130,12 @@ func awaitDeliveryHeld(ctx context.Context, entered <-chan struct{}, release fun
 		return fmt.Errorf("test context ended before blocked delivery observer entered: %w", ctx.Err())
 	}
 }
+
+// ControlStream gives root's watch, for the rest of the test, a stream that
+// carries no platform events and proves order on every platform: changes
+// reach observers only through the test's own notifications. Call it before
+// the root is watched.
+func ControlStream(t testing.TB, root string) {
+	t.Helper()
+	t.Cleanup(repochange.ControlStreamForTest(root))
+}
