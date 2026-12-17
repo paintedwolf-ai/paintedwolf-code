@@ -110,8 +110,14 @@ func Recognize(p *admit.Plan, bindings map[string]any) Scope {
 	} else if len(root) != 1 {
 		return Scope{}
 	}
+	return conditions(p, bindings, tokens[where+1 : end], alias, cols)
+}
+
+// conditions reads a WHERE clause of column comparisons joined by AND,
+// each column of the root read at most once. A path LIKE compares a prefix.
+func conditions(p *admit.Plan, bindings map[string]any, rest []string, alias string, cols map[string]bool) Scope {
 	var scope Scope
-	for rest := tokens[where+1 : end]; ; {
+	for {
 		if len(rest) >= 2 && rest[1] == "." {
 			if strings.HasPrefix(rest[0], "'") || admit.Identifier(rest[0]) != alias {
 				return Scope{}
