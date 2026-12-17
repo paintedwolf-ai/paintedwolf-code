@@ -23,6 +23,7 @@ func (e *Approvals) awaitApproval(
 	approvalResult *hitl.ApprovalResult,
 	confReq confine.Request,
 ) (map[string]any, error) {
+	targets := nativePathTargets(tool, args, tc)
 	action := hitl.ProposedAction{
 		Mutations: hitl.ActionMutations{
 			AgentPolicy: policyWriteTargets(confReq, tc.ActiveRootPath()),
@@ -33,9 +34,9 @@ func (e *Approvals) awaitApproval(
 			Tool:               tool,
 			EntryTool:          tc.Invocation.EntryTool,
 			Args:               args,
-			Files:              append(filesFromArgs(tool, args), policyWritePaths(confReq)...),
+			Files:              append(filesForAction(tool, args, targets), policyWritePaths(confReq)...),
 			ResolvedFiles:      append(ResolvedApprovalFiles(tool, args, tc), policyWritePaths(confReq)...),
-			NativePathTargets:  nativePathTargetsFromArgs(tool, args),
+			NativePathTargets:  targets,
 			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 			ActionID:           tc.EffectActionID(),
 		},

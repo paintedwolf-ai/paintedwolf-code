@@ -1,0 +1,517 @@
+--- a/conn.go
++++ b/conn.go
+@@ -39,6 +39,8 @@
+ 	// holds it for db.
+ 	canceled           atomic.Int32
+ 	canceledRegistered bool
++	progress           func() bool
++	rowLimit           int
+ 
+ 	// waitingForLock is set while retry waits for a shared-cache lock, so
+ 	// that tests can see the wait.
+--- a/sqlite.go
++++ b/sqlite.go
+@@ -71,11 +71,11 @@
+ 	"2006-01-02",
+ }
+ 
+-// cancellationFlags maps a connection handle to its conn's canceled flag, which
++// cancellationFlags maps a connection handle to its conn, which
+ // canceledProgress reads. A connection stores its entry on its first call with
+ // a context and Close removes it, so the map is not written per call and the
+ // lookups of concurrent connections do not contend.
+-var cancellationFlags sync.Map // uintptr -> *atomic.Int32
++var cancellationFlags sync.Map // uintptr -> *conn
+ 
+ // interruptOnDone sets up a goroutine to interrupt the provided db when the
+ // context is canceled, and returns a function the caller must defer so it
+@@ -93,7 +93,7 @@
+ 	// Check every 1000 VM steps; shorter statements may still finish after a
+ 	// lost interrupt. The driver owns the connection's only progress-handler slot.
+ 	if !c.canceledRegistered {
+-		cancellationFlags.Store(c.db, &c.canceled)
++		cancellationFlags.Store(c.db, c)
+ 		c.canceledRegistered = true
+ 	}
+ 	c.canceled.Store(0)
+@@ -134,14 +134,20 @@
+ 		atomic.StoreInt32(done, 1)
+ 		donemu.Unlock()
+ 		close(donech)
+-		sqlite3.Xsqlite3_progress_handler(c.tls, c.db, 0, 0, 0)
++		if c.progress == nil {
++			sqlite3.Xsqlite3_progress_handler(c.tls, c.db, 0, 0, 0)
++		}
+ 		c.waitCtx = prevWaitCtx
+ 	}
+ }
+ 
+ func canceledProgress(_ *libc.TLS, db uintptr) int32 {
+ 	if flag, ok := cancellationFlags.Load(db); ok {
+-		return flag.(*atomic.Int32).Load()
++		c := flag.(*conn)
++		if c.progress != nil && c.progress() {
++			return 1
++		}
++		return c.canceled.Load()
+ 	}
+ 	return 0
+ }
+--- a/vtab/vtab.go
++++ b/vtab/vtab.go
+@@ -232,12 +232,11 @@
+ 	OpOFFSET
+ )
+ 
+-// Constraint describes a single WHERE-clause constraint that SQLite is
+-// considering pushing down to the virtual table.
+ type Constraint struct {
+-	Column int
+-	Op     ConstraintOp
+-	Usable bool
++	Collation string
++	Column    int
++	Op        ConstraintOp
++	Usable    bool
+ 	// ArgIndex selects which position in argv[] (0-based) should contain the
+ 	// RHS value for this constraint when Filter is called. Set to -1 to ignore.
+ 	ArgIndex int
+--- a/vtab.go
++++ b/vtab.go
+@@ -176,6 +176,14 @@
+ // implementation authoritative, which is the safer half to preserve when the
+ // two disagree.
+ func (c *conn) registerModules(d *Driver) error {
++	if d.privateModules {
++		for name, mod := range d.modules {
++			if err := c.registerSingleModule(d, name, mod); err != nil {
++				return err
++			}
++		}
++		return nil
++	}
+ 	global := defaultDriver()
+ 	for name, mod := range global.modules {
+ 		if err := c.registerSingleModule(global, name, mod); err != nil {
+@@ -450,12 +458,19 @@
+ 			case sqlite3.SQLITE_INDEX_CONSTRAINT_OFFSET:
+ 				op = vtab.OpOFFSET
+ 			}
++			var collation string
++			if op == vtab.OpEQ && c.Fusable != 0 {
++				if p := sqlite3.Xsqlite3_vtab_collation(tls, pInfo, int32(i)); p != 0 {
++					collation = libc.GoString(p)
++				}
++			}
+ 			cs = append(cs, vtab.Constraint{
+-				Column:   int(c.FiColumn),
+-				Op:       op,
+-				Usable:   c.Fusable != 0,
+-				ArgIndex: -1, // 0-based; -1 means ignore
+-				Omit:     false,
++				Collation: collation,
++				Column:    int(c.FiColumn),
++				Op:        op,
++				Usable:    c.Fusable != 0,
++				ArgIndex:  -1, // 0-based; -1 means ignore
++				Omit:      false,
+ 			})
+ 		}
+ 		info.Constraints = cs
+--- a/driver.go
++++ b/driver.go
+@@ -54,6 +54,7 @@
+ // than to every connection in the process. Prefer sql.Open or NewConnector for
+ // anything else.
+ type Driver struct {
++	privateModules bool
+ 	// mu guards the registration state below against concurrent
+ 	// registrations. Open reads that state without it, which the ordering
+ 	// requirement in the type documentation makes safe.
+--- /dev/null
++++ b/private_modules.go
+@@ -0,0 +1,26 @@
++package sqlite
++
++// NewPrivateDriver isolates module namespaces. ReleasePrivateModules must be
++// called after closing all statements and connections opened by this driver.
++func NewPrivateDriver() *Driver { return &Driver{privateModules: true} }
++
++// ReleasePrivateModules drops the process-global registration references.
++// The driver must not be used again. The return value counts removed entries.
++func (d *Driver) ReleasePrivateModules() int {
++	if !d.privateModules {
++		return 0
++	}
++	vtabModules.mu.Lock()
++	defer vtabModules.mu.Unlock()
++	n := 0
++	for name := range d.modules {
++		key := moduleKey{d, name}
++		if id, ok := vtabModules.name2id[key]; ok {
++			delete(vtabModules.m, id)
++			delete(vtabModules.name2id, key)
++			n++
++		}
++	}
++	d.modules = nil
++	return n
++}
+--- /dev/null
++++ b/lib/lex.go
+@@ -0,0 +1,20 @@
++package sqlite3
++
++import (
++	"modernc.org/libc"
++	"unsafe"
++)
++
++// RestoreStatementChanges isolates SQLite's changes() from bookkeeping
++// writes on a pinned connection. Mirror Xsqlite3_changes64's mutex boundary.
++func RestoreStatementChanges(tls *libc.TLS, db uintptr, changes int64) {
++	c := (*Tsqlite3)(unsafe.Pointer(db))
++	Xsqlite3_mutex_enter(tls, c.Fmutex)
++	c.FnChange = changes
++	Xsqlite3_mutex_leave(tls, c.Fmutex)
++}
++func LexToken(tls *libc.TLS, p uintptr) (int, int32) {
++	var token int32
++	n := _sqlite3GetToken(tls, p, unsafe.Pointer(&token))
++	return int(n), token
++}
+--- /dev/null
++++ b/statement_control.go
+@@ -0,0 +1,100 @@
++package sqlite
++
++import (
++	"errors"
++	"modernc.org/libc"
++	sqlite3 "modernc.org/sqlite/lib"
++	"strings"
++)
++
++// ErrRowLimit is returned before allocating any cells in a managed result row.
++var ErrRowLimit = errors.New("SQLite result row limit")
++
++// SetRawRowLimit opts a managed connection into storage-class-accurate raw
++// values and bounds the variable-width bytes copied out by each Next call.
++func (c *conn) SetRawRowLimit(n int) { c.rowLimit = n }
++
++// SetStatementProgress joins the driver's cancellation hook on a dedicated
++// connection. Return true to interrupt. Pass nil after statement finalization.
++func (c *conn) SetStatementProgress(stop func() bool) {
++	c.progress = stop
++	if stop == nil {
++		sqlite3.Xsqlite3_progress_handler(c.tls, c.db, 0, 0, 0)
++		return
++	}
++	if !c.canceledRegistered {
++		cancellationFlags.Store(c.db, c)
++		c.canceledRegistered = true
++	}
++	c.canceled.Store(0)
++	sqlite3.Xsqlite3_progress_handler(c.tls, c.db, 1000, cFuncPointer(canceledProgress), c.db)
++}
++
++func (c *conn) StatementEffects() (int64, int64) {
++	return sqlite3.Xsqlite3_changes64(c.tls, c.db), sqlite3.Xsqlite3_last_insert_rowid(c.tls, c.db)
++}
++func (c *conn) RestoreStatementEffects(changes, rowid int64) {
++	sqlite3.RestoreStatementChanges(c.tls, c.db, changes)
++	sqlite3.Xsqlite3_set_last_insert_rowid(c.tls, c.db, rowid)
++}
++func (c *conn) Autocommit() bool {
++	return sqlite3.Xsqlite3_get_autocommit(c.tls, c.db) != 0
++}
++
++// Inspect prepares just the first statement, exercising the installed
++// authorizer without stepping a statement or executing the tail.
++func (c *conn) Inspect(text string) (tail int, readonly bool, explain int, params []string, err error) {
++	if strings.IndexByte(text, 0) >= 0 {
++		return 0, false, 0, nil, errors.New("NUL in SQL")
++	}
++	p, err := libc.CString(text)
++	if err != nil {
++		return
++	}
++	defer c.free(p)
++	next := p
++	stmt, err := c.prepareV2(&next)
++	if err != nil {
++		return
++	}
++	tail = int(next - p)
++	if stmt == 0 {
++		readonly = true
++		return
++	}
++	readonly = sqlite3.Xsqlite3_stmt_readonly(c.tls, stmt) != 0
++	explain = int(sqlite3.Xsqlite3_stmt_isexplain(c.tls, stmt))
++	for i, n := int32(1), sqlite3.Xsqlite3_bind_parameter_count(c.tls, stmt); i <= n; i++ {
++		param := sqlite3.Xsqlite3_bind_parameter_name(c.tls, stmt, i)
++		name := ""
++		if param != 0 {
++			name = libc.GoString(param)
++		}
++		params = append(params, name)
++	}
++	err = c.finalize(stmt)
++	return
++}
++
++func (c *conn) Lex(text string) ([]string, bool, error) {
++	if strings.IndexByte(text, 0) >= 0 {
++		return nil, false, errors.New("NUL in SQL")
++	}
++	p, err := libc.CString(text)
++	if err != nil {
++		return nil, false, err
++	}
++	defer c.free(p)
++	var tokens []string
++	for i := 0; i < len(text); {
++		n, kind := sqlite3.LexToken(c.tls, p+uintptr(i))
++		if n <= 0 || n > len(text)-i {
++			return nil, false, errors.New("invalid SQL token")
++		}
++		if kind != sqlite3.TK_COMMENT && kind != sqlite3.TK_SPACE {
++			tokens = append(tokens, text[i:i+n])
++		}
++		i += n
++	}
++	return tokens, sqlite3.Xsqlite3_complete(c.tls, p) != 0, nil
++}
+--- a/rows.go
++++ b/rows.go
+@@ -145,6 +145,25 @@
+ 			return fmt.Errorf("sqlite: Next: have %v destination values, expected %v", g, e)
+ 		}
+ 
++		if r.c.rowLimit > 0 {
++			available := r.c.rowLimit
++			for i := range dest {
++				ct, err := r.c.columnType(r.pstmt, i)
++				if err != nil {
++					return err
++				}
++				if ct == sqlite3.SQLITE_TEXT || ct == sqlite3.SQLITE_BLOB {
++					n, err := r.c.columnBytes(r.pstmt, i)
++					if err != nil {
++						return err
++					}
++					if n < 0 || n > available {
++						return ErrRowLimit
++					}
++					available -= n
++				}
++			}
++		}
+ 		for i := range dest {
+ 			ct, err := r.c.columnType(r.pstmt, i)
+ 			if err != nil {
+@@ -210,6 +229,10 @@
+ 					return err
+ 				}
+ 
++				if r.c.rowLimit > 0 {
++					dest[i] = v
++					continue
++				}
+ 				switch r.ColumnTypeDatabaseTypeName(i) {
+ 				case "DATE", "DATETIME", "TIMESTAMP":
+ 					val, ok, idx := r.c.parseTime(v, int(r.parseFmtIdx[i]))
+--- /dev/null
++++ b/session.go
+@@ -0,0 +1,190 @@
++package sqlite
++
++import (
++	"errors"
++	"sync"
++	"unsafe"
++
++	"modernc.org/libc"
++	sqlite3 "modernc.org/sqlite/lib"
++)
++
++// Session records row changes on one database of a connection through
++// SQLite's session extension. Tables without a declared primary key are
++// recorded by rowid. Use it only on the connection's own goroutine, and
++// delete it before closing the connection.
++type Session struct {
++	c *conn
++	p uintptr
++}
++
++var sessionFilters = struct {
++	mu sync.RWMutex
++	m  map[uintptr]func(string) bool
++}{m: make(map[uintptr]func(string) bool)}
++
++// NewSession attaches every table of schema that record accepts, including
++// tables created after the session starts. Virtual tables are never recorded.
++func (c *conn) NewSession(schema string, record func(table string) bool) (*Session, error) {
++	if record == nil {
++		return nil, errors.New("session table filter required")
++	}
++	zSchema, err := libc.CString(schema)
++	if err != nil {
++		return nil, err
++	}
++	defer libc.Xfree(c.tls, zSchema)
++	pp := c.tls.Alloc(int(unsafe.Sizeof(uintptr(0))))
++	defer c.tls.Free(int(unsafe.Sizeof(uintptr(0))))
++	*(*uintptr)(unsafe.Pointer(pp)) = 0
++	if rc := sqlite3.Xsqlite3session_create(c.tls, c.db, zSchema, pp); rc != sqlite3.SQLITE_OK {
++		return nil, c.errstr(rc)
++	}
++	s := &Session{c: c, p: *(*uintptr)(unsafe.Pointer(pp))}
++	arg := c.tls.Alloc(4)
++	defer c.tls.Free(4)
++	*(*int32)(unsafe.Pointer(arg)) = 1
++	if rc := sqlite3.Xsqlite3session_object_config(c.tls, s.p, sqlite3.SQLITE_SESSION_OBJCONFIG_ROWID, arg); rc != sqlite3.SQLITE_OK || *(*int32)(unsafe.Pointer(arg)) != 1 {
++		sqlite3.Xsqlite3session_delete(c.tls, s.p)
++		return nil, errors.New("session rowid recording unavailable")
++	}
++	sessionFilters.mu.Lock()
++	sessionFilters.m[s.p] = record
++	sessionFilters.mu.Unlock()
++	sqlite3.Xsqlite3session_table_filter(c.tls, s.p, cFuncPointer(sessionFilterTrampoline), s.p)
++	if rc := sqlite3.Xsqlite3session_attach(c.tls, s.p, 0); rc != sqlite3.SQLITE_OK {
++		s.Delete()
++		return nil, c.errstr(rc)
++	}
++	return s, nil
++}
++
++// SessionTableInfo is the authorizer request a session makes the first time
++// it records a change to table, and again after the table gains columns. It
++// is prepared while the recorded statement steps, so the authorizer installed
++// for that statement decides it. A denial is kept by the session and returned
++// by Changeset.
++func SessionTableInfo(schema, table string) (code AuthorizerActionCode, pragma, arg, database string) {
++	return AuthPragma, "table_xinfo", table, schema
++}
++
++func sessionFilterTrampoline(_ *libc.TLS, ctx, zTab uintptr) int32 {
++	sessionFilters.mu.RLock()
++	record := sessionFilters.m[ctx]
++	sessionFilters.mu.RUnlock()
++	if record == nil || zTab == 0 || !record(libc.GoString(zTab)) {
++		return 0
++	}
++	return 1
++}
++
++// Changeset returns the net changes against each row's state when the
++// session first saw it. Changes later rolled back are absent.
++func (s *Session) Changeset() ([]byte, error) {
++	if s == nil || s.p == 0 {
++		return nil, errors.New("session closed")
++	}
++	tls := s.c.tls
++	pn := tls.Alloc(4)
++	defer tls.Free(4)
++	pp := tls.Alloc(int(unsafe.Sizeof(uintptr(0))))
++	defer tls.Free(int(unsafe.Sizeof(uintptr(0))))
++	*(*uintptr)(unsafe.Pointer(pp)) = 0
++	if rc := sqlite3.Xsqlite3session_changeset(tls, s.p, pn, pp); rc != sqlite3.SQLITE_OK {
++		return nil, s.c.errstr(rc)
++	}
++	return takeBuffer(tls, *(*int32)(unsafe.Pointer(pn)), *(*uintptr)(unsafe.Pointer(pp))), nil
++}
++
++// Delete releases the session. It is safe to call more than once.
++func (s *Session) Delete() {
++	if s == nil || s.p == 0 {
++		return
++	}
++	sessionFilters.mu.Lock()
++	delete(sessionFilters.m, s.p)
++	sessionFilters.mu.Unlock()
++	sqlite3.Xsqlite3session_delete(s.c.tls, s.p)
++	s.p = 0
++}
++
++// ApplyChangeset applies a changeset to the connection's main database.
++// Any conflict aborts the whole application: it never replaces or omits.
++func (c *conn) ApplyChangeset(changeset []byte) error {
++	if len(changeset) == 0 {
++		return nil
++	}
++	p, err := copyIn(c.tls, changeset)
++	if err != nil {
++		return err
++	}
++	defer sqlite3.Xsqlite3_free(c.tls, p)
++	if rc := sqlite3.Xsqlite3changeset_apply(c.tls, c.db, int32(len(changeset)), p, 0, cFuncPointer(abortOnConflict), 0); rc != sqlite3.SQLITE_OK {
++		return c.errstr(rc)
++	}
++	return nil
++}
++
++func abortOnConflict(_ *libc.TLS, _ uintptr, _ int32, _ uintptr) int32 {
++	return sqlite3.SQLITE_CHANGESET_ABORT
++}
++
++// ConcatChangesets combines two changesets recorded in order into one with
++// the same net effect.
++func ConcatChangesets(left, right []byte) ([]byte, error) {
++	if len(left) == 0 {
++		return append([]byte(nil), right...), nil
++	}
++	if len(right) == 0 {
++		return append([]byte(nil), left...), nil
++	}
++	tls := libc.NewTLS()
++	defer tls.Close()
++	a, err := copyIn(tls, left)
++	if err != nil {
++		return nil, err
++	}
++	defer sqlite3.Xsqlite3_free(tls, a)
++	b, err := copyIn(tls, right)
++	if err != nil {
++		return nil, err
++	}
++	defer sqlite3.Xsqlite3_free(tls, b)
++	pn := tls.Alloc(4)
++	defer tls.Free(4)
++	pp := tls.Alloc(int(unsafe.Sizeof(uintptr(0))))
++	defer tls.Free(int(unsafe.Sizeof(uintptr(0))))
++	*(*uintptr)(unsafe.Pointer(pp)) = 0
++	if rc := sqlite3.Xsqlite3changeset_concat(tls, int32(len(left)), a, int32(len(right)), b, pn, pp); rc != sqlite3.SQLITE_OK {
++		if out := *(*uintptr)(unsafe.Pointer(pp)); out != 0 {
++			sqlite3.Xsqlite3_free(tls, out)
++		}
++		return nil, errstrForDB(tls, rc, 0, false)
++	}
++	return takeBuffer(tls, *(*int32)(unsafe.Pointer(pn)), *(*uintptr)(unsafe.Pointer(pp))), nil
++}
++
++func copyIn(tls *libc.TLS, data []byte) (uintptr, error) {
++	if len(data) > 1<<31-1 {
++		return 0, errors.New("changeset too large")
++	}
++	p := sqlite3.Xsqlite3_malloc64(tls, uint64(len(data)))
++	if p == 0 {
++		return 0, errors.New("out of memory")
++	}
++	copy((*libc.RawMem)(unsafe.Pointer(p))[:len(data):len(data)], data)
++	return p, nil
++}
++
++func takeBuffer(tls *libc.TLS, n int32, p uintptr) []byte {
++	if p == 0 {
++		return nil
++	}
++	defer sqlite3.Xsqlite3_free(tls, p)
++	if n <= 0 {
++		return nil
++	}
++	out := make([]byte, n)
++	copy(out, (*libc.RawMem)(unsafe.Pointer(p))[:n:n])
++	return out
++}

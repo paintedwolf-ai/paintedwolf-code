@@ -94,8 +94,8 @@ func TestBuildImplementSessionStateListsLedgerPendingOverlays(t *testing.T) {
 	sessionStore := store.NewSQL(database)
 	mgr := session.NewHost(sessionStore, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	t.Cleanup(mgr.BeginEngineShutdown)
-	q := workertest.OnDatabase(t, database, 4)
-	mgr.SetWorkerQueue(q, q.Branches)
+	q, qReads := workertest.OnDatabase(t, database, 4)
+	mgr.SetWorkerQueue(qReads, q, nil, q.Branches)
 	parent, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
 
@@ -142,8 +142,8 @@ func TestCompleteWriteWorkerThenHostCycleSelectsOverlayPromote(t *testing.T) {
 	sessionStore := store.NewSQL(database)
 	mgr := session.NewHost(sessionStore, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	t.Cleanup(mgr.BeginEngineShutdown)
-	q := workertest.OnDatabase(t, database, 4)
-	mgr.SetWorkerQueue(q, q.Branches)
+	q, qReads := workertest.OnDatabase(t, database, 4)
+	mgr.SetWorkerQueue(qReads, q, nil, q.Branches)
 	parent, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
 
@@ -399,8 +399,8 @@ func TestWorkerProjectionRepairsMissingDispatchResponse(t *testing.T) {
 			testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 			messages := store.NewSQL(database)
 			mgr := session.NewHost(messages, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
-			queue := workertest.OnDatabase(t, database, 2)
-			mgr.SetWorkerQueue(queue, queue.Branches)
+			queue, queueReads := workertest.OnDatabase(t, database, 2)
+			mgr.SetWorkerQueue(queueReads, queue, nil, queue.Branches)
 			parent, err := messages.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create parent", err)
 			jobID, err := queue.Enqueue(ctx, api.WorkerTask{
@@ -434,7 +434,7 @@ func TestWorkerProjectionRepairsMissingDispatchResponse(t *testing.T) {
 
 func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *testing.T) {
 	ctx := context.Background()
-	sessionStore, reg, mgr, q := newObservationHost(t)
+	sessionStore, reg, mgr, q, qReads := newObservationHost(t)
 
 	parent, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
@@ -458,13 +458,13 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	})
 	testutil.FailErr(t, "EnqueueWithProjectID", err)
 	bindWorkerFixture(t, sessionStore.DB(), jobID, overlay, primary, "")
-	task, ok := q.Get(jobID)
+	task, ok := qReads.Get(jobID)
 	if !ok || task == nil {
 		t.Fatalf("expected task %s in queue", jobID)
 	}
 
 	// A second worker on an unrelated root verifies repochange root isolation.
-	other := provisionUnrelatedWorker(t, ctx, sessionStore, mgr, q, reg, parent, rev, rootDigest)
+	other := provisionUnrelatedWorker(t, ctx, sessionStore, mgr, q, qReads, reg, parent, rev, rootDigest)
 
 	workerCtx := workercontext.WithJob(ctx, jobID)
 	tctx, err := mgr.Workers.Workspaces.Enrich(workerCtx, child, tools.ToolContext{
@@ -603,7 +603,7 @@ type unrelatedWorker struct {
 	primary string
 }
 
-func newObservationHost(t *testing.T) (*store.Repositories, *toolstest.Registry, *session.Host, *worker.SQLQueue) {
+func newObservationHost(t *testing.T) (*store.Repositories, *toolstest.Registry, *session.Host, *worker.SQLQueue, *worker.TaskReads) {
 	t.Helper()
 	database := testdbfixture.Open(t, "session-workers.db")
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
@@ -625,10 +625,10 @@ func newObservationHost(t *testing.T) (*store.Repositories, *toolstest.Registry,
 	mgr.Verification.SetDataDir(dataDir)
 	mgr.Verification.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
 
-	q := workertest.OnDatabase(t, database, 4)
-	mgr.SetWorkerQueue(q, q.Branches)
+	q, qReads := workertest.OnDatabase(t, database, 4)
+	mgr.SetWorkerQueue(qReads, q, nil, q.Branches)
 
-	return sessionStore, reg, mgr, q
+	return sessionStore, reg, mgr, q, qReads
 }
 
 func provisionUnrelatedWorker(
@@ -637,6 +637,7 @@ func provisionUnrelatedWorker(
 	sessionStore *store.Repositories,
 	mgr *session.Host,
 	q *worker.SQLQueue,
+	qReads *worker.TaskReads,
 	reg *toolstest.Registry,
 	parent *api.Session,
 	rev, rootDigest string,
@@ -654,7 +655,7 @@ func provisionUnrelatedWorker(
 	})
 	testutil.FailErr(t, "EnqueueWithProjectID other", err)
 	bindWorkerFixture(t, sessionStore.DB(), otherJobID, otherOverlay, otherPrimary, "")
-	otherTask, _ := q.Get(otherJobID)
+	otherTask, _ := qReads.Get(otherJobID)
 	otherCtx := workercontext.WithJob(ctx, otherJobID)
 	_, err = mgr.Workers.Workspaces.BindViewCapabilities(
 		observation.ViewCapabilityDescriptor{ViewID: otherJobID, Facts: observation.VisibilityFacts{AdapterName: "fuselinux", UntouchedVisibility: observation.VisibilityLive, SupportsInvalidation: true, SupportsNegativeLookupInvalidation: true, SupportsDirCookieInvalidation: true, AttributionCompleteness: observation.CompletenessComplete}},

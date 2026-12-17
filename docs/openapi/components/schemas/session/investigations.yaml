@@ -1,0 +1,47 @@
+components:
+  schemas:
+    InvestigationOffer:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required: [owner, digest, worker, table, adopt, source_generation, destination_generation, partial]
+      properties:
+        owner: {type: string}
+        digest: {type: string}
+        worker: {type: string}
+        table: {type: string}
+        adopt: {type: boolean}
+        source_generation: {type: integer, format: int64}
+        destination_generation: {type: integer, format: int64}
+        partial: {type: boolean}
+    InvestigationOptions:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required: [offers]
+      properties:
+        next_cursor: {type: string}
+        offers:
+          type: array
+          items: {$ref: '#/components/schemas/InvestigationOffer'}
+    InvestigationTransfer:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required: [action, root_id, owner, adopt, operation_id, digest, destination]
+      properties:
+        action: {type: string, enum: [copy, check]}
+        root_id: {type: string, format: uuid, x-go-name: RootID}
+        adopt: {type: boolean}
+        operation_id: {type: string, format: uuid, x-go-name: OperationID}
+        owner: {type: string}
+        digest: {type: string, minLength: 64, maxLength: 64}
+        destination: {type: string, minLength: 1, maxLength: 256}
+    InvestigationReceipt:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required: [generation, partial]
+      properties:
+        generation: {type: integer, format: int64}
+        partial: {type: boolean}

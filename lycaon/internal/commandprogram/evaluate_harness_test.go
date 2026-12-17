@@ -358,14 +358,14 @@ type fakeSources struct {
 func (s *fakeSources) Capture(_ context.Context, _ toolcontract.OperationInvocation, request SourceCaptureRequest) (CapturedSource, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	data, ok := s.files[request.Path]
+	data, ok := s.files[request.Path.Value]
 	if !ok {
 		return CapturedSource{}, errors.New("no such script")
 	}
 	captured := capturedFixture([]byte(data))
-	captured.Pin.SourceID = request.Path
-	if next, ok := s.changes[request.Path]; ok {
-		s.files[request.Path] = next
+	captured.Pin.SourceID = request.Path.Value
+	if next, ok := s.changes[request.Path.Value]; ok {
+		s.files[request.Path.Value] = next
 	}
 	return captured, nil
 }

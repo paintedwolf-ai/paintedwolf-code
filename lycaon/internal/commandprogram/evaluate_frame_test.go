@@ -29,7 +29,7 @@ func TestIsolatedFrameRefusesPrefixAdmissionBeforeDispatchFork(t *testing.T) {
 			parent, closeParent, err := evaluation.rootFrame(t.Context())
 			testutil.FailErr(t, "create parent frame", err)
 			defer closeParent()
-			parent.prefix = map[string]string{"NAME": "value"}
+			parent.prefix = map[string]scalarAssignment{"NAME": {value: "value"}}
 			child, release, err := parent.isolate(t.Context(), nil)
 			if release != nil {
 				defer release()
