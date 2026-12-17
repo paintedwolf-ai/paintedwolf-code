@@ -5,11 +5,12 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
-	"strconv"
 	"strings"
 	"sync"
 
 	"golang.org/x/tools/go/packages"
+
+	"github.com/lycaon/lycaon/test/contract/internal/policycodeid"
 )
 
 const (
@@ -105,31 +106,11 @@ var codeFiles sync.Map // filename -> map[string]string
 func declaredCodeID(filename, name string) (string, bool) {
 	cached, ok := codeFiles.Load(filename)
 	if !ok {
-		ids := map[string]string{}
-		if f, err := parser.ParseFile(token.NewFileSet(), filename, nil, 0); err == nil {
-			ast.Inspect(f, func(n ast.Node) bool {
-				spec, ok := n.(*ast.ValueSpec)
-				if !ok {
-					return true
-				}
-				for i, name := range spec.Names {
-					if i >= len(spec.Values) {
-						break
-					}
-					value, ok := spec.Values[i].(*ast.CompositeLit)
-					if !ok || len(value.Elts) == 0 {
-						continue
-					}
-					if lit, ok := value.Elts[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
-						if id, err := strconv.Unquote(lit.Value); err == nil {
-							ids[name.Name] = id
-						}
-					}
-				}
-				return true
-			})
+		f, err := parser.ParseFile(token.NewFileSet(), filename, nil, 0)
+		if err != nil {
+			f = nil
 		}
-		cached, _ = codeFiles.LoadOrStore(filename, ids)
+		cached, _ = codeFiles.LoadOrStore(filename, policycodeid.Declared(f))
 	}
 	id, ok := cached.(map[string]string)[name]
 	return id, ok
