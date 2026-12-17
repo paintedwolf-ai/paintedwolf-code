@@ -96,7 +96,7 @@ func TestComposedSessionSQLite(t *testing.T) {
 		{`sqlite3 -readonly @db/root.db 'select 31'`, "31\n"},
 		{`sqlite3 -readonly "$db/root.db" "select 41+1"`, "42\n"},
 		{`printf 'select 11;\n' | sqlite3 -readonly "$db/root.db" | cat`, "11\n"},
-		{`sqlite3 -readonly "$db"/*.db 'select 13'`, "13\n"},
+		{`sqlite3 -readonly "$db"/ro*.db 'select 13'`, "13\n"},
 		{`sqlite3 -readonly "$db/root.db" 'select 17' && sqlite3 -readonly @db/root.db 'select 18'`, "17\n18\n"},
 		{`sqlite3 -readonly "$db/root.db" <<'SQL'
 select 17;
