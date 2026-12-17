@@ -196,62 +196,16 @@ func assertBoundaryRotationCase(t *testing.T, fx *boundaryRotationFixture, tc bo
 	testutil.FailErr(t, "current before", err)
 
 	// Synchronize on the expected stream and fresh epoch for this specific rotation.
-	eventCh := make(chan struct{}, 1)
-	matchEvent := func(ev repochange.Event, before repochange.Epoch) bool {
-		if filepath.Clean(ev.ProjectDir) != filepath.Clean(fx.root) {
-			return false
-		}
-		fresh := (before.BootID != "" && ev.EpochBootID != "" && ev.EpochBootID != before.BootID) || ev.WorktreeEpoch > before.Value
-		if !fresh {
-			return false
-		}
-		if len(ev.Changes) == 0 && len(ev.Paths) == 0 {
-			return true
-		}
-		for _, ch := range ev.Changes {
-			if filepath.ToSlash(ch.Path) == tc.rel || ch.Path == "." {
-				return true
-			}
-		}
-		for _, p := range ev.Paths {
-			if filepath.ToSlash(p) == tc.rel || p == "." {
-				return true
-			}
-		}
-		return false
-	}
+	register, before := repochange.RegisterCredentialObserver, beforeCred
 	if tc.name == "root_control" {
-		unreg := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
-			if matchEvent(ev, beforeShared) {
-				select {
-				case eventCh <- struct{}{}:
-				default:
-				}
-			}
-		})
-		t.Cleanup(unreg)
-	} else {
-		unreg := repochange.RegisterCredentialObserver(func(_ context.Context, ev repochange.Event) {
-			if matchEvent(ev, beforeCred) {
-				select {
-				case eventCh <- struct{}{}:
-				default:
-				}
-			}
-		})
-		t.Cleanup(unreg)
+		register, before = repochange.RegisterObserver, beforeShared
 	}
+	published := publicationOf(t, register, fx.root, tc.rel, before)
 
 	writeAt := time.Now()
 	testutil.FailErr(t, "rotate "+tc.name, os.WriteFile(filepath.Join(fx.root, filepath.FromSlash(tc.rel)), []byte("TOKEN="+tc.rotated+"\n"), 0o600))
-
-	var acceptedAt time.Time
-	select {
-	case <-eventCh:
-		acceptedAt = time.Now()
-	case <-time.After(5 * time.Second):
-		t.Fatalf("timed out waiting for fresh %s rotation event (path=%s shared=%d cred=%d)", tc.name, tc.rel, beforeShared.Value, beforeCred.Value)
-	}
+	testutil.AwaitClosed(t, "fresh "+tc.name+" rotation event", published)
+	acceptedAt := time.Now()
 
 	diagSettle := repochange.SettleRootStatus(t.Context(), fx.root, 2*time.Second)
 	testutil.FailErr(t, "await after rotate", awaitCredentials(t.Context(), fx.files))
@@ -269,10 +223,7 @@ func assertBoundaryRotationCase(t *testing.T, fx *boundaryRotationFixture, tc bo
 	scans := append([]string(nil), fx.scannedPaths...)
 	fx.scanMu.Unlock()
 
-	acceptMs := int64(-1)
-	if !acceptedAt.IsZero() {
-		acceptMs = acceptedAt.Sub(writeAt).Milliseconds()
-	}
+	acceptMs := acceptedAt.Sub(writeAt).Milliseconds()
 	t.Logf("case=%s shared_epoch=%d->%d cred_epoch=%d->%d before_current=%v after_current=%v write_to_accept_ms=%d diag_settle=%v complete=%v observed_new=%v old_active=%v scans=%v",
 		tc.name, beforeShared.Value, afterShared.Value, beforeCred.Value, afterCred.Value,
 		beforeCurrent, afterCurrent, acceptMs, diagSettle, afterCov.Complete,
@@ -1057,4 +1008,33 @@ func TestCredentialDeltaRetiresKnownDescendantsOnSymlinkReplacementAndFailsOnPer
 	if err := awaitCredentials(t.Context(), files); err == nil {
 		t.Fatal("permission-denied delta scan succeeded silently instead of failing closed")
 	}
+}
+
+// publicationOf signals the first publication on register's stream past
+// before that carries rel or a whole-root resync.
+func publicationOf(t *testing.T, register func(repochange.Observer) func(), root, rel string, before repochange.Epoch) <-chan struct{} {
+	t.Helper()
+	published := make(chan struct{})
+	var once sync.Once
+	stop := register(func(_ context.Context, ev repochange.Event) {
+		if filepath.Clean(ev.ProjectDir) != filepath.Clean(root) {
+			return
+		}
+		fresh := (before.BootID != "" && ev.EpochBootID != "" && ev.EpochBootID != before.BootID) || ev.WorktreeEpoch > before.Value
+		if !fresh {
+			return
+		}
+		named := len(ev.Changes) == 0 && len(ev.Paths) == 0
+		for _, ch := range ev.Changes {
+			named = named || filepath.ToSlash(ch.Path) == rel || ch.Path == "."
+		}
+		for _, p := range ev.Paths {
+			named = named || filepath.ToSlash(p) == rel || p == "."
+		}
+		if named {
+			once.Do(func() { close(published) })
+		}
+	})
+	t.Cleanup(stop)
+	return published
 }
