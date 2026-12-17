@@ -102,7 +102,7 @@ type hostSend struct {
 }
 
 // hostSendLedger records every session send of a host matrix cell so the
-// adoption (P3) and append-only (P4) properties are judged from the host's
+// adoption and append-only properties are judged from the host's
 // recorded layouts, receipts and adoptions, with no predicted numbers.
 type hostSendLedger struct {
 	layouts  sync.Map
@@ -185,7 +185,8 @@ func (l *hostSendLedger) fail(format string, args ...any) {
 	l.errs = append(l.errs, fmt.Sprintf(format, args...))
 }
 
-// check asserts P3 and P4 over every session the cell sent for.
+// check asserts the adoption and append-only properties over every session
+// the cell sent for.
 func (l *hostSendLedger) check(t *testing.T, cellID string) {
 	t.Helper()
 	l.mu.Lock()
@@ -208,7 +209,7 @@ func (l *hostSendLedger) check(t *testing.T, cellID string) {
 	}
 }
 
-// checkAdoptions is P3: every generation a request is built from carries a
+// checkAdoptions requires that every generation a request is built from carries a
 // recorded adoption whose declared condition holds. A budget adoption needs
 // its own wire-measured crossing of the session's trigger since the previous
 // adoption; row pressure needs rows past the tail bound or further pages; an
@@ -280,7 +281,7 @@ func adoptionFor(adoptions []history.Adoption, generation int) (history.Adoption
 	return history.Adoption{}, false
 }
 
-// P4 compares adjacent sends within the same session and boot.
+// checkAppendOnly compares adjacent sends within the same session and boot.
 func checkAppendOnly(t *testing.T, cellID, sessID string, sends []hostSend) {
 	t.Helper()
 	for i := 1; i < len(sends); i++ {
