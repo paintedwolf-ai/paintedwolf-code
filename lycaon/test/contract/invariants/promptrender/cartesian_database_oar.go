@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -36,8 +38,12 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 	if !denied {
 		return fmt.Errorf("database program revocation lacks a callable command control")
 	}
+	stops, err := databaseStops()
+	if err != nil {
+		return err
+	}
 	for _, cell := range cells {
-		for _, variant := range databaseStops() {
+		for _, variant := range stops {
 			tools := []string{"command"}
 			if cell.IsBoundary && variant.command != "" {
 				tools = append(tools, "verify")
@@ -52,10 +58,17 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					if committed || variant.partial {
 						index = 3
 					}
-					rejection := toolhost.DatabaseStop(variant.kind, &shell.StatementError{Index: index, Err: errors.New("secret-error")}, result)
+					cause := errors.New("secret-error")
+					if variant.required != "" {
+						cause = errors.Join(cause, &recordrelations.FilterRequiredError{Relation: recordrelations.Name(variant.relation), Column: variant.required})
+					}
+					rejection := toolhost.DatabaseStop(variant.kind, &shell.StatementError{Index: index, Err: cause}, result)
 					rejection.Data["database_discovery"] = "@db/hidden-label.db"
 					rejection.Data["database_relation"] = "hidden_table"
-					if variant.command != "" && !committed {
+					// A record read that lacked a value is discoverable after commits too:
+					// the next step only reads.
+					discoverable := !committed || variant.kind == shell.RecordsFilterRequired
+					if discoverable && (variant.command != "" || variant.kind == shell.RecordsFilterRequired) {
 						rejection.DatabaseDiscovery = func(context.Context, string, string) (string, string) {
 							if variant.revoked {
 								return "", ""
@@ -67,7 +80,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					obs := h.ObserveRejectedTool(ctx, cell, tool, args, rejection)
 					label := fmt.Sprintf("database/%s/%+v/%v/%s", tool, variant, committed, cell.Label)
 					want := 0
-					if !committed && !variant.revoked && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", "@db/visible.db", variant.command) {
+					if discoverable && !variant.revoked && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", "@db/visible.db", variant.command) {
 						want = 1
 						if cell.Reach.Status("command") == toolreach.Loadable {
 							want++
@@ -108,19 +121,53 @@ type databaseStopCase struct {
 	kind              shell.ErrorKind
 	relation, command string
 	revoked, partial  bool
+	// required is the value a record read lacked.
+	required string
 }
 
-func databaseStops() []databaseStopCase {
+func databaseStops() ([]databaseStopCase, error) {
 	cases := []databaseStopCase{
 		{kind: shell.UnknownObject, command: ".tables"},
 		{kind: shell.UnknownObject, relation: "calls", command: ".schema calls"},
 		{kind: shell.UnknownObject, relation: "calls", command: ".schema calls", revoked: true},
 		{kind: shell.UnknownObject, partial: true},
 	}
-	for _, kind := range []shell.ErrorKind{shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.Missing, shell.Stale, shell.Uncertain, shell.ReviewDenied, shell.Recovery, shell.AlreadyPublished, shell.Admission, shell.Execution, shell.Interrupted, shell.BudgetExceeded} {
+	for _, kind := range []shell.ErrorKind{shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.Missing, shell.Stale, shell.Uncertain, shell.ReviewDenied, shell.Recovery, shell.AlreadyPublished, shell.Admission, shell.Execution, shell.Interrupted, shell.BudgetExceeded, shell.RecordsReadOnly} {
 		cases = append(cases, databaseStopCase{kind: kind})
 	}
-	return cases
+	records, err := recordsStops()
+	return append(cases, records...), err
+}
+
+// recordsStops takes from the record catalog one required value with its
+// host-built example, the same value after the grant is revoked, and one
+// table-valued argument that no example supplies.
+func recordsStops() ([]databaseStopCase, error) {
+	catalog, err := recordrelations.Load()
+	if err != nil {
+		return nil, err
+	}
+	var required, argument *databaseStopCase
+	for _, name := range catalog.Names() {
+		rel, ok := recordrelations.Lookup(string(name))
+		if !ok {
+			return nil, fmt.Errorf("record relation %s is not compiled", name)
+		}
+		if required == nil && len(rel.Requires) > 0 {
+			required = &databaseStopCase{kind: shell.RecordsFilterRequired, relation: string(name), command: rel.Example(), required: rel.Requires[0].Column}
+		}
+		for _, arg := range rel.Arguments {
+			if argument == nil && !slices.ContainsFunc(rel.Requires, func(q recordrelations.Require) bool { return q.Column == arg }) {
+				argument = &databaseStopCase{kind: shell.RecordsFilterRequired, relation: string(name), required: arg}
+			}
+		}
+	}
+	if required == nil || argument == nil {
+		return nil, errors.New("record catalog lacks a required value or an argument without one")
+	}
+	revoked := *required
+	revoked.revoked = true
+	return []databaseStopCase{*required, revoked, *argument}, nil
 }
 
 // Reparse the actual delivered command. Quoting may change, but the recipient

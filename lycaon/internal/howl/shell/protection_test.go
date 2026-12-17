@@ -48,14 +48,20 @@ func TestProtectedManifest(t *testing.T) {
 		deny("CREATE INDEX " + name + " ON user_data(calls)")
 		switch o.Kind {
 		case schema.Record:
-			// A record relation refuses every change with its own kind.
+			// A record relation refuses every change the authorizer sees with
+			// its own kind. Dropping one from the read-only peer first changes
+			// that peer's schema table, which the peer refuses as read-only.
 			for _, db := range []string{"", "main.", "other."} {
 				target := db + name
-				for _, q := range []string{"DROP TABLE " + target, "ALTER TABLE " + target + " ADD COLUMN extra", "DELETE FROM " + target, "INSERT INTO " + target + " DEFAULT VALUES", "UPDATE " + target + " SET " + o.Columns[0].Name + " = NULL"} {
+				for _, q := range []string{"DROP TABLE " + target, "ALTER TABLE " + target + " RENAME TO renamed_record", "DELETE FROM " + target, "INSERT INTO " + target + " DEFAULT VALUES", "UPDATE " + target + " SET " + o.Columns[0].Name + " = NULL"} {
 					deny(q)
+					want := RecordsReadOnly
+					if db == "other." && strings.HasPrefix(q, "DROP") {
+						want = ReadOnly
+					}
 					s.statements = 0
-					if err := s.script(t.Context(), strings.NewReader(q)); Kind(err) != RecordsReadOnly {
-						t.Errorf("%q ended in %s, want %s", q, Kind(err), RecordsReadOnly)
+					if err := s.script(t.Context(), strings.NewReader(q)); Kind(err) != want {
+						t.Errorf("%q ended in %s, want %s", q, Kind(err), want)
 					}
 				}
 			}

@@ -56,7 +56,8 @@ func RecordsWrite(err error) (string, bool) {
 // RecordsFilter returns the relation and the value a record read lacked.
 func RecordsFilter(err error) (*recordrelations.FilterRequiredError, bool) {
 	var missing *recordrelations.FilterRequiredError
-	return missing, errors.As(err, &missing)
+	ok := errors.As(err, &missing)
+	return missing, ok
 }
 
 type StatementError struct {

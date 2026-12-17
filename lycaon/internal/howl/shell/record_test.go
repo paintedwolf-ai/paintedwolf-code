@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // countingReaders binds every reader slot to one that returns no rows.
@@ -42,7 +43,10 @@ func TestRootRecordMetadataCallsNoReader(t *testing.T) {
 	}
 	tables := strings.Fields(run(mainPath, ".tables"))
 	var roots []recordrelations.Relation
-	for _, rel := range recordrelations.Relations() {
+	catalog, err := recordrelations.Load()
+	testutil.FailErr(t, "load catalog", err)
+	for _, name := range catalog.Names() {
+		rel, _ := recordrelations.Lookup(string(name))
 		if rel.Database != recordrelations.RootDatabase {
 			continue
 		}

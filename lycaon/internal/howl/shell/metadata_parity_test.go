@@ -43,7 +43,16 @@ func TestMetadataParity(t *testing.T) {
 		return out.String()
 	}
 	var tables, indexes, ddls []string
-	var virtual, logicalIndexes int
+	var virtuals, logicalIndexes int
+	// Each virtual relation declares the module that serves it.
+	objects, err := schema.Objects()
+	testutil.FailErr(t, "objects", err)
+	virtual := map[string]string{}
+	for _, o := range objects {
+		if o.Kind == schema.Graph || o.Kind == schema.Record {
+			virtual[o.Name] = o.PhysicalSQL()
+		}
+	}
 	var cliQueries, cliExpected strings.Builder
 	var callIndexes []string
 	checkSchema := func(dbName string) {
@@ -64,7 +73,8 @@ func TestMetadataParity(t *testing.T) {
 				testutil.FailErr(t, "scan", err)
 			}
 			actual := declaration.String
-			graph := dbName == "main" && kind == "table" && name != "custom" && name != "rename_requests" && name != "retarget_requests"
+			physical, graph := virtual[name]
+			graph = graph && dbName == "main" && kind == "table"
 			if kind == "index" {
 				pragma := "PRAGMA " + dbName + ".index_info(" + quote(name) + ")"
 				info := stockRows(t, c, pragma)
@@ -105,8 +115,8 @@ func TestMetadataParity(t *testing.T) {
 				ddls = append(ddls, declaration.String+";")
 			}
 			if graph {
-				virtual++
-				actual = "CREATE VIRTUAL TABLE " + name + " USING howl_graph"
+				virtuals++
+				actual = physical
 			}
 			fmt.Fprintf(&master, "%s|%s|%s|%s\n", kind, name, owner, actual)
 		}
@@ -161,7 +171,7 @@ func TestMetadataParity(t *testing.T) {
 		testutil.FailErr(t, "command context", err)
 		t.Logf("CLI %s", version)
 	}
-	t.Logf("DDL SHA256=%s checks=%d tables+views=%d virtual declarations=%d physical indexes omitted=%d provider loads=%d", schema.Digest(), checks, len(tables), virtual, logicalIndexes, h.loads)
+	t.Logf("DDL SHA256=%s checks=%d tables+views=%d virtual declarations=%d physical indexes omitted=%d provider loads=%d", schema.Digest(), checks, len(tables), virtuals, logicalIndexes, h.loads)
 }
 
 func stockRows(t *testing.T, c *sql.Conn, q string) string {

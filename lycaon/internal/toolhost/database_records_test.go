@@ -11,7 +11,12 @@ import (
 // lacked and the example its catalog entry builds.
 func TestRecordsFilterRequiredFacts(t *testing.T) {
 	seen := 0
-	for _, rel := range recordrelations.Relations() {
+	catalog, err := recordrelations.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range catalog.Names() {
+		rel, _ := recordrelations.Lookup(string(name))
 		for _, q := range rel.Requires {
 			seen++
 			cause := DatabaseStop(shell.RecordsFilterRequired, &shell.StatementError{Index: 2, Err: &recordrelations.FilterRequiredError{Relation: rel.Name, Column: q.Column}}, shell.Result{})

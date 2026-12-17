@@ -131,7 +131,7 @@ SQL
 			`sqlite3 --unknown "$db/root.db"`,
 		}},
 		{"COMMAND_RECORDS_READ_ONLY", []string{
-			`sqlite3 "$db/root.db" 'DELETE FROM git_commits'`,
+			`sqlite3 -readonly "$db/root.db" 'DELETE FROM git_commits'`,
 			`sqlite3 -readonly "$db/root.db" 'INSERT INTO git_refs DEFAULT VALUES'`,
 		}},
 		{"COMMAND_OPERAND_INVALID", []string{

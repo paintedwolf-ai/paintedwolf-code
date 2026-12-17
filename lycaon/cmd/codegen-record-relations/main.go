@@ -112,47 +112,67 @@ func readTables(ddl string, catalog recordrelations.Catalog) (map[recordrelation
 	}
 	out := map[recordrelations.Name]recordrelations.Table{}
 	for _, ns := range []struct {
-		schema   string
-		database recordrelations.Database
-	}{{"main", recordrelations.RootDatabase}, {schema.RecordsSchema, recordrelations.RecordsDatabase}} {
-		rows, err := db.QueryContext(ctx, "SELECT name FROM "+ns.schema+".sqlite_schema WHERE type='table' ORDER BY rowid") // #nosec G202 -- fixed schema names
+		schema, tables string
+		database       recordrelations.Database
+	}{{"main", mainTables, recordrelations.RootDatabase}, {schema.RecordsSchema, recordsTables, recordrelations.RecordsDatabase}} {
+		names, err := tableNames(ctx, db, ns.tables)
 		if err != nil {
 			return nil, err
 		}
-		var names []string
-		for rows.Next() {
-			var name string
-			if err := rows.Scan(&name); err != nil {
-				_ = rows.Close()
-				return nil, err
-			}
-			names = append(names, name)
-		}
-		_ = rows.Close()
 		for _, name := range names {
 			if _, ok := catalog.Relations[recordrelations.Name(name)]; ns.database == recordrelations.RootDatabase && !ok {
 				continue
 			}
-			t := recordrelations.Table{Database: ns.database}
-			cols, err := db.QueryContext(ctx, `SELECT name,type,"notnull" FROM pragma_table_xinfo(?,?) ORDER BY cid`, name, ns.schema)
+			cols, err := tableColumns(ctx, db, name, ns.schema)
 			if err != nil {
 				return nil, err
 			}
-			for cols.Next() {
-				var c recordrelations.Column
-				var typ string
-				if err := cols.Scan(&c.Name, &typ, &c.Required); err != nil {
-					_ = cols.Close()
-					return nil, err
-				}
-				c.Type, c.Hidden = strings.CutSuffix(typ, " HIDDEN")
-				t.Columns = append(t.Columns, c)
-			}
-			_ = cols.Close()
-			out[recordrelations.Name(name)] = t
+			out[recordrelations.Name(name)] = recordrelations.Table{Database: ns.database, Columns: cols}
 		}
 	}
 	return out, nil
+}
+
+// The table listings in DDL order, one per namespace the DDL declares.
+const (
+	mainTables    = "SELECT name FROM main.sqlite_schema WHERE type='table' ORDER BY rowid"
+	recordsTables = "SELECT name FROM " + schema.RecordsSchema + ".sqlite_schema WHERE type='table' ORDER BY rowid"
+)
+
+func tableNames(ctx context.Context, db *sql.DB, query string) ([]string, error) {
+	rows, err := db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
+}
+
+func tableColumns(ctx context.Context, db *sql.DB, table, namespace string) ([]recordrelations.Column, error) {
+	rows, err := db.QueryContext(ctx, `SELECT name,type,"notnull" FROM pragma_table_xinfo(?,?) ORDER BY cid`, table, namespace)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var cols []recordrelations.Column
+	for rows.Next() {
+		var c recordrelations.Column
+		var typ string
+		if err := rows.Scan(&c.Name, &typ, &c.Required); err != nil {
+			return nil, err
+		}
+		c.Type, c.Hidden = strings.CutSuffix(typ, " HIDDEN")
+		cols = append(cols, c)
+	}
+	return cols, rows.Err()
 }
 
 func render(relations []recordrelations.Relation, tables map[recordrelations.Name]recordrelations.Table) ([]byte, error) {

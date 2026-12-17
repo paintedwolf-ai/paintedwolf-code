@@ -27,7 +27,7 @@ func fakeReaders(t *testing.T, rec *recorded) *recordrelations.Readers {
 	t.Helper()
 	readers := &recordrelations.Readers{}
 	v := reflect.ValueOf(readers).Elem()
-	for _, rel := range recordrelations.Relations() {
+	for _, rel := range catalogRelations(t) {
 		field := v.FieldByName(goName(string(rel.Name)))
 		if !field.IsValid() {
 			t.Fatalf("no reader slot for %s", rel.Name)
@@ -91,6 +91,43 @@ func openRecords(t *testing.T, rec *recorded) (*Module, *sql.Conn) {
 	return m, c
 }
 
+// catalogRelations returns the compiled relation of every catalog entry.
+func catalogRelations(t *testing.T) []recordrelations.Relation {
+	t.Helper()
+	catalog, err := recordrelations.Load()
+	testutil.FailErr(t, "load catalog", err)
+	var out []recordrelations.Relation
+	for _, name := range catalog.Names() {
+		rel, ok := recordrelations.Lookup(string(name))
+		if !ok {
+			t.Fatalf("catalog entry %s has no compiled relation", name)
+		}
+		out = append(out, rel)
+	}
+	return out
+}
+
+// firstRow scans the first of a query's rows into n values.
+func firstRow(ctx context.Context, c *sql.Conn, query string, n int) ([]any, error) {
+	rows, err := c.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	got := make([]any, n)
+	ptrs := make([]any, n)
+	for i := range got {
+		ptrs[i] = &got[i]
+	}
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		return nil, errors.New("no row")
+	}
+	return got, rows.Scan(ptrs...)
+}
+
 func drain(ctx context.Context, c *sql.Conn, query string) (int, error) {
 	rows, err := c.QueryContext(ctx, query)
 	if err != nil {
@@ -110,7 +147,7 @@ func TestMetadataCallsNoReader(t *testing.T) {
 	ctx := t.Context()
 	m.Begin(ctx)
 	defer m.End()
-	for _, rel := range recordrelations.Relations() {
+	for _, rel := range catalogRelations(t) {
 		name := string(rel.Name)
 		for query, want := range map[string]int{
 			"PRAGMA table_info(" + name + ")":                         len(rel.Columns),
@@ -137,7 +174,7 @@ func TestMetadataCallsNoReader(t *testing.T) {
 func TestRequiredValuesAndHostExamples(t *testing.T) {
 	ctx := t.Context()
 	checked := 0
-	for _, rel := range recordrelations.Relations() {
+	for _, rel := range catalogRelations(t) {
 		if len(rel.Requires) == 0 {
 			if rel.Example() != "" {
 				t.Errorf("%s has an example without a required value", rel.Name)
@@ -180,7 +217,7 @@ func TestRequiredValuesAndHostExamples(t *testing.T) {
 
 func TestArgumentsReachTheReaderAndTheRow(t *testing.T) {
 	ctx := t.Context()
-	for _, rel := range recordrelations.Relations() {
+	for _, rel := range catalogRelations(t) {
 		if len(rel.Arguments) == 0 {
 			continue
 		}
@@ -192,17 +229,8 @@ func TestArgumentsReachTheReaderAndTheRow(t *testing.T) {
 			values[i] = "'x'"
 		}
 		query := "SELECT " + strings.Join(rel.Arguments, ", ") + " FROM " + string(rel.Name) + "(" + strings.Join(values, ", ") + ")"
-		rows, err := c.QueryContext(ctx, query)
+		got, err := firstRow(ctx, c, query, len(rel.Arguments))
 		testutil.FailErr(t, query, err)
-		got := make([]any, len(rel.Arguments))
-		ptrs := make([]any, len(got))
-		for i := range got {
-			ptrs[i] = &got[i]
-		}
-		if !rows.Next() || rows.Scan(ptrs...) != nil {
-			t.Fatalf("%s returned no row", rel.Name)
-		}
-		_ = rows.Close()
 		for i, v := range got {
 			if v != "x" {
 				t.Errorf("%s argument %s read back %v", rel.Name, rel.Arguments[i], v)

@@ -24,13 +24,6 @@ type Relation struct {
 	Arguments []string
 }
 
-// Relations returns every compiled relation in name order.
-func Relations() []Relation {
-	out := make([]Relation, len(compiled))
-	copy(out, compiled)
-	return out
-}
-
 // Lookup returns the compiled relation with this name.
 func Lookup(name string) (Relation, bool) {
 	for _, r := range compiled {
