@@ -261,7 +261,7 @@ func validatePromotionCommit(jobID string, commit PromotionCommit) error {
 			return fmt.Errorf("duplicate promotion child overlay %s", childID)
 		}
 		childIDs[childID] = struct{}{}
-		if update.Status != api.WorkerMergeStatusPending && update.Status != api.WorkerMergeStatusRebasing {
+		if !update.Status.IsUnclaimed() {
 			return fmt.Errorf("invalid promotion child status %q", update.Status)
 		}
 	}

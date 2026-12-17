@@ -44,7 +44,7 @@ func (s *Store) insertVersion(ctx context.Context, q *db.Queries, spec versionSp
 		state = entryState(spec.EntryKind, spec.SHA256)
 	}
 	// Retained content and link text require a content identity.
-	if (state == api.SourceVersionStateContent || state == api.SourceVersionStateLink) && spec.SHA256 == "" {
+	if state.IsContentBearing() && spec.SHA256 == "" {
 		state = api.SourceVersionStateUnresolved
 	}
 	captureState, captureReason := api.SourceCaptureStateNotApplicable, ""

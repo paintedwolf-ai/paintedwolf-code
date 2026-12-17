@@ -99,6 +99,7 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 	// Track expected generated group helpers by (pkgImportPath, symbolKey) to
 	// confirm production consumers call them.
 	wantGoFuncs := map[string]map[string]bool{}
+	groups := goVocabGroups{}
 	for _, dir := range sortedMapKeys(byPkg) {
 		pkg := r.TypedPackage(dir)
 		constVals := pkgStringConstValues(pkg.Types)
@@ -138,6 +139,9 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 				wantGroups[pg] = list
 			}
 
+			if obj, ok := pkg.Types.Scope().Lookup(typeName).(*types.TypeName); ok {
+				groups[types.Unalias(obj.Type())] = wantGroups
+			}
 			gotPreds := goPreds[typeName]
 			gotSlices := goSlices[typeName]
 			r.Diff(doc.Name+" Go group predicate methods vs YAML", sortedMapKeys(wantGroups), sortedMapKeys(gotPreds))
@@ -153,7 +157,7 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 		}
 	}
 
-	verifyGroupedVocabGoConsumers(r, wantGoFuncs)
+	verifyGroupedVocabGoConsumers(r, wantGoFuncs, groups)
 }
 
 func collectGeneratedGoGroups(pkg *invariants.TypedPackage, constVals map[string]string) (preds, sliceFns map[string]map[string][]string) {

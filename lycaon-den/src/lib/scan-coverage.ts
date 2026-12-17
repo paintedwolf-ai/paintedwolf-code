@@ -1,4 +1,5 @@
-import { formatScanStatus, isTerminalScanStatus } from "./scan-display.ts";
+import { isCodeScanStatusTerminal } from "../api/vocab-groups.generated.ts";
+import { formatScanStatus } from "./scan-display.ts";
 import type {
   CodeScan,
   ScanCoverageStatus,
@@ -228,7 +229,7 @@ export function fullPassMemberMeasured(member: SecurityFullPassMember): boolean 
 export function fullPassDoneMembers(pass: SecurityFullPass): number {
   return pass.members.filter((member) =>
     member.phase === FULL_PASS_MEMBER_PHASE.NOT_STARTED ||
-    (member.scan != null && isTerminalScanStatus(member.scan.status)),
+    (member.scan != null && isCodeScanStatusTerminal(member.scan.status)),
   ).length;
 }
 

@@ -174,7 +174,7 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 		return fmt.Errorf("job not found: %s", jobID)
 	}
 	var interruptErr error
-	if task.ChildSessionID != "" || task.Status == api.WorkerStatusRunning || task.Status == api.WorkerStatusWaiting {
+	if task.ChildSessionID != "" || task.Status.IsStartedUnsettled() {
 		q.mu.Lock()
 		onCancel := q.onRunningCancel
 		q.mu.Unlock()

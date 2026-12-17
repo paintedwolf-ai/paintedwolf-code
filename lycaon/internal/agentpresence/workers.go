@@ -110,7 +110,7 @@ func (t *Tracker) workerEvent(ctx context.Context, ev api.WorkerEvent) {
 	case api.WorkerMergeStatusMerged, api.WorkerMergeStatusRejected, api.WorkerMergeStatusAborted, api.WorkerMergeStatusOrphaned:
 		t.workerSettled(ctx, chat, job)
 	case "":
-		if ev.Status == api.WorkerStatusFailed || ev.Status == api.WorkerStatusCanceled {
+		if ev.Status.IsUnsuccessful() {
 			t.workerSettled(ctx, chat, job)
 		}
 	default:

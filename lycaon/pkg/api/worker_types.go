@@ -547,7 +547,7 @@ func WorkerOutputState(task *WorkerTask) WorkerDependencyState {
 		if task.Result == nil || !WorkerSummaryStatus(task.Result.Status).IsSucceeded() {
 			return WorkerDependencyStateBlocked
 		}
-		if task.MergeStatus == WorkerMergeStatusRejected || task.MergeStatus == WorkerMergeStatusAborted || task.MergeStatus == WorkerMergeStatusOrphaned {
+		if task.MergeStatus.IsUnlanded() {
 			return WorkerDependencyStateBlocked
 		}
 	}

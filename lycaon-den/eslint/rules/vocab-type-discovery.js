@@ -249,7 +249,7 @@ function namedGeneratedUnionInSymbol(checker, registry, denSrcRoot, sym, visited
   return undefined;
 }
 
-function namedGeneratedUnionInTypeNode(checker, registry, denSrcRoot, node, visitedSymbols) {
+export function namedGeneratedUnionInTypeNode(checker, registry, denSrcRoot, node, visitedSymbols) {
   if (ts.isParenthesizedTypeNode(node)) {
     return namedGeneratedUnionInTypeNode(checker, registry, denSrcRoot, node.type, visitedSymbols);
   }

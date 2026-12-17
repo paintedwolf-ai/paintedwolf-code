@@ -31,7 +31,7 @@ func (m *Service) Advance(ctx context.Context, runID string) (*api.WorkflowRun, 
 	if err := runstate.VerifyExpectedRevision(ctx, run); err != nil {
 		return nil, err
 	}
-	if run.Status != api.WorkflowRunStatusRunning && run.Status != api.WorkflowRunStatusPaused {
+	if !run.Status.IsControllable() {
 		return nil, &runstate.NotRunnableError{RunID: runID, Status: run.Status, Reason: string(run.Status)}
 	}
 	manifest, err := m.Resolver.ForRun(ctx, run)

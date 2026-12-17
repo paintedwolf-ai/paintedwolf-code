@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 import type { SourceWalkEffect } from "../../api/types.ts";
-import { isSourceContentAvailabilityRestorable } from "../../api/vocab-groups.generated.ts";
+import { isSourceContentAvailabilityRestorable, isSourceContentAvailabilityTextComparable } from "../../api/vocab-groups.generated.ts";
 import {
   SOURCE_CHANGE_OP,
   SOURCE_CHANGE_ORIGIN,
@@ -231,7 +231,7 @@ export function ReviewFileRow(props: Props) {
               </DenButton>
             </div>
           </Show>
-          <Show when={props.row.commit && !isSourceContentAvailabilityRestorable(props.row.commit.availability)}>
+          <Show when={props.row.commit && !isSourceContentAvailabilityTextComparable(props.row.commit.availability)}>
             <p class="den-review-detail__summary">Content preview is unavailable for this path. Git still reports it as changed.</p>
           </Show>
           <Show when={props.row.commit?.history_truncated}>

@@ -1,15 +1,9 @@
 import type { ComparisonSnapshot } from "../../api/source-reader.ts";
-import type {
-
-  SourceReaderEndpoint,
-  SourceWalkEffect,
-} from "../../api/types.ts";
-import { isSourceContentAvailabilityRestorable } from "../../api/vocab-groups.generated.ts";
+import type { SourceReaderEndpoint, SourceWalkEffect } from "../../api/types.ts";
+import { isSourceContentAvailabilityTextComparable } from "../../api/vocab-groups.generated.ts";
 import { SOURCE_CHANGE_OP } from "../../api/vocab.generated.ts";
 import { countLabel } from "./review-model.ts";
-import {
-  comparisonEndpoints,
-} from "../source/source-comparison.ts";
+import { comparisonEndpoints } from "../source/source-comparison.ts";
 import { walkStepEffects, type WalkStep } from "../walk/walk-model.ts";
 
 type ReviewWalkChangeArea = {
@@ -34,10 +28,6 @@ type ReviewWalkFileProgress = {
   count: number;
 };
 
-function readable(side: SourceReaderEndpoint): boolean {
-  return isSourceContentAvailabilityRestorable(side.availability);
-}
-
 function areaLocation(start: number, end: number): string {
   const count = end - start;
   if (count <= 0) return `At line ${start + 1}`;
@@ -52,7 +42,7 @@ function availabilityNote(endpoints: { before: SourceReaderEndpoint; after: Sour
   ];
   if (availability.includes("binary")) return "This step changes a binary file.";
   if (availability.includes("directory")) return "This step changes a directory.";
-  if (availability.some((value) => !isSourceContentAvailabilityRestorable(value))) {
+  if (availability.some((value) => !isSourceContentAvailabilityTextComparable(value))) {
     return "Line-level details are unavailable for this step.";
   }
   return null;
@@ -132,7 +122,9 @@ export function buildReviewWalkDetails(
 ): ReviewWalkDetails {
   const endpoints = comparisonEndpoints(comparison);
   const reader = comparison?.summary;
-  if (!endpoints || !reader || !readable(endpoints.before) || !readable(endpoints.after)) {
+  if (!endpoints || !reader ||
+      !isSourceContentAvailabilityTextComparable(endpoints.before.availability) ||
+      !isSourceContentAvailabilityTextComparable(endpoints.after.availability)) {
     return {
       summary: basicSummary(effect),
       added: 0,

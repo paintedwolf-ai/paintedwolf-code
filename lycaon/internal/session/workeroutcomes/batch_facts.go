@@ -57,7 +57,7 @@ func OpenRepairSinceUserIntent(history []api.Message, verifyRepair bool) bool {
 	}
 	for _, env := range TerminalWorkerEnvelopesSince(history, since) {
 		leg := EnvelopeLegStatus(env)
-		if leg == api.CompletionLegStatusPartial || leg == api.CompletionLegStatusBlocked {
+		if leg.IsUnfinished() {
 			return true
 		}
 	}

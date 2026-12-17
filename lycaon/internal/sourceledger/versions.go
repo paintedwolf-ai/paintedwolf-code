@@ -92,10 +92,10 @@ func (s *History) ReadRestorableVersion(
 		RootID: row.RootID, Path: row.Path, State: api.SourceVersionState(row.State),
 		SHA256: row.ContentSha256,
 	}
-	if api.SourceVersionState(row.State) == api.SourceVersionStateAbsent {
+	if out.State == api.SourceVersionStateAbsent {
 		return out, nil
 	}
-	if (api.SourceVersionState(row.State) != api.SourceVersionStateContent && api.SourceVersionState(row.State) != api.SourceVersionStateLink) || api.SourceCaptureState(row.CaptureState) != api.SourceCaptureStateStored || row.ContentSha256 == "" {
+	if !out.State.IsContentBearing() || api.SourceCaptureState(row.CaptureState) != api.SourceCaptureStateStored || row.ContentSha256 == "" {
 		return RestorableVersion{}, ErrVersionUnavailable
 	}
 	raw, found, err := s.retention.readVerifiedBlob(ctx, row.ContentSha256)

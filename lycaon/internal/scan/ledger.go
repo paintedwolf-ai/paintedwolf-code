@@ -137,7 +137,7 @@ func ledgerEntryFrom(row db.ListFindingLedgerRow) (api.FindingLedgerEntry, error
 		return api.FindingLedgerEntry{}, fmt.Errorf("parse last_event_at for %s: %w", row.Fingerprint, err)
 	}
 	entry.LastSeenAt = ledgerLastSeen(entry.State, lastEvent, row.SeriesCompletedAt)
-	if entry.State != api.FindingLedgerOpen && entry.State != api.FindingLedgerReopened {
+	if !entry.State.IsPresent() {
 		entry.Absence = &api.FindingAbsence{
 			ObservedAt:     lastEvent,
 			ScanID:         row.LastScanID,
@@ -154,7 +154,7 @@ func ledgerEntryFrom(row db.ListFindingLedgerRow) (api.FindingLedgerEntry, error
 // ledgerLastSeen is the series' latest completion for a present finding, or
 // the finding's final event once it left.
 func ledgerLastSeen(state api.FindingLedgerState, lastEvent time.Time, seriesCompleted string) time.Time {
-	if state != api.FindingLedgerOpen && state != api.FindingLedgerReopened {
+	if !state.IsPresent() {
 		return lastEvent
 	}
 	completed, err := db.ParseTime(seriesCompleted)

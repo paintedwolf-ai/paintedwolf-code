@@ -5,11 +5,12 @@ go_const_prefix: SourceContentAvailability
 groups:
   readable: The endpoint content can be read directly from the host.
   restorable: The endpoint state is exact enough to restore or revert.
+  text_comparable: The endpoint supplies text or an absent side for a textual comparison.
 values:
   - id: available
-    groups: [readable, restorable]
+    groups: [readable, restorable, text_comparable]
   - id: absent
-    groups: [restorable]
+    groups: [restorable, text_comparable]
   - id: directory
   - id: unavailable
   - id: not_captured

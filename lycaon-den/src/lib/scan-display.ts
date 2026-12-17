@@ -1,3 +1,4 @@
+import { isCodeScanStatusActive, isCodeScanStatusTerminal } from "../api/vocab-groups.generated.ts";
 import type {
   AdvisoryRef,
   CodeScanEvent,
@@ -231,7 +232,7 @@ export function scanEmptyState(scan: CodeScan | null): { title: string; descript
 }
 
 export function scanFindingsCounts(scan: CodeScan): string {
-  if (scan.status === CODE_SCAN_STATUS.PENDING || scan.status === CODE_SCAN_STATUS.RUNNING) return "Results pending";
+  if (isCodeScanStatusActive(scan.status)) return "Results pending";
   if (scan.status !== CODE_SCAN_STATUS.COMPLETE) return "No completed results";
   const raw = scan.findings_count ?? 0;
   const stored = scan.findings_stored ?? scan.findings?.length ?? 0;
@@ -267,19 +268,6 @@ export function hintOverlaySnippet(finding: SecurityFinding): string {
     `  ${JSON.stringify(rule)}: ${code}`,
   ].join("\n");
 }
-const SCAN_STATUS_LIFECYCLE = {
-  pending: { active: true, terminal: false },
-  running: { active: true, terminal: false },
-  complete: { active: false, terminal: true },
-  failed: { active: false, terminal: true },
-  timed_out: { active: false, terminal: true },
-  canceled: { active: false, terminal: true },
-  superseded: { active: false, terminal: true },
-} as const satisfies Record<CodeScan["status"], { active: boolean; terminal: boolean }>;
-
-export function isActiveScanStatus(status: CodeScan["status"] | undefined): boolean {
-  return status !== undefined && SCAN_STATUS_LIFECYCLE[status].active;
-}
 
 export function scansWantLiveRefresh(
   history: CodeScan[],
@@ -287,10 +275,10 @@ export function scansWantLiveRefresh(
   selected?: CodeScan | null,
 ): boolean {
   const observed = selected ? [selected, ...history.filter((scan) => scan.id !== selected.id)] : history;
-  if (observed.some((scan) => isActiveScanStatus(scan.status))) {
+  if (observed.some((scan) => isCodeScanStatusActive(scan.status))) {
     return true;
   }
-  return !!liveScan && !observed.some((scan) => scan.id === liveScan.scan_id) && isActiveScanStatus(liveScan.status);
+  return !!liveScan && !observed.some((scan) => scan.id === liveScan.scan_id) && isCodeScanStatusActive(liveScan.status);
 }
 
 export const SCANS_LIVE_REFRESH_MS = 3000;
@@ -348,11 +336,7 @@ export function liveScanWantsListRefresh(
 ): boolean {
   if (!known) return true;
   if (!statusChanged) return false;
-  return isTerminalScanStatus(status);
-}
-
-export function isTerminalScanStatus(status: CodeScan["status"]): boolean {
-  return SCAN_STATUS_LIFECYCLE[status].terminal;
+  return isCodeScanStatusTerminal(status);
 }
 
 export function pickDefaultScanId(

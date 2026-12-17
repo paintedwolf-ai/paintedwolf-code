@@ -8,7 +8,8 @@ import {
 } from "./worker-branch-model.ts";
 import { taskJobIdFromToolMessage } from "../task/task-result-model.ts";
 import { findSessionWorker, matchesWorkerIdentity, workerJobRef } from "./worker-identity.ts";
-import { MESSAGE_ROLE, WORKER_STATUS } from "../../api/vocab.generated.ts";
+import { isWorkerStatusExecuting } from "../../api/vocab-groups.generated.ts";
+import { MESSAGE_ROLE } from "../../api/vocab.generated.ts";
 
 /** One worker's resident child session: a live tail plus older pages, rows materialized in Ord order. */
 export type WorkerTranscript = {
@@ -198,10 +199,7 @@ export function inflightWorkerPrefetchTargets(
   workers: readonly WorkerTask[],
 ): WorkerTask[] {
   return workers.filter(
-    (worker) =>
-      worker.status === WORKER_STATUS.RUNNING ||
-      worker.status === WORKER_STATUS.PENDING ||
-      workerOverlayOpen(worker),
+    (worker) => isWorkerStatusExecuting(worker.status) || workerOverlayOpen(worker),
   );
 }
 

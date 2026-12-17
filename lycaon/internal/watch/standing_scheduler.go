@@ -31,7 +31,7 @@ func (e *StandingEngine) RunNow(ctx context.Context, actorPersonID, projectID, w
 	if sw.OwnerPersonID != actorPersonID {
 		return WatchRun{}, &NotOwnerError{WatchID: watchID}
 	}
-	if sw.State != StateEnabled && sw.State != StatePaused {
+	if !sw.State.IsOpen() {
 		return WatchRun{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "state", Message: "run now requires an enabled or paused standing watch"}
 	}
 

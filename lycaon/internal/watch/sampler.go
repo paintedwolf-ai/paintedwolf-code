@@ -157,7 +157,7 @@ func probeGroupID(key ProbeKey) string {
 }
 
 func subscribeWatchSampler(s *Store, reg Registration, now time.Time) {
-	if s == nil || s.sampler == nil || (reg.Lifecycle.State != StateLive && reg.Lifecycle.State != StateEnabled) {
+	if s == nil || s.sampler == nil || !reg.Lifecycle.State.IsWatching() {
 		return
 	}
 	s.sampler.unsubscribeWatch(reg.WatchID, s.heap)

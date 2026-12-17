@@ -1,381 +1,199 @@
+import { join } from "node:path";
 import * as ts from "typescript";
-import { describe, expect, it } from "vitest";
-import {
-  denSourceRoot,
-  loadTypeScriptCorpus,
-  requireNonEmpty,
-  type TypeScriptSourceFile,
-} from "./source-corpus.ts";
+import { expect, it } from "vitest";
+import { denRoot, denSourceRoot, loadSourceCorpus, requireNonEmpty } from "./source-corpus.ts";
 import { VITEST_REPOSITORY_SCAN_TIMEOUT_MS } from "./vitest-timeouts.ts";
 
-function propertyNameText(name: ts.PropertyName): string | undefined {
-  if (ts.isIdentifier(name) || ts.isStringLiteral(name)) {
-    return name.text;
-  }
-  return undefined;
+const controls = `
+import type { Message } from "./api/types.ts";
+declare const rows: Message[];
+type Result = "hidden" | "visible";
+const renamed = rows.filter(entry => entry.kind && entry.tool_result ? true : false);
+function classify(row: Message): Result {
+  const copy = row;
+  const payload = copy.tool_result;
+  return copy.kind && payload != null ? "hidden" : "visible";
+}
+const split = ({kind, tool_calls: calls}: Message) => !!kind && !!calls?.length;
+function display(entry: Message): boolean {
+  if (!entry.kind) return false;
+  return entry.tool_result?.content === "ok";
+}
+const unrelated = (entry: { kind?: string; tool_result?: object }) => !!entry.kind && !!entry.tool_result;
+const separate = (one: Message, two: Message) => !!one.kind && !!two.tool_result;
+const indexed = (entry: Message) => !!entry["kind"] && "tool_result" in entry;
+export {renamed, classify, split, display, unrelated, separate, indexed};
+`;
+
+function classifierProgram() {
+  const corpus = loadSourceCorpus(denSourceRoot, { extensions: [".ts", ".tsx"], excludeTests: true });
+  const files = requireNonEmpty("Den sources", corpus.select(file => !file.rel.startsWith("test/")));
+  const config = ts.readConfigFile(join(denRoot, "tsconfig.json"), ts.sys.readFile);
+  if (config.error) throw new Error(String(config.error.messageText));
+  const { options, errors } = ts.convertCompilerOptionsFromJson(config.config.compilerOptions, denRoot);
+  expect(errors).toEqual([]);
+  const seed = join(denSourceRoot, "classifier-controls.ts");
+  const sources = new Map(files.map(file => [file.path, file.text]));
+  sources.set(seed, controls);
+  const host = ts.createCompilerHost(options, true);
+  const read = host.getSourceFile;
+  host.getSourceFile = (path, language, ...rest) => {
+    const text = sources.get(path);
+    return text === undefined ? read(path, language, ...rest) : ts.createSourceFile(path, text, language, true);
+  };
+  const program = ts.createProgram([...sources.keys()], options, host);
+  const file = (path: string) => {
+    const source = program.getSourceFile(path);
+    if (!source) throw new Error("Missing source " + path);
+    return source;
+  };
+  return { program, files, file, seed };
 }
 
-// Derive optional payload keys directly from components["schemas"]["Message"]
-// in the generated OpenAPI types file.
-function deriveMessagePayloadKeys(typesFile: TypeScriptSourceFile): Set<string> {
-  const schemasMap = new Map<string, ts.TypeNode>();
-  let messageType: ts.TypeLiteralNode | undefined;
+function messageFields(checker: ts.TypeChecker, source: ts.SourceFile) {
+  const alias = source.statements.find(
+    (statement): statement is ts.TypeAliasDeclaration =>
+      ts.isTypeAliasDeclaration(statement) && statement.name.text === "Message",
+  );
+  if (!alias) throw new Error("Missing Message schema");
+  const message = checker.getTypeAtLocation(alias);
+  const kind = message.getProperty("kind");
+  if (!kind) throw new Error("Missing Message.kind");
+  const payloads = requireNonEmpty("optional Message payloads", message.getProperties().filter(field => {
+    if (!(field.flags & ts.SymbolFlags.Optional)) return false;
+    const type = checker.getNonNullableType(checker.getTypeOfSymbolAtLocation(field, alias));
+    return (type.flags & ts.TypeFlags.Object) !== 0;
+  }));
+  const fields = new Set([kind, ...payloads]);
+  return (field: ts.Symbol | undefined) =>
+    field && checker.getRootSymbols(field).find(symbol => fields.has(symbol));
+}
 
-  function findComponents(node: ts.Node): void {
-    if (ts.isInterfaceDeclaration(node) && node.name.text === "components") {
-      for (const member of node.members) {
-        if (
-          ts.isPropertySignature(member) &&
-          propertyNameText(member.name) === "schemas" &&
-          member.type &&
-          ts.isTypeLiteralNode(member.type)
-        ) {
-          for (const schema of member.type.members) {
-            if (!ts.isPropertySignature(schema) || !schema.type) continue;
-            const name = propertyNameText(schema.name);
-            if (!name) continue;
-            schemasMap.set(name, schema.type);
-            if (name === "Message" && ts.isTypeLiteralNode(schema.type)) {
-              messageType = schema.type;
-            }
+function classifier(checker: ts.TypeChecker, fn: ts.FunctionLikeDeclaration): boolean {
+  const signature = checker.getSignatureFromDeclaration(fn);
+  if (!signature) return false;
+  const result = checker.getNonNullableType(signature.getReturnType());
+  const parts = result.isUnion() ? result.types : [result];
+  return parts.every(type => (type.flags & (ts.TypeFlags.BooleanLike | ts.TypeFlags.StringLiteral)) !== 0);
+}
+
+function initializer(symbol?: ts.Symbol) {
+  const decl = symbol?.valueDeclaration;
+  return decl && ts.isVariableDeclaration(decl) ? decl.initializer : undefined;
+}
+
+function receiver(checker: ts.TypeChecker, expr: ts.Expression): ts.Symbol | undefined {
+  const seen = new Set<ts.Symbol>();
+  let symbol = checker.getSymbolAtLocation(expr);
+  while (symbol && !seen.has(symbol)) {
+    seen.add(symbol);
+    const init = initializer(symbol);
+    if (!init || !ts.isIdentifier(init)) break;
+    symbol = checker.getSymbolAtLocation(init);
+  }
+  return symbol;
+}
+
+function scan(checker: ts.TypeChecker, field: ReturnType<typeof messageFields>, file: ts.SourceFile) {
+  const classifiers: ts.FunctionLikeDeclaration[] = [];
+  const violations: { location: string; fields: string[] }[] = [];
+  function inspect(fn: ts.FunctionLikeDeclaration, body: ts.Node) {
+    const reads = new Map<ts.Symbol | ts.Node, Set<string>>();
+    const visited = new Set<ts.Node>();
+    const traversed = new Set<ts.Node>();
+    function record(owner: ts.Symbol | ts.Node | undefined, property: ts.Symbol | undefined, presence: boolean) {
+      const member = field(property);
+      if (!owner || !member || (member.name !== "kind" && !presence)) return;
+      const keys = reads.get(owner) ?? new Set<string>();
+      keys.add(member.name);
+      reads.set(owner, keys);
+    }
+
+    function decision(node: ts.Node, presence = true) {
+      const seen = presence ? visited : traversed;
+      if (ts.isFunctionLike(node) || seen.has(node)) return;
+      seen.add(node);
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword &&
+          ts.isStringLiteral(node.left)) {
+        const object = checker.getTypeAtLocation(node.right);
+        record(receiver(checker, node.right), object.getProperty(node.left.text), true);
+        return;
+      }
+      if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+        const key = ts.isPropertyAccessExpression(node)
+          ? node.name.text
+          : ts.isStringLiteral(node.argumentExpression) ? node.argumentExpression.text : undefined;
+        if (key) {
+          const object = checker.getNonNullableType(checker.getTypeAtLocation(node.expression));
+          record(receiver(checker, node.expression), object.getProperty(key), presence);
+        }
+        decision(node.expression, key === "length");
+        return;
+      }
+      if (ts.isIdentifier(node)) {
+        const symbol = checker.getSymbolAtLocation(node);
+        const init = initializer(symbol);
+        if (init) decision(init, presence);
+        const decl = symbol?.valueDeclaration;
+        if (decl && ts.isBindingElement(decl) && ts.isObjectBindingPattern(decl.parent)) {
+          const key = decl.propertyName ?? decl.name;
+          if (ts.isIdentifier(key) || ts.isStringLiteral(key)) {
+            const source = decl.parent.parent;
+            const owner = ts.isVariableDeclaration(source) && source.initializer
+              ? receiver(checker, source.initializer)
+              : source;
+            record(owner, checker.getTypeAtLocation(source).getProperty(key.text), presence);
           }
         }
       }
-      return;
+      ts.forEachChild(node, decision);
     }
-    ts.forEachChild(node, findComponents);
-  }
-  findComponents(typesFile.ast);
 
-  if (!messageType) {
-    throw new Error("components.schemas.Message not found in src/api/types.ts");
-  }
-
-  let hasKind = false;
-  const payloadKeys = new Set<string>();
-  for (const member of messageType.members) {
-    if (!ts.isPropertySignature(member) || !member.type) continue;
-    const key = propertyNameText(member.name);
-    if (!key) continue;
-    if (key === "kind") {
-      hasKind = true;
-      continue;
+    function visit(node: ts.Node) {
+      if (ts.isFunctionLike(node)) return;
+      if (ts.isReturnStatement(node) && node.expression) decision(node.expression);
+      if (ts.isIfStatement(node) || ts.isSwitchStatement(node)) decision(node.expression);
+      ts.forEachChild(node, visit);
     }
-    if (!member.questionToken) continue;
-    if (isPayloadTypeNode(member.type, schemasMap)) {
-      payloadKeys.add(key);
-    }
-  }
 
-  if (!hasKind) {
-    throw new Error("components.schemas.Message has no kind property");
-  }
-  return payloadKeys;
-}
-
-function isPayloadTypeNode(
-  typeNode: ts.TypeNode,
-  schemasMap: ReadonlyMap<string, ts.TypeNode>,
-): boolean {
-  if (ts.isArrayTypeNode(typeNode)) {
-    return true;
-  }
-  if (ts.isTypeLiteralNode(typeNode)) {
-    return true;
-  }
-  if (
-    ts.isIndexedAccessTypeNode(typeNode) &&
-    ts.isLiteralTypeNode(typeNode.indexType) &&
-    ts.isStringLiteral(typeNode.indexType.literal)
-  ) {
-    const referenced = schemasMap.get(typeNode.indexType.literal.text);
-    return referenced !== undefined && ts.isTypeLiteralNode(referenced);
-  }
-  return false;
-}
-
-function isFunctionLike(node: ts.Node): node is ts.FunctionLikeDeclaration {
-  return (
-    ts.isFunctionDeclaration(node) ||
-    ts.isFunctionExpression(node) ||
-    ts.isArrowFunction(node) ||
-    ts.isMethodDeclaration(node) ||
-    ts.isGetAccessorDeclaration(node)
-  );
-}
-
-function functionName(node: ts.FunctionLikeDeclaration): string {
-  if (node.name && ts.isIdentifier(node.name)) {
-    return node.name.text;
-  }
-  const parent = node.parent;
-  if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) {
-    return parent.name.text;
-  }
-  if (ts.isPropertyAssignment(parent) && ts.isIdentifier(parent.name)) {
-    return parent.name.text;
-  }
-  return "<anonymous>";
-}
-
-function isClassifierReturnType(fn: ts.FunctionLikeDeclaration): boolean {
-  if (fn.type) {
-    if (fn.type.kind === ts.SyntaxKind.BooleanKeyword) return true;
-    if (fn.type.kind === ts.SyntaxKind.VoidKeyword) return false;
-    if (ts.isTypePredicateNode(fn.type)) return true;
-    if (ts.isTypeReferenceNode(fn.type) && ts.isIdentifier(fn.type.typeName)) {
-      const name = fn.type.typeName.text;
-      if (name === "JSX" || name === "Element" || name === "Promise") {
-        return false;
-      }
-      return /(?:Kind|Type|Status|Role|Category|Class|Mode|Visibility|Group|Presentation)$/.test(
-        name,
-      );
-    }
-    if (ts.isUnionTypeNode(fn.type)) {
-      return fn.type.types.every(
-        (t) =>
-          (ts.isLiteralTypeNode(t) &&
-            (ts.isStringLiteral(t.literal) ||
-              t.literal.kind === ts.SyntaxKind.NullKeyword ||
-              t.literal.kind === ts.SyntaxKind.TrueKeyword ||
-              t.literal.kind === ts.SyntaxKind.FalseKeyword)) ||
-          t.kind === ts.SyntaxKind.UndefinedKeyword ||
-          t.kind === ts.SyntaxKind.BooleanKeyword,
-      );
-    }
-    return false;
-  }
-  // Without an explicit return annotation, inspect direct return expressions.
-  if (!fn.body) return false;
-  if (!ts.isBlock(fn.body)) {
-    return isClassifierExpr(fn.body);
-  }
-  let sawReturn = false;
-  let allClassifier = true;
-  function visit(node: ts.Node): void {
-    if (node !== fn.body && isFunctionLike(node)) return;
-    if (ts.isReturnStatement(node)) {
-      sawReturn = true;
-      if (!node.expression || !isClassifierExpr(node.expression)) {
-        allClassifier = false;
+    if (ts.isBlock(body)) visit(body);
+    else decision(body);
+    for (const keys of reads.values()) {
+      if (!keys.has("kind")) continue;
+      classifiers.push(fn);
+      if (keys.size > 1) {
+        const { line } = file.getLineAndCharacterOfPosition(fn.getStart(file));
+        violations.push({ location: file.fileName + ":" + (line + 1), fields: [...keys].sort() });
       }
     }
-    ts.forEachChild(node, visit);
   }
-  visit(fn.body);
-  return sawReturn && allClassifier;
+
+  function walk(node: ts.Node) {
+    if (ts.isFunctionLike(node) && "body" in node && node.body && classifier(checker, node)) {
+      inspect(node, node.body);
+    }
+    ts.forEachChild(node, walk);
+  }
+  walk(file);
+  return { classifiers, violations };
 }
 
-function isClassifierExpr(expr: ts.Expression): boolean {
-  if (
-    expr.kind === ts.SyntaxKind.TrueKeyword ||
-    expr.kind === ts.SyntaxKind.FalseKeyword ||
-    ts.isStringLiteralLike(expr)
-  ) {
-    return true;
-  }
-  if (
-    ts.isPrefixUnaryExpression(expr) &&
-    expr.operator === ts.SyntaxKind.ExclamationToken
-  ) {
-    return true;
-  }
-  if (ts.isBinaryExpression(expr)) {
-    switch (expr.operatorToken.kind) {
-      case ts.SyntaxKind.EqualsEqualsEqualsToken:
-      case ts.SyntaxKind.ExclamationEqualsEqualsToken:
-      case ts.SyntaxKind.EqualsEqualsToken:
-      case ts.SyntaxKind.ExclamationEqualsToken:
-      case ts.SyntaxKind.AmpersandAmpersandToken:
-      case ts.SyntaxKind.BarBarToken:
-      case ts.SyntaxKind.GreaterThanToken:
-      case ts.SyntaxKind.LessThanToken:
-      case ts.SyntaxKind.GreaterThanEqualsToken:
-      case ts.SyntaxKind.LessThanEqualsToken:
-        return true;
-      default:
-        return false;
-    }
-  }
-  if (
-    ts.isCallExpression(expr) &&
-    ts.isIdentifier(expr.expression) &&
-    expr.expression.text === "Boolean"
-  ) {
-    return true;
-  }
-  return false;
-}
+it("dispatches on Message.kind independently of optional payloads", { timeout: VITEST_REPOSITORY_SCAN_TIMEOUT_MS }, () => {
+  const { program, files, file, seed } = classifierProgram();
+  const checker = program.getTypeChecker();
+  const field = messageFields(checker, file(join(denSourceRoot, "api/types.ts")));
+  expect(program.getSemanticDiagnostics(file(seed)).map(d => d.messageText)).toEqual([]);
+  const seeded = scan(checker, field, file(seed));
+  expect(seeded.classifiers).toHaveLength(6);
+  expect(seeded.violations.map(item => item.fields)).toEqual([
+    ["kind", "tool_result"], ["kind", "tool_result"], ["kind", "tool_calls"], ["kind", "tool_result"],
+  ]);
 
-function messageParamNames(fn: ts.FunctionLikeDeclaration): Set<string> {
-  const names = new Set<string>();
-  for (const param of fn.parameters) {
-    if (!ts.isIdentifier(param.name)) continue;
-    if (param.type) {
-      const text = param.type.getText();
-      if (/\bMessage\b/.test(text) && !/\bMessage\[\]/.test(text)) {
-        names.add(param.name.text);
-      }
-    } else if (/^(?:msg|message|row|m)$/.test(param.name.text)) {
-      names.add(param.name.text);
-    }
-  }
-  return names;
-}
-
-function isPresenceTestOfPayload(
-  node: ts.Node,
-  msgVars: ReadonlySet<string>,
-  payloadKeys: ReadonlySet<string>,
-): string | undefined {
-  if (!ts.isPropertyAccessExpression(node)) return undefined;
-  const key = node.name.text;
-  if (!payloadKeys.has(key)) return undefined;
-  if (!ts.isIdentifier(node.expression) || !msgVars.has(node.expression.text)) {
-    return undefined;
-  }
-  const parent = node.parent;
-  if (
-    ts.isBinaryExpression(parent) &&
-    (parent.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
-      parent.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
-      parent.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken ||
-      parent.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsToken)
-  ) {
-    const other = parent.left === node ? parent.right : parent.left;
-    if (
-      other.kind === ts.SyntaxKind.NullKeyword ||
-      (ts.isIdentifier(other) && other.text === "undefined")
-    ) {
-      return key;
-    }
-  }
-  if (
-    ts.isPropertyAccessExpression(parent) &&
-    parent.expression === node &&
-    parent.name.text === "length"
-  ) {
-    return key;
-  }
-  if (
-    ts.isPrefixUnaryExpression(parent) &&
-    parent.operator === ts.SyntaxKind.ExclamationToken
-  ) {
-    return key;
-  }
-  if (
-    ts.isCallExpression(parent) &&
-    ts.isIdentifier(parent.expression) &&
-    parent.expression.text === "Boolean"
-  ) {
-    return key;
-  }
-  if (ts.isIfStatement(parent) && parent.expression === node) {
-    return key;
-  }
-  if (ts.isConditionalExpression(parent) && parent.condition === node) {
-    return key;
-  }
-  if (
-    ts.isBinaryExpression(parent) &&
-    (parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
-      parent.operatorToken.kind === ts.SyntaxKind.BarBarToken)
-  ) {
-    return key;
-  }
-  return undefined;
-}
-
-function scanFunction(
-  file: TypeScriptSourceFile,
-  fn: ts.FunctionLikeDeclaration,
-  payloadKeys: ReadonlySet<string>,
-  violations: string[],
-): void {
-  const body = fn.body;
-  if (!body) return;
-
-  function visitNested(node: ts.Node): void {
-    if (node !== body && isFunctionLike(node)) {
-      scanFunction(file, node, payloadKeys, violations);
-      return;
-    }
-    ts.forEachChild(node, visitNested);
-  }
-  visitNested(body);
-
-  if (!isClassifierReturnType(fn)) return;
-  const msgVars = messageParamNames(fn);
-  if (msgVars.size === 0) return;
-
-  let readsKind = false;
-  const testedPayloads = new Set<string>();
-
-  function inspect(node: ts.Node): void {
-    if (node !== body && isFunctionLike(node)) return;
-    if (
-      ts.isPropertyAccessExpression(node) &&
-      node.name.text === "kind" &&
-      ts.isIdentifier(node.expression) &&
-      msgVars.has(node.expression.text)
-    ) {
-      readsKind = true;
-    }
-    const payload = isPresenceTestOfPayload(node, msgVars, payloadKeys);
-    if (payload) {
-      testedPayloads.add(payload);
-    }
-    ts.forEachChild(node, inspect);
-  }
-  inspect(body);
-
-  if (!readsKind || testedPayloads.size === 0) return;
-
-  const key = `lycaon-den/src/${file.rel}:${functionName(fn)}`;
-  const { line } = file.ast.getLineAndCharacterOfPosition(fn.getStart(file.ast));
-  const sorted = [...testedPayloads].sort().join(", ");
-  violations.push(
-    `${key} (line ${line + 1}): classifies using Message.kind together with payload presence (${sorted})`,
-  );
-}
-
-describe(
-  "message kind and payload classifier contract",
-  { timeout: VITEST_REPOSITORY_SCAN_TIMEOUT_MS },
-  () => {
-    it("forbids classifiers that mix Message.kind with optional payload presence", () => {
-      const corpus = loadTypeScriptCorpus(denSourceRoot, { excludeTests: true });
-      const typesFile = corpus.file("api/types.ts");
-      if (!typesFile) {
-        throw new Error("missing anchor file lycaon-den/src/api/types.ts");
-      }
-      const payloadKeys = deriveMessagePayloadKeys(typesFile);
-      requireNonEmpty("Message optional payload keys", [...payloadKeys]);
-
-      const files = requireNonEmpty(
-        "Den production TypeScript files",
-        corpus.select(
-          (f) =>
-            !f.rel.startsWith("test/") &&
-            f.rel !== "api/types.ts" &&
-            !f.rel.endsWith(".generated.ts"),
-        ),
-      );
-
-      const violations: string[] = [];
-      for (const file of files) {
-        function walk(node: ts.Node): void {
-          if (isFunctionLike(node)) {
-            scanFunction(file, node, payloadKeys, violations);
-            return;
-          }
-          ts.forEachChild(node, walk);
-        }
-        walk(file.ast);
-      }
-
-      expect(violations, "message-classifier violations").toEqual([]);
-    });
-  },
-);
+  const results = files.filter(source => source.rel !== "api/types.ts" && !source.rel.endsWith(".generated.ts"))
+    .map(source => scan(checker, field, file(source.path)));
+  const governed = requireNonEmpty("Message classifiers", results.flatMap(result => result.classifiers));
+  const dispatch = file(join(denSourceRoot, "chat/transcript/projection/message-presentation.ts"));
+  expect(governed.some(fn => fn.getSourceFile() === dispatch &&
+    ts.isFunctionDeclaration(fn) && fn.name?.text === "messagePresentation")).toBe(true);
+  expect(results.flatMap(result => result.violations)).toEqual([]);
+});

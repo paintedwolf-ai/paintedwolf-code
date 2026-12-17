@@ -103,7 +103,7 @@ func SettlePipeline(executionID string, stages []PipelineStageOutcome, latch *Ou
 		}
 		expected := closure.recognized && closure.producer == stage.ExecutionID && hasConsumer && closure.consumer == consumer.ExecutionID && closure.producer != "" && closure.consumer != ""
 		// Native closure requires settled effects. External closure uses the executor's sealed classification.
-		if expected && !closure.external && (result.EffectCertainty == toolcontract.EffectAttempted || result.EffectCertainty == toolcontract.EffectUnknown) {
+		if expected && !closure.external && result.EffectCertainty.IsUncertain() {
 			expected = false
 		}
 		if expected {

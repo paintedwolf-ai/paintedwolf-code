@@ -360,6 +360,12 @@ export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>
   },
 };
 
+/** Lost engine connections; the connection stop screen presents these, not the notice rail. */
+export const CONNECTIVITY_NOTICE_KINDS: ReadonlySet<ClientNoticeKind> = new Set<ClientNoticeKind>([
+  "fetch_failure",
+  "offline",
+]);
+
 export type StartFailureRecovery =
   | "reconnect"
   | "quit_desktop"

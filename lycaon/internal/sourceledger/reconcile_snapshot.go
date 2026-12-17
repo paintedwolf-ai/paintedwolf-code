@@ -77,7 +77,7 @@ func (s *Inventory) reconcileSnapshot(
 	rootPaths := rootPathsByID(rootIDs)
 	live := make(map[string]struct{}, len(heads))
 	for _, head := range heads {
-		if api.SourceVersionState(head.State) == api.SourceVersionStateAbsent || api.SourceVersionState(head.State) == api.SourceVersionStateDirectory {
+		if api.SourceVersionState(head.State).IsContentless() {
 			continue
 		}
 		key := entryKey(head.RootID, head.Path)

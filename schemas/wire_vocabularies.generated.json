@@ -2657,6 +2657,10 @@
         "restorable": [
           "available",
           "absent"
+        ],
+        "text_comparable": [
+          "available",
+          "absent"
         ]
       }
     },

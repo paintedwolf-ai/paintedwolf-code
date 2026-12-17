@@ -76,7 +76,7 @@ func scanPending(deps CoreDeps, ec EvalContext) (bool, error) {
 	if err != nil || scan == nil {
 		return false, err
 	}
-	return scan.Status == api.CodeScanStatusPending || scan.Status == api.CodeScanStatusRunning, nil
+	return scan.Status.IsActive(), nil
 }
 
 func scanStale(deps CoreDeps, ec EvalContext) (bool, error) {

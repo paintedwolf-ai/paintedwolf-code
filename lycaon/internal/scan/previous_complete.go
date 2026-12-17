@@ -46,7 +46,7 @@ func (s *ReadStore) PreviousComplete(ctx context.Context, latest api.CodeScan) (
 		if candidate.ScannerID != latest.ScannerID ||
 			candidate.ExecutionFingerprint != latest.ExecutionFingerprint ||
 			candidate.FingerprintScheme != latest.FingerprintScheme ||
-			!CoversGeneration(candidate.CoverageStatus) || candidate.FindingSetID == "" {
+			!candidate.CoverageStatus.IsEstablishesAbsence() || candidate.FindingSetID == "" {
 			continue
 		}
 		return s.hydrateScan(ctx, candidate)

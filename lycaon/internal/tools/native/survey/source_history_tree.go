@@ -241,7 +241,7 @@ func (t *SourceHistoryTool) workerSessionDiff(
 	if recorded.hasEffect {
 		comp := recorded.comp
 		switch {
-		case comp == nil || !sideReadable(comp.After):
+		case comp == nil || !comp.After.Availability.IsTextComparable():
 			out.Note = treeDiffRecordUnavailableNote
 		case comp.After.Content == compared.After:
 			out.VersionID = comp.After.VersionID
@@ -300,11 +300,7 @@ func deliverTreeSides(ctx context.Context, tctx tools.ToolContext, compared work
 }
 
 func sideHolds(side sourceledger.ComparisonSide, text string) bool {
-	return sideReadable(side) && side.Content == text
-}
-
-func sideReadable(side sourceledger.ComparisonSide) bool {
-	return side.Availability == api.SourceContentAvailabilityAvailable || side.Availability == api.SourceContentAvailabilityAbsent
+	return side.Availability.IsTextComparable() && side.Content == text
 }
 
 func treeSideName(side, versionID string) string {

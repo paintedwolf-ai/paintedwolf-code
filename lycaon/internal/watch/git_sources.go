@@ -133,7 +133,7 @@ func reconcileSourceWatchByID(s *Store, ctx context.Context, watchID string) (bo
 	if err != nil {
 		return false, err
 	}
-	if reg.Lifecycle.State != StateLive && reg.Lifecycle.State != StateEnabled {
+	if !reg.Lifecycle.State.IsWatching() {
 		s.sampler.unsubscribeWatch(reg.WatchID, s.heap)
 		return false, nil
 	}

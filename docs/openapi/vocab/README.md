@@ -40,9 +40,13 @@ deprecated; contract tests enforce all three.
 ## Groups and ranks
 
 `groups:` names subsets of the values, each with the property its members share,
-and each value lists its groups. The generator emits `Is<Group>()` in Go, fills
-the group's SQL regions and tool schema lists, and with `ts_groups` exports each
-group to Den as a set typed against the wire enum. `ranks:` names orderings;
+and each value lists its groups. Typed wire groups generate Go predicates and
+value slices, Den membership tables and predicates in `vocab-groups.generated.ts`,
+and any declared SQL regions and tool schema lists. Optional `ts_groups`
+exports typed sets as well. Use the predicate whose property governs the
+decision. Groups with the same members today can evolve independently.
+
+`ranks:` names orderings and
 every value gives its position with `rank: {<rank>: <n>}`. Empty groups,
 undeclared names and shared positions are errors.
 

@@ -161,8 +161,7 @@ func applyWorktreeDiskRemoval(
 	}
 
 	if pathExists && s.Worktrees != nil && strings.TrimSpace(b.WorktreeID) != "" {
-		if _, _, errCode, _, okLive := resolveCheckoutProject(s, r.Context(), proj, b.WorktreeID); !okLive &&
-			(errCode == wire.ApiErrorCodeWorktreeUnavailable || errCode == wire.ApiErrorCodeWorktreeNotFound) {
+		if _, _, errCode, _, okLive := resolveCheckoutProject(s, r.Context(), proj, b.WorktreeID); !okLive && errCode.IsWorktreeMissing() {
 			s.responses.Fail(w, wire.ApiErrorCodeWorktreeStale, "The directory at this worktree path was replaced outside Painted Wolf Code and will not be deleted automatically.")
 			return false
 		}

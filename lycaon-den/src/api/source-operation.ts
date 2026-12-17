@@ -3,10 +3,13 @@ import { BackendTransportError } from "../platform/connection/request-connectivi
 import { LycaonApiError, lycaonFetch, lycaonJson, requireSuccessfulResponse } from "./http.ts";
 import { observeSourceOperationCompletion } from "./source-operation-completion.ts";
 import type { SourceOperationStatus } from "./types.ts";
-import { SOURCE_OPERATION_STATE } from "./vocab.generated.ts";
+import type { VocabGroupMembers } from "./vocab-group.ts";
+import { type SOURCE_OPERATION_STATE_GROUPS, isSourceOperationStateStopped } from "./vocab-groups.generated.ts";
+
+type StoppedState = VocabGroupMembers<typeof SOURCE_OPERATION_STATE_GROUPS, "stopped">;
 
 export class SourceOperationStoppedError extends Error {
-  constructor(readonly state: "canceled" | "interrupted", readonly operationId: string) {
+  constructor(readonly state: StoppedState, readonly operationId: string) {
     super(state === "canceled" ? "File operation canceled." : "The file operation was interrupted. Review its status and retry when ready.");
     this.name = "SourceOperationStoppedError";
   }
@@ -18,8 +21,8 @@ async function sourceResponse<T>(response: Response): Promise<T> {
 }
 
 export async function sourceOperationResult<T>(state: SourceOperationStatus): Promise<T> {
-  if (state.state === SOURCE_OPERATION_STATE.CANCELED || state.state === SOURCE_OPERATION_STATE.INTERRUPTED) {
-    throw new SourceOperationStoppedError(state.state, state.operation_id);
+  if (isSourceOperationStateStopped(state.state)) {
+    throw new SourceOperationStoppedError(state.state as StoppedState, state.operation_id);
   }
   if (!state.complete) throw new Error("The file operation has no recorded result.");
   if (state.error) {

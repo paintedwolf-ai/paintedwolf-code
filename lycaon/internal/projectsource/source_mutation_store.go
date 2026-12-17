@@ -118,7 +118,7 @@ func (s *SourceMutationJournal) pending(ctx context.Context) ([]*sourceMutationR
 		defer s.stateMu.Unlock()
 		rows := make([]*sourceMutationRow, 0)
 		for _, row := range s.memory {
-			if row.Status == SourceMutationPrepared || row.Status == SourceMutationFileApplied {
+			if row.Status.IsInFlight() {
 				copy := *row
 				rows = append(rows, &copy)
 			}

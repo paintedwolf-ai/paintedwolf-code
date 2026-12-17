@@ -235,7 +235,7 @@ func questionBlocked(tasks []api.WorkerTask, phase, id string) bool {
 		}
 	}
 	for _, task := range latest {
-		if task.Status == api.WorkerStatusFailed || task.Status == api.WorkerStatusCanceled || (task.Status == api.WorkerStatusComplete && !api.WorkerReviewSucceeded(task)) {
+		if task.Status.IsUnsuccessful() || (task.Status == api.WorkerStatusComplete && !api.WorkerReviewSucceeded(task)) {
 			return true
 		}
 	}
