@@ -444,6 +444,7 @@ var generatedDTOs = map[string]any{
 	"ModelRoleEligibility":                  api.ModelRoleEligibility{},
 	"ModelRoleEligibilitySet":               api.ModelRoleEligibilitySet{},
 	"ModelRuleWarning":                      api.ModelRuleWarning{},
+	"ModelRuleWarningListResponse":          api.ModelRuleWarningListResponse{},
 	"NavigationReference":                   api.NavigationReference{},
 	"NavigationTarget":                      api.NavigationTarget{},
 	"NoticeCopy":                            api.NoticeCopy{},

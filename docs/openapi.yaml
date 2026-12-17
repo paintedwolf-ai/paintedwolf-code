@@ -10901,6 +10901,25 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/Error'
+  /v1/model-rule-warnings:
+    get:
+      tags:
+        - providers
+      operationId: listModelRuleWarnings
+      summary: List device model rules skipped until repaired
+      description: |
+        Returns each model_thinking, model_cutoff and model_prompt_cache rule in providers.local.yaml that the host skipped, by table, position and reason. Selector values stay private.
+      responses:
+        '200':
+          description: Skipped device model rules
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelRuleWarningListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/providers/{provider_id}:
     patch:
       tags:
@@ -44032,36 +44051,6 @@ components:
         - local
         - cloud
         - custom
-    ModelRuleTable:
-      type: string
-      description: Device provider settings table containing a model selector.
-      enum:
-        - model_thinking
-        - model_cutoff
-        - model_prompt_cache
-    ModelRuleWarningReason:
-      type: string
-      description: Reason a device model rule could not be applied.
-      enum:
-        - unsupported_substring
-        - empty_exact
-    ModelRuleWarning:
-      x-go-generate: true
-      type: object
-      required:
-        - table
-        - index
-        - reason
-      additionalProperties: false
-      properties:
-        table:
-          $ref: '#/components/schemas/ModelRuleTable'
-        index:
-          type: integer
-          minimum: 0
-          description: Zero-based rule position within this table.
-        reason:
-          $ref: '#/components/schemas/ModelRuleWarningReason'
     ProviderListResponse:
       x-go-generate: true
       type: object
@@ -44073,11 +44062,6 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ProviderMeta'
-        model_rule_warnings:
-          type: array
-          description: Device rule locations needing repair. Selector values stay private.
-          items:
-            $ref: '#/components/schemas/ModelRuleWarning'
     ProviderModelConfig:
       x-go-generate: true
       type: object
@@ -44167,6 +44151,48 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ProviderKindTemplate'
+    ModelRuleTable:
+      type: string
+      description: Device provider settings table containing a model selector.
+      enum:
+        - model_thinking
+        - model_cutoff
+        - model_prompt_cache
+    ModelRuleWarningReason:
+      type: string
+      description: Reason a device model rule could not be applied.
+      enum:
+        - unsupported_substring
+        - empty_exact
+    ModelRuleWarning:
+      x-go-generate: true
+      type: object
+      required:
+        - table
+        - index
+        - reason
+      additionalProperties: false
+      properties:
+        table:
+          $ref: '#/components/schemas/ModelRuleTable'
+        index:
+          type: integer
+          minimum: 0
+          description: Zero-based rule position within this table.
+        reason:
+          $ref: '#/components/schemas/ModelRuleWarningReason'
+    ModelRuleWarningListResponse:
+      x-go-generate: true
+      type: object
+      required:
+        - model_rule_warnings
+      additionalProperties: false
+      properties:
+        model_rule_warnings:
+          type: array
+          description: Device rule locations needing repair. Selector values stay private.
+          items:
+            $ref: '#/components/schemas/ModelRuleWarning'
     LocalModelSelectionRequest:
       x-go-generate: true
       type: object

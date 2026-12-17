@@ -4083,6 +4083,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/model-rule-warnings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List device model rules skipped until repaired
+         * @description Returns each model_thinking, model_cutoff and model_prompt_cache rule in providers.local.yaml that the host skipped, by table, position and reason. Selector values stay private.
+         */
+        get: operations["listModelRuleWarnings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/providers/{provider_id}": {
         parameters: {
             query?: never;
@@ -17599,26 +17619,8 @@ export interface components {
          * @enum {string}
          */
         ProviderPickerGroup: "local" | "cloud" | "custom";
-        /**
-         * @description Device provider settings table containing a model selector.
-         * @enum {string}
-         */
-        ModelRuleTable: "model_thinking" | "model_cutoff" | "model_prompt_cache";
-        /**
-         * @description Reason a device model rule could not be applied.
-         * @enum {string}
-         */
-        ModelRuleWarningReason: "unsupported_substring" | "empty_exact";
-        ModelRuleWarning: {
-            table: components["schemas"]["ModelRuleTable"];
-            /** @description Zero-based rule position within this table. */
-            index: number;
-            reason: components["schemas"]["ModelRuleWarningReason"];
-        };
         ProviderListResponse: {
             providers: components["schemas"]["ProviderMeta"][];
-            /** @description Device rule locations needing repair. Selector values stay private. */
-            model_rule_warnings?: components["schemas"]["ModelRuleWarning"][];
         };
         ProviderModelConfig: {
             id: string;
@@ -17651,6 +17653,26 @@ export interface components {
         };
         ProviderKindListResponse: {
             kinds: components["schemas"]["ProviderKindTemplate"][];
+        };
+        /**
+         * @description Device provider settings table containing a model selector.
+         * @enum {string}
+         */
+        ModelRuleTable: "model_thinking" | "model_cutoff" | "model_prompt_cache";
+        /**
+         * @description Reason a device model rule could not be applied.
+         * @enum {string}
+         */
+        ModelRuleWarningReason: "unsupported_substring" | "empty_exact";
+        ModelRuleWarning: {
+            table: components["schemas"]["ModelRuleTable"];
+            /** @description Zero-based rule position within this table. */
+            index: number;
+            reason: components["schemas"]["ModelRuleWarningReason"];
+        };
+        ModelRuleWarningListResponse: {
+            /** @description Device rule locations needing repair. Selector values stay private. */
+            model_rule_warnings: components["schemas"]["ModelRuleWarning"][];
         };
         LocalModelSelectionRequest: {
             model: string;
@@ -29764,6 +29786,28 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listModelRuleWarnings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Skipped device model rules */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelRuleWarningListResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            default: components["responses"]["Error"];
+        };
+    };
     deleteProvider: {
         parameters: {
             query?: never;
@@ -35458,13 +35502,14 @@ export type LocalModelSelectionState = components["schemas"]["LocalModelSelectio
 export type LocalModelTier = components["schemas"]["LocalModelTier"];
 export type LocalGenerationStatus = components["schemas"]["LocalGenerationStatus"];
 export type ProviderPickerGroup = components["schemas"]["ProviderPickerGroup"];
-export type ModelRuleTable = components["schemas"]["ModelRuleTable"];
-export type ModelRuleWarningReason = components["schemas"]["ModelRuleWarningReason"];
-export type ModelRuleWarning = components["schemas"]["ModelRuleWarning"];
 export type ProviderListResponse = components["schemas"]["ProviderListResponse"];
 export type ProviderModelConfig = components["schemas"]["ProviderModelConfig"];
 export type ProviderKindTemplate = components["schemas"]["ProviderKindTemplate"];
 export type ProviderKindListResponse = components["schemas"]["ProviderKindListResponse"];
+export type ModelRuleTable = components["schemas"]["ModelRuleTable"];
+export type ModelRuleWarningReason = components["schemas"]["ModelRuleWarningReason"];
+export type ModelRuleWarning = components["schemas"]["ModelRuleWarning"];
+export type ModelRuleWarningListResponse = components["schemas"]["ModelRuleWarningListResponse"];
 export type LocalModelSelectionRequest = components["schemas"]["LocalModelSelectionRequest"];
 export type LocalGenerationRepairResult = components["schemas"]["LocalGenerationRepairResult"];
 export type WebResearchProviderRole = components["schemas"]["WebResearchProviderRole"];
