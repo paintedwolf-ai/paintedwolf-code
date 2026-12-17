@@ -143,14 +143,8 @@ func TestRelevantChangeResumesSuppressedWorkAC_COMP_02(t *testing.T) {
 			_, err := f.svc.ForceCompact(t.Context(), f.sess.ID)
 			testutil.FailErr(t, "force compact", err)
 		}
-		drained := make(chan error, 1)
-		go func() { drained <- f.svc.Runner.Synthesis.WaitContext(t.Context()) }()
-		select {
-		case <-f.provider.entered:
-			close(f.provider.release)
-		case err := <-drained:
-			t.Fatalf("explicit request ended without invoking synthesis: %v", err)
-		}
+		f.awaitSynthesis(t)
+		close(f.provider.release)
 		f.settle(t)
 		if f.provider.count() != 2 {
 			t.Fatalf("explicit requests made %d further calls, want one in flight", f.provider.count()-1)
@@ -168,7 +162,7 @@ func TestStaleCompletionLeavesNewerStateAC_COMP_03(t *testing.T) {
 		sess, err := f.sqlStore.Sessions.Get(t.Context(), f.sess.ID)
 		testutil.FailErr(t, "read session", err)
 		f.svc.Schedule(t.Context(), sess)
-		<-f.provider.entered
+		f.awaitSynthesis(t)
 		return f
 	}
 	publishNewer := func(t *testing.T, f *attemptFixture) {
