@@ -77,6 +77,9 @@ func (u *unit) receiver(i int) (int, int) {
 		}
 		return r, u.memberName(i, r)
 	}
+	if u.invokesReceiver(i) {
+		return -1, -1
+	}
 	if r := u.field(i, "object", "receiver", "invocant"); r >= 0 {
 		return r, u.field(i, "name", "method")
 	}
@@ -187,6 +190,13 @@ func (d *document) dynamicReceiver(i, r int) bool {
 			return false
 		}
 	}
+}
+
+// invokesReceiver reports a call of its receiver's value, such as Ruby's
+// f().(): a receiver followed directly by the arguments, naming no member.
+func (u *unit) invokesReceiver(i int) bool {
+	r := u.field(i, "object", "receiver", "invocant")
+	return r >= 0 && u.field(i, "name", "method") < 0 && u.next[r] > 0 && u.nodes[u.next[r]].Field == "arguments"
 }
 
 // receiverOf returns the receiver of a member node.

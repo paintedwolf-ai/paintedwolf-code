@@ -60,7 +60,7 @@ var providers = map[string]descriptor{
 	"julia":      {"function_definition short_function_definition", "call_expression", "module_definition", true, "module_method", specialized},
 	"kotlin":     {"function_declaration lambda_literal", "call_expression", "class_declaration object_declaration", false, "import_alias", specialized},
 	"lua":        {"function_declaration function_definition", "function_call", "", false, "captured_function", specialized},
-	"move":       {"function_declaration", "call_expression dot_expression", "module_declaration", true, "module_address", specialized},
+	"move":       {"function_declaration", "call_expression dot_expression indirect_call_expression", "module_declaration", true, "module_address", specialized},
 	"ocaml":      {"let_binding fun_expression", "application_expression", "module_definition", true, "module_alias", specialized},
 	"perl":       {"subroutine_declaration_statement subroutine_declaration", "function_call_expression ambiguous_function_call_expression method_call_expression coderef_call_expression", "package_statement", true, "package_subroutine", specialized},
 	"php":        {"function_definition method_declaration anonymous_function arrow_function", "function_call_expression member_call_expression scoped_call_expression", "class_declaration namespace_definition", false, "function_alias", specialized},
