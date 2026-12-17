@@ -104,11 +104,6 @@ pub struct PresenceCommandError {
     scope: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     resolution: Option<String>,
-    /// Why a `presence_denied` refusal happened, as the platform observed it.
-    /// The message is derived from it; adapter tests read the variant.
-    #[serde(skip)]
-    #[cfg_attr(not(test), allow(dead_code))]
-    denial: Option<PresenceDenial>,
 }
 
 /// Why the person was not confirmed. Each platform maps what its
@@ -165,7 +160,6 @@ impl PresenceCommandError {
             actions: Vec::new(),
             scope: Some("project".into()),
             resolution: None,
-            denial: None,
         }
     }
 
@@ -183,7 +177,6 @@ impl PresenceCommandError {
             actions: Vec::new(),
             scope: Some("project".into()),
             resolution: None,
-            denial: Some(denial),
         }
     }
 
@@ -199,7 +192,6 @@ impl PresenceCommandError {
             actions: Vec::new(),
             scope: Some("project".into()),
             resolution: None,
-            denial: None,
         }
     }
 }
@@ -214,7 +206,6 @@ impl From<HostError> for PresenceCommandError {
             actions: host.actions,
             scope: host.scope,
             resolution: host.resolution,
-            denial: None,
         }
     }
 }
@@ -434,7 +425,8 @@ where
         observation::refused(&binding, &error, false);
         error
     })?;
-    require_challenge_confirmation(&binding).map_err(|error| {
+    require_challenge_confirmation(&binding).map_err(|denial| {
+        let error = PresenceCommandError::denied(denial);
         observation::refused(&binding, &error, true);
         error
     })?;
@@ -443,7 +435,7 @@ where
     let (url, body) = complete(&challenge, authenticator, &signature);
     let result = send_json(engine.agent.post(&url), &engine.api_token, body)?;
     require_active_window(window)?;
-    require_challenge_confirmation(&binding)?;
+    require_challenge_confirmation(&binding).map_err(PresenceCommandError::denied)?;
     Ok(result)
 }
 
@@ -471,17 +463,17 @@ fn check_payload(
     Ok(())
 }
 
-fn require_current_confirmation(generation: u64) -> Result<(), PresenceCommandError> {
+fn require_current_confirmation(generation: u64) -> Result<(), PresenceDenial> {
     if crate::vault_lock::confirmation_unchanged(generation) {
         return Ok(());
     }
-    Err(PresenceCommandError::denied(PresenceDenial::DeviceLocked))
+    Err(PresenceDenial::DeviceLocked)
 }
 
-fn require_challenge_confirmation(binding: &ConfirmationChallenge<'_>) -> Result<(), PresenceCommandError> {
-    require_current_confirmation(binding.step_away_generation).map_err(|error| {
+fn require_challenge_confirmation(binding: &ConfirmationChallenge<'_>) -> Result<(), PresenceDenial> {
+    require_current_confirmation(binding.step_away_generation).map_err(|denial| {
         observation::invalidated(binding, crate::vault_lock::confirmation_generation());
-        error
+        denial
     })
 }
 
@@ -647,9 +639,9 @@ mod tests {
             challenge_id: "10000000-0000-4000-8000-000000000001",
             purpose: "reveal", window_label: "main", step_away_generation: generation,
         };
-        let error = require_challenge_confirmation(&binding).expect_err("stale confirmation");
-        assert_eq!(error.code, "presence_denied");
-        assert_eq!(error.denial, Some(PresenceDenial::DeviceLocked));
-        assert!(error.resolution.is_none());
+        assert_eq!(
+            require_challenge_confirmation(&binding),
+            Err(PresenceDenial::DeviceLocked)
+        );
     }
 }
