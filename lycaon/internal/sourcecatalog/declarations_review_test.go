@@ -138,9 +138,10 @@ func TestDeclarationsPermissionLossAndRecoveryPreservesCoverage(t *testing.T) {
 
 func TestDeclarationsWarmSelectiveLookupAvoidsWholeTreeWalk(t *testing.T) {
 	cat, root, startWatch := newTestCatalogWithWatch(t, "r1")
-	writeDeclFile(t, root.Path, "a.go", "DECL function Alpha\nDECL function AlphaTwo\n")
-	writeDeclFile(t, root.Path, "sub/b.go", "DECL function Beta\n")
-	startWatch()
+	setup := startWatch().Begin()
+	setup.Write(t, "a.go", []byte("DECL function Alpha\nDECL function AlphaTwo\n"))
+	setup.Write(t, "sub/b.go", []byte("DECL function Beta\n"))
+	setup.Await(t)
 
 	ctx := context.Background()
 	// Warm the path index until it has a clean, watched, complete generation.
@@ -511,9 +512,10 @@ func TestDeclarationsAttachedRootAutoWarmsAndReadtagsAdmitsEstablishesWarmSnapsh
 	// Part A: Attached root index completion automatically triggers coalesced
 	// background declaration warming when a default extractor is configured.
 	cat, root, startWatch := newTestCatalogWithWatch(t, "r-auto")
-	writeDeclFile(t, root.Path, "allowed/a.go", "DECL function AllowedSym\n")
-	writeDeclFile(t, root.Path, "denied/secret.go", "DECL function DeniedSym\n")
-	startWatch()
+	setup := startWatch().Begin()
+	setup.Write(t, "allowed/a.go", []byte("DECL function AllowedSym\n"))
+	setup.Write(t, "denied/secret.go", []byte("DECL function DeniedSym\n"))
+	setup.Await(t)
 
 	ext := &stubDeclExtractor{version: "test-v1"}
 	cat.Trees.SetDeclarationExtractor(ext)
@@ -544,9 +546,10 @@ func TestDeclarationsAttachedRootAutoWarmsAndReadtagsAdmitsEstablishesWarmSnapsh
 	// Part B: A cold readtags-style caller with Admits != nil establishes the warm
 	// snapshot on a fresh root without leaking unauthorized rows!
 	cat2, root2, startWatch2 := newTestCatalogWithWatch(t, "r-admits")
-	writeDeclFile(t, root2.Path, "allowed/a.go", "DECL function AllowedSym\n")
-	writeDeclFile(t, root2.Path, "denied/secret.go", "DECL function DeniedSym\n")
-	startWatch2()
+	admitsSetup := startWatch2().Begin()
+	admitsSetup.Write(t, "allowed/a.go", []byte("DECL function AllowedSym\n"))
+	admitsSetup.Write(t, "denied/secret.go", []byte("DECL function DeniedSym\n"))
+	admitsSetup.Await(t)
 
 	testutil.WaitFor(t, "clean watched index for admits test", func() bool {
 		idx, _, oErr := cat2.Trees.OpenIndex(ctx, "p-admits", root2, 2*time.Second)
@@ -617,8 +620,9 @@ func (idx *bulkDeclarationIndex) DiscoverFiles(context.Context, string) ([]decli
 // including complete 250-hit delivery and isolation of session drafts.
 func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 	cat, root, startWatch := newTestCatalogWithWatch(t, "r-100k")
-	writeDeclFile(t, root.Path, "seed.go", "DECL function Seed\n")
-	startWatch()
+	setup := startWatch().Begin()
+	setup.Write(t, "seed.go", []byte("DECL function Seed\n"))
+	setup.Await(t)
 
 	ctx := context.Background()
 
@@ -858,10 +862,14 @@ func TestDeclarationsRestrictedCommandAuthorityIsolationAndWarmFastPath(t *testi
 	recExt := &recordingDeclExtractor{inner: &stubDeclExtractor{version: "test-v1"}}
 	ctx := context.Background()
 
-	writeDeclFile(t, rootDir, "allowed/pub.go", "DECL function AllowedSym\n")
-	writeDeclFile(t, rootDir, "secret/cred.go", "DECL function SecretSym\n")
-	writeDeclFile(t, rootDir, "denied_file.go", "DECL function DeniedFileSym\n")
-	writeDeclFile(t, rootDir, ".hidden/hid.go", "DECL function HiddenSym\n")
+	// The watch is open before the first lookup; the restricted command still
+	// runs before any catalog index exists.
+	setup := startWatch().Begin()
+	setup.Write(t, "allowed/pub.go", []byte("DECL function AllowedSym\n"))
+	setup.Write(t, "secret/cred.go", []byte("DECL function SecretSym\n"))
+	setup.Write(t, "denied_file.go", []byte("DECL function DeniedFileSym\n"))
+	setup.Write(t, ".hidden/hid.go", []byte("DECL function HiddenSym\n"))
+	setup.Await(t)
 
 	admits := func(rel string) bool {
 		return rel != "denied_file.go" && rel != "secret/cred.go" && !strings.HasPrefix(rel, "secret/")
@@ -934,9 +942,8 @@ func TestDeclarationsRestrictedCommandAuthorityIsolationAndWarmFastPath(t *testi
 		t.Fatalf("denied subtree/drafts invoked extractor: %v", recExt.snapshot())
 	}
 
-	// 2. Attach watcher, wait for clean watched catalog index, and perform an
+	// 2. Wait for a clean watched catalog index, and perform an
 	// independently authorized project-wide warm (broadScope, Admits=nil).
-	startWatch()
 	testutil.WaitFor(t, "clean watched index auth", func() bool {
 		idx, _, oErr := cat.Trees.OpenIndex(ctx, "p-auth", root, 2*time.Second)
 		if oErr != nil || idx == nil {

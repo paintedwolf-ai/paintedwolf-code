@@ -40,10 +40,11 @@ func TestPassiveOpenReadyIndexFreshAttachedRootColdToWarmWithoutTreeIndex(t *tes
 	cat.Trees.watch = func(context.Context, string) {
 		watchAttachCalls.Add(1)
 	}
-	writeDeclFile(t, root.Path, "allowed/a.go", "DECL function AlphaOne\nDECL function AlphaTwo\n")
-	writeDeclFile(t, root.Path, "allowed/b.go", "DECL type BetaType\n")
-	writeDeclFile(t, root.Path, "denied/secret.go", "DECL function SecretSym\n")
-	startWatch()
+	setup := startWatch().Begin()
+	setup.Write(t, "allowed/a.go", []byte("DECL function AlphaOne\nDECL function AlphaTwo\n"))
+	setup.Write(t, "allowed/b.go", []byte("DECL type BetaType\n"))
+	setup.Write(t, "denied/secret.go", []byte("DECL function SecretSym\n"))
+	setup.Await(t)
 
 	ctx := context.Background()
 	if r, ok := cat.Trees.openReadyIndex(ctx, "p-fresh", root); ok || r != nil {
@@ -146,9 +147,10 @@ func TestPassiveOpenReadyIndexFreshAttachedRootColdToWarmWithoutTreeIndex(t *tes
 func TestPassiveOpenReadyIndexReopenedPersistedRootWarmWithoutTreeIndex(t *testing.T) {
 	cat1, root, startWatch := newTestCatalogWithWatch(t, "r-passive-reopen")
 	treeDir := cat1.Trees.treeDir
-	writeDeclFile(t, root.Path, "a.go", "DECL function ReopenAlpha\n")
-	writeDeclFile(t, root.Path, "b.go", "DECL function ReopenBeta\n")
-	startWatch()
+	setup := startWatch().Begin()
+	setup.Write(t, "a.go", []byte("DECL function ReopenAlpha\n"))
+	setup.Write(t, "b.go", []byte("DECL function ReopenBeta\n"))
+	setup.Await(t)
 
 	ctx := context.Background()
 	ext1 := &stubDeclExtractor{version: "passive-v1"}
@@ -238,8 +240,7 @@ func TestPassiveOpenReadyIndexDirtyEditRevokedAuthorityDetachedAndReplacedRoot(t
 func checkPassiveDirtyEdit(t *testing.T) {
 	ctx := context.Background()
 	cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-dirty")
-	deliveries := repochangetest.RecordDeliveries(t, root.Path)
-	startWatch()
+	deliveries := startWatch()
 	setup := deliveries.Begin()
 	setup.Write(t, "a.go", []byte("DECL function OldName\n"))
 	setup.Await(t)
@@ -312,9 +313,10 @@ func checkPassiveDirtyEdit(t *testing.T) {
 func checkPassiveRevokedAuthority(t *testing.T) {
 	ctx := context.Background()
 	cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-revoke")
-	writeDeclFile(t, root.Path, "public/a.go", "DECL function PublicSym\n")
-	writeDeclFile(t, root.Path, "secret/b.go", "DECL function SecretSym\n")
-	startWatch()
+	setup := startWatch().Begin()
+	setup.Write(t, "public/a.go", []byte("DECL function PublicSym\n"))
+	setup.Write(t, "secret/b.go", []byte("DECL function SecretSym\n"))
+	setup.Await(t)
 
 	ext := &stubDeclExtractor{version: "passive-v1"}
 	allowAll := func(string) bool { return true }
@@ -363,8 +365,9 @@ func checkPassiveRevokedAuthority(t *testing.T) {
 func checkPassiveReplacement(t *testing.T) {
 	ctx := t.Context()
 	cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-detach")
-	writeDeclFile(t, root.Path, "a.go", "DECL function DetachedSym\n")
-	startWatch()
+	setup := startWatch().Begin()
+	setup.Write(t, "a.go", []byte("DECL function DetachedSym\n"))
+	setup.Await(t)
 
 	// Build a ready tree-index store first.
 	testutil.WaitFor(t, "ready watched index before detach", func() bool {
@@ -470,8 +473,7 @@ func TestPassiveOpenReadyIndexIndependentCatalogDiscoveryBeforeAndAfter(t *testi
 
 	t.Run("declaration lookups before OpenIndex and OpenPathCandidates", func(t *testing.T) {
 		cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-before")
-		deliveries := repochangetest.RecordDeliveries(t, root.Path)
-		startWatch()
+		deliveries := startWatch()
 		setup := deliveries.Begin()
 		setup.Write(t, "pkg/alpha.go", []byte("DECL function Alpha\n"))
 		setup.Write(t, "pkg/beta.go", []byte("DECL function Beta\n"))
@@ -537,8 +539,7 @@ func TestPassiveOpenReadyIndexIndependentCatalogDiscoveryBeforeAndAfter(t *testi
 
 	t.Run("OpenIndex before declaration lookups", func(t *testing.T) {
 		cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-after")
-		deliveries := repochangetest.RecordDeliveries(t, root.Path)
-		startWatch()
+		deliveries := startWatch()
 		setup := deliveries.Begin()
 		setup.Write(t, "pkg/gamma.go", []byte("DECL function Gamma\n"))
 		setup.Await(t)
@@ -587,8 +588,7 @@ func (p staticScopeProvider) Catalog(context.Context, string) *sourcescope.Scope
 
 func TestPassiveOpenReadyIndexInvalidationRacingPublicationNeverResurrectsProof(t *testing.T) {
 	cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-race-pub")
-	deliveries := repochangetest.RecordDeliveries(t, root.Path)
-	startWatch()
+	deliveries := startWatch()
 	setup := deliveries.Begin()
 	setup.Write(t, "a.go", []byte("DECL function InitialSym\n"))
 	setup.Await(t)
@@ -681,9 +681,11 @@ func TestPassiveOpenReadyIndexIgnoreAndBoundaryChangesWithoutSourceEdits(t *test
 
 	t.Run("gitignore edit invalidates watched snapshot without source edits", func(t *testing.T) {
 		cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-gitignore")
-		writeDeclFile(t, root.Path, "a.go", "DECL function KeepSym\n")
-		writeDeclFile(t, root.Path, "gen/b.go", "DECL function GenSym\n")
-		startWatch()
+		deliveries := startWatch()
+		setup := deliveries.Begin()
+		setup.Write(t, "a.go", []byte("DECL function KeepSym\n"))
+		setup.Write(t, "gen/b.go", []byte("DECL function GenSym\n"))
+		setup.Await(t)
 
 		ext := &stubDeclExtractor{version: "passive-v1"}
 		_, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
@@ -708,7 +710,9 @@ func TestPassiveOpenReadyIndexIgnoreAndBoundaryChangesWithoutSourceEdits(t *test
 		defer snap.Close()
 
 		// Edit .gitignore ONLY — do not touch a.go or gen/b.go.
-		writeDeclFile(t, root.Path, ".gitignore", "gen/\n")
+		edit := deliveries.Begin()
+		edit.Write(t, ".gitignore", []byte("gen/\n"))
+		edit.Await(t)
 		cat.InvalidateRoot(root.Path, ".gitignore")
 
 		if snap.Revalidate(ctx) {
@@ -731,9 +735,10 @@ func TestPassiveOpenReadyIndexIgnoreAndBoundaryChangesWithoutSourceEdits(t *test
 
 	t.Run("boundary policy change invalidates watched snapshot without filesystem edits", func(t *testing.T) {
 		cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-boundary")
-		writeDeclFile(t, root.Path, "a.go", "DECL function KeepSym\n")
-		writeDeclFile(t, root.Path, "gen/b.go", "DECL function GenSym\n")
-		startWatch()
+		setup := startWatch().Begin()
+		setup.Write(t, "a.go", []byte("DECL function KeepSym\n"))
+		setup.Write(t, "gen/b.go", []byte("DECL function GenSym\n"))
+		setup.Await(t)
 
 		cfg, err := sourcescope.DefaultConfig()
 		testutil.FailErr(t, "default sourcescope config", err)
@@ -794,9 +799,10 @@ func TestPassiveOpenReadyIndexIgnoreAndBoundaryChangesWithoutSourceEdits(t *test
 
 func TestPassiveOpenReadyIndexInterleavedNarrowerAndBroaderAuthority(t *testing.T) {
 	cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-interleave")
-	writeDeclFile(t, root.Path, "public/a.go", "DECL function PublicSym\n")
-	writeDeclFile(t, root.Path, "secret/b.go", "DECL function SecretSym\n")
-	startWatch()
+	setup := startWatch().Begin()
+	setup.Write(t, "public/a.go", []byte("DECL function PublicSym\n"))
+	setup.Write(t, "secret/b.go", []byte("DECL function SecretSym\n"))
+	setup.Await(t)
 
 	ctx := context.Background()
 	ext := &stubDeclExtractor{version: "passive-v1"}
@@ -900,9 +906,10 @@ func (p *sequenceScopeProvider) Catalog(context.Context, string) *sourcescope.Sc
 
 func TestPassiveOpenReadyIndexPolicyExpansionBetweenToDeclQueryAndWatchState(t *testing.T) {
 	cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-policy-race")
-	writeDeclFile(t, root.Path, "a.go", "DECL function KeepSym\n")
-	writeDeclFile(t, root.Path, "gen/b.go", "DECL function GenSym\n")
-	startWatch()
+	setup := startWatch().Begin()
+	setup.Write(t, "a.go", []byte("DECL function KeepSym\n"))
+	setup.Write(t, "gen/b.go", []byte("DECL function GenSym\n"))
+	setup.Await(t)
 
 	cfg, err := sourcescope.DefaultConfig()
 	testutil.FailErr(t, "default sourcescope config", err)
@@ -973,8 +980,7 @@ func TestPassiveNestedDeclarationProofTracksBothEpochs(t *testing.T) {
 
 func checkNestedDeclarationProof(t *testing.T, existing bool) {
 	cat, root, start := newTestCatalogWithWatch(t, "parent")
-	deliveries := repochangetest.RecordDeliveries(t, root.Path)
-	start()
+	deliveries := start()
 	setup := deliveries.Begin()
 	setup.Write(t, "nested/a.go", []byte("DECL function Initial\n"))
 	setup.Await(t)
