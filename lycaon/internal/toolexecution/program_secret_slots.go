@@ -35,7 +35,7 @@ func describeOutsideSink(facts toolcontract.OperationFacts, argv *commandprogram
 	data := map[string]any{}
 	isExternal := toolcontract.IsExternalLaunchForm(facts.Identity) ||
 		facts.Contract.Owner == "processes" ||
-		(len(facts.Commands) == 1 && facts.Commands[0].LaunchesExternalProgram())
+		(len(facts.Commands) == 1 && facts.Commands[0].ProgramSelector)
 	if isExternal {
 		data["secret_refused_external"] = true
 	}

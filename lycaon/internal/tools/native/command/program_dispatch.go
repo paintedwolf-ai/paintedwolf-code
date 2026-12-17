@@ -211,14 +211,14 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 	if err := d.run.supervisor.AdmitChild(ctx); err != nil {
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectNone}, err
 	}
-	if resolved, ok, err := commandprogram.ResolveCommand(request.Argv); err == nil && ok && !resolved.LaunchesExternalProgram() {
+	if resolved, ok, err := commandprogram.ResolveCommand(request.Argv); err == nil && ok && !resolved.ProgramSelector {
 		if bound, err := d.binder.Bind(resolved, request.Argv); err == nil && bound.Help {
 			request.OperationID = resolved.Name
 			return d.invokeBuiltin(ctx, resolved, commandprogram.HelpDispatcher(resolved), request, streams)
 		}
 	}
 	spec, native := d.run.commands[request.Argv[0].Value]
-	launches := !native || spec.LaunchesExternalProgram()
+	launches := !native || spec.ProgramSelector
 	if !launches && !prefixCommands[spec.Name] {
 		// An in-process owner's processor time is the host's, not its own.
 		request.Process.Times.Unmeasured()

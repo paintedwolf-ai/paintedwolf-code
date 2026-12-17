@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/lycaon/lycaon/test/contract/invariants/catalogidentity"
 	"github.com/lycaon/lycaon/test/contract/invariants/catalogload"
 	"github.com/lycaon/lycaon/test/contract/invariants/closure"
 	"github.com/lycaon/lycaon/test/contract/invariants/densource"
@@ -50,6 +51,7 @@ var structuralFamilies = []invariants.Family{
 	providerboundary.Family,
 	renderedsurface.Family,
 	vocabtype.Family,
+	catalogidentity.Family,
 }
 
 var families = slices.Concat(coreFamilies, structuralFamilies)

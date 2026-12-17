@@ -37,14 +37,14 @@ func (d *ProgramDispatcher) RunNested(ctx context.Context, parent commandprogram
 	child := commandprogram.NextExecution(parent.Invocation, parent.Invocation.Identity.NodeID, parent.Invocation.Span)
 	child.Scope = parent.Invocation.Scope
 	request := commandprogram.OperationRequest{Wait: parent.Wait, Invocation: child, OperationID: argv[0].Value, Statement: parent.Statement, Argv: argv, Environment: entries, Process: parent.Process}
-	if resolved, ok, err := commandprogram.ResolveCommand(argv); err == nil && ok && !resolved.LaunchesExternalProgram() {
+	if resolved, ok, err := commandprogram.ResolveCommand(argv); err == nil && ok && !resolved.ProgramSelector {
 		if bound, err := d.binder.Bind(resolved, argv); err == nil && bound.Help {
 			request.OperationID = resolved.Name
 			return d.Invoke(ctx, request, streams)
 		}
 	}
 	spec, native := d.run.commands[argv[0].Value]
-	if !native || spec.LaunchesExternalProgram() {
+	if !native || spec.ProgramSelector {
 		request.OperationID = toolcontract.ExternalLaunchForm()
 		return d.Launch(ctx, request, streams)
 	}
@@ -255,8 +255,8 @@ func (d *ProgramDispatcher) NativeBound(name string) bool {
 		return true
 	}
 	spec, native := d.run.commands[name]
-	if !native || spec.LaunchesExternalProgram() {
-		return spec.LaunchesExternalProgram()
+	if !native || spec.ProgramSelector {
+		return spec.ProgramSelector
 	}
 	return d.natives[spec.Name].Prepare != nil || spec.PathFrame != "" || d.builtins[spec.Name] != nil
 }
@@ -401,7 +401,7 @@ func (d *ProgramDispatcher) commandEffects(ctx context.Context, argv []string, d
 	if !ok || depth >= maxChildDepth {
 		return every
 	}
-	if spec.LaunchesExternalProgram() {
+	if spec.ProgramSelector {
 		external, _ := toolcontract.NewCommandEffects(toolcontract.CommandExternalExec)
 		return external
 	}

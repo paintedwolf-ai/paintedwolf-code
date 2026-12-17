@@ -48,8 +48,8 @@ func DeniedCommandMarks(held map[string]bool, effects CommandEffects, isDenied f
 	if !held["command"] || isDenied == nil {
 		return out
 	}
-	lang := loadCommandReachTables()
-	if lang == nil {
+	lang, err := loadCommandReachTables()
+	if err != nil {
 		return out
 	}
 	for name, spec := range lang.specs {
@@ -72,7 +72,8 @@ func DeniedCommandMarks(held map[string]bool, effects CommandEffects, isDenied f
 // scanners cannot see because their character class omits hyphens.
 var namedForm = regexp.MustCompile("`([a-z][a-z0-9_]*-[a-z0-9_-]*)(?:`|[ \t]*\\(|[ \t]+--)")
 
-type commandReachTables struct {
+// CommandReach is the command language reach tables built from one catalog.
+type CommandReach struct {
 	commands       map[string]bool
 	specs          map[string]CommandSpecification
 	identities     map[string][]string
@@ -84,16 +85,48 @@ type commandReachTables struct {
 	externalForm   string
 }
 
-var loadCommandReachTables = sync.OnceValue(func() *commandReachTables {
+// CommandReachCatalogError refuses command reach over a catalog that cannot
+// be read or does not declare its program selector validly.
+type CommandReachCatalogError struct{ Err error }
+
+func (e *CommandReachCatalogError) Error() string { return "command reach catalog: " + e.Err.Error() }
+
+func (e *CommandReachCatalogError) Unwrap() error { return e.Err }
+
+var loadCommandReachTables = sync.OnceValues(func() (*CommandReach, error) {
 	language, err := ReadOnlyLanguageV1()
 	if err != nil {
-		return nil
+		return nil, &CommandReachCatalogError{Err: err}
 	}
+	return BuildCommandReach(language)
+})
+
+// ValidateCommandReach returns the typed refusal of the shipped catalog's
+// command reach tables, or nil when they load.
+func ValidateCommandReach() error {
+	_, err := loadCommandReachTables()
+	return err
+}
+
+// BuildCommandReach builds reach tables over language with the shipped policy
+// identities.
+func BuildCommandReach(language LanguageCatalog) (*CommandReach, error) {
 	identities, err := policyIdentitiesByCommand()
 	if err != nil {
-		return nil
+		return nil, &CommandReachCatalogError{Err: err}
 	}
-	out := &commandReachTables{
+	return newCommandReach(language, identities)
+}
+
+// ProgramSelector returns the declared program selector command, or "".
+func (t *CommandReach) ProgramSelector() string { return t.externalForm }
+
+func newCommandReach(language LanguageCatalog, identities map[string][]string) (*CommandReach, error) {
+	selector, _, err := language.ProgramSelector()
+	if err != nil {
+		return nil, &CommandReachCatalogError{Err: err}
+	}
+	out := &CommandReach{
 		commands:       map[string]bool{},
 		specs:          map[string]CommandSpecification{},
 		identities:     map[string][]string{},
@@ -102,14 +135,9 @@ var loadCommandReachTables = sync.OnceValue(func() *commandReachTables {
 		retired:        map[string][]string{},
 		aliasForm:      map[string]string{},
 		commandAliases: map[string][]string{},
+		externalForm:   selector.Name,
 	}
 	for _, spec := range language.Commands {
-		if spec.LaunchesExternalProgram() {
-			if out.externalForm != "" {
-				return nil
-			}
-			out.externalForm = spec.Name
-		}
 		out.commands[spec.Name] = true
 		out.specs[spec.Name] = spec
 		if ids, ok := identities[spec.Name]; ok {
@@ -138,10 +166,10 @@ var loadCommandReachTables = sync.OnceValue(func() *commandReachTables {
 			}
 		}
 	}
-	return out
-})
+	return out, nil
+}
 
-func (t *commandReachTables) admitForm(form string) {
+func (t *CommandReach) admitForm(form string) {
 	t.forms[form] = true
 	for _, alias := range t.commandAliases[form] {
 		t.forms[alias] = true
@@ -183,42 +211,47 @@ func specAllowsEffects(spec CommandSpecification, allowed CommandEffects) bool {
 // dual-state form tool gate, external selector visibility, and profile operation
 // exclusions are all satisfied.
 func CommandLanguageReachable(name string, held map[string]bool) bool {
-	lang := loadCommandReachTables()
-	if lang == nil || !held["command"] {
+	lang, err := loadCommandReachTables()
+	return err == nil && lang.Reachable(name, held)
+}
+
+// Reachable reports CommandLanguageReachable over these tables.
+func (t *CommandReach) Reachable(name string, held map[string]bool) bool {
+	if !held["command"] {
 		return false
 	}
-	forms, ok := lang.retired[name]
+	forms, ok := t.retired[name]
 	if !ok {
 		switch {
-		case lang.commands[name]:
+		case t.commands[name]:
 			forms = []string{name}
-		case lang.formTool[name] != "":
+		case t.formTool[name] != "":
 			forms = []string{name}
-		case lang.aliasForm[name] != "":
-			forms = []string{lang.aliasForm[name]}
+		case t.aliasForm[name] != "":
+			forms = []string{t.aliasForm[name]}
 		default:
 			return false
 		}
 	}
 	allowed := heldCommandEffects(held)
 	for _, form := range forms {
-		if tool := lang.formTool[form]; tool != "" && !held[tool] {
+		if tool := t.formTool[form]; tool != "" && !held[tool] {
 			continue
 		}
-		if form == lang.externalForm && !held[ReachCommandExternalExecSelector] {
+		if form == t.externalForm && !held[ReachCommandExternalExecSelector] {
 			continue
 		}
-		if lang.formDenied(form, held) {
+		if t.formDenied(form, held) {
 			continue
 		}
-		if spec, found := lang.specs[form]; found && specAllowsEffects(spec, allowed) {
+		if spec, found := t.specs[form]; found && specAllowsEffects(spec, allowed) {
 			return true
 		}
 	}
 	return false
 }
 
-func (t *commandReachTables) formDenied(form string, held map[string]bool) bool {
+func (t *CommandReach) formDenied(form string, held map[string]bool) bool {
 	for _, candidate := range t.identities[form] {
 		if held[ReachCommandDeniedPrefix+candidate] {
 			return true
@@ -230,8 +263,8 @@ func (t *commandReachTables) formDenied(form string, held map[string]bool) bool 
 // DeclaredCommandPrograms returns the command language's declared program
 // names, sorted.
 func DeclaredCommandPrograms() []string {
-	lang := loadCommandReachTables()
-	if lang == nil {
+	lang, err := loadCommandReachTables()
+	if err != nil {
 		return nil
 	}
 	return slices.Sorted(maps.Keys(lang.commands))
@@ -240,16 +273,16 @@ func DeclaredCommandPrograms() []string {
 // IsDeclaredCommandProgram reports whether name is a declared program of the
 // command language.
 func IsDeclaredCommandProgram(name string) bool {
-	lang := loadCommandReachTables()
-	return lang != nil && lang.commands[name]
+	lang, err := loadCommandReachTables()
+	return err == nil && lang.commands[name]
 }
 
 // CommandFormToolOf returns the dual-state tool that gates a command form, or
 // empty when no dual-state tool gates it. A declared command alias reports the
 // gate of its canonical form.
 func CommandFormToolOf(name string) string {
-	lang := loadCommandReachTables()
-	if lang == nil {
+	lang, err := loadCommandReachTables()
+	if err != nil {
 		return ""
 	}
 	if tool := lang.formTool[name]; tool != "" {
@@ -262,8 +295,8 @@ func CommandFormToolOf(name string) string {
 // including declared aliases of those forms, named as backticked invocations in
 // corpus.
 func HyphenatedCommandFormsIn(corpus string) []string {
-	lang := loadCommandReachTables()
-	if lang == nil {
+	lang, err := loadCommandReachTables()
+	if err != nil {
 		return nil
 	}
 	var out []string

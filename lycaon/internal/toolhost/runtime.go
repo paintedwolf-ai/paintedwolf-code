@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/survey"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -61,6 +62,9 @@ type RuntimeConfig struct {
 
 // NewRuntime loads sandbox, profiles, native tools, and constructs the executor chain.
 func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
+	if err := toolcontract.ValidateCommandReach(); err != nil {
+		return nil, err
+	}
 	sandboxCfg, err := sandbox.LoadConfig()
 	if err != nil {
 		return nil, fmt.Errorf("sandbox config: %w", err)

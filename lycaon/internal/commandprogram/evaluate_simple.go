@@ -322,7 +322,7 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 		return err
 	}
 	operation := toolcontract.ExternalLaunchForm()
-	launches := !native || spec.LaunchesExternalProgram()
+	launches := !native || spec.ProgramSelector
 	if native {
 		operation = spec.Name
 	}

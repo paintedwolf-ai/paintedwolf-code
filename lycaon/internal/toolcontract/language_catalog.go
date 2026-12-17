@@ -75,6 +75,9 @@ type CommandSpecification struct {
 	Reuse                ReuseReference      `json:"reuse"`
 	Unsupported          RejectionFixture    `json:"unsupported"`
 	FixtureIDs           []string            `json:"fixture_ids"`
+	// ProgramSelector marks the command whose operands name a program the
+	// host launches confined. External-exec effects alone do not make one.
+	ProgramSelector bool `json:"program_selector,omitempty"`
 	// ModeSelector names a host grammar that selects among Effects; absent,
 	// each mode's declared When conditions select it.
 	ModeSelector   string          `json:"mode_selector,omitempty"`

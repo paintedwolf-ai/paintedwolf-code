@@ -1150,6 +1150,7 @@
     },
     {
       "name": "external",
+      "program_selector": true,
       "operands_end_options": true,
       "aliases": [],
       "family": "process",
