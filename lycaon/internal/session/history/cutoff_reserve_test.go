@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -464,7 +465,7 @@ func TestConstrainedWindowsVariableSizesOversizedAndFinalFit(t *testing.T) {
 
 	t.Run("tighter final fit reports tokens and coordinates with working set", func(t *testing.T) {
 		cfg := compaction.DefaultCompactionConfig()
-		cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 65536, 40000, 20000
+		cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 65536, HardCeilingPct: 61, TargetPct: 31})
 		svc, sqlStore, sess := stableTurnSession(t, cfg)
 		// Seed a small prefix so step 0 fits and consumes the initial state_rebuilt
 		// receipt without triggering a same-step fit cut. A large frame leaves ~7k-8k
@@ -549,7 +550,7 @@ func TestTwoRowAllocationAdvancesEveryTwoRowAppend(t *testing.T) {
 func TestLoadViewHistoryFromSnapshotPreservesAdvanceFlagWithOmissionNotices(t *testing.T) {
 	ctx := context.Background()
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 32768, 24000, 16000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 32768, HardCeilingPct: 73, TargetPct: 49})
 	svc, _, sess := stableTurnSession(t, cfg)
 	body := strings.Repeat("p", 2400)
 

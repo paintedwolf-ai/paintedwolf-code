@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -161,17 +162,18 @@ type attemptFixture struct {
 	scans    *scanCountingStore
 }
 
-func attemptConfig() compaction.CompactionConfig {
+// attemptConfig puts every page under pressure: the whole window is below the
+// cold-start overhead.
+func attemptConfig(t *testing.T) compaction.CompactionConfig {
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.TargetTokens, cfg.KeepRecentMessages, cfg.SessionMinSavingsTokens = 1, 1, 1
+	cfg.KeepRecentMessages, cfg.SessionMinSavingsTokens = 1, 1
 	cfg.ChunkTokenThreshold = 1_000_000
-	cfg.HardCeilingTokens = 2048 // below the cold-start overhead, so every page is under pressure
-	return cfg
+	return limitstest.Budget(t, cfg, limitstest.Window{Tokens: 2048, HardCeilingPct: 100, TargetPct: 1})
 }
 
 func newAttemptFixture(t *testing.T, script ...func() (string, error)) *attemptFixture {
 	t.Helper()
-	cfg := attemptConfig()
+	cfg := attemptConfig(t)
 	svc, sqlStore := newCompactionManager(t, cfg)
 	provider := &scriptedProvider{script: script}
 	svc.SetCompactor(compaction.NewSimpleCompactor(cfg, provider))

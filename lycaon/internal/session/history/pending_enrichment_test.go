@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -125,7 +126,7 @@ func TestPendingEnrichmentDiscretionaryOnceAndOverlappingEpisodes(t *testing.T) 
 func TestPendingEnrichmentAdoptedOnInjectedNecessaryCut(t *testing.T) {
 	ctx := t.Context()
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 65536, 40000, 20000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 65536, HardCeilingPct: 61, TargetPct: 31})
 	svc, sqlStore, sess, canonical := seedEnrichmentFixture(t, cfg)
 
 	// Establish active prefix and spend discretionary budget.
@@ -281,7 +282,7 @@ func (f *failingPromoteCompaction) PromotePendingCompactionEnrichment(ctx contex
 func TestPendingEnrichmentFirstSerializedRequestAtCutAndRollback(t *testing.T) {
 	ctx := t.Context()
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 16384, 6000, 3000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 16384, TriggerPct: 37, HardCeilingPct: 37, TargetPct: 18})
 	svc, sqlStore, sess, canonical := seedEnrichmentFixture(t, cfg)
 
 	// Append enough history so FitRequest will hit a necessary hard-fit cut,
@@ -555,7 +556,7 @@ func TestPendingEnrichmentRestartWithDamagedStageAndRevisionErrorPropagation(t *
 func TestConsistentSnapshotNecessaryCutPromotesPendingEnrichmentAndHoldsReserve(t *testing.T) {
 	ctx := t.Context()
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 65536, 40000, 20000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 65536, HardCeilingPct: 61, TargetPct: 31})
 	svc, sqlStore, sess, canonical := seedEnrichmentFixture(t, cfg)
 
 	// Initial Load establishes both cutoff and continuity state from one

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -20,7 +21,7 @@ import (
 func TestEveryAdoptionPathRecordsItsReason(t *testing.T) {
 	chunkConfig := func() compaction.CompactionConfig {
 		cfg := compaction.DefaultCompactionConfig()
-		cfg.TargetTokens = 200
+		cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TargetPct: 1})
 		cfg.KeepRecentMessages = 1
 		cfg.ChunkTokenThreshold = 300
 		cfg.ChunkMinSavingsTokens = 100
@@ -50,7 +51,7 @@ func TestEveryAdoptionPathRecordsItsReason(t *testing.T) {
 		}, ""},
 		{"background_rows", func(t *testing.T) (*Service, string) {
 			guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-			svc, st, sess := newTurnSession(t, boundaryTestConfig())
+			svc, st, sess := newTurnSession(t, boundaryTestConfig(t))
 			rows := []api.Message{{ID: "opener", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, Content: "Implement feature"}}
 			for i := range 140 {
 				rows = append(rows, turnExchange(i, boundaryBody)...)

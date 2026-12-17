@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -105,7 +106,7 @@ func TestRelevantChangeResumesSuppressedWorkAC_COMP_02(t *testing.T) {
 			testutil.FailErr(t, "publish coverage", f.sqlStore.Compaction.PutCompactionView(t.Context(), f.sess.ID, *view))
 		}},
 		{"relevant configuration", func(t *testing.T, f *attemptFixture) {
-			cfg := attemptConfig()
+			cfg := attemptConfig(t)
 			cfg.MinSavingsPct++
 			f.svc.SetCompactor(compaction.NewSimpleCompactor(cfg, f.provider))
 		}},
@@ -328,8 +329,7 @@ func TestTransientFailureRetriesOnVirtualClockAC_COMP_04(t *testing.T) {
 		f := newAttemptFixture(t, failWith(overloaded(0)))
 		f.seedRejectablePage(t)
 		f.schedule(t)
-		cfg := attemptConfig()
-		cfg.HardCeilingTokens, cfg.TargetTokens = 1_000_000, 100_000
+		cfg := limitstest.Budget(t, attemptConfig(t), limitstest.Window{Tokens: 1 << 21, TriggerPct: 50, HardCeilingPct: 50, TargetPct: 5})
 		f.svc.SetCompactor(compaction.NewSimpleCompactor(cfg, f.provider))
 		f.clock.advance(transientRetryDelays[0])
 		f.settle(t)
@@ -399,7 +399,7 @@ func TestTransientFailureRetriesOnVirtualClockAC_COMP_04(t *testing.T) {
 		testutil.FailErr(t, "load", err)
 		fitted, err := f.svc.FitRequest(t.Context(), sess, history, requestFor(sess, "Standing instructions.", history), feedBudgets{&feedWindow{window: 1 << 20}}, nil)
 		testutil.FailErr(t, "fit during backoff", err)
-		if input, hard := modelcall.EstimateRequestInput(fitted), attemptConfig().HardCeilingTokens; input > hard {
+		if input, hard := modelcall.EstimateRequestInput(fitted), attemptConfig(t).HardCeilingTokens; input > hard {
 			t.Fatalf("input %d exceeds ceiling %d", input, hard)
 		}
 		f.settle(t)

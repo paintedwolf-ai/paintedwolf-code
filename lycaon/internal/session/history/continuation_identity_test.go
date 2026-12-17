@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/limits"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -39,9 +40,7 @@ func (m *countingSynthesisModel) Summarize(ctx context.Context, _, _ string, _ i
 func TestContinuationSurvivesBackgroundPassesAndEnrichesOnce(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.ModelContextWindow = 16000
-	cfg.HardCeilingTokens = 7000
-	cfg.TargetTokens = 6500
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 16000, TriggerPct: 44, HardCeilingPct: 44, TargetPct: 41})
 	cfg.BudgetTriggerPct = 80
 	cfg.KeepRecentMessages = 2
 	cfg.MessageSlice = 16
@@ -268,9 +267,7 @@ func TestReopenDamagedRewrittenViewRepairsOnce(t *testing.T) {
 
 			cfg := compaction.DefaultCompactionConfig()
 			cfg.Enabled = true
-			cfg.ModelContextWindow = 8000
-			cfg.HardCeilingTokens = 4000
-			cfg.TargetTokens = 1200
+			cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 8000, TriggerPct: 50, HardCeilingPct: 50, TargetPct: 15})
 			cfg.KeepRecentMessages = 2
 			cfg.MessageSlice = 4
 

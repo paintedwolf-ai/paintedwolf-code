@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -346,9 +347,7 @@ func fitNextSendWithStandingPrompt(
 func TestValidatedHistoryNextSendDisjointReceiptsAndSummaryScopeOnBreakLedger(t *testing.T) {
 	ctx := t.Context()
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow = 65536
-	cfg.HardCeilingTokens = 32768
-	cfg.TargetTokens = 24000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 65536, TriggerPct: 50, HardCeilingPct: 50, TargetPct: 37})
 	svc, st := newCompactionManager(t, cfg)
 
 	policy := providerprofile.PromptCachePolicy{
@@ -433,9 +432,7 @@ func TestValidatedHistoryNextSendDisjointReceiptsAndSummaryScopeOnBreakLedger(t 
 func TestValidatedHistorySummaryPublicationReceiptNeverWaivesRetainedEdit(t *testing.T) {
 	ctx := t.Context()
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow = 65536
-	cfg.HardCeilingTokens = 32768
-	cfg.TargetTokens = 24000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 65536, TriggerPct: 50, HardCeilingPct: 50, TargetPct: 37})
 	svc, st := newCompactionManager(t, cfg)
 
 	policy := providerprofile.PromptCachePolicy{
@@ -501,9 +498,7 @@ func TestValidatedHistorySummaryPublicationReceiptNeverWaivesRetainedEdit(t *tes
 func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 	ctx := t.Context()
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow = 65536
-	cfg.HardCeilingTokens = 32768
-	cfg.TargetTokens = 24000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 65536, TriggerPct: 50, HardCeilingPct: 50, TargetPct: 37})
 	svc, st := newCompactionManager(t, cfg)
 
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
@@ -770,9 +765,7 @@ func (a *afterSnapshotHookCompaction) ReadHistorySnapshot(ctx context.Context, s
 func TestInterleavedProjectionsAndFailedRenderDoNotRegressOrLeakReceipts(t *testing.T) {
 	ctx := t.Context()
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow = 65536
-	cfg.HardCeilingTokens = 32768
-	cfg.TargetTokens = 24000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 65536, TriggerPct: 50, HardCeilingPct: 50, TargetPct: 37})
 
 	t.Run("older interleaved snapshot never regresses prior or queues stale receipts", func(t *testing.T) {
 		svc, st := newCompactionManager(t, cfg)
@@ -938,9 +931,7 @@ func TestAfterSnapshotEditCannotSpliceOutOfTailIntentOrViewSurvivor(t *testing.T
 	// Tight token budget ensures ord 1 (current intent) and ord 2 (view survivor)
 	// fall outside the bounded tail window while still being needed by projection.
 	tightCfg := compaction.DefaultCompactionConfig()
-	tightCfg.ModelContextWindow = 16384
-	tightCfg.HardCeilingTokens = 800
-	tightCfg.TargetTokens = 600
+	tightCfg = limitstest.Budget(t, tightCfg, limitstest.Window{Tokens: 16384, TriggerPct: 5, HardCeilingPct: 5, TargetPct: 4})
 	svc, st := newCompactionManager(t, tightCfg)
 
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
@@ -1121,9 +1112,7 @@ func TestFullBoundedTailAppendsAndToolPairBoundary(t *testing.T) {
 func TestWideToolExchange30CallsPreservedOrLawfullyOmittedAtWireBoundary(t *testing.T) {
 	ctx := t.Context()
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow = 65536
-	cfg.HardCeilingTokens = 32768
-	cfg.TargetTokens = 24000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 65536, TriggerPct: 50, HardCeilingPct: 50, TargetPct: 37})
 	svc, st := newCompactionManager(t, cfg)
 	reader := st.Compaction.(store.HistorySnapshotReader)
 
@@ -1354,9 +1343,7 @@ func TestDisjointEvictionsAroundRetainedIntentAndConcurrentGapEditOnBreakLedger(
 func TestAllResultsTailUnreachableOpenerOmitsOrphansAndPreservesIntent(t *testing.T) {
 	ctx := t.Context()
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow = 65536
-	cfg.HardCeilingTokens = 32768
-	cfg.TargetTokens = 24000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 65536, TriggerPct: 50, HardCeilingPct: 50, TargetPct: 37})
 	svc, st := newCompactionManager(t, cfg)
 	reader := st.Compaction.(store.HistorySnapshotReader)
 
@@ -1498,9 +1485,7 @@ func TestAllResultsTailUnreachableOpenerOmitsOrphansAndPreservesIntent(t *testin
 func TestLeadingExchangePairCompletenessAndLivePendingCall(t *testing.T) {
 	ctx := t.Context()
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow = 65536
-	cfg.HardCeilingTokens = 32768
-	cfg.TargetTokens = 24000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 65536, TriggerPct: 50, HardCeilingPct: 50, TargetPct: 37})
 	svc, st := newCompactionManager(t, cfg)
 	reader := st.Compaction.(store.HistorySnapshotReader)
 
@@ -1604,9 +1589,7 @@ func TestLeadingExchangePairCompletenessAndLivePendingCall(t *testing.T) {
 func TestBoundedCanonicalCoverageNoticeFollowsOpener(t *testing.T) {
 	ctx := t.Context()
 	tightCfg := compaction.DefaultCompactionConfig()
-	tightCfg.ModelContextWindow = 16384
-	tightCfg.HardCeilingTokens = 800
-	tightCfg.TargetTokens = 600
+	tightCfg = limitstest.Budget(t, tightCfg, limitstest.Window{Tokens: 16384, TriggerPct: 5, HardCeilingPct: 5, TargetPct: 4})
 
 	svc, st := newCompactionManager(t, tightCfg)
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
@@ -1686,9 +1669,7 @@ func TestBoundedCanonicalCoverageNoticeFollowsOpener(t *testing.T) {
 func TestBoundedCanonicalDisjointOmissionGapsAroundRetainedIntent(t *testing.T) {
 	ctx := t.Context()
 	tightCfg := compaction.DefaultCompactionConfig()
-	tightCfg.ModelContextWindow = 16384
-	tightCfg.HardCeilingTokens = 800
-	tightCfg.TargetTokens = 600
+	tightCfg = limitstest.Budget(t, tightCfg, limitstest.Window{Tokens: 16384, TriggerPct: 5, HardCeilingPct: 5, TargetPct: 4})
 
 	t.Run("disjoint omission gaps around retained opener and surviving older intent", func(t *testing.T) {
 		svc, _ := newCompactionManager(t, tightCfg)
@@ -1797,9 +1778,7 @@ func TestOmittedIntervalsInRangeLargeSparseOrdinals(t *testing.T) {
 func TestTruncatedViewExcludesRetainedEvidenceAndPreservesOrder(t *testing.T) {
 	ctx := t.Context()
 	tightCfg := compaction.DefaultCompactionConfig()
-	tightCfg.ModelContextWindow = 16384
-	tightCfg.HardCeilingTokens = 800
-	tightCfg.TargetTokens = 600
+	tightCfg = limitstest.Budget(t, tightCfg, limitstest.Window{Tokens: 16384, TriggerPct: 5, HardCeilingPct: 5, TargetPct: 4})
 
 	svc, st := newCompactionManager(t, tightCfg)
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
@@ -1932,9 +1911,7 @@ func TestOrdinaryRowsWithNoticeIDsAreNeverTreatedAsHostCoverageNotices(t *testin
 func TestForcedRefitWithNoticeLikeCanonicalRowIDMatchesOrdinaryControl(t *testing.T) {
 	ctx := t.Context()
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow = 8192
-	cfg.HardCeilingTokens = 1200
-	cfg.TargetTokens = 900
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 8192, TriggerPct: 15, HardCeilingPct: 15, TargetPct: 11})
 
 	runCase := func(t *testing.T, idA, idB string) ([]int64, []modelcall.HistoryOmissionInterval) {
 		t.Helper()
