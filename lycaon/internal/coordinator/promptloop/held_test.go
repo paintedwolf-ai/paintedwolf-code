@@ -19,6 +19,7 @@ import (
 func heldTestLoop(held *heldcall.Registry) *PromptLoop {
 	return NewPromptLoopForTest(PromptLoopDeps{
 		Tools: ToolsDeps{
+			PolicyCode:     stockPolicyCode,
 			HeldCalls:      held,
 			HeldCallBudget: 20 * time.Millisecond,
 		},

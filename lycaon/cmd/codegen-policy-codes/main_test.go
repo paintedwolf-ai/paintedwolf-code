@@ -15,8 +15,8 @@ import (
 
 func vocabulary(t *testing.T) *policycode.Vocabulary {
 	t.Helper()
-	v, err := policycode.LoadEmbeddedVocabulary()
-	testutil.FailErr(t, "policycode.LoadEmbeddedVocabulary failed", err)
+	v, err := policycode.LoadVocabulary()
+	testutil.FailErr(t, "policycode.LoadVocabulary failed", err)
 	return v
 }
 

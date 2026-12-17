@@ -30,6 +30,7 @@ func TestOutputDeliveryRefusalRetainsExecutionAndEvaluatesOnce(t *testing.T) {
 	pipeline.EnableAnchor(oar.AnchorToolRejected)
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Tools: ToolsDeps{
+			PolicyCode: stockPolicyCode,
 			BlockPlane: &toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(nil, nil)},
 		},
 	})
@@ -75,7 +76,8 @@ func TestOutputDeliveryRefusalRetainsExecutionAndEvaluatesOnce(t *testing.T) {
 func TestOutputSpillRefusalReturnsObservationWithoutClaimingASpill(t *testing.T) {
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Tools: ToolsDeps{
-			DataDir: t.TempDir(),
+			PolicyCode: stockPolicyCode,
+			DataDir:    t.TempDir(),
 		},
 	})
 	content := `{"truncated":true,"value":"` + strings.Repeat("x", 2048) + `"}`

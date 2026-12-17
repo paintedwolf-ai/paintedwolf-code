@@ -77,7 +77,7 @@ func TestWaitVisibilityAtBatchBoundary(t *testing.T) {
 			loop := NewPromptLoopForTest(PromptLoopDeps{
 				Context:    ContextDeps{Tools: reg},
 				Projection: ProjectionDeps{AppendMessages: func(context.Context, string, ...api.Message) error { return nil }},
-				Tools: ToolsDeps{BeforeToolRun: func(_ context.Context, sess *api.Session, history []api.Message, tool string, _ map[string]any) (string, bool, error) {
+				Tools: ToolsDeps{PolicyCode: stockPolicyCode, BeforeToolRun: func(_ context.Context, sess *api.Session, history []api.Message, tool string, _ map[string]any) (string, bool, error) {
 					gc := oar.NewGuardContext()
 					guard.ObserveWaitVisibility(sess, history, tool, true, gc)
 					if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText.String()) {
@@ -224,6 +224,7 @@ func newMidTurnHarness(t *testing.T, surfaceID string) *midTurnHarness {
 				}},
 		},
 		Tools: ToolsDeps{
+			PolicyCode: stockPolicyCode,
 			BeforeToolRun: func(_ context.Context, sess *api.Session, history []api.Message, tool string, _ map[string]any) (string, bool, error) {
 				gc := oar.NewGuardContext()
 				guard.ObserveWaitVisibility(sess, history, tool, surfaceID == publishingSurface, gc)

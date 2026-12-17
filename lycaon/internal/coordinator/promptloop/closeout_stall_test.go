@@ -102,7 +102,7 @@ func TestCloseoutToolRecoveryRetiresBeforeEveryOutcome(t *testing.T) {
 					t.Fatal("tool recovery assembled an old conclusion")
 					return guidance.CoordinatorCompletionReport{}, nil
 				},
-			}, Tools: ToolsDeps{BeforeToolRun: func(context.Context, *api.Session, []api.Message, string, map[string]any) (string, bool, error) {
+			}, Tools: ToolsDeps{PolicyCode: stockPolicyCode, BeforeToolRun: func(context.Context, *api.Session, []api.Message, string, map[string]any) (string, bool, error) {
 				if retained.Active {
 					t.Fatal("admission saw active pin")
 				}

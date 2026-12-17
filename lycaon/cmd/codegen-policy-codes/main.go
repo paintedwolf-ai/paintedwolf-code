@@ -59,7 +59,7 @@ func run(root string, check bool) error {
 	if err != nil {
 		return err
 	}
-	vocabulary, err := policycode.LoadEmbeddedVocabulary()
+	vocabulary, err := policycode.LoadVocabulary()
 	if err != nil {
 		return err
 	}

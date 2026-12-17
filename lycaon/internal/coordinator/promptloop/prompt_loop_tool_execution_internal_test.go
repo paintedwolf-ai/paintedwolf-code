@@ -156,6 +156,7 @@ func TestPromptLoop_ToolMessageContainsSpecProgress(t *testing.T) {
 			DoomLoop: guard,
 		},
 		Tools: ToolsDeps{
+			PolicyCode: stockPolicyCode,
 			EnrichToolOutput: func(_ context.Context, sess *api.Session, tool string, args map[string]any, output string, _ guidance.ToolResultFacts, _ *api.ToolCompletion, _ int) (string, guidance.ToolResultFacts) {
 				enriched := enricher.Enrich(t.Context(), guidance.EnrichInput{
 					SessionID: sess.ID,
@@ -228,6 +229,7 @@ func TestPromptLoop_PhaseGateUnmetJSONSkipsDoomLoopRecord(t *testing.T) {
 			// The banner carries the gate refusal.,
 		},
 		Tools: ToolsDeps{
+			PolicyCode: stockPolicyCode,
 			EnrichToolOutput: func(_ context.Context, _ *api.Session, _ string, _ map[string]any, output string, raised guidance.ToolResultFacts, _ *api.ToolCompletion, _ int) (string, guidance.ToolResultFacts) {
 				return output + "\n\n>>> Tool feedback\nGate blocked\nCode: WORKFLOW_GATE_BLOCKED",
 					raised.WithCode(policycode.WorkflowGateBlocked).WithOutcome(api.ToolResultOutcomeRejected)
@@ -334,6 +336,7 @@ func TestPreExecutorRefusalsUseOneOccurrenceAndOfferedRecovery(t *testing.T) {
 	pipeline.EnableAnchor(oar.AnchorToolRejected)
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Tools: ToolsDeps{
+			PolicyCode: stockPolicyCode,
 			BlockPlane: &toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(nil, nil)},
 		},
 	})
@@ -409,7 +412,7 @@ func TestToolRetiredToContentRefusalSaysWriteText(t *testing.T) {
 	pipeline := oar.NewGuardPipeline(rules, loader, oar.NewCounterStore())
 	pipeline.EnableAnchor(oar.AnchorToolRejected)
 	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Tools: ToolsDeps{BlockPlane: &toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(nil, nil)}},
+		Tools: ToolsDeps{PolicyCode: stockPolicyCode, BlockPlane: &toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(nil, nil)}},
 	})
 	for _, tc := range []struct {
 		name, tool, surfaceID, parent string

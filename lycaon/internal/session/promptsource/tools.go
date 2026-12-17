@@ -102,9 +102,7 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 		return handle, patched, err
 	}
 	deps.RecordSourceRunEvidence = m.Verification.RecordSourceRunEvidence
-	if m.Catalog != nil {
-		deps.PolicyCode = m.Catalog.PolicyCode
-	}
+	deps.PolicyCode = m.Catalog.PolicyCode
 
 	deps.CompactOversizedToolResults = func(ctx context.Context, sessionID string, sess *api.Session) error {
 		if m == nil {

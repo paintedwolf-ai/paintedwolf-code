@@ -114,7 +114,7 @@ type ToolsDeps struct {
 	CommitEvidenceToolResult    func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (handle string, patchedContent string, err error)
 	RecordSourceRunEvidence     func(ctx context.Context, sessionID string, sess *api.Session, toolName string, run tools.SourceRunCapture)
 	// PolicyCode resolves a code carried by identifier against the policy rows
-	// of the session's catalog, including pack and project rows.
+	// of the session's catalog, including pack and project rows. Required.
 	PolicyCode func(ctx context.Context, sessionID, id string) (policycode.Code, bool)
 }
 

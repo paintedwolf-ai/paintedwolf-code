@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -98,7 +99,9 @@ func runTurn(t *testing.T, tr turn) turnResult {
 			LoadedTools:      func(string) map[string]bool { return map[string]bool{} },
 			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
 		},
-		Tools: promptloop.ToolsDeps{Invocations: receipts},
+		Tools: promptloop.ToolsDeps{Invocations: receipts, PolicyCode: func(_ context.Context, _, id string) (policycode.Code, bool) {
+			return policycode.Resolve(id)
+		}},
 		Projection: promptloop.ProjectionDeps{
 			AppendMessages:              func(context.Context, string, ...api.Message) error { return nil },
 			UpdateMessage:               func(context.Context, string, string, api.Message) error { return nil },

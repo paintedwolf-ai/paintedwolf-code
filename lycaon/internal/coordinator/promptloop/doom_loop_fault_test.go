@@ -213,6 +213,7 @@ func TestBatchProgressConsumesInvocationFactsBeforeTranscriptProjection(t *testi
 				}))
 			}
 			loop := NewPromptLoopForTest(PromptLoopDeps{Context: ContextDeps{Tools: registry}, Tools: ToolsDeps{
+				PolicyCode: stockPolicyCode,
 				BeforeToolRun: func(_ context.Context, _ *api.Session, _ []api.Message, name string, _ map[string]any) (string, bool, error) {
 					if tc.refused && name == "edit" {
 						return "", false, guidance.NewRefusal(policycode.ToolArgsInvalid, "Rejected fixture")
