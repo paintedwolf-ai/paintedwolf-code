@@ -29,7 +29,7 @@ var forbiddenCommandEntrypoints = map[string]bool{
 	"ProgramRuntime.Run":                true,
 	"ProgramRuntime.beginProgram":       true,
 	"ProgramRuntime.bindProgramSurface": true,
-	"ProgramRuntime.settleProgram":      true,
+	"settleProgram":                     true,
 	"ProgramDispatcher.Launch":          true,
 	"ProgramDispatcher.Invoke":          true,
 	"ProgramDispatcher.invokeNative":    true,
@@ -217,22 +217,62 @@ func forbiddenRecoveryCallee(fn *types.Func) string {
 		if key == "Registry.StartProgram" {
 			return fmt.Sprintf("background launch entrypoint %s.%s", pkgPath, key)
 		}
-	case internalExecPkg:
-		if key == "PrepareCommand" || key == "StartPrepared" || key == "StartPipelineAsync" || key == "Run" {
-			return fmt.Sprintf("process launch entrypoint %s.%s", pkgPath, key)
-		}
-	case "os/exec":
-		if key == "Command" || key == "CommandContext" || key == "Cmd.Start" || key == "Cmd.Run" || key == "Cmd.Output" || key == "Cmd.CombinedOutput" {
-			return fmt.Sprintf("os/exec process launch %s", key)
-		}
-	case "os":
-		if key == "StartProcess" {
-			return "os.StartProcess"
-		}
-	case "syscall", "golang.org/x/sys/unix":
-		if key == "ForkExec" || key == "StartProcess" || key == "Exec" {
-			return fmt.Sprintf("%s.%s", pkgPath, key)
-		}
+	}
+	if launchesProcess(fn) {
+		return fmt.Sprintf("%s process launch %s", pkgPath, key)
 	}
 	return ""
+}
+
+// launchesProcess reports a function that builds or starts a process: any
+// os/exec function or Cmd method, or an internal/exec function that takes a
+// prepared Cmd or the launch authority every typed start carries. Low-level
+// os and syscall starts are refused outright by process-launches-use-the-typed-door.
+func launchesProcess(fn *types.Func) bool {
+	sig, ok := fn.Type().(*types.Signature)
+	if !ok {
+		return false
+	}
+	switch fn.Pkg().Path() {
+	case "os/exec":
+		return sig.Recv() != nil && isNamed(sig.Recv().Type(), "os/exec", "Cmd") || tupleHas(sig.Results(), isExecCmd)
+	case internalExecPkg:
+		return tupleHas(sig.Params(), func(t types.Type) bool { return isExecCmd(t) || carriesLaunchPlan(t) })
+	}
+	return false
+}
+
+func tupleHas(tuple *types.Tuple, match func(types.Type) bool) bool {
+	for i := range tuple.Len() {
+		if match(tuple.At(i).Type()) {
+			return true
+		}
+	}
+	return false
+}
+
+func isExecCmd(t types.Type) bool { return isNamed(t, "os/exec", "Cmd") }
+
+func carriesLaunchPlan(t types.Type) bool {
+	if isNamed(t, internalExecPkg, "LaunchPlan") {
+		return true
+	}
+	st, ok := t.Underlying().(*types.Struct)
+	if !ok {
+		return false
+	}
+	for i := range st.NumFields() {
+		if isNamed(st.Field(i).Type(), internalExecPkg, "LaunchPlan") {
+			return true
+		}
+	}
+	return false
+}
+
+func isNamed(t types.Type, pkgPath, name string) bool {
+	if ptr, ok := t.(*types.Pointer); ok {
+		t = ptr.Elem()
+	}
+	named, ok := t.(*types.Named)
+	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == pkgPath && named.Obj().Name() == name
 }
