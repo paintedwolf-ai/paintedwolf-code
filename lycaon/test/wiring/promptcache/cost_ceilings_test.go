@@ -857,25 +857,7 @@ func TestReferenceAccountingSQLiteLedgerAndSummaryParity(t *testing.T) {
 		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect sample.go with command.")
 		testutil.FailErr(t, "submit prompt", err)
 
-		settled := false
-		deadline := time.Now().Add(20 * time.Second)
-		for time.Now().Before(deadline) {
-			msgs, lErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
-			testutil.FailErr(t, "get transcript", lErr)
-			for _, m := range msgs {
-				if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, "LEDGER_PARITY_DONE") {
-					settled = true
-					break
-				}
-			}
-			if settled {
-				break
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
-		if !settled {
-			t.Fatal("ledger parity workload did not settle")
-		}
+		awaitSessionSettled(t, ctx, h, sess.ID, "LEDGER_PARITY_DONE", nil)
 
 		// Await actual ledger settlement for every captured call ID via the harness DB handle.
 		type ledgerRowWithScope struct {
@@ -909,25 +891,24 @@ func TestReferenceAccountingSQLiteLedgerAndSummaryParity(t *testing.T) {
 
 		var ledgerByID map[string]ledgerRowWithScope
 		var snap []observedLedgerCall
-		settleDeadline := time.Now().Add(10 * time.Second)
-		for time.Now().Before(settleDeadline) {
+		testutil.WaitFor(t, "ledger rows reported for every captured call", func() bool {
+			if err := ctx.Err(); err != nil {
+				t.Fatalf("ledger rows not reported for captured calls %+v: %v", snap, err)
+			}
 			mu.Lock()
 			snap = append([]observedLedgerCall(nil), observedCalls...)
 			mu.Unlock()
 			ledgerByID = queryLedgerByID()
-			allSettled := len(snap) >= 2
+			if len(snap) < 2 {
+				return false
+			}
 			for _, c := range snap {
-				entry, ok := ledgerByID[c.rawCallID]
-				if !ok || entry.receipt.Status != "reported" {
-					allSettled = false
-					break
+				if entry, ok := ledgerByID[c.rawCallID]; !ok || entry.receipt.Status != "reported" {
+					return false
 				}
 			}
-			if allSettled {
-				break
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
+			return true
+		})
 
 		// Independent differentiated tariff matching the published LiteLLM fixture rates.
 		diffTariff, err := ParseIndependentTariffRates("0.003", "0.00375", "0.006", "0.0003", "0.015")
@@ -1892,25 +1873,7 @@ func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 		t.Fatalf("timed out waiting for grouped prompt to finish: %v", ctx.Err())
 	}
 
-	settled := false
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
-		msgs, lErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
-		testutil.FailErr(t, "get transcript", lErr)
-		for _, m := range msgs {
-			if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, "GROUPED_PARITY_DONE") {
-				settled = true
-				break
-			}
-		}
-		if settled {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if !settled {
-		t.Fatal("grouped parity workload did not settle after 429 retry")
-	}
+	awaitSessionSettled(t, ctx, h, sess.ID, "GROUPED_PARITY_DONE", nil)
 
 	queryLedgerByID := func() map[string]groupedLedgerRow {
 		rows, qErr := h.DB.QueryContext(ctx, `
@@ -1939,36 +1902,33 @@ func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 
 	var ledgerByID map[string]groupedLedgerRow
 	var snap []observedGroupedAttempt
-	settleDeadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(settleDeadline) {
+	testutil.WaitFor(t, "ledger rows reported for every billed attempt", func() bool {
+		if err := ctx.Err(); err != nil {
+			t.Fatalf("ledger rows not reported for attempts %+v: %v", snap, err)
+		}
 		snap = snapshotAttempts()
 		ledgerByID = queryLedgerByID()
-		allSettled := len(snap) >= 4
+		if len(snap) < 4 {
+			return false
+		}
 		for _, a := range snap {
 			if a.usageClass == AttemptUsageUncertainMissing {
-				allSettled = false
-				break
+				return false
 			}
 			if a.usageClass != AttemptUsageKnownBilled {
 				continue
 			}
-			entry, exists := ledgerByID[a.rawCallID]
-			if !exists || entry.receipt.Status != "reported" {
-				allSettled = false
-				break
+			if entry, exists := ledgerByID[a.rawCallID]; !exists || entry.receipt.Status != "reported" {
+				return false
 			}
 		}
 		for _, entry := range ledgerByID {
 			if entry.receipt.Status != "reported" {
-				allSettled = false
-				break
+				return false
 			}
 		}
-		if allSettled {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+		return true
+	})
 
 	diffTariff, err := ParseIndependentTariffRates("0.003", "0.00375", "0.006", "0.0003", "0.015")
 	testutil.FailErr(t, "parse differentiated tariff", err)

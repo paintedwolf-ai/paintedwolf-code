@@ -828,11 +828,9 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		// via WithDecider), and 40 calls (Ask) for review_short.
 		isImpl := workload == "implementation_long"
 		totalCalls := 40
-		maxWait := 90 * time.Second
 		ctxTimeout := 120 * time.Second
 		if isImpl {
 			totalCalls = 300
-			maxWait = 7 * time.Minute
 			ctxTimeout = 8 * time.Minute
 		}
 		readTurns := totalCalls - 3 // reads (+ mutating write & progress close on impl) + 2-step recall + final answer
@@ -1020,7 +1018,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		_, submitErr := h.Sessions.Manager.Submissions.Prompt(runCtx, sess.ID, promptText)
 		testutil.FailErr(t, "submit prompt", submitErr)
 
-		msgs := waitForAssistantTextWithProgress(t, ctx, h, sess.ID, fmt.Sprintf("H48 %s/%s complete", workload, winSpec.ID), maxWait, 30*time.Second, progressFn)
+		msgs := awaitSessionSettled(t, ctx, h, sess.ID, fmt.Sprintf("H48 %s/%s complete", workload, winSpec.ID), progressFn)
 		pairedRec.EndBoot1()
 
 		mu.Lock()
@@ -1495,7 +1493,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		for i, dErr := range drainErrs {
 			testutil.FailErr(t, fmt.Sprintf("DrainPendingWorkerJobs[%d]", i), dErr)
 		}
-		waitForAssistantText(t, ctx, h, sess.ID, "H48 worker fanout complete", 30*time.Second)
+		awaitSessionSettled(t, ctx, h, sess.ID, "H48 worker fanout complete", nil)
 		// After a host wake turn settles cleanly, OnTurnComplete parks in
 		// awaiting-user sleep (SleepMoverUser, wait_lifecycle.go:161-173) and sets
 		// SessionStatusIdle. Verify the full idle-gate quiescence contract
@@ -1762,7 +1760,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			observeBoot(t, ctx, h1, sessID, pairedRec, ledger)
 			_, submitErr := h1.Sessions.Manager.Submissions.Prompt(ctx, sessID, host48FirstPrompt(workload))
 			testutil.FailErr(t, "submit boot1 prompt", submitErr)
-			waitForAssistantTextWithProgress(t, ctx, h1, sessID, "H48 boot1 checkpoint at call 150 persisted", 3*time.Minute, 30*time.Second, progressFn)
+			awaitSessionSettled(t, ctx, h1, sessID, "H48 boot1 checkpoint at call 150 persisted", progressFn)
 			bootsCompleted++
 		})
 		if bootsCompleted != 1 || sessID == "" {
@@ -1780,10 +1778,9 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		verifySessionAndPlannerBinding(t, ctx, h2, sessID, c2, winSpec.WindowSource)
 		observeBoot(t, ctx, h2, sessID, pairedRec, ledger)
 		_, boot2Prompt := host48RestartBoot2CheckpointAndPrompt()
-		submitPromptWithProgressWatchdog(t, ctx, h2, sessID,
-			boot2Prompt,
-			30*time.Second, progressFn)
-		msgs := waitForAssistantTextWithProgress(t, ctx, h2, sessID, "H48 post-restart 300-call session complete", 3*time.Minute, 30*time.Second, progressFn)
+		_, submitErr := h2.Sessions.Manager.Submissions.Prompt(ctx, sessID, boot2Prompt)
+		testutil.FailErr(t, "submit boot2 prompt", submitErr)
+		msgs := awaitSessionSettled(t, ctx, h2, sessID, "H48 post-restart 300-call session complete", progressFn)
 		pairedRec.EndBoot2()
 		bootsCompleted++
 

@@ -221,7 +221,7 @@ func verifyRealHostWideBatchSettlement(t *testing.T, wideCount int) {
 	defer cancel()
 	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Read all 8 modules in one parallel batch.")
 	testutil.FailErr(t, "submit prompt", err)
-	waitForAssistantTextWithProgress(t, ctx, h, sess.ID, "WIDE_BATCH_8_SETTLED", 20*time.Second, 10*time.Second, func() int {
+	awaitSessionSettled(t, ctx, h, sess.ID, "WIDE_BATCH_8_SETTLED", func() int {
 		mu.Lock()
 		defer mu.Unlock()
 		return coordTurns
