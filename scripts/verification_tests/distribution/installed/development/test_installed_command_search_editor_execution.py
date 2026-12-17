@@ -1,5 +1,8 @@
 """Check the installed editor diagnostic against synthetic checkout and capture records."""
+import base64
 import contextlib
+import hashlib
+import os
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -25,20 +28,24 @@ class EditorEvidence(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.executescript("""
             create table project_roots (id,project_id,path);
-            create table editor_documents (root_id,project_id,path,dirty,diverged,revision,draft,base_content);
+            create table editor_documents (root_id,project_id,path,dirty,diverged,revision,draft,base_content,base_sha256);
         """)
         self.db.execute("insert into project_roots values (?,?,?)", (root_id, self.project, str(self.turn.workspace)))
-        self.db.execute("insert into editor_documents values (?,?,?,1,0,9,?,?)",
-                        (root_id, self.project, self.fixture.target_rel, self.draft, self.source))
+        # The product seals draft and base text at rest; only base_sha256 stays plaintext.
+        sealed = lambda: "pw-editor-v1:" + base64.b64encode(os.urandom(48)).decode().rstrip("=")
+        self.db.execute("insert into editor_documents values (?,?,?,1,0,9,?,?,?)",
+                        (root_id, self.project, self.fixture.target_rel, sealed(), sealed(),
+                         hashlib.sha256(self.source.encode()).hexdigest()))
         self.enterContext(patch.object(editor, "_database", side_effect=lambda app: contextlib.nullcontext(self.db)))
 
-    def test_confirmation_binds_root_project_draft_and_base(self):
+    def test_confirmation_binds_root_project_dirty_state_and_unchanged_base(self):
         def verify():
-            return editor._confirm(self.turn, self.source, self.draft)
+            return editor._confirm(self.turn, self.source)
         self.assertEqual(verify(), 9)
-        for column in ("project_id", "path", "root_id", "dirty", "diverged", "base_content", "draft"):
+        for column, value in (("project_id", "'other'"), ("path", "'other'"), ("root_id", "'other'"), ("dirty", "0"),
+                              ("diverged", "1"), ("base_sha256", "'other'"), ("revision", "null")):
             self.db.execute("savepoint original")
-            self.db.execute("update editor_documents set " + column + "='other'")
+            self.db.execute("update editor_documents set " + column + "=" + value)
             self.assertIsNone(verify())
             self.db.execute("rollback to original")
         self.db.execute("insert into editor_documents select * from editor_documents")
@@ -50,19 +57,35 @@ class EditorEvidence(unittest.TestCase):
 
     def test_unconfirmed_draft_retains_the_observed_row_facts(self):
         observed = {}
-        self.db.execute("update editor_documents set draft=?, revision=null", (self.draft + "\n",))
-        self.assertIsNone(editor._confirm(self.turn, self.source, self.draft, observed))
-        self.assertEqual(observed, {"rows": 1, "expected_draft_length": len(self.draft), "dirty": 1, "diverged": 0,
-                                    "revision_present": False, "draft_matches": 0, "base_matches": 1,
-                                    "draft_length": len(self.draft) + 1})
+        self.db.execute("update editor_documents set revision=null")
+        self.assertIsNone(editor._confirm(self.turn, self.source, observed))
+        self.assertEqual(observed, {"rows": 1, "dirty": 1, "diverged": 0, "revision_present": False, "base_matches": 1})
         self.db.execute("delete from editor_documents")
-        self.assertIsNone(editor._confirm(self.turn, self.source, self.draft, observed))
-        self.assertEqual(observed, {"rows": 0, "expected_draft_length": len(self.draft)})
+        self.assertIsNone(editor._confirm(self.turn, self.source, observed))
+        self.assertEqual(observed, {"rows": 0})
+
+    def test_editor_text_must_be_the_exact_draft(self):
+        def observe(value, count=None):
+            text = SimpleNamespace(characterCount=len(value) if count is None else count,
+                                   getText=lambda start, end: value[start:end])
+            ui = SimpleNamespace(app=object(), find=lambda role, name: SimpleNamespace(queryText=lambda: text))
+            observed = {}
+            return editor._editor_text(ui, 1, "editor", self.draft, observed), observed
+        self.assertEqual(observe(self.draft), (True, {"editor_text_length": len(self.draft),
+                                                     "expected_draft_length": len(self.draft),
+                                                     "editor_text_matches": True}))
+        self.assertTrue(observe(self.draft.removesuffix("\n"))[0])
+        for value in (self.source, self.draft + "\n", self.draft.replace("202", "203"), self.draft[:-2], ""):
+            self.assertFalse(observe(value)[0])
+        matches, observed = observe(self.draft, count="unreadable")
+        self.assertFalse(matches)
+        self.assertIsNone(observed["editor_text_length"])
 
     def test_delegation_refusals_are_retained_with_their_reason(self):
         provider = worker.Delegation()
         provider.delegating = True
-        request = {"model": worker.MODEL, "tools": [{"function": {"name": "command"}}],
+        request = {"model": worker.MODEL, "tools": [{"function": {"name": "command"}},
+                                                     {"function": {"name": worker.WORKER_REPORT_TOOL}}],
                    "messages": [{"role": "user", "content": worker.GOAL},
                                 {"role": "assistant", "tool_calls": [{"function": {
                                     "name": "command", "arguments": '{"command": "pwd"}'}}]}]}
@@ -102,6 +125,8 @@ class EditorEvidence(unittest.TestCase):
                     field = SimpleNamespace(name=f"Contents of {fixture.LINKED_TARGET_REL}", getRole=lambda: 42,
                                             getState=lambda: SimpleNamespace(contains=lambda state: True))
                     owned.descendants.return_value = [field]
+                    owned.find.return_value.queryText.return_value = SimpleNamespace(
+                        characterCount=len(self.draft), getText=lambda start, end: self.draft[start:end])
                 by_command = dict(zip(worker.COMMANDS[1:], values))
                 requested = []
                 def call(name, args):

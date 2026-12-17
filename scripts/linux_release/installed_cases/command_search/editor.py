@@ -1,6 +1,7 @@
 """Observe only the disposable linked checkout through the installed GUI."""
 from __future__ import annotations
 
+import hashlib
 import shutil
 import subprocess
 import time
@@ -91,29 +92,50 @@ def crossbar_control(app, evidence):
         evidence["crossbar_closed_after"] = True
 
 
-def _confirm(turn, original, draft, observed=None):
-    """Return the exact dirty draft revision; record the row facts seen when given a dict."""
+def _confirm(turn, original, observed=None):
+    """Return the dirty revision whose saved base is the unchanged file; record the row facts seen.
+
+    The product seals draft and base text at rest, so only its plaintext row facts are read here.
+    """
     path = turn.workspace / LINKED_TARGET_REL
     if path.is_symlink() or path.read_bytes() != original.encode():
         raise CaseFailed("file changed on disk during the unsaved edit")
+    base_sha256 = hashlib.sha256(original.encode()).hexdigest()
     with _database(turn.app) as db:
         found = rows(db.execute("""
-            SELECT d.dirty, d.diverged, d.revision, d.draft=?, d.base_content=?, length(d.draft)
+            SELECT d.dirty, d.diverged, d.revision, d.base_sha256=?
             FROM editor_documents d JOIN project_roots r ON r.id=d.root_id AND r.project_id=d.project_id
             WHERE d.project_id=? AND r.path=? AND d.path=? LIMIT 2
-        """, (draft, original, identifier(turn.observations["project_id"]), str(turn.workspace), LINKED_TARGET_REL)))
+        """, (base_sha256, identifier(turn.observations["project_id"]), str(turn.workspace), LINKED_TARGET_REL)))
     if observed is not None:
         observed.clear()
-        observed.update(rows=len(found), expected_draft_length=len(draft))
+        observed.update(rows=len(found))
         if len(found) == 1:
-            dirty, diverged, revision, draft_matches, base_matches, length = found[0]
+            dirty, diverged, revision, base_matches = found[0]
             observed.update(dirty=dirty, diverged=diverged, revision_present=revision is not None,
-                            draft_matches=draft_matches, base_matches=base_matches, draft_length=length)
+                            base_matches=base_matches)
     if len(found) > 1:
         raise CaseFailed("ambiguous editor document for the fixture")
-    if found and found[0][0:2] == (1, 0) and found[0][3:5] == (1, 1):
+    if found and found[0][0:2] == (1, 0) and found[0][2] is not None and found[0][3] == 1:
         return found[0][2]
     return None
+
+
+def _editor_text(ui, role, name, draft, observed):
+    """Whether the owned editor's accessible text is exactly the draft."""
+    try:
+        text = ui.find(role, name).queryText()
+        count = text.characterCount
+        value = text.getText(0, count) if type(count) is int and 0 <= count <= 65536 else None
+    except Exception as error:
+        if not retry_inventory(ui.app, error):
+            raise
+        value = None
+    observed.update(editor_text_length=None if value is None else len(value), expected_draft_length=len(draft))
+    # A line editor may expose its trailing empty line without the final newline.
+    matches = value is not None and (value == draft or (draft.endswith("\n") and value + "\n" == draft))
+    observed["editor_text_matches"] = matches
+    return matches
 
 
 def _editor_role(ui, name):
@@ -151,12 +173,14 @@ def _edit(turn, original, draft, evidence):
         evidence["stage"] = "draft_confirmation"
         deadline = time.monotonic() + 30
         observed = evidence["draft_row"] = {}
-        while (revision := _confirm(turn, original, draft, observed)) is None:
+        while True:
+            revision = _confirm(turn, original, observed)
+            if revision is not None and _editor_text(ui, role, name, draft, observed):
+                break
             if time.monotonic() >= deadline:
                 raise CaseUnavailable("unable to observe the exact dirty editor draft")
             turn.app.require_running()
             time.sleep(0.1)
-        ui.find(role, name)
         evidence.update(dirty_draft_revision=revision, editor_visible=True)
         visible = [node for _, window in ui.windows() for node in ui.descendants(window)
                    if node.getRole() == ui.api.ROLE_PUSH_BUTTON and node.name == "Back to chat" and ui.visible(node)]
@@ -181,7 +205,7 @@ def inspect_checkout(turn, provider, call, evidence, *, edit):
     evidence["coordinator_search"] = True
     if edit:
         drive_worker(turn, provider, evidence, edit=True)
-        if _confirm(turn, original, draft) != evidence["dirty_draft_revision"]:
+        if _confirm(turn, original) != evidence["dirty_draft_revision"]:
             raise CaseFailed("editor or on-disk version changed during the searches")
         evidence["dirty_revision_preserved"] = True
     evidence["stage"] = "crossbar_control"

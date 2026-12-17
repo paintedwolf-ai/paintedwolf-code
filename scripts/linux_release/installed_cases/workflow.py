@@ -9,6 +9,8 @@ import uuid
 from .provider import MODEL
 from .records import CaseUnavailable
 
+PROMPT_PREFIX = 'Run the installed qualification fixture using these tools: '
+
 
 def accepted(app, method: str, path: str, payload, statuses: set[int]) -> dict:
     response = app.request(method, path, payload)
@@ -88,7 +90,7 @@ class ToolTurn:
         if not 1 <= len(names) <= 16 or any(not isinstance(name, str) or
                 re.fullmatch(r'[a-z][a-z0-9_]{0,63}', name) is None for name in names):
             raise ValueError('installed fixture task requires bounded exact tool identifiers')
-        task = 'Run the installed qualification fixture using these tools: ' + ', '.join(names) + '.'
+        task = PROMPT_PREFIX + ', '.join(names) + '.'
         accepted(self.app, 'POST', f'/v1/sessions/{self.session_id}/prompts', {
             'operation_id': str(uuid.uuid4()), 'text': task}, {202})
 

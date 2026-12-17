@@ -22,6 +22,7 @@ from .profile_observer import (
     sessions_for_project,
 )
 from .records import CaseFailed, CaseUnavailable
+from .workflow import PROMPT_PREFIX
 
 ONBOARDING_MODEL_DISMISS = ('Continue without a local model', 'Continue without configuring a model')
 ONBOARDING_STEPS = ('Continue', 'Get started')
@@ -621,7 +622,7 @@ class GuiToolTurn:
     def submit(self):
         self._record_provider_obs_start()
         names = [call.get('name') for call in self.provider.calls]
-        task = 'Run the installed qualification fixture using these tools: ' + ', '.join(names) + '.'
+        task = PROMPT_PREFIX + ', '.join(names) + '.'
         with DesktopUI(self.app) as ui:
             fields = {'What would you like to work on?', 'Message…', 'Message', 'Ask anything', 'Chat input', 'Ask anything…'}
             deadline = time.monotonic() + 25

@@ -8,6 +8,7 @@ import uuid
 from ..profile_observer import fixture_call_ids, invocations
 from ..provider import MODEL
 from ..records import CaseFailed, CaseUnavailable
+from ..workflow import PROMPT_PREFIX
 from .fixture import (
     LINKED_TARGET_MARKER, LINKED_TARGET_REL, LINKED_TARGET_SYMBOL, PRIMARY_DECOY_SYMBOL, path_evidence,
     SequentialProviderFixture, UNSAVED_DRAFT_SYMBOL, extract_observed_path, inspect_receipt, verify_path_absent,
@@ -27,6 +28,10 @@ COMMANDS = [
     f"nl -ba {LINKED_TARGET_REL}",
     "readtags --project-tags -e -n -p SearchSource",
     f"sed -n '4p' {LINKED_TARGET_REL}",
+]
+WORKER_REPORT_TOOL = "complete_leg"
+WORKER_PLAN = [("command", {"command": c}) for c in COMMANDS] + [
+    (WORKER_REPORT_TOOL, {"leg_status": "complete", "brief": "Linked checkout path and declaration line verified."}),
 ]
 
 
@@ -52,9 +57,16 @@ class Delegation(SequentialProviderFixture):
         if request.get("model") != MODEL:
             raise ValueError("unexpected delegation provider model")
         messages = request["messages"]
-        start = max(i for i, m in enumerate(messages) if m.get("role") == "user")
-        worker = GOAL in str(messages[start].get("content", ""))
-        sequence = [("command", {"command": c}) for c in COMMANDS] if worker else PARENT
+        available = {t["function"]["name"] for t in request["tools"]}
+        # The host offers the leg report only to worker children. Host notices also arrive as
+        # user messages, so each plan is anchored on its own opening prompt, never the latest one.
+        worker = WORKER_REPORT_TOOL in available
+        users = [i for i, m in enumerate(messages) if m.get("role") == "user"
+                 and (worker or str(m.get("content", "")).startswith(PROMPT_PREFIX))]
+        if not users:
+            raise ValueError("delegation request has no fixture prompt")
+        start = users[0] if worker else users[-1]
+        sequence = WORKER_PLAN if worker else PARENT
         completed = []
         for m in messages[start+1:]:
             if m["role"] == "assistant":
@@ -64,7 +76,6 @@ class Delegation(SequentialProviderFixture):
                         completed.append((fn["name"], json.loads(fn["arguments"])))
         if sequence[:len(completed)] != completed:
             raise ValueError("unexpected worker or coordinator call sequence")
-        available = {t["function"]["name"] for t in request["tools"]}
         message = {"role": "assistant", "content": "Linked checkout inspection complete."}
         if len(completed) < len(sequence):
             name, args = sequence[len(completed)]

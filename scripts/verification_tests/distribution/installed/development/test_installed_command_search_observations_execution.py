@@ -140,23 +140,32 @@ class DelegationControls(unittest.TestCase):
         deferred = fixture.completion(request("request_tools"))
         self.assertEqual(deferred["choices"][0]["message"]["tool_calls"][0]["function"]["name"], "request_tools")
         fixture.delegating = True
-        for sequence, text in [(worker.PARENT, "inspect"),
-                               ([("command", {"command": command}) for command in worker.COMMANDS], worker.GOAL)]:
-            req = request("command", "task", "update_progress", text=text)
-            for name, args in sequence:
+        notice = {"role": "user", "content": "A host notice arrived."}
+        for sequence, tools, text in [
+                (worker.PARENT, ("command", "task", "update_progress"), worker.PROMPT_PREFIX + "task."),
+                (worker.WORKER_PLAN, ("command", worker.WORKER_REPORT_TOOL), worker.GOAL)]:
+            req = request(*tools, text=text)
+            for index, (name, args) in enumerate(sequence):
                 emitted = fixture.completion(req)["choices"][0]["message"]
                 fn = emitted["tool_calls"][0]["function"]
                 self.assertEqual((fn["name"], json.loads(fn["arguments"])), (name, args))
                 req["messages"].append(emitted)
+                if index == 0:
+                    req["messages"].append(notice)
+            self.assertEqual(fixture.completion(req)["choices"][0]["finish_reason"], "stop")
+            req["messages"].append(notice)
             self.assertEqual(fixture.completion(req)["choices"][0]["finish_reason"], "stop")
             req["messages"][1]["tool_calls"][0]["function"]["name"] = "foreign"
             with self.assertRaises(ValueError):
                 fixture.completion(req)
+        with self.assertRaises(ValueError):
+            fixture.completion(request("command", "task", text="A host notice arrived."))
         with self.assertRaises(CaseUnavailable):
-            fixture.completion(request("read"))
+            fixture.completion(request("read", text=worker.PROMPT_PREFIX + "task."))
         with self.assertRaises(ValueError):
             fixture.completion(dict(request("task"), model="wrong"))
-        self.assertEqual(fixture.completion(request("request_tools"))["choices"][0]["finish_reason"], "tool_calls")
+        prompted = request("request_tools", text=worker.PROMPT_PREFIX + "task.")
+        self.assertEqual(fixture.completion(prompted)["choices"][0]["finish_reason"], "tool_calls")
 
 
 class InteractiveControls(unittest.TestCase):
