@@ -30,6 +30,7 @@ func (i *unavailableCredentialIndex) Await(_ context.Context, wait tools.Credent
 	return i.failure
 }
 func (*unavailableCredentialIndex) ForgetProject(context.Context, string) error { return nil }
+func (*unavailableCredentialIndex) RetryCoverage(string)                        {}
 func (*unavailableCredentialIndex) Delivered(context.Context, tools.CredentialFileRead) error {
 	return nil
 }
