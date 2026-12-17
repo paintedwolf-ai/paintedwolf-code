@@ -50,7 +50,7 @@ func enrichNativeEffectRejection(ctx context.Context, surface ProgramSurface, ef
 		sessMode, sessOK := hostctx.RoundMode(ctx, tc.Identity.SessionID)
 		if (chatOK && chatMode == api.SessionModeAgent) || (sessOK && sessMode == api.SessionModeAgent) {
 			rejected.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
-			rejected.Data["mode_denied"] = true
+			rejected.Data[commandsurface.RejectModeDenied] = true
 		}
 	}
 	if tc.Identity.ParentSessionID != "" {

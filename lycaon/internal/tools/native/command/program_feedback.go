@@ -170,7 +170,7 @@ func annotateAskModeReject(ctx context.Context, run *programRun, reject *toolrej
 	}
 	if sess, sessErr := run.sessions.Get(ctx, sessionID); sessErr == nil && sess != nil && sess.Mode == api.SessionModeAgent {
 		reject.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
-		reject.Data["mode_denied"] = true
+		reject.Data[commandsurface.RejectModeDenied] = true
 	}
 }
 

@@ -166,6 +166,9 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 	}
 	code := tr.Code
 	gc.ObservedRejectCode = code
+	if denied, _ := tr.Data[commandsurface.RejectModeDenied].(bool); denied {
+		gc.Rejection.ModeDenied = true
+	}
 	if code == policycode.FindingUngrounded && tr.FindingBreakerBlocked {
 		gc.Grounding.GroundingEscalated = true
 	}
