@@ -329,10 +329,7 @@ func verifyDeclFilesAdmittedTx(
 	pathAllowed func(string, Scope) bool,
 ) (bool, error) {
 	var issueCount int64
-	if err := tx.QueryRowContext(
-		ctx,
-		"SELECT COUNT(*) FROM decl_files INDEXED BY decl_files_issues WHERE state IN ("+issueStateList+")",
-	).Scan(&issueCount); err != nil {
+	if err := tx.QueryRowContext(ctx, countFileIssuesSQL).Scan(&issueCount); err != nil {
 		return false, err
 	}
 	if issueCount > 0 {

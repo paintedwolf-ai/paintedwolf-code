@@ -24,6 +24,10 @@ var (
 	declarationStates = []DeclarationState{DeclarationStateComplete, DeclarationStateEmpty, DeclarationStateError, DeclarationStateOversized}
 	issueStates       = []DeclarationState{DeclarationStateError, DeclarationStateOversized}
 	issueStateList    = sqlStateList(issueStates)
+
+	// The issue queries read through the partial decl_files_issues index.
+	selectFileIssuesSQL = "SELECT path, state, error_msg FROM decl_files INDEXED BY decl_files_issues WHERE state IN (" + issueStateList + ") ORDER BY path"
+	countFileIssuesSQL  = "SELECT COUNT(*) FROM decl_files INDEXED BY decl_files_issues WHERE state IN (" + issueStateList + ")"
 )
 
 // sqlStateList renders states as a SQL literal list such as 'error','oversized'.
@@ -396,8 +400,7 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 // decl_files_issues index (0 rows on a healthy repository), avoiding an O(N)
 // full decl_files load on the warm selective fast path.
 func loadFileIssues(ctx context.Context, db *sql.DB) ([]fileIssue, error) {
-	rows, err := db.QueryContext(ctx,
-		"SELECT path, state, error_msg FROM decl_files INDEXED BY decl_files_issues WHERE state IN ("+issueStateList+") ORDER BY path")
+	rows, err := db.QueryContext(ctx, selectFileIssuesSQL)
 	if err != nil {
 		return nil, err
 	}
