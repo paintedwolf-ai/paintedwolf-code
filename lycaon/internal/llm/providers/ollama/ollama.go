@@ -312,8 +312,7 @@ func (p *Provider) post(ctx context.Context, client *http.Client, payload Reques
 	if client == nil {
 		client = providerhttp.RequestClient()
 	}
-	resp, _, err := providerwire.RecordHTTPAttempt(ctx, modelcall.AttemptCaptureFromContext(ctx), modelcall.WireDialectOllama, req, body, client.Do)
-	return resp, err
+	return providerwire.RecordHTTPAttempt(modelcall.AttemptCaptureFromContext(ctx), req, client.Do)
 }
 
 func (p *Provider) postWithHTTPRetry(ctx context.Context, client *http.Client, payload Request) (*http.Response, error) {
@@ -345,7 +344,6 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 		req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectOllama, body)
 	}
 	ctx = modelcall.WithAttemptCapture(ctx, req.ControlCapture)
-	ctx, attemptSlot := modelcall.WithAttemptSeqSlot(ctx)
 	resp, err := p.postWithHTTPRetry(ctx, p.completeClient, payload)
 	if err != nil {
 		return nil, err
@@ -371,9 +369,6 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 		ToolCalls: ollamaToolCallsToAPI(decoded.Message.ToolCalls),
 		Usage:     modelcall.TokenUsage{PromptTokens: decoded.PromptEvalCount, CompletionTokens: decoded.EvalCount},
 	}
-	if seq := int(attemptSlot.Load()); seq > 0 {
-		req.ControlCapture.BindPhysicalAttemptUsage(seq, modelcall.AttemptOutcomeSucceeded, &out.Usage)
-	}
 	if decoded.DoneReason == "length" {
 		return out, p.outputTruncatedError(payload, decoded.DoneReason, out.Usage, out.ToolCalls)
 	}
@@ -396,12 +391,10 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 		req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectOllama, body)
 	}
 	ctx = modelcall.WithAttemptCapture(ctx, req.ControlCapture)
-	ctx, attemptSlot := modelcall.WithAttemptSeqSlot(ctx)
 	resp, err := p.postWithHTTPRetry(ctx, p.streamClient, payload) //nolint:bodyclose // The forwarding goroutine owns the response body.
 	if err != nil {
 		return nil, err
 	}
-	binder := modelcall.NewStreamAttemptBinder(req.ControlCapture, int(attemptSlot.Load()))
 	inner := decodeOllamaStream(ctx, resp.Body, p.id, payload.Model, payload.Options.NumCtx, func(promptTokens int, promptEvalDuration int64) {
 		p.warnIfTruncated(payload, promptEst, promptTokens)
 		p.observePromptTokens(payload.Model, promptEst, promptTokens)
@@ -414,28 +407,12 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 		defer close(out)
 		closeResponse := sync.OnceFunc(func() { _ = resp.Body.Close() })
 		defer closeResponse()
-		streamOutcome := modelcall.AttemptOutcomeUnknown
-		defer func() {
-			if streamOutcome == modelcall.AttemptOutcomeUnknown && ctx.Err() != nil {
-				streamOutcome = modelcall.AttemptOutcomeCanceled
-			}
-			binder.Finish(streamOutcome)
-		}()
 		for chunk := range inner {
-			binder.ObserveUsage(chunk.Usage)
-			if chunk.Err != nil {
-				streamOutcome = modelcall.AttemptOutcomeFailed
-			} else if chunk.Done {
-				streamOutcome = modelcall.AttemptOutcomeSucceeded
-			}
 			if chunk.Done || chunk.Err != nil {
 				// A consumer can return as soon as it receives the terminal chunk.
 				closeResponse()
 			}
 			if !modelcall.SendChunk(ctx, out, chunk) {
-				if ctx.Err() != nil {
-					streamOutcome = modelcall.AttemptOutcomeCanceled
-				}
 				// Drain after consumer cancellation so the body can close.
 				modelcall.DrainStream(inner)
 				return
