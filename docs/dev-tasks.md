@@ -126,13 +126,16 @@ SCRATCH=$(mktemp -d)
 PORT=8850  # choose another if lsof reports a listener
 lsof -nP -iTCP:"${PORT}" -sTCP:LISTEN
 # Continue only after confirming the port is unused.
-LYCAON_ADDR="127.0.0.1:${PORT}" LYCAON_CONFIG_DIR="${SCRATCH}/cfg" LYCAON_LLM_MOCK=1 \
+TOKEN=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
+LYCAON_API_TOKEN="${TOKEN}" LYCAON_ADDR="127.0.0.1:${PORT}" \
+  LYCAON_CONFIG_DIR="${SCRATCH}/cfg" LYCAON_LLM_MOCK=1 \
   "$BUILD_DIR/lycaon-dev" serve & SIDECAR_PID=$!
 ```
 
-The token is minted at `${SCRATCH}/cfg/api.token`; health is at
-`http://127.0.0.1:${PORT}/health`. Stop only the captured PID with
-`kill "${SIDECAR_PID}"`. A listener PID found later is not proof of ownership;
+Send `Authorization: Bearer ${TOKEN}`. Without `LYCAON_API_TOKEN` the engine
+mints its own token into the scratch credential vault, which has no plaintext
+token file. Health is at `http://127.0.0.1:${PORT}/health`. Stop only the
+captured PID with `kill "${SIDECAR_PID}"`. A listener PID found later is not proof of ownership;
 check its parent, start time and arguments. Never use `den:sidecar:stop` here:
 its default address is still `:8787`.
 
