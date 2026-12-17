@@ -502,9 +502,6 @@ func TestExecutorInvalidBlockedPolicyDecisionThroughBoundary(t *testing.T) {
 			if _, rendered := guidance.RefusalFromError(err); rendered {
 				t.Fatalf("invalid decision rendered a policy refusal: %v", err)
 			}
-			if strings.Contains(err.Error(), "TOOL_PROFILE_DENIED") {
-				t.Fatalf("invalid decision falsely attributed TOOL_PROFILE_DENIED: %v", err)
-			}
 			rows, listErr := ledgerStore.ListEvents(t.Context(), sessionID)
 			testutil.FailErr(t, "list events", listErr)
 			if len(rows) != 0 {

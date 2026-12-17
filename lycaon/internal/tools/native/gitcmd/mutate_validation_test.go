@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -72,12 +71,19 @@ func TestCleanTreeNoOpStashAndUnbornAmendReportNoEffect(t *testing.T) {
 	h.git("reset", "--hard", "HEAD")
 	h.git("clean", "-fd")
 
+	head, stashes := h.git("rev-parse", "HEAD"), h.git("stash", "list")
 	stash := h.exec("git", "stash", "push")
 	if stash.err != nil || stash.result.Status != 0 || stash.result.EffectCertainty != toolcontract.EffectNone {
 		t.Fatalf("clean stash push: result=%+v err=%v stderr=%q", stash.result, stash.err, stash.stderr)
 	}
-	if !strings.Contains(stash.stdout, "No local changes to save") {
-		t.Fatalf("clean stash stdout = %q, want no-local-changes notice", stash.stdout)
+	if got := h.git("stash", "list"); got != stashes {
+		t.Fatalf("clean stash push changed the stash list from %q to %q", stashes, got)
+	}
+	if got := h.git("rev-parse", "HEAD"); got != head {
+		t.Fatalf("clean stash push moved HEAD from %q to %q", head, got)
+	}
+	if got := h.git("status", "--porcelain"); got != "" {
+		t.Fatalf("clean stash push left tracked changes: %q", got)
 	}
 
 	restore := h.exec("git", "restore", ".")

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -28,8 +27,9 @@ func TestRequestToolsRenderedRejectionKeepsClassification(t *testing.T) {
 	if reject.Data["need"] != "deliver the report" || !reflect.DeepEqual(reject.Data["available"], []string{"read"}) {
 		t.Fatalf("request rejection lost recovery data: %+v", reject.Data)
 	}
-	if !strings.Contains(err.Error(), "Code: TOOL_REQUEST_UNMATCHED") || strings.Contains(err.Error(), policycode.ToolOwnerFailed.String()) {
-		t.Fatalf("rendered rejection disagrees with its structured code: %v", err)
+	block, parseErr := formatter.Parse(err.Error())
+	if parseErr != nil || block.Code != policycode.ToolRequestUnmatched.String() {
+		t.Fatalf("rendered rejection disagrees with its structured code: %v (%v)", err, parseErr)
 	}
 }
 
