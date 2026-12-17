@@ -115,7 +115,7 @@ func TestSessionLLMCallSnapshotAndMonotonicSeq(t *testing.T) {
 	}
 
 	// Late active callback for terminated call-2 must be dropped (cannot resurrect or advance seq).
-	seqBefore := pub.llmCallSeq.Load()
+	_, seqBefore := pub.order.floor()
 	pub.PublishLLM(t.Context(), "project", "sess-1", api.LLMCallEvent{
 		CallID:    "call-2",
 		Status:    api.LLMCallStatusActive,
@@ -125,8 +125,8 @@ func TestSessionLLMCallSnapshotAndMonotonicSeq(t *testing.T) {
 	if cur, _, _ := pub.SessionLLMCallSnapshot("sess-1"); cur != nil {
 		t.Fatalf("late active callback resurrected terminated call-2: %+v", cur)
 	}
-	if pub.llmCallSeq.Load() != seqBefore {
-		t.Fatalf("late active callback for terminated call advanced seq from %d to %d", seqBefore, pub.llmCallSeq.Load())
+	if _, seqAfter := pub.order.floor(); seqAfter != seqBefore {
+		t.Fatalf("late active callback for terminated call advanced seq from %d to %d", seqBefore, seqAfter)
 	}
 }
 
@@ -282,9 +282,9 @@ func TestActivitySnapshotClosedHistoryRolloverAndDuplicateTerminal(t *testing.T)
 	}
 
 	var lease256 api.ActivityEvent
-	for i := 1; i <= maxClosedActivitiesPerSession; i++ {
+	for i := 1; i <= maxClosedIDsPerSession; i++ {
 		ev := closeLease(fmt.Sprintf("lease-%d", i))
-		if i == maxClosedActivitiesPerSession {
+		if i == maxClosedIDsPerSession {
 			lease256 = ev
 		}
 	}
@@ -329,6 +329,10 @@ func TestActivityEdgesCarryPublisherOrder(t *testing.T) {
 	snap := publisher.SessionActivities("sess-a")
 	if len(snap) != 2 || snap[0].Seq != 1 || snap[1].Seq != 3 {
 		t.Fatalf("snapshot must keep each lease's latest order: %+v", snap)
+	}
+	publisher.PublishLLM(t.Context(), "project", "sess-a", api.LLMCallEvent{CallID: "call-1", Status: api.LLMCallStatusActive})
+	if call, seq, callEpoch := publisher.SessionLLMCallSnapshot("sess-a"); call == nil || callEpoch != epoch || seq != 4 || call.Seq != 4 {
+		t.Fatalf("model calls must share the activity order: call=%+v seq=%d epoch=%q", call, seq, callEpoch)
 	}
 	restarted := &Publisher{ActivityObserver: obs}
 	restarted.PublishActivity(t.Context(), "project", "sess-a", api.ActivityEvent{ActivityID: "lease-new", Status: api.ActivityStatusActive})
@@ -386,5 +390,29 @@ func TestNewForegroundAttemptClosesSupersededLeases(t *testing.T) {
 	publisher.PublishActivity(t.Context(), "project", "sess", old)
 	if len(obs.events) != before {
 		t.Fatalf("late update of a superseded lease was delivered: %+v", obs.events[before:])
+	}
+}
+
+// Closed-id memory is bounded across sessions for both streams, and a session
+// with live state keeps its memory when the bound is reached.
+func TestClosedIDMemoryIsBoundedAcrossSessions(t *testing.T) {
+	publisher := &Publisher{}
+	publisher.PublishLLM(t.Context(), "project", "sess-live", api.LLMCallEvent{CallID: "old", Status: api.LLMCallStatusActive})
+	publisher.PublishLLM(t.Context(), "project", "sess-live", api.LLMCallEvent{CallID: "current", Status: api.LLMCallStatusActive})
+	for i := range maxClosedIDSessions + 8 {
+		sid := fmt.Sprintf("sess-%d", i)
+		publisher.PublishLLM(t.Context(), "project", sid, api.LLMCallEvent{CallID: "call", Status: api.LLMCallStatusActive})
+		publisher.PublishLLM(t.Context(), "project", sid, api.LLMCallEvent{CallID: "call", Status: api.LLMCallStatusOK})
+		publisher.PublishActivity(t.Context(), "project", sid, api.ActivityEvent{ActivityID: "lease", Status: api.ActivityStatusDone})
+	}
+	if n := len(publisher.closedLLMCalls.sessions); n > maxClosedIDSessions {
+		t.Fatalf("closed model calls span %d sessions, bound %d", n, maxClosedIDSessions)
+	}
+	if n := len(publisher.closedActivities.sessions); n > maxClosedIDSessions {
+		t.Fatalf("closed activities span %d sessions, bound %d", n, maxClosedIDSessions)
+	}
+	publisher.PublishLLM(t.Context(), "project", "sess-live", api.LLMCallEvent{CallID: "old", Status: api.LLMCallStatusActive})
+	if call, _, _ := publisher.SessionLLMCallSnapshot("sess-live"); call == nil || call.CallID != "current" {
+		t.Fatalf("a live session lost its closed-call memory: %+v", call)
 	}
 }

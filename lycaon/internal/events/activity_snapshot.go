@@ -4,47 +4,9 @@ import (
 	"cmp"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 
-	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-const (
-	maxClosedActivitiesPerSession = 256
-	maxTrackedClosedSessions      = 1024
-)
-
-type closedActivityRing struct {
-	order []string
-	set   map[string]struct{}
-}
-
-func (r *closedActivityRing) has(id string) bool {
-	if r == nil || r.set == nil {
-		return false
-	}
-	_, ok := r.set[id]
-	return ok
-}
-
-func (r *closedActivityRing) add(id string) {
-	if r.set == nil {
-		r.set = make(map[string]struct{})
-	}
-	// Duplicate terminal edges are a no-op so capacity cannot be emptied.
-	if _, exists := r.set[id]; exists {
-		return
-	}
-	if len(r.order) >= maxClosedActivitiesPerSession {
-		oldest := r.order[0]
-		r.order = r.order[1:]
-		delete(r.set, oldest)
-	}
-	r.order = append(r.order, id)
-	r.set[id] = struct{}{}
-}
 
 func cloneActivity(event api.ActivityEvent) api.ActivityEvent {
 	event.WaitTriggers = slices.Clone(event.WaitTriggers)
@@ -88,20 +50,6 @@ func mergeIndexingMonotonic(prev, next *api.CredentialIndexingProgress) (*api.Cr
 	return &merged, true
 }
 
-// publishOrder assigns the sequence clients use to order and deduplicate
-// deliveries. The epoch names this publisher instance, so a host restart that
-// resets the sequence also changes the epoch.
-type publishOrder struct {
-	once  sync.Once
-	epoch string
-	seq   atomic.Int64
-}
-
-func (o *publishOrder) next() (string, int64) {
-	o.once.Do(func() { o.epoch = uuid.NewString() })
-	return o.epoch, o.seq.Add(1)
-}
-
 func isForegroundRole(role api.ActivityCallRole) bool {
 	return role == api.ActivityCallRoleCoordinator || role == api.ActivityCallRoleWorker
 }
@@ -121,7 +69,7 @@ func (p *Publisher) observeActivity(event api.ActivityEvent) []api.ActivityEvent
 		p.closeLocked(sessionID, activityID)
 		return []api.ActivityEvent{p.stampLocked(cloneActivity(event))}
 	}
-	if p.closedActivities[sessionID].has(activityID) {
+	if p.closedActivities.has(sessionID, activityID) {
 		return nil
 	}
 	existing, tracked := p.activities[sessionID][activityID]
@@ -177,25 +125,7 @@ func (p *Publisher) stampLocked(event api.ActivityEvent) api.ActivityEvent {
 }
 
 func (p *Publisher) closeLocked(sessionID, activityID string) {
-	if p.closedActivities == nil {
-		p.closedActivities = make(map[string]*closedActivityRing)
-	}
-	ring := p.closedActivities[sessionID]
-	if ring == nil {
-		if len(p.closedActivities) >= maxTrackedClosedSessions {
-			for sid := range p.closedActivities {
-				if sid != sessionID && len(p.activities[sid]) == 0 {
-					delete(p.closedActivities, sid)
-					if len(p.closedActivities) < maxTrackedClosedSessions {
-						break
-					}
-				}
-			}
-		}
-		ring = &closedActivityRing{}
-		p.closedActivities[sessionID] = ring
-	}
-	ring.add(activityID)
+	p.closedActivities.add(sessionID, activityID, func(sid string) bool { return len(p.activities[sid]) > 0 })
 	delete(p.activities[sessionID], activityID)
 	if len(p.activities[sessionID]) == 0 {
 		delete(p.activities, sessionID)
@@ -234,71 +164,44 @@ func cloneLLMCall(event api.LLMCallEvent) api.LLMCallEvent {
 	return event
 }
 
-const maxTerminatedLLMCallsPerSession = 64
-
-func (p *Publisher) isLLMCallTerminatedLocked(sessionID, callID string) bool {
-	if callID == "" {
-		return false
-	}
-	return slices.Contains(p.llmTerminated[sessionID], callID)
-}
-
-func (p *Publisher) markLLMCallTerminatedLocked(sessionID, callID string) {
-	if callID == "" {
-		return
-	}
-	if p.llmTerminated == nil {
-		p.llmTerminated = make(map[string][]string)
-	}
-	list := p.llmTerminated[sessionID]
-	if slices.Contains(list, callID) {
-		return
-	}
-	list = append(list, callID)
-	if len(list) > maxTerminatedLLMCallsPerSession {
-		list = list[len(list)-maxTerminatedLLMCallsPerSession:]
-	}
-	p.llmTerminated[sessionID] = list
-}
-
-func (p *Publisher) ensureLLMCallEpochLocked() string {
-	if p.llmCallEpoch == "" {
-		p.llmCallEpoch = uuid.NewString()
-	}
-	return p.llmCallEpoch
-}
-
 func (p *Publisher) observeLLMCall(event api.LLMCallEvent) (api.LLMCallEvent, bool) {
 	p.llmCallsMu.Lock()
 	defer p.llmCallsMu.Unlock()
-	epoch := p.ensureLLMCallEpochLocked()
 	if event.SessionID == "" {
-		event.Epoch = epoch
-		event.Seq = p.llmCallSeq.Add(1)
+		event.Epoch, event.Seq = p.order.next()
 		return event, true
 	}
-	if p.isLLMCallTerminatedLocked(event.SessionID, event.CallID) {
+	if event.CallID != "" && p.closedLLMCalls.has(event.SessionID, event.CallID) {
 		// Reject late callbacks for a terminated or replaced call before
 		// assigning a sequence or mutating the active snapshot.
 		return event, false
 	}
-	event.Epoch = epoch
-	event.Seq = p.llmCallSeq.Add(1)
+	event.Epoch, event.Seq = p.order.next()
 	if event.Status == api.LLMCallStatusActive {
 		if p.llmCalls == nil {
 			p.llmCalls = make(map[string]api.LLMCallEvent)
 		}
 		if cur, ok := p.llmCalls[event.SessionID]; ok && cur.CallID != "" && cur.CallID != event.CallID {
-			p.markLLMCallTerminatedLocked(event.SessionID, cur.CallID)
+			p.closeLLMCallLocked(event.SessionID, cur.CallID)
 		}
 		p.llmCalls[event.SessionID] = cloneLLMCall(event)
 		return event, true
 	}
-	p.markLLMCallTerminatedLocked(event.SessionID, event.CallID)
+	p.closeLLMCallLocked(event.SessionID, event.CallID)
 	if cur, ok := p.llmCalls[event.SessionID]; ok && (cur.CallID == event.CallID || event.CallID == "") {
 		delete(p.llmCalls, event.SessionID)
 	}
 	return event, true
+}
+
+func (p *Publisher) closeLLMCallLocked(sessionID, callID string) {
+	if callID == "" {
+		return
+	}
+	p.closedLLMCalls.add(sessionID, callID, func(sid string) bool {
+		_, active := p.llmCalls[sid]
+		return active
+	})
 }
 
 // SessionLLMCallSnapshot atomically returns the active logical model call (if
@@ -309,8 +212,7 @@ func (p *Publisher) SessionLLMCallSnapshot(sessionID string) (active *api.LLMCal
 	}
 	p.llmCallsMu.Lock()
 	defer p.llmCallsMu.Unlock()
-	epoch = p.ensureLLMCallEpochLocked()
-	seq = p.llmCallSeq.Load()
+	epoch, seq = p.order.floor()
 	if ev, ok := p.llmCalls[strings.TrimSpace(sessionID)]; ok {
 		cp := cloneLLMCall(ev)
 		active = &cp
