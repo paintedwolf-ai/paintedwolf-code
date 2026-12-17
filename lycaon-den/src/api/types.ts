@@ -11858,15 +11858,20 @@ export interface components {
             prompt: string;
             conditions: components["schemas"]["WatchCondition"][];
             gate?: components["schemas"]["WatchGate"];
-            min_gap_minutes?: number;
+            /** @default 15 */
+            min_gap_minutes: number;
             target?: components["schemas"]["StandingWatchTarget"];
             /** @description A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow. */
             workflow_id?: string;
             model_id?: string;
-            /** Format: int64 */
-            run_spend_limit_nano_usd?: number;
+            /**
+             * Format: int64
+             * @default 2000000000
+             */
+            run_spend_limit_nano_usd: number;
             allow_unpriced?: boolean;
-            daily_run_cap?: number;
+            /** @default 8 */
+            daily_run_cap: number;
             time_zone?: string;
         };
         UpdateStandingWatchRequest: {
