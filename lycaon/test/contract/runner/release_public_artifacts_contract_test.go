@@ -21,8 +21,8 @@ func TestReleasePublicationBoundaryExcludesCandidateBytes(t *testing.T) {
 	version := "1.0.0-rc.1"
 	catalogPath := filepath.Join(dir, "candidate-catalog.json")
 	contractcheck.FailErr(t, "write candidate catalog", os.WriteFile(catalogPath, []byte(`{"schema_version":2,"platforms":[
-        {"updater_key":"darwin-aarch64","publication":"public","package_extensions":["dmg"],"updater_extension":"app.tar.gz"},
-        {"updater_key":"linux-aarch64","publication":"candidate","package_extensions":["deb"],"updater_extension":null}]}`), 0o644))
+        {"updater_key":"darwin-aarch64","goos":"darwin","publication":"public","package_extensions":["dmg"],"updater_extension":"app.tar.gz"},
+        {"updater_key":"linux-aarch64","goos":"linux","publication":"candidate","package_extensions":["deb"],"updater_extension":null}]}`), 0o644))
 	publicStem := "painted-wolf-code_v" + version + "_darwin-aarch64"
 	contractcheck.FailErr(t, "create audit input", os.Mkdir(filepath.Join(input, "opengrep"), 0o755))
 	audit := filepath.Join(input, "opengrep", publicStem+".json")
@@ -68,13 +68,13 @@ func TestReleasePublicationCollectsSharedInstallerUpdaterOnce(t *testing.T) {
 			dir := t.TempDir()
 			input, output := filepath.Join(dir, "input"), filepath.Join(dir, "output")
 			contractcheck.FailErr(t, "create audit input", os.MkdirAll(filepath.Join(input, "opengrep"), 0o755))
-			stem := "painted-wolf-code_v1.0.0_linux-x86_64"
+			stem := "painted-wolf-code_v1.0.0_windows-x86_64"
 			for _, suffix := range []string{extension, extension + ".sha256", extension + ".sig"} {
 				contractcheck.FailErr(t, "write artifact", os.WriteFile(filepath.Join(input, stem+"."+suffix), []byte(suffix), 0o644))
 			}
 			contractcheck.FailErr(t, "write audit", os.WriteFile(filepath.Join(input, "opengrep", stem+".json"), []byte(`{}`), 0o644))
 			catalog := filepath.Join(dir, "catalog.json")
-			row := map[string]any{"updater_key": "linux-x86_64", "publication": "public", "package_extensions": []string{extension}, "updater_extension": extension}
+			row := map[string]any{"updater_key": "windows-x86_64", "goos": "windows", "publication": "public", "package_extensions": []string{extension}, "updater_extension": extension}
 			writeCatalog := func(rows []map[string]any) {
 				t.Helper()
 				raw, err := json.Marshal(map[string]any{"schema_version": 2, "platforms": rows})
