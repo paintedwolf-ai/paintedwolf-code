@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -23,6 +24,18 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// unproducedStop is the typed reason a database stop kind has no real-producer
+// cell.
+type unproducedStop string
+
+// everyDeliveryFresh: each delivery binds a new execution, held review keeps
+// the one it bound before the owner runs, and restart recovery republishes
+// receipts without invoking the owner. No route hands the owner an execution
+// that has already committed, so its replay guard has no real producer.
+const everyDeliveryFresh unproducedStop = "every_delivery_fresh"
+
+var unproducedStops = map[shell.ErrorKind]unproducedStop{shell.AlreadyPublished: everyDeliveryFresh}
 
 // Stops raised by the real producer and settlement carry the facts their
 // recovery depends on: a committed prefix keeps its effects and gets no
@@ -74,6 +87,25 @@ func TestDatabaseStopsFromRealProducers(t *testing.T) {
 		unknown := stop(`sqlite3 ` + operand + ` 'SELECT 1'`)
 		if unknown.Refusal.Code != DatabaseStoppedCode || unknown.CompletedEffects != 0 || unknown.Refusal.Details["database_unknown_name"] != true || unknown.Refusal.Details["database_stale"] != nil {
 			t.Fatalf("unknown name %s: %+v details=%v", operand, unknown, unknown.Refusal.Details)
+		}
+	}
+
+	// A duplicate delivery of the same committing program is a new operation:
+	// it commits again instead of stopping as a replay of the first.
+	for kind, reason := range unproducedStops {
+		if reason != everyDeliveryFresh {
+			t.Fatalf("%s: unproduced stop reason %q has no check", kind, reason)
+		}
+		if made := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'CREATE TABLE repeated(i)'`); made.Status != 0 {
+			t.Fatalf("%s: create %+v", kind, made)
+		}
+		for range 2 {
+			if again := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'INSERT INTO repeated VALUES(1)'`); again.Status != 0 || again.Refusal != nil || again.CompletedEffects != 1 {
+				t.Fatalf("%s: duplicate delivery %+v", kind, again)
+			}
+		}
+		if rows := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'SELECT COUNT(*) FROM repeated'`); rows.Status != 0 || rows.Stdout != "2\n" {
+			t.Fatalf("%s: rows after duplicate delivery %+v", kind, rows)
 		}
 	}
 
