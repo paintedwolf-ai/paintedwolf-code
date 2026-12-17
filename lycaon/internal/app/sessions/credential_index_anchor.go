@@ -190,14 +190,15 @@ func releaseOwnerAnchors(anchors []*pinnedRootAnchor) {
 const capacityRetryInterval = 5 * time.Second
 
 // retryWhenCapacityFreesLocked re-admits projectID once the descriptor budget
-// grants a watch slot again. One waiter serves every refused project. It
-// requires i.mu.
-func (i *credentialIndex) retryWhenCapacityFreesLocked(projectID string) {
+// grants a watch slot again. One waiter serves every refused project; it
+// outlives the admission that started it, so it keeps ctx's values but not its
+// cancellation. It requires i.mu.
+func (i *credentialIndex) retryWhenCapacityFreesLocked(ctx context.Context, projectID string) {
 	i.capacityRefused[projectID] = struct{}{}
 	if i.capacityWaiting {
 		return
 	}
-	ctx, finish, err := i.work.Begin(observability.WithCallIdentity(context.Background(), observability.CallIdentity{
+	ctx, finish, err := i.work.Begin(observability.WithCallIdentity(context.WithoutCancel(ctx), observability.CallIdentity{
 		Role:    observability.CallRoleBackground,
 		Purpose: "credential_capacity_retry",
 	}))

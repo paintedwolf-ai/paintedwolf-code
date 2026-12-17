@@ -440,7 +440,7 @@ func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, p
 			delete(candidates, key)
 			replacement := newCredentialRoot(row, candidate, physKeys[key], refusals[key])
 			if replacement.failure.kind == credentialFailureCapacity {
-				i.retryWhenCapacityFreesLocked(projectID)
+				i.retryWhenCapacityFreesLocked(ctx, projectID)
 			}
 			if regs != nil {
 				replacement.unregisterWatch = regs[key]
