@@ -121,9 +121,6 @@ func (e *Envelope) WithWorkerDecision(req api.WorkerDecisionRequest, worker stri
 	if e == nil || strings.TrimSpace(req.Question) == "" {
 		return
 	}
-	if len(req.Options) == 0 {
-		req.Options = nil
-	}
 	e.WorkerDecisionRequest = kick.WorkerDecisionFacts(req, worker)
 }
 

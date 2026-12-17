@@ -3,7 +3,6 @@ package kick
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -167,24 +166,39 @@ func WithWorkerDigest(digest string) KickOption {
 	}
 }
 
-// WorkerDecisionFacts snapshots the worker request without normalizing its
-// choices. A queued envelope preserves them until the kick is delivered.
+// WorkerDecisionFacts projects a worker decision request once for every
+// consumer: choices and artifact IDs are trimmed and a blank blocker class
+// reads as a decision.
 func WorkerDecisionFacts(req api.WorkerDecisionRequest, worker string) map[string]any {
+	class := req.BlockerClass
+	if strings.TrimSpace(string(class)) == "" {
+		class = api.WorkerBlockerDecision
+	}
 	facts := map[string]any{
 		"worker":           strings.TrimSpace(worker),
 		"job_id":           strings.TrimSpace(req.WorkerID),
 		"child_session_id": strings.TrimSpace(req.ChildSessionID),
 		"question":         strings.TrimSpace(req.Question),
-		"options":          slices.Clone(req.Options),
-		"blocker_class":    string(req.BlockerClass),
+		"options":          trimmedNonBlank(req.Options),
+		"blocker_class":    string(class),
 	}
 	if id := strings.TrimSpace(req.ArtifactID); id != "" {
 		facts["artifact_id"] = id
 	}
-	if len(req.ArtifactIDs) > 0 {
-		facts["artifact_ids"] = slices.Clone(req.ArtifactIDs)
+	if ids := trimmedNonBlank(req.ArtifactIDs); len(ids) > 0 {
+		facts["artifact_ids"] = ids
 	}
 	return facts
+}
+
+func trimmedNonBlank(items []string) []string {
+	var out []string
+	for _, item := range items {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 // WithWorkerDecisionRequest passes a structured worker request_decision into coordinator kicks.
@@ -193,22 +207,7 @@ func WithWorkerDecisionRequest(req api.WorkerDecisionRequest, worker string) Kic
 		if strings.TrimSpace(req.Question) == "" {
 			return
 		}
-		clean := func(items []string) []string {
-			out := make([]string, 0, len(items))
-			for _, item := range items {
-				if item = strings.TrimSpace(item); item != "" {
-					out = append(out, item)
-				}
-			}
-			return out
-		}
-		selected := req
-		selected.Options = clean(req.Options)
-		selected.ArtifactIDs = clean(req.ArtifactIDs)
-		if strings.TrimSpace(string(req.BlockerClass)) == "" {
-			selected.BlockerClass = api.WorkerBlockerDecision
-		}
-		m.workerDecisionRequest = WorkerDecisionFacts(selected, worker)
+		m.workerDecisionRequest = WorkerDecisionFacts(req, worker)
 	}
 }
 
