@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/hostsyntax"
 )
@@ -64,10 +63,7 @@ func TestShellVariablePathsExpandUnderTheirFolder(t *testing.T) {
 // name holding "=", must execute that file rather than assign or split.
 func TestShellCommandRunsTheNamedProgram(t *testing.T) {
 	base := t.TempDir()
-	for _, name := range hostileNames() {
-		if !utf8.ValidString(name) {
-			continue // some file systems refuse names that are not UTF-8
-		}
+	for _, name := range folderNames(t) {
 		dir := filepath.Join(base, "p"+name)
 		program := filepath.Join(dir, "x=prog")
 		if err := os.MkdirAll(dir, 0o700); err != nil {

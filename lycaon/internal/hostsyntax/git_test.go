@@ -52,6 +52,9 @@ func (r gitRepo) read(name string) string {
 func TestGitQuotedWordsMatchGitBisectFiles(t *testing.T) {
 	repo := gitRepo{t: t, git: bundledGit(t), dir: t.TempDir()}
 	repo.run("init", "-q")
+	// Git on macOS rewrites decomposed arguments to precomposed form; the
+	// record must hold the words exactly as given.
+	repo.run("config", "core.precomposeUnicode", "false")
 	for i := 0; i < 3; i++ {
 		if err := os.WriteFile(filepath.Join(repo.dir, "f"), []byte{byte('0' + i)}, 0o600); err != nil {
 			t.Fatalf("write f: %v", err)

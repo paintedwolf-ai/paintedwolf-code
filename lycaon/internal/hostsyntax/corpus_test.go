@@ -1,8 +1,11 @@
 package hostsyntax_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gitengine"
@@ -10,6 +13,28 @@ import (
 )
 
 func hostileNames() []string { return hostsyntaxtest.HostileNames() }
+
+// folderNames returns the hostile names this host's file system holds as
+// folder names. A file system refuses a name it cannot represent with EILSEQ
+// (APFS refuses names that are not UTF-8 and noncharacters such as U+FFFE);
+// any other failure fails the test.
+func folderNames(t *testing.T) []string {
+	t.Helper()
+	probe := t.TempDir()
+	var held []string
+	for _, name := range hostileNames() {
+		switch err := os.Mkdir(filepath.Join(probe, "p"+name), 0o700); {
+		case err == nil:
+			held = append(held, name)
+		case !errors.Is(err, syscall.EILSEQ):
+			t.Fatalf("create folder for %q: %v", name, err)
+		}
+	}
+	if len(held) == 0 {
+		t.Fatal("the file system holds none of the hostile names")
+	}
+	return held
+}
 
 // missingConsumer skips an invariant whose real consumer is absent, except in
 // native qualification, where a missing consumer fails the lane.

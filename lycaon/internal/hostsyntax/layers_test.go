@@ -71,10 +71,7 @@ func ranOnly(log, program string) (bool, string) {
 func TestSSHProxyCommandRunsTheNamedProgram(t *testing.T) {
 	ssh := requireProgram(t, "ssh")
 	base := t.TempDir()
-	for _, name := range hostileNames() {
-		if !utf8.ValidString(name) {
-			continue // some file systems refuse names that are not UTF-8
-		}
+	for _, name := range folderNames(t) {
 		program, log := recordingProgram(t, base, name, "exit 1")
 		value := hostsyntax.SSHProxyCommand([]string{program}, "%h", "%p")
 		cmd := exec.Command(ssh, "-F", "/dev/null", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
@@ -107,10 +104,7 @@ func TestGitFilterProgramRunsTheNamedProgram(t *testing.T) {
 			t.Fatalf("write %s: %v", file[0], err)
 		}
 	}
-	for _, name := range hostileNames() {
-		if !utf8.ValidString(name) {
-			continue // some file systems refuse names that are not UTF-8
-		}
+	for _, name := range folderNames(t) {
 		program, log := recordingProgram(t, base, name, "cat")
 		filter := hostsyntax.GitFilterCommand([]string{program, "clean", "--"}, "%f")
 		_ = run("rm", "-q", "--cached", "--ignore-unmatch", "a.bin")
