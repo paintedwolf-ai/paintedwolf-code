@@ -30,9 +30,10 @@ func (t *VerifyTool) runObjectiveChecker(ctx context.Context, tc tools.ToolConte
 		return raw, err
 	}
 	run := tc.Effects.Out.SourceRun
+	// A parked program has not produced a terminal check.
 	if run == nil {
 		return raw, nil
-	} // A parked program has not produced a terminal check.
+	}
 	if run.Verdict == "unverifiable" || run.SourceRevision != o.Artifact.Version || run.SourceRootDigest != o.Artifact.Identity || !run.IsCheck || run.UserIntentID != o.TurnID {
 		return raw, nil
 	}
