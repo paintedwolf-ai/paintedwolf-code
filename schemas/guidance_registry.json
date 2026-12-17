@@ -633,9 +633,6 @@
       "emit": "guard:coordinator",
       "summary": "Final report has no answer"
     },
-    "COORDINATOR_CONTINUATION_EXHAUSTED": {
-      "summary": "Painted Wolf Code paused because required work is still open after the allowed continuation attempts."
-    },
     "COORDINATOR_CRITERIA_UNMET": {
       "branch_instruction": "Settle the planned work, then close out.",
       "category": "recoverable",
@@ -686,9 +683,6 @@
     },
     "COORDINATOR_SPEND_WIND_DOWN": {
       "summary": "[host:coordinator-spend-soft-stop]\n\nThis running session has reached the user's spend ceiling. This is one bounded wind-down round with tools. It withholds starting workers, instructing workers, and answering worker decisions; workers at the ceiling were fenced with reason `limit`, and you can preview, promote, reject, or shelve the changes they kept. If the requested result is nearly complete, use only the essential tool calls needed to resolve those changes or finish verification already in flight; after those calls, the host will request one prose-only closeout. Otherwise, use no tools and give the best usable result now, clearly naming what remains. Prefer a smaller honest result over an unfinished stub, placeholder, skipped test, or abrupt silence."
-    },
-    "COORDINATOR_STATE_READ_UNKNOWN": {
-      "summary": "Painted Wolf Code stopped because it could not read the session's work state after several tries. Retry when storage is available."
     },
     "COORDINATOR_SYNTHESIS_WRAPUP_ONLY": {
       "branch_instruction": "Report any unresolved work honestly and end this turn. A formatting or citation repair does not authorize a new execution phase.",
