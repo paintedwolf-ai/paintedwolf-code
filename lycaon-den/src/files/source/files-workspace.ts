@@ -119,9 +119,9 @@ export function createFilesWorkspace(options: {
     return sourceWatchNotice(watchCoverage()[buffer.rootId]);
   };
   const [workspaceRefreshRevision, setWorkspaceRefreshRevision] = createSignal(0);
-  createEffect(() => ({ c: client() }), ({ c }) => {
+  createEffect(() => ({ c: client(), projectId: options.projectId }), ({ c, projectId }) => {
     if (!c) return;
-    return observeWorkspaceInvalidation(c, options.projectId, chatSessionId, () => {
+    return observeWorkspaceInvalidation(c, projectId, chatSessionId, () => {
       setWorkspaceRefreshRevision((revision) => revision + 1);
     });
   });
@@ -148,6 +148,7 @@ export function createFilesWorkspace(options: {
   const live = useResidentLive();
   createEffect(() => live() ? {
     c: client(),
+    projectId: options.projectId,
     reachable: options.reachable(),
     sessionId: chatSessionId(),
     wt: worktrees(),
@@ -155,7 +156,7 @@ export function createFilesWorkspace(options: {
     revision: workspaceRefreshRevision(),
   } : undefined, (input) => {
     if (!input) return;
-    const { c, reachable, sessionId, wt, scopeKey } = input;
+    const { c, projectId, reachable, sessionId, wt, scopeKey } = input;
     const roots = untrack(options.roots, false);
     const request = ++workspaceRequest;
     const candidate = untrack(workspacePresentation.begin);
@@ -191,7 +192,7 @@ export function createFilesWorkspace(options: {
     let identityReconciliations = 0;
     const resolveWorkspace = (attempt: number) => {
       if (disposed || request !== workspaceRequest) return;
-      void (wt ? c.getSourceWorkspace(options.projectId, sessionId, wt) : c.getSourceWorkspace(options.projectId, sessionId))
+      void (wt ? c.getSourceWorkspace(projectId, sessionId, wt) : c.getSourceWorkspace(projectId, sessionId))
         .then(async (workspace: SourceWorkspace) => {
           if (disposed || request !== workspaceRequest) return;
           const workspaceId = workspace.workspace_id.trim();
@@ -199,7 +200,7 @@ export function createFilesWorkspace(options: {
             throw new Error("Files workspace response is missing its identity.");
           }
           const address = workspace.session_scoped ? sessionId : undefined;
-          recordOutsideRoot(options.projectId, workspace.outside_root_id);
+          recordOutsideRoot(projectId, workspace.outside_root_id);
           if (filesWorkspaceId() !== workspaceId) {
             setWorkspaceSettled(false);
             setTreeSettled(false);
@@ -210,14 +211,14 @@ export function createFilesWorkspace(options: {
           );
           recordWatchCoverage(workspace.roots);
           await prepareSourceTreeWorkspace({
-            projectId: options.projectId,
+            projectId,
             workspaceId,
             rootIds: resolvedRoots.map((root) => root.id),
             browse: (rootId, dir) =>
-              wt ? c.browseProjectSource(options.projectId, { rootId, dir }, address, wt) : c.browseProjectSource(options.projectId, { rootId, dir }, address),
+              wt ? c.browseProjectSource(projectId, { rootId, dir }, address, wt) : c.browseProjectSource(projectId, { rootId, dir }, address),
           });
           if (disposed || request !== workspaceRequest) return;
-          adoptFilesWorkspaceRoots(options.projectId, workspace);
+          adoptFilesWorkspaceRoots(projectId, workspace);
           const answer: FilesWorkspacePresentation = {
             client: c,
             scopeKey,
@@ -236,7 +237,7 @@ export function createFilesWorkspace(options: {
           if (resolvedRoots.length === 0) setTreeSettled(true);
           if (options.restoreHotExit() !== false && !hotExitRestored) {
             hotExitRestored = true;
-            restoreFilesHotExitForProject(options.projectId, resolvedRoots);
+            restoreFilesHotExitForProject(projectId, resolvedRoots);
           }
           setWorkspaceSettled(true);
         })
@@ -244,7 +245,7 @@ export function createFilesWorkspace(options: {
           if (disposed || request !== workspaceRequest) return;
           setWorkspaceSettled(false);
           // Dropping a refused pick changes the carried ids, and that change is the one retry.
-          if (isPickRefusal(err) && wt) return void dropRefusedPicks({ projectId: options.projectId, worktreeIds: wt });
+          if (isPickRefusal(err) && wt) return void dropRefusedPicks({ projectId, worktreeIds: wt });
           if (
             workspaceMismatchId(err) &&
             identityReconciliations < WORKSPACE_IDENTITY_RECONCILE_LIMIT
@@ -263,7 +264,7 @@ export function createFilesWorkspace(options: {
           }
           setWorkspaceError(null);
           setWorkspaceFault(workspaceFaultMessage(err));
-          reportProjectNoticeError(err, options.projectId);
+          reportProjectNoticeError(err, projectId);
         });
     };
     resolveWorkspace(0);
@@ -280,15 +281,16 @@ export function createFilesWorkspace(options: {
     workspaceId: filesWorkspaceId(),
     address: filesSourceAddress(),
     wt: filesWorktreeIds(),
-  }), ({ c, workspaceId, address, wt }) => {
+    projectId: options.projectId,
+  }), ({ c, workspaceId, address, wt, projectId }) => {
     if (!c || !workspaceId) {
       setListingConnection(undefined);
       return;
     }
     const connection = connectSourceTreeWorkspace({
-      projectId: options.projectId,
+      projectId,
       workspaceId,
-      browse: (rootId, dir) => wt ? c.browseProjectSource(options.projectId, { rootId, dir }, address, wt) : c.browseProjectSource(options.projectId, { rootId, dir }, address),
+      browse: (rootId, dir) => wt ? c.browseProjectSource(projectId, { rootId, dir }, address, wt) : c.browseProjectSource(projectId, { rootId, dir }, address),
     });
     // Read the same projection as the tree without adding watched directories.
     setListingConnection(connection);
