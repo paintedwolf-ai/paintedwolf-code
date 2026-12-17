@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -23,9 +22,7 @@ func TestBriefReturnsPlaceholderUntilWarmCompletes(t *testing.T) {
 	if brief.Materialized || brief.FileCount != 0 {
 		t.Fatalf("first miss = %+v, want an unmeasured placeholder", brief)
 	}
-	ctx := t.Context()
-	materialized, err := repotest.AwaitBrief(ctx, p, dir)
-	testutil.FailErr(t, "AwaitBrief", err)
+	materialized := repotest.AwaitBrief(t, p, dir)
 	if !materialized.Materialized {
 		t.Fatal("AwaitBrief returned unmaterialized brief")
 	}
@@ -50,10 +47,10 @@ func TestCloseDrainsAndDisablesWarm(t *testing.T) {
 
 	// Closed providers remain inert.
 	p.Warm(dir)
-	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
-	defer cancel()
-	if brief, err := repotest.AwaitBrief(ctx, p, dir); err == nil && brief.Materialized {
-		t.Fatal("brief materialized after Close, want warm disabled")
+	brief, err := p.Brief(t.Context(), dir)
+	testutil.FailErr(t, "read after Close", err)
+	if brief.Materialized || p.Busy() {
+		t.Fatalf("closed provider admitted work: busy=%v brief=%+v", p.Busy(), brief)
 	}
 }
 
@@ -63,8 +60,7 @@ func TestKnownEmptyMeasuresTheIndexNotTheBrief(t *testing.T) {
 	defer func() { _ = p.Close() }()
 
 	empty := t.TempDir()
-	_, err := repotest.AwaitBrief(t.Context(), p, empty)
-	testutil.FailErr(t, "warm empty root", err)
+	repotest.AwaitBrief(t, p, empty)
 	got, err := p.KnownEmpty(t.Context(), empty)
 	testutil.FailErr(t, "measure empty root", err)
 	if !got {
@@ -91,9 +87,7 @@ func TestProgressiveBriefCacheHitAfterBackgroundFinish(t *testing.T) {
 	if first.Materialized {
 		t.Fatal("first Brief should be an unmeasured placeholder")
 	}
-	ctx := t.Context()
-	_, err = repotest.AwaitBrief(ctx, p, dir)
-	testutil.FailErr(t, "AwaitBrief", err)
+	repotest.AwaitBrief(t, p, dir)
 
 	second, err := p.Brief(context.Background(), dir)
 	testutil.FailErr(t, "Brief after", err)
