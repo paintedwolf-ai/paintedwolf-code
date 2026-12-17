@@ -409,12 +409,9 @@ func (l *Waits) rearmSleepAfterSkip(ctx context.Context, sessionID string) {
 	l.enterSleep(ctx, sessionID, arm)
 }
 
-// dropBrokenHold forgets the broken hold once a turn starts.
-func (l *Waits) dropBrokenHold(sessionID string) {
-	if l == nil {
-		return
-	}
-	value, ok := l.sleep.Load(sessionID)
+// dropBrokenArm forgets the hold a wake broke once a turn starts.
+func (s *sessionSleeps) dropBrokenArm(sessionID string) {
+	value, ok := s.Load(sessionID)
 	if !ok {
 		return
 	}
