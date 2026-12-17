@@ -181,7 +181,7 @@ func (s *indexStore) verifyStructuralStamps(ctx context.Context, generation *str
 // filesystem time step would leave the stamp unmoved, so it cannot vouch.
 func structuralStampHolds(root *os.Root, observation DirectoryObservation, recorded time.Time) bool {
 	if !observation.Complete || observation.Failure != "" || !observation.Stamp.known() ||
-		recorded.IsZero() || entryChangeFloor(observation.Stamp) >= recorded.UnixNano() {
+		recorded.IsZero() || entryChangeFloor(observation.Stamp) >= racyReference(observation.Stamp, recorded) {
 		return false
 	}
 	info, err := root.Lstat(filepath.FromSlash(observation.Path))
@@ -196,4 +196,14 @@ func (c *TreeStores) filesystemSharesKernelClock(path string) bool {
 		return c.sharesKernelClock(path)
 	}
 	return filesystemSharesKernelClock(path)
+}
+
+// racyReference is the record's time at the stamp's resolution: a stamp with
+// whole seconds compares with the record's second, so a later change in that
+// second, which would keep the same whole-second time, counts as racy.
+func racyReference(stamp DirectoryStamp, recorded time.Time) int64 {
+	if entryChangeFloor(stamp)%int64(time.Second) == 0 {
+		return recorded.Truncate(time.Second).UnixNano()
+	}
+	return recorded.UnixNano()
 }
