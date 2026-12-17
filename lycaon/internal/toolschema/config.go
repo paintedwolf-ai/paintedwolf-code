@@ -36,6 +36,9 @@ type Entry struct {
 	Description        string            `yaml:"description"`
 	DescriptionEffects map[string]string `yaml:"description_effects,omitempty"`
 	Tags               []string          `yaml:"tags,omitempty"`
+	// SaveAs declares the tool a save_as producer: when the turn allows it,
+	// the host offers save_as to file the tool's full result in session scratch.
+	SaveAs             bool              `yaml:"save_as,omitempty"`
 	Schema             map[string]any    `yaml:"schema"`
 	// Egress holds the schema's argument egress declarations, removed from Schema.
 	Egress map[string]ArgumentEgress `yaml:"-"`

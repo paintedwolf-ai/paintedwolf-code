@@ -1,5 +1,6 @@
 tags: [terminal]
 description: Read incremental pty output since the last read (idle/timeout bounded).
+save_as: true
 schema:
   type: object
   properties:

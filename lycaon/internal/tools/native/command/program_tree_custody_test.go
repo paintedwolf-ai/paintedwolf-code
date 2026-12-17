@@ -77,10 +77,10 @@ func TestContentFlowCarriesTheStoresCustody(t *testing.T) {
 
 func TestScratchExportReadbackCustodyCopyMutationAndOpaque(t *testing.T) {
 	ctx := t.Context()
-	// The mixed-custody export comes from a producer the catalog files as mixed.
+	// The mixed-custody export comes from a catalog save_as producer.
 	const mixedProducer = "command_output"
-	if spec, ok := scratchexport.ToolSupportsSaveAs(mixedProducer); !ok || spec.DefaultCustody != scratchexport.CustodyMixed {
-		t.Fatalf("%s is not a mixed-custody save_as producer: %+v", mixedProducer, spec)
+	if !scratchexport.ToolSupportsSaveAs(mixedProducer) {
+		t.Fatalf("%s is not a save_as producer", mixedProducer)
 	}
 	projRoot := t.TempDir()
 	scratchDir := t.TempDir()

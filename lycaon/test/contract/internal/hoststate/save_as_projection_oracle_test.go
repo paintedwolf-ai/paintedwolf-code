@@ -19,7 +19,7 @@ func assertSaveAsOnEligibleSchemas(t *testing.T, label string, want bool, sets .
 	checked := 0
 	for _, schemas := range sets {
 		for name, schema := range schemas {
-			if _, ok := scratchexport.ToolSupportsSaveAs(name); !ok {
+			if !scratchexport.ToolSupportsSaveAs(name) {
 				continue
 			}
 			checked++
