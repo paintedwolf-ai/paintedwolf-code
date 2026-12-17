@@ -20,6 +20,13 @@ func vocabulary(t *testing.T) *policycode.Vocabulary {
 	return v
 }
 
+func scope(t *testing.T) map[string]bool {
+	t.Helper()
+	reserved, err := packageScope(filepath.Join("..", "..", "internal", "policycode"))
+	testutil.FailErr(t, "packageScope failed", err)
+	return reserved
+}
+
 func outcomes(t *testing.T) *approvaloutcome.Config {
 	t.Helper()
 	cfg, err := stockOutcomes()
@@ -31,7 +38,7 @@ func outcomes(t *testing.T) *approvaloutcome.Config {
 // visibility its declarations give.
 func TestDeclaredCodesCarryDeclaredVisibility(t *testing.T) {
 	registry := []byte(`{"hint_codes":{"QUIET_GUARD":{"category":"recoverable","emit":"guard:tool"},"LOUD_RULE":{"category":"recoverable","emit":"rule:spec"}}}`)
-	got, err := declaredCodes(registry, outcomes(t), vocabulary(t))
+	got, err := declaredCodes(registry, outcomes(t), vocabulary(t), scope(t))
 	testutil.FailErr(t, "declaredCodes failed", err)
 	byID := map[string]declared{}
 	for _, c := range got {
@@ -57,10 +64,12 @@ func TestDeclaredCodesRefuseInvalidRows(t *testing.T) {
 		"undeclared category": `{"hint_codes":{"A_B":{"category":"nope"}}}`,
 		"missing category":    `{"hint_codes":{"A_B":{"emit":"guard:tool"}}}`,
 		"collision":           `{"hint_codes":{"A_B":{"category":"recoverable"},"A__B":{"category":"recoverable"}}}`,
-		"reserved":            `{"hint_codes":{"RESOLVE":{"category":"recoverable"}}}`,
+		"reserved function":   `{"hint_codes":{"NEW":{"category":"recoverable"}}}`,
+		"reserved type":       `{"hint_codes":{"VOCABULARY":{"category":"recoverable"}}}`,
+		"generated function":  `{"hint_codes":{"APPROVAL_OUTCOMES":{"category":"recoverable"}}}`,
 		"not json":            `{`,
 	} {
-		if _, err := declaredCodes([]byte(registry), outcomes(t), vocabulary(t)); err == nil {
+		if _, err := declaredCodes([]byte(registry), outcomes(t), vocabulary(t), scope(t)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
@@ -73,7 +82,7 @@ func TestRetiredCodesStayOutOfTheLiveCatalog(t *testing.T) {
 	testutil.FailErr(t, "config.ReadEmbedded failed", err)
 	registry, err := os.ReadFile(filepath.Join("..", "..", "..", "schemas", "guidance_registry.json"))
 	testutil.FailErr(t, "read file", err)
-	live, err := declaredCodes(registry, outcomes(t), vocabulary(t))
+	live, err := declaredCodes(registry, outcomes(t), vocabulary(t), scope(t))
 	testutil.FailErr(t, "declaredCodes failed", err)
 	retired, err := retiredCodes(raw, live)
 	testutil.FailErr(t, "retiredCodes failed", err)
