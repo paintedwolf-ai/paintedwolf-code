@@ -19,13 +19,14 @@ import (
 )
 
 type activityRecorder struct {
-	mu     sync.Mutex
-	events []api.ActivityEvent
-	ch     chan api.ActivityEvent
+	mu      sync.Mutex
+	events  []api.ActivityEvent
+	next    int
+	changed chan struct{}
 }
 
 func newActivityRecorder() *activityRecorder {
-	return &activityRecorder{ch: make(chan api.ActivityEvent, 64)}
+	return &activityRecorder{changed: make(chan struct{}, 1)}
 }
 
 func (r *activityRecorder) ObserveActivity(ev api.ActivityEvent) {
@@ -33,20 +34,30 @@ func (r *activityRecorder) ObserveActivity(ev api.ActivityEvent) {
 	r.events = append(r.events, ev)
 	r.mu.Unlock()
 	select {
-	case r.ch <- ev:
+	case r.changed <- struct{}{}:
 	default:
 	}
 }
 
+// waitFor returns the first event after the previous match that satisfies
+// pred. Every observed event stays recorded, so none is missed.
 func (r *activityRecorder) waitFor(t *testing.T, desc string, pred func(api.ActivityEvent) bool) api.ActivityEvent {
 	t.Helper()
 	deadline := time.After(5 * time.Second)
 	for {
-		select {
-		case ev := <-r.ch:
-			if pred(ev) {
+		r.mu.Lock()
+		for i := r.next; i < len(r.events); i++ {
+			if pred(r.events[i]) {
+				r.next = i + 1
+				ev := r.events[i]
+				r.mu.Unlock()
 				return ev
 			}
+		}
+		r.next = len(r.events)
+		r.mu.Unlock()
+		select {
+		case <-r.changed:
 		case <-deadline:
 			r.mu.Lock()
 			got := append([]api.ActivityEvent(nil), r.events...)
