@@ -89,7 +89,7 @@ var registeredSessionProducers = []SessionProducerSpec{
 	{Kind: ProducerSessionTitle, Purpose: "session_title"},
 	{Kind: ProducerProjectName, Purpose: "project_name"},
 	{Kind: ProducerWarmSeed, Purpose: "warm_seed"},
-	{Kind: ProducerRefresh, Purpose: "refresh"},
+	{Kind: ProducerRefresh, Purpose: DispatchPurposeRefresh},
 	{Kind: ProducerCommitDraft, Purpose: "commit_draft"},
 	{Kind: ProducerVerifyDetect, Purpose: "verify_detect"},
 }
