@@ -100,6 +100,9 @@ type EnumValue struct {
 	// DenPresentation names the Den transcript item drawn for rows of a
 	// MessageKind, or hidden.
 	DenPresentation string `yaml:"den_presentation"`
+	// HostTurnOrigin names the TurnOrigin of a host turn opened with a
+	// MessageKind; kinds that open no host turn leave it empty.
+	HostTurnOrigin string `yaml:"host_turn_origin"`
 	// DenDispatch declares how Den routes an EventTopic: "store" applies it to
 	// AppStoreActions; "subscriber" delivers it only to per-topic handlers.
 	DenDispatch string   `yaml:"den_dispatch"`
@@ -149,7 +152,35 @@ func loadVocabDir(dir string) ([]EnumDef, error) {
 		out = append(out, e)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	if err := validateHostTurnOrigins(out); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// validateHostTurnOrigins requires each declared host_turn_origin to be a
+// current TurnOrigin, declared by a MessageKind that still has writers.
+func validateHostTurnOrigins(enums []EnumDef) error {
+	current := map[string]bool{}
+	if origins, ok := findEnum(enums, "TurnOrigin"); ok {
+		for _, value := range origins.Values {
+			current[value.ID] = !value.Retired && !value.Deprecated
+		}
+	}
+	for _, e := range enums {
+		for i, value := range e.Values {
+			if value.HostTurnOrigin == "" {
+				continue
+			}
+			if value.Retired {
+				return fmt.Errorf("%s values[%d]: a retired kind opens no host turn", e.Name, i)
+			}
+			if !current[value.HostTurnOrigin] {
+				return fmt.Errorf("%s values[%d]: host_turn_origin %q is not a current TurnOrigin", e.Name, i, value.HostTurnOrigin)
+			}
+		}
+	}
+	return nil
 }
 
 func (e EnumDef) projectsToOpenAPI() bool {
@@ -210,6 +241,10 @@ func (e *EnumDef) validate(fileName string) error {
 		}
 		if err := e.validateDenPresentation(i); err != nil {
 			return err
+		}
+		e.Values[i].HostTurnOrigin = strings.TrimSpace(e.Values[i].HostTurnOrigin)
+		if e.Name != "MessageKind" && e.Values[i].HostTurnOrigin != "" {
+			return fmt.Errorf("values[%d]: host_turn_origin is only valid for MessageKind", i)
 		}
 		if err := e.validateDenDispatch(i); err != nil {
 			return err

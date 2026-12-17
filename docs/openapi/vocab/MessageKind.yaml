@@ -7,6 +7,9 @@ go_const_prefix: MessageKind
 #   without a kind enter it.
 # - den_presentation names the Den transcript item drawn for rows of a kind, or
 #   hidden. Den draws a row without a kind by its role.
+# - host_turn_origin, declared only by kinds the host opens turns with, names
+#   the TurnOrigin those turns are stored with. The turn journal refuses a host
+#   signal of any other kind.
 # A retired value has no writer. It stays so rows a published build stored
 # remain readable, and keeps the properties those rows are read with.
 values:
@@ -59,6 +62,7 @@ values:
     comment: "tags a rendered coordinator kick. HostSignalID identifies the catalog anchor that produced the text."
     model_history: included
     den_presentation: hidden
+    host_turn_origin: grounding_retry
   - id: coordinator_guidance
     comment: "tags a structured guidance retry. HostSignalID carries the registered guidance Code."
     model_history: included
@@ -67,14 +71,17 @@ values:
     comment: "tags host-authored steering without a catalog anchor."
     model_history: included
     den_presentation: hidden
+    host_turn_origin: grounding_retry
   - id: standing_watch_prompt
     comment: "tags the stored task a standing watch run submits, drawn as a turn from the person who set up the watch. HostSignalID identifies the run."
     model_history: included
     den_presentation: user
+    host_turn_origin: loop_wake
   - id: host_loop_wake
     comment: "tags the exact host loop re-entry row."
     model_history: included
     den_presentation: hidden
+    host_turn_origin: loop_wake
   - id: host_secret_redaction_notice
     comment: "tags the transient model instruction projected from durable host-secret-redaction provenance."
     model_history: included
