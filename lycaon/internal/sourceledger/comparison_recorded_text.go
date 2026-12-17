@@ -11,7 +11,7 @@ import (
 // Recorded file writes have snapshot authorship. Replaying their actual text
 // deltas retains unchanged ranges without inventing a comparison endpoint.
 func (s *Comparisons) attachRecordedTextAttribution(ctx context.Context, baseline Baseline, opts ScopeComparisonOptions, out *Comparison) error {
-	if !textSide(out.Before) || !textSide(out.After) {
+	if !out.Before.Availability.IsTextComparable() || !out.After.Availability.IsTextComparable() {
 		return nil
 	}
 	ids, err := s.comparisonVersionChain(ctx, out.Before.VersionID, out.After.VersionID)
@@ -39,7 +39,7 @@ func (s *Comparisons) attachRecordedTextAttribution(ctx context.Context, baselin
 		if err != nil {
 			return err
 		}
-		if !textSide(side) {
+		if !side.Availability.IsTextComparable() {
 			return nil
 		}
 		attribution, authors, err := s.recordedTextAuthors(ctx, version.ParentVersionID, version.ID)
@@ -95,10 +95,6 @@ func (s *Comparisons) attachRecordedTextAttribution(ctx context.Context, baselin
 		After:  attributeText(changedTextSpans(spans, initial), inserted, baseline, opts),
 	}
 	return nil
-}
-
-func textSide(side ComparisonSide) bool {
-	return side.Availability == api.SourceContentAvailabilityAvailable || side.Availability == api.SourceContentAvailabilityAbsent
 }
 
 func sliceTextSpans(spans []TextSpan, from, through uint32) []TextSpan {

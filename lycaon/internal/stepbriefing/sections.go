@@ -150,7 +150,7 @@ func (p *Profile) diffs(ctx context.Context, projectID string, effects []sourcel
 			return "", false, err
 		}
 		text := fmt.Sprintf("%s %s: content unavailable\n", effect.Op, effect.Path)
-		if readable(comparison.Before) && readable(comparison.After) {
+		if comparison.Before.Availability.IsTextComparable() && comparison.After.Availability.IsTextComparable() {
 			diff, err := sourceview.UnifiedDiffWithin(comparison.Before.Path, comparison.After.Path, comparison.Before.Content, comparison.After.Content, diffContext, diffCells)
 			if err == nil {
 				text = diff
@@ -165,10 +165,6 @@ func (p *Profile) diffs(ctx context.Context, projectID string, effects []sourcel
 		b.WriteString(text)
 	}
 	return b.String(), cut, nil
-}
-
-func readable(side sourceledger.ComparisonSide) bool {
-	return side.Availability == wire.SourceContentAvailabilityAvailable || side.Availability == wire.SourceContentAvailabilityAbsent
 }
 
 func outcomeSection(s step) briefing.SectionPlan {
