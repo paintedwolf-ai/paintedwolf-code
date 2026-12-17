@@ -122,9 +122,9 @@ func TestBuildEvalContextUsesBoundCoordinatorTurnFrame(t *testing.T) {
 	}
 }
 
-// Plan progress comes from the run manifest's milestone declaration, through the
+// Plan progress comes from the declaration for the run's workflow, through the
 // workflow source and the bound turn frame alike; a workflow without one has none.
-func TestPlanProgressFollowsTheRunManifestDeclaration(t *testing.T) {
+func TestPlanProgressFollowsTheWorkflowDeclaration(t *testing.T) {
 	sess := &api.Session{ID: "s1", Posture: api.SessionPostureSpec}
 	for _, declared := range []guidance.PlanMilestones{nil, {{ID: "stub", Label: "Stub", Next: "write the stub"}}} {
 		source := func(context.Context, string) (WorkflowSnapshot, error) {

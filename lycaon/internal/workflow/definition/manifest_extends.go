@@ -1,7 +1,6 @@
 package definition
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -127,9 +126,6 @@ func mergeManifest(parent, child Manifest) Manifest {
 	if len(child.Presets) > 0 {
 		out.Presets = cloneManifestPresets(child.Presets)
 	}
-	if len(child.PlanMilestones) > 0 {
-		out.PlanMilestones = slices.Clone(child.PlanMilestones)
-	}
 	return out
 }
 
@@ -148,7 +144,6 @@ func cloneManifest(in Manifest) Manifest {
 	out.Featured = cloneBoolPointer(in.Featured)
 	out.RequiresRepo = cloneBoolPointer(in.RequiresRepo)
 	out.Request = cloneManifestRequest(in.Request)
-	out.PlanMilestones = slices.Clone(in.PlanMilestones)
 	if in.Blueprint != nil {
 		out.Blueprint = &BlueprintDef{
 			ID: in.Blueprint.ID, Path: in.Blueprint.Path,

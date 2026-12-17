@@ -4,7 +4,7 @@ A workflow is a validated manifest that turns an open-ended session into explici
 
 **See also:** [Session](session.md) · [Coordination](coordination.md) · [Grounding](grounding.md) · [Extend](extend.md) · [Agent prompt template](agent-prompt-template.md)
 
-**Machine truth:** shipped manifests under `lycaon/config/packs/painted-wolf/*/workflows/<id>/workflow.yaml` · manifest shape and load-time validation in `lycaon/internal/workflow/definition/manifest_yaml_types.go` · the gate and `complete_when` vocabulary in `schemas/workflow_vocabulary.json`, exported from the declarations in `lycaon/internal/vocabulary/` · overlay checks in `lycaon/internal/workflowvalidate/` · report layout in the goldens under `lycaon/internal/report/testdata/`. Authoring formats and examples are on the website SDK page for workflows.
+**Machine truth:** shipped manifests under `lycaon/config/packs/painted-wolf/*/workflows/<id>/workflow.yaml` · manifest shape and load-time validation in `lycaon/internal/workflow/definition/manifest_yaml_types.go` · plan progress milestones in `lycaon/config/packs/painted-wolf/plan/host/plan-milestones.yaml` · the gate and `complete_when` vocabulary in `schemas/workflow_vocabulary.json`, exported from the declarations in `lycaon/internal/vocabulary/` · overlay checks in `lycaon/internal/workflowvalidate/` · report layout in the goldens under `lycaon/internal/report/testdata/`. Authoring formats and examples are on the website SDK page for workflows.
 
 ---
 
@@ -56,7 +56,7 @@ A Blueprint is a governing Markdown file under `.paintedwolf/blueprints/`: proje
 
 A workflow may set `blueprint_label` in its manifest. The project blueprint list shows this label when the blueprint has one compatible workflow and that workflow declares a label. All other blueprints use “Blueprint”.
 
-A workflow may declare `plan_milestones`, the ordered checklist that spec posture guidance reports while a plan is drafted. Each milestone has an `id` that the host completes from the plan text and dispatch counts, a `label`, and `next` copy. `skipped_by` names the phase whose skip marker checks the milestone off, and `skipped_next` replaces `next` while it is skipped. Copy may render host values such as `{{ required_stub_labels }}`. Load refuses a declaration whose ids differ from the host's completion predicates in either direction, copy that names an unknown host value, and a `skipped_by` that is not a phase of the workflow. A workflow without the declaration reports no plan progress.
+Plan progress, the ordered checklist that spec posture guidance reports while a plan is drafted, is declared per workflow id in the plan pack's host file [`plan/host/plan-milestones.yaml`](../lycaon/config/packs/painted-wolf/plan/host/plan-milestones.yaml), not in the manifest, so sealed versions of a workflow report the same checklist as current ones. Each milestone has an `id` that the host completes from the plan text and dispatch counts, a `label`, and `next` copy. `skipped_by` names the phase whose skip marker checks the milestone off, and `skipped_next` replaces `next` while it is skipped. Copy may render host values such as `{{ required_stub_labels }}`. Load refuses a declaration whose ids differ from the host's completion predicates in either direction, copy that names an unknown host value, and a `skipped_by` that is not a phase of every catalogued version of the workflow. A workflow id without a declaration reports no plan progress.
 
 ## Invoked workflows
 

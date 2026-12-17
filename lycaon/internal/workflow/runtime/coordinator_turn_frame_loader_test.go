@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -388,5 +389,47 @@ func TestPolicySnapshotReadsApprovalFromThePinnedPhase(t *testing.T) {
 	}
 	if declared == 0 {
 		t.Fatal("no bundled workflow declares a human_approval phase")
+	}
+}
+
+// Every catalogued version of a workflow, sealed ones included, reports the
+// plan progress its workflow id declares, and an undeclared workflow none.
+func TestPolicySnapshotPlanProgressFollowsTheWorkflowIDAcrossVersions(t *testing.T) {
+	_, sess, runs, _ := setupCoordinatorTurnFrameLoader(t)
+	run, _, err := runs.Store.Runs.ActiveStateBySession(t.Context(), sess.ID)
+	testutil.FailErr(t, "read workflow state", err)
+	registry, err := workflowdef.RegistryFromDirs("")
+	testutil.FailErr(t, "load bundled workflows", err)
+	const plan = "---\nresearch_depth: none\n---\n## Goal\n\nx\n"
+	progressByID := map[string]guidance.PlanProgress{}
+	versions := map[string]int{}
+	undeclared := 0
+	for key, manifest := range registry.All() {
+		at := *run
+		at.ID, at.WorkflowID, at.WorkflowVersion, at.CurrentPhase = "pinned-"+key, manifest.ID, manifest.Version, manifest.Phases[0]
+		runs.Policy.Runs = &policyReadStore{RunsRepository: runs.Store.Runs, run: &at, vars: map[string]any{}}
+		state, err := runs.Policy.PolicySnapshot(t.Context(), sess.ID)
+		testutil.FailErr(t, "capture policy state for "+key, err)
+		if len(state.PlanMilestones) == 0 {
+			undeclared++
+			continue
+		}
+		progress, err := guidance.ComputePlanProgress(state.PlanMilestones, plan, state.PlanMilestones.SkippedPhases(state.Vars), guidance.DispatchFromVars(state.Vars))
+		testutil.FailErr(t, "compute plan progress for "+key, err)
+		if want, seen := progressByID[manifest.ID]; seen && !reflect.DeepEqual(progress, want) {
+			t.Fatalf("%s progress differs from another version: %+v vs %+v", key, progress, want)
+		}
+		progressByID[manifest.ID] = progress
+		versions[manifest.ID]++
+	}
+	multiVersion := false
+	for id, n := range versions {
+		if progressByID[id].ProgressChecklist == "" {
+			t.Fatalf("%s declares milestones but reports no checklist", id)
+		}
+		multiVersion = multiVersion || n > 1
+	}
+	if !multiVersion || undeclared == 0 {
+		t.Fatalf("population lacks a multi-version declared workflow (%v) or an undeclared one (%d)", versions, undeclared)
 	}
 }

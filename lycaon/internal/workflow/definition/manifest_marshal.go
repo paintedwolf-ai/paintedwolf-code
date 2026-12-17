@@ -49,7 +49,6 @@ func manifestToWorkflowFile(m Manifest) workflowFile {
 		Blueprint:          manifestBlueprintYAML(m.Blueprint),
 		Presets:            manifestPresetsYAML(m.Presets),
 		Injects:            append([]anchor.WorkflowInject(nil), m.Injects...),
-		PlanMilestones:     planMilestonesYAML(m.PlanMilestones),
 	}
 	for _, p := range m.PhaseDefs {
 		wf.Phases = append(wf.Phases, phaseToYAML(p))

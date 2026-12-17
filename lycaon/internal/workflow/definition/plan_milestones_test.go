@@ -10,19 +10,22 @@ import (
 
 // A plan milestone declaration and the host completion predicates must agree
 // in both directions, its copy may name only host values, and its skip phases
-// must be phases of the workflow.
+// must be phases of every catalogued version of its workflow.
 func TestPlanMilestoneDeclarationsAreRefusedWhenTheyDrift(t *testing.T) {
 	registry, err := RegistryFromDirs("")
 	testutil.FailErr(t, "RegistryFromDirs", err)
-	var shipped Manifest
-	for _, m := range registry.List() {
-		if len(m.PlanMilestones) > 0 && !m.Retired {
-			shipped = m
-			break
+	var versions []Manifest
+	var shipped guidance.PlanMilestones
+	for _, m := range registry.All() {
+		declared, err := guidance.PlanMilestonesFor(m.ID)
+		testutil.FailErr(t, "PlanMilestonesFor", err)
+		if len(declared) > 0 {
+			versions = append(versions, m)
+			shipped = declared
 		}
 	}
-	if len(shipped.PlanMilestones) == 0 {
-		t.Fatal("no shipped workflow declares plan milestones")
+	if len(versions) < 2 {
+		t.Fatalf("declared workflows cover %d catalogued versions, want a sealed and a current one", len(versions))
 	}
 	cases := []struct {
 		name   string
@@ -46,25 +49,19 @@ func TestPlanMilestoneDeclarationsAreRefusedWhenTheyDrift(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			m := cloneManifest(shipped)
-			m.PlanMilestones = tc.mutate(slices.Clone(m.PlanMilestones))
-			raw, err := MarshalManifestYAML(m)
-			testutil.FailErr(t, "MarshalManifestYAML", err)
-			err = loadPlanMilestoneManifest([]byte(raw))
-			if tc.valid && err != nil {
-				t.Fatalf("declaration refused: %v", err)
-			}
-			if !tc.valid && err == nil {
-				t.Fatal("drifted declaration loaded")
+			declared := tc.mutate(slices.Clone(shipped))
+			for _, m := range versions {
+				err := guidance.ValidatePlanMilestones(declared)
+				if err == nil {
+					err = checkPlanMilestoneSkips(m, declared)
+				}
+				if tc.valid && err != nil {
+					t.Fatalf("%s@%s refused the declaration: %v", m.ID, m.Version, err)
+				}
+				if !tc.valid && err == nil {
+					t.Fatalf("%s@%s accepted a drifted declaration", m.ID, m.Version)
+				}
 			}
 		})
 	}
-}
-
-func loadPlanMilestoneManifest(raw []byte) error {
-	m, err := ParseManifestYAML(raw)
-	if err != nil {
-		return err
-	}
-	return ValidatePhaseTargets(m)
 }
