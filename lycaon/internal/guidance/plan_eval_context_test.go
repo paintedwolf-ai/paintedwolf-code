@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/testutil"
-	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 )
 
 const planPhase0Missing = `---
@@ -49,18 +48,15 @@ const planWithReviewDepth = planWithApproach + `
 dual
 `
 
-// shippedPlanMilestones is the declaration of the current shipped plan workflow.
+// shippedPlanMilestones is the plan pack's declaration for the plan workflow.
 func shippedPlanMilestones(t *testing.T) guidance.PlanMilestones {
 	t.Helper()
-	reg, err := workflowdef.RegistryFromDirs("")
-	testutil.FailErr(t, "workflowdef.RegistryFromDirs failed", err)
-	for _, m := range reg.List() {
-		if m.ID == "plan" && !m.Retired {
-			return m.PlanMilestones
-		}
+	milestones, err := guidance.PlanMilestonesFor("plan")
+	testutil.FailErr(t, "PlanMilestonesFor", err)
+	if len(milestones) == 0 {
+		t.Fatal("plan workflow declares no milestones")
 	}
-	t.Fatal("shipped plan workflow not found")
-	return nil
+	return milestones
 }
 
 func TestComputePlanProgress_Phases(t *testing.T) {

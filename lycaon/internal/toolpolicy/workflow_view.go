@@ -22,7 +22,7 @@ type WorkflowSnapshot struct {
 	BlueprintPath      string
 	PlanContent        string
 	Vars               map[string]any
-	// PlanMilestones is the run manifest's plan progress declaration.
+	// PlanMilestones is the plan pack's declaration for the run's workflow.
 	PlanMilestones guidance.PlanMilestones
 }
 

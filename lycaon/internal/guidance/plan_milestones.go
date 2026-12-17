@@ -5,21 +5,80 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 )
 
-// PlanMilestone is one plan milestone a workflow manifest declares; its index
-// in the declaration is its phase number. SkippedBy names the workflow phase
-// whose phase_skipped marker checks it off. Next and SkippedNext are copy
-// templates over the host values in planCopyValues.
+// PlanMilestone is one plan milestone the plan pack declares for a workflow;
+// its index in the declaration is its phase number. SkippedBy names the
+// workflow phase whose phase_skipped marker checks it off. Next and
+// SkippedNext are copy templates over the host values in planCopyValues.
 type PlanMilestone struct {
 	ID          string
 	Label       string
 	SkippedBy   string
 	Next        string
 	SkippedNext string
+}
+
+type planMilestoneFile struct {
+	Workflows map[string][]planMilestoneYAML `yaml:"workflows"`
+}
+
+type planMilestoneYAML struct {
+	ID          string `yaml:"id"`
+	Label       string `yaml:"label"`
+	SkippedBy   string `yaml:"skipped_by"`
+	Next        string `yaml:"next"`
+	SkippedNext string `yaml:"skipped_next"`
+}
+
+var loadPlanMilestones = sync.OnceValues(func() (map[string]PlanMilestones, error) {
+	data, err := config.Read(config.PlanMilestones)
+	if err != nil {
+		return nil, fmt.Errorf("read plan milestones: %w", err)
+	}
+	return parsePlanMilestoneDeclarations(data)
+})
+
+// parsePlanMilestoneDeclarations decodes and validates the plan milestone
+// declarations, keyed by workflow id.
+func parsePlanMilestoneDeclarations(data []byte) (map[string]PlanMilestones, error) {
+	var file planMilestoneFile
+	if err := config.DecodeYAML(data, &file); err != nil {
+		return nil, fmt.Errorf("parse plan milestones: %w", err)
+	}
+	out := make(map[string]PlanMilestones, len(file.Workflows))
+	for workflowID, raw := range file.Workflows {
+		milestones := make(PlanMilestones, 0, len(raw))
+		for _, m := range raw {
+			milestones = append(milestones, PlanMilestone{
+				ID:          strings.TrimSpace(m.ID),
+				Label:       strings.TrimSpace(m.Label),
+				SkippedBy:   strings.TrimSpace(m.SkippedBy),
+				Next:        strings.TrimSpace(m.Next),
+				SkippedNext: strings.TrimSpace(m.SkippedNext),
+			})
+		}
+		if err := ValidatePlanMilestones(milestones); err != nil {
+			return nil, fmt.Errorf("plan milestones for workflow %q: %w", workflowID, err)
+		}
+		out[workflowID] = milestones
+	}
+	return out, nil
+}
+
+// PlanMilestonesFor returns the plan milestones declared for workflowID. Every
+// version of the workflow shares them; an undeclared workflow has none.
+func PlanMilestonesFor(workflowID string) (PlanMilestones, error) {
+	declared, err := loadPlanMilestones()
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(declared[workflowID]), nil
 }
 
 // PlanMilestones is a workflow's declared milestone sequence.

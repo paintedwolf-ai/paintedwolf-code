@@ -26,9 +26,6 @@ func validateManifestSchema(m Manifest) error {
 	if err := validateGatesSatisfiedPhases(m); err != nil {
 		return err
 	}
-	if err := validatePlanMilestones(m); err != nil {
-		return err
-	}
 	surfaces, err := surface.CompileToolPlans(1)
 	if err != nil {
 		return fmt.Errorf("workflow manifest %s: load coordinator surfaces: %w", m.ID, err)
@@ -47,8 +44,8 @@ func validateManifestSchema(m Manifest) error {
 	return validateManifestSurfaceBinding(m, knownSurfaces, knownProfiles)
 }
 
-// ValidatePhaseTargets checks that phase references, including plan milestone
-// skip phases, name phases of the effective manifest.
+// ValidatePhaseTargets checks that phase references, including the plan pack's
+// milestone skip phases for this workflow id, name phases of the effective manifest.
 func ValidatePhaseTargets(m Manifest) error {
 	known := make(map[string]struct{}, len(m.PhaseDefs))
 	for _, phase := range m.PhaseDefs {

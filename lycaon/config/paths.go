@@ -177,6 +177,7 @@ const (
 
 	// Plan pack.
 	PlanBlueprintFields = StockPacks + "/plan/host/plan-blueprint-fields.yaml"
+	PlanMilestones      = StockPacks + "/plan/host/plan-milestones.yaml"
 
 	// GitEnginePin is the pinned Git toolchain descriptor.
 	GitEnginePin Rel = "gitengine/pin.yaml"
@@ -254,6 +255,7 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	WebResearchLimits:        {},
 	ImplementDefaultSpawn:    {},
 	PlanBlueprintFields:      {},
+	PlanMilestones:           {},
 	SecretMintDefaults:       {},
 	SecretMintAssignments:    {},
 	SecretMintFixtures:       {},

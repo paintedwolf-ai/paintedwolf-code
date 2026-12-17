@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/rules/rulestest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -79,18 +78,15 @@ func TestSpecPlanGateRejectCodesSubset(t *testing.T) {
 	}
 }
 
-// shippedPlanMilestones is the declaration of the current shipped plan workflow.
+// shippedPlanMilestones is the plan pack's declaration for the plan workflow.
 func shippedPlanMilestones(t *testing.T) guidance.PlanMilestones {
 	t.Helper()
-	reg, err := workflowdef.RegistryFromDirs("")
-	contractcheck.FailErr(t, "workflowdef.RegistryFromDirs failed", err)
-	for _, m := range reg.List() {
-		if m.ID == "plan" && !m.Retired {
-			return m.PlanMilestones
-		}
+	milestones, err := guidance.PlanMilestonesFor("plan")
+	contractcheck.FailErr(t, "guidance.PlanMilestonesFor failed", err)
+	if len(milestones) == 0 {
+		t.Fatal("plan workflow declares no milestones")
 	}
-	t.Fatal("shipped plan workflow not found")
-	return nil
+	return milestones
 }
 
 func TestSpecDelegateDenyCarriesPlanProgress(t *testing.T) {
