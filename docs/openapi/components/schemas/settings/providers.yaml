@@ -534,6 +534,13 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ProviderMeta"
+    ModelRuleWarningListResponse:
+      x-go-generate: true
+      type: object
+      required:
+      - model_rule_warnings
+      additionalProperties: false
+      properties:
         model_rule_warnings:
           type: array
           description: Device rule locations needing repair. Selector values stay private.

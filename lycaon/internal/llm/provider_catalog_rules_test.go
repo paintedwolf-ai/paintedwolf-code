@@ -130,8 +130,12 @@ model_prompt_cache:
 		{Table: api.ModelRuleTableModelPromptCache, Index: 1, Reason: api.ModelRuleWarningReasonUnsupportedSubstring},
 		{Table: api.ModelRuleTableModelPromptCache, Index: 2, Reason: api.ModelRuleWarningReasonEmptyExact},
 	}
-	if got := cat.currentState().modelRuleWarnings; !slices.Equal(got, want) {
+	if got := cat.ModelRuleWarnings(); !slices.Equal(got, want) {
 		t.Fatalf("rule warnings %+v, want %+v", got, want)
+	}
+	cat.ModelRuleWarnings()[0].Index = 9
+	if got := cat.ModelRuleWarnings(); !slices.Equal(got, want) {
+		t.Fatal("a reader changed the published rule warnings")
 	}
 	pinned := cat.currentState().rules
 	for _, ns := range pinned.ActiveNamespaces() {
@@ -191,7 +195,7 @@ model_prompt_cache:
 	if _, ok := cat.currentState().rules.MatchThinkingRuleFor(providerkind.ModelIDNamespaceNone, "kept-local-model"); !ok {
 		t.Fatal("edit lost selector after the skipped rule")
 	}
-	if _, ok := modelinfo.ActiveCatalogSnapshot().MatchThinkingRule("otherwise-active"); ok || !slices.Equal(cat.currentState().modelRuleWarnings, want) {
+	if _, ok := modelinfo.ActiveCatalogSnapshot().MatchThinkingRule("otherwise-active"); ok || !slices.Equal(cat.ModelRuleWarnings(), want) {
 		t.Error("empty match key lost during unrelated provider edit")
 	}
 	if openaiPolicy.ForModel("kept-cache-model").Mode != providerprofile.PromptCacheNone || openaiPolicy.ForModel("legacy-cache").Mode != providerprofile.PromptCacheAutomaticPrefix {
@@ -203,7 +207,7 @@ model_prompt_cache:
 	}
 	writeProvidersLocal(t, localPath, []byte("providers: []\n"))
 	testutil.FailErr(t, "replace device rules", cat.Reload())
-	if len(cat.currentState().modelRuleWarnings) != 0 || pinned.PromptCacheForModel(openaiPolicy, "kept-cache-model").Mode != providerprofile.PromptCacheNone || openaiPolicy.ForModel("kept-cache-model").Mode != providerprofile.PromptCacheAutomaticPrefix {
+	if repaired := cat.ModelRuleWarnings(); repaired == nil || len(repaired) != 0 || pinned.PromptCacheForModel(openaiPolicy, "kept-cache-model").Mode != providerprofile.PromptCacheNone || openaiPolicy.ForModel("kept-cache-model").Mode != providerprofile.PromptCacheAutomaticPrefix {
 		t.Fatal("catalog refresh failed to isolate the pinned device selectors")
 	}
 }

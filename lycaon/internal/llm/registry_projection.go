@@ -2,7 +2,6 @@ package llm
 
 import (
 	"context"
-	"slices"
 
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -89,19 +88,13 @@ func providerFeaturesFromSnapshot(snapshot *providerRegistrySnapshot, id string)
 
 // List is catalog membership. A missing live provider is not ready.
 func (r *registryCatalog) List(ctx context.Context) []api.ProviderMeta {
-	return r.listSnapshot(ctx).Providers
-}
-
-func (r *registryCatalog) listSnapshot(ctx context.Context) api.ProviderListResponse {
-	var warnings []api.ModelRuleWarning
 	out := make([]api.ProviderMeta, 0)
 	hydrated := make(map[string][]modelinfo.Entry)
 	snapshot := r.snapshot.Load()
 	feedDoc, feedStatus, feedUsable := r.feedSnapshot()
 	seen := make(map[string]struct{})
-	if catalog := r.catalog.currentState(); catalog != nil && catalog.entries != nil {
-		warnings = slices.Clone(catalog.modelRuleWarnings)
-		for _, entry := range listCatalogEntries(catalog.entries) {
+	if r.catalog != nil {
+		for _, entry := range r.catalog.List() {
 			if !PlatformsSupportedHere(entry.Platforms) {
 				continue
 			}
@@ -132,7 +125,7 @@ func (r *registryCatalog) listSnapshot(ctx context.Context) api.ProviderListResp
 		}
 		r.publishHydratedProviders(snapshot, hydrated)
 	}
-	return api.ProviderListResponse{Providers: r.projectLocalRuntime(out), ModelRuleWarnings: warnings}
+	return r.projectLocalRuntime(out)
 }
 
 func (r *registryCatalog) listMetaForEntry(
@@ -237,23 +230,17 @@ func cloneProviderMetaList(in []api.ProviderMeta) []api.ProviderMeta {
 	return out
 }
 
-func cloneProviderList(list api.ProviderListResponse) api.ProviderListResponse {
-	list.Providers = cloneProviderMetaList(list.Providers)
-	list.ModelRuleWarnings = slices.Clone(list.ModelRuleWarnings)
-	return list
-}
-
-// ListCached keeps rule warnings paired with the membership that produced them.
-func (r *registryCatalog) ListCached(ctx context.Context) api.ProviderListResponse {
+// ListCached returns stale data while one refresh runs.
+func (r *registryCatalog) ListCached(ctx context.Context) []api.ProviderMeta {
 	out, has, fresh, generation := r.listCache.Read()
-	if has {
-		if !fresh {
-			r.scheduleListCacheRefresh(ctx, generation)
-		}
-		out.Providers = r.projectLocalRuntime(out.Providers)
-		return out
+	if fresh {
+		return r.projectLocalRuntime(out)
 	}
-	data := r.listSnapshot(ctx)
+	if has {
+		r.scheduleListCacheRefresh(ctx, generation)
+		return r.projectLocalRuntime(out)
+	}
+	data := r.List(ctx)
 	r.listCache.Store(data, generation)
 	return data
 }
@@ -266,7 +253,7 @@ func (r *registryCatalog) scheduleListCacheRefresh(ctx context.Context, generati
 	refreshCtx := context.WithoutCancel(ctx)
 	go func() {
 		defer r.listCache.EndRefresh()
-		r.listCache.Store(r.listSnapshot(refreshCtx), generation)
+		r.listCache.Store(r.List(refreshCtx), generation)
 	}()
 }
 

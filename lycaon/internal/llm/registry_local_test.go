@@ -14,14 +14,14 @@ func TestCachedProviderListUsesCurrentLocalReadiness(t *testing.T) {
 	r := &Registry{}
 	r.localRuntime = nativegen.NewRuntime(nativegen.RuntimeConfig{})
 	t.Cleanup(func() { _ = r.localRuntime.Close() })
-	r.listCache = catalogruntime.NewSnapshotCache(providerListCacheTTL, cloneProviderList)
+	r.listCache = catalogruntime.NewSnapshotCache(providerListCacheTTL, cloneProviderMetaList)
 	cached := []api.ProviderMeta{
 		{ID: "local", Kind: "nativegen", Configured: true, ReadyToAssign: true},
 		{ID: "external", Kind: "openai", Configured: true, ReadyToAssign: true},
 	}
 	_, _, _, generation := r.listCache.Read()
-	r.listCache.Store(api.ProviderListResponse{Providers: cached}, generation)
-	first := r.ListCached(t.Context()).Providers
+	r.listCache.Store(cached, generation)
+	first := r.ListCached(t.Context())
 	if first[0].LocalRuntime == nil || !first[0].BundledRuntime || first[0].LocalRuntime.State != "idle" || first[0].Configured || first[0].ReadyToAssign {
 		t.Fatalf("cached local readiness: %+v", first[0])
 	}
@@ -29,7 +29,7 @@ func TestCachedProviderListUsesCurrentLocalReadiness(t *testing.T) {
 		t.Fatalf("changed external provider: %+v", first[1])
 	}
 	testutil.FailErr(t, "close local runtime", r.localRuntime.Close())
-	if second := r.ListCached(t.Context()).Providers; second[0].LocalRuntime.State != "stopped" {
+	if second := r.ListCached(t.Context()); second[0].LocalRuntime.State != "stopped" {
 		t.Fatalf("cached process health: %+v", second[0])
 	}
 	if cached[0].LocalRuntime != nil || !cached[0].Configured {

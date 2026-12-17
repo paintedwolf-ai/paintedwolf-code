@@ -571,6 +571,16 @@ func (c *ProviderCatalog) ShipEntryForKind(kind string) (ProviderEntry, bool) {
 	return cloneProviderEntry(provider), found
 }
 
+// ModelRuleWarnings lists the device model rules the current generation
+// skipped, as a fresh slice that is never nil.
+func (c *ProviderCatalog) ModelRuleWarnings() []api.ModelRuleWarning {
+	out := []api.ModelRuleWarning{}
+	if s := c.currentState(); s != nil {
+		out = append(out, s.modelRuleWarnings...)
+	}
+	return out
+}
+
 // KindTemplates returns one preferred template per kind.
 func (c *ProviderCatalog) KindTemplates() []ProviderKindTemplate {
 	s := c.currentState()

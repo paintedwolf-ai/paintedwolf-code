@@ -16,6 +16,8 @@ import type {
   PricingSourceMeta,
   ModelPolicy,
   ModelPolicyPatch,
+  ModelRuleWarning,
+  ModelRuleWarningListResponse,
   SettingsLimitsPatch,
   SettingsLimitsResponse,
   ProviderKindTemplate,
@@ -57,6 +59,7 @@ export interface SettingsClient {
   deleteWebResearchCredential(id: string): Promise<void>;
   testWebResearchProvider(id: string): Promise<ProviderProbeResult>;
   listProviders(): Promise<ProviderListResponse>;
+  listModelRuleWarnings(): Promise<ModelRuleWarning[]>;
   listProviderKinds(): Promise<ProviderKindTemplate[]>;
   createProvider(req: CreateProviderRequest): Promise<ProviderMeta>;
   updateProvider(id: string, req: UpdateProviderRequest): Promise<ProviderMeta>;
@@ -109,6 +112,10 @@ export function createSettingsClient(j: JsonRequester): SettingsClient {
       j(`/v1/web-research/providers/${encodeURIComponent(id)}/test`, { method: "POST" }),
 
     listProviders: () => j<ProviderListResponse>("/v1/providers"),
+    listModelRuleWarnings: async () => {
+      const res = await j<ModelRuleWarningListResponse>("/v1/model-rule-warnings");
+      return res.model_rule_warnings;
+    },
     listProviderKinds: async () => {
       const res = await j<ProviderKindListResponse>("/v1/provider-kinds");
       return res.kinds;

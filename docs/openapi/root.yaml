@@ -499,6 +499,8 @@ paths:
     $ref: paths/providers.yaml#/paths/~1v1~1providers
   /v1/provider-kinds:
     $ref: paths/providers.yaml#/paths/~1v1~1provider-kinds
+  /v1/model-rule-warnings:
+    $ref: paths/providers.yaml#/paths/~1v1~1model-rule-warnings
   /v1/providers/{provider_id}:
     $ref: paths/providers.yaml#/paths/~1v1~1providers~1{provider_id}
   /v1/providers/{provider_id}/credential:
