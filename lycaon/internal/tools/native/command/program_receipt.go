@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -392,8 +393,11 @@ func reWindowProgramStream(ctx context.Context, run *programRun, output *screene
 		budget = 1
 	}
 	program := run.root.Identity.ProgramID
-	reference := "output:program:" + program + ":" + output.name
-	outputPath := "$output/" + program + "." + output.name
+	reference := invocation.ProgramOutputReference(program, output.name)
+	outputPath, err := scratch.CommandOutput{ProgramID: program, Stream: output.name}.ViewPath()
+	if err != nil {
+		return err
+	}
 	complete := !output.stream.truncated && output.spill.Complete
 	sub := output.sample.shrink(budget)
 	inline, window, ranges, err := sub.window(ctx, programRunOutputReach(ctx, run), output.name, reference, outputPath, complete)

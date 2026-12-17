@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 
@@ -241,7 +242,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		defer preparedProgress.Close()
 	}
 	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
-		return "", toolrejection.RejectInvalidArguments(tools.SessionOutputUnavailableCode, map[string]any{"path": "$output"})
+		return "", toolrejection.RejectInvalidArguments(tools.SessionOutputUnavailableCode, map[string]any{"path": scratch.OutputView})
 	}
 	ctx, owners, failureAttempt, verification, err := bindProgramRunOwners(ctx, r, run, tc, args, paths, memory)
 	if err != nil {

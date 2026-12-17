@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -135,7 +136,9 @@ func TestIncompleteDeliveryWindowSurvivesReopenWithoutChangingExecution(t *testi
 	ref := "output:program:" + f.program + ":stdout"
 	_, err = lifetime.Attach(t.Context(), f.program, invocation.RetainedOutput{Stream: "stdout", Reference: ref, Complete: false}, spill)
 	testutil.FailErr(t, "attach incomplete output", err)
-	window := wire.CommandProgramOutputWindow{Stream: "stdout", Ref: ref, OutputPath: "@output/" + f.program + ".stdout", TotalBytes: 7, TotalLines: 1, Complete: false, InlineBudgetBytes: 12 << 10, Limit: &wire.CommandProgramOutputLimit{Code: "COMMAND_LIMIT_EXCEEDED", LimitID: failure.Account, Maximum: failure.Maximum, Observed: failure.Observed}}
+	outputPath, err := scratch.CommandOutput{ProgramID: f.program, Stream: "stdout"}.ViewPath()
+	testutil.FailErr(t, "output view path", err)
+	window := wire.CommandProgramOutputWindow{Stream: "stdout", Ref: ref, OutputPath: outputPath, TotalBytes: 7, TotalLines: 1, Complete: false, InlineBudgetBytes: 12 << 10, Limit: &wire.CommandProgramOutputLimit{Code: "COMMAND_LIMIT_EXCEEDED", LimitID: failure.Account, Maximum: failure.Maximum, Observed: failure.Observed}}
 	testutil.FailErr(t, "attach partial delivery facts", lifetime.AttachDeliveryWindow(t.Context(), f.program, window))
 	reopened := invocation.NewSQLRecorder(f.database)
 	after, err := reopened.ReadProgramPage(t.Context(), f.session, f.program, "", 10)

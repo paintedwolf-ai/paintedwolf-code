@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -334,7 +335,10 @@ func attachProgramStream(ctx context.Context, recorder *invocation.SQLRecorder, 
 	stream, spill, name, redacted := output.stream, output.spill, output.name, output.redacted
 	program := run.root.Identity.ProgramID
 	reference := invocation.ProgramOutputReference(program, name)
-	outputPath := "$output/" + program + "." + name
+	outputPath, err := scratch.CommandOutput{ProgramID: program, Stream: name}.ViewPath()
+	if err != nil {
+		return err
+	}
 	body, err := spill.Open(ctx)
 	if err != nil {
 		return err

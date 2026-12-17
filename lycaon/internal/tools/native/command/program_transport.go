@@ -53,12 +53,12 @@ func projectNonzeroExecution(programID string, child invocation.ExecutionProject
 		Transport:         receipt.Transport,
 	}
 	for _, output := range receipt.Outputs {
-		path, err := (scratch.CommandOutput{ProgramID: programID, ExecutionID: receipt.ID, Stream: output.Stream}).Path()
+		path, err := (scratch.CommandOutput{ProgramID: programID, ExecutionID: receipt.ID, Stream: output.Stream}).ViewPath()
 		if err != nil {
 			return ProgramExecutionOutcome{}, err
 		}
 		observed.Outputs = append(observed.Outputs, ProgramExecutionOutput{
-			Stream: output.Stream, Ref: output.Ref, OutputPath: "$output/" + path, SizeBytes: output.SizeBytes, Complete: output.Complete,
+			Stream: output.Stream, Ref: output.Ref, OutputPath: path, SizeBytes: output.SizeBytes, Complete: output.Complete,
 		})
 	}
 	return observed, nil

@@ -82,7 +82,11 @@ func (r *ProgramRuntime) retainChangedFiles(ctx context.Context, run *programRun
 	if _, err := outputs.Attach(ctx, program, retained, spill); err != nil {
 		return changedFiles{}, err
 	}
-	files.listPath = "$output/" + program + ".effects"
+	listPath, err := scratch.CommandOutput{ProgramID: program, Stream: "effects"}.ViewPath()
+	if err != nil {
+		return changedFiles{}, err
+	}
+	files.listPath = listPath
 	return files, nil
 }
 
