@@ -19381,7 +19381,7 @@ components:
       description: Structured host cause when a logical model call reaches a terminal status. Omitted while status is active.
     LLMRetryReason:
       type: string
-      description: 'Why a provider request is being reissued: status (throttle / transient 5xx), capacity (503/529), cooldown (slot), unreachable (the request never reached the provider), silent (the provider took the request and sent no response headers), empty_completion (the provider completed without assistant text or a tool call), or interrupted (the response failed after its headers arrived). The last four carry no HTTP status, so a client must not expect one alongside them.'
+      description: Why a provider request is being reissued. unreachable, silent, empty_completion and interrupted carry no HTTP status, so a client must not expect one alongside them.
       enum:
         - status
         - capacity
@@ -27480,6 +27480,7 @@ components:
           writeOnly: true
     SettingsLimitsPatch:
       x-go-generate: true
+      x-export-bounds: true
       description: |
         Merge selected limits. Omitted fields remain unchanged; null restores the global value for project scope or the built-in default for global scope. At project scope only the spend guardrail fields apply: session_spend_ceiling_nano_usd, spend_ceiling_enabled, spend_warning_ratio and spend_soft_stop. Every other field is a device setting, and a project-scope patch that names one is refused with project_limits_device_only without saving anything. A project can only tighten the device's spend guardrail: a higher or disabled ceiling, or a soft landing the device turned off, is refused with project_spend_looser; any other spend change the project could not hold without its ceiling on is refused with project_spend_ceiling_required. A ceiling equal to the device's leaves the project without its own.
       type: object
@@ -30733,6 +30734,7 @@ components:
           type: integer
           minimum: 15
           maximum: 1440
+          default: 15
         target:
           x-go-pointer: true
           $ref: '#/components/schemas/StandingWatchTarget'
@@ -30750,6 +30752,7 @@ components:
           format: int64
           minimum: 100000000
           maximum: 100000000000
+          default: 2000000000
         allow_unpriced:
           type: boolean
         daily_run_cap:
@@ -30757,6 +30760,7 @@ components:
           type: integer
           minimum: 1
           maximum: 96
+          default: 8
         time_zone:
           type: string
           minLength: 1

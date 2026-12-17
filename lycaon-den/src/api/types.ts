@@ -7185,7 +7185,7 @@ export interface components {
          */
         LLMCallTerminalCause: "ok" | "canceled" | "capacity_exhausted" | "response_header_timeout" | "uncertain_delivery" | "provider_error";
         /**
-         * @description Why a provider request is being reissued: status (throttle / transient 5xx), capacity (503/529), cooldown (slot), unreachable (the request never reached the provider), silent (the provider took the request and sent no response headers), empty_completion (the provider completed without assistant text or a tool call), or interrupted (the response failed after its headers arrived). The last four carry no HTTP status, so a client must not expect one alongside them.
+         * @description Why a provider request is being reissued. unreachable, silent, empty_completion and interrupted carry no HTTP status, so a client must not expect one alongside them.
          * @enum {string}
          */
         LLMRetryReason: "status" | "capacity" | "cooldown" | "unreachable" | "silent" | "empty_completion" | "interrupted";
@@ -11858,15 +11858,20 @@ export interface components {
             prompt: string;
             conditions: components["schemas"]["WatchCondition"][];
             gate?: components["schemas"]["WatchGate"];
-            min_gap_minutes?: number;
+            /** @default 15 */
+            min_gap_minutes: number;
             target?: components["schemas"]["StandingWatchTarget"];
             /** @description A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow. */
             workflow_id?: string;
             model_id?: string;
-            /** Format: int64 */
-            run_spend_limit_nano_usd?: number;
+            /**
+             * Format: int64
+             * @default 2000000000
+             */
+            run_spend_limit_nano_usd: number;
             allow_unpriced?: boolean;
-            daily_run_cap?: number;
+            /** @default 8 */
+            daily_run_cap: number;
             time_zone?: string;
         };
         UpdateStandingWatchRequest: {
