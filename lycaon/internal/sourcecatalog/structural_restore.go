@@ -142,7 +142,7 @@ func (s *indexStore) verifyStructuralStamps(ctx context.Context, generation *str
 				if !open {
 					return
 				}
-				if !structuralStampHolds(root, directory.observation) {
+				if !structuralStampHolds(root, directory.observation, generation.recorded) {
 					mu.Lock()
 					stale = append(stale, directory.observation.Path)
 					mu.Unlock()
@@ -170,8 +170,12 @@ func (s *indexStore) verifyStructuralStamps(ctx context.Context, generation *str
 	return stale, nil
 }
 
-func structuralStampHolds(root *os.Root, observation DirectoryObservation) bool {
-	if !observation.Complete || observation.Failure != "" || !observation.Stamp.known() {
+// A stamp is racily clean when the directory last changed at or after the
+// checkpoint recording it was written (git's rule): a later change in the same
+// filesystem time step would leave the stamp unmoved, so it cannot vouch.
+func structuralStampHolds(root *os.Root, observation DirectoryObservation, recorded time.Time) bool {
+	if !observation.Complete || observation.Failure != "" || !observation.Stamp.known() ||
+		recorded.IsZero() || entryChangeFloor(observation.Stamp) >= recorded.UnixNano() {
 		return false
 	}
 	info, err := root.Lstat(filepath.FromSlash(observation.Path))
