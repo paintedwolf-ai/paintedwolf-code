@@ -53,12 +53,14 @@ type session struct {
 	// are listed in unresolved_calls instead of calls.
 	unresolved int64
 	// limited counts files the current statement's reads left out at the
-	// resource limit.
-	limited int64
-	retired    map[string]bool
-	result     Result
-	module     *graphsql.Module
-	release    func()
+	// resource limit; unscoped marks such a read of a relation a path prefix
+	// does not narrow.
+	limited  int64
+	unscoped bool
+	retired  map[string]bool
+	result   Result
+	module   *graphsql.Module
+	release  func()
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {

@@ -144,13 +144,6 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 		return errors.New("unresolved calls pointer rendered empty")
 	}
 	unresolved = strings.TrimSpace(unresolved)
-	limited, err := engine.Render(ctx, "partials/workspace-limited.md", nil)
-	if err != nil {
-		return fmt.Errorf("render resource limit pointer: %w", err)
-	}
-	if limited = strings.TrimSpace(limited); limited == "" {
-		return errors.New("resource limit pointer rendered empty")
-	}
 	for axis, roots := range databaseTopologies {
 		refs := make([]projectroot.RootRef, len(roots))
 		for i, r := range roots {
@@ -268,10 +261,6 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				calls := !first && !slices.Contains([]prompts.DatabaseDiscovery{prompts.DatabaseIndex, prompts.DatabaseNames, prompts.DatabaseNoCoverage}, arm)
 				if n := strings.Count(rendered, unresolved); n > 1 || (n == 1) != calls {
 					return fmt.Errorf("database %s axis %d arm %s points to unresolved calls %d times", label, axis, arm, n)
-				}
-				// Every status 3 line, each describing calls, says how to narrow.
-				if n := strings.Count(rendered, limited); n > 1 || (n == 1) != strings.Contains(rendered, "sqlite3 status 3 means") {
-					return fmt.Errorf("database %s axis %d arm %s points to resource limit narrowing %d times", label, axis, arm, n)
 				}
 				if n := len(pythonPrograms(rendered)); (n == 1) != inline || n > 1 {
 					return fmt.Errorf("database Python %s axis %d arm %s rendered %d programs", label, axis, arm, n)

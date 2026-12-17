@@ -174,6 +174,7 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	stateObservation(e.callTC, e.run.window.fact())
 	stateGitNoRepository(e)
 	stateGrepStops(e)
+	stateDatabaseLimits(e)
 	if ending.err == nil {
 		handoffBackgroundJobs(callCtx, r.Supervisor, r.DerivedWatches, e, &ending.settlement.outcome)
 	}
@@ -188,6 +189,19 @@ func stateGitNoRepository(e *programEvaluation) {
 		return
 	}
 	out.Facts = out.Facts.WithFeedback(toolrejection.GitNoRepositoryOnWriteLegCode, nil, nil)
+}
+
+// stateDatabaseLimits puts the files the program's database statements left
+// out at the resource limit on the call's result.
+func stateDatabaseLimits(e *programEvaluation) {
+	out, limited := e.callTC.Effects.Out, e.run.tc.Effects.DatabaseLimitedFiles
+	if out == nil || limited == nil || limited.Load() == 0 {
+		return
+	}
+	out.Facts = out.Facts.WithFeedback(toolrejection.DatabaseLimitedFilesCode, map[string]any{
+		"database_limited_files":  limited.Load(),
+		"database_limited_prefix": true,
+	}, nil)
 }
 
 // parkProgram ends the call's turn on the session's wait lease. The program
@@ -245,6 +259,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	e.observeRunningConfinement()
 	stateGitNoRepository(e)
 	stateGrepStops(e)
+	stateDatabaseLimits(e)
 	result := ParkedProgramResult{ProgramID: programID, State: "parked", Reason: reason, LeaseID: parked.LeaseID()}
 	if run.tool == "verify" {
 		result.ResultVersion = 2

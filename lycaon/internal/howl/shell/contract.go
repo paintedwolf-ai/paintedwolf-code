@@ -65,10 +65,18 @@ type Result struct {
 	// unresolved_calls.
 	UnresolvedCalls int64
 	// LimitedFiles counts files that incomplete reads left out at the
-	// resource limit. A path prefix narrower than the read analyzes fewer.
-	LimitedFiles int64
+	// resource limit. LimitedUnscoped reports that one of those reads was of
+	// a relation a path prefix does not narrow.
+	LimitedFiles    int64
+	LimitedUnscoped bool
 	Commits         []Commit
 	Evidence        []Source
+}
+
+// PrefixNarrows reports files left out at the resource limit only by reads
+// of relations that a path LIKE 'dir/%' statement analyzes for dir alone.
+func (r Result) PrefixNarrows() bool {
+	return r.LimitedFiles > 0 && !r.LimitedUnscoped
 }
 
 // Partial describes delivery completeness independently of exit status. A

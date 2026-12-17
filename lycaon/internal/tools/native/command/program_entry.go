@@ -311,6 +311,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	run.tc.Effects.Out = &tools.ToolInvocationOut{}
 	run.tc.Effects.GitNoRepository = &atomic.Bool{}
 	run.tc.Effects.GrepStops = &tools.GrepStops{}
+	run.tc.Effects.DatabaseLimitedFiles = &atomic.Int64{}
 	park := call.park
 	ports.Waits = park
 	untilComplete, _ := args["until_complete"].(bool)

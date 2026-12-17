@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/evidence"
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 type Source struct {
@@ -164,7 +165,7 @@ func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps
 
 func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error) {
 	deps := proof{}
-	s.unresolved, s.limited = 0, 0
+	s.unresolved, s.limited, s.unscoped = 0, 0, false
 	demands := map[string][]string{}
 	reads := maps.Clone(p.Reads)
 	for o := range p.Writes {
@@ -241,7 +242,7 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 		if err != nil {
 			return nil, err
 		}
-		limited := false
+		limited := int64(-1)
 		for _, name := range names {
 			cols := p.Reads[admit.Object{DB: alias, Name: name}]
 			why := evidence.Reason(data, name, cols, scope)
@@ -249,9 +250,12 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 				s.unresolved += evidence.Unresolved(data, scope)
 			}
 			// The relations of one alias share a load and its omissions.
-			if why != "" && !limited {
-				s.limited += evidence.LimitedFiles(data, scope)
-				limited = true
+			if why != "" && limited < 0 {
+				limited = evidence.LimitedFiles(data, scope)
+				s.limited += limited
+			}
+			if why != "" && limited > 0 && !relation.PrefixLocal(name) {
+				s.unscoped = true
 			}
 			inputs := data.ID
 			if data.ContentDigest != "" && !s.store.policy.ReadOnly {
@@ -382,8 +386,8 @@ func (s *workspaceStore) retainViews() {
 	}
 	for name, relations := range s.tracing.views {
 		live := proof{}
-		for relation := range relations {
-			if src, ok := s.tracing.graph[relation]; ok {
+		for rel := range relations {
+			if src, ok := s.tracing.graph[rel]; ok {
 				live.add(src)
 			}
 		}

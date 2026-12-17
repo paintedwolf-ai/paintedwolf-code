@@ -90,6 +90,7 @@ type statement struct {
 	peak       int64
 	analysis   map[int64]int
 	stderr     string
+	narrows    bool
 }
 
 const mark = "SELECT 'statement';"
@@ -104,7 +105,7 @@ func (s *session) run(limit int64, statements ...string) statement {
 	if s.budget.held != 0 {
 		s.t.Fatalf("invocation left %d bytes charged", s.budget.held)
 	}
-	answer := statement{status: res.Status, incomplete: res.IncompleteEvidence, kind: shell.Kind(err), peak: s.budget.peak, analysis: s.sizes.seen, stderr: diagnostics.String()}
+	answer := statement{status: res.Status, incomplete: res.IncompleteEvidence, kind: shell.Kind(err), peak: s.budget.peak, analysis: s.sizes.seen, stderr: diagnostics.String(), narrows: res.PrefixNarrows()}
 	text := out.String()
 	if i := strings.LastIndex(text, "statement\n"); i >= 0 {
 		text = text[i+len("statement\n"):]
@@ -251,7 +252,9 @@ func prefixTables(t *testing.T) []string {
 func TestCallsKeepFilesThatFit(t *testing.T) {
 	const files = 332
 	const tally = "SELECT count(*), count(DISTINCT path) FROM calls;"
-	var narrowed int
+	// call_candidates has no path of its own, so no path prefix narrows it.
+	const candidates = "SELECT count(*) FROM call_candidates;"
+	var narrowed, unscoped int
 	for _, s := range grammar.Samples {
 		t.Run(s.Lang, func(t *testing.T) {
 			w := project(s.Lang, s.Path, s.Text, files, 1)
@@ -305,6 +308,17 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 					t.Fatalf("keep %d kept more files (%d) than a larger account (%d)", keep, kept, last)
 				case !strings.Contains(got.stderr, fmt.Sprintf(" resource_limit_files=%d\n", files-kept)):
 					t.Fatalf("keep %d left out %d files but reported %q", keep, files-kept, got.stderr)
+				case !got.narrows:
+					t.Fatalf("keep %d: a path prefix narrows calls, but the result says it does not", keep)
+				}
+				session = openSession(t, w)
+				cross := session.run(limit, candidates)
+				session.close()
+				if strings.Contains(cross.stderr, " resource_limit_files=") {
+					unscoped++
+					if cross.narrows {
+						t.Fatalf("keep %d: no path prefix narrows call_candidates, but the result says one does", keep)
+					}
 				}
 				// Delivering those rows needs no more room than counting them.
 				session = openSession(t, w)
@@ -320,6 +334,9 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 	}
 	if narrowed == 0 {
 		t.Error("no grammar narrowed calls to the files that fit")
+	}
+	if unscoped == 0 {
+		t.Error("no grammar left files out of call_candidates")
 	}
 }
 

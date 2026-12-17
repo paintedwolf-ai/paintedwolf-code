@@ -1,1 +1,0 @@
-Stderr `resource_limit_files=N` counts files left out at the resource limit; `WHERE path LIKE 'dir/%'` analyzes only the files under dir.

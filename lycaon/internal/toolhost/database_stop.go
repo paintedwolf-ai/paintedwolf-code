@@ -2,6 +2,8 @@ package toolhost
 
 import (
 	"errors"
+	"sync/atomic"
+
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -19,6 +21,9 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	}
 	if result.LimitedFiles > 0 {
 		data["database_limited_files"] = result.LimitedFiles
+	}
+	if result.PrefixNarrows() {
+		data["database_limited_prefix"] = true
 	}
 	if len(result.Commits) > 0 {
 		data["database_generation"] = result.Commits[len(result.Commits)-1].Generation
@@ -42,4 +47,12 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		// These outcomes carry only the typed cause and operation facts.
 	}
 	return &toolrejection.ToolReject{Code: "COMMAND_DATABASE_STOPPED", Data: data, NoFallback: true}
+}
+
+// noteLimitedFiles adds the files a completed invocation left out at the
+// resource limit to its program's count when a path prefix narrows them.
+func noteLimitedFiles(limited *atomic.Int64, result shell.Result) {
+	if limited != nil && result.PrefixNarrows() {
+		limited.Add(result.LimitedFiles)
+	}
 }

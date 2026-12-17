@@ -533,7 +533,7 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 		stop := DatabaseStop(kind, limit, result)
 		if stop.Code != "COMMAND_DATABASE_STOPPED" || !stop.NoFallback || stop.Data["database_kind"] != string(kind) ||
 			stop.Data["database_commits"] != int64(2) || stop.Data["database_generation"] != int64(7) ||
-			stop.Data["database_partial"] != true || stop.Data["database_statement"] != int64(3) || stop.Data["database_unresolved_calls"] != int64(14) || stop.Data["database_limited_files"] != int64(3) {
+			stop.Data["database_partial"] != true || stop.Data["database_statement"] != int64(3) || stop.Data["database_unresolved_calls"] != int64(14) || stop.Data["database_limited_files"] != int64(3) || stop.Data["database_limited_prefix"] != true {
 			t.Fatalf("%s: facts %v", kind, stop.Data)
 		}
 		for flag := range classifications {
@@ -543,12 +543,31 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 		}
 	}
 	bare := DatabaseStop(shell.Stale, errors.New("lease lost"), shell.Result{})
-	for _, fact := range []string{"database_statement", "database_generation", "database_unresolved_calls", "database_limited_files"} {
+	for _, fact := range []string{"database_statement", "database_generation", "database_unresolved_calls", "database_limited_files", "database_limited_prefix"} {
 		if _, set := bare.Data[fact]; set {
 			t.Fatalf("stop without statement or commit carried %s: %v", fact, bare.Data)
 		}
 	}
 	if bare.Data["database_commits"] != int64(0) || bare.Data["database_partial"] != false {
 		t.Fatalf("bare stop facts %v", bare.Data)
+	}
+	// Files left out by a read no path prefix narrows are counted without
+	// the prefix fact.
+	unscoped := DatabaseStop(shell.Execution, limit, shell.Result{LimitedFiles: 3, LimitedUnscoped: true})
+	if _, set := unscoped.Data["database_limited_prefix"]; set || unscoped.Data["database_limited_files"] != int64(3) {
+		t.Fatalf("unscoped stop facts %v", unscoped.Data)
+	}
+}
+
+// A program counts the files its completed invocations left out at the
+// resource limit only when a path prefix narrows every such read.
+func TestProgramCountsFilesOnlyWhereAPrefixNarrows(t *testing.T) {
+	var limited atomic.Int64
+	for _, result := range []shell.Result{{LimitedFiles: 3}, {LimitedFiles: 2, LimitedUnscoped: true}, {}, {LimitedFiles: 4}} {
+		noteLimitedFiles(&limited, result)
+	}
+	noteLimitedFiles(nil, shell.Result{LimitedFiles: 1})
+	if got := limited.Load(); got != 7 {
+		t.Fatalf("program counted %d files, want 7", got)
 	}
 }
