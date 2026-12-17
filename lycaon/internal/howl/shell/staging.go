@@ -64,7 +64,13 @@ func (s *workspaceStore) settleStaged(ctx context.Context, rolledBack bool) erro
 	session := s.staged
 	s.staged = nil
 	out := StagedClose{Opened: s.stagedSchema}
-	err := sqlconn.Access(s.c, func(sqlconn.Control) error {
+	// A reader's last statement leaves its authorizer installed. The host
+	// reads the change set and schema itself, outside that statement.
+	err := sqlconn.Access(s.c, func(raw sqlconn.Control) error {
+		if err := raw.RegisterAuthorizer(nil); err != nil {
+			session.Delete()
+			return err
+		}
 		defer session.Delete()
 		if !rolledBack {
 			return fail(Uncertain, "staged transaction did not roll back")

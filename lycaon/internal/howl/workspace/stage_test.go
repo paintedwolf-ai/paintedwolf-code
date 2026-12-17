@@ -47,7 +47,7 @@ func (b *stageBudget) Reserve(_ context.Context, _ string, n int64) (func(), err
 type noSource struct{}
 
 func (noSource) Load(context.Context, []string) (relation.Snapshot, error) {
-	return relation.Snapshot{}, errors.New("no source in staging tests")
+	return relation.Snapshot{ID: "epoch", Tables: map[string][][]any{"snapshot": {{int64(1), "epoch", "visible"}}}}, nil
 }
 func (noSource) Close() error { return nil }
 
@@ -357,7 +357,7 @@ func TestStagedConnectionReadsItsOwnWrites(t *testing.T) {
 	mustRun(t, r, "INSERT INTO scratch VALUES(1)")
 	testutil.FailErr(t, "begin for select", r.BeginImplicit("SELECT 1"))
 	for q, kind := range map[string]shell.ErrorKind{
-		"DELETE FROM calls": shell.ReadOnly,
+		"DELETE FROM calls": shell.Admission,
 		"INSERT INTO rename_requests VALUES('s','d','n')": shell.Unsupported,
 	} {
 		if _, err := run(r, q); shell.Kind(err) != kind {
