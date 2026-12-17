@@ -182,6 +182,7 @@ func dump(t *testing.T, path string, agent bool) string {
 	defer db.Close()
 	rows, err := db.QueryContext(t.Context(), "SELECT type,name,tbl_name,coalesce(sql,''),rootpage FROM sqlite_schema ORDER BY type,name")
 	testutil.FailErr(t, "schema", err)
+	defer rows.Close()
 	var out strings.Builder
 	var tables []string
 	for rows.Next() {
@@ -197,23 +198,29 @@ func dump(t *testing.T, path string, agent bool) string {
 			tables = append(tables, name)
 		}
 	}
-	testutil.FailErr(t, "schema rows", errors.Join(rows.Err(), rows.Close()))
+	testutil.FailErr(t, "schema rows", rows.Err())
 	for _, table := range tables {
-		data, err := db.QueryContext(t.Context(), `SELECT * FROM "`+table+`" ORDER BY rowid`)
-		testutil.FailErr(t, "rows", err)
-		cols, _ := data.Columns()
-		for data.Next() {
-			values := make([]any, len(cols))
-			args := make([]any, len(cols))
-			for i := range values {
-				args[i] = &values[i]
-			}
-			testutil.FailErr(t, "scan", data.Scan(args...))
-			fmt.Fprintf(&out, "%s %v\n", table, values)
-		}
-		testutil.FailErr(t, "table rows", errors.Join(data.Err(), data.Close()))
+		dumpTable(t, db, table, &out)
 	}
 	return out.String()
+}
+
+func dumpTable(t *testing.T, db *sql.DB, table string, out *strings.Builder) {
+	t.Helper()
+	data, err := db.QueryContext(t.Context(), `SELECT * FROM "`+table+`" ORDER BY rowid`)
+	testutil.FailErr(t, "rows", err)
+	defer data.Close()
+	cols, _ := data.Columns()
+	for data.Next() {
+		values := make([]any, len(cols))
+		args := make([]any, len(cols))
+		for i := range values {
+			args[i] = &values[i]
+		}
+		testutil.FailErr(t, "scan", data.Scan(args...))
+		fmt.Fprintf(out, "%s %v\n", table, values)
+	}
+	testutil.FailErr(t, "table rows", data.Err())
 }
 
 // applyTo copies the base image and applies a staged changeset to it.
@@ -262,7 +269,7 @@ var stagedWrites = map[sqlite.AuthorizerActionCode][]string{
 // recorded change set reproduces the staged rows on the base without
 // touching a host-owned table.
 func TestStagedWritesMatchTheCommandAndLeaveTheCommittedImage(t *testing.T) {
-	for _, code := range admit.WriteActions() {
+	for _, code := range admit.WriteActions {
 		statements := stagedWrites[code]
 		if len(statements) == 0 {
 			t.Fatalf("authorizer write action %d has no staged statement", code)
@@ -595,20 +602,17 @@ func chain(err error) string {
 	var parts []string
 	var walk func(error)
 	walk = func(e error) {
-		switch u := e.(type) {
-		case interface{ Unwrap() []error }:
-			for _, c := range u.Unwrap() {
+		var joined interface{ Unwrap() []error }
+		if errors.As(e, &joined) {
+			for _, c := range joined.Unwrap() {
 				walk(c)
 			}
-		case interface{ Unwrap() error }:
-			if c := u.Unwrap(); c != nil {
-				walk(c)
-				return
-			}
-			parts = append(parts, e.Error())
-		default:
-			parts = append(parts, fmt.Sprintf("%T: %v", e, e))
+			return
 		}
+		for c := errors.Unwrap(e); c != nil; c = errors.Unwrap(e) {
+			e = c
+		}
+		parts = append(parts, fmt.Sprintf("%T: %v", e, e))
 	}
 	walk(err)
 	return strings.Join(parts, "; ")

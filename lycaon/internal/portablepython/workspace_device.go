@@ -64,7 +64,7 @@ func (d *workspaceDevice) Stat(name string) (sys.Stat_t, w.Errno) {
 	return sys.Stat_t{}, w.ENOENT
 }
 func (d *workspaceDevice) Lstat(name string) (sys.Stat_t, w.Errno) { return d.Stat(name) }
-func (d *workspaceDevice) close() error { return d.settle(false) }
+func (d *workspaceDevice) close() error                            { return d.settle(false) }
 
 // settle retires the connection and discards staged images. clean says the
 // guest finished cleanly; only then may staged changes count as unpublished
