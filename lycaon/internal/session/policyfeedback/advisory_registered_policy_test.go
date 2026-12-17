@@ -121,10 +121,10 @@ func TestPostInvokeWarnDeliveryOverEveryRegisteredPolicy(t *testing.T) {
 // part of a name, and a list without a known total never shows one.
 func TestAdvisoryListsNeverSplitNamesOrInventTotals(t *testing.T) {
 	f := newAdvisoryFixture(t, outputviews.DefaultMaxSessionOutputBytes)
+	// knownTotal reports whether the data carries a total apart from the list.
 	type listShape struct {
-		code string
-		data func(items []string, total int, complete bool) map[string]any
-		// knownTotal reports whether the data carries a total apart from the list.
+		code       string
+		data       func(items []string, total int, complete bool) map[string]any
 		knownTotal bool
 	}
 	shapes := []listShape{
