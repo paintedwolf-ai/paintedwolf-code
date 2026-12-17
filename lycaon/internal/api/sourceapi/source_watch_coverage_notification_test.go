@@ -128,23 +128,29 @@ func ensureCall(roots ...string) projectWatchCall {
 
 var stopCall = projectWatchCall{op: "stop"}
 
-// awaitSourceEvents waits until the sink holds exactly want events. An extra
-// event fails at once, and a missing one fails before the test binary's
-// deadline, each reporting the events seen.
-func awaitSourceEvents(t *testing.T, step string, sink *recordingSourceSink, want int) []wire.SourceChangesEvent {
+// awaitSourceEvents waits until the sink holds exactly want events for
+// projectID; other projects' watchers share the process-wide sink and are
+// ignored. An extra event fails at once, and a missing one fails at the
+// shared wait deadline, each reporting the events seen.
+func awaitSourceEvents(t *testing.T, step string, sink *recordingSourceSink, projectID string, want int) []wire.SourceChangesEvent {
 	t.Helper()
 	ctx := t.Context()
-	if deadline, ok := t.Deadline(); ok {
+	if deadline, ok := testutil.WaitDeadline(t); ok {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithDeadline(ctx, deadline.Add(-time.Until(deadline)/10))
+		ctx, cancel = context.WithDeadline(ctx, deadline)
 		defer cancel()
 	}
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		events := sink.snapshot()
+		var events []wire.SourceChangesEvent
+		for _, event := range sink.snapshot() {
+			if event.ProjectID == projectID {
+				events = append(events, event)
+			}
+		}
 		if len(events) > want {
-			t.Fatalf("%s: got %d events, want %d: %+v", step, len(events), want, events)
+			t.Fatalf("%s: got %d events for project %s, want %d: %+v", step, len(events), projectID, want, events)
 		}
 		if len(events) == want {
 			return events
@@ -152,7 +158,7 @@ func awaitSourceEvents(t *testing.T, step string, sink *recordingSourceSink, wan
 		select {
 		case <-ticker.C:
 		case <-ctx.Done():
-			t.Fatalf("%s: got %d events before the test deadline, want %d: %+v", step, len(events), want, events)
+			t.Fatalf("%s: got %d events for project %s before the test deadline, want %d: %+v", step, len(events), projectID, want, events)
 		}
 	}
 }
@@ -713,9 +719,7 @@ func TestWatchCoverageNotificationRecoversInSessionOnFileReopen(t *testing.T) {
 
 	// 1. Initial degraded observation emits watch-limit resync.
 	publishWatchCoverageForTest(t.Context(), server.Watch, proj)
-	if got := len(sink.snapshot()); got != 1 {
-		t.Fatalf("got %d events, want 1", got)
-	}
+	awaitSourceEvents(t, "initial watch-limit resync", sink, proj.ID, 1)
 
 	// 2. User reopens a file in-session via Editor.OnDocumentOpened -> schedules
 	//    degraded watch recovery, re-seeds to live, and emits recovery resync.
@@ -729,7 +733,7 @@ func TestWatchCoverageNotificationRecoversInSessionOnFileReopen(t *testing.T) {
 		t.Fatal("timed out waiting for reopen-triggered watch reseed")
 	}
 
-	events := awaitSourceEvents(t, "recovery resync published after reopen", sink, 2)
+	events := awaitSourceEvents(t, "recovery resync published after reopen", sink, proj.ID, 2)
 	if events[1].ProjectID != proj.ID || events[1].WorkspaceID != proj.WorkspaceID() || !events[1].Resync {
 		t.Fatalf("unexpected recovery resync event: %+v", events[1])
 	}
