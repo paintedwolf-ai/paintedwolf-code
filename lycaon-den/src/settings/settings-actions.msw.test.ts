@@ -29,8 +29,8 @@ describe("settings-actions MSW", () => {
           models: [{ provider_id: "openai", model: "gpt-4o" }],
         },
       })),
+      operationHandler("listModelRuleWarnings", () => ({ model_rule_warnings: [warning] })),
       operationHandler("listProviders", () => ({
-        model_rule_warnings: [warning],
         providers: [
           {
             id: "openai",

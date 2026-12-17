@@ -1,6 +1,6 @@
 import type { LycaonClient } from "../api/client.ts";
 import type { Project } from "../api/types.ts";
-import { providerSnapshot, type SettingsStore } from "../store/settings-store.ts";
+import type { SettingsStore } from "../store/settings-store.ts";
 import { resolveEditorSettingsScope } from "./settings-scope.ts";
 
 export async function refreshProviders(
@@ -81,12 +81,13 @@ export async function loadSettingsPanel(
     const { projectId } = resolveEditorSettingsScope(opts?.alwaysProjectScope, projectDir, projects);
     switch (panel) {
       case "providers": {
-        const [providers, modelPolicy, effectiveModelPolicy] = await Promise.all([
+        const [providers, modelRuleWarnings, modelPolicy, effectiveModelPolicy] = await Promise.all([
           client.listProviders(),
+          client.listModelRuleWarnings(),
           client.getModelPolicySettings(projectId),
           client.getModelPolicySettings(projectId, true),
         ]);
-        return { ...providerSnapshot(providers), modelPolicy, effectiveModelPolicy };
+        return { providers: providers.providers, modelRuleWarnings, modelPolicy, effectiveModelPolicy };
       }
       case "approvals":
         return { approvals: await client.getApprovalsSettings(projectId) };

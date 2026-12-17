@@ -113,6 +113,7 @@ func (s *Server) setupRoutes() {
 
 		s.registerV1Operation(r, operationListProviders, s.Admin.Models.ListProviders)
 		s.registerV1Operation(r, operationListProviderKinds, s.Admin.Models.ListProviderKinds)
+		s.registerV1Operation(r, operationListModelRuleWarnings, s.Admin.Models.ListModelRuleWarnings)
 		s.registerV1Operation(r, operationCreateProvider, s.Admin.Models.CreateProvider)
 		s.registerV1Operation(r, operationUpdateProvider, s.Admin.Models.UpdateProvider)
 		s.registerV1Operation(r, operationDeleteProvider, s.Admin.Models.DeleteProvider)

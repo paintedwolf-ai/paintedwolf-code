@@ -1,10 +1,10 @@
-import type { ModelRuleWarning } from "../../api/types.ts";
+import type { ModelRuleWarning, ModelRuleWarningReason } from "../../api/types.ts";
 import { MODEL_RULE_WARNING_REASON } from "../../api/vocab.generated.ts";
 
 const ruleRepairs = {
   [MODEL_RULE_WARNING_REASON.EMPTY_EXACT]: "List full model IDs in exact or remove the empty selector.",
   [MODEL_RULE_WARNING_REASON.UNSUPPORTED_SUBSTRING]: "Replace match with explicit model IDs in models or with prefixes.",
-} satisfies Record<ModelRuleWarning["reason"], string>;
+} satisfies Record<ModelRuleWarningReason, string>;
 
 /** Named so guidance can point at the control by the label it actually wears. */
 const TEST_CONNECTION_LABEL = "Test connection";

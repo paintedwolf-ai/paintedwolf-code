@@ -331,7 +331,7 @@ func TestRegistryListCacheIgnoresStaleRefreshAfterInvalidate(t *testing.T) {
 
 	warm := registry.ListCached(t.Context())
 	var unconfigured bool
-	for _, p := range warm.Providers {
+	for _, p := range warm {
 		if p.ID == "test-provider" && !p.Configured {
 			unconfigured = true
 		}
@@ -353,7 +353,7 @@ func TestRegistryListCacheIgnoresStaleRefreshAfterInvalidate(t *testing.T) {
 	}
 	fresh := registry.ListCached(t.Context())
 	var configured bool
-	for _, p := range fresh.Providers {
+	for _, p := range fresh {
 		if p.ID == "test-provider" && p.Configured && p.CredentialPresent {
 			configured = true
 		}
@@ -366,7 +366,7 @@ func TestRegistryListCacheIgnoresStaleRefreshAfterInvalidate(t *testing.T) {
 	registry.listCache.Store(warm, staleGen)
 
 	again := registry.ListCached(t.Context())
-	for _, p := range again.Providers {
+	for _, p := range again {
 		if p.ID == "test-provider" && !p.Configured {
 			t.Fatal("stale list refresh must not overwrite post-credential cache")
 		}
@@ -415,7 +415,7 @@ func TestRegistryListCacheReadDuringCredentialRebuildDoesNotPinStaleList(t *test
 		}
 		return nil
 	}
-	if before := find(registry.ListCached(t.Context()).Providers); before == nil || before.CredentialPresent {
+	if before := find(registry.ListCached(t.Context())); before == nil || before.CredentialPresent {
 		t.Fatalf("expected test-provider listed without a credential, got %+v", before)
 	}
 
@@ -431,7 +431,7 @@ func TestRegistryListCacheReadDuringCredentialRebuildDoesNotPinStaleList(t *test
 	release()
 	testutil.FailErr(t, "reload provider mutation", <-reloadDone)
 
-	after := find(registry.ListCached(t.Context()).Providers)
+	after := find(registry.ListCached(t.Context()))
 	if after == nil || !after.CredentialPresent || !after.Configured {
 		t.Fatalf("list read during the rebuild pinned a stale entry: %+v", after)
 	}
