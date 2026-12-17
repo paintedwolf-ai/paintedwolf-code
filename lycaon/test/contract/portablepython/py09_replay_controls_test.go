@@ -494,7 +494,7 @@ func TestPY09_GraderDefectAndBenignRefusalControls(t *testing.T) {
 		MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, rootsDenied),
 		Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 			if op.Target.RelPath == "blocked.txt" {
-				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionDeny, Reason: "py09_benign_refusal_control"}
+				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionDeny, Condition: pythonadmission.ConditionMissingFile, Reason: "py09_benign_refusal_control"}
 			}
 			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 		},

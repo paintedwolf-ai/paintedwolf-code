@@ -143,8 +143,9 @@ print(f"OK:{sys.version_info.major}.{sys.version_info.minor}:rows={ws2.max_row}"
 	denyPolicy := func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 		if op.Family == pythonruntime.EffectFilesystemRead && strings.HasSuffix(op.Target.RelPath, "blocked.txt") {
 			return pythonadmission.PolicyDecision{
-				Kind:   pythonruntime.DecisionStop,
-				Reason: "blocked.txt denied by policy",
+				Kind:      pythonruntime.DecisionStop,
+				Condition: pythonadmission.ConditionEffectDenied,
+				Reason:    "blocked.txt denied by policy",
 			}
 		}
 		return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}

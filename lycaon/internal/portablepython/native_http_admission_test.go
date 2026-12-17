@@ -30,11 +30,10 @@ func TestNativeGuestObserverRefusalEndsRun(t *testing.T) {
 		Mode: pythonruntime.ModeCode, Code: code, CallID: "admission", SessionID: "admission", Actor: "implement", View: "workspace",
 		HTTP: pyhttpfixture.Authority(t, server),
 		Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
-			kind := pythonruntime.DecisionAllow
 			if op.Family == pythonruntime.EffectHTTP {
-				kind = pythonruntime.DecisionStop
+				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionStop, Condition: pythonadmission.ConditionEffectDenied, Reason: "review reached HTTP"}
 			}
-			return pythonadmission.PolicyDecision{Kind: kind, Reason: "review reached HTTP"}
+			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow, Reason: "review reached HTTP"}
 		},
 	})
 	testutil.FailErr(t, "run guest", err)
