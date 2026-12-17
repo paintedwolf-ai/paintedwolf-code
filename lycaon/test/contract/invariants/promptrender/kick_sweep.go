@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -513,6 +514,22 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 	return append(out, extraA, extraB, extraC, extraD, extraE)
 }
 
+// workflowEvidenceDigest is the evidence digest the host stamps for a review
+// run, rendered by its producer from a completed scan with findings.
+func workflowEvidenceDigest() string {
+	return scan.WorkflowEvidenceDigest(runScanStub{scans: []api.CodeScan{{
+		ID: "0b9e4c1a-5d2f-4e8a-9c3b-7f6d1e2a4b58", Status: api.CodeScanStatusComplete,
+		CoverageStatus: api.ScanCoverageComplete, FindingsCount: 2,
+	}}})(context.Background(), "run-1")
+}
+
+// runScanStub serves a workflow run's scans to the digest producer.
+type runScanStub struct{ scans []api.CodeScan }
+
+func (s runScanStub) ListByWorkflowRunID(context.Context, string) ([]api.CodeScan, error) {
+	return s.scans, nil
+}
+
 func phaseKickVariants() []map[string]any {
 	return []map[string]any{
 		{
@@ -526,7 +543,7 @@ func phaseKickVariants() []map[string]any {
 				"survey_claims":     map[string]any{"threat_model": "Untrusted HTTP input", "claims": "- claim-1: validated"},
 				"survey_challenged": map[string]any{"challenges": "- claim-1: survives"},
 			},
-			"evidence_digest": "[read#1] main.go:1",
+			"evidence_digest": workflowEvidenceDigest(),
 			"obligations":     map[string]any{"scan": map[string]any{"findings_count": 2, "error": "partial"}},
 		},
 		{
