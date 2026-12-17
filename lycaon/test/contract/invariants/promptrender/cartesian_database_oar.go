@@ -118,7 +118,7 @@ func databaseStops() []databaseStopCase {
 		{kind: shell.UnknownObject, relation: "calls", command: ".schema calls", revoked: true},
 		{kind: shell.UnknownObject, partial: true},
 	}
-	for _, kind := range []shell.ErrorKind{shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.Missing, shell.Stale, shell.Uncertain, shell.ReviewDenied, shell.Recovery, shell.AlreadyPublished, shell.Admission, shell.Execution, shell.Interrupted, shell.BudgetExceeded} {
+	for _, kind := range []shell.ErrorKind{shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownName, shell.Missing, shell.Stale, shell.Uncertain, shell.ReviewDenied, shell.Recovery, shell.AlreadyPublished, shell.Admission, shell.Execution, shell.Interrupted, shell.BudgetExceeded} {
 		cases = append(cases, databaseStopCase{kind: kind})
 	}
 	return cases

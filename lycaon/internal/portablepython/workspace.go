@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -25,8 +26,9 @@ type WorkspaceUsage struct {
 	Requests, Statements, Rows, Partial, Bytes, Refused int
 }
 
-// The namespace and exact basenames are supplied by the captured root frame.
-// The guest cannot change these bindings by modifying its environment.
+// The namespace and basenames are supplied by the captured root frame, and a
+// name resolves as it does for command. The guest cannot change these bindings
+// by modifying its environment.
 func (d Databases) operand(public string) string {
 	if len(public) < 2 || (public[0] != '$' && public[0] != '@') {
 		return ""
@@ -35,7 +37,13 @@ func (d Databases) operand(public string) string {
 	if !strings.HasPrefix(public[1:], prefix) {
 		return ""
 	}
-	return d.Roots[public[len(prefix)+1:]]
+	name := public[len(prefix)+1:]
+	for _, entry := range d.Order {
+		if workspace.SameName(entry, name) {
+			return d.Roots[entry]
+		}
+	}
+	return ""
 }
 
 type guestBroker struct {

@@ -58,11 +58,11 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 		}
 		path, entry, err := projectpaths.DatabaseOperand(paths, opts.Operand)
 		if err != nil {
-			// An operand that names no database in this view is invalid, not
-			// evidence that a bound database went stale.
+			// An operand that names no database in this view says nothing
+			// about any bound database.
 			kind := shell.Stale
-			if errors.Is(err, workspace.ErrUnavailable) {
-				kind = shell.UnknownObject
+			if errors.Is(err, shell.ErrUnknownName) {
+				kind = shell.UnknownName
 			}
 			return command.NativePrepared{}, DatabaseStop(kind, err, shell.Result{})
 		}

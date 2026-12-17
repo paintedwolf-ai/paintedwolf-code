@@ -34,6 +34,8 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		data["database_readonly"] = true
 	case shell.Syntax, shell.UnknownObject, shell.Unsupported:
 		data["database_invalid"] = true
+	case shell.UnknownName:
+		data["database_unknown_name"] = true
 	case shell.Uncertain:
 		data["database_uncertain"] = true
 		code = DatabaseStateUnverifiedCode

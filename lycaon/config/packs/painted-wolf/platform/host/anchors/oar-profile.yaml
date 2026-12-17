@@ -599,6 +599,8 @@ host_facts:
    type: int
  - name: paintedwolf.database_uncertain
    type: bool
+ - name: paintedwolf.database_unknown_name
+   type: bool
  - name: paintedwolf.database_unresolved_calls
    type: int
  - name: paintedwolf.program_effects_final

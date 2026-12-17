@@ -7,10 +7,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-
 	"strings"
 	"sync/atomic"
 	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/internal/howl/shell"
 )
 
 var (
@@ -128,15 +129,19 @@ func (f *Frame) Epoch() int64      { return f.epoch }
 func (f *Frame) Entries() []Entry  { return append([]Entry(nil), f.entries...) }
 func (f *Frame) Lookup(name string) (Entry, error) {
 	for _, e := range f.entries {
-		if strings.EqualFold(e.Name, name) {
+		if SameName(e.Name, name) {
 			if e.root.Frozen {
 				return Entry{}, ErrBusy
 			}
 			return e, nil
 		}
 	}
-	return Entry{}, ErrUnavailable
+	return Entry{}, shell.ErrUnknownName
 }
+
+// SameName compares database names the way every route resolves them: entry
+// names are unique without regard to case, so a name matches without it.
+func SameName(entry, name string) bool { return strings.EqualFold(entry, name) }
 
 // Guard validates all inputs, including historical dependencies not explicitly
 // opened on this connection. An unrelated attach or reorder cannot cancel work.
