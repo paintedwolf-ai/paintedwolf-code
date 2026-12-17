@@ -10,6 +10,7 @@ import (
 	"github.com/Masterminds/semver/v3"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -46,6 +47,9 @@ type Manifest struct {
 	Blueprint          *BlueprintDef
 	Presets            []ManifestPreset
 	Injects            []anchor.WorkflowInject
+	// PlanMilestones is the plan progress declaration; empty means the
+	// workflow reports no plan progress.
+	PlanMilestones guidance.PlanMilestones
 }
 
 func ManifestKey(id, version string) string {
