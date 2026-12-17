@@ -213,7 +213,8 @@ func TestPackBoardToolCarriesChangedSummaryNotChangedPaths(t *testing.T) {
 		entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
 		allPaths = append(allPaths, p)
 	}
-	storedSummary := workercompletion.SummarizeChangedEntries(entries, []string{"Sources", "Tests", "Package.swift"})
+	storedSummary, err := workercompletion.SummarizeChangedEntries(entries, []string{"Sources", "Tests", "Package.swift"})
+	testutil.FailErr(t, "summarize", err)
 
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register board tools", RegisterBoardTools(reg, ToolDeps{
@@ -295,9 +296,10 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 		longPaths[i] = p
 		sharedRows[i] = api.OverlayMergeSharedPath{Path: p, OverlayIDs: []string{"r-old", "r-other"}}
 	}
-	newerSummary := workercompletion.SummarizeChangedEntries([]workercompletion.ChangedEntry{
+	newerSummary, err := workercompletion.SummarizeChangedEntries([]workercompletion.ChangedEntry{
 		{Path: "newer_round/file.go", Kind: workercompletion.ChangedEntryKindFile},
 	}, nil)
+	testutil.FailErr(t, "summarize newer round", err)
 
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register board tools", RegisterBoardTools(reg, ToolDeps{
@@ -341,7 +343,8 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 				for _, p := range longPaths {
 					entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
 				}
-				s := workercompletion.SummarizeChangedEntries(entries, nil)
+				s, err := workercompletion.SummarizeChangedEntries(entries, nil)
+				testutil.FailErr(t, "summarize older round", err)
 				return &s, true
 			}
 			return nil, false
@@ -450,7 +453,8 @@ func TestPackBoardToolForensicBoundsLargeChangeReportAndNestedPaths(t *testing.T
 					for _, p := range rawPaths {
 						entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
 					}
-					s := workercompletion.SummarizeChangedEntries(entries, nil)
+					s, err := workercompletion.SummarizeChangedEntries(entries, nil)
+					testutil.FailErr(t, "summarize", err)
 					return &s
 				}(),
 				WorkspaceDirty: true,

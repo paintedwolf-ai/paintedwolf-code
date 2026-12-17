@@ -96,7 +96,8 @@ func (f *fixture) settle(t *testing.T, workerID, jobID, checkpoint string, chang
 		for _, p := range changed {
 			entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
 		}
-		s := workercompletion.SummarizeChangedEntries(entries, nil)
+		s, err := workercompletion.SummarizeChangedEntries(entries, nil)
+		testutil.FailErr(t, "summarize", err)
 		summary = &s
 	}
 	f.jobs[jobID] = &api.WorkerTask{ID: jobID, ParentSessionID: "coord", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{

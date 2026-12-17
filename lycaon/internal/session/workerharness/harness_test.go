@@ -98,7 +98,8 @@ func (f *preparationFixture) service() *Service {
 		if !f.clean {
 			entries = []workercompletion.ChangedEntry{{Path: "material.txt", Kind: workercompletion.ChangedEntryKindFile}}
 		}
-		return workercompletion.BuildWorkerCompletionProofWithEntries(nil, entries, nil, r).WithSourceRuns(runs), nil
+		proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(nil, entries, nil, r)
+		return proof.WithSourceRuns(runs), err
 	})
 }
 

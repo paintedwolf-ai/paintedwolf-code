@@ -21,6 +21,16 @@ const (
 	ChangedEntryKindSymlink   ChangedEntryKind = "symlink"
 )
 
+// ParseChangedEntryKind refuses any value outside the declared kinds.
+func ParseChangedEntryKind(raw string) (ChangedEntryKind, error) {
+	switch kind := ChangedEntryKind(raw); kind {
+	case ChangedEntryKindFile, ChangedEntryKindDirectory, ChangedEntryKindSymlink:
+		return kind, nil
+	default:
+		return "", fmt.Errorf("unknown changed entry kind %q", raw)
+	}
+}
+
 // ChangedEntry is one manifest entry reaching changed-path summarization.
 type ChangedEntry struct {
 	Path    string
@@ -62,20 +72,34 @@ func WithPathsRef(s api.ChangedPathSummary, pathsRef string) api.ChangedPathSumm
 }
 
 // SummarizeChangedEntries computes the bounded summary of changed manifest entries.
-// It is a pure function of entries (path, kind, deletion) and the job's suggested paths.
-func SummarizeChangedEntries(entries []ChangedEntry, suggested []string) api.ChangedPathSummary {
-	return summarizeEntries(entries, suggested, "")
+// It is a pure function of entries (path, kind, deletion) and the job's suggested
+// paths, and refuses an entry of unknown kind.
+func SummarizeChangedEntries(entries []ChangedEntry, suggested []string) (api.ChangedPathSummary, error) {
+	return SummarizeChangedEntriesUnder(entries, suggested, "")
 }
 
 // SummarizeChangedEntriesUnder computes the bounded summary of changed manifest entries,
 // grouping files beneath folderPrefix by their next path segment.
-func SummarizeChangedEntriesUnder(entries []ChangedEntry, suggested []string, folderPrefix string) api.ChangedPathSummary {
-	return summarizeEntries(entries, suggested, folderPrefix)
+func SummarizeChangedEntriesUnder(entries []ChangedEntry, suggested []string, folderPrefix string) (api.ChangedPathSummary, error) {
+	cleaned, err := cleanChangedEntries(entries)
+	if err != nil {
+		return api.ChangedPathSummary{}, err
+	}
+	return summarizeEntries(cleaned, suggested, folderPrefix), nil
 }
 
-func summarizeEntries(entries []ChangedEntry, suggested []string, folderPrefix string) api.ChangedPathSummary {
+// summarizeChangedPaths summarizes path-only observations, which are files.
+func summarizeChangedPaths(paths []string) api.ChangedPathSummary {
+	entries := make([]ChangedEntry, 0, len(paths))
+	for _, p := range paths {
+		entries = append(entries, ChangedEntry{Path: p, Kind: ChangedEntryKindFile})
+	}
+	cleaned, _ := cleanChangedEntries(entries)
+	return summarizeEntries(cleaned, nil, "")
+}
+
+func summarizeEntries(cleaned []ChangedEntry, suggested []string, folderPrefix string) api.ChangedPathSummary {
 	folderPrefix = cleanChangedPath(folderPrefix)
-	cleaned := cleanChangedEntries(entries)
 	if len(cleaned) == 0 {
 		return api.ChangedPathSummary{}
 	}
@@ -234,9 +258,9 @@ func summarizeEntries(entries []ChangedEntry, suggested []string, folderPrefix s
 	return summary
 }
 
-func cleanChangedEntries(entries []ChangedEntry) []ChangedEntry {
+func cleanChangedEntries(entries []ChangedEntry) ([]ChangedEntry, error) {
 	if len(entries) == 0 {
-		return nil
+		return nil, nil
 	}
 	seen := make(map[string]struct{}, len(entries))
 	out := make([]ChangedEntry, 0, len(entries))
@@ -249,18 +273,17 @@ func cleanChangedEntries(entries []ChangedEntry) []ChangedEntry {
 			continue
 		}
 		seen[p] = struct{}{}
-		switch e.Kind {
-		case ChangedEntryKindFile, ChangedEntryKindDirectory, ChangedEntryKindSymlink:
-		default:
-			continue
+		kind, err := ParseChangedEntryKind(string(e.Kind))
+		if err != nil {
+			return nil, fmt.Errorf("changed path %q: %w", p, err)
 		}
 		out = append(out, ChangedEntry{
 			Path:    p,
-			Kind:    e.Kind,
+			Kind:    kind,
 			Deleted: e.Deleted,
 		})
 	}
-	return out
+	return out, nil
 }
 
 func cleanChangedPath(raw string) string {
@@ -308,12 +331,14 @@ func matchesSuggested(p string, suggested []string) bool {
 
 // BuildWorkerCompletionProofWithEntries compiles host proof from child history
 // and manifest entries, computing and storing the changed-path summary once.
+// An entry of unknown kind leaves the proof dirty without a summary and returns
+// the refusal.
 func BuildWorkerCompletionProofWithEntries(
 	childMessages []api.Message,
 	entries []ChangedEntry,
 	suggested []string,
 	currentRevision SourceRevision,
-) WorkerCompletionProof {
+) (WorkerCompletionProof, error) {
 	var paths []string
 	if len(entries) > 0 {
 		paths = make([]string, 0, len(entries))
@@ -326,13 +351,17 @@ func BuildWorkerCompletionProofWithEntries(
 	proof := BuildWorkerCompletionProof(childMessages, nil, currentRevision)
 	proof.ChangedPaths = paths
 	if len(entries) > 0 {
-		summary := SummarizeChangedEntries(entries, suggested)
+		summary, err := SummarizeChangedEntries(entries, suggested)
+		if err != nil {
+			proof.WorkspaceDirty = true
+			return proof, err
+		}
 		if !summary.Empty() {
 			proof.Changed = &summary
 			proof.WorkspaceDirty = true
 		}
 	}
-	return proof
+	return proof, nil
 }
 
 // EffectiveChangedSummary returns a copy of the stored changed-path summary,

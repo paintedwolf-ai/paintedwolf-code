@@ -11,7 +11,7 @@ import (
 
 func TestParentProofFromOmitsHostLedger(t *testing.T) {
 	declaredCommand := "check"
-	changed := workercompletion.SummarizeChangedEntries([]workercompletion.ChangedEntry{{Path: "src/a.go", Kind: workercompletion.ChangedEntryKindFile}}, nil)
+	changed := summarizeChanged(t, []workercompletion.ChangedEntry{{Path: "src/a.go", Kind: workercompletion.ChangedEntryKindFile}}, nil)
 	host := workercompletion.WorkerCompletionProof{
 		ChangedPaths:      []string{"src/a.go"},
 		Changed:           &changed,

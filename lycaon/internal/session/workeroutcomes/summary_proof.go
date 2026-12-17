@@ -36,7 +36,11 @@ func (m *Summaries) Proof(ctx context.Context, task *api.WorkerTask, messages []
 	if task != nil && len(changed) > 0 {
 		source.Revision, source.RootDigest = m.verification.Revision(ctx, task.WorkspaceRoot)
 	}
-	proof := workercompletion.BuildWorkerCompletionProofWithEntries(messages, entries, taskSuggestedPaths(task), source)
+	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(messages, entries, taskSuggestedPaths(task), source)
+	if summaryErr != nil {
+		changeErr = summaryErr
+		observation.Err = summaryErr
+	}
 	command := strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, projectDir))
 	proof.DeclaredCommand = &command
 	if changeErr != nil {

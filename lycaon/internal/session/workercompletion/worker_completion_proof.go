@@ -80,11 +80,7 @@ func BuildWorkerCompletionProof(
 	}
 	if len(changedPaths) > 0 {
 		proof.ChangedPaths = changedPaths
-		entries := make([]ChangedEntry, 0, len(changedPaths))
-		for _, p := range changedPaths {
-			entries = append(entries, ChangedEntry{Path: p, Kind: ChangedEntryKindFile})
-		}
-		summary := SummarizeChangedEntries(entries, nil)
+		summary := summarizeChangedPaths(changedPaths)
 		if !summary.Empty() {
 			proof.Changed = &summary
 		}
