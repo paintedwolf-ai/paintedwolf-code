@@ -86,25 +86,26 @@ func assertResolvedWireContracts(t *testing.T, kind string, mc modelCase, sessio
 
 	switch {
 	case expectExplicit:
-		if len(parsed.Markers) != 2 {
-			t.Fatalf("explicit markers = %+v, want 2 (standing + history)", parsed.Markers)
-		}
-		assertStandingAndHistoryMarkerPositions(t, prof, parsed)
+		standing, history := assertStandingAndHistoryMarkerPositions(t, prof, parsed, markerSlots(eff))
 		if prof.TTL.BareCheckpointOnly {
 			for _, m := range parsed.Markers {
 				if m.ExplicitTTL || m.TTL != 5*time.Minute {
 					t.Fatalf("fixed-lifetime marker = %+v, want omitted TTL with 5m fixed lifetime", m)
 				}
 			}
-		} else if parsed.Markers[0].TTL != eff.Lifetime.Standing.Duration() || parsed.Markers[1].TTL != eff.Lifetime.History.Duration() {
+			break
+		}
+		if standing.TTL != eff.Lifetime.Standing.Duration() || history.TTL != eff.Lifetime.History.Duration() {
 			t.Fatalf("marker TTLs = [%s, %s], want [%s, %s]",
-				parsed.Markers[0].TTL, parsed.Markers[1].TTL, eff.Lifetime.Standing.Duration(), eff.Lifetime.History.Duration())
+				standing.TTL, history.TTL, eff.Lifetime.Standing.Duration(), eff.Lifetime.History.Duration())
+		}
+		for _, m := range parsed.Markers {
+			if m.TTL != eff.Lifetime.Standing.Duration() && m.TTL != eff.Lifetime.History.Duration() {
+				t.Fatalf("marker %+v carries a lifetime the policy does not declare", m)
+			}
 		}
 	case expectAutoMarker:
-		if len(parsed.Markers) != 2 {
-			t.Fatalf("automatic-route explicit markers = %+v, want 2", parsed.Markers)
-		}
-		assertStandingAndHistoryMarkerPositions(t, prof, parsed)
+		assertStandingAndHistoryMarkerPositions(t, prof, parsed, markerSlots(eff))
 		wantKind := "cache_control"
 		if eff.Marker == providerprofile.PromptCacheMarkerBreakpoint {
 			wantKind = "prompt_cache_breakpoint"
@@ -121,12 +122,24 @@ func assertResolvedWireContracts(t *testing.T, kind string, mc modelCase, sessio
 	}
 }
 
+// markerSlots is the most markers a route may place: the standing and
+// history checkpoints, or the bridge's declared slots where an explicit
+// route fills spare slots with stable prefixes.
+func markerSlots(eff providerprofile.PromptCachePolicy) int {
+	if eff.Mode == providerprofile.PromptCacheExplicitBreakpoints && eff.Bridge.Declared() {
+		return eff.Bridge.MaxSlots
+	}
+	return 2
+}
+
 // assertStandingAndHistoryMarkerPositions independently verifies exact marker
 // positions from standardParityRequest's structure (1 tool, 1 standing system
 // block, 3 history message blocks ending in tool_result, 1 trailing user turn)
 // without relying on RawText or rendered prompt wording, and checks eligibility
-// bounds under the declared counter.
-func assertStandingAndHistoryMarkerPositions(t *testing.T, prof sim.ResolvedProfile, parsed *sim.ParsedRequest) {
+// bounds under the declared counter. Markers beyond the standing and history
+// checkpoints must fit the route's slots and mark a prefix the history
+// checkpoint already covers.
+func assertStandingAndHistoryMarkerPositions(t *testing.T, prof sim.ResolvedProfile, parsed *sim.ParsedRequest, slots int) (standing, history sim.WireMarker) {
 	t.Helper()
 	standingIdx := -1
 	for i, pos := range parsed.Positions {
@@ -143,15 +156,23 @@ func assertStandingAndHistoryMarkerPositions(t *testing.T, prof sim.ResolvedProf
 		t.Fatalf("too few wire positions (%d) after standing=%d: %+v", len(parsed.Positions), standingIdx, parsed.Positions)
 	}
 	historyIdx := len(parsed.Positions) - 2
-	trailingIdx := len(parsed.Positions) - 1
-
-	if parsed.Markers[0].PositionIndex != standingIdx {
-		t.Fatalf("standing marker landed at position %d (%+v), want exact standing LocationSystem position %d (%+v)",
-			parsed.Markers[0].PositionIndex, parsed.Positions[parsed.Markers[0].PositionIndex], standingIdx, parsed.Positions[standingIdx])
+	if len(parsed.Markers) < 2 || len(parsed.Markers) > slots {
+		t.Fatalf("markers = %+v, want the standing and history checkpoints within %d slots", parsed.Markers, slots)
 	}
-	if parsed.Markers[1].PositionIndex != historyIdx {
-		t.Fatalf("history marker landed at position %d (%+v), want exact penultimate history position %d (%+v)",
-			parsed.Markers[1].PositionIndex, parsed.Positions[parsed.Markers[1].PositionIndex], historyIdx, parsed.Positions[historyIdx])
+	found := 0
+	for _, m := range parsed.Markers {
+		switch {
+		case m.PositionIndex == standingIdx:
+			standing, found = m, found|1
+		case m.PositionIndex == historyIdx:
+			history, found = m, found|2
+		case m.PositionIndex > historyIdx:
+			t.Fatalf("marker %+v follows the history checkpoint at position %d", m, historyIdx)
+		}
+	}
+	if found != 3 {
+		t.Fatalf("markers %+v miss the standing position %d (%+v) or the history position %d (%+v)",
+			parsed.Markers, standingIdx, parsed.Positions[standingIdx], historyIdx, parsed.Positions[historyIdx])
 	}
 	histPos := parsed.Positions[historyIdx]
 	if histPos.Section != sim.LocationMessages {
@@ -159,9 +180,6 @@ func assertStandingAndHistoryMarkerPositions(t *testing.T, prof sim.ResolvedProf
 	}
 	if (prof.Grammar == sim.GrammarAnthropicMessages || prof.Grammar == sim.GrammarBedrockConverse) && histPos.BlockType != "tool_result" {
 		t.Fatalf("%s history marker landed on block type %q (pos %d), want tool_result", prof.Grammar, histPos.BlockType, historyIdx)
-	}
-	if parsed.Markers[1].PositionIndex >= trailingIdx {
-		t.Fatalf("history marker %d must precede trailing user turn %d", parsed.Markers[1].PositionIndex, trailingIdx)
 	}
 	prefixTokens := func(through int) int {
 		sum := 0
@@ -182,7 +200,13 @@ func assertStandingAndHistoryMarkerPositions(t *testing.T, prof sim.ResolvedProf
 		if prof.Bounds.MaxEligible > 0 && historyToks > prof.Bounds.MaxEligible {
 			t.Fatalf("history prefix %d tokens exceeds MaxEligible %d for %s", historyToks, prof.Bounds.MaxEligible, prof.Model)
 		}
+		for _, m := range parsed.Markers {
+			if n := prefixTokens(m.PositionIndex); n < prof.Bounds.MinEligible {
+				t.Fatalf("marker %+v marks a %d-token prefix below MinEligible %d for %s", m, n, prof.Bounds.MinEligible, prof.Model)
+			}
+		}
 	}
+	return standing, history
 }
 
 func TestAdapterSlotLimitsAndBedrockHTTPSerialization(t *testing.T) {
