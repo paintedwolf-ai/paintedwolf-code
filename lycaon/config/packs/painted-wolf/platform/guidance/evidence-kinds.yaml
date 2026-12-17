@@ -49,6 +49,9 @@ evidence_kinds:
   # The watch reported the match, not what its subject holds. No tool produces it;
   # the host mints it for deliveries of watch.
   watch_match: { shape: structured_event, minted_for: watch }
+  # Screened overflow detail for an optional post-invoke warning. No tool produces
+  # it; the host mints it for recall handle reads.
+  advisory: { shape: structured_event }
 
 tools:
   task:          { produces_evidence: { kind: task } }
