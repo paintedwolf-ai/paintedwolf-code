@@ -181,6 +181,47 @@ func TestValidateMessageKindPropertiesRequireDeclaration(t *testing.T) {
 	}
 }
 
+// A declared host_turn_origin names a current TurnOrigin on a MessageKind that
+// still has writers.
+func TestValidateHostTurnOrigins(t *testing.T) {
+	origins := EnumDef{Name: "TurnOrigin", Values: []EnumValue{
+		{ID: "loop_wake"},
+		{ID: "old_wake", Retired: true},
+		{ID: "next_wake", Deprecated: true, Successor: "loop_wake"},
+	}}
+	kinds := func(value EnumValue) EnumDef {
+		value.ID = "host_wake"
+		return EnumDef{Name: "MessageKind", Values: []EnumValue{{ID: "user"}, value}}
+	}
+	cases := []struct {
+		name  string
+		kinds EnumDef
+		valid bool
+	}{
+		{"current origin", kinds(EnumValue{HostTurnOrigin: "loop_wake"}), true},
+		{"no declaration", kinds(EnumValue{}), true},
+		{"unknown origin", kinds(EnumValue{HostTurnOrigin: "missing_wake"}), false},
+		{"retired origin", kinds(EnumValue{HostTurnOrigin: "old_wake"}), false},
+		{"deprecated origin", kinds(EnumValue{HostTurnOrigin: "next_wake"}), false},
+		{"retired kind", kinds(EnumValue{HostTurnOrigin: "loop_wake", Retired: true}), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := validateHostTurnOrigins([]EnumDef{tc.kinds, origins}); (err == nil) != tc.valid {
+				t.Fatalf("validateHostTurnOrigins() = %v, valid = %t", err, tc.valid)
+			}
+		})
+	}
+	t.Run("other vocabulary", func(t *testing.T) {
+		for _, origin := range []string{"", "loop_wake"} {
+			other := EnumDef{Name: "FindingKind", Values: []EnumValue{{ID: "a", HostTurnOrigin: origin}}}
+			if err := other.validate(other.Name + ".yaml"); (err == nil) != (origin == "") {
+				t.Fatalf("validate(host_turn_origin %q) = %v", origin, err)
+			}
+		}
+	})
+}
+
 func TestRenderTSStateMachineProjectsForApplyingClients(t *testing.T) {
 	e := EnumDef{
 		Name: "SessionStatus",

@@ -25,5 +25,13 @@ var Family = invariants.Family{
 			},
 			Check: checkVocabExhaustiveness,
 		},
+		{
+			Name: "vocab-field-producers-meet-fail-closed-consumers",
+			Anchors: []invariants.Anchor{
+				invariants.Decl("pkg/api", "MessageKind"),
+				invariants.Decl("internal/session/promptinput", "HostSignal"),
+			},
+			Check: checkFieldProducersMeetConsumers,
+		},
 	},
 }

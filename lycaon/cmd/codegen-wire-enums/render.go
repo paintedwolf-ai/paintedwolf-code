@@ -207,6 +207,19 @@ func renderGoMessageKindProperties(b *bytes.Buffer, e EnumDef, names []string) {
 	b.WriteString("// HiddenFromPerson reports whether rows of kind k are kept from people: Den\n")
 	b.WriteString("// draws nothing for them and exports omit them. A row without a kind is shown.\n")
 	b.WriteString("func (k MessageKind) HiddenFromPerson() bool {\n\treturn messageKindHiddenFromPerson[k]\n}\n")
+	b.WriteString("\n// messageKindHostTurnOrigin holds the declared host_turn_origin of each kind\n")
+	b.WriteString("// that opens host turns.\n")
+	b.WriteString("var messageKindHostTurnOrigin = map[MessageKind]string{\n")
+	for i, value := range e.Values {
+		if value.HostTurnOrigin != "" {
+			fmt.Fprintf(b, "\t%s: %q,\n", names[i], value.HostTurnOrigin)
+		}
+	}
+	b.WriteString("}\n\n")
+	b.WriteString("// HostTurnOrigin returns the TurnOrigin of a host turn opened with kind k,\n")
+	b.WriteString("// and false for a kind the host opens no turn with.\n")
+	b.WriteString("func (k MessageKind) HostTurnOrigin() (string, bool) {\n")
+	b.WriteString("\torigin, ok := messageKindHostTurnOrigin[k]\n\treturn origin, ok\n}\n")
 }
 
 func renderMessageKindsTS(e EnumDef) []byte {
