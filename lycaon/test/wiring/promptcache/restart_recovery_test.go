@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/scopedstore"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -208,9 +209,7 @@ func TestTrackerLossEvictionFitLimitsAndConvergence(t *testing.T) {
 		// Tight ceiling so FitRequest genuinely triggers both tool-body projection
 		// and fit cutoff advancement, populating held watermarks in svc1.
 		cfg := compaction.DefaultCompactionConfig()
-		cfg.ModelContextWindow = 65536
-		cfg.HardCeilingTokens = 20000
-		cfg.TargetTokens = 10000
+		cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 65536, TriggerPct: 31, HardCeilingPct: 31, TargetPct: 15})
 		budgets := fixedBudgets{window: cfg.ModelContextWindow}
 
 		largeBody := strings.Repeat("detailed tool output payload for fit and body watermark verification. ", 420)
@@ -552,9 +551,7 @@ func TestTrackerLossEvictionFitLimitsAndConvergence(t *testing.T) {
 			testutil.FailErr(t, "seed opener", err)
 
 			cfg := compaction.DefaultCompactionConfig()
-			cfg.ModelContextWindow = 65536
-			cfg.HardCeilingTokens = 20000
-			cfg.TargetTokens = 10000
+			cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 65536, TriggerPct: 31, HardCeilingPct: 31, TargetPct: 15})
 			budgets := fixedBudgets{window: cfg.ModelContextWindow}
 
 			largeBody := strings.Repeat("snapshot-fallback parity payload under omission bounds. ", 420)
@@ -737,9 +734,7 @@ func TestTrackerLossEvictionFitLimitsAndConvergence(t *testing.T) {
 			sess.WorkspacePath = workspaceDir
 
 			cfg := compaction.DefaultCompactionConfig()
-			cfg.ModelContextWindow = 65536
-			cfg.HardCeilingTokens = 20000
-			cfg.TargetTokens = 10000
+			cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 65536, TriggerPct: 31, HardCeilingPct: 31, TargetPct: 15})
 
 			largeBody := strings.Repeat("later-intent disjoint omission parity payload. ", 420)
 			for i := 3; i <= 26; i++ {

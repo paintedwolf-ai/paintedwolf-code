@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -399,8 +400,7 @@ func verifyRealHostReductionAndEnrichmentSettlement(t *testing.T, wantReductions
 	h := wiring.BuildForTest(t)
 	summarizer := &recordingEnrichmentSummarizer{}
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.TargetTokens = 256
-	cfg.HardCeilingTokens = 1024
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 2048, TriggerPct: 50, HardCeilingPct: 50, TargetPct: 12})
 	cfg.SummaryInputTokens = 4096
 	cfg.SummaryMessageTokens = 2048
 	cfg.SessionMinSavingsTokens = 64
