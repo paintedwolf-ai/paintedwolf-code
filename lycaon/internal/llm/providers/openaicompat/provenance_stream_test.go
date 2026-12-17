@@ -54,3 +54,4 @@ func TestOpenAICompatStreamRetryCountsEachPhysicalSend(t *testing.T) {
 	if capture.SerializationCount() != 1 || capture.PhysicalAttemptCount() != 2 {
 		t.Fatalf("counts = (%d, %d), want (1, 2)", capture.SerializationCount(), capture.PhysicalAttemptCount())
 	}
+}
