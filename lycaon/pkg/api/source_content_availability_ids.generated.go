@@ -60,3 +60,18 @@ func (v SourceContentAvailability) IsRestorable() bool {
 func SourceContentAvailabilityRestorableValues() []SourceContentAvailability {
 	return []SourceContentAvailability{SourceContentAvailabilityAvailable, SourceContentAvailabilityAbsent}
 }
+
+// IsTextComparable reports whether the value is in the text_comparable group:
+// The endpoint supplies text or an absent side for a textual comparison.
+func (v SourceContentAvailability) IsTextComparable() bool {
+	switch v {
+	case SourceContentAvailabilityAvailable, SourceContentAvailabilityAbsent:
+		return true
+	}
+	return false
+}
+
+// SourceContentAvailabilityTextComparableValues returns the text_comparable group in vocab order.
+func SourceContentAvailabilityTextComparableValues() []SourceContentAvailability {
+	return []SourceContentAvailability{SourceContentAvailabilityAvailable, SourceContentAvailabilityAbsent}
+}

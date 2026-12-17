@@ -1563,12 +1563,12 @@ export function isSourceComparisonDisplayModeInterleaved(value: string | undefin
   return isSourceComparisonDisplayMode(value) && (SOURCE_COMPARISON_DISPLAY_MODE_GROUPS[value] as readonly SourceComparisonDisplayModeGroup[]).includes("interleaved");
 }
 
-export type SourceContentAvailabilityGroup = "readable" | "restorable";
+export type SourceContentAvailabilityGroup = "readable" | "restorable" | "text_comparable";
 
 /** The groups each SourceContentAvailability value belongs to. */
 export const SOURCE_CONTENT_AVAILABILITY_GROUPS = {
-  available: ["readable", "restorable"],
-  absent: ["restorable"],
+  available: ["readable", "restorable", "text_comparable"],
+  absent: ["restorable", "text_comparable"],
   directory: [],
   unavailable: [],
   not_captured: [],
@@ -1593,6 +1593,14 @@ export function isSourceContentAvailabilityReadable(value: string | undefined): 
  */
 export function isSourceContentAvailabilityRestorable(value: string | undefined): boolean {
   return isSourceContentAvailability(value) && (SOURCE_CONTENT_AVAILABILITY_GROUPS[value] as readonly SourceContentAvailabilityGroup[]).includes("restorable");
+}
+
+/**
+ * text_comparable: The endpoint supplies text or an absent side for a textual
+ * comparison.
+ */
+export function isSourceContentAvailabilityTextComparable(value: string | undefined): boolean {
+  return isSourceContentAvailability(value) && (SOURCE_CONTENT_AVAILABILITY_GROUPS[value] as readonly SourceContentAvailabilityGroup[]).includes("text_comparable");
 }
 
 export type SourceOperationStateGroup = "recoverable" | "stopped" | "terminal";
