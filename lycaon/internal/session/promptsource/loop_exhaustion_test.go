@@ -4,16 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/events"
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/execution"
@@ -26,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -65,9 +67,9 @@ func TestLoopBuildWiresProductionReadAndContinuationExhaustionSettlement(t *test
 		},
 	}
 
-	hints, err := guidance.LoadHintConfigStock()
-	testutil.FailErr(t, "load stock catalog", err)
-	notices := guidance.NewStaticRejectFormatter(hints)
+	noticeCfg, err := usernotice.LoadNoticeDir(filepath.Join(configlayout.FindModuleRoot(), "config", "packs", "painted-wolf", "platform", "host", "user-notices"))
+	testutil.FailErr(t, "load stock user notices", err)
+	notices := usernotice.NewCatalog(noticeCfg)
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -89,7 +91,7 @@ func TestLoopBuildWiresProductionReadAndContinuationExhaustionSettlement(t *test
 			settlement := turnsettlement.New(st.Sessions, stubSettlementGate{}, &promptstate.MutexRegistry{}, status, nil, &batchcontrol.Service{})
 			settlement.Clocks = turnclock.New(st.Sessions, st.Turns)
 			settlement.SetRuntime(coordinator.NewRuntime(coordinator.RuntimeDeps{}))
-			settlement.SetNotices(notices)
+			testutil.FailErr(t, "bind settlement notices", settlement.SetNotices(notices))
 
 			loop := &Loop{
 				SessionStore:    st.Sessions,
@@ -126,8 +128,8 @@ func TestLoopBuildWiresProductionReadAndContinuationExhaustionSettlement(t *test
 			if ev.IdleDisposition != tc.wantDisposition {
 				t.Fatalf("disposition = %q, want %q", ev.IdleDisposition, tc.wantDisposition)
 			}
-			if want, ok := notices.Notice(tc.wantCode); !ok || ev.LastMessage != want {
-				t.Fatalf("visible notice = %q, want the %s catalog copy %q", ev.LastMessage, tc.wantCode, want)
+			if want, ok := notices.Render(tc.wantCode, nil); !ok || ev.LastMessage != want.Message {
+				t.Fatalf("visible notice = %q, want the %s catalog copy %q", ev.LastMessage, tc.wantCode, want.Message)
 			}
 		})
 	}

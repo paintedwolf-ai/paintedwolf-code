@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/execution"
@@ -64,7 +63,7 @@ type Service struct {
 	deferredWorkflowCompletions sync.Map
 	engineStopping              atomic.Bool
 	Clocks                      *turnclock.Service
-	notices                     *guidance.StaticRejectFormatter
+	notices                     map[string]string
 }
 
 func New(store Sessions, gate Gate, prompt *promptstate.MutexRegistry, status *execution.Status, workspace Workspace, batch *batchcontrol.Service) *Service {
@@ -78,8 +77,6 @@ func (m *Service) SetWorkflowSource(source *loopwake.WorkflowDomains) {
 func (m *Service) SetWorkers(workers workeroutcomes.CycleLedger) { m.workerQueue = workers }
 func (m *Service) SetProgress(p Progress)                        { m.progress = p }
 
-// SetNotices binds the catalog whose entries carry settlement notice copy.
-func (m *Service) SetNotices(notices *guidance.StaticRejectFormatter) { m.notices = notices }
 func (m *Service) Defer(sessionID string, disposition api.SessionIdleDisposition) {
 	m.deferredTurnSettlement.put(sessionID, disposition)
 }
