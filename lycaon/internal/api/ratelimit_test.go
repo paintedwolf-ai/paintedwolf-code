@@ -93,9 +93,12 @@ func createSessionViaHTTP(t *testing.T, srv *Server, projectDir string) sessionI
 
 func TestNavigationCannotStarveEditingAndCleanup(t *testing.T) {
 	srv := newTestServer(t)
+	// The admission clock stands still, so spent budgets cannot refill.
+	now := time.Now()
+	srv.rateLimits.now = func() time.Time { return now }
 	// Spend every navigation and general-write token without involving handlers.
-	srv.rateLimits.source.AllowN(time.Now(), srv.rateLimits.source.Burst())
-	srv.rateLimits.writes.AllowN(time.Now(), srv.rateLimits.writes.Burst())
+	srv.rateLimits.source.AllowN(now, srv.rateLimits.source.Burst())
+	srv.rateLimits.writes.AllowN(now, srv.rateLimits.writes.Burst())
 	for _, operation := range []generatedOperation{operationSyncEditorDocument, operationPublishEditorDocumentPresence, operationLeaveEditorDocument, operationReleaseSourceView, operationReleaseSourcePresentation, operationReleaseSourceViewportInterest} {
 		t.Run(operation.ID, func(t *testing.T) {
 			handler := srv.rateLimitOperation(operation, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
