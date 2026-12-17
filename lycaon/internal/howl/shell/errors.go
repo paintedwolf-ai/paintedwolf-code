@@ -27,6 +27,7 @@ const (
 	Syntax           ErrorKind = "syntax"
 	UnknownObject    ErrorKind = "unknown_object"
 	UnknownName      ErrorKind = "unknown_name"
+	AttachRefused    ErrorKind = "attach_refused"
 	Missing          ErrorKind = "missing"
 	Recovery         ErrorKind = "recovery"
 	Stale            ErrorKind = "stale"

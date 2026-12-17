@@ -138,17 +138,24 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 			return err
 		}
 	}
-	// Discovery is a live host projection. Never replay observations from
+	// Recovery is a live host projection. Never replay observations from
 	// historical arguments or stored rejection details.
-	delete(gc.ObservationData, "database_discovery")
-	delete(gc.ObservationData, "database_relation")
+	for _, key := range databaseRecoveryFacts {
+		delete(gc.ObservationData, key)
+	}
 	// The live resolver checks the session, profile and root grant. The
 	// next-step evaluator alone checks whether the recipient can invoke the
 	// complete proposed program before emitting any call.
-	if tr.DatabaseDiscovery != nil && gc.Reach.AcceptsField("command", "command") {
-		if operand, relation := tr.DatabaseDiscovery(ctx, gc.Session.SessionID, profile); operand != "" {
-			gc.ObservationData["database_discovery"] = operand
-			gc.ObservationData["database_relation"] = relation
+	if tr.DatabaseRecovery != nil && (gc.Reach.AcceptsField("command", "command") || gc.Reach.AcceptsField("python", "module")) {
+		if facts, ok := tr.DatabaseRecovery(ctx, gc.Session.SessionID, profile); ok {
+			gc.ObservationData["database_discovery"] = facts.Discovery
+			gc.ObservationData["database_relation"] = facts.Relation
+			gc.ObservationData["database_namespace"] = facts.Namespace
+			gc.ObservationData["database_visible"] = append([]string{}, facts.Visible...)
+			gc.ObservationData["database_visible_more"] = facts.More
+			gc.ObservationData["database_save"] = facts.Save
+			gc.ObservationData["database_writable"] = facts.Writable
+			gc.ObservationData["database_python"] = facts.Python && gc.Reach.AcceptsField("python", "module")
 		}
 	}
 	res, err := bp.Pipeline.EvaluateBlock(ctx, anchor, gc)
@@ -315,3 +322,6 @@ func AppendUnique(list []string, v string) []string {
 func (bp *BlockPlane) RejectObservation(ctx context.Context, tool, profile string, args map[string]any, tr *toolrejection.ToolReject) error {
 	return bp.RejectFromObservation(ctx, oar.AnchorToolRejected, tool, profile, args, tr)
 }
+
+// databaseRecoveryFacts are set only by the live resolver.
+var databaseRecoveryFacts = []string{"database_discovery", "database_relation", "database_namespace", "database_visible", "database_visible_more", "database_save", "database_writable", "database_python"}

@@ -1,0 +1,203 @@
+package projectpaths
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+)
+
+// Codes for an ordinary file operation that names a managed database.
+const (
+	DatabaseOperandProtectedCode = "COMMAND_DATABASE_OPERAND_PROTECTED"
+	DatabasePrivatePathCode      = "COMMAND_DATABASE_PRIVATE_PATH"
+	DatabaseNameUnknownCode      = "COMMAND_DATABASE_NAME_UNKNOWN"
+)
+
+// DatabaseAccess is the kind of ordinary access refused on a managed
+// database. Each kind is published as one boolean fact.
+type DatabaseAccess string
+
+const (
+	DatabaseRawRead  DatabaseAccess = "database_raw_read"
+	DatabaseCopy     DatabaseAccess = "database_copy"
+	DatabaseWrite    DatabaseAccess = "database_write"
+	DatabaseMetadata DatabaseAccess = "database_metadata"
+	DatabaseResolve  DatabaseAccess = "database_resolve"
+	DatabaseLaunch   DatabaseAccess = "database_launch"
+)
+
+var databaseAccesses = []DatabaseAccess{DatabaseRawRead, DatabaseCopy, DatabaseWrite, DatabaseMetadata, DatabaseResolve, DatabaseLaunch}
+
+// DatabaseRefusal refuses an ordinary operand that addresses the database
+// namespace. The refusal is a PathError whose cause is the typed rejection,
+// so owners that convert path errors keep its code and facts.
+func DatabaseRefusal(p *ProgramPaths, operand string, write bool) error {
+	access := DatabaseRawRead
+	if write {
+		access = DatabaseWrite
+	}
+	return &PathError{Code: DatabaseOperandProtectedCode, Operand: operand, Cause: DatabaseRejection(p, operand, access)}
+}
+
+// DatabasePrivateRefusal refuses an operand whose reached identity lies in
+// private database storage, such as a link into it.
+func DatabasePrivateRefusal(tc tools.ToolContext, boundary *sandbox.Boundary, operand string) error {
+	return &PathError{Code: DatabasePrivatePathCode, Operand: operand, Cause: &toolrejection.ToolReject{
+		Code: DatabasePrivatePathCode, Data: map[string]any{"path": operand}, NoFallback: true, DatabaseRecovery: DatabaseRecovery(tc, boundary, nil, ""),
+	}}
+}
+
+// DatabaseRejection classifies operand against the namespace: private
+// storage, a name no visible entry matches, or a protected entry.
+func DatabaseRejection(p *ProgramPaths, operand string, access DatabaseAccess) *toolrejection.ToolReject {
+	code := DatabaseOperandProtectedCode
+	var entry *workspace.Entry
+	if DatabasePrivate(p, operand) {
+		code = DatabasePrivatePathCode
+	} else if _, e, err := DatabaseOperand(p, operand); err == nil {
+		entry = &e
+	} else if abs, _ := DatabasePath(p, operand); abs != DatabaseDir(p.ToolContext()) && errors.Is(err, shell.ErrUnknownName) {
+		// The namespace itself is a protected directory, not a name.
+		code = DatabaseNameUnknownCode
+	}
+	data := map[string]any{"path": operand}
+	if code == DatabaseOperandProtectedCode {
+		data[string(access)] = true
+	}
+	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true, DatabaseRecovery: DatabaseRecovery(p.ToolContext(), p.boundary, entry, "")}
+}
+
+// RefineDatabaseAccess narrows a read of an entry by the refusing command's
+// catalog family. Write and launch are already decided by the producer.
+func RefineDatabaseAccess(reject *toolrejection.ToolReject, family string) {
+	if reject == nil || reject.Code != DatabaseOperandProtectedCode || reject.Data[string(DatabaseRawRead)] != true {
+		return
+	}
+	var access DatabaseAccess
+	switch family {
+	case "mutation", "archive":
+		access = DatabaseCopy
+	case "metadata":
+		access = DatabaseMetadata
+	case "paths":
+		access = DatabaseResolve
+	default:
+		return
+	}
+	delete(reject.Data, string(DatabaseRawRead))
+	reject.Data[string(access)] = true
+}
+
+// DatabaseAccessOf reports the kind a rejection carries.
+func DatabaseAccessOf(reject *toolrejection.ToolReject) (DatabaseAccess, bool) {
+	if reject == nil {
+		return "", false
+	}
+	for _, access := range databaseAccesses {
+		if reject.Data[string(access)] == true {
+			return access, true
+		}
+	}
+	return "", false
+}
+
+// DatabasePrivate reports an operand, or a SQLite URI alias, inside the
+// host's private database storage.
+func DatabasePrivate(p *ProgramPaths, operand string) bool {
+	frame := p.ToolContext().Host.Databases
+	if frame == nil {
+		return false
+	}
+	private := func(value string) bool {
+		raw, ok := databaseRaw(p, value)
+		return ok && frame.Protects(raw)
+	}
+	if private(operand) {
+		return true
+	}
+	decoded, uri := databaseURI(operand)
+	return uri && private(decoded)
+}
+
+// DatabaseRecovery resolves live recovery facts for the producer's own
+// session and profile. entry, when set, is preferred for discovery.
+func DatabaseRecovery(tc tools.ToolContext, boundary *sandbox.Boundary, entry *workspace.Entry, relation string) toolrejection.DatabaseRecoveryResolver {
+	frame := tc.Host.Databases
+	if frame == nil {
+		return nil
+	}
+	var rootID, label string
+	if entry != nil {
+		rootID, label = entry.RootID(), entry.Label
+	}
+	return func(ctx context.Context, session, profile string) (toolrejection.DatabaseRecovery, bool) {
+		if session == "" || session != tc.Identity.SessionID || profile != tc.ProfileID() {
+			return toolrejection.DatabaseRecovery{}, false
+		}
+		visible, err := frame.Visible(ctx)
+		if err != nil {
+			return toolrejection.DatabaseRecovery{}, false
+		}
+		out := toolrejection.DatabaseRecovery{Namespace: workspace.QuotedNamespace(frame.Namespace())}
+		readOnly := true
+		for _, e := range visible {
+			operand, _, entryReadOnly := frame.Operand(e.RootID(), e.Label)
+			if operand == "" {
+				continue
+			}
+			if len(out.Visible) < toolrejection.DatabaseVisibleCap {
+				out.Visible = append(out.Visible, operand)
+			} else {
+				out.More++
+			}
+			if e.RootID() == rootID && e.Label == label {
+				out.Discovery, out.Relation, readOnly = operand, relation, entryReadOnly
+			}
+		}
+		if out.Discovery == "" && len(out.Visible) > 0 {
+			out.Discovery = out.Visible[0]
+			_, _, readOnly = frame.Operand(visible[0].RootID(), visible[0].Label)
+			out.Relation = ""
+		}
+		if boundary != nil {
+			mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+			effects, err := boundary.CommandEffects(ctx, profile)
+			out.Save = err == nil && effects.Allows(mutation) && !tc.Source.AskMode && !tc.Source.ReadOnly
+			out.Writable = out.Save && out.Discovery != "" && !readOnly
+			out.Python = len(out.Visible) > 0 && WorkspaceImportAvailable(ctx, tc, boundary)
+		}
+		return out, true
+	}
+}
+
+// databaseRaw is the absolute spelling DatabasePath classifies.
+func databaseRaw(p *ProgramPaths, value string) (string, bool) {
+	tc := p.ToolContext()
+	dir := DatabaseDir(tc)
+	if dir == "" {
+		return "", false
+	}
+	raw := filepath.FromSlash(value)
+	label := "@" + tc.Host.Databases.Namespace()
+	if len(raw) >= len(label) && strings.EqualFold(raw[:len(label)], label) && (len(raw) == len(label) || raw[len(label)] == filepath.Separator) {
+		raw = dir + raw[len(label):]
+	}
+	if p.Cwd().Abs == dir && (raw == "." || raw == "") {
+		raw = dir
+	}
+	if len(raw) > 1 && raw[len(raw)-1] == filepath.Separator {
+		raw = raw[:len(raw)-1]
+	}
+	if !filepath.IsAbs(raw) {
+		raw = p.Cwd().Abs + string(filepath.Separator) + raw
+	}
+	return raw, true
+}

@@ -109,7 +109,7 @@ func checkResolvedLink(ctx context.Context, tc tools.ToolContext, resolved Resol
 
 func checkSessionFile(ctx context.Context, tc tools.ToolContext, resolved Resolved, root *fseffect.ReadRoot) error {
 	if tc.Host.Databases.Protects(resolved.Abs) {
-		return invalidOperand(resolved.DisplayPath, "protected session database")
+		return DatabasePrivateRefusal(tc, nil, resolved.DisplayPath)
 	}
 	p := BoundPath{Resolved: resolved, exactRelative: resolved.EffectLocation().Rel, protectLink: storageProtection(ctx, tc, resolved)}
 	return p.checkDatabaseLink(root)
@@ -123,7 +123,7 @@ func storageProtection(ctx context.Context, tc tools.ToolContext, resolved Resol
 	return func(matches func(os.FileInfo) bool) error {
 		protected, err := frame.ProtectsLink(ctx, matches)
 		if err != nil || protected {
-			return invalidOperand(resolved.DisplayPath, "protected session database")
+			return DatabasePrivateRefusal(tc, nil, resolved.DisplayPath)
 		}
 		return nil
 	}

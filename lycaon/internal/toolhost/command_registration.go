@@ -34,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/hostenv"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -136,6 +137,9 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	if resp.Stop != nil {
 		terminalReject = pythonTerminalRejectionForTurn(resp, tc)
 		stopCode = terminalReject.Code
+		if resp.Stop.Code == pythonruntime.StopDatabaseProtected {
+			terminalReject.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, nil, "")
+		}
 	}
 	statePythonCardFactsWithCode(tc.Effects.Out, resp, stopCode)
 	encoded, err := json.Marshal(resp)

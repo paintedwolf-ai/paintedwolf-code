@@ -3,7 +3,10 @@ package toolhost
 import (
 	"context"
 	"path/filepath"
+	"slices"
+	"strings"
 
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -73,6 +76,23 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 		if err != nil {
 			return none, err
 		}
-		return portablepython.Databases{Namespace: f.Namespace(), Roots: bindings, Order: order, Budget: budget, Broker: broker, Validate: validate}, nil
+		return portablepython.Databases{Namespace: f.Namespace(), Roots: bindings, Order: order, Budget: budget, Broker: broker, Validate: validate, Refusal: databaseGuestRefusal}, nil
 	}
+}
+
+// databaseGuestRefusal is the token a guest exception carries: the database
+// stop's code and its classification facts, never a bare kind word.
+func databaseGuestRefusal(err error) string {
+	stop := DatabaseStop(shell.Kind(err), err, shell.Result{})
+	var flags []string
+	for key, value := range stop.Data {
+		if value == true {
+			flags = append(flags, key)
+		}
+	}
+	if len(flags) == 0 {
+		return stop.Code
+	}
+	slices.Sort(flags)
+	return stop.Code + ": " + strings.Join(flags, " ")
 }

@@ -515,7 +515,7 @@ func TestDatabaseOutputRecoversOnlyItsOwnConsumerStop(t *testing.T) {
 func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 	flags := map[shell.ErrorKind]string{
 		shell.ReadOnly: "database_readonly", shell.Syntax: "database_invalid", shell.UnknownObject: "database_invalid",
-		shell.Unsupported: "database_invalid", shell.UnknownName: "database_unknown_name", shell.Uncertain: "database_uncertain", shell.AlreadyPublished: "database_replay",
+		shell.Unsupported: "database_invalid", shell.UnknownName: "", shell.AttachRefused: "database_attach", shell.Uncertain: "database_uncertain", shell.AlreadyPublished: "database_replay",
 		shell.Stale: "database_stale", shell.Missing: "database_stale", shell.Recovery: "database_recovery",
 		shell.BudgetExceeded: "database_limit", shell.ReviewDenied: "database_denied", shell.Admission: "database_admission", shell.Execution: "database_execution", shell.Interrupted: "database_interrupted",
 	}
@@ -541,6 +541,9 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 		code, visibility := DatabaseStoppedCode, api.ToolResultUiVisibilityBenign
 		if unverified[kind] {
 			code, visibility = DatabaseStateUnverifiedCode, api.ToolResultUiVisibilityNormal
+		}
+		if kind == shell.UnknownName {
+			code = projectpaths.DatabaseNameUnknownCode
 		}
 		if got := guidance.UiVisibilityForCode(hints, stop.Code); got != visibility {
 			t.Fatalf("%s: %s visibility = %s", kind, stop.Code, got)

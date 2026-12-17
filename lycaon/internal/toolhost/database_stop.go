@@ -4,6 +4,7 @@ import (
 	"errors"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // Database stop codes. A stop that leaves the saved state unverified
@@ -35,7 +36,9 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	case shell.Syntax, shell.UnknownObject, shell.Unsupported:
 		data["database_invalid"] = true
 	case shell.UnknownName:
-		data["database_unknown_name"] = true
+		code = projectpaths.DatabaseNameUnknownCode
+	case shell.AttachRefused:
+		data["database_attach"] = true
 	case shell.Uncertain:
 		data["database_uncertain"] = true
 		code = DatabaseStateUnverifiedCode

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // Stops raised by the real producer and settlement carry the facts their
@@ -63,7 +64,7 @@ func TestDatabaseStopsFromRealProducers(t *testing.T) {
 	}
 	for _, operand := range []string{`"$db/rot.db"`, `"$db/hidden.db"`, `"$db/root"`, `"$db/root.sqlite"`, `"$db/bindings.sqlite"`} {
 		unknown := stop(`sqlite3 ` + operand + ` 'SELECT 1'`)
-		if unknown.Refusal.Code != DatabaseStoppedCode || unknown.CompletedEffects != 0 || unknown.Refusal.Details["database_unknown_name"] != true || unknown.Refusal.Details["database_stale"] != nil {
+		if unknown.Refusal.Code != projectpaths.DatabaseNameUnknownCode || unknown.CompletedEffects != 0 || unknown.Refusal.Details["database_stale"] != nil {
 			t.Fatalf("unknown name %s: %+v details=%v", operand, unknown, unknown.Refusal.Details)
 		}
 	}

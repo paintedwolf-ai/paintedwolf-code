@@ -30,7 +30,7 @@ type workspaceSession struct {
 }
 
 func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.StopLatch, observer pythonruntime.OperationObserver) *workspaceSession {
-	if !workspace.NamespaceName(d.Namespace) || d.Validate == nil || d.Budget == nil || d.Broker == nil || len(d.Order) == 0 || len(d.Order) != len(d.Roots) || len(d.Order) > 512 {
+	if !workspace.NamespaceName(d.Namespace) || d.Validate == nil || d.Refusal == nil || d.Budget == nil || d.Broker == nil || len(d.Order) == 0 || len(d.Order) != len(d.Roots) || len(d.Order) > 512 {
 		return nil
 	}
 	for i, v := range d.Order {
@@ -92,7 +92,7 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor) {
 	}
 	if err != nil {
 		s.usage.Refused++
-		reason := string(shell.Kind(err))
+		reason := s.access.Refusal(err)
 		if errors.Is(err, shell.ErrPartial) {
 			s.usage.Partial++
 			reason = "partial"
@@ -119,6 +119,21 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor) {
 
 func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *shell.Cursor, error) {
 	var out workspaceReply
+	switch q.Action {
+	case "list":
+		// The namespace lists the authorized names, as the command's ls does.
+		if q.Root != "@"+s.access.Namespace {
+			return out, nil, errWorkspace
+		}
+		out.Names = slices.Clone(s.access.Order)
+		return out, nil, nil
+	case "protected":
+		if !strings.HasPrefix(q.Root, "@"+s.access.Namespace) || !slices.Contains(protectedOperations, q.Operation) {
+			return out, nil, errWorkspace
+		}
+		s.latch.Trigger(pythonruntime.TerminalStop{Code: pythonruntime.StopDatabaseProtected, Reason: q.Operation})
+		return out, nil, errWorkspace
+	}
 	if q.Action == "connect" {
 		if s.reader != nil {
 			return out, nil, errWorkspace
