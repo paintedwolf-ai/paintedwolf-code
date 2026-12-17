@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 type SessionLimits struct {
@@ -89,7 +90,8 @@ func MergeSessionLimits(base, overlay SessionLimits) SessionLimits {
 		off := false
 		out.SpendSoftStop = &off
 	}
-	if overlay.SpendWarningRatio >= 0.1 && overlay.SpendWarningRatio <= 0.95 {
+	if overlay.SpendWarningRatio >= wire.SettingsLimitsPatchSpendWarningRatioMin &&
+		overlay.SpendWarningRatio <= wire.SettingsLimitsPatchSpendWarningRatioMax {
 		out.SpendWarningRatio = overlay.SpendWarningRatio
 	}
 	if overlay.CoordinatorLoop != nil {
@@ -131,7 +133,8 @@ func NormalizeSessionLimits(lim SessionLimits) SessionLimits {
 	if lim.SessionSpendCeilingUSD < 0 {
 		lim.SessionSpendCeilingUSD = 0
 	}
-	if lim.SpendWarningRatio < 0.1 || lim.SpendWarningRatio > 0.95 {
+	if lim.SpendWarningRatio < wire.SettingsLimitsPatchSpendWarningRatioMin ||
+		lim.SpendWarningRatio > wire.SettingsLimitsPatchSpendWarningRatioMax {
 		lim.SpendWarningRatio = def.SpendWarningRatio
 	}
 	if lim.SpendSoftStop == nil {

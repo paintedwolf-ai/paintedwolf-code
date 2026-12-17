@@ -111,8 +111,7 @@ var projectLimitRules = []projectLimitRule{
 		},
 		keys: []string{"spend_warning_ratio"},
 		apply: func(overlay *SessionLimits, request, global SessionLimits) {
-			if request.SpendWarningRatio >= 0.1 && request.SpendWarningRatio <= 0.95 &&
-				request.SpendWarningRatio != global.SpendWarningRatio {
+			if request.SpendWarningRatio != global.SpendWarningRatio {
 				overlay.SpendWarningRatio = request.SpendWarningRatio
 			}
 		},

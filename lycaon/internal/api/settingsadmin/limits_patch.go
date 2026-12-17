@@ -1,6 +1,8 @@
 package settingsadmin
 
 import (
+	"fmt"
+
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/settings"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -53,8 +55,10 @@ func validateLimitsPatch(raw map[string]any, req wire.SettingsLimitsPatch) (stri
 		}
 	}
 	if _, ok := raw["spend_warning_ratio"]; ok && raw["spend_warning_ratio"] != nil {
-		if *req.SpendWarningRatio < 0.1 || *req.SpendWarningRatio > 0.95 {
-			return "spend_warning_ratio", "spend_warning_ratio must be between 0.1 and 0.95"
+		if *req.SpendWarningRatio < wire.SettingsLimitsPatchSpendWarningRatioMin ||
+			*req.SpendWarningRatio > wire.SettingsLimitsPatchSpendWarningRatioMax {
+			return "spend_warning_ratio", fmt.Sprintf("spend_warning_ratio must be between %g and %g",
+				wire.SettingsLimitsPatchSpendWarningRatioMin, wire.SettingsLimitsPatchSpendWarningRatioMax)
 		}
 	}
 	return "", ""
