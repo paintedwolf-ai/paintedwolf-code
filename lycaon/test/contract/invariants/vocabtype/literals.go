@@ -9,8 +9,8 @@ import (
 )
 
 // checkVocabLiterals reports non-empty string literals compared with, switched
-// on, used as map keys for, converted to, or listed beside a vocab-typed value
-// outside the vocabulary's defining package.
+// on, used as map keys for, converted to, or listed beside a vocab-typed value.
+// Only the value specs that declare a vocabulary's member constants are exempt.
 func checkVocabLiterals(r *invariants.Run) {
 	reg := Discover(r)
 	prog := r.Types()
@@ -33,16 +33,17 @@ func checkVocabLiterals(r *invariants.Run) {
 
 func scanFileLiterals(r *invariants.Run, reg *Registry, pkg *invariants.TypedPackage, file *ast.File) {
 	reported := map[token.Pos]bool{}
+	memberSpecs := memberDeclSites(pkg, reg, file)
 	report := func(pos token.Pos, vt *VocabType, lit, context string) {
-		if pkg.Path == vt.PkgPath || reported[pos] {
+		if reported[pos] || memberSpecs.contains(vt, pos) {
 			return
 		}
 		reported[pos] = true
 		if constName, ok := vt.Members[lit]; ok {
-			r.ReportAt(pos, "string literal %q %s %s outside defining package; use %s", lit, context, vt.Name, constName)
+			r.ReportAt(pos, "string literal %q %s %s; use %s", lit, context, vt.Name, constName)
 			return
 		}
-		r.ReportAt(pos, "string literal %q %s %s outside defining package; use a declared constant", lit, context, vt.Name)
+		r.ReportAt(pos, "string literal %q %s %s; use a declared constant", lit, context, vt.Name)
 	}
 
 	ast.Inspect(file, func(n ast.Node) bool {
@@ -62,6 +63,46 @@ func scanFileLiterals(r *invariants.Run, reg *Registry, pkg *invariants.TypedPac
 		}
 		return true
 	})
+}
+
+// declSites maps each vocabulary to the value specs in one file that declare
+// its member constants.
+type declSites map[*VocabType][]*ast.ValueSpec
+
+func (d declSites) contains(vt *VocabType, pos token.Pos) bool {
+	for _, spec := range d[vt] {
+		if spec.Pos() <= pos && pos < spec.End() {
+			return true
+		}
+	}
+	return false
+}
+
+func memberDeclSites(pkg *invariants.TypedPackage, reg *Registry, file *ast.File) declSites {
+	sites := declSites{}
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, raw := range gen.Specs {
+			spec, ok := raw.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for _, name := range spec.Names {
+				c, ok := pkg.Info.Defs[name].(*types.Const)
+				if !ok {
+					continue
+				}
+				if vt, ok := reg.Lookup(c.Type()); ok && vt.PkgPath == pkg.Path && vt.ConstIDs[c.Name()] {
+					sites[vt] = append(sites[vt], spec)
+					break
+				}
+			}
+		}
+	}
+	return sites
 }
 
 type literalReporter func(pos token.Pos, vt *VocabType, lit, context string)
