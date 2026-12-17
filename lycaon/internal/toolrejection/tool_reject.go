@@ -157,6 +157,13 @@ func (e *ToolReject) MachineErrorCode() string {
 	return strings.TrimSpace(e.Code)
 }
 
+// CuratedObservation returns the validation token declared for a rejection
+// code, when one is declared instead of the snake_case default.
+func CuratedObservation(code string) (string, bool) {
+	obs, ok := rejectCodeObservation[code]
+	return obs, ok
+}
+
 func (e *ToolReject) ObservationToken() string {
 	if e == nil {
 		return ""
@@ -168,7 +175,7 @@ func (e *ToolReject) ObservationToken() string {
 	if code == "" {
 		return ""
 	}
-	if obs, ok := rejectCodeObservation[code]; ok {
+	if obs, ok := CuratedObservation(code); ok {
 		return obs
 	}
 	// Unknown codes publish as a snake_case observation token.
