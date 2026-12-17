@@ -319,15 +319,23 @@ func (e EnumDef) constName(v EnumValue) (string, error) {
 }
 
 func snakeFile(name string) string {
+	return joinWords(name, '_')
+}
+
+// joinWords lower-cases an enum name with sep between its words. A word starts
+// at a capital after a lower-case letter or digit, or at the last capital of an
+// acronym, so LLMRetryReason becomes llm, retry, reason.
+func joinWords(name string, sep byte) string {
+	upper := func(i int) bool { return i < len(name) && name[i] >= 'A' && name[i] <= 'Z' }
 	var b strings.Builder
-	for i, r := range name {
-		if i > 0 && r >= 'A' && r <= 'Z' {
-			b.WriteByte('_')
+	for i := range len(name) {
+		if i > 0 && upper(i) && (!upper(i-1) || (i+1 < len(name) && !upper(i+1))) {
+			b.WriteByte(sep)
 		}
-		if r >= 'A' && r <= 'Z' {
-			b.WriteRune(r - 'A' + 'a')
+		if upper(i) {
+			b.WriteByte(name[i] - 'A' + 'a')
 		} else {
-			b.WriteRune(r)
+			b.WriteByte(name[i])
 		}
 	}
 	return b.String()

@@ -1,0 +1,20 @@
+name: LLMRetryReason
+description: >-
+  Why a provider request is being reissued. unreachable, silent,
+  empty_completion and interrupted carry no HTTP status, so a client must not
+  expect one alongside them.
+values:
+  - id: status
+    comment: "is a throttle or transient 5xx response."
+  - id: capacity
+    comment: "is a 503 or 529 capacity response."
+  - id: cooldown
+    comment: "waits for a provider cooldown slot."
+  - id: unreachable
+    comment: "is a request that never reached the provider."
+  - id: silent
+    comment: "is a delivered request the provider never answered with headers."
+  - id: empty_completion
+    comment: "is a completed response with neither assistant text nor a tool call."
+  - id: interrupted
+    comment: "is a response that failed after its headers arrived."

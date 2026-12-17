@@ -1,0 +1,7 @@
+name: ActivityCallRole
+description: Why a host activity lease exists on behalf of a call or background job.
+values:
+  - id: coordinator
+  - id: worker
+  - id: utility
+  - id: background

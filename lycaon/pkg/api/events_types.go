@@ -135,58 +135,6 @@ const (
 	ActivityKindIndexingCredentials ActivityKind = "indexing_credentials"
 )
 
-// ActivityCallRole names why a host activity lease exists on behalf of a call or background job.
-type ActivityCallRole string
-
-const (
-	ActivityCallRoleCoordinator ActivityCallRole = "coordinator"
-	ActivityCallRoleWorker      ActivityCallRole = "worker"
-	ActivityCallRoleUtility     ActivityCallRole = "utility"
-	ActivityCallRoleBackground  ActivityCallRole = "background"
-)
-
-// ActivityLocalPhase names a closed local preparation phase active before provider transport.
-type ActivityLocalPhase string
-
-const (
-	ActivityLocalPhaseTurnPreparation ActivityLocalPhase = "turn_preparation"
-	ActivityLocalPhaseMessageAssembly ActivityLocalPhase = "message_assembly"
-	ActivityLocalPhaseToolProjection  ActivityLocalPhase = "tool_projection"
-	ActivityLocalPhasePolicyBinding   ActivityLocalPhase = "policy_binding"
-	ActivityLocalPhaseHistoryRead     ActivityLocalPhase = "history_read"
-	ActivityLocalPhaseHistoryFit      ActivityLocalPhase = "history_fit"
-	ActivityLocalPhaseOutboundGate    ActivityLocalPhase = "outbound_gate"
-	ActivityLocalPhaseCredentialWait  ActivityLocalPhase = "credential_wait"
-)
-
-// CredentialIndexingStepReason names why the credential indexer is running the current step.
-type CredentialIndexingStepReason string
-
-const (
-	CredentialIndexingStepReasonColdAdmit       CredentialIndexingStepReason = "cold_admit"
-	CredentialIndexingStepReasonDeltaRefresh    CredentialIndexingStepReason = "delta_refresh"
-	CredentialIndexingStepReasonFullRefresh     CredentialIndexingStepReason = "full_refresh"
-	CredentialIndexingStepReasonCoverageRepair  CredentialIndexingStepReason = "coverage_repair"
-	CredentialIndexingStepReasonPublicationWait CredentialIndexingStepReason = "publication_wait"
-)
-
-// LLMRetryReason names why a provider request is being reissued.
-type LLMRetryReason string
-
-const (
-	LLMRetryReasonStatus   LLMRetryReason = "status"
-	LLMRetryReasonCapacity LLMRetryReason = "capacity"
-	LLMRetryReasonCooldown LLMRetryReason = "cooldown"
-	// LLMRetryReasonUnreachable is a request that never reached the provider.
-	LLMRetryReasonUnreachable LLMRetryReason = "unreachable"
-	// LLMRetryReasonSilent is a delivered request the provider never answered.
-	LLMRetryReasonSilent LLMRetryReason = "silent"
-	// LLMRetryReasonEmptyCompletion is a completed response with no assistant payload.
-	LLMRetryReasonEmptyCompletion LLMRetryReason = "empty_completion"
-	// LLMRetryReasonInterrupted is a response that failed after headers arrived.
-	LLMRetryReasonInterrupted LLMRetryReason = "interrupted"
-)
-
 // PreviewEventOp names a live preview stream message.
 type PreviewEventOp string
 

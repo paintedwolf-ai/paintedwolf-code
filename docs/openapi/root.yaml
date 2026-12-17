@@ -916,7 +916,7 @@ components:
     LLMCallTerminalCause:
       $ref: components/schemas/events.yaml#/components/schemas/LLMCallTerminalCause
     LLMRetryReason:
-      $ref: components/schemas/events.yaml#/components/schemas/LLMRetryReason
+      $ref: components/schemas/llm-retry-reason.generated.yaml#/components/schemas/LLMRetryReason
     MessageChangeOp:
       $ref: components/schemas/events.yaml#/components/schemas/MessageChangeOp
     AgentPool:

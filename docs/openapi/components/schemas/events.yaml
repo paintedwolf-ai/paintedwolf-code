@@ -47,24 +47,6 @@ components:
       description: >-
         Structured host cause when a logical model call reaches a terminal
         status. Omitted while status is active.
-    LLMRetryReason:
-      type: string
-      description: >-
-        Why a provider request is being reissued: status (throttle / transient
-        5xx), capacity (503/529), cooldown (slot), unreachable (the request
-        never reached the provider), silent (the provider took the request and
-        sent no response headers), empty_completion (the provider completed
-        without assistant text or a tool call), or interrupted (the response
-        failed after its headers arrived). The last four carry no HTTP status,
-        so a client must not expect one alongside them.
-      enum:
-      - status
-      - capacity
-      - cooldown
-      - unreachable
-      - silent
-      - empty_completion
-      - interrupted
     ActivityStatus:
       type: string
       description: Lifecycle edge for one host-observed activity lease.
@@ -398,7 +380,7 @@ components:
           format: int64
           description: Backoff slept before this attempt, in milliseconds.
         retry_reason:
-          $ref: events.yaml#/components/schemas/LLMRetryReason
+          $ref: llm-retry-reason.generated.yaml#/components/schemas/LLMRetryReason
         silence_ms:
           type: integer
           format: int64
@@ -547,7 +529,7 @@ components:
           format: uuid
           description: Model or utility call identifier correlated with this activity lease, when known.
         role:
-          $ref: events.yaml#/components/schemas/ActivityCallRole
+          $ref: activity-call-role.generated.yaml#/components/schemas/ActivityCallRole
           description: Call role that opened or joined this activity lease.
         seq:
           type: integer
@@ -564,40 +546,11 @@ components:
             Opaque host publisher instance identifier scoping seq across host
             restarts.
         local_phase:
-          $ref: events.yaml#/components/schemas/ActivityLocalPhase
+          $ref: activity-local-phase.generated.yaml#/components/schemas/ActivityLocalPhase
           description: Closed local preparation phase currently active before provider transport; stalled says whether it stopped progressing.
         stalled:
           type: boolean
           description: True when a required local preparation child crossed the no-progress stall threshold.
-    ActivityCallRole:
-      type: string
-      description: Why a host activity lease exists on behalf of a call or background job.
-      enum:
-      - coordinator
-      - worker
-      - utility
-      - background
-    ActivityLocalPhase:
-      type: string
-      description: Closed local preparation phase active or stalled before provider transport.
-      enum:
-      - turn_preparation
-      - message_assembly
-      - tool_projection
-      - policy_binding
-      - history_read
-      - history_fit
-      - outbound_gate
-      - credential_wait
-    CredentialIndexingStepReason:
-      type: string
-      description: Closed reason why the credential indexer is running the current step.
-      enum:
-      - cold_admit
-      - delta_refresh
-      - full_refresh
-      - coverage_repair
-      - publication_wait
     WaitDeliveryState:
       type: string
       enum: [waiting, report_pending, delivering]
@@ -622,7 +575,7 @@ components:
           type: integer
           minimum: 0
         step_reason:
-          $ref: events.yaml#/components/schemas/CredentialIndexingStepReason
+          $ref: credential-indexing-step-reason.generated.yaml#/components/schemas/CredentialIndexingStepReason
           description: Closed reason why the current credential indexing step is running.
         step_sequence:
           type: integer

@@ -209,16 +209,5 @@ func fatal(err error) {
 }
 
 func kebabSchemaFile(name string) string {
-	var b strings.Builder
-	for i, r := range name {
-		if i > 0 && r >= 'A' && r <= 'Z' {
-			b.WriteByte('-')
-		}
-		if r >= 'A' && r <= 'Z' {
-			b.WriteRune(r - 'A' + 'a')
-		} else {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
+	return joinWords(name, '-')
 }
