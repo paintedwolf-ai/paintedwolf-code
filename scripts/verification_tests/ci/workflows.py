@@ -10,6 +10,8 @@ import shlex
 
 import yaml
 
+from ci_policy import maintenance
+
 ROOT = Path(__file__).resolve().parents[3]
 SECRET = re.compile(r"\bsecrets\.([A-Za-z_][A-Za-z0-9_]*)")
 CREDENTIAL = re.compile(r"\bsecrets\.[A-Za-z_]|\bgithub\.token\b")
@@ -244,7 +246,17 @@ def taskfile():
 
 
 def generator_guards():
-    return {name for name in taskfile() if name.startswith("codegen:") and name.endswith(":check")}
+    """Generator checks the drift gates run. A generator whose outputs scheduled maintenance publishes is kept
+    current by that maintenance, not by feature changes."""
+    tasks = taskfile()
+    return {name for name in tasks if name.startswith("codegen:") and name.endswith(":check")
+            and not maintenance_owned(tasks[name.removesuffix(":check")])}
+
+
+def maintenance_owned(task):
+    base = ROOT / task.get("dir", "").replace("{{.GO_DIR}}", load("Taskfile.yml")["vars"]["GO_DIR"])
+    outputs = {(base / path).resolve().relative_to(ROOT).as_posix() for path in task.get("generates", [])}
+    return bool(outputs) and outputs <= set(maintenance.PATHS)
 
 
 @cache
