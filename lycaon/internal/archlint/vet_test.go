@@ -1,6 +1,8 @@
 package archlint_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"golang.org/x/tools/go/analysis"
@@ -28,5 +30,20 @@ func TestVetKeysFindingsBySymbolAndAnalyzer(t *testing.T) {
 	}
 	if _, err := archlint.Vet("testdata/vetmod", []string{"./..."}, []*analysis.Analyzer{{Name: "invalid", Doc: "has no Run"}}); err == nil {
 		t.Fatal("an invalid analyzer must fail")
+	}
+}
+
+// A working directory reached through a symlink keeps its logical spelling in
+// PWD, while go list reports symlink-resolved file names.
+func TestVetPositionsStayRelativeUnderASymlinkedWorkingDirectory(t *testing.T) {
+	testdata, err := filepath.Abs("testdata")
+	testutil.FailErr(t, "resolve testdata", err)
+	link := filepath.Join(t.TempDir(), "link")
+	testutil.FailErr(t, "link testdata", os.Symlink(testdata, link))
+	t.Chdir(link)
+	got, err := archlint.Vet("vetmod", []string{"./..."}, analyzers.All())
+	testutil.FailErr(t, "archlint.Vet failed", err)
+	if len(got) != 1 || got[0].Pos != "a/a.go:5:6" {
+		t.Fatalf("findings = %+v, want one forward at a/a.go:5:6", got)
 	}
 }
