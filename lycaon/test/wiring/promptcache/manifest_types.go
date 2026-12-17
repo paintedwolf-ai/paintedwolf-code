@@ -118,24 +118,20 @@ func LoadConfigBudgetSnapshot() (ConfigBudgetSnapshot, error) {
 	if err != nil {
 		return ConfigBudgetSnapshot{}, fmt.Errorf("read summarize.yaml: %w", err)
 	}
-	return loadConfigBudgetSnapshotFromBytes(pbBytes, compBytes, fbBytes, sumBytes)
-}
-
-func loadConfigBudgetSnapshotFromBytes(pbBytes, compBytes, fbBytes, sumBytes []byte) (ConfigBudgetSnapshot, error) {
 	var pb rawPromptBudgets
-	if err := yaml.Unmarshal(pbBytes, &pb); err != nil {
+	if err = yaml.Unmarshal(pbBytes, &pb); err != nil {
 		return ConfigBudgetSnapshot{}, fmt.Errorf("decode prompt-budgets.yaml: %w", err)
 	}
 	var comp rawCompactionConfig
-	if err := yaml.Unmarshal(compBytes, &comp); err != nil {
+	if err = yaml.Unmarshal(compBytes, &comp); err != nil {
 		return ConfigBudgetSnapshot{}, fmt.Errorf("decode compaction.yaml: %w", err)
 	}
 	var fb rawFileBriefingConfig
-	if err := yaml.Unmarshal(fbBytes, &fb); err != nil {
+	if err = yaml.Unmarshal(fbBytes, &fb); err != nil {
 		return ConfigBudgetSnapshot{}, fmt.Errorf("decode file-briefing.yaml: %w", err)
 	}
 	var sum rawSummarizeConfig
-	if err := yaml.Unmarshal(sumBytes, &sum); err != nil {
+	if err = yaml.Unmarshal(sumBytes, &sum); err != nil {
 		return ConfigBudgetSnapshot{}, fmt.Errorf("decode summarize.yaml: %w", err)
 	}
 	requiredSizeKeys := []string{
