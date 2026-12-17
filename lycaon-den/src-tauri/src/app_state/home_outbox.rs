@@ -242,14 +242,18 @@ pub enum BlobReadError {
     Storage(String),
 }
 
+fn read_blob_or_refusal(root: &Path, item_id: &str) -> Result<Vec<u8>, BlobReadError> {
+    read_blob_at(root, item_id).map_err(BlobReadError::Storage)?.ok_or(BlobReadError::Missing)
+}
+
 #[tauri::command]
 pub async fn read_home_outbox_blob(item_id: String) -> Result<tauri::ipc::Response, BlobReadError> {
-    let bytes = tauri::async_runtime::spawn_blocking(move || root().and_then(|root| read_blob_at(&root, &item_id)))
+    tauri::async_runtime::spawn_blocking(move || {
+        root().map_err(BlobReadError::Storage).and_then(|root| read_blob_or_refusal(&root, &item_id))
+    })
         .await
-        .map_err(|e| e.to_string())
-        .and_then(|read| read)
-        .map_err(BlobReadError::Storage)?;
-    bytes.map(tauri::ipc::Response::new).ok_or(BlobReadError::Missing)
+        .map_err(|e| BlobReadError::Storage(e.to_string()))?
+        .map(tauri::ipc::Response::new)
 }
 
 #[tauri::command]
@@ -347,12 +351,20 @@ mod tests {
     }
 
     #[test]
-    fn blob_read_refusals_carry_their_code() {
-        assert_eq!(serde_json::to_value(BlobReadError::Missing).expect("missing"), json!({"code": "missing"}));
-        assert_eq!(
-            serde_json::to_value(BlobReadError::Storage("denied".into())).expect("storage"),
-            json!({"code": "storage", "message": "denied"}),
-        );
+    fn blob_reads_refuse_a_missing_copy_apart_from_storage_failures() {
+        let dir = TempDir::new("home-outbox-blob-read");
+        let root = dir.join("home");
+        let absent = "1c7f9d2f-7d1e-4cc5-8a7b-1f4e3c0b8d22";
+        put_blob_at(&root, ITEM, b"kept").expect("put");
+        assert_eq!(read_blob_or_refusal(&root, ITEM), Ok(b"kept".to_vec()));
+        let code = |item: &str| {
+            let refusal = read_blob_or_refusal(&root, item).expect_err("refused");
+            serde_json::to_value(refusal).expect("serialize")["code"].clone()
+        };
+        assert_eq!(code(absent), json!("missing"));
+        fs::create_dir_all(root.join(BLOBS).join(absent)).expect("directory in place of a copy");
+        assert_eq!(code(absent), json!("storage"));
+        assert_eq!(code(".."), json!("storage"));
     }
 
     #[test]
