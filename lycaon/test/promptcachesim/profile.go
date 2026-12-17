@@ -222,9 +222,8 @@ func isBedrock5mOnlyClaude(id string) bool {
 	return strings.Contains(norm, "claude-3-7-sonnet") || strings.Contains(norm, "claude-3-5-sonnet-20241022")
 }
 
-// normalizeClaudeModelID canonicalizes provider prefixes and dot/hyphen version
-// aliases (e.g. claude-opus-4.6 == claude-opus-4-6) so equivalent catalog
-// aliases always resolve to identical cache eligibility bounds.
+// normalizeClaudeModelID strips vendor and Bedrock prefixes. Version numbers
+// keep the spelling the catalog's model rules use.
 func normalizeClaudeModelID(model string) string {
 	id := strings.ToLower(strings.TrimSpace(model))
 	if idx := strings.LastIndex(id, "/"); idx >= 0 {
@@ -233,13 +232,15 @@ func normalizeClaudeModelID(model string) string {
 	if idx := strings.LastIndex(id, "anthropic."); idx >= 0 {
 		id = id[idx+len("anthropic."):]
 	}
-	return strings.ReplaceAll(id, ".", "-")
+	return id
 }
 
 // matchesClaudeVersion reports whether normalized id equals base exactly or
 // starts with base followed by a valid date/version/route suffix (e.g.
-// -20250514, -v1:0, -latest, :0), preventing near-match unsourced versions
-// like claude-opus-4-7 from matching claude-opus-4.
+// -20250514, -v1:0, -latest, :0, or the -0 alias of a family's first
+// release), preventing near-match unsourced versions like claude-opus-4-7
+// from matching claude-opus-4. A date may be cut short after its year, as
+// the catalog names a family's dated snapshots.
 func matchesClaudeVersion(id, base string) bool {
 	if id == base {
 		return true
@@ -248,23 +249,22 @@ func matchesClaudeVersion(id, base string) bool {
 		return false
 	}
 	rest := id[len(base):]
-	if rest == "-latest" || strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, "-v") {
+	if rest == "-latest" || rest == "-0" || strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, "-v") {
 		return true
 	}
-	// Accept -YYYYMMDD (8 digits, optionally followed by -vN:M or :N).
-	if len(rest) >= 9 && rest[0] == '-' {
-		allDigits := true
-		for i := 1; i <= 8; i++ {
-			if rest[i] < '0' || rest[i] > '9' {
-				allDigits = false
-				break
-			}
-		}
-		if allDigits && (len(rest) == 9 || rest[9] == '-' || rest[9] == ':') {
-			return true
-		}
+	if !strings.HasPrefix(rest, "-20") {
+		return false
 	}
-	return false
+	digits := 1
+	for digits < len(rest) && digits <= 8 && rest[digits] >= '0' && rest[digits] <= '9' {
+		digits++
+	}
+	digits--
+	if digits == len(rest)-1 {
+		return digits >= 4
+	}
+	// A full -YYYYMMDD date may be followed by -vN:M or :N.
+	return digits == 8 && (rest[9] == '-' || rest[9] == ':')
 }
 
 // claudeTokenBounds states each provider's published minimum cacheable
