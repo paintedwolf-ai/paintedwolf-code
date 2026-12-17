@@ -251,8 +251,9 @@ bundled-or-absent rule ([dependencies](dependencies.md)).
   name, `x-go-type` supplies an explicit representation, and `x-go-field-order`
   is needed only when Go order differs from schema order. Unsupported shapes
   fail generation rather than inventing a representation.
-- **Exported bounds and wire constants:** schemas marked `x-export-bounds` or
-  `x-wire-constant` are projected by `lycaon/cmd/codegen-operations`.
+- **Exported bounds, defaults and wire constants:** the bounds and numeric
+  defaults of schemas marked `x-export-bounds`, and the values of schemas marked
+  `x-wire-constant`, are projected by `lycaon/cmd/codegen-operations`.
 - **Person actions:** every non-read operation declares `x-person-action:
   record` or `none` ([who acted](authorization.md#who-acted)).
 - **Closed wire enums:** edit `docs/openapi/vocab/<Enum>.yaml` →

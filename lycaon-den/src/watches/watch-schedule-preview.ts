@@ -1,9 +1,6 @@
-import { SCHEMA_CONSTANTS } from "../api/schema-bounds.generated.ts";
+import { SCHEMA_BOUNDS, SCHEMA_CONSTANTS } from "../api/schema-bounds.generated.ts";
 import type { AgentWatch, StandingWatch, WatchCondition, WatchGate } from "../api/types.ts";
-import {
-  DEFAULT_DAILY_RUN_CAP, DEFAULT_MIN_GAP_MINUTES, DEFAULT_RUN_SPEND_LIMIT_NANO_USD, WEEKDAYS,
-  isValidTimeZone, viewerTimeZone,
-} from "./watch-format.ts";
+import { WEEKDAYS, isValidTimeZone, viewerTimeZone } from "./watch-format.ts";
 import { getLocalParts, resolveLocalMinuteInZone, resolveWatchInstant } from "./watch-instant.ts";
 import { scheduleKey } from "./watch-schedule-key.ts";
 
@@ -173,6 +170,8 @@ function computeDraftChangedFields(
   return out;
 }
 
+const RUN_DEFAULTS = SCHEMA_BOUNDS.CreateStandingWatchRequest;
+
 export function createBlankEditorSeed(): StandingWatchEditorSeed {
   return {
     mode: "create",
@@ -180,14 +179,14 @@ export function createBlankEditorSeed(): StandingWatchEditorSeed {
     prompt: "",
     conditions: [{ kind: "timer", every_minutes: 60 }],
     gate: null,
-    minGapMinutes: DEFAULT_MIN_GAP_MINUTES,
+    minGapMinutes: RUN_DEFAULTS.min_gap_minutes.default,
     targetKind: "new_chat",
     targetSessionId: "",
     workflowId: SCHEMA_CONSTANTS.DefaultWorkflowId,
     modelId: "",
-    runSpendLimitNanoUsd: DEFAULT_RUN_SPEND_LIMIT_NANO_USD,
+    runSpendLimitNanoUsd: RUN_DEFAULTS.run_spend_limit_nano_usd.default,
     allowUnpriced: false,
-    dailyRunCap: DEFAULT_DAILY_RUN_CAP,
+    dailyRunCap: RUN_DEFAULTS.daily_run_cap.default,
     timeZone: viewerTimeZone(),
     changedFields: new Set(),
   };

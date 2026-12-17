@@ -24,7 +24,7 @@ func TestSchemaBoundsProjectDeclaredBoundsOfMarkedSchemas(t *testing.T) {
       x-export-bounds: true
       properties:
         name: {type: string, minLength: 1, maxLength: 80}
-        every: {type: integer, maximum: 10080, minimum: 15}
+        every: {type: integer, maximum: 10080, minimum: 15, default: 60}
         days: {type: array, minItems: 1, maxItems: 7, items: {type: string}}
         note: {type: string}
 `)
@@ -34,7 +34,7 @@ func TestSchemaBoundsProjectDeclaredBoundsOfMarkedSchemas(t *testing.T) {
 	for _, row := range []string{
 		"  Request: {\n",
 		"    name: { minLength: 1, maxLength: 80 },\n",
-		"    every: { minimum: 15, maximum: 10080 },\n",
+		"    every: { minimum: 15, maximum: 10080, default: 60 },\n",
 		"    days: { minItems: 1, maxItems: 7 },\n",
 	} {
 		if !strings.Contains(body, row) {
@@ -60,7 +60,7 @@ func TestSchemaBoundsProjectDeclaredBoundsOfMarkedSchemas(t *testing.T) {
 	})
 	want := map[string]string{
 		"RequestNameMinLength": "1", "RequestNameMaxLength": "80",
-		"RequestEveryMin": "15", "RequestEveryMax": "10080",
+		"RequestEveryMin": "15", "RequestEveryMax": "10080", "RequestEveryDefault": "60",
 		"RequestDaysMinItems": "1", "RequestDaysMaxItems": "7",
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -74,6 +74,7 @@ func TestSchemaBoundsRefuseMarkedSchemasWithoutBounds(t *testing.T) {
 		"no properties": "components:\n  schemas:\n    Request: {type: string, x-export-bounds: true}\n",
 		"no bounds":     "components:\n  schemas:\n    Request:\n      x-export-bounds: true\n      properties:\n        note: {type: string}\n",
 		"not a number":  "components:\n  schemas:\n    Request:\n      x-export-bounds: true\n      properties:\n        size: {minimum: many}\n",
+		"text default":  "components:\n  schemas:\n    Request:\n      x-export-bounds: true\n      properties:\n        size: {minimum: 1, default: small}\n",
 	} {
 		if _, err := renderSchemaBounds([]byte(source)); err == nil {
 			t.Fatalf("%s: generation succeeded", name)

@@ -6,11 +6,6 @@ import type {
   WatchRun,
 } from "../api/types.ts";
 
-export const DEFAULT_RUN_SPEND_LIMIT_NANO_USD = 2_000_000_000;
-export const DEFAULT_DAILY_RUN_CAP = 8;
-export const DEFAULT_MIN_GAP_MINUTES = 15;
-/** The workflow an existing-chat watch runs, and the one a new watch starts with. */
-
 export type Day = WatchCalendarSchedule["days"][number];
 export type Weekday = Exclude<Day, "every_day" | "weekdays">;
 
