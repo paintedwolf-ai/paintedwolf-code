@@ -69,7 +69,8 @@ func TestReleaseHaltCLI(t *testing.T) {
 	t.Run("active_version_guard", func(t *testing.T) {
 		out, ec := run(t, "--channel", "stable", "--bad", "0.3.0", "--last-good", "0.1.0",
 			"--current-file", current, "--release-file", lastGood, "--dry-run")
-		if ec != 1 || !strings.Contains(out, "active updater version is 0.2.0") {
+		// EX_DATAERR separates a controlled refusal from a transport or usage failure.
+		if ec != 65 || !strings.Contains(out, "active updater version is 0.2.0") {
 			t.Fatalf("want active-version guard: ec=%d out=%s", ec, out)
 		}
 	})
