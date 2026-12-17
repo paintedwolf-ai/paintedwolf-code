@@ -28,6 +28,9 @@ func (s *CheckpointActions) HandleListCheckpoints(w http.ResponseWriter, r *http
 	// Only pending checkpoints are listed; an absent filter means pending.
 	switch wire.CheckpointStatus(strings.TrimSpace(r.URL.Query().Get("status"))) {
 	case "", wire.CheckpointStatusPending:
+	case wire.CheckpointStatusApproved, wire.CheckpointStatusRejected, wire.CheckpointStatusExpired, wire.CheckpointStatusCanceled:
+		s.responses.InvalidQueryParam(w, "status", "unsupported status filter")
+		return
 	default:
 		s.responses.InvalidQueryParam(w, "status", "unsupported status filter")
 		return
