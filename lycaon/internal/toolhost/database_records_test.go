@@ -10,8 +10,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -192,6 +192,10 @@ func requireRecordsRefusals(t *testing.T, f *programtest.Fixture, launches *atom
 			`cp "$db/` + name + `" copied.db`,
 			`mv "$db/` + name + `" moved.db`,
 			`rm "$db/` + name + `"`,
+			`ln -sr "$db/` + name + `" relative-link`,
+		}},
+		// A root entry gives the same codes for both link forms.
+		{"SURVEY_PATH_ESCAPE", []string{
 			`ln -s "$db/` + name + `" linked.db`,
 		}},
 	} {
