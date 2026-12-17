@@ -11,6 +11,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-families: [isolation]
 message: the terminal encountered a sandbox refusal
 what: 'The terminal encountered a sandbox refusal.{% if paintedwolf.unsandboxed_refusals %} Refused operations: {{ paintedwolf.unsandboxed_refusals }}.{% endif %}{% if paintedwolf.ordinary_write_grants %} Requestable write roots: {{ paintedwolf.ordinary_write_grants }}.{% endif %}'
 cause: ''

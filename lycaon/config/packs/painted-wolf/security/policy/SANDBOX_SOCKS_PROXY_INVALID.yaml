@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_SOCKS_PROXY_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox_socks_proxy
+x-paintedwolf-families: [isolation]
 message: socks proxy env request invalid
 what: The SOCKS proxy environment request was invalid for this action.
 cause: socks_proxy was not a boolean, or it was combined with capability_request.direct_ip.

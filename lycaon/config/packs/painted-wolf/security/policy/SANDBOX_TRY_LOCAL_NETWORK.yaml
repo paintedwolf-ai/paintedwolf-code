@@ -13,6 +13,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-families: [isolation]
 message: the sandbox withheld a listener or direct connection this invocation needed
 what: In `{{ tool }}`, the sandbox withheld{% if paintedwolf.refused_listen_ports %} a listener on port {{ paintedwolf.refused_listen_ports }}{% if paintedwolf.refused_connect_ports %} and{% endif %}{% endif %}{% if paintedwolf.refused_connect_ports %} a direct connection to port {{ paintedwolf.refused_connect_ports }}{% endif %}.
 cause: 'Listening and direct connections are separate capabilities.{% if paintedwolf.refused_listen_ports %} A listener without `local_listen` for its port is refused or kept inside the sandbox, where only this command''s processes reach it.{% endif %}{% if paintedwolf.refused_connect_ports %} A refused connection is reported by port only, not by address.{% endif %}{% if paintedwolf.refused_terminal_read_paths %} Reads of {{ paintedwolf.refused_terminal_read_paths }} were also refused; these host control-plane paths stay closed and no capability request opens them.{% endif %}{% if paintedwolf.refused_terminal_write_paths %} Writes to {{ paintedwolf.refused_terminal_write_paths }} were also refused; these host control-plane paths stay closed and no capability request opens them.{% endif %}{% if paintedwolf.destination %} The egress broker also refused a connection to `{{ paintedwolf.destination }}`.{% endif %}'

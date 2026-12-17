@@ -13,6 +13,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-families: [isolation]
 message: the sandbox refused a write this invocation needed
 what: In `{{ tool }}`, the sandbox refused writes to {{ paintedwolf.ordinary_write_paths }}{% if paintedwolf.process_running %} while the job runs{% endif %}.
 cause: The requestable write grants are {{ paintedwolf.ordinary_write_grants }}; other refused paths may remain unavailable. A refused write can still leave a stage's exit status at 0, and command output cannot widen the boundary.{% if paintedwolf.refused_terminal_read_paths %} Reads of {{ paintedwolf.refused_terminal_read_paths }} were also refused; these host control-plane paths stay closed and no capability request opens them.{% endif %}{% if paintedwolf.refused_terminal_write_paths %} Writes to {{ paintedwolf.refused_terminal_write_paths }} were also refused; these host control-plane paths stay closed and no capability request opens them.{% endif %}{% if paintedwolf.destination %} The egress broker also refused a connection to `{{ paintedwolf.destination }}`.{% endif %}

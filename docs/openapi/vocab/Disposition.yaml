@@ -3,13 +3,11 @@
 name: Disposition
 go_package: lycaon/internal/isolation
 go_const_prefix: Disposition
-description: Distinguishes observations from isolation stop conditions.
+description: Says who or what can move past an isolation stop.
 groups:
   retryable: A corrected invocation may retry, so the refusal does not settle the call.
-  recorded: A refused call records the disposition; an observation reports an effect after the command ran.
+  recorded: A refused call records the disposition.
 values:
-  - id: observation
-    comment: reports an effect after a command has run.
   - id: retry
     comment: allows a corrected invocation to reach approval.
     groups: [recorded, retryable]

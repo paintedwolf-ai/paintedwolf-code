@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_LOCAL_NETWORK_DENIED"
 effect: block
 x-paintedwolf-category: user-decision
 x-paintedwolf-emit: guard:sandbox_local_network
+x-paintedwolf-families: [isolation]
 message: local network authority declined
 what: '{{ tool }} was not granted the requested local listener and client authority.'
 cause: Local-network authority is not on this invocation.

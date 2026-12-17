@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_CAPABILITY_REQUEST_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox_capability
+x-paintedwolf-families: [isolation]
 message: structured capability request invalid
 what: The structured execution capability request was invalid{% if paintedwolf.rejection_reason %} — {{ paintedwolf.rejection_reason }}{% endif %}{% if paintedwolf.rejection_field %} (field {{ paintedwolf.rejection_field }}){% endif %}{% if paintedwolf.capability %} ({{ paintedwolf.capability }}){% endif %}.
 cause: The request did not match the receiving tool's declared capability schema.

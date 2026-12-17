@@ -13,6 +13,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-families: [isolation]
 message: the sandbox refused a protected read this invocation needed
 what: In `{{ tool }}`, the sandbox refused reads of protected paths {{ paintedwolf.refused_read_paths }}{% if paintedwolf.process_running %} while the job runs{% endif %}.
 cause: The requestable read grants are {{ paintedwolf.refused_read_grants }}. Only these grants can be requested through `capability_request.read_path`; other refused paths may remain unavailable.{% if paintedwolf.ssh_probed_paths %} Optional SSH client config and default key probes at {{ paintedwolf.ssh_probed_paths }} were also withheld and are not required for this recovery.{% endif %} Command output cannot add the field.{% if paintedwolf.refused_terminal_read_paths %} Reads of {{ paintedwolf.refused_terminal_read_paths }} were also refused; these host control-plane paths stay closed and no capability request opens them.{% endif %}{% if paintedwolf.refused_terminal_write_paths %} Writes to {{ paintedwolf.refused_terminal_write_paths }} were also refused; these host control-plane paths stay closed and no capability request opens them.{% endif %}{% if paintedwolf.destination %} The egress broker also refused a connection to `{{ paintedwolf.destination }}`.{% endif %}

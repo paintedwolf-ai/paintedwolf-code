@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_READ_PATH_DENIED"
 effect: block
 x-paintedwolf-category: user-decision
 x-paintedwolf-emit: guard:sandbox_read_path
+x-paintedwolf-families: [isolation]
 message: this command cannot read the protected path
 what: '{{ tool }} was not granted read access to {{ paintedwolf.path }}.'
 cause: Read authority is not on this invocation.
