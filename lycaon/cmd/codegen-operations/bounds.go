@@ -6,6 +6,8 @@ import (
 	"strconv"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/wireschema"
 )
 
 // boundKeywords are the exported JSON Schema bounds, in output order, with
@@ -114,7 +116,7 @@ func renderSchemaBounds(raw []byte) ([]byte, error) {
 		b.WriteString("  },\n")
 	}
 	b.WriteString("} as const;\n")
-	constants, err := loadWireConstants(raw)
+	constants, err := wireschema.Constants(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +135,7 @@ func renderGoBounds(out *bytes.Buffer, schemas []boundedSchema) error {
 		for _, property := range schema.properties {
 			for _, bound := range property.bounds {
 				name := schema.goType + property.goField + bound.goSuffix
-				if !validExportedName(name) {
+				if !wireschema.ExportedGoName(name) {
 					return fmt.Errorf("%s.%s: invalid Go bound name %q", schema.name, property.key, name)
 				}
 				fmt.Fprintf(out, "\t%s = %s\n", name, bound.value)
