@@ -20,7 +20,7 @@ import { SettingsEditorTitle, BudgetsIcon } from "../SettingsEditorTitle.tsx";
 import { SettingsGovernedGroup } from "../SettingsGovernedGroup.tsx";
 import { chromeProps } from "../../../styling/ui-chrome.ts";
 import { ProjectSettingsRejected } from "../ProjectSettingsRejected.tsx";
-import { PROJECT_SETTINGS_REJECTED_COPY } from "../../../settings/project-settings-rejected-copy.ts";
+import { limitsRejectedConsequence } from "../../../settings/project-settings-rejected-copy.ts";
 
 type NumericLimitKey = { [K in keyof SettingsLimitsPatch]-?: NonNullable<SettingsLimitsPatch[K]> extends number ? K : never }[keyof SettingsLimitsPatch];
 
@@ -98,7 +98,7 @@ export function BudgetsEditor(props: Props) {
       </Show>
       <ProjectSettingsRejected
         rows={rejected()}
-        consequence={PROJECT_SETTINGS_REJECTED_COPY.limits}
+        consequence={limitsRejectedConsequence(rejected())}
         testId="budgets-rejected"
       />
       <ShowLatest when={draft()}>
