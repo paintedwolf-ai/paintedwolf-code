@@ -129,7 +129,7 @@ func (f *Frame) Epoch() int64      { return f.epoch }
 func (f *Frame) Entries() []Entry  { return append([]Entry(nil), f.entries...) }
 func (f *Frame) Lookup(name string) (Entry, error) {
 	for _, e := range f.entries {
-		if SameName(e.Name, name) {
+		if Name(e.Name).Matches(name) {
 			if e.root.Frozen {
 				return Entry{}, ErrBusy
 			}
@@ -139,9 +139,12 @@ func (f *Frame) Lookup(name string) (Entry, error) {
 	return Entry{}, shell.ErrUnknownName
 }
 
-// SameName compares database names the way every route resolves them: entry
-// names are unique without regard to case, so a name matches without it.
-func SameName(entry, name string) bool { return strings.EqualFold(entry, name) }
+// Name is a database entry name. Entry names are unique without regard to
+// case, and every route resolves a name that way.
+type Name string
+
+// Matches reports whether other names this database.
+func (n Name) Matches(other string) bool { return strings.EqualFold(string(n), other) }
 
 // Guard validates all inputs, including historical dependencies not explicitly
 // opened on this connection. An unrelated attach or reorder cannot cancel work.

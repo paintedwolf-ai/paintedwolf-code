@@ -39,7 +39,7 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 		}
 		// Names resolve without regard to case, so each must stay distinct that way.
 		for _, earlier := range d.Order[:i] {
-			if workspace.SameName(earlier, v) {
+			if workspace.Name(earlier).Matches(v) {
 				return nil
 			}
 		}
