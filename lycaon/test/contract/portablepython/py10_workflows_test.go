@@ -915,7 +915,7 @@ wb.save("denied_out.xlsx")
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 			Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 				if op.Target.RelPath == "denied_out.xlsx" {
-					return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionDeny, Reason: "py10_denied_dest"}
+					return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionDeny, Condition: pythonadmission.ConditionMissingFile, Reason: "py10_denied_dest"}
 				}
 				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 			},
