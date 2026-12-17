@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """`go test -exec` program for shared verification stages.
 
-Reports each package's outcome the moment its test binary exits, holds it to its memory budget, and fails
-it for processes it leaves behind. Outside a shared stage it only runs the binary.
+Gives each test binary what is left of the run's time limit as its Go timeout. In a shared stage it also
+reports each package's outcome the moment its test binary exits, holds it to its memory budget, and fails
+it for processes it leaves behind.
 """
 
 import json
@@ -16,7 +17,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from verification_lifecycle import custody  # noqa: E402
+from verification_lifecycle import backstop, custody  # noqa: E402
 from ci_policy.resources import Monitor, budget, runtime_environment  # noqa: E402
 
 CONTROL_ENV = ("PW_TEST_STAGE_EVENTS", "PW_TEST_RACE", "PW_TEST_SCRATCH_ROOT", "PW_TEST_MODULE_ROOT",
@@ -35,7 +36,17 @@ def write_all(data):
         view = view[os.write(1, view):]
 
 
-def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit=None):
+def bounded(arguments, environ, now):
+    """The binary's arguments with its Go timeout set to what is left of the run, and when to ask it
+    for its pending waits so they print before Go's timeout stacks; None when the watchdog alone bounds it."""
+    timeout = backstop.binary_timeout(environ, now)
+    if timeout is None:
+        return arguments, None
+    kept = [argument for argument in arguments if argument.partition("=")[0] != "-test.timeout"]
+    return [f"-test.timeout={timeout:.3f}s", *kept], now + timeout - backstop.REPORT_SECONDS
+
+
+def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit=None, report_at=None):
     """Run the binary with combined output streamed through.
 
     Returns (wait status, output, forked, resource violation, leaked processes, memory observation).
@@ -109,6 +120,9 @@ def execute(binary, arguments, env, owner, observe_forks, settle, resource_limit
             read_output()
             if not open_output and monitor:
                 monitor.observe()
+        if report_at is not None and time.monotonic() >= report_at:
+            os.kill(pid, signal.SIGUSR1)
+            report_at = None
         if monitor and monitor.sample():
             # The PID was forked above and has not been reaped, so it cannot have been reused.
             os.kill(pid, signal.SIGKILL)
@@ -204,12 +218,13 @@ def main():
     binary, *arguments = sys.argv[1:]
     environment = dict(os.environ)
     child_environment = {key: value for key, value in environment.items() if key not in CONTROL_ENV}
+    started = time.monotonic()
+    arguments, report_at = bounded(arguments, environment, started)
     events = environment.get("PW_TEST_STAGE_EVENTS")
     if not events:
         os.execve(binary, [binary, *arguments], child_environment)
     package = package_name(os.getcwd(), environment["PW_TEST_MODULE_ROOT"])
     race = environment.get("PW_TEST_RACE") == "1"
-    started = time.monotonic()
     heap_limit = budget(package)
     limit = budget(package, race)
     entry = f"{OWNER_ENV}={os.getpid()}-{os.urandom(8).hex()}"
@@ -225,7 +240,7 @@ def main():
     with tempfile.NamedTemporaryFile(prefix="package-child-", dir=environment["PW_TEST_SCRATCH_ROOT"]) as owner:
         status, output, forked, resource_limit, leaked, memory = execute(
             binary, arguments, {**runtime_environment(child_environment, heap_limit), OWNER_ENV: entry.partition("=")[2]},
-            owner, fork_observable(), settle, limit)
+            owner, fork_observable(), settle, limit, report_at)
     elapsed = time.monotonic() - started
     code = os.waitstatus_to_exitcode(status)
     if resource_limit:
