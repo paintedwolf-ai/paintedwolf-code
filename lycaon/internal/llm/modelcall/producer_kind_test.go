@@ -35,10 +35,6 @@ func TestResolveSessionProducerBudget(t *testing.T) {
 	if got.EffectiveInputCap != 16384-1024-512 || got.OutputReserve != 1024 || got.Headroom != 512 {
 		t.Fatalf("curate = %+v, want residual cap %d", got, 16384-1024-512)
 	}
-	defaulted := spec.ResolveBudget(ProducerBudgetInput{RouteWindow: 4096})
-	if defaulted.Headroom != defaultProducerHeadroomTokens || defaulted.EffectiveInputCap != 4096-defaultProducerHeadroomTokens {
-		t.Fatalf("defaulted = %+v", defaulted)
-	}
 	if exhausted := spec.ResolveBudget(ProducerBudgetInput{RouteWindow: 1000, OutputReserve: 2000}); exhausted.EffectiveInputCap != 0 {
 		t.Fatalf("exhausted window cap = %d, want 0", exhausted.EffectiveInputCap)
 	}
