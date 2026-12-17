@@ -484,6 +484,11 @@ export function ProvidersPanel(props: Props) {
 
   const detailOpen = () => selectedProvider() != null;
   const isEmpty = () => groups().length === 0;
+  const ruleWarnings = () => (
+    <For each={props.settingsStore.state.modelRuleWarnings}>
+      {(warning) => <p class="den-settings-warn" role="status">{MODELS_SETTINGS_COPY.ruleWarning(warning)}</p>}
+    </For>
+  );
 
   return (
     <>
@@ -527,15 +532,17 @@ export function ProvidersPanel(props: Props) {
           isEmpty={isEmpty()}
           listTestId="providers-list"
           detailTestId="providers-detail"
-          empty={
+          empty={<>
+            {ruleWarnings()}
             <p
               class="den-settings-hint den-settings-list-inbox__empty"
               data-testid="providers-empty"
             >
               {MODELS_SETTINGS_COPY.providersEmpty}
             </p>
-          }
-          list={
+          </>}
+          list={<>
+            {ruleWarnings()}
             <For each={groups()}>
               {(group) => (
                 <SettingsListGroup
@@ -570,7 +577,7 @@ export function ProvidersPanel(props: Props) {
                 </SettingsListGroup>
               )}
             </For>
-          }
+          </>}
           detail={
             <div class="den-settings-providers-detail">
               {/* Provider identity preserves the detail form across refreshes. */}

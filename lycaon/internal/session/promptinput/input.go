@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,8 +21,8 @@ type HostSignal struct {
 // Input is one user-facing or host-authored turn.
 type Input struct {
 	// TurnKind says who opened the turn; Validate keeps the payloads consistent with it.
-	TurnKind               TurnKind `json:"turn_kind"`
-	RecoveryContinuationID string   `json:"recovery_continuation_id,omitempty"`
+	TurnKind               turnkind.Kind `json:"turn_kind"`
+	RecoveryContinuationID string        `json:"recovery_continuation_id,omitempty"`
 	// ModeIntent applies only when the user submission is admitted.
 	ModeIntent    *api.SessionMode   `json:"-"`
 	SourceContext *api.SourceContext `json:"source_context,omitempty"`
@@ -95,7 +96,7 @@ func Coalesce(inputs []Input) Input {
 		continuation = continuation || in.Continuation
 	}
 	return Input{
-		TurnKind: TurnUser,
+		TurnKind: turnkind.User,
 		Text:     strings.Join(texts, "\n\n"), SubmissionIDs: submissionIDs,
 		Continuation: continuation, AuthorPersonID: author,
 	}

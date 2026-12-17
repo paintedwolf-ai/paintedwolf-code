@@ -23,6 +23,7 @@ import (
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -214,7 +215,7 @@ func (s *Submission) preparePromptAdmission(
 			s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "Recovery cannot add attachments, references, or secrets; send them as a new message")
 			return promptAdmission{}, false
 		}
-		return promptAdmission{input: promptinput.Input{TurnKind: promptinput.TurnRecovery, Text: text, Recovery: req.Recovery, RecoveryContinuationID: req.RecoveryContinuationID}}, true
+		return promptAdmission{input: promptinput.Input{TurnKind: turnkind.Recovery, Text: text, Recovery: req.Recovery, RecoveryContinuationID: req.RecoveryContinuationID}}, true
 	}
 
 	caps := s.Caps
@@ -277,7 +278,7 @@ func (s *Submission) preparePromptAdmission(
 
 	return promptAdmission{
 		input: promptinput.Input{
-			TurnKind: promptinput.TurnUser,
+			TurnKind: turnkind.User,
 			Text:     text, ArtifactIDs: artifactIDs, RecoveryContinuationID: req.RecoveryContinuationID,
 			SourceContext: refResult.SourceContext(),
 			ContentParts:  PromptContentParts(userProse, ingested.Parts, refResult.Parts, secretParts),

@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -204,7 +205,7 @@ func TestBeforeFinishPrioritizesOpenProgressAndWaivesAfterRetryCap(t *testing.T)
 		t.Fatalf("after %d retries: got blocked=%v reject=%v, want waiver", synthesisDelayMaxPerPrompt, blocked, reject)
 	}
 
-	closeoutSvc.BeginPrompt(t.Context(), sess, promptinput.Input{TurnKind: promptinput.TurnUser, Text: "next user prompt"})
+	closeoutSvc.BeginPrompt(t.Context(), sess, promptinput.Input{TurnKind: turnkind.User, Text: "next user prompt"})
 	reject, blocked = svc.BeforeFinish(
 		t.Context(), sess, history, "Next turn summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,
 	)

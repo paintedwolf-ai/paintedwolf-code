@@ -110,6 +110,17 @@ func LoadProviderConfig() (*ProviderConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse provider configuration: %w", err)
 	}
+	if err := modelinfo.ValidateThinkingRules(cfg.ModelThinking); err != nil {
+		return nil, err
+	}
+	if err := modelinfo.ValidateCutoffRules(cfg.ModelCutoff); err != nil {
+		return nil, err
+	}
+	for i, rule := range cfg.ModelPromptCache {
+		if rule.Exact != nil {
+			return nil, fmt.Errorf("model_prompt_cache[%d]: exact applies only to device settings", i)
+		}
+	}
 	if err := resolveProviderHTTPRetryProfiles(&cfg); err != nil {
 		return nil, fmt.Errorf("resolve provider retry profiles: %w", err)
 	}
@@ -193,6 +204,9 @@ func decodeProviderConfig(data []byte) (ProviderConfig, error) {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&cfg); err != nil {
+		return ProviderConfig{}, err
+	}
+	if err := cfg.preserveSelectorKeys(data); err != nil {
 		return ProviderConfig{}, err
 	}
 	for i := range cfg.Providers {

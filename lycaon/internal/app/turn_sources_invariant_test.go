@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/decide/decidetest"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -40,7 +41,7 @@ func TestBuildScreensWorkflowRequestAndTurnReceiptBeforeStorage(t *testing.T) {
 		t.Fatal("preparing the workflow lost the live user input")
 	}
 	loading := app.Sessions.Manager.Coordinator.Loading
-	decision := loading.Begin(t.Context(), sess, sess.ID, promptinput.Input{TurnKind: promptinput.TurnUser, Text: prepared}, nil, "implement", "coordinator", "")
+	decision := loading.Begin(t.Context(), sess, sess.ID, promptinput.Input{TurnKind: turnkind.User, Text: prepared}, nil, "implement", "coordinator", "")
 	if decision == nil {
 		t.Fatal("expected a turn-load decision")
 	}

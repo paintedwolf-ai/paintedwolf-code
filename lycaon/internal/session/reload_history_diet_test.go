@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
@@ -269,7 +270,7 @@ func TestVerdictCloseoutBoundedPerPrompt(t *testing.T) {
 		t.Fatal("the bound must let the closeout through after the per-prompt budget")
 	}
 
-	mgr.Runner.Closeouts.BeginPrompt(ctx, sess, promptinput.Input{TurnKind: promptinput.TurnUser, Text: "continue"})
+	mgr.Runner.Closeouts.BeginPrompt(ctx, sess, promptinput.Input{TurnKind: turnkind.User, Text: "continue"})
 	if _, block := rejectVerdictCloseout(t, mgr, sess, true); !block {
 		t.Fatal("a fresh prompt should hold the closeout again")
 	}

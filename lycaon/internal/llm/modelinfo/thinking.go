@@ -140,10 +140,8 @@ type ThinkingRule struct {
 	Models []string `yaml:"models,omitempty"`
 	// Prefixes is a list of case-insensitive model ID prefixes.
 	Prefixes []string `yaml:"prefixes,omitempty"`
-	// LegacyMatch captures the retired `match:` key when decoding local config
-	// so local rules can be skipped with a settings diagnostic while shipped
-	// catalogs refuse it at load.
-	LegacyMatch []string `yaml:"match,omitempty"`
+	// LegacyMatch identifies unsupported substring rules in device settings.
+	LegacyMatch DeviceSelector `yaml:"match,omitempty"`
 	// Style names a ThinkStyle constant value.
 	Style string `yaml:"style"`
 	// ContinuationPolicy names a ContinuationPolicy constant value.
@@ -214,11 +212,7 @@ func ActiveThinkingRules() []ThinkingRule {
 func ValidateThinkingRules(rules []ThinkingRule) error {
 	specs := make([]ModelIDRuleSpec, len(rules))
 	for i, rule := range rules {
-		specs[i] = ModelIDRuleSpec{
-			Models:      rule.Models,
-			Prefixes:    rule.Prefixes,
-			LegacyMatch: rule.LegacyMatch,
-		}
+		specs[i] = rule.ModelIDs()
 	}
 	if err := ValidateModelRuleSet("model_thinking", specs); err != nil {
 		return err
@@ -296,7 +290,15 @@ func MatchThinkingRuleFor(ns providerkind.ModelIDNamespace, model string) (Think
 // MatchThinkingRuleInFor resolves model against rules under a known provider
 // namespace using exact-ID then longest-prefix matching.
 func MatchThinkingRuleInFor(ns providerkind.ModelIDNamespace, model string, rules []ThinkingRule) (ThinkingRule, bool) {
-	return MatchModelRuleFor(ns, model, rules, func(r ThinkingRule) ([]string, []string, bool) {
-		return r.Models, r.Prefixes, true
+	return MatchModelRuleFor(ns, model, rules, func(r ThinkingRule) (ModelIDRuleSpec, bool) {
+		return r.ModelIDs(), true
 	})
+}
+
+func (r ThinkingRule) ModelIDs() ModelIDRuleSpec {
+	return ModelIDRuleSpec{
+		Models:      r.Models,
+		Prefixes:    r.Prefixes,
+		LegacyMatch: r.LegacyMatch,
+	}
 }

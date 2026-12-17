@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/transcript"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -69,7 +70,7 @@ func TestRecentToolNamesNewestFirstAndDistinct(t *testing.T) {
 
 func TestAttachmentKindsNameMediaMajorTypes(t *testing.T) {
 	t.Parallel()
-	in := promptinput.Input{TurnKind: promptinput.TurnUser,
+	in := promptinput.Input{TurnKind: turnkind.User,
 		ArtifactIDs: []string{"a"},
 		ContentParts: []api.MessageContentPart{
 			{MediaType: "image/png"},

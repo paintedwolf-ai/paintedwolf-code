@@ -49,7 +49,7 @@ describe("provider actions", () => {
       actions.patchCard(provider.id, { baseUrl: "http://localhost:9123", models: "typed-model" });
       expect(actions.card(provider.id).models).toBe("typed-model");
       const added = { ...provider, id: "new-provider", base_url: "http://localhost:8124" };
-      store.actions.setProviders([{ ...provider, base_url: "http://localhost:8125" }, added]);
+      store.actions.setProviders({ providers: [{ ...provider, base_url: "http://localhost:8125" }, added] });
       flush();
       expect(actions.card(provider.id)).toMatchObject({
         baseUrl: "http://localhost:9123",
@@ -115,7 +115,7 @@ describe("provider actions", () => {
     const { actions, dispose } = setup({
       testProvider: vi.fn().mockReturnValueOnce(pendingTest),
       replaceProviderCredential: vi.fn().mockResolvedValue(openrouter),
-      listProviders: vi.fn().mockResolvedValue([openrouter]),
+      listProviders: vi.fn().mockResolvedValue({ providers: [openrouter] }),
     }, openrouter);
     try {
       flush();

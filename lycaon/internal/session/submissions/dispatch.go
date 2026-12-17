@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/submissionstate"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -23,7 +24,7 @@ func (m *Service) Prompt(ctx context.Context, id string, text string) (*promptre
 	ctx, unlockDispatch := m.LockDispatch(ctx, id)
 	defer unlockDispatch()
 	runCtx := context.WithValue(ctx, userPromptReceiptContextKey{}, true)
-	resp, err := m.Input(runCtx, id, promptinput.Input{TurnKind: promptinput.TurnUser, Text: text})
+	resp, err := m.Input(runCtx, id, promptinput.Input{TurnKind: turnkind.User, Text: text})
 	if drainErr := m.DrainPromptSubmissions(context.WithoutCancel(ctx), id); drainErr != nil {
 		return nil, errors.Join(err, drainErr)
 	}
@@ -37,7 +38,7 @@ func (m *Service) PromptWorker(ctx context.Context, id, jobID, assignment string
 	defer unlockDispatch()
 	// Assignment, when present, is the coordinator's instruction for this round.
 	resp, err := m.Input(ctx, id, promptinput.Input{
-		TurnKind: promptinput.TurnUser, Text: assignment, WorkerJobID: strings.TrimSpace(jobID),
+		TurnKind: turnkind.User, Text: assignment, WorkerJobID: strings.TrimSpace(jobID),
 		WorkerAssignment: strings.TrimSpace(assignment) != "",
 	})
 	if drainErr := m.DrainPromptSubmissions(context.WithoutCancel(ctx), id); drainErr != nil {
@@ -48,7 +49,7 @@ func (m *Service) PromptWorker(ctx context.Context, id, jobID, assignment string
 
 func (m *Service) PromptWorkerResume(ctx context.Context, id, jobID, leaseID string, winner awaitstore.Condition, onAdmitted func() error) (*promptresult.Result, error) {
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
-		TurnKind:     promptinput.TurnHostSignal,
+		TurnKind:     turnkind.HostSignal,
 		SubmissionID: strings.TrimSpace(leaseID), WorkerJobID: strings.TrimSpace(jobID), Text: loopwake.WaitEndedText(winner),
 		HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: string(anchor.LoopWake)},
 	}, m.waitObservation(ctx, id, strings.TrimSpace(leaseID), winner, onAdmitted))
@@ -65,7 +66,7 @@ func (m *Service) WaitResume(ctx context.Context, id string, delivery loopwake.W
 		return nil, nil
 	}
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
-		TurnKind:     promptinput.TurnHostSignal,
+		TurnKind:     turnkind.HostSignal,
 		SubmissionID: strings.TrimSpace(delivery.LeaseID), Text: loopwake.WaitEndedText(delivery.Condition),
 		HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: string(anchor.LoopWake)},
 	}, m.waitObservation(ctx, id, strings.TrimSpace(delivery.LeaseID), delivery.Condition, delivery.Admitted))
@@ -97,7 +98,7 @@ func (m *Service) waitObservation(ctx context.Context, sessionID, leaseID string
 
 func (m *Service) LoopWake(ctx context.Context, id string) (*promptresult.Result, error) {
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
-		TurnKind: promptinput.TurnHostSignal,
+		TurnKind: turnkind.HostSignal,
 		Text:     surface.HostLoopWakeSentinel,
 		HostSignal: &promptinput.HostSignal{
 			Kind: api.MessageKindHostLoopWake,
@@ -147,7 +148,7 @@ func (m *Service) AmbientWatchWake(ctx context.Context, id, submissionID, text s
 		return nil, nil
 	}
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
-		TurnKind:     promptinput.TurnHostSignal,
+		TurnKind:     turnkind.HostSignal,
 		SubmissionID: strings.TrimSpace(submissionID),
 		Text:         strings.TrimSpace(text),
 		HostSignal:   &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: string(anchor.LoopWake)},

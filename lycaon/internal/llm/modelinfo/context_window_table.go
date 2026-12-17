@@ -14,7 +14,6 @@ import (
 type ModelContextWindowRule struct {
 	Models        []string `yaml:"models,omitempty"`
 	Prefixes      []string `yaml:"prefixes,omitempty"`
-	LegacyMatch   []string `yaml:"match,omitempty"`
 	ContextWindow int      `yaml:"context_window"`
 	TextEncoding  string   `yaml:"text_encoding"`
 }
@@ -71,11 +70,7 @@ func DecodeModelContextWindows(data []byte) (ModelContextWindows, error) {
 func ValidateModelContextWindows(rules []ModelContextWindowRule) error {
 	specs := make([]ModelIDRuleSpec, len(rules))
 	for i, rule := range rules {
-		specs[i] = ModelIDRuleSpec{
-			Models:      rule.Models,
-			Prefixes:    rule.Prefixes,
-			LegacyMatch: rule.LegacyMatch,
-		}
+		specs[i] = rule.ModelIDs()
 	}
 	if err := ValidateModelRuleSet("model context windows", specs); err != nil {
 		return err
@@ -94,8 +89,8 @@ func ValidateModelContextWindows(rules []ModelContextWindowRule) error {
 // LookupFor returns the resolved rule's context_window for modelID under a
 // known provider namespace (exact ID, else longest declared prefix).
 func (w ModelContextWindows) LookupFor(ns providerkind.ModelIDNamespace, modelID string) (int, bool) {
-	rule, ok := MatchModelRuleFor(ns, modelID, w.Windows, func(r ModelContextWindowRule) ([]string, []string, bool) {
-		return r.Models, r.Prefixes, true
+	rule, ok := MatchModelRuleFor(ns, modelID, w.Windows, func(r ModelContextWindowRule) (ModelIDRuleSpec, bool) {
+		return r.ModelIDs(), true
 	})
 	if !ok {
 		return 0, false
@@ -105,8 +100,8 @@ func (w ModelContextWindows) LookupFor(ns providerkind.ModelIDNamespace, modelID
 
 // Lookup is the model-only fallback when no provider namespace is known.
 func (w ModelContextWindows) Lookup(modelID string) (int, bool) {
-	rule, ok := MatchModelRule(modelID, w.Windows, func(r ModelContextWindowRule) ([]string, []string, bool) {
-		return r.Models, r.Prefixes, true
+	rule, ok := MatchModelRule(modelID, w.Windows, func(r ModelContextWindowRule) (ModelIDRuleSpec, bool) {
+		return r.ModelIDs(), true
 	})
 	if !ok {
 		return 0, false
@@ -117,8 +112,8 @@ func (w ModelContextWindows) Lookup(modelID string) (int, bool) {
 // TextEncodingFor returns a declared ordinary-text encoding under a known
 // provider namespace, or an empty estimate fallback.
 func (w ModelContextWindows) TextEncodingFor(ns providerkind.ModelIDNamespace, modelID string) string {
-	rule, ok := MatchModelRuleFor(ns, modelID, w.Windows, func(r ModelContextWindowRule) ([]string, []string, bool) {
-		return r.Models, r.Prefixes, true
+	rule, ok := MatchModelRuleFor(ns, modelID, w.Windows, func(r ModelContextWindowRule) (ModelIDRuleSpec, bool) {
+		return r.ModelIDs(), true
 	})
 	if !ok {
 		return ""
@@ -129,11 +124,18 @@ func (w ModelContextWindows) TextEncodingFor(ns providerkind.ModelIDNamespace, m
 // TextEncoding is the model-only fallback when no provider namespace is known
 // (for example, compaction paths that receive only SessionInfo).
 func (w ModelContextWindows) TextEncoding(modelID string) string {
-	rule, ok := MatchModelRule(modelID, w.Windows, func(r ModelContextWindowRule) ([]string, []string, bool) {
-		return r.Models, r.Prefixes, true
+	rule, ok := MatchModelRule(modelID, w.Windows, func(r ModelContextWindowRule) (ModelIDRuleSpec, bool) {
+		return r.ModelIDs(), true
 	})
 	if !ok {
 		return ""
 	}
 	return rule.TextEncoding
+}
+
+func (r ModelContextWindowRule) ModelIDs() ModelIDRuleSpec {
+	return ModelIDRuleSpec{
+		Models:   r.Models,
+		Prefixes: r.Prefixes,
+	}
 }

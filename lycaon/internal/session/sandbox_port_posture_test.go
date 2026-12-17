@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -540,7 +541,7 @@ func TestFailedExecutionsReportOnceAndRetainTypedErrors(t *testing.T) {
 			case "prompt":
 				_, err = mgr.Submissions.Prompt(ctx, sess.ID, "Continue.")
 			case "submission":
-				in := promptinput.Input{TurnKind: promptinput.TurnUser, Text: "Continue."}
+				in := promptinput.Input{TurnKind: turnkind.User, Text: "Continue."}
 				row, _, admitErr := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), in, in)
 				testutil.FailErr(t, "admit failure submission", admitErr)
 				_, err = mgr.Submissions.RunPromptSubmission(ctx, row.ID)
@@ -591,7 +592,7 @@ func TestFailedTurnBlocksAutomaticAdmissionButAllowsExplicitRetry(t *testing.T) 
 			}
 		}
 		admitted := false
-		_, err = mgr.Submissions.HostTurnWithAdmission(t.Context(), sess.ID, store.PromptSubmissionOriginLoopWake, promptinput.Input{TurnKind: promptinput.TurnHostSignal, HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: "loop_wake"}}, func() error { admitted = true; return nil })
+		_, err = mgr.Submissions.HostTurnWithAdmission(t.Context(), sess.ID, store.PromptSubmissionOriginLoopWake, promptinput.Input{TurnKind: turnkind.HostSignal, HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: "loop_wake"}}, func() error { admitted = true; return nil })
 		testutil.FailErr(t, "held automatic turn", err)
 		if admitted || failures != attempt {
 			t.Fatalf("automatic retry: admitted=%v failures=%d", admitted, failures)

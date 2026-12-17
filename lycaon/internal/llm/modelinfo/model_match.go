@@ -45,8 +45,8 @@ func (s *CatalogSnapshot) MatchThinkingRule(model string) (ThinkingRule, bool) {
 	if s == nil {
 		return ThinkingRule{}, false
 	}
-	return matchModelRuleWithNamespaces(s.ActiveNamespaces(), model, s.thinking, func(r ThinkingRule) ([]string, []string, bool) {
-		return r.Models, r.Prefixes, true
+	return matchModelRuleWithNamespaces(s.ActiveNamespaces(), model, s.thinking, func(r ThinkingRule) (ModelIDRuleSpec, bool) {
+		return r.ModelIDs(), true
 	})
 }
 
@@ -97,7 +97,7 @@ func cloneThinkingRules(rules []ThinkingRule) []ThinkingRule {
 	for i := range own {
 		own[i].Models = append([]string(nil), own[i].Models...)
 		own[i].Prefixes = append([]string(nil), own[i].Prefixes...)
-		own[i].LegacyMatch = append([]string(nil), own[i].LegacyMatch...)
+		own[i].LegacyMatch = slices.Clone(own[i].LegacyMatch)
 		own[i].Controls = own[i].Controls.Clone()
 	}
 	return own
@@ -180,9 +180,15 @@ func namespaceLookupCandidatesWith(namespaces []providerkind.ModelIDNamespace, m
 	return candidates
 }
 
-// ModelIDRuleSpec describes the exact IDs, prefixes, and retired match field of
-// one catalog rule for shared validation.
+// DeviceSelector preserves explicitly empty device selectors on save.
+type DeviceSelector []string
+
+func (s DeviceSelector) IsZero() bool { return s == nil }
+
+// ModelIDRuleSpec declares selectors and their validation scope.
 type ModelIDRuleSpec struct {
+	// Exact compares only the full ID. Models also accepts namespace-stripped IDs.
+	Exact       []string
 	Models      []string
 	Prefixes    []string
 	LegacyMatch []string
@@ -196,17 +202,17 @@ func ValidateModelRuleSet(tableName string, specs []ModelIDRuleSpec) error {
 	seenModels := make(map[string]struct{})
 	seenPrefixes := make(map[string]struct{})
 	for i, spec := range specs {
-		if len(spec.LegacyMatch) > 0 {
+		if spec.LegacyMatch != nil {
 			return fmt.Errorf("%s[%d]: match is not supported; use models or prefixes", tableName, i)
 		}
-		if len(spec.Models) == 0 && len(spec.Prefixes) == 0 {
+		if len(spec.Exact) == 0 && len(spec.Models) == 0 && len(spec.Prefixes) == 0 {
 			return fmt.Errorf("%s[%d]: models or prefixes is required", tableName, i)
 		}
 		scopes := spec.Scopes
 		if len(scopes) == 0 {
 			scopes = []string{""}
 		}
-		for _, raw := range spec.Models {
+		for _, raw := range slices.Concat(spec.Exact, spec.Models) {
 			norm := strings.ToLower(strings.TrimSpace(raw))
 			if norm == "" {
 				return fmt.Errorf("%s[%d]: blank model id", tableName, i)
@@ -242,7 +248,7 @@ func MatchModelRuleFor[T any](
 	ns providerkind.ModelIDNamespace,
 	modelID string,
 	rules []T,
-	specOf func(T) (models, prefixes []string, eligible bool),
+	specOf func(T) (ModelIDRuleSpec, bool),
 ) (T, bool) {
 	return matchModelRuleCandidates(NamespaceLookupCandidatesFor(ns, modelID), rules, specOf)
 }
@@ -252,7 +258,7 @@ func MatchModelRuleFor[T any](
 func MatchModelRule[T any](
 	modelID string,
 	rules []T,
-	specOf func(T) (models, prefixes []string, eligible bool),
+	specOf func(T) (ModelIDRuleSpec, bool),
 ) (T, bool) {
 	return matchModelRuleCandidates(NamespaceLookupCandidatesAny(modelID), rules, specOf)
 }
@@ -261,7 +267,7 @@ func matchModelRuleWithNamespaces[T any](
 	namespaces []providerkind.ModelIDNamespace,
 	modelID string,
 	rules []T,
-	specOf func(T) (models, prefixes []string, eligible bool),
+	specOf func(T) (ModelIDRuleSpec, bool),
 ) (T, bool) {
 	return matchModelRuleCandidates(namespaceLookupCandidatesWith(namespaces, modelID), rules, specOf)
 }
@@ -274,22 +280,20 @@ func matchModelRuleWithNamespaces[T any](
 func matchModelRuleCandidates[T any](
 	candidates []string,
 	rules []T,
-	specOf func(T) (models, prefixes []string, eligible bool),
+	specOf func(T) (ModelIDRuleSpec, bool),
 ) (T, bool) {
 	var zero T
 	if len(candidates) == 0 {
 		return zero, false
 	}
-	for _, cand := range candidates {
+	for i, cand := range candidates {
 		for _, rule := range rules {
-			models, _, eligible := specOf(rule)
+			spec, eligible := specOf(rule)
 			if !eligible {
 				continue
 			}
-			for _, exact := range models {
-				if norm := strings.ToLower(strings.TrimSpace(exact)); norm != "" && cand == norm {
-					return rule, true
-				}
+			if (i == 0 && matchesID(cand, spec.Exact)) || matchesID(cand, spec.Models) {
+				return rule, true
 			}
 		}
 	}
@@ -297,11 +301,11 @@ func matchModelRuleCandidates[T any](
 	bestLen := 0
 	for _, cand := range candidates {
 		for _, rule := range rules {
-			_, prefixes, eligible := specOf(rule)
+			spec, eligible := specOf(rule)
 			if !eligible {
 				continue
 			}
-			for _, prefix := range prefixes {
+			for _, prefix := range spec.Prefixes {
 				norm := strings.ToLower(strings.TrimSpace(prefix))
 				if norm != "" && strings.HasPrefix(cand, norm) && len(norm) > bestLen {
 					best = rule
@@ -314,4 +318,13 @@ func matchModelRuleCandidates[T any](
 		return best, true
 	}
 	return zero, false
+}
+
+func matchesID(candidate string, keys []string) bool {
+	for _, key := range keys {
+		if strings.ToLower(strings.TrimSpace(key)) == candidate {
+			return true
+		}
+	}
+	return false
 }

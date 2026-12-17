@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/session/promptinput"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -28,8 +29,8 @@ func TestEmptyPromptCheckpointsOnlyAWorkerRound(t *testing.T) {
 		input promptinput.Input
 		want  int
 	}{
-		{name: "worker first round", input: promptinput.Input{TurnKind: promptinput.TurnUser, WorkerJobID: "job-1"}, want: 1},
-		{name: "empty prompt", input: promptinput.Input{TurnKind: promptinput.TurnUser}, want: 0},
+		{name: "worker first round", input: promptinput.Input{TurnKind: turnkind.User, WorkerJobID: "job-1"}, want: 1},
+		{name: "empty prompt", input: promptinput.Input{TurnKind: turnkind.User}, want: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			review := &recordingCheckpointer{}

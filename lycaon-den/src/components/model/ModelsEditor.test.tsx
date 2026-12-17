@@ -291,7 +291,7 @@ describe("ModelsEditor", () => {
     renderEditor(settingsStore, client);
     await waitFor(() => screen.getByTestId("coordinator-model-picker"));
     vi.useFakeTimers();
-    settingsStore.actions.setProviders([]);
+    settingsStore.actions.setProviders({ providers: [] });
     await vi.advanceTimersByTimeAsync(400);
     expect(client.updateModelPolicySettings).not.toHaveBeenCalled();
   });

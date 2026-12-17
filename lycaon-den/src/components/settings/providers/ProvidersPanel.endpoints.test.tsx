@@ -21,7 +21,7 @@ describe("ProvidersPanel provider endpoint semantics", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue([]),
+            listProviders: vi.fn().mockResolvedValue({ providers: [] }),
             listProviderKinds: vi.fn().mockResolvedValue(kindList),
             createProvider,
             replaceProviderCredential: vi.fn(),
@@ -119,7 +119,7 @@ describe("ProvidersPanel provider endpoint semantics", () => {
       .mockRejectedValueOnce(new Error("Could not save request limit"));
     const settingsStore = createSettingsStore({ providers: [provider] });
     const client = {
-      listProviders: vi.fn().mockResolvedValue([provider]),
+      listProviders: vi.fn().mockResolvedValue({ providers: [provider] }),
       listProviderKinds: vi.fn().mockResolvedValue(kinds),
       updateProvider,
     };
@@ -187,7 +187,7 @@ describe("ProvidersPanel provider endpoint semantics", () => {
       <ProvidersPanel
         client={
           {
-            listProviders: vi.fn().mockResolvedValue([azure]),
+            listProviders: vi.fn().mockResolvedValue({ providers: [azure] }),
             listProviderKinds: vi.fn().mockResolvedValue([azureKind]),
             updateProvider,
             replaceProviderCredential: vi.fn(),

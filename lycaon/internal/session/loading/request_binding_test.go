@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -38,7 +39,7 @@ func TestTurnRequestRetainsResolvedWorkflowAndRecordedDecision(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &Service{turnStore: requestReceipts{rows: tc.rows, err: tc.err}}
-			opening, text, ok := s.Request(t.Context(), promptinput.Input{TurnKind: promptinput.TurnUser}, history, "", resolved)
+			opening, text, ok := s.Request(t.Context(), promptinput.Input{TurnKind: turnkind.User}, history, "", resolved)
 			if ok != tc.want {
 				t.Fatalf("request decided=%v", ok)
 			}

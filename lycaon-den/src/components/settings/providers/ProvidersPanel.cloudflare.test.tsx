@@ -18,7 +18,7 @@ const completeUrl = template.base_url.replace("YOUR_ACCOUNT_ID", accountId);
 
 function setup(providers: ProviderMeta[] = []) {
   const client = {
-    listProviders: vi.fn().mockResolvedValue(providers),
+    listProviders: vi.fn().mockResolvedValue({ providers }),
     listProviderKinds: vi.fn().mockResolvedValue([template]),
     createProvider: vi.fn().mockResolvedValue(undefined),
     updateProvider: vi.fn().mockResolvedValue(undefined),

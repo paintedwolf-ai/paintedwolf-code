@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 )
 
 func TestRunLockedClassifiesCancellationBeforeReporting(t *testing.T) {
@@ -53,7 +54,7 @@ func TestRunLockedClassifiesCancellationBeforeReporting(t *testing.T) {
 			var locks promptstate.MutexRegistry
 			lock := locks.Acquire("session")
 			lock.Lock()
-			_, got := service.RunLocked(t.Context(), "session", promptinput.Input{TurnKind: promptinput.TurnUser}, lock)
+			_, got := service.RunLocked(t.Context(), "session", promptinput.Input{TurnKind: turnkind.User}, lock)
 			if tc.wantStop {
 				if !errors.Is(got, lifecycle.ErrStopping) || !errors.Is(turns.reported, lifecycle.ErrStopping) {
 					t.Fatalf("stop classification: returned %v, reported %v", got, turns.reported)

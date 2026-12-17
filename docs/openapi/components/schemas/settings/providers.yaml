@@ -509,6 +509,20 @@ components:
           description: Configured model overrides. Null clears stored overrides so live discovery supplies available models.
           items:
             $ref: "#/components/schemas/ProviderModelConfig"
+    ModelRuleWarning:
+      x-go-generate: true
+      type: object
+      required: [table, index, reason]
+      additionalProperties: false
+      properties:
+        table:
+          $ref: ../model-rule-table.generated.yaml#/components/schemas/ModelRuleTable
+        index:
+          type: integer
+          minimum: 0
+          description: Zero-based rule position within this table.
+        reason:
+          $ref: ../model-rule-warning-reason.generated.yaml#/components/schemas/ModelRuleWarningReason
     ProviderListResponse:
       x-go-generate: true
       type: object
@@ -520,6 +534,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ProviderMeta"
+        model_rule_warnings:
+          type: array
+          description: Device rule locations needing repair. Selector values stay private.
+          items:
+            $ref: "#/components/schemas/ModelRuleWarning"
     ProviderKindListResponse:
       x-go-generate: true
       type: object

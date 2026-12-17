@@ -1,6 +1,6 @@
 import type { LycaonClient } from "../api/client.ts";
 import type { Project } from "../api/types.ts";
-import type { SettingsStore } from "../store/settings-store.ts";
+import { providerSnapshot, type SettingsStore } from "../store/settings-store.ts";
 import { resolveEditorSettingsScope } from "./settings-scope.ts";
 
 export async function refreshProviders(
@@ -86,7 +86,7 @@ export async function loadSettingsPanel(
           client.getModelPolicySettings(projectId),
           client.getModelPolicySettings(projectId, true),
         ]);
-        return { providers, modelPolicy, effectiveModelPolicy };
+        return { ...providerSnapshot(providers), modelPolicy, effectiveModelPolicy };
       }
       case "approvals":
         return { approvals: await client.getApprovalsSettings(projectId) };

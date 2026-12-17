@@ -163,6 +163,8 @@ import type {
   MessageReferenceKind,
   MessageRole,
   MessageVisibility,
+  ModelRuleTable,
+  ModelRuleWarningReason,
   NavigationEntryKind,
   NavigationStatus,
   NavigationUnavailableReason,
@@ -2016,6 +2018,17 @@ export const MESSAGE_VISIBILITY = {
   TRANSCRIPT: "transcript",
   INTERNAL: "internal",
 } as const satisfies Record<string, MessageVisibility>;
+
+export const MODEL_RULE_TABLE = {
+  MODEL_THINKING: "model_thinking",
+  MODEL_CUTOFF: "model_cutoff",
+  MODEL_PROMPT_CACHE: "model_prompt_cache",
+} as const satisfies Record<string, ModelRuleTable>;
+
+export const MODEL_RULE_WARNING_REASON = {
+  UNSUPPORTED_SUBSTRING: "unsupported_substring",
+  EMPTY_EXACT: "empty_exact",
+} as const satisfies Record<string, ModelRuleWarningReason>;
 
 export const NAVIGATION_ENTRY_KIND = {
   FILE: "file",

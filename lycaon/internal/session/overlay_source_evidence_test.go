@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
@@ -530,7 +531,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	if passed, _, _ := mgr.Verification.GateState(workerCtx, child, childHistory); !passed {
 		t.Fatal("expected dirty upper override to remain immune to lower trunk change")
 	}
-	if assembled, err := mgr.Runner.Preparation.Build(workerCtx, child, child.ID, promptinput.Input{TurnKind: promptinput.TurnUser}, ""); err != nil || assembled.TrunkNotice != nil {
+	if assembled, err := mgr.Runner.Preparation.Build(workerCtx, child, child.ID, promptinput.Input{TurnKind: turnkind.User}, ""); err != nil || assembled.TrunkNotice != nil {
 		t.Fatalf("expected no trunk.changed notice for unobserved/dirty-upper paths, got err=%v notice=%+v", err, assembled.TrunkNotice)
 	}
 
@@ -776,7 +777,7 @@ func checkFreshness(t *testing.T, mgr *session.Host, task *api.WorkerTask, check
 func assertTrunkNoticeDeliveredOnce(t *testing.T, workerCtx context.Context, mgr *session.Host, child *api.Session) {
 	t.Helper()
 	// Next model turn preparation delivers trunk.changed once without interrupting in-flight calls.
-	turn1, err := mgr.Runner.Preparation.Build(workerCtx, child, child.ID, promptinput.Input{TurnKind: promptinput.TurnUser}, "")
+	turn1, err := mgr.Runner.Preparation.Build(workerCtx, child, child.ID, promptinput.Input{TurnKind: turnkind.User}, "")
 	testutil.FailErr(t, "Preparation.Build turn1", err)
 	if turn1.TrunkNotice == nil || turn1.TrunkNotice.GrantsAuthority || turn1.TrunkNotice.EstablishesMergeBase {
 		t.Fatalf("expected non-authoritative trunk.changed notice on turn 1, got %+v", turn1.TrunkNotice)
@@ -784,7 +785,7 @@ func assertTrunkNoticeDeliveredOnce(t *testing.T, workerCtx context.Context, mgr
 	if len(turn1.Notices) != 1 || !strings.Contains(turn1.Notices[0], "trunk.changed") || !strings.Contains(turn1.Notices[0], "pkg/dep.py") {
 		t.Fatalf("unexpected turn 1 notices: %+v", turn1.Notices)
 	}
-	turn2, err := mgr.Runner.Preparation.Build(workerCtx, child, child.ID, promptinput.Input{TurnKind: promptinput.TurnUser}, "")
+	turn2, err := mgr.Runner.Preparation.Build(workerCtx, child, child.ID, promptinput.Input{TurnKind: turnkind.User}, "")
 	testutil.FailErr(t, "Preparation.Build turn2", err)
 	if turn2.TrunkNotice != nil || len(turn2.Notices) != 0 {
 		t.Fatalf("expected turn 2 not to duplicate consumed trunk.changed notice, got %+v", turn2.TrunkNotice)

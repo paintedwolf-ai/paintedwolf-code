@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -89,13 +90,13 @@ func TestIdleBoundaryBetweenPromptTurnsStatesTheWaitingPrompt(t *testing.T) {
 	sess, sessionEvents := observePendingPrompts(t, mgr, st)
 
 	// Attachments keep the first prompt out of the draft; the second waits behind it.
-	firstInput := promptinput.Input{TurnKind: promptinput.TurnUser, ContentParts: []api.MessageContentPart{{
+	firstInput := promptinput.Input{TurnKind: turnkind.User, ContentParts: []api.MessageContentPart{{
 		Content: "first", Origin: api.MessageOriginUser,
 		Authority: api.ContentAuthorityUser, TrustTier: api.ContentTrustTierTrusted,
 	}}}
 	first, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "first", firstInput)
 	testutil.FailErr(t, "admit first", err)
-	second, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "second", promptinput.Input{TurnKind: promptinput.TurnUser, Text: "second"})
+	second, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "second", promptinput.Input{TurnKind: turnkind.User, Text: "second"})
 	testutil.FailErr(t, "admit second", err)
 	if !mgr.Runner.SubmissionState.PromptPending(ctx, sess.ID) {
 		t.Fatal("admitted prompts pend before any turn begins")
@@ -131,7 +132,7 @@ func TestPromptRefusedBeforeItsTurnStopsPending(t *testing.T) {
 	sess, sessionEvents := observePendingPrompts(t, mgr, st)
 	mgr.SetGroundingHook(escalatedGrounding{})
 
-	in := promptinput.Input{TurnKind: promptinput.TurnUser, Text: "Continue."}
+	in := promptinput.Input{TurnKind: turnkind.User, Text: "Continue."}
 	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), in, in)
 	testutil.FailErr(t, "admit prompt", err)
 	if _, err := mgr.Submissions.RunPromptSubmission(ctx, row.ID); !errors.Is(err, guidance.ErrGroundingEscalated) {
@@ -153,7 +154,7 @@ func TestPromptStopsPendingWhenItsTurnBegins(t *testing.T) {
 	sess, sessionEvents := observePendingPrompts(t, mgr, st)
 	mgr.Coordinator.Model.LLM = failingTurnClient{&failure.ProviderEmptyCompletionError{ProviderID: "fixture"}}
 
-	in := promptinput.Input{TurnKind: promptinput.TurnUser, Text: "Continue."}
+	in := promptinput.Input{TurnKind: turnkind.User, Text: "Continue."}
 	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), in, in)
 	testutil.FailErr(t, "admit prompt", err)
 	if _, err := mgr.Submissions.RunPromptSubmission(ctx, row.ID); err == nil {
@@ -192,7 +193,7 @@ func TestAbandonedPromptFailsAndStopsPending(t *testing.T) {
 	mgr, st := newTestManager(t)
 	sess, sessionEvents := observePendingPrompts(t, mgr, st)
 
-	in := promptinput.Input{TurnKind: promptinput.TurnUser, Text: "Continue."}
+	in := promptinput.Input{TurnKind: turnkind.User, Text: "Continue."}
 	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), in, in)
 	testutil.FailErr(t, "admit prompt", err)
 	testutil.FailErr(t, "abandon submission", mgr.Submissions.AbandonPromptSubmission(ctx, row.ID, errors.New("attachments unavailable")))
@@ -219,7 +220,7 @@ func TestDraftItemsPendUnlessHeldForEditing(t *testing.T) {
 	mgr, st := newTestManager(t)
 	sess, sessionEvents := observePendingPrompts(t, mgr, st)
 
-	in := promptinput.Input{TurnKind: promptinput.TurnUser, Text: "do this next"}
+	in := promptinput.Input{TurnKind: turnkind.User, Text: "do this next"}
 	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), in, in)
 	testutil.FailErr(t, "admit prompt", err)
 	dispatch := mgr.Submissions.DispatchLock(sess.ID)
@@ -259,7 +260,7 @@ func TestQueuedPromptDispatchesWhenRoundCompletesAfterTurnEndCheck(t *testing.T)
 	}}}
 	mgr.SetWorkerQueue(workers, nil)
 
-	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "second", promptinput.Input{TurnKind: promptinput.TurnUser, Text: "second of two"})
+	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "second", promptinput.Input{TurnKind: turnkind.User, Text: "second of two"})
 	testutil.FailErr(t, "admit prompt", err)
 	_, err = mgr.Submissions.RunPromptSubmission(ctx, row.ID)
 	testutil.FailErr(t, "dispatch check with open round", err)
@@ -324,7 +325,7 @@ func TestQueuedReceiptClaimDoesNotDeadlockSessionSeenPublication(t *testing.T) {
 	testutil.FailErr(t, "begin turn", err)
 	finished, err := st.Turns.FinishTurn(t.Context(), execution.Turn.ID, execution.Attempt.ID, store.TurnStatusComplete, "", "{}", "")
 	testutil.FailErr(t, "finish turn", err)
-	row, _, err := manager.Submissions.AdmitPrompt(t.Context(), sess.ID, uuid.NewString(), "queued", promptinput.Input{TurnKind: promptinput.TurnUser, Text: "queued"})
+	row, _, err := manager.Submissions.AdmitPrompt(t.Context(), sess.ID, uuid.NewString(), "queued", promptinput.Input{TurnKind: turnkind.User, Text: "queued"})
 	testutil.FailErr(t, "admit queued prompt", err)
 	manager.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "queued", row.AdmissionSeq, row.CreatedAt)
 	pending := &gatedPromptPending{manager: manager, writerHeld: make(chan struct{}), queueHeld: make(chan struct{})}

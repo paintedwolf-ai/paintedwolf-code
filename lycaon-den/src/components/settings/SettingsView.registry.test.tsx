@@ -71,7 +71,7 @@ const client = stubClient({
     keep_awake_while_working: true,
     inhibiting: false,
   })),
-  listProviders: vi.fn(async () => [readyProvider]),
+  listProviders: vi.fn(async () => ({ providers: [readyProvider] })),
   listProviderKinds: vi.fn(async () => []),
   getModelPolicySettings: vi.fn(async () => ({
     coordinator: { provider_id: "openai", model: "gpt-4o" },

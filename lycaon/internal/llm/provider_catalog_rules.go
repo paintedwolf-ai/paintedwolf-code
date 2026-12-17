@@ -4,72 +4,74 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
-	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/pkg/api"
+	"gopkg.in/yaml.v3"
 )
 
-// ProviderCatalogDiagnosticCode identifies a non-fatal local settings issue
-// recorded while loading providers.local.yaml.
-type ProviderCatalogDiagnosticCode string
-
-const (
-	// DiagnosticLegacyModelMatchRule records that a local model rule still uses
-	// the retired `match:` key and was skipped during catalog reload.
-	DiagnosticLegacyModelMatchRule ProviderCatalogDiagnosticCode = "legacy_model_match_rule"
-)
-
-// ProviderCatalogDiagnostic is a typed settings diagnostic emitted when a
-// durable local provider configuration entry is skipped during catalog load.
-type ProviderCatalogDiagnostic struct {
-	Code    ProviderCatalogDiagnosticCode
-	Table   string
-	Index   int
-	Message string
-}
-
-func filterLocalThinkingRules(rules []modelinfo.ThinkingRule) ([]modelinfo.ThinkingRule, []ProviderCatalogDiagnostic) {
-	kept := make([]modelinfo.ThinkingRule, 0, len(rules))
-	var diags []ProviderCatalogDiagnostic
+// Exclude an unsupported rule as a unit. Device edits retain the source for repair.
+func supportedDeviceRules[T interface {
+	ModelIDs() modelinfo.ModelIDRuleSpec
+}](warnings *[]api.ModelRuleWarning, table api.ModelRuleTable, rules []T) []T {
+	kept := make([]T, 0, len(rules))
 	for i, rule := range rules {
-		if len(rule.LegacyMatch) > 0 {
-			diags = append(diags, legacyMatchDiagnostic("model_thinking", i))
+		spec := rule.ModelIDs()
+		notice := api.ModelRuleWarning{Table: table, Index: i}
+		switch {
+		case spec.LegacyMatch != nil:
+			notice.Reason = api.ModelRuleWarningReasonUnsupportedSubstring
+		case spec.Exact != nil && len(spec.Exact) == 0:
+			notice.Reason = api.ModelRuleWarningReasonEmptyExact
+		default:
+			kept = append(kept, rule)
 			continue
 		}
-		kept = append(kept, rule)
+		*warnings = append(*warnings, notice)
 	}
-	return kept, diags
+	return kept
 }
 
-func filterLocalCutoffRules(rules []modelinfo.CutoffRule) ([]modelinfo.CutoffRule, []ProviderCatalogDiagnostic) {
-	kept := make([]modelinfo.CutoffRule, 0, len(rules))
-	var diags []ProviderCatalogDiagnostic
-	for i, rule := range rules {
-		if len(rule.LegacyMatch) > 0 {
-			diags = append(diags, legacyMatchDiagnostic("model_cutoff", i))
+// A null YAML slice decodes like an absent key. Preserve presence so an edit
+// cannot activate the other selectors of a skipped rule.
+func (cfg *ProviderConfig) preserveSelectorKeys(data []byte) error {
+	if len(cfg.ModelThinking)+len(cfg.ModelCutoff)+len(cfg.ModelPromptCache) == 0 {
+		return nil
+	}
+	var tables map[api.ModelRuleTable]yaml.Node
+	if err := yaml.Unmarshal(data, &tables); err != nil {
+		return err
+	}
+	for _, table := range api.AllModelRuleTableValues() {
+		node, ok := tables[table]
+		if !ok {
 			continue
 		}
-		kept = append(kept, rule)
-	}
-	return kept, diags
-}
-
-func filterLocalPromptCacheRules(rules []providerprofile.PromptCacheRule) ([]providerprofile.PromptCacheRule, []ProviderCatalogDiagnostic) {
-	kept := make([]providerprofile.PromptCacheRule, 0, len(rules))
-	var diags []ProviderCatalogDiagnostic
-	for i, rule := range rules {
-		if len(rule.LegacyMatch) > 0 {
-			diags = append(diags, legacyMatchDiagnostic("model_prompt_cache", i))
-			continue
+		var keys []struct {
+			Match yaml.Node `yaml:"match"`
+			Exact yaml.Node `yaml:"exact"`
 		}
-		kept = append(kept, rule)
+		if err := node.Decode(&keys); err != nil {
+			return err
+		}
+		for i, key := range keys {
+			var match *modelinfo.DeviceSelector
+			switch {
+			case table == api.ModelRuleTableModelThinking && i < len(cfg.ModelThinking):
+				match = &cfg.ModelThinking[i].LegacyMatch
+			case table == api.ModelRuleTableModelCutoff && i < len(cfg.ModelCutoff):
+				match = &cfg.ModelCutoff[i].LegacyMatch
+			case table == api.ModelRuleTableModelPromptCache && i < len(cfg.ModelPromptCache):
+				rule := &cfg.ModelPromptCache[i]
+				match = &rule.LegacyMatch
+				if key.Exact.Kind != 0 && rule.Exact == nil {
+					rule.Exact = modelinfo.DeviceSelector{}
+				}
+			default:
+				return fmt.Errorf("unresolved provider rule %s[%d]", table, i)
+			}
+			if key.Match.Kind != 0 && *match == nil {
+				*match = modelinfo.DeviceSelector{}
+			}
+		}
 	}
-	return kept, diags
-}
-
-func legacyMatchDiagnostic(table string, index int) ProviderCatalogDiagnostic {
-	return ProviderCatalogDiagnostic{
-		Code:    DiagnosticLegacyModelMatchRule,
-		Table:   table,
-		Index:   index,
-		Message: fmt.Sprintf("local %s[%d] uses retired match:; replace with models: or prefixes: (rule skipped)", table, index),
-	}
+	return nil
 }

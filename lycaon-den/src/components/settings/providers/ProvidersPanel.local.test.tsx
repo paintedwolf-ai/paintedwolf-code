@@ -12,7 +12,7 @@ describe("included local model settings", () => {
     const provider = includedProvider();
     const store = createSettingsStore({ providers: [provider] });
     render(() => <ProvidersPanel
-      client={{ listProviders: vi.fn().mockResolvedValue([provider]), listProviderKinds: vi.fn().mockResolvedValue([]) } as never}
+      client={{ listProviders: vi.fn().mockResolvedValue({ providers: [provider] }), listProviderKinds: vi.fn().mockResolvedValue([]) } as never}
       settingsStore={store} providers={store.state.providers} onRemoveProvider={() => undefined}
     />);
     await waitFor(() => expect(screen.getByTestId("providers-row-nativegen")).toBeTruthy());
@@ -59,7 +59,7 @@ describe("included local model settings", () => {
     const store = createSettingsStore({ providers: [damaged, remote] });
     const repair = vi.fn().mockResolvedValue({ ok: true, status: ready.local_runtime });
     render(() => <ProvidersPanel
-      client={{ listProviders: vi.fn().mockResolvedValue([ready, remote]), listProviderKinds: vi.fn().mockResolvedValue([]), repairLocalGeneration: repair } as never}
+      client={{ listProviders: vi.fn().mockResolvedValue({ providers: [ready, remote] }), listProviderKinds: vi.fn().mockResolvedValue([]), repairLocalGeneration: repair } as never}
       settingsStore={store} providers={store.state.providers} onRemoveProvider={() => undefined}
     />);
     await waitFor(() => expect(screen.getByTestId("providers-row-nativegen")).toBeTruthy());

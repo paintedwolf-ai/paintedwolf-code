@@ -68,7 +68,9 @@ Coordinator and worker requests use one reasoning intent, which adapters transla
 
 Reasoning belongs to the producing output and its exact provider instance and model, and replay requires that pair. Required replay state is never clipped to fit; admission or compaction resolves excess. Secret screening drops a matching trace whole and never rewrites a signed block. Reasoning stays off the transcript wire, has no authority over host control, and lives and dies with its chat. It never expires on its own or on a model switch, because resuming or switching back can need the original continuation.
 
-Exactly two planes read a model-id pattern as trusted state, because their facts belong to the model family rather than whoever serves it: `model_thinking` (reasoning wire form, polarity and markers) and `model_cutoff` (the knowledge-cutoff month in the date preamble). Both match exact model IDs first and otherwise the longest declared prefix after stripping each provider kind's declared `model_id_namespace`, and neither widens authority: a rule changes how a request is dressed or what a prompt says about dates, never which tools, roots or destinations are reachable.
+The `model_thinking`, `model_cutoff` and `model_prompt_cache` tables select reasoning controls, knowledge dates and cache policy. `models` checks full IDs first, then aliases declared by the provider kind’s `model_id_namespace`. The cache table also supports `exact` for full IDs only. Matching ignores case and surrounding whitespace. The longest matching `prefixes` entry wins if no ID matches. These settings grant no tool or filesystem authority.
+
+AI Providers identifies skipped rules by table and position in `providers.local.yaml`. A substring `match` or an empty `exact` disables the entire rule. Replace the selector with explicit IDs or prefixes after checking which models they cover.
 
 ### Prompt cache policy
 

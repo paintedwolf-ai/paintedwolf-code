@@ -76,6 +76,9 @@ func TestValidateModelRuleSetRefusesLegacyMatchAndDuplicates(t *testing.T) {
 		specs []ModelIDRuleSpec
 		want  string
 	}{
+		{name: "whole ID overlaps model", specs: []ModelIDRuleSpec{{Exact: []string{" Raw "}}, {Models: []string{"raw"}}}, want: "duplicate model id"},
+		{name: "duplicate whole IDs", specs: []ModelIDRuleSpec{{Exact: []string{" Raw ", "raw"}}}, want: "duplicate model id"},
+		{name: "blank whole ID", specs: []ModelIDRuleSpec{{Exact: []string{" "}}}, want: "blank model id"},
 		{
 			name:  "legacy match refused",
 			specs: []ModelIDRuleSpec{{LegacyMatch: []string{"claude"}}},
@@ -237,10 +240,13 @@ func TestModelContextWindowsCartesianResolution(t *testing.T) {
 func TestMatchModelRulePrecedencePermutationsAndCollisions(t *testing.T) {
 	type rule struct {
 		name     string
+		exact    []string
 		models   []string
 		prefixes []string
 	}
-	spec := func(r rule) ([]string, []string, bool) { return r.models, r.prefixes, true }
+	spec := func(r rule) (ModelIDRuleSpec, bool) {
+		return ModelIDRuleSpec{Exact: r.exact, Models: r.models, Prefixes: r.prefixes}, true
+	}
 	allPerms := func(in []rule) [][]rule {
 		var out [][]rule
 		var gen func(int, []rule)
@@ -270,6 +276,18 @@ func TestMatchModelRulePrecedencePermutationsAndCollisions(t *testing.T) {
 		rules []rule
 		want  string
 	}{
+		{
+			name: "whole ID wins over namespace aliases and prefixes",
+			ns:   providerkind.ModelIDNamespaceVendorSlash, probe: " Vendor/Model-X ",
+			rules: []rule{{name: "raw", exact: []string{" vendor/model-x "}}, {name: "normalized", models: []string{"model-x"}}, {name: "prefix", prefixes: []string{"vendor/model-"}}},
+			want:  "raw",
+		},
+		{
+			name: "whole ID never follows namespace stripping",
+			ns:   providerkind.ModelIDNamespaceVendorSlash, probe: "vendor/model-x",
+			rules: []rule{{name: "raw", exact: []string{"model-x"}}, {name: "prefix", prefixes: []string{"model-"}}},
+			want:  "prefix",
+		},
 		{
 			name:  "stripped exact beats raw prefix",
 			ns:    providerkind.ModelIDNamespaceVendorSlash,

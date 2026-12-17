@@ -146,6 +146,11 @@ func projectedRowsWith(t *testing.T, database *sql.DB, table string, columns []s
 			targets[i] = &values[i]
 		}
 		testutil.FailErr(t, "scan "+table, rows.Scan(targets...))
+		if normalizeExpected && (table == "turns" || table == "prompt_submissions") {
+			if i := slices.Index(columns, "input_json"); i >= 0 {
+				values[i] = expectedJournalInput(t, values[i].(string))
+			}
+		}
 		encoded, err := json.Marshal(values)
 		testutil.FailErr(t, "encode "+table, err)
 		out = append(out, string(encoded))

@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -94,7 +95,7 @@ func newDenialInvariantStores(t *testing.T) *denialInvariantStores {
 
 func (s *denialInvariantStores) userDirection(t *testing.T) {
 	t.Helper()
-	_, err := s.host.Runner.Instructions.Apply(s.ctx, denialInvariantChat, promptinput.Input{TurnKind: promptinput.TurnUser, Text: "Fix the request and try again."})
+	_, err := s.host.Runner.Instructions.Apply(s.ctx, denialInvariantChat, promptinput.Input{TurnKind: turnkind.User, Text: "Fix the request and try again."})
 	testutil.FailErr(t, "apply new user direction", err)
 }
 

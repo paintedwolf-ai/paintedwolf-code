@@ -1,0 +1,7 @@
+name: ModelRuleTable
+description: Device provider settings table containing a model selector.
+go_const_prefix: ModelRuleTable
+values:
+  - id: model_thinking
+  - id: model_cutoff
+  - id: model_prompt_cache
