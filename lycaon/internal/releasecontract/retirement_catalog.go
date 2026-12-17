@@ -5,21 +5,31 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"path"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 const retirementCatalogPath = "schemas/agent-public-retirements.json"
+
+// retiredPolicyCodesPath is the one record of retired rejection codes; the
+// agent-public record holds only the content contracts they may name.
+var retiredPolicyCodesPath = "lycaon/config/" + config.RetiredPolicyCodes.String()
 
 // catalogFormat is the format a candidate's catalog must use. Released catalogs
 // keep the format they shipped with.
 const catalogFormat = 2
 
-// vocabularyKinds lists each format's vocabularies; format 2 adds theme keys and virtual roots.
+// vocabularyKinds lists each format's vocabularies; format 2 adds theme keys
+// and virtual roots and leaves rejection codes to the retired policy codes.
 var vocabularyKinds = map[int][]string{
 	1: {"host_facts", "rejection_codes", "tools", "workflow_terms", "anchors", "themes"},
-	2: {"host_facts", "rejection_codes", "tools", "workflow_terms", "anchors", "themes", "theme_keys", "virtual_roots"},
+	2: {"host_facts", "tools", "workflow_terms", "anchors", "themes", "theme_keys", "virtual_roots"},
 }
 
 // The required dotted namespace keeps a bare tool name from declaring a contract.
@@ -113,6 +123,41 @@ func resolveContract(kind, name string, ref *contentContractRef, contracts map[s
 		return fmt.Errorf("retired %s %s names content contract %s version %d, declared %d", kind, name, ref.ContentContract, ref.Version, declared.Version)
 	}
 	return nil
+}
+
+// rejectionRetirements reads the rejection-code retirements a retired policy
+// code catalog records. A row naming no successor keeps only its receipt
+// lookup, as a retired approval outcome does.
+func rejectionRetirements(raw []byte) (map[string]retirementSuccessors, error) {
+	rows, err := policycode.ParseRetired(raw)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]retirementSuccessors, len(rows))
+	for id, row := range rows {
+		successors := retirementSuccessors{Names: row.Successors}
+		if c := row.SuccessorContract; c != nil {
+			successors.Contract = &contentContractRef{ContentContract: c.ContentContract, Version: c.Version}
+		}
+		if len(successors.Names) > 0 || successors.Contract != nil {
+			out[id] = successors
+		}
+	}
+	return out, nil
+}
+
+// recordedRejectionCodes returns the rejection-code retirements source
+// records, or none when it has no retired policy code catalog.
+func recordedRejectionCodes(source releaseSource) (map[string]retirementSuccessors, error) {
+	paths, err := source.paths(path.Dir(retiredPolicyCodesPath))
+	if err != nil || !slices.Contains(paths, retiredPolicyCodesPath) {
+		return nil, err
+	}
+	raw, err := source.show(retiredPolicyCodesPath)
+	if err != nil {
+		return nil, err
+	}
+	return rejectionRetirements(raw)
 }
 
 // checkReleasedRetirements keeps every record a release published.

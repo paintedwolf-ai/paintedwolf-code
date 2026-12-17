@@ -106,7 +106,7 @@ Project overlays never hold device credentials or grants. `model-policy.yaml` na
 
 Every publication compares against the newest stable release, pinned to its source commit. Activation starts a permanent publication boundary: a failed later step cannot make that version safe to redefine, and drafts, previews and unpublished tags cannot reset the baseline. Published preview database revisions remain upgrade sources.
 
-Retired agent-public names require named successors in [`agent-public-retirements.json`](../schemas/agent-public-retirements.json) and never return. A pack that needs a host fact absent from the baseline must raise its `extension_api` and platform floors. Changed pack or workflow bytes must advance their own release identity.
+Retired agent-public names require named successors in [`agent-public-retirements.json`](../schemas/agent-public-retirements.json) and never return. Retired rejection codes are recorded once, with their successors, in the platform pack's [`retired-policy-codes.yaml`](../lycaon/config/packs/painted-wolf/platform/host/retired-policy-codes.yaml). A pack that needs a host fact absent from the baseline must raise its `extension_api` and platform floors. Changed pack or workflow bytes must advance their own release identity.
 
 These checks read structured contracts, never display copy. The release contract test (`lycaon/test/contract/release`) runs on every pull request against the newest stable tag, and a checkout without release tags fails it rather than skipping. Each identity (product, store revision, archive format, pack, workflow) advances only when its own contract changes.
 

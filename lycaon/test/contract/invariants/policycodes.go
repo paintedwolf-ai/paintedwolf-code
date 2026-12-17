@@ -36,3 +36,4 @@ func (r *Run) policyCodeIDs() map[string]string {
 	return Part(r.Corpus, "policy-code-ids", func() (map[string]string, error) {
 		return policycodeid.Declared(r.GoFile(policyCodeGenerated).Syntax()), nil
 	})
+}

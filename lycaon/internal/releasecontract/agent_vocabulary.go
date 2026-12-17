@@ -103,7 +103,25 @@ func checkAgentVocabulary(ctx context.Context, release releaseSource, current re
 	if err != nil {
 		return err
 	}
-	if err := checkVocabulary("rejection code", oldCodes, newCodes, retired.Vocabularies["rejection_codes"], nil); err != nil {
+	retiredCodes, err := recordedRejectionCodes(current)
+	if err != nil {
+		return err
+	}
+	for id, successors := range retiredCodes {
+		if err := resolveContract("rejection code", id, successors.Contract, retired.ContentContracts); err != nil {
+			return err
+		}
+	}
+	releasedCodes, err := recordedRejectionCodes(release)
+	if err != nil {
+		return err
+	}
+	for id, successors := range releasedCodes {
+		if !reflect.DeepEqual(retiredCodes[id], successors) {
+			return fmt.Errorf("released retirement rejection code %s was removed", id)
+		}
+	}
+	if err := checkVocabulary("rejection code", oldCodes, newCodes, retiredCodes, nil); err != nil {
 		return err
 	}
 	if err := checkPolicyReceipts(ctx, release, current, oldCodes, newCodes); err != nil {
