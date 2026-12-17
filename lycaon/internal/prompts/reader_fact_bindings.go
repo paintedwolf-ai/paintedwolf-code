@@ -83,11 +83,11 @@ var validReaderSourceKinds = map[ReaderFactSourceKind]bool{
 	ReaderSourceSurface: true,
 }
 
-// ReaderFactSource identifies the compiled Go symbol and semantic kind that produces a Reader fact.
+// ReaderFactSource identifies the compiled Go symbol and semantic kind that
+// produces a Reader fact. Its meaning is the fact's declared states text.
 type ReaderFactSource struct {
-	Symbol      string
-	Kind        ReaderFactSourceKind
-	Description string
+	Symbol string
+	Kind   ReaderFactSourceKind
 }
 
 // Reader role vocabulary shared with OAR bindings.
