@@ -321,6 +321,7 @@ func keptAheadOfTurn(sources []sentLayoutSource, receipts []sentLayoutReceipt, a
 		switch modelcall.PromptSourceTier(src.Tier) {
 		case modelcall.PromptSourceTierTools, modelcall.PromptSourceTierTail, modelcall.PromptSourceTierProviderInserted:
 			continue
+		case modelcall.PromptSourceTierStanding:
 		case modelcall.PromptSourceTierHistory:
 			if adopted || namedAsCut(src, receipts) {
 				continue

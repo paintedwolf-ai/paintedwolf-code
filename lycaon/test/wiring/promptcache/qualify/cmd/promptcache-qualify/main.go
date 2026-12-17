@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,16 +42,16 @@ func main() {
 			os.Exit(2)
 		}
 	}
-	printReport(rep)
+	printReport(os.Stdout, rep)
 	if !rep.Passed {
 		os.Exit(1)
 	}
 }
 
-func printReport(rep qualify.Report) {
-	fmt.Println("CELL | BASE | CANDIDATE | RATIO | MAX WINDOW | FAILURES")
+func printReport(w io.Writer, rep qualify.Report) {
+	fmt.Fprintln(w, "CELL | BASE | CANDIDATE | RATIO | MAX WINDOW | FAILURES")
 	for _, c := range rep.Cells {
-		printCell(c)
+		printCell(w, c)
 	}
 	for _, d := range []struct {
 		name string
@@ -59,29 +60,29 @@ func printReport(rep qualify.Report) {
 		{"base", rep.BaseEfficiency}, {"base same-session", *rep.BaseEfficiency.SameSession}, {"base cross-session", *rep.BaseEfficiency.CrossSession},
 		{"candidate", rep.Efficiency}, {"candidate same-session", *rep.Efficiency.SameSession}, {"candidate cross-session", *rep.Efficiency.CrossSession},
 	} {
-		fmt.Printf("\n%s placement efficiency over %d steps: min %.4f p01 %.4f p05 %.4f p10 %.4f median %.4f min by route %v\n",
+		fmt.Fprintf(w, "\n%s placement efficiency over %d steps: min %.4f p01 %.4f p05 %.4f p10 %.4f median %.4f min by route %v\n",
 			d.name, d.d.Steps, d.d.Min, d.d.P01, d.d.P05, d.d.P10, d.d.Median, d.d.ByRoute)
 		for _, l := range d.d.Lowest {
-			fmt.Println("  " + l)
+			fmt.Fprintln(w, "  "+l)
 		}
 	}
-	fmt.Printf("\nsuite cost base %s candidate %s saving %s%% floor passed %v\n",
+	fmt.Fprintf(w, "\nsuite cost base %s candidate %s saving %s%% floor passed %v\n",
 		rep.BaseTotal, rep.CandidateTotal, rep.SavingsPercent, rep.SuiteFloorPassed)
 	for _, n := range rep.Negatives {
-		fmt.Printf("\nnegative %s rejected=%v\n", n.File, n.Rejected)
-		printCell(n.Cell)
+		fmt.Fprintf(w, "\nnegative %s rejected=%v\n", n.File, n.Rejected)
+		printCell(w, n.Cell)
 	}
-	fmt.Printf("\npassed=%v failures=%d\n", rep.Passed, len(rep.Failures))
+	fmt.Fprintf(w, "\npassed=%v failures=%d\n", rep.Passed, len(rep.Failures))
 	for _, f := range rep.Failures {
-		fmt.Printf("  [%s] %s\n", f.Check, f.Detail)
+		fmt.Fprintf(w, "  [%s] %s\n", f.Check, f.Detail)
 	}
 }
 
-func printCell(c qualify.CellReport) {
+func printCell(w io.Writer, c qualify.CellReport) {
 	var details []string
 	for _, f := range c.Failures {
 		details = append(details, f.Detail)
 	}
-	fmt.Printf("%s | %s | %s | %s | %.3f | %s\n",
+	fmt.Fprintf(w, "%s | %s | %s | %s | %.3f | %s\n",
 		c.Cell, c.BaseCost, c.CandidateCost, c.CostRatio, c.MaxWindowUse, strings.Join(details, "; "))
 }
