@@ -99,7 +99,7 @@ func TestProfileExactRulePrecedenceOverShippedSegments(t *testing.T) {
 		t.Fatal(err)
 	}
 	type rule struct{ name, model string }
-	spec := func(r rule) ([]string, []string, bool) { return []string{r.model}, nil, true }
+	spec := func(r rule) (ModelIDRuleSpec, bool) { return ModelIDRuleSpec{Models: []string{r.model}}, true }
 	match := func(ns providerkind.ModelIDNamespace, probe string, rules ...rule) string {
 		got, ok := MatchModelRuleFor(ns, probe, rules, spec)
 		if !ok {
