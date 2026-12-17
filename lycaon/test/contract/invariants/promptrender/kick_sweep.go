@@ -213,6 +213,15 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 		data["reason_text"] = promptloop.TurnCloseoutCause{Reason: promptloop.TurnCloseoutIterationCap}.Text()
 	}
 	if kick == "coordinator-citation-grounding" {
+		// This occurrence simulates a fresh command read. It does not
+		// constrain rejected tokens or records from earlier turns.
+		if data["fixture_command_read"] == true {
+			if !reader.Mints()["read"] || cr.auth.Reach.Status("command") != toolreach.Callable ||
+				!cr.auth.Reach.ProgramInvocation(ctx, "cat", "a.go") {
+				return nil
+			}
+			delete(data, "fixture_command_read")
+		}
 		// The closeout retry sets it from the request's reach.
 		data["can_recall"] = cr.auth.Reach.Status("recall") == toolreach.Callable
 	}
