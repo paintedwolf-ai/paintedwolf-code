@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
-	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"gopkg.in/yaml.v3"
 )
 
@@ -53,20 +52,9 @@ func NewWorkflowBinding(in WorkflowInject, workflowID, version string) (*Binding
 		HintCode: strings.TrimSpace(in.HintCode), Tier: "workflow",
 		workflowVersion: ver,
 	}
-	if b.IsInform() && b.Render == "" {
-		return nil, fmt.Errorf("inject on %s: inform requires render", on)
-	}
-	if !b.IsInform() && b.HintCode != "" {
-		return nil, fmt.Errorf("inject on %s: hint_code requires effect: inform", on)
-	}
-	parts, err := kick.ParsePartLayout(in.Parts)
-	if err != nil {
+	if err := b.setLayout(in.Parts); err != nil {
 		return nil, fmt.Errorf("inject on %s: %w", on, err)
 	}
-	if parts != kick.PartsInstruction && (!b.IsInform() || b.HintCode != "") {
-		return nil, fmt.Errorf("inject on %s: parts requires a template inform", on)
-	}
-	b.Parts = parts
 	if b.Selector.Workflow == nil || strings.TrimSpace(*b.Selector.Workflow) == "" {
 		b.Selector.Workflow = &wf
 	}

@@ -94,10 +94,12 @@ func TestCatalogKicksKeepInstructionAndWorkerDataApart(t *testing.T) {
 	}
 }
 
-func TestBindingPartsRequireATemplateInform(t *testing.T) {
+func TestBindingRejectsAnInvalidInformLayout(t *testing.T) {
 	for name, doc := range map[string]anchor.WorkflowInject{
-		"unknown layout": {On: "worker.task.finished", Effect: "inform", Render: "coordinator-worker-task-finished", Parts: "data_first"},
-		"hint target":    {On: "worker.task.finished", Effect: "inform", Render: "coordinator-worker-task-finished", HintCode: "SOME_HINT", Parts: "instruction_then_worker_data"},
+		"unknown layout":        {On: "worker.task.finished", Effect: "inform", Render: "coordinator-worker-task-finished", Parts: "data_first"},
+		"hint target":           {On: "worker.task.finished", Effect: "inform", Render: "coordinator-worker-task-finished", HintCode: "SOME_HINT", Parts: "instruction_then_worker_data"},
+		"inform without render": {On: "worker.task.finished", Effect: "inform"},
+		"hint without inform":   {On: "worker.task.finished", Effect: "warn", HintCode: "SOME_HINT"},
 	} {
 		if _, err := anchor.NewWorkflowBinding(doc, "wf", "1"); err == nil {
 			t.Fatalf("%s: binding accepted", name)
