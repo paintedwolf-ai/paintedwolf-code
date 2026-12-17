@@ -15,23 +15,18 @@ import (
 )
 
 // The records name is reserved before any label, current or retired, so no
-// root ever owns it and its key survives every capture of the session.
+// root ever owns it and its key survives every capture of the session. The
+// first capture already holds both kinds of label.
 func TestRecordsNameReservedBeforeRootLabels(t *testing.T) {
 	label := strings.TrimSuffix(workspace.RecordsName, ".db")
 	path := filepath.Join(t.TempDir(), "map.db")
-	r := roots()
-	empty := capture(t, path, r)
-	listed, err := empty.Visible(t.Context())
-	testutil.FailErr(t, "list without roots", err)
-	if len(listed) != 1 || !listed[0].Records() || listed[0].Name != workspace.RecordsName {
-		t.Fatalf("listing without roots %v", listed)
-	}
-	key := listed[0].Key
-	testutil.FailErr(t, "guard without roots", empty.Guard(t.Context(), []string{key}, func() error { return nil }))
-	r.Generation++
+	r := roots(root("upper", strings.ToUpper(label)), root("lower", label))
+	r.Generation = 1
 	r.Changes = []workspace.NameChange{{ID: "retired", Label: label, Detached: true, Generation: r.Generation}}
-	r.Roots = []workspace.Root{root("upper", strings.ToUpper(label)), root("lower", label)}
 	f := capture(t, path, r)
+	records, err := f.Lookup(workspace.RecordsName)
+	testutil.FailErr(t, "lookup records", err)
+	key := records.Key
 	for _, spelling := range []string{workspace.RecordsName, strings.ToUpper(workspace.RecordsName)} {
 		e, err := f.Lookup(spelling)
 		if err != nil || !e.Records() || e.Key != key || e.RootID() != "" {
@@ -46,6 +41,15 @@ func TestRecordsNameReservedBeforeRootLabels(t *testing.T) {
 			t.Fatalf("root %s no longer resolves: %+v %v", e.Name, found, err)
 		}
 	}
+	r.Generation++
+	r.Changes, r.Roots = nil, nil
+	empty := capture(t, path, r)
+	listed, err := empty.Visible(t.Context())
+	testutil.FailErr(t, "list without roots", err)
+	if len(listed) != 1 || !listed[0].Records() || listed[0].Name != workspace.RecordsName || listed[0].Key != key {
+		t.Fatalf("listing without roots %v", listed)
+	}
+	testutil.FailErr(t, "guard without roots", empty.Guard(t.Context(), []string{key}, func() error { return nil }))
 	r.Scope.Actor = "worker"
 	if other, err := capture(t, path, r).Lookup(workspace.RecordsName); err != nil || other.Key == key {
 		t.Fatalf("records key shared across actors: %+v %v", other, err)
