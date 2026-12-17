@@ -572,7 +572,7 @@ func runCoordinatorStandingBoundaryVariants(
 	if writes, _ := vars["spawn_write_agent_ids"].([]string); len(writes) != 0 {
 		sum.Violations = append(sum.Violations, "investigate delegation admitted write workers to a read-only roster")
 	}
-	if !strings.Contains(text, "Use `task()` for substantial research") ||
+	if !strings.Contains(text, "Use `task` for substantial research") ||
 		strings.Contains(text, "send related follow-up work to an idle worker") {
 		sum.Violations = append(sum.Violations, "investigate delegation did not preserve task guidance while omitting unavailable worker messaging")
 	}
