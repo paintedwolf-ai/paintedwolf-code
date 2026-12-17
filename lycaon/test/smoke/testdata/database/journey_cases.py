@@ -71,9 +71,15 @@ class DenFeed:
         return states
 
     def documents(self, document_id):
+        """Distinct consecutive (revision, dirty, base) states of one document."""
+        states = []
         with self.lock:
-            return [(e["data"]["revision"], e["data"]["dirty"], e["data"]["base_sha256"])
-                    for e in self.events if e["topic"] == "editor_document" and e["data"]["id"] == document_id]
+            for e in self.events:
+                if e["topic"] == "editor_document" and e["data"]["id"] == document_id:
+                    state = (e["data"]["revision"], e["data"]["dirty"], e["data"]["base_sha256"])
+                    if not states or states[-1] != state:
+                        states.append(state)
+        return states
 
     def close(self):
         self.stream.close()
@@ -115,8 +121,9 @@ def editor_add(script, client, den, session, url, root_id, path, before):
             and saved["base_sha256"] == sha256(after.encode()).hexdigest(), "editor save not published")
     functions(script, client, session, "Draft.db", "saved", ["Added", "Before"])
     seen = den.documents(document["id"])
-    require([(rev, dirty) for rev, dirty, _ in seen][-2:] == [(drafted["revision"], True), (saved["revision"], False)]
-            and seen[-1][2] == saved["base_sha256"], f"editor events {seen}")
+    require(seen == [(document["revision"], False, document["base_sha256"]),
+                     (drafted["revision"], True, document["base_sha256"]),
+                     (saved["revision"], False, saved["base_sha256"])], f"editor events {seen}")
     client.request(f"{documents}/{document['id']}/leave", dict(client_id=EDITOR))
     return after
 
@@ -145,6 +152,9 @@ def read_queue(script, client, session, operand, queue, unqueued):
 def promoted_under_write(script, client, den, session, url, databases, root_id, moved, draft):
     """Queue a promotion while a write turn is in flight, then crash after its registry commit.
 
+    The queued promotion stops the in-flight write with a typed refusal, so the
+    database generation is unchanged and the row never lands.
+
     The drafts folder is made read-only first, so cleanup after the commit
     cannot finish. The state left on disk and in the registry is the state a
     crash during cleanup leaves behind.
@@ -161,7 +171,7 @@ def promoted_under_write(script, client, den, session, url, databases, root_id, 
     try:
         write = """sqlite3 "$db/Draft.db" "INSERT INTO review_queue VALUES('Concurrent', 'check-concurrent'); SELECT 'written='||changes();" """
         before, = client.request(databases)["entries"]
-        script.command(client, session, write, "written=1", before_call=promote)
+        script.command(client, session, write, None, before_call=promote, refusal="COMMAND_DATABASE_STOPPED")
         require(queued["is_draft"] and queued["promotion"]["phase"] == "queued"
                 and not queued["promotion"]["last_error"], f"promotion was not deferred {queued.get('promotion')}")
         committed = await_state(lambda: client.request(url),
@@ -169,12 +179,14 @@ def promoted_under_write(script, client, den, session, url, databases, root_id, 
                                 "promotion commit")
         require(not committed["is_draft"] and [(r["id"], r["label"]) for r in committed["roots"]] == [(root_id, "Promoted")],
                 "committed roots")
-        written, = client.request(databases)["entries"]
-        require(written["root_id"] == root_id and written["name"] == "Promoted.db"
-                and written["generation"] == before["generation"] + 1, f"write generation {before} {written}")
+        refused, = client.request(databases)["entries"]
+        require(refused["root_id"] == root_id and refused["name"] == "Promoted.db"
+                and refused["generation"] == before["generation"], f"refused write generation {before} {refused}")
         require(draft.is_dir() and (moved / "origin.go").is_file(), "commit left no installed folder")
-        require(den.projects()[-1] == (False, "committed", True, ((root_id, "Promoted"),)),
-                f"Den promotion states {den.projects()}")
+        draft_root, promoted_root = ((root_id, "Draft"),), ((root_id, "Promoted"),)
+        require(den.projects() == [(True, "queued", False, draft_root), (True, "staged", False, draft_root),
+                                   (True, "installed", False, draft_root), (False, "committed", False, promoted_root),
+                                   (False, "committed", True, promoted_root)], f"Den promotion states {den.projects()}")
         crash(client)
     finally:
         drafts.chmod(mode)
@@ -192,8 +204,7 @@ def recovered(script, client, session, url, databases, root_id, moved, draft, pr
     require(not draft.exists() and not reservation.exists() and not stage.exists(), "promotion work area retained")
     row, = client.request(databases)["entries"]
     require(row["name"] == "Promoted.db" and row["root_id"] == root_id, "recovered listing")
-    read_queue(script, client, session, "Promoted.db",
-               "Added:check-added:1,Before:check-before:1,Concurrent:check-concurrent:0", "")
+    read_queue(script, client, session, "Promoted.db", "Added:check-added:1,Before:check-before:1", "")
     require(script.operands == {"$db/Promoted.db"}, f"next cue {sorted(script.operands)}")
     return row
 

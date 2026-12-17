@@ -83,7 +83,7 @@ class Script:
         return reply(request, delta, reason)
 
     def command(self, client, session, command, evidence, *, tool="command", expected_status=0, exact_row=False,
-                before_call=None):
+                before_call=None, refusal=None):
         self.before_call = before_call
         self.failure = None
         self.args = dict(command=command) if tool == "command" else dict(code=command)
@@ -152,6 +152,9 @@ class Script:
                     f"unexpected guest stdout {delivery.get('stdout')!r}")
         if evidence is None:
             require(status != 0 and result.get("outcome") in {"error", "rejected"}, "missing refusal")
+            # The settled refusal's code comes first in the host-stamped codes.
+            require(refusal is None or (result.get("codes") or [None])[0] == refusal,
+                    f"refusal codes={result.get('codes')} stop={receipt.get('stop_code')}")
         else:
             # A partial SQL query completes the tool invocation. Its process
             # status and diagnostics are what distinguish it from a true zero.
@@ -341,7 +344,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
             require(script.operands == {"$db/Promoted.db"}, f"next cue {sorted(script.operands)}")
             # Notes persist; the view follows the edit: Before retired, After unqueued.
             read_queue(script, client, session, "Promoted.db",
-                       "Added:check-added:1,Before:check-before:0,Concurrent:check-concurrent:0", "After")
+                       "Added:check-added:1,Before:check-before:0", "After")
             script.command(client, session, """sqlite3 "$db/Draft.db" "SELECT note FROM notes;" """, None)
             script.command(client, session, """sqlite3 -readonly "$db/Promoted.db" "INSERT INTO notes VALUES ('blocked');" """, None)
             if installed:
