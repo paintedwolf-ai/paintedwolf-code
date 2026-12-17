@@ -1143,16 +1143,16 @@ func sessionRepoFile(parts ...string) string {
 // roster.
 func sessionPrepareWorkerHistory(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
 	chat := s.fixture.session.ID
-	name, err := sessionOnce(s, "history-worker", func() (string, error) { return sessionRosterWorker(ctx, s, chat) })
+	workerID, err := sessionOnce(s, "history-worker", func() (string, error) { return sessionRosterWorker(ctx, s, chat) })
 	if err != nil {
 		return successInputs{}, err
 	}
-	return successInputs{query: map[string]string{"project_id": s.fixture.project.ID, "session_id": chat, "worker": name}}, nil
+	return successInputs{query: map[string]string{"project_id": s.fixture.project.ID, "session_id": chat, "worker": workerID}}, nil
 }
 
 // sessionRosterWorker puts a worker with two settled rounds, each with a
 // coordinator message, on the chat's roster, as a coordinator's spawn does,
-// and returns its name.
+// and returns its durable worker ID, which history resolves on the roster.
 func sessionRosterWorker(ctx context.Context, s *conformanceSweep, chat string) (string, error) {
 	parent, err := s.host.Store.Sessions.Get(ctx, chat)
 	if err != nil {
@@ -1163,9 +1163,8 @@ func sessionRosterWorker(ctx context.Context, s *conformanceSweep, chat string) 
 		return "", err
 	}
 	coordinator := workerrecords.Actor{SessionID: chat, Role: workerrecords.RoleCoordinator, PrincipalID: chat}
-	const name = "conformance-scout"
 	created, err := s.host.Workers.Records.CreateWorker(ctx, coordinator, workerrecords.Op{ID: uuid.NewString()}, workerrecords.WorkerSpec{
-		Name: name, AgentType: "implementer", ScopeMode: "read", Charter: wire.WorkerTaskCharter{Goal: "conformance"}, ChildSessionID: child.ID,
+		Name: "conformance-scout", AgentType: "implementer", ScopeMode: "read", Charter: wire.WorkerTaskCharter{Goal: "conformance"}, ChildSessionID: child.ID,
 	})
 	if err != nil {
 		return "", err
@@ -1194,7 +1193,7 @@ func sessionRosterWorker(ctx context.Context, s *conformanceSweep, chat string) 
 			return "", err
 		}
 	}
-	return name, nil
+	return created.WorkerID, nil
 }
 
 // sessionTurnState names why a chat may not have run a prompt: its status,
