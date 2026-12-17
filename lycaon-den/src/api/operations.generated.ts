@@ -486,6 +486,7 @@ export const API_OPERATIONS = {
   listMcpRecipes: { method: "GET", path: "/v1/mcp/recipes", query: [
     {"name":"project_id","type":"string"},
   ] },
+  listModelRuleWarnings: { method: "GET", path: "/v1/model-rule-warnings" },
   listProjectArtifacts: { method: "GET", path: "/v1/projects/{id}/artifacts", query: [
     {"name":"cursor","type":"string"},
     {"name":"limit","type":"integer","minimum":1,"maximum":500},
@@ -1083,6 +1084,7 @@ export type OperationPathParameters = {
   listMcpProviderTools: { provider_id: string | number; };
   listMcpProviders: Record<string, never>;
   listMcpRecipes: Record<string, never>;
+  listModelRuleWarnings: Record<string, never>;
   listProjectArtifacts: { id: string | number; };
   listProjectBackgroundProcesses: { id: string | number; };
   listProjectFindingIgnores: { id: string | number; };
