@@ -3,6 +3,7 @@ package project
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -138,16 +139,16 @@ func (f *promotionCrashFixture) restart(t *testing.T) {
 }
 
 func TestPromotionRestartsAfterCrashAtEveryDurableWrite(t *testing.T) {
-	for writes := 1; ; writes++ {
-		f, reg := newPromotionCrashFixture(t)
-		_, err := NewPromotionEngine(&crashingRegistry{Registry: reg, remaining: writes}, nil).Run(t.Context(), f.projectID)
-		if err != nil && !errors.Is(err, errPromotionCrash) {
-			t.Fatalf("after %d durable writes: %v", writes, err)
-		}
-		f.restart(t)
-		if err == nil {
-			return
-		}
+	for writes, crashed := 1, true; crashed; writes++ {
+		t.Run(fmt.Sprintf("after %d durable writes", writes), func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t)
+			_, err := NewPromotionEngine(&crashingRegistry{Registry: reg, remaining: writes}, nil).Run(t.Context(), f.projectID)
+			crashed = errors.Is(err, errPromotionCrash)
+			if err != nil && !crashed {
+				t.Fatalf("promotion failed before the crash: %v", err)
+			}
+			f.restart(t)
+		})
 	}
 }
 
