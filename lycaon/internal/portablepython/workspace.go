@@ -46,7 +46,7 @@ func (d Databases) operand(public string) string {
 	}
 	name := public[len(prefix)+1:]
 	for _, entry := range d.Order {
-		if workspace.SameName(entry, name) {
+		if workspace.Name(entry).Matches(name) {
 			return d.Roots[entry]
 		}
 	}
