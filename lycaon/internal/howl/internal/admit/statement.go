@@ -152,6 +152,9 @@ func (a Policy) Compile(c *sql.Conn, text string, tokens []string) (*Plan, error
 			}
 		}
 	}
+	if code, target, ok := a.recordTarget(tokens); ok {
+		return nil, &Refusal{Code: code, Records: true, Target: target}
+	}
 	var denied error
 	err := sqlconn.Access(c, func(raw sqlconn.Control) error {
 		if err := raw.RegisterAuthorizer(func(code sqlite.AuthorizerActionCode, x, y, db, origin string) sqlite.AuthorizerReturnCode {
@@ -340,6 +343,40 @@ func (p *Plan) read(o Object, y string) {
 		p.Reads[o] = map[string]bool{}
 	}
 	p.Reads[o][y] = true
+}
+
+// recordTarget reads the table named by ALTER TABLE or DROP TABLE. SQLite
+// refuses a column change on a virtual table before authorizing it, and a drop
+// from an attached peer first touches that peer's schema table, so the
+// statement grammar decides whether the target is a record relation.
+func (a Policy) recordTarget(tokens []string) (sqlite.AuthorizerActionCode, string, bool) {
+	if len(tokens) < 3 || Fold(tokens[1]) != "table" {
+		return 0, "", false
+	}
+	var code sqlite.AuthorizerActionCode
+	rest := tokens[2:]
+	switch Fold(tokens[0]) {
+	case "alter":
+		code = sqlite.AuthAlterTable
+	case "drop":
+		code = sqlite.AuthDropTable
+		if len(rest) > 2 && Fold(rest[0]) == "if" && Fold(rest[1]) == "exists" {
+			rest = rest[2:]
+		}
+	default:
+		return 0, "", false
+	}
+	if len(rest) > 2 && rest[1] == "." {
+		rest = rest[2:]
+	}
+	if len(rest) == 0 {
+		return 0, "", false
+	}
+	name := Identifier(rest[0])
+	if a.Objects[name].Kind != schema.Record {
+		return 0, "", false
+	}
+	return code, name, true
 }
 
 // recordWrite reports a refused change to a record relation, or a persistent

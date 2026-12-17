@@ -13,5 +13,6 @@ import (
 // relations or a recorded drop.
 func TestRecallResultIsAccountedByRecordRelations(t *testing.T) {
 	recordtest.AccountFields(t, []reflect.Type{reflect.TypeFor[recall.Result]()},
+		recordtest.Rows{reflect.TypeFor[recall.HistoryEntry](): recordrelations.Messages, reflect.TypeFor[recall.Hit](): recordrelations.Observations},
 		recordrelations.Messages, recordrelations.MessageParts, recordrelations.Observations, recordrelations.ObservationLines)
 }

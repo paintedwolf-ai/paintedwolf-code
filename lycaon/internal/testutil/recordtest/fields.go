@@ -14,18 +14,24 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
+// Rows binds a result struct type to the relation its values become rows of.
+// Only that relation's columns account for the type's fields by name.
+type Rows map[reflect.Type]recordrelations.Name
+
 // AccountFields checks that every field reachable from the result types is a
-// same-named column of the relations, or is mapped or dropped by one of their
-// catalog entries, and that every catalog field entry names a reachable field.
-// As a control, removing any entry for a field that is not a same-named column,
-// or adding one for a field the types do not have, must each be reported.
-func AccountFields(t testing.TB, results []reflect.Type, relations ...recordrelations.Name) {
+// same-named column of the relation its declaring type is bound to, or is
+// mapped or dropped by an entry of one of the relations, and that every entry
+// names a reachable field and maps only to a column of its own relation. As a
+// control, removing any entry for a field its own relation does not name,
+// including one a sibling relation names, or adding an entry for a field the
+// types do not have, must each be reported.
+func AccountFields(t testing.TB, results []reflect.Type, rows Rows, relations ...recordrelations.Name) {
 	t.Helper()
 	catalog, err := recordrelations.Load()
 	if err != nil {
 		t.Fatalf("load record catalog: %v", err)
 	}
-	columns := map[string]bool{}
+	columns := map[recordrelations.Name]map[string]bool{}
 	entries := map[string]recordrelations.Field{}
 	for _, name := range relations {
 		entry, ok := catalog.Relations[name]
@@ -33,44 +39,70 @@ func AccountFields(t testing.TB, results []reflect.Type, relations ...recordrela
 		if !ok || !compiled {
 			t.Fatalf("record relation %s is not in the catalog", name)
 		}
-		if entry.ResultUntypedUntil != "" {
-			t.Fatalf("record relation %s is marked untyped until %s but has a typed reader", name, entry.ResultUntypedUntil)
+		if entry.ResultUntypedUntil != "" || entry.Reader != "" {
+			t.Fatalf("record relation %s is marked as having no typed reader", name)
 		}
+		columns[name] = map[string]bool{}
 		for _, c := range slices.Concat(rel.Columns, rel.Arguments) {
-			columns[c] = true
+			columns[name][c] = true
 		}
 		for _, f := range entry.Fields {
+			if _, twice := entries[f.Field]; twice {
+				t.Errorf("%s is accounted by more than one relation", f.Field)
+			}
+			if f.Column != "" && !columns[name][f.Column] {
+				t.Errorf("%s maps to %s, which is not a column of %s", f.Field, f.Column, name)
+			}
 			entries[f.Field] = f
 		}
 	}
-	if problems := unaccounted(results, columns, entries); len(problems) > 0 {
+	own := map[reflect.Type]map[string]bool{}
+	for typ, name := range rows {
+		if columns[name] == nil {
+			t.Fatalf("%s is bound to %s, which is not among %v", typ, name, relations)
+		}
+		own[typ] = columns[name]
+	}
+	if problems := unaccounted(results, own, entries); len(problems) > 0 {
 		t.Fatalf("result fields not accounted by %v:\n%s", relations, strings.Join(problems, "\n"))
 	}
 	controls := 0
 	for _, key := range slices.Sorted(maps.Keys(entries)) {
-		if columns[key[strings.LastIndexByte(key, '.')+1:]] {
-			continue // The entry overrides a same-named column.
+		if overrides(key, own) {
+			continue
 		}
 		controls++
 		without := maps.Clone(entries)
 		delete(without, key)
-		if len(unaccounted(results, columns, without)) == 0 {
+		if len(unaccounted(results, own, without)) == 0 {
 			t.Errorf("control: removing the entry for %s is not reported", key)
 		}
 	}
 	if controls == 0 {
-		t.Error("control: no entry accounts for a field that is not a same-named column")
+		t.Error("control: no entry accounts for a field its own relation does not name")
 	}
 	stale := maps.Clone(entries)
 	stale["recordtest.absent.field"] = recordrelations.Field{Field: "recordtest.absent.field", Drop: recordrelations.DropUnhomed}
-	if len(unaccounted(results, columns, stale)) == 0 {
+	if len(unaccounted(results, own, stale)) == 0 {
 		t.Error("control: an entry for an absent field is not reported")
 	}
 }
 
+// overrides reports an entry for a field that its declaring type's own
+// relation already names, so removing the entry leaves the field accounted.
+func overrides(key string, own map[reflect.Type]map[string]bool) bool {
+	cut := strings.LastIndexByte(key, '.')
+	for typ, columns := range own {
+		if typ.String() == key[:cut] && columns[key[cut+1:]] {
+			return true
+		}
+	}
+	return false
+}
+
 // unaccounted walks each named struct type once. A field is keyed by its
 // declaring type and JSON name; a drop accounts for everything below it.
-func unaccounted(results []reflect.Type, columns map[string]bool, entries map[string]recordrelations.Field) []string {
+func unaccounted(results []reflect.Type, own map[reflect.Type]map[string]bool, entries map[string]recordrelations.Field) []string {
 	var problems []string
 	used := map[string]bool{}
 	visited := map[reflect.Type]bool{}
@@ -97,7 +129,7 @@ func unaccounted(results []reflect.Type, columns map[string]bool, entries map[st
 			switch {
 			case accounted && entry.Drop != "":
 				continue
-			case !accounted && !columns[name]:
+			case !accounted && !own[typ][name]:
 				problems = append(problems, key)
 			}
 			walk(field.Type)

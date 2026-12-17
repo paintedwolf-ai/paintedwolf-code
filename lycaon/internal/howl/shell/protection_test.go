@@ -48,20 +48,23 @@ func TestProtectedManifest(t *testing.T) {
 		deny("CREATE INDEX " + name + " ON user_data(calls)")
 		switch o.Kind {
 		case schema.Record:
-			// A record relation refuses every change the authorizer sees with
-			// its own kind. Dropping one from the read-only peer first changes
-			// that peer's schema table, which the peer refuses as read-only.
+			// Every write form ends in the records code, including column
+			// changes SQLite refuses before authorizing and drops from the
+			// read-only peer.
 			for _, db := range []string{"", "main.", "other."} {
 				target := db + name
-				for _, q := range []string{"DROP TABLE " + target, "ALTER TABLE " + target + " RENAME TO renamed_record", "DELETE FROM " + target, "INSERT INTO " + target + " DEFAULT VALUES", "UPDATE " + target + " SET " + o.Columns[0].Name + " = NULL"} {
+				for _, q := range []string{
+					"DROP TABLE " + target, "DROP TABLE IF EXISTS " + target,
+					"ALTER TABLE " + target + " RENAME TO renamed_record",
+					"ALTER TABLE " + target + " ADD COLUMN extra",
+					"ALTER TABLE " + target + " DROP COLUMN " + o.Columns[0].Name,
+					"DELETE FROM " + target, "INSERT INTO " + target + " DEFAULT VALUES",
+					"UPDATE " + target + " SET " + o.Columns[0].Name + " = NULL",
+				} {
 					deny(q)
-					want := RecordsReadOnly
-					if db == "other." && strings.HasPrefix(q, "DROP") {
-						want = ReadOnly
-					}
 					s.statements = 0
-					if err := s.script(t.Context(), strings.NewReader(q)); Kind(err) != want {
-						t.Errorf("%q ended in %s, want %s", q, Kind(err), want)
+					if err := s.script(t.Context(), strings.NewReader(q)); Kind(err) != RecordsReadOnly {
+						t.Errorf("%q ended in %s, want %s", q, Kind(err), RecordsReadOnly)
 					}
 				}
 			}

@@ -75,7 +75,7 @@ type Require struct {
 }
 
 // Field accounts for one field of a reader's typed result that is not a
-// same-named column. Field is the Go type and the JSON name, as in
+// same-named column of the relation its declaring type becomes rows of. Field is the Go type and the JSON name, as in
 // recall.Hit.observed_at. A column mapping still accounts for the fields
 // below it; a drop accounts for the whole field.
 type Field struct {
@@ -120,6 +120,12 @@ const (
 
 var untypedUntil = []Card{SD10, SD11}
 
+// Reader marks a relation that no current tool reads.
+type Reader string
+
+// ReaderNone is the only reader marker.
+const ReaderNone Reader = "none"
+
 // Entry is one catalog entry as authored.
 type Entry struct {
 	Database     Database     `yaml:"database"`
@@ -134,6 +140,9 @@ type Entry struct {
 	// ResultUntypedUntil marks a relation whose reader builds its result from
 	// maps, so no field can be accounted until that card types it.
 	ResultUntypedUntil Card `yaml:"result_untyped_until,omitempty"`
+	// Reader is none for a relation that no current tool reads. Every entry
+	// states exactly one of fields, result_untyped_until or reader none.
+	Reader Reader `yaml:"reader,omitempty"`
 }
 
 // Catalog is the authored relation catalog.
@@ -222,8 +231,14 @@ func (e Entry) validate() error {
 			return errors.New("a required column needs a value source with an order")
 		}
 	}
-	if e.ResultUntypedUntil != "" && (len(e.Fields) > 0 || !slices.Contains(untypedUntil, e.ResultUntypedUntil)) {
-		return fmt.Errorf("result_untyped_until %q names no card that types the reader, or comes with fields", e.ResultUntypedUntil)
+	if e.Reader != "" && e.Reader != ReaderNone {
+		return fmt.Errorf("unknown reader %q", e.Reader)
+	}
+	if e.ResultUntypedUntil != "" && !slices.Contains(untypedUntil, e.ResultUntypedUntil) {
+		return fmt.Errorf("result_untyped_until %q names no card that types the reader", e.ResultUntypedUntil)
+	}
+	if states := btoi(len(e.Fields) > 0) + btoi(e.ResultUntypedUntil != "") + btoi(e.Reader != ""); states != 1 {
+		return errors.New("state exactly one of fields, result_untyped_until or reader none")
 	}
 	seen := map[string]bool{}
 	for _, f := range e.Fields {
@@ -239,4 +254,11 @@ func (e Entry) validate() error {
 		seen[f.Field] = true
 	}
 	return nil
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
