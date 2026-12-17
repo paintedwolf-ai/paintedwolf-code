@@ -2,6 +2,7 @@ package promptcache
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -124,8 +125,9 @@ WHERE j.parent_session_id = ?`, parent).Scan(&first, &second, &child)
 	check := func(name string, rows, valid int) {
 		t.Helper()
 		want := presentationMismatch{committed: count, rows: rows, valid: valid, expected: count}
-		if got := verifyFanoutPresentations(ctx, tx, parent, count); got != want {
-			t.Fatalf("%s: got %v, want %v", name, got, want)
+		var got presentationMismatch
+		if err := verifyFanoutPresentations(ctx, tx, parent, count); !errors.As(err, &got) || got != want {
+			t.Fatalf("%s: got %v, want %v", name, err, want)
 		}
 		t.Logf("rejected %s: %v", name, want)
 	}
