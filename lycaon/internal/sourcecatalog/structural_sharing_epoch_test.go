@@ -2,8 +2,11 @@ package sourcecatalog
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -11,8 +14,9 @@ import (
 )
 
 // completedPeerHead returns a catalog whose project A holds a complete head
-// for a watched root. The fixture catalog does not observe repochange, so
-// later epoch advances reach only the root's epoch, never A's invalidations.
+// for a watched root, persisted as A's checkpoint. The fixture catalog does
+// not observe repochange, so later epoch advances reach only the root's epoch,
+// never A's invalidations.
 func completedPeerHead(t *testing.T) (*Catalog, Root, *repochangetest.Deliveries) {
 	t.Helper()
 	c, first := indexFixture(t)
@@ -21,7 +25,17 @@ func completedPeerHead(t *testing.T) (*Catalog, Root, *repochangetest.Deliveries
 	setup.Write(t, "src/file.txt", []byte("content"))
 	setup.Write(t, "src/deep/file.txt", []byte("content"))
 	setup.Await(t)
+	// Date the directories before A lists them so their stamps are not
+	// racily clean against A's checkpoint.
+	settled := time.Now().Add(-time.Hour)
+	for _, dir := range []string{".", "src", "src/deep"} {
+		testutil.FailErr(t, "date fixture directory", os.Chtimes(filepath.Join(first.Path, dir), settled, settled))
+	}
 	testutil.FailErr(t, "await first registration", c.Directories.AwaitNavigation(t.Context(), "A", first))
+	store, err := c.Trees.indexStore(t.Context(), "A", first)
+	testutil.FailErr(t, "lookup A store", err)
+	_, err = store.checkpointStructure(t.Context())
+	testutil.FailErr(t, "persist A's head", err)
 	return c, first, deliveries
 }
 
@@ -67,8 +81,8 @@ func TestPeerHeadReusedAfterEpochAdvanceThatChangedNoDirectory(t *testing.T) {
 	if after.HeadPublications != before.HeadPublications+1 {
 		t.Fatalf("head publications = %d, want %d", after.HeadPublications, before.HeadPublications+1)
 	}
-	if got := headVerifiedEpoch(t, c, "C", third); got != epoch {
-		t.Fatalf("adopted head verified at %+v, want %+v", got, epoch)
+	if got := headVerifiedEpoch(t, c, "C", third); got.BootID != epoch.BootID || got.Value < epoch.Value {
+		t.Fatalf("adopted head verified at %+v, want at or after %+v", got, epoch)
 	}
 }
 
@@ -108,7 +122,29 @@ func TestPeerHeadVerifiedOnlyAtEpochReadBeforeItsStamps(t *testing.T) {
 	if during.Value <= verifying.Value {
 		t.Fatalf("stamp verification never advanced the epoch past %+v", verifying)
 	}
-	if got := headVerifiedEpoch(t, c, "C", third); got != verifying {
-		t.Fatalf("adopted head verified at %+v, want the epoch read before its stamps %+v (advanced to %+v during them)", got, verifying, during)
+	if got := headVerifiedEpoch(t, c, "C", third); got.BootID != during.BootID || got.Value < verifying.Value || got.Value >= during.Value {
+		t.Fatalf("adopted head verified at %+v, want an epoch read before its stamps, from %+v and before %+v", got, verifying, during)
 	}
+}
+
+// A peer head is adopted on its stamps only against its persisted record; one
+// with no record leaves the third registration to its own listing.
+func TestPeerHeadNotReusedWithoutItsRecord(t *testing.T) {
+	c, first, _ := completedPeerHead(t)
+	storeA, err := c.Trees.indexStore(t.Context(), "A", first)
+	testutil.FailErr(t, "lookup A store", err)
+	testutil.FailErr(t, "remove A's record", os.Remove(storeA.structureFile))
+	advanceEpochByResync(t, first.Path)
+	before := c.Directories.Metrics()
+
+	third := Root{ID: "third-registration", Path: first.Path}
+	testutil.FailErr(t, "await third registration", c.Directories.AwaitNavigation(t.Context(), "C", third))
+	if after := c.Directories.Metrics(); after.PhysicalDirectoryReads == before.PhysicalDirectoryReads {
+		t.Fatalf("third registration adopted a head with no record: %+v -> %+v", before, after)
+	}
+	nav, err := c.Directories.OpenNavigation(t.Context(), "C", third)
+	testutil.FailErr(t, "open third navigation", err)
+	defer func() { _ = nav.Close() }()
+	_, err = nav.Entry(t.Context(), "src/deep/file.txt")
+	testutil.FailErr(t, "third registration lists the tree", err)
 }

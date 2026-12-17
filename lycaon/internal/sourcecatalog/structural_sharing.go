@@ -3,7 +3,9 @@ package sourcecatalog
 import (
 	"context"
 	"fmt"
+	"os"
 	"sync/atomic"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pagedview"
@@ -183,7 +185,7 @@ func (s *indexStore) adoptPeerCompletedStructure(ctx context.Context, expected i
 		epochVerified := rootDir.observation.Epoch == currentEpoch || (currentEpoch != (repochange.Epoch{}) && candidate.verifiedEpoch == currentEpoch)
 		if err != nil || !found || !rootDir.observation.Complete || rootDir.observation.Failure != "" ||
 			rootDir.observation.Invalidation < peerFullMark || !repochange.DirWatched(s.root.Path, ".") ||
-			(!epochVerified && !s.reverifyPeerStructure(ctx, candidate)) {
+			(!epochVerified && !s.reverifyPeerStructure(ctx, peer, candidate)) {
 			candidate.close()
 			continue
 		}
@@ -200,10 +202,16 @@ func (s *indexStore) adoptPeerCompletedStructure(ctx context.Context, expected i
 }
 
 // reverifyPeerStructure vouches for a peer head observed before the current
-// epoch as restoreStructure vouches for a checkpoint: every directory stamp
-// must still hold. The epoch is read before the stats, so an advance during
-// them leaves the head verified only at the earlier epoch.
-func (s *indexStore) reverifyPeerStructure(ctx context.Context, candidate *structuralGeneration) bool {
+// epoch as restoreStructure vouches for a checkpoint: the head must have a
+// persisted record, which supplies the racily-clean reference, and every
+// directory stamp must still hold. The epoch is read before the stats, so an
+// advance during them leaves the head verified only at the earlier epoch.
+func (s *indexStore) reverifyPeerStructure(ctx context.Context, peer *indexStore, candidate *structuralGeneration) bool {
+	recorded, ok := peer.recordedHead(ctx, candidate)
+	if !ok {
+		return false
+	}
+	candidate.recorded = recorded
 	verifyEpoch := repochange.CurrentEpoch(s.root.Path)
 	if verifyEpoch == (repochange.Epoch{}) {
 		return false
@@ -214,6 +222,24 @@ func (s *indexStore) reverifyPeerStructure(ctx context.Context, candidate *struc
 	}
 	candidate.verifiedEpoch = verifyEpoch
 	return true
+}
+
+// recordedHead returns the modification time of the checkpoint holding head's
+// content, or false while no checkpoint holds it. The time is read before the
+// match, so a record replaced in between can only make it earlier.
+func (s *indexStore) recordedHead(ctx context.Context, head *structuralGeneration) (time.Time, bool) {
+	info, err := os.Stat(s.structureFile)
+	if err != nil || !info.Mode().IsRegular() {
+		return time.Time{}, false
+	}
+	fingerprint, err := structuralCheckpointFingerprint(ctx, head)
+	if err != nil {
+		return time.Time{}, false
+	}
+	s.checkpoint.mu.Lock()
+	held := s.checkpoint.hasFingerprint && s.checkpoint.fingerprint == fingerprint
+	s.checkpoint.mu.Unlock()
+	return info.ModTime(), held
 }
 
 func (s *indexStore) installAdoptedStructure(ctx context.Context, next *structuralGeneration, expected int64, baselineMark uint64, policy walkPolicy) (bool, error) {
