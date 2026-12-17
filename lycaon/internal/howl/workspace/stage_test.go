@@ -113,6 +113,7 @@ func (fx *stageFixture) stage(ctx context.Context) *Stage {
 	fx.t.Helper()
 	st, err := fx.broker.Stage(ctx, fx.operand)
 	testutil.FailErr(fx.t, "stage", err)
+	fx.t.Cleanup(func() { _ = st.Close() })
 	return st.(*Stage)
 }
 
@@ -276,7 +277,7 @@ func TestStagedWritesMatchTheCommandAndLeaveTheCommittedImage(t *testing.T) {
 				st := fx.stage(t.Context())
 				r := fx.connect(t.Context(), st)
 				mustRun(t, r, q)
-				testutil.FailErr(t, "close", r.Close())
+				closeReader(t, r)
 				staged := dump(t, st.path, true)
 				changes, err := st.Changes()
 				testutil.FailErr(t, "changes", err)
@@ -360,19 +361,19 @@ func TestStagedConnectionReadsItsOwnWrites(t *testing.T) {
 		"INSERT INTO rename_requests VALUES('s','d','n')": shell.Unsupported,
 	} {
 		if _, err := run(r, q); shell.Kind(err) != kind {
-			t.Errorf("%q: %v, want %s", q, err, kind)
+			t.Errorf("%q: %s, want %s", q, chain(err), kind)
 		}
 	}
 	mustRun(t, r, "BEGIN")
 	mustRun(t, r, "INSERT INTO log VALUES(8,'uncommitted')")
-	testutil.FailErr(t, "close with open transaction", r.Close())
+	closeReader(t, r)
 	r = fx.connect(t.Context(), st)
 	count(5)
 	if _, err := run(r, "SELECT * FROM scratch"); err == nil {
 		t.Fatal("TEMP outlived its connection")
 	}
 	mustRun(t, r, "DELETE FROM log WHERE n=3")
-	testutil.FailErr(t, "close", r.Close())
+	closeReader(t, r)
 	staged := dump(t, st.path, true)
 	changes, err := st.Changes()
 	testutil.FailErr(t, "changes", err)
@@ -400,12 +401,12 @@ func TestKeylessTableChangesAreRecorded(t *testing.T) {
 	r := fx.connect(t.Context(), st)
 	mustRun(t, r, create)
 	mustRun(t, r, "INSERT INTO frame VALUES(0,'x',1.5),(1,'y',2.5)")
-	testutil.FailErr(t, "close", r.Close())
+	closeReader(t, r)
 	r = fx.connect(t.Context(), st)
 	mustRun(t, r, "INSERT INTO frame VALUES(2,'z',3.5)")
 	mustRun(t, r, "UPDATE frame SET b=b*2 WHERE a='y'")
 	mustRun(t, r, "DELETE FROM frame WHERE a='x'")
-	testutil.FailErr(t, "close", r.Close())
+	closeReader(t, r)
 	staged := dump(t, st.path, true)
 	changes, err := st.Changes()
 	testutil.FailErr(t, "changes", err)
@@ -465,7 +466,7 @@ func TestStagedGrowthIsChargedAtTheStatement(t *testing.T) {
 	if rows := mustRun(t, r, "SELECT count(*), sum(length(b)) FROM blobs"); rows[0][0] != int64(2) || rows[0][1] != int64(8192) {
 		t.Fatalf("refused statements left rows: %v", rows)
 	}
-	testutil.FailErr(t, "close", r.Close())
+	closeReader(t, r)
 	if fx.d.usage.stagedTotal <= 0 {
 		t.Fatal("staged growth not charged")
 	}
@@ -577,4 +578,38 @@ func TestDirectoryOpenSweepsOnlyUnheldStages(t *testing.T) {
 		t.Fatalf("held staged image removed: %v", err)
 	}
 	testutil.FailErr(t, "discard", held.Close())
+}
+
+func closeReader(t *testing.T, r *shell.Reader) {
+	t.Helper()
+	if err := r.Close(); err != nil {
+		t.Fatalf("close reader: %s", chain(err))
+	}
+}
+
+// chain renders every cause, since shell errors print only their kind.
+func chain(err error) string {
+	if err == nil {
+		return "<nil>"
+	}
+	var parts []string
+	var walk func(error)
+	walk = func(e error) {
+		switch u := e.(type) {
+		case interface{ Unwrap() []error }:
+			for _, c := range u.Unwrap() {
+				walk(c)
+			}
+		case interface{ Unwrap() error }:
+			if c := u.Unwrap(); c != nil {
+				walk(c)
+				return
+			}
+			parts = append(parts, e.Error())
+		default:
+			parts = append(parts, fmt.Sprintf("%T: %v", e, e))
+		}
+	}
+	walk(err)
+	return strings.Join(parts, "; ")
 }
