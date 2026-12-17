@@ -55,11 +55,6 @@ func WithLease(ctx context.Context, id string, delivery *Handoff) context.Contex
 	return context.WithValue(ctx, leaseKey{}, leaseWitness{id, delivery})
 }
 
-func CurrentLeaseID(ctx context.Context) string {
-	w, _ := ctx.Value(leaseKey{}).(leaseWitness)
-	return w.id
-}
-
 // IndependentWork starts a separate wake or submission on the same host.
 func IndependentWork(ctx context.Context) context.Context {
 	ctx = context.WithValue(ctx, actionKey{}, (*Action)(nil))

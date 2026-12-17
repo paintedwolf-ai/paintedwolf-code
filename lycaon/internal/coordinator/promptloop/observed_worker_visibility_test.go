@@ -109,7 +109,8 @@ func TestObservePromptStampsActualRequestWorkerJobIDsAfterFit(t *testing.T) {
 			},
 		}
 		sess := &api.Session{ID: "session-1", ProjectID: "project-1"}
-		leaseCtx := actionoutcome.WithLease(t.Context(), "lease-1", &actionoutcome.Handoff{})
+		var records actionoutcome.Sessions
+		leaseCtx := openWaitResumeTurn(t.Context(), records.For(sess.ID).Turns, sess.ID, "lease-1")
 		if _, _, err := loop.Model.runAssistantStreamTurn(leaseCtx, sess.ID, sess, history, st, "implement", 0, 3, true); err != nil {
 			t.Fatalf("runAssistantStreamTurn: %v", err)
 		}
@@ -155,7 +156,8 @@ func TestObservePromptStampsActualRequestWorkerJobIDsAfterFit(t *testing.T) {
 			},
 		}
 		sess := &api.Session{ID: "session-1", ProjectID: "project-1"}
-		leaseCtx := actionoutcome.WithLease(t.Context(), "lease-1", &actionoutcome.Handoff{})
+		var records actionoutcome.Sessions
+		leaseCtx := openWaitResumeTurn(t.Context(), records.For(sess.ID).Turns, sess.ID, "lease-1")
 		if _, _, err := loop.Model.runAssistantStreamTurn(leaseCtx, sess.ID, sess, rawHistory, st, "implement", 0, 3, true); err != nil {
 			t.Fatalf("runAssistantStreamTurn: %v", err)
 		}
@@ -208,7 +210,8 @@ func TestObservePromptStampsActualRequestWorkerJobIDsAfterRetryAndNonWait(t *tes
 			},
 		}
 		sess := &api.Session{ID: "session-1", ProjectID: "project-1"}
-		leaseCtx := actionoutcome.WithLease(t.Context(), "lease-1", &actionoutcome.Handoff{})
+		var records actionoutcome.Sessions
+		leaseCtx := openWaitResumeTurn(t.Context(), records.For(sess.ID).Turns, sess.ID, "lease-1")
 		if _, _, err := loop.Model.runAssistantStreamTurn(leaseCtx, sess.ID, sess, initialHistory, st, "implement", 0, 3, true); err != nil {
 			t.Fatalf("runAssistantStreamTurn: %v", err)
 		}

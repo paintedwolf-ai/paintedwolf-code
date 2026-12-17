@@ -215,7 +215,7 @@ func (l *turnProjection) settleAssistantStreamTurn(
 			}
 		}
 		committed, settleErr := l.Deps.SettleModelOutput(ctx, store.ModelOutput{
-			WorkerClaims: st.coordinatorFrame.WorkerClaims, WorkerNotices: st.coordinatorFrame.WorkerNotices, WorkerResults: st.coordinatorFrame.ObservedWorkerResults, ResumeLease: actionoutcome.CurrentLeaseID(ctx),
+			WorkerClaims: st.coordinatorFrame.WorkerClaims, WorkerNotices: st.coordinatorFrame.WorkerNotices, WorkerResults: st.coordinatorFrame.ObservedWorkerResults, ResumeLease: actionoutcome.CurrentTurn(ctx).LeaseID(),
 			ID: outputID, TurnAttemptID: st.attemptID, SessionID: sessionID,
 			Iteration: iteration, MessageID: assistantMsg.ID,
 			ProviderID: completion.ProviderID, Model: completion.Model, Scripted: completion.Scripted,
@@ -469,7 +469,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	if st != nil {
 		st.output.recoveryAdmitted = false
-		if lease := actionoutcome.CurrentLeaseID(ctx); lease != "" && st.observePrompt != nil && l.Context.Deps.BatchSnapshot != nil {
+		if lease := actionoutcome.CurrentTurn(ctx).LeaseID(); lease != "" && st.observePrompt != nil && l.Context.Deps.BatchSnapshot != nil {
 			st.coordinatorFrame.BatchWakeCount, st.coordinatorFrame.WorkerClaims = l.Context.Deps.BatchSnapshot(sessionID, lease)
 		}
 	}
@@ -534,7 +534,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	if st != nil {
 		st.coordinatorFrame.WorkerNotices = workercompletion.CurrentWorkerNotices(req.Messages)
 	}
-	if st != nil && st.observePrompt != nil && actionoutcome.CurrentLeaseID(ctx) != "" {
+	if st != nil && st.observePrompt != nil && actionoutcome.CurrentTurn(ctx).LeaseID() != "" {
 		st.coordinatorFrame.ObservedWorkerResults = workercompletion.CompleteActionableResults(req.Messages)
 	}
 	if proseFinish {
