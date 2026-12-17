@@ -10,6 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/mcp/bindings"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -97,6 +99,7 @@ func (b *serveBuilder) wireOARBlockPlane() error {
 	bp := &toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: renderer}
 	b.execution.Host.Executor.Rejections.SetBlockPlane(bp)
 	b.sessions.Manager.SetOARPipeline(pipeline, renderer)
+	b.sessions.Manager.ToolPolicy.SetSourceNav(sourcenav.NewService(sourcecatalog.Process().Captures, nil, nil))
 
 	pipeline.SetMCPBindingsFor(func(ctx context.Context, sessionID string) []bindings.Binding {
 		view := mgr.Catalog.ViewForSessionID(ctx, sessionID)

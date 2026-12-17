@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostctx"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -109,6 +110,9 @@ func (l *PromptLoop) runPreparedPromptLoop(ctx context.Context, in PromptRunInpu
 	sess, id := setup.sess, setup.sessionID
 	profileID, userPrompt := setup.profileID, setup.userPrompt
 	st := setup.state
+	if st.turnID != "" {
+		ctx = guidance.WithTurnID(ctx, st.turnID)
+	}
 	surfaceID := setup.surfaceID
 	maxIter, completed := setup.maxIter, setup.completed
 	var closeoutNudgeSent bool

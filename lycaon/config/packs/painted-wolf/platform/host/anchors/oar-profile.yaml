@@ -1774,3 +1774,9 @@ host_facts:
  - name: paintedwolf.direct_work_returns
    type: bool
    observation: True when the coordinator flow table selects a surface admitting product writes once all workers finish and all results settle.
+ - name: paintedwolf.source_nav_policy
+   type: string
+   observation: Winning CT04 source navigation policy name for the current post-invoke tool result, or empty when none applies.
+ - name: paintedwolf.source_nav_summary
+   type: string
+   observation: Screened, UTF-8 byte-bounded (at most 240 bytes) navigation summary for the winning CT04 policy.

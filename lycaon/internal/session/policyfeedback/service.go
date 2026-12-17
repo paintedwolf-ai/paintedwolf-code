@@ -12,8 +12,9 @@ import (
 )
 
 type Service struct {
-	renderer *oar.Renderer
-	Rejects  *guidance.ToolRejectFormatter
+	renderer  *oar.Renderer
+	Rejects   *guidance.ToolRejectFormatter
+	retention AdvisoryRetentionDeps
 }
 
 func New() *Service                                   { return &Service{} }
@@ -99,6 +100,22 @@ func (m *Service) DeliverPostToolResult(ctx context.Context, anchor, output stri
 	}
 	if err != nil || banner == nil || strings.TrimSpace(banner.Body) == "" {
 		return output, facts
+	}
+	if guidance.IsOptionalPostInvokeWarn(anchor, string(decision.Effect), decision.Category, decision.Code) {
+		meta := guidance.AdvisoryDeliveryMetaFromContext(ctx)
+		needsSep := output != ""
+		bounded := m.boundOptionalPostInvokeWarn(ctx, decision, banner.Body, needsSep, meta)
+		nextFacts := facts.WithFeedback(decision.Code, bounded.details, bounded.subject)
+		if bounded.hasOrig {
+			nextFacts = nextFacts.WithReplacedFeedback(decision.Code, bounded.origSubject)
+		}
+		if bounded.omitted || strings.TrimSpace(bounded.text) == "" {
+			return output, nextFacts
+		}
+		if needsSep {
+			return output + "\n" + bounded.text, nextFacts.WithRendered(decision.Code)
+		}
+		return bounded.text, nextFacts.WithRendered(decision.Code)
 	}
 	return output + "\n" + banner.Body, facts.WithFeedback(decision.Code, Details(decision.Rule, decision.Data), Subject("", decision.Data)).WithRendered(decision.Code)
 }
