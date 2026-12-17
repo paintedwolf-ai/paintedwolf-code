@@ -1,0 +1,180 @@
+package portablepython_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+type stagedRegistry struct {
+	sync.Mutex
+	inv workspace.Inventory
+}
+
+func (r *stagedRegistry) WithInventory(_ context.Context, fn func(workspace.Inventory) error) error {
+	r.Lock()
+	defer r.Unlock()
+	return fn(r.inv)
+}
+
+type closeFunc func() error
+
+func (c closeFunc) Close() error { return c() }
+
+// stagedDatabase is one session database root behind the real directory,
+// with its committed image path for byte comparison.
+type stagedDatabase struct {
+	databases portablepython.Databases
+	committed string
+	private   string
+}
+
+func newStagedDatabase(t *testing.T, writable bool, seed string) stagedDatabase {
+	t.Helper()
+	private, dir := t.TempDir(), t.TempDir()
+	reg := &stagedRegistry{inv: workspace.Inventory{Scope: workspace.Scope{Project: "project", Session: "first", Actor: "coordinator"}, Roots: []workspace.Root{{ID: "root-A", Label: "src", Authority: "v1", Visible: true}}}}
+	d := workspace.NewDirectory(private, nil)
+	t.Cleanup(func() { testutil.FailErr(t, "close directory", d.Close()) })
+	frame, err := d.Capture(t.Context(), reg, reg.inv.Scope)
+	testutil.FailErr(t, "capture", err)
+	b, err := frame.StoredBroker(dir, true, func(context.Context, string, string) (relation.Source, io.Closer, error) {
+		return &guestAuthority{}, closeFunc(func() error { return nil }), nil
+	})
+	testutil.FailErr(t, "broker", err)
+	e := frame.Entries()[0]
+	budget := &guestAuthority{}
+	operand := filepath.Join(dir, e.Name)
+	r, err := shell.Run(t.Context(), shell.Invocation{Args: []string{operand, seed}, Broker: b, Budget: budget, OperationID: "seed", AdmitWrite: func(context.Context, shell.Write) error { return nil }})
+	if err != nil || r.Status != 0 {
+		t.Fatalf("seed %+v %v", r, err)
+	}
+	keys := []string{e.Key}
+	return stagedDatabase{
+		committed: filepath.Join(private, e.Key+".sqlite"),
+		private:   private,
+		databases: portablepython.Databases{
+			Namespace: frame.Namespace(), Order: []string{e.Name}, Roots: map[string]string{e.Name: operand},
+			Writable: map[string]bool{e.Name: writable}, Broker: b, Budget: budget,
+			Validate: func(ctx context.Context) error { return frame.Guard(ctx, keys, func() error { return nil }) },
+		},
+	}
+}
+
+func (s stagedDatabase) run(t *testing.T, code string) *portablepython.ToolResponse {
+	t.Helper()
+	svc := newRealPortablePythonService(t)
+	if !svc.WorkspaceAvailable() {
+		t.Fatal("missing verified importer")
+	}
+	name := s.databases.Order[0]
+	resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
+		RawArgs: map[string]any{"code": "import os, sqlite3\nPATH = os.environ['db'] + '/" + name + "'\n" + code}, ReadOnly: true,
+		CallID: "staged", Actor: "coordinator", View: "primary", Surface: "agent",
+		Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir()}},
+		Databases: func(context.Context, string) (portablepython.Databases, error) {
+			return s.databases, nil
+		},
+	})
+	testutil.FailErr(t, "execute", err)
+	return resp
+}
+
+func imageDigest(t *testing.T, path string) [32]byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	testutil.FailErr(t, "read image", err)
+	return sha256.Sum256(data)
+}
+
+const stagedProgram = `
+db = sqlite3.connect(PATH)
+count = lambda c, t: c.execute("SELECT count(*) FROM " + t).fetchone()[0]
+db.execute("INSERT INTO notes VALUES(3,'c')")
+assert count(db, "notes") == 3
+db.rollback()
+assert count(db, "notes") == 2
+db.execute("INSERT INTO notes VALUES(3,'c')")
+db.commit()
+db.rollback()
+assert count(db, "notes") == 3
+db.execute('CREATE TABLE frame("index" INTEGER, a INTEGER)')
+db.execute("INSERT INTO frame VALUES(0,1),(1,2)")
+db.execute("INSERT INTO frame VALUES(2,3)")
+db.execute("UPDATE frame SET a=a*10 WHERE a=1")
+db.execute("DELETE FROM frame WHERE a=2")
+db.commit()
+db.execute("CREATE TEMP TABLE scratch(x)")
+for sql in ("DELETE FROM calls", "INSERT INTO rename_requests VALUES('s','d','n')"):
+    try:
+        db.execute(sql)
+        raise AssertionError(sql)
+    except sqlite3.DatabaseError:
+        pass
+db.close()
+other = sqlite3.connect(PATH)
+assert count(other, "notes") == 3
+assert sorted(other.execute("SELECT a FROM frame").fetchall()) == [(3,), (10,)]
+try:
+    other.execute("SELECT * FROM scratch")
+    raise AssertionError("TEMP outlived its connection")
+except sqlite3.DatabaseError:
+    pass
+other.close()
+print("ok")
+`
+
+// A writable program reads its own writes across commit, rollback and
+// connections, and settlement reports them as staged and not published:
+// the committed image is unchanged and no staged image remains.
+func TestWritableProgramStagesAndDoesNotPublish(t *testing.T) {
+	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v); INSERT INTO notes VALUES(1,'a'),(2,'b')")
+	before := imageDigest(t, s.committed)
+	resp := s.run(t, stagedProgram)
+	if resp.ExitCode != 0 || resp.Stdout != "ok\n" {
+		t.Fatalf("exit=%d out=%q err=%q stop=%+v", resp.ExitCode, resp.Stdout, resp.Stderr, resp.Stop)
+	}
+	if resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseUnpublished || resp.Databases.Roots != 1 {
+		t.Fatalf("staged writes read as published: clean=%t databases=%+v", resp.CleanCompletion, resp.Databases)
+	}
+	if imageDigest(t, s.committed) != before {
+		t.Fatal("staging changed the committed image")
+	}
+	if left, err := os.ReadDir(filepath.Join(s.private, "staged")); err != nil || len(left) != 0 {
+		t.Fatalf("staged images remain: %v %v", left, err)
+	}
+	// Control: the same program without write authority is refused at its
+	// first write and stages nothing.
+	ro := newStagedDatabase(t, false, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v); INSERT INTO notes VALUES(1,'a'),(2,'b')")
+	resp = ro.run(t, stagedProgram)
+	if resp.ExitCode == 0 || resp.Databases != nil {
+		t.Fatalf("read-only program wrote: exit=%d databases=%+v", resp.ExitCode, resp.Databases)
+	}
+	if _, err := os.Lstat(filepath.Join(ro.private, "staged")); !os.IsNotExist(err) {
+		t.Fatalf("read-only program created staging storage: %v", err)
+	}
+}
+
+// A program whose writes all roll back settles cleanly with nothing to report.
+func TestRolledBackProgramSettlesClean(t *testing.T) {
+	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v)")
+	resp := s.run(t, `
+db = sqlite3.connect(PATH)
+db.execute("INSERT INTO notes VALUES(1,'a')")
+db.rollback()
+db.close()
+`)
+	if resp.ExitCode != 0 || !resp.CleanCompletion || resp.Databases != nil {
+		t.Fatalf("exit=%d clean=%t databases=%+v err=%q", resp.ExitCode, resp.CleanCompletion, resp.Databases, resp.Stderr)
+	}
+}

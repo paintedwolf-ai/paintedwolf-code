@@ -20,6 +20,9 @@ func TestWorkspaceFrameGrammar(t *testing.T) {
 	accepted := map[string]workspaceRequestFrame{
 		`{"action":"connect","root":"@db/src.db"}`:                                                       {Action: "connect", Root: "@db/src.db"},
 		`{"action":"rollback","connection":"c"}`:                                                         {Action: "rollback", Connection: "c"},
+		`{"action":"commit","connection":"c"}`:                                                           {Action: "commit", Connection: "c"},
+		`{"action":"execute","connection":"c","sql":"q","begin":true}`:                                   {Action: "execute", Connection: "c", SQL: "q", Begin: true},
+		`{"action":"execute","connection":"c","begin":false,"sql":"q","values":[]}`:                      {Action: "execute", Connection: "c", SQL: "q"},
 		`{"action":"close","connection":"c"}`:                                                            {Action: "close", Connection: "c"},
 		`{"action":"execute","connection":"c","sql":"q"}`:                                                {Action: "execute", Connection: "c", SQL: "q"},
 		`{"action":"fetch","connection":"c","cursor":"k","count":32}`:                                    {Action: "fetch", Connection: "c", Cursor: "k", Count: 32},
@@ -30,7 +33,7 @@ func TestWorkspaceFrameGrammar(t *testing.T) {
 	}
 	for payload, want := range accepted {
 		got, err := parseWorkspaceFrame([]byte(payload))
-		if err != nil || got.Action != want.Action || got.Connection != want.Connection || got.Root != want.Root || got.SQL != want.SQL || got.Cursor != want.Cursor || got.Count != want.Count || !slices.Equal(got.Values, want.Values) || len(got.Named) != len(want.Named) {
+		if err != nil || got.Action != want.Action || got.Connection != want.Connection || got.Root != want.Root || got.SQL != want.SQL || got.Cursor != want.Cursor || got.Count != want.Count || got.Begin != want.Begin || !slices.Equal(got.Values, want.Values) || len(got.Named) != len(want.Named) {
 			t.Errorf("%s = %+v, %v; want %+v", payload, got, err, want)
 		}
 	}
@@ -44,6 +47,8 @@ func TestWorkspaceFrameGrammar(t *testing.T) {
 		`{"action":"execute","connection":"c","sql":"q","values":[{"t":"i"}]}`, `{"action":"execute","connection":"c","sql":"q","values":[{"t":"i","x":"1"}]}`,
 		`{"action":"execute","connection":"c","sql":"q","values":[1]}`, `{"action":"execute","connection":"c","sql":"q","values":[{"t":"i","v":"1"}}`,
 		`{"action":"execute","connection":"c","sql":"q","named":{"x":{"t":"s"}}}`, `{"action":"rollback","connection":"c","values":[]}`,
+		`{"action":"commit"}`, `{"action":"commit","connection":"c","begin":true}`, `{"action":"execute","connection":"c","sql":"q","begin":1}`,
+		`{"action":"execute","connection":"c","sql":"q","begin":true,"begin":true}`, `{"action":"fetch","connection":"c","cursor":"k","count":1,"begin":true}`,
 		`{"action":"execute","connection":"c","sql":"q","values":[` + strings.Repeat(`{"t":"n","v":""},`, 999) + `{"t":"n","v":""}]}`,
 		`{"action":"connect","root":"` + strings.Repeat("r", workspaceRequest) + `"}`,
 	}
