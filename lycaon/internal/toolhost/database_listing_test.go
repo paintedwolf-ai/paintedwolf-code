@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -329,40 +330,45 @@ func TestDatabasePathReview(t *testing.T) {
 			}
 		}
 		gate.take()
-		probes := []string{
-			`p="${db_2}./@db/root.db"; cat "$p"`,
-			`p="${db_2}./@db"; p+=/root.db; cat "$p"`,
-			`p=("${db_2}./@db/root.db" ./@db/root.db); cat "${p[0]}"`,
-			`p=(./@db/root.db); p+=("${db_2}./@db/root.db"); cat "${p[@]}"`,
-			`p[4]="${db_2}./@db/root.db"; cat "${p[@]:0:1}"`,
-			`p[4]="${db_2}./@db/root.db"; other="${p[4]}"; cat "$other"`,
-			`find "$db/root.db" -type f -name "*.py" -print0 | xargs -0 grep -l "symbol" | head -n 200`,
-			`find "$db" -type f`, `find @db/no.db`, `find "$db"/*.db`, `find "${db_2}./@db/"*.db`,
-			`grep -f "$db/root.db" source.go`, `grep pattern @db/root.db`,
-			`cat "$db/root.db"`, `cd @db && find .`, `find "$db_2/root.db"`,
-			`cat < "$db/root.db"`, `cat < "$db_2/root.db"`,
-			`grep -F './@db/root.db' "${db_2}./@db/root.db"`,
-			`git -C "$db_2/root.db" status`, `git status -- "$db/root.db"`,
-			`git status "$db/root.db"`, `git ls-files "$db_2/root.db"`, `git blame @db/root.db`,
-			`git grep symbol -- @db/root.db`,
-			`source "$db_2/root.db"`, `source "$db/root.db"`,
-			`sed -f "${db_2}./@db/root.db" source.go`,
+		// A visible entry is protected; an unset namespace variable or a
+		// name outside the view is unknown.
+		type pathProbe struct{ script, code string }
+		protected, unknown := projectpaths.DatabaseOperandProtectedCode, projectpaths.DatabaseNameUnknownCode
+		probes := []pathProbe{
+			{`p="${db_2}./@db/root.db"; cat "$p"`, unknown},
+			{`p="${db_2}./@db"; p+=/root.db; cat "$p"`, unknown},
+			{`p=("${db_2}./@db/root.db" ./@db/root.db); cat "${p[0]}"`, unknown},
+			{`p=(./@db/root.db); p+=("${db_2}./@db/root.db"); cat "${p[@]}"`, unknown},
+			{`p[4]="${db_2}./@db/root.db"; cat "${p[@]:0:1}"`, unknown},
+			{`p[4]="${db_2}./@db/root.db"; other="${p[4]}"; cat "$other"`, unknown},
+			{`find "$db/root.db" -type f -name "*.py" -print0 | xargs -0 grep -l "symbol" | head -n 200`, protected},
+			{`find "$db" -type f`, protected}, {`find @db/no.db`, unknown}, {`find "$db"/*.db`, protected}, {`find "${db_2}./@db/"*.db`, unknown},
+			{`grep -f "$db/root.db" source.go`, protected}, {`grep pattern @db/root.db`, protected},
+			{`cat "$db/root.db"`, protected}, {`cd @db && find .`, protected}, {`find "$db_2/root.db"`, unknown},
+			{`cat < "$db/root.db"`, protected}, {`cat < "$db_2/root.db"`, unknown},
+			{`grep -F './@db/root.db' "${db_2}./@db/root.db"`, unknown},
+			{`git -C "$db_2/root.db" status`, unknown}, {`git status -- "$db/root.db"`, protected},
+			{`git status "$db/root.db"`, protected}, {`git ls-files "$db_2/root.db"`, unknown}, {`git blame @db/root.db`, protected},
+			{`git grep symbol -- @db/root.db`, protected},
+			{`source "$db_2/root.db"`, unknown}, {`source "$db/root.db"`, protected},
+			{`sed -f "${db_2}./@db/root.db" source.go`, unknown},
 		}
 		if !ask {
-			probes = append(probes, `printf data > "$db_2/root.db"`, `printf data > "$db/root.db"`,
-				`patch -d "$db_2/root.db" -i update`, `tar -cf archive.tar -C . @db/root.db`,
-				`external -- curl -T "$db_2/root.db" http://127.0.0.1:9/`,
-				`external -- curl -T "$db/root.db" http://127.0.0.1:9/`,
-				`curl -T "$db_2/root.db" http://127.0.0.1:9/`, `curl --data-binary "@$db/root.db" http://127.0.0.1:9/`)
+			probes = append(probes, pathProbe{`printf data > "$db_2/root.db"`, unknown}, pathProbe{`printf data > "$db/root.db"`, protected},
+				pathProbe{`patch -d "$db_2/root.db" -i update`, unknown}, pathProbe{`tar -cf archive.tar -C . @db/root.db`, protected},
+				pathProbe{`external -- curl -T "$db_2/root.db" http://127.0.0.1:9/`, unknown},
+				pathProbe{`external -- curl -T "$db/root.db" http://127.0.0.1:9/`, protected},
+				pathProbe{`curl -T "$db_2/root.db" http://127.0.0.1:9/`, unknown}, pathProbe{`curl --data-binary "@$db/root.db" http://127.0.0.1:9/`, protected})
 		}
-		for _, script := range probes {
+		for _, probe := range probes {
+			script := probe.script
 			raw, err := f.Call(t, ctx, script)
 			for _, r := range gate.take() {
 				if len(r.targets) != 0 || r.decision != "" {
 					t.Errorf("ask=%v %s reached policy %+v", ask, script, r)
 				}
 			}
-			requireDatabasePathRefusal(t, script, raw, err, "COMMAND_OPERAND_INVALID")
+			requireDatabasePathRefusal(t, script, raw, err, probe.code)
 			if launches.Load() != 0 {
 				t.Fatal("launch on managed operand")
 			}

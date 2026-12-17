@@ -3,6 +3,7 @@ package toolhost
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -100,15 +101,10 @@ func TestDatabaseNamespaceRedirectsFromRealProducers(t *testing.T) {
 				t.Fatalf("%s %s: steps %+v", mode, tc.script, *steps)
 			}
 			for _, call := range (*steps)[0].Calls {
-				script, _ := call.Args["command"].(string)
-				if call.Tool != "command" || call.Partial || script == "" {
-					t.Fatalf("%s %s: call %+v", mode, tc.script, call)
+				if call.Partial {
+					t.Fatalf("%s %s: partial call %+v", mode, tc.script, call)
 				}
-				result := callComposedProgram(t, f, script)
-				if result.Status != 0 || result.CompletedEffects != 0 || result.Refusal != nil {
-					t.Fatalf("%s %s: offered %q failed %+v", mode, tc.script, script, result)
-				}
-				got.calls = append(got.calls, script)
+				got.calls = append(got.calls, n.runOffered(t, call))
 			}
 			if tc.code == projectpaths.DatabaseOperandProtectedCode && len(got.calls) == 0 {
 				t.Fatalf("%s %s: no inspection offered", mode, tc.script)
@@ -124,6 +120,41 @@ func TestDatabaseNamespaceRedirectsFromRealProducers(t *testing.T) {
 	}
 }
 
+// runOffered executes one offered call in the fixture's session and requires
+// it to succeed without changing anything. It returns the call's identity.
+func (n *namespaceFixture) runOffered(t *testing.T, call toolreach.Call) string {
+	t.Helper()
+	switch call.Tool {
+	case "python":
+		help, err := n.invokePython(t, call.Args)
+		if err != nil || help.ExitCode != 0 || help.Stop != nil || help.Stdout == "" {
+			t.Fatalf("offered %+v failed %+v %v", call, help, err)
+		}
+		return fmt.Sprint("python ", call.Args)
+	case "command":
+		script, _ := call.Args["command"].(string)
+		result := callComposedProgram(t, n.f, script)
+		if script == "" || result.Status != 0 || result.CompletedEffects != 0 || result.Refusal != nil {
+			t.Fatalf("offered %q failed %+v", script, result)
+		}
+		return script
+	}
+	t.Fatalf("unexpected call %+v", call)
+	return ""
+}
+
+func (n *namespaceFixture) invokePython(t *testing.T, args map[string]any) (portablepython.ToolResponse, error) {
+	t.Helper()
+	raw, err := n.f.Invoke(t, n.ctx, "python", args, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		return n.f.Runtime.Executor.Invoke(ctx, "python", args, tc)
+	})
+	var out portablepython.ToolResponse
+	if raw != "" {
+		testutil.FailErr(t, "decode", json.Unmarshal([]byte(raw), &out))
+	}
+	return out, err
+}
+
 // Python lists the namespace as the command does, names resolve the same
 // way, and any other file operation on it ends the run with one typed stop in
 // every mode. Guest exceptions carry the host's code, never a kind word.
@@ -136,21 +167,10 @@ func TestDatabaseNamespaceInPortablePython(t *testing.T) {
 		t.Fatalf("command listing %+v", listing)
 	}
 	want := strings.Fields(listing.Stdout)
-	invoke := func(args map[string]any) (portablepython.ToolResponse, error) {
-		t.Helper()
-		raw, err := f.Invoke(t, n.ctx, "python", args, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-			return f.Runtime.Executor.Invoke(ctx, "python", args, tc)
-		})
-		var out portablepython.ToolResponse
-		if raw != "" {
-			testutil.FailErr(t, "decode", json.Unmarshal([]byte(raw), &out))
-		}
-		return out, err
-	}
 	run := func(code string) (portablepython.ToolResponse, error) {
 		t.Helper()
 		*steps = nil
-		return invoke(map[string]any{"code": code})
+		return n.invokePython(t, map[string]any{"code": code})
 	}
 	for _, mode := range []api.SessionMode{api.SessionModeAgent, api.SessionModeAsk} {
 		n.setMode(t, mode)
@@ -179,20 +199,7 @@ func TestDatabaseNamespaceInPortablePython(t *testing.T) {
 				t.Fatalf("%s %s: steps %+v", mode, attempt, *steps)
 			}
 			for _, call := range (*steps)[0].Calls {
-				switch call.Tool {
-				case "python":
-					help, err := invoke(call.Args)
-					if err != nil || help.ExitCode != 0 || help.Stop != nil || help.Stdout == "" {
-						t.Fatalf("%s: offered %+v failed %+v %v", mode, call, help, err)
-					}
-				case "command":
-					script, _ := call.Args["command"].(string)
-					if result := callComposedProgram(t, f, script); result.Status != 0 {
-						t.Fatalf("%s: offered %q failed %+v", mode, script, result)
-					}
-				default:
-					t.Fatalf("%s: unexpected call %+v", mode, call)
-				}
+				n.runOffered(t, call)
 			}
 		}
 	}

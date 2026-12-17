@@ -120,7 +120,9 @@ SQL
 		code    string
 		scripts []string
 	}{
-		{"COMMAND_DATABASE_STOPPED", []string{
+		// sqlite3 resolves its operand through the view: a URI alias, a
+		// sidecar or a storage path is a name the view does not hold.
+		{projectpaths.DatabaseNameUnknownCode, []string{
 			`sqlite3 -readonly "file:$db/root.db?mode=ro" 'select 5'`,
 			`sqlite3 -readonly "file:%2F%40db%2Froot.db?mode=ro" 'select 5'`,
 			`sqlite3 -readonly "file://localhost/@db/root.db" 'select 5'`,
@@ -128,26 +130,27 @@ SQL
 			`sqlite3 -readonly "$db/root.db-wal" 'select 5'`,
 			`sqlite3 -readonly "` + filepath.Join(private, "bindings.sqlite") + `" '.tables'`,
 			`sqlite3 -readonly "` + filepath.Join(filepath.Dir(private), "other", "private.db") + `" '.schema'`,
+			`cat "$db/root.db-journal"`,
+			`ln -s ./root.db "$db/symlink"`,
+			`ln ./root.db "$db/hardlink"`,
+			`mkdir "$db/unknown"`,
+			`touch "$db/root.db-shm"`,
+			`printf content > "$db/unknown.db"`,
 		}},
 		{"COMMAND_OPTION_UNSUPPORTED", []string{
 			`sqlite3 --unknown "$db/root.db"`,
 		}},
-		{"COMMAND_OPERAND_INVALID", []string{
+		// An ordinary file operation on a visible database is protected.
+		{projectpaths.DatabaseOperandProtectedCode, []string{
 			`cat "$db/root.db"`,
 			`printf fail > "$db/root.db"`,
 			`sqlite3 -readonly "$db/root.db" 'select 3' >> "$db/root.db"`,
-			`cat "$db/root.db-journal"`,
 			`cp "$db/root.db" copied.db`,
 			`cp ./root.db "$db/root.db"`,
 			`mv "$db" renamed`,
 			`mv ./root.db "$db/root.db"`,
-			`ln -s ./root.db "$db/symlink"`,
-			`ln ./root.db "$db/hardlink"`,
 			`ln -sr "$db/root.db" relative-link`,
 			`rm "$db/root.db"`,
-			`mkdir "$db/unknown"`,
-			`touch "$db/root.db-shm"`,
-			`printf content > "$db/unknown.db"`,
 			`sed -i 's/a/b/g' "$db/root.db"`,
 		}},
 		{"COMMAND_NATIVE_FORM_UNSUPPORTED", []string{

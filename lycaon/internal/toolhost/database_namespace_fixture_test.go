@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/execution"
@@ -32,7 +33,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -140,10 +140,10 @@ func newNamespaceFixture(t *testing.T) *namespaceFixture {
 		f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
 	}
 	t.Cleanup(func() { f.Boundary.SetProfileSource(nil) })
-	offered := []string{"command", "python"}
-	plan := toolsurface.Compile(offered, nil)
+	// The recipient sees the projected command and python schemas, as a
+	// model does; recovery calls are offered only where a schema admits them.
 	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
-	reqCtx := sandbox.WithSessionID(toolreach.WithRequest(ctx, toolreach.Freeze(offered, plan).WithProgramTable(programs)), f.Session)
+	reqCtx := sandbox.WithSessionID(toolreach.WithRequest(ctx, promptstest.StockToolReach(t, "command", "python").WithProgramTable(programs)), f.Session)
 
 	n.f, n.ctx, n.sessions, n.registry, n.folders = f, reqCtx, session, registry, folders
 	n.setProfile, n.writable, n.readOnly = setProfile, writable, readOnly
