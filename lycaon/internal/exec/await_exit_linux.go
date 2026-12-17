@@ -27,6 +27,16 @@ func awaitLeaderExit(pid int) bool {
 	}
 }
 
+// leaderExited reports, without blocking or reaping, whether child pid has exited.
+func leaderExited(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	var info unix.Siginfo
+	err := unix.Waitid(unix.P_PID, pid, &info, unix.WEXITED|unix.WNOWAIT|unix.WNOHANG, nil)
+	return err == nil && info.Signo == int32(unix.SIGCHLD)
+}
+
 func waitWithLaunchMark(cmd *exec.Cmd) (int, error) {
 	waitErr := cmd.Wait()
 	return confine.SettledProcesses(cmd), waitErr

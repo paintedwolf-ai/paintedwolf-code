@@ -27,7 +27,9 @@ type guardOps struct {
 	signalProcess    func(osprocess.Incarnation, syscall.Signal) error
 	signalGroup      func(osprocess.Incarnation, syscall.Signal) error
 	// awaitExit reports whether it observed the leader's exit.
-	awaitExit        func(int) bool
+	awaitExit func(int) bool
+	// exited reports, without blocking, whether the leader has exited.
+	exited func(int) bool
 }
 
 func defaultGuardOps() guardOps {
@@ -38,6 +40,7 @@ func defaultGuardOps() guardOps {
 		signalProcess:    osprocess.Signal,
 		signalGroup:      osprocess.SignalGroup,
 		awaitExit:        awaitLeaderExit,
+		exited:           leaderExited,
 	}
 }
 
@@ -60,7 +63,7 @@ type unixGuard struct {
 	// reaped is set under mu once the leader's exit is observed: before cmd.Wait
 	// collects it when awaitExit saw the exit, otherwise after cmd.Wait returns.
 	// Until then the leader may be running and is signalled directly.
-	reaped       bool
+	reaped bool
 	// delivered records that the leader or its group accepted a termination
 	// signal, so the leader cannot outlive the SIGKILL that follows.
 	delivered    bool
@@ -291,6 +294,10 @@ func (g *unixGuard) confirmEnding(cmd *exec.Cmd) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.reaped || g.delivered || cmd == nil || cmd.Process == nil {
+		return true
+	}
+	// An exited leader, or one cmd.Wait reaped before reaped was set, needs no signal.
+	if g.ops.exited(cmd.Process.Pid) || g.leader.Ended() {
 		return true
 	}
 	g.terminated = true

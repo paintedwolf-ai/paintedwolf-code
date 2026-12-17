@@ -37,9 +37,9 @@ func awaitLeaderExit(pid int) bool {
 	n, err := unix.Kevent(kq, change[:], events[:], &unix.Timespec{})
 	if err != nil || (n > 0 && events[0].Flags&unix.EV_ERROR != 0) {
 		// Registration is refused for a leader that has already exited.
-		return leaderIsZombie(pid)
+		return leaderExited(pid)
 	}
-	if n > 0 || leaderIsZombie(pid) {
+	if n > 0 || leaderExited(pid) {
 		return true
 	}
 	for {
@@ -51,8 +51,8 @@ func awaitLeaderExit(pid int) bool {
 	}
 }
 
-// leaderIsZombie reports whether pid is an exited, unreaped child.
-func leaderIsZombie(pid int) bool {
+// leaderExited reports, without blocking or reaping, whether child pid has exited.
+func leaderExited(pid int) bool {
 	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	return err == nil && info != nil && int(info.Proc.P_pid) == pid && info.Proc.P_stat == darwinZombieStat
 }
