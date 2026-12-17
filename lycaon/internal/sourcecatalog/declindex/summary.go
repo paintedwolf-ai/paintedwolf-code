@@ -308,7 +308,7 @@ func readDeclMetaTx(ctx context.Context, tx *sql.Tx, parserVersion string) (meta
 	var meta metaRecord
 	err := tx.QueryRowContext(ctx, "SELECT parser_version, revision, updated_at, total_files FROM decl_meta WHERE id=1").Scan(&meta.parserVersion, &meta.revision, &meta.updatedAt, &meta.totalFiles)
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return metaRecord{}, false, nil
 		}
 		return metaRecord{}, false, err
