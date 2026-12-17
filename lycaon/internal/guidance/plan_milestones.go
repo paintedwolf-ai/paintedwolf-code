@@ -1,6 +1,7 @@
 package guidance
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -103,13 +104,15 @@ type planMilestoneInput struct {
 // because plan_stub_valid requires ## Approach; handoff, the closing
 // milestone, is reached once every earlier one completes.
 var planMilestoneComplete = map[string]func(planMilestoneInput) bool{
-	"infer":        func(in planMilestoneInput) bool { return !scopeOrBreakingMissing(in.text) },
-	"stub":         func(in planMilestoneInput) bool { return conditions.PlanStubValidText(in.text) },
-	"research":     researchMilestoneComplete,
-	"expand":       func(planMilestoneInput) bool { return true },
-	"review_depth": func(in planMilestoneInput) bool { return !conditions.PlanSectionMissing(in.text, "## Plan review depth") },
-	"critics":      func(in planMilestoneInput) bool { return in.skipped || in.snap.CriticDispatches >= 2 },
-	"handoff":      func(planMilestoneInput) bool { return true },
+	"infer":    func(in planMilestoneInput) bool { return !scopeOrBreakingMissing(in.text) },
+	"stub":     func(in planMilestoneInput) bool { return conditions.PlanStubValidText(in.text) },
+	"research": researchMilestoneComplete,
+	"expand":   func(planMilestoneInput) bool { return true },
+	"review_depth": func(in planMilestoneInput) bool {
+		return !conditions.PlanSectionMissing(in.text, "## Plan review depth")
+	},
+	"critics": func(in planMilestoneInput) bool { return in.skipped || in.snap.CriticDispatches >= 2 },
+	"handoff": func(planMilestoneInput) bool { return true },
 }
 
 func researchMilestoneComplete(in planMilestoneInput) bool {
@@ -184,10 +187,10 @@ func validatePlanCopy(text string) error {
 	return nil
 }
 
-func renderPlanCopy(text string) (string, error) {
+func renderPlanCopy(ctx context.Context, text string) (string, error) {
 	tpl, err := pongoplain.Compile(text)
 	if err != nil {
 		return "", err
 	}
-	return pongoplain.ExecuteDetached(tpl, planCopyValues())
+	return pongoplain.Execute(ctx, tpl, planCopyValues())
 }

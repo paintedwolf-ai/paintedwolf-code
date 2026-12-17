@@ -414,7 +414,7 @@ func TestPolicySnapshotPlanProgressFollowsTheWorkflowIDAcrossVersions(t *testing
 			undeclared++
 			continue
 		}
-		progress, err := guidance.ComputePlanProgress(state.PlanMilestones, plan, state.PlanMilestones.SkippedPhases(state.Vars), guidance.DispatchFromVars(state.Vars))
+		progress, err := guidance.ComputePlanProgress(t.Context(), state.PlanMilestones, plan, state.PlanMilestones.SkippedPhases(state.Vars), guidance.DispatchFromVars(state.Vars))
 		testutil.FailErr(t, "compute plan progress for "+key, err)
 		if want, seen := progressByID[manifest.ID]; seen && !reflect.DeepEqual(progress, want) {
 			t.Fatalf("%s progress differs from another version: %+v vs %+v", key, progress, want)
