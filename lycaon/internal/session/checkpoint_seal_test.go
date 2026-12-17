@@ -24,6 +24,7 @@ import (
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -407,7 +408,7 @@ func TestManualCompactionDoesNotHoldSessionStopAdmission(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.KeepRecentMessages = 1
 	cfg.ChunkTokenThreshold = 1000000
-	cfg.TargetTokens = 100
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TargetPct: 1})
 	mgr, st := newCompactionManager(t, cfg)
 	started := make(chan struct{})
 	mgr.Runner.History.SetCompactor(compaction.NewSimpleCompactor(cfg, cancelableCompactionSummary{started: started}))
