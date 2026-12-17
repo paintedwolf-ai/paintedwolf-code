@@ -31,8 +31,6 @@ const (
 	ProducerVerifyDetect              SessionProducerKind = "verify_detect"
 )
 
-const defaultProducerHeadroomTokens = 1024
-
 // ProducerBudgetInput supplies the route facts for a producer's pre-send cap.
 type ProducerBudgetInput struct {
 	RouteWindow   int
@@ -54,17 +52,13 @@ type SessionProducerSpec struct {
 	Purpose string
 	// PackBounded producers size their input from their own pack
 	// (compaction.yaml, file-briefing.yaml) before they send.
-	PackBounded  bool
-	IsForeground bool
+	PackBounded bool
 }
 
 // ResolveBudget bounds a producer's input by the route's residual capacity
-// after the output reserve and headroom.
+// after the output reserve and the caller's headroom.
 func (s SessionProducerSpec) ResolveBudget(in ProducerBudgetInput) ResolvedProducerBudget {
-	headroom := in.Headroom
-	if headroom <= 0 {
-		headroom = defaultProducerHeadroomTokens
-	}
+	headroom := max(0, in.Headroom)
 	outputReserve := max(0, in.OutputReserve)
 	residual := 0
 	if in.RouteWindow > 0 {
@@ -74,8 +68,8 @@ func (s SessionProducerSpec) ResolveBudget(in ProducerBudgetInput) ResolvedProdu
 }
 
 var registeredSessionProducers = []SessionProducerSpec{
-	{Kind: ProducerCoordinator, Purpose: "", IsForeground: true},
-	{Kind: ProducerWorker, Purpose: "", IsForeground: true},
+	{Kind: ProducerCoordinator, Purpose: ""},
+	{Kind: ProducerWorker, Purpose: ""},
 	{Kind: ProducerCompactionInitial, Purpose: "compaction", PackBounded: true},
 	{Kind: ProducerCompactionRetry, Purpose: "compaction", PackBounded: true},
 	{Kind: ProducerCompactionChunk, Purpose: "compaction", PackBounded: true},
