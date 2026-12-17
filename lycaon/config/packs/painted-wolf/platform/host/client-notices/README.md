@@ -17,8 +17,8 @@ generated file.
 so adding a code cannot leave the routing table behind.
 
 `connectivity: true` marks a lost engine connection. Den's connection stop
-screen presents it, so codegen lists it in `CONNECTIVITY_NOTICE_KINDS` and the
-notice rail never reports it.
+screen presents it, so codegen carries it on the notice's `CLIENT_NOTICES`
+entry and the notice rail never reports it.
 
 `start_failure` marks the notice as the stop for the managed engine start
 failure whose code is the file name. Its keys and recovery values are defined by

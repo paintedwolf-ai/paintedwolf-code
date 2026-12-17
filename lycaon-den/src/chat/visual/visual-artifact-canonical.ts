@@ -1,6 +1,6 @@
 import type { Message, VisualArtifactSource } from "../../api/types.ts";
 import { isDenTranscriptMessage } from "../transcript/projection/message-transcript.ts";
-import { MESSAGE_ROLE } from "../../api/vocab.generated.ts";
+import { isMessageRoleConversational } from "../../api/vocab-groups.generated.ts";
 
 /** Transcript projection face. */
 export type ArtifactFace = "producer" | "present";
@@ -138,7 +138,7 @@ export function buildCanonicalArtifactPlacement(
         mime: meta?.mime ?? visual.mime?.trim() ?? "",
       });
     }
-    if (msg.role !== MESSAGE_ROLE.USER && msg.role !== MESSAGE_ROLE.ASSISTANT) continue;
+    if (!isMessageRoleConversational(msg.role)) continue;
     for (const raw of msg.artifact_ids ?? []) {
       const id = raw.trim();
       if (!id) continue;

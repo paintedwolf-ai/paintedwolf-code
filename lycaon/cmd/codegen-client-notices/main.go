@@ -131,6 +131,8 @@ export type ClientNoticeCopy = {
   /** Structured in-app destination, when the remedy has one. */
   readonly action?: ClientNoticeAction;
   readonly scope: ClientNoticeScope;
+  /** A lost engine connection, which the connection stop screen presents instead of the notice rail. */
+  readonly connectivity?: true;
 };
 
 `)
@@ -151,23 +153,14 @@ export type ClientNoticeCopy = {
 			b.WriteString("    action: " + tsString(n.Action) + ",\n")
 		}
 		b.WriteString("    scope: " + tsString(string(n.Scope)) + ",\n")
+		if n.Connectivity {
+			b.WriteString("    connectivity: true,\n")
+		}
 		b.WriteString("  },\n")
 	}
 	b.WriteString("};\n")
-	renderConnectivity(&b, cat)
 	renderStartFailures(&b, cat)
 	return b.String()
-}
-
-func renderConnectivity(b *strings.Builder, cat *clientnotice.Catalog) {
-	b.WriteString("\n/** Lost engine connections; the connection stop screen presents these, not the notice rail. */\n")
-	b.WriteString("export const CONNECTIVITY_NOTICE_KINDS: ReadonlySet<ClientNoticeKind> = new Set<ClientNoticeKind>([")
-	for _, n := range cat.Notices {
-		if n.Connectivity {
-			b.WriteString("\n  " + tsString(n.Kind) + ",")
-		}
-	}
-	b.WriteString("\n]);\n")
 }
 
 // renderStartFailures emits the start-failure codes and their stop facts; a
