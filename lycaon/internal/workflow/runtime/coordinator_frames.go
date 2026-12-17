@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/spawn"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
@@ -144,7 +143,7 @@ func (l *CoordinatorFrames) BuildCoordinatorTurnFrame(
 		p := pending
 		out.PendingFeedback = &p
 	}
-	milestones, err := guidance.PlanMilestonesFor(active.WorkflowID)
+	milestones, err := manifest.PlanMilestones()
 	if err != nil {
 		return inject.CoordinatorTurnFrame{}, err
 	}

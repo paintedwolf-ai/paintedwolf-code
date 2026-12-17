@@ -1,6 +1,7 @@
 package guidance
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -44,7 +45,7 @@ func DispatchFromVars(vars map[string]any) DispatchSnapshot {
 
 // ComputePlanProgress infers the active milestone and checklist from plan
 // markdown. A workflow that declares no milestones has no plan progress.
-func ComputePlanProgress(milestones PlanMilestones, markdown string, skipped SkippedPhases, snap DispatchSnapshot) (PlanProgress, error) {
+func ComputePlanProgress(ctx context.Context, milestones PlanMilestones, markdown string, skipped SkippedPhases, snap DispatchSnapshot) (PlanProgress, error) {
 	if len(milestones) == 0 {
 		return PlanProgress{}, nil
 	}
@@ -53,7 +54,7 @@ func ComputePlanProgress(milestones PlanMilestones, markdown string, skipped Ski
 	if err != nil {
 		return PlanProgress{}, err
 	}
-	next, err := milestones.nextAction(phase, skipped)
+	next, err := milestones.nextAction(ctx, phase, skipped)
 	if err != nil {
 		return PlanProgress{}, err
 	}
@@ -151,13 +152,13 @@ func (d PlanMilestones) skippedIDs(skipped SkippedPhases) []string {
 	return out
 }
 
-func (d PlanMilestones) nextAction(phase int, skipped SkippedPhases) (string, error) {
+func (d PlanMilestones) nextAction(ctx context.Context, phase int, skipped SkippedPhases) (string, error) {
 	m := d[phase]
 	text := m.Next
 	if m.SkippedNext != "" && skipped.has(m.SkippedBy) {
 		text = m.SkippedNext
 	}
-	next, err := renderPlanCopy(text)
+	next, err := renderPlanCopy(ctx, text)
 	if err != nil {
 		return "", fmt.Errorf("plan milestone %q: %w", m.ID, err)
 	}

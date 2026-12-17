@@ -92,7 +92,7 @@ func shippedPlanMilestones(t *testing.T) guidance.PlanMilestones {
 func TestSpecDelegateDenyCarriesPlanProgress(t *testing.T) {
 	engine := rulestest.BundledEngine(t, ruleConditionRegistry(t))
 	plan := "---\nresearch_depth: none\n---\n## Goal\n\nx\n\n## Assumptions\n\nx\n"
-	progress, err := guidance.ComputePlanProgress(shippedPlanMilestones(t), plan, nil, guidance.DispatchSnapshot{})
+	progress, err := guidance.ComputePlanProgress(t.Context(), shippedPlanMilestones(t), plan, nil, guidance.DispatchSnapshot{})
 	contractcheck.FailErr(t, "guidance.ComputePlanProgress failed", err)
 	out, err := engine.Evaluate(context.Background(), rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "plan_from_blueprint", PlanContent: plan}, PlanProgress: progress})
 	contractcheck.FailErr(t, "engine.Evaluate failed", err)

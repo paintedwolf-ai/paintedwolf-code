@@ -118,7 +118,7 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 	milestones := shippedPlanMilestones(t)
 	for _, sc := range scenarios {
 		t.Run(sc.name, func(t *testing.T) {
-			progress, err := guidance.ComputePlanProgress(milestones, sc.plan, milestones.SkippedPhases(sc.vars), guidance.DispatchFromVars(sc.vars))
+			progress, err := guidance.ComputePlanProgress(t.Context(), milestones, sc.plan, milestones.SkippedPhases(sc.vars), guidance.DispatchFromVars(sc.vars))
 			contractcheck.FailErr(t, "guidance.ComputePlanProgress failed", err)
 			out, err := engine.Evaluate(ctx, rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, Phase: sc.phase, ToolName: sc.tool, ToolArgs: sc.args, PlanContent: sc.plan, Vars: sc.vars, AllowedAgents: allowed}, PlanProgress: progress})
 			contractcheck.FailErr(t, "engine.Evaluate failed", err)
