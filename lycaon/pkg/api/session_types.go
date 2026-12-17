@@ -443,9 +443,9 @@ const (
 
 // WorkerResultRef binds a result to its winning job claim.
 type WorkerResultRef struct {
-	JobID    string
-	ResultID string
-	Attempt  int
+	JobID    string `json:"job_id"`
+	ResultID string `json:"result_id"`
+	Attempt  int    `json:"attempt"`
 }
 
 type Message struct {
