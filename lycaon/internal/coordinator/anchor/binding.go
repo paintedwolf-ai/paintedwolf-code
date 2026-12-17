@@ -174,3 +174,22 @@ func matchesOne(wants []string, actual string) bool {
 func (b *Binding) IsInform() bool {
 	return b != nil && strings.EqualFold(strings.TrimSpace(b.Effect), "inform")
 }
+
+// setLayout checks the binding's inform shape and records its part layout.
+func (b *Binding) setLayout(parts string) error {
+	if b.IsInform() && b.Render == "" {
+		return errors.New("inform requires render")
+	}
+	if !b.IsInform() && b.HintCode != "" {
+		return errors.New("hint_code requires effect: inform")
+	}
+	layout, err := kick.ParsePartLayout(parts)
+	if err != nil {
+		return err
+	}
+	if layout != kick.PartsInstruction && (!b.IsInform() || b.HintCode != "") {
+		return errors.New("parts requires a template inform")
+	}
+	b.Parts = layout
+	return nil
+}
