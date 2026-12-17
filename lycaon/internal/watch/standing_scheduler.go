@@ -45,7 +45,7 @@ func (e *StandingEngine) RunNow(ctx context.Context, actorPersonID, projectID, w
 	if err := verifyNewChatRoot(ctx, tx, projectID, sw.Target); err != nil {
 		var invalid *ValidationError
 		if errors.As(err, &invalid) && sw.State == StateEnabled {
-			if pauseErr := suspendStandingTx(ctx, e, tx, sw, "target_unavailable"); pauseErr != nil {
+			if pauseErr := suspendStandingTx(ctx, e, tx, sw, AuthorityReasonTargetUnavailable); pauseErr != nil {
 				return WatchRun{}, pauseErr
 			}
 		}
