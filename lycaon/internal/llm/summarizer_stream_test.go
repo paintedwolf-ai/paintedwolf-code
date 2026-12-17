@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -168,5 +169,41 @@ func TestUtilityTransportsCarryProjectOnlyScreeningIdentity(t *testing.T) {
 				t.Fatalf("utility request attribution = %+v; composition=%q", request.Debug, request.Composition)
 			}
 		})
+	}
+}
+
+func TestBindSummarizerForwardsServiceLifecycle(t *testing.T) {
+	life := &recordingLifecycle{}
+	svc := &Service{Lifecycle: life}
+	sum := svc.BindSummarizer(&RegistrySummarizer{})
+	if sum.Lifecycle == nil {
+		t.Fatal("BindSummarizer left Lifecycle nil")
+	}
+	sum.Lifecycle.PublishCall(occupiedSessionCtx(), api.LLMCallEvent{Status: api.LLMCallStatusActive})
+	if len(life.evs) != 1 || life.evs[0].Status != api.LLMCallStatusActive {
+		t.Fatalf("forwarded events = %+v", life.evs)
+	}
+}
+
+func TestUtilityAnswerBudgetSurvivesAlwaysOnReasoning(t *testing.T) {
+	ctx := context.Background()
+	provider := &captureProvider{id: "lite"}
+	r := newTestRegistrySummarizer(t, provider)
+	sent := func() (int, int) {
+		t.Helper()
+		_, err := r.Summarize(ctx, "s", "u", 120)
+		testutil.FailErr(t, "summarize", err)
+		plain := provider.last.MaxTokens
+		_, err = r.SummarizeStreamOnce(ctx, "s", "u", 120, func(string) {})
+		testutil.FailErr(t, "stream", err)
+		return plain, provider.last.MaxTokens
+	}
+	if plain, stream := sent(); plain != 120 || stream != 120 {
+		t.Fatalf("a model that can turn reasoning off got extra room: %d %d", plain, stream)
+	}
+	withThinkingRules(t, []modelinfo.ThinkingRule{{Prefixes: []string{"lite"}, Style: "effort_levels", AlwaysOn: true}})
+	low, _ := modelcall.ThinkLow.AnthropicBudget()
+	if plain, stream := sent(); plain != 120+low || stream != 120+low {
+		t.Fatalf("always-on reasoning got no room beside the answer: %d %d, want %d", plain, stream, 120+low)
 	}
 }
