@@ -58,12 +58,8 @@ func ValidateRulesPaths(moduleRoot, projectDir string, rules []string) []api.Com
 }
 
 func rulePathExists(moduleRoot, projectDir, rel string) bool {
-	relSlash := filepath.ToSlash(strings.TrimSpace(rel))
-	if relSlash == "" || filepath.IsAbs(relSlash) || strings.HasPrefix(relSlash, "/") || strings.HasPrefix(relSlash, "\\") {
-		return false
-	}
-	diskRel := filepath.Clean(filepath.FromSlash(relSlash))
-	if diskRel == "." || !filepath.IsLocal(diskRel) {
+	diskRel, ok := ProjectRelativePath(rel)
+	if !ok {
 		return false
 	}
 	if embedRel, ok := moduleConfigPathToEmbed(filepath.ToSlash(diskRel)); ok && config.Has(embedRel) {
