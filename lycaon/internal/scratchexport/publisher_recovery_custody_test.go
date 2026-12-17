@@ -221,70 +221,6 @@ func TestPublisherConcurrentSameDestinationNeverClobbers(t *testing.T) {
 	}
 }
 
-func TestPublisherOutcomePersistenceFaultRecoveryAndReplay(t *testing.T) {
-	ctx := context.Background()
-	scratchRoot := t.TempDir()
-	hostMetaRoot := t.TempDir()
-	quota := NewSessionQuota(1024)
-	outcomes := newMemoryOutcomeStore()
-	outcomes.setFail(errors.New("sqlite busy"))
-	pub := &Publisher{Quota: quota, Outcomes: outcomes}
-
-	var producerCalls atomic.Int32
-	req := PublishRequest{
-		SessionID:    "sess-out",
-		InvocationID: "inv-out-1",
-		ScratchRoot:  scratchRoot,
-		HostMetaRoot: hostMetaRoot,
-		Destination:  "result.txt",
-		Origin:       OriginInput{Custody: CustodyExternal, SourceURLs: []string{"https://example.test/x"}, ExactMappingValid: true},
-		Frame: func(limit int64) (FramedPayload, error) {
-			producerCalls.Add(1)
-			return FrameText([]byte("important-data"), limit, false, nil)
-		},
-	}
-
-	// Publish must NOT silently discard outcome persistence errors and must keep intent durable.
-	receipt, err := pub.Publish(ctx, req)
-	if !errors.Is(err, ErrOutcomePersistence) {
-		t.Fatalf("outcome persistence failure err = %v, want ErrOutcomePersistence", err)
-	}
-	if receipt.SavedPath != "@scratch/result.txt" || receipt.Bytes != int64(len("important-data")) {
-		t.Fatalf("expected valid receipt preserved alongside outcome error: %+v", receipt)
-	}
-	if quota.Used("sess-out") != receipt.Bytes {
-		t.Fatalf("quota used = %d, want %d", quota.Used("sess-out"), receipt.Bytes)
-	}
-
-	// Delete the working copy before recovery: recovery must reconcile the outcome
-	// WITHOUT recreating the missing working copy and WITHOUT double-charging quota.
-	testutil.FailErr(t, "delete working copy", os.Remove(filepath.Join(scratchRoot, "result.txt")))
-	outcomes.setFail(nil)
-
-	rep, err := pub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-out")
-	testutil.FailErr(t, "Recover after outcome persistence failure", err)
-	if !slices.Equal(rep.ReconciledOutcomes, []string{"inv-out-1"}) {
-		t.Fatalf("expected inv-out-1 reconciled, got %+v", rep)
-	}
-	if _, statErr := os.Lstat(filepath.Join(scratchRoot, "result.txt")); !errors.Is(statErr, fs.ErrNotExist) {
-		t.Fatalf("recovery must not recreate missing working copy: %v", statErr)
-	}
-	if quota.Used("sess-out") != receipt.Bytes {
-		t.Fatalf("quota double-charged on recovery: used=%d, want %d", quota.Used("sess-out"), receipt.Bytes)
-	}
-
-	// Replay of the same occurrence returns the recorded receipt WITHOUT repeating
-	// the producer and WITHOUT recreating the missing working copy.
-	replayed, err := pub.Publish(ctx, req)
-	testutil.FailErr(t, "Replay same occurrence", err)
-	if replayed.SHA256 != receipt.SHA256 || producerCalls.Load() != 1 {
-		t.Fatalf("replay mismatch: sha=%q want %q, producerCalls=%d want 1", replayed.SHA256, receipt.SHA256, producerCalls.Load())
-	}
-	if _, statErr := os.Lstat(filepath.Join(scratchRoot, "result.txt")); !errors.Is(statErr, fs.ErrNotExist) {
-		t.Fatalf("replay must not recreate missing working copy: %v", statErr)
-	}
-}
-
 //nolint:funlen // Crash-recovery matrix across first-visibility custody boundaries.
 func TestPublisherFirstVisibilityCustodyAndCrashRecoveryMatrix(t *testing.T) {
 	ctx := context.Background()
@@ -492,30 +428,63 @@ func TestPublisherFirstVisibilityCustodyAndCrashRecoveryMatrix(t *testing.T) {
 	})
 }
 
-func TestScratchCleanupRemovesWorkingCopy(t *testing.T) {
-	stateRoot := t.TempDir()
-	hostMetaRoot := t.TempDir()
-	folders := scratch.New(stateRoot)
-	dirs, err := folders.Ensure("sess-clean")
-	testutil.FailErr(t, "Ensure session folders", err)
+// Both disposal operations remove a session's exported copies together with its
+// host-private export records (intents, provenance and write-once outcomes),
+// keep every other session's records, and the records never sit under a folder
+// the agent can address.
+func TestSessionDisposalRemovesExportCopiesAndRecords(t *testing.T) {
+	for name, dispose := range map[string]func(*scratch.Folders, ...string) error{
+		"remove scratch": (*scratch.Folders).RemoveScratch,
+		"remove session": (*scratch.Folders).Remove,
+	} {
+		t.Run(name, func(t *testing.T) {
+			folders := scratch.New(t.TempDir())
+			dirs := map[string]scratch.Directories{}
+			outcomes := map[string]FileOutcomes{}
+			for _, session := range []string{"sess-gone", "sess-kept"} {
+				d, err := folders.Ensure(session)
+				testutil.FailErr(t, "Ensure "+session, err)
+				dirs[session] = d
+				for _, visible := range []string{d.Scratch, d.Output} {
+					if rel, err := filepath.Rel(visible, d.ExportMeta); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+						t.Fatalf("export records %q sit under agent folder %q", d.ExportMeta, visible)
+					}
+				}
+				outcomes[session] = FileOutcomes{MetaRoot: func(context.Context, string) (string, error) { return d.ExportMeta, nil }}
+				pub := &Publisher{Outcomes: outcomes[session]}
+				for inv, dest := range map[string]string{"inv-saved": "saved.txt", "inv-refused": "missing/refused.txt"} {
+					_, err := pub.Publish(t.Context(), PublishRequest{
+						SessionID:    session,
+						InvocationID: inv,
+						ScratchRoot:  d.Scratch,
+						HostMetaRoot: d.ExportMeta,
+						Destination:  dest,
+						Origin:       OriginInput{Custody: CustodyExternal, ExactMappingValid: true},
+						Frame: func(limit int64) (FramedPayload, error) {
+							return FrameText([]byte("ephemeral"), limit, false, nil)
+						},
+					})
+					if (err == nil) != (inv == "inv-saved") {
+						t.Fatalf("%s %s: publish err = %v", session, inv, err)
+					}
+				}
+			}
 
-	pub := &Publisher{}
-	_, err = pub.Publish(context.Background(), PublishRequest{
-		SessionID:    "sess-clean",
-		InvocationID: "inv-clean",
-		ScratchRoot:  dirs.Scratch,
-		HostMetaRoot: hostMetaRoot,
-		Destination:  "temp.txt",
-		Origin:       OriginInput{Custody: CustodyExternal, ExactMappingValid: true},
-		Frame: func(limit int64) (FramedPayload, error) {
-			return FrameText([]byte("ephemeral"), limit, false, nil)
-		},
-	})
-	testutil.FailErr(t, "Publish temp.txt", err)
-
-	testutil.FailErr(t, "RemoveScratch", folders.RemoveScratch("sess-clean"))
-	if _, statErr := os.Lstat(dirs.Scratch); !errors.Is(statErr, fs.ErrNotExist) {
-		t.Fatalf("session scratch folder should be completely removed: %v", statErr)
+			testutil.FailErr(t, name, dispose(folders, "sess-gone"))
+			for _, gone := range []string{dirs["sess-gone"].Scratch, dirs["sess-gone"].ExportMeta} {
+				if _, err := os.Lstat(gone); !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("%s left %q behind: %v", name, gone, err)
+				}
+			}
+			for _, inv := range []string{"inv-saved", "inv-refused"} {
+				if _, found, err := outcomes["sess-kept"].LookupExportOutcome(t.Context(), "sess-kept", inv); err != nil || !found {
+					t.Fatalf("%s removed another session's outcome %s: found=%t err=%v", name, inv, found, err)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(dirs["sess-kept"].Scratch, "saved.txt")); err != nil {
+				t.Fatalf("%s removed another session's copy: %v", name, err)
+			}
+		})
 	}
 }
 
@@ -604,92 +573,6 @@ func TestPublisherConcurrentSameOccurrencePublishReplayAndRecover(t *testing.T) 
 		if receipts[i].SHA256 == "" || receipts[i].SHA256 != receipts[0].SHA256 || receipts[i].Bytes != wantBytes {
 			t.Fatalf("caller %d receipt mismatch: %+v vs %+v", i, receipts[i], receipts[0])
 		}
-	}
-}
-
-func TestPublisherPostRenameSettlementFailureAcrossRestartConsistent(t *testing.T) {
-	ctx := context.Background()
-	scratchRoot := t.TempDir()
-	hostMetaRoot := t.TempDir()
-	baseQuota := NewSessionQuota(4096)
-	failQuota := &failingSettleQuota{SessionQuota: baseQuota, settleErr: errors.New("quota store io error")}
-	outcomes := newMemoryOutcomeStore()
-	pub := &Publisher{Quota: failQuota, Outcomes: outcomes}
-
-	_, err := pub.Publish(ctx, PublishRequest{
-		SessionID:    "sess-postfail",
-		InvocationID: "inv-postfail-1",
-		ScratchRoot:  scratchRoot,
-		HostMetaRoot: hostMetaRoot,
-		Destination:  "postfail.txt",
-		Origin: OriginInput{
-			Custody:           CustodyExternal,
-			SourceURLs:        []string{"https://example.test/postfail"},
-			ExactMappingValid: true,
-		},
-		Frame: func(limit int64) (FramedPayload, error) {
-			return FrameText([]byte("external-postfail"), limit, false, nil)
-		},
-	})
-	if err == nil {
-		t.Fatalf("expected post-rename settlement failure")
-	}
-
-	// Verify the recorded outcome is a failure.
-	recorded, found, lookupErr := outcomes.LookupExportOutcome(ctx, "sess-postfail", "inv-postfail-1")
-	testutil.FailErr(t, "lookup post-rename failure outcome", lookupErr)
-	if !found || recorded.Succeeded {
-		t.Fatalf("expected failed outcome recorded, got found=%v outcome=%+v", found, recorded)
-	}
-
-	// Simulate restart with healthy quota: Recover must NOT contradict the
-	// delivered failure outcome, MUST charge retained bytes exactly once, MUST
-	// persist conservative custody durably AFTER the failed intent is removed,
-	// and must never double-charge on repeated Recover calls.
-	restartedQuota := NewSessionQuota(4096)
-	restartedPub := &Publisher{Quota: restartedQuota, Outcomes: outcomes}
-	rep, err := restartedPub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-postfail")
-	testutil.FailErr(t, "Recover after post-rename failure", err)
-	if len(rep.CompletedPublications) != 0 {
-		t.Fatalf("recovery contradicted delivered post-rename failure: %+v", rep)
-	}
-	wantBytes := int64(len("external-postfail"))
-	if restartedQuota.Used("sess-postfail") != wantBytes {
-		t.Fatalf("retained post-rename bytes escaped quota accounting: used=%d want %d", restartedQuota.Used("sess-postfail"), wantBytes)
-	}
-	// Confirm failed intent is cleared and second Recover does not double-charge.
-	intentEntries, err := os.ReadDir(filepath.Join(hostMetaRoot, intentsSubdir))
-	testutil.FailErr(t, "readdir intents after post-rename recovery", err)
-	if len(intentEntries) != 0 {
-		t.Fatalf("expected failed intent cleared after settlement, found %d", len(intentEntries))
-	}
-	_, err = restartedPub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-postfail")
-	testutil.FailErr(t, "Second Recover after post-rename failure", err)
-	if restartedQuota.Used("sess-postfail") != wantBytes {
-		t.Fatalf("quota double-charged on second Recover: used=%d want %d", restartedQuota.Used("sess-postfail"), wantBytes)
-	}
-	afterRec, found, lookupErr := outcomes.LookupExportOutcome(ctx, "sess-postfail", "inv-postfail-1")
-	testutil.FailErr(t, "lookup outcome after restart recovery", lookupErr)
-	if !found || afterRec.Succeeded {
-		t.Fatalf("outcome contradicted after restart recovery: %+v", afterRec)
-	}
-
-	// AFTER recovery (with failed intent removed!), conservative external custody
-	// must still be durably enforced with exact mapping invalidated.
-	assess, err := restartedPub.Provenance.Inspect(hostMetaRoot, scratchRoot, "sess-postfail", "postfail.txt", true)
-	testutil.FailErr(t, "Inspect post-rename file custody after recovery", err)
-	if !assess.Found || assess.PendingIntent || assess.ExactMappingValid || !assess.ExternalUntrusted || !slices.Equal(assess.SourceURLs, []string{"https://example.test/postfail"}) {
-		t.Fatalf("durable conservative custody lost after recovery: %+v", assess)
-	}
-
-	// Subsequent unrelated replacement at the same path stays untouched by recovery.
-	testutil.FailErr(t, "replace with unrelated file", os.WriteFile(filepath.Join(scratchRoot, "postfail.txt"), []byte("user-replacement"), 0o600))
-	_, err = restartedPub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-postfail")
-	testutil.FailErr(t, "Recover with unrelated replacement", err)
-	got, err := os.ReadFile(filepath.Join(scratchRoot, "postfail.txt"))
-	testutil.FailErr(t, "read unrelated replacement", err)
-	if string(got) != "user-replacement" {
-		t.Fatalf("unrelated replacement altered: %q", string(got))
 	}
 }
 

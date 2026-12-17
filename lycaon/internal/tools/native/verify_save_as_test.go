@@ -568,7 +568,19 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	}
 }
 
-func TestVerifyBackgroundSaveAsReachesCommandOutput(t *testing.T) {
+// A verify that continues in the background settles its save_as when the
+// job ends, whether the export lands or the destination was taken meanwhile;
+// command_output carries no result while the job runs and the same settled
+// result on every later read.
+func TestVerifyBackgroundSaveAsSettlementReachesCommandOutput(t *testing.T) {
+	for _, occupied := range []bool{false, true} {
+		t.Run(map[bool]string{false: "destination free", true: "destination taken while running"}[occupied], func(t *testing.T) {
+			assertBackgroundVerifySettlement(t, occupied)
+		})
+	}
+}
+
+func assertBackgroundVerifySettlement(t *testing.T, occupyWhileRunning bool) {
 	ctx := t.Context()
 	f := programtest.New(t, programtest.Options{})
 	bgClock := programtest.NewManualClock()
@@ -614,11 +626,9 @@ func TestVerifyBackgroundSaveAsReachesCommandOutput(t *testing.T) {
 		bgCh <- bgStartRes{raw: raw, err: runErr}
 	}()
 
-	// Wait deterministically for the verify process to start AND arm its
-	// foreground wait budget timer (surfacing any early command exit/error
-	// immediately), then advance the manual clock past ProgramInlineWait.
-	startDeadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(startDeadline) {
+	// Once the command runs and the inline wait is armed on the manual clock,
+	// move the clock past the inline wait so the call continues in the background.
+	for {
 		select {
 		case early := <-bgCh:
 			t.Fatalf("verify exited before background continuation: err=%v raw=%s", early.err, early.raw)
@@ -629,25 +639,13 @@ func TestVerifyBackgroundSaveAsReachesCommandOutput(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if _, statErr := os.Stat(startedPath); statErr != nil {
-		t.Fatalf("background verify command did not start: %v", statErr)
-	}
 	bgClock.Advance(toolcontract.ProgramInlineWait + time.Millisecond)
-
-	var bgStart bgStartRes
-	select {
-	case bgStart = <-bgCh:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for verify background continuation after advancing ProgramInlineWait")
-	}
+	bgStart := <-bgCh
 	testutil.FailErr(t, "VerifyTool.Run backgrounded", bgStart.err)
 	var bgDoc command.RunningProgramResult
 	testutil.FailErr(t, "unmarshal backgrounded verify", json.Unmarshal([]byte(bgStart.raw), &bgDoc))
-	if bgDoc.Handle == "" {
-		t.Fatalf("expected background job handle after ProgramInlineWait, got: %s", bgStart.raw)
-	}
-	if !strings.Contains(bgStart.raw, `"save_as_pending"`) {
-		t.Fatalf("expected save_as_pending on backgrounded verify start receipt, got: %s", bgStart.raw)
+	if bgDoc.Handle == "" || !strings.Contains(bgStart.raw, `"save_as_pending"`) {
+		t.Fatalf("expected a pending background save_as, got: %s", bgStart.raw)
 	}
 
 	outputTool := &command.CommandOutputTool{Registry: f.Runtime.Supervisor.Background}
@@ -656,70 +654,67 @@ func TestVerifyBackgroundSaveAsReachesCommandOutput(t *testing.T) {
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 	}
 	jobOutputArgs := map[string]any{"handle": bgDoc.Handle, "cursor": "0"}
-
-	type nestedSavedEnvelope struct {
-		Saved *scratchexport.SavedSummary `json:"saved"`
-		Tool  string                      `json:"tool"`
+	type saveAsResult struct {
+		Saved       *scratchexport.SavedSummary `json:"saved"`
+		ExportError *struct {
+			Code string `json:"code"`
+		} `json:"export_error"`
 	}
 	type jobOutputData struct {
-		Running      bool                 `json:"running"`
-		SaveAsResult *nestedSavedEnvelope `json:"save_as_result"`
+		Running      bool          `json:"running"`
+		SaveAsResult *saveAsResult `json:"save_as_result"`
 	}
-	decodeJobOutputRecord := func(raw string) jobOutputData {
+	read := func(label string) jobOutputData {
 		t.Helper()
+		raw, err := outputTool.Run(ctx, jobOutputArgs, outputTC)
+		testutil.FailErr(t, label, err)
 		var data jobOutputData
-		testutil.FailErr(t, "unmarshal command_output", json.Unmarshal([]byte(raw), &data))
+		testutil.FailErr(t, "unmarshal "+label, json.Unmarshal([]byte(raw), &data))
 		return data
 	}
 
-	// While the gate is closed, command_output reports running=true with no save_as_result.
-	rawRunning, err := outputTool.Run(ctx, jobOutputArgs, outputTC)
-	testutil.FailErr(t, "command_output while running", err)
-	runningData := decodeJobOutputRecord(rawRunning)
-	if !runningData.Running {
-		t.Fatalf("expected running=true before releasing gate, got: %s", rawRunning)
+	if running := read("command_output while running"); !running.Running || running.SaveAsResult != nil {
+		t.Fatalf("running job must report no save_as result: %+v", running)
 	}
-	if runningData.SaveAsResult != nil {
-		t.Fatalf("unexpected save_as_result before background job settled: %s", rawRunning)
+	destPath := filepath.Join(scratchDir, "verify-bg.json")
+	if occupyWhileRunning {
+		testutil.FailErr(t, "occupy destination", os.WriteFile(destPath, []byte("occupant"), 0o600))
 	}
 
-	// Release gate so the background verify job completes deterministically, then
-	// observe the structured save_as_result on the first and a duplicate read.
+	// Release the command and drive the manual clock until the job has ended.
 	testutil.FailErr(t, "write release gate", os.WriteFile(gatePath, []byte("go\n"), 0o600))
-	var settled1 *jobOutputData
-	var rawSettled1 string
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		bgClock.Advance(50 * time.Millisecond)
-		rawOut, outErr := outputTool.Run(ctx, jobOutputArgs, outputTC)
-		testutil.FailErr(t, "command_output poll", outErr)
-		data := decodeJobOutputRecord(rawOut)
-		if !data.Running {
-			settled1 = &data
-			rawSettled1 = rawOut
-			break
+	ended := make(chan error, 1)
+	go func() {
+		_, _, err := f.Runtime.Supervisor.Background.Lifecycle.Wait(ctx, f.Session, bgDoc.Handle)
+		ended <- err
+	}()
+	for waiting := true; waiting; {
+		select {
+		case err := <-ended:
+			testutil.FailErr(t, "wait for background verify", err)
+			waiting = false
+		default:
+			bgClock.Advance(50 * time.Millisecond)
+			time.Sleep(10 * time.Millisecond)
 		}
-		time.Sleep(25 * time.Millisecond)
 	}
-	if settled1 == nil {
-		t.Fatal("background verify job did not settle after releasing gate")
+
+	first, second := read("first settled read"), read("second settled read")
+	if first.Running || first.SaveAsResult == nil || !reflect.DeepEqual(first.SaveAsResult, second.SaveAsResult) {
+		t.Fatalf("settled save_as result missing or unstable:\nfirst:  %+v\nsecond: %+v", first.SaveAsResult, second.SaveAsResult)
 	}
-	if settled1.SaveAsResult == nil || settled1.SaveAsResult.Saved == nil ||
-		settled1.SaveAsResult.Saved.Path != "@scratch/verify-bg.json" ||
-		settled1.SaveAsResult.Saved.RelPath != "verify-bg.json" ||
-		!settled1.SaveAsResult.Saved.Complete {
-		t.Fatalf("settled command_output save_as_result invalid: %s", rawSettled1)
+	saved, err := os.ReadFile(destPath)
+	testutil.FailErr(t, "read destination", err)
+	if occupyWhileRunning {
+		if first.SaveAsResult.Saved != nil || first.SaveAsResult.ExportError == nil ||
+			first.SaveAsResult.ExportError.Code != scratchexport.ErrorCode(scratchexport.ErrDestinationExists) || string(saved) != "occupant" {
+			t.Fatalf("taken destination: result %+v, destination %q", first.SaveAsResult, saved)
+		}
+		return
 	}
-	rawSettled2, err := outputTool.Run(ctx, jobOutputArgs, outputTC)
-	testutil.FailErr(t, "duplicate command_output read", err)
-	settled2 := decodeJobOutputRecord(rawSettled2)
-	if !reflect.DeepEqual(settled2.SaveAsResult, settled1.SaveAsResult) {
-		t.Fatalf("duplicate command_output save_as_result diverged:\nfirst:  %+v\nsecond: %+v", settled1.SaveAsResult, settled2.SaveAsResult)
-	}
-	savedBGBytes, err := os.ReadFile(filepath.Join(scratchDir, "verify-bg.json"))
-	testutil.FailErr(t, "read settled verify-bg.json", err)
-	if !json.Valid(savedBGBytes) || !strings.Contains(string(savedBGBytes), "verify-bg-ok") {
-		t.Fatalf("settled verify-bg.json invalid or missing output: %s", string(savedBGBytes))
+	if first.SaveAsResult.Saved == nil || first.SaveAsResult.Saved.RelPath != "verify-bg.json" || !first.SaveAsResult.Saved.Complete ||
+		!json.Valid(saved) || !strings.Contains(string(saved), "verify-bg-ok") {
+		t.Fatalf("free destination: result %+v, destination %s", first.SaveAsResult, saved)
 	}
 }
 

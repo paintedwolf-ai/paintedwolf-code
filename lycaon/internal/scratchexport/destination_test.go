@@ -67,71 +67,64 @@ func TestNormalizeDestination(t *testing.T) {
 	}
 }
 
+// Every destination leaf and parent kind the scratch tree can hold gets one
+// preflight answer: free regular paths pass, and occupied, non-regular, aliased,
+// linked or parentless targets are refused with their own error.
 func TestPreflightDestination(t *testing.T) {
-	scratchRoot := t.TempDir()
-	outside := t.TempDir()
-
-	// Create existing subdirectory, regular file, directory target, symlinks, hard link.
-	testutil.FailErr(t, "mkdir sub", os.Mkdir(filepath.Join(scratchRoot, "sub"), 0o700))
-	testutil.FailErr(t, "write existing", os.WriteFile(filepath.Join(scratchRoot, "existing.txt"), []byte("keep"), 0o600))
-	testutil.FailErr(t, "mkdir targetdir", os.Mkdir(filepath.Join(scratchRoot, "targetdir"), 0o700))
-	testutil.FailErr(t, "write parentfile", os.WriteFile(filepath.Join(scratchRoot, "parentfile"), []byte("x"), 0o600))
-
-	// Valid unoccupied destinations.
-	if _, err := PreflightDestination(scratchRoot, "fresh.json"); err != nil {
-		t.Fatalf("fresh.json preflight failed: %v", err)
+	write := func(root, rel, body string) error {
+		return os.WriteFile(filepath.Join(root, rel), []byte(body), 0o600)
 	}
-	if _, err := PreflightDestination(scratchRoot, "sub/fresh.jsonl"); err != nil {
-		t.Fatalf("sub/fresh.jsonl preflight failed: %v", err)
+	cases := []struct {
+		name     string
+		dest     string
+		unixOnly bool
+		setup    func(root, outside string) error
+		want     error
+	}{
+		{name: "free leaf", dest: "fresh.json", setup: func(string, string) error { return nil }},
+		{name: "free leaf in subdirectory", dest: "sub/fresh.jsonl", setup: func(root, _ string) error { return os.Mkdir(filepath.Join(root, "sub"), 0o700) }},
+		{name: "missing parent", dest: "missing/fresh.json", setup: func(string, string) error { return nil }, want: ErrParentMissing},
+		{name: "file parent", dest: "parentfile/fresh.json", setup: func(root, _ string) error { return write(root, "parentfile", "x") }, want: ErrParentNotDirectory},
+		{name: "existing regular file", dest: "existing.txt", setup: func(root, _ string) error { return write(root, "existing.txt", "keep") }, want: ErrDestinationExists},
+		{name: "directory leaf", dest: "targetdir", setup: func(root, _ string) error { return os.Mkdir(filepath.Join(root, "targetdir"), 0o700) }, want: ErrNonRegularTarget},
+		{name: "symlinked parent", dest: "linkdir/out.txt", unixOnly: true, setup: func(root, outside string) error {
+			return os.Symlink(outside, filepath.Join(root, "linkdir"))
+		}, want: ErrSymlinkComponent},
+		{name: "dangling symlink leaf", dest: "linkleaf", unixOnly: true, setup: func(root, outside string) error {
+			return os.Symlink(filepath.Join(outside, "dangling"), filepath.Join(root, "linkleaf"))
+		}, want: ErrSymlinkComponent},
+		{name: "hard-link alias", dest: "alias.txt", unixOnly: true, setup: func(root, _ string) error {
+			if err := write(root, "existing.txt", "keep"); err != nil {
+				return err
+			}
+			return os.Link(filepath.Join(root, "existing.txt"), filepath.Join(root, "alias.txt"))
+		}, want: ErrHardLinkTarget},
+		{name: "unix socket leaf", dest: "s.sock", unixOnly: true, setup: func(root, _ string) error {
+			ln, err := net.Listen("unix", filepath.Join(root, "s.sock"))
+			if err != nil {
+				return err
+			}
+			t.Cleanup(func() { _ = ln.Close() })
+			return nil
+		}, want: ErrNonRegularTarget},
+		{name: "FIFO leaf", dest: "pipe.fifo", unixOnly: true, setup: func(root, _ string) error {
+			return makeFIFO(filepath.Join(root, "pipe.fifo"))
+		}, want: ErrNonRegularTarget},
 	}
-
-	// Missing parent directory must fail.
-	if _, err := PreflightDestination(scratchRoot, "missing/fresh.json"); !errors.Is(err, ErrParentMissing) {
-		t.Fatalf("missing parent err = %v, want ErrParentMissing", err)
-	}
-	// Non-directory parent must fail.
-	if _, err := PreflightDestination(scratchRoot, "parentfile/fresh.json"); !errors.Is(err, ErrParentNotDirectory) {
-		t.Fatalf("file parent err = %v, want ErrParentNotDirectory", err)
-	}
-	// Existing regular file must fail.
-	if _, err := PreflightDestination(scratchRoot, "existing.txt"); !errors.Is(err, ErrDestinationExists) {
-		t.Fatalf("existing file err = %v, want ErrDestinationExists", err)
-	}
-	// Existing directory at leaf must fail.
-	if _, err := PreflightDestination(scratchRoot, "targetdir"); !errors.Is(err, ErrNonRegularTarget) {
-		t.Fatalf("directory leaf err = %v, want ErrNonRegularTarget", err)
-	}
-
-	if runtime.GOOS == "windows" {
-		return
-	}
-
-	// Intermediate symlink directory must fail.
-	testutil.FailErr(t, "symlink dir", os.Symlink(outside, filepath.Join(scratchRoot, "linkdir")))
-	if _, err := PreflightDestination(scratchRoot, "linkdir/out.txt"); !errors.Is(err, ErrSymlinkComponent) {
-		t.Fatalf("intermediate symlink err = %v, want ErrSymlinkComponent", err)
-	}
-
-	// Leaf symlink (even dangling) must fail.
-	testutil.FailErr(t, "symlink leaf", os.Symlink(filepath.Join(outside, "dangling"), filepath.Join(scratchRoot, "linkleaf")))
-	if _, err := PreflightDestination(scratchRoot, "linkleaf"); !errors.Is(err, ErrSymlinkComponent) {
-		t.Fatalf("leaf symlink err = %v, want ErrSymlinkComponent", err)
-	}
-
-	// Hard-link alias (Links > 1) must fail with ErrHardLinkTarget.
-	testutil.FailErr(t, "hard link", os.Link(filepath.Join(scratchRoot, "existing.txt"), filepath.Join(scratchRoot, "alias.txt")))
-	if _, err := PreflightDestination(scratchRoot, "alias.txt"); !errors.Is(err, ErrHardLinkTarget) {
-		t.Fatalf("hard-link target err = %v, want ErrHardLinkTarget", err)
-	}
-
-	// Unix socket at leaf must fail with ErrNonRegularTarget.
-	sockPath := filepath.Join(scratchRoot, "s.sock")
-	if len(sockPath) < 100 {
-		ln, err := net.Listen("unix", sockPath)
-		testutil.FailErr(t, "listen unix socket", err)
-		defer func() { _ = ln.Close() }()
-		if _, err := PreflightDestination(scratchRoot, "s.sock"); !errors.Is(err, ErrNonRegularTarget) {
-			t.Fatalf("socket target err = %v, want ErrNonRegularTarget", err)
+	for _, tc := range cases {
+		if tc.unixOnly && runtime.GOOS == "windows" {
+			continue
 		}
+		t.Run(tc.name, func(t *testing.T) {
+			// A short root keeps the socket path within the platform limit.
+			root, err := os.MkdirTemp("", "pf")
+			testutil.FailErr(t, "scratch root", err)
+			t.Cleanup(func() { _ = os.RemoveAll(root) })
+			testutil.FailErr(t, "setup "+tc.name, tc.setup(root, t.TempDir()))
+			_, err = PreflightDestination(root, tc.dest)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("%s: PreflightDestination(%q) = %v, want %v", tc.name, tc.dest, err, tc.want)
+			}
+		})
 	}
 }
