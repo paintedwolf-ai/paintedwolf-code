@@ -25,7 +25,6 @@ const wireEstimatorTolerance = 0.25
 // digest, the typed change receipts the history projection attached, and the
 // compaction generation the history was built from.
 type sentLayout struct {
-	call       string
 	selection  modelcall.ToolSelection
 	tools      []modelcall.PromptSourceEntry
 	Generation int                 `json:"generation"`
@@ -43,16 +42,12 @@ type sentLayoutSource struct {
 }
 
 type sentLayoutReceipt struct {
-	Tier     string `json:"tier,omitempty"`
-	Reason   string `json:"reason,omitempty"`
-	Previous string `json:"previous,omitempty"`
-	Current  string `json:"current,omitempty"`
-	Before   string `json:"before,omitempty"`
-	After    string `json:"after,omitempty"`
-	Kind     string `json:"kind"`
-	Source   string `json:"source,omitempty"`
-	From     int64  `json:"from,omitempty"`
-	Through  int64  `json:"through,omitempty"`
+	Tier    string `json:"tier,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	Kind    string `json:"kind"`
+	Source  string `json:"source,omitempty"`
+	From    int64  `json:"from,omitempty"`
+	Through int64  `json:"through,omitempty"`
 }
 
 // hostSendFacts is what a capture records beside the wire: the request's
@@ -70,7 +65,7 @@ func recordSentLayout(routeID, logicalID string, req modelcall.CompletionRequest
 	if !ok {
 		return
 	}
-	layout := sentLayout{call: logicalID, Generation: req.Debug.HistoryCut.Generation, Change: req.Debug.HistoryCut.Change}
+	layout := sentLayout{Generation: req.Debug.HistoryCut.Generation, Change: req.Debug.HistoryCut.Change}
 	if prov := req.Provenance; prov != nil {
 		layout.selection = prov.ToolSelection
 		// Recompute offers from the dispatched tools independently of the builder's side table.
