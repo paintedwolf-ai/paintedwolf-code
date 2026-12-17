@@ -14,14 +14,16 @@ const darwinZombieStat = 5
 
 // awaitLeaderExit blocks until child pid has exited without reaping it, keeping
 // its PID, process group, and session ID reserved while the guard snapshots
-// surviving session members.
-func awaitLeaderExit(pid int) {
+// surviving session members. It reports false when it could not observe the
+// exit, for example when kqueue has no descriptor left, so the caller must
+// treat the leader as possibly running.
+func awaitLeaderExit(pid int) bool {
 	if pid <= 0 {
-		return
+		return false
 	}
 	kq, err := unix.Kqueue()
 	if err != nil {
-		return
+		return false
 	}
 	defer func() { _ = unix.Close(kq) }()
 
@@ -33,20 +35,26 @@ func awaitLeaderExit(pid int) {
 	}}
 	var events [1]unix.Kevent_t
 	n, err := unix.Kevent(kq, change[:], events[:], &unix.Timespec{})
-	if err != nil || n > 0 || leaderAlreadyExited(pid) {
-		return
+	if err != nil || (n > 0 && events[0].Flags&unix.EV_ERROR != 0) {
+		// Registration is refused for a leader that has already exited.
+		return leaderIsZombie(pid)
+	}
+	if n > 0 || leaderIsZombie(pid) {
+		return true
 	}
 	for {
-		_, err = unix.Kevent(kq, nil, events[:], nil)
-		if !errors.Is(err, unix.EINTR) {
-			return
+		n, err = unix.Kevent(kq, nil, events[:], nil)
+		if errors.Is(err, unix.EINTR) {
+			continue
 		}
+		return err == nil && n > 0 && events[0].Flags&unix.EV_ERROR == 0
 	}
 }
 
-func leaderAlreadyExited(pid int) bool {
+// leaderIsZombie reports whether pid is an exited, unreaped child.
+func leaderIsZombie(pid int) bool {
 	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
-	return err != nil || info == nil || int(info.Proc.P_pid) != pid || info.Proc.P_stat == darwinZombieStat
+	return err == nil && info != nil && int(info.Proc.P_pid) == pid && info.Proc.P_stat == darwinZombieStat
 }
 
 func waitWithLaunchMark(cmd *exec.Cmd) (int, error) {

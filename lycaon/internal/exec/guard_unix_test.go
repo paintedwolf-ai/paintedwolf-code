@@ -135,9 +135,10 @@ func TestReapedSessionReuseNeverSignalsStandInProcess(t *testing.T) {
 		// session ID is then taken by bystander before terminateWired runs.
 		stage0Reaped := make(chan struct{})
 		origWait := g0.ops.awaitExit
-		g0.ops.awaitExit = func(pid int) {
-			origWait(pid)
+		g0.ops.awaitExit = func(pid int) bool {
+			exited := origWait(pid)
 			close(stage0Reaped)
+			return exited
 		}
 		g0.ops.sessionMembers = func(int) []int {
 			select {

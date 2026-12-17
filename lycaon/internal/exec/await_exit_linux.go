@@ -12,16 +12,17 @@ import (
 
 // awaitLeaderExit blocks until child pid has exited without reaping it, keeping
 // its PID, process group, and session ID reserved while the guard snapshots
-// surviving session members.
-func awaitLeaderExit(pid int) {
+// surviving session members. It reports false when it could not observe the
+// exit, so the caller must treat the leader as possibly running.
+func awaitLeaderExit(pid int) bool {
 	if pid <= 0 {
-		return
+		return false
 	}
 	var info unix.Siginfo
 	for {
 		err := unix.Waitid(unix.P_PID, pid, &info, unix.WEXITED|unix.WNOWAIT, nil)
 		if !errors.Is(err, unix.EINTR) {
-			return
+			return err == nil
 		}
 	}
 }

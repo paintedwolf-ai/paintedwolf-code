@@ -24,6 +24,11 @@ const (
 // ErrPTYUnsupported marks a missing platform backend.
 var ErrPTYUnsupported = errors.New("pty unsupported on this platform")
 
+// ErrStopUnconfirmed marks a Close that could not deliver a termination signal
+// the terminal's process cannot outlive. The process may still be running;
+// Close released the terminal without waiting for it.
+var ErrStopUnconfirmed = errors.New("pty close: the terminal's process could not be confirmed stopped")
+
 // WinSize is a pty window size in character cells.
 type WinSize struct {
 	Cols uint16
@@ -117,18 +122,36 @@ func (p *ptySession) Close() error {
 	p.mu.Unlock()
 
 	p.Kill()
-	_ = p.Wait()
-	var err error
-	if p.main != nil {
-		err = p.main.Close()
+	if p.guard != nil && !p.guard.confirmEnding(p.cmd) {
+		// Waiting on a leader no signal reached could block for good. Hanging up
+		// the terminal is the last request to exit; the handle settles whenever
+		// the leader does.
+		err := p.closeMain()
+		go p.settle()
+		return errors.Join(ErrStopUnconfirmed, err)
 	}
+	_ = p.Wait()
+	err := p.closeMain()
+	p.settle()
+	return err
+}
+
+func (p *ptySession) closeMain() error {
+	if p.main == nil {
+		return nil
+	}
+	return p.main.Close()
+}
+
+// settle releases the session's resources once its leader is reaped.
+func (p *ptySession) settle() {
+	_ = p.Wait()
 	if p.cleanup != nil {
 		p.cleanup()
 	}
 	if p.guard != nil {
 		p.guard.release()
 	}
-	return err
 }
 
 func normalizeWinSize(size WinSize) WinSize {
