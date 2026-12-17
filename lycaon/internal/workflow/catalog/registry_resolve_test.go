@@ -51,6 +51,18 @@ phases:
 	if len(m.Phases) != 2 || m.Phases[0] != "intake" || m.Phases[1] != "done" {
 		t.Fatalf("phases = %v want [intake done]", m.Phases)
 	}
+	requireNoPlanProgress(t, m)
+}
+
+// requireNoPlanProgress checks that an overlay without the declared skip
+// phases loads with no plan milestones.
+func requireNoPlanProgress(t *testing.T, m workflowdef.Manifest) {
+	t.Helper()
+	milestones, err := m.PlanMilestones()
+	testutil.FailErr(t, "overlay plan milestones", err)
+	if len(milestones) != 0 {
+		t.Fatalf("%s@%s overlay without the declared skip phases reports milestones %v", m.ID, m.Version, milestones)
+	}
 }
 
 func TestResolveProjectOverridesBundledSessionWins(t *testing.T) {
@@ -102,6 +114,7 @@ phases:
 	if m.Name != "session-plan" {
 		t.Fatalf("name = %q want session-plan", m.Name)
 	}
+	requireNoPlanProgress(t, m)
 
 	regNoSession, scopesNoSession, err := resolver.Resolve(ctx, projectDir, "")
 	testutil.FailErr(t, "resolver.Resolve failed", err)
@@ -113,6 +126,7 @@ phases:
 	if mProject.Name != "project-plan" {
 		t.Fatalf("project name = %q", mProject.Name)
 	}
+	requireNoPlanProgress(t, mProject)
 }
 
 func TestResolveSessionExtendsChain(t *testing.T) {
