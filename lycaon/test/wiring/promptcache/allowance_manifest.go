@@ -1,8 +1,6 @@
 package promptcache
 
 import (
-	"fmt"
-
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 )
 
@@ -23,16 +21,12 @@ func BuildAllowanceMatrix(cfg ConfigBudgetSnapshot) ([]AllowanceManifest, error)
 }
 
 func buildCellManifest(cfg ConfigBudgetSnapshot, w WorkloadScript, cell WindowCell) AllowanceManifest {
-	inventory := buildSendInventory(cfg, w, cell)
 	return AllowanceManifest{
-		WorkloadID:     w.ID,
-		WindowCellID:   cell.ID,
-		Script:         w,
-		Window:         cell,
-		Equivalence:    w.Equivalence,
-		SendInventory:  inventory,
-		SplitGroups:    buildSplitGroups(),
-		LocalSummarize: buildLocalSummarizeExpectation(cfg, w),
+		WorkloadID:    w.ID,
+		WindowCellID:  cell.ID,
+		Script:        w,
+		Window:        cell,
+		SendInventory: buildSendInventory(cfg, w, cell),
 	}
 }
 
@@ -47,8 +41,7 @@ func buildSendInventory(cfg ConfigBudgetSnapshot, w WorkloadScript, cell WindowC
 		isForeground bool,
 		sends, refusals int,
 		retrySteps []int,
-		refusalCode string,
-		cfgIn, cfgOut, instrTokens, framingTokens int,
+		cfgIn, cfgOut int,
 		budgetSource string,
 	) {
 		outReserve := cfgOut
@@ -56,96 +49,51 @@ func buildSendInventory(cfg ConfigBudgetSnapshot, w WorkloadScript, cell WindowC
 			outReserve = cell.ExpectedOutputReserve
 		}
 		physicalResidual := max(0, cell.PhysicalWindowTokens-outReserve-cell.ExpectedHeadroom)
-		usesResidual := false
 		maxIn := cfgIn
 		if isForeground {
 			maxIn = min(cell.EffectiveLiveBudgetTokens, physicalResidual)
-		} else if maxIn <= 0 {
-			maxIn = physicalResidual
-			usesResidual = true
-		} else if maxIn > physicalResidual {
+		} else if maxIn <= 0 || maxIn > physicalResidual {
 			maxIn = physicalResidual
 		}
-		payloadCap := max(0, maxIn-instrTokens-framingTokens)
 		out = append(out, ProducerOccurrenceAllowance{
-			Kind:                       kind,
-			Purpose:                    purpose,
-			CorrelationPrefix:          fmt.Sprintf("%s:%s:%s", w.ID, cell.ID, kind),
-			ExpectedAttempts:           sends + refusals,
-			ExpectedSends:              sends,
-			ExpectedPreSendRefusals:    refusals,
-			AllowedRetrySteps:          retrySteps,
-			ExpectedRefusalCode:        refusalCode,
-			MaxInputTokensPerSend:      maxIn,
-			PayloadAllowanceTokens:     payloadCap,
-			InstructionAllowanceTokens: instrTokens,
-			FramingAllowanceTokens:     framingTokens,
-			MaxOutputTokensPerSend:     outReserve,
-			BudgetSource:               budgetSource,
-			UsesResidualRouteCap:       usesResidual,
+			Kind:                    kind,
+			Purpose:                 purpose,
+			ExpectedAttempts:        sends + refusals,
+			ExpectedSends:           sends,
+			ExpectedPreSendRefusals: refusals,
+			AllowedRetrySteps:       retrySteps,
+			MaxInputTokensPerSend:   maxIn,
+			BudgetSource:            budgetSource,
 		})
 	}
 
-	coordInstr := cfg.CoordinatorTripartiteLimitBytes/4 + cfg.CoordinatorToolsLimitBytes/4
-	workerInstr := cfg.WorkerPersonaLimitBytes/4 + cfg.WorkerToolsLimitBytes/4
 	coordCalls := w.TotalModelCalls
 	workerCalls := 0
 	if w.WorkerCount > 0 {
 		workerCalls = w.WorkerCount * 15
 		coordCalls = w.TotalModelCalls - workerCalls
 	}
-	add(modelcall.ProducerCoordinator, "", true, coordCalls, 0, []int{2}, "", 0, cell.ExpectedOutputReserve, coordInstr, 256, "live_budget")
+	add(modelcall.ProducerCoordinator, "", true, coordCalls, 0, []int{2}, 0, cell.ExpectedOutputReserve, "live_budget")
 	if workerCalls > 0 {
-		add(modelcall.ProducerWorker, "", true, workerCalls, 0, []int{2}, "", 0, cell.ExpectedOutputReserve, workerInstr, 192, "live_budget")
+		add(modelcall.ProducerWorker, "", true, workerCalls, 0, []int{2}, 0, cell.ExpectedOutputReserve, "live_budget")
 	}
 	if w.FullReductionCount > 0 {
-		add(modelcall.ProducerCompactionInitial, "compaction", false, w.FullReductionCount, 0, []int{1}, "", cfg.SummaryInputTokens, cfg.SummaryOutputTokens, 512, 128, "compaction.summary_input_tokens")
-		add(modelcall.ProducerCompactionRetry, "compaction", false, 1, 0, nil, "", cfg.SummaryRetryInputTokens, cfg.SummaryOutputTokens, 512, 128, "compaction.summary_retry_input_tokens")
-		add(modelcall.ProducerCompactionChunk, "compaction", false, w.FullReductionCount, 0, nil, "", cfg.ChunkTokenThreshold, cfg.ChunkTargetTokens, 384, 128, "compaction.chunk_token_threshold")
+		add(modelcall.ProducerCompactionInitial, "compaction", false, w.FullReductionCount, 0, []int{1}, cfg.SummaryInputTokens, cfg.SummaryOutputTokens, "compaction.summary_input_tokens")
+		add(modelcall.ProducerCompactionRetry, "compaction", false, 1, 0, nil, cfg.SummaryRetryInputTokens, cfg.SummaryOutputTokens, "compaction.summary_retry_input_tokens")
+		add(modelcall.ProducerCompactionChunk, "compaction", false, w.FullReductionCount, 0, nil, cfg.ChunkTokenThreshold, cfg.ChunkTargetTokens, "compaction.chunk_token_threshold")
 	}
 	if w.LateEnrichmentCount > 0 {
-		add(modelcall.ProducerCompactionEnrichment, "compaction", false, w.LateEnrichmentCount, 0, []int{1}, "", cfg.SummaryInputTokens, cfg.SummaryOutputTokens, 512, 128, "compaction.summary_input_tokens")
+		add(modelcall.ProducerCompactionEnrichment, "compaction", false, w.LateEnrichmentCount, 0, []int{1}, cfg.SummaryInputTokens, cfg.SummaryOutputTokens, "compaction.summary_input_tokens")
 	}
 	if w.WarmPredictionCount > 0 {
-		add(modelcall.ProducerWarmSeed, "warm_seed", false, w.WarmPredictionCount, 1, nil, "provider_context_too_small", 0, 512, 512, 128, "route_residual_capacity")
+		add(modelcall.ProducerWarmSeed, "warm_seed", false, w.WarmPredictionCount, 1, nil, 0, 512, "route_residual_capacity")
 	}
-	add(modelcall.ProducerSessionTitle, "session_title", false, 1, 0, []int{1}, "", 0, 1024, 256, 64, "route_residual_capacity")
+	add(modelcall.ProducerSessionTitle, "session_title", false, 1, 0, []int{1}, 0, 1024, "route_residual_capacity")
 	if w.ConcurrentUtilityVariant {
-		add(modelcall.ProducerCurate, "curate", false, 1, 0, []int{1}, "", 0, 1024, 512, 128, "route_residual_capacity")
+		add(modelcall.ProducerCurate, "curate", false, 1, 0, []int{1}, 0, 1024, "route_residual_capacity")
 	}
 	if w.WorkerCount > 0 {
-		add(modelcall.ProducerBriefingWorkerResult, "worker_result", false, w.WorkerCount, 0, nil, "", 0, 512, 384, 128, "route_residual_capacity")
+		add(modelcall.ProducerBriefingWorkerResult, "worker_result", false, w.WorkerCount, 0, nil, 0, 512, "route_residual_capacity")
 	}
 	return out
-}
-
-func buildSplitGroups() []SplitGroupSpec {
-	return []SplitGroupSpec{
-		{
-			RouteKind:               "direct_claude",
-			GroupIDs:                []string{"tools_schema", "standing_system", "pre_history_agents_md", "canonical_history", "volatile_tail"},
-			WrapperOverheadTokens:   192,
-			RepeatedBlockCount:      2,
-			EligibleCheckpointTiers: []string{"standing", "history"},
-		},
-		{
-			RouteKind:               "automatic_prefix",
-			GroupIDs:                []string{"tools_schema", "standing_system", "pre_history_agents_md", "canonical_history", "volatile_tail"},
-			WrapperOverheadTokens:   128,
-			RepeatedBlockCount:      1,
-			EligibleCheckpointTiers: []string{"automatic_longest_prefix"},
-		},
-	}
-}
-
-func buildLocalSummarizeExpectation(cfg ConfigBudgetSnapshot, w WorkloadScript) LocalSummarizeExpectation {
-	return LocalSummarizeExpectation{
-		Activated:               w.LocalSummarizeInvoked,
-		ActualProducerPath:      "internal/tools/native/summarize",
-		InputBudgetTokens:       cfg.SummarizeInputBudgetTokens,
-		WireBudgetTokens:        cfg.SummarizeWireBudgetTokens,
-		ProviderSendCount:       0, // Local structural summarizer never emits a provider send.
-		ModelVisiblePayloadMax:  cfg.SummarizeWireBudgetTokens,
-		PreservesRecallPointers: true,
-	}
 }

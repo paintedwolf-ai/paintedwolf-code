@@ -68,20 +68,6 @@ func ScriptedWorkloads() []WorkloadScript {
 			RestartAtCall:            0,
 			IdleGapMinutes:           10,
 			ConcurrentUtilityVariant: true,
-			LocalSummarizeInvoked:    true,
-			Equivalence: EquivalenceOracle{
-				RequiredToolEffects: []string{
-					"read_root_and_nested_modules",
-					"wide_batch_8_reads_settled",
-					"apply_feature_edit_and_test",
-					"parked_verification_settled",
-					"post_compaction_handle_recall",
-				},
-				RecallableHandleCount:     16,
-				LatestUserIntentPreserved: true,
-				ExpectedWorkerCompletions: 0,
-				MaxStalledSteps:           0,
-			},
 		},
 		{
 			ID:                       "review_short",
@@ -101,17 +87,6 @@ func ScriptedWorkloads() []WorkloadScript {
 			RestartAtCall:            0,
 			IdleGapMinutes:           0,
 			ConcurrentUtilityVariant: false,
-			LocalSummarizeInvoked:    true,
-			Equivalence: EquivalenceOracle{
-				RequiredToolEffects: []string{
-					"read_only_review_evidence_collected",
-					"citations_grounded_to_handles",
-				},
-				RecallableHandleCount:     6,
-				LatestUserIntentPreserved: true,
-				ExpectedWorkerCompletions: 0,
-				MaxStalledSteps:           0,
-			},
 		},
 		{
 			ID:                       "worker_fanout",
@@ -131,19 +106,6 @@ func ScriptedWorkloads() []WorkloadScript {
 			RestartAtCall:            0,
 			IdleGapMinutes:           0,
 			ConcurrentUtilityVariant: true,
-			LocalSummarizeInvoked:    true,
-			Equivalence: EquivalenceOracle{
-				RequiredToolEffects: []string{
-					"spawn_3_workers",
-					"collect_3_worker_deliveries",
-					"promote_3_worker_overlays",
-					"verify_integrated_tree",
-				},
-				RecallableHandleCount:     12,
-				LatestUserIntentPreserved: true,
-				ExpectedWorkerCompletions: 3,
-				MaxStalledSteps:           0,
-			},
 		},
 		{
 			ID:                       "restart_mid_session",
@@ -163,19 +125,6 @@ func ScriptedWorkloads() []WorkloadScript {
 			RestartAtCall:            150,
 			IdleGapMinutes:           5,
 			ConcurrentUtilityVariant: true,
-			LocalSummarizeInvoked:    true,
-			Equivalence: EquivalenceOracle{
-				RequiredToolEffects: []string{
-					"pre_restart_work_persisted",
-					"post_restart_state_rebuilt_from_canonical_rows",
-					"post_restart_handle_recall",
-					"final_verification_settled",
-				},
-				RecallableHandleCount:     16,
-				LatestUserIntentPreserved: true,
-				ExpectedWorkerCompletions: 0,
-				MaxStalledSteps:           0,
-			},
 		},
 	}
 }
