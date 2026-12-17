@@ -164,7 +164,7 @@ func assertGitCommitPath(
 	if sandbox.HasParentTraversal(relPath) {
 		return deny(filepath.ToSlash(relPath))
 	}
-	resolved, err := projectpaths.ResolveGitStage(ctx, boundary, tctx, relPath)
+	resolved, err := projectpaths.ResolveReview(ctx, boundary, tctx, relPath)
 	if err == nil {
 		err = assertResolvedProfileWriteScope(ctx, boundary, tctx, resolved, relPath, "git_commit")
 	}

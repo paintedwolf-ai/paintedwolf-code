@@ -50,6 +50,8 @@ func SelectMultiMode(spec toolcontract.CommandSpecification, bound commandprogra
 			return "dry-run", true
 		}
 		return "mutation", true
+	case "sqlite3":
+		return SelectDatabaseMode(bound, false)
 	case "yq":
 		if hasOpt("-i") {
 			return "-i", true

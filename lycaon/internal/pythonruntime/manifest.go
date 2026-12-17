@@ -2,6 +2,7 @@ package pythonruntime
 
 import (
 	"crypto/sha256"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -10,8 +11,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/tetratelabs/wazero/experimental/sysfs"
 )
 
 // ImageManifestSchemaVersion is the pinned JSON schema version for Portable
@@ -591,4 +595,37 @@ func isHexSHA256(s string) bool {
 	}
 	_, err := hex.DecodeString(s)
 	return err == nil
+}
+
+const stdlibMount = "/usr/local/lib"
+
+var cpythonRelease = regexp.MustCompile(`^([0-9]+[.][0-9]+)(?:[.][0-9]+)?$`)
+
+// CPython resolves exec_prefix from its platform libraries, even when the
+// WASI build links all extensions statically. Decide once at runtime creation
+// whether an empty directory was dropped from the package. Never overmount
+// a directory supplied by the verified image.
+func missingExtensionMount(cfg RuntimeConfig) string {
+	if cfg.ImageDir == "" || cfg.Manifest == nil {
+		return ""
+	}
+	interpreter := cfg.Manifest.Interpreter
+	release := cpythonRelease.FindStringSubmatch(interpreter.Version)
+	if release == nil {
+		return ""
+	}
+	stdlib, err := resolveInsideDir(cfg.ImageDir, interpreter.StdlibPath)
+	if err != nil {
+		return ""
+	}
+	rel := "python" + release[1] + "/lib-dynload"
+	if _, err := os.Lstat(filepath.Join(stdlib, rel)); !errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+	return stdlibMount + "/" + rel
+}
+
+// A zero-value embed.FS is an empty read-only tree with no host backing.
+func extensionDirectory() *sysfs.AdaptFS {
+	return &sysfs.AdaptFS{FS: embed.FS{}}
 }

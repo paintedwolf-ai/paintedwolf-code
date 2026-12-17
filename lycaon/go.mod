@@ -337,3 +337,6 @@ replace github.com/zricethezav/gitleaks/v8 => ../third_party/gitleaks
 replace github.com/dlclark/regexp2/v2 => ../third_party/regexp2
 
 replace github.com/willscott/go-nfs => ../third_party/go-nfs
+
+// Scoped workspace SQL limits and private module registration. See third_party/README.md.
+replace modernc.org/sqlite => ../third_party/sqlite

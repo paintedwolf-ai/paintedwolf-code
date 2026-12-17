@@ -34,8 +34,8 @@ func hostCancellationResult(ctx context.Context, task api.WorkerTask, reason str
 }
 
 // Recovered and self-canceled jobs retain the same host observations as explicit stops.
-func cancellationResultForJob(ctx context.Context, queue WorkerQueue, jobID string, deps ChangeReportDeps) *api.WorkerResult {
-	task, ok := queue.Get(jobID)
+func cancellationResultForJob(ctx context.Context, tasks WorkerTasks, jobID string, deps ChangeReportDeps) *api.WorkerResult {
+	task, ok := tasks.Get(jobID)
 	if !ok || task.Status.IsTerminal() {
 		return nil
 	}
@@ -117,7 +117,7 @@ func RegisterWorkerCancelTool(reg *tools.DefaultRegistry, deps CancelToolDeps) e
 		result := map[string]any{}
 		outcome := "canceled"
 		cancel := func(ctx context.Context, jobID string) error {
-			captureWorkerSubject(tctx, deps.Cancel.Queue, jobID)
+			captureWorkerSubject(tctx, deps.Cancel.Tasks, jobID)
 			out, err := deps.Cancel.CancelForSession(ctx, tctx.Identity.SessionID, jobID, reason)
 			if err != nil {
 				return err
@@ -168,7 +168,7 @@ func RegisterAnswerDecisionTool(reg *tools.DefaultRegistry, deps AnswerDecisionT
 			return "", workerToolReject("answer_decision", name, "", err)
 		}
 		defer unlock()
-		captureWorkerSubject(tctx, svc.Queue, jobID)
+		captureWorkerSubject(tctx, svc.Tasks, jobID)
 		out, err := svc.AnswerJob(ctx, strings.TrimSpace(tctx.Identity.SessionID), name, jobID, answer, resolvedBy)
 		if err != nil {
 			return "", err
