@@ -2,6 +2,7 @@ package hostsyntax_test
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,8 +17,8 @@ func hostileNames() []string { return hostsyntaxtest.HostileNames() }
 
 // folderNames returns the hostile names this host's file system holds as
 // folder names. A file system refuses a name it cannot represent with EILSEQ
-// (APFS refuses names that are not UTF-8 and noncharacters such as U+FFFE);
-// any other failure fails the test.
+// (APFS refuses names that are not UTF-8 and noncharacters such as U+FFFE),
+// or folds it onto an earlier name's folder; any other failure fails the test.
 func folderNames(t *testing.T) []string {
 	t.Helper()
 	probe := t.TempDir()
@@ -26,6 +27,7 @@ func folderNames(t *testing.T) []string {
 		switch err := os.Mkdir(filepath.Join(probe, "p"+name), 0o700); {
 		case err == nil:
 			held = append(held, name)
+		case errors.Is(err, fs.ErrExist):
 		case !errors.Is(err, syscall.EILSEQ):
 			t.Fatalf("create folder for %q: %v", name, err)
 		}
