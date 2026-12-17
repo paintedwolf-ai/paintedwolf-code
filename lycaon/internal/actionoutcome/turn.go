@@ -36,6 +36,7 @@ type Turn struct {
 	recoverNotice func()
 	handoff       *Handoff
 	id            string
+	leaseID       string
 	history       *History[TurnRecord]
 }
 
@@ -45,6 +46,14 @@ func (t *Turn) ID() string {
 		return ""
 	}
 	return t.id
+}
+
+// LeaseID returns the wait lease this turn was admitted to resume, or empty.
+func (t *Turn) LeaseID() string {
+	if t == nil {
+		return ""
+	}
+	return t.leaseID
 }
 
 func BeginTurn(ctx context.Context, history *History[TurnRecord], sessionID, turnID string) (context.Context, *Turn) {
@@ -62,8 +71,9 @@ func BeginTurn(ctx context.Context, history *History[TurnRecord], sessionID, tur
 		handoff = &Handoff{}
 	}
 	handoff.Follow(path)
+	// The turn owns the lease from here; work started inside it does not inherit it.
 	ctx = context.WithValue(ctx, leaseKey{}, leaseWitness{})
-	t := &Turn{fromWake: ticket != nil && !ticket.requestSupplied, handoff: handoff, id: turnID, history: history}
+	t := &Turn{fromWake: ticket != nil && !ticket.requestSupplied, handoff: handoff, id: turnID, leaseID: lease.id, history: history}
 	return context.WithValue(ctx, turnContextKey{}, t), t
 }
 

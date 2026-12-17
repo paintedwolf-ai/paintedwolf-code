@@ -54,6 +54,7 @@ func TestWaitResumePostAckExcludesConcurrentSiblingWake(t *testing.T) {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
+		ctx = beginExecutorTurn(ctx, f.loop, sessionID)
 		finish := f.loop.Admission.BeginPromptExecution(ctx, sessionID)
 		resumes.Add(1)
 		f.loop.Observations.ObservePrompt(ctx, sessionID)(inject.CoordinatorTurnFrame{

@@ -154,6 +154,7 @@ func TestAllWorkersIdleBatchResumeExcludesPostAckPerWorkerKicks(t *testing.T) {
 				case <-ctx.Done():
 					return nil, ctx.Err()
 				}
+				ctx = beginExecutorTurn(ctx, bf.loop, sessionID)
 				finish := bf.loop.Admission.BeginPromptExecution(ctx, sessionID)
 				bf.loop.Observations.ObservePrompt(ctx, sessionID)(inject.CoordinatorTurnFrame{
 					ObservedWorkerResults: settledBatchResults(tc.order...), BatchWakeCount: len(tc.order),
@@ -202,6 +203,7 @@ func (bf *batchResumeBarrierFixture) admitAndHold(observeBeforeHold, observeAfte
 		if err := delivery.Admitted(); err != nil {
 			return nil, err
 		}
+		ctx = beginExecutorTurn(ctx, bf.loop, sessionID)
 		if observeBeforeHold {
 			finish := bf.loop.Admission.BeginPromptExecution(ctx, sessionID)
 			defer finish()
