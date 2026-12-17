@@ -49,16 +49,3 @@ func TestWireConstantsReachGoAndDenFromOneDeclaration(t *testing.T) {
 		t.Fatalf("Den constants:\n%s", tsSource)
 	}
 }
-
-func TestWireConstantsRefuseNonStringValues(t *testing.T) {
-	t.Parallel()
-	for name, schema := range map[string]string{
-		"no const":   "{type: string, x-wire-constant: true}",
-		"not string": "{type: integer, const: 3, x-wire-constant: true}",
-		"bad name":   "{type: string, const: a, x-wire-constant: true, x-go-name: lower}",
-	} {
-		if _, err := loadWireConstants([]byte("components:\n  schemas:\n    Value: " + schema + "\n")); err == nil {
-			t.Fatalf("%s: accepted", name)
-		}
-	}
-}

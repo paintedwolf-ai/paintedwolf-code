@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"gopkg.in/yaml.v3"
 
@@ -95,7 +94,7 @@ func renderGoDTOs(raw []byte) ([]byte, error) {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 	}
-	constants, err := loadWireConstants(raw)
+	constants, err := wireschema.Constants(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +181,7 @@ func (n dtoTypeNames) goTypeName(schema string) string {
 
 func (n dtoTypeNames) renderGoDTO(out *bytes.Buffer, schemaName string, schema *yaml.Node) error {
 	name := n.goTypeName(schemaName)
-	if !validExportedName(name) {
+	if !wireschema.ExportedGoName(name) {
 		return fmt.Errorf("invalid Go type name %q", name)
 	}
 	if scalarValue(schema, "type") != "object" {
@@ -226,7 +225,7 @@ func (n dtoTypeNames) renderGoDTO(out *bytes.Buffer, schemaName string, schema *
 		if fieldName == "" {
 			fieldName = goFieldName(key)
 		}
-		if !validExportedName(fieldName) {
+		if !wireschema.ExportedGoName(fieldName) {
 			return fmt.Errorf("invalid Go field name %q", fieldName)
 		}
 		if goNames[fieldName] {
@@ -299,12 +298,6 @@ func writeGoDescription(out *bytes.Buffer, name, description string) {
 	for _, line := range strings.Split(text, "\n") {
 		fmt.Fprintf(out, "// %s\n", strings.TrimSpace(line))
 	}
-}
-
-func validExportedName(name string) bool {
-	expr, err := parser.ParseExpr(name)
-	ident, ok := expr.(*ast.Ident)
-	return err == nil && ok && ident.Name == name && len(name) > 0 && unicode.IsUpper([]rune(name)[0])
 }
 
 func goFieldName(key string) string {
