@@ -154,6 +154,12 @@ class DelegationControls(unittest.TestCase):
                     req["messages"].append(notice)
             self.assertEqual(fixture.completion(req)["choices"][0]["finish_reason"], "stop")
             req["messages"].append(notice)
+            if sequence is worker.PARENT:
+                closing = fixture.completion(req)["choices"][0]["message"]
+                fn = closing["tool_calls"][0]["function"]
+                self.assertEqual((fn["name"], json.loads(fn["arguments"])), worker.PARENT_CLOSE)
+                self.assertEqual(json.loads(fn["arguments"])["replace"][0]["state"], "done")
+                req["messages"].extend([closing, notice])
             self.assertEqual(fixture.completion(req)["choices"][0]["finish_reason"], "stop")
             req["messages"][1]["tool_calls"][0]["function"]["name"] = "foreign"
             with self.assertRaises(ValueError):

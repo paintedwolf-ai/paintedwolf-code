@@ -16,12 +16,15 @@ from .fixture import (
 from .observation import _receipt, command_stdout, worker_binding
 
 GOAL = "Verify the linked search checkout and declaration for witness wcrsbr."
+PROGRESS_LABEL = "Verify linked checkout discovery"
 PARENT = [
-    ("update_progress", {"replace": [{"label": "Verify linked checkout discovery"}]}),
+    ("update_progress", {"replace": [{"label": PROGRESS_LABEL}]}),
     ("task", {"agent_type": "repo-researcher", "brief": {
         "goal": GOAL, "known_facts": ["Linked checkout attached."],
         "constraints": ["Read-only inspection."], "done_when": ["Report path and source line."]}}),
 ]
+# Answering the worker-finished wake closes the coordinator's own checklist.
+PARENT_CLOSE = ("update_progress", {"replace": [{"label": PROGRESS_LABEL, "state": "done"}]})
 COMMANDS = [
     'printf "OBSERVED_PATH=%s\\n" "$PATH"',
     "rg --files | fzf -f crsbr",
@@ -67,13 +70,17 @@ class Delegation(SequentialProviderFixture):
             raise ValueError("delegation request has no fixture prompt")
         start = users[0] if worker else users[-1]
         sequence = WORKER_PLAN if worker else PARENT
-        completed = []
+        completed, woken = [], False
         for m in messages[start+1:]:
+            if m["role"] == "user" and len(completed) == len(sequence):
+                woken = True
             if m["role"] == "assistant":
                 for c in m.get("tool_calls") or []:
                     fn = c["function"]
                     if fn["name"] != "request_tools":
                         completed.append((fn["name"], json.loads(fn["arguments"])))
+        if not worker and woken:
+            sequence = PARENT + [PARENT_CLOSE]
         if sequence[:len(completed)] != completed:
             raise ValueError("unexpected worker or coordinator call sequence")
         message = {"role": "assistant", "content": "Linked checkout inspection complete."}
