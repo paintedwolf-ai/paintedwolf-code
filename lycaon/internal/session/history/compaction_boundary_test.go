@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -19,13 +20,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func boundaryTestConfig() compaction.CompactionConfig {
+func boundaryTestConfig(t *testing.T) compaction.CompactionConfig {
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow = 8192
-	cfg.HardCeilingTokens = 7000
-	cfg.TargetTokens = 2000
 	cfg.KeepRecentMessages = 8
-	return cfg
+	return limitstest.Budget(t, cfg, limitstest.Window{Tokens: 8192, HardCeilingPct: 85, TargetPct: 24})
 }
 
 var boundaryBody = strings.Repeat("observed file content and verification detail. ", 8)
@@ -54,7 +52,7 @@ func assertNoDuplicateOrds(t *testing.T, rows []api.Message) {
 
 func TestCompactionPageBoundaryDefersSplitToolCallPair(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	cfg := boundaryTestConfig()
+	cfg := boundaryTestConfig(t)
 	svc, sqlStore, sess := newTurnSession(t, cfg)
 	// 1 before + 1 opener + 126 pairs (ord 1..254) + boundary-ok (ord 255)
 	// + split pair (ord 256 asst, ord 257 tool) + 10 more pairs.
@@ -122,7 +120,7 @@ func TestCompactionPageBoundaryDefersSplitToolCallPair(t *testing.T) {
 
 func TestCompactionPageBoundaryDefersSplitParallelToolGroup(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	cfg := boundaryTestConfig()
+	cfg := boundaryTestConfig(t)
 	svc, sqlStore, sess := newTurnSession(t, cfg)
 	// ord 1..254: before + opener + 126 pairs.
 	// ord 255: par-asst [call-par-a, call-par-b], ord 256: par-res-a, ord 257: par-res-b.
@@ -193,7 +191,7 @@ func TestCompactionPageBoundaryDefersSplitParallelToolGroup(t *testing.T) {
 
 func TestCompactionFirstGroupSpanningWholePageCompletesAndTerminates(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	cfg := boundaryTestConfig()
+	cfg := boundaryTestConfig(t)
 	svc, sqlStore, sess := newTurnSession(t, cfg)
 	// Seed a prior settled prefix + gen=1 view, then append a single wide parallel
 	// tool-call group (260 calls > UncompactedLimit=256) so suffix[0] on the next
@@ -268,7 +266,7 @@ func TestCompactionFirstGroupSpanningWholePageCompletesAndTerminates(t *testing.
 
 func TestCompactionFirstGroupBoundedReadAndAbandonedCall(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	cfg := boundaryTestConfig()
+	cfg := boundaryTestConfig(t)
 
 	// 1. Unanswered tool call followed by excess internal rows exceeding aggregate cap:
 	// must stop safely without advancing coverage or scheduling a tight retry.
@@ -328,7 +326,7 @@ func TestCompactionFirstGroupBoundedReadAndAbandonedCall(t *testing.T) {
 
 func TestCompactionAbandonedFirstGroupFollowedBySecondToolGroupOrUnsettledDraft(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	cfg := boundaryTestConfig()
+	cfg := boundaryTestConfig(t)
 
 	seedAbandonedPrefix := func(t *testing.T, sqlStore *store.Repositories, sessionID string, tail []api.Message) []api.Message {
 		t.Helper()
@@ -461,7 +459,7 @@ func TestAdoptLegacyIncompleteViewPreservesCanonicalAcrossWorkStartAdvance(t *te
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := boundaryTestConfig()
+			cfg := boundaryTestConfig(t)
 			svc, sqlStore, sess := newTurnSession(t, cfg)
 			canonical := seedTurn(t, sqlStore, sess.ID, 40, "body")
 			view := tc.buildView(canonical)
@@ -497,10 +495,8 @@ func TestAdoptLegacyIncompleteViewPreservesCanonicalAcrossWorkStartAdvance(t *te
 
 func TestLegacyPartialParallelViewHealedOnAdoptionAndRecompaction(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	cfg := boundaryTestConfig()
-	cfg.ModelContextWindow = 32768
-	cfg.HardCeilingTokens = 30000
-	cfg.TargetTokens = 4000
+	cfg := boundaryTestConfig(t)
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 32768, HardCeilingPct: 92, TargetPct: 12})
 	svc, sqlStore := newCompactionManager(t, cfg)
 	sess, err := sqlStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
@@ -599,10 +595,8 @@ func TestLegacyPartialParallelViewHealedOnAdoptionAndRecompaction(t *testing.T) 
 
 func TestApplyViewDropsCoveredPreAdoptionNoticesAndPreservesPostViewGaps(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	cfg := boundaryTestConfig()
-	cfg.ModelContextWindow = 65536
-	cfg.HardCeilingTokens = 60000
-	cfg.TargetTokens = 20000
+	cfg := boundaryTestConfig(t)
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 65536, HardCeilingPct: 92, TargetPct: 31})
 
 	t.Run("covered_pre_adoption_notices_dropped_for_stable_next_turn_prefix", func(t *testing.T) {
 		svc, sqlStore, sess := newTurnSession(t, cfg)
@@ -676,10 +670,8 @@ func TestApplyViewDropsCoveredPreAdoptionNoticesAndPreservesPostViewGaps(t *test
 
 func TestApplyViewSplitsPostViewOmissionsAroundRetainedRow(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	cfg := boundaryTestConfig()
-	cfg.ModelContextWindow = 65536
-	cfg.HardCeilingTokens = 60000
-	cfg.TargetTokens = 20000
+	cfg := boundaryTestConfig(t)
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 65536, HardCeilingPct: 92, TargetPct: 31})
 
 	for _, placement := range []string{"tail", "beforeIntent", "opener"} {
 		t.Run(placement, func(t *testing.T) {
@@ -744,7 +736,7 @@ func TestApplyViewSplitsPostViewOmissionsAroundRetainedRow(t *testing.T) {
 func TestApplyViewReturnsAuthoritativeHistoryOnNoticeRenderFailure(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	t.Cleanup(func() { guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t)) })
-	cfg := boundaryTestConfig()
+	cfg := boundaryTestConfig(t)
 	svc, sqlStore, sess := newTurnSession(t, cfg)
 	canonical := seedTurn(t, sqlStore, sess.ID, 60, "body") // ord 1..122
 
@@ -790,10 +782,8 @@ func TestFitRequestStraddlingAndSplitNoticesPreserveAuthorityOnce(t *testing.T) 
 			name = "split_around_retained_row"
 		}
 		t.Run(name, func(t *testing.T) {
-			cfg := boundaryTestConfig()
-			cfg.ModelContextWindow = 196608
-			cfg.HardCeilingTokens = 160000
-			cfg.TargetTokens = 40000
+			cfg := boundaryTestConfig(t)
+			cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 196608, HardCeilingPct: 81, TargetPct: 20})
 			svc, sqlStore, sess := newTurnSession(t, cfg)
 			sess.ProviderID, sess.Model = "fixture", "large"
 			svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
@@ -885,10 +875,8 @@ func TestFitRequestStraddlingAndSplitNoticesPreserveAuthorityOnce(t *testing.T) 
 func TestMixedBoundedAndUnparseableNoticesKeepDistinctIDs(t *testing.T) {
 	installRewordedContinuationRenderer(t)
 	budgets := catalogRequestBudgets{modelcall.NewCatalog("fixture", []modelinfo.Entry{{ID: "large", ContextLength: 196608}})}
-	cfg := boundaryTestConfig()
-	cfg.ModelContextWindow = 196608
-	cfg.HardCeilingTokens = 160000
-	cfg.TargetTokens = 40000
+	cfg := boundaryTestConfig(t)
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 196608, HardCeilingPct: 81, TargetPct: 20})
 	svc, sqlStore, sess := newTurnSession(t, cfg)
 	sess.ProviderID, sess.Model = "fixture", "large"
 	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }

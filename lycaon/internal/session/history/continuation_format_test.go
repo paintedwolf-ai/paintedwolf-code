@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/limits"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -84,9 +85,7 @@ func TestPreviousContinuationFormatRejectedAndRebuiltOnce(t *testing.T) {
 
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.ModelContextWindow = 8000
-	cfg.HardCeilingTokens = 4000
-	cfg.TargetTokens = 1200
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 8000, TriggerPct: 50, HardCeilingPct: 50, TargetPct: 15})
 	cfg.KeepRecentMessages = 2
 	cfg.MessageSlice = 4
 

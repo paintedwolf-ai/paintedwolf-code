@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -67,7 +68,7 @@ func TestSummaryNewestCoverageSurvivesPersistedGenerationsAndReopen(t *testing.T
 
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.ModelContextWindow = 64000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 64000})
 	cfg.KeepRecentMessages = 1
 	cfg.SessionMinSavingsTokens = 1
 	cfg.ChunkTokenThreshold = 1_000_000
@@ -268,7 +269,7 @@ func TestSummaryOversizedSplitSourceDowngradesAcrossSQLiteReopen(t *testing.T) {
 
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.ModelContextWindow = 64000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 64000})
 	cfg.KeepRecentMessages = 1
 	cfg.SessionMinSavingsTokens = 1
 	cfg.ChunkTokenThreshold = 1_000_000

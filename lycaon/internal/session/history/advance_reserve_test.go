@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -20,17 +21,11 @@ type advanceWorkload struct {
 	intentEvery int
 }
 
-func autoCompactionConfig(t *testing.T, window, targetPct int) compaction.CompactionConfig {
+// liveBudgetConfig is the bundled budget over window's default live share,
+// with targetPct replacing the bundled target when positive.
+func liveBudgetConfig(t *testing.T, window, targetPct int) compaction.CompactionConfig {
 	t.Helper()
-	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow = window * compaction.DefaultLiveBudgetPct / 100
-	cfg.HardCeilingTokens, cfg.TargetTokens = 0, 0
-	if targetPct > 0 {
-		cfg.TargetTokensPct = targetPct
-	}
-	normalized, err := compaction.NormalizeConfig(cfg)
-	testutil.FailErr(t, "normalize compaction config", err)
-	return normalized
+	return limitstest.Budget(t, compaction.DefaultCompactionConfig(), limitstest.Window{Tokens: window * compaction.DefaultLiveBudgetPct / 100, TargetPct: targetPct})
 }
 
 func intentRow(step int) api.Message {
@@ -151,11 +146,11 @@ func TestForcedHistoryAdvancesHoldAcrossAppends(t *testing.T) {
 			narrowPct := compaction.DefaultCompactionConfig().BudgetTriggerPct - 5
 			declaredTotal, narrowTotal := 0, 0
 			for _, w := range workloads {
-				declared := runAdvanceWorkload(t, window, autoCompactionConfig(t, window, 0), w, steps)
+				declared := runAdvanceWorkload(t, window, liveBudgetConfig(t, window, 0), w, steps)
 				if declared == 0 {
 					t.Fatalf("%s: fixture never forced an advance in %d steps", w.name, steps)
 				}
-				narrow := runAdvanceWorkload(t, window, autoCompactionConfig(t, window, narrowPct), w, steps)
+				narrow := runAdvanceWorkload(t, window, liveBudgetConfig(t, window, narrowPct), w, steps)
 				if narrow < declared {
 					t.Fatalf("%s: narrower band advanced %d times, the declared band %d", w.name, narrow, declared)
 				}

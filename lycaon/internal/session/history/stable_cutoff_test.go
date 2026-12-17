@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -204,10 +205,8 @@ func distinctInOrder(values []int64) []int64 {
 	return slices.Compact(slices.Clone(values))
 }
 
-func burstConfig() compaction.CompactionConfig {
-	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 196608, 100000, 50000
-	return cfg
+func burstConfig(t *testing.T) compaction.CompactionConfig {
+	return limitstest.Budget(t, compaction.DefaultCompactionConfig(), limitstest.Window{Tokens: 196608, TriggerPct: 51, HardCeilingPct: 51, TargetPct: 25})
 }
 
 // stableTurnSession publishes nothing in the background, so a cutoff sequence
@@ -241,7 +240,7 @@ func appendEditBurst(t *testing.T, sqlStore *store.Repositories, sessionID strin
 
 func TestEightEditBurstDoesNotSlideTheTailAC_KV_06(t *testing.T) {
 	t.Run("without a view", func(t *testing.T) {
-		svc, sqlStore, sess := stableTurnSession(t, burstConfig())
+		svc, sqlStore, sess := stableTurnSession(t, burstConfig(t))
 		seedTurn(t, sqlStore, sess.ID, 0, "")
 		appendEditBurst(t, sqlStore, sess.ID)
 		starts := tailStarts(t, svc, sqlStore, sess, 60, 1000, strings.Repeat("o", 1000))
@@ -252,7 +251,7 @@ func TestEightEditBurstDoesNotSlideTheTailAC_KV_06(t *testing.T) {
 		}
 	})
 	t.Run("behind a published view", func(t *testing.T) {
-		svc, sqlStore, sess := stableTurnSession(t, burstConfig())
+		svc, sqlStore, sess := stableTurnSession(t, burstConfig(t))
 		canonical := seedTurn(t, sqlStore, sess.ID, 4, "short")
 		publishCoverage(t, sqlStore, sess.ID, canonical, canonical[len(canonical)-1].Ord, 1, 196608)
 		appendEditBurst(t, sqlStore, sess.ID)
@@ -268,8 +267,7 @@ func TestEightEditBurstDoesNotSlideTheTailAC_KV_06(t *testing.T) {
 // Oversized bodies keep one projection across requests instead of rewriting a
 // row on each append, and the request stays under its ceiling.
 func TestOversizedBodiesHoldTheirProjectionAC_KV_06(t *testing.T) {
-	cfg := burstConfig()
-	cfg.HardCeilingTokens, cfg.TargetTokens = 40000, 20000
+	cfg := limitstest.Budget(t, burstConfig(t), limitstest.Window{Tokens: 196608, TriggerPct: 20, HardCeilingPct: 20, TargetPct: 10})
 	svc, sqlStore, sess := stableTurnSession(t, cfg)
 	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
 	seedTurn(t, sqlStore, sess.ID, 0, "")
@@ -334,7 +332,7 @@ func commonRows(a, b []api.Message) int {
 
 func TestTighterFitFeedsLaterProjectionAC_KV_04(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 65536, 40000, 20000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 65536, HardCeilingPct: 61, TargetPct: 31})
 	svc, sqlStore, sess := stableTurnSession(t, cfg)
 	body := strings.Repeat("recorded observation ", 12)
 	seedTurn(t, sqlStore, sess.ID, 40, body)
@@ -392,7 +390,7 @@ var tightFitStarts = []int64{3, 129, 237, 353, 461}
 func TestSecondCollapseSignatureHoldsBehindAViewAC_KV_07(t *testing.T) {
 	// Fixture shape only: a stable prefix of view rows, then a long active turn.
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 196608, 40000, 20000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 196608, TriggerPct: 20, HardCeilingPct: 20, TargetPct: 10})
 	svc, sqlStore, sess := stableTurnSession(t, cfg)
 	body := strings.Repeat("recorded observation ", 40)
 	canonical := seedTurn(t, sqlStore, sess.ID, 80, body)
@@ -511,7 +509,7 @@ func TestCutoffStateInvalidatesAndRebuildsAC_KV_08(t *testing.T) {
 	})
 	t.Run("a small context inherits no recent-token floor", func(t *testing.T) {
 		small := compaction.DefaultCompactionConfig()
-		small.ModelContextWindow, small.HardCeilingTokens, small.TargetTokens = 4096, 3000, 1400
+		small = limitstest.Budget(t, small, limitstest.Window{Tokens: 4096, HardCeilingPct: 73, TargetPct: 34})
 		alloc := activeTurnAllocation(small)
 		if alloc.tokens >= 16384 || alloc.tokens > small.HardCeilingTokens {
 			t.Fatalf("allocation %+v on a 4K window", alloc)

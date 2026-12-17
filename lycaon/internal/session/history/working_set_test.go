@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -285,7 +286,7 @@ func TestCoverageLagKeepsGapOrNamesOmissionAC_KV_05(t *testing.T) {
 
 func TestPublishedSummaryStopsBeforeWorkingSet(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 32768, 27000, 2000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 32768, HardCeilingPct: 82, TargetPct: 6})
 	svc, sqlStore, sess := newTurnSession(t, cfg)
 	seedTurn(t, sqlStore, sess.ID, 120, strings.Repeat("recorded observation ", 12))
 	originals, err := sqlStore.Transcript.GetMessages(t.Context(), sess.ID)
