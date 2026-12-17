@@ -618,26 +618,8 @@ func TestUTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Read utf8.txt.")
 	testutil.FailErr(t, "submit utf8 prompt", err)
 
-	// Wait for full workload completion (final assistant reply persisted) before sealing receipts.
-	settled := false
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
-		msgs, lErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
-		testutil.FailErr(t, "get utf8 transcript", lErr)
-		for _, m := range msgs {
-			if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, "UTF8_DONE") {
-				settled = true
-				break
-			}
-		}
-		if settled {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if !settled {
-		t.Fatal("utf8 workload did not settle with final assistant message")
-	}
+	// The workload settles before its receipts are sealed.
+	awaitSessionSettled(t, ctx, h, sess.ID, "UTF8_DONE", nil)
 
 	mu.Lock()
 	sends := append([]capturedAnthropicSend(nil), captured...)
@@ -737,25 +719,7 @@ func TestUTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sessTight.ID, "Read utf8.txt under 1024-byte cap.")
 		testutil.FailErr(t, "submit tight 1024 prompt", err)
 
-		settledTight := false
-		dlTight := time.Now().Add(20 * time.Second)
-		for time.Now().Before(dlTight) {
-			msgs, lErr := h.Store.Transcript.GetMessages(ctx, sessTight.ID)
-			testutil.FailErr(t, "get tight 1024 transcript", lErr)
-			for _, m := range msgs {
-				if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, "UTF8_DONE") {
-					settledTight = true
-					break
-				}
-			}
-			if settledTight {
-				break
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
-		if !settledTight {
-			t.Fatal("tight 1024 workload did not settle")
-		}
+		awaitSessionSettled(t, ctx, h, sessTight.ID, "UTF8_DONE", nil)
 		mu.Lock()
 		tightSends := append([]capturedAnthropicSend(nil), captured...)
 		mu.Unlock()
@@ -1228,27 +1192,8 @@ func TestExplicitWindowAboveLiveMaximumWithExcessiveInlineToolResult(t *testing.
 	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, userPrompt)
 	testutil.FailErr(t, "submit explicit 1m prompt", err)
 
-	// Wait for full workload completion (final assistant message persisted in SQLite)
-	// before sealing physical wire receipts.
-	settled := false
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
-		msgs, lErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
-		testutil.FailErr(t, "get explicit 1m transcript", lErr)
-		for _, m := range msgs {
-			if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, "EXPLICIT_1M_DONE") {
-				settled = true
-				break
-			}
-		}
-		if settled {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if !settled {
-		t.Fatal("explicit 1M workload did not settle with final assistant message")
-	}
+	// The workload settles before its physical wire receipts are sealed.
+	awaitSessionSettled(t, ctx, h, sess.ID, "EXPLICIT_1M_DONE", nil)
 
 	mu.Lock()
 	sends := append([]capturedAnthropicSend(nil), captured...)
