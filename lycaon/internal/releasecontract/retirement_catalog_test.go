@@ -19,7 +19,7 @@ const (
 )
 
 func retirementCatalog(contracts, toolEntries string) []byte {
-	return []byte(`{"format_version":2,` + contracts + `"vocabularies":{"host_facts":{},"rejection_codes":{},"tools":{` + toolEntries + `},"workflow_terms":{},"anchors":{},"themes":{},"theme_keys":{},"virtual_roots":{}}}`)
+	return []byte(`{"format_version":2,` + contracts + `"vocabularies":{"host_facts":{},"tools":{` + toolEntries + `},"workflow_terms":{},"anchors":{},"themes":{},"theme_keys":{},"virtual_roots":{}}}`)
 }
 
 func contractRelease(catalog []byte, withNote bool) treeRelease {
@@ -132,7 +132,7 @@ func TestRetirementCatalogRefusesMalformedContentContracts(t *testing.T) {
 		"mixed successor list":         retirementCatalog(noteContracts, `"old":["read",`+noteSuccessor+`]`),
 		"object list":                  retirementCatalog(noteContracts, `"old":[`+noteSuccessor+`]`),
 		"contract and names":           retirementCatalog(noteContracts, `"old":{"content_contract":"paintedwolf.markdown_note","version":1,"names":["read"]}`),
-		"contract in other vocabulary": []byte(`{"format_version":2,"vocabularies":{"host_facts":{"old":{"content_contract":"paintedwolf.other","version":1}},"rejection_codes":{},"tools":{},"workflow_terms":{},"anchors":{},"themes":{},"theme_keys":{},"virtual_roots":{}}}`),
+		"contract in other vocabulary": []byte(`{"format_version":2,"vocabularies":{"host_facts":{"old":{"content_contract":"paintedwolf.other","version":1}},"tools":{},"workflow_terms":{},"anchors":{},"themes":{},"theme_keys":{},"virtual_roots":{}}}`),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := parseRetirements(raw); err == nil {
@@ -171,12 +171,18 @@ func TestShippedRetirementsOfNoteNameTheContentContract(t *testing.T) {
 	for _, tc := range []struct{ kind, name string }{
 		{"tools", "surface_note"},
 		{"host_facts", "paintedwolf.surface_note_offered"},
-		{"rejection_codes", "SURFACE_NOTE_WORKER_SESSION"},
 	} {
 		got, ok := catalog.Vocabularies[tc.kind][tc.name]
 		if !ok || len(got.Names) != 0 || got.Contract == nil || got.Contract.ContentContract != "paintedwolf.markdown_note" {
 			t.Errorf("%s %s = %+v, want the markdown note contract", tc.kind, tc.name, got)
 		}
+	}
+	retiredRaw, err := os.ReadFile(filepath.Join(configlayout.FindModuleRoot(), "..", filepath.FromSlash(retiredPolicyCodesPath)))
+	testutil.FailErr(t, "read shipped retired policy codes", err)
+	codes, err := rejectionRetirements(retiredRaw)
+	testutil.FailErr(t, "parse shipped retired policy codes", err)
+	if got := codes["SURFACE_NOTE_WORKER_SESSION"]; len(got.Names) != 0 || got.Contract == nil || got.Contract.ContentContract != "paintedwolf.markdown_note" {
+		t.Errorf("rejection code SURFACE_NOTE_WORKER_SESSION = %+v, want the markdown note contract", got)
 	}
 	// The refusal a model sees reads the manifest; both must name the same tools.
 	manifest, err := nativemanifest.Load()
@@ -263,8 +269,8 @@ func TestPolicyReceiptProducerIdentitySurvivesRetirement(t *testing.T) {
 	}
 	// Retiring policy guidance to content does not grant an approval identity.
 	next := retirementCatalog(noteContracts, "")
-	next = []byte(strings.Replace(string(next), `"rejection_codes":{}`, `"rejection_codes":{"consent":`+noteSuccessor+`}`, 1))
 	lookup[retirementCatalogPath], approval[retirementCatalogPath] = next, next
+	lookup[host+"retired-policy-codes.yaml"] = []byte("retired_codes:\n  consent: {ui_visibility: normal, successor_contract: {content_contract: paintedwolf.markdown_note, version: 1}}\n")
 	testutil.FailErr(t, "policy to historical receipt", checkAgentVocabulary(t.Context(), policy, lookup))
 	if checkAgentVocabulary(t.Context(), policy, approval) == nil {
 		t.Fatal("retired guidance silently became an approval outcome")

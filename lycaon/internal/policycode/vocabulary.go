@@ -109,12 +109,26 @@ func (v *Vocabulary) Visibility(m Metadata) (api.ToolResultUiVisibility, error) 
 	return api.ToolResultUiVisibilityNormal, nil
 }
 
-// ParseRetired reads the lookup-only codes retained for persisted results.
-func ParseRetired(raw []byte) (map[string]api.ToolResultUiVisibility, error) {
+// RetiredCode is one retired code: the visibility a persisted result with it
+// keeps, and what an agent uses instead. A successor is either live codes or a
+// content contract the agent-public retirement record declares.
+type RetiredCode struct {
+	UIVisibility      api.ToolResultUiVisibility `yaml:"ui_visibility"`
+	Successors        []string                   `yaml:"successors"`
+	SuccessorContract *SuccessorContract         `yaml:"successor_contract"`
+}
+
+// SuccessorContract names a versioned content contract.
+type SuccessorContract struct {
+	ContentContract string `yaml:"content_contract"`
+	Version         int    `yaml:"version"`
+}
+
+// ParseRetired reads the retired code catalog, the one record of retired
+// policy codes.
+func ParseRetired(raw []byte) (map[string]RetiredCode, error) {
 	var doc struct {
-		RetiredCodes map[string]struct {
-			UIVisibility api.ToolResultUiVisibility `yaml:"ui_visibility"`
-		} `yaml:"retired_codes"`
+		RetiredCodes map[string]RetiredCode `yaml:"retired_codes"`
 	}
 	if err := config.DecodeYAML(raw, &doc); err != nil {
 		return nil, fmt.Errorf("retired policy codes: %w", err)
@@ -122,7 +136,6 @@ func ParseRetired(raw []byte) (map[string]api.ToolResultUiVisibility, error) {
 	if doc.RetiredCodes == nil {
 		return nil, fmt.Errorf("missing retired_codes mapping")
 	}
-	out := make(map[string]api.ToolResultUiVisibility, len(doc.RetiredCodes))
 	for id, row := range doc.RetiredCodes {
 		if id == "" || id != strings.TrimSpace(id) {
 			return nil, fmt.Errorf("invalid retired policy code %q", id)
@@ -130,7 +143,14 @@ func ParseRetired(raw []byte) (map[string]api.ToolResultUiVisibility, error) {
 		if row.UIVisibility != api.ToolResultUiVisibilityNormal && row.UIVisibility != api.ToolResultUiVisibilityBenign {
 			return nil, fmt.Errorf("retired policy code %s: ui_visibility %q is not a tool result visibility", id, row.UIVisibility)
 		}
-		out[id] = row.UIVisibility
+		if len(row.Successors) > 0 && row.SuccessorContract != nil {
+			return nil, fmt.Errorf("retired policy code %s names both successor codes and a successor contract", id)
+		}
+		for _, successor := range row.Successors {
+			if successor == "" || successor != strings.TrimSpace(successor) {
+				return nil, fmt.Errorf("retired policy code %s: invalid successor %q", id, successor)
+			}
+		}
 	}
-	return out, nil
+	return doc.RetiredCodes, nil
 }

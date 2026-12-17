@@ -1,78 +1,80 @@
-# Policy codes a published build raised that no policy row declares any
-# longer. Codes are never reused, so a receipt, lease or verdict persisted with
-# one still resolves to it and renders with it. Each entry declares the result
-# visibility its released category, severity and emit channel give in the
-# policy vocabulary. The policy code generator refuses an entry that a live row
+# The one record of retired policy codes: codes a published build raised that
+# no policy row declares any longer. Codes are never reused, so a receipt,
+# lease or verdict persisted with one still resolves to it and renders with it.
+# Each entry declares the result visibility its released category, severity
+# and emit channel give in the policy vocabulary, and the successor an agent
+# uses instead: live codes, or a content contract the agent-public retirement
+# record declares. The policy code generator refuses an entry that a live row
 # or an approval outcome also declares.
 
 retired_codes:
-  BANNER_OVERLAY_MERGE_PLAN: {ui_visibility: benign}
-  BANNER_PROMOTE_CONFLICT_DIGEST: {ui_visibility: benign}
-  BANNER_PROMOTE_HIGH_CONFLICT: {ui_visibility: benign}
-  BANNER_PROMOTE_HUNK_PICK: {ui_visibility: benign}
-  BANNER_PROMOTE_ORDER: {ui_visibility: benign}
-  BANNER_PROMOTE_OVERLAY_BODY: {ui_visibility: benign}
-  BANNER_PROMOTE_PARTIAL_PATH: {ui_visibility: benign}
-  BANNER_PROMOTE_SCOPED_HUNKS: {ui_visibility: benign}
-  BANNER_PROMOTE_SPILL_FIRST: {ui_visibility: benign}
-  BANNER_TAKE_BRANCH_OVERLAP: {ui_visibility: normal}
-  BANNER_TASK_QUEUED: {ui_visibility: normal}
-  BANNER_WORKER_INFLIGHT_ROSTER: {ui_visibility: normal}
-  BOARD_EMPTY_SKIP_TO_VERIFY: {ui_visibility: benign}
-  COORDINATOR_CLOSEOUT_ENVELOPE_ONLY: {ui_visibility: benign}
-  COORDINATOR_DELEGATE_DISPATCH_USE_TASK: {ui_visibility: benign}
-  DECISION_JOB_ID_MISMATCH: {ui_visibility: benign}
-  DECISION_SESSION_MISMATCH: {ui_visibility: benign}
-  DELEGATE_DISPATCH_LEG_NOT_PENDING: {ui_visibility: benign}
-  DELEGATE_DISPATCH_LEG_REQUIRED: {ui_visibility: benign}
-  DIFF_FILE_TOO_LARGE: {ui_visibility: benign}
-  FIND_OVERFLOW_NARROW: {ui_visibility: benign}
-  GIT_OPERATION_FAILED: {ui_visibility: benign}
-  GREP_DEADLINE_EXCEEDED: {ui_visibility: benign}
-  GREP_SCOPE_REQUIRED: {ui_visibility: benign}
-  HTTP_REQUEST_RESPONSE_PATH_DENIED: {ui_visibility: benign}
-  PROGRESS_NESTED_LINE: {ui_visibility: benign}
-  PROGRESS_TOO_MANY_LINES: {ui_visibility: benign}
-  READ_OFFSET_BEYOND_EOF: {ui_visibility: benign}
-  REQUEST_BUDGET_ADDRESSED_SESSION: {ui_visibility: benign}
-  SANDBOX_REFUSAL_REPORT_SILENT: {ui_visibility: benign}
-  SURFACE_NOTE_ARTIFACT_UNKNOWN: {ui_visibility: benign}
-  SURFACE_NOTE_HANDLE_UNGROUND: {ui_visibility: benign}
-  SURFACE_NOTE_INVALID_ARGS: {ui_visibility: benign}
-  SURFACE_NOTE_UNGROUNDED: {ui_visibility: benign}
-  SURFACE_NOTE_URL_ONLY_UNGROUND: {ui_visibility: benign}
-  SURFACE_NOTE_WORKER_SESSION: {ui_visibility: benign}
-  SURVEY_INVENTORY_WARMING: {ui_visibility: benign}
-  TASK_DECISION_PENDING: {ui_visibility: benign}
-  TASK_MAX_TOOL_LOOPS_INVALID: {ui_visibility: benign}
-  USE_CHMOD_NATIVE: {ui_visibility: benign}
-  USE_CHOWN_NATIVE: {ui_visibility: benign}
-  USE_COPY_NATIVE: {ui_visibility: benign}
-  USE_DELETE_NATIVE: {ui_visibility: benign}
-  USE_FIND_NOT_COMMAND: {ui_visibility: benign}
-  USE_GIT_DIFF_NATIVE: {ui_visibility: benign}
-  USE_GIT_STATUS_NATIVE: {ui_visibility: benign}
-  USE_GREP_REGEX: {ui_visibility: benign}
-  USE_HTTP_REQUEST_NATIVE: {ui_visibility: benign}
-  USE_JQ_NATIVE: {ui_visibility: benign}
-  USE_LIST_DIR_NATIVE: {ui_visibility: benign}
-  USE_MKDIR_NATIVE: {ui_visibility: benign}
-  USE_MOVE_NATIVE: {ui_visibility: benign}
-  USE_NATIVE_TOOL: {ui_visibility: benign}
-  USE_READ_NATIVE: {ui_visibility: benign}
-  USE_STAT_NATIVE: {ui_visibility: benign}
-  USE_WC_NATIVE: {ui_visibility: benign}
-  USE_WRITE_NATIVE: {ui_visibility: benign}
-  WORKER_BUDGET_DECLINE_NO_REQUEST: {ui_visibility: benign}
-  WORKER_BUDGET_DECLINE_SESSION_MISMATCH: {ui_visibility: benign}
-  WORKER_BUDGET_EXHAUSTED: {ui_visibility: benign}
-  WORKER_BUDGET_EXTEND_INVALID: {ui_visibility: benign}
-  WORKER_BUDGET_EXTEND_NOT_INCREASE: {ui_visibility: benign}
-  WORKER_BUDGET_EXTEND_NOT_RUNNING: {ui_visibility: benign}
-  WORKER_BUDGET_EXTEND_SESSION_MISMATCH: {ui_visibility: benign}
-  WORKER_BUDGET_REQUEST_AT_HOST_MAX: {ui_visibility: benign}
-  WORKER_BUDGET_REQUEST_OPEN: {ui_visibility: benign}
-  WORKER_RESUME_CHILD_UNKNOWN: {ui_visibility: benign}
-  WORKER_RESUME_MISMATCH: {ui_visibility: benign}
-  WORKER_RESUME_OVERLAY_DISCARDED: {ui_visibility: benign}
-  WORKFLOW_REVIEW_VIEW_INVALID: {ui_visibility: benign}
+  BANNER_OVERLAY_MERGE_PLAN: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_CONFLICT]}
+  BANNER_PROMOTE_CONFLICT_DIGEST: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_CONFLICT]}
+  BANNER_PROMOTE_HIGH_CONFLICT: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_CONFLICT]}
+  BANNER_PROMOTE_HUNK_PICK: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_CONFLICT]}
+  BANNER_PROMOTE_ORDER: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_CONFLICT]}
+  BANNER_PROMOTE_OVERLAY_BODY: {ui_visibility: benign, successors: [OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT]}
+  BANNER_PROMOTE_PARTIAL_PATH: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_CONFLICT]}
+  BANNER_PROMOTE_SCOPED_HUNKS: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_CONFLICT]}
+  BANNER_PROMOTE_SPILL_FIRST: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_CONFLICT]}
+  BANNER_TAKE_BRANCH_OVERLAP: {ui_visibility: normal, successors: [OVERLAY_PROMOTE_CONFLICT]}
+  BANNER_TASK_QUEUED: {ui_visibility: normal, successors: [COORDINATOR_WORKER_IN_FLIGHT]}
+  BANNER_WORKER_INFLIGHT_ROSTER: {ui_visibility: normal, successors: [COORDINATOR_WORKER_IN_FLIGHT]}
+  BOARD_EMPTY_SKIP_TO_VERIFY: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.board_empty_skip_to_verify, version: 1}}
+  COORDINATOR_CLOSEOUT_ENVELOPE_ONLY: {ui_visibility: benign, successors: [COORDINATOR_CLOSEOUT_NO_ANSWER]}
+  COORDINATOR_DELEGATE_DISPATCH_USE_TASK: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  DECISION_JOB_ID_MISMATCH: {ui_visibility: benign, successors: [DECISION_CHANGED]}
+  DECISION_SESSION_MISMATCH: {ui_visibility: benign, successors: [WORKER_NAME_UNKNOWN]}
+  DELEGATE_DISPATCH_LEG_NOT_PENDING: {ui_visibility: benign, successors: [INSTRUCT_WORKER_CLOSED, INSTRUCT_WORKER_ASKING]}
+  DELEGATE_DISPATCH_LEG_REQUIRED: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
+  DIFF_FILE_TOO_LARGE: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.diff_file_too_large, version: 1}}
+  FIND_OVERFLOW_NARROW: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.find_overflow_narrow, version: 1}}
+  GIT_OPERATION_FAILED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.git_operation_failed, version: 1}}
+  GREP_DEADLINE_EXCEEDED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.grep_deadline_exceeded, version: 1}}
+  GREP_SCOPE_REQUIRED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.grep_scope_required, version: 1}}
+  HTTP_REQUEST_RESPONSE_PATH_DENIED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.http_request_response_path_denied, version: 1}}
+  PROGRESS_NESTED_LINE: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
+  PROGRESS_TOO_MANY_LINES: {ui_visibility: benign, successors: [PROGRESS_TOO_MANY_ROWS]}
+  READ_OFFSET_BEYOND_EOF: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.read_offset_beyond_eof, version: 1}}
+  REQUEST_BUDGET_ADDRESSED_SESSION: {ui_visibility: benign, successors: [COMPLETE_LEG_ADDRESSED_SESSION]}
+  SANDBOX_REFUSAL_REPORT_SILENT: {ui_visibility: benign, successors: [SANDBOX_BOUNDARY_REFUSED]}
+  SURFACE_NOTE_ARTIFACT_UNKNOWN: {ui_visibility: benign, successors: [MID_TURN_NOTE_ARTIFACT_UNKNOWN]}
+  SURFACE_NOTE_HANDLE_UNGROUND: {ui_visibility: benign, successors: [MID_TURN_NOTE_HANDLE_UNGROUND]}
+  SURFACE_NOTE_INVALID_ARGS: {ui_visibility: benign, successors: [MID_TURN_NOTE_INVALID_SYNTAX]}
+  SURFACE_NOTE_UNGROUNDED: {ui_visibility: benign, successors: [MID_TURN_NOTE_UNGROUNDED]}
+  SURFACE_NOTE_URL_ONLY_UNGROUND: {ui_visibility: benign, successors: [MID_TURN_NOTE_URL_ONLY_UNGROUND]}
+  SURFACE_NOTE_WORKER_SESSION: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.markdown_note, version: 1}}
+  SURVEY_INVENTORY_WARMING: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.survey_inventory_warming, version: 1}}
+  TASK_DECISION_PENDING: {ui_visibility: benign, successors: [INSTRUCT_WORKER_ASKING]}
+  TASK_MAX_TOOL_LOOPS_INVALID: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
+  USE_CHMOD_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
+  USE_CHOWN_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
+  USE_COPY_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
+  USE_DELETE_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
+  USE_FIND_NOT_COMMAND: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
+  USE_GIT_DIFF_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
+  USE_GIT_STATUS_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
+  USE_GREP_REGEX: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
+  USE_HTTP_REQUEST_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
+  USE_JQ_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
+  USE_LIST_DIR_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
+  USE_MKDIR_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
+  USE_MOVE_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
+  USE_NATIVE_TOOL: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
+  USE_READ_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
+  USE_STAT_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
+  USE_WC_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
+  USE_WRITE_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
+  WORKER_BUDGET_DECLINE_NO_REQUEST: {ui_visibility: benign, successors: [WORKER_CANCEL_TERMINAL]}
+  WORKER_BUDGET_DECLINE_SESSION_MISMATCH: {ui_visibility: benign, successors: [WORKER_CANCEL_SESSION_MISMATCH]}
+  WORKER_BUDGET_EXHAUSTED: {ui_visibility: benign, successors: [WORKER_COMPLETION_REPORT_MISSING]}
+  WORKER_BUDGET_EXTEND_INVALID: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
+  WORKER_BUDGET_EXTEND_NOT_INCREASE: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
+  WORKER_BUDGET_EXTEND_NOT_RUNNING: {ui_visibility: benign, successors: [WORKER_CANCEL_TERMINAL]}
+  WORKER_BUDGET_EXTEND_SESSION_MISMATCH: {ui_visibility: benign, successors: [WORKER_CANCEL_SESSION_MISMATCH]}
+  WORKER_BUDGET_REQUEST_AT_HOST_MAX: {ui_visibility: benign, successors: [WORKER_COMPLETION_REPORT_MISSING]}
+  WORKER_BUDGET_REQUEST_OPEN: {ui_visibility: benign, successors: [WORKER_COMPLETION_REPORT_MISSING]}
+  WORKER_RESUME_CHILD_UNKNOWN: {ui_visibility: benign, successors: [WORKER_NAME_UNKNOWN]}
+  WORKER_RESUME_MISMATCH: {ui_visibility: benign, successors: [INSTRUCT_WORKER_AGENT_CHANGES_OPEN]}
+  WORKER_RESUME_OVERLAY_DISCARDED: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_NOT_PENDING]}
+  WORKFLOW_REVIEW_VIEW_INVALID: {ui_visibility: benign, successors: [READ_REVIEW_INVALID]}

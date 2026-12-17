@@ -128,11 +128,11 @@ func retiredCodes(raw []byte, live []declared) ([]declared, error) {
 		declaredLive[c.id] = true
 	}
 	out := make([]declared, 0, len(rows))
-	for id, visibility := range rows {
+	for id, row := range rows {
 		if declaredLive[id] {
 			return nil, fmt.Errorf("retired policy code %s is still declared", id)
 		}
-		out = append(out, declared{id: id, visibility: visibility})
+		out = append(out, declared{id: id, visibility: row.UIVisibility})
 	}
 	slices.SortFunc(out, func(a, b declared) int { return strings.Compare(a.id, b.id) })
 	return out, nil

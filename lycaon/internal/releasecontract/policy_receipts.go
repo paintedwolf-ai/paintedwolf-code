@@ -129,11 +129,11 @@ func receiptCodes(ctx context.Context, source releaseSource, live map[string]cod
 	if err != nil {
 		return nil, err
 	}
-	for id, visibility := range retired {
+	for id, row := range retired {
 		if _, ok := codes[id]; ok {
 			return nil, fmt.Errorf("retired policy code %s is still live", id)
 		}
-		codes[id] = receiptCode{visibility: visibility, retired: true}
+		codes[id] = receiptCode{visibility: row.UIVisibility, retired: true}
 	}
 	return codes, nil
 }
