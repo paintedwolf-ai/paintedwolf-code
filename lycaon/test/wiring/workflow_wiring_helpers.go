@@ -50,21 +50,23 @@ func WaitWorkflowPhase(t *testing.T, ctx context.Context, mgr *workflow.RunManag
 	})
 }
 
-func activeWorkflowVersion(workflowID string) string {
-	switch workflowID {
-	case "bugbash":
-		return "1.1.0"
-	case "recon-pack":
-		return "1.0.1"
-	default:
-		return "1.0.0"
+// activeWorkflowVersion returns the newest version the harness catalog lets a
+// new run start; sealed archive versions are retired.
+func activeWorkflowVersion(t *testing.T, h *Harness, workflowID string) string {
+	t.Helper()
+	for _, manifest := range h.Workflows.Manager.Resolver.Overlay.List() {
+		if manifest.ID == workflowID && !manifest.Retired {
+			return manifest.Version
+		}
 	}
+	t.Fatalf("workflow %s has no startable version", workflowID)
+	return ""
 }
 
 func startTopologyWorkflowRun(t *testing.T, h *Harness, ctx context.Context, sess *api.Session, workflowID string) *api.WorkflowRun {
 	t.Helper()
 	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
-		WorkflowID: workflowID, WorkflowVersion: activeWorkflowVersion(workflowID),
+		WorkflowID: workflowID, WorkflowVersion: activeWorkflowVersion(t, h, workflowID),
 	})
 	testutil.FailErr(t, "StartHuman "+workflowID, err)
 	return run
@@ -167,7 +169,7 @@ func scaffoldTopologyOutput(t *testing.T, mgr *workflow.RunManager, runID, stage
 func startWorkflowRunAt(t *testing.T, h *Harness, ctx context.Context, sess *api.Session, workflowID, wantPhase string) *api.WorkflowRun {
 	t.Helper()
 	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
-		WorkflowID: workflowID, WorkflowVersion: activeWorkflowVersion(workflowID),
+		WorkflowID: workflowID, WorkflowVersion: activeWorkflowVersion(t, h, workflowID),
 	})
 	testutil.FailErr(t, "StartHuman "+workflowID, err)
 	if run.CurrentPhase != wantPhase {
