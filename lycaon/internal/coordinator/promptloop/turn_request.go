@@ -40,6 +40,18 @@ func (st *promptLoopTurnState) requestFrame() *inject.CoordinatorTurnFrame {
 	return nil
 }
 
+// clearCallObservations drops the worker facts the previous model call
+// observed, so each call's frame reports only what its own request saw.
+func (st *promptLoopTurnState) clearCallObservations() {
+	if st == nil {
+		return
+	}
+	st.coordinatorFrame.ObservedWorkerResults = nil
+	st.coordinatorFrame.WorkerNotices = nil
+	st.coordinatorFrame.BatchWakeCount = 0
+	st.coordinatorFrame.WorkerClaims = nil
+}
+
 // buildTurnRequest assembles and detaches one provider request.
 func (l *modelTurn) buildTurnRequest(
 	ctx context.Context,
