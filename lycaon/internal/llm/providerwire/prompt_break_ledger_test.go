@@ -208,7 +208,7 @@ func TestBreakLedgerRetryRefreshAndLateResponseIsolation(t *testing.T) {
 	tracker := &promptCacheHitTracker{}
 	policy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheExplicitBreakpoints}
 	fgScope := observability.PromptCacheScope{SessionID: "s4", AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet"}
-	refreshScope := observability.PromptCacheScope{SessionID: "s4", AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet", Purpose: "refresh"}
+	refreshScope := observability.PromptCacheScope{SessionID: "s4", AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet", Purpose: modelcall.DispatchPurposeRefresh}
 	t0 := time.Unix(4000, 0)
 
 	req1 := modelcall.CompletionRequest{
@@ -225,6 +225,7 @@ func TestBreakLedgerRetryRefreshAndLateResponseIsolation(t *testing.T) {
 	refreshReq := req1
 	refreshReq.Messages = []api.Message{{ID: "sys", Role: api.MessageRoleSystem, Content: "refresh-only"}}
 	refreshReq.Provenance = &modelcall.PromptProvenance{DispatchSeq: 99, AttemptID: "ref-1"}
+	refreshReq.Debug.ProducerKind = modelcall.ProducerRefresh
 	refObs := tracker.note(refreshScope, refreshReq, policy, modelcall.TokenUsage{Present: true, PromptTokens: 500, CacheCreationInputTokens: 500}, t0.Add(2*time.Second), t0.Add(3*time.Second), false)
 	if len(refObs.PhysicalWrites) != 1 || refObs.PhysicalWrites[0].Cause != observability.BreakCauseRefreshMiss {
 		t.Fatalf("refresh miss cause = %+v", refObs.PhysicalWrites)

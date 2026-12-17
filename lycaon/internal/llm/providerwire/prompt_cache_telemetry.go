@@ -75,7 +75,7 @@ func (t *promptCacheHitTracker) note(scope observability.PromptCacheScope, req m
 	}
 	namespace := cacheNamespaceKey(scope, req, policy)
 	scope.CacheNamespace = namespace
-	isRefresh := strings.EqualFold(strings.TrimSpace(scope.Purpose), "refresh")
+	isRefresh := req.IsCacheRefresh()
 
 	var attemptID string
 	var dispatchSeq uint64
