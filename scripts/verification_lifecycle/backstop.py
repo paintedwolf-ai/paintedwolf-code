@@ -7,8 +7,10 @@ import math
 
 # The run's deadline, so preparation and every test binary count against one budget.
 DEADLINE_ENV = "PW_TEST_WATCHDOG_DEADLINE"
-# Time for pending waits to print before the stacks.
+# Time for pending waits to print before the stacks. A binary sees it in REPORT_ENV, so a wait bounded by
+# its test deadline gives up and reports at the same moment.
 REPORT_SECONDS = 2
+REPORT_ENV = "PW_TEST_REPORT_SECONDS"
 # A binary's own Go timeout falls this long before the watchdog, so Go's timeout stacks print and the
 # exec wrapper settles the package's children before the watchdog signals anything.
 BINARY_LEAD_SECONDS = 30

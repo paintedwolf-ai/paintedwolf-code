@@ -220,6 +220,9 @@ def main():
     child_environment = {key: value for key, value in environment.items() if key not in CONTROL_ENV}
     started = time.monotonic()
     arguments, report_at = bounded(arguments, environment, started)
+    if report_at is not None:
+        # testutil.WaitDeadline gives up this long before the Go timeout, when the report is asked for.
+        child_environment[backstop.REPORT_ENV] = str(backstop.REPORT_SECONDS)
     events = environment.get("PW_TEST_STAGE_EVENTS")
     if not events:
         os.execve(binary, [binary, *arguments], child_environment)

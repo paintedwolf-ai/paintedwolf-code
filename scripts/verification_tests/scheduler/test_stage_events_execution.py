@@ -88,7 +88,7 @@ if [ "$FIXTURE_MODE" = holder ]; then /bin/sleep 300 & fi
 if [ "$FIXTURE_MODE" = daemon ]; then
   python3 -c 'import os; os.fork() or (os.setsid(), os.closerange(0, 256), os.execv("/bin/sleep", ["sleep", "300"]))'
 fi
-if [ "$FIXTURE_MODE" = arguments ]; then printf 'ARG %s\\n' "$@"; fi
+if [ "$FIXTURE_MODE" = arguments ]; then printf 'ARG %s\\n' "$@"; printf 'LEAD %s\\n' "${PW_TEST_REPORT_SECONDS:-unset}"; fi
 if [ "$FIXTURE_MODE" = fail ]; then printf -- '--- FAIL: TestFixture (0.00s)\\nFAIL\\n'; exit 1; fi
 printf -- '--- PASS: TestFixture (0.00s)\\nPASS %s\\n' "$value"
 printf 'GOMEMLIMIT %s RACE %s\\n' "$GOMEMLIMIT" "${PW_TEST_RACE:-unset}"
@@ -129,6 +129,7 @@ fi
     def test_the_binary_gets_what_is_left_of_the_run_as_its_go_timeout(self):
         result, _ = self.run_wrapper("arguments")
         self.assertIn(b"ARG -test.timeout=10m0s\n", result.stdout)
+        self.assertIn(b"LEAD unset\n", result.stdout)
         before = time.monotonic()
         deadline = before + 100 * backstop.BINARY_LEAD_SECONDS
         result, _ = self.run_wrapper("arguments", **{backstop.DEADLINE_ENV: repr(deadline)})
@@ -142,6 +143,8 @@ fi
         self.assertLessEqual(timeout, deadline - before - backstop.BINARY_LEAD_SECONDS + 0.001)
         self.assertEqual([argument for argument in arguments if argument not in timeouts],
                          [b"-test.paniconexit0", b"-test.v=test2json"])
+        # The binary's deadline-bound waits give up when the wrapper asks for its pending waits.
+        self.assertIn(f"LEAD {backstop.REPORT_SECONDS}\n".encode(), result.stdout)
 
     def test_a_race_build_gets_a_scaled_memory_ceiling_the_binary_never_sees(self):
         ceiling = resources.budget("fixture/pkg")
