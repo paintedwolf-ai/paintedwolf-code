@@ -378,12 +378,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	onProgress func(*modelcall.Completion),
 	overflowRecovered bool,
 ) (_ *modelcall.Completion, _ []string, err error) {
-	if st != nil {
-		st.coordinatorFrame.ObservedWorkerResults = nil
-		st.coordinatorFrame.WorkerNotices = nil
-		st.coordinatorFrame.BatchWakeCount = 0
-		st.coordinatorFrame.WorkerClaims = nil
-	}
+	st.clearCallObservations()
 	// Secret overlays live for one outbound decision.
 	if st.hasSecretStorageOverlays() {
 		defer st.clearSecretStorageOverlays()
