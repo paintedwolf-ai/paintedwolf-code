@@ -403,15 +403,6 @@ relations:
     fields:
       - { field: api.CodeScan.findings_count, column: finding_count }
       - { field: api.CodeScan.findings_by_level, column: severity }
-      - { field: toolapi.ScanPackToolResult.scan_ids, column: scan_id }
-      - { field: toolapi.ScanPackToolResult.per_scan, column: scanner }
-      - { field: toolapi.ScanPackToolResult.status, drop: derived }
-      - { field: toolapi.ScanPackToolResult.findings_count, column: finding_count }
-      - { field: toolapi.ScanPackToolResult.guidance_preview, drop: unhomed }
-      - { field: toolapi.ScanPackToolResult.findings_stored, drop: derived }
-      - { field: toolapi.ScanPackToolResult.findings, drop: related }
-      - { field: toolapi.ScanPackToolResult.message, drop: prose }
-      - { field: toolapi.ScanPackToolResult.wait_timed_out, drop: unhomed }
       - { field: toolapi.ScanPackPerScan.scanner_id, column: scanner }
       - { field: toolapi.ScanPackPerScan.categories, drop: unhomed }
       - { field: toolapi.ScanPackPerScan.status, column: state }
@@ -434,6 +425,16 @@ relations:
     completeness: delivery_only
     requires:
       - { column: pass_id, from: { relation: scan_runs, column: pass_id, order: started_at } }
+    fields:
+      - { field: toolapi.ScanPackToolResult.scan_ids, column: scan_id }
+      - { field: toolapi.ScanPackToolResult.per_scan, column: scanner }
+      - { field: toolapi.ScanPackToolResult.status, drop: derived }
+      - { field: toolapi.ScanPackToolResult.findings_count, column: finding_count }
+      - { field: toolapi.ScanPackToolResult.guidance_preview, drop: unhomed }
+      - { field: toolapi.ScanPackToolResult.findings_stored, drop: derived }
+      - { field: toolapi.ScanPackToolResult.findings, drop: related }
+      - { field: toolapi.ScanPackToolResult.message, drop: prose }
+      - { field: toolapi.ScanPackToolResult.wait_timed_out, drop: unhomed }
   scan_comparison:
     database: records
     kind: root
