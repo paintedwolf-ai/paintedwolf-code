@@ -18,7 +18,7 @@ func TestWorkflowReleasePreservesPendingOwners(t *testing.T) {
 	deps.GetSession = func(ctx context.Context, id string) (*api.Session, error) {
 		return &api.Session{ID: id, ProjectID: h.projectID, Status: api.SessionStatusIdle}, ctx.Err()
 	}
-	deps.CompletionOwed = func(context.Context, string, string) (bool, error) { return true, nil }
+	deps.ObserveCompletion = observeOwed(func(context.Context, string, string) (bool, error) { return true, nil })
 	var mu sync.Mutex
 	seen := map[anchor.ID]int{}
 	deps.RunPrompt = func(ctx context.Context, input HostWakeActionableInput) (*promptresult.Result, error) {

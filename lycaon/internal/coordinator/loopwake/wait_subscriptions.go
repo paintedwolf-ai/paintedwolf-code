@@ -27,8 +27,7 @@ type WaitSubscriptionsDeps struct {
 	ProcessSubject            func(sessionID, handle string) string
 	ScanCycleOpen             func(ctx context.Context, sessionID string) bool
 	WorkerName                func(ctx context.Context, jobID string) string
-	CompletionOwed            func(ctx context.Context, sessionID, jobID string) (bool, error)
-	ObserveCompletion         func(context.Context, string, string) (workeroutcomes.CompletionObservation, error)
+	ObserveCompletion         func(ctx context.Context, sessionID, jobID string) (workeroutcomes.CompletionObservation, error)
 }
 type WaitSubscriptions struct {
 	Policy *HostWakePolicy
