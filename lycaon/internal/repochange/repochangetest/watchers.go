@@ -125,17 +125,18 @@ func HoldDelivery(t testing.TB, root string) (release func()) {
 func RebindableWatch(t testing.TB) (root string, replace func()) {
 	t.Helper()
 	dir := t.TempDir()
+	parent := RecordDeliveries(t, dir)
 	Watch(t, dir)
 	binding := filepath.Join(dir, "current")
 	root = filepath.Join(binding, "project")
 	bind := func(name string) {
 		t.Helper()
-		target := filepath.Join(dir, name)
-		testutil.FailErr(t, "create project", os.MkdirAll(filepath.Join(target, "project"), 0700))
-		testutil.FailErr(t, "bind workspace", os.Symlink(target, binding))
-		// Drain directory creation on the parent stream before observing the
-		// new workspace. Delayed setup events can otherwise look like edits.
-		SettleWatch(t, dir)
+		// The parent stream delivering the new workspace proves its creation
+		// precedes the workspace stream, so no setup event can look like an edit.
+		fixture := parent.Begin()
+		fixture.Mkdir(t, filepath.Join(name, "project"))
+		fixture.Symlink(t, filepath.Join(dir, name), "current")
+		fixture.Await(t)
 		// Opening advances the physical epoch. Initialize both physical targets
 		// before that event, independent of concurrent observer lookups.
 		if current := repochange.CurrentEpoch(root); current.Value != 1 {
@@ -150,7 +151,9 @@ func RebindableWatch(t testing.TB) (root string, replace func()) {
 	return root, func() {
 		t.Helper()
 		repochange.CloseRoot(root)
-		testutil.FailErr(t, "detach workspace", os.Remove(binding))
+		detach := parent.Begin()
+		detach.Remove(t, "current")
+		detach.Await(t)
 		bind("second")
 		after := repochange.Coverage(root)
 		if !after.Complete || after.Continuity() == 0 || watch.SameContinuity(after) || !repochange.EpochCurrent(root, epoch) {

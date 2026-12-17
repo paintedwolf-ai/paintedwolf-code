@@ -13,6 +13,7 @@ import time
 from artifact_paths import artifact_root
 from ci_policy.evidence import oom_events, classify
 from ci_policy import hosted_plan, ready_scope, timings, verification_report
+from verification_lifecycle.backstop import DEADLINE_ENV
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -156,7 +157,7 @@ def run_lane(name, shard="", clock=time.monotonic, profile=hosted_plan.GATE):
     path.write_text(json.dumps(record, indent=2) + "\n")
     environment = dict(os.environ)
     # Admission and preparation consume this same budget; a child must not restart it.
-    environment["PW_TEST_WATCHDOG_DEADLINE"] = str(deadline)
+    environment[DEADLINE_ENV] = str(deadline)
     if scope and scope["base"]:
         environment["PW_CHANGE_BASE"] = scope["base"]
     # Memory-heavy lanes cap process parallelism.
