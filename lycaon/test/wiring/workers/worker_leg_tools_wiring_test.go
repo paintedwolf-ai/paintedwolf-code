@@ -71,7 +71,7 @@ func TestWorkerLegToolsMatchListForPrompt(t *testing.T) {
 				}
 			}
 			checkLegTools("idle", idle)
-			owner := watch.Owner{ProjectID: child.ProjectID, SessionID: child.ID, WorkerJobID: jobID}
+			owner := watch.ScopeOwner(child.ProjectID, child.ID, jobID)
 			registered, err := watches.Register(t.Context(), watch.RegisterRequest{
 				Owner:        owner,
 				InvocationID: jobID,
