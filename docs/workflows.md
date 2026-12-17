@@ -56,6 +56,8 @@ A Blueprint is a governing Markdown file under `.paintedwolf/blueprints/`: proje
 
 A workflow may set `blueprint_label` in its manifest. The project blueprint list shows this label when the blueprint has one compatible workflow and that workflow declares a label. All other blueprints use “Blueprint”.
 
+A workflow may declare `plan_milestones`, the ordered checklist that spec posture guidance reports while a plan is drafted. Each milestone has an `id` that the host completes from the plan text and dispatch counts, a `label`, and `next` copy. `skipped_by` names the phase whose skip marker checks the milestone off, and `skipped_next` replaces `next` while it is skipped. Copy may render host values such as `{{ required_stub_labels }}`. Load refuses a declaration whose ids differ from the host's completion predicates in either direction, copy that names an unknown host value, and a `skipped_by` that is not a phase of the workflow. A workflow without the declaration reports no plan progress.
+
 ## Invoked workflows
 
 `invoke_workflow` is a bounded subroutine call. The child takes the parent's approved Blueprint bytes (rechecked at invocation), its own Blueprint, or none. Phase entry commits the parent pause and child start before any coordinator work, and a wake resolves the active leaf, so it starts the child rather than resuming the paused parent. An invoked workflow may not invoke another, and its execution path must terminate; both are checked before activation. A failed child releases its paused parent.
