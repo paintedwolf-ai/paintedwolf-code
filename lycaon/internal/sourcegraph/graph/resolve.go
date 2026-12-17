@@ -86,7 +86,7 @@ func (u *unit) callee(i int) int {
 	if u.file.Lang == "dart" && u.nodes[i].Kind == "selector" {
 		return -1
 	}
-	j := u.field(i, "function", "name", "command", "callee", "method", "target")
+	j := u.field(i, "function", "name", "command", "callee", "method", "target", "command_name")
 	if j < 0 && u.first[i] > 0 {
 		j = u.first[i]
 	}
@@ -101,7 +101,7 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 			}
 		}
 	}
-	if target == "" || d.unit.computed(d.unit.callee(i)) {
+	if target == "" || d.unit.invokesReceiver(i) || d.unit.computed(d.unit.callee(i)) {
 		return nil, "dynamic_dispatch"
 	}
 	target, valid := d.formLookup(i, target)

@@ -31,22 +31,22 @@ var Computed = map[string]struct{ Path, Text, At, Site string }{
 	"commonlisp": {"a.lisp", "(defun f () 1)\n(defun g () ((lambda () (f))))\n", "((lambda () (f)))", "((lambda () (f)))"},
 	"perl":       {"a.pl", "sub f { return sub { 1 }; }\nsub g { return f()->(); }\n", "f()->()", "f()->()"},
 	"scheme":     {"a.scm", "(define (f) (lambda () 1))\n(define (g) (list ((f))))\n", "((f))", "((f))"},
+	"cairo":      {"a.cairo", "fn f() -> felt252 { 1 }\nfn g() -> felt252 { f()() }\n", "f()()", "f()()"},
+	"groovy":     {"a.groovy", "def f() { return { -> 1 } }\ndef g() { return f()() }\n", "f()()", "f()()"},
+	"move":       {"a.move", "module 0x1::a {\n fun f(): |u64| u64 { |x| x }\n fun g(): u64 { f()(1) }\n}\n", "f()(1)", "f()(1)"},
+	"powershell": {"a.ps1", "function f { { 1 } }\nfunction g { & (f) }\n", "& (f)", "& (f)"},
+	"ruby":       {"a.rb", "def f\n  -> { 1 }\nend\ndef g\n  f().()\nend\n", "f().()", "f().()"},
+	"solidity":   {"a.sol", "contract A {\n function h() internal pure returns (uint) { return 1; }\n function f() internal pure returns (function() internal pure returns (uint)) { return h; }\n function g() internal pure returns (uint) { return f()(); }\n}\n", "f()()", "f()()"},
 }
 
-// NoComputed names callable grammars whose language has no direct call of a
-// computed callee, and how, if at all, it calls a computed value instead.
+// NoComputed names callable grammars whose language has no syntax for
+// calling a computed value, and why.
 var NoComputed = map[string]string{
-	"apex":       "methods are not values",
-	"cairo":      "a call result is not invoked by call syntax",
-	"circom":     "templates and functions are not values",
-	"groovy":     "a call result is not invoked by call syntax",
-	"java":       "methods are not values",
-	"move":       "functions are not values",
-	"powershell": "a computed command is invoked through the call operator on a value",
-	"promql":     "functions are not values",
-	"ql":         "predicates are not values",
-	"ruby":       "a computed callee is invoked through call on a receiver",
-	"solidity":   "a call result is not invoked by call syntax",
+	"apex":   "methods are not values; the grammar does not parse f()()",
+	"circom": "templates and functions are not values; f(a)(b) instantiates an anonymous component in one call_expression",
+	"java":   "methods are not values; the grammar does not parse f()()",
+	"promql": "functions are not values",
+	"ql":     "predicates are not values",
 }
 
 // Punctuated holds, per grammar whose names may contain punctuation, a
