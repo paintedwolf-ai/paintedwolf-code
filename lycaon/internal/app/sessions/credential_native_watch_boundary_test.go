@@ -146,4 +146,3 @@ func TestReviewBoundaryCredentialEditsReachIndex(t *testing.T) {
 	assertScreenedProviderRecipientControl(t, fx.files, matcher, rotatedVal, allowedControl)
 	assertControlledToolRecipientControl(t, fx.root, fx.files, matcher, rotatedVal, allowedControl)
 }
-

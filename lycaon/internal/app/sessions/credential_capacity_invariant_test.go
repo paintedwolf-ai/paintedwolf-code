@@ -31,7 +31,9 @@ func newScriptedCapacity() *scriptedCapacity {
 	return &scriptedCapacity{refused: map[descriptors.Class]bool{}, freed: make(chan struct{}), requested: map[descriptors.Class]bool{}}
 }
 
-func (c *scriptedCapacity) refusesLocked(class descriptors.Class) bool { return c.pressure || c.refused[class] }
+func (c *scriptedCapacity) refusesLocked(class descriptors.Class) bool {
+	return c.pressure || c.refused[class]
+}
 
 func (c *scriptedCapacity) TryAcquire(class descriptors.Class, _ int) (*descriptors.Lease, bool) {
 	c.mu.Lock()
