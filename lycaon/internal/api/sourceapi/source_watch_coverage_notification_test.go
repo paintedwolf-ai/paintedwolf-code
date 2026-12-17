@@ -192,18 +192,7 @@ func TestWatchCoverageNotificationCoversRootFailureSeedingLimitRecoveryDedupeAnd
 	sink := &recordingSourceSink{}
 	t.Cleanup(sourcefeed.Bind(sink))
 
-	var mu sync.Mutex
-	covByRoot := map[string]repochange.WatchCoverage{}
-	setCov := func(root string, c repochange.WatchCoverage) {
-		mu.Lock()
-		defer mu.Unlock()
-		covByRoot[root] = c
-	}
-	getCov := func(root string) repochange.WatchCoverage {
-		mu.Lock()
-		defer mu.Unlock()
-		return covByRoot[root]
-	}
+	coverage := &rootCoverages{}
 
 	server := newSourceHandlerFixture(t, func(d *Deps) {
 		d.WatchNeedsSeed = func(string) bool { return false }
@@ -211,7 +200,7 @@ func TestWatchCoverageNotificationCoversRootFailureSeedingLimitRecoveryDedupeAnd
 			return sourcecatalog.Snapshot{}, nil
 		}
 	})
-	server.Watch.CoverageForRoot = getCov
+	server.Watch.CoverageForRoot = coverage.get
 
 	projA, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t))
 	testutil.FailErr(t, "create project A", err)
@@ -221,8 +210,8 @@ func TestWatchCoverageNotificationCoversRootFailureSeedingLimitRecoveryDedupeAnd
 
 	// 1. Root enrollment failure (ENOSPC on root: Watching=true, Truncated=1, WatchLimit=true)
 	//    must emit one project-scoped resync event for projA only.
-	setCov(rootA, repochange.WatchCoverage{Root: rootA, Watching: true, Truncated: 1, WatchLimit: true})
-	setCov(rootB, repochange.WatchCoverage{Root: rootB, Watching: true, Complete: true})
+	coverage.set(rootA, repochange.WatchCoverage{Root: rootA, Watching: true, Truncated: 1, WatchLimit: true})
+	coverage.set(rootB, repochange.WatchCoverage{Root: rootB, Watching: true, Complete: true})
 	publishWatchCoverageForTest(t.Context(), server.Watch, projA)
 	// Healthy initial state on projB must NOT emit a redundant resync.
 	publishWatchCoverageForTest(t.Context(), server.Watch, projB)
@@ -242,7 +231,7 @@ func TestWatchCoverageNotificationCoversRootFailureSeedingLimitRecoveryDedupeAnd
 
 	// 3. Background seeding hits ENOSPC on additional subdirectories (Truncated 1 -> 56):
 	//    meaningful transition must emit a scoped resync event.
-	setCov(rootA, repochange.WatchCoverage{Root: rootA, Watching: true, Truncated: 56, WatchLimit: true})
+	coverage.set(rootA, repochange.WatchCoverage{Root: rootA, Watching: true, Truncated: 56, WatchLimit: true})
 	publishWatchCoverageForTest(t.Context(), server.Watch, projA)
 	if got := len(sink.snapshot()); got != 2 {
 		t.Fatalf("got %d events after seeding ENOSPC, want 2", got)
@@ -250,7 +239,7 @@ func TestWatchCoverageNotificationCoversRootFailureSeedingLimitRecoveryDedupeAnd
 
 	// 4. Recovery back to live (Truncated=0, WatchLimit=false):
 	//    meaningful transition must emit a scoped resync event so UI clears the banner.
-	setCov(rootA, repochange.WatchCoverage{Root: rootA, Watching: true, Complete: true, Truncated: 0, WatchLimit: false})
+	coverage.set(rootA, repochange.WatchCoverage{Root: rootA, Watching: true, Complete: true, Truncated: 0, WatchLimit: false})
 	publishWatchCoverageForTest(t.Context(), server.Watch, projA)
 	events = sink.snapshot()
 	if len(events) != 3 {
@@ -537,18 +526,7 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 			sink := &recordingSourceSink{}
 			t.Cleanup(sourcefeed.Bind(sink))
 
-			var mu sync.Mutex
-			covByRoot := map[string]repochange.WatchCoverage{}
-			setCov := func(root string, c repochange.WatchCoverage) {
-				mu.Lock()
-				defer mu.Unlock()
-				covByRoot[root] = c
-			}
-			getCov := func(root string) repochange.WatchCoverage {
-				mu.Lock()
-				defer mu.Unlock()
-				return covByRoot[root]
-			}
+			coverage := &rootCoverages{}
 
 			entered := make(chan struct{})
 			release := make(chan struct{})
@@ -570,7 +548,7 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 					return sourcecatalog.Snapshot{}, nil
 				}
 			})
-			server.Watch.CoverageForRoot = getCov
+			server.Watch.CoverageForRoot = coverage.get
 			watches := &recordingProjectWatches{}
 			server.Watch.BindProjectWatch = watches
 
@@ -583,7 +561,7 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 			if tc.partialDetach {
 				rootB, err = project.ResolveExistingDir(t.TempDir())
 				testutil.FailErr(t, "resolve root B", err)
-				setCov(rootB, repochange.WatchCoverage{Root: rootB, Watching: true, Complete: true})
+				coverage.set(rootB, repochange.WatchCoverage{Root: rootB, Watching: true, Complete: true})
 				projWithTwo := *proj
 				projWithTwo.Roots = append([]project.Root(nil), proj.Roots...)
 				projWithTwo.Roots = append(projWithTwo.Roots, project.Root{ID: "root-b", Path: rootB})
@@ -592,10 +570,10 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 
 			wantBeforeRelease := 0
 			if tc.initialDegraded {
-				setCov(rootA, repochange.WatchCoverage{Root: rootA, Watching: true, Truncated: 1, WatchLimit: true})
+				coverage.set(rootA, repochange.WatchCoverage{Root: rootA, Watching: true, Truncated: 1, WatchLimit: true})
 				wantBeforeRelease = 1
 			} else {
-				setCov(rootA, repochange.WatchCoverage{Root: rootA, Watching: true, Complete: true})
+				coverage.set(rootA, repochange.WatchCoverage{Root: rootA, Watching: true, Complete: true})
 			}
 
 			done := make(chan struct{})
@@ -620,7 +598,7 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 
 			// Simulate seeding-era watch-limit transition, then detach/suspend mid-seed.
 			degraded := repochange.WatchCoverage{Root: rootA, Watching: true, Truncated: 56, WatchLimit: true}
-			setCov(rootA, degraded)
+			coverage.set(rootA, degraded)
 
 			restore := func() {}
 			switch {
@@ -775,4 +753,25 @@ func TestWatchCoverageNotificationRecoversInSessionOnFileReopen(t *testing.T) {
 	if server.Watch.ScheduleDegradedWatchRecovery(t.Context(), &staleProj) {
 		t.Fatal("expected ScheduleDegradedWatchRecovery to return false for stale RootsGeneration")
 	}
+}
+
+// rootCoverages is a concurrency-safe CoverageForRoot fake keyed by root path.
+type rootCoverages struct {
+	mu    sync.Mutex
+	roots map[string]repochange.WatchCoverage
+}
+
+func (c *rootCoverages) set(root string, coverage repochange.WatchCoverage) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.roots == nil {
+		c.roots = map[string]repochange.WatchCoverage{}
+	}
+	c.roots[root] = coverage
+}
+
+func (c *rootCoverages) get(root string) repochange.WatchCoverage {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.roots[root]
 }
