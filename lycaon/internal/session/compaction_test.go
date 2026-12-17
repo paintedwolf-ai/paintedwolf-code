@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/history"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -53,8 +54,7 @@ func appliedView(t *testing.T, mgr *Host, store *store.Repositories, sessID stri
 func TestHugePasteCompaction(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.HardCeilingTokens = 50000
-	cfg.TargetTokens = 8000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TriggerPct: 38, HardCeilingPct: 38, TargetPct: 6})
 	cfg.ChunkTokenThreshold = 500
 	cfg.ChunkMinSavingsTokens = 100
 	mgr, store := newCompactionManager(t, cfg)
@@ -111,10 +111,8 @@ func TestHugePasteCompaction(t *testing.T) {
 func TestLongSessionCompaction(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.HardCeilingTokens = 2000
-	cfg.ModelContextWindow = 4000
 	cfg.BudgetTriggerPct = 50
-	cfg.TargetTokens = 1500
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 4000, TriggerPct: 50, HardCeilingPct: 50, TargetPct: 38})
 	cfg.ChunkTokenThreshold = 10000
 	cfg.KeepRecentMessages = 4
 	mgr, store := newCompactionManager(t, cfg)
@@ -167,10 +165,8 @@ func TestLongSessionCompaction(t *testing.T) {
 func TestCompactionViewSplicesNewMessages(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.HardCeilingTokens = 2000
-	cfg.ModelContextWindow = 4000
 	cfg.BudgetTriggerPct = 50
-	cfg.TargetTokens = 1500
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 4000, TriggerPct: 50, HardCeilingPct: 50, TargetPct: 38})
 	cfg.ChunkTokenThreshold = 10000
 	cfg.KeepRecentMessages = 4
 	mgr, store := newCompactionManager(t, cfg)
@@ -365,10 +361,9 @@ func TestPromptHistoryOverflowNeverLoadsFullTranscript(t *testing.T) {
 func TestNoCompactionBetweenTargetAndTrigger(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.ModelContextWindow = 10000
 	cfg.BudgetTriggerPct = 70 // trigger at 7000 tokens
-	cfg.HardCeilingTokens = 7000
-	cfg.TargetTokens = 4000 // history will sit between target and trigger
+	// history will sit between target and trigger
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 10000, HardCeilingPct: 70, TargetPct: 40})
 	cfg.ChunkTokenThreshold = 100000
 	mgr, store := newCompactionManager(t, cfg)
 	ctx := context.Background()
@@ -472,8 +467,7 @@ func TestWorkerSpawnDoesNotGrowParentMessages(t *testing.T) {
 func TestForceCompactHTTP(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.HardCeilingTokens = 100000
-	cfg.TargetTokens = 100
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, HardCeilingPct: 76, TargetPct: 1})
 	cfg.ChunkTokenThreshold = 50
 	cfg.ChunkStrategyDefault = "truncate"
 	cfg.ChunkMinSavingsTokens = 100

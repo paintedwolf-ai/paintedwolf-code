@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -243,8 +244,7 @@ func newFittedSessionHarness(t *testing.T, limits settings.SessionLimits, steps 
 	mgr.SetProgressStore(prog)
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.HardCeilingTokens = fittedSessionHardContextTokens
-	cfg.TargetTokens = 100
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: fittedSessionHardContextTokens, HardCeilingPct: 100, TargetPct: 1})
 	cfg.ChunkTokenThreshold = 50
 	cfg.ChunkStrategyDefault = "truncate"
 	cfg.ChunkMinSavingsTokens = 100
