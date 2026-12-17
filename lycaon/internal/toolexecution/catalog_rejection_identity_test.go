@@ -67,7 +67,7 @@ func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 		{"render_view", "RENDER_ASSET_DENIED"},
 		{"render_view", "RENDER_MARKUP_FORBIDDEN"},
 		{"fetch_url", "FETCH_URL_TYPE_UNSUPPORTED"},
-		{"recall", "COMMAND_OUTPUT_NO_LIVE_JOB"},
+		{"command_output", "COMMAND_OUTPUT_NO_LIVE_JOB"},
 		{"wait", "WAIT_PROBE_SECRET_UNSUPPORTED"},
 	} {
 		t.Run(tc.code, func(t *testing.T) {

@@ -18,7 +18,7 @@ func TestEvaluateBlockSchemaObservation(t *testing.T) {
 	p.EnableAnchor(AnchorToolRejected)
 
 	gc := NewGuardContext()
-	gc.Invocation.Tool = "recall"
+	gc.Invocation.Tool = "command_output"
 	gc.ObservedRejectCode = "COMMAND_OUTPUT_NO_LIVE_JOB"
 	gc.Invocation.ArgValidationErrors = []string{"no_live_job"}
 	gc.PutRejectData("COMMAND_OUTPUT_NO_LIVE_JOB", map[string]any{"handle": "job-1"})
