@@ -56,14 +56,11 @@ func durableTurnOrigin(sess *api.Session, in promptinput.Input) (store.TurnOrigi
 	if !in.IsHostTurn() {
 		return store.TurnOriginUser, nil
 	}
-	switch in.HostSignal.Kind {
-	case api.MessageKindHostLoopWake:
-		return store.TurnOriginLoopWake, nil
-	case "", api.MessageKindHostKick, api.MessageKindHostNudge:
-		return store.TurnOriginGroundingRetry, nil
-	default:
-		return "", fmt.Errorf("execution: unknown host signal kind %q", in.HostSignal.Kind)
+	origin, ok := in.HostSignal.Kind.HostTurnOrigin()
+	if !ok {
+		return "", fmt.Errorf("execution: host signal kind %q opens no host turn", in.HostSignal.Kind)
 	}
+	return store.TurnOrigin(origin), nil
 }
 
 func FinalizingCheckpoint(sessionID, messageID, finalOutputID string) (string, error) {

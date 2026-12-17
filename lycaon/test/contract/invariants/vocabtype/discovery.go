@@ -1,6 +1,7 @@
 // Package vocabtype holds structural invariants that discover generated closed
-// string-enum vocabulary types and verify that callers use declared constants
-// and handle every member exhaustively without silent defaults.
+// string-enum vocabulary types and verify that callers use declared constants,
+// handle every member exhaustively without silent defaults, and never write a
+// member into a struct field that a fail-closed reader of the field refuses.
 package vocabtype
 
 import (
