@@ -45,7 +45,7 @@ func TestEveryIDResolvesToItsEntry(t *testing.T) {
 // without one; opt-outs always apply.
 func TestEnvironmentFollowsTheCacheDirectory(t *testing.T) {
 	cache := t.TempDir()
-	with, without := Environment(cache), Environment("relative")
+	with, without := Environment(cache, nil), Environment("relative", nil)
 	for _, tc := range All() {
 		for _, v := range tc.CacheEnvironment {
 			entry := v.Name + "=" + filepath.Join(cache, v.Value)
@@ -56,6 +56,45 @@ func TestEnvironmentFollowsTheCacheDirectory(t *testing.T) {
 		for _, v := range tc.OptOutEnvironment {
 			if !slices.Contains(with, v.Name+"="+v.Value) || !slices.Contains(without, v.Name+"="+v.Value) {
 				t.Errorf("opt-out %s missing: with %v, without %v", v.Name, with, without)
+			}
+		}
+	}
+}
+
+// A configured cache variable keeps its own value with or without a cache
+// directory; unconfigured cache variables and opt-outs are unchanged.
+func TestEnvironmentKeepsConfiguredCacheVariables(t *testing.T) {
+	cache := t.TempDir()
+	var names []string
+	for _, tc := range All() {
+		for _, v := range tc.CacheEnvironment {
+			names = append(names, v.Name)
+		}
+	}
+	if len(names) == 0 {
+		t.Fatal("catalog declares no cache variables")
+	}
+	for i, name := range names {
+		own := filepath.Join(cache, "own", name)
+		configured := func(n string) (string, bool) { return own, n == name }
+		for _, dir := range []string{cache, "relative"} {
+			got := Environment(dir, configured)
+			if !slices.Contains(got, name+"="+own) {
+				t.Errorf("%s with cache %q: configured value missing from %v", name, dir, got)
+			}
+			if n := len(slices.DeleteFunc(slices.Clone(got), func(e string) bool { return !strings.HasPrefix(e, name+"=") })); n != 1 {
+				t.Errorf("%s with cache %q: %d entries, want 1", name, dir, n)
+			}
+			plain := Environment(dir, nil)
+			for j, other := range names {
+				if j == i {
+					continue
+				}
+				for _, e := range plain {
+					if strings.HasPrefix(e, other+"=") && !slices.Contains(got, e) {
+						t.Errorf("configuring %s changed %s: %v", name, other, got)
+					}
+				}
 			}
 		}
 	}

@@ -152,11 +152,11 @@ func normalizedPolicyConfineRequestFromParts(
 
 // Path rules include scalar, list, and batch endpoints, and every file a
 // command plan streams to or from.
-func filesFromArgs(tool string, args map[string]any, declared []string) []string {
+func filesFromArgs(tool string, args map[string]any, declared []string, native *toolcontract.BoundOperation) []string {
 	if args == nil {
 		return nil
 	}
-	if targets := nativePathTargetsFromArgs(tool, args); targets != nil {
+	if targets := nativePathTargetsFromArgs(tool, args, native); targets != nil {
 		files := make([]string, 0, len(targets))
 		for _, target := range targets {
 			files = append(files, target.Path)
@@ -174,11 +174,11 @@ func filesFromArgs(tool string, args map[string]any, declared []string) []string
 
 // nativePathTargetsFromArgs consumes the owner-bound projection. It never
 // guesses file operands from an argv word or a command's help prose.
-func nativePathTargetsFromArgs(tool string, args map[string]any) []hitl.NativePathTarget {
+func nativePathTargetsFromArgs(tool string, args map[string]any, native *toolcontract.BoundOperation) []hitl.NativePathTarget {
 	if tool == toolcontract.ToolCapturePage {
 		return capturePathTargets(args)
 	}
-	if !toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) && !toolcontract.IsCommandOperation(tool) {
+	if !ownerBoundPaths(tool, native) {
 		return nil
 	}
 	paths, present := toolcontract.CommandPathsFrom(args)
@@ -197,6 +197,16 @@ func nativePathTargetsFromArgs(tool string, args map[string]any) []hitl.NativePa
 		}
 	}
 	return targets
+}
+
+// ownerBoundPaths reports whether a native owner wrote the path projection in
+// args: the command surface, a command-only operation, or the operation the
+// host bound for this call. Any other caller's arguments never name targets.
+func ownerBoundPaths(tool string, native *toolcontract.BoundOperation) bool {
+	if toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) || toolcontract.IsCommandOperation(tool) {
+		return true
+	}
+	return native != nil && native.Definition().ReadOnlyFacts().Identity == tool
 }
 
 // commandStreamFiles reads redirection and stream-field paths from the plan.
@@ -229,7 +239,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			EntryTool:           eval.EntryTool,
 			BoundStages:         toolcontract.CloneExecutionStages(eval.BoundStages),
 			Args:                eval.ToolArgs,
-			Files:               append(filesFromArgs(eval.ToolName, eval.ToolArgs, eval.PathArguments), policyWritePaths(confReq)...),
+			Files:               append(filesFromArgs(eval.ToolName, eval.ToolArgs, eval.PathArguments, eval.NativeOperation), policyWritePaths(confReq)...),
 			ResolvedFiles:       append(append([]string(nil), eval.ResolvedFiles...), policyWritePaths(confReq)...),
 			NativePathTargets:   append([]hitl.NativePathTarget(nil), eval.NativePathTargets...),
 			ApprovedFileAccess:  append([]pathgrant.Path(nil), eval.ApprovedFileAccess...),
