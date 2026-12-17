@@ -91,8 +91,6 @@ type ActionConfineInputs struct {
 	CredentialStore bool
 	HostExecution   bool
 	ProjectID       string
-	// OSCredentialStores are the declared OS credential stores.
-	OSCredentialStores confine.OSCredentialStores
 	// Roots are host-derived write-jail roots.
 	Roots []string
 	// SessionScratchRoot is the session-owned scratch root.
@@ -133,7 +131,6 @@ func ActionConfineRequest(in ActionConfineInputs) confine.Request {
 	req := confine.Request{
 		ReadOnlyProject: in.ReadOnlyProject,
 		ProcessControl:  in.ProcessControl, CredentialStore: in.CredentialStore, HostExecution: in.HostExecution,
-		OSCredentialStores:   in.OSCredentialStores,
 		ProjectID:            in.ProjectID,
 		Roots:                append([]string(nil), in.Roots...),
 		SessionScratchRoot:   in.SessionScratchRoot,
@@ -233,7 +230,7 @@ func ContainedFromConfinement(c *confine.Confinement, ok bool) Contained {
 	}
 	contained := Contained{
 		ProcessControl:    c.ProcessControl,
-		CredentialStore:   c.CredentialStore.Granted,
+		CredentialStore:   c.CredentialStore,
 		FSJailed:          true,
 		Egress:            ContainedEgressLabel(c.Network),
 		Roots:             append([]string(nil), c.Roots...),
@@ -253,7 +250,7 @@ func ContainedFromConfinement(c *confine.Confinement, ok bool) Contained {
 	if c.ProcessControl {
 		contained.BoundaryPermits = append(contained.BoundaryPermits, BoundaryPermit{Kind: "process.signal", Digest: "enabled", Count: 1})
 	}
-	if c.CredentialStore.Granted {
+	if c.CredentialStore {
 		contained.BoundaryPermits = append(contained.BoundaryPermits, BoundaryPermit{Kind: "credential_store.read", Digest: "enabled", Count: 1})
 	}
 	if contained.SocketCount > 0 {

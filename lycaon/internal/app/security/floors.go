@@ -15,25 +15,20 @@ func (b *Detections) LoadFloors() error {
 	return b.installCredentialStores()
 }
 
-// installKeyMaterial installs the key-material write floor.
+// installKeyMaterial installs the key-material floor and its OS credential
+// stores as one source.
 func (b *Detections) installKeyMaterial() error {
 	paths, err := detectionpack.BundledKeyMaterialPaths()
 	if err != nil {
 		return fmt.Errorf("key material catalogue: %w", err)
 	}
-	confine.SetKeyMaterialPathsSource(func() []string { return paths })
 	stores, err := detectionpack.BundledOSCredentialStores()
 	if err != nil {
 		return fmt.Errorf("key material catalogue: %w", err)
 	}
-	b.osCredentialStores = confine.OSCredentialStores{Paths: stores.Paths, Readable: stores.Readable}
+	floor := confine.KeyMaterial{Paths: paths, OSStores: confine.OSCredentialStores{Paths: stores.Paths, Readable: stores.Readable}}
+	confine.SetKeyMaterialSource(func() confine.KeyMaterial { return floor })
 	return nil
-}
-
-// OSCredentialStores returns the key-material pack's declared OS credential
-// stores that LoadFloors read; boot passes them to every confinement request.
-func (b *Detections) OSCredentialStores() confine.OSCredentialStores {
-	return b.osCredentialStores
 }
 
 func (b *Detections) installCredentialStores() error {

@@ -22,7 +22,7 @@ func agentCommandLaunch(tctx tools.ToolContext, subject string, confinement *con
 	}
 	launch.CurrentAuthority = tools.AgentLaunchAuthority(tctx, confinement, lease, commandEgressIdentity(tctx, subject, commandLine))
 	launch.RecordStart = tctx.Source.RecordViewProcess
-	if confinement != nil && confinement.CredentialStore.Granted {
+	if confinement != nil && confinement.CredentialStore {
 		launch = launch.WithExtraEnv(credentialStoreSessionEnv()...)
 	}
 	return launch

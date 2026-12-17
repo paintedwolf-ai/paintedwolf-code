@@ -22,8 +22,8 @@ func TestDefaultConfinementProtectsBundledKWalletStore(t *testing.T) {
 	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
 	paths, err := detectionpack.BundledKeyMaterialPaths()
 	testutil.FailErr(t, "load bundled key-material floor", err)
-	confine.SetKeyMaterialPathsSource(func() []string { return paths })
-	t.Cleanup(func() { confine.SetKeyMaterialPathsSource(func() []string { return keyMaterialTestFloor }) })
+	confine.SetKeyMaterialSource(func() confine.KeyMaterial { return confine.KeyMaterial{Paths: paths, OSStores: osCredentialStores} })
+	t.Cleanup(func() { confine.SetKeyMaterialSource(testKeyMaterial) })
 
 	store := filepath.Join(home, ".local", "share", "kwalletd")
 	sibling := filepath.Join(home, ".local", "share", "kwalletd-backup", "kdewallet.kwl")
@@ -31,7 +31,7 @@ func TestDefaultConfinementProtectsBundledKWalletStore(t *testing.T) {
 		writeFixtureFile(t, filepath.Join(store, name))
 	}
 	writeFixtureFile(t, sibling)
-	c, on := confine.DefaultConfinement(confine.Request{Roots: []string{t.TempDir()}, OSCredentialStores: osCredentialStores})
+	c, on := confine.DefaultConfinement(confine.Request{Roots: []string{t.TempDir()}})
 	if !on || c == nil {
 		t.Fatal("default confinement must be available")
 	}

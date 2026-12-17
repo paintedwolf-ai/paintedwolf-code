@@ -78,10 +78,10 @@ func installBundledFloorPacks(t *testing.T) {
 	testutil.FailErr(t, "load bundled key-material pack", err)
 	stores, err := detectionpack.BundledCredentialStorePaths()
 	testutil.FailErr(t, "load bundled credential-store pack", err)
-	prevKeys := confine.SetKeyMaterialPathsSource(func() []string { return keys })
+	prevKeys := confine.SetKeyMaterialSource(func() confine.KeyMaterial { return confine.KeyMaterial{Paths: keys} })
 	prevStores := confine.SetCredentialStorePathsSource(func() []string { return stores })
 	t.Cleanup(func() {
-		confine.SetKeyMaterialPathsSource(prevKeys)
+		confine.SetKeyMaterialSource(prevKeys)
 		confine.SetCredentialStorePathsSource(prevStores)
 	})
 }

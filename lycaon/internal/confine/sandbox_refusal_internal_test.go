@@ -382,12 +382,12 @@ func TestCredentialStoreRefusalsRouteToCredentialStoreCapability(t *testing.T) {
 	testutil.FailErr(t, "resolve home", err)
 	t.Setenv("HOME", home)
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(home, ".config", "paintedwolf"))
-	t.Cleanup(installKeyMaterialFloor(t, "~/.ssh/", "~/Library/Keychains/", "~/.local/share/keyrings/", "~/.local/share/kwalletd/"))
+	stores := OSCredentialStores{Paths: []string{"~/Library/Keychains/", "~/.local/share/keyrings/", "~/.local/share/kwalletd/"}}
+	t.Cleanup(installKeyMaterial(t, KeyMaterial{Paths: []string{"~/.ssh/", "~/Library/Keychains/", "~/.local/share/keyrings/", "~/.local/share/kwalletd/"}, OSStores: stores}))
 
 	project, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve project", err)
-	stores := OSCredentialStores{Paths: []string{"~/Library/Keychains/", "~/.local/share/keyrings/", "~/.local/share/kwalletd/"}}
-	rules, err := filesystemRules(Confinement{Roots: []string{project}, CredentialStore: CredentialStoreAccess{Declared: stores}})
+	rules, err := filesystemRules(Confinement{Roots: []string{project}})
 	testutil.FailErr(t, "build rules", err)
 
 	for _, target := range []string{

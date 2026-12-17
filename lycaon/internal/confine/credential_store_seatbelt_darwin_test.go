@@ -45,7 +45,7 @@ func TestCredentialStoreSeatbeltProfileAndVerdicts(t *testing.T) {
 	}
 
 	withCred := base
-	withCred.CredentialStore = confine.CredentialStoreAccess{Granted: true, Declared: osCredentialStores}
+	withCred.CredentialStore = true
 	profile, err := confine.BuildSeatbeltProfile(withCred)
 	testutil.FailErr(t, "credential_store profile", err)
 	if !strings.Contains(profile, `(literal `+sbplQuote(loginDB)+`)`) {
@@ -87,19 +87,25 @@ func TestCredentialStoreSeatbeltProfileAndVerdicts(t *testing.T) {
 		"empty":     {},
 		"unrelated": {Paths: []string{"~/.local/share/keyrings/"}, Readable: []string{"~/.local/share/keyrings/"}},
 	} {
-		denied := base
-		denied.CredentialStore = confine.CredentialStoreAccess{Granted: true, Declared: decl}
-		deniedProfile, err := confine.BuildSeatbeltProfile(denied)
-		testutil.FailErr(t, name+" profile", err)
-		if strings.Contains(deniedProfile, `(literal `+sbplQuote(loginDB)+`)`) {
-			t.Fatalf("%s declaration profile admitted login.keychain-db:\n%s", name, deniedProfile)
-		}
-		if strings.Contains(deniedProfile, `(literal `+sbplQuote(keychainsDir)+`)`) {
-			t.Fatalf("%s declaration profile admitted Keychains metadata:\n%s", name, deniedProfile)
-		}
-		if confine.BoundaryOf(&denied).Filesystem.Verdict(confine.AccessRead, loginDB).Allowed {
-			t.Fatalf("%s declaration boundary allowed reading login.keychain-db", name)
-		}
+		t.Run(name, func(t *testing.T) {
+			previous := confine.SetKeyMaterialSource(func() confine.KeyMaterial {
+				return confine.KeyMaterial{Paths: keyMaterialTestFloor, OSStores: decl}
+			})
+			t.Cleanup(func() { confine.SetKeyMaterialSource(previous) })
+			denied := base
+			denied.CredentialStore = true
+			deniedProfile, err := confine.BuildSeatbeltProfile(denied)
+			testutil.FailErr(t, name+" profile", err)
+			if strings.Contains(deniedProfile, `(literal `+sbplQuote(loginDB)+`)`) {
+				t.Fatalf("%s declaration profile admitted login.keychain-db:\n%s", name, deniedProfile)
+			}
+			if strings.Contains(deniedProfile, `(literal `+sbplQuote(keychainsDir)+`)`) {
+				t.Fatalf("%s declaration profile admitted Keychains metadata:\n%s", name, deniedProfile)
+			}
+			if confine.BoundaryOf(&denied).Filesystem.Verdict(confine.AccessRead, loginDB).Allowed {
+				t.Fatalf("%s declaration boundary allowed reading login.keychain-db", name)
+			}
+		})
 	}
 }
 
@@ -126,7 +132,7 @@ func TestCredentialStoreSeatbeltLiveLoginKeychainReadOnly(t *testing.T) {
 	}
 
 	withCred := base
-	withCred.CredentialStore = confine.CredentialStoreAccess{Granted: true, Declared: osCredentialStores}
+	withCred.CredentialStore = true
 	code, stdout, stderr := confinedStdout(t, self, withCred, "/bin/cat", loginDB)
 	if code != 0 || stdout != "login-db-payload" {
 		t.Fatalf("read login.keychain-db under credential_store: code=%d stdout=%q stderr=%q", code, stdout, stderr)
@@ -185,7 +191,7 @@ func TestCredentialStoreSeatbeltKeychainAPIReadDoesNotPermitMutation(t *testing.
 		t.Fatal("ordinary confinement retrieved a protected keychain item")
 	}
 	granted := base
-	granted.CredentialStore = confine.CredentialStoreAccess{Granted: true, Declared: osCredentialStores}
+	granted.CredentialStore = true
 	code, stdout, stderr := confinedStdout(t, self, granted, "/usr/bin/security", read...)
 	if code != 0 || strings.TrimSpace(stdout) != value {
 		t.Fatalf("credential read failed: exit=%d stdout=%q stderr=%q", code, stdout, stderr)

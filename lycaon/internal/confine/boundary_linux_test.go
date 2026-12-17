@@ -479,7 +479,11 @@ func TestLinuxCredentialStorePlanAdmitsDBusSocketAndKeyringsReadOnly(t *testing.
 	t.Setenv("HOME", home)
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(home, ".config", "paintedwolf"))
 
-	t.Cleanup(installKeyMaterialFloor(t, "~/.ssh/", "~/.local/share/keyrings/", "~/.local/share/kwalletd/"))
+	stores := OSCredentialStores{
+		Paths:    []string{"~/.local/share/keyrings/", "~/.local/share/kwalletd/"},
+		Readable: []string{"~/.local/share/keyrings/", "~/.local/share/kwalletd/"},
+	}
+	t.Cleanup(installKeyMaterial(t, KeyMaterial{Paths: []string{"~/.ssh/", "~/.local/share/keyrings/", "~/.local/share/kwalletd/"}, OSStores: stores}))
 
 	keyringsDir := filepath.Join(home, ".local", "share", "keyrings")
 	kwalletDir := filepath.Join(home, ".local", "share", "kwalletd")
@@ -514,10 +518,7 @@ func TestLinuxCredentialStorePlanAdmitsDBusSocketAndKeyringsReadOnly(t *testing.
 	}
 
 	withCred := base
-	withCred.CredentialStore = CredentialStoreAccess{Granted: true, Declared: OSCredentialStores{
-		Paths:    []string{"~/.local/share/keyrings/", "~/.local/share/kwalletd/"},
-		Readable: []string{"~/.local/share/keyrings/", "~/.local/share/kwalletd/"},
-	}}
+	withCred.CredentialStore = true
 	withCred, release, err := prepareCredentialSocket(withCred)
 	testutil.FailErr(t, "retain credential bus", err)
 	defer release()

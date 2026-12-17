@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -36,12 +35,12 @@ type Runtime struct {
 	Rejections  *guidance.StaticRejectFormatter
 }
 
-func Build(settings *settings.Service, moduleRoot string, catalog *extpacks.EffectiveCatalog, rerank decide.Reranker, privateGit *privategit.Manager, matcher *secretmatch.Matcher, osCredentialStores confine.OSCredentialStores) (Runtime, error) {
+func Build(settings *settings.Service, moduleRoot string, catalog *extpacks.EffectiveCatalog, rerank decide.Reranker, privateGit *privategit.Manager, matcher *secretmatch.Matcher) (Runtime, error) {
 	runtime := Runtime{PrivateGit: privateGit}
 	runtime.TurnLoads = turnload.NewLedger()
 	runtime.TurnSources = &TurnSources{}
 	var err error
-	runtime.Host, err = loadToolRuntime(settings, moduleRoot, catalog, runtime.TurnLoads, runtime.TurnSources, rerank, privateGit, matcher, osCredentialStores)
+	runtime.Host, err = loadToolRuntime(settings, moduleRoot, catalog, runtime.TurnLoads, runtime.TurnSources, rerank, privateGit, matcher)
 	if err != nil {
 		return runtime, fmt.Errorf("tool runtime: %w", err)
 	}
@@ -65,8 +64,8 @@ func (runtime *Runtime) LoadGuidance() error {
 	runtime.Registry = tools.NewExecutorRegistry(runtime.Host.Executor, runtime.Host.Registry)
 	return nil
 }
-func loadToolRuntime(settingsSvc *settings.Service, configRoot string, catalog *extpacks.EffectiveCatalog, activation tools.SchemaActivation, sources *TurnSources, rerank decide.Reranker, privateGit *privategit.Manager, matcher *secretmatch.Matcher, osCredentialStores confine.OSCredentialStores) (*toolhost.Runtime, error) {
-	cfg := toolhost.RuntimeConfig{ConfigRoot: configRoot, Catalog: catalog, Activation: activation, Rerank: rerank, RequestResolver: sources.resolve, RequestObserver: sources.record, SkillLookup: sources.lookup, PrivateGit: privateGit, OSCredentialStores: osCredentialStores}
+func loadToolRuntime(settingsSvc *settings.Service, configRoot string, catalog *extpacks.EffectiveCatalog, activation tools.SchemaActivation, sources *TurnSources, rerank decide.Reranker, privateGit *privategit.Manager, matcher *secretmatch.Matcher) (*toolhost.Runtime, error) {
+	cfg := toolhost.RuntimeConfig{ConfigRoot: configRoot, Catalog: catalog, Activation: activation, Rerank: rerank, RequestResolver: sources.resolve, RequestObserver: sources.record, SkillLookup: sources.lookup, PrivateGit: privateGit}
 	if settingsSvc != nil {
 		cfg.Approvals = settingsSvc.Approvals
 	}
