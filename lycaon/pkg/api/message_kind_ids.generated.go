@@ -154,3 +154,19 @@ var messageKindHiddenFromPerson = map[MessageKind]bool{
 func (k MessageKind) HiddenFromPerson() bool {
 	return messageKindHiddenFromPerson[k]
 }
+
+// messageKindHostTurnOrigin holds the declared host_turn_origin of each kind
+// that opens host turns.
+var messageKindHostTurnOrigin = map[MessageKind]string{
+	MessageKindHostKick:            "grounding_retry",
+	MessageKindHostNudge:           "grounding_retry",
+	MessageKindStandingWatchPrompt: "loop_wake",
+	MessageKindHostLoopWake:        "loop_wake",
+}
+
+// HostTurnOrigin returns the TurnOrigin of a host turn opened with kind k,
+// and false for a kind the host opens no turn with.
+func (k MessageKind) HostTurnOrigin() (string, bool) {
+	origin, ok := messageKindHostTurnOrigin[k]
+	return origin, ok
+}
