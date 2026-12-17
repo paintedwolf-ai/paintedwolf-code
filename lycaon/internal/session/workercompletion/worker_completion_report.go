@@ -369,7 +369,7 @@ func compileEvidenceObligations(proof WorkerCompletionProof) []EvidenceObligatio
 			receipt.SourceRevision != proof.SourceRevision || receipt.SourceRootDigest != proof.SourceRootDigest {
 			continue
 		}
-		if receipt.Tool != toolcontract.ToolCompleteLeg && receipt.Verdict != "passed" {
+		if receipt.Tool != toolcontract.ToolCompleteLeg && receipt.Verdict != api.SourceVerdictPassed {
 			failed = true
 			continue
 		}
