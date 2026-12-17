@@ -182,8 +182,8 @@ func (s *indexStore) adoptPeerCompletedStructure(ctx context.Context, expected i
 		currentEpoch := repochange.CurrentEpoch(s.root.Path)
 		epochVerified := rootDir.observation.Epoch == currentEpoch || (currentEpoch != (repochange.Epoch{}) && candidate.verifiedEpoch == currentEpoch)
 		if err != nil || !found || !rootDir.observation.Complete || rootDir.observation.Failure != "" ||
-			rootDir.observation.Invalidation < peerFullMark || !epochVerified ||
-			!repochange.DirWatched(s.root.Path, ".") {
+			rootDir.observation.Invalidation < peerFullMark || !repochange.DirWatched(s.root.Path, ".") ||
+			(!epochVerified && !s.reverifyPeerStructure(ctx, candidate)) {
 			candidate.close()
 			continue
 		}
@@ -197,6 +197,23 @@ func (s *indexStore) adoptPeerCompletedStructure(ctx context.Context, expected i
 		}
 	}
 	return false, nil
+}
+
+// reverifyPeerStructure vouches for a peer head observed before the current
+// epoch as restoreStructure vouches for a checkpoint: every directory stamp
+// must still hold. The epoch is read before the stats, so an advance during
+// them leaves the head verified only at the earlier epoch.
+func (s *indexStore) reverifyPeerStructure(ctx context.Context, candidate *structuralGeneration) bool {
+	verifyEpoch := repochange.CurrentEpoch(s.root.Path)
+	if verifyEpoch == (repochange.Epoch{}) {
+		return false
+	}
+	stale, err := s.verifyStructuralStamps(ctx, candidate)
+	if err != nil || len(stale) != 0 || !repochange.DirWatched(s.root.Path, ".") {
+		return false
+	}
+	candidate.verifiedEpoch = verifyEpoch
+	return true
 }
 
 func (s *indexStore) installAdoptedStructure(ctx context.Context, next *structuralGeneration, expected int64, baselineMark uint64, policy walkPolicy) (bool, error) {
