@@ -57,6 +57,9 @@ func loadManifestsFromCatalog(catalog *extpacks.EffectiveCatalog) (map[string]Ma
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := validateShippedPlanMilestones(entries, sources); err != nil {
+		return nil, nil, err
+	}
 	if key != "" {
 		catalogManifestsMemo.mu.Lock()
 		if catalogManifestsMemo.entries == nil {

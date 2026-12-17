@@ -82,7 +82,7 @@ func TestComputePlanProgress_Phases(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := guidance.ComputePlanProgress(milestones, tc.markdown, tc.skipped, tc.snap)
+			got, err := guidance.ComputePlanProgress(t.Context(), milestones, tc.markdown, tc.skipped, tc.snap)
 			testutil.FailErr(t, "ComputePlanProgress", err)
 			if got.PhaseInferred != tc.wantPhase {
 				t.Fatalf("phase = %d want %d checklist:\n%s", got.PhaseInferred, tc.wantPhase, got.ProgressChecklist)
@@ -103,7 +103,7 @@ func TestComputePlanProgress_Phases(t *testing.T) {
 func TestComputePlanProgress_FromVars(t *testing.T) {
 	milestones := shippedPlanMilestones(t)
 	vars := map[string]any{"phase_skipped": map[string]any{"research": true}}
-	progress, err := guidance.ComputePlanProgress(milestones, planWithApproach, milestones.SkippedPhases(vars), guidance.DispatchFromVars(vars))
+	progress, err := guidance.ComputePlanProgress(t.Context(), milestones, planWithApproach, milestones.SkippedPhases(vars), guidance.DispatchFromVars(vars))
 	testutil.FailErr(t, "ComputePlanProgress", err)
 	if progress.PhaseInferred != 4 {
 		t.Fatalf("phase = %d want 4 (review depth missing)", progress.PhaseInferred)
@@ -121,7 +121,7 @@ func TestPlanSkipMarkersCheckOffTheirDeclaredMilestones(t *testing.T) {
 			continue
 		}
 		vars := map[string]any{"phase_skipped": map[string]any{m.SkippedBy: true}}
-		progress, err := guidance.ComputePlanProgress(milestones, planPhase0Missing, milestones.SkippedPhases(vars), guidance.DispatchSnapshot{})
+		progress, err := guidance.ComputePlanProgress(t.Context(), milestones, planPhase0Missing, milestones.SkippedPhases(vars), guidance.DispatchSnapshot{})
 		testutil.FailErr(t, "ComputePlanProgress", err)
 		var want []string
 		for i, other := range milestones {
@@ -136,7 +136,7 @@ func TestPlanSkipMarkersCheckOffTheirDeclaredMilestones(t *testing.T) {
 }
 
 func TestComputePlanProgressWithoutDeclarationIsEmpty(t *testing.T) {
-	progress, err := guidance.ComputePlanProgress(nil, planWithReviewDepth, nil, guidance.DispatchSnapshot{})
+	progress, err := guidance.ComputePlanProgress(t.Context(), nil, planWithReviewDepth, nil, guidance.DispatchSnapshot{})
 	testutil.FailErr(t, "ComputePlanProgress", err)
 	if progress.ChecklistHash != "" || progress.NextAction != "" {
 		t.Fatalf("undeclared workflow reported plan progress: %+v", progress)

@@ -59,7 +59,7 @@ func capturePolicyFacts(ctx context.Context, deps EngineDeps, sess *api.Session)
 	facts.postureRules = slices.Clone(facts.postureRules)
 	facts.overlayRootPaths = slices.Clone(facts.overlayRootPaths)
 	facts.workflow.Vars = jsonvalue.CloneMap(facts.workflow.Vars)
-	if err := facts.capturePlanProgress(sess); err != nil {
+	if err := facts.capturePlanProgress(ctx, sess); err != nil {
 		return facts, err
 	}
 	return facts, nil
@@ -67,13 +67,13 @@ func capturePolicyFacts(ctx context.Context, deps EngineDeps, sess *api.Session)
 
 // capturePlanProgress projects the run manifest's plan milestones over the
 // bound plan; a workflow that declares none has no plan progress.
-func (f *policyFacts) capturePlanProgress(sess *api.Session) error {
+func (f *policyFacts) capturePlanProgress(ctx context.Context, sess *api.Session) error {
 	milestones := f.workflow.PlanMilestones
 	if len(milestones) == 0 || strings.TrimSpace(f.workflow.PlanContent) == "" {
 		return nil
 	}
 	vars := f.workflow.Vars
-	progress, err := guidance.ComputePlanProgress(milestones, f.workflow.PlanContent, milestones.SkippedPhases(vars), guidance.DispatchFromVars(vars))
+	progress, err := guidance.ComputePlanProgress(ctx, milestones, f.workflow.PlanContent, milestones.SkippedPhases(vars), guidance.DispatchFromVars(vars))
 	if err != nil {
 		return err
 	}

@@ -65,3 +65,35 @@ func TestPlanMilestoneDeclarationsAreRefusedWhenTheyDrift(t *testing.T) {
 		})
 	}
 }
+
+// A bundled or sealed version whose own extends chain is shipped must define
+// every declared skip phase; a chain with a non-shipped link is not held to it.
+func TestShippedPlanMilestoneSkipsBindOnlyShippedChains(t *testing.T) {
+	parentKey, childKey := ManifestKey("plan", "9.0.0"), ManifestKey("plan", "9.1.0")
+	entries := map[string]Manifest{
+		parentKey: {ID: "plan", Version: "9.0.0", PhaseDefs: []PhaseDef{{ID: "custom", Terminal: true}}},
+		childKey:  {ID: "plan", Version: "9.1.0", Extends: parentKey},
+	}
+	for _, tc := range []struct {
+		name          string
+		parent, child ManifestSourceOrigin
+		refused       bool
+	}{
+		{"bundled chain", OriginBundled, OriginBundled, true},
+		{"sealed parent of a bundled child", OriginArchive, OriginBundled, true},
+		{"installed pack chain", OriginDisk, OriginDisk, false},
+		{"bundled child of an installed parent", OriginDisk, OriginBundled, false},
+		{"overlay chain", OriginOverlay, OriginOverlay, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sources := map[string]ManifestSource{
+				parentKey: {Key: parentKey, Origin: tc.parent},
+				childKey:  {Key: childKey, Origin: tc.child},
+			}
+			err := validateShippedPlanMilestones(entries, sources)
+			if tc.refused != (err != nil) {
+				t.Fatalf("refused = %v, want %v", err, tc.refused)
+			}
+		})
+	}
+}

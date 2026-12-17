@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -37,7 +36,7 @@ func (m *SessionPolicy) PolicySnapshot(ctx context.Context, sessionID string) (t
 		return toolpolicy.WorkflowSnapshot{}, err
 	}
 	out := toolpolicy.WorkflowSnapshot{Phase: run.CurrentPhase, AllowedAgents: m.RosterFor(run, manifest), ManifestRules: slices.Clone(manifest.Rules), Vars: vars, RunID: run.ID, WorkflowID: run.WorkflowID, RunStatus: run.Status, BlueprintPath: strings.TrimSpace(run.BlueprintPath)}
-	if out.PlanMilestones, err = guidance.PlanMilestonesFor(run.WorkflowID); err != nil {
+	if out.PlanMilestones, err = manifest.PlanMilestones(); err != nil {
 		return toolpolicy.WorkflowSnapshot{}, err
 	}
 	if phase, ok := manifest.PhaseByID(run.CurrentPhase); ok {

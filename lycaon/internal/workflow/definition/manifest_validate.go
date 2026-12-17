@@ -44,8 +44,8 @@ func validateManifestSchema(m Manifest) error {
 	return validateManifestSurfaceBinding(m, knownSurfaces, knownProfiles)
 }
 
-// ValidatePhaseTargets checks that phase references, including the plan pack's
-// milestone skip phases for this workflow id, name phases of the effective manifest.
+// ValidatePhaseTargets checks that phase references name phases of the
+// effective manifest.
 func ValidatePhaseTargets(m Manifest) error {
 	known := make(map[string]struct{}, len(m.PhaseDefs))
 	for _, phase := range m.PhaseDefs {
@@ -77,7 +77,7 @@ func ValidatePhaseTargets(m Manifest) error {
 			}
 		}
 	}
-	return validatePlanMilestoneSkips(m)
+	return nil
 }
 
 func validateWorkflowParameters(m Manifest) error {
