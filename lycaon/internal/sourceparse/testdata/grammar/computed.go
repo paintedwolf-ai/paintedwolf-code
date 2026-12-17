@@ -29,7 +29,7 @@ var Computed = map[string]struct{ Path, Text, At, Site string }{
 	"bash":       {"a.sh", "f() { echo g; }\ng() { $(f); }\n", "$(f)", "$(f)"},
 	"clojure":    {"a.clj", "(defn f [] (fn [] 1))\n(defn g [] ((f)))\n", "((f))", "((f))"},
 	"commonlisp": {"a.lisp", "(defun f () 1)\n(defun g () ((lambda () (f))))\n", "((lambda () (f)))", "((lambda () (f)))"},
-	"perl":       {"a.pl", "sub f { return sub { 1 }; }\nsub g { return f()->(); }\n", "f()->()", "f()->()"},
+	"perl":       {"a.pl", "sub f { return sub { 1 }; }\nsub g { return &{f()}(); }\n", "&{f()}()", "&{f()}()"},
 	"scheme":     {"a.scm", "(define (f) (lambda () 1))\n(define (g) (list ((f))))\n", "((f))", "((f))"},
 	"cairo":      {"a.cairo", "fn f() -> felt252 { 1 }\nfn g() -> felt252 { f()() }\n", "f()()", "f()()"},
 	"groovy":     {"a.groovy", "def f() { return { -> 1 } }\ndef g() { return f()() }\n", "f()()", "f()()"},

@@ -38,20 +38,20 @@ func (u *unit) computedHead(i int) bool {
 	if !providers[u.file.Lang].call(u.nodes[head].Kind) || u.first[head] == 0 {
 		return false
 	}
-	switch u.file.Lang {
-	case "commonlisp":
-		return u.raw(u.first[head]) == "lambda"
-	case "scheme":
-		return !u.schemeSyntax(i)
+	if u.file.Lang == "commonlisp" {
+		// The grammar parses a lambda expression as a list holding a defun
+		// whose header keyword is lambda.
+		form := u.first[head]
+		header := u.first[form]
+		return u.nodes[form].Kind == "defun" && header != 0 && u.nodes[header].Kind == "defun_header" && u.first[header] != 0 && u.raw(u.first[header]) == "lambda"
 	}
 	return true
 }
 
-// schemeOperands gives, for each R7RS form with operands that can be lists
-// headed by lists without being calls, the first and last operand holding
-// bindings, formals or clauses. A last operand of 0 extends to every later
-// operand. Where elements is set, each element of those operands is syntax
-// too.
+// schemeOperands gives, for each R7RS form whose bindings, formals or
+// clauses are lists but not calls, the first and last operand holding them.
+// A last operand of 0 extends to every later operand. Where elements is set,
+// each element of those operands is syntax too.
 var schemeOperands = map[string]struct {
 	first, last int
 	elements    bool
@@ -134,7 +134,7 @@ func (u *unit) formSite(i int) bool {
 			return false
 		}
 	case "clojure", "commonlisp", "scheme":
-		if first == 0 || u.quoted(i) || u.recursiveBinding(i) {
+		if first == 0 || u.quoted(i) || u.recursiveBinding(i) || u.file.Lang == "scheme" && u.schemeSyntax(i) {
 			return false
 		}
 		if !has("symbol sym_lit", u.nodes[first].Kind) {
