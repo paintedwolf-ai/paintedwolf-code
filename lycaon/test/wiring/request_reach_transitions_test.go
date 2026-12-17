@@ -434,7 +434,7 @@ func TestAskModeProjectedRequests(t *testing.T) {
 
 	// A read-only workflow surfaces ask_user in Ask mode.
 	_, err = h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
-		WorkflowID: "recon-pack", WorkflowVersion: activeWorkflowVersion("recon-pack"),
+		WorkflowID: "recon-pack", WorkflowVersion: activeWorkflowVersion(t, h, "recon-pack"),
 	})
 	testutil.FailErr(t, "start recon-pack in Ask", err)
 	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect Ask workflow ask_user projection.")
