@@ -670,8 +670,7 @@ const (
 	SimulatedCausePrefix = "sim:"
 
 	// EvidenceLabelModeledOffline and EvidenceLabelHistoricalSample keep
-	// deterministic modeled numbers distinct from historical live samples
-	// (Decision 005).
+	// deterministic modeled numbers distinct from historical live samples.
 	EvidenceLabelModeledOffline   = "modeled_offline_deterministic"
 	EvidenceLabelHistoricalSample = "historical_live_evidence_unverified_baseline"
 )

@@ -364,7 +364,7 @@ func TestWindowDerivationAutoAndExplicit(t *testing.T) {
 			policy := llm.ModelPolicy{Coordinator: llm.ModelRef{ProviderID: "p", Model: "m"}}
 			lookup := stubContextLookup{{ProviderID: "p", Model: "m"}: tc.trueWindow}
 
-			// Absent/zero overrides derive exact Decision 007 ceilings.
+			// Absent or zero overrides derive the window's own content ceilings.
 			out, derived, err := llm.ApplyLiveBudget(cfg, policy, lookup, windows)
 			testutil.FailErr(t, "ApplyLiveBudget zero override", err)
 			if out.ModelContextWindow != tc.wantSessionWindow {
