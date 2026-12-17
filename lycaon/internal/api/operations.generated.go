@@ -236,6 +236,7 @@ var (
 	operationListMcpProviderTools               = generatedOperation{ID: "listMcpProviderTools", Method: "GET", Path: "/v1/mcp/providers/{provider_id}/tools", Params: []string{"provider_id"}}
 	operationListMcpProviders                   = generatedOperation{ID: "listMcpProviders", Method: "GET", Path: "/v1/mcp/providers"}
 	operationListMcpRecipes                     = generatedOperation{ID: "listMcpRecipes", Method: "GET", Path: "/v1/mcp/recipes"}
+	operationListModelRuleWarnings              = generatedOperation{ID: "listModelRuleWarnings", Method: "GET", Path: "/v1/model-rule-warnings"}
 	operationListProjectArtifacts               = generatedOperation{ID: "listProjectArtifacts", Method: "GET", Path: "/v1/projects/{id}/artifacts", Params: []string{"id"}}
 	operationListProjectBackgroundProcesses     = generatedOperation{ID: "listProjectBackgroundProcesses", Method: "GET", Path: "/v1/projects/{id}/background", Params: []string{"id"}}
 	operationListProjectFindingIgnores          = generatedOperation{ID: "listProjectFindingIgnores", Method: "GET", Path: "/v1/projects/{id}/findings/ignores", Params: []string{"id"}}
@@ -611,6 +612,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationListMcpProviderTools,
 	operationListMcpProviders,
 	operationListMcpRecipes,
+	operationListModelRuleWarnings,
 	operationListProjectArtifacts,
 	operationListProjectBackgroundProcesses,
 	operationListProjectFindingIgnores,
