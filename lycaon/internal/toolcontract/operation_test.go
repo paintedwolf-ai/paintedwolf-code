@@ -114,3 +114,45 @@ func TestStructuredInvocationUsesActualCallWithoutProgramIdentity(t *testing.T) 
 		}
 	}
 }
+
+// A refused stage of any multi-mode catalog command is attributed to its own
+// command and invocation without classing it as one of the command's modes.
+func TestRefusedStageBindsMultiModeCommandsWithoutAMode(t *testing.T) {
+	catalog, err := LanguageV1()
+	if err != nil {
+		t.Fatal(err)
+	}
+	invocation := OperationInvocation{Kind: ProgramChildInvocation, Identity: ExecutionIdentity{ProgramID: "p", NodeID: "n", ExecutionID: "e"}, ActorID: "actor", SessionID: "s", Scope: OperationScope{Kind: SessionOperationScope}, SourceUnitID: "source", Span: SourceSpan{Line: 1, Column: 1}, CatalogDigest: LanguageCatalogDigest()}
+	multiMode := 0
+	for _, spec := range catalog.Commands {
+		if len(spec.Effects) < 2 {
+			continue
+		}
+		multiMode++
+		definition, err := CatalogCommandOperation(spec, catalog.Language.Limits)
+		if err != nil {
+			t.Fatalf("compile %s: %v", spec.Name, err)
+		}
+		if _, err := BindOperation(definition, invocation, spec.Name, "", nil); err == nil {
+			t.Fatalf("%s bound without a selected mode", spec.Name)
+		}
+		bound, err := BindRefusedStage(definition, invocation, spec.Name)
+		if err != nil {
+			t.Fatalf("refused %s stage unattributed: %v", spec.Name, err)
+		}
+		if bound.Command() != spec.Name || bound.Invocation() != invocation || bound.Definition().Digest() != definition.Digest() || bound.Mode() != "" || bound.Effects() != 0 {
+			t.Fatalf("refused %s stage classed or misattributed: %+v", spec.Name, bound)
+		}
+		if _, err := BindRefusedStage(definition, invocation, spec.Name+"-undeclared"); err == nil {
+			t.Fatalf("%s definition attributed an undeclared command", spec.Name)
+		}
+		foreign := invocation
+		foreign.CatalogDigest = "other"
+		if _, err := BindRefusedStage(definition, foreign, spec.Name); err == nil {
+			t.Fatalf("%s attributed under another catalog", spec.Name)
+		}
+	}
+	if multiMode == 0 {
+		t.Fatal("catalog declares no multi-mode command")
+	}
+}

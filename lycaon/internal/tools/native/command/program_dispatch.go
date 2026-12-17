@@ -684,8 +684,11 @@ func (d *ProgramDispatcher) prepare(ctx context.Context, spec toolcontract.Comma
 	}
 	var bound toolcontract.BoundOperation
 	if len(spec.Effects) > 0 {
-		mode := selectEffectMode(spec, request.EffectMode)
-		bound, err = toolcontract.BindOperation(definition, request.Invocation, spec.Name, mode, d.childEffectSet(ctx, spec, mode, request))
+		if mode := selectEffectMode(spec, request.EffectMode); mode != "" {
+			bound, err = toolcontract.BindOperation(definition, request.Invocation, spec.Name, mode, d.childEffectSet(ctx, spec, mode, request))
+		} else {
+			bound, err = toolcontract.BindRefusedStage(definition, request.Invocation, spec.Name)
+		}
 		if err != nil {
 			return programChild{}, err
 		}
