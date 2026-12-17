@@ -49,7 +49,9 @@ func (l *Admission) BeginPromptExecution(ctx context.Context, sessionID string) 
 	}
 	token := &promptExecutionToken{}
 	l.promptExecution.Store(sessionID, token)
-	l.Waits.dropBrokenHold(sessionID)
+	if l.Waits != nil {
+		l.Waits.sleep.dropBrokenArm(sessionID)
+	}
 	return func() {
 		if !l.promptExecution.CompareAndDelete(sessionID, token) {
 			return
