@@ -103,7 +103,7 @@ func TestWEATB08_H3_RetainedIdentityLookupDispatcherOutcome(t *testing.T) {
 
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{Tools: reg},
-		Tools:   ToolsDeps{Invocations: recorder},
+		Tools:   ToolsDeps{PolicyCode: stockPolicyCode, Invocations: recorder},
 	})
 	sess := &api.Session{
 		ID:        sessionID,
@@ -311,7 +311,7 @@ func TestWEATB08_H3_BoundedWorkVsMissingIdentityDistinctContracts(t *testing.T) 
 
 			loop := NewPromptLoopForTest(PromptLoopDeps{
 				Context: ContextDeps{Tools: reg},
-				Tools:   ToolsDeps{Invocations: recorder},
+				Tools:   ToolsDeps{PolicyCode: stockPolicyCode, Invocations: recorder},
 			})
 			sess := &api.Session{
 				ID:        sessionID,

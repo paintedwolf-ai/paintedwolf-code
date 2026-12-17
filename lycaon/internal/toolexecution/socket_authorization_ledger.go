@@ -18,7 +18,7 @@ func (e *Capabilities) recordCapabilityRequested(ctx context.Context, tc tools.T
 		sockets = append(sockets, authzledger.CapabilitySocket{
 			ApprovedPath: g.ApprovedPath,
 			ResolvedPath: g.ResolvedPath,
-			Scope:        "current_action",
+			Scope:        confine.SocketScopeCurrentAction.LedgerValue(),
 		})
 	}
 	_ = e.Approvals.authzRecorder.AppendCapabilityRecord(ctx, authzledger.CapabilityRecord{
@@ -69,7 +69,7 @@ func (e *Capabilities) recordCapabilityDecision(ctx context.Context, tc tools.To
 		Sockets: []authzledger.CapabilitySocket{{
 			ApprovedPath: grant.ApprovedPath,
 			ResolvedPath: grant.ResolvedPath,
-			Scope:        "current_action",
+			Scope:        confine.SocketScopeCurrentAction.LedgerValue(),
 		}},
 	})
 }

@@ -176,7 +176,7 @@ func (e *Executor) validateInvocation(
 		}
 	}
 	filter := platform.ToolFilter{ProfileID: profileID, ToolAccess: tc.Turn.ToolAccess}
-	if reject := tools.ValidateCallArguments(qualifiedName, args, e.Metadata.invocationArgsSchema(ctx, tc.Identity.SessionID, qualifiedName, filter), *tc); reject != nil {
+	if reject := e.Metadata.validateArguments(ctx, qualifiedName, args, filter, tc); reject != nil {
 		return reject
 	}
 	if tc.Source.AskMode {
@@ -308,7 +308,7 @@ func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID strin
 		}
 	}
 	filter := platform.ToolFilter{ProfileID: profileID, ToolAccess: tc.Turn.ToolAccess}
-	if reject := tools.ValidateCallArguments(tool, args, e.Metadata.invocationArgsSchema(ctx, tc.Identity.SessionID, tool, filter), tc); reject != nil {
+	if reject := e.Metadata.validateArguments(ctx, tool, args, filter, &tc); reject != nil {
 		if !toolreach.FromContext(ctx).Known() && turnReachKnown(tc) {
 			ctx = toolreach.WithRequest(ctx, tools.TurnReach(tc))
 		}

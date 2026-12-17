@@ -17,9 +17,11 @@ type Vocabulary struct {
 	EmitChannels map[string]VocabularyValue `yaml:"emit_channels"`
 }
 
-// VocabularyValue is one declared value.
+// VocabularyValue is one declared value. Only a category declares an
+// isolation disposition: the disposition of an isolation code in it.
 type VocabularyValue struct {
-	UIVisibility api.ToolResultUiVisibility `yaml:"ui_visibility"`
+	UIVisibility         api.ToolResultUiVisibility `yaml:"ui_visibility"`
+	IsolationDisposition string                     `yaml:"isolation_disposition"`
 }
 
 // Metadata is the host metadata one code declares.
@@ -29,18 +31,10 @@ type Metadata struct {
 	Emit     string
 }
 
-// LoadVocabulary reads the active policy vocabulary, honoring runtime config overlays.
+// LoadVocabulary reads the stock policy vocabulary. Generated codes carry the
+// visibility it gives, so it ignores config overlays: a registry row and the
+// generated value of one code always agree.
 var LoadVocabulary = sync.OnceValues(func() (*Vocabulary, error) {
-	raw, err := config.Read(config.PolicyVocabulary)
-	if err != nil {
-		return nil, err
-	}
-	return ParseVocabulary(raw)
-})
-
-// LoadEmbeddedVocabulary reads the stock embedded policy vocabulary, ignoring
-// runtime config overlays so stock code generation stays checkout-consistent.
-var LoadEmbeddedVocabulary = sync.OnceValues(func() (*Vocabulary, error) {
 	raw, err := config.ReadEmbedded(config.PolicyVocabulary)
 	if err != nil {
 		return nil, err
@@ -68,6 +62,9 @@ func (v *Vocabulary) validate() error {
 		for name, value := range values {
 			if value.UIVisibility != api.ToolResultUiVisibilityNormal && value.UIVisibility != api.ToolResultUiVisibilityBenign {
 				return fmt.Errorf("policy vocabulary: %s.%s: ui_visibility %q is not a tool result visibility", key, name, value.UIVisibility)
+			}
+			if key != "categories" && value.IsolationDisposition != "" {
+				return fmt.Errorf("policy vocabulary: %s.%s: only a category declares an isolation disposition", key, name)
 			}
 		}
 	}

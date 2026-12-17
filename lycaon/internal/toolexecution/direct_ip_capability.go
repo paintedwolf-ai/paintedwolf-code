@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
 	"sort"
 	"strings"
 
@@ -58,7 +59,7 @@ func DirectIPReview(tool string, args map[string]any, tc tools.ToolContext, decl
 			NativeInputs:  tc.Invocation.NativeInputs,
 			Tool:          tool,
 			Args:          args,
-			Files:         filesFromArgs(tool, args),
+			Files:         filesFromArgs(tool, args, tc.Invocation.PathArguments),
 			ResolvedFiles: ResolvedApprovalFiles(tool, args, tc),
 			ActionID:      tc.EffectActionID(),
 		},
@@ -75,8 +76,7 @@ func DirectIPReview(tool string, args map[string]any, tc tools.ToolContext, decl
 		},
 		Sockets: hitl.ActionSockets{
 			SocketGrants:            append([]confine.SocketGrant(nil), tc.Socket.SocketGrants...),
-			SocketScopes:            append([]string(nil), tc.Socket.SocketScopes...),
-			SocketGrantStates:       append([]string(nil), tc.Socket.SocketGrantStates...),
+			SocketScopes:            maps.Clone(tc.Socket.SocketScopes),
 			AuthorizedSocketDigests: append([]string(nil), tc.Socket.AuthorizedSocketDigests...),
 		},
 		Execution: hitl.ActionExecution{

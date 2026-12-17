@@ -16,8 +16,9 @@ import (
 // resolves every read against the declared engine environment and each
 // listed dependency is actually read by that specific rule.
 type policyDependencies struct {
-	proved map[string]bool
-	issues []string
+	selectors selectorProof
+	proved    map[string]bool
+	issues    []string
 }
 
 func dependencyReads(r *invariants.Run) policyDependencies {
@@ -28,6 +29,10 @@ func dependencyReads(r *invariants.Run) policyDependencies {
 			return result, err
 		}
 		env, err := profile.Environment()
+		if err != nil {
+			return result, err
+		}
+		catalog, err := policyCatalog(r)
 		if err != nil {
 			return result, err
 		}
@@ -56,6 +61,12 @@ func dependencyReads(r *invariants.Run) policyDependencies {
 			if _, ok := raw["spec_version"]; !ok {
 				continue
 			}
+			selector, _ := raw["selector"].(map[string]any)
+			_, derived := selector["x-paintedwolf-tools"]
+			if err := catalog.Lower(raw); err != nil {
+				result.selectors.issues = append(result.selectors.issues, fmt.Sprintf("%s: %v", rel, err))
+				continue
+			}
 			rule, _, err := oarcore.LoadDocument(raw, env)
 			if err != nil {
 				result.issues = append(result.issues, fmt.Sprintf("%s: %v", rel, err))
@@ -64,6 +75,7 @@ func dependencyReads(r *invariants.Run) policyDependencies {
 			if rule == nil {
 				continue
 			}
+			result.selectors.check(catalog, rel, rule, derived)
 			if rule.Refs[oar.NextStepsFact] {
 				entry := path.Join(path.Dir(path.Dir(file.Rel)), "host/next-steps", rule.ID+".yaml")
 				if catalog := steps[entry]; catalog != nil {

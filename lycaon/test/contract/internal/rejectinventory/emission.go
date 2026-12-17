@@ -84,7 +84,7 @@ func authorityClass(p *packages.Package, expr ast.Expr) bool {
 }
 
 func authorityCode(code string) bool {
-	_, ok := isolation.LookupRejection(code)
+	_, ok := isolation.Lookup(code)
 	return ok
 }
 

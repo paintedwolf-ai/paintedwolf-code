@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_LOOPBACK_CONNECT_DENIED"
 effect: block
 x-paintedwolf-category: user-decision
 x-paintedwolf-emit: guard:sandbox_loopback_connect
+x-paintedwolf-families: [isolation]
 message: local service connection authority declined
 what: >-
   {% if paintedwolf.python_http_request %}The requests call lacks authority to connect to the requested loopback port.{% else %}{{ tool }} was not granted the requested connection to the local service.{% endif %}

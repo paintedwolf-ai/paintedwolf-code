@@ -52,7 +52,8 @@ func TestCappedToolResultLeavesNoSecretFragmentAnywhere(t *testing.T) {
 	var appended []api.Message
 	loop := NewPromptLoop(PromptLoopDeps{
 		Tools: ToolsDeps{
-			DataDir: dir,
+			PolicyCode: stockPolicyCode,
+			DataDir:    dir,
 		},
 		Closeout: CloseoutDeps{
 			HintConfig: loadCoordinatorTestHintConfig(t),

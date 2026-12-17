@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_DIRECT_IP_REQUEST_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox_direct_ip
+x-paintedwolf-families: [isolation]
 message: structured direct network request invalid
 what: The direct network capability request was invalid for this tool or action.
 cause: '{% if paintedwolf.direct_ip_held_unsupported %}This held session cannot carry one-action direct network authority.{% else %}The host rejected the direct_ip shape or destinations: {{ paintedwolf.rejection_reason }}.{% endif %}'

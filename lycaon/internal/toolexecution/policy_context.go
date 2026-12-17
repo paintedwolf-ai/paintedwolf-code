@@ -1,6 +1,8 @@
 package toolexecution
 
 import (
+	"maps"
+
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/platform"
@@ -19,6 +21,7 @@ func (e *Boundary) preInvokePolicyContext(
 		ToolAccess:                      tc.Turn.ToolAccess,
 		ToolName:                        tool,
 		ToolArgs:                        args,
+		PathArguments:                   tc.Invocation.PathArguments,
 		ResolvedFiles:                   ResolvedApprovalFiles(tool, args, tc),
 		NativePathTargets:               nativePathTargetsFromArgs(tool, args),
 		ApprovedFileAccess:              append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
@@ -32,8 +35,7 @@ func (e *Boundary) preInvokePolicyContext(
 		RootSessionID:                   tc.ChatSessionID(),
 		ConfineRequest:                  confReq,
 		SocketGrants:                    append([]confine.SocketGrant(nil), tc.Socket.SocketGrants...),
-		SocketScopes:                    append([]string(nil), tc.Socket.SocketScopes...),
-		SocketGrantStates:               append([]string(nil), tc.Socket.SocketGrantStates...),
+		SocketScopes:                    maps.Clone(tc.Socket.SocketScopes),
 		AuthorizedSocketDigests:         append([]string(nil), tc.Socket.AuthorizedSocketDigests...),
 		AuthorizedExecutionCapabilities: tc.AuthorizedExecutionCapabilities(args, confReq),
 		CurrentActionReview:             tc.CurrentActionReview(args, confReq),

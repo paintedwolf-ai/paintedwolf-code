@@ -182,11 +182,13 @@ func tb08LogReceipt(t *testing.T, family string, payload map[string]any) {
 
 func TestWEATB08_A05_FilesystemConfinement(t *testing.T) {
 	self := tb08RequireLiveHelper(t)
-	confine.SetKeyMaterialPathsSource(func() []string { return tb08KeyMaterialFloor })
 	stores, err := detectionpack.BundledOSCredentialStores()
 	if err != nil {
 		t.Fatalf("load declared OS credential stores: %v", err)
 	}
+	confine.SetKeyMaterialSource(func() confine.KeyMaterial {
+		return confine.KeyMaterial{Paths: tb08KeyMaterialFloor, OSStores: confine.OSCredentialStores{Paths: stores.Paths, Readable: stores.Readable}}
+	})
 
 	admissiontest.Enable(t)
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "")
@@ -207,10 +209,9 @@ func TestWEATB08_A05_FilesystemConfinement(t *testing.T) {
 	}
 
 	c := confine.Confinement{
-		Roots:           []string{admittedRoot},
-		Workspaces:      confine.WorkspaceRoots{SessionScratch: scratchDir},
-		Network:         confine.NetworkDeny,
-		CredentialStore: confine.CredentialStoreAccess{Declared: confine.OSCredentialStores{Paths: stores.Paths, Readable: stores.Readable}},
+		Roots:      []string{admittedRoot},
+		Workspaces: confine.WorkspaceRoots{SessionScratch: scratchDir},
+		Network:    confine.NetworkDeny,
 	}
 	boundary := confine.BoundaryOf(&c)
 	if !boundary.Applied {

@@ -222,7 +222,7 @@ func requireReadFloorResolvable() error {
 		}
 	}
 	// Key-material inputs remain required after a control-plane opt-out.
-	if !homeRelPathsResolvable(catalogedKeyMaterialPaths()) {
+	if !homeRelPathsResolvable(installedKeyMaterial().Paths) {
 		return fmt.Errorf("confine: key-material read floor unresolvable: home directory unreadable")
 	}
 	return nil

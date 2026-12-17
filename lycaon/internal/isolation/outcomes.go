@@ -1,7 +1,12 @@
 // Package isolation defines the closed outcome vocabulary for agent isolation.
 package isolation
 
-import "github.com/lycaon/lycaon/internal/policycode"
+import (
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/hintregistry"
+	"github.com/lycaon/lycaon/internal/policycode"
+)
 
 // Outcome binds an agent-public code to its authorization disposition.
 type Outcome struct {
@@ -27,76 +32,28 @@ const (
 	PathDenialPathTooLong        PathDenialCause = "path_too_long"
 )
 
-var outcomes = [...]Outcome{
-	{policycode.SandboxExecutionBoundaryUnavailable, DispositionRetry},
-	{policycode.SandboxExecutionCapabilityDenied, DispositionHumanDecision},
-	{policycode.SandboxExecutionAuthorizationChanged, DispositionRetry},
-	{policycode.SandboxApprovalUnavailable, DispositionRetry},
-	{policycode.SandboxBoundaryRefused, DispositionRetry},
-	{policycode.SandboxCapabilityRequestInvalid, DispositionRetry},
-	{policycode.SandboxControlPlaneDenied, DispositionControlPlane},
-	{policycode.SandboxTerminalOperationRefused, DispositionRetry},
-	{policycode.SandboxTerminalPathRefused, DispositionControlPlane},
-	{policycode.SandboxDirectIpDenied, DispositionHumanDecision},
-	{policycode.SandboxDirectIpAuthorizationChanged, DispositionRetry},
-	{policycode.SandboxDirectIpRequestInvalid, DispositionRetry},
-	{policycode.SandboxLocalListenDenied, DispositionHumanDecision},
-	{policycode.SandboxLocalListenRequestInvalid, DispositionRetry},
-	{policycode.SandboxLocalNetworkDenied, DispositionHumanDecision},
-	{policycode.SandboxLoopbackConnectDenied, DispositionHumanDecision},
-	{policycode.SandboxLoopbackConnectRequestInvalid, DispositionRetry},
-	{policycode.SandboxReadPathDenied, DispositionHumanDecision},
-	{policycode.SandboxPathTooLong, DispositionRetry},
-	{policycode.SandboxSocketPathDenied, DispositionHumanDecision},
-	{policycode.SandboxSocketPathChanged, DispositionRetry},
-	{policycode.SandboxSocketPermitRequired, DispositionRetry},
-	{policycode.SandboxSocketPathInvalid, DispositionRetry},
-	{policycode.SandboxSocketPathLimit, DispositionRetry},
-	{policycode.SandboxSocketPathNotFound, DispositionRetry},
-	{policycode.SandboxSocketPathNotSocket, DispositionRetry},
-	{policycode.SandboxSocketPathRefused, DispositionRetry},
-	{policycode.SandboxSocksProxyInvalid, DispositionRetry},
-	{policycode.SandboxTryCredentialStore, DispositionRetry},
-	{policycode.SandboxTryCapabilities, DispositionRetry},
-	{policycode.SandboxTryHostExecution, DispositionRetry},
-	{policycode.SandboxTryLocalNetwork, DispositionRetry},
-	{policycode.SandboxTryLoopbackConnect, DispositionRetry},
-	{policycode.SandboxTryProcessControl, DispositionRetry},
-	{policycode.SandboxTryReadPath, DispositionRetry},
-	{policycode.SandboxTrySocketPath, DispositionRetry},
-	{policycode.SandboxTryWriteRoot, DispositionRetry},
-	{policycode.SandboxWriteRootDenied, DispositionHumanDecision},
-	{policycode.SandboxWorktreeBehindIndex, DispositionRetry},
-	{policycode.RemotePackageExecutionCapabilityDenied, DispositionRetry},
-	{policycode.RemotePackageExecutionDestinationDenied, DispositionRetry},
-	{policycode.RemotePackageExecutionRequiresFreshBoundary, DispositionRetry},
-	{policycode.SshHostKeyChanged, DispositionRetry},
-	{policycode.SshHostKeyUnverified, DispositionRetry},
-	{policycode.SshAgentIdentitiesRequested, DispositionRetry},
-	{policycode.SshAgentUnavailable, DispositionRetry},
-	{policycode.SshRemoteAuthRejected, DispositionRetry},
-}
-
-// Outcomes returns the closed isolation outcome inventory.
+// Outcomes returns every code the effective policy catalog declares in the
+// isolation family, with the disposition its category declares.
 func Outcomes() []Outcome {
-	return append([]Outcome(nil), outcomes[:]...)
-}
-
-// Lookup returns the registered disposition for code.
-func Lookup(code string) (Outcome, bool) {
-	for _, outcome := range outcomes {
-		if outcome.Code.String() == code {
-			return outcome, true
+	codes := hintregistry.CodesIn(hintregistry.FamilyIsolation)
+	out := make([]Outcome, 0, len(codes))
+	for _, code := range codes {
+		if outcome, ok := Lookup(code); ok {
+			out = append(out, outcome)
 		}
 	}
-	return Outcome{}, false
+	return out
 }
 
-// LookupRejection excludes observations from failure and receipt classification.
-func LookupRejection(code string) (Outcome, bool) {
-	outcome, ok := Lookup(code)
-	if outcome.Disposition == DispositionObservation {
+// Lookup returns the declared disposition for code.
+func Lookup(code string) (Outcome, bool) {
+	props := hintregistry.PropertiesOf(code)
+	if !props.Has(hintregistry.FamilyIsolation) {
 		return Outcome{}, false
 	}
-	return outcome, ok
+	stock, ok := policycode.Resolve(strings.TrimSpace(code))
+	if !ok {
+		return Outcome{}, false
+	}
+	return Outcome{Code: stock, Disposition: Disposition(props.IsolationDisposition)}, true
 }

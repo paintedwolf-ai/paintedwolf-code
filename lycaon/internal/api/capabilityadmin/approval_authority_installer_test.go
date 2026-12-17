@@ -67,7 +67,7 @@ func TestApprovalRecoveryRevokesOnlyItsOwnedGrant(t *testing.T) {
 	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
 	grant := hitl.ApprovalGrant{
 		ID: "grant_device", Scope: hitl.ApprovalGrantScopeDevice,
-		Predicate: hitl.ApprovalGrantPredicate{Category: string(settings.ApprovalCategoryHost), Pattern: "example.test"},
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryHost, Pattern: "example.test"},
 		Title:     "Allow host", Coverage: "example.test", GrantedAt: time.Now().UTC(),
 		ExpiresWhen: "when revoked", ReaskWhen: "host changes",
 		GrantedByPersonID: "person-1",

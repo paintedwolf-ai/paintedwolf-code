@@ -3,12 +3,10 @@
 
 package isolation
 
-// Disposition — Distinguishes observations from isolation stop conditions.
+// Disposition — Says who or what can move past an isolation stop.
 type Disposition string
 
 const (
-	// DispositionObservation reports an effect after a command has run.
-	DispositionObservation Disposition = "observation"
 	// DispositionRetry allows a corrected invocation to reach approval.
 	DispositionRetry Disposition = "retry"
 	// DispositionHumanDecision means the person declined the exact authority.
@@ -18,7 +16,6 @@ const (
 )
 
 var allDispositionValues = []Disposition{
-	DispositionObservation,
 	DispositionRetry,
 	DispositionHumanDecision,
 	DispositionControlPlane,
@@ -30,8 +27,7 @@ func AllDispositionValues() []Disposition {
 }
 
 // IsRecorded reports whether the value is in the recorded group: A refused
-// call records the disposition; an observation reports an effect after the
-// command ran.
+// call records the disposition.
 func (v Disposition) IsRecorded() bool {
 	switch v {
 	case DispositionRetry, DispositionHumanDecision, DispositionControlPlane:

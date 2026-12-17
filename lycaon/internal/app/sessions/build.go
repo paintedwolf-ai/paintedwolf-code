@@ -192,7 +192,7 @@ func wireSessionToolSources(mgr *session.Host, host *toolhost.Runtime, hostResou
 			host.Executor.Metadata.SetListingProfile(host.Boundary.WithListingProfile)
 			host.Executor.Metadata.SetToolSchemaSource(func(ctx context.Context, sessionID string) *toolschema.Config {
 				view := mgr.Catalog.ViewForSessionID(ctx, sessionID)
-				if view == nil {
+				if view == nil || view.Unavailable != nil {
 					return nil
 				}
 				return view.ToolSchemas

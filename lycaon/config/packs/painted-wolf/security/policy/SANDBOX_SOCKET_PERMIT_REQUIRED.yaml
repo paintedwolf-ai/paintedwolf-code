@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_SOCKET_PERMIT_REQUIRED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox_socket
+x-paintedwolf-families: [isolation]
 message: current-call socket permit required
 what: This invocation has no usable permit for the selected socket.
 cause: Each invocation must declare its socket access, even when an earlier approval remains valid.

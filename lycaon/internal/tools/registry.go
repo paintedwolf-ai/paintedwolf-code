@@ -349,9 +349,7 @@ type InvocationHost struct {
 type InvocationSocket struct {
 	// SocketGrants are host-authorized AF_UNIX literals for this invocation (set by executor preflight).
 	SocketGrants []confine.SocketGrant
-	// SocketScopes and SocketGrantStates share indexes.
-	SocketScopes      []string
-	SocketGrantStates []string
+	SocketScopes map[string]confine.SocketScope
 	// DurableSocketGrants are project/device exact AF_UNIX overlays stamped at preflight.
 	DurableSocketGrants []confine.SocketGrant
 	// AuthorizedSocketDigests are digests already covered by chat overlay or current-call permit.
@@ -389,13 +387,11 @@ type InvocationDirect struct {
 // InvocationExecution carries process authority.
 type InvocationExecution struct {
 	// VerificationCheck is host-resolved check intent for command execution.
-	VerificationCheck bool
-	ProcessReview     ProcessReviewer
-	ProcessControl    bool
-	CredentialStore   bool
-	HostExecution     bool
-	// OSCredentialStores are the declared OS credential stores boot loaded.
-	OSCredentialStores  confine.OSCredentialStores
+	VerificationCheck   bool
+	ProcessReview       ProcessReviewer
+	ProcessControl      bool
+	CredentialStore     bool
+	HostExecution       bool
 	executionPermit     *executionPermit
 	currentActionReview *currentActionReview
 }
@@ -524,6 +520,7 @@ const ToolSourceMCP = "mcp"
 
 // ToolMeta describes a tool for listing and JSON Schema args.
 type ToolMeta struct {
+	pathArguments      []string
 	Name               string
 	Description        string
 	DescriptionEffects map[string]string `json:"-"`
@@ -557,6 +554,7 @@ func (m ToolMeta) IsMCP() bool {
 
 // Invocation is the immutable action envelope passed to a subsystem owner.
 type Invocation struct {
+	PathArguments   []string
 	NativeReview    *hitl.NativeActionReview
 	NativeInputs    *hitl.NativeActionInputs
 	NativeOperation *toolcontract.BoundOperation
@@ -603,7 +601,7 @@ func (c ToolContext) SetDisplaySubject(subject string) {
 // Built via SetExternalAccessBuilder to avoid an authzcontext import cycle.
 type ExternalAccessBuildInput struct {
 	Endpoints            []ExternalAccessEndpointFact
-	Sockets              []ExternalAccessSocketFact
+	Sockets              []authzledger.CapabilitySocket
 	DeclaredDestinations []string
 	Direct               bool
 	FullBypass           bool
@@ -616,13 +614,6 @@ type ExternalAccessEndpointFact struct {
 	Transport string
 	Allowed   bool
 	Attempts  int
-}
-
-// ExternalAccessSocketFact is one applied local-service socket.
-type ExternalAccessSocketFact struct {
-	ApprovedPath string
-	ResolvedPath string
-	Scope        string
 }
 
 var ExternalAccessBuilder func(ExternalAccessBuildInput) *api.ExternalAccess
@@ -654,22 +645,7 @@ func CaptureExternalAccess(tctx ToolContext, hosts []confine.EgressHost, directA
 			Attempts:  h.Attempts,
 		})
 	}
-	for _, g := range tctx.Socket.SocketGrants {
-		scope := "current_action"
-		if tctx.Socket.SocketCapabilityRuntime != nil {
-			for _, chat := range tctx.Socket.SocketCapabilityRuntime.AppliedGrants(tctx.ChatSessionID()) {
-				if chat.ApprovedPath == g.ApprovedPath && chat.ResolvedPath == g.ResolvedPath {
-					scope = "chat"
-					break
-				}
-			}
-		}
-		in.Sockets = append(in.Sockets, ExternalAccessSocketFact{
-			ApprovedPath: g.ApprovedPath,
-			ResolvedPath: g.ResolvedPath,
-			Scope:        scope,
-		})
-	}
+	in.Sockets = appliedSockets(tctx, tctx.Socket.SocketGrants)
 	if len(in.Endpoints) == 0 && len(in.Sockets) == 0 && !in.Direct && !in.FullBypass {
 		return
 	}

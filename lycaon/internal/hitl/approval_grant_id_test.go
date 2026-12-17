@@ -8,7 +8,7 @@ import (
 
 type grantIDInputs struct {
 	scope        hitl.ApprovalGrantScope
-	category     string
+	category     hitl.ApprovalGrantCategory
 	pattern      string
 	chat         string
 	project      string
@@ -25,7 +25,7 @@ func (in grantIDInputs) id() string {
 func TestApprovalGrantIDSeparatesEveryAuthorityDimension(t *testing.T) {
 	t.Parallel()
 	base := grantIDInputs{
-		scope: hitl.ApprovalGrantScopeProject, category: "write_root", pattern: "/tmp/cache", project: "proj-1",
+		scope: hitl.ApprovalGrantScopeProject, category: hitl.ApprovalGrantCategoryPath, pattern: "/tmp/cache", project: "proj-1",
 		witness:      hitl.ApprovalGrantWitness{FSJailed: true, Egress: hitl.ContainedEgressProxy, RootsDigest: "roots-a"},
 		exactActions: []string{"action-a"},
 	}
@@ -36,7 +36,7 @@ func TestApprovalGrantIDSeparatesEveryAuthorityDimension(t *testing.T) {
 	variants := map[string]func(*grantIDInputs){
 		"project":       func(in *grantIDInputs) { in.project = "proj-2" },
 		"scope":         func(in *grantIDInputs) { in.scope = hitl.ApprovalGrantScopeDevice },
-		"category":      func(in *grantIDInputs) { in.category = "read_root" },
+		"category":      func(in *grantIDInputs) { in.category = hitl.ApprovalGrantCategorySocketPath },
 		"pattern":       func(in *grantIDInputs) { in.pattern = "/tmp/other" },
 		"chat":          func(in *grantIDInputs) { in.chat = "chat-1" },
 		"fs jail":       func(in *grantIDInputs) { in.witness.FSJailed = false },

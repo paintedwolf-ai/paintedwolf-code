@@ -94,8 +94,8 @@ func TestLinuxCredentialStoreReadRootsAndVerdicts(t *testing.T) {
 
 	paths, err := detectionpack.BundledKeyMaterialPaths()
 	testutil.FailErr(t, "load bundled key-material floor", err)
-	confine.SetKeyMaterialPathsSource(func() []string { return paths })
-	t.Cleanup(func() { confine.SetKeyMaterialPathsSource(func() []string { return keyMaterialTestFloor }) })
+	confine.SetKeyMaterialSource(func() confine.KeyMaterial { return confine.KeyMaterial{Paths: paths, OSStores: osCredentialStores} })
+	t.Cleanup(func() { confine.SetKeyMaterialSource(testKeyMaterial) })
 
 	keyringsDir := filepath.Join(home, ".local", "share", "keyrings")
 	kwalletDir := filepath.Join(home, ".local", "share", "kwalletd")
@@ -120,7 +120,7 @@ func TestLinuxCredentialStoreReadRootsAndVerdicts(t *testing.T) {
 	}
 
 	withCred := base
-	withCred.CredentialStore = confine.CredentialStoreAccess{Granted: true, Declared: osCredentialStores}
+	withCred.CredentialStore = true
 	granted := confine.BoundaryOf(&withCred)
 	for _, p := range []string{loginKeyring, kdeWallet} {
 		if !granted.Filesystem.Verdict(confine.AccessRead, p).Allowed {

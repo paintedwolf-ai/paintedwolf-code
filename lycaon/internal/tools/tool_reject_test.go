@@ -67,19 +67,17 @@ func TestCompleteFailureMetadataDefaultsToHostRejection(t *testing.T) {
 }
 
 func TestCompleteFailureMetadataBindsIsolationDisposition(t *testing.T) {
-	for _, outcome := range isolation.Outcomes() {
+	outcomes := isolation.Outcomes()
+	if len(outcomes) == 0 {
+		t.Fatal("the policy catalog declares no isolation outcomes")
+	}
+	for _, outcome := range outcomes {
 		t.Run(outcome.Code.String(), func(t *testing.T) {
 			retryable := outcome.Retryable()
 			reject := toolrejection.CompleteFailureMetadata(&toolrejection.ToolReject{
 				Code: outcome.Code,
 				Data: map[string]any{"failure_class": "forged", "retryable": !retryable},
 			}, "command", "processes")
-			if outcome.Disposition == isolation.DispositionObservation {
-				if reject.FailureClass != api.FailureClassHostRejection || reject.Retryable || reject.Data["isolation_disposition"] != nil {
-					t.Fatalf("observation classified as an isolation failure: %+v", reject)
-				}
-				return
-			}
 			if reject.FailureClass != api.FailureClassIsolationRejection || reject.Retryable != retryable {
 				t.Fatalf("metadata = class %q retryable %v", reject.FailureClass, reject.Retryable)
 			}

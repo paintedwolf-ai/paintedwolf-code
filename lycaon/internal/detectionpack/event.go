@@ -8,12 +8,12 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 )
@@ -592,30 +592,11 @@ func sortedKeys(m map[string]any) []string {
 	return keys
 }
 
-// Socket grant scopes the executor observes, from the narrowest authority.
-const (
-	SocketScopeRequested     = "requested"
-	SocketScopeCurrentAction = "current_action"
-	SocketScopeChat          = "chat"
-	SocketScopeDurable       = "durable"
-)
-
-// socketScopesByAuthority orders the declared scopes by the authority they
-// grant. SocketCapability reports the broadest scope present.
-var socketScopesByAuthority = []string{SocketScopeRequested, SocketScopeCurrentAction, SocketScopeChat, SocketScopeDurable}
-
-// socketCapability is the broadest scope among scopes. A scope outside the
-// declared set reads as the broadest, never as none, so a rule over
-// SocketCapability cannot miss it.
 func socketCapability(scopes []string) string {
-	best, rank := "none", -1
-	for _, scope := range scopes {
-		r := slices.Index(socketScopesByAuthority, scope)
-		if r < 0 {
-			r = len(socketScopesByAuthority)
-		}
-		if r > rank {
-			best, rank = scope, r
+	best := "none"
+	for i, scope := range scopes {
+		if i == 0 || confine.SocketScope(scope).BroaderThan(confine.SocketScope(best)) {
+			best = scope
 		}
 	}
 	return best

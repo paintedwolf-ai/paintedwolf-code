@@ -3,11 +3,8 @@ id: RESULT_CHANGES_NOT_ADMITTED
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - preview_overlay
-    - promote_overlay
-    - reject_overlay
-    - shelve_overlay
+  x-paintedwolf-tools:
+    - {argument: overlay_id}
 requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.state, paintedwolf.worker]
 when: paintedwolf.rejection_code == "RESULT_CHANGES_NOT_ADMITTED"
 effect: block

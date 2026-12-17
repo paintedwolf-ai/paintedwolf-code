@@ -3,7 +3,6 @@ package toolexecution
 import (
 	"path/filepath"
 	"reflect"
-	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
@@ -17,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 func TestPageApprovalUsesMountedDirectory(t *testing.T) {
@@ -32,7 +30,7 @@ func TestPageApprovalUsesMountedDirectory(t *testing.T) {
 			{"/nested/", []string{"site", "site/nested", "site/nested/index.html"}},
 		} {
 			entry := tc.entry
-			got := filesFromArgs(tool, map[string]any{"project_dir": "site", "path": entry})
+			got := filesFromArgs(tool, map[string]any{"project_dir": "site", "path": entry}, nil)
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("%s entry %q: files = %v, want %v", tool, entry, got, tc.want)
 			}
@@ -48,12 +46,12 @@ func TestPageApprovalDoesNotTreatURLPathsAsFiles(t *testing.T) {
 			{"project_dir": "  ", "path": "/index.html"},
 			{"page_handle": "page#1"},
 		} {
-			if got := filesFromArgs(tool, args); len(got) != 0 {
+			if got := filesFromArgs(tool, args, nil); len(got) != 0 {
 				t.Errorf("%s args %v: URL path became file target %v", tool, args, got)
 			}
 		}
 	}
-	if got := filesFromArgs("read", map[string]any{"path": "/index.html"}); !reflect.DeepEqual(got, []string{"/index.html"}) {
+	if got := filesFromArgs("read", map[string]any{"path": "/index.html"}, approvalCatalog(t).Tools["read"].PathArguments); !reflect.DeepEqual(got, []string{"/index.html"}) {
 		t.Errorf("ordinary file path changed: %v", got)
 	}
 }
@@ -117,30 +115,6 @@ func TestPageApprovalRetainsEntryDenials(t *testing.T) {
 	}
 }
 
-// Approval path review reads each bundled tool's declared path arguments, and
-// treats every string of a tool without a bundled schema as a file.
-func TestApprovalFilesFollowSchemaPathArguments(t *testing.T) {
-	schemas, err := toolschema.LoadBundled()
-	if err != nil {
-		t.Fatalf("LoadBundled: %v", err)
-	}
-	for name, entry := range schemas.Tools {
-		if toolPathEntry(name) == nil {
-			t.Errorf("%s: bundled schema not found for approval review", name)
-			continue
-		}
-		args := map[string]any{"undefined_argument": "undefined"}
-		got := toolschema.PathArgumentValues(&entry, args)
-		if !slices.Equal(got, []string{"undefined"}) {
-			t.Errorf("%s: undefined argument = %q", name, got)
-		}
-	}
-	got := filesFromArgs("tool_without_a_bundled_schema", map[string]any{"query": "text", "nested": []any{"value"}})
-	slices.Sort(got)
-	if !slices.Equal(got, []string{"text", "value"}) {
-		t.Errorf("unknown tool files = %q", got)
-	}
-}
 func TestCaptureApprovalWritesOnlyTheDownloadDirectory(t *testing.T) {
 	read := nativePathTargetsFromArgs("capture_page", map[string]any{"project_dir": "site", "path": "index.html"})
 	want := []hitl.NativePathTarget{{Path: "site"}, {Path: "site/index.html"}}
@@ -156,7 +130,7 @@ func TestCaptureApprovalWritesOnlyTheDownloadDirectory(t *testing.T) {
 	if !reflect.DeepEqual(write, want) {
 		t.Fatalf("capture with download_dir targets = %+v, want %+v", write, want)
 	}
-	if got := filesFromArgs("capture_page", map[string]any{"project_dir": "site", "download_dir": "downloads"}); !reflect.DeepEqual(got, []string{"site", "site/index.html", "downloads"}) {
+	if got := filesFromArgs("capture_page", map[string]any{"project_dir": "site", "download_dir": "downloads"}, nil); !reflect.DeepEqual(got, []string{"site", "site/index.html", "downloads"}) {
 		t.Fatalf("capture files = %v", got)
 	}
 }

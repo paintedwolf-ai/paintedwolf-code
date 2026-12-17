@@ -2,6 +2,8 @@ package invariants
 
 import (
 	"go/ast"
+
+	"github.com/lycaon/lycaon/test/contract/internal/policycodeid"
 )
 
 const (
@@ -32,24 +34,5 @@ func (r *Run) PolicyCodeID(f *GoFile, expr ast.Expr) (string, bool) {
 // policyCodeIDs maps each generated policycode variable to its identifier.
 func (r *Run) policyCodeIDs() map[string]string {
 	return Part(r.Corpus, "policy-code-ids", func() (map[string]string, error) {
-		ids := map[string]string{}
-		ast.Inspect(r.GoFile(policyCodeGenerated).Syntax(), func(n ast.Node) bool {
-			spec, ok := n.(*ast.ValueSpec)
-			if !ok {
-				return true
-			}
-			for i, name := range spec.Names {
-				if i >= len(spec.Values) {
-					break
-				}
-				if value, ok := spec.Values[i].(*ast.CompositeLit); ok && len(value.Elts) > 0 {
-					if id, ok := StringLit(value.Elts[0]); ok {
-						ids[name.Name] = id
-					}
-				}
-			}
-			return false
-		})
-		return ids, nil
+		return policycodeid.Declared(r.GoFile(policyCodeGenerated).Syntax()), nil
 	})
-}

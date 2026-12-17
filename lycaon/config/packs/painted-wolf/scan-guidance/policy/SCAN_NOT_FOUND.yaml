@@ -3,9 +3,8 @@ id: SCAN_NOT_FOUND
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - scan_summary
-    - scan_query
+  x-paintedwolf-tools:
+    - {argument: scan_ids}
 requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_NOT_FOUND"
 effect: block

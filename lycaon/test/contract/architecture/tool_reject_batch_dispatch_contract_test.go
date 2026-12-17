@@ -45,7 +45,9 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 				return settings.SessionLimits{MaxToolResultBytes: 64, MaxToolSpillBytes: 128}
 			},
 		},
-		Tools: promptloop.ToolsDeps{HeldCalls: fullHeldRegistry{}},
+		Tools: promptloop.ToolsDeps{HeldCalls: fullHeldRegistry{}, PolicyCode: func(_ context.Context, _, id string) (policycode.Code, bool) {
+			return policycode.Resolve(id)
+		}},
 		Projection: promptloop.ProjectionDeps{
 			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
 		},

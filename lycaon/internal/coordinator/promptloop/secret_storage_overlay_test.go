@@ -82,7 +82,8 @@ func TestToolResultSpillUsesStorageProjection(t *testing.T) {
 	rawArgs := map[string]any{"path": ".env", "token": storageBoundarySecret}
 	loop := NewPromptLoop(PromptLoopDeps{
 		Tools: ToolsDeps{
-			DataDir: dataDir,
+			PolicyCode: stockPolicyCode,
+			DataDir:    dataDir,
 		},
 		Closeout: CloseoutDeps{
 			HintConfig: loadCoordinatorTestHintConfig(t),
@@ -203,6 +204,7 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 			},
 		},
 		Tools: ToolsDeps{
+			PolicyCode: stockPolicyCode,
 			CommitEvidenceToolResult: func(ctx context.Context, sessionID string, _ *api.Session, toolName string, args map[string]any, content, _ string) (string, string, error) {
 				evidence = content
 				evidenceArg, _ = args["token"].(string)

@@ -120,7 +120,7 @@ func TestDefaultConfinementCredentialStorePropagation(t *testing.T) {
 		Roots:           []string{dir},
 		CredentialStore: true,
 	})
-	if !ok || c == nil || !c.CredentialStore.Granted {
+	if !ok || c == nil || !c.CredentialStore {
 		t.Fatalf("DefaultConfinement CredentialStore = (%v, %+v)", ok, c)
 	}
 	b := confine.BoundaryOf(c)
@@ -137,7 +137,7 @@ func TestDefaultConfinementCredentialStorePropagation(t *testing.T) {
 		HostExecution:   true,
 		CredentialStore: true,
 	})
-	if !ok || hostConf == nil || hostConf.CredentialStore.Granted {
+	if !ok || hostConf == nil || hostConf.CredentialStore {
 		t.Fatalf("HostExecution must not set CredentialStore: ok=%v c=%+v", ok, hostConf)
 	}
 	if confine.BoundaryOf(hostConf).CredentialStore {

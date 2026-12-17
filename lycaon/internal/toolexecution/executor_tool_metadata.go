@@ -2,11 +2,13 @@ package toolexecution
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/watchkind"
@@ -36,36 +38,42 @@ func (e *Metadata) schemasFor(ctx context.Context, sessionID string) *toolschema
 		return nil
 	}
 	if e.schemaSource != nil {
-		if cfg := e.schemaSource(ctx, sessionID); cfg != nil {
-			return cfg
-		}
+		return e.schemaSource(ctx, sessionID)
 	}
 	return e.toolSchemas
 }
 
-func (e *Metadata) argsSchemaFor(ctx context.Context, sessionID, tool string) map[string]any {
-	if cfg := e.schemasFor(ctx, sessionID); cfg != nil {
+func (e *Metadata) bindInvocationSchema(ctx context.Context, tool string, tc *tools.ToolContext) (map[string]any, *toolrejection.ToolReject) {
+	cfg := e.schemasFor(ctx, tc.Identity.SessionID)
+	if cfg == nil && e.schemaSource != nil {
+		return nil, toolrejection.OwnerFailure(tool, tc.Invocation.Contract.Owner, errors.New("session tool catalog unavailable"))
+	}
+	tc.Invocation.PathArguments = e.registry.ApprovalPathArguments(tool, cfg)
+	if e.schemaSource != nil && e.toolSchemas != nil && len(e.toolSchemas.Tools[tool].PathArguments) > 0 && len(tc.Invocation.PathArguments) == 0 {
+		return nil, toolrejection.OwnerFailure(tool, tc.Invocation.Contract.Owner, errors.New("session file review declaration unavailable"))
+	}
+	if cfg != nil {
 		if meta, ok := cfg.ToolMeta(tool); ok {
-			return meta.ArgsSchema
+			return meta.ArgsSchema, nil
 		}
 	}
-	if e != nil && e.registry != nil {
+	if e.registry != nil {
 		if meta, ok := e.registry.Meta(tool); ok {
-			return meta.ArgsSchema
+			return meta.ArgsSchema, nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
-func (e *Metadata) invocationArgsSchema(ctx context.Context, sessionID, tool string, filter platform.ToolFilter) map[string]any {
-	schema := e.argsSchemaFor(ctx, sessionID, tool)
-	if schema == nil {
-		return nil
+func (e *Metadata) validateArguments(ctx context.Context, tool string, args map[string]any, filter platform.ToolFilter, tc *tools.ToolContext) *toolrejection.ToolReject {
+	schema, reject := e.bindInvocationSchema(ctx, tool, tc)
+	if reject != nil {
+		return reject
 	}
-	if tool == "command" && !e.ProfileCanPark(ctx, filter) {
-		return toolschema.PruneCommandParkSchema(schema)
+	if schema != nil && tool == "command" && !e.ProfileCanPark(ctx, filter) {
+		schema = toolschema.PruneCommandParkSchema(schema)
 	}
-	return schema
+	return tools.ValidateCallArguments(tool, args, schema, *tc)
 }
 
 // SetPythonAvailability binds Python guidance to its live runner.

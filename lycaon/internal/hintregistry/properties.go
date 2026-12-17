@@ -28,6 +28,9 @@ type Properties struct {
 	// UIVisibility is the result visibility the code's declared category,
 	// severity and emit channel imply in the policy vocabulary.
 	UIVisibility api.ToolResultUiVisibility
+	// IsolationDisposition is the disposition the policy vocabulary gives the
+	// category of a code in FamilyIsolation.
+	IsolationDisposition string
 }
 
 // Family names a group of codes that host code treats alike.
@@ -77,6 +80,9 @@ const (
 	FamilyPathNotFound Family = "path_not_found"
 	// FamilySpecPosture: a refusal from the spec posture gate.
 	FamilySpecPosture Family = "spec_posture"
+	// FamilyIsolation: an agent isolation stop whose category declares its
+	// disposition.
+	FamilyIsolation Family = "isolation"
 )
 
 var families = []Family{
@@ -85,7 +91,7 @@ var families = []Family{
 	FamilyFatalReportDefect, FamilyPresentation, FamilyGroundingFriction,
 	FamilyHostBlock, FamilyProgressSnapshot, FamilySandboxPostInvoke,
 	FamilyVerdictRepairable, FamilyPeerShared, FamilyPathNotFound,
-	FamilySpecPosture,
+	FamilySpecPosture, FamilyIsolation,
 }
 
 // Has reports whether p declares family.
@@ -113,11 +119,12 @@ type propertyKeys struct {
 
 // Sentinel errors returned when validating policy properties or rows.
 var (
-	ErrNonStockHostFamily      = errors.New("non-stock policy cannot declare host code families")
+	ErrNonStockHostProperty    = errors.New("non-stock policy cannot declare stock selectors or host code families")
 	ErrUnknownCodeFamily       = errors.New("unknown code family")
 	ErrRetiredPrerequisiteTool = errors.New("prerequisite tool is retired")
 	ErrUnknownPrerequisiteTool = errors.New("prerequisite tool has no tool contract")
 	ErrMissingPolicyRows       = errors.New("codes with no policy registry row")
+	ErrIsolationDisposition    = errors.New("isolation code category declares no isolation disposition")
 )
 
 // decodeProperties reads and validates one flat policy body's properties.
@@ -151,11 +158,18 @@ func decodeProperties(body []byte, allowFamilies bool) (Properties, error) {
 		}
 	}
 	if len(props.Families) > 0 && !allowFamilies {
-		return Properties{}, ErrNonStockHostFamily
+		return Properties{}, ErrNonStockHostProperty
 	}
 	for _, family := range props.Families {
 		if !slices.Contains(families, family) {
 			return Properties{}, fmt.Errorf("%w: %q", ErrUnknownCodeFamily, family)
+		}
+	}
+	if props.Has(FamilyIsolation) {
+		category := strings.TrimSpace(meta.Category)
+		props.IsolationDisposition = vocabulary.Categories[category].IsolationDisposition
+		if props.IsolationDisposition == "" {
+			return Properties{}, fmt.Errorf("%w: %q", ErrIsolationDisposition, category)
 		}
 	}
 	return props, nil

@@ -44,7 +44,7 @@ func socketProjectDayCarrier(task hitl.ApprovalGrantOffer, action hitl.ProposedA
 	day.Grant.ProjectDir = action.Scope.ProjectDir
 	sum := sha256.Sum256([]byte(strings.Join([]string{
 		string(hitl.ApprovalGrantScopeProject),
-		hitl.ApprovalGrantCategorySocketCapability,
+		string(hitl.ApprovalGrantCategorySocketCapability),
 		task.Grant.Predicate.Pattern,
 		action.Scope.ProjectID,
 	}, "\x00")))
@@ -110,7 +110,7 @@ func socketProjectGrantOffer(task hitl.ApprovalGrantOffer, action hitl.ProposedA
 	project.Grant.ExpiresWhen = project.ExpiresWhen
 	sum := sha256.Sum256([]byte(strings.Join([]string{
 		string(hitl.ApprovalGrantScopeProject),
-		hitl.ApprovalGrantCategorySocketCapability,
+		string(hitl.ApprovalGrantCategorySocketCapability),
 		task.Grant.Predicate.Pattern,
 		action.Scope.ProjectID,
 	}, "\x00")))
@@ -132,7 +132,7 @@ func socketProjectAuthorities(
 	for _, socket := range grants {
 		sum := sha256.Sum256([]byte(strings.Join([]string{
 			string(hitl.ApprovalGrantScopeProject),
-			hitl.ApprovalGrantCategorySocketPath,
+			string(hitl.ApprovalGrantCategorySocketPath),
 			socket.ApprovedPath,
 			socket.ResolvedPath,
 			socket.Binding.Key(),
@@ -193,7 +193,7 @@ func socketChatGrantOffer(action hitl.ProposedAction, grants []confine.SocketGra
 	}
 	sum := sha256.Sum256([]byte(strings.Join([]string{
 		string(hitl.ApprovalGrantScopeChat),
-		hitl.ApprovalGrantCategorySocketCapability,
+		string(hitl.ApprovalGrantCategorySocketCapability),
 		confine.SocketPathsDigest(grants),
 		action.Scope.ChatSession(),
 	}, "\x00")))
@@ -223,6 +223,22 @@ func NormalizeToolSocketGrant(g confine.SocketGrant) confine.SocketGrant {
 		ApprovedPath: strings.TrimSpace(g.ApprovedPath),
 		ResolvedPath: strings.TrimSpace(g.ResolvedPath), Binding: g.Binding,
 	}
+}
+
+// SocketOverlays indexes reusable grants by reviewed path and binding.
+func SocketOverlays(chat, durable []confine.SocketGrant) map[string]confine.SocketScope {
+	scopes := make(map[string]confine.SocketScope, len(chat)+len(durable))
+	add := func(grants []confine.SocketGrant, scope confine.SocketScope) {
+		for _, g := range grants {
+			key := SocketGrantPairKey(g)
+			if old, ok := scopes[key]; !ok || scope.BroaderThan(old) {
+				scopes[key] = scope
+			}
+		}
+	}
+	add(durable, confine.SocketScopeDurable)
+	add(chat, confine.SocketScopeChat)
+	return scopes
 }
 
 func SocketGrantPairSet(grants []confine.SocketGrant) map[string]struct{} {

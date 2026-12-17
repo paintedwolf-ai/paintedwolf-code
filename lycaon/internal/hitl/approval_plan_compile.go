@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
@@ -50,7 +51,11 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 	if err != nil {
 		return nil, err
 	}
-	if subjects := filesystemPathSubjects(action, req); len(subjects) > 0 {
+	subjects, err := filesystemPathSubjects(action, req)
+	if err != nil {
+		return nil, err
+	}
+	if len(subjects) > 0 {
 		return compiledPathAccessPlan(subjects, action, displayAction, req, text.rules)
 	}
 
@@ -206,11 +211,23 @@ func hasSpecializedExecutionSubject(action ProposedAction, req CheckpointRequest
 
 // filesystemPathSubjects returns the path subjects of a checkpoint that asks
 // only about files, so it is presented as one path access card.
-func filesystemPathSubjects(action ProposedAction, req CheckpointRequest) []pathgrant.Subject {
+func filesystemPathSubjects(action ProposedAction, req CheckpointRequest) ([]pathgrant.Subject, error) {
 	if PayloadAs[*DeclaredEndpoints](req.Payload) != nil || hasSpecializedExecutionSubject(action, req) || !gate.IsFilesystem(req.Decision.Primary) {
-		return nil
+		return nil, nil
 	}
-	return compilePathSubjects(action, req)
+	if selected := req.Decision.File; selected != nil && filepath.IsAbs(selected.Path) {
+		subject, ok := SelectedFileSubject(action, *selected)
+		if !ok {
+			return nil, errors.New("selected file no longer matches the reviewed action")
+		}
+		return []pathgrant.Subject{subject}, nil
+	}
+	for _, offer := range req.GrantOffers {
+		if offer.Grant.Predicate.Path != nil {
+			return nil, errors.New("file grant requires an absolute reviewed path")
+		}
+	}
+	return nil, nil
 }
 
 func compiledPathAccessPlan(subjects []pathgrant.Subject, action, displayAction ProposedAction, req CheckpointRequest, rules []ApprovalRuleMatch) (*ApprovalPlan, error) {

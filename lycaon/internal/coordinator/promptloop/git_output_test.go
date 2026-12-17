@@ -77,7 +77,8 @@ func TestGitDiffSpillsOnlyScreenedHunks(t *testing.T) {
 	dir := t.TempDir()
 	loop := NewPromptLoop(PromptLoopDeps{
 		Tools: ToolsDeps{
-			DataDir: dir,
+			PolicyCode: stockPolicyCode,
+			DataDir:    dir,
 		},
 		Projection: ProjectionDeps{
 			RedactMessageForStorage: testStorageRedactor,

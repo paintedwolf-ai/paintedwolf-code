@@ -40,18 +40,7 @@ func TestPathArgumentDeclarationsNameSchemaArguments(t *testing.T) {
 // Defined values that are not declared path arguments, and opaque subtrees,
 // are not reviewed as files.
 func TestPathArgumentValues(t *testing.T) {
-	entry := &toolschema.Entry{
-		PathArguments: []string{"path", "copies.[].to"},
-		Schema: map[string]any{"properties": map[string]any{
-			"path":    map[string]any{"type": "string"},
-			"content": map[string]any{"type": "string"},
-			"opaque":  map[string]any{"type": "object"},
-			"copies": map[string]any{"type": "array", "items": map[string]any{"properties": map[string]any{
-				"from": map[string]any{"type": "string"}, "to": map[string]any{"type": "string"},
-			}}},
-			"list": map[string]any{"type": "array"},
-		}},
-	}
+	declared := []string{"path", "copies.[].to"}
 	args := map[string]any{
 		"path":    "declared",
 		"content": "defined",
@@ -61,9 +50,14 @@ func TestPathArgumentValues(t *testing.T) {
 		"unknown": map[string]any{"deep": []any{"undefined", ""}},
 		"strings": []string{"typed-undefined"},
 	}
-	got := toolschema.PathArgumentValues(entry, args)
+	for _, undeclared := range [][]string{nil, {}} {
+		if got := toolschema.PathArgumentValues(undeclared, args); len(got) != 0 {
+			t.Fatalf("undeclared file subjects: %q", got)
+		}
+	}
+	got := toolschema.PathArgumentValues(declared, args)
 	slices.Sort(got)
-	want := []string{"declared", "pair", "typed-undefined", "undefined", "undefined-in-item"}
+	want := []string{"declared", "pair"}
 	if !slices.Equal(got, want) {
 		t.Errorf("declared entry = %q, want %q", got, want)
 	}

@@ -103,7 +103,6 @@ func (e *Executor) applyPreInvokeBoundary(
 	if reject != nil {
 		return nil, tc, false, reject
 	}
-	tc.Execution.OSCredentialStores = e.Boundary.osCredentialStores
 	if request != nil {
 		tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = request.ProcessControl, request.CredentialStore, request.HostExecution
 	}
@@ -404,8 +403,7 @@ func (e *Executor) applySocketPreflight(tc *tools.ToolContext, preflight *socket
 	tc.Socket.SocketActionDigest = preflight.ActionDigest
 	tc.Socket.SocketCapabilityRuntime = e.Capabilities.socketRuntime
 	tc.Socket.SocketAuthorizationSource = preflight.AuthorizationSource
-	tc.Socket.SocketScopes = append([]string(nil), preflight.SocketScopes...)
-	tc.Socket.SocketGrantStates = append([]string(nil), preflight.SocketGrantStates...)
+	tc.Socket.SocketScopes = maps.Clone(preflight.SocketScopes)
 }
 
 // applyDirectIPPreflight carries the direct-network preflight into the call.

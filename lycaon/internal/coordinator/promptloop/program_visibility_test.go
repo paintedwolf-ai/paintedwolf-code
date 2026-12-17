@@ -11,7 +11,7 @@ import (
 
 func TestProgramRefusalVisibilitySharesDirectClassificationBeforeAdmission(t *testing.T) {
 	hints := loadCoordinatorTestHintConfig(t)
-	loop := NewPromptLoop(PromptLoopDeps{Closeout: CloseoutDeps{HintConfig: hints}})
+	loop := NewPromptLoop(PromptLoopDeps{Closeout: CloseoutDeps{HintConfig: hints}, Tools: ToolsDeps{PolicyCode: stockPolicyCode}})
 	cases := []struct {
 		code policycode.Code
 		want api.ToolResultUiVisibility

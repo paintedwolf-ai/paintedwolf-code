@@ -124,7 +124,7 @@ type CapabilityGrantStore interface {
 	RevokeOnceGrantByKey(key string) bool
 	ControlPlanePermit(identity confine.ControlPlaneInvocation, binding confine.ControlPlaneAccessBinding, actionDigest string) *confine.ControlPlanePermit
 	ReleaseRun(chatSessionID string)
-	ReleaseOnceCategory(chatSessionID, category string)
+	ReleaseOnceCategory(chatSessionID string, category ApprovalGrantCategory)
 	ForgetSession(chatSessionID string)
 	Close()
 }

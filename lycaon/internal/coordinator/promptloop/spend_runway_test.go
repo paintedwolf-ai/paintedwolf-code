@@ -423,6 +423,7 @@ func TestContextOverflow400RetryFailsTurnAfterSingleRetry(t *testing.T) {
 			LLM: provider,
 		},
 		Tools: ToolsDeps{
+			PolicyCode:                  stockPolicyCode,
 			CompactOversizedToolResults: func(context.Context, string, *api.Session) error { return nil },
 			ReloadHistory: func(context.Context, string, *api.Session, string) ([]api.Message, error) {
 				return []api.Message{

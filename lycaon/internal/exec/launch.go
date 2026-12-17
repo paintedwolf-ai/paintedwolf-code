@@ -3,6 +3,8 @@ package exec
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 
@@ -148,13 +150,24 @@ func ScratchEnv(sessionScratch string) []string {
 	return []string{ScratchDirEnv + "=" + sessionScratch, "TMPDIR=" + temp, "TMP=" + temp, "TEMP=" + temp}
 }
 
+// configuredCache keeps the person's own cache variable when it names a path
+// under a default write root, so a command reuses that cache without gaining a
+// write the floor lacks.
+func configuredCache(name string) (string, bool) {
+	value := os.Getenv(name)
+	if !filepath.IsAbs(value) || !confine.DefaultWriteRootHolds(value) {
+		return "", false
+	}
+	return value, true
+}
+
 // AgentLaunch starts a confined agent process. An agent command may start any
 // toolchain, so it carries the toolchain catalog's environment.
 func AgentLaunch(kind LaunchKind, subject string, confinement *confine.Confinement) LaunchPlan {
 	plan := LaunchPlan{Kind: kind, Subject: strings.TrimSpace(subject), Confinement: confinement}
 	if kind == LaunchAgentCommand {
 		plan.Environment = EnvironmentReduced
-		plan.ExtraEnv = toolchain.Environment(confine.CacheConventionDir())
+		plan.ExtraEnv = toolchain.Environment(confine.CacheConventionDir(), configuredCache)
 	}
 	if confinement != nil && strings.TrimSpace(confinement.Workspaces.SessionScratch) != "" {
 		plan.ExtraEnv = append(plan.ExtraEnv, ScratchEnv(confinement.Workspaces.SessionScratch)...)

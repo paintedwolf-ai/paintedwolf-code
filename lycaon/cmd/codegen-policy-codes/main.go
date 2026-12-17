@@ -12,7 +12,10 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"go/ast"
 	"go/format"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"slices"
@@ -59,7 +62,7 @@ func run(root string, check bool) error {
 	if err != nil {
 		return err
 	}
-	vocabulary, err := policycode.LoadEmbeddedVocabulary()
+	vocabulary, err := policycode.LoadVocabulary()
 	if err != nil {
 		return err
 	}
@@ -67,7 +70,11 @@ func run(root string, check bool) error {
 	if err != nil {
 		return err
 	}
-	codes, err := declaredCodes(registry, outcomes, vocabulary)
+	reserved, err := packageScope(filepath.Join(root, "internal", "policycode"))
+	if err != nil {
+		return err
+	}
+	codes, err := declaredCodes(registry, outcomes, vocabulary, reserved)
 	if err != nil {
 		return err
 	}
@@ -137,8 +144,57 @@ type declared struct {
 	approval   bool
 }
 
-// declaredCodes reads every registry row and approval outcome.
-func declaredCodes(registry []byte, outcomes *approvaloutcome.Config, vocabulary *policycode.Vocabulary) ([]declared, error) {
+// approvalOutcomesFunc names the generated function listing approval outcomes.
+const approvalOutcomesFunc = "ApprovalOutcomes"
+
+// packageScope returns the exported package-level names policycode's own
+// sources declare, which no generated code may shadow.
+func packageScope(dir string) (map[string]bool, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]bool{approvalOutcomesFunc: true}
+	fset := token.NewFileSet()
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || strings.HasSuffix(name, ".generated.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, parser.SkipObjectResolution)
+		if err != nil {
+			return nil, err
+		}
+		for _, decl := range file.Decls {
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				if d.Recv == nil && d.Name.IsExported() {
+					names[d.Name.Name] = true
+				}
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					switch s := spec.(type) {
+					case *ast.TypeSpec:
+						if s.Name.IsExported() {
+							names[s.Name.Name] = true
+						}
+					case *ast.ValueSpec:
+						for _, n := range s.Names {
+							if n.IsExported() {
+								names[n.Name] = true
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	return names, nil
+}
+
+// declaredCodes reads every registry row and approval outcome. A code whose
+// identifier reserved holds is refused.
+func declaredCodes(registry []byte, outcomes *approvaloutcome.Config, vocabulary *policycode.Vocabulary, reserved map[string]bool) ([]declared, error) {
 	var reg struct {
 		HintCodes map[string]struct {
 			Category string `json:"category"`
@@ -163,7 +219,6 @@ func declaredCodes(registry []byte, outcomes *approvaloutcome.Config, vocabulary
 	for id, row := range outcomes.Outcomes {
 		out = append(out, declared{id: id, visibility: row.UIVisibility, approval: true})
 	}
-	reserved := map[string]bool{"ApprovalOutcomes": true, "Code": true, "Resolve": true, "Strings": true, "LoadVocabulary": true, "Vocabulary": true, "VocabularyValue": true, "Metadata": true}
 	idents := map[string]string{}
 	for i := range out {
 		ident := identFor(out[i].id)
@@ -206,8 +261,8 @@ func renderNamed(codes []declared) ([]byte, error) {
 		fmt.Fprintf(&b, "\t%s = Code{%s, %s}\n", c.ident, strconv.Quote(c.id), visibilityIdent(c.visibility))
 	}
 	b.WriteString(")\n\n")
-	b.WriteString("// ApprovalOutcomes returns the outcomes declared by the stock approval catalog.\n")
-	b.WriteString("func ApprovalOutcomes() []Code {\nreturn []Code{\n")
+	fmt.Fprintf(&b, "// %s returns the outcomes declared by the stock approval catalog.\n", approvalOutcomesFunc)
+	fmt.Fprintf(&b, "func %s() []Code {\nreturn []Code{\n", approvalOutcomesFunc)
 	for _, c := range codes {
 		if c.approval {
 			fmt.Fprintf(&b, "%s,\n", c.ident)

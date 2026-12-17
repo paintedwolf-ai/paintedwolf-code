@@ -3,9 +3,8 @@ id: COMMAND_OUTPUT_NO_LIVE_JOB
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - command_output
-    - command_stop
+  x-paintedwolf-tools:
+    - {family: command_job}
 requires_facts: [paintedwolf.handle, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_OUTPUT_NO_LIVE_JOB"
 effect: block

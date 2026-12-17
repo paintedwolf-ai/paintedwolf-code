@@ -3,13 +3,15 @@ id: SANDBOX_TERMINAL_OPERATION_REFUSED
 kind: policy
 on: tool.post_invoke
 selector:
-  tools: [terminal_open, terminal_send, terminal_read, terminal_snapshot, terminal_close]
+  x-paintedwolf-tools:
+    - {native: terminal}
 requires_facts: [paintedwolf.command_external_reachable, paintedwolf.confine_applied, paintedwolf.next_steps, paintedwolf.ordinary_write_grants, paintedwolf.unsandboxed_refusals]
 when: >-
   paintedwolf.confine_applied && (size(paintedwolf.unsandboxed_refusals) > 0 || size(paintedwolf.ordinary_write_grants) > 0)
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-families: [isolation]
 message: the terminal encountered a sandbox refusal
 what: 'The terminal encountered a sandbox refusal.{% if paintedwolf.unsandboxed_refusals %} Refused operations: {{ paintedwolf.unsandboxed_refusals }}.{% endif %}{% if paintedwolf.ordinary_write_grants %} Requestable write roots: {{ paintedwolf.ordinary_write_grants }}.{% endif %}'
 cause: ''

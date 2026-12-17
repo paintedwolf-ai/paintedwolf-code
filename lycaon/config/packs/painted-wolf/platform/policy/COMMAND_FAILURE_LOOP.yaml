@@ -3,9 +3,8 @@ id: COMMAND_FAILURE_LOOP
 kind: policy
 on: tool.rejected
 selector:
-  tools:
-    - command
-    - verify
+  x-paintedwolf-tools:
+    - {class: program_execution}
 requires_facts: [paintedwolf.command, paintedwolf.count, paintedwolf.failure_count_known, paintedwolf.failure_source_unchanged, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_FAILURE_LOOP"
 effect: block

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -280,8 +281,7 @@ func collectPreInvokeApprovals(
 		prepTC.Socket.DurableSocketGrants = append([]confine.SocketGrant(nil), sockets.DurableSocketGrants...)
 		prepTC.Socket.AuthorizedSocketDigests = append([]string(nil), sockets.AuthorizedSocketDigests...)
 		prepTC.Socket.SocketActionDigest = sockets.ActionDigest
-		prepTC.Socket.SocketScopes = append([]string(nil), sockets.SocketScopes...)
-		prepTC.Socket.SocketGrantStates = append([]string(nil), sockets.SocketGrantStates...)
+		prepTC.Socket.SocketScopes = maps.Clone(sockets.SocketScopes)
 	}
 
 	// 3. Direct IP capability.
@@ -428,6 +428,7 @@ func (e *Executor) collectToolPolicyReviews(
 			if reached {
 				// A reached stage carries the entry that reached it and runs bound
 				// to its own operation, without the entry's execution facts.
+				evalTC.Invocation.PathArguments = e.Metadata.registry.ApprovalPathArguments(evalTool, nil)
 				evalTC.Invocation.EntryTool = tool
 				evalTC.Execution = tools.InvocationExecution{}
 				boundOp := e.bindPreflightStageOperation(evalTool, stage, evalTC)
@@ -680,7 +681,7 @@ func localPortDenialCode(target hitl.ApprovalTarget) policycode.Code {
 func reviewsCoverDirectIP(reviews []*hitl.PreparedApproval) bool {
 	for _, review := range reviews {
 		for _, target := range review.Request.ApprovalPlan.Subject.Targets {
-			if target.Kind == "direct_ip" {
+			if target.Kind == api.ApprovalTargetKindDirectIP {
 				return true
 			}
 		}

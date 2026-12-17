@@ -62,9 +62,8 @@ func TestProjectPathBoundariesRefuseUnsafeAttachedRoot(t *testing.T) {
 func refusedProjectRoots(t *testing.T) []struct{ name, path, code string } {
 	t.Helper()
 	store := t.TempDir()
-	previous := confine.KeyMaterialWritePaths()
-	confine.SetKeyMaterialPathsSource(func() []string { return []string{store} })
-	t.Cleanup(func() { confine.SetKeyMaterialPathsSource(func() []string { return previous }) })
+	previous := confine.SetKeyMaterialSource(func() confine.KeyMaterial { return confine.KeyMaterial{Paths: []string{store}} })
+	t.Cleanup(func() { confine.SetKeyMaterialSource(previous) })
 	alias := filepath.Join(t.TempDir(), "key-alias")
 	testutil.FailErr(t, "create key alias", os.Symlink(store, alias))
 	return []struct{ name, path, code string }{

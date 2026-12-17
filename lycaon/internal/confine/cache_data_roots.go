@@ -10,11 +10,31 @@ import (
 	"github.com/lycaon/lycaon/internal/toolchain"
 )
 
-// standardCacheDataRoots composes platform conventions, the toolchain
-// catalog's residual state and shared write authority.
+type platformRootLayout struct {
+	Cache []string
+	State []string
+}
+
+func platformRoots(home string) platformRootLayout {
+	cache := []string{os.Getenv("XDG_CACHE_HOME"), homePath(home, ".cache")}
+	if userCacheSubdir != "" {
+		// The platform user cache leads, as toolchains default there.
+		cache = append([]string{homePath(home, userCacheSubdir)}, cache...)
+	}
+	return platformRootLayout{
+		Cache: cache,
+		State: []string{os.Getenv("XDG_STATE_HOME"), homePath(home, ".local/state")},
+	}
+}
+
+// User data also holds launchers, so only caches and platform-approved state are writable.
 func standardCacheDataRoots() []string {
 	home, _ := os.UserHomeDir()
-	candidates := platformCacheDataRoots(home)
+	layout := platformRoots(home)
+	candidates := layout.Cache
+	if writableState {
+		candidates = append(candidates, layout.State...)
+	}
 	candidates = append(candidates, toolchain.ResidualRoots()...)
 	candidates = append(candidates, environmentWriteRoots()...)
 	roots := []string{}
@@ -26,20 +46,10 @@ func standardCacheDataRoots() []string {
 	return roots
 }
 
-// cacheConventionRoots is the OS cache convention: XDG_CACHE_HOME, then
-// ~/.cache. Every platform makes both default write roots.
-func cacheConventionRoots(home string) []string {
-	return []string{os.Getenv("XDG_CACHE_HOME"), homePath(home, ".cache")}
-}
-
-// CacheConventionDir is the cache directory toolchain caches are pointed
-// below: the first cache convention root that exists outside shared temp, or
-// "" when none does. A missing root grants nothing and shared temp closes
-// cache writes, so a cache pointed there could not be created; the toolchain
-// keeps its own default instead.
+// CacheConventionDir selects an existing cache root outside shared temporary storage.
 func CacheConventionDir() string {
 	home, _ := os.UserHomeDir()
-	for _, root := range cacheConventionRoots(home) {
+	for _, root := range platformRoots(home).Cache {
 		if !filepath.IsAbs(root) {
 			continue
 		}

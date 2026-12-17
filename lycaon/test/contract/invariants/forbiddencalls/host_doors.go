@@ -53,7 +53,7 @@ var hostDoors = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Func("internal/conditions", "DotPathGet")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/detectionpack/action_semantics.go:lookupArgPath", Reason: "Sigma rule field lookup over model-authored tool arguments"},
-		{Key: "internal/toolschema/path_arguments.go:checkPathArguments", Reason: "resolves a declared argument path through a JSON Schema's properties and items, not a value map"},
+		{Key: "internal/toolschema/path_arguments.go:DeclaredArgument", Reason: "resolves a declared argument path through a JSON Schema's properties and items, not a value map"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {

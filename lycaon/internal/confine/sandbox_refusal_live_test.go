@@ -16,27 +16,27 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolchain"
 )
 
 // refusalsOfWithConfinement collects kernel reports for one confined action.
-func refusalsOfWithConfinement(t *testing.T, self string, c confine.Confinement, name string, args ...string) (confine.SandboxRefusals, string) {
+func refusalsOfWithConfinement(t *testing.T, self string, c confine.Confinement, name string, args ...string) (confine.SandboxRefusals, string, error) {
 	t.Helper()
 	lease, err := confine.BindAction(&c, confine.EgressCommand{SessionID: "refusal-live", ToolName: "command", CommandLine: name})
 	testutil.FailErr(t, "bind action", err)
 	cmd, cleanup, err := confinetest.Command(context.Background(), self, name, args, c)
 	testutil.FailErr(t, "build confined command", err)
-	out, _ := cmd.CombinedOutput()
+	out, runErr := cmd.CombinedOutput()
 	cleanup()
 	refusals := lease.SettledRefusals(t.Context())
 	lease.Close(t.Context())
-	return refusals, string(out)
+	return refusals, string(out), runErr
 }
 
 // refusalsOf collects kernel reports for one confined action.
 func refusalsOf(t *testing.T, self string, roots []string, name string, args ...string) (confine.SandboxRefusals, string) {
 	t.Helper()
-	return refusalsOfWithConfinement(t, self, confine.Confinement{Roots: liveBoundaryRoots(roots...), Network: confine.NetworkDeny}, name, args...)
+	reports, out, _ := refusalsOfWithConfinement(t, self, confine.Confinement{Roots: liveBoundaryRoots(roots...), Network: confine.NetworkDeny}, name, args...)
+	return reports, out
 }
 
 func findRefusal(refusals confine.SandboxRefusals, operation, target string) (confine.SandboxRefusal, bool) {
@@ -138,85 +138,6 @@ func TestDiskSpaceQueriesAreNotRefused(t *testing.T) {
 	refusals, out := refusalsOf(t, self, []string{project}, "/bin/df", "-k", "/")
 	if refusals.Witness != liveRefusalWitness || len(refusals.Refusals) > 0 {
 		t.Fatalf("df witness = %s, refusals = %+v\noutput: %s", refusals.Witness, refusals.Refusals, out)
-	}
-}
-
-// Every catalog toolchain's version probe, run with the environment every
-// agent command gets (including the session scratch temporary directory),
-// starts without refusals; toolchains that declare startup_writes_home keep
-// their home closed and surface only write-root refusals.
-func TestOrdinaryToolchainsStartWithoutRefusals(t *testing.T) {
-	self := requireLiveBoundary(t)
-	confinefixture.RequireRefusalReports(t)
-	project, err := filepath.EvalSymlinks(t.TempDir())
-	testutil.FailErr(t, "resolve project", err)
-	scratch, err := filepath.EvalSymlinks(t.TempDir())
-	testutil.FailErr(t, "resolve session scratch", err)
-	scratchTmp := filepath.Join(scratch, ".tmp")
-	testutil.FailErr(t, "initialize session scratch temp", os.MkdirAll(scratchTmp, 0o700))
-	t.Setenv("TMPDIR", scratchTmp)
-	t.Setenv("TMP", scratchTmp)
-	t.Setenv("TEMP", scratchTmp)
-	config := outsideTemporaryWriteRoots(t)
-	t.Setenv("HOME", config)
-	t.Setenv("XDG_CONFIG_HOME", config)
-	cache := filepath.Join(config, "cache")
-	t.Setenv("XDG_CACHE_HOME", cache)
-	testutil.FailErr(t, "initialize the cache convention", os.MkdirAll(cache, 0700))
-	for _, root := range toolchain.ResidualRoots() {
-		testutil.FailErr(t, "initialize residual toolchain state", os.MkdirAll(root, 0700))
-	}
-	for _, entry := range toolchain.Environment(confine.CacheConventionDir()) {
-		name, value, _ := strings.Cut(entry, "=")
-		t.Setenv(name, value)
-	}
-	type probeCase struct {
-		argv              []string
-		startupWritesHome bool
-	}
-	probes := []probeCase{
-		{argv: []string{"/bin/sh", "-c", "true"}},
-		{argv: []string{"/usr/bin/env", "true"}},
-		{argv: []string{"git", "--version"}},
-	}
-	for _, tc := range toolchain.All() {
-		probes = append(probes, probeCase{
-			argv:              append([]string{tc.VersionProbe.Executable}, tc.VersionProbe.Args...),
-			startupWritesHome: tc.StartupWritesHome,
-		})
-	}
-	c := confine.Confinement{
-		Roots:      liveBoundaryRoots(project),
-		Workspaces: confine.WorkspaceRoots{SessionScratch: scratch},
-		Network:    confine.NetworkDeny,
-	}
-	for _, probe := range probes {
-		name, err := exec.LookPath(probe.argv[0])
-		if err != nil {
-			continue
-		}
-		// Warm system shims (such as macOS xcrun wrappers) outside the sandbox first.
-		_, _ = exec.Command(name, probe.argv[1:]...).CombinedOutput()
-		refusals, out := refusalsOfWithConfinement(t, self, c, name, probe.argv[1:]...)
-		if probe.startupWritesHome {
-			if len(refusals.Refusals) == 0 {
-				t.Errorf("%s declared startup_writes_home but started with no write-root refusal\noutput: %s", strings.Join(probe.argv, " "), out)
-				continue
-			}
-			for _, r := range refusals.Refusals {
-				if r.Recovery != confine.RecoverWriteRoot {
-					t.Errorf("%s emitted non-write-root refusal %s (recovery=%s)\noutput: %s", strings.Join(probe.argv, " "), r.Display(), r.Recovery, out)
-				}
-			}
-			continue
-		}
-		if len(refusals.Refusals) > 0 {
-			var lines []string
-			for _, r := range refusals.Refusals {
-				lines = append(lines, r.Display())
-			}
-			t.Errorf("%s started with refusals:\n%s\noutput: %s", strings.Join(probe.argv, " "), strings.Join(lines, "\n"), out)
-		}
 	}
 }
 

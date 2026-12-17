@@ -31,7 +31,7 @@ func (b *serveBuilder) wireToolRuntime() error {
 	if err != nil {
 		return err
 	}
-	b.execution, err = execution.Build(b.settings.Service, b.catalog.ModuleRoot, b.catalog.Effective, b.decisions.Rerank, privateGit, matcher, b.security.Detections.OSCredentialStores())
+	b.execution, err = execution.Build(b.settings.Service, b.catalog.ModuleRoot, b.catalog.Effective, b.decisions.Rerank, privateGit, matcher)
 	if err != nil {
 		return err
 	}

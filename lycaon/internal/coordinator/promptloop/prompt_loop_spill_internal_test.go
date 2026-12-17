@@ -59,7 +59,8 @@ func TestTruncateToolResultForSessionOverlaySpillsUnderProject(t *testing.T) {
 			HintConfig: loadCoordinatorTestHintConfig(t),
 		},
 		Tools: ToolsDeps{
-			DataDir: dataDir,
+			PolicyCode: stockPolicyCode,
+			DataDir:    dataDir,
 		},
 	})
 	host := project.HostDataDir(dataDir, "proj-spill")
@@ -107,7 +108,8 @@ func TestTruncateToolResultForSessionGenericSpillsInHostData(t *testing.T) {
 			HintNextSteps: tools.HintNextStepsResolver(rules),
 		},
 		Tools: ToolsDeps{
-			DataDir: dataDir,
+			PolicyCode: stockPolicyCode,
+			DataDir:    dataDir,
 		},
 	})
 	got := loop.Tools.truncateToolResultForSession(ctx, "read", toolResultStorageProjection{content: payload}, payload, 512, 0, &api.Session{

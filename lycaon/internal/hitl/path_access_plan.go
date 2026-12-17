@@ -468,7 +468,7 @@ func pathGrantID(action ProposedAction, p pathgrant.Path, scope ApprovalGrantSco
 		shape = "tree"
 	}
 	sum := sha256.Sum256([]byte(strings.Join([]string{
-		string(scope), string(rung), ApprovalGrantCategoryPath, p.Path, string(p.Access), shape,
+		string(scope), string(rung), string(ApprovalGrantCategoryPath), p.Path, string(p.Access), shape,
 		action.Scope.ChatSession(), action.Scope.ProjectID,
 	}, "\x00")))
 	return "grant_" + hex.EncodeToString(sum[:8])
@@ -592,39 +592,28 @@ func materializePathRungs(plan *ApprovalPlan, option ApprovalOption, rungs []int
 	return out, nil
 }
 
-func compilePathSubjects(action ProposedAction, req CheckpointRequest) []pathgrant.Subject {
-	for _, offer := range req.GrantOffers {
-		p := offer.Grant.Predicate.Path
-		if p == nil || strings.TrimSpace(p.Path) == "" {
-			continue
-		}
-		raw := p.Path
-		for _, f := range action.Invocation.Files {
-			if pathgrant.Canonical(f) == p.Path {
-				raw = f
-				break
-			}
-		}
-		tool := strings.TrimSpace(action.Invocation.Tool)
-		if p.Tree && tool == "" {
-			tool = "list_dir"
-		}
-		if subj, err := pathgrant.FileToolSubject(tool, raw, p.Access, nil); err == nil {
-			return []pathgrant.Subject{subj}
-		}
-	}
-	access := pathgrant.AccessRead
-	if req.Decision != nil && req.Decision.Primary == api.GateOutsideRootsWrite {
+// SelectedFileSubject binds a filesystem decision to the reviewed operand.
+func SelectedFileSubject(action ProposedAction, target gate.FileTarget) (pathgrant.Subject, bool) {
+	var access pathgrant.Access
+	switch target.Mode {
+	case gate.ModeRead:
+		access = pathgrant.AccessRead
+	case gate.ModeWrite:
 		access = pathgrant.AccessWrite
+	default:
+		return pathgrant.Subject{}, false
 	}
-	tool := strings.TrimSpace(action.Invocation.Tool)
-	if tool == "write" || tool == "edit" || tool == "mkdir" {
-		access = pathgrant.AccessWrite
-	}
-	for _, f := range action.Invocation.Files {
-		if subj, err := pathgrant.FileToolSubject(tool, f, access, nil); err == nil {
-			return []pathgrant.Subject{subj}
+	if action.Invocation.NativePathTargets != nil {
+		if !slices.ContainsFunc(action.Invocation.NativePathTargets, func(operand NativePathTarget) bool {
+			return strings.TrimSpace(operand.Path) == target.Path && operand.Write == (access == pathgrant.AccessWrite)
+		}) {
+			return pathgrant.Subject{}, false
 		}
+	} else if !slices.ContainsFunc(action.Invocation.Files, func(path string) bool {
+		return strings.TrimSpace(path) == target.Path
+	}) {
+		return pathgrant.Subject{}, false
 	}
-	return nil
+	subject, err := pathgrant.FileToolSubject(action.Invocation.Tool, target.Path, access, target.Exists)
+	return subject, err == nil
 }

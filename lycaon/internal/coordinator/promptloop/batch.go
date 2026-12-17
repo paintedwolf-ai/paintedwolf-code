@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -27,13 +26,8 @@ import (
 )
 
 // storedCode resolves a code the session carries by identifier, such as a
-// program receipt's stop code, against the session's catalog. Without a
-// catalog resolver only stock codes resolve.
+// program receipt's stop code, against the session's catalog.
 func (l *toolInvocations) storedCode(ctx context.Context, sessionID, id string) policycode.Code {
-	if l.Deps.PolicyCode == nil {
-		code, _ := policycode.Resolve(id)
-		return code
-	}
 	code, _ := l.Deps.PolicyCode(ctx, sessionID, id)
 	return code
 }
@@ -614,7 +608,7 @@ func (l *toolBatch) executeOneToolCall(
 	runCtx api.CoordinatorRunContext,
 	proseTurn bool,
 ) singleToolOutcome {
-	ctx = toolreach.WithRequest(ctx, tools.TurnReach(toolCtx))
+	ctx, _ = withToolOccurrenceContext(ctx, sess, toolCtx)
 	if proseTurn && !workerProseAllowsTool(sess, tc.Name) {
 		return l.refuseToolCall(tc, assistantMessageID, l.Tools.rejectToolOccurrence(ctx, sess, tc, toolCtx, policycode.ToolInvokeProseTurn, nil))
 	}

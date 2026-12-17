@@ -5,22 +5,17 @@ id: REMOTE_PACKAGE_EXECUTION_DESTINATION_DENIED
 kind: policy
 on: tool.post_invoke
 selector:
-  tools:
-    - command
-    - verify
-    - command_output
-    - terminal_open
-    - terminal_send
-    - terminal_read
-    - terminal_snapshot
-    - terminal_close
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {family: command_job, class: polls_work}
+    - {native: terminal}
 requires_facts: [paintedwolf.confine_applied, paintedwolf.confine_signals, paintedwolf.denial_subject, paintedwolf.destination]
 when: >-
   paintedwolf.confine_applied && paintedwolf.denial_subject == "remote_package_destination" && "remote_package_destination_denied" in paintedwolf.confine_signals
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
-x-paintedwolf-families: [sandbox_post_invoke]
+x-paintedwolf-families: [sandbox_post_invoke, isolation]
 message: downloaded package code reached beyond its reviewed registries
 what: Downloaded package code tried to connect to `{{ paintedwolf.destination }}`; the remote-package execution boundary blocked that destination.
 cause: A package acquisition or one-shot runner starts without inherited credentials or sensitive reads and can reach only its reviewed package registries. That boundary cannot be widened in the same invocation.

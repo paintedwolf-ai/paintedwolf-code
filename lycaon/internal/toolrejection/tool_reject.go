@@ -104,7 +104,7 @@ func CompleteFailureMetadata(reject *ToolReject, tool, owner string) *ToolReject
 	if reject == nil {
 		return nil
 	}
-	outcome, isolationReject := isolation.LookupRejection(strings.TrimSpace(reject.Code.String()))
+	outcome, isolationReject := isolation.Lookup(strings.TrimSpace(reject.Code.String()))
 	if isolationReject {
 		reject.FailureClass = api.FailureClassIsolationRejection
 		reject.Retryable = outcome.Retryable()

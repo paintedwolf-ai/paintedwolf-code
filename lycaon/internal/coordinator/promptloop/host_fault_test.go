@@ -76,6 +76,7 @@ func TestRefusedSettlementEndsTurnAsHostFault(t *testing.T) {
 			Tools: reg,
 		},
 		Tools: ToolsDeps{
+			PolicyCode:  stockPolicyCode,
 			Invocations: recorder,
 		},
 		Projection: ProjectionDeps{

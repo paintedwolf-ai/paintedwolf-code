@@ -49,7 +49,7 @@ func TestEveryCatalogToolResultIsFittedToItsCap(t *testing.T) {
 			return settings.SessionLimits{MaxToolResultBytes: capPropertyResultBytes, MaxToolSpillBytes: capPropertySpillBytes}
 		}},
 		Closeout: CloseoutDeps{HintConfig: loadCoordinatorTestHintConfig(t)},
-		Tools:    ToolsDeps{DataDir: dataDir},
+		Tools:    ToolsDeps{PolicyCode: stockPolicyCode, DataDir: dataDir},
 	})
 	sess := &api.Session{ID: "cap-session", ProjectID: "cap-project"}
 	hostDir := project.HostDataDir(dataDir, sess.ProjectID)

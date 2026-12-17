@@ -241,7 +241,7 @@ func (s *sessionGrants) controlPlanePermit(identity confine.ControlPlaneInvocati
 	return slot.controlPlanePermit
 }
 
-func (s *sessionGrants) releaseOnce(sessionID, category string) {
+func (s *sessionGrants) releaseOnce(sessionID string, category hitl.ApprovalGrantCategory) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
 		return
@@ -251,7 +251,7 @@ func (s *sessionGrants) releaseOnce(sessionID, category string) {
 	s.releaseOnceLocked(sessionID, category)
 }
 
-func (s *sessionGrants) releaseOnceLocked(sessionID, category string) {
+func (s *sessionGrants) releaseOnceLocked(sessionID string, category hitl.ApprovalGrantCategory) {
 	for key, slot := range s.once.Snapshot() {
 		if slot == nil {
 			continue

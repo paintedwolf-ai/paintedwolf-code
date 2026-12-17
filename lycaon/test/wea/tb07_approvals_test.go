@@ -434,7 +434,7 @@ func TestWEATB07_A02_GrantScopesBoundariesAndManualClockExpiry(t *testing.T) {
 		ProjectID:         "proj-a",
 		ProjectDir:        projADir,
 		Title:             "Allow api.example.invalid for this project",
-		Predicate:         hitl.ApprovalGrantPredicate{Category: string(settings.ApprovalCategoryHost), Pattern: "api.example.invalid"},
+		Predicate:         hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryHost, Pattern: "api.example.invalid"},
 		Witness:           witnessA,
 		GrantedAt:         time.Now().UTC(),
 		ExpiresAt:         &future,

@@ -108,17 +108,24 @@ func TestControlPlaneWriteDeniedFoldsCase(t *testing.T) {
 	}
 }
 
-// installKeyMaterialFloor points the pack-derived floor at an absolute test
-// directory and restores whatever was installed before.
+// installKeyMaterialFloor points the pack-derived floor at test roots and
+// restores whatever was installed before.
 func installKeyMaterialFloor(t *testing.T, roots ...string) func() {
 	t.Helper()
-	previous := keyMaterialPathsSource.Load()
-	SetKeyMaterialPathsSource(func() []string { return roots })
+	return installKeyMaterial(t, KeyMaterial{Paths: roots})
+}
+
+// installKeyMaterial installs floor as the key-material source and restores
+// whatever was installed before.
+func installKeyMaterial(t *testing.T, floor KeyMaterial) func() {
+	t.Helper()
+	previous := keyMaterialSource.Load()
+	SetKeyMaterialSource(func() KeyMaterial { return floor })
 	return func() {
 		if previous == nil {
-			SetKeyMaterialPathsSource(nil)
+			SetKeyMaterialSource(nil)
 			return
 		}
-		SetKeyMaterialPathsSource(*previous)
+		SetKeyMaterialSource(*previous)
 	}
 }

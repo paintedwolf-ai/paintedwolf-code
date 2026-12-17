@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/rules"
@@ -168,6 +169,20 @@ func isOverlayRemediationWrite(tool string, args map[string]any) bool {
 	return false
 }
 
+// A turn can pin a different tool profile from the session's agent.
+func refusalProfile(ctx context.Context, sess *api.Session) string {
+	occurrence := curationctx.SessionFrom(ctx)
+	if sess.ID != "" && occurrence.SessionID == sess.ID && occurrence.ProjectID == sess.ProjectID && occurrence.ParentSessionID == sess.ParentSessionID {
+		if profile := strings.TrimSpace(occurrence.Agent); profile != "" {
+			return profile
+		}
+	}
+	if agent := strings.TrimSpace(sess.AgentType); agent != "" || sess.IsWorkerChild() {
+		return agent
+	}
+	return toolcontract.CoordinatorProfileID
+}
+
 // Host workflow requirements are intrinsic refusals; OAR owns their selected copy.
 func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool string, args map[string]any, eval rules.EvalContext, outcome rules.RuleOutcome) error {
 	tr := &toolrejection.ToolReject{Code: rejectCodeFor(outcome), FailureClass: api.FailureClassPolicyRejection, Data: map[string]any{
@@ -181,7 +196,7 @@ func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool 
 		"progress":                eval.PlanProgress.ProgressChecklist,
 		"workflow_allowed_agents": append([]string{}, eval.AllowedAgents...),
 	}}
-	profile := strings.TrimSpace(sess.AgentType)
+	profile := refusalProfile(ctx, sess)
 	err := e.deps.BlockPlane.RejectObservation(ctx, tool, profile, args, tr)
 	if err == nil {
 		err = toolrejection.RenderReject(tr, nil)

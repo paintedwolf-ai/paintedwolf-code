@@ -71,7 +71,7 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 		return append(offers, g.hostResourceGroupOffers(action, false)...)
 	}
 	if gate.IsFilesystem(result.Decision.Primary) {
-		target := g.declaredFileTarget(g.effectiveConfig(action), action)
+		target := result.Decision.File
 		if target == nil {
 			return g.hostResourceGroupOffers(action, false)
 		}
@@ -163,7 +163,7 @@ func (g *RuleApprovalGate) opaqueEgressOffers(action hitl.ProposedAction, family
 // deviceRungCategory reports whether a predicate subject may carry the 30-day
 // rung. Tool is excluded: a month of a whole tool is too wide to offer.
 func deviceRungCategory(cat ApprovalCategory) bool {
-	spec, ok := hitl.ApprovalGrantCategorySpecFor(string(cat))
+	spec, ok := hitl.ApprovalGrantCategorySpecFor(hitl.ApprovalGrantCategory(cat))
 	return ok && spec.DeviceRungAllowed
 }
 
@@ -206,7 +206,7 @@ func (g *RuleApprovalGate) makeGrantOffer(action hitl.ProposedAction, rule Appro
 	now := time.Now().UTC()
 	coverage := coverageForRule(rule)
 	idChat, idProject, idWitness, reaskWhen := bindPredicateOfferIdentity(action, rule, scope, witness)
-	predicate := hitl.ApprovalGrantPredicate{Category: string(rule.Category), Pattern: rule.Pattern}
+	predicate := hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategory(rule.Category), Pattern: rule.Pattern}
 	if rule.Category == ApprovalCategoryHost {
 		hostSubj := hitl.HostSubjectFromPattern(rule.Pattern)
 		if hostSubj.Valid() {
@@ -251,7 +251,7 @@ func (g *RuleApprovalGate) makeGrantOffer(action hitl.ProposedAction, rule Appro
 			coverage = grant.Coverage
 		}
 	}
-	grant.ID = hitl.ApprovalGrantID(scope, string(rule.Category), rule.Pattern, idChat, idProject, idWitness, nil)
+	grant.ID = hitl.ApprovalGrantID(scope, hitl.ApprovalGrantCategory(rule.Category), rule.Pattern, idChat, idProject, idWitness, nil)
 	return hitl.ApprovalGrantOffer{
 		ID: grant.ID, Rung: rung, Scope: scope, Group: group, Title: grant.Title, Coverage: coverage,
 		ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Subject: gate.ReusePredicate, Grant: grant,
@@ -290,7 +290,7 @@ func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot s
 		coverage := "writes within `" + root + "`"
 		grant := hitl.ApprovalGrant{
 			Scope:         scope,
-			Predicate:     hitl.ApprovalGrantPredicate{Category: string(ApprovalCategoryPath), Pattern: root, Path: pathPred},
+			Predicate:     hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: root, Path: pathPred},
 			ChatSessionID: action.Scope.ChatSession(),
 			ProjectID:     action.Scope.ProjectID,
 			ProjectDir:    action.Scope.ProjectDir,
@@ -321,7 +321,7 @@ func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot s
 			grant.ExpiresWhen = hitl.ExpiresIn30DaysOrRevoked
 			grant.ChatSessionID = ""
 		}
-		grant.ID = hitl.ApprovalGrantID(scope, string(ApprovalCategoryPath), root, idChat, idProject, idWitness, nil)
+		grant.ID = hitl.ApprovalGrantID(scope, hitl.ApprovalGrantCategoryPath, root, idChat, idProject, idWitness, nil)
 		return hitl.ApprovalGrantOffer{
 			ID: grant.ID, Rung: rung, Scope: scope, Group: group, Title: grant.Title, Coverage: coverage,
 			ExpiresWhen: grant.ExpiresWhen, ReaskWhen: grant.ReaskWhen, Subject: subject, Grant: grant,
@@ -525,7 +525,7 @@ func (g *RuleApprovalGate) PathGrants(session, project string) []pathgrant.Path 
 	var out []pathgrant.Path
 	if g.grants != nil && session != "" {
 		for _, grant := range g.grants.live(session) {
-			if grant.Predicate.Category != string(ApprovalCategoryPath) || grant.Predicate.Path == nil || grant.Predicate.Path.Path == "" {
+			if grant.Predicate.Category != hitl.ApprovalGrantCategoryPath || grant.Predicate.Path == nil || grant.Predicate.Path.Path == "" {
 				continue
 			}
 			if project != "" && grant.ProjectID != "" && grant.ProjectID != project {
@@ -565,7 +565,7 @@ func (g *RuleApprovalGate) PortGrants(session, project string) []hitl.LocalPort 
 	var out []hitl.LocalPort
 	if g.grants != nil && session != "" {
 		for _, grant := range g.grants.live(session) {
-			if grant.Predicate.Category != string(ApprovalCategoryLocalPort) || grant.Predicate.LocalPort == nil || !grant.Predicate.LocalPort.Valid() {
+			if grant.Predicate.Category != hitl.ApprovalGrantCategoryLocalPort || grant.Predicate.LocalPort == nil || !grant.Predicate.LocalPort.Valid() {
 				continue
 			}
 			if project != "" && grant.ProjectID != "" && grant.ProjectID != project {
@@ -733,7 +733,7 @@ func (g *RuleApprovalGate) ReleaseRun(chatSessionID string) {
 	g.grants.releaseOnce(chatSessionID, "")
 }
 
-func (g *RuleApprovalGate) ReleaseOnceCategory(chatSessionID, category string) {
+func (g *RuleApprovalGate) ReleaseOnceCategory(chatSessionID string, category hitl.ApprovalGrantCategory) {
 	if g == nil || g.grants == nil {
 		return
 	}
@@ -751,7 +751,7 @@ var _ hitl.CapabilityGrantStore = (*RuleApprovalGate)(nil)
 
 func (grant ApprovalGrant) ToDomain() hitl.ApprovalGrant {
 	predicate := hitl.ApprovalGrantPredicate{
-		Category:  string(grant.Category),
+		Category:  hitl.ApprovalGrantCategory(grant.Category),
 		Pattern:   grant.Pattern,
 		Path:      clonePathPredicate(grant.Path),
 		LocalPort: grant.LocalPort.Clone(),

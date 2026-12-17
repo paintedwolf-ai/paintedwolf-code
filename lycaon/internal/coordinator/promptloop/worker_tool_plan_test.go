@@ -313,6 +313,7 @@ func TestBR09BatchRefreshesCountsAfterStateChangingTool(t *testing.T) {
 			},
 		},
 		Tools: ToolsDeps{
+			PolicyCode: stockPolicyCode,
 			BeforeToolRun: func(_ context.Context, _ *api.Session, _ []api.Message, tool string, _ map[string]any) (string, bool, error) {
 				if tool == "update_progress" {
 					liveState.WorkersInFlight = 2

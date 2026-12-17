@@ -8,12 +8,12 @@ import (
 	"context"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/socketref"
@@ -30,8 +30,7 @@ type socketCapabilityPreflightResult struct {
 	ApprovalSatisfied       bool
 	ReviewedAction          hitl.ProposedAction
 	ReviewedApproval        *hitl.ApprovalResult
-	SocketScopes            []string
-	SocketGrantStates       []string
+	SocketScopes            map[string]confine.SocketScope
 }
 
 // SetSocketCapabilityRuntime wires AF_UNIX chat grants and current-call permits.
@@ -158,9 +157,8 @@ func (e *Capabilities) preflightSocketCapability(
 		authorized = e.socketRuntime.AuthorizedGrants(chatSession, tc.PermitIdentity(), actionDigest, requested)
 	}
 	authorized = mergeAuthorizedWithOverlay(authorized, requested, overlay)
-	observation := socketObservationFields(merged, requested, chatGrants, durableGrants, authorized)
-	action.Sockets.SocketScopes = append([]string(nil), observation.scopes...)
-	action.Sockets.SocketGrantStates = append([]string(nil), observation.states...)
+	scopes := socketReviewScopes(requested, chatGrants, durableGrants, authorized)
+	action.Sockets.SocketScopes = maps.Clone(scopes)
 	chatByPair := capabilitygrants.SocketGrantPairSet(overlay)
 	authSource := ""
 	if len(authorized) > 0 {
@@ -190,7 +188,7 @@ func (e *Capabilities) preflightSocketCapability(
 	if len(missing) > 0 {
 		source, approval, err := e.authorizeMissingSocketGrants(
 			ctx, tool, args, tc, capReq, action, actionDigest, missing, chatByPair,
-			merged, durableGrants, observation,
+			merged, durableGrants, scopes,
 		)
 		if err != nil {
 			return nil, err
@@ -220,8 +218,7 @@ func (e *Capabilities) preflightSocketCapability(
 		ApprovalSatisfied:       approvalSatisfied || authSource == authzledger.AuthorizationSourceNeverAsk,
 		ReviewedAction:          action,
 		ReviewedApproval:        reviewedApproval,
-		SocketScopes:            observation.scopes,
-		SocketGrantStates:       observation.states,
+		SocketScopes:            scopes,
 	}, nil
 }
 
@@ -260,7 +257,7 @@ func socketCapabilityProposedAction(
 			NativeInputs:  tc.Invocation.NativeInputs,
 			Tool:          tool,
 			Args:          args,
-			Files:         filesFromArgs(tool, args),
+			Files:         filesFromArgs(tool, args, tc.Invocation.PathArguments),
 			ResolvedFiles: ResolvedApprovalFiles(tool, args, tc),
 			ActionID:      tc.EffectActionID(),
 		},
@@ -305,7 +302,7 @@ func (e *Capabilities) authorizeMissingSocketGrants(
 	chatByPair map[string]struct{},
 	merged []confine.SocketGrant,
 	durableGrants []confine.SocketGrant,
-	observation socketObservation,
+	scopes map[string]confine.SocketScope,
 ) (authSource string, reviewedApproval *hitl.ApprovalResult, err error) {
 	approval, evalErr := e.Approvals.evaluatePreSpawn(ctx, action)
 	if evalErr != nil {
@@ -321,8 +318,7 @@ func (e *Capabilities) authorizeMissingSocketGrants(
 		predicted.Socket.DurableSocketGrants = append([]confine.SocketGrant(nil), durableGrants...)
 		predicted.Socket.AuthorizedSocketDigests = capabilitygrants.SocketGrantDigests(merged)
 		predicted.Socket.SocketActionDigest = actionDigest
-		predicted.Socket.SocketScopes = append([]string(nil), observation.scopes...)
-		predicted.Socket.SocketGrantStates = append([]string(nil), observation.states...)
+		predicted.Socket.SocketScopes = maps.Clone(scopes)
 		review := e.buildDirectIPApprovalReview(ctx, tool, args, predicted, capReq.DirectIP.DeclaredDestinations)
 		if e.directIPRuntime == nil || !e.directIPRuntime.Authorized(tc.PermitIdentity(), review.Lease.ActionDigest) {
 			if !e.directIPLeaseAuthorizes(review.Action, predicted, review.Lease) {
@@ -346,44 +342,21 @@ func (e *Capabilities) authorizeMissingSocketGrants(
 	return authSource, approval, nil
 }
 
-type socketObservation struct {
-	scopes []string
-	states []string
-}
-
-func socketObservationFields(
-	grants, requested, chat, durable, authorized []confine.SocketGrant,
-) socketObservation {
-	requestedPairs := capabilitygrants.SocketGrantPairSet(requested)
-	chatPairs := capabilitygrants.SocketGrantPairSet(chat)
-	durablePairs := capabilitygrants.SocketGrantPairSet(durable)
-	authorizedPairs := capabilitygrants.SocketGrantPairSet(authorized)
-	result := socketObservation{}
-	for _, grant := range grants {
-		key := capabilitygrants.SocketGrantPairKey(grant)
-		var scope string
-		state := "existing"
-		switch {
-		case hasSocketPair(durablePairs, key):
-			scope = detectionpack.SocketScopeDurable
-		case hasSocketPair(chatPairs, key):
-			scope = detectionpack.SocketScopeChat
-		case hasSocketPair(requestedPairs, key) && hasSocketPair(authorizedPairs, key):
-			scope = detectionpack.SocketScopeCurrentAction
-		case hasSocketPair(requestedPairs, key):
-			scope, state = detectionpack.SocketScopeRequested, "new"
-		default:
-			continue
+func socketReviewScopes(requested, chat, durable, authorized []confine.SocketGrant) map[string]confine.SocketScope {
+	overlays := capabilitygrants.SocketOverlays(chat, durable)
+	current := capabilitygrants.SocketGrantPairSet(authorized)
+	scopes := make(map[string]confine.SocketScope, len(requested))
+	for _, g := range requested {
+		key := capabilitygrants.SocketGrantPairKey(g)
+		if scope, ok := overlays[key]; ok {
+			scopes[key] = scope
+		} else if _, ok := current[key]; ok {
+			scopes[key] = confine.SocketScopeCurrentAction
+		} else {
+			scopes[key] = confine.SocketScopeRequested
 		}
-		result.scopes = append(result.scopes, scope)
-		result.states = append(result.states, state)
 	}
-	return result
-}
-
-func hasSocketPair(pairs map[string]struct{}, key string) bool {
-	_, ok := pairs[key]
-	return ok
+	return scopes
 }
 
 func (e *Capabilities) recordUnsupportedNativeSockets(ctx context.Context, tc tools.ToolContext, tool string, socketPaths []string) {

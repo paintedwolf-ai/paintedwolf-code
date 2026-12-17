@@ -60,7 +60,7 @@ func observeApprovalResolutionWEA(sessionID, checkpointID string, plan *Approval
 			SessionID:    grantSess,
 			ProjectID:    strings.TrimSpace(g.ProjectID),
 			Scope:        scope,
-			ActionKind:   strings.TrimSpace(g.Predicate.Category),
+			ActionKind:   strings.TrimSpace(string(g.Predicate.Category)),
 			ActionDigest: digest,
 			GrantedSeq:   seq,
 			Active:       true,

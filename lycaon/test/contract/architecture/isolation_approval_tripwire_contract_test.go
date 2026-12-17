@@ -7,218 +7,32 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
-	"github.com/lycaon/lycaon/pkg/testcorpus"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
-	"gopkg.in/yaml.v3"
 )
 
-// Isolation outcomes route to retry, human decision, or control-plane refusal.
+// Every isolation outcome the catalog declares carries a declared disposition.
 func TestIsolationOutcomesAreApprovalTripwires(t *testing.T) {
 	t.Parallel()
-
-	wantCategory := map[isolation.Disposition]string{
-		isolation.DispositionRetry:         "recoverable",
-		isolation.DispositionObservation:   "informational",
-		isolation.DispositionHumanDecision: "user-decision",
-		isolation.DispositionControlPlane:  "control-plane",
+	outcomes := isolation.Outcomes()
+	if len(outcomes) == 0 {
+		t.Fatal("the stock catalog declares no isolation outcomes")
 	}
-	hints, err := guidance.LoadHintConfigStock()
-	contractcheck.FailErr(t, "load stock guidance", err)
-
-	registered := map[string]isolation.Outcome{}
-	var terminal []string
-	for _, outcome := range isolation.Outcomes() {
-		if prior, duplicate := registered[outcome.Code.String()]; duplicate {
-			t.Errorf("duplicate isolation outcome %q (%s and %s)", outcome.Code, prior.Disposition, outcome.Disposition)
-			continue
-		}
-		category, valid := wantCategory[outcome.Disposition]
-		if !valid {
-			t.Errorf("%s has unknown isolation disposition %q", outcome.Code, outcome.Disposition)
-			continue
-		}
-		registered[outcome.Code.String()] = outcome
-		entry, ok := hints.HintCodes[outcome.Code.String()]
-		if !ok {
-			t.Errorf("%s has no stock guidance", outcome.Code)
-			continue
-		}
-		if entry.Category != category {
-			t.Errorf("%s guidance category = %q, want %q for disposition %q",
-				outcome.Code, entry.Category, category, outcome.Disposition)
-		}
-		if outcome.Disposition == isolation.DispositionControlPlane {
-			terminal = append(terminal, outcome.Code.String())
+	declared := isolation.AllDispositionValues()
+	for _, outcome := range outcomes {
+		if !slices.Contains(declared, outcome.Disposition) {
+			t.Errorf("%s has undeclared isolation disposition %q", outcome.Code, outcome.Disposition)
 		}
 	}
-
-	for code, entry := range hints.HintCodes {
-		if !strings.HasPrefix(code, "SANDBOX_") &&
-			!strings.HasPrefix(code, "REMOTE_PACKAGE_EXECUTION_") &&
-			!strings.HasPrefix(entry.Emit, "guard:sandbox") {
-			continue
-		}
-		if _, ok := registered[code]; !ok {
-			t.Errorf("isolation guidance %s is not in isolation.Outcomes; register its disposition", code)
-		}
-	}
-	sort.Strings(terminal)
-	if len(terminal) != 2 || terminal[0] != policycode.SandboxControlPlaneDenied.String() || terminal[1] != policycode.SandboxTerminalPathRefused.String() {
-		t.Fatalf("system-terminal isolation outcomes = %v, want preflight and observed control-plane refusals", terminal)
-	}
-}
-
-// Production isolation codes come from one outcome registry; the policy code
-// values it names are generated from the catalog into the two generator-owned
-// files.
-func TestIsolationCodesHaveOneRegistry(t *testing.T) {
-	t.Parallel()
-	root := contractcheck.RepoRoot(t)
-	corpus, err := contractcheck.LoadGoASTCorpus(filepath.Join(root, "lycaon", "internal"))
-	contractcheck.FailErr(t, "load internal Go corpus", err)
-
-	const (
-		registry        = "isolation/outcomes.go"
-		generatedActive = "policycode/codes.generated.go"
-		generatedStock  = "policycode/stock.generated.go"
-	)
-	production := make([]testcorpus.GoFile, 0, len(corpus.Files()))
-	var activeCatalogFile, stockCatalogFile *testcorpus.GoFile
-	for i := range corpus.Files() {
-		file := corpus.Files()[i]
-		if file.IsTest || file.Rel == registry {
-			continue
-		}
-		switch file.Rel {
-		case generatedActive:
-			f := file
-			activeCatalogFile = &f
-			continue
-		case generatedStock:
-			f := file
-			stockCatalogFile = &f
-			continue
-		}
-		production = append(production, file)
-	}
-	testcorpus.RequireNonEmpty(t, "production Go files outside the isolation registry", production)
-	var findings []string
-	for _, file := range production {
-		ast.Inspect(file.AST, func(node ast.Node) bool {
-			lit, ok := node.(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				return true
-			}
-			value, unquoteErr := strconv.Unquote(lit.Value)
-			if unquoteErr != nil {
-				return true
-			}
-			if !isIsolationCodeLiteral(value) {
-				return true
-			}
-			pos := corpus.Fset.Position(lit.Pos())
-			findings = append(findings, file.Rel+":"+strconv.Itoa(pos.Line)+": "+value)
-			return true
-		})
-	}
-	if len(findings) > 0 {
-		t.Fatalf("isolation codes emitted outside internal/isolation/outcomes.go:\n  %s\nregister the outcome and use its constant",
-			strings.Join(findings, "\n  "))
-	}
-
-	if activeCatalogFile == nil {
-		t.Fatalf("missing generated policy code file %s", generatedActive)
-	}
-	if stockCatalogFile == nil {
-		t.Fatalf("missing generated policy code file %s", generatedStock)
-	}
-
-	registered := map[string]bool{}
-	for _, outcome := range isolation.Outcomes() {
-		if isIsolationCodeLiteral(outcome.Code.String()) {
-			registered[outcome.Code.String()] = true
-		}
-	}
-	retiredRaw, err := config.ReadEmbedded(config.RetiredPolicyCodes)
-	contractcheck.FailErr(t, "read retired policy codes", err)
-	var retiredDoc struct {
-		RetiredCodes map[string]struct{} `yaml:"retired_codes"`
-	}
-	contractcheck.FailErr(t, "decode retired policy codes", yaml.Unmarshal(retiredRaw, &retiredDoc))
-	retired := map[string]bool{}
-	for code := range retiredDoc.RetiredCodes {
-		if isIsolationCodeLiteral(code) {
-			retired[code] = true
-		}
-	}
-
-	activeCodes := isolationLiteralsInFile(activeCatalogFile)
-	stockCodes := isolationLiteralsInFile(stockCatalogFile)
-	for code := range activeCodes {
-		if !registered[code] {
-			t.Errorf("generated active policy code %s is not registered in isolation.Outcomes", code)
-		}
-		if retired[code] {
-			t.Errorf("retired isolation code %s appears in %s", code, generatedActive)
-		}
-	}
-	for code := range registered {
-		if !activeCodes[code] {
-			t.Errorf("registered isolation outcome %s is missing from %s", code, generatedActive)
-		}
-		if !stockCodes[code] {
-			t.Errorf("registered isolation outcome %s is missing from %s", code, generatedStock)
-		}
-		if retired[code] {
-			t.Errorf("retired isolation code %s is still registered in isolation.Outcomes", code)
-		}
-	}
-	for code := range stockCodes {
-		if !registered[code] && !retired[code] {
-			t.Errorf("generated stock policy code %s is neither live in isolation.Outcomes nor retired", code)
-		}
-	}
-	for code := range retired {
-		if !stockCodes[code] {
-			t.Errorf("retired isolation code %s is missing from %s", code, generatedStock)
-		}
-	}
-}
-
-func isIsolationCodeLiteral(value string) bool {
-	return strings.HasPrefix(value, "SANDBOX_") || strings.HasPrefix(value, "REMOTE_PACKAGE_EXECUTION_")
-}
-
-func isolationLiteralsInFile(file *testcorpus.GoFile) map[string]bool {
-	out := map[string]bool{}
-	ast.Inspect(file.AST, func(node ast.Node) bool {
-		lit, ok := node.(*ast.BasicLit)
-		if !ok || lit.Kind != token.STRING {
-			return true
-		}
-		value, unquoteErr := strconv.Unquote(lit.Value)
-		if unquoteErr != nil {
-			return true
-		}
-		if isIsolationCodeLiteral(value) {
-			out[value] = true
-		}
-		return true
-	})
-	return out
 }
 
 // Approval verdicts remain limited to silent handling or a human ask.

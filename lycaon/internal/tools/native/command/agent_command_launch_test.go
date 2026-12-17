@@ -16,12 +16,12 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// Every agent command carries the toolchain catalog's environment, with each
-// cache pointed below a default write root.
-func TestAgentCommandLaunchCarriesTheToolchainEnvironment(t *testing.T) {
+// launchCacheFixture makes a cache convention outside shared temp, which
+// closes cache writes, and leaves every catalog cache variable unset.
+func launchCacheFixture(t *testing.T) string {
+	t.Helper()
 	account, err := user.LookupId(strconv.Itoa(os.Getuid()))
 	testutil.FailErr(t, "look up account home", err)
-	// Shared temp closes cache writes, so the cache convention lives outside it.
 	home, err := os.MkdirTemp(account.HomeDir, ".paintedwolf-launch-test-") //nolint:usetesting // Must be outside machine temp.
 	testutil.FailErr(t, "create home outside temp", err)
 	t.Cleanup(func() { testutil.FailErr(t, "remove home fixture", os.RemoveAll(home)) })
@@ -29,6 +29,18 @@ func TestAgentCommandLaunchCarriesTheToolchainEnvironment(t *testing.T) {
 	cacheBase := filepath.Join(home, "cache")
 	t.Setenv("XDG_CACHE_HOME", cacheBase)
 	testutil.FailErr(t, "create the cache convention", os.Mkdir(cacheBase, 0o700))
+	for _, tc := range toolchain.All() {
+		for _, v := range tc.CacheEnvironment {
+			t.Setenv(v.Name, "")
+		}
+	}
+	return cacheBase
+}
+
+// Every agent command carries the toolchain catalog's environment, with each
+// cache pointed below a default write root.
+func TestAgentCommandLaunchCarriesTheToolchainEnvironment(t *testing.T) {
+	cacheBase := launchCacheFixture(t)
 	confinement := &confine.Confinement{Roots: []string{t.TempDir()}}
 	launch := agentCommandLaunch(tools.ToolContext{}, "test-command", confinement, nil, "synthetic command")
 
@@ -39,7 +51,7 @@ func TestAgentCommandLaunchCarriesTheToolchainEnvironment(t *testing.T) {
 	if err != nil || !slices.Contains(roots, fspath.CanonicalPath(cacheBase)) {
 		t.Fatalf("cache convention %s is not a default write root: %v %v", cacheBase, roots, err)
 	}
-	want := toolchain.Environment(cacheBase)
+	want := toolchain.Environment(cacheBase, nil)
 	for _, tc := range toolchain.All() {
 		for _, v := range tc.CacheEnvironment {
 			if !slices.Contains(want, v.Name+"="+filepath.Join(cacheBase, v.Value)) {
@@ -51,6 +63,34 @@ func TestAgentCommandLaunchCarriesTheToolchainEnvironment(t *testing.T) {
 		if !slices.Contains(launch.ExtraEnv, entry) {
 			t.Fatalf("launch environment lacks %s: %v", entry, launch.ExtraEnv)
 		}
+	}
+}
+
+// A cache variable the person set keeps its value when it names a path under
+// a default write root, and is replaced when it names any other path.
+func TestAgentCommandLaunchKeepsAConfiguredCacheOnlyUnderAWriteRoot(t *testing.T) {
+	cacheBase := launchCacheFixture(t)
+	var variables []toolchain.Variable
+	for _, tc := range toolchain.All() {
+		variables = append(variables, tc.CacheEnvironment...)
+	}
+	if len(variables) == 0 {
+		t.Fatal("the toolchain catalog declares no cache variable")
+	}
+	variable := variables[0]
+	catalog := variable.Name + "=" + filepath.Join(cacheBase, variable.Value)
+	for name, tc := range map[string]struct{ value, want string }{
+		"under a write root": {filepath.Join(cacheBase, "own"), variable.Name + "=" + filepath.Join(cacheBase, "own")},
+		"outside the roots":  {filepath.Join(t.TempDir(), "own"), catalog},
+		"relative":           {"own", catalog},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(variable.Name, tc.value)
+			launch := agentCommandLaunch(tools.ToolContext{}, "test-command", &confine.Confinement{Roots: []string{t.TempDir()}}, nil, "synthetic command")
+			if !slices.Contains(launch.ExtraEnv, tc.want) {
+				t.Fatalf("launch environment lacks %s: %v", tc.want, launch.ExtraEnv)
+			}
+		})
 	}
 }
 

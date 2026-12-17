@@ -24,6 +24,7 @@ type PolicyContext struct {
 	ToolAccess      sandbox.ToolAccess
 	ToolName        string
 	ToolArgs        map[string]any
+	PathArguments   []string
 	// ResolvedFiles holds physical path identities for the invocation.
 	ResolvedFiles      []string
 	NativePathTargets  []hitl.NativePathTarget
@@ -45,9 +46,8 @@ type PolicyContext struct {
 	// ConfineRequest is the executor's per-action confinement.
 	ConfineRequest confine.Request
 	// SocketGrants are host-resolved AF_UNIX grants for policy/approval (optional).
-	SocketGrants      []confine.SocketGrant
-	SocketScopes      []string
-	SocketGrantStates []string
+	SocketGrants []confine.SocketGrant
+	SocketScopes map[string]confine.SocketScope
 	// AuthorizedSocketDigests are per-grant digests already authorized for this invocation.
 	AuthorizedSocketDigests []string
 	// AuthorizedExecutionCapabilities are execution capabilities covered by a current-call permit.

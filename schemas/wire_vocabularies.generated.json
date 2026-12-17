@@ -1247,7 +1247,6 @@
     },
     "Disposition": {
       "values": [
-        "observation",
         "retry",
         "human_decision",
         "control_plane"

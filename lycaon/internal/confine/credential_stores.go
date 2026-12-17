@@ -10,45 +10,52 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
-// keyMaterialPathsSource supplies the catalogued key-material floor, installed
+// KeyMaterial is the key-material pack's floor: the protected key paths and
+// the OS credential stores among them.
+type KeyMaterial struct {
+	Paths    []string
+	OSStores OSCredentialStores
+}
+
+// keyMaterialSource supplies the catalogued key-material floor, installed
 // fail-closed at boot from the shipped pack. It and the CLI credential-file
 // stores are read together at every refusal, so both are pack data.
-var keyMaterialPathsSource atomic.Pointer[func() []string]
+var keyMaterialSource atomic.Pointer[func() KeyMaterial]
 
-// SetKeyMaterialPathsSource installs the pack-derived key-material floor and
+// SetKeyMaterialSource installs the pack-derived key-material floor and
 // returns the one it replaced.
-func SetKeyMaterialPathsSource(fn func() []string) (previous func() []string) {
-	var next *func() []string
+func SetKeyMaterialSource(fn func() KeyMaterial) (previous func() KeyMaterial) {
+	var next *func() KeyMaterial
 	if fn != nil {
 		next = &fn
 	}
-	if old := keyMaterialPathsSource.Swap(next); old != nil {
+	if old := keyMaterialSource.Swap(next); old != nil {
 		return *old
 	}
 	return nil
 }
 
-// catalogedKeyMaterialPaths returns the raw catalogue entries, or nil when no
-// source is installed.
-func catalogedKeyMaterialPaths() []string {
-	fn := keyMaterialPathsSource.Load()
+// installedKeyMaterial returns the raw catalogue, or none when no source is
+// installed.
+func installedKeyMaterial() KeyMaterial {
+	fn := keyMaterialSource.Load()
 	if fn == nil {
-		return nil
+		return KeyMaterial{}
 	}
 	return (*fn)()
 }
 
 // keyMaterialTreeRoots resolves the floor under the user's home directory.
 func keyMaterialTreeRoots() []string {
-	return expandHomePaths(catalogedKeyMaterialPaths())
+	return expandHomePaths(installedKeyMaterial().Paths)
 }
 
-var keyMaterialPathsMemo sourceFloorMemo
+var keyMaterialPathsMemo sourceFloorMemo[func() KeyMaterial]
 
 // keyMaterialPathsResolved canonicalizes the key-material floor once per
 // source and home directory.
 func keyMaterialPathsResolved() []string {
-	return keyMaterialPathsMemo.get(keyMaterialPathsSource.Load(), func() []string {
+	return keyMaterialPathsMemo.get(keyMaterialSource.Load(), func() []string {
 		return resolveEach(keyMaterialTreeRoots())
 	})
 }
@@ -63,20 +70,11 @@ func KeyMaterialReadDenyPaths() []string { return keyMaterialPathsResolved() }
 
 // OSCredentialStores are the key-material paths the operating system's
 // credential stores occupy; Readable are the store directories a credential
-// store grant opens for reading as a whole. Boot passes the key-material pack's
-// declaration in each Request; the zero value keeps every key-material path on
-// the key-material floor and lets a credential store grant open no directory.
+// store grant opens for reading as a whole. The installed key-material source
+// declares them.
 type OSCredentialStores struct {
 	Paths    []string
 	Readable []string
-}
-
-// CredentialStoreAccess is one action's credential-store floor input: the
-// declared OS credential stores and whether the action holds a grant to read
-// them.
-type CredentialStoreAccess struct {
-	Granted  bool
-	Declared OSCredentialStores
 }
 
 func (s OSCredentialStores) denies(p string) bool {
@@ -106,7 +104,7 @@ func SetCredentialStorePathsSource(fn func() []string) (previous func() []string
 	return nil
 }
 
-var credentialStorePathsMemo sourceFloorMemo
+var credentialStorePathsMemo sourceFloorMemo[func() []string]
 
 // CredentialStorePaths returns resolved catalogued CLI credential-file write floor paths.
 func CredentialStorePaths() []string {
@@ -297,23 +295,23 @@ func mergeSortedStrings(a, b []string) []string {
 // sourceFloorMemo holds a pack-source floor resolved for one installed source
 // and home directory; a new source or home re-resolves. Config-dir floors are
 // never memoized: the config dir may be retargeted at runtime.
-type sourceFloorMemo struct {
-	current atomic.Pointer[sourceResolvedFloor]
+type sourceFloorMemo[S any] struct {
+	current atomic.Pointer[sourceResolvedFloor[S]]
 }
 
-type sourceResolvedFloor struct {
-	src   *func() []string
+type sourceResolvedFloor[S any] struct {
+	src   *S
 	home  string
 	paths []string
 }
 
-func (m *sourceFloorMemo) get(src *func() []string, resolve func() []string) []string {
+func (m *sourceFloorMemo[S]) get(src *S, resolve func() []string) []string {
 	home := homeDir()
 	if c := m.current.Load(); c != nil && c.src == src && c.home == home {
 		return c.paths
 	}
 	paths := resolve()
-	m.current.Store(&sourceResolvedFloor{src: src, home: home, paths: paths})
+	m.current.Store(&sourceResolvedFloor[S]{src: src, home: home, paths: paths})
 	return paths
 }
 

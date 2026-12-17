@@ -1,6 +1,7 @@
 package approvals_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -15,16 +16,10 @@ func TestApprovalGrantsWireProjectionEnforcesInternalBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("enumvalues.Of[ApprovalGrantCategory]: %v", err)
 	}
-	allCats := make([]string, 0, len(wireCats)+4)
-	for _, c := range wireCats {
-		allCats = append(allCats, string(c))
+	allCats, err := enumvalues.Of[hitl.ApprovalGrantCategory]()
+	if err != nil {
+		t.Fatal(err)
 	}
-	allCats = append(allCats,
-		hitl.ApprovalGrantCategoryCommand,
-		hitl.ApprovalGrantCategorySocketCapability,
-		hitl.ApprovalGrantCategoryControlPlane,
-		hitl.ApprovalGrantCategoryTrustDestination,
-	)
 	now := time.Now().UTC()
 	for _, cat := range allCats {
 		spec, ok := hitl.ApprovalGrantCategorySpecFor(cat)
@@ -32,7 +27,7 @@ func TestApprovalGrantsWireProjectionEnforcesInternalBoundary(t *testing.T) {
 			t.Fatalf("missing spec for category %q", cat)
 		}
 		grant := hitl.ApprovalGrant{
-			ID:            "grant-" + cat,
+			ID:            "grant-" + string(cat),
 			Scope:         hitl.ApprovalGrantScopeChat,
 			ChatSessionID: "chat-1",
 			Predicate: hitl.ApprovalGrantPredicate{
@@ -42,6 +37,9 @@ func TestApprovalGrantsWireProjectionEnforcesInternalBoundary(t *testing.T) {
 			GrantedAt: now,
 		}
 		rows := approvals.ApprovalGrants([]hitl.ApprovalGrant{grant})
+		if slices.Contains(wireCats, wire.ApprovalGrantCategory(cat)) && spec.WireCategory != wire.ApprovalGrantCategory(cat) {
+			t.Errorf("public grant %q projects as %q", cat, spec.WireCategory)
+		}
 		if spec.WireCategory == "" {
 			if len(rows) != 0 {
 				t.Errorf("internal-only category %q leaked onto wire: %+v", cat, rows)
@@ -51,7 +49,7 @@ func TestApprovalGrantsWireProjectionEnforcesInternalBoundary(t *testing.T) {
 		if len(rows) != 1 {
 			t.Fatalf("wire category %q produced %d rows, want 1", cat, len(rows))
 		}
-		if rows[0].Category != spec.WireCategory {
+		if !slices.Contains(wireCats, rows[0].Category) || rows[0].Category != spec.WireCategory {
 			t.Errorf("category %q projected to wire %q, want %q", cat, rows[0].Category, spec.WireCategory)
 		}
 	}

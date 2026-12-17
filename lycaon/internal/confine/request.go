@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -43,6 +44,48 @@ type SocketGrant struct {
 	credentialRead bool
 }
 
+// SocketScope describes an exact socket at review or use.
+type SocketScope string
+
+const (
+	SocketScopeRequested     SocketScope = "requested"
+	SocketScopeCurrentAction SocketScope = "current_action"
+	SocketScopeChat          SocketScope = "chat"
+	SocketScopeDurable       SocketScope = "durable"
+)
+
+var socketScopesByAuthority = []SocketScope{SocketScopeRequested, SocketScopeCurrentAction, SocketScopeChat, SocketScopeDurable}
+
+// Unknown scopes rank highest so a detection cannot miss them.
+func (s SocketScope) BroaderThan(other SocketScope) bool {
+	rank := func(scope SocketScope) int {
+		if index := slices.Index(socketScopesByAuthority, scope); index >= 0 {
+			return index
+		}
+		return len(socketScopesByAuthority)
+	}
+	return rank(s) > rank(other)
+}
+
+// ObservationState never reports an unknown scope as existing authority.
+func (s SocketScope) ObservationState() string {
+	if s == SocketScopeRequested {
+		return "new"
+	}
+	if slices.Contains(socketScopesByAuthority, s) {
+		return "existing"
+	}
+	return ""
+}
+
+// LedgerValue keeps durable grants under the ledger's project scope.
+func (s SocketScope) LedgerValue() string {
+	if s == SocketScopeDurable {
+		return "project"
+	}
+	return string(s)
+}
+
 // SocketGrantDropReason is a stable machine reason a grant was not applied.
 type SocketGrantDropReason string
 
@@ -69,9 +112,6 @@ type Request struct {
 	ProcessControl  bool
 	CredentialStore bool
 	HostExecution   bool
-	// OSCredentialStores are the key-material pack's declared OS credential
-	// stores, passed from boot.
-	OSCredentialStores OSCredentialStores
 	// ProjectID is an opaque write-root routing key.
 	ProjectID string
 	// Roots are attached jail identity (project trees and draft scratch).

@@ -102,7 +102,7 @@ func setupArgValidationLoop(
 	}
 	return NewPromptLoopForTest(PromptLoopDeps{
 		Context:  ContextDeps{Tools: reg},
-		Tools:    ToolsDeps{BlockPlane: bp, Invocations: ledger},
+		Tools:    ToolsDeps{PolicyCode: stockPolicyCode, BlockPlane: bp, Invocations: ledger},
 		Closeout: CloseoutDeps{RejectFmt: fmtter, HintConfig: hintCfg},
 	}), counters
 }

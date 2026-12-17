@@ -3,13 +3,16 @@ id: SANDBOX_TERMINAL_PATH_REFUSED
 kind: policy
 on: tool.post_invoke
 selector:
-  tools: [command, verify, command_output]
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {family: command_job, class: polls_work}
 requires_facts: [paintedwolf.confine_applied, paintedwolf.failed_stages, paintedwolf.next_steps, paintedwolf.process_running, paintedwolf.refused_capability_families, paintedwolf.refused_terminal_read_paths, paintedwolf.refused_terminal_write_paths, paintedwolf.scratch_available, paintedwolf.tool_is_program]
 when: >-
   paintedwolf.confine_applied && (size(paintedwolf.refused_terminal_read_paths) > 0 || size(paintedwolf.refused_terminal_write_paths) > 0) && (size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running) && !((size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running) && paintedwolf.tool_is_program && paintedwolf.refused_capability_families > 0)
 effect: warn
 x-paintedwolf-category: control-plane
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-families: [isolation]
 message: the sandbox refused a terminal control-plane path
 what: The sandbox refused terminal paths. Reads {{ paintedwolf.refused_terminal_read_paths }}; writes {{ paintedwolf.refused_terminal_write_paths }}.
 cause: These paths belong to the host control plane; no approval opens them.

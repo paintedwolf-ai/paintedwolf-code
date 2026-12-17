@@ -61,6 +61,7 @@ func TestExceptionalCapabilitiesReleasePermitsAtRunEndAndGrantsAtChatDisposal(t 
 	}); err != nil || !created {
 		t.Fatalf("socket grant was not installed: created=%v err=%v", created, err)
 	}
+	checkSocketScopes(t, runtime.Sockets, socket)
 	owner.Close()
 	runtime.Sockets.IssuePermit("chat", hitl.EffectPermitIdentity{SessionID: "chat", ToolCallID: "call"}, "digest", socket)
 	lease := hitl.DirectIPLease{ActionDigest: "action", RequestDigest: "request", ConfinementDigest: "roots", ChatConfinementDigest: "chat-roots"}
@@ -98,9 +99,35 @@ func TestExceptionalCapabilitiesReleasePermitsAtRunEndAndGrantsAtChatDisposal(t 
 	if len(audit.records) != 1 || audit.records[0].SessionID != "chat" || !audit.records[0].Background || len(audit.records[0].DeclaredDestinations) != 0 || audit.canceled {
 		t.Fatalf("recovery audit lost facts or inherited cancellation: %+v canceled=%v", audit.records, audit.canceled)
 	}
-	access := tools.ExternalAccessBuilder(tools.ExternalAccessBuildInput{Direct: true, DeclaredDestinations: []string{"203.0.113.10:443"}, Endpoints: []tools.ExternalAccessEndpointFact{{Host: "203.0.113.10", Port: 443, Transport: "tcp", Allowed: true, Attempts: 1}}, Sockets: []tools.ExternalAccessSocketFact{{ApprovedPath: socket.ApprovedPath, ResolvedPath: socket.ResolvedPath, Scope: "chat"}}})
-	if access == nil {
-		t.Fatal("applied exceptional access produced no attributable result")
+}
+
+func checkSocketScopes(t *testing.T, runtime tools.SocketCapabilityRuntime, chat confine.SocketGrant) {
+	t.Helper()
+	other, err := socketref.Capture(chat.ApprovedPath)
+	testutil.FailErr(t, "capture distinct binding", err)
+	defer other.Close()
+	once := chat
+	once.Binding = other.Binding()
+	for _, c := range []struct {
+		grant, durable confine.SocketGrant
+		want           string
+	}{
+		{chat, chat, "project"},
+		{chat, once, "chat"},
+		{once, chat, "current_action"},
+	} {
+		out := &tools.ToolInvocationOut{}
+		tc := tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: "chat"},
+			Socket:   tools.InvocationSocket{SocketCapabilityRuntime: runtime, DurableSocketGrants: []confine.SocketGrant{c.durable}, SocketGrants: []confine.SocketGrant{c.grant}},
+			Effects:  tools.InvocationEffects{Out: out},
+			Direct:   tools.InvocationDirect{DirectIPDeclared: []string{"203.0.113.10:443"}},
+		}
+		tools.CaptureExternalAccess(tc, []confine.EgressHost{{Host: "203.0.113.10", Port: 443, Transport: "tcp", Allowed: true, Attempts: 1}}, true)
+		access := out.ExternalAccess
+		if access == nil || access.Direct == nil || len(access.Endpoints) != 1 || len(access.Sockets) != 1 || access.Sockets[0].Scope != c.want {
+			t.Fatalf("external access %+v, want socket scope %q", access, c.want)
+		}
 	}
 }
 
