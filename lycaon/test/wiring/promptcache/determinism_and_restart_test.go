@@ -33,6 +33,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/limits"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -642,9 +643,7 @@ func TestProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 	t.Run("shuffled inputs fresh renderers and equal held marks produce byte-identical wire", func(t *testing.T) {
 		t0 := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
 		tightCfg := compaction.DefaultCompactionConfig()
-		tightCfg.ModelContextWindow = 65536
-		tightCfg.HardCeilingTokens = 20000
-		tightCfg.TargetTokens = 10000
+		tightCfg = limitstest.Budget(t, tightCfg, limitstest.Window{Tokens: 65536, TriggerPct: 31, HardCeilingPct: 31, TargetPct: 15})
 		tightBudgets := fixedBudgets{window: tightCfg.ModelContextWindow}
 
 		// Seed enough large tool exchanges so both services establish equal
