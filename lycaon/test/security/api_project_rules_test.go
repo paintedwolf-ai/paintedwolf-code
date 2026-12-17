@@ -61,6 +61,7 @@ rules:
 		Brief:           "fixture",
 		Status:          wire.WorkerStatusPending,
 		SpawnReason:     wire.SpawnReasonHumanRequest,
+		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite},
 	}
 	testutil.FailErr(t, "enqueue defaults", worker.ApplyEnqueueDefaults(&task,
 		project.ProjectScope{ProjectID: p.ID, WorkspacePath: projectDir}, worker.DefaultWorkersConfig()))
