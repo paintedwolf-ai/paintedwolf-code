@@ -3,6 +3,7 @@ package backup_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -38,8 +40,10 @@ func TestBackupRecoveryInputsRespectDestinationVault(t *testing.T) {
 		return msg, true
 	})
 	t.Cleanup(stop)
-	for id, raw := range map[string]string{"private": `{"text":"` + fixture + `"}`, "ordinary": `{"text":"` + ordinary + `"}`} {
-		_, _, err := st.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{ID: id, InputJSON: raw, InputDigest: id, Origin: store.PromptSubmissionOriginUser, SubmittedBy: session.OwnerPersonID, ProjectID: session.ProjectID, SessionID: session.ID})
+	for id, text := range map[string]string{"private": fixture, "ordinary": ordinary} {
+		raw, err := json.Marshal(promptinput.Input{TurnKind: turnkind.User, Text: text})
+		testutil.FailErr(t, "encode fixture", err)
+		_, _, err = st.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{ID: id, InputJSON: string(raw), InputDigest: id, Origin: store.PromptSubmissionOriginUser, SubmittedBy: session.OwnerPersonID, ProjectID: session.ProjectID, SessionID: session.ID})
 		testutil.FailErr(t, "persist fixture", err)
 	}
 	raw, _, err := createArchive(t, ctx, backup.CreateOpts{ConfigDir: origin, DBPath: dbPath, SQLDB: handle, SchemaUserVersion: db.SchemaVersion, AppVersion: "test"})

@@ -22,6 +22,7 @@ const mockClient = stubClient({
   }),
   refreshHostResources: vi.fn(),
   listProviders: vi.fn(),
+  listModelRuleWarnings: vi.fn().mockResolvedValue([]),
   listProviderKinds: vi.fn().mockResolvedValue([]),
   listApprovalGrants: vi.fn().mockResolvedValue({ grants: [] }),
   getLimitsSettings: vi.fn().mockResolvedValue({
