@@ -16,7 +16,8 @@ import { finalizeTranscriptItems, messagesToTranscriptItems } from "../projectio
 import { type TranscriptItem } from "../projection/transcript-item-model.ts";
 import { onTranscriptEnterFadeDone } from "./transcript-entry-fade.ts";
 import { DEN_SCROLLING_ATTR } from "../../../platform/scrolling/scroll-activity.ts";
-import { MESSAGE_KIND, MESSAGE_ROLE } from "../../../api/vocab.generated.ts";
+import { MESSAGE_KIND } from "../../../api/vocab.generated.ts";
+import { isMessageRoleConversational } from "../../../api/vocab-groups.generated.ts";
 
 /** Entry keys prevent replaying arrival fades after hydration or remount. */
 const ENTER_FADE_CLASS = "den-enter-fade";
@@ -171,7 +172,7 @@ function collectMessageBackedEntryKeys(
     if (msg.kind === MESSAGE_KIND.WORKFLOW_BOUNDARY) {
       keys.add(msg.id);
     }
-    if (msg.role !== MESSAGE_ROLE.ASSISTANT && msg.role !== MESSAGE_ROLE.USER) continue;
+    if (!isMessageRoleConversational(msg.role)) continue;
     for (const id of msg.artifact_ids ?? []) {
       const trimmed = id.trim();
       if (trimmed) keys.add(visualPresentEntryKey(msg.id, trimmed));
