@@ -59,6 +59,15 @@ func (c *conn) NewSession(schema string, record func(table string) bool) (*Sessi
 	return s, nil
 }
 
+// SessionTableInfo is the authorizer request a session makes the first time
+// it records a change to table, and again after the table gains columns. It
+// is prepared while the recorded statement steps, so the authorizer installed
+// for that statement decides it. A denial is kept by the session and returned
+// by Changeset.
+func SessionTableInfo(schema, table string) (code AuthorizerActionCode, pragma, arg, database string) {
+	return AuthPragma, "table_xinfo", table, schema
+}
+
 func sessionFilterTrampoline(_ *libc.TLS, ctx, zTab uintptr) int32 {
 	sessionFilters.mu.RLock()
 	record := sessionFilters.m[ctx]

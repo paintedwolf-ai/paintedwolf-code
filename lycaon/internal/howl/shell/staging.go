@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"modernc.org/sqlite"
 )
 
 // A staged lease is a private copy of a committed root. Review, checkpoints,
@@ -27,6 +28,23 @@ func (s *workspaceStore) recordChanges(ctx context.Context) error {
 		s.staged = session
 		return err
 	})
+}
+
+// check authorizes one statement on a recording connection. The change
+// session reads the columns of each table the statement writes while the
+// statement steps, under this authorizer.
+func (s *workspaceStore) check(p *admit.Plan) sqlite.AuthorizerFn {
+	if s.staged == nil {
+		return p.Check
+	}
+	return func(code sqlite.AuthorizerActionCode, x, y, db, origin string) sqlite.AuthorizerReturnCode {
+		if origin == "" && p.Writes[admit.Object{DB: "main", Name: admit.Fold(y)}] {
+			if c, wx, wy, wdb := sqlite.SessionTableInfo("main", y); code == c && x == wx && y == wy && db == wdb {
+				return sqlite.AuthorizerOK
+			}
+		}
+		return p.Check(code, x, y, db, origin)
+	}
 }
 
 // agentSchema digests the main schema objects an agent may create or drop.
@@ -64,13 +82,7 @@ func (s *workspaceStore) settleStaged(ctx context.Context, rolledBack bool) erro
 	session := s.staged
 	s.staged = nil
 	out := StagedClose{Opened: s.stagedSchema}
-	// A reader's last statement leaves its authorizer installed. The host
-	// reads the change set and schema itself, outside that statement.
-	err := sqlconn.Access(s.c, func(raw sqlconn.Control) error {
-		if err := raw.RegisterAuthorizer(nil); err != nil {
-			session.Delete()
-			return err
-		}
+	err := sqlconn.Access(s.c, func(sqlconn.Control) error {
 		defer session.Delete()
 		if !rolledBack {
 			return fail(Uncertain, "staged transaction did not roll back")

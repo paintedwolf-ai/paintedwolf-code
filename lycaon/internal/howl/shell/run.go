@@ -195,7 +195,7 @@ func (s *session) write(ctx context.Context, p *admit.Plan, deps proof) (err err
 }
 
 func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err error) {
-	if err := sqlconn.Authorize(s.store.c, p.Check); err != nil {
+	if err := sqlconn.Authorize(s.store.c, s.store.check(p)); err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, sqlconn.Authorize(s.store.c, nil)) }()

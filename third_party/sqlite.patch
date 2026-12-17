@@ -324,7 +324,7 @@
  					val, ok, idx := r.c.parseTime(v, int(r.parseFmtIdx[i]))
 --- /dev/null
 +++ b/session.go
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,190 @@
 +package sqlite
 +
 +import (
@@ -384,6 +384,15 @@
 +		return nil, c.errstr(rc)
 +	}
 +	return s, nil
++}
++
++// SessionTableInfo is the authorizer request a session makes the first time
++// it records a change to table, and again after the table gains columns. It
++// is prepared while the recorded statement steps, so the authorizer installed
++// for that statement decides it. A denial is kept by the session and returned
++// by Changeset.
++func SessionTableInfo(schema, table string) (code AuthorizerActionCode, pragma, arg, database string) {
++	return AuthPragma, "table_xinfo", table, schema
 +}
 +
 +func sessionFilterTrampoline(_ *libc.TLS, ctx, zTab uintptr) int32 {
