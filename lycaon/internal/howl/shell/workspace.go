@@ -136,7 +136,7 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 			return nil, err
 		}
 	}
-	s.store.policy = admit.Policy{ReadOnly: readonly || main.ReadOnly, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, "howl": true}}
+	s.store.policy = admit.Policy{ReadOnly: readonly || main.ReadOnly, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, "howl": true}, Sourceless: map[string]bool{"main": main.Records}}
 	if err := s.store.openMain(ctx, main); err != nil {
 		return nil, err
 	}

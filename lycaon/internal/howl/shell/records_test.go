@@ -17,7 +17,9 @@ func (h recordsHost) Open(ctx context.Context, op string, ro bool) (*Lease, erro
 		return h.testHost.Open(ctx, op, ro)
 	}
 	h.holds++
-	valid := func(ctx context.Context, id string) error { return h.Guard(ctx, []string{id}, func() error { return nil }) }
+	valid := func(ctx context.Context, id string) error {
+		return h.Guard(ctx, []string{id}, func() error { return nil })
+	}
 	return &Lease{RootID: "records", New: true, Memory: true, ReadOnly: true, Records: true, Authorize: valid,
 		Validate: func(ctx context.Context) error { return valid(ctx, "records") }, Close: func() error { h.holds--; return nil }}, nil
 }

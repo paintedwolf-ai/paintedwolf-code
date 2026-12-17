@@ -76,7 +76,10 @@ type Policy struct {
 	Objects  map[string]schema.Object
 	ReadOnly bool
 	Schemas  map[string]bool
-	metadata bool
+	// Sourceless names attached schemas that bear no source relations, so
+	// they never originate a graph read.
+	Sourceless map[string]bool
+	metadata   bool
 }
 
 // Fold implements SQLite's ASCII case-insensitive identifier comparison.
@@ -231,7 +234,7 @@ func (a Policy) record(p *Plan, v Action) bool {
 		// Every graph-bearing schema is a possible origin in that case.
 		if db == "" && a.Objects[x].Kind == schema.Graph {
 			for alias := range a.Schemas {
-				if alias != "temp" && alias != "howl" {
+				if alias != "temp" && alias != "howl" && !a.Sourceless[alias] {
 					p.read(Object{alias, x}, y)
 				}
 			}
