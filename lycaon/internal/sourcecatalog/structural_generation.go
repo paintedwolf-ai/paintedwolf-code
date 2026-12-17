@@ -44,6 +44,9 @@ type structuralGeneration struct {
 	copyPlan            scratch.CatalogCopy
 	compactionDebtBytes int64
 	verifiedEpoch       repochange.Epoch
+	// recorded is the modification time of the checkpoint file this
+	// generation was loaded from, on the filesystem's own clock.
+	recorded time.Time
 }
 
 func (g *structuralGeneration) close() {

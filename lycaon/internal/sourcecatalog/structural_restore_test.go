@@ -29,9 +29,15 @@ func fixtureStamp(t *testing.T, dir string) DirectoryStamp {
 	return directoryStampOf(info)
 }
 
+// recordedAfter is a checkpoint time well after stamp's directory last changed,
+// so the stamp can vouch for its listing.
+func recordedAfter(stamp DirectoryStamp) time.Time {
+	return time.Unix(0, entryChangeFloor(stamp)).Add(time.Minute)
+}
+
 // writeRestoreCheckpoint seals one root listing with the given stamp and saves
-// it where the store restores from.
-func writeRestoreCheckpoint(t *testing.T, store *indexStore, stamp DirectoryStamp, unresolved bool, complete bool) {
+// it where the store restores from, as a file last modified at recorded.
+func writeRestoreCheckpoint(t *testing.T, store *indexStore, stamp DirectoryStamp, recorded time.Time, unresolved bool, complete bool) {
 	t.Helper()
 	builder, err := newStructuralBuilder(store, nil)
 	testutil.FailErr(t, "create cached structure", err)
@@ -51,6 +57,7 @@ func writeRestoreCheckpoint(t *testing.T, store *indexStore, stamp DirectoryStam
 	var encoded bytes.Buffer
 	testutil.FailErr(t, "encode cached generation", writeStructuralCheckpoint(t.Context(), &encoded, store.root, generation))
 	testutil.FailErr(t, "write cached generation", os.WriteFile(store.structureFile, encoded.Bytes(), 0o600))
+	testutil.FailErr(t, "date cached generation", os.Chtimes(store.structureFile, recorded, recorded))
 }
 
 func TestStructuralRestoreRequiresCompleteResolvedAndWatchedCoverage(t *testing.T) {
@@ -77,7 +84,7 @@ func TestStructuralRestoreRequiresCompleteResolvedAndWatchedCoverage(t *testing.
 			if test.stamped {
 				stamp = fixtureStamp(t, store.root.Path)
 			}
-			writeRestoreCheckpoint(t, store, stamp, test.unresolved, test.complete)
+			writeRestoreCheckpoint(t, store, stamp, recordedAfter(stamp), test.unresolved, test.complete)
 			restored, stale := store.restoreStructure(t.Context())
 			defer store.structure.close()
 			if restored != test.want {
@@ -98,7 +105,8 @@ func TestStructuralRestoreRequiresCompleteResolvedAndWatchedCoverage(t *testing.
 func TestStructuralRestoreReportsListingsWhoseStampMoved(t *testing.T) {
 	store := checkpointTestStore(t)
 	watchRestoreRoot(t, store.root.Path)
-	writeRestoreCheckpoint(t, store, DirectoryStamp{Modified: 1, Changed: 1}, false, true)
+	moved := DirectoryStamp{Modified: 1, Changed: 1}
+	writeRestoreCheckpoint(t, store, moved, recordedAfter(moved), false, true)
 	restored, stale := store.restoreStructure(t.Context())
 	defer store.structure.close()
 	if !restored {
@@ -129,6 +137,54 @@ func TestStructuralRestoreReportsListingsWhoseStampMoved(t *testing.T) {
 	}
 }
 
+// A directory that last changed at or after its checkpoint was written could
+// change again in the same filesystem time step without moving its stamp, so
+// restore relists it even though the stamp still matches.
+func TestStructuralRestoreRelistsRacilyCleanListing(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		offset time.Duration
+		stale  bool
+	}{
+		{name: "checkpoint written at the directory's change time", offset: 0, stale: true},
+		{name: "directory changed after the checkpoint", offset: -time.Second, stale: true},
+		{name: "checkpoint written after the change", offset: time.Nanosecond},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := checkpointTestStore(t)
+			watchRestoreRoot(t, store.root.Path)
+			stamp := fixtureStamp(t, store.root.Path)
+			writeRestoreCheckpoint(t, store, stamp, time.Unix(0, entryChangeFloor(stamp)).Add(test.offset), false, true)
+			restored, stale := store.restoreStructure(t.Context())
+			defer store.structure.close()
+			if !restored {
+				t.Fatal("a checkpoint with real coverage was discarded instead of revalidated")
+			}
+			if got := len(stale) == 1 && stale[0] == "."; got != test.stale {
+				t.Fatalf("stale listings = %v, want root relisted %v", stale, test.stale)
+			}
+		})
+	}
+}
+
+// A root whose filesystem stamps times from another clock cannot compare them
+// with the checkpoint's time, so restore relists it however late the record.
+func TestStructuralRestoreRelistsRootOnRemoteClockFilesystem(t *testing.T) {
+	store := checkpointTestStore(t)
+	store.stores.sharesKernelClock = func(path string) bool { return path != store.root.Path }
+	watchRestoreRoot(t, store.root.Path)
+	stamp := fixtureStamp(t, store.root.Path)
+	writeRestoreCheckpoint(t, store, stamp, recordedAfter(stamp), false, true)
+	restored, stale := store.restoreStructure(t.Context())
+	defer store.structure.close()
+	if !restored {
+		t.Fatal("a checkpoint with real coverage was discarded instead of revalidated")
+	}
+	if len(stale) != 1 || stale[0] != "." {
+		t.Fatalf("stale listings = %v, want the root relisted", stale)
+	}
+}
+
 func TestStructuralRestoreRejectsUnstampedHeaderBeforeReadingPages(t *testing.T) {
 	store := checkpointTestStore(t)
 	var output bytes.Buffer
@@ -152,8 +208,14 @@ func TestStructuralCheckpointRestoresAcrossEnginesByDirectoryStamp(t *testing.T)
 	for _, rel := range []string{"src/a.txt", "src/deep/b.txt", "other/c.txt"} {
 		writeIndexFile(t, rootPath, rel, "content")
 	}
-	watchRestoreRoot(t, rootPath)
 	dirs := []string{".", "src", "src/deep", "other"}
+	// Date the fixture's directories before the checkpoint so their stamps are
+	// not racily clean against it.
+	settled := time.Now().Add(-time.Hour)
+	for _, dir := range dirs {
+		testutil.FailErr(t, "date fixture directory", os.Chtimes(filepath.Join(rootPath, dir), settled, settled))
+	}
+	watchRestoreRoot(t, rootPath)
 
 	first := New()
 	first.Trees.treeDir = treeDir

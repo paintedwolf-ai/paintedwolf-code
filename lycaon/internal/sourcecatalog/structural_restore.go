@@ -97,6 +97,12 @@ func (s *indexStore) verifyStructuralStamps(ctx context.Context, generation *str
 		return nil, err
 	}
 	defer release()
+	// The checkpoint's time is a reference only on the clock that stamped the
+	// directories; otherwise every listing is relisted.
+	recorded := generation.recorded
+	if !s.stores.filesystemSharesKernelClock(s.root.Path) || !s.stores.filesystemSharesKernelClock(s.structureFile) {
+		recorded = time.Time{}
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	work := make(chan structuralDirectory, indexBatchSize)
@@ -145,7 +151,7 @@ func (s *indexStore) verifyStructuralStamps(ctx context.Context, generation *str
 				if d := s.stores.Directories; d != nil && d.onVerifyStamp != nil {
 					d.onVerifyStamp(s.root.Path, directory.observation.Path)
 				}
-				if !structuralStampHolds(root, directory.observation) {
+				if !structuralStampHolds(root, directory.observation, recorded) {
 					mu.Lock()
 					stale = append(stale, directory.observation.Path)
 					mu.Unlock()
@@ -173,8 +179,12 @@ func (s *indexStore) verifyStructuralStamps(ctx context.Context, generation *str
 	return stale, nil
 }
 
-func structuralStampHolds(root *os.Root, observation DirectoryObservation) bool {
-	if !observation.Complete || observation.Failure != "" || !observation.Stamp.known() {
+// A stamp is racily clean when the directory last changed at or after the
+// checkpoint recording it was written (git's rule): a later change in the same
+// filesystem time step would leave the stamp unmoved, so it cannot vouch.
+func structuralStampHolds(root *os.Root, observation DirectoryObservation, recorded time.Time) bool {
+	if !observation.Complete || observation.Failure != "" || !observation.Stamp.known() ||
+		recorded.IsZero() || entryChangeFloor(observation.Stamp) >= recorded.UnixNano() {
 		return false
 	}
 	info, err := root.Lstat(filepath.FromSlash(observation.Path))
@@ -182,4 +192,11 @@ func structuralStampHolds(root *os.Root, observation DirectoryObservation) bool 
 		return false
 	}
 	return directoryStampOf(info) == observation.Stamp
+}
+
+func (c *TreeStores) filesystemSharesKernelClock(path string) bool {
+	if c != nil && c.sharesKernelClock != nil {
+		return c.sharesKernelClock(path)
+	}
+	return filesystemSharesKernelClock(path)
 }
