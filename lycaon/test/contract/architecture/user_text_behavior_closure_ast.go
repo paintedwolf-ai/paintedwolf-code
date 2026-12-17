@@ -52,7 +52,6 @@ var coordinatorOccurrenceGates = map[string]bool{
 	// Worker-finished kick render facts supplied by kick/render.go.
 	"can_resume_wait":       true,
 	"suppress_group_action": true,
-	"split_parts":           true,
 	// Coordinating mode transition/standing facts supplied by turn orientation and prompt assembly.
 	"direct_work_returns":    true,
 	"product_writes_allowed": true,
