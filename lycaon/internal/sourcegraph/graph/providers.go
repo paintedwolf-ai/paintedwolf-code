@@ -83,8 +83,61 @@ var providers = map[string]descriptor{
 }
 var web = descriptor{"function_declaration method_definition arrow_function function_expression generator_function_declaration", "call_expression new_expression", "class_declaration", false, "named_import", lexical}
 
+// unboundImports names, per grammar, the import forms of its language that
+// bind no names in the graph, so calls through them stay in unresolved_calls.
+var unboundImports = map[string][]string{
+	"bash":       {"wildcard"},
+	"c_sharp":    {"module", "wildcard"},
+	"cairo":      {"module", "named"},
+	"circom":     {"wildcard"},
+	"clojure":    {"wildcard"},
+	"commonlisp": {"named", "wildcard"},
+	"cpp":        {"module", "named", "wildcard"},
+	"dart":       {"wildcard"},
+	"elixir":     {"wildcard"},
+	"go":         {"wildcard"},
+	"groovy":     {"module", "named", "wildcard"},
+	"hack":       {"module", "named"},
+	"java":       {"module", "wildcard"},
+	"jsonnet":    {"module"},
+	"julia":      {"module", "named", "wildcard"},
+	"kotlin":     {"module", "wildcard"},
+	"lua":        {"module"},
+	"move":       {"module", "named"},
+	"ocaml":      {"module", "wildcard"},
+	"perl":       {"module", "named"},
+	"php":        {"module"},
+	"powershell": {"wildcard"},
+	"python":     {"wildcard"},
+	"ql":         {"module", "wildcard"},
+	"r":          {"wildcard"},
+	"ruby":       {"module", "wildcard"},
+	"rust":       {"module", "named", "wildcard"},
+	"scala":      {"module", "named", "wildcard"},
+	"scheme":     {"module", "named", "wildcard"},
+	"solidity":   {"module", "named", "wildcard"},
+	"swift":      {"module", "named", "wildcard"},
+	"vue":        {"module", "named"},
+}
+
+// ImportReason is the registry reason for imports in a grammar whose
+// listed import forms bind no names.
+func ImportReason(forms []string) string {
+	return "unbound import forms: " + strings.Join(forms, " ")
+}
+
 // Every observable capability and coverage fallback comes from this registry.
 func capability(lang, rel string) (string, string, string) {
+	construct, status, reason := enumerated(lang, rel)
+	if forms := unboundImports[lang]; rel == "imports" && status != "inapplicable" && len(forms) > 0 {
+		return construct, "partial", ImportReason(forms)
+	}
+	return construct, status, reason
+}
+
+// enumerated is a relation's support from the grammar's construct
+// enumeration alone, before unbound import forms are counted.
+func enumerated(lang, rel string) (string, string, string) {
 	d := providers[lang]
 	if rel == packageRelation {
 		if p, ok := packageProviders[lang]; ok {
@@ -129,7 +182,9 @@ func (a *analysis) recordScope(file File, root Node, id string, direct bool) {
 		if direct && has("definitions calls imports unresolved_calls call_candidates", rel) {
 			continue
 		}
-		if _, status, _ := capability(file.Lang, rel); status == "partial" && a.request[rel] {
+		// A call through an unbound import form is recorded in
+		// unresolved_calls, so those forms need no file-wide gap.
+		if _, status, _ := enumerated(file.Lang, rel); status == "partial" && a.request[rel] {
 			a.gap(file, rel, "partial_provider", "resolution", int64(root.Line), int64(root.Column), id)
 		}
 	}
