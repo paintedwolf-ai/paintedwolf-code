@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/workscope"
 )
@@ -82,6 +83,7 @@ type Catalog struct {
 	now         func() time.Time
 	build       func(context.Context, []Root, walkPolicy) (Snapshot, error)
 	Literals    *LiteralSearch
+	Captures    *navcapture.CaptureIndex
 }
 
 type scopeRegistration struct {
@@ -136,6 +138,7 @@ func New() *Catalog {
 	catalog.Trees = &TreeStores{broker: backgroundwork.Process(), limit: defaultRootRecordLimit + defaultScopedRecordLimit}
 	catalog.Directories = &Directories{trees: catalog.Trees}
 	catalog.Trees.Directories = catalog.Directories
+	catalog.Captures = navcapture.NewCaptureIndex(catalog.Literals, backgroundwork.Process(), 0, 0)
 	return catalog
 }
 

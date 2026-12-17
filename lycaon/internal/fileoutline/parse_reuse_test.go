@@ -192,7 +192,7 @@ func TestAnalyzeTextParseReuseAndParity(t *testing.T) {
 			}
 
 			// Verify exact parity with independent un-reused repomap + syntaxhealth calls.
-			refTags, refTree := repomap.TagsFromBytesWithGrammar(t.Context(), filename, src, refGrammar)
+			refTags, refTree := repomap.TagsFromBytesWithGrammar(t.Context(), filename, src, refGrammar, repomap.NavigationFacts)
 			if refTree != nil {
 				refTree.Release()
 			}

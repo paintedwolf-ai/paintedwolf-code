@@ -25,6 +25,9 @@ type DefinitionSpan struct {
 	StartCol  int
 	EndRow    int
 	EndCol    int
+	NameLine  int // 1-based start line of @name
+	FirstLine int // 1-based inclusive start line
+	LastLine  int // 1-based inclusive end line
 }
 
 // DefinitionSpans returns parser definition spans.
@@ -47,7 +50,7 @@ func DefinitionSpansWithTree(ctx context.Context, langName, filename string, src
 		return nil, "", false, nil, nil
 	}
 	language = entry.Name
-	parsed := defaultTaggerCache.tagWithOptions(ctx, *entry, src, true)
+	parsed := defaultTaggerCache.tagWithOptions(ctx, *entry, src, DefinitionFacts, true)
 	spans, err = parsed.definitions()
 	if err != nil {
 		if parsed.tree != nil {
@@ -68,7 +71,7 @@ func (parsed tagParseResult) definitions() ([]DefinitionSpan, error) {
 	if parsed.noTagger {
 		return nil, ErrDefinitionUnavailable
 	}
-	return definitionSpans(parsed.tags), nil
+	return parsed.facts.Definitions, nil
 }
 
 func detectLangEntry(langName, filename string) *grammars.LangEntry {

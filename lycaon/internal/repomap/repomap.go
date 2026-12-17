@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/tsparse"
@@ -144,68 +145,105 @@ type scannedFile struct {
 // taggerSlot caches one compiled, concurrency-safe tags query without
 // retaining source buffers or syntax trees between calls.
 type taggerSlot struct {
+	language *gotreesitter.Language
 	err      error
 	noTagger bool
 	query    *gotreesitter.Query
 }
 
+type taggerKey struct {
+	name, query string
+	language    *gotreesitter.Language
+}
+
 type taggerCache struct {
-	mu sync.RWMutex
-	by map[string]*taggerSlot
+	// Aggregate work by cache, never by input path or file identity.
+	compiled    atomic.Uint64
+	released    atomic.Uint64
+	transferred atomic.Uint64
+	mu          sync.RWMutex
+	by          map[taggerKey]*taggerSlot
 }
 
 var defaultTaggerCache = &taggerCache{}
 
 type tagParseResult struct {
-	tags     []gotreesitter.Tag
+	facts    TreeFacts
 	tree     *gotreesitter.Tree
 	noTagger bool
 	failure  *tsparse.Failure
 }
 
 func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []byte) tagParseResult {
-	return c.tagWithOptions(ctx, entry, src, false)
+	return c.tagWithOptions(ctx, entry, src, DefinitionFacts, false)
 }
 
-func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEntry, src []byte, retainTree bool) (result tagParseResult) {
+func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEntry, src []byte, scope FactScope, retainTree bool) (result tagParseResult) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			cause := fmt.Errorf("source analysis panic: %v", recovered)
-			result = tagParseResult{failure: &tsparse.Failure{Reason: "panic", Language: entry.Name, SourceBytes: len(src), Cause: cause, Detail: cause.Error()}}
+			result = tagParseResult{failure: analysisPanic(entry.Name, len(src), recovered)}
 		}
 	}()
-	if entry.Name == "markdown" {
-		return markdownTags(src)
-	}
-	slot := c.slot(entry)
-	if slot != nil && slot.err != nil {
-		return tagParseResult{failure: &tsparse.Failure{Reason: "tagger_configuration", Language: entry.Name, SourceBytes: len(src), Cause: slot.err, Detail: slot.err.Error()}}
-	}
-	if slot == nil || slot.noTagger || slot.query == nil {
-		return tagParseResult{noTagger: true}
-	}
-	raw, tree, err := tagWithRecover(slot.query, func() (*gotreesitter.Tree, error) {
-		return tsparse.Parse(ctx, entry.Language(), src, tsparse.Analysis)
-	}, retainTree)
-	if err != nil {
-		var failure *tsparse.Failure
-		errors.As(err, &failure)
-		if failure == nil {
-			failure = &tsparse.Failure{Reason: "parser_error", Cause: err, Detail: err.Error()}
-		}
-		failure.Language, failure.SourceBytes = entry.Name, len(src)
-		if failure.Cause != nil {
-			failure.Detail = failure.Cause.Error()
-		}
+	if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
 		return tagParseResult{failure: failure}
 	}
-	return tagParseResult{tags: raw, tree: tree}
+	if scope > NavigationFacts {
+		return tagParseResult{failure: &tsparse.Failure{Reason: "tagger_configuration", Language: entry.Name, SourceBytes: len(src), Detail: "unknown fact scope"}}
+	}
+	if entry.Name == "markdown" {
+		parsed := markdownTags(src, scope)
+		if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
+			return tagParseResult{failure: failure}
+		}
+		return parsed
+	}
+	slot := c.slot(entry)
+	if failure := slot.failure(entry.Name, len(src)); failure != nil {
+		return tagParseResult{failure: failure}
+	}
+	if slot.noTagger {
+		return tagParseResult{noTagger: true}
+	}
+	if group, _ := ctx.Value(analysisKey{}).(*analysisScope); !retainTree && group != nil {
+		var facts TreeFacts
+		err := group.borrow(ctx, entry, src, slot, scope, nil, func(_ *gotreesitter.Tree, f TreeFacts) error { facts = f; return nil })
+		if err == nil {
+			return tagParseResult{facts: facts}
+		}
+		if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
+			return tagParseResult{failure: failure}
+		}
+		return tagParseResult{failure: parseFailure(err, entry.Name, len(src))}
+	}
+	tree, err := tsparse.Parse(ctx, slot.language, src, tsparse.Analysis)
+	if err != nil {
+		return tagParseResult{failure: parseFailure(err, entry.Name, len(src))}
+	}
+	// Until successful transfer, this frame owns the parse even on panic.
+	defer func() {
+		if result.tree == nil {
+			tree.Release()
+			c.released.Add(1)
+		} else {
+			c.transferred.Add(1)
+		}
+	}()
+	facts, failure := slot.extract(ctx, entry.Name, tree, scope)
+	if failure != nil {
+		return tagParseResult{failure: failure}
+	}
+	result.facts = facts
+	if retainTree {
+		result.tree = tree
+	}
+	return result
 }
 
 func (c *taggerCache) slot(entry grammars.LangEntry) *taggerSlot {
+	key := taggerKey{entry.Name, entry.TagsQuery, entry.Language()}
 	c.mu.RLock()
 	if c.by != nil {
-		if s, ok := c.by[entry.Name]; ok {
+		if s, ok := c.by[key]; ok {
 			c.mu.RUnlock()
 			return s
 		}
@@ -215,25 +253,26 @@ func (c *taggerCache) slot(entry grammars.LangEntry) *taggerSlot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.by == nil {
-		c.by = make(map[string]*taggerSlot)
+		c.by = make(map[taggerKey]*taggerSlot)
 	}
-	if s, ok := c.by[entry.Name]; ok {
+	if s, ok := c.by[key]; ok {
 		return s
 	}
 	q := grammars.ResolveTagsQuery(entry)
 	if strings.TrimSpace(q) == "" {
-		s := &taggerSlot{noTagger: true}
-		c.by[entry.Name] = s
+		s := &taggerSlot{language: key.language, noTagger: true}
+		c.by[key] = s
 		return s
 	}
-	compiled, err := gotreesitter.NewQuery(q, entry.Language())
+	compiled, err := gotreesitter.NewQuery(q, key.language)
+	c.compiled.Add(1)
 	if err != nil {
-		s := &taggerSlot{err: err}
-		c.by[entry.Name] = s
+		s := &taggerSlot{language: key.language, err: err}
+		c.by[key] = s
 		return s
 	}
-	s := &taggerSlot{query: compiled}
-	c.by[entry.Name] = s
+	s := &taggerSlot{language: key.language, query: compiled}
+	c.by[key] = s
 	return s
 }
 
@@ -358,4 +397,15 @@ func readFileUnderRoot(root *os.Root, absRoot, path string) ([]byte, error) {
 		return nil, fmt.Errorf("repomap: path escapes root")
 	}
 	return root.ReadFile(rel)
+}
+
+func parseFailure(err error, name string, size int) *tsparse.Failure {
+	var failure *tsparse.Failure
+	if errors.As(err, &failure) {
+		// Every waiter owns its diagnostics, including shared parse failures.
+		owned := *failure
+		owned.Language, owned.SourceBytes = name, size
+		return &owned
+	}
+	return &tsparse.Failure{Reason: "parser_error", Language: name, SourceBytes: size, Cause: err, Detail: err.Error()}
 }

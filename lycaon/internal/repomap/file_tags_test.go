@@ -4,17 +4,12 @@ import (
 	"context"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/repomap"
 )
 
-func TestCSSSelectorTags(t *testing.T) {
+func TestNavigationTagsCSSSelectors(t *testing.T) {
 	src := []byte(":root {\n  --bg: #fff;\n}\nbody {\n  margin: 0;\n}\n#board {\n  display: grid;\n}\n.cell {\n  width: 48px;\n}\n.cell:hover,\n.cell:not(.occupied) {\n  background: #eee;\n}\nbutton[disabled] {\n  opacity: 0.5;\n}\n@keyframes pulse {\n  from { opacity: 1; }\n  to { opacity: 0.4; }\n}\n")
-	grammar := filekind.Detect(context.Background(), filekind.DetectReq{Filename: "style.css", HeadSample: src, Mode: filekind.DepthDeep}).Grammar
-	outcome, tree := repomap.TagsFromBytesWithGrammar(context.Background(), "style.css", src, grammar)
-	if tree != nil {
-		tree.Release()
-	}
+	outcome := repomap.NavigationTags(context.Background(), "style.css", src)
 	if outcome.Language != "css" {
 		t.Fatalf("language = %q, want css", outcome.Language)
 	}
