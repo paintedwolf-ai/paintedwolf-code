@@ -577,7 +577,7 @@ func TestSurveyForgetsVanishedPaths(t *testing.T) {
 func TestDeltaForgetsDroppedPaths(t *testing.T) {
 	store := openSnapshotStore(t)
 	root := t.TempDir()
-	coverRoot(t, root)
+	coverControlledRoots(t, store, root)
 	writeSource(t, root, "a.go", "package a\n")
 	writeSource(t, root, "gone/b.go", "package b\n")
 	request := Request{Roots: []Root{{Path: root}}}
