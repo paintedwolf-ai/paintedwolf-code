@@ -19,8 +19,13 @@ func Acquire(t testing.TB) {
 	t.Helper()
 	release := repochange.AcquireWatcherLifetime()
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		// t.Context is already canceled during cleanup; the test deadline bounds release.
+		ctx := context.Background()
+		if deadline, ok := testutil.WaitDeadline(t); ok {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, deadline)
+			defer cancel()
+		}
 		if err := release(ctx); err != nil {
 			t.Errorf("release repository-change fixture: %v", err)
 		}
@@ -30,10 +35,9 @@ func Acquire(t testing.TB) {
 // Suite acquires streams before TestMain runs and returns its final cleanup.
 func Suite() func() {
 	release := repochange.AcquireWatcherLifetime()
+	// The test binary's timeout bounds a release that never finishes.
 	return func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := release(ctx); err != nil {
+		if err := release(context.Background()); err != nil {
 			panic("release repository-change suite: " + err.Error())
 		}
 	}
