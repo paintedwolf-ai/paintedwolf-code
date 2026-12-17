@@ -200,6 +200,14 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			req.Equal[cols[col].Name] = vals[i]
 		}
 	}
+	// Table-valued arguments are text; any other value is a malformed argument.
+	for _, name := range t.rel.catalog.Arguments {
+		if v, ok := req.Equal[name]; ok {
+			if _, text := v.(string); !text {
+				return &recordrelations.FilterRequiredError{Relation: t.rel.catalog.Name, Column: name}
+			}
+		}
+	}
 	if idxNum == 1 {
 		pinned := map[int]bool{}
 		for name := range req.Equal {

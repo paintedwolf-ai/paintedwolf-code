@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -211,5 +212,23 @@ func TestArgumentsReachTheReaderAndTheRow(t *testing.T) {
 			t.Errorf("%s reader requests %v", rel.Name, req)
 		}
 		m.End()
+		// Each argument given a value that is not text is refused with that
+		// argument as the subject, before any reader runs.
+		for i, arg := range rel.Arguments {
+			for _, bad := range []string{"NULL", "7", "x'00'"} {
+				malformed := slices.Clone(values)
+				malformed[i] = bad
+				m.Begin(ctx)
+				_, err := drain(ctx, c, "SELECT * FROM "+string(rel.Name)+"("+strings.Join(malformed, ", ")+")")
+				var refused *recordrelations.FilterRequiredError
+				if err == nil || !errors.As(m.Failure(), &refused) || refused.Column != arg {
+					t.Errorf("%s(%s=%s): err %v failure %v", rel.Name, arg, bad, err, m.Failure())
+				}
+				m.End()
+			}
+		}
+		if len(rec.reqs[rel.Name]) != 1 {
+			t.Errorf("%s reader ran for a malformed argument", rel.Name)
+		}
 	}
 }
