@@ -254,9 +254,10 @@ func Activity(outcome api.ToolResultOutcome) *api.BackgroundProcessActivity {
 		return &api.BackgroundProcessActivity{State: api.CommandActivityStateCompleted, Outcome: "Completed"}
 	case api.ToolResultOutcomeRejected:
 		return &api.BackgroundProcessActivity{State: api.CommandActivityStateRefused, Outcome: "Refused"}
-	default:
-		return &api.BackgroundProcessActivity{State: api.CommandActivityStateFailed, Outcome: "Failed"}
+	case api.ToolResultOutcomeError:
 	}
+	// An undeclared outcome is never reported as a success or a refusal.
+	return &api.BackgroundProcessActivity{State: api.CommandActivityStateFailed, Outcome: "Failed"}
 }
 
 func (r *Registry) publishExit(ctx context.Context, sessionID string, c *call, outcome api.ToolResultOutcome) {
