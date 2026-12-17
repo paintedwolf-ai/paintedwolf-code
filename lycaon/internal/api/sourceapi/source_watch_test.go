@@ -79,9 +79,8 @@ func TestWatchStopDrainsInstallingWatchAndSealsRebind(t *testing.T) {
 	resolvedRoot, err := filepath.EvalSymlinks(root)
 	testutil.FailErr(t, "resolve root", err)
 	opening, openingReleased := make(chan struct{}), make(chan struct{})
-	var openingOnce, releaseOnce sync.Once
-	releaseOpening := func() { releaseOnce.Do(func() { close(openingReleased) }) }
-	t.Cleanup(releaseOpening)
+	var openingOnce, releaseOpeningOnce, releaseSeedOnce sync.Once
+	releaseOpening := func() { releaseOpeningOnce.Do(func() { close(openingReleased) }) }
 	t.Cleanup(sourcecatalog.Process().Trees.SetAttachments(func(_ context.Context, path string) (bool, error) {
 		if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved == resolvedRoot {
 			openingOnce.Do(func() { close(opening) })
@@ -100,6 +99,9 @@ func TestWatchStopDrainsInstallingWatchAndSealsRebind(t *testing.T) {
 			return sourcecatalog.Snapshot{}, ctx.Err()
 		}
 	})
+	releaseSeed := func() { releaseSeedOnce.Do(func() { close(release) }) }
+	// Runs before the fixture's drain, so a failed step cannot leave it parked.
+	t.Cleanup(func() { releaseOpening(); releaseSeed() })
 	p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, root)
 	testutil.FailErr(t, "create project", err)
 	done := make(chan struct{})
@@ -125,8 +127,11 @@ func TestWatchStopDrainsInstallingWatchAndSealsRebind(t *testing.T) {
 	if server.Watch.Wait(ctx) == nil {
 		t.Fatal("watch drain ignored active installation")
 	}
-	close(release)
+	releaseSeed()
 	<-done
+	if server.Watch.Wait(ctx) == nil {
+		t.Fatal("watch drain ignored the inventory pass it started")
+	}
 	releaseOpening()
 	testutil.FailErr(t, "drain watch installation", server.Watch.Wait(t.Context()))
 	epoch := server.Watch.Epoch()
