@@ -7,11 +7,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestSuspendedAndDeletedProjectsCannotRebindCopiedWatch(t *testing.T) {
+	repochangetest.Acquire(t)
 	server := newSourceHandlerFixture(t, func(d *Deps) { d.WatchNeedsSeed = func(string) bool { return false } })
 	p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, t.TempDir())
 	testutil.FailErr(t, "create watched project", err)

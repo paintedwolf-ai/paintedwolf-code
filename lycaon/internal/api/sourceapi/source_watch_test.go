@@ -3,6 +3,7 @@ package sourceapi
 import (
 	"context"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"sync"
 	"testing"
@@ -69,6 +70,7 @@ func TestObserveWorkspaceChangesRoutesNamedBatchesToPaths(t *testing.T) {
 }
 
 func TestWatchStopDrainsInstallingWatchAndSealsRebind(t *testing.T) {
+	repochangetest.Acquire(t)
 	entered, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	server := newSourceHandlerFixture(t, func(d *Deps) {
 		d.WatchNeedsSeed = func(string) bool { return true }
