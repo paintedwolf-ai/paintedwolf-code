@@ -32,7 +32,16 @@ type workflowFile struct {
 	Blueprint          *blueprintYAML                   `yaml:"blueprint"`
 	Presets            []manifestPresetYAML             `yaml:"presets"`
 	Injects            []anchor.WorkflowInject          `yaml:"injects"`
+	PlanMilestones     []planMilestoneYAML              `yaml:"plan_milestones,omitempty" extension_api:"1.2.0"`
 	WorkflowFormat     *int                             `yaml:"workflow_format,omitempty"`
+}
+
+type planMilestoneYAML struct {
+	ID          string `yaml:"id"`
+	Label       string `yaml:"label"`
+	SkippedBy   string `yaml:"skipped_by,omitempty"`
+	Next        string `yaml:"next"`
+	SkippedNext string `yaml:"skipped_next,omitempty"`
 }
 
 type agentYAML struct {

@@ -2,7 +2,9 @@ package extpacks
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
+	"strings"
 )
 
 // LoadedUnitIDs returns sorted ids present in the effective (loaded) set.
@@ -16,6 +18,24 @@ func (e *EffectiveCatalog) LoadedUnitIDs() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// ReaderTemplateIDs selects effective Markdown templates in catalog order.
+func (e *EffectiveCatalog) ReaderTemplateIDs() ([]string, error) {
+	var ids []string
+	for _, id := range e.LoadedUnitIDs() {
+		if !IsReaderTemplateUnit(id) || strings.HasPrefix(id, GateFeedbackUnitIDPrefix) {
+			continue
+		}
+		source, ok := e.UnitPath(id)
+		if !ok || source.Empty() {
+			return nil, fmt.Errorf("Reader unit %q has no winning source", id)
+		}
+		if filepath.Ext(source.String()) == ".md" {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
 }
 
 // UnitContent returns unit bytes and winner pack id when id is loaded.

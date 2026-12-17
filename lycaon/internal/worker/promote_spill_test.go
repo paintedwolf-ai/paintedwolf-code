@@ -1269,3 +1269,14 @@ func parsePromotePathsManifest(raw string) ([]worker.PromotePathManifestRow, err
 	}
 	return rows, nil
 }
+
+func TestOverlayProjectionRefusesUndeclaredEntryKinds(t *testing.T) {
+	for _, kind := range []string{"", "socket"} {
+		out := api.WorkerMergeResult{ResultHandle: "overlay-1", Mode: "preview", Paths: []string{"a", "b"}}
+		appendChangedEntry(&out, "a", workercompletion.ChangedEntryKindFile)
+		out.AddChangedEntry("b", kind, false)
+		if _, err := worker.ProjectOverlayToolResult(out); err == nil {
+			t.Fatalf("projected kind %q", kind)
+		}
+	}
+}

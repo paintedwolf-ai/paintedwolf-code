@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/readerfacts"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -279,12 +280,7 @@ func TestReaderBindingsClosedCatalogEnumerationAndReloadSnapshots(t *testing.T) 
 	extCatalog := *effV1
 	extCatalog.Revision = ""
 	extCatalog.Loaded = maps.Clone(effV1.Loaded)
-	extCatalog.Loaded["shared/partials/ext-diag-check.md"] = extpacks.UnitEffective{
-		ID:           "shared/partials/ext-diag-check.md",
-		Kind:         "shared",
-		WinnerPackID: "thirdparty/demo",
-		Content:      []byte("{% if profile_has_unknown_ext_tool %}x{% endif %}"),
-	}
+	extpackstest.AddMarkdown(&extCatalog, "thirdparty/demo", "shared/partials/ext-diag-check.md", "{% if profile_has_unknown_ext_tool %}x{% endif %}")
 	notes, err := prompts.CheckTemplateVocabulary(&extCatalog)
 	contractcheck.FailErr(t, "CheckTemplateVocabulary(thirdparty)", err)
 	if len(notes) != 1 || !strings.Contains(notes[0], "profile_has_unknown_ext_tool") {

@@ -2,6 +2,7 @@ package workercompletion
 
 import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -15,7 +16,7 @@ func currentValidationReceipts(proof WorkerCompletionProof) []WorkerInvocationRe
 			continue
 		}
 		if proof.Verification.Valid() && proof.Verification.Method == verification.Inspection {
-			if receipt.Tool == "complete_leg" {
+			if receipt.Tool == toolcontract.ToolCompleteLeg {
 				out = append(out, receipt)
 			}
 			continue

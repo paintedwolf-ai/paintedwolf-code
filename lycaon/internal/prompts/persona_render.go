@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"hash/fnv"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -217,6 +218,10 @@ func catalogCacheKey(eff *extpacks.EffectiveCatalog) string {
 		_, _ = h.Write([]byte(id))
 		_, _ = h.Write([]byte{0})
 		_, _ = h.Write([]byte(u.WinnerPackID))
+		_, _ = h.Write([]byte{0})
+		if path, ok := eff.UnitPath(id); ok {
+			_, _ = h.Write([]byte(filepath.Ext(path.String())))
+		}
 		_, _ = h.Write([]byte{0})
 		_, _ = h.Write(u.Content)
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -219,10 +220,6 @@ func cloneCatalogWithTemplate(base *extpacks.EffectiveCatalog, packID, unitID, c
 	cloned.Revision = base.Revision + "-tpl-" + unitID + "-" + packID
 	cloned.Loaded = make(map[string]extpacks.UnitEffective, len(base.Loaded)+1)
 	maps.Copy(cloned.Loaded, base.Loaded)
-	cloned.Loaded[unitID] = extpacks.UnitEffective{
-		ID:           unitID,
-		WinnerPackID: packID,
-		Content:      []byte(content),
-	}
+	extpackstest.AddMarkdown(&cloned, packID, unitID, content)
 	return &cloned
 }

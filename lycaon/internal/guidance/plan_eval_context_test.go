@@ -49,51 +49,66 @@ const planWithReviewDepth = planWithApproach + `
 dual
 `
 
-func TestComputePlanProgress_Phases1To6(t *testing.T) {
-	t.Parallel()
+// shippedPlanMilestones is the declaration of the current shipped plan workflow.
+func shippedPlanMilestones(t *testing.T) guidance.PlanMilestones {
+	t.Helper()
+	reg, err := workflowdef.RegistryFromDirs("")
+	testutil.FailErr(t, "workflowdef.RegistryFromDirs failed", err)
+	for _, m := range reg.List() {
+		if m.ID == "plan" && !m.Retired {
+			return m.PlanMilestones
+		}
+	}
+	t.Fatal("shipped plan workflow not found")
+	return nil
+}
+
+func TestComputePlanProgress_Phases(t *testing.T) {
+	milestones := shippedPlanMilestones(t)
+	researchSkipped := milestones.SkippedPhases(map[string]any{"phase_skipped": map[string]any{"research": true}})
+	allSkipped := milestones.SkippedPhases(map[string]any{"phase_skipped": map[string]any{"research": true, "review": true}})
 	cases := []struct {
 		name      string
 		markdown  string
-		flags     guidance.PlanEvalFlags
+		skipped   guidance.SkippedPhases
 		snap      guidance.DispatchSnapshot
 		wantPhase int
-		wantName  string
 	}{
-		{"empty markdown phase 1", "", guidance.PlanEvalFlags{}, guidance.DispatchSnapshot{}, 1, guidance.PlanPhaseNames()[1]},
-		{"scope missing phase 0", planPhase0Missing, guidance.PlanEvalFlags{}, guidance.DispatchSnapshot{}, 0, guidance.PlanPhaseNames()[0]},
-		{"stub valid scope phase 2 research gate", planWithApproach, guidance.PlanEvalFlags{}, guidance.DispatchSnapshot{}, 2, guidance.PlanPhaseNames()[2]},
-		{"research skipped advances past 2", planWithApproach, guidance.PlanEvalFlags{ResearchSkipped: true}, guidance.DispatchSnapshot{}, 4, guidance.PlanPhaseNames()[4]},
-		{"research dispatched closes phase 2", planWithApproach, guidance.PlanEvalFlags{}, guidance.DispatchSnapshot{ResearchDispatches: 1}, 4, guidance.PlanPhaseNames()[4]},
-		{"incomplete stub stays phase 1", planWithScopeBreaking, guidance.PlanEvalFlags{ResearchSkipped: true}, guidance.DispatchSnapshot{}, 1, guidance.PlanPhaseNames()[1]},
-		{"approach present phase 4", planWithApproach, guidance.PlanEvalFlags{ResearchSkipped: true}, guidance.DispatchSnapshot{}, 4, guidance.PlanPhaseNames()[4]},
-		{"review depth present phase 5", planWithReviewDepth, guidance.PlanEvalFlags{ResearchSkipped: true}, guidance.DispatchSnapshot{}, 5, guidance.PlanPhaseNames()[5]},
-		{"critics satisfied phase 6", planWithReviewDepth, guidance.PlanEvalFlags{ResearchSkipped: true}, guidance.DispatchSnapshot{CriticDispatches: 2}, 6, guidance.PlanPhaseNames()[6]},
-		{"critics skipped phase 6", planWithReviewDepth, guidance.PlanEvalFlags{ResearchSkipped: true, ReviewSkipped: true}, guidance.DispatchSnapshot{}, 6, guidance.PlanPhaseNames()[6]},
+		{"scope missing phase 0", planPhase0Missing, nil, guidance.DispatchSnapshot{}, 0},
+		{"stub valid scope phase 2 research gate", planWithApproach, nil, guidance.DispatchSnapshot{}, 2},
+		{"research skipped advances past 2", planWithApproach, researchSkipped, guidance.DispatchSnapshot{}, 4},
+		{"research dispatched closes phase 2", planWithApproach, nil, guidance.DispatchSnapshot{ResearchDispatches: 1}, 4},
+		{"incomplete stub stays phase 1", planWithScopeBreaking, researchSkipped, guidance.DispatchSnapshot{}, 1},
+		{"approach present phase 4", planWithApproach, researchSkipped, guidance.DispatchSnapshot{}, 4},
+		{"review depth present phase 5", planWithReviewDepth, researchSkipped, guidance.DispatchSnapshot{}, 5},
+		{"critics satisfied phase 6", planWithReviewDepth, researchSkipped, guidance.DispatchSnapshot{CriticDispatches: 2}, 6},
+		{"critics skipped phase 6", planWithReviewDepth, allSkipped, guidance.DispatchSnapshot{}, 6},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got := guidance.ComputePlanProgress(tc.markdown, tc.flags, tc.snap)
+			got, err := guidance.ComputePlanProgress(milestones, tc.markdown, tc.skipped, tc.snap)
+			testutil.FailErr(t, "ComputePlanProgress", err)
 			if got.PhaseInferred != tc.wantPhase {
 				t.Fatalf("phase = %d want %d checklist:\n%s", got.PhaseInferred, tc.wantPhase, got.ProgressChecklist)
 			}
-			if got.PhaseInferredName != tc.wantName {
-				t.Fatalf("name = %q want %q", got.PhaseInferredName, tc.wantName)
+			if got.PhaseInferredName != milestones[tc.wantPhase].Label {
+				t.Fatalf("name = %q want %q", got.PhaseInferredName, milestones[tc.wantPhase].Label)
 			}
-			if got.ChecklistHash == "" {
-				t.Fatal("expected non-empty checklist_hash")
+			if got.ChecklistHash == "" || strings.Count(got.ProgressChecklist, "\n")+1 != len(milestones) {
+				t.Fatalf("checklist does not list every declared milestone:\n%s", got.ProgressChecklist)
 			}
-			if strings.TrimSpace(got.ProgressChecklist) == "" {
-				t.Fatal("expected progress_checklist")
+			if got.NextAction == "" || strings.Contains(got.NextAction, "{{") {
+				t.Fatalf("next action was not rendered from declared copy: %q", got.NextAction)
 			}
 		})
 	}
 }
 
 func TestComputePlanProgress_FromVars(t *testing.T) {
-	t.Parallel()
+	milestones := shippedPlanMilestones(t)
 	vars := map[string]any{"phase_skipped": map[string]any{"research": true}}
-	progress := guidance.ComputePlanProgress(planWithApproach, guidance.PlanEvalFlagsFromVars(vars), guidance.DispatchFromVars(vars))
+	progress, err := guidance.ComputePlanProgress(milestones, planWithApproach, milestones.SkippedPhases(vars), guidance.DispatchFromVars(vars))
+	testutil.FailErr(t, "ComputePlanProgress", err)
 	if progress.PhaseInferred != 4 {
 		t.Fatalf("phase = %d want 4 (review depth missing)", progress.PhaseInferred)
 	}
@@ -102,44 +117,32 @@ func TestComputePlanProgress_FromVars(t *testing.T) {
 	}
 }
 
-func TestPlanEvalFlagsFromVars_SkipPhases(t *testing.T) {
-	t.Parallel()
-	vars := map[string]any{"phase_skipped": map[string]any{"review": true}}
-	flags := guidance.PlanEvalFlagsFromVars(vars)
-	if !flags.ReviewSkipped {
-		t.Fatal("expected review skipped")
-	}
-}
-
-// Every milestone completed by a phase skip names a phase of the shipped plan
-// workflow, and its marker completes exactly the milestones that declare it.
-func TestPlanMilestoneSkipsFollowPlanWorkflowPhases(t *testing.T) {
-	reg, err := workflowdef.RegistryFromDirs("")
-	testutil.FailErr(t, "workflowdef.RegistryFromDirs failed", err)
-	var plan workflowdef.Manifest
-	for _, m := range reg.All() {
-		if m.ID == "plan" {
-			plan = m
-		}
-	}
-	skippers := guidance.PlanMilestoneSkippers()
-	for _, phase := range skippers {
-		if phase == "" {
+// A declared skip phase's marker checks off exactly the milestones that name it.
+func TestPlanSkipMarkersCheckOffTheirDeclaredMilestones(t *testing.T) {
+	milestones := shippedPlanMilestones(t)
+	for _, m := range milestones {
+		if m.SkippedBy == "" {
 			continue
 		}
-		if _, ok := plan.PhaseByID(phase); !ok {
-			t.Fatalf("milestone skip phase %q is not a plan workflow phase", phase)
-		}
-		vars := map[string]any{"phase_skipped": map[string]any{phase: true}}
-		progress := guidance.ComputePlanProgress("", guidance.PlanEvalFlagsFromVars(vars), guidance.DispatchSnapshot{})
+		vars := map[string]any{"phase_skipped": map[string]any{m.SkippedBy: true}}
+		progress, err := guidance.ComputePlanProgress(milestones, planPhase0Missing, milestones.SkippedPhases(vars), guidance.DispatchSnapshot{})
+		testutil.FailErr(t, "ComputePlanProgress", err)
 		var want []string
-		for i, skipper := range skippers {
-			if skipper == phase {
+		for i, other := range milestones {
+			if other.SkippedBy == m.SkippedBy {
 				want = append(want, strconv.Itoa(i))
 			}
 		}
 		if !slices.Equal(progress.SkippedPhases, want) {
-			t.Fatalf("skipping %s: skipped milestones = %v want %v", phase, progress.SkippedPhases, want)
+			t.Fatalf("skipping %s: skipped milestones = %v want %v", m.SkippedBy, progress.SkippedPhases, want)
 		}
+	}
+}
+
+func TestComputePlanProgressWithoutDeclarationIsEmpty(t *testing.T) {
+	progress, err := guidance.ComputePlanProgress(nil, planWithReviewDepth, nil, guidance.DispatchSnapshot{})
+	testutil.FailErr(t, "ComputePlanProgress", err)
+	if progress.ChecklistHash != "" || progress.NextAction != "" {
+		t.Fatalf("undeclared workflow reported plan progress: %+v", progress)
 	}
 }

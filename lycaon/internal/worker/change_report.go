@@ -59,12 +59,15 @@ func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeRepo
 	} else {
 		suggested = task.Files
 	}
-	proof := workercompletion.BuildWorkerCompletionProofWithEntries(
+	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(
 		childMessages,
 		entries,
 		suggested,
 		workercompletion.SourceRevision{Revision: revision, RootDigest: rootDigest},
 	)
+	if summaryErr != nil {
+		inspectErr = summaryErr
+	}
 	var changed *api.ChangedPathSummary
 	if proof.Changed != nil && !proof.Changed.Empty() {
 		changed = proof.Changed.Clone()

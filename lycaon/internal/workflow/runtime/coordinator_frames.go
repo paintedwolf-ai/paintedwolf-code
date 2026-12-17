@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -148,6 +149,7 @@ func (l *CoordinatorFrames) BuildCoordinatorTurnFrame(
 		RunContext:           out,
 		Runtime:              runtime,
 		ManifestRules:        append([]string(nil), manifest.Rules...),
+		PlanMilestones:       slices.Clone(manifest.PlanMilestones),
 		ScaffoldVars:         runstate.CloneVars(vars),
 		EvidenceRequirements: workflowdef.PhaseEvidenceRequirements(manifest, active.CurrentPhase),
 	}, nil

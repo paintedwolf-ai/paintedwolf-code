@@ -3,6 +3,7 @@ package toolpolicy
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,6 +22,8 @@ type WorkflowSnapshot struct {
 	BlueprintPath      string
 	PlanContent        string
 	Vars               map[string]any
+	// PlanMilestones is the run manifest's plan progress declaration.
+	PlanMilestones guidance.PlanMilestones
 }
 
 // WorkflowSource distinguishes an absent run from unavailable workflow state.

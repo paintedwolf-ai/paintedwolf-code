@@ -42,6 +42,35 @@ injects:
     effect: inform
     render: coordinator-plan-critique
     tier: workflow
+# Spec posture plan progress. The host completes each milestone id from the
+# plan text and dispatch counts; a phase_skipped marker on skipped_by checks it off.
+plan_milestones:
+  - id: infer
+    label: Infer
+    next: "Write the bound blueprint: {{ required_stub_labels }}"
+  - id: stub
+    label: Research depth (stub plan file)
+    next: "write the linked blueprint: {{ required_stub_labels }}"
+  - id: research
+    label: Research tasks
+    skipped_by: research
+    next: Task(repo-researcher) or path-explorer for research before expand
+    skipped_next: Research phase skipped — advance per tier path
+  - id: expand
+    label: Expand plan
+    next: "stub already includes ## Approach — continue to review depth / critics"
+  - id: review_depth
+    label: Review depth
+    skipped_by: review
+    next: "add ## Plan review depth to the plan file"
+  - id: critics
+    label: Critics
+    skipped_by: review
+    next: Task(plan-reviewer) and plan-reviewer-alt for dual critic evidence
+    skipped_next: Critics phase skipped — advance per tier path
+  - id: handoff
+    label: Handoff -> implement
+    next: Complete critics and obtain plan approval before handoff_implement
 phases:
   - id: research
     role: draft

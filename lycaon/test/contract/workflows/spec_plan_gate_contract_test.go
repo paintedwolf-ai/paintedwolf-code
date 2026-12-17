@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/rules/rulestest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -78,10 +79,25 @@ func TestSpecPlanGateRejectCodesSubset(t *testing.T) {
 	}
 }
 
+// shippedPlanMilestones is the declaration of the current shipped plan workflow.
+func shippedPlanMilestones(t *testing.T) guidance.PlanMilestones {
+	t.Helper()
+	reg, err := workflowdef.RegistryFromDirs("")
+	contractcheck.FailErr(t, "workflowdef.RegistryFromDirs failed", err)
+	for _, m := range reg.List() {
+		if m.ID == "plan" && !m.Retired {
+			return m.PlanMilestones
+		}
+	}
+	t.Fatal("shipped plan workflow not found")
+	return nil
+}
+
 func TestSpecDelegateDenyCarriesPlanProgress(t *testing.T) {
 	engine := rulestest.BundledEngine(t, ruleConditionRegistry(t))
 	plan := "---\nresearch_depth: none\n---\n## Goal\n\nx\n\n## Assumptions\n\nx\n"
-	progress := guidance.ComputePlanProgress(plan, guidance.PlanEvalFlags{}, guidance.DispatchSnapshot{})
+	progress, err := guidance.ComputePlanProgress(shippedPlanMilestones(t), plan, nil, guidance.DispatchSnapshot{})
+	contractcheck.FailErr(t, "guidance.ComputePlanProgress failed", err)
 	out, err := engine.Evaluate(context.Background(), rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "plan_from_blueprint", PlanContent: plan}, PlanProgress: progress})
 	contractcheck.FailErr(t, "engine.Evaluate failed", err)
 	if out.Allowed || out.Code != policycode.SpecPostureDelegationForbidden {

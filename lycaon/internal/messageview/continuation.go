@@ -19,9 +19,25 @@ const MaxCompactionRevisionLag int64 = 4096
 // MaxCompactionRows bounds persisted projections independently of transcript length.
 const MaxCompactionRows = 4096
 
-// ContinuationLevelReferences is the continuation level that keeps only
-// references to earlier rows.
-const ContinuationLevelReferences = "references"
+// Continuation levels, from the most to the least detail. The references
+// level keeps only references to earlier rows.
+const (
+	ContinuationLevelDetailed   = "detailed"
+	ContinuationLevelCompact    = "compact"
+	ContinuationLevelReferences = "references"
+)
+
+// ContinuationLevels lists every level in render preference order.
+func ContinuationLevels() []string {
+	return []string{ContinuationLevelDetailed, ContinuationLevelCompact, ContinuationLevelReferences}
+}
+
+// Continuation reasons. References-only records a continuation without a
+// usable summary.
+const (
+	ContinuationReasonSummarized     = "summarized"
+	ContinuationReasonReferencesOnly = "references_only"
+)
 
 // ContinuationSourceReference marks a continuation source kept as a reference.
 const ContinuationSourceReference = "reference"

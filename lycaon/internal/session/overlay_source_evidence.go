@@ -28,7 +28,7 @@ func OverlaySourceProofWithWorkspaces(
 	if err != nil {
 		return workercompletion.WorkerCompletionProof{}, err
 	}
-	return OverlaySourceProofForEntries(workspaces, task, entries, childMessages, runs, declaredCommand, current), nil
+	return OverlaySourceProofForEntries(workspaces, task, entries, childMessages, runs, declaredCommand, current)
 }
 
 // OverlaySourceProofForEntries assesses the same inspected changes as the merge preview.
@@ -40,12 +40,16 @@ func OverlaySourceProofForEntries(
 	runs []workercompletion.WorkerInvocationReceipt,
 	declaredCommand string,
 	current workercompletion.SourceRevision,
-) workercompletion.WorkerCompletionProof {
+) (workercompletion.WorkerCompletionProof, error) {
 	suggested := task.EffectiveScope().Paths
 	if len(suggested) == 0 {
 		suggested = task.Files
 	}
-	proof := workercompletion.BuildWorkerCompletionProofWithEntries(childMessages, entries, suggested, current).WithSourceRuns(runs)
+	proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(childMessages, entries, suggested, current)
+	if err != nil {
+		return workercompletion.WorkerCompletionProof{}, err
+	}
+	proof = proof.WithSourceRuns(runs)
 	declaredCommand = strings.TrimSpace(declaredCommand)
 	proof.DeclaredCommand = &declaredCommand
 	if workspaces != nil {
@@ -61,7 +65,7 @@ func OverlaySourceProofForEntries(
 			})
 		}
 	}
-	return proof
+	return proof, nil
 }
 
 // OverlaySourceProofForWorkspaces returns a SourceProof function bound to the scoped workspaces service.

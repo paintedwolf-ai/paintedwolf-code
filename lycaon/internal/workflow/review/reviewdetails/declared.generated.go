@@ -2,17 +2,19 @@
 
 package reviewdetails
 
-var declaredFactTypes = map[string]string{
-	"paintedwolf.review_reason":            "string",
-	"paintedwolf.review_expected_call":     "string",
-	"paintedwolf.review_unknown_groups":    "list<string>",
-	"paintedwolf.review_scan_id_groups":    "list<string>",
-	"paintedwolf.review_empty_set_asides":  "list<string>",
-	"paintedwolf.review_missing_reviewers": "list<string>",
-	"paintedwolf.review_uncited_reviewers": "list<string>",
-	"paintedwolf.review_ungrounded_sample": "list<string>",
-	"paintedwolf.review_observed_handles":  "list<string>",
-	"paintedwolf.review_attempt":           "int",
-	"paintedwolf.review_iteration_cap":     "int",
-	"paintedwolf.review_terminal_value":    "string",
+import "github.com/lycaon/lycaon/internal/oarcore"
+
+var declaredFactTypes = map[string]oarcore.FactType{
+	"paintedwolf.review_reason":            oarcore.TypeString,
+	"paintedwolf.review_expected_call":     oarcore.TypeString,
+	"paintedwolf.review_unknown_groups":    oarcore.TypeListString,
+	"paintedwolf.review_scan_id_groups":    oarcore.TypeListString,
+	"paintedwolf.review_empty_set_asides":  oarcore.TypeListString,
+	"paintedwolf.review_missing_reviewers": oarcore.TypeListString,
+	"paintedwolf.review_uncited_reviewers": oarcore.TypeListString,
+	"paintedwolf.review_ungrounded_sample": oarcore.TypeListString,
+	"paintedwolf.review_observed_handles":  oarcore.TypeListString,
+	"paintedwolf.review_attempt":           oarcore.TypeInt,
+	"paintedwolf.review_iteration_cap":     oarcore.TypeInt,
+	"paintedwolf.review_terminal_value":    oarcore.TypeString,
 }

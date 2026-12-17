@@ -52,42 +52,6 @@ const (
 	QuotaCloudflareUsage QuotaSource = "cloudflare_usage"
 )
 
-// ModelIDNamespace names the declared prefix form a provider kind prepends to
-// model IDs, stripped before catalog rule lookup.
-type ModelIDNamespace string
-
-const (
-	// ModelIDNamespaceNone means model IDs carry no provider namespace prefix.
-	ModelIDNamespaceNone ModelIDNamespace = ""
-	// ModelIDNamespaceFireworksAccount strips accounts/<account>/models/<model>
-	// and accounts/<account>/routers/<model>.
-	ModelIDNamespaceFireworksAccount ModelIDNamespace = "fireworks_account"
-	// ModelIDNamespaceCloudflareScoped strips @cf/<vendor>/<model> and @hf/<vendor>/<model>.
-	ModelIDNamespaceCloudflareScoped ModelIDNamespace = "cloudflare_scoped"
-	// ModelIDNamespaceVendorSlash strips <vendor>/<model>.
-	ModelIDNamespaceVendorSlash ModelIDNamespace = "vendor_slash"
-	// ModelIDNamespaceBedrockProfile strips optional <geo>.<vendor>.<model> and <vendor>.<model>.
-	ModelIDNamespaceBedrockProfile ModelIDNamespace = "bedrock_profile"
-)
-
-// ParseModelIDNamespace parses a declared model_id_namespace value.
-func ParseModelIDNamespace(raw string) (ModelIDNamespace, bool) {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", "none":
-		return ModelIDNamespaceNone, true
-	case string(ModelIDNamespaceFireworksAccount):
-		return ModelIDNamespaceFireworksAccount, true
-	case string(ModelIDNamespaceCloudflareScoped):
-		return ModelIDNamespaceCloudflareScoped, true
-	case string(ModelIDNamespaceVendorSlash):
-		return ModelIDNamespaceVendorSlash, true
-	case string(ModelIDNamespaceBedrockProfile):
-		return ModelIDNamespaceBedrockProfile, true
-	default:
-		return "", false
-	}
-}
-
 // Kind is one provider kind's declared behaviour.
 type Kind struct {
 	Name                        string                  `yaml:"-"`
@@ -107,6 +71,8 @@ type Kind struct {
 	PricingDialects             []string                `yaml:"pricing_dialects"`
 	RateKind                    string                  `yaml:"rate_kind"`
 	RateIDPrefixes              []string                `yaml:"rate_id_prefixes"`
+	ProfileResolutionPrefixes   []string                `yaml:"profile_resolution_prefixes"`
+	ProfileVendorPrefixes       []string                `yaml:"profile_vendor_prefixes"`
 	RateIDPublisherSegment      bool                    `yaml:"rate_id_publisher_segment"`
 }
 
@@ -144,8 +110,9 @@ func (k Kind) ChatBase(configured string) string {
 
 // Catalog is the loaded kind set.
 type Catalog struct {
-	kinds map[string]Kind
-	names []string
+	kinds            map[string]Kind
+	names            []string
+	profileNamespace ModelIDNamespace
 }
 
 type document struct {
@@ -196,6 +163,9 @@ func Parse(records map[string]Kind) (*Catalog, error) {
 		if err := k.normalize(); err != nil {
 			return nil, fmt.Errorf("provider kind %q: %w", name, err)
 		}
+		if err := c.registerProfile(&k); err != nil {
+			return nil, fmt.Errorf("provider kind %q: %w", name, err)
+		}
 		c.kinds[name] = k
 		c.names = append(c.names, name)
 	}
@@ -242,7 +212,7 @@ func (k *Kind) normalize() error {
 	if !slices.Contains(api.AllProviderPickerGroupValues(), k.PickerGroup) {
 		return fmt.Errorf("picker_group %q is not a ProviderPickerGroup value", k.PickerGroup)
 	}
-	ns, ok := ParseModelIDNamespace(string(k.ModelIDNamespace))
+	ns, ok := parseNamespaceName(k.ModelIDNamespace.name)
 	if !ok {
 		return fmt.Errorf("unknown model_id_namespace %q", k.ModelIDNamespace)
 	}

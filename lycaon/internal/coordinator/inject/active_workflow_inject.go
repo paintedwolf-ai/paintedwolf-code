@@ -20,6 +20,7 @@ type CoordinatorTurnFrame struct {
 	Runtime          WorkflowRuntimeSnapshot
 	// These fields are the turn's policy snapshot.
 	ManifestRules    []string
+	PlanMilestones   guidance.PlanMilestones
 	ScaffoldVars     map[string]any
 	PostureRules     []string
 	ProjectRootCount int

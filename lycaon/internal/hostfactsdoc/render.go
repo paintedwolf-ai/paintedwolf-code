@@ -317,8 +317,8 @@ func writeReaderFamiliesSection(
 	resolver *SymbolResolver,
 ) error {
 	b.WriteString("## Reader fact families\n\n")
-	b.WriteString("| Pattern | Representation | Domain | Member type | Source | Roles | Capture & absence | Shipped consumers |\n")
-	b.WriteString("|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("| Pattern | Representation | Domain | Member type | States | Source | Roles | Capture & absence | Shipped consumers |\n")
+	b.WriteString("|---|---|---|---|---|---|---|---|---|\n")
 	for _, fam := range families {
 		rep := "flat"
 		if fam.Nested {
@@ -331,8 +331,8 @@ func writeReaderFamiliesSection(
 			return fmt.Errorf("reader family %s: %w", fam.Pattern, err)
 		}
 		consCol := formatReaderConsumers(consumers.ConsumersForFamily(fam.Pattern))
-		fmt.Fprintf(b, "| `%s` | %s | %s | `%s` | %s | %s | %s | %s |\n",
-			escapeCell(fam.Pattern), rep, domainLink, escapeCell(fam.Type),
+		fmt.Fprintf(b, "| `%s` | %s | %s | `%s` | %s | %s | %s | %s | %s |\n",
+			escapeCell(fam.Pattern), rep, domainLink, escapeCell(fam.Type), escapeCell(fam.States),
 			source, roles, captureCol, consCol)
 	}
 	b.WriteString("\n")
@@ -348,8 +348,8 @@ func writeReaderScalarsSection(
 	resolver *SymbolResolver,
 ) error {
 	b.WriteString("## Reader scalar facts\n\n")
-	b.WriteString("| Public name | Type | Source | Roles | Capture & absence | Shipped consumers |\n")
-	b.WriteString("|---|---|---|---|---|---|\n")
+	b.WriteString("| Public name | Type | States | Source | Roles | Capture & absence | Shipped consumers |\n")
+	b.WriteString("|---|---|---|---|---|---|---|\n")
 	for _, name := range names {
 		spec := vocab.Scalars[name]
 		regs := bindings.ScalarBindings(name)
@@ -358,8 +358,8 @@ func writeReaderScalarsSection(
 			return fmt.Errorf("reader scalar %s: %w", name, err)
 		}
 		consCol := formatReaderConsumers(consumers.ConsumersForScalar(name))
-		fmt.Fprintf(b, "| `%s` | `%s` | %s | %s | %s | %s |\n",
-			escapeCell(name), escapeCell(spec.Type),
+		fmt.Fprintf(b, "| `%s` | `%s` | %s | %s | %s | %s | %s |\n",
+			escapeCell(name), escapeCell(spec.Type), escapeCell(spec.States),
 			source, roles, captureCol, consCol)
 	}
 	b.WriteString("\n")
@@ -376,11 +376,7 @@ func formatReaderBindings(regs []prompts.ReaderBindingRegistration, resolver *Sy
 		if err != nil {
 			return "", "", "", err
 		}
-		srcText := fmt.Sprintf("`%s` (`%s`, `%s`)", resolved.Symbol, resolved.RepoPath, reg.Source.Kind)
-		if desc := strings.TrimSpace(reg.Source.Description); desc != "" {
-			srcText += " — " + escapeCell(desc)
-		}
-		sources = append(sources, srcText)
+		sources = append(sources, fmt.Sprintf("`%s` (`%s`, `%s`)", resolved.Symbol, resolved.RepoPath, reg.Source.Kind))
 		if reg.Applicability.AllRoles {
 			roleList = append(roleList, "all roles")
 		} else {

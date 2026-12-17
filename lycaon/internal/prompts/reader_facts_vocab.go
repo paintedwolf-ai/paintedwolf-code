@@ -535,19 +535,14 @@ func checkTemplateVocabularyUncached(eff *extpacks.EffectiveCatalog) ([]string, 
 		return nil
 	}
 
-	for _, id := range eff.LoadedUnitIDs() {
-		u, ok := eff.Loaded[id]
-		if !ok {
-			continue
-		}
-		if !extpacks.IsReaderTemplateUnit(id) {
-			continue
-		}
-		if path, ok := eff.UnitPath(id); ok && !strings.HasSuffix(path.String(), ".md") {
-			continue
-		}
+	ids, err := eff.ReaderTemplateIDs()
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		u := eff.Loaded[id]
 		stock := eff.StockAuthority(u.WinnerPackID)
-		if err := checkSource(id, u.WinnerPackID, string(promptunit.Body(u.Content)), stock); err != nil {
+		if err := checkSource(id, u.WinnerPackID, string(templateBody(id, u.Content)), stock); err != nil {
 			return nil, err
 		}
 	}
@@ -616,7 +611,7 @@ func checkCapturedOverlayTemplates(eff *extpacks.EffectiveCatalog, captured map[
 			continue
 		}
 		body := captured[ref]
-		if strings.HasPrefix(ref, "units/") || strings.HasPrefix(ref, "shared/units/") {
+		if strings.HasPrefix(ref, promptunit.RefPrefix) || strings.HasPrefix(ref, promptunit.UnitIDPrefix) {
 			body = promptunit.Body(body)
 		}
 		varRefs := pongoplain.VariableReferences(string(body))

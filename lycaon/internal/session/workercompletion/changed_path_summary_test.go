@@ -21,6 +21,15 @@ const (
 	fixedKickChangedOverhead   = 256  // backticks, commas, " and N more"
 )
 
+func summarizeChanged(t testing.TB, entries []workercompletion.ChangedEntry, suggested []string) api.ChangedPathSummary {
+	t.Helper()
+	s, err := workercompletion.SummarizeChangedEntries(entries, suggested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
 func assertSummaryInvariants(t *testing.T, s api.ChangedPathSummary, inputPaths map[string]struct{}) []byte {
 	t.Helper()
 	raw, err := json.Marshal(s)
@@ -157,7 +166,7 @@ func TestSummarizeChangedEntries_I1_ByteCeilingProperty(t *testing.T) {
 			if len(entries) > 0 {
 				suggested = []string{entries[len(entries)-1].Path}
 			}
-			summary := workercompletion.SummarizeChangedEntries(entries, suggested)
+			summary := summarizeChanged(t, entries, suggested)
 			assertSummaryInvariants(t, summary, inputSet)
 
 			// Verify envelope proof_json byte ceiling.
@@ -250,8 +259,8 @@ func TestSummarizeChangedEntries_I2_ConsistentRenamingAndTies(t *testing.T) {
 		renamedSuggested[i] = renamePath(s)
 	}
 
-	orig := workercompletion.SummarizeChangedEntries(entries, suggested)
-	renamed := workercompletion.SummarizeChangedEntries(renamedEntries, renamedSuggested)
+	orig := summarizeChanged(t, entries, suggested)
+	renamed := summarizeChanged(t, renamedEntries, renamedSuggested)
 
 	if orig.Files != renamed.Files || orig.Deleted != renamed.Deleted || orig.Directories != renamed.Directories ||
 		orig.GroupsOmitted != renamed.GroupsOmitted || orig.GroupsOmittedFiles != renamed.GroupsOmittedFiles ||
@@ -313,8 +322,8 @@ func TestSummarizeChangedEntries_I2_EscapingCostChangingRenames(t *testing.T) {
 		}
 	}
 
-	sPlain := workercompletion.SummarizeChangedEntries(plain, nil)
-	sEscaped := workercompletion.SummarizeChangedEntries(escaped, nil)
+	sPlain := summarizeChanged(t, plain, nil)
+	sEscaped := summarizeChanged(t, escaped, nil)
 
 	assertSummaryInvariants(t, sPlain, nil)
 	assertSummaryInvariants(t, sEscaped, nil)
@@ -335,7 +344,7 @@ func TestSummarizeChangedEntries_I3_ThirteenFoldersUnderTwelveGroupCap(t *testin
 			Kind: workercompletion.ChangedEntryKindFile,
 		}
 	}
-	s := workercompletion.SummarizeChangedEntries(entries, nil)
+	s := summarizeChanged(t, entries, nil)
 	assertSummaryInvariants(t, s, nil)
 	if s.Files != 13 || len(s.Groups) != 12 || s.GroupsOmitted != 1 || s.GroupsOmittedFiles != 1 {
 		t.Fatalf("13 folders summary = %+v, want Files=13 len(Groups)=12 GroupsOmitted=1 GroupsOmittedFiles=1", s)
@@ -343,10 +352,10 @@ func TestSummarizeChangedEntries_I3_ThirteenFoldersUnderTwelveGroupCap(t *testin
 }
 
 func TestSummarizeChangedEntries_KindsAndDescendantDirectories(t *testing.T) {
-	dirSummary := workercompletion.SummarizeChangedEntries([]workercompletion.ChangedEntry{
+	dirSummary := summarizeChanged(t, []workercompletion.ChangedEntry{
 		{Path: "d", Kind: workercompletion.ChangedEntryKindDirectory},
 	}, nil)
-	fileSummary := workercompletion.SummarizeChangedEntries([]workercompletion.ChangedEntry{
+	fileSummary := summarizeChanged(t, []workercompletion.ChangedEntry{
 		{Path: "d", Kind: workercompletion.ChangedEntryKindFile},
 	}, nil)
 	if reflect.DeepEqual(dirSummary, fileSummary) {
@@ -359,7 +368,7 @@ func TestSummarizeChangedEntries_KindsAndDescendantDirectories(t *testing.T) {
 		t.Fatalf("file 'd' summary = %+v", fileSummary)
 	}
 
-	nested := workercompletion.SummarizeChangedEntries([]workercompletion.ChangedEntry{
+	nested := summarizeChanged(t, []workercompletion.ChangedEntry{
 		{Path: "a", Kind: workercompletion.ChangedEntryKindDirectory},
 		{Path: "a/b", Kind: workercompletion.ChangedEntryKindDirectory},
 		{Path: "a/b/c.txt", Kind: workercompletion.ChangedEntryKindFile},
@@ -406,7 +415,7 @@ func TestSummarizeChangedEntries_InScopeFirstAndSession3574(t *testing.T) {
 	}
 
 	suggested := []string{"Sources", "Tests", "Package.swift"}
-	s := workercompletion.SummarizeChangedEntries(entries, suggested)
+	s := summarizeChanged(t, entries, suggested)
 	assertSummaryInvariants(t, s, nil)
 
 	if s.Files != 3573 || s.Deleted != 0 || s.Directories != 0 {
@@ -434,7 +443,7 @@ func TestSummarizeChangedEntries_InScopeFirstAndSession3574(t *testing.T) {
 
 func TestSummarizeChangedEntries_SinglePathLongerThanBudget(t *testing.T) {
 	huge := strings.Repeat("a", workercompletion.MaxChangedPathSummaryBytes+100)
-	s := workercompletion.SummarizeChangedEntries([]workercompletion.ChangedEntry{
+	s := summarizeChanged(t, []workercompletion.ChangedEntry{
 		{Path: huge, Kind: workercompletion.ChangedEntryKindFile},
 	}, []string{huge})
 	assertSummaryInvariants(t, s, map[string]struct{}{huge: {}})
@@ -487,7 +496,7 @@ func TestSummarizeChangedEntries_ScopeMatchingAgreesWithPathglobCovers(t *testin
 			}
 		}
 	}
-	s := workercompletion.SummarizeChangedEntries(entries, patterns)
+	s := summarizeChanged(t, entries, patterns)
 	assertSummaryInvariants(t, s, nil)
 	gotInScope := 0
 	for _, g := range s.Groups {
@@ -495,5 +504,14 @@ func TestSummarizeChangedEntries_ScopeMatchingAgreesWithPathglobCovers(t *testin
 	}
 	if gotInScope != wantInScope {
 		t.Fatalf("in-scope count = %d, pathglob.Covers count = %d (summary=%+v)", gotInScope, wantInScope, s)
+	}
+}
+
+func TestSummarizeChangedEntriesRefusesUndeclaredKinds(t *testing.T) {
+	for _, kind := range []workercompletion.ChangedEntryKind{"", "socket"} {
+		entries := []workercompletion.ChangedEntry{{Path: "a", Kind: workercompletion.ChangedEntryKindFile}, {Path: "b", Kind: kind}}
+		if _, err := workercompletion.SummarizeChangedEntries(entries, nil); err == nil {
+			t.Fatalf("summarized kind %q", kind)
+		}
 	}
 }

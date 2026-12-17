@@ -111,6 +111,7 @@ func ParseManifestYAML(data []byte) (Manifest, error) {
 	if err := assignWorkflowInjects(&m, wf.Injects); err != nil {
 		return Manifest{}, err
 	}
+	m.PlanMilestones = parsePlanMilestones(wf.PlanMilestones)
 	if wf.WorkflowFormat != nil {
 		m.WorkflowFormat = *wf.WorkflowFormat
 

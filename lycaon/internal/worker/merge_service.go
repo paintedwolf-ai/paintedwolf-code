@@ -261,7 +261,11 @@ func (s *MergeService) attachSourceEvidence(ctx context.Context, task *api.Worke
 			return
 		}
 	}
-	proof := session.OverlaySourceProofForEntries(s.Evidence.Workspaces, task, entries, s.overlayMessages(ctx, task), runs, s.Evidence.command(ctx, task), s.Evidence.revision(ctx, task))
+	proof, err := session.OverlaySourceProofForEntries(s.Evidence.Workspaces, task, entries, s.overlayMessages(ctx, task), runs, s.Evidence.command(ctx, task), s.Evidence.revision(ctx, task))
+	if err != nil {
+		out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Workspace changes could not be summarized."}
+		return
+	}
 	status, reason, refs := workercompletion.SourceEvidenceView(proof)
 	ev := &api.WorkerSourceEvidence{
 		Kind:             "source_validation",

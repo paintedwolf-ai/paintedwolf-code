@@ -547,7 +547,7 @@ func TestForgetSessionReleasesTheQueueEntryNotJustItsContents(t *testing.T) {
 	}
 }
 
-func TestDeferredWorkerDecisionsSnapshotAndNormalizeAtDelivery(t *testing.T) {
+func TestWorkerDecisionsProjectOnceForCaptureAndDelivery(t *testing.T) {
 	for _, class := range []api.WorkerBlockerClass{"", api.WorkerBlockerCheckpoint, api.WorkerBlockerSandbox} {
 		req := api.WorkerDecisionRequest{
 			WorkerID: " job ", ChildSessionID: " child ", Question: " choice ", BlockerClass: class,
@@ -574,13 +574,14 @@ func TestDeferredWorkerDecisionsSnapshotAndNormalizeAtDelivery(t *testing.T) {
 		if want == "" {
 			want = api.WorkerBlockerDecision
 		}
-		if delivered["blocker_class"] != string(want) || captured["blocker_class"] != string(class) {
+		if delivered["blocker_class"] != string(want) || captured["blocker_class"] != string(want) {
 			t.Fatalf("unexpected blocker class for %q", class)
 		}
 		for key, raw := range map[string][]string{"options": {" a ", "", "b"}, "artifact_ids": {" left ", " ", "right"}} {
 			before, _ := captured[key].([]string)
 			after, _ := delivered[key].([]string)
-			if !slices.Equal(before, raw) || !slices.Equal(after, []string{strings.TrimSpace(raw[0]), raw[2]}) {
+			normalized := []string{strings.TrimSpace(raw[0]), raw[2]}
+			if !slices.Equal(before, normalized) || !slices.Equal(after, normalized) {
 				t.Fatalf("%s: captured %q delivered %q", key, before, after)
 			}
 		}

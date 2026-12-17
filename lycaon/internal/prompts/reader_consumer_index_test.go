@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 )
 
 func TestResolveReferenceAndIndexReaderFactConsumers(t *testing.T) {
@@ -84,10 +85,7 @@ func TestResolveReferenceAndIndexReaderFactConsumers(t *testing.T) {
 	for k, v := range eff.Loaded {
 		cloned.Loaded[k] = v
 	}
-	cloned.Loaded["agents/prompts/raw_probe.md"] = extpacks.UnitEffective{
-		WinnerPackID: "painted-wolf/platform",
-		Content:      []byte("{{ paintedwolf.hunk_count }} {{ unrelated_local_var }}"),
-	}
+	extpackstest.AddMarkdown(&cloned, "painted-wolf/platform", "agents/prompts/raw_probe.md", "{{ paintedwolf.hunk_count }} {{ unrelated_local_var }}")
 	probeIdx, err := IndexReaderFactConsumers(&cloned)
 	testutil.FailErr(t, "IndexReaderFactConsumers with raw probe", err)
 	if !slices.Contains(probeIdx.RawConsumersFor("paintedwolf.hunk_count"), "agents/prompts/raw_probe.md") {

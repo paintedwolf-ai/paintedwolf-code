@@ -36,6 +36,7 @@ func (m *SessionPolicy) PolicySnapshot(ctx context.Context, sessionID string) (t
 		return toolpolicy.WorkflowSnapshot{}, err
 	}
 	out := toolpolicy.WorkflowSnapshot{Phase: run.CurrentPhase, AllowedAgents: m.RosterFor(run, manifest), ManifestRules: slices.Clone(manifest.Rules), Vars: vars, RunID: run.ID, WorkflowID: run.WorkflowID, RunStatus: run.Status, BlueprintPath: strings.TrimSpace(run.BlueprintPath)}
+	out.PlanMilestones = slices.Clone(manifest.PlanMilestones)
 	if phase, ok := manifest.PhaseByID(run.CurrentPhase); ok {
 		out.ReviewLoopActive = phase.ReviewLoop != nil
 		out.PhaseHumanApproval = phase.HumanApproval != nil

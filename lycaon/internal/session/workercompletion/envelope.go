@@ -163,11 +163,7 @@ func parseParentProofJSON(proofJSON string) (WorkerCompletionProof, bool) {
 	if err := json.Unmarshal(rawPaths, &legacyPaths); err != nil || len(legacyPaths) == 0 {
 		return proof, true
 	}
-	entries := make([]ChangedEntry, 0, len(legacyPaths))
-	for _, p := range legacyPaths {
-		entries = append(entries, ChangedEntry{Path: p, Kind: ChangedEntryKindFile})
-	}
-	if summary := SummarizeChangedEntries(entries, nil); !summary.Empty() {
+	if summary := summarizeChangedPaths(legacyPaths); !summary.Empty() {
 		proof.Changed = &summary
 	}
 	return proof, true
