@@ -13,9 +13,9 @@ import (
 )
 
 // PlanMilestone is one plan milestone the plan pack declares for a workflow;
-// its index in the declaration is its phase number. SkippedBy names the workflow phase
-// whose phase_skipped marker checks it off. Next and SkippedNext are copy
-// templates over the host values in planCopyValues.
+// its index in the declaration is its phase number. SkippedBy names the
+// workflow phase whose phase_skipped marker checks it off. Next and
+// SkippedNext are copy templates over the host values in planCopyValues.
 type PlanMilestone struct {
 	ID          string
 	Label       string
@@ -41,12 +41,12 @@ var loadPlanMilestones = sync.OnceValues(func() (map[string]PlanMilestones, erro
 	if err != nil {
 		return nil, fmt.Errorf("read plan milestones: %w", err)
 	}
-	return ParsePlanMilestoneDeclarations(data)
+	return parsePlanMilestoneDeclarations(data)
 })
 
-// ParsePlanMilestoneDeclarations decodes and validates the plan milestone
+// parsePlanMilestoneDeclarations decodes and validates the plan milestone
 // declarations, keyed by workflow id.
-func ParsePlanMilestoneDeclarations(data []byte) (map[string]PlanMilestones, error) {
+func parsePlanMilestoneDeclarations(data []byte) (map[string]PlanMilestones, error) {
 	var file planMilestoneFile
 	if err := config.DecodeYAML(data, &file); err != nil {
 		return nil, fmt.Errorf("parse plan milestones: %w", err)
