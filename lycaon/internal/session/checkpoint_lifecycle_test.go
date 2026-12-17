@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/secretmint"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -72,9 +73,8 @@ func TestDeleteSessionRemovesCheckpoints(t *testing.T) {
 func TestCompactionUsesObservedTokenOverhead(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.ModelContextWindow = 100000
 	cfg.BudgetTriggerPct = 70
-	cfg.HardCeilingTokens = 85000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 100000, HardCeilingPct: 85})
 	mgr, store := newCompactionManager(t, cfg)
 	ctx := context.Background()
 
@@ -136,7 +136,7 @@ func TestCompactionColdStartReservesStaticStack(t *testing.T) {
 func TestSessionContextUsesCorrectedEstimate(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.ModelContextWindow = 100000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 100000})
 	mgr, store := newCompactionManager(t, cfg)
 	ctx := context.Background()
 
@@ -167,8 +167,7 @@ func TestSessionContextUsesCorrectedEstimate(t *testing.T) {
 func TestCompactionFitThenReplace(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.HardCeilingTokens = 50000
-	cfg.TargetTokens = 8000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TriggerPct: 38, HardCeilingPct: 38, TargetPct: 6})
 	cfg.ChunkTokenThreshold = 500
 	cfg.ChunkMinSavingsTokens = 100
 	mgr, store := newCompactionManager(t, cfg)

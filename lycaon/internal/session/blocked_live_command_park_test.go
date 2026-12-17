@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/promptsource"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -388,14 +389,9 @@ func newFailedSynthesisRecoveryFixture(t *testing.T) recoveryFixture {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.ModelContextWindow = 2000
-	cfg.BudgetTriggerPct = 50
-	cfg.HardCeilingTokens = 0
-	cfg.TargetTokens = 0
 	cfg.ChunkTokenThreshold = 1_000_000
 	cfg.KeepRecentMessages = 2
-	cfg, err := compaction.NormalizeConfig(cfg)
-	testutil.FailErr(t, "normalize compaction config", err)
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 2000, TriggerPct: 50})
 
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := NewHost(sessionStore, Models{Client: llm.NewMockProvider(testMockConfig(t)), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
