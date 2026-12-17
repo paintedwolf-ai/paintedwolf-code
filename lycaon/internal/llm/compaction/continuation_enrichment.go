@@ -38,9 +38,9 @@ func applySynthesisResult(record *messageview.Continuation, summary compactionSu
 		}
 	}
 	enriched.Summary = summaryRecord(summary)
-	enriched.Reason = "summarized"
+	enriched.Reason = messageview.ContinuationReasonSummarized
 	if err != nil || enriched.SummaryThroughOrd < enriched.ThroughOrd {
-		enriched.Reason = "references_only"
+		enriched.Reason = messageview.ContinuationReasonReferencesOnly
 	}
 	return enriched, nil
 }

@@ -243,7 +243,7 @@ func restoredCoverage(prior *messageview.Continuation, tailStart int64) *message
 	if record.SummaryThroughOrd > record.ThroughOrd {
 		record.SummaryThroughOrd = 0
 		record.Summary = messageview.ContinuationSummary{}
-		record.Reason = "references_only"
+		record.Reason = messageview.ContinuationReasonReferencesOnly
 	}
 	filtered := make([]messageview.ContinuationSource, 0, len(record.Sources))
 	known, kept := 0, 0

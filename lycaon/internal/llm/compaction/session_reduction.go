@@ -142,7 +142,7 @@ func remainingCompactionRows(rows []ContextMessage, removed map[string]struct{})
 
 func continuationFor(info SessionInfo, removed []ContextMessage, summary compactionSummary, sources []messageview.ContinuationSource, summaryErr error) *messageview.Continuation {
 	record := &messageview.Continuation{Format: messageview.ContinuationFormat, Sources: mergeContinuationSources(info.PriorContinuation, sources),
-		Receiver: info.Model, Reason: "summarized"}
+		Receiver: info.Model, Reason: messageview.ContinuationReasonSummarized}
 	if info.PriorContinuation != nil {
 		record.ThroughOrd = info.PriorContinuation.ThroughOrd
 		record.RemovedRows = info.PriorContinuation.RemovedRows
@@ -166,7 +166,7 @@ func continuationFor(info SessionInfo, removed []ContextMessage, summary compact
 		}
 	}
 	if summaryErr != nil || record.SummaryThroughOrd < record.ThroughOrd {
-		record.Reason = "references_only"
+		record.Reason = messageview.ContinuationReasonReferencesOnly
 	}
 	record.Summary = messageview.ContinuationSummary{Facts: summary.Facts, Completed: summary.Completed,
 		Pending: summary.Pending, Reacquire: summary.Reacquire, Constraints: summary.Constraints}
