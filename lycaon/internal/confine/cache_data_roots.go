@@ -18,7 +18,8 @@ type platformRootLayout struct {
 func platformRoots(home string) platformRootLayout {
 	cache := []string{os.Getenv("XDG_CACHE_HOME"), homePath(home, ".cache")}
 	if userCacheSubdir != "" {
-		cache = append(cache, homePath(home, userCacheSubdir))
+		// The platform user cache leads, as toolchains default there.
+		cache = append([]string{homePath(home, userCacheSubdir)}, cache...)
 	}
 	return platformRootLayout{
 		Cache: cache,

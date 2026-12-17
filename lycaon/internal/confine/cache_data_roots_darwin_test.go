@@ -10,8 +10,8 @@ import (
 func TestStandardCacheDataRootsDarwin(t *testing.T) {
 	home := cacheRootFixture(t)
 	assertCacheRootSet(t, home, []string{
-		filepath.Join(home, "cache"), filepath.Join(home, ".cache"),
 		filepath.Join(home, "Library/Caches"),
+		filepath.Join(home, "cache"), filepath.Join(home, ".cache"),
 		filepath.Join(home, "state"), filepath.Join(home, ".local/state"),
 	})
 	t.Run("unset XDG conventions", func(t *testing.T) {
@@ -19,7 +19,7 @@ func TestStandardCacheDataRootsDarwin(t *testing.T) {
 		t.Setenv("XDG_DATA_HOME", "")
 		t.Setenv("XDG_STATE_HOME", "")
 		assertCacheRootSet(t, home, []string{
-			filepath.Join(home, ".cache"), filepath.Join(home, "Library/Caches"),
+			filepath.Join(home, "Library/Caches"), filepath.Join(home, ".cache"),
 			filepath.Join(home, ".local/state"),
 		})
 	})

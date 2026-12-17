@@ -100,7 +100,7 @@ func TestCatalogCacheAuthority(t *testing.T) {
 			t.Fatalf("cache root = %q, want %q", root, cache)
 		}
 		env := map[string]string{}
-		for _, entry := range toolchain.Environment(root) {
+		for _, entry := range toolchain.Environment(root, nil) {
 			key, value, _ := strings.Cut(entry, "=")
 			env[key] = value
 		}

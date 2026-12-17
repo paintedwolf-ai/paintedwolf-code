@@ -113,13 +113,20 @@ func Get(id ID) Toolchain {
 }
 
 // Environment is what every agent command gets: each cache variable pointed
-// below cacheDir, and each opt-out. Without a cache directory the cache
-// variables are left to the toolchains' own defaults.
-func Environment(cacheDir string) []string {
+// below cacheDir, and each opt-out. A cache variable configured reports keeps
+// that value instead. Without a cache directory the other cache variables are
+// left to the toolchains' own defaults.
+func Environment(cacheDir string, configured func(name string) (string, bool)) []string {
 	var out []string
 	for _, tc := range catalog {
-		if filepath.IsAbs(cacheDir) {
-			for _, v := range tc.CacheEnvironment {
+		for _, v := range tc.CacheEnvironment {
+			if configured != nil {
+				if value, ok := configured(v.Name); ok {
+					out = append(out, v.Name+"="+value)
+					continue
+				}
+			}
+			if filepath.IsAbs(cacheDir) {
 				out = append(out, v.Name+"="+filepath.Join(cacheDir, v.Value))
 			}
 		}

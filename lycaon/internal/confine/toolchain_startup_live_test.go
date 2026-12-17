@@ -34,7 +34,7 @@ func TestToolchainStartupUnderConfinement(t *testing.T) {
 	for _, root := range toolchain.ResidualRoots() {
 		testutil.FailErr(t, "initialize residual toolchain state", os.MkdirAll(root, 0700))
 	}
-	for _, entry := range toolchain.Environment(confine.CacheConventionDir()) {
+	for _, entry := range toolchain.Environment(confine.CacheConventionDir(), nil) {
 		name, value, _ := strings.Cut(entry, "=")
 		t.Setenv(name, value)
 	}
