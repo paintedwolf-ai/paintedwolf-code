@@ -13,7 +13,7 @@ Check the resolved host-resource header above for `pandoc`, `weasyprint`, or bot
 ## Workflow
 
 1. Name both `pandoc` formats explicitly (`-f gfm -t docx`, covering Markdown, HTML, DOCX, rst, LaTeX); Markdown dialects differ silently on tables, line breaks, and raw HTML.
-2. Normalize text encodings first: `pandoc` reads UTF-8; `file -i` names a file's charset{% if profile_command_mutation %} and `iconv -f latin1 -t utf-8 in.txt > in.utf8.txt` converts it{% endif %}.
+2. Normalize text encodings first: `pandoc` reads UTF-8{% if can_run.file %}; `file -i` names a file's charset{% if profile_command_mutation %} and `iconv -f latin1 -t utf-8 in.txt > in.utf8.txt` converts it{% endif %}{% elif profile_command_mutation %}; `iconv -f latin1 -t utf-8 in.txt > in.utf8.txt` converts a latin1 file to it{% endif %}.
 3. Pass `--standalone` for complete `pandoc` documents (otherwise HTML and LaTeX emit fragments).
 4. Render print HTML or PDF deliberately:
    - `weasyprint`: run `weasyprint --allowed-protocols file,data input.html output.pdf` with local assets (68.1; never retry unrestricted if unsupported). Full recipe: [print-html.md](references/print-html.md).
