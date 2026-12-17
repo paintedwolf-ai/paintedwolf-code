@@ -102,7 +102,7 @@ func TestCommandReviewConservesBoundPathsAcrossApprovalAndScreening(t *testing.T
 		}
 		args := review.Arguments()
 		want := slices.Concat(reads, writes)
-		if got := nativePathTargetsFromArgs("command", args); !slices.Equal(got, want) {
+		if got := nativePathTargetsFromArgs("command", args, nil); !slices.Equal(got, want) {
 			t.Fatalf("paths %v: got %v want %v", review.PathTargets, got, want)
 		}
 		destination := ""
@@ -123,7 +123,7 @@ func TestCommandReviewConservesBoundPathsAcrossApprovalAndScreening(t *testing.T
 		{map[string]any{"path_targets": map[string]any{"write": []string{"unsupported"}}}, []hitl.NativePathTarget{}},
 		{map[string]any{"path_targets": map[string]any{"read": []any{1, "src"}, "write": []any{"out", nil}}}, []hitl.NativePathTarget{{Path: "src"}, {Path: "out", Write: true}}},
 	} {
-		got := nativePathTargetsFromArgs("command", tc.args)
+		got := nativePathTargetsFromArgs("command", tc.args, nil)
 		if (got == nil) != (tc.want == nil) || !slices.Equal(got, tc.want) || fileSecretPath(tc.args) != "" {
 			t.Fatalf("unsupported or absent inputs %#v: got %#v, destination %q", tc.args, got, fileSecretPath(tc.args))
 		}

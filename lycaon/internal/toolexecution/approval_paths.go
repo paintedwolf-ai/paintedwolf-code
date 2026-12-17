@@ -8,7 +8,7 @@ import (
 
 // Unresolved entries remain empty so partial resolution cannot widen a grant.
 func ResolvedApprovalFiles(tool string, args map[string]any, tc tools.ToolContext) []string {
-	files := filesFromArgs(tool, args, tc.Invocation.PathArguments)
+	files := filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation)
 	if len(files) == 0 {
 		return nil
 	}

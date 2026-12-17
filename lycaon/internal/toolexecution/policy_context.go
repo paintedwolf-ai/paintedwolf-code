@@ -23,7 +23,7 @@ func (e *Boundary) preInvokePolicyContext(
 		ToolArgs:                        args,
 		PathArguments:                   tc.Invocation.PathArguments,
 		ResolvedFiles:                   ResolvedApprovalFiles(tool, args, tc),
-		NativePathTargets:               nativePathTargetsFromArgs(tool, args),
+		NativePathTargets:               nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation),
 		ApprovedFileAccess:              append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 		HostResources:                   append([]string(nil), tc.Host.HostResources...),
 		HostResourceFamilies:            append([]string(nil), tc.Host.HostResourceFamilies...),

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -133,5 +134,60 @@ schema:
 		if _, err := executor.Invoke(t.Context(), extension, args, tc); err == nil || policy.eval.ToolName != "" {
 			t.Fatal("missing file review reached evaluation")
 		}
+	}
+}
+
+// Every catalog command a program binds natively reviews the path targets its
+// owner projected, and only the bound operation's own call consumes them.
+func TestBoundCatalogCommandsReviewTheirOwnerPathTargets(t *testing.T) {
+	catalog, err := toolcontract.LanguageV1()
+	testutil.FailErr(t, "language catalog", err)
+	parent, tc := frameFixture(t)
+	child := parent
+	child.Identity = toolcontract.ExecutionIdentity{ProgramID: "program", NodeID: "stage", ExecutionID: "child", ParentExecutionID: "parent"}
+	b := Boundary{Metadata: &Metadata{}}
+	want := []hitl.NativePathTarget{{Path: "/outside/input"}, {Path: "/outside/output", Write: true}}
+	bound := 0
+	for _, spec := range catalog.Commands {
+		if toolcontract.IsClass(spec.Name, toolcontract.ClassCommandSurface) || toolcontract.IsCommandOperation(spec.Name) {
+			continue
+		}
+		definition, err := toolcontract.CatalogCommandOperation(spec, nil)
+		testutil.FailErr(t, "catalog operation "+spec.Name, err)
+		var operation toolcontract.BoundOperation
+		ok := false
+		for _, effect := range spec.Effects {
+			if operation, err = toolcontract.BindOperation(definition, child, spec.Name, effect.Mode, nil); err == nil {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			continue
+		}
+		bound++
+		args := commandprogram.ArgvReview{PathTargets: []commandprogram.PathTarget{{Path: "/outside/input"}, {Path: "/outside/output", Write: true}}}.Arguments()
+		for _, call := range []struct {
+			tool   string
+			native *toolcontract.BoundOperation
+			want   []hitl.NativePathTarget
+		}{
+			{spec.Name, &operation, want},
+			{spec.Name, nil, nil},
+			{"extension_search", &operation, nil},
+		} {
+			invocation := tc
+			invocation.Invocation.NativeOperation = call.native
+			action := proposedActionFromPolicy(b.preInvokePolicyContext(call.tool, "", args, invocation, confine.Request{}))
+			if !slices.Equal(action.Invocation.NativePathTargets, call.want) {
+				t.Fatalf("%s bound=%t: targets %+v, want %+v", call.tool, call.native != nil, action.Invocation.NativePathTargets, call.want)
+			}
+			if call.want != nil && !slices.Equal(action.Invocation.Files, []string{"/outside/input", "/outside/output"}) {
+				t.Fatalf("%s: reviewed files %q", call.tool, action.Invocation.Files)
+			}
+		}
+	}
+	if bound == 0 {
+		t.Fatal("no catalog command bound natively")
 	}
 }
