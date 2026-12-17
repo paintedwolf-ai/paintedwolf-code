@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/secretharvest"
@@ -58,7 +60,7 @@ func (b *credentialBatch) observe(content secretharvest.FileContent, markKnown b
 		b.capture = b.files.harvest.CaptureFiles(b.projectID)
 	}
 	if err := b.capture.Observe(content); err != nil {
-		return err
+		return evidenceStorageFailure(err)
 	}
 	b.pendingKnown = append(b.pendingKnown, knownMutation{path: content.Path, exists: markKnown})
 	b.size++
@@ -66,6 +68,11 @@ func (b *credentialBatch) observe(content secretharvest.FileContent, markKnown b
 		return nil
 	}
 	return b.commit()
+}
+
+// evidenceStorageFailure types a failure to read or persist screening evidence.
+func evidenceStorageFailure(err error) error {
+	return fmt.Errorf("%w: %w", projectroot.ErrCoverageStorage, err)
 }
 
 func (b *credentialBatch) commit() error {
@@ -85,7 +92,7 @@ func (b *credentialBatch) commit() error {
 		b.stats.harvestNS.Add(elapsed)
 	}
 	if err != nil {
-		return err
+		return evidenceStorageFailure(err)
 	}
 	if b.known != nil {
 		for _, mut := range pending {
@@ -764,7 +771,7 @@ func (s credentialScanner) observe(ctx context.Context, root *credentialRoot, pa
 	held := s.files.managedFingerprints(root.projectID)
 	authored, err := s.files.queries.ListCredentialAuthoredValues(ctx, db.ListCredentialAuthoredValuesParams{ProjectID: root.projectID, RootID: root.id, Path: path})
 	if err != nil {
-		return err
+		return evidenceStorageFailure(err)
 	}
 	for _, fingerprint := range authored {
 		held[secretmatch.SecretFingerprint(fingerprint)] = true

@@ -27,12 +27,12 @@ func TestCredentialAnchoredListingAcrossAncestorSwap(t *testing.T) {
 			testutil.FailErr(t, "seed outside candidate", os.WriteFile(filepath.Join(other, ".env"), []byte("TOKEN=outside-4242\n"), 0o600))
 			testutil.FailErr(t, "seed original candidate", os.WriteFile(filepath.Join(sub, ".env"), []byte("TOKEN=inside-7676\n"), 0o600))
 
-			anchor := openPinnedRootAnchor(base)
-			if anchor == nil {
-				t.Fatal("missing pinned root")
+			anchor, err := openPinnedRootAnchor(descriptors.Process(), base)
+			if err != nil {
+				t.Fatalf("missing pinned root: %v", err)
 			}
 			t.Cleanup(anchor.releaseOwner)
-			root := newCredentialRoot(db.ProjectRoots{ID: "r1", ProjectID: "proj-1", Path: base}, anchor, repochange.PhysicalKey(base))
+			root := newCredentialRoot(db.ProjectRoots{ID: "r1", ProjectID: "proj-1", Path: base}, anchor, repochange.PhysicalKey(base), nil)
 			parent, err := os.OpenRoot(sub)
 			testutil.FailErr(t, "open original subtree", err)
 			defer func() { _ = parent.Close() }()

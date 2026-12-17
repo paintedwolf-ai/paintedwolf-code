@@ -486,9 +486,9 @@ func TestCredentialAnchoredStructuralProbeAndUnlockedWindowControls(t *testing.T
 		outside := gitrepo.CanonicalDir(t.TempDir())
 		testutil.FailErr(t, "write outside file", os.WriteFile(filepath.Join(outside, "target.txt"), []byte("x\n"), 0o600))
 		testutil.FailErr(t, "symlink escape dir", os.Symlink(outside, filepath.Join(rootA, "esc")))
-		anchor := openPinnedRootAnchor(rootA)
-		if anchor == nil {
-			t.Fatal("openPinnedRootAnchor returned nil for live root")
+		anchor, err := openPinnedRootAnchor(descriptors.Process(), rootA)
+		if err != nil {
+			t.Fatalf("openPinnedRootAnchor refused a live root: %v", err)
 		}
 		t.Cleanup(anchor.releaseOwner)
 
@@ -1001,9 +1001,9 @@ func TestCredentialPinnedAnchorConcurrentPublishAndTimedOutClose(t *testing.T) {
 		}
 
 		// Verify retired owner rejects fresh reader acquisitions and actually closes *os.Root.
-		a := openPinnedRootAnchor(rootA)
-		if a == nil {
-			t.Fatal("openPinnedRootAnchor returned nil")
+		a, err := openPinnedRootAnchor(descriptors.Process(), rootA)
+		if err != nil {
+			t.Fatalf("openPinnedRootAnchor refused a live root: %v", err)
 		}
 		raw := a.rawHandle()
 		if !a.acquire() {

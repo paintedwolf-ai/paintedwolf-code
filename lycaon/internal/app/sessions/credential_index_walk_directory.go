@@ -108,7 +108,7 @@ type credentialWalkFS struct {
 	// still be the file expect describes, and is read up to credentialFileBytes.
 	readFile func(rel string, parent *os.Root, name string, expect fs.FileInfo) ([]byte, fs.FileInfo, error)
 	// openAnchor pins a root directory for later anchored access.
-	openAnchor func(path string) *pinnedRootAnchor
+	openAnchor func(capacity anchorCapacity, path string) (*pinnedRootAnchor, error)
 	// probe proves that structural changes beneath a pinned root touched no
 	// credential path.
 	probe func(rootPath string, anchor *pinnedRootAnchor, relPaths []string) bool

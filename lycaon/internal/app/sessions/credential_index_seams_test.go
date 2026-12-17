@@ -151,10 +151,10 @@ func (h walkFSHooks) install(idx *credentialIndex) {
 		}
 	}
 	if h.afterOpen != nil {
-		ops.openAnchor = func(rootPath string) *pinnedRootAnchor {
-			anchor := base.openAnchor(rootPath)
+		ops.openAnchor = func(capacity anchorCapacity, rootPath string) (*pinnedRootAnchor, error) {
+			anchor, err := base.openAnchor(capacity, rootPath)
 			h.afterOpen(rootPath)
-			return anchor
+			return anchor, err
 		}
 	}
 	idx.walkFS = ops

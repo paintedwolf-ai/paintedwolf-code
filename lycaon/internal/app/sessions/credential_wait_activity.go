@@ -73,7 +73,7 @@ func (r credentialProducerReason) repairsCoverage() bool {
 // coverage rather than ordinary change.
 func (c credentialStepCause) repairsCoverage() bool {
 	switch c {
-	case causeExpired, causeTransientRepair, causeRootIdentityLost:
+	case causeExpired, causeTransientRepair:
 		return true
 	case causeNone, causeCold, causeGap, causeOverflow, causeResync, causeFullRequested, causeDeliberateRetry, causeProbeRecovered, causeCredentialDelta,
 		causeWorktreeDelta, causeIndexOnly, causeHeadCovered, causeOpeningSuppressed, causeIrrelevantContent, causePublicationWait:

@@ -64,6 +64,8 @@ const (
 	CoverageReasonCoverageLost        = "coverage_lost"
 	CoverageReasonCoverageUnavailable = "coverage_unavailable"
 	CoverageReasonStorageFailed       = "storage_failed"
+	// CoverageReasonScreeningIncomplete reports a failure with no typed cause.
+	CoverageReasonScreeningIncomplete = "screening_incomplete"
 )
 
 var (
@@ -71,6 +73,7 @@ var (
 	ErrCoverageUnavailable = errors.New("credential watcher coverage unavailable")
 	ErrCoverageOversized   = errors.New("credential file exceeds size limit")
 	ErrCoverageStorage     = errors.New("credential evidence storage unavailable")
+	ErrCoverageIncomplete  = errors.New("credential screening incomplete")
 )
 
 // CoverageIssue carries only the user-facing description of incomplete coverage.

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"time"
 
@@ -27,6 +28,9 @@ const (
 	credentialFailureDenied
 	credentialFailureOversized
 	credentialFailureCoverage
+	// credentialFailureCapacity is a root whose anchor the descriptor budget
+	// refused; it waits for re-admission once capacity frees.
+	credentialFailureCapacity
 	credentialFailureTransient
 )
 
@@ -183,10 +187,19 @@ func safeCoverageIssueForRoot(root *credentialRoot) error {
 			Cause:     errCredentialCoverageUnavailable,
 		}
 	}
+	if errors.Is(root.err, projectroot.ErrCoverageStorage) {
+		return &projectroot.CoverageIssue{
+			Message:   fmt.Sprintf("Credential screening evidence could not be saved for project root %q. Model requests and tools that require screening are paused. Retry to attempt recovery.", root.label),
+			Reason:    projectroot.CoverageReasonStorageFailed,
+			Retryable: true,
+			Cause:     projectroot.ErrCoverageStorage,
+		}
+	}
+	slog.Warn("credential screening stopped without a classified cause", "project_id", root.projectID, "root_id", root.id, "error", root.err)
 	return &projectroot.CoverageIssue{
-		Message:   fmt.Sprintf("Credential screening evidence could not be saved for project root %q. Model requests and tools that require screening are paused. Retry to attempt recovery.", root.label),
-		Reason:    projectroot.CoverageReasonStorageFailed,
+		Message:   fmt.Sprintf("Credential screening could not finish for project root %q. Model requests and tools that require screening are paused. Retry to attempt recovery.", root.label),
+		Reason:    projectroot.CoverageReasonScreeningIncomplete,
 		Retryable: true,
-		Cause:     projectroot.ErrCoverageStorage,
+		Cause:     projectroot.ErrCoverageIncomplete,
 	}
 }
