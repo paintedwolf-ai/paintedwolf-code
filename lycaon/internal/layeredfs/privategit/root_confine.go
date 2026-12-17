@@ -10,9 +10,9 @@ import (
 )
 
 // rootPathLeaves reports whether reaching rel inside root would leave root or pass through a
-// link: rel is not local, or a component before the last is a symlink or not a directory. With
-// followFinal the last component must not be a symlink either. A missing component does not
-// leave root; the operation on rel reports it as not found.
+// link: rel is not local, or a component before the last is a symlink. With followFinal the last
+// component must not be a symlink either. A missing or non-directory component does not leave
+// root; the operation on rel reports it as not found or not a directory.
 func rootPathLeaves(root *os.Root, rel string, followFinal bool) (bool, error) {
 	if !filepath.IsLocal(rel) {
 		return true, nil
@@ -30,8 +30,11 @@ func rootPathLeaves(root *os.Root, rel string, followFinal bool) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if info.Mode()&fs.ModeSymlink != 0 || (i < last && !info.IsDir()) {
+		if info.Mode()&fs.ModeSymlink != 0 {
 			return true, nil
+		}
+		if i < last && !info.IsDir() {
+			return false, nil
 		}
 	}
 	return false, nil
