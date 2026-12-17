@@ -92,3 +92,76 @@ func TestProfileNamespacePinnedAcrossCatalogGenerations(t *testing.T) {
 		}
 	}
 }
+
+func TestProfileExactRulePrecedenceOverShippedSegments(t *testing.T) {
+	catalog, err := providerkind.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	type rule struct{ name, model string }
+	spec := func(r rule) ([]string, []string, bool) { return []string{r.model}, nil, true }
+	match := func(ns providerkind.ModelIDNamespace, probe string, rules ...rule) string {
+		got, ok := MatchModelRuleFor(ns, probe, rules, spec)
+		if !ok {
+			return ""
+		}
+		return got.name
+	}
+	const model = "model-family.2:0"
+	bare := rule{"bare", model}
+	var checked int
+	for _, name := range catalog.Names() {
+		kind, _ := catalog.Lookup(name)
+		ns := kind.ModelIDNamespace
+		if !ns.IsBedrockProfile() {
+			continue
+		}
+		regions := slices.Concat(kind.RateIDPrefixes, kind.ProfileResolutionPrefixes)
+		for _, vendor := range kind.ProfileVendorPrefixes {
+			publisher := rule{"publisher", vendor + model}
+			for _, region := range regions {
+				id := region + vendor + model
+				raw := rule{"raw", id}
+				probe := " " + strings.ToUpper(id) + " "
+				for _, order := range [][]rule{{raw, publisher, bare}, {raw, bare, publisher}, {publisher, raw, bare}, {publisher, bare, raw}, {bare, raw, publisher}, {bare, publisher, raw}} {
+					if got := match(ns, probe, order...); got != "raw" {
+						t.Fatalf("%s with %v selected %q", id, order, got)
+					}
+				}
+				for _, order := range [][]rule{{publisher, bare}, {bare, publisher}} {
+					if got := match(ns, probe, order...); got != "publisher" {
+						t.Fatalf("%s with %v selected %q", id, order, got)
+					}
+				}
+				if got := match(ns, probe, bare); got != "bare" {
+					t.Fatalf("%s bare fallback selected %q", id, got)
+				}
+				for _, other := range regions {
+					if other != region && match(ns, other+vendor+model, raw) != "" {
+						t.Fatalf("raw rule %s matched region %s", id, other)
+					}
+				}
+				for _, scoped := range []string{vendor + model, model} {
+					if got := match(ns, scoped, raw); got != "" {
+						t.Fatalf("raw rule %s matched %s", id, scoped)
+					}
+				}
+				if got := match(ns, region+"undeclared."+model, bare); got != "" {
+					t.Fatalf("undeclared publisher under %s reached the bare rule", region)
+				}
+				for _, foreign := range []providerkind.ModelIDNamespace{providerkind.ModelIDNamespaceNone, providerkind.ModelIDNamespaceVendorSlash} {
+					if got := match(foreign, probe, publisher, bare); got != "" {
+						t.Fatalf("namespace %q stripped %s to %q", foreign, id, got)
+					}
+					if got := match(foreign, probe, bare, publisher, raw); got != "raw" {
+						t.Fatalf("namespace %q lost the raw rule for %s: %q", foreign, id, got)
+					}
+				}
+				checked++
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no shipped bedrock_profile segments")
+	}
+}
