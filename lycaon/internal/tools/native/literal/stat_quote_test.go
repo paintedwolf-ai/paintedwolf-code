@@ -1,9 +1,12 @@
 package literal
 
 import (
+	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -28,6 +31,16 @@ func TestStatQuotedNames(t *testing.T) {
 			case "link to target":
 				linkAt(t, "can't", filepath.Join(h.root, name), fixtureTime)
 			case "input":
+			case "bad\xffbyte":
+				err := os.WriteFile(filepath.Join(h.root, name), []byte("x"), 0o644)
+				if errors.Is(err, syscall.EILSEQ) {
+					// The filesystem stores only UTF-8 names (APFS), so no such file can exist.
+					if got := statQuote(name); got != want {
+						t.Fatalf("statQuote(%q) = %q, want %q", name, got, want)
+					}
+					return
+				}
+				testutil.FailErr(t, "write "+name, err)
 			default:
 				seed(t, h.root, map[string]string{name: "x"})
 			}
