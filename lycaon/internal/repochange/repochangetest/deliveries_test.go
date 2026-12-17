@@ -98,7 +98,7 @@ type deadlineTB struct {
 
 func (d *deadlineTB) Helper()                           {}
 func (d *deadlineTB) Context() context.Context          { return d.ctx }
-func (d *deadlineTB) Deadline() (time.Time, bool)       { return d.deadline, true }
+func (d *deadlineTB) Deadline() (time.Time, bool)       { return d.deadline, !d.deadline.IsZero() }
 func (d *deadlineTB) Fatalf(format string, args ...any) { d.fatal = fmt.Sprintf(format, args...) }
 
 func TestFixtureAwaitReportsMissingPathsAtTheTestDeadline(t *testing.T) {
@@ -110,6 +110,33 @@ func TestFixtureAwaitReportsMissingPathsAtTheTestDeadline(t *testing.T) {
 	tb := &deadlineTB{TB: t, ctx: t.Context(), deadline: time.Unix(0, 0)}
 	f.Await(tb)
 	want := fmt.Sprintf("watcher did not deliver fixture writes under %s before the test ended: [late/one.go]", d.root)
+	if tb.fatal != want {
+		t.Fatalf("report = %q, want %q", tb.fatal, want)
+	}
+}
+
+func TestFixtureAwaitFailsOnceASettledWatchMissedAPath(t *testing.T) {
+	root := t.TempDir()
+	d := RecordDeliveries(t, root)
+	Watch(t, root)
+	written := d.Begin()
+	written.Write(t, "one.go", []byte("package one\n"))
+	written.Await(t)
+	// The fixture expects a write the test never makes.
+	f := d.Begin()
+	f.want = append(f.want, "never.go")
+	tb := &deadlineTB{TB: t, ctx: t.Context()}
+	want := fmt.Sprintf("watcher settled without delivering fixture writes under %s: [never.go]", d.root)
+	switch status := settle(t.Context(), tb, d.root); status {
+	case repochange.SettleQuiet:
+	case repochange.SettleUnproven:
+		// Without a delivery proof only the test deadline ends the wait.
+		tb.deadline = time.Unix(0, 0)
+		want = fmt.Sprintf("watcher did not deliver fixture writes under %s before the test ended: [never.go]", d.root)
+	default:
+		t.Fatalf("settle %q: %v", root, status)
+	}
+	f.Await(tb)
 	if tb.fatal != want {
 		t.Fatalf("report = %q, want %q", tb.fatal, want)
 	}
