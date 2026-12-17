@@ -185,8 +185,10 @@ func TestCredentialFileAdmissionSanitizesRejectionAndPreservesRetryableCoverageI
 		if reject == nil || reject.Code != toolrejection.OutboundSecretScreenFailedCode || !reject.Retryable {
 			t.Fatalf("reject = %+v (err=%v), want retryable CoverageIssue reject", reject, err)
 		}
-		if reject.Data["fault_stage"] != secretmatch.FaultStageManagedSecretStore || reject.Data["coverage_reason"] != projectroot.CoverageReasonCoverageLost {
+		if reject.Data["fault_stage"] != secretmatch.FaultStageManagedSecretStore || reject.Data["coverage_reason"] != string(projectroot.CoverageReasonCoverageLost) {
 			t.Fatalf("reject data = %+v", reject.Data)
 		}
 	})
 }
+
+func (*unavailableCredentialIndex) RetryCoverage(string) {}

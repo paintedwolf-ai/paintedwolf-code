@@ -42,8 +42,8 @@ func coverageControlledCoverage(t *testing.T) (*credentialFiles, string, *securi
 }
 
 func TestCredentialStableFailuresAndSharedRecovery(t *testing.T) {
-	for _, reason := range []string{projectroot.CoverageReasonOversizedFile, projectroot.CoverageReasonPermissionDenied} {
-		t.Run(reason, func(t *testing.T) {
+	for _, reason := range []projectroot.CoverageReason{projectroot.CoverageReasonOversizedFile, projectroot.CoverageReasonPermissionDenied} {
+		t.Run(string(reason), func(t *testing.T) {
 			files, root, rt := coverageControlledCoverage(t)
 			// The parent is always processed before its only child, independent of
 			// filesystem enumeration order. Exercise the undecodable-byte fallback.
@@ -110,7 +110,7 @@ func TestCredentialStableFailuresAndSharedRecovery(t *testing.T) {
 	}
 }
 
-func coverageJoinFailurePass(t *testing.T, files *credentialFiles, joined <-chan string, release func(), reason string) {
+func coverageJoinFailurePass(t *testing.T, files *credentialFiles, joined <-chan string, release func(), reason projectroot.CoverageReason) {
 	t.Helper()
 	results := make(chan error, 10)
 	for n := range 10 {
@@ -143,7 +143,7 @@ func coverageJoinFailurePass(t *testing.T, files *credentialFiles, joined <-chan
 	}
 }
 
-func coverageCheckCoverageError(t *testing.T, err error, reason string) {
+func coverageCheckCoverageError(t *testing.T, err error, reason projectroot.CoverageReason) {
 	t.Helper()
 	var issue *projectroot.CoverageIssue
 	if !errors.As(err, &issue) || issue.Reason != reason || strings.Contains(err.Error(), "protected-fixture") || strings.Contains(err.Error(), ".env") {
@@ -151,7 +151,7 @@ func coverageCheckCoverageError(t *testing.T, err error, reason string) {
 	}
 }
 
-func coverageCheckBlockedRecipients(t *testing.T, files *credentialFiles, rt *security.Runtime, reason string) {
+func coverageCheckBlockedRecipients(t *testing.T, files *credentialFiles, rt *security.Runtime, reason projectroot.CoverageReason) {
 	t.Helper()
 	rec := startCoverageAnthropicRecorder(t, nil)
 	reg := buildCoverageScreenedRegistry(t, map[string]string{"anthropic-blocked": rec.srv.URL}, rt, nil)

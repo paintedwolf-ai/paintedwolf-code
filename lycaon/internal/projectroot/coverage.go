@@ -58,12 +58,16 @@ func (e *CoverageDenied) Message(label, consequence string) string {
 	return fmt.Sprintf("Part of project root %q cannot be read. %s Restore read access or attach a narrower readable folder.", label, consequence)
 }
 
+// CoverageReason names why credential coverage is incomplete. Rejections carry
+// it to the model as coverage_reason, so its values are agent-public.
+type CoverageReason string
+
 const (
-	CoverageReasonPermissionDenied    = "permission_denied"
-	CoverageReasonOversizedFile       = "oversized_file"
-	CoverageReasonCoverageLost        = "coverage_lost"
-	CoverageReasonCoverageUnavailable = "coverage_unavailable"
-	CoverageReasonStorageFailed       = "storage_failed"
+	CoverageReasonPermissionDenied    CoverageReason = "permission_denied"
+	CoverageReasonOversizedFile       CoverageReason = "oversized_file"
+	CoverageReasonCoverageLost        CoverageReason = "coverage_lost"
+	CoverageReasonCoverageUnavailable CoverageReason = "coverage_unavailable"
+	CoverageReasonStorageFailed       CoverageReason = "storage_failed"
 )
 
 var (
@@ -76,7 +80,7 @@ var (
 // CoverageIssue carries only the user-facing description of incomplete coverage.
 type CoverageIssue struct {
 	Message   string
-	Reason    string
+	Reason    CoverageReason
 	Retryable bool
 	Cause     error
 }

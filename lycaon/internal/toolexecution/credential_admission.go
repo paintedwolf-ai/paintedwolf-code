@@ -61,7 +61,7 @@ func admitCredentialFiles(ctx context.Context, tool string, tc tools.ToolContext
 		reason = issue.Error()
 		retryable = issue.Retryable
 		if issue.Reason != "" {
-			data["coverage_reason"] = issue.Reason
+			data["coverage_reason"] = string(issue.Reason)
 		}
 	}
 	data["reason"] = reason
