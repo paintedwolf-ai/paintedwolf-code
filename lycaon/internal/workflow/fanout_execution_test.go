@@ -39,8 +39,11 @@ func TestPlannedFanoutDoesNotAdvancePastMissingOrPartialWork(t *testing.T) {
 	}
 	first.Status = api.WorkerStatusPending
 	tasks = append(tasks, first)
-	if err := mgr.Fanout.AssertWorkerTask(ctx, &first); err == nil {
-		t.Fatal("accepted duplicate active leg")
+	for _, status := range api.WorkerStatusUnsettledValues() {
+		tasks[0].Status = status
+		if err := mgr.Fanout.AssertWorkerTask(ctx, &first); err == nil {
+			t.Fatalf("accepted duplicate %s leg", status)
+		}
 	}
 	tasks[0].Status = api.WorkerStatusComplete
 	tasks[0].Result = &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial"}}
