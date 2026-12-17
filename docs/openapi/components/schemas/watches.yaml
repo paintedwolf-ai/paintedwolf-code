@@ -687,6 +687,7 @@ components:
           type: integer
           minimum: 15
           maximum: 1440
+          default: 15
         target:
           x-go-pointer: true
           $ref: '#/components/schemas/StandingWatchTarget'
@@ -704,6 +705,7 @@ components:
           format: int64
           minimum: 100000000
           maximum: 100000000000
+          default: 2000000000
         allow_unpriced:
           type: boolean
         daily_run_cap:
@@ -711,6 +713,7 @@ components:
           type: integer
           minimum: 1
           maximum: 96
+          default: 8
         time_zone:
           type: string
           minLength: 1

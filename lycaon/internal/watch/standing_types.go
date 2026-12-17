@@ -14,17 +14,21 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// The host accepts USD per run; the wire bound is in nano-USD.
+// The host accepts USD per run; the wire bound and default are in nano-USD.
 const (
 	minRunSpendLimitUSD = float64(api.CreateStandingWatchRequestRunSpendLimitNanoUsdMin) / 1e9
 	maxRunSpendLimitUSD = float64(api.CreateStandingWatchRequestRunSpendLimitNanoUsdMax) / 1e9
 )
 
+// Run settings a create request may omit take the declared wire defaults.
+const (
+	DefaultMinGapMinutes    = api.CreateStandingWatchRequestMinGapMinutesDefault
+	DefaultRunSpendLimitUSD = float64(api.CreateStandingWatchRequestRunSpendLimitNanoUsdDefault) / 1e9
+	DefaultDailyRunCap      = api.CreateStandingWatchRequestDailyRunCapDefault
+)
+
 const (
 	MaxConcurrentProjectRuns    = 4
-	DefaultMinGapMinutes        = 15
-	DefaultRunSpendLimitUSD     = 2.00
-	DefaultDailyRunCap          = 8
 	MaxConsecutiveFailures      = 3
 	CompletedRetentionWindow    = 30 * 24 * time.Hour
 	MaxCatchupWindow            = 24 * time.Hour
