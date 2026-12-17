@@ -6580,6 +6580,22 @@ type ModelRuleWarning struct {
 	Reason ModelRuleWarningReason `json:"reason"`
 }
 
+// ModelRuleWarningListResponse
+type ModelRuleWarningListResponse struct {
+	// Device rule locations needing repair. Selector values stay private.
+	ModelRuleWarnings []ModelRuleWarning `json:"model_rule_warnings"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ModelRuleWarningListResponse) MarshalJSON() ([]byte, error) {
+	type wire ModelRuleWarningListResponse
+	value := wire(v)
+	if value.ModelRuleWarnings == nil {
+		value.ModelRuleWarnings = []ModelRuleWarning{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // NavigationReference A producer destination and its bounded host resolution. Navigation never supplies citation grounding.
 type NavigationReference struct {
 	ID string `json:"id"`
@@ -7725,8 +7741,6 @@ type ProviderKindTemplate struct {
 // ProviderListResponse
 type ProviderListResponse struct {
 	Providers []ProviderMeta `json:"providers"`
-	// Device rule locations needing repair. Selector values stay private.
-	ModelRuleWarnings []ModelRuleWarning `json:"model_rule_warnings,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
