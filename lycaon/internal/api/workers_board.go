@@ -47,7 +47,7 @@ func (s *Workers) handleWorkerCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Graceful cancellation stays running until the worker publishes its terminal event.
-	task, ok := s.workers.Get(id)
+	task, ok := s.tasks.Get(id)
 	if !ok {
 		s.responses.Fail(w, wire.ApiErrorCodeWorkerNotFound, "worker not found")
 		return

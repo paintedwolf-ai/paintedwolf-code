@@ -334,10 +334,10 @@ func (s *Service) runRestoreFlight(flightCtx context.Context, key string, f *res
 // member of the session family. Used by navigation resolution.
 func (s *Service) ResolveForJob(ctx context.Context, person people.Person, projectID, sessionID, jobID string) (*Resolved, *wire.WorkerTask, error) {
 	jobID = strings.TrimSpace(jobID)
-	if jobID == "" || s == nil || s.workers == nil {
+	if jobID == "" || s == nil || s.tasks == nil {
 		return nil, nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
 	}
-	task, ok := s.workers.Get(jobID)
+	task, ok := s.tasks.Get(jobID)
 	if !ok || task == nil {
 		return nil, nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
 	}

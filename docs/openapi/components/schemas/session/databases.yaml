@@ -1,0 +1,74 @@
+components:
+  schemas:
+    DatabaseImpact:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required: [table, effect, existing_rows]
+      properties:
+        table: {type: string}
+        effect: {type: string}
+        existing_rows: {type: integer, format: int64}
+    DatabasePlan:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required: [proposal_id, digest, operation, state, files, reason, impacts, generation, parameter_count]
+      properties:
+        proposal_id: {type: string, pattern: '^[a-f0-9]{64}$', x-go-name: ProposalID}
+        digest: {type: string}
+        operation: {type: string}
+        state: {type: string}
+        files: {type: integer}
+        reason: {type: string}
+        generation: {type: integer, format: int64}
+        parameter_count: {type: integer}
+        impacts:
+          type: array
+          items: {$ref: '#/components/schemas/DatabaseImpact'}
+    SessionDatabase:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required: [root_id, label, name, generation, bytes, last_commit, partial, read_only, plans]
+      properties:
+        root_id: {type: string, format: uuid, x-go-name: RootID}
+        label: {type: string}
+        name: {type: string}
+        generation: {type: integer, format: int64}
+        bytes: {type: integer, format: int64}
+        last_commit: {type: string}
+        partial: {type: boolean}
+        read_only: {type: boolean}
+        plans:
+          type: array
+          items: {$ref: '#/components/schemas/DatabasePlan'}
+    SessionDatabases:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          items: {$ref: '#/components/schemas/SessionDatabase'}
+    DatabaseReviewRequest:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required: [root_id, proposal_id, digest, action]
+      properties:
+        root_id: {type: string, format: uuid, x-go-name: RootID}
+        proposal_id: {type: string, pattern: '^[a-f0-9]{64}$', x-go-name: ProposalID, minLength: 64, maxLength: 64}
+        digest: {type: string, minLength: 64, maxLength: 64}
+        action: {type: string, pattern: '^(inspect|apply|cancel|reconcile|authorize|decline)$'}
+    DatabaseReviewResult:
+      type: object
+      x-go-generate: true
+      additionalProperties: false
+      required: [plan, changes]
+      properties:
+        plan: {$ref: '#/components/schemas/DatabasePlan'}
+        changes:
+          type: array
+          items: {$ref: '../checkpoint.yaml#/components/schemas/ApprovalFileChange'}

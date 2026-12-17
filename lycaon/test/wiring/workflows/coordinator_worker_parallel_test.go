@@ -27,7 +27,7 @@ func TestCoordinatorParallelTaskCapMixedAgents(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 
 	q := h.Workers.Queue
-	deps := workeradmission.WorkerCycleGuardDeps{Workers: q}
+	deps := workeradmission.WorkerCycleGuardDeps{Workers: h.Workers.Tasks}
 	agents := []string{"repo-researcher", "path-explorer", "implementer", "code-reviewer", "web-researcher"}
 	cap := spawn.MaxInFlightTaskWorkers
 

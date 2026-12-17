@@ -1,0 +1,300 @@
+# Workspace SQLite schema v1
+
+DDL SHA-256 995e90e384faac1c8567428465cd0e54cb7b1ce1496c81db504b97dda598a002
+
+Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
+
+Graph relations are read-only virtual tables. Their logical indexes describe planner lookups. SQLite reports virtual declarations in sqlite_master and omits physical graph indexes. Use .schema for the logical declarations.
+
+A graph read requires access to every referenced root. Coverage applies to projected columns and to columns used only by filters or ordering. An unknown call result use affects calls.returned and calls.result_use. Check coverage and diagnostics before interpreting an empty result.
+
+Catalog rows describe authorized investigations and edit previews. Request tables accept reviewed intent inputs. Neither table family grants permission to change project files.
+
+## snapshot
+
+```sql
+CREATE TABLE snapshot(schema_version INTEGER NOT NULL, snapshot_id TEXT NOT NULL PRIMARY KEY, root TEXT NOT NULL);
+```
+
+## capabilities
+
+```sql
+CREATE TABLE capabilities(lang TEXT NOT NULL, relation TEXT NOT NULL, construct TEXT NOT NULL, support TEXT NOT NULL CHECK(support IN ('supported','partial','inapplicable')), reason TEXT, PRIMARY KEY(lang,relation,construct));
+```
+
+## files
+
+```sql
+CREATE TABLE files(path TEXT NOT NULL PRIMARY KEY, lang TEXT NOT NULL, digest TEXT NOT NULL);
+```
+
+## nodes
+
+```sql
+CREATE TABLE nodes(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, name TEXT, path TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, start_byte INTEGER NOT NULL, end_byte INTEGER NOT NULL, parent_id TEXT, lang TEXT NOT NULL);
+```
+
+## definitions
+
+```sql
+CREATE TABLE definitions(id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, qualified_name TEXT NOT NULL, kind TEXT NOT NULL, path TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, lang TEXT NOT NULL);
+```
+
+## refs
+
+```sql
+CREATE TABLE refs(id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, target_id TEXT, owner_id TEXT, path TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, resolution TEXT NOT NULL);
+```
+
+## imports
+
+```sql
+CREATE TABLE imports(id TEXT NOT NULL PRIMARY KEY, path TEXT NOT NULL, line INTEGER NOT NULL, module TEXT NOT NULL, alias TEXT, target_path TEXT, resolution TEXT NOT NULL);
+```
+
+## package_evidence
+
+```sql
+CREATE TABLE package_evidence(ecosystem TEXT NOT NULL, package_name TEXT NOT NULL, version TEXT NOT NULL, member TEXT NOT NULL, role TEXT NOT NULL, path TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, start_byte INTEGER NOT NULL, end_byte INTEGER NOT NULL, manifest_path TEXT NOT NULL, manifest_line INTEGER NOT NULL, source_digest TEXT NOT NULL, manifest_digest TEXT NOT NULL, PRIMARY KEY(path,start_byte,role));
+```
+
+Package rows describe declarations in one authorized snapshot. A static named ES module import with an exact scoped npm dependency and a direct named function export at the declared entry point supply independent source and manifest witnesses. Match only across authorized roots with a unique package identity. An absent row, an ambiguous package or incomplete coverage cannot disprove a dependency. A Go require row pairs a static module-root import and a direct exact go.mod requirement. It has an empty member and supplies no local exporter version. Omitted or inaccessible manifests provide no proof. This does not inspect installed artifacts or establish runtime dispatch.
+
+```sql
+SELECT i.path, i.line, e.path, e.line, i.package_name, i.version, i.member
+FROM main.package_evidence i JOIN peer.package_evidence e
+  USING (ecosystem, package_name, version, member)
+WHERE i.role='import' AND e.role='export';
+```
+
+## calls
+
+```sql
+CREATE TABLE calls(caller TEXT NOT NULL, callee TEXT NOT NULL, path TEXT NOT NULL, line INTEGER NOT NULL, returned INTEGER CHECK(returned IN (0,1)), site_id TEXT NOT NULL PRIMARY KEY, caller_id TEXT NOT NULL, callee_id TEXT NOT NULL, col INTEGER NOT NULL, result_use TEXT NOT NULL, lang TEXT NOT NULL);
+```
+
+## unresolved_calls
+
+```sql
+CREATE TABLE unresolved_calls(site_id TEXT NOT NULL PRIMARY KEY, caller_id TEXT, spelling TEXT, path TEXT NOT NULL, line INTEGER NOT NULL, col INTEGER NOT NULL, reason TEXT NOT NULL, bounded INTEGER NOT NULL CHECK(bounded IN (0,1)));
+```
+
+Every call site without a unique proven callee is listed here instead of in calls, with exactly one reason. When an incomplete read of calls leaves sites out, its diagnostic ends with `unresolved_calls=N`, the number of such sites in the statement's path and caller scope.
+
+| reason | meaning |
+|---|---|
+| `dynamic_receiver` | A member call whose receiver is a run-time value: a variable, the current instance, an element, a call result or a name bound to a parameter or local value. It is never looked up by member name. |
+| `dynamic_dispatch` | The callee is a computed expression, not a name or member path. |
+| `shadowed_binding` | The callee name is rebound in its scope before the call. |
+| `unresolved_target` | No declaration or import binds the callee or receiver name in scope. |
+| `lexical_binding` | A local declaration binds the name, but no candidate accepts the call's arguments. |
+| `conflicting_binding` | The name is both imported and declared in the same scope. |
+| `wildcard_import` | A wildcard import in scope could supply the name. |
+| `import_binding` | The name is imported, but the indexed origin has no unique exported callable of that name. |
+| `ambiguous_import` | The imported module is missing, has several origins or belongs to an incomplete index. |
+| `ambiguous_module` | The import specifier resolves to no module or to several. |
+| `conflicting_export` | A reexported name is also declared directly by a module on the chain. |
+| `reexport_limit` | The reexport chain is longer than the candidate limit. |
+| `unproven_submodule` | The member of an imported package names a submodule that is not proven imported, or that has no unique exported function of that name. |
+| `incomplete_package` | A package-level name was read while the package or module index was incomplete. |
+| `static_member` | A member of a declared class or module that is not exactly one function. |
+| `template_scope` | A template event handler, resolved against the component instance rather than the module. |
+| `unknown_callable` | The only candidate is not a function. |
+| `ambiguous_target` | Several candidates remain, all listed in call_candidates. |
+| `candidate_overflow` | More candidates exist than call_candidates retains. |
+| `candidate_budget` | The file's candidate budget was exhausted before every candidate was retained. |
+
+## call_candidates
+
+```sql
+CREATE TABLE call_candidates(site_id TEXT NOT NULL, candidate_id TEXT NOT NULL, basis TEXT NOT NULL, PRIMARY KEY(site_id,candidate_id));
+```
+
+## candidates_by_target
+
+```sql
+CREATE INDEX candidates_by_target ON call_candidates(candidate_id,site_id);
+```
+
+## parameters
+
+```sql
+CREATE TABLE parameters(id TEXT NOT NULL PRIMARY KEY, function_id TEXT NOT NULL, position INTEGER NOT NULL, name TEXT);
+```
+
+## arguments
+
+```sql
+CREATE TABLE arguments(site_id TEXT NOT NULL, position INTEGER NOT NULL, value_id TEXT NOT NULL, parameter_id TEXT, PRIMARY KEY(site_id,position));
+```
+
+## returns
+
+```sql
+CREATE TABLE returns(id TEXT NOT NULL PRIMARY KEY, function_id TEXT NOT NULL, value_id TEXT, position INTEGER NOT NULL, implicit INTEGER NOT NULL);
+```
+
+## edges
+
+```sql
+CREATE TABLE edges(source_id TEXT NOT NULL, target_id TEXT NOT NULL, kind TEXT NOT NULL, certainty TEXT NOT NULL, evidence_id TEXT NOT NULL, PRIMARY KEY(source_id,target_id,kind,evidence_id));
+```
+
+## dependencies
+
+```sql
+CREATE VIEW dependencies AS SELECT source_id AS producer_id,target_id AS consumer_id,kind,certainty,evidence_id FROM edges WHERE kind IN ('value','argument','result','control','effect');
+```
+
+## coverage
+
+```sql
+CREATE TABLE coverage(path TEXT NOT NULL, relation TEXT NOT NULL, complete INTEGER NOT NULL CHECK(complete IN (0,1)), examined INTEGER NOT NULL, omitted INTEGER, PRIMARY KEY(path,relation));
+```
+
+## diagnostics
+
+```sql
+CREATE TABLE diagnostics(reason TEXT NOT NULL, stage TEXT NOT NULL, relation TEXT NOT NULL, lang TEXT, path TEXT, line INTEGER, col INTEGER, entity_id TEXT, detail TEXT);
+```
+
+## calls_by_target
+
+```sql
+CREATE INDEX calls_by_target ON calls(callee,caller_id);
+```
+
+## calls_by_id
+
+```sql
+CREATE INDEX calls_by_id ON calls(callee_id,caller_id);
+```
+
+## calls_by_owner
+
+```sql
+CREATE INDEX calls_by_owner ON calls(caller_id,callee_id);
+```
+
+## by_target
+
+```sql
+CREATE INDEX by_target ON refs(target_id);
+```
+
+## by_consumer
+
+```sql
+CREATE INDEX by_consumer ON edges(target_id,kind);
+```
+
+## nodes_by_path
+
+```sql
+CREATE INDEX nodes_by_path ON nodes(path,line,col);
+```
+
+## definitions_by_name
+
+```sql
+CREATE INDEX definitions_by_name ON definitions(qualified_name);
+```
+
+## comparison
+
+```sql
+CREATE TABLE comparison(base_revision TEXT NOT NULL, head_snapshot TEXT NOT NULL, scope TEXT NOT NULL, complete INTEGER NOT NULL);
+```
+
+## changes
+
+```sql
+CREATE TABLE changes(change_id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, name TEXT, path TEXT, line INTEGER, before_id TEXT, after_id TEXT, old_name TEXT, old_path TEXT, old_line INTEGER, match_state TEXT NOT NULL);
+```
+
+A modified declaration can carry a `documentation_only` diagnostic. This marks a substitution of ordinary prose in existing Go or Python line comments, with every intervening byte and delimiter unchanged. The location identifies the first changed comment. The comparison remains `modified` and the prose substitution supplies no changed value seed. This observation makes no runtime equivalence claim. Directives, strings, cgo preambles, malformed syntax and unsupported changes receive no such classification. A missing diagnostic says nothing about behavior.
+
+```sql
+SELECT x.path, x.name, d.line, d.col
+FROM changes x JOIN diagnostics d ON x.change_id=d.entity_id
+WHERE d.stage='comparison' AND d.relation='changes'
+  AND d.reason='documentation_only';
+```
+
+## changed_after
+
+```sql
+CREATE INDEX changed_after ON changes(after_id);
+```
+
+## changed_before
+
+```sql
+CREATE INDEX changed_before ON changes(before_id);
+```
+
+## base_calls
+
+```sql
+CREATE TABLE base_calls(caller TEXT NOT NULL, callee TEXT NOT NULL, path TEXT NOT NULL, line INTEGER NOT NULL, returned INTEGER CHECK(returned IN (0,1)), site_id TEXT NOT NULL PRIMARY KEY, caller_id TEXT NOT NULL, callee_id TEXT NOT NULL, col INTEGER NOT NULL, result_use TEXT NOT NULL, lang TEXT NOT NULL);
+```
+
+## base_target
+
+```sql
+CREATE INDEX base_target ON base_calls(callee_id);
+```
+
+## definition_pairs
+
+```sql
+CREATE TABLE definition_pairs(before_id TEXT NOT NULL PRIMARY KEY, after_id TEXT UNIQUE, match_state TEXT NOT NULL);
+```
+
+## changed_values
+
+```sql
+CREATE TABLE changed_values(change_id TEXT NOT NULL, value_id TEXT NOT NULL, role TEXT NOT NULL, PRIMARY KEY(change_id,value_id,role));
+```
+
+## rename_requests
+
+```sql
+CREATE TABLE rename_requests(snapshot_id TEXT NOT NULL, definition_id TEXT NOT NULL, new_name TEXT NOT NULL);
+```
+
+## retarget_requests
+
+```sql
+CREATE TABLE retarget_requests(snapshot_id TEXT NOT NULL, site_id TEXT NOT NULL, expected_callee_id TEXT NOT NULL, replacement_id TEXT NOT NULL);
+```
+
+## howl.investigations
+
+```sql
+CREATE TABLE investigations(object_name TEXT NOT NULL PRIMARY KEY, object_type TEXT NOT NULL, generation INTEGER NOT NULL, observed_at TEXT, coverage TEXT NOT NULL, freshness TEXT NOT NULL);
+```
+
+## howl.investigation_sources
+
+```sql
+CREATE TABLE investigation_sources(object_name TEXT NOT NULL, root_id TEXT NOT NULL, snapshot_id TEXT NOT NULL, relation TEXT NOT NULL, coverage TEXT NOT NULL, reason TEXT, proof_digest TEXT NOT NULL, PRIMARY KEY(object_name,root_id,snapshot_id,relation));
+```
+
+## howl.edit_capabilities
+
+```sql
+CREATE TABLE edit_capabilities(lang TEXT NOT NULL, construct TEXT NOT NULL, operation TEXT NOT NULL, support TEXT NOT NULL, reason TEXT, PRIMARY KEY(lang,construct,operation));
+```
+
+## howl.edit_plans
+
+```sql
+CREATE TABLE edit_plans(plan_id TEXT NOT NULL PRIMARY KEY, snapshot_id TEXT NOT NULL, operation TEXT NOT NULL, state TEXT NOT NULL, changed_files INTEGER NOT NULL, digest TEXT, reason TEXT);
+```
+
+## howl.edit_hunks
+
+```sql
+CREATE TABLE edit_hunks(plan_id TEXT NOT NULL, ordinal INTEGER NOT NULL, path TEXT NOT NULL, start_byte INTEGER NOT NULL, end_byte INTEGER NOT NULL, evidence_id TEXT, preview TEXT NOT NULL, PRIMARY KEY(plan_id,ordinal));
+```

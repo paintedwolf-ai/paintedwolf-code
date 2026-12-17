@@ -131,3 +131,42 @@ func TestHandleCancelProjectPromotion(t *testing.T) {
 		t.Fatalf("canceled project = %#v", got)
 	}
 }
+
+func TestPromotionRecoveryConfinesAFailedStepToItsProject(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx := t.Context()
+	srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+	engine := srv.Admin.Project.Promotion.PromotionEngine()
+	queue := func() (string, string) {
+		t.Helper()
+		p, err := reg.Create(ctx, project.CreateParams{Draft: true})
+		testutil.FailErr(t, "create draft", err)
+		testutil.FailErr(t, "write draft", os.WriteFile(filepath.Join(p.Roots[0].Path, "idea.txt"), []byte(p.ID), 0o600))
+		destination := t.TempDir()
+		_, err = engine.Create(ctx, p.ID, destination, false)
+		testutil.FailErr(t, "queue promotion", err)
+		return p.ID, destination
+	}
+	healthy, _ := queue()
+	blocked, occupied := queue()
+	testutil.FailErr(t, "occupy destination", os.WriteFile(filepath.Join(occupied, "theirs.txt"), []byte("kept"), 0o600))
+
+	testutil.FailErr(t, "recover promotions", srv.Admin.Project.Promotion.RecoverPromotions(ctx))
+
+	done, err := reg.Get(ctx, healthy)
+	testutil.FailErr(t, "read healthy project", err)
+	if done.IsDraft || done.Promotion != nil {
+		t.Fatalf("healthy promotion did not finish: %#v", done)
+	}
+	held, err := reg.Get(ctx, blocked)
+	testutil.FailErr(t, "read blocked project", err)
+	if !held.IsDraft || held.Promotion == nil || held.Promotion.Phase != project.PromotionStaged || held.Promotion.LastError == "" {
+		t.Fatalf("blocked promotion = %#v", held.Promotion)
+	}
+	if got, err := os.ReadFile(filepath.Join(held.Roots[0].Path, "idea.txt")); err != nil || string(got) != blocked {
+		t.Fatalf("blocked draft = %q err=%v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(occupied, "theirs.txt")); err != nil || string(got) != "kept" {
+		t.Fatalf("occupied destination = %q err=%v", got, err)
+	}
+}

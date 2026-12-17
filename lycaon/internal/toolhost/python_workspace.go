@@ -74,17 +74,15 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 func buildPythonFolderEnv(tc tools.ToolContext) map[string]string {
 	env := make(map[string]string, len(tc.Source.Roots)+2)
 	for _, root := range tc.Source.Roots {
-		if root.Outside || root.Path == "" || root.ID == "" || root.Variable == "" {
-			continue
-		}
-		if confine.PathObservationRestricted(root.Path) {
+		key := root.PythonVariable()
+		if key == "" {
 			continue
 		}
 		label := root.Label
 		if label == "" {
 			label = root.ID
 		}
-		env[root.Variable] = pythonruntime.DefaultGuestWorkspaceMount + "/@" + label
+		env[key] = pythonruntime.DefaultGuestWorkspaceMount + "/@" + label
 	}
 	if strings.TrimSpace(tc.Host.SessionScratchDir) != "" {
 		env[projectroot.VirtualScratchLabel] = pythonruntime.DefaultGuestWorkspaceMount + "/@" + projectroot.VirtualScratchLabel
@@ -243,7 +241,7 @@ func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Bounda
 	// Runtime settlement may outlive the guest context. Keep the call's frozen
 	// profile, document policy and turn scope when publishing its staged changes.
 	authorityCtx = context.WithoutCancel(authorityCtx)
-	if len(boundary.ReadGlobsForProfile(authorityCtx, profile)) != 0 {
+	if boundary.ReadScopeRestricted(authorityCtx, profile) {
 		config.AdmitListLink = func(rel string) error {
 			return boundary.AssertReadGlobs(authorityCtx, filepath.ToSlash(filepath.Join(scopePrefix, rel)), profile)
 		}

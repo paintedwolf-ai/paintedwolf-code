@@ -561,6 +561,12 @@ export const API_OPERATIONS = {
     {"name":"limit","type":"integer","minimum":1,"maximum":500},
   ] },
   listSessionBackgroundProcesses: { method: "GET", path: "/v1/sessions/{id}/background" },
+  listSessionDatabases: { method: "GET", path: "/v1/sessions/{id}/databases" },
+  listSessionInvestigations: { method: "GET", path: "/v1/sessions/{id}/investigations", query: [
+    {"name":"cursor","type":"string"},
+    {"name":"limit","type":"integer","minimum":1,"maximum":256},
+    {"name":"root_id","type":"string","required":true},
+  ] },
   listSessionInvocations: { method: "GET", path: "/v1/sessions/{id}/invocations", query: [
     {"name":"cursor","type":"string"},
     {"name":"limit","type":"integer","minimum":1,"maximum":500},
@@ -732,6 +738,8 @@ export const API_OPERATIONS = {
   resumeWorkflowRun: { method: "POST", path: "/v1/workflow-runs/{id}/resume" },
   retrySourceOperation: { method: "POST", path: "/v1/projects/{id}/source/operations/{operation_id}/retry" },
   revertEditorDocumentChange: { method: "POST", path: "/v1/projects/{id}/editor-documents/{document_id}/changes/{change_id}/revert" },
+  reviewSessionDatabase: { method: "POST", path: "/v1/sessions/{id}/databases/review" },
+  reviewSessionDatabaseArchive: { method: "POST", path: "/v1/sessions/{id}/archives" },
   revokeApprovalGrants: { method: "POST", path: "/v1/approval-grants/revoke" },
   revokeElevatedAccess: { method: "POST", path: "/v1/sessions/{id}/elevated-access/revoke" },
   revokeMcpOAuth: { method: "DELETE", path: "/v1/mcp/providers/{provider_id}/oauth", query: [
@@ -807,6 +815,7 @@ export const API_OPERATIONS = {
   syncEditorDocument: { method: "POST", path: "/v1/projects/{id}/editor-documents/{document_id}/sync" },
   testProvider: { method: "POST", path: "/v1/providers/{provider_id}/test" },
   testWebResearchProvider: { method: "POST", path: "/v1/web-research/providers/{provider_id}/test" },
+  transferSessionInvestigation: { method: "POST", path: "/v1/sessions/{id}/investigations" },
   undoProjectSourceHistory: { method: "POST", path: "/v1/projects/{id}/source/history/undo", query: [
     {"name":"session_id","type":"string"},
   ] },
@@ -1102,6 +1111,8 @@ export type OperationPathParameters = {
   listScanners: Record<string, never>;
   listSessionArtifacts: { id: string | number; };
   listSessionBackgroundProcesses: { id: string | number; };
+  listSessionDatabases: { id: string | number; };
+  listSessionInvestigations: { id: string | number; };
   listSessionInvocations: { id: string | number; };
   listSessionMessages: { id: string | number; };
   listSessionPreviews: { id: string | number; };
@@ -1186,6 +1197,8 @@ export type OperationPathParameters = {
   resumeWorkflowRun: { id: string | number; };
   retrySourceOperation: { id: string | number; operation_id: string | number; };
   revertEditorDocumentChange: { id: string | number; document_id: string | number; change_id: string | number; };
+  reviewSessionDatabase: { id: string | number; };
+  reviewSessionDatabaseArchive: { id: string | number; };
   revokeApprovalGrants: Record<string, never>;
   revokeElevatedAccess: { id: string | number; };
   revokeMcpOAuth: { provider_id: string | number; };
@@ -1214,6 +1227,7 @@ export type OperationPathParameters = {
   syncEditorDocument: { id: string | number; document_id: string | number; };
   testProvider: { provider_id: string | number; };
   testWebResearchProvider: { provider_id: string | number; };
+  transferSessionInvestigation: { id: string | number; };
   undoProjectSourceHistory: { id: string | number; };
   updateApprovalsSettings: Record<string, never>;
   updateBlueprint: { id: string | number; blueprint_id: string | number; };

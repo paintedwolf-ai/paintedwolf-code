@@ -29,8 +29,9 @@ func requireWorkflowCloseoutRejection(t *testing.T, resp *promptresult.Result, e
 func TestLegFinishedQueuesKickAndAutoPrompts(t *testing.T) {
 	fix := setupLoopFixture(t, settings.DefaultSessionLimits())
 	ctx := context.Background()
-	queue := worker.NewSQLServices(fix.store.DB(), 4).Queue
-	fix.mgr.SetWorkerQueue(queue, queue.Branches)
+	services := worker.NewSQLServices(fix.store.DB(), 4)
+	queue, queueReads := services.Queue, services.Tasks
+	fix.mgr.SetWorkerQueue(queueReads, queue, nil, queue.Branches)
 	child, err := fix.store.Sessions.CreateChild(ctx, fix.sess, wire.SpawnChildRequest{AgentType: orchestration.ProfilePathExplorer})
 	testutil.FailErr(t, "create child", err)
 	jobID, err := queue.Enqueue(ctx, wire.WorkerTask{
@@ -53,7 +54,7 @@ func TestLegFinishedQueuesKickAndAutoPrompts(t *testing.T) {
 		Status: "complete", CompletedAt: autoContinuePtrTime(time.Now().UTC()),
 	})
 	testutil.FailErr(t, "append leg summary", err)
-	simulateWorkerJobComplete(t, fix.mgr, queue, jobID)
+	simulateWorkerJobComplete(t, fix.mgr, queue, queueReads, jobID)
 	testutil.WaitFor(t, "the loop wake message is stored", func() bool {
 		msgs, err := fix.store.Transcript.GetMessages(ctx, fix.sess.ID)
 		if err != nil {

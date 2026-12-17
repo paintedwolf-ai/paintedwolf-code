@@ -82,7 +82,7 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 			opaqueErr := opaqueSecretError(s.Span, "", "read")
 			return ownerResult(opaqueErr), f.expansionRefusal(s.SyntaxLocation, opaqueErr)
 		}
-		ifs, set := f.Variable("IFS")
+		ifs, set := f.scope().Variable("IFS")
 		if !set {
 			ifs = defaultIFS
 		}

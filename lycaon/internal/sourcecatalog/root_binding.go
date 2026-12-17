@@ -20,12 +20,14 @@ func (c *TreeStores) FenceBindings(ctx context.Context, project string, paths []
 		}
 	}
 	c.treeLifecycle.Lock()
+	c.fencedMu.Lock()
 	if c.fenced == nil {
 		c.fenced = make(map[rootBinding]int)
 	}
 	for key := range keys {
 		c.fenced[key]++
 	}
+	c.fencedMu.Unlock()
 	var drains []rootRetirement
 	for key := range keys {
 		drains = append(drains, c.beginRootRetirement(key.project, key.path))
@@ -42,12 +44,14 @@ func (c *TreeStores) FenceBindings(ctx context.Context, project string, paths []
 				delete(c.trees, treeKey)
 			}
 		}
+		c.fencedMu.Lock()
 		for key := range keys {
 			c.fenced[key]--
 			if c.fenced[key] == 0 {
 				delete(c.fenced, key)
 			}
 		}
+		c.fencedMu.Unlock()
 	})
 	var err error
 	for _, drain := range drains {
