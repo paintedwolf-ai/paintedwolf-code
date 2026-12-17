@@ -157,10 +157,11 @@ func (a Policy) Compile(c *sql.Conn, text string, tokens []string) (*Plan, error
 		if err := raw.RegisterAuthorizer(func(code sqlite.AuthorizerActionCode, x, y, db, origin string) sqlite.AuthorizerReturnCode {
 			action := Action{code, x, y, db, origin}
 			if !a.record(p, action) {
-				denied = &Refusal{Code: code, ReadOnly: a.readOnlyViolation(action)}
+				refusal := &Refusal{Code: code, ReadOnly: a.readOnlyViolation(action)}
 				if target, ok := a.recordWrite(action); ok {
-					denied.Records, denied.Target = true, target
+					refusal.Records, refusal.Target = true, target
 				}
+				denied = refusal
 				return sqlite.AuthorizerDeny
 			}
 			p.actions[action] = true
