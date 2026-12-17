@@ -439,11 +439,7 @@ func recoveryToolsDomainRegistrations() []BindingRegistration {
 		recoveryReg(KeyCommandRepoMapReachable),
 	}
 	for _, fact := range CanCallFacts() {
-		key, ok := generatedCanCallFactKeys[fact]
-		if !ok {
-			panic(fmt.Sprintf("oar: missing generated FactKey for can-call fact %q", fact))
-		}
-		out = append(out, recoveryReg(key))
+		out = append(out, recoveryReg(generatedCanCallFactKeys[fact]))
 	}
 	return out
 }

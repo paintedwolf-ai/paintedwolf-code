@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -773,14 +774,7 @@ func PolicyDecisionDetails(anchor, rule string, details, decisionData map[string
 	return merged
 }
 
-// CanCallFacts lists the declared can_<tool> facts, which the frozen request answers.
+// CanCallFacts lists the generated can_<tool> facts, which the frozen request answers.
 func CanCallFacts() []string {
-	var out []string
-	for name := range bareFactTiers {
-		if strings.HasPrefix(name, "can_") {
-			out = append(out, name)
-		}
-	}
-	sort.Strings(out)
-	return out
+	return slices.Sorted(maps.Keys(generatedCanCallFactKeys))
 }

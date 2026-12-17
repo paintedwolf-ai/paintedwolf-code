@@ -193,6 +193,15 @@ func TestCollectAndGenerateOARFactKeys(t *testing.T) {
 	if _, err := collectOARFactKeyEntries(decl, badEnv); err == nil {
 		t.Fatal("collectOARFactKeyEntries accepted unsupported fact type, want error")
 	}
+	for name, fact := range map[string]oarcore.FactDecl{
+		"testhost.can_list": {Type: oarcore.TypeString, Tier: oarcore.TierHost},
+		"can_portable":      {Type: oarcore.TypeBool, Tier: oarcore.TierCore},
+	} {
+		env := &oarcore.Environment{Facts: map[string]oarcore.FactDecl{name: fact}}
+		if _, err := collectOARFactKeyEntries(decl, env); err == nil {
+			t.Errorf("collectOARFactKeyEntries accepted %s as a can-call fact, want error", name)
+		}
+	}
 }
 
 type parsedFactKeyDecl struct {

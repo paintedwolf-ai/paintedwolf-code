@@ -82,7 +82,10 @@ func collectOARFactKeyEntries(decl *oar.EngineDeclaration, env *oarcore.Environm
 			}
 			usedNames[varName] = true
 			canCall := ""
-			if isHost && strings.HasPrefix(bare, "can_") && f.Type == oarcore.TypeBool {
+			if strings.HasPrefix(bare, "can_") {
+				if !isHost || f.Type != oarcore.TypeBool {
+					return nil, fmt.Errorf("fact %q: a can_ fact answers whether a tool is callable and must be a boolean host fact", name)
+				}
 				canCall = bare
 			}
 			entries = append(entries, oarFactKeyEntry{
