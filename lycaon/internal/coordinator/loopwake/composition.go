@@ -77,6 +77,7 @@ func NewLoopEngine() *LoopEngine {
 	l.Admission.Turns = l.Turns
 	l.Admission.Nudges = l.Nudges
 	l.Admission.Facts = l.Facts
+	l.Admission.Waits = l.Waits
 	l.Subscriptions.Policy = l.Policy
 	return l
 }
