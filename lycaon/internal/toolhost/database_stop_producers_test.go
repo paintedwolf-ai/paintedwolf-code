@@ -1,11 +1,19 @@
+//go:build linux || darwin
+
 package toolhost
 
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -13,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Stops raised by the real producer and settlement carry the facts their
@@ -73,6 +82,99 @@ func TestDatabaseStopsFromRealProducers(t *testing.T) {
 	if stale.Refusal.Code != DatabaseStateUnverifiedCode || stale.CompletedEffects != 0 || stale.Refusal.Details["database_stale"] != true {
 		t.Fatalf("changed binding %+v details=%v", stale, stale.Refusal.Details)
 	}
+}
+
+const uncertainPublicationChildEnv = "PW_TOOLHOST_UNCERTAIN_PUBLICATION_CONFIRM"
+
+// A commit that fails while SQLite writes the database file leaves the saved
+// state unverified. The real producer must report it as a visible stop with no
+// recovery step, keep the earlier saved rows and expose none of the failed
+// unit. Only a disposable child process gets the file size limit that makes
+// the operating system refuse the commit's growth.
+func TestDatabaseUncertainPublicationFromRealProducer(t *testing.T) {
+	confirm := os.Getenv(uncertainPublicationChildEnv)
+	if confirm == "" {
+		self, err := os.Executable()
+		testutil.FailErr(t, "test binary", err)
+		confirm = filepath.Join(t.TempDir(), "confirmed")
+		child := exec.CommandContext(t.Context(), self, "-test.run=^"+t.Name()+"$", "-test.v")
+		child.Env = append(os.Environ(), uncertainPublicationChildEnv+"="+confirm)
+		out, err := child.CombinedOutput()
+		if err != nil {
+			t.Fatalf("child: %v\n%s", err, out)
+		}
+		if _, err := os.Stat(confirm); err != nil {
+			t.Fatalf("child did not reach the failed commit: %v\n%s", err, out)
+		}
+		return
+	}
+
+	f := newComposedProgramFixture(t)
+	ctx := t.Context()
+	reg := &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: f.Session, Actor: "agent"}, Roots: []workspace.Root{{ID: "r1", Label: "root", Variable: "root", Authority: "one", Visible: true}}}}
+	dir := filepath.Join(t.TempDir(), "private", "session")
+	testutil.FailErr(t, "storage", os.MkdirAll(dir, 0700))
+	d := workspace.NewDirectory(dir, nil)
+	defer d.Close()
+	frame, err := d.Capture(ctx, reg, reg.Scope)
+	testutil.FailErr(t, "bind", err)
+	f.Configure = func(tc *tools.ToolContext) { tc.Host.Databases = frame }
+	f.Runtime.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), new(observedDatabaseGate)))
+	observations := installDatabaseRecoveryPlane(t, f, nil)
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "hints", err)
+
+	// The saved database is the largest file the call can grow, so a limit at
+	// its current size refuses only the commit's new pages.
+	const kept = 8 << 20
+	if seed := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'BEGIN; CREATE TABLE kept(b); INSERT INTO kept VALUES(zeroblob(8388608)); COMMIT'`); seed.Status != 0 || seed.Refusal != nil {
+		t.Fatalf("seed %+v", seed)
+	}
+	stored, err := filepath.Glob(filepath.Join(dir, "*.sqlite"))
+	testutil.FailErr(t, "stored databases", err)
+	var limit int64
+	for _, path := range stored {
+		info, err := os.Stat(path)
+		testutil.FailErr(t, "stored size", err)
+		limit = max(limit, info.Size())
+	}
+	if limit < kept {
+		t.Fatalf("seeded database not found among %v (largest %d bytes)", stored, limit)
+	}
+
+	raw := func() string {
+		var old unix.Rlimit
+		testutil.FailErr(t, "getrlimit", unix.Getrlimit(unix.RLIMIT_FSIZE, &old))
+		lowered := old
+		lowered.Cur = uint64(limit)
+		signal.Ignore(syscall.SIGXFSZ)
+		defer signal.Reset(syscall.SIGXFSZ)
+		testutil.FailErr(t, "setrlimit", unix.Setrlimit(unix.RLIMIT_FSIZE, &lowered))
+		defer func() { testutil.FailErr(t, "restore rlimit", unix.Setrlimit(unix.RLIMIT_FSIZE, &old)) }()
+		raw, err := f.Call(t, ctx, `sqlite3 "$db/root.db" 'INSERT INTO kept VALUES(zeroblob(524288))'`)
+		testutil.FailErr(t, "settle", err)
+		return raw
+	}()
+
+	var out command.ProgramOutcome
+	testutil.FailErr(t, "decode", json.Unmarshal([]byte(raw), &out))
+	if out.Refusal == nil || out.Refusal.Feedback == "" || out.Refusal.DeliveryFailure != nil {
+		t.Fatalf("outcome=%+v rejection=%+v", out, out.Refusal)
+	}
+	if out.Refusal.Code != DatabaseStateUnverifiedCode || out.Refusal.Details["database_uncertain"] != true || out.Refusal.Details["database_commits"] != float64(0) {
+		t.Fatalf("failed commit stop %s details=%v", out.Refusal.Code, out.Refusal.Details)
+	}
+	if got := guidance.UiVisibilityForCode(hints, out.Refusal.Code); got != api.ToolResultUiVisibilityNormal {
+		t.Fatalf("failed commit stop %s visibility %s", out.Refusal.Code, got)
+	}
+	if out.CompletedEffects != 0 || out.UncertainEffects != 1 {
+		t.Fatalf("failed commit effects completed=%d uncertain=%d", out.CompletedEffects, out.UncertainEffects)
+	}
+	requireNoRecoveryStep(t, out.Refusal.Code, *observations)
+	if after := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'SELECT COUNT(*), SUM(length(b)) FROM kept'`); after.Status != 0 || after.Stdout != "1|8388608\n" {
+		t.Fatalf("saved rows after the failed commit %+v", after)
+	}
+	testutil.FailErr(t, "confirm", os.WriteFile(confirm, nil, 0600))
 }
 
 // requireNoRecoveryStep checks the next steps the delivered stop resolved. The
