@@ -80,20 +80,11 @@ func (p *callParser) consume(token string) bool {
 }
 
 func (p *callParser) argument(args map[string]any) error {
-	start := p.pos
-	for !p.done() && p.src[p.pos] != '=' {
-		p.pos++
+	keys, err := p.argumentName()
+	if err != nil {
+		return err
 	}
-	path := strings.TrimSpace(p.src[start:p.pos])
-	if !p.consume("=") {
-		return p.errorf("argument %q has no =value", path)
-	}
-	keys := strings.Split(path, ".")
-	for _, key := range keys {
-		if !argKeyIdentRe.MatchString(key) {
-			return p.errorf("argument name %q is not a dotted identifier path", path)
-		}
-	}
+	path := strings.Join(keys, ".")
 	p.skipSpace()
 	value, err := p.value()
 	if err != nil {
@@ -119,14 +110,41 @@ func (p *callParser) argument(args map[string]any) error {
 	return nil
 }
 
+// argumentName reads name(.name)* and the = after it.
+func (p *callParser) argumentName() ([]string, error) {
+	start := p.pos
+	var keys []string
+	for {
+		segment := p.pos
+		for !p.done() && strings.IndexByte("=.", p.src[p.pos]) < 0 {
+			p.pos++
+		}
+		keys = append(keys, p.src[segment:p.pos])
+		if !p.consume(".") {
+			break
+		}
+	}
+	keys[len(keys)-1] = strings.TrimRight(keys[len(keys)-1], " \t")
+	path := strings.TrimSpace(p.src[start:p.pos])
+	if !p.consume("=") {
+		return nil, p.errorf("argument %q has no =value", path)
+	}
+	for _, key := range keys {
+		if !argKeyIdentRe.MatchString(key) {
+			return nil, p.errorf("argument name %q is not a dotted identifier path", path)
+		}
+	}
+	return keys, nil
+}
+
 func (p *callParser) value() (any, error) {
 	if p.done() {
 		return nil, p.errorf("missing value")
 	}
-	switch c := p.src[p.pos]; {
-	case c == '"':
+	switch p.src[p.pos] {
+	case '"':
 		return p.quoted()
-	case c == '<':
+	case '<':
 		end := strings.IndexByte(p.src[p.pos:], '>')
 		if end < 2 {
 			return nil, p.errorf("unterminated placeholder")
@@ -134,9 +152,9 @@ func (p *callParser) value() (any, error) {
 		slot := p.src[p.pos+1 : p.pos+end]
 		p.pos += end + 1
 		return Placeholder(slot), nil
-	case c == '[':
+	case '[':
 		return p.array()
-	case c == '{':
+	case '{':
 		return p.object()
 	default:
 		return p.scalar()
