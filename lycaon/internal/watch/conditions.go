@@ -20,28 +20,36 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+const (
+	conditionNextWorkerDone       = "next_worker_done"
+	conditionAllWorkersIdle       = awaitstore.AllWorkersIdle
+	conditionWorkerDecisionNeeded = "worker_decision_needed"
+)
+
 // conditionKindTraits declares each watch condition kind once. rootBound kinds
 // observe a project folder and need a root grant; standing kinds may run
-// unattended as standing watches.
+// unattended as standing watches; coordinatorFacts kinds read the owner's
+// worker and scan state.
 type conditionKindTraits struct {
-	rootBound bool
-	standing  bool
+	rootBound        bool
+	standing         bool
+	coordinatorFacts bool
 }
 
 var allWatchConditionKinds = map[string]conditionKindTraits{
-	"next_worker_done":        {},
-	"all_workers_idle":        {},
-	"overlay_promote_pending": {},
-	"worker_decision_needed":  {},
-	"worker_failed":           {},
-	"scan_done":               {},
-	"process_done":            {},
-	"process_output":          {},
-	"http_ready":              {},
-	"port_ready":              {},
-	"file_change":             {rootBound: true, standing: true},
-	"git_ref":                 {rootBound: true, standing: true},
-	"timer":                   {standing: true},
+	conditionNextWorkerDone:       {coordinatorFacts: true},
+	conditionAllWorkersIdle:       {coordinatorFacts: true},
+	"overlay_promote_pending":     {coordinatorFacts: true},
+	conditionWorkerDecisionNeeded: {coordinatorFacts: true},
+	"worker_failed":               {coordinatorFacts: true},
+	"scan_done":                   {coordinatorFacts: true},
+	"process_done":                {},
+	"process_output":              {},
+	"http_ready":                  {},
+	"port_ready":                  {},
+	"file_change":                 {rootBound: true, standing: true},
+	"git_ref":                     {rootBound: true, standing: true},
+	"timer":                       {standing: true},
 }
 
 func isWatchConditionKind(kind string) bool {
@@ -145,9 +153,9 @@ func parseSingleWatchCondition(prefix, kind string, obj map[string]any, now, eff
 		return awaitstore.Condition{}, err
 	}
 	switch kind {
-	case "all_workers_idle", "overlay_promote_pending", "scan_done":
+	case conditionAllWorkersIdle, "overlay_promote_pending", "scan_done":
 		return awaitstore.Condition{Kind: kind}, nil
-	case "next_worker_done", "worker_decision_needed", "worker_failed":
+	case conditionNextWorkerDone, conditionWorkerDecisionNeeded, "worker_failed":
 		handles, err := parseOptionalHandles(prefix+".handles", obj["handles"], true)
 		if err != nil {
 			return awaitstore.Condition{}, err
@@ -193,7 +201,7 @@ func parseSingleWatchCondition(prefix, kind string, obj map[string]any, now, eff
 func checkAllowedConditionKeys(prefix, kind string, obj map[string]any) error {
 	allowed := map[string]bool{"kind": true}
 	switch kind {
-	case "next_worker_done", "worker_decision_needed", "worker_failed", "process_done":
+	case conditionNextWorkerDone, conditionWorkerDecisionNeeded, "worker_failed", "process_done":
 		allowed["handles"] = true
 	case "process_output":
 		allowed["handle"] = true
