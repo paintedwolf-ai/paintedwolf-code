@@ -201,3 +201,6 @@ func directoryStampOf(info os.FileInfo) DirectoryStamp {
 func entryChangeFloor(s DirectoryStamp) int64 {
 	return s.Modified
 }
+
+// Windows reports no filesystem clock fact, so no stamp is trusted.
+func filesystemSharesKernelClock(string) bool { return false }

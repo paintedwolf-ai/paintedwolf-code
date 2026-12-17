@@ -167,6 +167,24 @@ func TestStructuralRestoreRelistsRacilyCleanListing(t *testing.T) {
 	}
 }
 
+// A root whose filesystem stamps times from another clock cannot compare them
+// with the checkpoint's time, so restore relists it however late the record.
+func TestStructuralRestoreRelistsRootOnRemoteClockFilesystem(t *testing.T) {
+	store := checkpointTestStore(t)
+	store.stores.sharesKernelClock = func(path string) bool { return path != store.root.Path }
+	watchRestoreRoot(t, store.root.Path)
+	stamp := fixtureStamp(t, store.root.Path)
+	writeRestoreCheckpoint(t, store, stamp, recordedAfter(stamp), false, true)
+	restored, stale := store.restoreStructure(t.Context())
+	defer store.structure.close()
+	if !restored {
+		t.Fatal("a checkpoint with real coverage was discarded instead of revalidated")
+	}
+	if len(stale) != 1 || stale[0] != "." {
+		t.Fatalf("stale listings = %v, want the root relisted", stale)
+	}
+}
+
 func TestStructuralRestoreRejectsUnstampedHeaderBeforeReadingPages(t *testing.T) {
 	store := checkpointTestStore(t)
 	var output bytes.Buffer

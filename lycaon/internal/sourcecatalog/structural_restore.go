@@ -97,6 +97,12 @@ func (s *indexStore) verifyStructuralStamps(ctx context.Context, generation *str
 		return nil, err
 	}
 	defer release()
+	// The checkpoint's time is a reference only on the clock that stamped the
+	// directories; otherwise every listing is relisted.
+	recorded := generation.recorded
+	if !s.stores.filesystemSharesKernelClock(s.root.Path) || !s.stores.filesystemSharesKernelClock(s.structureFile) {
+		recorded = time.Time{}
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	work := make(chan structuralDirectory, indexBatchSize)
@@ -142,7 +148,7 @@ func (s *indexStore) verifyStructuralStamps(ctx context.Context, generation *str
 				if !open {
 					return
 				}
-				if !structuralStampHolds(root, directory.observation, generation.recorded) {
+				if !structuralStampHolds(root, directory.observation, recorded) {
 					mu.Lock()
 					stale = append(stale, directory.observation.Path)
 					mu.Unlock()
@@ -183,4 +189,11 @@ func structuralStampHolds(root *os.Root, observation DirectoryObservation, recor
 		return false
 	}
 	return directoryStampOf(info) == observation.Stamp
+}
+
+func (c *TreeStores) filesystemSharesKernelClock(path string) bool {
+	if c != nil && c.sharesKernelClock != nil {
+		return c.sharesKernelClock(path)
+	}
+	return filesystemSharesKernelClock(path)
 }
