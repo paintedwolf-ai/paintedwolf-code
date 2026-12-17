@@ -13,14 +13,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Explicit breakpoints each wire grammar accepts in one request. Anthropic and
-// Bedrock Converse allow up to four explicit checkpoints; OpenAI explicit
-// breakpoints allow up to three. The limit includes tool markers.
-const (
-	AnthropicExplicitBreakpointLimit = 4
-	OpenAIExplicitBreakpointLimit    = 3
-	BedrockCacheCheckpointLimit      = 4
-)
+// OpenAIExplicitBreakpointLimit is how many prompt_cache_breakpoint markers,
+// tool markers included, an OpenAI request accepts. Explicit-breakpoint
+// policies take their slot count from the catalog bridge instead.
+const OpenAIExplicitBreakpointLimit = 3
 
 // PromptCacheBreakpoint is one host-marked boundary a request caches up to.
 type PromptCacheBreakpoint struct {

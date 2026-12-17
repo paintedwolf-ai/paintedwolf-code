@@ -173,12 +173,13 @@ func bedrockProjectedWirePositions(system []brtypes.SystemContentBlock, messages
 	return out
 }
 
-func applyBedrockCheckpoints(system []brtypes.SystemContentBlock, out []brtypes.Message, sysOrigins []int, msgOrigins []bedrockBlockOrigin, checkpoints []providerwire.PromptCacheBreakpoint) ([]brtypes.SystemContentBlock, []brtypes.Message) {
-	if len(checkpoints) == 0 {
-		return system, out
-	}
-	type blockKey struct{ msgIdx, blockIdx int }
-	afterBlock := make(map[blockKey]providerwire.PromptCacheBreakpoint, len(checkpoints))
+type bedrockBlockKey struct{ msgIdx, blockIdx int }
+
+// resolveBedrockCheckpoints finds the block each checkpoint follows: the last
+// block emitted by its row or an earlier one, else the system prompt. The
+// first checkpoint resolved to a block keeps it.
+func resolveBedrockCheckpoints(hasSystem bool, sysOrigins []int, msgOrigins []bedrockBlockOrigin, checkpoints []providerwire.PromptCacheBreakpoint) (map[bedrockBlockKey]providerwire.PromptCacheBreakpoint, *providerwire.PromptCacheBreakpoint) {
+	afterBlock := make(map[bedrockBlockKey]providerwire.PromptCacheBreakpoint, len(checkpoints))
 	var systemCheckpoint *providerwire.PromptCacheBreakpoint
 	for i := range checkpoints {
 		bp := checkpoints[i]
@@ -186,7 +187,7 @@ func applyBedrockCheckpoints(system []brtypes.SystemContentBlock, out []brtypes.
 		for j := len(msgOrigins) - 1; j >= 0; j-- {
 			o := msgOrigins[j]
 			if o.SourceIndex <= bp.Index {
-				key := blockKey{msgIdx: o.MsgIndex, blockIdx: o.BlockIndex}
+				key := bedrockBlockKey{msgIdx: o.MsgIndex, blockIdx: o.BlockIndex}
 				if _, exists := afterBlock[key]; !exists {
 					afterBlock[key] = bp
 				}
@@ -194,18 +195,26 @@ func applyBedrockCheckpoints(system []brtypes.SystemContentBlock, out []brtypes.
 				break
 			}
 		}
-		if !foundMsg && len(system) > 0 && len(sysOrigins) > 0 && sysOrigins[0] <= bp.Index {
+		if !foundMsg && hasSystem && len(sysOrigins) > 0 && sysOrigins[0] <= bp.Index {
 			bpCopy := bp
 			systemCheckpoint = &bpCopy
 		}
 	}
+	return afterBlock, systemCheckpoint
+}
+
+func applyBedrockCheckpoints(system []brtypes.SystemContentBlock, out []brtypes.Message, sysOrigins []int, msgOrigins []bedrockBlockOrigin, checkpoints []providerwire.PromptCacheBreakpoint) ([]brtypes.SystemContentBlock, []brtypes.Message) {
+	if len(checkpoints) == 0 {
+		return system, out
+	}
+	afterBlock, systemCheckpoint := resolveBedrockCheckpoints(len(system) > 0, sysOrigins, msgOrigins, checkpoints)
 	if len(afterBlock) > 0 {
 		for m := range out {
 			orig := out[m].Content
 			rebuilt := make([]brtypes.ContentBlock, 0, len(orig)+len(afterBlock))
 			for b, blk := range orig {
 				rebuilt = append(rebuilt, blk)
-				if bp, ok := afterBlock[blockKey{msgIdx: m, blockIdx: b}]; ok {
+				if bp, ok := afterBlock[bedrockBlockKey{msgIdx: m, blockIdx: b}]; ok {
 					rebuilt = append(rebuilt, &brtypes.ContentBlockMemberCachePoint{Value: cachePoint(bp)})
 				}
 			}

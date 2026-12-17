@@ -108,8 +108,7 @@ func (p *Provider) prepareWithProvenance(req *modelcall.CompletionRequest, strea
 		system, messages, sysOrigins, msgOrigins = projectMessagesWithOrigins(preparedMsgs, nil, vision, req.Debug.SessionID, p.id, model)
 		positions := anthropicProjectedWirePositions(system, messages, sysOrigins, msgOrigins)
 		proj = providerwire.ProjectPromptCacheForRoute(p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities(), positions...)
-		breakpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.AnthropicExplicitBreakpointLimit)
-		applyAnthropicBreakpoints(system, messages, sysOrigins, msgOrigins, breakpoints)
+		applyAnthropicBreakpoints(system, messages, sysOrigins, msgOrigins, proj.Breakpoints)
 		markStablePrefixes(projReq, cache, proj, wireTools, system, messages, msgOrigins)
 		if req.Provenance != nil {
 			attachWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
@@ -121,8 +120,7 @@ func (p *Provider) prepareWithProvenance(req *modelcall.CompletionRequest, strea
 		}
 	} else {
 		proj = providerwire.ProjectPromptCacheForRoute(p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
-		breakpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.AnthropicExplicitBreakpointLimit)
-		system, messages = ProjectMessages(preparedMsgs, breakpoints, vision, req.Debug.SessionID, p.id, model)
+		system, messages = ProjectMessages(preparedMsgs, proj.Breakpoints, vision, req.Debug.SessionID, p.id, model)
 	}
 
 	out := p.resolveRequestControls(projReq, model)

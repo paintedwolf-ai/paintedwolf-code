@@ -90,8 +90,8 @@ func TestAnthropicCacheControlOnLastMessageBreakpoint(t *testing.T) {
 	}
 }
 
-// Only the boundaries nearest the tail survive the transport's 4-slot explicit limit.
-func TestAnthropicMarksEveryBoundaryUpToTheLimit(t *testing.T) {
+// Every projected boundary marks the last block its row emits.
+func TestAnthropicMarksEveryProjectedBoundary(t *testing.T) {
 	bp := func(i int) providerwire.PromptCacheBreakpoint {
 		return providerwire.PromptCacheBreakpoint{Index: i, Tier: api.PromptCacheTierHistory}
 	}
@@ -107,10 +107,9 @@ func TestAnthropicMarksEveryBoundaryUpToTheLimit(t *testing.T) {
 		{Role: api.MessageRoleUser, Content: "four"},
 		{Role: api.MessageRoleSystem, Content: "volatile"},
 	}
-	all := []providerwire.PromptCacheBreakpoint{bp(1), bp(2), bp(4), bp(6), bp(8)}
-	system, out := ProjectMessages(msgs, providerwire.TrailingPromptCacheBreakpoints(all, providerwire.AnthropicExplicitBreakpointLimit), false, "", "anthropic", "claude-sonnet-5")
+	system, out := ProjectMessages(msgs, []providerwire.PromptCacheBreakpoint{bp(2), bp(4), bp(6), bp(8)}, false, "", "anthropic", "claude-sonnet-5")
 	if system[1].CacheControl != nil {
-		t.Fatal("the fifth overflowing prefix marker must yield to the four trailing history markers")
+		t.Fatal("an unprojected boundary must stay unmarked")
 	}
 	var marked []string
 	for _, m := range out {
@@ -285,7 +284,7 @@ func TestAnthropicPhysicalLookbackBoundary19Vs20AndUnpairedOmission(t *testing.T
 
 func TestStablePrefixPlacementAcrossWindowChanges(t *testing.T) {
 	const model = "fixture"
-	for slots := 2; slots <= providerwire.AnthropicExplicitBreakpointLimit; slots++ {
+	for slots := 2; slots <= testPolicy.Bridge.MaxSlots; slots++ {
 		for _, compacted := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%d/compacted=%t", slots, compacted), func(t *testing.T) {
 				policy := testPolicy

@@ -393,13 +393,14 @@ func (p *Provider) buildConverseInputWithProvenance(req *modelcall.CompletionReq
 	}
 	var system []brtypes.SystemContentBlock
 	var messages []brtypes.Message
-	if p.profile.PromptCache.ForModel(model).Mode == providerprofile.PromptCacheExplicitBreakpoints || req.Provenance != nil || req.ControlCapture != nil {
+	cache := p.profile.PromptCache.ForModel(model)
+	if cache.Mode == providerprofile.PromptCacheExplicitBreakpoints || req.Provenance != nil || req.ControlCapture != nil {
 		var sysOrigins []int
 		var msgOrigins []bedrockBlockOrigin
 		system, messages, sysOrigins, msgOrigins = projectMessagesWithOrigins(preparedMsgs, nil, vision, req.Debug.SessionID)
 		positions := bedrockProjectedWirePositions(system, messages, sysOrigins, msgOrigins)
 		proj := providerwire.ProjectPromptCacheForRoute(p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities(), positions...)
-		checkpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.BedrockCacheCheckpointLimit)
+		checkpoints := withStablePrefixCheckpoints(projReq, cache, proj, system, messages, sysOrigins, msgOrigins)
 		system, messages = applyBedrockCheckpoints(system, messages, sysOrigins, msgOrigins, checkpoints)
 		if req.Provenance != nil {
 			attachBedrockWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
@@ -419,8 +420,7 @@ func (p *Provider) buildConverseInputWithProvenance(req *modelcall.CompletionReq
 		}
 	} else {
 		proj := providerwire.ProjectPromptCacheForRoute(p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
-		checkpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.BedrockCacheCheckpointLimit)
-		system, messages = ProjectMessages(preparedMsgs, checkpoints, vision, req.Debug.SessionID)
+		system, messages = ProjectMessages(preparedMsgs, proj.Breakpoints, vision, req.Debug.SessionID)
 	}
 
 	var temperature *float32

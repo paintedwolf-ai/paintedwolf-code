@@ -5,44 +5,21 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
-	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/tokenest"
-	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-// A new summary preserves the checkpoint. Advancing a window can preserve both.
-func historyHeads(rows []api.Message) []int {
-	summary, checkpoint, opening := -1, -1, -1
-	for i, row := range rows {
-		switch {
-		case messageview.IsCompactionSummary(row.ContentParts):
-			summary = i
-		case row.CompactionCheckpoint:
-			checkpoint = i
-		case messageview.IsHistoryCoverageNotice(row):
-			return []int{i - 1, summary, checkpoint, opening}
-		case opening < 0 && api.IsUserIntentMessage(row):
-			opening = i
-		}
-	}
-	return []int{summary, checkpoint, opening}
-}
-
-// Only spare slots are available after the standing, history and bridge placements.
+// markStablePrefixes places the stable-prefix plan's checkpoints on the
+// Messages wire: history heads first, then the tool definitions.
 func markStablePrefixes(req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, proj providerwire.PromptCacheProjection, tools []anthropicTool, system []ContentBlock, messages []anthropicMessage, origins []anthropicBlockOrigin) {
-	bridge := policy.Bridge
-	if policy.Mode != providerprofile.PromptCacheExplicitBreakpoints || !bridge.Declared() || len(proj.Breakpoints) == 0 {
-		return
-	}
 	end, occupied, _ := lastMarkedMessageSourceIndex(messages, origins)
 	for _, block := range system {
 		if block.CacheControl != nil {
 			occupied++
 		}
 	}
-	free := min(bridge.MaxSlots, providerwire.AnthropicExplicitBreakpointLimit) - occupied
-	if free <= 0 || occupied == 0 {
+	plan := providerwire.PlanStablePrefix(req, policy, proj, occupied, end)
+	if !plan.Active() {
 		return
 	}
 	counter, err := tokenest.NewCounter(modelinfo.DefaultModelContextWindows().TextEncoding(req.Model))
@@ -61,31 +38,19 @@ func markStablePrefixes(req modelcall.CompletionRequest, policy providerprofile.
 		}
 		toolTokens += n
 	}
-	fits := func(n int) bool {
-		return n >= bridge.MinPrefixTokens.Tokens && (bridge.MaxPrefixTokens == 0 || n <= bridge.MaxPrefixTokens)
+	tokens, targets := headBlocks(counter, toolTokens, system, messages, origins, plan.Heads)
+	marks, markTools := plan.Choose(tokens, toolTokens)
+	for _, index := range marks {
+		targets[index].CacheControl = &anthropicCacheControl{Type: "ephemeral", TTL: providerwire.LifetimeToken(policy.Lifetime.History.Duration())}
 	}
-	if end > 0 {
-		heads := historyHeads(req.Messages[:end+1])
-		targets := eligibleHeadBlocks(counter, toolTokens, system, messages, origins, heads, fits)
-		for _, index := range heads {
-			block := targets[index]
-			if block == nil || block.CacheControl != nil || proj.CoveredBoundaryID != "" && req.Messages[index].ID == proj.CoveredBoundaryID {
-				continue
-			}
-			block.CacheControl = &anthropicCacheControl{Type: "ephemeral", TTL: providerwire.LifetimeToken(policy.Lifetime.History.Duration())}
-			free--
-			if free == 0 {
-				return
-			}
-		}
-	}
-	if len(tools) > 0 && fits(toolTokens) {
+	if markTools && len(tools) > 0 {
 		tools[len(tools)-1].CacheControl = &anthropicCacheControl{Type: "ephemeral", TTL: providerwire.LifetimeToken(policy.Lifetime.Standing.Duration())}
 	}
 }
 
-// Provider usage alone confirms a write.
-func eligibleHeadBlocks(counter tokenest.Counter, tokens int, system []ContentBlock, messages []anthropicMessage, origins []anthropicBlockOrigin, heads []int, fits func(int) bool) map[int]*ContentBlock {
+// headBlocks measures the prefix through each head whose final block is an
+// unmarked text block. Provider usage alone confirms a write.
+func headBlocks(counter tokenest.Counter, tokens int, system []ContentBlock, messages []anthropicMessage, origins []anthropicBlockOrigin, heads []int) (map[int]int, map[int]*ContentBlock) {
 	last := -1
 	wanted := make(map[int]bool)
 	for _, head := range heads {
@@ -93,15 +58,16 @@ func eligibleHeadBlocks(counter tokenest.Counter, tokens int, system []ContentBl
 		wanted[head] = true
 	}
 	if last < 0 {
-		return nil
+		return nil, nil
 	}
 	for _, block := range system {
 		n, err := counter.Count(block.Text)
 		if err != nil {
-			return nil
+			return nil, nil
 		}
 		tokens += n
 	}
+	prefix := make(map[int]int)
 	targets := make(map[int]*ContentBlock)
 	for _, o := range origins {
 		if o.SourceIndex > last {
@@ -109,6 +75,7 @@ func eligibleHeadBlocks(counter tokenest.Counter, tokens int, system []ContentBl
 		}
 		block := &messages[o.MsgIndex].Content[o.BlockIndex]
 		// A partial source cannot establish a checkpoint.
+		delete(prefix, o.SourceIndex)
 		delete(targets, o.SourceIndex)
 		if block.Type != "text" {
 			break
@@ -118,9 +85,10 @@ func eligibleHeadBlocks(counter tokenest.Counter, tokens int, system []ContentBl
 			break
 		}
 		tokens += n
-		if wanted[o.SourceIndex] && fits(tokens) {
+		if wanted[o.SourceIndex] && block.CacheControl == nil {
+			prefix[o.SourceIndex] = tokens
 			targets[o.SourceIndex] = block
 		}
 	}
-	return targets
+	return prefix, targets
 }

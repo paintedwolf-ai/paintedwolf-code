@@ -45,10 +45,7 @@ func TestBedrockTransportCaptureRecordsSDKWireAndCountsEachSend(t *testing.T) {
 
 	p := New("bedrock-test", "us-east-1", "", []modelinfo.Entry{{ID: "anthropic.claude-sonnet-4-5"}}).
 		WithEndpoint(srv.URL).
-		WithPromptCache(providerprofile.PromptCachePolicy{
-			Mode:   providerprofile.PromptCacheExplicitBreakpoints,
-			Bridge: providerprofile.PromptCacheBridge{MaxSlots: 4, MinPrefixTokens: providerprofile.PrefixMinimum{Unpublished: true}},
-		}).
+		WithPromptCache(providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheExplicitBreakpoints}).
 		WithHTTPRetry(providerretry.ProviderHTTPRetry{
 			Capacity: &providerretry.ProviderCapacityMapping{Statuses: []int{http.StatusServiceUnavailable}},
 		}.BindCapacitySchedule(providerretry.CapacityRetrySchedule{

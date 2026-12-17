@@ -183,6 +183,11 @@ type PromptCacheBridge struct {
 // Declared reports whether the catalog states bridge facts.
 func (b PromptCacheBridge) Declared() bool { return b != PromptCacheBridge{} }
 
+// Fits reports whether the provider caches a prefix of n tokens.
+func (b PromptCacheBridge) Fits(n int) bool {
+	return n >= b.MinPrefixTokens.Tokens && (b.MaxPrefixTokens == 0 || n <= b.MaxPrefixTokens)
+}
+
 func (b PromptCacheBridge) validate() error {
 	if b.MaxSlots < 1 {
 		return fmt.Errorf("bridge.max_slots must be at least 1")
