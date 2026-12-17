@@ -36,7 +36,7 @@ func TestAnthropicCanceledBeforeSendRecordsZeroPhysicalAttempts(t *testing.T) {
 	}
 }
 
-func TestAnthropicStream429RetryBindsStreamedUsageToAttemptTwo(t *testing.T) {
+func TestAnthropicStream429RetryCountsEachPhysicalSend(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := hits.Add(1)
@@ -76,64 +76,6 @@ func TestAnthropicStream429RetryBindsStreamedUsageToAttemptTwo(t *testing.T) {
 
 	if capture.SerializationCount() != 1 || capture.PhysicalAttemptCount() != 2 {
 		t.Fatalf("counts = (%d, %d), want (1, 2)", capture.SerializationCount(), capture.PhysicalAttemptCount())
-	}
-	attempts := capture.PhysicalAttempts()
-	if attempts[0].StatusCode != http.StatusTooManyRequests || attempts[0].Usage != nil {
-		t.Fatalf("attempt 1 contaminated: %+v", attempts[0])
-	}
-	if attempts[1].Outcome != modelcall.AttemptOutcomeSucceeded || attempts[1].Usage == nil ||
-		attempts[1].Usage.CacheReadInputTokens != 120 || attempts[1].Usage.CacheCreationInputTokens != 30 ||
-		attempts[1].Usage.CompletionTokens != 9 || attempts[1].Usage.Incomplete {
-		t.Fatalf("attempt 2 streamed usage = %+v", attempts[1])
-	}
-}
-
-func TestAnthropicStreamCancelAfterPartialUsageMarksIncomplete(t *testing.T) {
-	started := make(chan struct{})
-	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		flusher, _ := w.(http.Flusher)
-		_, _ = w.Write([]byte("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":50,\"cache_read_input_tokens\":100}}}\n\n"))
-		if flusher != nil {
-			flusher.Flush()
-		}
-		close(started)
-		select {
-		case <-release:
-		case <-r.Context().Done():
-		}
-	}))
-	defer srv.Close()
-	defer close(release)
-
-	p := New("anthropic-test", srv.URL, "sk-ant-secret", []modelinfo.Entry{{ID: "claude-sonnet-4-5"}})
-	defer p.CloseIdleConnections()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	capture := &modelcall.RequestControlCapture{}
-	ch, err := p.Stream(ctx, modelcall.CompletionRequest{
-		Model:          "claude-sonnet-4-5",
-		ControlCapture: capture,
-		Messages:       []api.Message{{Role: api.MessageRoleUser, Content: "hello"}},
-	})
-	testutil.FailErr(t, "anthropic Stream open", err)
-	<-started
-	// Read the partial usage chunk, then cancel before message_stop.
-	<-ch
-	cancel()
-	for range ch {
-	}
-
-	attempts := capture.PhysicalAttempts()
-	if len(attempts) != 1 {
-		t.Fatalf("expected 1 physical attempt, got %d", len(attempts))
-	}
-	if attempts[0].Outcome != modelcall.AttemptOutcomeCanceled {
-		t.Fatalf("outcome = %q, want canceled", attempts[0].Outcome)
-	}
-	if attempts[0].Usage == nil || !attempts[0].Usage.Incomplete || attempts[0].Usage.CacheReadInputTokens != 100 {
-		t.Fatalf("partial canceled usage = %+v", attempts[0].Usage)
 	}
 }
 

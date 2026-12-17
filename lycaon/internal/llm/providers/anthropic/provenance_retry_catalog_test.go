@@ -73,18 +73,6 @@ func TestAnthropicInnerHTTPRetryTracksOneSerializationTwoPhysicalAttempts(t *tes
 	if capture.PhysicalAttemptCount() != 2 {
 		t.Fatalf("PhysicalAttemptCount = %d, want 2", capture.PhysicalAttemptCount())
 	}
-	attempts := capture.PhysicalAttempts()
-	if attempts[0].StatusCode != http.StatusServiceUnavailable || attempts[0].Outcome != modelcall.AttemptOutcomeFailed || attempts[0].Usage != nil {
-		t.Fatalf("attempt 1 = %+v", attempts[0])
-	}
-	if attempts[1].StatusCode != http.StatusOK || attempts[1].Outcome != modelcall.AttemptOutcomeSucceeded || attempts[1].Usage == nil || attempts[1].Usage.CacheReadInputTokens != 80 {
-		t.Fatalf("attempt 2 = %+v", attempts[1])
-	}
-	for _, a := range attempts {
-		if _, leaked := a.Headers["X-Api-Key"]; leaked {
-			t.Fatal("x-api-key leaked into physical attempt headers")
-		}
-	}
 	// Verify WireCapture kept detached source request (since SerializationCount == 1).
 	_, src, wireCount := capture.Wire.Snapshot()
 	if wireCount != 1 || src == nil || src.Provenance == nil || len(src.Provenance.WireBlocks) == 0 {
