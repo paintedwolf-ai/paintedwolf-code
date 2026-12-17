@@ -30,7 +30,7 @@ func TestPageApprovalUsesMountedDirectory(t *testing.T) {
 			{"/nested/", []string{"site", "site/nested", "site/nested/index.html"}},
 		} {
 			entry := tc.entry
-			got := filesFromArgs(tool, map[string]any{"project_dir": "site", "path": entry}, nil)
+			got := filesFromArgs(tool, map[string]any{"project_dir": "site", "path": entry}, nil, nil)
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("%s entry %q: files = %v, want %v", tool, entry, got, tc.want)
 			}
@@ -46,12 +46,12 @@ func TestPageApprovalDoesNotTreatURLPathsAsFiles(t *testing.T) {
 			{"project_dir": "  ", "path": "/index.html"},
 			{"page_handle": "page#1"},
 		} {
-			if got := filesFromArgs(tool, args, nil); len(got) != 0 {
+			if got := filesFromArgs(tool, args, nil, nil); len(got) != 0 {
 				t.Errorf("%s args %v: URL path became file target %v", tool, args, got)
 			}
 		}
 	}
-	if got := filesFromArgs("read", map[string]any{"path": "/index.html"}, approvalCatalog(t).Tools["read"].PathArguments); !reflect.DeepEqual(got, []string{"/index.html"}) {
+	if got := filesFromArgs("read", map[string]any{"path": "/index.html"}, approvalCatalog(t).Tools["read"].PathArguments, nil); !reflect.DeepEqual(got, []string{"/index.html"}) {
 		t.Errorf("ordinary file path changed: %v", got)
 	}
 }
@@ -116,21 +116,21 @@ func TestPageApprovalRetainsEntryDenials(t *testing.T) {
 }
 
 func TestCaptureApprovalWritesOnlyTheDownloadDirectory(t *testing.T) {
-	read := nativePathTargetsFromArgs("capture_page", map[string]any{"project_dir": "site", "path": "index.html"})
+	read := nativePathTargetsFromArgs("capture_page", map[string]any{"project_dir": "site", "path": "index.html"}, nil)
 	want := []hitl.NativePathTarget{{Path: "site"}, {Path: "site/index.html"}}
 	if !reflect.DeepEqual(read, want) {
 		t.Fatalf("capture without download_dir targets = %+v, want %+v", read, want)
 	}
-	url := nativePathTargetsFromArgs("capture_page", map[string]any{"url": "http://localhost:3000/"})
+	url := nativePathTargetsFromArgs("capture_page", map[string]any{"url": "http://localhost:3000/"}, nil)
 	if url == nil || len(url) != 0 {
 		t.Fatalf("url capture targets = %#v, want declared and empty", url)
 	}
-	write := nativePathTargetsFromArgs("capture_page", map[string]any{"project_dir": "site", "download_dir": " downloads "})
+	write := nativePathTargetsFromArgs("capture_page", map[string]any{"project_dir": "site", "download_dir": " downloads "}, nil)
 	want = append(want, hitl.NativePathTarget{Path: "downloads", Write: true})
 	if !reflect.DeepEqual(write, want) {
 		t.Fatalf("capture with download_dir targets = %+v, want %+v", write, want)
 	}
-	if got := filesFromArgs("capture_page", map[string]any{"project_dir": "site", "download_dir": "downloads"}, nil); !reflect.DeepEqual(got, []string{"site", "site/index.html", "downloads"}) {
+	if got := filesFromArgs("capture_page", map[string]any{"project_dir": "site", "download_dir": "downloads"}, nil, nil); !reflect.DeepEqual(got, []string{"site", "site/index.html", "downloads"}) {
 		t.Fatalf("capture files = %v", got)
 	}
 }
