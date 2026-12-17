@@ -219,9 +219,23 @@ func (r EffectRequirement) DispatchesChild() bool {
 	return slices.Contains(r.Requires, "bound-child-effect-set")
 }
 
-// LaunchesExternalProgram reports a form whose modes run an external program.
-func (c CommandSpecification) LaunchesExternalProgram() bool {
-	return slices.ContainsFunc(c.Effects, func(e EffectRequirement) bool { return slices.Contains(e.Requires, "external-exec") })
+// ProgramSelector returns the declared program selector command, if any, and
+// refuses a catalog that declares more than one.
+func (c LanguageCatalog) ProgramSelector() (CommandSpecification, bool, error) {
+	var selector *CommandSpecification
+	for i, spec := range c.Commands {
+		if !spec.ProgramSelector {
+			continue
+		}
+		if selector != nil {
+			return CommandSpecification{}, false, fmt.Errorf("commands %q and %q both declare program_selector; want at most one", selector.Name, spec.Name)
+		}
+		selector = &c.Commands[i]
+	}
+	if selector == nil {
+		return CommandSpecification{}, false, nil
+	}
+	return *selector, true, nil
 }
 
 // WritingOption reports whether the bound option key's value is a write target.
@@ -348,6 +362,14 @@ func (c CommandSpecification) validateDeclarations() error {
 			return fmt.Errorf("command %q declares unknown child source %q", c.Name, child.Source)
 		}
 	}
+	if c.ProgramSelector {
+		for _, effect := range c.Effects {
+			effects, err := effect.CommandEffects(nil)
+			if err != nil || effects&commandEffectBit(CommandExternalExec) == 0 {
+				return fmt.Errorf("program selector %q mode %q does not require external-exec", c.Name, effect.Mode)
+			}
+		}
+	}
 	if !slices.Contains([]string{"", FileCustodyRemove, FileCustodyCopy, FileCustodyMove}, c.Custody) ||
 		!slices.Contains([]string{"", PathFrameReviewed, PathFrameDirect}, c.PathFrame) ||
 		!slices.Contains([]string{"", OptionGrammarLeadingFlags, OptionGrammarOperandsOnly, OptionGrammarFlagClusters, OptionGrammarInterpreter}, c.OptionGrammar) {
@@ -385,13 +407,17 @@ func CapabilityGroupCommands(group string) []string {
 	return names
 }
 
-// ValidateDeclarations checks every command's declared properties and that
-// each declared value role is one some option form takes.
+// ValidateDeclarations checks every command's declared properties, that at
+// most one command is the program selector, and that each declared value role
+// is one some option form takes.
 func (c LanguageCatalog) ValidateDeclarations() error {
 	used := map[string]bool{}
 	names := map[string]bool{}
 	for _, spec := range c.Commands {
 		names[spec.Name] = true
+	}
+	if _, _, err := c.ProgramSelector(); err != nil {
+		return err
 	}
 	for _, spec := range c.Commands {
 		for _, effect := range spec.Effects {
@@ -433,11 +459,11 @@ func (c LanguageCatalog) ValidateDeclarations() error {
 	return nil
 }
 
-// ExternalLaunchForm returns the one catalog form that launches external
-// programs, or "" when the catalog cannot be read.
+// ExternalLaunchForm returns the declared program selector command, or ""
+// when the catalog declares none or cannot be read.
 func ExternalLaunchForm() string {
-	lang := loadCommandReachTables()
-	if lang == nil {
+	lang, err := loadCommandReachTables()
+	if err != nil {
 		return ""
 	}
 	return lang.externalForm

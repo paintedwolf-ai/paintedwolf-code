@@ -620,12 +620,12 @@ func optionWord(word string) bool { return len(word) > 1 && word[0] == '-' }
 func (b *argvBinding) option(word Field, scope string) error {
 	b.index++
 	if form, ok := b.exact(word.Value, scope); ok {
-		if word.Value == "--help" && !b.spec.LaunchesExternalProgram() {
+		if word.Value == "--help" && !b.spec.ProgramSelector {
 			b.bound.Help = true
 		}
 		return b.consume(form, word.Value, word, Field{}, false)
 	}
-	if word.Value == "--help" && !b.spec.LaunchesExternalProgram() {
+	if word.Value == "--help" && !b.spec.ProgramSelector {
 		b.bound.Help = true
 		b.record(toolcontract.OptionForm{Spellings: []string{"--help"}, Scope: scope, ValueRole: "boolean"}, "--help", word, nil, "")
 		return nil

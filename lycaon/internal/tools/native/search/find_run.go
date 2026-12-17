@@ -311,7 +311,7 @@ func (r *findRun) dispatch(argv commandprogram.Fields) (toolcontract.ProducerRes
 	}
 	streams := commandprogram.Streams{Input: commandprogram.NullInput(), Output: inv.out, Error: inv.stderr}
 	var result toolcontract.ProducerResult
-	if native && !spec.LaunchesExternalProgram() {
+	if native && !spec.ProgramSelector {
 		result, err = inv.dispatch.Invoke(inv.ctx, request, streams)
 	} else {
 		result, err = inv.dispatch.Launch(inv.ctx, request, streams)

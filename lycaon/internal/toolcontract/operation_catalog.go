@@ -20,6 +20,16 @@ func cloneCompiledLanguageV1() (LanguageCatalog, error) {
 	return cloneLanguageCatalog(catalog), nil
 }
 
+// ShippedLanguages returns a detached snapshot of every command language
+// catalog the product embeds.
+func ShippedLanguages() ([]LanguageCatalog, error) {
+	v1, err := LanguageV1()
+	if err != nil {
+		return nil, err
+	}
+	return []LanguageCatalog{v1}, nil
+}
+
 // ReadOnlyLanguageV1 returns the shared compiled catalog snapshot without cloning.
 // Callers must treat the returned slices and maps as immutable.
 func ReadOnlyLanguageV1() (LanguageCatalog, error) {

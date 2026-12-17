@@ -90,7 +90,7 @@ func (d *ProgramDispatcher) validateCandidateInFrame(ctx context.Context, paths 
 		return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
 	}
 	spec, native := d.run.commands[argv[0]]
-	if !native || spec.LaunchesExternalProgram() {
+	if !native || spec.ProgramSelector {
 		return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
 	}
 	operation := d.natives[spec.Name]
