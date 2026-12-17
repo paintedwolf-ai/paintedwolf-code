@@ -3,18 +3,22 @@ package migrations
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
-
-	"github.com/lycaon/lycaon/internal/session/turnkind"
 )
 
+// Released journals carried at most one of recovery and host_signal, and each
+// shape had one owner. The kinds are the stored discriminator values, fixed by
+// this upgrade; a journal with both payloads keeps no inferred owner.
 const releasedJournalShape = `
-SET input_json = json_set(input_json, '$.turn_kind', json_extract(shape.value, '$.Kind'))
-FROM json_each(?) AS shape
+SET input_json = json_set(input_json, '$.turn_kind',
+  CASE
+    WHEN json_extract(NULLIF(input_json,''), '$.recovery') IS NOT NULL THEN 'recovery'
+    WHEN json_extract(NULLIF(input_json,''), '$.host_signal') IS NOT NULL THEN 'host_signal'
+    ELSE 'user'
+  END)
 WHERE json_type(NULLIF(input_json,'')) = 'object'
   AND json_type(NULLIF(input_json,''), '$.turn_kind') IS NULL
-  AND (json_extract(NULLIF(input_json,''), '$.recovery') IS NOT NULL) = json_extract(shape.value, '$.Recovery')
-  AND (json_extract(NULLIF(input_json,''), '$.host_signal') IS NOT NULL) = json_extract(shape.value, '$.HostSignal');
+  AND (json_extract(NULLIF(input_json,''), '$.recovery') IS NULL
+       OR json_extract(NULLIF(input_json,''), '$.host_signal') IS NULL);
 `
 
 // Released answers used the form requested by the run.
@@ -30,17 +34,12 @@ WHERE json_extract(NULLIF(vars_json,''), '$.coordinator_ask.state') = 'answered'
 func JournalDiscriminators() Part {
 	const submissions = "UPDATE prompt_submissions " + releasedJournalShape
 	const turns = "UPDATE turns " + releasedJournalShape
-	facts, encodeErr := json.Marshal(turnkind.Facts())
-	return Part{Source: []byte(submissions + turns + releasedAnswerForm + string(facts)), Apply: func(ctx context.Context, tx *sql.Tx) error {
-		if encodeErr != nil {
-			return encodeErr
-		}
-		for _, statement := range []string{submissions, turns} {
-			if _, err := tx.ExecContext(ctx, statement, string(facts)); err != nil {
+	return Part{Source: []byte(submissions + turns + releasedAnswerForm), Apply: func(ctx context.Context, tx *sql.Tx) error {
+		for _, statement := range []string{submissions, turns, releasedAnswerForm} {
+			if _, err := tx.ExecContext(ctx, statement); err != nil {
 				return err
 			}
 		}
-		_, err := tx.ExecContext(ctx, releasedAnswerForm)
-		return err
+		return nil
 	}}
 }
