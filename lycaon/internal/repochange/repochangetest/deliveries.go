@@ -2,6 +2,7 @@ package repochangetest
 
 import (
 	"context"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -90,6 +91,18 @@ func (f *Fixture) Rename(t testing.TB, from, to string) {
 	f.want = append(f.want, from, to)
 }
 
+// Mkdir creates the directory rel. It and every directory it creates must be
+// delivered before Await returns.
+func (f *Fixture) Mkdir(t testing.TB, rel string) {
+	t.Helper()
+	rel = filepath.ToSlash(filepath.Clean(rel))
+	f.expectNewParents(rel)
+	abs := filepath.Join(f.d.root, rel)
+	testutil.FailErr(t, "create fixture parent", os.MkdirAll(filepath.Dir(abs), 0o750))
+	testutil.FailErr(t, "create fixture directory", os.Mkdir(abs, 0o750))
+	f.want = append(f.want, rel)
+}
+
 // Remove deletes the file rel, which must be delivered before Await returns.
 func (f *Fixture) Remove(t testing.TB, rel string) {
 	t.Helper()
@@ -128,24 +141,46 @@ func (f *Fixture) expectNewParents(rel string) {
 
 // Await blocks until the watcher delivered every fixture path after Begin, or
 // a resync after Begin replaced them, and every observer has received those
-// deliveries. The test deadline bounds the wait.
+// deliveries. A quiet settle proves the watcher handled every change, so a
+// path still missing after one fails at once. When the platform cannot prove
+// delivery, only testutil.WaitDeadline bounds the wait; without a test
+// deadline it is unbounded.
 func (f *Fixture) Await(t testing.TB) {
 	t.Helper()
 	ctx := t.Context()
-	if timed, ok := t.(interface{ Deadline() (time.Time, bool) }); ok {
-		if deadline, ok := timed.Deadline(); ok {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithDeadline(ctx, deadline)
-			defer cancel()
-		}
+	if deadline, ok := testutil.WaitDeadline(t); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
 	}
 	for {
-		missing, changed := f.missing()
+		missing, _ := f.missing()
+		var changed <-chan struct{}
 		if len(missing) == 0 {
 			// Observers run in turn on the publisher's path, so this one can
 			// see a delivery before the rest of them do.
 			if changed = f.publishing(); changed == nil {
 				return
+			}
+		} else {
+			status := settle(ctx, t, f.d.root)
+			if missing, changed = f.missing(); len(missing) == 0 {
+				continue
+			}
+			switch status {
+			case repochange.SettleQuiet:
+				t.Fatalf("watcher settled without delivering fixture writes under %s: %v", f.d.root, missing)
+				return
+			case repochange.SettleUnwatched:
+				t.Fatalf("fixture writes under %s were made without a watch: %v", f.d.root, missing)
+				return
+			case repochange.SettleUnsettled:
+				// A watch closed during the settle reports as unwatched on
+				// the next one; a passed deadline is reported below.
+				if ctx.Err() == nil {
+					continue
+				}
+			case repochange.SettleUnproven:
 			}
 		}
 		select {
@@ -155,6 +190,16 @@ func (f *Fixture) Await(t testing.TB) {
 			return
 		}
 	}
+}
+
+// settle settles root's watch within testutil.WaitDeadline, or without bound
+// when the test has no deadline.
+func settle(ctx context.Context, t testing.TB, root string) repochange.SettleStatus {
+	wait := time.Duration(math.MaxInt64)
+	if deadline, ok := testutil.WaitDeadline(t); ok {
+		wait = time.Until(deadline)
+	}
+	return repochange.SettleRootStatus(ctx, root, wait)
 }
 
 // missing returns the sorted fixture paths not yet delivered after Begin and a
