@@ -83,3 +83,22 @@ func TestRenderTypeScriptEmitsEveryStartFailureFact(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderTypeScriptListsExactlyTheConnectivityNotices(t *testing.T) {
+	cat := &clientnotice.Catalog{Notices: []clientnotice.Notice{
+		{Kind: "fetch_failure", Scope: clientnotice.ScopeApp, Title: "Title", Message: "Message.", Connectivity: true},
+		{Kind: "offline", Scope: clientnotice.ScopeApp, Title: "Title", Message: "Message.", Connectivity: true},
+		{Kind: "update_available", Scope: clientnotice.ScopeApp, Title: "Title", Message: "Message."},
+	}}
+
+	_, rest, found := strings.Cut(renderTypeScript(cat), "export const CONNECTIVITY_NOTICE_KINDS")
+	set, _, closed := strings.Cut(rest, "]);")
+	if !found || !closed {
+		t.Fatalf("connectivity notice set is missing:\n%s", renderTypeScript(cat))
+	}
+	for _, n := range cat.Notices {
+		if listed := strings.Contains(set, fmt.Sprintf("%q,", n.Kind)); listed != n.Connectivity {
+			t.Fatalf("%s listed = %t, declared connectivity = %t:\n%s", n.Kind, listed, n.Connectivity, set)
+		}
+	}
+}

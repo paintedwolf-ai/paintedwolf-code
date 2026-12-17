@@ -1,3 +1,4 @@
 scope: app
+connectivity: true
 title: Could not connect
 message: The app lost its connection to its own background service.

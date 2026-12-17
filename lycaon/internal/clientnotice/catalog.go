@@ -32,6 +32,9 @@ type Notice struct {
 	// StartFailure marks the notice as the stop for the managed engine start
 	// failure whose code equals Kind.
 	StartFailure *StartFailure `yaml:"start_failure"`
+	// Connectivity marks a lost engine connection, which the connection stop
+	// screen presents instead of the notice rail.
+	Connectivity bool `yaml:"connectivity"`
 }
 
 // StartFailureRecovery is the way out a start-failure stop offers.

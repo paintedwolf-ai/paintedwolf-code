@@ -154,8 +154,20 @@ export type ClientNoticeCopy = {
 		b.WriteString("  },\n")
 	}
 	b.WriteString("};\n")
+	renderConnectivity(&b, cat)
 	renderStartFailures(&b, cat)
 	return b.String()
+}
+
+func renderConnectivity(b *strings.Builder, cat *clientnotice.Catalog) {
+	b.WriteString("\n/** Lost engine connections; the connection stop screen presents these, not the notice rail. */\n")
+	b.WriteString("export const CONNECTIVITY_NOTICE_KINDS: ReadonlySet<ClientNoticeKind> = new Set<ClientNoticeKind>([")
+	for _, n := range cat.Notices {
+		if n.Connectivity {
+			b.WriteString("\n  " + tsString(n.Kind) + ",")
+		}
+	}
+	b.WriteString("\n]);\n")
 }
 
 // renderStartFailures emits the start-failure codes and their stop facts; a
