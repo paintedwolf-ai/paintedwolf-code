@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
+import stat
 import re
 import shlex
 import sys
@@ -28,18 +30,20 @@ pathlib.Path('qualification-terminal.json').write_text(json.dumps({
 print('Installed terminal fixture finished.', flush=True)
 raise SystemExit(0 if value == 'wolf-🐺' else 73)
 '''
-TOOLS = ('terminal_open', 'terminal_send', 'recall', 'terminal_close')
+TOOLS = ('terminal_open', 'terminal_send', 'terminal_read', 'terminal_close')
+READS = tuple(f'terminal-fixture-read-{index}' for index in range(3))
+SAVED = 'terminal-fixture-saved'
+SAVED_NAME = 'installed-terminal-settled.json'
 CALL_TOOLS = {'terminal-fixture-open': 'terminal_open', 'terminal-fixture-send': 'terminal_send',
-              **{f'terminal-fixture-read-{index}': 'recall' for index in range(3)},
+              **{read: 'terminal_read' for read in READS}, SAVED: 'terminal_read',
               'terminal-fixture-close': 'terminal_close'}
 PHASE_ORDER = tuple(CALL_TOOLS)
 REQUIRED_PREV = {'terminal-fixture-open': None, 'terminal-fixture-send': 'terminal-fixture-open',
-                 'terminal-fixture-read-0': 'terminal-fixture-send',
-                 'terminal-fixture-read-1': 'terminal-fixture-read-0',
-                 'terminal-fixture-read-2': 'terminal-fixture-read-1',
-                 'terminal-fixture-close': 'terminal-fixture-read-0'}
+                 READS[0]: 'terminal-fixture-send', READS[1]: READS[0], READS[2]: READS[1],
+                 SAVED: READS[0], 'terminal-fixture-close': SAVED}
 FIXED_PHASES = {'terminal_open': 'terminal-fixture-open', 'terminal_send': 'terminal-fixture-send',
                 'terminal_close': 'terminal-fixture-close'}
+READ_LIMITS = {'idle_ms': 100, 'timeout_ms': 2000, 'max_bytes': 4096}
 
 
 def _extract_tool_json(raw: str) -> str:
@@ -50,7 +54,7 @@ def _extract_tool_json(raw: str) -> str:
         text = text.split('Data from tool:', 1)[1].lstrip()
     if '\nData from host' in text:
         text = text.split('\nData from host', 1)[0].strip()
-    if text.startswith(('[terminal_session#', '[recall#')):
+    if text.startswith('[terminal_session#'):
         _, _, rest = text.partition('\n')
         text = rest.strip()
     return text
@@ -72,7 +76,9 @@ def _reconcile_messages(messages: list[dict]) -> tuple[dict[str, str], dict[str,
                 fn_name = fn.get('name') if isinstance(fn, dict) else None
                 if not isinstance(tc_id, str) or not tc_id or not isinstance(fn_name, str):
                     raise ValueError('terminal fixture received malformed assistant tool call')
-                if fn_name == 'recall':
+                if fn_name == 'terminal_read' and 'save_as' in _arguments(fn):
+                    phase_id = SAVED
+                elif fn_name == 'terminal_read':
                     phase_id = f'terminal-fixture-read-{read_index}'
                     read_index += 1
                 else:
@@ -101,6 +107,14 @@ def _reconcile_messages(messages: list[dict]) -> tuple[dict[str, str], dict[str,
     return results, emitted_to_phase
 
 
+def _arguments(function: dict) -> dict:
+    raw = function.get('arguments')
+    value = json.loads(raw) if isinstance(raw, str) and raw else {}
+    if not isinstance(value, dict):
+        raise ValueError('terminal fixture received malformed tool arguments')
+    return value
+
+
 def _object(raw: str) -> dict:
     if not isinstance(raw, str) or len(raw.encode()) > 128 << 10:
         raise ValueError('terminal fixture omitted a bounded structured result')
@@ -122,21 +136,12 @@ def _confined(value: dict, identifier: str | None) -> dict:
     return value
 
 
-def _terminal_request(owner: dict, identifier: str) -> dict:
-    # This view owns its cursor. Sending a cursor would replay the wrong protocol.
-    continuation = owner.get('next_request')
-    if continuation != {'record': {'view': 'terminal.output', 'params': {'id': identifier}}}:
-        raise ValueError('terminal fixture omitted or changed its retained output handoff')
-    params = {**continuation['record']['params'], 'idle_ms': 100, 'timeout_ms': 2000, 'max_bytes': 4096}
-    return {'record': {'view': 'terminal.output', 'params': params}}
+def _read_request(identifier: str) -> dict:
+    return {'id': identifier, **READ_LIMITS}
 
 
-def _terminal_page(raw: str, identifier: str, cursor: int) -> tuple[dict, dict]:
-    record = _object(raw).get('record')
-    if (not isinstance(record, dict) or record.get('view') != 'terminal.output'
-            or record.get('status') != 'ok' or 'next_requests' in record):
-        raise ValueError('terminal fixture expected a successful terminal.output record')
-    data = _confined(record.get('data'), identifier)
+def _page(value: dict, identifier: str, cursor: int) -> dict:
+    data = _confined(value, identifier)
     if (type(data.get('running')) is not bool or data.get('truncated') is not False
             or data.get('page_continuation') is not False or data.get('evicted_bytes') != 0
             or not isinstance(data.get('text'), str)
@@ -144,10 +149,53 @@ def _terminal_page(raw: str, identifier: str, cursor: int) -> tuple[dict, dict]:
                 'start_cursor', 'next_cursor', 'available_through_cursor', 'bytes_returned', 'evicted_bytes'))):
         raise ValueError('terminal fixture lost its complete bounded observation')
     size = len(data['text'].encode())
-    if (size > 4096 or size != data['bytes_returned'] or data['start_cursor'] != cursor
+    if (size > READ_LIMITS['max_bytes'] or size != data['bytes_returned'] or data['start_cursor'] != cursor
             or data['next_cursor'] != cursor + size or data['available_through_cursor'] != data['next_cursor']):
         raise ValueError('terminal fixture lost output or replayed its cursor')
-    return record, data
+    if data['running'] and 'exit_code' in data:
+        raise ValueError('terminal fixture received a premature exit code')
+    if not data['running'] and (type(data.get('exit_code')) is not int or data['exit_code'] != 0):
+        raise ValueError('terminal fixture did not exit successfully after producing output')
+    return data
+
+
+def settled_page(raw: bytes, identifier: str, cursor: int) -> dict:
+    """Validate the saved post-exit page: nothing new, same handle and cursor."""
+    if not isinstance(raw, bytes) or len(raw) > READ_LIMITS['max_bytes'] << 1:
+        raise ValueError('terminal fixture saved page exceeds its bound')
+    value = json.loads(raw)
+    if not isinstance(value, dict):
+        raise ValueError('terminal fixture saved page is not an object')
+    data = _page(value, identifier, cursor)
+    if data['running'] or data['text'] or data['bytes_returned']:
+        raise ValueError('terminal fixture saved page observed output after exit')
+    return data
+
+
+def _saved(raw: str, identifier: str) -> dict:
+    value = _object(raw)
+    saved = value.get('saved')
+    if (set(value) != {'id', 'running', 'saved'} or value['id'] != identifier or value['running'] is not False
+            or not isinstance(saved, dict) or saved.get('path') != '@scratch/' + SAVED_NAME
+            or saved.get('rel_path') != SAVED_NAME or saved.get('python_path') != '/workspace/@scratch/' + SAVED_NAME
+            or saved.get('format') != 'json' or saved.get('complete') is not True
+            or saved.get('producer_truncated', False) is not False or saved.get('export_truncated', False) is not False
+            or type(saved.get('bytes')) is not int or not 0 < saved['bytes'] <= READ_LIMITS['max_bytes'] << 1):
+        raise ValueError('terminal fixture did not save its settled page to the requested scratch file')
+    return saved
+
+
+def _check_order(results: dict) -> None:
+    present = [name in results for name in PHASE_ORDER]
+    reads = [read in results for read in READS]
+    if any(later and not earlier for earlier, later in zip(reads, reads[1:])):
+        raise ValueError('terminal fixture received out-of-order phase results')
+    for index, name in enumerate(PHASE_ORDER):
+        required = REQUIRED_PREV[name]
+        if present[index] and required is not None and required not in results:
+            if name == 'terminal-fixture-close':
+                raise ValueError('terminal fixture closed before its actual PTY observation')
+            raise ValueError('terminal fixture received out-of-order phase results')
 
 
 class TerminalProvider(ProviderFixture):
@@ -185,43 +233,45 @@ class TerminalProvider(ProviderFixture):
     def step(self, results: dict[str, str]) -> tuple[str, str, dict] | None:
         if not isinstance(results, dict) or not set(results) <= CALL_TOOLS.keys():
             raise ValueError('terminal fixture received undeclared phase results')
-        order = list(CALL_TOOLS)
-        for index, name in enumerate(order[:-1]):
-            if name not in results and any(later in results for later in order[index + 1:-1]):
-                raise ValueError('terminal fixture received out-of-order phase results')
-        if 'terminal-fixture-close' in results and 'terminal-fixture-read-0' not in results:
-            raise ValueError('terminal fixture closed before its actual PTY observation')
+        _check_order(results)
         if 'terminal-fixture-open' not in results:
             return 'terminal-fixture-open', 'terminal_open', {'command': self.command, 'observe': 'ack'}
         opened = document(results['terminal-fixture-open'])
         identifier = opened['id']
-        if opened.get('running') is not True:
+        if opened.get('running') is not True or opened.get('observe') != 'ack':
             raise ValueError('terminal fixture did not open a live confined PTY')
         if 'terminal-fixture-send' not in results:
             return 'terminal-fixture-send', 'terminal_send', {'id': identifier, 'input': INPUT + '{Enter}', 'observe': 'ack'}
         sent = document(results['terminal-fixture-send'], identifier)
         if type(sent.get('running')) is not bool:
             raise ValueError('terminal send omitted its actual running state')
-        request = _terminal_request(opened, identifier)
+        paged = self._paged(results, identifier)
+        if isinstance(paged, tuple):
+            return paged
+        if SAVED not in results:
+            return SAVED, 'terminal_read', {**_read_request(identifier), 'save_as': SAVED_NAME}
+        _saved(results[SAVED], identifier)
+        if 'terminal-fixture-close' not in results:
+            return 'terminal-fixture-close', 'terminal_close', {'id': identifier}
+        closed = document(results['terminal-fixture-close'], identifier)
+        if closed.get('closed') is not True or type(closed.get('exit_code')) is not int or closed['exit_code'] != 0:
+            raise ValueError('terminal fixture did not close its exact completed PTY')
+        return None
+
+    def _paged(self, results: dict[str, str], identifier: str) -> tuple[str, str, dict] | int:
+        """Return the next read to issue, or the final byte cursor once the PTY exited."""
         cursor = 0
         chunks = []
-        for index in range(3):
-            call = f'terminal-fixture-read-{index}'
+        for index, call in enumerate(READS):
             if call not in results:
-                if 'terminal-fixture-close' in results:
+                if SAVED in results or 'terminal-fixture-close' in results:
                     raise ValueError('terminal fixture closed before output settled')
-                return call, 'recall', request
-            record, page = _terminal_page(results[call], identifier, cursor)
+                return call, 'terminal_read', _read_request(identifier)
+            page = _page(_object(results[call]), identifier, cursor)
             cursor = page['next_cursor']
             chunks.append(page['text'])
             if page['running']:
-                if 'exit_code' in page:
-                    raise ValueError('terminal fixture received a premature exit code')
-                request = _terminal_request(record, identifier)
                 continue
-            if (type(page.get('exit_code')) is not int or page['exit_code'] != 0
-                    or 'next_request' in record):
-                raise ValueError('terminal fixture did not exit successfully after producing output')
             # PTY reads can split lines and SGR sequences. Check markers only
             # after validating the original byte cursor of every page.
             normalized = re.sub(r'\x1b\[[0-9;:]*m', '', ''.join(chunks))
@@ -229,17 +279,17 @@ class TerminalProvider(ProviderFixture):
                        if line.strip() in ('Installed terminal fixture ready.', 'Installed terminal fixture finished.')]
             if markers != ['Installed terminal fixture ready.', 'Installed terminal fixture finished.']:
                 raise ValueError('terminal fixture did not report ready then finished on the PTY')
-            if any(f'terminal-fixture-read-{later}' in results for later in range(index + 1, 3)):
+            if any(later in results for later in READS[index + 1:]):
                 raise ValueError('terminal fixture received reads after its completed PTY')
-            break
-        else:
-            raise ValueError('terminal fixture did not finish within its bounded read sequence')
-        if 'terminal-fixture-close' not in results:
-            return 'terminal-fixture-close', 'terminal_close', {'id': identifier}
-        closed = document(results['terminal-fixture-close'], identifier)
-        if closed.get('closed') is not True or type(closed.get('exit_code')) is not int or closed['exit_code'] != 0:
-            raise ValueError('terminal fixture did not close its exact completed PTY')
-        return None
+            return cursor
+        raise ValueError('terminal fixture did not finish within its bounded read sequence')
+
+    def settled_cursor(self, results: dict[str, str]) -> int:
+        identifier = document(results['terminal-fixture-open'])['id']
+        cursor = self._paged(results, identifier)
+        if isinstance(cursor, tuple):
+            raise ValueError('terminal fixture has not finished paging')
+        return cursor
 
     def completion(self, request: dict) -> dict:
         if not isinstance(request, dict) or request.get('model') != MODEL:
@@ -281,6 +331,19 @@ def _invoked(row: dict) -> bool:
             and invocation.get('status') == 'completed')
 
 
+def saved_scratch_file(saved: dict, root: Path | None = None) -> bytes:
+    """Read the one saved page from the disposable profile's session scratch."""
+    root = Path.home() / '.config/paintedwolf/scratch' if root is None else root
+    matches = sorted(root.glob('*/' + SAVED_NAME))
+    if len(matches) != 1:
+        raise ValueError('terminal fixture saved page is not uniquely present in session scratch')
+    info = matches[0].lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size != saved['bytes']
+            or matches[0].resolve(strict=True) != matches[0]):
+        raise ValueError('terminal fixture saved page is not the reported private regular file')
+    return matches[0].read_bytes()
+
+
 def terminal_interaction(binding: dict) -> tuple[str, dict, dict]:
     with tempfile.TemporaryDirectory(prefix='paintedwolf-installed-terminal-') as directory:
         project = Path(directory)
@@ -290,7 +353,7 @@ def terminal_interaction(binding: dict) -> tuple[str, dict, dict]:
         with TerminalProvider(command) as provider:
             with InstalledApp(binding) as app, ToolTurn(app, provider, project) as turn:
                 accepted(app, 'POST', f'/v1/sessions/{turn.session_id}/prompts', {
-                    'operation_id': str(uuid.uuid4()), 'text': 'Use terminal_open, terminal_send, recall for terminal.output and terminal_close to run the installed terminal fixture.'}, {202})
+                    'operation_id': str(uuid.uuid4()), 'text': 'Use terminal_open, terminal_send, terminal_read and terminal_close to run the installed terminal fixture.'}, {202})
                 turn.wait(timeout=90)
                 wait_settled(app, turn.session_id)
                 results = provider.transcript_results(turn.results())
@@ -300,10 +363,14 @@ def terminal_interaction(binding: dict) -> tuple[str, dict, dict]:
                 if not witness.is_file() or witness.is_symlink() or witness.stat().st_size > 4096:
                     raise ValueError('terminal fixture omitted its bounded actual PTY observation')
                 observation = json.loads(witness.read_bytes())
+                identifier = document(results['terminal-fixture-open'])['id']
+                saved_page = settled_page(saved_scratch_file(_saved(results[SAVED], identifier)), identifier,
+                                          provider.settled_cursor(results))
                 expected = {'input': INPUT, 'stdin_tty': True, 'stdout_tty': True, 'no_new_privs': 1,
                             'seccomp': 2, 'effective_capabilities': 0}
                 passed = observation == expected and all(type(observation[key]) is type(value) for key, value in expected.items())
-                facts = {'pty_observation': observation, 'tool_results': {key: _object(raw) for key, raw in results.items()},
+                facts = {'pty_observation': observation, 'saved_page': saved_page,
+                         'tool_results': {key: _object(raw) for key, raw in results.items()},
                          'provider': provider.observations, 'turn': turn.observations, 'app': app.observations,
                          'fixture_sha256': hashlib.sha256(SCRIPT.encode()).hexdigest()}
             passed = passed and app.observations.get('capture_complete') is True and not app.observations.get('output_limit')
