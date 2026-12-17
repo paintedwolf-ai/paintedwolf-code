@@ -172,13 +172,20 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	}
 	r.reviewProgramPathRefusals(callCtx, e.run)
 	stateObservation(e.callTC, e.run.window.fact())
-	stateGitNoRepository(e)
-	stateGrepStops(e)
-	stateDatabaseLimits(e)
+	stateProgramFeedback(e)
 	if ending.err == nil {
 		handoffBackgroundJobs(callCtx, r.Supervisor, r.DerivedWatches, e, &ending.settlement.outcome)
 	}
 	return ending.content()
+}
+
+// stateProgramFeedback puts what the program's children observed for the
+// whole call on the call's result: a write-leg Git miss, stopped grep inputs
+// and files database statements left out at the resource limit.
+func stateProgramFeedback(e *programEvaluation) {
+	stateGitNoRepository(e)
+	stateGrepStops(e)
+	stateDatabaseLimits(e)
 }
 
 // stateGitNoRepository puts the program's write-leg Git miss on the call's
@@ -257,9 +264,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 		}
 	}
 	e.observeRunningConfinement()
-	stateGitNoRepository(e)
-	stateGrepStops(e)
-	stateDatabaseLimits(e)
+	stateProgramFeedback(e)
 	result := ParkedProgramResult{ProgramID: programID, State: "parked", Reason: reason, LeaseID: parked.LeaseID()}
 	if run.tool == "verify" {
 		result.ResultVersion = 2
