@@ -56,6 +56,7 @@ const WAIT_TOOL = "wait";
 
 const WAIT_CHICKLET_PRIORITY = [
   "process_done",
+  "output_idle",
   "http_ready",
   "port_ready",
   "overlay_promote_pending",
@@ -71,6 +72,8 @@ function waitConditionTitle(
   switch (kind) {
     case "process_done":
       return "Waiting for a command to finish";
+    case "output_idle":
+      return "Waiting for command output to settle";
     case "http_ready": {
       const url = titleArgument(entry.url);
       return url

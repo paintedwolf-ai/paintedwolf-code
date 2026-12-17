@@ -10,6 +10,7 @@ import (
 
 // ProgramBackgroundJob carries the session handle, derived watch, and output cursor for an unjoined job.
 type ProgramBackgroundJob struct {
+	OutputPath    string                `json:"output_path,omitempty"`
 	Handle        string                `json:"handle"`
 	WatchHandle   string                `json:"watch_handle,omitempty"`
 	WaitCondition *awaitstore.Condition `json:"wait_condition,omitempty"`

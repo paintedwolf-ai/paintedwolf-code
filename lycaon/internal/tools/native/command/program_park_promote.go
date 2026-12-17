@@ -56,7 +56,8 @@ func (r *ProgramRuntime) promoteParked(ctx context.Context, e *programEvaluation
 			return tools.PromotedProgram{}, err
 		}
 		body, err := literaljson.Marshal(RunningProgramResult{
-			ProgramID: e.run.root.Identity.ProgramID, State: "running", Handle: handle,
+			ProgramID: e.run.root.Identity.ProgramID, State: "running",
+			ProgramBackgroundJob: jobHandoff(ctx, r.Supervisor, nil, e.callTC, handle),
 		})
 		if err != nil {
 			published(false)

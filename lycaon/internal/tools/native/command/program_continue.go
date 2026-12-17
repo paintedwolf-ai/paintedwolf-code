@@ -6,7 +6,6 @@ import (
 	"io"
 	"time"
 
-	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -16,12 +15,9 @@ import (
 
 // RunningProgramResult identifies the original program; no statements are replayed.
 type RunningProgramResult struct {
-	ProgramID     string                `json:"program_id"`
-	State         string                `json:"state"`
-	Handle        string                `json:"handle"`
-	WatchHandle   string                `json:"watch_handle,omitempty"`
-	WaitCondition *awaitstore.Condition `json:"wait_condition,omitempty"`
-	OutputCursor  int64                 `json:"output_cursor"`
+	ProgramID string `json:"program_id"`
+	State     string `json:"state"`
+	ProgramBackgroundJob
 }
 
 func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluation, ending *programEnding, startedAt time.Time) (string, error) {
@@ -113,25 +109,15 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 	if err := <-attached; err != nil {
 		return "", confine.StampedRefusal{}, errors.Join(errProgramOutputDetached, err)
 	}
-	e.waits.promoted(func() func() { return registry.BeginPersonWait(session, handle) })
+	e.waits.promoted(func() func() { return registry.BeginPersonWait(context.WithoutCancel(ctx), session, handle) })
 	return handle, stamped, nil
 }
 
 func (r *ProgramRuntime) runningProgramResult(ctx context.Context, e *programEvaluation, handle string) (string, error) {
-	run := e.run
 	runningResult := RunningProgramResult{
-		ProgramID:    run.root.Identity.ProgramID,
-		State:        "running",
-		Handle:       handle,
-		OutputCursor: 0,
-	}
-	if r.DerivedWatches != nil {
-		if handoff, ok, hErr := r.DerivedWatches.HandoffCommand(context.WithoutCancel(ctx), e.callTC, handle, 0); hErr == nil && ok {
-			wc := handoff.WaitCondition
-			runningResult.WatchHandle = handoff.WatchHandle
-			runningResult.WaitCondition = &wc
-			runningResult.OutputCursor = handoff.OutputCursor
-		}
+		ProgramID:            e.run.root.Identity.ProgramID,
+		State:                "running",
+		ProgramBackgroundJob: jobHandoff(ctx, r.Supervisor, r.DerivedWatches, e.callTC, handle),
 	}
 	result, err := literaljson.Marshal(runningResult)
 	return string(result), err

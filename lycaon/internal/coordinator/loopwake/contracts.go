@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -65,6 +66,7 @@ type LoopWakeSignalDeps struct {
 type LoopProcessDeps struct {
 	ProcessRunning func(sessionID string, handles []string) bool
 	ProcessState   func(sessionID, handle string) (known, running bool)
+	OutputActivity func(sessionID, handle string) (known, running, hasOutput bool, lastActivity time.Time)
 	ProcessSubject func(sessionID, handle string) string
 	ObserveProcess func(sessionID, handle string)
 	// ProcessReport returns the published account of an ended process job;

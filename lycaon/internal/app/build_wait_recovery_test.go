@@ -1,0 +1,358 @@
+package app
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/app/interactions"
+	"github.com/lycaon/lycaon/internal/app/persistence"
+	"github.com/lycaon/lycaon/internal/app/sessions"
+	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/outputviews"
+	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/execution"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/turnexecution"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+type recoveryTestNames struct {
+	bySession map[string]string
+	byName    map[string]string
+	err       error
+}
+
+func (n recoveryTestNames) NameFor(_ context.Context, sessionID string) (string, bool, error) {
+	if n.err != nil {
+		return "", false, n.err
+	}
+	name, ok := n.bySession[sessionID]
+	return name, ok, nil
+}
+
+func (n recoveryTestNames) SessionFor(_ context.Context, name string) (string, bool, error) {
+	if n.err != nil {
+		return "", false, n.err
+	}
+	id, ok := n.byName[name]
+	return id, ok, nil
+}
+
+func TestWireWaitRecoveryLiveOutputViewsFailsClosedOnOperationalErrors(t *testing.T) {
+	t.Run("context_canceled_fails_recovery", func(t *testing.T) {
+		database := testdbfixture.Open(t, filepath.Join(t.TempDir(), "recovery.db"))
+		testdbseed.InsertProject(t, database, "proj-cancel")
+		testdbseed.InsertSession(t, database, "sess-cancel", "proj-cancel")
+
+		reg := bootrecovery.New()
+		b := &serveBuilder{
+			startup: startupBootstrap{ctx: t.Context(), recovery: reg},
+			storage: persistence.Runtime{
+				Database:  database,
+				Directory: t.TempDir(),
+				Sessions:  sessionstore.NewSQL(database),
+			},
+		}
+		testutil.FailErr(t, "wireWaitRecovery", b.wireWaitRecovery(nil, &awaitstore.Store{DB: database}))
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		report, _ := reg.Run(ctx, bootrecovery.PhaseServe)
+		if report.Err() == nil {
+			t.Fatal("expected canceled recovery to return unsettled error")
+		}
+		var viewsCanceled, liveBlocked, leasesBlocked bool
+		for _, outcome := range report.Outcomes {
+			if outcome.Name == "session-output-views" && outcome.Degraded() && errors.Is(outcome.Err, context.Canceled) {
+				viewsCanceled = true
+			}
+			if outcome.Name == "live-output-views" && outcome.Skipped() {
+				liveBlocked = true
+			}
+			if outcome.Name == "agent-wait-leases" && outcome.Skipped() {
+				leasesBlocked = true
+			}
+		}
+		if !viewsCanceled || !liveBlocked || !leasesBlocked {
+			t.Fatalf("expected canceled session-output-views to block live-output-views and agent-wait-leases, outcomes=%+v", report.Outcomes)
+		}
+	})
+
+	t.Run("operational_directory_error_fails_recovery_and_blocks_wait_leases", func(t *testing.T) {
+		database := testdbfixture.Open(t, filepath.Join(t.TempDir(), "recovery.db"))
+		testdbseed.InsertProject(t, database, "proj-op")
+		testdbseed.InsertSession(t, database, "sess-op", "proj-op")
+
+		reg := bootrecovery.New()
+		b := &serveBuilder{
+			startup: startupBootstrap{ctx: t.Context(), recovery: reg},
+			storage: persistence.Runtime{
+				Database:  database,
+				Directory: t.TempDir(),
+				Sessions:  sessionstore.NewSQL(database),
+			},
+		}
+		testutil.FailErr(t, "wireWaitRecovery", b.wireWaitRecovery(nil, &awaitstore.Store{DB: database}))
+
+		report, _ := reg.Run(t.Context(), bootrecovery.PhaseServe)
+		var liveFailed, leasesSkipped bool
+		for _, outcome := range report.Outcomes {
+			if outcome.Name == "live-output-views" && outcome.Degraded() {
+				liveFailed = true
+			}
+			if outcome.Name == "agent-wait-leases" && outcome.Skipped() {
+				leasesSkipped = true
+			}
+		}
+		if !liveFailed {
+			t.Fatalf("expected live-output-views to fail on operational error, outcomes=%+v", report.Outcomes)
+		}
+		if !leasesSkipped {
+			t.Fatalf("expected agent-wait-leases to be skipped after live-output-views failure, outcomes=%+v", report.Outcomes)
+		}
+	})
+
+	t.Run("missing_name_provider_fails_closed", func(t *testing.T) {
+		database := testdbfixture.Open(t, filepath.Join(t.TempDir(), "recovery.db"))
+		testdbseed.InsertProject(t, database, "proj-nonames")
+		testdbseed.InsertSession(t, database, "sess-nonames", "proj-nonames")
+
+		stateRoot := t.TempDir()
+		lifetime := &execution.Lifetime{}
+		lifetime.SetScratch(scratch.New(stateRoot)) // deliberately no BindNames
+
+		reg := bootrecovery.New()
+		b := &serveBuilder{
+			startup:  startupBootstrap{ctx: t.Context(), recovery: reg},
+			storage:  persistence.Runtime{Database: database, Directory: stateRoot, Sessions: sessionstore.NewSQL(database)},
+			sessions: &sessions.Runtime{Manager: &session.Host{Runner: &turnexecution.Service{Execution: lifetime}}},
+		}
+		testutil.FailErr(t, "wireWaitRecovery", b.wireWaitRecovery(nil, &awaitstore.Store{DB: database}))
+
+		report, _ := reg.Run(t.Context(), bootrecovery.PhaseServe)
+		var liveFailed bool
+		for _, outcome := range report.Outcomes {
+			if outcome.Name == "live-output-views" && outcome.Degraded() && errors.Is(outcome.Err, scratch.ErrNameUnavailable) {
+				liveFailed = true
+			}
+		}
+		if !liveFailed {
+			t.Fatalf("expected missing name provider to fail live-output-views with ErrNameUnavailable, outcomes=%+v", report.Outcomes)
+		}
+	})
+}
+
+func TestWireWaitRecoveryLiveOutputViewsLeavesReclaimedAndUnassignedAbsentWhileReconcilingInterrupted(t *testing.T) {
+	database := testdbfixture.Open(t, filepath.Join(t.TempDir(), "recovery.db"))
+	testdbseed.InsertProject(t, database, "proj-live")
+	testdbseed.InsertSession(t, database, "sess-unassigned", "proj-live")
+	testdbseed.InsertSession(t, database, "sess-reclaimed", "proj-live")
+	testdbseed.InsertSession(t, database, "sess-interrupted", "proj-live")
+
+	stateRoot, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "eval symlinks stateRoot", err)
+	folders := scratch.New(stateRoot)
+	folders.BindNames(recoveryTestNames{
+		bySession: map[string]string{
+			"sess-reclaimed":   "work-reclaimed",
+			"sess-interrupted": "work-interrupted",
+		},
+		byName: map[string]string{
+			"work-reclaimed":   "sess-reclaimed",
+			"work-interrupted": "sess-interrupted",
+		},
+	})
+
+	// Seed ONLY an existing live output status.json for sess-interrupted while
+	// leaving its scratch folder reclaimed (absent), and leaving both scratch
+	// and output absent for sess-reclaimed and sess-unassigned.
+	interruptedOutDir := filepath.Join(stateRoot, enginepaths.SessionOutputDirName, "work-interrupted")
+	statusDir := filepath.Join(interruptedOutDir, scratch.JobOutputsSubdir, "job-1")
+	testutil.FailErr(t, "mkdir status dir", os.MkdirAll(statusDir, 0700))
+	initialStatus, err := json.Marshal(bgprocess.LiveOutputStatus{
+		Handle:     "job-1",
+		State:      "live",
+		Running:    true,
+		Generation: 1,
+	})
+	testutil.FailErr(t, "marshal initial status", err)
+	statusPath := filepath.Join(statusDir, "status.json")
+	testutil.FailErr(t, "write status.json", os.WriteFile(statusPath, initialStatus, 0600))
+
+	lifetime := &execution.Lifetime{}
+	lifetime.SetScratch(folders)
+	reg := bootrecovery.New()
+	b := &serveBuilder{
+		startup:  startupBootstrap{ctx: t.Context(), recovery: reg},
+		storage:  persistence.Runtime{Database: database, Directory: stateRoot, Sessions: sessionstore.NewSQL(database)},
+		sessions: &sessions.Runtime{Manager: &session.Host{Runner: &turnexecution.Service{Execution: lifetime}}},
+	}
+	testutil.FailErr(t, "wireWaitRecovery", b.wireWaitRecovery(nil, &awaitstore.Store{DB: database}))
+
+	report, err := reg.Run(t.Context(), bootrecovery.PhaseServe)
+	testutil.FailErr(t, "run serve recovery", err)
+	if degraded := report.Degraded(); len(degraded) != 0 {
+		t.Fatalf("degraded recovery outcomes = %+v, want none", degraded)
+	}
+
+	// Reclaimed scratch and absent output folders must remain absent.
+	for _, absentPath := range []string{
+		filepath.Join(stateRoot, enginepaths.ScratchDirName, "work-reclaimed"),
+		filepath.Join(stateRoot, enginepaths.SessionOutputDirName, "work-reclaimed"),
+		filepath.Join(stateRoot, enginepaths.ScratchDirName, "work-interrupted"),
+		filepath.Join(stateRoot, enginepaths.ScratchDirName, "sess-unassigned"),
+		filepath.Join(stateRoot, enginepaths.SessionOutputDirName, "sess-unassigned"),
+	} {
+		if _, statErr := os.Lstat(absentPath); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Fatalf("absent/reclaimed work area %q unexpectedly created during recovery: %v", absentPath, statErr)
+		}
+	}
+
+	// The real interrupted output must have been reconciled to ended/interrupted.
+	raw, err := os.ReadFile(statusPath)
+	testutil.FailErr(t, "read reconciled status.json", err)
+	var reconciled bgprocess.LiveOutputStatus
+	testutil.FailErr(t, "decode reconciled status.json", json.Unmarshal(raw, &reconciled))
+	if reconciled.State != "ended" || reconciled.Running || !reconciled.Interrupted || reconciled.TerminationReason != "interrupted_by_restart" {
+		t.Fatalf("reconciled status = %+v, want ended/interrupted_by_restart", reconciled)
+	}
+}
+
+func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
+	database := testdbfixture.Open(t, filepath.Join(t.TempDir(), "sink.db"))
+	testdbseed.InsertProject(t, database, "proj-sink")
+	testdbseed.InsertSession(t, database, "sess-sink", "proj-sink")
+
+	stateRoot, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "eval symlinks stateRoot", err)
+	folders := scratch.New(stateRoot)
+	folders.BindNames(recoveryTestNames{
+		bySession: map[string]string{"sess-sink": "work-sink"},
+		byName:    map[string]string{"work-sink": "sess-sink"},
+	})
+	lifetime := &execution.Lifetime{}
+	lifetime.SetScratch(folders)
+
+	procs := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	reg := bootrecovery.New()
+	b := &serveBuilder{
+		startup:      startupBootstrap{ctx: t.Context(), recovery: reg},
+		storage:      persistence.Runtime{Database: database, Directory: stateRoot, Sessions: sessionstore.NewSQL(database)},
+		sessions:     &sessions.Runtime{Manager: &session.Host{Runner: &turnexecution.Service{Execution: lifetime}}},
+		interactions: interactions.Runtime{Processes: procs},
+	}
+	testutil.FailErr(t, "wireWaitRecovery", b.wireWaitRecovery(nil, &awaitstore.Store{DB: database}))
+
+	// Nil-safe sink controls.
+	var nilSink *appLiveOutputSink
+	if dir, ok := nilSink.SessionOutputDir("sess-sink"); ok || dir != "" {
+		t.Fatalf("nil sink SessionOutputDir = (%q, %v), want empty/false", dir, ok)
+	}
+	if err := nilSink.RetainEndedFiles(t.Context(), bgprocess.LiveEndedRetention{}); err != nil {
+		t.Fatalf("nil sink RetainEndedFiles = %v, want nil", err)
+	}
+	if got := nilSink.MaxSessionBytes(); got != outputviews.DefaultMaxSessionOutputBytes {
+		t.Fatalf("nil sink MaxSessionBytes = %d, want %d", got, outputviews.DefaultMaxSessionOutputBytes)
+	}
+
+	// Wired sink resolves the session output directory, respects configured budget,
+	// and forwards ended live output retention to outputviews.
+	const customBudget = 64 * 1024
+	views := outputviews.New(database, stateRoot, customBudget)
+	sink := &appLiveOutputSink{builder: b, outputViews: views}
+	if got := sink.MaxSessionBytes(); got != customBudget {
+		t.Fatalf("wired sink MaxSessionBytes = %d, want %d", got, customBudget)
+	}
+	if dir, ok := sink.SessionOutputDir("sess-missing"); ok || dir != "" {
+		t.Fatalf("unknown session SessionOutputDir = (%q, %v), want empty/false", dir, ok)
+	}
+	outDir, ok := sink.SessionOutputDir("sess-sink")
+	wantDir := filepath.Join(stateRoot, enginepaths.SessionOutputDirName, "work-sink")
+	if !ok || outDir != wantDir {
+		t.Fatalf("wired sink SessionOutputDir = (%q, %v), want (%q, true)", outDir, ok, wantDir)
+	}
+
+	jobDir := filepath.Join(outDir, scratch.JobOutputsSubdir, "job-retain")
+	const retainedBody = "retained-output-line\n"
+	wantSum := sha256.Sum256([]byte(retainedBody))
+	wantSHA := hex.EncodeToString(wantSum[:])
+	testutil.FailErr(t, "RetainEndedFiles", sink.RetainEndedFiles(t.Context(), bgprocess.LiveEndedRetention{
+		SessionID: "sess-sink",
+		ProjectID: "proj-sink",
+		Subdir:    scratch.JobOutputsSubdir,
+		HostID:    "job-retain",
+		ToolName:  "command",
+		ToolCall:  "call-retain",
+		OutputDir: jobDir,
+		Files: []bgprocess.LiveEndedFile{
+			{
+				Leaf:           "output.txt",
+				Representation: "text",
+				Content:        []byte(retainedBody),
+				Complete:       true,
+			},
+		},
+	}))
+
+	// Verify observable retention in session_output_views so dropping the
+	// forwarding call fails the test.
+	var (
+		gotSessionID, gotProjectID, gotToolName, gotToolCall, gotRelPath, gotSHA string
+		gotRetainedBytes                                                         int64
+		gotComplete, gotMaterialized                                             int
+	)
+	wantOccKey := "live:" + scratch.JobOutputsSubdir + ":job-retain:output.txt"
+	err = database.QueryRowContext(t.Context(), `
+		SELECT session_id, project_id, tool_name, tool_call_id, rel_path, blob_sha256, retained_bytes, complete, materialized
+		FROM session_output_views
+		WHERE session_id = ? AND occurrence_key = ?`,
+		"sess-sink", wantOccKey,
+	).Scan(&gotSessionID, &gotProjectID, &gotToolName, &gotToolCall, &gotRelPath, &gotSHA, &gotRetainedBytes, &gotComplete, &gotMaterialized)
+	testutil.FailErr(t, "query retained output view", err)
+	if gotSessionID != "sess-sink" || gotProjectID != "proj-sink" || gotToolName != "command" || gotToolCall != "call-retain" {
+		t.Fatalf("retained view identity = (%q, %q, %q, %q), want (sess-sink, proj-sink, command, call-retain)",
+			gotSessionID, gotProjectID, gotToolName, gotToolCall)
+	}
+	if gotSHA != wantSHA || gotRetainedBytes != int64(len(retainedBody)) || gotComplete != 1 || gotMaterialized != 1 {
+		t.Fatalf("retained view metadata = (sha=%q bytes=%d complete=%d materialized=%d), want (sha=%q bytes=%d complete=1 materialized=1)",
+			gotSHA, gotRetainedBytes, gotComplete, gotMaterialized, wantSHA, len(retainedBody))
+	}
+	testutil.FailErr(t, "EnsureSessionViews", views.EnsureSessionViews(t.Context(), "sess-sink", outDir))
+	materialized, err := os.ReadFile(filepath.Join(outDir, gotRelPath))
+	testutil.FailErr(t, "read materialized retained file", err)
+	if string(materialized) != retainedBody {
+		t.Fatalf("materialized retained bytes = %q, want %q", string(materialized), retainedBody)
+	}
+
+	// programOutputDirectory and listSessionIDs fail closed on missing dependencies.
+	if _, err := (&serveBuilder{}).programOutputDirectory(t.Context(), "sess-sink"); err == nil {
+		t.Fatal("expected error when session store is unavailable")
+	}
+	noExecBuilder := &serveBuilder{
+		storage: persistence.Runtime{Database: database, Directory: stateRoot, Sessions: sessionstore.NewSQL(database)},
+	}
+	if _, err := noExecBuilder.programOutputDirectory(t.Context(), "sess-sink"); err == nil {
+		t.Fatal("expected error when session execution manager is unavailable")
+	}
+	if ids, err := (&serveBuilder{}).listSessionIDs(t.Context()); err != nil || len(ids) != 0 {
+		t.Fatalf("nil-db listSessionIDs = (%v, %v), want empty/nil", ids, err)
+	}
+	closedDB := testdbfixture.Open(t, filepath.Join(t.TempDir(), "closed.db"))
+	testutil.FailErr(t, "close db", closedDB.Close())
+	if _, err := (&serveBuilder{storage: persistence.Runtime{Database: closedDB}}).listSessionIDs(t.Context()); err == nil {
+		t.Fatal("expected error listing sessions from closed database")
+	}
+}
