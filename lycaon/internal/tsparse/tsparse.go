@@ -11,6 +11,27 @@ import (
 	"github.com/odvcencio/gotreesitter"
 )
 
+type parseObserverKey struct{}
+
+// ParseObserver observes each tree-sitter parse invocation on a context.
+type ParseObserver func(lang *gotreesitter.Language, src []byte)
+
+// WithParseObserver returns a child context that notifies fn whenever
+// ParseWithin invokes tree-sitter parsing on that context.
+func WithParseObserver(ctx context.Context, fn ParseObserver) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	if prev, ok := ctx.Value(parseObserverKey{}).(ParseObserver); ok && prev != nil {
+		next := fn
+		fn = func(lang *gotreesitter.Language, src []byte) {
+			prev(lang, src)
+			next(lang, src)
+		}
+	}
+	return context.WithValue(ctx, parseObserverKey{}, fn)
+}
+
 // Parse returns a complete tree, including syntax faults, or a Failure.
 func Parse(ctx context.Context, lang *gotreesitter.Language, src []byte, purpose Purpose) (*gotreesitter.Tree, error) {
 	cfg, err := LoadConfig()
@@ -67,6 +88,9 @@ func ParseWithin(ctx context.Context, lang *gotreesitter.Language, src []byte, t
 	p.SetCancellationFlag(&canceled)
 	stop := context.AfterFunc(ctx, func() { atomic.StoreUint32(&canceled, 1) })
 	defer stop()
+	if observe, ok := ctx.Value(parseObserverKey{}).(ParseObserver); ok && observe != nil {
+		observe(lang, src)
+	}
 	tree, err = p.Parse(src)
 	if err != nil {
 		failure.Reason, failure.Cause = "parser_error", err

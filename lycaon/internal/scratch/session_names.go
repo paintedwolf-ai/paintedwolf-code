@@ -20,7 +20,7 @@ var ErrMigrationPending = errors.New("session work area migration is pending")
 // ErrNameUnavailable marks a session without a usable durable work-area name.
 var ErrNameUnavailable = errors.New("session work area name is unavailable")
 
-var workAreaParents = []string{enginepaths.ScratchDirName, enginepaths.SessionOutputDirName}
+var workAreaParents = []string{enginepaths.ScratchDirName, enginepaths.SessionOutputDirName, enginepaths.SessionDatabaseDirName}
 
 // SessionName returns the current work-area name if both legacy paths have moved.
 func (f *Folders) SessionName(ctx context.Context, id string) (string, error) {

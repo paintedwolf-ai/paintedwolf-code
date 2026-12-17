@@ -26,7 +26,7 @@ func TestWorkerEnqueueRejectedBySessionStopAdmission(t *testing.T) {
 	if !errors.Is(err, lifecycle.ErrStopping) {
 		t.Fatalf("enqueue error = %v, want session stopping", err)
 	}
-	jobs, listErr := queue.ListBySession(t.Context(), testdbseed.DefaultProjectID, "parent", api.WorkerStatusPending)
+	jobs, listErr := queue.reads.ListBySession(t.Context(), testdbseed.DefaultProjectID, "parent", api.WorkerStatusPending)
 	testutil.FailErr(t, "list rejected worker admission", listErr)
 	if len(jobs) != 0 {
 		t.Fatalf("jobs = %+v, want no durable worker after rejected admission", jobs)
@@ -77,7 +77,7 @@ func TestPollerDoesNotExecuteJobCanceledBetweenClaimAndRegistration(t *testing.T
 	base := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
 	queue := &cancelOnClaimQueue{WorkerQueue: base, base: base}
 	executor := &countingStartExecutor{}
-	poller := NewLocalWorkerPoller(queue, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, base.reads, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	base.SetRunningCancel(poller.Abort)
 	id, err := base.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 		Prompt:          "fixture",
@@ -93,7 +93,7 @@ func TestPollerDoesNotExecuteJobCanceledBetweenClaimAndRegistration(t *testing.T
 	if calls := executor.calls.Load(); calls != 0 {
 		t.Fatalf("executor calls = %d, want zero", calls)
 	}
-	task, ok := base.Get(id)
+	task, ok := base.reads.Get(id)
 	if !ok || task.Status != api.WorkerStatusCanceled {
 		t.Fatalf("worker = %+v, want canceled", task)
 	}
@@ -105,7 +105,7 @@ func TestPollerAbortWaitsForExecutionExit(t *testing.T) {
 	executor := &joinProbeExecutor{
 		started: make(chan struct{}), canceled: make(chan struct{}), release: make(chan struct{}),
 	}
-	poller := NewLocalWorkerPoller(queue, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, queue.reads, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	queue.SetRunningCancel(poller.Abort)
 	id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 		Prompt:          "fixture",
@@ -140,7 +140,7 @@ func TestPollerAbortHonorsCallerCancellation(t *testing.T) {
 	executor := &joinProbeExecutor{
 		started: make(chan struct{}), canceled: make(chan struct{}), release: make(chan struct{}),
 	}
-	poller := NewLocalWorkerPoller(queue, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, queue.reads, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
 		Prompt:          "fixture",
 		Brief:           "fixture",

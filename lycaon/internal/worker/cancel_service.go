@@ -39,6 +39,7 @@ type CancelService struct {
 	Graceful      CancelRegistration
 	Cancellations WorkerCancellationProjection
 	Queue         WorkerQueue
+	Tasks         WorkerTasks
 	Events        TerminalNotice
 	Reports       ChangeReportDeps
 	Reject        *guidance.StaticRejectFormatter
@@ -51,10 +52,10 @@ type CancelService struct {
 // no model call.
 func (s *CancelService) CancelJob(ctx context.Context, jobID, reason string) (api.WorkerCancelResult, error) {
 	jobID = strings.TrimSpace(jobID)
-	if s == nil || s.Queue == nil {
+	if s == nil || s.Queue == nil || s.Tasks == nil {
 		return api.WorkerCancelResult{}, fmt.Errorf("worker cancel not configured")
 	}
-	task, ok := s.Queue.Get(jobID)
+	task, ok := s.Tasks.Get(jobID)
 	if !ok {
 		return api.WorkerCancelResult{}, s.reject(ctx, WorkerCancelNotFoundCode, map[string]any{"job_id": jobID})
 	}
@@ -65,10 +66,10 @@ func (s *CancelService) CancelJob(ctx context.Context, jobID, reason string) (ap
 func (s *CancelService) CancelForSession(ctx context.Context, sessionID, jobID, reason string) (api.WorkerCancelResult, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	jobID = strings.TrimSpace(jobID)
-	if s == nil || s.Queue == nil {
+	if s == nil || s.Queue == nil || s.Tasks == nil {
 		return api.WorkerCancelResult{}, fmt.Errorf("worker cancel not configured")
 	}
-	task, ok := s.Queue.Get(jobID)
+	task, ok := s.Tasks.Get(jobID)
 	if !ok {
 		return api.WorkerCancelResult{}, s.reject(ctx, WorkerCancelNotFoundCode, map[string]any{"job_id": jobID})
 	}
@@ -80,7 +81,7 @@ func (s *CancelService) CancelForSession(ctx context.Context, sessionID, jobID, 
 
 // AbortWorkersForRoot immediately aborts in-flight jobs whose sandbox includes rootID.
 func (s *CancelService) AbortWorkersForRoot(ctx context.Context, projectID, rootID string, projectRoots []projectroot.RootRef, reason string) error {
-	if s == nil || s.Queue == nil {
+	if s == nil || s.Queue == nil || s.Tasks == nil {
 		return nil
 	}
 	projectID = strings.TrimSpace(projectID)
@@ -94,7 +95,7 @@ func (s *CancelService) AbortWorkersForRoot(ctx context.Context, projectID, root
 	}
 	fenceCtx, cancel := cancellationFenceContext(ctx)
 	defer cancel()
-	tasks, err := s.Queue.List(fenceCtx, projectID,
+	tasks, err := s.Tasks.List(fenceCtx, projectID,
 		api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld)
 	if err != nil {
 		return err
@@ -110,7 +111,7 @@ func (s *CancelService) AbortWorkersForRoot(ctx context.Context, projectID, root
 
 // AbortAllWorkers immediately aborts every active job, including parked waits (session stop / shutdown).
 func (s *CancelService) AbortAllWorkers(ctx context.Context, sessionID, projectID, reason string) error {
-	if s == nil || s.Queue == nil {
+	if s == nil || s.Queue == nil || s.Tasks == nil {
 		return nil
 	}
 	sessionID = strings.TrimSpace(sessionID)
@@ -120,7 +121,7 @@ func (s *CancelService) AbortAllWorkers(ctx context.Context, sessionID, projectI
 	}
 	fenceCtx, cancel := cancellationFenceContext(ctx)
 	defer cancel()
-	tasks, err := s.Queue.ListBySession(
+	tasks, err := s.Tasks.ListBySession(
 		fenceCtx,
 		projectID,
 		sessionID,
@@ -202,7 +203,7 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		if isWorkerReleaseTimeout(ctx, err) {
 			slog.WarnContext(ctx, "fenced worker did not exit within release timeout; poller will settle cancellation",
 				"component", "worker", "job_id", jobID, "session_id", sessionID)
-			if current, ok := s.Queue.Get(jobID); ok {
+			if current, ok := s.Tasks.Get(jobID); ok {
 				task = current
 			}
 			return api.WorkerCancelResult{
@@ -214,7 +215,7 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		return api.WorkerCancelResult{}, err
 	}
 	settleCtx := context.WithoutCancel(ctx)
-	if current, ok := s.Queue.Get(jobID); ok {
+	if current, ok := s.Tasks.Get(jobID); ok {
 		task = current
 	}
 	// A task a concurrent stop already canceled still gets this stop's transcript record.
@@ -242,7 +243,7 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		}
 		s.Events.Terminal(settleCtx, sessionID, jobID)
 	}
-	got, ok := s.Queue.Get(jobID)
+	got, ok := s.Tasks.Get(jobID)
 	if !ok {
 		return api.WorkerCancelResult{}, fmt.Errorf("job not found after cancel: %s", jobID)
 	}

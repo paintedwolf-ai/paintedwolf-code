@@ -226,7 +226,7 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 		case "<<", "<<-", "<<<":
 			prevented, err := f.expanding(r.SyntaxLocation, func(scope *frame) error {
 				var err error
-				plan.body, err = f.e.expander.ExpandDocument(ctx, scope, r)
+				plan.body, err = f.e.expander.ExpandDocument(ctx, scope.scope(), r)
 				if err == nil && f.e.ports.DocumentUnresolvable != nil && f.e.ports.DocumentUnresolvable(plan.body) {
 					if r.Operator == "<<<" && isReadLikeStatement(statement) {
 						return opaqueSecretError(r.Span, "", "read")
@@ -247,7 +247,7 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 		default:
 			prevented, err := f.expanding(r.SyntaxLocation, func(scope *frame) error {
 				var err error
-				plan.target, err = f.e.expander.ExpandScalarField(ctx, scope, r.Target)
+				plan.target, err = f.e.expander.ExpandScalarField(ctx, scope.scope(), r.Target)
 				if err == nil && f.e.ports.DocumentUnresolvable != nil && f.e.ports.DocumentUnresolvable(plan.target.Value) {
 					err = &ExpansionError{
 						Code:        codeSecretOutsideSink,

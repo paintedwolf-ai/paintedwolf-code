@@ -176,10 +176,10 @@ type ProgressClosureArm interface {
 
 // deliverPendingOutcomes retries unacknowledged side effects independently.
 func (p *LocalWorkerPoller) deliverPendingOutcomes(ctx context.Context) error {
-	if p.Queue == nil {
+	if p.Queue == nil || p.Tasks == nil {
 		return nil
 	}
-	tasks, err := p.Queue.ListPendingOutcomes(ctx)
+	tasks, err := p.Tasks.ListPendingOutcomes(ctx)
 	if err != nil {
 		return err
 	}
