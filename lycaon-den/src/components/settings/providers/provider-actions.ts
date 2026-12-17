@@ -281,7 +281,6 @@ export function createProviderActions(options: ProviderActionsOptions) {
       if (validationVersions.get(provider.id) !== version) return;
       settingsStore().actions.setProviders({
         providers: providers().map((p) => (p.id === updated.id ? updated : p)),
-        model_rule_warnings: settingsStore().state.modelRuleWarnings,
       });
       patchCard(provider.id, {
         refreshing: false,

@@ -117,6 +117,7 @@ describe("settings invalidation", () => {
       () =>
         ({
           listProviders,
+          listModelRuleWarnings: vi.fn().mockResolvedValue([]),
           getModelPolicySettings,
           getApprovalsSettings: vi.fn(),
           getLimitsSettings: vi.fn(),

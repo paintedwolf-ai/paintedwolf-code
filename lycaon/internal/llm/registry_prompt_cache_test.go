@@ -56,13 +56,13 @@ func TestRegistryListCachedReusesSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRegistry: %v", err)
 	}
-	first := reg.ListCached(t.Context()).Providers
-	second := reg.ListCached(t.Context()).Providers
+	first := reg.ListCached(t.Context())
+	second := reg.ListCached(t.Context())
 	if len(first) != len(second) {
 		t.Fatalf("len first=%d second=%d", len(first), len(second))
 	}
 	reg.InvalidateListCache()
-	if len(reg.ListCached(t.Context()).Providers) != len(first) {
+	if len(reg.ListCached(t.Context())) != len(first) {
 		t.Fatal("expected same provider count after cache invalidate")
 	}
 }
@@ -70,10 +70,10 @@ func TestRegistryListCachedReusesSnapshot(t *testing.T) {
 // Empty provider lists remain JSON arrays.
 func TestRegistryListCachedEmptyStaysArray(t *testing.T) {
 	reg := newTestRegistry()
-	reg.listCache = catalogruntime.NewSnapshotCache(providerListCacheTTL, cloneProviderList)
+	reg.listCache = catalogruntime.NewSnapshotCache(providerListCacheTTL, cloneProviderMetaList)
 	// Exercise cache fill and clone paths.
 	for attempt := range 2 {
-		list := reg.ListCached(t.Context()).Providers
+		list := reg.ListCached(t.Context())
 		if list == nil {
 			t.Fatalf("attempt %d: ListCached returned nil, want empty slice", attempt)
 		}
@@ -100,13 +100,13 @@ func TestRegistryListCachedServesStaleWhileRefreshing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRegistry: %v", err)
 	}
-	warm := reg.ListCached(t.Context()).Providers
+	warm := reg.ListCached(t.Context())
 	if len(warm) == 0 {
 		t.Fatal("expected warm list")
 	}
 	reg.listCache.Expire()
 
-	stale := reg.ListCached(t.Context()).Providers
+	stale := reg.ListCached(t.Context())
 	if len(stale) != len(warm) {
 		t.Fatalf("stale len=%d warm=%d", len(stale), len(warm))
 	}
@@ -125,52 +125,5 @@ func TestWorkerChildCompactionConfigTightensBudget(t *testing.T) {
 	}
 	if got.KeepRecentMessages > 16 {
 		t.Fatalf("worker keep-recent = %d want <= 16", got.KeepRecentMessages)
-	}
-}
-
-func TestRegistryCachesProviderMembershipAndWarningsTogether(t *testing.T) {
-	ctx := t.Context()
-	root := t.TempDir()
-	path := filepath.Join(root, "providers.local.yaml")
-	writeProvidersLocal(t, path, []byte(`providers:
-  - id: linked
-    kind: openai-compatible
-    base_url: http://127.0.0.1:8080/v1
-    models: []
-model_thinking:
-  - match: [part]
-    style: none
-`))
-	catalog, err := NewProviderCatalogAt(path)
-	testutil.FailErr(t, "load device settings", err)
-	reg, err := fixtureRegistry(t, catalog, credentialstest.Open(t, filepath.Join(root, "credential-vault.age")), nil)
-	testutil.FailErr(t, "initialize registry", err)
-	reg.SetOutboundSecretScreen(NewModelSecretScreen(nil, nil))
-	warm := reg.ListCached(ctx)
-	providerMetaByID(t, warm.Providers, "linked")
-	if len(warm.ModelRuleWarnings) != 1 {
-		t.Fatal("missing device repair notice")
-	}
-	warm.ModelRuleWarnings[0].Index = 9
-	_, _, _, generation := reg.listCache.Read()
-	writeProvidersLocal(t, path, []byte("providers: []\n"))
-	testutil.FailErr(t, "repair device file", catalog.Reload())
-	before := reg.ListCached(ctx)
-	providerMetaByID(t, before.Providers, "linked")
-	if len(before.ModelRuleWarnings) != 1 || before.ModelRuleWarnings[0].Index != 0 {
-		t.Fatal("cached listing observed a different generation or mutable warning")
-	}
-	testutil.FailErr(t, "publish repair", reg.Reload(ctx))
-	if reg.listCache.Store(before, generation) {
-		t.Fatal("late refresh reinstalled an old generation")
-	}
-	after := reg.ListCached(ctx)
-	if len(after.ModelRuleWarnings) != 0 {
-		t.Fatal("repaired generation retained a warning")
-	}
-	for _, entry := range after.Providers {
-		if entry.ID == "linked" {
-			t.Fatal("repaired generation retained an old member")
-		}
 	}
 }

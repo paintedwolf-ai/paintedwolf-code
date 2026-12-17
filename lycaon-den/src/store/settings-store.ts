@@ -5,6 +5,7 @@ import type {
   ModelPolicy,
   ApprovalConfigResponse,
   ProviderKindTemplate,
+  ModelRuleWarning,
   ProviderMeta,
   ProviderListResponse,
   ReviewSettingsResponse,
@@ -14,7 +15,8 @@ import type {
 
 export interface SettingsState {
   providers: ProviderMeta[];
-  modelRuleWarnings?: ProviderListResponse["model_rule_warnings"];
+  /** Device model rules the host skipped until repaired. */
+  modelRuleWarnings?: ModelRuleWarning[];
   /** Canonical labels for provider instances. */
   providerKinds?: ProviderKindTemplate[];
   modelPolicy?: ModelPolicy;
@@ -35,13 +37,10 @@ export const INITIAL_SETTINGS_STATE: Readonly<SettingsState> = {
   providerKinds: [],
 };
 
-export function providerSnapshot(list: ProviderListResponse) {
-  return { providers: list.providers, modelRuleWarnings: list.model_rule_warnings ?? [] };
-}
-
 export type SettingsStoreActions = {
   setError: (error?: string) => void;
   setProviders: (list: ProviderListResponse) => void;
+  setModelRuleWarnings: (warnings: ModelRuleWarning[]) => void;
   setProviderKinds: (kinds: ProviderKindTemplate[]) => void;
   setModelPolicy: (policy: ModelPolicy, effectivePolicy?: ModelPolicy) => void;
   setApprovals: (approvals: ApprovalConfigResponse) => void;
@@ -94,7 +93,11 @@ export function createSettingsStore(
     setProviders(providers) {
       if (device) return device.actions.setProviders(providers);
       invalidate();
-      setState(providerSnapshot(providers));
+      setState({ providers: providers.providers });
+    },
+    setModelRuleWarnings(warnings) {
+      if (device) return device.actions.setModelRuleWarnings(warnings);
+      setState({ modelRuleWarnings: warnings });
     },
     setProviderKinds(kinds) {
       if (device) return device.actions.setProviderKinds(kinds);
@@ -157,7 +160,8 @@ export function createSettingsStore(
         if (snapshot) {
           // Every supplied field is a complete host projection.
           setState({ ...snapshot, error: undefined });
-          if (device && snapshot.providers) device.actions.setProviders({ providers: snapshot.providers, model_rule_warnings: snapshot.modelRuleWarnings });
+          if (device && snapshot.providers) device.actions.setProviders({ providers: snapshot.providers });
+          if (device && snapshot.modelRuleWarnings) device.actions.setModelRuleWarnings(snapshot.modelRuleWarnings);
         } else if (result.state === "error") setState({ error: result.message });
       } finally {
         release();

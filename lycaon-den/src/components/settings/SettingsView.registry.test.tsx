@@ -72,6 +72,7 @@ const client = stubClient({
     inhibiting: false,
   })),
   listProviders: vi.fn(async () => ({ providers: [readyProvider] })),
+  listModelRuleWarnings: vi.fn(async () => []),
   listProviderKinds: vi.fn(async () => []),
   getModelPolicySettings: vi.fn(async () => ({
     coordinator: { provider_id: "openai", model: "gpt-4o" },

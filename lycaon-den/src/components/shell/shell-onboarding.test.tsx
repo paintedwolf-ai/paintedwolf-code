@@ -12,7 +12,7 @@ const seams = vi.hoisted(() => ({ completed: true, modelCompleted: true, prefsRe
 vi.mock("../../settings/system/onboarding-prefs.ts", () => ({ localModelPromptHandled: () => seams.modelCompleted, firstRunSetupCompletedPref: () => seams.completed, onboardingPrefsReady: () => seams.prefsReady }));
 vi.mock("../../contributions/contribution-store.ts", () => ({ contributionFrameReady: () => seams.frameReady }));
 vi.mock("../../platform/connection/boot-fallback.ts", () => ({ dismissBootFallback: seams.dismiss }));
-vi.mock("../../platform/connection/app-connection.ts", () => { const client = { listProviders: seams.providers, getModelPolicySettings: seams.policy }; return { getLycaonClient: () => client }; });
+vi.mock("../../platform/connection/app-connection.ts", () => { const client = { listProviders: seams.providers, listModelRuleWarnings: async () => [], getModelPolicySettings: seams.policy }; return { getLycaonClient: () => client }; });
 vi.mock("../onboarding/OnboardingGate.tsx", () => ({ OnboardingGate: (p: typeof seams.gate) => { createEffect(() => ({ ...p }), (next) => { seams.gate = next; }); return <div data-testid="setup-gate" />; } }));
 
 function mountGate() {

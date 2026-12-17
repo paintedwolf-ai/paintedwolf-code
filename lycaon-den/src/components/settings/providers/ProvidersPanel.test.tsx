@@ -23,14 +23,15 @@ describe("ProvidersPanel configured actions", () => {
     const client = { listProviderKinds: vi.fn().mockResolvedValue(kinds) };
     render(() => <ProvidersPanel client={client as never} settingsStore={settingsStore}
       providers={settingsStore.state.providers} onRemoveProvider={() => undefined} />);
+    settingsStore.actions.setModelRuleWarnings(warnings);
     for (const rows of [[], providers]) {
-      settingsStore.actions.setProviders({ providers: rows, model_rule_warnings: warnings });
+      settingsStore.actions.setProviders({ providers: rows });
       for (const warning of warnings) {
         const notice = await screen.findByText(MODELS_SETTINGS_COPY.ruleWarning(warning));
         expect(notice.getAttribute("role")).toBe("status");
       }
     }
-    settingsStore.actions.setProviders({ providers });
+    settingsStore.actions.setModelRuleWarnings([]);
     await waitFor(() => {
       expect(screen.getByTestId("providers-list")).toBeTruthy();
       for (const warning of warnings) expect(screen.queryByText(MODELS_SETTINGS_COPY.ruleWarning(warning))).toBeNull();
