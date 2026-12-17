@@ -4,9 +4,9 @@
   "kind": "runtime_service",
   "workstream": "session-history",
   "disposition": "retain",
-  "reason": "Retain the session history service at 30 source files. It is the one owner of a session's model-visible history: compaction generations and their attempts (compaction, manual compaction, reduction synthesis, synthesis runner, attempt control and ledger), request projection (request fit, intent, tool and command projection, working set, canonical window, prompt assembly), and the continuity proof that decides whether a prior projection may be reused (validated history, snapshot projection, stable cutoff, projection receipts, omission notices). These phases share Service state: the per-session cutoff tracker that compaction advances and request projection receipts, the attempt ledger, the pending enrichment owner and the single HistorySnapshotReader proof. Splitting them would export the tracker, its locks and the receipt vocabulary across packages for one caller each. The continuity validator is pure but has one consumer, snapshot projection; moving it alone keeps the directory over the warning and turns its decision helpers into a package API. Request pipeline, cutoff, continuity, snapshot, enrichment, attempt and request-path contracts protect the membership; growth past the ceiling renews review.",
-  "reviewed_commit": "a5622e3b861b37594c3fcf6c6b3d223bab4b0cde",
-  "ceiling": 30,
+  "reason": "Retain the session history service at 29 source files. It is the one owner of a session's model-visible history: compaction generations and their attempts (compaction, manual compaction, reduction synthesis, synthesis runner, attempt control and ledger), request projection (request fit, intent, tool and command projection, working set, canonical window, prompt assembly), and the continuity proof that decides whether a prior projection may be reused (validated history, snapshot projection, stable cutoff, projection receipts, omission notices). These phases share Service state: the per-session cutoff tracker that compaction advances and request projection receipts, the attempt ledger, the pending enrichment owner and the single HistorySnapshotReader proof. Splitting them would export the tracker, its locks and the receipt vocabulary across packages for one caller each. The continuity validator is pure but has one consumer, snapshot projection; moving it alone keeps the directory over the warning and turns its decision helpers into a package API. Request pipeline, cutoff, continuity, snapshot, enrichment, attempt and request-path contracts protect the membership; growth past the ceiling renews review.",
+  "reviewed_commit": "a675cd71e83c16b5635725e1ef7f36c11436eec7",
+  "ceiling": 29,
   "boundaries": {
     "lycaon/internal/session/history/attempt_control_test.go": "e81052b7520c9f97800c3632082d587c02c57f4f041244c6573abbf2b56f000f",
     "lycaon/internal/session/history/compaction_request_path_test.go": "9656928bf0b593e3b511fc05ee5a3987a1ab8757f01627d7147001a7a5973e0f",
@@ -16,5 +16,5 @@
     "lycaon/internal/session/history/stable_cutoff_test.go": "2e81e69fbb9db38cb592ad462e10b5a9ac05900bede1df01e07fc184259a87cf",
     "lycaon/internal/session/history/validated_history_test.go": "81da8c1b1eb74c67aaa1312d9e0471519181adf703f17ec82e3f79d85e8cfa11"
   },
-  "reviewed_shape": "05ef247295dd8cb0b91a6efd63e153cd12ba232985c690a273b63f93339850ae"
+  "reviewed_shape": "f2ae1a30504eef1174665a946c5ef07b539a689dfe9da387c377bb146ae52166"
 }
