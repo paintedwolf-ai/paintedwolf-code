@@ -42,6 +42,10 @@ The composer's elevated-access lock and chat unlock render host facts only: Den 
 
 Rewind restores the boundary before a selected visible human prompt. Den shows the host's preview and submits its plan digest with a stable operation id; a changed plan requires renewed review. The client never removes rows optimistically or writes restored bytes. See [Session](session.md#session-recovery-rewind).
 
+### Source check history
+
+Turn preparation displays recorded check verdicts without starting or joining a source snapshot. The source match remains `unknown` unless an observed invalidation establishes `different_source`. A historical pass cannot satisfy a workflow gate by itself. Authoritative verification independently settles the source and checks the receipt against the current content and root.
+
 ---
 
 ## 3. EventHub protocol
@@ -120,10 +124,6 @@ A window or tab is a client (`client_id`); presence and editing leases are per c
 
 ## 7. Evidence file layout
 
-### Source check history
-
-Turn preparation displays recorded check verdicts without starting or joining a source snapshot. The source match remains `unknown` unless an observed invalidation establishes `different_source`. A historical pass cannot satisfy a workflow gate by itself. Authoritative verification independently settles the source and checks the receipt against the current content and root.
-
 ### Agent-visible host spill paths
 
 Host-managed bytes stay readable to tools as jailed relative namespaces, never absolute config paths. The namespaces in `internal/tooloutput` (oversized output, promotion previews, prompt attachments) are the complete agent-visible set; file operations resolve them through the project host-data provider and cannot reach configuration, credentials, or another project. Converting one to a host path grants nothing. Durable references stay relative, so moving the config root or restoring a backup bakes in no absolute path.
@@ -146,7 +146,7 @@ Responsiveness is bounded projections and explicit warming, not duplicated clien
 
 ### Foreground preparation isolation
 
-Optional enrichment (source inventory refresh, project trust refresh, global policy listing, board enrichment, title generation, background compaction, and summarization) never holds the first turn open. Only required foreground preparation—history reads, request budget calculation, scoped policies, and foreground credential screening—gates provider dispatch. Foreground preparation enforces a 30-second stall threshold and a 90-second no-progress local cancellation driven by real joined work units, so unrelated background progress never resets the stall clock.
+Optional enrichment (source inventory refresh, project trust refresh, global policy listing, board enrichment, title generation, background compaction, and summarization) never holds the first turn open. Only required foreground preparation—history reads, request budget calculation, scoped policies, and foreground credential screening—gates provider dispatch. Foreground preparation enforces a stall threshold and a no-progress local cancellation ([`prep_guard.go`](../lycaon/internal/observability/prep_guard.go)) driven by real joined work units, so unrelated background progress never resets the stall clock.
 
 ### Home starts
 
