@@ -12,6 +12,8 @@ export type ClientNoticeCopy = {
   /** Structured in-app destination, when the remedy has one. */
   readonly action?: ClientNoticeAction;
   readonly scope: ClientNoticeScope;
+  /** A lost engine connection, which the connection stop screen presents instead of the notice rail. */
+  readonly connectivity?: true;
 };
 
 export type ClientNoticeAction = "retry_contribution_frame";
@@ -156,6 +158,7 @@ export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>
     title: "Could not connect",
     message: "The app lost its connection to its own background service.",
     scope: "app",
+    connectivity: true,
   },
   file_chooser_denied: {
     title: "File chooser access denied",
@@ -191,6 +194,7 @@ export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>
     message: "The app cannot reach its local engine. Try again to reconnect.",
     suggestedAction: "That did not work. Reopening the app is the next thing to try.",
     scope: "app",
+    connectivity: true,
   },
   package_update_listed: {
     title: "Newer package listed",
@@ -359,12 +363,6 @@ export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>
     scope: "app",
   },
 };
-
-/** Lost engine connections; the connection stop screen presents these, not the notice rail. */
-export const CONNECTIVITY_NOTICE_KINDS: ReadonlySet<ClientNoticeKind> = new Set<ClientNoticeKind>([
-  "fetch_failure",
-  "offline",
-]);
 
 export type StartFailureRecovery =
   | "reconnect"
