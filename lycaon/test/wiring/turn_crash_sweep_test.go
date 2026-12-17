@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	hostexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/session/promptassembly"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -619,6 +620,9 @@ func runTurnChild(t *testing.T, dir, killAt string) {
 		cloneDatabaseBaseline(t, filepath.Join(dir, crashStoreTemplate))
 	}
 	project := h.ProjectDir(t, "project")
+	// The project's settle capability is the fixture's, not the host's: a
+	// controlled stream proves order on every platform.
+	repochangetest.ControlStream(t, project)
 	testutil.FailErr(t, "seed notes", os.WriteFile(filepath.Join(project, "notes.txt"), []byte("first note\nsecond note\n"), 0o644))
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, project)
 	testutil.FailErr(t, "create session", err)
@@ -650,37 +654,14 @@ func disableScanCadence(t *testing.T, dir string) {
 	testutil.FailErr(t, "turn security scanners off", os.WriteFile(filepath.Join(configDir, "security-scanners.yaml"), []byte("enabled: false\n"), 0o600))
 }
 
-// watchBarrier is the directory the turn child creates once its project is
-// watched. A platform stream delivers in order and may report writes made just
-// before it started, as FSEvents does, so the barrier's delivery follows every
-// delivery for the seeded files.
-const watchBarrier = "watched"
-
 // settleProjectWatch starts the project's watch with ensureWatch and returns
-// once every delivery for earlier writes has run its observers, so none of
-// them commits after the tracer is armed.
+// once every delivery for it has run its observers, so none of them commits
+// after the tracer is armed.
 func settleProjectWatch(t *testing.T, project string, ensureWatch func()) {
 	t.Helper()
-	delivered := make(chan struct{})
-	var once sync.Once
-	unregister := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
-		if ev.Kind == repochange.WorktreeChanged && slices.Contains(ev.Paths, watchBarrier) {
-			once.Do(func() { close(delivered) })
-		}
-	})
-	defer unregister()
 	ensureWatch()
-	// Creating a directory is a single event on every platform stream.
-	testutil.FailErr(t, "create watch barrier", os.Mkdir(filepath.Join(project, watchBarrier), 0o755))
-	select {
-	case <-delivered:
-	case <-t.Context().Done():
-		t.Fatal("the project watch never delivered its barrier")
-	}
-	// An earlier batch may still be running observers beside the barrier's;
-	// settle waits for every pending and in-flight delivery for the root to finish.
-	if repochange.SettleRootStatus(t.Context(), project, time.Hour) == repochange.SettleUnsettled {
-		t.Fatal("the project watch did not settle")
+	if status := repochange.SettleRootStatus(t.Context(), project, time.Hour); status != repochange.SettleQuiet {
+		t.Fatalf("the project watch settled with status %d, want quiet", status)
 	}
 }
 
