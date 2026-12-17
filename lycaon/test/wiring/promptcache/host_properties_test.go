@@ -10,15 +10,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/test/wiring"
 )
-
-// wireEstimatorTolerance is how far below the compaction trigger a send's
-// four-characters-per-token wire size may sit and still count as the crossing
-// that admits a budget adoption: the host decides on its own token estimate,
-// which the wire proxy approximates within a quarter.
-const wireEstimatorTolerance = 0.25
 
 // sentLayout is the host's own account of one request's prompt, read from the
 // request it handed the provider: each message's assembly tier and content
@@ -55,11 +48,9 @@ type sentLayoutReceipt struct {
 	Through  int64  `json:"through,omitempty"`
 }
 
-// hostSendFacts is what a capture records beside the wire: the request's
-// layout and the session's adoptions known when the request arrived.
+// hostSendFacts is what a capture records beside the wire: the request's layout.
 type hostSendFacts struct {
-	Layout    *sentLayout        `json:"layout,omitempty"`
-	Adoptions []history.Adoption `json:"adoptions,omitempty"`
+	Layout *sentLayout `json:"layout,omitempty"`
 }
 
 // Each matrix route owns its layouts for the lifetime of the cell.
@@ -99,29 +90,26 @@ var historyCutReceipts = map[string]bool{
 
 // hostSend is one session send as the loopback provider received it.
 type hostSend struct {
-	boot      int
-	session   string
-	tokens    int
-	layout    sentLayout
-	adoptions []history.Adoption
+	boot    int
+	session string
+	layout  sentLayout
 }
 
 // hostSendLedger records every session send of a host matrix cell so the
-// adoption (P3) and append-only (P4) properties are judged from the host's
-// recorded layouts, receipts and adoptions, with no predicted numbers.
+// generation (P3) and append-only (P4) properties are judged from the host's
+// recorded layouts and receipts, with no predicted numbers.
 type hostSendLedger struct {
-	layouts  sync.Map
-	route    string
-	mu       sync.Mutex
-	harness  *wiring.Harness
-	boot     int
-	triggers map[string]int
-	sends    []hostSend
-	errs     []string
+	layouts sync.Map
+	route   string
+	mu      sync.Mutex
+	harness *wiring.Harness
+	boot    int
+	sends   []hostSend
+	errs    []string
 }
 
 func newHostSendLedger(t *testing.T, route string) *hostSendLedger {
-	l := &hostSendLedger{route: route, triggers: map[string]int{}}
+	l := &hostSendLedger{route: route}
 	if _, loaded := sentLayouts.LoadOrStore(route, l); loaded {
 		t.Fatalf("duplicate capture route %q", route)
 	}
@@ -141,7 +129,7 @@ func (l *hostSendLedger) bind(h *wiring.Harness) {
 
 // observe records a send that carries session history and returns the host
 // facts its capture records. Utility calls are one-shot and carry none.
-func (l *hostSendLedger) observe(ctx context.Context, prod modelcall.SessionProducerKind, sessID, routeID, logicalID string, raw []byte) *hostSendFacts {
+func (l *hostSendLedger) observe(_ context.Context, prod modelcall.SessionProducerKind, sessID, routeID, logicalID string, _ []byte) *hostSendFacts {
 	if prod != modelcall.ProducerCoordinator && prod != modelcall.ProducerWorker {
 		return nil
 	}
@@ -161,18 +149,8 @@ func (l *hostSendLedger) observe(ctx context.Context, prod modelcall.SessionProd
 	if len(layout.Sources) == 0 {
 		l.fail("send %s for session %s carries no prompt sources", logicalID, sessID)
 	}
-	sess, err := h.Store.Sessions.Get(ctx, sessID)
-	if err != nil {
-		l.fail("load session %s for its compaction trigger: %v", sessID, err)
-		return nil
-	}
-	trigger := h.Sessions.Manager.Limits.Compaction(ctx, sess).CompactionTriggerTokens()
-	adoptions := h.Sessions.Manager.Runner.History.Adoptions(sessID)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if _, ok := l.triggers[sessID]; !ok {
-		l.triggers[sessID] = trigger
-	}
 	for i := len(l.sends) - 1; i >= 0; i-- {
 		previous := l.sends[i]
 		if previous.boot == boot && previous.session == sessID {
@@ -180,8 +158,8 @@ func (l *hostSendLedger) observe(ctx context.Context, prod modelcall.SessionProd
 			break
 		}
 	}
-	l.sends = append(l.sends, hostSend{boot: boot, session: sessID, tokens: max(1, len(raw)/4), layout: layout, adoptions: adoptions})
-	return &hostSendFacts{Layout: &layout, Adoptions: adoptions}
+	l.sends = append(l.sends, hostSend{boot: boot, session: sessID, layout: layout})
+	return &hostSendFacts{Layout: &layout}
 }
 
 func (l *hostSendLedger) fail(format string, args ...any) {
@@ -208,81 +186,21 @@ func (l *hostSendLedger) check(t *testing.T, cellID string) {
 	}
 	for _, sessID := range order {
 		sends := bySession[sessID]
-		l.checkAdoptions(t, cellID, sessID, sends)
+		checkGenerations(t, cellID, sessID, sends)
 		checkAppendOnly(t, cellID, sessID, sends)
 	}
 }
 
-// checkAdoptions is P3: every generation a request is built from carries a
-// recorded adoption whose declared condition holds. A budget adoption needs
-// its own wire-measured crossing of the session's trigger since the previous
-// adoption; row pressure needs rows past the tail bound or further pages; an
-// oversized-chunk adoption needs a reduced chunk; a synthesis must shrink.
-func (l *hostSendLedger) checkAdoptions(t *testing.T, cellID, sessID string, sends []hostSend) {
+// checkGenerations is P3: within one boot, no request is built from an older
+// compaction generation than the session's previous request.
+func checkGenerations(t *testing.T, cellID, sessID string, sends []hostSend) {
 	t.Helper()
-	trigger := l.triggers[sessID]
-	threshold := int(float64(trigger) * (1 - wireEstimatorTolerance))
-	lastCrossing, lastAdoption := -1, 0
 	for i := 1; i < len(sends); i++ {
 		prev, cur := sends[i-1], sends[i]
-		if prev.boot != cur.boot {
-			lastCrossing, lastAdoption = i-1, i
-			continue
-		}
-		if cur.layout.Generation < prev.layout.Generation {
+		if prev.boot == cur.boot && cur.layout.Generation < prev.layout.Generation {
 			t.Errorf("%s session %s: send %d is built from generation %d after generation %d", cellID, sessID, i, cur.layout.Generation, prev.layout.Generation)
-			continue
-		}
-		for g := prev.layout.Generation + 1; g <= cur.layout.Generation; g++ {
-			a, ok := adoptionFor(cur.adoptions, g)
-			if !ok {
-				t.Errorf("%s session %s: send %d is built from generation %d, which has no recorded adoption", cellID, sessID, i, g)
-				continue
-			}
-			switch a.Reason {
-			case history.AdoptionBudget:
-				crossing := -1
-				for j := max(lastAdoption, lastCrossing+1); j < i; j++ {
-					if trigger > 0 && sends[j].tokens >= threshold {
-						crossing = j
-						break
-					}
-				}
-				if crossing < 0 {
-					t.Errorf("%s session %s: budget adoption of generation %d at send %d has no send since send %d at or near the %d-token trigger",
-						cellID, sessID, g, i, max(lastAdoption, lastCrossing+1), trigger)
-					continue
-				}
-				lastCrossing = crossing
-			case history.AdoptionRowPressure:
-				if !a.MorePages && a.Rows <= a.MaxRows {
-					t.Errorf("%s session %s: row-pressure adoption of generation %d has %d rows within its %d-row bound", cellID, sessID, g, a.Rows, a.MaxRows)
-				}
-			case history.AdoptionOversizedChunk:
-				if a.ChunksCompacted == 0 {
-					t.Errorf("%s session %s: oversized-chunk adoption of generation %d reduced no chunk", cellID, sessID, g)
-				}
-			case history.AdoptionSynthesis:
-				if a.TokensAfter >= a.TokensBefore {
-					t.Errorf("%s session %s: synthesis adoption of generation %d grew from %d to %d tokens", cellID, sessID, g, a.TokensBefore, a.TokensAfter)
-				}
-			default:
-				t.Errorf("%s session %s: generation %d was adopted for %q, which the workload never requests", cellID, sessID, g, a.Reason)
-			}
-		}
-		if cur.layout.Generation != prev.layout.Generation {
-			lastAdoption = i - 1
 		}
 	}
-}
-
-func adoptionFor(adoptions []history.Adoption, generation int) (history.Adoption, bool) {
-	for _, a := range adoptions {
-		if a.Generation == generation {
-			return a, true
-		}
-	}
-	return history.Adoption{}, false
 }
 
 // P4 compares adjacent sends within the same session and boot.

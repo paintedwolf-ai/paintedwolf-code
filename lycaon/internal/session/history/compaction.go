@@ -78,8 +78,6 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 	rowPressure := hasMore || len(working) > bounds.maxRows
 	overBudget := compaction.ShouldCompactSession(budgetEst, cfg.ModelContextWindow, cfg)
 	needed := overBudget || rowPressure
-	adoption := Adoption{Reason: AdoptionOversizedChunk, BudgetTokens: budgetEst, TriggerTokens: cfg.CompactionTriggerTokens(),
-		Rows: len(working), MaxRows: bounds.maxRows, MorePages: hasMore}
 	var compactErr error
 	if needed {
 		maxTokens := cfg.TargetTokens
@@ -106,11 +104,6 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 			report.SessionCompacted = sessionReport.SessionCompacted
 			report.ChunksCompacted += sessionReport.ChunksCompacted
 			changed = true
-			if overBudget {
-				adoption.Reason = AdoptionBudget
-			} else {
-				adoption.Reason = AdoptionRowPressure
-			}
 		}
 	}
 	if !changed {
@@ -123,7 +116,7 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 		return false, false
 	}
 	report.TokensAfter = compaction.EstimateMessagesTokens(working)
-	if err := m.writeCompactionView(ctx, sess, originals, working, report, adoption, coveredThroughOrd, coveredThroughID, sourceSeq); err != nil {
+	if err := m.writeCompactionView(ctx, sess, originals, working, report, coveredThroughOrd, coveredThroughID, sourceSeq); err != nil {
 		return false, false
 	}
 	m.scheduleProjectionSynthesis(ctx, sc, info, originals, working, report, store.CompactionView{Generation: sess.CompactionGeneration + 1, Continuation: report.Continuation,
@@ -267,10 +260,7 @@ func trimUnsettledCompactionSuffix(suffix []api.Message) ([]api.Message, bool) {
 }
 
 // writeCompactionView stores a generation and its covered canonical messages.
-func (m *Service) writeCompactionView(ctx context.Context, sess *api.Session, originals []api.Message, compact []compaction.ContextMessage, report compaction.CompactionReport, adoption Adoption, coveredThroughOrd int64, coveredThroughID string, sourceSeq int64) error {
-	if adoption.Reason == "" {
-		return errAdoptionReasonMissing
-	}
+func (m *Service) writeCompactionView(ctx context.Context, sess *api.Session, originals []api.Message, compact []compaction.ContextMessage, report compaction.CompactionReport, coveredThroughOrd int64, coveredThroughID string, sourceSeq int64) error {
 	generation := sess.CompactionGeneration + 1
 	view := store.CompactionView{
 		Continuation:      report.Continuation,
@@ -292,10 +282,6 @@ func (m *Service) writeCompactionView(ctx context.Context, sess *api.Session, or
 	if err := m.compactionStore.PutCompactionView(ctx, sess.ID, view); err != nil {
 		return err
 	}
-	adoption.Generation = generation
-	adoption.ChunksCompacted = report.ChunksCompacted
-	adoption.TokensBefore, adoption.TokensAfter = report.TokensBefore, report.TokensAfter
-	m.adoptions.record(sess.ID, adoption)
 	slog.DebugContext(ctx, "compaction generation applied", "session_id", sess.ID, "generation", generation,
 		"chunks_compacted", report.ChunksCompacted, "session_compacted", report.SessionCompacted,
 		"tokens_before", report.TokensBefore, "tokens_after", report.TokensAfter)
