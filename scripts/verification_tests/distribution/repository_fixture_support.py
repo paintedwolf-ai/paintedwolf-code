@@ -6,6 +6,7 @@ import shutil
 import sys
 import unittest
 
+from scripts.host_setup import require_repository_tools
 from scripts.linux_release.openpgp import isolated_home, primary_fingerprints, run
 
 
@@ -13,9 +14,7 @@ def native_tools(*names):
     """Linux hosts must provide every native tool; other hosts cannot read these formats."""
     if sys.platform != "linux":
         raise unittest.SkipTest("native Linux package formats require a Linux host")
-    missing = [name for name in names if shutil.which(name) is None]
-    if missing:
-        raise AssertionError("Linux distribution tests require native tools: " + ", ".join(missing))
+    require_repository_tools("Linux distribution tests", *names)
 
 
 def signing_key(destination: Path, name: str, catalog: str) -> Path:

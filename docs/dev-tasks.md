@@ -37,6 +37,14 @@ The Nix flake also provides Linux development shells (`nix develop`). Nix builds
 ./task gitengine:fetch   # in each fresh worktree, before tests that use Git
 ```
 
+Setup installs Den dependencies and, when any are missing, the repository
+tools that the distribution suites in `test:runner` and `scripts:coverage:changes`
+run: minisign and GnuPG on both platforms, plus the Debian and RPM repository
+tools on Linux. It installs them with sudo apt on Linux or Homebrew on macOS,
+through `./task setup-dev -- --ci-inputs repository-tools`. A suite whose
+host inputs are missing fails with `HostSetupRequired`, which names the setup
+step to run.
+
 Verification copies the staged Git bundle into its captured tree but never
 provisions a missing one, so a fresh worktree fetches it first. Hosted lanes
 and offline hosts prepare their inputs with `./task setup-dev -- --ci-inputs`

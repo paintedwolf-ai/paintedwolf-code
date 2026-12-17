@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from scripts.host_setup import require_repository_tools
 from scripts.linux_release import openpgp, signing, signing_rehearsal
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -238,7 +239,9 @@ esac
                         self.assertNotIn("--checksig", log.read_text())
 
     def test_real_rpm6_openpgp_package_verifies_sha512_and_refuses_invalid_cases(self):
-        if not all(shutil.which(tool) for tool in ("rpm", "rpmbuild", "rpmsign", "rpmkeys")):
+        if sys.platform == "linux":
+            require_repository_tools("RPM signing tests", "rpm", "rpmbuild", "rpmsign", "rpmkeys")
+        elif not all(shutil.which(tool) for tool in ("rpm", "rpmbuild", "rpmsign", "rpmkeys")):
             self.skipTest("native RPM signing tools are required")
         querytags = subprocess.check_output(["rpm", "--querytags"], text=True).splitlines()
         if "OPENPGP" not in querytags:

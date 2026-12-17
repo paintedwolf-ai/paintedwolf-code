@@ -112,6 +112,15 @@ echo "==> Installing Den dependencies"
 	bun install --frozen-lockfile
 )
 
+# The distribution suites in test:runner and scripts:coverage:changes run these tools.
+if ! missing="$(python3 "${ROOT}/scripts/host_setup.py" repository-tools)"; then
+  echo "==> Installing repository tools (${missing#missing repository tools: })"
+  bash "${ROOT}/scripts/ci_policy/provision.sh" repository-tools || {
+    echo "error: repository tool installation failed — rerun ./task setup-dev -- --ci-inputs repository-tools" >&2
+    exit 1
+  }
+fi
+
 if [[ "$(uname -s)" == "Linux" ]]; then
   echo "==> Preparing native generation dependencies"
   bash "${ROOT}/scripts/generation/run.sh" prepare --backend native

@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from scripts.host_setup import require_repository_tools
 from scripts.linux_release import (native_repositories, pacman_r2, pacman_repository, release_repositories,
                                    repository_r2, repository_withdrawal)
 from scripts.release_distribution_contract.channels import select
@@ -25,9 +26,9 @@ class FirstReleaseWithdrawalTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        if shutil.which("gpg") is None:
-            if sys.platform == "linux":
-                raise AssertionError("Linux distribution tests require gpg")
+        if sys.platform == "linux":
+            require_repository_tools("Linux distribution tests", "gpg")
+        elif shutil.which("gpg") is None:
             raise unittest.SkipTest("signing requires gpg")
         cls.temporary = tempfile.TemporaryDirectory()
         work = Path(cls.temporary.name)
