@@ -802,7 +802,7 @@ func checkRequestSizeBounds(report *WorkloadCostReport, ref WorkloadStepSpec, ca
 }
 
 // RefreshEconomicsReport compares refresh-plus-resume against a same-work
-// no-refresh reference (Decision 004 / I17).
+// no-refresh reference under invariant I17.
 type RefreshEconomicsReport struct {
 	RefreshPlusResumeCost promptcachesim.CostReport
 	NoRefreshResumeCost   promptcachesim.CostReport

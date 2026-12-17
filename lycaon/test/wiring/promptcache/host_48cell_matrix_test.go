@@ -1412,7 +1412,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 
 		// Prove the coordinator parked on wait(all_workers_idle) BEFORE releasing
 		// worker completion, while workers remain in flight. Under host-owned sleep
-		// (SleepMoverHost / loopwake.UserTurnContinues in turn_lifecycle.go:142-145),
+		// (SleepMoverHost with loopwake.UserTurnContinues),
 		// the user turn stays open so SessionStatus remains SessionStatusBusy until
 		// the post-wake turn closes out.
 		loop := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop()
@@ -1495,9 +1495,9 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		}
 		awaitSessionSettled(t, ctx, h, sess.ID, "H48 worker fanout complete", nil)
 		// After a host wake turn settles cleanly, OnTurnComplete parks in
-		// awaiting-user sleep (SleepMoverUser, wait_lifecycle.go:161-173) and sets
-		// SessionStatusIdle. Verify the full idle-gate quiescence contract
-		// (session_quiescence.go) plus zero worker-wait trigger and zero unaccounted results.
+		// awaiting-user sleep (SleepMoverUser) and sets SessionStatusIdle.
+		// Verify the full idle-gate quiescence contract plus zero worker-wait
+		// trigger and zero unaccounted results.
 		testutil.WaitFor(t, cellID+" coordinator quiescent after wake closeout", func() bool {
 			if err := ctx.Err(); err != nil {
 				t.Fatalf("%s coordinator quiescent after wake closeout: context terminated (%v) [%s]", cellID, err, wfDiag("quiesce"))
@@ -1853,7 +1853,7 @@ func TestHostWorkloadMatrix(t *testing.T) {
 	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
 
 	var mu sync.Mutex
-	inventories := make([]HostWorkloadCellInventory, 0, 48)
+	inventories := make([]HostWorkloadCellInventory, 0, len(host48Workloads)*len(host48WindowSpecs)*len(host48Routes))
 
 	for _, workload := range host48Workloads {
 		t.Run(workload, func(t *testing.T) {
@@ -1887,15 +1887,16 @@ func TestHostWorkloadMatrix(t *testing.T) {
 		testutil.FailErr(t, "write PROMPTCACHE_HOST_INVENTORY_OUT", os.WriteFile(outPath, []byte(rawJSON+"\n"), 0o600))
 	}
 
-	// Enforce exact 48-cell completeness and exact per-route counts on full runs.
-	if summary.TotalCells == 48 {
+	// Enforce exact completeness and exact per-route counts on full runs.
+	cells := len(host48Workloads) * len(host48WindowSpecs) * len(host48Routes)
+	if summary.TotalCells == cells {
 		windowIDs := make([]string, len(host48WindowSpecs))
 		for i, w := range host48WindowSpecs {
 			windowIDs[i] = w.ID
 		}
 		testutil.FailErr(t, "ValidateComplete48Cells", summary.ValidateComplete48Cells(host48Workloads, windowIDs, host48Routes))
-		if summary.PassedPositive != 48 || summary.Failed != 0 {
-			t.Fatalf("host 48-cell matrix counts = (positive=%d failed=%d), want (48, 0)", summary.PassedPositive, summary.Failed)
+		if summary.PassedPositive != cells || summary.Failed != 0 {
+			t.Fatalf("host matrix counts = (positive=%d failed=%d), want (%d, 0)", summary.PassedPositive, summary.Failed, cells)
 		}
 	}
 }
