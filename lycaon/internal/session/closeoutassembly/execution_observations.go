@@ -59,7 +59,7 @@ func executionObservationJSON(messages []api.Message, checks *verification.Sourc
 	var fallbackRows []progress.Row
 	for _, message := range messages[api.UserIntentBoundary(messages):] {
 		result := message.ToolResult
-		if result == nil || result.Tool != toolcontract.ToolUpdateProgress || string(result.Outcome) != "completed" {
+		if result == nil || result.Tool != toolcontract.ToolUpdateProgress || result.Outcome != api.ToolResultOutcomeCompleted {
 			continue
 		}
 		updatedInTurn = true
