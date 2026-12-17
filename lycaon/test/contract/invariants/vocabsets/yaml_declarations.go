@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"gopkg.in/yaml.v3"
 )
@@ -20,6 +21,8 @@ func bindCatalogSelections(r *invariants.Run, file string, doc *yaml.Node, sets 
 		selections = nativeToolSelections(r, doc)
 	case "lycaon/config/" + config.Providers.String():
 		selections = promptCacheSelections(r, doc)
+	case "lycaon/config/" + config.RetiredPolicyCodes.String():
+		selections = retiredCodeSuccessors(r, file)
 	default:
 		return
 	}
@@ -78,6 +81,26 @@ func promptCacheSelections(r *invariants.Run, doc *yaml.Node) map[string][]strin
 	selections := map[string][]string{}
 	for i, rule := range catalog.Rules {
 		selections[fmt.Sprintf("/model_prompt_cache/%d/profiles", i)] = rule.Profiles
+	}
+	return selections
+}
+
+// Each retired code chooses the live codes that replace it.
+func retiredCodeSuccessors(r *invariants.Run, file string) map[string][]string {
+	rows, err := policycode.ParseRetired(r.Bytes(file))
+	r.Must(err)
+	codes, ok := r.Vocabularies().ByName("policy-codes")
+	if !ok {
+		r.Fatalf("policy-codes vocabulary is not declared")
+	}
+	selections := map[string][]string{}
+	for id, row := range rows {
+		for _, successor := range row.Successors {
+			if !codes.Values[successor] {
+				r.Fatalf("%s: retired code %s names successor %q, which is not a live policy code", file, id, successor)
+			}
+		}
+		selections[invariants.YAMLChild(invariants.YAMLChild("/retired_codes", id), "successors")] = row.Successors
 	}
 	return selections
 }
