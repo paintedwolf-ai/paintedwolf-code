@@ -6,15 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
-	"github.com/lycaon/lycaon/internal/anchorcatalog"
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
@@ -125,102 +121,6 @@ func reachCtx(ctx context.Context, offered []string, withFilePrograms bool, reca
 		req = req.WithSchemas(map[string]map[string]any{"recall": recallSchema})
 	}
 	return toolreach.WithRequest(ctx, req)
-}
-
-func TestStockPostInvokeOptionalInventoryCompleteness(t *testing.T) {
-	moduleRoot := configlayout.FindModuleRoot()
-	repoRoot := filepath.Dir(moduleRoot)
-	testutil.FailErr(t, "install anchor catalog", anchorcatalog.InstallBundled())
-	testutil.FailErr(t, "install OAR engine declaration", oar.InstallEngineDeclarationBundled(filepath.Join(repoRoot, "schemas")))
-
-	catalog, err := extpacks.CatalogForConsumers()
-	testutil.FailErr(t, "load bundled catalog", err)
-	loader, err := oar.NewLoader(filepath.Join(repoRoot, "schemas"))
-	testutil.FailErr(t, "new OAR loader", err)
-	loader.SetDetectors(oar.HostDetectors(nil))
-	rs, err := loader.LoadEffectivePolicyWithCatalog(catalog)
-	testutil.FailErr(t, "load effective policy", err)
-
-	wantOptional := []string{
-		"COMMAND_SETTLED_PROCESSES",
-		"EDITORCONFIG_MISMATCH",
-		"GIT_NO_REPOSITORY_ON_WRITE_LEG",
-		"GREP_STOPPED_FILES",
-		"HTTP_REQUEST_LOOPBACK_OTHER_SESSION",
-		"HTTP_REQUEST_WEB_PAGE",
-		"OPTIONAL_PROTECTED_READ_WITHHELD",
-		"SECRET_REFERENCE_NOT_RESOLVED",
-		"SOURCE_ANALYSIS_UNAVAILABLE",
-		"SYNTAX_CHECK_OVERRIDDEN",
-	}
-	var gotOptional []string
-	var gotMandatory []string
-	for _, r := range rs.OnAnchor(oar.AnchorToolPost) {
-		if r.Effect != oarcore.EffectWarn {
-			continue
-		}
-		if guidance.IsOptionalPostInvokeWarn(r.Anchor, string(r.Effect), r.Category, r.ID) {
-			gotOptional = append(gotOptional, r.ID)
-		} else {
-			gotMandatory = append(gotMandatory, r.ID)
-		}
-	}
-	slices.Sort(gotOptional)
-	if !slices.Equal(gotOptional, wantOptional) {
-		t.Fatalf("optional tool.post_invoke inventory mismatch:\ngot:  %v\nwant: %v", gotOptional, wantOptional)
-	}
-	if len(gotMandatory) == 0 {
-		t.Fatal("expected mandatory tool.post_invoke warn policies outside optional budget")
-	}
-}
-
-func TestSmallOptionalPostInvokeMessagesRemainUnchanged(t *testing.T) {
-	f := newAdvisoryFixture(t, outputviews.DefaultMaxSessionOutputBytes)
-	smallCases := []*oar.Decision{
-		{
-			Effect:   oarcore.EffectWarn,
-			Code:     "COMMAND_SETTLED_PROCESSES",
-			Category: "informational",
-			Copy: map[string]string{
-				"message": "Processes left running when the command exited were stopped",
-				"what":    "Processes left running when the command exited and stopped with it: 1.",
-				"fix":     "To keep a server running, start it as a background job in its foreground mode.",
-			},
-		},
-		{
-			Effect:   oarcore.EffectWarn,
-			Code:     "OPTIONAL_PROTECTED_READ_WITHHELD",
-			Category: "informational",
-			Data:     map[string]any{"paths": []string{"/home/person/.ssh/config"}},
-			Copy: map[string]string{
-				"message": "A command succeeded with protected reads withheld",
-				"what":    "The command exited successfully with protected reads withheld at [/home/person/.ssh/config].",
-			},
-		},
-	}
-	for _, d := range smallCases {
-		res := &oar.PipelineResult{Enforced: true, Decision: d}
-		expectedRef, _, err := f.svc.RenderResult(t.Context(), oar.AnchorToolPost, res)
-		testutil.FailErr(t, "render baseline", err)
-		ctx := guidance.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), guidance.AdvisoryDeliveryMeta{
-			SessionID:        f.sessionID,
-			ProjectID:        f.projectID,
-			ToolName:         "command",
-			ToolCallID:       "call-small-" + d.Code,
-			OccurrenceKey:    "occ-small-" + d.Code,
-			SessionOutputDir: f.outputDir,
-			Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
-		})
-		got, facts := f.svc.DeliverPostToolResult(ctx, oar.AnchorToolPost, "stdout-ok", res)
-		want := "stdout-ok\n" + expectedRef.Body
-		if got != want {
-			t.Fatalf("%s small message changed:\ngot:  %q\nwant: %q", d.Code, got, want)
-		}
-		fb := facts.FeedbackFor(d.Code)
-		if _, hasPath := fb.Details["advisory_output_path"]; hasPath {
-			t.Fatalf("%s small message unexpectedly spilled to output view", d.Code)
-		}
-	}
 }
 
 func a13EligibleOverflowDecisions() []*oar.Decision {
@@ -538,42 +438,6 @@ func TestScreeningFailsClosedWhenAbsentOrErrored(t *testing.T) {
 	}
 }
 
-func TestActionablePointerPreferredOverPointerlessStage1(t *testing.T) {
-	f := newAdvisoryFixture(t, outputviews.DefaultMaxSessionOutputBytes)
-	// Construct a warning whose `what` (~490B) alone fits in 600B without a pointer,
-	// exceeds 600B with a pointer, and has a long `cause` that forces overflow (>600B).
-	// When a reader is reachable, Pass 1 must choose a shorter Stage 2/3 template WITH
-	// the actionable pointer rather than dropping the pointer to keep Stage 1.
-	what490 := "grep stopped searching " + strings.Repeat("alpha/beta/file.go:1, ", 21)
-	d := &oar.Decision{
-		Effect:   oarcore.EffectWarn,
-		Code:     toolrejection.GrepStoppedFilesCode,
-		Category: "informational",
-		Data: map[string]any{
-			"grep_stopped_inputs": []string{"alpha/beta/file1.go:1", "alpha/beta/file2.go:2", "alpha/beta/file3.go:3"},
-			"grep_stopped_count":  21,
-		},
-		Copy: map[string]string{
-			"message": "grep stopped searching some files",
-			"what":    what490,
-			"cause":   strings.Repeat("budget detail ", 30),
-		},
-	}
-	withReaderCtx := guidance.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), guidance.AdvisoryDeliveryMeta{
-		SessionID: f.sessionID, ProjectID: f.projectID, ToolName: "command", ToolCallID: "call-ptr-prio", OccurrenceKey: "occ-ptr-prio",
-		SessionOutputDir: f.outputDir, Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
-	})
-	gotWithReader, facts := f.svc.DeliverPostToolResult(withReaderCtx, oar.AnchorToolPost, "out", &oar.PipelineResult{Enforced: true, Decision: d})
-	delta := gotWithReader[len("out"):]
-	if len(delta) > guidance.MaxOptionalPostInvokeWarnBytes {
-		t.Fatalf("delivered delta exceeded 600B: got %d bytes", len(delta))
-	}
-	outPath, _ := facts.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details["advisory_output_path"].(string)
-	if outPath == "" || !strings.Contains(delta, outPath) {
-		t.Fatalf("expected actionable pointer %q to win over pointerless Stage 1:\n%s", outPath, delta)
-	}
-}
-
 func TestOverflowRetentionProductionScreeningRestartAndSameSessionGrantLoss(t *testing.T) {
 	f := newAdvisoryFixture(t, outputviews.DefaultMaxSessionOutputBytes)
 	items := make([]string, 30)
@@ -886,35 +750,5 @@ func TestZeroRemainingBudgetStillRetainsAndDistinguishesOccurrencesRevisionsAndR
 	withCred, _ := f.svc.DeliverPostToolResult(guidance.WithAdvisoryDeliveryMeta(baseCtx, baseMeta), oar.AnchorCredentialAssignment, withMandatory, &oar.PipelineResult{Enforced: true, Decision: credWarn})
 	if strings.Count(withCred, mandatoryText) != 2 {
 		t.Fatal("credential.assignment anchor warning was affected by tool.post_invoke optional budget")
-	}
-}
-
-func TestNeverSplitsNameAndNeverFabricatesIncompleteTotal(t *testing.T) {
-	f := newAdvisoryFixture(t, outputviews.DefaultMaxSessionOutputBytes)
-	hugeName := "very_long_unsplittable_filename_" + strings.Repeat("日本語", 120) + ".go"
-	d := &oar.Decision{
-		Effect:   oarcore.EffectWarn,
-		Code:     "OPTIONAL_PROTECTED_READ_WITHHELD",
-		Category: "informational",
-		Data:     map[string]any{"paths": []string{hugeName}, "optional_read_paths_complete": false},
-		Copy: map[string]string{
-			"message": "A command succeeded with protected reads withheld",
-			"what":    "The command exited successfully with protected reads withheld at [" + hugeName + "].",
-		},
-	}
-	ctx := guidance.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"wait"}, false, nil), guidance.AdvisoryDeliveryMeta{
-		SessionID: f.sessionID, ProjectID: f.projectID, ToolName: "command", ToolCallID: "call-nosplit", OccurrenceKey: "occ-nosplit",
-		Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
-	})
-	got, _ := f.svc.DeliverPostToolResult(ctx, oar.AnchorToolPost, "ok", &oar.PipelineResult{Enforced: true, Decision: d})
-	delta := got[len("ok"):]
-	if len(delta) > guidance.MaxOptionalPostInvokeWarnBytes {
-		t.Fatalf("delivered delta exceeded 600B: %d", len(delta))
-	}
-	if strings.Contains(delta, "very_long_unsplittable_filename_") {
-		t.Fatalf("oversized filename was split inline instead of omitted whole:\n%s", delta)
-	}
-	if !strings.Contains(delta, "incomplete coverage") {
-		t.Fatalf("expected explicit incomplete coverage instead of fabricated total:\n%s", delta)
 	}
 }

@@ -1,99 +1,155 @@
 package guidance_test
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 )
 
-func TestIsOptionalPostInvokeWarnClassification(t *testing.T) {
-	optionalInventory := []string{
-		"COMMAND_SETTLED_PROCESSES",
-		"EDITORCONFIG_MISMATCH",
-		"GIT_NO_REPOSITORY_ON_WRITE_LEG",
-		"GREP_STOPPED_FILES",
-		"HTTP_REQUEST_LOOPBACK_OTHER_SESSION",
-		"HTTP_REQUEST_WEB_PAGE",
-		"OPTIONAL_PROTECTED_READ_WITHHELD",
-		"SECRET_REFERENCE_NOT_RESOLVED",
-		"SOURCE_ANALYSIS_UNAVAILABLE",
-		"SYNTAX_CHECK_OVERRIDDEN",
-	}
-	for _, code := range optionalInventory {
-		if !guidance.IsOptionalPostInvokeWarn("tool.post_invoke", "warn", "informational", code) {
-			t.Fatalf("expected %s to be optional at tool.post_invoke", code)
+// Over every anchor, effect, declared category and code class, only
+// informational or advisory tool.post_invoke warnings and source notes join the
+// optional budget, and each optional warning gets its class's ceiling.
+func TestOptionalPostInvokeClassificationOverEveryAnchorEffectAndCategory(t *testing.T) {
+	anchors := []string{"tool.post_invoke", "tool.pre_invoke", "worker.finalize", "credential.assignment"}
+	effects := []string{"warn", "block", "nudge"}
+	categories := []string{"informational", "Advisory", "recoverable", "control-plane", "expected_behavior", "", "unknown"}
+	for _, code := range []string{"SOURCE_READ_CONTEXT", "SOURCE_WRITE_IMPACT", "SOURCE_AREA_CONTEXT", "GREP_STOPPED_FILES", "ANY_OTHER_CODE"} {
+		note := guidance.IsSourceNavigationNoteCode(code)
+		wantCeiling := guidance.MaxOptionalPostInvokeWarnBytes
+		if note {
+			wantCeiling = guidance.MaxSourceNavigationNoteBytes
 		}
-		if !guidance.IsOptionalPostInvokeWarn("tool.post_invoke", "warn", "", code) {
-			t.Fatalf("expected %s with empty category to fall back to optional inventory", code)
+		if got := guidance.OptionalPostInvokeCeiling(code); got != wantCeiling {
+			t.Fatalf("ceiling(%s) = %d, want %d", code, got, wantCeiling)
 		}
-		if got := guidance.OptionalPostInvokeCeiling(code); got != guidance.MaxOptionalPostInvokeWarnBytes {
-			t.Fatalf("ceiling(%s) = %d, want %d", code, got, guidance.MaxOptionalPostInvokeWarnBytes)
-		}
-	}
-	for _, note := range []string{"SOURCE_READ_CONTEXT", "SOURCE_WRITE_IMPACT", "SOURCE_AREA_CONTEXT"} {
-		if !guidance.IsOptionalPostInvokeWarn("tool.post_invoke", "warn", "informational", note) {
-			t.Fatalf("expected source note %s to be optional", note)
-		}
-		if got := guidance.OptionalPostInvokeCeiling(note); got != guidance.MaxSourceNavigationNoteBytes {
-			t.Fatalf("ceiling(%s) = %d, want %d", note, got, guidance.MaxSourceNavigationNoteBytes)
-		}
-	}
-	// Mandatory categories, blocking/nudging effects, and other anchors stay outside the optional budget.
-	mandatoryCases := []struct {
-		anchor, effect, category, code string
-	}{
-		{"tool.post_invoke", "warn", "recoverable", "SANDBOX_TRY_READ_PATH"},
-		{"tool.post_invoke", "warn", "control-plane", "SANDBOX_TERMINAL_PATH_REFUSED"},
-		{"tool.post_invoke", "warn", "expected_behavior", "DOOM_LOOP_REPEAT_WARN"},
-		{"tool.post_invoke", "block", "informational", "GREP_STOPPED_FILES"},
-		{"tool.post_invoke", "nudge", "informational", "GREP_STOPPED_FILES"},
-		{"credential.assignment", "warn", "informational", "CREDENTIAL_CANDIDATE"},
-		{"tool.pre_invoke", "warn", "informational", "GREP_STOPPED_FILES"},
-		{"worker.finalize", "warn", "informational", "GREP_STOPPED_FILES"},
-	}
-	for _, tc := range mandatoryCases {
-		if guidance.IsOptionalPostInvokeWarn(tc.anchor, tc.effect, tc.category, tc.code) {
-			t.Fatalf("expected %+v to stay outside optional budget", tc)
+		for _, anchor := range anchors {
+			for _, effect := range effects {
+				for _, category := range categories {
+					lower := strings.ToLower(category)
+					want := anchor == "tool.post_invoke" && effect == "warn" && (note || lower == "informational" || lower == "advisory")
+					if got := guidance.IsOptionalPostInvokeWarn(anchor, effect, category, code); got != want {
+						t.Fatalf("IsOptionalPostInvokeWarn(%q, %q, %q, %q) = %t, want %t", anchor, effect, category, code, got, want)
+					}
+				}
+			}
 		}
 	}
 }
 
-func TestAdvisoryBudgetTracksCombinedCeilingAndSeparators(t *testing.T) {
-	b := guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes)
-	// First warning appended to non-empty output needs 1-byte leading newline: 600 - 1 = 599.
-	if got := b.RemainingFor(guidance.MaxOptionalPostInvokeWarnBytes, true); got != 599 {
-		t.Fatalf("first remaining (with sep) = %d, want 599", got)
+// Over every sequence of up to three warnings, each sized around the per-item
+// and combined ceilings, with and without separators, the budget never offers
+// more than the item ceiling or the combined limit, offers less than the item
+// ceiling only when it then fills the limit exactly, and charges exactly what
+// was recorded.
+func TestAdvisoryBudgetOverWarningSequencesAroundCeilings(t *testing.T) {
+	sizes := []int{0, 1, 239, 240, 241, 598, 599, 600, 601, 1199, 1200}
+	itemCaps := []int{guidance.MaxOptionalPostInvokeWarnBytes, guidance.MaxSourceNavigationNoteBytes}
+	type step struct {
+		size, itemCap int
+		sep           bool
 	}
-	b.Record(strings.Repeat("a", 599), true)
-	if b.Used() != 600 {
-		t.Fatalf("used after first = %d, want 600", b.Used())
+	var steps []step
+	for _, size := range sizes {
+		for _, itemCap := range itemCaps {
+			for _, sep := range []bool{false, true} {
+				steps = append(steps, step{size, itemCap, sep})
+			}
+		}
 	}
-	// Second item also needs 1-byte newline separator: 1200 - 600 - 1 = 599.
-	if got := b.RemainingFor(guidance.MaxOptionalPostInvokeWarnBytes, true); got != 599 {
-		t.Fatalf("second remaining = %d, want 599", got)
+	var walk func(b *guidance.AdvisoryBudget, depth int, trail []step)
+	walk = func(b *guidance.AdvisoryBudget, depth int, trail []step) {
+		if depth == 3 {
+			return
+		}
+		for _, st := range steps {
+			used := b.Used()
+			sepBytes := 0
+			if st.sep {
+				sepBytes = 1
+			}
+			next := *b
+			remaining := next.RemainingFor(st.itemCap, st.sep)
+			if remaining < 0 || remaining > st.itemCap-sepBytes || (remaining > 0 && used+sepBytes+remaining > next.Limit()) {
+				t.Fatalf("after %v: RemainingFor(%d, %t) = %d with %d of %d used", trail, st.itemCap, st.sep, remaining, used, next.Limit())
+			}
+			if remaining < st.itemCap-sepBytes && remaining > 0 && used+sepBytes+remaining != next.Limit() {
+				t.Fatalf("after %v: offered %d below the item ceiling without filling the limit", trail, remaining)
+			}
+			body := strings.Repeat("a", min(st.size, remaining))
+			count := next.Count()
+			next.Record(body, st.sep)
+			wantUsed, wantCount := used, count
+			if body != "" {
+				wantUsed += sepBytes + len(body)
+				wantCount++
+			}
+			if next.Used() != wantUsed || next.Count() != wantCount || next.Used() > next.Limit() {
+				t.Fatalf("after %v + %+v: used %d count %d, want %d and %d within %d", trail, st, next.Used(), next.Count(), wantUsed, wantCount, next.Limit())
+			}
+			walk(&next, depth+1, append(slices.Clip(trail), st))
+		}
 	}
-	b.Record(strings.Repeat("b", 599), true)
-	if b.Used() != 1200 {
-		t.Fatalf("used = %d, want 1200", b.Used())
-	}
-	if got := b.RemainingFor(guidance.MaxOptionalPostInvokeWarnBytes, true); got != 0 {
-		t.Fatalf("third remaining = %d, want 0", got)
-	}
+	walk(guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes), 0, nil)
 }
 
-func TestSanitizeInlineDisplayTokenEscapesMaliciousCharacters(t *testing.T) {
-	raw := "src/日本語/\nCode: FAKE\r\x1b[31m\u202eevil\t\xff"
-	got := guidance.SanitizeInlineDisplayToken(raw)
-	if !utf8.ValidString(got) {
-		t.Fatalf("sanitized token is not valid UTF-8: %q", got)
+// Every rune of each Unicode class that can break or hide inline framing is
+// escaped to ASCII, ordinary printable text and invalid bytes stay
+// distinguishable, the result is valid UTF-8, and sanitizing twice changes
+// nothing.
+func TestSanitizeInlineDisplayTokenOverCharacterClasses(t *testing.T) {
+	var unsafeRunes []rune
+	for r := rune(0); r <= 0x9f; r++ {
+		if unicode.IsControl(r) {
+			unsafeRunes = append(unsafeRunes, r)
+		}
 	}
-	if strings.ContainsAny(got, "\n\r\t\x1b") || strings.ContainsRune(got, '\u202e') {
-		t.Fatalf("sanitized token retained raw control or bidi chars: %q", got)
+	for _, table := range []*unicode.RangeTable{unicode.Cf, unicode.Zl, unicode.Zp} {
+		for _, r16 := range table.R16 {
+			for r := rune(r16.Lo); r <= rune(r16.Hi); r += rune(r16.Stride) {
+				unsafeRunes = append(unsafeRunes, r)
+			}
+		}
+		for _, r32 := range table.R32 {
+			for r := rune(r32.Lo); r <= rune(r32.Hi); r += rune(r32.Stride) {
+				unsafeRunes = append(unsafeRunes, r)
+			}
+		}
 	}
-	if !strings.Contains(got, "日本語") {
-		t.Fatalf("sanitized token dropped valid multibyte UTF-8: %q", got)
+	printable := []string{"plain.go", "src/日本語/ファイル", "e\u0301", "🚀 launch", "ascii ~!@#$%^&*()"}
+	for _, r := range unsafeRunes {
+		for _, around := range printable {
+			raw := around + string(r) + around
+			got := guidance.SanitizeInlineDisplayToken(raw)
+			if !utf8.ValidString(got) || strings.ContainsRune(got, r) {
+				t.Fatalf("U+%04X kept raw in %q", r, got)
+			}
+			if !strings.HasPrefix(got, around) || !strings.HasSuffix(got, around) {
+				t.Fatalf("U+%04X disturbed surrounding text: %q", r, got)
+			}
+			if again := guidance.SanitizeInlineDisplayToken(got); again != got {
+				t.Fatalf("U+%04X: sanitizing twice changed %q to %q", r, got, again)
+			}
+		}
+	}
+	for _, text := range printable {
+		if got := guidance.SanitizeInlineDisplayToken(text); got != text {
+			t.Fatalf("printable %q became %q", text, got)
+		}
+	}
+	for b := 0x80; b <= 0xff; b++ {
+		raw := "a" + string([]byte{byte(b)}) + "b"
+		if utf8.ValidString(raw) {
+			continue
+		}
+		got := guidance.SanitizeInlineDisplayToken(raw)
+		if !utf8.ValidString(got) || got != fmt.Sprintf(`a\x%02xb`, b) {
+			t.Fatalf("invalid byte %#x sanitized to %q", b, got)
+		}
 	}
 }
 
@@ -116,26 +172,51 @@ func TestFormatBoundedListHonorsKnownTotalsAndIncompleteCoverage(t *testing.T) {
 	}
 }
 
-func TestBoundRetentionDetailCapsOnWholeLineBoundaries(t *testing.T) {
-	var lines []string
-	for i := 0; i < 40; i++ {
-		lines = append(lines, "- path/日本語/file-"+strings.Repeat("x", 20))
-	}
-	full := strings.Join(lines, "\n")
-	retained, complete := guidance.BoundRetentionDetail(full, 250)
-	if complete {
-		t.Fatal("expected partial retention when capped")
-	}
-	if len(retained) > 250 || !utf8.ValidString(retained) {
-		t.Fatalf("retained violated byte bound or UTF-8 validity: len=%d valid=%v", len(retained), utf8.ValidString(retained))
-	}
-	if !strings.Contains(retained, "partial coverage") {
-		t.Fatalf("retained missing partial coverage marker: %q", retained)
-	}
-	// Oversized single line is never sliced mid-name.
-	hugeSingle := strings.Repeat("界", 200)
-	cappedSingle, completeSingle := guidance.BoundRetentionDetail(hugeSingle, 100)
-	if completeSingle || len(cappedSingle) > 100 || strings.Contains(cappedSingle, "界") {
-		t.Fatalf("oversized single line was sliced or exceeded cap: %q", cappedSingle)
+// Over line counts, line lengths and rune widths, and caps from below the
+// notice size to above the text, retained detail is the whole text when it
+// fits and otherwise a greedy run of whole leading lines plus one notice line
+// within the cap: no line or rune is ever cut.
+func TestBoundRetentionDetailOverLineShapesAndCaps(t *testing.T) {
+	widths := []string{"x", "é", "界", "🚀"}
+	for _, width := range widths {
+		for _, runesPerLine := range []int{0, 1, 7, 40, 200} {
+			for _, lineCount := range []int{1, 2, 3, 40} {
+				lines := make([]string, lineCount)
+				for i := range lines {
+					lines[i] = fmt.Sprintf("L%02d:", i) + strings.Repeat(width, runesPerLine)
+				}
+				full := strings.Join(lines, "\n")
+				for _, maxBytes := range []int{0, 1, 10, 49, 50, 51, 60, 100, 250, 1000, len(full) - 1, len(full)} {
+					retained, complete := guidance.BoundRetentionDetail(full, maxBytes)
+					label := fmt.Sprintf("%q×%d×%d cap %d", width, runesPerLine, lineCount, maxBytes)
+					if maxBytes <= 0 || len(full) <= maxBytes {
+						if !complete || retained != full {
+							t.Fatalf("%s: fitting text changed (complete=%t)", label, complete)
+						}
+						continue
+					}
+					if complete || len(retained) > maxBytes || !utf8.ValidString(retained) {
+						t.Fatalf("%s: complete=%t len=%d valid=%t", label, complete, len(retained), utf8.ValidString(retained))
+					}
+					if retained == "" {
+						continue
+					}
+					parts := strings.Split(retained, "\n")
+					kept := 0
+					for kept < len(parts)-1 && kept < len(lines) && parts[kept] == lines[kept] {
+						kept++
+					}
+					if kept != len(parts)-1 || strings.HasPrefix(parts[kept], "L") {
+						t.Fatalf("%s: retained cuts a line: %q", label, retained)
+					}
+					if kept > 0 && kept < len(lines) {
+						noticeBytes := len(retained) - len(strings.Join(lines[:kept], "\n"))
+						if len(strings.Join(lines[:kept+1], "\n"))+noticeBytes <= maxBytes {
+							t.Fatalf("%s: kept %d lines though %d fit", label, kept, kept+1)
+						}
+					}
+				}
+			}
+		}
 	}
 }
