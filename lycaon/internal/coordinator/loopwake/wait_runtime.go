@@ -45,7 +45,8 @@ type sessionSleep struct {
 	turnID         string
 	observedGen    int64
 	hasObservedGen bool
-	// brokenArm is the hold most recently broken, which a skipped wake re-arms.
+	// brokenArm is the hold a wake just broke. A skipped wake re-arms it until
+	// a turn starts; that turn's settlement then decides the next hold.
 	brokenArm sleepArm
 	// explicitlyStopped fences late worker wakes after an explicit user stop
 	// until a new user turn interrupts/resumes the session.
