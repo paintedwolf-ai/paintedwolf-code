@@ -169,9 +169,7 @@ func (s *Submission) HandlePrompt(w http.ResponseWriter, r *http.Request) {
 		s.publishAttachmentNotice(r.Context(), id, sess, ErrAttachmentScannedNoText)
 	}
 	if created && s.Sessions != nil && s.Sessions.ToolContext != nil && s.Sessions.ToolContext.CredentialFiles != nil {
-		if retryer, ok := s.Sessions.ToolContext.CredentialFiles.(interface{ RetryCoverage(string) }); ok {
-			retryer.RetryCoverage(sess.ProjectID)
-		}
+		s.Sessions.ToolContext.CredentialFiles.RetryCoverage(sess.ProjectID)
 	}
 	revision := s.EventPublisher.NextSessionRevision()
 	s.Execution.ResumePromptSubmission(r.Context(), id, row)
