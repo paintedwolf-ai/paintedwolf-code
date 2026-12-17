@@ -53,7 +53,19 @@ func TestEveryEntryIsFullySet(t *testing.T) {
 }
 
 func TestClosedVocabularies(t *testing.T) {
-	for _, field := range []string{"kind", "database", "completeness"} {
+	for name, entry := range platformCatalog(t) {
+		fields, _ := entry["fields"].([]any)
+		for i := range fields {
+			relations := platformCatalog(t)
+			field := relations[name]["fields"].([]any)[i].(map[string]any)
+			delete(field, "column")
+			field["drop"] = "sixth"
+			if reparse(t, relations) == nil {
+				t.Errorf("%s accepted a drop outside its closed set", name)
+			}
+		}
+	}
+	for _, field := range []string{"kind", "database", "completeness", "result_untyped_until"} {
 		for name := range platformCatalog(t) {
 			relations := platformCatalog(t)
 			relations[name][field] = "sixth"
@@ -66,7 +78,7 @@ func TestClosedVocabularies(t *testing.T) {
 
 func compiledTables() map[Name]Table {
 	out := map[Name]Table{}
-	for _, r := range Relations() {
+	for _, r := range compiled {
 		t := Table{Database: r.Database}
 		for _, c := range r.Columns {
 			t.Columns = append(t.Columns, Column{Name: c, Type: "TEXT"})
@@ -81,7 +93,7 @@ func compiledTables() map[Name]Table {
 
 func compiledVocabulary() Vocabulary {
 	v := Vocabulary{Owners: map[string]bool{}, EvidenceKinds: map[string]bool{}}
-	for _, r := range Relations() {
+	for _, r := range compiled {
 		v.Owners[r.Owner] = true
 		v.EvidenceKinds[r.Evidence.Kind] = true
 	}
@@ -97,13 +109,13 @@ func TestCatalogDDLAndGenerationClose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("catalog does not close over its generation: %v", err)
 	}
-	if !slices.EqualFunc(closed, Relations(), func(a, b Relation) bool {
+	if !slices.EqualFunc(closed, compiled, func(a, b Relation) bool {
 		return a.Name == b.Name && slices.Equal(a.Columns, b.Columns) && slices.Equal(a.Arguments, b.Arguments)
 	}) {
 		t.Fatal("closure differs from the compiled catalog")
 	}
 	testutil.FailErr(t, "verify", Verify(compiledTables()))
-	for _, r := range Relations() {
+	for _, r := range compiled {
 		tables := compiledTables()
 		delete(tables, r.Name)
 		if _, err := Close(catalog, tables, compiledVocabulary()); err == nil {

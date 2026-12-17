@@ -74,12 +74,51 @@ type Require struct {
 	From   Source `yaml:"from"`
 }
 
-// Field accounts for one reader result field that is not a same-named column.
+// Field accounts for one field of a reader's typed result that is not a
+// same-named column. Field is the Go type and the JSON name, as in
+// recall.Hit.observed_at. A column mapping still accounts for the fields
+// below it; a drop accounts for the whole field.
 type Field struct {
 	Field  string `yaml:"field"`
 	Column string `yaml:"column,omitempty"`
-	Drop   string `yaml:"drop,omitempty"`
+	Drop   Drop   `yaml:"drop,omitempty"`
 }
+
+// Drop is why a result field has no column of its own.
+type Drop string
+
+const (
+	// DropDerived is computed by a query over columns: counts, groupings,
+	// presence and values read from the file a column names.
+	DropDerived Drop = "derived"
+	// DropEcho repeats the request or its mode.
+	DropEcho Drop = "echo"
+	// DropPaging is a cursor, page bound or truncation flag that keyset
+	// predicates and LIMIT replace.
+	DropPaging Drop = "paging"
+	// DropProse is a note, hint or next step written for the model.
+	DropProse Drop = "prose"
+	// DropReceipt is the survey receipt the prompt loop reads.
+	DropReceipt Drop = "receipt"
+	// DropRelated is carried by the rows of another relation.
+	DropRelated Drop = "related"
+	// DropUnhomed has no column in the schema.
+	DropUnhomed Drop = "unhomed"
+)
+
+var drops = []Drop{DropDerived, DropEcho, DropPaging, DropProse, DropReceipt, DropRelated, DropUnhomed}
+
+// Card names the card that gives a map-built reader its typed result.
+type Card string
+
+const (
+	// SD10 rebuilds the worker, findings and review readers.
+	SD10 Card = "SD10"
+	// SD11 rebuilds the scan query reader.
+	SD11 Card = "SD11"
+)
+
+var untypedUntil = []Card{SD10, SD11}
 
 // Entry is one catalog entry as authored.
 type Entry struct {
@@ -92,6 +131,9 @@ type Entry struct {
 	Completeness Completeness `yaml:"completeness"`
 	Requires     []Require    `yaml:"requires,omitempty"`
 	Fields       []Field      `yaml:"fields,omitempty"`
+	// ResultUntypedUntil marks a relation whose reader builds its result from
+	// maps, so no field can be accounted until that card types it.
+	ResultUntypedUntil Card `yaml:"result_untyped_until,omitempty"`
 }
 
 // Catalog is the authored relation catalog.
@@ -180,10 +222,21 @@ func (e Entry) validate() error {
 			return errors.New("a required column needs a value source with an order")
 		}
 	}
+	if e.ResultUntypedUntil != "" && (len(e.Fields) > 0 || !slices.Contains(untypedUntil, e.ResultUntypedUntil)) {
+		return fmt.Errorf("result_untyped_until %q names no card that types the reader, or comes with fields", e.ResultUntypedUntil)
+	}
+	seen := map[string]bool{}
 	for _, f := range e.Fields {
 		if f.Field == "" || (f.Column == "") == (f.Drop == "") {
 			return fmt.Errorf("field %q needs exactly one of column or drop", f.Field)
 		}
+		if f.Drop != "" && !slices.Contains(drops, f.Drop) {
+			return fmt.Errorf("field %q: unknown drop %q", f.Field, f.Drop)
+		}
+		if seen[f.Field] {
+			return fmt.Errorf("field %q is accounted twice", f.Field)
+		}
+		seen[f.Field] = true
 	}
 	return nil
 }
