@@ -869,8 +869,12 @@ func TestPathCandidatesDisjointOrderedSequenceAcrossMutations(t *testing.T) {
 	// Stage 3: unreadable directory (fault) on unix when not root.
 	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
 		refusedDir := filepath.Join(rootPath, "locked")
+		// FSEvents drops a write into a folder that becomes unreadable before
+		// the write is reported, so the write is delivered before the chmod.
+		filling := deliveries.Begin()
+		filling.Write(t, "locked/inner.txt", []byte("secret"))
+		filling.Await(t)
 		locking := deliveries.Begin()
-		locking.Write(t, "locked/inner.txt", []byte("secret"))
 		locking.Chmod(t, "locked", 0o000)
 		t.Cleanup(func() { _ = os.Chmod(refusedDir, 0o755) })
 		locking.Await(t)
