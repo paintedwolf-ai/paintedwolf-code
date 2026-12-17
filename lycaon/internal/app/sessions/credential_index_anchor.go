@@ -1,11 +1,16 @@
 package sessions
 
 import (
+	"context"
+	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/descriptors"
+	"github.com/lycaon/lycaon/internal/observability"
 )
 
 // pinnedRootAnchor holds a live directory handle for one attached
@@ -44,39 +49,56 @@ type pinnedRootAnchor struct {
 	closed      bool
 }
 
-func openPinnedRootAnchor(path string) *pinnedRootAnchor {
-	lease, ok := descriptors.Process().TryAcquire(descriptors.Watch, 1)
+// anchorCapacity admits root anchors against the process descriptor budget
+// and reports when refused capacity may be available again.
+type anchorCapacity interface {
+	TryAcquire(descriptors.Class, int) (*descriptors.Lease, bool)
+	Acquire(context.Context, descriptors.Class, int) (*descriptors.Lease, error)
+	NoteError(error) descriptors.Limit
+}
+
+func openPinnedRootAnchor(capacity anchorCapacity, path string) (*pinnedRootAnchor, error) {
+	return pinRootAnchor(capacity, openPinnedRootHandle, path)
+}
+
+// pinRootAnchor returns descriptors.ErrCapacity when the budget or the OS
+// refuses the handle, and errCredentialRootIdentityChanged when the path is
+// missing or does not name one stable directory.
+func pinRootAnchor(capacity anchorCapacity, open func(string) (pinnedRootHandle, fs.FileInfo, error), path string) (*pinnedRootAnchor, error) {
+	lease, ok := capacity.TryAcquire(descriptors.Watch, 1)
 	if !ok {
-		return nil
+		return nil, descriptors.ErrCapacity
 	}
 	preInfo, err := os.Lstat(path)
 	if err != nil || !hasValidRootFSIdentity(preInfo) {
 		lease.Release()
-		return nil
+		return nil, errCredentialRootIdentityChanged
 	}
-	handle, statInfo, err := openPinnedRootHandle(path)
+	handle, statInfo, err := open(path)
 	if err != nil {
-		descriptors.Process().NoteError(err)
 		lease.Release()
-		return nil
+		if capacity.NoteError(err) != descriptors.NoLimit {
+			return nil, fmt.Errorf("%w: %w", descriptors.ErrCapacity, err)
+		}
+		return nil, errCredentialRootIdentityChanged
 	}
 	if !hasValidRootFSIdentity(statInfo) || !os.SameFile(preInfo, statInfo) {
 		_ = handle.Close()
 		lease.Release()
-		return nil
+		return nil, errCredentialRootIdentityChanged
 	}
 	postInfo, err := os.Lstat(path)
 	if err != nil || !hasValidRootFSIdentity(postInfo) || !os.SameFile(statInfo, postInfo) {
 		_ = handle.Close()
 		lease.Release()
-		return nil
+		return nil, errCredentialRootIdentityChanged
 	}
 	return &pinnedRootAnchor{
 		handle: handle,
 		lease:  lease,
 		info:   statInfo,
 		refs:   1,
-	}
+	}, nil
 }
 
 func (a *pinnedRootAnchor) identity() fs.FileInfo {
@@ -161,5 +183,70 @@ func releasePinnedAnchors(anchors []*pinnedRootAnchor) {
 func releaseOwnerAnchors(anchors []*pinnedRootAnchor) {
 	for _, a := range anchors {
 		a.releaseOwner()
+	}
+}
+
+// capacityRetryInterval paces retries while the controller's waiter queue is full.
+const capacityRetryInterval = 5 * time.Second
+
+// retryWhenCapacityFreesLocked re-admits projectID once the descriptor budget
+// grants a watch slot again. One waiter serves every refused project. It
+// requires i.mu.
+func (i *credentialIndex) retryWhenCapacityFreesLocked(projectID string) {
+	i.capacityRefused[projectID] = struct{}{}
+	if i.capacityWaiting {
+		return
+	}
+	ctx, finish, err := i.work.Begin(observability.WithCallIdentity(context.Background(), observability.CallIdentity{
+		Role:    observability.CallRoleBackground,
+		Purpose: "credential_capacity_retry",
+	}))
+	if err != nil {
+		return
+	}
+	i.capacityWaiting = true
+	go func() {
+		defer finish()
+		for i.awaitReleasedCapacity(ctx) {
+			i.mu.Lock()
+			refused := i.capacityRefused
+			i.capacityRefused = map[string]struct{}{}
+			i.mu.Unlock()
+			for projectID := range refused {
+				if _, err := i.admit(ctx, projectID); err != nil && ctx.Err() == nil {
+					slog.WarnContext(ctx, "credential-file index re-admission failed", "project_id", projectID)
+				}
+			}
+			i.mu.Lock()
+			if len(i.capacityRefused) == 0 {
+				i.capacityWaiting = false
+				i.mu.Unlock()
+				return
+			}
+			i.mu.Unlock()
+		}
+		i.mu.Lock()
+		i.capacityWaiting = false
+		i.mu.Unlock()
+	}()
+}
+
+// awaitReleasedCapacity blocks until one watch slot could be granted, and
+// reports false once ctx ends.
+func (i *credentialIndex) awaitReleasedCapacity(ctx context.Context) bool {
+	for {
+		lease, err := i.capacity.Acquire(ctx, descriptors.Watch, 1)
+		if err == nil {
+			lease.Release()
+			return true
+		}
+		if ctx.Err() != nil {
+			return false
+		}
+		select {
+		case <-i.after(capacityRetryInterval):
+		case <-ctx.Done():
+			return false
+		}
 	}
 }

@@ -19,9 +19,9 @@ func TestCredentialWindowsPinnedRootAnchorAllowsRenameAndDetectsReplacement(t *t
 	testutil.FailErr(t, "mkdir attached-root", os.MkdirAll(rootDir, 0o755))
 
 	watchBaseline := descriptors.Process().Snapshot().ByClass[descriptors.Watch]
-	anchor := openPinnedRootAnchor(rootDir)
-	if anchor == nil {
-		t.Fatal("openPinnedRootAnchor returned nil for live Windows directory")
+	anchor, err := openPinnedRootAnchor(descriptors.Process(), rootDir)
+	if err != nil {
+		t.Fatalf("openPinnedRootAnchor refused a live Windows directory: %v", err)
 	}
 	releaseOwner := sync.OnceFunc(anchor.releaseOwner)
 	t.Cleanup(releaseOwner)
