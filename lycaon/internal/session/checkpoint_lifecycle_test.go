@@ -18,7 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/secretmint"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
-	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
@@ -37,7 +37,7 @@ func TestRemoveOrphanCheckpointsKeepsLiveSessionsOnly(t *testing.T) {
 	testutil.FailErr(t, "create live session", err)
 	liveSessionID := live.ID
 
-	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, sessions.Rewind)
+	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, sessions.Checkpoints)
 	_, err = store.Open(t.Context(), liveSessionID, "anchor-live")
 	testutil.FailErr(t, "open live anchor", err)
 	dead, err := sessions.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
@@ -52,19 +52,19 @@ func TestRemoveOrphanCheckpointsKeepsLiveSessionsOnly(t *testing.T) {
 	if _, err := store.Load(t.Context(), liveSessionID, "anchor-live"); err != nil {
 		t.Fatalf("removed a checkpoint whose session is still live: %v", err)
 	}
-	if _, err := store.Load(t.Context(), dead.ID, "anchor-dead"); !errors.Is(err, sessionstore.ErrCheckpointMissing) {
+	if _, err := store.Load(t.Context(), dead.ID, "anchor-dead"); !errors.Is(err, checkpointrefs.ErrMissing) {
 		t.Fatal("orphan checkpoint survived cleanup")
 	}
 }
 
 func TestDeleteSessionRemovesCheckpoints(t *testing.T) {
 	mgr, sessionID, dir, repositories := newCheckpointTestSession(t)
-	checkpoint := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Rewind)
+	checkpoint := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints)
 	_, err := checkpoint.Open(t.Context(), sessionID, "anchor")
 	testutil.FailErr(t, "open checkpoint", err)
 
 	testutil.FailErr(t, "delete session", mgr.Chats.Delete(t.Context(), sessionID))
-	if _, err := checkpoint.Load(t.Context(), sessionID, "anchor"); !errors.Is(err, sessionstore.ErrCheckpointMissing) {
+	if _, err := checkpoint.Load(t.Context(), sessionID, "anchor"); !errors.Is(err, checkpointrefs.ErrMissing) {
 		t.Fatalf("checkpoint survived session deletion: %v", err)
 	}
 }

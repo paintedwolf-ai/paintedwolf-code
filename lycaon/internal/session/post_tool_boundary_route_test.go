@@ -209,7 +209,7 @@ func TestRewindRestoredPromptIsUserInstructionOnly(t *testing.T) {
 		ArtifactIDs: []string{"art-1"},
 	}
 	testutil.FailErr(t, "append", repositories.Transcript.AppendMessages(ctx, sessionID, anchor))
-	_, err := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Rewind).Open(t.Context(), sessionID, anchor.ID)
+	_, err := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints).Open(t.Context(), sessionID, anchor.ID)
 	testutil.FailErr(t, "open checkpoint", err)
 
 	result, err := rewindTest(t, mgr, repositories, ctx, uuid.NewString(), sessionID, anchor.ID)

@@ -14,7 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 )
 
@@ -65,21 +65,30 @@ type Manifest struct {
 	BlueprintPath string `json:"blueprint_path,omitempty"`
 }
 
+// References publishes, reads and drops checkpoint manifests and their
+// content references.
+type References interface {
+	PutCheckpoint(ctx context.Context, root, session, anchor, sealed, manifest string, objects []checkpointrefs.Object) error
+	ReadCheckpoint(ctx context.Context, root, session, anchor string) (string, error)
+	ReadCheckpointForRewind(ctx context.Context, session, anchor string) (string, error)
+	DropCheckpoint(ctx context.Context, session, anchor string) error
+}
+
 // Store keeps pre-images outside the project tree.
 type Store struct {
 	stateRoot         string
 	root              string
 	projectDir        string
-	references        store.CheckpointRepository
+	references        References
 	objects           *sourceblob.Store
-	pendingObject     store.CheckpointObject
+	pendingObject     checkpointrefs.Object
 	maxCaptureBytes   int64
 	beforeCaptureOpen func()
 	beforeCaptureRead func()
 }
 
 // New binds checkpoints to project and engine state roots.
-func New(stateRoot, projectDir string, references store.CheckpointRepository) *Store {
+func New(stateRoot, projectDir string, references References) *Store {
 	stateRoot = strings.TrimSpace(stateRoot)
 	projectDir = strings.TrimSpace(projectDir)
 	if stateRoot == "" || projectDir == "" || references == nil {
@@ -260,12 +269,12 @@ func (s *Store) write(ctx context.Context, man *Manifest) error {
 	if err != nil {
 		return err
 	}
-	objects := make([]store.CheckpointObject, 0, len(man.Paths))
+	objects := make([]checkpointrefs.Object, 0, len(man.Paths))
 	for path, entry := range man.Paths {
 		if entry.Op != OpSnapshot {
 			continue
 		}
-		object := store.CheckpointObject{Path: path, SHA256: entry.SHA256, Size: entry.Size, Mode: int64(entry.Mode)}
+		object := checkpointrefs.Object{Path: path, SHA256: entry.SHA256, Size: entry.Size, Mode: int64(entry.Mode)}
 		if s.pendingObject.SHA256 == entry.SHA256 {
 			object.Rel = s.pendingObject.Rel
 			object.StoredSize = s.pendingObject.StoredSize
@@ -348,7 +357,7 @@ func (s *Store) capturePath(ctx context.Context, rel string) (entry PathEntry, s
 	if err != nil {
 		return PathEntry{}, false, err
 	}
-	s.pendingObject = store.CheckpointObject{SHA256: digest, Rel: objectRel, StoredSize: storedSize, GitSHA1: oids.SHA1, GitSHA256: oids.SHA256}
+	s.pendingObject = checkpointrefs.Object{SHA256: digest, Rel: objectRel, StoredSize: storedSize, GitSHA1: oids.SHA1, GitSHA256: oids.SHA256}
 	return PathEntry{
 		Op:     OpSnapshot,
 		SHA256: digest,
@@ -360,10 +369,10 @@ func (s *Store) capturePath(ctx context.Context, rel string) (entry PathEntry, s
 // Load reads a sealed manifest.
 func (s *Store) Load(ctx context.Context, sessionID, anchorMessageID string) (*Manifest, error) {
 	if s == nil {
-		return nil, store.ErrCheckpointMissing
+		return nil, checkpointrefs.ErrMissing
 	}
 	if _, ok := s.anchorDir(sessionID, anchorMessageID); !ok {
-		return nil, store.ErrCheckpointMissing
+		return nil, checkpointrefs.ErrMissing
 	}
 	raw, err := s.references.ReadCheckpoint(ctx, enginepaths.ProjectKey(s.projectDir), sessionID, anchorMessageID)
 	if err != nil {

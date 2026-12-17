@@ -95,7 +95,7 @@ func TestPromptOpensCheckpointForTheVisibleUserMessage(t *testing.T) {
 	if len(anchors) != 1 {
 		t.Fatalf("visible user messages = %d, want 1", len(anchors))
 	}
-	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Rewind)
+	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints)
 	man, err := store.Load(t.Context(), sessionID, anchors[0])
 	testutil.FailErr(t, "load checkpoint for the anchor", err)
 	if man.AnchorMessageID != anchors[0] {
@@ -119,7 +119,7 @@ func TestPrimaryMutationCapturesPreTurnBytesIntoTheOpenAnchor(t *testing.T) {
 	mgr.Chats.Captures.RecordPrimaryMutation(ctx, sessionID, "", "foo.go")
 	testutil.FailErr(t, "simulate the write", os.WriteFile(filepath.Join(dir, "foo.go"), []byte("after"), 0o644))
 
-	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Rewind)
+	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints)
 	man, err := store.Load(t.Context(), sessionID, anchor)
 	testutil.FailErr(t, "load checkpoint", err)
 	entry, ok := man.Paths["foo.go"]
@@ -152,7 +152,7 @@ func TestPrimaryMutationRecordsTheProjectRootIdentity(t *testing.T) {
 	mgr.Chats.Captures.RecordPrimaryMutation(ctx, sessionID, "root-alpha", "foo.go")
 	mgr.Chats.Captures.RecordPrimaryMutation(ctx, sessionID, "", "notes.md")
 
-	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Rewind)
+	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints)
 	man, err := store.Load(t.Context(), sessionID, anchor)
 	testutil.FailErr(t, "load checkpoint", err)
 	if entry := man.Paths["foo.go"]; entry.RootID != "root-alpha" {
@@ -184,7 +184,7 @@ func TestEachPromptOpensItsOwnAnchorAndOlderAnchorsKeepTheirBytes(t *testing.T) 
 	if len(anchors) != 2 {
 		t.Fatalf("anchors = %d, want 2", len(anchors))
 	}
-	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Rewind)
+	store := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints)
 	for i, want := range []string{"v1", "v2"} {
 		man, err := store.Load(t.Context(), sessionID, anchors[i])
 		testutil.FailErr(t, "load anchor", err)
@@ -212,7 +212,7 @@ func TestUnderCapTurnLeavesTheCheckpointComplete(t *testing.T) {
 	anchor := visibleUserMessageIDs(t, mgr, sessionID)[0]
 	mgr.Chats.Captures.RecordPrimaryMutation(ctx, sessionID, "", "foo.go")
 
-	man, err := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Rewind).Load(t.Context(), sessionID, anchor)
+	man, err := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints).Load(t.Context(), sessionID, anchor)
 	testutil.FailErr(t, "load manifest", err)
 	if man.Truncated {
 		t.Fatal("an ordinary turn must not be reported as truncated")

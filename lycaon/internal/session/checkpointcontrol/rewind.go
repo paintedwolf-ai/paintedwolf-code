@@ -13,6 +13,7 @@ import (
 
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -162,7 +163,7 @@ func (m *Rewinds) executeRewind(ctx context.Context, cpStore *sessioncheckpoint.
 		return 0, fmt.Errorf("rewind checkpoint store unavailable")
 	}
 	man, err := cpStore.Load(ctx, rootID, anchorMessageID)
-	if errors.Is(err, store.ErrCheckpointMissing) {
+	if errors.Is(err, checkpointrefs.ErrMissing) {
 		man = &sessioncheckpoint.Manifest{SessionID: rootID, AnchorMessageID: anchorMessageID, ProjectDir: cpStore.ProjectDir()}
 	} else if err != nil {
 		return 0, err
@@ -284,7 +285,7 @@ func (m *Rewinds) resolveRewindOperations(ctx context.Context, operations []stor
 // Applied files recover forward; earlier phases roll back.
 func (m *Rewinds) resolveOneRewindOperation(ctx context.Context, op store.RewindOperation) error {
 	// Each journal resolves against its project checkpoint store.
-	checkpoint := sessioncheckpoint.New(m.captures.dataDir, op.ProjectDir, m.rewindStore)
+	checkpoint := sessioncheckpoint.New(m.captures.dataDir, op.ProjectDir, m.captures.references)
 	if checkpoint == nil {
 		err := fmt.Errorf("rewind operation %s names no project root", op.ID)
 		_ = m.rewindStore.SetRewindPhase(ctx, op.ID, "diverged", err.Error())
@@ -354,7 +355,7 @@ func (m *Rewinds) sweepCommittedRewinds(ctx context.Context) error {
 	cutoff := time.Now().UTC().Add(-rewindCommittedRetention)
 	var sweepErr error
 	for _, row := range rows {
-		checkpoint := sessioncheckpoint.New(m.captures.dataDir, row.ProjectDir, m.rewindStore)
+		checkpoint := sessioncheckpoint.New(m.captures.dataDir, row.ProjectDir, m.captures.references)
 		if checkpoint != nil {
 			if journal, loadErr := sessioncheckpoint.LoadOperationJournal(m.captures.dataDir, store.RewindOperation{ID: row.ID, SessionID: row.SessionID, AnchorMessageID: row.AnchorMessageID, ProjectDir: row.ProjectDir}); loadErr == nil {
 				sweepErr = errors.Join(sweepErr, journal.Cleanup(checkpoint))
