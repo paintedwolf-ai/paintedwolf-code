@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -161,11 +162,25 @@ func loadDatabaseProducers(t *testing.T, module string) *databaseProducers {
 	})
 	contractcheck.FailErr(t, "parse internal packages", err)
 
-	for _, key := range prompts.DatabaseRowKeys() {
-		inv.rowKeys[key] = true
+	// Row keys are the literal map keys the projection's own clear removes.
+	row := map[string]any{}
+	for _, f := range inv.files {
+		ast.Inspect(f.ast, func(n ast.Node) bool {
+			if key, _, ok := mapWrite(n); ok {
+				row[key] = true
+			}
+			return true
+		})
 	}
-	// The projection file is the one that declares the row-key inventory.
-	projection := inv.funcFile[inv.funcs[runtime.FuncForPC(reflect.ValueOf(prompts.DatabaseRowKeys).Pointer()).Name()]]
+	written := slices.Collect(maps.Keys(row))
+	prompts.ClearDatabaseClaims(row)
+	for _, key := range written {
+		if _, kept := row[key]; !kept {
+			inv.rowKeys[key] = true
+		}
+	}
+	// The projection file is the one that declares that clear.
+	projection := inv.funcFile[inv.funcs[runtime.FuncForPC(reflect.ValueOf(prompts.ClearDatabaseClaims).Pointer()).Name()]]
 	if projection == nil {
 		t.Fatal("database projection file not found")
 	}

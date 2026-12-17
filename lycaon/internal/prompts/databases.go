@@ -170,9 +170,6 @@ func projectDatabaseClaims(reader Reader, out map[string]any) {
 // rendered claims. Each is recomputed for its recipient at delivery.
 var databaseRowKeys = []string{"python_folder", "python_folder_candidate", "database_root_generation", "database_candidate", "database"}
 
-// DatabaseRowKeys lists the workspace row keys owned by database projection.
-func DatabaseRowKeys() []string { return slices.Clone(databaseRowKeys) }
-
 // ClearDatabaseClaims removes both cached inputs and rendered claims. A
 // delivery that cannot recompute its projection must not retain either.
 func ClearDatabaseClaims(row map[string]any) {
