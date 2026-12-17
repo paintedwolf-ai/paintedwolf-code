@@ -5,12 +5,14 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"maps"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -243,5 +245,33 @@ func TestRecallRejectionsRenderRecoveryForTheActualField(t *testing.T) {
 				t.Fatalf("incorrect contextual recovery: %s", text)
 			}
 		})
+	}
+}
+
+func TestLaunchTimeAskRefusalReachesItsRuleAsModeDenied(t *testing.T) {
+	bp := stockBlockPlane(t)
+	code := policycode.CommandEffectNotAllowed
+	copies := map[bool]map[string]string{}
+	for _, denied := range []bool{false, true} {
+		data := map[string]any{commandsurface.RejectSessionMode: string(api.SessionModeAsk), "command": "printf"}
+		if denied {
+			data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
+			data[commandsurface.RejectModeDenied] = true
+		}
+		gc := oar.NewGuardContext()
+		gc.ObserveToolCall("command", nil)
+		ApplyToolRejectObservations(gc, &toolrejection.ToolReject{Code: code, Data: data})
+		if gc.Rejection.ModeDenied != denied {
+			t.Fatalf("denied=%t observed ModeDenied=%t", denied, gc.Rejection.ModeDenied)
+		}
+		result, err := bp.Pipeline.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc)
+		testutil.FailErr(t, "evaluate Ask refusal", err)
+		if result.Decision == nil || result.Decision.Code.String() != code.String() || len(result.Decision.Copy) == 0 {
+			t.Fatalf("Ask refusal resolved as %+v", result.Decision)
+		}
+		copies[denied] = result.Decision.Copy
+	}
+	if maps.Equal(copies[false], copies[true]) {
+		t.Fatal("Ask refusal copy ignores launch-time Ask authority")
 	}
 }
