@@ -253,7 +253,7 @@ func TestEightEditBurstDoesNotSlideTheTailAC_KV_06(t *testing.T) {
 	t.Run("behind a published view", func(t *testing.T) {
 		svc, sqlStore, sess := stableTurnSession(t, burstConfig(t))
 		canonical := seedTurn(t, sqlStore, sess.ID, 4, "short")
-		publishCoverage(t, sqlStore, sess.ID, canonical, canonical[len(canonical)-1].Ord, 1, 196608)
+		publishCoverage(t, svc, sqlStore, sess, canonical, canonical[len(canonical)-1].Ord, 1)
 		appendEditBurst(t, sqlStore, sess.ID)
 		starts := tailStarts(t, svc, sqlStore, sess, 60, 2000, strings.Repeat("o", 1000))
 		moves := distinctInOrder(starts)
@@ -394,7 +394,7 @@ func TestSecondCollapseSignatureHoldsBehindAViewAC_KV_07(t *testing.T) {
 	svc, sqlStore, sess := stableTurnSession(t, cfg)
 	body := strings.Repeat("recorded observation ", 40)
 	canonical := seedTurn(t, sqlStore, sess.ID, 80, body)
-	publishCoverage(t, sqlStore, sess.ID, canonical, canonical[20].Ord, 1, cfg.ModelContextWindow)
+	publishCoverage(t, svc, sqlStore, sess, canonical, canonical[20].Ord, 1)
 	frame := strings.Repeat("Standing instructions. ", 400)
 	budgets := fixedBudgets{window: cfg.ModelContextWindow}
 	var previous []api.Message
@@ -495,7 +495,7 @@ func TestCutoffStateInvalidatesAndRebuildsAC_KV_08(t *testing.T) {
 	t.Run("a stale view stops supplying summary coverage", func(t *testing.T) {
 		svc, sqlStore, sess := newTurnSession(t, cfg)
 		canonical := seedTurn(t, sqlStore, sess.ID, 100, "recorded observation")
-		publishCoverage(t, sqlStore, sess.ID, canonical, 40, 20, cfg.ModelContextWindow)
+		publishCoverage(t, svc, sqlStore, sess, canonical, 40, 20)
 		if countID(loadProjected(t, svc, sess), "summary") != 1 {
 			t.Fatal("fixture summary absent")
 		}
