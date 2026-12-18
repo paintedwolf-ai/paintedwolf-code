@@ -1860,6 +1860,9 @@ tasks:
     preconditions:
       - sh: command -v curl && command -v jq && command -v sqlite3 && command -v node
         msg: curl, jq, sqlite3, and node required for upgrade corpus seed
+      # The editor fixtures run Den's Yjs and CodeMirror codecs from its installed packages.
+      - sh: test -d lycaon-den/node_modules
+        msg: lycaon-den/node_modules missing — run ./task setup-dev -- --frontend
     cmds:
       - bash {{.SCRIPTS_DIR}}/upgrade-corpus-seed.sh {{.CLI_ARGS}}
 
@@ -1870,6 +1873,8 @@ tasks:
     preconditions:
       - sh: command -v curl && command -v jq && command -v python3 && command -v sqlite3 && command -v node
         msg: curl, jq, python3, sqlite3, and node required for upgrade corpus boot
+      - sh: test -d lycaon-den/node_modules
+        msg: lycaon-den/node_modules missing — run ./task setup-dev -- --frontend
     cmds:
       - bash {{.SCRIPTS_DIR}}/upgrade-corpus-boot.sh {{.CLI_ARGS}}
 
