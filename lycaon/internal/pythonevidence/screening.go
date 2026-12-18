@@ -69,9 +69,7 @@ func ScreenToOutput(s SecretScreener, text string) (tooloutput.ScreenedOutput, i
 // secretmatch catalog in place of the active host matcher.
 type TestSecretScreener struct{}
 
-var fixtureSecretMatcher = sync.OnceValues(func() (*secretmatch.Matcher, error) {
-	return secretmatch.BuildMatcher()
-})
+var fixtureSecretMatcher = sync.OnceValues(secretmatch.BuildMatcher)
 
 // ScreenText redacts secrets in text and returns the screened text alongside
 // the number of redactions applied.
