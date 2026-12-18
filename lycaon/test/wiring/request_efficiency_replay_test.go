@@ -501,14 +501,14 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	if calls := synthCountAfterEnrich - synthBeforeCompaction; calls > passBudget {
 		t.Fatalf("compaction made %d synthesis calls, over the %d-call pass budget", calls, passBudget)
 	}
-	referencedOnly := func(c *messageview.Continuation) int {
-		n := 0
+	referencedOnly := func(c *messageview.Continuation) map[string]bool {
+		ids := map[string]bool{}
 		for _, source := range c.Sources {
 			if source.Disposition == messageview.ContinuationSourceReference {
-				n++
+				ids[source.MessageID] = true
 			}
 		}
-		return n
+		return ids
 	}
 	checkEnrichmentPass := func(label string, before, after *messageview.Continuation, calls int32) {
 		t.Helper()
@@ -524,9 +524,18 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 			}
 			return
 		}
-		if after.SummaryThroughOrd <= before.SummaryThroughOrd || referencedOnly(after) >= referencedOnly(before) {
+		// Rows compacted during the pass may add sources; progress is measured
+		// on the sources that were already referenced only.
+		pending, still := referencedOnly(before), referencedOnly(after)
+		remaining := 0
+		for id := range pending {
+			if still[id] {
+				remaining++
+			}
+		}
+		if after.SummaryThroughOrd <= before.SummaryThroughOrd || remaining >= len(pending) {
 			t.Fatalf("%s: enrichment made no progress: summary through %d -> %d, referenced-only sources %d -> %d",
-				label, before.SummaryThroughOrd, after.SummaryThroughOrd, referencedOnly(before), referencedOnly(after))
+				label, before.SummaryThroughOrd, after.SummaryThroughOrd, len(pending), remaining)
 		}
 	}
 
@@ -586,11 +595,13 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	synthAfterPass := synth.synthCalls.Load()
 	checkEnrichmentPass("background pass 1", view1.Continuation, view2.Continuation, synthAfterPass-synthCountAfterEnrich)
 
-	// Each unfinished pass summarizes at least one referenced-only source, so
-	// enrichment finishes within that many further passes.
+	// No rows are appended from here, and each unfinished pass summarizes at
+	// least one referenced-only source, so enrichment finishes within that many
+	// further passes.
 	settled := view2
+	maxPasses := 1 + len(referencedOnly(view2.Continuation))
 	for pass := 2; settled.Continuation.Reason != messageview.ContinuationReasonSummarized; pass++ {
-		if pass > 1+referencedOnly(view1.Continuation) {
+		if pass > maxPasses {
 			t.Fatalf("enrichment unfinished after %d background passes: %+v", pass-1, settled.Continuation)
 		}
 		histSvc.Schedule(ownerCtx, sess)
