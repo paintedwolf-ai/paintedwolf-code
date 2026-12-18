@@ -93,11 +93,11 @@ func loadToolNamesCatalog(c *Corpus) (*Vocabulary, error) {
 		return nil, fmt.Errorf("tool names catalog loaded only %d entries", len(vals))
 	}
 	return &Vocabulary{
-		Name:         "tool-names",
-		Kind:         "catalog",
-		Source:       nativePath,
-		Values:       vals,
-		GoPackage:    "internal/toolcontract",
+		Name:      "tool-names",
+		Kind:      "catalog",
+		Source:    nativePath,
+		Values:    vals,
+		GoPackage: "internal/toolcontract",
 		declarations: map[string]map[string]bool{
 			nativePath: native,
 			lycaonPath: {"/tools": true},
