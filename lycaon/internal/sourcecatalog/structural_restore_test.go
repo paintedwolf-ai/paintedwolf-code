@@ -167,6 +167,28 @@ func TestStructuralRestoreRelistsRacilyCleanListing(t *testing.T) {
 	}
 }
 
+// A directory with whole-second times recorded later in the same second could
+// change again within that second and keep its time, so restore relists it.
+func TestStructuralRestoreRelistsWholeSecondStampRecordedInItsSecond(t *testing.T) {
+	store := checkpointTestStore(t)
+	watchRestoreRoot(t, store.root.Path)
+	second := time.Now().Add(-time.Hour).Truncate(time.Second)
+	testutil.FailErr(t, "date the root to a whole second", os.Chtimes(store.root.Path, second, second))
+	stamp := fixtureStamp(t, store.root.Path)
+	if stamp.Modified != second.UnixNano() {
+		t.Fatalf("root modified at %d, want the whole second %d", stamp.Modified, second.UnixNano())
+	}
+	writeRestoreCheckpoint(t, store, stamp, second.Add(950*time.Millisecond), false, true)
+	restored, stale := store.restoreStructure(t.Context())
+	defer store.structure.close()
+	if !restored {
+		t.Fatal("a checkpoint with real coverage was discarded instead of revalidated")
+	}
+	if len(stale) != 1 || stale[0] != "." {
+		t.Fatalf("stale listings = %v, want the whole-second root relisted", stale)
+	}
+}
+
 // A root whose filesystem stamps times from another clock cannot compare them
 // with the checkpoint's time, so restore relists it however late the record.
 func TestStructuralRestoreRelistsRootOnRemoteClockFilesystem(t *testing.T) {
