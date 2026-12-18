@@ -116,7 +116,6 @@ mappings:
 
 func TestDeviceActionSemanticsAreAdditive(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
 	body := `version: 1
 mappings:
   - id: device-provider-archive
@@ -142,6 +141,8 @@ mappings:
 		{"invalid", "mappings: [", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
 			testutil.FailErr(t, "write device semantics", os.WriteFile(DeviceActionSemanticsPath(dir), []byte(tc.data), 0o600))
 			catalog, err := LoadActionSemantics(dir)
 			testutil.FailErr(t, "LoadActionSemantics", err)
