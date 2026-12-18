@@ -16,7 +16,7 @@ func (m Manifest) PlanMilestones() (guidance.PlanMilestones, error) {
 	if err != nil {
 		return nil, fmt.Errorf("workflow manifest %s: %w", m.ID, err)
 	}
-	if checkPlanMilestoneSkips(m, declared) != nil {
+	if _, missing := unknownSkipPhase(m, declared); missing {
 		return nil, nil
 	}
 	return declared, nil
@@ -63,13 +63,21 @@ func shippedChain(m Manifest, entries map[string]Manifest, sources map[string]Ma
 }
 
 func checkPlanMilestoneSkips(m Manifest, milestones guidance.PlanMilestones) error {
+	if milestone, missing := unknownSkipPhase(m, milestones); missing {
+		return fmt.Errorf("workflow manifest %s@%s: plan milestone %q skipped_by names unknown phase %q", m.ID, m.Version, milestone.ID, milestone.SkippedBy)
+	}
+	return nil
+}
+
+// unknownSkipPhase returns the first milestone whose skipped_by phase m lacks.
+func unknownSkipPhase(m Manifest, milestones guidance.PlanMilestones) (guidance.PlanMilestone, bool) {
 	for _, milestone := range milestones {
 		if milestone.SkippedBy == "" {
 			continue
 		}
 		if _, ok := m.PhaseByID(milestone.SkippedBy); !ok {
-			return fmt.Errorf("workflow manifest %s@%s: plan milestone %q skipped_by names unknown phase %q", m.ID, m.Version, milestone.ID, milestone.SkippedBy)
+			return milestone, true
 		}
 	}
-	return nil
+	return guidance.PlanMilestone{}, false
 }
