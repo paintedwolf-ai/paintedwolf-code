@@ -149,9 +149,19 @@ func (lvl ThinkLevel) ReasoningObject(style modelinfo.ThinkStyle) (*ReasoningWir
 }
 
 // BoundedThinkingBudget keeps hidden reasoning within explicit output limits.
+// The thinking budget is part of the provider's prompt-cache key, and context
+// fitting lowers the output limit as a conversation grows, so a bounded budget
+// steps down in powers of two instead of tracking every request's limit.
 func BoundedThinkingBudget(budget int, req CompletionRequest) (int, bool) {
 	if req.MaxTokens > 0 && budget >= req.MaxTokens {
-		budget = req.MaxTokens / 2
+		room := req.MaxTokens / 2
+		if room < 1024 {
+			return room, false
+		}
+		budget = 1024
+		for budget <= room/2 {
+			budget *= 2
+		}
 	}
 	return budget, budget >= 1024
 }
