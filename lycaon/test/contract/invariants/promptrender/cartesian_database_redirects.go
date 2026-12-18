@@ -157,7 +157,7 @@ func checkDatabaseRedirect(ctx context.Context, cell oarproducers.AuthCell, redi
 		return fmt.Errorf("listing offered without omitted names")
 	}
 	if help > 0 && (!facts.Python || !cell.Reach.AcceptsField("python", "module")) {
-		return fmt.Errorf("Python help offered without the managed Python route")
+		return fmt.Errorf("python help offered without the managed Python route")
 	}
 	if redirect.code == projectpaths.DatabaseOperandProtectedCode && facts.Discovery != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", facts.Discovery, ".tables") && discovery != 1 {
 		return fmt.Errorf("reachable discovery not offered")
