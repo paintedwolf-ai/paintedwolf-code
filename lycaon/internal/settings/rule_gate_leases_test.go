@@ -311,6 +311,8 @@ rules:
 			ordinary = &offers[i]
 		case hitl.ApprovalGrantCategoryHostResource:
 			hostResource = &offers[i]
+		default:
+			// Other offers on the card are outside this lease pairing.
 		}
 	}
 	if ordinary == nil || hostResource == nil {
