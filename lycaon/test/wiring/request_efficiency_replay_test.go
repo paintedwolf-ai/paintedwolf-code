@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tokenest"
@@ -470,6 +471,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	}
 	testutil.FailErr(t, "append long history", h.Store.Transcript.AppendMessages(ownerCtx, sess.ID, longHistory...))
 
+	synthBeforeCompaction := synth.synthCalls.Load()
 	compactReport := forceCompactSettled(t, ctx, h, sess.ID)
 	if !compactReport.SessionCompacted {
 		t.Fatalf("expected full session compaction, got %+v", compactReport)
@@ -488,8 +490,44 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 		t.Fatalf("enrichment publications = %d, want 1 (baseline gen=%d, view gen=%d)", enrichmentPublishes, compactReport.CompactionGeneration, view1.Generation)
 	}
 	synthCountAfterEnrich := synth.synthCalls.Load()
-	if synthCountAfterEnrich <= 0 {
-		t.Fatalf("expected synthesis calls > 0, got %d", synthCountAfterEnrich)
+	if synthCountAfterEnrich <= synthBeforeCompaction {
+		t.Fatalf("expected synthesis calls during compaction, got %d", synthCountAfterEnrich-synthBeforeCompaction)
+	}
+	// Continuation synthesis (summary-format calls) runs in bounded passes:
+	// compaction starts it and background passes continue it until every
+	// source is summarized. Each pass stays within the configured budget, and
+	// an unfinished pass must leave fewer sources referenced only.
+	passBudget := int32(replayCompaction.ChunkMaxPerPass)
+	if calls := synthCountAfterEnrich - synthBeforeCompaction; calls > passBudget {
+		t.Fatalf("compaction made %d synthesis calls, over the %d-call pass budget", calls, passBudget)
+	}
+	referencedOnly := func(c *messageview.Continuation) int {
+		n := 0
+		for _, source := range c.Sources {
+			if source.Disposition == messageview.ContinuationSourceReference {
+				n++
+			}
+		}
+		return n
+	}
+	checkEnrichmentPass := func(label string, before, after *messageview.Continuation, calls int32) {
+		t.Helper()
+		if after == nil {
+			t.Fatalf("%s: continuation missing", label)
+		}
+		if calls > passBudget {
+			t.Fatalf("%s: %d synthesis calls, over the %d-call pass budget", label, calls, passBudget)
+		}
+		if before.Reason == messageview.ContinuationReasonSummarized {
+			if calls != 0 {
+				t.Fatalf("%s: %d synthesis calls after the continuation was summarized", label, calls)
+			}
+			return
+		}
+		if after.SummaryThroughOrd <= before.SummaryThroughOrd || referencedOnly(after) >= referencedOnly(before) {
+			t.Fatalf("%s: enrichment made no progress: summary through %d -> %d, referenced-only sources %d -> %d",
+				label, before.SummaryThroughOrd, after.SummaryThroughOrd, referencedOnly(before), referencedOnly(after))
+		}
 	}
 
 	continuationTokens := 0
@@ -545,20 +583,51 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	if !ordinaryShrank || !continuationSurvived {
 		t.Fatalf("chunk pass 1: ordinaryShrank=%v continuationSurvived=%v", ordinaryShrank, continuationSurvived)
 	}
+	synthAfterPass := synth.synthCalls.Load()
+	checkEnrichmentPass("background pass 1", view1.Continuation, view2.Continuation, synthAfterPass-synthCountAfterEnrich)
 
-	// Background pass 2 (only the oversized continuation remains above threshold): zero generic replacements.
-	genBeforePass2 := view2.Generation
+	// Each unfinished pass summarizes at least one referenced-only source, so
+	// enrichment finishes within that many further passes.
+	settled := view2
+	for pass := 2; settled.Continuation.Reason != messageview.ContinuationReasonSummarized; pass++ {
+		if pass > 1+referencedOnly(view1.Continuation) {
+			t.Fatalf("enrichment unfinished after %d background passes: %+v", pass-1, settled.Continuation)
+		}
+		histSvc.Schedule(ownerCtx, sess)
+		histSvc.Wait()
+		testutil.FailErr(t, fmt.Sprintf("wait enrichment pass %d", pass), histSvc.Runner.WaitContext(ownerCtx))
+		next, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, sess.ID)
+		testutil.FailErr(t, fmt.Sprintf("get view after enrichment pass %d", pass), err)
+		if !ok {
+			t.Fatalf("compaction view missing after enrichment pass %d", pass)
+		}
+		calls := synth.synthCalls.Load()
+		checkEnrichmentPass(fmt.Sprintf("background pass %d", pass), settled.Continuation, next.Continuation, calls-synthAfterPass)
+		settled, synthAfterPass = next, calls
+	}
+	for _, source := range settled.Continuation.Sources {
+		if source.Disposition == messageview.ContinuationSourceReference {
+			t.Fatalf("summarized continuation left source %s (ord %d) referenced only", source.MessageID, source.Ord)
+		}
+	}
+
+	// A further pass, with only the oversized continuation above threshold,
+	// makes no generic replacement and no model call of either kind.
+	genBeforeQuietPass, chunkBeforeQuietPass := settled.Generation, synth.chunkCalls.Load()
 	histSvc.Schedule(ownerCtx, sess)
 	histSvc.Wait()
-	testutil.FailErr(t, "wait chunk pass 2", histSvc.Runner.WaitContext(ownerCtx))
+	testutil.FailErr(t, "wait quiet chunk pass", histSvc.Runner.WaitContext(ownerCtx))
 
 	view3, ok, err := h.Store.Compaction.GetCompactionView(ownerCtx, sess.ID)
-	testutil.FailErr(t, "get view after chunk pass 2", err)
-	if !ok || view3.Generation != genBeforePass2 {
-		t.Fatalf("expected zero generic replacements on pass 2 (gen=%d), got ok=%v gen=%d", genBeforePass2, ok, view3.Generation)
+	testutil.FailErr(t, "get view after quiet chunk pass", err)
+	if !ok || view3.Generation != genBeforeQuietPass {
+		t.Fatalf("expected zero generic replacements on the quiet pass (gen=%d), got ok=%v gen=%d", genBeforeQuietPass, ok, view3.Generation)
 	}
-	if got := synth.synthCalls.Load(); got != synthCountAfterEnrich {
-		t.Fatalf("unexpected synthesis calls during generic chunk passes: got=%d want=%d", got, synthCountAfterEnrich)
+	if got := synth.synthCalls.Load(); got != synthAfterPass {
+		t.Fatalf("synthesis calls after enrichment settled: got=%d want=%d", got, synthAfterPass)
+	}
+	if got := synth.chunkCalls.Load(); got != chunkBeforeQuietPass {
+		t.Fatalf("generic chunk summaries on the quiet pass: got=%d want=%d", got, chunkBeforeQuietPass)
 	}
 
 	// Phase 3: Dispatch slow verification command with until_complete:true AFTER compaction,
