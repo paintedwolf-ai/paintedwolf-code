@@ -159,7 +159,7 @@ func TestProjectSpendPatchTakesEffectOrIsRefused(t *testing.T) {
 							name := fmt.Sprintf("device armed=%t soft=%t patch %s", deviceArmed, deviceSoft, describe(patch))
 							overlay, refusal := settings.ProjectSpendOverlay(request, device, fields)
 							if refusal != nil {
-								seen[refusal.Code]++
+								seen[refusal.Code()]++
 								requireRefusalReason(t, name, refusal, request, device)
 								continue
 							}
@@ -192,10 +192,10 @@ func requireRefusalReason(t *testing.T, name string, refusal *settings.ProjectSp
 	if loosens[refusal.Field] {
 		want = wire.ApiErrorCodeProjectSpendLooser
 	} else if requestArmed {
-		t.Fatalf("%s: refused %s as %s with the project ceiling on", name, refusal.Field, refusal.Code)
+		t.Fatalf("%s: refused %s as %s with the project ceiling on", name, refusal.Field, refusal.Code())
 	}
-	if refusal.Code != want {
-		t.Fatalf("%s: refused %s as %s, want %s", name, refusal.Field, refusal.Code, want)
+	if refusal.Code() != want {
+		t.Fatalf("%s: refused %s as %s, want %s", name, refusal.Field, refusal.Code(), want)
 	}
 }
 

@@ -71,8 +71,10 @@ type projectLimitRule struct {
 	fields []projectLimitField
 	keys   []string // limits.yaml keys
 	apply  func(overlay *SessionLimits, request, global SessionLimits)
-	// refusal names why a patched field the overlay would not hold is refused.
-	refusal func(request, global SessionLimits) wire.ApiErrorCode
+	// looser reports that a patched field the overlay would not hold is
+	// refused for loosening global; otherwise it needs an armed project
+	// ceiling.
+	looser func(request, global SessionLimits) bool
 }
 
 // projectLimitField is a settings patch field and its value as it takes effect.
@@ -98,12 +100,7 @@ var projectLimitRules = []projectLimitRule{
 				overlay.SpendCeilingEnabled = true
 			}
 		},
-		refusal: func(_, global SessionLimits) wire.ApiErrorCode {
-			if armedCeilingNano(global) > 0 {
-				return wire.ApiErrorCodeProjectSpendLooser
-			}
-			return wire.ApiErrorCodeProjectSpendCeilingRequired
-		},
+		looser: func(_, global SessionLimits) bool { return armedCeilingNano(global) > 0 },
 	},
 	{
 		fields: []projectLimitField{
@@ -116,9 +113,7 @@ var projectLimitRules = []projectLimitRule{
 				overlay.SpendWarningRatio = request.SpendWarningRatio
 			}
 		},
-		refusal: func(SessionLimits, SessionLimits) wire.ApiErrorCode {
-			return wire.ApiErrorCodeProjectSpendCeilingRequired
-		},
+		looser: func(SessionLimits, SessionLimits) bool { return false },
 	},
 	{
 		fields: []projectLimitField{
@@ -131,11 +126,8 @@ var projectLimitRules = []projectLimitRule{
 				overlay.SpendSoftStop = &off
 			}
 		},
-		refusal: func(request, global SessionLimits) wire.ApiErrorCode {
-			if request.SpendSoftStopEnabled() && !global.SpendSoftStopEnabled() {
-				return wire.ApiErrorCodeProjectSpendLooser
-			}
-			return wire.ApiErrorCodeProjectSpendCeilingRequired
+		looser: func(request, global SessionLimits) bool {
+			return request.SpendSoftStopEnabled() && !global.SpendSoftStopEnabled()
 		},
 	},
 }
@@ -159,8 +151,18 @@ func ceilingNano(lim SessionLimits) int64 {
 
 // ProjectSpendRefusal names a project limits patch the overlay cannot keep.
 type ProjectSpendRefusal struct {
-	Code  wire.ApiErrorCode
-	Field string
+	// Looser: the patch would loosen global; otherwise the field needs an
+	// armed project ceiling.
+	Looser bool
+	Field  string
+}
+
+// Code is the API error the refusal answers with.
+func (r *ProjectSpendRefusal) Code() wire.ApiErrorCode {
+	if r.Looser {
+		return wire.ApiErrorCodeProjectSpendLooser
+	}
+	return wire.ApiErrorCodeProjectSpendCeilingRequired
 }
 
 // ProjectSpendOverlay is what a project patch stores: the request's spend
@@ -177,7 +179,7 @@ func ProjectSpendOverlay(request, global SessionLimits, patched []string) (Sessi
 	for _, rule := range projectLimitRules {
 		for _, field := range rule.fields {
 			if slices.Contains(patched, field.name) && field.held(request) != field.held(effective) {
-				return SessionLimits{}, &ProjectSpendRefusal{Code: rule.refusal(request, global), Field: field.name}
+				return SessionLimits{}, &ProjectSpendRefusal{Looser: rule.looser(request, global), Field: field.name}
 			}
 		}
 	}

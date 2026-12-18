@@ -83,7 +83,8 @@ func (s *Handler) HandleUpdateLimits(w http.ResponseWriter, r *http.Request) {
 	case llm.SettingsScopeProject:
 		overlay, refusal := settings.ProjectSpendOverlay(lim, base, slices.Collect(maps.Keys(raw)))
 		if refusal != nil {
-			s.responses.FailDetails(w, refusal.Code, map[string]any{"field": refusal.Field}, projectSpendRefusalMessage[refusal.Code])
+			code := refusal.Code()
+			s.responses.FailDetails(w, code, map[string]any{"field": refusal.Field}, projectSpendRefusalMessage[code])
 			return
 		}
 		lim = overlay
