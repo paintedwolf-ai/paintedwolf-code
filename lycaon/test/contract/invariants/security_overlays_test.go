@@ -1,6 +1,7 @@
 package invariants_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -55,7 +56,7 @@ func rules(extra []string) []string { return merge.AddNew(cfg.Rules, nil, extra)
 	invariantstest.Expect(t, invariants.Evaluate(corpus, rule), invariantstest.Passes, 0)
 	invariantstest.Expect(t, invariants.Evaluate(corpus, invariantstest.Bare(rule)), invariantstest.Violates, 1)
 	stale := rule
-	stale.Exempt = append(rule.Exempt, invariants.Exemption{Key: reader + ":removed:Defaults", Reason: "deleted reader"})
+	stale.Exempt = append(slices.Clone(rule.Exempt), invariants.Exemption{Key: reader + ":removed:Defaults", Reason: "deleted reader"})
 	invariantstest.Expect(t, invariants.Evaluate(corpus, stale), invariantstest.StaleExemption, 0)
 
 	tree["lycaon/"+reader] = strings.Replace(tree["lycaon/"+reader], "return cfg.Defaults", "return cfg.Defaults + cfg.Limits", 1) + `
