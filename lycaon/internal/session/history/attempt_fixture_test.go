@@ -163,12 +163,15 @@ type attemptFixture struct {
 }
 
 // attemptConfig puts every page under pressure: the trigger is 1% of the
-// window, below the cold-start reserve any unobserved session projects.
+// window, below the cold-start reserve any unobserved session projects. A
+// smaller window renders continuations compactly, which lets the deterministic
+// page shrink the seeded one; at this window only a summarizer could. The
+// ceiling stays near 2,000 tokens, so fitting a long history must trim it.
 func attemptConfig(t *testing.T) compaction.CompactionConfig {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.KeepRecentMessages, cfg.SessionMinSavingsTokens = 1, 1
 	cfg.ChunkTokenThreshold = 1_000_000
-	return limitstest.Budget(t, cfg, limitstest.Window{Tokens: 2048, TriggerPct: 1, HardCeilingPct: 100, TargetPct: 1})
+	return limitstest.Budget(t, cfg, limitstest.Window{Tokens: compaction.DetailedContinuationWindow, TriggerPct: 1, HardCeilingPct: 12, TargetPct: 1})
 }
 
 func newAttemptFixture(t *testing.T, script ...func() (string, error)) *attemptFixture {

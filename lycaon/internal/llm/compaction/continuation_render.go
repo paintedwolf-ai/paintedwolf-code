@@ -9,6 +9,10 @@ import (
 	"github.com/lycaon/lycaon/internal/tokenest"
 )
 
+// DetailedContinuationWindow is the smallest receiver window that gets the
+// detailed representation.
+const DetailedContinuationWindow = 16384
+
 // RenderContinuation selects a representation within the receiver's budget.
 func RenderContinuation(ctx context.Context, record *messageview.Continuation, recall bool, tokens int) (string, error) {
 	budget := min(4096, max(192, record.Window/8))
@@ -19,7 +23,7 @@ func RenderContinuation(ctx context.Context, record *messageview.Continuation, r
 		budget = min(budget, tokens)
 	}
 	for _, level := range []string{"detailed", "compact", "references"} {
-		if level == "detailed" && record.Window > 0 && record.Window < 16384 {
+		if level == "detailed" && record.Window > 0 && record.Window < DetailedContinuationWindow {
 			continue
 		}
 		display := continuationDisplayFor(record, level, recall)
