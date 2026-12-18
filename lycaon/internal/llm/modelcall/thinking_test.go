@@ -50,3 +50,41 @@ func TestThinkingTypePreservesEnabledEffort(t *testing.T) {
 		t.Fatal("explicit off was lost")
 	}
 }
+
+// Context fitting lowers a conversation's output limit as its input grows; the
+// bounded thinking budget, part of the provider's cache key, must stay valid
+// and change only at a logarithmic number of limits along that descent.
+func TestBoundedThinkingBudgetStaysValidAndStableAsOutputLimitFalls(t *testing.T) {
+	const highest = 1 << 18
+	for _, level := range []ThinkLevel{ThinkLow, ThinkMedium, ThinkHigh} {
+		for name, resolve := range map[string]func() (int, bool){"anthropic": level.AnthropicBudget, "gemini": level.GeminiThinkingBudget} {
+			requested, on := resolve()
+			if !on {
+				t.Fatalf("%s level %d has no budget", name, level)
+			}
+			changes, previous := 0, -1
+			for limit := highest; limit >= 1; limit-- {
+				budget, on := BoundedThinkingBudget(requested, CompletionRequest{MaxTokens: limit})
+				if !on {
+					if limit >= 2048 {
+						t.Fatalf("%s level %d: thinking disabled at output limit %d", name, level, limit)
+					}
+					continue
+				}
+				if budget < 1024 || budget >= limit || budget > requested {
+					t.Fatalf("%s level %d: budget %d invalid for output limit %d (requested %d)", name, level, budget, limit, requested)
+				}
+				if budget < requested && 4*budget <= limit-4 {
+					t.Fatalf("%s level %d: budget %d leaves reasoning under a quarter of output limit %d", name, level, budget, limit)
+				}
+				if previous >= 0 && budget != previous {
+					changes++
+				}
+				previous = budget
+			}
+			if changes > 5 {
+				t.Fatalf("%s level %d: budget changed %d times along one descent", name, level, changes)
+			}
+		}
+	}
+}

@@ -131,7 +131,14 @@ func (s *countingReplaySummarizer) Summarize(ctx context.Context, _, _ string, _
 }
 
 type serializedAnthropicRequest struct {
-	FullJSON           []byte
+	FullJSON []byte
+	// CachedPrefixJSON is the content the provider caches, in its render order
+	// (tools, system, messages). Request parameters such as max_tokens are not
+	// part of it.
+	CachedPrefixJSON []byte
+	// CacheKeyJSON holds the request controls that select or invalidate cache
+	// entries; requests that share a cached prefix must agree on all of them.
+	CacheKeyJSON       []byte
 	SystemJSON         []byte
 	Breakpoints        []providerwire.PromptCacheBreakpoint
 	StandingHasMarker  bool
@@ -180,9 +187,24 @@ func serializeFullAnthropicRequest(t *testing.T, req modelcall.CompletionRequest
 	testutil.FailErr(t, "marshal anthropic system", err)
 	fullRaw, err := literaljson.Marshal(wireReq)
 	testutil.FailErr(t, "marshal full anthropic request", err)
+	cachedRaw, err := literaljson.Marshal(struct {
+		Tools    any `json:"tools"`
+		System   any `json:"system"`
+		Messages any `json:"messages"`
+	}{wireReq.Tools, wireReq.System, wireReq.Messages})
+	testutil.FailErr(t, "marshal anthropic cached prefix", err)
+	keyRaw, err := literaljson.Marshal(struct {
+		Model        any `json:"model"`
+		ToolChoice   any `json:"tool_choice"`
+		Thinking     any `json:"thinking"`
+		OutputConfig any `json:"output_config"`
+	}{wireReq.Model, wireReq.ToolChoice, wireReq.Thinking, wireReq.OutputConfig})
+	testutil.FailErr(t, "marshal anthropic cache key controls", err)
 
 	return serializedAnthropicRequest{
 		FullJSON:           fullRaw,
+		CachedPrefixJSON:   cachedRaw,
+		CacheKeyJSON:       keyRaw,
 		SystemJSON:         sysRaw,
 		Breakpoints:        breakpoints,
 		StandingHasMarker:  standingMarked,
@@ -345,11 +367,14 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	if got := bytes.Count(ser3.FullJSON, []byte(rootPolicyNeedle)); got != 1 {
 		t.Fatalf("root policy occurrences in request 2 = %d, want 1", got)
 	}
-	rootStart := bytes.Index(ser2.FullJSON, []byte(rootPolicyNeedle))
+	if !bytes.Equal(ser2.CacheKeyJSON, ser3.CacheKeyJSON) {
+		t.Fatalf("cache key controls differ between same-scope requests: %s vs %s", ser2.CacheKeyJSON, ser3.CacheKeyJSON)
+	}
+	rootStart := bytes.Index(ser2.CachedPrefixJSON, []byte(rootPolicyNeedle))
 	rootEnd := rootStart + len(rootPolicyText)
-	sharedPrefixBytes := commonPrefixLen(ser2.FullJSON, ser3.FullJSON)
+	sharedPrefixBytes := commonPrefixLen(ser2.CachedPrefixJSON, ser3.CachedPrefixJSON)
 	if rootStart < 0 || sharedPrefixBytes <= rootEnd {
-		t.Fatalf("common serialized prefix (%d bytes) did not cover root policy [%d..%d]", sharedPrefixBytes, rootStart, rootEnd)
+		t.Fatalf("common cached prefix (%d bytes) did not cover root policy [%d..%d]", sharedPrefixBytes, rootStart, rootEnd)
 	}
 
 	// Sub-scope exchange (reqs[3], after cat sub/work.txt) keeps root policy before history and adds sub/AGENTS.md in tail.
