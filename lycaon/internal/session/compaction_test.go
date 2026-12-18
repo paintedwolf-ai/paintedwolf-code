@@ -344,8 +344,10 @@ func TestPromptHistoryOverflowNeverLoadsFullTranscript(t *testing.T) {
 	oartest.InstallCloseoutPolicy(t, mgr)
 	loaded, err := mgr.Runner.History.Load(t.Context(), sess)
 	testutil.FailErr(t, "load bounded history", err)
-	if len(loaded) > history.UncompactedLimit+3 || probe.fullReads != 0 {
-		t.Fatalf("unbounded prompt load: rows=%d full reads=%d", len(loaded), probe.fullReads)
+	// The bound follows the window the session resolves, plus two coverage notices and the active request.
+	bound := history.TailRows(mgr.Runner.History.Limits.Compaction(t.Context(), sess)) + 3
+	if len(loaded) > bound || len(loaded) >= len(rows) || probe.fullReads != 0 {
+		t.Fatalf("unbounded prompt load: rows=%d bound=%d full reads=%d", len(loaded), bound, probe.fullReads)
 	}
 	if loaded[1].ID != "active-request" || loaded[1].Content != rows[17].Content || loaded[len(loaded)-1].ID != rows[len(rows)-1].ID {
 		t.Fatal("bounded history lost the active request or newest canonical row")
