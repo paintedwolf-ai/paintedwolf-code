@@ -7,14 +7,18 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
+	"github.com/lycaon/lycaon/internal/trainingcapture"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -50,6 +54,44 @@ func (st *promptLoopTurnState) clearCallObservations() {
 	st.coordinatorFrame.WorkerNotices = nil
 	st.coordinatorFrame.BatchWakeCount = 0
 	st.coordinatorFrame.WorkerClaims = nil
+}
+
+// observeDeliveredMessages records the worker facts the delivered request carried.
+func (st *promptLoopTurnState) observeDeliveredMessages(ctx context.Context, messages []api.Message) {
+	if st == nil {
+		return
+	}
+	st.coordinatorFrame.WorkerNotices = workercompletion.CurrentWorkerNotices(messages)
+	if st.observePrompt != nil && actionoutcome.CurrentLeaseID(ctx) != "" {
+		st.coordinatorFrame.ObservedWorkerResults = workercompletion.CompleteActionableResults(messages)
+	}
+}
+
+// finishOutboundRequest attaches recovery, training capture and source
+// attribution to an assembled request and records the worker batch it carries.
+func (l *modelTurn) finishOutboundRequest(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID string,
+	st *promptLoopTurnState,
+	req modelcall.CompletionRequest,
+) (modelcall.CompletionRequest, *modelcall.SourceRequestCapture) {
+	req.EmptyResponseRecovery = l.emptyResponseRecovery(sess, req, st)
+	req = trainingcapture.Prepare(ctx, req, l.trainingCapturePolicy(ctx, sess, turnReader(st)))
+	req, sourceRequest := modelcall.CaptureSourceRequest(req)
+	if l.Deps.SessionAreasFor != nil {
+		areasFor := projectroot.MemoizeSessionAreas(func(id string) projectroot.SessionAreas {
+			return l.Deps.SessionAreasFor(ctx, id)
+		})
+		sourceRequest.WithSessionAreas(areasFor(sessionID), areasFor)
+	}
+	if st != nil {
+		st.output.recoveryAdmitted = false
+		if lease := actionoutcome.CurrentLeaseID(ctx); lease != "" && st.observePrompt != nil && l.Context.Deps.BatchSnapshot != nil {
+			st.coordinatorFrame.BatchWakeCount, st.coordinatorFrame.WorkerClaims = l.Context.Deps.BatchSnapshot(sessionID, lease)
+		}
+	}
+	return req, sourceRequest
 }
 
 // buildTurnRequest assembles and detaches one provider request.

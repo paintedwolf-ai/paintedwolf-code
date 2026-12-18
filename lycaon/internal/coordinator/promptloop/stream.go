@@ -24,7 +24,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/internal/trainingcapture"
@@ -453,21 +452,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		}
 	}()
 
-	req.EmptyResponseRecovery = l.emptyResponseRecovery(sess, req, st)
-	req = trainingcapture.Prepare(ctx, req, l.trainingCapturePolicy(ctx, sess, turnReader(st)))
-	req, sourceRequest := modelcall.CaptureSourceRequest(req)
-	if l.Deps.SessionAreasFor != nil {
-		areasFor := projectroot.MemoizeSessionAreas(func(id string) projectroot.SessionAreas {
-			return l.Deps.SessionAreasFor(ctx, id)
-		})
-		sourceRequest.WithSessionAreas(areasFor(sessionID), areasFor)
-	}
-	if st != nil {
-		st.output.recoveryAdmitted = false
-		if lease := actionoutcome.CurrentLeaseID(ctx); lease != "" && st.observePrompt != nil && l.Context.Deps.BatchSnapshot != nil {
-			st.coordinatorFrame.BatchWakeCount, st.coordinatorFrame.WorkerClaims = l.Context.Deps.BatchSnapshot(sessionID, lease)
-		}
-	}
+	req, sourceRequest := l.finishOutboundRequest(ctx, sess, sessionID, st, req)
 	if gateCtx.Err() != nil {
 		suppressCallFailed = true
 		return nil, nil, context.Cause(gateCtx)
@@ -526,12 +511,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	if input := completion.ContextInputTokens(); l.Deps.RecordCompactionTokenObservation != nil && input > 0 {
 		l.Deps.RecordCompactionTokenObservation(sessionID, callProvider, callModel, input, transcriptEstimate)
 	}
-	if st != nil {
-		st.coordinatorFrame.WorkerNotices = workercompletion.CurrentWorkerNotices(req.Messages)
-	}
-	if st != nil && st.observePrompt != nil && actionoutcome.CurrentLeaseID(ctx) != "" {
-		st.coordinatorFrame.ObservedWorkerResults = workercompletion.CompleteActionableResults(req.Messages)
-	}
+	st.observeDeliveredMessages(ctx, req.Messages)
 	if proseFinish {
 		completion, tokens, err = l.finalizeProseFinishCompletion(
 			ctx, sess, st, client, req, sourceRequest, onProgress, llmCallID, providerID, model, completion, tokens,
@@ -546,8 +526,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	if isCoordinatorTurn {
 		writes := providerretry.RequestDeliveryBudget(ctx, nil).Writes()
-		l.publishLLMCallOK(ctx, sess, sessionID, llmCallID, providerID, model, callStartedAt, writes, completion.Usage,
-			coordinatorLLMLoopProgress(profileID, surfaceID, l.Context.coordinatorSurfaceActivityLabel(surfaceID), hostTurn, progressIterIndex, maxIter, proseFinish))
+		l.publishLLMCallOK(ctx, sess, sessionID, llmCallID, providerID, model, callStartedAt, writes, completion.Usage, loopProgress())
 	}
 	completion.ProviderID = providerID
 	completion.Model = model
