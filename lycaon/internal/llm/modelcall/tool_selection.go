@@ -74,14 +74,16 @@ func (d ToolDecision) matches(src PromptSourceEntry) bool {
 		switch d.Authority {
 		case ToolDeferred, ToolExcluded, ToolCloseout, ToolSpend, ToolSpawnScope:
 			return d.Offered == [sha256.Size]byte{}
+		default:
+			return false
 		}
-		return false
 	}
 	switch d.Authority {
 	case ToolSurface, ToolActivation, ToolResource, ToolWorkers, ToolWorkflow, ToolBinding:
 		return src.Tier == PromptSourceTierTools && d.Offered == src.ContentDigest && d.Offered != [sha256.Size]byte{}
+	default:
+		return false
 	}
-	return false
 }
 
 // TransitionReceipts binds decisions to the two actual dispatches. A computed
