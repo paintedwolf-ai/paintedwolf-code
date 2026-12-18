@@ -4,6 +4,7 @@ title: Paused with work still open
 message: >-
   Painted Wolf Code paused because required work is still open after the
   allowed continuation attempts.
+suggested_action: Review the open work, then send a message to continue.
 scenarios:
   - id: default
     vars: {}
