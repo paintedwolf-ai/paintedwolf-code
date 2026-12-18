@@ -1,6 +1,7 @@
 package confine_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,7 +63,8 @@ func TestToolchainStartupUnderConfinement(t *testing.T) {
 		}
 		if err != nil {
 			// A platform launcher can exist without its runtime.
-			if _, exited := err.(*exec.ExitError); exited && probe.Pattern != "" && probe.Version(string(warm)) == "" {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) && probe.Pattern != "" && probe.Version(string(warm)) == "" {
 				t.Logf("unavailable host toolchain %s: %v", name, err)
 				return
 			}
