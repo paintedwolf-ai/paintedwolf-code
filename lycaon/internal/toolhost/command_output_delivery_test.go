@@ -490,7 +490,10 @@ func TestDeliveryWindowSurvivesRecorderReopenAndRejectsIncompleteDescriptor(t *t
 func deliveryWindowAtContext(t *testing.T, contextWindow int, body string) {
 	f := newOutputDeliveryFixture(t)
 	immediate := &tools.ToolInvocationOut{}
-	f.Context = func(_ string, tc *tools.ToolContext) { tc.Host.ModelContextWindow = contextWindow; tc.Effects.Out = immediate }
+	f.Context = func(_ string, tc *tools.ToolContext) {
+		tc.Host.ModelContextWindow = contextWindow
+		tc.Effects.Out = immediate
+	}
 	testutil.FailErr(t, "write window fixture", os.WriteFile(filepath.Join(f.Dir, "window.txt"), []byte(body), 0600))
 	raw, err := f.Call(t, t.Context(), "cat window.txt")
 	testutil.FailErr(t, "produce window", err)
