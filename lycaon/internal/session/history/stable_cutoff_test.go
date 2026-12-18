@@ -331,8 +331,9 @@ func commonRows(a, b []api.Message) int {
 }
 
 func TestTighterFitFeedsLaterProjectionAC_KV_04(t *testing.T) {
-	cfg := compaction.DefaultCompactionConfig()
-	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 65536, HardCeilingPct: 61, TargetPct: 31})
+	// A 40,000-token ceiling and 20,000-token target, with the trigger just under
+	// the ceiling: the boundaries tightFitStarts were measured at.
+	cfg := limitstest.Budget(t, compaction.DefaultCompactionConfig(), limitstest.Window{Tokens: 80000, TriggerPct: 49, HardCeilingPct: 50, TargetPct: 25})
 	svc, sqlStore, sess := stableTurnSession(t, cfg)
 	body := strings.Repeat("recorded observation ", 12)
 	seedTurn(t, sqlStore, sess.ID, 40, body)
