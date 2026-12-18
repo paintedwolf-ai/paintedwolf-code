@@ -142,7 +142,8 @@ func TestWatchStopDrainsInstallingWatchAndSealsRebind(t *testing.T) {
 	if server.Watch.ensureWorkspaceWatch(t.Context(), p) {
 		t.Fatal("stopped watch rebound roots")
 	}
-	if repochange.Coverage(root).Watching {
+	// The watcher is keyed by the stored root, which resolves symlinked temp dirs.
+	if repochange.Coverage(p.Roots[0].Path).Watching {
 		t.Fatal("stopped installation retained root watcher")
 	}
 }
