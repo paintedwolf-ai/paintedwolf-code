@@ -421,6 +421,11 @@ func (p ApprovalPlan) validateTypedGrantPredicate(pred ApprovalGrantPredicate) e
 			return nil
 		}
 		return fmt.Errorf("secret grant does not match %s subject", p.Subject.Kind)
+	case ApprovalGrantCategoryPath, ApprovalGrantCategoryActionSet, ApprovalGrantCategoryPackageCoordinate,
+		ApprovalGrantCategoryHost, ApprovalGrantCategoryMCP, ApprovalGrantCategoryTrustDestination,
+		ApprovalGrantCategoryEgressCommand, ApprovalGrantCategoryExecutionCapability, ApprovalGrantCategoryTool,
+		ApprovalGrantCategoryCommand, ApprovalGrantCategoryHostResource, ApprovalGrantCategoryAgentPolicy:
+		// No target-bound subject here; validateGrantSubject binds path subjects.
 	}
 	return nil
 }
