@@ -55,9 +55,14 @@ func WithLease(ctx context.Context, id string, delivery *Handoff) context.Contex
 	return context.WithValue(ctx, leaseKey{}, leaseWitness{id, delivery})
 }
 
+// CurrentLeaseID is the wait lease being delivered or, once BeginTurn has
+// taken the delivery witness, the lease the current turn was admitted for.
+// IndependentWork clears both.
 func CurrentLeaseID(ctx context.Context) string {
-	w, _ := ctx.Value(leaseKey{}).(leaseWitness)
-	return w.id
+	if w, _ := ctx.Value(leaseKey{}).(leaseWitness); w.id != "" {
+		return w.id
+	}
+	return CurrentTurn(ctx).leaseID()
 }
 
 // IndependentWork starts a separate wake or submission on the same host.
