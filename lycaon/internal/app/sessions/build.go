@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -137,6 +138,16 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		slog.WarnContext(ctx, "session work areas awaiting migration", "error", err)
 	}
 	mgr.SetScratchFolders(folders)
+	mgr.ToolContext.SetScratchExport(scratchexport.NewService(
+		scratchexport.NewSessionQuota(256<<20),
+		scratchexport.FileOutcomes{MetaRoot: func(ctx context.Context, sessionID string) (string, error) {
+			_, metaRoot, exists, err := folders.ExistingScratchExportDirs(ctx, sessionID)
+			if err != nil || !exists {
+				return "", errors.Join(scratchexport.ErrOutcomePersistence, err)
+			}
+			return metaRoot, nil
+		}},
+	))
 	if deps.Storage.Sessions != nil {
 		deps.Storage.Sessions.SetDataDir(deps.Storage.Directory)
 	}

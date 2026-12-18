@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"io"
 	"maps"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -71,7 +72,14 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 			return ProgramOutcome{}, err
 		}
 	}
-	prov, err := r.programHTTPProvenance(ctx, run, staged.hasVisibleOutput())
+	if extURLs := run.externalOutputURLs(); len(extURLs) > 0 {
+		for _, s := range staged {
+			if op := strings.TrimSpace(s.window.OutputPath); op != "" {
+				run.addCustodyFile(run.normalizeProvenancePath("", op), extURLs)
+			}
+		}
+	}
+	prov, err := run.programHTTPProvenance(ctx, r.Provenance, staged.hasVisibleOutput())
 	if err != nil {
 		return ProgramOutcome{}, err
 	}

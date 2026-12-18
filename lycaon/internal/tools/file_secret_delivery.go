@@ -8,6 +8,22 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
+// FileSecretWriteRequest describes a validated managed-secret file write
+// deferred from a restricted native command sink (sed or yq) to the single
+// host resolution and file-screen boundary after admission succeeds.
+type FileSecretWriteRequest struct {
+	Command           string
+	TargetDisplayPath string
+	TargetAbsPath     string
+	ReferenceIDs      []string
+	LineOriented      bool
+	LegacyDeniedTools []string
+}
+
+// FileSecretWriteResolver resolves approved opaque managed references privately
+// and screens their release against the file-write surface after admission.
+type FileSecretWriteResolver func(ctx context.Context, tc ToolContext, req FileSecretWriteRequest) (*secretcap.Resolution, error)
+
 func (tc ToolContext) PrepareFileDelivery(ctx context.Context) (*secretcap.PreparedDelivery, error) {
 	if !tc.Invocation.Contract.SecretReferenceSurface.IsFile() {
 		return nil, nil

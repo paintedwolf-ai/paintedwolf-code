@@ -5,9 +5,11 @@ import (
 	"fmt"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/outputviews"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 )
 
 func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscriptions, store *awaitstore.Store) error {
@@ -22,12 +24,15 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 			if b.sessions.Manager.ToolContext != nil {
 				b.sessions.Manager.ToolContext.SetOutputViews(outputViews)
 			}
-			if b.sessions.Manager.Coordinator.Tools != nil {
+			if b.sessions.Manager.Coordinator != nil && b.sessions.Manager.Coordinator.Tools != nil {
 				b.sessions.Manager.Coordinator.Tools.OutputViews = outputViews
 			}
 		}
+		// The process registry is created later by wireRuntimeServices.
+		b.liveOutput = &appLiveOutputSink{builder: b, outputViews: outputViews}
 	}
-	if commands := b.execution.Host.Commands; commands != nil {
+	if b.execution.Host != nil && b.execution.Host.Commands != nil {
+		commands := b.execution.Host.Commands
 		commands.SetProgramParking(loopwake.ProgramParking{Subscriptions: subscriptions})
 		commands.SetProgramEffects(b.sessions.Manager.Runner.Transcript)
 		commands.SetProgramPostTool(b.sessions.Manager.ToolPolicy.AfterTool)
@@ -58,18 +63,154 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 		if err := b.registerRecovery(viewsRecovery); err != nil {
 			return err
 		}
-		leases.After = []string{viewsRecovery.Name}
+		liveViewsRecovery := bootrecovery.Entry{
+			Name: "live-output-views", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
+			After: []string{viewsRecovery.Name},
+			Run: func(ctx context.Context) error {
+				sessionIDs, err := b.listSessionIDs(ctx)
+				if err != nil {
+					return err
+				}
+				for _, id := range sessionIDs {
+					if err := ctx.Err(); err != nil {
+						return err
+					}
+					dir, exists, err := b.existingProgramOutputDirectory(ctx, id)
+					if err != nil {
+						return fmt.Errorf("live output views recovery for session %q: %w", id, err)
+					}
+					if !exists || dir == "" {
+						continue
+					}
+					if err := outputViews.RecoverInterruptedLiveViews(ctx, id, dir); err != nil {
+						return err
+					}
+				}
+				return nil
+			},
+		}
+		if err := b.registerRecovery(liveViewsRecovery); err != nil {
+			return err
+		}
+		leases.After = []string{liveViewsRecovery.Name}
+	}
+	if b.sessions != nil && b.sessions.Manager != nil && b.sessions.Manager.ToolContext != nil {
+		if scratchExport := b.sessions.Manager.ToolContext.ScratchExport(); scratchExport != nil {
+			scratchExportRecovery := bootrecovery.Entry{
+				Name: "scratch-export-intents", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
+				After: append([]string(nil), leases.After...),
+				Run: func(ctx context.Context) error {
+					sessionIDs, err := b.listSessionIDs(ctx)
+					if err != nil {
+						return err
+					}
+					for _, id := range sessionIDs {
+						if err := ctx.Err(); err != nil {
+							return err
+						}
+						scratchDir, metaDir, exists, err := b.existingScratchExportDirectories(ctx, id)
+						if err != nil {
+							return fmt.Errorf("scratch export recovery for session %q: %w", id, err)
+						}
+						if !exists || scratchDir == "" || metaDir == "" {
+							continue
+						}
+						if _, err := scratchExport.Recover(ctx, metaDir, scratchDir, id); err != nil {
+							return fmt.Errorf("scratch export recovery for session %q: %w", id, err)
+						}
+					}
+					return nil
+				},
+			}
+			if err := b.registerRecovery(scratchExportRecovery); err != nil {
+				return err
+			}
+			leases.After = []string{scratchExportRecovery.Name}
+		}
 	}
 	return b.registerRecovery(leases)
 }
 
+type appLiveOutputSink struct {
+	builder     *serveBuilder
+	outputViews *outputviews.Manager
+}
+
+func (s *appLiveOutputSink) SessionOutputDir(sessionID string) (string, bool) {
+	if s == nil || s.builder == nil {
+		return "", false
+	}
+	dir, err := s.builder.programOutputDirectory(context.Background(), sessionID)
+	if err != nil || dir == "" {
+		return "", false
+	}
+	return dir, true
+}
+
+func (s *appLiveOutputSink) RetainEndedFiles(ctx context.Context, req bgprocess.LiveEndedRetention) error {
+	if s == nil || s.outputViews == nil {
+		return nil
+	}
+	return s.outputViews.RetainLiveEnded(ctx, req)
+}
+
+func (s *appLiveOutputSink) MaxSessionBytes() int64 {
+	if s == nil || s.outputViews == nil {
+		return outputviews.DefaultMaxSessionOutputBytes
+	}
+	return s.outputViews.MaxSessionBytes()
+}
+
+func (b *serveBuilder) listSessionIDs(ctx context.Context) ([]string, error) {
+	if b == nil || b.storage.Database == nil {
+		return nil, nil
+	}
+	rows, err := b.storage.Database.QueryContext(ctx, `SELECT id FROM sessions`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var sessionIDs []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		sessionIDs = append(sessionIDs, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return sessionIDs, nil
+}
+
+func (b *serveBuilder) existingProgramOutputDirectory(ctx context.Context, sessionID string) (string, bool, error) {
+	if b == nil || b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Runner == nil || b.sessions.Manager.Runner.Execution == nil {
+		return "", false, fmt.Errorf("session execution manager unavailable")
+	}
+	return b.sessions.Manager.Runner.Execution.ExistingSessionOutputDir(ctx, sessionID)
+}
+
+func (b *serveBuilder) existingScratchExportDirectories(ctx context.Context, sessionID string) (string, string, bool, error) {
+	if b == nil || b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Runner == nil || b.sessions.Manager.Runner.Execution == nil {
+		return "", "", false, fmt.Errorf("session execution manager unavailable")
+	}
+	return b.sessions.Manager.Runner.Execution.ExistingSessionScratchExportDirs(ctx, sessionID)
+}
+
 func (b *serveBuilder) programOutputDirectory(ctx context.Context, sessionID string) (string, error) {
+	if b.storage.Sessions == nil || b.storage.Sessions.Sessions == nil {
+		return "", fmt.Errorf("session store unavailable")
+	}
 	sess, err := b.storage.Sessions.Sessions.Get(ctx, sessionID)
 	if err != nil {
 		return "", err
 	}
 	if sess == nil || sess.ID != sessionID {
-		return "", fmt.Errorf("command output session %q is unavailable", sessionID)
+		return "", fmt.Errorf("command output session %q: %w", sessionID, sessionstore.ErrSessionNotFound)
+	}
+	if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Runner == nil || b.sessions.Manager.Runner.Execution == nil {
+		return "", fmt.Errorf("session execution manager unavailable")
 	}
 	directories, err := b.sessions.Manager.Runner.Execution.SessionDirectories(ctx, sess)
 	if err != nil {

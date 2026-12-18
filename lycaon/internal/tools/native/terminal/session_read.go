@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -45,6 +46,20 @@ func ReadHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		if err != nil {
 			return "", err
 		}
+		saveAs, hasSaveAs, err := tools.SaveAsArg(args)
+		if err != nil {
+			return "", err
+		}
+		if hasSaveAs {
+			effect, replayed, preErr := tools.PreflightSaveAs(ctx, tctx, ReadToolName, saveAs)
+			if preErr != nil {
+				return "", preErr
+			}
+			if replayed != nil {
+				return tools.FormatReplayedSaveAs(replayed)
+			}
+			saveAs = effect.RelPath
+		}
 		if err := bg.Terminal.LookupPTY(tctx.Identity.SessionID, in.ID); err != nil {
 			return "", mapTerminalLifecycleReject(err, in.ID)
 		}
@@ -55,6 +70,11 @@ func ReadHandler(bg *bgprocess.Registry) tools.ToolHandler {
 			return "", err
 		}
 		out, _ := literaljson.Marshal(payload)
+		if hasSaveAs {
+			origin := scratchexport.OriginInput{Custody: scratchexport.CustodyMixed, ExternalUntrusted: true, SourceTool: ReadToolName}
+			meta := map[string]any{"id": in.ID, "running": payload.Running}
+			return tools.PublishSingleJSONResponse(ctx, tctx, saveAs, string(out), origin, meta)
+		}
 		return string(out), nil
 	}
 }

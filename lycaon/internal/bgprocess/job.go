@@ -203,6 +203,9 @@ type ProgramReceipt struct {
 	StdoutRef       string
 	StderrRef       string
 	EffectCertainty string
+	// SaveAsResponse carries the first bounded save_as settlement response
+	// (saved receipt or late export_error) when a backgrounded verify call settles.
+	SaveAsResponse string
 }
 
 // Completion is the terminal, host-authoritative result for one command job.

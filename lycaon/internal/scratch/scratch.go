@@ -36,19 +36,28 @@ func New(stateRoot string) *Folders {
 // BindNames installs the session store before session work areas are opened.
 func (f *Folders) BindNames(names Names) { f.names = names }
 
-// Directories carries distinct scratch and output capabilities. Preparing
-// Output adds no command write authority.
-type Directories struct{ Scratch, Output string }
+// Directories carries distinct scratch, host-owned export metadata, and output
+// capabilities. Preparing Output or ExportMeta adds no command write authority.
+type Directories struct{ Scratch, Output, ExportMeta string }
 
-// Ensure prepares both folders beneath the host state root without following
-// links. No session capability is returned when either preparation fails.
+// Ensure prepares folders beneath the host state root without following links.
+// No session capability is returned when preparation fails.
 func (f *Folders) Ensure(sessionID string) (Directories, error) {
 	id, err := f.sessionID(sessionID)
 	if err != nil {
 		return Directories{}, err
 	}
-	dirs := Directories{Scratch: enginepaths.SessionScratchUnder(fspath.CanonicalPath(f.stateRoot), id), Output: enginepaths.SessionOutputUnder(fspath.CanonicalPath(f.stateRoot), id)}
-	for _, rel := range []string{filepath.Join(enginepaths.ScratchDirName, id, enginepaths.ProgramTempDirName), filepath.Join(enginepaths.SessionOutputDirName, id)} {
+	canonRoot := fspath.CanonicalPath(f.stateRoot)
+	dirs := Directories{
+		Scratch:    enginepaths.SessionScratchUnder(canonRoot, id),
+		Output:     enginepaths.SessionOutputUnder(canonRoot, id),
+		ExportMeta: enginepaths.ScratchExportMetaUnder(canonRoot, id),
+	}
+	for _, rel := range []string{
+		filepath.Join(enginepaths.ScratchDirName, id, enginepaths.ProgramTempDirName),
+		filepath.Join(enginepaths.SessionOutputDirName, id),
+		filepath.Join(enginepaths.ScratchExportMetaDirName, id),
+	} {
 		if _, err := fseffect.MkdirAll(fseffect.Location{Root: f.stateRoot, Rel: rel}, 0700); err != nil {
 			return Directories{}, fmt.Errorf("prepare session folder %q: %w", id, err)
 		}
@@ -56,16 +65,17 @@ func (f *Folders) Ensure(sessionID string) (Directories, error) {
 	return dirs, nil
 }
 
-// RemoveScratch deletes only the writable scratch folder of the given sessions,
-// leaving host-owned output views untouched. A missing folder is not an error.
+// RemoveScratch deletes only the writable scratch folder and its host-owned
+// export metadata of the given sessions, leaving host-owned output views
+// untouched. A missing folder is not an error.
 func (f *Folders) RemoveScratch(sessionIDs ...string) error {
-	return f.removeParents([]string{enginepaths.ScratchDirName}, sessionIDs...)
+	return f.removeParents([]string{enginepaths.ScratchDirName, enginepaths.ScratchExportMetaDirName}, sessionIDs...)
 }
 
-// Remove deletes both scratch and output folders of the given sessions.
+// Remove deletes scratch, export metadata, and output folders of the given sessions.
 // A missing folder is not an error.
 func (f *Folders) Remove(sessionIDs ...string) error {
-	return f.removeParents(workAreaParents, sessionIDs...)
+	return f.removeParents(append(append([]string(nil), workAreaParents...), enginepaths.ScratchExportMetaDirName), sessionIDs...)
 }
 
 func (f *Folders) removeParents(parents []string, sessionIDs ...string) error {

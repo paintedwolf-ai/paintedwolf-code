@@ -504,7 +504,10 @@ func FreezeTurnAuthorityWithResources(
 				strings.Join(state.SpawnAllowlist, ","), state.ImplementState, sortedBoolKeys(state.Loaded),
 			)
 		}
-		cacheKey += fmt.Sprintf("|project-chat=%t|resources=%+v|python-host=%+v", state.ProjectChat, resources, state.PythonHost)
+		cacheKey += fmt.Sprintf(
+			"|project-chat=%t|resources=%+v|python-host=%+v|scratch-present=%t",
+			state.ProjectChat, resources, state.PythonHost, strings.TrimSpace(state.SessionScratchDir) != "",
+		)
 		fullKey = fmt.Sprintf(
 			"%s|git=%t/%t|appr=%s|scratch=%s|vision=%t|allowed=%s|roots=%+v",
 			cacheKey, state.HasGit, state.HasAnyGitRoot, state.ApprovalPosture,
@@ -621,7 +624,11 @@ func buildCoordinatorTurnInputs(
 	frame := inject.CoordinatorTurnFrame{
 		RunContext: runCtx,
 		Roster:     roster,
-		Machine:    inject.Machine{ProfileID: prompts.CoordinatorProfileID, SkillCount: 1},
+		Machine: inject.Machine{
+			ProfileID:  prompts.CoordinatorProfileID,
+			SkillCount: 1,
+			Surface:    prompts.AgentPromptSurface{SessionScratchDir: state.SessionScratchDir},
+		},
 	}
 
 	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{

@@ -67,6 +67,7 @@ func (r *Output) Promote(ctx context.Context, sessionID, handle string) error {
 	}
 	if running {
 		r.sweeper.onJobStarted() //nolint:contextcheck // The sweeper loop outlives this call and holds its own context.
+		r.scheduleLiveOutput(ctx, proc, true)
 	}
 	if r.publish != nil {
 		proc.publishMu.Lock()
@@ -410,6 +411,7 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	}
 	body, _, screening := r.safeOutput(ctx, proc)
 	completion.Tail = screenedOrSuppressed(CutTail(body, r.ringBufferBytes), screening)
+	_ = r.finalizeLiveOutput(ctx, proc)
 	r.notifyWatchOutput(ctx, proc.SessionID, proc.Handle)
 	stamped := confine.StampRefusal(originTool, sessionID, confinement.Boundary, confine.RefusalContext{
 		MediatedNetwork:        confinement.Network(),
