@@ -35,6 +35,7 @@ type Turn struct {
 	fromWake      bool
 	recoverNotice func()
 	handoff       *Handoff
+	lease         string
 	id            string
 	history       *History[TurnRecord]
 }
@@ -63,8 +64,15 @@ func BeginTurn(ctx context.Context, history *History[TurnRecord], sessionID, tur
 	}
 	handoff.Follow(path)
 	ctx = context.WithValue(ctx, leaseKey{}, leaseWitness{})
-	t := &Turn{fromWake: ticket != nil && !ticket.requestSupplied, handoff: handoff, id: turnID, history: history}
+	t := &Turn{fromWake: ticket != nil && !ticket.requestSupplied, handoff: handoff, lease: lease.id, id: turnID, history: history}
 	return context.WithValue(ctx, turnContextKey{}, t), t
+}
+
+func (t *Turn) leaseID() string {
+	if t == nil {
+		return ""
+	}
+	return t.lease
 }
 
 func RequiresWakeRequest(ctx context.Context) bool {
