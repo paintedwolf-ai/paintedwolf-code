@@ -9,13 +9,21 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// A structure demand reads the inventory state while a pass starts. Waiting on
-// the wake channel's length adds no ordering of its own, so only the store
-// lock orders the demand's read before the pass marks itself running.
+// A structure demand reads the inventory state while a pass starts. The pass
+// holds until the demand's wake token is queued. A channel's length adds no
+// ordering, where a receive or lock would order the accesses and hide a
+// missing store lock, so only that lock orders the demand's read before the
+// pass marks itself running.
 func TestStructureDemandAndInventoryPassStartShareTheStoreLock(t *testing.T) {
 	catalog, root := indexFixture(t)
 	armed := make(chan struct{})
 	woken := make(chan struct{})
+	var expired <-chan time.Time
+	if deadline, ok := t.Deadline(); ok {
+		expire := time.NewTimer(time.Until(deadline))
+		t.Cleanup(func() { expire.Stop() })
+		expired = expire.C
+	}
 	var once sync.Once
 	var store *indexStore
 	catalog.Directories.onInventoryWake = func(string) {
@@ -32,6 +40,9 @@ func TestStructureDemandAndInventoryPassStartShareTheStoreLock(t *testing.T) {
 				select {
 				case <-poll.C:
 				case <-t.Context().Done():
+					return
+				case <-expired:
+					t.Errorf("the structure demand queued no inventory wake by the test deadline")
 					return
 				}
 			}
