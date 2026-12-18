@@ -147,7 +147,6 @@ func continuationFor(info SessionInfo, removed []ContextMessage, summary compact
 		record.ThroughOrd = info.PriorContinuation.ThroughOrd
 		record.RemovedRows = info.PriorContinuation.RemovedRows
 		record.RecordedRows = info.PriorContinuation.RecordedRows
-		record.SummaryThroughOrd = info.PriorContinuation.SummaryThroughOrd
 	}
 	for _, row := range removed {
 		if row.Ord > record.ThroughOrd {
@@ -161,10 +160,8 @@ func continuationFor(info SessionInfo, removed []ContextMessage, summary compact
 		if source.HasRecordedDetail() && (info.PriorContinuation == nil || source.Ord > info.PriorContinuation.ThroughOrd) {
 			record.RecordedRows++
 		}
-		if source.Disposition != messageview.ContinuationSourceReference && source.Ord > record.SummaryThroughOrd {
-			record.SummaryThroughOrd = source.Ord
-		}
 	}
+	record.SummaryThroughOrd = summarizedThrough(record.Sources)
 	if summaryErr != nil || record.SummaryThroughOrd < record.ThroughOrd {
 		record.Reason = messageview.ContinuationReasonReferencesOnly
 	}
