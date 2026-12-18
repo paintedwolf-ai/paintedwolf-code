@@ -41,7 +41,6 @@ func TestContinuationSurvivesBackgroundPassesAndEnrichesOnce(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
 	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 16000, TriggerPct: 44, HardCeilingPct: 44, TargetPct: 41})
-	cfg.BudgetTriggerPct = 80
 	cfg.KeepRecentMessages = 2
 	cfg.MessageSlice = 16
 	cfg.SessionMinSavingsTokens = 1000
