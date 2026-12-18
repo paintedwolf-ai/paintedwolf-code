@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -32,27 +33,43 @@ type synthesisSource struct {
 	provider, model string
 }
 
-// scheduleSynthesis starts optional enrichment for the published baseline.
-func (m *Service) scheduleSynthesis(ctx context.Context, sc *compaction.SimpleCompactor, info compaction.SessionInfo, originals []api.Message, snapshot store.CompactionView) {
+// continuationEnrichment improves a published continuation in the background. It
+// keeps the no-advance memo and publishes only while the snapshot it read is current.
+type continuationEnrichment struct {
+	sessions    Sessions
+	compactions Compaction
+	gate        *lifecycle.State
+	runner      *Runner
+	model       func(context.Context, *api.Session) (string, string)
+	attempts    *scopedstore.LRU[synthesisSource]
+}
+
+func (m *Service) enrichment() continuationEnrichment {
+	return continuationEnrichment{sessions: m.sessionStore, compactions: m.compactionStore, gate: m.Gate,
+		runner: m.Runner, model: m.Model, attempts: &m.synthesisAttempts}
+}
+
+// schedule starts optional enrichment for the published baseline.
+func (e continuationEnrichment) schedule(ctx context.Context, sc *compaction.SimpleCompactor, info compaction.SessionInfo, originals []api.Message, snapshot store.CompactionView) {
 	if snapshot.Continuation == nil || ctx.Err() != nil {
 		return
 	}
-	token, err := m.Gate.Capture(ctx, info.ID)
+	token, err := e.gate.Capture(ctx, info.ID)
 	if err != nil {
 		return
 	}
-	_ = m.Gate.WithSessionTreeAdmission(ctx, info.ID, func() error {
-		if !m.Gate.MayDrain(token) {
+	_ = e.gate.WithSessionTreeAdmission(ctx, info.ID, func() error {
+		if !e.gate.MayDrain(token) {
 			return lifecycle.ErrStopping
 		}
-		m.Runner.Synthesis.StartLatest(ctx, info.ID, func(workCtx context.Context) {
-			m.runSynthesis(workCtx, token, sc, info, originals, snapshot)
+		e.runner.Synthesis.StartLatest(ctx, info.ID, func(workCtx context.Context) {
+			e.run(workCtx, token, sc, info, originals, snapshot)
 		})
 		return nil
 	})
 }
 
-func (m *Service) runSynthesis(ctx context.Context, token lifecycle.Turn, sc *compaction.SimpleCompactor, info compaction.SessionInfo, originals []api.Message, snapshot store.CompactionView) {
+func (e continuationEnrichment) run(ctx context.Context, token lifecycle.Turn, sc *compaction.SimpleCompactor, info compaction.SessionInfo, originals []api.Message, snapshot store.CompactionView) {
 	// With no removed rows the pass only re-offers referenced sources, so its
 	// identity is the coverage range alone.
 	source := synthesisSource{
@@ -71,14 +88,14 @@ func (m *Service) runSynthesis(ctx context.Context, token lifecycle.Turn, sc *co
 	var err error
 	defer func() { logSynthesisOutcome(ctx, info.ID, snapshot.Generation, source, calls, err) }()
 	beforeCall := func(callCtx context.Context) error {
-		if err := checkSynthesisSnapshot(callCtx, m.sessionStore, m.compactionStore, m.Model, info, snapshot); err != nil {
+		if err := e.checkSnapshot(callCtx, info, snapshot); err != nil {
 			return err
 		}
 		if calls == 0 {
-			if prior, ok := m.synthesisAttempts.Load(info.ID); ok && prior == source {
+			if prior, ok := e.attempts.Load(info.ID); ok && prior == source {
 				return synthesisNoAdvance
 			}
-			m.synthesisAttempts.Store(info.ID, source)
+			e.attempts.Store(info.ID, source)
 		}
 		calls++
 		return nil
@@ -88,12 +105,12 @@ func (m *Service) runSynthesis(ctx context.Context, token lifecycle.Turn, sc *co
 	if err != nil {
 		return
 	}
-	err = m.Runner.Execute(ctx, info.ID, func(publishCtx context.Context) error {
-		return m.Gate.WithSessionTreeAdmission(publishCtx, info.ID, func() error {
-			if !m.Gate.MayDrain(token) {
+	err = e.runner.Execute(ctx, info.ID, func(publishCtx context.Context) error {
+		return e.gate.WithSessionTreeAdmission(publishCtx, info.ID, func() error {
+			if !e.gate.MayDrain(token) {
 				return synthesisStale
 			}
-			return m.publishSynthesis(publishCtx, info, snapshot, enriched)
+			return e.publish(publishCtx, info, snapshot, enriched)
 		})
 	})
 }
@@ -116,30 +133,30 @@ func logSynthesisOutcome(ctx context.Context, id string, generation int, source 
 		"through_ord", source.through, "source_first_ord", source.first.ord, "source_last_ord", source.last.ord, "model_calls", calls)
 }
 
-func checkSynthesisSnapshot(ctx context.Context, sessions Sessions, compactions Compaction, receiver func(context.Context, *api.Session) (string, string), info compaction.SessionInfo, snapshot store.CompactionView) error {
-	sess, err := sessions.Get(ctx, info.ID)
+func (e continuationEnrichment) checkSnapshot(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView) error {
+	sess, err := e.sessions.Get(ctx, info.ID)
 	if err != nil {
 		return err
 	}
 	if sess.CompactionGeneration != snapshot.Generation {
 		return synthesisStale
 	}
-	provider, model := receiver(ctx, sess)
+	provider, model := e.model(ctx, sess)
 	if provider != info.ProviderID || model != info.Model {
 		return synthesisModelChanged
 	}
-	current, err := compactions.CompactionViewCurrent(ctx, info.ID, snapshot.CoveredThroughOrd, snapshot.CoveredThroughID, snapshot.SourceSeq)
+	current, err := e.compactions.CompactionViewCurrent(ctx, info.ID, snapshot.CoveredThroughOrd, snapshot.CoveredThroughID, snapshot.SourceSeq)
 	if err == nil && !current {
 		return synthesisStale
 	}
 	return err
 }
 
-func (m *Service) publishSynthesis(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation) error {
-	if err := checkSynthesisSnapshot(ctx, m.sessionStore, m.compactionStore, m.Model, info, snapshot); err != nil {
+func (e continuationEnrichment) publish(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation) error {
+	if err := e.checkSnapshot(ctx, info, snapshot); err != nil {
 		return err
 	}
-	view, ok, err := m.compactionStore.GetCompactionView(ctx, info.ID)
+	view, ok, err := e.compactions.GetCompactionView(ctx, info.ID)
 	if err != nil {
 		return err
 	}
@@ -155,7 +172,7 @@ func (m *Service) publishSynthesis(ctx context.Context, info compaction.SessionI
 	if err := fitSynthesisProjection(ctx, info, view, enriched); err != nil {
 		return err
 	}
-	return m.compactionStore.PutCompactionView(ctx, info.ID, *view)
+	return e.compactions.PutCompactionView(ctx, info.ID, *view)
 }
 
 // fitSynthesisProjection builds the replacement on a detached view.
