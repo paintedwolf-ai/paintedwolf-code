@@ -263,6 +263,8 @@ func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 					Host: &hs,
 				}
 				wireHostEgressEnforcement(t, gate)
+			default:
+				t.Fatalf("no revocation fixture for %s", category)
 			}
 
 			option := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{
@@ -297,6 +299,8 @@ func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 				assertDirectIPEnforcement(t, directIPRT, "chat-a", projectDir, lease, true)
 			case hitl.ApprovalGrantCategoryHost:
 				assertHostEgressEnforcement(t, egressCmd, "api.example.test", true)
+			default:
+				t.Fatalf("no revocation fixture for %s", category)
 			}
 
 			// Revoke via HTTP handler.
@@ -332,6 +336,8 @@ func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 				afterCmd := egressCmd
 				afterCmd.ToolCallID = "egress-i8-after"
 				assertHostEgressEnforcement(t, afterCmd, "api.example.test", false)
+			default:
+				t.Fatalf("no revocation fixture for %s", category)
 			}
 		})
 	}
