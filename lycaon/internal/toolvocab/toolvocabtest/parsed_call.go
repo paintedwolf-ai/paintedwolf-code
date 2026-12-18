@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/lycaon/lycaon/internal/hostsyntax"
+	"github.com/lycaon/lycaon/internal/hostsyntax/hostsyntaxtest"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -12,7 +12,7 @@ import (
 // not declare, values of the wrong type or outside an enum, and, for a call
 // that is not partial, any failure of the whole call once each placeholder
 // holds a value its slot accepts.
-func ParsedCallIssues(schema map[string]any, call hostsyntax.ParsedCall) []string {
+func ParsedCallIssues(schema map[string]any, call hostsyntaxtest.ParsedCall) []string {
 	args := make(map[string]any, len(call.Args))
 	for k, v := range call.Args {
 		args[k] = claimValue(v)
@@ -35,7 +35,7 @@ func ParsedCallIssues(schema map[string]any, call hostsyntax.ParsedCall) []strin
 // claimValue converts parsed call values to the forms the claim validators read.
 func claimValue(v any) any {
 	switch typed := v.(type) {
-	case hostsyntax.Placeholder:
+	case hostsyntaxtest.Placeholder:
 		return placeholderValue{raw: "<" + string(typed) + ">"}
 	case json.Number:
 		if n, err := typed.Int64(); err == nil {

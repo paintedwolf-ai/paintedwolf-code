@@ -34,8 +34,7 @@ func NewToolCall(tool string, args map[string]any, partial bool) ToolCall {
 // reader supplies. It describes a call rather than running one.
 type CallShape struct{ text string }
 
-func (s CallShape) String() string               { return s.text }
-func (s CallShape) MarshalText() ([]byte, error) { return []byte(s.text), nil }
+func (s CallShape) String() string { return s.text }
 
 // NewCallShape declares text as a host-built call outline. Only builders that
 // derive the outline from a tool schema call it.
@@ -62,6 +61,10 @@ func ObserveCalls(observe func(text string, shape bool)) (restore func()) {
 
 var argKeyIdentRe = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 
+// IsArgKey reports whether key is an argument name a call writes bare, and
+// so one a dotted path may contain.
+func IsArgKey(key string) bool { return argKeyIdentRe.MatchString(key) }
+
 func flattenArgs(prefix string, args map[string]any) []string {
 	keys := make([]string, 0, len(args))
 	for key := range args {
@@ -79,7 +82,7 @@ func flattenArgs(prefix string, args map[string]any) []string {
 				out = append(out, path+"={}")
 				continue
 			}
-			if argKeyIdentRe.MatchString(key) && canFlattenDottedKeys(nested) {
+			if IsArgKey(key) && canFlattenDottedKeys(nested) {
 				out = append(out, flattenArgs(path, nested)...)
 				continue
 			}
@@ -91,7 +94,7 @@ func flattenArgs(prefix string, args map[string]any) []string {
 
 func canFlattenDottedKeys(m map[string]any) bool {
 	for k := range m {
-		if !argKeyIdentRe.MatchString(k) {
+		if !IsArgKey(k) {
 			return false
 		}
 	}

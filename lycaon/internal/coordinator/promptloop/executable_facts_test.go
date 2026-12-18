@@ -146,7 +146,7 @@ func isEmptyFact(value any) bool {
 	case nil:
 		return true
 	case hostsyntax.Value:
-		return hostsyntax.IsZero(v)
+		return v == nil || v.String() == ""
 	case []hostsyntax.Shell:
 		return len(v) == 0
 	}

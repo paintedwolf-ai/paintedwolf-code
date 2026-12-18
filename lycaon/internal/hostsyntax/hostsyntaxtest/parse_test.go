@@ -1,4 +1,4 @@
-package hostsyntax_test
+package hostsyntaxtest_test
 
 import (
 	"reflect"
@@ -23,7 +23,7 @@ func TestParseToolCallInvertsNewToolCall(t *testing.T) {
 		} {
 			for _, partial := range []bool{false, true} {
 				text := hostsyntax.NewToolCall("tool_name", args, partial).String()
-				got, err := hostsyntax.ParseToolCall(text)
+				got, err := hostsyntaxtest.ParseToolCall(text)
 				if err != nil {
 					t.Fatalf("ParseToolCall(%s): %v", text, err)
 				}
@@ -40,11 +40,11 @@ func TestParseToolCallInvertsNewToolCall(t *testing.T) {
 }
 
 func TestParseToolCallReadsPlaceholderSlots(t *testing.T) {
-	got, err := hostsyntax.ParseToolCall("`read_findings(finding_id=<finding id>, …)`")
+	got, err := hostsyntaxtest.ParseToolCall("`read_findings(finding_id=<finding id>, …)`")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Args["finding_id"] != hostsyntax.Placeholder("finding id") || !got.Partial {
+	if got.Args["finding_id"] != hostsyntaxtest.Placeholder("finding id") || !got.Partial {
 		t.Fatalf("got %#v", got)
 	}
 }
@@ -72,7 +72,7 @@ func TestParseToolCallRefusesOtherForms(t *testing.T) {
 		`recall`,
 		`(query="a")`,
 	} {
-		if got, err := hostsyntax.ParseToolCall(text); err == nil {
+		if got, err := hostsyntaxtest.ParseToolCall(text); err == nil {
 			t.Errorf("ParseToolCall(%s) = %#v, want an error", text, got)
 		}
 	}

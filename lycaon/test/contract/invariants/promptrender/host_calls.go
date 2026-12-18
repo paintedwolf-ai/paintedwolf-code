@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/hostsyntax"
+	"github.com/lycaon/lycaon/internal/hostsyntax/hostsyntaxtest"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -165,7 +166,7 @@ func stockCallSchemas(s *Stock) callSchemas {
 }
 
 func (schemas callSchemas) issues(text string) []string {
-	call, err := hostsyntax.ParseToolCall(text)
+	call, err := hostsyntaxtest.ParseToolCall(text)
 	if err != nil {
 		return []string{"outside the call grammar (" + err.Error() + ")"}
 	}

@@ -1,4 +1,4 @@
-package hostsyntax
+package hostsyntaxtest
 
 import (
 	"encoding/json"
@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 )
 
 // Placeholder is a value slot written <description> that the reader fills.
@@ -26,7 +28,7 @@ type ParsedCall struct {
 func ParseToolCall(text string) (ParsedCall, error) {
 	text = strings.TrimSuffix(strings.TrimPrefix(text, "`"), "`")
 	open := strings.IndexByte(text, '(')
-	if open <= 0 || !strings.HasSuffix(text, ")") || !argKeyIdentRe.MatchString(text[:open]) {
+	if open <= 0 || !strings.HasSuffix(text, ")") || !hostsyntax.IsArgKey(text[:open]) {
 		return ParsedCall{}, fmt.Errorf("not tool(arguments): %q", text)
 	}
 	p := &callParser{src: text[open+1 : len(text)-1]}
@@ -130,7 +132,7 @@ func (p *callParser) argumentName() ([]string, error) {
 		return nil, p.errorf("argument %q has no =value", path)
 	}
 	for _, key := range keys {
-		if !argKeyIdentRe.MatchString(key) {
+		if !hostsyntax.IsArgKey(key) {
 			return nil, p.errorf("argument name %q is not a dotted identifier path", path)
 		}
 	}
