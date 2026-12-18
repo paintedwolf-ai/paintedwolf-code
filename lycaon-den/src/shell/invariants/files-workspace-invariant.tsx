@@ -41,7 +41,7 @@ export async function assertFilesChat01(): Promise<void> {
       reachable: () => true,
       restoreHotExit,
     });
-    return <output>{workspace.filesWorkspaceId()}</output>;
+    return <span>{workspace.filesWorkspaceId()}</span>;
   });
 
   async function publish(id: string, scoped: boolean, retained: boolean): Promise<void> {
