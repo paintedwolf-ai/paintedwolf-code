@@ -77,47 +77,6 @@ func FrameText(input []byte, limit int64, producerTruncated bool, originalTotal 
 	}, nil
 }
 
-// FrameJSONL emits one compacted JSON object per line, newline-terminated,
-// stopping at a complete record boundary within limit. Zero rows produces an
-// empty JSONL file. If the first mandatory row cannot fit within limit, it
-// refuses atomically with ErrRecordTooLarge.
-func FrameJSONL(rows []json.RawMessage, limit int64, producerTruncated bool, originalTotal *int64) (FramedPayload, error) {
-	if limit < 0 {
-		return FramedPayload{}, fmt.Errorf("%w: negative byte ceiling", ErrQuotaExceeded)
-	}
-	var buf bytes.Buffer
-	var included int64
-	exportTruncated := false
-
-	for i, row := range rows {
-		var compacted bytes.Buffer
-		if err := json.Compact(&compacted, row); err != nil {
-			return FramedPayload{}, fmt.Errorf("%w: invalid JSONL row %d: %w", ErrInvalidFormat, i, err)
-		}
-		recordLen := int64(compacted.Len() + 1) // + '\n'
-		if int64(buf.Len())+recordLen > limit {
-			if included == 0 {
-				return FramedPayload{}, fmt.Errorf("%w: first JSONL record (%d bytes) exceeds %d-byte ceiling", ErrRecordTooLarge, recordLen, limit)
-			}
-			exportTruncated = true
-			break
-		}
-		buf.Write(compacted.Bytes())
-		buf.WriteByte('\n')
-		included++
-	}
-
-	return FramedPayload{
-		Format:            FormatJSONL,
-		Bytes:             buf.Bytes(),
-		Complete:          !producerTruncated && !exportTruncated,
-		ProducerTruncated: producerTruncated,
-		ExportTruncated:   exportTruncated,
-		Rows:              &included,
-		OriginalTotal:     cloneInt64Ptr(originalTotal),
-	}, nil
-}
-
 // FrameJSONEnvelope validates a single indivisible JSON envelope and refuses
 // atomically with ErrRecordTooLarge if it exceeds limit.
 func FrameJSONEnvelope(raw json.RawMessage, limit int64, producerTruncated bool, originalTotal *int64, rows *int64, continuation any) (FramedPayload, error) {

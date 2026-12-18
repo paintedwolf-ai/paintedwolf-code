@@ -49,12 +49,6 @@ func (s *memoryOutcomeStore) LookupExportOutcome(_ context.Context, sessionID, i
 	return out, ok, nil
 }
 
-func (s *memoryOutcomeStore) setFail(err error) {
-	s.mu.Lock()
-	s.failErr = err
-	s.mu.Unlock()
-}
-
 func TestPublisherEndToEndHostMetaAuthorityAndPreflight(t *testing.T) {
 	scratchRoot := t.TempDir()
 	hostMetaRoot := t.TempDir()
@@ -110,7 +104,7 @@ func TestPublisherEndToEndHostMetaAuthorityAndPreflight(t *testing.T) {
 		InvocationID:           "inv-1",
 		ScratchRoot:            scratchRoot,
 		HostMetaRoot:           hostMetaRoot,
-		Destination:            "reports/mixed.jsonl",
+		Destination:            "reports/mixed.json",
 		ConfiguredSpillCeiling: 512,
 		Origin: OriginInput{
 			Custody:           CustodyMixed,
@@ -123,12 +117,17 @@ func TestPublisherEndToEndHostMetaAuthorityAndPreflight(t *testing.T) {
 			},
 		},
 		Frame: func(limit int64) (FramedPayload, error) {
-			return FrameJSONL(rows, limit, false, nil)
+			envelope, err := json.Marshal(rows)
+			if err != nil {
+				return FramedPayload{}, err
+			}
+			count := int64(len(rows))
+			return FrameJSONEnvelope(envelope, limit, false, nil, &count, nil)
 		},
 	})
-	testutil.FailErr(t, "Publish reports/mixed.jsonl", err)
+	testutil.FailErr(t, "Publish reports/mixed.json", err)
 
-	if receipt.SavedPath != "@scratch/reports/mixed.jsonl" || receipt.Format != FormatJSONL || !receipt.Complete {
+	if receipt.SavedPath != "@scratch/reports/mixed.json" || receipt.Format != FormatJSON || !receipt.Complete {
 		t.Fatalf("unexpected receipt: %+v", receipt)
 	}
 	if receipt.Rows == nil || *receipt.Rows != 2 || receipt.Bytes == 0 || receipt.SHA256 == "" {
@@ -139,7 +138,7 @@ func TestPublisherEndToEndHostMetaAuthorityAndPreflight(t *testing.T) {
 	}
 
 	// Verify provenance is bound to session, file version, and digest under host authority.
-	assess, err := pub.Provenance.Inspect(hostMetaRoot, scratchRoot, "sess-1", "reports/mixed.jsonl", true)
+	assess, err := pub.Provenance.Inspect(hostMetaRoot, scratchRoot, "sess-1", "reports/mixed.json", true)
 	testutil.FailErr(t, "Inspect published file", err)
 	if !assess.Found || assess.Mutated || !assess.ExactMappingValid || !assess.ExternalUntrusted || assess.Custody != CustodyMixed {
 		t.Fatalf("unexpected custody assessment: %+v", assess)
@@ -149,25 +148,25 @@ func TestPublisherEndToEndHostMetaAuthorityAndPreflight(t *testing.T) {
 	}
 
 	// Cross-session lookup is refused.
-	if _, err := pub.Provenance.Inspect(hostMetaRoot, scratchRoot, "sess-other", "reports/mixed.jsonl", true); !errors.Is(err, ErrSessionMismatch) {
+	if _, err := pub.Provenance.Inspect(hostMetaRoot, scratchRoot, "sess-other", "reports/mixed.json", true); !errors.Is(err, ErrSessionMismatch) {
 		t.Fatalf("cross-session inspect err = %v, want ErrSessionMismatch", err)
 	}
 
 	// Editing the scratch copy invalidates exact mappings while preserving conservative external custody.
-	absFile := filepath.Join(scratchRoot, "reports", "mixed.jsonl")
+	absFile := filepath.Join(scratchRoot, "reports", "mixed.json")
 	testutil.FailErr(t, "tamper scratch copy", os.WriteFile(absFile, []byte("{\"edited\":true}\n"), 0o600))
-	edited, err := pub.Provenance.Inspect(hostMetaRoot, scratchRoot, "sess-1", "reports/mixed.jsonl", true)
+	edited, err := pub.Provenance.Inspect(hostMetaRoot, scratchRoot, "sess-1", "reports/mixed.json", true)
 	testutil.FailErr(t, "Inspect edited file", err)
 	if !edited.Found || !edited.Mutated || edited.ExactMappingValid || !edited.ExternalUntrusted {
 		t.Fatalf("edited file custody must invalidate exact mapping and keep external custody: %+v", edited)
 	}
 
 	// DeriveFromCopy preserves exact mapping only on exact byte match.
-	exactCopy := DeriveFromCopy(assess.Record, "reports/copy-exact.jsonl", true, assess.Record.FileVersion, assess.Record.SHA256, assess.Record.Bytes)
+	exactCopy := DeriveFromCopy(assess.Record, "reports/copy-exact.json", true, assess.Record.FileVersion, assess.Record.SHA256, assess.Record.Bytes)
 	if !exactCopy.ExactMappingValid || !exactCopy.ExternalUntrusted {
 		t.Fatalf("exact copy should retain exact mapping and external custody: %+v", exactCopy)
 	}
-	transformed := DeriveFromCopy(assess.Record, "reports/transformed.jsonl", false, assess.Record.FileVersion, "0000", 12)
+	transformed := DeriveFromCopy(assess.Record, "reports/transformed.json", false, assess.Record.FileVersion, "0000", 12)
 	if transformed.ExactMappingValid || !transformed.ExternalUntrusted || transformed.Custody != CustodyMixed {
 		t.Fatalf("transformed copy must invalidate exact mapping and keep conservative external custody: %+v", transformed)
 	}

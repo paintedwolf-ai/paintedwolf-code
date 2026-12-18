@@ -101,41 +101,6 @@ func TestFrameTextUTF8Boundaries(t *testing.T) {
 	}
 }
 
-func TestFrameJSONL(t *testing.T) {
-	// 0 rows -> empty JSONL file.
-	empty, err := FrameJSONL(nil, 1024, false, nil)
-	testutil.FailErr(t, "FrameJSONL empty", err)
-	if len(empty.Bytes) != 0 || !empty.Complete || empty.Rows == nil || *empty.Rows != 0 {
-		t.Fatalf("unexpected empty JSONL: %+v", empty)
-	}
-
-	rows := []json.RawMessage{
-		json.RawMessage(`{ "id": 1 }`),
-		json.RawMessage(`{"id":2}`),
-		json.RawMessage(`{"id":3}`),
-	}
-	// Compacted rows are `{"id":1}\n` (9 bytes) each. Limit 20 fits 2 complete rows (18 bytes).
-	partial, err := FrameJSONL(rows, 20, false, nil)
-	testutil.FailErr(t, "FrameJSONL partial", err)
-	want := "{\"id\":1}\n{\"id\":2}\n"
-	if string(partial.Bytes) != want {
-		t.Fatalf("JSONL bytes = %q, want %q", string(partial.Bytes), want)
-	}
-	if partial.Complete || !partial.ExportTruncated || partial.Rows == nil || *partial.Rows != 2 {
-		t.Fatalf("unexpected partial JSONL metadata: %+v", partial)
-	}
-
-	// First row too large -> atomic refusal.
-	if _, err := FrameJSONL(rows, 5, false, nil); !errors.Is(err, ErrRecordTooLarge) {
-		t.Fatalf("oversized first JSONL row err = %v, want ErrRecordTooLarge", err)
-	}
-
-	// Invalid JSON row -> ErrInvalidFormat.
-	if _, err := FrameJSONL([]json.RawMessage{json.RawMessage(`{bad`)}, 1024, false, nil); !errors.Is(err, ErrInvalidFormat) {
-		t.Fatalf("invalid JSONL row err = %v, want ErrInvalidFormat", err)
-	}
-}
-
 func TestFrameJSONEnvelopeAndBoundedRowsEnvelope(t *testing.T) {
 	// Whole envelope refusal when oversized.
 	if _, err := FrameJSONEnvelope(json.RawMessage(`{"a":123456}`), 5, false, nil, nil, nil); !errors.Is(err, ErrRecordTooLarge) {

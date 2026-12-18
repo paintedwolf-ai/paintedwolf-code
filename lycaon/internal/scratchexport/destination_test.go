@@ -117,7 +117,7 @@ func TestPreflightDestination(t *testing.T) {
 		}
 		t.Run(tc.name, func(t *testing.T) {
 			// A short root keeps the socket path within the platform limit.
-			root, err := os.MkdirTemp("", "pf")
+			root, err := os.MkdirTemp("", "pf") //nolint:usetesting // Short socket path.
 			testutil.FailErr(t, "scratch root", err)
 			t.Cleanup(func() { _ = os.RemoveAll(root) })
 			testutil.FailErr(t, "setup "+tc.name, tc.setup(root, t.TempDir()))
