@@ -148,12 +148,17 @@ def select_python(project_dir=None, *, spec=None):
 SUITE_PATHS = "00-pw-suite.pth"
 
 
-def suite_environment(home, packages, *, base_python=None):
-    """Keep the declared packages visible to isolated child interpreters."""
+def suite_environment(home, packages, *, base_python=None, host_packages=False):
+    """Keep the declared packages visible to isolated child interpreters.
+
+    With host_packages the base interpreter's own packages, pip among them, follow the declared ones.
+    """
     if same_interpreter(base_python):
-        venv.EnvBuilder(with_pip=False, symlinks=os.name != "nt", clear=True).create(home)
+        venv.EnvBuilder(system_site_packages=host_packages, with_pip=False, symlinks=os.name != "nt",
+                        clear=True).create(home)
     else:
-        subprocess.run([str(base_python), "-I", "-m", "venv", "--without-pip", "--clear", str(home)], check=True)
+        subprocess.run([str(base_python), "-I", "-m", "venv", "--without-pip", "--clear",
+                        *(["--system-site-packages"] if host_packages else []), str(home)], check=True)
     python = home / ("Scripts/python.exe" if os.name == "nt" else "bin/python3")
     purelib = Path(subprocess.run([str(python), "-I", "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
                                   capture_output=True, text=True, check=True).stdout.strip())
