@@ -117,14 +117,14 @@ func testSynthesisOutcome(t *testing.T, state, reason string, calls int) {
 	case "canceled":
 		cancel()
 	case "unchanged source":
-		unit.runSynthesis(ctx, token, c, info, rows, baseline)
+		unit.enrichment().run(ctx, token, c, info, rows, baseline)
 		if model.calls == 0 {
 			t.Fatal("the first pass must attempt synthesis")
 		}
 		output.Reset()
 		model.calls = 0
 	}
-	unit.runSynthesis(ctx, token, c, info, rows, baseline)
+	unit.enrichment().run(ctx, token, c, info, rows, baseline)
 	logs := readSynthesisLog(t, output.String())
 	expected := "published"
 	if reason != "" {

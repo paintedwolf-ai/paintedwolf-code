@@ -140,7 +140,7 @@ func (m *Service) continueSynthesis(ctx context.Context, sc *compaction.SimpleCo
 	if err != nil || !current {
 		return
 	}
-	m.scheduleSynthesis(ctx, sc.WithConfig(m.compactionConfig(ctx, sess)), m.sessionInfo(ctx, sess, view.Messages), nil, *view)
+	m.enrichment().schedule(ctx, sc.WithConfig(m.compactionConfig(ctx, sess)), m.sessionInfo(ctx, sess, view.Messages), nil, *view)
 }
 
 func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]api.Message, int64, string, int64, bool, error) {
