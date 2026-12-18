@@ -29,7 +29,7 @@ func (e *EffectiveCatalog) ReaderTemplateIDs() ([]string, error) {
 		}
 		source, ok := e.UnitPath(id)
 		if !ok || source.Empty() {
-			return nil, fmt.Errorf("Reader unit %q has no winning source", id)
+			return nil, fmt.Errorf("no winning source for Reader unit %q", id)
 		}
 		if filepath.Ext(source.String()) == ".md" {
 			ids = append(ids, id)
