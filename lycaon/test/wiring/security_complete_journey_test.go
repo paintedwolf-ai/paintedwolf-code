@@ -9,11 +9,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/report"
 	"github.com/lycaon/lycaon/internal/scan"
@@ -58,15 +60,23 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 			}
 			return modelcall.Completion{Content: body}
 		}
-		if turn == 1 {
-			return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "command", Args: map[string]any{"command": "cat audit.go"}}}}
-		}
 		task, ok := h.Workers.Queue.Get(jobID)
 		if !ok {
 			t.Errorf("worker %s missing", jobID)
 			return modelcall.Completion{}
 		}
+		// The web researcher gathers web evidence; source reviewers read the source.
+		researcher := task.AgentType == "web-researcher"
+		if turn == 1 {
+			if researcher {
+				return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "web_search", Args: map[string]any{"query": "audit package trust boundary advisories"}}}}
+			}
+			return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "command", Args: map[string]any{"command": "cat audit.go"}}}}
+		}
 		args := map[string]any{"leg_status": "complete", "brief": "Reviewed the assigned boundary.", "objectives_met": []any{"Account for the assigned boundary"}, "findings": []any{map[string]any{"path": "audit.go", "line": 1, "excerpt": "package audit"}}}
+		if researcher {
+			args = map[string]any{"leg_status": "complete", "brief": "Checked published guidance for the assigned boundary.", "objectives_met": []any{"Account for the assigned boundary"}, "cited_urls": []any{surveyAdvisoryURL}}
+		}
 		assignment, err := h.Workflows.Manager.Assignments.TaskCoverageAssignment(ctx, task)
 		if err != nil {
 			t.Errorf("review assignment: %v", err)
@@ -77,8 +87,21 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 		}
 		return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "complete_leg", Args: args}}}
 	}})
-	h = BuildForTest(t, WithLLMClient(mock), WithoutCoordinatorLoop())
+	h = BuildForTest(t, WithLLMClient(mock), WithoutCoordinatorLoop(), WithWebResearchExchange(surveyAdvisoryExchange))
 	ctx := h.OwnerCtx(t, t.Context())
+	for _, setting := range []struct{ method, path, body string }{
+		{http.MethodPut, "/v1/web-research/providers/brave/credential", `{"api_key":"survey-journey-test-key"}`},
+		{http.MethodPatch, "/v1/settings/web-research", `{"enabled_providers":["brave"]}`},
+	} {
+		request := httptest.NewRequest(setting.method, setting.path, strings.NewReader(setting.body)).WithContext(ctx)
+		request.Header.Set("Authorization", "Bearer "+h.APIToken)
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		h.Server.ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("%s %s = %d %s", setting.method, setting.path, response.Code, response.Body.String())
+		}
+	}
 	dir := h.ProjectDir(t, "complete-survey")
 	testutil.FailErr(t, "write survey input", os.WriteFile(filepath.Join(dir, "audit.go"), []byte("package audit\n"), 0600))
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureVet}, dir)
@@ -167,16 +190,20 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 		testutil.FailErr(t, "decode coverage arguments", json.Unmarshal(raw, &value))
 		return value
 	}
-	submit := func(verdict map[string]any, cited []any) {
+	submit := func(verdict map[string]any, cited, urls []any) {
 		t.Helper()
-		out := invoke("submit_verdict", map[string]any{"verdict": verdict, "cited_evidence": cited})
+		args := map[string]any{"verdict": verdict, "cited_evidence": cited}
+		if len(urls) > 0 {
+			args["cited_urls"] = urls
+		}
+		out := invoke("submit_verdict", args)
 		var result workflowreview.SubmitVerdictToolResult
 		testutil.FailErr(t, "decode accepted verdict", json.Unmarshal([]byte(out), &result))
 		if !result.OK || !result.Terminal {
 			t.Fatalf("verdict result=%+v", result)
 		}
 	}
-	submit(map[string]any{"verdict": "CLAIMED", "threat_model": "Local application reading untrusted project content.", "claims": []any{}, "set_asides": []any{}, "coverage": coverage()}, nil)
+	submit(map[string]any{"verdict": "CLAIMED", "threat_model": "Local application reading untrusted project content.", "claims": []any{}, "set_asides": []any{}, "coverage": coverage()}, nil, nil)
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "challenge")
 	for _, agent := range []string{"skeptic", "web-researcher"} {
 		invoke("task", map[string]any{"workflow_work_id": "review/" + agent, "agent_type": agent, "brief": map[string]any{"goal": "Independently review coverage", "done_when": []any{"Account for the assigned boundary"}}, "prompt": "Independently review the assigned coverage and source evidence.", "scope": map[string]any{"mode": "read"}})
@@ -184,13 +211,19 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 	testutil.FailErr(t, "execute independent review", DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 	tasks, err := h.Workers.Queue.ListByWorkflowRunID(ctx, run.ID)
 	testutil.FailErr(t, "read completed work", err)
-	var citations []any
+	// Each reviewer is cited through what it observed: the skeptic's source read
+	// and the web researcher's search result.
+	var citations, urls []any
 	for _, task := range tasks {
-		if task.WorkflowPhase == "challenge" {
+		switch {
+		case task.WorkflowPhase != "challenge":
+		case task.AgentType == "web-researcher":
+			urls = append(urls, surveyAdvisoryURL)
+		default:
 			citations = append(citations, map[string]any{"handle": task.ChildSessionID + ":read#1", "path": "audit.go", "excerpt": "package audit"})
 		}
 	}
-	submit(map[string]any{"verdict": "CHALLENGED", "challenges": []any{}, "set_asides": []any{}, "coverage": coverage()}, citations)
+	submit(map[string]any{"verdict": "CHALLENGED", "challenges": []any{}, "set_asides": []any{}, "coverage": coverage()}, citations, urls)
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "report")
 	manifest, err := h.Workflows.Manager.Resolver.ForRunID(ctx, run.ID)
 	testutil.FailErr(t, "load report brief", err)
@@ -235,4 +268,11 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 		t.Fatalf("coordinator calls=%d, want one progress update and one report", calls[""])
 	}
 
+}
+
+const surveyAdvisoryURL = "https://security.example/advisories/audit-boundaries"
+
+// surveyAdvisoryExchange answers the web researcher's search with one result.
+func surveyAdvisoryExchange(context.Context, outboundhttp.Request) (outboundhttp.Response, error) {
+	return outboundhttp.Response{Status: http.StatusOK, Body: []byte(`{"web":{"results":[{"url":"` + surveyAdvisoryURL + `","title":"Audit boundaries","description":"Guidance for reviewing audit trust boundaries."}]}}`)}, nil
 }
