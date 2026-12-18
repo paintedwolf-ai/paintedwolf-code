@@ -50,25 +50,6 @@ func TestQuotedPathsRoundTripThroughARealShell(t *testing.T) {
 	}
 }
 
-func TestQuotedProgramWordsRoundTripThroughARealShell(t *testing.T) {
-	words := operandNames()
-	cmd := exec.Command("/bin/sh", "-c", QuoteProgram(append([]string{"printf", `%s\0`}, words...)).String())
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/nonexistent"}
-	stdout, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("shell refused the rendered program: %v", err)
-	}
-	got := bytes.Split(bytes.TrimSuffix(stdout, []byte{0}), []byte{0})
-	if len(got) != len(words) {
-		t.Fatalf("shell produced %d words, want %d", len(got), len(words))
-	}
-	for i, word := range words {
-		if string(got[i]) != word {
-			t.Fatalf("word %q came back as %q", word, got[i])
-		}
-	}
-}
-
 func TestPythonPathRefusesWordsOutsideASessionFolder(t *testing.T) {
 	for _, word := range []string{"/abs/file", "relative/file", "$output/file", "@output//etc/passwd", "@unknown/file"} {
 		if rendered, ok := PythonPath(word); ok {

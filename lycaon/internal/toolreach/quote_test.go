@@ -6,25 +6,6 @@ import (
 	"testing"
 )
 
-func TestQuoteProgramKeepsLiteralArgumentsUnchanged(t *testing.T) {
-	for _, tc := range []struct {
-		words []string
-		want  string
-	}{
-		{[]string{"printf", "%s", "@output/prog.stdout"}, `printf %s '@output/prog.stdout'`},
-		{[]string{"printf", "%s", "$output/prog.stdout"}, `printf %s '$output/prog.stdout'`},
-		{[]string{"printf", "%s", "$scratch"}, `printf %s '$scratch'`},
-		{[]string{"printf", "%s", "/work/api/file.txt"}, `printf %s /work/api/file.txt`},
-		{[]string{"@not-a-label/x"}, "'@not-a-label/x'"},
-		{[]string{"a b"}, "'a b'"},
-		{[]string{"code-rewrite", "--pattern", "$A", "--rewrite", "$B"}, `code-rewrite --pattern '$A' --rewrite '$B'`},
-	} {
-		if got := QuoteProgram(tc.words).String(); got != tc.want {
-			t.Errorf("QuoteProgram(%q).String() = %q, want %q", tc.words, got, tc.want)
-		}
-	}
-}
-
 func TestQuotePathHandlesSessionAndFolderPaths(t *testing.T) {
 	for _, tc := range []struct {
 		path string

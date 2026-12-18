@@ -85,3 +85,25 @@ func TestShellCommandRunsTheNamedProgram(t *testing.T) {
 		}
 	}
 }
+
+// Host quoting keeps expansions and apostrophes literal, so they never reach
+// the shell as syntax.
+func TestShellCommandKeepsLiteralArgumentsUnchanged(t *testing.T) {
+	for _, tc := range []struct {
+		words []string
+		want  string
+	}{
+		{[]string{"printf", "%s", "@output/prog.stdout"}, `printf %s '@output/prog.stdout'`},
+		{[]string{"printf", "%s", "$output/prog.stdout"}, `printf %s '$output/prog.stdout'`},
+		{[]string{"printf", "%s", "$scratch"}, `printf %s '$scratch'`},
+		{[]string{"printf", "%s", "/work/api/file.txt"}, `printf %s /work/api/file.txt`},
+		{[]string{"@not-a-label/x"}, "'@not-a-label/x'"},
+		{[]string{"a b"}, "'a b'"},
+		{[]string{"code-rewrite", "--pattern", "$A", "--rewrite", "$B"}, `code-rewrite --pattern '$A' --rewrite '$B'`},
+		{[]string{"code-rewrite", "--pattern", "f($A, 'x')"}, `code-rewrite --pattern 'f($A, '\''x'\'')'`},
+	} {
+		if got := hostsyntax.ShellCommand(tc.words...).String(); got != tc.want {
+			t.Errorf("ShellCommand(%q) = %q, want %q", tc.words, got, tc.want)
+		}
+	}
+}

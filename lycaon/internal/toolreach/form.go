@@ -1,12 +1,14 @@
 package toolreach
 
+import "github.com/lycaon/lycaon/internal/hostsyntax"
+
 // FormCommand is the program a form tool runs, quoted as the host submits it.
 func FormCommand(tool string, args map[string]any) (string, bool) {
 	argv, ok := formArgv[tool]
 	if !ok {
 		return "", false
 	}
-	return QuoteProgram(argv(args)).String(), true
+	return hostsyntax.ShellCommand(argv(args)...).String(), true
 }
 
 // ProgramBacked reports whether a callable tool evaluates a portable program.

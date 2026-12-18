@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -142,8 +143,8 @@ func TestFP03ToolreachReplacementProgramRunsUnchangedFromAnotherFolder(t *testin
 		t.Fatalf("ls -d dirlink/. from $other = status %d stdout %q stderr %q", dotOut.Status, dotOut.Stdout, dotOut.Stderr)
 	}
 
-	// Literal argument to printf survives QuoteProgram round trip even when it looks like an address.
-	printfProg := toolreach.QuoteProgram([]string{"printf", "%s\n", "$output/prog.stdout", "@output/prog.stdout", apiFile}).String()
+	// Literal argument to printf survives the host quoting round trip even when it looks like an address.
+	printfProg := hostsyntax.ShellCommand("printf", "%s\n", "$output/prog.stdout", "@output/prog.stdout", apiFile).String()
 	printfOut := decodeProgramOutcome(t, runCommandWithCwd(t, f, printfProg, "$other"))
 	wantPrintf := "$output/prog.stdout\n@output/prog.stdout\n" + apiFile + "\n"
 	if printfOut.Status != 0 || printfOut.Stdout != wantPrintf {

@@ -44,7 +44,7 @@ func registerCommandFormRecoveryFacts(ctx context.Context, gc *oar.GuardContext,
 		out := make([]hostsyntax.Shell, 0, len(invocations))
 		for _, words := range invocations {
 			if len(words) > 0 && request.ProgramInvocation(ctx, words...) {
-				out = append(out, toolreach.QuoteProgram(words))
+				out = append(out, hostsyntax.ShellCommand(words...))
 			}
 		}
 		return out
@@ -53,7 +53,7 @@ func registerCommandFormRecoveryFacts(ctx context.Context, gc *oar.GuardContext,
 		if !cmdFieldAdmitted || len(words) == 0 || !request.ProgramInvocation(ctx, words...) {
 			return nil
 		}
-		return toolreach.QuoteProgram(words)
+		return hostsyntax.ShellCommand(words...)
 	}
 	loaderOnly := func(invocations ...[]string) bool {
 		if !cmdLoaderOnly {

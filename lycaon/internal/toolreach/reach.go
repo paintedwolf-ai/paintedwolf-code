@@ -213,15 +213,9 @@ func ProgramCall(words ...string) Call {
 	return Call{
 		Tool:    ProgramTool,
 		Program: words[0],
-		Args:    map[string]any{ProgramTool: QuoteProgram(words).String()},
+		Args:    map[string]any{ProgramTool: hostsyntax.ShellCommand(words...).String()},
 		words:   slices.Clone(words),
 	}
-}
-
-// QuoteProgram renders words as one native program, quoting every word
-// literally so arguments (such as printf operands) round-trip unchanged.
-func QuoteProgram(words []string) hostsyntax.Shell {
-	return hostsyntax.ShellCommand(words...)
 }
 
 // QuoteProgramPaths renders words as one program, applying folder-variable path
