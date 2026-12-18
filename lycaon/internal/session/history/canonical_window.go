@@ -17,8 +17,13 @@ type tailWindowBounds struct {
 	maxBytes  int
 }
 
+// TailRows bounds the rows one canonical tail read loads for cfg's window.
+func TailRows(cfg compaction.CompactionConfig) int {
+	return min(messageview.MaxCompactionRows, max(UncompactedLimit, cfg.ModelContextWindow/512))
+}
+
 func canonicalTailBounds(cfg compaction.CompactionConfig) tailWindowBounds {
-	maxRows := min(messageview.MaxCompactionRows, max(UncompactedLimit, cfg.ModelContextWindow/512))
+	maxRows := TailRows(cfg)
 	maxTokens := max(cfg.TargetTokens, cfg.HardCeilingTokens)
 	if maxTokens <= 0 {
 		maxTokens = 65536
