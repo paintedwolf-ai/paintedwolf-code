@@ -71,7 +71,7 @@ func nativeToolSelections(r *invariants.Run, doc *yaml.Node) map[string][]string
 func promptCacheSelections(r *invariants.Run, doc *yaml.Node) map[string][]string {
 	var catalog struct {
 		Profiles map[string]providerprofile.PromptCachePolicy `yaml:"prompt_cache_profiles"`
-		Rules    []providerprofile.PromptCacheRule           `yaml:"model_prompt_cache"`
+		Rules    []providerprofile.PromptCacheRule            `yaml:"model_prompt_cache"`
 	}
 	r.Must(doc.Decode(&catalog))
 	r.Must(providerprofile.ValidatePromptCache(catalog.Profiles, catalog.Rules))
