@@ -9,8 +9,8 @@ REPOSITORY_TOOLS_STEP = "./task setup-dev -- --ci-inputs repository-tools"
 FRONTEND_STEP = "./task setup-dev -- --frontend"
 # Commands the distribution suites run; scripts/ci_policy/provision.sh repository-tools installs them.
 REPOSITORY_TOOLS = {
-    "linux": ("dpkg-deb", "apt-ftparchive", "rpm", "rpmbuild", "rpmsign", "rpmkeys", "createrepo_c",
-              "gpg", "gpgv", "gpgconf", "minisign"),
+    "linux": ("dpkg-deb", "apt-ftparchive", "rpm", "rpmbuild", "rpmsign", "rpmkeys", "rpm2cpio", "createrepo_c",
+              "makepkg", "repo-add", "bsdtar", "gpg", "gpgv", "gpgconf", "minisign"),
     "darwin": ("gpg", "gpgv", "gpgconf", "minisign"),
 }
 
