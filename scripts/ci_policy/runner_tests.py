@@ -41,7 +41,8 @@ def main(argv=None):
         # A measured run needs its existing interpreter and coverage startup.
         python = Path(sys.executable)
         if not python_tools.suite_has(packages):
-            python, _ = python_tools.suite_environment(Path(directory) / "python", [packages])
+            # The suite exercises host tooling, such as pip provisioning, that runs under this interpreter.
+            python, _ = python_tools.suite_environment(Path(directory) / "python", [packages], host_packages=True)
         env = {**os.environ, "PATH": f"{python.parent}{os.pathsep}{os.environ.get('PATH', '')}",
                "PYTHONPATH": os.pathsep.join((str(SCRIPTS.parent), str(SCRIPTS)))}
         status = subprocess.call([str(python), "-m", *discovery_arguments(args)], cwd=SCRIPTS.parent, env=env)
