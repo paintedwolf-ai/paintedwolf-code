@@ -157,9 +157,7 @@ Ephemeral does not mean unbounded or invisible. Each cache needs a lifecycle own
 
 ## Backup & restore
 
-A backup is the durable installation minus what must be reacquired or configured separately: credentials, MCP definitions and OAuth state, extension desired state, live process tokens, caches and code-loading control files. Durable user choices such as approvals, limits and preferences are restored. The manifest records the format, product and schema identity, exact replacement scope and file hashes; a manifest is a claim, and the extracted bytes are validated independently.
-
-Restore never replaces blindly. The host stages and validates the whole archive, including SQLite integrity and retained references, upgrades only the staged copy from a recognized released schema, creates a recovery copy, and applies the snapshot at the next startup. A failed apply is recoverable: recovery offers restore, a recovery snapshot or a fresh start, and keeps the pre-image the transaction displaced. Product version is provenance, not a gate; two builds with one identical shape restore each other's backups. Mechanics are in [SQL persistence](sql-persistence.md).
+A backup restores on any build that shares its store shape: product version is provenance, not a gate. What a backup contains and how restore validates and recovers are in [SQL persistence](sql-persistence.md#backup-and-recovery).
 
 ## Internal code
 

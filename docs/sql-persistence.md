@@ -138,9 +138,13 @@ Every durable-history class defaults to keeping history forever. Age and byte-bu
 
 ## Backup and recovery
 
-Backups use SQLite's online backup API and are verified before publication; WAL sidecars are never copied. Before an application or schema change, startup captures a self-contained recovery point; a capture failure leaves the live store untouched. Restore keeps a pre-image of the state it displaces.
+Backups use SQLite's online backup API and are verified before publication; WAL sidecars are never copied. Before an application or schema change, startup captures a self-contained recovery point; a capture failure leaves the live store untouched.
 
-The application captures recovery snapshots for upgrades; it does not schedule backups. Device backup belongs to the operating system or the person's backup service. Exports and restore staging: [Compatibility](compatibility.md#backup--restore).
+A backup is the durable installation minus what must be reacquired or configured separately: credentials, MCP definitions and OAuth state, extension desired state, live process tokens, caches and code-loading control files. Durable user choices such as approvals, limits and preferences are restored. The manifest records the format, product and schema identity, exact replacement scope and file hashes; a manifest is a claim, and the extracted bytes are validated independently.
+
+Restore never replaces blindly. The host stages and validates the whole archive, including SQLite integrity and retained references, upgrades only the staged copy from a recognized released schema, creates a recovery copy, and applies the snapshot at the next startup. A failed apply is recoverable: recovery offers restore, a recovery snapshot or a fresh start, and keeps the pre-image the transaction displaced. Which builds can restore a backup: [Compatibility](compatibility.md#backup--restore).
+
+The application captures recovery snapshots for upgrades; it does not schedule backups. Device backup belongs to the operating system or the person's backup service.
 
 ## Generated access
 
