@@ -241,7 +241,11 @@ func TestCoverageLagKeepsGapOrNamesOmissionAC_KV_05(t *testing.T) {
 		svc, sqlStore, sess := newTurnSession(t, cfg)
 		canonical := seedTurn(t, sqlStore, sess.ID, 300, "recorded observation")
 		publishCoverage(t, svc, sqlStore, sess, canonical, 40, 20)
-		projected := loadProjected(t, svc, sess)
+		// Load would schedule the compaction this gap calls for, and that
+		// compaction may advance coverage before the view is read back. The
+		// property here is that naming the omission does not.
+		projected, err := svc.Project(t.Context(), sess)
+		testutil.FailErr(t, "project history", err)
 		noticeAt := indexOfID(projected, historyCoverageNoticeID)
 		if noticeAt < 0 {
 			t.Fatal("omission lacks a notice")
