@@ -8,7 +8,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from unittest.mock import patch
 
@@ -130,17 +129,12 @@ fi
         result, _ = self.run_wrapper("arguments")
         self.assertIn(b"ARG -test.timeout=10m0s\n", result.stdout)
         self.assertIn(b"LEAD unset\n", result.stdout)
-        before = time.monotonic()
-        deadline = before + 100 * backstop.BINARY_LEAD_SECONDS
-        result, _ = self.run_wrapper("arguments", **{backstop.DEADLINE_ENV: repr(deadline)})
-        after = time.monotonic()
+        # Later than any host's clock, so the binary is always bounded; the arithmetic has its own unit test.
+        result, _ = self.run_wrapper("arguments", **{backstop.DEADLINE_ENV: "1e15"})
         arguments = [line.removeprefix(b"ARG ") for line in result.stdout.splitlines() if line.startswith(b"ARG ")]
         timeouts = [argument for argument in arguments if argument.startswith(b"-test.timeout=")]
         self.assertEqual(len(timeouts), 1)
-        # The binary started between the two readings, and its Go timeout ends the lead before the deadline.
-        timeout = float(timeouts[0].removeprefix(b"-test.timeout=").removesuffix(b"s"))
-        self.assertGreaterEqual(timeout, deadline - after - backstop.BINARY_LEAD_SECONDS - 0.001)
-        self.assertLessEqual(timeout, deadline - before - backstop.BINARY_LEAD_SECONDS + 0.001)
+        self.assertNotEqual(timeouts[0], b"-test.timeout=10m0s")
         self.assertEqual([argument for argument in arguments if argument not in timeouts],
                          [b"-test.paniconexit0", b"-test.v=test2json"])
         # The binary's deadline-bound waits give up when the wrapper asks for its pending waits.
