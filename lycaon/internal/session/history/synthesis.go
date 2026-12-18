@@ -34,7 +34,7 @@ type synthesisSource struct {
 
 // scheduleSynthesis starts optional enrichment for the published baseline.
 func (m *Service) scheduleSynthesis(ctx context.Context, sc *compaction.SimpleCompactor, info compaction.SessionInfo, originals []api.Message, snapshot store.CompactionView) {
-	if snapshot.Continuation == nil || len(originals) == 0 || ctx.Err() != nil {
+	if snapshot.Continuation == nil || ctx.Err() != nil {
 		return
 	}
 	token, err := m.Gate.Capture(ctx, info.ID)
@@ -53,12 +53,16 @@ func (m *Service) scheduleSynthesis(ctx context.Context, sc *compaction.SimpleCo
 }
 
 func (m *Service) runSynthesis(ctx context.Context, token lifecycle.Turn, sc *compaction.SimpleCompactor, info compaction.SessionInfo, originals []api.Message, snapshot store.CompactionView) {
+	// With no removed rows the pass only re-offers referenced sources, so its
+	// identity is the coverage range alone.
 	source := synthesisSource{
-		first: attemptSource{ord: originals[0].Ord, id: originals[0].ID},
-		last:  attemptSource{ord: originals[len(originals)-1].Ord, id: originals[len(originals)-1].ID},
-		rows:  len(originals),
-		from:  snapshot.Continuation.SummaryThroughOrd, through: snapshot.Continuation.ThroughOrd,
+		rows: len(originals),
+		from: snapshot.Continuation.SummaryThroughOrd, through: snapshot.Continuation.ThroughOrd,
 		provider: info.ProviderID, model: info.Model,
+	}
+	if len(originals) > 0 {
+		source.first = attemptSource{ord: originals[0].Ord, id: originals[0].ID}
+		source.last = attemptSource{ord: originals[len(originals)-1].Ord, id: originals[len(originals)-1].ID}
 	}
 	for _, row := range originals {
 		source.last.seq = max(source.last.seq, row.Seq)
