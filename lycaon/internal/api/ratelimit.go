@@ -19,7 +19,7 @@ type rateLimitState struct {
 	editor   *rate.Limiter
 	presence *rate.Limiter
 	// now is the admission clock; tests replace it to control refill.
-	now      func() time.Time
+	now func() time.Time
 }
 
 func newLimiter(perMinute int) *rate.Limiter {
