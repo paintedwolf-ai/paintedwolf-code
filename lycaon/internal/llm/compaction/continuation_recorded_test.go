@@ -169,7 +169,10 @@ func TestSynthesisAppendsAcceptedPageFacts(t *testing.T) {
 		{ID: "one", Ord: 1, Role: api.MessageRoleAssistant, Content: "Recorded first observation."},
 		{ID: "two", Ord: 2, Role: api.MessageRoleAssistant, Content: "Recorded second observation."},
 	}
-	baseline := &messageview.Continuation{ThroughOrd: 2}
+	baseline := &messageview.Continuation{ThroughOrd: 2, Sources: []messageview.ContinuationSource{
+		{MessageID: "one", Ord: 1, Disposition: messageview.ContinuationSourceReference},
+		{MessageID: "two", Ord: 2, Disposition: messageview.ContinuationSourceReference},
+	}}
 	accepted, err := c.EnrichContinuation(t.Context(), SessionInfo{}, rows, baseline, nil)
 	testutil.FailErr(t, "synthesize two nonoverlapping pages", err)
 	want := []string{"Observation from the first page.", "Second page observation."}

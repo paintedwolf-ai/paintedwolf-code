@@ -94,7 +94,10 @@ func testSynthesisOutcome(t *testing.T, state, reason string, calls int) {
 	testutil.FailErr(t, "read canonical observations", err)
 	second := rows[1]
 	record := &messageview.Continuation{Format: messageview.ContinuationFormat, Window: 8192,
-		ThroughOrd: second.Ord, Reason: "references_only"}
+		ThroughOrd: second.Ord, Reason: "references_only", Sources: []messageview.ContinuationSource{
+			{MessageID: rows[0].ID, Ord: rows[0].Ord, Disposition: messageview.ContinuationSourceReference},
+			{MessageID: second.ID, Ord: second.Ord, Disposition: messageview.ContinuationSourceReference},
+		}}
 	baseline := synthesisTestBaseline(second, record, state)
 	testutil.FailErr(t, "publish test baseline", mem.Compaction.PutCompactionView(t.Context(), sess.ID, baseline))
 	baseline.Continuation = record

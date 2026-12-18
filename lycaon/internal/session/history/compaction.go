@@ -2,10 +2,12 @@ package history
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/promptassembly"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -55,7 +57,11 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 		return false, false
 	}
 	originals, coveredThroughOrd, coveredThroughID, sourceSeq, hasMore, err := m.loadCompactionPage(ctx, sess)
-	if err != nil || len(originals) == 0 {
+	if err != nil {
+		return false, false
+	}
+	if len(originals) == 0 {
+		m.continueSynthesis(ctx, sc, sess)
 		return false, false
 	}
 	info := m.sessionInfo(ctx, sess, originals)
@@ -120,6 +126,21 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 	m.scheduleProjectionSynthesis(ctx, sc, info, originals, working, report, store.CompactionView{Generation: sess.CompactionGeneration + 1, Continuation: report.Continuation,
 		CoveredThroughOrd: coveredThroughOrd, CoveredThroughID: coveredThroughID, SourceSeq: sourceSeq}, attempt)
 	return hasMore || (report.SessionCompacted && report.TokensAfter > cfg.TargetTokens), true
+}
+
+// continueSynthesis gives an unfinished continuation one more bounded
+// enrichment when no new rows arrived to compact.
+func (m *Service) continueSynthesis(ctx context.Context, sc *compaction.SimpleCompactor, sess *api.Session) {
+	view, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID)
+	if err != nil || !ok || view.Continuation == nil || view.Generation != sess.CompactionGeneration ||
+		view.Continuation.Reason != messageview.ContinuationReasonReferencesOnly {
+		return
+	}
+	current, err := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq)
+	if err != nil || !current {
+		return
+	}
+	m.scheduleSynthesis(ctx, sc.WithConfig(m.compactionConfig(ctx, sess)), m.sessionInfo(ctx, sess, view.Messages), nil, *view)
 }
 
 func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]api.Message, int64, string, int64, bool, error) {
@@ -263,6 +284,13 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 		Model:                sess.Model,
 		ProviderID:           sess.ProviderID,
 		WorkingSetStartOrd:   activeWorkingSetStart(originals, activeTurnAllocation(m.compactionConfig(ctx, sess)), m.cutoffs.heldWorkingSet(sess.ID)),
+	}
+	info.ReadSource = func(ctx context.Context, messageID string) (api.Message, bool, error) {
+		row, err := m.transcriptStore.GetMessage(ctx, sess.ID, messageID)
+		if errors.Is(err, store.ErrMessageNotFound) {
+			return api.Message{}, false, nil
+		}
+		return row, err == nil, err
 	}
 	info.ProviderID, info.Model = m.Model(ctx, sess)
 	info.ModelIDNamespace, info.ProviderNamespaceKnown = m.Limits.ProviderNamespace(info.ProviderID)
