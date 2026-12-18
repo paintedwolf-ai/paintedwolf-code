@@ -72,7 +72,7 @@ func TestLongTurnThroughLoadPublishFitAndWire_AC_KV_06_AC_KV_07_AC_KV_09(t *test
 	// Recall lets a fit project oversized bodies, the path this request must hold across.
 	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
 	canonical := seedTurn(t, sqlStore, sess.ID, 40, strings.Repeat("early observation ", 30))
-	publishCoverage(t, sqlStore, sess.ID, canonical, canonical[30].Ord, 1, cfg.ModelContextWindow)
+	publishCoverage(t, svc, sqlStore, sess, canonical, canonical[30].Ord, 1)
 
 	request := wireRequest{svc: svc, sess: sess, frame: strings.Repeat("Standing instructions. ", 400), budgets: fixedBudgets{window: cfg.ModelContextWindow},
 		provider: openaicompat.New("fixture", "http://127.0.0.1:1", "fixture", []modelinfo.Entry{{ID: "fixture-model"}}).WithProfile(providerprofile.Fireworks())}

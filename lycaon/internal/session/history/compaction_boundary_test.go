@@ -612,7 +612,7 @@ func TestApplyViewDropsCoveredPreAdoptionNoticesAndPreservesPostViewGaps(t *test
 		preHistory = insertHistoryCoverageNotices(preHistory, preNotices, 32)
 
 		// Publish gen=1 covering 1..180 (summarizing 1..40), so 1..31 are now covered.
-		publishCoverage(t, sqlStore, sess.ID, canonical, 180, 40, cfg.ModelContextWindow)
+		publishCoverage(t, svc, sqlStore, sess, canonical, 180, 40)
 		sess.CompactionGeneration = 0
 
 		// Step N: apply gen=1 onto the pre-adoption truncated history.
@@ -651,7 +651,7 @@ func TestApplyViewDropsCoveredPreAdoptionNoticesAndPreservesPostViewGaps(t *test
 		preHistory = insertHistoryCoverageNotices(preHistory, preNotices, 100)
 
 		// Publish gen=1 covering only 1..60 (summarizing 1..40), leaving genuine post-view gap 61..99.
-		publishCoverage(t, sqlStore, sess.ID, canonical, 60, 40, cfg.ModelContextWindow)
+		publishCoverage(t, svc, sqlStore, sess, canonical, 60, 40)
 		sess.CompactionGeneration = 0
 
 		adopted := svc.ApplyView(t.Context(), sess, preHistory)

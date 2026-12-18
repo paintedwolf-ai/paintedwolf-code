@@ -34,7 +34,7 @@ func seedEnrichmentFixture(t *testing.T, cfg compaction.CompactionConfig) (*Serv
 	text := strings.Repeat("Prior continuation content. ", 80)
 	record := &messageview.Continuation{
 		Format:     messageview.ContinuationFormat,
-		Window:     cfg.ModelContextWindow,
+		Window:     svc.compactionConfig(t.Context(), sess).ModelContextWindow,
 		ThroughOrd: last.Ord,
 		Reason:     "references_only",
 	}
