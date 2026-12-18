@@ -358,7 +358,14 @@ func TestTransientFailureRetriesOnVirtualClockAC_COMP_04(t *testing.T) {
 		f.seedRejectablePage(t)
 		f.schedule(t)
 		occupied, release := make(chan struct{}), make(chan struct{})
-		if !f.svc.Runner.Synthesis.Start(t.Context(), f.sess.ID, func(context.Context) { close(occupied); <-release }) {
+		occupy := func(ctx context.Context) {
+			close(occupied)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		}
+		if !f.svc.Runner.Synthesis.Start(t.Context(), f.sess.ID, occupy) {
 			t.Fatal("could not occupy synthesis")
 		}
 		<-occupied
