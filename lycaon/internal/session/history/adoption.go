@@ -3,6 +3,8 @@ package history
 import (
 	"errors"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/scopedstore"
 )
 
 // AdoptionReason says why a compaction generation was written.
@@ -47,27 +49,24 @@ var errAdoptionReasonMissing = errors.New("compaction generation has no adoption
 const recentAdoptionLimit = 16
 
 type adoptionLog struct {
-	mu        sync.Mutex
-	bySession map[string][]Adoption
+	mu       sync.Mutex
+	sessions scopedstore.LRU[[]Adoption]
 }
 
 func (l *adoptionLog) record(sessionID string, a Adoption) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.bySession == nil {
-		l.bySession = map[string][]Adoption{}
-	}
-	list := append(l.bySession[sessionID], a)
-	if over := len(list) - recentAdoptionLimit; over > 0 {
-		list = append([]Adoption(nil), list[over:]...)
-	}
-	l.bySession[sessionID] = list
+	prior, _ := l.sessions.Load(sessionID)
+	keep := prior[max(0, len(prior)+1-recentAdoptionLimit):]
+	list := make([]Adoption, 0, len(keep)+1)
+	list = append(list, keep...)
+	l.sessions.Store(sessionID, append(list, a))
 }
 
 func (l *adoptionLog) forget(sessionID string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.bySession, sessionID)
+	l.sessions.Delete(sessionID)
 }
 
 // Adoptions returns the session's recent adoptions written by this service,
@@ -78,5 +77,6 @@ func (m *Service) Adoptions(sessionID string) []Adoption {
 	}
 	m.adoptions.mu.Lock()
 	defer m.adoptions.mu.Unlock()
-	return append([]Adoption(nil), m.adoptions.bySession[sessionID]...)
+	list, _ := m.adoptions.sessions.Load(sessionID)
+	return append([]Adoption(nil), list...)
 }
