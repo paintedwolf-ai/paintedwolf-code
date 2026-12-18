@@ -8,16 +8,15 @@ import (
 )
 
 // snapshotCacheFixture commits a fixture repository holding the snapshot scripts
-// and points every artifact root at the test directory.
+// and points every artifact and temporary root, test runs included, at the test directory.
 const snapshotCacheFixture = `set -euo pipefail
 source_root="$1"
 fixture="$2/repo"
-mkdir -p "$fixture/scripts"
-for name in test-source-snapshot.sh checkout-cache-dir.sh sha256.sh test-run-isolation.sh test-run-lease.py digest-run-lock.sh artifact-paths.sh artifact_paths.py; do
-  cp "$source_root/scripts/$name" "$fixture/scripts/$name"
-done
-mkdir -p "$fixture/scripts/verification_lifecycle"
-cp "$source_root/scripts/verification_lifecycle/run_lease.py" "$fixture/scripts/verification_lifecycle/run_lease.py"
+unset PW_HOST_TMPDIR
+export TMPDIR="$2/tmp"
+mkdir -p "$fixture/scripts" "$TMPDIR"
+python3 "$source_root/scripts/verification_tests/snapshot_fixture.py" "$source_root/scripts" "$fixture/scripts" \
+  repo-snapshot-lock.sh snapshot-publish.sh
 printf 'module example.invalid/cachefixture\n\ngo 1.26.6\n' > "$fixture/go.mod"
 printf 'package cachefixture\n\nfunc Value() int { return 1 }\n' > "$fixture/value.go"
 git -C "$fixture" init -q
@@ -34,17 +33,13 @@ func TestSnapshotCaptureKeepsOnlyStableAttempt(t *testing.T) {
 	for _, mode := range []string{"success", "failure", "exhausted"} {
 		t.Run(mode, func(t *testing.T) {
 			script := snapshotCacheFixture + `
-for name in repo-snapshot-lock.sh snapshot-publish.sh; do
-  cp "$source_root/scripts/$name" "$fixture/scripts/$name"
-done
 unset PW_REPO_SNAPSHOT_TOKEN PW_SOURCE_SNAPSHOT_COMMIT PW_SOURCE_ROOT_ORIGINAL
 export PW_LOCK_ROOT="$fixture"
 export PW_SNAPSHOT_READ_ATTEMPTS=2
-export TMPDIR="$2/tmp"
 export CAPTURE_TEST_ROOT="$2"
 export CAPTURE_TEST_MODE="$3"
 export CAPTURE_REAL_GIT="$(command -v git)"
-mkdir -p "$TMPDIR" "$2/bin" "$fixture/repo-snapshot.lockdir"
+mkdir -p "$2/bin" "$fixture/repo-snapshot.lockdir"
 printf '.task/\n' > "$fixture/.gitignore"
 printf '0\n' > "$fixture/repo-snapshot.lockdir/epoch"
 cat > "$2/bin/git" <<'SH'
