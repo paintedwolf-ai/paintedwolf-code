@@ -64,7 +64,7 @@
   "components/settings/providers/LocalGenerationCard.tsx": 2,
   "components/settings/providers/LocalModelSelector.tsx": 2,
   "components/settings/providers/LocalModelTransfer.tsx": 1,
-  "components/settings/providers/ProvidersPanel.tsx": 5,
+  "components/settings/providers/ProvidersPanel.tsx": 6,
   "components/settings/providers/ProvidersSettingsPanel.tsx": 1,
   "components/settings/providers/WebResearchProviderCard.tsx": 1,
   "components/settings/providers/WebResearchProvidersPanel.tsx": 1,
