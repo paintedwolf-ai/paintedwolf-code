@@ -102,7 +102,7 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 	if len(policy) == 0 {
 		policy = DefaultWASIImportPolicy()
 	}
-	audit, err := auditWasmBytes(ctx, cfg.WasmBytes, policy)
+	audit, err := auditWasmBytes(cfg.WasmBytes, policy)
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +114,7 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 	if backend == BackendWazeroInterpreter {
 		rtCfg = wazero.NewRuntimeConfigInterpreter()
 	}
-	rtCfg = rtCfg.WithCloseOnContextDone(true)
+	rtCfg = rtCfg.WithCloseOnContextDone(true).WithDebugInfoEnabled(false)
 	rt := wazero.NewRuntimeWithConfig(ctx, rtCfg)
 	wasiCtx := experimental.WithFunctionListenerFactory(ctx, newProcExitListenerFactory())
 	if _, err := wasi_snapshot_preview1.Instantiate(wasiCtx, rt); err != nil {
@@ -160,14 +160,12 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 	}, nil
 }
 
-func auditWasmBytes(ctx context.Context, wasmBytes []byte, policy []WasmImportSpec) (*ImportAuditReport, error) {
-	auditRT := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigInterpreter())
-	defer func() { _ = auditRT.Close(context.WithoutCancel(ctx)) }()
-	compiled, err := auditRT.CompileModule(ctx, wasmBytes)
+func auditWasmBytes(wasmBytes []byte, policy []WasmImportSpec) (*ImportAuditReport, error) {
+	observed, err := parseWasmFuncImports(wasmBytes)
 	if err != nil {
-		return nil, fmt.Errorf("compile wasm module: %w", err)
+		return nil, err
 	}
-	return AuditCompiledModule(compiled, policy), nil
+	return AuditObservedImports(observed, policy), nil
 }
 
 func (r *WazeroRuntime) unmeteredModule(ctx context.Context) (wazero.CompiledModule, error) {

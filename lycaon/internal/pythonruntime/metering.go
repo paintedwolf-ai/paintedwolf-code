@@ -195,6 +195,103 @@ func buildFuelCheckBytes(fuelGlobalIdx uint32) []byte {
 	return b.Bytes()
 }
 
+// parseWasmFuncImports validates Wasm binary framing and extracts every
+// imported function from section 2 without compiling function bodies.
+func parseWasmFuncImports(wasmBytes []byte) ([]WasmImportSpec, error) {
+	if len(wasmBytes) < 8 || !bytes.Equal(wasmBytes[:8], []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00}) {
+		return nil, fmt.Errorf("compile wasm module: invalid wasm header")
+	}
+	var imports []WasmImportSpec
+	pos := 8
+	for pos < len(wasmBytes) {
+		secID := wasmBytes[pos]
+		pos++
+		secLen, n, err := readULEB128(wasmBytes[pos:])
+		if err != nil {
+			return nil, fmt.Errorf("compile wasm module: section %d length: %w", secID, err)
+		}
+		pos += n
+		if int(secLen) > len(wasmBytes)-pos {
+			return nil, fmt.Errorf("compile wasm module: section %d truncated", secID)
+		}
+		payload := wasmBytes[pos : pos+int(secLen)]
+		pos += int(secLen)
+		if secID != 2 {
+			continue
+		}
+		parsed, err := scanFuncImports(payload)
+		if err != nil {
+			return nil, fmt.Errorf("compile wasm module: import section: %w", err)
+		}
+		imports = append(imports, parsed...)
+	}
+	return imports, nil
+}
+
+func scanFuncImports(payload []byte) ([]WasmImportSpec, error) {
+	cnt, pos, err := readVectorCount(payload)
+	if err != nil {
+		return nil, err
+	}
+	var out []WasmImportSpec
+	for range cnt {
+		mlen, n, err := readULEB128(payload[pos:])
+		if err != nil {
+			return nil, err
+		}
+		modStart := pos + n
+		if pos, err = advance(payload, pos, n+int(mlen)); err != nil {
+			return nil, err
+		}
+		modName := string(payload[modStart:pos])
+		flen, n, err := readULEB128(payload[pos:])
+		if err != nil {
+			return nil, err
+		}
+		fieldStart := pos + n
+		if pos, err = advance(payload, pos, n+int(flen)); err != nil {
+			return nil, err
+		}
+		fieldName := string(payload[fieldStart:pos])
+		if pos >= len(payload) {
+			return nil, fmt.Errorf("truncated import kind")
+		}
+		kind := payload[pos]
+		pos++
+		switch kind {
+		case 0: // func
+			_, n, err = readULEB128(payload[pos:])
+			if err != nil {
+				return nil, err
+			}
+			pos += n
+			out = append(out, WasmImportSpec{Module: modName, Name: fieldName, Kind: "func"})
+		case 1: // table
+			if pos, err = advance(payload, pos, 1); err != nil {
+				return nil, err
+			}
+			n, err = skipLimits(payload[pos:])
+			if err != nil {
+				return nil, err
+			}
+			pos += n
+		case 2: // memory
+			_, n, err = readLimitsMinimum(payload[pos:])
+			if err != nil {
+				return nil, err
+			}
+			pos += n
+		case 3: // global
+			if pos, err = advance(payload, pos, 2); err != nil {
+				return nil, err
+			}
+		default:
+			return nil, fmt.Errorf("unsupported import kind %d", kind)
+		}
+	}
+	return out, nil
+}
+
 // scanImports walks an import section once, counting imported globals and
 // reading each imported memory's minimum page count.
 func scanImports(payload []byte) (uint32, []uint32, error) {
