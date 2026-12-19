@@ -8,7 +8,9 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -32,6 +34,14 @@ func TestPTYCompletionWaitsForTerminalOutput(t *testing.T) {
 			},
 		}
 		go reg.Terminal.waitPTY(t.Context(), proc)
+		var releaseOnce sync.Once
+		release := func() {
+			releaseOnce.Do(func() {
+				close(pty.release)
+				close(proc.ptyOutputDone)
+			})
+		}
+		defer release()
 		synctest.Wait()
 		select {
 		case <-proc.done:
@@ -78,6 +88,14 @@ func TestHasPTYHandlesRetainsExitedTerminalUntilClosed(t *testing.T) {
 		}
 		close(proc.ptyOutputDone)
 		go reg.Terminal.waitPTY(t.Context(), proc)
+		var releaseOnce sync.Once
+		release := func() {
+			releaseOnce.Do(func() {
+				close(pty.release)
+				close(proc.ptyOutputDone)
+			})
+		}
+		defer release()
 		synctest.Wait()
 		if reg.CountLivePTYs(sessionID) != 0 {
 			t.Fatalf("CountLivePTYs after exit = %d, want 0", reg.CountLivePTYs(sessionID))
@@ -132,6 +150,7 @@ func TestUnconfirmedPTYCloseRetainsUnknownLivenessUntilExit(t *testing.T) {
 				mu.Unlock()
 			},
 		})
+		reg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 		const (
 			projectID = "proj-unconfirmed"
 			sessionID = "sess-unconfirmed"
@@ -159,6 +178,14 @@ func TestUnconfirmedPTYCloseRetainsUnknownLivenessUntilExit(t *testing.T) {
 		_, _ = reg.jobs.indexProjectProcessLocked(proc)
 		reg.jobs.mu.Unlock()
 		go reg.Terminal.waitPTY(t.Context(), proc)
+		var releaseOnce sync.Once
+		release := func() {
+			releaseOnce.Do(func() {
+				close(pty.release)
+				close(proc.ptyOutputDone)
+			})
+		}
+		defer release()
 		synctest.Wait()
 
 		closed, err := reg.Terminal.ClosePTY(sessionID, handle)
@@ -217,8 +244,7 @@ func TestUnconfirmedPTYCloseRetainsUnknownLivenessUntilExit(t *testing.T) {
 		mu.Unlock()
 
 		// Once the leader actually exits, ordinary ended state applies.
-		close(pty.release)
-		close(proc.ptyOutputDone)
+		release()
 		synctest.Wait()
 		listed = reg.Output.List(t.Context(), sessionID)
 		if len(listed) != 1 || listed[0].Running || listed[0].Liveness != "" || listed[0].ExitCode == nil {
