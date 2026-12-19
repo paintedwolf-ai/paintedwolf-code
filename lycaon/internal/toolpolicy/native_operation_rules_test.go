@@ -131,8 +131,11 @@ rules:
 
 	// Overlay remediation write still bypasses ErrFormatInvalid for .paintedwolf/format.yaml.
 	trusted = true
-	testutil.FailErr(t, "write invalid format", os.WriteFile(filepath.Join(projectDir, settingsoverlay.Rel(settingsoverlay.FormatFileName)), []byte("overlay_format: 999999\n"), 0o644))
+	testutil.FailErr(t, "write invalid format", os.WriteFile(filepath.Join(projectDir, settingsoverlay.Rel(settingsoverlay.FormatFileName)), []byte("other: true\n"), 0o644))
 	if err := nativeEval.EvaluateNativeOperation(t.Context(), sess, redirectBound, map[string]any{"path": settingsoverlay.Rel(settingsoverlay.FormatFileName)}); err != nil {
 		t.Fatalf("expected overlay remediation write allowed on ErrFormatInvalid, got %v", err)
+	}
+	if err := nativeEval.EvaluateNativeOperation(t.Context(), sess, redirectBound, map[string]any{"path": "out.txt"}); err == nil {
+		t.Fatal("expected non-remediation write to fail on ErrFormatInvalid")
 	}
 }
