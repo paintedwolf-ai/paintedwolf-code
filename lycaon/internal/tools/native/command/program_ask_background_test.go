@@ -121,29 +121,20 @@ func (f *askBarrierFixture) setAskMode(ask bool) {
 	f.mu.Unlock()
 }
 
-// pageOutput exercises the lower-level CommandOutputTool reader directly inside
-// package command_test (which cannot import internal/tools/native); equivalent
-// production recall(job.output) registry, cursor: 0, and withheld-view controls
-// live in test/wiring/commands/ask_background_recall_wiring_test.go.
 func (f *askBarrierFixture) pageOutput(t *testing.T, handle string, cursor float64) (string, string, bool) {
 	t.Helper()
 	tool := &command.CommandOutputTool{Registry: f.Background}
-	tc := tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: f.Session},
+	args := map[string]any{"handle": handle}
+	if cursor > 0 {
+		args["cursor"] = cursor
 	}
-	if f.Configure != nil {
-		f.Configure(&tc)
-	}
-	raw, err := tool.Run(t.Context(), map[string]any{
-		"handle": handle,
-		"cursor": cursor,
-	}, tc)
-	testutil.FailErr(t, "run command output reader", err)
+	raw, err := f.Invoke(t, t.Context(), "command_output", args, tool.Run)
+	testutil.FailErr(t, "run command_output", err)
 	var decoded struct {
 		Chunks  []bgprocess.OutputChunk `json:"chunks"`
 		Running bool                    `json:"running"`
 	}
-	testutil.FailErr(t, "decode command output", json.Unmarshal([]byte(raw), &decoded))
+	testutil.FailErr(t, "decode command_output", json.Unmarshal([]byte(raw), &decoded))
 	var stdout, stderr strings.Builder
 	for _, chunk := range decoded.Chunks {
 		if chunk.Stream == "stderr" {

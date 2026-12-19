@@ -165,16 +165,15 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 	renderCommandSurface := func(t *testing.T, readOnly bool) string {
 		t.Helper()
-		offered := []string{"command", "recall", "command_stop", "wait", "code_rewrite"}
+		offered := []string{"command", "command_output", "command_stop", "wait", "code_rewrite"}
 		effects := toolcontract.AllCommandEffects()
 		if readOnly {
 			effects = effectSet(t, toolcontract.CommandReadOnly)
 		}
 		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{{
-			ID:               prompts.CoordinatorProfileID,
-			Tools:            toolSetMap(offered),
-			RecallViewGrants: map[string]bool{"job.output": true},
-			CommandEffects:   effects,
+			ID:             prompts.CoordinatorProfileID,
+			Tools:          toolSetMap(offered),
+			CommandEffects: effects,
 		}},
 			RootCount: len(roots),
 			HasGit:    true,
@@ -197,7 +196,7 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 	readOnlySurface := renderCommandSurface(t, true)
 	for _, want := range []string{
-		"`recall(record={view:\"job.output\",params:{handle:\"<handle>\",cursor:0}})`", "`next_cursor`", "`command_stop`", "`wait`", "`jobs`",
+		"`command_output`", "`next_cursor`", "`command_stop`", "`wait`", "`jobs`",
 	} {
 		if !strings.Contains(readOnlySurface, want) {
 			t.Fatalf("read-only command-surface.md missing %q:\n%s", want, readOnlySurface)

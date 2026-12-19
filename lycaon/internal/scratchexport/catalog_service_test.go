@@ -4,86 +4,58 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
-func TestProjectSchemaEligibilityMatrix(t *testing.T) {
-	baseSchema := func() map[string]any {
-		return map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"query": map[string]any{"type": "string"},
-			},
-			"additionalProperties": false,
+// For every tool in the bundled catalog and every turn eligibility, live and
+// deferred projection offer save_as exactly when the catalog declares the tool a
+// producer and every gate holds, and strip a save_as already present otherwise.
+func TestProjectSchemaFollowsCatalogProducersOverEveryEligibility(t *testing.T) {
+	catalog, err := toolschema.LoadBundled()
+	testutil.FailErr(t, "LoadBundled", err)
+	declared := 0
+	for name, entry := range catalog.Tools {
+		if entry.SaveAs {
+			declared++
 		}
-	}
-
-	fullElig := ProjectionEligibility{
-		SessionScratchAccessible: true,
-		HasReader:                true,
-		CanWriteScratch:          true,
-	}
-
-	for name := range eligibleTools {
-		got := ProjectSchema(name, baseSchema(), fullElig)
-		props := got["properties"].(map[string]any)
-		if _, ok := props[SaveAsArgName]; !ok {
-			t.Errorf("eligible tool %q missing save_as under full eligibility", name)
+		if ToolSupportsSaveAs(name) != entry.SaveAs {
+			t.Fatalf("tool %q: ToolSupportsSaveAs=%t, catalog save_as=%t", name, !entry.SaveAs, entry.SaveAs)
 		}
-	}
-
-	// Non-eligible tools never get save_as.
-	for _, nonEligible := range []string{"read", "write", "command", "ask_user", "python"} {
-		got := ProjectSchema(nonEligible, baseSchema(), fullElig)
-		props := got["properties"].(map[string]any)
-		if _, ok := props[SaveAsArgName]; ok {
-			t.Errorf("non-eligible tool %q unexpectedly received save_as", nonEligible)
-		}
-	}
-
-	// HasEffectiveReader requires command or python (never read alone).
-	if !HasEffectiveReader([]string{"command"}) || !HasEffectiveReader([]string{"python"}) {
-		t.Fatalf("command and python must qualify as effective readers")
-	}
-	if HasEffectiveReader([]string{"read", "recall"}) {
-		t.Fatalf("read/recall alone must not qualify as an effective command/Python reader")
-	}
-
-	// Any missing gate withholds save_as (including stripping if pre-populated).
-	withheldCases := []struct {
-		name string
-		elig ProjectionEligibility
-	}{
-		{"no_scratch", ProjectionEligibility{SessionScratchAccessible: false, HasReader: true, CanWriteScratch: true}},
-		{"no_reader", ProjectionEligibility{SessionScratchAccessible: true, HasReader: false, CanWriteScratch: true}},
-		{"read_only_ask", ProjectionEligibility{SessionScratchAccessible: true, HasReader: true, CanWriteScratch: false}},
-	}
-	for _, tc := range withheldCases {
-		t.Run(tc.name, func(t *testing.T) {
-			pre := baseSchema()
-			pre["properties"].(map[string]any)[SaveAsArgName] = SaveAsPropertySchema()
-			got := ProjectSchema("recall", pre, tc.elig)
-			props := got["properties"].(map[string]any)
-			if _, ok := props[SaveAsArgName]; ok {
-				t.Fatalf("%s: save_as must be withheld", tc.name)
+		for mask := range 8 {
+			elig := ProjectionEligibility{SessionScratchAccessible: mask&1 != 0, HasReader: mask&2 != 0, CanWriteScratch: mask&4 != 0}
+			want := entry.SaveAs && mask == 7
+			for _, prepopulated := range []bool{false, true} {
+				props, _ := entry.Schema["properties"].(map[string]any)
+				props = maps.Clone(props)
+				if props == nil {
+					props = map[string]any{}
+				}
+				schema := map[string]any{"type": "object", "properties": props}
+				if prepopulated {
+					schema["properties"].(map[string]any)[SaveAsArgName] = SaveAsPropertySchema()
+				}
+				live := ProjectSchema(name, schema, elig)
+				deferred := ProjectDeferredSchemas(map[string]map[string]any{name: schema}, elig)[name]
+				for label, got := range map[string]map[string]any{"live": live, "deferred": deferred} {
+					_, has := got["properties"].(map[string]any)[SaveAsArgName]
+					// A non-producer's schema is the tool's own; projection leaves it untouched.
+					if want != has && (entry.SaveAs || !prepopulated) {
+						t.Fatalf("%s %q %+v prepopulated=%t: save_as=%t, want %t", label, name, elig, prepopulated, has, want)
+					}
+				}
 			}
-		})
+		}
 	}
-
-	// Deferred schemas get identical projection.
-	deferred := map[string]map[string]any{
-		"fetch_url": baseSchema(),
-		"command":   baseSchema(),
+	if declared == 0 {
+		t.Fatal("bundled catalog declares no save_as producer")
 	}
-	projected := ProjectDeferredSchemas(deferred, fullElig)
-	if _, ok := projected["fetch_url"]["properties"].(map[string]any)[SaveAsArgName]; !ok {
-		t.Fatalf("deferred fetch_url missing save_as")
-	}
-	if _, ok := projected["command"]["properties"].(map[string]any)[SaveAsArgName]; ok {
-		t.Fatalf("deferred command unexpectedly received save_as")
+	if !HasEffectiveReader([]string{"command"}) || !HasEffectiveReader([]string{"python"}) || HasEffectiveReader([]string{"read", "recall"}) {
+		t.Fatal("effective readers are command and python only")
 	}
 }
 
@@ -142,11 +114,19 @@ func TestServicePreflightFailClosedNilAuthorizerAndDestinationEffect(t *testing.
 	}
 
 	// DestinationEffect includes normalized path in preview, grant, conflict key, and audit.
-	eff, err := BuildDestinationEffect("recall", "@scratch/reports/findings.jsonl")
+	// Every producer's effect names its own tool in the grant identity.
+	for producer := range producers() {
+		eff, err := BuildDestinationEffect(producer, "@scratch/reports/findings.jsonl")
+		testutil.FailErr(t, "BuildDestinationEffect "+producer, err)
+		if eff.GrantIdentity != "save_as:"+producer+":@scratch/reports/findings.jsonl" ||
+			!strings.Contains(eff.ApprovalPreview, producer) || eff.AuditFields["save_as_tool"] != producer {
+			t.Fatalf("%s: unexpected DestinationEffect: %+v", producer, eff)
+		}
+	}
+	eff, err := BuildDestinationEffect("command_output", "@scratch/reports/findings.jsonl")
 	testutil.FailErr(t, "BuildDestinationEffect", err)
 	if eff.NormalizedPath != "@scratch/reports/findings.jsonl" ||
 		eff.BatchConflictKey != "scratch_write:@scratch/reports/findings.jsonl" ||
-		eff.GrantIdentity != "save_as:recall:@scratch/reports/findings.jsonl" ||
 		!strings.Contains(eff.ApprovalPreview, "@scratch/reports/findings.jsonl") ||
 		eff.AuditFields["save_as_normalized"] != "@scratch/reports/findings.jsonl" {
 		t.Fatalf("unexpected DestinationEffect: %+v", eff)

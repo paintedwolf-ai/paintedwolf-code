@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -30,9 +33,9 @@ func TestWorkerPlanPromotesOnlyPermittedResourcesAndActivations(t *testing.T) {
 			},
 		},
 	})
-	metas := []tools.ToolMeta{{Name: "read"}, {Name: "request_tools"}, {Name: "page_open", Deferred: true}, {Name: "page_act", Deferred: true}, {Name: "page_close", Deferred: true}, {Name: "command_stop", Deferred: true}, {Name: "terminal_send", Deferred: true}, {Name: "scan_query", Deferred: true}}
+	metas := []tools.ToolMeta{{Name: "read"}, {Name: "request_tools"}, {Name: "page_open", Deferred: true}, {Name: "page_act", Deferred: true}, {Name: "page_close", Deferred: true}, {Name: "command_output", Deferred: true}, {Name: "terminal_read", Deferred: true}, {Name: "scan_query", Deferred: true}}
 	plan := loop.Context.compileWorkerToolPlan(t.Context(), &api.Session{ID: "worker"}, metas, map[string]bool{"scan_query": true, "git_commit": true})
-	for _, name := range []string{"read", "request_tools", "page_act", "page_close", "command_stop", "terminal_send", "scan_query"} {
+	for _, name := range []string{"read", "request_tools", "page_act", "page_close", "command_output", "terminal_read", "scan_query"} {
 		if !plan.Immediate(name) {
 			t.Fatalf("missing eligible tool %s", name)
 		}
@@ -40,7 +43,7 @@ func TestWorkerPlanPromotesOnlyPermittedResourcesAndActivations(t *testing.T) {
 	if !plan.Deferred("page_open") {
 		t.Fatal("resource promoted its opener")
 	}
-	for _, name := range []string{"git_commit", "workflow_advance", "page_snapshot", "terminal_close"} {
+	for _, name := range []string{"git_commit", "workflow_advance", "page_snapshot", "command_stop"} {
 		if plan.Addressable(name) {
 			t.Fatalf("promoted unavailable tool %s", name)
 		}
@@ -549,7 +552,7 @@ func TestApplySaveAsProjectionGating(t *testing.T) {
 	}
 	makeTurn := func(callableReader, deferredReader bool) TurnTools {
 		metas := []tools.ToolMeta{
-			{Name: "recall", ArgsSchema: makeSchema()},
+			{Name: "command_output", ArgsSchema: makeSchema()},
 			{Name: "fetch_url", ArgsSchema: makeSchema()},
 			{Name: "write", ArgsSchema: makeSchema()},
 		}
@@ -654,7 +657,7 @@ func TestWorkerTurnPlanSaveAsWithheldWhenWritesDenied(t *testing.T) {
 
 	deniedPolicy := stubWorkerPolicy{
 		metas: []tools.ToolMeta{
-			{Name: "recall", ArgsSchema: makeSchema()},
+			{Name: "command_output", ArgsSchema: makeSchema()},
 			{Name: "fetch_url", ArgsSchema: makeSchema()},
 			{Name: "command", ArgsSchema: makeSchema()},
 			{Name: "web_search", Deferred: true, ArgsSchema: makeSchema()},
@@ -666,7 +669,7 @@ func TestWorkerTurnPlanSaveAsWithheldWhenWritesDenied(t *testing.T) {
 	if err != nil {
 		t.Fatalf("coordinatorToolsForTurn (denied writes): %v", err)
 	}
-	if hasSaveAs(turnDenied.Metas, "recall") || hasSaveAs(turnDenied.Metas, "fetch_url") {
+	if hasSaveAs(turnDenied.Metas, "command_output") || hasSaveAs(turnDenied.Metas, "fetch_url") {
 		t.Fatalf("Agent-mode worker with reader but denied writes must NOT project save_as on callable tools")
 	}
 	if props, _ := turnDenied.DeferredSchemas["web_search"]["properties"].(map[string]any); props[scratchexport.SaveAsArgName] != nil {
@@ -698,7 +701,7 @@ func TestWorkerTurnPlanSaveAsWithheldWhenWritesDenied(t *testing.T) {
 
 	writablePolicy := stubWorkerPolicy{
 		metas: []tools.ToolMeta{
-			{Name: "recall", ArgsSchema: makeSchema()},
+			{Name: "command_output", ArgsSchema: makeSchema()},
 			{Name: "fetch_url", ArgsSchema: makeSchema()},
 			{Name: "command", ArgsSchema: makeSchema()},
 			{Name: "write", ArgsSchema: makeSchema()},
@@ -712,7 +715,7 @@ func TestWorkerTurnPlanSaveAsWithheldWhenWritesDenied(t *testing.T) {
 	if err != nil {
 		t.Fatalf("coordinatorToolsForTurn (roundReadOnly): %v", err)
 	}
-	if hasSaveAs(turnRO.Metas, "recall") || hasSaveAs(turnRO.Metas, "fetch_url") {
+	if hasSaveAs(turnRO.Metas, "command_output") || hasSaveAs(turnRO.Metas, "fetch_url") {
 		t.Fatalf("roundReadOnly worker must withhold save_as even when write meta is present")
 	}
 
@@ -720,7 +723,7 @@ func TestWorkerTurnPlanSaveAsWithheldWhenWritesDenied(t *testing.T) {
 	if err != nil {
 		t.Fatalf("coordinatorToolsForTurn (writable): %v", err)
 	}
-	if !hasSaveAs(turnAllowed.Metas, "recall") || !hasSaveAs(turnAllowed.Metas, "fetch_url") {
+	if !hasSaveAs(turnAllowed.Metas, "command_output") || !hasSaveAs(turnAllowed.Metas, "fetch_url") {
 		t.Fatalf("writable Agent-mode worker with callable reader should project save_as")
 	}
 }
@@ -769,7 +772,7 @@ func TestWorkerTurnPlanSaveAsRespectsProfileAuthorityDeferredWriteAndPythonReade
 		AgentType:       "explorer",
 	}
 	baseMetas := []tools.ToolMeta{
-		{Name: "recall", ArgsSchema: makeSchema()},
+		{Name: "command_output", ArgsSchema: makeSchema()},
 		{Name: "python", ArgsSchema: makeSchema()},
 		{Name: "web_search", Deferred: true, ArgsSchema: makeSchema()},
 	}
@@ -786,7 +789,7 @@ func TestWorkerTurnPlanSaveAsRespectsProfileAuthorityDeferredWriteAndPythonReade
 	if err != nil {
 		t.Fatalf("coordinatorToolsForTurn (explore_readonly): %v", err)
 	}
-	if hasSaveAs(turnRO.Metas, "recall") {
+	if hasSaveAs(turnRO.Metas, "command_output") {
 		t.Fatalf("read-only profile must withhold save_as on callable recall even when IsOperationVisible is true")
 	}
 	if props, _ := turnRO.DeferredSchemas["web_search"]["properties"].(map[string]any); props[scratchexport.SaveAsArgName] != nil {
@@ -804,7 +807,7 @@ func TestWorkerTurnPlanSaveAsRespectsProfileAuthorityDeferredWriteAndPythonReade
 	}
 	wrapTurnScratchWriteAuthorizer(roPolicy, workerSess, &staleTC)
 	var rej *toolrejection.ToolReject
-	if _, _, err := tools.PreflightSaveAs(context.Background(), staleTC, "recall", "stale.json"); !errors.As(err, &rej) || rej.Code != "SCRATCH_EXPORT_WRITE_DENIED" {
+	if _, _, err := tools.PreflightSaveAs(context.Background(), staleTC, "command_output", "stale.json"); !errors.As(err, &rej) || rej.Code != "SCRATCH_EXPORT_WRITE_DENIED" {
 		t.Fatalf("stale save_as on explore_readonly err = %v, want SCRATCH_EXPORT_WRITE_DENIED", err)
 	}
 
@@ -819,7 +822,7 @@ func TestWorkerTurnPlanSaveAsRespectsProfileAuthorityDeferredWriteAndPythonReade
 	if err != nil {
 		t.Fatalf("coordinatorToolsForTurn (implement python-only): %v", err)
 	}
-	if !hasSaveAs(turnRW.Metas, "recall") {
+	if !hasSaveAs(turnRW.Metas, "command_output") {
 		t.Fatalf("writable profile with python-only reader should project save_as on recall")
 	}
 	if props, _ := turnRW.DeferredSchemas["web_search"]["properties"].(map[string]any); props[scratchexport.SaveAsArgName] == nil {
@@ -835,7 +838,7 @@ func TestWorkerTurnPlanSaveAsRespectsProfileAuthorityDeferredWriteAndPythonReade
 	if err != nil {
 		t.Fatalf("coordinatorToolsForTurn (unsupported policy): %v", err)
 	}
-	if hasSaveAs(turnUnresolved.Metas, "recall") {
+	if hasSaveAs(turnUnresolved.Metas, "command_output") {
 		t.Fatalf("unsupported policy without ScratchWriteAuthority must fail closed")
 	}
 	for _, tcCase := range []struct {
@@ -858,7 +861,7 @@ func TestWorkerTurnPlanSaveAsRespectsProfileAuthorityDeferredWriteAndPythonReade
 			}
 			wrapTurnScratchWriteAuthorizer(tcCase.pol, workerSess, &tcFailClosed)
 			var failRej *toolrejection.ToolReject
-			if _, _, err := tools.PreflightSaveAs(context.Background(), tcFailClosed, "recall", "fail.json"); !errors.As(err, &failRej) || failRej.Code != "SCRATCH_EXPORT_WRITE_DENIED" {
+			if _, _, err := tools.PreflightSaveAs(context.Background(), tcFailClosed, "command_output", "fail.json"); !errors.As(err, &failRej) || failRej.Code != "SCRATCH_EXPORT_WRITE_DENIED" {
 				t.Fatalf("%s err = %v, want SCRATCH_EXPORT_WRITE_DENIED", tcCase.name, err)
 			}
 		})
@@ -877,35 +880,53 @@ func (s stubUnsupportedWorkerPolicy) EvaluateInvoke(_ context.Context, _ *api.Se
 	return nil
 }
 
+// surfaceRecordingLister answers scratch-write admission only for one surface
+// and records every surface the policy engine asked about.
+type surfaceRecordingLister struct {
+	allow string
+	asked *[]string
+}
+
+func (l surfaceRecordingLister) List(context.Context, platform.ToolFilter) ([]tools.ToolMeta, error) {
+	return []tools.ToolMeta{{Name: "write"}}, nil
+}
+
+func (l surfaceRecordingLister) ProfileScratchWriteAllowed(_ context.Context, filter platform.ToolFilter) bool {
+	*l.asked = append(*l.asked, filter.SurfaceID)
+	return filter.SurfaceID == l.allow
+}
+
+// The wrapped authorizer judges every write by the turn's captured surface,
+// replacing whatever surface the calling context carries, for every catalog
+// surface and for a turn without one.
 func TestWrapTurnScratchWriteAuthorizerPreservesCoordinatorSurface(t *testing.T) {
-	coordSess := &api.Session{ID: "coord-surface-preserve", Mode: api.SessionModeAgent}
-	pol := stubScratchWritePolicy{
-		stubWorkerPolicy: stubWorkerPolicy{writeVisible: true},
-		allowProfile:     map[string]bool{"coordinator": true},
-	}
-	var observedSurface string
-	tctx := tools.ToolContext{
-		Turn: tools.InvocationTurn{TurnSurfaceID: "implement_investigate"},
-		Host: tools.InvocationHost{
-			AuthorizeScratchWrite: func(authCtx context.Context, _ scratchexport.Destination) error {
-				// Verify prevAuth receives the captured surface via checkCtx.
-				if !toolpolicy.IsScratchWriteAllowed(authCtx, pol, coordSess, "coordinator") {
-					return scratchexport.ErrWriteNotAuthorized
-				}
-				observedSurface = "preserved"
-				return nil
-			},
-		},
-	}
-	wrapTurnScratchWriteAuthorizer(pol, coordSess, &tctx)
+	cat, err := surfacecatalog.Load()
+	testutil.FailErr(t, "surfacecatalog.Load", err)
 	dest, err := scratchexport.NormalizeDestination("coord.json")
-	if err != nil {
-		t.Fatalf("NormalizeDestination: %v", err)
-	}
-	if err := tctx.Host.AuthorizeScratchWrite(context.Background(), dest); err != nil {
-		t.Fatalf("AuthorizeScratchWrite with captured surface: %v", err)
-	}
-	if observedSurface != "preserved" {
-		t.Fatalf("expected prevAuth to run with preserved surface context")
+	testutil.FailErr(t, "NormalizeDestination", err)
+	coordSess := &api.Session{ID: "coord-surface-preserve", Mode: api.SessionModeAgent}
+	const ambient = "ambient_surface_from_caller"
+	for _, turnSurface := range append(cat.SurfaceIDs(), "") {
+		for _, allowed := range []string{turnSurface, ambient} {
+			var asked []string
+			pol := toolpolicy.NewEngine(toolpolicy.EngineDeps{ToolLister: surfaceRecordingLister{allow: allowed, asked: &asked}})
+			prevCalls := 0
+			tctx := tools.ToolContext{
+				Turn: tools.InvocationTurn{TurnSurfaceID: turnSurface},
+				Host: tools.InvocationHost{AuthorizeScratchWrite: func(context.Context, scratchexport.Destination) error {
+					prevCalls++
+					return nil
+				}},
+			}
+			wrapTurnScratchWriteAuthorizer(pol, coordSess, &tctx)
+			err := tctx.Host.AuthorizeScratchWrite(toolpolicy.WithCoordinatorSurface(t.Context(), ambient), dest)
+			if len(asked) == 0 || slices.ContainsFunc(asked, func(s string) bool { return s != turnSurface }) {
+				t.Fatalf("turn %q: policy asked about surfaces %q", turnSurface, asked)
+			}
+			wantAllowed := allowed == turnSurface
+			if (err == nil) != wantAllowed || (prevCalls == 1) != wantAllowed {
+				t.Fatalf("turn %q, policy allows %q: err=%v prevCalls=%d", turnSurface, allowed, err, prevCalls)
+			}
+		}
 	}
 }

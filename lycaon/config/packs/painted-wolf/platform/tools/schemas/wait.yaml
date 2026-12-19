@@ -1,6 +1,6 @@
 tags: [process, sync]
 description: >-
-  Park without a worker slot. Omit conditions for a timer; use until_complete to avoid periodic wakes.
+  Park without a worker slot. No conditions means a timer; until_complete avoids periodic wakes.
 schema:
   type: object
   properties:
@@ -10,15 +10,15 @@ schema:
       maximum: 1800000
       default: 60000
       description: >-
-        Ends this call and leaves watches live. Defaults to 60000, or 1800000 with until_complete.
+        Watches stay live. Default 1800000 with until_complete.
     until_complete:
       type: boolean
       description: >-
-        Wait for exact process_done or watch_match handles to settle. Sandbox refusal wakes with
+        Wait until exact process_done or watch_match handles settle. Sandbox refusal wakes with
         refused while the job runs. User input and cancellation can interrupt.
     resume:
       type: boolean
-      description: "Reuse prior conditions and deadline mode; explicit fields override."
+      description: "Reuse prior conditions and deadline mode; given fields override."
     reason:
       type: string
       maxLength: 240
@@ -36,33 +36,32 @@ schema:
           kind:
             type: string
             enum: [next_worker_done, all_workers_idle, overlay_promote_pending, scan_done, process_done, output_idle, watch_match, http_ready, port_ready]
-            description: "Event or readiness probe."
+            description: "Wake event."
           handles:
             type: array
             maxItems: 8
             uniqueItems: true
             items: {type: string, minLength: 1}
             description: >-
-              process_done command handles, output_idle (exactly 1 job or PTY handle), watch_match
-              watch handles, or next_worker_done worker names. Omit for any where allowed.
+              process_done command handles, output_idle one job or PTY handle, watch_match watch
+              handles, next_worker_done workers. Omit for any where allowed.
           idle_ms:
             type: integer
             minimum: 1
             maximum: 30000
-            description: "output_idle only; monotonic quiet window in milliseconds (1–30000)."
-          url: {type: string, description: http_ready only; required absolute HTTP(S) health URL.}
-          method: {type: string, enum: [GET, HEAD], default: GET, description: http_ready only; probe method.}
-          status_min: {type: integer, minimum: 100, maximum: 599, default: 200, description: http_ready only; lowest satisfying status.}
-          status_max: {type: integer, minimum: 100, maximum: 599, default: 399, description: http_ready only; highest satisfying status.}
-          host: {type: string, default: localhost, description: port_ready only; loopback hostname or IP.}
-          port: {type: integer, minimum: 1, maximum: 65535, description: port_ready or optional explicit port for http_ready.}
+            description: "output_idle only; wake this many ms after last output."
+          url: {type: string, description: http_ready only; required HTTP(S) URL.}
+          method: {type: string, enum: [GET, HEAD], default: GET, description: http_ready only.}
+          status_min: {type: integer, minimum: 100, maximum: 599, default: 200, description: http_ready only; min OK status.}
+          status_max: {type: integer, minimum: 100, maximum: 599, default: 399, description: http_ready only; max OK status.}
+          host: {type: string, default: localhost, description: port_ready only; loopback host or IP.}
+          port: {type: integer, minimum: 1, maximum: 65535, description: port_ready; optional for http_ready.}
         required: [kind]
         additionalProperties: false
     capability_request:
       description: "Exact ports for loopback probes only."
       properties:
         loopback_connect:
-          description: "Loopback probe access."
-          properties: {ports: {description: Loopback TCP ports the readiness probe may connect to.}}
+          properties: {ports: {description: Ports the probe may connect to.}}
       required: [loopback_connect]
   additionalProperties: false

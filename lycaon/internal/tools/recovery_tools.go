@@ -116,7 +116,7 @@ func mintableSurfaceSnapshotHandles(request toolreach.Request) []string {
 	if request.Status("command") == toolreach.Callable && request.Known() && request.ProgramMode("external", "dispatch") {
 		handles = append(handles, "tui#")
 	}
-	if request.Status("terminal_open") == toolreach.Callable || request.Status("terminal_snapshot") == toolreach.Callable {
+	if request.Status("terminal_open") == toolreach.Callable || request.Status("terminal_read") == toolreach.Callable || request.Status("terminal_snapshot") == toolreach.Callable {
 		handles = append(handles, "terminal_session#")
 	}
 	return handles

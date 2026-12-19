@@ -25,19 +25,6 @@ func (m *Host) SetInvocationRecorder(recorder invocation.Recorder) {
 	}
 }
 
-// SetInvocationOutcomes wires the private durable screened-outcome store for
-// applicable output-reader invocations and scoped recovery.
-func (m *Host) SetInvocationOutcomes(store *invocation.OutcomeStore) {
-	m.Coordinator.Tools.InvocationOutcomes = store
-	m.Stops.Recovery.SetOutcomeStore(store)
-}
-
-// SetInvocationOutcomeAuthorizer wires current-authority verification for
-// scoped recovery of private invocation outcomes.
-func (m *Host) SetInvocationOutcomeAuthorizer(auth invocation.OutcomeAuthorizer) {
-	m.Stops.Recovery.SetOutcomeAuthorizer(auth)
-}
-
 // SetDoomLoopGuard wires identical tool-call repetition blocking.
 func (m *Host) SetDoomLoopGuard(g loopguard.DoomLoopGuard) {
 	m.Coordinator.Nudging.DoomLoop = g

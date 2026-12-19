@@ -113,6 +113,12 @@ tools:
     # Visible for the await window and while a yielded/background handle is live.
     visibility: long_running
     activity: {headline: "running commands", salience: primary, role: command}
+  command_output:
+    label: "Read command output"
+    title_keys: []
+    running_label: "Reading output…"
+    activity: {headline: "running commands", salience: primary, role: command}
+    title_fallback: "Output from a command"
   command_stop:
     label: "Stop command"
     title_keys: []
@@ -458,6 +464,12 @@ tools:
     title_keys: [command, cwd]
     running_label: "Opening terminal…"
     activity: {headline: "running commands", salience: primary, role: command}
+  terminal_read:
+    label: "Terminal session"
+    title_keys: []
+    running_label: "Reading terminal…"
+    activity: {headline: "running commands", salience: primary, role: command}
+    title_fallback: "Terminal session"
   terminal_send:
     label: "Terminal session"
     title_keys: []

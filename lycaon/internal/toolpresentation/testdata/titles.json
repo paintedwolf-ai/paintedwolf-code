@@ -1,5 +1,13 @@
 [
   {
+    "tool": "command_output",
+    "args": {
+      "handle": "7441efdd-29d7-4cd9-899e-3c542d62d8ba",
+      "cursor": 0
+    },
+    "title": "Output from a command"
+  },
+  {
     "tool": "command_stop",
     "args": {
       "handle": "id"

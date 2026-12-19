@@ -27,6 +27,7 @@ native:
   terminal:
     - terminal_open
     - terminal_send
+    - terminal_read
     - terminal_snapshot
     - terminal_close
   processes:
@@ -57,6 +58,7 @@ multi_root:
     - verify
     - terminal_open
   none:
+    - command_output
     - command_stop
     - held_result
     - held_stop
@@ -114,6 +116,7 @@ multi_root:
     - page_snapshot
     - page_close
     - terminal_send
+    - terminal_read
     - terminal_snapshot
     - terminal_close
   discovery:
@@ -246,12 +249,14 @@ families:
     - web_search
     - fetch_url
   command_job:
+    - command_output
     - command_stop
   held_call:
     - held_result
     - held_stop
   terminal:
     - terminal_send
+    - terminal_read
     - terminal_snapshot
     - terminal_close
   page:
@@ -263,6 +268,7 @@ families:
 
 resource_implied:
   command_jobs:
+    - command_output
     - command_stop
     - wait
   held_calls:
@@ -274,6 +280,7 @@ resource_implied:
     - wait
   terminals:
     - terminal_send
+    - terminal_read
     - terminal_snapshot
     - terminal_close
   pages:
@@ -405,6 +412,7 @@ approval_reversibility:
   task: recoverable
   terminal_close: recoverable
   terminal_open: recoverable
+  terminal_read: recoverable
   terminal_send: recoverable
   terminal_snapshot: recoverable
   update_progress: reversible
@@ -477,6 +485,7 @@ owner:
   task: workers
   terminal_close: terminals
   terminal_open: terminals
+  terminal_read: terminals
   terminal_send: terminals
   terminal_snapshot: terminals
   update_progress: progress
@@ -549,6 +558,7 @@ batch_policy:
   task: serial
   terminal_close: serial
   terminal_open: serial
+  terminal_read: serial
   terminal_send: serial
   terminal_snapshot: serial
   update_progress: serial
@@ -641,6 +651,7 @@ lifecycle:
   task: durable_job
   terminal_close: ephemeral_control
   terminal_open: effect_attempt
+  terminal_read: ephemeral_control
   terminal_send: ephemeral_control
   terminal_snapshot: ephemeral_control
   update_progress: db_transaction
@@ -665,6 +676,7 @@ ask_allowed:
   - answer_decision
   - ask_user
   - command
+  - command_output
   - command_stop
   - complete_leg
   - fanout_plan

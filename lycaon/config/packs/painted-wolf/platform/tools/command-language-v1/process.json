@@ -1013,7 +1013,7 @@
           }
         }
       },
-      "notes": "Program streams are not a terminal, so nothing is written to nohup.out; stdout and stderr stay the program's streams and nohup COMMAND & is an ordinary session job read with recall(record={view:\"job.output\",...}). A redirect to nohup.out on the statement is refused.",
+      "notes": "Program streams are not a terminal, so nothing is written to nohup.out; stdout and stderr stay the program's streams and nohup COMMAND & is an ordinary session job read with command_output. A redirect to nohup.out on the statement is refused.",
       "reuse": {
         "implementation": "lycaon/internal/tools/native/command/program_prefixes.go",
         "tests": [

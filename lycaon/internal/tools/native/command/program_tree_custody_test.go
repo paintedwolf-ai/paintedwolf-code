@@ -77,6 +77,11 @@ func TestContentFlowCarriesTheStoresCustody(t *testing.T) {
 
 func TestScratchExportReadbackCustodyCopyMutationAndOpaque(t *testing.T) {
 	ctx := t.Context()
+	// The mixed-custody export comes from a catalog save_as producer.
+	const mixedProducer = "command_output"
+	if !scratchexport.ToolSupportsSaveAs(mixedProducer) {
+		t.Fatalf("%s is not a save_as producer", mixedProducer)
+	}
 	projRoot := t.TempDir()
 	scratchDir := t.TempDir()
 	metaDir := t.TempDir()
@@ -114,7 +119,7 @@ func TestScratchExportReadbackCustodyCopyMutationAndOpaque(t *testing.T) {
 		Origin: scratchexport.OriginInput{
 			Custody:           scratchexport.CustodyMixed,
 			ExternalUntrusted: true,
-			SourceTool:        "recall",
+			SourceTool:        mixedProducer,
 			ExactMappingValid: false,
 		},
 		AuthorizeWrite: func(context.Context, scratchexport.Destination) error { return nil },
@@ -152,7 +157,7 @@ func TestScratchExportReadbackCustodyCopyMutationAndOpaque(t *testing.T) {
 	mixTracker := mixRun.beginOpTracker()
 	mixRun.observeProvenanceFileRead(withOpTracker(ctx, mixTracker), "", filepath.Join(scratchDir, "mixed.json"))
 	mixRun.finishOpTracker(ctx, mixTracker, outputStreamClass{topLevel: true}, true, outputStreamClass{}, false)
-	if !mixRun.provenance.directExternalOutput || !slices.Contains(mixRun.provenance.externalURLs, "scratch-export:recall:mixed") {
+	if !mixRun.provenance.directExternalOutput || !slices.Contains(mixRun.provenance.externalURLs, "scratch-export:"+mixedProducer+":mixed") {
 		t.Fatalf("mixed scratch readback lost untrusted classification: direct=%v urls=%v", mixRun.provenance.directExternalOutput, mixRun.provenance.externalURLs)
 	}
 

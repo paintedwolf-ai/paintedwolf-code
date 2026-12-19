@@ -39,6 +39,7 @@ tools:
   web_search: sticky
   fetch_url: sticky
   command: sticky
+  command_output: true
   command_stop: true
   held_result: true
   held_stop: true
@@ -60,5 +61,3 @@ deny_tools:
 read_scope: coordinator_product_read
 write_scope: coordinator_orchestration
 wait_conditions: [next_worker_done, all_workers_idle, overlay_promote_pending, scan_done, process_done, http_ready, port_ready]
-recall_views:
-  - job.output

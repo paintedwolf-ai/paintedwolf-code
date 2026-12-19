@@ -48,8 +48,7 @@ func (m *Manager) VerifyAndRepairView(ctx context.Context, sessionID, outputDir,
 			return err
 		}
 		if !found {
-			// Active live files not yet finalized live only in @output until exit.
-			return nil
+			return ErrOutputViewNotFound
 		}
 		unlock := m.lockView(sessionID, relPath)
 		defer unlock()

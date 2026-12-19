@@ -64,7 +64,6 @@ type commandJobMetadata struct {
 	OutputCursor    int64           `json:"output_cursor"`
 	OutputPath      string          `json:"output_path,omitempty"`
 	ShellOutputPath string          `json:"shell_output_path,omitempty"`
-	NextRequest     json.RawMessage `json:"next_request,omitempty"`
 	WatchHandle     string          `json:"watch_handle,omitempty"`
 	WaitCondition   json.RawMessage `json:"wait_condition,omitempty"`
 }

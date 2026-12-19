@@ -192,7 +192,7 @@ func runCT02CoordinatorDisclosureNarrowed(t *testing.T) {
 			ToolCalls: []llm.MockToolCall{{
 				ID:   "ct02-req-resource-only",
 				Name: "request_tools",
-				Args: map[string]any{"need": "command_stop"},
+				Args: map[string]any{"need": "command_output"},
 			}},
 			FollowUpText: "Narrowed disclosure checked.",
 		}},
@@ -261,12 +261,12 @@ func runCT02CoordinatorResourcePromotion(t *testing.T) {
 		if len(reqs) < 2 {
 			t.Fatalf("expected 2 requests, got %d", len(reqs))
 		}
-		if slices.Contains(ct02OfferedNames(reqs[0]), "command_stop") || slices.Contains(ct02OfferedNames(reqs[0]), "command_output") {
-			t.Fatal("turn 0 offered command_stop or retired command_output before any job existed")
+		if slices.Contains(ct02OfferedNames(reqs[0]), "command_output") {
+			t.Fatal("turn 0 offered command_output before any job existed")
 		}
 		turn1 := ct02OfferedNames(reqs[1])
-		if !slices.Contains(turn1, "command_stop") || slices.Contains(turn1, "command_output") {
-			t.Fatalf("expected command_stop promoted (and retired command_output absent) after job, got %v", turn1)
+		if !slices.Contains(turn1, "command_output") || !slices.Contains(turn1, "command_stop") {
+			t.Fatalf("expected command_output/command_stop promoted after job, got %v", turn1)
 		}
 	})
 
@@ -776,8 +776,8 @@ func runCT02A3RetainedJobAndPTY(t *testing.T) {
 			t.Fatal("expected model request after retained job")
 		}
 		last := ct02OfferedNames(reqs[len(reqs)-1])
-		if !slices.Contains(last, "command_stop") || slices.Contains(last, "command_output") {
-			t.Fatalf("retained job handle must keep command_stop promoted and retired command_output absent: %v", last)
+		if !slices.Contains(last, "command_output") || !slices.Contains(last, "command_stop") {
+			t.Fatalf("retained job handle did not keep command_output/command_stop promoted: %v", last)
 		}
 	})
 
@@ -810,13 +810,10 @@ func runCT02A3RetainedJobAndPTY(t *testing.T) {
 			t.Fatal("expected model request after retained PTY")
 		}
 		last := ct02OfferedNames(reqs[len(reqs)-1])
-		for _, want := range []string{"terminal_send", "terminal_snapshot", "terminal_close"} {
+		for _, want := range []string{"terminal_send", "terminal_read", "terminal_snapshot", "terminal_close"} {
 			if !slices.Contains(last, want) {
 				t.Fatalf("retained PTY handle did not keep %q promoted (offered=%v)", want, last)
 			}
-		}
-		if slices.Contains(last, "terminal_read") {
-			t.Fatalf("retired terminal_read unexpectedly offered on retained PTY (offered=%v)", last)
 		}
 	})
 
@@ -909,8 +906,8 @@ func runCT02A3RestoredSession(t *testing.T) {
 			t.Fatal("expected request before restart")
 		}
 		beforeOffered := ct02OfferedNames(reqs1[len(reqs1)-1])
-		if !slices.Contains(beforeOffered, "command_stop") || slices.Contains(beforeOffered, "command_output") {
-			t.Fatalf("expected retained handle to promote command_stop (and omit retired command_output) before restart: %v", beforeOffered)
+		if !slices.Contains(beforeOffered, "command_output") || !slices.Contains(beforeOffered, "command_stop") {
+			t.Fatalf("expected retained handle to promote command_output/command_stop before restart: %v", beforeOffered)
 		}
 	})
 

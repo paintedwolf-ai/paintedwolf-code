@@ -13,12 +13,10 @@ import (
 	"github.com/lycaon/lycaon/internal/search"
 )
 
-// decorateWithOptions adds attribution, currency, and bodies. When fullBodies
-// is true (for save_as exports), it attaches complete retained bodies for all
-// matching hits, bypassing BodyInlineMaxHits and BodyMaxLines inline caps.
-func (s *Service) decorateWithOptions(ctx context.Context, caller Caller, scope Scope, hits []search.Hit, fullBodies bool) ([]Hit, []string) {
+// decorate adds attribution, currency, and — on narrow answers — bodies.
+func (s *Service) decorate(ctx context.Context, caller Caller, scope Scope, hits []search.Hit) ([]Hit, []string) {
 	out := make([]Hit, 0, len(hits))
-	inline := fullBodies || distinctObservationCount(hits) <= BodyInlineMaxHits
+	inline := distinctObservationCount(hits) <= BodyInlineMaxHits
 	var issues []string
 	for _, h := range hits {
 		out = append(out, Hit{
@@ -54,7 +52,7 @@ func (s *Service) decorateWithOptions(ctx context.Context, caller Caller, scope 
 	}
 	s.enrichFromEvidenceRecords(ctx, out)
 	if inline {
-		issues = append(issues, s.attachBodies(ctx, hits, out, fullBodies)...)
+		issues = append(issues, s.attachBodies(ctx, hits, out)...)
 	}
 	s.attachSourceContexts(ctx, hits, out)
 	for i := range out {
@@ -67,7 +65,7 @@ func (s *Service) decorateWithOptions(ctx context.Context, caller Caller, scope 
 }
 
 // attachBodies reads bodies from evidence_records once per distinct observation.
-func (s *Service) attachBodies(ctx context.Context, sources []search.Hit, hits []Hit, fullBodies bool) []string {
+func (s *Service) attachBodies(ctx context.Context, sources []search.Hit, hits []Hit) []string {
 	primaryIdx := make(map[string]int, len(hits))
 	for i := range hits {
 		handle := strings.TrimSpace(hits[i].Handle)
@@ -115,7 +113,7 @@ func (s *Service) attachBodies(ctx context.Context, sources []search.Hit, hits [
 			issues = append(issues, fmt.Sprintf("%s: decode recorded body: %v", handle, err))
 			continue
 		}
-		if !fullBodies && len(body) > BodyMaxLines {
+		if len(body) > BodyMaxLines {
 			body = body[:BodyMaxLines]
 			hits[i].BodyTruncated = true
 		}
@@ -173,59 +171,4 @@ func clampChars(s string, max int) string {
 		return s
 	}
 	return runeclamp.Clamp(s, max)
-}
-
-// BoundResultForInline derives the ordinary bounded inline recall view from an
-// already-computed ExportMode result without issuing another store query or
-// broadening inline exposure. Used when a late save_as publication fails so the
-// fallback preserves ordinary inline caps and attribution.
-func BoundResultForInline(res *Result, explicitLimit int) *Result {
-	if res == nil {
-		return nil
-	}
-	bounded := *res
-	if len(res.Hits) == 0 {
-		return &bounded
-	}
-	limit := DefaultLimit
-	if explicitLimit > 0 {
-		limit = explicitLimit
-	}
-	if limit > MaxLimit {
-		limit = MaxLimit
-	}
-	hits := res.Hits
-	if len(hits) > limit {
-		hits = hits[:limit]
-		bounded.Truncated = true
-	}
-	// Count distinct observations on the bounded slice to apply BodyInlineMaxHits.
-	seen := make(map[string]struct{}, len(hits))
-	for _, h := range hits {
-		key := strings.TrimSpace(h.SessionID) + "\x00" + strings.TrimSpace(h.Handle)
-		if key == "\x00" {
-			key = h.HitID
-		}
-		seen[key] = struct{}{}
-	}
-	allowBodies := len(seen) <= BodyInlineMaxHits
-
-	outHits := make([]Hit, len(hits))
-	for i, h := range hits {
-		if !allowBodies {
-			if len(h.Body) > 0 && strings.TrimSpace(h.Snippet) == "" {
-				h.Snippet = clampChars(strings.Join(h.Body, "\n"), SnippetMaxChars)
-			}
-			h.Body = nil
-			h.BodyTruncated = false
-		} else if len(h.Body) > BodyMaxLines {
-			h.Body = append([]string(nil), h.Body[:BodyMaxLines]...)
-			h.BodyTruncated = true
-		} else if len(h.Body) > 0 {
-			h.Body = append([]string(nil), h.Body...)
-		}
-		outHits[i] = h
-	}
-	bounded.Hits = outHits
-	return &bounded
 }

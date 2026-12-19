@@ -64,8 +64,6 @@ func (b *serveBuilder) wireRuntimeServices() error {
 	wireProcessOutputWatchProducer(b, b.watchStore())
 	b.sessions.Manager.SetHeldCalls(b.interactions.Calls)
 	b.sessions.Manager.SetPageRegistry(b.interactions.Pages)
-	b.interactions.Outcomes = b.sessions.Outcomes
-	b.interactions.OutcomeAuth = b.sessions.OutcomeAuth
 	if err := b.interactions.RegisterTools(b.execution.Host.Registry, b.boards.BrowserPool, b.boards.Progress); err != nil {
 		return err
 	}

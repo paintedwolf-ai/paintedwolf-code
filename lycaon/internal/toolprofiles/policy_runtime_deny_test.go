@@ -2,14 +2,12 @@ package toolprofiles_test
 
 import (
 	"context"
-	"fmt"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
 )
 
 func TestProfilePolicyEngineRuntimeDenyWebSearch(t *testing.T) {

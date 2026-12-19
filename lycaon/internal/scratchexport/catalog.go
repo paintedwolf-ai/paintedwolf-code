@@ -6,55 +6,34 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
+
+	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 // SaveAsArgName is the single optional tool property name for saving results to scratch.
 const SaveAsArgName = "save_as"
 
-// ProducerSpec declares the format, selector path, and default custody for one
-// save_as-capable tool or recall record view.
-type ProducerSpec struct {
-	Name              string
-	DefaultFormat     Format
-	DedicatedSelector bool
-	DefaultCustody    CustodyClass
-}
+// producers is the set of save_as producers the bundled tool catalog declares.
+// A bundled catalog that does not load offers no save_as; it fails boot elsewhere.
+var producers = sync.OnceValue(func() map[string]bool {
+	schemas, err := toolschema.LoadBundled()
+	if err != nil {
+		return nil
+	}
+	out := map[string]bool{}
+	for name, entry := range schemas.Tools {
+		if entry.SaveAs {
+			out[name] = true
+		}
+	}
+	return out
+})
 
-// eligibleTools is the complete table of top-level tools that may project save_as.
-var eligibleTools = map[string]ProducerSpec{
-	"recall":            {Name: "recall", DefaultFormat: FormatJSON, DedicatedSelector: true, DefaultCustody: CustodyMixed},
-	"fetch_url":         {Name: "fetch_url", DefaultFormat: FormatText, DedicatedSelector: true, DefaultCustody: CustodyExternal},
-	"web_search":        {Name: "web_search", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyExternal},
-	"terminal_snapshot": {Name: "terminal_snapshot", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyMixed},
-	"page_snapshot":     {Name: "page_snapshot", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyExternal},
-	"verify":            {Name: "verify", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyMixed},
-}
-
-// recordViewSpecs declares producer semantics for recall.record views.
-var recordViewSpecs = map[string]ProducerSpec{
-	"scan.findings":   {Name: "scan.findings", DefaultFormat: FormatJSONL, DedicatedSelector: true, DefaultCustody: CustodyLocal},
-	"scan.list":       {Name: "scan.list", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
-	"scan.summary":    {Name: "scan.summary", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
-	"scan.compare":    {Name: "scan.compare", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
-	"source.history":  {Name: "source.history", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
-	"worker.history":  {Name: "worker.history", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
-	"shared.findings": {Name: "shared.findings", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
-	"workflow.review": {Name: "workflow.review", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
-	"held.call":       {Name: "held.call", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
-	"job.output":      {Name: "job.output", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
-	"terminal.output": {Name: "terminal.output", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
-}
-
-// ToolSupportsSaveAs reports whether toolName belongs to the save_as family.
-func ToolSupportsSaveAs(toolName string) (ProducerSpec, bool) {
-	spec, ok := eligibleTools[strings.TrimSpace(toolName)]
-	return spec, ok
-}
-
-// RecordViewSpec returns the producer specification for a recall.record view.
-func RecordViewSpec(view string) (ProducerSpec, bool) {
-	spec, ok := recordViewSpecs[strings.TrimSpace(view)]
-	return spec, ok
+// ToolSupportsSaveAs reports whether the tool catalog declares toolName a
+// save_as producer.
+func ToolSupportsSaveAs(toolName string) bool {
+	return producers()[strings.TrimSpace(toolName)]
 }
 
 // ProjectionEligibility captures the turn-level capabilities required before
@@ -76,8 +55,7 @@ func (e ProjectionEligibility) Allowed(toolName string) bool {
 	if !e.SessionScratchAccessible || !e.HasReader || !e.CanWriteScratch {
 		return false
 	}
-	_, ok := ToolSupportsSaveAs(toolName)
-	return ok
+	return ToolSupportsSaveAs(toolName)
 }
 
 // SaveAsPropertySchema returns a fresh copy of the canonical JSON Schema
@@ -97,7 +75,7 @@ func ProjectSchema(toolName string, schema map[string]any, elig ProjectionEligib
 	if schema == nil {
 		return nil
 	}
-	if _, eligible := ToolSupportsSaveAs(toolName); !eligible {
+	if !ToolSupportsSaveAs(toolName) {
 		return schema
 	}
 	props, ok := schema["properties"].(map[string]any)

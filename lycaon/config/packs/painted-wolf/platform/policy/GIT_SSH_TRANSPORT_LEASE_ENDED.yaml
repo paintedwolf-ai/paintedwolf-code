@@ -6,7 +6,7 @@ selector:
   tools:
     - command
     - verify
-    - recall
+    - command_output
 requires_facts: [paintedwolf.confine_applied, paintedwolf.git_transport_cause, paintedwolf.git_transport_command, paintedwolf.git_transport_destination, paintedwolf.git_transport_exit_code]
 when: >-
   paintedwolf.confine_applied && paintedwolf.git_transport_cause == "lease_ended"
@@ -30,7 +30,7 @@ x-paintedwolf-scenarios:
       git_transport_exit_code: 128
   - id: lease_ended_output
     vars:
-      tool: recall
+      tool: command_output
       confine_applied: true
       git_transport_cause: lease_ended
       git_transport_command: git fetch --all

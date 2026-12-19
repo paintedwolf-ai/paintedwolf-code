@@ -1351,12 +1351,6 @@
       "emit": "guard:coordinator_investigate",
       "summary": "Investigate cited {{ paintedwolf.offender_count }} URL(s) absent from the coordinator and worker evidence available to this report."
     },
-    "INVOCATION_OUTCOME_UNAVAILABLE": {
-      "branch_instruction": "Report the unavailable outcome without assuming absence or re-running the call",
-      "category": "recoverable",
-      "emit": "guard:recall",
-      "summary": "The host could not retrieve the persisted outcome for this held call."
-    },
     "INVOCATION_SETTLEMENT_REFUSED": {
       "branch_instruction": "Continue with the task from the observed state. Do not repeat the call only to recover its withheld result.",
       "category": "recoverable",

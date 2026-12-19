@@ -29,7 +29,7 @@ func TestPreparationProjectsCallableToolsFromTheLivePlan(t *testing.T) {
 	live := false
 	procedureProfile := ""
 	loop := NewPromptLoopForTest(PromptLoopDeps{Context: ContextDeps{
-		Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "command_stop", Deferred: true}}},
+		Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "command_output", Deferred: true}}},
 		LiveResources: func(context.Context, string) toolcontract.ResourcePresence {
 			return toolcontract.ResourcePresence{CommandJobs: live}
 		},
@@ -54,7 +54,7 @@ func TestPreparationProjectsCallableToolsFromTheLivePlan(t *testing.T) {
 			t.Fatal("preparation omitted the callable tools' standing procedures")
 		}
 		actual, _ := mustCoordinatorToolsForTurn(t, loop, sess, frame)
-		if !reflect.DeepEqual(projected, actual) || containsMeta(projected, "command_stop") != active {
+		if !reflect.DeepEqual(projected, actual) || containsMeta(projected, "command_output") != active {
 			t.Fatalf("projected schemas differ from live plan: projected=%v actual=%v active=%v", namesOf(projected), namesOf(actual), active)
 		}
 	}

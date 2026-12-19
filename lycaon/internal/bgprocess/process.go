@@ -28,16 +28,14 @@ const (
 
 // Process is one running or completed background pipeline or pty handle.
 type Process struct {
-	Handle          string
-	SessionID       string
-	ProjectID       string
-	RootSessionID   string
-	programID       string
-	parentReceiptID string
-	Stages          []hostcmd.StageResult
-	kind            string
-	mode            JobMode
-	running         bool
+	Handle        string
+	SessionID     string
+	ProjectID     string
+	RootSessionID string
+	Stages        []hostcmd.StageResult
+	kind          string
+	mode          JobMode
+	running       bool
 	// silent jobs count only against the awaited concurrency ceiling.
 	silent    bool
 	continued bool // The foreground program handed execution to a job.

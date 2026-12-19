@@ -1,5 +1,6 @@
 tags: [web, research]
 description: Search the web by time window. The host selects Direct search or custom providers from Settings → Web research.
+save_as: true
 schema:
   type: object
   properties:

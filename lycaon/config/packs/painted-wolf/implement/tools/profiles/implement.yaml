@@ -40,8 +40,10 @@ tools:
   page_close: true
   terminal_open: sticky
   terminal_send: true
+  terminal_read: true
   terminal_snapshot: true
   terminal_close: sticky
+  command_output: sticky
   command_stop: sticky
   held_result: true
   held_stop: true

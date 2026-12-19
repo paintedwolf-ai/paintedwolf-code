@@ -5,10 +5,10 @@ on: tool.rejected
 selector:
   tools:
     - terminal_send
-    - recall
+    - terminal_read
     - terminal_snapshot
     - terminal_close
-requires_facts: [paintedwolf.can_recall, paintedwolf.id, paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.terminal_not_pty]
+requires_facts: [paintedwolf.id, paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.terminal_not_pty]
 when: paintedwolf.rejection_code == "TERMINAL_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable

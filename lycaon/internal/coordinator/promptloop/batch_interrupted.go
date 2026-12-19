@@ -2,12 +2,10 @@ package promptloop
 
 import (
 	"context"
-	"encoding/json"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
-	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -71,12 +69,6 @@ func (l *toolBatch) settleToolResult(
 	toolMsg api.Message,
 	run toolInvocation,
 ) (toolInvocation, error) {
-	if run.replayed {
-		if run.releaseInflight != nil {
-			run.releaseInflight(nil, run.receipt, nil)
-		}
-		return run, nil
-	}
 	status := api.InvocationStatusCompleted
 	evidenceKind := string(run.contract.Evidence())
 	if run.hostAnswered {
@@ -109,171 +101,7 @@ func (l *toolBatch) settleToolResult(
 	if source := run.captures.sourceRun; source != nil {
 		run.sourceRevision, run.sourceRootDigest = source.SourceRevision, source.SourceRootDigest
 	}
-	if status == api.InvocationStatusCompleted && l.Tools.Deps.InvocationOutcomes != nil {
-		if viewName := recallOutputViewName(tc); viewName != "" {
-			if sqlRec, ok := l.Tools.Deps.Invocations.(*invocation.SQLRecorder); ok && run.receipt != nil {
-				assistantID := toolCtx.Invocation.MessageID
-				if assistantID == "" && toolMsg.ToolResult != nil {
-					assistantID = toolMsg.ToolResult.AssistantMessageID
-				}
-				sessionID := toolCtx.Invocation.SessionID
-				if sessionID == "" {
-					sessionID = toolCtx.Identity.SessionID
-				}
-				projectID := toolCtx.Invocation.ProjectID
-				if projectID == "" {
-					projectID = toolCtx.Identity.ProjectID
-				}
-				tuple := invocation.OutcomeTuple{
-					ReceiptID:          run.receipt.ID,
-					SessionID:          sessionID,
-					ProjectID:          projectID,
-					AssistantMessageID: assistantID,
-					ToolCallID:         run.receipt.ToolCallID,
-					ToolName:           run.receipt.Tool,
-					ViewName:           viewName,
-					ArgsDigest:         run.receipt.ArgsDigest,
-					TargetHandle:       recallOutputTargetHandle(tc),
-				}
-				// A held-handle acknowledgment in the transcript is NOT final delivery.
-				if run.captures.process != nil && run.captures.process.Running && run.captures.ownerRef != "" {
-					if markErr := l.Tools.Deps.InvocationOutcomes.MarkHeldPending(context.WithoutCancel(ctx), tuple, run.captures.ownerRef); markErr != nil {
-						ownerFailureLog.Warn("mark durable held outcome pending on ack failed", "receipt_id", run.receipt.ID, "handle", run.captures.ownerRef, "err", markErr)
-					}
-					settledRun, settleErr := l.Tools.settleInvocation(ctx, run, status, evidenceKind, toolMsg.ID, ownerRef)
-					if run.releaseInflight != nil {
-						run.releaseInflight(nil, settledRun.receipt, settleErr)
-					}
-					return settledRun, settleErr
-				}
-				screenedContent := run.preTrimContent
-				if screenedContent == "" {
-					screenedContent = run.content
-				}
-				recOutcome := buildInvocationOutcomeRecord(tuple, run, ownerRef, screenedContent)
-				settledReceipt, err := l.Tools.Deps.InvocationOutcomes.SettleWithOutcome(
-					context.WithoutCancel(ctx),
-					sqlRec,
-					invocation.Settlement{
-						Status: status, Invoked: run.invoked, EvidenceKind: evidenceKind,
-						EvidenceRef: toolMsg.ID, OwnerRef: ownerRef, Failure: run.failure,
-						Isolation:      invocationIsolationOf(run),
-						SourceRevision: run.sourceRevision, SourceRootDigest: run.sourceRootDigest,
-						SourceVerdict: sourceVerdictOf(run.captures.sourceRun),
-					},
-					recOutcome,
-					[]byte(screenedContent),
-				)
-				if settledReceipt != nil {
-					run.receipt = settledReceipt
-				}
-				if run.releaseInflight != nil {
-					var loaded *invocation.LoadedOutcome
-					if err == nil {
-						loaded = &invocation.LoadedOutcome{Record: recOutcome, Body: []byte(screenedContent), RetainedBytes: int64(len(screenedContent))}
-					}
-					run.releaseInflight(loaded, run.receipt, err)
-				}
-				return run, err
-			}
-		}
-	}
-	settledRun, settleErr := l.Tools.settleInvocation(ctx, run, status, evidenceKind, toolMsg.ID, ownerRef)
-	if run.releaseInflight != nil {
-		run.releaseInflight(nil, settledRun.receipt, settleErr)
-	}
-	return settledRun, settleErr
-}
-
-func buildInvocationOutcomeRecord(tuple invocation.OutcomeTuple, run toolInvocation, ownerRef, content string) invocation.OutcomeRecord {
-	outcome := run.facts.Resolution()
-	if outcome == "" {
-		outcome = api.ToolResultOutcomeCompleted
-	}
-	factsJSON := ""
-	if raw, err := json.Marshal(run.facts); err == nil {
-		factsJSON = string(raw)
-	}
-	attrJSON := ""
-	if raw, err := json.Marshal(map[string]any{
-		"view":            tuple.ViewName,
-		"target_handle":   tuple.TargetHandle,
-		"owner_ref":       ownerRef,
-		"source_revision": run.sourceRevision,
-	}); err == nil {
-		attrJSON = string(raw)
-	}
-	contJSON := extractContinuationJSON(content)
-	return invocation.OutcomeRecord{
-		Tuple:            tuple,
-		Outcome:          outcome,
-		FactsJSON:        factsJSON,
-		AttributionJSON:  attrJSON,
-		ContinuationJSON: contJSON,
-	}
-}
-
-func extractContinuationJSON(content string) string {
-	var parsed struct {
-		Record *struct {
-			NextRequest  json.RawMessage `json:"next_request,omitempty"`
-			NextRequests json.RawMessage `json:"next_requests,omitempty"`
-		} `json:"record,omitempty"`
-	}
-	if err := json.Unmarshal([]byte(content), &parsed); err != nil || parsed.Record == nil {
-		return ""
-	}
-	if len(parsed.Record.NextRequest) > 0 {
-		return string(parsed.Record.NextRequest)
-	}
-	if len(parsed.Record.NextRequests) > 0 {
-		return string(parsed.Record.NextRequests)
-	}
-	return ""
-}
-
-func recallOutputTargetHandle(tc api.ToolCall) string {
-	if tc.Name != "recall" || tc.Args == nil {
-		return ""
-	}
-	rawRec := tc.Args["record"]
-	if wrapped, ok := rawRec.(providerwire.RawSizedJSONObject); ok {
-		rawRec = wrapped.Object
-	}
-	recMap, ok := rawRec.(map[string]any)
-	if !ok {
-		return ""
-	}
-	params, ok := recMap["params"].(map[string]any)
-	if !ok {
-		return ""
-	}
-	if h, ok := params["handle"].(string); ok && h != "" {
-		return h
-	}
-	if id, ok := params["id"].(string); ok && id != "" {
-		return id
-	}
-	return ""
-}
-
-func recallOutputViewName(tc api.ToolCall) string {
-	if tc.Name != "recall" || tc.Args == nil {
-		return ""
-	}
-	rawRec := tc.Args["record"]
-	if wrapped, ok := rawRec.(providerwire.RawSizedJSONObject); ok {
-		rawRec = wrapped.Object
-	}
-	recMap, ok := rawRec.(map[string]any)
-	if !ok {
-		return ""
-	}
-	view, _ := recMap["view"].(string)
-	if view == "job.output" || view == "terminal.output" {
-		return view
-	}
-	return ""
+	return l.Tools.settleInvocation(ctx, run, status, evidenceKind, toolMsg.ID, ownerRef)
 }
 
 func (l *toolBatch) toolResultLimits(ctx context.Context, sess *api.Session) (int, int) {
@@ -361,27 +189,13 @@ func (l *toolBatch) settleRejectedInvocation(
 	assistantMessageID string,
 	run toolInvocation,
 ) singleToolOutcome {
-	// Replay authorization denial on an already-settled receipt must NOT attempt
-	// a second Settle; return the refusal with the stored receipt unchanged.
-	if run.replayed {
-		if run.releaseInflight != nil {
-			run.releaseInflight(nil, run.receipt, invocation.ErrOutcomeUnauthorized)
-		}
-		return l.settleRejectedToolCall(ctx, sess, sessionID, tc, assistantMessageID, run)
-	}
 	if run.failure == nil {
 		code := run.facts.PrimaryCode()
 		run.failure = rejectionFailure(code, "host_rejection", invocationFailureOwner(run.contract, run.captures), run.facts.FeedbackFor(code).Details)
 	}
 	settled, err := l.Tools.settleInvocation(ctx, run, api.InvocationStatusRejected, "rejection", run.facts.PrimaryCode(), run.captures.ownerRef)
 	if err != nil {
-		if run.releaseInflight != nil {
-			run.releaseInflight(nil, run.receipt, err)
-		}
 		return l.settlementHostFault(tc, assistantMessageID, run, err)
-	}
-	if run.releaseInflight != nil {
-		run.releaseInflight(nil, settled.receipt, invocation.ErrOutcomeUnavailable)
 	}
 	return l.settleRejectedToolCall(ctx, sess, sessionID, tc, assistantMessageID, settled)
 }

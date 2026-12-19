@@ -133,6 +133,11 @@ func TestPythonBindingReadsPerCall(t *testing.T) {
 
 func TestPythonScratchReadbackPreservesExternalAndMixedCustody(t *testing.T) {
 	ctx := t.Context()
+	// The mixed-custody export comes from a catalog save_as producer.
+	const mixedProducer = "command_output"
+	if !scratchexport.ToolSupportsSaveAs(mixedProducer) {
+		t.Fatalf("%s is not a save_as producer", mixedProducer)
+	}
 	scratchDir := t.TempDir()
 	metaDir := t.TempDir()
 	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil)
@@ -167,7 +172,7 @@ func TestPythonScratchReadbackPreservesExternalAndMixedCustody(t *testing.T) {
 		Origin: scratchexport.OriginInput{
 			Custody:           scratchexport.CustodyMixed,
 			ExternalUntrusted: true,
-			SourceTool:        "recall",
+			SourceTool:        mixedProducer,
 		},
 		AuthorizeWrite: func(context.Context, scratchexport.Destination) error { return nil },
 		Frame: func(int64) (scratchexport.FramedPayload, error) {
@@ -221,8 +226,8 @@ func TestPythonScratchReadbackPreservesExternalAndMixedCustody(t *testing.T) {
 	if errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("Python ReadDocument mixed.json errno=%v", errno)
 	}
-	if mixOut.RetrievedFrom != "scratch-export:recall:mixed" {
-		t.Fatalf("Python mixed readback RetrievedFrom = %q, want scratch-export:recall:mixed", mixOut.RetrievedFrom)
+	if want := "scratch-export:" + mixedProducer + ":mixed"; mixOut.RetrievedFrom != want {
+		t.Fatalf("Python mixed readback RetrievedFrom = %q, want %s", mixOut.RetrievedFrom, want)
 	}
 }
 

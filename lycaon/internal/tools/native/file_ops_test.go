@@ -145,51 +145,57 @@ func (f failingOutputViewRepairer) EnsureSessionViews(context.Context, string, s
 	return f.err
 }
 
-func TestCopySourcePreservesOutputReadRefusalAndRejectsGitInCopyPage(t *testing.T) {
-	tmpDir := t.TempDir()
-	outputDir := t.TempDir()
-	scratchDir := t.TempDir()
-	testutil.FailErr(t, "write output file", os.WriteFile(filepath.Join(outputDir, "prog.stdout"), []byte("payload\n"), 0o600))
-	testutil.FailErr(t, "mkdir .git", os.MkdirAll(filepath.Join(tmpDir, ".git"), 0o755))
-	testutil.FailErr(t, "write .git/config", os.WriteFile(filepath.Join(tmpDir, ".git", "config"), []byte("x"), 0o644))
-
-	tool := &CopyTool{Boundary: nativefixture.Boundary(t)}
-	tc := nativefixture.Context(tmpDir)
-	tc.Host.SessionOutputDir = outputDir
-	tc.Host.SessionScratchDir = scratchDir
-	tc.Host.SessionOutputViews = failingOutputViewRepairer{err: errors.New("view digest mismatch")}
-
-	// 1. Failed @output read verification must preserve COMMAND_OUTPUT_READ_UNAVAILABLE
-	// without falling through to write validation and without creating destination.
-	_, err := tool.Run(context.Background(), map[string]any{
-		"copies": []any{
-			map[string]any{"from": "@output/prog.stdout", "to": "@scratch/out-copy.txt"},
+// Every copy entry point refuses each unreadable source class with that
+// source's own code before any destination is created.
+func TestCopyRefusesUnreadableSourcesBeforeAnyDestination(t *testing.T) {
+	sources := []struct{ from, code string }{
+		{from: "@output/prog.stdout", code: tools.CommandOutputReadUnavailableCode},
+		{from: ".git/config", code: "GIT_INTERNALS_WRITE_DENIED"},
+	}
+	entries := map[string]func(tool *CopyTool, tc tools.ToolContext, pair FilePair) error{
+		"run": func(tool *CopyTool, tc tools.ToolContext, pair FilePair) error {
+			_, err := tool.Run(context.Background(), map[string]any{
+				"copies": []any{map[string]any{"from": pair.From, "to": pair.To}},
+			}, tc)
+			return err
 		},
-	}, tc)
-	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != tools.CommandOutputReadUnavailableCode {
-		t.Fatalf("failed @output copy err = %v, want %s", err, tools.CommandOutputReadUnavailableCode)
+		"page": func(tool *CopyTool, tc tools.ToolContext, pair FilePair) error {
+			op, err := tool.Begin(CopyInput{Pairs: []FilePair{pair}}, nil)
+			if err != nil {
+				return err
+			}
+			defer op.Close()
+			page, err := newCopyPage(context.Background(), tc, op, &CopyResult{})
+			if err != nil {
+				return err
+			}
+			defer page.Close()
+			return page.Add(pair, defaultCopyMaxBytes)
+		},
 	}
-	if _, statErr := os.Lstat(filepath.Join(scratchDir, "out-copy.txt")); !os.IsNotExist(statErr) {
-		t.Fatalf("failed @output copy created destination: %v", statErr)
-	}
+	for entry, run := range entries {
+		for _, src := range sources {
+			for _, to := range []string{"@scratch/copy.txt", "copy.txt"} {
+				tmpDir, outputDir, scratchDir := t.TempDir(), t.TempDir(), t.TempDir()
+				testutil.FailErr(t, "write output file", os.WriteFile(filepath.Join(outputDir, "prog.stdout"), []byte("payload\n"), 0o600))
+				testutil.FailErr(t, "mkdir .git", os.MkdirAll(filepath.Join(tmpDir, ".git"), 0o755))
+				testutil.FailErr(t, "write .git/config", os.WriteFile(filepath.Join(tmpDir, ".git", "config"), []byte("x"), 0o644))
+				tc := nativefixture.Context(tmpDir)
+				tc.Host.SessionOutputDir = outputDir
+				tc.Host.SessionScratchDir = scratchDir
+				tc.Host.SessionOutputViews = failingOutputViewRepairer{err: errors.New("view digest mismatch")}
 
-	// 2. CopyPage (recursive/paged path) also refuses .git source with GIT_INTERNALS_WRITE_DENIED.
-	op, err := tool.Begin(CopyInput{
-		Pairs: []FilePair{{From: ".git/config", To: "git-copy"}},
-	}, nil)
-	testutil.FailErr(t, "Begin CopyOperation", err)
-	defer op.Close()
-	page, err := newCopyPage(context.Background(), tc, op, &CopyResult{})
-	testutil.FailErr(t, "newCopyPage", err)
-	defer page.Close()
-	err = page.Add(FilePair{From: ".git/config", To: "git-copy"}, defaultCopyMaxBytes)
-	reject = toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "GIT_INTERNALS_WRITE_DENIED" {
-		t.Fatalf("CopyPage .git source err = %v, want GIT_INTERNALS_WRITE_DENIED", err)
-	}
-	if _, statErr := os.Lstat(filepath.Join(tmpDir, "git-copy")); !os.IsNotExist(statErr) {
-		t.Fatalf("CopyPage .git source created destination: %v", statErr)
+				err := run(&CopyTool{Boundary: nativefixture.Boundary(t)}, tc, FilePair{From: src.from, To: to})
+				if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != src.code {
+					t.Fatalf("%s %s -> %s: err = %v, want %s", entry, src.from, to, err, src.code)
+				}
+				for _, dest := range []string{filepath.Join(scratchDir, "copy.txt"), filepath.Join(tmpDir, "copy.txt")} {
+					if _, statErr := os.Lstat(dest); !os.IsNotExist(statErr) {
+						t.Fatalf("%s %s -> %s created %s: %v", entry, src.from, to, dest, statErr)
+					}
+				}
+			}
+		}
 	}
 }
 

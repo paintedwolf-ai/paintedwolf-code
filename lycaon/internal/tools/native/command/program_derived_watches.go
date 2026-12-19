@@ -4,7 +4,6 @@ import (
 	"context"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -40,8 +39,7 @@ func handoffBackgroundJobs(ctx context.Context, supervisor *ProgramSupervisor, r
 	jobs := supervisor.Jobs(e.callTC.Identity.SessionID, e.callTC.Identity.ProjectID)
 	unjoined := jobs.UnjoinedFromCall(e.ctx) //nolint:contextcheck // Identifies the evaluated call's bare-wait set.
 	for _, handle := range unjoined {
-		job := jobHandoff(ctx, supervisor, registrar, e.callTC, handle)
-		outcome.BackgroundJobs = append(outcome.BackgroundJobs, job)
+		outcome.BackgroundJobs = append(outcome.BackgroundJobs, jobHandoff(ctx, supervisor, registrar, e.callTC, handle))
 	}
 }
 
@@ -59,9 +57,5 @@ func jobHandoff(ctx context.Context, supervisor *ProgramSupervisor, registrar De
 			job.OutputCursor = h.OutputCursor
 		}
 	}
-	job.NextRequest = &recall.RecordContinuation{Record: recall.RecordRequest{
-		View:   "job.output",
-		Params: map[string]any{"handle": handle, "cursor": job.OutputCursor},
-	}}
 	return job
 }

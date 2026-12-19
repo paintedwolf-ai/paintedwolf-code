@@ -7,6 +7,7 @@ var (
 	reversibleTools = []string{
 		"answer_decision",
 		"ask_user",
+		"command_output",
 		"complete_leg",
 		"fanout_plan",
 		"handoff_release",
@@ -71,6 +72,7 @@ var (
 		"task",
 		"terminal_close",
 		"terminal_open",
+		"terminal_read",
 		"terminal_send",
 		"terminal_snapshot",
 		"web_search",

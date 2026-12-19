@@ -259,7 +259,7 @@ func TestCallsThatStartNoProcessSaveNoDraft(t *testing.T) {
 		call func() (string, error)
 	}{
 		{"terminal read", func() (string, error) {
-			return terminal.ReadHandler(w.capture.Background)(w.t.Context(), map[string]any{"id": opened.ID}, w.tc)
+			return w.run(terminal.ReadToolName, map[string]any{"id": opened.ID})
 		}},
 		{"terminal snapshot", func() (string, error) {
 			return w.run(terminal.SnapshotToolName, map[string]any{"id": opened.ID})

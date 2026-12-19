@@ -1,8 +1,5 @@
 steps:
-  - tool: "recall"
-    args:
-      record:
-        view: "job.output"
+  - tool: "command_output"
     say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} with the existing handle to inspect its outcome."
     otherwise: "Wait for the active awaited command to settle before starting another."
   - tool: "command_stop"

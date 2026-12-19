@@ -41,6 +41,7 @@ tools:
   fetch_url: sticky
   command: sticky
   python: sticky
+  command_output: true
   command_stop: true
   held_result: true
   held_stop: true
@@ -61,6 +62,7 @@ tools:
   page_close: sticky
   terminal_open: sticky
   terminal_send: sticky
+  terminal_read: sticky
   terminal_snapshot: sticky
   terminal_close: sticky
 deny_tools:

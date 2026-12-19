@@ -30,6 +30,7 @@ var activityRoles = map[string]string{
 	"chmod":                          "mutation",
 	"chown":                          "mutation",
 	"command":                        "command",
+	"command_output":                 "command",
 	"command_stop":                   "command",
 	"complete_leg":                   "coordination",
 	"copy":                           "mutation",
@@ -105,6 +106,7 @@ var activityRoles = map[string]string{
 	"task":                           "coordination",
 	"terminal_close":                 "command",
 	"terminal_open":                  "command",
+	"terminal_read":                  "command",
 	"terminal_send":                  "command",
 	"terminal_snapshot":              "command",
 	"update_progress":                "coordination",
@@ -139,6 +141,7 @@ var actionLabels = map[string]string{
 	"chmod":                          "Change permissions",
 	"chown":                          "Change owner",
 	"command":                        "Run command",
+	"command_output":                 "Read command output",
 	"command_stop":                   "Stop command",
 	"complete_leg":                   "Complete leg",
 	"copy":                           "Copy",
@@ -214,6 +217,7 @@ var actionLabels = map[string]string{
 	"task":                           "Start worker",
 	"terminal_close":                 "Terminal session",
 	"terminal_open":                  "Terminal session",
+	"terminal_read":                  "Terminal session",
 	"terminal_send":                  "Terminal session",
 	"terminal_snapshot":              "Terminal session",
 	"update_progress":                "Update progress",
@@ -258,6 +262,7 @@ func ChatItems() map[string]string {
 
 var titleFallbacks = map[string]string{
 	"answer_decision":  "Worker decision",
+	"command_output":   "Output from a command",
 	"command_stop":     "Command process",
 	"held_result":      "Held tool call",
 	"held_stop":        "Held tool call",
@@ -273,6 +278,7 @@ var titleFallbacks = map[string]string{
 	"source_history":   "Session changes",
 	"task":             "Worker",
 	"terminal_close":   "Terminal session",
+	"terminal_read":    "Terminal session",
 	"terminal_send":    "Terminal session",
 	"update_progress":  "Update progress",
 	"view_image":       "Image artifact",
@@ -289,6 +295,7 @@ var titleKeys = map[string][]string{
 	"chmod":                          {"paths", "mode"},
 	"chown":                          {"paths", "owner"},
 	"command":                        {"command"},
+	"command_output":                 {},
 	"command_stop":                   {},
 	"complete_leg":                   {"brief"},
 	"copy":                           {"copies"},
@@ -364,6 +371,7 @@ var titleKeys = map[string][]string{
 	"task":                           {"name"},
 	"terminal_close":                 {},
 	"terminal_open":                  {"command", "cwd"},
+	"terminal_read":                  {},
 	"terminal_send":                  {},
 	"terminal_snapshot":              {"caption"},
 	"update_progress":                {"replace", "add", "update", "remove", "acknowledge_results"},
@@ -387,12 +395,10 @@ var titleKeys = map[string][]string{
 }
 var fallbackTitleKeys = []string{"path", "file", "file_path", "command", "pattern", "query", "name_glob", "blueprint_path", "recipe", "url", "ref", "message", "to_agent", "tools", "paths", "refs"}
 var retiredPresentedAs = map[string]string{
-	"command_output":    "recall",
 	"delegate_dispatch": "task",
 	"edit":              "command",
 	"jq_edit":           "command",
 	"replace_lines":     "command",
 	"summarize":         "command",
 	"survey_repo":       "command",
-	"terminal_read":     "recall",
 }

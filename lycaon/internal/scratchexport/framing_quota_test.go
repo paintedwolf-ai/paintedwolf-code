@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"testing"
 	"unicode/utf8"
 
@@ -101,129 +100,8 @@ func TestFrameTextUTF8Boundaries(t *testing.T) {
 	}
 }
 
-func TestFrameJSONL(t *testing.T) {
-	// 0 rows -> empty JSONL file.
-	empty, err := FrameJSONL(nil, 1024, false, nil)
-	testutil.FailErr(t, "FrameJSONL empty", err)
-	if len(empty.Bytes) != 0 || !empty.Complete || empty.Rows == nil || *empty.Rows != 0 {
-		t.Fatalf("unexpected empty JSONL: %+v", empty)
-	}
-
-	rows := []json.RawMessage{
-		json.RawMessage(`{ "id": 1 }`),
-		json.RawMessage(`{"id":2}`),
-		json.RawMessage(`{"id":3}`),
-	}
-	// Compacted rows are `{"id":1}\n` (9 bytes) each. Limit 20 fits 2 complete rows (18 bytes).
-	partial, err := FrameJSONL(rows, 20, false, nil)
-	testutil.FailErr(t, "FrameJSONL partial", err)
-	want := "{\"id\":1}\n{\"id\":2}\n"
-	if string(partial.Bytes) != want {
-		t.Fatalf("JSONL bytes = %q, want %q", string(partial.Bytes), want)
-	}
-	if partial.Complete || !partial.ExportTruncated || partial.Rows == nil || *partial.Rows != 2 {
-		t.Fatalf("unexpected partial JSONL metadata: %+v", partial)
-	}
-
-	// First row too large -> atomic refusal.
-	if _, err := FrameJSONL(rows, 5, false, nil); !errors.Is(err, ErrRecordTooLarge) {
-		t.Fatalf("oversized first JSONL row err = %v, want ErrRecordTooLarge", err)
-	}
-
-	// Invalid JSON row -> ErrInvalidFormat.
-	if _, err := FrameJSONL([]json.RawMessage{json.RawMessage(`{bad`)}, 1024, false, nil); !errors.Is(err, ErrInvalidFormat) {
-		t.Fatalf("invalid JSONL row err = %v, want ErrInvalidFormat", err)
-	}
-}
-
-func TestFrameJSONEnvelopeAndBoundedRowsEnvelope(t *testing.T) {
-	// Whole envelope refusal when oversized.
+func TestFrameJSONEnvelopeRefusesOversized(t *testing.T) {
 	if _, err := FrameJSONEnvelope(json.RawMessage(`{"a":123456}`), 5, false, nil, nil, nil); !errors.Is(err, ErrRecordTooLarge) {
 		t.Fatalf("oversized envelope err = %v, want ErrRecordTooLarge", err)
-	}
-
-	builder := func(included []json.RawMessage, truncated bool, nextOffset int) (json.RawMessage, any, error) {
-		env := map[string]any{"items": included}
-		var cont any
-		if truncated {
-			cont = PartialContinuation{NextOffset: nextOffset}
-			env["continuation"] = cont
-		}
-		b, err := json.Marshal(env)
-		return b, cont, err
-	}
-
-	// Zero findings produces a valid complete empty JSON envelope.
-	emptyEnv, err := FrameJSONRowsEnvelope(nil, 256, RowsEnvelopeOptions{}, builder)
-	testutil.FailErr(t, "zero findings JSON envelope", err)
-	if !emptyEnv.Complete || emptyEnv.ExportTruncated || emptyEnv.Rows == nil || *emptyEnv.Rows != 0 || !json.Valid(emptyEnv.Bytes) {
-		t.Fatalf("unexpected zero-findings envelope: %+v", emptyEnv)
-	}
-
-	// Small ceiling against a large pinned selection (2000 rows) must bound
-	// candidate selection BEFORE calling build, never materializing all 2000 rows.
-	large := make([]json.RawMessage, 2000)
-	for i := range large {
-		large[i] = json.RawMessage(`{"id":1,"body":"payload-row"}`)
-	}
-	maxBuiltRows := 0
-	boundedBuilder := func(included []json.RawMessage, truncated bool, nextOffset int) (json.RawMessage, any, error) {
-		if len(included) > maxBuiltRows {
-			maxBuiltRows = len(included)
-		}
-		return builder(included, truncated, nextOffset)
-	}
-	// Nonzero StartOffset=40 must produce continuation resuming at 40 + included.
-	framed, err := FrameJSONRowsEnvelope(large, 160, RowsEnvelopeOptions{
-		StartOffset: 40,
-		MinRows:     1,
-	}, boundedBuilder)
-	testutil.FailErr(t, "small ceiling over large pinned selection", err)
-	if maxBuiltRows > 10 {
-		t.Fatalf("builder materialized %d rows under 160-byte ceiling; expected pre-bounded prefix <= 10", maxBuiltRows)
-	}
-	if !json.Valid(framed.Bytes) || framed.Complete || !framed.ExportTruncated || framed.Rows == nil || *framed.Rows == 0 {
-		t.Fatalf("unexpected partial framed result: %+v", framed)
-	}
-	cont, ok := framed.Continuation.(PartialContinuation)
-	if !ok || cont.NextOffset != 40+int(*framed.Rows) {
-		t.Fatalf("continuation = %#v, want NextOffset=%d", framed.Continuation, 40+int(*framed.Rows))
-	}
-	if !strings.Contains(string(framed.Bytes), `"next_offset":`) {
-		t.Fatalf("missing continuation inside JSON payload: %s", string(framed.Bytes))
-	}
-
-	// Absent (nil) continuation on a partial envelope must be refused.
-	nilContBuilder := func(included []json.RawMessage, _ bool, _ int) (json.RawMessage, any, error) {
-		b, err := json.Marshal(map[string]any{"items": included})
-		return b, nil, err
-	}
-	if _, err := FrameJSONRowsEnvelope(large[:20], 120, RowsEnvelopeOptions{MinRows: 1}, nilContBuilder); !errors.Is(err, ErrInvalidFormat) {
-		t.Fatalf("absent partial continuation err = %v, want ErrInvalidFormat", err)
-	}
-
-	// Non-advancing continuation on a partial envelope must be refused.
-	staleContBuilder := func(included []json.RawMessage, _ bool, _ int) (json.RawMessage, any, error) {
-		cont := PartialContinuation{NextOffset: 40} // stuck at StartOffset!
-		b, err := json.Marshal(map[string]any{"items": included, "continuation": cont})
-		return b, cont, err
-	}
-	if _, err := FrameJSONRowsEnvelope(large[:20], 160, RowsEnvelopeOptions{StartOffset: 40, MinRows: 1}, staleContBuilder); !errors.Is(err, ErrInvalidFormat) {
-		t.Fatalf("stale partial continuation err = %v, want ErrInvalidFormat", err)
-	}
-
-	// ExplicitLimit must never widen the caller's requested page/window.
-	pageFramed, err := FrameJSONRowsEnvelope(large[:20], 4096, RowsEnvelopeOptions{
-		StartOffset:   10,
-		ExplicitLimit: 3,
-	}, builder)
-	testutil.FailErr(t, "explicit limit page", err)
-	if !pageFramed.Complete || pageFramed.ExportTruncated || pageFramed.Rows == nil || *pageFramed.Rows != 3 {
-		t.Fatalf("explicit page widened or truncated unexpectedly: %+v", pageFramed)
-	}
-
-	// Ceiling too small for even 1 mandatory row refuses atomically.
-	if _, err := FrameJSONRowsEnvelope(large[:5], 10, RowsEnvelopeOptions{MinRows: 1}, builder); !errors.Is(err, ErrRecordTooLarge) {
-		t.Fatalf("too-small envelope err = %v, want ErrRecordTooLarge", err)
 	}
 }

@@ -74,19 +74,11 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 	}
 
 	limit := req.Limit
-	if req.ExportMode {
-		if limit <= 0 {
-			limit = ExportMaxHits
-		} else if limit > ExportMaxHits {
-			limit = ExportMaxHits
-		}
-	} else {
-		if limit <= 0 {
-			limit = DefaultLimit
-		}
-		if limit > MaxLimit {
-			limit = MaxLimit
-		}
+	if limit <= 0 {
+		limit = DefaultLimit
+	}
+	if limit > MaxLimit {
+		limit = MaxLimit
 	}
 
 	plan, err := search.CompileQuery(strings.TrimSpace(req.Query), s.compileContext(scope))
@@ -123,7 +115,7 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 		out.Resolution = ResolutionExecutorDegraded
 		out.NextAction = "The index did not fully answer. Do not read this as absence — retry, or ask the leg that would know."
 		var bodyIssues []string
-		out.Hits, bodyIssues = s.decorateWithOptions(ctx, req.Caller, scope, live, req.ExportMode)
+		out.Hits, bodyIssues = s.decorate(ctx, req.Caller, scope, live)
 		out.Issues = append(out.Issues, bodyIssues...)
 		out.Count = Count{Value: len(out.Hits), Relation: RelationAtLeast}
 		out.Receipt = receiptFor(req, scope, len(out.Hits), bodyBytes(out.Hits), true)
@@ -141,7 +133,7 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 		return s.emptyResult(ctx, req, scope, out, removed)
 	}
 
-	hits, bodyIssues := s.decorateWithOptions(ctx, req.Caller, scope, live, req.ExportMode)
+	hits, bodyIssues := s.decorate(ctx, req.Caller, scope, live)
 	out.Resolution = ResolutionMatched
 	out.Hits = hits
 	out.Count = Count{Value: len(hits), Relation: relationFor(truncated)}

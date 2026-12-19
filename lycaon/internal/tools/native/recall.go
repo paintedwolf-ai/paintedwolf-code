@@ -42,20 +42,6 @@ func runRecall(ctx context.Context, args map[string]any, tctx tools.ToolContext,
 		}
 	}
 
-	saveAs, hasSaveAs, saveErr := tools.SaveAsArg(args)
-	if saveErr != nil {
-		return "", saveErr
-	}
-	if hasSaveAs {
-		effect, replayed, err := tools.PreflightSaveAs(ctx, tctx, recall.ToolName, saveAs)
-		if err != nil {
-			return "", err
-		}
-		if replayed != nil {
-			return tools.FormatReplayedSaveAs(replayed)
-		}
-		saveAs = effect.RelPath
-	}
 	var history *recall.HistoryRequest
 	if fields, ok := args["history"].(map[string]any); ok {
 		history = &recall.HistoryRequest{Format: stringArgOrEmpty(fields, "format"), BodyRunes: intArgOrZero(fields, "body_runes"), Search: stringArgOrEmpty(fields, "search"), AfterOrd: int64(intArgOrZero(fields, "after_ord")),
@@ -83,19 +69,6 @@ func runRecall(ctx context.Context, args map[string]any, tctx tools.ToolContext,
 	addRecallRecoveryAction(ctx, result)
 	if result.History == nil {
 		tctx.Effects.Out.StateCardFact(api.ActionFact{Kind: api.ActionFactFound, Count: len(result.Hits), Noun: "results"})
-	}
-	if hasSaveAs {
-		if saveHandled() && result.Record != nil {
-			if rawStr, ok := result.Record.Data.(string); ok && strings.TrimSpace(rawStr) != "" {
-				return rawStr, nil
-			}
-			raw, err := literaljson.Marshal(result.Record.Data)
-			if err != nil {
-				return "", fmt.Errorf("encode recall saved record result: %w", err)
-			}
-			return string(raw), nil
-		}
-		return exportRecallResult(ctx, tctx, saveAs, result, intArgOrZero(args, "limit"))
 	}
 	for _, hit := range result.Hits {
 		tctx.RecordSourceContext(hit.SourceContext)

@@ -270,36 +270,3 @@ func MapSaveAsReject(rawDest string, err error) error {
 		},
 	}
 }
-
-type saveAsContextKey struct{}
-
-type saveAsDispatch struct {
-	dest    string
-	handled bool
-}
-
-// WithSaveAsDispatch attaches a validated save_as destination to ctx so a
-// domain service invoked via recall.record can run its dedicated selector
-// before inline trimming and mark the export handled.
-func WithSaveAsDispatch(ctx context.Context, dest string) (context.Context, func() bool) {
-	d := &saveAsDispatch{dest: dest}
-	return context.WithValue(ctx, saveAsContextKey{}, d), func() bool { return d.handled }
-}
-
-// SaveAsFromContext returns the active save_as destination if one was attached
-// by recall for a dedicated service selector.
-func SaveAsFromContext(ctx context.Context) (string, bool) {
-	d, ok := ctx.Value(saveAsContextKey{}).(*saveAsDispatch)
-	if !ok || d == nil || d.dest == "" {
-		return "", false
-	}
-	return d.dest, true
-}
-
-// MarkSaveAsHandled records that a dedicated domain-service selector already
-// published the save_as export so the caller does not re-export it.
-func MarkSaveAsHandled(ctx context.Context) {
-	if d, ok := ctx.Value(saveAsContextKey{}).(*saveAsDispatch); ok && d != nil {
-		d.handled = true
-	}
-}

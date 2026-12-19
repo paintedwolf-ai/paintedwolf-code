@@ -221,8 +221,6 @@ type RawOutput struct {
 type OutputSnapshot struct {
 	ExitObservation   *ExitObservation
 	ProgramStopCode   string
-	ProgramID         string
-	ParentReceiptID   string
 	SaveAsResponse    string
 	Activity          *api.BackgroundProcessActivity
 	TerminationReason TerminationReason
@@ -249,7 +247,6 @@ func (r *Output) ReadRawOutput(sessionID, handle string, cursor int64) (OutputSn
 	confinement := proc.confinementLocked()
 	awaiting := running && proc.personWaits > 0
 	observation, stopCode := proc.exitObservationLocked(), proc.programStopCode
-	programID, parentReceiptID := proc.programID, proc.parentReceiptID
 	var saveAsResponse string
 	if proc.programReceipt != nil {
 		saveAsResponse = proc.programReceipt.SaveAsResponse
@@ -272,7 +269,7 @@ func (r *Output) ReadRawOutput(sessionID, handle string, cursor int64) (OutputSn
 	if hasExit {
 		out.ExitCode = &exitCode
 	}
-	return OutputSnapshot{Output: out, Confinement: confinement, SettledProcesses: settledProcesses, Failure: failure, TerminationReason: terminationReason, ExitObservation: observation, ProgramStopCode: stopCode, ProgramID: programID, ParentReceiptID: parentReceiptID, SaveAsResponse: saveAsResponse, Activity: activity}, nil
+	return OutputSnapshot{Output: out, Confinement: confinement, SettledProcesses: settledProcesses, Failure: failure, TerminationReason: terminationReason, ExitObservation: observation, ProgramStopCode: stopCode, SaveAsResponse: saveAsResponse, Activity: activity}, nil
 }
 
 // ReadOutput returns the safe Den-facing projection of the whole retained window.
