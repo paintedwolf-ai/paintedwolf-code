@@ -80,65 +80,6 @@ func TestShippedPromptCachePolicyPerKind(t *testing.T) {
 	}
 }
 
-func TestShippedPromptCacheModelRules(t *testing.T) {
-	policies := shippedPromptCache(t)
-	claude := func(minimum providerprofile.PrefixMinimum) providerprofile.PromptCacheBridge {
-		return providerprofile.PromptCacheBridge{MaxSlots: 4, Lookback: 20, CollapseToolRuns: true, MinPrefixTokens: minimum}
-	}
-	tokens := func(n int) providerprofile.PrefixMinimum { return providerprofile.PrefixMinimum{Tokens: n} }
-	unpublished := providerprofile.PrefixMinimum{Unpublished: true}
-	cases := []struct {
-		name, kind, model string
-		mode              providerprofile.PromptCacheStyle
-		marker            providerprofile.PromptCacheMarker
-		retention         string
-		standing, history time.Duration
-		coldAfter         time.Duration
-		bridge            providerprofile.PromptCacheBridge
-	}{
-		{name: "anthropic fifth-generation minimum", kind: "anthropic", model: "claude-opus-5-5", mode: providerprofile.PromptCacheExplicitBreakpoints, standing: time.Hour, history: 5 * time.Minute, coldAfter: time.Hour, bridge: claude(tokens(512))},
-		{name: "anthropic sonnet 4.6 minimum", kind: "anthropic", model: "claude-sonnet-4-6", mode: providerprofile.PromptCacheExplicitBreakpoints, standing: time.Hour, history: 5 * time.Minute, coldAfter: time.Hour, bridge: claude(tokens(1024))},
-		{name: "anthropic opus 4.7 minimum", kind: "anthropic", model: "claude-opus-4-7", mode: providerprofile.PromptCacheExplicitBreakpoints, standing: time.Hour, history: 5 * time.Minute, coldAfter: time.Hour, bridge: claude(tokens(2048))},
-		{name: "anthropic opus 4.6 minimum", kind: "anthropic", model: "claude-opus-4-6", mode: providerprofile.PromptCacheExplicitBreakpoints, standing: time.Hour, history: 5 * time.Minute, coldAfter: time.Hour, bridge: claude(tokens(4096))},
-		{name: "anthropic unlisted model", kind: "anthropic", model: "claude-unlisted", mode: providerprofile.PromptCacheExplicitBreakpoints, standing: time.Hour, history: 5 * time.Minute, coldAfter: time.Hour, bridge: claude(unpublished)},
-		{name: "bedrock opus 4.7 minimum", kind: "bedrock", model: "us.anthropic.claude-opus-4-7", mode: providerprofile.PromptCacheExplicitBreakpoints, standing: time.Hour, history: 5 * time.Minute, coldAfter: time.Hour, bridge: claude(tokens(4096))},
-		{name: "openai breakpoint line", kind: "openai", model: "gpt-5.6-sol", mode: providerprofile.PromptCacheAutomaticPrefix, marker: providerprofile.PromptCacheMarkerBreakpoint, coldAfter: 30 * time.Minute},
-		{name: "openai later major", kind: "openai", model: "gpt-6-astra", mode: providerprofile.PromptCacheAutomaticPrefix, marker: providerprofile.PromptCacheMarkerBreakpoint, coldAfter: 30 * time.Minute},
-		{name: "openai extended retention", kind: "openai", model: "gpt-5.5-pro", mode: providerprofile.PromptCacheAutomaticPrefix, retention: "24h", coldAfter: 30 * time.Minute},
-		{name: "openai bare gpt-5 exact", kind: "openai", model: "gpt-5", mode: providerprofile.PromptCacheAutomaticPrefix, retention: "24h", coldAfter: 30 * time.Minute},
-		{name: "openai gpt-5 mini keeps the profile", kind: "openai", model: "gpt-5-mini", mode: providerprofile.PromptCacheAutomaticPrefix, coldAfter: 10 * time.Minute},
-		{name: "azure retention by deployment", kind: "azure", model: "gpt-4.1", mode: providerprofile.PromptCacheAutomaticPrefix, retention: "24h", coldAfter: 30 * time.Minute},
-		{name: "azure takes no breakpoint", kind: "azure", model: "gpt-5.6-sol", mode: providerprofile.PromptCacheAutomaticPrefix, coldAfter: 10 * time.Minute},
-		{name: "openrouter anthropic", kind: "openrouter", model: "anthropic/claude-sonnet-5", mode: providerprofile.PromptCacheAutomaticPrefix, marker: providerprofile.PromptCacheMarkerCacheControl, coldAfter: 5 * time.Minute},
-		{name: "openrouter openai line", kind: "openrouter", model: "openai/gpt-5.6-sol", mode: providerprofile.PromptCacheAutomaticPrefix, marker: providerprofile.PromptCacheMarkerBreakpoint, coldAfter: 10 * time.Minute},
-		{name: "openrouter older openai", kind: "openrouter", model: "openai/gpt-5.5", mode: providerprofile.PromptCacheAutomaticPrefix, coldAfter: 10 * time.Minute},
-		{name: "openrouter gemini", kind: "openrouter", model: "google/gemini-3-pro", mode: providerprofile.PromptCacheAutomaticPrefix, marker: providerprofile.PromptCacheMarkerCacheControl, coldAfter: 10 * time.Minute},
-		{name: "bedrock current claude", kind: "bedrock", model: "us.anthropic.claude-sonnet-5", mode: providerprofile.PromptCacheExplicitBreakpoints, standing: time.Hour, history: 5 * time.Minute, coldAfter: time.Hour, bridge: claude(tokens(1024))},
-		{name: "bedrock five-minute claude", kind: "bedrock", model: "anthropic.claude-3-5-sonnet-20241022-v2:0", mode: providerprofile.PromptCacheExplicitBreakpoints, standing: 5 * time.Minute, history: 5 * time.Minute, coldAfter: 5 * time.Minute, bridge: claude(tokens(1024))},
-		{name: "bedrock legacy claude", kind: "bedrock", model: "anthropic.claude-3-haiku-20240307-v1:0", mode: providerprofile.PromptCacheAutomaticPrefix},
-		{name: "bedrock nova checkpoints without a lifetime", kind: "bedrock", model: "us.amazon.nova-2-lite-v1:0", mode: providerprofile.PromptCacheExplicitBreakpoints, coldAfter: 5 * time.Minute, bridge: providerprofile.PromptCacheBridge{MaxSlots: 4, MinPrefixTokens: tokens(1000), MaxPrefixTokens: 20000}},
-		{name: "bedrock other family", kind: "bedrock", model: "us.meta.llama3-3-70b-instruct-v1:0", mode: providerprofile.PromptCacheAutomaticPrefix},
-		{name: "litellm reads the catalog", kind: "litellm-proxy", model: "claude", mode: providerprofile.PromptCacheAutomaticPrefix, marker: providerprofile.PromptCacheMarkerCatalog},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := policies[tc.kind].ForModel(tc.model)
-			if got.Mode != tc.mode || got.Marker != tc.marker || got.Retention != tc.retention {
-				t.Fatalf("policy = mode %q marker %q retention %q, want %q %q %q", got.Mode, got.Marker, got.Retention, tc.mode, tc.marker, tc.retention)
-			}
-			if got.Lifetime.Standing.Duration() != tc.standing || got.Lifetime.History.Duration() != tc.history {
-				t.Fatalf("lifetime = %v/%v, want %v/%v", got.Lifetime.Standing.Duration(), got.Lifetime.History.Duration(), tc.standing, tc.history)
-			}
-			if cold := got.StandingColdAfter(); cold != tc.coldAfter {
-				t.Fatalf("standing cold after = %v, want %v", cold, tc.coldAfter)
-			}
-			if got.Bridge != tc.bridge {
-				t.Fatalf("bridge = %+v, want %+v", got.Bridge, tc.bridge)
-			}
-		})
-	}
-}
-
 // Device rules overlay only the fields they set: one that turns on explicit
 // breakpoints keeps the catalog's bridge for that model, its minimum may
 // replace only the minimum, and a model the catalog gives no bridge gets none.

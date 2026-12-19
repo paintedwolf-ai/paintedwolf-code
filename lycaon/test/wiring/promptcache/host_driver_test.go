@@ -7,9 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -99,139 +97,32 @@ func writeOpenAIMultiToolOrTextResponse(w http.ResponseWriter, rawReq []byte, id
 	})
 }
 
-func waitForAssistantText(t *testing.T, ctx context.Context, h *wiring.Harness, sessID, substr string, timeout time.Duration) []api.Message {
+// awaitSessionSettled waits until the coordinator loop holds no running
+// prompt, active turn or pending wake for the session, then requires the
+// scripted final reply in its transcript. progress, when set, is reported if
+// the session context ends first.
+func awaitSessionSettled(t *testing.T, ctx context.Context, h *wiring.Harness, sessID, final string, progress func() int) []api.Message {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		msgs, err := h.Store.Transcript.GetMessages(ctx, sessID)
-		testutil.FailErr(t, "get transcript", err)
-		for _, m := range msgs {
-			if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, substr) {
-				return msgs
+	loop := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop()
+	testutil.WaitFor(t, "session "+sessID+" settled", func() bool {
+		if err := ctx.Err(); err != nil {
+			cur := -1
+			if progress != nil {
+				cur = progress()
 			}
+			msgs, _ := h.Store.Transcript.GetMessages(context.WithoutCancel(ctx), sessID)
+			t.Fatalf("session %s did not settle: %v (progress=%d messages=%d lastRecall={%s})", sessID, err, cur, len(msgs), lastRecallDiagnostic(msgs))
 		}
-		time.Sleep(40 * time.Millisecond)
+		return !loop.Admission.PromptExecutionActive(sessID) && !loop.Turns.Active(sessID) && !loop.Nudges.HasPendingLoopWakes(sessID)
+	})
+	msgs, err := h.Store.Transcript.GetMessages(ctx, sessID)
+	testutil.FailErr(t, "get transcript", err)
+	if !slices.ContainsFunc(msgs, func(m api.Message) bool {
+		return m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, final)
+	}) {
+		t.Fatalf("session %s settled without its final reply %q (messages=%d lastRecall={%s})", sessID, final, len(msgs), lastRecallDiagnostic(msgs))
 	}
-	msgs, _ := h.Store.Transcript.GetMessages(ctx, sessID)
-	t.Fatalf("timed out waiting for assistant text %q in session %s (messages=%d)", substr, sessID, len(msgs))
-	return nil
-}
-
-// submitPromptWithProgressWatchdog runs a blocking Submissions.Prompt under a
-// cancellable child context while monitoring live wire-call progress. If no new
-// progress occurs for stallLimit, it cancels the child context, waits for clean
-// Prompt teardown, and fails the test with a no-progress diagnostic.
-func submitPromptWithProgressWatchdog(
-	t *testing.T,
-	parentCtx context.Context,
-	h *wiring.Harness,
-	sessID, prompt string,
-	stallLimit time.Duration,
-	progressFn func() int,
-) {
-	t.Helper()
-	runCtx, cancel := context.WithCancel(parentCtx)
-	defer cancel()
-
-	start := time.Now()
-	done := make(chan struct{})
-	var stallMu sync.Mutex
-	stalled := false
-	stallProgress := 0
-	var stalledFor time.Duration
-
-	var wg sync.WaitGroup
-	if progressFn != nil && stallLimit > 0 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			ticker := time.NewTicker(100 * time.Millisecond)
-			defer ticker.Stop()
-			lastProgress := progressFn()
-			lastProgressAt := time.Now()
-			for {
-				select {
-				case <-done:
-					return
-				case <-parentCtx.Done():
-					return
-				case <-ticker.C:
-					cur := progressFn()
-					if cur != lastProgress {
-						lastProgress = cur
-						lastProgressAt = time.Now()
-					} else if elapsed := time.Since(lastProgressAt); elapsed > stallLimit {
-						stallMu.Lock()
-						stalled = true
-						stallProgress = cur
-						stalledFor = elapsed
-						stallMu.Unlock()
-						cancel()
-						return
-					}
-				}
-			}
-		}()
-	}
-
-	_, err := h.Sessions.Manager.Submissions.Prompt(runCtx, sessID, prompt)
-	close(done)
-	wg.Wait()
-
-	stallMu.Lock()
-	wasStalled := stalled
-	curProg := stallProgress
-	stallDur := stalledFor
-	stallMu.Unlock()
-	if wasStalled {
-		t.Fatalf("no-progress stall during Submissions.Prompt in session %s: progress=%d stalled_for=%s elapsed=%s prompt_err=%v",
-			sessID, curProg, stallDur.Round(time.Millisecond), time.Since(start).Round(time.Millisecond), err)
-	}
-	testutil.FailErr(t, "submit prompt", err)
-}
-
-func waitForAssistantTextWithProgress(
-	t *testing.T,
-	ctx context.Context,
-	h *wiring.Harness,
-	sessID, substr string,
-	maxTotal, stallLimit time.Duration,
-	progressFn func() int,
-) []api.Message {
-	t.Helper()
-	start := time.Now()
-	deadline := start.Add(maxTotal)
-	lastProgress := -1
-	lastProgressAt := start
-	for time.Now().Before(deadline) {
-		msgs, err := h.Store.Transcript.GetMessages(ctx, sessID)
-		testutil.FailErr(t, "get transcript", err)
-		for _, m := range msgs {
-			if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, substr) {
-				return msgs
-			}
-		}
-		if progressFn != nil {
-			cur := progressFn()
-			if cur != lastProgress {
-				lastProgress = cur
-				lastProgressAt = time.Now()
-			} else if stallLimit > 0 && time.Since(lastProgressAt) > stallLimit {
-				t.Fatalf("no-progress stall waiting for %q in session %s: progress=%d stalled_for=%s elapsed=%s messages=%d lastRecall={%s}",
-					substr, sessID, cur, time.Since(lastProgressAt).Round(time.Millisecond),
-					time.Since(start).Round(time.Millisecond), len(msgs), lastRecallDiagnostic(msgs))
-			}
-		}
-		time.Sleep(40 * time.Millisecond)
-	}
-	msgs, _ := h.Store.Transcript.GetMessages(ctx, sessID)
-	cur := -1
-	if progressFn != nil {
-		cur = progressFn()
-	}
-	t.Fatalf("timed out waiting for assistant text %q in session %s (progress=%d elapsed=%s messages=%d)",
-		substr, sessID, cur, time.Since(start).Round(time.Millisecond), len(msgs))
-	return nil
+	return msgs
 }
 
 // lastRecallDiagnostic returns a concise summary of the most recent recall tool

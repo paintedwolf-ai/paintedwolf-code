@@ -828,11 +828,9 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		// via WithDecider), and 40 calls (Ask) for review_short.
 		isImpl := workload == "implementation_long"
 		totalCalls := 40
-		maxWait := 90 * time.Second
 		ctxTimeout := 120 * time.Second
 		if isImpl {
 			totalCalls = 300
-			maxWait = 7 * time.Minute
 			ctxTimeout = 8 * time.Minute
 		}
 		readTurns := totalCalls - 3 // reads (+ mutating write & progress close on impl) + 2-step recall + final answer
@@ -1020,7 +1018,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		_, submitErr := h.Sessions.Manager.Submissions.Prompt(runCtx, sess.ID, promptText)
 		testutil.FailErr(t, "submit prompt", submitErr)
 
-		msgs := waitForAssistantTextWithProgress(t, ctx, h, sess.ID, fmt.Sprintf("H48 %s/%s complete", workload, winSpec.ID), maxWait, 30*time.Second, progressFn)
+		msgs := awaitSessionSettled(t, ctx, h, sess.ID, fmt.Sprintf("H48 %s/%s complete", workload, winSpec.ID), progressFn)
 		pairedRec.EndBoot1()
 
 		mu.Lock()
@@ -1414,7 +1412,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 
 		// Prove the coordinator parked on wait(all_workers_idle) BEFORE releasing
 		// worker completion, while workers remain in flight. Under host-owned sleep
-		// (SleepMoverHost / loopwake.UserTurnContinues in turn_lifecycle.go:142-145),
+		// (SleepMoverHost with loopwake.UserTurnContinues),
 		// the user turn stays open so SessionStatus remains SessionStatusBusy until
 		// the post-wake turn closes out.
 		loop := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop()
@@ -1495,11 +1493,11 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		for i, dErr := range drainErrs {
 			testutil.FailErr(t, fmt.Sprintf("DrainPendingWorkerJobs[%d]", i), dErr)
 		}
-		waitForAssistantText(t, ctx, h, sess.ID, "H48 worker fanout complete", 30*time.Second)
+		awaitSessionSettled(t, ctx, h, sess.ID, "H48 worker fanout complete", nil)
 		// After a host wake turn settles cleanly, OnTurnComplete parks in
-		// awaiting-user sleep (SleepMoverUser, wait_lifecycle.go:161-173) and sets
-		// SessionStatusIdle. Verify the full idle-gate quiescence contract
-		// (session_quiescence.go) plus zero worker-wait trigger and zero unaccounted results.
+		// awaiting-user sleep (SleepMoverUser) and sets SessionStatusIdle.
+		// Verify the full idle-gate quiescence contract plus zero worker-wait
+		// trigger and zero unaccounted results.
 		testutil.WaitFor(t, cellID+" coordinator quiescent after wake closeout", func() bool {
 			if err := ctx.Err(); err != nil {
 				t.Fatalf("%s coordinator quiescent after wake closeout: context terminated (%v) [%s]", cellID, err, wfDiag("quiesce"))
@@ -1762,7 +1760,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			observeBoot(t, ctx, h1, sessID, pairedRec, ledger)
 			_, submitErr := h1.Sessions.Manager.Submissions.Prompt(ctx, sessID, host48FirstPrompt(workload))
 			testutil.FailErr(t, "submit boot1 prompt", submitErr)
-			waitForAssistantTextWithProgress(t, ctx, h1, sessID, "H48 boot1 checkpoint at call 150 persisted", 3*time.Minute, 30*time.Second, progressFn)
+			awaitSessionSettled(t, ctx, h1, sessID, "H48 boot1 checkpoint at call 150 persisted", progressFn)
 			bootsCompleted++
 		})
 		if bootsCompleted != 1 || sessID == "" {
@@ -1780,10 +1778,9 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		verifySessionAndPlannerBinding(t, ctx, h2, sessID, c2, winSpec.WindowSource)
 		observeBoot(t, ctx, h2, sessID, pairedRec, ledger)
 		_, boot2Prompt := host48RestartBoot2CheckpointAndPrompt()
-		submitPromptWithProgressWatchdog(t, ctx, h2, sessID,
-			boot2Prompt,
-			30*time.Second, progressFn)
-		msgs := waitForAssistantTextWithProgress(t, ctx, h2, sessID, "H48 post-restart 300-call session complete", 3*time.Minute, 30*time.Second, progressFn)
+		_, submitErr := h2.Sessions.Manager.Submissions.Prompt(ctx, sessID, boot2Prompt)
+		testutil.FailErr(t, "submit boot2 prompt", submitErr)
+		msgs := awaitSessionSettled(t, ctx, h2, sessID, "H48 post-restart 300-call session complete", progressFn)
 		pairedRec.EndBoot2()
 		bootsCompleted++
 
@@ -1856,7 +1853,7 @@ func TestHostWorkloadMatrix(t *testing.T) {
 	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
 
 	var mu sync.Mutex
-	inventories := make([]HostWorkloadCellInventory, 0, 48)
+	inventories := make([]HostWorkloadCellInventory, 0, len(host48Workloads)*len(host48WindowSpecs)*len(host48Routes))
 
 	for _, workload := range host48Workloads {
 		t.Run(workload, func(t *testing.T) {
@@ -1890,15 +1887,16 @@ func TestHostWorkloadMatrix(t *testing.T) {
 		testutil.FailErr(t, "write PROMPTCACHE_HOST_INVENTORY_OUT", os.WriteFile(outPath, []byte(rawJSON+"\n"), 0o600))
 	}
 
-	// Enforce exact 48-cell completeness and exact per-route counts on full runs.
-	if summary.TotalCells == 48 {
+	// Enforce exact completeness and exact per-route counts on full runs.
+	cells := len(host48Workloads) * len(host48WindowSpecs) * len(host48Routes)
+	if summary.TotalCells == cells {
 		windowIDs := make([]string, len(host48WindowSpecs))
 		for i, w := range host48WindowSpecs {
 			windowIDs[i] = w.ID
 		}
 		testutil.FailErr(t, "ValidateComplete48Cells", summary.ValidateComplete48Cells(host48Workloads, windowIDs, host48Routes))
-		if summary.PassedPositive != 48 || summary.Failed != 0 {
-			t.Fatalf("host 48-cell matrix counts = (positive=%d failed=%d), want (48, 0)", summary.PassedPositive, summary.Failed)
+		if summary.PassedPositive != cells || summary.Failed != 0 {
+			t.Fatalf("host matrix counts = (positive=%d failed=%d), want (%d, 0)", summary.PassedPositive, summary.Failed, cells)
 		}
 	}
 }

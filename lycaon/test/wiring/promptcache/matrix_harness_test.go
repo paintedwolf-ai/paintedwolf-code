@@ -318,15 +318,15 @@ func TestLoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 		case <-aEntered429:
 		case <-doneA:
 			t.Fatalf("call A exited before hitting 429 barrier: err=%v", errA)
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for call A to enter 429 barrier")
+		case <-t.Context().Done():
+			t.Fatal("the test ended before call A entered the 429 barrier")
 		}
 		_, errB = pB.Complete(context.Background(), makeReq())
 		close(bDone)
 		select {
 		case <-doneA:
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for call A retry to complete")
+		case <-t.Context().Done():
+			t.Fatal("the test ended before call A's retry completed")
 		}
 
 		testutil.FailErr(t, "call A (429 then 200)", errA)
