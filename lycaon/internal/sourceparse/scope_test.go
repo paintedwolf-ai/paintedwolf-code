@@ -68,7 +68,10 @@ func TestPathPrefixAnalyzesOnlyMatchingFiles(t *testing.T) {
 // A call into a module outside the scope stays unresolved and keeps the
 // scoped answer incomplete; it never resolves as if the module were absent.
 func TestPathPrefixLeavesCallsOutOfScopeUnresolved(t *testing.T) {
-	for _, m := range grammar.ModuleImports {
+	for _, m := range grammar.ImportForms {
+		if m.Form != "module" || !importBinds(t, m) {
+			continue
+		}
 		t.Run(m.Lang, func(t *testing.T) {
 			w := workspace{m.Provider: m.ProviderText, m.Caller: m.CallerText}
 			stem := strings.TrimSuffix(m.Caller, path.Ext(m.Caller))
