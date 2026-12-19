@@ -16,21 +16,21 @@ func TestClosedBacktickVocabularyRejectsUnknownProtocolToken(t *testing.T) {
 	testutil.FailErr(t, "new backtick vocab", err)
 
 	classified := map[string]toolvocabtest.BacktickKind{
-		"command":                            toolvocabtest.BacktickToolOrOperation,
-		"ask_user(prompt=\"Proceed?\")":      toolvocabtest.BacktickToolOrOperation,
-		"cat -n FILE":                        toolvocabtest.BacktickCommandForm,
-		"--max-time":                         toolvocabtest.BacktickCommandForm,
-		"capability_request.host_resources":  toolvocabtest.BacktickSchemaToken,
-		"next_worker_done":                   toolvocabtest.BacktickSchemaToken,
-		"[read#3]":                              toolvocabtest.BacktickHandleOrRoot,
+		"command":                              toolvocabtest.BacktickToolOrOperation,
+		"ask_user(prompt=\"Proceed?\")":        toolvocabtest.BacktickToolOrOperation,
+		"cat -n FILE":                          toolvocabtest.BacktickCommandForm,
+		"--max-time":                           toolvocabtest.BacktickCommandForm,
+		"capability_request.host_resources":    toolvocabtest.BacktickSchemaToken,
+		"next_worker_done":                     toolvocabtest.BacktickSchemaToken,
+		"[read#3]":                             toolvocabtest.BacktickHandleOrRoot,
 		"0b9e4c1a-5d2f-4e8a-9c3b-7f6d1e2a4b58": toolvocabtest.BacktickHandleOrRoot,
-		"$scratch":                           toolvocabtest.BacktickHandleOrRoot,
-		"$output/out.json":                   toolvocabtest.BacktickHandleOrRoot,
-		"@scratch/out.json":                  toolvocabtest.BacktickHandleOrRoot,
-		"Code: COORDINATOR_WORKER_IN_FLIGHT": toolvocabtest.BacktickCodeOrCatalogID,
-		"implementer":                        toolvocabtest.BacktickCodeOrCatalogID,
-		`os.environ["NAME"]`:                 toolvocabtest.BacktickSyntaxLiteral,
-		"## Scope":                           toolvocabtest.BacktickSyntaxLiteral,
+		"$scratch":                             toolvocabtest.BacktickHandleOrRoot,
+		"$output/out.json":                     toolvocabtest.BacktickHandleOrRoot,
+		"@scratch/out.json":                    toolvocabtest.BacktickHandleOrRoot,
+		"Code: COORDINATOR_WORKER_IN_FLIGHT":   toolvocabtest.BacktickCodeOrCatalogID,
+		"implementer":                          toolvocabtest.BacktickCodeOrCatalogID,
+		`os.environ["NAME"]`:                   toolvocabtest.BacktickSyntaxLiteral,
+		"## Scope":                             toolvocabtest.BacktickSyntaxLiteral,
 	}
 	for span, want := range classified {
 		got, detail := vocab.Classify(span)
