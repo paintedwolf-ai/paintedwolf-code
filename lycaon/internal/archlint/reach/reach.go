@@ -79,6 +79,9 @@ func Run(cfg Config) ([]archlint.Finding, error) {
 	if err != nil {
 		return nil, err
 	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
 	cfg.Dir = abs
 	var passes []*pass
 	for _, goos := range cfg.GOOS {
@@ -100,12 +103,19 @@ func Run(cfg Config) ([]archlint.Finding, error) {
 		out = append(out, unreadConfigFields(passes)...)
 	}
 	if cfg.Schema != "" {
-		tables, err := ParseSchema(cfg.Schema)
+		schemaPath := cfg.Schema
+		if absSchema, err := filepath.Abs(schemaPath); err == nil {
+			schemaPath = absSchema
+			if resolved, err := filepath.EvalSymlinks(absSchema); err == nil {
+				schemaPath = resolved
+			}
+		}
+		tables, err := ParseSchema(schemaPath)
 		if err != nil {
 			return nil, err
 		}
 		for i := range tables.Tables {
-			if rel, err := filepath.Rel(cfg.Dir, tables.Tables[i].Pos); err == nil && !strings.HasPrefix(rel, "..") {
+			if rel, err := filepath.Rel(cfg.Dir, tables.Tables[i].Pos); err == nil && filepath.IsLocal(rel) {
 				tables.Tables[i].Pos = rel
 			}
 		}

@@ -17,8 +17,12 @@ import (
 var tableRead = regexp.MustCompile(`(?i)(\bdelete\s+)?\b(?:from|join)\s+["` + "`" + `]?([a-z_][a-z0-9_]*)`)
 
 func relPos(dir string, pos token.Position) string {
-	if rel, err := filepath.Rel(dir, pos.Filename); err == nil && !strings.HasPrefix(rel, "..") {
+	if rel, err := filepath.Rel(dir, pos.Filename); err == nil && filepath.IsLocal(rel) {
 		pos.Filename = rel
+	} else if resolved, err := filepath.EvalSymlinks(pos.Filename); err == nil {
+		if rel, err := filepath.Rel(dir, resolved); err == nil && filepath.IsLocal(rel) {
+			pos.Filename = rel
+		}
 	}
 	return pos.String()
 }
