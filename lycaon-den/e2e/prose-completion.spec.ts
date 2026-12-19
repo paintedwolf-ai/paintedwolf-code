@@ -1,5 +1,6 @@
 import { expect } from "@playwright/test";
 import type { Message, SettingsLimitsResponse } from "../src/api/types.ts";
+import { DRAFT_STATUS } from "../src/api/vocab.generated.ts";
 import { apiJson, bootstrapChatSession, liveChatStage, settledChatSessionId, waitForChatComposerReady, webE2e } from "./helpers.ts";
 
 webE2e("a tool-only forced final response ends with the host closing and permits recovery", async ({ page, request }, testInfo) => {
@@ -27,7 +28,7 @@ webE2e("a tool-only forced final response ends with the host closing and permits
     await expect.poll(async () => (await apiJson<{ status: string }>(request, "GET", `/v1/sessions/${sessionId}`)).status).toBe("idle");
     const { messages } = await apiJson<{ messages: Message[] }>(request, "GET", `/v1/sessions/${sessionId}/messages`);
     expect(messages.some((message) => message.tool_result?.tool_call_id === callId)).toBe(false);
-    const closing = messages.filter((message) => message.role === "assistant" && message.draft_status !== "withdrawn");
+    const closing = messages.filter((message) => message.role === "assistant" && message.draft_status !== DRAFT_STATUS.WITHDRAWN);
     expect(closing).toHaveLength(1);
     expect(closing[0]).toMatchObject({ origin: "host", grounding: { host_assembled: true, hint_code: "COORDINATOR_CLOSEOUT_NO_ANSWER" } });
     const followup = await apiJson<{ pending: boolean }>(request, "GET", `/harness/llm/pending?session_id=${sessionId}`);
