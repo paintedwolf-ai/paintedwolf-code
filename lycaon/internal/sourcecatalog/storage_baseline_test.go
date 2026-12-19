@@ -93,8 +93,10 @@ func generateIS01CanonicalScaleTree(t testing.TB, rootDir string, dirs, filesPer
 	return seq, hex.EncodeToString(hasher.Sum(nil))
 }
 
-// awaitStorageReader returns a complete pinned generation. After an
-// invalidation, the old complete revision is not evidence of fresh work.
+// awaitStorageReader returns a settled, complete pinned generation. Waiting for
+// Refreshing to clear ensures publishFinal has incremented the completed walk
+// counter and settled the observed epoch. After an invalidation, the old
+// complete revision is not evidence of fresh work.
 func awaitStorageReader(t testing.TB, catalog *Catalog, projectID string, root Root, previous *TreeStatus) (*IndexReader, TreeStatus) {
 	t.Helper()
 	step := "complete index for " + projectID
@@ -114,7 +116,7 @@ func awaitStorageReader(t testing.TB, catalog *Catalog, projectID string, root R
 		}
 		last = status
 		if reader != nil {
-			if status.Complete && (previous == nil || status.Revision > previous.Revision) {
+			if status.Complete && !status.Refreshing && (previous == nil || status.Revision > previous.Revision) {
 				ready = reader
 				return true
 			}
@@ -224,6 +226,97 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 	runStorageBaseline(t, func(string, *indexStore) func(map[string]any) {
 		return func(map[string]any) {}
 	})
+}
+
+func TestAwaitStorageReaderWaitsForFinalPublish(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", cfgDir)
+	rootDir := filepath.Join(t.TempDir(), "checkout")
+	generateIS01CanonicalScaleTree(t, rootDir, 2, 4)
+
+	catalog := New()
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
+
+	root := Root{ID: "is01-final-publish-barrier", Path: rootDir}
+	store, err := catalog.Trees.indexStore(t.Context(), "is01-barrier", root)
+	testutil.FailErr(t, "admit index store", err)
+
+	initialReader, initialStatus := awaitStorageReader(t, catalog, "is01-barrier", root, nil)
+	testutil.FailErr(t, "close initial reader", initialReader.Close())
+
+	beforeWalks := workcount.For("catalog_walks_completed").Count(root.ID)
+	reached := make(chan struct{})
+	release := make(chan struct{})
+	var reachOnce sync.Once
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+
+	store.mu.Lock()
+	store.walkBeforePublishFinal = func() {
+		reachOnce.Do(func() {
+			close(reached)
+			<-release
+		})
+	}
+	store.mu.Unlock()
+
+	incTarget := filepath.Join(rootDir, "d0000", "barrier_added.go")
+	testutil.FailErr(t, "write incremental file", os.WriteFile(incTarget, []byte("package d0000\n\nfunc BarrierAdded() int { return 1 }\n"), 0o644))
+	catalog.InvalidateRootChange(rootDir, []string{"d0000/barrier_added.go"}, repochange.StructuralPathSet{Paths: []string{"d0000/barrier_added.go"}})
+
+	select {
+	case <-reached:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for walk to reach final-publish barrier")
+	}
+
+	probeReader, probeStatus, err := catalog.Trees.OpenIndex(t.Context(), "is01-barrier", root, 0)
+	testutil.FailErr(t, "probe index at barrier", err)
+	if probeReader == nil {
+		t.Fatalf("expected readable generation at barrier, got nil (status=%+v)", probeStatus)
+	}
+	testutil.FailErr(t, "close probe reader", probeReader.Close())
+	if !probeStatus.Complete || !probeStatus.Refreshing || probeStatus.Revision <= initialStatus.Revision {
+		t.Fatalf("expected Complete=true, Refreshing=true, Revision>%d at barrier; got %+v", initialStatus.Revision, probeStatus)
+	}
+	if got := workcount.For("catalog_walks_completed").Count(root.ID) - beforeWalks; got != 0 {
+		t.Fatalf("expected 0 completed walks before publishFinal, got %d", got)
+	}
+
+	type waitResult struct {
+		reader *IndexReader
+		status TreeStatus
+	}
+	done := make(chan waitResult, 1)
+	go func() {
+		r, st := awaitStorageReader(t, catalog, "is01-barrier", root, &initialStatus)
+		done <- waitResult{reader: r, status: st}
+	}()
+
+	select {
+	case res := <-done:
+		_ = res.reader.Close()
+		walksDelta := workcount.For("catalog_walks_completed").Count(root.ID) - beforeWalks
+		t.Fatalf("awaitStorageReader returned before publishFinal while barrier held (status=%+v, walks_delta=%d)", res.status, walksDelta)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	unblock()
+
+	var res waitResult
+	select {
+	case res = <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for awaitStorageReader after releasing barrier")
+	}
+	testutil.FailErr(t, "close final reader", res.reader.Close())
+	if !res.status.Complete || res.status.Refreshing || res.status.Revision <= initialStatus.Revision {
+		t.Fatalf("expected settled complete status after barrier release, got %+v", res.status)
+	}
+	if got := workcount.For("catalog_walks_completed").Count(root.ID) - beforeWalks; got < 1 {
+		t.Fatalf("expected >=1 completed catalog walk after publishFinal, got %d", got)
+	}
 }
 
 type storageObserver func(phase string, store *indexStore) func(map[string]any)

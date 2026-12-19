@@ -103,8 +103,9 @@ type indexStore struct {
 	work            atomicWorkCounters
 	diagCancel      context.CancelFunc
 	diagDone        chan struct{}
-	diagHook        func()
-	diagBeforeAdmit func()
+	diagHook               func()
+	diagBeforeAdmit        func()
+	walkBeforePublishFinal func()
 }
 
 // walkPolicy snapshots the latest policy without taking the store's lifecycle lock.
