@@ -22,19 +22,19 @@ type terminalReadArgs struct {
 
 // TerminalReadResult is one lossless stateful terminal_read page.
 type TerminalReadResult struct {
-	ID                     string `json:"id"`
-	Text                   string `json:"text"`
-	BytesReturned          int    `json:"bytes_returned"`
-	Truncated              bool   `json:"truncated"`
-	PageContinuation       bool   `json:"page_continuation"`
+	ID                     string                `json:"id"`
+	Text                   string                `json:"text"`
+	BytesReturned          int                   `json:"bytes_returned"`
+	Truncated              bool                  `json:"truncated"`
+	PageContinuation       bool                  `json:"page_continuation"`
 	EvictedBytes           int64                 `json:"evicted_bytes"`
 	Running                bool                  `json:"running"`
 	Liveness               bgprocess.JobLiveness `json:"liveness,omitempty"`
 	ExitCode               *int                  `json:"exit_code,omitempty"`
-	StartCursor            int64  `json:"start_cursor"`
-	NextCursor             int64  `json:"next_cursor"`
-	AvailableThroughCursor int64  `json:"available_through_cursor"`
-	TruncationBanner       string `json:"truncation_banner,omitempty"`
+	StartCursor            int64                 `json:"start_cursor"`
+	NextCursor             int64                 `json:"next_cursor"`
+	AvailableThroughCursor int64                 `json:"available_through_cursor"`
+	TruncationBanner       string                `json:"truncation_banner,omitempty"`
 	confine.Report
 	Receipt surveyreceipt.Receipt `json:"receipt"`
 }

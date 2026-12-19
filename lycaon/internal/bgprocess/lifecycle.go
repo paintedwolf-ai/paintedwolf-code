@@ -203,7 +203,7 @@ func (r *ProcessLifecycle) killProcess(proc *Process, reason TerminationReason) 
 		async.Kill()
 	}
 	if pty != nil {
-		r.output.closePTY(context.Background(), proc, pty)
+		r.output.closePTY(context.Background(), proc, pty) //nolint:contextcheck // Stop paths publish detached lifecycle events without a request context.
 	}
 	if screen != nil {
 		screen.Close()
