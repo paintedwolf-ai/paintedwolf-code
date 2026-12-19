@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -1200,10 +1201,10 @@ func TestCredentialRootIdentityRevalidationAndConcurrentRootAddition(t *testing.
 				_ = files.queries.CreateProjectRoot(context.Background(), db.CreateProjectRootParams{
 					ID: rowB.ID, ProjectID: rowB.ProjectID, Path: rowB.Path, Label: rowB.Label, IsPrimary: rowB.IsPrimary, AddedAt: rowB.AddedAt, Kind: rowB.Kind,
 				})
-				anchorB := openPinnedRootAnchor(rootB)
+				anchorB, anchorErr := openPinnedRootAnchor(descriptors.Process(), rootB)
 				physKeyB := repochange.PhysicalKey(rowB.Path)
 				files.index.mu.Lock()
-				files.index.roots[credentialRootKey(rowB.ProjectID, rowB.ID)] = newCredentialRoot(rowB, anchorB, physKeyB)
+				files.index.roots[credentialRootKey(rowB.ProjectID, rowB.ID)] = newCredentialRoot(rowB, anchorB, physKeyB, anchorErr)
 				files.index.mu.Unlock()
 			}
 			return cov

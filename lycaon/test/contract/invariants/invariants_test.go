@@ -61,6 +61,7 @@ func TestInvariants(t *testing.T) {
 		})
 	}
 	typedFamilies := map[string]bool{
+		"classification":  true,
 		"closure":         true,
 		"enum-closure":    true,
 		"forbidden-calls": true,

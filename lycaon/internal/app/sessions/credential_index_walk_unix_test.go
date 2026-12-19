@@ -28,12 +28,12 @@ func TestCredentialWalkDirectoryAdmission(t *testing.T) {
 			for path, value := range map[string]string{"plain/ordinary": "ordinary", "plain/.git/.env": "metadata-11111", "tree/nested/.env": "wanted-22222", "tree/.paintedwolf/recovery/.env": "private-33333"} {
 				testutil.FailErr(t, "write fixture", os.WriteFile(filepath.Join(base, path), []byte("TOKEN="+value+"\n"), 0600))
 			}
-			anchor := openPinnedRootAnchor(base)
-			if anchor == nil {
-				t.Fatal("no pinned root")
+			anchor, err := openPinnedRootAnchor(descriptors.Process(), base)
+			if err != nil {
+				t.Fatalf("no pinned root: %v", err)
 			}
 			t.Cleanup(anchor.releaseOwner)
-			root := newCredentialRoot(db.ProjectRoots{ID: "r1", ProjectID: "proj-1", Path: base}, anchor, repochange.PhysicalKey(base))
+			root := newCredentialRoot(db.ProjectRoots{ID: "r1", ProjectID: "proj-1", Path: base}, anchor, repochange.PhysicalKey(base), nil)
 			scanner := files.index.scanner()
 			before := descriptors.Process().Snapshot().ByClass[descriptors.Scan]
 			leases := 0
@@ -60,7 +60,7 @@ func TestCredentialWalkDirectoryAdmission(t *testing.T) {
 				return readDir(rel, dir, n)
 			}
 			stats := new(credentialStepStats)
-			err := scanner.refresh(ctx, root, []string{"."}, stats)
+			err = scanner.refresh(ctx, root, []string{"."}, stats)
 			if got := descriptors.Process().Snapshot().ByClass[descriptors.Scan]; got != before {
 				t.Fatalf("scan lease leak: %d to %d", before, got)
 			}

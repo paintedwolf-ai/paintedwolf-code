@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -244,6 +246,26 @@ func (h *Harness) RegisterManifest(manifest workflowdef.Manifest) {
 	}
 	all[key] = m
 	h.Workflows.Manager.Resolver.Overlay = workflowdef.NewRegistry(all)
+}
+
+// AttachProjectRoot attaches dir to projectID for the rest of the test, then
+// detaches it through the host's root removal, so roots attached one per case
+// on a shared host release their watches and pins as a user's detach would.
+func (h *Harness) AttachProjectRoot(t *testing.T, projectID, dir string) string {
+	t.Helper()
+	rootID := testdbseed.InsertProjectRoot(t, h.DB, projectID, dir)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		req := httptest.NewRequestWithContext(ctx, http.MethodDelete, "/v1/projects/"+projectID+"/roots/"+rootID+"?force=true", nil)
+		req.Header.Set("Authorization", "Bearer "+h.APIToken)
+		w := httptest.NewRecorder()
+		h.Server.ServeHTTP(w, req)
+		if w.Code != http.StatusNoContent {
+			t.Errorf("detach project root: status %d: %s", w.Code, w.Body.String())
+		}
+	})
+	return rootID
 }
 
 // CreateHarnessSession seeds project registry rows and creates a SQL-backed session for wiring tests.
