@@ -11,6 +11,7 @@ import { createCostStore } from "../../store/cost-store.ts";
 import { downloadExport } from "../../platform/files/save-file.ts";
 vi.mock("../../platform/files/save-file.ts", () => ({ downloadExport: vi.fn(async () => undefined) }));
 import { NANO_PER_USD } from "../../cost/nano-usd.ts";
+import { PROJECT_SETTINGS_REJECTED_COPY } from "../../settings/project-settings-rejected-copy.ts";
 import { ProjectCostView } from "./ProjectCostView.tsx";
 import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
 
@@ -311,8 +312,8 @@ describe("ProjectCostView", () => {
   });
 
   it.each([
-    ["project_fields_forbidden", "only the device can hold"],
-    ["project_unreadable", "could not be read"],
+    ["project_fields_forbidden", PROJECT_SETTINGS_REJECTED_COPY.limitsDeviceOnly],
+    ["project_unreadable", PROJECT_SETTINGS_REJECTED_COPY.limits],
   ] as const)("says what applies when limits.yaml was not fully applied (%s) and holds the save", async (code, consequence) => {
     const client = mockClient();
     client.getLimitsSettings.mockImplementation(async (projectId) => projectId

@@ -55,23 +55,22 @@ pub(super) fn verify_user_presence(
     if result.is_err() {
         unsafe { context.invalidate() };
     }
-    evaluation_result(result)
+    evaluation_result(result).map_err(PresenceCommandError::denied)
 }
 
 /// Maps the LocalAuthentication reply, or its absence within the prompt window.
 fn evaluation_result(
     result: Result<Result<(), Option<LAError>>, mpsc::RecvTimeoutError>,
-) -> Result<&'static str, PresenceCommandError> {
-    let denial = match result {
-        Ok(Ok(())) => return Ok(AUTHENTICATOR_MACOS),
+) -> Result<&'static str, PresenceDenial> {
+    match result {
+        Ok(Ok(())) => Ok(AUTHENTICATOR_MACOS),
         Ok(Err(Some(LAError::UserCancel | LAError::SystemCancel | LAError::AppCancel))) => {
-            PresenceDenial::Canceled
+            Err(PresenceDenial::Canceled)
         }
-        Ok(Err(Some(LAError::AuthenticationFailed))) => PresenceDenial::NotRecognized,
-        Ok(Err(_)) => PresenceDenial::NotConfirmed,
-        Err(_) => PresenceDenial::TimedOut,
-    };
-    Err(PresenceCommandError::denied(denial))
+        Ok(Err(Some(LAError::AuthenticationFailed))) => Err(PresenceDenial::NotRecognized),
+        Ok(Err(_)) => Err(PresenceDenial::NotConfirmed),
+        Err(_) => Err(PresenceDenial::TimedOut),
+    }
 }
 
 #[cfg(test)]
@@ -94,13 +93,11 @@ mod tests {
             (Some(LAError::PasscodeNotSet), PresenceDenial::NotConfirmed),
             (None, PresenceDenial::NotConfirmed),
         ] {
-            let error = evaluation_result(Ok(Err(reply))).unwrap_err();
-            assert_eq!(
-                (error.code.as_str(), error.denial),
-                ("presence_denied", Some(denial))
-            );
+            assert_eq!(evaluation_result(Ok(Err(reply))), Err(denial));
         }
-        let timed_out = evaluation_result(Err(mpsc::RecvTimeoutError::Timeout)).unwrap_err();
-        assert_eq!(timed_out.denial, Some(PresenceDenial::TimedOut));
+        assert_eq!(
+            evaluation_result(Err(mpsc::RecvTimeoutError::Timeout)),
+            Err(PresenceDenial::TimedOut)
+        );
     }
 }
