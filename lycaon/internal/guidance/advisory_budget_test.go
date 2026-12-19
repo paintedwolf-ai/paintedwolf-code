@@ -11,29 +11,29 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 )
 
-// Over every anchor, effect, declared category and code class, only
+// Over every anchor, effect, declared category and emit channel, only
 // informational or advisory tool.post_invoke warnings and source notes join the
 // optional budget, and each optional warning gets its class's ceiling.
 func TestOptionalPostInvokeClassificationOverEveryAnchorEffectAndCategory(t *testing.T) {
 	anchors := []string{"tool.post_invoke", "tool.pre_invoke", "worker.finalize", "credential.assignment"}
 	effects := []string{"warn", "block", "nudge"}
 	categories := []string{"informational", "Advisory", "recoverable", "control-plane", "expected_behavior", "", "unknown"}
-	for _, code := range []string{"SOURCE_READ_CONTEXT", "SOURCE_WRITE_IMPACT", "SOURCE_AREA_CONTEXT", "GREP_STOPPED_FILES", "ANY_OTHER_CODE"} {
-		note := guidance.IsSourceNavigationNoteCode(code)
+	for _, emit := range []string{guidance.SourceNavigationNoteEmit, " " + guidance.SourceNavigationNoteEmit + " ", "guard:grep_stopped_files", "guard:sandbox", ""} {
+		note := guidance.IsSourceNavigationNoteEmit(emit)
 		wantCeiling := guidance.MaxOptionalPostInvokeWarnBytes
 		if note {
 			wantCeiling = guidance.MaxSourceNavigationNoteBytes
 		}
-		if got := guidance.OptionalPostInvokeCeiling(code); got != wantCeiling {
-			t.Fatalf("ceiling(%s) = %d, want %d", code, got, wantCeiling)
+		if got := guidance.OptionalPostInvokeCeiling(emit); got != wantCeiling {
+			t.Fatalf("ceiling(%q) = %d, want %d", emit, got, wantCeiling)
 		}
 		for _, anchor := range anchors {
 			for _, effect := range effects {
 				for _, category := range categories {
 					lower := strings.ToLower(category)
 					want := anchor == "tool.post_invoke" && effect == "warn" && (note || lower == "informational" || lower == "advisory")
-					if got := guidance.IsOptionalPostInvokeWarn(anchor, effect, category, code); got != want {
-						t.Fatalf("IsOptionalPostInvokeWarn(%q, %q, %q, %q) = %t, want %t", anchor, effect, category, code, got, want)
+					if got := guidance.IsOptionalPostInvokeWarn(anchor, effect, category, emit); got != want {
+						t.Fatalf("IsOptionalPostInvokeWarn(%q, %q, %q, %q) = %t, want %t", anchor, effect, category, emit, got, want)
 					}
 				}
 			}

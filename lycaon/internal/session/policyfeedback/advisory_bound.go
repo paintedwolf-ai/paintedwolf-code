@@ -80,7 +80,7 @@ func (m *Service) boundOptionalPostInvokeWarn(
 	if displaySubject == nil {
 		displaySubject = Subject("", decision.Data)
 	}
-	itemCap := guidance.OptionalPostInvokeCeiling(decision.Code)
+	itemCap := guidance.OptionalPostInvokeCeiling(decision.Emit)
 	ceiling := meta.Budget.RemainingFor(itemCap, needsSep)
 
 	// Fail closed on ALL optional paths (within-budget AND overflowing) whenever
@@ -391,6 +391,11 @@ type advisoryListInfo struct {
 	total int
 }
 
+// extractAdvisoryList decodes producer-specific list items, totals, and
+// completeness flags from Decision.Data. It cannot be derived from the OAR
+// policy catalog because each producer uses a distinct fact shape (string
+// slices, semicolon-delimited strings, or place maps with separate total and
+// omitted keys) that requires_facts does not describe.
 func extractAdvisoryList(code string, data map[string]any) (advisoryListInfo, bool) {
 	if data == nil {
 		return advisoryListInfo{}, true

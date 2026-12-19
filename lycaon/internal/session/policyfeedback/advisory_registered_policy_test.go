@@ -55,8 +55,8 @@ func TestPostInvokeWarnDeliveryOverEveryRegisteredPolicy(t *testing.T) {
 	const stdout = "stdout-ok"
 	classes := map[bool]int{}
 	for _, r := range rules {
-		optional := guidance.IsOptionalPostInvokeWarn(r.Anchor, string(r.Effect), r.Category, r.ID)
-		ceiling := guidance.OptionalPostInvokeCeiling(r.ID)
+		optional := guidance.IsOptionalPostInvokeWarn(r.Anchor, string(r.Effect), r.Category, r.Emit)
+		ceiling := guidance.OptionalPostInvokeCeiling(r.Emit)
 		for mask := range 1 << len(optionalFields) {
 			for _, reps := range []int{1, 60} {
 				copyMap := map[string]string{
@@ -70,7 +70,7 @@ func TestPostInvokeWarnDeliveryOverEveryRegisteredPolicy(t *testing.T) {
 				}
 				for _, withReader := range []bool{false, true} {
 					label := fmt.Sprintf("%s-%x-%d-%t", r.ID, mask, reps, withReader)
-					res := &oar.PipelineResult{Enforced: true, Decision: &oar.Decision{Effect: oarcore.EffectWarn, Code: r.ID, Category: r.Category, Copy: copyMap}}
+					res := &oar.PipelineResult{Enforced: true, Decision: &oar.Decision{Effect: oarcore.EffectWarn, Code: r.ID, Category: r.Category, Emit: r.Emit, Copy: copyMap}}
 					baseCtx := reachCtx(t.Context(), []string{"wait"}, false, nil)
 					if withReader {
 						baseCtx = reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema)
@@ -163,7 +163,7 @@ func TestAdvisoryListsNeverSplitNamesOrInventTotals(t *testing.T) {
 						})
 						got, _ := f.svc.DeliverPostToolResult(ctx, oar.AnchorToolPost, "ok", res)
 						delta := strings.TrimPrefix(got, "ok")
-						if len(delta) > guidance.OptionalPostInvokeCeiling(shape.code) {
+						if len(delta) > guidance.OptionalPostInvokeCeiling("") {
 							t.Fatalf("%s: delivery %d bytes over the ceiling", id, len(delta))
 						}
 						for i, item := range items {

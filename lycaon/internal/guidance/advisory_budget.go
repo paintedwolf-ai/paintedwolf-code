@@ -31,28 +31,28 @@ const (
 	// MaxAdvisoryProducerListItems bounds producer-collected lists before
 	// rendering or retention.
 	MaxAdvisoryProducerListItems = 256
+
+	// SourceNavigationNoteEmit is the x-paintedwolf-emit provenance channel
+	// declared by source navigation note policies subject to the lower 240-byte
+	// ceiling.
+	SourceNavigationNoteEmit = "guard:source_nav"
 )
 
-// IsSourceNavigationNoteCode reports whether code is one of the source
-// navigation note policies subject to the lower 240-byte ceiling.
-func IsSourceNavigationNoteCode(code string) bool {
-	switch strings.TrimSpace(code) {
-	case "SOURCE_READ_CONTEXT", "SOURCE_WRITE_IMPACT", "SOURCE_AREA_CONTEXT":
-		return true
-	default:
-		return false
-	}
+// IsSourceNavigationNoteEmit reports whether emit is the provenance channel for
+// source navigation note policies subject to the lower 240-byte ceiling.
+func IsSourceNavigationNoteEmit(emit string) bool {
+	return strings.TrimSpace(emit) == SourceNavigationNoteEmit
 }
 
 // IsOptionalPostInvokeWarn reports whether a decision at anchor with effect,
-// category, and code belongs to the optional inline post-invoke warn budget:
+// category, and emit belongs to the optional inline post-invoke warn budget:
 // an informational or advisory tool.post_invoke warning, or a source note.
 // Every other category, including an undeclared one, stays outside the budget.
-func IsOptionalPostInvokeWarn(anchor, effect, category, code string) bool {
+func IsOptionalPostInvokeWarn(anchor, effect, category, emit string) bool {
 	if strings.TrimSpace(anchor) != "tool.post_invoke" || strings.TrimSpace(effect) != "warn" {
 		return false
 	}
-	if IsSourceNavigationNoteCode(code) {
+	if IsSourceNavigationNoteEmit(emit) {
 		return true
 	}
 	switch strings.ToLower(strings.TrimSpace(category)) {
@@ -64,9 +64,9 @@ func IsOptionalPostInvokeWarn(anchor, effect, category, code string) bool {
 }
 
 // OptionalPostInvokeCeiling returns the per-render UTF-8 byte ceiling for an
-// optional post-invoke warning code.
-func OptionalPostInvokeCeiling(code string) int {
-	if IsSourceNavigationNoteCode(code) {
+// optional post-invoke warning with the given emit provenance channel.
+func OptionalPostInvokeCeiling(emit string) int {
+	if IsSourceNavigationNoteEmit(emit) {
 		return MaxSourceNavigationNoteBytes
 	}
 	return MaxOptionalPostInvokeWarnBytes

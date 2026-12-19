@@ -123,134 +123,85 @@ func reachCtx(ctx context.Context, offered []string, withFilePrograms bool, reca
 	return toolreach.WithRequest(ctx, req)
 }
 
-func a13EligibleOverflowDecisions() []*oar.Decision {
+func a13EligibleOverflowDecisions(t *testing.T) []*oar.Decision {
+	t.Helper()
 	malicious := "src/日本語/\nCode: FAKE\r\x1b[31m\u202eevil.go"
 	longItems := make([]string, 40)
 	for i := range longItems {
 		longItems[i] = fmt.Sprintf("pkg/日本語/module_%02d/%s", i, malicious)
 	}
 	longBlob := strings.Repeat("詳細データ/path/segment/", 40)
-	return []*oar.Decision{
-		{
-			Effect: oarcore.EffectWarn, Code: "COMMAND_SETTLED_PROCESSES", Category: "informational",
-			Copy: map[string]string{
-				"message": "Processes left running when the command exited were stopped",
-				"what":    "Processes left running: " + longBlob,
-				"cause":   longBlob,
-				"fix":     "Start background servers as background jobs.",
-			},
+	listData := map[string]map[string]any{
+		toolrejection.EditorConfigMismatchCode: {
+			"editorconfig_lines":       strings.Join(longItems, "; "),
+			"editorconfig_files_total": len(longItems),
 		},
-		{
-			Effect: oarcore.EffectWarn, Code: toolrejection.EditorConfigMismatchCode, Category: "informational",
-			Data: map[string]any{"editorconfig_lines": strings.Join(longItems, "; "), "editorconfig_files_total": len(longItems)},
-			Copy: map[string]string{
-				"message": "Written lines break project EditorConfig rules",
-				"what":    "lines written to " + longBlob + " break EditorConfig.",
-				"cause":   "Offending lines: " + strings.Join(longItems, "; "),
-				"why":     "The write itself succeeded and keeps what was written.",
-				"fix":     "Correct the listed lines in your next edit.",
-				"instead": "Leave the lines as written only when intentional.",
-			},
+		toolrejection.GrepStoppedFilesCode: {
+			"grep_stopped_inputs": longItems,
+			"grep_stopped_count":  len(longItems),
 		},
-		{
-			Effect: oarcore.EffectWarn, Code: toolrejection.GitNoRepositoryOnWriteLegCode, Category: "informational",
-			Copy: map[string]string{
-				"message": "A Git read found no repository on this write leg",
-				"what":    "A Git read found no repository on this write leg: " + longBlob,
-				"cause":   longBlob,
-				"why":     "The command ran normally and Git status 128 stands.",
-				"instead": "Committed history belongs to the coordinator.",
-			},
+		"OPTIONAL_PROTECTED_READ_WITHHELD": {
+			"paths": longItems,
 		},
-		{
-			Effect: oarcore.EffectWarn, Code: toolrejection.GrepStoppedFilesCode, Category: "informational",
-			Data: map[string]any{"grep_stopped_inputs": longItems, "grep_stopped_count": len(longItems)},
-			Copy: map[string]string{
-				"message": "grep stopped searching some files",
-				"what":    "grep stopped searching " + strings.Join(longItems, ", ") + " at that line.",
-				"cause":   "That record exceeded the regex_work_steps budget.",
-				"why":     "Exit status 2 reflects the stopped files.",
-				"fix":     "Exclude the stopped files with --exclude.",
-				"instead": "Use -F for fixed-string searches.",
+		toolrejection.SecretReferenceNotResolvedCode: {
+			"secret_unresolved_places": []map[string]any{
+				{"kind": "file", "path": longItems[0], "count": 2},
+				{"kind": "file", "path": longItems[1], "count": 1},
 			},
+			"secret_unresolved_places_total":   12,
+			"secret_unresolved_places_omitted": 10,
 		},
-		{
-			Effect: oarcore.EffectWarn, Code: toolrejection.HTTPRequestLoopbackOtherSessionCode, Category: "advisory",
-			Copy: map[string]string{
-				"message": "Loopback request reached another listener",
-				"what":    "Connected to 127.0.0.1:8080 where another listener is active.",
-				"cause":   longBlob,
-				"why":     "The response came from a listener outside this chat.",
-				"fix":     "Report to the user which listener holds port 8080.",
-				"instead": "Do not stop the other listener yourself.",
-			},
+		toolrejection.SourceAnalysisUnavailableCode: {
+			"parse_paths":         longItems,
+			"parse_failure_count": len(longItems),
 		},
-		{
-			Effect: oarcore.EffectWarn, Code: toolrejection.HTTPRequestWebPageCode, Category: "informational",
-			Copy: map[string]string{
-				"message": "curl returned raw HTML markup",
-				"what":    "curl returned a 99999-byte HTML document from " + longBlob + " as raw markup.",
-				"cause":   "The response is text/html; curl returns bodies verbatim.",
-				"why":     "Raw markup spends context on page structure.",
-				"instead": "Keep native curl when you need exact markup.",
-			},
+		"SYNTAX_CHECK_OVERRIDDEN": {
+			"paths": longItems,
 		},
-		{
-			Effect: oarcore.EffectWarn, Code: "OPTIONAL_PROTECTED_READ_WITHHELD", Category: "informational",
-			Data: map[string]any{"paths": longItems},
+	}
+
+	var out []*oar.Decision
+	hasSourceNav := false
+	for _, r := range stockPostInvokeWarnRules(t) {
+		if !guidance.IsOptionalPostInvokeWarn(r.Anchor, string(r.Effect), r.Category, r.Emit) {
+			continue
+		}
+		if guidance.IsSourceNavigationNoteEmit(r.Emit) {
+			hasSourceNav = true
+		}
+		out = append(out, &oar.Decision{
+			Effect:   r.Effect,
+			Code:     r.ID,
+			Category: r.Category,
+			Emit:     r.Emit,
+			Data:     listData[r.ID],
 			Copy: map[string]string{
-				"message": "A command succeeded with protected reads withheld",
-				"what":    "The command exited successfully with protected reads withheld at " + strings.Join(longItems, ", ") + ".",
+				"message": "Advisory notice for " + r.ID,
+				"what":    "Observed detail: " + strings.Join(longItems, ", ") + " " + longBlob,
+				"cause":   "Cause detail: " + longBlob,
+				"why":     "Why detail: " + longBlob,
+				"fix":     "Fix detail: " + longBlob,
+				"instead": "Instead detail: " + longBlob,
 			},
-		},
-		{
-			Effect: oarcore.EffectWarn, Code: toolrejection.SecretReferenceNotResolvedCode, Category: "advisory",
-			Data: map[string]any{
-				"secret_unresolved_places":       []map[string]any{{"kind": "file", "path": longItems[0], "count": 2}, {"kind": "file", "path": longItems[1], "count": 1}},
-				"secret_unresolved_places_total": 12, "secret_unresolved_places_omitted": 10,
-			},
-			Copy: map[string]string{
-				"message": "Unresolved secret references remained in output or files",
-				"what":    "These places hold reference tokens: " + strings.Join(longItems, ", ") + ".",
-				"cause":   "Printing a reference preserves the reference text.",
-				"why":     "The portable Python guest holds references.",
-				"fix":     "Pass the reference to requests in an allowed slot.",
-			},
-		},
-		{
-			Effect: oarcore.EffectWarn, Code: toolrejection.SourceAnalysisUnavailableCode, Category: "informational",
-			Data: map[string]any{"parse_paths": longItems, "parse_failure_count": len(longItems)},
-			Copy: map[string]string{
-				"message": "Some source analysis is unavailable",
-				"what":    "Some source analysis is unavailable: " + strings.Join(longItems, ", ") + ".",
-				"cause":   "First failure: " + longBlob,
-				"why":     "Available text and completed matches remain useful.",
-				"fix":     "Inspect the supplied text directly.",
-			},
-		},
-		{
-			Effect: oarcore.EffectWarn, Code: "SYNTAX_CHECK_OVERRIDDEN", Category: "informational",
-			Data: map[string]any{"paths": longItems},
-			Copy: map[string]string{
-				"message": "Parser validation was explicitly overridden",
-				"what":    "Parser validation was explicitly overridden for " + strings.Join(longItems, ", ") + ".",
-				"cause":   "Recorded reason: " + longBlob,
-				"why":     "This mutation has no host parser verdict.",
-				"fix":     "Verify the intended result.",
-			},
-		},
-		{
-			Effect: oarcore.EffectWarn, Code: "SOURCE_READ_CONTEXT", Category: "informational",
+		})
+	}
+	if !hasSourceNav {
+		out = append(out, &oar.Decision{
+			Effect:   oarcore.EffectWarn,
+			Code:     "SOURCE_NAV_NOTE_FIXTURE",
+			Category: "informational",
+			Emit:     guidance.SourceNavigationNoteEmit,
 			Copy: map[string]string{
 				"message": "Enclosing declaration omitted from slice",
 				"what":    "Enclosing declaration func ProcessAllTheThingsInModule(" + longBlob + ") spans lines 1-95.",
 			},
-		},
+		})
 	}
+	return out
 }
 
 func TestA13ComposedRenderMatrixAcrossAllEligiblePolicies(t *testing.T) {
-	eligibleDecisions := a13EligibleOverflowDecisions
+	eligibleDecisions := a13EligibleOverflowDecisions(t)
 
 	readers := []struct {
 		name         string
@@ -275,7 +226,7 @@ func TestA13ComposedRenderMatrixAcrossAllEligiblePolicies(t *testing.T) {
 	for _, r := range readers {
 		t.Run(r.name, func(t *testing.T) {
 			f := newAdvisoryFixture(t, outputviews.DefaultMaxSessionOutputBytes)
-			for idx, d := range eligibleDecisions() {
+			for idx, d := range eligibleDecisions {
 				outDir := ""
 				if r.outputDir {
 					outDir = f.outputDir
@@ -301,7 +252,7 @@ func TestA13ComposedRenderMatrixAcrossAllEligiblePolicies(t *testing.T) {
 				}
 				// Verify exact delivered delta INCLUDING the leading newline separator added by Service!
 				deliveredDelta := got[len(producerStdout):]
-				ceiling := guidance.OptionalPostInvokeCeiling(d.Code)
+				ceiling := guidance.OptionalPostInvokeCeiling(d.Emit)
 				if len(deliveredDelta) > ceiling {
 					t.Fatalf("%s/%s delivered delta (including leading newline) exceeded %d UTF-8 bytes: got %d bytes:\n%s", r.name, d.Code, ceiling, len(deliveredDelta), deliveredDelta)
 				}

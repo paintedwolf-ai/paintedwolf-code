@@ -149,6 +149,8 @@ type Decision struct {
 	Code   string
 	// Category records x-paintedwolf-category from the rule document (informational, advisory, recoverable, etc.).
 	Category string
+	// Emit records x-paintedwolf-emit from the rule document (e.g., guard:source_nav).
+	Emit string
 	// Rule is the qualified identifier ([OAR-DOC-22]): namespace/id, or the
 	// bare id when the document has no namespace.
 	Rule   string
