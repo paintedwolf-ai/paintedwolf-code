@@ -116,19 +116,19 @@ func executeWithHook(
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return "", fmt.Errorf("%w: %w", ErrExecutionLimit, ctxErr)
 	}
-	normalized, normErr := normalizeContext(values)
+	state := &executionState{ctx: ctx, onStep: onStep, unobserved: unobserved}
+	rec := state.recorder()
+	if rec != nil && rec.SelectRecorder != nil {
+		if scoped := rec.SelectRecorder(ctx); scoped != nil {
+			state.scopedRecorder, rec = scoped, scoped
+		}
+	}
+	normalized, encoded, normErr := normalizeContext(values, rec != nil && rec.ObserveOutput != nil)
 	if normErr != nil {
 		return "", normErr
 	}
-	state := &executionState{ctx: ctx, onStep: onStep, unobserved: unobserved}
 	normalized[execStateKey] = state
-	rec := state.recorder()
 	if rec != nil {
-		if rec.SelectRecorder != nil {
-			if scoped := rec.SelectRecorder(ctx); scoped != nil {
-				state.scopedRecorder, rec = scoped, scoped
-			}
-		}
 		if name, ok := templateName(tpl); ok {
 			rec.recordRender(name)
 		}
@@ -152,7 +152,7 @@ func executeWithHook(
 	out = writer.buf.String()
 	if rec != nil && rec.ObserveOutput != nil {
 		name, _ := templateName(tpl)
-		rec.ObserveOutput(name, out)
+		rec.ObserveOutput(name, out, encoded)
 	}
 	return out, nil
 }
@@ -170,9 +170,11 @@ func ExecuteDetachedUnobserved(tpl *pongo2.Template, values map[string]any) (str
 }
 
 type contextBudget struct {
-	nodes int
-	bytes int
-	seen  map[visit]bool
+	nodes          int
+	bytes          int
+	seen           map[visit]bool
+	collectEncoded bool
+	encoded        []hostsyntax.Value
 }
 
 type visit struct {
@@ -180,16 +182,16 @@ type visit struct {
 	ptr uintptr
 }
 
-func normalizeContext(values map[string]any) (map[string]any, error) {
+func normalizeContext(values map[string]any, collectEncoded bool) (map[string]any, []hostsyntax.Value, error) {
 	if values == nil {
-		return map[string]any{}, nil
+		return map[string]any{}, nil, nil
 	}
-	b := &contextBudget{seen: make(map[visit]bool)}
+	b := &contextBudget{seen: make(map[visit]bool), collectEncoded: collectEncoded}
 	v, err := b.normalize(reflect.ValueOf(values), 0)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return v.Interface().(map[string]any), nil
+	return v.Interface().(map[string]any), b.encoded, nil
 }
 
 func (b *contextBudget) normalize(v reflect.Value, depth int) (reflect.Value, error) {
@@ -226,6 +228,9 @@ func (b *contextBudget) normalize(v reflect.Value, depth int) (reflect.Value, er
 
 	if v.CanInterface() {
 		if encoded, ok := v.Interface().(hostsyntax.Value); ok {
+			if b.collectEncoded {
+				b.encoded = append(b.encoded, encoded)
+			}
 			return b.normalize(reflect.ValueOf(encoded.String()), depth)
 		}
 	}

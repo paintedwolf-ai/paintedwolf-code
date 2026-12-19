@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -187,5 +188,49 @@ func TestUnobservedRenderRecordsNothing(t *testing.T) {
 	}
 	if len(rec.Hits) == 0 || len(rec.Conditions) == 0 || len(rec.Rendered) != 1 {
 		t.Fatalf("observed render recorded hits=%d conditions=%d rendered=%v", len(rec.Hits), len(rec.Conditions), rec.Rendered)
+	}
+}
+
+func TestObserveOutputCapturesSealedHostsyntaxValues(t *testing.T) {
+	type holder struct {
+		Nested hostsyntax.CallShape `json:"nested"`
+	}
+	jsonVal, err := hostsyntax.NewJSON(map[string]any{"k": "v"})
+	testutil.FailErr(t, "NewJSON", err)
+	toolCall := hostsyntax.NewToolCall("recall", map[string]any{"query": "handle:1"}, false)
+	callShape := hostsyntax.NewCallShape("submit_verdict(verdict={verdict: APPROVED})")
+	shellCmd := hostsyntax.ShellCommand("ls", "-la")
+	pyPath := hostsyntax.PythonFolderPath("output", "a.txt")
+
+	tpl, err := Compile("{{ call }} | {{ nested.Nested }} | {{ list.0 }} | {{ map.py }} | {{ json }} | {{ plain }}")
+	testutil.FailErr(t, "compile", err)
+
+	var seen []hostsyntax.Value
+	rec := &BranchRecorder{
+		ObserveOutput: func(_ string, _ string, encoded []hostsyntax.Value) {
+			seen = append(seen, encoded...)
+		},
+	}
+	ActiveBranchRecorder.Store(rec)
+	defer ActiveBranchRecorder.Store(nil)
+
+	_, err = Execute(t.Context(), tpl, map[string]any{
+		"call":   toolCall,
+		"nested": holder{Nested: callShape},
+		"list":   []any{shellCmd},
+		"map":    map[string]any{"py": pyPath},
+		"json":   jsonVal,
+		"plain":  toolCall.String(),
+	})
+	testutil.FailErr(t, "execute", err)
+
+	want := []hostsyntax.Value{toolCall, callShape, shellCmd, pyPath, jsonVal}
+	if len(seen) != len(want) {
+		t.Fatalf("captured %d sealed values (%#v), want %d (plain string must not be captured)", len(seen), seen, len(want))
+	}
+	for _, w := range want {
+		if !slices.Contains(seen, w) {
+			t.Errorf("missing sealed value %T (%s) in ObserveOutput encoded slice", w, w.String())
+		}
 	}
 }

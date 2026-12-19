@@ -8,15 +8,22 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync/atomic"
 )
 
 // ToolCall is one tool call written the way copy shows it: backticked
 // tool(key=value, ...) with JSON-style values, keys sorted, and nested objects
 // of identifier keys flattened to dotted paths.
-type ToolCall struct{ text string }
+type ToolCall struct{ call string }
 
-func (c ToolCall) String() string { return c.text }
+// Call returns the unquoted tool(key=value, ...) call text.
+func (c ToolCall) Call() string { return c.call }
+
+func (c ToolCall) String() string {
+	if c.call == "" {
+		return ""
+	}
+	return "`" + c.Call() + "`"
+}
 
 // NewToolCall renders a call to tool with args. Partial marks a call whose
 // reader supplies the remaining arguments.
@@ -25,9 +32,7 @@ func NewToolCall(tool string, args map[string]any, partial bool) ToolCall {
 	if partial {
 		parts = append(parts, "…")
 	}
-	text := tool + "(" + strings.Join(parts, ", ") + ")"
-	observeCall(text, false)
-	return ToolCall{"`" + text + "`"}
+	return ToolCall{call: tool + "(" + strings.Join(parts, ", ") + ")"}
 }
 
 // CallShape outlines a call a schema accepts, with placeholders for what the
@@ -39,24 +44,7 @@ func (s CallShape) String() string { return s.text }
 // NewCallShape declares text as a host-built call outline. Only builders that
 // derive the outline from a tool schema call it.
 func NewCallShape(text string) CallShape {
-	observeCall(text, true)
 	return CallShape{text}
-}
-
-var callObserver atomic.Pointer[func(string, bool)]
-
-func observeCall(text string, shape bool) {
-	if observe := callObserver.Load(); observe != nil {
-		(*observe)(text, shape)
-	}
-}
-
-// ObserveCalls passes the unquoted text of each call NewToolCall builds, and
-// of each outline NewCallShape declares (shape true), to observe until
-// restore runs, so a render audit can tell host-built calls from spliced text.
-func ObserveCalls(observe func(text string, shape bool)) (restore func()) {
-	prev := callObserver.Swap(&observe)
-	return func() { callObserver.Store(prev) }
 }
 
 var argKeyIdentRe = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
