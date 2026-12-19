@@ -648,6 +648,64 @@ describe("GitStrip checkout flow", () => {
     );
   });
 
+  it("keeps an open branch menu when the session's repository resolves from unknown to known", async () => {
+    const [status, setStatus] = createSignal(loaded({ ...dirty, repo_id: undefined }));
+    const [activeRepoId, setActiveRepoId] = createSignal<string | undefined>(undefined);
+    render(() => (
+      <GitStrip
+        {...worktreeBase(unboundWorktree)}
+        activeRepoId={activeRepoId()}
+        status={status()}
+        repos={[alpha]}
+      />
+    ));
+    await waitFor(() =>
+      expect(screen.getByTestId("git-checkout-mode-project")).toBeTruthy(),
+    );
+    await openBranchMenu();
+    const createButton = screen.getByTestId("git-worktree-bind-open") as HTMLButtonElement;
+    expect(createButton.disabled).toBe(true);
+
+    setActiveRepoId("ra");
+    setStatus(loaded({ ...dirty, repo_id: "ra" }));
+    await waitFor(() => {
+      const btn = screen.getByTestId("git-worktree-bind-open") as HTMLButtonElement;
+      expect(btn.disabled).toBe(false);
+    });
+    expect(screen.getByTestId("git-branches")).toBeTruthy();
+  });
+
+  it("closes an open branch menu when switching sessions or switching known repositories", async () => {
+    const [sessionId, setSessionId] = createSignal("s1");
+    const [scopePin, setScopePin] = createSignal<{ kind: "repo"; repoId: string }>({
+      kind: "repo",
+      repoId: "ra",
+    });
+    render(() => (
+      <GitStrip
+        {...worktreeBase(unboundWorktree)}
+        sessionId={sessionId()}
+        status={loaded({ ...dirty, repo_id: scopePin().repoId })}
+        repos={[alpha, beta]}
+        scopePin={scopePin()}
+      />
+    ));
+    await waitFor(() =>
+      expect(screen.getByTestId("git-checkout-mode-project")).toBeTruthy(),
+    );
+    await openBranchMenu();
+    expect(screen.getByTestId("git-branches")).toBeTruthy();
+
+    setScopePin({ kind: "repo", repoId: "rb" });
+    await waitFor(() => expect(screen.queryByTestId("git-branches")).toBeNull());
+
+    await openBranchMenu();
+    expect(screen.getByTestId("git-branches")).toBeTruthy();
+
+    setSessionId("s2");
+    await waitFor(() => expect(screen.queryByTestId("git-branches")).toBeNull());
+  });
+
   it.each([
     ["project", unboundWorktree],
     ["worktree", boundWorktree],

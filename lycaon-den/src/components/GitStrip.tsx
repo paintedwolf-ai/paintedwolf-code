@@ -297,17 +297,18 @@ export function GitStrip(props: Props) {
     return false;
   };
 
-  const worktreeRepoId = (): string => {
+  const worktreeRepoId = (): string | undefined => {
     const s = scope();
     if (s.kind === "repo") return s.repoId;
     const active = (props.activeRepoId ?? "").trim();
     if (active) return active;
-    return (status()?.repo_id ?? "").trim();
+    const fromStatus = (status()?.repo_id ?? "").trim();
+    return fromStatus || undefined;
   };
 
   let discardTargetKey = "";
   const currentDiscardTargetKey = () =>
-    [props.projectId ?? "", props.sessionId ?? "", worktreeRepoId(), status()?.worktree_id ?? "", status()?.head_sha ?? ""].join("\0");
+    [props.projectId ?? "", props.sessionId ?? "", worktreeRepoId() ?? "", status()?.worktree_id ?? "", status()?.head_sha ?? ""].join("\0");
   createEffect(
     () => ({ key: currentDiscardTargetKey(), open: confirmDiscard() }),
     ({ key, open }) => {

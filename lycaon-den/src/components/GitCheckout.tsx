@@ -48,7 +48,7 @@ type Props = GitCheckoutActions & {
   appStore?: AppStore;
   projectId?: string;
   sessionId?: string;
-  repoId: string;
+  repoId?: string;
   repoLabel?: string;
   repositoryCount: number;
   status?: GitWorkspaceStatus;
@@ -111,7 +111,8 @@ export function GitCheckout(props: Props) {
   const hasWorktreeSupport = () =>
     !!props.sessionId && !!props.onRefreshWorktree;
   const bound = () => worktree()?.bound === true;
-  const scopedWorktree = () => bound() && worktree()?.repo_id === props.repoId;
+  const scopedWorktree = () =>
+    bound() && props.repoId !== undefined && worktree()?.repo_id === props.repoId;
   const stale = () => scopedWorktree() && worktree()?.state === "stale";
   const busy = () => props.busy || pending();
   const checkoutKnown = () => !hasWorktreeSupport() || worktree() !== undefined;
@@ -119,7 +120,7 @@ export function GitCheckout(props: Props) {
   const inspection = useGitCheckoutWorktrees({
     get appStore() { return props.appStore; },
     projectId: () => props.projectId,
-    repoId: () => props.repoId,
+    repoId: () => props.repoId ?? "",
     status: () => props.status,
     scopedWorktree,
     boundBranch,
@@ -196,13 +197,34 @@ export function GitCheckout(props: Props) {
     }
   };
 
-  const contextKey = createMemo(() =>
-    [props.projectId ?? "", props.sessionId ?? "", props.repoId].join("\0"),
+  const contextIdentity = createMemo(
+    () => ({
+      projectId: props.projectId ?? "",
+      sessionId: props.sessionId ?? "",
+      repoId: props.repoId,
+    }),
+    {
+      equals: (a, b) =>
+        a.projectId === b.projectId &&
+        a.sessionId === b.sessionId &&
+        a.repoId === b.repoId,
+    },
   );
 
   createEffect(
-    contextKey,
-    () => untrack(() => {
+    contextIdentity,
+    (current, previous) => untrack(() => {
+      // Initial repo resolution for the same session is not an identity change.
+      if (
+        previous !== undefined &&
+        previous.projectId === current.projectId &&
+        previous.sessionId === current.sessionId &&
+        previous.repoId === undefined &&
+        current.repoId !== undefined
+      ) {
+        if (props.menuOpen && canChangeBranch()) void loadBranches();
+        return;
+      }
       contextVersion++;
       viewVersion++;
       branchVersion++;
@@ -353,8 +375,9 @@ export function GitCheckout(props: Props) {
       if (mode === "branch") await props.onCheckout(next, true);
       if (mode === "worktree") {
         const bind = props.onBindWorktree;
-        if (!bind) throw new Error("Worktree creation is unavailable.");
-        const view = await bind(props.repoId, next);
+        const repoId = props.repoId;
+        if (!bind || !repoId) throw new Error("Worktree creation is unavailable.");
+        const view = await bind(repoId, next);
         if (version === contextVersion) setWorktree(view);
         void inspection.refreshList();
       }
