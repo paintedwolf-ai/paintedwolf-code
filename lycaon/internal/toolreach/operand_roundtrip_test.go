@@ -1,7 +1,6 @@
 package toolreach
 
 import (
-	"bytes"
 	"os/exec"
 	"slices"
 	"strings"
