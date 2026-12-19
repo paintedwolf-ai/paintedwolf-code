@@ -24,6 +24,7 @@ paths:
         '404': {description: 'Project, chat, or file not found', content: {application/json: {schema: {$ref:
                   ../../components/schemas/common.yaml#/components/schemas/Error}}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '403':
@@ -59,6 +60,7 @@ paths:
         '404': {description: 'Project or location not found', content: {application/json: {schema: {$ref:
                   ../../components/schemas/common.yaml#/components/schemas/Error}}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '400':
           $ref: ../../components/responses.yaml#/components/responses/BadRequest
         '401':
@@ -108,3 +110,4 @@ paths:
         '429':
           $ref: ../../components/responses.yaml#/components/responses/TooManyRequests
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
