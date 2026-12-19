@@ -9,7 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcopy/oarcopytest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/guidancetest"
 )
@@ -80,8 +80,8 @@ func TestScenarioTextForAnExecutableFactFailsToLoad(t *testing.T) {
 	if !strings.Contains(string(shipped), anchor) {
 		t.Fatal("WATCH_TERMINAL scenario no longer names handle watch-1")
 	}
-	facts := make([]string, 0, len(oarcopy.ExecutableFacts()))
-	for fact := range oarcopy.ExecutableFacts() {
+	facts := make([]string, 0, len(oarcopytest.ExecutableFacts()))
+	for fact := range oarcopytest.ExecutableFacts() {
 		facts = append(facts, fact)
 	}
 	sort.Strings(facts)

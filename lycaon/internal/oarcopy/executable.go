@@ -1,40 +1,26 @@
 package oarcopy
 
 import (
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"sort"
 
 	"github.com/lycaon/lycaon/internal/hostsyntax"
 )
 
+//go:embed executable_facts.json
+var executableFactsJSON []byte
+
 // executableFacts declares the host facts whose text a reader runs or
 // submits, and the grammar that text must be encoded for. The published
 // fact type stays a string (or list of strings); the grammar is host-only.
-var executableFacts = map[string]hostsyntax.Grammar{
-	"archive_tar_extract_call":     hostsyntax.GrammarShell,
-	"archive_tar_list_call":        hostsyntax.GrammarShell,
-	"archive_unzip_stream_call":    hostsyntax.GrammarShell,
-	"admitted_archive_forms":       hostsyntax.GrammarShell,
-	"admitted_file_read_forms":     hostsyntax.GrammarShell,
-	"admitted_mutation_forms":      hostsyntax.GrammarShell,
-	"admitted_range_read_forms":    hostsyntax.GrammarShell,
-	"admitted_raw_read_forms":      hostsyntax.GrammarShell,
-	"admitted_secret_config_forms": hostsyntax.GrammarShell,
-	"command_loader_call":          hostsyntax.GrammarToolCall,
-	"evidence_recall_call":         hostsyntax.GrammarToolCall,
-	"overlay_preview_call":         hostsyntax.GrammarToolCall,
-	"python_output_path":           hostsyntax.GrammarPython,
-	"secret_jq_edit_call":          hostsyntax.GrammarShell,
-	"shell_output_path":            hostsyntax.GrammarShell,
-	"uncompressed_reader_call":     hostsyntax.GrammarToolCall,
-	"watch_inspect_call":           hostsyntax.GrammarToolCall,
-}
+var executableFacts = loadExecutableFacts()
 
-// ExecutableFacts returns every executable host fact and its grammar.
-func ExecutableFacts() map[string]hostsyntax.Grammar {
-	out := make(map[string]hostsyntax.Grammar, len(executableFacts))
-	for name, grammar := range executableFacts {
-		out[name] = grammar
+func loadExecutableFacts() map[string]hostsyntax.Grammar {
+	var out map[string]hostsyntax.Grammar
+	if err := json.Unmarshal(executableFactsJSON, &out); err != nil {
+		panic(fmt.Sprintf("oarcopy: decode executable_facts.json: %v", err))
 	}
 	return out
 }

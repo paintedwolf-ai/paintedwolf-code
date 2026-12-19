@@ -3,7 +3,7 @@ package oar
 import (
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcopy/oarcopytest"
 	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
@@ -14,7 +14,7 @@ func TestExecutableFactsAreDeclaredHostText(t *testing.T) {
 	for _, decl := range append(append([]factDecl(nil), factDecls...), occurrenceFactDecls...) {
 		declared[decl.name] = decl
 	}
-	for name, grammar := range oarcopy.ExecutableFacts() {
+	for name, grammar := range oarcopytest.ExecutableFacts() {
 		decl, ok := declared[name]
 		if !ok {
 			t.Errorf("executable fact %s (%s) is not declared", name, grammar)

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcopy/oarcopytest"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -37,7 +38,7 @@ var templateVarRe = regexp.MustCompile(`{{\s*(\w+(?:\.\w+)*)\s*}}`)
 // rejectionCopyFacts combines handler observations with invocation metadata.
 func rejectionCopyFacts(keys map[string]bool) map[string]any {
 	data := make(map[string]any, len(keys))
-	executable := oarcopy.ExecutableFacts()
+	executable := oarcopytest.ExecutableFacts()
 	for key := range keys {
 		data[key] = "observed"
 		// An executable fact publishes only an encoder-built value, which the
