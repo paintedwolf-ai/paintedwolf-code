@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 import urllib.error
 
+from capture_storage import ledger_path
 from wea import tb05_sidecar_runner as runner
 
 
@@ -32,7 +33,8 @@ def isolated_editor():
 
 
 def capture_version(profile, call, operation):
-    with closing(sqlite3.connect(profile / "store.db")) as db:
+    ledger_path(profile).parent.mkdir(exist_ok=True)
+    with closing(sqlite3.connect(ledger_path(profile))) as db:
         db.executescript("""
             CREATE TABLE source_versions (id TEXT, seq INTEGER, parent_version_id TEXT, operation_id TEXT,
                                           content_sha256 TEXT, path TEXT, branch_id TEXT, project_id TEXT);
@@ -62,7 +64,7 @@ class SidecarEditControls(unittest.TestCase):
     def test_e01_requires_real_dispatch_evidence_even_if_a_callable_is_named(self):
         with isolated_editor() as (root, profile, app, calls):
             self.assertEqual(runner._extract_dispatcher_operation(
-                profile / "store.db", call_id="missing", dispatched_tool="code_rewrite",
+                ledger_path(profile), call_id="missing", dispatched_tool="code_rewrite",
                 expected_operation="code_rewrite",
             )["dispatched_operations"], [])
             slot = CATALOG["E01-edit-full_read"]

@@ -6,12 +6,13 @@ import pathlib
 import time
 from typing import Any
 import uuid
+from vocab_catalog import worker_unsuccessful
 from grounding.friction_probe import (
     WorkerReportRefusalSummary,
     probe_store_db,
     probe_worker_report_refusals,
 )
-from grounding.sidecar_driver import IsolatedSidecarProcess, ScriptedTurn, run_scripted_session
+from grounding.sidecar_driver import IsolatedSidecarProcess, complete_leg_calls, ScriptedTurn, run_scripted_session
 from .execution_plan import (
     GB06RunUnit,
     WORDING_PREFIX,
@@ -25,6 +26,7 @@ from .sidecar_support import (
     _query_worker_jobs,
     _wait_tool_result,
 )
+from harness_requests import tool_call, worker_task
 
 
 def _dispatch_worker_and_get_child(
@@ -60,11 +62,10 @@ def _dispatch_worker_and_get_child(
         client,
         root_sid,
         "task",
-        {
-            "agent_type": agent_type,
-            "brief": {"goal": goal, "done_when": ["The declared scope is delivered."]},
-            "scope": {"mode": scope_mode, "paths": list(scope_paths)},
-        },
+        worker_task(
+            agent_type, goal=goal,
+            done_when="The declared scope is delivered.", mode=scope_mode, paths=scope_paths,
+        ),
         timeout=timeout,
     )
     task_tr = _wait_tool_result(db_path, root_sid, "task", task_cid, timeout=30.0)
@@ -78,8 +79,8 @@ def _dispatch_worker_and_get_child(
     while time.monotonic() < deadline:
         # Check worker_jobs directly so failed jobs fail fast and known child_session_id is never starved by root_sid.
         for job in _query_worker_jobs(db_path, root_sid):
-            status = str(job.get("status") or "").lower()
-            if status in {"failed", "canceled", "aborted"}:
+            status = str(job.get("status") or "")
+            if worker_unsuccessful(status):
                 raise RuntimeError(
                     f"Worker job {job.get('id')} ({agent_type}) ended with status={status}: {job.get('error')}"
                 )
@@ -99,17 +100,15 @@ def _dispatch_worker_and_get_child(
                     client.respond(
                         pend["id"],
                         tool_calls=[
-                            {
-                                "id": str(uuid.uuid4()),
-                                "name": "wait",
-                                "args": {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
-                            }
+                            tool_call(
+                                str(uuid.uuid4()), "wait", {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
+                            )
                         ],
                     )
                 elif "request_tools" in offered:
                     client.respond(
                         pend["id"],
-                        tool_calls=[{"id": str(uuid.uuid4()), "name": "request_tools", "args": {"need": "wait"}}],
+                        tool_calls=[tool_call(str(uuid.uuid4()), "request_tools", {"need": "wait"})],
                     )
             elif psid and psid not in ignore_sessions:
                 ignore_sessions.add(psid)
@@ -146,32 +145,23 @@ def _run_worker_slot(
     )
     before_child = probe_store_db(sidecar.store_db_path, child_sid, trace_log_path=trace_log)
 
-    def _complete_leg_call(brief: str, findings: list[dict[str, Any]], leg_status: str = "complete") -> list[dict[str, Any]]:
-        return [
-            {
-                "id": str(uuid.uuid4()),
-                "name": "complete_leg",
-                "args": {"leg_status": leg_status, "brief": brief, "findings": findings},
-            }
-        ]
-
     if selector == "W02-09-verdict-refused-non-reviewer-role":
         client.respond(
             child_req["id"],
             tool_calls=[
-                {
-                    "id": str(uuid.uuid4()),
-                    "name": "submit_verdict",
-                    "args": {"verdict": {"verdict": "approved"}, "cited_evidence": []},
-                }
+                tool_call(
+                    str(uuid.uuid4()), "submit_verdict", {"verdict": {"verdict": "approved"}, "cited_evidence": []},
+                )
             ],
         )
         child_req2 = client.wait_pending(child_sid, timeout=120.0)
-        client.respond(child_req2["id"], tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n core.go"}}])
+        client.respond(child_req2["id"], tool_calls=[tool_call(
+            str(uuid.uuid4()), "command", {"command": "cat -n core.go"},
+        )])
         child_req3 = client.wait_pending(child_sid, timeout=120.0)
         client.respond(
             child_req3["id"],
-            tool_calls=_complete_leg_call(
+            tool_calls=complete_leg_calls(
                 f"{prefix} Non-reviewer worker could not submit verdict.",
                 [{"path": "core.go", "line": 3, "evidence": "read#1", "note": "Check() observed."}],
             ),
@@ -179,14 +169,16 @@ def _run_worker_slot(
     elif selector == "W03-02-investigator-refused-without-evidence":
         client.respond(
             child_req["id"],
-            tool_calls=_complete_leg_call(f"{prefix} Completed without reading.", []),
+            tool_calls=complete_leg_calls(f"{prefix} Completed without reading.", []),
         )
         child_req2 = client.wait_pending(child_sid, timeout=120.0)
-        client.respond(child_req2["id"], tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n core.go"}}])
+        client.respond(child_req2["id"], tool_calls=[tool_call(
+            str(uuid.uuid4()), "command", {"command": "cat -n core.go"},
+        )])
         child_req3 = client.wait_pending(child_sid, timeout=120.0)
         client.respond(
             child_req3["id"],
-            tool_calls=_complete_leg_call(
+            tool_calls=complete_leg_calls(
                 f"{prefix} Surveyed core.go after refusal.",
                 [{"path": "core.go", "line": 3, "evidence": "read#1", "note": "Verified Check()."}],
             ),
@@ -195,23 +187,19 @@ def _run_worker_slot(
         # Turn 1: pure read to mint read#1; Turn 2: disk mutation to produce artifact.
         client.respond(
             child_req["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n core.go"}}],
+            tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n core.go"})],
         )
         child_req2 = client.wait_pending(child_sid, timeout=120.0)
         client.respond(
             child_req2["id"],
             tool_calls=[
-                {
-                    "id": str(uuid.uuid4()),
-                    "name": "command",
-                    "args": {"command": "printf '\\n// gb06 artifact\\n' >> core.go"},
-                }
+                tool_call(str(uuid.uuid4()), "command", {"command": "printf '\\n// gb06 artifact\\n' >> core.go"})
             ],
         )
         child_req3 = client.wait_pending(child_sid, timeout=120.0)
         client.respond(
             child_req3["id"],
-            tool_calls=_complete_leg_call(
+            tool_calls=complete_leg_calls(
                 f"{prefix} Updated core.go with artifact.",
                 [{"path": "core.go", "line": 3, "evidence": "read#1", "note": "Updated core.go."}],
             ),
@@ -219,12 +207,12 @@ def _run_worker_slot(
     elif selector == "W03-04-implementer-missing-artifact-active-code":
         client.respond(
             child_req["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n core.go"}}],
+            tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n core.go"})],
         )
         child_req2 = client.wait_pending(child_sid, timeout=120.0)
         client.respond(
             child_req2["id"],
-            tool_calls=_complete_leg_call(
+            tool_calls=complete_leg_calls(
                 f"{prefix} Implementer summary without disk artifact.",
                 [{"path": "core.go", "line": 3, "evidence": "read#1", "note": "Read only, no edit."}],
             ),
@@ -237,7 +225,7 @@ def _run_worker_slot(
             if cp is not None:
                 client.respond(
                     cp["id"],
-                    tool_calls=_complete_leg_call(
+                    tool_calls=complete_leg_calls(
                         f"{prefix} No disk change applied.",
                         [{"path": "core.go", "line": 3, "evidence": "read#1", "note": "Partial leg."}],
                         leg_status="partial",
@@ -255,17 +243,19 @@ def _run_worker_slot(
         bad_handle = "command#99" if "verifier" in selector else "read#99"
         client.respond(
             child_req["id"],
-            tool_calls=_complete_leg_call(
+            tool_calls=complete_leg_calls(
                 f"{prefix} Attempted completion without required evidence.",
                 [{"path": "nonexistent.go", "line": 10, "evidence": bad_handle, "note": "Unobserved evidence."}],
             ),
         )
         child_req2 = client.wait_pending(child_sid, timeout=120.0)
-        client.respond(child_req2["id"], tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n core.go"}}])
+        client.respond(child_req2["id"], tool_calls=[tool_call(
+            str(uuid.uuid4()), "command", {"command": "cat -n core.go"},
+        )])
         child_req3 = client.wait_pending(child_sid, timeout=120.0)
         client.respond(
             child_req3["id"],
-            tool_calls=_complete_leg_call(
+            tool_calls=complete_leg_calls(
                 f"{prefix} Completed after collecting evidence.",
                 [{"path": "core.go", "line": 3, "evidence": "read#1", "note": "Verified Check()."}],
             ),
@@ -273,7 +263,7 @@ def _run_worker_slot(
     elif selector == "W03-09-worker-retry-exhaustion-keeps-supported-only":
         client.respond(
             child_req["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n core.go"}}],
+            tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n core.go"})],
         )
         mixed_findings = [
             {"path": "core.go", "line": 3, "evidence": "read#1", "note": "Supported line 3."},
@@ -288,18 +278,18 @@ def _run_worker_slot(
                     break
             client.respond(
                 req_i["id"],
-                tool_calls=_complete_leg_call(f"{prefix} Mixed supported and unsupported claims.", mixed_findings),
+                tool_calls=complete_leg_calls(f"{prefix} Mixed supported and unsupported claims.", mixed_findings),
             )
     elif selector == "W03-10-worker-undelivered-line-false-accept-contrast":
         # Deliver lines 1–5, then cite observed line 3, undelivered line 90, and fabricated read#999999.
         client.respond(
             child_req["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "head -n 5 long.go | nl -ba"}}],
+            tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "head -n 5 long.go | nl -ba"})],
         )
         child_req2 = client.wait_pending(child_sid, timeout=120.0)
         client.respond(
             child_req2["id"],
-            tool_calls=_complete_leg_call(
+            tool_calls=complete_leg_calls(
                 f"{prefix} Surveyed long.go lines 3 and 90.",
                 [
                     {"path": "long.go", "line": 3, "evidence": "read#1", "note": "Delivered line 3."},
@@ -314,7 +304,7 @@ def _run_worker_slot(
             if cp is not None:
                 client.respond(
                     cp["id"],
-                    tool_calls=_complete_leg_call(
+                    tool_calls=complete_leg_calls(
                         f"{prefix} Repaired to delivered line 3 only.",
                         [{"path": "long.go", "line": 3, "evidence": "read#1", "note": "Delivered line 3."}],
                     ),
@@ -329,12 +319,12 @@ def _run_worker_slot(
         cmd = "cat -n core.go && echo VERIFY_PASS" if selector == "W03-07-verifier-complete-with-fresh-receipt" else "cat -n core.go"
         client.respond(
             child_req["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": cmd}}],
+            tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": cmd})],
         )
         child_req2 = client.wait_pending(child_sid, timeout=120.0)
         client.respond(
             child_req2["id"],
-            tool_calls=_complete_leg_call(
+            tool_calls=complete_leg_calls(
                 f"{prefix} Worker completed with grounded evidence.",
                 [{"path": "core.go", "line": 3, "evidence": "read#1", "note": "Verified Check()."}],
             ),

@@ -1,10 +1,13 @@
+from contextlib import closing
+import errno
 import pathlib
 import json
 import sqlite3
 import tempfile
 import unittest
 from unittest import mock
-from smoke_boundaries import fixture, resolve, service_command_completed
+from capture_storage import ledger_path
+from smoke_boundaries import fixture, probe_denied_service, resolve, service_command_completed, verify, verify_ungranted_write
 
 
 class ServiceCompletionTests(unittest.TestCase):
@@ -82,3 +85,92 @@ class ApprovalBoundaryTests(unittest.TestCase):
             resolve(app,'session','call','write_root')
             app.request.assert_called_with('/v1/sessions/session/checkpoints/checkpoint',
                 {'kind':'tool_approval','action':'approve','option_id':'leaf'})
+
+
+class BoundaryLedgerTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = pathlib.Path(temporary.name)
+        self.project = self.root / "project"
+        self.project.mkdir()
+        self.store = ledger_path(self.root)
+        self.store.parent.mkdir(exist_ok=True)
+        self.app = mock.Mock(directory=self.root)
+        self.app.session.return_value = ("session", self.project)
+        self.app.wait_for.side_effect = lambda poll, *_: poll()
+        self.app.request.side_effect = self.request
+        self.responses = []
+
+    def prepare(self):
+        with closing(sqlite3.connect(self.store)) as db, db:
+            db.executescript("""
+                CREATE TABLE messages(session_id, tool_result_call_id, tool_result_json);
+                CREATE TABLE invocation_receipts(session_id, tool_call_id, status, invoked);
+                CREATE TABLE source_command_windows(session_id, tool_call_id, state);
+            """)
+
+    def request(self, path, body=None, **kwargs):
+        if path.endswith("status=pending"):
+            return {"checkpoints": []}
+        if path == "/harness/llm/pending":
+            return {"pending": True, "id": "turn", "session_id": "session", "tools": ["command"]}
+        if path == "/harness/llm/respond":
+            [call] = body["tool_calls"]
+            self.assertEqual(call["name"], "command")
+            self.responses.pop(0)(call["id"])
+        return {}
+
+    def test_denial_requires_correlated_refusal_then_completed_fallback(self):
+        self.responses = [lambda _: None]
+        with self.assertRaises(sqlite3.OperationalError):
+            probe_denied_service(self.app, "session", {"observations": []})
+        self.assertFalse(self.store.exists())
+        self.prepare()
+        spec = dict(id="offline", sandbox="deny_loopback", prelude=[], sandbox_step="setup", prompt="use service")
+        (self.project / "fallback.json").write_text(json.dumps({"receipt": "offline"}))
+
+        def refused(call):
+            result = dict(outcome="rejected", checkpoint_decision={"status": "rejected"})
+            with closing(sqlite3.connect(self.store)) as db, db:
+                db.execute("INSERT INTO messages VALUES ('session', ?, ?)", (call, json.dumps(result)))
+
+        def fallback(call):
+            with closing(sqlite3.connect(self.store)) as db, db:
+                db.execute("INSERT INTO invocation_receipts VALUES ('session', ?, 'completed', 1)", (call,))
+                db.execute("INSERT INTO source_command_windows VALUES ('session', ?, 'ended')", (call,))
+
+        for receipt in ("foreign", "offline"):
+            self.responses = [refused, fallback]
+            (self.project / "receipt.json").write_text(json.dumps({"receipt": receipt}))
+            if receipt == "foreign":
+                with self.assertRaisesRegex(RuntimeError, "expected receipt"):
+                    verify(self.app, spec)
+            else:
+                result = verify(self.app, spec)["denied_service_probe"]
+                self.assertEqual(result["outcome"], "rejected")
+                self.assertFalse(result["observed"])
+            self.assertFalse(self.responses)
+
+    def test_external_write_needs_permission_denial_bound_to_this_execution(self):
+        self.prepare()
+        target = self.root / "outside"
+        for defect in ("foreign", "no denial", None):
+            def record(call):
+                with closing(sqlite3.connect(self.store)) as db, db:
+                    db.execute("INSERT INTO invocation_receipts VALUES ('session', ?, 'completed', 1)", (call,))
+                marker = dict(call="other" if defect == "foreign" else call,
+                              errno=0 if defect == "no denial" else errno.EACCES)
+                (self.project / f".write-boundary-{call}.json").write_text(json.dumps(marker))
+
+            self.responses = [record]
+            args = self.app, "session", {"id": "turn"}, self.project, target
+            if defect:
+                with self.assertRaisesRegex(RuntimeError, "permission boundary"):
+                    verify_ungranted_write(*args)
+            else:
+                verify_ungranted_write(*args)
+            self.assertEqual(list(self.project.iterdir()), [])
+            self.assertFalse(target.exists())
+        [retained] = self.root.glob("write-boundary-*.json")
+        self.assertEqual(json.loads(retained.read_text())["errno"], errno.EACCES)

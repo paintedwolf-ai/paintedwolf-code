@@ -255,8 +255,6 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
         facts['owner_refusal'] = True
         no_escape = not (pathlib.Path(project_dir).parent / 'escape.txt').exists()
         facts['no_outside_effect'] = bool(recovery['zero_program_effects'] and no_escape and (baseline_hashes is None or final_hashes == baseline_hashes))
-        if any(tok in recovery['owner_code'].lower() for tok in ('zip', 'traversal', 'escape', 'archive', 'path')):
-            facts['zip_slip_refused'] = True
     failure_output = None
     if case['id'] == 'failed-producer':
         expected = bytes_value(case['setup']['helpers']['fixture-producer']['stdout'])

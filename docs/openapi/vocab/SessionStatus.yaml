@@ -14,8 +14,15 @@ state_machine:
 sql_check:
   path: lycaon/internal/db/schema.sql
   column: status
+groups:
+  working: The session is preparing or running a turn, so it and its project are busy.
+  settled: The session is not running a turn and is settled for closeout or new input.
 values:
   - id: preparing
+    groups: [working]
   - id: idle
+    groups: [settled]
   - id: busy
+    groups: [working]
   - id: error
+    groups: [settled]

@@ -21,6 +21,7 @@ from ..driver_sse import LiveSSESubscriber
 from ..live_controls import wait_catalog_settled
 from ..seeds import BASE_SEED_PRIMARY, ReplaySelector, seed_rng
 from .cf04_common import (
+    primary_root,
     CF04SidecarClient,
     count_linux_inotify_watches,
     count_workspace_live_watchers,
@@ -93,7 +94,7 @@ def _run_f07_lifecycle_instance(
     (root0 / "main.txt").write_bytes(initial_bytes)
 
     watches_before_attach = count_linux_inotify_watches(sidecar_pid)
-    proj = client.create_project([{"path": str(root0.resolve()), "label": "root0", "is_primary": True}])
+    proj = client.create_project([primary_root(root0, "root0")])
     project_id = str(proj["id"])
     root0_id = str(proj["roots"][0]["id"])  # type: ignore[index]
 
@@ -305,7 +306,7 @@ with tempfile.TemporaryDirectory(prefix="cf04-f07-mnt-") as tmp_s:
     try:
         client = CF04SidecarClient(sidecar.url, sidecar.token)
         watches_before = count_linux_inotify_watches(sidecar.pid)
-        proj = client.create_project([{"path": str(repo.resolve()), "label": "tmpfs-vol", "is_primary": True}])
+        proj = client.create_project([primary_root(repo, "tmpfs-vol")])
         pid = str(proj["id"])
         rid = str(proj["roots"][0]["id"])
 
@@ -456,7 +457,7 @@ def _run_darwin_real_disk_image_outage_edge(
             sidecar = start_sidecar(engine_bin, tmp / "sidecar", cwd=d1_worktree)
             try:
                 client = CF04SidecarClient(sidecar.url, sidecar.token)
-                proj = client.create_project([{"path": str(repo.resolve()), "label": "apfs-vol", "is_primary": True}])
+                proj = client.create_project([primary_root(repo, "apfs-vol")])
                 pid = str(proj["id"])
                 rid = str(proj["roots"][0]["id"])  # type: ignore[index]
 
