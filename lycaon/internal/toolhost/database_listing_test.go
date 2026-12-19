@@ -414,6 +414,7 @@ type namespaceFixture struct {
 	folders            *scratch.Folders
 	setProfile         func(toolcontract.CommandEffects)
 	writable, readOnly toolcontract.CommandEffects
+	latest             tools.ToolContext
 }
 
 // setMode switches the session mode and the profile's command effects with it.
@@ -470,6 +471,7 @@ func newNamespaceFixture(t *testing.T) *namespaceFixture {
 		tc.Source.ReadOnly = tc.Source.AskMode
 		tc.Host.Databases = live.Host.Databases
 		tc.Turn.TurnOfferedToolNames = []string{"command", "python"}
+		n.latest = *tc
 	}
 
 	// Production stock OAR policy and renderer on the executor's rejection path.
@@ -605,12 +607,13 @@ func TestDatabaseNamespaceRedirectsFromRealProducers(t *testing.T) {
 			if tc.code == projectpaths.DatabaseOperandProtectedCode && len(got.calls) == 0 {
 				t.Fatalf("%s %s: no inspection offered", mode, tc.script)
 			}
-			// Verify the save-reach fact matches whether redirecting sqlite3
-			// output into $scratch actually succeeds in this mode.
+			// Verify the live recovery resolver's Save fact matches whether
+			// redirecting sqlite3 output into $scratch actually succeeds in this mode.
 			if tc.access == projectpaths.DatabaseCopy {
 				wantSave := mode == api.SessionModeAgent
-				if gotSave := out.Refusal.Details["database_save"] == true; gotSave != wantSave {
-					t.Fatalf("%s %s: database_save=%v, want %v", mode, tc.script, gotSave, wantSave)
+				facts, ok := projectpaths.DatabaseRecovery(n.latest, f.Boundary, nil, "")(n.ctx, n.latest.Identity.SessionID, n.latest.ProfileID())
+				if !ok || facts.Save != wantSave {
+					t.Fatalf("%s %s: DatabaseRecovery.Save=%v ok=%v, want %v", mode, tc.script, facts.Save, ok, wantSave)
 				}
 				saveRaw, saveErr := f.Call(t, n.ctx, `sqlite3 -readonly "$db/django.db" .tables > "$scratch/tables.txt"`)
 				var saveOut command.ProgramOutcome
