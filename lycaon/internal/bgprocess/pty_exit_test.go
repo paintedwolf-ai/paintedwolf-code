@@ -34,14 +34,6 @@ func TestPTYCompletionWaitsForTerminalOutput(t *testing.T) {
 			},
 		}
 		go reg.Terminal.waitPTY(t.Context(), proc)
-		var releaseOnce sync.Once
-		release := func() {
-			releaseOnce.Do(func() {
-				close(pty.release)
-				close(proc.ptyOutputDone)
-			})
-		}
-		defer release()
 		synctest.Wait()
 		select {
 		case <-proc.done:
@@ -88,14 +80,6 @@ func TestHasPTYHandlesRetainsExitedTerminalUntilClosed(t *testing.T) {
 		}
 		close(proc.ptyOutputDone)
 		go reg.Terminal.waitPTY(t.Context(), proc)
-		var releaseOnce sync.Once
-		release := func() {
-			releaseOnce.Do(func() {
-				close(pty.release)
-				close(proc.ptyOutputDone)
-			})
-		}
-		defer release()
 		synctest.Wait()
 		if reg.CountLivePTYs(sessionID) != 0 {
 			t.Fatalf("CountLivePTYs after exit = %d, want 0", reg.CountLivePTYs(sessionID))
