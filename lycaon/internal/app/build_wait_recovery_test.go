@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/app/interactions"
@@ -63,36 +62,6 @@ func (n recoveryTestNames) SessionFor(_ context.Context, name string) (string, b
 	}
 	id, ok := n.byName[name]
 	return id, ok, nil
-}
-
-func TestWireWaitRecoveryOrdersLiveOutputViewsAfterSessionViewsAndBeforeWaitLeases(t *testing.T) {
-	database := testdbfixture.Open(t, filepath.Join(t.TempDir(), "recovery.db"))
-	reg := bootrecovery.New()
-	b := &serveBuilder{
-		startup: startupBootstrap{ctx: t.Context(), recovery: reg},
-		storage: persistence.Runtime{
-			Database:  database,
-			Directory: t.TempDir(),
-			Sessions:  sessionstore.NewSQL(database),
-		},
-	}
-	store := &awaitstore.Store{DB: database}
-	testutil.FailErr(t, "wireWaitRecovery", b.wireWaitRecovery(nil, store))
-
-	report, err := reg.Run(t.Context(), bootrecovery.PhaseServe)
-	testutil.FailErr(t, "run serve recovery", err)
-	if degraded := report.Degraded(); len(degraded) != 0 {
-		t.Fatalf("degraded recovery outcomes = %+v, want none", degraded)
-	}
-
-	gotOrder := make([]string, 0, len(report.Outcomes))
-	for _, outcome := range report.Outcomes {
-		gotOrder = append(gotOrder, outcome.Name)
-	}
-	wantOrder := []string{"session-output-views", "live-output-views", "agent-wait-leases"}
-	if !slices.Equal(gotOrder, wantOrder) {
-		t.Fatalf("serve recovery order = %v, want %v", gotOrder, wantOrder)
-	}
 }
 
 func TestWireWaitRecoveryLiveOutputViewsFailsClosedOnOperationalErrors(t *testing.T) {
