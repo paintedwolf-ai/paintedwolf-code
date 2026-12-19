@@ -16,6 +16,7 @@ const (
 	MaxSQL            = 64 << 10
 	MaxValue          = 16 << 20
 	MaxTicks          = 25_000 // One tick per 1,000 VM instructions.
+	MaxAttached       = 5
 	StorageDeadline   = 5 * time.Second
 	StatementDeadline = 15 * time.Second
 )
@@ -52,7 +53,7 @@ func Limits(c *sql.Conn) error {
 		{lib.SQLITE_LIMIT_EXPR_DEPTH, 100},
 		{lib.SQLITE_LIMIT_COMPOUND_SELECT, 64},
 		{lib.SQLITE_LIMIT_VARIABLE_NUMBER, 999},
-		{lib.SQLITE_LIMIT_ATTACHED, 5},
+		{lib.SQLITE_LIMIT_ATTACHED, MaxAttached},
 	} {
 		if _, err := sqlite.Limit(c, v[0], v[1]); err != nil {
 			return err

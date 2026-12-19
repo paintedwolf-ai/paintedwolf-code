@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
@@ -50,7 +51,7 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 		delete(s.store.policy.Sourceless, alias)
 		return l.Close()
 	}
-	if len(tokens) != 3 || !strings.EqualFold(tokens[1], "as") || len(s.store.leases) >= 5 || s.store.leases[alias] != nil || s.retired[alias] {
+	if len(tokens) != 3 || !strings.EqualFold(tokens[1], "as") || len(s.store.leases) >= sqlconn.MaxAttached || s.store.leases[alias] != nil || s.retired[alias] {
 		return fail(Admission, "invalid attachment request")
 	}
 	value := tokens[0]
