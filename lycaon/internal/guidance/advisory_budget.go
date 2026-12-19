@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/pkg/api"
@@ -30,62 +31,42 @@ const (
 	// MaxAdvisoryProducerListItems bounds producer-collected lists before
 	// rendering or retention.
 	MaxAdvisoryProducerListItems = 256
+
+	// SourceNavigationNoteEmit is the x-paintedwolf-emit provenance channel
+	// declared by source navigation note policies subject to the lower 240-byte
+	// ceiling.
+	SourceNavigationNoteEmit = "guard:source_nav"
 )
 
-// optionalPostInvokeWarnCodes is the explicit inventory of stock optional
-// tool.post_invoke warn policies (category informational or advisory).
-var optionalPostInvokeWarnCodes = map[string]bool{
-	"COMMAND_SETTLED_PROCESSES":           true,
-	"EDITORCONFIG_MISMATCH":               true,
-	"GIT_NO_REPOSITORY_ON_WRITE_LEG":      true,
-	"GREP_STOPPED_FILES":                  true,
-	"HTTP_REQUEST_LOOPBACK_OTHER_SESSION": true,
-	"HTTP_REQUEST_WEB_PAGE":               true,
-	"OPTIONAL_PROTECTED_READ_WITHHELD":    true,
-	"SECRET_REFERENCE_NOT_RESOLVED":       true,
-	"SOURCE_ANALYSIS_UNAVAILABLE":         true,
-	"SYNTAX_CHECK_OVERRIDDEN":             true,
-}
-
-// IsSourceNavigationNoteCode reports whether code is one of the source
-// navigation note policies subject to the lower 240-byte ceiling.
-func IsSourceNavigationNoteCode(code string) bool {
-	switch strings.TrimSpace(code) {
-	case "SOURCE_READ_CONTEXT", "SOURCE_WRITE_CALLS", "SOURCE_WRITE_IMPACT", "SOURCE_AREA_CONTEXT":
-		return true
-	default:
-		return false
-	}
+// IsSourceNavigationNoteEmit reports whether emit is the provenance channel for
+// source navigation note policies subject to the lower 240-byte ceiling.
+func IsSourceNavigationNoteEmit(emit string) bool {
+	return strings.TrimSpace(emit) == SourceNavigationNoteEmit
 }
 
 // IsOptionalPostInvokeWarn reports whether a decision at anchor with effect,
-// category, and code belongs to the optional inline post-invoke warn budget.
-// Mandatory approvals, refusals, failure explanations, required remedies,
-// recoverable/control-plane/expected_behavior policies, and other anchors
-// stay outside the optional budget.
-func IsOptionalPostInvokeWarn(anchor, effect, category, code string) bool {
+// category, and emit belongs to the optional inline post-invoke warn budget:
+// an informational or advisory tool.post_invoke warning, or a source note.
+// Every other category, including an undeclared one, stays outside the budget.
+func IsOptionalPostInvokeWarn(anchor, effect, category, emit string) bool {
 	if strings.TrimSpace(anchor) != "tool.post_invoke" || strings.TrimSpace(effect) != "warn" {
 		return false
 	}
-	if IsSourceNavigationNoteCode(code) {
+	if IsSourceNavigationNoteEmit(emit) {
 		return true
 	}
 	switch strings.ToLower(strings.TrimSpace(category)) {
 	case "informational", "advisory":
 		return true
-	case "recoverable", "control-plane", "expected_behavior":
-		return false
-	case "":
-		return optionalPostInvokeWarnCodes[strings.TrimSpace(code)]
 	default:
 		return false
 	}
 }
 
 // OptionalPostInvokeCeiling returns the per-render UTF-8 byte ceiling for an
-// optional post-invoke warning code.
-func OptionalPostInvokeCeiling(code string) int {
-	if IsSourceNavigationNoteCode(code) {
+// optional post-invoke warning with the given emit provenance channel.
+func OptionalPostInvokeCeiling(emit string) int {
+	if IsSourceNavigationNoteEmit(emit) {
 		return MaxSourceNavigationNoteBytes
 	}
 	return MaxOptionalPostInvokeWarnBytes
@@ -170,9 +151,11 @@ func (b *AdvisoryBudget) Count() int {
 	return b.count
 }
 
-// SanitizeInlineDisplayToken escapes control, newline, bidi-override, and
-// invalid UTF-8 bytes so malicious path or value characters cannot break
-// inline advisory framing or inject fake headers, without splitting the name.
+// SanitizeInlineDisplayToken escapes control characters (C0, DEL, C1), format
+// characters (bidi controls, zero-width characters), line and paragraph
+// separators, and invalid UTF-8 bytes as ASCII escapes, so malicious path or
+// value characters cannot break inline advisory framing, inject fake headers,
+// or hide text, without splitting the name.
 func SanitizeInlineDisplayToken(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
@@ -190,10 +173,12 @@ func SanitizeInlineDisplayToken(s string) string {
 			b.WriteString(`\r`)
 		case r == '\t':
 			b.WriteString(`\t`)
-		case r < 0x20 || r == 0x7f:
+		case r < 0x80 && unicode.IsControl(r):
 			fmt.Fprintf(&b, `\x%02x`, r)
-		case isBidiControlRune(r):
+		case unsafeInlineRune(r) && r <= 0xffff:
 			fmt.Fprintf(&b, `\u%04x`, r)
+		case unsafeInlineRune(r):
+			fmt.Fprintf(&b, `\U%08x`, r)
 		default:
 			b.WriteRune(r)
 		}
@@ -202,10 +187,10 @@ func SanitizeInlineDisplayToken(s string) string {
 	return b.String()
 }
 
-func isBidiControlRune(r rune) bool {
-	return r == 0x061c || r == 0x200e || r == 0x200f ||
-		(r >= 0x202a && r <= 0x202e) ||
-		(r >= 0x2066 && r <= 0x2069)
+// unsafeInlineRune reports runes that change or hide inline layout: controls,
+// format characters, and line or paragraph separators.
+func unsafeInlineRune(r rune) bool {
+	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
 // FormatBoundedList renders up to maxShown whole sanitized items with a

@@ -29,6 +29,7 @@ func decisionFromRule(ctx context.Context, r *Rule, gc *GuardContext, data map[s
 		Effect:   r.Effect,
 		Code:     r.ID,
 		Category: r.Category,
+		Emit:     r.Emit,
 		Rule:     r.Qualified(),
 		Data:     data,
 		OnFire:   append([]OnFireAction(nil), r.OnFire...),
