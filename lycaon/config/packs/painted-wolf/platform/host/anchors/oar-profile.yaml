@@ -603,8 +603,6 @@ host_facts:
    type: bool
  - name: paintedwolf.database_relation
    type: string
- - name: paintedwolf.database_roots
-   type: string
  - name: paintedwolf.database_replay
    type: bool
  - name: paintedwolf.database_resolve

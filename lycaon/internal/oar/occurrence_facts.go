@@ -39,7 +39,6 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"database_readonly", oarcore.TypeBool, FactTierHost, ""},
 	{"database_recovery", oarcore.TypeBool, FactTierHost, ""},
 	{"database_relation", oarcore.TypeString, FactTierHost, ""},
-	{"database_roots", oarcore.TypeString, FactTierHost, ""},
 	{"database_replay", oarcore.TypeBool, FactTierHost, ""},
 	{"database_resolve", oarcore.TypeBool, FactTierHost, ""},
 	{"database_review", oarcore.TypeBool, FactTierHost, ""},

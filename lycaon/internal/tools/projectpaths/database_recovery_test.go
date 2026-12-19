@@ -24,15 +24,11 @@ func (r recoveryTestRegistry) WithInventory(_ context.Context, fn func(workspace
 
 func TestDatabaseRecoveryRootsProjection(t *testing.T) {
 	ctx := t.Context()
-	boundary, err := sandbox.NewBoundary(t.TempDir())
-	testutil.FailErr(t, "boundary", err)
-	boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
-		return []sandbox.ToolProfile{{
-			ID:             "writable",
-			Tools:          map[string]bool{"command": true},
-			CommandEffects: toolcontract.AllCommandEffects(),
-		}}
-	})
+	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{
+		ID:             "writable",
+		Tools:          map[string]bool{"command": true},
+		CommandEffects: toolcontract.AllCommandEffects(),
+	}})
 
 	capture := func(roots []workspace.Root) *workspace.Frame {
 		t.Helper()
@@ -49,7 +45,7 @@ func TestDatabaseRecoveryRootsProjection(t *testing.T) {
 	makeTC := func(frame *workspace.Frame, askMode bool) tools.ToolContext {
 		var tc tools.ToolContext
 		tc.Identity.SessionID = "s1"
-		tc.Identity.PermissionProfile = "writable"
+		tc.Identity.Agent = "writable"
 		tc.Source.AskMode = askMode
 		tc.Host.Databases = frame
 		return tc
