@@ -7,7 +7,9 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/session/profiles"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -109,6 +111,7 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 			return tools.ToolContext{}, err
 		}
 		tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir = directories.Scratch, directories.Output
+		tctx.Host.SessionScratchExportMetaDir = directories.ExportMeta
 		tctx.Host.SessionOutputViews = m.outputViews
 		if m.sourceNavDisabled != nil {
 			tctx.Host.SourceNavDisabled = m.sourceNavDisabled(ctx, tctx.Identity.SessionID)

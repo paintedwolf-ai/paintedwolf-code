@@ -119,57 +119,6 @@ func notFound(handle string) error {
 	return &toolrejection.ToolReject{Code: "HELD_CALL_NOT_FOUND", Data: map[string]any{"handle": handle}}
 }
 
-func (t *ResultTool) loadDurableHeldOutcome(ctx context.Context, handle string, tctx tools.ToolContext) (string, error) {
-	loaded, err := t.Outcomes.LoadByHeldHandle(ctx, tctx.Identity.SessionID, tctx.Identity.ProjectID, handle, t.OutcomeAuth)
-	if errors.Is(err, invocation.ErrOutcomeNotFound) {
-		return "", notFound(handle)
-	}
-	if errors.Is(err, invocation.ErrOutcomeUnauthorized) {
-		return "", &toolrejection.ToolReject{Code: "RECALL_RECORD_FORBIDDEN", Data: map[string]any{"handle": handle}}
-	}
-	if errors.Is(err, invocation.ErrOutcomePending) {
-		payload := resultPayload{Handle: handle, Tool: "recall", State: "running"}
-		encoded, encErr := literaljson.Marshal(payload)
-		if encErr != nil {
-			return "", fmt.Errorf("held_result encode pending: %w", encErr)
-		}
-		return string(encoded), nil
-	}
-	if err != nil {
-		return "", &toolrejection.ToolReject{Code: invocation.OutcomeUnavailableCode, Data: map[string]any{"handle": handle}}
-	}
-	var facts guidance.ToolResultFacts
-	if loaded.Record.FactsJSON != "" {
-		_ = json.Unmarshal([]byte(loaded.Record.FactsJSON), &facts)
-	}
-	payload := resultPayload{
-		Handle:  handle,
-		Tool:    loaded.Record.Tuple.ToolName,
-		State:   "settled",
-		Outcome: string(loaded.Record.Outcome),
-		Codes:   facts.Codes,
-	}
-	if loaded.Record.Export.Status == "succeeded" {
-		expJSON, encErr := literaljson.Marshal(map[string]any{
-			"export_status":   loaded.Record.Export.Status,
-			"export_rel_path": loaded.Record.Export.RelPath,
-			"export_sha256":   loaded.Record.Export.SHA256,
-			"export_bytes":    loaded.Record.Export.Bytes,
-		})
-		if encErr != nil {
-			return "", fmt.Errorf("held_result encode export: %w", encErr)
-		}
-		payload.Result = expJSON
-	} else {
-		payload.Result = encodeResult(string(loaded.Body))
-	}
-	encoded, encErr := literaljson.Marshal(payload)
-	if encErr != nil {
-		return "", fmt.Errorf("held_result encode durable: %w", encErr)
-	}
-	return string(encoded), nil
-}
-
 // Register adds the held-call tools to a registry.
 func Register(reg *tools.DefaultRegistry, held *heldcall.Registry) error {
 	if err := reg.Register("held_result", (&ResultTool{Registry: held}).Run); err != nil {
