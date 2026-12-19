@@ -27,6 +27,7 @@ paths:
           description: Content exceeds the editor cap (source_content_too_large)
           content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -54,6 +55,7 @@ paths:
         '204': {description: The window's references were replaced atomically}
         '400': {$ref: ../../components/responses.yaml#/components/responses/Error}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -89,6 +91,7 @@ paths:
               schema: {$ref: ../../components/schemas/project/editor-documents.yaml#/components/schemas/EditorDocumentStatuses}
         '400': {$ref: ../../components/responses.yaml#/components/responses/Error}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -126,6 +129,7 @@ paths:
           description: Content exceeds the editor cap (source_content_too_large)
           content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -158,6 +162,7 @@ paths:
         '200': {description: Semantic document changes, content: {application/json: {schema: {$ref: ../../components/schemas/project/editor-documents.yaml#/components/schemas/EditorDocumentChanges}}}}
         '404': {description: Document not found, content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '400':
@@ -187,6 +192,7 @@ paths:
         '200': {description: Accepted draft after selective undo, content: {application/json: {schema: {$ref: ../../components/schemas/project/editor-documents.yaml#/components/schemas/EditorDocument}}}}
         '409': {description: Edit cannot be undone in the current document state, content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -217,6 +223,7 @@ paths:
         '201': {description: Accepted document and synchronization state, content: {application/json: {schema: {$ref: ../../components/schemas/project/editor-documents.yaml#/components/schemas/EditorDocument}}}}
         '409': {description: Replica requires synchronization or retained draft recovery, content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -249,6 +256,7 @@ paths:
         '200': {description: Accepted document and synchronization state, content: {application/json: {schema: {$ref: ../../components/schemas/project/editor-documents.yaml#/components/schemas/EditorDocument}}}}
         '409': {description: Replica requires synchronization or retained draft recovery, content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -282,6 +290,7 @@ paths:
           description: Content exceeds the editor cap (source_content_too_large)
           content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -313,6 +322,7 @@ paths:
           description: Content exceeds the editor cap (source_content_too_large)
           content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -341,6 +351,7 @@ paths:
         '204': {description: Presence updated}
         '409': {description: Replica requires synchronization or retained draft recovery, content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -369,6 +380,7 @@ paths:
         '204': {description: Presence updated}
         '409': {description: Replica requires synchronization or retained draft recovery, content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -402,6 +414,7 @@ paths:
         '409': {description: "Stale revision, workspace mismatch, or reused operation identity", content: {application/json: {
               schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -437,6 +450,7 @@ paths:
         '409': {description: "Stale revision, workspace mismatch, or reused operation identity", content: {application/json: {
               schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -471,6 +485,7 @@ paths:
         '409': {description: Workspace mismatch, content: {application/json: {schema: {$ref:
                   ../../components/schemas/common.yaml#/components/schemas/Error}}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -510,6 +525,7 @@ paths:
           description: Content exceeds the editor cap (source_content_too_large)
           content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
+        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':

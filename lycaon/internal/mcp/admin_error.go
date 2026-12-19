@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/httpclient"
 )
 
@@ -22,6 +23,7 @@ const (
 	CodePersistFailed             = "mcp_persist_failed"
 	CodeSyncFailed                = "mcp_sync_failed"
 	CodeProviderUnreachable       = "mcp_provider_unreachable"
+	CodeConfinementUnavailable    = "confinement_unavailable"
 	// CodeToolPinUnreadable marks a provider held at its last published
 	// generation because device tool-pin state could not be read.
 	CodeToolPinUnreadable = "mcp_tool_pin_unreadable"
@@ -115,6 +117,9 @@ func syncErr(err error) error {
 func SyncFailureCode(err error) string {
 	if err == nil {
 		return ""
+	}
+	if errors.Is(err, confine.ErrNotConfined) {
+		return CodeConfinementUnavailable
 	}
 	if httpclient.Unreachable(err) {
 		return CodeProviderUnreachable

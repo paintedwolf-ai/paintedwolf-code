@@ -1366,6 +1366,13 @@ values:
     status: 400
     comment: >-
       socket grant path changed identity while it was resolved
+  - id: confinement_unavailable
+    status: 503
+    comment: >-
+      the host refused to run an operation unconfined because the required
+      sandbox boundary is unavailable; details.reason names the typed
+      unavailability code when reported, details.remedy names the host remedy,
+      and details.profile names the AppArmor profile when applicable
   - id: ask_user_rejected
     status: 409
     comment: >-

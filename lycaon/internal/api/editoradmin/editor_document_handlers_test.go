@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/linuxsandbox"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -276,6 +278,12 @@ func TestDocumentErrorsMapToStructuredCodes(t *testing.T) {
 		{projectsource.ErrSourcePathDenied, wire.ApiErrorCodeSourcePathDenied},
 		{editordoc.ErrReadOnly, wire.ApiErrorCodeSourceReadOnly},
 		{projectsource.ErrSourceBinary, wire.ApiErrorCodeSourceBinary},
+		{confine.ErrNotConfined, wire.ApiErrorCodeConfinementUnavailable},
+		{fmt.Errorf("document core confinement: %w: %w", confine.ErrNotConfined, &linuxsandbox.Unavailability{
+			Code:    linuxsandbox.UnavailableUserNamespacesAppArmor,
+			Remedy:  linuxsandbox.RemedyInstallPackage,
+			Profile: linuxsandbox.AppArmorProfile,
+		}), wire.ApiErrorCodeConfinementUnavailable},
 		{errors.New("store offline"), wire.ApiErrorCodeInternalError},
 	}
 	for _, tc := range cases {
@@ -285,6 +293,10 @@ func TestDocumentErrorsMapToStructuredCodes(t *testing.T) {
 		var rejected *documentcore.Rejected
 		if errors.As(tc.err, &rejected) && failure.Details["reject_code"] != "stale_update" {
 			t.Fatalf("rejection details = %v", failure.Details)
+		}
+		var unavailable *linuxsandbox.Unavailability
+		if errors.As(tc.err, &unavailable) && failure.Details["reason"] != unavailable.Code {
+			t.Fatalf("confinement details = %v, want reason %q", failure.Details, unavailable.Code)
 		}
 	}
 }

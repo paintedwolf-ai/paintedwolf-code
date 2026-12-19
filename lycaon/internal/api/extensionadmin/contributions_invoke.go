@@ -366,7 +366,7 @@ func (s *Execution) ExecuteEditorAction(
 		previewBudget := promptattach.NewTurnPreviewBudget(s.PromptSubmission.Caps)
 		refResult, err := promptattach.IngestReferences(s.PromptReferences.ReferenceDeps(r.Context(), sess), previewBudget, []wire.PromptReferencePart{refPart})
 		if err != nil {
-			s.PromptSubmission.WriteAttachmentError(w, err)
+			s.PromptSubmission.WriteAttachmentError(w, r, err)
 			return 0, wire.CommandInvokeResponse{}, false
 		}
 		input.Text = promptattach.JoinUserText(text, refResult.Fences())
@@ -416,6 +416,9 @@ func (s *Execution) executeMCPTool(
 		mcp.ProjectScope(scope.projectID, scope.projectDir, scope.roots),
 		requirement.ProviderID, in.Resolved.Action.Tool, in.Args)
 	if err != nil {
+		if s.responses.ConfinementError(w, r, err) {
+			return 0, wire.CommandInvokeResponse{}, false
+		}
 		s.responses.Logger.WarnContext(r.Context(), "contributed MCP tool call failed", "err", err)
 		s.responses.Fail(w, wire.ApiErrorCodeMcpCallFailed, "the MCP tool call failed")
 		return 0, wire.CommandInvokeResponse{}, false

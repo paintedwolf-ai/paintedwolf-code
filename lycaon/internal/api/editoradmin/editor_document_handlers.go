@@ -497,7 +497,7 @@ func (s *Handler) writeEditorDocumentError(w http.ResponseWriter, r *http.Reques
 			"the document update could not be accepted")
 		return
 	}
-	if httpio.WriteSourceEncodingError(s.responses, w, err) {
+	if s.responses.ConfinementError(w, r, err) || httpio.WriteSourceEncodingError(s.responses, w, err) {
 		return
 	}
 	switch {

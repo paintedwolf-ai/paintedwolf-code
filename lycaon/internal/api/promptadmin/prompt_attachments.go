@@ -75,7 +75,7 @@ func (s *Submission) HandlePrompt(w http.ResponseWriter, r *http.Request) {
 	userProse := text
 	caps := s.Caps
 	if err := promptattach.EnforceCounts(caps, len(req.Attachments), len(req.References)); err != nil {
-		s.WriteAttachmentError(w, err)
+		s.WriteAttachmentError(w, r, err)
 		return
 	}
 
@@ -221,7 +221,7 @@ func (s *Submission) preparePromptAdmission(
 	previewBudget := promptattach.NewTurnPreviewBudget(caps)
 	ingested, err := promptattach.IngestAttachments(r.Context(), attachStore, caps, previewBudget, s.Video, req.Attachments)
 	if err != nil {
-		s.WriteAttachmentError(w, err)
+		s.WriteAttachmentError(w, r, err)
 		return promptAdmission{}, false
 	}
 	text = promptattach.JoinUserText(text, ingested.Fences())
@@ -229,7 +229,7 @@ func (s *Submission) preparePromptAdmission(
 	references.PersonSelectedExternalFiles = requestscope.Caller(r).Valid()
 	refResult, err := promptattach.IngestReferences(references, previewBudget, req.References)
 	if err != nil {
-		s.WriteAttachmentError(w, err)
+		s.WriteAttachmentError(w, r, err)
 		return promptAdmission{}, false
 	}
 	text = promptattach.JoinUserText(text, refResult.Fences())
@@ -257,7 +257,7 @@ func (s *Submission) preparePromptAdmission(
 	createdArtifactIDs, err := s.ingestPromptImages(r.Context(), sessionID, req.OperationID, "attached", allImages)
 	if err != nil {
 		s.discardPromptImages(r.Context(), sess.ProjectID, createdArtifactIDs)
-		s.WriteAttachmentError(w, err)
+		s.WriteAttachmentError(w, r, err)
 		return promptAdmission{}, false
 	}
 	for i, img := range ingested.Images {
@@ -377,8 +377,11 @@ func PromptContentParts(prose string, attachments, references []promptattach.Fra
 	return parts
 }
 
-func (s *Submission) WriteAttachmentError(w http.ResponseWriter, err error) {
+func (s *Submission) WriteAttachmentError(w http.ResponseWriter, r *http.Request, err error) {
 	if err == nil {
+		return
+	}
+	if s.responses.ConfinementError(w, r, err) {
 		return
 	}
 	switch attacherr.CodeOf(err) {
