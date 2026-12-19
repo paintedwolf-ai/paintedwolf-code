@@ -67,13 +67,14 @@ func TestTemporaryStorageClaimsExecute(t *testing.T) {
 		t.Logf("claim %s taught by %d cells", claimKey(c), sum.TemporaryStorageClaims[c])
 		if c.External && !ran["external"] {
 			ran["external"] = true
-			raw, err := f.Call(t, ctx, "external -- printenv "+strings.Join(temporaryNames, " "))
-			contractcheck.FailErr(t, "external program", err)
-			var out command.ProgramOutcome
-			contractcheck.FailErr(t, "decode external outcome", json.Unmarshal([]byte(raw), &out))
-			for i, got := range temporaryValues(out.Stdout) {
-				if fspath.CanonicalPath(got) != sessionTemp {
-					t.Fatalf("external program %s=%q, want %q (%s)", temporaryNames[i], got, sessionTemp, raw)
+			for _, name := range temporaryNames {
+				raw, err := f.Call(t, ctx, "external -- printenv "+name)
+				contractcheck.FailErr(t, "external program "+name, err)
+				var out command.ProgramOutcome
+				contractcheck.FailErr(t, "decode external outcome", json.Unmarshal([]byte(raw), &out))
+				got := strings.TrimRight(out.Stdout, "\n")
+				if out.Status != 0 || fspath.CanonicalPath(got) != sessionTemp {
+					t.Fatalf("external program %s=%q (status %d), want %q (%s)", name, got, out.Status, sessionTemp, raw)
 				}
 			}
 		}
@@ -175,18 +176,13 @@ func requirePrivate(t *testing.T, label string, resp *portablepython.ToolRespons
 }
 
 // temporaryValues returns TMPDIR, TMP and TEMP from a guest probe's marked
-// lines, or from printenv's plain lines, ignoring runner output around them.
+// lines, ignoring runner output around them.
 func temporaryValues(stdout string) []string {
-	var marked, plain []string
+	var marked []string
 	for _, line := range strings.Split(strings.TrimRight(stdout, "\n"), "\n") {
 		if value, ok := strings.CutPrefix(line, "pw-temp "); ok {
 			marked = append(marked, value)
 		}
-		plain = append(plain, line)
 	}
-	values := marked
-	if values == nil {
-		values = plain
-	}
-	return append(values, make([]string, max(0, len(temporaryNames)-len(values)))...)[:len(temporaryNames)]
+	return append(marked, make([]string, max(0, len(temporaryNames)-len(marked)))...)[:len(temporaryNames)]
 }
