@@ -16,7 +16,7 @@ setup_cleanup() {
       rm -rf "${owned_state_dir}"
     fi
     if [[ -n "${owned_socket_dir}" ]]; then
-      rm -rf "${owned_socket_dir}"
+      python3 "${DIR}/harness/socket_dir.py" remove "${owned_socket_dir}"
     fi
   fi
 }
@@ -24,8 +24,7 @@ trap setup_cleanup EXIT INT TERM
 
 owned_state_dir="$(mktemp -d -t lycaon-e2e-state.XXXXXX)"
 export LYCAON_E2E_STATE_DIR="${owned_state_dir}"
-owned_socket_dir="$(mktemp -d /tmp/pw-s.XXXXXX)"
-owned_socket_dir="$(cd "${owned_socket_dir}" && pwd -P)"
+owned_socket_dir="$(python3 "${DIR}/harness/socket_dir.py" create)"
 export LYCAON_E2E_SOCKET_DIR="${owned_socket_dir}"
 export PLAYWRIGHT_E2E=desktop
 
@@ -43,7 +42,7 @@ cleanup() {
     rm -rf "${owned_state_dir}"
   fi
   if [[ "${LYCAON_E2E_CLEANUP_STATE:-1}" == "1" && -n "${owned_socket_dir}" ]]; then
-    rm -rf "${owned_socket_dir}"
+    python3 "${DIR}/harness/socket_dir.py" remove "${owned_socket_dir}"
   fi
   # CI retains failure traces for the upload-artifact step.
   if [[ "${LYCAON_E2E_KEEP_ARTIFACTS:-0}" != "1" ]]; then
