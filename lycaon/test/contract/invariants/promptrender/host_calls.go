@@ -19,34 +19,6 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
-// issuedCalls holds the text of every call and declared call shape the host
-// built in this process. Observation starts at package init so calls built
-// before a sweep count.
-var issuedCalls = func() *callSet {
-	set := &callSet{shapes: map[string]bool{}}
-	hostsyntax.ObserveCalls(set.add)
-	return set
-}()
-
-type callSet struct {
-	mu sync.Mutex
-	// shapes maps each issued text to whether it is a declared outline.
-	shapes map[string]bool
-}
-
-func (s *callSet) add(text string, shape bool) {
-	s.mu.Lock()
-	s.shapes[text] = s.shapes[text] || shape
-	s.mu.Unlock()
-}
-
-func (s *callSet) lookup(text string) (issued, shape bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	shape, issued = s.shapes[text]
-	return issued, shape
-}
-
 // authoredUnit is one authored text: a template file, or one string of a YAML
 // document. Fixture marks scenario inputs a policy declares for its own
 // checks; a render may show them, but they are not copy.
@@ -205,17 +177,37 @@ func newRenderedCallAudit(units []authoredUnit, known func(string) bool, schemas
 	return &renderedCallAudit{known: known, schemas: schemas, authored: authored, verdicts: map[string]bool{}, issued: map[string]string{}, found: map[string]bool{}}
 }
 
-// observe checks each call in a render. A host-built call must also be one
-// its tool accepts; a declared shape outlines a call and is not run.
-func (a *renderedCallAudit) observe(name, out string) {
+// observe checks each call in a render against the sealed hostsyntax values
+// that entered that render. A host-built call must be one its tool accepts;
+// a declared CallShape only accepts spans the call parser classifies as
+// outlines, never bypassing call validation for spans that parse as calls.
+func (a *renderedCallAudit) observe(name, out string, encoded []hostsyntax.Value) {
+	calls := map[string]bool{}
+	shapes := map[string]bool{}
+	for _, v := range encoded {
+		switch typed := v.(type) {
+		case hostsyntax.ToolCall:
+			if call := typed.Call(); call != "" {
+				calls[call] = true
+			}
+		case hostsyntax.CallShape:
+			if shape := typed.String(); shape != "" {
+				shapes[shape] = true
+			}
+		}
+	}
 	for _, call := range toolvocab.CallsOf(a.known, out) {
 		text := out[call.Start:call.End]
-		issued, shape := issuedCalls.lookup(text)
+		_, parseErr := hostsyntaxtest.ParseToolCall(text)
 		switch {
-		case shape:
-			a.record(name, text, "")
-		case issued:
+		case calls[text]:
 			a.record(name, text, a.issuedVerdict(text))
+		case shapes[text]:
+			if parseErr == nil {
+				a.record(name, text, a.issuedVerdict(text))
+			} else {
+				a.record(name, text, "")
+			}
 		case a.isAuthored(text):
 			a.record(name, text, "")
 		default:

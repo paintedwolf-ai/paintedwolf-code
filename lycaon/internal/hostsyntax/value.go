@@ -4,10 +4,11 @@ package hostsyntax
 type Grammar string
 
 const (
-	GrammarShell    Grammar = "shell"
-	GrammarPython   Grammar = "python"
-	GrammarToolCall Grammar = "tool_call"
-	GrammarJSON     Grammar = "json"
+	GrammarShell     Grammar = "shell"
+	GrammarPython    Grammar = "python"
+	GrammarToolCall  Grammar = "tool_call"
+	GrammarCallShape Grammar = "call_shape"
+	GrammarJSON      Grammar = "json"
 )
 
 // Value is text built by one of this package's encoders. Only this package's
@@ -18,18 +19,20 @@ type Value interface {
 	encoded()
 }
 
-func (Shell) Grammar() Grammar    { return GrammarShell }
-func (Python) Grammar() Grammar   { return GrammarPython }
-func (ToolCall) Grammar() Grammar { return GrammarToolCall }
-func (JSON) Grammar() Grammar     { return GrammarJSON }
+func (Shell) Grammar() Grammar     { return GrammarShell }
+func (Python) Grammar() Grammar    { return GrammarPython }
+func (ToolCall) Grammar() Grammar  { return GrammarToolCall }
+func (CallShape) Grammar() Grammar { return GrammarCallShape }
+func (JSON) Grammar() Grammar      { return GrammarJSON }
 
-func (Shell) encoded()    {}
-func (Python) encoded()   {}
-func (ToolCall) encoded() {}
-func (JSON) encoded()     {}
+func (Shell) encoded()     {}
+func (Python) encoded()    {}
+func (ToolCall) encoded()  {}
+func (CallShape) encoded() {}
+func (JSON) encoded()      {}
 
 // Encoded text crosses JSON and other text encodings as its string.
 func (s Shell) MarshalText() ([]byte, error)    { return []byte(s.text), nil }
 func (p Python) MarshalText() ([]byte, error)   { return []byte(p.text), nil }
-func (c ToolCall) MarshalText() ([]byte, error) { return []byte(c.text), nil }
+func (c ToolCall) MarshalText() ([]byte, error) { return []byte(c.String()), nil }
 func (j JSON) MarshalText() ([]byte, error)     { return []byte(j.text), nil }
