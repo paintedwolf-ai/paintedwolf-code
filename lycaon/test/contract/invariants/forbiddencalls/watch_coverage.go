@@ -56,6 +56,12 @@ var watchCoverage = []invariants.Invariant{{
 	},
 }}
 
+// Repochange calls that read an epoch, and those that consult watch coverage.
+var (
+	epochReads    = map[string]bool{"EpochCurrent": true, "TryEpochSnapshot": true}
+	coverageReads = map[string]bool{"Coverage": true, "TryCoverage": true, "DirWatched": true}
+)
+
 type epochCall struct {
 	obj          *types.Func // exact type-checked callee when available
 	name         string      // fallback callee name for non-host build-tagged files
@@ -98,11 +104,11 @@ func inspectTypedEpochFunc(f *invariants.GoFile, info *types.Info, repochangePkg
 				return true
 			}
 			if callee.Pkg() != nil && callee.Pkg().Path() == repochangePkg {
-				switch callee.Name() {
-				case "EpochCurrent":
+				switch {
+				case epochReads[callee.Name()]:
 					out.comparesEpochs = true
 					return true
-				case "Coverage", "DirWatched":
+				case coverageReads[callee.Name()]:
 					out.consults = true
 					return true
 				}
@@ -155,9 +161,9 @@ func inspectFallbackEpochFunc(f *invariants.GoFile, repochangePkg string, fn *as
 		case *ast.CallExpr:
 			if pkgPath, selName, ok := f.Qualified(node.Fun); ok {
 				switch {
-				case pkgPath == repochangePkg && (selName == "EpochCurrent" || selName == "TryEpochSnapshot"):
+				case pkgPath == repochangePkg && epochReads[selName]:
 					out.comparesEpochs = true
-				case pkgPath == repochangePkg && (selName == "Coverage" || selName == "TryCoverage" || selName == "DirWatched"):
+				case pkgPath == repochangePkg && coverageReads[selName]:
 					out.consults = true
 				case selName != "":
 					out.calls = append(out.calls, epochCall{name: selName, pkgPath: pkgPath})
