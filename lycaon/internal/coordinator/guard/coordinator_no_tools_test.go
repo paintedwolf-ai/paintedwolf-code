@@ -4,6 +4,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -99,6 +100,7 @@ func TestEvaluateCoordinatorCloseoutGrounding_validatesSuppliedReferencesOnExemp
 	sess := &api.Session{ID: "parent-1", WorkspacePath: root}
 	history := []api.Message{{Role: api.MessageRoleUser, Content: "who wins?"}}
 	for _, tc := range []struct{ name, content, code string }{
+		{"absent path", "Observed [src/unseen.go:7].", guidance.InvestHandleNotObservedCode},
 		{"fabricated handle", "No preference [read#9:1].", guidance.InvestHandleNotObservedCode},
 		{"fabricated path", `No preference [phantom.go:1 "x"].`, guidance.InvestHandleNotObservedCode},
 		{"unobserved link", "No preference, per [a page](https://example.test/x).", guidance.InvestURLNotObservedCode},
@@ -111,6 +113,9 @@ func TestEvaluateCoordinatorCloseoutGrounding_validatesSuppliedReferencesOnExemp
 			testutil.FailErr(t, "guard.EvaluateCoordinatorCloseoutGrounding failed", err)
 			if verdict.Code != tc.code {
 				t.Fatalf("code=%q want %q", verdict.Code, tc.code)
+			}
+			if choices := verdict.HintData["repair_observations"]; choices != "[]" {
+				t.Fatalf("empty ledger offered replacements: %v", choices)
 			}
 			if verdict.Grounding == nil || verdict.Grounding.Traced {
 				t.Fatalf("grounding=%+v want untraced", verdict.Grounding)
@@ -167,6 +172,20 @@ func TestEvaluateCoordinatorCloseoutGrounding_validCitationOnExemptTurnIsTraced(
 	testutil.FailErr(t, "guard.EvaluateCoordinatorCloseoutGrounding failed", err)
 	if verdict.Code != "" || verdict.Grounding == nil || !verdict.Grounding.Traced || verdict.Grounding.EvidenceOptional {
 		t.Fatalf("verdict = %+v", verdict)
+	}
+	// A forged handle does not acquire validity on a tool-free turn.
+	// Only the earlier read can be offered for repair.
+	rejected, err := guard.EvaluateCoordinatorCloseoutGrounding(t.Context(), ledger, sess, history,
+		toolcontract.SurfaceImplementInvestigate, markdownDraft("Still foo [read#99]."), evidence.CitationRoots{ProjectDir: root})
+	testutil.FailErr(t, "reject forged citation", err)
+	if rejected.Code != guidance.InvestHandleNotObservedCode || rejected.Grounding == nil || rejected.Grounding.Traced {
+		t.Fatalf("forged handle verdict = %+v", rejected)
+	}
+	raw, _ := rejected.HintData["repair_observations"].(string)
+	var choices []struct{ Evidence string }
+	testutil.FailErr(t, "decode repair observations", json.Unmarshal([]byte(raw), &choices))
+	if len(choices) != 1 || choices[0].Evidence != "read#1" {
+		t.Fatalf("expected the earlier observation only, got %+v", choices)
 	}
 }
 

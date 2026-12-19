@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolscope"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -23,11 +24,39 @@ func ToolOffered(ctx context.Context, name string) bool {
 	return toolreach.FromContext(ctx).Status(name) == toolreach.Callable
 }
 
+// ShellOutputPath returns a quoted session file operand only when the host
+// published the directory and this request can read the file through command.
+func ShellOutputPath(ctx context.Context, tc ToolContext, directory, leaf string) string {
+	if directory == "" {
+		return ""
+	}
+	reach := toolreach.FromContext(ctx)
+	if !reach.Known() {
+		reach = TurnReach(tc)
+	}
+	if !reach.CommandReadsFiles() {
+		return ""
+	}
+	return toolreach.QuotePath(directory+leaf, nil)
+}
+
 // TurnReach freezes the request a tool context is executing under.
 func TurnReach(tc ToolContext) toolreach.Request {
-	return toolreach.Freeze(tc.Turn.TurnOfferedToolNames, tc.Turn.TurnToolPlan).
+	req := toolreach.Freeze(tc.Turn.TurnOfferedToolNames, tc.Turn.TurnToolPlan).
 		WithProgramTable(tc.Turn.TurnPrograms).
 		WithSchemas(tc.Turn.TurnOfferedToolSchemas)
+	allowed := map[string]bool{}
+	if !tc.Turn.RecallExplicitlyDenied {
+		for view, ok := range tc.Turn.RecallViewGrants {
+			if ok && !tc.Turn.RecallViewDenies[view] {
+				if !toolscope.RecallViewRootAllowed(view, tc.Turn.TurnRootCount, tc.Turn.TurnRootCountKnown) {
+					continue
+				}
+				allowed[view] = true
+			}
+		}
+	}
+	return req.WithRecallViews(allowed).WithProjectRoots(tc.Turn.TurnRootCount, tc.Turn.TurnRootCountKnown)
 }
 
 // RegisterRecoveryFacts publishes the frozen request and its tool facts lazily.
@@ -46,7 +75,12 @@ func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 			return nil
 		})
 	}
-	if !gc.Workers.ProfileMutationCapable && (request.Program("edit") || request.Status("edit") == toolreach.Callable || request.Status("write") == toolreach.Callable || request.Status("code_rewrite") == toolreach.Callable) {
+	sessCtx := curationctx.SessionFrom(ctx)
+	askMode := func(target *oar.GuardContext) bool {
+		return api.SessionMode(target.Session.SessionMode) == api.SessionModeAsk || api.SessionMode(sessCtx.Mode) == api.SessionModeAsk
+	}
+	if !gc.Workers.ProfileMutationCapable && !askMode(gc) &&
+		(request.ProgramMode("patch", "mutation") || request.ProgramMode("tee", "each-target") || request.Status("write") == toolreach.Callable) {
 		gc.Workers.ProfileMutationCapable = true
 	}
 	put("offered_tools", func(*oar.GuardContext) any { return request.OfferedNames() })
@@ -59,10 +93,6 @@ func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 	put("command_external_reachable", func(*oar.GuardContext) any {
 		return request.Known() && request.ProgramMode("external", "dispatch")
 	})
-	sessCtx := curationctx.SessionFrom(ctx)
-	askMode := func(target *oar.GuardContext) bool {
-		return api.SessionMode(target.Session.SessionMode) == api.SessionModeAsk || api.SessionMode(sessCtx.Mode) == api.SessionModeAsk
-	}
 	put("ask_user_secret_allowed", func(target *oar.GuardContext) any {
 		return !askMode(target) && request.AskUserAcceptsSecret()
 	})
@@ -99,7 +129,7 @@ func mintableSurfaceSnapshotHandles(request toolreach.Request) []string {
 	if request.Status("command") == toolreach.Callable && request.Known() && request.ProgramMode("external", "dispatch") {
 		handles = append(handles, "tui#")
 	}
-	if request.Status("terminal_open") == toolreach.Callable || request.Status("terminal_read") == toolreach.Callable || request.Status("terminal_snapshot") == toolreach.Callable {
+	if request.Status("terminal_open") == toolreach.Callable || request.Status("terminal_snapshot") == toolreach.Callable {
 		handles = append(handles, "terminal_session#")
 	}
 	return handles

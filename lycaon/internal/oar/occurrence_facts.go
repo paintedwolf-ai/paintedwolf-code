@@ -1,6 +1,7 @@
 package oar
 
 import (
+	"github.com/lycaon/lycaon/internal/confine/linuxsandbox"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -9,10 +10,13 @@ import (
 var occurrenceFactDecls = buildOccurrenceFactDecls()
 
 func buildOccurrenceFactDecls() []factDecl {
-	out := make([]factDecl, 0, len(staticOccurrenceFactDecls)+len(toolcontract.CapabilityRequestFields()))
+	out := make([]factDecl, 0, len(staticOccurrenceFactDecls)+len(toolcontract.CapabilityRequestFields())+len(linuxsandbox.Remedies()))
 	out = append(out, staticOccurrenceFactDecls...)
 	for _, field := range toolcontract.CapabilityRequestFields() {
 		out = append(out, factDecl{"missing_capability_" + field, oarcore.TypeBool, FactTierHost, ""})
+	}
+	for _, remedy := range linuxsandbox.Remedies() {
+		out = append(out, factDecl{"confinement_remedy_" + string(remedy), oarcore.TypeBool, FactTierHost, ""})
 	}
 	return out
 }
@@ -70,13 +74,11 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"watch_invalid_fields", oarcore.TypeListString, FactTierHost, ""},
 	{"watch_reclaimable_handles", oarcore.TypeListString, FactTierHost, ""},
 	{"condition", oarcore.TypeString, FactTierHost, ""},
-	{"read_empty_file", oarcore.TypeBool, FactTierHost, ""},
 	{"artifact_id", oarcore.TypeString, FactTierHost, ""},
 	{"limit", oarcore.TypeInt, FactTierHost, ""},
 	{"scan_id", oarcore.TypeString, FactTierHost, ""},
 
 	{"text_base_changed", oarcore.TypeBool, FactTierHost, ""},
-	{"structural_languages", oarcore.TypeListString, FactTierHost, ""},
 	{"surface_presentable_ids", oarcore.TypeListString, FactTierHost, ""},
 
 	{"scan_no_engines", oarcore.TypeBool, FactTierHost, ""},
@@ -162,7 +164,6 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"cookie_jar_name", oarcore.TypeString, FactTierHost, ""},
 	{"token_jar_name", oarcore.TypeString, FactTierHost, ""},
 
-	{"grep_nested_repeat", oarcore.TypeBool, FactTierHost, ""},
 	{"grep_input_path", oarcore.TypeString, FactTierHost, ""},
 	{"grep_stop_line", oarcore.TypeInt, FactTierHost, ""},
 	{"grep_record_bytes", oarcore.TypeInt, FactTierHost, ""},
@@ -234,9 +235,6 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"review_iteration_cap", oarcore.TypeInt, FactTierHost, ""},
 	{"review_terminal_value", oarcore.TypeString, FactTierHost, ""},
 
-	{"summary_source_limited", oarcore.TypeBool, FactTierHost, ""},
-	{"summary_skipped_count", oarcore.TypeInt, FactTierHost, ""},
-	{"summary_skipped_paths", oarcore.TypeListString, FactTierHost, ""},
 	{"execution_outcome", oarcore.TypeString, FactTierHost, ""},
 	{"can_secret_generate", oarcore.TypeBool, FactTierHost, ""},
 	{"can_ask_user", oarcore.TypeBool, FactTierHost, ""},
@@ -262,11 +260,13 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"closeout_scan_pending", oarcore.TypeBool, FactTierHost, ""},
 	{"closeout_scan_failed", oarcore.TypeBool, FactTierHost, ""},
 	{"unmet_criteria", oarcore.TypeListString, FactTierHost, ""},
-	{"missing_paths", oarcore.TypeListString, FactTierHost, ""},
 	{"can_request_tools", oarcore.TypeBool, FactTierHost, ""},
 	{"tool_loadable", oarcore.TypeBool, FactTierHost, ""},
 	{"tool_retired_to_content", oarcore.TypeBool, FactTierHost, ""},
 	{"tool_retired_to_command", oarcore.TypeBool, FactTierHost, ""},
+	{"tool_retired_to_recall", oarcore.TypeBool, FactTierHost, ""},
+	{"tool_recall_view", oarcore.TypeString, FactTierHost, ""},
+	{"tool_recall_call", oarcore.TypeString, FactTierHost, ""},
 	{"tool_command_forms", oarcore.TypeListString, FactTierHost, ""},
 	{"tool_discovery_available", oarcore.TypeBool, FactTierHost, ""},
 	{"offered_tools", oarcore.TypeListString, FactTierHost, ""},
@@ -282,9 +282,7 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"assignment", oarcore.TypeString, FactTierHost, ""},
 	{"available", oarcore.TypeListString, FactTierHost, ""},
 	{"need", oarcore.TypeString, FactTierHost, ""},
-	{"bare_repo_scope", oarcore.TypeBool, FactTierHost, ""},
 	{"blocked", oarcore.TypeString, FactTierHost, ""},
-	{"bundle", oarcore.TypeString, FactTierHost, ""},
 	{"bytes", oarcore.TypeString, FactTierHost, ""},
 	{"cap", oarcore.TypeString, FactTierHost, ""},
 	{"capability", oarcore.TypeString, FactTierHost, ""},
@@ -296,7 +294,6 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"missing_summary_workers", oarcore.TypeListString, FactTierHost, ""},
 	{"supports_loopback_connect", oarcore.TypeBool, FactTierHost, ""},
 	{"categories", oarcore.TypeString, FactTierHost, ""},
-	{"change_count", oarcore.TypeString, FactTierHost, ""},
 	{"child_session_id", oarcore.TypeString, FactTierHost, ""},
 	{"class", oarcore.TypeString, FactTierHost, ""},
 	{"code", oarcore.TypeString, FactTierHost, ""},
@@ -308,6 +305,9 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"results_pending", oarcore.TypeInt, FactTierHost, ""},
 	{"direct_work_returns", oarcore.TypeBool, FactTierHost, ""},
 	{"conflict_paths", oarcore.TypeListString, FactTierHost, ""},
+	{"confinement_unavailable", oarcore.TypeString, FactTierHost, ""},
+	{"confinement_profile", oarcore.TypeString, FactTierHost, ""},
+	{"confinement_remedy", oarcore.TypeString, FactTierHost, ""},
 	{"unhealthy_count", oarcore.TypeInt, FactTierHost, ""},
 	{"unhealthy_in_scope_count", oarcore.TypeInt, FactTierHost, ""},
 	{"content_type", oarcore.TypeString, FactTierHost, ""},
@@ -345,34 +345,21 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"can_recall", oarcore.TypeBool, FactTierHost, ""},
 	{"can_render_view", oarcore.TypeBool, FactTierHost, ""},
 	{"can_skills_read", oarcore.TypeBool, FactTierHost, ""},
-	{"can_summarize", oarcore.TypeBool, FactTierHost, ""},
-	{"can_survey_repo", oarcore.TypeBool, FactTierHost, ""},
 	{"can_wait", oarcore.TypeBool, FactTierHost, ""},
 	{"can_update_progress", oarcore.TypeBool, FactTierHost, ""},
 	{"can_preview_overlay", oarcore.TypeBool, FactTierHost, ""},
 	{"can_fetch_url", oarcore.TypeBool, FactTierHost, ""},
 	{"can_workflow_advance", oarcore.TypeBool, FactTierHost, ""},
-	{"admitted_process_capability_fields", oarcore.TypeListString, FactTierHost, ""},
-	{"command_loadable_without_schema", oarcore.TypeBool, FactTierHost, ""},
 	{"command_loader_call", oarcore.TypeString, FactTierHost, ""},
 	{"uncompressed_reader_call", oarcore.TypeString, FactTierHost, ""},
-	{"admitted_source_read_forms", oarcore.TypeListString, FactTierHost, ""},
-	{"source_read_forms_loadable_without_schema", oarcore.TypeBool, FactTierHost, ""},
 	{"admitted_range_read_forms", oarcore.TypeListString, FactTierHost, ""},
 	{"range_read_forms_loadable_without_schema", oarcore.TypeBool, FactTierHost, ""},
-	{"admitted_text_search_forms", oarcore.TypeListString, FactTierHost, ""},
-	{"text_search_forms_loadable_without_schema", oarcore.TypeBool, FactTierHost, ""},
 	{"admitted_file_read_forms", oarcore.TypeListString, FactTierHost, ""},
 	{"file_read_forms_loadable_without_schema", oarcore.TypeBool, FactTierHost, ""},
 	{"admitted_raw_read_forms", oarcore.TypeListString, FactTierHost, ""},
 	{"raw_read_forms_loadable_without_schema", oarcore.TypeBool, FactTierHost, ""},
 	{"admitted_large_read_forms", oarcore.TypeListString, FactTierHost, ""},
 	{"large_read_forms_loadable_without_schema", oarcore.TypeBool, FactTierHost, ""},
-	{"admitted_read_addressing_forms", oarcore.TypeListString, FactTierHost, ""},
-	{"read_symbol_call", oarcore.TypeString, FactTierHost, ""},
-	{"read_range_call", oarcore.TypeString, FactTierHost, ""},
-	{"read_window_calls", oarcore.TypeListString, FactTierHost, ""},
-	{"read_addressing_forms_loadable_without_schema", oarcore.TypeBool, FactTierHost, ""},
 	{"admitted_stream_edit_forms", oarcore.TypeListString, FactTierHost, ""},
 	{"stream_edit_forms_loadable_without_schema", oarcore.TypeBool, FactTierHost, ""},
 	{"admitted_archive_forms", oarcore.TypeListString, FactTierHost, ""},
@@ -391,9 +378,6 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"command_wc_reachable", oarcore.TypeBool, FactTierHost, ""},
 	{"command_tee_reachable", oarcore.TypeBool, FactTierHost, ""},
 	{"command_sed_reachable", oarcore.TypeBool, FactTierHost, ""},
-	{"command_find_reachable", oarcore.TypeBool, FactTierHost, ""},
-	{"command_grep_reachable", oarcore.TypeBool, FactTierHost, ""},
-	{"command_repo_map_reachable", oarcore.TypeBool, FactTierHost, ""},
 	{"entries", oarcore.TypeString, FactTierHost, ""},
 	{"entry", oarcore.TypeString, FactTierHost, ""},
 	{"directory_change", oarcore.TypeBool, FactTierHost, ""},
@@ -434,7 +418,6 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"changed_ids", oarcore.TypeListString, FactTierHost, ""},
 	{"unaccounted_handles", oarcore.TypeListString, FactTierHost, ""},
 	{"max_pages", oarcore.TypeString, FactTierHost, ""},
-	{"max_path_bytes", oarcore.TypeString, FactTierHost, ""},
 	{"max_paths", oarcore.TypeString, FactTierHost, ""},
 	{"max_uncompressed_bytes", oarcore.TypeString, FactTierHost, ""},
 	{"merge_status", oarcore.TypeString, FactTierHost, ""},
@@ -466,12 +449,7 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"unaccounted_omitted", oarcore.TypeInt, FactTierHost, ""},
 	{"regressed_group_ids", oarcore.TypeListString, FactTierHost, ""},
 	{"cited_handle_ranges", oarcore.TypeString, FactTierHost, ""},
-	{"files_searched", oarcore.TypeInt, FactTierHost, ""},
-	{"largest_subtree", oarcore.TypeString, FactTierHost, ""},
 	{"offset", oarcore.TypeString, FactTierHost, ""},
-	{"old_string_chars", oarcore.TypeString, FactTierHost, ""},
-	{"replacement_matches", oarcore.TypeInt, FactTierHost, ""},
-	{"replacement_line", oarcore.TypeInt, FactTierHost, ""},
 	{"opaque_overflow", oarcore.TypeBool, FactTierHost, ""},
 	{"operator", oarcore.TypeString, FactTierHost, ""},
 	{"original_bytes", oarcore.TypeString, FactTierHost, ""},
@@ -537,7 +515,6 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"rule_pattern", oarcore.TypeString, FactTierHost, ""},
 	{"rule_scope", oarcore.TypeString, FactTierHost, ""},
 	{"rule_unit_id", oarcore.TypeString, FactTierHost, ""},
-	{"sample_identifiers", oarcore.TypeString, FactTierHost, ""},
 	{"shape", oarcore.TypeString, FactTierHost, ""},
 	{"side", oarcore.TypeString, FactTierHost, ""},
 	{"size", oarcore.TypeString, FactTierHost, ""},

@@ -18,6 +18,8 @@ Host code chooses the code and facts. Catalog templates choose the sentence. Nei
 
 On the wire a tool result carries ordered `feedback` entries (`code`, typed `details`, optional `subject`), plus producer-stated `dispatch` and `completion` records for worker creation and lifecycle work. Beside the display copy the model receives bounded `tool_feedback` JSON: reasons, subjects, exact replacement calls as host data, and an `invocation` receipt saying whether execution began. A rejected action with `invoked: false` did not run; execution beginning does not establish success. Host facts render under `paintedwolf.*`, and the argument-validation facts are set only by real argument checks, never by operational or policy failures.
 
+Replay preserves a [retired refusal](../schemas/agent-public-retirements.json) with its original code, content, ordered feedback and rejected outcome. For example, a stored `GREP_REGEX_INVALID` remains a refusal. In a current `grep` command, invalid syntax produces stderr and exit status 2. An unsupported dialect feature can still raise `GREP_REGEX_UNSUPPORTED`.
+
 A block answers four questions without narrating implementation: which transition failed, which observed fact caused it, which invariant refused it, and what bounded action resolves it. The `Code:` line is the contract; labels and layout are presentation.
 
 ## Channels
@@ -50,6 +52,8 @@ When a call names a tool whose schema is absent, the compiled tool plan decides 
 ## Bounded diagnostics
 
 When generic feedback leaves the agent guessing, extend the failing subsystem's typed observations first: the failed operation, the observed constraint or parser state, and the smallest available recovery step. Unknown locations, effects and causes stay unknown, and error prose never selects policy.
+
+For optional post-invocation warnings, the host marks each budgeted occurrence with `advisory_inline_only` on `ToolFeedback`. Only the bounded text reaches the model, including any pointer available to the current reader. An exhausted budget leaves the warning out of the model request. The stored result retains screened details and the subject for host use. Replay honors the same marker. An absent marker preserves normal structured delivery, including a mandatory diagnostic with the same code.
 
 Every producer bounds its own diagnostics (bytes, item counts, nesting, excerpts); the outer projection limit is not a target size. Omissions are counted and marked, never silent, and a durable result reference is preferred over copying arguments or logs into the prompt. Selected values stay complete: a replacement call is never trimmed into a different operation. Repeated delivery is bounded by the recovery allowance or OAR conditions.
 

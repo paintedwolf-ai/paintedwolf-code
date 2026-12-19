@@ -49,6 +49,9 @@ evidence_kinds:
   # The watch reported the match, not what its subject holds. No tool produces it;
   # the host mints it for deliveries of watch.
   watch_match: { shape: structured_event, minted_for: watch }
+  # Screened overflow detail for an optional post-invoke warning. No tool produces
+  # it; the host mints it for recall window inspection.
+  advisory: { shape: structured_event }
 
 tools:
   task:          { produces_evidence: { kind: task } }
@@ -104,7 +107,14 @@ tools:
   scan_compare:  { produces_evidence: { kind: scan } }
   survey_repo:   { produces_evidence: { kind: survey } }
   summarize:     { produces_evidence: { kind: summarize } }
-  recall:        { produces_evidence: { kind: recall } }
+  recall:
+    produces_evidence:
+      kind: recall
+      variants:
+        - when_record_view: [scan.list, scan.summary, scan.findings, scan.compare]
+          kind: scan
+        - when_record_view: [source.history]
+          kind: provenance
   skills_read:   { produces_evidence: { kind: skill } }
   render_view:   { produces_evidence: { kind: render } }
   capture_page:  { produces_evidence: { kind: page } }

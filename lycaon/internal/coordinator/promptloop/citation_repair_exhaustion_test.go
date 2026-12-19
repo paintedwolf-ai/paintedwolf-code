@@ -23,7 +23,14 @@ func markdownRead(markdown string, reportPhase bool) guidance.CloseoutRead {
 // activeRetained is a repair cycle holding markdown as its retained draft.
 func activeRetained(markdown string, attempt int, reportPhase bool, forcedBy ...string) guidance.RetainedCloseout {
 	retained := guidance.RetainedCloseout{Active: true, Attempt: attempt, ForcedBy: forcedBy}
-	retained.Retain(markdownRead(markdown, reportPhase).Draft)
+	draft := markdownRead(markdown, reportPhase).Draft
+	var targets []map[string]any
+	for _, o := range draft.Occurrences {
+		if o.RepairID != "" {
+			targets = append(targets, map[string]any{"id": o.RepairID, "token": o.Token})
+		}
+	}
+	retained.Retain(draft.WithRepairTargets(map[string]any{"repair_targets": targets}))
 	return retained
 }
 

@@ -527,7 +527,7 @@ func TestWorkflowProgramRefusedMidwayAndModelRecovers(t *testing.T) {
 	f := newCommandWorkflowFixture(t, []workflowTurn{
 		{
 			callID:  "midway-refused",
-			command: `printf 'prepared-header\n' | tee header.txt; summarize --unsupported-flag notes.txt; printf 'unreachable\n' | tee tail.txt`,
+			command: `printf 'prepared-header\n' | tee header.txt; head --unsupported-flag notes.txt; printf 'unreachable\n' | tee tail.txt`,
 			inspect: func(t *testing.T, prev command.ProgramOutcome) {
 				if prev.State != "rejected" || prev.Status != 2 || prev.StopCode != "COMMAND_OPTION_UNSUPPORTED" ||
 					prev.Stdout != "prepared-header\n" || prev.CompletedEffects != 1 || prev.Refusal == nil || prev.Refusal.Code != "COMMAND_OPTION_UNSUPPORTED" {

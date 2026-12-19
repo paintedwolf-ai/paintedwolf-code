@@ -168,11 +168,11 @@ func TestExecuteToolCallsInTurnEnteringHostHoldEndsCycle(t *testing.T) {
 func runHostHoldBatch(t *testing.T, held *atomic.Bool, surfaceID string, onCall func()) bool {
 	t.Helper()
 	reg := toolstest.NewRegistry()
-	err := reg.Register("scan_list", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+	err := reg.Register("recall", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 		onCall()
-		return `{"scans":[{"status":"pending"}]}`, nil
+		return `{"record":{"view":"scan.list","status":"ok","data":{"scans":[{"status":"pending"}]}}}`, nil
 	})
-	testutil.FailErr(t, "register scan_list", err)
+	testutil.FailErr(t, "register recall", err)
 
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
@@ -190,7 +190,7 @@ func runHostHoldBatch(t *testing.T, held *atomic.Bool, surfaceID string, onCall 
 	})
 	sess := &api.Session{ID: "sess-obligation"}
 	assistantID := "assistant-1"
-	calls := []api.ToolCall{{ID: "call-1", Name: "scan_list", Args: map[string]any{}}}
+	calls := []api.ToolCall{{ID: "call-1", Name: "recall", Args: map[string]any{"record": map[string]any{"view": "scan.list"}}}}
 	history := []api.Message{{ID: assistantID, Role: api.MessageRoleAssistant, ToolCalls: calls}}
 	var st *promptLoopTurnState
 	if surfaceID != "" {

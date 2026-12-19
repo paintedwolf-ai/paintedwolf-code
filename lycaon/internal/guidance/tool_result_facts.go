@@ -36,6 +36,33 @@ type ToolResultFacts struct {
 	// IndexWatch is the Git index a command started with; post-invoke guidance
 	// releases it.
 	IndexWatch indexwatch.Snapshot
+	// SourceNav carries typed source read/write/area observations by invocation identity.
+	SourceNav SourceNavObservation
+	// ReplacedFeedback records trusted host delivery identities whose raw raised
+	// feedback entry was superseded by screened/bounded post-tool advisory delivery.
+	ReplacedFeedback []FeedbackReplacement `json:"-"`
+}
+
+// FeedbackReplacement identifies one raised feedback occurrence (code + original
+// subject) replaced by post-tool advisory delivery.
+type FeedbackReplacement struct {
+	Code    string
+	Subject *api.FeedbackSubject
+}
+
+// WithReplacedFeedback records that a post-tool delivery superseded the raw
+// raised feedback entry matching (code, subject).
+func (f ToolResultFacts) WithReplacedFeedback(code string, subject *api.FeedbackSubject) ToolResultFacts {
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return f
+	}
+	next := f
+	next.ReplacedFeedback = append(slices.Clone(f.ReplacedFeedback), FeedbackReplacement{
+		Code:    code,
+		Subject: cloneFeedbackSubject(subject),
+	})
+	return next
 }
 
 // PythonReferencePlaces identifies one portable execution so repeated facts
@@ -128,26 +155,40 @@ func (f ToolResultFacts) WithRendered(code string) ToolResultFacts {
 
 // WithFeedback raises one code with its details and subject.
 func (f ToolResultFacts) WithFeedback(code string, details map[string]any, subject *api.FeedbackSubject) ToolResultFacts {
-	code = strings.TrimSpace(code)
-	if code == "" {
+	return f.withFeedback(api.ToolFeedback{Code: code, Details: details, Subject: subject})
+}
+
+// WithInlineAdvisory retains the screened facts of one optional warning whose
+// model delivery was decided by the host's post-invocation budget.
+func (f ToolResultFacts) WithInlineAdvisory(code string, details map[string]any, subject *api.FeedbackSubject) ToolResultFacts {
+	return f.withFeedback(api.ToolFeedback{Code: code, Details: details, Subject: subject, AdvisoryInlineOnly: true})
+}
+
+func (f ToolResultFacts) withFeedback(item api.ToolFeedback) ToolResultFacts {
+	item.Code = strings.TrimSpace(item.Code)
+	if item.Code == "" {
 		return f
 	}
-	if len(details) == 0 {
-		details = nil
+	if len(item.Details) == 0 {
+		item.Details = nil
 	}
-	for _, item := range f.Feedback {
-		if item.Code == code && reflect.DeepEqual(item.Subject, subject) && reflect.DeepEqual(item.Details, details) {
+	for _, prior := range f.Feedback {
+		if prior.Code == item.Code && reflect.DeepEqual(prior, item) {
 			return f
 		}
 	}
 	next := f
-	if !f.HasCode(code) {
-		next.Codes = append(append(make([]string, 0, len(f.Codes)+1), f.Codes...), code)
+	if !f.HasCode(item.Code) {
+		next.Codes = append(append(make([]string, 0, len(f.Codes)+1), f.Codes...), item.Code)
 	}
-	next.Feedback = append(append(make([]api.ToolFeedback, 0, len(f.Feedback)+1), f.Feedback...), api.ToolFeedback{
-		Code: code, Details: cloneDetails(details), Subject: cloneFeedbackSubject(subject),
-	})
+	next.Feedback = append(append(make([]api.ToolFeedback, 0, len(f.Feedback)+1), f.Feedback...), cloneFeedback(item))
 	return next
+}
+
+func cloneFeedback(item api.ToolFeedback) api.ToolFeedback {
+	item.Details = cloneDetails(item.Details)
+	item.Subject = cloneFeedbackSubject(item.Subject)
+	return item
 }
 
 // WithOutcome retains the most decisive outcome.
@@ -172,10 +213,13 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 		next.ProviderErrorCode = other.ProviderErrorCode
 	}
 	for _, feedback := range feedbackForFacts(other) {
-		next = next.WithFeedback(feedback.Code, feedback.Details, feedback.Subject)
+		next = next.withFeedback(feedback)
 	}
 	for _, code := range other.Rendered {
 		next = next.WithRendered(code)
+	}
+	for _, rep := range other.ReplacedFeedback {
+		next = next.WithReplacedFeedback(rep.Code, rep.Subject)
 	}
 	next = next.WithPythonReferencePlaces(other.PythonUnresolvedPlaces...)
 	next.Confine = f.Confine.Merge(other.Confine)
@@ -183,6 +227,7 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	if other.IndexWatch.Active() {
 		next.IndexWatch = other.IndexWatch
 	}
+	next.SourceNav = f.SourceNav.Merge(other.SourceNav)
 	return next
 }
 

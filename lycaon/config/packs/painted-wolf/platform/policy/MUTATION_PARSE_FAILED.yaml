@@ -4,7 +4,7 @@ kind: schema
 on: tool.rejected
 selector: {}
 requires_facts: [paintedwolf.operation, paintedwolf.parse_canceled, paintedwolf.parse_config, paintedwolf.parse_elapsed_ms, paintedwolf.parse_errors, paintedwolf.parse_failure, paintedwolf.parse_language, paintedwolf.parse_phase, paintedwolf.parse_reached_bytes, paintedwolf.parse_reason, paintedwolf.parse_source_bytes, paintedwolf.parse_timed_out, paintedwolf.parse_timeout_ms, paintedwolf.path, paintedwolf.rejection_code]
-when: paintedwolf.operation in ["write", "edit", "replace_lines", "code_rewrite"] && paintedwolf.rejection_code == "MUTATION_PARSE_FAILED"
+when: paintedwolf.operation in ["write", "command", "python"] && paintedwolf.rejection_code == "MUTATION_PARSE_FAILED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:edit
@@ -66,7 +66,7 @@ x-paintedwolf-scenarios:
   - id: original_failure_with_candidate_diagnostics
     vars:
       path: src/main.swift
-      tool: edit
+      tool: write
       parse_reason: panic
       parse_timed_out: false
       parse_canceled: false

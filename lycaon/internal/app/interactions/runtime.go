@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/browser/preview"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -20,12 +21,14 @@ type ResourceLifetime interface {
 	Track(string, int, func(context.Context) error)
 }
 type Runtime struct {
-	Processes *bgprocess.Registry
-	Calls     *heldcall.Registry
-	Pages     *pagesession.Registry
-	Preview   *preview.Controller
-	publisher *events.Publisher
-	resources ResourceLifetime
+	Processes   *bgprocess.Registry
+	Calls       *heldcall.Registry
+	Pages       *pagesession.Registry
+	Preview     *preview.Controller
+	Outcomes    *invocation.OutcomeStore
+	OutcomeAuth invocation.OutcomeAuthorizer
+	publisher   *events.Publisher
+	resources   ResourceLifetime
 }
 
 func New(publisher *events.Publisher, resources ResourceLifetime) *Runtime {
@@ -70,7 +73,7 @@ func (r *Runtime) Build(completed bgprocess.CompletionPublisher, refused bgproce
 	return nil
 }
 func (r *Runtime) RegisterTools(reg *tools.DefaultRegistry, pool *browser.Pool, objectives ...progress.Store) error {
-	if err := heldtools.Register(reg, r.Calls); err != nil {
+	if err := heldtools.RegisterWithOutcomes(reg, r.Calls, r.Outcomes, r.OutcomeAuth); err != nil {
 		return fmt.Errorf("held call tools: %w", err)
 	}
 	if err := native.RegisterTerminalSessionTools(reg, r.Processes); err != nil {

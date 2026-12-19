@@ -24,18 +24,22 @@ func cloneToolProfiles(in []ToolProfile) []ToolProfile {
 	out := make([]ToolProfile, len(in))
 	for i, p := range in {
 		out[i] = ToolProfile{
-			ID:              p.ID,
-			Description:     p.Description,
-			Tools:           maps.Clone(p.Tools),
-			StickyTools:     maps.Clone(p.StickyTools),
-			DeferredTools:   maps.Clone(p.DeferredTools),
-			DenyTools:       slices.Clone(p.DenyTools),
-			MCPDeny:         slices.Clone(p.MCPDeny),
-			ReadGlobs:       slices.Clone(p.ReadGlobs),
-			WriteGlobs:      slices.Clone(p.WriteGlobs),
-			WaitConditions:  slices.Clone(p.WaitConditions),
-			WatchConditions: slices.Clone(p.WatchConditions),
-			CommandEffects:  p.CommandEffects,
+			ID:               p.ID,
+			Description:      p.Description,
+			Tools:            maps.Clone(p.Tools),
+			StickyTools:      maps.Clone(p.StickyTools),
+			DeferredTools:    maps.Clone(p.DeferredTools),
+			DenyTools:        slices.Clone(p.DenyTools),
+			MCPDeny:          slices.Clone(p.MCPDeny),
+			ReadGlobs:        slices.Clone(p.ReadGlobs),
+			WriteGlobs:       slices.Clone(p.WriteGlobs),
+			WaitConditions:   slices.Clone(p.WaitConditions),
+			WatchConditions:  slices.Clone(p.WatchConditions),
+			RecallViews:      slices.Clone(p.RecallViews),
+			CommandEffects:   p.CommandEffects,
+			RecallViewGrants: maps.Clone(p.RecallViewGrants),
+			RecallViewDenies: maps.Clone(p.RecallViewDenies),
+			RecallRecordOnly: p.RecallRecordOnly,
 		}
 	}
 	return out

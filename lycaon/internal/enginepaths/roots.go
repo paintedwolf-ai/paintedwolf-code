@@ -29,6 +29,7 @@ const (
 	SSHDirName                = "ssh"
 	VerifyDetectFileName      = "verify-detect.json"
 	ScratchDirName            = "scratch"
+	ScratchExportMetaDirName  = "scratch-export-meta"
 	SessionOutputDirName      = "session-output"
 	// ProgramTempDirName is the folder inside session scratch that programs
 	// receive as TMPDIR.
@@ -157,6 +158,12 @@ func ScratchRootUnder(stateRoot string) string {
 // session, coordinator or worker, has its own folder directly under the root.
 func SessionScratchUnder(stateRoot, folderName string) string {
 	return filepath.Join(ScratchRootUnder(stateRoot), strings.TrimSpace(folderName))
+}
+
+// ScratchExportMetaUnder returns the host-owned metadata folder (intents and
+// provenance) for one session's scratch exports, outside agent-writable scratch.
+func ScratchExportMetaUnder(stateRoot, folderName string) string {
+	return filepath.Join(strings.TrimSpace(stateRoot), ScratchExportMetaDirName, strings.TrimSpace(folderName))
 }
 
 // ProgramTempUnder returns the temporary folder programs receive inside one

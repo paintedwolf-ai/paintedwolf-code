@@ -1,6 +1,7 @@
 package vertexexpress
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
@@ -22,8 +23,29 @@ type vertexExpressInlineData struct {
 // vertexExpressFunctionCall is the model's request to invoke a tool. Args
 // arrive as a complete object; the provider does not stream partial arguments.
 type vertexExpressFunctionCall struct {
-	Name string         `json:"name"`
-	Args map[string]any `json:"args,omitempty"`
+	Name          string         `json:"name"`
+	Args          map[string]any `json:"args,omitempty"`
+	ArgsMalformed bool           `json:"-"`
+}
+
+func (c *vertexExpressFunctionCall) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Name string          `json:"name"`
+		Args json.RawMessage `json:"args,omitempty"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	c.Name = raw.Name
+	if len(raw.Args) > 0 {
+		args, malformed := providerwire.DecodeUniqueJSONObject(raw.Args)
+		if !malformed && strings.TrimSpace(c.Name) == "recall" {
+			providerwire.AttachRawFieldSize(args, raw.Args, "record")
+		}
+		c.Args = args
+		c.ArgsMalformed = malformed
+	}
+	return nil
 }
 
 // vertexExpressFunctionResponse returns a tool result. Response is an object,
@@ -283,10 +305,15 @@ func vertexExpressPartsToCompletion(parts []vertexExpressPart) (content, reasoni
 	for _, part := range parts {
 		switch {
 		case part.FunctionCall != nil:
+			args := part.FunctionCall.Args
+			if part.FunctionCall.ArgsMalformed {
+				args = nil
+			}
 			toolCalls = append(toolCalls, api.ToolCall{
-				ID:   providerwire.NewToolCallID(),
-				Name: part.FunctionCall.Name,
-				Args: part.FunctionCall.Args,
+				ID:            providerwire.NewToolCallID(),
+				Name:          part.FunctionCall.Name,
+				Args:          args,
+				ArgsMalformed: part.FunctionCall.ArgsMalformed,
 			})
 		case part.Thought:
 			thoughts.WriteString(part.Text)

@@ -143,7 +143,7 @@ func TestCommandFormToolsAndProgramEntriesHonorProfileAndSurfaceAdmission(t *tes
 	testutil.FailErr(t, "load stock profiles", err)
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, profiles)
 	registry := tools.NewDefaultRegistry()
-	for _, name := range []string{"code_rewrite", "survey_repo", "summarize", "command", "verify"} {
+	for _, name := range []string{"command", "verify"} {
 		contract, _ := toolcontract.Lookup(name)
 		testutil.FailErr(t, "register "+name, registry.RegisterDefinition(tools.Definition{
 			Meta:     tools.ToolMeta{Name: name, ArgsSchema: map[string]any{"type": "object"}},
@@ -168,30 +168,39 @@ func TestCommandFormToolsAndProgramEntriesHonorProfileAndSurfaceAdmission(t *tes
 		profile, surface, program string
 		want                      bool
 	}{
-		{"implement", "", "code-rewrite", true},
-		{"implement", "", "repo-map", true},
-		{"implement", "", "summarize", true},
+		{"implement", "", "tee", true},
+		{"implement", "", "code-rewrite", false},
+		{"implement", "", "repo-map", false},
+		{"implement", "", "summarize", false},
+		{"implement", "", "outline", false},
+		{"explore_readonly", "", "tee", false},
 		{"explore_readonly", "", "code-rewrite", false},
-		{"explore_readonly", "", "repo-map", true},
-		{"explore_readonly", "", "summarize", true},
-		{"editor_file", "", "code-rewrite", true},
+		{"explore_readonly", "", "repo-map", false},
+		{"explore_readonly", "", "summarize", false},
+		{"editor_file", "", "tee", true},
+		{"editor_file", "", "code-rewrite", false},
 		{"editor_file", "", "repo-map", false},
-		{"editor_file", "", "summarize", true},
+		{"editor_file", "", "summarize", false},
+		{"plan_write_only", "", "tee", true},
 		{"plan_write_only", "", "code-rewrite", false},
 		{"plan_write_only", "", "repo-map", false},
-		{"plan_write_only", "", "summarize", true},
-		{"coordinator", "implement_investigate", "code-rewrite", true},
-		{"coordinator", "implement_investigate", "repo-map", true},
-		{"coordinator", "implement_investigate", "summarize", true},
+		{"plan_write_only", "", "summarize", false},
+		{"coordinator", "implement_investigate", "tee", true},
+		{"coordinator", "implement_investigate", "code-rewrite", false},
+		{"coordinator", "implement_investigate", "repo-map", false},
+		{"coordinator", "implement_investigate", "summarize", false},
+		{"coordinator", "implement_routing", "tee", false},
 		{"coordinator", "implement_routing", "code-rewrite", false},
 		{"coordinator", "implement_routing", "repo-map", false},
 		{"coordinator", "implement_routing", "summarize", false},
+		{"coordinator", "recon_reconcile", "tee", false},
 		{"coordinator", "recon_reconcile", "code-rewrite", false},
 		{"coordinator", "recon_reconcile", "repo-map", false},
-		{"coordinator", "recon_reconcile", "summarize", true},
+		{"coordinator", "recon_reconcile", "summarize", false},
+		{"coordinator", "implement_synthesis", "tee", false},
 		{"coordinator", "implement_synthesis", "code-rewrite", false},
-		{"coordinator", "implement_synthesis", "repo-map", true},
-		{"coordinator", "implement_synthesis", "summarize", true},
+		{"coordinator", "implement_synthesis", "repo-map", false},
+		{"coordinator", "implement_synthesis", "summarize", false},
 	} {
 		if got := reach(tc.profile, tc.surface)(tc.program); got != tc.want {
 			t.Errorf("ProgramReach(%s, %s)(%s) = %v, want %v", tc.profile, tc.surface, tc.program, got, tc.want)
@@ -245,5 +254,103 @@ func TestProgramModeReachSeparatesReadOnlyTarListingFromExtractionAndGitConfig(t
 	gitNoCfg := modeReach("git_without_config", "")
 	if !gitNoCfg("git", "selected-subcommand") || !gitNoCfg("git status", "query") || gitNoCfg("git config", "query") {
 		t.Fatal("git_without_config must allow generic git/git status while denying git config")
+	}
+}
+
+type failingFreezePolicy struct {
+	freezeErr    error
+	broadEffects toolcontract.CommandEffects
+	denyResult   bool
+	denyErr      error
+}
+
+func (f failingFreezePolicy) Evaluate(context.Context, platform.PolicyContext) (*platform.PolicyDecision, error) {
+	return &platform.PolicyDecision{Allowed: true}, nil
+}
+
+func (f failingFreezePolicy) CommandEffects(context.Context, string) (toolcontract.CommandEffects, error) {
+	return f.broadEffects, nil
+}
+
+func (f failingFreezePolicy) FreezeCommandProfile(ctx context.Context, _ string) (context.Context, toolcontract.CommandEffects, error) {
+	if f.freezeErr != nil {
+		return ctx, 0, f.freezeErr
+	}
+	return ctx, f.broadEffects, nil
+}
+
+func (f failingFreezePolicy) ExplicitToolDenied(context.Context, string, string) (bool, error) {
+	return f.denyResult, f.denyErr
+}
+
+type barePolicyOnly struct{}
+
+func (barePolicyOnly) Evaluate(context.Context, platform.PolicyContext) (*platform.PolicyDecision, error) {
+	return &platform.PolicyDecision{Allowed: true}, nil
+}
+
+func TestMetadataProfileScratchWriteAllowed(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	ro, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	if err != nil {
+		t.Fatalf("NewCommandEffects(read_only): %v", err)
+	}
+	rw, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
+	if err != nil {
+		t.Fatalf("NewCommandEffects(read_only, mutation): %v", err)
+	}
+
+	profiles := []sandbox.ToolProfile{
+		{ID: "explore_readonly", CommandEffects: ro, DenyTools: []string{"write"}},
+		{ID: "mutation_write_denied", CommandEffects: rw, DenyTools: []string{"write"}},
+		{ID: "implement", CommandEffects: rw},
+		{ID: "coordinator", CommandEffects: rw},
+	}
+	boundary := sandbox.NewBoundary(sandbox.Config{}, profiles)
+	policy := toolprofiles.NewProfilePolicyEngine(boundary)
+	exec := NewExecutor(policy, tools.NewDefaultRegistry(), toolprofiles.DefaultToolProfileID)
+
+	cases := []struct {
+		name   string
+		filter platform.ToolFilter
+		want   bool
+	}{
+		{name: "explore_readonly denied", filter: platform.ToolFilter{ProfileID: "explore_readonly"}, want: false},
+		{name: "mutation profile with explicit write deny denied", filter: platform.ToolFilter{ProfileID: "mutation_write_denied"}, want: false},
+		{name: "coordinator implement_routing denied", filter: platform.ToolFilter{ProfileID: "coordinator", SurfaceID: "implement_routing"}, want: false},
+		{name: "coordinator missing surface fails closed", filter: platform.ToolFilter{ProfileID: "coordinator"}, want: false},
+		{name: "coordinator implement_investigate allowed", filter: platform.ToolFilter{ProfileID: "coordinator", SurfaceID: "implement_investigate"}, want: true},
+		{name: "implement allowed", filter: platform.ToolFilter{ProfileID: "implement"}, want: true},
+		{name: "unknown surface fails closed", filter: platform.ToolFilter{ProfileID: "coordinator", SurfaceID: "unknown_surface"}, want: false},
+		{name: "unknown profile fails closed", filter: platform.ToolFilter{ProfileID: "nonexistent"}, want: false},
+		{name: "empty profile fails closed", filter: platform.ToolFilter{ProfileID: ""}, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := exec.Metadata.ProfileScratchWriteAllowed(ctx, tc.filter); got != tc.want {
+				t.Fatalf("ProfileScratchWriteAllowed(%+v) = %t, want %t", tc.filter, got, tc.want)
+			}
+		})
+	}
+
+	// FreezeCommandProfile error must fail closed and NEVER fall back to broader CommandEffects.
+	errExec := NewExecutor(failingFreezePolicy{freezeErr: errors.New("freeze failed"), broadEffects: rw}, tools.NewDefaultRegistry(), toolprofiles.DefaultToolProfileID)
+	if errExec.Metadata.ProfileScratchWriteAllowed(ctx, platform.ToolFilter{ProfileID: "implement"}) {
+		t.Fatal("FreezeCommandProfile error must fail closed without falling back to CommandEffects")
+	}
+
+	// ExplicitToolDenied error must fail closed.
+	denyErrExec := NewExecutor(failingFreezePolicy{broadEffects: rw, denyErr: errors.New("deny check failed")}, tools.NewDefaultRegistry(), toolprofiles.DefaultToolProfileID)
+	if denyErrExec.Metadata.ProfileScratchWriteAllowed(ctx, platform.ToolFilter{ProfileID: "implement"}) {
+		t.Fatal("ExplicitToolDenied error must fail closed")
+	}
+
+	// Policy lacking FreezeCommandProfile / ExplicitToolDenied must fail closed.
+	bareExec := NewExecutor(barePolicyOnly{}, tools.NewDefaultRegistry(), toolprofiles.DefaultToolProfileID)
+	if bareExec.Metadata.ProfileScratchWriteAllowed(ctx, platform.ToolFilter{ProfileID: "implement"}) {
+		t.Fatal("policy without FreezeCommandProfile must fail closed")
 	}
 }

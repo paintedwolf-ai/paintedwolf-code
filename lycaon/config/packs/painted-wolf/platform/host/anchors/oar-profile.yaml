@@ -261,9 +261,6 @@ host_facts:
  - name: paintedwolf.refused_credential_store_paths
    type: list<string>
    observation: Host OS credential store paths or session D-Bus endpoints the kernel refused the invocation's processes; empty when none.
- - name: paintedwolf.receiving_tool_summarize
-   type: bool
-   observation: The receiving tool identity is summarize.
  - name: paintedwolf.refused_terminal_read_paths
    type: list<string>
    observation: Kernel-observed read paths whose floor no approval opens.
@@ -437,8 +434,6 @@ host_facts:
  - name: paintedwolf.mode_denied
    type: bool
  - name: paintedwolf.path_escape
-   type: bool
- - name: paintedwolf.beyond_eof
    type: bool
  - name: paintedwolf.not_running
    type: bool
@@ -666,8 +661,6 @@ host_facts:
    type: list<string>
  - name: paintedwolf.condition
    type: string
- - name: paintedwolf.read_empty_file
-   type: bool
  - name: paintedwolf.artifact_id
    type: string
  - name: paintedwolf.limit
@@ -676,8 +669,6 @@ host_facts:
    type: string
  - name: paintedwolf.text_base_changed
    type: bool
- - name: paintedwolf.structural_languages
-   type: list<string>
  - name: paintedwolf.surface_presentable_ids
    type: list<string>
  - name: paintedwolf.scan_no_engines
@@ -836,8 +827,6 @@ host_facts:
    type: string
  - name: paintedwolf.token_jar_name
    type: string
- - name: paintedwolf.grep_nested_repeat
-   type: bool
  - name: paintedwolf.grep_input_path
    type: string
    observation: Path of the grep input whose record search stopped on a work or memory budget.
@@ -975,12 +964,6 @@ host_facts:
    type: int
  - name: paintedwolf.review_terminal_value
    type: string
- - name: paintedwolf.summary_source_limited
-   type: bool
- - name: paintedwolf.summary_skipped_count
-   type: int
- - name: paintedwolf.summary_skipped_paths
-   type: list<string>
  - name: paintedwolf.execution_outcome
    type: string
  - name: paintedwolf.can_secret_generate
@@ -1029,8 +1012,6 @@ host_facts:
    type: bool
  - name: paintedwolf.unmet_criteria
    type: list<string>
- - name: paintedwolf.missing_paths
-   type: list<string>
  - name: paintedwolf.can_request_tools
    type: bool
  - name: paintedwolf.tool_loadable
@@ -1039,6 +1020,12 @@ host_facts:
    type: bool
  - name: paintedwolf.tool_retired_to_command
    type: bool
+ - name: paintedwolf.tool_retired_to_recall
+   type: bool
+ - name: paintedwolf.tool_recall_view
+   type: string
+ - name: paintedwolf.tool_recall_call
+   type: string
  - name: paintedwolf.tool_command_forms
    type: list<string>
  - name: paintedwolf.tool_discovery_available
@@ -1079,10 +1066,6 @@ host_facts:
    type: bool
  - name: paintedwolf.can_skills_read
    type: bool
- - name: paintedwolf.can_summarize
-   type: bool
- - name: paintedwolf.can_survey_repo
-   type: bool
  - name: paintedwolf.can_wait
    type: bool
  - name: paintedwolf.can_update_progress
@@ -1093,25 +1076,13 @@ host_facts:
    type: bool
  - name: paintedwolf.can_workflow_advance
    type: bool
- - name: paintedwolf.admitted_process_capability_fields
-   type: list<string>
- - name: paintedwolf.command_loadable_without_schema
-   type: bool
  - name: paintedwolf.command_loader_call
    type: string
  - name: paintedwolf.uncompressed_reader_call
    type: string
- - name: paintedwolf.admitted_source_read_forms
-   type: list<string>
- - name: paintedwolf.source_read_forms_loadable_without_schema
-   type: bool
  - name: paintedwolf.admitted_range_read_forms
    type: list<string>
  - name: paintedwolf.range_read_forms_loadable_without_schema
-   type: bool
- - name: paintedwolf.admitted_text_search_forms
-   type: list<string>
- - name: paintedwolf.text_search_forms_loadable_without_schema
    type: bool
  - name: paintedwolf.admitted_file_read_forms
    type: list<string>
@@ -1124,16 +1095,6 @@ host_facts:
  - name: paintedwolf.admitted_large_read_forms
    type: list<string>
  - name: paintedwolf.large_read_forms_loadable_without_schema
-   type: bool
- - name: paintedwolf.admitted_read_addressing_forms
-   type: list<string>
- - name: paintedwolf.read_symbol_call
-   type: string
- - name: paintedwolf.read_range_call
-   type: string
- - name: paintedwolf.read_window_calls
-   type: list<string>
- - name: paintedwolf.read_addressing_forms_loadable_without_schema
    type: bool
  - name: paintedwolf.admitted_stream_edit_forms
    type: list<string>
@@ -1171,20 +1132,10 @@ host_facts:
    type: bool
  - name: paintedwolf.command_sed_reachable
    type: bool
- - name: paintedwolf.command_find_reachable
-   type: bool
- - name: paintedwolf.command_grep_reachable
-   type: bool
- - name: paintedwolf.command_repo_map_reachable
-   type: bool
  - name: paintedwolf.admitted_command_forms
    type: list<string>
    observation: Replacement command forms for paintedwolf.need admitted by the frozen request; empty when none are admitted or reach is unknown.
- - name: paintedwolf.bare_repo_scope
-   type: bool
  - name: paintedwolf.blocked
-   type: string
- - name: paintedwolf.bundle
    type: string
  - name: paintedwolf.bytes
    type: string
@@ -1208,8 +1159,6 @@ host_facts:
    type: bool
  - name: paintedwolf.categories
    type: string
- - name: paintedwolf.change_count
-   type: string
  - name: paintedwolf.child_session_id
    type: string
  - name: paintedwolf.class
@@ -1226,6 +1175,26 @@ host_facts:
    type: string
  - name: paintedwolf.conflict_paths
    type: list<string>
+ - name: paintedwolf.confinement_unavailable
+   type: string
+ - name: paintedwolf.confinement_profile
+   type: string
+ - name: paintedwolf.confinement_remedy
+   type: string
+ - name: paintedwolf.confinement_remedy_install_package
+   type: bool
+ - name: paintedwolf.confinement_remedy_load_engine_profile
+   type: bool
+ - name: paintedwolf.confinement_remedy_enable_user_namespaces
+   type: bool
+ - name: paintedwolf.confinement_remedy_review_namespace_limits
+   type: bool
+ - name: paintedwolf.confinement_remedy_review_host_policy
+   type: bool
+ - name: paintedwolf.confinement_remedy_upgrade_kernel
+   type: bool
+ - name: paintedwolf.confinement_remedy_allow_descendant_inspection
+   type: bool
  - name: paintedwolf.unhealthy_count
    type: int
  - name: paintedwolf.unhealthy_in_scope_count
@@ -1376,8 +1345,6 @@ host_facts:
    type: list<string>
  - name: paintedwolf.max_pages
    type: string
- - name: paintedwolf.max_path_bytes
-   type: string
  - name: paintedwolf.max_paths
    type: string
  - name: paintedwolf.max_uncompressed_bytes
@@ -1440,18 +1407,8 @@ host_facts:
    type: list<string>
  - name: paintedwolf.cited_handle_ranges
    type: string
- - name: paintedwolf.files_searched
-   type: int
- - name: paintedwolf.largest_subtree
-   type: string
  - name: paintedwolf.offset
    type: string
- - name: paintedwolf.old_string_chars
-   type: string
- - name: paintedwolf.replacement_matches
-   type: int
- - name: paintedwolf.replacement_line
-   type: int
  - name: paintedwolf.opaque_overflow
    type: bool
  - name: paintedwolf.operator
@@ -1583,8 +1540,6 @@ host_facts:
  - name: paintedwolf.rule_scope
    type: string
  - name: paintedwolf.rule_unit_id
-   type: string
- - name: paintedwolf.sample_identifiers
    type: string
  - name: paintedwolf.shape
    type: string
@@ -1774,3 +1729,9 @@ host_facts:
  - name: paintedwolf.direct_work_returns
    type: bool
    observation: True when the coordinator flow table selects a surface admitting product writes once all workers finish and all results settle.
+ - name: paintedwolf.source_nav_policy
+   type: string
+   observation: Winning CT04 source navigation policy name for the current post-invoke tool result, or empty when none applies.
+ - name: paintedwolf.source_nav_summary
+   type: string
+   observation: Screened, UTF-8 byte-bounded (at most 240 bytes) navigation summary for the winning CT04 policy.

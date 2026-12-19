@@ -25,30 +25,34 @@ import (
 )
 
 type Tools struct {
-	Results       *ToolResults
-	DataDir       string
-	Feedback      *policyfeedback.Service
-	Guards        *turnguards.Service
-	History       *history.Service
-	Invocations   invocation.Recorder
-	Naming        *naming.Service
-	Presence      *agentpresence.Tracker
-	Processes     *processcontrol.Service
-	Projects      project.Registry
-	SessionStore  Sessions
-	EvidenceStore Evidence
-	Verification  *sessionverification.Service
-	Visual        visual.Store
-	Workers       workeroutcomes.CycleLedger
-	Workspace     *sessionscope.Service
+	Results            *ToolResults
+	DataDir            string
+	Feedback           *policyfeedback.Service
+	Guards             *turnguards.Service
+	History            *history.Service
+	Invocations        invocation.Recorder
+	InvocationOutcomes *invocation.OutcomeStore
+	Naming             *naming.Service
+	Presence           *agentpresence.Tracker
+	Processes          *processcontrol.Service
+	Projects           project.Registry
+	SessionStore       Sessions
+	EvidenceStore      Evidence
+	Verification       *sessionverification.Service
+	Visual             visual.Store
+	Workers            workeroutcomes.CycleLedger
+	Workspace          *sessionscope.Service
+	OutputViews        promptloop.OutputViewPublisher
 }
 
 func (m *Tools) Build() promptloop.ToolsDeps {
 	deps := promptloop.ToolsDeps{
-		DataDir:       m.DataDir,
-		Invocations:   m.Invocations,
-		VisualStore:   m.Visual,
-		AgentPresence: m.Presence,
+		DataDir:            m.DataDir,
+		Invocations:        m.Invocations,
+		InvocationOutcomes: m.InvocationOutcomes,
+		VisualStore:        m.Visual,
+		AgentPresence:      m.Presence,
+		OutputViews:        m.OutputViews,
 		DesignateProjectCover: func(ctx context.Context, projectID, rootSessionID, artifactID string) error {
 			if m.Visual == nil || m.Projects == nil {
 				return nil
@@ -81,6 +85,11 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 	}
 	if m.SessionStore != nil {
 		deps.CommitProgramObservation = m.EvidenceStore.CommitProgramObservation
+	}
+	if resolver, ok := m.EvidenceStore.(interface {
+		ResolveEvidenceHandleFull(ctx context.Context, sessionID, handle, expectedSHA256 string, expectedBytes int64) bool
+	}); ok {
+		deps.ResolveEvidenceHandleFull = resolver.ResolveEvidenceHandleFull
 	}
 	deps.CommitEvidenceToolResult = func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (string, string, error) {
 		if m == nil || sess == nil {

@@ -7,12 +7,14 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/archlint/hintsites"
 	"github.com/lycaon/lycaon/internal/guidance"
 )
 
 // GuidanceEmission is the inventory of agent-feedback emission sites in
 // production Go. Sites are "file:line", module-relative.
 type GuidanceEmission struct {
+	Banners *hintsites.Inventory
 	// HintCodeRefs maps a registered hint code to string literals naming it
 	// in internal/.
 	HintCodeRefs map[string][]string
@@ -32,13 +34,18 @@ func (c *Corpus) GuidanceEmission() *GuidanceEmission {
 	g := c.Go()
 	cfg := HintConfig(c)
 	return part(c, "guidance emission", func() (*GuidanceEmission, error) {
-		out := &GuidanceEmission{HintCodeRefs: map[string][]string{}}
+		out := &GuidanceEmission{HintCodeRefs: map[string][]string{}, Banners: hintsites.New()}
+		for _, unit := range c.Tree("lycaon/config/packs", ".md") {
+			out.Banners.Template(unit.Rel, []byte(unit.Text()))
+		}
 		for _, f := range g.files {
 			if f.IsTest {
 				continue
 			}
 			site := func(pos token.Pos) string { return fmt.Sprintf("%s:%d", f.Rel, g.Line(pos)) }
-			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+			file := f.Syntax()
+			out.Banners.File(f.Rel, file)
+			ast.Inspect(file, func(n ast.Node) bool {
 				switch node := n.(type) {
 				case *ast.CallExpr:
 					if CalleeName(node) == "QueuePendingText" {

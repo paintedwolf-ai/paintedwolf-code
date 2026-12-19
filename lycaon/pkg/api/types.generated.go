@@ -11666,32 +11666,6 @@ type SubmitEditorDocumentUpdateRequest struct {
 	StateVector []byte `json:"state_vector,omitempty"`
 }
 
-// SummarizeCoverage Indexed coverage and represented material; warming views have unknown totals
-type SummarizeCoverage struct {
-	// warming | ready | failed; omitted for file, pattern, or inline summaries
-	CatalogState string `json:"catalog_state,omitempty"`
-	// Counts describe a completed indexed generation while reconciliation runs
-	CatalogRefreshing bool   `json:"catalog_refreshing,omitempty"`
-	Complete          bool   `json:"complete"`
-	CatalogRevision   uint64 `json:"catalog_revision,omitempty"`
-	// Indexed files for directory views
-	FilesTotal       int `json:"files_total,omitempty"`
-	FilesRepresented int `json:"files_represented,omitempty"`
-	DefinitionsTotal int `json:"definitions_total,omitempty"`
-	AnchorsReturned  int `json:"anchors_returned,omitempty"`
-	// Matching files observed across pattern pages
-	MatchingFilesObserved int `json:"matching_files_observed,omitempty"`
-	// Matching lines observed so far within source read budgets, including prior pattern pages
-	MatchesObserved      int `json:"matches_observed,omitempty"`
-	MatchSamplesReturned int `json:"match_samples_returned,omitempty"`
-	ChildrenTotal        int `json:"children_total,omitempty"`
-	ChildrenReturned     int `json:"children_returned,omitempty"`
-	// Cursor used for this view
-	Cursor string `json:"cursor,omitempty"`
-	// Scope-bound continuation for the next directory or pattern page
-	NextCursor string `json:"next_cursor,omitempty"`
-}
-
 // SyncEditorDocumentRequest
 type SyncEditorDocumentRequest struct {
 	ClientID    string `json:"client_id"`
@@ -11856,12 +11830,14 @@ type ToolDescriptor struct {
 
 // ToolFeedback
 type ToolFeedback struct {
-	Code    string           `json:"code"`
-	Details map[string]any   `json:"details,omitempty"`
-	Subject *FeedbackSubject `json:"subject,omitempty"`
+	Code string `json:"code"`
+	// The host applied the optional post-invocation advisory budget to this occurrence. Keep its details and subject for host use. The model receives only the budgeted text, which may be empty.
+	AdvisoryInlineOnly bool             `json:"advisory_inline_only,omitempty"`
+	Details            map[string]any   `json:"details,omitempty"`
+	Subject            *FeedbackSubject `json:"subject,omitempty"`
 }
 
-// ToolProcessHandle A background handle the tool returned instead of an exit: a command job, or a read-only call that outlived its foreground wait and keeps running. The calling agent polls a command with command_output and a held call with held_result, and can sleep on either with wait(conditions=[{"kind":"process_done"}]); Den binds its chicklet to the session process mirror through the handle.
+// ToolProcessHandle A command job or read-only call that outlived its foreground wait. The caller uses the job.output record view of recall with handle and cursor for a command, or held.call with handle for a held call. Both support the process_done condition of wait. Den uses the handle to connect the tool card to the session process mirror.
 type ToolProcessHandle struct {
 	// Live background handle, a command job or a held call, to poll, wait on, or stop.
 	Handle string `json:"handle"`

@@ -6,11 +6,15 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -652,6 +656,108 @@ func TestPostLoadCommandModeAdmission(t *testing.T) {
 		if got := toolvocabtest.EvaluateClaimBlock(roCtx, toolvocabtest.ClaimBlock{Label: "unloaded-command-span", Subject: toolvocabtest.SubjectSelfNow(), Text: unloaded}); len(got) == 0 {
 			t.Fatalf("expected command span %q without an earlier loader in its block to fail", unloaded)
 		}
+	}
+}
+
+func TestPostLoadMutatingCommandAdmissionAndControls(t *testing.T) {
+	eff, err := extpacks.CatalogForConsumers()
+	testutil.FailErr(t, "catalog", err)
+	stockSchemas, _, err := extpacks.LoadEffectiveToolSchemas(eff)
+	testutil.FailErr(t, "schemas", err)
+	prunable, err := toolvocabtest.DiscoverPrunableSchemaIndex(t.Context(), eff)
+	testutil.FailErr(t, "prunable", err)
+	vocab, err := toolvocabtest.NewBacktickVocab(eff)
+	testutil.FailErr(t, "vocab", err)
+	sandboxCfg, err := sandbox.LoadConfig()
+	testutil.FailErr(t, "sandbox config", err)
+
+	mutEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
+	testutil.FailErr(t, "mut effects", err)
+	roEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	testutil.FailErr(t, "ro effects", err)
+	reqMeta, _ := stockSchemas.ToolMeta("request_tools")
+	cmdMeta, _ := stockSchemas.ToolMeta("command")
+	postSchemas := map[string]map[string]any{"command": cmdMeta.ArgsSchema}
+
+	buildCtx := func(id string, effs toolcontract.CommandEffects, deny []string, requestable []string) toolvocabtest.ClaimEvaluationContext {
+		t.Helper()
+		profs := []sandbox.ToolProfile{{
+			ID:             id,
+			Tools:          map[string]bool{"request_tools": true, "command": len(requestable) > 0},
+			CommandEffects: effs,
+			DenyTools:      deny,
+		}}
+		cat, err := toolvocab.NewCatalog(stockSchemas, profs, toolvocab.Provenance{})
+		testutil.FailErr(t, "catalog", err)
+		plan := toolsurface.Compile([]string{"request_tools"}, requestable)
+		reader, err := prompts.NewReader(prompts.HostFacts{
+			Profiles: profs, Schemas: stockSchemas, RootCount: 1, HasGit: true,
+		}, prompts.TurnProjection{ProfileID: id, Plan: plan, Offered: plan.ImmediateNames()})
+		testutil.FailErr(t, "reader", err)
+		opts := []toolvocabtest.AuthorityOption{}
+		if len(requestable) > 0 {
+			exec := toolexecution.NewExecutor(
+				toolprofiles.NewProfilePolicyEngine(sandbox.NewBoundary(sandboxCfg, profs)),
+				tools.NewDefaultRegistry(),
+				id,
+			)
+			exec.Metadata.SetToolSchemas(stockSchemas)
+			progTable, err := exec.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: id, ProjectRootCount: 1})
+			testutil.FailErr(t, "program table "+id, err)
+			opts = append(opts, toolvocabtest.WithPostLoadAuthority(postSchemas, progTable))
+		}
+		return toolvocabtest.ClaimEvaluationContext{
+			Catalog: cat, Prunable: prunable, Vocab: vocab,
+			Self: toolvocabtest.AuthorityFromReaderAndMetas(
+				reader, nil, []tools.ToolMeta{{Name: "request_tools", ArgsSchema: reqMeta.ArgsSchema}}, opts...,
+			),
+			SessionMode: api.SessionModeAgent, Posture: api.SessionPostureBuild,
+		}
+	}
+
+	mutCtx := buildCtx("postload_mut", mutEffects, nil, []string{"command"})
+	ordered := "After loading `command` with `request_tools(need=\"command\")`, edit files with `patch -p1 < diff.patch` or `sed -i 's/OLD/NEW/' FILE`."
+	if got := toolvocabtest.EvaluateClaimBlock(mutCtx, toolvocabtest.ClaimBlock{Label: "ordered-mut", Subject: toolvocabtest.SubjectSelfNow(), Text: ordered}); len(got) > 0 {
+		t.Fatalf("expected explicit load-before-use mutating command to pass, got %+v", got)
+	}
+	for name, bad := range map[string]string{
+		"absent-loader":   "Edit files with `patch -p1 < diff.patch` or `sed -i 's/OLD/NEW/' FILE`.",
+		"reversed-loader": "Edit files with `sed -i 's/OLD/NEW/' FILE`, then call `request_tools(need=\"command\")`.",
+		"separate-block":  "Call `request_tools(need=\"command\")`.\n\nEdit files with `sed -i 's/OLD/NEW/' FILE`.",
+	} {
+		if got := toolvocabtest.EvaluateClaimBlock(mutCtx, toolvocabtest.ClaimBlock{Label: name, Subject: toolvocabtest.SubjectSelfNow(), Text: bad}); len(got) == 0 {
+			t.Fatalf("expected %s to fail", name)
+		}
+	}
+
+	noAuthCtx := buildCtx("postload_noauth", mutEffects, nil, nil)
+	if got := toolvocabtest.EvaluateClaimBlock(noAuthCtx, toolvocabtest.ClaimBlock{Label: "missing-authority", Subject: toolvocabtest.SubjectSelfNow(), Text: ordered}); len(got) == 0 {
+		t.Fatalf("expected missing command request authority to fail")
+	}
+
+	roCtx := buildCtx("postload_ro_mut", roEffects, nil, []string{"command"})
+	if got := toolvocabtest.EvaluateClaimBlock(roCtx, toolvocabtest.ClaimBlock{Label: "mutation-denied", Subject: toolvocabtest.SubjectSelfNow(), Text: ordered}); len(got) == 0 {
+		t.Fatalf("expected read-only deferred command to reject mutating spans")
+	}
+
+	denyPatchCtx := buildCtx("postload_deny_patch", mutEffects, []string{"patch"}, []string{"command"})
+	denyReach := denyPatchCtx.Self.Reader.Reachable()
+	if toolcontract.CommandLanguageReachable("patch", denyReach) {
+		t.Fatalf("expected Reader.Reachable to exclude denied patch")
+	}
+	if !toolcontract.CommandLanguageReachable("sed", denyReach) {
+		t.Fatalf("expected Reader.Reachable to retain sed when only patch is denied")
+	}
+	postReq := toolreach.Offered([]string{toolreach.ProgramTool}).WithProgramTable(denyPatchCtx.Self.PostLoadPrograms)
+	if postReq.Program("patch") || !postReq.Program("sed") {
+		t.Fatalf("expected derived ProgramTable to exclude patch and retain sed")
+	}
+	if got := toolvocabtest.EvaluateClaimBlock(denyPatchCtx, toolvocabtest.ClaimBlock{Label: "patch-denied", Subject: toolvocabtest.SubjectSelfNow(), Text: ordered}); len(got) == 0 {
+		t.Fatalf("expected DenyTools:[patch] to reject patch span even after load")
+	}
+	sedOnly := "After loading `command` with `request_tools(need=\"command\")`, edit files with `sed -i 's/OLD/NEW/' FILE`."
+	if got := toolvocabtest.EvaluateClaimBlock(denyPatchCtx, toolvocabtest.ClaimBlock{Label: "sed-allowed-when-patch-denied", Subject: toolvocabtest.SubjectSelfNow(), Text: sedOnly}); len(got) > 0 {
+		t.Fatalf("expected sed -i to pass when only patch is denied, got %+v", got)
 	}
 }
 

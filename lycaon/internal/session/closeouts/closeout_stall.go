@@ -38,6 +38,8 @@ func (c *Service) noteGroundingReject(rootID, code, offenderKey string, draft gu
 	}
 	if draft.Synthesis != "" {
 		entry.Retain(draft)
+	} else {
+		entry.Draft = entry.Draft.WithRepairTargets(nil)
 	}
 	// The next draft answers this refusal, so only a presentation refusal unpins.
 	entry.BodyRepair = guidance.PresentationObservation(code) != ""

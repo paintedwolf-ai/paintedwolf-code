@@ -2,8 +2,7 @@
 """Write training rows for the candidate shapes the Go dumps do not cover.
 
 The head learns "Task / Candidate" pairs, so every shape a site emits must be
-in the training set. `decide-rerank eval --dump` covers file heads (structure),
-symbols (definitions, repomap tags, windows) from real site calls. This script
+in the training set. `decide-rerank eval --dump` covers project search candidates. This script
 writes the remaining shapes in the same dump format, with the exact candidate
 text each site builds:
 
