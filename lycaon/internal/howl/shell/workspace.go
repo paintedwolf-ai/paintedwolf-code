@@ -50,8 +50,9 @@ type session struct {
 	unresolved int64
 	retired    map[string]bool
 	result     Result
-	module     *graphsql.Module
-	release    func()
+	module        *graphsql.Module
+	deadlineAfter sqlconn.After
+	release       func()
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {
