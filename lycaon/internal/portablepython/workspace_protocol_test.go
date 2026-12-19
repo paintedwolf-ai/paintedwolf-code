@@ -97,19 +97,23 @@ func TestWorkspaceSessionAcceptsOnlyAFrozenView(t *testing.T) {
 	_, p := newDeviceProbe(t)
 	valid := func(context.Context) error { return nil }
 	view := func(edit func(*Databases)) Databases {
-		d := Databases{Namespace: "db", Order: []string{"src.db"}, Roots: map[string]string{"src.db": "private"}, Broker: p, Budget: p, Validate: valid}
+		d := Databases{Namespace: "db", Order: []string{"src.db"}, Roots: map[string]string{"src.db": "private"}, Broker: p, Budget: p, Validate: valid, Refusal: testRefusal}
 		edit(&d)
 		return d
 	}
 	for name, d := range map[string]Databases{
 		"namespace": view(func(d *Databases) { d.Namespace = "a/b" }),
 		"validator": view(func(d *Databases) { d.Validate = nil }),
+		"refusal":   view(func(d *Databases) { d.Refusal = nil }),
 		"empty":     view(func(d *Databases) { d.Order = nil }),
 		"unmapped":  view(func(d *Databases) { d.Order = []string{"src.db", "other.db"} }),
 		"suffix":    view(func(d *Databases) { d.Order, d.Roots = []string{"src.txt"}, map[string]string{"src.txt": "private"} }),
 		"separator": view(func(d *Databases) { d.Order, d.Roots = []string{"a/src.db"}, map[string]string{"a/src.db": "private"} }),
 		"duplicate": view(func(d *Databases) {
 			d.Order, d.Roots = []string{"src.db", "src.db"}, map[string]string{"src.db": "private", "x.db": "x"}
+		}),
+		"folded duplicate": view(func(d *Databases) {
+			d.Order, d.Roots = []string{"src.db", "SRC.db"}, map[string]string{"src.db": "private", "SRC.db": "x"}
 		}),
 		"invalid": view(func(d *Databases) { d.Validate = func(context.Context) error { return errors.New("revoked") } }),
 	} {
@@ -125,7 +129,7 @@ func TestWorkspaceSessionAcceptsOnlyAFrozenView(t *testing.T) {
 	}
 	defer s.cancel()
 	d.Roots["src.db"] = "replaced"
-	if s.access.Roots["src.db"] != "private" || s.access.operand("@db/src.db") != "private" || s.access.operand("$db/src.db") != "private" {
+	if s.access.Roots["src.db"] != "private" || s.access.operand("@db/src.db") != "private" || s.access.operand("$db/SRC.db") != "private" {
 		t.Fatal("caller retained a handle on the frozen view")
 	}
 	for _, public := range []string{"", "@", "db/src.db", "@other/src.db", "@db/missing.db"} {
@@ -240,3 +244,6 @@ func TestWorkspaceExchangeBounds(t *testing.T) {
 		t.Fatalf("connect = %+v usage %+v", got, s.usage)
 	}
 }
+
+// testRefusal stands in for the host's database stop token.
+func testRefusal(err error) string { return "TEST_REFUSED: " + string(shell.Kind(err)) }

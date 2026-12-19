@@ -14,8 +14,10 @@ import (
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pongoplain"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
@@ -33,6 +35,9 @@ type CartesianSummary struct {
 	// which counts the cells teaching each distinct program.
 	PythonCells    int
 	PythonPrograms map[PythonProgram]int
+	// TemporaryStorageClaims counts the cells rendering each distinct
+	// temporary-storage claim.
+	TemporaryStorageClaims map[TemporaryStorageClaim]int
 	// Accumulated across parallel sweeps; merged by mergeAccumulated.
 	Violations                     []string
 	PythonRoutingViolations        []string
@@ -78,6 +83,9 @@ func (sum *CartesianSummary) mergeAccumulated(part *CartesianSummary) {
 	sum.DatabaseCells += part.DatabaseCells
 	sum.DatabaseReuses += part.DatabaseReuses
 	sum.addPython(databasePython{part.PythonCells, part.PythonPrograms})
+	for claim, n := range part.TemporaryStorageClaims {
+		sum.addTemporaryStorageClaim(claim, n)
+	}
 	sum.ToolDescriptionCount += part.ToolDescriptionCount
 	sum.OARRuleEvalCount += part.OARRuleEvalCount
 }
@@ -471,6 +479,10 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		"step.when paintedwolf.command_operation_reachable requires ObserveCommandOperationReach() to verify command is Callable/Loadable with >=1 admitted program form, which structurally implies Sequence(command) == true")
 	tracker.ExpectZeroRuleBranch(isolation.CodeTerminalOperationRefused, "steps[0].reach", hoststate.ExpectedZeroFalse,
 		"command_external_reachable requires ProgramMode(external, dispatch), which requires command to be Callable or Loadable; the bare command step has no arguments that Sequence can reject")
+	tracker.ExpectZeroRuleBranch(projectpaths.DatabaseOperandProtectedCode, "steps[1].reach", hoststate.ExpectedZeroFalse,
+		"step.when paintedwolf.database_python requires gc.Reach.AcceptsField(\"python\", \"module\") in BlockPlane, which structurally implies Sequence(python, module=portablepython.help) == true")
+	tracker.ExpectZeroRuleBranch(string(pythonruntime.StopDatabaseProtected), "steps[0].reach", hoststate.ExpectedZeroFalse,
+		"step.when paintedwolf.database_python requires gc.Reach.AcceptsField(\"python\", \"module\") in BlockPlane, which structurally implies Sequence(python, module=portablepython.help) == true")
 }
 
 type namedWorkerResolver struct {

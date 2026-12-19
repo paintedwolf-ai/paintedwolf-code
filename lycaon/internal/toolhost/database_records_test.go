@@ -30,3 +30,19 @@ func TestRecordsFilterRequiredFacts(t *testing.T) {
 		t.Fatal("no relation requires a value")
 	}
 }
+
+func TestRecordsStopRecoveryTargetsAndPostCommitSafety(t *testing.T) {
+	if !shell.RecordsReadOnly.RecoverySafeAfterCommit() || !shell.RecordsFilterRequired.RecoverySafeAfterCommit() {
+		t.Fatal("record stops must be recovery-safe after earlier commits")
+	}
+	if shell.ReadOnly.RecoverySafeAfterCommit() || shell.UnknownObject.RecoverySafeAfterCommit() {
+		t.Fatal("control failed: non-record stops must not be recovery-safe after earlier commits")
+	}
+	if rel, ok := shell.RecoveryTarget(shell.RecordsReadOnly, nil); !ok || rel != "" {
+		t.Fatalf("RecordsReadOnly RecoveryTarget = (%q, %v), want (\"\", true)", rel, ok)
+	}
+	err := &shell.StatementError{Index: 1, Err: &recordrelations.FilterRequiredError{Relation: "observation_lines", Column: "handle_id"}}
+	if rel, ok := shell.RecoveryTarget(shell.RecordsFilterRequired, err); !ok || rel != "observation_lines" {
+		t.Fatalf("RecordsFilterRequired RecoveryTarget = (%q, %v), want (\"observation_lines\", true)", rel, ok)
+	}
+}

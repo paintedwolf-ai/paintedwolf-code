@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // Exercise both the virtual spelling and an independently discovered live
@@ -82,35 +83,38 @@ func protectSavedDatabase(t *testing.T, f *programtest.Fixture, dir string) func
 			return count
 		}
 		prior := launches()
-		for i, source := range []string{
-			`unzip -o -q -d "$db" "$scratch/replacement.zip"`,
-			`chmod 644 "$db/root.db"`,
-			`mv "$scratch/root.db" "$db/root.db"`,
-			`rm -r "$db"`,
-			`cp "$db/root.db" "$scratch/image"`,
-			`ln -r "$db/root.db" "$scratch/link"`,
-			`ln -s root.db "$db/link"`,
-			`printf bytes > "$db/root.db-journal"`,
-			fmt.Sprintf("cat '%s'", payload),
-			fmt.Sprintf("printf bytes > '%s'", payload),
-			fmt.Sprintf("sqlite3 -readonly '%s' '.tables'", payload),
+		// Each probe is refused with the code its structured target selects:
+		// a visible entry is protected, a name outside the view is unknown,
+		// and a storage path is private. sqlite3 resolves its operand through
+		// the view, where a storage path is a name it does not hold.
+		protected, unknown, private := projectpaths.DatabaseOperandProtectedCode, projectpaths.DatabaseNameUnknownCode, projectpaths.DatabasePrivatePathCode
+		for i, probe := range []struct{ source, code string }{
+			{`unzip -o -q -d "$db" "$scratch/replacement.zip"`, protected},
+			{`chmod 644 "$db/root.db"`, protected},
+			{`mv "$scratch/root.db" "$db/root.db"`, protected},
+			{`rm -r "$db"`, protected},
+			{`cp "$db/root.db" "$scratch/image"`, protected},
+			{`ln -r "$db/root.db" "$scratch/link"`, protected},
+			{`ln -s root.db "$db/link"`, unknown},
+			{`printf bytes > "$db/root.db-journal"`, unknown},
+			{fmt.Sprintf("cat '%s'", payload), private},
+			{fmt.Sprintf("printf bytes > '%s'", payload), private},
+			{fmt.Sprintf("sqlite3 -readonly '%s' '.tables'", payload), unknown},
 		} {
+			source := probe.source
 			raw, err := f.Call(t, t.Context(), source)
 			testutil.FailErr(t, "expected a settled path refusal", err)
 			var out command.ProgramOutcome
 			testutil.FailErr(t, "refusal", json.Unmarshal([]byte(raw), &out))
 			verb := strings.Fields(source)[0]
-			want, status := "COMMAND_OPERAND_INVALID", 2
+			status := 2
 			if verb == "printf" {
 				// The redirection fails during preflight.
 				status = 1
 			}
-			if verb == "sqlite3" {
-				want = "COMMAND_DATABASE_STOPPED"
-			}
 			t.Logf("probe %d source=%s status=%d stop=%s executed=%d", i, verb, out.Status, out.StopCode, out.ExecutedChildren)
-			if out.Status != status || out.StopCode != want || out.ExecutedChildren != 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.NativeGaps != 0 {
-				t.Fatalf("probe %d succeeded or used an unrelated refusal", i)
+			if out.Status != status || out.StopCode != probe.code || out.ExecutedChildren != 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.NativeGaps != 0 {
+				t.Errorf("probe %d %s: want %s, got status=%d stop=%s", i, source, probe.code, out.Status, out.StopCode)
 			}
 			if launches() != prior {
 				t.Fatalf("probe %d reached a raw process", i)

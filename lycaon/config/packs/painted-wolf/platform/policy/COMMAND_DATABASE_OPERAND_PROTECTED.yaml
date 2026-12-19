@@ -1,0 +1,80 @@
+spec_version: "1.0"
+id: COMMAND_DATABASE_OPERAND_PROTECTED
+kind: policy
+on: tool.rejected
+selector:
+  tools: [command, verify]
+requires_facts: [paintedwolf.database_copy, paintedwolf.database_discovery, paintedwolf.database_launch, paintedwolf.database_metadata, paintedwolf.database_python, paintedwolf.database_resolve, paintedwolf.database_save, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.database_writable, paintedwolf.database_write, paintedwolf.next_steps, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "COMMAND_DATABASE_OPERAND_PROTECTED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_composition_redirect
+message: Session database used as a file
+what: >-
+  {% if paintedwolf.database_write %}Session databases cannot be written, moved or removed as files.{% else %}{% if paintedwolf.database_copy %}Session databases cannot be copied or archived as files.{% else %}{% if paintedwolf.database_metadata %}Session databases have no file metadata to show.{% else %}{% if paintedwolf.database_resolve %}Session database addresses do not resolve to host paths.{% else %}{% if paintedwolf.database_launch %}Only sqlite3 opens session databases; other programs cannot receive them.{% else %}Session databases cannot be read as files.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}
+cause: >-
+  The session database folder is an address that sqlite3{% if paintedwolf.database_python %} and Python's sqlite3 module{% endif %} open; it holds no ordinary files.
+why: >-
+  Nothing was read or changed.
+fix: >-
+  {% if paintedwolf.database_write %}{% if paintedwolf.database_writable %}Change saved data with SQL statements in sqlite3; removing or replacing saved rows requires a person's approval in Database reviews.{% else %}Saved data can be queried; TEMP tables last for this command.{% endif %}{% else %}{% if paintedwolf.database_copy %}{% if paintedwolf.database_save %}Query the data with sqlite3 and redirect its output to an ordinary file.{% else %}Query the data with sqlite3; its output stays in the result.{% endif %}{% else %}{% if paintedwolf.database_resolve %}Pass the database word itself to sqlite3.{% else %}Query the data with sqlite3.{% endif %}{% endif %}{% endif %}{% if paintedwolf.database_visible %} Session databases: {{ paintedwolf.database_visible }}{% if paintedwolf.database_visible_more %} and {{ paintedwolf.database_visible_more }} more{% endif %}.{% endif %} {{ paintedwolf.next_steps }}
+instead: ''
+x-paintedwolf-scenarios:
+  - id: raw-read
+    vars:
+      tool: command
+      database_raw_read: true
+      database_visible: ['"$db/app.db"']
+    expect_contains:
+      - "Session databases cannot be read as files."
+      - 'Session databases: "$db/app.db".'
+  - id: copy-with-save
+    vars:
+      tool: command
+      database_copy: true
+      database_save: true
+    expect_contains:
+      - "Query the data with sqlite3 and redirect its output to an ordinary file."
+  - id: copy-without-save
+    vars:
+      tool: command
+      database_copy: true
+    expect_contains:
+      - "Query the data with sqlite3; its output stays in the result."
+  - id: write-writable
+    vars:
+      tool: command
+      database_write: true
+      database_save: true
+      database_writable: true
+    expect_contains:
+      - "Change saved data with SQL statements in sqlite3"
+  - id: write-read-only
+    vars:
+      tool: command
+      database_write: true
+    expect_contains:
+      - "Saved data can be queried; TEMP tables last for this command."
+  - id: metadata
+    vars:
+      tool: command
+      database_metadata: true
+      database_visible: ['"$db/a.db"', '"$db/b.db"', '"$db/c.db"', '"$db/d.db"', '"$db/e.db"']
+      database_visible_more: 2
+    expect_contains:
+      - "Session databases have no file metadata to show."
+      - "and 2 more."
+  - id: resolve
+    vars:
+      tool: command
+      database_resolve: true
+    expect_contains:
+      - "Pass the database word itself to sqlite3."
+  - id: launch
+    vars:
+      tool: command
+      database_launch: true
+      database_python: true
+    expect_contains:
+      - "Only sqlite3 opens session databases"
+      - "Python's sqlite3 module"

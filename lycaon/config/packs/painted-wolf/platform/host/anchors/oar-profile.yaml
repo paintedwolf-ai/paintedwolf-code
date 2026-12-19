@@ -561,19 +561,41 @@ host_facts:
    type: (string) -> int
  - name: paintedwolf.tool_arg_bool
    type: (string) -> bool
+ - name: paintedwolf.database_admission
+   type: bool
+ - name: paintedwolf.database_attach
+   type: bool
  - name: paintedwolf.database_commits
    type: int
+ - name: paintedwolf.database_copy
+   type: bool
+ - name: paintedwolf.database_denied
+   type: bool
  - name: paintedwolf.database_discovery
    type: string
+ - name: paintedwolf.database_execution
+   type: bool
  - name: paintedwolf.database_generation
    type: int
+ - name: paintedwolf.database_interrupted
+   type: bool
  - name: paintedwolf.database_invalid
    type: bool
  - name: paintedwolf.database_kind
    type: string
+ - name: paintedwolf.database_launch
+   type: bool
  - name: paintedwolf.database_limit
    type: bool
+ - name: paintedwolf.database_metadata
+   type: bool
+ - name: paintedwolf.database_namespace
+   type: string
  - name: paintedwolf.database_partial
+   type: bool
+ - name: paintedwolf.database_python
+   type: bool
+ - name: paintedwolf.database_raw_read
    type: bool
  - name: paintedwolf.database_readonly
    type: bool
@@ -585,7 +607,15 @@ host_facts:
    type: string
  - name: paintedwolf.database_replay
    type: bool
+ - name: paintedwolf.database_resolve
+   type: bool
  - name: paintedwolf.database_review
+   type: bool
+ - name: paintedwolf.database_roots
+   type: list<string>
+ - name: paintedwolf.database_roots_more
+   type: int
+ - name: paintedwolf.database_save
    type: bool
  - name: paintedwolf.database_stale
    type: bool
@@ -595,6 +625,14 @@ host_facts:
    type: bool
  - name: paintedwolf.database_unresolved_calls
    type: int
+ - name: paintedwolf.database_visible
+   type: list<string>
+ - name: paintedwolf.database_visible_more
+   type: int
+ - name: paintedwolf.database_writable
+   type: bool
+ - name: paintedwolf.database_write
+   type: bool
  - name: paintedwolf.records_example
    type: string
  - name: paintedwolf.records_required

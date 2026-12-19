@@ -9,10 +9,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
 
@@ -65,22 +67,31 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					rejection := toolhost.DatabaseStop(variant.kind, &shell.StatementError{Index: index, Err: cause}, result)
 					rejection.Data["database_discovery"] = "@db/hidden-label.db"
 					rejection.Data["database_relation"] = "hidden_table"
-					// A record read that lacked a value is discoverable after commits too:
-					// the next step only reads.
-					discoverable := !committed || variant.kind == shell.RecordsFilterRequired
-					if discoverable && (variant.command != "" || variant.kind == shell.RecordsFilterRequired) {
-						rejection.DatabaseDiscovery = func(context.Context, string, string) (string, string) {
+					rejection.Data["database_roots"] = []string{"@db/hidden-label.db"}
+					rejection.Data["database_roots_more"] = 3
+					discoverable := !committed || variant.kind.RecoverySafeAfterCommit()
+					if discoverable && (variant.command != "" || len(variant.roots) > 0 || variant.fallback) {
+						rejection.DatabaseRecovery = func(context.Context, string, string) (toolrejection.DatabaseRecovery, bool) {
 							if variant.revoked {
-								return "", ""
+								return toolrejection.DatabaseRecovery{}, false
 							}
-							return "@db/visible.db", variant.relation
+							rec := toolrejection.DatabaseRecovery{Discovery: visibleDatabase, Relation: variant.relation}
+							if variant.fallback {
+								rec.Relation = ""
+							}
+							if len(variant.roots) > 0 {
+								rec.Roots = append([]string(nil), variant.roots...)
+								rec.RootsMore = variant.rootsMore
+								rec.Save = true
+							}
+							return rec, true
 						}
 					}
 					args := map[string]any{"command": `sqlite3 "$db/hidden-label.db" 'select secret_row from hidden_table'`}
 					obs := h.ObserveRejectedTool(ctx, cell, tool, args, rejection)
 					label := fmt.Sprintf("database/%s/%+v/%v/%s", tool, variant, committed, cell.Label)
 					want := 0
-					if discoverable && !variant.revoked && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", "@db/visible.db", variant.command) {
+					if discoverable && !variant.revoked && !variant.fallback && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", visibleDatabase, variant.command) {
 						want = 1
 						if cell.Reach.Status("command") == toolreach.Loadable {
 							want++
@@ -89,8 +100,16 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != rejection.Code || len(obs.NextCalls) != want || obs.Historical == "" {
 						return fmt.Errorf("%s: incomplete or actionable protected refusal %+v", label, obs)
 					}
-					if want == 0 && strings.Contains(obs.Body, "visible.db") {
+					if want == 0 && len(variant.roots) == 0 && strings.Contains(obs.Body, "visible.db") {
 						return fmt.Errorf("%s: unreached operand exposed", label)
+					}
+					if variant.fallback && variant.command != "" && strings.Contains(obs.Body, variant.command) {
+						return fmt.Errorf("%s: fallback root exposed example query", label)
+					}
+					if len(variant.roots) > 0 && !variant.revoked && discoverable && (cell.Reach.AcceptsField("command", "command") || cell.Reach.AcceptsField("python", "module")) {
+						if !strings.Contains(obs.Body, variant.roots[0]) || (variant.rootsMore > 0 && !strings.Contains(obs.Body, fmt.Sprintf("and %d more", variant.rootsMore))) {
+							return fmt.Errorf("%s: missing capped writable roots in refusal", label)
+						}
 					}
 					if want == 2 {
 						load := obs.NextCalls[0]
@@ -114,7 +133,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 			}
 		}
 	}
-	return nil
+	return runDatabaseRedirects(ctx, s, h, cells, sum)
 }
 
 type databaseStopCase struct {
@@ -123,6 +142,12 @@ type databaseStopCase struct {
 	revoked, partial  bool
 	// required is the value a record read lacked.
 	required string
+	// fallback simulates a recovery projection that fell back to another root
+	// (Discovery set, Relation cleared).
+	fallback bool
+	// roots and rootsMore simulate writable root projections for RecordsReadOnly.
+	roots     []string
+	rootsMore int
 }
 
 func databaseStops() ([]databaseStopCase, error) {
@@ -132,9 +157,22 @@ func databaseStops() ([]databaseStopCase, error) {
 		{kind: shell.UnknownObject, relation: "calls", command: ".schema calls", revoked: true},
 		{kind: shell.UnknownObject, partial: true},
 	}
-	for _, kind := range []shell.ErrorKind{shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.Missing, shell.Stale, shell.Uncertain, shell.ReviewDenied, shell.Recovery, shell.AlreadyPublished, shell.Admission, shell.Execution, shell.Interrupted, shell.BudgetExceeded, shell.RecordsReadOnly} {
+	for _, kind := range []shell.ErrorKind{shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownName, shell.AttachRefused, shell.Missing, shell.Stale, shell.Uncertain, shell.ReviewDenied, shell.Recovery, shell.AlreadyPublished, shell.Admission, shell.Execution, shell.Interrupted, shell.BudgetExceeded, shell.RecordsReadOnly} {
 		cases = append(cases, databaseStopCase{kind: kind})
 	}
+	capped := make([]string, toolrejection.DatabaseVisibleCap)
+	for i := range capped {
+		if i == 0 {
+			capped[i] = visibleDatabase
+		} else {
+			capped[i] = workspace.QuotedOperand("db", fmt.Sprintf("visible-%d.db", i))
+		}
+	}
+	cases = append(cases,
+		databaseStopCase{kind: shell.RecordsReadOnly, roots: []string{visibleDatabase}},
+		databaseStopCase{kind: shell.RecordsReadOnly, roots: capped, rootsMore: 2},
+		databaseStopCase{kind: shell.RecordsReadOnly, roots: []string{visibleDatabase}, revoked: true},
+	)
 	records, err := recordsStops()
 	return append(cases, records...), err
 }
@@ -167,14 +205,22 @@ func recordsStops() ([]databaseStopCase, error) {
 	}
 	revoked := *required
 	revoked.revoked = true
-	return []databaseStopCase{*required, revoked, *argument}, nil
+	fallback := *required
+	fallback.fallback = true
+	return []databaseStopCase{*required, revoked, fallback, *argument}, nil
 }
 
 // Reparse the actual delivered command. Quoting may change, but the recipient
 // must see exactly one read-only invocation with literal words and no redirects.
+// visibleDatabase is the database word the standing prompt teaches, from its
+// single owner.
+var visibleDatabase = workspace.QuotedOperand("db", "visible.db")
+
+// databaseDiscovery reports whether raw is one read-only inspection of the
+// visible database, spelled with the standing prompt's operand.
 func databaseDiscovery(ctx context.Context, raw any, tail string) bool {
 	text, ok := raw.(string)
-	if !ok {
+	if !ok || text != "sqlite3 -readonly "+visibleDatabase+" "+toolreach.QuoteProgram([]string{tail}) {
 		return false
 	}
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
@@ -200,14 +246,5 @@ func databaseDiscovery(ctx context.Context, raw any, tail string) bool {
 	}
 	statement := snapshot.Plan.Statements[0]
 	call, ok := statement.Command.(commandsurface.SimpleCommand)
-	want := []string{"sqlite3", "-readonly", "@db/visible.db", tail}
-	if !ok || len(call.Assignments) != 0 || statement.Negated || statement.Background || len(statement.Redirects) != 0 || len(call.Words) != len(want) {
-		return false
-	}
-	for i, word := range call.Words {
-		if value, ok := commandsurface.StaticWordText(word); !ok || value != want[i] {
-			return false
-		}
-	}
-	return true
+	return ok && len(call.Assignments) == 0 && !statement.Negated && !statement.Background && len(statement.Redirects) == 0 && len(call.Words) == 4
 }

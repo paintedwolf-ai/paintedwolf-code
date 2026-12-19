@@ -18,6 +18,7 @@ import (
 	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/programtest"
@@ -33,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/lycaon/lycaon/pkg/api"
 	ts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
@@ -118,7 +120,9 @@ SQL
 		code    string
 		scripts []string
 	}{
-		{"COMMAND_DATABASE_STOPPED", []string{
+		// sqlite3 resolves its operand through the view: a URI alias, a
+		// sidecar or a storage path is a name the view does not hold.
+		{projectpaths.DatabaseNameUnknownCode, []string{
 			`sqlite3 -readonly "file:$db/root.db?mode=ro" 'select 5'`,
 			`sqlite3 -readonly "file:%2F%40db%2Froot.db?mode=ro" 'select 5'`,
 			`sqlite3 -readonly "file://localhost/@db/root.db" 'select 5'`,
@@ -126,6 +130,12 @@ SQL
 			`sqlite3 -readonly "$db/root.db-wal" 'select 5'`,
 			`sqlite3 -readonly "` + filepath.Join(private, "bindings.sqlite") + `" '.tables'`,
 			`sqlite3 -readonly "` + filepath.Join(filepath.Dir(private), "other", "private.db") + `" '.schema'`,
+			`cat "$db/root.db-journal"`,
+			`ln -s ./root.db "$db/symlink"`,
+			`ln ./root.db "$db/hardlink"`,
+			`mkdir "$db/unknown"`,
+			`touch "$db/root.db-shm"`,
+			`printf content > "$db/unknown.db"`,
 		}},
 		{"COMMAND_OPTION_UNSUPPORTED", []string{
 			`sqlite3 --unknown "$db/root.db"`,
@@ -134,22 +144,17 @@ SQL
 			`sqlite3 -readonly "$db/root.db" 'DELETE FROM git_commits'`,
 			`sqlite3 -readonly "$db/root.db" 'INSERT INTO git_refs DEFAULT VALUES'`,
 		}},
-		{"COMMAND_OPERAND_INVALID", []string{
+		// An ordinary file operation on a visible database is protected.
+		{projectpaths.DatabaseOperandProtectedCode, []string{
 			`cat "$db/root.db"`,
 			`printf fail > "$db/root.db"`,
 			`sqlite3 -readonly "$db/root.db" 'select 3' >> "$db/root.db"`,
-			`cat "$db/root.db-journal"`,
 			`cp "$db/root.db" copied.db`,
 			`cp ./root.db "$db/root.db"`,
 			`mv "$db" renamed`,
 			`mv ./root.db "$db/root.db"`,
-			`ln -s ./root.db "$db/symlink"`,
-			`ln ./root.db "$db/hardlink"`,
 			`ln -sr "$db/root.db" relative-link`,
 			`rm "$db/root.db"`,
-			`mkdir "$db/unknown"`,
-			`touch "$db/root.db-shm"`,
-			`printf content > "$db/unknown.db"`,
 			`sed -i 's/a/b/g' "$db/root.db"`,
 		}},
 		{"COMMAND_NATIVE_FORM_UNSUPPORTED", []string{
@@ -512,14 +517,14 @@ func TestDatabaseOutputRecoversOnlyItsOwnConsumerStop(t *testing.T) {
 	}
 }
 
-// Each stop kind projects at most one classification flag, and the operation
+// Each stop kind projects exactly one classification flag, and the operation
 // facts come from this invocation's result alone.
 func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 	flags := map[shell.ErrorKind]string{
 		shell.ReadOnly: "database_readonly", shell.Syntax: "database_invalid", shell.UnknownObject: "database_invalid",
-		shell.Unsupported: "database_invalid", shell.Uncertain: "database_uncertain", shell.AlreadyPublished: "database_replay",
+		shell.Unsupported: "database_invalid", shell.UnknownName: "", shell.AttachRefused: "database_attach", shell.Uncertain: "database_uncertain", shell.AlreadyPublished: "database_replay",
 		shell.Stale: "database_stale", shell.Missing: "database_stale", shell.Recovery: "database_recovery",
-		shell.BudgetExceeded: "database_limit", shell.ReviewDenied: "", shell.Admission: "", shell.Execution: "", shell.Interrupted: "",
+		shell.BudgetExceeded: "database_limit", shell.ReviewDenied: "database_denied", shell.Admission: "database_admission", shell.Execution: "database_execution", shell.Interrupted: "database_interrupted",
 	}
 	classifications := map[string]bool{}
 	for _, flag := range flags {
@@ -533,9 +538,24 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 		t.Fatalf("graph limit kind = %q", kind)
 	}
 	result := shell.Result{OutputTruncated: true, UnresolvedCalls: 14, Commits: []shell.Commit{{Generation: 4}, {Generation: 7}}}
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "hints", err)
+	// A stop that leaves the saved state unverified must reach the person;
+	// every other database stop stays quiet.
+	unverified := map[shell.ErrorKind]bool{shell.Uncertain: true, shell.Stale: true, shell.Missing: true, shell.Recovery: true}
 	for kind, want := range flags {
 		stop := DatabaseStop(kind, limit, result)
-		if stop.Code != "COMMAND_DATABASE_STOPPED" || !stop.NoFallback || stop.Data["database_kind"] != string(kind) ||
+		code, visibility := DatabaseStoppedCode, api.ToolResultUiVisibilityBenign
+		if unverified[kind] {
+			code, visibility = DatabaseStateUnverifiedCode, api.ToolResultUiVisibilityNormal
+		}
+		if kind == shell.UnknownName {
+			code = projectpaths.DatabaseNameUnknownCode
+		}
+		if got := guidance.UiVisibilityForCode(hints, stop.Code); got != visibility {
+			t.Fatalf("%s: %s visibility = %s", kind, stop.Code, got)
+		}
+		if stop.Code != code || !stop.NoFallback || stop.Data["database_kind"] != string(kind) ||
 			stop.Data["database_commits"] != int64(2) || stop.Data["database_generation"] != int64(7) ||
 			stop.Data["database_partial"] != true || stop.Data["database_statement"] != int64(3) || stop.Data["database_unresolved_calls"] != int64(14) {
 			t.Fatalf("%s: facts %v", kind, stop.Data)

@@ -1,0 +1,31 @@
+spec_version: "1.0"
+id: PYTHON_DATABASE_PROTECTED
+kind: policy
+on: tool.rejected
+selector:
+  tools: [python]
+requires_facts: [paintedwolf.database_discovery, paintedwolf.database_namespace, paintedwolf.database_python, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.next_steps, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "PYTHON_DATABASE_PROTECTED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:python_runtime_stop
+message: Session database used as a file in Python
+what: >-
+  The Python run stopped when it used a session database as an ordinary file.
+cause: >-
+  Session databases open only through the sqlite3 module; the database folder lists their names and holds no ordinary files.
+why: >-
+  The file operation did not run.
+fix: >-
+  {% if paintedwolf.database_python %}Connect with sqlite3 instead.{% endif %}{% if paintedwolf.database_visible %} Session databases: {{ paintedwolf.database_visible }}{% if paintedwolf.database_visible_more %} and {{ paintedwolf.database_visible_more }} more{% endif %}.{% endif %} {{ paintedwolf.next_steps }}
+instead: ''
+x-paintedwolf-scenarios:
+  - id: open
+    vars:
+      tool: python
+      database_python: true
+      database_namespace: '"$db"'
+      database_visible: ['"$db/app.db"']
+    expect_contains:
+      - "Connect with sqlite3 instead."
+      - 'Session databases: "$db/app.db".'

@@ -27,6 +27,8 @@ const (
 	Unsupported      ErrorKind = "unsupported"
 	Syntax           ErrorKind = "syntax"
 	UnknownObject    ErrorKind = "unknown_object"
+	UnknownName      ErrorKind = "unknown_name"
+	AttachRefused    ErrorKind = "attach_refused"
 	Missing          ErrorKind = "missing"
 	Recovery         ErrorKind = "recovery"
 	Stale            ErrorKind = "stale"
@@ -43,6 +45,10 @@ const (
 	RecordsReadOnly       ErrorKind = "records_read_only"
 	RecordsFilterRequired ErrorKind = "records_filter_required"
 )
+
+// ErrUnknownName reports an operand that names no database in the caller's
+// view. Hidden, detached and nonexistent names are indistinguishable.
+var ErrUnknownName = errors.New("no database with that name in this view")
 
 // RecordsWrite returns the object a refused records write named.
 func RecordsWrite(err error) (string, bool) {
@@ -94,6 +100,9 @@ func Kind(err error) ErrorKind {
 	}
 	if errors.Is(err, graphsql.ErrGeneration) {
 		return Stale
+	}
+	if errors.Is(err, ErrUnknownName) {
+		return UnknownName
 	}
 	if _, ok := RecordsFilter(err); ok {
 		return RecordsFilterRequired
@@ -211,6 +220,30 @@ func Discovery(err error) (string, bool) {
 		return "", false
 	}
 	return e.relation, true
+}
+
+// RecoverySafeAfterCommit reports whether recovery for this stop kind cannot
+// replay or extend an earlier committed write in the same batch (for example,
+// a prose-only refusal or a read-only example query).
+func (k ErrorKind) RecoverySafeAfterCommit() bool {
+	return k == RecordsReadOnly || k == RecordsFilterRequired
+}
+
+// RecoveryTarget extracts the public relation name, if any, that recovery
+// should target for this stop error, and reports whether recovery may be
+// attached for this stop kind.
+func RecoveryTarget(reason ErrorKind, err error) (string, bool) {
+	if rel, ok := Discovery(err); ok {
+		return rel, true
+	}
+	if missing, ok := RecordsFilter(err); ok {
+		return string(missing.Relation), true
+	}
+	switch reason {
+	case ReadOnly, AttachRefused, UnknownName, RecordsReadOnly:
+		return "", true
+	}
+	return "", false
 }
 
 // Use SQLite lexer tokens only to narrow a failed lookup, never to infer

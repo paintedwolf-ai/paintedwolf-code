@@ -210,6 +210,32 @@ func ProgramCall(words ...string) Call {
 	}
 }
 
+// hostOperand is a host-quoted database word: one double-quoted word whose
+// only expansion is the leading namespace variable, alone or with a name.
+var hostOperand = regexp.MustCompile(`^"\$[A-Za-z_][A-Za-z0-9_]*(?:/(?:\\.|[^"\\$\x60])+)?"$`)
+
+// ProgramCallWithOperands is ProgramCall with host-quoted operands at the given
+// word positions, shown verbatim so their variable expands. It reports false
+// when such a word is not a single host-quoted operand.
+func ProgramCallWithOperands(words []string, operands []int) (Call, bool) {
+	call := ProgramCall(words...)
+	if len(operands) == 0 {
+		return call, true
+	}
+	quoted := make([]string, len(words))
+	for i, word := range words {
+		quoted[i] = quoteWord(word)
+	}
+	for _, i := range operands {
+		if i < 1 || i >= len(words) || !hostOperand.MatchString(words[i]) {
+			return Call{}, false
+		}
+		quoted[i] = words[i]
+	}
+	call.Args = map[string]any{ProgramTool: strings.Join(quoted, " ")}
+	return call, true
+}
+
 var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:=@%+,-]+$`)
 
 var doubleQuoteReplacer = strings.NewReplacer(

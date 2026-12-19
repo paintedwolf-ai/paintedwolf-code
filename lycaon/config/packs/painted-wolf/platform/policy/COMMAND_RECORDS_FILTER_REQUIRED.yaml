@@ -17,7 +17,7 @@ cause: >-
 why: >-
   This statement made no change.{% if paintedwolf.database_commits %} Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}.{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
 fix: >-
-  Name {% if paintedwolf.records_required %}{{ paintedwolf.records_required }}{% else %}the required value{% endif %} in the query.{% if paintedwolf.records_example %} This query has the right shape: {{ paintedwolf.records_example }}{% endif %}{% if paintedwolf.database_commits %} Keep the confirmed commits and do not replay them.{% endif %} {{ paintedwolf.next_steps }}
+  Name {% if paintedwolf.records_required %}{{ paintedwolf.records_required }}{% else %}the required value{% endif %} in the query.{% if paintedwolf.database_relation %}{% if paintedwolf.records_example %} This query has the right shape: {{ paintedwolf.records_example }}{% endif %}{% endif %}{% if paintedwolf.database_commits %} Keep the confirmed commits and do not replay them.{% endif %} {{ paintedwolf.next_steps }}
 instead: ''
 x-paintedwolf-scenarios:
   - id: missing-filter

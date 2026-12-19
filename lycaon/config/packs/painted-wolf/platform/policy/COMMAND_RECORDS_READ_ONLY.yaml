@@ -4,7 +4,7 @@ kind: policy
 on: tool.rejected
 selector:
   tools: [command, verify]
-requires_facts: [paintedwolf.database_commits, paintedwolf.database_statement, paintedwolf.database_roots, paintedwolf.records_write_target, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_commits, paintedwolf.database_statement, paintedwolf.database_roots, paintedwolf.database_roots_more, paintedwolf.records_write_target, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_RECORDS_READ_ONLY"
 effect: block
 x-paintedwolf-category: recoverable
@@ -17,7 +17,7 @@ cause: >-
 why: >-
   This statement made no change.{% if paintedwolf.database_commits %} Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}.{% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %} Completed program effects remain.{% endif %}{% if paintedwolf.program_uncertain_effects %} Uncertain program effects may remain.{% endif %}{% else %} Earlier program effects may remain.{% endif %}
 fix: >-
-  Keep a working copy in TEMP, which lasts for this invocation{% if paintedwolf.database_roots %}, or save lasting work in {{ paintedwolf.database_roots }}{% endif %}.{% if paintedwolf.database_commits %} Keep the confirmed commits and do not replay them.{% endif %} {{ paintedwolf.next_steps }}
+  Keep a working copy in TEMP, which lasts for this invocation{% if paintedwolf.database_roots %}, or save lasting work in {{ paintedwolf.database_roots }}{% if paintedwolf.database_roots_more %} and {{ paintedwolf.database_roots_more }} more{% endif %}{% endif %}.{% if paintedwolf.database_commits %} Keep the confirmed commits and do not replay them.{% endif %} {{ paintedwolf.next_steps }}
 instead: ''
 x-paintedwolf-scenarios:
   - id: relation-write-first-statement
@@ -25,7 +25,7 @@ x-paintedwolf-scenarios:
       tool: command
       database_statement: 1
       records_write_target: git_commits
-      database_roots: '@db/my-app.db'
+      database_roots: ['"$db/my-app.db"']
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
@@ -37,13 +37,23 @@ x-paintedwolf-scenarios:
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
+  - id: records-database-capped-roots
+    vars:
+      tool: command
+      database_statement: 1
+      records_write_target: notes
+      database_roots: ['"$db/app.db"', '"$db/lib.db"']
+      database_roots_more: 2
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
   - id: after-completed-statements
     vars:
       tool: command
       database_statement: 3
       database_commits: 2
       records_write_target: git_refs
-      database_roots: '@db/my-app.db'
+      database_roots: ['"$db/my-app.db"']
       program_effects_final: true
       program_completed_effects: 2
       program_uncertain_effects: 0

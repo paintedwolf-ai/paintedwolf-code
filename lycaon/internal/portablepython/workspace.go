@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -17,7 +18,14 @@ type Databases struct {
 	Broker    shell.Broker
 	Budget    relation.Budget
 	Validate  func(context.Context) error
+	// Refusal is the typed token a guest exception carries for a refused
+	// request. The host's database stop owns its code and facts.
+	Refusal func(error) string
 }
+
+// protectedOperations are the ordinary file operations the guest reports on a
+// namespace path before the host ends the run.
+var protectedOperations = []string{"open", "remove", "rename", "copy", "link", "chmod", "mkdir"}
 
 // WorkspaceUsage is a value-free record of host work, independent of whether
 // Python caught an exception. It contains no identities or guest data.
@@ -25,8 +33,9 @@ type WorkspaceUsage struct {
 	Requests, Statements, Rows, Partial, Bytes, Refused int
 }
 
-// The namespace and exact basenames are supplied by the captured root frame.
-// The guest cannot change these bindings by modifying its environment.
+// The namespace and basenames are supplied by the captured root frame, and a
+// name resolves as it does for command. The guest cannot change these bindings
+// by modifying its environment.
 func (d Databases) operand(public string) string {
 	if len(public) < 2 || (public[0] != '$' && public[0] != '@') {
 		return ""
@@ -35,7 +44,13 @@ func (d Databases) operand(public string) string {
 	if !strings.HasPrefix(public[1:], prefix) {
 		return ""
 	}
-	return d.Roots[public[len(prefix)+1:]]
+	name := public[len(prefix)+1:]
+	for _, entry := range d.Order {
+		if workspace.Name(entry).Matches(name) {
+			return d.Roots[entry]
+		}
+	}
+	return ""
 }
 
 type guestBroker struct {
@@ -45,8 +60,12 @@ type guestBroker struct {
 
 func (b guestBroker) Open(ctx context.Context, public string, readonly bool) (*shell.Lease, error) {
 	operand := b.access.operand(public)
-	if !readonly || operand == "" || b.access.Validate(ctx) != nil {
+	if !readonly || b.access.Validate(ctx) != nil {
 		return nil, errWorkspace
+	}
+	if operand == "" {
+		// A name outside the view is unknown on every route.
+		return nil, shell.ErrUnknownName
 	}
 	return b.Broker.Open(ctx, operand, true)
 }
