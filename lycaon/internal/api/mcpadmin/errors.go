@@ -39,8 +39,8 @@ func mcpAdminCode(code string) (wire.ApiErrorCode, bool) {
 		return wire.ApiErrorCodeMcpSyncFailed, true
 	case string(wire.ApiErrorCodeMcpProviderUnreachable):
 		return wire.ApiErrorCodeMcpProviderUnreachable, true
-	case string(wire.ApiErrorCodeConfinementUnavailable):
-		return wire.ApiErrorCodeConfinementUnavailable, true
+	case string(wire.ApiErrorCodeMcpConfinementUnavailable):
+		return wire.ApiErrorCodeMcpConfinementUnavailable, true
 	case string(wire.ApiErrorCodeMcpToolPinUnreadable):
 		return wire.ApiErrorCodeMcpToolPinUnreadable, true
 	case string(wire.ApiErrorCodeDuplicateId):

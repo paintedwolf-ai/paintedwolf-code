@@ -591,12 +591,31 @@ func (p *handlerErrorProgram) reach(roots ...*ssa.Function) map[*ssa.Function]bo
 		}
 		seen[fn] = true
 		for _, callee := range p.callees(fn) {
+			if isInternalConfinementFallbackEdge(fn, callee) {
+				continue
+			}
 			if !seen[callee] && (callee.Synthetic != "" || p.inLayer(fnPackage(callee))) {
 				queue = append(queue, callee)
 			}
 		}
 	}
 	return seen
+}
+
+// isInternalConfinementFallbackEdge identifies the safety-net call from
+// Responder.InternalError to Responder.ConfinementError so handlers that cannot
+// reach confinement are not forced to declare 503 solely for using InternalError.
+func isInternalConfinementFallbackEdge(caller, callee *ssa.Function) bool {
+	if caller == nil || callee == nil {
+		return false
+	}
+	cf, ok1 := caller.Object().(*types.Func)
+	tf, ok2 := callee.Object().(*types.Func)
+	if !ok1 || !ok2 {
+		return false
+	}
+	return strings.HasSuffix(cf.FullName(), "/internal/api/httpio.Responder).InternalError") &&
+		strings.HasSuffix(tf.FullName(), "/internal/api/httpio.Responder).ConfinementError")
 }
 
 func (p *handlerErrorProgram) callees(fn *ssa.Function) []*ssa.Function {

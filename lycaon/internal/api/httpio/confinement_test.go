@@ -124,4 +124,31 @@ func TestConfinementErrorClassifiesRefusalsAndWithholdsRawDiagnostics(t *testing
 			t.Fatalf("unexpected profile key in details: %v", body.Details)
 		}
 	})
+
+	t.Run("InternalError fallback maps ErrNotConfined to 503 confinement_unavailable", func(t *testing.T) {
+		rawSentinel := "raw-internal-fallback-detail-must-not-leak"
+		cause := fmt.Errorf("document core confinement: %w: %w", confine.ErrNotConfined, &linuxsandbox.Unavailability{
+			Code:    linuxsandbox.UnavailableUserNamespacesAppArmor,
+			Detail:  rawSentinel,
+			Remedy:  linuxsandbox.RemedyInstallPackage,
+			Profile: linuxsandbox.AppArmorProfile,
+		})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/v1/projects/p/editor-documents", nil)
+		responder.InternalError(rec, req, cause)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status = %d, want %d body=%s", rec.Code, http.StatusServiceUnavailable, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), rawSentinel) {
+			t.Fatalf("wire body leaked raw diagnostic detail: %s", rec.Body.String())
+		}
+		var body wire.ErrorResponse
+		testutil.FailErr(t, "decode response", json.Unmarshal(rec.Body.Bytes(), &body))
+		if body.Code != wire.ApiErrorCodeConfinementUnavailable {
+			t.Fatalf("code = %q, want %q", body.Code, wire.ApiErrorCodeConfinementUnavailable)
+		}
+		if body.Details["reason"] != linuxsandbox.UnavailableUserNamespacesAppArmor {
+			t.Fatalf("details.reason = %v", body.Details["reason"])
+		}
+	})
 }

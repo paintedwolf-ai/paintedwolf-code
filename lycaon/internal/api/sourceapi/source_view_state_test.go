@@ -2,9 +2,11 @@ package sourceapi
 
 import (
 	"errors"
+	"fmt"
 	"syscall"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sourcetree"
 )
@@ -19,6 +21,7 @@ func TestSourcePreparationFailureSeparatesStorageFromViewCapacity(t *testing.T) 
 		{"wrapped preparation", &sourcetree.PreparationError{Err: syscall.EDQUOT}, "resource_limit", sourceStorageFullMessage},
 		{"views", pagedview.ErrBudget, "resource_limit", sourceViewCapacityMessage},
 		{"expired", pagedview.ErrExpired, "expired", "The retained source presentation expired. Reopen it to continue."},
+		{"confinement unavailable", fmt.Errorf("document core confinement: %w", confine.ErrNotConfined), "confinement_unavailable", sourceConfinementUnavailableMessage},
 		{"other", errors.New("internal cause"), "preparation_failed", "Tree unavailable."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

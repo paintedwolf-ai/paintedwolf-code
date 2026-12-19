@@ -384,7 +384,7 @@ func sourceTreeCursorScope(p *project.Project, rootID, dir string) string {
 }
 
 func (s *Workspace) WriteProjectSourceError(w http.ResponseWriter, r *http.Request, err error) {
-	if s.responses.ConfinementError(w, r, err) || s.writeSourceAddressError(w, err) || httpio.WriteSourceEncodingError(s.responses, w, err) {
+	if s.writeSourceAddressError(w, err) || httpio.WriteSourceEncodingError(s.responses, w, err) {
 		return
 	}
 	var incomplete *projectsource.SourceMoveIncompleteError
@@ -430,7 +430,7 @@ func (s *Workspace) WriteProjectSourceError(w http.ResponseWriter, r *http.Reque
 // writeSourceReadError answers a failed source read: addressing, content the
 // reader cannot present, and the raw image caps.
 func (s *Workspace) writeSourceReadError(w http.ResponseWriter, r *http.Request, err error) {
-	if s.responses.ConfinementError(w, r, err) || s.writeSourceAddressError(w, err) || httpio.WriteSourceEncodingError(s.responses, w, err) {
+	if s.writeSourceAddressError(w, err) || httpio.WriteSourceEncodingError(s.responses, w, err) {
 		return
 	}
 	switch {

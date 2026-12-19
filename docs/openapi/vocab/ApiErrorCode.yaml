@@ -914,6 +914,11 @@ values:
     status: 502
     comment: >-
       MCP provider answered but tools could not be listed or registered
+  - id: mcp_confinement_unavailable
+    status: 503
+    comment: >-
+      local MCP provider could not start because required process confinement
+      is unavailable on this host
   - id: mcp_tool_pin_unreadable
     status: 500
     comment: >-

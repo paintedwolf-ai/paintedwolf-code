@@ -23,7 +23,7 @@ const (
 	CodePersistFailed             = "mcp_persist_failed"
 	CodeSyncFailed                = "mcp_sync_failed"
 	CodeProviderUnreachable       = "mcp_provider_unreachable"
-	CodeConfinementUnavailable    = "confinement_unavailable"
+	CodeConfinementUnavailable    = "mcp_confinement_unavailable"
 	// CodeToolPinUnreadable marks a provider held at its last published
 	// generation because device tool-pin state could not be read.
 	CodeToolPinUnreadable = "mcp_tool_pin_unreadable"

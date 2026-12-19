@@ -237,7 +237,9 @@ paths:
         '502':
           $ref: ../components/responses.yaml#/components/responses/BadGateway
         '503':
-          $ref: ../components/responses.yaml#/components/responses/ServiceUnavailable
+          description: MCP provider is unreachable (mcp_provider_unreachable) or required process confinement is unavailable (confinement_unavailable)
+          x-error-codes: [mcp_provider_unreachable, confinement_unavailable]
+          content: {application/json: {schema: {$ref: ../components/schemas/common.yaml#/components/schemas/Error}}}
   /v1/mcp/providers/{provider_id}/refresh:
     post:
       tags:

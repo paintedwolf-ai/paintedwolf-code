@@ -119,7 +119,6 @@ paths:
                 $ref: ../components/schemas/common.yaml#/components/schemas/Error
         default:
           $ref: ../components/responses.yaml#/components/responses/Error
-        '503': {$ref: ../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../components/responses.yaml#/components/responses/Unauthorized
         '415':

@@ -199,7 +199,6 @@ paths:
                 $ref: ../../components/schemas/common.yaml#/components/schemas/Error
         default:
           $ref: ../../components/responses.yaml#/components/responses/Error
-        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -286,7 +285,6 @@ paths:
           content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         default:
           $ref: ../../components/responses.yaml#/components/responses/Error
-        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '429':
@@ -389,7 +387,6 @@ paths:
                 $ref: ../../components/schemas/common.yaml#/components/schemas/Error
         default:
           $ref: ../../components/responses.yaml#/components/responses/Error
-        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '429':
@@ -587,7 +584,6 @@ paths:
                 $ref: ../../components/schemas/common.yaml#/components/schemas/Error
         default:
           $ref: ../../components/responses.yaml#/components/responses/Error
-        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '409':
@@ -665,7 +661,6 @@ paths:
                 $ref: ../../components/schemas/common.yaml#/components/schemas/Error
         default:
           $ref: ../../components/responses.yaml#/components/responses/Error
-        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -821,7 +816,6 @@ paths:
                 $ref: ../../components/schemas/common.yaml#/components/schemas/Error
         default:
           $ref: ../../components/responses.yaml#/components/responses/Error
-        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -900,7 +894,6 @@ paths:
                 $ref: ../../components/schemas/common.yaml#/components/schemas/Error
         default:
           $ref: ../../components/responses.yaml#/components/responses/Error
-        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
@@ -925,7 +918,6 @@ paths:
             application/json:
               schema: {$ref: ../../components/schemas/project/source-storage.yaml#/components/schemas/SourceStorage}
         default: {$ref: ../../components/responses.yaml#/components/responses/Error}
-        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '400':

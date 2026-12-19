@@ -57,6 +57,7 @@ components:
             - "resource_limit"
             - "preparation_failed"
             - "expired"
+            - "confinement_unavailable"
         message:
           type: "string"
           maxLength: 4096
