@@ -1295,7 +1295,10 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
-          description: Prompt or project attachment storage is unavailable
+          description: Prompt or project attachment storage is unavailable (attachment_unavailable) or required process confinement is unavailable (confinement_unavailable)
+          x-error-codes:
+            - attachment_unavailable
+            - confinement_unavailable
           content:
             application/json:
               schema:
@@ -1377,6 +1380,14 @@ paths:
           $ref: '#/components/responses/UnprocessableContent'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/sessions/{id}/rewind:
@@ -1418,6 +1429,14 @@ paths:
           $ref: '#/components/responses/UnprocessableContent'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/sessions/{id}/seen:
@@ -3953,8 +3972,6 @@ paths:
           $ref: '#/components/responses/UnprocessableContent'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
     put:
@@ -4040,8 +4057,6 @@ paths:
           $ref: '#/components/responses/UnprocessableContent'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
     delete:
@@ -4147,8 +4162,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/source/workspace:
@@ -4240,8 +4253,6 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/source/outside-locations/{location_id}:
@@ -4295,8 +4306,6 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/source/outside-locations/{location_id}/files:
@@ -4355,8 +4364,6 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/agent-presence:
@@ -4447,7 +4454,13 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/secret-ignores:
@@ -4621,8 +4634,6 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/view:
@@ -4700,8 +4711,6 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}:
@@ -4758,7 +4767,13 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/changes:
@@ -4813,8 +4828,6 @@ paths:
           $ref: '#/components/responses/ContentTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/changes/{change_id}/revert:
@@ -4872,7 +4885,13 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/snapshots:
@@ -4924,7 +4943,13 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/resolve:
@@ -4978,7 +5003,13 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/sync:
@@ -5034,7 +5065,13 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/updates:
@@ -5090,7 +5127,13 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/leave:
@@ -5135,8 +5178,6 @@ paths:
           $ref: '#/components/responses/ContentTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/presence:
@@ -5183,8 +5224,6 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/discard:
@@ -5236,7 +5275,13 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/reload:
@@ -5290,7 +5335,13 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/observe:
@@ -5343,7 +5394,13 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/save:
@@ -5402,7 +5459,13 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/secret-spans/preview:
@@ -5460,7 +5523,13 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Required process confinement is unavailable on this host (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/editor-documents/{document_id}/secret-spans/mark:
@@ -5522,7 +5591,13 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Required subsystem or process confinement is unavailable (confinement_unavailable)
+          x-error-codes:
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/attachments:
@@ -5585,7 +5660,10 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
-          description: Project attachment storage is unavailable
+          description: Project attachment storage is unavailable (attachment_unavailable) or required process confinement is unavailable (confinement_unavailable)
+          x-error-codes:
+            - attachment_unavailable
+            - confinement_unavailable
           content:
             application/json:
               schema:
@@ -5785,8 +5863,6 @@ paths:
           $ref: '#/components/responses/ContentTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/source/editable:
@@ -5864,8 +5940,6 @@ paths:
                 $ref: '#/components/schemas/Error'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/source/browse:
@@ -5981,8 +6055,6 @@ paths:
           $ref: '#/components/responses/ContentTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/source/history/undo:
@@ -6043,8 +6115,6 @@ paths:
           $ref: '#/components/responses/UnprocessableContent'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/source/history/redo:
@@ -6105,8 +6175,6 @@ paths:
           $ref: '#/components/responses/UnprocessableContent'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/source/rename:
@@ -6185,8 +6253,6 @@ paths:
           $ref: '#/components/responses/UnprocessableContent'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/source/copy:
@@ -6265,8 +6331,6 @@ paths:
           $ref: '#/components/responses/UnprocessableContent'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/source/index:
@@ -7063,8 +7127,6 @@ paths:
                 $ref: '#/components/schemas/Error'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/source/commits/{commit_sha}/restore:
@@ -7145,8 +7207,6 @@ paths:
                 $ref: '#/components/schemas/Error'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           description: Error
           content:
@@ -7229,7 +7289,10 @@ paths:
         '422':
           $ref: '#/components/responses/UnprocessableContent'
         '503':
-          description: File briefings are stopping with the engine (file_briefing_unavailable)
+          description: File briefings are stopping with the engine (file_briefing_unavailable) or required process confinement is unavailable (confinement_unavailable)
+          x-error-codes:
+            - file_briefing_unavailable
+            - confinement_unavailable
           content:
             application/json:
               schema:
@@ -7289,7 +7352,10 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':
-          description: File briefings are stopping with the engine (file_briefing_unavailable)
+          description: File briefings are stopping with the engine (file_briefing_unavailable) or required process confinement is unavailable (confinement_unavailable)
+          x-error-codes:
+            - file_briefing_unavailable
+            - confinement_unavailable
           content:
             application/json:
               schema:
@@ -7551,8 +7617,6 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/security:
@@ -9606,8 +9670,6 @@ paths:
           $ref: '#/components/responses/UnprocessableContent'
         '429':
           $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/Error'
   /v1/search/export:
@@ -10580,7 +10642,14 @@ paths:
         '502':
           $ref: '#/components/responses/BadGateway'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: MCP provider is unreachable (mcp_provider_unreachable) or required process confinement is unavailable (confinement_unavailable)
+          x-error-codes:
+            - mcp_provider_unreachable
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/mcp/providers/{provider_id}/refresh:
@@ -14162,7 +14231,14 @@ paths:
         '502':
           $ref: '#/components/responses/BadGateway'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Contributions or required process confinement is unavailable (contributions_unavailable, confinement_unavailable)
+          x-error-codes:
+            - contributions_unavailable
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/sessions/{id}/commands/{command_id}/invoke:
@@ -14231,7 +14307,14 @@ paths:
         '502':
           $ref: '#/components/responses/BadGateway'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Contributions or required process confinement is unavailable (contributions_unavailable, confinement_unavailable)
+          x-error-codes:
+            - contributions_unavailable
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/commands/{command_id}/choices/{step_id}:
@@ -14290,7 +14373,14 @@ paths:
         '502':
           $ref: '#/components/responses/BadGateway'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Contributions or required process confinement is unavailable (contributions_unavailable, confinement_unavailable)
+          x-error-codes:
+            - contributions_unavailable
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/contribution-search/{source_id}:
@@ -14343,7 +14433,14 @@ paths:
         '502':
           $ref: '#/components/responses/BadGateway'
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          description: Contributions or required process confinement is unavailable (contributions_unavailable, confinement_unavailable)
+          x-error-codes:
+            - contributions_unavailable
+            - confinement_unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/extensions:
@@ -31096,6 +31193,7 @@ components:
         - model_catalog_refresh_failed
         - mcp_provider_unreachable
         - mcp_sync_failed
+        - mcp_confinement_unavailable
         - mcp_tool_pin_unreadable
         - mcp_id_required
         - mcp_transport_required
@@ -46898,6 +46996,7 @@ components:
             - resource_limit
             - preparation_failed
             - expired
+            - confinement_unavailable
         message:
           type: string
           maxLength: 4096

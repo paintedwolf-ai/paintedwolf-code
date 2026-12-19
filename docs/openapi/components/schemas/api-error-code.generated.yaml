@@ -227,6 +227,7 @@ components:
         - model_catalog_refresh_failed
         - mcp_provider_unreachable
         - mcp_sync_failed
+        - mcp_confinement_unavailable
         - mcp_tool_pin_unreadable
         - mcp_id_required
         - mcp_transport_required
