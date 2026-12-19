@@ -8,6 +8,7 @@
 
 /* The total reserves the widest counter before any step is selected. */
 @utility den-step-bar__count {
+  position: relative;
   display: inline-grid;
   text-align: start;
   /* Unkerned, a label is no wider than its widest single-digit sizer. */
@@ -20,7 +21,8 @@
 }
 
 @utility den-step-bar__count-value {
-  grid-area: 1 / 1;
+  position: absolute;
+  inset: 0;
 }
 
 /* Preserves bar width while the rail is unavailable. */
