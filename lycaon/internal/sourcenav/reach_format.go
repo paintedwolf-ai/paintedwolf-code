@@ -3,7 +3,6 @@ package sourcenav
 import (
 	"context"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -172,18 +171,9 @@ func fitSummary(ctx context.Context, ref string, data map[string]any, limit int,
 	return ""
 }
 
-// Try both selectors before falling back to just the primary. Leave room for
-// the rendered policy code and tool-result separator.
+// Leave room for the rendered policy code and tool-result separator.
 func (p PublishedReach) fit(ctx context.Context, ref string, data map[string]any, layouts ...map[string]any) string {
-	var options []map[string]any
-	if p.Alternate != "" && p.Path != "" {
-		for _, layout := range layouts {
-			option := maps.Clone(layout)
-			option["alternate"] = p.Alternate
-			options = append(options, option)
-		}
-	}
 	data["pointer"] = p.Path
-	data["options"] = append(options, layouts...)
+	data["options"] = layouts
 	return fitSummary(ctx, ref, data, MaxNoteBytes-48, p.Path)
 }

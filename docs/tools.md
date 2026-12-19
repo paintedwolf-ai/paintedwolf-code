@@ -88,15 +88,15 @@ Calls in one response run together only as their `batch_policy` allows: `serial`
 
 After a bounded foreground wait, the coordinator receives a handle.
 
-- **Command jobs.** A `running` job continues in order without replay. Read `recall` view `job.output` by handle and cursor (initially zero). Pass any `next_request` unchanged to `recall`. `command_stop` requests a stop for the program and its jobs, limited to host-launched processes. `stop_requested` can coexist with `running` until termination.
-- **Held calls.** Only read-only tools under `detach_after_budget` can return `{"running": true, "handle": "held-1", "tool": "<tool>", "waited_ms": 30000}`. Effects must settle in the turn that records them. Use `recall` with `{"record":{"view":"held.call","params":{"handle":"held-1"}}}`. `held_stop` cancels the call. Restart ends it.
+- **Command jobs.** A `running` job continues in order without replay. `command_output` reads retained output by handle and cursor (initially zero); continue from `next_cursor`. `command_stop` requests a stop for the program and its jobs, limited to host-launched processes. `stop_requested` can coexist with `running` until termination.
+- **Held calls.** Only read-only tools under `detach_after_budget` can return `{"running": true, "handle": "held-1", "tool": "<tool>", "waited_ms": 30000}`. Effects must settle in the turn that records them. `held_result` reads the outcome and `held_stop` cancels the call. Restart ends it.
 - **Waits and watches.** `wait` parks the agent without holding a worker slot until a named handle, worker, watch match, HTTP status or port settles it, or its backstop expires. A program blocked only on `sleep` or `wait` parks on the same durable lease, delivered idempotently; after a restart the program settles as interrupted, never replayed. `watch` registers alternatives while work continues; each delivered match mints a citable `watch_match#N` receipt.
 
 ### Interactive exec (PTY)
 
 `command` with `terminal_capture` runs one process in a sealed PTY and returns its settled screen. Approval and evidence refer to the same action. Terminal tools support input and successive states. New authority requires a new process.
 
-Use `recall` view `terminal.output` with `terminal_open`’s `id`. The host tracks the cursor. For jobs and terminals, `output_path` names a virtual directory. When available, `shell_output_path` provides a quoted `command` operand. File reads preserve cursors.
+`terminal_read` reads output since the last read of `terminal_open`’s `id`. For jobs and terminals, `output_path` names a virtual directory. When available, `shell_output_path` provides a quoted `command` operand. File reads preserve cursors.
 
 ## Evidence and provenance
 
@@ -106,7 +106,7 @@ A file open in the editor has one text, the one the person sees. Agent reads and
 
 ### Source provenance
 
-Turn briefs, read receipts, edit rejects and `recall` view `source.history` report ledger actors (`you`, `agent`, `user`, `external`, `mixed`, `unknown`). For untracked paths or failed lookups, report that no record is available. Absence cannot establish that a file is unchanged. `restore_version` writes a retained version forward.
+Turn briefs, read receipts, edit rejects and `source_history` report ledger actors (`you`, `agent`, `user`, `external`, `mixed`, `unknown`). For untracked paths or failed lookups, report that no record is available. Absence cannot establish that a file is unchanged. `restore_version` writes a retained version forward.
 
 ### Recall
 

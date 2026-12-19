@@ -16,7 +16,7 @@ from .products import require_owned_guest
 from .app import engine_image
 
 TOOLS = frozenset({'mcp_qualification_read_sample', 'command', 'python', 'read', 'write', 'edit', 'list', 'search', 'view_image', 'page_open', 'capture_page',
-                   'terminal_open', 'terminal_send', 'recall', 'terminal_close'})
+                   'terminal_open', 'terminal_send', 'terminal_read', 'terminal_close'})
 COLUMNS = {
     'projects': {'id': 'TEXT'},
     'project_roots': {'id': 'TEXT', 'project_id': 'TEXT', 'path': 'TEXT'},

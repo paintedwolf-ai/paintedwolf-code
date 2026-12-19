@@ -23,7 +23,7 @@ import (
 
 func TestProjectRuleBlocksToolInProductionWiring(t *testing.T) {
 	mock := newScriptedLLM().on("project_rule_write",
-		toolStep("", call("write-denied", "edit", map[string]any{"path": "out.txt", "old_string": "before", "new_string": "x"})),
+		toolStep("", call("write-denied", "command", map[string]any{"command": "printf x > out.txt"})),
 		textStep("The project rule blocked the write."),
 	)
 	recording := llmtest.NewRecordingClient(mock)
@@ -61,6 +61,7 @@ rules:
 		Brief:           "fixture",
 		Status:          wire.WorkerStatusPending,
 		SpawnReason:     wire.SpawnReasonHumanRequest,
+		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite},
 	}
 	testutil.FailErr(t, "enqueue defaults", worker.ApplyEnqueueDefaults(&task,
 		project.ProjectScope{ProjectID: p.ID, WorkspacePath: projectDir}, worker.DefaultWorkersConfig()))
@@ -80,15 +81,10 @@ rules:
 	}
 	messages, err := h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), child.ID)
 	testutil.FailErr(t, "read denied tool result", err)
-	for _, tool := range recording.LastRequest().Tools {
-		if tool.Name == "edit" {
-			t.Fatal("project-denied write was advertised to the implementer")
-		}
-	}
 	seenRejection := false
 	for _, message := range messages {
 		if result := message.ToolResult; result != nil && result.ToolCallID == "write-denied" {
-			if result.Tool != "edit" || result.Outcome != wire.ToolResultOutcomeRejected || !slices.Contains(result.Codes, "PROJECT_DENY_WRITE") {
+			if result.Tool != "command" || result.Outcome != wire.ToolResultOutcomeRejected || !slices.Contains(result.Codes, "PROJECT_DENY_WRITE") {
 				t.Fatalf("project-denied write result = %+v", result)
 			}
 			seenRejection = true

@@ -15,7 +15,6 @@ import (
 type OutputSeed struct {
 	Worker, Scratch bool
 	Command, Python bool
-	Record, Window  bool
 	Catalog         string
 	Grant           string
 }
@@ -24,12 +23,12 @@ type OutputSeed struct {
 // template walk. Each revoked case follows the matching successful grant.
 func OutputSeeds() []OutputSeed {
 	var rows []OutputSeed
-	for mask := 0; mask < 64; mask++ {
+	for mask := 0; mask < 16; mask++ {
 		for _, state := range []string{"complete", "building", "terminal-partial"} {
 			for _, grant := range []string{"absent", "ready", "revoked"} {
 				rows = append(rows, OutputSeed{
 					Worker: mask&1 != 0, Scratch: mask&2 != 0, Command: mask&4 != 0, Python: mask&8 != 0,
-					Record: mask&16 != 0, Window: mask&32 != 0, Catalog: state, Grant: grant,
+					Catalog: state, Grant: grant,
 				})
 			}
 		}
@@ -38,7 +37,7 @@ func OutputSeeds() []OutputSeed {
 }
 
 // OutputTurn resolves the host bindings and narrows the stock tool authority
-// for one request. A record grant does not imply access to evidence windows.
+// for one request.
 type OutputTurn struct {
 	Session, Agent, ScratchDir, OutputDir string
 	Reach                                 toolreach.Request
@@ -77,9 +76,6 @@ func ResolveOutputSeed(ctx context.Context, s OutputSeed, scratch, output string
 	if s.Python {
 		offered = append(offered, "python")
 	}
-	if s.Record || s.Window {
-		offered = append(offered, "recall")
-	}
 	schemas := make(map[string]map[string]any, len(offered))
 	for _, name := range offered {
 		if !slices.Contains(auth.Reader.Offered(), name) || auth.Reach.Status(name) != toolreach.Callable {
@@ -87,22 +83,6 @@ func ResolveOutputSeed(ctx context.Context, s OutputSeed, scratch, output string
 		}
 		schemas[name] = auth.Schemas[name]
 	}
-	if s.Record || s.Window {
-		stock, _ := schemas["recall"]["properties"].(map[string]any)
-		props := map[string]any{}
-		for name, allowed := range map[string]bool{"record": s.Record, "query": s.Window, "window": s.Window} {
-			if !allowed {
-				continue
-			}
-			if stock[name] == nil || !auth.Reach.AcceptsField("recall", name) {
-				return OutputTurn{}, fmt.Errorf("%s cannot request recall.%s", turn.Agent, name)
-			}
-			props[name] = stock[name]
-		}
-		schemas["recall"] = map[string]any{"type": "object", "properties": props}
-	}
-	turn.Reach = toolreach.Offered(offered).WithPrograms(auth.ProgramReach).
-		WithRecallViews(map[string]bool{"job.output": s.Record && auth.Reach.RecallViewAllowed("job.output")}).
-		WithSchemas(schemas)
+	turn.Reach = toolreach.Offered(offered).WithPrograms(auth.ProgramReach).WithSchemas(schemas)
 	return turn, nil
 }

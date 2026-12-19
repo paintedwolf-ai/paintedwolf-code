@@ -144,24 +144,24 @@ class TestWorkerSidecarProductControls(unittest.TestCase):
                     self.assertEqual(result["independent_observation"]["outside_diff"]["returncode"], 0)
                 close.assert_called_once_with(app, "parent")
 
-    def test_worker_history_requires_a_recall_delivery_of_the_settled_changed_round(self):
+    def test_worker_history_requires_its_own_delivery_of_the_settled_changed_round(self):
         round_ = {"changed": True, "overlay_id": "result", "round": 1, "settled": True}
-        record = {"view": "worker.history", "status": "ok", "data": {"worker": "w05-hist", "rounds": [round_]}}
+        history = {"worker": "w05-hist", "state": "idle", "rounds": [round_], "messages": []}
 
-        def delivered(record, tag="[recall#1]\n"):
-            return tag + json.dumps({"record": record, "resolution": "matched"})
+        def delivered(body, tag="[worker_history#1]\n"):
+            return tag + json.dumps(body)
 
         for defect, content, failed in (
-            (None, delivered(record), []),
-            ("coverage tag", delivered(record, '[recall#2 "a b.txt":3-4]\n'), []),
-            ("untagged", json.dumps({"record": record}), ["returned_worker", "settled_result"]),
-            ("other tool", delivered(record, "[command#1]\n"), ["returned_worker", "settled_result"]),
-            ("malformed", "[recall#1]\n{", ["returned_worker", "settled_result"]),
-            ("other worker", delivered(dict(record, data={**record["data"], "worker": "other"})), ["returned_worker"]),
-            ("not ok", delivered(dict(record, status="unavailable")), ["returned_worker"]),
-            ("unsettled", delivered(dict(record, data={**record["data"], "rounds": [dict(round_, settled=False)]})), ["settled_result"]),
-            ("unchanged", delivered(dict(record, data={**record["data"], "rounds": [dict(round_, changed=False)]})), ["settled_result"]),
-            ("other overlay", delivered(dict(record, data={**record["data"], "rounds": [dict(round_, overlay_id="x")]})), ["settled_result"]),
+            (None, delivered(history), []),
+            ("coverage tag", delivered(history, '[worker_history#2 "a b.txt":3-4]\n'), []),
+            ("untagged", json.dumps(history), ["returned_worker", "settled_result"]),
+            ("other tool", delivered(history, "[recall#1]\n"), ["returned_worker", "settled_result"]),
+            ("malformed", "[worker_history#1]\n{", ["returned_worker", "settled_result"]),
+            ("other worker", delivered(dict(history, worker="other")), ["returned_worker"]),
+            ("no rounds", delivered(dict(history, rounds=[])), ["settled_result"]),
+            ("unsettled", delivered(dict(history, rounds=[dict(round_, settled=False)])), ["settled_result"]),
+            ("unchanged", delivered(dict(history, rounds=[dict(round_, changed=False)])), ["settled_result"]),
+            ("other overlay", delivered(dict(history, rounds=[dict(round_, overlay_id="x")])), ["settled_result"]),
         ):
             with self.subTest(defect=defect), tempfile.TemporaryDirectory() as tmp:
                 spec = workers.select_slots(slot="W05-sidecar-04")[0]
@@ -172,7 +172,7 @@ class TestWorkerSidecarProductControls(unittest.TestCase):
                         patch.object(workers, "_call_tool", return_value=("call", result, "")) as tool, \
                         patch.object(workers, "_finish_session"):
                     checks = spec.fn(ctx)["checks"]
-                self.assertEqual(tool.call_args.args[2:], ("recall", {"record": {"view": "worker.history", "params": {"worker": "w05-hist"}}}))
+                self.assertEqual(tool.call_args.args[2:], ("worker_history", {"worker": "w05-hist"}))
                 self.assertEqual([c["name"] for c in checks if not c["passed"]], failed)
 
     def test_cli_requires_at_least_one_verified_and_successful_slot(self):

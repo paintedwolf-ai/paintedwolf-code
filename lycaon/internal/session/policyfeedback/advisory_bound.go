@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -527,26 +526,14 @@ func renderBoundedAdvisory(
 }
 
 func buildAdvisoryPointers(reach toolreach.Request, ret advisoryRetentionResult) (longPtr, shortPtr string) {
-	canReadFile := reach.CanReadOutputFile()
-	canRecall := reach.CanRecallWindow()
-
 	prefix := "Full detail"
 	if !ret.complete {
 		prefix = "Partial detail"
 	}
-	hasFile := canReadFile && ret.outputPath != ""
-	hasRecall := canRecall && ret.evidenceHandle != ""
-
 	switch {
-	case hasFile && hasRecall:
-		longPtr = fmt.Sprintf("%s: %s (or recall handle:%s).", prefix, ret.outputPath, ret.evidenceHandle)
-		shortPtr = fmt.Sprintf("%s: %s.", prefix, ret.outputPath)
-	case hasFile:
+	case reach.CanReadOutputFile() && ret.outputPath != "":
 		longPtr = fmt.Sprintf("%s: %s.", prefix, ret.outputPath)
 		shortPtr = longPtr
-	case hasRecall:
-		longPtr = fmt.Sprintf("%s: %s.", prefix, recallargs.HandleCall(ret.evidenceHandle))
-		shortPtr = fmt.Sprintf("%s: recall handle:%s.", prefix, ret.evidenceHandle)
 	case ret.unavailableReason == "quota_exceeded":
 		longPtr = "Full detail unavailable (session output quota exceeded)."
 		shortPtr = "Detail unavailable (quota)."

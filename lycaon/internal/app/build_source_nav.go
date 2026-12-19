@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -86,8 +85,7 @@ func (p outputReachPublisher) CanProgressReach(ctx context.Context, in sourcenav
 		strings.TrimSpace(in.SessionID) == "" || strings.TrimSpace(in.ProjectID) == "" || strings.TrimSpace(in.SessionOutputDir) == "" {
 		return false
 	}
-	reach := toolreach.FromContext(ctx)
-	return reach.CanReadOutputFile() || (reach.CanRecallReach() && p.outputViews.ReachRecallAvailable())
+	return toolreach.FromContext(ctx).CanReadOutputFile()
 }
 
 func (p outputReachPublisher) PublishReach(ctx context.Context, req sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
@@ -95,9 +93,7 @@ func (p outputReachPublisher) PublishReach(ctx context.Context, req sourcenav.Re
 		req.SessionID == "" || req.ProjectID == "" || req.ScopeID != req.ProjectID || req.ViewID != "primary" || req.RootID == "" || req.RootPath == "" || req.SessionOutputDir == "" || req.Body == "" {
 		return sourcenav.PublishedReach{}
 	}
-	reach := toolreach.FromContext(ctx)
-	file, window := reach.CanReadOutputFile(), reach.CanRecallReach() && p.outputViews.ReachRecallAvailable()
-	if !file && !window {
+	if !toolreach.FromContext(ctx).CanReadOutputFile() {
 		return sourcenav.PublishedReach{}
 	}
 	if _, err := project.EnsureHostDataDir(p.dataDir, req.ProjectID); err != nil {
@@ -117,19 +113,7 @@ func (p outputReachPublisher) PublishReach(ctx context.Context, req sourcenav.Re
 	// The subscriber owns the mutable generation. Withdrawal uses only the
 	// immutable identity and may run concurrently with a final write.
 	session, host, dir := view.SessionID, view.HostID, binding.OutputDir
-	var primary, alternate string
-	if file {
-		primary = view.OutputPath
-	}
-	if window {
-		call := recallargs.HandleCall("reach#" + host).String()
-		if primary == "" {
-			primary = call
-		} else {
-			alternate = call
-		}
-	}
-	return sourcenav.PublishedReach{Path: primary, Alternate: alternate,
+	return sourcenav.PublishedReach{Path: view.OutputPath,
 		Advance: func(ctx context.Context, body string) bool {
 			if !p.stageBlob(ctx, &binding, body) {
 				return false

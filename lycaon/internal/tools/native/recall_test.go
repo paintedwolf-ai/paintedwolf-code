@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
-	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
 func TestRecallHistoryAndCoordinateReject(t *testing.T) {

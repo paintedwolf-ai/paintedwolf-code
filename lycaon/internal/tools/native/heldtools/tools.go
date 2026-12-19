@@ -223,8 +223,7 @@ func (t *ResultTool) loadDurableHeldOutcome(ctx context.Context, handle string, 
 	return string(encoded), nil
 }
 
-// Register adds the held-call control tool to a registry.
-// Held call results are read via recall record view "held.call".
+// Register adds the held-call tools to a registry.
 func Register(reg *tools.DefaultRegistry, held *heldcall.Registry) error {
 	if err := reg.Register("held_result", (&ResultTool{Registry: held}).Run); err != nil {
 		return err

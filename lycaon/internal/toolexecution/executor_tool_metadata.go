@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
-	"github.com/lycaon/lycaon/internal/toolscope"
 )
 
 // SetToolSchemas wires native tool schema SSOT for normalization and reject detail.
