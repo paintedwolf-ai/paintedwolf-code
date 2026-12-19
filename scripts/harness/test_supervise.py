@@ -196,6 +196,24 @@ class HarnessSupervisorTest(unittest.TestCase):
         self.assertEqual((self.state / "snapshot/source").read_text(), "data\n")
         self.assertFalse((self.state / ".harness-lease").exists())
 
+    def test_socket_dir_is_exported_and_cleaned_up_unless_kept(self) -> None:
+        probe = self.root / "socket-probe.sh"
+        probe.write_text("#!/usr/bin/env bash\nprintf '%s\\n' \"$LYCAON_E2E_SOCKET_DIR\"\n")
+        probe.chmod(0o755)
+        for keep, expect_exists in (("0", False), ("1", True)):
+            with self.subTest(keep=keep):
+                env = {**self.env, "HARNESS_KEEP_STATE": keep}
+                res = subprocess.run(
+                    [sys.executable, str(HERE / "supervise.py"), str(probe)],
+                    env=env, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                sock_dir = Path(res.stdout.strip())
+                self.assertLessEqual(len(os.fsencode(sock_dir / "recovery-link.sock")), 103)
+                self.assertEqual(sock_dir.exists(), expect_exists)
+                if expect_exists:
+                    supervise.remove_socket_dir(sock_dir)
+
     def test_replacement_sidecar_outside_group_is_stopped(self) -> None:
         child = self.launch()
         self.await_ready()

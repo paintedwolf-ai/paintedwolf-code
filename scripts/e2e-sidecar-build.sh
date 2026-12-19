@@ -15,6 +15,7 @@ bash "${ROOT}/scripts/gitengine-ensure.sh"
 ARTIFACT_DIR="$(bash "${ROOT}/scripts/resolve-opengrep.sh" --artifact-dir-only)"
 IDENTITY="$(cd "${GO_DIR}" && env -u LYCAON_OPENGREP_CANDIDATE go run ./cmd/opengrep-artifact -mode identity -artifact-directory "${ARTIFACT_DIR}")"
 (cd "${GO_DIR}" && env -u LYCAON_OPENGREP_CANDIDATE go run ./cmd/opengrep-artifact -mode stage -artifact-directory "${ARTIFACT_DIR}" -root "${ROOT}/lycaon-den/src-tauri/engine-root" >/dev/null)
+bash "${ROOT}/scripts/harness/stage-portable-python.sh" --root "${ROOT}/lycaon-den/src-tauri/engine-root"
 APP_VERSION="$(tr -d '[:space:]' < "${ROOT}/VERSION")"
 LDFLAGS="-X github.com/lycaon/lycaon/internal/version.Version=${APP_VERSION} -X github.com/lycaon/lycaon/internal/scan/bundled.buildIdentityBase64=${IDENTITY}"
 

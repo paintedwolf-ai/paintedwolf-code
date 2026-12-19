@@ -14,6 +14,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from harness.socket_dir import create_socket_dir, remove_socket_dir
 from verification_batch import child_options, inherited_custody
 
 
@@ -101,9 +102,10 @@ def main() -> int:
     # Kept state must outlive a scheduled run's own temp directory.
     base = env.get("PW_HOST_TMPDIR") if env.get("HARNESS_KEEP_STATE") == "1" else None
     state = Path(env.get("LYCAON_E2E_STATE_DIR") or tempfile.mkdtemp(prefix="lycaon-harness.", dir=base)).resolve()
+    socket_dir = create_socket_dir()
     token = secrets.token_hex(24)
-    env.update(LYCAON_E2E_STATE_DIR=str(state), HARNESS_SUPERVISOR_PID=str(os.getpid()),
-               HARNESS_SUPERVISOR_TOKEN=token)
+    env.update(LYCAON_E2E_STATE_DIR=str(state), LYCAON_E2E_SOCKET_DIR=str(socket_dir),
+               HARNESS_SUPERVISOR_PID=str(os.getpid()), HARNESS_SUPERVISOR_TOKEN=token)
     child = None
     status = 1
     cleanup_status = 0
@@ -133,7 +135,11 @@ def main() -> int:
             if child is not None:
                 stop_stack(child)
         finally:
-            cleanup_status = release_state(state, token, env, created)
+            try:
+                cleanup_status = release_state(state, token, env, created)
+            finally:
+                if env.get("HARNESS_KEEP_STATE") != "1":
+                    remove_socket_dir(socket_dir)
     return status or cleanup_status
 
 
