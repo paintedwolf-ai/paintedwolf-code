@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -64,6 +65,21 @@ func TestRootReadsMapEscapesStructurally(t *testing.T) {
 		} {
 			if err := call(); !errors.Is(err, fs.ErrNotExist) || errors.Is(err, layeredfs.ErrSymlinkEscape) {
 				t.Fatalf("lower call err = %v, want not-found only", err)
+			}
+		}
+	})
+
+	t.Run("file used as a directory is not a directory", func(t *testing.T) {
+		rel := "sub/inside.txt/child"
+		if _, _, err := readBoundedRegularFromRoot(root, filepath.FromSlash(rel), 0); !errors.Is(err, syscall.ENOTDIR) || errors.Is(err, ErrUnauthorizedGitTarget) {
+			t.Fatalf("readBoundedRegularFromRoot(%q) err = %v, want not-a-directory only", rel, err)
+		}
+		for _, call := range []func() error{
+			func() error { _, err := lower.Lstat(rel); return err },
+			func() error { _, _, err := lower.OpenRead(rel); return err },
+		} {
+			if err := call(); !errors.Is(err, syscall.ENOTDIR) || errors.Is(err, layeredfs.ErrSymlinkEscape) {
+				t.Fatalf("lower call err = %v, want not-a-directory only", err)
 			}
 		}
 	})

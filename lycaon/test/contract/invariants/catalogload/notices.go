@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/preflight"
+	"github.com/lycaon/lycaon/internal/session/turnsettlement"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -85,6 +86,18 @@ var noticeClosure = []invariants.Invariant{{
 		surfaceClosure(r, "worker_failure", errorCodeInventory(r).workerFailures, noticeSurfaceCodes(notices(r), "worker_failure"), func(string) bool { return false })
 	},
 }, {
+	// Every settlement stop notice has visible copy, and every closeout notice
+	// is one a settlement raises.
+	Name:    "user-notice-closeout-blocked-closure",
+	Anchors: []invariants.Anchor{invariants.Func("internal/session/turnsettlement", "NoticeCodes")},
+	Check: func(r *invariants.Run) {
+		raised := map[string]bool{}
+		for _, code := range turnsettlement.NoticeCodes() {
+			raised[code] = true
+		}
+		surfaceClosure(r, "closeout_blocked", raised, noticeSurfaceCodes(notices(r), "closeout_blocked"), func(string) bool { return false })
+	},
+}, {
 	// HTTP notices are raised by handlers or handed to them as typed values;
 	// a few are raised outside writeError by design.
 	Name:    "user-notice-http-closure",
@@ -119,6 +132,9 @@ var noticeClosure = []invariants.Invariant{{
 			if _, ok := cfg.UserNotices[string(code)]; !ok {
 				r.Report("the ledger declares %s, which has no user notice", code)
 			}
+		}
+		for _, code := range turnsettlement.NoticeCodes() {
+			declared[code] = true
 		}
 		for code := range cfg.UserNotices {
 			if !declared[code] && !r.Exempt(code) {

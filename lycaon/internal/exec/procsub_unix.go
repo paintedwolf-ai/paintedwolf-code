@@ -6,10 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -127,7 +125,7 @@ func openOutputFIFO(path string) (*outputFIFO, error) {
 		return nil, err
 	}
 	out := &outputFIFO{reader: f, done: done, stop: stop}
-	if runtime.GOOS != "linux" && max(f.Fd(), done.Fd()) >= unix.FD_SETSIZE {
+	if !fifoWaitAccepts(f.Fd(), done.Fd()) {
 		out.close()
 		return nil, unix.EMFILE
 	}
@@ -157,25 +155,6 @@ func (o *outputFIFO) drain(dst io.Writer) error {
 		_, err = io.Copy(dst, o.reader)
 		return err
 	}
-}
-
-func waitOutputFIFO(fd, done int) error {
-	if runtime.GOOS == "linux" {
-		// Linux poll reports hangup only after a writer has connected.
-		// Unlike select it also accepts descriptors beyond FD_SETSIZE.
-		if fd < 0 || fd > math.MaxInt32 || done < 0 || done > math.MaxInt32 {
-			return unix.EBADF
-		}
-		fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}, {Fd: int32(done), Events: unix.POLLIN}}
-		_, err := unix.Poll(fds, -1)
-		return err
-	}
-	// Darwin select observes the first writer close even with no data.
-	var read unix.FdSet
-	read.Set(fd)
-	read.Set(done)
-	_, err := unix.Select(max(fd, done)+1, &read, nil, nil, nil)
-	return err
 }
 
 func openFIFO(path string, mode int) (*os.File, error) {

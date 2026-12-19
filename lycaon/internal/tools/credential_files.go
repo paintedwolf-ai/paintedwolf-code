@@ -21,6 +21,9 @@ type CredentialFiles interface {
 	// Await returns once every admitted root of the project is current.
 	Await(ctx context.Context, wait CredentialWait) error
 	ForgetProject(ctx context.Context, projectID string) error
+	// RetryCoverage clears preserved coverage and transient failures so a
+	// person's new prompt attempts a fresh full pass.
+	RetryCoverage(projectID string)
 	// Delivered records the session's exposure to a credential file.
 	Delivered(ctx context.Context, read CredentialFileRead) error
 	// Authored records values the model already holds.

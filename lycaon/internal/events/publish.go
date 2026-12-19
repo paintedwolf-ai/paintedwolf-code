@@ -104,13 +104,12 @@ type Publisher struct {
 	closed            atomic.Bool
 	activitiesMu      sync.Mutex
 	activities        map[string]map[string]api.ActivityEvent
-	closedActivities  map[string]*closedActivityRing
-	order             publishOrder
-	llmCallsMu        sync.Mutex
-	llmCalls          map[string]api.LLMCallEvent
-	llmTerminated     map[string][]string
-	llmCallEpoch      string
-	llmCallSeq        atomic.Int64
+	closedActivities  closedIDs
+	// order sequences activity and model-call edges alike.
+	order          publishOrder
+	llmCallsMu     sync.Mutex
+	llmCalls       map[string]api.LLMCallEvent
+	closedLLMCalls closedIDs
 
 	messagePatchesMu sync.Mutex
 	messagePatches   *messagePatchCoalescer
