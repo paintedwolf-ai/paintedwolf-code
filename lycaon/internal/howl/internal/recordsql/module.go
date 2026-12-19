@@ -18,11 +18,13 @@ import (
 
 // Module is registered on one per-invocation driver beside the graph module.
 type Module struct {
-	objects   map[string]relation
-	readers   map[string]*recordrelations.Readers
-	statement context.Context
-	reads     map[string][][]any
-	failure   error
+	objects           map[string]relation
+	readers           map[string]*recordrelations.Readers
+	statement         context.Context
+	reads             map[string][][]any
+	statementCoverage []recordrelations.CoverageEntry
+	sessionCoverage   []recordrelations.CoverageEntry
+	failure           error
 	// Calls counts reader calls in the current statement.
 	Calls int
 }
@@ -85,7 +87,25 @@ func (m *Module) Unbind(alias string) { delete(m.readers, alias) }
 // Begin starts a statement: each reader runs at most once per distinct
 // argument set within it.
 func (m *Module) Begin(ctx context.Context) {
-	m.statement, m.reads, m.Calls, m.failure = ctx, map[string][][]any{}, 0, nil
+	m.statement, m.reads, m.statementCoverage, m.Calls, m.failure = ctx, map[string][][]any{}, nil, 0, nil
+}
+
+// StatementCoverage returns the typed incompleteness entries recorded by
+// readers during the current statement.
+func (m *Module) StatementCoverage() []recordrelations.CoverageEntry {
+	if len(m.statementCoverage) == 0 {
+		return nil
+	}
+	return append([]recordrelations.CoverageEntry(nil), m.statementCoverage...)
+}
+
+// SessionCoverage returns the coverage entries accumulated across statements
+// in this invocation, bound to the statements that produced them.
+func (m *Module) SessionCoverage() []recordrelations.CoverageEntry {
+	if len(m.sessionCoverage) == 0 {
+		return nil
+	}
+	return append([]recordrelations.CoverageEntry(nil), m.sessionCoverage...)
 }
 
 // Failure returns the typed cause of the statement's last failed read.
@@ -220,11 +240,29 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	key := t.alias + "\x00" + t.rel.object.Name + "\x00" + fmt.Sprint(req.Equal)
 	rows, ok := t.m.reads[key]
 	if !ok {
-		var err error
-		t.m.Calls++
-		rows, err = t.m.readers[t.alias].Read(ctx, t.rel.catalog.Name, req)
-		if err != nil {
-			return err
+		switch t.rel.catalog.Name {
+		case recordrelations.Coverage:
+			rows = t.m.coverageRows()
+		case recordrelations.Diagnostics:
+			if t.m.readers[t.alias] != nil && t.m.readers[t.alias].Diagnostics != nil {
+				var cov []recordrelations.CoverageEntry
+				var err error
+				t.m.Calls++
+				rows, cov, err = t.m.readers[t.alias].Read(ctx, t.rel.catalog.Name, req)
+				if err != nil {
+					return err
+				}
+				t.m.recordCoverage(cov)
+			}
+		default:
+			var cov []recordrelations.CoverageEntry
+			var err error
+			t.m.Calls++
+			rows, cov, err = t.m.readers[t.alias].Read(ctx, t.rel.catalog.Name, req)
+			if err != nil {
+				return err
+			}
+			t.m.recordCoverage(cov)
 		}
 		visible := len(t.rel.catalog.Columns)
 		for _, row := range rows {
@@ -261,4 +299,27 @@ func (c *cursor) Column(col int) (vtab.Value, error) {
 	return nil, errors.New("invalid record column")
 }
 func (c *cursor) Rowid() (int64, error) { return int64(c.offset + 1), nil }
-func (c *cursor) Close() error          { c.rows, c.args = nil, nil; return nil }
+func (m *Module) recordCoverage(entries []recordrelations.CoverageEntry) {
+	if len(entries) == 0 {
+		return
+	}
+	m.statementCoverage = append(m.statementCoverage, entries...)
+	m.sessionCoverage = append(m.sessionCoverage, entries...)
+}
+
+func (m *Module) coverageRows() [][]any {
+	if len(m.sessionCoverage) == 0 {
+		return nil
+	}
+	out := make([][]any, len(m.sessionCoverage))
+	for i, e := range m.sessionCoverage {
+		var subject any
+		if e.Subject != "" {
+			subject = e.Subject
+		}
+		out[i] = []any{string(e.Relation), string(e.Reason), subject, e.Count}
+	}
+	return out
+}
+
+func (c *cursor) Close() error { c.rows, c.args = nil, nil; return nil }

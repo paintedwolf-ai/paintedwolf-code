@@ -52,7 +52,7 @@ func fakeReaders(t *testing.T, rec *recorded) *recordrelations.Readers {
 				}
 			}
 			rows := reflect.MakeSlice(field.Type().Out(0), 0, 1)
-			return []reflect.Value{reflect.Append(rows, row), reflect.Zero(field.Type().Out(1))}
+			return []reflect.Value{reflect.Append(rows, row), reflect.Zero(field.Type().Out(1)), reflect.Zero(field.Type().Out(2))}
 		}))
 	}
 	return readers

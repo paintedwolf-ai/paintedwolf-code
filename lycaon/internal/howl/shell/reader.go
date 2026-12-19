@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 // Reader exposes a single serialized, read-only workspace to host integrations.
@@ -144,18 +145,21 @@ func (p Parameters) bind(plan *admit.Plan) ([]any, map[string]any, error) {
 // A request channel makes SQLite advance only at the caller's demand. The
 // statement owner holds the normal meter and authorizer until cursor close.
 type Cursor struct {
-	owner   *Reader
-	Columns []string
-	roots   []string
-	broker  Broker
-	fetch   sync.Mutex
-	ready   chan struct{}
-	next    chan struct{}
-	row     chan []any
-	stop    chan struct{}
-	done    chan struct{}
-	once    sync.Once
-	err     error
+	owner      *Reader
+	Columns    []string
+	roots      []string
+	broker     Broker
+	fetch      sync.Mutex
+	mu         sync.Mutex
+	incomplete bool
+	coverage   []recordrelations.CoverageEntry
+	ready      chan struct{}
+	next       chan struct{}
+	row        chan []any
+	stop       chan struct{}
+	done       chan struct{}
+	once       sync.Once
+	err        error
 }
 
 func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
@@ -230,12 +234,14 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 		case <-c.next:
 		}
 		if !rows.Next() {
+			c.captureCoverage(c.owner.s.records.StatementCoverage())
 			if err := rows.Err(); err != nil {
 				return err
 			}
 			return c.Guard(func() error { return nil })
 		}
 		s := c.owner.s
+		c.captureCoverage(s.records.StatementCoverage())
 		if s.delivered >= maxRows {
 			return fail(BudgetExceeded, "row limit")
 		}
@@ -292,6 +298,39 @@ func (c *Cursor) Guard(copyPage func() error) error {
 	}
 	return classify(UnknownObject, c.broker.Guard(c.owner.ctx, c.roots, copyPage))
 }
+func (c *Cursor) captureCoverage(entries []recordrelations.CoverageEntry) {
+	if len(entries) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.incomplete = true
+	c.coverage = append([]recordrelations.CoverageEntry(nil), entries...)
+}
+
+// Incomplete reports whether any record relation read by this cursor reported
+// incomplete evidence, bound from the first fetch.
+func (c *Cursor) Incomplete() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.incomplete
+}
+
+// Status returns 3 when this cursor read incomplete record evidence, else 0.
+func (c *Cursor) Status() int {
+	if c.Incomplete() {
+		return 3
+	}
+	return 0
+}
+
+// Coverage returns the typed coverage rows bound to this cursor's statement.
+func (c *Cursor) Coverage() []recordrelations.CoverageEntry {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]recordrelations.CoverageEntry(nil), c.coverage...)
+}
+
 func (c *Cursor) Close() error {
 	c.once.Do(func() { close(c.stop) })
 	<-c.done

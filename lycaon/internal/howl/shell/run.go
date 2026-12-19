@@ -144,6 +144,10 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			}
 			return err
 		}
+		for _, cov := range s.records.StatementCoverage() {
+			deps.add(Source{Root: s.store.leases["main"].RootID, Relation: string(cov.Relation), Reason: string(cov.Reason)})
+			s.result.Coverage = append(s.result.Coverage, cov)
+		}
 		if p.Persistent() && !p.DDL && p.Intent == "" {
 			s.store.tx.affected += s.changes
 		}
