@@ -204,10 +204,10 @@ func killAndBoot(t *testing.T, points []string, storeTemplate []byte) []crashPoi
 				run.err = fmt.Errorf("copy empty store template: %w", err)
 				return
 			}
-			if run.kill, run.err = runCrashChild("turn", run.dir, point); run.err != nil || run.kill.code != crashExit {
+			if run.kill, run.err = runCrashChild(t.Context(), "turn", run.dir, point); run.err != nil || run.kill.code != crashExit {
 				return
 			}
-			run.boot, run.err = runCrashChild("boot", run.dir, "")
+			run.boot, run.err = runCrashChild(t.Context(), "boot", run.dir, "")
 		})
 	}
 	wg.Wait()
@@ -400,7 +400,7 @@ func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 		return
 	}
 	dir := t.TempDir()
-	clean, err := runCrashChild("turn", dir, "")
+	clean, err := runCrashChild(t.Context(), "turn", dir, "")
 	testutil.FailErr(t, "uninterrupted turn", err)
 	if clean.code != finishedExit {
 		t.Fatalf("uninterrupted turn exited %d\n%s", clean.code, clean.output)
@@ -412,7 +412,7 @@ func TestTurnSurvivesKillAtEveryCommitPoint(t *testing.T) {
 	storeTemplate, err := os.ReadFile(filepath.Join(dir, crashStoreTemplate))
 	testutil.FailErr(t, "read reference store template", err)
 	points := readCommitPoints(t, dir)
-	boot, err := runCrashChild("boot", dir, "")
+	boot, err := runCrashChild(t.Context(), "boot", dir, "")
 	testutil.FailErr(t, "boot uninterrupted store", err)
 	reference := readCrashRun(t, dir, boot)
 	notes := crashNotes(t, reference.crashed)
@@ -624,11 +624,11 @@ func runTurnChild(t *testing.T, dir, killAt string) {
 	testutil.FailErr(t, "create session", err)
 	AttachDefaultAmbient(t, h, t.Context(), sess.ID)
 	testutil.FailErr(t, "record session", os.WriteFile(filepath.Join(dir, crashSession), []byte(sess.ID), 0o600))
-	settleProjectWatch(t, project, func() {
+	testutil.FailErr(t, "settle project watch", settleProjectWatch(t.Context(), project, killAt, func() {
 		credentials := h.Sessions.Manager.ToolContext.CredentialFiles
 		credentials.Start(sess.ProjectID)
 		testutil.FailErr(t, "index project roots before arming", credentials.Await(t.Context(), tools.CredentialWait{ProjectID: sess.ProjectID}))
-	})
+	}))
 	tracer.armed.Store(true)
 	_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Read the notes.")
 	testutil.FailErr(t, "prompt", err)
@@ -650,36 +650,51 @@ func disableScanCadence(t *testing.T, dir string) {
 	testutil.FailErr(t, "turn security scanners off", os.WriteFile(filepath.Join(configDir, "security-scanners.yaml"), []byte("enabled: false\n"), 0o600))
 }
 
-// watchBarrier is the directory the turn child creates once its project is
-// watched. A platform stream delivers in order and may report writes made just
-// before it started, as FSEvents does, so the barrier's delivery follows every
-// delivery for the seeded files.
-const watchBarrier = "watched"
+// settleWatchBound bounds one watcher barrier wait in a turn child. Normal
+// settlement completes via the watcher's explicit sentinel acknowledgement
+// and does not sleep on this bound.
+const settleWatchBound = 30 * time.Second
 
-// settleProjectWatch starts the project's watch with ensureWatch and returns
-// once every delivery for earlier writes has run its observers, so none of
-// them commits after the tracer is armed.
-func settleProjectWatch(t *testing.T, project string, ensureWatch func()) {
-	t.Helper()
-	delivered := make(chan struct{})
-	var once sync.Once
-	unregister := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
-		if ev.Kind == repochange.WorktreeChanged && slices.Contains(ev.Paths, watchBarrier) {
-			once.Do(func() { close(delivered) })
-		}
-	})
-	defer unregister()
-	ensureWatch()
-	// Creating a directory is a single event on every platform stream.
-	testutil.FailErr(t, "create watch barrier", os.Mkdir(filepath.Join(project, watchBarrier), 0o755))
-	select {
-	case <-delivered:
-	case <-t.Context().Done():
-		t.Fatal("the project watch never delivered its barrier")
+// watchSettleError reports that a project's watch did not acknowledge
+// settlement before the turn armed its commit tracer.
+type watchSettleError struct {
+	KillAt string
+	Root   string
+	Status repochange.SettleStatus
+}
+
+func (e *watchSettleError) Error() string {
+	point := e.KillAt
+	if point == "" {
+		point = "reference"
 	}
-	// An earlier batch may still be running observers beside the barrier's;
-	// with no grace this waits for the debouncer to hold no batch for the root.
-	repochange.WaitQuiet(t.Context(), project, 0, time.Hour)
+	return fmt.Sprintf("turn child %q failed to settle project watch for %s: %s", point, e.Root, settleStatusName(e.Status))
+}
+
+func settleStatusName(status repochange.SettleStatus) string {
+	switch status {
+	case repochange.SettleQuiet:
+		return "quiet"
+	case repochange.SettleUnwatched:
+		return "unwatched"
+	case repochange.SettleUnproven:
+		return "unproven"
+	case repochange.SettleUnsettled:
+		return "unsettled"
+	default:
+		return strconv.Itoa(int(status))
+	}
+}
+
+// settleProjectWatch starts the project's watch with ensureWatch and waits for
+// the watcher's explicit settlement acknowledgement so every delivery for
+// earlier writes has finished running its observers before the tracer is armed.
+func settleProjectWatch(ctx context.Context, project, killAt string, ensureWatch func()) error {
+	ensureWatch()
+	if status := repochange.SettleRootStatus(ctx, project, settleWatchBound); status != repochange.SettleQuiet {
+		return &watchSettleError{KillAt: killAt, Root: project, Status: status}
+	}
+	return nil
 }
 
 // runBootChild boots the host left on dir twice, as the engine's next two
@@ -776,8 +791,8 @@ type crashChild struct {
 
 // runCrashChild runs this binary in mode on dir; it is safe to call from any
 // goroutine.
-func runCrashChild(mode, dir, killAt string) (crashChild, error) {
-	child := exec.Command(os.Args[0], "-test.run=^TestTurnSurvivesKillAtEveryCommitPoint$", "-test.count=1", "-test.v")
+func runCrashChild(ctx context.Context, mode, dir, killAt string) (crashChild, error) {
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTurnSurvivesKillAtEveryCommitPoint$", "-test.count=1", "-test.v")
 	child.Env = append(os.Environ(), crashModeEnv+"="+mode, crashDirEnv+"="+dir, crashAtEnv+"="+killAt)
 	output, err := child.CombinedOutput()
 	var exited *exec.ExitError
