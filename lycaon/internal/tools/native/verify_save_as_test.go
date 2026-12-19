@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/scratchexport"
@@ -603,9 +606,21 @@ func assertBackgroundVerifySettlement(t *testing.T, occupyWhileRunning bool) {
 	verifyTool := &native.VerifyTool{Programs: f.Runtime}
 	testutil.FailErr(t, "register verify", f.Runtime.Registry.Register("verify", verifyTool.Run))
 
-	startedPath := filepath.Join(f.Dir, "verify-bg.started")
-	gatePath := filepath.Join(f.Dir, "verify-bg.gate")
-	t.Cleanup(func() { _ = os.WriteFile(gatePath, []byte("cleanup\n"), 0o600) })
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseProgram := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseProgram)
+	f.Runtime.Evaluate = func(evalCtx context.Context, _ commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
+		close(entered)
+		select {
+		case <-release:
+			_, _ = fmt.Fprint(ports.Streams.Output, "verify-bg-ok\n")
+			return commandprogram.ProgramOutcome{}, nil
+		case <-evalCtx.Done():
+			return commandprogram.ProgramOutcome{Status: 130}, evalCtx.Err()
+		}
+	}
 
 	type bgStartRes struct {
 		raw string
@@ -614,7 +629,7 @@ func assertBackgroundVerifySettlement(t *testing.T, occupyWhileRunning bool) {
 	bgCh := make(chan bgStartRes, 1)
 	go func() {
 		raw, runErr := f.Invoke(t, ctx, "verify", map[string]any{
-			"command": "sh -c 'touch verify-bg.started; while [ ! -f verify-bg.gate ]; do sleep 0.02; done; echo verify-bg-ok'",
+			"command": "echo verify-bg-ok",
 			"save_as": "verify-bg.json",
 		}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 			tc.Host.SessionScratchDir = scratchDir
@@ -626,18 +641,12 @@ func assertBackgroundVerifySettlement(t *testing.T, occupyWhileRunning bool) {
 		bgCh <- bgStartRes{raw: raw, err: runErr}
 	}()
 
-	// Once the command runs and the inline wait is armed on the manual clock,
-	// move the clock past the inline wait so the call continues in the background.
-	for {
-		select {
-		case early := <-bgCh:
-			t.Fatalf("verify exited before background continuation: err=%v raw=%s", early.err, early.raw)
-		default:
-		}
-		if _, statErr := os.Stat(startedPath); statErr == nil && bgClock.Pending() > 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	// attend arms the inline-wait timer on bgClock before spawning Evaluate, so
+	// receiving entered guarantees the program is running and the timer is armed.
+	select {
+	case <-entered:
+	case early := <-bgCh:
+		t.Fatalf("verify exited before background continuation: err=%v raw=%s", early.err, early.raw)
 	}
 	bgClock.Advance(toolcontract.ProgramInlineWait + time.Millisecond)
 	bgStart := <-bgCh
@@ -681,23 +690,10 @@ func assertBackgroundVerifySettlement(t *testing.T, occupyWhileRunning bool) {
 		testutil.FailErr(t, "occupy destination", os.WriteFile(destPath, []byte("occupant"), 0o600))
 	}
 
-	// Release the command and drive the manual clock until the job has ended.
-	testutil.FailErr(t, "write release gate", os.WriteFile(gatePath, []byte("go\n"), 0o600))
-	ended := make(chan error, 1)
-	go func() {
-		_, _, err := f.Runtime.Supervisor.Background.Lifecycle.Wait(ctx, f.Session, bgDoc.Handle)
-		ended <- err
-	}()
-	for waiting := true; waiting; {
-		select {
-		case err := <-ended:
-			testutil.FailErr(t, "wait for background verify", err)
-			waiting = false
-		default:
-			bgClock.Advance(50 * time.Millisecond)
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
+	// Release the program and wait for the background lifecycle to settle.
+	releaseProgram()
+	_, _, waitErr := f.Runtime.Supervisor.Background.Lifecycle.Wait(ctx, f.Session, bgDoc.Handle)
+	testutil.FailErr(t, "wait for background verify", waitErr)
 
 	first, second := read("first settled read"), read("second settled read")
 	if first.Running || first.SaveAsResult == nil || !reflect.DeepEqual(first.SaveAsResult, second.SaveAsResult) {
@@ -881,9 +877,21 @@ func TestVerifyRefusedParkWithFailedPersistFallsBackToContinueProgramExportError
 		verifyTool := &native.VerifyTool{Programs: f.Runtime}
 		testutil.FailErr(t, "register verify", f.Runtime.Registry.Register("verify", verifyTool.Run))
 
-		startedPath := filepath.Join(f.Dir, name+".started")
-		gatePath := filepath.Join(f.Dir, name+".gate")
-		t.Cleanup(func() { _ = os.WriteFile(gatePath, []byte("cleanup\n"), 0o600) })
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseProgram := func() { releaseOnce.Do(func() { close(release) }) }
+		t.Cleanup(releaseProgram)
+		f.Runtime.Evaluate = func(evalCtx context.Context, _ commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
+			close(entered)
+			select {
+			case <-release:
+				_, _ = fmt.Fprintf(ports.Streams.Output, "%s-ok\n", name)
+				return commandprogram.ProgramOutcome{}, nil
+			case <-evalCtx.Done():
+				return commandprogram.ProgramOutcome{Status: 130}, evalCtx.Err()
+			}
+		}
 
 		type runRes struct {
 			raw string
@@ -892,7 +900,7 @@ func TestVerifyRefusedParkWithFailedPersistFallsBackToContinueProgramExportError
 		resCh := make(chan runRes, 1)
 		go func() {
 			raw, err := f.Invoke(t, ctx, "verify", map[string]any{
-				"command":        "sh -c 'touch " + name + ".started; while [ ! -f " + name + ".gate ]; do sleep 0.02; done; echo " + name + "-ok'",
+				"command":        "echo " + name + "-ok",
 				"save_as":        dest,
 				"until_complete": true,
 			}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
@@ -905,30 +913,16 @@ func TestVerifyRefusedParkWithFailedPersistFallsBackToContinueProgramExportError
 			resCh <- runRes{raw: raw, err: err}
 		}()
 
-		startDeadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(startDeadline) {
-			select {
-			case early := <-resCh:
-				t.Fatalf("%s: verify exited before starting command: raw=%s err=%v", name, early.raw, early.err)
-			default:
-			}
-			if _, statErr := os.Stat(startedPath); statErr == nil {
-				break
-			}
-			time.Sleep(15 * time.Millisecond)
-		}
-		if _, statErr := os.Stat(startedPath); statErr != nil {
-			t.Fatalf("%s: verify command did not start before deadline: %v", name, statErr)
+		select {
+		case <-entered:
+		case early := <-resCh:
+			t.Fatalf("%s: verify exited before starting command: raw=%s err=%v", name, early.raw, early.err)
 		}
 
 		// Advance past ProgramInlineWait so attend enters the until_complete park
 		// path, observes ParkProgram refusal, and falls through to continueProgram.
 		bgClock.Advance(toolcontract.ProgramInlineWait + time.Second)
-		select {
-		case <-parker.called:
-		case <-time.After(5 * time.Second):
-			t.Fatalf("%s: ParkProgram was never invoked (calls=%d)", name, parker.calls.Load())
-		}
+		testutil.Receive(t, name+" ParkProgram invocation", parker.called)
 		if parker.calls.Load() < 1 {
 			t.Fatalf("%s: expected ParkProgram refusal call, got %d", name, parker.calls.Load())
 		}
@@ -955,22 +949,11 @@ func TestVerifyRefusedParkWithFailedPersistFallsBackToContinueProgramExportError
 			}
 		}
 
-		// Release gate and await actual background job settlement BEFORE checking
+		// Release program and await actual background job settlement BEFORE checking
 		// publication state on disk.
-		testutil.FailErr(t, name+" release gate", os.WriteFile(gatePath, []byte("go\n"), 0o600))
-		settleDeadline := time.Now().Add(5 * time.Second)
-		settled := false
-		for time.Now().Before(settleDeadline) {
-			known, isRunning := f.Background.State(f.Session, running.Handle)
-			if known && !isRunning {
-				settled = true
-				break
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		if !settled {
-			t.Fatalf("%s: background verify job %s did not settle after releasing gate", name, running.Handle)
-		}
+		releaseProgram()
+		_, _, waitErr := f.Runtime.Supervisor.Background.Lifecycle.Wait(ctx, f.Session, running.Handle)
+		testutil.FailErr(t, name+" wait for background verify", waitErr)
 
 		destAbs := filepath.Join(scratchDir, dest)
 		if permanentBlock {
