@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -11,11 +12,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
-func newCredentialRoot(row db.ProjectRoots, anchor *pinnedRootAnchor, physicalKey string) *credentialRoot {
+// newCredentialRoot admits one root generation. refusal is why its anchor
+// could not be opened, if it could not.
+func newCredentialRoot(row db.ProjectRoots, anchor *pinnedRootAnchor, physicalKey string, refusal error) *credentialRoot {
 	r := &credentialRoot{
 		projectID:      row.ProjectID,
 		id:             row.ID,
@@ -28,7 +32,12 @@ func newCredentialRoot(row db.ProjectRoots, anchor *pinnedRootAnchor, physicalKe
 		settled:        make(chan struct{}),
 		trace:          credentialRootTrace{lifetimeID: nextCredentialRootLifetime.Add(1)},
 	}
-	if anchor == nil || !hasValidRootFSIdentity(anchor.identity()) {
+	switch {
+	case anchor != nil && hasValidRootFSIdentity(anchor.identity()):
+	case errors.Is(refusal, descriptors.ErrCapacity):
+		r.err = fmt.Errorf("%w: %w", errCredentialCoverageUnavailable, refusal)
+		r.failure.kind = credentialFailureCapacity
+	default:
 		r.err = errCredentialRootIdentityChanged
 		r.failure.kind = credentialFailureTransient
 		r.failure.transientExhausted = true
@@ -322,13 +331,13 @@ func (i *credentialIndex) admit(ctx context.Context, projectID string) ([]*crede
 func (i *credentialIndex) prepareReconcileCandidates(
 	admitted []db.ProjectRoots,
 	infos map[string]fs.FileInfo,
-) (observed map[string]*credentialRoot, candidates map[string]*pinnedRootAnchor, closed bool) {
+) (observed map[string]*credentialRoot, candidates map[string]*pinnedRootAnchor, refusals map[string]error, closed bool) {
 	observed = make(map[string]*credentialRoot, len(admitted))
 	var needAnchor []db.ProjectRoots
 	i.mu.Lock()
 	if i.closed {
 		i.mu.Unlock()
-		return nil, nil, true
+		return nil, nil, nil, true
 	}
 	for _, row := range admitted {
 		key := credentialRootKey(row.ProjectID, row.ID)
@@ -341,13 +350,16 @@ func (i *credentialIndex) prepareReconcileCandidates(
 	}
 	i.mu.Unlock()
 	candidates = make(map[string]*pinnedRootAnchor, len(needAnchor))
+	refusals = make(map[string]error)
 	for _, row := range needAnchor {
 		key := credentialRootKey(row.ProjectID, row.ID)
-		if anchor := i.walkFS.openAnchor(row.Path); anchor != nil {
+		if anchor, err := i.walkFS.openAnchor(i.capacity, row.Path); anchor != nil {
 			candidates[key] = anchor
+		} else {
+			refusals[key] = err
 		}
 	}
-	return observed, candidates, false
+	return observed, candidates, refusals, false
 }
 
 func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, projectID string, admitted []db.ProjectRoots, regs map[string]func()) []*credentialRoot {
@@ -362,7 +374,7 @@ func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, p
 			infos[key] = info
 		}
 	}
-	observed, candidates, closed := i.prepareReconcileCandidates(admitted, infos)
+	observed, candidates, refusals, closed := i.prepareReconcileCandidates(admitted, infos)
 	if closed {
 		for _, unreg := range regs {
 			if unreg != nil {
@@ -418,16 +430,18 @@ func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, p
 				needsReplace = true
 			case recorded == nil && currentInfo != nil:
 				needsReplace = true
-			case recorded != nil && currentInfo == nil && root.err == nil:
-				root.ready = false
-				root.full = true
-				root.fullReq = credentialFullRequest{reason: reasonFullRequested, cause: causeRootIdentityLost}
+			case recorded != nil && currentInfo == nil:
+				// A vanished folder retires its anchor; the folder's return re-anchors.
+				needsReplace = true
 			}
 		}
 		if needsReplace {
 			candidate := candidates[key]
 			delete(candidates, key)
-			replacement := newCredentialRoot(row, candidate, physKeys[key])
+			replacement := newCredentialRoot(row, candidate, physKeys[key], refusals[key])
+			if replacement.failure.kind == credentialFailureCapacity {
+				i.retryWhenCapacityFreesLocked(ctx, projectID)
+			}
 			if regs != nil {
 				replacement.unregisterWatch = regs[key]
 				delete(regs, key)

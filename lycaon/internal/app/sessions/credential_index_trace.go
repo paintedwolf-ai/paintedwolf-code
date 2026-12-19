@@ -100,7 +100,6 @@ const (
 	causeDeliberateRetry   credentialStepCause = "deliberate_retry"
 	causeTransientRepair   credentialStepCause = "transient_repair"
 	causeProbeRecovered    credentialStepCause = "probe_recovered"
-	causeRootIdentityLost  credentialStepCause = "root_identity_lost"
 	causeGap               credentialStepCause = "gap"
 	causeOverflow          credentialStepCause = "overflow"
 	causeCredentialDelta   credentialStepCause = "credential_delta"

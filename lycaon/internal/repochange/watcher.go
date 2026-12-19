@@ -59,6 +59,9 @@ type worktreeWatcher struct {
 	rootInfo os.FileInfo
 	// A native removal can erase the root registration before a health check.
 	rootWatchRemoved bool
+	// vanished marks a watcher closed in place because its root disappeared;
+	// it is the only closed watcher that rebinds.
+	vanished bool
 	// mountMissing detects when a root's backing mount has fallen back to an
 	// underlying volume, whose directory must not be watched as the project.
 	mountMissing func() bool
@@ -321,12 +324,19 @@ func (w *worktreeWatcher) verifyRootHealth() bool {
 		w.faulted = true
 		w.lossEpoch++
 		transitioned = true
+		w.vanished = rootMissing
 	}
 	w.mu.Unlock()
 	if transitioned {
 		slog.Warn("worktree watcher root unavailable or unmounted",
 			"root_hash", observability.OpaqueRootHash(w.root), "watch_lost", watchLost, "root_missing", rootMissing, "identity_changed", identityChanged)
 		w.notifyResync()
+		if rootMissing {
+			// A vanished root keeps its faulted registry entry but releases its
+			// native streams and budget; Ensure rebinds once the folder returns.
+			// The loop may be the caller, and closing waits on its stream.
+			go w.close()
+		}
 	}
 	return false
 }
@@ -338,10 +348,7 @@ func (w *worktreeWatcher) needsRebind() bool {
 		return false
 	}
 	w.mu.Lock()
-	if w.closed {
-		w.mu.Unlock()
-		return false
-	}
+	closed, vanished := w.closed, w.vanished
 	alreadyFaulted := w.faulted
 	mountMissing := w.mountMissing
 	rootInfo := w.rootInfo
@@ -353,6 +360,9 @@ func (w *worktreeWatcher) needsRebind() bool {
 	if statErr != nil || !currentInfo.IsDir() {
 		w.verifyRootHealth()
 		return false
+	}
+	if closed {
+		return vanished && (mountMissing == nil || !mountMissing())
 	}
 	watchLost := rootWatchRemoved || (watched && w.watcher != nil && !w.watcher.HasWatch(w.root))
 	identityChanged := rootInfo != nil && !os.SameFile(rootInfo, currentInfo)

@@ -97,12 +97,11 @@ func TestCredentialWatchedNestedAndCuratedBoundaryWritesPreserveCatalogGeometry(
 		t.Run(tc.name, func(t *testing.T) {
 			sharedBefore := repochange.CurrentEpoch(root)
 			credBefore := repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(root))
+			// Darwin settles without proving delivery, so the write is attributed
+			// by the credential publication that names it.
+			published := publicationOf(t, repochange.RegisterCredentialObserver, root, tc.rel, credBefore)
 			testutil.FailErr(t, "rotate "+tc.rel, os.WriteFile(filepath.Join(root, filepath.FromSlash(tc.rel)), []byte("SECRET="+tc.rotated+"\n"), 0o600))
-
-			settleCredentialFixture(t, root)
-			if repochange.CredentialEpochCurrentByKey(repochange.PhysicalKey(root), credBefore) {
-				t.Fatalf("native write did not advance credential epoch for %s", tc.rel)
-			}
+			testutil.AwaitClosed(t, "credential epoch advanced by the "+tc.rel+" write", published)
 			testutil.FailErr(t, "await after "+tc.rel+" write", awaitCredentials(t.Context(), files))
 			if !activeCredentialSecrets(files, "proj-1")[tc.rotated] {
 				t.Fatalf("rotated secret %q for %s not harvested: %v", tc.rotated, tc.rel, activeCredentialSecrets(files, "proj-1"))

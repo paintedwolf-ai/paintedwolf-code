@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/keylock"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -140,6 +141,7 @@ type credentialIndex struct {
 	coverage func(string) repochange.CredentialWatchCoverage
 	register func(context.Context, string) func()
 	walkFS   credentialWalkFS
+	capacity anchorCapacity
 	// steps receives the diagnostic record of every settled step.
 	steps  func(context.Context, credentialStepRecord)
 	now    func() time.Time
@@ -151,6 +153,11 @@ type credentialIndex struct {
 	roots     map[string]*credentialRoot
 	forgotten map[string]struct{}
 	closed    bool
+
+	// capacityRefused holds projects with a root refused for descriptor
+	// capacity; one waiter re-admits them once a watch slot is granted.
+	capacityRefused map[string]struct{}
+	capacityWaiting bool
 }
 
 func newCredentialIndex(files *credentialFiles, events activityPublisher) *credentialIndex {
@@ -160,11 +167,14 @@ func newCredentialIndex(files *credentialFiles, events activityPublisher) *crede
 		coverage:  repochange.CredentialCoverage,
 		register:  repochange.RegisterCredentialRoot,
 		walkFS:    osCredentialWalkFS(),
+		capacity:  descriptors.Process(),
 		steps:     logCredentialStep,
 		now:       time.Now,
 		after:     time.After,
 		roots:     map[string]*credentialRoot{},
 		forgotten: map[string]struct{}{},
+
+		capacityRefused: map[string]struct{}{},
 	}
 }
 
@@ -421,7 +431,7 @@ func (i *credentialIndex) settledFailureLocked(root *credentialRoot, cov repocha
 		return nil
 	}
 	switch root.failure.kind {
-	case credentialFailureDenied, credentialFailureOversized:
+	case credentialFailureDenied, credentialFailureOversized, credentialFailureCapacity:
 		return safeCoverageIssueForRoot(root)
 	case credentialFailureCoverage:
 		if !coverageRestored(root.covState.failedCoverage, cov) {
@@ -455,7 +465,7 @@ func (i *credentialIndex) kickLocked(ctx context.Context, root *credentialRoot, 
 	}
 	switch root.failure.kind {
 	case credentialFailureNone:
-	case credentialFailureDenied, credentialFailureOversized:
+	case credentialFailureDenied, credentialFailureOversized, credentialFailureCapacity:
 		return
 	case credentialFailureCoverage:
 		if !coverageRestored(root.covState.failedCoverage, cov) {
@@ -483,7 +493,8 @@ func (i *credentialIndex) RetryCoverage(projectID string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	for _, root := range i.roots {
-		if root.projectID != projectID {
+		// An unanchored root recovers only through re-admission.
+		if root.projectID != projectID || root.anchor == nil {
 			continue
 		}
 		if root.failure.kind == credentialFailureCoverage || root.failure.transientExhausted || isCoverageFailure(root.err) {
