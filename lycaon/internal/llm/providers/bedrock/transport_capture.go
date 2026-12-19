@@ -18,20 +18,17 @@ import (
 type bedrockSourceReqKey struct{}
 
 type bedrockCaptureBinding struct {
-	mu             sync.Mutex
-	req            modelcall.CompletionRequest
-	recordedOnce   bool
-	lastAttemptSeq int
+	mu           sync.Mutex
+	req          modelcall.CompletionRequest
+	recordedOnce bool
 }
 
-func withBedrockCaptureBinding(ctx context.Context, req modelcall.CompletionRequest) (context.Context, *bedrockCaptureBinding) {
+func withBedrockCaptureBinding(ctx context.Context, req modelcall.CompletionRequest) context.Context {
 	if req.ControlCapture == nil {
-		return ctx, nil
+		return ctx
 	}
-	binding := &bedrockCaptureBinding{req: req}
 	ctx = modelcall.WithAttemptCapture(ctx, req.ControlCapture)
-	ctx = context.WithValue(ctx, bedrockSourceReqKey{}, binding)
-	return ctx, binding
+	return context.WithValue(ctx, bedrockSourceReqKey{}, &bedrockCaptureBinding{req: req})
 }
 
 func bedrockBindingFromContext(ctx context.Context) *bedrockCaptureBinding {
@@ -44,8 +41,7 @@ func bedrockBindingFromContext(ctx context.Context) *bedrockCaptureBinding {
 
 // bedrockCaptureClient wraps the AWS SDK HTTP client so every physical Bedrock
 // Converse HTTP request captures the actual SDK-serialized wire JSON (including
-// real cachePoint blocks and toolConfig) and sanitized headers, excluding AWS
-// SigV4 and credential headers.
+// real cachePoint blocks and toolConfig) and counts the physical send.
 type bedrockHTTPDoer interface {
 	Do(*http.Request) (*http.Response, error)
 }
@@ -90,20 +86,7 @@ func (c *bedrockCaptureClient) Do(httpReq *http.Request) (*http.Response, error)
 	} else {
 		capture.RecordWithDialect(modelcall.WireDialectBedrock, body)
 	}
-	resp, seq, err := providerwire.RecordHTTPAttempt(
-		httpReq.Context(),
-		capture,
-		modelcall.WireDialectBedrock,
-		httpReq,
-		body,
-		c.base.Do,
-	)
-	if binding != nil && seq > 0 {
-		binding.mu.Lock()
-		binding.lastAttemptSeq = seq
-		binding.mu.Unlock()
-	}
-	return resp, err
+	return providerwire.RecordHTTPAttempt(capture, httpReq, c.base.Do)
 }
 
 // attachBedrockWireProvenanceFromOrigins builds WireBlocks directly from the

@@ -24,9 +24,7 @@ type RequestControlCapture struct {
 	mu               sync.Mutex
 	requests         []map[string]json.RawMessage
 	attempts         []DispatchAttempt
-	physicalAttempts []PhysicalAttemptObservation
 	physicalCount    int
-	overflow         AttemptOverflowSummary
 	input            []ModelInputSegment
 	dialect          WireDialect
 	provenance       *PromptProvenance
@@ -37,9 +35,6 @@ type RequestControlCapture struct {
 	credentialGen    string
 	// Wire receives serialized adapter requests only for an opted-in collection.
 	Wire *WireCapture
-	// RawAttemptObserver is an optional test-only hook invoked on each physical
-	// transport send with sanitized metadata and the raw request body.
-	RawAttemptObserver func(obs PhysicalAttemptObservation, rawBody []byte)
 }
 
 // RecordDispatch records an adapter dispatch together with the request the

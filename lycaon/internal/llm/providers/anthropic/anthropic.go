@@ -161,8 +161,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 		return nil, err
 	}
 	req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectAnthropic, body)
-	var attemptSeq int
-	attempt := p.messagesAttempt(p.ResolveModel(req), req.ControlCapture, body, &attemptSeq)
+	attempt := p.messagesAttempt(p.ResolveModel(req), req.ControlCapture, body)
 	run := providerretry.RunProviderAttempts
 	if req.IsCacheRefresh() {
 		run = providerretry.RunSingleAttempt
@@ -183,9 +182,6 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 	out, err := mapAnthropicResponse(&wire)
 	if err != nil {
 		return nil, err
-	}
-	if attemptSeq > 0 {
-		req.ControlCapture.BindPhysicalAttemptUsage(attemptSeq, modelcall.AttemptOutcomeSucceeded, &out.Usage)
 	}
 	if req.IsCacheRefresh() {
 		// Non-generating refresh never runs ordinary empty-completion or truncation repair.
@@ -208,16 +204,15 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 		return nil, err
 	}
 	req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectAnthropic, body)
-	var attemptSeq int
-	resp, err := providerretry.RunProviderAttempts(ctx, p.messagesAttempt(p.ResolveModel(req), req.ControlCapture, body, &attemptSeq)) //nolint:bodyclose // The reader goroutine closes the body.
+	resp, err := providerretry.RunProviderAttempts(ctx, p.messagesAttempt(p.ResolveModel(req), req.ControlCapture, body)) //nolint:bodyclose // The reader goroutine closes the body.
 	if err != nil {
 		return nil, err
 	}
-	return p.streamFromResponse(ctx, req, resp, attemptSeq), nil
+	return p.streamFromResponse(ctx, req, resp), nil
 }
 
 // messagesAttempt is one Messages request under the provider's retry policy.
-func (p *Provider) messagesAttempt(model string, capture *modelcall.RequestControlCapture, body []byte, lastSeq *int) providerretry.ProviderAttempt {
+func (p *Provider) messagesAttempt(model string, capture *modelcall.RequestControlCapture, body []byte) providerretry.ProviderAttempt {
 	return providerretry.ProviderAttempt{
 		ProviderID:   p.id,
 		Model:        model,
@@ -228,11 +223,7 @@ func (p *Provider) messagesAttempt(model string, capture *modelcall.RequestContr
 			if err != nil {
 				return nil, err
 			}
-			resp, seq, err := providerwire.RecordHTTPAttempt(attemptCtx, capture, modelcall.WireDialectAnthropic, httpReq, body, p.client.Do)
-			if lastSeq != nil && seq > 0 {
-				*lastSeq = seq
-			}
-			return resp, err
+			return providerwire.RecordHTTPAttempt(capture, httpReq, p.client.Do)
 		},
 		Describe: anthropicHTTPError,
 	}
@@ -261,17 +252,14 @@ type anthropicStreamDelta struct {
 	StopReason  string `json:"stop_reason"`
 }
 
-func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.CompletionRequest, resp *http.Response, attemptSeq int) <-chan modelcall.StreamChunk {
+func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.CompletionRequest, resp *http.Response) <-chan modelcall.StreamChunk {
 	model := p.ResolveModel(req)
 	ch := make(chan modelcall.StreamChunk)
-	binder := modelcall.NewStreamAttemptBinder(req.ControlCapture, attemptSeq)
 	go func() {
 		defer close(ch)
 		defer func() { _ = resp.Body.Close() }()
 
 		var usage modelcall.TokenUsage
-		streamOutcome := modelcall.AttemptOutcomeUnknown
-		defer func() { finishStreamAttempt(ctx, binder, usage, streamOutcome) }()
 		var inputReported bool
 		var stopReason string
 		toolAcc := make(map[int]*providerwire.StreamTool)
@@ -292,7 +280,6 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 			}
 			var ev anthropicStreamEvent
 			if err := json.Unmarshal([]byte(payload), &ev); err != nil {
-				streamOutcome = modelcall.AttemptOutcomeFailed
 				modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: fmt.Errorf("anthropic: malformed SSE payload: %w", err), Done: true})
 				return
 			}
@@ -377,7 +364,6 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 					}
 				}
 			case "error":
-				streamOutcome = modelcall.AttemptOutcomeFailed
 				modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: fmt.Errorf("anthropic: stream error: %s", payload), Done: true})
 				return
 			case "message_stop":
@@ -385,16 +371,10 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 			}
 		}
 		if err := failure.ClassifyStreamEnd(ctx, p.id, model, scanner.Err(), sawTerminal, sawOutput || len(toolAcc) > 0, "stream ended before message_stop", true); err != nil {
-			if ctx.Err() != nil {
-				streamOutcome = modelcall.AttemptOutcomeCanceled
-			} else {
-				streamOutcome = modelcall.AttemptOutcomeFailed
-			}
 			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: err, Usage: usage, Done: true})
 			return
 		}
 		if !sawOutput {
-			streamOutcome = modelcall.AttemptOutcomeFailed
 			entry, _ := p.ModelEntry(model)
 			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
 				Err: modelcall.EmptyOrTruncatedOutputError(
@@ -408,7 +388,6 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 			return
 		}
 		if len(toolAcc) > 0 {
-			streamOutcome = modelcall.AttemptOutcomeSucceeded
 			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
 				ToolCalls:        providerwire.CollectToolCalls(toolAcc, stopReason == "max_tokens", true),
 				ReasoningDetails: anthropicReasoningDetails(reasoningBlocks),
@@ -418,7 +397,6 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 			})
 			return
 		}
-		streamOutcome = modelcall.AttemptOutcomeSucceeded
 		modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Usage: usage, ReasoningDetails: anthropicReasoningDetails(reasoningBlocks), FinishReason: stopReason, Done: true, Err: modelcall.OutputTruncation(req, p.id, model, stopReason, usage, false)})
 	}()
 	return ch
@@ -462,14 +440,6 @@ func (p *Provider) PreparedWireBytes(req modelcall.CompletionRequest) (int, erro
 		return 0, err
 	}
 	return len(body), nil
-}
-
-func finishStreamAttempt(ctx context.Context, binder *modelcall.StreamAttemptBinder, usage modelcall.TokenUsage, outcome modelcall.AttemptOutcome) {
-	binder.ObserveUsage(usage)
-	if outcome == modelcall.AttemptOutcomeUnknown && ctx.Err() != nil {
-		outcome = modelcall.AttemptOutcomeCanceled
-	}
-	binder.Finish(outcome)
 }
 
 func newSSEScanner(r io.Reader) *bufio.Scanner {

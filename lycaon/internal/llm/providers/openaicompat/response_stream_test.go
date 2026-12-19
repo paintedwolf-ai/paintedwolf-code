@@ -29,7 +29,7 @@ func TestOpenAIInterruptedResponsePreservesPartialOutputAndCause(t *testing.T) {
 		t.Run(cause.Error(), func(t *testing.T) {
 			body := io.MultiReader(strings.NewReader("data: {\"choices\":[{\"delta\":{\"content\":\"Partial response\"}}]}\n\n"), interruptedResponseReader{cause})
 			provider := &Provider{id: "fixture"}
-			stream, err := provider.streamChatCompletionFromResponse(t.Context(), modelcall.CompletionRequest{Model: "model"}, &http.Response{Body: io.NopCloser(body)}, 0)
+			stream, err := provider.streamChatCompletionFromResponse(t.Context(), modelcall.CompletionRequest{Model: "model"}, &http.Response{Body: io.NopCloser(body)})
 			testutil.FailErr(t, "open interrupted response", err)
 			var content string
 			var terminal error
@@ -71,7 +71,7 @@ func TestOpenAIEmptyStreamRetainsWireTerminalFact(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			provider := &Provider{id: "fixture"}
-			stream, err := provider.streamChatCompletionFromResponse(t.Context(), modelcall.CompletionRequest{Model: "model"}, &http.Response{Body: io.NopCloser(strings.NewReader(test.body))}, 0)
+			stream, err := provider.streamChatCompletionFromResponse(t.Context(), modelcall.CompletionRequest{Model: "model"}, &http.Response{Body: io.NopCloser(strings.NewReader(test.body))})
 			testutil.FailErr(t, "read empty stream", err)
 			_, _, err = modelcall.CollectStream(stream)
 			empty, ok := failure.AsProviderEmptyCompletion(err)
@@ -87,7 +87,7 @@ func TestOpenAIStreamErrorFrameEndsTheStreamWithTheProviderError(t *testing.T) {
 		"data: {\"choices\":[{\"delta\":{\"content\":\"response\"}}]}\n\n" +
 		"data: {\"error\":{\"message\":\"upstream overloaded\",\"type\":\"server_error\",\"code\":502}}\n\n"
 	provider := &Provider{id: "fixture"}
-	stream, err := provider.streamChatCompletionFromResponse(t.Context(), modelcall.CompletionRequest{Model: "model"}, &http.Response{Body: io.NopCloser(strings.NewReader(body))}, 0)
+	stream, err := provider.streamChatCompletionFromResponse(t.Context(), modelcall.CompletionRequest{Model: "model"}, &http.Response{Body: io.NopCloser(strings.NewReader(body))})
 	testutil.FailErr(t, "open stream", err)
 	var content string
 	var terminal error

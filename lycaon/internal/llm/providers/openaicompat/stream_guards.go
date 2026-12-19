@@ -20,7 +20,6 @@ func (p *Provider) streamAttempt(ctx context.Context, req modelcall.CompletionRe
 func (p *Provider) openStreamBody(ctx context.Context, req modelcall.CompletionRequest, body []byte, opts controlOpts) (<-chan modelcall.StreamChunk, error) {
 	req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectOpenAICompat, body)
 	ctx = modelcall.WithAttemptCapture(ctx, req.ControlCapture)
-	ctx, attemptSlot := modelcall.WithAttemptSeqSlot(ctx)
 	resp, err := p.postChatWithHTTPRetry(ctx, p.ResolveModel(req), body, p.streamClient, p.promptCacheRequestHeaders(req)) //nolint:bodyclose // Stream consumers close the body.
 	if err != nil {
 		if retryCh, retryErr, ok := p.retryStreamAfterFormattedError(ctx, req, opts, err); ok {
@@ -28,12 +27,11 @@ func (p *Provider) openStreamBody(ctx context.Context, req modelcall.CompletionR
 		}
 		return nil, err
 	}
-	attemptSeq := int(attemptSlot.Load())
 	ct := resp.Header.Get("Content-Type")
 	if !strings.Contains(ct, "text/event-stream") {
 		return p.streamFromJSONResponse(ctx, req, resp)
 	}
-	return p.streamChatCompletionFromResponse(ctx, req, resp, attemptSeq)
+	return p.streamChatCompletionFromResponse(ctx, req, resp)
 }
 
 func (p *Provider) retryStreamAfterFormattedError(ctx context.Context, req modelcall.CompletionRequest, opts controlOpts, err error) (<-chan modelcall.StreamChunk, error, bool) {

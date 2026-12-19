@@ -146,7 +146,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 	}
 	model := p.ResolveModel(req)
 	input := p.buildConverseInputWithProvenance(&req, model)
-	ctx, captureBinding := withBedrockCaptureBinding(ctx, req)
+	ctx = withBedrockCaptureBinding(ctx, req)
 	budget := providerretry.RequestDeliveryBudget(ctx, nil)
 	attempt := providerretry.ProviderAttempt{ProviderID: p.id, Model: model, Policy: p.httpRetry}
 	var lastErr error
@@ -206,14 +206,6 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 				return nil, err
 			}
 			completion := mapConverseOutput(out)
-			if captureBinding != nil && completion != nil {
-				captureBinding.mu.Lock()
-				seq := captureBinding.lastAttemptSeq
-				captureBinding.mu.Unlock()
-				if seq > 0 {
-					req.ControlCapture.BindPhysicalAttemptUsage(seq, modelcall.AttemptOutcomeSucceeded, &completion.Usage)
-				}
-			}
 			if modelcall.CompletionHasPayload(completion) {
 				return completion, modelcall.OutputTruncation(req, p.id, model, string(out.StopReason), completion.Usage, len(completion.ToolCalls) > 0)
 			}

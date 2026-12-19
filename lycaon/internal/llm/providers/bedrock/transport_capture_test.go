@@ -2,9 +2,11 @@ package bedrock
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -17,10 +19,16 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestBedrockTransportCaptureRecordsSDKWireAndExcludesSigV4Headers(t *testing.T) {
+func TestBedrockTransportCaptureRecordsSDKWireAndCountsEachSend(t *testing.T) {
 	var hits atomic.Int32
+	var mu sync.Mutex
+	var rawBodies [][]byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := hits.Add(1)
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		rawBodies = append(rawBodies, body)
+		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if n == 1 {
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -45,13 +53,7 @@ func TestBedrockTransportCaptureRecordsSDKWireAndExcludesSigV4Headers(t *testing
 		}))
 	defer p.CloseIdleConnections()
 
-	var rawBodies [][]byte
-	capture := &modelcall.RequestControlCapture{
-		Wire: &modelcall.WireCapture{},
-		RawAttemptObserver: func(_ modelcall.PhysicalAttemptObservation, rawBody []byte) {
-			rawBodies = append(rawBodies, rawBody)
-		},
-	}
+	capture := &modelcall.RequestControlCapture{Wire: &modelcall.WireCapture{}}
 
 	req := modelcall.CompletionRequest{
 		Model:          "anthropic.claude-sonnet-4-5",
@@ -91,8 +93,11 @@ func TestBedrockTransportCaptureRecordsSDKWireAndExcludesSigV4Headers(t *testing
 	if capture.PhysicalAttemptCount() != 2 {
 		t.Fatalf("PhysicalAttemptCount = %d, want 2", capture.PhysicalAttemptCount())
 	}
-	if len(rawBodies) != 2 || !strings.Contains(string(rawBodies[0]), `"cachePoint"`) {
-		t.Fatalf("expected SDK-serialized Bedrock Converse JSON with cachePoint, got %d bodies", len(rawBodies))
+	mu.Lock()
+	bodies := rawBodies
+	mu.Unlock()
+	if len(bodies) != 2 || !strings.Contains(string(bodies[0]), `"cachePoint"`) || string(bodies[0]) != string(bodies[1]) {
+		t.Fatalf("expected the same SDK-serialized Bedrock Converse JSON with cachePoint on both sends, got %d bodies", len(bodies))
 	}
 
 	// Normalized ModelInput must strip transport cachePoint blocks while preserving
@@ -106,22 +111,6 @@ func TestBedrockTransportCaptureRecordsSDKWireAndExcludesSigV4Headers(t *testing
 	}
 	if strings.Contains(string(segments[1].Text), `"cachePoint"`) || strings.Contains(string(segments[2].Text), `"cachePoint"`) {
 		t.Fatalf("transport cachePoint block survived normalization: sys=%s msg=%s", segments[1].Text, segments[2].Text)
-	}
-
-	// Verify SigV4 / auth headers were excluded and usage was bound to attempt 2.
-	attempts := capture.PhysicalAttempts()
-	for _, a := range attempts {
-		for _, forbidden := range []string{"Authorization", "X-Amz-Security-Token", "X-Amz-Date", "X-Amz-Content-Sha256"} {
-			if _, ok := a.Headers[forbidden]; ok {
-				t.Fatalf("AWS auth header %q leaked into attempt headers: %+v", forbidden, a.Headers)
-			}
-		}
-	}
-	if attempts[0].Outcome != modelcall.AttemptOutcomeFailed || attempts[0].Usage != nil {
-		t.Fatalf("attempt 1 = %+v", attempts[0])
-	}
-	if attempts[1].Outcome != modelcall.AttemptOutcomeSucceeded || attempts[1].Usage == nil || attempts[1].Usage.CacheReadInputTokens != 150 {
-		t.Fatalf("attempt 2 = %+v", attempts[1])
 	}
 }
 
