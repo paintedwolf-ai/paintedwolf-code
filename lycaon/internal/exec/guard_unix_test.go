@@ -224,6 +224,80 @@ func TestMemberReplacedBetweenScanAndSignalReceivesNoSignal(t *testing.T) {
 	}
 }
 
+func TestKillAfterReapFreezesSurvivingMemberBeforeFinalSessionScan(t *testing.T) {
+	member := exec.Command("sleep", "30")
+	testutil.FailErr(t, "start surviving member", member.Start())
+	defer func() {
+		_ = member.Process.Kill()
+		_ = member.Wait()
+	}()
+	memberInc, ok := osprocess.IncarnationOf(member.Process.Pid)
+	if !ok {
+		t.Fatal("failed to read member incarnation")
+	}
+
+	child := exec.Command("sleep", "30")
+	testutil.FailErr(t, "start late-forked child", child.Start())
+	defer func() {
+		_ = child.Process.Kill()
+		_ = child.Wait()
+	}()
+	childInc, ok := osprocess.IncarnationOf(child.Process.Pid)
+	if !ok {
+		t.Fatal("failed to read child incarnation")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rawGuard, err := newRunGuard(ProcessPriorityNormal)
+	testutil.FailErr(t, "newRunGuard", err)
+	g := rawGuard.(*unixGuard)
+	defer g.release()
+
+	cmd := exec.CommandContext(ctx, "true")
+	g.configure(cmd)
+	testutil.FailErr(t, "start leader", cmd.Start())
+	testutil.FailErr(t, "onStarted", g.onStarted(cmd))
+
+	// Capture only member in the pre-reap snapshot; child appears only after
+	// member is frozen, modelling a shell that forks sleep between the initial
+	// scan and SIGKILL delivery.
+	memberStopped := false
+	g.ops.sessionMembers = func(int) []int {
+		if memberStopped {
+			return []int{member.Process.Pid, child.Process.Pid}
+		}
+		return []int{member.Process.Pid}
+	}
+	var memberSignals []syscall.Signal
+	var childSignals []syscall.Signal
+	origSignal := g.ops.signalProcess
+	g.ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+		switch inc {
+		case memberInc:
+			memberSignals = append(memberSignals, sig)
+			if sig == syscall.SIGSTOP {
+				memberStopped = true
+			}
+		case childInc:
+			childSignals = append(childSignals, sig)
+		}
+		return origSignal(inc, sig)
+	}
+
+	testutil.FailErr(t, "guard wait", g.wait(cmd))
+	g.kill(cmd)
+
+	if len(memberSignals) < 2 || memberSignals[0] != syscall.SIGSTOP || memberSignals[len(memberSignals)-1] != syscall.SIGKILL {
+		t.Fatalf("member signals = %v, want SIGSTOP before SIGKILL", memberSignals)
+	}
+	if len(childSignals) == 0 || childSignals[len(childSignals)-1] != syscall.SIGKILL {
+		t.Fatalf("late-forked child signals = %v, want SIGKILL", childSignals)
+	}
+	waitForProcessGone(t, member.Process.Pid)
+	waitForProcessGone(t, child.Process.Pid)
+}
+
 func TestRunPipelineTimeoutKillsDescendants(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "grandchild.pid")
