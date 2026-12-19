@@ -13,6 +13,7 @@ import (
 type PTYSnapshotResult struct {
 	Screen   ScreenSnapshot
 	Running  bool
+	Liveness JobLiveness
 	ExitCode *int
 	Boundary confine.Boundary
 	Report   confine.Report
@@ -61,6 +62,7 @@ func (r *Terminal) SnapshotPTY(ctx context.Context, sessionID, handle string, op
 	out := PTYSnapshotResult{
 		Screen:   snap,
 		Running:  proc.running,
+		Liveness: proc.livenessLocked(),
 		Boundary: proc.boundary,
 		Report:   proc.facts.Report,
 		Network:  proc.facts.MediatedNetwork(),
@@ -99,7 +101,7 @@ func (r *Terminal) waitPTYQuiescence(ctx context.Context, proc *Process, idle, t
 			lastGrowth = time.Now()
 		}
 		r.jobs.mu.Lock()
-		exited := proc.hasExit
+		exited := proc.hasExit || proc.livenessUnknown
 		r.jobs.mu.Unlock()
 		if exited || time.Since(lastGrowth) >= idle || time.Now().After(deadline) {
 			return
@@ -133,7 +135,7 @@ func (r *Terminal) waitPTYOutput(ctx context.Context, proc *Process, timeout tim
 	defer tick.Stop()
 	for {
 		r.jobs.mu.Lock()
-		exited := proc.hasExit
+		exited := proc.hasExit || proc.livenessUnknown
 		r.jobs.mu.Unlock()
 		if exited || proc.buffer.NextCursor() > start || time.Now().After(deadline) {
 			return

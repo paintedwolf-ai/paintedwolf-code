@@ -74,6 +74,16 @@ type processRuntimeState struct {
 	programStopCode     string
 }
 
+func (p *Process) livenessLocked() JobLiveness {
+	if p == nil || p.hasExit || !p.running {
+		return ""
+	}
+	if p.livenessUnknown {
+		return JobLivenessUnknown
+	}
+	return JobLivenessActive
+}
+
 func (p *Process) settledActivityLocked() *api.BackgroundProcessActivity {
 	if !p.hasExit {
 		return nil

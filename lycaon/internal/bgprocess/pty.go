@@ -44,6 +44,7 @@ type PTYReadResult struct {
 	NextCursor             int64
 	AvailableThroughCursor int64
 	Running                bool
+	Liveness               JobLiveness
 	ExitCode               *int
 	Boundary               confine.Boundary
 	Report                 confine.Report
@@ -53,6 +54,8 @@ type PTYReadResult struct {
 
 // PTYCloseResult reports termination without observing output.
 type PTYCloseResult struct {
+	Running  bool
+	Liveness JobLiveness
 	ExitCode *int
 	Boundary confine.Boundary
 	Report   confine.Report
@@ -210,7 +213,7 @@ func (r *Terminal) startPTY(
 	startEvent, publish := r.jobs.indexProjectProcessLocked(proc)
 	r.jobs.mu.Unlock()
 	if stopped {
-		_ = session.Close()
+		r.Output.closePTY(context.WithoutCancel(ctx), proc, session)
 	}
 	if publish && r.Output.publishProject != nil {
 		r.Output.publishProject(context.WithoutCancel(ctx), startEvent)

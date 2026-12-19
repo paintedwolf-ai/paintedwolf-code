@@ -18042,6 +18042,12 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/CredentialIndexingProgress'
           description: Present only on indexing_credentials.
+    JobLiveness:
+      type: string
+      description: Whether a running background process is known to be active or its liveness could not be confirmed after a stop attempt.
+      enum:
+        - active
+        - unknown
     BackgroundProcessTerminationReason:
       type: string
       description: 'Why a background process ended: natural exit, timeout, explicit stop by the agent or user, or host teardown of the owning chat, project, detached root, app process, or worker runtime.'
@@ -18102,6 +18108,8 @@ components:
           description: Byte offset just past the process output this event reflects; 0 for a held call, which has no byte stream.
         running:
           type: boolean
+        liveness:
+          $ref: '#/components/schemas/JobLiveness'
         exit_code:
           x-go-pointer: true
           type: integer
@@ -18131,6 +18139,8 @@ components:
           pattern: ^[A-Za-z0-9_-]+$
         running:
           type: boolean
+        liveness:
+          $ref: '#/components/schemas/JobLiveness'
         stages:
           type: array
           items:
@@ -18204,6 +18214,8 @@ components:
             $ref: '#/components/schemas/BackgroundProcessChunk'
         running:
           type: boolean
+        liveness:
+          $ref: '#/components/schemas/JobLiveness'
         truncated:
           type: boolean
           description: Earlier output was evicted from the host buffer or cut from this snapshot.
@@ -18312,6 +18324,8 @@ components:
         running:
           type: boolean
           description: True until the host has observed terminal process state. Wait for the process event instead of repeating stop.
+        liveness:
+          $ref: '#/components/schemas/JobLiveness'
         exit_code:
           x-go-pointer: true
           type: integer
@@ -18369,6 +18383,8 @@ components:
           format: date-time
         running:
           type: boolean
+        liveness:
+          $ref: '#/components/schemas/JobLiveness'
         exit_code:
           x-go-pointer: true
           type: integer
@@ -18418,6 +18434,7 @@ components:
           enum:
             - started
             - ports_changed
+            - liveness_changed
             - ended
         revision:
           type: integer
@@ -18425,6 +18442,8 @@ components:
           minimum: 1
         running:
           type: boolean
+        liveness:
+          $ref: '#/components/schemas/JobLiveness'
         ports:
           type: array
           items:

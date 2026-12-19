@@ -229,9 +229,11 @@ export function applyProjectBackgroundEvent(
   const existing = s.processes.get(procId);
   let nextProc: ProjectBackgroundProcess | undefined = event.process;
   if (!nextProc && existing) {
+    const liveness = event.running ? (event.liveness ?? existing.liveness) : undefined;
     nextProc = {
       ...existing,
       running: event.running,
+      liveness,
       ports: event.ports ?? existing.ports,
       ...(event.exit_code !== undefined ? { exit_code: event.exit_code } : {}),
       ...(event.termination_reason !== undefined

@@ -53,7 +53,7 @@ func (r *Output) Promote(ctx context.Context, sessionID, handle string) error {
 			killAsync.Kill()
 		}
 		if killPTY != nil {
-			_ = killPTY.Close()
+			r.closePTY(ctx, proc, killPTY)
 		}
 		if killScreen != nil {
 			killScreen.Close()
@@ -145,11 +145,12 @@ func (r *ProcessLifecycle) Stop(sessionID, handle string, reason TerminationReas
 	}
 	r.killProcess(proc, reason)
 	r.sweeper.onJobEnded()
-	running, hasExit, exitCode, settledReason := r.jobs.exitState(proc)
+	running, hasExit, exitCode, settledReason, liveness := r.jobs.exitState(proc)
 	out := &api.BackgroundProcessStopResult{
 		ProcessID:         handle,
 		StopRequested:     true,
 		Running:           running,
+		Liveness:          api.JobLiveness(liveness),
 		TerminationReason: api.BackgroundProcessTerminationReason(settledReason),
 	}
 	if hasExit {
@@ -202,7 +203,7 @@ func (r *ProcessLifecycle) killProcess(proc *Process, reason TerminationReason) 
 		async.Kill()
 	}
 	if pty != nil {
-		_ = pty.Close()
+		r.output.closePTY(context.Background(), proc, pty)
 	}
 	if screen != nil {
 		screen.Close()

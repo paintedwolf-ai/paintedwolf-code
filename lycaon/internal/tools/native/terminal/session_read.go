@@ -27,9 +27,10 @@ type TerminalReadResult struct {
 	BytesReturned          int    `json:"bytes_returned"`
 	Truncated              bool   `json:"truncated"`
 	PageContinuation       bool   `json:"page_continuation"`
-	EvictedBytes           int64  `json:"evicted_bytes"`
-	Running                bool   `json:"running"`
-	ExitCode               *int   `json:"exit_code,omitempty"`
+	EvictedBytes           int64                 `json:"evicted_bytes"`
+	Running                bool                  `json:"running"`
+	Liveness               bgprocess.JobLiveness `json:"liveness,omitempty"`
+	ExitCode               *int                  `json:"exit_code,omitempty"`
 	StartCursor            int64  `json:"start_cursor"`
 	NextCursor             int64  `json:"next_cursor"`
 	AvailableThroughCursor int64  `json:"available_through_cursor"`
@@ -84,6 +85,7 @@ func readTerminal(ctx context.Context, bg *bgprocess.Registry, tctx tools.ToolCo
 		PageContinuation:       res.PageContinuation,
 		EvictedBytes:           res.EvictedBytes,
 		Running:                res.Running,
+		Liveness:               res.Liveness,
 		ExitCode:               res.ExitCode,
 		StartCursor:            res.StartCursor,
 		NextCursor:             res.NextCursor,

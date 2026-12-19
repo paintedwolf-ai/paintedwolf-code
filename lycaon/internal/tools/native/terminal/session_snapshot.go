@@ -28,9 +28,10 @@ type terminalSnapshotState struct {
 	CursorCol int  `json:"cursor_col"`
 	CursorRow int  `json:"cursor_row"`
 	Busy      bool `json:"busy"`
-	AltScreen bool `json:"alt_screen"`
-	Running   bool `json:"running"`
-	ExitCode  *int `json:"exit_code,omitempty"`
+	AltScreen bool                  `json:"alt_screen"`
+	Running   bool                  `json:"running"`
+	Liveness  bgprocess.JobLiveness `json:"liveness,omitempty"`
+	ExitCode  *int                  `json:"exit_code,omitempty"`
 }
 
 // SnapshotResult is the terminal_snapshot tool payload.
@@ -151,6 +152,7 @@ func captureTerminalSnapshot(
 			Busy:      res.Running,
 			AltScreen: res.Screen.AltScreen,
 			Running:   res.Running,
+			Liveness:  res.Liveness,
 			ExitCode:  res.ExitCode,
 		},
 		Caption: caption,

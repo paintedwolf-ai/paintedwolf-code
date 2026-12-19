@@ -27,6 +27,7 @@ const (
 
 var enumRules = []invariants.Invariant{
 	{Name: "background-termination-reasons-match-the-wire", Anchors: []invariants.Anchor{openAPI, invariants.Decl("internal/bgprocess", "TerminationReason")}, Check: backgroundTerminationReasonsMatch},
+	{Name: "job-liveness-matches-the-wire", Anchors: []invariants.Anchor{openAPI, invariants.Decl("internal/bgprocess", "JobLiveness")}, Check: jobLivenessMatches},
 	{Name: "held-jobs-preserve-stop-reasons-across-registration", Anchors: []invariants.Anchor{openAPI, invariants.Decl("internal/tools/native/command", "ProgramSupervisor.StartJob")}, Check: heldJobsPreserveStopReasons},
 
 	{Name: "string-enums-match-openapi-and-types", Anchors: []invariants.Anchor{openAPI, denTypes, apiPkg}, Check: stringEnumsMatch},

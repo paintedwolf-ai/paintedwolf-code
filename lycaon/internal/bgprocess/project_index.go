@@ -33,6 +33,7 @@ type ProjectProcess struct {
 	StartedAt         time.Time
 	EndedAt           *time.Time
 	Running           bool
+	Liveness          JobLiveness
 	HasExit           bool
 	ExitCode          int
 	TerminationReason TerminationReason
@@ -110,6 +111,33 @@ func (r *processTable) indexProjectProcessLocked(proc *Process) (api.ProjectBack
 		Action:    "started",
 		Revision:  rev,
 		Running:   true,
+		Liveness:  api.JobLiveness(proc.livenessLocked()),
+		Ports:     append([]string(nil), r.ports[proc.Handle]...),
+	}, true
+}
+
+func (r *processTable) updateProjectLivenessLocked(proc *Process) (api.ProjectBackgroundEvent, bool) {
+	if proc == nil || proc.silent || proc.discarded || proc.ProjectID == "" {
+		return api.ProjectBackgroundEvent{}, false
+	}
+	projectID := proc.ProjectID
+	if r.projectProcs[projectID] == nil || r.projectProcs[projectID][proc.Handle] == nil {
+		return api.ProjectBackgroundEvent{}, false
+	}
+	r.projectRevisions[projectID]++
+	rev := r.projectRevisions[projectID]
+	ownerSession := proc.RootSessionID
+	if ownerSession == "" {
+		ownerSession = proc.SessionID
+	}
+	return api.ProjectBackgroundEvent{
+		ProjectID: projectID,
+		ProcessID: proc.Handle,
+		SessionID: ownerSession,
+		Action:    "liveness_changed",
+		Revision:  rev,
+		Running:   proc.running,
+		Liveness:  api.JobLiveness(proc.livenessLocked()),
 		Ports:     append([]string(nil), r.ports[proc.Handle]...),
 	}, true
 }
@@ -275,6 +303,7 @@ func snapshotProjectRowLocked(r *processTable, proc *Process) pendingProjectRow 
 			StartedAt:         proc.startedAt,
 			EndedAt:           endedAt,
 			Running:           proc.running,
+			Liveness:          proc.livenessLocked(),
 			HasExit:           proc.hasExit,
 			ExitCode:          proc.exitCode,
 			TerminationReason: reason,
@@ -489,11 +518,12 @@ func (r *ProcessLifecycle) StopProjectProcess(
 	}
 	r.jobs.mu.Unlock()
 	r.killProcess(proc, reason)
-	running, hasExit, exitCode, settledReason := r.jobs.exitState(proc)
+	running, hasExit, exitCode, settledReason, liveness := r.jobs.exitState(proc)
 	out := &api.BackgroundProcessStopResult{
 		ProcessID:         handle,
 		StopRequested:     true,
 		Running:           running,
+		Liveness:          api.JobLiveness(liveness),
 		TerminationReason: api.BackgroundProcessTerminationReason(settledReason),
 	}
 	if hasExit {

@@ -152,6 +152,15 @@ const (
 	CLIOpenActionCreate CLIOpenAction = "create"
 )
 
+// JobLiveness reports whether a running process is known to be active or its
+// liveness could not be confirmed after a stop attempt.
+type JobLiveness string
+
+const (
+	JobLivenessActive  JobLiveness = "active"
+	JobLivenessUnknown JobLiveness = "unknown"
+)
+
 // BackgroundProcessTerminationReason names why a background command job ended.
 type BackgroundProcessTerminationReason string
 

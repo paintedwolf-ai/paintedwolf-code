@@ -60,7 +60,7 @@ func (r *Output) InspectProcessOutput(ctx context.Context, sessionID, handle str
 		}
 		return ProcessOutputState{}, err
 	}
-	running, hasExit, exitCode, _ := r.jobs.exitState(proc)
+	running, hasExit, exitCode, _, _ := r.jobs.exitState(proc)
 
 	proc.publishMu.Lock()
 	projection := r.projectWindow(ctx, proc, 0)

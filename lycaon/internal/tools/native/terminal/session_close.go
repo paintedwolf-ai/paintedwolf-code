@@ -16,9 +16,11 @@ type terminalCloseArgs struct {
 }
 
 type terminalCloseResult struct {
-	ID       string `json:"id"`
-	ExitCode *int   `json:"exit_code,omitempty"`
-	Closed   bool   `json:"closed"`
+	ID       string                `json:"id"`
+	Running  bool                  `json:"running,omitempty"`
+	Liveness bgprocess.JobLiveness `json:"liveness,omitempty"`
+	ExitCode *int                  `json:"exit_code,omitempty"`
+	Closed   bool                  `json:"closed"`
 	confine.Report
 }
 
@@ -39,7 +41,7 @@ func CloseHandler(bg *bgprocess.Registry) tools.ToolHandler {
 			return "", mapTerminalLifecycleReject(err, in.ID)
 		}
 		out, _ := literaljson.Marshal(terminalCloseResult{
-			ID: in.ID, ExitCode: res.ExitCode, Closed: true,
+			ID: in.ID, Running: res.Running, Liveness: res.Liveness, ExitCode: res.ExitCode, Closed: true,
 			Report: stampBoundary(tctx, CloseToolName, closeObservation(res)),
 		})
 		return string(out), nil

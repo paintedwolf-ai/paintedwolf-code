@@ -233,7 +233,7 @@ func (t *CommandStopTool) Run(ctx context.Context, args map[string]any, tctx too
 		return "", err
 	}
 	encoded, err := literaljson.Marshal(toolkit.ProcessStopResult{
-		Handle: handle, StopRequested: out.StopRequested, Running: out.Running, ExitCode: out.ExitCode,
+		Handle: handle, StopRequested: out.StopRequested, Running: out.Running, Liveness: out.Liveness, ExitCode: out.ExitCode,
 		TerminationReason: string(out.TerminationReason),
 	})
 	if err != nil {

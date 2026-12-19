@@ -194,6 +194,7 @@ type RawOutput struct {
 	Running bool
 	// AwaitingPerson reports a running job blocked on a person's decision.
 	AwaitingPerson bool
+	Liveness       JobLiveness
 	Truncated      bool
 	ExitCode       *int
 }
@@ -220,6 +221,7 @@ func (r *Output) ReadRawOutput(sessionID, handle string, cursor int64) (OutputSn
 	chunks, next, truncated := proc.buffer.ReadSince(cursor)
 	r.jobs.mu.Lock()
 	running, hasExit, exitCode, failure := proc.running, proc.hasExit, proc.exitCode, proc.failure
+	liveness := proc.livenessLocked()
 	settledProcesses := 0
 	if hasExit {
 		settledProcesses = proc.settledProcesses
@@ -240,6 +242,7 @@ func (r *Output) ReadRawOutput(sessionID, handle string, cursor int64) (OutputSn
 		Chunks:         chunks,
 		Running:        running,
 		AwaitingPerson: awaiting,
+		Liveness:       liveness,
 		Truncated:      truncated,
 	}
 	if hasExit {
@@ -262,6 +265,7 @@ func (r *Output) ReadOutput(ctx context.Context, sessionID, handle string) (api.
 	out := api.BackgroundProcessOutput{
 		ProcessID:         raw.Handle,
 		Running:           raw.Running,
+		Liveness:          api.JobLiveness(raw.Liveness),
 		Truncated:         raw.Truncated,
 		ExitCode:          raw.ExitCode,
 		Activity:          snapshot.Activity,
@@ -321,6 +325,7 @@ func (r *Output) List(ctx context.Context, sessionID string) []api.BackgroundPro
 		item := api.BackgroundProcess{
 			ProcessID: proc.Handle,
 			Running:   proc.running,
+			Liveness:  api.JobLiveness(proc.livenessLocked()),
 			Stages:    toAPIStages(proc.Stages),
 		}
 		if proc.hasExit {
@@ -469,11 +474,11 @@ func (r *Registry) CountLivePTYs(sessionID string) int {
 }
 
 // exitState reads the wait goroutine's exit fields under r.jobs.mu.
-func (r *processTable) exitState(proc *Process) (running, hasExit bool, exitCode int, reason TerminationReason) {
+func (r *processTable) exitState(proc *Process) (running, hasExit bool, exitCode int, reason TerminationReason, liveness JobLiveness) {
 	if r == nil || proc == nil {
-		return false, false, 0, ""
+		return false, false, 0, "", ""
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return proc.running, proc.hasExit, proc.exitCode, proc.reason
+	return proc.running, proc.hasExit, proc.exitCode, proc.reason, proc.livenessLocked()
 }
