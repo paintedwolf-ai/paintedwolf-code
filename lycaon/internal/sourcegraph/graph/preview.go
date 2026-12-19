@@ -209,10 +209,30 @@ func (o overlay) Files(context.Context) ([]File, error) {
 	return o.files, nil
 }
 func (o overlay) Read(ctx context.Context, f File) ([]byte, error) {
+	if f.Size > MaxFileBytes {
+		return nil, ErrOversized
+	}
 	if text, ok := o.content[f.Path]; ok {
 		return []byte(text), nil
 	}
 	return o.View.Read(ctx, f)
+}
+
+func (o overlay) Header(ctx context.Context, f File) ([]byte, error) {
+	if text, ok := o.content[f.Path]; ok {
+		return []byte(text[:min(len(text), MaxHeaderBytes)]), nil
+	}
+	if hv, ok := o.View.(HeaderView); ok {
+		return hv.Header(ctx, f)
+	}
+	if f.Size > MaxFileBytes {
+		return nil, ErrOversized
+	}
+	data, err := o.View.Read(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	return data[:min(len(data), MaxHeaderBytes)], nil
 }
 
 func (o overlay) apply(a *analysis, edits []relation.Hunk) bool {

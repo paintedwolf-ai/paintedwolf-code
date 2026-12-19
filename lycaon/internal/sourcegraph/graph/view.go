@@ -7,11 +7,12 @@ import (
 )
 
 const (
-	MaxFiles      = 50000
-	MaxFileBytes  = 4 << 20
-	MaxNodes      = 200000
-	MaxCandidates = 64
-	MaxWorkers    = 4
+	MaxFiles       = 50000
+	MaxFileBytes   = 4 << 20
+	MaxHeaderBytes = 64 << 10
+	MaxNodes       = 200000
+	MaxCandidates  = 64
+	MaxWorkers     = 4
 )
 
 var (
@@ -19,6 +20,7 @@ var (
 	ErrInventoryPartial = errors.New("incomplete file enumeration")
 	ErrRevoked          = errors.New("source view no longer available")
 	ErrLimit            = errors.New("source work budget reached")
+	ErrOversized        = errors.New("oversized")
 	ErrSyntax           = errors.New("invalid syntax projection")
 )
 
@@ -27,7 +29,8 @@ var (
 type Identity struct{ RootID, Label, SnapshotID, Visibility string }
 
 // File holds a normalized, root-relative path and the lowercase SHA-256 of
-// the exact bytes returned by Read, including unsaved editor content.
+// the file's full content, including unsaved editor content. For every file
+// Read serves, Digest is the SHA-256 of the bytes returned by Read.
 type File struct {
 	Path, Lang, Digest string
 	Size               int64
@@ -41,6 +44,13 @@ type View interface {
 	Files(context.Context) ([]File, error)
 	Read(context.Context, File) ([]byte, error)
 	Validate(context.Context) error
+}
+
+// HeaderView reads up to MaxHeaderBytes from the start of a listed file, bound
+// to its full-content digest, for Java and Kotlin package header reads alone.
+type HeaderView interface {
+	View
+	Header(context.Context, File) ([]byte, error)
 }
 
 // CapturedView can prove membership in an immutable, already authorized

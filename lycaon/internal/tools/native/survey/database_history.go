@@ -58,10 +58,17 @@ func (b *historyView) ValidateCapture(ctx context.Context, f graph.File) error {
 }
 
 func (b *historyView) Read(ctx context.Context, f graph.File) ([]byte, error) {
-	if err := b.ValidateCapture(ctx, f); err != nil {
-		return nil, err
+	if b.live.history != b {
+		return nil, graph.ErrRevoked
 	}
-	return []byte(b.base.files[f.Path].text), nil
+	return b.base.Read(ctx, f)
+}
+
+func (b *historyView) Header(ctx context.Context, f graph.File) ([]byte, error) {
+	if b.live.history != b {
+		return nil, graph.ErrRevoked
+	}
+	return b.base.Header(ctx, f)
 }
 
 func (b *historyView) Validate(ctx context.Context) error {
@@ -114,7 +121,7 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 			return err
 		}
 		file := databaseFile(name, text)
-		b.base.files[name] = databaseCapture{file, text, release}
+		b.base.files[name] = databaseCapture{file: file, text: text, close: release}
 		files = append(files, file)
 		return nil
 	})

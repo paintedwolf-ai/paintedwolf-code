@@ -208,7 +208,7 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 				return nil, nil, workspace.ErrUnavailable
 			}
 			revisions := native.ExecutionRevisions{Boundary: boundary, Memory: memory}
-			capture, closeReads := revisions.InventorySources(tc, rootID)
+			capture, closeReads := revisions.InventorySources(tc, rootID, graph.MaxFileBytes, graph.MaxHeaderBytes)
 			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Capture: capture}
 			source := graph.NewScopedSource(cache, view, parser, budget, attach)
 			return source, databaseRelease(func() error { err := source.Close(); view.Close(); closeReads(); return err }), nil

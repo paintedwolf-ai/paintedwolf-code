@@ -291,6 +291,8 @@ func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Sna
 		reason := "resource_limit"
 		if _, ok := providers[f.Lang]; !ok {
 			reason = "missing_grammar"
+		} else if f.Size > MaxFileBytes {
+			reason = "oversized"
 		}
 		a.omit(f, reason)
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 )
 
 type databaseDrafts struct {
@@ -59,9 +60,9 @@ func TestDatabaseDraftInventory(t *testing.T) {
 	testutil.FailErr(t, "scope", err)
 	m, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20})
 	testutil.FailErr(t, "budget", err)
-	probe := &DatabaseView{Root: tc.Source.Roots[0], Tools: tc, Scope: scope, Boundary: boundary, Memory: m, Capture: func(context.Context, string) (string, func(), error) {
+	probe := &DatabaseView{Root: tc.Source.Roots[0], Tools: tc, Scope: scope, Boundary: boundary, Memory: m, Capture: func(context.Context, string) (sourceview.InventoryCapture, error) {
 		t.Fatal("draft was read from disk")
-		return "", nil, nil
+		return sourceview.InventoryCapture{}, nil
 	}}
 	for range 2 {
 		selected, err := probe.FilesAt(t.Context(), "draft.py")
@@ -73,9 +74,9 @@ func TestDatabaseDraftInventory(t *testing.T) {
 	probe.Close()
 	docs.opened = nil
 	for i, text := range []string{"one", "two", "one"} {
-		view := &DatabaseView{Root: tc.Source.Roots[0], Tools: tc, Scope: scope, Boundary: boundary, Memory: m, Capture: func(context.Context, string) (string, func(), error) {
+		view := &DatabaseView{Root: tc.Source.Roots[0], Tools: tc, Scope: scope, Boundary: boundary, Memory: m, Capture: func(context.Context, string) (sourceview.InventoryCapture, error) {
 			t.Fatal("draft was read from disk")
-			return "", nil, nil
+			return sourceview.InventoryCapture{}, nil
 		}}
 		files, err := view.Files(t.Context())
 		testutil.FailErr(t, "inventory", err)
@@ -181,7 +182,7 @@ func TestDatabaseInventoryWorkAndAuthority(t *testing.T) {
 			m, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20})
 			testutil.FailErr(t, "budget", err)
 			owner := native.ExecutionRevisions{Boundary: boundary, Memory: m}
-			capture, closeReads := owner.InventorySources(tc, "r1")
+			capture, closeReads := owner.InventorySources(tc, "r1", graph.MaxFileBytes, graph.MaxHeaderBytes)
 			defer closeReads()
 			view := &DatabaseView{Root: tc.Source.Roots[0], Tools: tc, Scope: scope, Boundary: boundary, Memory: m, Capture: capture}
 			defer view.Close()
@@ -201,8 +202,8 @@ func TestDatabaseInventoryWorkAndAuthority(t *testing.T) {
 				}
 			}
 			denied := func(ctx context.Context, path string) {
-				text, release, err := capture(ctx, path)
-				if err == nil || text != "" || release != nil {
+				captured, err := capture(ctx, path)
+				if err == nil || captured.Text != "" || captured.Close != nil {
 					t.Fatalf("capture retained denied path %s", path)
 				}
 			}
@@ -276,12 +277,12 @@ func TestDatabaseInventoryRevalidatesBeforeDelivery(t *testing.T) {
 				}
 				if when == "capture" {
 					capture := view.Capture
-					view.Capture = func(ctx context.Context, path string) (string, func(), error) {
-						text, free, err := capture(ctx, path)
+					view.Capture = func(ctx context.Context, path string) (sourceview.InventoryCapture, error) {
+						captured, err := capture(ctx, path)
 						if err == nil {
 							change()
 						}
-						return text, free, err
+						return captured, err
 					}
 				} else {
 					initial, err := source.Load(ctx, []string{"definitions"})

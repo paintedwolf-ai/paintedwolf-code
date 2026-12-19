@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 )
 
 // DatabaseView reuses the same project inventory, access filters and revision
@@ -28,7 +29,7 @@ type DatabaseView struct {
 	Scope         sandbox.CompiledReadScope
 	Boundary      *sandbox.Boundary
 	Memory        *toolcontract.ProgramMemory
-	Capture       func(context.Context, string) (string, func(), error)
+	Capture       func(context.Context, string) (sourceview.InventoryCapture, error)
 	files         map[string]databaseCapture
 	loaded        bool
 	narrow        map[string]error
@@ -178,10 +179,6 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 		}
 		draft := drafts[e.Path]
 		delete(drafts, e.Path)
-		if e.Size > graph.MaxFileBytes && draft.ID == "" {
-			partial = true
-			return sourcecatalog.WalkContinue
-		}
 		source, err := v.pin(ctx, e.Path, draft)
 		if err != nil {
 			partial = true
@@ -270,11 +267,28 @@ func (v *DatabaseView) ValidateCapture(ctx context.Context, f graph.File) error 
 	return ctx.Err()
 }
 
+var _ graph.HeaderView = (*DatabaseView)(nil)
+
 func (v *DatabaseView) Read(ctx context.Context, f graph.File) ([]byte, error) {
 	if err := v.ValidateCapture(ctx, f); err != nil {
 		return nil, err
 	}
-	return []byte(v.files[f.Path].text), nil
+	s := v.files[f.Path]
+	if s.oversized || s.file.Size > graph.MaxFileBytes {
+		return nil, graph.ErrOversized
+	}
+	return []byte(s.text), nil
+}
+
+func (v *DatabaseView) Header(ctx context.Context, f graph.File) ([]byte, error) {
+	if err := v.ValidateCapture(ctx, f); err != nil {
+		return nil, err
+	}
+	s := v.files[f.Path]
+	if s.oversized {
+		return append([]byte(nil), s.header...), nil
+	}
+	return []byte(s.text[:min(len(s.text), graph.MaxHeaderBytes)]), nil
 }
 
 func (v *DatabaseView) Close() {
