@@ -315,7 +315,7 @@ it.each([0, 700])("keeps painted rows at the browser's landed offset when a reve
 it.each(["end", "explicit", "automatic"] as const)(
   "flushes the DOM extent before %s reveal commits scrollTop under clamping",
   async mode => {
-    const view = await mount(2001);
+    const view = await mount(2);
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("prefers-reduced-motion") }));
     let landed = 0;
     const spacer = () => view.scroll.querySelector<HTMLElement>(".den-files-tree-virtual");
@@ -327,8 +327,10 @@ it.each(["end", "explicit", "automatic"] as const)(
         landed = Math.max(0, Math.min(Math.max(0, domScrollHeight() - view.scroll.clientHeight), offset));
       },
     });
-    // Reset the spacer height to simulate an unflushed extent right before reveal commits.
-    if (spacer()) spacer()!.style.height = "26px";
+    expect(domScrollHeight()).toBe(300);
+    // Grow the server extent without flushing first; the reveal path must flush before committing scrollTop.
+    view.fixture.large(2001, index => index === 0 ? treeRow(".", "directory", true) : treeRow(`file-${index}.ts`), rank);
+    view.fixture.notify();
     if (mode === "end") {
       const rootLabel = view.scroll.querySelector<HTMLElement>('.den-files-tree__label--dir[data-path="."]')!;
       fireEvent.keyDown(rootLabel, { key: "End" });
