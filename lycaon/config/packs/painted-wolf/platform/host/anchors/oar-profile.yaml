@@ -609,6 +609,10 @@ host_facts:
    type: bool
  - name: paintedwolf.database_review
    type: bool
+ - name: paintedwolf.database_roots
+   type: list<string>
+ - name: paintedwolf.database_roots_more
+   type: int
  - name: paintedwolf.database_save
    type: bool
  - name: paintedwolf.database_stale

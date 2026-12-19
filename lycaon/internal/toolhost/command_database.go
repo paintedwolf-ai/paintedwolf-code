@@ -170,12 +170,12 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					if reason == shell.ReviewDenied && gate.Challenged() {
 						cause.Data["database_review"] = true
 					}
-					// Discovery is offered only where it cannot suggest replaying a
-					// committed or partial invocation.
-					if scope.Standalone && !result.Partial() && len(result.Commits) == 0 {
-						if relation, ok := shell.Discovery(err); ok || reason == shell.ReadOnly || reason == shell.AttachRefused || reason == shell.UnknownName {
-							cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, &entry, relation)
-						}
+					// Recovery is attached only where it cannot replay or extend an
+					// earlier committed write: either the stop kind's recovery is safe
+					// after commits, or the invocation is standalone, complete, and has
+					// no commits.
+					if relation, ok := shell.RecoveryTarget(reason, err); ok && (reason.RecoverySafeAfterCommit() || (scope.Standalone && !result.Partial() && len(result.Commits) == 0)) {
+						cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, &entry, relation)
 					}
 					outcome.Terminal = toolcontract.ProducerRefused
 					outcome.StopCode = cause.Code

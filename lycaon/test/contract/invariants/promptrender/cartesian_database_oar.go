@@ -57,7 +57,10 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					rejection := toolhost.DatabaseStop(variant.kind, &shell.StatementError{Index: index, Err: errors.New("secret-error")}, result)
 					rejection.Data["database_discovery"] = "@db/hidden-label.db"
 					rejection.Data["database_relation"] = "hidden_table"
-					if variant.command != "" && !committed {
+					rejection.Data["database_roots"] = []string{"@db/hidden-label.db"}
+					rejection.Data["database_roots_more"] = 3
+					discoverable := !committed || variant.kind.RecoverySafeAfterCommit()
+					if variant.command != "" && discoverable {
 						rejection.DatabaseRecovery = func(context.Context, string, string) (toolrejection.DatabaseRecovery, bool) {
 							if variant.revoked {
 								return toolrejection.DatabaseRecovery{}, false
@@ -69,7 +72,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					obs := h.ObserveRejectedTool(ctx, cell, tool, args, rejection)
 					label := fmt.Sprintf("database/%s/%+v/%v/%s", tool, variant, committed, cell.Label)
 					want := 0
-					if !committed && !variant.revoked && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", visibleDatabase, variant.command) {
+					if discoverable && !variant.revoked && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", visibleDatabase, variant.command) {
 						want = 1
 						if cell.Reach.Status("command") == toolreach.Loadable {
 							want++

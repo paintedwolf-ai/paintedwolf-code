@@ -153,6 +153,8 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 			gc.ObservationData["database_namespace"] = facts.Namespace
 			gc.ObservationData["database_visible"] = append([]string{}, facts.Visible...)
 			gc.ObservationData["database_visible_more"] = facts.More
+			gc.ObservationData["database_roots"] = append([]string{}, facts.Roots...)
+			gc.ObservationData["database_roots_more"] = facts.RootsMore
 			gc.ObservationData["database_save"] = facts.Save
 			gc.ObservationData["database_writable"] = facts.Writable
 			gc.ObservationData["database_python"] = facts.Python && gc.Reach.AcceptsField("python", "module")
@@ -324,4 +326,4 @@ func (bp *BlockPlane) RejectObservation(ctx context.Context, tool, profile strin
 }
 
 // databaseRecoveryFacts are set only by the live resolver.
-var databaseRecoveryFacts = []string{"database_discovery", "database_relation", "database_namespace", "database_visible", "database_visible_more", "database_save", "database_writable", "database_python"}
+var databaseRecoveryFacts = []string{"database_discovery", "database_relation", "database_namespace", "database_visible", "database_visible_more", "database_roots", "database_roots_more", "database_save", "database_writable", "database_python"}

@@ -138,6 +138,9 @@ func DatabaseRecovery(tc tools.ToolContext, boundary *sandbox.Boundary, entry *w
 		}
 		out := toolrejection.DatabaseRecovery{Namespace: workspace.QuotedNamespace(frame.Namespace())}
 		readOnly := true
+		entryMatched := false
+		var writable []string
+		writableMore := 0
 		for _, e := range visible {
 			operand, _, entryReadOnly := frame.Operand(e.RootID(), e.Label)
 			if operand == "" {
@@ -148,8 +151,15 @@ func DatabaseRecovery(tc tools.ToolContext, boundary *sandbox.Boundary, entry *w
 			} else {
 				out.More++
 			}
+			if !entryReadOnly {
+				if len(writable) < toolrejection.DatabaseVisibleCap {
+					writable = append(writable, operand)
+				} else {
+					writableMore++
+				}
+			}
 			if e.RootID() == rootID && e.Label == label {
-				out.Discovery, out.Relation, readOnly = operand, relation, entryReadOnly
+				out.Discovery, out.Relation, readOnly, entryMatched = operand, relation, entryReadOnly, true
 			}
 		}
 		if out.Discovery == "" && len(out.Visible) > 0 {
@@ -162,6 +172,14 @@ func DatabaseRecovery(tc tools.ToolContext, boundary *sandbox.Boundary, entry *w
 			effects, err := boundary.CommandEffects(ctx, profile)
 			out.Save = err == nil && effects.Allows(mutation) && !tc.Source.AskMode && !tc.Source.ReadOnly
 			out.Writable = out.Save && out.Discovery != "" && !readOnly
+			if out.Save {
+				if entryMatched && !readOnly && out.Discovery != "" {
+					out.Roots = []string{out.Discovery}
+				} else if len(writable) > 0 {
+					out.Roots = writable
+					out.RootsMore = writableMore
+				}
+			}
 			out.Python = len(out.Visible) > 0 && WorkspaceImportAvailable(ctx, tc, boundary)
 		}
 		return out, true

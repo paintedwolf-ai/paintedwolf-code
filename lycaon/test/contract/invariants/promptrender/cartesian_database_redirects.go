@@ -118,6 +118,10 @@ func databaseRecoveryFacts(count int, save, python bool) toolrejection.DatabaseR
 	if count > 0 {
 		facts.Discovery = visibleDatabase
 	}
+	if save && count > 0 {
+		facts.Roots = append([]string(nil), facts.Visible...)
+		facts.RootsMore = facts.More
+	}
 	return facts
 }
 

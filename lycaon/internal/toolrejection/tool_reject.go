@@ -61,6 +61,11 @@ type DatabaseRecovery struct {
 	// More counts the rest.
 	Visible []string
 	More    int
+	// Roots lists at most DatabaseVisibleCap writable database operands in
+	// authorized order when Save holds (a one-element list for the referenced
+	// writable entry when visible); RootsMore counts the rest.
+	Roots     []string
+	RootsMore int
 	// Save holds when the recipient may write an ordinary file; Writable when
 	// it may also save changes to the referenced database.
 	Save, Writable bool

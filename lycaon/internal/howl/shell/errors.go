@@ -194,6 +194,27 @@ func Discovery(err error) (string, bool) {
 	return e.relation, true
 }
 
+// RecoverySafeAfterCommit reports whether recovery for this stop kind cannot
+// replay or extend an earlier committed write in the same batch (for example,
+// a prose-only refusal or a read-only example query).
+func (k ErrorKind) RecoverySafeAfterCommit() bool {
+	return false
+}
+
+// RecoveryTarget extracts the public relation name, if any, that recovery
+// should target for this stop error, and reports whether recovery may be
+// attached for this stop kind.
+func RecoveryTarget(reason ErrorKind, err error) (string, bool) {
+	if rel, ok := Discovery(err); ok {
+		return rel, true
+	}
+	switch reason {
+	case ReadOnly, AttachRefused, UnknownName:
+		return "", true
+	}
+	return "", false
+}
+
 // Use SQLite lexer tokens only to narrow a failed lookup, never to infer
 // authority. Compound statements, expressions and quoted names stay ambiguous.
 func (s *session) lookupFailure(tokens []string, err error) error {
