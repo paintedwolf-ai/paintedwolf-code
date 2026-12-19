@@ -37,20 +37,7 @@ The Nix flake also provides Linux development shells (`nix develop`). Nix builds
 ./task gitengine:fetch   # in each fresh worktree, before tests that use Git
 ```
 
-Setup installs Den dependencies and, when any are missing, the repository
-tools that the distribution suites in `test:runner` and `scripts:coverage:changes`
-run: minisign and GnuPG on both platforms, plus the Debian and RPM repository
-tools on Linux. It installs them with sudo apt on Linux or Homebrew on macOS,
-through `./task setup-dev -- --ci-inputs repository-tools`. A suite whose
-host inputs are missing fails with `HostSetupRequired`, which names the setup
-step to run.
-
-Verification copies the staged Git bundle into its captured tree but never
-provisions a missing one, so a fresh worktree fetches it first. Hosted lanes
-and offline hosts prepare their inputs with `./task setup-dev -- --ci-inputs`
-and related flags; `./task --summary setup-dev` lists them. On a fresh macOS
-host, `scripts/provision-host.sh` does everything except GitHub SSH access,
-passwordless sudo and `gh auth login`.
+Setup installs Den dependencies and missing distribution tools (`--ci-inputs repository-tools`); missing inputs fail with `HostSetupRequired`. Verification copies the staged Git bundle without provisioning it, so fresh worktrees fetch it first. Hosted and offline lanes use `--ci-inputs` (`./task --summary setup-dev` lists flags). On macOS, `scripts/provision-host.sh` handles everything except GitHub SSH, passwordless sudo and `gh auth login`.
 
 Run `./task` from the repository root. With direnv, setup allows `.envrc` so
 bare `task` works too; setup never edits shell startup files.

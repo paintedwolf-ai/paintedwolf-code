@@ -1,4 +1,5 @@
 """Runner suites name the setup step that provides each missing host input."""
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -59,6 +60,16 @@ class HostSetupTests(unittest.TestCase):
         self.provide(self.tools[0])
         present = check()
         self.assertEqual((present.returncode, present.stdout), (0, ""))
+
+    def test_repository_packages_cli_matches_the_package_table(self):
+        for platform in ("linux", "darwin"):
+            with self.subTest(platform=platform):
+                buffer = io.StringIO()
+                with patch("sys.stdout", buffer):
+                    code = host_setup.main(["repository-packages", "--platform", platform])
+                self.assertEqual(code, 0)
+                self.assertEqual(tuple(buffer.getvalue().splitlines()), host_setup.repository_packages(platform))
+                self.assertEqual(host_setup.REPOSITORY_TOOLS[platform], host_setup.repository_tools(platform))
 
 
 if __name__ == "__main__":

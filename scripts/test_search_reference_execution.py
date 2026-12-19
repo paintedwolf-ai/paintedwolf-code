@@ -14,6 +14,7 @@ from unittest import mock
 
 from ci_policy import search_reference as reference
 from ci_policy import runner_tests
+import host_setup
 
 
 def release_fixture(kind=tarfile.REGTYPE, extra=False):
@@ -198,14 +199,12 @@ class RepositoryToolsInputsTest(unittest.TestCase):
         self.assertEqual([call["argv"][-1] for call in calls[:1]], ["update"])
         install = calls[1]["argv"]
         self.assertIn("--no-install-recommends", install)
-        self.assertEqual(set(install[install.index("--") + 1:]), {"apt-utils", "aspell-en", "createrepo-c", "gnupg",
-                                                                  "libarchive-tools", "lintian", "makepkg", "minisign",
-                                                                  "pacman-package-manager", "rpm", "rpmlint"})
+        self.assertEqual(set(install[install.index("--") + 1:]), set(host_setup.repository_packages("linux")))
 
     def test_macos_prepares_openpgp_and_the_signer_without_an_unrelated_homebrew_update(self):
         result, calls = self.run_profile("Darwin")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls, [{"argv": ["brew", "install", "gnupg", "minisign"], "auto": "1"}])
+        self.assertEqual(calls, [{"argv": ["brew", "install", *host_setup.repository_packages("darwin")], "auto": "1"}])
 
     def test_unknown_platform_and_extra_arguments_cannot_install_tools(self):
         for system, arguments in [("unknown", []), ("Linux", ["unexpected"])]:
