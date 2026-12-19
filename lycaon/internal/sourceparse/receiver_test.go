@@ -121,7 +121,7 @@ func TestUnresolvedReasonsAreDocumented(t *testing.T) {
 	// Partial grammars make the read incomplete; the rows present still count.
 	out, _ := c.queryStreams(t, "SELECT DISTINCT reason FROM unresolved_calls ORDER BY reason", 3)
 	known := map[string]bool{}
-	for _, r := range relation.UnresolvedReasons {
+	for _, r := range relation.UnresolvedReasons() {
 		if known[r.Name] {
 			t.Errorf("reason %s defined twice", r.Name)
 		}
