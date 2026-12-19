@@ -34,8 +34,6 @@ const (
 	DatabaseLaunch   DatabaseAccess = "database_launch"
 )
 
-var databaseAccesses = []DatabaseAccess{DatabaseRawRead, DatabaseCopy, DatabaseWrite, DatabaseMetadata, DatabaseResolve, DatabaseLaunch}
-
 // DatabaseRefusal refuses an ordinary operand that addresses the database
 // namespace. The refusal is a PathError whose cause is the typed rejection,
 // so owners that convert path errors keep its code and facts.
@@ -76,8 +74,8 @@ func DatabaseRejection(p *ProgramPaths, operand string, access DatabaseAccess) *
 }
 
 // RefineDatabaseAccess narrows a read of an entry by the refusing command's
-// catalog family. Write and launch are already decided by the producer.
-func RefineDatabaseAccess(reject *toolrejection.ToolReject, family string) {
+// catalog name and family. Write and launch are already decided by the producer.
+func RefineDatabaseAccess(reject *toolrejection.ToolReject, command, family string) {
 	if reject == nil || reject.Code != DatabaseOperandProtectedCode || reject.Data[string(DatabaseRawRead)] != true {
 		return
 	}
@@ -86,6 +84,11 @@ func RefineDatabaseAccess(reject *toolrejection.ToolReject, family string) {
 	case "mutation", "archive":
 		access = DatabaseCopy
 	case "metadata":
+		// Commands in the metadata family that read file bytes stay raw reads.
+		switch command {
+		case "wc", "diff", "cmp":
+			return
+		}
 		access = DatabaseMetadata
 	case "paths":
 		access = DatabaseResolve
@@ -94,19 +97,6 @@ func RefineDatabaseAccess(reject *toolrejection.ToolReject, family string) {
 	}
 	delete(reject.Data, string(DatabaseRawRead))
 	reject.Data[string(access)] = true
-}
-
-// DatabaseAccessOf reports the kind a rejection carries.
-func DatabaseAccessOf(reject *toolrejection.ToolReject) (DatabaseAccess, bool) {
-	if reject == nil {
-		return "", false
-	}
-	for _, access := range databaseAccesses {
-		if reject.Data[string(access)] == true {
-			return access, true
-		}
-	}
-	return "", false
 }
 
 // DatabasePrivate reports an operand, or a SQLite URI alias, inside the

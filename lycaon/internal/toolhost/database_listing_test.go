@@ -550,6 +550,7 @@ func TestDatabaseNamespaceRedirectsFromRealProducers(t *testing.T) {
 	}{
 		{`cat "$db/django.db"`, projectpaths.DatabaseOperandProtectedCode, projectpaths.DatabaseRawRead},
 		{`od -c "$db/django.db"`, projectpaths.DatabaseOperandProtectedCode, projectpaths.DatabaseRawRead},
+		{`wc -l "$db/django.db"`, projectpaths.DatabaseOperandProtectedCode, projectpaths.DatabaseRawRead},
 		{`cp "$db/django.db" copy.db`, projectpaths.DatabaseOperandProtectedCode, projectpaths.DatabaseCopy},
 		{`tar -cf a.tar "$db/django.db"`, projectpaths.DatabaseOperandProtectedCode, projectpaths.DatabaseCopy},
 		{`rm "$db/django.db"`, projectpaths.DatabaseOperandProtectedCode, projectpaths.DatabaseWrite},
@@ -604,8 +605,42 @@ func TestDatabaseNamespaceRedirectsFromRealProducers(t *testing.T) {
 			if tc.code == projectpaths.DatabaseOperandProtectedCode && len(got.calls) == 0 {
 				t.Fatalf("%s %s: no inspection offered", mode, tc.script)
 			}
+			// Verify the save-reach fact matches whether redirecting sqlite3
+			// output into $scratch actually succeeds in this mode.
+			if tc.access == projectpaths.DatabaseCopy {
+				wantSave := mode == api.SessionModeAgent
+				if gotSave := out.Refusal.Details["database_save"] == true; gotSave != wantSave {
+					t.Fatalf("%s %s: database_save=%v, want %v", mode, tc.script, gotSave, wantSave)
+				}
+				saveRaw, saveErr := f.Call(t, n.ctx, `sqlite3 -readonly "$db/django.db" .tables > "$scratch/tables.txt"`)
+				var saveOut command.ProgramOutcome
+				if saveErr == nil {
+					testutil.FailErr(t, "decode save redirect", json.Unmarshal([]byte(saveRaw), &saveOut))
+				}
+				saved := saveErr == nil && saveOut.Status == 0 && saveOut.Refusal == nil
+				if saved != wantSave {
+					t.Fatalf("%s %s: redirect to scratch succeeded=%v, want %v (err=%v out=%+v)", mode, tc.script, saved, wantSave, saveErr, saveOut)
+				}
+			}
 			results[mode] = append(results[mode], got)
 		}
+	}
+	// External launches are refused in Agent mode with database_launch (Ask
+	// mode blocks external launch before operand inspection).
+	n.setMode(t, api.SessionModeAgent)
+	*steps = nil
+	raw, err := f.Call(t, n.ctx, `external sh "$db/django.db"`)
+	testutil.FailErr(t, "external launch", err)
+	var launchOut command.ProgramOutcome
+	testutil.FailErr(t, "decode launch", json.Unmarshal([]byte(raw), &launchOut))
+	if launchOut.Refusal == nil || launchOut.Refusal.Code != projectpaths.DatabaseOperandProtectedCode || launchOut.Refusal.Details[string(projectpaths.DatabaseLaunch)] != true || launchOut.CompletedEffects != 0 || launchOut.Refusal.DeliveryFailure != nil {
+		t.Fatalf("external launch: outcome=%+v refusal=%+v", launchOut, launchOut.Refusal)
+	}
+	if len(*steps) != 1 || (*steps)[0].Err != nil || len((*steps)[0].Calls) == 0 {
+		t.Fatalf("external launch: steps %+v", *steps)
+	}
+	for _, call := range (*steps)[0].Calls {
+		n.runOffered(t, call)
 	}
 	for i := range cases {
 		agent, ask := results[api.SessionModeAgent][i], results[api.SessionModeAsk][i]

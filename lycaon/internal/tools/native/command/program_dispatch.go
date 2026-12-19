@@ -339,9 +339,11 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	if word, ok := externalDatabaseWord(d.paths, request.Argv, argv); ok {
 		return d.refuseArgv(ctx, spec, request, projectpaths.DatabaseRejection(d.paths, word, projectpaths.DatabaseLaunch), streams)
 	}
-	if !d.paths.DeviceDatabaseAllowed(ctx, argv) {
-		reject := toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
-		return d.refuseArgv(ctx, spec, request, reject, streams)
+	if err := d.paths.CheckDeviceDatabase(ctx, argv); err != nil {
+		if toolrejection.AsToolReject(err) == nil {
+			err = toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
+		}
+		return d.refuseArgv(ctx, spec, request, err, streams)
 	}
 	definition, err := d.run.externalDefinition()
 	if err != nil {
@@ -398,8 +400,12 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 						d.recordExternalStage(stage, stamped, hosts, directIPApplied)
 						opTrackerFromContext(ctx).addNetworkRead(reachedNetworkURLs(hosts))
 					}
-					if !d.paths.DeviceDatabaseAllowed(ctx, externalArgv(execution.Argv.Values())) {
-						return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
+					if err := d.paths.CheckDeviceDatabase(ctx, externalArgv(execution.Argv.Values())); err != nil {
+						reject := toolrejection.AsToolReject(err)
+						if reject == nil {
+							reject = toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
+						}
+						return refusedResult(reject.Code), reject
 					}
 					return ExternalStages{ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.baseEnv, ObserveStage: observe, DeclareLaunch: d.declareLaunch, window: d.run.window}.Launch(ctx, execution, streams)
 				})
@@ -674,7 +680,7 @@ func (d *ProgramDispatcher) refuseArgv(ctx context.Context, spec toolcontract.Co
 	}
 	rejection := argvRejection(spec, cause)
 	reject := toolrejection.AsToolReject(rejection)
-	projectpaths.RefineDatabaseAccess(reject, spec.Family)
+	projectpaths.RefineDatabaseAccess(reject, spec.Name, spec.Family)
 	d.writeStatementRefusal(streams, spec.Name, rejection)
 	result := refusedResult(reject.Code)
 	child, err := d.prepare(ctx, spec, request, nil)
@@ -721,7 +727,7 @@ func (d *ProgramDispatcher) prepareChildFailure(streams commandprogram.Streams, 
 		}
 		reject.Data["command"] = command
 		if spec, ok := d.run.catalogCommand(command); ok {
-			projectpaths.RefineDatabaseAccess(reject, spec.Family)
+			projectpaths.RefineDatabaseAccess(reject, spec.Name, spec.Family)
 		}
 		span := request.Invocation.Span
 		reject.Data["source_start_byte"], reject.Data["source_end_byte"] = span.StartByte, span.EndByte

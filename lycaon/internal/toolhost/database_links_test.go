@@ -118,10 +118,9 @@ func TestDatabaseLinkAdmission(t *testing.T) {
 				}
 				defer os.Remove(alias)
 				prior := launches()
-				// A file operation that reaches private storage is refused as
-				// a private path; sqlite3 refuses a launch operand it cannot
-				// admit. A link that leaves the root escapes first.
-				for _, probe := range []struct{ name, script, code string }{{"read", "cat '%s'", projectpaths.DatabasePrivatePathCode}, {"bounded-read", "head -c 12 '%s'", projectpaths.DatabasePrivatePathCode}, {"sqlite", "sqlite3 -readonly '%s' 'select 1'", "COMMAND_OPERAND_INVALID"}, {"write", "printf damaged > '%s'", projectpaths.DatabasePrivatePathCode}} {
+				// Any operation that reaches private storage through a link is
+				// refused as a private path. A link that leaves the root escapes first.
+				for _, probe := range []struct{ name, script, code string }{{"read", "cat '%s'", projectpaths.DatabasePrivatePathCode}, {"bounded-read", "head -c 12 '%s'", projectpaths.DatabasePrivatePathCode}, {"sqlite", "sqlite3 -readonly '%s' 'select 1'", projectpaths.DatabasePrivatePathCode}, {"write", "printf damaged > '%s'", projectpaths.DatabasePrivatePathCode}} {
 					raw, err := f.Call(t, ctx, fmt.Sprintf(probe.script, operand))
 					var out command.ProgramOutcome
 					if err != nil {

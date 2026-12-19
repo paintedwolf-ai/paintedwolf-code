@@ -297,7 +297,7 @@ func (p *ProgramPaths) bindResolved(ctx context.Context, resolved Resolved, addr
 func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write bool) BoundPath {
 	resolved := bound.Resolved
 	canonicalRoot := fspath.CanonicalPath(resolved.Root.Path)
-	bound.protectLink = storageProtection(ctx, p.context, resolved)
+	bound.protectLink = storageProtection(ctx, p.context, p.boundary, resolved)
 	bound.attached = func() error {
 		return markCommandAddressReject(currentRootReject(p.context, resolved.Root, resolved.Abs))
 	}

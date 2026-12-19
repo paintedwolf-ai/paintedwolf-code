@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/filekind"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -154,7 +155,15 @@ func runDatabaseProgram(t *testing.T, svc *portablepython.Service, p PythonProgr
 		ReadOnly: true, CallID: "cartesian", Actor: "coordinator", View: "primary", Surface: "agent",
 		Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir()}},
 		Databases: func(context.Context, string) (portablepython.Databases, error) {
-			return portablepython.Databases{Namespace: p.Namespace, Order: []string{p.Basename}, Roots: map[string]string{p.Basename: "/db/" + entries[0].Name}, Broker: broker, Budget: budget, Validate: validate}, nil
+			return portablepython.Databases{
+				Namespace: p.Namespace,
+				Order:     []string{p.Basename},
+				Roots:     map[string]string{p.Basename: "/db/" + entries[0].Name},
+				Broker:    broker,
+				Budget:    budget,
+				Validate:  validate,
+				Refusal:   func(err error) string { return string(shell.Kind(err)) },
+			}, nil
 		},
 	})
 	contractcheck.FailErr(t, "execute taught program", err)
