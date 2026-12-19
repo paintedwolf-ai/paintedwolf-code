@@ -32,7 +32,7 @@ type sharedStructureFlight struct {
 }
 
 func (c *sharedStructureCoordinator) beginOrJoin(ctx context.Context, s *indexStore) (*sharedStructureFlight, walkPolicy, bool) {
-	key, policy, ok := s.structureShareKey(ctx)
+	key, policy, ok := c.shareKey(ctx, s)
 	if !ok {
 		return nil, s.walkPolicy(), false
 	}
@@ -172,12 +172,12 @@ func (s *indexStore) refreshWalkPolicy(ctx context.Context) {
 	s.updatedPolicy.Store(&policy)
 }
 
-func (s *indexStore) prepareSharedFullBuild(ctx context.Context, expected int64) (bool, *sharedStructureFlight, error) {
-	adopted, err := s.adoptPeerCompletedStructure(ctx, expected)
+func (c *sharedStructureCoordinator) prepareFullBuild(ctx context.Context, s *indexStore, expected int64) (bool, *sharedStructureFlight, error) {
+	adopted, err := c.adoptPeerCompleted(ctx, s, expected)
 	if adopted || err != nil {
 		return true, nil, err
 	}
-	flight, policy, leader := s.stores.sharedStructure.beginOrJoin(ctx, s)
+	flight, policy, leader := c.beginOrJoin(ctx, s)
 	if s.walkPolicy().followsRootPolicy() {
 		s.updatedPolicy.Store(&policy)
 	}
@@ -188,14 +188,14 @@ func (s *indexStore) prepareSharedFullBuild(ctx context.Context, expected int64)
 		return false, flight, nil
 	}
 	defer flight.release()
-	done, joinErr := s.joinSharedStructure(ctx, flight, expected)
+	done, joinErr := c.joinFlight(ctx, s, flight, expected)
 	if done || joinErr != nil {
 		return true, nil, joinErr
 	}
 	return false, nil, nil
 }
 
-func (s *indexStore) joinSharedStructure(ctx context.Context, flight *sharedStructureFlight, expected int64) (bool, error) {
+func (c *sharedStructureCoordinator) joinFlight(ctx context.Context, s *indexStore, flight *sharedStructureFlight, expected int64) (bool, error) {
 	done := s.inventoryDone()
 	select {
 	case <-ctx.Done():

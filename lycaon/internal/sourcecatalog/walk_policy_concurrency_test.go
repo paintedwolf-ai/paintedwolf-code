@@ -21,7 +21,7 @@ func TestSharedFullBuildPolicyPublicationDuringIndexScopeChange(t *testing.T) {
 		defer workers.Done()
 		<-start
 		for range 20 {
-			handled, flight, err := store.prepareSharedFullBuild(ctx, 0)
+			handled, flight, err := store.stores.sharedStructure.prepareFullBuild(ctx, store, 0)
 			flight.finish()
 			if err != nil || handled || flight == nil {
 				t.Errorf("prepare root inventory got handled=%v, shared=%v, err=%v", handled, flight != nil, err)

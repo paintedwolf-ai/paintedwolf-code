@@ -148,3 +148,52 @@ func TestPeerHeadNotReusedWithoutItsRecord(t *testing.T) {
 	_, err = nav.Entry(t.Context(), "src/deep/file.txt")
 	testutil.FailErr(t, "third registration lists the tree", err)
 }
+
+func TestStructuralCheckpointRecordedAtMatchesPersistedHead(t *testing.T) {
+	c, first, _ := completedPeerHead(t)
+	store, err := c.Trees.indexStore(t.Context(), "A", first)
+	testutil.FailErr(t, "lookup A store", err)
+
+	head, _ := store.cloneShareableCompleted(1)
+	if head == nil {
+		t.Fatal("expected clean completed head from A")
+	}
+	defer head.close()
+
+	recorded, ok := store.checkpoint.recordedAt(t.Context(), store.structureFile, head)
+	if !ok || recorded.IsZero() {
+		t.Fatalf("recordedAt(existing) = (%v, %v), want non-zero time and true", recorded, ok)
+	}
+
+	if _, ok := store.checkpoint.recordedAt(t.Context(), store.structureFile+".missing", head); ok {
+		t.Fatal("recordedAt(missing) = true, want false")
+	}
+
+	store.checkpoint.mu.Lock()
+	store.checkpoint.hasFingerprint = false
+	store.checkpoint.mu.Unlock()
+	if _, ok := store.checkpoint.recordedAt(t.Context(), store.structureFile, head); ok {
+		t.Fatal("recordedAt(unfingerprinted) = true, want false")
+	}
+}
+
+func TestCloneShareableCompletedRejectsPendingInvalidation(t *testing.T) {
+	c, first, _ := completedPeerHead(t)
+	store, err := c.Trees.indexStore(t.Context(), "A", first)
+	testutil.FailErr(t, "lookup A store", err)
+
+	clean, _ := store.cloneShareableCompleted(1)
+	if clean == nil {
+		t.Fatal("expected clean completed head")
+	}
+	clean.close()
+
+	store.mu.Lock()
+	store.invalidateObservationsLocked([]string{"src/file.txt"})
+	store.mu.Unlock()
+
+	if dirty, _ := store.cloneShareableCompleted(2); dirty != nil {
+		dirty.close()
+		t.Fatal("cloneShareableCompleted returned a head with pending invalidations")
+	}
+}

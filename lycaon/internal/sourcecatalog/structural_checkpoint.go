@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -205,6 +206,24 @@ func (s *structuralCheckpoint) Status() (<-chan struct{}, error) {
 func (s *structuralCheckpoint) Active() bool {
 	done, _ := s.Status()
 	return done != nil
+}
+
+// recordedAt returns the modification time of the checkpoint file holding
+// head's content, or false while no checkpoint holds it. The time is read
+// before the match, so a record replaced in between can only make it earlier.
+func (s *structuralCheckpoint) recordedAt(ctx context.Context, file string, head *structuralGeneration) (time.Time, bool) {
+	info, err := os.Stat(file)
+	if err != nil || !info.Mode().IsRegular() {
+		return time.Time{}, false
+	}
+	fingerprint, err := structuralCheckpointFingerprint(ctx, head)
+	if err != nil {
+		return time.Time{}, false
+	}
+	s.mu.Lock()
+	held := s.hasFingerprint && s.fingerprint == fingerprint
+	s.mu.Unlock()
+	return info.ModTime(), held
 }
 
 // The recursive range fingerprint excludes generation and observation clocks.
