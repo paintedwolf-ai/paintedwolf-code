@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/blueprintfile"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 )
 
 // ParseBlueprintFrontmatter reads YAML frontmatter from a markdown file and returns selected keys.
@@ -88,15 +89,8 @@ var maxBlueprintFileBytes int64 = 4 << 20
 // ReadBlueprintFile reads a project-relative blueprint path confined to projectDir.
 func ReadBlueprintFile(projectDir, relPath string) (string, error) {
 	projectDir = strings.TrimSpace(projectDir)
-	relPath = strings.TrimSpace(relPath)
-	if projectDir == "" || relPath == "" {
-		return "", os.ErrInvalid
-	}
-	if filepath.IsAbs(relPath) || strings.HasPrefix(relPath, "/") || strings.HasPrefix(relPath, "\\") {
-		return "", os.ErrInvalid
-	}
-	cleanRel := filepath.Clean(filepath.FromSlash(relPath))
-	if cleanRel == "." || !filepath.IsLocal(cleanRel) {
+	cleanRel, ok := workflowvalidation.ProjectRelativePath(relPath)
+	if projectDir == "" || !ok {
 		return "", os.ErrInvalid
 	}
 	root, err := os.OpenRoot(projectDir)

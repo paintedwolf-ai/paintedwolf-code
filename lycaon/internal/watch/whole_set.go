@@ -19,7 +19,7 @@ const maxWatchGenerationAttempts = 4
 // wholeSetInterruptSourceKind names the match a whole-set interrupt records.
 func wholeSetInterruptSourceKind(reason workeroutcomes.WaitInterruptReason) string {
 	if reason == workeroutcomes.WaitInterruptDecision {
-		return "worker_decision_needed"
+		return conditionWorkerDecisionNeeded
 	}
 	return string(reason)
 }
@@ -171,15 +171,15 @@ func initialAllWorkersIdleMatch(sessionID string, snap WorkerWatchStateSnapshot,
 		return MatchInput{}, nil, false
 	}
 	match := MatchInput{
-		SourceKind:            "all_workers_idle",
+		SourceKind:            conditionAllWorkersIdle,
 		OccurrenceID:          fmt.Sprintf("all_workers_idle:%d:ep1", altIdx),
 		Outcome:               "satisfied",
 		ParentGenerationGuard: guard,
-		Evidence:              map[string]any{"kind": "all_workers_idle"},
+		Evidence:              map[string]any{"kind": conditionAllWorkersIdle},
 	}
 	cursors := map[string]string{
-		levelArmedCursorKey("all_workers_idle", altIdx):   "false",
-		levelEpisodeCursorKey("all_workers_idle", altIdx): "1",
+		levelArmedCursorKey(conditionAllWorkersIdle, altIdx):   "false",
+		levelEpisodeCursorKey(conditionAllWorkersIdle, altIdx): "1",
 	}
 	return match, cursors, true
 }
@@ -202,7 +202,7 @@ func evaluateAllWorkersIdleEvent(s *Store, ctx context.Context, reg Registration
 			Expected:        ev.ParentGeneration,
 		}
 	}
-	armedKey := levelArmedCursorKey("all_workers_idle", altIdx)
+	armedKey := levelArmedCursorKey(conditionAllWorkersIdle, altIdx)
 	intSigKey := levelInterruptSigCursorKey(altIdx)
 	intEpKey := levelInterruptEpCursorKey(altIdx)
 	if reason != workeroutcomes.WaitInterruptNone {
@@ -258,7 +258,7 @@ func evaluateAllWorkersIdleEvent(s *Store, ctx context.Context, reg Registration
 		}
 		return false, nil
 	}
-	epKey := levelEpisodeCursorKey("all_workers_idle", altIdx)
+	epKey := levelEpisodeCursorKey(conditionAllWorkersIdle, altIdx)
 	if reg.Cursors[armedKey] == "false" {
 		if reg.Cursors[intSigKey] != "" {
 			if err := updateWatchCursorsIfGeneration(s, ctx, reg.WatchID, map[string]string{intSigKey: ""}, guard); err != nil {
@@ -281,11 +281,11 @@ func evaluateAllWorkersIdleEvent(s *Store, ctx context.Context, reg Registration
 		cursorUpdates[intSigKey] = ""
 	}
 	_, ok, err := s.RecordMatch(ctx, reg.WatchID, MatchInput{
-		SourceKind:            "all_workers_idle",
+		SourceKind:            conditionAllWorkersIdle,
 		OccurrenceID:          occID,
 		Outcome:               "satisfied",
 		ParentGenerationGuard: guard,
-		Evidence:              map[string]any{"kind": "all_workers_idle"},
+		Evidence:              map[string]any{"kind": conditionAllWorkersIdle},
 	}, cursorUpdates)
 	if errors.Is(err, awaitstore.ErrGenerationMismatch) {
 		return false, nil

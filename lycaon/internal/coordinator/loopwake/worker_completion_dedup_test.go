@@ -48,9 +48,9 @@ func newGuidanceFixture(t *testing.T) *guidanceFixture {
 	bus.SetRegistry(registry)
 	f.deps.QueueInform = bus.Emit
 	f.deps.ParentWorkerReading = idleParentReading
-	f.deps.CompletionOwed = func(context.Context, string, string) (bool, error) {
+	f.deps.ObserveCompletion = observeOwed(func(context.Context, string, string) (bool, error) {
 		return (workeroutcomes.ResultFacts{Acknowledged: f.settled.Load()}).Owed(), nil
-	}
+	})
 	f.loop.SetDeps(f.deps)
 	finish := f.loop.Admission.BeginPromptExecution(t.Context(), "session")
 	t.Cleanup(func() { f.drain(t, finish) })

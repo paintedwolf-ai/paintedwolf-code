@@ -370,7 +370,7 @@ func TestGenuineHoldsDrainOnceOnRelease(t *testing.T) {
 			deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
 				return workeroutcomes.ParentReading{Known: true}, nil
 			}
-			deps.CompletionOwed = func(context.Context, string, string) (bool, error) { return true, nil }
+			deps.ObserveCompletion = observeOwed(func(context.Context, string, string) (bool, error) { return true, nil })
 			deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 				h.promptCount.Add(1)
 				return &promptresult.Result{}, nil
@@ -582,7 +582,7 @@ func TestDeduplicationByJobAndAccountedStaleCannotReopen(t *testing.T) {
 		deps.GetSession = func(_ context.Context, id string) (*api.Session, error) {
 			return &api.Session{ID: id, ProjectID: h.projectID, Status: api.SessionStatusIdle}, nil
 		}
-		deps.CompletionOwed = func(context.Context, string, string) (bool, error) { return false, nil }
+		deps.ObserveCompletion = observeOwed(func(context.Context, string, string) (bool, error) { return false, nil })
 		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 			h.promptCount.Add(1)
 			return &promptresult.Result{}, nil
@@ -770,10 +770,10 @@ func TestUnknownStateUsesBoundedRecoveryAndSurfacesFailure(t *testing.T) {
 	deps.GetSession = func(_ context.Context, id string) (*api.Session, error) {
 		return &api.Session{ID: id, ProjectID: h.projectID, Status: api.SessionStatusIdle}, nil
 	}
-	deps.CompletionOwed = func(context.Context, string, string) (bool, error) {
+	deps.ObserveCompletion = observeOwed(func(context.Context, string, string) (bool, error) {
 		readCalls.Add(1)
 		return true, errors.New("worker store temporarily unavailable")
-	}
+	})
 	deps.OnReadRecoveryExhausted = func(_ context.Context, _ string, err error) {
 		if err != nil {
 			exhaustedErr.Store(err.Error())
@@ -813,7 +813,7 @@ func TestUnknownStateUsesBoundedRecoveryAndSurfacesFailure(t *testing.T) {
 			timerScheduled, inFlight, pendingLen, episode, exhaustedEpisode)
 	}
 	if got := readCalls.Load(); got != 4 {
-		t.Fatalf("CompletionOwed calls = %d, want 4 (1 initial + 3 retries)", got)
+		t.Fatalf("completion reads = %d, want 4 (1 initial + 3 retries)", got)
 	}
 	if exhaustedCount.Load() != 1 {
 		t.Fatalf("exhausted callbacks = %d, want 1 (no blind polling)", exhaustedCount.Load())

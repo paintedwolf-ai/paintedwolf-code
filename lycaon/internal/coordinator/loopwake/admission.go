@@ -27,6 +27,7 @@ type Admission struct {
 	Turns           *HostTurns
 	Nudges          *Nudges
 	Facts           *SessionFacts
+	Waits           *Waits
 }
 
 func (l *Admission) setDeps(deps AdmissionDeps) { l.depsMu.Lock(); l.deps = deps; l.depsMu.Unlock() }
@@ -48,6 +49,9 @@ func (l *Admission) BeginPromptExecution(ctx context.Context, sessionID string) 
 	}
 	token := &promptExecutionToken{}
 	l.promptExecution.Store(sessionID, token)
+	if l.Waits != nil {
+		l.Waits.sleep.dropBrokenArm(sessionID)
+	}
 	return func() {
 		if !l.promptExecution.CompareAndDelete(sessionID, token) {
 			return

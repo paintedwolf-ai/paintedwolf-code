@@ -112,3 +112,54 @@ func TestSkipRearmWithoutAHoldArmsNothing(t *testing.T) {
 		t.Fatal("re-arm armed a sleep with no hold to continue")
 	}
 }
+
+// A broken hold lasts only until a turn starts. A wake skipped after that turn
+// continues the hold the turn left, or nothing when it left none.
+func TestSkipRearmContinuesOnlyTheHoldTheLastTurnLeft(t *testing.T) {
+	kinds := []SleepHoldKind{
+		SleepHoldExplicitWait, SleepHoldParkedProgram, SleepHoldPendingAsk, SleepHoldHumanApproval,
+		SleepHoldHostObligation, SleepHoldWorkflowObligation, SleepHoldIdleAfterHost,
+	}
+	arm := func(kind SleepHoldKind, turnID string) sleepArm {
+		return sleepArm{
+			until: time.Now().UTC().Add(time.Hour), reason: "fixture", triggers: AwaitUserWaitTriggers(false),
+			mover: SleepMoverHost, holdKind: kind, origin: TurnOriginHost, trigger: string(kind), turnID: turnID,
+		}
+	}
+	for _, kind := range kinds {
+		for _, turnLeavesHold := range []bool{false, true} {
+			name := string(kind) + "/turn leaves no hold"
+			if turnLeavesHold {
+				name = string(kind) + "/turn leaves a hold"
+			}
+			t.Run(name, func(t *testing.T) {
+				h := newWholeSetHarness(t, "sess-broken-turn")
+				ctx := t.Context()
+				h.loop.Waits.enterSleep(ctx, h.sessionID, arm(kind, "turn-before"))
+				h.loop.Waits.breakSleep(ctx, h.sessionID, "worker.task.finished", true)
+
+				finishTurn := h.loop.Admission.BeginPromptExecution(ctx, h.sessionID)
+				if turnLeavesHold {
+					h.loop.Waits.enterSleep(ctx, h.sessionID, arm(SleepHoldExplicitWait, "turn-after"))
+				}
+				finishTurn()
+				if h.loop.Waits.IsSleeping(h.sessionID) != turnLeavesHold {
+					t.Fatalf("after the turn sleeping = %v, want %v", !turnLeavesHold, turnLeavesHold)
+				}
+				// A later worker wake breaks whatever the turn left, then is skipped.
+				h.loop.Waits.breakSleep(ctx, h.sessionID, "worker.task.finished", true)
+				h.loop.Waits.rearmSleepAfterSkip(ctx, h.sessionID)
+				rec, sleeping := h.loop.Waits.ActiveSleepRecord(h.sessionID)
+				if !turnLeavesHold {
+					if sleeping {
+						t.Fatalf("skipped wake re-armed the hold broken before the turn: %+v", rec)
+					}
+					return
+				}
+				if !sleeping || rec.Kind != SleepHoldExplicitWait || rec.TurnID != "turn-after" {
+					t.Fatalf("re-armed hold = (%v, %+v), want the explicit wait from turn-after", sleeping, rec)
+				}
+			})
+		}
+	}
+}

@@ -63,10 +63,6 @@ func TestWorkerClaimsRecoverAcrossAdmissionAndSettlement(t *testing.T) {
 		deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
 			return workeroutcomes.ParentReading{Known: true, Workers: workers}, nil
 		}
-		deps.CompletionOwed = func(ctx context.Context, parent, job string) (bool, error) {
-			owed, _, err := projection.CompletionOwed(ctx, parent, job)
-			return owed, err
-		}
 		deps.ObserveCompletion = projection.ObserveCompletion
 		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
 		queued := awaitstore.BatchClaims{}
