@@ -516,11 +516,11 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 
 // workflowEvidenceDigest is the evidence digest the host stamps for a review
 // run, rendered by its producer from a completed scan with findings.
-func workflowEvidenceDigest() string {
+func workflowEvidenceDigest(ctx context.Context) string {
 	return scan.WorkflowEvidenceDigest(runScanStub{scans: []api.CodeScan{{
 		ID: "0b9e4c1a-5d2f-4e8a-9c3b-7f6d1e2a4b58", Status: api.CodeScanStatusComplete,
 		CoverageStatus: api.ScanCoverageComplete, FindingsCount: 2,
-	}}})(context.Background(), "run-1")
+	}}})(ctx, "run-1")
 }
 
 // runScanStub serves a workflow run's scans to the digest producer.
@@ -530,7 +530,7 @@ func (s runScanStub) ListByWorkflowRunID(context.Context, string) ([]api.CodeSca
 	return s.scans, nil
 }
 
-func phaseKickVariants() []map[string]any {
+func phaseKickVariants(ctx context.Context) []map[string]any {
 	return []map[string]any{
 		{
 			"options_criterion":        "Minimize blast radius",
@@ -543,7 +543,7 @@ func phaseKickVariants() []map[string]any {
 				"survey_claims":     map[string]any{"threat_model": "Untrusted HTTP input", "claims": "- claim-1: validated"},
 				"survey_challenged": map[string]any{"challenges": "- claim-1: survives"},
 			},
-			"evidence_digest": workflowEvidenceDigest(),
+			"evidence_digest": workflowEvidenceDigest(ctx),
 			"obligations":     map[string]any{"scan": map[string]any{"findings_count": 2, "error": "partial"}},
 		},
 		{

@@ -432,7 +432,7 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	}
 	effectFlags := "prompts/reader_facts.go sets the profile_command_* effect flags only when command is offered, and native-edit-tool renders these lines " +
 		"and includes large-file-write-discipline only under profile_command_mutation"
-	for _, id := range []string{"shared/units/native-edit-tool@L5:C261:if", "shared/partials/large-file-write-discipline@L1:C64:if",
+	for _, id := range []string{"shared/units/native-edit-tool@L5:C305:if", "shared/partials/large-file-write-discipline@L1:C64:if",
 		"shared/partials/large-file-write-discipline@L2:C4:if", "shared/partials/large-file-write-discipline@L2:C207:if"} {
 		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroFalse, effectFlags)
 	}

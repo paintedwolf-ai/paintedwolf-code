@@ -21,7 +21,8 @@ import (
 )
 
 type fixedEffectsPolicy struct {
-	effects toolcontract.CommandEffects
+	effects        toolcontract.CommandEffects
+	deniedCommands map[string]bool
 }
 
 func (p fixedEffectsPolicy) Evaluate(context.Context, platform.PolicyContext) (*platform.PolicyDecision, error) {
@@ -30,6 +31,10 @@ func (p fixedEffectsPolicy) Evaluate(context.Context, platform.PolicyContext) (*
 
 func (p fixedEffectsPolicy) CommandEffects(context.Context, string) (toolcontract.CommandEffects, error) {
 	return p.effects, nil
+}
+
+func (p fixedEffectsPolicy) CommandOperationAllowed(_ context.Context, _, _, command string) (bool, error) {
+	return !p.deniedCommands[command], nil
 }
 
 var prunedCommandArgs = []string{
@@ -135,6 +140,7 @@ func TestCommandMetaProjectionMatchesAdmittedEffects(t *testing.T) {
 		effects        toolcontract.CommandEffects
 		surfaceID      string
 		externalHidden bool
+		deniedCommands map[string]bool
 		wantParts      []string
 		wantArgs       bool
 	}{
@@ -159,14 +165,21 @@ func TestCommandMetaProjectionMatchesAdmittedEffects(t *testing.T) {
 		{
 			name:      "external_exec_only",
 			effects:   effectsOf(t, toolcontract.CommandExternalExec),
-			wantParts: []string{"base", "external_exec", "external_exec_selector"},
+			wantParts: []string{"base", "external_exec", "external_exec_read", "external_exec_selector"},
 			wantArgs:  true,
+		},
+		{
+			name:           "external_exec_cat_denied",
+			effects:        effectsOf(t, toolcontract.CommandExternalExec),
+			deniedCommands: map[string]bool{"cat": true},
+			wantParts:      []string{"base", "external_exec", "external_exec_selector"},
+			wantArgs:       true,
 		},
 		{
 			name:           "external_exec_selector_hidden",
 			effects:        effectsOf(t, toolcontract.CommandExternalExec),
 			externalHidden: true,
-			wantParts:      []string{"base", "external_exec"},
+			wantParts:      []string{"base", "external_exec", "external_exec_read"},
 			wantArgs:       true,
 		},
 		{
@@ -182,6 +195,7 @@ func TestCommandMetaProjectionMatchesAdmittedEffects(t *testing.T) {
 				"base",
 				"mutation",
 				"external_exec",
+				"external_exec_read",
 				"external_exec_selector",
 				"network_egress",
 			},
@@ -195,6 +209,7 @@ func TestCommandMetaProjectionMatchesAdmittedEffects(t *testing.T) {
 				"base",
 				"mutation",
 				"external_exec",
+				"external_exec_read",
 				"network_egress",
 			},
 			wantArgs: true,
@@ -226,7 +241,7 @@ func TestCommandMetaProjectionMatchesAdmittedEffects(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			exec := toolexecution.NewExecutor(fixedEffectsPolicy{effects: tc.effects}, reg, "implement")
+			exec := toolexecution.NewExecutor(fixedEffectsPolicy{effects: tc.effects, deniedCommands: tc.deniedCommands}, reg, "implement")
 			exec.Metadata.SetCommandExternalHidden(tc.externalHidden)
 			metas, err := exec.Metadata.List(t.Context(), platform.ToolFilter{
 				ProfileID: "implement",

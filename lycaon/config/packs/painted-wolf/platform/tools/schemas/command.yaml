@@ -6,8 +6,10 @@ description_effects:
     File creation, edits, and redirects.
   external_exec: >-
     Bare python and python3 use the installed interpreter on the command PATH. Installed programs and `&` jobs cannot open host output paths
-    (`tool-output/...`); pipe `cat PATH | program`. `"$(native_path -- PATH)"`
+    (`tool-output/...`). `"$(native_path -- PATH)"`
     prints a host path and grants nothing.
+  external_exec_read: >-
+    Pipe host output paths with `cat PATH | program`.
   external_exec_selector: >-
     `external -- NAME` runs the installed binary that shares a native name.
   network_egress: >-
