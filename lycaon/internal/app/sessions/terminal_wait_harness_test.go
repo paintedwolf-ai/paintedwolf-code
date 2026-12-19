@@ -311,3 +311,5 @@ func (h *terminalWaitHarness) startAndSettleJob(sessionID, stdoutText, stderrTex
 		ExitObservation:   obs,
 	}
 }
+
+func (*gatedCredentialFiles) RetryCoverage(string) {}

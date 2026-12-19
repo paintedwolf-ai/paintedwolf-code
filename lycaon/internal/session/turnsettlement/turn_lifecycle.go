@@ -7,11 +7,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Codes of the notices a settlement shows when it stops a coordinator. Their
-// copy lives in the catalog entries of the same ID.
+// copy lives in the user notices of the same code.
 const (
 	ReadFailureCode           = "COORDINATOR_STATE_READ_UNKNOWN"
 	ContinuationExhaustedCode = "COORDINATOR_CONTINUATION_EXHAUSTED"
@@ -22,12 +23,23 @@ func NoticeCodes() []string {
 	return []string{ReadFailureCode, ContinuationExhaustedCode}
 }
 
-func (m *Service) blockedNotice(code string) *promptresult.CloseoutBlocked {
-	notice, ok := m.notices.Notice(code)
-	if !ok {
-		notice = code
+// SetNotices binds the copy of every settlement notice and refuses a catalog
+// that lacks a visible notice for any of them.
+func (m *Service) SetNotices(catalog *usernotice.Catalog) error {
+	notices := make(map[string]string, len(NoticeCodes()))
+	for _, code := range NoticeCodes() {
+		rendered, ok := catalog.Render(code, nil)
+		if !ok {
+			return fmt.Errorf("settlement notice %s has no visible user notice", code)
+		}
+		notices[code] = rendered.Message
 	}
-	return &promptresult.CloseoutBlocked{Code: code, Notice: notice}
+	m.notices = notices
+	return nil
+}
+
+func (m *Service) blockedNotice(code string) *promptresult.CloseoutBlocked {
+	return &promptresult.CloseoutBlocked{Code: code, Notice: m.notices[code]}
 }
 
 func (m *Service) readFailureSettlement() deferredTurnSettlement {

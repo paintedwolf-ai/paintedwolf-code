@@ -1,4 +1,0 @@
-spec_version: "1.0"
-id: COORDINATOR_CONTINUATION_EXHAUSTED
-kind: hint
-message: Painted Wolf Code paused because required work is still open after the allowed continuation attempts.

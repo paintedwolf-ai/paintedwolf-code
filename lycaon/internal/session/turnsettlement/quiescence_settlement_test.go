@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -113,6 +114,7 @@ func newQuiescenceHarness(
 		LoopWakeDeps: func() loopwake.LoopDeps { return deps },
 	})
 	svc = New(st.Sessions, stubGate{}, promptMutex, status, nil, &batchcontrol.Service{})
+	testutil.FailErr(t, "bind stock notices", svc.SetNotices(usernotice.NewCatalog(stockNotices(t))))
 	svc.SetRuntime(rt)
 	svc.SetProgress(stubProgressReader{snap: prog})
 	_ = rt.CoordinatorLoop()
