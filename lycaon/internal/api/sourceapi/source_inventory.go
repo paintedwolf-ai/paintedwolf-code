@@ -62,9 +62,16 @@ func (s *Watch) scheduleWorkspaceInventory(parent context.Context, p *project.Pr
 	if p == nil || s.background == nil {
 		return
 	}
+	// Watch.Stop cancels the pass and Watch.Wait joins it, so it cannot open a
+	// root watch after the watch stops.
+	ctx, finish, err := s.watchWork.Begin(context.WithoutCancel(parent))
+	if err != nil {
+		return
+	}
 	inventory := s.SourceInventory
 	req := sourceInventoryRequest(p)
-	s.background.Go(parent, func(ctx context.Context) {
+	s.background.Go(ctx, func(context.Context) {
+		defer finish()
 		for _, root := range req.Roots {
 			if err := sourcecatalog.Process().Directories.WarmNavigation(ctx, p.ID, sourcecatalog.Root{ID: root.ID, Path: root.Path}); err != nil {
 				s.responses.Logger.WarnContext(ctx, "source structure", "project_id", p.ID, "root", root.ID, "err", err)
