@@ -19,7 +19,7 @@ func TestStructureDemandAndInventoryPassStartShareTheStoreLock(t *testing.T) {
 	armed := make(chan struct{})
 	woken := make(chan struct{})
 	var expired <-chan time.Time
-	if deadline, ok := t.Deadline(); ok {
+	if deadline, ok := testutil.WaitDeadline(t); ok {
 		expire := time.NewTimer(time.Until(deadline))
 		t.Cleanup(func() { expire.Stop() })
 		expired = expire.C
