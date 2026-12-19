@@ -311,3 +311,32 @@ it.each([0, 700])("keeps painted rows at the browser's landed offset when a reve
   expect(paintedRows(view.scroll).length).toBeGreaterThan(0);
   expect(paintedRows(view.scroll)[0]!.top).toBeLessThanOrEqual(0);
 });
+
+it.each(["end", "explicit", "automatic"] as const)(
+  "flushes the DOM extent before %s reveal commits scrollTop under clamping",
+  async mode => {
+    const view = await mount(2001);
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("prefers-reduced-motion") }));
+    let landed = 0;
+    const spacer = () => view.scroll.querySelector<HTMLElement>(".den-files-tree-virtual");
+    const domScrollHeight = () => Math.max(300, Number.parseFloat(spacer()?.style.height ?? "0"));
+    Object.defineProperty(view.scroll, "scrollTop", {
+      configurable: true,
+      get: () => landed,
+      set: (offset: number) => {
+        landed = Math.max(0, Math.min(Math.max(0, domScrollHeight() - view.scroll.clientHeight), offset));
+      },
+    });
+    // Reset the spacer height to simulate an unflushed extent right before reveal commits.
+    if (spacer()) spacer()!.style.height = "26px";
+    if (mode === "end") {
+      const rootLabel = view.scroll.querySelector<HTMLElement>('.den-files-tree__label--dir[data-path="."]')!;
+      fireEvent.keyDown(rootLabel, { key: "End" });
+    } else {
+      view.navigate(mode, 1500);
+    }
+    const targetPath = mode === "end" ? "file-2000.ts" : "file-1500.ts";
+    await waitFor(() => expect(view.scroll.querySelector(`[data-path="${targetPath}"]`)).not.toBeNull());
+    expect(landed).toBeGreaterThan(0);
+  },
+);

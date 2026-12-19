@@ -310,6 +310,16 @@ export function FilesTree(props: FilesTreeProps) {
     cancelRebase: () => cancelRebase(), viewportReader: () => viewportReader(),
     setGestureVersion: (update) => setGestureVersion(update), viewStateKey, dirStates,
   });
+  const commitLayoutViewport = (
+    motion: NonNullable<ReturnType<typeof scrollportMotionForHost>>,
+    logicalOffset: number,
+    source: "reveal" | "restore_anchor",
+  ) => {
+    const physical = layoutViewport(logicalOffset);
+    // The extent reaches the DOM before scroll clamping.
+    flush();
+    motion.commit(physical, source);
+  };
   const treeFocusClaim = {};
   const bindNavEl = (el: HTMLElement | undefined) => {
     navEl = el;
@@ -441,10 +451,11 @@ export function FilesTree(props: FilesTreeProps) {
       setPositionedFrame(frame);
       flush();
       const model = displayModel();
-      const physical = layoutViewport(model.displayIndex(destination) * FILES_TREE_ROW_HEIGHT_PX + currentOffset % FILES_TREE_ROW_HEIGHT_PX);
-      // The extent reaches the DOM before scroll clamping.
-      flush();
-      motion.commit(physical, "restore_anchor");
+      commitLayoutViewport(
+        motion,
+        model.displayIndex(destination) * FILES_TREE_ROW_HEIGHT_PX + currentOffset % FILES_TREE_ROW_HEIGHT_PX,
+        "restore_anchor",
+      );
     }).catch(error => {
       if ((error as { code?: string }).code === "source_view_revision_changed") void view.refresh().catch(reportTreeError);
       else reportTreeError(error);
@@ -513,8 +524,7 @@ export function FilesTree(props: FilesTreeProps) {
     const motion = host ? scrollportMotionForHost(host) : undefined;
     if (top == null) { motion?.cancelReveal(); complete?.(); return true; }
     if (!motion) return false;
-    const destination = layoutViewport(top);
-    motion.commit(destination, "reveal");
+    commitLayoutViewport(motion, top, "reveal");
     complete?.();
     return true;
   };
@@ -540,9 +550,7 @@ export function FilesTree(props: FilesTreeProps) {
         throw new DOMException("The tree reveal was superseded.", "AbortError");
       }
       setRevealViewport({ claimant, workspace, viewport: prepared });
-      const physical = layoutViewport(prepared.offset);
-      flush();
-      motion.commit(physical, "reveal");
+      commitLayoutViewport(motion, prepared.offset, "reveal");
     };
     try {
       const { navigation, target } = await prepareFilesTreeNavigation({ view, model: modelForPresentation,
