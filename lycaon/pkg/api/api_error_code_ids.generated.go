@@ -939,6 +939,12 @@ const (
 	// ApiErrorCodeSandboxSocketPathChanged socket grant path changed identity
 	// while it was resolved
 	ApiErrorCodeSandboxSocketPathChanged ApiErrorCode = "sandbox_socket_path_changed"
+	// ApiErrorCodeConfinementUnavailable the host refused to run an operation
+	// unconfined because the required sandbox boundary is unavailable;
+	// details.reason names the typed unavailability code when reported,
+	// details.remedy names the host remedy, and details.profile names the AppArmor
+	// profile when applicable
+	ApiErrorCodeConfinementUnavailable ApiErrorCode = "confinement_unavailable"
 	// ApiErrorCodeAskUserRejected the ask was refused by the workflow;
 	// details.reject_code names the tool rejection
 	ApiErrorCodeAskUserRejected ApiErrorCode = "ask_user_rejected"
@@ -1376,6 +1382,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeSandboxSocketPathRefused,
 	ApiErrorCodeSandboxSocketPathLimit,
 	ApiErrorCodeSandboxSocketPathChanged,
+	ApiErrorCodeConfinementUnavailable,
 	ApiErrorCodeAskUserRejected,
 	ApiErrorCodeWorkflowValidationFailed,
 	ApiErrorCodeManagedSecretNotFound,
@@ -1812,7 +1819,8 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeWorkerWorkspaceUnavailable,
 		ApiErrorCodeSessionModeUnavailable,
 		ApiErrorCodePresenceUnavailable,
-		ApiErrorCodeAuthUnavailable:
+		ApiErrorCodeAuthUnavailable,
+		ApiErrorCodeConfinementUnavailable:
 		return 503
 	case ApiErrorCodeProviderSilent,
 		ApiErrorCodeWorkerModelTimeout:
