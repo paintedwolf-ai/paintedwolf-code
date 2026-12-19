@@ -21,6 +21,7 @@ budget_trigger_pct: 60
 target_tokens_pct: 35
 
 message_slice: 80
+max_continuation_sources: 80
 keep_recent_messages: 16
 
 # Summary generation gets one smaller-input retry.

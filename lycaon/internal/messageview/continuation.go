@@ -19,6 +19,22 @@ const MaxCompactionRevisionLag int64 = 4096
 // MaxCompactionRows bounds persisted projections independently of transcript length.
 const MaxCompactionRows = 4096
 
+// Continuation reasons. References-only records a continuation without a
+// usable summary.
+const (
+	ContinuationReasonSummarized     = "summarized"
+	ContinuationReasonReferencesOnly = "references_only"
+)
+
+// ContinuationSource dispositions record how each compacted observation is
+// represented in the continuation record.
+const (
+	ContinuationSourceReference      = "reference"
+	ContinuationSourcePartialSummary = "partial_summary_and_reference"
+	ContinuationSourceSummary        = "summary_and_reference"
+	ContinuationSourceDeleted        = "source_deleted"
+)
+
 // Continuation covers canonical observations independently of summary quality.
 type Continuation struct {
 	Level               string               `json:"level"`
@@ -61,6 +77,11 @@ type ContinuationSource struct {
 // HasRecordedDetail identifies a command or report with a recorded observation.
 func (s ContinuationSource) HasRecordedDetail() bool {
 	return s.Conclusion != "" || s.Command != "" || s.Tool == "command" && s.Execution != nil
+}
+
+// NeedsSynthesis reports whether the source is still waiting for summary synthesis.
+func (s ContinuationSource) NeedsSynthesis() bool {
+	return s.Disposition == ContinuationSourceReference
 }
 
 // CloneContinuation separates an accepted projection from mutable consumers.

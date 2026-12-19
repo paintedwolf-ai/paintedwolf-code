@@ -18,6 +18,7 @@ const (
 	defaultSummaryRetryInputTokens = 3072
 	defaultSummaryMessageTokens    = 512
 	defaultSummaryOutputTokens     = 1536
+	defaultMaxContinuationSources  = 80
 )
 
 // CompactionConfig is the on-disk compaction.yaml shape.
@@ -39,6 +40,7 @@ type CompactionConfig struct {
 	SessionMinSavingsTokens          int    `yaml:"session_min_savings_tokens"`
 	MinSavingsPct                    int    `yaml:"min_savings_pct"`
 	MessageSlice                     int    `yaml:"message_slice"`
+	MaxContinuationSources           int    `yaml:"max_continuation_sources"`
 	KeepRecentMessages               int    `yaml:"keep_recent_messages"`
 	ChunkTokenThreshold              int    `yaml:"chunk_token_threshold"`
 	ChunkMinSavingsTokens            int    `yaml:"chunk_min_savings_tokens"`
@@ -169,6 +171,12 @@ func NormalizeConfig(cfg CompactionConfig) (CompactionConfig, error) {
 	}
 	if cfg.MessageSlice <= 0 {
 		return CompactionConfig{}, fmt.Errorf("compaction config: message_slice must be positive")
+	}
+	if cfg.MaxContinuationSources == 0 {
+		cfg.MaxContinuationSources = defaultMaxContinuationSources
+	}
+	if cfg.MaxContinuationSources < 0 {
+		return CompactionConfig{}, fmt.Errorf("compaction config: max_continuation_sources must be positive")
 	}
 	if cfg.KeepRecentMessages <= 0 {
 		return CompactionConfig{}, fmt.Errorf("compaction config: keep_recent_messages must be positive")

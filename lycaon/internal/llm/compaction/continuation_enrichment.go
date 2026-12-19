@@ -24,9 +24,8 @@ func applySynthesisResult(record *messageview.Continuation, summary compactionSu
 	enriched := messageview.CloneContinuation(record)
 	dispositions := make(map[string]string)
 	for _, source := range sources {
-		if source.Disposition != "reference" {
+		if !source.NeedsSynthesis() {
 			dispositions[source.MessageID] = source.Disposition
-			enriched.SummaryThroughOrd = max(enriched.SummaryThroughOrd, source.Ord)
 		}
 	}
 	if len(dispositions) == 0 && err != nil {
@@ -37,10 +36,11 @@ func applySynthesisResult(record *messageview.Continuation, summary compactionSu
 			enriched.Sources[i].Disposition = disposition
 		}
 	}
+	enriched.SummaryThroughOrd = summarizedThrough(record.SummaryThroughOrd, mergeAllContinuationSources(enriched, sources))
 	enriched.Summary = summaryRecord(summary)
-	enriched.Reason = "summarized"
+	enriched.Reason = messageview.ContinuationReasonSummarized
 	if err != nil || enriched.SummaryThroughOrd < enriched.ThroughOrd {
-		enriched.Reason = "references_only"
+		enriched.Reason = messageview.ContinuationReasonReferencesOnly
 	}
 	return enriched, nil
 }

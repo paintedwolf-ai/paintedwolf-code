@@ -185,17 +185,17 @@ func TestContinuationSurvivesBackgroundPassesAndEnrichesOnce(t *testing.T) {
 
 	staleGen := *view3
 	staleGen.Generation--
-	if err := svc.publishSynthesis(t.Context(), compaction.SessionInfo{ID: sess.ID}, staleGen, enriched); !errors.Is(err, synthesisStale) {
+	if err := svc.enrichment().publish(t.Context(), compaction.SessionInfo{ID: sess.ID}, staleGen, enriched); !errors.Is(err, synthesisStale) {
 		t.Fatalf("expected synthesisStale for older generation, got %v", err)
 	}
-	if err := svc.publishSynthesis(t.Context(), compaction.SessionInfo{ID: sess.ID, ProviderID: "other", Model: "other"}, *view3, enriched); !errors.Is(err, synthesisModelChanged) {
+	if err := svc.enrichment().publish(t.Context(), compaction.SessionInfo{ID: sess.ID, ProviderID: "other", Model: "other"}, *view3, enriched); !errors.Is(err, synthesisModelChanged) {
 		t.Fatalf("expected synthesisModelChanged for changed receiver, got %v", err)
 	}
 	first := canonical[0]
 	first.Content = "edited canonical row"
 	_, err = st.Transcript.UpdateMessage(t.Context(), sess.ID, first.ID, first)
 	testutil.FailErr(t, "edit canonical row for stale check", err)
-	if err := svc.publishSynthesis(t.Context(), compaction.SessionInfo{ID: sess.ID}, *view3, enriched); !errors.Is(err, synthesisStale) {
+	if err := svc.enrichment().publish(t.Context(), compaction.SessionInfo{ID: sess.ID}, *view3, enriched); !errors.Is(err, synthesisStale) {
 		t.Fatalf("expected synthesisStale for changed canonical source, got %v", err)
 	}
 }

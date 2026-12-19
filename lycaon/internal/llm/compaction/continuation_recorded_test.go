@@ -94,7 +94,7 @@ func TestRecordedContinuationRenderMatrix(t *testing.T) {
 	prefix := ContextMessagesFromAPI(rows)
 	sources, _, err := continuationSegments(prefix, 512)
 	testutil.FailErr(t, "prepare recorded-source fixture", err)
-	baseline := continuationFor(SessionInfo{}, prefix, compactionSummary{}, sources, ErrNoLiteProvider)
+	baseline := continuationFor(SessionInfo{}, prefix, compactionSummary{}, sources, ErrNoLiteProvider, defaultMaxContinuationSources)
 	for _, tc := range []struct {
 		name         string
 		level        string

@@ -252,8 +252,8 @@ func TestRepeatedContinuationKeepsBoundedEvidenceAddresses(t *testing.T) {
 			removed = append(removed, ContextMessage{ID: id, Ord: ord, Role: "assistant", Content: "Ready"})
 			sources = append(sources, messageview.ContinuationSource{MessageID: id, Ord: ord, Disposition: "reference"})
 		}
-		record = continuationFor(SessionInfo{PriorContinuation: record}, removed, priorSummary(record), sources, nil)
-		if len(record.Sources) > maxContinuationSources || record.ThroughOrd != removed[2].Ord {
+		record = continuationFor(SessionInfo{PriorContinuation: record}, removed, priorSummary(record), sources, nil, defaultMaxContinuationSources)
+		if len(record.Sources) > defaultMaxContinuationSources || record.ThroughOrd != removed[2].Ord {
 			t.Fatal("repeated continuation grew its index or lost canonical coverage")
 		}
 	}
@@ -264,9 +264,9 @@ func TestRepeatedContinuationKeepsBoundedEvidenceAddresses(t *testing.T) {
 	if !found["original-call"] || !found["original-result"] || record.Summary.Facts[0] != "Recorded checksum" {
 		t.Fatal("later acknowledgments displaced retained facts or their evidence addresses")
 	}
-	updated := mergeContinuationSources(record, []messageview.ContinuationSource{{MessageID: "original-result", Ord: 2, Tool: "read", Disposition: "summary_and_reference"}})
+	updated := mergeContinuationSources(record, []messageview.ContinuationSource{{MessageID: "original-result", Ord: 2, Tool: "read", Disposition: messageview.ContinuationSourceSummary}}, defaultMaxContinuationSources)
 	for _, source := range updated {
-		if source.MessageID == "original-result" && source.Disposition != "summary_and_reference" {
+		if source.MessageID == "original-result" && source.Disposition != messageview.ContinuationSourceSummary {
 			t.Fatal("retention kept a superseded source disposition")
 		}
 	}

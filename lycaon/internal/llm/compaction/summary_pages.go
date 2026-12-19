@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/messageview"
@@ -36,19 +37,29 @@ func (c *SimpleCompactor) summaryBudget(ctx context.Context) SummaryBudget {
 // summarizePrefix accounts for every source even when synthesis is unavailable.
 func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo, prefix []ContextMessage, beforeCall func(context.Context) error) (compactionSummary, []messageview.ContinuationSource, error) {
 	summary := priorSummary(info.PriorContinuation)
+	prefix, deletedSources, err := prepareSynthesisPrefix(ctx, info, prefix)
+	if err != nil {
+		return summary, nil, err
+	}
 	sources, segments, sourceErr := continuationSegments(prefix, c.cfg.SummaryMessageTokens)
+	combinedSources := func() []messageview.ContinuationSource {
+		if len(deletedSources) == 0 {
+			return sources
+		}
+		return append(append([]messageview.ContinuationSource(nil), deletedSources...), sources...)
+	}
 	if sourceErr != nil {
-		return summary, sources, sourceErr
+		return summary, combinedSources(), sourceErr
 	}
 	if len(segments) == 0 {
-		return summary, sources, nil
+		return summary, combinedSources(), nil
 	}
 	if c.summary == nil {
-		return summary, sources, fmt.Errorf("summarizer unavailable")
+		return summary, combinedSources(), fmt.Errorf("summarizer unavailable")
 	}
 	system, err := guidance.RenderCompactionSystemPrompt(ctx, guidance.CompactionSessionSummarySystemRef)
 	if err != nil {
-		return summary, sources, err
+		return summary, combinedSources(), err
 	}
 	budget := c.summaryBudget(ctx)
 	calls, position := 0, 0
@@ -75,10 +86,10 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 			callCtx := WithSummaryFormat(ctx)
 			raw, callErr := c.summary.Summarize(callCtx, system, input.Text, budget.Output)
 			if ctx.Err() != nil {
-				return summary, sources, ctx.Err()
+				return summary, combinedSources(), ctx.Err()
 			}
 			if callErr != nil && !retryCompactionProviderError(callErr) {
-				return summary, sources, callErr
+				return summary, combinedSources(), callErr
 			}
 			var next compactionSummary
 			if callErr == nil {
@@ -106,15 +117,78 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 	if position < len(segments) && err == nil {
 		err = fmt.Errorf("summary work budget exhausted; remaining sources are referenced")
 	}
-	return summary, sources, err
+	return summary, combinedSources(), err
+}
+
+// prepareSynthesisPrefix offers the prior record's referenced sources, oldest
+// first, ahead of the rows this pass removed, so a bounded pass closes gaps
+// first. Prior referenced rows whose canonical message was deleted are marked
+// with ContinuationSourceDeleted so they do not stall coverage.
+func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []ContextMessage) ([]ContextMessage, []messageview.ContinuationSource, error) {
+	if info.PriorContinuation == nil || info.ReadSource == nil {
+		return removed, nil, nil
+	}
+	offered := make(map[string]bool, len(removed))
+	for _, row := range removed {
+		offered[row.ID] = true
+	}
+	var pending []messageview.ContinuationSource
+	for _, source := range info.PriorContinuation.Sources {
+		if source.NeedsSynthesis() && !offered[source.MessageID] {
+			pending = append(pending, source)
+		}
+	}
+	sort.SliceStable(pending, func(i, j int) bool { return continuationSourceLess(pending[i], pending[j]) })
+	var rows []api.Message
+	var deleted []messageview.ContinuationSource
+	for _, source := range pending {
+		row, ok, err := info.ReadSource(ctx, source.MessageID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !ok {
+			source.Disposition = messageview.ContinuationSourceDeleted
+			deleted = append(deleted, source)
+			continue
+		}
+		rows = append(rows, row)
+	}
+	if len(rows) == 0 {
+		return removed, deleted, nil
+	}
+	return append(ContextMessagesFromAPI(api.DropDerivedMidTurnNotes(rows)), removed...), deleted, nil
+}
+
+// summarizedThrough ends at the last source of the unbroken summarized run from
+// the record's start, so a referenced gap is never reported as covered. Prior
+// coverage below the oldest gap is preserved when bounded source retention no
+// longer holds earlier summarized rows.
+func summarizedThrough(priorThrough int64, sources []messageview.ContinuationSource) int64 {
+	ordered := append([]messageview.ContinuationSource(nil), sources...)
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Ord < ordered[j].Ord })
+	var through int64
+	gapAtOrBeforePrior := false
+	for _, source := range ordered {
+		if source.NeedsSynthesis() {
+			if source.Ord <= priorThrough {
+				gapAtOrBeforePrior = true
+			}
+			break
+		}
+		through = max(through, source.Ord)
+	}
+	if !gapAtOrBeforePrior && priorThrough > through {
+		return priorThrough
+	}
+	return through
 }
 
 func acceptSummarySegments(sources []messageview.ContinuationSource, remaining map[string]int, accepted []ContextMessage) {
 	for _, segment := range accepted {
 		remaining[segment.ID]--
-		disposition := "partial_summary_and_reference"
+		disposition := messageview.ContinuationSourcePartialSummary
 		if remaining[segment.ID] == 0 {
-			disposition = "summary_and_reference"
+			disposition = messageview.ContinuationSourceSummary
 		}
 		for i := range sources {
 			if sources[i].MessageID == segment.ID {
@@ -142,7 +216,7 @@ func continuationSegments(rows []ContextMessage, tokens int) ([]messageview.Cont
 		}
 		source := messageview.ContinuationSource{MessageID: row.ID, Ord: row.Ord,
 			Tool: tool, Handles: append([]string(nil), row.EvidenceHandles...),
-			Disposition: "reference", Tokens: tokenest.EstimateDefault(content), Execution: row.Execution, Conclusion: row.CompletionOpening}
+			Disposition: messageview.ContinuationSourceReference, Tokens: tokenest.EstimateDefault(content), Execution: row.Execution, Conclusion: row.CompletionOpening}
 		if row.ToolName == "command" {
 			source.Command = commands[row.ToolCallID]
 		}

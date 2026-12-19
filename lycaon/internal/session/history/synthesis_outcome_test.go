@@ -114,14 +114,14 @@ func testSynthesisOutcome(t *testing.T, state, reason string, calls int) {
 	case "canceled":
 		cancel()
 	case "unchanged source":
-		unit.runSynthesis(ctx, token, c, info, rows, baseline)
+		unit.enrichment().run(ctx, token, c, info, rows, baseline)
 		if model.calls == 0 {
 			t.Fatal("the first pass must attempt synthesis")
 		}
 		output.Reset()
 		model.calls = 0
 	}
-	unit.runSynthesis(ctx, token, c, info, rows, baseline)
+	unit.enrichment().run(ctx, token, c, info, rows, baseline)
 	logs := readSynthesisLog(t, output.String())
 	expected := "published"
 	if reason != "" {
@@ -180,4 +180,67 @@ func synthesisOutcomeModel(t *testing.T, mem *store.Repositories, sessionID stri
 		}
 		return `{"facts":["Accepted observation"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`, nil
 	}}
+}
+
+func TestIdleReferencesOnlyContinuationGetsOneBoundedEnrichment(t *testing.T) {
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.ChunkMaxPerPass = 1
+	cfg.SummaryInputTokens, cfg.SummaryRetryInputTokens, cfg.SummaryMessageTokens = 300, 150, 150
+	svc, mem := newCompactionManager(t, cfg)
+	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+	failCalls := false
+	model := &synthesisTestModel{callback: func() (string, error) {
+		if failCalls {
+			return "", errors.New("fixture provider unavailable")
+		}
+		return `{"facts":["Enriched observation"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`, nil
+	}}
+	sc := compaction.NewSimpleCompactor(cfg, model)
+	svc.SetCompactor(sc)
+
+	sess, err := mem.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create idle enrichment session", err)
+	testutil.FailErr(t, "append canonical rows", mem.Transcript.AppendMessages(t.Context(), sess.ID,
+		api.Message{ID: "one", Role: api.MessageRoleAssistant, Content: "first " + strings.Repeat("alpha ", 120)},
+		api.Message{ID: "two", Role: api.MessageRoleAssistant, Content: "second " + strings.Repeat("beta ", 120)}))
+	rows, err := mem.Transcript.GetMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "read canonical rows", err)
+	last := rows[len(rows)-1]
+	record := &messageview.Continuation{
+		Format:     messageview.ContinuationFormat,
+		Window:     8192,
+		ThroughOrd: last.Ord,
+		Reason:     messageview.ContinuationReasonReferencesOnly,
+		Sources: []messageview.ContinuationSource{
+			{MessageID: rows[0].ID, Ord: rows[0].Ord, Disposition: messageview.ContinuationSourceReference},
+			{MessageID: rows[1].ID, Ord: rows[1].Ord, Disposition: messageview.ContinuationSourceReference},
+		},
+	}
+	baseline := synthesisTestBaseline(last, record, "published")
+	testutil.FailErr(t, "publish references_only baseline", mem.Compaction.PutCompactionView(t.Context(), sess.ID, baseline))
+
+	// Pass 1 on idle view: enriches one bounded step and advances SummaryThroughOrd.
+	svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
+	svc.Runner.Wait()
+	view, ok, err := mem.Compaction.GetCompactionView(t.Context(), sess.ID)
+	testutil.FailErr(t, "read view after first idle enrichment", err)
+	if !ok || view.Continuation == nil || view.Continuation.SummaryThroughOrd != rows[0].Ord ||
+		view.Continuation.Reason != messageview.ContinuationReasonReferencesOnly || model.calls != 1 {
+		t.Fatalf("first idle enrichment = %+v calls=%d", view, model.calls)
+	}
+
+	// Pass 2 makes no progress (provider fails); Pass 3 must be stopped by the no-advance memo.
+	failCalls = true
+	model.calls = 0
+	svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
+	svc.Runner.Wait()
+	if model.calls != 1 {
+		t.Fatalf("second idle pass made %d calls, want 1 bounded attempt", model.calls)
+	}
+	model.calls = 0
+	svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
+	svc.Runner.Wait()
+	if model.calls != 0 {
+		t.Fatalf("repeated idle pass without progress made %d calls, want 0", model.calls)
+	}
 }

@@ -50,7 +50,7 @@ func continuationDisplayFor(record *messageview.Continuation, level string, deta
 	summary := priorSummary(record)
 	summary.ThroughOrd = record.ThroughOrd
 	summary.SummaryThroughOrd = record.SummaryThroughOrd
-	summary.ReferenceOnly = record.Reason == "references_only"
+	summary.ReferenceOnly = record.Reason == messageview.ContinuationReasonReferencesOnly
 	summary.Level = level
 	limit := 16
 	switch level {

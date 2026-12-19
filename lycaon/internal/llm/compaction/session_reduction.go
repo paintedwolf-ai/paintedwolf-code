@@ -52,7 +52,7 @@ func (c *SimpleCompactor) compactSession(ctx context.Context, info SessionInfo, 
 	if ctx.Err() != nil {
 		return sessionReduction{reason: "failed"}, ctx.Err()
 	}
-	record := continuationFor(info, page.source, summary, sources, summaryErr)
+	record := continuationFor(info, page.source, summary, sources, summaryErr, c.cfg.MaxContinuationSources)
 	record.Window = c.cfg.ModelContextWindow
 	c.rankContinuation(ctx, info, record)
 	text, err := RenderContinuation(ctx, record, info.RecallAvailable, 0)
@@ -140,14 +140,16 @@ func remainingCompactionRows(rows []ContextMessage, removed map[string]struct{})
 	return out
 }
 
-func continuationFor(info SessionInfo, removed []ContextMessage, summary compactionSummary, sources []messageview.ContinuationSource, summaryErr error) *messageview.Continuation {
-	record := &messageview.Continuation{Format: messageview.ContinuationFormat, Sources: mergeContinuationSources(info.PriorContinuation, sources),
-		Receiver: info.Model, Reason: "summarized"}
+func continuationFor(info SessionInfo, removed []ContextMessage, summary compactionSummary, sources []messageview.ContinuationSource, summaryErr error, maxSources int) *messageview.Continuation {
+	allSources := mergeAllContinuationSources(info.PriorContinuation, sources)
+	record := &messageview.Continuation{Format: messageview.ContinuationFormat, Sources: capContinuationSources(allSources, maxSources),
+		Receiver: info.Model, Reason: messageview.ContinuationReasonSummarized}
+	var priorSummaryThrough int64
 	if info.PriorContinuation != nil {
 		record.ThroughOrd = info.PriorContinuation.ThroughOrd
 		record.RemovedRows = info.PriorContinuation.RemovedRows
 		record.RecordedRows = info.PriorContinuation.RecordedRows
-		record.SummaryThroughOrd = info.PriorContinuation.SummaryThroughOrd
+		priorSummaryThrough = info.PriorContinuation.SummaryThroughOrd
 	}
 	for _, row := range removed {
 		if row.Ord > record.ThroughOrd {
@@ -161,12 +163,10 @@ func continuationFor(info SessionInfo, removed []ContextMessage, summary compact
 		if source.HasRecordedDetail() && (info.PriorContinuation == nil || source.Ord > info.PriorContinuation.ThroughOrd) {
 			record.RecordedRows++
 		}
-		if source.Disposition != "reference" && source.Ord > record.SummaryThroughOrd {
-			record.SummaryThroughOrd = source.Ord
-		}
 	}
+	record.SummaryThroughOrd = summarizedThrough(priorSummaryThrough, allSources)
 	if summaryErr != nil || record.SummaryThroughOrd < record.ThroughOrd {
-		record.Reason = "references_only"
+		record.Reason = messageview.ContinuationReasonReferencesOnly
 	}
 	record.Summary = messageview.ContinuationSummary{Facts: summary.Facts, Completed: summary.Completed,
 		Pending: summary.Pending, Reacquire: summary.Reacquire, Constraints: summary.Constraints}

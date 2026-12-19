@@ -26,3 +26,20 @@ func TestIsCompactionSummary(t *testing.T) {
 		})
 	}
 }
+
+func TestContinuationSourceNeedsSynthesis(t *testing.T) {
+	for _, tc := range []struct {
+		disposition string
+		want        bool
+	}{
+		{disposition: ContinuationSourceReference, want: true},
+		{disposition: ContinuationSourcePartialSummary, want: false},
+		{disposition: ContinuationSourceSummary, want: false},
+		{disposition: ContinuationSourceDeleted, want: false},
+	} {
+		src := ContinuationSource{MessageID: "m1", Ord: 1, Disposition: tc.disposition}
+		if got := src.NeedsSynthesis(); got != tc.want {
+			t.Fatalf("NeedsSynthesis(%q) = %t, want %t", tc.disposition, got, tc.want)
+		}
+	}
+}
