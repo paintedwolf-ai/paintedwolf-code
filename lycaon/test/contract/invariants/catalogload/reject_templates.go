@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcopy/oarcopytest"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -78,7 +79,7 @@ var rejectTemplates = []invariants.Invariant{{
 				continue
 			}
 			checked++
-			executable := oarcopy.ExecutableFacts()
+			executable := oarcopytest.ExecutableFacts()
 			for _, keys := range sites {
 				data := map[string]any{}
 				for key := range keys {

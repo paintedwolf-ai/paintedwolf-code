@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcopy/oarcopytest"
 	"github.com/lycaon/lycaon/internal/prompts"
 )
 
@@ -246,7 +246,7 @@ func TestCheckRuleFiles_DeclaredScenarioMismatchFails(t *testing.T) {
 // before rendering it, naming the fact.
 func TestCheckRuleFiles_ExecutableFactAsScenarioTextFails(t *testing.T) {
 	setupAuthorCheckRenderer(t)
-	for fact := range oarcopy.ExecutableFacts() {
+	for fact := range oarcopytest.ExecutableFacts() {
 		rule := strings.Replace(authorCheckRuleWithScenarios,
 			"      profile: implementer\n", "      profile: implementer\n      "+fact+": \"cat notes.txt\"\n", 1)
 		got, err := CheckRuleFiles(context.Background(), []string{authorCheckPaths(t, rule, nil)}, authorCheckOpts(t))

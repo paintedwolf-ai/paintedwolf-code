@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostsyntax/hostsyntaxtest"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcopy/oarcopytest"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -49,7 +50,7 @@ func TestEveryExecutableFactRoundTripsThroughItsConsumer(t *testing.T) {
 
 	for _, fixture := range recoveryFactRequests() {
 		facts := assembleRecoveryFacts(t, fixture.request)
-		for fact := range oarcopy.ExecutableFacts() {
+		for fact := range oarcopytest.ExecutableFacts() {
 			value, ok := facts[fact]
 			if !ok || isEmptyFact(value) {
 				continue
@@ -80,7 +81,7 @@ func TestEveryExecutableFactRoundTripsThroughItsConsumer(t *testing.T) {
 			check: callReadsBack("watch_control", map[string]any{"handle": name, "operation": "inspect"}, false)})
 	}
 
-	for fact, grammar := range oarcopy.ExecutableFacts() {
+	for fact, grammar := range oarcopytest.ExecutableFacts() {
 		if len(produced[fact]) == 0 {
 			t.Errorf("executable fact %s (%s) has no producer fixture", fact, grammar)
 			continue
@@ -135,7 +136,7 @@ func assembleRecoveryFacts(t *testing.T, request toolreach.Request) map[string]a
 	t.Helper()
 	gc := oar.NewGuardContext()
 	tools.RegisterRecoveryFacts(toolreach.WithRequest(t.Context(), request), gc)
-	for fact := range oarcopy.ExecutableFacts() {
+	for fact := range oarcopytest.ExecutableFacts() {
 		testutil.FailErr(t, "resolve "+fact, gc.Ensure(oarcopy.HostFactNamespace+"."+fact))
 	}
 	return gc.ObservationData
