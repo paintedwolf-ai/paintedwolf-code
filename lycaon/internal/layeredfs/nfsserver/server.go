@@ -261,6 +261,16 @@ func (s *Server) FlushForCheckpoint(ctx context.Context, viewID ViewID) error {
 // IsAlive reports whether the server is still accepting and serving requests.
 func (s *Server) IsAlive() bool { return !s.state.closed.Load() }
 
+func (s *Server) hasActiveView(vHash uint64) bool {
+	if vHash == 0 {
+		return false
+	}
+	s.state.mu.RLock()
+	active := len(s.state.exportsByVH[vHash]) > 0
+	s.state.mu.RUnlock()
+	return active
+}
+
 // ResetUnstableState discards uncommitted UNSTABLE write buffers and rotates the 8-byte
 // write verifier to simulate a server restart between UNSTABLE writes and COMMIT.
 func (s *Server) ResetUnstableState() [8]byte { return s.stability.ResetUnstableState() }

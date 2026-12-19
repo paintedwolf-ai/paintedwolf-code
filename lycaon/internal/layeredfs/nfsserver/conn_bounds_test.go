@@ -295,3 +295,64 @@ func TestUnstableWriteCompactionAndBoundedPendingBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestBoundMountConnectionSurvivesIdleTimeoutWhileViewActive(t *testing.T) {
+	env := newTestEnv(t, nil)
+	srv, err := nfsserver.New(env.Core, nfsserver.Config{
+		ListenAddr:        "127.0.0.1:0",
+		ReadHeaderTimeout: 60 * time.Millisecond,
+		IdleTimeout:       60 * time.Millisecond,
+		ExpectedUID:       env.UID,
+		ExpectedGID:       env.GID,
+	})
+	if err != nil {
+		t.Fatalf("nfsserver.New: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	capCfg, err := srv.RegisterExport(env.Core.ViewID(), nfsserver.ProjectRoot, "")
+	if err != nil {
+		t.Fatalf("RegisterExport: %v", err)
+	}
+
+	// Bind a mount/data connection to the active view.
+	boundCli := dialRPC(t, srv.Addr(), env.UID, env.GID)
+	mntSt, rootFH := boundCli.mount(capCfg.ExportPath)
+	if mntSt != 0 || len(rootFH) != nfsserver.HandleSize {
+		t.Fatalf("MNT failed: st=%d fh=%d", mntSt, len(rootFH))
+	}
+	if nst, _ := boundCli.getAttr(rootFH); nst != nfs.NFSStatusOk {
+		t.Fatalf("initial GETATTR: %v", nst)
+	}
+
+	// Also open an unbound connection that sends nothing; it must still time out.
+	unboundConn, err := net.DialTimeout("tcp", srv.Addr().String(), 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial unbound: %v", err)
+	}
+	defer func() { _ = unboundConn.Close() }()
+
+	// Wait past multiple IdleTimeout intervals with no RPC traffic.
+	time.Sleep(200 * time.Millisecond)
+
+	// Unbound idle connection must have been closed by IdleTimeout.
+	_ = unboundConn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	var probe [1]byte
+	if _, err := unboundConn.Read(probe[:]); err == nil {
+		t.Fatal("expected idle unbound connection to be closed after IdleTimeout")
+	}
+
+	// Bound connection must remain open and serve GETATTR on the same TCP socket.
+	if nst, _ := boundCli.getAttr(rootFH); nst != nfs.NFSStatusOk {
+		t.Fatalf("GETATTR after idle period on active bound view: %v", nst)
+	}
+
+	// Once the view export is released, an idle connection bound to it is reaped.
+	srv.ReleaseExport(env.Core.ViewID())
+	deadline := time.Now().Add(time.Second)
+	for srv.ActiveConnections() > 0 && time.Now().Before(deadline) {
+		time.Sleep(15 * time.Millisecond)
+	}
+	if got := srv.ActiveConnections(); got != 0 {
+		t.Fatalf("expected bound connection to close after ReleaseExport and IdleTimeout, got %d active", got)
+	}
+}

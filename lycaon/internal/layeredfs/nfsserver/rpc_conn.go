@@ -60,6 +60,13 @@ type rpcCallHeader struct {
 	Body                                    *bytes.Reader
 }
 
+var errIdleTimeout = errors.New("layeredfs/nfsserver: idle connection timeout")
+
+func isTimeoutErr(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
 // serveConn reads requests and answers each as it finishes, out of order as RPC over TCP allows.
 // The kernel client multiplexes a whole mount over one connection, so waiting for one reply before
 // reading the next would let one slow COMMIT time out every other operation on the mount.
@@ -79,6 +86,11 @@ func serveConn(s *Server, conn net.Conn) {
 	}
 	for {
 		payload, err := readRPCMessage(conn, s.cfg.MaxRequestBytes, s.cfg.IdleTimeout, s.cfg.ReadHeaderTimeout)
+		if errors.Is(err, errIdleTimeout) && !s.state.closed.Load() && s.hasActiveView(cs.getBoundView()) {
+			// Keep persistent kernel mount connections open across quiet periods (such as
+			// checkpoint publication or long model turns) while their bound view is active.
+			continue
+		}
 		if err != nil || s.state.closed.Load() {
 			return
 		}
@@ -101,6 +113,9 @@ func readRPCMessage(conn net.Conn, maxBytes int, idleTimeout, recordTimeout time
 		if firstFrag {
 			_ = conn.SetReadDeadline(time.Now().Add(idleTimeout))
 			if _, err := io.ReadFull(conn, hdrBuf[:1]); err != nil {
+				if isTimeoutErr(err) {
+					return nil, errIdleTimeout
+				}
 				return nil, err
 			}
 			_ = conn.SetReadDeadline(time.Now().Add(recordTimeout))
