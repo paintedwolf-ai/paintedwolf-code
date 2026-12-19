@@ -118,24 +118,20 @@ func LoadConfigBudgetSnapshot() (ConfigBudgetSnapshot, error) {
 	if err != nil {
 		return ConfigBudgetSnapshot{}, fmt.Errorf("read summarize.yaml: %w", err)
 	}
-	return loadConfigBudgetSnapshotFromBytes(pbBytes, compBytes, fbBytes, sumBytes)
-}
-
-func loadConfigBudgetSnapshotFromBytes(pbBytes, compBytes, fbBytes, sumBytes []byte) (ConfigBudgetSnapshot, error) {
 	var pb rawPromptBudgets
-	if err := yaml.Unmarshal(pbBytes, &pb); err != nil {
+	if err = yaml.Unmarshal(pbBytes, &pb); err != nil {
 		return ConfigBudgetSnapshot{}, fmt.Errorf("decode prompt-budgets.yaml: %w", err)
 	}
 	var comp rawCompactionConfig
-	if err := yaml.Unmarshal(compBytes, &comp); err != nil {
+	if err = yaml.Unmarshal(compBytes, &comp); err != nil {
 		return ConfigBudgetSnapshot{}, fmt.Errorf("decode compaction.yaml: %w", err)
 	}
 	var fb rawFileBriefingConfig
-	if err := yaml.Unmarshal(fbBytes, &fb); err != nil {
+	if err = yaml.Unmarshal(fbBytes, &fb); err != nil {
 		return ConfigBudgetSnapshot{}, fmt.Errorf("decode file-briefing.yaml: %w", err)
 	}
 	var sum rawSummarizeConfig
-	if err := yaml.Unmarshal(sumBytes, &sum); err != nil {
+	if err = yaml.Unmarshal(sumBytes, &sum); err != nil {
 		return ConfigBudgetSnapshot{}, fmt.Errorf("decode summarize.yaml: %w", err)
 	}
 	requiredSizeKeys := []string{
@@ -236,70 +232,26 @@ type WorkloadScript struct {
 	RestartAtCall            int
 	IdleGapMinutes           int
 	ConcurrentUtilityVariant bool
-	LocalSummarizeInvoked    bool
-	Equivalence              EquivalenceOracle
-}
-
-// EquivalenceOracle defines the required behavioral outcome that must pass
-// before cost comparison is permitted.
-type EquivalenceOracle struct {
-	RequiredToolEffects       []string
-	RecallableHandleCount     int
-	LatestUserIntentPreserved bool
-	ExpectedWorkerCompletions int
-	MaxStalledSteps           int
 }
 
 // ProducerOccurrenceAllowance pins the independent send inventory and size
 // allowance for one SessionProducerKind within a workload/window cell.
 type ProducerOccurrenceAllowance struct {
-	Kind                       modelcall.SessionProducerKind
-	Purpose                    string
-	CorrelationPrefix          string
-	ExpectedAttempts           int
-	ExpectedSends              int
-	ExpectedPreSendRefusals    int
-	AllowedRetrySteps          []int
-	ExpectedRefusalCode        string
-	MaxInputTokensPerSend      int
-	PayloadAllowanceTokens     int
-	InstructionAllowanceTokens int
-	FramingAllowanceTokens     int
-	MaxOutputTokensPerSend     int
-	BudgetSource               string
-	UsesResidualRouteCap       bool
-}
-
-// SplitGroupSpec pins adapter split/group identities, wrapper budgets, and
-// eligible checkpoint boundaries independently of candidate serializers.
-type SplitGroupSpec struct {
-	RouteKind               string // "direct_claude" or "automatic_prefix"
-	GroupIDs                []string
-	WrapperOverheadTokens   int
-	RepeatedBlockCount      int
-	EligibleCheckpointTiers []string
-}
-
-// LocalSummarizeExpectation pins local summarize activation without inventing
-// a provider send.
-type LocalSummarizeExpectation struct {
-	Activated               bool
-	ActualProducerPath      string
-	InputBudgetTokens       int
-	WireBudgetTokens        int
-	ProviderSendCount       int // must always be 0
-	ModelVisiblePayloadMax  int
-	PreservesRecallPointers bool
+	Kind                    modelcall.SessionProducerKind
+	Purpose                 string
+	ExpectedAttempts        int
+	ExpectedSends           int
+	ExpectedPreSendRefusals int
+	AllowedRetrySteps       []int
+	MaxInputTokensPerSend   int
+	BudgetSource            string
 }
 
 // AllowanceManifest is the complete independent oracle for one workload/window cell.
 type AllowanceManifest struct {
-	WorkloadID     string
-	WindowCellID   string
-	Script         WorkloadScript
-	Window         WindowCell
-	Equivalence    EquivalenceOracle
-	SendInventory  []ProducerOccurrenceAllowance
-	SplitGroups    []SplitGroupSpec
-	LocalSummarize LocalSummarizeExpectation
+	WorkloadID    string
+	WindowCellID  string
+	Script        WorkloadScript
+	Window        WindowCell
+	SendInventory []ProducerOccurrenceAllowance
 }

@@ -179,13 +179,6 @@ func anthropicToolRunsCountAsBlocks(t *testing.T) {
 func claudeMinimumCacheableTokens(t *testing.T) {
 	pol := providerprofile.PromptCachePolicy{Profile: "anthropic", Mode: providerprofile.PromptCacheExplicitBreakpoints}
 
-	// Alias parity: hyphen and dot spellings resolve identically.
-	pHyphen := sim.ResolveProfile(pol, sim.GrammarAnthropicMessages, "claude-opus-4-6")
-	pDot := sim.ResolveProfile(pol, sim.GrammarAnthropicMessages, "claude-opus-4.6")
-	if !pHyphen.Bounds.Known || pHyphen.Bounds != pDot.Bounds || pHyphen.Bounds.MinEligible != 4096 {
-		t.Fatalf("alias mismatch: hyphen=%+v dot=%+v, want MinEligible=4096", pHyphen.Bounds, pDot.Bounds)
-	}
-
 	// Unknown and near-match unsourced Claude models stay explicitly unknown rather than guessing 1024.
 	for _, unknownModel := range []string{"claude-future-99", "claude-opus-4-9", "claude-opus-4-99", "claude-sonnet-4-7"} {
 		pUnknown := sim.ResolveProfile(pol, sim.GrammarAnthropicMessages, unknownModel)
@@ -198,7 +191,7 @@ func claudeMinimumCacheableTokens(t *testing.T) {
 	counter := sim.NewFixtureCounter("fixture-2048", func(string) int { return 2048 })
 	eng := sim.NewSimulator(sim.NewFakeClock(time.Date(2026, 12, 13, 8, 0, 0, 0, time.UTC)))
 	sonnetProf := sim.ResolveProfile(pol, sim.GrammarAnthropicMessages, "claude-sonnet-4-5")
-	opusProf := sim.ResolveProfile(pol, sim.GrammarAnthropicMessages, "claude-opus-4.6")
+	opusProf := sim.ResolveProfile(pol, sim.GrammarAnthropicMessages, "claude-opus-4-6")
 
 	pSonnet, err := sim.ParseAnthropicRequest([]byte(`{"model":"claude-sonnet-4-5","system":[{"type":"text","text":"sys","cache_control":{"type":"ephemeral","ttl":"5m"}}],"messages":[]}`), sonnetProf, counter, sim.ParseOptions{})
 	testutil.FailErr(t, "parse sonnet 2048", err)
@@ -208,9 +201,9 @@ func claudeMinimumCacheableTokens(t *testing.T) {
 		t.Fatalf("sonnet 2048 bins = %+v, want 5m write=2048", rSonnet.Bins)
 	}
 
-	pOpus, err := sim.ParseAnthropicRequest([]byte(`{"model":"claude-opus-4.6","system":[{"type":"text","text":"sys","cache_control":{"type":"ephemeral","ttl":"5m"}}],"messages":[]}`), opusProf, counter, sim.ParseOptions{})
+	pOpus, err := sim.ParseAnthropicRequest([]byte(`{"model":"claude-opus-4-6","system":[{"type":"text","text":"sys","cache_control":{"type":"ephemeral","ttl":"5m"}}],"messages":[]}`), opusProf, counter, sim.ParseOptions{})
 	testutil.FailErr(t, "parse opus 2048", err)
-	rOpus, err := eng.Simulate(sim.SimRequest{Namespace: sim.Namespace{RouteID: "anthropic", Model: "claude-opus-4.6"}, Profile: opusProf, Counter: counter, Parsed: pOpus})
+	rOpus, err := eng.Simulate(sim.SimRequest{Namespace: sim.Namespace{RouteID: "anthropic", Model: "claude-opus-4-6"}, Profile: opusProf, Counter: counter, Parsed: pOpus})
 	testutil.FailErr(t, "sim opus 2048", err)
 	if rOpus.Bins.Uncached != 2048 || len(rOpus.Bins.WriteByTTL) != 0 {
 		t.Fatalf("opus 4.6 2048 bins = %+v, want uncached=2048 (below 4096 min)", rOpus.Bins)

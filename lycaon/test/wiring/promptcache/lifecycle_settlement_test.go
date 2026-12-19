@@ -222,7 +222,7 @@ func verifyRealHostWideBatchSettlement(t *testing.T, wideCount int) {
 	defer cancel()
 	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Read all 8 modules in one parallel batch.")
 	testutil.FailErr(t, "submit prompt", err)
-	waitForAssistantTextWithProgress(t, ctx, h, sess.ID, "WIDE_BATCH_8_SETTLED", 20*time.Second, 10*time.Second, func() int {
+	awaitSessionSettled(t, ctx, h, sess.ID, "WIDE_BATCH_8_SETTLED", func() int {
 		mu.Lock()
 		defer mu.Unlock()
 		return coordTurns
@@ -234,7 +234,7 @@ func verifyRealHostWideBatchSettlement(t *testing.T, wideCount int) {
 	if len(wire) == 0 {
 		t.Fatal("did not capture turn-2 wire JSON after 8-wide tool execution")
 	}
-	feats, err := inspectWireRequestBody("/chat/completions", wire)
+	feats, err := inspectOpenAIWireBody(wire)
 	testutil.FailErr(t, "inspect real host 8-wide wire", err)
 	if len(feats.WireViolations) > 0 {
 		t.Fatalf("real host 8-wide wire violations: %v", feats.WireViolations)

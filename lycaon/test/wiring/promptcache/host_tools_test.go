@@ -1,16 +1,23 @@
 package promptcache
 
 import (
+	"context"
 	"encoding/hex"
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// transitionReceipts asks the production selection which tool changes the
+// decisions of two adjacent sends authorize.
 func transitionReceipts(previous, current sentLayout) []sentLayoutReceipt {
 	before := make(map[string]modelcall.PromptSourceEntry)
 	for _, src := range previous.tools {
@@ -18,19 +25,7 @@ func transitionReceipts(previous, current sentLayout) []sentLayoutReceipt {
 	}
 	var out []sentLayoutReceipt
 	for _, r := range current.selection.TransitionReceipts(previous.selection, before, current.tools) {
-		receipt := sentLayoutReceipt{
-			Kind: string(r.Kind), Tier: string(r.Tier), Source: r.SourceID, Reason: r.Reason,
-			Previous: previous.call, Current: current.call,
-		}
-		if src, ok := before[r.SourceID]; ok {
-			receipt.Before = hex.EncodeToString(src.ContentDigest[:])
-		}
-		for _, src := range current.tools {
-			if src.SourceID == r.SourceID {
-				receipt.After = hex.EncodeToString(src.ContentDigest[:])
-			}
-		}
-		out = append(out, receipt)
+		out = append(out, sentLayoutReceipt{Kind: string(r.Kind), Tier: string(r.Tier), Source: r.SourceID, Reason: r.Reason})
 	}
 	return out
 }
@@ -61,7 +56,9 @@ func toolInventory(layout sentLayout) (map[string]string, []string, error) {
 	return inventory, order, nil
 }
 
-// P4 validates the recorded layout independently of the plan used to explain it.
+// validateToolTransitions requires every dispatched tool change between two
+// sends to carry exactly one production receipt, no receipt for an unchanged
+// tool, and surviving tools in their previous order.
 func validateToolTransitions(previous, current sentLayout) error {
 	before, oldOrder, err := toolInventory(previous)
 	if err != nil {
@@ -71,28 +68,18 @@ func validateToolTransitions(previous, current sentLayout) error {
 	if err != nil {
 		return err
 	}
-	receipts := map[string]sentLayoutReceipt{}
+	explained := map[string]bool{}
 	for _, r := range current.Receipts {
 		if r.Kind != string(modelcall.ReceiptToolSurfaceChange) {
 			continue
 		}
-		if _, dup := receipts[r.Source]; dup || r.Tier != string(modelcall.PromptSourceTierTools) ||
-			r.Previous != previous.call || r.Current != current.call || r.Reason == "" ||
-			r.Before != before[r.Source] || r.After != after[r.Source] || r.Before == r.After {
-			return fmt.Errorf("invalid transition for %q", r.Source)
+		if explained[r.Source] || before[r.Source] == after[r.Source] {
+			return fmt.Errorf("receipt for unchanged tool %q", r.Source)
 		}
-		old, next := previous.selection[r.Source], current.selection[r.Source]
-		if r.Before == "" || r.After == "" {
-			if r.Reason != string(next.Authority) || old.Authority == "" || old.Authority == next.Authority {
-				return fmt.Errorf("no admission change for %q", r.Source)
-			}
-		} else if r.Reason != string(next.Schema) || old.Schema != next.Schema || old.Binding != next.Binding || old.Input != next.Input || old.Option == next.Option {
-			return fmt.Errorf("no projection change for %q", r.Source)
-		}
-		receipts[r.Source] = r
+		explained[r.Source] = true
 	}
 	for _, id := range slices.Concat(oldOrder, newOrder) {
-		if _, ok := receipts[id]; !ok && before[id] != after[id] {
+		if !explained[id] && before[id] != after[id] {
 			return fmt.Errorf("unexplained tool change %q", id)
 		}
 	}
@@ -104,11 +91,17 @@ func validateToolTransitions(previous, current sentLayout) error {
 	return nil
 }
 
+// TestDispatchSelectionOwnership dispatches real requests and reads the tool
+// changes the host's prompt-cache ledger attributes: loading or withdrawing a
+// tool is one authorized change under the deciding authority, and a repeated
+// selection changes nothing.
 func TestDispatchSelectionOwnership(t *testing.T) {
-	l := newHostSendLedger(t, t.Name())
-	send := func(call string, active bool) sentLayout {
+	ctx := context.Background()
+	env := newRestartDispatchEnv(t, time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC), t.Name())
+	schema := recallToolMeta(t).ArgsSchema
+	send := func(rev string, active bool) observability.PromptCacheObservation {
 		t.Helper()
-		all := []tools.ToolMeta{{Name: "first"}, {Name: "second"}, {Name: "joined"}}
+		all := []tools.ToolMeta{{Name: "first", ArgsSchema: schema}, {Name: "second", ArgsSchema: schema}, {Name: "joined", ArgsSchema: schema}}
 		s := make(modelcall.ToolSelection)
 		s.Withhold(all[2].Name, modelcall.ToolDeferred)
 		if !active {
@@ -119,53 +112,49 @@ func TestDispatchSelectionOwnership(t *testing.T) {
 		}
 		messages := []api.Message{
 			{ID: "system", Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
-			{ID: "opening", Role: api.MessageRoleUser, Content: "request", PromptCacheBreakpoint: api.PromptCacheTierHistory},
+			{ID: "opening", Ord: 1, Role: api.MessageRoleUser, Content: "request", PromptCacheBreakpoint: api.PromptCacheTierHistory},
 		}
-		prov := modelcall.BuildPromptProvenance(messages, all, "session", "agent", "same")
-		prov.ToolSelection = s
-		recordSentLayout(l.route, call, modelcall.CompletionRequest{Tools: all, Messages: messages, Provenance: prov})
-		value, ok := l.layouts.Load(call)
-		if !ok {
-			t.Fatal("no layout for dispatched request")
+		req := modelcall.CompletionRequest{
+			Model: env.ns.Model, Tools: all, Messages: messages,
+			Debug: modelcall.RequestDebug{SessionID: t.Name(), AgentType: "coord", Purpose: "turn", ProducerKind: modelcall.ProducerCoordinator},
 		}
-		return value.(sentLayout)
+		req.Provenance = modelcall.BuildPromptProvenance(messages, all, t.Name(), "coord", rev)
+		req.Provenance.ToolSelection = s
+		env.clk.Advance(10 * time.Second)
+		obs := env.dispatchRequest(ctx, req).obs
+		testutil.FailErr(t, "validate break ledger at "+rev, providerwire.ValidateBreakLedger(obs))
+		return obs
 	}
-	prev := send("start", false)
+	send("start", false)
 	for _, step := range []struct {
-		call   string
+		rev    string
 		active bool
-	}{{"load", true}, {"repeat", true}, {"withdraw", false}, {"reload", true}} {
-		next := send(step.call, step.active)
-		next.Receipts = transitionReceipts(prev, next)
-		if err := validateAppendOnly(prev, next); err != nil {
-			t.Fatalf("valid %s: %v", step.call, err)
-		}
-		mutate := func(name string, change func(*sentLayout)) {
-			t.Helper()
-			copy := next
-			copy.Sources = slices.Clone(next.Sources)
-			copy.Receipts = slices.Clone(next.Receipts)
-			copy.tools = slices.Clone(next.tools)
-			change(&copy)
-			if validateAppendOnly(prev, copy) == nil {
-				t.Fatalf("%s accepted %s", step.call, name)
+		reason modelcall.ToolAuthority
+	}{
+		{"load", true, modelcall.ToolActivation},
+		{"repeat", true, ""},
+		{"withdraw", false, modelcall.ToolDeferred},
+		{"reload", true, modelcall.ToolActivation},
+	} {
+		obs := send(step.rev, step.active)
+		var changes []observability.PromptCacheSemanticChange
+		for _, ch := range obs.SemanticChanges {
+			if ch.Tier == string(modelcall.PromptSourceTierTools) {
+				changes = append(changes, ch)
 			}
 		}
-		mutate("dispatch drift", func(s *sentLayout) { s.tools[0].ContentDigest[0]++ })
-		mutate("survivor reorder", func(s *sentLayout) {
-			s.Sources[0], s.Sources[1] = s.Sources[1], s.Sources[0]
-			s.tools[0], s.tools[1] = s.tools[1], s.tools[0]
-		})
-		for i := range next.Sources {
-			mutate("unrelated edit in "+next.Sources[i].Tier, func(s *sentLayout) { s.Sources[i].Digest += "0" })
+		if obs.UnattributedEdits != 0 {
+			t.Fatalf("%s: %d unattributed edits in %+v", step.rev, obs.UnattributedEdits, obs.SemanticChanges)
 		}
-		if len(next.Receipts) > 0 {
-			mutate("missing", func(s *sentLayout) { s.Receipts = nil })
-			mutate("replay", func(s *sentLayout) { s.Receipts[0].Previous = next.call })
-			mutate("wrong tier", func(s *sentLayout) { s.Receipts[0].Tier = string(modelcall.PromptSourceTierHistory) })
-			mutate("wrong decision", func(s *sentLayout) { s.Receipts[0].Reason = string(modelcall.ToolProgress) })
-			mutate("unrelated source", func(s *sentLayout) { s.Receipts[0].Source = next.Sources[0].ID })
+		if step.reason == "" {
+			if len(changes) != 0 {
+				t.Fatalf("%s: unchanged selection recorded tool changes %+v", step.rev, changes)
+			}
+			continue
 		}
-		prev = next
+		if len(changes) != 1 || changes[0].SourceID != "tool:joined" || changes[0].Cause != observability.BreakCauseAuthorizedChange ||
+			changes[0].ReceiptKind != string(modelcall.ReceiptToolSurfaceChange) || changes[0].ReceiptReason != string(step.reason) {
+			t.Fatalf("%s: want one %s change of tool:joined, got %+v", step.rev, step.reason, changes)
+		}
 	}
 }

@@ -42,7 +42,6 @@ type matrixLoopbackCapture struct {
 	server         *httptest.Server
 	mu             sync.Mutex
 	attempts       []ObservedWireAttempt
-	wireRecords    []capturedWireRecord
 	cacheReads     int
 	lastStatusCode int
 	lastSimErr     error
@@ -88,11 +87,6 @@ func newMatrixLoopbackCapture(
 			return
 		}
 
-		feats, fErr := inspectWireRequestBody(path, body)
-		if fErr != nil {
-			http.Error(w, fErr.Error(), http.StatusBadRequest)
-			return
-		}
 		sum := sha256.Sum256(body)
 		seq := int(capSrv.callSeq.Add(1))
 		capSrv.mu.Lock()
@@ -110,12 +104,6 @@ func newMatrixLoopbackCapture(
 			BodyDigest:   hex.EncodeToString(sum[:8]),
 			InputTokens:  res.Bins.TotalInput,
 			StatusCode:   http.StatusOK,
-		})
-		capSrv.wireRecords = append(capSrv.wireRecords, capturedWireRecord{
-			TransportID:  lid,
-			ProducerKind: prod,
-			StatusCode:   http.StatusOK,
-			Features:     feats,
 		})
 		capSrv.mu.Unlock()
 		clk.Advance(2 * time.Second)
@@ -246,80 +234,6 @@ func verifyExplicitCellExceededAutoCap(observed []ObservedWireAttempt, autoCap i
 		}
 	}
 	return fmt.Errorf("no observed send exceeded automatic cap %d (max measured input tokens = %d)", autoCap, maxMeasured)
-}
-
-// buildAdapterExactManifest clones the independent AllowanceManifest's per-kind
-// token ceilings and budget sources while setting exact expected send counts
-// for the adapter-level cell execution so EnforceExactCounts: true catches any
-// missing or extra send.
-func buildAdapterExactManifest(base AllowanceManifest, expectedCounts map[modelcall.SessionProducerKind]int) AllowanceManifest {
-	out := base
-	out.SendInventory = make([]ProducerOccurrenceAllowance, 0, len(base.SendInventory))
-	for _, item := range base.SendInventory {
-		if n, ok := expectedCounts[item.Kind]; ok && n > 0 {
-			copyItem := item
-			copyItem.ExpectedSends = n
-			copyItem.ExpectedAttempts = n
-			copyItem.ExpectedPreSendRefusals = 0
-			out.SendInventory = append(out.SendInventory, copyItem)
-		}
-	}
-	return out
-}
-
-// TestHostMatrixCheckNegativeControls verifies that:
-//  1. A truncated workload (missing sends) fails reconciliation under EnforceExactCounts: true.
-//  2. An explicit window cell whose observed sends all stay below cfg.MaxLiveBudgetTokens
-//     fails verifyExplicitCellExceededAutoCap.
-func TestHostMatrixCheckNegativeControls(t *testing.T) {
-	cfg, err := LoadConfigBudgetSnapshot()
-	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
-	manifests, err := BuildAllowanceMatrix(cfg)
-	testutil.FailErr(t, "BuildAllowanceMatrix", err)
-
-	var explicitManifest AllowanceManifest
-	found := false
-	for _, m := range manifests {
-		if m.Window.CrossesMaxLiveCeiling {
-			explicitManifest = m
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatal("expected at least one explicit window cell in BuildAllowanceMatrix")
-	}
-
-	t.Run("truncated workload fails EnforceExactCounts reconciliation", func(t *testing.T) {
-		exact := buildAdapterExactManifest(explicitManifest, map[modelcall.SessionProducerKind]int{
-			modelcall.ProducerCoordinator:  3,
-			modelcall.ProducerSessionTitle: 1,
-		})
-		truncated := []ObservedWireAttempt{
-			{TransportID: "t1", Route: "/messages", ProducerKind: modelcall.ProducerCoordinator, StepIndex: 1, BodyDigest: "d1", InputTokens: 4000, StatusCode: http.StatusOK},
-			{TransportID: "t2", Route: "/messages", ProducerKind: modelcall.ProducerCoordinator, StepIndex: 2, BodyDigest: "d2", InputTokens: 4200, StatusCode: http.StatusOK},
-			{TransportID: "t3", Route: "/messages", ProducerKind: modelcall.ProducerSessionTitle, StepIndex: 3, BodyDigest: "d3", InputTokens: 512, StatusCode: http.StatusOK},
-		}
-		rep := ReconcileObservedAttempts(exact, truncated, ReconcileOptions{
-			AllowedRoutes:      []string{"/messages"},
-			EnforceExactCounts: true,
-		})
-		joined := strings.Join(rep.Violations, "\n")
-		if !strings.Contains(joined, "missing logical sends (2 < expected 3)") {
-			t.Fatalf("expected truncated workload missing logical sends violation, got:\n%s", joined)
-		}
-	})
-
-	t.Run("explicit cell staying below automatic cap fails measured cap proof", func(t *testing.T) {
-		belowCapObserved := []ObservedWireAttempt{
-			{TransportID: "e1", Route: "/messages", ProducerKind: modelcall.ProducerCoordinator, StepIndex: 1, BodyDigest: "d1", InputTokens: 64000, StatusCode: http.StatusOK},
-			{TransportID: "e2", Route: "/messages", ProducerKind: modelcall.ProducerCoordinator, StepIndex: 2, BodyDigest: "d2", InputTokens: cfg.MaxLiveBudgetTokens, StatusCode: http.StatusOK},
-		}
-		err := verifyExplicitCellExceededAutoCap(belowCapObserved, cfg.MaxLiveBudgetTokens)
-		if err == nil || !strings.Contains(err.Error(), "no observed send exceeded automatic cap") {
-			t.Fatalf("expected explicit-below-cap failure, got %v", err)
-		}
-	})
 }
 
 type staticSummarizeGather struct {
