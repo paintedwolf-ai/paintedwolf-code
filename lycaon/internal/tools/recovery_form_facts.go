@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
@@ -36,23 +37,23 @@ func registerCommandFormRecoveryFacts(ctx context.Context, gc *oar.GuardContext,
 		}
 		return out
 	}
-	admittedCalls := func(invocations ...[]string) []string {
+	admittedCalls := func(invocations ...[]string) []hostsyntax.Shell {
 		if !cmdFieldAdmitted {
-			return []string{}
+			return []hostsyntax.Shell{}
 		}
-		out := make([]string, 0, len(invocations))
+		out := make([]hostsyntax.Shell, 0, len(invocations))
 		for _, words := range invocations {
 			if len(words) > 0 && request.ProgramInvocation(ctx, words...) {
-				out = append(out, toolreach.QuoteProgram(words))
+				out = append(out, hostsyntax.ShellCommand(words...))
 			}
 		}
 		return out
 	}
-	admittedCall := func(words ...string) string {
+	admittedCall := func(words ...string) hostsyntax.Value {
 		if !cmdFieldAdmitted || len(words) == 0 || !request.ProgramInvocation(ctx, words...) {
-			return ""
+			return nil
 		}
-		return toolreach.QuoteProgram(words)
+		return hostsyntax.ShellCommand(words...)
 	}
 	loaderOnly := func(invocations ...[]string) bool {
 		if !cmdLoaderOnly {
@@ -68,7 +69,7 @@ func registerCommandFormRecoveryFacts(ctx context.Context, gc *oar.GuardContext,
 
 	put("command_loader_call", func() any {
 		if !cmdLoadable {
-			return ""
+			return nil
 		}
 		return toolreach.Load(toolreach.ProgramTool).Text()
 	})
@@ -76,7 +77,7 @@ func registerCommandFormRecoveryFacts(ctx context.Context, gc *oar.GuardContext,
 		if request.Status("read") == toolreach.Callable && request.AcceptsField("read", "path") {
 			return (toolreach.Call{Tool: "read", Partial: true}).Text()
 		}
-		return ""
+		return nil
 	})
 
 	registerReadFormRecoveryFacts(put, admittedIDs, admittedCalls, loaderOnly)
@@ -87,8 +88,8 @@ func registerCommandFormRecoveryFacts(ctx context.Context, gc *oar.GuardContext,
 func registerWriteAndArchiveFormRecoveryFacts(
 	put func(string, func() any),
 	admittedIDs func(...[]string) []string,
-	admittedCalls func(...[]string) []string,
-	admittedCall func(...string) string,
+	admittedCalls func(...[]string) []hostsyntax.Shell,
+	admittedCall func(...string) hostsyntax.Value,
 	loaderOnly func(...[]string) bool,
 	cmdFieldAdmitted bool,
 	cmdLoaderOnly bool,
@@ -133,7 +134,7 @@ func registerWriteAndArchiveFormRecoveryFacts(
 func registerReadFormRecoveryFacts(
 	put func(string, func() any),
 	admittedIDs func(...[]string) []string,
-	admittedCalls func(...[]string) []string,
+	admittedCalls func(...[]string) []hostsyntax.Shell,
 	loaderOnly func(...[]string) bool,
 ) {
 	sedLines := []string{"sed", "-n", "1,10p", "FILE"}

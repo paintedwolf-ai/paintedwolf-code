@@ -1,12 +1,14 @@
 package literal
 
 import (
+	"maps"
 	"os/user"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -80,26 +82,23 @@ func groupName(id uint32) string {
 	return "UNKNOWN"
 }
 
-// quotedName is GNU's %N: the name, shell-quoted when it needs quoting, with
-// a link's target.
+// quotedName is GNU's -c %N: the name in shell-escape-always quoting, with
+// " -> " and the quoted target for a link.
 func quotedName(e statEntry) string {
-	name := shellQuote(e.name)
+	name := hostsyntax.GNUShellEscape(e.name)
 	if typeLetter(e.st.Mode) == 'l' {
-		name += " -> " + shellQuote(e.target)
+		name += " -> " + hostsyntax.GNUShellEscape(e.target)
 	}
 	return name
 }
 
-func shellQuote(s string) string {
-	plain := s != ""
-	for i := 0; i < len(s) && plain; i++ {
-		c := s[i]
-		plain = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("._/@%+=:,-", c) >= 0
+// literalName is %N in GNU's default description, which prints the name
+// and a link's target as they are.
+func literalName(e statEntry) string {
+	if typeLetter(e.st.Mode) == 'l' {
+		return e.name + " -> " + e.target
 	}
-	if plain {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return e.name
 }
 
 // gnuDirectives are GNU stat -c; bsdDirectives are BSD stat -f. The two
@@ -221,8 +220,11 @@ func runStat(inv *invocation) error {
 	}
 	format, directives := gnu, gnuDirectives
 	if !hasGNU && !hasBSD {
-		// The catalog's default is GNU's multi-line description.
+		// The catalog's default is GNU's multi-line description, which names
+		// the operand unquoted.
 		format = inv.spec.DefaultFormat
+		directives = maps.Clone(gnuDirectives)
+		directives["N"] = text(literalName)
 	}
 	if hasBSD {
 		format, directives = bsd, bsdDirectives

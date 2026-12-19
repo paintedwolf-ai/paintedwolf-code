@@ -13,7 +13,7 @@ x-paintedwolf-emit: guard:watch
 message: Watch expiry is outside the allowed window
 what: '{{ paintedwolf.rejection_reason }}'
 cause: Explicit expires_at timestamps must be valid RFC 3339 instants at least 1 minute and at most 30 days ahead of creation.
-why: Very short horizons belong to wait(timeout_ms), and unbounded watches would outlive session retention.
+why: Very short horizons belong to the wait timeout_ms argument, and unbounded watches would outlive session retention.
 fix: Omit expires_at to use the 7-day default, pass an RFC 3339 timestamp between 1 minute and 30 days ahead, or call wait directly for sub-minute waits.
 instead: Do not pass past, sub-minute, or >30-day expiry timestamps
 x-paintedwolf-scenarios:

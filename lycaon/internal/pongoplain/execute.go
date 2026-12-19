@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/flosch/pongo2/v6"
+
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 )
 
 // execStateKey carries the per-render executionState in pongo2.Context. It
@@ -120,7 +122,8 @@ func executeWithHook(
 	}
 	state := &executionState{ctx: ctx, onStep: onStep, unobserved: unobserved}
 	normalized[execStateKey] = state
-	if rec := state.recorder(); rec != nil {
+	rec := state.recorder()
+	if rec != nil {
 		if rec.SelectRecorder != nil {
 			if scoped := rec.SelectRecorder(ctx); scoped != nil {
 				state.scopedRecorder, rec = scoped, scoped
@@ -146,7 +149,12 @@ func executeWithHook(
 	if execErr := tpl.ExecuteWriterUnbuffered(pongo2.Context(normalized), writer); execErr != nil {
 		return "", wrapPongoError("pongoplain: execute", execErr)
 	}
-	return writer.buf.String(), nil
+	out = writer.buf.String()
+	if rec != nil && rec.ObserveOutput != nil {
+		name, _ := templateName(tpl)
+		rec.ObserveOutput(name, out)
+	}
+	return out, nil
 }
 
 // ExecuteDetached renders under deterministic resource and execution bounds.
@@ -216,6 +224,11 @@ func (b *contextBudget) normalize(v reflect.Value, depth int) (reflect.Value, er
 		}
 	}()
 
+	if v.CanInterface() {
+		if encoded, ok := v.Interface().(hostsyntax.Value); ok {
+			return b.normalize(reflect.ValueOf(encoded.String()), depth)
+		}
+	}
 	switch v.Kind() {
 	case reflect.Bool:
 		return reflect.ValueOf(v.Bool()), nil

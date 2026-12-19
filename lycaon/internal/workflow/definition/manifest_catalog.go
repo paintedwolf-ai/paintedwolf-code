@@ -113,7 +113,8 @@ func parsePackManifestsWithCatalog(catalog *extpacks.EffectiveCatalog) (map[stri
 }
 
 // addArchivedManifests compiles sealed workflow versions. A sealed version is
-// retired: existing runs resume on it and new runs cannot start it.
+// retired: existing runs resume on it and new runs cannot start it. Disabling
+// a workflow's unit withdraws its sealed versions with it.
 func addArchivedManifests(catalog *extpacks.EffectiveCatalog, entries map[string]Manifest, sources map[string]ManifestSource) error {
 	for _, unitID := range catalog.LoadedUnitIDs() {
 		archiveKey, rest, ok := extpacks.SplitArchiveUnitID(unitID)
@@ -131,6 +132,9 @@ func addArchivedManifests(catalog *extpacks.EffectiveCatalog, entries map[string
 		}
 		if extpacks.ArchiveKey(m.ID, m.Version) != archiveKey {
 			return fmt.Errorf("%s: sealed manifest %s@%s does not match its archive directory %s", at, m.ID, m.Version, archiveKey)
+		}
+		if unit, ok := catalog.Units[extpacks.WorkflowUnitIDPrefix+m.ID]; ok && unit.Status == extpacks.UnitStatusDisabled {
+			continue
 		}
 		key := ManifestKey(m.ID, m.Version)
 		if _, dup := entries[key]; dup {

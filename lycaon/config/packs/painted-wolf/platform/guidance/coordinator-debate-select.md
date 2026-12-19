@@ -6,7 +6,7 @@ Research is complete. Stress-test the candidate positions, then write the decisi
 
 Before `submit_verdict`, write `${overlay_dir}/blueprints/options-selection.md` with `status: draft`, non-empty `criterion` and `winner` YAML frontmatter, and a short rationale body. Approval status is host-set; never write `approved`, `implementing`, or `done`. Name the skeptic's strongest objection and why the winner survived it; cite research and skeptic evidence without pasting logs. The host holds the phase and approval until this durable record is materialized.
 
-Then call `submit_verdict(verdict={"verdict":"SELECTED","winner":"…","rationale":"…"}, cited_evidence=[…])`. `SELECTED` requires grounded `path:line` evidence, including one skeptic item. Fix and resubmit rejected citations. `NEEDS_REVISION` re-loops.
+Then call `submit_verdict(verdict={"verdict": "SELECTED", "winner": "…", "rationale": "…"}, cited_evidence=[{"handle": "<observed-handle>"}])`. `SELECTED` requires grounded `path:line` evidence, including one skeptic item. Fix and resubmit rejected citations. `NEEDS_REVISION` re-loops.
 
 Criterion:
 {% if options_criterion %}

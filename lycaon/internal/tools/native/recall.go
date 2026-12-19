@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 
@@ -42,9 +43,9 @@ func runRecall(ctx context.Context, args map[string]any, tctx tools.ToolContext,
 		}
 	}
 
-	var history *recall.HistoryRequest
+	var history *recallargs.HistoryRequest
 	if fields, ok := args["history"].(map[string]any); ok {
-		history = &recall.HistoryRequest{Format: stringArgOrEmpty(fields, "format"), BodyRunes: intArgOrZero(fields, "body_runes"), Search: stringArgOrEmpty(fields, "search"), AfterOrd: int64(intArgOrZero(fields, "after_ord")),
+		history = &recallargs.HistoryRequest{Format: stringArgOrEmpty(fields, "format"), BodyRunes: intArgOrZero(fields, "body_runes"), Search: stringArgOrEmpty(fields, "search"), AfterOrd: int64(intArgOrZero(fields, "after_ord")),
 			ThroughOrd: int64(intArgOrZero(fields, "through_ord")), SourceSeq: int64(intArgOrZero(fields, "source_seq")),
 			MessageID: stringArgOrEmpty(fields, "message_id"), Offset: intArgOrZero(fields, "offset")}
 	}

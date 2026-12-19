@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -97,10 +98,10 @@ func TestRecallRecoveryActionExplainsRecordRequestsAndPreservesExistingAction(t 
 	}{
 		{"missing body", recall.Result{Resolution: recall.ResolutionNoMatchInScope, History: &recall.HistoryPage{Format: "text"}}, "message_id"},
 		{"index", recall.Result{History: &recall.HistoryPage{Format: "index", Entries: []recall.HistoryEntry{{MessageID: "m"}}}}, "record_request"},
-		{"hit", recall.Result{NextAction: "Narrow the query.", Hits: []recall.Hit{{Record: &recall.HistoryRequest{MessageID: "m"}}}}, "record_request"},
+		{"hit", recall.Result{NextAction: "Narrow the query.", Hits: []recall.Hit{{Record: &recallargs.HistoryRequest{MessageID: "m"}}}}, "record_request"},
 		{"body", recall.Result{Hits: []recall.Hit{{Body: []string{"already observed"}}}}, ""},
-		{"body with record", recall.Result{Hits: []recall.Hit{{Record: &recall.HistoryRequest{MessageID: "m"}, Body: []string{"already observed"}}}}, "record_request"},
-		{"page", recall.Result{NextRequest: &recall.HistoryContinuation{History: recall.HistoryRequest{MessageID: "m", Offset: 5}}}, "next_request"},
+		{"body with record", recall.Result{Hits: []recall.Hit{{Record: &recallargs.HistoryRequest{MessageID: "m"}, Body: []string{"already observed"}}}}, "record_request"},
+		{"page", recall.Result{NextRequest: &recall.HistoryContinuation{History: recallargs.HistoryRequest{MessageID: "m", Offset: 5}}}, "next_request"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := tc.result.NextAction
@@ -117,7 +118,7 @@ func TestRecallRecoveryActionExplainsRecordRequestsAndPreservesExistingAction(t 
 		})
 	}
 
-	unprojected := recall.Result{NextRequest: &recall.HistoryContinuation{History: recall.HistoryRequest{MessageID: "m", Offset: 5}}}
+	unprojected := recall.Result{NextRequest: &recall.HistoryContinuation{History: recallargs.HistoryRequest{MessageID: "m", Offset: 5}}}
 	addRecallRecoveryAction(t.Context(), &unprojected)
 	if !strings.Contains(unprojected.NextAction, "Additional recorded content remains") || strings.Contains(unprojected.NextAction, "calling `recall`") {
 		t.Fatalf("unprojected context must retain occurrence details and omit recall call: %q", unprojected.NextAction)

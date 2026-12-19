@@ -3,10 +3,10 @@ package gitexec
 import (
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/hostos"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 )
 
 func resolveLFSPath() (string, error) {
@@ -30,19 +30,12 @@ func (e execution) lfsFilterArgs() []string {
 	if err != nil || path == "" {
 		return nil
 	}
-	// Filter commands require a quoted path; %f remains a separate placeholder.
-	q := shellQuote(path)
+	// git expands %f in a filter command and hands the rest to a shell.
+	program := filepath.ToSlash(path)
 	return []string{
-		"-c", "filter.lfs.clean=" + q + " clean -- %f",
-		"-c", "filter.lfs.smudge=" + q + " smudge -- %f",
-		"-c", "filter.lfs.process=" + q + " filter-process",
+		"-c", "filter.lfs.clean=" + hostsyntax.GitFilterCommand([]string{program, "clean", "--"}, "%f"),
+		"-c", "filter.lfs.smudge=" + hostsyntax.GitFilterCommand([]string{program, "smudge", "--"}, "%f"),
+		"-c", "filter.lfs.process=" + hostsyntax.GitFilterCommand([]string{program, "filter-process"}),
 		"-c", "filter.lfs.required=true",
 	}
-}
-
-// shellQuote renders path as a single POSIX shell word, with slash
-// separators the toolchain's shell reads on every platform.
-func shellQuote(path string) string {
-	s := filepath.ToSlash(path)
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

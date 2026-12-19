@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/oarcore"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -105,22 +106,36 @@ var nextActionFlags = map[string]string{
 	"inspect_target":      "paintedwolf.purpose_inspect_target",
 }
 
+// factValue admits an occurrence value for publication: executable facts
+// carry encoder-built text of their grammar, and encoder-built text is
+// published only in an executable fact.
+func factValue(key string, value any) (any, bool) {
+	bare := strings.TrimPrefix(strings.TrimSpace(key), HostFactNamespace+".")
+	if grammar, ok := executableFacts[bare]; ok {
+		return executableText(grammar, value)
+	}
+	switch value.(type) {
+	case hostsyntax.Value, []hostsyntax.Shell:
+		return nil, false
+	}
+	return value, true
+}
+
 // FactsFromData rewrites occurrence keys onto declared fact names and
 // derives the boolean flags copy can test.
 func FactsFromData(data map[string]any) map[string]any {
 	out := map[string]any{}
 	keys := sortedKeys(data)
-	for _, key := range keys {
-		if key != CapabilitySnapshotKey {
-			if _, isAlias := publishedFactNames[strings.TrimSpace(key)]; isAlias {
-				out[publishKey(key)] = data[key]
+	for _, alias := range []bool{true, false} {
+		for _, key := range keys {
+			if key == CapabilitySnapshotKey {
+				continue
 			}
-		}
-	}
-	for _, key := range keys {
-		if key != CapabilitySnapshotKey {
-			if _, isAlias := publishedFactNames[strings.TrimSpace(key)]; !isAlias {
-				out[publishKey(key)] = data[key]
+			if _, isAlias := publishedFactNames[strings.TrimSpace(key)]; isAlias != alias {
+				continue
+			}
+			if value, ok := factValue(key, data[key]); ok {
+				out[publishKey(key)] = value
 			}
 		}
 	}

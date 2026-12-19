@@ -27,7 +27,7 @@ x-paintedwolf-scenarios:
       - 'supply `syntax_override_reason`'
   - id: command-leg
     vars:
-      admitted_mutation_forms: [patch -p1 -i PATCH, sed -i s/OLD/NEW/ FILE, tee FILE]
+      admitted_mutation_forms: [[patch, -p1, -i, PATCH], [sed, -i, s/OLD/NEW/, FILE], [tee, FILE]]
       can_command: true
       command_tee_reachable: true
       parse_error: 'line 55: raise ValueError'
@@ -38,7 +38,7 @@ x-paintedwolf-scenarios:
       - 'tee --syntax-override-reason'
   - id: command-redirect
     vars:
-      admitted_mutation_forms: [patch -p1 -i PATCH, sed -i s/OLD/NEW/ FILE, tee FILE]
+      admitted_mutation_forms: [[patch, -p1, -i, PATCH], [sed, -i, s/OLD/NEW/, FILE], [tee, FILE]]
       can_command: true
       command_tee_reachable: true
       parse_error: 'missing newline'

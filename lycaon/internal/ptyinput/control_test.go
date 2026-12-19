@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hostsyntax/hostsyntaxtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -42,6 +43,21 @@ func TestQuotedTerminalTextPreservesEveryByte(t *testing.T) {
 		testutil.FailErr(t, "expand quoted terminal text", err)
 		if !bytes.Equal(got, []byte(value)) {
 			t.Fatalf("literal terminal bytes changed: got %x, want %x", got, []byte(value))
+		}
+	}
+}
+
+// Literal text quoted for the terminal tools expands to exactly its bytes,
+// including braces and spellings of every control token.
+func TestQuotedLiteralsExpandToTheirText(t *testing.T) {
+	texts := hostsyntaxtest.HostileNames()
+	for _, token := range []string{"LeftBrace", "RightBrace", "Enter", "Tab", "Esc", "Ctrl-C", "Up", "F1", "Nope", ""} {
+		texts = append(texts, "{"+token+"}", "a{"+token, token+"}b", "{{"+token+"}}")
+	}
+	for _, text := range texts {
+		got, err := ExpandControlInput(QuoteLiteral(text))
+		if err != nil || string(got) != text {
+			t.Fatalf("QuoteLiteral(%q) expanded to %q (%v)", text, got, err)
 		}
 	}
 }

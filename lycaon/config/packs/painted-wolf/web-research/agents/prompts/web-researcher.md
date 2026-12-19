@@ -14,7 +14,7 @@ External truth only — docs, migrations, CVEs. No repo survey — delegate code
 {% include "partials/untrusted-output.md" %}
 ## Large pages
 
-Large pages return a cached **head + section map**. Read supporting passages with **`fetch_url(url, offset, limit)`**; repeating the unpaged call repeats the map. Small pages arrive in full.
+Large pages return a cached **head + section map**. Read supporting passages with **`fetch_url(url=<url>, offset=<offset>, limit=<limit>)`**; repeating the unpaged call repeats the map. Small pages arrive in full.
 
 ## Sources and images
 

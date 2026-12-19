@@ -54,7 +54,7 @@ anchors:
 
   - id: worker.task.finished
     title: Worker task finished
-    description: Implement-mode task() worker reaches reactable terminal.
+    description: Implement-mode task worker reaches reactable terminal.
     trigger_class: manifest_on_reenter
     surface: coordinator
     planes: [inform]
@@ -146,7 +146,7 @@ anchors:
 
   - id: worker.task.started
     title: Worker task started
-    description: Implement-mode task() spawns a worker child.
+    description: Implement-mode task spawns a worker child.
     trigger_class: host_api
     surface: worker
     planes: [inform]
@@ -213,6 +213,7 @@ anchors:
         held_call_handle: { type: string }
         held_call_tool: { type: string }
         held_call_outcome: { type: string }
+        held_result_call: { type: string }
 
   - id: process.refused
     title: Process refused
@@ -574,6 +575,7 @@ anchors:
         skill_body: { type: "string", required: true }
         trigger_tool: { type: "string", required: false }
         skill_resources: { type: "string[]", required: false }
+        skill_resource_call: { type: "string", required: false }
 
   - id: inject.skill_pointer
     title: Skill pointer
@@ -584,6 +586,7 @@ anchors:
     envelope:
       vars:
         skill_name: { type: "string", required: true }
+        skill_read_call: { type: "string", required: false }
 
   - id: inject.tool_procedures
     title: Available tool procedures

@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/githelper"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 )
 
@@ -984,27 +985,30 @@ func gitSSHEnv(c Confinement, selfPath, knownHosts, transportEntry string) []str
 	if selfPath == "" || knownHosts == "" {
 		return nil
 	}
-	// Each shell layer receives its own quoting.
-	proxyCmd := shellQuote(selfPath) + " ssh-proxy-command %h %p"
-	// The host mirror supplies read-only key verification.
-	knownHostsFiles := sshConfigPath(knownHosts)
-	if mirror := hostKnownHostsMirror(); mirror != "" {
-		knownHostsFiles += " " + sshConfigPath(mirror)
+	// Each layer receives its own encoding: ssh expands %-tokens in the proxy
+	// command and reads the known-hosts list as config words, and git hands
+	// GIT_SSH_COMMAND to a shell.
+	// A known-hosts path ssh cannot be given leaves the session without the
+	// proxied ssh transport; the optional host mirror is dropped instead.
+	knownHostsFiles, ok := hostsyntax.SSHConfigPaths(knownHosts)
+	if !ok {
+		return nil
 	}
-	sshCmd := strings.Join([]string{
+	if mirror := hostKnownHostsMirror(); mirror != "" {
+		if both, ok := hostsyntax.SSHConfigPaths(knownHosts, mirror); ok {
+			knownHostsFiles = both
+		}
+	}
+	sshCmd := hostsyntax.ShellCommand(
 		"ssh", "-F", "/dev/null",
-		"-o", shellQuote("StrictHostKeyChecking=accept-new"),
-		"-o", shellQuote("UserKnownHostsFile=" + knownHostsFiles),
-		"-o", shellQuote("GlobalKnownHostsFile=/dev/null"),
-		"-o", shellQuote("ProxyCommand=" + proxyCmd),
-	}, " ")
+		"-o", "StrictHostKeyChecking=accept-new",
+		"-o", "UserKnownHostsFile="+knownHostsFiles,
+		"-o", "GlobalKnownHostsFile=/dev/null",
+		"-o", "ProxyCommand="+hostsyntax.SSHProxyCommand([]string{selfPath, "ssh-proxy-command"}, "%h", "%p"),
+	).String()
 	return []string{
 		"GIT_SSH_COMMAND=" + sshCmd,
 		transportEntry,
 		"LYCAON_SSH_KNOWN_HOSTS=" + knownHosts,
 	}
-}
-
-func shellQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", `'"'"'`) + "'"
 }

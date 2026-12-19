@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -87,7 +88,16 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 		gc := oar.NewGuardContext()
 		RegisterRecoveryFacts(toolreach.WithRequest(t.Context(), req), gc)
 		testutil.FailErr(t, "AssembleFacts", oar.AssembleFacts(gc, allFactRefs))
-		return gc.ObservationData
+		// Read the facts as copy publishes them, where executable facts must
+		// carry encoder-built text.
+		out := map[string]any{}
+		for name, value := range oarcopy.FactsFromData(gc.ObservationData) {
+			if value == nil {
+				value = ""
+			}
+			out[strings.TrimPrefix(name, oarcopy.HostFactNamespace+".")] = value
+		}
+		return out
 	}
 
 	callableReq := toolreach.Offered([]string{"command"}).

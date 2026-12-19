@@ -2,18 +2,13 @@
 package toolreach
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
 	"path/filepath"
-	"regexp"
 	"slices"
-	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -218,50 +213,30 @@ func ProgramCall(words ...string) Call {
 	return Call{
 		Tool:    ProgramTool,
 		Program: words[0],
-		Args:    map[string]any{ProgramTool: QuoteProgram(words)},
+		Args:    map[string]any{ProgramTool: hostsyntax.ShellCommand(words...).String()},
 		words:   slices.Clone(words),
 	}
-}
-
-var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:=@%+,-]+$`)
-
-var doubleQuoteReplacer = strings.NewReplacer(
-	`\`, `\\`,
-	`"`, `\"`,
-	`$`, `\$`,
-	"`", "\\`",
-)
-
-// QuoteProgram renders words as one native program, quoting every word
-// literally so arguments (such as printf operands) round-trip unchanged.
-func QuoteProgram(words []string) string {
-	quoted := make([]string, len(words))
-	for i, word := range words {
-		quoted[i] = quoteWord(word)
-	}
-	return strings.Join(quoted, " ")
 }
 
 // QuoteProgramPaths renders words as one program, applying folder-variable path
 // formatting (via QuotePath) only to the known path operand positions in
 // pathIndices while quoting all other words literally.
-func QuoteProgramPaths(words []string, pathIndices []int, folders map[string]string) string {
-	var isPath map[int]bool
-	if len(pathIndices) > 0 {
-		isPath = make(map[int]bool, len(pathIndices))
-		for _, idx := range pathIndices {
-			isPath[idx] = true
-		}
+func QuoteProgramPaths(words []string, pathIndices []int, folders map[string]string) hostsyntax.Shell {
+	isPath := make(map[int]bool, len(pathIndices))
+	for _, idx := range pathIndices {
+		isPath[idx] = true
 	}
-	quoted := make([]string, len(words))
+	quoted := make([]hostsyntax.Shell, len(words))
 	for i, word := range words {
 		if isPath[i] {
 			quoted[i] = QuotePath(word, folders)
+		} else if i == 0 {
+			quoted[i] = hostsyntax.ShellCommand(word)
 		} else {
-			quoted[i] = quoteWord(word)
+			quoted[i] = hostsyntax.ShellWord(word)
 		}
 	}
-	return strings.Join(quoted, " ")
+	return hostsyntax.ShellJoin(quoted...)
 }
 
 // QuotePath formats a known path operand for shell reuse: paths under folders
@@ -270,44 +245,29 @@ func QuoteProgramPaths(words []string, pathIndices []int, folders map[string]str
 // terminal "/.", and trailing slashes verbatim; paths outside every folder (or
 // whose ".." segments walk above a folder root) become a single-quoted absolute
 // path.
-func QuotePath(word string, folders map[string]string) string {
+func QuotePath(word string, folders map[string]string) hostsyntax.Shell {
 	if filepath.IsAbs(word) {
 		if name, suffix, hasSlash, ok := matchFolderVar(word, folders); ok {
 			if !hasSlash {
-				return `"$` + name + `"`
+				return hostsyntax.ShellVariablePath(name, "", false)
 			}
-			return `"$` + name + `/` + doubleQuoteReplacer.Replace(suffix) + `"`
+			return hostsyntax.ShellVariablePath(name, suffix, suffix == "")
 		}
-		return singleQuoteWord(word)
+		return hostsyntax.ShellQuotedWord(word)
 	}
 	trailingSlash := len(word) > 1 && strings.HasSuffix(filepath.ToSlash(word), "/")
 	if area, rel, ok := projectroot.SessionAddress(word); ok {
-		return quoteVarPath(area, strings.TrimRight(rel, "/"), trailingSlash)
+		return hostsyntax.ShellVariablePath(area, strings.TrimRight(rel, "/"), trailingSlash)
 	}
 	if name, rel, ok := projectroot.ParseVariablePrefix(word); ok {
 		if name == projectroot.VirtualScratchLabel || name == projectroot.VirtualOutputLabel {
-			return quoteVarPath(name, strings.TrimRight(rel, "/"), trailingSlash)
+			return hostsyntax.ShellVariablePath(name, strings.TrimRight(rel, "/"), trailingSlash)
 		}
 		if _, known := folders[name]; known {
-			return quoteVarPath(name, strings.TrimRight(rel, "/"), trailingSlash)
+			return hostsyntax.ShellVariablePath(name, strings.TrimRight(rel, "/"), trailingSlash)
 		}
 	}
-	return quoteWord(word)
-}
-
-func quoteVarPath(name, rel string, trailingSlash bool) string {
-	suffix := ""
-	if trailingSlash {
-		suffix = "/"
-	}
-	if rel == "" {
-		return `"$` + name + suffix + `"`
-	}
-	return `"$` + name + `/` + doubleQuoteReplacer.Replace(rel) + suffix + `"`
-}
-
-func singleQuoteWord(word string) string {
-	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+	return hostsyntax.ShellWord(word)
 }
 
 // suffixStaysWithinRoot reports whether a raw slash-separated suffix never
@@ -395,124 +355,9 @@ func matchFolderVar(abs string, folders map[string]string) (name, suffix string,
 	return bestName, bestSuffix, bestHasSlash, true
 }
 
-// quoteWord renders a single literal word so it round-trips unchanged through
-// shell evaluation.
-func quoteWord(word string) string {
-	if plainWord.MatchString(word) && !strings.HasPrefix(word, "@") {
-		return word
-	}
-	return singleQuoteWord(word)
-}
-
 // Text renders the call the way copy shows it.
-func (c Call) Text() string {
-	parts := flattenArgs("", canonicalMap(c.Args))
-	if c.Partial && c.Program == "" {
-		parts = append(parts, "…")
-	}
-	return "`" + c.Tool + "(" + strings.Join(parts, ", ") + ")`"
-}
-
-var argKeyIdentRe = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
-
-func flattenArgs(prefix string, args map[string]any) []string {
-	keys := make([]string, 0, len(args))
-	for key := range args {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	var out []string
-	for _, key := range keys {
-		path := key
-		if prefix != "" {
-			path = prefix + "." + key
-		}
-		if nested, ok := args[key].(map[string]any); ok {
-			if len(nested) == 0 {
-				out = append(out, path+"={}")
-				continue
-			}
-			if argKeyIdentRe.MatchString(key) && canFlattenDottedKeys(nested) {
-				out = append(out, flattenArgs(path, nested)...)
-				continue
-			}
-		}
-		out = append(out, path+"="+argText(args[key]))
-	}
-	return out
-}
-
-func canFlattenDottedKeys(m map[string]any) bool {
-	for k := range m {
-		if !argKeyIdentRe.MatchString(k) {
-			return false
-		}
-	}
-	return true
-}
-
-func quoteCallString(s string) string {
-	return strings.ReplaceAll(strconv.Quote(s), "`", `\u0060`)
-}
-
-func canonicalMap(in map[string]any) map[string]any {
-	if len(in) == 0 {
-		return in
-	}
-	if raw, err := json.Marshal(in); err == nil {
-		dec := json.NewDecoder(bytes.NewReader(raw))
-		dec.UseNumber()
-		var out map[string]any
-		if dec.Decode(&out) == nil {
-			return out
-		}
-	}
-	out := make(map[string]any, len(in))
-	for k, v := range in {
-		if raw, err := json.Marshal(v); err == nil {
-			dec := json.NewDecoder(bytes.NewReader(raw))
-			dec.UseNumber()
-			var decoded any
-			if dec.Decode(&decoded) == nil {
-				out[k] = decoded
-				continue
-			}
-		}
-		out[k] = fmt.Sprint(v)
-	}
-	return out
-}
-
-func argText(value any) string {
-	switch v := value.(type) {
-	case nil:
-		return "null"
-	case string:
-		return quoteCallString(v)
-	case bool:
-		return strconv.FormatBool(v)
-	case json.Number:
-		return v.String()
-	case []any:
-		items := make([]string, len(v))
-		for i, elem := range v {
-			items[i] = argText(elem)
-		}
-		return "[" + strings.Join(items, ", ") + "]"
-	case map[string]any:
-		keys := make([]string, 0, len(v))
-		for k := range v {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		entries := make([]string, len(keys))
-		for i, k := range keys {
-			entries[i] = quoteCallString(k) + ": " + argText(v[k])
-		}
-		return "{" + strings.Join(entries, ", ") + "}"
-	default:
-		return quoteCallString(fmt.Sprint(v))
-	}
+func (c Call) Text() hostsyntax.ToolCall {
+	return hostsyntax.NewToolCall(c.Tool, c.Args, c.Partial && c.Program == "")
 }
 
 // Load builds the call that loads a deferred tool.
@@ -536,7 +381,7 @@ func (r Request) Sequence(ctx context.Context, call Call) ([]Call, bool) {
 	_, hasSchema := r.ToolSchema(call.Tool)
 	switch r.Status(call.Tool) {
 	case Callable:
-		if hasSchema && call.Program == "" && !callArgsAdmitted(r, "", call.Tool, canonicalMap(call.Args)) {
+		if hasSchema && call.Program == "" && !callArgsAdmitted(r, "", call.Tool, hostsyntax.CanonicalArgs(call.Args)) {
 			return nil, false
 		}
 		return []Call{call}, true
@@ -546,7 +391,7 @@ func (r Request) Sequence(ctx context.Context, call Call) ([]Call, bool) {
 			return []Call{load, call}, true
 		}
 		if hasSchema {
-			if !callArgsAdmitted(r, "", call.Tool, canonicalMap(call.Args)) {
+			if !callArgsAdmitted(r, "", call.Tool, hostsyntax.CanonicalArgs(call.Args)) {
 				return nil, false
 			}
 			return []Call{load, call}, true

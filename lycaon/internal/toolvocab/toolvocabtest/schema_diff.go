@@ -671,10 +671,10 @@ func materializeValueAt(rootSchema map[string]any, path string, val any) any {
 
 func dummyValueForNodes(nodes []map[string]any, preferNum bool) any {
 	if preferNum || nodesAcceptKind(nodes, "integer") {
-		return int64(1)
+		return int64(dummyNumberForNodes(nodes))
 	}
 	if nodesAcceptKind(nodes, "number") {
-		return float64(1)
+		return dummyNumberForNodes(nodes)
 	}
 	if nodesAcceptKind(nodes, "boolean") {
 		return true
@@ -686,6 +686,21 @@ func dummyValueForNodes(nodes []map[string]any, preferNum bool) any {
 		return dummyObjectForNodes(nodes)
 	}
 	return dummyStringForNodes(nodes)
+}
+
+// dummyNumberForNodes is 1, or the largest declared minimum when that is
+// higher, so a filled numeric placeholder stays in range.
+func dummyNumberForNodes(nodes []map[string]any) float64 {
+	value := 1.0
+	for _, n := range nodes {
+		if minimum, ok := n["minimum"].(float64); ok && minimum > value {
+			value = minimum
+		}
+		if minimum, ok := n["minimum"].(int); ok && float64(minimum) > value {
+			value = float64(minimum)
+		}
+	}
+	return value
 }
 
 func dummyStringForNodes(nodes []map[string]any) string {

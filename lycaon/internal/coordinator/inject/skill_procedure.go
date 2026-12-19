@@ -21,6 +21,8 @@ func RenderSkillProcedureBlock(ctx context.Context, renderer *prompts.InjectRend
 			"skill_body":      strings.TrimSpace(preload.Body),
 			"trigger_tool":    preload.Tool,
 			"skill_resources": preload.Resources,
+			// The reader puts one of the listed files in place of the path.
+			"skill_resource_call": skillReadCall(preload.Name, "relative/path"),
 		})
 	return strings.TrimSpace(block), err
 }

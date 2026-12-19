@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -35,17 +36,19 @@ func TestCompletedCommandProjectionPreservesFactsAndRecovery(t *testing.T) {
 	if len(got) != 2 || len(got[1].ToolCalls) != 0 || got[1].ToolResult != nil {
 		t.Fatalf("exchange was not replaced atomically: %+v", got)
 	}
-	if !strings.Contains(got[1].Content, "recall(history=") {
-		t.Fatalf("positive witness missing recall(history=...) when recallAvailable=true: %s", got[1].Content)
+	if !strings.Contains(got[1].Content, "recall(history.") {
+		t.Fatalf("positive witness missing recall(history...) when recallAvailable=true: %s", got[1].Content)
 	}
-	for _, text := range []string{`"exit_code":1`, `"source_revision":"source-revision"`, `"message_id":"call-row"`, `"message_id":"result-row"`, `command#1`, `output:program-source:program`} {
+	callRow := rows[1]
+	callRecall := recallargs.HistoryCall(recallargs.HistoryRequest{ThroughOrd: callRow.Ord, MessageID: callRow.ID, SourceSeq: callRow.Seq, Format: "text", BodyRunes: 4096}).String()
+	for _, text := range []string{`"exit_code":1`, `"source_revision":"source-revision"`, callRecall, `"message_id":"result-row"`, `command#1`, `output:program-source:program`} {
 		if !strings.Contains(got[1].Content, text) {
 			t.Fatalf("missing %s: %s", text, got[1].Content)
 		}
 	}
 	withoutRecall := projectCompletedCommands(t.Context(), false, rows)
-	if len(withoutRecall) != 2 || strings.Contains(withoutRecall[1].Content, "recall(history=") {
-		t.Fatalf("negative witness leaked recall(history=...) when recallAvailable=false: %s", withoutRecall[1].Content)
+	if len(withoutRecall) != 2 || strings.Contains(withoutRecall[1].Content, "recall(history.") {
+		t.Fatalf("negative witness leaked recall(history...) when recallAvailable=false: %s", withoutRecall[1].Content)
 	}
 	if !strings.Contains(withoutRecall[1].Content, "Original arguments and full output are omitted on this turn") {
 		t.Fatalf("negative witness missing specific non-recall omission notice: %s", withoutRecall[1].Content)

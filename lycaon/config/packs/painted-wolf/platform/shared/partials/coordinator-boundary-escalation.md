@@ -1,6 +1,6 @@
 ### Host precondition escalation (Layer 4)
 
-A worker's decision request is coordinator-internal until you act. Branch on the worker's pending question and structured `blocker_class` — never on stderr / npm / EPERM prose. Optional `artifact_id` → answer directly by worker name{% if profile_has_ask_user %} or `ask_user(review)`→{% if profile_has_answer_decision %}`answer_decision`{% else %}answer the worker{% endif %} (`resolved_by:user`){% endif %}.
+A worker's decision request is coordinator-internal until you act. Branch on the worker's pending question and structured `blocker_class` — never on stderr / npm / EPERM prose. Optional `artifact_id` → answer directly by worker name{% if profile_has_ask_user %} or `ask_user(purpose="review", …)`→{% if profile_has_answer_decision %}`answer_decision`{% else %}answer the worker{% endif %} (`resolved_by:user`){% endif %}.
 
 | Signal | Action |
 |--------|--------|

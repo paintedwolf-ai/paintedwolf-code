@@ -10,9 +10,15 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// HeldResultCall is the held_result call that reads the held call handle names.
+func HeldResultCall(handle string) hostsyntax.ToolCall {
+	return hostsyntax.NewToolCall("held_result", map[string]any{"handle": handle}, false)
+}
 
 // HandleHeldCallSettled wakes a wait subscribed to a held call that settled.
 func (m *Service) HandleHeldCallSettled(sessionID, handle string) {
@@ -27,7 +33,7 @@ func (m *Service) HandleHeldCallSettled(sessionID, handle string) {
 		status.Handle, status.Tool, status.Settled.Outcome, status.Elapsed.Round(time.Millisecond))
 	env := anchor.Envelope{CommandCompletionDigest: digest, Vars: map[string]any{
 		"held_call_handle": status.Handle, "held_call_tool": status.Tool,
-		"held_call_outcome": string(status.Settled.Outcome),
+		"held_call_outcome": string(status.Settled.Outcome), "held_result_call": HeldResultCall(status.Handle),
 	}}
 	publishedAt := time.Now().UTC()
 	fact := watch.ProcessCompletionFact{

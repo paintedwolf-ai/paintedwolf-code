@@ -1549,6 +1549,30 @@ host_facts:
    type: string
  - name: paintedwolf.spill_path
    type: string
+ - name: paintedwolf.output_path
+   type: string
+ - name: paintedwolf.shell_output_path
+   type: string
+ - name: paintedwolf.python_output_path
+   type: string
+ - name: paintedwolf.output_representation
+   type: string
+ - name: paintedwolf.output_complete
+   type: bool
+ - name: paintedwolf.output_unavailable_reason
+   type: string
+ - name: paintedwolf.retained_bytes
+   type: string
+ - name: paintedwolf.evidence_handle
+   type: string
+ - name: paintedwolf.evidence_handle_full
+   type: bool
+ - name: paintedwolf.evidence_recall_call
+   type: string
+ - name: paintedwolf.overlay_preview_call
+   type: string
+ - name: paintedwolf.watch_inspect_call
+   type: string
  - name: paintedwolf.start_line
    type: string
  - name: paintedwolf.state

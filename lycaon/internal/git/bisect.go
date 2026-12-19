@@ -385,15 +385,6 @@ func bisectPathspec(names string) []string {
 	return words
 }
 
-// QuoteBisectWords quotes words the way bisect records them in its files.
-func QuoteBisectWords(words []string) string {
-	quoted := make([]string, len(words))
-	for i, word := range words {
-		quoted[i] = "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
-	}
-	return strings.Join(quoted, " ")
-}
-
 var commitSubjectCache sync.Map // string -> string
 
 // BisectStart names what a session returns to: the current branch, or the

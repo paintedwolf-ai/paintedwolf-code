@@ -114,7 +114,7 @@ func TestCompleteRequestFitsColdOllamaWindowWithoutChangingFrame(t *testing.T) {
 				t.Fatal("fitting changed the original human instruction")
 			}
 		}
-		recovery = recovery || strings.Contains(row.Content, `recall(history=`)
+		recovery = recovery || strings.Contains(row.Content, `recall(history.`)
 	}
 	if current != 1 || !recovery {
 		t.Fatal("fitted request lost the active instruction or canonical recovery")
@@ -254,7 +254,7 @@ func TestActiveToolBodyCanBecomeARecoverableProjection(t *testing.T) {
 		}
 		if row.ID == "result" {
 			result = row.ToolResult != nil && row.ToolResult.ToolCallID == "read-call" && row.ToolResult.AssistantMessageID == "call" && row.ToolResult.Outcome == api.ToolResultOutcomeCompleted && reflect.DeepEqual(row.ToolResult.ToolArgs, args)
-			if !strings.Contains(row.Content, `recall(history=`) || row.TrustTier != api.ContentTrustTierUntrusted || row.Authority != api.ContentAuthorityNone {
+			if !strings.Contains(row.Content, `recall(history.`) || row.TrustTier != api.ContentTrustTierUntrusted || row.Authority != api.ContentAuthorityNone {
 				t.Fatal("active projection lost recovery or promoted observation trust")
 			}
 		}
@@ -463,7 +463,7 @@ func TestRequestFittingCanProjectRecallBelowSixteenKilobytes(t *testing.T) {
 			result = row.Content
 		}
 	}
-	if result == "" || result == string(raw) || !strings.Contains(result, "recall(history=") {
+	if result == "" || result == string(raw) || !strings.Contains(result, "recall(history.") {
 		t.Fatal("active recall result lost its bounded canonical recovery")
 	}
 	if rows[2].Content != string(raw) || rows[2].ToolResult.Content != string(raw) {
@@ -651,8 +651,8 @@ func assertFitRequestBroadContextOverriddenByQueryOnly(t *testing.T, budgets Req
 	if !strings.Contains(joined, `recall(query="handle:read#3")`) {
 		t.Fatalf("query-only completion request lost admitted recall(query=...) instruction:\n%s", joined)
 	}
-	if strings.Contains(joined, "recall(history=") {
-		t.Fatalf("broad context reach leaked unprojected recall(history=...) into query-only request:\n%s", joined)
+	if strings.Contains(joined, "recall(history.") {
+		t.Fatalf("broad context reach leaked unprojected recall(history...) into query-only request:\n%s", joined)
 	}
 	if !strings.Contains(joined, "[host:omitted history ordinals ") {
 		t.Fatalf("query-only completion request lost omitted ordinal range:\n%s", joined)

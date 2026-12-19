@@ -36,7 +36,7 @@ func ShellOutputPath(ctx context.Context, tc ToolContext, directory, leaf string
 	if !reach.CommandReadsFiles() {
 		return ""
 	}
-	return toolreach.QuotePath(directory+leaf, nil)
+	return toolreach.QuotePath(directory+leaf, nil).String()
 }
 
 // TurnReach freezes the request a tool context is executing under.

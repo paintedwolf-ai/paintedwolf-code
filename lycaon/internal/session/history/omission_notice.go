@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -77,6 +78,7 @@ func omissionNotice(ctx context.Context, recallAvailable func(context.Context, *
 func omissionNoticeForRecall(ctx context.Context, recall bool, id string, from, through int64) (*api.Message, error) {
 	text, err := guidance.RenderGuidanceWithReach(ctx, recallReach(ctx, recall), guidance.CompactionContinuationRecordRef, map[string]any{
 		"level": "references", "through_ord": through, "omitted_from_ord": from, "omitted_through_ord": through,
+		"history_index_call": recallargs.HistoryIndexCall(through),
 	})
 	if err != nil {
 		return nil, err
@@ -92,6 +94,7 @@ func omissionFallbackNoticeForRecall(ctx context.Context, recall bool, id string
 	vars := map[string]any{"level": "references"}
 	if coveredThroughOrd > 0 {
 		vars["through_ord"] = coveredThroughOrd
+		vars["history_index_call"] = recallargs.HistoryIndexCall(coveredThroughOrd)
 	}
 	text, err := guidance.RenderGuidanceWithReach(ctx, recallReach(ctx, recall), guidance.CompactionContinuationRecordRef, vars)
 	if err != nil {

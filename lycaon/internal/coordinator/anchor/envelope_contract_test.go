@@ -216,11 +216,11 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 		"rejection_reason": true, "offenders_omitted": true, "retained_document": true, "run_report": true, "document_issues": true,
 		"offending_keys": true, "allowed_top_level_keys": true, "pinned_body_chars": true,
 		// QueueWorkerKick supplies these worker fields.
-		"agent_type": true, "leg_id": true, "phase_id": true, "cancel_reason": true,
+		"agent_type": true, "leg_id": true, "leg_recall_call": true, "phase_id": true, "cancel_reason": true,
 		"actual_chars": true, "max_chars": true,
 		// Envelope.Vars keys declared on the post-turn / landing-advisory anchors.
 		"tool": true, "pending": true, "workflow_id": true, "guidance": true, "llm_timeout": true,
-		"held_call_handle": true, "held_call_tool": true, "held_call_outcome": true,
+		"held_call_handle": true, "held_call_tool": true, "held_call_outcome": true, "held_result_call": true,
 		// The worker message page counts the messages it carries.
 		"message_count": true,
 		// The worker round frame names its round, what it carries and, on a

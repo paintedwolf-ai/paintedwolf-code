@@ -24,7 +24,7 @@ func TestSkillPreloadInjectUsesRenderedProcedureWithoutRoster(t *testing.T) {
 		}
 	}
 	selected.Resources = []string{"references/guide.md"}
-	if message, ok := testTurnContext(e).skillProcedureInject(t.Context(), &api.Session{ID: "s", WorkspacePath: t.TempDir()}, "coordinator"); !ok || !strings.Contains(message.Content, `"need":"selected-skill"`) || !strings.Contains(message.Content, "references/guide.md") {
+	if message, ok := testTurnContext(e).skillProcedureInject(t.Context(), &api.Session{ID: "s", WorkspacePath: t.TempDir()}, "coordinator"); !ok || !strings.Contains(message.Content, `need="selected-skill"`) || !strings.Contains(message.Content, "references/guide.md") {
 		t.Fatalf("procedure with resources=%+v present=%v", message, ok)
 	}
 	if noRootMsg, ok := testTurnContext(e).skillProcedureInject(t.Context(), &api.Session{ID: "s-no-root"}, "coordinator"); !ok || strings.Contains(noRootMsg.Content, "skills_read") || !strings.Contains(noRootMsg.Content, "references/guide.md") {

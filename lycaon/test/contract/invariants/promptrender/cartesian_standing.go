@@ -572,7 +572,7 @@ func runCoordinatorStandingBoundaryVariants(
 	if writes, _ := vars["spawn_write_agent_ids"].([]string); len(writes) != 0 {
 		sum.Violations = append(sum.Violations, "investigate delegation admitted write workers to a read-only roster")
 	}
-	if !strings.Contains(text, "Use `task()` for substantial research") ||
+	if !strings.Contains(text, "Use `task` for substantial research") ||
 		strings.Contains(text, "send related follow-up work to an idle worker") {
 		sum.Violations = append(sum.Violations, "investigate delegation did not preserve task guidance while omitting unavailable worker messaging")
 	}
@@ -624,6 +624,7 @@ func runWorkerPersonaAndInjectMatrix(
 			if readerFact(auth.Reader, "can_request_command_verify") || (readerFact(auth.Reader, "profile_has_verify") && !readerFact(auth.Reader, "can_command_verify")) {
 				withVerify := maps.Clone(plain)
 				withVerify["verify_command"] = "go test ./..."
+				withVerify["verify_command_call"] = prompts.VerifyCommandCall("go test ./...")
 				variants = append(variants, withVerify)
 			}
 			for vIdx, occ := range variants {

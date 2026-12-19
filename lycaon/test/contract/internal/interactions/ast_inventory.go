@@ -626,7 +626,7 @@ func isOARCallSubstitutionFact(ref string) bool {
 	}
 	tr := pg.TraceFact(ref)
 	for _, inp := range tr.PrimitiveInputs {
-		if inp == "toolreach.QuoteProgram" || inp == "toolreach.Load" || inp == "toolreach.Text" || inp == "Call.Tool" {
+		if inp == "hostsyntax.ShellCommand" || inp == "toolreach.Load" || inp == "toolreach.Text" || inp == "Call.Tool" {
 			return true
 		}
 	}

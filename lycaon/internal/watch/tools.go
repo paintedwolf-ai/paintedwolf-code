@@ -12,6 +12,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/egress"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -412,6 +413,11 @@ func notAllowedReject(kind, profileID string, allowed map[string]bool) error {
 	}
 }
 
+// InspectCall is the watch_control call that reads handle's final state.
+func InspectCall(handle string) hostsyntax.ToolCall {
+	return hostsyntax.NewToolCall("watch_control", map[string]any{"handle": handle, "operation": "inspect"}, false)
+}
+
 func mapToolReject(err error) error {
 	if err == nil {
 		return nil
@@ -442,7 +448,7 @@ func mapToolReject(err error) error {
 	if errors.As(err, &termErr) {
 		return &toolrejection.ToolReject{
 			Code: "WATCH_TERMINAL",
-			Data: map[string]any{"handle": termErr.Handle},
+			Data: map[string]any{"handle": termErr.Handle, "watch_inspect_call": InspectCall(termErr.Handle)},
 		}
 	}
 	var valErr *ValidationError

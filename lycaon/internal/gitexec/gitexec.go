@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitcredential"
 	"github.com/lycaon/lycaon/internal/githelper"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 )
 
 // Profile selects hermetic vs network-capable invocation.
@@ -306,7 +308,7 @@ func (e execution) buildArgvWithSigning(ctx context.Context, cwd string, opts Op
 				if err != nil {
 					return nil, networkFacts{}, fmt.Errorf("resolve built-in credential helper: %w", err)
 				}
-				out = append(out, "-c", "credential.helper=!"+shellQuote(helper)+" "+string(hostHelperVault))
+				out = append(out, "-c", "credential.helper=!"+hostsyntax.ShellCommand(filepath.ToSlash(helper), string(hostHelperVault)).String())
 			}
 		} else if h := e.hostConfig; h != nil {
 			resolved, selected, err := e.resolveCredentialHelper(h.HelperFor(ctx, network.remote))

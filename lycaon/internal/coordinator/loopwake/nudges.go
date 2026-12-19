@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -276,7 +277,7 @@ func (l *Nudges) NudgeLegFinished(ctx context.Context, parentID string, complete
 	}
 	// The kick names the leg so a recall for omitted detail can address it.
 	if id := strings.TrimSpace(legID); id != "" {
-		env.Vars = map[string]any{"leg_id": id}
+		env.Vars = map[string]any{"leg_id": id, "leg_recall_call": recallargs.LegTermCall(id)}
 	}
 	_ = l.Nudge(ctx, parentID, anchor.LegFinished, anchor.LegFinished, legID, env)
 }

@@ -78,10 +78,16 @@ var rejectTemplates = []invariants.Invariant{{
 				continue
 			}
 			checked++
+			executable := oarcopy.ExecutableFacts()
 			for _, keys := range sites {
 				data := map[string]any{}
 				for key := range keys {
 					data[key] = "observed"
+					if _, ok := executable[key]; ok {
+						// Only the site's encoder builds an executable value;
+						// an empty one still publishes the supplied fact.
+						data[key] = nil
+					}
 				}
 				facts := oarcopy.FactsFromData(toolrejection.CompleteFailureMetadata(&toolrejection.ToolReject{Data: data}, "invoked_tool", "native").Data)
 				for v := range required {

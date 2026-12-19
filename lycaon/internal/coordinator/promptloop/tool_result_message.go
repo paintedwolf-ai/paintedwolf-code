@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/hostsyntax"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/google/uuid"
@@ -319,7 +321,7 @@ func (l *toolInvocations) formatSpillProjection(
 	hintVars := spillHintVars(out, view, viewUnavailableReason)
 	hintCode := "TOOL_OUTPUT_TRUNCATED"
 	if overlayPromote {
-		hintVars["overlay_id"] = toolOutputField(durableContent, "result_handle")
+		addOverlayVars(hintVars, toolOutputField(durableContent, "result_handle"))
 		hintCode = compaction.OverlayPromoteSpillCode
 	} else if out.SpillCapped {
 		hintCode = "TOOL_OUTPUT_SPILL_CAPPED"
@@ -375,7 +377,9 @@ func spillHintVars(
 	if view != nil && view.OutputPath != "" {
 		vars["output_path"] = view.OutputPath
 		vars["shell_output_path"] = toolreach.QuotePath(view.OutputPath, nil)
-		vars["python_output_path"] = `os.path.join(os.environ["output"], "` + view.RelPath + `")`
+		if python, ok := toolreach.PythonPath(view.OutputPath); ok {
+			vars["python_output_path"] = python
+		}
 		vars["output_representation"] = view.Representation
 		vars["output_complete"] = view.Complete
 		vars["retained_bytes"] = view.RetainedBytes
@@ -384,6 +388,30 @@ func spillHintVars(
 		vars["output_unavailable_reason"] = unavailableReason
 	}
 	return vars
+}
+
+// addEvidenceHandleVars names the retained observation handle and the recall
+// call that returns it.
+func addEvidenceHandleVars(vars map[string]any, handle string) {
+	vars["evidence_handle"] = handle
+	vars["evidence_recall_call"] = evidenceRecallCall(handle)
+}
+
+// addOverlayVars names the promoted overlay and the preview_overlay call for
+// it, which its reader completes with the path to check.
+func addOverlayVars(vars map[string]any, id string) {
+	vars["overlay_id"] = id
+	if id != "" {
+		vars["overlay_preview_call"] = overlayPreviewCall(id)
+	}
+}
+
+func evidenceRecallCall(handle string) hostsyntax.ToolCall {
+	return recallargs.HandleCall(handle)
+}
+
+func overlayPreviewCall(id string) hostsyntax.ToolCall {
+	return hostsyntax.NewToolCall("preview_overlay", map[string]any{"overlay_id": id}, true)
 }
 
 func (l *toolInvocations) refreshSpillBannerForEvidenceHandle(
@@ -408,7 +436,7 @@ func (l *toolInvocations) refreshSpillBannerForEvidenceHandle(
 	for k, v := range spill.hintVars {
 		vars[k] = v
 	}
-	vars["evidence_handle"] = handle
+	addEvidenceHandleVars(vars, handle)
 	vars["evidence_handle_full"] = !spill.spillCapped &&
 		sessionID != "" &&
 		l.Deps.ResolveEvidenceHandleFull != nil &&

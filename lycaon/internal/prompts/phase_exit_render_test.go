@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -103,7 +104,7 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 			exit: map[string]any{
 				"kind": "proof",
 				"choice_transitions": []map[string]any{
-					{"id": "deepen", "label": "Go deeper", "coordinator_may_fire": true},
+					{"id": "deepen", "label": "Go deeper", "coordinator_may_fire": true, "transition_call": inject.ChoiceTransitionCall("deepen")},
 					{"id": "approve", "label": "Accept", "actors": []string{"human"},
 						"coordinator_may_fire": false},
 				},

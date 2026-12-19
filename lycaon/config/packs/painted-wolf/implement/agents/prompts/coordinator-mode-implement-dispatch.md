@@ -5,7 +5,7 @@
 {% if has_workspace_roots %}
 {% if profile_has_verify or profile_command_external_exec or profile_can_request.verify or profile_can_request.command %}{% include "partials/coordinator-verify-before-close.md" %}{% endif %}
 
-{% if can_spawn_implementer %}Read implementer batch idle (scouts may still run) — **dispatch write workers** only; no final answer unless blocked. Mutation-capable profiles need **`scope.mode: write`** + paths (`TASK_SCOPE_WRITE_REQUIRED` / `TASK_SCOPE_PROFILE_READ_ONLY`). Read gaps → a read-only-profile{% if profile_has_task %} `task(…, scope.mode: read)`{% else %} worker with `scope.mode: read`{% endif %} — never mutation-capable+read or read-only+write.
+{% if can_spawn_implementer %}Read implementer batch idle (scouts may still run) — **dispatch write workers** only; no final answer unless blocked. Mutation-capable profiles need **`scope.mode: write`** + paths (`TASK_SCOPE_WRITE_REQUIRED` / `TASK_SCOPE_PROFILE_READ_ONLY`). Read gaps → a read-only-profile{% if profile_has_task %} `task(scope.mode="read", …)`{% else %} worker with `scope.mode: read`{% endif %} — never mutation-capable+read or read-only+write.
 
 **Topology:** dispatch parallel waves of 2+ workers when fanning out independent subtrees, complementary themes, or concurrent research + implementation; reuse an idle worker that already knows the area{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %} when follow-on work is related. Handle single localized changes inline unless the user requests delegation. Sequence genuine dependencies when needed.
 
@@ -18,7 +18,7 @@ Write workers run their own build/test/lint inside a private view with no remote
 
 ### Dispatch-only
 
-- {% if profile_has_task %}`task()` with `scope.mode: write`; optional `scope.paths` guide the worker's focus{% else %}Dispatch write workers; optional focus paths guide each worker{% endif %} — may dispatch while read scouts still run.
+- {% if profile_has_task %}`task` with `scope.mode: write`; optional `scope.paths` guide the worker's focus{% else %}Dispatch write workers; optional focus paths guide each worker{% endif %} — may dispatch while read scouts still run.
 - One theme per write worker across concurrent workers.
 - After implementer batch: verifier or send **partial** workers back{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %}; synthesis after follow-up settles.
 {% if profile_has_verify %}- Run **`verify()`** (the project's tests) when useful.
