@@ -1,11 +1,9 @@
 package providerwire
 
 import (
-	"context"
 	"crypto/sha256"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -49,48 +47,16 @@ func SystemPreambleWithProvenance(messages []api.Message) ([]api.Message, [][]in
 	return out, origins
 }
 
-// RecordHTTPAttempt executes send and records one bounded physical HTTP attempt
-// on capture (if non-nil), returning the attempt sequence ID for exact usage
-// binding. Raw prompt text and sensitive headers are never retained on capture.
+// RecordHTTPAttempt executes send and counts one physical HTTP attempt on
+// capture, if non-nil.
 func RecordHTTPAttempt(
-	ctx context.Context,
 	capture *modelcall.RequestControlCapture,
-	dialect modelcall.WireDialect,
 	httpReq *http.Request,
-	body []byte,
 	send func(*http.Request) (*http.Response, error),
-) (*http.Response, int, error) {
-	started := time.Now().UTC()
+) (*http.Response, error) {
 	resp, err := send(httpReq)
-	finished := time.Now().UTC()
-	if capture == nil {
-		return resp, 0, err
-	}
-	obs := modelcall.PhysicalAttemptObservation{
-		Dialect:    dialect,
-		Endpoint:   httpReq.URL.String(),
-		Headers:    modelcall.SanitizeHeaders(httpReq.Header),
-		StartedAt:  started,
-		FinishedAt: finished,
-	}
-	switch {
-	case err != nil && ctx.Err() != nil:
-		obs.Outcome = modelcall.AttemptOutcomeCanceled
-	case err != nil:
-		obs.Outcome = modelcall.AttemptOutcomeFailed
-	case resp != nil:
-		obs.StatusCode = resp.StatusCode
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			obs.Outcome = modelcall.AttemptOutcomeSucceeded
-		} else {
-			obs.Outcome = modelcall.AttemptOutcomeFailed
-		}
-	default:
-		obs.Outcome = modelcall.AttemptOutcomeUnknown
-	}
-	seq := capture.RecordPhysicalAttempt(obs, body)
-	modelcall.RecordAttemptSeqInContext(ctx, seq)
-	return resp, seq, err
+	capture.RecordPhysicalAttempt()
+	return resp, err
 }
 
 // SequentialWireMessage describes one emitted message in a sequential chat

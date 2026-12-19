@@ -161,7 +161,6 @@ func (p *Provider) completeWithGuards(ctx context.Context, req modelcall.Complet
 	}
 	req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectOpenAICompat, body)
 	ctx = modelcall.WithAttemptCapture(ctx, req.ControlCapture)
-	ctx, attemptSlot := modelcall.WithAttemptSeqSlot(ctx)
 	resp, err := p.postChatCompletion(ctx, p.ResolveModel(req), body, p.promptCacheRequestHeaders(req))
 	if err != nil {
 		if retryOut, retryErr, ok := p.retryCompleteAfterProviderError(ctx, req, opts, err); ok {
@@ -182,11 +181,6 @@ func (p *Provider) completeWithGuards(ctx context.Context, req modelcall.Complet
 		return out, failure.InterruptedResponse(ctx, p.id, model, envErr)
 	}
 	out := mapChatCompletionWire(resp)
-	if out != nil {
-		if seq := int(attemptSlot.Load()); seq > 0 {
-			req.ControlCapture.BindPhysicalAttemptUsage(seq, modelcall.AttemptOutcomeSucceeded, &out.Usage)
-		}
-	}
 	if out == nil {
 		return nil, &failure.ProviderEmptyCompletionError{
 			ProviderID: p.id,
