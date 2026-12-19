@@ -12,10 +12,16 @@ import (
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 
+var (
+	ErrPromotionDraftChanged  = errors.New("draft workspace changed after staging; source was preserved")
+	ErrPromotionCleanupFailed = errors.New("remove draft workspace")
+)
+
 // PromotionEngine rolls durable promotion intents forward to completion.
 type PromotionEngine struct {
-	registry Registry
-	initGit  func(context.Context, string) error
+	registry          Registry
+	initGit           func(context.Context, string) error
+	beforeRemoveEntry func(string) error
 }
 
 func NewPromotionEngine(registry Registry, initGit func(context.Context, string) error) *PromotionEngine {
@@ -23,15 +29,30 @@ func NewPromotionEngine(registry Registry, initGit func(context.Context, string)
 }
 
 // PromotionStepError is a phase failure recorded on the promotion intent. The
-// intent keeps its phase, so the failure is confined to that project.
+// intent keeps its phase and typed recovery code, so the failure is confined to
+// that project.
 type PromotionStepError struct {
 	Phase PromotionPhase
+	Code  PromotionRecoveryCode
 	Err   error
 }
 
 func (e *PromotionStepError) Error() string { return e.Err.Error() }
 
 func (e *PromotionStepError) Unwrap() error { return e.Err }
+
+func promotionRecoveryCode(err error) PromotionRecoveryCode {
+	switch {
+	case errors.Is(err, ErrPromotionDraftChanged):
+		return PromotionRecoveryDraftChanged
+	case errors.Is(err, ErrPromotionDestinationNotEmpty):
+		return PromotionRecoveryDestinationNotEmpty
+	case errors.Is(err, ErrPromotionCleanupFailed):
+		return PromotionRecoveryCleanupFailed
+	default:
+		return PromotionRecoveryStepFailed
+	}
+}
 
 // Create records a new intent before performing any filesystem mutation.
 func (e *PromotionEngine) Create(ctx context.Context, projectID, destination string, initGit bool) (*Promotion, error) {
@@ -65,11 +86,12 @@ func (e *PromotionEngine) Run(ctx context.Context, projectID string) (*Project, 
 			err = fmt.Errorf("%w: unknown phase %q", ErrPromotionPhase, promotion.Phase)
 		}
 		if err != nil {
+			code := promotionRecoveryCode(err)
 			_, _ = e.registry.AdvancePromotion(
 				context.WithoutCancel(ctx), projectID, promotion.Phase, promotion.Phase,
-				promotion.SourceSHA256, promotion.ManifestSHA256, err.Error(),
+				promotion.SourceSHA256, promotion.ManifestSHA256, code, err.Error(),
 			)
-			return nil, &PromotionStepError{Phase: promotion.Phase, Err: err}
+			return nil, &PromotionStepError{Phase: promotion.Phase, Code: code, Err: err}
 		}
 		if p != nil && p.Promotion == nil {
 			return p, nil
@@ -155,7 +177,7 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 		return fmt.Errorf("hash staged workspace: %w", err)
 	}
 	_, err = e.registry.AdvancePromotion(
-		ctx, promotion.ProjectID, PromotionQueued, PromotionStaged, sourceDigest, digest, "",
+		ctx, promotion.ProjectID, PromotionQueued, PromotionStaged, sourceDigest, digest, PromotionRecoveryNone, "",
 	)
 	return err
 }
@@ -219,7 +241,7 @@ func (e *PromotionEngine) install(ctx context.Context, promotion *Promotion) err
 	}
 	_, err = e.registry.AdvancePromotion(
 		ctx, promotion.ProjectID, PromotionStaged, PromotionInstalled,
-		promotion.SourceSHA256, digest, "",
+		promotion.SourceSHA256, digest, PromotionRecoveryNone, "",
 	)
 	return err
 }
@@ -247,42 +269,71 @@ func (e *PromotionEngine) cleanup(ctx context.Context, promotion *Promotion) (*P
 	if !ok || root.Kind != RootKindAttached || !SamePath(root.Path, promotion.DestinationPath) {
 		return nil, fmt.Errorf("committed promotion root does not match destination")
 	}
-	if err := removePromotedDraft(ctx, promotion); err != nil {
+	residual, err := e.removePromotedDraft(ctx, promotion)
+	if err != nil {
 		return nil, err
 	}
 	if err := removeReservation(promotion.ReservationPath); err != nil {
 		return nil, err
 	}
-	if err := e.registry.DeletePromotion(ctx, promotion.ProjectID); err != nil {
+	if err := e.registry.DeletePromotion(ctx, promotion.ProjectID, residual); err != nil {
 		return nil, err
 	}
 	p.Promotion = nil
+	p.PromotionResidual = residual
 	return p, nil
 }
 
 // removePromotedDraft verifies the draft, renames it out of place in one step,
-// then deletes the renamed tree. A crash during deletion leaves only that
-// already-verified tree, so the draft itself is either whole or gone.
-func removePromotedDraft(ctx context.Context, promotion *Promotion) error {
+// marks the move durable, then deletes the renamed tree. A crash during
+// deletion leaves only that already-verified tree; if the old draft path is
+// recreated after the move, it is preserved and reported as unowned residual
+// content rather than re-verified or deleted.
+func (e *PromotionEngine) removePromotedDraft(ctx context.Context, promotion *Promotion) (*PromotionResidual, error) {
 	dataDir := filepath.Dir(filepath.Dir(promotion.SourcePath))
 	removal := promotedDraftRemovalPath(promotion.SourcePath)
-	if err := bloblifecycle.RemoveTree(dataDir, removal); err != nil {
-		return fmt.Errorf("remove draft workspace: %w", err)
+	removalExists, err := promotionPathExists(removal)
+	if err != nil {
+		return nil, err
+	}
+	if promotion.DraftMoved || removalExists {
+		if !promotion.DraftMoved {
+			if err := e.registry.MarkPromotionDraftMoved(ctx, promotion.ProjectID); err != nil {
+				return nil, err
+			}
+		}
+		if err := bloblifecycle.RemoveTreeWithHook(dataDir, removal, e.beforeRemoveEntry); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
+		}
+		sourceExists, err := promotionPathExists(promotion.SourcePath)
+		if err != nil {
+			return nil, err
+		}
+		if sourceExists {
+			return &PromotionResidual{
+				Code: PromotionResidualUnownedDraft,
+				Path: promotion.SourcePath,
+			}, nil
+		}
+		return nil, nil
 	}
 	sourceExists, err := promotionPathExists(promotion.SourcePath)
 	if err != nil || !sourceExists {
-		return err
+		return nil, err
 	}
 	if err := verifyPromotionSource(ctx, promotion); err != nil {
-		return err
+		return nil, err
 	}
 	if err := os.Rename(promotion.SourcePath, removal); err != nil {
-		return fmt.Errorf("remove draft workspace: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
 	}
-	if err := bloblifecycle.RemoveTree(dataDir, removal); err != nil {
-		return fmt.Errorf("remove draft workspace: %w", err)
+	if err := e.registry.MarkPromotionDraftMoved(ctx, promotion.ProjectID); err != nil {
+		return nil, err
 	}
-	return nil
+	if err := bloblifecycle.RemoveTreeWithHook(dataDir, removal, e.beforeRemoveEntry); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
+	}
+	return nil, nil
 }
 
 func promotedDraftRemovalPath(source string) string {
@@ -295,7 +346,7 @@ func verifyPromotionSource(ctx context.Context, promotion *Promotion) error {
 		return fmt.Errorf("hash draft workspace: %w", err)
 	}
 	if digest != promotion.SourceSHA256 {
-		return fmt.Errorf("draft workspace changed after staging; source was preserved")
+		return ErrPromotionDraftChanged
 	}
 	return nil
 }

@@ -7,9 +7,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
@@ -53,13 +58,17 @@ func (r *crashingRegistry) GetPromotion(ctx context.Context, id string) (*Promot
 	return r.Registry.GetPromotion(ctx, id)
 }
 
-func (r *crashingRegistry) AdvancePromotion(ctx context.Context, id string, from, to PromotionPhase, source, manifest, lastError string) (*Promotion, error) {
+func (r *crashingRegistry) AdvancePromotion(ctx context.Context, id string, from, to PromotionPhase, source, manifest string, recoveryCode PromotionRecoveryCode, lastError string) (*Promotion, error) {
 	var out *Promotion
 	err := r.durable(func() (err error) {
-		out, err = r.Registry.AdvancePromotion(ctx, id, from, to, source, manifest, lastError)
+		out, err = r.Registry.AdvancePromotion(ctx, id, from, to, source, manifest, recoveryCode, lastError)
 		return err
 	})
 	return out, err
+}
+
+func (r *crashingRegistry) MarkPromotionDraftMoved(ctx context.Context, id string) error {
+	return r.durable(func() error { return r.Registry.MarkPromotionDraftMoved(ctx, id) })
 }
 
 func (r *crashingRegistry) CommitPromotion(ctx context.Context, id string) (*Project, error) {
@@ -71,8 +80,8 @@ func (r *crashingRegistry) CommitPromotion(ctx context.Context, id string) (*Pro
 	return out, err
 }
 
-func (r *crashingRegistry) DeletePromotion(ctx context.Context, id string) error {
-	return r.durable(func() error { return r.Registry.DeletePromotion(ctx, id) })
+func (r *crashingRegistry) DeletePromotion(ctx context.Context, id string, residual *PromotionResidual) error {
+	return r.durable(func() error { return r.Registry.DeletePromotion(ctx, id, residual) })
 }
 
 type promotionCrashFixture struct {
@@ -218,7 +227,229 @@ func TestPromotionRestartsAfterDraftCleanupFails(t *testing.T) {
 			if !errors.Is(err, os.ErrPermission) {
 				t.Fatalf("cleanup error = %v want permission denied", err)
 			}
+			var stepErr *PromotionStepError
+			if !errors.As(err, &stepErr) || stepErr.Phase != PromotionCommitted || stepErr.Code != PromotionRecoveryCleanupFailed {
+				t.Fatalf("step error = %#v want committed/cleanup_failed", err)
+			}
+			stopped, err := reg.Get(t.Context(), f.projectID)
+			testutil.FailErr(t, "read stopped project", err)
+			if wireProj := ToAPI(stopped); wireProj.Promotion == nil || wireProj.Promotion.Phase != string(PromotionCommitted) || wireProj.Promotion.RecoveryCode != string(PromotionRecoveryCleanupFailed) {
+				t.Fatalf("wire promotion = %#v", wireProj.Promotion)
+			}
 			f.restart(t)
 		})
+	}
+}
+
+func advanceToCommitted(t *testing.T, reg *SQLRegistry, engine *PromotionEngine, projectID string) {
+	t.Helper()
+	for _, phase := range []PromotionPhase{PromotionQueued, PromotionStaged, PromotionInstalled} {
+		promotion, err := reg.GetPromotion(t.Context(), projectID)
+		testutil.FailErr(t, "read promotion", err)
+		if promotion.Phase != phase {
+			t.Fatalf("phase = %s want %s", promotion.Phase, phase)
+		}
+		switch phase {
+		case PromotionQueued:
+			err = engine.stage(t.Context(), promotion)
+		case PromotionStaged:
+			err = engine.install(t.Context(), promotion)
+		case PromotionInstalled:
+			_, err = engine.commit(t.Context(), promotion)
+		case PromotionCommitted:
+			t.Fatalf("unexpected phase %s before cleanup", phase)
+		}
+		testutil.FailErr(t, "advance "+string(phase), err)
+	}
+}
+
+func pathWithinRoot(root, target string) bool {
+	rel, err := filepath.Rel(fspath.CanonicalPath(root), fspath.CanonicalPath(target))
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+func TestPromotionRemovalPathOutsideAgentConfinement(t *testing.T) {
+	f, _ := newPromotionCrashFixture(t, nil)
+	dataDir := filepath.Dir(filepath.Dir(f.source))
+	removal := promotedDraftRemovalPath(f.source)
+	scratch := enginepaths.SessionScratchUnder(dataDir, "session-1")
+	testutil.FailErr(t, "create session scratch", os.MkdirAll(scratch, 0o700))
+	action, err := confine.NewActionWorkspace()
+	testutil.FailErr(t, "create action workspace", err)
+	t.Cleanup(func() { _ = os.RemoveAll(action.Path()) })
+
+	c, applied := confine.DefaultConfinement(confine.Request{
+		ProjectID:          f.projectID,
+		Roots:              []string{f.source},
+		SessionScratchRoot: scratch,
+		ActionWorkspace:    action,
+	})
+	if !applied || c == nil {
+		t.Fatal("default confinement was not applied for draft root")
+	}
+	granted := append(slices.Clone(c.GrantedWriteRoots), c.Workspaces.Action.Path())
+	writeRoots, err := confine.WriteRootsForBoundary(c.Roots, granted, c.Workspaces.SessionScratch)
+	testutil.FailErr(t, "compute write roots", err)
+	for _, root := range writeRoots {
+		if pathWithinRoot(root, removal) {
+			t.Fatalf("removal path %s is reachable under write root %s", removal, root)
+		}
+	}
+	if !confine.ControlPlaneWriteDenied(fspath.CanonicalPath(removal)) {
+		t.Fatalf("removal path %s is not denied by control-plane write floor", removal)
+	}
+	for _, attempt := range []string{removal, filepath.Dir(f.source), dataDir} {
+		if denied, ok := confine.DefaultConfinement(confine.Request{
+			ProjectID:         f.projectID,
+			Roots:             []string{f.source},
+			GrantedWriteRoots: []string{attempt},
+		}); ok || denied != nil {
+			t.Fatalf("confinement admitted write grant %s reaching removal path", attempt)
+		}
+	}
+}
+
+func TestPromotionRestartsAfterCrashBetweenRemovalDeletions(t *testing.T) {
+	for deletions, crashed := 1, true; crashed; deletions++ {
+		t.Run(fmt.Sprintf("after %d removal deletions", deletions), func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t, nil)
+			engine := NewPromotionEngine(reg, nil)
+			advanceToCommitted(t, reg, engine, f.projectID)
+			remaining := deletions
+			engine.beforeRemoveEntry = func(string) error {
+				if remaining == 0 {
+					return errPromotionCrash
+				}
+				remaining--
+				return nil
+			}
+			_, err := engine.Run(t.Context(), f.projectID)
+			crashed = errors.Is(err, errPromotionCrash)
+			if err != nil && !crashed {
+				t.Fatalf("unexpected cleanup error: %v", err)
+			}
+			if crashed {
+				if _, statErr := os.Lstat(f.source); !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatalf("draft source still exists after rename: %v", statErr)
+				}
+				if _, statErr := os.Lstat(promotedDraftRemovalPath(f.source)); statErr != nil {
+					t.Fatalf("removal tree missing after partial deletion crash: %v", statErr)
+				}
+			}
+			f.restart(t)
+		})
+	}
+}
+
+func TestPromotionRestartsWhenDraftRecreatedAfterRename(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		crashBeforeDelete bool
+	}{
+		{name: "after rename before deletion", crashBeforeDelete: true},
+		{name: "after removal before intent delete", crashBeforeDelete: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t, nil)
+			engine := NewPromotionEngine(reg, nil)
+			advanceToCommitted(t, reg, engine, f.projectID)
+			if tc.crashBeforeDelete {
+				engine.beforeRemoveEntry = func(string) error { return errPromotionCrash }
+				_, err := engine.Run(t.Context(), f.projectID)
+				if !errors.Is(err, errPromotionCrash) {
+					t.Fatalf("cleanup error = %v want crash", err)
+				}
+			} else {
+				crashing := &crashingRegistry{Registry: reg, remaining: 1}
+				// remaining=1 lets MarkPromotionDraftMoved commit and crashes DeletePromotion.
+				_, err := NewPromotionEngine(crashing, nil).Run(t.Context(), f.projectID)
+				if !errors.Is(err, errPromotionCrash) {
+					t.Fatalf("cleanup error = %v want crash", err)
+				}
+			}
+			// Recreate the old draft path with unowned content before restart.
+			testutil.FailErr(t, "recreate draft dir", os.MkdirAll(f.source, 0o700))
+			recreated := filepath.Join(f.source, "recreated.txt")
+			testutil.FailErr(t, "write recreated draft", os.WriteFile(recreated, []byte("unowned"), 0o600))
+
+			sqlDB, err := db.Open(f.dbPath)
+			testutil.FailErr(t, "reopen store", err)
+			t.Cleanup(func() { _ = sqlDB.Close() })
+			reopened := NewSQLRegistry(sqlDB)
+			promotions, err := reopened.ListPromotions(t.Context())
+			testutil.FailErr(t, "list promotions", err)
+			if len(promotions) != 1 {
+				t.Fatalf("pending promotions = %d want 1", len(promotions))
+			}
+			p, err := NewPromotionEngine(reopened, nil).Run(t.Context(), f.projectID)
+			testutil.FailErr(t, "recover promotion", err)
+			if p.IsDraft || p.Promotion != nil {
+				t.Fatalf("recovered project still active: %#v", p)
+			}
+			if p.PromotionResidual == nil || p.PromotionResidual.Code != PromotionResidualUnownedDraft || !SamePath(p.PromotionResidual.Path, f.source) {
+				t.Fatalf("promotion residual = %#v", p.PromotionResidual)
+			}
+			wireProj := ToAPI(p)
+			if wireProj.PromotionResidual == nil || wireProj.PromotionResidual.Code != string(PromotionResidualUnownedDraft) || !SamePath(wireProj.PromotionResidual.Path, f.source) {
+				t.Fatalf("wire promotion residual = %#v", wireProj.PromotionResidual)
+			}
+			got, err := os.ReadFile(recreated)
+			testutil.FailErr(t, "read recreated draft", err)
+			if string(got) != "unowned" {
+				t.Fatalf("recreated draft content = %q want unowned", got)
+			}
+			if _, err := os.Lstat(promotedDraftRemovalPath(f.source)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("removal tree still present: %v", err)
+			}
+			remainingPromotions, err := reopened.ListPromotions(t.Context())
+			testutil.FailErr(t, "list promotions on second boot", err)
+			if len(remainingPromotions) != 0 {
+				t.Fatalf("second boot still has %d pending promotions", len(remainingPromotions))
+			}
+		})
+	}
+}
+
+func TestPromotionDraftChangedBeforeRenamePreservesSourceWithTypedCode(t *testing.T) {
+	f, reg := newPromotionCrashFixture(t, nil)
+	engine := NewPromotionEngine(reg, nil)
+	advanceToCommitted(t, reg, engine, f.projectID)
+	modified := filepath.Join(f.source, "idea.txt")
+	testutil.FailErr(t, "modify draft before rename", os.WriteFile(modified, []byte("modified"), 0o600))
+
+	_, err := engine.Run(t.Context(), f.projectID)
+	var stepErr *PromotionStepError
+	if !errors.As(err, &stepErr) || stepErr.Phase != PromotionCommitted || stepErr.Code != PromotionRecoveryDraftChanged {
+		t.Fatalf("step error = %#v want committed/draft_changed", err)
+	}
+	got, readErr := os.ReadFile(modified)
+	testutil.FailErr(t, "read preserved draft", readErr)
+	if string(got) != "modified" {
+		t.Fatalf("draft file = %q want modified", got)
+	}
+	if _, statErr := os.Lstat(promotedDraftRemovalPath(f.source)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("removal path created for changed draft: %v", statErr)
+	}
+	p, err := reg.Get(t.Context(), f.projectID)
+	testutil.FailErr(t, "read stopped project", err)
+	wireProj := ToAPI(p)
+	if wireProj.Promotion == nil || wireProj.Promotion.Phase != string(PromotionCommitted) || wireProj.Promotion.RecoveryCode != string(PromotionRecoveryDraftChanged) || wireProj.Promotion.LastError == "" {
+		t.Fatalf("wire promotion = %#v", wireProj.Promotion)
+	}
+}
+
+func TestPromotionPreservesForeignFileBesideDraft(t *testing.T) {
+	f, reg := newPromotionCrashFixture(t, nil)
+	foreign := filepath.Join(filepath.Dir(f.source), "foreign.txt")
+	testutil.FailErr(t, "write foreign file", os.WriteFile(foreign, []byte("untouched"), 0o600))
+	_, err := NewPromotionEngine(reg, nil).Run(t.Context(), f.projectID)
+	testutil.FailErr(t, "run promotion", err)
+	got, err := os.ReadFile(foreign)
+	testutil.FailErr(t, "read foreign file", err)
+	if string(got) != "untouched" {
+		t.Fatalf("foreign file = %q want untouched", got)
 	}
 }
