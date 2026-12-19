@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CostSummary, SettingsLimitsResponse } from "../../../api/types.ts";
 import { NANO_PER_USD } from "../../../cost/nano-usd.ts";
 import { createCostStore } from "../../../store/cost-store.ts";
+import { PROJECT_SETTINGS_REJECTED_COPY } from "../../../settings/project-settings-rejected-copy.ts";
 import { createSettingsStore } from "../../../store/settings-store.ts";
 import { BudgetsEditor } from "./BudgetsEditor.tsx";
 
@@ -74,15 +75,19 @@ describe("BudgetsEditor", () => {
   });
 
 
-  it("shows an unreadable limits.yaml and locks the limits until it is fixed", async () => {
+  it.each([
+    ["project_unreadable", PROJECT_SETTINGS_REJECTED_COPY.limits],
+    ["project_fields_forbidden", PROJECT_SETTINGS_REJECTED_COPY.limitsDeviceOnly],
+  ] as const)("says what applies when limits.yaml was not fully applied (%s) and locks the limits", async (code, consequence) => {
     const settingsStore = createSettingsStore({
       providers: [],
-      limits: { ...sampleLimits(), rejected: [{ code: "project_unreadable", detail: ".paintedwolf/limits.yaml: unknown field max_iteration" }] },
+      limits: { ...sampleLimits(), rejected: [{ code, detail: ".paintedwolf/limits.yaml: unknown field max_iteration" }] },
     });
     const updateLimitsSettings = vi.fn();
     render(() => <BudgetsEditor client={{ updateLimitsSettings } as never} settingsStore={settingsStore} />);
     const alert = screen.getByTestId("budgets-rejected");
     expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.textContent).toContain(consequence);
     expect(alert.textContent).toContain("unknown field max_iteration");
     const toggle = await screen.findByTestId("spend-ceiling-enabled");
     expect(toggle.closest("fieldset")?.disabled).toBe(true);
