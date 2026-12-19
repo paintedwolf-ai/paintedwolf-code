@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -18,12 +20,22 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestConfinementErrorClassifiesRefusalsAndWithholdsRawDiagnostics(t *testing.T) {
-	notices, err := usernotice.LoadEffective("", "")
+func loadTestNotices(t *testing.T) *usernotice.Catalog {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot locate test file")
+	}
+	dir := filepath.Join(filepath.Dir(file), "..", "..", "..", "config", "packs", "painted-wolf", "platform", "host", "user-notices")
+	cfg, err := usernotice.LoadNoticeDir(dir)
 	testutil.FailErr(t, "load notices", err)
+	return usernotice.NewCatalog(cfg)
+}
+
+func TestConfinementErrorClassifiesRefusalsAndWithholdsRawDiagnostics(t *testing.T) {
 	responder := &Responder{
 		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Notices: notices,
+		Notices: loadTestNotices(t),
 	}
 
 	t.Run("ignores unrelated error", func(t *testing.T) {
