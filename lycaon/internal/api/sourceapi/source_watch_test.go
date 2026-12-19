@@ -2,14 +2,15 @@ package sourceapi
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/repochange"
-	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
-	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"path/filepath"
 	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/project/projecttest"
+	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -69,8 +70,24 @@ func TestObserveWorkspaceChangesRoutesNamedBatchesToPaths(t *testing.T) {
 	}
 }
 
+// The inventory pass a bound watch starts is parked at the catalog's root
+// opening until after Stop, so only the watch's ownership of that pass keeps
+// it from reopening the root.
 func TestWatchStopDrainsInstallingWatchAndSealsRebind(t *testing.T) {
 	repochangetest.Acquire(t)
+	root := t.TempDir()
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	testutil.FailErr(t, "resolve root", err)
+	opening, openingReleased := make(chan struct{}), make(chan struct{})
+	var openingOnce, releaseOpeningOnce, releaseSeedOnce sync.Once
+	releaseOpening := func() { releaseOpeningOnce.Do(func() { close(openingReleased) }) }
+	t.Cleanup(sourcecatalog.Process().Trees.SetAttachments(func(_ context.Context, path string) (bool, error) {
+		if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved == resolvedRoot {
+			openingOnce.Do(func() { close(opening) })
+			<-openingReleased
+		}
+		return true, nil
+	}))
 	entered, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	server := newSourceHandlerFixture(t, func(d *Deps) {
 		d.WatchNeedsSeed = func(string) bool { return true }
@@ -82,15 +99,22 @@ func TestWatchStopDrainsInstallingWatchAndSealsRebind(t *testing.T) {
 			return sourcecatalog.Snapshot{}, ctx.Err()
 		}
 	})
-	root := t.TempDir()
+	releaseSeed := func() { releaseSeedOnce.Do(func() { close(release) }) }
+	// Runs before the fixture's drain, so a failed step cannot leave it parked.
+	t.Cleanup(func() { releaseOpening(); releaseSeed() })
 	p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, root)
 	testutil.FailErr(t, "create project", err)
 	done := make(chan struct{})
 	go func() { defer close(done); server.Watch.EnsureSourceWatch(t.Context(), p.ID) }()
-	select {
-	case <-entered:
-	case <-t.Context().Done():
-		t.Fatal("watch seeding did not enter")
+	for _, step := range []struct {
+		reached <-chan struct{}
+		what    string
+	}{{entered, "watch seeding did not enter"}, {opening, "inventory did not reach the root opening"}} {
+		select {
+		case <-step.reached:
+		case <-t.Context().Done():
+			t.Fatal(step.what)
+		}
 	}
 	server.Watch.Stop(t.Context())
 	select {
@@ -103,13 +127,23 @@ func TestWatchStopDrainsInstallingWatchAndSealsRebind(t *testing.T) {
 	if server.Watch.Wait(ctx) == nil {
 		t.Fatal("watch drain ignored active installation")
 	}
-	close(release)
+	releaseSeed()
 	<-done
+	if server.Watch.Wait(ctx) == nil {
+		t.Fatal("watch drain ignored the inventory pass it started")
+	}
+	releaseOpening()
 	testutil.FailErr(t, "drain watch installation", server.Watch.Wait(t.Context()))
+	epoch := server.Watch.Epoch()
+	server.Watch.ScheduleSourceInventory(t.Context(), p.ID)
+	if server.Watch.Epoch() != epoch {
+		t.Fatal("stopped watch admitted an inventory pass")
+	}
 	if server.Watch.ensureWorkspaceWatch(t.Context(), p) {
 		t.Fatal("stopped watch rebound roots")
 	}
-	if repochange.Coverage(root).Watching {
+	// The watcher is keyed by the stored root, which resolves symlinked temp dirs.
+	if repochange.Coverage(p.Roots[0].Path).Watching {
 		t.Fatal("stopped installation retained root watcher")
 	}
 }
