@@ -353,8 +353,12 @@ func TestWriteRootPlanInstallsOneDeviceGrantAndProjectsItsAuthority(t *testing.T
 		Settings: svc}, Host: api.HostDependencies{Events: hub}, Approvals: api.ApprovalsDependencies{Checkpoints: chkMgr, ApprovalGate: approvals,
 		Authority: capabilityadmin.Authority{}}}), nil, api.TestAPIToken)
 
-	proposed := filepath.Join(tmp, "shared-cache")
-	testutil.FailErr(t, "create proposed write root", os.MkdirAll(proposed, 0o755))
+	realRoot := filepath.Join(tmp, "shared-cache")
+	testutil.FailErr(t, "create proposed write root", os.MkdirAll(realRoot, 0o755))
+	aliasParent := filepath.Join(t.TempDir(), "alias")
+	testutil.FailErr(t, "create symlinked ancestor", os.Symlink(tmp, aliasParent))
+	proposed := filepath.Join(aliasParent, "shared-cache")
+	wantRoot := pathgrant.Canonical(proposed)
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
 			Tool: "write_root",
@@ -410,11 +414,11 @@ func TestWriteRootPlanInstallsOneDeviceGrantAndProjectsItsAuthority(t *testing.T
 		t.Fatalf("resolve status = %d body = %s", w.Code, w.Body.String())
 	}
 
-	if roots := writeRootRT.SessionWriteRoots(sess.ID, p.ID); len(roots) != 1 || roots[0] != proposed {
-		t.Fatalf("projected write roots = %v, want [%s]", roots, proposed)
+	if roots := writeRootRT.SessionWriteRoots(sess.ID, p.ID); len(roots) != 1 || roots[0] != wantRoot {
+		t.Fatalf("projected write roots = %v, want [%s]", roots, wantRoot)
 	}
-	if grants := approvals.PathGrants("", p.ID); len(grants) != 1 || grants[0].Path != proposed {
-		t.Fatalf("PathGrants = %+v want [%s]", grants, proposed)
+	if grants := approvals.PathGrants("", p.ID); len(grants) != 1 || grants[0].Path != wantRoot {
+		t.Fatalf("PathGrants = %+v want [%s]", grants, wantRoot)
 	}
 
 	listReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/approval-grants", nil)
@@ -436,8 +440,8 @@ func TestWriteRootPlanInstallsOneDeviceGrantAndProjectsItsAuthority(t *testing.T
 		len(grant.Subject.Targets) != 1 {
 		t.Fatalf("expected one durable path grant, got %+v", grant)
 	}
-	if d := grant.Subject.Targets[0].Details; d["path"] != proposed || d["access"] != "write" || d["tree"] != true {
-		t.Fatalf("path grant subject = %+v, want a write tree at %q", d, proposed)
+	if d := grant.Subject.Targets[0].Details; d["path"] != wantRoot || d["access"] != "write" || d["tree"] != true {
+		t.Fatalf("path grant subject = %+v, want a write tree at %q", d, wantRoot)
 	}
 
 	revokeBody := `{"ids":["` + grant.ID + `"]}`
