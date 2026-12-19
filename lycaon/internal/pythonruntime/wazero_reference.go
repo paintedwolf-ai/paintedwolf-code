@@ -194,6 +194,19 @@ func (r *WazeroRuntime) Close(ctx context.Context) error {
 // output/time/memory/work boundaries, settles the workspace adapter, and
 // releases all guest resources before returning.
 func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*ExecutionResult, error) {
+	// Compile the reusable fuel-metered module before starting the invocation
+	// deadline so one-time host Wasm compilation is not billed to guest time.
+	var targetMod wazero.CompiledModule
+	if inv.Limits.MaxGuestWork > 0 {
+		var mErr error
+		targetMod, mErr = r.meteredModule(ctx)
+		if mErr != nil {
+			return nil, fmt.Errorf("compile metered wasm module: %w", mErr)
+		}
+	} else {
+		targetMod = r.compiled
+	}
+
 	start := r.clock.Now()
 	execCtx, cancel := context.WithCancel(ctx)
 	if inv.Limits.Timeout > 0 {
@@ -276,10 +289,6 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 		peakPages uint32
 	)
 	if inv.Limits.MaxGuestWork > 0 {
-		targetMod, mErr := r.meteredModule(execCtx)
-		if mErr != nil {
-			return nil, fmt.Errorf("compile metered wasm module: %w", mErr)
-		}
 		// Instantiate without auto-running _start so we can seed __pw_fuel first.
 		mod, runErr = r.rt.InstantiateModule(execCtx, targetMod, modCfg.WithStartFunctions())
 		if runErr == nil && mod != nil {
@@ -309,7 +318,7 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 			}
 		}
 	} else {
-		mod, runErr = r.rt.InstantiateModule(execCtx, r.compiled, modCfg)
+		mod, runErr = r.rt.InstantiateModule(execCtx, targetMod, modCfg)
 	}
 
 	var unclosedWriteDescs int64
