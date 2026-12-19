@@ -58,6 +58,7 @@ func TestTemporaryStorageClaimsExecute(t *testing.T) {
 	if !external || !python || !empty || !listed {
 		t.Fatalf("matrix claims miss a host state: external=%t python=%t empty-list=%t listed=%t", external, python, empty, listed)
 	}
+	requireEmptyProgramListOmitted(t, stock)
 	f := programtest.New(t, programtest.Options{})
 	sessionTemp := fspath.CanonicalPath(enginepaths.ProgramTempUnder(fspath.CanonicalPath(f.ScratchDir)))
 	svc := databaseGuest(t)
@@ -100,6 +101,38 @@ func TestTemporaryStorageClaimsExecute(t *testing.T) {
 			}
 			requirePrivate(t, program, resp, sessionTemp)
 		}
+	}
+}
+
+// requireEmptyProgramListOmitted checks structurally that rendering
+// temporary-storage.md with an empty private_tmp_programs list omits the list
+// sentence rather than rendering its framing with no program names.
+func requireEmptyProgramListOmitted(t *testing.T, stock *Stock) {
+	t.Helper()
+	ctx := t.Context()
+	engine := stock.Engine()
+	base := map[string]any{
+		"session_scratch_dir":           "/scratch",
+		"profile_command_mutation":      true,
+		"profile_command_external_exec": true,
+		"profile_has_python":            true,
+	}
+	emptyVars := maps.Clone(base)
+	emptyVars["private_tmp_programs"] = []string(nil)
+	emptyText, err := engine.Render(ctx, "partials/temporary-storage.md", emptyVars)
+	contractcheck.FailErr(t, "render empty private_tmp_programs", err)
+
+	const probe = "__private_tmp_probe__"
+	oneVars := maps.Clone(base)
+	oneVars["private_tmp_programs"] = []string{probe}
+	oneText, err := engine.Render(ctx, "partials/temporary-storage.md", oneVars)
+	contractcheck.FailErr(t, "render populated private_tmp_programs", err)
+
+	if emptyText == oneText {
+		t.Fatalf("private_tmp_programs had no effect on temporary-storage.md render: %q", emptyText)
+	}
+	if strings.ReplaceAll(oneText, "`"+probe+"`", "") == emptyText || strings.ReplaceAll(oneText, probe, "") == emptyText {
+		t.Fatalf("temporary-storage.md rendered the private-temporary-folder sentence with an empty list: %q", emptyText)
 	}
 }
 
