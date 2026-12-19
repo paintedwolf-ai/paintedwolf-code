@@ -181,7 +181,7 @@ func TestWatcherFencesUnmountedMountpointUntilRemount(t *testing.T) {
 	// registrations and directory identity changes on the test filesystem.
 	var unmounted atomic.Bool
 	reg.mu.Lock()
-	w := reg.byDir[root]
+	w := reg.byDir[physicalDir(root)]
 	reg.mu.Unlock()
 	w.mu.Lock()
 	w.mountMissing = func() bool {
@@ -345,7 +345,7 @@ func TestEnsureReplacementAbortsWhenCloseRootIntervenes(t *testing.T) {
 		rootInfo: info,
 	}
 	reg.mu.Lock()
-	reg.byDir[root] = existing
+	reg.byDir[physicalDir(root)] = existing
 	reg.mu.Unlock()
 
 	ensureDone := make(chan struct{})
@@ -390,5 +390,59 @@ func TestWatcherRegistryChurnLeavesNoRetainedRetirementState(t *testing.T) {
 	reg.mu.Unlock()
 	if activeDirs != 0 || activeFences != 0 {
 		t.Fatalf("retained registry state after churn: byDir=%d replacing=%d, want 0/0", activeDirs, activeFences)
+	}
+}
+
+func TestWatcherRegistrySharesOneWatcherAcrossSymlinkedRoot(t *testing.T) {
+	realDir := t.TempDir()
+	linkParent := t.TempDir()
+	linkDir := filepath.Join(linkParent, "alias")
+	testutil.FailErr(t, "symlink root", os.Symlink(realDir, linkDir))
+
+	reg := newWatcherRegistry()
+	t.Cleanup(reg.CloseAll)
+
+	reg.Ensure(t.Context(), linkDir)
+	testutil.WaitFor(t, "watcher coverage complete", func() bool {
+		return reg.Coverage(linkDir).Complete
+	})
+	if !reg.debounce.WaitQuiet(t.Context(), linkDir, DefaultDebounce, 5*time.Second) {
+		t.Fatal("initial watcher setup did not reach quiet")
+	}
+
+	if cov := reg.Coverage(realDir); !cov.Watching || !cov.Complete {
+		t.Fatalf("Coverage(realDir) = %+v, want watching and complete", cov)
+	}
+	if !reg.DirWatched(realDir, ".") {
+		t.Fatal("DirWatched(realDir, \".\") = false, want true")
+	}
+
+	var resyncs atomic.Int32
+	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+		if ev.Kind == WorktreeChanged && physicalDir(ev.ProjectDir) == physicalDir(realDir) {
+			resyncs.Add(1)
+		}
+	}))
+
+	// Ensuring through the canonical path must reuse the existing watcher rather
+	// than opening a second watcher and scheduling another initial resync.
+	reg.Ensure(t.Context(), realDir)
+	if !reg.debounce.WaitQuiet(t.Context(), realDir, DefaultDebounce, 5*time.Second) {
+		t.Fatal("second Ensure did not settle")
+	}
+
+	reg.mu.Lock()
+	active := len(reg.byDir)
+	reg.mu.Unlock()
+	if active != 1 {
+		t.Fatalf("active watchers across symlink and canonical spelling = %d, want 1", active)
+	}
+	if got := resyncs.Load(); got != 0 {
+		t.Fatalf("duplicate Ensure through canonical spelling emitted %d resync events, want 0", got)
+	}
+
+	reg.CloseRoot(realDir)
+	if cov := reg.Coverage(linkDir); cov.Watching {
+		t.Fatalf("CloseRoot(realDir) left symlinked root watching: %+v", cov)
 	}
 }

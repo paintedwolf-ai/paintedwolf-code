@@ -99,7 +99,7 @@ func TestWideRootDoesNotBypassDescriptorCeiling(t *testing.T) {
 	reg.Ensure(t.Context(), root)
 
 	reg.mu.Lock()
-	w := reg.byDir[root]
+	w := reg.byDir[physicalDir(root)]
 	reg.mu.Unlock()
 	if w == nil {
 		t.Fatal("wide root has no watcher state")
@@ -124,7 +124,7 @@ func TestRepricedDirectoryReturnsWatcherBudgetAtCeiling(t *testing.T) {
 	reg.Ensure(t.Context(), root)
 
 	reg.mu.Lock()
-	w := reg.byDir[root]
+	w := reg.byDir[physicalDir(root)]
 	reg.mu.Unlock()
 	if w == nil || !w.watchesForTest(root) {
 		t.Fatal("narrow root was not watched")
@@ -169,7 +169,7 @@ func TestWatcherRegistersRootFirst(t *testing.T) {
 	reg.Ensure(t.Context(), root)
 
 	reg.mu.Lock()
-	w, ok := reg.byDir[root]
+	w, ok := reg.byDir[physicalDir(root)]
 	reg.mu.Unlock()
 	if !ok {
 		t.Fatal("no watcher registered for the worktree root")
@@ -221,7 +221,7 @@ func TestWatcherDescendsThroughWideDirectories(t *testing.T) {
 	})
 
 	reg.mu.Lock()
-	w := reg.byDir[root]
+	w := reg.byDir[physicalDir(root)]
 	reg.mu.Unlock()
 	if w == nil {
 		t.Fatal("no watcher registered for the worktree root")
@@ -268,7 +268,7 @@ func TestWatcherSpendsShortBudgetOnShallowDirectories(t *testing.T) {
 	reg.Seed(t.Context(), root, catalog)
 
 	reg.mu.Lock()
-	w := reg.byDir[root]
+	w := reg.byDir[physicalDir(root)]
 	reg.mu.Unlock()
 	if w == nil {
 		t.Fatal("no watcher registered for the worktree root")
@@ -407,7 +407,7 @@ func TestTruncatedCoverageHealsWhenCapacityFrees(t *testing.T) {
 		t.Fatalf("coverage = %+v, want a re-seed after freed capacity to heal", coverage)
 	}
 	reg.mu.Lock()
-	w := reg.byDir[small]
+	w := reg.byDir[physicalDir(small)]
 	reg.mu.Unlock()
 	if w == nil || !w.watchesForTest(small) {
 		t.Fatal("healed coverage left the root directory itself unwatched")

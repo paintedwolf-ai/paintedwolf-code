@@ -30,8 +30,7 @@ func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.
 		t.Fatal("initial watcher setup did not reach quiet")
 	}
 
-	key, err := filepath.Abs(root)
-	testutil.FailErr(t, "abs root", err)
+	key := physicalDir(root)
 
 	r.mu.Lock()
 	w := r.byDir[key]

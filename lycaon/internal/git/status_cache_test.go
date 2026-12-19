@@ -515,3 +515,55 @@ func TestStatusCache_PeekOrRevalidateColdWarmsInBackground(t *testing.T) {
 		return found && cached.Status != nil
 	})
 }
+
+type quietBarrierLoader struct {
+	inner   *git.Manager
+	statusN atomic.Int32
+	barrier string
+}
+
+func (q *quietBarrierLoader) Status(ctx context.Context, projectDir string) (*git.GitStatus, error) {
+	if q.statusN.Add(1) == 1 {
+		// Flush any duplicate watcher resync queued by StatusCache.GetOrLoad
+		// before the first load returns so a second EnsureRoot reliably triggers
+		// errStatusLoadSuperseded and a third Status exec.
+		repochange.WaitQuiet(ctx, q.barrier, repochange.DefaultDebounce, 5*time.Second)
+	}
+	return q.inner.Status(ctx, projectDir)
+}
+
+func (q *quietBarrierLoader) Log(ctx context.Context, projectDir string, opts git.GitLogOpts) ([]git.GitCommit, error) {
+	return q.inner.Log(ctx, projectDir, opts)
+}
+
+func TestStatusCache_SymlinkedRootDoesNotStartDuplicateWatcher(t *testing.T) {
+	t.Parallel()
+	realDir := initTestRepo(t)
+	linkDir := filepath.Join(t.TempDir(), "repo-link")
+	testutil.FailErr(t, "symlink repo", os.Symlink(realDir, linkDir))
+
+	repochange.EnsureRoot(t.Context(), linkDir)
+	t.Cleanup(func() { repochange.CloseRoot(linkDir) })
+	repochange.WaitQuiet(t.Context(), linkDir, repochange.DefaultDebounce, 5*time.Second)
+
+	loader := &quietBarrierLoader{inner: git.NewManager(), barrier: realDir}
+	cache := git.NewStatusCache(loader)
+	t.Cleanup(cache.RegisterRepochangeObserver())
+
+	_, err := cache.GetOrLoad(t.Context(), linkDir, false)
+	testutil.FailErr(t, "first load through symlinked root", err)
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: linkDir,
+		Kind:       repochange.WorktreeChanged,
+		Paths:      []string{"a.txt"},
+		Source:     repochange.SourceMutation,
+	})
+	miss, err := cache.GetOrLoad(t.Context(), linkDir, false)
+	testutil.FailErr(t, "reload after WorktreeChanged", err)
+	if loader.statusN.Load() != 2 {
+		t.Fatalf("status execs = %d want 2 after WorktreeChanged", loader.statusN.Load())
+	}
+	if miss.CacheHit || miss.ChangeSignal != repochange.SourceMutation {
+		t.Fatalf("miss = %+v, want cache miss with SourceMutation", miss)
+	}
+}
