@@ -11,7 +11,8 @@ if [[ -n "${unformatted}" ]]; then
   status=1
 fi
 python3 scripts/rewrite-fail-messages.py --check || status=1
-(cd scripts/testsleep && go test -timeout 0 ./... && go run . --root ../../lycaon) || status=1
+testsleep_timeout="$(python3 scripts/test-execution.py backstop --name test:fail-messages:check)s"
+(cd scripts/testsleep && go test -timeout "${testsleep_timeout}" ./... && go run . --root ../../lycaon) || status=1
 (cd scripts/commentlint && go run . --root ../.. --config .commentlint.json) || status=1
 if git grep -nE '^(<<<<<<<|>>>>>>>)( |$)' -- . >&2; then
   echo 'unresolved merge conflict markers' >&2
