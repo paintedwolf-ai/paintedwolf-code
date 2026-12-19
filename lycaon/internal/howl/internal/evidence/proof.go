@@ -110,7 +110,7 @@ func Recognize(p *admit.Plan, bindings map[string]any) Scope {
 	} else if len(root) != 1 {
 		return Scope{}
 	}
-	return conditions(p, bindings, tokens[where+1 : end], alias, cols)
+	return conditions(p, bindings, tokens[where+1:end], alias, cols)
 }
 
 // conditions reads a WHERE clause of column comparisons joined by AND,
