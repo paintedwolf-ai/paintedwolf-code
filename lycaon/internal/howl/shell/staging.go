@@ -31,15 +31,21 @@ func (s *workspaceStore) recordChanges(ctx context.Context) error {
 }
 
 // check authorizes one statement on a recording connection. The change
-// session reads the columns of each table the statement writes while the
-// statement steps, under this authorizer.
+// session reads the columns of each table the statement writes, and
+// evaluates column defaults after ALTER TABLE ADD COLUMN, while the
+// statement steps under this authorizer.
 func (s *workspaceStore) check(p *admit.Plan) sqlite.AuthorizerFn {
 	if s.staged == nil {
 		return p.Check
 	}
 	return func(code sqlite.AuthorizerActionCode, x, y, db, origin string) sqlite.AuthorizerReturnCode {
-		if origin == "" && p.Writes[admit.Object{DB: "main", Name: admit.Fold(y)}] {
-			if c, wx, wy, wdb := sqlite.SessionTableInfo("main", y); code == c && x == wx && y == wy && db == wdb {
+		if origin == "" && p.Persistent() {
+			if p.Writes[admit.Object{DB: "main", Name: admit.Fold(y)}] {
+				if c, wx, wy, wdb := sqlite.SessionTableInfo("main", y); code == c && x == wx && y == wy && db == wdb {
+					return sqlite.AuthorizerOK
+				}
+			}
+			if c, wx, wy, wdb := sqlite.SessionDefaults(); code == c && x == wx && y == wy && db == wdb {
 				return sqlite.AuthorizerOK
 			}
 		}

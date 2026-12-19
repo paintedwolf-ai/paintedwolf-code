@@ -324,7 +324,7 @@
  					val, ok, idx := r.c.parseTime(v, int(r.parseFmtIdx[i]))
 --- /dev/null
 +++ b/session.go
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,197 @@
 +package sqlite
 +
 +import (
@@ -393,6 +393,13 @@
 +// by Changeset.
 +func SessionTableInfo(schema, table string) (code AuthorizerActionCode, pragma, arg, database string) {
 +	return AuthPragma, "table_xinfo", table, schema
++}
++
++// SessionDefaults is the authorizer request a session makes when a table
++// gains columns and a later write expands earlier recorded changes with the
++// new column defaults.
++func SessionDefaults() (code AuthorizerActionCode, x, y, database string) {
++	return AuthSelect, "", "", ""
 +}
 +
 +func sessionFilterTrampoline(_ *libc.TLS, ctx, zTab uintptr) int32 {

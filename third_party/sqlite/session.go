@@ -68,6 +68,13 @@ func SessionTableInfo(schema, table string) (code AuthorizerActionCode, pragma, 
 	return AuthPragma, "table_xinfo", table, schema
 }
 
+// SessionDefaults is the authorizer request a session makes when a table
+// gains columns and a later write expands earlier recorded changes with the
+// new column defaults.
+func SessionDefaults() (code AuthorizerActionCode, x, y, database string) {
+	return AuthSelect, "", "", ""
+}
+
 func sessionFilterTrampoline(_ *libc.TLS, ctx, zTab uintptr) int32 {
 	sessionFilters.mu.RLock()
 	record := sessionFilters.m[ctx]
