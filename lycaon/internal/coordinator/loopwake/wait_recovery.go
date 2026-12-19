@@ -222,22 +222,14 @@ func recoverOwedWorkerWakes(ctx context.Context, loop *WaitSubscriptions, sessio
 	appendUnique(ob.PendingOverlayJobIDs)
 	appendUnique(ob.ActionableDependentJobIDs)
 	for _, jobID := range jobIDs {
-		var env anchor.Envelope
-		var owed bool
-		var owedErr error
-		if observe := loop.loopDeps().ObserveCompletion; observe != nil {
-			observation, err := observe(ctx, sessionID, jobID)
-			owed, owedErr = observation.Owed, err
-			env.WorkerAttempt = observation.Attempt
-		} else {
-			owed, owedErr = loop.completionOwed(ctx, sessionID, jobID)
+		observation, err := loop.observeCompletion(ctx, sessionID, jobID)
+		if err != nil {
+			return err
 		}
-		if owedErr != nil {
-			return owedErr
-		}
-		if !owed {
+		if !observation.Owed {
 			continue
 		}
+		env := anchor.Envelope{WorkerAttempt: observation.Attempt}
 		_ = loop.Nudges.NudgeAfterWorkerJobTerminal(
 			ctx,
 			sessionID,

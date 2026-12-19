@@ -409,6 +409,18 @@ func (l *Waits) rearmSleepAfterSkip(ctx context.Context, sessionID string) {
 	l.enterSleep(ctx, sessionID, arm)
 }
 
+// dropBrokenArm forgets the hold a wake broke once a turn starts.
+func (s *sessionSleeps) dropBrokenArm(sessionID string) {
+	value, ok := s.Load(sessionID)
+	if !ok {
+		return
+	}
+	st := value.(*sessionSleep)
+	st.mu.Lock()
+	st.brokenArm = sleepArm{}
+	st.mu.Unlock()
+}
+
 // continuedSleepArm returns the hold a re-arm continues: the armed sleep, or
 // the one a wake just broke. A re-arm keeps every typed hold field.
 func (l *Waits) continuedSleepArm(sessionID string) (sleepArm, bool) {

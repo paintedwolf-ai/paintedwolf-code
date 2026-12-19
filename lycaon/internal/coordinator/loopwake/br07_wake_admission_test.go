@@ -85,7 +85,7 @@ func TestBR07Rows29To43StaleCompletionReplay(t *testing.T) {
 		}
 		return ""
 	}
-	f.deps.CompletionOwed = completionOwed
+	f.deps.ObserveCompletion = observeOwed(completionOwed)
 	f.deps.QueueInform = func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {
 		bus.Emit(ctx, sessionID, inform, env)
 	}
@@ -197,11 +197,11 @@ func TestBR07Decision003OwedCompletionWithNoParkedWaitStagesKick(t *testing.T) {
 	anchor.SetDefaultRegistry(reg)
 	bus.SetRegistry(reg)
 
-	f.deps.CompletionOwed = func(_ context.Context, _ string, jobID string) (bool, error) {
+	f.deps.ObserveCompletion = observeOwed(func(_ context.Context, _ string, jobID string) (bool, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		return owed[jobID], nil
-	}
+	})
 	f.deps.QueueInform = func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {
 		bus.Emit(ctx, sessionID, inform, env)
 	}
@@ -229,8 +229,8 @@ func TestBR07Decision003OwedCompletionWithNoParkedWaitStagesKick(t *testing.T) {
 
 	skip := func(id, subject string) bool {
 		if anchor.SameInform(id, anchor.WorkerTaskFinished) && subject != "" {
-			owed, err := f.deps.CompletionOwed(t.Context(), "session", subject)
-			return err == nil && !owed
+			observation, err := f.deps.ObserveCompletion(t.Context(), "session", subject)
+			return err == nil && !observation.Owed
 		}
 		return false
 	}
@@ -260,11 +260,11 @@ func TestBR07Decision003SettledBetweenValidWakeAndKickStaging(t *testing.T) {
 	bus.SetRegistry(reg)
 
 	f.deps.WorkerName = func(_ context.Context, _ string) string { return "app-builder" }
-	f.deps.CompletionOwed = func(_ context.Context, _ string, jobID string) (bool, error) {
+	f.deps.ObserveCompletion = observeOwed(func(_ context.Context, _ string, jobID string) (bool, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		return owed[jobID], nil
-	}
+	})
 	f.deps.QueueInform = func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {
 		bus.Emit(ctx, sessionID, inform, env)
 	}
@@ -309,8 +309,8 @@ func TestBR07Decision003SettledBetweenValidWakeAndKickStaging(t *testing.T) {
 
 	skip := func(id, subject string) bool {
 		if anchor.SameInform(id, anchor.WorkerTaskFinished) && subject != "" {
-			owed, err := f.deps.CompletionOwed(t.Context(), "session", subject)
-			return err == nil && !owed
+			observation, err := f.deps.ObserveCompletion(t.Context(), "session", subject)
+			return err == nil && !observation.Owed
 		}
 		return false
 	}
@@ -386,7 +386,7 @@ func newBR07PropertyHarness(t *testing.T, reg *anchor.Registry, cov *br07Propert
 		}
 		return ""
 	}
-	h.f.deps.CompletionOwed = h.completionOwed
+	h.f.deps.ObserveCompletion = observeOwed(h.completionOwed)
 	h.f.deps.QueueInform = func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope) {
 		h.bus.Emit(ctx, sessionID, inform, env)
 	}
@@ -620,14 +620,14 @@ func TestBR07WakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision(t *te
 	}
 
 	f.deps.WorkerName = func(_ context.Context, _ string) string { return job.worker }
-	f.deps.CompletionOwed = func(_ context.Context, _ string, _ string) (bool, error) {
+	f.deps.ObserveCompletion = observeOwed(func(_ context.Context, _ string, _ string) (bool, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if readErr != nil {
 			return true, readErr
 		}
 		return job.owed(), nil
-	}
+	})
 	f.deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
 		mu.Lock()
 		deliveries = append(deliveries, delivery)

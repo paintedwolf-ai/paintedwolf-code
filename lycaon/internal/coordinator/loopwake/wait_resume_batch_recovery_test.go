@@ -170,12 +170,12 @@ func TestAllWorkersIdleBatchResumeRealPolicyRecoveryControls(t *testing.T) {
 		var getMsgFaultInjected atomic.Bool
 		var settledCheckedAfterFault atomic.Bool
 		recoveredCh := make(chan struct{})
-		bf.deps.CompletionOwed = func(_ context.Context, _ string, jobID string) (bool, error) {
+		bf.deps.ObserveCompletion = observeOwed(func(_ context.Context, _ string, jobID string) (bool, error) {
 			if jobID == "job-b" && inRecovery.Load() && owedFaultInjected.CompareAndSwap(false, true) {
 				return false, errors.New("transient completion read failure")
 			}
 			return true, nil
-		}
+		})
 		bf.deps.HostWakeActionable = BuildHostWakeActionable(HostWakeActionableDeps{
 			GetMessages: func(context.Context, string) ([]api.Message, error) {
 				if inRecovery.Load() && getMsgFaultInjected.CompareAndSwap(false, true) {
@@ -271,9 +271,9 @@ func checkPostTurnDrain(t *testing.T, settledHistory []api.Message) {
 			bf.deps.ParentWorkerReading = func(_ context.Context, sess *api.Session) (workeroutcomes.ParentReading, error) {
 				return workeroutcomes.ParentReading{Known: true, CoordinatorSessionID: sess.ID, PendingDeliveryJobs: []string{"job-b"}}, nil
 			}
-			bf.deps.CompletionOwed = func(_ context.Context, sessionID, jobID string) (bool, error) {
+			bf.deps.ObserveCompletion = observeOwed(func(_ context.Context, sessionID, jobID string) (bool, error) {
 				return sessionID == "session" && jobID == "job-b", nil
-			}
+			})
 			bf.deps.RunPrompt = func(ctx context.Context, in HostWakeActionableInput) (*promptresult.Result, error) {
 				bf.prompts.Add(1)
 				if !in.PostTurnDrain || in.CompletingJobID != "job-b" {

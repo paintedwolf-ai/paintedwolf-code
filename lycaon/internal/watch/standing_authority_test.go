@@ -212,3 +212,22 @@ func TestStandingRevokedDuringCaptureAndWake(t *testing.T) {
 		t.Fatalf("checked=%v admitted=%v outcome=%v", checked, admitted, view.Outcome)
 	}
 }
+
+// A standing watch records only the authority losses it has a state for; any
+// other reason leaves the watch untouched.
+func TestStandingSuspensionRefusesReasonsItCannotRecord(t *testing.T) {
+	h := newWW07StandingHarness(t, time.Date(2026, 11, 24, 14, 0, 0, 0, time.UTC))
+	ctx := t.Context()
+	sw, err := h.engine.Create(ctx, h.ownerID, StandingWatchInput{ProjectID: h.projectID, Name: "Review", Prompt: "Check", Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 30}}})
+	testutil.FailErr(t, "create", err)
+	for _, reason := range []AuthorityReason{AuthorityReasonJobMismatch, AuthorityReasonSessionUnavailable, ""} {
+		if err := suspendStanding(ctx, h.engine, sw, reason); err == nil {
+			t.Fatalf("suspension for %q succeeded", reason)
+		}
+	}
+	got, err := h.engine.Get(ctx, h.projectID, sw.WatchID)
+	testutil.FailErr(t, "read back", err)
+	if got.State != sw.State || got.StateReason != sw.StateReason || got.Revision != sw.Revision || len(h.notices) != 0 {
+		t.Fatalf("refused suspension changed the watch: %+v notices=%+v", got, h.notices)
+	}
+}

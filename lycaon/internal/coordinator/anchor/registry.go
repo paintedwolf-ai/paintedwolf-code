@@ -228,19 +228,8 @@ func (r *Registry) parseBindingDoc(doc bindingDoc) (*Binding, error) {
 	if b.Tier == "" {
 		b.Tier = "builtin"
 	}
-	parts, err := kick.ParsePartLayout(doc.Parts)
-	if err != nil {
+	if err := b.setLayout(doc.Parts); err != nil {
 		return nil, err
-	}
-	if parts != kick.PartsInstruction && (!b.IsInform() || b.HintCode != "") {
-		return nil, fmt.Errorf("parts requires a template inform")
-	}
-	b.Parts = parts
-	if b.IsInform() && b.Render == "" {
-		return nil, fmt.Errorf("inform Binding requires render")
-	}
-	if !b.IsInform() && b.HintCode != "" {
-		return nil, fmt.Errorf("hint_code requires effect: inform")
 	}
 	if r.loader != nil && b.When != "" {
 		if err := r.loader.ValidateCondition(b.When); err != nil {

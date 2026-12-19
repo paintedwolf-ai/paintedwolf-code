@@ -59,12 +59,11 @@ type LoopWakeSignalDeps struct {
 	// WorkerName names the worker whose round a job runs, which is how
 	// waits address workers.
 	WorkerName func(ctx context.Context, jobID string) string
-	// CompletionOwed reports whether completingJobID still owes the coordinator
-	// a wake or kick at the moment the decision is made. A non-nil error means
-	// live state could not be read authoritatively; the wake must be preserved
-	// for retry rather than discarded. Nil defaults to owed.
-	CompletionOwed    func(ctx context.Context, sessionID, jobID string) (bool, error)
-	ObserveCompletion func(context.Context, string, string) (workeroutcomes.CompletionObservation, error)
+	// ObserveCompletion is the one reader of whether a job still owes the
+	// coordinator a wake, and of the attempt that owes it, for both live
+	// admission and restart recovery. An error means live state could not be
+	// read; the wake is kept for retry. Nil defaults to owed.
+	ObserveCompletion func(ctx context.Context, sessionID, jobID string) (workeroutcomes.CompletionObservation, error)
 	ScanCycleOpen     func(ctx context.Context, sessionID string) bool
 	// OnReadRecoveryExhausted is called when bounded infrastructure recovery for
 	// an unknown worker-state read exhausts its retry budget.
