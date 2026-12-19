@@ -73,7 +73,7 @@ func loadConfinementDeclaredOperations(t *testing.T) map[string]generatedOperati
 
 func TestConfinementDeclaredOperationsMapRefusalToTyped503(t *testing.T) {
 	declared := loadConfinementDeclaredOperations(t)
-	srv := NewServer(requiredTestDeps(t, Dependencies{}), nil, TestAPIToken)
+	srv := NewServer(requiredTestDeps(t, Dependencies{Core: CoreDependencies{UserNotices: testUserNotices(t)}}), nil, TestAPIToken)
 
 	rawSentinel := "raw-kernel-errno-must-not-appear-on-wire"
 	baseCause := fmt.Errorf("confined subprocess launch: %w: %w", confine.ErrNotConfined, &linuxsandbox.Unavailability{
