@@ -57,7 +57,9 @@ type WazeroRuntime struct {
 	backend             BackendKind
 	rt                  wazero.Runtime
 	wasmBytes           []byte
+	unmeteredOnce       sync.Once
 	compiled            wazero.CompiledModule
+	compiledErr         error
 	meteredOnce         sync.Once
 	compiledMetered     wazero.CompiledModule
 	compiledMeteredErr  error
@@ -72,8 +74,10 @@ type WazeroRuntime struct {
 	memLimitPgs         uint32
 }
 
-// NewWazeroRuntime compiles cfg.WasmBytes once, audits its actual Wasm imports,
-// and prepares the reusable immutable runtime.
+// NewWazeroRuntime validates cfg.WasmBytes, audits its actual Wasm imports,
+// and prepares the reusable immutable runtime. Native compilation of the
+// unmetered or fuel-metered variant is deferred until first execution of that
+// mode so metered callers never pay memory or compile time for an unused copy.
 func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, error) {
 	if len(cfg.WasmBytes) == 0 {
 		return nil, errors.New("wazero runtime requires non-empty WasmBytes")
@@ -83,29 +87,12 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 	if err != nil {
 		return nil, err
 	}
-	rtCfg := wazero.NewRuntimeConfigCompiler()
-	if backend == BackendWazeroInterpreter {
-		rtCfg = wazero.NewRuntimeConfigInterpreter()
-	}
-	rtCfg = rtCfg.WithCloseOnContextDone(true)
 	// The memory limit is enforced by memoryLimitAllocator, not the runtime's
 	// page cap: a capped grow fails before any host code can record the stop.
 	if cfg.DefaultMemoryLimitPages > 0 {
 		if err := checkStaticMemoryLimit(cfg.WasmBytes, cfg.DefaultMemoryLimitPages); err != nil {
 			return nil, err
 		}
-	}
-	rt := wazero.NewRuntimeWithConfig(ctx, rtCfg)
-	wasiCtx := experimental.WithFunctionListenerFactory(ctx, newProcExitListenerFactory())
-	if _, err := wasi_snapshot_preview1.Instantiate(wasiCtx, rt); err != nil {
-		_ = rt.Close(ctx)
-		return nil, fmt.Errorf("instantiate wasi_snapshot_preview1: %w", err)
-	}
-
-	compiled, err := rt.CompileModule(ctx, cfg.WasmBytes)
-	if err != nil {
-		_ = rt.Close(ctx)
-		return nil, fmt.Errorf("compile wasm module: %w", err)
 	}
 
 	policy := cfg.ImportPolicy
@@ -115,10 +102,24 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 	if len(policy) == 0 {
 		policy = DefaultWASIImportPolicy()
 	}
-	audit := AuditCompiledModule(compiled, policy)
+	audit, err := auditWasmBytes(ctx, cfg.WasmBytes, policy)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.EnforceImportAudit && !audit.Passed {
-		_ = rt.Close(ctx)
 		return nil, fmt.Errorf("wasm import audit failed: %d denied, %d undeclared", len(audit.Denied), len(audit.Undeclared))
+	}
+
+	rtCfg := wazero.NewRuntimeConfigCompiler()
+	if backend == BackendWazeroInterpreter {
+		rtCfg = wazero.NewRuntimeConfigInterpreter()
+	}
+	rtCfg = rtCfg.WithCloseOnContextDone(true)
+	rt := wazero.NewRuntimeWithConfig(ctx, rtCfg)
+	wasiCtx := experimental.WithFunctionListenerFactory(ctx, newProcExitListenerFactory())
+	if _, err := wasi_snapshot_preview1.Instantiate(wasiCtx, rt); err != nil {
+		_ = rt.Close(ctx)
+		return nil, fmt.Errorf("instantiate wasi_snapshot_preview1: %w", err)
 	}
 
 	clk := cfg.Clock
@@ -147,7 +148,6 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 		backend:             backend,
 		rt:                  rt,
 		wasmBytes:           append([]byte(nil), cfg.WasmBytes...),
-		compiled:            compiled,
 		manifest:            cfg.Manifest,
 		imageDir:            cfg.ImageDir,
 		scratchRoot:         cfg.ScratchRoot,
@@ -158,6 +158,23 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 		entropy:             ent,
 		memLimitPgs:         cfg.DefaultMemoryLimitPages,
 	}, nil
+}
+
+func auditWasmBytes(ctx context.Context, wasmBytes []byte, policy []WasmImportSpec) (*ImportAuditReport, error) {
+	auditRT := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigInterpreter())
+	defer func() { _ = auditRT.Close(context.WithoutCancel(ctx)) }()
+	compiled, err := auditRT.CompileModule(ctx, wasmBytes)
+	if err != nil {
+		return nil, fmt.Errorf("compile wasm module: %w", err)
+	}
+	return AuditCompiledModule(compiled, policy), nil
+}
+
+func (r *WazeroRuntime) unmeteredModule(ctx context.Context) (wazero.CompiledModule, error) {
+	r.unmeteredOnce.Do(func() {
+		r.compiled, r.compiledErr = r.rt.CompileModule(context.WithoutCancel(ctx), r.wasmBytes)
+	})
+	return r.compiled, r.compiledErr
 }
 
 func (r *WazeroRuntime) meteredModule(ctx context.Context) (wazero.CompiledModule, error) {
@@ -306,7 +323,11 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 			}
 		}
 	} else {
-		mod, runErr = r.rt.InstantiateModule(execCtx, r.compiled, modCfg)
+		targetMod, uErr := r.unmeteredModule(execCtx)
+		if uErr != nil {
+			return nil, fmt.Errorf("compile wasm module: %w", uErr)
+		}
+		mod, runErr = r.rt.InstantiateModule(execCtx, targetMod, modCfg)
 	}
 
 	var unclosedWriteDescs int64
