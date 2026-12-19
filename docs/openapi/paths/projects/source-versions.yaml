@@ -142,11 +142,11 @@ paths:
                 $ref: ../../components/schemas/common.yaml#/components/schemas/Error
         default:
           description: Error
-        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
           content:
             application/json:
               schema:
                 $ref: ../../components/schemas/common.yaml#/components/schemas/Error
+        '503': {$ref: ../../components/responses.yaml#/components/responses/ServiceUnavailable}
         '401':
           $ref: ../../components/responses.yaml#/components/responses/Unauthorized
         '415':
