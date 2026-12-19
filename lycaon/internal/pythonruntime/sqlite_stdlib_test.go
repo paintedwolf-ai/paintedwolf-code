@@ -96,3 +96,62 @@ func TestSQLiteVerifiedStdlib(t *testing.T) {
 		}
 	}
 }
+
+func TestExtensionDirectoryEmptyReadOnly(t *testing.T) {
+	dir := extensionDirectory()
+	st, e := dir.Stat(".")
+	if e != 0 || !st.Mode.IsDir() {
+		t.Fatalf("stat root: st=%+v errno=%v", st, e)
+	}
+	lst, e := dir.Lstat(".")
+	if e != 0 || lst != st {
+		t.Fatalf("lstat root: lst=%+v errno=%v", lst, e)
+	}
+	if _, e := dir.Stat("missing"); e != w.ENOENT {
+		t.Fatalf("stat missing: errno=%v", e)
+	}
+	if _, e := dir.OpenFile("missing", 0, 0); e != w.ENOENT {
+		t.Fatalf("open missing: errno=%v", e)
+	}
+	if _, e := dir.OpenFile("probe", w.O_WRONLY|w.O_CREAT, 0o600); e != w.EROFS {
+		t.Fatalf("open writable: errno=%v", e)
+	}
+	if e := dir.Mkdir("sub", 0o700); e != w.EROFS {
+		t.Fatalf("mkdir: errno=%v", e)
+	}
+	if e := dir.Unlink("a"); e != w.EROFS {
+		t.Fatalf("unlink: errno=%v", e)
+	}
+	if e := dir.Rmdir("a"); e != w.EROFS {
+		t.Fatalf("rmdir: errno=%v", e)
+	}
+	if e := dir.Rename("a", "b"); e != w.EROFS {
+		t.Fatalf("rename: errno=%v", e)
+	}
+	f, e := dir.OpenFile(".", 0, 0)
+	if e != 0 {
+		t.Fatalf("open root: errno=%v", e)
+	}
+	defer func() { _ = f.Close() }()
+	if isDir, e := f.IsDir(); e != 0 || !isDir {
+		t.Fatalf("isDir=%v errno=%v", isDir, e)
+	}
+	if _, e := f.Dev(); e != 0 {
+		t.Fatalf("dev errno=%v", e)
+	}
+	if _, e := f.Ino(); e != 0 {
+		t.Fatalf("ino errno=%v", e)
+	}
+	if fst, e := f.Stat(); e != 0 || fst != st {
+		t.Fatalf("file stat: %+v errno=%v", fst, e)
+	}
+	if entries, e := f.Readdir(16); e != 0 || len(entries) != 0 {
+		t.Fatalf("readdir: entries=%v errno=%v", entries, e)
+	}
+	if pos, e := f.Seek(0, io.SeekStart); e != 0 || pos != 0 {
+		t.Fatalf("seek start: pos=%d errno=%v", pos, e)
+	}
+	if _, e := f.Seek(1, io.SeekStart); e != w.EINVAL {
+		t.Fatalf("seek invalid: errno=%v", e)
+	}
+}
