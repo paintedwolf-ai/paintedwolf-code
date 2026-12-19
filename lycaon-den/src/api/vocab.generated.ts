@@ -30,6 +30,7 @@ import type {
   ApprovalRuleScope,
   ApprovalSecretDestinationKind,
   ApprovalSecretOriginKind,
+  ApprovalSecretSurface,
   ApprovalSubjectKind,
   ApprovalTargetKind,
   ArtifactChangeOp,
@@ -907,6 +908,18 @@ export const APPROVAL_SECRET_ORIGIN_KIND = {
   FILE: "file",
   FIELD: "field",
 } as const satisfies Record<string, ApprovalSecretOriginKind>;
+
+export const APPROVAL_SECRET_SURFACE = {
+  WEB_SEARCH: "web_search",
+  FETCH_URL: "fetch_url",
+  HTTP_REQUEST: "http_request",
+  MCP: "mcp",
+  MODEL_REQUEST: "model_request",
+  VISUAL_PERCEPTION: "visual_perception",
+  COMMAND: "command",
+  TERMINAL: "terminal",
+  FILE: "file",
+} as const satisfies Record<string, ApprovalSecretSurface>;
 
 export const APPROVAL_SUBJECT_KIND = {
   ACTION: "action",

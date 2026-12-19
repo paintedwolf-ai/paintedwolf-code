@@ -35045,6 +35045,20 @@ components:
         preview_note:
           type: string
           description: Explains binary, oversized, or metadata-only previews.
+    ApprovalSecretSurface:
+      type: string
+      enum:
+        - web_search
+        - fetch_url
+        - http_request
+        - mcp
+        - model_request
+        - visual_perception
+        - command
+        - terminal
+        - file
+      description: |
+        Host-mediated outbound seam that raised the secret approval.
     ApprovalSecretDestinationKind:
       type: string
       enum:
@@ -35067,7 +35081,7 @@ components:
         label:
           type: string
         surface:
-          type: string
+          $ref: '#/components/schemas/ApprovalSecretSurface'
         kind:
           $ref: '#/components/schemas/ApprovalSecretDestinationKind'
     ApprovalSecretOriginKind:
