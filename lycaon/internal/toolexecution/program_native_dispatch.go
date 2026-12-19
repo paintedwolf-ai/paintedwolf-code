@@ -184,6 +184,11 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if err := checkLiveProgramProgress(ctx, progressFacts, bound); err != nil {
 		return result, err
 	}
+	if tc.Effects.EvaluateNativeRules != nil {
+		if err := tc.Effects.EvaluateNativeRules(ctx, bound, arguments.values); err != nil {
+			return result, err
+		}
+	}
 	if reject := capabilityrequest.ValidateCapabilityContract(facts.Identity, facts.Contract, arguments.values); reject != nil {
 		return result, reject
 	}
@@ -267,6 +272,11 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 		defer nextArguments.close()
 		if err := validateNativeArguments(facts, disclosed, nextArguments.values, tc); err != nil {
 			return result, err
+		}
+		if tc.Effects.EvaluateNativeRules != nil {
+			if err := tc.Effects.EvaluateNativeRules(ctx, bound, nextArguments.values); err != nil {
+				return result, err
+			}
 		}
 		tc.Effects.CanonicalArgs = nextArguments.values
 		canonical, tc, boundaryApproved, err = e.applyPreInvokeBoundary(ctx, facts.Identity, surface.profile, nextArguments.values, tc)

@@ -1,0 +1,138 @@
+package toolpolicy
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/rules"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+type stubPosturesSource struct{}
+
+func (stubPosturesSource) RulesPaths(api.SessionPosture) ([]string, error) { return nil, nil }
+
+func TestEvaluateNativeOperationEnforcesProjectRulesByTypedIdentity(t *testing.T) {
+	t.Parallel()
+	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
+	testutil.FailErr(t, "build conditions registry", err)
+
+	projectDir := t.TempDir()
+	rulesDir := rules.ProjectRulesDir(projectDir)
+	testutil.FailErr(t, "create rules dir", os.MkdirAll(rulesDir, 0o755))
+	testutil.FailErr(t, "write project rule", os.WriteFile(filepath.Join(rulesDir, "rules.yaml"), []byte(`
+rules:
+  - when: tool_is_write
+    code: PROJECT_DENY_WRITE
+    message: native write denied
+`), 0o644))
+
+	overlay := rules.NewProjectRulesOverlay(reg)
+	ruleEngine, err := rules.NewPostureRuleEngine(stubPosturesSource{}, map[string]*rules.RulesConfig{"noop": {}}, reg)
+	testutil.FailErr(t, "build posture rule engine", err)
+	ruleEngine.Overlay = overlay
+	trusted := true
+	ruleEngine.ProjectSettingsApply = func(context.Context, string) bool { return trusted }
+
+	eng := NewEngine(EngineDeps{
+		Rules: ruleEngine,
+		OverlayRootPaths: func(context.Context, *api.Session) []string {
+			return []string{projectDir}
+		},
+	})
+	nativeEval, ok := eng.(NativeOperationRuleEvaluator)
+	if !ok {
+		t.Fatal("engine does not implement NativeOperationRuleEvaluator")
+	}
+
+	sess := &api.Session{
+		ID:            "sess-1",
+		ProjectID:     "proj-1",
+		Posture:       api.SessionPostureBuild,
+		WorkspacePath: projectDir,
+		AgentType:     "implementer",
+	}
+	inv := toolcontract.OperationInvocation{
+		Kind:          toolcontract.ProgramChildInvocation,
+		Identity:      toolcontract.ExecutionIdentity{ProgramID: "prog", NodeID: "node", ExecutionID: "exec"},
+		ActorID:       "actor",
+		SessionID:     sess.ID,
+		Scope:         toolcontract.OperationScope{Kind: toolcontract.SessionOperationScope},
+		SourceUnitID:  "src",
+		Span:          toolcontract.SourceSpan{StartByte: 0, EndByte: 1, Line: 1, Column: 1},
+		CatalogDigest: toolcontract.LanguageCatalogDigest(),
+	}
+
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	testutil.FailErr(t, "load language catalog", err)
+	mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	testutil.FailErr(t, "build mutation effect", err)
+
+	deniedCount := 0
+	allowedCount := 0
+	for _, spec := range catalog.Commands {
+		def, err := toolcontract.CatalogCommandOperation(spec, catalog.Language.Limits)
+		testutil.FailErr(t, "compile catalog command "+spec.Name, err)
+		for _, eff := range spec.Effects {
+			if _, reqErr := eff.CommandEffects(nil); reqErr != nil {
+				continue
+			}
+			bound, err := toolcontract.BindOperation(def, inv, spec.Name, eff.Mode, nil)
+			if err != nil {
+				continue
+			}
+			err = nativeEval.EvaluateNativeOperation(t.Context(), sess, bound, map[string]any{"path": "out.txt"})
+			if bound.Effects().Allows(mutation) {
+				deniedCount++
+				refusal, ok := guidance.RefusalFromError(err)
+				if !ok || refusal.Code() != "PROJECT_DENY_WRITE" {
+					t.Fatalf("mutating native op %s/%s: got err=%v, want PROJECT_DENY_WRITE refusal", spec.Name, eff.Mode, err)
+				}
+				if tr := toolrejection.AsToolReject(err); tr == nil || tr.Code != "PROJECT_DENY_WRITE" {
+					t.Fatalf("mutating native op %s/%s: missing ToolReject cause: %v", spec.Name, eff.Mode, err)
+				}
+			} else {
+				allowedCount++
+				if err != nil {
+					t.Fatalf("non-mutating native op %s/%s: unexpected err=%v", spec.Name, eff.Mode, err)
+				}
+			}
+		}
+	}
+	if deniedCount == 0 || allowedCount == 0 {
+		t.Fatalf("insufficient class coverage: denied=%d allowed=%d", deniedCount, allowedCount)
+	}
+
+	// Redirect publication (>) is denied when trusted, and allowed when project settings do not apply.
+	writeContract, ok := toolcontract.Lookup("write")
+	if !ok {
+		t.Fatal("missing write contract")
+	}
+	writeDef, err := toolcontract.ToolOperation("write", json.RawMessage(`{"type":"object"}`), writeContract)
+	testutil.FailErr(t, "build write def", err)
+	redirectBound, err := toolcontract.BindPublication(writeDef, inv, toolcontract.RedirectPublication, ">")
+	testutil.FailErr(t, "bind redirect", err)
+	if err := nativeEval.EvaluateNativeOperation(t.Context(), sess, redirectBound, map[string]any{"path": "out.txt"}); err == nil {
+		t.Fatal("expected redirect publication to be denied when project settings apply")
+	}
+	trusted = false
+	if err := nativeEval.EvaluateNativeOperation(t.Context(), sess, redirectBound, map[string]any{"path": "out.txt"}); err != nil {
+		t.Fatalf("expected redirect publication allowed when project settings do not apply, got %v", err)
+	}
+
+	// Overlay remediation write still bypasses ErrFormatInvalid for .paintedwolf/format.yaml.
+	trusted = true
+	testutil.FailErr(t, "write invalid format", os.WriteFile(filepath.Join(projectDir, settingsoverlay.Rel(settingsoverlay.FormatFileName)), []byte("overlay_format: 999999\n"), 0o644))
+	if err := nativeEval.EvaluateNativeOperation(t.Context(), sess, redirectBound, map[string]any{"path": settingsoverlay.Rel(settingsoverlay.FormatFileName)}); err != nil {
+		t.Fatalf("expected overlay remediation write allowed on ErrFormatInvalid, got %v", err)
+	}
+}
