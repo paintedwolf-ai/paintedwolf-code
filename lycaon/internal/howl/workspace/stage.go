@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/fileclone"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"modernc.org/sqlite"
@@ -182,13 +182,19 @@ func copyImage(src, dst string) error {
 		return ErrUnavailable
 	}
 	defer func() { _ = in.Close() }()
-	// #nosec G304 -- dst is a fresh name in the private staged directory.
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	_, err = fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.PathLocation(dst),
+		Source:   in,
+		Mode:     0o600,
+		DirMode:  0o700,
+		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
+			if _, err := target.Lstat(); !errors.Is(err, os.ErrNotExist) {
+				return ErrUnavailable
+			}
+			return nil
+		},
+	})
 	if err != nil {
-		return ErrUnavailable
-	}
-	_, err = io.Copy(out, in)
-	if err = errors.Join(err, out.Close()); err != nil {
 		return ErrUnavailable
 	}
 	return nil

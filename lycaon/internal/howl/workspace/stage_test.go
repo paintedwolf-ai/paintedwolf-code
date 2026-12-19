@@ -269,7 +269,7 @@ var stagedWrites = map[sqlite.AuthorizerActionCode][]string{
 // recorded change set reproduces the staged rows on the base without
 // touching a host-owned table.
 func TestStagedWritesMatchTheCommandAndLeaveTheCommittedImage(t *testing.T) {
-	for _, code := range admit.WriteActions {
+	for _, code := range admit.WriteActions() {
 		statements := stagedWrites[code]
 		if len(statements) == 0 {
 			t.Fatalf("authorizer write action %d has no staged statement", code)
@@ -436,6 +436,66 @@ func TestKeylessTableChangesAreRecorded(t *testing.T) {
 	}))
 	if got := dump(t, path, true); got != staged {
 		t.Fatalf("keyless rows not reproduced\npublished:\n%s\nstaged:\n%s", got, staged)
+	}
+}
+
+// Adding a column after a table already has recorded changes in the same
+// staged session and then writing again records both the schema change and
+// the row changes cleanly.
+func TestStagedAlterTableAddColumnThenWrite(t *testing.T) {
+	fx := newStageFixture(t)
+	fx.command(stageSeed)
+	base, err := os.ReadFile(fx.committed)
+	testutil.FailErr(t, "read base", err)
+	before := sha256.Sum256(base)
+	st := fx.stage(t.Context())
+	r := fx.connect(t.Context(), st)
+	mustRun(t, r, "INSERT INTO notes(k,v) VALUES(3,'c')")
+	mustRun(t, r, "ALTER TABLE notes ADD COLUMN w TEXT DEFAULT 'd'")
+	mustRun(t, r, "INSERT INTO notes(k,v,w) VALUES(4,'e','f')")
+	mustRun(t, r, "UPDATE notes SET w='u' WHERE k=1")
+	closeReader(t, r)
+	staged := dump(t, st.path, true)
+	changes, err := st.Changes()
+	testutil.FailErr(t, "changes", err)
+	testutil.FailErr(t, "discard", st.Close())
+	if digestFile(t, fx.committed) != before {
+		t.Fatal("staging changed the committed image")
+	}
+	if !changes.SchemaChanged || len(changes.Changeset) == 0 {
+		t.Fatalf("alter+write changes missing: %+v", changes)
+	}
+	path := filepath.Join(t.TempDir(), "published.sqlite")
+	testutil.FailErr(t, "write base", os.WriteFile(path, base, 0o600))
+	db, err := sql.Open("sqlite", path)
+	testutil.FailErr(t, "open", err)
+	defer db.Close()
+	c, err := db.Conn(t.Context())
+	testutil.FailErr(t, "conn", err)
+	defer c.Close()
+	_, err = c.ExecContext(t.Context(), "ALTER TABLE notes ADD COLUMN w TEXT DEFAULT 'd'")
+	testutil.FailErr(t, "alter", err)
+	testutil.FailErr(t, "apply", c.Raw(func(raw any) error {
+		return raw.(interface{ ApplyChangeset([]byte) error }).ApplyChangeset(changes.Changeset)
+	}))
+	if got := dump(t, path, true); got != staged {
+		t.Fatalf("alter+write rows not reproduced\npublished:\n%s\nstaged:\n%s", got, staged)
+	}
+}
+
+func TestCopyImageRefusesOverwrite(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.sqlite")
+	dst := filepath.Join(dir, "dst.sqlite")
+	testutil.FailErr(t, "write src", os.WriteFile(src, []byte("source"), 0o600))
+	testutil.FailErr(t, "copy fresh", copyImage(src, dst))
+	got, err := os.ReadFile(dst)
+	testutil.FailErr(t, "read dst", err)
+	if string(got) != "source" {
+		t.Fatalf("copied %q, want %q", got, "source")
+	}
+	if err := copyImage(src, dst); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("overwrite returned %v, want %v", err, ErrUnavailable)
 	}
 }
 
