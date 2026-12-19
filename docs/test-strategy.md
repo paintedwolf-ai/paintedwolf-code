@@ -277,15 +277,10 @@ Local verification shares one queue across checkouts and agents
   status; missing evidence or an interruption is unverified, never passed
   ([receipts](dev-tasks.md#receipts-retention-and-background-jobs)).
 - **Offline, and no time limits on correctness.** No network route is declared,
-  so a stage that dials is denied. Each run has one limit, which only ends a
-  hang. Each Go test binary's `-test.timeout` is what is left of it, ending
-  shortly before the watchdog. A wait bounded by `testutil.WaitDeadline` fails
-  with its own report, and pending waits print, just before Go's timeout
-  stacks. The watchdog then stops whatever outlives that, after the same wait
-  report. Go tool tests outside the digest runner take their lane's limit as
-  their `-timeout`.
-  Advisories describe the queue; they never kill work
-  ([health and queue advisories](dev-tasks.md#health-and-queue-advisories)).
+  so dialing is denied. Each run has one hang limit: Go test binaries share the
+  remaining `-test.timeout`, `testutil.WaitDeadline` reports before Go's stacks,
+  and the watchdog stops leftovers. Advisories describe the queue; they never
+  kill work ([health and queue advisories](dev-tasks.md#health-and-queue-advisories)).
 
 ## Hosted admission and qualification
 
