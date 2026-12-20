@@ -18,6 +18,7 @@ from verification_plan import catalog, digest_command, expand, flag_tags, resolv
 from verification_resources import (Reservation, blocked_reason, bounded_environment, capacity, demand, entries,
                                     go_stage_environment, order_of, profile)
 from verification_health import identity
+from verification_lifecycle.package_workers import allocate
 from verification_lifecycle.terminal import TerminalSettlement
 from verification_lifecycle.completion import Publisher
 from verification_cache import Maintenance
@@ -322,7 +323,8 @@ class Executor:
                 and any(c not in self.finished for c in consumers)
                 and bool(active_members(self.queue, consumers)))
 
-    def run_command(self, command, log, consumers, env=None, cwd=None, errors=None, reservation=None):
+    def run_command(self, command, log, consumers, env=None, cwd=None, errors=None, reservation=None,
+                    go_stage=None):
         with contextlib.ExitStack() as files:
             if reservation is None:
                 reservation = files.enter_context(Reservation(
@@ -334,7 +336,12 @@ class Executor:
                 if errors:
                     errors.touch()
                 return 130
-            env = bounded_environment(env or os.environ, reservation.entry["workers"])
+            workers = reservation.entry["workers"]
+            if go_stage is not None:
+                packages, durations, race = go_stage
+                env = allocate(env, workers, packages, durations, race)
+                env = go_stage_environment(env, workers, packages, race)
+            env = bounded_environment(env or os.environ, workers)
             env["PW_TEST_RESOURCE_FD"] = str(reservation.file.fileno())
             descriptors = (*self.custody, reservation.file.fileno())
             if os.name != "nt":
@@ -527,12 +534,6 @@ class Executor:
                 "shared_locks": spec.get("shared_locks", []), "estimate": estimate(self.history, stage["name"]),
                 "workers": demand(spec, self.plan["batch"]["workers"]), "order": order_of(request)}
 
-    def ordered_packages(self, stage, packages):
-        """Longest packages start first, so the package that finishes last is not also the longest. This host's
-        own history takes precedence over the hosted plan's measurements."""
-        durations = {**self.measured, **package_durations(self.queue, stage_key(stage))}
-        return sorted(packages, key=lambda p: (-durations.get(p, float("inf")), p))
-
     def start_stage(self, peers, stage_id, pool, active_reservations=None):
         _, first, _, _ = peers[0]
         key = stage_key(first)
@@ -542,8 +543,15 @@ class Executor:
         result_path = self.directory / (stage_id + ".json")
         raw = self.directory / (stage_id + "-go.json")
         events = self.directory / (stage_id + "-events.jsonl")
-        command = task_command(first) if first["kind"] == "task" else digest_command(
-            first, self.ordered_packages(first, packages))
+        go_stage = None
+        if first["kind"] == "go":
+            # This host's history takes precedence over hosted measurements.
+            durations = {**self.measured, **package_durations(self.queue, key)}
+            race = "--race" in first["options"] or any(flag.partition("=")[0] == "-race" for flag in first["flags"])
+            go_stage = packages, durations, race
+            command = digest_command(first, sorted(packages, key=lambda p: (-durations.get(p, 0), p)))
+        else:
+            command = task_command(first)
         spec = profile(first, self.catalog)
         env = {k: v for k, v in os.environ.items()
                if k not in {"PW_TEST_STAGE_RESULT", "PW_TEST_STAGE_RAW", "PW_TEST_STAGE_PROGRESS"}}
@@ -567,10 +575,8 @@ class Executor:
         if active_reservations is not None:
             active_reservations.add(reservation)
         try:
-            if first["kind"] == "go":
-                race = "--race" in first["options"] or any(flag.partition("=")[0] == "-race" for flag in first["flags"])
-                env = go_stage_environment(env, reservation.entry["workers"], packages, race)
-            future = pool.submit(self.run_command, command, log, consumers, env=env, reservation=reservation)
+            future = pool.submit(self.run_command, command, log, consumers, env=env, reservation=reservation,
+                                 go_stage=go_stage)
         except BaseException:
             if active_reservations is not None:
                 active_reservations.discard(reservation)

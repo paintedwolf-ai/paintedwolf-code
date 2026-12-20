@@ -1,6 +1,7 @@
 """Worker bounds for Go build actions and the test binaries they launch."""
 
 import heapq
+import random
 import unittest
 
 from verification_lifecycle.package_workers import allocate, package_workers
@@ -9,10 +10,12 @@ from verification_resources import bounded_environment, go_stage_environment
 
 class PackageWorkerTests(unittest.TestCase):
     def test_each_schedule_fits_the_grant_even_when_the_longest_package_builds_last(self):
+        rng = random.Random(0)
         for grant in range(1, 49):
-            for count in (1, 2, 3, 6, 13, 60):
+            for count in (1, 2, 3, 6, 13, 60, rng.randint(1, 100)):
                 packages = [str(i) for i in range(count)]
-                for history in ({}, {"0": 500}, {p: 2 for p in packages},
+                for history in ({}, {"0": 500}, {p: 2 for p in packages}, {p: 0 for p in packages},
+                                {p: rng.choice([0, 0.1, 5, 5, 9000]) for p in packages if rng.randrange(3)},
                                 {p: 500 if p == "0" else 1 for p in packages},
                                 {p: 300 if p in ("0", "1") else 1 for p in packages[:-1]}):
                     with self.subTest(grant=grant, count=count, history=history):

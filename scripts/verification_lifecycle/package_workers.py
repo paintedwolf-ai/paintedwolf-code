@@ -51,6 +51,8 @@ def allocate(environment, workers, packages, durations, race):
     if not race and "GOMAXPROCS" not in env and "GO_TEST_P" not in env:
         slots, width, overrides = package_workers(workers, packages, durations)
         if overrides:
+            previous = max(1, workers // len(packages))
+            env["GO_TEST_PARALLEL"] = str(min(previous, int(env.get("GO_TEST_PARALLEL", previous))))
             env.update(GO_TEST_P=str(slots), GOMAXPROCS=str(width),
                        PW_TEST_PACKAGE_WORKERS=json.dumps(overrides))
     return env
