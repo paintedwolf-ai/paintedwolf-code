@@ -22,7 +22,7 @@ func TestGetTranscriptPageProjectsWorkerSummaryAcrossSeparatedPagesAndRestart(t 
 	testutil.FailErr(t, "open initial db", err)
 	testdbseed.InsertProjectRoot(t, db1, testdbseed.DefaultProjectID, t.TempDir())
 	repos1 := store.NewSQL(db1)
-	svc1 := transcript.New(repos1.Sessions, repos1.Transcript, repos1.Turns, nil, nil)
+	svc1 := transcript.New(repos1.Sessions, repos1.Transcript, repos1.Turns, repos1.People, nil)
 
 	sess, err := repos1.Sessions.Create(ctx, api.CreateSessionRequest{
 		ProviderID: "fixture",
@@ -139,6 +139,6 @@ func TestGetTranscriptPageProjectsWorkerSummaryAcrossSeparatedPagesAndRestart(t 
 	testutil.FailErr(t, "reopen db after restart", err)
 	defer func() { _ = db2.Close() }()
 	repos2 := store.NewSQL(db2)
-	svc2 := transcript.New(repos2.Sessions, repos2.Transcript, repos2.Turns, nil, nil)
+	svc2 := transcript.New(repos2.Sessions, repos2.Transcript, repos2.Turns, repos2.People, nil)
 	checkPageOne("after-restart", db2, svc2, repos2.Transcript)
 }
