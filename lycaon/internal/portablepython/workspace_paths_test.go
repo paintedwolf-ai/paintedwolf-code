@@ -41,7 +41,7 @@ func TestWorkspaceBootstrapPathWrappersAndLookup(t *testing.T) {
 		resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
 			RawArgs: map[string]any{"code": code},
 			CallID:  "paths", Actor: "agent", View: "primary", Surface: "agent",
-			Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir, Writable: true}},
+			Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
 			Databases: func(context.Context, string) (Databases, error) {
 				return Databases{
 					Namespace: "db",
