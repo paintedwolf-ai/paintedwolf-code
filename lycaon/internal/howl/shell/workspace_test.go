@@ -67,7 +67,7 @@ func (h *testHost) Open(ctx context.Context, op string, ro bool) (*Lease, error)
 	valid := func(ctx context.Context, id string) error {
 		return h.Guard(ctx, []string{id}, func() error { return nil })
 	}
-	return &Lease{Acquire: func(ctx context.Context) (func(), error) { return func() {}, ctx.Err() }, Publish: func(ctx context.Context, n int64, commit func() error) error { return commit() }, New: !h.ready[id], Initialized: func(context.Context) error { h.ready[id] = true; return nil }, RootID: id, Path: filepath.Join(h.dir, id+" space.db"), ReadOnly: ro, Source: h, Records: h.records, Authorize: valid, Validate: func(ctx context.Context) error { return valid(ctx, id) }, Close: func() error { h.holds--; return nil }}, nil
+	return &Lease{Acquire: func(ctx context.Context) (func(), error) { return func() {}, ctx.Err() }, Publish: func(ctx context.Context, n int64, commit func() error) error { return commit() }, New: !h.ready[id], Initialized: func(context.Context) error { h.ready[id] = true; return nil }, RootID: id, Path: filepath.Join(h.dir, id+" space.db"), ReadOnly: ro, Source: h, RecordReaders: h.records, Authorize: valid, Validate: func(ctx context.Context) error { return valid(ctx, id) }, Close: func() error { h.holds--; return nil }}, nil
 }
 func TestEmptyWorkspace(t *testing.T) {
 	h := fixtureHost(t)

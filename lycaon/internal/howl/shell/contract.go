@@ -42,8 +42,8 @@ type Lease struct {
 	RootID string
 	Path   string
 	Source relation.Source
-	// Records binds the record relations this root serves. Nil binds none.
-	Records  *recordrelations.Readers
+	// RecordReaders binds the record relations this root serves. Nil binds none.
+	RecordReaders *recordrelations.Readers
 	ReadOnly bool
 	// New grants exclusive bootstrap authority. Memory additionally
 	// forbids disk creation and requires a read-only user connection.

@@ -128,7 +128,7 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 	if err := s.module.Bind(alias, l.RootID, l.Source, s.store.in.Budget); err != nil {
 		return err
 	}
-	if err := s.records.Bind(alias, l.Records); err != nil {
+	if err := s.records.Bind(alias, l.RecordReaders); err != nil {
 		return err
 	}
 	if _, err := s.store.c.ExecContext(ctx, "ATTACH DATABASE ? AS \""+alias+"\"", uri); err != nil {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
 
@@ -68,8 +70,9 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					rejection.Data["database_discovery"] = "@db/hidden-label.db"
 					rejection.Data["database_relation"] = "hidden_table"
 					rejection.Data["database_roots"] = []string{"@db/hidden-label.db"}
-					rejection.Data["database_roots_more"] = 3
+					rejection.Data["database_roots_more"] = 11
 					discoverable := !committed || variant.kind.RecoverySafeAfterCommit()
+					canSave := cell.Mode != api.SessionModeAsk && cell.Auth.Reader.Reachable()[toolcontract.ReachCommandMutation]
 					if discoverable && (variant.command != "" || len(variant.roots) > 0 || variant.fallback) {
 						rejection.DatabaseRecovery = func(context.Context, string, string) (toolrejection.DatabaseRecovery, bool) {
 							if variant.revoked {
@@ -79,7 +82,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 							if variant.fallback {
 								rec.Relation = ""
 							}
-							if len(variant.roots) > 0 {
+							if canSave && len(variant.roots) > 0 {
 								rec.Roots = append([]string(nil), variant.roots...)
 								rec.RootsMore = variant.rootsMore
 								rec.Save = true
@@ -100,15 +103,25 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != rejection.Code || len(obs.NextCalls) != want || obs.Historical == "" {
 						return fmt.Errorf("%s: incomplete or actionable protected refusal %+v", label, obs)
 					}
-					if want == 0 && len(variant.roots) == 0 && strings.Contains(obs.Body, "visible.db") {
+					expectRoots := canSave && len(variant.roots) > 0 && !variant.revoked && discoverable && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramMode("sqlite3", "session")
+					if want == 0 && !expectRoots && strings.Contains(obs.Body, "visible.db") {
 						return fmt.Errorf("%s: unreached operand exposed", label)
 					}
 					if variant.fallback && variant.command != "" && strings.Contains(obs.Body, variant.command) {
 						return fmt.Errorf("%s: fallback root exposed example query", label)
 					}
-					if len(variant.roots) > 0 && !variant.revoked && discoverable && (cell.Reach.AcceptsField("command", "command") || cell.Reach.AcceptsField("python", "module")) {
-						if !strings.Contains(obs.Body, variant.roots[0]) || (variant.rootsMore > 0 && !strings.Contains(obs.Body, fmt.Sprintf("and %d more", variant.rootsMore))) {
-							return fmt.Errorf("%s: missing capped writable roots in refusal", label)
+					if expectRoots {
+						if err := checkOrderedRoots(obs.Body, variant.roots, variant.rootsMore); err != nil {
+							return fmt.Errorf("%s: %w", label, err)
+						}
+					} else if len(variant.roots) > 0 {
+						for _, operand := range variant.roots {
+							if strings.Contains(obs.Body, operand) {
+								return fmt.Errorf("%s: unauthorized writable root %s exposed", label, operand)
+							}
+						}
+						if variant.rootsMore > 0 && strings.Contains(obs.Body, strconv.Itoa(variant.rootsMore)) {
+							return fmt.Errorf("%s: unauthorized omitted root count %d exposed", label, variant.rootsMore)
 						}
 					}
 					if want == 2 {
@@ -170,7 +183,7 @@ func databaseStops() ([]databaseStopCase, error) {
 	}
 	cases = append(cases,
 		databaseStopCase{kind: shell.RecordsReadOnly, roots: []string{visibleDatabase}},
-		databaseStopCase{kind: shell.RecordsReadOnly, roots: capped, rootsMore: 2},
+		databaseStopCase{kind: shell.RecordsReadOnly, roots: capped, rootsMore: 7},
 		databaseStopCase{kind: shell.RecordsReadOnly, roots: []string{visibleDatabase}, revoked: true},
 	)
 	records, err := recordsStops()
@@ -247,4 +260,22 @@ func databaseDiscovery(ctx context.Context, raw any, tail string) bool {
 	statement := snapshot.Plan.Statements[0]
 	call, ok := statement.Command.(commandsurface.SimpleCommand)
 	return ok && len(call.Assignments) == 0 && !statement.Negated && !statement.Background && len(statement.Redirects) == 0 && len(call.Words) == 4
+}
+
+// checkOrderedRoots verifies that every authorized writable operand appears in
+// order, followed by the exact omitted count when capped, independently of
+// surrounding sentence wording.
+func checkOrderedRoots(body string, roots []string, more int) error {
+	pos := 0
+	for _, operand := range roots {
+		idx := strings.Index(body[pos:], operand)
+		if idx < 0 {
+			return fmt.Errorf("missing writable root %s in order", operand)
+		}
+		pos += idx + len(operand)
+	}
+	if more > 0 && !strings.Contains(body[pos:], strconv.Itoa(more)) {
+		return fmt.Errorf("missing omitted writable root count %d", more)
+	}
+	return nil
 }

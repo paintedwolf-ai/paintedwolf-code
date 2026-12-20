@@ -140,7 +140,7 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err != nil {
 		return nil, err
 	}
-	if err := s.records.Bind("main", main.Records); err != nil {
+	if err := s.records.Bind("main", main.RecordReaders); err != nil {
 		return nil, err
 	}
 	s.store.policy = admit.Policy{ReadOnly: readonly || main.ReadOnly, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, "howl": true}}
