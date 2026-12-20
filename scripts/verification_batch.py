@@ -14,7 +14,6 @@ import verification_advisories as advisories
 from verification_lifecycle.digest import PreviewFilter, deliver, invocation_digest, request_digest
 from verification_history import estimate, read_history
 from verification_plan import compatibility, outcome_exit
-from verification_lifecycle.forecast import CAPTURE, forecast
 from verification_resources import blocked_reason, foreground_git_environment, order_of
 from verification_health import annotate, identity, owner_identity, report
 from artifact_paths import artifact_root
@@ -115,11 +114,6 @@ def batch_prefix(entries, operations):
     return members
 
 
-def capture_admission(queue, request):
-    return {"ticket": "~", "locks": ["snapshot"], "workers": 1, "order": order_of(request),
-            "estimate": estimate(read_history(queue), CAPTURE)}
-
-
 def status_details(queue):
     status = queue.status()
     active = [entry for entry in status["runs"] if entry["state"] == "running" and entry.get("kind") == "batch"]
@@ -152,7 +146,8 @@ def status_details(queue):
             if reason is None and earlier:
                 reason = "earlier request: " + label(earlier[0])
         else:
-            reason = blocked_reason(capture_admission(queue, entry), status["operations"])
+            reason = blocked_reason({"ticket": "~", "locks": ["snapshot"], "workers": 1, "order": order_of(entry)},
+                                    status["operations"])
         entry["blocked_on"] = reason
     return advisories.observe(queue, annotate(queue, status))
 
@@ -166,7 +161,7 @@ def launch(queue, members, environment, lock_file):
     directory.chmod(0o700)
     ticket = first["ticket"] + "-batch"
     entry = {"kind": "batch", "ticket": ticket, "pid": os.getpid(), "name": "verification batch",
-             "phase": "capture", "estimate": estimate(read_history(queue), CAPTURE),
+             "phase": "capture",
              "lease_fd": LEASE_FD,
              "source": first["source"], "workers": first["workers"], "state": "running",
              "queued_at": first["queued_at"], "started_at": time.time(), "batch_id": batch_id,
@@ -196,7 +191,7 @@ def launch(queue, members, environment, lock_file):
     return child
 
 
-def request_admissions(queue, plan, requested, environment=None):
+def request_admissions(queue, plan, requested):
     """One admission per distinct stage declaration, with the shortest estimate among the stages sharing it."""
     from verification_plan import catalog
     from verification_resources import demand, profile
@@ -205,9 +200,8 @@ def request_admissions(queue, plan, requested, environment=None):
     found = {}
     for stage in plan["stages"]:
         spec = profile(stage, data)
-        workers = demand(spec, requested)
         admission = {"locks": spec["locks"], "shared_locks": spec.get("shared_locks", []),
-                     "workers": workers, "estimate": forecast(queue, stage, workers, history, environment=environment)}
+                     "workers": demand(spec, requested), "estimate": estimate(history, stage["name"])}
         key = json.dumps({k: admission[k] for k in ("locks", "shared_locks", "workers")}, sort_keys=True)
         known = found.get(key)
         if known is None or (admission["estimate"] is not None
@@ -218,7 +212,7 @@ def request_admissions(queue, plan, requested, environment=None):
 
 def subscribe(queue, lease_class, lock_file, root, binary, arguments, plan, environment):
     requested = int(environment["PW_TEST_WORKERS"])
-    admissions = request_admissions(queue, plan, requested, environment)
+    admissions = request_admissions(queue, plan, requested)
     descriptor = {"kind": "request", "source": str(Path(root).resolve()), "binary": str(Path(binary).resolve()),
                   "arguments": arguments, "plan": plan, "admissions": admissions, "admission": admissions[0],
                   "compatibility": compatibility(root, binary, environment)}
@@ -245,7 +239,8 @@ def subscribe(queue, lease_class, lock_file, root, binary, arguments, plan, envi
                         operations = reservations(queue, lock_file)
                         members = batch_prefix(entries, operations)
                         if members and members[0]["ticket"] == lease.entry["ticket"]:
-                            capture = capture_admission(queue, members[0])
+                            capture = {"ticket": "~", "locks": ["snapshot"], "workers": 1,
+                                       "order": order_of(members[0])}
                             if blocked_reason(capture, operations) is None:
                                 supervisor = launch(queue, members, environment, lock_file)
                                 assignment = read_json(assignment_path)

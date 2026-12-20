@@ -174,7 +174,6 @@ def lease_operations(queue, held_reservations=()):
         elif kind == "batch":
             if entry["state"] == "running" and entry.get("phase") == "capture":
                 result.append({"ticket": entry["ticket"], "name": "Source capture", "workers": 1,
-                               "estimate": entry.get("estimate"),
                                "state": "running", "locks": ["snapshot"], "batch": entry["ticket"],
                                "order": order_of(entry), "started_at": entry.get("started_at")})
         elif kind not in {"request", "invocation"}:
@@ -278,7 +277,7 @@ def blocked_reason(candidate, records, now=None):
 
 
 class Reservation:
-    def __init__(self, queue, lock_file, batch, name, spec, requested, order=None, history_name=None):
+    def __init__(self, queue, lock_file, batch, name, spec, requested, order=None):
         """`order` is the arrival of the request this work serves; it defaults to now."""
         self.queue = queue
         self.lock_file = lock_file
@@ -287,7 +286,7 @@ class Reservation:
                       "order": created if order is None else order, "batch": batch,
                       "name": name, "locks": spec["locks"], "workers": demand(spec, requested),
                       "shared_locks": spec.get("shared_locks", []),
-                      "estimate": estimate(read_history(queue), history_name or name),
+                      "estimate": estimate(read_history(queue), name),
                       "state": "queued", "pid": os.getpid(), "owner_identity": owner_identity(os.getpid())}
         self.path = queue.root / (self.entry["ticket"] + ".resource")
         self.file = None
