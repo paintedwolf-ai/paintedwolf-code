@@ -18,7 +18,8 @@ from verification_plan import catalog, digest_command, expand, flag_tags, resolv
 from verification_resources import (Reservation, blocked_reason, bounded_environment, capacity, demand, entries,
                                     go_stage_environment, order_of, profile)
 from verification_health import identity
-from verification_lifecycle.package_workers import PackageTail, allocate, explicit_cpu
+from verification_lifecycle.go_flags import go_flags
+from verification_lifecycle.package_workers import PackageTail, allocate
 from verification_lifecycle.terminal import TerminalSettlement
 from verification_lifecycle.completion import Publisher
 from verification_cache import Maintenance
@@ -553,7 +554,8 @@ class Executor:
             # This host's history takes precedence over hosted measurements.
             durations = {**self.measured, **package_durations(self.queue, key)}
             race = "--race" in first["options"] or any(flag.partition("=")[0] == "-race" for flag in first["flags"])
-            go_stage = packages, durations, race, first["flags"]
+            flags = [*first["options"], *first["flags"]]
+            go_stage = packages, durations, race, flags
             command = digest_command(first, sorted(packages, key=lambda p: (-durations.get(p, float("inf")), p)))
         else:
             command = task_command(first)
@@ -570,7 +572,7 @@ class Executor:
         if first["kind"] == "go":
             watcher = StageEvents(events, raw, packages)
             env.pop("PW_TEST_PACKAGE_STARTS", None)
-            if not explicit_cpu(env, first["flags"]):
+            if not go_flags(env, flags).fixed_width:
                 env["PW_TEST_PACKAGE_STARTS"] = str(watcher.paths["starts"])
             env.update(PW_TEST_STAGE_RESULT=str(result_path), PW_TEST_STAGE_RAW=str(raw),
                        PW_TEST_STAGE_EVENTS=str(events), PW_TEST_STAGE_ID=stage_id,
