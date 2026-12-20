@@ -31,7 +31,8 @@ func TestGeneratedReference(t *testing.T) {
 	testutil.FailErr(t, "records", err)
 	objects = append(objects, records...)
 	for _, o := range objects {
-		if strings.Count(doc, "\n## "+o.Qualified()+"\n") != 1 || strings.Count(doc, "\n"+o.SQL+";\n") != 1 {
+		section := "\n## " + o.Qualified() + "\n\n```sql\n" + o.SQL + ";\n```"
+		if strings.Count(doc, "\n## "+o.Qualified()+"\n") != 1 || strings.Count(doc, section) != 1 {
 			t.Errorf("missing or duplicate %s", o.Qualified())
 		}
 	}
