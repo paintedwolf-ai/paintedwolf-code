@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"modernc.org/sqlite"
+	lib "modernc.org/sqlite/lib"
 	"modernc.org/sqlite/vtab"
 )
 
@@ -248,6 +249,9 @@ func (m *Module) Connect(c vtab.Context, args []string) (vtab.Table, error) {
 	r, ok := m.objects[args[2]]
 	if !ok {
 		return nil, errors.New("unknown record declaration")
+	}
+	if err := c.Config(lib.SQLITE_VTAB_INNOCUOUS); err != nil {
+		return nil, err
 	}
 	if err := c.Declare(r.object.SQL); err != nil {
 		return nil, err

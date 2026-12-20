@@ -106,9 +106,13 @@ func TestCompletenessRulesAndCoverageTable(t *testing.T) {
 				t.Fatalf("StatementCoverage = %+v", cov1)
 			}
 
-			// Statement 2: complete read does not clear statement 1's coverage.
+			// Statement 2: complete read of another relation does not clear statement 1's coverage.
+			followUp := "SELECT * FROM system_info"
+			if rel.Name == recordrelations.SystemInfo {
+				followUp = "SELECT * FROM git_refs"
+			}
 			m.BeginStatement(ctx, 2)
-			_, err = drain(ctx, c, "SELECT * FROM system_info")
+			_, err = drain(ctx, c, followUp)
 			testutil.FailErr(t, "complete follow-up", err)
 			if got := m.StatementCoverage(); len(got) != 0 {
 				t.Fatalf("complete follow-up reported coverage %+v", got)
@@ -239,4 +243,19 @@ func TestCoverageEmptySessionDiagnosticsAndErrors(t *testing.T) {
 	if got := m.CoverageForAlias("other"); len(got) != 0 {
 		t.Fatalf("CoverageForAlias(other) = %+v, want empty", got)
 	}
+
+	// Saved view + grouped aggregate composition across records relations
+	// (requires SQLITE_VTAB_INNOCUOUS under trusted_schema=OFF).
+	_, err = c.ExecContext(ctx, "CREATE VIEW v_diag_counts AS SELECT reason, count(*) AS n FROM diagnostics GROUP BY reason")
+	testutil.FailErr(t, "create saved view", err)
+	m.BeginStatement(ctx, 10)
+	row, err = firstRow(ctx, c, "SELECT reason, n FROM v_diag_counts", 2)
+	testutil.FailErr(t, "query saved view", err)
+	if row[0] != "ok" || row[1] != int64(1) {
+		t.Fatalf("saved view row = %v", row)
+	}
+	if cov := m.StatementCoverage(); len(cov) != 1 || cov[0].Entry.Relation != recordrelations.Diagnostics || cov[0].Entry.Reason != recordrelations.ReasonBudget {
+		t.Fatalf("saved view coverage = %+v", cov)
+	}
+	m.End()
 }

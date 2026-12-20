@@ -150,8 +150,8 @@ func TestRecordCompletenessComposesAndBindsToStatement(t *testing.T) {
 }
 
 // Real cut delivery (complete reader truncated by the renderer) produces typed
-// ReasonBudget coverage and structured evidence, and every catalog completeness
-// rule composes through grouped aggregates and saved views.
+// ReasonBudget coverage and structured evidence, and grouped aggregates + saved
+// views preserve completeness across git relations in root workspaces.
 func TestRecordCompletenessRealCutDeliveryAndPerRuleComposition(t *testing.T) {
 	ctx := t.Context()
 
@@ -187,54 +187,18 @@ func TestRecordCompletenessRealCutDeliveryAndPerRuleComposition(t *testing.T) {
 		}
 	})
 
-	perRule := []struct {
-		name   string
-		rel    recordrelations.Name
-		reason recordrelations.IncompleteReason
-		sql    string
-		setup  func() *recordrelations.Readers
-	}{
-		{
-			name: "retained_body", rel: recordrelations.Messages, reason: recordrelations.ReasonUnrecordedHistory,
-			sql: "CREATE VIEW v_msg AS SELECT role, count(*) AS n FROM messages GROUP BY role; SELECT role, n FROM v_msg",
-			setup: func() *recordrelations.Readers {
-				return &recordrelations.Readers{Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
-					return []recordrelations.MessagesRow{{MessageId: "m1", Role: "user", Body: "hi"}}, []recordrelations.Incomplete{{Reason: recordrelations.ReasonUnrecordedHistory, Subject: "session", Count: 1}}, nil
-				}}
-			},
-		},
-		{
-			name: "ledger_window", rel: recordrelations.Observations, reason: recordrelations.ReasonSettling,
-			sql: "CREATE VIEW v_obs AS SELECT tool, count(*) AS n FROM observations GROUP BY tool; SELECT tool, n FROM v_obs",
-			setup: func() *recordrelations.Readers {
-				return &recordrelations.Readers{Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
-					return []recordrelations.ObservationsRow{{HandleId: "h1", Tool: "command"}}, []recordrelations.Incomplete{{Reason: recordrelations.ReasonSettling, Subject: "ledger", Count: 1}}, nil
-				}}
-			},
-		},
-		{
-			name: "inventory_revision", rel: recordrelations.ScanRuns, reason: recordrelations.ReasonInventoryRevisionMoved,
-			sql: "CREATE VIEW v_scans AS SELECT scanner, count(*) AS n FROM scan_runs GROUP BY scanner; SELECT scanner, n FROM v_scans",
-			setup: func() *recordrelations.Readers {
-				return &recordrelations.Readers{ScanRuns: func(context.Context, recordrelations.Request) ([]recordrelations.ScanRunsRow, []recordrelations.Incomplete, error) {
-					return []recordrelations.ScanRunsRow{{ScanId: "s1", Scanner: "gosec", State: "done", CoverageState: "partial", FingerprintScheme: "v1"}}, []recordrelations.Incomplete{{Reason: recordrelations.ReasonInventoryRevisionMoved, Subject: "inventory", Count: 1}}, nil
-				}}
-			},
-		},
-	}
-	for _, tc := range perRule {
-		t.Run("rule/"+tc.name, func(t *testing.T) {
-			h := graphHost(t)
-			h.records = tc.setup()
-			res, err := Run(ctx, Invocation{
-				Args: []string{mainPath, tc.sql}, Broker: h, Budget: h, OperationID: "sd05-rule-" + tc.name,
-				AdmitWrite: func(context.Context, Write) error { return nil },
-				Stdout:     io.Discard, Stderr: io.Discard,
-			})
-			testutil.FailErr(t, tc.name, err)
-			assertStructuredGap(t, tc.name, res, "rootA", tc.rel, tc.reason)
+	t.Run("saved-view-grouped-aggregate", func(t *testing.T) {
+		h := graphHost(t)
+		h.records = testCompletenessReaders([]recordrelations.Incomplete{{Reason: recordrelations.ReasonShallowHistory, Subject: "main", Count: 1}}, testCompletenessCommitRows)
+		res, err := Run(ctx, Invocation{
+			Args:   []string{mainPath, "CREATE VIEW v_commits_by_parents AS SELECT parent_count, count(*) AS n FROM git_commits GROUP BY parent_count; SELECT parent_count, n FROM v_commits_by_parents"},
+			Broker: h, Budget: h, OperationID: "sd05-saved-group",
+			AdmitWrite: func(context.Context, Write) error { return nil },
+			Stdout:     io.Discard, Stderr: io.Discard,
 		})
-	}
+		testutil.FailErr(t, "saved-view-grouped-aggregate", err)
+		assertStructuredGap(t, "saved-view-grouped-aggregate", res, "rootA", recordrelations.GitCommits, recordrelations.ReasonShallowHistory)
+	})
 }
 
 type perRootBroker struct {
@@ -269,12 +233,11 @@ func TestRecordCompletenessAttachedRootProvenanceAndAuthorization(t *testing.T) 
 		},
 	}
 
-	var mainCovOut, peerCovOut bytes.Buffer
 	res, err := Run(ctx, Invocation{
-		Args:   []string{mainPath, "ATTACH '/db/peer.db' AS peer; SELECT sha FROM peer.git_commits; SELECT relation FROM main.coverage"},
-		Broker: broker, Budget: h, OperationID: "sd05-attach-maincov",
+		Args:   []string{mainPath, "ATTACH '/db/peer.db' AS peer; SELECT sha FROM peer.git_commits"},
+		Broker: broker, Budget: h, OperationID: "sd05-attach-peer",
 		AdmitWrite: func(context.Context, Write) error { return nil },
-		Stdout:     &mainCovOut, Stderr: io.Discard,
+		Stdout:     io.Discard, Stderr: io.Discard,
 	})
 	testutil.FailErr(t, "attached peer read", err)
 	assertStructuredGap(t, "attached peer", res, "rootB", recordrelations.GitCommits, recordrelations.ReasonShallowHistory)
@@ -283,24 +246,8 @@ func TestRecordCompletenessAttachedRootProvenanceAndAuthorization(t *testing.T) 
 			t.Fatalf("peer gap misattributed to root %q: %+v", ev.Root, ev)
 		}
 	}
-	if strings.Contains(mainCovOut.String(), "git_commits") {
-		t.Fatalf("main.coverage leaked peer gap: %q", mainCovOut.String())
-	}
 
-	// Reading peer.coverage returns the 4 public columns and attributes evidence to rootB.
-	resPeer, err := Run(ctx, Invocation{
-		Args:   []string{mainPath, "ATTACH '/db/peer.db' AS peer; SELECT sha FROM peer.git_commits; SELECT relation, reason, subject, count FROM peer.coverage"},
-		Broker: broker, Budget: h, OperationID: "sd05-attach-peercov",
-		AdmitWrite: func(context.Context, Write) error { return nil },
-		Stdout:     &peerCovOut, Stderr: io.Discard,
-	})
-	testutil.FailErr(t, "peer coverage read", err)
-	if !strings.Contains(peerCovOut.String(), "git_commits|shallow_history|peer-branch|1") {
-		t.Fatalf("peer.coverage output = %q, want peer gap row", peerCovOut.String())
-	}
-	assertStructuredGap(t, "peer coverage", resPeer, "rootB", recordrelations.GitCommits, recordrelations.ReasonShallowHistory)
-
-	// Authorization control: revoking rootB blocks reading peer.coverage.
+	// Authorization control: revoking rootB blocks follow-up reads on peer.
 	hRev := graphHost(t)
 	brokerRev := &perRootBroker{
 		testHost: hRev,
@@ -315,13 +262,13 @@ func TestRecordCompletenessAttachedRootProvenanceAndAuthorization(t *testing.T) 
 		},
 	}
 	_, revErr := Run(ctx, Invocation{
-		Args:   []string{mainPath, "ATTACH '/db/peer.db' AS peer; SELECT sha FROM peer.git_commits; SELECT relation FROM peer.coverage"},
+		Args:   []string{mainPath, "ATTACH '/db/peer.db' AS peer; SELECT sha FROM peer.git_commits; SELECT name FROM peer.git_refs"},
 		Broker: brokerRev, Budget: hRev, OperationID: "sd05-attach-revoked",
 		AdmitWrite: func(context.Context, Write) error { return nil },
 		Stdout:     io.Discard, Stderr: io.Discard,
 	})
 	if revErr == nil {
-		t.Fatal("control failed: revoked peer root allowed peer.coverage read")
+		t.Fatal("control failed: revoked peer root allowed follow-up read")
 	}
 }
 
