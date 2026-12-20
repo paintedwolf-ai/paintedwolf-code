@@ -233,7 +233,8 @@ export function FilesTree(props: FilesTreeProps) {
     viewVersion();
     const presentation = sourceView()?.presentation();
     const retained = previous?.workspace === workspace ? previous.presentation : undefined;
-    if (!retained?.frames.length && presentation?.frames.length && presentation.state) {
+    const navigating = navigatingViewport();
+    if (!retained?.frames.length && presentation?.frames.length && presentation.state && !navigating) {
       const height = untrack(virtualViewportHeight);
       const offset = Math.min(untrack(virtualScrollTop), Math.max(0, presentation.state.extent.rows * FILES_TREE_ROW_HEIGHT_PX - height));
       const context = treeLayoutRange(Math.floor(offset / FILES_TREE_ROW_HEIGHT_PX),
@@ -241,7 +242,7 @@ export function FilesTree(props: FilesTreeProps) {
       if (!treeFramesCover(presentation.frames, context.start, context.end)) return { workspace, presentation: retained };
     }
     const viewport = retained?.state && presentation?.state ? scrollEl ?? resolveScrollEl() : undefined;
-    if (retained?.frames.length && presentation?.frames.length && !untrack(preparingNavigation)) {
+    if (retained?.frames.length && presentation?.frames.length && !navigating && !untrack(preparingNavigation)) {
       if (viewport) {
         const offset = untrack(virtualScrollTop);
         const start = Math.floor(offset / FILES_TREE_ROW_HEIGHT_PX);

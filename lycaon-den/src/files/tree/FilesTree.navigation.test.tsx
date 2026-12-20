@@ -329,16 +329,78 @@ it.each(["end", "explicit", "automatic"] as const)(
     });
     expect(domScrollHeight()).toBe(300);
     // Grow the server extent without flushing first; the reveal path must flush before committing scrollTop.
-    view.fixture.large(2001, index => index === 0 ? treeRow(".", "directory", true) : treeRow(`file-${index}.ts`), rank);
-    view.fixture.notify();
+    let releaseRebase: (() => void) | undefined;
     if (mode === "end") {
-      const rootLabel = view.scroll.querySelector<HTMLElement>('.den-files-tree__label--dir[data-path="."]')!;
-      fireEvent.keyDown(rootLabel, { key: "End" });
-    } else {
-      view.navigate(mode, 1500);
+      const rebaseGate = new Promise<void>(resolve => { releaseRebase = resolve; });
+      view.fixture.read(async () => {
+        const latest = view.fixture.requests.at(-1)?.path ?? "";
+        if (!latest.includes(`offset=${Number.MAX_SAFE_INTEGER}`)) await rebaseGate;
+      });
     }
-    const targetPath = mode === "end" ? "file-2000.ts" : "file-1500.ts";
-    await waitFor(() => expect(view.scroll.querySelector(`[data-path="${targetPath}"]`)).not.toBeNull());
-    expect(landed).toBeGreaterThan(0);
+    try {
+      const refreshesBefore = view.fixture.requests.filter(r => r.method === "GET" && /\/source\/views\/[^/]+$/.test(r.path)).length;
+      view.fixture.large(2001, index => index === 0 ? treeRow(".", "directory", true) : treeRow(`file-${index}.ts`), rank);
+      view.fixture.notify();
+      if (mode === "end") {
+        await waitFor(() => expect(
+          view.fixture.requests.filter(r => r.method === "GET" && /\/source\/views\/[^/]+$/.test(r.path)).length,
+        ).toBeGreaterThan(refreshesBefore));
+        expect(domScrollHeight()).toBe(300);
+        const rootLabel = view.scroll.querySelector<HTMLElement>('.den-files-tree__label--dir[data-path="."]')!;
+        fireEvent.keyDown(rootLabel, { key: "End" });
+      } else {
+        view.navigate(mode, 1500);
+      }
+      const targetPath = mode === "end" ? "file-2000.ts" : "file-1500.ts";
+      await waitFor(() => expect(view.scroll.querySelector(`[data-path="${targetPath}"]`)).not.toBeNull());
+      expect(landed).toBeGreaterThan(0);
+    } finally {
+      releaseRebase?.();
+    }
   },
 );
+
+it("publishes End keyboard navigation when its tail frame lands before the initial viewport frame", async () => {
+  const fixture = treeViewFixture();
+  fixture.large(602, index => index === 0 ? treeRow(".", "directory", true) : treeRow(`file-${index}.ts`), rank);
+  let releaseInitial!: () => void;
+  const initialGate = new Promise<void>(resolve => { releaseInitial = resolve; });
+  let initialHeld = false;
+  fixture.read(async () => {
+    const latest = fixture.requests.at(-1)?.path ?? "";
+    if (!latest.includes("anchor=") && latest.includes("offset=0")) {
+      initialHeld = true;
+      await initialGate;
+    }
+  });
+  let scroll!: HTMLDivElement;
+  render(() => <div class="den-files-tree-scroll-frame">
+    <div class="den-files-tree-scroll" ref={element => {
+      scroll = element;
+      Object.defineProperties(element, {
+        clientHeight: { configurable: true, value: 300 },
+        clientWidth: { configurable: true, value: 240 },
+        scrollHeight: { configurable: true, get: () => Math.max(300,
+          Number.parseFloat(element.querySelector<HTMLElement>(".den-files-tree-virtual")?.style.height ?? "0")) },
+      });
+    }}>
+      <FilesTree projectId="navigation" workspaceId="ws1" client={fixture.client} roots={TREE_ROOTS}
+        visible={true} navigationRevision={0} navigationOrigin="reader" activeFile={null}
+        selectedEntry={null} onSelectEntry={() => {}} onOpenFile={() => {}}
+        createEntry={async (_kind, _root, path) => path} />
+    </div><div data-files-tree-sticky-host /></div>);
+  try {
+    await waitFor(() => expect(initialHeld).toBe(true));
+    const rootLabel = scroll.querySelector<HTMLElement>('.den-files-tree__label--dir[data-path="."]')!;
+    expect(rootLabel).not.toBeNull();
+    fireEvent.keyDown(rootLabel, { key: "End" });
+    await waitFor(() => expect(scroll.querySelector('[data-path="file-601.ts"]')).not.toBeNull());
+    expect(scroll.scrollTop).toBeGreaterThan(0);
+    releaseInitial();
+    await elapse(100);
+    expect(scroll.querySelector('[data-path="file-601.ts"]')).not.toBeNull();
+    expect(scroll.scrollTop).toBeGreaterThan(0);
+  } finally {
+    releaseInitial();
+  }
+});
