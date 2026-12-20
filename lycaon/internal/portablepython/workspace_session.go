@@ -16,17 +16,23 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
+const maxWorkspaceConnections = 16
+
+type workspaceConnection struct {
+	reader   *shell.Reader
+	cursor   *shell.Cursor
+	cursorID string
+}
+
 type workspaceSession struct {
-	access                 Databases
-	cancel                 context.CancelFunc
-	failed                 bool
-	ctx                    context.Context
-	latch                  *pythonruntime.StopLatch
-	observer               pythonruntime.OperationObserver
-	reader                 *shell.Reader
-	connectionID, cursorID string
-	cursor                 *shell.Cursor
-	usage                  WorkspaceUsage
+	access      Databases
+	cancel      context.CancelFunc
+	failed      bool
+	ctx         context.Context
+	latch       *pythonruntime.StopLatch
+	observer    pythonruntime.OperationObserver
+	connections map[string]*workspaceConnection
+	usage       WorkspaceUsage
 	// stages holds at most one staged image per root for the invocation.
 	stages          map[string]shell.Staging
 	discardedWrites int
@@ -48,7 +54,7 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 	ctx, cancel := context.WithCancel(ctx)
 	latch.RegisterSealer(cancel)
 	d.Writable = maps.Clone(d.Writable)
-	s := &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, stages: map[string]shell.Staging{}}
+	s := &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, connections: map[string]*workspaceConnection{}, stages: map[string]shell.Staging{}}
 	if !s.valid() {
 		s.cancel()
 		return nil
@@ -64,20 +70,28 @@ func workspaceID() string {
 	return hex.EncodeToString(b[:])
 }
 
-func (s *workspaceSession) closeReader() error {
-	if s.reader == nil {
+func (s *workspaceSession) closeConnection(id string) error {
+	conn := s.connections[id]
+	if conn == nil {
 		return nil
 	}
-	s.discardedWrites += s.reader.UncommittedWrites()
-	err := s.reader.Close()
+	delete(s.connections, id)
+	s.discardedWrites += conn.reader.UncommittedWrites()
+	err := conn.reader.Close()
 	if err != nil {
 		s.failed = true
 	}
-	s.reader = nil
-	s.cursor = nil
-	s.cursorID = ""
-	s.connectionID = ""
+	conn.cursor = nil
+	conn.cursorID = ""
 	return err
+}
+
+func (s *workspaceSession) closeConnections() error {
+	var errs []error
+	for id := range s.connections {
+		errs = append(errs, s.closeConnection(id))
+	}
+	return errors.Join(errs...)
 }
 
 func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor) {
@@ -102,8 +116,8 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor) {
 		if shell.IsConstraint(err) {
 			reply.ErrorClass = "integrity"
 		}
-		if s.reader != nil {
-			inTx := s.reader.InTransaction()
+		if conn := s.connections[req.Connection]; conn != nil {
+			inTx := conn.reader.InTransaction()
 			reply.InTransaction = &inTx
 		}
 		guard = nil
@@ -111,7 +125,7 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor) {
 	data, err := json.Marshal(reply)
 	if err != nil || len(data) > workspaceResponse || len(data) > workspaceTotal-s.usage.Bytes {
 		s.usage.Refused++
-		_ = s.closeReader()
+		_ = s.closeConnections()
 		return []byte(`{"error":"limit"}`), nil
 	}
 	s.observer.RecordOutcome(s.ctx, "workspace", pythonruntime.OperationOutcome{
@@ -128,7 +142,7 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor) {
 func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *shell.Cursor, error) {
 	var out workspaceReply
 	if q.Action == "connect" {
-		if s.reader != nil {
+		if len(s.connections) >= maxWorkspaceConnections {
 			return out, nil, errWorkspace
 		}
 		in := shell.Invocation{Args: []string{q.Root}, Broker: guestBroker{Broker: s.access.Broker, access: s.access}, Budget: s.access.Budget}
@@ -144,55 +158,56 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		if err != nil {
 			return out, nil, err
 		}
-		s.reader = r
-		s.connectionID = workspaceID()
-		out.Connection = s.connectionID
-		inTx := s.reader.InTransaction()
+		id := workspaceID()
+		s.connections[id] = &workspaceConnection{reader: r}
+		out.Connection = id
+		inTx := r.InTransaction()
 		out.InTransaction = &inTx
 		return out, nil, nil
 	}
-	if s.reader == nil || s.connectionID != q.Connection {
+	conn := s.connections[q.Connection]
+	if conn == nil {
 		return out, nil, errWorkspace
 	}
 	if q.Action == "execute" || q.Action == "executemany" || q.Action == "rollback" || q.Action == "commit" || q.Action == "begin" {
 		s.usage.Statements++
-		if s.cursor != nil || s.usage.Statements > shell.MaxStatements {
+		if conn.cursor != nil || s.usage.Statements > shell.MaxStatements {
 			return out, nil, errWorkspace
 		}
 	}
 	switch q.Action {
 	case "begin":
-		err := s.reader.Begin(q.Isolation)
-		inTx := s.reader.InTransaction()
+		err := conn.reader.Begin(q.Isolation)
+		inTx := conn.reader.InTransaction()
 		out.InTransaction = &inTx
 		return out, nil, err
 	case "rollback":
-		err := s.reader.Rollback()
-		inTx := s.reader.InTransaction()
+		err := conn.reader.Rollback()
+		inTx := conn.reader.InTransaction()
 		out.InTransaction = &inTx
 		return out, nil, err
 	case "commit":
-		err := s.reader.Commit()
-		inTx := s.reader.InTransaction()
+		err := conn.reader.Commit()
+		inTx := conn.reader.InTransaction()
 		out.InTransaction = &inTx
 		return out, nil, err
 	case "close":
-		return out, nil, s.closeReader()
+		return out, nil, s.closeConnection(q.Connection)
 	case "executemany":
 		paramSets, err := q.rowParameters()
 		if err != nil {
 			return out, nil, err
 		}
 		if q.Begin {
-			if err := s.reader.BeginImplicitMode(q.SQL, q.Isolation); err != nil {
+			if err := conn.reader.BeginImplicitMode(q.SQL, q.Isolation); err != nil {
 				return out, nil, err
 			}
 		}
-		n, err := s.reader.ExecuteMany(q.SQL, paramSets)
+		n, err := conn.reader.ExecuteMany(q.SQL, paramSets)
 		if err != nil {
 			return out, nil, err
 		}
-		inTx := s.reader.InTransaction()
+		inTx := conn.reader.InTransaction()
 		out.RowCount = &n
 		out.InTransaction = &inTx
 		return out, nil, nil
@@ -202,11 +217,11 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 			return out, nil, err
 		}
 		if q.Begin {
-			if err := s.reader.BeginImplicitMode(q.SQL, q.Isolation); err != nil {
+			if err := conn.reader.BeginImplicitMode(q.SQL, q.Isolation); err != nil {
 				return out, nil, err
 			}
 		}
-		c, err := s.reader.Execute(q.SQL, p)
+		c, err := conn.reader.Execute(q.SQL, p)
 		if err != nil {
 			return out, nil, err
 		}
@@ -216,26 +231,27 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		out.Columns = c.Columns
 		if !c.HasRows {
 			closeErr := c.Close()
-			inTx := s.reader.InTransaction()
+			inTx := conn.reader.InTransaction()
 			out.InTransaction = &inTx
 			return out, c, closeErr
 		}
-		s.cursorID = workspaceID()
-		s.cursor = c
-		out.Cursor = s.cursorID
-		inTx := s.reader.InTransaction()
+		conn.cursorID = workspaceID()
+		conn.cursor = c
+		out.Cursor = conn.cursorID
+		inTx := conn.reader.InTransaction()
 		out.InTransaction = &inTx
 		return out, c, nil
 	}
-	c := s.cursor
-	if c == nil || s.cursorID != q.Cursor {
+	c := conn.cursor
+	if c == nil || conn.cursorID != q.Cursor {
 		return out, nil, errWorkspace
 	}
 	switch q.Action {
 	case "close_cursor":
-		s.cursor = nil
+		conn.cursor = nil
+		conn.cursorID = ""
 		closeErr := c.Close()
-		inTx := s.reader.InTransaction()
+		inTx := conn.reader.InTransaction()
 		out.InTransaction = &inTx
 		return out, c, closeErr
 	case "fetch":
@@ -246,12 +262,13 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		for len(out.Rows) < q.Count && size < workspaceResponse/8 {
 			row, err := c.Next()
 			if err != nil || row == nil {
-				s.cursor = nil
+				conn.cursor = nil
+				conn.cursorID = ""
 				out.Done = true
 				rc, lrid := c.RowCount, c.LastRowID
 				out.RowCount = &rc
 				out.LastRowID = &lrid
-				inTx := s.reader.InTransaction()
+				inTx := conn.reader.InTransaction()
 				out.InTransaction = &inTx
 				return out, c, err
 			}
@@ -260,14 +277,16 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 				enc, err := workspaceValue(v)
 				if err != nil {
 					_ = c.Close()
-					s.cursor = nil
+					conn.cursor = nil
+					conn.cursorID = ""
 					return out, nil, err
 				}
 				values[i] = enc
 				size += len(enc.Data)*6 + 32
 				if size > workspaceResponse {
 					_ = c.Close()
-					s.cursor = nil
+					conn.cursor = nil
+					conn.cursorID = ""
 					return out, nil, errWorkspace
 				}
 			}

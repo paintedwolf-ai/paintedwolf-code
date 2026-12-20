@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"modernc.org/sqlite"
@@ -86,7 +87,10 @@ type Policy struct {
 	Objects  map[string]schema.Object
 	ReadOnly bool
 	Schemas  map[string]bool
-	metadata bool
+	// Sourceless names attached schemas that bear no source relations, so
+	// they never originate a graph read.
+	Sourceless map[string]bool
+	metadata   bool
 }
 
 // Fold implements SQLite's ASCII case-insensitive identifier comparison.
@@ -241,7 +245,7 @@ func (a Policy) record(p *Plan, v Action) bool {
 		// Every graph-bearing schema is a possible origin in that case.
 		if db == "" && a.Objects[x].Kind == schema.Graph {
 			for alias := range a.Schemas {
-				if alias != "temp" && alias != "howl" {
+				if alias != "temp" && alias != "howl" && !a.Sourceless[alias] {
 					p.read(Object{alias, x}, y)
 				}
 			}
@@ -324,15 +328,7 @@ func (a Policy) pragma(name, arg, db string) bool {
 	return false
 }
 func allowedFunction(name string, ddl bool) bool {
-	switch name {
-	case "sqlite_rename_table", "sqlite_rename_column", "sqlite_rename_test", "sqlite_drop_column", "sqlite_rename_quotefix":
-		return ddl
-	case "abs", "char", "coalesce", "concat", "concat_ws", "format", "glob", "hex", "ifnull", "iif", "instr", "length", "like", "lower", "ltrim", "nullif", "octet_length", "printf", "quote", "replace", "round", "rtrim", "sign", "substr", "substring", "trim", "typeof", "unicode", "upper", "zeroblob",
-		"avg", "count", "group_concat", "max", "min", "string_agg", "sum", "total", "row_number", "rank", "dense_rank", "percent_rank", "cume_dist", "ntile", "lag", "lead", "first_value", "last_value", "nth_value",
-		"json", "json_array", "json_array_length", "json_extract", "json_object", "json_quote", "json_type", "json_valid", "json_group_array", "json_group_object", "->", "->>", "date", "time", "datetime", "strftime", "unixepoch", "julianday", "changes", "last_insert_rowid", "sqlite_version":
-		return true
-	}
-	return false
+	return hardening.FunctionAllowed(name, ddl)
 }
 
 func (p *Plan) read(o Object, y string) {

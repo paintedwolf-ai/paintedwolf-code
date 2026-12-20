@@ -32,6 +32,25 @@ type closeFunc func() error
 
 func (c closeFunc) Close() error { return c() }
 
+type stagedBudget struct {
+	mu   sync.Mutex
+	held int64
+}
+
+func (b *stagedBudget) Reserve(_ context.Context, _ string, n int64) (func(), error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if n < 0 || b.held+n > workspace.SessionBytes {
+		return nil, os.ErrInvalid
+	}
+	b.held += n
+	return func() {
+		b.mu.Lock()
+		b.held -= n
+		b.mu.Unlock()
+	}, nil
+}
+
 // stagedDatabase is one session database root behind the real directory,
 // with its committed image path for byte comparison.
 type stagedDatabase struct {
@@ -53,7 +72,7 @@ func newStagedDatabase(t *testing.T, writable bool, seed string) stagedDatabase 
 	})
 	testutil.FailErr(t, "broker", err)
 	e := frame.Entries()[0]
-	budget := &guestAuthority{}
+	budget := &stagedBudget{}
 	operand := filepath.Join(dir, e.Name)
 	r, err := shell.Run(t.Context(), shell.Invocation{Args: []string{operand, seed}, Broker: b, Budget: budget, OperationID: "seed", AdmitWrite: func(context.Context, shell.Write) error { return nil }})
 	if err != nil || r.Status != 0 {
@@ -176,5 +195,76 @@ db.close()
 `)
 	if resp.ExitCode != 0 || !resp.CleanCompletion || resp.Databases != nil {
 		t.Fatalf("exit=%d clean=%t databases=%+v err=%q", resp.ExitCode, resp.CleanCompletion, resp.Databases, resp.Stderr)
+	}
+}
+
+const twoConnectionsProgram = `
+a = sqlite3.connect(PATH)
+b = sqlite3.connect(PATH)
+
+# 1. A holds a transaction and half-read TEMP cursor while B writes, commits and closes.
+a.execute("CREATE TEMP TABLE scratch(x)")
+a.execute("INSERT INTO scratch VALUES(1),(2)")
+a.commit()
+a.execute("BEGIN")
+cur = a.execute("SELECT x FROM scratch ORDER BY x")
+assert cur.fetchone() == (1,)
+try:
+    b.execute("SELECT * FROM scratch")
+    raise AssertionError("B saw A's TEMP table")
+except sqlite3.DatabaseError:
+    pass
+b.execute("INSERT INTO notes VALUES(10,'from-b')")
+b.commit()
+b.close()
+assert cur.fetchone() == (2,)
+assert cur.fetchone() is None
+cur.close()
+a.rollback()
+
+# 2. A holds a main read lock: B's commit fails busy (zero wait), A continues,
+#    A releases the lock, and B's commit retry succeeds.
+a.execute("BEGIN")
+cur_m = a.execute("SELECT k FROM notes ORDER BY k")
+assert cur_m.fetchone() == (1,)
+b2 = sqlite3.connect(PATH)
+b2.execute("INSERT INTO notes VALUES(11,'retry')")
+try:
+    b2.commit()
+    raise AssertionError("commit succeeded under main read lock")
+except sqlite3.DatabaseError as exc:
+    assert "stale" in str(exc), str(exc)
+rest = cur_m.fetchall()
+assert [r[0] for r in rest] == [2, 10], rest
+cur_m.close()
+a.rollback()
+a.close()
+b2.commit()
+b2.close()
+
+c = sqlite3.connect(PATH)
+assert [r[0] for r in c.execute("SELECT k FROM notes ORDER BY k").fetchall()] == [1, 2, 10, 11]
+c.close()
+print("ok")
+`
+
+// Two independent guest connections on one staged root keep separate TEMP,
+// transactions, cursors and close lifetimes, and match CPython delete-journal
+// busy-commit semantics with zero busy wait.
+func TestWritableProgramTwoIndependentConnections(t *testing.T) {
+	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v); INSERT INTO notes VALUES(1,'a'),(2,'b')")
+	before := imageDigest(t, s.committed)
+	resp := s.run(t, twoConnectionsProgram)
+	if resp.ExitCode != 0 || resp.Stdout != "ok\n" {
+		t.Fatalf("exit=%d out=%q err=%q stop=%+v", resp.ExitCode, resp.Stdout, resp.Stderr, resp.Stop)
+	}
+	if resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseUnpublished || resp.Databases.Roots != 1 {
+		t.Fatalf("staged writes read as published: clean=%t databases=%+v", resp.CleanCompletion, resp.Databases)
+	}
+	if imageDigest(t, s.committed) != before {
+		t.Fatal("staging changed the committed image")
+	}
+	if left, err := os.ReadDir(filepath.Join(s.private, "staged")); err != nil || len(left) != 0 {
+		t.Fatalf("staged images remain: %v %v", left, err)
 	}
 }

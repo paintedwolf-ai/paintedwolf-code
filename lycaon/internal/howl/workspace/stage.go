@@ -106,6 +106,7 @@ func (d *Directory) stage(ctx context.Context, e Entry) (*Stage, error) {
 	ok := false
 	defer func() {
 		if !ok {
+			d.releaseStaged(st.id)
 			liveStages.Delete(st.path)
 			_ = os.Remove(st.path)
 		}
@@ -114,6 +115,12 @@ func (d *Directory) stage(ctx context.Context, e Entry) (*Stage, error) {
 	info, err := os.Lstat(committed)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
+		d.publishMu.Lock()
+		sidecarErr := privateSidecars(committed, true)
+		d.publishMu.Unlock()
+		if sidecarErr != nil {
+			return nil, sidecarErr
+		}
 		st.fresh = true
 	case err != nil || !info.Mode().IsRegular() || info.Size() == 0:
 		return nil, ErrUnavailable
@@ -158,6 +165,13 @@ func (d *Directory) copyCommitted(ctx context.Context, key, committed string, st
 	if err := tx.QueryRowContext(ctx, "SELECT root, generation FROM howl_owner WHERE id=1").Scan(&root, &st.base); err != nil || root != key || st.base < 0 {
 		return ErrUnavailable
 	}
+	committedInfo, err := os.Lstat(committed)
+	if err != nil || !committedInfo.Mode().IsRegular() || committedInfo.Size() == 0 {
+		return ErrUnavailable
+	}
+	if err := d.reserveStagedCopyLocked(ctx, st.id, committedInfo.Size()); err != nil {
+		return err
+	}
 	cloned, err := fileclone.Clone(committed, st.path)
 	if err != nil {
 		return ErrUnavailable
@@ -200,10 +214,11 @@ func copyImage(src, dst string) error {
 	return nil
 }
 
-// Lease opens one connection's view of the staged image.
+// Lease opens one connection's view of the staged image. Multiple handles may
+// lease the same staged image concurrently with independent SQLite state.
 func (st *Stage) Lease(ctx context.Context) (*shell.Lease, error) {
 	st.mu.Lock()
-	if st.closed || st.failed || st.leases != 0 {
+	if st.closed || st.failed {
 		st.mu.Unlock()
 		return nil, ErrUnavailable
 	}
@@ -234,12 +249,18 @@ func (st *Stage) Lease(ctx context.Context) (*shell.Lease, error) {
 		}
 		lease = &shell.Lease{
 			RootID: key, Path: st.path, Source: source, New: fresh,
-			Initialized: func(context.Context) error { return nil },
-			Acquire:     st.acquire,
-			Publish:     st.publish,
-			Staged:      st.record,
-			Validate:    func(ctx context.Context) error { return validate(ctx, key) },
-			Authorize:   validate,
+			Initialized: func(context.Context) error {
+				st.mu.Lock()
+				st.fresh = false
+				st.mu.Unlock()
+				return nil
+			},
+			Acquire:    st.acquire,
+			Publish:    st.publish,
+			Staged:     st.record,
+			Concurrent: st.concurrent,
+			Validate:   func(ctx context.Context) error { return validate(ctx, key) },
+			Authorize: validate,
 		}
 		lease.Close = sync.OnceValue(func() error {
 			closed.Store(true)
@@ -257,6 +278,12 @@ func (st *Stage) Lease(ctx context.Context) (*shell.Lease, error) {
 		return nil, err
 	}
 	return lease, nil
+}
+
+func (st *Stage) concurrent() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.leases > 1
 }
 
 func (st *Stage) acquire(ctx context.Context) (func(), error) {

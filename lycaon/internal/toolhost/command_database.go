@@ -38,14 +38,15 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 		if err != nil || len(bound.Operands()) == 0 {
 			return "", false
 		}
-		if _, _, err := projectpaths.DatabaseOperand(root, bound.Operands()[0].Value); err != nil {
+		_, entry, err := projectpaths.DatabaseOperand(root, bound.Operands()[0].Value)
+		if err != nil {
 			return "", false
 		}
 		tc := root.ToolContext()
 		if _, err := boundary.CommandEffects(ctx, tc.ProfileID()); err != nil {
 			return "", false
 		}
-		return commandmode.SelectDatabaseMode(bound, !databaseWrites(ctx, boundary, tc))
+		return commandmode.SelectDatabaseMode(bound, entry.Records() || !databaseWrites(ctx, boundary, tc))
 	}, Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 		args := request.Argv.Values()[1:]
 		opts, err := shell.Parse(args)
@@ -66,7 +67,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 			return command.NativePrepared{}, err
 		}
 		scope := command.DatabaseScopeFor(dispatch, request)
-		mode, known := commandmode.SelectDatabaseMode(bound, !scope.Writable)
+		mode, known := commandmode.SelectDatabaseMode(bound, entry.Records() || !scope.Writable)
 		if !known {
 			return command.NativePrepared{}, workspace.ErrUnavailable
 		}

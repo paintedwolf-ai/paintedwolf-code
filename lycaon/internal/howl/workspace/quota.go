@@ -22,11 +22,15 @@ type diskUsage struct {
 	writers         map[string]bool
 	total, reserved int64
 	audits          int
-	// staged charges each staged image's growth over its base. Staged
-	// writer slots are separate, so they never block a committed audit.
-	staged        map[string]int64
-	stagedWriters map[string]bool
-	stagedTotal   int64
+	// staged charges each staged image's growth over its base. stagedCopies
+	// separately reserves each staged image's logical base copy against
+	// remaining staged-byte capacity before creation. Staged writer slots are
+	// separate, so they never block a committed audit.
+	staged          map[string]int64
+	stagedWriters   map[string]bool
+	stagedTotal     int64
+	stagedCopies    map[string]int64
+	stagedCopyTotal int64
 }
 
 func (d *Directory) audit(ctx context.Context) error {
@@ -233,10 +237,39 @@ func (d *Directory) chargeStaged(id string, growth int64) {
 	u.staged[id] = growth
 }
 
+// reserveStagedCopyLocked reserves a staged image's logical copy size against
+// remaining staged-byte capacity before cloning or copying. Caller holds
+// d.publishMu.
+func (d *Directory) reserveStagedCopyLocked(ctx context.Context, id string, size int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	u := &d.usage
+	if u.files == nil {
+		if len(u.writers) != 0 {
+			return ErrBusy
+		}
+		if err := d.audit(ctx); err != nil {
+			return err
+		}
+	}
+	if size <= 0 || size > shell.RootBytes || size > SessionBytes-u.total-u.stagedTotal-u.stagedCopyTotal {
+		return shell.ErrQuota
+	}
+	if u.stagedCopies == nil {
+		u.stagedCopies = map[string]int64{}
+	}
+	u.stagedCopies[id] = size
+	u.stagedCopyTotal += size
+	return nil
+}
+
 func (d *Directory) releaseStaged(id string) {
 	d.publishMu.Lock()
 	defer d.publishMu.Unlock()
 	u := &d.usage
 	u.stagedTotal -= u.staged[id]
 	delete(u.staged, id)
+	u.stagedCopyTotal -= u.stagedCopies[id]
+	delete(u.stagedCopies, id)
 }
