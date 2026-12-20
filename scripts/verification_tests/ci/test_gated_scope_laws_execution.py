@@ -5,12 +5,12 @@ inventory comes from the Go sources and each scope from what the task, plan, wor
 """
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 import unittest
 
-from verification_plan import expand
+from ci_policy.tier_reach.runs import stage_runs
+from verification_plan import expand, module_path
 from verification_tests.ci import gotests
 from verification_tests.ci.workflows import ROOT, evaluate, plan, render, taskfile, workflow
 
@@ -79,7 +79,12 @@ class SeatbeltScopeLaws(unittest.TestCase):
         gated, = [stage for stage in expand(["test:seatbelt"]) if stage["name"] == "seatbelt:gated"]
         pattern, = gated["flags"]
         self.assertRegex(pattern, r"^-run=\^\(Test\w+(?:\|Test\w+)*\)\$$")
-        scope = gotests.Scope(gated["name"], gated["packages"], run=pattern.removeprefix("-run="))
+
+        def cases(stage):
+            run = stage_runs("confinement", stage, "darwin", "arm64", {}, module_path())
+            return {(pkg, name) for pkg, names in gotests.test_functions().items()
+                    if run.selects_package(pkg.removeprefix("./"))
+                    for name in names if name.startswith("Test") and run.selects_name(name)}
 
         def selection(outcome):
             context = {"steps": {focus.id: {"outcome": outcome}}}
@@ -87,26 +92,24 @@ class SeatbeltScopeLaws(unittest.TestCase):
             return macos_selection(broad, context)
 
         full = selection("skipped")
-        self.assertFalse(full["flags"])
-        for outcome in ("failure", "cancelled"):
-            self.assertEqual(selection(outcome), full)
-        remainder = selection("success")
-        skip, = remainder["flags"]
-        self.assertEqual(skip, "-skip=" + scope.run)
-        self.assertEqual({**remainder, "flags": []}, full)
-        self.assertEqual(full["options"], gated["options"])
-        self.assertEqual(full["bundled"], gated["bundled"])
+        original, = expand(["test:full"], full["packages"])
+        self.assertEqual(original["options"], gated["options"])
+        self.assertEqual(original["bundled"], gated["bundled"])
+        all_cases = cases(original)
+        focused = cases(gated)
+        self.assertTrue(all_cases & focused)
+        for outcome in ("skipped", "failure", "cancelled"):
+            with self.subTest(outcome=outcome):
+                self.assertEqual(cases(selection(outcome)), all_cases)
 
         # Go applies -skip across all selected packages. A namesake in an unrelated
         # package must not lose its only run.
-        packages = gotests.Scope("macOS", full["packages"])
-        all_cases = {(pkg, name) for pkg, names in gotests.test_functions().items() if packages.covers_package(pkg)
-                     for name in names if name.startswith("Test")}
-        overlap = {case for case in all_cases if scope.covers(*case)}
-        self.assertTrue(overlap)
-        remaining = {case for case in all_cases if not re.search(skip.removeprefix("-skip="), case[1])}
-        self.assertTrue(remaining.isdisjoint(overlap))
-        self.assertEqual(remaining | overlap, all_cases)
+        remainder = selection("success")
+        self.assertEqual(remainder["packages"], original["packages"])
+        self.assertEqual(remainder["flags"], [pattern.replace("-run=", "-skip=")])
+        remaining = cases(remainder)
+        self.assertTrue(remaining.isdisjoint(focused))
+        self.assertEqual(remaining | focused, all_cases | focused)
 
     def test_the_confinement_package_runs_unfiltered_and_every_catalog_leg_runs_in_full(self):
         self.assertTrue(any(scope.covers_package(CONFINE_PACKAGE) and not scope.run for scope in seatbelt_scopes()))
