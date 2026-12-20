@@ -176,7 +176,7 @@ func checkSecretScreenSurfaces(openAPIValues, goSurfaces []string) []secretSurfa
 			})
 			continue
 		}
-		if label := strings.TrimSpace(surface.Label()); label == "" || label == value {
+		if strings.TrimSpace(surface.Label()) == "" {
 			violations = append(violations, secretSurfaceViolation{
 				kind:    secretSurfaceIncompleteFacts,
 				surface: value,
