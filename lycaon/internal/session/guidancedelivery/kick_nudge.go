@@ -246,7 +246,6 @@ func (m *Service) appendHostKickMessage(
 		kind = api.MessageKindCoordinatorGuidance
 	}
 	kickMsg := api.Message{
-		WorkerNotice: notice,
 		ID:           uuid.NewString(),
 		Role:         api.MessageRoleUser,
 		Content:      nudge,
@@ -259,11 +258,18 @@ func (m *Service) appendHostKickMessage(
 		Visibility:   api.MessageVisibilityInternal,
 		CreatedAt:    time.Now().UTC(),
 	}
+	if notice != nil {
+		saved, err := m.transcript.AppendWorkerNotice(ctx, sessionID, kickMsg, *notice)
+		if err != nil {
+			if errors.Is(err, store.ErrWorkerNoticeObsolete) {
+				return api.Message{}, nil
+			}
+			return api.Message{}, err
+		}
+		return saved, nil
+	}
 	rows := []api.Message{kickMsg}
 	if err := m.transcript.Append(ctx, sessionID, rows...); err != nil {
-		if errors.Is(err, store.ErrWorkerNoticeObsolete) {
-			return api.Message{}, nil
-		}
 		return api.Message{}, err
 	}
 	return rows[0], nil

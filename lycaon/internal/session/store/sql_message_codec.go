@@ -155,16 +155,6 @@ func insertMessage(ctx context.Context, q *db.Queries, sessionID string, msg api
 		Ts:                      timelayout.Format(msg.CreatedAt),
 		ReasoningJson:           encoded.reasoning,
 	})
-	if err != nil || msg.WorkerNotice == nil {
-		return err
-	}
-	ref := msg.WorkerNotice
-	affected, err := q.RecordWorkerResultNotice(ctx, db.RecordWorkerResultNoticeParams{
-		MessageID: msg.ID, JobID: ref.JobID, ResultID: ref.ResultID, Attempt: int64(ref.Attempt),
-	})
-	if err == nil && affected == 0 {
-		return ErrWorkerNoticeObsolete
-	}
 	return err
 }
 

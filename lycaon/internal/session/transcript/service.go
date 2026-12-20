@@ -69,6 +69,7 @@ type WorkflowFeedback interface {
 }
 type WorkflowTranscript interface {
 	StampAndAppendMessages(ctx context.Context, sessionID string, msgs ...api.Message) error
+	StampAndAppendWorkerNotice(ctx context.Context, sessionID string, msg api.Message, notice api.WorkerResultRef) (api.Message, error)
 }
 
 type Reconciler interface {

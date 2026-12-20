@@ -68,7 +68,7 @@ func TestWorkerPresentationOwnership(t *testing.T) {
 			stage := func(ref api.WorkerResultRef, want error) string {
 				t.Helper()
 				id := uuid.NewString()
-				err := st.Transcript.AppendMessages(ctx, session, api.Message{ID: id, Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Kind: api.MessageKindHostKick, WorkerNotice: &ref, Content: "notice", ContentParts: []api.MessageContentPart{{Origin: api.MessageOriginHost, Source: api.ContentSourceWorkerResultData, Authority: api.ContentAuthorityNone, Content: "notice"}}})
+				_, err := st.Transcript.AppendWorkerNotice(ctx, session, api.Message{ID: id, Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Kind: api.MessageKindHostKick, Content: "notice", ContentParts: []api.MessageContentPart{{Origin: api.MessageOriginHost, Source: api.ContentSourceWorkerResultData, Authority: api.ContentAuthorityNone, Content: "notice"}}}, ref)
 				if !errors.Is(err, want) {
 					t.Fatalf("stage: got %v want %v", err, want)
 				}

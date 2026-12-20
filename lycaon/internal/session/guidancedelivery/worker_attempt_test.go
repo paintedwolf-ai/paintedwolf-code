@@ -20,6 +20,13 @@ func (appendMessages guidanceAppend) Append(ctx context.Context, session string,
 	return appendMessages(ctx, session, messages...)
 }
 
+func (appendMessages guidanceAppend) AppendWorkerNotice(ctx context.Context, session string, message api.Message, _ api.WorkerResultRef) (api.Message, error) {
+	if err := appendMessages(ctx, session, message); err != nil {
+		return api.Message{}, err
+	}
+	return message, nil
+}
+
 type workerGeneration struct {
 	generation int64
 	changing   bool

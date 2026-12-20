@@ -45,6 +45,44 @@ func (s *sqlTranscript) AppendMessages(ctx context.Context, id string, msgs ...a
 	return nil
 }
 
+// AppendWorkerNotice appends one staged worker notice and binds it to notice
+// in the same transaction, rolling back with ErrWorkerNoticeObsolete if the
+// result is no longer pending.
+func (s *sqlTranscript) AppendWorkerNotice(ctx context.Context, id string, msg api.Message, notice api.WorkerResultRef) (api.Message, error) {
+	if err := ctx.Err(); err != nil {
+		return api.Message{}, err
+	}
+	core := s.core
+	unlock := core.lockMutation(id)
+	defer unlock()
+	if _, err := getSessionSQL(ctx, core, id); err != nil {
+		return api.Message{}, err
+	}
+	tx, err := core.db.BeginTx(ctx, nil)
+	if err != nil {
+		return api.Message{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows := []api.Message{msg}
+	if err := appendMessagesTx(ctx, core, tx, id, rows...); err != nil {
+		return api.Message{}, err
+	}
+	affected, err := core.queries.WithTx(tx).RecordWorkerResultNotice(ctx, db.RecordWorkerResultNoticeParams{
+		MessageID: rows[0].ID, JobID: notice.JobID, ResultID: notice.ResultID, Attempt: int64(notice.Attempt),
+	})
+	if err != nil {
+		return api.Message{}, err
+	}
+	if affected == 0 {
+		return api.Message{}, ErrWorkerNoticeObsolete
+	}
+	if err := tx.Commit(); err != nil {
+		return api.Message{}, err
+	}
+	core.outbox.Notify()
+	return rows[0], nil
+}
+
 // AppendMessagesWith commits related state with the transcript rows.
 func (s *sqlTranscript) AppendMessagesWith(ctx context.Context, id string, mutate func(*sql.Tx) ([]api.Message, error)) error {
 	if err := ctx.Err(); err != nil {
