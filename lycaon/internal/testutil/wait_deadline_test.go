@@ -63,3 +63,41 @@ func TestWaitDeadlineRejectsAMalformedLead(t *testing.T) {
 		})
 	}
 }
+
+func TestSuiteDeadlineUsesBinaryTimeoutAndReportLead(t *testing.T) {
+	started := time.Unix(1_000, 0)
+	got, ok := suiteDeadlineFrom(started, 5*time.Minute, "2")
+	want := started.Add(5*time.Minute - 2*time.Second)
+	if !ok || !got.Equal(want) {
+		t.Fatalf("suiteDeadlineFrom = %v, %v, want %v, true", got, ok, want)
+	}
+	if _, ok := suiteDeadlineFrom(started, 0, "2"); ok {
+		t.Fatal("zero timeout reported a suite deadline")
+	}
+	gotMalformed, ok := suiteDeadlineFrom(started, time.Minute, "bad")
+	if !ok || !gotMalformed.Equal(started.Add(time.Minute)) {
+		t.Fatalf("malformed lead = %v, %v, want %v, true", gotMalformed, ok, started.Add(time.Minute))
+	}
+}
+
+func TestBinaryTestTimeoutParsesUnparsedArgs(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		want   time.Duration
+		wantOK bool
+	}{
+		{"equals", []string{"-test.timeout=90s"}, 90 * time.Second, true},
+		{"separate", []string{"-test.v", "-test.timeout", "2m"}, 2 * time.Minute, true},
+		{"zero", []string{"-test.timeout=0"}, 0, false},
+		{"missing", []string{"-test.v"}, 0, false},
+		{"after_double_dash", []string{"--", "-test.timeout=90s"}, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := binaryTestTimeout(nil, tc.args)
+			if ok != tc.wantOK || got != tc.want {
+				t.Fatalf("binaryTestTimeout(%v) = %v, %v, want %v, %v", tc.args, got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+}

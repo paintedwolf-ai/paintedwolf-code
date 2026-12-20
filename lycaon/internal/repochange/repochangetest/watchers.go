@@ -3,6 +3,7 @@ package repochangetest
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -33,11 +34,27 @@ func Acquire(t testing.TB) {
 }
 
 // Suite acquires streams before TestMain runs and returns its final cleanup.
+// Cleanup is bounded by the test binary's shared run deadline when available,
+// because testing.M.Run stops Go's timeout alarm before returning.
 func Suite() func() {
+	started := time.Now()
 	release := repochange.AcquireWatcherLifetime()
-	// The test binary's timeout bounds a release that never finishes.
+	return suiteCleanup(started, release, testutil.SuiteDeadline)
+}
+
+func suiteCleanup(started time.Time, release func(context.Context) error, deadlineFn func(time.Time) (time.Time, bool)) func() {
 	return func() {
-		if err := release(context.Background()); err != nil {
+		ctx := context.Background()
+		deadline, bounded := deadlineFn(started)
+		if bounded {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, deadline)
+			defer cancel()
+		}
+		if err := release(ctx); err != nil {
+			if bounded {
+				panic(fmt.Sprintf("release repository-change suite after %s (deadline %s): %v", time.Since(started).Round(time.Millisecond), deadline.Format(time.RFC3339), err))
+			}
 			panic("release repository-change suite: " + err.Error())
 		}
 	}
