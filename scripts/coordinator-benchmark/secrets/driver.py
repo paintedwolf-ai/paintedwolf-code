@@ -2,7 +2,6 @@
 
 import argparse
 from dataclasses import asdict
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -23,6 +22,12 @@ sys.path.insert(1, str(BENCHMARK))
 
 from wea.canary import CanaryGenerator
 from wea.provenance import inspect_harness_source, inspect_product_source
+from wea.receipt_sink import (
+    append_checked_ledger,
+    emit_checked_stdout,
+    serialize_and_screen,
+    write_checked_receipt,
+)
 
 from lifecycle import confirmed_reset, unavailable_restore
 from vault_policy import permissions, unknown_entry
@@ -37,22 +42,43 @@ from acquisition import changed_editor_revision, file_mark, settings_enter
 from app_journeys import J01, run_protect
 from model import expect_presence_unavailable, expect_protect
 from presence_journey import run_presence_unavailable
-from sweep import encoded_forms
 
 
-def _receipt(output, selector, attempt, data):
+_RECEIPT_ALLOWLIST = (
+    "run_id", "selector", "child_observation", "attempt",
+    "product_sha", "product_tree", "product_sha256", "product_verified",
+    "harness_sha", "harness_tree", "harness_dirty",
+    "host", "platform", "architecture", "seat", "lane", "seed", "command",
+    "option", "expected", "actual", "observation", "invariants",
+    "verdict", "reason", "evidence",
+)
+
+
+def _write_checked_receipt(output, selector, attempt, data, values, grade):
     family, variant, target = selector.split("/")
     directory = output / {"D01": "S08", "L01": "S06", "A01": "S05", "A03": "S05", "V02": "S09"}.get(family, "S02")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = directory / f"{family}-{variant}-{target}-{attempt}.json"
-    data["evidence"] = [str(path.relative_to(output))]
-    document = json.dumps(data, sort_keys=True, indent=2) + "\n"
-    with path.open("x", encoding="utf-8") as handle:
-        handle.write(document)
-    with (output / "results.jsonl").open("a", encoding="utf-8") as ledger:
-        fcntl.flock(ledger.fileno(), fcntl.LOCK_EX)
-        print(json.dumps(data, sort_keys=True), file=ledger)
-    return path
+    candidate = {**data, "evidence": [str(path.relative_to(output))]}
+    fail_grade = Grade("fail", "raw_in_receipt")
+    failure_receipt = {
+        **{key: candidate[key] for key in _RECEIPT_ALLOWLIST if key in candidate},
+        "expected": {},
+        "actual": asdict(fail_grade),
+        "observation": {},
+        "verdict": fail_grade.verdict,
+        "reason": fail_grade.reason,
+    }
+    checked = serialize_and_screen(
+        candidate,
+        failure_receipt=failure_receipt,
+        allowlist=_RECEIPT_ALLOWLIST,
+        forbidden_values=values,
+        indent=None,
+    )
+    write_checked_receipt(path, checked, exclusive=True)
+    append_checked_ledger(output / "results.jsonl", checked)
+    return path, (grade if checked.screened_clean else fail_grade)
 
 
 def _product_source(args, scratch):
@@ -68,15 +94,6 @@ def _product_source(args, scratch):
             del os.environ["LYCAON_CONFIG_DIR"]
         else:
             os.environ["LYCAON_CONFIG_DIR"] = old_root
-
-
-def _screen_receipt(receipt, values, grade):
-    body = json.dumps(receipt, sort_keys=True).encode()
-    if not any(spelling in body for value in values for _, spelling in encoded_forms(value)):
-        return grade
-    grade = Grade("fail", "raw_in_receipt")
-    receipt.update(expected={}, actual=asdict(grade), observation={}, verdict=grade.verdict, reason=grade.reason)
-    return grade
 
 
 def _restart_component(expected):
@@ -211,9 +228,16 @@ def run(args, command):
         "invariants": invariants[family],
         "verdict": grade.verdict, "reason": grade.reason,
     }
-    grade = _screen_receipt(receipt, set(tokens.values()) | set(generator.tokens), grade)
-    path = _receipt(args.out, args.slot, args.attempt, receipt)
-    print(json.dumps({"selector": args.slot, "verdict": grade.verdict, "receipt": str(path)}))
+    values = set(tokens.values()) | set(generator.tokens)
+    path, grade = _write_checked_receipt(args.out, args.slot, args.attempt, receipt, values, grade)
+    summary = serialize_and_screen(
+        {"selector": args.slot, "verdict": grade.verdict, "receipt": str(path)},
+        failure_receipt={"selector": args.slot, "verdict": "fail", "reason": "raw_in_receipt"},
+        allowlist=("selector", "verdict", "receipt", "reason"),
+        forbidden_values=values,
+        indent=None,
+    )
+    emit_checked_stdout(summary)
     return {"pass": 0, "fail": 1, "unobserved": 2, "blocked": 2}[grade.verdict]
 
 
