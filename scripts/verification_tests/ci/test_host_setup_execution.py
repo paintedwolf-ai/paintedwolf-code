@@ -121,14 +121,17 @@ class SetupDevRepositoryToolsTests(unittest.TestCase):
                               env=env, capture_output=True, text=True)
 
     def test_failed_probe_does_not_trigger_installation(self):
+        probe_log = self.root / "probe.log"
         self._write_exec(self.root / "scripts" / "ci_policy" / "host_setup.py",
-                         "import sys\nsys.stderr.write('probe crashed\\n')\nsys.exit(1)\n")
+                         f"import pathlib, sys\n"
+                         f"pathlib.Path({str(probe_log)!r}).write_text(' '.join(sys.argv[1:]) + '\\n')\n"
+                         f"sys.exit(1)\n")
         self._write_exec(self.root / "scripts" / "ci_policy" / "provision.sh",
                          f"#!/bin/sh\necho \"$*\" >> '{self.provision_log}'\nexit 0\n")
         result = self._run_setup_dev()
+        self.assertEqual(probe_log.read_text().splitlines(), ["repository-tools"])
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.provision_log.exists())
-        self.assertIn("probe failed", result.stderr)
 
     def test_installer_leaving_command_unavailable_fails_setup_with_diagnostics(self):
         tools = host_setup.REPOSITORY_TOOLS[sys.platform]
