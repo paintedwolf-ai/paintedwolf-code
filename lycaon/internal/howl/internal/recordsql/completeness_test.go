@@ -2,6 +2,7 @@ package recordsql
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"reflect"
 	"testing"
@@ -237,11 +238,8 @@ func TestCoverageEmptySessionDiagnosticsAndErrors(t *testing.T) {
 		t.Fatalf("RecordDeliveryTruncation = %+v", added)
 	}
 	m.End()
-	if got := m.CoverageForAlias("main"); len(got) < 2 {
-		t.Fatalf("CoverageForAlias(main) = %+v", got)
-	}
-	if got := m.CoverageForAlias("other"); len(got) != 0 {
-		t.Fatalf("CoverageForAlias(other) = %+v, want empty", got)
+	if got := m.SessionCoverage(); len(got) < 2 {
+		t.Fatalf("SessionCoverage = %+v", got)
 	}
 
 	// Saved view + grouped aggregate composition across records relations
@@ -256,6 +254,113 @@ func TestCoverageEmptySessionDiagnosticsAndErrors(t *testing.T) {
 	}
 	if cov := m.StatementCoverage(); len(cov) != 1 || cov[0].Entry.Relation != recordrelations.Diagnostics || cov[0].Entry.Reason != recordrelations.ReasonBudget {
 		t.Fatalf("saved view coverage = %+v", cov)
+	}
+	m.End()
+}
+
+// A Git gap recorded under an attached root alias must reach records.coverage
+// across distinct database aliases, keeping the four public columns unchanged
+// and preserving each originating root and distinct read snapshot.
+func TestCrossDatabaseCoverageAcrossDistinctAliases(t *testing.T) {
+	ctx := t.Context()
+	d := &sqlite.Driver{}
+	m, err := Register(d)
+	testutil.FailErr(t, "register", err)
+	name := t.Name()
+	sql.Register(name, d)
+	db, err := sql.Open(name, ":memory:")
+	testutil.FailErr(t, "open", err)
+	t.Cleanup(func() { testutil.FailErr(t, "close db", db.Close()) })
+	c, err := db.Conn(ctx)
+	testutil.FailErr(t, "conn", err)
+	t.Cleanup(func() { testutil.FailErr(t, "close conn", c.Close()) })
+
+	// main hosts records.db relations (including four-column coverage); peer
+	// hosts root Git relations under a distinct database alias.
+	records, err := schema.Records()
+	testutil.FailErr(t, "schema records", err)
+	for _, o := range records {
+		_, err = c.ExecContext(ctx, o.PhysicalSQL())
+		testutil.FailErr(t, "create records "+o.Name, err)
+	}
+	_, err = c.ExecContext(ctx, "ATTACH DATABASE ':memory:' AS peer")
+	testutil.FailErr(t, "attach peer", err)
+	roots, err := schema.Objects()
+	testutil.FailErr(t, "schema objects", err)
+	for _, o := range roots {
+		if o.Kind != schema.Record {
+			continue
+		}
+		_, err = c.ExecContext(ctx, "CREATE VIRTUAL TABLE peer."+o.Name+" USING "+schema.RecordModule)
+		testutil.FailErr(t, "create peer "+o.Name, err)
+	}
+
+	testutil.FailErr(t, "bind main", m.Bind("main", &recordrelations.Readers{}))
+	testutil.FailErr(t, "bind peer", m.Bind("peer", &recordrelations.Readers{
+		GitCommits: func(context.Context, recordrelations.Request) ([]recordrelations.GitCommitsRow, []recordrelations.Incomplete, error) {
+			return []recordrelations.GitCommitsRow{{SHA: "abc"}}, []recordrelations.Incomplete{{
+				Reason:  recordrelations.ReasonShallowHistory,
+				Subject: "HEAD",
+				Count:   1,
+			}}, nil
+		},
+	}))
+	m.SetOrigin("main", "root-records", "")
+	m.SetOrigin("peer", "root-peer", "")
+
+	// Two unversioned Git reads on peer must carry distinct statement-scoped snapshots.
+	m.BeginStatement(ctx, 1)
+	_, err = drain(ctx, c, "SELECT sha FROM peer.git_commits")
+	testutil.FailErr(t, "peer read 1", err)
+	cov1 := m.StatementCoverage()
+	m.End()
+
+	m.BeginStatement(ctx, 2)
+	_, err = drain(ctx, c, "SELECT sha FROM peer.git_commits")
+	testutil.FailErr(t, "peer read 2", err)
+	cov2 := m.StatementCoverage()
+	m.End()
+
+	// A versioned read preserves its actual read identity.
+	m.SetOrigin("peer", "root-peer", "git:oid:abc123")
+	m.BeginStatement(ctx, 3)
+	_, err = drain(ctx, c, "SELECT sha FROM peer.git_commits")
+	testutil.FailErr(t, "peer read 3", err)
+	cov3 := m.StatementCoverage()
+	m.End()
+
+	if len(cov1) != 1 || len(cov2) != 1 || len(cov3) != 1 {
+		t.Fatalf("unexpected coverage counts: %d %d %d", len(cov1), len(cov2), len(cov3))
+	}
+	if cov1[0].Snapshot == cov2[0].Snapshot || cov1[0].Snapshot != "records:root-peer:stmt:1" || cov2[0].Snapshot != "records:root-peer:stmt:2" {
+		t.Fatalf("unversioned reads did not get distinct statement-scoped snapshots: %q vs %q", cov1[0].Snapshot, cov2[0].Snapshot)
+	}
+	if cov3[0].Snapshot != "git:oid:abc123" {
+		t.Fatalf("versioned read lost actual read identity: %q", cov3[0].Snapshot)
+	}
+
+	// Reading main.coverage (records DB alias) exposes peer's gaps across the
+	// database boundary with the four public columns and full internal provenance.
+	m.BeginStatement(ctx, 4)
+	rows, err := c.QueryContext(ctx, "SELECT relation, reason, subject, count FROM main.coverage")
+	testutil.FailErr(t, "query main.coverage", err)
+	var gotCount int
+	for rows.Next() {
+		var rel, reason, subject string
+		var count int64
+		testutil.FailErr(t, "scan coverage", rows.Scan(&rel, &reason, &subject, &count))
+		if rel != string(recordrelations.GitCommits) || reason != string(recordrelations.ReasonShallowHistory) || subject != "HEAD" || count != 1 {
+			t.Fatalf("unexpected coverage row: (%q, %q, %q, %d)", rel, reason, subject, count)
+		}
+		gotCount++
+	}
+	testutil.FailErr(t, "close coverage rows", rows.Close())
+	if gotCount != 3 {
+		t.Fatalf("main.coverage returned %d rows across database boundary, want 3", gotCount)
+	}
+	reads := m.StatementCoverageReads()
+	if len(reads) != 3 || reads[0].Alias != "peer" || reads[0].RootID != "root-peer" || reads[0].Snapshot != "records:root-peer:stmt:1" || reads[1].Snapshot != "records:root-peer:stmt:2" || reads[2].Snapshot != "git:oid:abc123" {
+		t.Fatalf("StatementCoverageReads lost cross-alias provenance: %+v", reads)
 	}
 	m.End()
 }

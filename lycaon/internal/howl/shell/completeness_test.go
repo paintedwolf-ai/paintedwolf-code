@@ -272,6 +272,98 @@ func TestRecordCompletenessAttachedRootProvenanceAndAuthorization(t *testing.T) 
 	}
 }
 
+// A Git gap recorded under an attached root alias reaches records.coverage
+// across distinct database aliases while keeping graph coverage separate,
+// preserving distinct statement-scoped read snapshots, and blocking both data
+// and counts when the originating root is revoked before delivery.
+func TestRecordCompletenessCrossAliasCoverageAndRevocation(t *testing.T) {
+	ctx := t.Context()
+	shallow := []recordrelations.Incomplete{{Reason: recordrelations.ReasonShallowHistory, Subject: "HEAD", Count: 1}}
+
+	h := graphHost(t)
+	h.roots["/db/records.db"] = "rootR"
+	broker := &perRootBroker{
+		testHost: h,
+		byRoot: map[string]*recordrelations.Readers{
+			"rootA": testCompletenessReaders(nil, testCompletenessCommitRows),
+			"rootB": testCompletenessReaders(shallow, testCompletenessCommitRows),
+			"rootR": {},
+		},
+	}
+
+	var stdout bytes.Buffer
+	s, err := openWorkspace(ctx, Invocation{
+		Broker: broker, Budget: h, OperationID: "sd05-cross-alias-coverage",
+		AdmitWrite: func(context.Context, Write) error { return nil },
+		Stdout:     &stdout, Stderr: io.Discard,
+	}, mainPath, false)
+	testutil.FailErr(t, "open session", err)
+	s.opts.separator = "|"
+	s.opts.newline = "\n"
+	t.Cleanup(func() { _ = s.close(ctx) })
+
+	// Attach peer root (Git tables) and rec (records.db with four-column record coverage).
+	testutil.FailErr(t, "attach peer and rec", s.script(ctx, strings.NewReader("ATTACH '/db/peer.db' AS peer; ATTACH '/db/records.db' AS rec;")))
+	_, err = s.store.c.ExecContext(ctx, "DROP TABLE rec.coverage; CREATE VIRTUAL TABLE rec.coverage USING howl_records")
+	testutil.FailErr(t, "bind rec.coverage as record virtual table", err)
+
+	// Two unversioned reads of peer.git_commits must produce two distinct
+	// statement-scoped read snapshots under rootB.
+	testutil.FailErr(t, "peer read 1", s.script(ctx, strings.NewReader("SELECT sha FROM peer.git_commits;")))
+	testutil.FailErr(t, "peer read 2", s.script(ctx, strings.NewReader("SELECT sha FROM peer.git_commits;")))
+	snaps := map[string]bool{}
+	for _, ev := range s.result.Evidence {
+		if ev.Root == "rootB" && ev.Relation == string(recordrelations.GitCommits) && ev.Reason == string(recordrelations.ReasonShallowHistory) {
+			snaps[ev.Snapshot] = true
+		}
+	}
+	if len(snaps) != 2 {
+		t.Fatalf("expected 2 distinct statement-scoped snapshots for two peer reads, got %v (evidence=%+v)", snaps, s.result.Evidence)
+	}
+
+	// Reading rec.coverage exposes peer's gaps across the database boundary
+	// with the four public columns and includes rootB in evidence.
+	stdout.Reset()
+	evBefore := len(s.result.Evidence)
+	testutil.FailErr(t, "read rec.coverage", s.script(ctx, strings.NewReader("SELECT relation, reason, subject, count FROM rec.coverage;")))
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(lines) != 2 || lines[0] != "git_commits|shallow_history|HEAD|1" || lines[1] != "git_commits|shallow_history|HEAD|1" {
+		t.Fatalf("rec.coverage output = %q, want 2 cross-alias git_commits rows", stdout.String())
+	}
+	var sawPeerInCoverageEv int
+	for _, ev := range s.result.Evidence[evBefore:] {
+		if ev.Root == "rootB" && ev.Relation == string(recordrelations.GitCommits) && snaps[ev.Snapshot] {
+			sawPeerInCoverageEv++
+		}
+	}
+	if sawPeerInCoverageEv != 2 {
+		t.Fatalf("rec.coverage evidence missing originating rootB snapshots: %+v", s.result.Evidence[evBefore:])
+	}
+
+	// Graph coverage on main stays completely separate from record coverage.
+	stdout.Reset()
+	testutil.FailErr(t, "read main graph coverage", s.script(ctx, strings.NewReader("SELECT count(*) FROM main.coverage;")))
+	if strings.Contains(stdout.String(), "git_commits") {
+		t.Fatalf("graph main.coverage leaked record coverage: %q", stdout.String())
+	}
+
+	// Revoking rootB blocks both data and count queries against rec.coverage
+	// before delivery, with zero bytes written to stdout.
+	h.blocked["rootB"] = true
+	for _, q := range []string{
+		"SELECT relation, reason, subject, count FROM rec.coverage;",
+		"SELECT count(*) FROM rec.coverage;",
+	} {
+		stdout.Reset()
+		if qErr := s.script(ctx, strings.NewReader(q)); qErr == nil {
+			t.Fatalf("revoked rootB leaked through %q: stdout=%q", q, stdout.String())
+		}
+		if stdout.Len() != 0 {
+			t.Fatalf("revoked rootB wrote stdout before failing on %q: %q", q, stdout.String())
+		}
+	}
+}
+
 // Cursor lifecycle isolation: zero delivery without prefetch, prefetch capture
 // without counting delivered rows, first row, early close, drain, next
 // statement isolation, and hidden-versus-missing rows.

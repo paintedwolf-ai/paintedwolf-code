@@ -112,12 +112,15 @@ func (m *Module) Bind(alias string, readers *recordrelations.Readers) error {
 	}
 	m.readers[alias] = readers
 	if _, ok := m.origins[alias]; !ok {
-		m.origins[alias] = Origin{RootID: alias, Snapshot: "records:" + alias}
+		m.origins[alias] = Origin{RootID: alias}
 	}
 	return nil
 }
 
-// SetOrigin binds the host root and snapshot identity for one schema alias.
+// SetOrigin binds the host root and optional versioned snapshot identity for
+// one schema alias. When snapshot is empty, reads synthesize a statement-scoped
+// identity so distinct unversioned Git or service reads do not collide on a
+// database generation alone.
 func (m *Module) SetOrigin(alias, rootID, snapshot string) {
 	if alias == "" {
 		return
@@ -125,22 +128,24 @@ func (m *Module) SetOrigin(alias, rootID, snapshot string) {
 	if rootID == "" {
 		rootID = alias
 	}
-	if snapshot == "" {
-		snapshot = "records:" + rootID
-	}
 	m.origins[alias] = Origin{RootID: rootID, Snapshot: snapshot}
 }
 
-// Snapshot returns the snapshot identity bound to alias, if any.
-func (m *Module) Snapshot(alias string) string {
-	return m.origins[alias].Snapshot
+// ReadSnapshot returns the actual read identity for alias when versioned, or a
+// statement-scoped read identity for unversioned reads.
+func (m *Module) ReadSnapshot(alias string) string {
+	orig := m.origin(alias)
+	if orig.Snapshot != "" {
+		return orig.Snapshot
+	}
+	return fmt.Sprintf("records:%s:stmt:%d", orig.RootID, m.statementNum)
 }
 
 func (m *Module) origin(alias string) Origin {
 	if o, ok := m.origins[alias]; ok && o.RootID != "" {
 		return o
 	}
-	return Origin{RootID: alias, Snapshot: "records:" + alias}
+	return Origin{RootID: alias}
 }
 
 // Unbind forgets an alias, for example after DETACH.
@@ -185,17 +190,6 @@ func (m *Module) SessionCoverage() []CoverageRecord {
 	return append([]CoverageRecord(nil), m.sessionCoverage...)
 }
 
-// CoverageForAlias returns the session coverage records originating from alias.
-func (m *Module) CoverageForAlias(alias string) []CoverageRecord {
-	var out []CoverageRecord
-	for _, rec := range m.sessionCoverage {
-		if rec.Alias == alias {
-			out = append(out, rec)
-		}
-	}
-	return out
-}
-
 // StatementCoverageReads returns the originating coverage records exposed by
 // coverage queries during the current statement.
 func (m *Module) StatementCoverageReads() []CoverageRecord {
@@ -219,7 +213,7 @@ func (m *Module) RecordDeliveryTruncation(subject string) []CoverageRecord {
 			Statement: m.statementNum,
 			Alias:     rd.Alias,
 			RootID:    orig.RootID,
-			Snapshot:  orig.Snapshot,
+			Snapshot:  m.ReadSnapshot(rd.Alias),
 			Entry: recordrelations.CoverageEntry{
 				Relation: rd.Relation,
 				Reason:   recordrelations.ReasonBudget,
@@ -371,7 +365,7 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	if !ok {
 		switch t.rel.catalog.Name {
 		case recordrelations.Coverage:
-			rows = t.m.coverageRows(t.alias)
+			rows = t.m.coverageRows()
 		case recordrelations.Diagnostics:
 			t.m.recordRead(t.alias, t.rel.catalog.Name)
 			if t.m.readers[t.alias] != nil && t.m.readers[t.alias].Diagnostics != nil {
@@ -445,12 +439,13 @@ func (m *Module) recordCoverage(alias string, entries []recordrelations.Coverage
 		return
 	}
 	orig := m.origin(alias)
+	snap := m.ReadSnapshot(alias)
 	for _, entry := range entries {
 		rec := CoverageRecord{
 			Statement: m.statementNum,
 			Alias:     alias,
 			RootID:    orig.RootID,
-			Snapshot:  orig.Snapshot,
+			Snapshot:  snap,
 			Entry:     entry,
 		}
 		m.statementCoverage = append(m.statementCoverage, rec)
@@ -458,12 +453,9 @@ func (m *Module) recordCoverage(alias string, entries []recordrelations.Coverage
 	}
 }
 
-func (m *Module) coverageRows(alias string) [][]any {
+func (m *Module) coverageRows() [][]any {
 	var out [][]any
 	for _, rec := range m.sessionCoverage {
-		if rec.Alias != alias {
-			continue
-		}
 		m.statementCoverageReads = append(m.statementCoverageReads, rec)
 		var subject any
 		if rec.Entry.Subject != "" {
