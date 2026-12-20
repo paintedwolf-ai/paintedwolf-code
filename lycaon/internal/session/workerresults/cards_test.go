@@ -212,6 +212,68 @@ func TestCardsProjectDoesNotCollapseSameStatusDistinctOutcomes(t *testing.T) {
 	}
 }
 
+func TestCardsProjectTerminalIdentityInvariantAcrossMutableMergeAndDeliveryChanges(t *testing.T) {
+	messages := storetest.New(t, testdbseed.DefaultProjectID)
+	parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent", err)
+	cards := NewCards(messages.Transcript, memoryTranscript{messages}, nil, nil)
+	testutil.FailErr(t, "ensure dispatch", cards.Ensure(t.Context(), parent.ID, WorkerDispatchRowInput{
+		JobID:          "job-mutable-replay",
+		AgentType:      "implementer",
+		ChildSessionID: "child-mutable-replay",
+		ToolCallID:     "call-mutable-replay",
+	}))
+	// First publication: merge_status=pending, state=complete.
+	envPending := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+		JobID: "job-mutable-replay", ChildSessionID: "child-mutable-replay", AgentType: "implementer",
+		State: string(api.WorkerSummaryStatusComplete), MergeStatus: string(api.WorkerMergeStatusPending),
+		Summary: "Implemented feature", Digest: "digest v1",
+	})
+	testutil.FailErr(t, "first publish", cards.Project(t.Context(), parent.ID, "job-mutable-replay", &api.WorkerSummaryMeta{
+		WorkerID: "job-mutable-replay", ChildSessionID: "child-mutable-replay", AgentType: "implementer",
+		Status: api.WorkerSummaryStatusComplete, Envelope: envPending,
+	}))
+	// Replay after MergeStatus mutated to landed and delivery evaluation changed state/digest:
+	// must deduplicate onto the exact same terminal outcome ID without appending a duplicate row.
+	envLandedBlocked := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+		JobID: "job-mutable-replay", ChildSessionID: "child-mutable-replay", AgentType: "implementer",
+		State: string(api.WorkerSummaryStatusFailed), MergeStatus: string(api.WorkerMergeStatusLanded),
+		Summary: "Implemented feature", Digest: "digest v2 blocked",
+	})
+	testutil.FailErr(t, "replay publish", cards.Project(t.Context(), parent.ID, "job-mutable-replay", &api.WorkerSummaryMeta{
+		WorkerID: "job-mutable-replay", ChildSessionID: "child-mutable-replay", AgentType: "implementer",
+		Status: api.WorkerSummaryStatusFailed, Envelope: envLandedBlocked,
+	}))
+	after, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
+	testutil.FailErr(t, "read transcript", err)
+	if len(after) != 3 {
+		t.Fatalf("mutable merge/delivery replay duplicated terminal completion row: got %d messages: %+v", len(after), after)
+	}
+
+	// Sequential distinct holds on a job must NOT collapse, while replaying the same hold deduplicates.
+	testutil.FailErr(t, "ensure hold job", cards.Ensure(t.Context(), parent.ID, WorkerDispatchRowInput{
+		JobID: "job-holds", AgentType: "implementer", ChildSessionID: "child-holds", ToolCallID: "call-holds",
+	}))
+	testutil.FailErr(t, "hold 1", cards.Hold(t.Context(), parent.ID, HoldInput{
+		JobID: "job-holds", AgentType: "implementer", ChildSessionID: "child-holds",
+		Report: api.WorkerChangeReport{ReceiptCount: 1, ChangedPaths: []string{"a.go"}},
+	}))
+	testutil.FailErr(t, "hold 1 replay", cards.Hold(t.Context(), parent.ID, HoldInput{
+		JobID: "job-holds", AgentType: "implementer", ChildSessionID: "child-holds",
+		Report: api.WorkerChangeReport{ReceiptCount: 1, ChangedPaths: []string{"a.go"}},
+	}))
+	testutil.FailErr(t, "hold 2 after resume", cards.Hold(t.Context(), parent.ID, HoldInput{
+		JobID: "job-holds", AgentType: "implementer", ChildSessionID: "child-holds",
+		Report: api.WorkerChangeReport{ReceiptCount: 3, ChangedPaths: []string{"a.go", "b.go"}},
+	}))
+	afterHolds, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
+	testutil.FailErr(t, "read holds", err)
+	// 3 rows from job-mutable-replay + 2 dispatch rows for job-holds + 2 distinct holds = 7 rows.
+	if len(afterHolds) != 7 {
+		t.Fatalf("expected 2 distinct holds (with replay deduped), got %d total messages: %+v", len(afterHolds), afterHolds)
+	}
+}
+
 // A round an instruction started completes onto that instruction's result;
 // an instruction that reached a running round started nothing to complete.
 func TestInstructedRoundCompletesOntoItsInstruction(t *testing.T) {
