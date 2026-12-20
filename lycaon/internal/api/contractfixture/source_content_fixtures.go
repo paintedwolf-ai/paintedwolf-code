@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	hostapi "github.com/lycaon/lycaon/internal/api"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/project"
@@ -33,7 +34,7 @@ func NewSourceContentFixture(t *testing.T, raw []byte) SourceContentFixture {
 	t.Helper()
 	ledger, database, withLedger := TestSourceLedger(t)
 	srv := NewTestServer(t, withLedger, WithSessionStore(sessionstore.NewSQL(database)), func(d *hostapi.Dependencies) {
-		d.Source.EditorDocuments = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects)
+		d.Source.EditorDocuments = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, documentcore.New)
 	})
 	dir := t.TempDir()
 	path := filepath.Join(dir, "content.txt")

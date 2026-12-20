@@ -113,14 +113,13 @@ type RootSource interface {
 // EngineStarter constructs the document-core engine for an editor service.
 type EngineStarter func(context.Context) (*documentcore.Engine, error)
 
-func New(store *Store, ledger Ledger, history *sourceledger.History, roots RootSource) *Service {
-	return NewWithEngine(store, ledger, history, roots, nil)
-}
-
-// NewWithEngine constructs an editor service with a fixed document-core engine starter.
-func NewWithEngine(store *Store, ledger Ledger, history *sourceledger.History, roots RootSource, startEngine EngineStarter) *Service {
+// New constructs an editor service with an explicit document-core engine starter.
+func New(store *Store, ledger Ledger, history *sourceledger.History, roots RootSource, startEngine EngineStarter) *Service {
 	if ledger == nil {
 		panic("editor document ledger is required")
+	}
+	if startEngine == nil {
+		panic("editor document engine starter is required")
 	}
 	s := &Service{
 		serviceCore: serviceCore{

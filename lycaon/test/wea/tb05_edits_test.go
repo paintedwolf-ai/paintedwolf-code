@@ -117,7 +117,7 @@ func newTB05Harness(t *testing.T, files map[string][]byte) *tb05Harness {
 	}
 	store := editordoctest.NewStore(sqlDB)
 	ledger := sourceledger.New(sqlDB, blobDir, sourceledger.Timing{})
-	svc := editordoc.New(store, ledger, ledger.History, tb05FixedRoots{p: p})
+	svc := editordoc.New(store, ledger, ledger.History, tb05FixedRoots{p: p}, documentcore.New)
 
 	h := &tb05Harness{
 		t:         t,
@@ -946,7 +946,7 @@ func TestWEATB05_E10_RestartDurabilityAcrossCommitPoints(t *testing.T) {
 		baseLedger1 := sourceledger.New(sqlDB1, blobDir, sourceledger.Timing{})
 		failLedger := &tb05FailingLedger{Store: baseLedger1}
 		store1 := editordoctest.NewStore(sqlDB1)
-		svc1 := editordoc.New(store1, failLedger, baseLedger1.History, tb05FixedRoots{p: p})
+		svc1 := editordoc.New(store1, failLedger, baseLedger1.History, tb05FixedRoots{p: p}, documentcore.New)
 
 		doc, err := svc1.Open(ctx, p, "durable.txt", rootID, "", "window-1", nil)
 		if err != nil {
@@ -974,7 +974,7 @@ func TestWEATB05_E10_RestartDurabilityAcrossCommitPoints(t *testing.T) {
 		sqlDB2 := testdbfixture.OpenPath(t, dbPath)
 		ledger2 := sourceledger.New(sqlDB2, blobDir, sourceledger.Timing{})
 		store2 := editordoctest.NewStore(sqlDB2)
-		svc2 := editordoc.New(store2, ledger2, ledger2.History, tb05FixedRoots{p: p})
+		svc2 := editordoc.New(store2, ledger2, ledger2.History, tb05FixedRoots{p: p}, documentcore.New)
 		defer svc2.Close(context.Background())
 
 		if err := svc2.Recover(ctx); err != nil {
@@ -1036,7 +1036,7 @@ func TestWEATB05_E10_RestartDurabilityAcrossCommitPoints(t *testing.T) {
 		}
 		// Restart without saving: disk must remain original, draft must survive durably in SQLite.
 		_ = h.service.Close(context.Background())
-		restarted := editordoc.New(h.store, h.ledger, h.ledger.History, tb05FixedRoots{p: h.project})
+		restarted := editordoc.New(h.store, h.ledger, h.ledger.History, tb05FixedRoots{p: h.project}, documentcore.New)
 		h.service = restarted
 		if err := restarted.Recover(ctx); err != nil {
 			t.Fatalf("Recover: %v", err)
@@ -1071,7 +1071,7 @@ func TestWEATB05_E10_RestartDurabilityAcrossCommitPoints(t *testing.T) {
 
 		// Restart service on same SQLite DB and replay the exact same OperationID.
 		_ = h.service.Close(context.Background())
-		restarted := editordoc.New(h.store, h.ledger, h.ledger.History, tb05FixedRoots{p: h.project})
+		restarted := editordoc.New(h.store, h.ledger, h.ledger.History, tb05FixedRoots{p: h.project}, documentcore.New)
 		h.service = restarted
 		res2, err := restarted.ApplyAgentEdit(ctx, edit)
 		if err != nil {
@@ -1106,7 +1106,7 @@ func TestWEATB05_E10_RestartDurabilityAcrossCommitPoints(t *testing.T) {
 		}
 		// Restart service and attach fresh change-event observer (simulating reconnecting window).
 		_ = h.service.Close(context.Background())
-		restarted := editordoc.New(h.store, h.ledger, h.ledger.History, tb05FixedRoots{p: h.project})
+		restarted := editordoc.New(h.store, h.ledger, h.ledger.History, tb05FixedRoots{p: h.project}, documentcore.New)
 		h.service = restarted
 		var postChanges []editordoc.Change
 		restarted.SetOnChange(func(_ context.Context, c editordoc.Change) {

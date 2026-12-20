@@ -130,7 +130,7 @@ func TestJqEditEnforcesConversationalReadBasisAndRebase(t *testing.T) {
 	ledger := h.tc.Source.SourceLedger.(*sourceledger.Store)
 	proj := project.Project{ID: "p1", Roots: []project.Root{{ID: "r1", Path: h.root}}}
 	store := editordoctest.NewStore(ledger.LedgerDB())
-	svc := editordoc.New(store, ledger, ledger.History, jqFixedRoots{p: &proj})
+	svc := editordoc.New(store, ledger, ledger.History, jqFixedRoots{p: &proj}, documentcore.New)
 	t.Cleanup(func() { _ = svc.Close(context.Background()) })
 	h.tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
 	h.tc.Source.EditorDocuments = jqEditorAdapter{service: svc}

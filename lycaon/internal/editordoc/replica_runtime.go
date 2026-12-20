@@ -57,11 +57,7 @@ func (r *replicaRuntime) ensureEngine(ctx context.Context) error {
 		r.entries = nil
 	}
 	if r.engine == nil {
-		starter := r.newEngine
-		if starter == nil {
-			starter = documentcore.New
-		}
-		engine, err := starter(ctx)
+		engine, err := r.newEngine(ctx)
 		if err != nil {
 			return err
 		}

@@ -1,5 +1,8 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: app }
+context_schema:
+  optional:
+    - provider_id
 title: MCP provider sandbox unavailable
 message: >-
   This local MCP provider requires process confinement, which is not available on this host right now.

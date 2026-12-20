@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -23,7 +24,7 @@ func TestOpenObservedKeepsSavedSourceAndLiveDraftDistinct(t *testing.T) {
 	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(root, "a.txt"), []byte("saved\n"), 0o644))
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	sourceHistory9 := sourceledger.New(db, t.TempDir(), sourceledger.Timing{})
-	service := New(NewStore(db), sourceHistory9, sourceHistory9.History, fixedRoots{p: p})
+	service := New(NewStore(db), sourceHistory9, sourceHistory9.History, fixedRoots{p: p}, documentcore.New)
 	closeServiceAtCleanup(t, service)
 	observation, err := projectsource.ObserveProjectSource(p, projectsource.SourceReadRequest{Path: "a.txt", RootID: rootID})
 	testutil.FailErr(t, "observe source", err)
@@ -85,7 +86,7 @@ func TestOpenObservedBinaryDoesNotCreateDocument(t *testing.T) {
 	testutil.FailErr(t, "write binary", os.WriteFile(filepath.Join(root, "data.bin"), []byte{0, 1, 2, 3}, 0o644))
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	sourceHistory10 := sourceledger.New(db, t.TempDir(), sourceledger.Timing{})
-	service := New(NewStore(db), sourceHistory10, sourceHistory10.History, fixedRoots{p: p})
+	service := New(NewStore(db), sourceHistory10, sourceHistory10.History, fixedRoots{p: p}, documentcore.New)
 	closeServiceAtCleanup(t, service)
 	observation, err := projectsource.ObserveProjectSource(p, projectsource.SourceReadRequest{Path: "data.bin", RootID: rootID})
 	testutil.FailErr(t, "observe binary", err)
@@ -104,7 +105,7 @@ func TestOpenRejectsDirectoryPath(t *testing.T) {
 	testdbseed.InsertProjectRootWithID(t, db, projectID, rootID, root)
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	sourceHistory := sourceledger.New(db, t.TempDir(), sourceledger.Timing{})
-	service := New(NewStore(db), sourceHistory, sourceHistory.History, fixedRoots{p: p})
+	service := New(NewStore(db), sourceHistory, sourceHistory.History, fixedRoots{p: p}, documentcore.New)
 	closeServiceAtCleanup(t, service)
 
 	for _, dirPath := range []string{".", "src"} {

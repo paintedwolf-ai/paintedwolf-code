@@ -488,7 +488,7 @@ func newDocumentCoreRefusalFixture(t *testing.T, notices *usernotice.Catalog, ca
 	seedRewind := &sourcerewind.Service{Planner: ledger.Comparisons}
 	seedSrv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sqlStore), func(d *hostapi.Dependencies) {
 		d.Core.UserNotices = notices
-		seedEditorSvc = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects)
+		seedEditorSvc = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, documentcore.New)
 		d.Source.EditorDocuments = seedEditorSvc
 		seedRewind.Mutations = d.Source.SourceMutations
 		seedRewind.Documents = seedEditorSvc
@@ -550,7 +550,7 @@ func newDocumentCoreRefusalFixture(t *testing.T, notices *usernotice.Catalog, ca
 	testRewind := &sourcerewind.Service{Planner: ledger.Comparisons}
 	f.srv = contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sqlStore), func(d *hostapi.Dependencies) {
 		d.Core.UserNotices = notices
-		refusingEditor := editordoc.NewWithEngine(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, func(context.Context) (*documentcore.Engine, error) {
+		refusingEditor := editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, func(context.Context) (*documentcore.Engine, error) {
 			f.hits.Add(1)
 			return nil, cause
 		})

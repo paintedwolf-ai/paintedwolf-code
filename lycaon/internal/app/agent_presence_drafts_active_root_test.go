@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/project"
@@ -33,7 +34,7 @@ func TestPresenceDraftsResolveBaselineSpellingsAgainstTheSessionFolder(t *testin
 
 	ledger := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
 	projects := project.NewSQLRegistry(sqlDB)
-	documents := editordoc.New(editordoctest.NewStore(sqlDB), ledger, ledger.History, projects)
+	documents := editordoc.New(editordoctest.NewStore(sqlDB), ledger, ledger.History, projects, documentcore.New)
 	p, err := projects.Get(t.Context(), projectID)
 	testutil.FailErr(t, "load project", err)
 	roots := project.RootRefsFrom(p)

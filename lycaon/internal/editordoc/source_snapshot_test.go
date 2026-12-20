@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -20,7 +21,7 @@ func TestSourceSnapshotUsesCurrentDiskOrPinnedUnsavedRevision(t *testing.T) {
 	testdbseed.InsertProjectRootWithID(t, db, projectID, rootID, root)
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	sourceHistory8 := sourceledger.New(db, t.TempDir(), sourceledger.Timing{})
-	service := New(NewStore(db), sourceHistory8, sourceHistory8.History, fixedRoots{p: p})
+	service := New(NewStore(db), sourceHistory8, sourceHistory8.History, fixedRoots{p: p}, documentcore.New)
 	closeServiceAtCleanup(t, service)
 	path := filepath.Join(root, "source.txt")
 	req := projectsource.SourceReadRequest{RootID: rootID, Path: "source.txt"}

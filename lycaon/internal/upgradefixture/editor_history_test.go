@@ -32,7 +32,7 @@ func TestRetainedEditorHistoryWithAndWithoutItsRecoveryCredential(t *testing.T) 
 	store := editordoc.NewStoreAt(database, dataDir)
 	testutil.FailErr(t, "initialize editor recovery", db.MigrateRecoveryStorage(ctx, database, "editor-v1", store.SealLegacyRecovery))
 	ledger := sourceledger.New(database, filepath.Join(dataDir, "source"), sourceledger.Timing{})
-	service := editordoc.New(store, ledger, ledger.History, projects)
+	service := editordoc.New(store, ledger, ledger.History, projects, documentcore.New)
 	t.Cleanup(func() { testutil.FailErr(t, "close editor service", service.Close(context.WithoutCancel(ctx))) })
 
 	const path = "note.txt"
