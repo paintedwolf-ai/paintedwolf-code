@@ -102,9 +102,9 @@ def main() -> int:
     # Kept state must outlive a scheduled run's own temp directory.
     base = env.get("PW_HOST_TMPDIR") if env.get("HARNESS_KEEP_STATE") == "1" else None
     state = Path(env.get("LYCAON_E2E_STATE_DIR") or tempfile.mkdtemp(prefix="lycaon-harness.", dir=base)).resolve()
-    socket_dir = create_socket_dir()
     token = secrets.token_hex(24)
-    env.update(LYCAON_E2E_STATE_DIR=str(state), LYCAON_E2E_SOCKET_DIR=str(socket_dir),
+    socket_dir = create_socket_dir(token)
+    env.update(LYCAON_E2E_STATE_DIR=str(state), LYCAON_E2E_SOCKET_DIR=str(socket_dir.path),
                HARNESS_SUPERVISOR_PID=str(os.getpid()), HARNESS_SUPERVISOR_TOKEN=token)
     child = None
     status = 1
@@ -139,7 +139,7 @@ def main() -> int:
                 cleanup_status = release_state(state, token, env, created)
             finally:
                 if env.get("HARNESS_KEEP_STATE") != "1":
-                    remove_socket_dir(socket_dir)
+                    remove_socket_dir(socket_dir.path, socket_dir.token)
     return status or cleanup_status
 
 
