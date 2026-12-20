@@ -92,8 +92,12 @@ func (c *scriptedRPCConn) Close() error {
 	return nil
 }
 
-func (c *scriptedRPCConn) LocalAddr() net.Addr              { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1} }
-func (c *scriptedRPCConn) RemoteAddr() net.Addr             { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 2} }
+func (c *scriptedRPCConn) LocalAddr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1}
+}
+func (c *scriptedRPCConn) RemoteAddr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 2}
+}
 func (c *scriptedRPCConn) SetDeadline(time.Time) error      { return nil }
 func (c *scriptedRPCConn) SetReadDeadline(time.Time) error  { return nil }
 func (c *scriptedRPCConn) SetWriteDeadline(time.Time) error { return nil }
