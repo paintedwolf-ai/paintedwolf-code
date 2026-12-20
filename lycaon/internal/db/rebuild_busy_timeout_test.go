@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -150,17 +151,24 @@ func TestCheckpointRebuildSourceWaitsForTransientWriterLock(t *testing.T) {
 	source := seedDirtyWALLegacyStore(t)
 	release := make(chan struct{})
 	ready, done := holdWriteLockUntil(t, source, release)
-	go func() {
-		<-ready
-		timer := time.NewTimer(150 * time.Millisecond)
-		defer timer.Stop()
-		<-timer.C
-		close(release)
-	}()
 	<-ready
 
-	if err := checkpointRebuildSource(t.Context(), source); err != nil {
+	var releaseOnce sync.Once
+	var busyHits atomic.Int32
+	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
+		onBusy: func(op string) {
+			if op == "checkpoint" {
+				busyHits.Add(1)
+				releaseOnce.Do(func() { close(release) })
+			}
+		},
+	})
+
+	if err := checkpointRebuildSource(opCtx, source); err != nil {
 		t.Fatalf("checkpointRebuildSource failed under transient writer lock: %v", err)
+	}
+	if got := busyHits.Load(); got < 1 {
+		t.Fatalf("checkpointRebuildSource busy observations = %d, want >= 1 under transient writer lock", got)
 	}
 	testutil.FailErr(t, "release transient writer", <-done)
 }
@@ -444,5 +452,110 @@ func TestSealRebuiltStorePersistentContentionTimeoutPreservesRecoverableStore(t 
 		t.Fatalf("simulated seal retry budget elapsed = %v, want %v", got, sealBusyTimeout)
 	}
 	testutil.FailErr(t, "release persistent reader", <-done)
+	assertLegacyStoreUsableAndUpgradable(t, source)
+}
+
+func TestCheckpointRebuildSourcePropagatesNonBusyImmediately(t *testing.T) {
+	source := seedDirtyWALLegacyStore(t)
+	var active atomic.Bool
+	var attempts atomic.Int32
+	var busyHits atomic.Int32
+	active.Store(true)
+	t.Cleanup(func() { active.Store(false) })
+	sqlite.RegisterConnectionHook(func(_ sqlite.ExecQuerierContext, dsn string) error {
+		if !active.Load() {
+			return nil
+		}
+		u, err := url.Parse(dsn)
+		if err != nil {
+			return err
+		}
+		if filepath.Clean(u.Path) == filepath.Clean(source) && u.RawQuery == rebuildCheckpointDSNQuery {
+			attempts.Add(1)
+			return syscall.EIO
+		}
+		return nil
+	})
+
+	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
+		onBusy: func(string) { busyHits.Add(1) },
+	})
+	err := checkpointRebuildSource(opCtx, source)
+	if !errors.Is(err, syscall.EIO) {
+		t.Fatalf("checkpointRebuildSource non-busy error = %v, want syscall.EIO", err)
+	}
+	if got := attempts.Load(); got != 1 {
+		t.Fatalf("checkpointRebuildSource non-busy attempts = %d, want 1 (zero retry)", got)
+	}
+	if got := busyHits.Load(); got != 0 {
+		t.Fatalf("checkpointRebuildSource non-busy busy observations = %d, want 0", got)
+	}
+}
+
+func TestCheckpointRebuildSourcePersistentContentionExhaustsBudgetPreservingStore(t *testing.T) {
+	baseNow := time.Unix(0, 0)
+	now := baseNow
+	deadline := baseNow.Add(sealBusyTimeout)
+	var delays []time.Duration
+	var busyHits atomic.Int32
+	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
+		now: func() time.Time { return now },
+		onBusy: func(op string) {
+			if op == "checkpoint" {
+				busyHits.Add(1)
+			}
+		},
+		wait: func(waitCtx context.Context, delay time.Duration) error {
+			if err := waitCtx.Err(); err != nil {
+				return err
+			}
+			delays = append(delays, delay)
+			if delay == sealBusyMaxDelay {
+				now = deadline
+				return nil
+			}
+			now = now.Add(delay)
+			return nil
+		},
+	})
+
+	source := seedDirtyWALLegacyStore(t)
+	release := make(chan struct{})
+	ready, done := holdWriteLockUntil(t, source, release)
+	<-ready
+
+	err := checkpointRebuildSource(opCtx, source)
+	close(release)
+	if err == nil {
+		t.Fatalf("checkpointRebuildSource under persistent contention succeeded, want error")
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("checkpointRebuildSource persistent contention returned context error %v, want busy exhaustion", err)
+	}
+	if errors.Is(err, ErrStoreIncompatible) {
+		t.Fatalf("persistent checkpoint contention misclassified as store incompatibility: %v", err)
+	}
+	wantDelays := []time.Duration{
+		sealBusyInitialDelay,
+		2 * sealBusyInitialDelay,
+		4 * sealBusyInitialDelay,
+		8 * sealBusyInitialDelay,
+		sealBusyMaxDelay,
+	}
+	if len(delays) != len(wantDelays) {
+		t.Fatalf("checkpointRebuildSource persistent contention delays = %v, want %v", delays, wantDelays)
+	}
+	for i, want := range wantDelays {
+		if delays[i] != want {
+			t.Fatalf("checkpoint retry delay[%d] = %v, want %v (all=%v)", i, delays[i], want, delays)
+		}
+	}
+	if got := busyHits.Load(); got != int32(len(wantDelays)+1) {
+		t.Fatalf("checkpointRebuildSource busy observations = %d, want %d", got, len(wantDelays)+1)
+	}
+	if got := now.Sub(baseNow); got != sealBusyTimeout {
+		t.Fatalf("simulated checkpoint retry budget elapsed = %v, want %v", got, sealBusyTimeout)
+	}
+	testutil.FailErr(t, "release persistent writer", <-done)
 	assertLegacyStoreUsableAndUpgradable(t, source)
 }
