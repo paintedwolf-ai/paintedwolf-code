@@ -42,6 +42,7 @@ type StagedChangeSummary struct {
 	Sequences      map[string]int64
 	Recreated      map[string]bool
 	Digest         string
+	Review         StagedReviewRecord
 }
 
 // AllObjects returns the sorted deduplicated list of all affected object names.
@@ -58,11 +59,15 @@ func (s StagedChangeSummary) AllObjects() []string {
 // PublishStagedRequest configures publication of one staged root through the
 // existing import path.
 type PublishStagedRequest struct {
-	Invocation    Invocation
-	Stage         Staging
-	OverlayOutbox *OverlayOutboxEntry
-	Preflight     func(ctx context.Context, summary StagedChangeSummary) error
-	BeforeStep    func(ctx context.Context, step string) error
+	Invocation      Invocation
+	Stage           Staging
+	OverlayOutbox   *OverlayOutboxEntry
+	FileEffects     []StagedFileEffect
+	InvocationBases map[string]int64
+	Screen          func(string) (string, int)
+	ScreenKey       []byte
+	Preflight       func(ctx context.Context, summary StagedChangeSummary) error
+	BeforeStep      func(ctx context.Context, step string) error
 }
 
 // PreparedStagedPublish is the verified, approved plan produced by
@@ -118,6 +123,9 @@ func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedSt
 		if err != nil {
 			return err
 		}
+		if err := buildStagedReviewAndDigest(ctx, in, &summary, req); err != nil {
+			return err
+		}
 		prepared.Summary = summary
 
 		if err := callStepHook(ctx, req.BeforeStep, "preflight"); err != nil {
@@ -126,7 +134,7 @@ func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedSt
 		if err := in.checkShapes(ctx); err != nil {
 			return err
 		}
-		if len(summary.Created) == 0 && len(summary.Changed) == 0 && len(summary.Dropped) == 0 {
+		if len(summary.Created) == 0 && len(summary.Changed) == 0 && len(summary.Dropped) == 0 && !changes.SequenceChanged {
 			prepared.Empty = true
 			return nil
 		}
@@ -136,13 +144,29 @@ func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedSt
 			}
 		}
 
+		if summary.Destructive {
+			if err := reserveDestructiveCheckpoint(ctx, s, &summary); err != nil {
+				prepared.Summary = summary
+				return err
+			}
+			prepared.Summary = summary
+		}
+
 		if err := callStepHook(ctx, req.BeforeStep, "approve"); err != nil {
 			return err
 		}
 		w := buildStagedWrite(summary)
 		if err := s.approve(ctx, w); err != nil {
+			summary.Review.Decision = ReviewDenied
+			prepared.Summary = summary
 			return err
 		}
+		if summary.Destructive || s.store.in.AdmitWrite != nil {
+			summary.Review.Decision = ReviewApproved
+		} else {
+			summary.Review.Decision = ReviewNotRequired
+		}
+		prepared.Summary = summary
 		prepared.Write = w
 		return nil
 	})
@@ -184,12 +208,30 @@ func CommitStaged(ctx context.Context, req PublishStagedRequest, prepared *Prepa
 		defer func() { _ = errors.Join(stagedConn.Close(), stagedDB.Close()) }()
 
 		pub := &stagedPublisher{s: s, changes: changes, summary: summary}
+		if s.store.leases["main"].RootID != summary.RootID {
+			return &ConflictError{
+				Reason:             "root_replaced",
+				Objects:            summary.AllObjects(),
+				ExpectedGeneration: summary.BaseGeneration,
+				CurrentGeneration:  s.store.generations["main"],
+			}
+		}
 		if err := pub.verifyBase(ctx, summary.AllObjects()); err != nil {
 			return err
 		}
 		in, err := inspectStaged(ctx, s.store.c, stagedConn, s.store.policy, changes)
 		if err != nil {
 			return err
+		}
+		rebuilt, err := buildChangeSummary(ctx, s.store.leases["main"].RootID, s.store.generations["main"], in, changes)
+		if err != nil {
+			return err
+		}
+		if err := buildStagedReviewAndDigest(ctx, in, &rebuilt, req); err != nil {
+			return err
+		}
+		if rebuilt.Digest != summary.Digest {
+			return fail(ReviewDenied, "staged change set changed after approval")
 		}
 		pub.in = in
 		if err := callStepHook(ctx, req.BeforeStep, "import"); err != nil {

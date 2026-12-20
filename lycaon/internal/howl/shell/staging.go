@@ -152,7 +152,7 @@ func readAgentSequences(ctx context.Context, c *sql.Conn, policy admit.Policy) (
 		if err := rows.Scan(&name, &seq); err != nil {
 			return nil, err
 		}
-		if policy.Reserved(name) {
+		if policy.Reserved(name) || IsExcludedRequestTable(name) {
 			continue
 		}
 		out[name] = seq

@@ -23,6 +23,8 @@ type Databases struct {
 	Validate        func(context.Context) error
 	OperationID     string
 	AdmitWrite      func(ctx context.Context, rootName string, w shell.Write) error
+	Screen          func(string) (string, int)
+	ScreenKey       []byte
 	SettlementStore *SettlementReceiptStore
 	SettlementScope SettlementScope
 	StepHook        func(ctx context.Context, step string) error
@@ -64,8 +66,9 @@ type DatabaseRootOutcome struct {
 	Digest            string          `json:"digest,omitempty"`
 	Code              string          `json:"code,omitempty"`
 	Reason            string          `json:"reason,omitempty"`
-	RestoreAvailable  bool            `json:"restore_available,omitempty"`
-	RestoreGeneration int64           `json:"restore_generation,omitempty"`
+	RestoreAvailable  bool                      `json:"restore_available,omitempty"`
+	RestoreGeneration int64                     `json:"restore_generation,omitempty"`
+	Review            *shell.StagedReviewRecord `json:"review,omitempty"`
 }
 
 // DatabaseSettlement reports the typed outcome of an invocation's settlement.

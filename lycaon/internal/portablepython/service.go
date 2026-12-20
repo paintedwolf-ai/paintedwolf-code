@@ -851,6 +851,10 @@ func (s *Service) attachWorkspaceSettlement(
 			if access.StepHook == nil {
 				access.StepHook = req.Settlement.StepHook
 			}
+			if access.Screen == nil {
+				screener := s.executionScreener(execCtx, req)
+				access.Screen = screener.ScreenText
+			}
 			if session := newWorkspaceSession(execCtx, access, stopLatch, observer); session != nil {
 				ws := &workspaceDevice{session: session}
 				inv.ExtraSysMounts[pythonruntime.WorkspaceMount] = ws
