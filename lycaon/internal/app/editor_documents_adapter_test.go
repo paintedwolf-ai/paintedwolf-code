@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	"github.com/lycaon/lycaon/internal/project"
@@ -32,7 +33,7 @@ func newAdapterFixture(t *testing.T) (editorDocumentsAdapter, *editordoc.Service
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	sourceHistory12 := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
 	service := editordoc.New(editordoctest.NewStore(sqlDB), sourceHistory12, sourceHistory12.History, adapterRoots{p: p})
-	t.Cleanup(func() { _ = service.Close(context.Background()) })
+	t.Cleanup(func() { testutil.FailErr(t, "close editor documents", service.Close(context.Background())) })
 	return editorDocumentsAdapter{service: service}, service, p, rootID
 }
 
@@ -123,5 +124,20 @@ func TestAgentBasisAdvancesOnlyForTextTheAgentProposed(t *testing.T) {
 	testutil.FailErr(t, "advance frozen basis", err)
 	if basis.Revision != applied.Document.Revision {
 		t.Fatalf("the response cannot edit the text it just wrote: %+v", basis)
+	}
+}
+
+func TestAdapterFixtureCleanupReleasesChildDescriptors(t *testing.T) {
+	before := descriptors.Process().Snapshot().ByClass[descriptors.Child]
+	for range 3 {
+		t.Run("open", func(t *testing.T) {
+			adapter, _, p, rootID := newAdapterFixture(t)
+			if _, ok, err := adapter.OpenDocument(t.Context(), p.ID, p.SourceBranch, rootID, "a.txt"); err != nil || !ok {
+				t.Fatalf("open document: ok=%v err=%v", ok, err)
+			}
+		})
+	}
+	if after := descriptors.Process().Snapshot().ByClass[descriptors.Child]; after != before {
+		t.Fatalf("child descriptor slots after fixture cleanup = %d, want %d", after, before)
 	}
 }
