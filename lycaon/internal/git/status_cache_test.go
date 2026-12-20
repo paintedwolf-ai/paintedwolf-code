@@ -606,8 +606,9 @@ func TestStatusCache_SymlinkedRootDoesNotStartDuplicateWatcher(t *testing.T) {
 	repochange.UseDebounce(t.Context(), repochange.DefaultDebounce)()
 	testutil.Receive(t, "initial watcher resync for symlinked root", resyncs)
 
+	fixedNow := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	loader := &flushOnFirstStatusLoader{inner: git.NewManager()}
-	cache := git.NewStatusCache(loader)
+	cache := git.NewStatusCache(loader, git.WithStatusCacheClock(func() time.Time { return fixedNow }))
 	// Forward only deterministic watcher root resyncs and explicit non-watcher
 	// events so delayed OS setup echoes (for example macOS FSEvents from
 	// initTestRepo) cannot race with the duplicate-watcher invariant, while a
@@ -671,8 +672,9 @@ func TestStatusCache_ObserverInvalidatesOnLateWatcherEventDuringLoad(t *testing.
 	linkDir := filepath.Join(t.TempDir(), "repo-link")
 	testutil.FailErr(t, "symlink repo", os.Symlink(realDir, linkDir))
 
+	fixedNow := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	loader := &lateWatcherEventLoader{inner: mgr, linkDir: linkDir}
-	cache := git.NewStatusCache(loader)
+	cache := git.NewStatusCache(loader, git.WithStatusCacheClock(func() time.Time { return fixedNow }))
 	t.Cleanup(cache.RegisterRepochangeObserver())
 
 	first, err := cache.GetOrLoad(t.Context(), linkDir, false)
