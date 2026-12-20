@@ -17,6 +17,13 @@ type PathInventory interface {
 	FilesAt(ctx context.Context, path string) ([]File, error)
 }
 
+// PrefixInventory pins every file matching an ASCII case-insensitive path
+// prefix within the same invocation, up to the view's file cap.
+type PrefixInventory interface {
+	View
+	FilesUnder(ctx context.Context, prefix string) ([]File, error)
+}
+
 var _ relation.PathSource = (*Source)(nil)
 
 func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (relation.Snapshot, error) {
@@ -37,7 +44,7 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 	if subset := s.paths[path]; subset != nil {
 		return subset.Load(ctx, tables)
 	}
-	if len(s.paths) >= MaxFiles {
+	if len(s.paths) >= s.fileCap() {
 		return relation.Snapshot{}, ErrLimit
 	}
 	view, narrow := s.view.(PathInventory)
@@ -57,7 +64,7 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 	}
 	var files []File
 	var partial bool
-	if narrow && !s.loaded {
+	if narrow {
 		var err error
 		files, err = view.FilesAt(ctx, path)
 		if err != nil && !errors.Is(err, ErrInventoryPartial) {
@@ -74,6 +81,7 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 		}
 	}
 	subset := NewSourceWithBudget(s.cache, overlay{View: s.view, files: files, partial: partial}, s.parser, s.transient)
+	subset.MaxFiles = s.MaxFiles
 	s.releases = append(s.releases, func() { _ = subset.Close() })
 	result, err := subset.Load(ctx, tables)
 	if err != nil {

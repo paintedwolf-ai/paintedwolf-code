@@ -15,6 +15,8 @@ import (
 // Source pins an invocation's authority and immutable generations. The host
 // closes it before releasing the view. Callers own the shared Cache.
 type Source struct {
+	// MaxFiles overrides the default MaxFiles cap when positive.
+	MaxFiles                    int
 	attach                      func(context.Context, Identity) (context.Context, error)
 	calls                       *callIndex
 	requirements                GoRequirements
@@ -303,6 +305,13 @@ func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Sna
 	return s.snapshot(rows, true, false), nil
 }
 
+func (s *Source) fileCap() int {
+	if s.MaxFiles > 0 {
+		return s.MaxFiles
+	}
+	return MaxFiles
+}
+
 func (s *Source) list(ctx context.Context) error {
 	if s.loaded {
 		return nil
@@ -312,7 +321,7 @@ func (s *Source) list(ctx context.Context) error {
 		return err
 	}
 	s.partial = err != nil
-	if len(files) > MaxFiles {
+	if len(files) > s.fileCap() {
 		return ErrLimit
 	}
 	n := int64(0)
