@@ -28,6 +28,7 @@ func (r *Reader) LiveConnection(route hardening.RouteID) *hardening.LiveConnecti
 		Route:   route,
 		RawConn: r.s.store.c,
 		Eval: func(_ context.Context, statement string) error {
+			r.s.statements = 0
 			c, err := r.Execute(statement, Parameters{})
 			if err != nil {
 				return err
