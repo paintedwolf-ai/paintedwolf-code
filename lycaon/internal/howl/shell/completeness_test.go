@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -303,7 +304,7 @@ func TestRecordCompletenessCrossAliasCoverageAndRevocation(t *testing.T) {
 
 	// Attach peer root (Git tables) and rec (records.db with four-column record coverage).
 	testutil.FailErr(t, "attach peer and rec", s.script(ctx, strings.NewReader("ATTACH '/db/peer.db' AS peer; ATTACH '/db/records.db' AS rec;")))
-	_, err = s.store.c.ExecContext(ctx, "DROP TABLE rec.coverage; CREATE VIRTUAL TABLE rec.coverage USING howl_records")
+	_, err = s.store.c.ExecContext(ctx, "DROP TABLE rec.coverage; CREATE VIRTUAL TABLE rec.coverage USING "+schema.RecordModule)
 	testutil.FailErr(t, "bind rec.coverage as record virtual table", err)
 
 	// Two unversioned reads of peer.git_commits must produce two distinct
