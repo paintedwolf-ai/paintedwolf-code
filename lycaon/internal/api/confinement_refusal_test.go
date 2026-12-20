@@ -210,7 +210,7 @@ func TestConfinementDeclaredOperationsRouteRefusalsToTyped503(t *testing.T) {
 			build: func(t *testing.T, op specConfinementOperation) *http.Request {
 				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, docParams), wire.SubmitEditorDocumentUpdateRequest{
 					ClientID: "window", ReplicaID: 1, OperationID: uuid.NewString(),
-					Epoch: docFixture.doc.Epoch, Update: "AA==",
+					Epoch: docFixture.doc.Epoch, Update: []byte{0x00},
 				})
 			},
 		},
@@ -281,7 +281,8 @@ func TestConfinementDeclaredOperationsRouteRefusalsToTyped503(t *testing.T) {
 			srv: docFixture.srv, hits: &docFixture.hits,
 			build: func(t *testing.T, op specConfinementOperation) *http.Request {
 				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, docParams), wire.SecretMarkRequest{
-					Revision: docFixture.doc.Revision, Start: 0, End: 5, Label: "token",
+					Range: wire.SecretMarkRange{Revision: docFixture.doc.Revision, Start: 0, End: 5},
+					Name:  "token", Purpose: "test",
 				})
 			},
 		},
@@ -302,7 +303,7 @@ func TestConfinementDeclaredOperationsRouteRefusalsToTyped503(t *testing.T) {
 			srv: docFixture.srv, hits: &docFixture.hits,
 			build: func(t *testing.T, op specConfinementOperation) *http.Request {
 				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, docParams), wire.FileBriefingRequest{
-					RootID: docFixture.rootID, Path: "content.txt", Presentation: wire.FileBriefingPresentationDocument,
+					RootID: docFixture.rootID, Path: "content.txt", Presentation: "document", Trigger: "user",
 					DocumentID: docFixture.doc.ID, DocumentRevision: int(docFixture.doc.Revision),
 				})
 			},
@@ -338,7 +339,7 @@ func TestConfinementDeclaredOperationsRouteRefusalsToTyped503(t *testing.T) {
 			build: func(t *testing.T, op specConfinementOperation) *http.Request {
 				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, map[string]string{"id": attachFixture.sessionID}), wire.PromptRequest{
 					OperationID: uuid.NewString(),
-					Attachments: []wire.PromptAttachmentRef{{BlobID: attachFixture.videoBlobID}},
+					Attachments: []wire.PromptAttachmentPart{{BlobID: attachFixture.videoBlobID}},
 				})
 			},
 		},
@@ -486,7 +487,7 @@ func newDocumentCoreRefusalFixture(t *testing.T, notices *usernotice.Catalog, ca
 		d.Core.UserNotices = notices
 		editorSvc := editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects)
 		d.Source.EditorDocuments = editorSvc
-		d.Core.Sessions.Chats.Rewinds.SetSourceRewinds(sourcerewind.NewCoordinator(ledger, editorSvc))
+		d.Core.Sessions.Chats.Rewinds.SetSourceRewinds(&sourcerewind.Service{Planner: ledger.Comparisons, Documents: editorSvc})
 	})
 	contractfixture.StopBackgroundOnCleanup(t, seedSrv)
 
@@ -505,8 +506,8 @@ func newDocumentCoreRefusalFixture(t *testing.T, notices *usernotice.Catalog, ca
 
 	sess := contractfixture.CreateSessionAtPathOnServer(t, seedSrv, dir, wire.SessionPostureBuild)
 	anchorID := uuid.NewString()
-	testutil.FailErr(t, "append user anchor", sqlStore.AppendMessage(t.Context(), sess.ID, wire.Message{
-		ID: anchorID, Role: wire.RoleUser, Content: "edit content",
+	testutil.FailErr(t, "append user anchor", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, wire.Message{
+		ID: anchorID, Role: wire.MessageRoleUser, Content: "edit content",
 	}))
 
 	changeOpID := uuid.NewString()
@@ -534,7 +535,7 @@ func newDocumentCoreRefusalFixture(t *testing.T, notices *usernotice.Catalog, ca
 			return nil, cause
 		})
 		d.Source.EditorDocuments = refusingEditor
-		d.Core.Sessions.Chats.Rewinds.SetSourceRewinds(sourcerewind.NewCoordinator(ledger, refusingEditor))
+		d.Core.Sessions.Chats.Rewinds.SetSourceRewinds(&sourcerewind.Service{Planner: ledger.Comparisons, Documents: refusingEditor})
 	})
 	contractfixture.StopBackgroundOnCleanup(t, f.srv)
 	return f

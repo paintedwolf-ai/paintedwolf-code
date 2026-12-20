@@ -38,9 +38,10 @@ type sentinelAnalysis struct {
 }
 
 var (
-	errorInterfaceType    = types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
-	unwrapSingleInterface = newUnwrapInterface(errorInterfaceType)
-	unwrapMultiInterface  = newUnwrapInterface(types.NewSlice(errorInterfaceType))
+	errorNamedType        = types.Universe.Lookup("error").Type()
+	errorInterfaceType    = errorNamedType.Underlying().(*types.Interface)
+	unwrapSingleInterface = newUnwrapInterface(errorNamedType)
+	unwrapMultiInterface  = newUnwrapInterface(types.NewSlice(errorNamedType))
 )
 
 func newUnwrapInterface(result types.Type) *types.Interface {
