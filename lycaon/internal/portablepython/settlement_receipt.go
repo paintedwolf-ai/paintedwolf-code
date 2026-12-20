@@ -3,6 +3,8 @@ package portablepython
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -95,24 +99,25 @@ type OverlayOutboxPayload struct {
 // SettlementDecision is the durable receipt of one invocation's settlement
 // outcome so retries and restarts read the decision instead of replaying.
 type SettlementDecision struct {
-	ExecutionID         string                                      `json:"execution_id"`
-	Scope               SettlementScope                             `json:"scope,omitempty"`
-	Kind                CommitKind                                  `json:"kind"`
-	Decision            DatabaseOutcome                             `json:"decision"`
-	Code                string                                      `json:"code,omitempty"`
-	Reason              string                                      `json:"reason,omitempty"`
-	Objects             []string                                    `json:"objects,omitempty"`
-	DiscardedStatements int                                         `json:"discarded_statements,omitempty"`
-	PlannedRoots        []PlannedRoot                               `json:"planned_roots,omitempty"`
-	RootOutcomes        []DatabaseRootOutcome                       `json:"root_outcomes,omitempty"`
-	OverlayPending      bool                                        `json:"overlay_pending,omitempty"`
-	OutboxRoot          string                                      `json:"outbox_root,omitempty"`
-	OutboxID            string                                      `json:"outbox_id,omitempty"`
-	OverlayMutations    []pythondocuments.StagedFileMutation        `json:"overlay_mutations,omitempty"`
-	AppliedMutations    map[string]pythondocuments.DocumentRevision `json:"applied_mutations,omitempty"`
-	RestoreAvailable    bool                                        `json:"restore_available,omitempty"`
-	FileReport          *pythonruntime.SettlementReport             `json:"file_report,omitempty"`
-	CommittedSteps      []string                                    `json:"committed_steps,omitempty"`
+	ExecutionID          string                               `json:"execution_id"`
+	Scope                SettlementScope                      `json:"scope,omitempty"`
+	Kind                 CommitKind                           `json:"kind"`
+	Decision             DatabaseOutcome                      `json:"decision"`
+	Code                 string                               `json:"code,omitempty"`
+	Reason               string                               `json:"reason,omitempty"`
+	Objects              []string                             `json:"objects,omitempty"`
+	DiscardedStatements  int                                  `json:"discarded_statements,omitempty"`
+	PlannedRoots         []PlannedRoot                        `json:"planned_roots,omitempty"`
+	RootOutcomes         []DatabaseRootOutcome                `json:"root_outcomes,omitempty"`
+	OverlayPending       bool                                 `json:"overlay_pending,omitempty"`
+	OutboxRoot           string                               `json:"outbox_root,omitempty"`
+	OutboxID             string                               `json:"outbox_id,omitempty"`
+	OutboxCleanupPending bool                                 `json:"outbox_cleanup_pending,omitempty"`
+	OverlayMutations     []pythondocuments.StagedFileMutation `json:"overlay_mutations,omitempty"`
+	AppliedMutations     map[string]string                    `json:"applied_mutations,omitempty"`
+	RestoreAvailable     bool                                 `json:"restore_available,omitempty"`
+	FileReport           *pythonruntime.SettlementReport      `json:"file_report,omitempty"`
+	CommittedSteps       []string                             `json:"committed_steps,omitempty"`
 }
 
 // ToDatabaseSettlement projects a durable SettlementDecision onto the
@@ -144,6 +149,7 @@ type SettlementReceiptStore struct {
 	mu       sync.Mutex
 	dir      string
 	inMem    map[string]SettlementDecision
+	ops      map[string]pythondocuments.PublishResult
 	inflight map[string]*inflightSlot
 }
 
@@ -159,11 +165,52 @@ func NewSettlementReceiptStore(dir string) (*SettlementReceiptStore, error) {
 	return &SettlementReceiptStore{
 		dir:      dir,
 		inMem:    make(map[string]SettlementDecision),
+		ops:      make(map[string]pythondocuments.PublishResult),
 		inflight: make(map[string]*inflightSlot),
 	}, nil
 }
 
-// Acquire serializes concurrent invocations with the same executionID.
+func hashKey(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func (s *SettlementReceiptStore) acquireFileLock(ctx context.Context, executionID string) (func(), error) {
+	if s.dir == "" {
+		return func() {}, nil
+	}
+	lockDir := filepath.Join(s.dir, ".locks")
+	if err := os.MkdirAll(lockDir, 0o700); err != nil {
+		return nil, fmt.Errorf("create settlement lock dir: %w", err)
+	}
+	lockPath := filepath.Join(lockDir, hashKey(executionID)+".lock")
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600) // #nosec G304 -- path is hash-derived under s.dir.
+	if err != nil {
+		return nil, fmt.Errorf("open settlement lock file: %w", err)
+	}
+	for {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() {
+				_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+				_ = f.Close()
+			}, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
+			_ = f.Close()
+			return nil, fmt.Errorf("acquire settlement file lock: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			_ = f.Close()
+			return nil, ctx.Err()
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}
+
+// Acquire serializes concurrent invocations with the same executionID across
+// both goroutines and independent Service instances sharing s.dir.
 func (s *SettlementReceiptStore) Acquire(ctx context.Context, executionID string) (func(), error) {
 	if s == nil || executionID == "" {
 		return func() {}, nil
@@ -177,16 +224,26 @@ func (s *SettlementReceiptStore) Acquire(ctx context.Context, executionID string
 	slot.refs++
 	s.mu.Unlock()
 
+	releaseSlot := func() {
+		<-slot.ch
+		s.mu.Lock()
+		slot.refs--
+		if slot.refs == 0 {
+			delete(s.inflight, executionID)
+		}
+		s.mu.Unlock()
+	}
+
 	select {
 	case slot.ch <- struct{}{}:
+		releaseFile, err := s.acquireFileLock(ctx, executionID)
+		if err != nil {
+			releaseSlot()
+			return nil, err
+		}
 		return func() {
-			<-slot.ch
-			s.mu.Lock()
-			slot.refs--
-			if slot.refs == 0 {
-				delete(s.inflight, executionID)
-			}
-			s.mu.Unlock()
+			releaseFile()
+			releaseSlot()
 		}, nil
 	case <-ctx.Done():
 		s.mu.Lock()
@@ -269,4 +326,57 @@ func (s *SettlementReceiptStore) Load(executionID string) (*SettlementDecision, 
 		return nil, false, fmt.Errorf("corrupt settlement receipt: execution id mismatch (%q != %q)", d.ExecutionID, executionID)
 	}
 	return &d, true, nil
+}
+
+// LoadOperation implements pythondocuments.OperationLedger, returning a
+// previously committed host publication result bound to opID.
+func (s *SettlementReceiptStore) LoadOperation(opID string) (pythondocuments.PublishResult, bool, error) {
+	if s == nil || opID == "" {
+		return pythondocuments.PublishResult{}, false, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dir == "" {
+		res, ok := s.ops[opID]
+		return res, ok, nil
+	}
+	p := filepath.Join(s.dir, "ops", hashKey(opID)+".json")
+	raw, err := os.ReadFile(p) // #nosec G304 -- path is hash-derived under s.dir.
+	if errors.Is(err, os.ErrNotExist) {
+		return pythondocuments.PublishResult{}, false, nil
+	}
+	if err != nil {
+		return pythondocuments.PublishResult{}, false, fmt.Errorf("read operation ledger %q: %w", opID, err)
+	}
+	var res pythondocuments.PublishResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return pythondocuments.PublishResult{}, false, fmt.Errorf("decode operation ledger %q: %w", opID, err)
+	}
+	return res, true, nil
+}
+
+// SaveOperation implements pythondocuments.OperationLedger, durably recording
+// the committed revision for opID immediately after a host mutation succeeds.
+func (s *SettlementReceiptStore) SaveOperation(opID string, res pythondocuments.PublishResult) error {
+	if s == nil || opID == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dir == "" {
+		s.ops[opID] = res
+		return nil
+	}
+	p := filepath.Join(s.dir, "ops", hashKey(opID)+".json")
+	raw, err := json.Marshal(res)
+	if err != nil {
+		return err
+	}
+	_, err = fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.PathLocation(p),
+		Source:   bytes.NewReader(raw),
+		Mode:     0o600,
+		DirMode:  0o700,
+	})
+	return err
 }

@@ -73,6 +73,38 @@ type HostDocumentStore struct {
 	roots  map[hostRootKey]HostRootConfig
 	editor EditorBridge
 	door   MutationDoor
+	ops    OperationLedger
+}
+
+// SetOperationLedger attaches a durable per-operation ledger so retries after
+// an interruption between document publication and receipt persistence return
+// the exact committed revision without re-mutating the document.
+func (s *HostDocumentStore) SetOperationLedger(ledger OperationLedger) {
+	s.mu.Lock()
+	s.ops = ledger
+	s.mu.Unlock()
+}
+
+func (s *HostDocumentStore) runOp(opID string, fn func() (PublishResult, error)) (PublishResult, error) {
+	s.mu.RLock()
+	ops := s.ops
+	s.mu.RUnlock()
+	if opID != "" && ops != nil {
+		prev, ok, err := ops.LoadOperation(opID)
+		if err != nil {
+			return PublishResult{}, err
+		}
+		if ok {
+			return prev, nil
+		}
+	}
+	res, err := fn()
+	if err == nil && opID != "" && ops != nil {
+		if saveErr := ops.SaveOperation(opID, res); saveErr != nil {
+			return res, saveErr
+		}
+	}
+	return res, err
 }
 
 type hostRootKey struct {
@@ -321,28 +353,30 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 			return PublishResult{}, err
 		}
 	}
-	rel := cleanRelPath(req.Target.RelPath)
-	if s.editor != nil {
-		rev, handled, err := s.editor.PublishDraft(ctx, req.Target.RootID, req.Target.Branch, rel, req.BaseRevision, req.Bytes)
-		if err != nil {
-			var conflictErr *RevisionConflictError
-			if errors.As(err, &conflictErr) {
-				c := conflictErr.Conflict
-				return PublishResult{Conflict: &c}, err
+	return s.runOp(req.OperationID, func() (PublishResult, error) {
+		rel := cleanRelPath(req.Target.RelPath)
+		if s.editor != nil {
+			rev, handled, err := s.editor.PublishDraft(ctx, req.Target.RootID, req.Target.Branch, rel, req.BaseRevision, req.Bytes)
+			if err != nil {
+				var conflictErr *RevisionConflictError
+				if errors.As(err, &conflictErr) {
+					c := conflictErr.Conflict
+					return PublishResult{Conflict: &c}, err
+				}
+				return PublishResult{}, err
 			}
-			return PublishResult{}, err
+			if handled {
+				return PublishResult{
+					CommittedRevision: rev,
+					BytesWritten:      int64(len(req.Bytes)),
+				}, nil
+			}
 		}
-		if handled {
-			return PublishResult{
-				CommittedRevision: rev,
-				BytesWritten:      int64(len(req.Bytes)),
-			}, nil
+		if s.door == nil {
+			return PublishResult{}, ErrMutationDoorUnavailable
 		}
-	}
-	if s.door == nil {
-		return PublishResult{}, ErrMutationDoorUnavailable
-	}
-	return s.door.ApplyFile(ctx, req)
+		return s.door.ApplyFile(ctx, req)
+	})
 }
 
 func (s *HostDocumentStore) PublishDelete(ctx context.Context, req PublishDeleteRequest) (PublishResult, error) {
@@ -361,7 +395,9 @@ func (s *HostDocumentStore) PublishDelete(ctx context.Context, req PublishDelete
 	if s.door == nil {
 		return PublishResult{}, ErrMutationDoorUnavailable
 	}
-	return s.door.RemovePath(ctx, req)
+	return s.runOp(req.OperationID, func() (PublishResult, error) {
+		return s.door.RemovePath(ctx, req)
+	})
 }
 
 func (s *HostDocumentStore) PublishMove(ctx context.Context, req PublishMoveRequest) (PublishResult, error) {
@@ -392,7 +428,9 @@ func (s *HostDocumentStore) PublishMove(ctx context.Context, req PublishMoveRequ
 	if s.door == nil {
 		return PublishResult{}, ErrMutationDoorUnavailable
 	}
-	return s.door.RenamePath(ctx, req)
+	return s.runOp(req.OperationID, func() (PublishResult, error) {
+		return s.door.RenamePath(ctx, req)
+	})
 }
 
 func (s *HostDocumentStore) PublishMkdir(ctx context.Context, req PublishMkdirRequest) (PublishResult, error) {
@@ -411,7 +449,9 @@ func (s *HostDocumentStore) PublishMkdir(ctx context.Context, req PublishMkdirRe
 	if s.door == nil {
 		return PublishResult{}, ErrMutationDoorUnavailable
 	}
-	return s.door.MkdirPath(ctx, req)
+	return s.runOp(req.OperationID, func() (PublishResult, error) {
+		return s.door.MkdirPath(ctx, req)
+	})
 }
 
 func mapOSErrno(err error) pythonruntime.Errno {

@@ -549,9 +549,13 @@ func (s *workspaceSession) publishOverlayFromOutbox(
 	if pubErr == nil {
 		dec.Decision = DatabasePublished
 		dec.OverlayPending = false
+		dec.OutboxCleanupPending = true
 		dec.CommittedSteps = appendUniqueStep(dec.CommittedSteps, "overlay_publish")
 		if saveErr := saveIfStore(receipts, dec); saveErr != nil {
 			return dec.ToDatabaseSettlement(), report, fmt.Errorf("save published settlement receipt: %w", saveErr)
+		}
+		if hookErr := s.runStepHook(ctx, "outbox_delete"); hookErr != nil {
+			return dec.ToDatabaseSettlement(), report, hookErr
 		}
 		if delErr := shell.DeleteOverlayOutbox(pubCtx, shell.Invocation{
 			Args:        []string{outboxRootOperand},
@@ -561,6 +565,10 @@ func (s *workspaceSession) publishOverlayFromOutbox(
 		}, outboxEntry.ID); delErr != nil {
 			return dec.ToDatabaseSettlement(), report, fmt.Errorf("delete settled overlay outbox %q: %w", outboxEntry.ID, delErr)
 		}
+		dec.OutboxCleanupPending = false
+		if saveErr := saveIfStore(receipts, dec); saveErr != nil {
+			return dec.ToDatabaseSettlement(), report, fmt.Errorf("clear outbox cleanup flag: %w", saveErr)
+		}
 		return dec.ToDatabaseSettlement(), report, nil
 	}
 
@@ -568,6 +576,7 @@ func (s *workspaceSession) publishOverlayFromOutbox(
 	if errors.As(pubErr, &conflictErr) {
 		dec.Decision = DatabasePartialSettlement
 		dec.OverlayPending = false
+		dec.OutboxCleanupPending = true
 		dec.Reason = "file_conflict"
 		dec.RestoreAvailable = true
 		for i := range dec.RootOutcomes {
@@ -576,14 +585,24 @@ func (s *workspaceSession) publishOverlayFromOutbox(
 				dec.RootOutcomes[i].RestoreGeneration = dec.RootOutcomes[i].Generation
 			}
 		}
-		saveErr := saveIfStore(receipts, dec)
+		if saveErr := saveIfStore(receipts, dec); saveErr != nil {
+			return dec.ToDatabaseSettlement(), report, errors.Join(pubErr, saveErr)
+		}
+		if hookErr := s.runStepHook(ctx, "outbox_delete"); hookErr != nil {
+			return dec.ToDatabaseSettlement(), report, errors.Join(pubErr, hookErr)
+		}
 		delErr := shell.DeleteOverlayOutbox(pubCtx, shell.Invocation{
 			Args:        []string{outboxRootOperand},
 			Broker:      s.access.Broker,
 			Budget:      s.access.Budget,
 			OperationID: execID + ":outbox-del",
 		}, outboxEntry.ID)
-		return dec.ToDatabaseSettlement(), report, errors.Join(pubErr, saveErr, delErr)
+		if delErr != nil {
+			return dec.ToDatabaseSettlement(), report, errors.Join(pubErr, delErr)
+		}
+		dec.OutboxCleanupPending = false
+		saveErr := saveIfStore(receipts, dec)
+		return dec.ToDatabaseSettlement(), report, errors.Join(pubErr, saveErr)
 	}
 
 	dec.Decision = DatabaseOverlayPending
