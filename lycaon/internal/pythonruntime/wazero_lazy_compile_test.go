@@ -86,7 +86,7 @@ func TestWazeroRuntimeCompilesOnlyExecutedVariant(t *testing.T) {
 	})
 
 	t.Run("denied import fails at construction before execution", func(t *testing.T) {
-		denied := wasmWithFuncImport("wasi_snapshot_preview1", "sock_accept")
+		denied := wasmWithFuncImport("wasi_snapshot_preview1", "proc_raise")
 		_, err := NewWazeroRuntime(ctx, RuntimeConfig{
 			Backend:            BackendWazeroCompiler,
 			WasmBytes:          denied,
@@ -275,7 +275,7 @@ func TestParseWasmFuncImportsMatchesCompiledOracle(t *testing.T) {
 	}{
 		{name: "no imports", wasm: wasmFreshCounterModule()},
 		{name: "allowed func import", wasm: wasmWithFuncImport("wasi_snapshot_preview1", "args_sizes_get")},
-		{name: "denied func import", wasm: wasmWithFuncImport("wasi_snapshot_preview1", "sock_accept")},
+		{name: "denied func import", wasm: wasmWithFuncImport("wasi_snapshot_preview1", "proc_raise")},
 		{name: "undeclared func import", wasm: wasmWithFuncImport("custom_env", "host_probe")},
 		{name: "mixed func table memory global imports", wasm: wasmWithMixedImports()},
 	} {
