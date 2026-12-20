@@ -247,16 +247,16 @@ func TestRecordsEntrySideBySideCommandPythonAndRecovery(t *testing.T) {
 	ctx := toolreach.WithRequest(t.Context(), toolreach.Freeze(offered, plan).WithProgramTable(programs))
 
 	tc := tools.ToolContext{
-		Identity: tools.IdentityContext{SessionID: f.Session, Agent: "fixture"},
-		Host:     tools.HostContext{Databases: frame, SessionScratchDir: t.TempDir()},
-		Source: tools.SourceContext{Roots: []projectroot.RootRef{
+		Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
+		Host:     tools.InvocationHost{Databases: frame, SessionScratchDir: t.TempDir()},
+		Source: tools.InvocationSource{Roots: []projectroot.RootRef{
 			{ID: "r1", Label: "root", Path: f.Dir, IsPrimary: true},
 			{ID: "r2", Label: "peer", Path: filepath.Join(f.Dir, "peer")},
 		}},
 	}
 	allRoots := []pythondocuments.HostRootConfig{
-		{ID: "r1", Label: "root", Path: f.Dir},
-		{ID: "r2", Label: "peer", Path: filepath.Join(f.Dir, "peer")},
+		{ID: "r1", Dir: f.Dir},
+		{ID: "r2", Dir: filepath.Join(f.Dir, "peer")},
 	}
 	provider := pythonDatabases(ctx, f.Boundary, tc, allRoots, "python")
 	if provider == nil {
