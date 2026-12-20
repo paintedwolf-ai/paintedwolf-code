@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -87,6 +88,14 @@ func (r *crashingRegistry) CommitPromotion(ctx context.Context, id string) (*Pro
 
 func (r *crashingRegistry) DeletePromotion(ctx context.Context, id string, residual *PromotionResidual) error {
 	return r.durable(func() error { return r.Registry.DeletePromotion(ctx, id, residual) })
+}
+
+type failDeletePromotionRegistry struct {
+	Registry
+}
+
+func (r *failDeletePromotionRegistry) DeletePromotion(context.Context, string, *PromotionResidual) error {
+	return errPromotionCrash
 }
 
 type promotionCrashFixture struct {
@@ -280,41 +289,52 @@ func TestPromotionRemovalPathOutsideAgentConfinement(t *testing.T) {
 	admissiontest.Enable(t)
 	f, _ := newPromotionCrashFixture(t, nil)
 	dataDir := filepath.Dir(filepath.Dir(f.source))
+	t.Setenv(configdir.EnvConfigDir, dataDir)
 	removal := promotedDraftRemovalPath(f.source)
+	siblingDraft := filepath.Join(filepath.Dir(f.source), "other-draft")
+	testutil.FailErr(t, "create sibling draft", os.MkdirAll(siblingDraft, 0o700))
+	testutil.FailErr(t, "create promoted destination", os.MkdirAll(f.destination, 0o700))
 	scratch := enginepaths.SessionScratchUnder(dataDir, "session-1")
 	testutil.FailErr(t, "create session scratch", os.MkdirAll(scratch, 0o700))
 	action, err := confine.NewActionWorkspace()
 	testutil.FailErr(t, "create action workspace", err)
 	t.Cleanup(func() { _ = os.RemoveAll(action.Path()) })
 
-	c, applied := confine.DefaultConfinement(confine.Request{
-		ProjectID:          f.projectID,
-		Roots:              []string{f.source},
-		SessionScratchRoot: scratch,
-		ActionWorkspace:    action,
-	})
-	if !applied || c == nil {
-		t.Fatal("default confinement was not applied for draft root")
-	}
-	granted := append(slices.Clone(c.GrantedWriteRoots), c.Workspaces.Action.Path())
-	writeRoots, err := confine.WriteRootsForBoundary(c.Roots, granted, c.Workspaces.SessionScratch)
-	testutil.FailErr(t, "compute write roots", err)
-	for _, root := range writeRoots {
-		if pathWithinRoot(root, removal) {
-			t.Fatalf("removal path %s is reachable under write root %s", removal, root)
+	for _, tc := range []struct {
+		name string
+		root string
+	}{
+		{name: "draft root", root: f.source},
+		{name: "promoted destination", root: f.destination},
+		{name: "sibling draft root", root: siblingDraft},
+	} {
+		c, applied := confine.DefaultConfinement(confine.Request{
+			ProjectID:          f.projectID,
+			Roots:              []string{tc.root},
+			SessionScratchRoot: scratch,
+			ActionWorkspace:    action,
+		})
+		if !applied || c == nil {
+			t.Fatalf("default confinement was not applied for %s", tc.name)
+		}
+		granted := append(slices.Clone(c.GrantedWriteRoots), c.Workspaces.Action.Path())
+		writeRoots, err := confine.WriteRootsForBoundary(c.Roots, granted, c.Workspaces.SessionScratch)
+		testutil.FailErr(t, "compute write roots for "+tc.name, err)
+		for _, root := range writeRoots {
+			if pathWithinRoot(root, removal) {
+				t.Fatalf("removal path %s is reachable under %s write root %s", removal, tc.name, root)
+			}
 		}
 	}
-	if !confine.ControlPlaneWriteDenied(fspath.CanonicalPath(removal)) {
-		t.Fatalf("removal path %s is not denied by control-plane write floor", removal)
+	if !confine.ControlPlaneWriteDenied(fspath.CanonicalPath(dataDir)) {
+		t.Fatalf("control-plane data dir %s is not denied by control-plane write floor", dataDir)
 	}
-	for _, attempt := range []string{removal, filepath.Dir(f.source), dataDir} {
-		if denied, ok := confine.DefaultConfinement(confine.Request{
-			ProjectID:         f.projectID,
-			Roots:             []string{f.source},
-			GrantedWriteRoots: []string{attempt},
-		}); ok || denied != nil {
-			t.Fatalf("confinement admitted write grant %s reaching removal path", attempt)
-		}
+	if denied, ok := confine.DefaultConfinement(confine.Request{
+		ProjectID:         f.projectID,
+		Roots:             []string{f.source},
+		GrantedWriteRoots: []string{dataDir},
+	}); ok || denied != nil {
+		t.Fatalf("confinement admitted write grant %s reaching control-plane data dir", dataDir)
 	}
 }
 
@@ -402,9 +422,9 @@ func TestPromotionRestartsWhenDraftRecreatedAfterRename(t *testing.T) {
 				}
 				recreateDraft()
 			case "before_intent_delete":
-				// remaining=2 lets RecordPromotionDraftIdentity and MarkPromotionDraftMoved commit,
-				// then crashes DeletePromotion after the removal tree is already deleted.
-				crashing := &crashingRegistry{Registry: reg, remaining: 2}
+				// Let RecordPromotionDraftIdentity, MarkPromotionDraftMoved, and tree
+				// removal complete, then crash DeletePromotion before clearing the intent.
+				crashing := &failDeletePromotionRegistry{Registry: reg}
 				_, err := NewPromotionEngine(crashing, nil).Run(t.Context(), f.projectID)
 				if !errors.Is(err, errPromotionCrash) {
 					t.Fatalf("cleanup error = %v want crash", err)
