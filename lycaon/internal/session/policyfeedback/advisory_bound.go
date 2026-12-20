@@ -421,18 +421,18 @@ func extractAdvisoryList(code string, data map[string]any) (advisoryListInfo, bo
 		complete := len(items) >= total
 		return advisoryListInfo{items: items, total: total}, complete
 	case toolrejection.EditorConfigMismatchCode:
-		raw, _ := data["editorconfig_lines"].(string)
-		var items []string
-		if raw != "" {
-			for _, part := range strings.Split(raw, "; ") {
-				if p := strings.TrimSpace(part); p != "" {
-					items = append(items, p)
-				}
-			}
+		if _, hasStructured := data["editorconfig_entries"]; hasStructured {
+			items := stringSliceFromAny(data["editorconfig_entries"])
+			total := intFromAny(data["editorconfig_entries_total"], len(items))
+			complete := boolFromAny(data["editorconfig_entries_complete"]) && len(items) >= total
+			return advisoryListInfo{items: items, total: total}, complete
 		}
-		total := intFromAny(data["editorconfig_files_total"], len(items))
-		complete := boolFromAny(data["editorconfig_lines_complete"])
-		return advisoryListInfo{items: items, total: total}, complete
+		// Legacy display-only editorconfig_lines carries joined prose without
+		// item boundaries; treat it as opaque rather than splitting on "; ".
+		if raw, _ := data["editorconfig_lines"].(string); raw != "" {
+			return advisoryListInfo{}, false
+		}
+		return advisoryListInfo{}, true
 	case toolrejection.SecretReferenceNotResolvedCode:
 		items := pythonPlaceLabels(data["secret_unresolved_places"])
 		total := intFromAny(data["secret_unresolved_places_total"], len(items))

@@ -2,6 +2,7 @@ package policyfeedback_test
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -15,8 +16,12 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/outputviews"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 )
 
 // stockPostInvokeWarnRules returns every tool.post_invoke warn rule of the
@@ -137,6 +142,14 @@ func TestAdvisoryListsNeverSplitNamesOrInventTotals(t *testing.T) {
 		{"OPTIONAL_PROTECTED_READ_WITHHELD", func(items []string, _ int, complete bool) map[string]any {
 			return map[string]any{"paths": items, "optional_read_paths_complete": complete}
 		}, false},
+		{toolrejection.EditorConfigMismatchCode, func(items []string, total int, complete bool) map[string]any {
+			return map[string]any{
+				"editorconfig_entries":          items,
+				"editorconfig_entries_total":    total,
+				"editorconfig_entries_complete": complete,
+				"editorconfig_lines":            strings.Join(items, "; "),
+			}
+		}, true},
 	}
 	for _, shape := range shapes {
 		for _, width := range []string{"x", "界"} {
@@ -178,5 +191,147 @@ func TestAdvisoryListsNeverSplitNamesOrInventTotals(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// End-to-end through the real WriteTool EditorConfig producer and policyfeedback
+// delivery: delimiter-bearing, whitespace, and multibyte filenames with multiple
+// violations per file preserve whole item boundaries, accurate entry totals,
+// complete vs partial retention, and reachable @output/ pointers; legacy
+// display-only editorconfig_lines without structured boundaries is treated as
+// opaque and never split on "; ".
+func TestEditorConfigRealProducerAndDeliveryPreserveItemBoundaries(t *testing.T) {
+	f := newAdvisoryFixture(t, outputviews.DefaultMaxSessionOutputBytes)
+	workDir := t.TempDir()
+	testutil.FailErr(t, "write .editorconfig", os.WriteFile(filepath.Join(workDir, ".editorconfig"),
+		[]byte("root = true\n[*.py]\nindent_style = space\nindent_size = 4\ntrim_trailing_whitespace = true\n"), 0o644))
+
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, nil)
+	writeTool := &native.WriteTool{Boundary: boundary}
+	content := "def f():\n    x = 1\n\t\n    return x\n"
+
+	// Produce real multi-violation EditorConfig mismatches on delimiter-bearing,
+	// whitespace-bearing, and multibyte paths in one invocation.
+	tctx := tools.ToolContext{
+		Workspace: tools.WorkspaceContext{
+			ProjectDir: workDir,
+			Roots:      []projectroot.Root{{ID: "r1", Path: workDir, Label: "root", Primary: true}},
+		},
+		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+	}
+	specialPaths := []string{
+		"a, b; c.py",
+		" lead; space, name.py",
+		"日本語/x; y, z.py",
+	}
+	for i := range 20 {
+		rel := fmt.Sprintf("pkg/a, b; m_%02d.py", i)
+		if i < len(specialPaths) {
+			rel = specialPaths[i]
+		}
+		_, err := writeTool.Run(t.Context(), map[string]any{"path": rel, "content": content}, tctx)
+		testutil.FailErr(t, "write "+rel, err)
+	}
+	details := tctx.Effects.Out.Facts.FeedbackFor(toolrejection.EditorConfigMismatchCode).Details
+	wantEntries, _ := details["editorconfig_entries"].([]string)
+	if len(wantEntries) != 40 {
+		t.Fatalf("producer emitted %d entries, want 40 (2 violations × 20 files)", len(wantEntries))
+	}
+	if filesTotal, _ := details["editorconfig_files_total"].(int); filesTotal != 20 {
+		t.Fatalf("editorconfig_files_total = %d, want 20", filesTotal)
+	}
+
+	for _, withReader := range []bool{true, false} {
+		label := fmt.Sprintf("real-producer-reader-%t", withReader)
+		res := &oar.PipelineResult{
+			Enforced: true,
+			Decision: &oar.Decision{
+				Effect:   oarcore.EffectWarn,
+				Code:     toolrejection.EditorConfigMismatchCode,
+				Category: "informational",
+				Data:     details,
+				Copy: map[string]string{
+					"message": "Written lines break project EditorConfig rules",
+					"what":    "Lines written to " + details["path"].(string) + " break EditorConfig.",
+					"cause":   "Offending lines: " + details["editorconfig_lines"].(string),
+				},
+			},
+		}
+		baseCtx := reachCtx(t.Context(), []string{"wait"}, false, nil)
+		if withReader {
+			baseCtx = reachCtx(t.Context(), []string{"command"}, true, nil)
+		}
+		ctx := guidance.WithAdvisoryDeliveryMeta(baseCtx, guidance.AdvisoryDeliveryMeta{
+			SessionID: f.sessionID, ProjectID: f.projectID, ToolName: "write",
+			ToolCallID: "call-" + label, OccurrenceKey: "occ-" + label, SessionOutputDir: f.outputDir,
+			Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+		})
+		got, facts := f.svc.DeliverPostToolResult(ctx, oar.AnchorToolPost, "ok", res)
+		delta := strings.TrimPrefix(got, "ok")
+		if len(delta) > guidance.MaxOptionalPostInvokeWarnBytes {
+			t.Fatalf("%s: delta %d bytes over ceiling", label, len(delta))
+		}
+		// Inline summary must count 40 entries (not 20 files) and keep whole delimiter-bearing items.
+		if !strings.Contains(delta, "of 40)") {
+			t.Fatalf("%s: inline summary missing accurate entry total 'of 40)':\n%s", label, delta)
+		}
+		if strings.Contains(delta, "a, b") && !strings.Contains(delta, "a, b; c.py:3 trim_trailing_whitespace") {
+			t.Fatalf("%s: delimiter-bearing item split inline:\n%s", label, delta)
+		}
+		fb := facts.FeedbackFor(toolrejection.EditorConfigMismatchCode)
+		if complete, _ := fb.Details["advisory_detail_complete"].(bool); !complete {
+			t.Fatalf("%s: expected complete retention, got details=%+v", label, fb.Details)
+		}
+		outPath, _ := fb.Details["advisory_output_path"].(string)
+		if withReader {
+			if !strings.HasPrefix(outPath, "@output/results/") || !strings.Contains(delta, outPath) {
+				t.Fatalf("%s: reachable @output/ pointer missing: outPath=%q delta=%s", label, outPath, delta)
+			}
+			rel := strings.TrimPrefix(outPath, "@output/")
+			retainedBytes, err := os.ReadFile(filepath.Join(f.outputDir, filepath.FromSlash(rel)))
+			testutil.FailErr(t, "read retained detail", err)
+			retained := string(retainedBytes)
+			for _, entry := range wantEntries {
+				wantBullet := "- " + guidance.SanitizeInlineDisplayToken(entry)
+				if !strings.Contains(retained, wantBullet) {
+					t.Fatalf("%s: retained detail missing whole entry %q:\n%s", label, wantBullet, retained)
+				}
+			}
+		} else if strings.Contains(delta, "@output/") {
+			t.Fatalf("%s: unreachable @output/ pointer advertised:\n%s", label, delta)
+		}
+	}
+
+	// Legacy display-only editorconfig_lines without structured boundaries is
+	// treated as opaque (incomplete, never split on "; ").
+	legacyLines := strings.Repeat("a, b; c.py:3 trim_trailing_whitespace; ", 30)
+	legacyRes := &oar.PipelineResult{
+		Enforced: true,
+		Decision: &oar.Decision{
+			Effect:   oarcore.EffectWarn,
+			Code:     toolrejection.EditorConfigMismatchCode,
+			Category: "informational",
+			Data:     map[string]any{"editorconfig_lines": legacyLines},
+			Copy: map[string]string{
+				"message": "Written lines break project EditorConfig rules",
+				"what":    "Offending lines: " + legacyLines,
+			},
+		},
+	}
+	legacyCtx := guidance.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command"}, true, nil), guidance.AdvisoryDeliveryMeta{
+		SessionID: f.sessionID, ProjectID: f.projectID, ToolName: "write",
+		ToolCallID: "call-legacy-ec", OccurrenceKey: "occ-legacy-ec", SessionOutputDir: f.outputDir,
+		Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+	})
+	_, legacyFacts := f.svc.DeliverPostToolResult(legacyCtx, oar.AnchorToolPost, "ok", legacyRes)
+	legacyFB := legacyFacts.FeedbackFor(toolrejection.EditorConfigMismatchCode)
+	if complete, _ := legacyFB.Details["advisory_detail_complete"].(bool); complete {
+		t.Fatalf("opaque legacy editorconfig_lines must not claim complete retention: %+v", legacyFB.Details)
+	}
+	outPath, _ := legacyFB.Details["advisory_output_path"].(string)
+	retainedLegacy, err := os.ReadFile(filepath.Join(f.outputDir, filepath.FromSlash(strings.TrimPrefix(outPath, "@output/"))))
+	testutil.FailErr(t, "read legacy retained detail", err)
+	if strings.Contains(string(retainedLegacy), "\nItems:\n") {
+		t.Fatalf("opaque legacy editorconfig_lines must not fabricate split Items list:\n%s", string(retainedLegacy))
 	}
 }
