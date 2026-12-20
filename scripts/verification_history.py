@@ -1,6 +1,6 @@
-"""Runtimes of passing whole-target runs per operation name: the baseline for advisories, backfill,
-and stage priority. A failed or scoped run measures something else, so it is never recorded."""
+"""Scoped runs contribute package timings, never whole-target samples."""
 
+import heapq
 import math
 import time
 
@@ -26,6 +26,10 @@ def read_history(queue):
 def samples(history, name):
     record = history.get(name)
     values = record.get("samples") if isinstance(record, dict) else None
+    return valid_samples(values)
+
+
+def valid_samples(values):
     if not isinstance(values, list):
         return []
     return [value for value in values if type(value) in (int, float) and math.isfinite(value) and value >= 0]
@@ -61,7 +65,11 @@ def typical(history, name):
 
 def estimate(history, name):
     """Nearest-rank upper quantile; a name without enough completed runs has no estimate."""
-    values = sorted(samples(history, name))
+    return upper_quantile(samples(history, name))
+
+
+def upper_quantile(samples):
+    values = sorted(samples)
     if len(values) < MIN_SAMPLES:
         return None
     return values[min(len(values) - 1, math.ceil(ESTIMATE_QUANTILE * len(values)) - 1)]
@@ -71,7 +79,7 @@ def durations_path(queue):
     return queue.history / "package-durations.json"
 
 
-def record_package_durations(queue, stage_key, outcomes):
+def record_package_durations(queue, stage_key, outcomes, stage_seconds=None):
     # Only a package that ran to a pass measured its own runtime; a failure or a backstop kill did not.
     measured = {package: event["elapsed"] for package, event in outcomes.items()
                 if event.get("exit_code") == 0 and type(event.get("elapsed")) in (int, float) and event["elapsed"] >= 0}
@@ -84,7 +92,12 @@ def record_package_durations(queue, stage_key, outcomes):
         for package, seconds in measured.items():
             previous = [s for s in packages.get(package, []) if type(s) in (int, float)]
             packages[package] = [*previous, round(seconds, 3)][-DURATION_SAMPLES:]
-        state[stage_key] = {"packages": packages, "updated_at": time.time()}
+        setup = valid_samples(stage.get("setup"))
+        if stage_seconds is not None:
+            # Charge all wall time outside the longest package to setup,
+            # including build and any serial tail.
+            setup.append(round(max(0, stage_seconds - max(measured.values())), 3))
+        state[stage_key] = {"packages": packages, "setup": setup[-DURATION_SAMPLES:], "updated_at": time.time()}
         if len(state) > DURATION_KEYS:
             ranked = sorted(state.items(), key=lambda item: item[1].get("updated_at", 0), reverse=True)
             state = dict(ranked[:DURATION_KEYS])
@@ -100,3 +113,18 @@ def package_durations(queue, stage_key):
         if values:
             result[package] = values[len(values) // 2]
     return result
+
+
+def scoped_estimate(record, packages, workers):
+    """List-schedule upper quantiles, including the time outside the longest package."""
+    setup = upper_quantile(valid_samples(record.get("setup")))
+    history = record.get("packages")
+    if setup is None or not packages or not isinstance(history, dict):
+        return None
+    durations = [upper_quantile(valid_samples(history.get(name))) for name in packages]
+    if None in durations:
+        return None
+    slots = [0.0] * min(workers, len(durations))
+    for duration in sorted(durations, reverse=True):
+        heapq.heapreplace(slots, slots[0] + duration)
+    return setup + max(slots)
