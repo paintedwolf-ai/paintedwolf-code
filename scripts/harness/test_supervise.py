@@ -201,11 +201,11 @@ class HarnessSupervisorTest(unittest.TestCase):
         probe.write_text(
             "#!/usr/bin/env bash\n"
             "set -euo pipefail\n"
-            'python3 -c \'import os, socket; from pathlib import Path; '
+            'python3 -c \'import json, os, socket; from pathlib import Path; '
             'd = Path(os.environ["LYCAON_E2E_SOCKET_DIR"]); '
             'a = d / "recovery-link.sock"; '
             's = socket.socket(socket.AF_UNIX); s.bind(str(a)); s.listen(); s.close(); '
-            'print(d)\'\n'
+            'print(json.dumps({"dir": str(d), "token": os.environ["HARNESS_SUPERVISOR_TOKEN"]}))\'\n'
         )
         probe.chmod(0o755)
         inherited = self.root / "caller-owned-sockets"
@@ -219,37 +219,63 @@ class HarnessSupervisorTest(unittest.TestCase):
                     env=env, capture_output=True, text=True, check=False,
                 )
                 self.assertEqual(res.returncode, 0, res.stderr)
-                raw = res.stdout.strip()
+                payload = json.loads(res.stdout.strip())
+                raw = payload["dir"]
+                owner_token = payload["token"]
                 self.assertTrue(raw, "probe produced empty LYCAON_E2E_SOCKET_DIR")
+                self.assertTrue(owner_token, "probe produced empty HARNESS_SUPERVISOR_TOKEN")
                 sock_dir = Path(raw)
                 self.assertTrue(sock_dir.is_absolute(), raw)
                 self.assertEqual(sock_dir.parent, socket_root)
                 self.assertTrue(sock_dir.name.startswith("pw-s."), sock_dir.name)
+                self.assertFalse(sock_dir.is_symlink())
                 self.assertNotEqual(sock_dir, inherited.resolve())
                 self.assertTrue(inherited.is_dir())
                 self.assertLessEqual(len(os.fsencode(sock_dir / "recovery-link.sock")), 103)
                 self.assertEqual(sock_dir.exists(), expect_exists)
                 if expect_exists:
-                    supervise.remove_socket_dir(sock_dir)
+                    supervise.remove_socket_dir(sock_dir, owner_token)
                     self.assertFalse(sock_dir.exists())
 
     def test_remove_socket_dir_rejects_unsafe_targets_and_surfaces_errors(self) -> None:
         outside = self.root / "do-not-delete"
         outside.mkdir()
-        for unsafe in ("", ".", "pw-s.relative", "/", "/tmp", str(outside)):
-            with self.subTest(unsafe=unsafe):
-                with self.assertRaises(ValueError):
-                    supervise.remove_socket_dir(unsafe)
-        self.assertTrue(outside.is_dir())
-
         owned = supervise.create_socket_dir()
+        foreign = supervise.create_socket_dir()
+        symlink_leaf = owned.path.parent / f"pw-s.link-{os.getpid()}"
+        symlink_leaf.symlink_to(owned.path)
         try:
+            # Mock the deletion boundary for all rejected targets so a guard regression can never delete them.
+            with patch("harness.socket_dir.shutil.rmtree") as mock_rmtree:
+                rejected = [
+                    ("", owned.token),
+                    (".", owned.token),
+                    ("pw-s.relative", owned.token),
+                    ("/", owned.token),
+                    ("/tmp", owned.token),
+                    (str(outside), owned.token),
+                    (str(owned.path), ""),
+                    (str(foreign.path), owned.token),
+                    (str(symlink_leaf), owned.token),
+                ]
+                for target, token in rejected:
+                    with self.subTest(target=target, has_token=bool(token)):
+                        with self.assertRaises(ValueError):
+                            supervise.remove_socket_dir(target, token)
+                mock_rmtree.assert_not_called()
+            self.assertTrue(outside.is_dir())
+            self.assertTrue(owned.path.is_dir())
+            self.assertTrue(foreign.path.is_dir())
+
             with patch("harness.socket_dir.shutil.rmtree", side_effect=PermissionError("denied")):
                 with self.assertRaises(PermissionError):
-                    supervise.remove_socket_dir(owned)
+                    supervise.remove_socket_dir(owned.path, owned.token)
         finally:
-            supervise.remove_socket_dir(owned)
-            self.assertFalse(owned.exists())
+            symlink_leaf.unlink(missing_ok=True)
+            supervise.remove_socket_dir(owned.path, owned.token)
+            supervise.remove_socket_dir(foreign.path, foreign.token)
+            self.assertFalse(owned.path.exists())
+            self.assertFalse(foreign.path.exists())
 
     def test_replacement_sidecar_outside_group_is_stopped(self) -> None:
         child = self.launch()
