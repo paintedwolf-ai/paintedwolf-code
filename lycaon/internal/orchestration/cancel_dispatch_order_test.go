@@ -318,3 +318,138 @@ func TestDispatchPreservesUnrelatedErrorAndContextCanceled(t *testing.T) {
 		})
 	}
 }
+
+type cancelSingleProbeWorkers struct {
+	*orchestration.MemoryTopologyWorkers
+	cancelWorkID string
+}
+
+func (w *cancelSingleProbeWorkers) DispatchUnit(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
+	u, err := w.MemoryTopologyWorkers.DispatchUnit(ctx, batchID, unitID)
+	if err != nil {
+		return nil, err
+	}
+	if u.WorkID == w.cancelWorkID {
+		u.Status = api.LegStatusCanceled
+		if err := w.MemoryTopologyWorkers.UpdateUnit(ctx, batchID, *u); err != nil {
+			return nil, err
+		}
+		return u, nil
+	}
+	return w.MemoryTopologyWorkers.SettleUnit(batchID, unitID, api.WorkerResult{
+		Status:  "complete",
+		Summary: "shared usable answer",
+	})
+}
+
+func TestPackIndividualCanceledProbePreservesMergePolicyAndErrorClassification(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		strategy orchestration.MergeStrategy
+		count    int
+	}{
+		{name: "first_valid", strategy: orchestration.MergeFirstValid, count: 2},
+		{name: "union", strategy: orchestration.MergeUnion, count: 2},
+		{name: "consensus", strategy: orchestration.MergeConsensus, count: 3},
+	} {
+		t.Run("usable_alongside_canceled/"+tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			mem := orchestration.NewMemoryTopologyWorkers()
+			workers := &cancelSingleProbeWorkers{MemoryTopologyWorkers: mem, cancelWorkID: "probe-0"}
+			_, _, sessMgr, sessStore := newPackTestOrchestrator(t, nil)
+			orch := orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
+				Workers: workers,
+				Agents:  orchestrationtest.Registry(t),
+			})
+			sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+			testutil.FailErr(t, "create session", err)
+			projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
+
+			res, err := orch.Run(ctx, orchestration.RunRequest{
+				SessionID: sess.ID,
+				Topology:  packTopologySpec(tc.count, tc.strategy),
+				Input:     map[string]any{"project_dir": projectDir, "project_id": testdbseed.DefaultProjectID},
+			})
+			testutil.FailErr(t, "pack with usable probe alongside canceled probe", err)
+			if res.FinalOutput != "shared usable answer" {
+				t.Fatalf("FinalOutput = %q, want %q", res.FinalOutput, "shared usable answer")
+			}
+		})
+	}
+
+	t.Run("unrelated_all_failed_preserves_raw_merge_error", func(t *testing.T) {
+		ctx := t.Context()
+		rec := &recordingWorkers{failStages: map[string]bool{"probe-0": true, "probe-1": true}}
+		orch, _, sessMgr, sessStore := newPackTestOrchestrator(t, rec)
+		sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+		testutil.FailErr(t, "create session", err)
+		projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
+
+		_, err = orch.Run(ctx, orchestration.RunRequest{
+			SessionID: sess.ID,
+			Topology:  packTopologySpec(2, orchestration.MergeFirstValid),
+			Input:     map[string]any{"project_dir": projectDir, "project_id": testdbseed.DefaultProjectID},
+		})
+		if err == nil {
+			t.Fatal("expected merge error when all probes fail")
+		}
+		var rf *orchestration.RunFailure
+		if errors.As(err, &rf) {
+			t.Fatalf("unrelated merge failure wrapped as *RunFailure %+v, want raw merge error", rf)
+		}
+	})
+
+	for _, strategy := range []orchestration.MergeStrategy{
+		orchestration.MergeFirstValid,
+		orchestration.MergeConsensus,
+		orchestration.MergeUnion,
+	} {
+		t.Run("genuine_batch_abort/"+string(strategy), func(t *testing.T) {
+			ctx := t.Context()
+			entered := make(chan struct{}, 2)
+			release := make(chan struct{})
+			var releaseOnce sync.Once
+			unblock := func() { releaseOnce.Do(func() { close(release) }) }
+			defer unblock()
+
+			mem := orchestration.NewMemoryTopologyWorkers()
+			gated := &gatedDispatchWorkers{
+				MemoryTopologyWorkers: mem,
+				dispatchEntered:       entered,
+				releaseDispatch:       release,
+			}
+			_, _, sessMgr, sessStore := newPackTestOrchestrator(t, nil)
+			orch := orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
+				Workers: gated,
+				Agents:  orchestrationtest.Registry(t),
+			})
+			sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
+			testutil.FailErr(t, "create session", err)
+			projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
+
+			finished := make(chan error, 1)
+			go func() {
+				_, runErr := orch.Run(ctx, orchestration.RunRequest{
+					SessionID: sess.ID,
+					Topology:  packTopologySpec(2, strategy),
+					Input:     map[string]any{"project_dir": projectDir, "project_id": testdbseed.DefaultProjectID},
+				})
+				finished <- runErr
+			}()
+
+			for range 2 {
+				<-entered
+			}
+			batchID, ok, err := mem.BatchBySession(ctx, sess.ID)
+			testutil.FailErr(t, "BatchBySession", err)
+			if !ok {
+				t.Fatal("missing active topology batch")
+			}
+			runID := orchestration.RunIDForBatchForTest(orch, batchID)
+			testutil.FailErr(t, "cancel active pack", orch.Cancel(ctx, runID, orchestration.TerminationReasonHumanAbort))
+			unblock()
+
+			assertStageFailure(t, <-finished, orchestration.TopologyBindStagePack)
+		})
+	}
+}

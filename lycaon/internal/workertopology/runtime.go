@@ -27,37 +27,72 @@ type Runtime struct {
 	bySession      map[string]string
 	byWorkflowRun  map[string]string
 	onAbortWaiting func(batchID string)
+	onAfterAdmit   func(batchID, unitID, jobID string)
 }
 
 type batchCoord struct {
-	mu       sync.Mutex
-	cond     *sync.Cond
-	inFlight int
-	aborting bool
-	aborted  bool
+	mu             sync.Mutex
+	changed        chan struct{}
+	inFlight       int
+	abortRequested bool
+	aborting       bool
+	aborted        bool
+	pendingJobs    map[string]struct{}
 }
 
 func newBatchCoord() *batchCoord {
-	c := &batchCoord{}
-	c.cond = sync.NewCond(&c.mu)
-	return c
+	return &batchCoord{
+		changed:     make(chan struct{}),
+		pendingJobs: make(map[string]struct{}),
+	}
 }
 
-func (c *batchCoord) beginDispatch() bool {
+func (c *batchCoord) signalLocked() {
+	close(c.changed)
+	c.changed = make(chan struct{})
+}
+
+type dispatchBeginResult int
+
+const (
+	dispatchAllowed dispatchBeginResult = iota
+	dispatchBatchAborted
+	dispatchAbortIncomplete
+)
+
+func (c *batchCoord) beginDispatch(ctx context.Context) (dispatchBeginResult, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.aborting || c.aborted {
-		return false
+	for {
+		if c.aborted {
+			c.mu.Unlock()
+			return dispatchBatchAborted, nil
+		}
+		if c.aborting {
+			ch := c.changed
+			c.mu.Unlock()
+			select {
+			case <-ch:
+				c.mu.Lock()
+				continue
+			case <-ctx.Done():
+				return dispatchAbortIncomplete, ctx.Err()
+			}
+		}
+		if c.abortRequested {
+			c.mu.Unlock()
+			return dispatchAbortIncomplete, nil
+		}
+		c.inFlight++
+		c.mu.Unlock()
+		return dispatchAllowed, nil
 	}
-	c.inFlight++
-	return true
 }
 
 func (c *batchCoord) endDispatch() {
 	c.mu.Lock()
 	c.inFlight--
 	if c.inFlight == 0 {
-		c.cond.Broadcast()
+		c.signalLocked()
 	}
 	c.mu.Unlock()
 }
@@ -65,35 +100,110 @@ func (c *batchCoord) endDispatch() {
 func (c *batchCoord) isAborting() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.aborting || c.aborted
+	return c.aborting || c.aborted || c.abortRequested
 }
 
-func (c *batchCoord) beginAbort(onWaiting func()) (alreadyAborted bool) {
+func (c *batchCoord) waitAbortOutcome(ctx context.Context) (confirmed bool, err error) {
+	c.mu.Lock()
+	for c.aborting {
+		ch := c.changed
+		c.mu.Unlock()
+		select {
+		case <-ch:
+			c.mu.Lock()
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+	confirmed = c.aborted
+	c.mu.Unlock()
+	return confirmed, nil
+}
+
+func (c *batchCoord) addPendingJob(jobID string) {
+	if strings.TrimSpace(jobID) == "" {
+		return
+	}
+	c.mu.Lock()
+	if c.pendingJobs == nil {
+		c.pendingJobs = make(map[string]struct{})
+	}
+	c.pendingJobs[jobID] = struct{}{}
+	c.mu.Unlock()
+}
+
+func (c *batchCoord) clearPendingJob(jobID string) {
+	c.mu.Lock()
+	delete(c.pendingJobs, jobID)
+	c.mu.Unlock()
+}
+
+func (c *batchCoord) pendingJobsSnapshot() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if len(c.pendingJobs) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(c.pendingJobs))
+	for id := range c.pendingJobs {
+		out = append(out, id)
+	}
+	return out
+}
+
+func (c *batchCoord) beginAbort(ctx context.Context, onWaiting func()) (alreadyAborted bool, err error) {
+	c.mu.Lock()
 	for c.aborting {
-		c.cond.Wait()
+		if c.aborted {
+			c.mu.Unlock()
+			return true, nil
+		}
+		ch := c.changed
+		c.mu.Unlock()
+		select {
+		case <-ch:
+			c.mu.Lock()
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
 	}
 	if c.aborted {
-		return true
+		c.mu.Unlock()
+		return true, nil
 	}
+	c.abortRequested = true
 	c.aborting = true
+	c.signalLocked()
 	if c.inFlight > 0 && onWaiting != nil {
 		onWaiting()
 	}
 	for c.inFlight > 0 {
-		c.cond.Wait()
+		ch := c.changed
+		c.mu.Unlock()
+		select {
+		case <-ch:
+			c.mu.Lock()
+		case <-ctx.Done():
+			c.mu.Lock()
+			c.aborting = false
+			c.signalLocked()
+			c.mu.Unlock()
+			return false, ctx.Err()
+		}
 	}
-	return false
+	c.mu.Unlock()
+	return false, nil
 }
 
-func (c *batchCoord) endAbort(aborted bool) {
+func (c *batchCoord) endAbort(aborted, terminalNonAborted bool) {
 	c.mu.Lock()
 	c.aborting = false
 	if aborted {
 		c.aborted = true
+	} else if terminalNonAborted && len(c.pendingJobs) == 0 {
+		c.abortRequested = false
 	}
-	c.cond.Broadcast()
+	c.signalLocked()
 	c.mu.Unlock()
 }
 

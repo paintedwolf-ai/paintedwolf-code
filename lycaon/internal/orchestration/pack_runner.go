@@ -89,13 +89,17 @@ func (o *OrchestratorImpl) runPack(ctx context.Context, req RunRequest, wf *work
 	if err != nil {
 		return nil, err
 	}
+	batch, err := o.workers.GetBatch(ctx, batchID)
+	if err != nil {
+		return nil, err
+	}
+	if batch.Status == TopologyBatchAborted {
+		return nil, newRunFailure(RunFailureCodeStageFailed, TopologyBindStagePack, fmt.Errorf("pack batch %q aborted", batchID))
+	}
 	results := make([]packLegResult, count)
 	for i, unit := range settled {
 		key := packProbeKey(i)
-		if unit.Status == api.LegStatusCanceled {
-			return nil, newRunFailure(RunFailureCodeStageFailed, TopologyBindStagePack, fmt.Errorf("pack unit %q canceled", key))
-		}
-		failed := unit.Status == api.LegStatusFailed
+		failed := (unit.Status == api.LegStatusFailed || unit.Status == api.LegStatusCanceled)
 		output := ""
 		if !failed {
 			output = key + " complete"
@@ -111,7 +115,7 @@ func (o *OrchestratorImpl) runPack(ctx context.Context, req RunRequest, wf *work
 
 	finalOutput, err := mergePackResults(mergeStrategy, results)
 	if err != nil {
-		return nil, newRunFailure(RunFailureCodeStageFailed, TopologyBindStagePack, err)
+		return nil, err
 	}
 	if err := o.markTopologyPatternComplete(ctx, state, TopologyBindStagePack, finalOutput, ""); err != nil {
 		return nil, err
