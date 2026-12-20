@@ -261,11 +261,9 @@ func (e *SymbolExecutor) searchProjectSlice(ctx context.Context, leg *search.Sym
 	out := symbolProjectResult{
 		limited:             result.Limited,
 		coverage:            result.Coverage,
+		filesOutlined:       result.FilesOutlined,
 		completedEntry:      completedEntry,
 		completedGeneration: completedGeneration,
-	}
-	for _, pass := range result.Passes {
-		out.filesOutlined += pass.Files
 	}
 	for _, match := range result.Symbols {
 		highlights := make([]search.TextRange, 0, len(match.Highlights))
@@ -319,6 +317,7 @@ func logSymbolSearchDone(projectID string, result symbolsearch.Result, started t
 	observability.LogLatency("search", "symbol search done", started,
 		"project_id", projectID,
 		"symbols", len(result.Symbols),
+		"files_outlined", result.FilesOutlined,
 		"limited", result.Limited,
 		"incomplete", result.Incomplete,
 		"passes", strings.Join(passes, " "),

@@ -229,6 +229,7 @@ func (r *symbolSearchRun) outlinePending(ctx context.Context, state *Progress) {
 		key := projectsource.DeclarationFileKey{RootID: file.RootID, Path: file.Path}
 		consumed[key] = true
 		r.filesLeft--
+		r.filesOutlined++
 		if n := len(r.passes); n > 0 {
 			r.passes[n-1].Files++
 		}

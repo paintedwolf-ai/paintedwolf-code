@@ -341,12 +341,12 @@ func TestSymbolFederationStaleSettlementPreservesCompetingSameStampProgress(t *t
 				t.Fatal("stale leg1 settlement erased competing leg2 progress at same stamp")
 			}
 
-			// Competing leg2 slice 2 must finish by outlining only third's 1
-			// remaining pending file (no new discovery pass on first, so
-			// FilesOutlined stays 0), then clear firstEntry once leg2 settles.
+			// Competing leg2 slice 2 must outline only third's 1 remaining
+			// pending file (revalidating first without re-outlining it), then
+			// clear firstEntry once leg2 settles.
 			comp2, err := e.Run(t.Context(), search.PlanLeg{Symbol: &leg2})
 			testutil.FailErr(t, "competing leg2 slice 2", err)
-			if len(comp2.Hits) != 50 || len(comp2.Issues) != 0 || comp2.Symbol.FilesOutlined != 0 {
+			if len(comp2.Hits) != 50 || len(comp2.Issues) != 0 || comp2.Symbol.FilesOutlined != 1 {
 				t.Fatalf("competing leg2 slice 2 did not preserve firstEntry progress: hits=%d outlined=%d issues=%+v",
 					len(comp2.Hits), comp2.Symbol.FilesOutlined, comp2.Issues)
 			}
@@ -358,5 +358,20 @@ func TestSymbolFederationStaleSettlementPreservesCompetingSameStampProgress(t *t
 				t.Fatal("leg2 did not clear completed firstEntry after settling")
 			}
 		})
+	}
+}
+
+func TestSymbolExecutorCountsResumedPendingOutlineFiles(t *testing.T) {
+	e, _, leg := symbolProgressFixture(t, 49)
+	first, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+	testutil.FailErr(t, "first slice", err)
+	if len(first.Hits) != 48 || first.Symbol.FilesOutlined != 48 {
+		t.Fatalf("first slice hits=%d outlined=%d issues=%+v", len(first.Hits), first.Symbol.FilesOutlined, first.Issues)
+	}
+	second, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+	testutil.FailErr(t, "pending-only resumed slice", err)
+	if len(second.Hits) != 49 || len(second.Issues) != 0 || second.Symbol.FilesOutlined != 1 {
+		t.Fatalf("pending-only resumed slice undercounted outlined files: hits=%d outlined=%d issues=%+v",
+			len(second.Hits), second.Symbol.FilesOutlined, second.Issues)
 	}
 }
