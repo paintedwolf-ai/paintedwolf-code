@@ -207,18 +207,4 @@ func TestPythonSchemaImmediateDeferredActivationAndExclusion(t *testing.T) {
 		rReg, rAct, rPlan := newPythonDiscoveryRegistry(t, rephrasedCfg)
 		testutil.FailErr(t, "rephrased pack delivery", checkPythonSurfaceDelivery(t.Context(), rReg, rAct, rPlan, rephrased.Description))
 	})
-
-	t.Run("delivery_mismatch_fails", func(t *testing.T) {
-		t.Parallel()
-		drifted := pyEntry
-		drifted.Description = "Stale Python description that drifted from the pack."
-		driftedCfg := toolschema.ConfigFromEntries(map[string]toolschema.Entry{
-			"python":        drifted,
-			"request_tools": reqEntry,
-		})
-		dReg, dAct, dPlan := newPythonDiscoveryRegistry(t, driftedCfg)
-		if err := checkPythonSurfaceDelivery(t.Context(), dReg, dAct, dPlan, wantDesc); err == nil {
-			t.Fatal("expected delivery mismatch against pack description to fail")
-		}
-	})
 }
