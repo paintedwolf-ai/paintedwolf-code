@@ -117,7 +117,7 @@ func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 		p, runErr := s.executeDraftPromote(ctx, promotion.ProjectID, promotion.DestinationPath, promotion.InitGit)
 		var stepErr *project.PromotionStepError
 		if errors.As(runErr, &stepErr) {
-			slog.ErrorContext(ctx, "project promotion recovery stopped", "project_id", promotion.ProjectID, "phase", stepErr.Phase, "err", stepErr.Err)
+			slog.ErrorContext(ctx, "project promotion recovery stopped", "project_id", promotion.ProjectID, "phase", stepErr.Phase, "recovery_code", stepErr.Code, "err", stepErr.Err)
 			if current, loadErr := s.Registry.Get(ctx, promotion.ProjectID); loadErr == nil {
 				s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, current)
 			}

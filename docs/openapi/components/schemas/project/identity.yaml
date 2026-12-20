@@ -54,14 +54,31 @@ components:
         phase:
           type: string
           enum: [queued, staged, installed, committed]
+        recovery_code:
+          type: string
+          enum: [draft_changed, destination_not_empty, cleanup_failed, step_failed]
+          description: Typed recovery state when a promotion step stopped and kept its phase.
         last_error:
           type: string
         updated_at:
           type: string
           format: date-time
+    ProjectPromotionResidual:
+      x-go-generate: true
+      type: object
+      required:
+      - code
+      - path
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          enum: [unowned_draft_content]
+        path:
+          type: string
     Project:
       x-go-generate: true
-      x-go-field-order: ["id", "name", "roots", "outside_root_id", "roots_generation", "session_count", "starred", "is_draft", "promotion", "cover_artifact_id", "cover_root_session_id", "cover_source", "cover_updated_at", "last_activity_at", "last_opened_at", "created_at"]
+      x-go-field-order: ["id", "name", "roots", "outside_root_id", "roots_generation", "session_count", "starred", "is_draft", "promotion", "promotion_residual", "cover_artifact_id", "cover_root_session_id", "cover_source", "cover_updated_at", "last_activity_at", "last_opened_at", "created_at"]
       type: object
       required:
       - id
@@ -111,6 +128,12 @@ components:
           - $ref: "#/components/schemas/ProjectPromotion"
           - type: "null"
           description: Durable save-to-folder progress, or null when no transition is active.
+        promotion_residual:
+          x-go-type: "*ProjectPromotionResidual"
+          oneOf:
+          - $ref: "#/components/schemas/ProjectPromotionResidual"
+          - type: "null"
+          description: Typed residual state recorded when a completed promotion preserved unowned content at the old draft path.
         last_activity_at:
           type: [string, "null"]
           format: date-time

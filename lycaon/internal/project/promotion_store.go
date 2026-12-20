@@ -144,7 +144,9 @@ func (r *SQLRegistry) AdvancePromotion(
 	ctx context.Context,
 	projectID string,
 	from, to PromotionPhase,
-	sourceSHA256, manifestSHA256, lastError string,
+	sourceSHA256, manifestSHA256 string,
+	recoveryCode PromotionRecoveryCode,
+	lastError string,
 ) (*Promotion, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -156,6 +158,7 @@ func (r *SQLRegistry) AdvancePromotion(
 		Phase:          string(to),
 		SourceSha256:   strings.TrimSpace(sourceSHA256),
 		ManifestSha256: strings.TrimSpace(manifestSHA256),
+		RecoveryCode:   string(recoveryCode),
 		LastError:      strings.TrimSpace(lastError),
 		UpdatedAt:      timelayout.Format(time.Now().UTC()),
 		ProjectID:      projectID,
@@ -179,6 +182,26 @@ func (r *SQLRegistry) AdvancePromotion(
 	}
 	r.notifyProjectEvents()
 	return clonePromotion(p.Promotion), nil
+}
+
+func (r *SQLRegistry) MarkPromotionDraftMoved(ctx context.Context, projectID string) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := r.queries.WithTx(tx)
+	n, err := q.MarkProjectPromotionDraftMoved(ctx, db.MarkProjectPromotionDraftMovedParams{
+		UpdatedAt: timelayout.Format(time.Now().UTC()),
+		ProjectID: projectID,
+	})
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrPromotionPhase
+	}
+	return tx.Commit()
 }
 
 func (r *SQLRegistry) CommitPromotion(ctx context.Context, projectID string) (*Project, error) {
@@ -310,7 +333,7 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID strin
 	return p, after, nil
 }
 
-func (r *SQLRegistry) DeletePromotion(ctx context.Context, projectID string) error {
+func (r *SQLRegistry) DeletePromotion(ctx context.Context, projectID string, residual *PromotionResidual) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -330,6 +353,15 @@ func (r *SQLRegistry) DeletePromotion(ctx context.Context, projectID string) err
 	}
 	if promotion.Phase != PromotionCommitted {
 		return fmt.Errorf("%w: have %s want %s", ErrPromotionPhase, promotion.Phase, PromotionCommitted)
+	}
+	if residual != nil {
+		if err := q.SetProjectPromotionResidual(ctx, db.SetProjectPromotionResidualParams{
+			PromotionResidualCode: string(residual.Code),
+			PromotionResidualPath: strings.TrimSpace(residual.Path),
+			ID:                    projectID,
+		}); err != nil {
+			return err
+		}
 	}
 	if err := q.DeleteProjectPromotion(ctx, projectID); err != nil {
 		return err

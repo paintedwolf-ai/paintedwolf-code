@@ -160,8 +160,19 @@ func TestPromotionRecoveryConfinesAFailedStepToItsProject(t *testing.T) {
 	}
 	held, err := reg.Get(ctx, blocked)
 	testutil.FailErr(t, "read blocked project", err)
-	if !held.IsDraft || held.Promotion == nil || held.Promotion.Phase != project.PromotionStaged || held.Promotion.LastError == "" {
+	if !held.IsDraft || held.Promotion == nil || held.Promotion.Phase != project.PromotionStaged || held.Promotion.RecoveryCode != project.PromotionRecoveryDestinationNotEmpty || held.Promotion.LastError == "" {
 		t.Fatalf("blocked promotion = %#v", held.Promotion)
+	}
+	req := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+blocked, nil)
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("get blocked project status = %d body = %s", w.Code, w.Body.String())
+	}
+	var gotWire wire.Project
+	testutil.FailErr(t, "unmarshal blocked project", json.Unmarshal(w.Body.Bytes(), &gotWire))
+	if gotWire.Promotion == nil || gotWire.Promotion.Phase != string(project.PromotionStaged) || gotWire.Promotion.RecoveryCode != string(project.PromotionRecoveryDestinationNotEmpty) {
+		t.Fatalf("wire blocked promotion = %#v", gotWire.Promotion)
 	}
 	if got, err := os.ReadFile(filepath.Join(held.Roots[0].Path, "idea.txt")); err != nil || string(got) != blocked {
 		t.Fatalf("blocked draft = %q err=%v", got, err)
