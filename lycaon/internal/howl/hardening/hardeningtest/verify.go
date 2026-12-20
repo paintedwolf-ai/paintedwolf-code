@@ -28,7 +28,7 @@ func InternalTablesFromStore(ctx context.Context, dbPath string) ([]string, erro
 	if err != nil {
 		return nil, fmt.Errorf("open internal store: %w", err)
 	}
-	defer func() { _ = store.Close() }()
+	defer func() { _ = store.Close() }() //nolint:contextcheck // db.Store.Close takes no context.
 	rows, err := store.QueryContext(ctx, "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
 	if err != nil {
 		return nil, fmt.Errorf("enumerate internal sqlite_master: %w", err)
