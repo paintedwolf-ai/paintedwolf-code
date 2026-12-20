@@ -53,24 +53,98 @@ func (a *OverlayAdapter) SnapshotMutations() []StagedFileMutation {
 	return out
 }
 
-// Preflight checks every surviving overlay mutation against the current host
-// document store revisions without publishing or clearing the overlay.
+// Preflight checks every pinned surviving overlay mutation against the current
+// host document store revisions without publishing or clearing the overlay.
 func (a *OverlayAdapter) Preflight(ctx context.Context) error {
 	if a.store == nil {
 		return nil
 	}
 	mutations := a.SnapshotMutations()
 	for _, m := range mutations {
-		if err := checkTargetRevision(ctx, a.store, m.Target, m.BaseRevision); err != nil {
-			return err
+		if _, pinned := a.pins.Get(m.Target); pinned {
+			if err := checkTargetRevision(ctx, a.store, m.Target, m.BaseRevision); err != nil {
+				return err
+			}
 		}
 		if m.Source != nil && m.SourceBaseRevision != nil {
-			if err := checkTargetRevision(ctx, a.store, *m.Source, *m.SourceBaseRevision); err != nil {
-				return err
+			if _, pinned := a.pins.Get(*m.Source); pinned {
+				if err := checkTargetRevision(ctx, a.store, *m.Source, *m.SourceBaseRevision); err != nil {
+					return err
+				}
 			}
 		}
 	}
 	return nil
+}
+
+// RecordPreflightConflict records a preflight revision conflict in the
+// adapter's document evidence log so receipts reflect the conflict.
+func (a *OverlayAdapter) RecordPreflightConflict(conflict pythonruntime.RevisionConflict) {
+	c := conflict
+	a.recordPublication("", survivingMutation{
+		op:     "write",
+		target: conflict.Target,
+	}, a.pinnedBase(conflict.Target), nil, 0, &c, false)
+}
+
+// PublishSingleMutation publishes one surviving overlay mutation through the
+// adapter's store and records the corresponding DocumentEvidence entry.
+func (a *OverlayAdapter) PublishSingleMutation(ctx context.Context, m StagedFileMutation) (*pythonruntime.SettlementReport, error) {
+	report := &pythonruntime.SettlementReport{CleanCompletion: true}
+	if a.store == nil {
+		return report, nil
+	}
+	sm := survivingMutation{
+		op:               m.Operation,
+		target:           m.Target,
+		source:           m.Source,
+		data:             m.Data,
+		hasModifiedBytes: m.HasModifiedBytes,
+		mode:             m.Mode,
+		isDir:            m.IsDir,
+	}
+	res, err := publishMutation(ctx, a.store, m)
+	if err != nil {
+		var conflictErr *RevisionConflictError
+		if errors.As(err, &conflictErr) {
+			c := conflictErr.Conflict
+			report.CleanCompletion = false
+			report.Conflicts = append(report.Conflicts, c)
+			report.PartialFailure = err
+			report.PartialFailureError = err.Error()
+			a.recordPublication("", sm, m.BaseRevision, nil, 0, &c, false)
+			return report, err
+		}
+		report.CleanCompletion = false
+		report.PartialFailure = err
+		report.PartialFailureError = err.Error()
+		var committed *DocumentRevision
+		if res.CommittedRevision.Identity() != "" {
+			cr := res.CommittedRevision
+			committed = &cr
+			report.Published = append(report.Published, pythonruntime.PublishedChange{
+				Target:            m.Target,
+				Operation:         m.Operation,
+				PreviousTarget:    m.Source,
+				BaseRevision:      m.BaseRevision.Identity(),
+				CommittedRevision: res.CommittedRevision.Identity(),
+				BytesWritten:      res.BytesWritten,
+			})
+		}
+		a.recordPublication("", sm, m.BaseRevision, committed, res.BytesWritten, nil, true)
+		return report, err
+	}
+	cr := res.CommittedRevision
+	a.recordPublication("", sm, m.BaseRevision, &cr, res.BytesWritten, nil, false)
+	report.Published = append(report.Published, pythonruntime.PublishedChange{
+		Target:            m.Target,
+		Operation:         m.Operation,
+		PreviousTarget:    m.Source,
+		BaseRevision:      m.BaseRevision.Identity(),
+		CommittedRevision: res.CommittedRevision.Identity(),
+		BytesWritten:      res.BytesWritten,
+	})
+	return report, nil
 }
 
 func checkTargetRevision(ctx context.Context, store DocumentStore, target pythonruntime.CanonicalTarget, base DocumentRevision) error {

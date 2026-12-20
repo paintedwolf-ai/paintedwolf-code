@@ -394,7 +394,7 @@ func setupMultiRootStaged(t *testing.T, reverseOrder bool) (string, *workspace.F
 		if err != nil || r.Status != 0 {
 			t.Fatalf("seed %s: %+v %v", e.Name, r, err)
 		}
-		committedPaths[e.Name] = filepath.Join(private, "roots", e.Key, "database.sqlite")
+		committedPaths[e.Name] = filepath.Join(private, e.Key+".sqlite")
 	}
 	return private, frame, b, budget, order, rootsMap, writableMap, keys, committedPaths
 }

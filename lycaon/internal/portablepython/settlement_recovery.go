@@ -33,6 +33,7 @@ func publishOverlayMutationsStepwise(
 	receipts *SettlementReceiptStore,
 	dec *SettlementDecision,
 	store pythondocuments.DocumentStore,
+	overlay *pythondocuments.OverlayAdapter,
 	mutations []pythondocuments.StagedFileMutation,
 	stepHook func(context.Context, string) error,
 ) (*pythonruntime.SettlementReport, error) {
@@ -66,7 +67,13 @@ func publishOverlayMutationsStepwise(
 				return report, err
 			}
 		}
-		singleReport, pubErr := pythondocuments.PublishMutations(context.WithoutCancel(ctx), store, []pythondocuments.StagedFileMutation{m})
+		var singleReport *pythonruntime.SettlementReport
+		var pubErr error
+		if overlay != nil {
+			singleReport, pubErr = overlay.PublishSingleMutation(context.WithoutCancel(ctx), m)
+		} else {
+			singleReport, pubErr = pythondocuments.PublishMutations(context.WithoutCancel(ctx), store, []pythondocuments.StagedFileMutation{m})
+		}
 		if singleReport != nil {
 			report.Published = append(report.Published, singleReport.Published...)
 			report.Conflicts = append(report.Conflicts, singleReport.Conflicts...)
@@ -181,7 +188,7 @@ func RetryPendingOverlay(
 		mutations = dec.OverlayMutations
 	}
 
-	report, pubErr := publishOverlayMutationsStepwise(ctx, receipts, dec, store, mutations, nil)
+	report, pubErr := publishOverlayMutationsStepwise(ctx, receipts, dec, store, nil, mutations, nil)
 	dec.FileReport = report
 	if pubErr == nil {
 		dec.Decision = DatabasePublished

@@ -132,6 +132,7 @@ func (s *workspaceSession) settleAll(
 			var conflictErr *pythondocuments.RevisionConflictError
 			if errors.As(err, &conflictErr) {
 				report.Conflicts = append(report.Conflicts, conflictErr.Conflict)
+				overlay.RecordPreflightConflict(conflictErr.Conflict)
 			}
 			overlay.ClearOverlay()
 			dec := SettlementDecision{
@@ -237,7 +238,7 @@ func (s *workspaceSession) settleFileOnly(
 		report := &pythonruntime.SettlementReport{CleanCompletion: false, PartialFailure: err, PartialFailureError: err.Error()}
 		return dec.ToDatabaseSettlement(), report, err
 	}
-	report, pubErr := publishOverlayMutationsStepwise(ctx, receipts, &dec, overlay.Store(), mutations, s.access.StepHook)
+	report, pubErr := publishOverlayMutationsStepwise(ctx, receipts, &dec, overlay.Store(), overlay, mutations, s.access.StepHook)
 	overlay.ClearOverlay()
 	dec.FileReport = report
 	if pubErr == nil {
@@ -542,7 +543,7 @@ func (s *workspaceSession) publishOverlayFromOutbox(
 	}
 
 	pubCtx := context.WithoutCancel(ctx)
-	report, pubErr := publishOverlayMutationsStepwise(ctx, receipts, &dec, overlay.Store(), mutations, s.access.StepHook)
+	report, pubErr := publishOverlayMutationsStepwise(ctx, receipts, &dec, overlay.Store(), overlay, mutations, s.access.StepHook)
 	overlay.ClearOverlay()
 	dec.FileReport = report
 	if pubErr == nil {
@@ -752,6 +753,7 @@ func (f *fileOnlySettlement) Settle(ctx context.Context, clean bool) (*pythonrun
 		var conflictErr *pythondocuments.RevisionConflictError
 		if errors.As(err, &conflictErr) {
 			report.Conflicts = append(report.Conflicts, conflictErr.Conflict)
+			f.RecordPreflightConflict(conflictErr.Conflict)
 		}
 		f.ClearOverlay()
 		dec := SettlementDecision{ExecutionID: f.execID, Scope: f.scope, Kind: CommitKindFileOnly, Decision: DatabaseRefused, Reason: "file_conflict", FileReport: report}
@@ -779,7 +781,7 @@ func (f *fileOnlySettlement) Settle(ctx context.Context, clean bool) (*pythonrun
 			return &pythonruntime.SettlementReport{CleanCompletion: false, PartialFailure: err, PartialFailureError: err.Error()}, err
 		}
 	}
-	report, pubErr := publishOverlayMutationsStepwise(ctx, f.receipts, &pending, f.Store(), mutations, f.stepHook)
+	report, pubErr := publishOverlayMutationsStepwise(ctx, f.receipts, &pending, f.Store(), f.OverlayAdapter, mutations, f.stepHook)
 	f.ClearOverlay()
 	pending.FileReport = report
 	if pubErr == nil {
