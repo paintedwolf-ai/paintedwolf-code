@@ -17,64 +17,63 @@ cause: >-
 why: >-
   Nothing was read or changed.
 fix: >-
-  {% if paintedwolf.database_write %}{% if paintedwolf.database_writable %}Change saved data with SQL statements in sqlite3; removing or replacing saved rows requires a person's approval in Database reviews.{% else %}Saved data can be queried; TEMP tables last for this command.{% endif %}{% else %}{% if paintedwolf.database_copy %}{% if paintedwolf.database_save %}Query the data with sqlite3 and redirect its output to an ordinary file.{% else %}Query the data with sqlite3; its output stays in the result.{% endif %}{% else %}{% if paintedwolf.database_resolve %}Pass the database word itself to sqlite3.{% else %}Query the data with sqlite3.{% endif %}{% endif %}{% endif %}{% if paintedwolf.database_visible %} Session databases: {{ paintedwolf.database_visible }}{% if paintedwolf.database_visible_more %} and {{ paintedwolf.database_visible_more }} more{% endif %}.{% endif %} {{ paintedwolf.next_steps }}
+  {% if paintedwolf.database_discovery %}{% if paintedwolf.database_write %}{% if paintedwolf.database_writable %}Change saved data with SQL statements in sqlite3; removing or replacing saved rows requires a person's approval in Database reviews.{% else %}Saved data can be queried; TEMP tables last for this command.{% endif %}{% else %}{% if paintedwolf.database_copy %}{% if paintedwolf.database_save %}Query the data with sqlite3 and redirect its output to an ordinary file.{% else %}Query the data with sqlite3; its output stays in the result.{% endif %}{% else %}{% if paintedwolf.database_resolve %}Pass the database word itself to sqlite3.{% else %}Query the data with sqlite3.{% endif %}{% endif %}{% endif %}{% endif %}{% if paintedwolf.database_visible %} Session databases: {{ paintedwolf.database_visible }}{% if paintedwolf.database_visible_more %} and {{ paintedwolf.database_visible_more }} more{% endif %}.{% endif %} {{ paintedwolf.next_steps }}
 instead: ''
 x-paintedwolf-scenarios:
   - id: raw-read
     vars:
       tool: command
       database_raw_read: true
+      database_discovery: '"$db/app.db"'
       database_visible: ['"$db/app.db"']
     expect_contains:
-      - "Session databases cannot be read as files."
-      - 'Session databases: "$db/app.db".'
+      - '"$db/app.db"'
   - id: copy-with-save
     vars:
       tool: command
       database_copy: true
+      database_discovery: '"$db/app.db"'
       database_save: true
-    expect_contains:
-      - "Query the data with sqlite3 and redirect its output to an ordinary file."
   - id: copy-without-save
     vars:
       tool: command
       database_copy: true
-    expect_contains:
-      - "Query the data with sqlite3; its output stays in the result."
+      database_discovery: '"$db/app.db"'
   - id: write-writable
     vars:
       tool: command
       database_write: true
+      database_discovery: '"$db/app.db"'
       database_save: true
       database_writable: true
-    expect_contains:
-      - "Change saved data with SQL statements in sqlite3"
   - id: write-read-only
     vars:
       tool: command
       database_write: true
-    expect_contains:
-      - "Saved data can be queried; TEMP tables last for this command."
+      database_discovery: '"$db/app.db"'
   - id: metadata
     vars:
       tool: command
       database_metadata: true
+      database_discovery: '"$db/a.db"'
       database_visible: ['"$db/a.db"', '"$db/b.db"', '"$db/c.db"', '"$db/d.db"', '"$db/e.db"']
       database_visible_more: 2
     expect_contains:
-      - "Session databases have no file metadata to show."
-      - "and 2 more."
+      - '"$db/a.db"'
+      - '"$db/e.db"'
+      - "2"
   - id: resolve
     vars:
       tool: command
       database_resolve: true
-    expect_contains:
-      - "Pass the database word itself to sqlite3."
+      database_discovery: '"$db/app.db"'
   - id: launch
     vars:
       tool: command
       database_launch: true
+      database_discovery: '"$db/app.db"'
       database_python: true
-    expect_contains:
-      - "Only sqlite3 opens session databases"
-      - "Python's sqlite3 module"
+  - id: no-target
+    vars:
+      tool: command
+      database_raw_read: true

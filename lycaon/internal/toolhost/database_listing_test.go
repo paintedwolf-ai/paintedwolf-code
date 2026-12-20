@@ -514,8 +514,16 @@ func newNamespaceFixture(t *testing.T) *namespaceFixture {
 	t.Cleanup(func() { f.Boundary.SetProfileSource(nil) })
 	// The recipient sees the projected command and python schemas, as a
 	// model does; recovery calls are offered only where a schema admits them.
-	writablePrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "session": true}})
-	readOnlyPrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	// Vary tee independently of RedirectPublication so ordinary save cannot
+	// accidentally agree with a synthetic tee gate.
+	writablePrograms := toolreach.NewProgramTable(
+		map[string]bool{"sqlite3": true},
+		map[string]map[string]bool{"sqlite3": {"query": true, "session": true}},
+	).WithRedirectPublication(true)
+	readOnlyPrograms := toolreach.NewProgramTable(
+		map[string]bool{"sqlite3": true, "tee": true},
+		map[string]map[string]bool{"sqlite3": {"query": true}, "tee": {"each-target": true}},
+	).WithRedirectPublication(false)
 	writableCtx := sandbox.WithSessionID(toolreach.WithRequest(ctx, promptstest.StockToolReach(t, "command", "python").WithProgramTable(writablePrograms)), f.Session)
 	readOnlyCtx := sandbox.WithSessionID(toolreach.WithRequest(ctx, promptstest.StockToolReach(t, "command", "python").WithProgramTable(readOnlyPrograms)), f.Session)
 
@@ -613,13 +621,15 @@ func TestDatabaseNamespaceRedirectsFromRealProducers(t *testing.T) {
 			if tc.code == projectpaths.DatabaseOperandProtectedCode && len(got.calls) == 0 {
 				t.Fatalf("%s %s: no inspection offered", mode, tc.script)
 			}
-			// Verify the live recovery resolver's Save fact matches whether
-			// redirecting sqlite3 output into $scratch actually succeeds in this mode.
+			// Verify the live recovery resolver and frozen RedirectPublication
+			// authority match whether executing `>` into $scratch actually
+			// succeeds in this mode (with tee varied inversely).
 			if tc.access == projectpaths.DatabaseCopy {
 				wantSave := mode == api.SessionModeAgent
 				facts, ok := projectpaths.DatabaseRecovery(n.latest, f.Boundary, nil, "")(n.ctx, n.latest.Identity.SessionID, n.latest.ProfileID())
-				if !ok || facts.Save != wantSave {
-					t.Fatalf("%s %s: DatabaseRecovery.Save=%v ok=%v, want %v", mode, tc.script, facts.Save, ok, wantSave)
+				deliveredSave := ok && facts.Save && toolreach.FromContext(n.ctx).RedirectPublication()
+				if !ok || deliveredSave != wantSave {
+					t.Fatalf("%s %s: deliveredSave=%v (facts.Save=%v redirectPub=%v) ok=%v, want %v", mode, tc.script, deliveredSave, facts.Save, toolreach.FromContext(n.ctx).RedirectPublication(), ok, wantSave)
 				}
 				saveRaw, saveErr := f.Call(t, n.ctx, `sqlite3 -readonly "$db/django.db" .tables > "$scratch/tables.txt"`)
 				var saveOut command.ProgramOutcome
@@ -719,10 +729,10 @@ func TestDatabaseNamespaceInPortablePython(t *testing.T) {
 		if listed.ExitCode != 0 || len(lines) != 2 || !slices.Equal(strings.Fields(lines[0]), want) || !slices.Equal(strings.Fields(lines[1]), want) {
 			t.Fatalf("%s: python listing %q, command %q stderr=%q", mode, listed.Stdout, want, listed.Stderr)
 		}
-		unknown, err := run("import sqlite3\ntry:\n    sqlite3.connect(\"$db/djnago.db\")\nexcept sqlite3.Error as e:\n    print(str(e).split(\":\")[0])\n")
+		unknown, err := run("import sqlite3\ntry:\n    sqlite3.connect(\"$db/djnago.db\")\nexcept sqlite3.DatabaseError as e:\n    print(e)\n")
 		testutil.FailErr(t, "unknown", err)
-		if strings.TrimSpace(unknown.Stdout) != projectpaths.DatabaseNameUnknownCode {
-			t.Fatalf("%s: guest refusal %q", mode, unknown.Stdout)
+		if unknown.Workspace.Refused != 1 || strings.TrimSpace(unknown.Stdout) != databaseGuestRefusal(shell.ErrUnknownName) {
+			t.Fatalf("%s: guest refusal %q refused=%d want %q", mode, unknown.Stdout, unknown.Workspace.Refused, databaseGuestRefusal(shell.ErrUnknownName))
 		}
 		for _, attempt := range []string{
 			"open(os.environ[\"db\"] + \"/django.db\", \"rb\").read(16)",
