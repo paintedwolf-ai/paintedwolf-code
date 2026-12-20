@@ -43,13 +43,13 @@ func TestWorkerParentGenerationsMonotonicMutations(t *testing.T) {
 	_, err = store.ExecContext(ctx, `INSERT INTO sessions(id, project_id, owner_person_id, posture, status, parent_session_id, created_at, activity_at, updated_at, root_session_id, mode) VALUES('child-1', 'p1', (SELECT id FROM people WHERE role = 'owner' LIMIT 1), 'build', 'idle', 'parent-1', ?, ?, ?, 'parent-1', NULL)`, now, now, now)
 	testutil.FailErr(t, "seed child", err)
 
-	// Existing parent starts at generation 0 (no row yet).
+	// Existing parent starts at generation 0.
 	gen := readParentGen(t, ctx, store, "parent-1")
 	if gen != 0 {
 		t.Fatalf("initial generation = %d, want 0", gen)
 	}
 
-	// 1. Worker admission (workers INSERT) -> first-write upsert to 1.
+	// 1. Worker admission (workers INSERT) increments to 1.
 	_, err = store.ExecContext(ctx,
 		`INSERT INTO workers(id, project_id, session_id, name, child_session_id, agent_type, scope_mode, operation_id, created_at, updated_at) VALUES('w1', 'p1', 'parent-1', 'alpha', 'child-1', 'implementer', 'write', 'op-w1', ?, ?)`,
 		now, now)
@@ -146,7 +146,7 @@ func TestWorkerParentGenerationsMonotonicMutations(t *testing.T) {
 
 // TestWorkerParentGenerationsUpgradeFromReleasedRevision4 verifies that a
 // released revision-4 store upgrades cleanly to revision 5, reads existing
-// parent sessions as generation 0, and upserts to 1 on first mutation.
+// parent sessions as generation 0, and increments to 1 on the first mutation.
 func TestWorkerParentGenerationsUpgradeFromReleasedRevision4(t *testing.T) {
 	ctx := t.Context()
 	if SchemaVersion != 5 {
@@ -175,9 +175,9 @@ func TestWorkerParentGenerationsUpgradeFromReleasedRevision4(t *testing.T) {
 	_, err = store.ExecContext(ctx,
 		`INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at) VALUES('upg-job-1', ?, ?, 'path-explorer', 'pending', 'p', 'b', ?)`,
 		projectID, existingSession, now)
-	testutil.FailErr(t, "first write on upgraded parent", err)
+	testutil.FailErr(t, "first mutation on upgraded parent", err)
 
 	if gen := readParentGen(t, ctx, store, existingSession); gen != 1 {
-		t.Fatalf("first-write upsert generation = %d, want 1", gen)
+		t.Fatalf("first mutation generation = %d, want 1", gen)
 	}
 }

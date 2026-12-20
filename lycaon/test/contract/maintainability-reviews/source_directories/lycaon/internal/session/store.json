@@ -4,17 +4,18 @@
   "kind": "module",
   "workstream": "session-persistence-boundaries",
   "disposition": "retain",
-  "reason": "Retain the SQL persistence module at 75 files, the measurement at its change base and the category limit. Repositories here share database transactions and session mutation serialization: child creation, transcript publication, rewind and evidence projection commit across their tables, and consumers select domain interfaces at construction. Completion cues, which own one table, share no transaction and implement a contract declared in the coordinator, moved to their own store package; the mid-turn note repair repository and the prefix-revision proof each have their own file instead of sharing unrelated ones. Rollback, ordinal, submission, rewind, note repair and prefix proof contracts protect the membership; growth past the limit needs a real sub-boundary.",
-  "reviewed_commit": "904f96e34406fdb14366fda79c164fb798152202",
+  "reason": "Retain the SQL persistence module at 75 files, the measurement at its change base and the category limit. Repositories here share database transactions and session mutation serialization: child creation, transcript publication, rewind and evidence projection commit across their tables, and consumers select domain interfaces at construction. Completion cues, which own one table, share no transaction and implement a contract declared in the coordinator, moved to their own store package; the mid-turn note repair repository and the prefix-revision proof each have their own file instead of sharing unrelated ones. Rollback, ordinal, submission, rewind, note repair and prefix proof contracts protect the membership; growth past the limit needs a real sub-boundary. Checkpoint manifests and their content references own their tables and commit alone, so they moved to the checkpointrefs leaf package. Worktree bindings are the next real sub-boundary; they need their request-scope call sites moved and the project/worktrees dependency kept acyclic.",
+  "reviewed_commit": "a5622e3b861b37594c3fcf6c6b3d223bab4b0cde",
   "ceiling": 75,
   "boundaries": {
     "lycaon/internal/session/store/append_ids_test.go": "f65b2aeccb76d8d5ab9e31fe19e4772aa072a7529249b24792fa538c98628ba2",
+    "lycaon/internal/session/store/checkpointrefs/store_test.go": "be7e64f80755f960fe98f9cdc594c17a9d0de5868ec1e77fb5076b271bfa64f2",
     "lycaon/internal/session/store/child_creation_test.go": "488d28a53099b58e0b8f743966ed6e3bd84b3487e307a05f22db96cdefec97f7",
     "lycaon/internal/session/store/evidence_ledger_test.go": "4ca6c951d9f92e251172406c74f8f637fee19bf2baa1572c79784707da4cd7e6",
-    "lycaon/internal/session/store/prompt_submission_test.go": "ace24186ec61bf66857bd8b6e7174b42f6ed8d1cfaf398602bf3d492540cab0d",
-    "lycaon/internal/session/store/rewind_test.go": "ebb7563095afae0456346470705f37427670fe80697363e78661ed930ec6b884",
     "lycaon/internal/session/store/mid_turn_note_repairs_test.go": "411d3009c3611342283638eaceb431d49395735269ef256c5b5ee66d50a46489",
-    "lycaon/internal/session/store/prefix_revision_test.go": "b926b1ab8c30e79488b09aaf32e18826ad81da9ad78d572ea587815d80ebbfd0"
+    "lycaon/internal/session/store/prefix_revision_test.go": "b926b1ab8c30e79488b09aaf32e18826ad81da9ad78d572ea587815d80ebbfd0",
+    "lycaon/internal/session/store/prompt_submission_test.go": "ace24186ec61bf66857bd8b6e7174b42f6ed8d1cfaf398602bf3d492540cab0d",
+    "lycaon/internal/session/store/rewind_test.go": "ebb7563095afae0456346470705f37427670fe80697363e78661ed930ec6b884"
   },
-  "reviewed_shape": "0c89ee65c51b4b618870ce7185a1732c8f210618ee382f21239207d4e41edc96"
+  "reviewed_shape": "509b11e32c43b68ade77532f3514f011d048af2e5e4537cda8bd7c676a94545b"
 }

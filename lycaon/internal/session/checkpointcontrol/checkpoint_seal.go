@@ -16,7 +16,7 @@ var ErrCheckpointRootUnset = errors.New("checkpoint state root not configured")
 
 // ForSession binds checkpoints to the active primary root.
 func (m *Capture) ForSession(ctx context.Context, sessionID string) (*sessioncheckpoint.Store, error) {
-	if m == nil || (m.sessionStore == nil || m.rewindStore == nil) {
+	if m == nil || (m.sessionStore == nil || m.references == nil) {
 		return nil, nil
 	}
 	sess, err := m.sessionStore.Get(ctx, strings.TrimSpace(sessionID))
@@ -30,7 +30,7 @@ func (m *Capture) ForSession(ctx context.Context, sessionID string) (*sessionche
 	if strings.TrimSpace(root) == "" {
 		root = m.dataDir
 	}
-	store := sessioncheckpoint.New(m.dataDir, root, m.rewindStore)
+	store := sessioncheckpoint.New(m.dataDir, root, m.references)
 	if store == nil {
 		return nil, ErrCheckpointRootUnset
 	}
@@ -110,10 +110,10 @@ func (m *Capture) RecordPromotedPrimaryPaths(ctx context.Context, sessionID stri
 
 // RemoveOrphanCheckpoints deletes checkpoint trees without live sessions.
 func (m *Capture) RemoveOrphanCheckpoints(ctx context.Context, projectDir string) int {
-	if m == nil || (m.sessionStore == nil || m.rewindStore == nil) {
+	if m == nil || (m.sessionStore == nil || m.references == nil) {
 		return 0
 	}
-	store := sessioncheckpoint.New(m.dataDir, projectDir, m.rewindStore)
+	store := sessioncheckpoint.New(m.dataDir, projectDir, m.references)
 	if store == nil {
 		return 0
 	}

@@ -62,7 +62,6 @@ type Service struct {
 	enrichment        pendingEnrichment
 	cutoffs           cutoffTracker
 	continuity        continuityTracker
-	adoptions         adoptionLog
 	recallAvailable   func(context.Context, *api.Session) bool
 }
 
@@ -83,7 +82,6 @@ func (m *Service) ForgetSessionState(sessionID string) {
 	m.enrichment.forget(sessionID)
 	m.cutoffs.sessions.Delete(sessionID)
 	m.continuity.forget(sessionID)
-	m.adoptions.forget(sessionID)
 	if m.Runner != nil {
 		m.Runner.attempts.forget(sessionID)
 	}

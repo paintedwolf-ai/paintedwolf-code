@@ -79,7 +79,7 @@ func (m *Service) forceCompact(ctx context.Context, sessionID string) (compactio
 		}
 		return report, nil
 	}
-	if err := m.writeCompactionView(ctx, sess, originals, compact, report, Adoption{Reason: AdoptionManual, TriggerTokens: cfg.CompactionTriggerTokens(), Rows: len(originals)}, coveredThroughOrd, coveredThroughID, sourceSeq); err != nil {
+	if err := m.writeCompactionView(ctx, sess, originals, compact, report, coveredThroughOrd, coveredThroughID, sourceSeq); err != nil {
 		return report, err
 	}
 	report.CompactionGeneration = sess.CompactionGeneration + 1
