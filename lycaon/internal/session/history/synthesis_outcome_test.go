@@ -185,7 +185,7 @@ func synthesisOutcomeModel(t *testing.T, mem *store.Repositories, sessionID stri
 func TestIdleReferencesOnlyContinuationGetsOneBoundedEnrichment(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.ChunkMaxPerPass = 1
-	cfg.SummaryInputTokens, cfg.SummaryRetryInputTokens, cfg.SummaryMessageTokens = 300, 150, 150
+	cfg.SummaryInputTokens, cfg.SummaryRetryInputTokens, cfg.SummaryMessageTokens = 900, 600, 500
 	svc, mem := newCompactionManager(t, cfg)
 	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
 	failCalls := false
@@ -201,8 +201,8 @@ func TestIdleReferencesOnlyContinuationGetsOneBoundedEnrichment(t *testing.T) {
 	sess, err := mem.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create idle enrichment session", err)
 	testutil.FailErr(t, "append canonical rows", mem.Transcript.AppendMessages(t.Context(), sess.ID,
-		api.Message{ID: "one", Role: api.MessageRoleAssistant, Content: "first " + strings.Repeat("alpha ", 120)},
-		api.Message{ID: "two", Role: api.MessageRoleAssistant, Content: "second " + strings.Repeat("beta ", 120)}))
+		api.Message{ID: "one", Role: api.MessageRoleAssistant, Content: "first recorded observation."},
+		api.Message{ID: "two", Role: api.MessageRoleAssistant, Content: "second recorded observation."}))
 	rows, err := mem.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "read canonical rows", err)
 	last := rows[len(rows)-1]

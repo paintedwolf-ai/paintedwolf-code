@@ -59,9 +59,9 @@ func TestSynthesisCoverageDoesNotDependOnTheRecoveryHintBudget(t *testing.T) {
 
 func TestEnrichmentOffersPriorReferencesFirstAndBoundsContiguousCoverage(t *testing.T) {
 	canonical := map[string]api.Message{
-		"m1": {ID: "m1", Ord: 1, Role: api.MessageRoleAssistant, Content: "gap-one " + strings.Repeat("alpha ", 120)},
-		"m2": {ID: "m2", Ord: 2, Role: api.MessageRoleAssistant, Content: "gap-two " + strings.Repeat("beta ", 120)},
-		"m3": {ID: "m3", Ord: 3, Role: api.MessageRoleAssistant, Content: "new-three " + strings.Repeat("gamma ", 120)},
+		"m1": {ID: "m1", Ord: 1, Role: api.MessageRoleAssistant, Content: "gap-one recorded observation."},
+		"m2": {ID: "m2", Ord: 2, Role: api.MessageRoleAssistant, Content: "gap-two recorded observation."},
+		"m3": {ID: "m3", Ord: 3, Role: api.MessageRoleAssistant, Content: "new-three recorded observation."},
 	}
 	var offeredOrder []string
 	c := savingsCompactor(t, continuationTestSummarizer(func(_ context.Context, _, input string, _ int) (string, error) {
@@ -73,9 +73,9 @@ func TestEnrichmentOffersPriorReferencesFirstAndBoundsContiguousCoverage(t *test
 		return llmtest.SummaryJSON("Synthesized page.")
 	}))
 	c.cfg.ChunkMaxPerPass = 1
-	c.cfg.SummaryInputTokens = 300
-	c.cfg.SummaryRetryInputTokens = 150
-	c.cfg.SummaryMessageTokens = 150
+	c.cfg.SummaryInputTokens = 900
+	c.cfg.SummaryRetryInputTokens = 600
+	c.cfg.SummaryMessageTokens = 500
 
 	prior := &messageview.Continuation{
 		Format:     messageview.ContinuationFormat,
