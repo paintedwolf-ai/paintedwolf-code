@@ -20,7 +20,7 @@ from verification_lifecycle import custody  # noqa: E402
 from ci_policy.resources import Monitor, budget, runtime_environment  # noqa: E402
 
 CONTROL_ENV = ("PW_TEST_STAGE_EVENTS", "PW_TEST_RACE", "PW_TEST_SCRATCH_ROOT", "PW_TEST_MODULE_ROOT",
-               "PW_TEST_STAGE_ID", "PW_TEST_BATCH_DIRECTORY", "PW_TEST_PACKAGE_WORKERS")
+               "PW_TEST_STAGE_ID", "PW_TEST_BATCH_DIRECTORY", "PW_TEST_PACKAGE_WORKERS", "PW_TEST_PACKAGE_STARTS")
 # Every process a package starts inherits this entry unless it clears its environment.
 OWNER_ENV = "PW_TEST_PACKAGE_OWNER"
 # A test the watchdog found waiting is as much the failure as one that reported it.
@@ -208,9 +208,10 @@ def main():
     if not events:
         os.execve(binary, [binary, *arguments], child_environment)
     package = package_name(os.getcwd(), environment["PW_TEST_MODULE_ROOT"])
-    if "PW_TEST_PACKAGE_WORKERS" in environment:
+    starts = environment.get("PW_TEST_PACKAGE_STARTS")
+    if starts or "PW_TEST_PACKAGE_WORKERS" in environment:
         from verification_resources import bounded_environment
-        widths = json.loads(environment["PW_TEST_PACKAGE_WORKERS"])
+        widths = json.loads(environment.get("PW_TEST_PACKAGE_WORKERS", "{}"))
         workers = widths.get(package, int(environment["GOMAXPROCS"]))
         child_environment["GOMAXPROCS"] = str(workers)
         child_environment = bounded_environment(child_environment, workers)
@@ -229,6 +230,8 @@ def main():
             scan["seconds"] = round(time.monotonic() - scan_started, 3)
 
     with tempfile.NamedTemporaryFile(prefix="package-child-", dir=environment["PW_TEST_SCRATCH_ROOT"]) as owner:
+        if starts:
+            emit(starts, {"package": package, "workers": workers})
         status, output, forked, resource_limit, leaked, memory = execute(
             binary, arguments, {**runtime_environment(child_environment, heap_limit), OWNER_ENV: entry.partition("=")[2]},
             owner, fork_observable(), settle, limit)

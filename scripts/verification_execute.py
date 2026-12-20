@@ -18,7 +18,7 @@ from verification_plan import catalog, digest_command, expand, flag_tags, resolv
 from verification_resources import (Reservation, blocked_reason, bounded_environment, capacity, demand, entries,
                                     go_stage_environment, order_of, profile)
 from verification_health import identity
-from verification_lifecycle.package_workers import allocate
+from verification_lifecycle.package_workers import PackageTail, allocate, explicit_cpu
 from verification_lifecycle.terminal import TerminalSettlement
 from verification_lifecycle.completion import Publisher
 from verification_cache import Maintenance
@@ -228,10 +228,12 @@ def run_direct(command, custody):
 class StageEvents:
     """Package failures a running Go stage reports before its digest completes."""
 
-    def __init__(self, events, raw):
+    def __init__(self, events, raw, packages=()):
         self.paths = {"events": Path(events), "raw": Path(raw)}
-        self.offsets = {"events": 0, "raw": 0}
-        self.partial = {"events": b"", "raw": b""}
+        self.tail = PackageTail(packages)
+        self.paths["starts"] = Path(events).with_suffix(".starts")
+        self.offsets = dict.fromkeys(self.paths, 0)
+        self.partial = dict.fromkeys(self.paths, b"")
         self.known = {}
 
     def lines(self, source):
@@ -264,7 +266,10 @@ class StageEvents:
                     key: event[key] for key in ("output", "tests", "resource_limit", "memory") if key in event
                 }
                 fresh.add(event["package"])
+        for event in self.lines("starts"):
+            self.tail.started(event.get("package"), event.get("workers"))
         for event in self.lines("raw"):
+            self.tail.observe(event)
             if event.get("Action") == "fail" and isinstance(event.get("Package"), str) and not event.get("Test"):
                 package, detail = event["Package"], {}
             elif event.get("Action") == "build-fail" and isinstance(event.get("ImportPath"), str):
@@ -563,6 +568,10 @@ class Executor:
             env.setdefault("LYCAON_E2E_OUTPUT_DIR", artifacts)
             artifacts = env["LYCAON_E2E_OUTPUT_DIR"]
         if first["kind"] == "go":
+            watcher = StageEvents(events, raw, packages)
+            env.pop("PW_TEST_PACKAGE_STARTS", None)
+            if not explicit_cpu(env, first["flags"]):
+                env["PW_TEST_PACKAGE_STARTS"] = str(watcher.paths["starts"])
             env.update(PW_TEST_STAGE_RESULT=str(result_path), PW_TEST_STAGE_RAW=str(raw),
                        PW_TEST_STAGE_EVENTS=str(events), PW_TEST_STAGE_ID=stage_id,
                        PW_TEST_BATCH_DIRECTORY=str(self.directory))
@@ -593,7 +602,7 @@ class Executor:
                "result_path": result_path, "result": result, "events_path": events,
                "needs": [(request, index, stage, needed) for request, stage, needed, index in peers]}
         if first["kind"] == "go":
-            job["events"] = StageEvents(events, raw)
+            job["events"] = watcher
             job["failures"] = {}
         return job
 
@@ -603,6 +612,9 @@ class Executor:
         if "events" not in job:
             return
         fresh = job["events"].failures()
+        remaining = job["events"].tail.bound()
+        if remaining is not None and not fresh and not job["failures"]:
+            job["reservation"].release_excess(remaining)
         job["failures"].update(fresh)
         failures = job["failures"]
         if not failures:

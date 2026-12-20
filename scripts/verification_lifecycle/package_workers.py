@@ -63,3 +63,37 @@ def allocate(environment, workers, packages, durations, race, flags=()):
             env.update(GO_TEST_P=str(slots), GOMAXPROCS=str(width),
                        PW_TEST_PACKAGE_WORKERS=json.dumps(overrides))
     return env
+
+
+class PackageTail:
+    """Watch a fixed selection until every build has reached a binary or settled."""
+
+    def __init__(self, packages):
+        self.pending = set(packages)
+        self.running = {}
+        self.failed = False
+
+    def started(self, package, workers):
+        # A terminal event can arrive through the Go stream before we read
+        # the wrapper's launch record. Never put a settled package back.
+        if package in self.pending and type(workers) is int and workers > 0:
+            self.pending.remove(package)
+            self.running[package] = workers
+
+    def observe(self, event):
+        # Go's start can precede the binary launch. Only the wrapper has
+        # the final width. Package skips also settle packages without tests.
+        if "Test" in event:
+            return
+        action, package = event.get("Action"), event.get("Package")
+        if action in ("fail", "build-fail"):
+            self.failed = True
+        elif action in ("pass", "skip") and isinstance(package, str):
+            self.pending.discard(package)
+            self.running.pop(package, None)
+
+    def bound(self):
+        # Leave the final grant in place through evidence publication and cleanup.
+        if self.pending or self.failed or not self.running:
+            return None
+        return sum(self.running.values())
