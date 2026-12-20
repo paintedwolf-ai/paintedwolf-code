@@ -310,6 +310,7 @@ class Reservation:
             if self.entry["state"] == "running" and "terminal_settlement" not in self.entry:
                 self.entry["workers"] = remaining
                 self.write()
+                return {"at": time.time(), "workers": remaining}
 
     def try_acquire(self):
         """One admission attempt; the reservation stays queued when blocked."""

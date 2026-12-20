@@ -28,7 +28,7 @@ class PackageTailTests(TerminalFixture):
         with patch("verification_resources.capacity", return_value=8), patch("verification_resources.time.time", return_value=100):
             with reserve("first", "go", "build", 8) as stage, reserve("second", "lint", "lint", 3) as waiting:
                 self.assertTrue(stage.try_acquire())
-                job = {"events": watcher, "reservation": stage, "failures": {}}
+                job = {"events": watcher, "reservation": stage, "failures": {}, "result": {"workers": 8}}
                 record("starts", package="slow", workers=4)
                 record("raw", Package="early", Action="skip")
                 record("raw", Package="last", Action="start")
@@ -41,7 +41,9 @@ class PackageTailTests(TerminalFixture):
                 self.assertTrue(waiting.try_acquire())
                 record("raw", Package="last", Action="pass")
                 self.assertEqual(stage.entry["workers"], 4)
-                stage.release_excess(8)
+                self.assertIsNone(stage.release_excess(8))
+                self.assertEqual(job["result"], {"workers": 8, "released": [
+                    {"at": 100, "workers": 5}, {"at": 100, "workers": 4}]})
                 self.assertEqual(self.queue.status()["capacity"]["reserved"], 7)
                 with reserve("third", "writer", "build", 1) as writer:
                     self.assertFalse(writer.try_acquire())
@@ -100,3 +102,12 @@ class TailCancellationTests(BatchFixture):
         survivor = next(r for r in receipts if r["status"] == "passed")
         self.assertEqual(set(survivor["evidence"][0]["results"]), {"fixture/shared"})
         self.assertEqual(len(self.records()), 1)
+        stage, = json.loads((directory / "stages.json").read_text())
+        accounting, = survivor["worker_releases"]
+        self.assertEqual(accounting, {k: stage[k] for k in
+                                      ("stage_id", "workers", "started_at", "finished_at", "released")})
+        self.assertEqual(accounting["workers"], 6)
+        release, = accounting["released"]
+        self.assertEqual(release["workers"], 3)
+        self.assertLessEqual(accounting["started_at"], release["at"])
+        self.assertLessEqual(release["at"], accounting["finished_at"])

@@ -443,6 +443,13 @@ class Executor:
                  "evidence": self.ordered_evidence(ticket),
                  "unverified_stages": [stage["name"] for index, stage in enumerate(request["plan"]["stages"])
                                        if index not in self.completed[ticket] and index not in self.evidence[ticket]]}
+        # A shared stage can contribute to several requests. Include each
+        # completed reservation once, without another request's package list.
+        used = {outcome["stage_id"] for evidence in value["evidence"] for outcome in evidence["results"].values()}
+        released = [{k: stage[k] for k in ("stage_id", "workers", "started_at", "finished_at", "released")}
+                    for stage in self.stages if stage.get("released") and stage["stage_id"] in used]
+        if released:
+            value["worker_releases"] = released
         if reason:
             value["reason"] = reason
         write_json(self.directory / (ticket + ".json"), value)
@@ -616,7 +623,9 @@ class Executor:
         fresh = job["events"].failures()
         remaining = job["events"].tail.bound()
         if remaining is not None and not fresh and not job["failures"]:
-            job["reservation"].release_excess(remaining)
+            change = job["reservation"].release_excess(remaining)
+            if change is not None:
+                job["result"].setdefault("released", []).append(change)
         job["failures"].update(fresh)
         failures = job["failures"]
         if not failures:
@@ -657,6 +666,8 @@ class Executor:
         code = job["future"].result()
         result.update(exit_code=code, finished_at=time.time(), queued_at=result['started_at'])
         result['started_at'] = job['reservation'].entry.get('started_at', result['queued_at'])
+        if result.get("released"):
+            result["workers"] = job["reservation"].entry.get("admitted_workers", result["workers"])
         for request, index, _, _ in job["needs"]:
             self.running[request["ticket"]].discard(index)
         print(log.read_text(errors="replace"), end="", flush=True)
