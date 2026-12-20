@@ -8,6 +8,8 @@ import { SAVED_APPROVALS_COPY } from "./saved-approvals-copy.ts";
 
 export type GrantCategoryFilter = "all" | ApprovalGrantCategory;
 
+export type SavedApprovalPathScope = "tree" | "exact" | "unspecified";
+
 export type SavedApprovalRowView = {
   subject: string;
   secondary?: string;
@@ -16,6 +18,8 @@ export type SavedApprovalRowView = {
   scope: string;
   recipients: readonly string[];
   isActionSet: boolean;
+  pathScope?: SavedApprovalPathScope;
+  authorizedPath?: string;
 };
 
 function detailString(
@@ -84,26 +88,32 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
     const pathTarget = targets.find((t) => t.kind === "path") ?? primary;
     const path = detailString(pathTarget?.details, "path") ?? grant.subject.title;
     const resolvedPath = detailString(pathTarget?.details, "resolved_path");
-    const tree =
-      detailBoolean(pathTarget?.details, "tree") ??
-      Boolean(grant.subject.summary?.startsWith("everything in"));
+    const authorizedPath =
+      resolvedPath && resolvedPath !== path ? resolvedPath : undefined;
+    const tree = detailBoolean(pathTarget?.details, "tree");
+    const pathScope: SavedApprovalPathScope =
+      tree === true ? "tree" : tree === false ? "exact" : "unspecified";
     const access =
       detailString(pathTarget?.details, "access") === "read"
         ? SAVED_APPROVALS_COPY.pathReadAccess
         : SAVED_APPROVALS_COPY.pathWriteAccess;
-    const reach = pathScopeLabel(path, tree);
-    const detail =
-      resolvedPath && resolvedPath !== path
-        ? `${access} · ${reach} · ${SAVED_APPROVALS_COPY.pathResolvesTo} ${resolvedPath}`
-        : `${access} · ${reach}`;
+    const parts = [access];
+    if (tree !== undefined) {
+      parts.push(pathScopeLabel(path, tree));
+    }
+    if (authorizedPath) {
+      parts.push(`${SAVED_APPROVALS_COPY.pathAuthorizedScope} ${authorizedPath}`);
+    }
     return {
       subject: path,
       secondary,
       chips: [],
-      allows: withDeviceScope(detail),
+      allows: withDeviceScope(parts.join(" · ")),
       scope,
       recipients: [],
       isActionSet: false,
+      pathScope,
+      authorizedPath,
     };
   }
 

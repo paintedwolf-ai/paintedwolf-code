@@ -117,7 +117,9 @@ type ApprovalGrant struct {
 	LocalPort *hitl.LocalPort `yaml:"local_port,omitempty" json:"local_port,omitempty"`
 	// LegacyGrantedPath decodes pre-UA03 granted_path YAML entries; cleared on load.
 	LegacyGrantedPath *legacyGrantedPath `yaml:"granted_path,omitempty" json:"-"`
-	// ApprovedPath and ResolvedPath are first-class socket_path fields.
+	// ApprovedPath preserves the user-approved path spelling for display on path
+	// and socket_path grants; ResolvedPath stores the canonical target for
+	// socket_path grants.
 	ApprovedPath     string            `yaml:"approved_path,omitempty" json:"approved_path,omitempty"`
 	ResolvedPath     string            `yaml:"resolved_path,omitempty" json:"resolved_path,omitempty"`
 	Unavailable      bool              `json:"-" yaml:"-"`
