@@ -128,7 +128,7 @@ type expectedCallSite struct {
 	label  string // callee name (for calls) or reason (for unresolved_calls)
 }
 
-func assertExactCallSites(t *testing.T, c *managedSession, src string, wantCalls, wantUnresolved []expectedCallSite) {
+func assertExactCallSites(t *testing.T, c *command, src string, wantCalls, wantUnresolved []expectedCallSite) {
 	t.Helper()
 	resolveSpans := func(want []expectedCallSite) []string {
 		var rows []string
