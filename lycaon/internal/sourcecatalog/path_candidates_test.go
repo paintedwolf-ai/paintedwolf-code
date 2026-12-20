@@ -20,13 +20,18 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func newTestCatalogWithWatch(t *testing.T, rootID string) (*Catalog, Root, func()) {
+// newTestCatalogWithWatch returns a catalog over an empty root. startWatch
+// opens the root's watch and returns its delivery recorder. Fixture writes
+// begun from it are delivered before Await returns, so no late watcher event
+// revokes a read the test expects to complete.
+func newTestCatalogWithWatch(t *testing.T, rootID string) (*Catalog, Root, func() *repochangetest.Deliveries) {
 	t.Helper()
 	rootPath := t.TempDir()
 	c := New()
 	c.Trees.treeDir = t.TempDir()
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", c.Drain(context.Background())) })
-	startWatch := func() {
+	startWatch := func() *repochangetest.Deliveries {
+		deliveries := repochangetest.RecordDeliveries(t, rootPath)
 		unbind := repochange.RegisterObserver(func(_ context.Context, event repochange.Event) {
 			if event.ProjectDir == rootPath && event.Kind == repochange.WorktreeChanged && len(event.Paths) > 0 {
 				c.InvalidateRoot(rootPath, event.Paths...)
@@ -38,8 +43,35 @@ func newTestCatalogWithWatch(t *testing.T, rootID string) (*Catalog, Root, func(
 			cov := repochange.Coverage(rootPath)
 			return cov.Watching && cov.Complete && !cov.Faulted
 		})
+		repochangetest.SettleWatch(t, rootPath)
+		return deliveries
 	}
 	return c, Root{ID: rootID, Path: rootPath}, startWatch
+}
+
+// writeFixture writes each rel under the open watch and waits for delivery.
+func writeFixture(t *testing.T, deliveries *repochangetest.Deliveries, body string, rels ...string) {
+	t.Helper()
+	fixture := deliveries.Begin()
+	for _, rel := range rels {
+		fixture.Write(t, rel, []byte(body))
+	}
+	fixture.Await(t)
+}
+
+// requireCompleteCandidates fails unless the iterator's proof is clean with no
+// live frontier, so its indexed answer, even an empty one, is the whole answer.
+func requireCompleteCandidates(t *testing.T, it *PathCandidateIterator) {
+	t.Helper()
+	if proof, frontier := it.Proof(), it.Frontier(); !proof.Clean() || len(frontier) != 0 {
+		t.Fatalf("candidate answer is not complete: proof=%+v frontier=%+v", proof, frontier)
+	}
+}
+
+func collectCompleteCandidates(t *testing.T, ctx context.Context, it *PathCandidateIterator) []PathCandidate {
+	t.Helper()
+	requireCompleteCandidates(t, it)
+	return collectAllCandidates(t, ctx, it)
 }
 
 func collectAllCandidates(t *testing.T, ctx context.Context, it *PathCandidateIterator) []PathCandidate {
@@ -161,17 +193,7 @@ func TestDeriveEntryKindRequiresPositiveEvidence(t *testing.T) {
 
 func TestPathCandidatesOrderPunctuationSiblingsByComponent(t *testing.T) {
 	c, root, startWatch := newTestCatalogWithWatch(t, "punct-root")
-	for _, rel := range []string{
-		"a/b/c.txt",
-		"a/b-1.txt",
-		"a!b",
-		"a-b",
-		"a.b",
-		"a_b",
-	} {
-		writeIndexFile(t, root.Path, rel, "x")
-	}
-	startWatch()
+	writeFixture(t, startWatch(), "x", "a/b/c.txt", "a/b-1.txt", "a!b", "a-b", "a.b", "a_b")
 	reader := waitIndex(t, c, root)
 	defer func() { _ = reader.Close() }()
 
@@ -194,7 +216,7 @@ func TestPathCandidatesOrderPunctuationSiblingsByComponent(t *testing.T) {
 	})
 	testutil.FailErr(t, "open dfs candidates", err)
 	defer func() { _ = it.Close() }()
-	gotAll := candidatePaths(collectAllCandidates(t, t.Context(), it))
+	gotAll := candidatePaths(collectCompleteCandidates(t, t.Context(), it))
 	if !slices.Equal(gotAll, wantAll) {
 		t.Fatalf("dfs order mismatch:\ngot:  %v\nwant: %v", gotAll, wantAll)
 	}
@@ -208,7 +230,7 @@ func TestPathCandidatesOrderPunctuationSiblingsByComponent(t *testing.T) {
 	})
 	testutil.FailErr(t, "open selective candidates", err)
 	defer func() { _ = selIt.Close() }()
-	gotSel := candidatePaths(collectAllCandidates(t, t.Context(), selIt))
+	gotSel := candidatePaths(collectCompleteCandidates(t, t.Context(), selIt))
 	wantSel := []string{
 		"a/b",
 		"a/b/c.txt",
@@ -225,17 +247,8 @@ func TestPathCandidatesOrderPunctuationSiblingsByComponent(t *testing.T) {
 
 func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 	c, root, startWatch := newTestCatalogWithWatch(t, "pred-root")
-	for _, rel := range []string{
-		"src/Alpha.go",
-		"src/alpha_test.go",
-		"src/nested/beta.txt",
-		"docs/Älpha.SQL",
-		".hidden/secret.txt",
-		".paintedwolf/rules.yaml",
-	} {
-		writeIndexFile(t, root.Path, rel, "content")
-	}
-	startWatch()
+	writeFixture(t, startWatch(), "content",
+		"src/Alpha.go", "src/alpha_test.go", "src/nested/beta.txt", "docs/Älpha.SQL", ".hidden/secret.txt", ".paintedwolf/rules.yaml")
 	reader := waitIndex(t, c, root)
 	defer func() { _ = reader.Close() }()
 
@@ -247,7 +260,7 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 		BasenameCaseSensitive: false,
 	})
 	testutil.FailErr(t, "basename exact", err)
-	got := candidatePaths(collectAllCandidates(t, t.Context(), it))
+	got := candidatePaths(collectCompleteCandidates(t, t.Context(), it))
 	testutil.FailErr(t, "close exact", it.Close())
 	if !it.Proof().ProvenExclusion || !slices.Equal(got, []string{"docs/Älpha.SQL", "src/Alpha.go"}) {
 		t.Fatalf("basename exact: proven=%v got=%v", it.Proof().ProvenExclusion, got)
@@ -262,7 +275,7 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 		Kinds:                 []EntryKind{EntryKindRegular},
 	})
 	testutil.FailErr(t, "basename prefix", err)
-	got = candidatePaths(collectAllCandidates(t, t.Context(), it))
+	got = candidatePaths(collectCompleteCandidates(t, t.Context(), it))
 	testutil.FailErr(t, "close prefix", it.Close())
 	if !slices.Equal(got, []string{"src/Alpha.go", "src/alpha_test.go"}) {
 		t.Fatalf("basename prefix got=%v", got)
@@ -275,7 +288,7 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 		SubsequenceCaseSensitive: false,
 	})
 	testutil.FailErr(t, "subsequence", err)
-	got = candidatePaths(collectAllCandidates(t, t.Context(), it))
+	got = candidatePaths(collectCompleteCandidates(t, t.Context(), it))
 	testutil.FailErr(t, "close subsequence", it.Close())
 	if !it.Proof().ProvenExclusion || !slices.Equal(got, []string{"docs/Älpha.SQL", "src/nested/beta.txt"}) {
 		t.Fatalf("subsequence: proven=%v got=%v", it.Proof().ProvenExclusion, got)
@@ -288,7 +301,7 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 		BasenameCaseSensitive: false,
 	})
 	testutil.FailErr(t, "non-ascii case-insensitive", err)
-	got = candidatePaths(collectAllCandidates(t, t.Context(), it))
+	got = candidatePaths(collectCompleteCandidates(t, t.Context(), it))
 	testutil.FailErr(t, "close non-ascii", it.Close())
 	if it.Proof().ProvenExclusion {
 		t.Fatal("expected ProvenExclusion=false for non-ASCII case-insensitive basename")
@@ -304,7 +317,7 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 		Kinds: []EntryKind{EntryKindRegular},
 	})
 	testutil.FailErr(t, "agent scope", err)
-	got = candidatePaths(collectAllCandidates(t, t.Context(), it))
+	got = candidatePaths(collectCompleteCandidates(t, t.Context(), it))
 	testutil.FailErr(t, "close agent scope", it.Close())
 	if slices.Contains(got, ".paintedwolf/rules.yaml") || !slices.Contains(got, ".hidden/secret.txt") {
 		t.Fatalf("agent scope unexpected paths: %v", got)
@@ -314,7 +327,7 @@ func TestPathCandidatesPredicatesAndResidualSafety(t *testing.T) {
 		Scope: FileScope{Audience: AgentAudience, IncludeHidden: false},
 	})
 	testutil.FailErr(t, "agent visible scope", err)
-	got = candidatePaths(collectAllCandidates(t, t.Context(), it))
+	got = candidatePaths(collectCompleteCandidates(t, t.Context(), it))
 	testutil.FailErr(t, "close agent visible scope", it.Close())
 	if !slices.Contains(got, ".") || !slices.Contains(got, "src/Alpha.go") || slices.Contains(got, ".hidden/secret.txt") || slices.Contains(got, ".paintedwolf/rules.yaml") {
 		t.Fatalf("agent visible scope unexpected paths: %v", got)
@@ -355,19 +368,20 @@ func TestPathCandidatesUnicodeCaseFoldResidual(t *testing.T) {
 	runSuite := func(t *testing.T, id string, broad bool) {
 		t.Helper()
 		c, root, startWatch := newTestCatalogWithWatch(t, id)
-		writeIndexFile(t, root.Path, longSPath, "package pkg\n")
-		writeIndexFile(t, root.Path, kelvinPath, "package pkg\n")
-		writeIndexFile(t, root.Path, "pkg/sample.go", "package pkg\n")
-		writeIndexFile(t, root.Path, "pkg/kelvin.go", "package pkg\n")
-		writeIndexFile(t, root.Path, "pkg/unrelated.txt", "x\n")
+		setup := startWatch().Begin()
+		setup.Write(t, longSPath, []byte("package pkg\n"))
+		setup.Write(t, kelvinPath, []byte("package pkg\n"))
+		setup.Write(t, "pkg/sample.go", []byte("package pkg\n"))
+		setup.Write(t, "pkg/kelvin.go", []byte("package pkg\n"))
+		setup.Write(t, "pkg/unrelated.txt", []byte("x\n"))
 		if broad {
 			// Exceed selectiveProbeWindow(4) == 64 to force DFS fallback + Go matchesSelective.
 			for i := range 80 {
-				writeIndexFile(t, root.Path, fmt.Sprintf("bulk/samp_%03d/sample.go", i), "package bulk\n")
-				writeIndexFile(t, root.Path, fmt.Sprintf("bulk/kelv_%03d/kelvin.go", i), "package bulk\n")
+				setup.Write(t, fmt.Sprintf("bulk/samp_%03d/sample.go", i), []byte("package bulk\n"))
+				setup.Write(t, fmt.Sprintf("bulk/kelv_%03d/kelvin.go", i), []byte("package bulk\n"))
 			}
 		}
-		startWatch()
+		setup.Await(t)
 		reader := waitIndex(t, c, root)
 		defer func() { _ = reader.Close() }()
 
@@ -439,7 +453,7 @@ func TestPathCandidatesUnicodeCaseFoldResidual(t *testing.T) {
 		for _, tc := range cases {
 			it, err := reader.OpenPathCandidates(t.Context(), tc.query)
 			testutil.FailErr(t, tc.name+": open", err)
-			got := candidatePaths(collectAllCandidates(t, t.Context(), it))
+			got := candidatePaths(collectCompleteCandidates(t, t.Context(), it))
 			testutil.FailErr(t, tc.name+": close", it.Close())
 			for _, want := range tc.mustHave {
 				if !slices.Contains(got, want) {
@@ -465,14 +479,15 @@ func TestPathCandidatesUnicodeCaseFoldResidual(t *testing.T) {
 func TestPathCandidatesBoundedBroadSelectiveAndHonestAccounting(t *testing.T) {
 	c, root, startWatch := newTestCatalogWithWatch(t, "bounded-sel-root")
 	const totalFiles = 240
+	setup := startWatch().Begin()
 	for i := range totalFiles {
 		prefix := "other_"
 		if i%2 == 0 {
 			prefix = "match_"
 		}
-		writeIndexFile(t, root.Path, fmt.Sprintf("dir/%s%03d.go", prefix, i), "package dir\n")
+		setup.Write(t, fmt.Sprintf("dir/%s%03d.go", prefix, i), []byte("package dir\n"))
 	}
-	startWatch()
+	setup.Await(t)
 	reader := waitIndex(t, c, root)
 	defer func() { _ = reader.Close() }()
 
@@ -487,6 +502,7 @@ func TestPathCandidatesBoundedBroadSelectiveAndHonestAccounting(t *testing.T) {
 		PageSize:              3,
 	})
 	testutil.FailErr(t, "open broad selective", err)
+	requireCompleteCandidates(t, it)
 	page1, err := it.NextPage(ctx)
 	testutil.FailErr(t, "broad selective page 1", err)
 	if len(page1) != 3 {
@@ -520,7 +536,7 @@ func TestPathCandidatesBoundedBroadSelectiveAndHonestAccounting(t *testing.T) {
 		PageSize:              8,
 	})
 	testutil.FailErr(t, "open zero-hit selective", err)
-	zeroGot := collectAllCandidates(t, t.Context(), zeroIt)
+	zeroGot := collectCompleteCandidates(t, t.Context(), zeroIt)
 	zeroStats := zeroIt.Stats()
 	testutil.FailErr(t, "close zero-hit", zeroIt.Close())
 	if len(zeroGot) != 0 || zeroStats.QueryRowsReturned != 0 || zeroStats.QueryRowsProbed != 0 {
@@ -530,13 +546,14 @@ func TestPathCandidatesBoundedBroadSelectiveAndHonestAccounting(t *testing.T) {
 	// Scoped query with large unrelated sibling subtree: QueryRowsProbed and
 	// QueryRowsExamined must reflect only the scoped subtree, never root totals.
 	cScoped, scopedRoot, startScopedWatch := newTestCatalogWithWatch(t, "scoped-honest-root")
+	scopedSetup := startScopedWatch().Begin()
 	for i := range 6 {
-		writeIndexFile(t, scopedRoot.Path, fmt.Sprintf("subA/f%02d.go", i), "package suba\n")
+		scopedSetup.Write(t, fmt.Sprintf("subA/f%02d.go", i), []byte("package suba\n"))
 	}
 	for i := range 200 {
-		writeIndexFile(t, scopedRoot.Path, fmt.Sprintf("subB/u%03d.go", i), "package subb\n")
+		scopedSetup.Write(t, fmt.Sprintf("subB/u%03d.go", i), []byte("package subb\n"))
 	}
-	startScopedWatch()
+	scopedSetup.Await(t)
 	scopedReader := waitIndex(t, cScoped, scopedRoot)
 	defer func() { _ = scopedReader.Close() }()
 	sIt, err := scopedReader.OpenPathCandidates(t.Context(), PathCandidateQuery{
@@ -547,7 +564,7 @@ func TestPathCandidatesBoundedBroadSelectiveAndHonestAccounting(t *testing.T) {
 		PageSize:              8,
 	})
 	testutil.FailErr(t, "open scoped selective", err)
-	sGot := collectAllCandidates(t, t.Context(), sIt)
+	sGot := collectCompleteCandidates(t, t.Context(), sIt)
 	sStats := sIt.Stats()
 	testutil.FailErr(t, "close scoped selective", sIt.Close())
 	if len(sGot) != 6 || sStats.QueryRowsReturned != 6 {
@@ -562,9 +579,7 @@ func TestPathCandidatesSelectiveNestedAncestorRevocationReplacementAndFinalProbe
 	setupSelective := func(t *testing.T, id string) (*Catalog, Root, *PathCandidateIterator, PathCandidate) {
 		t.Helper()
 		c, root, startWatch := newTestCatalogWithWatch(t, id)
-		writeIndexFile(t, root.Path, "p1/sub/target.go", "package p1\n")
-		writeIndexFile(t, root.Path, "p2/sub/target.go", "package p2\n")
-		startWatch()
+		writeFixture(t, startWatch(), "package p\n", "p1/sub/target.go", "p2/sub/target.go")
 		waitIndex(t, c, root)
 		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
 			Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
@@ -574,6 +589,7 @@ func TestPathCandidatesSelectiveNestedAncestorRevocationReplacementAndFinalProbe
 		})
 		testutil.FailErr(t, "open selective nested", err)
 		t.Cleanup(func() { _ = it.Close() })
+		requireCompleteCandidates(t, it)
 		page1, err := it.NextPage(t.Context())
 		testutil.FailErr(t, "selective page 1", err)
 		if len(page1) != 1 || page1[0].Path != "p1/sub/target.go" {
@@ -616,8 +632,7 @@ func TestPathCandidatesSelectiveNestedAncestorRevocationReplacementAndFinalProbe
 
 	t.Run("invalidation_during_final_zero_hit_probe", func(t *testing.T) {
 		c, root, startWatch := newTestCatalogWithWatch(t, "sel-final-probe")
-		writeIndexFile(t, root.Path, "p1/a.go", "package p1\n")
-		startWatch()
+		writeFixture(t, startWatch(), "package p1\n", "p1/a.go")
 		waitIndex(t, c, root)
 		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
 			Scope:                 FileScope{Audience: HumanAudience, IncludeHidden: true},
@@ -627,6 +642,7 @@ func TestPathCandidatesSelectiveNestedAncestorRevocationReplacementAndFinalProbe
 		})
 		testutil.FailErr(t, "open zero-hit probe", err)
 		defer func() { _ = it.Close() }()
+		requireCompleteCandidates(t, it)
 		it.afterReadHook = func() {
 			writeIndexFile(t, root.Path, "p1/created_mid_probe.go", "package p1\n")
 			c.InvalidateRoot(root.Path, "p1")
@@ -644,10 +660,7 @@ func TestPathCandidatesMidIterationRevalidationBarrier(t *testing.T) {
 	setup := func(t *testing.T, id string) (*Catalog, Root, *PathCandidateIterator, []orderedEntry) {
 		t.Helper()
 		c, root, startWatch := newTestCatalogWithWatch(t, id)
-		for _, rel := range []string{"a/01.go", "a/02.go", "b/01.go", "b/02.go", "c/01.go"} {
-			writeIndexFile(t, root.Path, rel, "package p\n")
-		}
-		startWatch()
+		writeFixture(t, startWatch(), "package p\n", "a/01.go", "a/02.go", "b/01.go", "b/02.go", "c/01.go")
 		waitIndex(t, c, root)
 		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
 			Scope:    FileScope{Audience: HumanAudience, IncludeHidden: true},
@@ -655,6 +668,7 @@ func TestPathCandidatesMidIterationRevalidationBarrier(t *testing.T) {
 		})
 		testutil.FailErr(t, "open barrier iterator", err)
 		t.Cleanup(func() { _ = it.Close() })
+		requireCompleteCandidates(t, it)
 		page1, err := it.NextPage(t.Context())
 		testutil.FailErr(t, "barrier page 1", err)
 		if len(page1) != 2 {
@@ -757,14 +771,16 @@ func TestPathCandidatesMidIterationRevalidationBarrier(t *testing.T) {
 func TestPathCandidatesDisjointOrderedSequenceAcrossMutations(t *testing.T) {
 	c, root, startWatch := newTestCatalogWithWatch(t, "union-root")
 	rootPath := root.Path
-	writeIndexFile(t, rootPath, "src/main.go", "package main\n")
-	writeIndexFile(t, rootPath, "src/delete_me.go", "package main\n")
-	writeIndexFile(t, rootPath, "src/sub/util.go", "package sub\n")
-	writeIndexFile(t, rootPath, ".hidden/cfg.toml", "k=1\n")
-	writeIndexFile(t, rootPath, ".paintedwolf/rules.yaml", "rules: []\n")
-	testutil.FailErr(t, "symlink file", os.Symlink("main.go", filepath.Join(rootPath, "src", "link_main.go")))
-	testutil.FailErr(t, "symlink dir", os.Symlink("sub", filepath.Join(rootPath, "src", "link_sub")))
-	startWatch()
+	deliveries := startWatch()
+	setup := deliveries.Begin()
+	setup.Write(t, "src/main.go", []byte("package main\n"))
+	setup.Write(t, "src/delete_me.go", []byte("package main\n"))
+	setup.Write(t, "src/sub/util.go", []byte("package sub\n"))
+	setup.Write(t, ".hidden/cfg.toml", []byte("k=1\n"))
+	setup.Write(t, ".paintedwolf/rules.yaml", []byte("rules: []\n"))
+	setup.Symlink(t, "main.go", "src/link_main.go")
+	setup.Symlink(t, "sub", "src/link_sub")
+	setup.Await(t)
 
 	verifyExactOrderedDisjoint := func(stage string, scope FileScope, followSymlinks bool) {
 		t.Helper()
@@ -833,9 +849,11 @@ func TestPathCandidatesDisjointOrderedSequenceAcrossMutations(t *testing.T) {
 	verifyExactOrderedDisjoint("initial-follow-symlinks-disjoint", humanAll, true)
 
 	// Stage 2: create + rename + delete.
-	writeIndexFile(t, rootPath, "src/created.go", "package src\n")
-	testutil.FailErr(t, "rename", os.Rename(filepath.Join(rootPath, "src/sub/util.go"), filepath.Join(rootPath, "src/sub/renamed.go")))
-	testutil.FailErr(t, "delete", os.Remove(filepath.Join(rootPath, "src/delete_me.go")))
+	mutations := deliveries.Begin()
+	mutations.Write(t, "src/created.go", []byte("package src\n"))
+	mutations.Rename(t, "src/sub/util.go", "src/sub/renamed.go")
+	mutations.Remove(t, "src/delete_me.go")
+	mutations.Await(t)
 	c.InvalidateRoot(rootPath, "src", "src/sub")
 	waitIndex(t, c, root)
 	verifyExactOrderedDisjoint("mutated-human", humanAll, false)
@@ -843,9 +861,15 @@ func TestPathCandidatesDisjointOrderedSequenceAcrossMutations(t *testing.T) {
 	// Stage 3: unreadable directory (fault) on unix when not root.
 	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
 		refusedDir := filepath.Join(rootPath, "locked")
-		writeIndexFile(t, rootPath, "locked/inner.txt", "secret")
-		testutil.FailErr(t, "chmod locked", os.Chmod(refusedDir, 0o000))
+		// FSEvents drops a write into a folder that becomes unreadable before
+		// the write is reported, so the write is delivered before the chmod.
+		filling := deliveries.Begin()
+		filling.Write(t, "locked/inner.txt", []byte("secret"))
+		filling.Await(t)
+		locking := deliveries.Begin()
+		locking.Chmod(t, "locked", 0o000)
 		t.Cleanup(func() { _ = os.Chmod(refusedDir, 0o755) })
+		locking.Await(t)
 		c.InvalidateRoot(rootPath, ".", "locked")
 		waitIndex(t, c, root)
 
@@ -894,9 +918,10 @@ func TestScopeCoverageProofSurfacesWatcherGapInvalidationWarmingAndDetach(t *tes
 	// 2. Watched + settled root -> Clean proof, empty frontier, then stale negative + detach.
 	c, root, startWatch := newTestCatalogWithWatch(t, "proof-root")
 	rootPath := root.Path
-	writeIndexFile(t, rootPath, "src/a.go", "package src\n")
-	testutil.FailErr(t, "symlink", os.Symlink("a.go", filepath.Join(rootPath, "src/link.go")))
-	startWatch()
+	setup := startWatch().Begin()
+	setup.Write(t, "src/a.go", []byte("package src\n"))
+	setup.Symlink(t, "a.go", "src/link.go")
+	setup.Await(t)
 	reader := waitIndex(t, c, root)
 
 	itClean, err := reader.OpenPathCandidates(t.Context(), PathCandidateQuery{
@@ -982,14 +1007,21 @@ func TestScopeCoverageProofSurfacesWatcherGapInvalidationWarmingAndDetach(t *tes
 
 func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 	c, root := indexFixture(t)
-	root.ID = "cand-telemetry-root"
-	writeIndexFile(t, root.Path, "src/a.go", "package src\n")
-	writeIndexFile(t, root.Path, "src/b.go", "package src\n")
+	// Walk counters are process-wide; an ID per fixture keeps repeated runs separate.
+	root.ID = "cand-telemetry-" + filepath.Base(filepath.Dir(root.Path))
+	// The files are delivered before the catalog first opens the root, so its
+	// first walk sees every epoch they advanced and nothing arrives later.
+	deliveries := repochangetest.RecordDeliveries(t, root.Path)
 	repochangetest.Watch(t, root.Path)
 	testutil.WaitFor(t, "watcher coverage complete", func() bool {
 		cov := repochange.Coverage(root.Path)
 		return cov.Watching && cov.Complete && !cov.Faulted
 	})
+	repochangetest.SettleWatch(t, root.Path)
+	setup := deliveries.Begin()
+	setup.Write(t, "src/a.go", []byte("package src\n"))
+	setup.Write(t, "src/b.go", []byte("package src\n"))
+	setup.Await(t)
 	waitIndex(t, c, root)
 
 	walks := func() (started, full, completed int64) {
@@ -1012,7 +1044,7 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 		LiteralsCaseSensitive: true,
 	})
 	testutil.FailErr(t, "warm open candidates", err)
-	got := collectAllCandidates(t, t.Context(), it)
+	got := collectCompleteCandidates(t, t.Context(), it)
 	if len(got) != 2 {
 		t.Fatalf("warm lookup got %d candidates, want 2", len(got))
 	}
@@ -1048,7 +1080,7 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 	// Ordinary named invalidation on a root without unattributed epoch drift:
 	// zero new full passes (started=2, full=1, completed=2).
 	cNamed, namedRoot := indexFixture(t)
-	namedRoot.ID = "cand-named-inv-root"
+	namedRoot.ID = "cand-named-inv-" + filepath.Base(filepath.Dir(namedRoot.Path))
 	writeIndexFile(t, namedRoot.Path, "src/a.go", "package src\n")
 	waitIndex(t, cNamed, namedRoot)
 	namedWalks := func() (started, full, completed int64) {
@@ -1069,10 +1101,11 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 
 func TestPathCandidatesConcurrentReadersAndCancellation(t *testing.T) {
 	c, root, startWatch := newTestCatalogWithWatch(t, "concurrent-root")
+	setup := startWatch().Begin()
 	for i := range 30 {
-		writeIndexFile(t, root.Path, path.Join("pkg", "file_"+string(rune('a'+i%26))+".go"), "package pkg\n")
+		setup.Write(t, path.Join("pkg", "file_"+string(rune('a'+i%26))+".go"), []byte("package pkg\n"))
 	}
-	startWatch()
+	setup.Await(t)
 	waitIndex(t, c, root)
 
 	// Cancellation mid-iteration returns context.Canceled.
@@ -1082,6 +1115,7 @@ func TestPathCandidatesConcurrentReadersAndCancellation(t *testing.T) {
 		PageSize: 2,
 	})
 	testutil.FailErr(t, "open cancellable", err)
+	requireCompleteCandidates(t, it)
 	page, err := it.NextPage(ctx)
 	testutil.FailErr(t, "first page before cancel", err)
 	if len(page) != 2 {

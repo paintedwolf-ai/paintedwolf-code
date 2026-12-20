@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/packboard"
@@ -27,12 +26,7 @@ func TestSnapshotBuilderRepoFromProvider(t *testing.T) {
 
 	builder := &SnapshotBuilder{Repo: repotest.NewProvider(t)}
 	p := builder.Repo
-	p.Warm(dir)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if _, err := repotest.AwaitBrief(ctx, p, dir); err != nil {
-		testutil.FailErr(t, "AwaitBrief", err)
-	}
+	repotest.AwaitBrief(t, p, dir)
 	snap, err := builder.Build(context.Background(), testdbseed.DefaultProjectID, dir, "sess-1", "", nil)
 	testutil.FailErr(t, "builder.Build failed", err)
 	if snap.Repo.FileCount == 0 {
@@ -67,9 +61,7 @@ func TestSnapshotBuilderGitSlice(t *testing.T) {
 func TestSnapshotBuilderGitNotRepository(t *testing.T) {
 	dir := t.TempDir()
 	builder := &SnapshotBuilder{Repo: repotest.NewProvider(t), Git: git.NewManager()}
-	if _, err := repotest.AwaitBrief(t.Context(), builder.Repo, dir); err != nil {
-		testutil.FailErr(t, "AwaitBrief", err)
-	}
+	repotest.AwaitBrief(t, builder.Repo, dir)
 	snap, err := builder.Build(context.Background(), testdbseed.DefaultProjectID, dir, "sess-1", api.BoardDetailLevelCompact, nil)
 	testutil.FailErr(t, "builder.Build failed", err)
 	if snap.Git == nil {

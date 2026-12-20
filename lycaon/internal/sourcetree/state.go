@@ -43,5 +43,13 @@ func (v *View) Intent() []IntentEntry {
 func (v *View) LoadingDirectories() int {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return len(v.loading)
+	return len(v.loading) + v.workerLoadsLocked()
+}
+
+func (v *View) workerLoadsLocked() int {
+	count := 0
+	for _, mount := range v.workerMounts {
+		count += len(mount.loading)
+	}
+	return count
 }
