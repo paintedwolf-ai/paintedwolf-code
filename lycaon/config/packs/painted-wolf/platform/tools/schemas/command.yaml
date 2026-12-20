@@ -9,7 +9,7 @@ description_effects:
     (`tool-output/...`). `"$(native_path -- PATH)"`
     prints a host path and grants nothing.
   external_exec_read: >-
-    Pipe host output paths with `cat PATH | program`.
+    Pipe with `cat PATH | program`.
   external_exec_selector: >-
     `external -- NAME` runs the installed binary that shares a native name.
   network_egress: >-
