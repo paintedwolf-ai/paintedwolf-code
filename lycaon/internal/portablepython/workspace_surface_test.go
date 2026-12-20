@@ -338,7 +338,7 @@ type cancelAfterCommitStaging struct {
 
 func (c *cancelAfterCommitStaging) Lease(ctx context.Context) (*shell.Lease, error) {
 	if c.leases.Add(1) == 2 {
-		changes, err := c.Staging.Changes()
+		changes, err := c.Changes()
 		if err == nil && !changes.Empty() {
 			c.hadStagedChanges.Store(true)
 		}
