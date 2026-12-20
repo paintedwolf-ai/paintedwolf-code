@@ -210,9 +210,11 @@ func (r *WazeroRuntime) prepareModule(ctx context.Context, metered bool) (wazero
 		r.mu.Unlock()
 		return nil, nil, ErrRuntimeClosed
 	}
-	if ctx.Err() != nil {
+	select {
+	case <-ctx.Done():
 		r.mu.Unlock()
 		return nil, func() {}, nil
+	default:
 	}
 	v := &r.unmetered
 	if metered {

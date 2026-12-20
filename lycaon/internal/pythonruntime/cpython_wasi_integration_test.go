@@ -62,7 +62,10 @@ func loadRealCPythonRuntime(t *testing.T, useBootstrap bool) (*WazeroRuntime, *I
 		return entry.rt, entry.manifest, entry.imageDir
 	}
 
-	rt, manifest, scratchRoot := newRealCPythonRuntime(t, imageDir, useBootstrap)
+	scratchRoot, err := makeSharedCPythonScratchDir()
+	testutil.FailErr(t, "create shared scratch root", err)
+
+	rt, manifest := newRealCPythonRuntime(t, imageDir, scratchRoot, useBootstrap)
 	sharedCPython[key] = &sharedCPythonEntry{
 		rt:          rt,
 		manifest:    manifest,
@@ -72,7 +75,11 @@ func loadRealCPythonRuntime(t *testing.T, useBootstrap bool) (*WazeroRuntime, *I
 	return rt, manifest, imageDir
 }
 
-func newRealCPythonRuntime(t *testing.T, imageDir string, useBootstrap bool) (*WazeroRuntime, *ImageManifest, string) {
+func makeSharedCPythonScratchDir() (string, error) {
+	return os.MkdirTemp("", "pw-cpython-shared-scratch-*")
+}
+
+func newRealCPythonRuntime(t *testing.T, imageDir, scratchRoot string, useBootstrap bool) (*WazeroRuntime, *ImageManifest) {
 	t.Helper()
 	manifestPath := filepath.Join(imageDir, "image-manifest.json")
 	manifest, err := LoadImageManifest(manifestPath)
@@ -83,9 +90,6 @@ func newRealCPythonRuntime(t *testing.T, imageDir string, useBootstrap bool) (*W
 	testutil.FailErr(t, "resolve image paths", err)
 	wasmBytes, err := os.ReadFile(wasmPath)
 	testutil.FailErr(t, "read python.wasm", err)
-
-	scratchRoot, err := os.MkdirTemp("", "pw-cpython-shared-scratch-*")
-	testutil.FailErr(t, "create shared scratch root", err)
 
 	ctx := context.Background()
 	rt, err := NewWazeroRuntime(ctx, RuntimeConfig{
@@ -102,7 +106,7 @@ func newRealCPythonRuntime(t *testing.T, imageDir string, useBootstrap bool) (*W
 		_ = os.RemoveAll(scratchRoot)
 		testutil.FailErr(t, "create wazero runtime for real CPython/WASI", err)
 	}
-	return rt, manifest, scratchRoot
+	return rt, manifest
 }
 
 func TestCPythonWASIManifestAndImportAudit(t *testing.T) {
@@ -404,10 +408,9 @@ print("ALL_BUNDLED_OK")
 		}
 	})
 
-	meteredRT, _, meteredScratch := newRealCPythonRuntime(t, imageDir, true)
+	meteredRT, _ := newRealCPythonRuntime(t, imageDir, t.TempDir(), true)
 	t.Cleanup(func() {
 		_ = meteredRT.Close(context.Background())
-		_ = os.RemoveAll(meteredScratch)
 		debug.FreeOSMemory()
 	})
 
