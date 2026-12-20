@@ -189,18 +189,35 @@ func (r *WazeroRuntime) meteredModule(ctx context.Context) (wazero.CompiledModul
 		if len(r.wasmBytes) >= largeWasmScavengeThreshold {
 			debug.FreeOSMemory()
 		}
-		instrumented, err := InstrumentWasmFuel(r.wasmBytes)
-		if err != nil {
-			r.compiledMeteredErr = err
-			return
-		}
-		r.compiledMetered, r.compiledMeteredErr = r.rt.CompileModule(context.WithoutCancel(ctx), instrumented)
-		instrumented = nil
+		r.compiledMetered, r.compiledMeteredErr = r.compileMetered(ctx)
 		if len(r.wasmBytes) >= largeWasmScavengeThreshold {
 			debug.FreeOSMemory()
 		}
 	})
 	return r.compiledMetered, r.compiledMeteredErr
+}
+
+func (r *WazeroRuntime) compileMetered(ctx context.Context) (wazero.CompiledModule, error) {
+	instrumented, err := InstrumentWasmFuel(r.wasmBytes)
+	if err != nil {
+		return nil, err
+	}
+	return r.rt.CompileModule(context.WithoutCancel(ctx), instrumented)
+}
+
+func (r *WazeroRuntime) prepareModule(ctx context.Context, maxGuestWork uint64) (wazero.CompiledModule, error) {
+	if maxGuestWork > 0 {
+		mod, err := r.meteredModule(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("compile metered wasm module: %w", err)
+		}
+		return mod, nil
+	}
+	mod, err := r.unmeteredModule(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("compile wasm module: %w", err)
+	}
+	return mod, nil
 }
 
 // Info reports the actual instantiated wazero backend kind.
@@ -231,22 +248,9 @@ func (r *WazeroRuntime) Close(ctx context.Context) error {
 // output/time/memory/work boundaries, settles the workspace adapter, and
 // releases all guest resources before returning.
 func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*ExecutionResult, error) {
-	// Prepare the compiled variant before starting the per-invocation execution
-	// timeout so one-time compilation does not consume the guest's run budget.
-	var (
-		targetMod wazero.CompiledModule
-		prepErr   error
-	)
-	if inv.Limits.MaxGuestWork > 0 {
-		targetMod, prepErr = r.meteredModule(ctx)
-		if prepErr != nil {
-			return nil, fmt.Errorf("compile metered wasm module: %w", prepErr)
-		}
-	} else {
-		targetMod, prepErr = r.unmeteredModule(ctx)
-		if prepErr != nil {
-			return nil, fmt.Errorf("compile wasm module: %w", prepErr)
-		}
+	targetMod, err := r.prepareModule(ctx, inv.Limits.MaxGuestWork)
+	if err != nil {
+		return nil, err
 	}
 
 	start := r.clock.Now()
