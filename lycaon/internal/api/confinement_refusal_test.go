@@ -499,8 +499,9 @@ func newDocumentCoreRefusalFixture(t *testing.T, notices *usernotice.Catalog, ca
 	dir := t.TempDir()
 	testutil.FailErr(t, "write content.txt", os.WriteFile(filepath.Join(dir, "content.txt"), []byte("hello world\n"), 0o600))
 	testutil.FailErr(t, "write other.txt", os.WriteFile(filepath.Join(dir, "other.txt"), []byte("other file\n"), 0o600))
-	p, err := projecttest.CreateWithRoot(t.Context(), seedSrv.Sources.Workspace.ProjectRegistry, dir)
-	testutil.FailErr(t, "create project", err)
+	sess := contractfixture.CreateSessionAtPathOnServer(t, seedSrv, dir, wire.SessionPostureBuild)
+	p, err := seedSrv.Sources.Workspace.ProjectRegistry.Get(t.Context(), sess.ProjectID)
+	testutil.FailErr(t, "get session project", err)
 	projectURL := "/v1/projects/" + p.ID
 
 	openW := contractfixture.SourceJSONRequest(t, seedSrv, http.MethodPost, projectURL+"/editor-documents", wire.OpenEditorDocumentRequest{
@@ -509,7 +510,6 @@ func newDocumentCoreRefusalFixture(t *testing.T, notices *usernotice.Catalog, ca
 	doc := contractfixture.DecodeSourceDocument(t, openW)
 	docURL := projectURL + "/editor-documents/" + doc.ID
 
-	sess := contractfixture.CreateSessionAtPathOnServer(t, seedSrv, dir, wire.SessionPostureBuild)
 	anchorID := uuid.NewString()
 	testutil.FailErr(t, "append user anchor", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, wire.Message{
 		ID: anchorID, Role: wire.MessageRoleUser, Content: "edit content",
@@ -703,7 +703,7 @@ func newMCPContributionRefusalFixture(t *testing.T, notices *usernotice.Catalog,
 	writePackFile("contributions/commands/run-query.yaml",
 		"id: acme/reviewer:run-query\ntitle: Run query\naction:\n  kind: mcp_tool\n  requirement: acme/reviewer:tracker\n  tool: query\n")
 	writePackFile("contributions/commands/pick-item.yaml",
-		"id: acme/reviewer:pick-item\ntitle: Pick item\ninteraction:\n  steps:\n    - id: pick\n      kind: choice\n      title: Item\n      source:\n        requirement: acme/reviewer:tracker\n        tool: query\naction:\n  kind: mcp_tool\n  requirement: acme/reviewer:tracker\n  tool: query\n")
+		"id: acme/reviewer:pick-item\ntitle: Pick item\ninteraction:\n  steps:\n    - id: pick\n      kind: choice\n      title: Item\n      source:\n        kind: mcp\n        requirement: acme/reviewer:tracker\n        tool: query\naction:\n  kind: mcp_tool\n  requirement: acme/reviewer:tracker\n  tool: query\n")
 	writePackFile("contributions/search-sources/issues.yaml",
 		"id: acme/reviewer:issues\nlabel: Issues\nprefix: issues\nrequirement: acme/reviewer:tracker\ntool: query\nquery: {min_length: 1, max_results: 5}\nresult: {id: id, title: title}\nactivation:\n  command: acme/reviewer:run-query\n")
 	man, err := extpacks.LoadManifest(packDir)
