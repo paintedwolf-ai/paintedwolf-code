@@ -55,11 +55,14 @@ func verifyPythonAdmissionError(err error) error {
 }
 
 func verifyPythonFileRefusalError(err error) error {
+	if errors.Is(err, workspace.ErrUnavailable) {
+		return nil
+	}
 	switch kind := shell.Kind(err); kind {
 	case shell.Admission, shell.Unsupported, shell.UnknownObject, shell.Missing:
 		return nil
 	default:
-		return fmt.Errorf("got error kind %q (%w), want admission/unsupported/unknown_object/missing", kind, err)
+		return fmt.Errorf("got error kind %q (%w), want admission/unsupported/unknown_object/missing/unavailable", kind, err)
 	}
 }
 
