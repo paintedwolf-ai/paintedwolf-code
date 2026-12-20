@@ -183,7 +183,7 @@ func hasSecretReason(reasons []api.ApprovalGate) bool {
 func WireSecretRecipients(recipients []secretmatch.Recipient) []api.ApprovalSecretRecipient {
 	var out []api.ApprovalSecretRecipient
 	for _, recipient := range recipients {
-		entry := api.ApprovalSecretRecipient{Label: recipient.Label, Surface: string(recipient.Surface)}
+		entry := api.ApprovalSecretRecipient{Label: recipient.Label, Surface: api.ApprovalSecretSurface(recipient.Surface)}
 		if recipient.Surface.AcceptsDestination(recipient.Kind) {
 			entry.Kind = secretDestinationKind(recipient.Kind)
 		}

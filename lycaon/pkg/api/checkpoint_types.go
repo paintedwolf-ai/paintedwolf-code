@@ -112,6 +112,21 @@ const (
 	ApprovalSecretDestinationFile ApprovalSecretDestinationKind = "file"
 )
 
+// ApprovalSecretSurface names which host-mediated outbound seam raised a secret approval.
+type ApprovalSecretSurface string
+
+const (
+	ApprovalSecretSurfaceWebSearch        ApprovalSecretSurface = "web_search"
+	ApprovalSecretSurfaceFetchURL         ApprovalSecretSurface = "fetch_url"
+	ApprovalSecretSurfaceHTTPRequest      ApprovalSecretSurface = "http_request"
+	ApprovalSecretSurfaceMCP              ApprovalSecretSurface = "mcp"
+	ApprovalSecretSurfaceModelRequest     ApprovalSecretSurface = "model_request"
+	ApprovalSecretSurfaceVisualPerception ApprovalSecretSurface = "visual_perception"
+	ApprovalSecretSurfaceCommand          ApprovalSecretSurface = "command"
+	ApprovalSecretSurfaceTerminal         ApprovalSecretSurface = "terminal"
+	ApprovalSecretSurfaceFile             ApprovalSecretSurface = "file"
+)
+
 // ApprovalSecretLocation is the host-authored secret identity line.
 type ApprovalSecretLocation struct {
 	SecretNames      []string                      `json:"secret_names,omitempty"`

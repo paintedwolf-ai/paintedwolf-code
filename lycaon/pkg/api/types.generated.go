@@ -871,7 +871,7 @@ type ApprovalRuleCitation struct {
 // ApprovalSecretRecipient Reviewed handoff identity. It does not assert onward delivery or authentication.
 type ApprovalSecretRecipient struct {
 	Label   string                        `json:"label"`
-	Surface string                        `json:"surface"`
+	Surface ApprovalSecretSurface         `json:"surface"`
 	Kind    ApprovalSecretDestinationKind `json:"kind"`
 }
 

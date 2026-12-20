@@ -102,27 +102,36 @@ func TestHarnessSecretSeedDerivesFactsFromTheSurface(t *testing.T) {
 	cases := []struct {
 		surface   string
 		managed   bool
+		wantErr   bool
 		wantKind  secretmatch.DestinationKind
 		wantRedac bool
 		wantBreak bool
 	}{
-		{"", false, secretmatch.DestinationModelProvider, true, false},
-		{"unknown", false, "", false, false},
-		{"web_search", false, secretmatch.DestinationService, true, true},
-		{"fetch_url", true, secretmatch.DestinationService, true, true},
-		{"mcp", false, secretmatch.DestinationService, true, true},
-		{"model_request", false, secretmatch.DestinationModelProvider, true, false},
-		{"visual_perception", true, secretmatch.DestinationModelProvider, true, false},
-		{"terminal", false, secretmatch.DestinationProcess, false, false},
-		{"file", true, secretmatch.DestinationFile, false, true},
-		{"http_request", true, secretmatch.DestinationService, true, true},
-		{"command", true, secretmatch.DestinationProcess, false, false},
+		{"", false, false, secretmatch.DestinationModelProvider, true, false},
+		{"unknown", false, true, "", false, false},
+		{"model", false, true, "", false, false},
+		{"web_search", false, false, secretmatch.DestinationService, true, true},
+		{"fetch_url", true, false, secretmatch.DestinationService, true, true},
+		{"mcp", false, false, secretmatch.DestinationService, true, true},
+		{"model_request", false, false, secretmatch.DestinationModelProvider, true, false},
+		{"visual_perception", true, false, secretmatch.DestinationModelProvider, true, false},
+		{"terminal", false, false, secretmatch.DestinationProcess, false, false},
+		{"file", true, false, secretmatch.DestinationFile, false, true},
+		{"http_request", true, false, secretmatch.DestinationService, true, true},
+		{"command", true, false, secretmatch.DestinationProcess, false, false},
 	}
 	for _, tc := range cases {
 		cpReq := hitl.CheckpointRequest{ToolCallID: "call_1"}
-		applyHarnessSecretScreen(&cpReq, harnessToolApprovalReq{
+		err := applyHarnessSecretScreen(&cpReq, harnessToolApprovalReq{
 			Secret: &harnessSecretReq{Surface: tc.surface, Managed: tc.managed},
 		}, "", "")
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("%s: expected error for undeclared surface, got nil", tc.surface)
+			}
+			continue
+		}
+		testutil.FailErr(t, "applyHarnessSecretScreen "+tc.surface, err)
 		screen := hitl.PayloadAs[*hitl.SecretScreen](cpReq.Payload)
 		if screen == nil {
 			t.Fatalf("%s: no secret payload", tc.surface)
@@ -139,6 +148,73 @@ func TestHarnessSecretSeedDerivesFactsFromTheSurface(t *testing.T) {
 		}
 		if cpReq.Explanation == nil || cpReq.Explanation.What == "" {
 			t.Errorf("%s: seeded card has no impact sentence", tc.surface)
+		}
+	}
+}
+
+func TestHarnessToolApprovalValidatesSecretSurfaceBoundary(t *testing.T) {
+	sessionFixture := storetest.New(t)
+	t.Setenv(configdir.EnvDev, "1")
+	t.Setenv(configdir.EnvHarness, "1")
+	projects := project.NewSQLRegistry(sessionFixture.DB())
+	p, err := projects.Create(t.Context(), project.CreateParams{Draft: true, Name: "Secret surface boundary"})
+	testutil.FailErr(t, "create project", err)
+	sess, err := sessionFixture.Sessions.Create(t.Context(), wire.CreateSessionRequest{}, p.ID)
+	testutil.FailErr(t, "create session", err)
+	srv := NewServer(requiredTestDeps(t, Dependencies{Core: CoreDependencies{Projects: projects, Store: sessionFixture}}), nil, "harness-test-token")
+
+	post := func(secret map[string]any) *httptest.ResponseRecorder {
+		body, err := json.Marshal(map[string]any{
+			"session_id": sess.ID,
+			"command":    "printf fixture",
+			"secret":     secret,
+		})
+		testutil.FailErr(t, "encode tool approval request", err)
+		req := httptest.NewRequest(http.MethodPost, "/harness/checkpoints/tool_approval", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer harness-test-token")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Undeclared surface is rejected at the HTTP boundary without mutating the transcript.
+	rejected := post(map[string]any{"surface": "model", "destination": "fixture-model"})
+	if rejected.Code != http.StatusBadRequest {
+		t.Fatalf("undeclared surface status = %d body = %s, want 400", rejected.Code, rejected.Body.String())
+	}
+	var errResp wire.ErrorResponse
+	testutil.FailErr(t, "decode error response", json.Unmarshal(rejected.Body.Bytes(), &errResp))
+	if errResp.Code != wire.ApiErrorCodeInvalidRequest {
+		t.Fatalf("undeclared surface code = %q, want %q", errResp.Code, wire.ApiErrorCodeInvalidRequest)
+	}
+	msgs, err := sessionFixture.Transcript.GetMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "read transcript after rejected request", err)
+	if len(msgs) != 0 {
+		t.Fatalf("rejected request appended %d transcript messages, want 0", len(msgs))
+	}
+
+	// Recipient with an undeclared surface or mismatched kind is also rejected with 400.
+	badRecipient := post(map[string]any{
+		"surface": string(secretmatch.SurfaceCommand),
+		"recipients": []map[string]any{
+			{"id": "bad", "label": "bad", "surface": "model", "kind": "model_provider"},
+		},
+	})
+	if badRecipient.Code != http.StatusBadRequest {
+		t.Fatalf("undeclared recipient surface status = %d body = %s, want 400", badRecipient.Code, badRecipient.Body.String())
+	}
+
+	// Declared surface and omitted surface (defaulting to model_request) both succeed.
+	for _, surface := range []string{string(secretmatch.SurfaceModel), ""} {
+		ok := post(map[string]any{
+			"surface":     surface,
+			"destination": "fixture-model",
+			"rule_title":  "Fixture credential",
+			"shape":       "fixture",
+		})
+		if ok.Code != http.StatusOK {
+			t.Fatalf("surface %q status = %d body = %s, want 200", surface, ok.Code, ok.Body.String())
 		}
 	}
 }

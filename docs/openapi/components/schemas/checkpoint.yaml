@@ -166,6 +166,20 @@ components:
         and the model reads the send; `service` is an external destination the
         host addresses by URL; `process` is a local process whose onward
         destinations this app does not observe; `file` is a local file on disk.
+    ApprovalSecretSurface:
+      type: string
+      enum:
+        - web_search
+        - fetch_url
+        - http_request
+        - mcp
+        - model_request
+        - visual_perception
+        - command
+        - terminal
+        - file
+      description: >
+        Host-mediated outbound seam that raised the secret approval.
     ApprovalSecretRecipient:
       x-go-generate: true
       type: object
@@ -174,7 +188,8 @@ components:
       description: Reviewed handoff identity. It does not assert onward delivery or authentication.
       properties:
         label: {type: string}
-        surface: {type: string}
+        surface:
+          $ref: checkpoint.yaml#/components/schemas/ApprovalSecretSurface
         kind:
           $ref: checkpoint.yaml#/components/schemas/ApprovalSecretDestinationKind
     ApprovalHeldSecret:
