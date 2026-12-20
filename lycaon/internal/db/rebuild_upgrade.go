@@ -152,6 +152,7 @@ type rebuildBusyPolicy struct {
 	now          func() time.Time
 	wait         func(context.Context, time.Duration) error
 	onBusy       func(operation string)
+	open         func(dsn string) (*sql.DB, error)
 }
 
 func defaultRebuildBusyPolicy() rebuildBusyPolicy {
@@ -161,6 +162,9 @@ func defaultRebuildBusyPolicy() rebuildBusyPolicy {
 		maxDelay:     sealBusyMaxDelay,
 		now:          time.Now,
 		wait:         waitSealBusyDelay,
+		open: func(dsn string) (*sql.DB, error) {
+			return openCounted(dsn, nil)
+		},
 	}
 }
 
@@ -195,6 +199,9 @@ func rebuildBusyPolicyFromContext(ctx context.Context) rebuildBusyPolicy {
 	if override.onBusy != nil {
 		base.onBusy = override.onBusy
 	}
+	if override.open != nil {
+		base.open = override.open
+	}
 	return base
 }
 
@@ -222,7 +229,7 @@ func sealRebuiltStore(ctx context.Context, path string) error {
 	deadline := policy.now().Add(policy.timeout)
 	delay := policy.initialDelay
 	for {
-		database, err := openCounted(fileDSN(path, rebuildMaintenanceDSNQuery), nil)
+		database, err := policy.open(fileDSN(path, rebuildMaintenanceDSNQuery))
 		if err != nil {
 			return err
 		}
@@ -294,7 +301,7 @@ func checkpointRebuildSource(ctx context.Context, path string) (err error) {
 	policy := rebuildBusyPolicyFromContext(ctx)
 	deadline := policy.now().Add(policy.timeout)
 	delay := policy.initialDelay
-	writer, err := openCounted(fileDSN(path, rebuildCheckpointDSNQuery), nil)
+	writer, err := policy.open(fileDSN(path, rebuildCheckpointDSNQuery))
 	if err != nil {
 		return err
 	}

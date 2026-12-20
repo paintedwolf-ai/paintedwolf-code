@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db/migrations"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"modernc.org/sqlite"
 )
 
 func enableDirtyWAL(t *testing.T, source string) {
@@ -365,31 +363,29 @@ func TestCheckpointRebuildSourceHonorsContextCancelWhileBusy(t *testing.T) {
 
 func TestSealRebuiltStorePropagatesNonBusyImmediately(t *testing.T) {
 	source := seedDirtyWALLegacyStore(t)
-	var active atomic.Bool
+	wantDSN := fileDSN(source, rebuildMaintenanceDSNQuery)
 	var attempts atomic.Int32
-	active.Store(true)
-	t.Cleanup(func() { active.Store(false) })
-	sqlite.RegisterConnectionHook(func(_ sqlite.ExecQuerierContext, dsn string) error {
-		if !active.Load() {
-			return nil
-		}
-		u, err := url.Parse(dsn)
-		if err != nil {
-			return err
-		}
-		if filepath.Clean(u.Path) == filepath.Clean(source) && u.RawQuery == rebuildMaintenanceDSNQuery {
+	var busyHits atomic.Int32
+	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
+		open: func(dsn string) (*sql.DB, error) {
+			if dsn != wantDSN {
+				t.Errorf("sealRebuiltStore open DSN = %q, want %q", dsn, wantDSN)
+			}
 			attempts.Add(1)
-			return syscall.EIO
-		}
-		return nil
+			return nil, syscall.EIO
+		},
+		onBusy: func(string) { busyHits.Add(1) },
 	})
 
-	err := sealRebuiltStore(t.Context(), source)
+	err := sealRebuiltStore(opCtx, source)
 	if !errors.Is(err, syscall.EIO) {
 		t.Fatalf("sealRebuiltStore non-busy error = %v, want syscall.EIO", err)
 	}
 	if got := attempts.Load(); got != 1 {
 		t.Fatalf("sealRebuiltStore non-busy attempts = %d, want 1 (zero retry)", got)
+	}
+	if got := busyHits.Load(); got != 0 {
+		t.Fatalf("sealRebuiltStore non-busy busy observations = %d, want 0", got)
 	}
 }
 
@@ -457,29 +453,20 @@ func TestSealRebuiltStorePersistentContentionTimeoutPreservesRecoverableStore(t 
 
 func TestCheckpointRebuildSourcePropagatesNonBusyImmediately(t *testing.T) {
 	source := seedDirtyWALLegacyStore(t)
-	var active atomic.Bool
+	wantDSN := fileDSN(source, rebuildCheckpointDSNQuery)
 	var attempts atomic.Int32
 	var busyHits atomic.Int32
-	active.Store(true)
-	t.Cleanup(func() { active.Store(false) })
-	sqlite.RegisterConnectionHook(func(_ sqlite.ExecQuerierContext, dsn string) error {
-		if !active.Load() {
-			return nil
-		}
-		u, err := url.Parse(dsn)
-		if err != nil {
-			return err
-		}
-		if filepath.Clean(u.Path) == filepath.Clean(source) && u.RawQuery == rebuildCheckpointDSNQuery {
-			attempts.Add(1)
-			return syscall.EIO
-		}
-		return nil
-	})
-
 	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
+		open: func(dsn string) (*sql.DB, error) {
+			if dsn != wantDSN {
+				t.Errorf("checkpointRebuildSource open DSN = %q, want %q", dsn, wantDSN)
+			}
+			attempts.Add(1)
+			return nil, syscall.EIO
+		},
 		onBusy: func(string) { busyHits.Add(1) },
 	})
+
 	err := checkpointRebuildSource(opCtx, source)
 	if !errors.Is(err, syscall.EIO) {
 		t.Fatalf("checkpointRebuildSource non-busy error = %v, want syscall.EIO", err)
