@@ -65,33 +65,56 @@ func reportLandedEditorConfig(ctx context.Context, tctx tools.ToolContext, resol
 }
 
 // reportEditorConfigMismatch states the mismatch on the invocation, joining
-// files already reported by the same call.
+// files already reported by the same call from structured item lists rather
+// than reparsing display text.
 func reportEditorConfigMismatch(tctx tools.ToolContext, m editorConfigMismatch) {
 	if tctx.Effects.Out == nil || len(m.violations) == 0 {
 		return
 	}
 	code := toolrejection.EditorConfigMismatchCode
 	previous := tctx.Effects.Out.Facts.FeedbackFor(code)
-	paths, _ := previous.Details["path"].(string)
+	prevPaths, _ := previous.Details["editorconfig_paths"].([]string)
+	prevFilesTotal, _ := previous.Details["editorconfig_files_total"].(int)
+	if prevFilesTotal < len(prevPaths) {
+		prevFilesTotal = len(prevPaths)
+	}
+	prevEntries, _ := previous.Details["editorconfig_entries"].([]string)
+	prevEntriesTotal, _ := previous.Details["editorconfig_entries_total"].(int)
+	if prevEntriesTotal < len(prevEntries) {
+		prevEntriesTotal = len(prevEntries)
+	}
 	rules, _ := previous.Details["editorconfig_rules"].([]string)
-	lines, _ := previous.Details["editorconfig_lines"].(string)
+
+	nextPaths := append([]string(nil), prevPaths...)
+	filesTotal := prevFilesTotal + 1
+	if len(nextPaths) < guidance.MaxAdvisoryProducerListItems {
+		nextPaths = append(nextPaths, m.path)
+	}
+
+	newEntries := editorConfigEntries(m)
+	entriesTotal := prevEntriesTotal + len(newEntries)
+	nextEntries := append([]string(nil), prevEntries...)
+	if remaining := guidance.MaxAdvisoryProducerListItems - len(nextEntries); remaining > 0 {
+		take := min(len(newEntries), remaining)
+		nextEntries = append(nextEntries, newEntries[:take]...)
+	}
+	entriesComplete := entriesTotal == len(nextEntries)
+
 	details := map[string]any{
-		"path":               joinDetail(paths, ", ", m.path),
-		"editorconfig_rules": mergeRules(rules, m.violations),
-		"editorconfig_lines": joinDetail(lines, "; ", editorConfigLines(m)),
+		"path":                          strings.Join(nextPaths, ", "),
+		"editorconfig_rules":            mergeRules(rules, m.violations),
+		"editorconfig_lines":            strings.Join(nextEntries, "; "),
+		"editorconfig_paths":            nextPaths,
+		"editorconfig_files_total":      filesTotal,
+		"editorconfig_entries":          nextEntries,
+		"editorconfig_entries_total":    entriesTotal,
+		"editorconfig_entries_complete": entriesComplete,
 	}
 	subject := previous.Subject
 	if subject == nil {
 		subject = &api.FeedbackSubject{Kind: "file", ID: m.path}
 	}
 	tctx.Effects.Out.Facts = replaceFeedback(tctx.Effects.Out.Facts, code, details, subject)
-}
-
-func joinDetail(previous, sep, next string) string {
-	if previous == "" {
-		return next
-	}
-	return previous + sep + next
 }
 
 func mergeRules(rules []string, violations []editorconfig.Violation) []string {
@@ -104,8 +127,9 @@ func mergeRules(rules []string, violations []editorconfig.Violation) []string {
 	return out
 }
 
-// editorConfigLines renders `path:3,4 rule` entries; `(+N)` counts lines past the cap.
-func editorConfigLines(m editorConfigMismatch) string {
+// editorConfigEntries renders one `path:3,4 rule` entry per violation; `(+N)`
+// counts lines past the cap.
+func editorConfigEntries(m editorConfigMismatch) []string {
 	entries := make([]string, 0, len(m.violations))
 	for _, v := range m.violations {
 		numbers := make([]string, len(v.Lines))
@@ -118,7 +142,7 @@ func editorConfigLines(m editorConfigMismatch) string {
 		}
 		entries = append(entries, entry+" "+string(v.Rule))
 	}
-	return strings.Join(entries, "; ")
+	return entries
 }
 
 // replaceFeedback keeps raise order and every other code's observation.
