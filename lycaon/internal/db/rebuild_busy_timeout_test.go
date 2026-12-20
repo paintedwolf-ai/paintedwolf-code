@@ -212,10 +212,13 @@ func TestUpgradeRetainedWaitsForTransientSourceLock(t *testing.T) {
 	source := seedDirtyWALLegacyStore(t)
 	holder := startReadLockHolder(t, source)
 
+	// A held WAL reader prevents sealRebuiltStore from switching the source
+	// store from WAL to DELETE journal mode (SQLITE_BUSY); release only after
+	// sealRebuiltStore observes that real contention.
 	var busyHits atomic.Int32
 	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
 		onBusy: func(op string) {
-			if op == "checkpoint" {
+			if op == "seal" {
 				busyHits.Add(1)
 				holder.release()
 			}
@@ -233,7 +236,7 @@ func TestUpgradeRetainedWaitsForTransientSourceLock(t *testing.T) {
 	}
 	defer func() { _ = store.Close() }()
 	if got := busyHits.Load(); got < 1 {
-		t.Fatalf("OpenWithOptions checkpoint busy observations = %d, want >= 1 under transient source lock", got)
+		t.Fatalf("OpenWithOptions seal busy observations = %d, want >= 1 under transient source lock", got)
 	}
 	holder.releaseAndJoin(t, "release transient reader")
 
@@ -259,10 +262,13 @@ func TestUpgradeReleased102StoreWaitsForTransientWALLock(t *testing.T) {
 	enableDirtyWAL(t, source)
 	holder := startReadLockHolder(t, source)
 
+	// A held WAL reader prevents sealRebuiltStore from switching the 1.0.2
+	// source store from WAL to DELETE journal mode (SQLITE_BUSY); release only
+	// after sealRebuiltStore observes that real contention.
 	var busyHits atomic.Int32
 	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
 		onBusy: func(op string) {
-			if op == "checkpoint" {
+			if op == "seal" {
 				busyHits.Add(1)
 				holder.release()
 			}
@@ -278,7 +284,7 @@ func TestUpgradeReleased102StoreWaitsForTransientWALLock(t *testing.T) {
 	testutil.FailErr(t, "upgrade 1.0.2 WAL store under transient lock", err)
 	defer func() { _ = store.Close() }()
 	if got := busyHits.Load(); got < 1 {
-		t.Fatalf("OpenWithOptions 1.0.2 checkpoint busy observations = %d, want >= 1 under transient WAL lock", got)
+		t.Fatalf("OpenWithOptions 1.0.2 seal busy observations = %d, want >= 1 under transient WAL lock", got)
 	}
 	holder.releaseAndJoin(t, "release transient reader")
 
