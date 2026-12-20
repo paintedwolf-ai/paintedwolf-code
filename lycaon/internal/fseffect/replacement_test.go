@@ -82,4 +82,21 @@ func TestReplaceReturnsPublishedFileIdentity(t *testing.T) {
 	if !replaced.Identity.Matches(info2) {
 		t.Fatalf("replaced Identity did not match new file: id=%+v info=%+v", replaced.Identity, info2)
 	}
+	dirInfo, err := os.Lstat(root)
+	testutil.FailErr(t, "lstat dir", err)
+	if (FileIdentity{}).Matches(info2) || replaced.Identity.Matches(nil) || replaced.Identity.Matches(dirInfo) {
+		t.Fatal("FileIdentity.Matches accepted invalid, nil, or directory FileInfo")
+	}
+	// Exercise the slow verification path (inject != nil disables fast stat path).
+	slowRes, err := replace(ReplaceRequest{
+		Location: Location{Root: root, Rel: "slow-record"},
+		Source:   bytes.NewBufferString("slow-path"),
+		Mode:     0o600,
+	}, func(stage) error { return nil })
+	testutil.FailErr(t, "slow replace record", err)
+	slowInfo, err := os.Lstat(filepath.Join(root, "slow-record"))
+	testutil.FailErr(t, "lstat slow record", err)
+	if !slowRes.Identity.Valid || !slowRes.Identity.Matches(slowInfo) {
+		t.Fatalf("slow-path Identity = %+v did not match lstat %+v", slowRes.Identity, slowInfo)
+	}
 }
