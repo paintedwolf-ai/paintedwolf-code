@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // stockPostInvokeWarnRules returns every tool.post_invoke warn rule of the
@@ -213,9 +214,10 @@ func TestEditorConfigRealProducerAndDeliveryPreserveItemBoundaries(t *testing.T)
 	// Produce real multi-violation EditorConfig mismatches on delimiter-bearing,
 	// whitespace-bearing, and multibyte paths in one invocation.
 	tctx := tools.ToolContext{
-		Workspace: tools.WorkspaceContext{
-			ProjectDir: workDir,
-			Roots:      []projectroot.Root{{ID: "r1", Path: workDir, Label: "root", Primary: true}},
+		Source: tools.InvocationSource{
+			Roots:               []projectroot.RootRef{{ID: "r1", Path: workDir, Label: "root", IsPrimary: true}},
+			ActiveRootID:        "r1",
+			SourceWorkspaceKind: api.SourceWorkspaceKindProject,
 		},
 		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 	}
