@@ -78,11 +78,6 @@ else:
 
 const mcpMissingLandlockEnv = "PW_TEST_MCP_MISSING_LANDLOCK"
 
-// TestLinuxStdioMCPRefusesUnavailableBeforeLaunchAndAllowsExplicitOff verifies
-// that prepareStdioCommand relies on PrepareCommand's single LaunchPlan.validate
-// admission boundary: when confinement is required and Landlock is unavailable
-// it refuses before launching any process, and when LYCAON_SANDBOX=off is set
-// explicitly the same PrepareCommand path prepares and runs the process.
 func TestLinuxStdioMCPRefusesUnavailableBeforeLaunchAndAllowsExplicitOff(t *testing.T) {
 	if os.Getenv(mcpMissingLandlockEnv) == "1" {
 		verifyMCPAdmissionWithoutLandlock(t)
@@ -118,7 +113,6 @@ func verifyMCPAdmissionWithoutLandlock(t *testing.T) {
 	sh, err := exec.LookPath("sh")
 	testutil.FailErr(t, "locate sh", err)
 
-	// 1. Required confinement unavailable: must refuse before launch.
 	admissiontest.Enable(t)
 	t.Setenv("LYCAON_SANDBOX", "")
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "")
@@ -136,7 +130,6 @@ func verifyMCPAdmissionWithoutLandlock(t *testing.T) {
 		t.Fatalf("refused MCP command executed before launch refusal: stat err = %v", statErr)
 	}
 
-	// 2. Explicit LYCAON_SANDBOX=off: PrepareCommand allows and launches the process.
 	t.Setenv("LYCAON_SANDBOX", "off")
 	spawn, err = prepareStdioCommand(t.Context(), "fixture-allowed", sh, []string{"-c", "echo ran > \"$1\"", "sh", marker}, stdioEnv{
 		base: []string{"PATH=" + os.Getenv("PATH")},
