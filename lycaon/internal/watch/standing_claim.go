@@ -245,7 +245,7 @@ func (e *StandingEngine) RunAdmission(runID, sessionID string, admitted func()) 
 }
 
 func (e *StandingEngine) TargetUnavailable(ctx context.Context, sw StandingWatch) error {
-	return suspendStanding(ctx, e, sw, AuthorityReasonTargetUnavailable)
+	return suspendStanding(ctx, e, sw, "target_unavailable")
 }
 
 // Both chat linkage and submission admission must still own a usable target.

@@ -115,7 +115,8 @@ func levelEpisodeCursorKey(kind string, altIdx int) string {
 
 func needsCoordinatorFacts(conditions []awaitstore.Condition) bool {
 	for _, cond := range conditions {
-		if allWatchConditionKinds[cond.Kind].coordinatorFacts {
+		switch cond.Kind {
+		case "all_workers_idle", "worker_decision_needed", "worker_failed", "next_worker_done", "overlay_promote_pending", "scan_done":
 			return true
 		}
 	}
@@ -131,7 +132,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 	}
 	watchesAllWorkersIdle := false
 	for _, cond := range req.Conditions {
-		if cond.Kind == conditionAllWorkersIdle {
+		if cond.Kind == "all_workers_idle" {
 			watchesAllWorkersIdle = true
 			break
 		}
@@ -157,7 +158,7 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 	cursors := map[string]string{}
 	for altIdx, cond := range req.Conditions {
 		switch cond.Kind {
-		case conditionWorkerDecisionNeeded:
+		case "worker_decision_needed":
 			for _, dec := range snap.OpenDecisions {
 				if !workerHandleSelected(cond.Handles, dec.WorkerHandle, dec.JobID) {
 					continue
@@ -166,12 +167,12 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 				handle := nonEmptyHandle(dec.WorkerHandle, dec.JobID)
 				cursors[decisionStatusCursorKey(handle)] = "open"
 				out = append(out, MatchInput{
-					SourceKind:        conditionWorkerDecisionNeeded,
+					SourceKind:        "worker_decision_needed",
 					OccurrenceID:      occ,
 					Outcome:           "needs_decision",
 					ClaimPresentation: true,
 					Evidence: map[string]any{
-						"kind":            conditionWorkerDecisionNeeded,
+						"kind":            "worker_decision_needed",
 						"worker":          handle,
 						"job_id":          dec.JobID,
 						"question":        dec.Request.Question,
@@ -215,7 +216,7 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 					return out, cursors
 				}
 			}
-		case conditionNextWorkerDone:
+		case "next_worker_done":
 			for _, w := range snap.SettledWorkers {
 				if len(cond.Handles) == 0 {
 					key := "worker:baseline:" + w.JobID
@@ -233,11 +234,11 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 				handle := nonEmptyHandle(w.WorkerHandle, w.JobID)
 				outcome := TerminalWorkerOutcome(w.Status)
 				out = append(out, MatchInput{
-					SourceKind:   conditionNextWorkerDone,
+					SourceKind:   "next_worker_done",
 					OccurrenceID: "worker_terminal:" + w.JobID,
 					Outcome:      outcome,
 					Evidence: map[string]any{
-						"kind":    conditionNextWorkerDone,
+						"kind":    "next_worker_done",
 						"worker":  handle,
 						"job_id":  w.JobID,
 						"status":  w.Status,
@@ -248,7 +249,7 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 					return out, cursors
 				}
 			}
-		case conditionAllWorkersIdle:
+		case "all_workers_idle":
 			if replay {
 				continue
 			}
@@ -317,7 +318,7 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 
 	for _, reg := range regs {
 		for _, cond := range reg.Conditions {
-			if cond.Kind != conditionWorkerDecisionNeeded && cond.Kind != conditionNextWorkerDone {
+			if cond.Kind != "worker_decision_needed" && cond.Kind != "next_worker_done" {
 				continue
 			}
 			if !workerHandleSelected(cond.Handles, workerHandle, jobID) {
@@ -384,7 +385,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 	for _, reg := range regs {
 		for altIdx, cond := range reg.Conditions {
 			switch cond.Kind {
-			case conditionNextWorkerDone:
+			case "next_worker_done":
 				if (ev.Kind == "terminal" || ev.Kind == "notice" || ev.Kind == "message") &&
 					workerHandleSelected(cond.Handles, ev.WorkerHandle, ev.JobID) {
 					outcome := ev.Outcome
@@ -392,11 +393,11 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 						outcome = "satisfied"
 					}
 					if ok, err := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
-						SourceKind:   conditionNextWorkerDone,
+						SourceKind:   "next_worker_done",
 						OccurrenceID: occ,
 						Outcome:      outcome,
 						Evidence: map[string]any{
-							"kind":    conditionNextWorkerDone,
+							"kind":    "next_worker_done",
 							"worker":  handle,
 							"job_id":  ev.JobID,
 							"outcome": outcome,
@@ -432,7 +433,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 						claimed = true
 					}
 				}
-			case conditionAllWorkersIdle:
+			case "all_workers_idle":
 				ok, err := evaluateAllWorkersIdleEvent(s, ctx, reg, altIdx, ev)
 				if err != nil {
 					return claimed, err

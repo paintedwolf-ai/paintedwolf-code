@@ -229,37 +229,37 @@ func authorizeStandingUse(ctx context.Context, e *StandingEngine, sw StandingWat
 	return false, suspendStandingTx(ctx, e, tx, sw, reason)
 }
 
-func standingAccessLoss(ctx context.Context, q db.DBTX, sw StandingWatch) (AuthorityReason, error) {
+func standingAccessLoss(ctx context.Context, q db.DBTX, sw StandingWatch) (string, error) {
 	ok, err := PersonAccess(ctx, q, sw.ProjectID, sw.OwnerPersonID)
 	if err != nil {
 		return "", err
 	}
 	if !ok {
-		return AuthorityReasonOwnerAccessRevoked, nil
+		return "owner_access_revoked", nil
 	}
 	var invalid *ValidationError
 	if err := verifyStandingRoots(ctx, q, sw.ProjectID, sw.Authority, sw.Conditions, sw.Gate); err != nil {
 		if errors.As(err, &invalid) {
-			return AuthorityReasonSourceUnavailable, nil
+			return "source_unavailable", nil
 		}
 		return "", err
 	}
 	if err := verifyNewChatRoot(ctx, q, sw.ProjectID, sw.Target); err != nil {
 		if errors.As(err, &invalid) {
-			return AuthorityReasonTargetUnavailable, nil
+			return "target_unavailable", nil
 		}
 		return "", err
 	}
 	return "", nil
 }
 
-func suspendStandingTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, sw StandingWatch, reason AuthorityReason) error {
-	state, notice, stateReason, err := standingSuspension(reason)
-	if err != nil {
-		return err
+func suspendStandingTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, sw StandingWatch, reason string) error {
+	state, notice := StatePaused, NoticeStandingWatchPaused
+	if reason == "owner_access_revoked" {
+		state, notice = StateDisabled, NoticeStandingWatchDisabled
 	}
 	now := e.store.clock.Now().UTC().Format(time.RFC3339Nano)
-	result, err := tx.ExecContext(ctx, `UPDATE watch_registrations SET state=?,state_reason=?,revision=revision+1,updated_at=? WHERE watch_id=? AND project_id=? AND owner_kind='person' AND owner_person_id=? AND revision=? AND state IN ('enabled','paused')`, state, stateReason, now, sw.WatchID, sw.ProjectID, sw.OwnerPersonID, sw.Revision)
+	result, err := tx.ExecContext(ctx, `UPDATE watch_registrations SET state=?,state_reason=?,revision=revision+1,updated_at=? WHERE watch_id=? AND project_id=? AND owner_kind='person' AND owner_person_id=? AND revision=? AND state IN ('enabled','paused')`, state, reason, now, sw.WatchID, sw.ProjectID, sw.OwnerPersonID, sw.Revision)
 	if err != nil {
 		return err
 	}
@@ -286,6 +286,6 @@ func suspendStandingTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, sw St
 		e.notifyRunCapacity(sw.ProjectID)
 	}
 	retireWatchRuntime(e.store, sw.WatchID)
-	emitStandingNotice(ctx, e, sw.ProjectID, sw.WatchID, sw.Name, notice, stateReason, false)
+	emitStandingNotice(ctx, e, sw.ProjectID, sw.WatchID, sw.Name, notice, reason, false)
 	return nil
 }

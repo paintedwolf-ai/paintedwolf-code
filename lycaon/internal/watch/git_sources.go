@@ -137,7 +137,7 @@ func markSourceWatchUnavailable(s *Store, ctx context.Context, reg Registration)
 		if err != nil || sw.Revision != reg.Lifecycle.Revision {
 			return err
 		}
-		return suspendStanding(ctx, s.Standing(), sw, AuthorityReasonSourceUnavailable)
+		return suspendStanding(ctx, s.Standing(), sw, "source_unavailable")
 	}
 	return s.MarkSourceLost(ctx, reg.WatchID)
 }

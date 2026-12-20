@@ -94,7 +94,7 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 			return err
 		}
 		if !exists {
-			return suspendStanding(ctx, e, sw, AuthorityReasonTargetUnavailable)
+			return suspendStanding(ctx, e, sw, "target_unavailable")
 		}
 		if busy {
 			return nil
@@ -504,7 +504,7 @@ func (e *StandingEngine) NotifySessionClosedOrDeleted(ctx context.Context, sessi
 	for _, t := range targets {
 		sw, err := e.Get(ctx, t.projectID, t.watchID)
 		if err == nil && sw.Revision == t.rev {
-			err = suspendStanding(ctx, e, sw, AuthorityReasonTargetUnavailable)
+			err = suspendStanding(ctx, e, sw, "target_unavailable")
 		}
 		if err != nil {
 			failures = append(failures, err)
@@ -513,7 +513,7 @@ func (e *StandingEngine) NotifySessionClosedOrDeleted(ctx context.Context, sessi
 	return errors.Join(failures...)
 }
 
-func suspendStanding(ctx context.Context, e *StandingEngine, sw StandingWatch, reason AuthorityReason) error {
+func suspendStanding(ctx context.Context, e *StandingEngine, sw StandingWatch, reason string) error {
 	tx, err := e.store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
