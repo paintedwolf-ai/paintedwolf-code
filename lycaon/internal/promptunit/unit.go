@@ -9,7 +9,6 @@ import (
 	"bytes"
 	"fmt"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -75,9 +74,6 @@ type Unit struct {
 	Modes []string
 	// Hosts lists the prompt families the unit renders in.
 	Hosts []Host
-	// TemplateFacts lists sorted identifier tokens referenced inside the unit's
-	// pongo2 template tags ({% ... %} and {{ ... }}).
-	TemplateFacts []string
 }
 
 // FrontMatter is the declared header of a unit template.
@@ -146,7 +142,7 @@ func Parse(stem string, content []byte) (Unit, error) {
 	if !stemPattern.MatchString(stem) {
 		return Unit{}, fmt.Errorf("unit %q: stem must be lowercase words joined by hyphens", stem)
 	}
-	header, body, ok := SplitFrontMatter(content)
+	header, _, ok := SplitFrontMatter(content)
 	if !ok {
 		return Unit{}, fmt.Errorf("unit %q: front matter fence pair required", stem)
 	}
@@ -216,37 +212,10 @@ func Parse(stem string, content []byte) (Unit, error) {
 		Description: desc,
 		Slot:        slot,
 		Order:       order,
-		Attaches:      attaches,
-		Modes:         modes,
-		Hosts:         hosts,
-		TemplateFacts: extractTemplateFacts(body),
+		Attaches:    attaches,
+		Modes:       modes,
+		Hosts:       hosts,
 	}, nil
-}
-
-var (
-	pongoTagPattern   = regexp.MustCompile(`(?s)\{%.*?%\}|\{\{.*?\}\}`)
-	pongoIdentPattern = regexp.MustCompile(`\b[a-z][a-z0-9_]*\b`)
-)
-
-func extractTemplateFacts(body []byte) []string {
-	if len(body) == 0 {
-		return nil
-	}
-	seen := make(map[string]bool)
-	for _, tag := range pongoTagPattern.FindAll(body, -1) {
-		for _, ident := range pongoIdentPattern.FindAllString(string(tag), -1) {
-			seen[ident] = true
-		}
-	}
-	if len(seen) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(seen))
-	for ident := range seen {
-		out = append(out, ident)
-	}
-	slices.Sort(out)
-	return out
 }
 
 const (

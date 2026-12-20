@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
@@ -131,5 +132,66 @@ func TestToolProcedureInputsTracksRenderedProcedureFactInputsAndExcludesUnrelate
 	testutil.FailErr(t, "with-unrelated ToolProcedureInputs", err)
 	if slices.Contains(withUnrelatedInputs, "web_search") {
 		t.Fatalf("unrelated tool web_search must not enter ToolProcedureInputs: %v", withUnrelatedInputs)
+	}
+}
+
+func TestToolProcedureInputsExcludesUnrelatedListsAndInactiveBranches(t *testing.T) {
+	mod := configlayout.FindModuleRoot()
+	newRendererWithUnit := func(tmpl string) *prompts.InjectRenderer {
+		t.Helper()
+		engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: mod})
+		testutil.FailErr(t, "register procedure unit", engine.Register("units/coordinator-progress-procedure", tmpl))
+		return prompts.NewInjectRenderer(engine)
+	}
+	makeReader := func(sessionMode string, readGlobs []string, offered []string) prompts.Reader {
+		t.Helper()
+		profiles, err := sandbox.LoadToolProfiles()
+		testutil.FailErr(t, "load profiles", err)
+		for i := range profiles {
+			if profiles[i].ID == prompts.CoordinatorProfileID && readGlobs != nil {
+				profiles[i].ReadGlobs = readGlobs
+			}
+		}
+		loaded := make(map[string]bool, len(offered))
+		for _, name := range offered {
+			loaded[name] = true
+		}
+		plan := readerLoadedPlan(toolsurface.Compile(offered, nil), loaded)
+		reader, err := prompts.NewReader(prompts.HostFacts{
+			SessionMode: sessionMode,
+			Profiles:    profiles,
+			RootCount:   1,
+			WebSearch:   true,
+		}, prompts.TurnProjection{
+			ProfileID: prompts.CoordinatorProfileID,
+			Plan:      plan,
+			Offered:   readerLoadedOffer(plan, offered, loaded),
+		})
+		testutil.FailErr(t, "new reader", err)
+		return reader
+	}
+
+	// (a) Unrelated []string fact containing an offered tool name must stay excluded.
+	unrelatedListRenderer := newRendererWithUnit(`{% for g in read_globs %}{{ g }}{% endfor %}`)
+	unrelatedListReader := makeReader("agent", []string{"web_search"}, []string{"update_progress", "web_search"})
+	unrelatedInputs, err := inject.ToolProcedureInputs(unrelatedListRenderer, unrelatedListReader)
+	testutil.FailErr(t, "unrelated list ToolProcedureInputs", err)
+	if slices.Contains(unrelatedInputs, "web_search") {
+		t.Fatalf("tool name appearing in unrelated list read_globs must stay excluded: %v", unrelatedInputs)
+	}
+
+	// (b) Inactive template branch referencing a tool fact must stay excluded, while the active branch includes it.
+	branchRenderer := newRendererWithUnit(`{% if session_mode == "ask" %}{% if profile_has_web_search %}ask-only web search{% endif %}{% endif %}`)
+	inactiveReader := makeReader("agent", nil, []string{"update_progress", "web_search"})
+	inactiveInputs, err := inject.ToolProcedureInputs(branchRenderer, inactiveReader)
+	testutil.FailErr(t, "inactive branch ToolProcedureInputs", err)
+	if slices.Contains(inactiveInputs, "web_search") {
+		t.Fatalf("inactive branch reference to profile_has_web_search must stay excluded: %v", inactiveInputs)
+	}
+	activeReader := makeReader("ask", nil, []string{"update_progress", "web_search"})
+	activeInputs, err := inject.ToolProcedureInputs(branchRenderer, activeReader)
+	testutil.FailErr(t, "active branch ToolProcedureInputs", err)
+	if !slices.Contains(activeInputs, "web_search") {
+		t.Fatalf("active branch reference to profile_has_web_search must include web_search: %v", activeInputs)
 	}
 }
