@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/project"
@@ -158,5 +159,204 @@ func TestSymbolFederationConvergesWhenProjectsAreOutOfPhase(t *testing.T) {
 	testutil.FailErr(t, "post-completion fresh request 4", err)
 	if len(r4.Hits) != 96 || !hasReason(r4.Issues, search.IssueSymbolPending) {
 		t.Fatalf("completed federated query retained stale resume state: hits=%d issues=%+v", len(r4.Hits), r4.Issues)
+	}
+}
+
+func attachSymbolTestProject(t *testing.T, registry project.Registry, fileCount int) *project.Project {
+	t.Helper()
+	root := t.TempDir()
+	for i := range fileCount {
+		testutil.FailErr(t, "write project declaration",
+			os.WriteFile(filepath.Join(root, fmt.Sprintf("f%03d.go", i)), []byte("package p\nfunc Target() {}\n"), 0600))
+	}
+	p, err := projecttest.CreateWithRoot(t.Context(), registry, root)
+	testutil.FailErr(t, "attach project", err)
+	testutil.FailErr(t, "prepare project index",
+		catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}))
+	return p
+}
+
+func TestSymbolFederationCleanupRespectsLegBudgetWhenGateClaimed(t *testing.T) {
+	e, first, leg := symbolProgressFixture(t, 1)
+	second := attachSymbolTestProject(t, e.registry, 1)
+	leg.Roots = append(leg.Roots, search.CodeRoot{ProjectID: second.ID, RootID: second.Roots[0].ID, Path: second.Roots[0].Path})
+
+	firstEntry, releaseFirst, err := e.progress.acquire(t.Context(), first, leg, []string{first.Roots[0].ID}, true)
+	testutil.FailErr(t, "acquire first progress", err)
+	firstDiscovered := make(chan struct{})
+	realFirst := firstEntry.discovery
+	firstEntry.discovery = func(ctx context.Context, query projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+		close(firstDiscovered)
+		return realFirst(ctx, query)
+	}
+	releaseFirst()
+
+	secondEntry, releaseSecondEntry, err := e.progress.acquire(t.Context(), second, leg, []string{second.Roots[0].ID}, true)
+	testutil.FailErr(t, "acquire second progress", err)
+	secondInDiscovery := make(chan struct{})
+	releaseSecond := make(chan struct{})
+	realSecond := secondEntry.discovery
+	secondEntry.discovery = func(ctx context.Context, query projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+		close(secondInDiscovery)
+		<-releaseSecond
+		return realSecond(ctx, query)
+	}
+	releaseSecondEntry()
+
+	var legCancel context.CancelFunc
+	e.legBudget = func(ctx context.Context, _ search.SearchBudget) (context.Context, context.CancelFunc, search.SymbolAllocation) {
+		legCtx, cancel := context.WithCancel(ctx)
+		legCancel = cancel
+		return legCtx, cancel, unboundedSymbolAllocation
+	}
+	var retainedCalls atomic.Int32
+	e.beforeRetain = func() {
+		if retainedCalls.Add(1) == 2 {
+			// Expire the leg budget right as the final project finishes its slice,
+			// before settleFederatedProgress runs.
+			legCancel()
+		}
+	}
+
+	type runOutcome struct {
+		report search.ExecutorReport
+		err    error
+	}
+	done := make(chan runOutcome, 1)
+	go func() {
+		report, runErr := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+		done <- runOutcome{report: report, err: runErr}
+	}()
+
+	<-firstDiscovered
+	<-secondInDiscovery
+	// Claim firstEntry's gate after first finishes and hold it across leg
+	// settlement. If settleFederatedProgress waited on parent ctx instead of
+	// legCtx, e.Run would block indefinitely on this held gate.
+	<-firstEntry.gate
+	close(releaseSecond)
+
+	outcome := <-done
+	stillComplete := firstEntry.state.Complete()
+	firstEntry.gate <- struct{}{}
+
+	testutil.FailErr(t, "bounded settlement run", outcome.err)
+	if len(outcome.report.Hits) != 2 || len(outcome.report.Issues) != 0 {
+		t.Fatalf("unexpected bounded settlement report: hits=%d issues=%+v", len(outcome.report.Hits), outcome.report.Issues)
+	}
+	if !stillComplete {
+		t.Fatal("expired leg cleared progress while a competing caller held its gate")
+	}
+}
+
+func TestSymbolFederationStaleSettlementPreservesCompetingSameStampProgress(t *testing.T) {
+	cases := []struct {
+		name               string
+		resetBeforeCompete bool
+	}{
+		{name: "reused completed entry at same stamp", resetBeforeCompete: false},
+		{name: "new cycle completed at same stamp", resetBeforeCompete: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e, first, leg1 := symbolProgressFixture(t, 1)
+			second := attachSymbolTestProject(t, e.registry, 1)
+			third := attachSymbolTestProject(t, e.registry, 49)
+
+			leg1.Roots = append(leg1.Roots, search.CodeRoot{ProjectID: second.ID, RootID: second.Roots[0].ID, Path: second.Roots[0].Path})
+			leg2 := *leg1
+			leg2.Roots = []search.CodeRoot{
+				{ProjectID: first.ID, RootID: first.Roots[0].ID, Path: first.Roots[0].Path},
+				{ProjectID: third.ID, RootID: third.Roots[0].ID, Path: third.Roots[0].Path},
+			}
+
+			firstEntry, releaseFirst, err := e.progress.acquire(t.Context(), first, leg1, []string{first.Roots[0].ID}, true)
+			testutil.FailErr(t, "acquire first progress", err)
+			firstDiscovered := make(chan struct{})
+			var firstCalls atomic.Int32
+			realFirst := firstEntry.discovery
+			firstEntry.discovery = func(ctx context.Context, query projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+				if firstCalls.Add(1) == 1 {
+					close(firstDiscovered)
+				}
+				return realFirst(ctx, query)
+			}
+			releaseFirst()
+
+			secondEntry, releaseSecondEntry, err := e.progress.acquire(t.Context(), second, leg1, []string{second.Roots[0].ID}, true)
+			testutil.FailErr(t, "acquire second progress", err)
+			secondInDiscovery := make(chan struct{})
+			releaseSecond := make(chan struct{})
+			realSecond := secondEntry.discovery
+			secondEntry.discovery = func(ctx context.Context, query projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+				close(secondInDiscovery)
+				<-releaseSecond
+				return realSecond(ctx, query)
+			}
+			releaseSecondEntry()
+
+			type runOutcome struct {
+				report search.ExecutorReport
+				err    error
+			}
+			leg1Done := make(chan runOutcome, 1)
+			go func() {
+				report, runErr := e.Run(t.Context(), search.PlanLeg{Symbol: leg1})
+				leg1Done <- runOutcome{report: report, err: runErr}
+			}()
+
+			<-firstDiscovered
+			<-secondInDiscovery
+
+			if tc.resetBeforeCompete {
+				// Simulate a competing request resetting firstEntry before starting
+				// a fresh cycle at the exact same source stamp.
+				<-firstEntry.gate
+				firstEntry.reset("", nil)
+				firstEntry.gate <- struct{}{}
+			}
+
+			// Competing leg2 runs while leg1 is paused in second: first completes
+			// (reusing or restarting at the exact same stamp) while third remains
+			// symbol_pending at 48/49.
+			comp1, err := e.Run(t.Context(), search.PlanLeg{Symbol: &leg2})
+			testutil.FailErr(t, "competing leg2 slice 1", err)
+			if len(comp1.Hits) != 49 || len(comp1.Issues) != 1 || comp1.Issues[0].Reason != search.IssueSymbolPending {
+				t.Fatalf("competing leg2 slice 1 unexpected: hits=%d issues=%+v", len(comp1.Hits), comp1.Issues)
+			}
+
+			// Let leg1 finish second and run its stale settleFederatedProgress.
+			close(releaseSecond)
+			leg1Res := <-leg1Done
+			testutil.FailErr(t, "leg1 finish", leg1Res.err)
+			if len(leg1Res.report.Hits) != 2 || len(leg1Res.report.Issues) != 0 {
+				t.Fatalf("leg1 unexpected result: hits=%d issues=%+v", len(leg1Res.report.Hits), leg1Res.report.Issues)
+			}
+
+			// Stale leg1 settlement must not have cleared leg2's completed firstEntry.
+			<-firstEntry.gate
+			preserved := firstEntry.state.Complete()
+			firstEntry.gate <- struct{}{}
+			if !preserved {
+				t.Fatal("stale leg1 settlement erased competing leg2 progress at same stamp")
+			}
+
+			// Competing leg2 slice 2 must finish by outlining only third's 1
+			// remaining file (revalidating first without re-outlining it), then
+			// clear firstEntry once leg2 itself settles.
+			comp2, err := e.Run(t.Context(), search.PlanLeg{Symbol: &leg2})
+			testutil.FailErr(t, "competing leg2 slice 2", err)
+			if len(comp2.Hits) != 50 || len(comp2.Issues) != 0 || comp2.Symbol.FilesOutlined != 1 {
+				t.Fatalf("competing leg2 slice 2 did not preserve firstEntry progress: hits=%d outlined=%d issues=%+v",
+					len(comp2.Hits), comp2.Symbol.FilesOutlined, comp2.Issues)
+			}
+
+			<-firstEntry.gate
+			clearedAfterLeg2 := !firstEntry.state.Complete()
+			firstEntry.gate <- struct{}{}
+			if !clearedAfterLeg2 {
+				t.Fatal("leg2 did not clear completed firstEntry after settling")
+			}
+		})
 	}
 }

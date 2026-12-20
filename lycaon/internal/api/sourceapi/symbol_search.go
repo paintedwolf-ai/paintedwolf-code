@@ -59,13 +59,13 @@ type symbolProject struct {
 
 // symbolProjectResult is one project's answer.
 type symbolProjectResult struct {
-	hits           []search.Hit
-	limited        bool
-	coverage       projectsource.DeclarationCoverage
-	filesOutlined  int
-	err            error
-	completedEntry *symbolProgressEntry
-	completedStamp string
+	hits                []search.Hit
+	limited             bool
+	coverage            projectsource.DeclarationCoverage
+	filesOutlined       int
+	err                 error
+	completedEntry      *symbolProgressEntry
+	completedGeneration uint64
 }
 
 // Run searches each project's roots concurrently under the leg's wall clock
@@ -108,7 +108,7 @@ func (e *SymbolExecutor) Run(ctx context.Context, leg search.PlanLeg) (search.Ex
 		return search.ExecutorReport{}, err
 	}
 	if deferCompletedReset {
-		e.settleFederatedProgress(ctx, legCtx.Err() != nil, projects, results)
+		e.settleFederatedProgress(legCtx, legCtx.Err() != nil, projects, results)
 	}
 
 	report := search.ExecutorReport{Symbol: search.SymbolLegReport{Projects: len(projects)}}
@@ -158,7 +158,7 @@ func (e *SymbolExecutor) settleFederatedProgress(ctx context.Context, legTimedOu
 		}
 	}
 	for _, result := range results {
-		result.completedEntry.resetIfCompleted(ctx, result.completedStamp)
+		result.completedEntry.resetIfCompleted(ctx, result.completedGeneration)
 	}
 }
 
@@ -176,6 +176,11 @@ func (e *SymbolExecutor) searchProjectSlice(ctx context.Context, leg *search.Sym
 		return symbolProjectResult{err: err}
 	}
 	defer release()
+	// Every slice execution claims a fresh monotonic generation so an earlier
+	// federated leg's deferred cleanup can never clear state that a later
+	// request reset, advanced, or reused at the same source stamp.
+	entry.generation++
+	sliceGeneration := entry.generation
 	rootFilters := make(map[string]search.SymbolFilter, len(p.Roots))
 	for _, root := range p.Roots {
 		rootFilters[root.ID] = filter.ForRoot(ctx, sourcecatalog.Process(), root.Path, leg.IncludeDependencies)
@@ -231,7 +236,7 @@ func (e *SymbolExecutor) searchProjectSlice(ctx context.Context, leg *search.Sym
 		e.beforeRetain()
 	}
 	var completedEntry *symbolProgressEntry
-	var completedStamp string
+	var completedGeneration uint64
 	if !result.Incomplete {
 		// Completed searches do not retain disposable resume state; subsequent
 		// requests re-validate live file bytes instead of replaying stale hits.
@@ -240,7 +245,7 @@ func (e *SymbolExecutor) searchProjectSlice(ctx context.Context, leg *search.Sym
 		// out-of-phase projects do not reset and oscillate indefinitely.
 		if deferCompletedReset && entry.retained {
 			completedEntry = entry
-			completedStamp = entry.stamp
+			completedGeneration = sliceGeneration
 		} else {
 			entry.reset("", nil)
 		}
@@ -254,10 +259,10 @@ func (e *SymbolExecutor) searchProjectSlice(ctx context.Context, leg *search.Sym
 	}
 	logSymbolSearchDone(target.id, result, started)
 	out := symbolProjectResult{
-		limited:        result.Limited,
-		coverage:       result.Coverage,
-		completedEntry: completedEntry,
-		completedStamp: completedStamp,
+		limited:             result.Limited,
+		coverage:            result.Coverage,
+		completedEntry:      completedEntry,
+		completedGeneration: completedGeneration,
 	}
 	for _, pass := range result.Passes {
 		out.filesOutlined += pass.Files
