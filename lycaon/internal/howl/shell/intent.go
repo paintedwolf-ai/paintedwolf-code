@@ -22,12 +22,8 @@ func validPreviewFlag(v any) (bool, bool) {
 	return n == 1, ok && (n == 0 || n == 1)
 }
 
-func (s *session) lookupSourceDigests(ctx context.Context, table string, ids []string) map[string]string {
-	if len(ids) == 0 {
-		return nil
-	}
-	lease := s.store.leases["main"]
-	if lease == nil || lease.Source == nil {
+func lookupSourceDigests(ctx context.Context, lease *Lease, table string, ids []string) map[string]string {
+	if len(ids) == 0 || lease == nil || lease.Source == nil {
 		return nil
 	}
 	var targetTable string
@@ -94,7 +90,11 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 		SourceGeneration: s.store.generations["main"],
 	}
 	if table == "apply_requests" {
-		return s.stageApplyIntent(ctx, base, deps)
+		intents, err := collectApplyIntents(ctx, s.store.c, base)
+		if err != nil {
+			return err
+		}
+		return s.enqueueOutbox(ctx, "apply_requests", intents, deps)
 	}
 	for _, src := range deps {
 		if src.Root != base.RootID || src.Reason != "" {
@@ -115,17 +115,17 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 			return fail(Admission, "historical request dependency")
 		}
 	}
-	intents, err := s.collectEditIntents(ctx, table, base)
+	intents, err := collectEditIntents(ctx, s.store.c, s.store.leases["main"], table, len(s.store.policy.Objects[table].Columns), base)
 	if err != nil {
 		return err
 	}
 	return s.enqueueOutbox(ctx, table, intents, deps)
 }
 
-func (s *session) stageApplyIntent(ctx context.Context, base relation.Intent, deps proof) error {
-	rows, err := s.store.c.QueryContext(ctx, "SELECT plan_id, digest FROM main.apply_requests ORDER BY rowid")
+func collectApplyIntents(ctx context.Context, c *sql.Conn, base relation.Intent) ([]relation.Intent, error) {
+	rows, err := c.QueryContext(ctx, "SELECT plan_id, digest FROM main.apply_requests ORDER BY rowid")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	seen := map[string]bool{}
@@ -133,15 +133,15 @@ func (s *session) stageApplyIntent(ctx context.Context, base relation.Intent, de
 	for rows.Next() {
 		var rawPlan, rawDigest any
 		if err := rows.Scan(&rawPlan, &rawDigest); err != nil {
-			return err
+			return nil, err
 		}
 		planID, ok1 := validIntentText(rawPlan)
 		digest, ok2 := validIntentText(rawDigest)
 		if !ok1 || !ok2 {
-			return fail(Admission, "invalid apply request field")
+			return nil, fail(Admission, "invalid apply request field")
 		}
 		if seen[planID] {
-			return fail(Admission, "duplicate apply request")
+			return nil, fail(Admission, "duplicate apply request")
 		}
 		seen[planID] = true
 		item := base
@@ -150,36 +150,35 @@ func (s *session) stageApplyIntent(ctx context.Context, base relation.Intent, de
 		intents = append(intents, item)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return err
+		return nil, err
 	}
 	if len(intents) == 0 {
-		return fail(Admission, "no_target_matched")
+		return nil, fail(Admission, "no_target_matched")
 	}
-	return s.enqueueOutbox(ctx, "apply_requests", intents, deps)
+	return intents, nil
 }
 
-func (s *session) collectEditIntents(ctx context.Context, table string, base relation.Intent) ([]relation.Intent, error) {
+func collectEditIntents(ctx context.Context, c *sql.Conn, lease *Lease, table string, n int, base relation.Intent) ([]relation.Intent, error) {
 	// #nosec G202 -- quote escapes table names and any values use placeholders.
-	rows, err := s.store.c.QueryContext(ctx, "SELECT * FROM main."+quote(table)+" ORDER BY rowid")
+	rows, err := c.QueryContext(ctx, "SELECT * FROM main."+quote(table)+" ORDER BY rowid")
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	n := len(s.store.policy.Objects[table].Columns)
 	if n != 4 && n != 5 {
 		return nil, fail(Admission, "unexpected request schema")
 	}
 	switch table {
 	case "rename_requests":
-		return s.collectRenameIntents(ctx, rows, base, n)
+		return collectRenameIntents(ctx, rows, lease, base, n)
 	case "retarget_requests":
-		return s.collectRetargetIntents(ctx, rows, base, n)
+		return collectRetargetIntents(ctx, rows, lease, base, n)
 	default:
 		return nil, fail(Admission, "unknown request")
 	}
 }
 
-func (s *session) collectRenameIntents(ctx context.Context, rows *sql.Rows, base relation.Intent, n int) ([]relation.Intent, error) {
+func collectRenameIntents(ctx context.Context, rows *sql.Rows, lease *Lease, base relation.Intent, n int) ([]relation.Intent, error) {
 	seen := map[string]bool{}
 	var intents []relation.Intent
 	for rows.Next() {
@@ -218,12 +217,12 @@ func (s *session) collectRenameIntents(ctx context.Context, rows *sql.Rows, base
 		return nil, fail(Admission, "no_target_matched")
 	}
 	for i := range intents {
-		intents[i].SourceDigests = s.lookupSourceDigests(ctx, "rename_requests", []string{intents[i].Rename.DefinitionID})
+		intents[i].SourceDigests = lookupSourceDigests(ctx, lease, "rename_requests", []string{intents[i].Rename.DefinitionID})
 	}
 	return intents, nil
 }
 
-func (s *session) collectRetargetIntents(ctx context.Context, rows *sql.Rows, base relation.Intent, n int) ([]relation.Intent, error) {
+func collectRetargetIntents(ctx context.Context, rows *sql.Rows, lease *Lease, base relation.Intent, n int) ([]relation.Intent, error) {
 	sites := map[string]bool{}
 	var siteIDs []string
 	var retargets []relation.Retarget
@@ -270,7 +269,7 @@ func (s *session) collectRetargetIntents(ctx context.Context, rows *sql.Rows, ba
 	item.Row = 1
 	item.PreviewOnly = previewFlag
 	item.Retarget = retargets
-	item.SourceDigests = s.lookupSourceDigests(ctx, "retarget_requests", siteIDs)
+	item.SourceDigests = lookupSourceDigests(ctx, lease, "retarget_requests", siteIDs)
 	return []relation.Intent{item}, nil
 }
 
