@@ -19,10 +19,16 @@ import (
 func TestWorkspaceFrameGrammar(t *testing.T) {
 	accepted := map[string]workspaceRequestFrame{
 		`{"action":"connect","root":"@db/src.db"}`:                                                       {Action: "connect", Root: "@db/src.db"},
+		`{"action":"begin","connection":"c"}`:                                                            {Action: "begin", Connection: "c"},
+		`{"action":"begin","connection":"c","isolation":"IMMEDIATE"}`:                                    {Action: "begin", Connection: "c", Isolation: "IMMEDIATE"},
 		`{"action":"rollback","connection":"c"}`:                                                         {Action: "rollback", Connection: "c"},
 		`{"action":"commit","connection":"c"}`:                                                           {Action: "commit", Connection: "c"},
 		`{"action":"execute","connection":"c","sql":"q","begin":true}`:                                   {Action: "execute", Connection: "c", SQL: "q", Begin: true},
+		`{"action":"execute","connection":"c","sql":"q","begin":true,"isolation":"DEFERRED"}`:            {Action: "execute", Connection: "c", SQL: "q", Begin: true, Isolation: "DEFERRED"},
 		`{"action":"execute","connection":"c","begin":false,"sql":"q","values":[]}`:                      {Action: "execute", Connection: "c", SQL: "q"},
+		`{"action":"executemany","connection":"c","sql":"q","rows":[]}`:                                  {Action: "executemany", Connection: "c", SQL: "q", Rows: []workspaceRowParams{}},
+		`{"action":"executemany","connection":"c","sql":"q","begin":true,"rows":[{"values":[{"t":"i","v":"1"}]}]}`: {Action: "executemany", Connection: "c", SQL: "q", Begin: true, Rows: []workspaceRowParams{{Values: []wireValue{{"i", "1"}}}}},
+		`{"action":"executemany","connection":"c","sql":"q","rows":[{"named":{"k":{"t":"s","v":"a"}}}]}`:           {Action: "executemany", Connection: "c", SQL: "q", Rows: []workspaceRowParams{{Named: map[string]wireValue{"k": {"s", "a"}}}}},
 		`{"action":"close","connection":"c"}`:                                                            {Action: "close", Connection: "c"},
 		`{"action":"execute","connection":"c","sql":"q"}`:                                                {Action: "execute", Connection: "c", SQL: "q"},
 		`{"action":"fetch","connection":"c","cursor":"k","count":32}`:                                    {Action: "fetch", Connection: "c", Cursor: "k", Count: 32},
@@ -50,6 +56,14 @@ func TestWorkspaceFrameGrammar(t *testing.T) {
 		`{"action":"commit"}`, `{"action":"commit","connection":"c","begin":true}`, `{"action":"execute","connection":"c","sql":"q","begin":1}`,
 		`{"action":"execute","connection":"c","sql":"q","begin":true,"begin":true}`, `{"action":"fetch","connection":"c","cursor":"k","count":1,"begin":true}`,
 		`{"action":"execute","connection":"c","sql":"q","values":[` + strings.Repeat(`{"t":"n","v":""},`, 999) + `{"t":"n","v":""}]}`,
+		`{"action":"executemany","connection":"c","sql":"q"}`,
+		`{"action":"executemany","connection":"c","sql":"q","rows":{}}`,
+		`{"action":"executemany","connection":"c","sql":"q","rows":[{}]}`,
+		`{"action":"executemany","connection":"c","sql":"q","rows":[{"values":[],"named":{}}]}`,
+		`{"action":"executemany","connection":"c","sql":"q","rows":[` + strings.Repeat(`{"values":[]},`, 256) + `{"values":[]}]}`,
+		`{"action":"begin"}`,
+		`{"action":"begin","connection":"c","sql":"q"}`,
+		`{"action":"commit","connection":"c","isolation":"DEFERRED"}`,
 		`{"action":"connect","root":"` + strings.Repeat("r", workspaceRequest) + `"}`,
 	}
 	for _, payload := range refused {

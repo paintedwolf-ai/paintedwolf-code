@@ -129,33 +129,7 @@ func (r *Reader) Commit() error {
 // before an INSERT, UPDATE, DELETE or REPLACE outside a transaction. It
 // reads the statement's first token with SQLite's own tokenizer.
 func (r *Reader) BeginImplicit(text string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.s == nil || r.active != nil {
-		return fail(Admission, "reader unavailable")
-	}
-	if len(text) > sqlconn.MaxSQL {
-		return fail(BudgetExceeded, "oversized SQL")
-	}
-	toks, _, err := sqlconn.Lex(r.s.store.c, text)
-	if err != nil || len(toks) == 0 {
-		return fail(Syntax, "invalid SQL")
-	}
-	switch admit.Fold(toks[0]) {
-	case "insert", "update", "delete", "replace":
-	default:
-		return nil
-	}
-	if !r.s.store.autocommit() {
-		return nil
-	}
-	if err := r.s.store.leases["main"].Validate(r.ctx); err != nil {
-		return &diagnostic{err}
-	}
-	if _, err := r.s.store.c.ExecContext(r.ctx, "BEGIN"); err != nil {
-		return &diagnostic{err}
-	}
-	return nil
+	return r.BeginImplicitMode(text, "")
 }
 
 func (p Parameters) bind(plan *admit.Plan) ([]any, map[string]any, error) {
@@ -208,18 +182,22 @@ func (p Parameters) bind(plan *admit.Plan) ([]any, map[string]any, error) {
 // A request channel makes SQLite advance only at the caller's demand. The
 // statement owner holds the normal meter and authorizer until cursor close.
 type Cursor struct {
-	owner   *Reader
-	Columns []string
-	roots   []string
-	broker  Broker
-	fetch   sync.Mutex
-	ready   chan struct{}
-	next    chan struct{}
-	row     chan []any
-	stop    chan struct{}
-	done    chan struct{}
-	once    sync.Once
-	err     error
+	owner     *Reader
+	Columns   []string
+	RowCount  int64
+	LastRowID int64
+	HasRows   bool
+	isDML     bool
+	roots     []string
+	broker    Broker
+	fetch     sync.Mutex
+	ready     chan struct{}
+	next      chan struct{}
+	row       chan []any
+	stop      chan struct{}
+	done      chan struct{}
+	once      sync.Once
+	err       error
 }
 
 func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
@@ -243,7 +221,12 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 	case ".", ";":
 		return nil, fail(Unsupported, "unsupported reader operation")
 	}
-	cur := &Cursor{owner: r, broker: r.s.store.in.Broker, roots: []string{r.s.store.leases["main"].RootID}, ready: make(chan struct{}), next: make(chan struct{}), row: make(chan []any), stop: make(chan struct{}), done: make(chan struct{})}
+	dml := isDMLToken(toks[0])
+	cur := &Cursor{
+		owner: r, broker: r.s.store.in.Broker, RowCount: -1, isDML: dml,
+		roots: []string{r.s.store.leases["main"].RootID},
+		ready: make(chan struct{}), next: make(chan struct{}), row: make(chan []any), stop: make(chan struct{}), done: make(chan struct{}),
+	}
 	r.active = cur
 	go func() {
 		defer close(cur.done)
@@ -253,6 +236,11 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 		defer func() { s.reader = nil; s.params = Parameters{}; s.bindings = nil; s.arguments = nil }()
 		if err := s.statement(r.ctx, text, toks); err != nil {
 			cur.err = &diagnostic{err}
+			return
+		}
+		cur.LastRowID = s.rowID
+		if cur.isDML {
+			cur.RowCount = s.changes
 		}
 	}()
 	select {
@@ -273,6 +261,32 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 	}
 }
 
+func (c *Cursor) scanNext(ctx context.Context, rows *sql.Rows, deps proof, ncols int) ([]any, bool, error) {
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return nil, false, err
+		}
+		return nil, false, nil
+	}
+	s := c.owner.s
+	if s.delivered >= maxRows {
+		return nil, false, fail(BudgetExceeded, "row limit")
+	}
+	values := make([]any, ncols)
+	args := make([]any, ncols)
+	for i := range args {
+		args[i] = &values[i]
+	}
+	if err := rows.Scan(args...); err != nil {
+		return nil, false, err
+	}
+	if err := s.store.authorize(ctx, deps); err != nil {
+		return nil, false, err
+	}
+	s.delivered++
+	return values, true, nil
+}
+
 func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error {
 	cols, err := rows.Columns()
 	if err != nil {
@@ -283,6 +297,20 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 	}
 	c.Columns = cols
 	c.roots = deps.roots(c.owner.s.store.leases["main"].RootID)
+	// Step the first row during Execute, matching CPython sqlite3 so
+	// DML with RETURNING executes even if the cursor is never read.
+	pending, ok, err := c.scanNext(ctx, rows, deps, len(cols))
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return c.Guard(func() error { return nil })
+	}
+	c.HasRows = true
+	c.LastRowID = c.owner.s.rowID
+	if c.isDML {
+		c.RowCount = 0
+	}
 	close(c.ready)
 	for {
 		select {
@@ -293,28 +321,18 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 			return nil
 		case <-c.next:
 		}
-		if !rows.Next() {
-			if err := rows.Err(); err != nil {
+		var values []any
+		if pending != nil {
+			values, pending = pending, nil
+		} else {
+			values, ok, err = c.scanNext(ctx, rows, deps, len(cols))
+			if err != nil {
 				return err
 			}
-			return c.Guard(func() error { return nil })
+			if !ok {
+				return c.Guard(func() error { return nil })
+			}
 		}
-		s := c.owner.s
-		if s.delivered >= maxRows {
-			return fail(BudgetExceeded, "row limit")
-		}
-		values := make([]any, len(cols))
-		args := make([]any, len(cols))
-		for i := range args {
-			args[i] = &values[i]
-		}
-		if err := rows.Scan(args...); err != nil {
-			return err
-		}
-		if err := s.store.authorize(ctx, deps); err != nil {
-			return err
-		}
-		s.delivered++
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

@@ -1,0 +1,461 @@
+package portablepython_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func (s stagedDatabase) runWithContext(t *testing.T, ctx context.Context, code string) *portablepython.ToolResponse {
+	t.Helper()
+	svc := newRealPortablePythonService(t)
+	if !svc.WorkspaceAvailable() {
+		t.Fatal("missing verified importer")
+	}
+	name := s.databases.Order[0]
+	resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
+		RawArgs:  map[string]any{"code": "import os, sqlite3\nPATH = os.environ['db'] + '/" + name + "'\n" + code},
+		ReadOnly: true, CallID: "staged-surface", Actor: "coordinator", View: "primary", Surface: "agent",
+		Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir()}},
+		Databases: func(context.Context, string) (portablepython.Databases, error) {
+			return s.databases, nil
+		},
+	})
+	testutil.FailErr(t, "execute", err)
+	return resp
+}
+
+// Exit with an open transaction never commits: nothing publishes and the
+// settlement reports the discarded statements. Control: committing before
+// exit stages the row instead of discarding it.
+func TestGuestSurfaceExitWithOpenTransaction(t *testing.T) {
+	seed := "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'a')"
+	s := newStagedDatabase(t, true, seed)
+	before := imageDigest(t, s.committed)
+
+	resp := s.run(t, `
+db = sqlite3.connect(PATH)
+db.execute("INSERT INTO notes VALUES(2, 'uncommitted')")
+assert db.in_transaction is True
+assert db.execute("SELECT count(*) FROM notes").fetchone() == (2,)
+`)
+	if resp.ExitCode != 0 || !resp.CleanCompletion {
+		t.Fatalf("open tx exit: exit=%d clean=%t stderr=%q stop=%+v", resp.ExitCode, resp.CleanCompletion, resp.Stderr, resp.Stop)
+	}
+	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseDiscarded || resp.Databases.Roots != 0 || resp.Databases.DiscardedStatements != 1 {
+		t.Fatalf("open tx settlement = %+v, want outcome=discarded roots=0 discarded_statements=1", resp.Databases)
+	}
+	if imageDigest(t, s.committed) != before {
+		t.Fatal("open transaction exit modified committed image")
+	}
+	if left, err := os.ReadDir(filepath.Join(s.private, "staged")); err != nil || len(left) != 0 {
+		t.Fatalf("staged images remain: %v %v", left, err)
+	}
+
+	// Control: committing before exit stages the row and discards nothing.
+	ctrl := newStagedDatabase(t, true, seed)
+	cresp := ctrl.run(t, `
+db = sqlite3.connect(PATH)
+db.execute("INSERT INTO notes VALUES(2, 'committed')")
+db.commit()
+`)
+	if cresp.ExitCode != 0 || cresp.CleanCompletion {
+		t.Fatalf("commit control: exit=%d clean=%t stderr=%q", cresp.ExitCode, cresp.CleanCompletion, cresp.Stderr)
+	}
+	if cresp.Databases == nil || cresp.Databases.Outcome != portablepython.DatabaseUnpublished || cresp.Databases.Roots != 1 || cresp.Databases.DiscardedStatements != 0 {
+		t.Fatalf("commit control settlement = %+v, want outcome=staged_unpublished roots=1 discarded_statements=0", cresp.Databases)
+	}
+}
+
+// Every transaction surface operation leaves the exact same observables and
+// persisted state on a managed connection as on the shipped CPython oracle.
+func TestGuestSurfaceTransactionOracleParity(t *testing.T) {
+	seed := "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT UNIQUE, qty INTEGER)"
+	s := newStagedDatabase(t, true, seed)
+	before := imageDigest(t, s.committed)
+
+	resp := s.run(t, `
+import tempfile
+
+def run_surface(connect_fn):
+    obs = {}
+
+    # 1. commit, rollback, rowcount, lastrowid, caught exception ignored
+    db = connect_fn()
+    cur = db.cursor()
+    obs["init"] = (cur.rowcount, cur.lastrowid, db.in_transaction, db.isolation_level, db.autocommit)
+
+    cur.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("alpha", 1))
+    obs["ins1"] = (cur.rowcount, cur.lastrowid, db.in_transaction)
+    db.rollback()
+    obs["after_rb"] = (db.in_transaction, db.execute("SELECT count(*) FROM items").fetchone()[0])
+
+    cur = db.cursor()
+    cur.execute("INSERT INTO items(name, qty) VALUES (?, ?), (?, ?)", ("a", 10, "b", 20))
+    obs["ins2"] = (cur.rowcount, cur.lastrowid, db.in_transaction)
+    # Exception caught and ignored mid-transaction leaves earlier writes intact.
+    try:
+        cur.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("a", 99))
+        raise AssertionError("expected IntegrityError")
+    except sqlite3.IntegrityError:
+        obs["caught_tx"] = db.in_transaction
+    cur.execute("UPDATE items SET qty = qty + 1 WHERE name IN (?, ?)", ("a", "b"))
+    obs["upd"] = (cur.rowcount, cur.lastrowid)
+    cur.execute("DELETE FROM items WHERE name = ?", ("b",))
+    obs["del"] = (cur.rowcount, cur.lastrowid)
+    cur.execute("SELECT name, qty FROM items ORDER BY id")
+    obs["sel"] = (cur.rowcount, cur.lastrowid, cur.fetchall())
+    db.commit()
+    obs["after_commit"] = db.in_transaction
+
+    # 2. Context manager: commit on success, rollback on exception, stays open.
+    with db:
+        db.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("ctx_ok", 5))
+    obs["ctx_ok"] = (db.in_transaction, db.execute("SELECT count(*) FROM items WHERE name='ctx_ok'").fetchone()[0])
+    try:
+        with db:
+            db.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("ctx_err", 6))
+            raise ValueError("abort")
+    except ValueError:
+        pass
+    obs["ctx_err"] = (db.in_transaction, db.execute("SELECT count(*) FROM items WHERE name='ctx_err'").fetchone()[0])
+
+    # 3. executemany: normal, empty, named, failing partway, non-DML rejected.
+    ecur = db.cursor()
+    ecur.executemany("INSERT INTO items(name, qty) VALUES (?, ?)", [("m1", 1), ("m2", 2)])
+    obs["emany"] = (ecur.rowcount, ecur.lastrowid, db.in_transaction)
+    ecur.executemany("INSERT INTO items(name, qty) VALUES (:n, :q)", ({"n": "m3", "q": 3},))
+    obs["emany_named"] = (ecur.rowcount, ecur.lastrowid)
+    ecur.executemany("INSERT INTO items(name, qty) VALUES (?, ?)", [])
+    obs["emany_empty"] = (ecur.rowcount, ecur.lastrowid)
+    db.commit()
+    try:
+        ecur.executemany("INSERT INTO items(name, qty) VALUES (?, ?)", [("part1", 1), ("m1", 2), ("part3", 3)])
+        raise AssertionError("expected IntegrityError")
+    except sqlite3.IntegrityError:
+        obs["emany_part_tx"] = db.in_transaction
+    obs["emany_part_in_tx"] = db.execute("SELECT name FROM items WHERE name LIKE 'part%' ORDER BY name").fetchall()
+    db.commit()
+    try:
+        ecur.executemany("SELECT 1", [])
+        raise AssertionError("expected ProgrammingError")
+    except sqlite3.ProgrammingError:
+        obs["emany_select_err"] = True
+
+    # 4. RETURNING with unread cursor and read cursor.
+    rcur = db.execute("INSERT INTO items(name, qty) VALUES (?, ?) RETURNING id, name", ("ret_unread", 7))
+    obs["ret_before"] = (rcur.rowcount, db.in_transaction)
+    rcur.close()
+    db.commit()
+    rcur2 = db.execute("INSERT INTO items(name, qty) VALUES (?, ?) RETURNING name, qty", ("ret_read", 8))
+    rrows = rcur2.fetchall()
+    obs["ret_after"] = (rrows, rcur2.rowcount)
+    db.commit()
+
+    # 5. Abandoned cursor mid-write (partial fetch of 2-row RETURNING).
+    acur = db.execute("INSERT INTO items(name, qty) VALUES ('ab1', 1), ('ab2', 2) RETURNING name")
+    obs["abandoned_first"] = acur.fetchone()
+    # Abandon acur without reading second row, then execute another statement.
+    obs["abandoned_seen"] = db.execute("SELECT name FROM items WHERE name LIKE 'ab%' ORDER BY name").fetchall()
+    db.commit()
+
+    # 6. Bound values with semicolons stay single statements.
+    semi = "x; DROP TABLE items; --"
+    db.execute("INSERT INTO items(name, qty) VALUES (?, ?)", (semi, 42))
+    db.executemany("INSERT INTO items(name, qty) VALUES (?, ?)", [(semi + "2", 43)])
+    db.commit()
+
+    # 7. close() with an open transaction rolls back.
+    db.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("uncommitted_close", 0))
+    assert db.in_transaction is True
+    db.close()
+
+    # 8. isolation_level variants and autocommit=True / autocommit=False.
+    db2 = connect_fn(isolation_level="immediate")
+    obs["iso_imm"] = db2.isolation_level
+    db2.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("imm", 1))
+    obs["iso_imm_tx"] = db2.in_transaction
+    db2.isolation_level = None
+    obs["iso_none_after"] = (db2.in_transaction, db2.isolation_level)
+    db2.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("auto_legacy", 2))
+    obs["iso_none_tx"] = db2.in_transaction
+    db2.close()
+
+    db3 = connect_fn(autocommit=True)
+    obs["ac_true_init"] = (db3.autocommit, db3.in_transaction)
+    db3.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("ac_true_row", 3))
+    obs["ac_true_after"] = db3.in_transaction
+    db3.execute("BEGIN")
+    db3.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("ac_true_manual", 4))
+    db3.commit()  # no-op when autocommit=True
+    obs["ac_true_noop_commit"] = db3.in_transaction
+    db3.execute("COMMIT")
+    db3.close()
+
+    db4 = connect_fn(autocommit=False)
+    obs["ac_false_init"] = (db4.autocommit, db4.in_transaction)
+    db4.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("ac_false_commit", 5))
+    db4.commit()
+    obs["ac_false_after_commit"] = db4.in_transaction
+    db4.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("ac_false_rb", 6))
+    db4.rollback()
+    obs["ac_false_after_rb"] = db4.in_transaction
+    db4.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("ac_false_toggle", 7))
+    db4.autocommit = True
+    obs["ac_false_to_true"] = db4.in_transaction
+    db4.close()
+
+    # Reopen and read final durable/staged table state.
+    final = connect_fn()
+    obs["final_rows"] = final.execute("SELECT name, qty FROM items ORDER BY id").fetchall()
+    final.close()
+    return obs
+
+oracle_path = os.path.join(tempfile.gettempdir(), "oracle_surface.db")
+oc = sqlite3.connect(oracle_path)
+oc.execute("CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT UNIQUE, qty INTEGER)")
+oc.commit()
+oc.close()
+
+want = run_surface(lambda **kw: sqlite3.connect(oracle_path, **kw))
+got = run_surface(lambda **kw: sqlite3.connect(PATH, **kw))
+for key in want:
+    assert got[key] == want[key], f"mismatch on {key}: got={got[key]!r} want={want[key]!r}"
+print("oracle_parity_ok")
+`)
+	if resp.ExitCode != 0 || resp.Stdout != "oracle_parity_ok\n" {
+		t.Fatalf("oracle parity failed: exit=%d out=%q err=%q stop=%+v", resp.ExitCode, resp.Stdout, resp.Stderr, resp.Stop)
+	}
+	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseUnpublished || resp.Databases.Roots != 1 {
+		t.Fatalf("databases = %+v, want staged_unpublished roots=1", resp.Databases)
+	}
+	if imageDigest(t, s.committed) != before {
+		t.Fatal("staging modified committed image")
+	}
+}
+
+type cancelAfterCommitStaging struct {
+	shell.Staging
+	leases atomic.Int32
+	cancel context.CancelFunc
+}
+
+func (c *cancelAfterCommitStaging) Lease(ctx context.Context) (*shell.Lease, error) {
+	if c.leases.Add(1) == 2 {
+		c.cancel()
+		return nil, context.Canceled
+	}
+	return c.Staging.Lease(ctx)
+}
+
+type cancelAfterCommitBroker struct {
+	shell.Broker
+	stager shell.Stager
+	cancel context.CancelFunc
+}
+
+func (b *cancelAfterCommitBroker) Stage(ctx context.Context, operand string) (shell.Staging, error) {
+	st, err := b.stager.Stage(ctx, operand)
+	if err != nil {
+		return nil, err
+	}
+	return &cancelAfterCommitStaging{Staging: st, cancel: b.cancel}, nil
+}
+
+// A program that commits to the staged namespace and is then canceled before
+// settlement reports its commits as staged and discarded (not published).
+func TestGuestSurfaceCancelAfterCommitReportsDiscarded(t *testing.T) {
+	seed := "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT)"
+	s := newStagedDatabase(t, true, seed)
+	before := imageDigest(t, s.committed)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stager, ok := s.databases.Broker.(shell.Stager)
+	if !ok {
+		t.Fatal("broker does not implement shell.Stager")
+	}
+	s.databases.Broker = &cancelAfterCommitBroker{Broker: s.databases.Broker, stager: stager, cancel: cancel}
+
+	resp := s.runWithContext(t, ctx, `
+db = sqlite3.connect(PATH)
+db.execute("INSERT INTO notes VALUES(1, 'staged')")
+db.commit()
+db.close()
+# Second connect triggers cancellation after commit, before settlement.
+sqlite3.connect(PATH)
+`)
+	if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != pythonruntime.StopCancelled {
+		t.Fatalf("canceled program stop: clean=%t stop=%+v exit=%d stderr=%q", resp.CleanCompletion, resp.Stop, resp.ExitCode, resp.Stderr)
+	}
+	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseDiscarded || resp.Databases.Roots != 1 {
+		t.Fatalf("canceled after commit settlement = %+v, want outcome=discarded roots=1", resp.Databases)
+	}
+	if imageDigest(t, s.committed) != before {
+		t.Fatal("canceled program modified committed image")
+	}
+	if left, err := os.ReadDir(filepath.Join(s.private, "staged")); err != nil || len(left) != 0 {
+		t.Fatalf("staged images remain after cancel: %v %v", left, err)
+	}
+}
+
+// A trap (os._exit or uncaught exception) during an open transaction rolls
+// back the uncommitted statements and publishes nothing.
+func TestGuestSurfaceTrapDuringTransaction(t *testing.T) {
+	seed := "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT)"
+	for _, tc := range []struct {
+		name, suffix string
+	}{
+		{"exception", "raise RuntimeError('trap')"},
+		{"os_exit", "os._exit(3)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newStagedDatabase(t, true, seed)
+			before := imageDigest(t, s.committed)
+			resp := s.run(t, `
+db = sqlite3.connect(PATH)
+db.execute("INSERT INTO notes VALUES(1, 'trapped')")
+`+tc.suffix)
+			if resp.CleanCompletion {
+				t.Fatalf("trapped program reported clean completion")
+			}
+			if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseDiscarded || resp.Databases.Roots != 0 || resp.Databases.DiscardedStatements != 1 {
+				t.Fatalf("trap settlement = %+v, want outcome=discarded roots=0 discarded_statements=1", resp.Databases)
+			}
+			if imageDigest(t, s.committed) != before {
+				t.Fatal("trapped program modified committed image")
+			}
+		})
+	}
+}
+
+// pandas.DataFrame.to_sql and read_sql_query work end-to-end on the shipped
+// guest, including keyless tables recorded by rowid and reopened reads.
+func TestGuestSurfacePandasToSQLAndReadSQL(t *testing.T) {
+	seed := "CREATE TABLE seed(k INTEGER PRIMARY KEY)"
+	s := newStagedDatabase(t, true, seed)
+	before := imageDigest(t, s.committed)
+
+	resp := s.run(t, `
+import pandas as pd
+
+df = pd.DataFrame({
+    "id": [1, 2, 3],
+    "label": ["alpha", "beta; DROP TABLE metrics", None],
+    "score": [1.5, 2.25, 3.0],
+    "active": [True, False, True],
+})
+db = sqlite3.connect(PATH)
+written = df.to_sql("metrics", db, index=False)
+assert written == 3, f"written={written}"
+more = pd.DataFrame({"id": [4], "label": ["delta"], "score": [4.5], "active": [False]})
+written2 = more.to_sql("metrics", db, index=False, if_exists="append")
+assert written2 == 1, f"written2={written2}"
+
+out = pd.read_sql_query("SELECT id, label, score, active FROM metrics ORDER BY id", db)
+assert list(out["id"]) == [1, 2, 3, 4]
+assert list(out["label"]) == ["alpha", "beta; DROP TABLE metrics", None, "delta"]
+assert list(out["score"]) == [1.5, 2.25, 3.0, 4.5]
+assert list(out["active"]) == [1, 0, 1, 0]
+db.close()
+
+# Reopen on a fresh connection to verify to_sql committed to the staged image.
+reopened = sqlite3.connect(PATH)
+out2 = pd.read_sql_query("SELECT count(*) AS n FROM metrics", reopened)
+assert int(out2["n"].iloc[0]) == 4
+reopened.close()
+print("pandas_ok")
+`)
+	if resp.ExitCode != 0 || resp.Stdout != "pandas_ok\n" {
+		t.Fatalf("pandas to_sql failed: exit=%d out=%q err=%q stop=%+v", resp.ExitCode, resp.Stdout, resp.Stderr, resp.Stop)
+	}
+	if resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseUnpublished || resp.Databases.Roots != 1 {
+		t.Fatalf("pandas settlement = clean=%t databases=%+v", resp.CleanCompletion, resp.Databases)
+	}
+	if imageDigest(t, s.committed) != before {
+		t.Fatal("pandas staging modified committed image")
+	}
+}
+
+// Read-only refusal and quota exhaustion raise typed OperationalError
+// subclasses carrying the host code; PartialResultError is unchanged;
+// multi-statement SQL, dot commands, and invalid raw bridge frames are refused
+// independently of Python.
+func TestGuestSurfaceTypedExceptionsAndBridgeValidation(t *testing.T) {
+	// 1. Read-only refusal carries host_code == "read_only" and is an OperationalError.
+	ro := newStagedDatabase(t, false, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT)")
+	roResp := ro.run(t, `
+import json
+db = sqlite3.connect(PATH)
+for op in (
+    lambda: db.execute("INSERT INTO notes VALUES(1, 'no')"),
+    lambda: db.executemany("INSERT INTO notes VALUES(?, ?)", [(1, "no")]),
+):
+    try:
+        op()
+        raise AssertionError("expected ReadOnlyError")
+    except sqlite3.ReadOnlyError as e:
+        assert isinstance(e, sqlite3.OperationalError)
+        assert isinstance(e, sqlite3.DatabaseError)
+        assert e.host_code == "read_only"
+
+# Single statement and dot command enforcement via both Python and raw bridge.
+for bad_sql in ("SELECT 1; SELECT 2", ".tables", "INSERT INTO notes VALUES(1,'a'); INSERT INTO notes VALUES(2,'b')"):
+    try:
+        db.execute(bad_sql)
+        raise AssertionError(bad_sql)
+    except sqlite3.DatabaseError:
+        pass
+
+# Raw bridge validates write requests independently of Python wrapper.
+for frame in (
+    {"action": "execute", "connection": db._id, "sql": "INSERT INTO notes VALUES(1,'raw')", "begin": True},
+    {"action": "executemany", "connection": db._id, "sql": "INSERT INTO notes VALUES(?,?)", "rows": [{"values": [{"t": "i", "v": "1"}, {"t": "s", "v": "raw"}]}]},
+    {"action": "execute", "connection": db._id, "sql": "SELECT 1; SELECT 2"},
+    {"action": "execute", "connection": db._id, "sql": ".tables"},
+    {"action": "begin", "connection": db._id, "isolation": "BOGUS"},
+):
+    with open("/.pw_workspace/query", "r+b", buffering=0) as ch:
+        ch.write(json.dumps(frame).encode())
+        ch.seek(0)
+        reply = json.loads(ch.read().decode())
+        assert reply.get("error"), f"bridge accepted {frame}: {reply}"
+db.close()
+print("ro_and_bridge_ok")
+`)
+	if roResp.ExitCode != 0 || !roResp.CleanCompletion || roResp.Stdout != "ro_and_bridge_ok\n" {
+		t.Fatalf("ro/bridge failed: exit=%d clean=%t out=%q err=%q stop=%+v", roResp.ExitCode, roResp.CleanCompletion, roResp.Stdout, roResp.Stderr, roResp.Stop)
+	}
+
+	// 2. Quota exhaustion raises QuotaExceededError (OperationalError subclass) with host_code == "budget_exceeded".
+	q := newStagedDatabase(t, true, "CREATE TABLE blobs(id INTEGER PRIMARY KEY, payload BLOB)")
+	qResp := q.run(t, `
+db = sqlite3.connect(PATH)
+db.execute("INSERT INTO blobs VALUES(1, x'01')")
+db.commit()
+hit = False
+try:
+    db.execute("INSERT INTO blobs VALUES(2, zeroblob(100000000))")
+except sqlite3.QuotaExceededError as e:
+    assert isinstance(e, sqlite3.OperationalError)
+    assert isinstance(e, sqlite3.DatabaseError)
+    assert e.host_code == "budget_exceeded"
+    hit = True
+assert hit, "expected QuotaExceededError"
+db.rollback()
+assert db.execute("SELECT count(*) FROM blobs").fetchone() == (1,)
+db.close()
+print("quota_ok")
+`)
+	if qResp.ExitCode != 0 || qResp.Stdout != "quota_ok\n" {
+		t.Fatalf("quota test failed: exit=%d out=%q err=%q stop=%+v", qResp.ExitCode, qResp.Stdout, qResp.Stderr, qResp.Stop)
+	}
+}

@@ -201,7 +201,7 @@ with sqlite3.connect("$db/src.db") as db:
     c = db.execute("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x < 65) SELECT x FROM n")
     assert c.fetchmany(33) + c.fetchall() == [(i,) for i in range(1,66)]
 `)
-	if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Workspace.Refused != 13 || resp.Workspace.Rows != 70 || resp.Workspace.Statements != 11 {
+	if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Workspace.Refused != 13 || resp.Workspace.Rows != 70 || resp.Workspace.Statements != 12 {
 		t.Fatalf("exit=%d stop=%+v stderr=%q usage=%+v", resp.ExitCode, resp.Stop, resp.Stderr, resp.Workspace)
 	}
 }
@@ -359,6 +359,7 @@ for path in ("$db/src.db", "@db/src.db", os.path.join(os.environ["db"], "src.db"
         assert row.keys()==["A","a","extra"] and row["a"]==row[0]=="main"
         assert tuple(row)==("main","parse","a;b") and row["EXTRA"]==row[-1]
         assert cursor.fetchone() is None
+    db.close()
 os.environ["db"]="@db_2"
 for path in ("$db", "@db/../src.db", "@db/src.db-wal", "@db/hidden.db", "file:%40db/src.db", Path(os.environ["db"])/"src.db"):
     try:

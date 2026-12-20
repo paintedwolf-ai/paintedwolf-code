@@ -109,6 +109,12 @@ func Kind(err error) ErrorKind {
 	return Execution
 }
 
+// IsConstraint reports whether err is a SQLite constraint violation.
+func IsConstraint(err error) bool {
+	var e *sqlite.Error
+	return errors.As(err, &e) && e.Code()&255 == lib.SQLITE_CONSTRAINT
+}
+
 func prepareError(tokens []string, err error) error {
 	var denied *admit.Refusal
 	if errors.As(err, &denied) {

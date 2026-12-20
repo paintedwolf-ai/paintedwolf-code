@@ -37,10 +37,13 @@ const (
 )
 
 // DatabaseSettlement reports staged database changes that were not
-// published. Roots counts the roots with a non-empty change.
+// published, or uncommitted write statements discarded when a connection
+// closed with an open transaction. Roots counts roots with committed staged
+// changes; DiscardedStatements counts uncommitted write statements rolled back.
 type DatabaseSettlement struct {
-	Outcome DatabaseOutcome `json:"outcome"`
-	Roots   int             `json:"roots"`
+	Outcome             DatabaseOutcome `json:"outcome"`
+	Roots               int             `json:"roots"`
+	DiscardedStatements int             `json:"discarded_statements,omitempty"`
 }
 
 // ErrDatabaseUnpublished keeps a clean program with staged database changes

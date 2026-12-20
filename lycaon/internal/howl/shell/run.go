@@ -175,8 +175,11 @@ func (s *session) write(ctx context.Context, p *admit.Plan, deps proof) (err err
 	if err := s.execute(ctx, p, deps); err != nil {
 		return err
 	}
-	if p.Persistent() && !p.DDL && p.Intent == "" {
-		s.store.tx.affected += s.changes
+	if p.Persistent() && p.Intent == "" {
+		s.store.tx.writes++
+		if !p.DDL {
+			s.store.tx.affected += s.changes
+		}
 	}
 	if p.Intent != "" {
 		if err := s.stageIntent(ctx, p.Intent, deps); err != nil {
