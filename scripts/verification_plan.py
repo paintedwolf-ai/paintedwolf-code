@@ -524,8 +524,8 @@ def validate_selection(names, arguments):
                              "No verification was queued")
 
 
-def expand(names, cli=()):
-    data = catalog()
+def expand(names, cli=(), data=None):
+    data = data if data is not None else catalog()
     stages = []
 
     def visit(name, ancestors):
@@ -677,11 +677,11 @@ def resolve_target_scope(invocations, data=None):
         names.add(target)
         if target in declared:
             if target in data["go"]:
-                stages = expand([target], args)
+                stages = expand([target], args, data=data)
             elif target in data["tasks"] and args and data["selection"].get(target) in SELECTION_GRAMMARS:
-                stages = expand([target], args)
+                stages = expand([target], args, data=data)
             else:
-                stages = expand([target])
+                stages = expand([target], data=data)
         else:
             stages = [{"kind": "task", "name": target}]
         for stage in stages:

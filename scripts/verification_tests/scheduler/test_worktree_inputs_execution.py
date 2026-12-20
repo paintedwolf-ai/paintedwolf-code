@@ -196,9 +196,11 @@ class WorktreeInputResolutionTests(unittest.TestCase):
             _write_executable(archive_src / "libexec" / "git-core" / "git", "#!/bin/sh\necho 'git version 2.56.1'\n")
             _write_executable(archive_src / "libexec" / "git-core" / "git-lfs", "#!/bin/sh\necho 'git-lfs/3.8.1'\n")
             _write_executable(archive_src / "libexec" / "git-core" / "git-remote-http", "#!/bin/sh\nexit 0\n")
+            _write_executable(archive_src / "bin" / "git", "#!/bin/sh\necho 'git version 2.56.1'\n")
             archive = root / "fixture.tar.gz"
             with tarfile.open(archive, "w:gz") as tar:
                 tar.add(archive_src / "libexec", arcname="libexec")
+                tar.add(archive_src / "bin", arcname="bin")
             archive_sha = hashlib.sha256(archive.read_bytes()).hexdigest()
 
             pin = root / "pin.yaml"
@@ -270,7 +272,7 @@ class WorktreeInputAdmissionTests(BatchFixture):
                  "commit", "-qm", "Declare fixture worktree inputs")
 
     def _queue_entries(self):
-        return [p.name for p in self.queue.root.iterdir() if p.name != "queue.lock"]
+        return [p.name for p in self.queue.root.iterdir() if p.name not in {"queue.lock", "paused.json"}]
 
     def test_direct_grouped_and_background_refuse_missing_inputs_without_ticket_or_child(self):
         for prefix in ((), ("--background",)):
@@ -294,6 +296,7 @@ class WorktreeInputAdmissionTests(BatchFixture):
             self.assertFalse(self.calls.exists())
 
     def test_unrelated_scopes_pass_on_empty_worktree(self):
+        self.queue.resume()
         self.collect(self.start("build"), code=0)
         self.collect(self.start("lint"), code=0)
         records = [json.loads(line) for line in self.calls.read_text().splitlines()]
@@ -301,28 +304,16 @@ class WorktreeInputAdmissionTests(BatchFixture):
         self.assertTrue(any(r.get("name") == "lint" for r in records))
 
     def test_deletion_after_admission_fails_in_snapshot_without_child_execution(self):
-        self.addCleanup(self.release.touch)
         base = _stage_usable_gitengine(self.repo)
-        self.hold.touch()
-        blocker = self.start("build")
-        deadline = time.time() + 10
-        while not self.calls.exists() and time.time() < deadline:
-            time.sleep(0.05)
-        self.assertTrue(self.calls.exists(), "blocker never started")
-
+        # Queue is paused by BatchFixture.setUp; submit while gitengine is usable, then delete before resume.
         queued = self.start("test:digest", "--", "./good")
-        deadline = time.time() + 10
-        while len(list(self.queue.root.glob("*.lease"))) < 2 and time.time() < deadline:
-            time.sleep(0.05)
-        self.assertGreaterEqual(len(list(self.queue.root.glob("*.lease"))), 2)
-
+        self.queued(1)
         shutil.rmtree(base)
-        self.release.touch()
+        self.queue.resume()
 
-        self.collect(blocker, code=0)
         queued_output = self.collect(queued, code=2)
         self.assertIn(GITENGINE_REPAIR, queued_output)
-        records = [json.loads(line) for line in self.calls.read_text().splitlines()]
+        records = self.records()
         self.assertFalse(any("packages" in r for r in records), f"unexpected digest child calls: {records}")
 
     def test_reused_snapshot_catches_deletion_from_original_checkout_even_with_stale_copies(self):
