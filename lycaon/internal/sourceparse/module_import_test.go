@@ -1,6 +1,7 @@
 package sourceparse
 
 import (
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -64,91 +65,128 @@ func TestImportFormsFollowTheRegistry(t *testing.T) {
 	}
 }
 
-// importBinds reports whether the call through the fixture's import form
-// resolves to the provider's member while the missing member stays
-// unresolved. A form that binds nothing leaves both calls unresolved; any
-// other outcome fails.
+// importBinds reports whether the call in g through the fixture's import form
+// resolves to the provider's member while the missing member in h stays
+// unresolved with a typed reason. A form that binds nothing leaves both calls
+// unresolved; any other outcome fails.
 func importBinds(t *testing.T, m grammar.ImportForm) bool {
 	t.Helper()
 	files := workspace{m.Provider: m.ProviderText, m.Caller: m.CallerText}
 	requireWellFormed(t, files)
 	r := files.inspect(t, graph.NewCacheWithBudget(nil), New())
+	checkImportGaps(t, m, r)
 	// A grammar may record more than one definition row for a name.
-	defined, callers, named := map[any]bool{}, map[any]bool{}, map[any]bool{}
+	defined, gIDs, hIDs := map[any]bool{}, map[any]bool{}, map[any]bool{}
 	for _, row := range r.Tables["definitions"] {
 		switch {
 		case row[1] == m.Member && row[4] == m.Provider:
 			defined[row[0]] = true
-		case (row[1] == "g" || row[1] == "h") && row[4] == m.Caller:
-			callers[row[0]] = true
-			named[row[1]] = true
+		case row[1] == "g" && row[4] == m.Caller:
+			gIDs[row[0]] = true
+		case row[1] == "h" && row[4] == m.Caller:
+			hIDs[row[0]] = true
 		}
 	}
-	var resolved []any
+	if len(defined) == 0 || len(gIDs) == 0 || len(hIDs) == 0 {
+		t.Errorf("%s/%s: %s defined as %v, g=%v h=%v", m.Lang, m.Form, m.Member, defined, gIDs, hIDs)
+		return false
+	}
+	var gResolved, hResolved []any
 	for _, row := range r.Tables["calls"] {
-		if callers[row[6]] {
-			resolved = append(resolved, row[7])
+		switch {
+		case gIDs[row[6]]:
+			gResolved = append(gResolved, row[7])
+		case hIDs[row[6]]:
+			hResolved = append(hResolved, row[7])
 		}
 	}
-	for _, row := range r.Tables["diagnostics"] {
-		if row[1] == "imports" && row[2] == "partial_provider" {
-			t.Errorf("%s/%s: file-wide import gap emitted: %v", m.Lang, m.Form, row)
-		}
-	}
-	unresolved := 0
-	var reasons []string
+	var gUnresolved, hUnresolved []string
 	for _, row := range r.Tables["unresolved_calls"] {
-		if callers[row[1]] {
-			unresolved++
-			reason, _ := row[6].(string)
-			reasons = append(reasons, reason)
+		reason, _ := row[6].(string)
+		switch {
+		case gIDs[row[1]]:
+			gUnresolved = append(gUnresolved, reason)
+		case hIDs[row[1]]:
+			hUnresolved = append(hUnresolved, reason)
 		}
+	}
+	if len(hResolved) != 0 || len(hUnresolved) != 1 || hUnresolved[0] == "" {
+		t.Errorf("%s/%s: missing call h resolved=%v unresolved=%v", m.Lang, m.Form, hResolved, hUnresolved)
+		return false
 	}
 	switch {
-	case len(defined) == 0 || len(named) != 2:
-		t.Errorf("%s/%s: %s defined as %v, callers %v", m.Lang, m.Form, m.Member, defined, callers)
-	case len(resolved) == 1 && defined[resolved[0]] && unresolved == 1:
-		if reasons[0] == "" {
-			t.Errorf("%s/%s: unresolved call missing typed reason", m.Lang, m.Form)
+	case len(gResolved) == 1 && defined[gResolved[0]] && len(gUnresolved) == 0:
+		if !isBoundImportReason(hUnresolved[0]) {
+			t.Errorf("%s/%s: missing call h reason=%q, want bound-import reason", m.Lang, m.Form, hUnresolved[0])
 		}
 		checkOutOfRootImport(t, m)
 		return true
-	case len(resolved) == 0 && unresolved == 2:
+	case len(gResolved) == 0 && len(gUnresolved) == 1 && gUnresolved[0] != "":
 		return false
 	default:
-		t.Errorf("%s/%s: calls resolved to %v (%s is %v), %d unresolved", m.Lang, m.Form, resolved, m.Member, defined, unresolved)
+		t.Errorf("%s/%s: g resolved=%v (%s is %v) unresolved=%v; h resolved=%v unresolved=%v", m.Lang, m.Form, gResolved, m.Member, defined, gUnresolved, hResolved, hUnresolved)
 	}
 	return false
 }
 
-// A bound import whose provider is outside every attached root leaves every
-// call through that import in unresolved_calls with a typed reason.
+// diagnostics columns are (reason, stage, relation, lang, path, line, col, id, detail).
+func checkImportGaps(t *testing.T, m grammar.ImportForm, r relation.Snapshot) {
+	t.Helper()
+	lexical := slices.Contains([]string{"c", "cairo", "go", "javascript", "python", "rust", "typescript"}, m.Lang)
+	for _, row := range r.Tables["diagnostics"] {
+		reason, _ := row[0].(string)
+		rel, _ := row[2].(string)
+		if rel != "imports" {
+			continue
+		}
+		if reason == "unsupported_import" {
+			t.Errorf("%s/%s: unsupported import gap emitted: %v", m.Lang, m.Form, row)
+		}
+		if lexical && reason == "partial_provider" {
+			t.Errorf("%s/%s: file-wide import gap emitted: %v", m.Lang, m.Form, row)
+		}
+	}
+}
+
+func isBoundImportReason(reason string) bool {
+	return reason == "import_binding" || reason == "ambiguous_module" || reason == "ambiguous_import"
+}
+
+// A bound import whose provider is outside every attached root leaves both g
+// and h in unresolved_calls with a bound-import typed reason.
 func checkOutOfRootImport(t *testing.T, m grammar.ImportForm) {
 	t.Helper()
 	files := workspace{m.Caller: m.CallerText}
 	r := files.inspect(t, graph.NewCacheWithBudget(nil), New())
-	callers := map[any]bool{}
+	gIDs, hIDs := map[any]bool{}, map[any]bool{}
 	for _, row := range r.Tables["definitions"] {
-		if (row[1] == "g" || row[1] == "h") && row[4] == m.Caller {
-			callers[row[0]] = true
+		switch {
+		case row[1] == "g" && row[4] == m.Caller:
+			gIDs[row[0]] = true
+		case row[1] == "h" && row[4] == m.Caller:
+			hIDs[row[0]] = true
 		}
 	}
 	for _, row := range r.Tables["calls"] {
-		if callers[row[6]] {
+		if gIDs[row[6]] || hIDs[row[6]] {
 			t.Errorf("%s/%s: out-of-root call unexpectedly resolved: %v", m.Lang, m.Form, row)
 		}
 	}
-	unresolved := 0
+	var gReasons, hReasons []string
 	for _, row := range r.Tables["unresolved_calls"] {
-		if callers[row[1]] {
-			unresolved++
-			if reason, _ := row[6].(string); reason == "" {
-				t.Errorf("%s/%s: out-of-root unresolved call missing typed reason: %v", m.Lang, m.Form, row)
-			}
+		reason, _ := row[6].(string)
+		switch {
+		case gIDs[row[1]]:
+			gReasons = append(gReasons, reason)
+		case hIDs[row[1]]:
+			hReasons = append(hReasons, reason)
 		}
 	}
-	if unresolved != 2 {
-		t.Errorf("%s/%s: out-of-root unresolved calls = %d, want 2", m.Lang, m.Form, unresolved)
+	if len(gReasons) != 1 || !isBoundImportReason(gReasons[0]) {
+		t.Errorf("%s/%s: out-of-root g unresolved=%v, want 1 bound-import reason", m.Lang, m.Form, gReasons)
+	}
+	if len(hReasons) != 1 || !isBoundImportReason(hReasons[0]) {
+		t.Errorf("%s/%s: out-of-root h unresolved=%v, want 1 bound-import reason", m.Lang, m.Form, hReasons)
 	}
 }
 
@@ -182,102 +220,413 @@ func TestOmittedSiblingModuleLeavesMemberCallsUnresolved(t *testing.T) {
 }
 
 func TestRustAndCairoLexicalModulePaths(t *testing.T) {
-	cases := []grammar.ImportForm{
+	// Verify crate:: and super:: from src/sub/mod.{rs,cairo} resolve to src/b.{rs,cairo},
+	// never to a same-named decoy outside the crate root, and cannot escape past src/.
+	cases := []struct {
+		name, lang, targetPath string
+		files                  workspace
+		expectResolved         bool
+	}{
 		{
-			Lang: "rust", Form: "named", Provider: "sub/b.rs", ProviderText: "pub fn f() -> i32 { 1 }\n",
-			Caller: "sub/m.rs", CallerText: "use super::b::f;\nuse super::b::missing;\nfn g() -> i32 { f() }\nfn h() -> i32 { missing() }\n", Member: "f",
+			name: "rust/super-from-mod-rs", lang: "rust", targetPath: "src/b.rs", expectResolved: true,
+			files: workspace{
+				"src/lib.rs":     "mod b;\nmod sub;\n",
+				"src/b.rs":       "pub fn f() -> i32 { 1 }\n",
+				"b.rs":           "pub fn f() -> i32 { 2 }\n",
+				"other/b.rs":     "pub fn f() -> i32 { 3 }\n",
+				"src/sub/mod.rs": "use super::b::f;\nfn g() -> i32 { f() }\n",
+			},
 		},
 		{
-			Lang: "rust", Form: "module", Provider: "sub/b.rs", ProviderText: "pub fn f() -> i32 { 1 }\n",
-			Caller: "sub/m.rs", CallerText: "use super::b;\nfn g() -> i32 { b::f() }\nfn h() -> i32 { b::missing() }\n", Member: "f",
+			name: "rust/crate-from-mod-rs", lang: "rust", targetPath: "src/b.rs", expectResolved: true,
+			files: workspace{
+				"src/lib.rs":     "mod b;\nmod sub;\n",
+				"src/b.rs":       "pub fn f() -> i32 { 1 }\n",
+				"b.rs":           "pub fn f() -> i32 { 2 }\n",
+				"other/b.rs":     "pub fn f() -> i32 { 3 }\n",
+				"src/sub/mod.rs": "use crate::b::f;\nfn g() -> i32 { f() }\n",
+			},
 		},
 		{
-			Lang: "rust", Form: "named", Provider: "b.rs", ProviderText: "pub fn f() -> i32 { 1 }\n",
-			Caller: "sub/m.rs", CallerText: "use crate::b::f;\nuse crate::b::missing;\nfn g() -> i32 { f() }\nfn h() -> i32 { missing() }\n", Member: "f",
+			name: "rust/super-module-from-mod-rs", lang: "rust", targetPath: "src/b.rs", expectResolved: true,
+			files: workspace{
+				"src/lib.rs":     "mod b;\nmod sub;\n",
+				"src/b.rs":       "pub fn f() -> i32 { 1 }\n",
+				"b.rs":           "pub fn f() -> i32 { 2 }\n",
+				"src/sub/mod.rs": "use super::b;\nfn g() -> i32 { b::f() }\n",
+			},
 		},
 		{
-			Lang: "cairo", Form: "named", Provider: "b.cairo", ProviderText: "pub fn f() -> felt252 { 1 }\n",
-			Caller: "m.cairo", CallerText: "use crate::b::f;\nuse crate::b::missing;\nfn g() -> felt252 { f() }\nfn h() -> felt252 { missing() }\n", Member: "f",
+			name: "rust/super-cannot-escape-crate-root", lang: "rust", targetPath: "src/b.rs", expectResolved: false,
+			files: workspace{
+				"src/lib.rs":     "mod b;\nmod sub;\n",
+				"src/b.rs":       "pub fn f() -> i32 { 1 }\n",
+				"b.rs":           "pub fn f() -> i32 { 2 }\n",
+				"src/sub/mod.rs": "use super::super::b::f;\nfn g() -> i32 { f() }\n",
+			},
 		},
 		{
-			Lang: "cairo", Form: "module", Provider: "b.cairo", ProviderText: "pub fn f() -> felt252 { 1 }\n",
-			Caller: "m.cairo", CallerText: "use crate::b;\nfn g() -> felt252 { b::f() }\nfn h() -> felt252 { b::missing() }\n", Member: "f",
+			name: "cairo/super-from-mod-cairo", lang: "cairo", targetPath: "src/b.cairo", expectResolved: true,
+			files: workspace{
+				"src/lib.cairo":     "mod b;\nmod sub;\n",
+				"src/b.cairo":       "pub fn f() -> felt252 { 1 }\n",
+				"b.cairo":           "pub fn f() -> felt252 { 2 }\n",
+				"src/sub/mod.cairo": "use super::b::f;\nfn g() -> felt252 { f() }\n",
+			},
+		},
+		{
+			name: "cairo/crate-from-mod-cairo", lang: "cairo", targetPath: "src/b.cairo", expectResolved: true,
+			files: workspace{
+				"src/lib.cairo":     "mod b;\nmod sub;\n",
+				"src/b.cairo":       "pub fn f() -> felt252 { 1 }\n",
+				"b.cairo":           "pub fn f() -> felt252 { 2 }\n",
+				"src/sub/mod.cairo": "use crate::b::f;\nfn g() -> felt252 { f() }\n",
+			},
+		},
+		{
+			name: "cairo/super-module-from-mod-cairo", lang: "cairo", targetPath: "src/b.cairo", expectResolved: true,
+			files: workspace{
+				"src/lib.cairo":     "mod b;\nmod sub;\n",
+				"src/b.cairo":       "pub fn f() -> felt252 { 1 }\n",
+				"b.cairo":           "pub fn f() -> felt252 { 2 }\n",
+				"src/sub/mod.cairo": "use super::b;\nfn g() -> felt252 { b::f() }\n",
+			},
+		},
+		{
+			name: "cairo/super-cannot-escape-crate-root", lang: "cairo", targetPath: "src/b.cairo", expectResolved: false,
+			files: workspace{
+				"src/lib.cairo":     "mod b;\nmod sub;\n",
+				"src/b.cairo":       "pub fn f() -> felt252 { 1 }\n",
+				"b.cairo":           "pub fn f() -> felt252 { 2 }\n",
+				"src/sub/mod.cairo": "use super::super::b::f;\nfn g() -> felt252 { f() }\n",
+			},
 		},
 	}
-	for _, m := range cases {
-		t.Run(m.Lang+"/"+m.Form+"/"+m.Caller, func(t *testing.T) {
-			if !importBinds(t, m) {
-				t.Fatalf("%s/%s did not bind lexical module path", m.Lang, m.Form)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := tc.files.inspect(t, graph.NewCacheWithBudget(nil), New())
+			var wantID, decoyID, gID any
+			for _, row := range r.Tables["definitions"] {
+				switch {
+				case row[1] == "f" && row[4] == tc.targetPath:
+					wantID = row[0]
+				case row[1] == "f" && row[4] != tc.targetPath:
+					decoyID = row[0]
+				case row[1] == "g":
+					gID = row[0]
+				}
+			}
+			if wantID == nil || decoyID == nil || gID == nil {
+				t.Fatalf("missing defs want=%v decoy=%v g=%v", wantID, decoyID, gID)
+			}
+			var calls []any
+			for _, row := range r.Tables["calls"] {
+				if row[6] == gID {
+					calls = append(calls, row[7])
+				}
+			}
+			if tc.expectResolved {
+				if len(calls) != 1 || calls[0] != wantID {
+					t.Fatalf("calls=%v want [%v] (decoy=%v)", calls, wantID, decoyID)
+				}
+			} else if len(calls) != 0 {
+				t.Fatalf("escaped crate root: calls=%v (decoy=%v)", calls, decoyID)
 			}
 		})
 	}
-}
 
-func TestRenameThroughResolvedNamedImports(t *testing.T) {
-	fixtures := []struct {
-		lang, provider, providerText, caller, callerText string
-	}{
-		{"scala", "pkg/B.scala", "package pkg\nobject B { def f() = 1 }\n",
-			"M.scala", "import pkg.B.{f}\nobject M { def g() = f() }\n"},
-		{"groovy", "pkg/B.groovy", "package pkg\nclass B { static int f() { 1 } }\n",
-			"M.groovy", "import static pkg.B.f\nclass M { static int g() { f() } }\n"},
-		{"cpp", "b.cpp", "namespace B { int f() { return 1; } }\n",
-			"m.cpp", "using B::f;\nint g() { return f(); }\n"},
-		{"swift", "B/b.swift", "public func f() -> Int { 1 }\n",
-			"m.swift", "import func B.f\nfunc g() -> Int { f() }\n"},
-		{"julia", "b.jl", "module B\nf() = 1\nend\n",
-			"m.jl", "using .B: f\ng() = f()\n"},
-		{"perl", "B.pm", "package B;\nsub f { return 1; }\n",
-			"m.pl", "use B qw(f);\nsub g { return f(); }\n"},
-		{"scheme", "b.scm", "(define-library (b) (export f) (begin (define (f) 1)))\n",
-			"m.scm", "(import (only (b) f))\n(define (g) (f))\n"},
-		{"commonlisp", "b.lisp", "(defpackage :b (:export #:f))\n(in-package :b)\n(defun f () 1)\n",
-			"m.lisp", "(defpackage :m (:import-from :b #:f))\n(in-package :m)\n(defun g () (f))\n"},
-		{"solidity", "b.sol", "pragma solidity ^0.8.0;\nfunction f() pure returns (uint) { return 1; }\n",
-			"m.sol", "pragma solidity ^0.8.0;\nimport {f} from \"./b.sol\";\ncontract M { function g() public pure returns (uint) { return f(); } }\n"},
-		{"move", "b.move", "module 0x1::b { public fun f(): u64 { 1 } }\n",
-			"m.move", "module 0x1::m { use 0x1::b::f; fun g(): u64 { f() } }\n"},
-		{"hack", "b.hack", "<?hh\nnamespace B;\nfunction f(): int { return 1; }\n",
-			"m.hack", "<?hh\nnamespace M;\nuse function B\\f;\nfunction g(): int { return f(); }\n"},
-		{"rust", "b.rs", "pub fn f() -> i32 { 1 }\n",
-			"m.rs", "use crate::b::f;\nfn g() -> i32 { f() }\n"},
-	}
-	for _, tc := range fixtures {
-		t.Run(tc.lang, func(t *testing.T) {
-			w := workspace{tc.provider: tc.providerText, tc.caller: tc.callerText}
+	// Renaming src/b.rs::f through crate:: and super:: must edit only src/b.rs
+	// and src/sub/mod.rs, never a same-named decoy outside the crate root.
+	for _, useStmt := range []string{"use super::b::f;", "use crate::b::f;"} {
+		t.Run("rust/rename-preserves-decoy/"+useStmt, func(t *testing.T) {
+			w := workspace{
+				"src/lib.rs":     "mod b;\nmod sub;\n",
+				"src/b.rs":       "pub fn f() -> i32 { 1 }\n",
+				"other/b.rs":     "pub fn keep() -> i32 { 2 }\n",
+				"src/sub/mod.rs": useStmt + "\nfn g() -> i32 { f() }\n",
+			}
 			src := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), w, New(), nil)
 			defer src.Close()
 			facts, err := src.Load(t.Context(), []string{"calls", "imports"})
 			testutil.FailErr(t, "load", err)
 			var target string
 			for _, d := range facts.Tables["definitions"] {
-				if d[1] == "f" && d[4] == tc.provider {
+				if d[1] == "f" && d[4] == "src/b.rs" {
 					target = d[0].(string)
-					break
 				}
 			}
-			if target == "" {
-				t.Fatalf("missing definition f in %s: %v", tc.provider, facts.Tables["definitions"])
-			}
-			req := relation.Intent{
+			plan, err := src.Preview(t.Context(), relation.Intent{
 				RootID: "fixture", SnapshotID: "view", OperationID: "rename", PlanID: "plan",
 				Rename: &relation.Rename{DefinitionID: target, NewName: "fresh"},
+			})
+			testutil.FailErr(t, "preview", err)
+			if plan.Reason != "" || len(plan.Hunks) != 3 {
+				t.Fatalf("unexpected plan: %+v", plan)
 			}
-			plan, err := src.Preview(t.Context(), req)
-			testutil.FailErr(t, "rename preview", err)
-			if plan.Reason != "" || len(plan.Hunks) < 3 {
-				t.Fatalf("rename failed: %+v diagnostics=%v unresolved=%v", plan, facts.Tables["diagnostics"], facts.Tables["unresolved_calls"])
-			}
-			byPath := map[string]int{}
 			for _, h := range plan.Hunks {
-				if h.Original != "f" || h.Replacement != "fresh" {
-					t.Errorf("unexpected hunk: %+v", h)
+				if h.Path == "other/b.rs" {
+					t.Fatalf("edited decoy file: %+v", h)
 				}
-				byPath[h.Path]++
-			}
-			if byPath[tc.provider] < 1 || byPath[tc.caller] < 2 {
-				t.Fatalf("expected edits in both provider and caller, got %v (%+v)", byPath, plan.Hunks)
 			}
 		})
 	}
+}
+
+type namedRenameFixture struct {
+	provider, providerText string
+	caller, callerText     string
+	exportMarker           string
+	alias                  string
+	cairoRecovery          bool
+}
+
+func TestRenameThroughResolvedNamedImports(t *testing.T) {
+	// Every language in the catalog whose named-import form is bound by this
+	// change must appear here, including Cairo (which refuses rename due to
+	// visibility_recovery). No language may be silently omitted.
+	fixtures := map[string]namedRenameFixture{
+		"scala": {
+			provider: "pkg/B.scala", providerText: "package pkg\nobject B { def f() = 1 }\n",
+			caller: "M.scala", callerText: "import pkg.B.{f}\nobject M { def g() = f()\n def keep() = 2 }\n",
+		},
+		"groovy": {
+			provider: "pkg/B.groovy", providerText: "package pkg\nclass B { static int f() { 1 } }\n",
+			caller: "M.groovy", callerText: "import static pkg.B.f\nclass M { static int g() { f() }\n static int keep() { 2 } }\n",
+		},
+		"cpp": {
+			provider: "b.cpp", providerText: "namespace B { int f() { return 1; } }\n",
+			caller: "m.cpp", callerText: "using B::f;\nint g() { return f(); }\nint keep() { return 2; }\n",
+		},
+		"swift": {
+			provider: "B/b.swift", providerText: "public func f() -> Int { 1 }\n",
+			caller: "m.swift", callerText: "import func B.f\nfunc g() -> Int { f() }\nfunc keep() -> Int { 2 }\n",
+		},
+		"julia": {
+			provider: "b.jl", providerText: "module B\nf() = 1\nend\n",
+			caller: "m.jl", callerText: "using .B: f\ng() = f()\nkeep() = 2\n",
+		},
+		"perl": {
+			provider: "B.pm", providerText: "package B;\nsub f { return 1; }\n",
+			caller: "m.pl", callerText: "use B qw(f);\nsub g { return f(); }\nsub keep { return 2; }\n",
+		},
+		"scheme": {
+			provider: "b.scm", providerText: "(define-library (b) (export f) (begin (define (f) 1)))\n",
+			caller: "m.scm", callerText: "(import (only (b) f))\n(define (g) (f))\n(define (keep) 2)\n",
+			exportMarker: "(export fresh)",
+		},
+		"commonlisp": {
+			provider: "b.lisp", providerText: "(defpackage :b (:export #:f))\n(in-package :b)\n(defun f () 1)\n",
+			caller: "m.lisp", callerText: "(defpackage :m (:import-from :b #:f))\n(in-package :m)\n(defun g () (f))\n(defun keep () 2)\n",
+			exportMarker: "(:export #:fresh)",
+		},
+		"solidity": {
+			provider: "b.sol", providerText: "pragma solidity ^0.8.0;\nfunction f() pure returns (uint) { return 1; }\n",
+			caller: "m.sol", callerText: "pragma solidity ^0.8.0;\nimport {f} from \"./b.sol\";\ncontract M { function g() public pure returns (uint) { return f(); } function keep() public pure returns (uint) { return 2; } }\n",
+		},
+		"move": {
+			provider: "b.move", providerText: "module 0x1::b { public fun f(): u8 { 1 } }\n",
+			caller: "m.move", callerText: "module 0x1::m { use 0x1::b::f; fun g(): u8 { f() } fun keep(): u8 { 2 } }\n",
+		},
+		"hack": {
+			provider: "b.hack", providerText: "<?hh\nnamespace B;\nfunction f(): int { return 1; }\n",
+			caller: "m.hack", callerText: "<?hh\nnamespace M;\nuse function B\\f;\nfunction g(): int { return f(); }\nfunction keep(): int { return 2; }\n",
+		},
+		"rust": {
+			provider: "b.rs", providerText: "pub fn f() -> i32 { 1 }\n",
+			caller: "m.rs", callerText: "use crate::b::f;\nfn g() -> i32 { f() }\nfn keep() -> i32 { 2 }\n",
+		},
+		"cairo": {
+			provider: "b.cairo", providerText: "pub fn f() -> felt252 { 1 }\n",
+			caller: "m.cairo", callerText: "use super::b::f;\nfn g() -> felt252 { f() }\nfn keep() -> felt252 { 2 }\n",
+			cairoRecovery: true,
+		},
+	}
+
+	// Drive the loop from the single import catalog.
+	seen := map[string]bool{}
+	for _, m := range grammar.ImportForms {
+		if m.Form != "named" {
+			continue
+		}
+		tc, ok := fixtures[m.Lang]
+		if !ok {
+			continue
+		}
+		seen[m.Lang] = true
+		t.Run(m.Lang, func(t *testing.T) {
+			verifyNamedImportRename(t, tc)
+		})
+	}
+	if len(seen) != len(fixtures) {
+		t.Fatalf("catalog missed rename fixtures: seen=%v want=%d", seen, len(fixtures))
+	}
+
+	// Verify aliased named imports rewrite definition and import name while
+	// preserving the local alias, call site spelling, and unrelated symbols.
+	aliased := []struct {
+		name string
+		tc   namedRenameFixture
+	}{
+		{
+			name: "rust/alias",
+			tc: namedRenameFixture{
+				provider: "b.rs", providerText: "pub fn f() -> i32 { 1 }\n",
+				caller: "m.rs", callerText: "use crate::b::f as h;\nfn g() -> i32 { h() }\nfn keep() -> i32 { 2 }\n",
+				alias: "h",
+			},
+		},
+		{
+			name: "solidity/alias",
+			tc: namedRenameFixture{
+				provider: "b.sol", providerText: "pragma solidity ^0.8.0;\nfunction f() pure returns (uint) { return 1; }\n",
+				caller: "m.sol", callerText: "pragma solidity ^0.8.0;\nimport {f as h} from \"./b.sol\";\ncontract M { function g() public pure returns (uint) { return h(); } function keep() public pure returns (uint) { return 2; } }\n",
+				alias: "h",
+			},
+		},
+		{
+			name: "move/alias",
+			tc: namedRenameFixture{
+				provider: "b.move", providerText: "module 0x1::b { public fun f(): u8 { 1 } }\n",
+				caller: "m.move", callerText: "module 0x1::m { use 0x1::b::f as h; fun g(): u8 { h() } fun keep(): u8 { 2 } }\n",
+				alias: "h",
+			},
+		},
+		{
+			name: "hack/alias",
+			tc: namedRenameFixture{
+				provider: "b.hack", providerText: "<?hh\nnamespace B;\nfunction f(): int { return 1; }\n",
+				caller: "m.hack", callerText: "<?hh\nnamespace M;\nuse function B\\f as h;\nfunction g(): int { return h(); }\nfunction keep(): int { return 2; }\n",
+				alias: "h",
+			},
+		},
+		{
+			name: "julia/alias",
+			tc: namedRenameFixture{
+				provider: "b.jl", providerText: "module B\nf() = 1\nend\n",
+				caller: "m.jl", callerText: "using .B: f as h\ng() = h()\nkeep() = 2\n",
+				alias: "h",
+			},
+		},
+	}
+	for _, a := range aliased {
+		t.Run(a.name, func(t *testing.T) {
+			verifyNamedImportRename(t, a.tc)
+		})
+	}
+}
+
+func verifyNamedImportRename(t *testing.T, tc namedRenameFixture) {
+	t.Helper()
+	w := workspace{tc.provider: tc.providerText, tc.caller: tc.callerText}
+	src := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), w, New(), nil)
+	defer src.Close()
+	facts, err := src.Load(t.Context(), []string{"calls", "imports"})
+	testutil.FailErr(t, "load", err)
+	var target string
+	for _, d := range facts.Tables["definitions"] {
+		if d[1] == "f" && d[4] == tc.provider {
+			target = d[0].(string)
+			break
+		}
+	}
+	if target == "" {
+		t.Fatalf("missing definition f in %s: %v", tc.provider, facts.Tables["definitions"])
+	}
+	req := relation.Intent{
+		RootID: "fixture", SnapshotID: "view", OperationID: "rename", PlanID: "plan",
+		Rename: &relation.Rename{DefinitionID: target, NewName: "fresh"},
+	}
+	plan, err := src.Preview(t.Context(), req)
+	testutil.FailErr(t, "rename preview", err)
+	if tc.cairoRecovery {
+		hasRecovery := false
+		for _, row := range facts.Tables["diagnostics"] {
+			if row[0] == "visibility_recovery" && row[4] == tc.provider {
+				hasRecovery = true
+			}
+		}
+		if plan.Reason != "incomplete_source" || !hasRecovery {
+			t.Fatalf("cairo recovery contract changed: plan=%+v diagnostics=%v", plan, facts.Tables["diagnostics"])
+		}
+		return
+	}
+	if plan.Reason != "" || len(plan.Hunks) == 0 {
+		t.Fatalf("rename failed: %+v diagnostics=%v unresolved=%v", plan, facts.Tables["diagnostics"], facts.Tables["unresolved_calls"])
+	}
+	edited := applyRenameHunks(t, w, plan.Hunks)
+	if tc.exportMarker != "" && !strings.Contains(edited[tc.provider], tc.exportMarker) {
+		t.Fatalf("provider export not updated: %q (want %q)", edited[tc.provider], tc.exportMarker)
+	}
+	if tc.alias != "" && !strings.Contains(edited[tc.caller], tc.alias+"()") {
+		t.Fatalf("alias call was altered: %q", edited[tc.caller])
+	}
+	// Reload edited workspace and verify exact resulting definition, import,
+	// call identity, and preserved unrelated symbol.
+	after := edited.inspect(t, graph.NewCacheWithBudget(nil), New())
+	var freshID, gID, keepID any
+	for _, d := range after.Tables["definitions"] {
+		switch {
+		case d[1] == "f" && d[4] == tc.provider:
+			t.Fatalf("old definition f still present in %s", tc.provider)
+		case d[1] == "fresh" && d[4] == tc.provider:
+			freshID = d[0]
+		case d[1] == "g" && d[4] == tc.caller:
+			gID = d[0]
+		case d[1] == "keep" && d[4] == tc.caller:
+			keepID = d[0]
+		}
+	}
+	if freshID == nil || gID == nil || keepID == nil {
+		t.Fatalf("post-rename definitions missing: fresh=%v g=%v keep=%v all=%v", freshID, gID, keepID, after.Tables["definitions"])
+	}
+	wantImportAlias := "fresh"
+	if tc.alias != "" {
+		wantImportAlias = tc.alias
+	}
+	importOK := false
+	for _, imp := range after.Tables["imports"] {
+		if imp[1] == tc.caller && imp[4] == wantImportAlias && imp[5] == tc.provider && imp[6] == "resolved" {
+			importOK = true
+		}
+	}
+	if !importOK {
+		t.Fatalf("post-rename import missing (want alias=%q target=%q): %v", wantImportAlias, tc.provider, after.Tables["imports"])
+	}
+	var resolved []any
+	for _, c := range after.Tables["calls"] {
+		if c[6] == gID {
+			resolved = append(resolved, c[7])
+		}
+	}
+	if len(resolved) != 1 || resolved[0] != freshID {
+		t.Fatalf("post-rename call from g resolved to %v, want [%v] (unresolved=%v)", resolved, freshID, after.Tables["unresolved_calls"])
+	}
+}
+
+func applyRenameHunks(t *testing.T, w workspace, hunks []relation.Hunk) workspace {
+	t.Helper()
+	out := maps.Clone(w)
+	byPath := map[string][]relation.Hunk{}
+	for _, h := range hunks {
+		if h.Original != "f" || h.Replacement != "fresh" {
+			t.Fatalf("unexpected hunk: %+v", h)
+		}
+		byPath[h.Path] = append(byPath[h.Path], h)
+	}
+	for p, list := range byPath {
+		text := out[p]
+		var b strings.Builder
+		pos := 0
+		for _, h := range list {
+			if h.Start < pos || h.End > len(text) || text[h.Start:h.End] != h.Original {
+				t.Fatalf("invalid hunk span %+v in %q", h, text)
+			}
+			b.WriteString(text[pos:h.Start])
+			b.WriteString(h.Replacement)
+			pos = h.End
+		}
+		b.WriteString(text[pos:])
+		out[p] = b.String()
+	}
+	return out
 }

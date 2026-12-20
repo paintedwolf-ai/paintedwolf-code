@@ -280,13 +280,46 @@ func bindRustCairoUse(d *document, i int) {
 	d.bind(i, full, "", alias)
 }
 
+func rustCrateRoot(d *document) []string {
+	lang := d.unit.file.Lang
+	roots := []string{"lib"}
+	if lang == "rust" {
+		roots = []string{"lib", "main"}
+	}
+	dir := path.Dir(d.unit.file.Path)
+	for cur := dir; ; cur = path.Dir(cur) {
+		prefix := ""
+		if cur != "." {
+			prefix = strings.ReplaceAll(cur, "/", ".") + "."
+		}
+		for _, entry := range roots {
+			if len(d.analysis.modules[moduleKey(lang, prefix+entry)]) > 0 {
+				if cur == "." {
+					return nil
+				}
+				return strings.Split(cur, "/")
+			}
+		}
+		if cur == "." {
+			break
+		}
+	}
+	for cur := dir; cur != "."; cur = path.Dir(cur) {
+		if path.Base(cur) == "src" {
+			return strings.Split(cur, "/")
+		}
+	}
+	return nil
+}
+
 func rustModulePath(d *document, i int, raw string) []string {
 	segs := strings.Split(raw, "::")
 	if len(segs) == 0 {
 		return nil
 	}
+	root := rustCrateRoot(d)
 	if segs[0] == "crate" {
-		return segs[1:]
+		return append(slices.Clone(root), segs[1:]...)
 	}
 	if segs[0] != "super" {
 		return segs
@@ -307,7 +340,7 @@ func rustModulePath(d *document, i int, raw string) []string {
 	}
 	slices.Reverse(mods)
 	cur = append(cur, mods...)
-	if up > len(cur) {
+	if len(cur)-up < len(root) {
 		return nil
 	}
 	return append(slices.Clone(cur[:len(cur)-up]), segs[up:]...)

@@ -170,6 +170,11 @@ func (u *unit) directLeaf(i int) bool {
 		return n.Kind == "unit" && u.raw(i) == "()"
 	case "elixir":
 		return n.Kind == "identifier" && has("defmodule def defp", u.raw(i)) || n.Kind == "alias" || n.Kind == "keyword" && strings.TrimSpace(u.raw(i)) == "do:"
+	case "move":
+		if !has("u8 u16 u32 u64 u128 u256 bool address signer", u.raw(i)) {
+			return false
+		}
+		return n.Kind == "primitive_type" || n.Kind == "identifier" && u.ancestor(i, "apply_type") > 0
 	case "ql":
 		return n.Kind == "predicate" || n.Kind == "compop" && u.raw(i) == "=" || n.Kind == "call_body" && u.raw(i) == "()"
 	}
@@ -241,9 +246,6 @@ func (u *unit) directImportLeaf(i int) bool {
 			}
 		}
 	case "move":
-		if u.nodes[i].Kind == "identifier" && u.raw(i) == "u64" && u.ancestor(i, "apply_type") > 0 {
-			return true
-		}
 		if use := u.ancestor(i, "use_declaration"); use > 0 && u.first[use] > 0 {
 			return has("use_module_member use_module_members", u.nodes[u.first[use]].Kind)
 		}

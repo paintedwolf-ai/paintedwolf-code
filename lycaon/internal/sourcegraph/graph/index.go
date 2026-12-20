@@ -60,6 +60,8 @@ func dotted(f File, p string) string {
 	switch f.Lang {
 	case "python":
 		name = strings.TrimSuffix(name, "/__init__")
+	case "rust", "cairo":
+		name = strings.TrimSuffix(name, "/mod")
 	case "go":
 		name = path.Dir(p)
 		if name == "." {
