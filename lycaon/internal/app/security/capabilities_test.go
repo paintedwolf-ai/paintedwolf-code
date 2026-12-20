@@ -2,6 +2,7 @@ package security
 
 import (
 	"bytes"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -70,7 +71,8 @@ func TestBuildCapabilitiesIsRaceFreeWithConcurrentLogScreening(t *testing.T) {
 	testutil.FailErr(t, "create secret fingerprinter", err)
 	runtime := New(t.Context(), database, nil, nil, nil)
 	runtime.Fingerprinter = fp
-	matcher := secretmatch.New()
+	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	testutil.FailErr(t, "build matcher", err)
 	matcher.SetFingerprinter(fp)
 	runtime.InstallEvidence(t.Context(), matcher, fp)
 	t.Cleanup(runtime.ReleaseRedactors)
@@ -101,13 +103,14 @@ func TestBuildCapabilitiesIsRaceFreeWithConcurrentLogScreening(t *testing.T) {
 		wg.Wait()
 	}()
 	<-started
+	beforePublish := reads.Load()
 	registry, authority := tools.NewDefaultRegistry(), &capabilityAuthority{}
 	testutil.FailErr(t, "bootstrap secret capabilities", runtime.BuildCapabilities(registry, authority))
+	for reads.Load() <= beforePublish {
+		goruntime.Gosched()
+	}
 	stopWorker()
 	wg.Wait()
-	if reads.Load() == 0 {
-		t.Fatal("expected concurrent screening reads during capability bootstrap")
-	}
 	capabilities := runtime.Capabilities()
 	if capabilities == nil {
 		t.Fatal("expected capabilities service to be published")
