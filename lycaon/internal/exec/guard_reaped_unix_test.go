@@ -497,15 +497,15 @@ func TestSweepReapedSessionListingFailureAndReplacementFiltering(t *testing.T) {
 			snapshot:   []osprocess.Incarnation{member},
 			untrack:    func() { untracked = true },
 			ops: guardOps{
-				now:                   func() time.Time { return now },
-				stopPoll:              func(d time.Duration) { now = now.Add(d) },
-				incarnationAlive:      func(inc osprocess.Incarnation) bool { return inc == member },
-				incarnationState:      func(osprocess.Incarnation) osprocess.ProcessState { return osprocess.StateStopped },
+				now:              func() time.Time { return now },
+				stopPoll:         func(d time.Duration) { now = now.Add(d) },
+				incarnationAlive: func(inc osprocess.Incarnation) bool { return inc == member },
+				incarnationState: func(osprocess.Incarnation) osprocess.ProcessState { return osprocess.StateStopped },
 				sessionMembersChecked: func(int) ([]int, osprocess.SessionListingStatus) {
 					return nil, osprocess.SessionListingFailed
 				},
-				incarnationOf:         func(pid int) (osprocess.Incarnation, bool) { return member, pid == member.PID },
-				signalProcess:         func(osprocess.Incarnation, syscall.Signal) error { return nil },
+				incarnationOf: func(pid int) (osprocess.Incarnation, bool) { return member, pid == member.PID },
+				signalProcess: func(osprocess.Incarnation, syscall.Signal) error { return nil },
 			},
 		}
 
