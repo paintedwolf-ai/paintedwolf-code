@@ -298,7 +298,7 @@ func TestCrossDatabaseCoverageAcrossDistinctAliases(t *testing.T) {
 	testutil.FailErr(t, "bind main", m.Bind("main", &recordrelations.Readers{}))
 	testutil.FailErr(t, "bind peer", m.Bind("peer", &recordrelations.Readers{
 		GitCommits: func(context.Context, recordrelations.Request) ([]recordrelations.GitCommitsRow, []recordrelations.Incomplete, error) {
-			return []recordrelations.GitCommitsRow{{SHA: "abc"}}, []recordrelations.Incomplete{{
+			return []recordrelations.GitCommitsRow{{Sha: "abc"}}, []recordrelations.Incomplete{{
 				Reason:  recordrelations.ReasonShallowHistory,
 				Subject: "HEAD",
 				Count:   1,
