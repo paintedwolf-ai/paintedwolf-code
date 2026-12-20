@@ -56,7 +56,7 @@ func (s *workspaceSession) settleAll(
 
 	// Step 1: Revalidate authority, mode, and root visibility.
 	if err := s.runStepHook(ctx, "revalidate"); err != nil {
-		return s.recordRefusal(ctx, overlay, CommitKindMixed, "", "interrupted", nil, err)
+		return s.recordRefusal(ctx, overlay, CommitKindMixed, "interrupted", err)
 	}
 	if err := s.access.Validate(ctx); err != nil {
 		return s.discardAllWithError(ctx, overlay, err)
@@ -64,7 +64,7 @@ func (s *workspaceSession) settleAll(
 
 	// Step 2: Compute staged roots and file overlay mutations.
 	if err := s.runStepHook(ctx, "compute"); err != nil {
-		return s.recordRefusal(ctx, overlay, CommitKindMixed, "", "interrupted", nil, err)
+		return s.recordRefusal(ctx, overlay, CommitKindMixed, "interrupted", err)
 	}
 	changedRoots, err := s.collectChangedRoots()
 	if err != nil {
@@ -87,7 +87,7 @@ func (s *workspaceSession) settleAll(
 
 	// Step 3: Preflight file-overlay conflicts before publishing anything.
 	if err := s.runStepHook(ctx, "preflight"); err != nil {
-		return s.recordRefusal(ctx, overlay, kind, "", "interrupted", nil, err)
+		return s.recordRefusal(ctx, overlay, kind, "interrupted", err)
 	}
 	if overlay != nil && len(mutations) > 0 {
 		if err := overlay.Preflight(ctx); err != nil {
@@ -164,10 +164,10 @@ func (s *workspaceSession) settleFileOnly(
 ) (*DatabaseSettlement, *pythonruntime.SettlementReport, error) {
 	receipts := s.access.SettlementStore
 	if err := s.runStepHook(ctx, "approve"); err != nil {
-		return s.recordRefusal(ctx, overlay, CommitKindFileOnly, "", "interrupted", nil, err)
+		return s.recordRefusal(ctx, overlay, CommitKindFileOnly, "interrupted", err)
 	}
 	if err := s.runStepHook(ctx, "import"); err != nil {
-		return s.recordRefusal(ctx, overlay, CommitKindFileOnly, "", "interrupted", nil, err)
+		return s.recordRefusal(ctx, overlay, CommitKindFileOnly, "interrupted", err)
 	}
 	pending := SettlementDecision{
 		ExecutionID:      execID,
@@ -463,8 +463,7 @@ func (s *workspaceSession) recordRefusal(
 	ctx context.Context,
 	overlay *pythondocuments.OverlayAdapter,
 	kind CommitKind,
-	code, reason string,
-	objects []string,
+	reason string,
 	err error,
 ) (*DatabaseSettlement, *pythonruntime.SettlementReport, error) {
 	var report *pythonruntime.SettlementReport
@@ -475,9 +474,7 @@ func (s *workspaceSession) recordRefusal(
 		ExecutionID: s.access.OperationID,
 		Kind:        kind,
 		Decision:    DatabaseRefused,
-		Code:        code,
 		Reason:      reason,
-		Objects:     objects,
 		FileReport:  report,
 	}
 	_ = s.access.SettlementStore.Save(dec)

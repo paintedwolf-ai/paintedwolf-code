@@ -189,6 +189,7 @@ type Service struct {
 	receiptSink     pythonevidence.ReceiptSink
 	receiptStoreMu  sync.RWMutex
 	receiptStore    pythonevidence.ReceiptStore
+	settlementStore *SettlementReceiptStore
 	inlineBudget    int
 	httpReadTimer   atomic.Pointer[outboundhttp.IdleTimerFactory]
 	defaultTLS      atomic.Pointer[outboundhttp.ClientTLS]
@@ -302,6 +303,14 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		inlineBudget = DefaultInlineBudgetBytes
 	}
 
+	defaultSettlement, err := NewSettlementReceiptStore("")
+	if err != nil {
+		if ownedScratch != "" {
+			_ = os.RemoveAll(ownedScratch)
+		}
+		return nil, fmt.Errorf("initialize settlement receipt store: %w", err)
+	}
+
 	svc := &Service{
 		imageDir:        absImageDir,
 		ownedScratch:    ownedScratch,
@@ -315,6 +324,7 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		streamPort:      cfg.StreamPort,
 		receiptSink:     cfg.ReceiptSink,
 		receiptStore:    cfg.ReceiptStore,
+		settlementStore: defaultSettlement,
 		inlineBudget:    inlineBudget,
 		activePreviews:  make(map[string]*pythonadmission.PreviewListener),
 	}
@@ -452,12 +462,18 @@ type AdmissionOptions struct {
 	DocumentEvidence  pythondocuments.EvidenceSink
 }
 
+// SettlementOptions configures durable settlement receipts and step hooks for
+// one ToolRequest.
+type SettlementOptions struct {
+	Store    *SettlementReceiptStore
+	StepHook func(context.Context, string) error
+}
+
 // ToolRequest configures one invocation of Service.ExecuteTool.
 type ToolRequest struct {
-	Databases          func(context.Context, string) (Databases, error)
-	WorkspaceHelp      func(context.Context, string, string) (string, error)
-	SettlementStore    *SettlementReceiptStore
-	SettlementStepHook func(context.Context, string) error
+	Databases     func(context.Context, string) (Databases, error)
+	WorkspaceHelp func(context.Context, string, string) (string, error)
+	Settlement    SettlementOptions
 	// RawArgs, when non-nil, is validated via pythoncatalog.ValidateDirectToolArgs
 	// and populates Mode, Code, Script, Module, CWD, and Args.
 	RawArgs map[string]any
@@ -640,8 +656,12 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 
 	// Build per-invocation WorkspaceAdapter (PY03 OverlayAdapter).
 	store, rootSpecs := buildDocumentStore(req)
-	if req.SettlementStore != nil && execID != "" {
-		if prior, ok, err := req.SettlementStore.Load(execID); err == nil && ok {
+	settlementStore := req.Settlement.Store
+	if settlementStore == nil {
+		settlementStore = s.settlementStore
+	}
+	if req.Settlement.Store != nil && execID != "" {
+		if prior, ok, err := settlementStore.Load(execID); err == nil && ok {
 			if prior.OverlayPending && store != nil {
 				var dbBroker shell.Broker
 				var dbOperand string
@@ -653,7 +673,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 						dbBudget = access.Budget
 					}
 				}
-				if updated, _ := RetryPendingOverlay(ctx, req.SettlementStore, execID, store, dbBroker, dbOperand, dbBudget); updated != nil {
+				if updated, _ := RetryPendingOverlay(ctx, settlementStore, execID, store, dbBroker, dbOperand, dbBudget); updated != nil {
 					prior = updated
 				}
 			}
@@ -765,10 +785,10 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 				access.OperationID = execID
 			}
 			if access.SettlementStore == nil {
-				access.SettlementStore = req.SettlementStore
+				access.SettlementStore = req.Settlement.Store
 			}
 			if access.StepHook == nil {
-				access.StepHook = req.SettlementStepHook
+				access.StepHook = req.Settlement.StepHook
 			}
 			if session := newWorkspaceSession(execCtx, access, stopLatch, observer); session != nil {
 				workspace = &workspaceDevice{session: session}
@@ -777,12 +797,12 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 				inv.Workspace = workspaceSettlement{inv.Workspace, workspace}
 			}
 		}
-	} else if req.SettlementStore != nil {
+	} else if req.Settlement.Store != nil {
 		fileOnly = &fileOnlySettlement{
 			OverlayAdapter: overlay,
 			execID:         execID,
-			receipts:       req.SettlementStore,
-			stepHook:       req.SettlementStepHook,
+			receipts:       req.Settlement.Store,
+			stepHook:       req.Settlement.StepHook,
 		}
 		inv.Workspace = fileOnly
 	}

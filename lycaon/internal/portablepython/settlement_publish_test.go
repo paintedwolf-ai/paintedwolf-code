@@ -72,7 +72,7 @@ with open("/workspace/out.txt", "w") as f:
 				Surface:         "agent",
 				Store:           memStore,
 				RootSpecs:       []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
-				SettlementStore: receipts,
+				Settlement:      portablepython.SettlementOptions{Store: receipts},
 				Databases: func(context.Context, string) (portablepython.Databases, error) {
 					return s.databases, nil
 				},
@@ -135,7 +135,7 @@ with open("/workspace/out.txt", "w") as f:
 			Surface:         "agent",
 			Store:           memStore,
 			RootSpecs:       []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
-			SettlementStore: receipts,
+			Settlement:      portablepython.SettlementOptions{Store: receipts},
 			Databases: func(context.Context, string) (portablepython.Databases, error) {
 				return s.databases, nil
 			},
@@ -225,7 +225,7 @@ with open("/workspace/doc.txt", "w") as f:
 		Surface:         "agent",
 		Store:           memStore,
 		RootSpecs:       []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
-		SettlementStore: receipts,
+		Settlement:      portablepython.SettlementOptions{Store: receipts},
 		Databases: func(context.Context, string) (portablepython.Databases, error) {
 			return s.databases, nil
 		},
@@ -282,13 +282,15 @@ with open("/workspace/only.txt", "w") as f:
 		Surface:         "agent",
 		Store:           memStore,
 		RootSpecs:       []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
-		SettlementStore: receipts,
-		SettlementStepHook: func(_ context.Context, step string) error {
-			if step == "overlay_publish" {
-				runCount++
-				return errors.New("crash before file-only publish")
-			}
-			return nil
+		Settlement: portablepython.SettlementOptions{
+			Store: receipts,
+			StepHook: func(_ context.Context, step string) error {
+				if step == "overlay_publish" {
+					runCount++
+					return errors.New("crash before file-only publish")
+				}
+				return nil
+			},
 		},
 	})
 	testutil.FailErr(t, "first attempt", err)
@@ -309,7 +311,7 @@ with open("/workspace/only.txt", "w") as f:
 		Surface:         "agent",
 		Store:           memStore,
 		RootSpecs:       []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
-		SettlementStore: receipts,
+		Settlement:      portablepython.SettlementOptions{Store: receipts},
 	})
 	testutil.FailErr(t, "retry", err)
 	if !retryResp.CleanCompletion || retryResp.Databases == nil || retryResp.Databases.Outcome != portablepython.DatabasePublished {
@@ -333,7 +335,7 @@ with open("/workspace/only.txt", "w") as f:
 		Surface:         "agent",
 		Store:           memStore,
 		RootSpecs:       []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
-		SettlementStore: receipts,
+		Settlement:      portablepython.SettlementOptions{Store: receipts},
 	})
 	testutil.FailErr(t, "second retry", err)
 	if !retry2.CleanCompletion {
@@ -416,7 +418,7 @@ with open("/workspace/m.txt", "w") as f:
 		Surface:         "agent",
 		Store:           memStore,
 		RootSpecs:       []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
-		SettlementStore: receipts,
+		Settlement:      portablepython.SettlementOptions{Store: receipts},
 		Databases: func(context.Context, string) (portablepython.Databases, error) {
 			return portablepython.Databases{
 				Namespace:       frame.Namespace(),

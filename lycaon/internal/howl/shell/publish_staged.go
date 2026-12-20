@@ -98,17 +98,20 @@ func PublishStaged(ctx context.Context, req PublishStagedRequest) (Result, Stage
 		if err := callStepHook(ctx, req.BeforeStep, "compute"); err != nil {
 			return err
 		}
-		if err := s.verifyBase(ctx, changes, nil); err != nil {
+		pub := &stagedPublisher{s: s, changes: changes}
+		if err := pub.verifyBase(ctx, nil); err != nil {
 			return err
 		}
 		in, err := inspectStaged(ctx, s.store.c, stagedConn, s.store.policy, changes)
 		if err != nil {
 			return err
 		}
+		pub.in = in
 		summary, err = buildChangeSummary(ctx, s.store.leases["main"].RootID, s.store.generations["main"], in, changes)
 		if err != nil {
 			return err
 		}
+		pub.summary = summary
 
 		if err := callStepHook(ctx, req.BeforeStep, "preflight"); err != nil {
 			return err
@@ -136,9 +139,18 @@ func PublishStaged(ctx context.Context, req PublishStagedRequest) (Result, Stage
 		if err := callStepHook(ctx, req.BeforeStep, "import"); err != nil {
 			return err
 		}
-		return s.importStaged(ctx, in, changes, summary, w, req.OverlayOutbox, req.BeforeStep)
+		return pub.importStaged(ctx, w, req.OverlayOutbox, req.BeforeStep)
 	})
 	return res, summary, err
+}
+
+// stagedPublisher owns the import phase for one staged root against its
+// committed destination connection.
+type stagedPublisher struct {
+	s       *session
+	in      *stagedInspect
+	changes StagedChanges
+	summary StagedChangeSummary
 }
 
 func callStepHook(ctx context.Context, hook func(context.Context, string) error, step string) error {
@@ -172,30 +184,30 @@ func openStagedReadOnly(ctx context.Context, path string) (*sql.DB, *sql.Conn, e
 	return db, c, nil
 }
 
-func (s *session) verifyBase(ctx context.Context, changes StagedChanges, objects []string) error {
-	expectedGen := changes.Generation
+func (p *stagedPublisher) verifyBase(ctx context.Context, objects []string) error {
+	expectedGen := p.changes.Generation
 	if expectedGen < 0 {
 		expectedGen = 0
 	}
-	if s.store.generations["main"] != expectedGen {
+	if p.s.store.generations["main"] != expectedGen {
 		return &ConflictError{
 			Reason:             "stale_generation",
 			Objects:            objects,
 			ExpectedGeneration: expectedGen,
-			CurrentGeneration:  s.store.generations["main"],
+			CurrentGeneration:  p.s.store.generations["main"],
 		}
 	}
-	if changes.Generation >= 0 {
-		currentSchema, err := s.store.agentSchema(ctx)
+	if p.changes.Generation >= 0 {
+		currentSchema, err := p.s.store.agentSchema(ctx)
 		if err != nil {
 			return err
 		}
-		if currentSchema != changes.BaseSchema {
+		if currentSchema != p.changes.BaseSchema {
 			return &ConflictError{
 				Reason:             "schema_changed",
 				Objects:            objects,
 				ExpectedGeneration: expectedGen,
-				CurrentGeneration:  s.store.generations["main"],
+				CurrentGeneration:  p.s.store.generations["main"],
 			}
 		}
 	}
@@ -324,15 +336,13 @@ func buildStagedWrite(summary StagedChangeSummary) Write {
 	}
 }
 
-func (s *session) importStaged(
+func (p *stagedPublisher) importStaged(
 	ctx context.Context,
-	in *stagedInspect,
-	changes StagedChanges,
-	summary StagedChangeSummary,
 	w Write,
 	outbox *OverlayOutboxEntry,
 	beforeStep func(context.Context, string) error,
 ) error {
+	s := p.s
 	if err := s.store.acquireWriter(ctx); err != nil {
 		return err
 	}
@@ -342,18 +352,18 @@ func (s *session) importStaged(
 	if err := s.store.pin(ctx); err != nil {
 		return err
 	}
-	if err := s.verifyBase(ctx, changes, summary.AllObjects()); err != nil {
+	if err := p.verifyBase(ctx, p.summary.AllObjects()); err != nil {
 		return err
 	}
-	if summary.Destructive {
+	if p.summary.Destructive {
 		if err := s.store.checkpoint(ctx, w); err != nil {
 			return err
 		}
 	}
-	if err := s.applyStagedObjects(ctx, in, changes, summary); err != nil {
+	if err := p.applyStagedObjects(ctx); err != nil {
 		return err
 	}
-	if err := s.reconcileStagedProvenance(ctx, in, summary); err != nil {
+	if err := p.reconcileStagedProvenance(ctx); err != nil {
 		return err
 	}
 	var fkInvalid bool
@@ -381,7 +391,8 @@ func (s *session) importStaged(
 	return s.finish(ctx, "COMMIT")
 }
 
-func (s *session) applyStagedObjects(ctx context.Context, in *stagedInspect, changes StagedChanges, summary StagedChangeSummary) error {
+func (p *stagedPublisher) applyStagedObjects(ctx context.Context) error {
+	s, in, changes, summary := p.s, p.in, p.changes, p.summary
 	recreateOrDrop := map[string]bool{}
 	changesetTables := map[string]bool{}
 	var toCreate []tableInfo
@@ -408,7 +419,7 @@ func (s *session) applyStagedObjects(ctx context.Context, in *stagedInspect, cha
 		}
 	}
 
-	if err := s.dropRemovedDependents(ctx, in, recreateOrDrop); err != nil {
+	if err := p.dropRemovedDependents(ctx, recreateOrDrop); err != nil {
 		return err
 	}
 	for _, k := range slices.Sorted(maps.Keys(recreateOrDrop)) {
@@ -434,20 +445,21 @@ func (s *session) applyStagedObjects(ctx context.Context, in *stagedInspect, cha
 		}
 	}
 	for _, ti := range toCreate {
-		if err := s.execAgentDDL(ctx, ti.SQL); err != nil {
+		if err := p.execAgentDDL(ctx, ti.SQL); err != nil {
 			return err
 		}
 		if err := copyValues(ctx, in.staged, s.store.c, ti.Name, ti.Name); err != nil {
 			return err
 		}
 	}
-	if err := s.createStagedDependents(ctx, in, recreateOrDrop); err != nil {
+	if err := p.createStagedDependents(ctx, recreateOrDrop); err != nil {
 		return err
 	}
-	return s.reconcileSequences(ctx, in, changesetTables)
+	return p.reconcileSequences(ctx, changesetTables)
 }
 
-func (s *session) dropRemovedDependents(ctx context.Context, in *stagedInspect, recreateOrDrop map[string]bool) error {
+func (p *stagedPublisher) dropRemovedDependents(ctx context.Context, recreateOrDrop map[string]bool) error {
+	s, in := p.s, p.in
 	for _, kind := range []string{"trigger", "view", "index"} {
 		for _, k := range slices.Sorted(maps.Keys(in.destObjs)) {
 			do := in.destObjs[k]
@@ -467,7 +479,8 @@ func (s *session) dropRemovedDependents(ctx context.Context, in *stagedInspect, 
 	return nil
 }
 
-func (s *session) createStagedDependents(ctx context.Context, in *stagedInspect, recreateOrDrop map[string]bool) error {
+func (p *stagedPublisher) createStagedDependents(ctx context.Context, recreateOrDrop map[string]bool) error {
+	in := p.in
 	for _, kind := range []string{"index", "view", "trigger"} {
 		for _, k := range slices.Sorted(maps.Keys(in.stagedObjs)) {
 			so := in.stagedObjs[k]
@@ -478,7 +491,7 @@ func (s *session) createStagedDependents(ctx context.Context, in *stagedInspect,
 			if inDest && do.SQL == so.SQL && !recreateOrDrop[admit.Fold(so.TblName)] {
 				continue
 			}
-			if err := s.execAgentDDL(ctx, so.SQL); err != nil {
+			if err := p.execAgentDDL(ctx, so.SQL); err != nil {
 				return err
 			}
 		}
@@ -486,7 +499,8 @@ func (s *session) createStagedDependents(ctx context.Context, in *stagedInspect,
 	return nil
 }
 
-func (s *session) execAgentDDL(ctx context.Context, ddl string) error {
+func (p *stagedPublisher) execAgentDDL(ctx context.Context, ddl string) error {
+	s := p.s
 	toks, _, err := sqlconn.Lex(s.store.c, ddl)
 	if err != nil {
 		return err
@@ -505,7 +519,8 @@ func (s *session) execAgentDDL(ctx context.Context, ddl string) error {
 	return errors.Join(step, sqlconn.Authorize(s.store.c, nil))
 }
 
-func (s *session) reconcileSequences(ctx context.Context, in *stagedInspect, changesetTables map[string]bool) error {
+func (p *stagedPublisher) reconcileSequences(ctx context.Context, changesetTables map[string]bool) error {
+	s, in := p.s, p.in
 	if len(in.stagedSeq) == 0 {
 		return nil
 	}
@@ -536,7 +551,8 @@ func (s *session) reconcileSequences(ctx context.Context, in *stagedInspect, cha
 	return nil
 }
 
-func (s *session) reconcileStagedProvenance(ctx context.Context, in *stagedInspect, summary StagedChangeSummary) error {
+func (p *stagedPublisher) reconcileStagedProvenance(ctx context.Context) error {
+	s, in, summary := p.s, p.in, p.summary
 	if _, err := s.store.c.ExecContext(ctx, "DELETE FROM main.howl_objects WHERE name NOT IN (SELECT name FROM main.sqlite_schema)"); err != nil {
 		return err
 	}
