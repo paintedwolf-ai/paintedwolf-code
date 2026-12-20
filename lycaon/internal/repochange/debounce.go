@@ -2,7 +2,6 @@ package repochange
 
 import (
 	"context"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -219,10 +218,7 @@ func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, chang
 	if key == "" {
 		return nil
 	}
-	projectDir := dir
-	if abs, err := filepath.Abs(dir); err == nil {
-		projectDir = filepath.Clean(abs)
-	}
+	projectDir := absClean(dir)
 	if source == "" {
 		source = SourceMutation
 	}

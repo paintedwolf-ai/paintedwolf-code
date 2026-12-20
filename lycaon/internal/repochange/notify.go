@@ -141,10 +141,7 @@ func Notify(ctx context.Context, ev Event) {
 	if key == "" {
 		return
 	}
-	dir := ev.ProjectDir
-	if abs, err := filepath.Abs(dir); err == nil {
-		dir = filepath.Clean(abs)
-	}
+	dir := absClean(ev.ProjectDir)
 	ev.ProjectDir = dir
 	if ev.Kind == WorktreeChanged {
 		ev.Changes = normalizeWorktreeChanges(key, ev.Paths, ev.Changes)

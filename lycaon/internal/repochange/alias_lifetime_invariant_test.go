@@ -1,0 +1,275 @@
+package repochange
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/fsnotify/fsnotify"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func absCleanForTest(t *testing.T, path string) string {
+	t.Helper()
+	abs, err := filepath.Abs(path)
+	testutil.FailErr(t, "abs "+path, err)
+	return filepath.Clean(abs)
+}
+
+func assertWatcherClosed(t *testing.T, desc string, w *worktreeWatcher) {
+	t.Helper()
+	select {
+	case <-w.done:
+	default:
+		t.Fatalf("%s: watcher still open", desc)
+	}
+}
+
+func TestAliasRemovalClosesOriginallyBoundWatcher(t *testing.T) {
+	base := t.TempDir()
+	dirA := filepath.Join(base, "a")
+	link := filepath.Join(base, "link")
+	testutil.FailErr(t, "mkdir a", os.MkdirAll(dirA, 0o755))
+	testutil.FailErr(t, "symlink link->a", os.Symlink(dirA, link))
+
+	reg := newBudgetedRegistry(4096)
+	t.Cleanup(reg.CloseAll)
+
+	reg.Ensure(t.Context(), link)
+	reg.mu.Lock()
+	wA := reg.byDir[rootKey(dirA)]
+	reg.mu.Unlock()
+	if wA == nil {
+		t.Fatal("watcher for target A was not bound through alias")
+	}
+
+	testutil.FailErr(t, "remove alias", os.Remove(link))
+	reg.CloseRoot(link)
+
+	assertWatcherClosed(t, "originally bound watcher closed after alias removal", wA)
+	if reg.Coverage(dirA).Watching || reg.Coverage(link).Watching {
+		t.Fatalf("expected coverage closed after alias removal: A=%+v link=%+v",
+			reg.Coverage(dirA), reg.Coverage(link))
+	}
+	if spent := reg.spentForTest(); spent != 0 {
+		t.Fatalf("descriptor budget leaked after alias removal close: spent=%d, want 0", spent)
+	}
+}
+
+func TestAliasRetargetCloseRetiresOldWatcherAndPreservesNewTarget(t *testing.T) {
+	base := t.TempDir()
+	dirA := filepath.Join(base, "a")
+	dirB := filepath.Join(base, "b")
+	link := filepath.Join(base, "link")
+	testutil.FailErr(t, "mkdir a", os.MkdirAll(dirA, 0o755))
+	testutil.FailErr(t, "mkdir b", os.MkdirAll(dirB, 0o755))
+	testutil.FailErr(t, "symlink link->a", os.Symlink(dirA, link))
+
+	reg := newBudgetedRegistry(4096)
+	t.Cleanup(reg.CloseAll)
+
+	reg.Ensure(t.Context(), link)
+	reg.Ensure(t.Context(), dirB)
+	reg.mu.Lock()
+	wA := reg.byDir[rootKey(dirA)]
+	wB := reg.byDir[rootKey(dirB)]
+	reg.mu.Unlock()
+	if wA == nil || wB == nil || wA == wB {
+		t.Fatalf("expected distinct watchers for A and B: wA=%p wB=%p", wA, wB)
+	}
+
+	testutil.FailErr(t, "remove link->a", os.Remove(link))
+	testutil.FailErr(t, "retarget link->b", os.Symlink(dirB, link))
+
+	reg.CloseRoot(link)
+
+	assertWatcherClosed(t, "old watcher A closed when retargeted alias closed", wA)
+	if reg.Coverage(dirA).Watching {
+		t.Fatal("target A remained watched after closing its retargeted alias")
+	}
+	reg.mu.Lock()
+	survivingB := reg.byDir[rootKey(dirB)]
+	reg.mu.Unlock()
+	if survivingB != wB || !reg.Coverage(dirB).Watching || !reg.Coverage(link).Watching {
+		t.Fatalf("unrelated watcher B was disturbed by closing retargeted alias: surviving=%p want=%p covB=%+v",
+			survivingB, wB, reg.Coverage(dirB))
+	}
+
+	reg.CloseRoot(dirB)
+	assertWatcherClosed(t, "watcher B closed on direct CloseRoot", wB)
+	if spent := reg.spentForTest(); spent != 0 {
+		t.Fatalf("descriptor budget leaked after closing B: spent=%d, want 0", spent)
+	}
+}
+
+func TestAliasRetargetReEnsureClosesOldWatcherAndPreventsCrossDelivery(t *testing.T) {
+	base := t.TempDir()
+	dirA := filepath.Join(base, "a")
+	dirB := filepath.Join(base, "b")
+	link := filepath.Join(base, "link")
+	testutil.FailErr(t, "mkdir a", os.MkdirAll(dirA, 0o755))
+	testutil.FailErr(t, "mkdir b", os.MkdirAll(dirB, 0o755))
+	testutil.FailErr(t, "symlink link->a", os.Symlink(dirA, link))
+
+	reg := newBudgetedRegistry(4096)
+	t.Cleanup(reg.CloseAll)
+
+	reg.Ensure(t.Context(), link)
+	reg.debounce.flush(t.Context())
+	reg.mu.Lock()
+	wA := reg.byDir[rootKey(dirA)]
+	reg.mu.Unlock()
+	if wA == nil {
+		t.Fatal("watcher A not bound")
+	}
+
+	testutil.FailErr(t, "remove link->a", os.Remove(link))
+	testutil.FailErr(t, "retarget link->b", os.Symlink(dirB, link))
+
+	wantLink := absCleanForTest(t, link)
+	wantB := absCleanForTest(t, dirB)
+	epochBBefore := CurrentEpoch(dirB)
+	var mu sync.Mutex
+	var misattributed []Event
+	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+		if ev.Kind != WorktreeChanged || ev.Source != SourceWatcher {
+			return
+		}
+		if ev.ProjectDir == wantLink || ev.ProjectDir == wantB {
+			mu.Lock()
+			misattributed = append(misattributed, ev)
+			mu.Unlock()
+		}
+	}))
+
+	// Deterministically replay an event on the old watcher A after link retargeted to B.
+	wA.handleWatcherEvent(t.Context(), fsnotify.Event{Name: filepath.Join(link, "stale.go"), Op: fsnotify.Write})
+	reg.debounce.flush(t.Context())
+
+	if got := CurrentEpoch(dirB); got != epochBBefore {
+		t.Fatalf("old watcher A event advanced B epoch from %+v to %+v", epochBBefore, got)
+	}
+	mu.Lock()
+	bad := append([]Event(nil), misattributed...)
+	mu.Unlock()
+	if len(bad) != 0 {
+		t.Fatalf("old watcher A event was delivered under retargeted alias/B: %+v", bad)
+	}
+
+	// Re-Ensure on the retargeted alias must retire wA and bind B.
+	reg.Ensure(t.Context(), link)
+	assertWatcherClosed(t, "old watcher A closed when retargeted alias re-ensured", wA)
+	if reg.Coverage(dirA).Watching {
+		t.Fatal("old target A remained watched after retargeted alias re-ensure")
+	}
+	if !reg.Coverage(dirB).Watching || !reg.Coverage(link).Watching {
+		t.Fatalf("retargeted alias did not bind B: covB=%+v covLink=%+v",
+			reg.Coverage(dirB), reg.Coverage(link))
+	}
+
+	reg.CloseRoot(link)
+	if reg.Coverage(dirB).Watching {
+		t.Fatal("closing retargeted alias did not close watcher B")
+	}
+	if spent := reg.spentForTest(); spent != 0 {
+		t.Fatalf("descriptor budget leaked after close: spent=%d, want 0", spent)
+	}
+}
+
+func TestAliasRetargetCloseBeforeReEnsureBindsNewTarget(t *testing.T) {
+	base := t.TempDir()
+	dirA := filepath.Join(base, "a")
+	dirB := filepath.Join(base, "b")
+	link := filepath.Join(base, "link")
+	testutil.FailErr(t, "mkdir a", os.MkdirAll(dirA, 0o755))
+	testutil.FailErr(t, "mkdir b", os.MkdirAll(dirB, 0o755))
+	testutil.FailErr(t, "symlink link->a", os.Symlink(dirA, link))
+
+	reg := newBudgetedRegistry(4096)
+	t.Cleanup(reg.CloseAll)
+
+	reg.Ensure(t.Context(), link)
+	reg.mu.Lock()
+	wA := reg.byDir[rootKey(dirA)]
+	reg.mu.Unlock()
+	if wA == nil {
+		t.Fatal("watcher A not bound")
+	}
+
+	testutil.FailErr(t, "remove link->a", os.Remove(link))
+	testutil.FailErr(t, "retarget link->b", os.Symlink(dirB, link))
+
+	reg.CloseRoot(link)
+	assertWatcherClosed(t, "watcher A closed before re-ensure", wA)
+	if reg.Coverage(dirA).Watching {
+		t.Fatal("target A remained watched after CloseRoot(link)")
+	}
+
+	reg.Ensure(t.Context(), link)
+	if reg.Coverage(dirA).Watching {
+		t.Fatal("target A unexpectedly watched after re-ensure on B")
+	}
+	if !reg.Coverage(dirB).Watching || !reg.Coverage(link).Watching {
+		t.Fatalf("re-ensure did not bind B: covB=%+v covLink=%+v",
+			reg.Coverage(dirB), reg.Coverage(link))
+	}
+
+	reg.CloseRoot(link)
+	if spent := reg.spentForTest(); spent != 0 {
+		t.Fatalf("descriptor budget leaked: spent=%d, want 0", spent)
+	}
+}
+
+func TestAliasRetargetPreservesIndependentPhysicalWatchOnOldTarget(t *testing.T) {
+	base := t.TempDir()
+	dirA := filepath.Join(base, "a")
+	dirB := filepath.Join(base, "b")
+	link := filepath.Join(base, "link")
+	testutil.FailErr(t, "mkdir a", os.MkdirAll(dirA, 0o755))
+	testutil.FailErr(t, "mkdir b", os.MkdirAll(dirB, 0o755))
+	testutil.FailErr(t, "symlink link->a", os.Symlink(dirA, link))
+
+	reg := newBudgetedRegistry(4096)
+	t.Cleanup(reg.CloseAll)
+
+	// Direct physical watch on A, then alias Ensure shares the single watcher.
+	reg.Ensure(t.Context(), dirA)
+	reg.Ensure(t.Context(), link)
+	reg.mu.Lock()
+	wA := reg.byDir[rootKey(dirA)]
+	countBefore := len(reg.byDir)
+	reg.mu.Unlock()
+	if wA == nil || countBefore != 1 {
+		t.Fatalf("expected single shared watcher for A and link->A: wA=%p count=%d", wA, countBefore)
+	}
+
+	// Retarget alias to B and re-Ensure: A keeps its physical watch, B gets its own.
+	testutil.FailErr(t, "remove link->a", os.Remove(link))
+	testutil.FailErr(t, "retarget link->b", os.Symlink(dirB, link))
+	reg.Ensure(t.Context(), link)
+
+	reg.mu.Lock()
+	gotA := reg.byDir[rootKey(dirA)]
+	wB := reg.byDir[rootKey(dirB)]
+	countAfter := len(reg.byDir)
+	reg.mu.Unlock()
+	if gotA != wA || wB == nil || wB == wA || countAfter != 2 {
+		t.Fatalf("expected independent physical watches on A and B: gotA=%p wantA=%p wB=%p count=%d",
+			gotA, wA, wB, countAfter)
+	}
+
+	reg.CloseRoot(link)
+	assertWatcherClosed(t, "watcher B closed via link", wB)
+	if !reg.Coverage(dirA).Watching || reg.Coverage(dirB).Watching {
+		t.Fatalf("closing link should retire B while keeping A live: covA=%+v covB=%+v",
+			reg.Coverage(dirA), reg.Coverage(dirB))
+	}
+
+	reg.CloseRoot(dirA)
+	assertWatcherClosed(t, "watcher A closed via dirA", wA)
+	if spent := reg.spentForTest(); spent != 0 {
+		t.Fatalf("descriptor budget leaked: spent=%d, want 0", spent)
+	}
+}
