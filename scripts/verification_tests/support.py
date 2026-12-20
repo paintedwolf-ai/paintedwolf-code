@@ -41,7 +41,7 @@ class BatchFixture(unittest.TestCase):
             shutil.copy2(SCRIPT.with_name(name), self.scripts / name)
         live = json.loads(SCRIPT.with_name("verification-plan.json").read_text())
         self.catalog = {"resources": {}, "private": [], "capacity": {}, "provisions": {},
-            "not_run": {"tags": {}, "tests": []}, "den_shell": [], "ready_drift": {},
+            "worktree_inputs": {}, "not_run": {"tags": {}, "tests": []}, "den_shell": [], "ready_drift": {},
             "passthrough_arguments": {}, "impact": live["impact"], "scheduling": live["scheduling"],
             "fuzz": {"tags": [], "smoke_seconds": 1, "targets": {"./good": {"FuzzFixture": 1}}},
             "ci": {"fixture": {"targets": ["test:digest"], "minutes": 30}},

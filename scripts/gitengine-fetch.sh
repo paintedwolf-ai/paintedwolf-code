@@ -329,13 +329,16 @@ EXPECTED_SHA_LOWER="$(printf '%s' "${EXPECTED_SHA}" | tr '[:upper:]' '[:lower:]'
 if [[ -f "${DEST}/VERSION" && -f "${DEST}/ARCHIVE_SHA256" ]]; then
   CURRENT="$(tr -d '[:space:]' < "${DEST}/VERSION")"
   CURRENT_SHA="$(tr -d '[:space:]' < "${DEST}/ARCHIVE_SHA256")"
-  if [[ "${CURRENT}" == "${GIT_VERSION}" && "${CURRENT_SHA}" == "${EXPECTED_SHA_LOWER}" && -e "$(git_path "${DEST}")" && -e "$(lfs_path "${DEST}")" ]]; then
-    echo "gitengine:fetch — already at ${GIT_VERSION}; re-applying prune invariants" >&2
-    SIZE_MB="$(finalize_gitengine_tree "${DEST}")"
-    if (( RUN_CHECKS )); then verify_gitengine_versions "${DEST}"; fi
-    codesign_gitengine_machos "${DEST}"
-    echo "gitengine:fetch — staged ${DEST#${ROOT}/} (git ${GIT_VERSION}, ~${SIZE_MB} MB)" >&2
-    exit 0
+  if [[ "${CURRENT}" == "${GIT_VERSION}" && "${CURRENT_SHA}" == "${EXPECTED_SHA_LOWER}" && -x "$(git_path "${DEST}")" && -x "$(lfs_path "${DEST}")" ]]; then
+    if ((! RUN_CHECKS)) || verify_gitengine_versions "${DEST}" >/dev/null 2>&1; then
+      echo "gitengine:fetch — already at ${GIT_VERSION}; re-applying prune invariants" >&2
+      SIZE_MB="$(finalize_gitengine_tree "${DEST}")"
+      if (( RUN_CHECKS )); then verify_gitengine_versions "${DEST}"; fi
+      codesign_gitengine_machos "${DEST}"
+      echo "gitengine:fetch — staged ${DEST#${ROOT}/} (git ${GIT_VERSION}, ~${SIZE_MB} MB)" >&2
+      exit 0
+    fi
+    echo "gitengine:fetch — staged toolchain failed verification; re-staging ${GIT_VERSION}" >&2
   fi
 fi
 
