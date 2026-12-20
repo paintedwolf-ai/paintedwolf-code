@@ -8,7 +8,10 @@ import (
 )
 
 // StreamPolicy selects publication behavior without changing execution bytes.
-type StreamPolicy struct{ ManagedEchoes bool }
+type StreamPolicy struct {
+	ManagedEchoes        bool
+	TrackUncertainSuffix bool
+}
 
 // streamEncodedEchoes masks whole encoded quanta containing known managed bytes.
 func (s *streamScreen) streamEncodedEchoes(ctx context.Context, text string, until int64) error {

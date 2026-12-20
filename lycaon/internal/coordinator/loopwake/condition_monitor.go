@@ -29,7 +29,9 @@ func startConditionMonitor(ctx context.Context, loop *WaitSubscriptions, store *
 }
 
 func hasActiveCondition(conditions []awaitstore.Condition) bool {
-	return hasConditionKind(conditions, WaitTriggerHTTPReady) || hasConditionKind(conditions, WaitTriggerPortReady)
+	return hasConditionKind(conditions, WaitTriggerHTTPReady) ||
+		hasConditionKind(conditions, WaitTriggerPortReady) ||
+		hasConditionKind(conditions, WaitTriggerOutputIdle)
 }
 
 func hasConditionKind(conditions []awaitstore.Condition, kind WaitTrigger) bool {
@@ -50,6 +52,8 @@ func monitorConditions(ctx context.Context, loop *WaitSubscriptions, store *awai
 		}
 		if !hasActiveCondition(lease.Conditions) {
 			delay = 30 * time.Second
+		} else if idleDelay, ok := nextOutputIdleDelay(loop, lease); ok && idleDelay < delay {
+			delay = idleDelay
 		}
 		timerFired := make(chan struct{})
 		stopTimer := loop.clock().AfterFunc(delay, func() { close(timerFired) })
@@ -85,6 +89,8 @@ func reconcileWaitConditions(ctx context.Context, loop *WaitSubscriptions, store
 		winner, terminal := conditionOutcome(ctx, lease, condition)
 		if condition.Kind == "process_done" && len(condition.Handles) > 0 {
 			winner, terminal = loop.processConditionOutcome(ctx, lease.SessionID, condition)
+		} else if condition.Kind == string(WaitTriggerOutputIdle) && len(condition.Handles) == 1 {
+			winner, terminal = loop.outputIdleConditionOutcome(lease.SessionID, condition)
 		}
 		if !terminal {
 			continue

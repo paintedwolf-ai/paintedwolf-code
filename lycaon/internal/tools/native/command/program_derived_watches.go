@@ -38,24 +38,23 @@ func handoffBackgroundJobs(ctx context.Context, supervisor *ProgramSupervisor, r
 	}
 	jobs := supervisor.Jobs(e.callTC.Identity.SessionID, e.callTC.Identity.ProjectID)
 	unjoined := jobs.UnjoinedFromCall(e.ctx) //nolint:contextcheck // Identifies the evaluated call's bare-wait set.
-	if len(unjoined) == 0 || registrar == nil {
-		return
-	}
-	handoffs := make([]ProgramBackgroundJob, 0, len(unjoined))
 	for _, handle := range unjoined {
-		h, ok, err := registrar.HandoffCommand(context.WithoutCancel(ctx), e.callTC, handle, 0)
-		if err != nil || !ok {
-			continue
+		outcome.BackgroundJobs = append(outcome.BackgroundJobs, jobHandoff(ctx, supervisor, registrar, e.callTC, handle))
+	}
+}
+
+// Watches are optional. A failed registration must not hide an unjoined job.
+func jobHandoff(ctx context.Context, supervisor *ProgramSupervisor, registrar DerivedWatchRegistrar, tc tools.ToolContext, handle string) ProgramBackgroundJob {
+	job := ProgramBackgroundJob{Handle: handle}
+	if supervisor != nil && supervisor.Background != nil {
+		job.OutputPath, _ = supervisor.Background.OutputPathForHandle(tc.Identity.SessionID, handle)
+	}
+	if registrar != nil {
+		if h, ok, err := registrar.HandoffCommand(context.WithoutCancel(ctx), tc, handle, 0); err == nil && ok {
+			job.WatchHandle = h.WatchHandle
+			job.WaitCondition = &h.WaitCondition
+			job.OutputCursor = h.OutputCursor
 		}
-		wc := h.WaitCondition
-		handoffs = append(handoffs, ProgramBackgroundJob{
-			Handle:        handle,
-			WatchHandle:   h.WatchHandle,
-			WaitCondition: &wc,
-			OutputCursor:  h.OutputCursor,
-		})
 	}
-	if len(handoffs) > 0 {
-		outcome.BackgroundJobs = handoffs
-	}
+	return job
 }
