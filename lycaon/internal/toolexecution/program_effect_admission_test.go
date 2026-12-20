@@ -269,3 +269,70 @@ func TestNativeAdmissionRequiresUnambiguousBeforeEffectProof(t *testing.T) {
 		}
 	}
 }
+
+type faultProgramEffectPolicy struct {
+	effects     toolcontract.CommandEffects
+	freezeErr   error
+	opErrTarget string
+	opErr       error
+}
+
+func (faultProgramEffectPolicy) Evaluate(context.Context, platform.PolicyContext) (*platform.PolicyDecision, error) {
+	return &platform.PolicyDecision{Allowed: true}, nil
+}
+
+func (p faultProgramEffectPolicy) FreezeCommandProfile(ctx context.Context, _ string) (context.Context, toolcontract.CommandEffects, error) {
+	return ctx, p.effects, p.freezeErr
+}
+
+func (p faultProgramEffectPolicy) CommandOperationAllowed(_ context.Context, _, identity, _ string) (bool, error) {
+	if p.opErr != nil && (p.opErrTarget == "" || p.opErrTarget == identity) {
+		return false, p.opErr
+	}
+	return true, nil
+}
+
+func TestProgramTableRedirectPublicationAdmission(t *testing.T) {
+	ctx := t.Context()
+	if _, err := (*Metadata)(nil).ProgramTable(ctx, platform.ToolFilter{}); err == nil {
+		t.Fatal("nil metadata must fail")
+	}
+	if _, err := (&Metadata{}).ProgramTable(ctx, platform.ToolFilter{}); err == nil {
+		t.Fatal("missing effect boundary must fail")
+	}
+	boom := errors.New("boom")
+	if _, err := (&Metadata{policy: faultProgramEffectPolicy{freezeErr: boom}}).ProgramTable(ctx, platform.ToolFilter{}); !errors.Is(err, boom) {
+		t.Fatalf("freeze error = %v, want boom", err)
+	}
+	all := toolcontract.AllCommandEffects()
+	if _, err := (&Metadata{policy: faultProgramEffectPolicy{effects: all}}).ProgramTable(ctx, platform.ToolFilter{SurfaceID: "no_such_surface"}); err == nil {
+		t.Fatal("unknown surface must fail")
+	}
+	if _, err := (&Metadata{policy: faultProgramEffectPolicy{effects: all, opErr: boom}}).ProgramTable(ctx, platform.ToolFilter{}); !errors.Is(err, boom) {
+		t.Fatalf("catalog op error = %v, want boom", err)
+	}
+	if _, err := (&Metadata{policy: faultProgramEffectPolicy{effects: all, opErrTarget: "write", opErr: boom}}).ProgramTable(ctx, platform.ToolFilter{}); !errors.Is(err, boom) {
+		t.Fatalf("write op error = %v, want boom", err)
+	}
+
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "load stock profiles", err)
+	boundary := sandbox.NewBoundary(sandbox.Config{}, profiles)
+	executor := NewExecutor(NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), nil), tools.NewDefaultRegistry(), "implement")
+
+	impl, err := executor.Metadata.ProgramTable(ctx, platform.ToolFilter{ProfileID: "implement"})
+	testutil.FailErr(t, "implement ProgramTable", err)
+	if !impl.RedirectPublication() {
+		t.Fatal("implement profile must admit RedirectPublication")
+	}
+	ro, err := executor.Metadata.ProgramTable(ctx, platform.ToolFilter{ProfileID: "explore_readonly"})
+	testutil.FailErr(t, "explore_readonly ProgramTable", err)
+	if ro.RedirectPublication() {
+		t.Fatal("explore_readonly profile must deny RedirectPublication")
+	}
+	roSurface, err := executor.Metadata.ProgramTable(ctx, platform.ToolFilter{ProfileID: "coordinator", SurfaceID: "implement_routing"})
+	testutil.FailErr(t, "coordinator implement_routing ProgramTable", err)
+	if roSurface.RedirectPublication() {
+		t.Fatal("implement_routing surface must deny RedirectPublication")
+	}
+}
