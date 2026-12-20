@@ -138,7 +138,26 @@ const (
 	sealBusyMaxDelay           = 100 * time.Millisecond
 )
 
-var sealBusyTimeout = 10 * time.Second
+var (
+	sealBusyTimeout              = 10 * time.Second
+	sealBusyNow                  = time.Now
+	sealBusyWait                 = waitSealBusyDelay
+	checkpointRebuildContextHook func(context.Context, string) context.Context
+)
+
+func waitSealBusyDelay(ctx context.Context, delay time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	timer := time.NewTimer(delay)
+	select {
+	case <-ctx.Done():
+		timer.Stop()
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
 
 func isSQLiteBusy(err error) bool {
 	var se *sqlite.Error
@@ -146,7 +165,7 @@ func isSQLiteBusy(err error) bool {
 }
 
 func sealRebuiltStore(ctx context.Context, path string) error {
-	deadline := time.Now().Add(sealBusyTimeout)
+	deadline := sealBusyNow().Add(sealBusyTimeout)
 	delay := sealBusyInitialDelay
 	for {
 		database, err := openCounted(fileDSN(path, rebuildMaintenanceDSNQuery), nil)
@@ -167,17 +186,13 @@ func sealRebuiltStore(ctx context.Context, path string) error {
 		if !isSQLiteBusy(err) {
 			return err
 		}
-		remaining := time.Until(deadline)
+		remaining := deadline.Sub(sealBusyNow())
 		if remaining <= 0 {
 			return err
 		}
 		wait := min(delay, remaining)
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
+		if waitErr := sealBusyWait(ctx, wait); waitErr != nil {
+			return waitErr
 		}
 		delay = min(delay*2, sealBusyMaxDelay)
 	}
@@ -220,6 +235,9 @@ func prepareRebuildPublication(path, replacement string, record *rebuildJournal)
 // Keep the inspected reader open until checkpoint completes, retaining its WAL
 // index instead of recovering the large log again on a fresh connection.
 func checkpointRebuildSource(ctx context.Context, path string) (err error) {
+	if hook := checkpointRebuildContextHook; hook != nil {
+		ctx = hook(ctx, path)
+	}
 	writer, err := openCounted(fileDSN(path, rebuildMaintenanceDSNQuery), nil)
 	if err != nil {
 		return err
