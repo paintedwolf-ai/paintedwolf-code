@@ -86,6 +86,8 @@ type blockingPreviewRegistry struct {
 	mu           sync.Mutex
 	entered      chan struct{}
 	release      chan struct{}
+	unregEntered chan struct{}
+	unregRelease chan struct{}
 	registered   []pythonadmission.PreviewListenerRecord
 	unregistered []string
 	onUnregister func()
@@ -108,9 +110,17 @@ func (r *blockingPreviewRegistry) UnregisterPreviewJob(_ context.Context, jobID 
 	r.mu.Lock()
 	r.unregistered = append(r.unregistered, jobID)
 	onUnreg := r.onUnregister
+	unregEntered := r.unregEntered
+	unregRelease := r.unregRelease
 	r.mu.Unlock()
 	if onUnreg != nil {
 		onUnreg()
+	}
+	if unregEntered != nil {
+		close(unregEntered)
+	}
+	if unregRelease != nil {
+		<-unregRelease
 	}
 	return nil
 }
@@ -463,5 +473,92 @@ func TestServiceClosePreviewRegistrationOverlapLeavesNoLiveListener(t *testing.T
 	if conn, err := net.Dial("tcp", rec.Address); err == nil {
 		_ = conn.Close()
 		t.Fatalf("overlapping preview listener %s remained reachable after Close", rec.Address)
+	}
+}
+
+func TestServiceCloseWaitsForConcurrentStopPreviewJob(t *testing.T) {
+	ctx := t.Context()
+
+	unregEntered := make(chan struct{})
+	unregRelease := make(chan struct{})
+	runtimeCloseEntered := make(chan struct{})
+
+	var svc *Service
+	reg := &blockingPreviewRegistry{
+		unregEntered: unregEntered,
+		unregRelease: unregRelease,
+		onUnregister: func() {
+			// Prove previewMu is not held across PreviewListener.Stop.
+			_ = svc.ActivePreviewJobs()
+		},
+	}
+	rt := &stubRuntime{
+		closeFn: func(_ context.Context) error {
+			close(runtimeCloseEntered)
+			return nil
+		},
+	}
+	var scratchDir string
+	svc, scratchDir = newLifecycleTestService(t, rt, nil, reg)
+
+	resp, err := svc.ExecuteTool(ctx, ToolRequest{
+		Mode:   pythonruntime.ModeModule,
+		Module: "http.server",
+		Args:   []string{"0"},
+		Policy: func(_ context.Context, _ pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
+			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
+		},
+	})
+	testutil.FailErr(t, "start preview listener", err)
+	if resp == nil || resp.PreviewRecord == nil {
+		t.Fatalf("expected PreviewRecord in ToolResponse, got %+v", resp)
+	}
+	jobID := resp.PreviewRecord.JobID
+	boundAddr := resp.PreviewRecord.Address
+
+	stopDone := make(chan struct{})
+	var stopErr error
+	go func() {
+		defer close(stopDone)
+		stopErr = svc.StopPreviewJob(ctx, jobID)
+	}()
+
+	// StopPreviewJob has deleted jobID under previewMu, unlocked, and is inside pl.Stop.
+	testutil.AwaitClosed(t, "StopPreviewJob enters UnregisterPreviewJob", unregEntered)
+
+	closeDone := make(chan struct{})
+	var closeErr error
+	go func() {
+		defer close(closeDone)
+		closeErr = svc.Close(ctx)
+	}()
+
+	testutil.AwaitClosed(t, "Close finishes Runtime.Close and waits on stoppingPreviews", runtimeCloseEntered)
+
+	select {
+	case <-closeDone:
+		t.Fatal("Close returned while concurrent StopPreviewJob was still stopping preview")
+	default:
+	}
+	if _, err := os.Stat(scratchDir); err != nil {
+		t.Fatalf("ownedScratch removed before concurrent StopPreviewJob completed: %v", err)
+	}
+
+	close(unregRelease)
+
+	testutil.AwaitClosed(t, "Close completes after StopPreviewJob finishes", closeDone)
+	testutil.AwaitClosed(t, "StopPreviewJob finishes", stopDone)
+
+	testutil.FailErr(t, "StopPreviewJob", stopErr)
+	testutil.FailErr(t, "svc.Close", closeErr)
+	if _, err := os.Stat(scratchDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ownedScratch still exists after Close: stat err=%v", err)
+	}
+	if active := svc.ActivePreviewJobs(); len(active) != 0 {
+		t.Fatalf("expected 0 active preview jobs after Close, got %+v", active)
+	}
+	if conn, err := net.Dial("tcp", boundAddr); err == nil {
+		_ = conn.Close()
+		t.Fatalf("preview listener %s remained reachable after Close", boundAddr)
 	}
 }

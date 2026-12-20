@@ -190,10 +190,11 @@ type Service struct {
 	inlineBudget    int
 	httpReadTimer   atomic.Pointer[outboundhttp.IdleTimerFactory]
 	defaultTLS      atomic.Pointer[outboundhttp.ClientTLS]
-	previewMu      sync.Mutex
-	previewsClosed bool
-	activePreviews map[string]*pythonadmission.PreviewListener
-	lifecycle      serviceLifecycle
+	previewMu        sync.Mutex
+	previewsClosed   bool
+	activePreviews   map[string]*pythonadmission.PreviewListener
+	stoppingPreviews sync.WaitGroup
+	lifecycle        serviceLifecycle
 }
 
 // NewService discovers, loads, and verifies the Portable Python image, compiles
@@ -409,13 +410,15 @@ func (s *Service) StopPreviewJob(ctx context.Context, jobID string) error {
 	}
 	s.previewMu.Lock()
 	pl, ok := s.activePreviews[jobID]
-	if ok {
+	if ok && pl != nil {
 		delete(s.activePreviews, jobID)
+		s.stoppingPreviews.Add(1)
 	}
 	s.previewMu.Unlock()
 	if !ok || pl == nil {
 		return fmt.Errorf("preview job %q not found", jobID)
 	}
+	defer s.stoppingPreviews.Done()
 	return pl.Stop(ctx)
 }
 

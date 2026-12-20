@@ -10,9 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
-// serviceLifecycle serializes ExecuteTool admission against Service.Close,
-// cancels active invocations before draining, and coordinates concurrent Close
-// callers on one shared completion barrier and error result.
+// serviceLifecycle gates ExecuteTool admission against Service.Close and
+// coordinates concurrent Close callers on one barrier and error result.
 type serviceLifecycle struct {
 	mu          sync.Mutex
 	closing     bool
@@ -85,11 +84,8 @@ func (l *serviceLifecycle) result() error {
 	return l.closeErr
 }
 
-// Close rejects new ExecuteTool admissions, cancels active invocations, stops
-// supervised preview listeners, closes the underlying runtime, drains every
-// admitted invocation through cleanup and finalization, and removes owned
-// scratch state last. Concurrent and repeat callers wait for shutdown to finish
-// and observe the same error.
+// Close stops new admissions, cancels active invocations, drains previews and
+// in-flight calls through finalization, and removes owned scratch last.
 func (s *Service) Close(ctx context.Context) error {
 	if s == nil {
 		return nil
@@ -123,10 +119,7 @@ func (s *Service) Close(ctx context.Context) error {
 	}
 
 	s.lifecycle.waitInFlight()
-
-	for _, pl := range s.closeAndDrainPreviews() {
-		_ = pl.Stop(ctx)
-	}
+	s.stoppingPreviews.Wait()
 
 	var scratchErr error
 	if s.ownedScratch != "" {
