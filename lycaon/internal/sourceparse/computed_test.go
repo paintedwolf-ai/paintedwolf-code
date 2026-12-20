@@ -169,3 +169,33 @@ func TestQuotedComputedHeadsRecordNoSite(t *testing.T) {
 		})
 	}
 }
+
+// Quasiquotation and syntax-quotation track nesting depth across unquote and
+// unquote-splicing forms: expressions back at depth 0 record their calls, while
+// quoted data at depth > 0 and ordinary quotes at depth 0 stay inert.
+func TestQuotationDepthPreservesUnquotedCalls(t *testing.T) {
+	for name, s := range grammar.QuotationDepth {
+		t.Run(name, func(t *testing.T) {
+			files := workspace{s.Path: s.Text}
+			requireWellFormed(t, files)
+			c := managed(t, files)
+			callStatus := 0
+			if strings.TrimSpace(c.query(t, "SELECT count(*) FROM coverage WHERE relation='calls' AND complete=0", 0)) != "0" {
+				callStatus = 3
+			}
+			for fn, want := range s.ExpectedCalls {
+				q := fmt.Sprintf("SELECT count(*) FROM calls c JOIN definitions d ON d.id=c.callee_id WHERE d.name='%s'", fn)
+				if got := strings.TrimSpace(c.query(t, q, callStatus)); got != fmt.Sprintf("%d", want) {
+					t.Fatalf("call to %q resolved %s times, want %d", fn, got, want)
+				}
+			}
+			unresolvedStatus := 0
+			if strings.TrimSpace(c.query(t, "SELECT count(*) FROM coverage WHERE relation='unresolved_calls' AND complete=0", 0)) != "0" {
+				unresolvedStatus = 3
+			}
+			if got := strings.TrimSpace(c.query(t, "SELECT count(*) FROM unresolved_calls WHERE reason='dynamic_dispatch'", unresolvedStatus)); got != fmt.Sprintf("%d", s.DynamicDispatch) {
+				t.Fatalf("dynamic_dispatch sites = %s, want %d", got, s.DynamicDispatch)
+			}
+		})
+	}
+}

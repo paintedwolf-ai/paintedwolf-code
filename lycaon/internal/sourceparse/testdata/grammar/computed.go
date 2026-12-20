@@ -165,3 +165,61 @@ var QuotedComputed = map[string]struct {
 		Quote: "quote(f()())",
 	},
 }
+
+// QuotationDepth holds quasiquote/syntax-quote fixtures exercising unquote,
+// unquote-splicing, nested quotation depth, and ordinary quote dominance.
+var QuotationDepth = map[string]struct {
+	Path            string
+	Text            string
+	ExpectedCalls   map[string]int
+	DynamicDispatch int
+}{
+	"clojure/unquote_and_splice": {
+		Path:            "a.clj",
+		Text:            "(defn f [] (fn [x] x))\n(defn h [] [1])\n(defn g [] `[~(f) ~@(h) ((f) x)])\n",
+		ExpectedCalls:   map[string]int{"f": 1, "h": 1},
+		DynamicDispatch: 0,
+	},
+	"clojure/unquoted_computed_head": {
+		Path:            "a.clj",
+		Text:            "(defn f [] (fn [x] x))\n(defn g [] `[~((f) 1) ((f) 2)])\n",
+		ExpectedCalls:   map[string]int{"f": 1},
+		DynamicDispatch: 1,
+	},
+	"clojure/nested_syntax_quote": {
+		Path:            "a.clj",
+		Text:            "(defn f [] 1)\n(defn h [] 2)\n(defn g [] ``(~(f) ~~(h)))\n",
+		ExpectedCalls:   map[string]int{"f": 0, "h": 1},
+		DynamicDispatch: 0,
+	},
+	"scheme/unquote_and_splice": {
+		Path:            "a.scm",
+		Text:            "(define (f) (lambda (x) x))\n(define (h) '(1))\n(define (g) `(,(f) ,@(h) ((f) x)))\n",
+		ExpectedCalls:   map[string]int{"f": 1, "h": 1},
+		DynamicDispatch: 0,
+	},
+	"scheme/nested_quasiquote": {
+		Path:            "a.scm",
+		Text:            "(define (f) 1)\n(define (h) 2)\n(define (g) ``(,(f) ,,(h)))\n",
+		ExpectedCalls:   map[string]int{"f": 0, "h": 1},
+		DynamicDispatch: 0,
+	},
+	"scheme/quote_blocks_unquote": {
+		Path:            "a.scm",
+		Text:            "(define (f) 1)\n(define (g) '(,(f)))\n",
+		ExpectedCalls:   map[string]int{"f": 0},
+		DynamicDispatch: 0,
+	},
+	"commonlisp/unquote_and_splice": {
+		Path:            "a.lisp",
+		Text:            "(defun f () 1)\n(defun h () '(1))\n(defun g () `(,(f) ,@(h) ((lambda () (f)) x)))\n",
+		ExpectedCalls:   map[string]int{"f": 1, "h": 1},
+		DynamicDispatch: 0,
+	},
+	"commonlisp/nested_quasiquote": {
+		Path:            "a.lisp",
+		Text:            "(defun f () 1)\n(defun h () 2)\n(defun g () ``(,(f) ,,(h)))\n",
+		ExpectedCalls:   map[string]int{"f": 0, "h": 1},
+		DynamicDispatch: 0,
+	},
+}

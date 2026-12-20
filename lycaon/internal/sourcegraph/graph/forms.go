@@ -4,18 +4,49 @@ import "strings"
 
 // Forms with executable syntax also occur as data (quotation), binding
 // heads or special forms. They must never become a call by spelling alone.
+// Quotation depth tracks quasiquote/syntax-quote nesting (+1) and
+// unquote/unquote-splicing (-1) from outermost ancestor to innermost; an
+// ordinary quote at depth 0 makes everything beneath it inert data.
 func (u *unit) quoted(i int) bool {
+	var chain [32]int
+	ancestors := chain[:0]
 	for p := u.nodes[i].Parent; p > 0; p = u.nodes[p].Parent {
+		ancestors = append(ancestors, p)
+	}
+	depth := 0
+	for k := len(ancestors) - 1; k >= 0; k-- {
+		p := ancestors[k]
 		switch u.nodes[p].Kind {
-		case "quote", "quote_lit", "quoting_lit", "syn_quoting_lit", "syntax_quote_lit", "quoted_expression", "quasiquote", "quoted_symbol":
-			return true
-		case "list", "list_lit", "call":
-			if head := u.first[p]; head > 0 && has("quote quasiquote substitute expression", u.name(head)) {
+		case "quote", "quote_lit", "quoting_lit", "quoted_expression", "quoted_symbol":
+			if depth == 0 {
 				return true
+			}
+		case "syn_quoting_lit", "syntax_quote_lit", "quasiquote", "quasisyntax":
+			depth++
+		case "unquote", "unquote_splicing", "unquoting_lit", "unquote_splicing_lit", "unsyntax", "unsyntax_splicing":
+			if depth > 0 {
+				depth--
+			}
+		case "list", "list_lit", "call":
+			head := u.first[p]
+			if head <= 0 {
+				continue
+			}
+			switch u.name(head) {
+			case "quote", "substitute", "expression":
+				if depth == 0 {
+					return true
+				}
+			case "quasiquote", "quasisyntax":
+				depth++
+			case "unquote", "unquote-splicing", "unsyntax", "unsyntax-splicing":
+				if depth > 0 {
+					depth--
+				}
 			}
 		}
 	}
-	return false
+	return depth > 0
 }
 
 func (u *unit) recursiveBinding(i int) bool {
@@ -140,7 +171,7 @@ func (u *unit) formSite(i int) bool {
 		if !has("symbol sym_lit", u.nodes[first].Kind) {
 			return u.computedHead(i)
 		}
-		if has("ns def defn defun labels letrec quote lambda", u.raw(first)) {
+		if has("ns def defn defun labels letrec quote quasiquote lambda", u.raw(first)) {
 			return false
 		}
 		if p := n.Parent; p > 0 && u.recursiveBinding(p) && u.next[u.first[p]] == i && u.file.Lang == "commonlisp" {
