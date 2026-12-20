@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -42,13 +42,17 @@ func (w repoTranscriptWriter) Append(ctx context.Context, sessionID string, msgs
 
 func TestSummariesAppendDecisionIdentityBindsToOriginatingAttempt(t *testing.T) {
 	ctx := t.Context()
-	data := storetest.New(t, testdbseed.DefaultProjectID)
+	database := testdbfixture.Open(t, "sessions.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+	data := store.NewSQL(database)
 	parent, err := data.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
 	child, err := data.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create child", err)
 
 	jobID := "job-decision-attempt"
+	_, err = database.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, prompt, brief, created_at) VALUES (?, ?, ?, ?, 'implementer', 'fixture', 'fixture', '2026-12-20T00:00:00Z')`, jobID, testdbseed.DefaultProjectID, parent.ID, child.ID)
+	testutil.FailErr(t, "seed worker job", err)
 	testutil.FailErr(t, "seed dispatch", data.Transcript.AppendMessages(ctx, parent.ID,
 		api.Message{ID: "a1", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "tc1", Name: "task"}}},
 		api.Message{

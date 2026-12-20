@@ -198,6 +198,9 @@ func (m *Cards) ProjectOccurrence(ctx context.Context, parentID, jobID, occurren
 	if err := validateWorkerSummary(jobID, ws); err != nil {
 		return err
 	}
+	if (ws.Status == api.WorkerSummaryStatusHeld || ws.Status == api.WorkerSummaryStatusNeedsDecision) && strings.TrimSpace(occurrenceID) == "" {
+		return fmt.Errorf("nonterminal worker summary (%s) requires producer occurrence_id", ws.Status)
+	}
 	var task *api.WorkerTask
 	if m.queue != nil {
 		if found, ok := m.queue.Get(jobID); ok && found != nil {

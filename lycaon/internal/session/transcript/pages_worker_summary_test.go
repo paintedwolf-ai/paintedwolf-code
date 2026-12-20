@@ -3,6 +3,7 @@ package transcript_test
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -30,6 +31,8 @@ func TestGetTranscriptPageProjectsWorkerSummaryAcrossSeparatedPagesAndRestart(t 
 		Posture:    api.SessionPostureBuild,
 	}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
+	_, err = db1.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, prompt, brief, created_at) VALUES (?, ?, ?, 'implementer', 'fixture', 'fixture', '2026-12-20T00:00:00Z')`, "job-cross-page", testdbseed.DefaultProjectID, sess.ID)
+	testutil.FailErr(t, "seed worker job", err)
 
 	// Page 1: dispatch assistant+tool pair PLUS an earlier held summary with stale SourceContext.
 	cards := workerresults.NewCards(repos1.Transcript, svc1, nil, nil)
@@ -47,7 +50,7 @@ func TestGetTranscriptPageProjectsWorkerSummaryAcrossSeparatedPagesAndRestart(t 
 		State:          string(api.WorkerSummaryStatusHeld),
 		Summary:        "Paused mid-round",
 	})
-	testutil.FailErr(t, "project held", cards.Project(ctx, sess.ID, "job-cross-page", &api.WorkerSummaryMeta{
+	testutil.FailErr(t, "project held", cards.ProjectOccurrence(ctx, sess.ID, "job-cross-page", "hold:run:run-cross-page:rev:1", &api.WorkerSummaryMeta{
 		WorkerID:       "job-cross-page",
 		ChildSessionID: "child-cross-page",
 		WorkerName:     "fixer",
@@ -56,7 +59,7 @@ func TestGetTranscriptPageProjectsWorkerSummaryAcrossSeparatedPagesAndRestart(t 
 		Round:          1,
 		Status:         api.WorkerSummaryStatusHeld,
 		Envelope:       heldEnv,
-		SourceContext:  &api.SourceContext{Locations: []api.NavigationTarget{{RootID: "stale-root", Path: "stale.go", EntryKind: api.NavigationEntryKindFile}}},
+		SourceContext:  &api.SourceContext{Locations: []api.NavigationTarget{{ProjectID: testdbseed.DefaultProjectID, RootID: "stale-root", Path: "stale.go", EntryKind: api.NavigationEntryKindFile, FileID: "fid-stale"}}},
 	}))
 
 	// Page 2: intervening message PLUS a newer complete summary with a fresh
@@ -81,11 +84,37 @@ func TestGetTranscriptPageProjectsWorkerSummaryAcrossSeparatedPagesAndRestart(t 
 		Round:          1,
 		Status:         api.WorkerSummaryStatusComplete,
 		Envelope:       doneEnv,
-		SourceContext:  &api.SourceContext{Locations: []api.NavigationTarget{{RootID: "fresh-root", Path: "fresh.go", EntryKind: api.NavigationEntryKindFile}}},
+		SourceContext:  &api.SourceContext{Locations: []api.NavigationTarget{{ProjectID: testdbseed.DefaultProjectID, RootID: "fresh-root", Path: "fresh.go", EntryKind: api.NavigationEntryKindFile, FileID: "fid-fresh"}}},
 	}))
 
 	checkPageOne := func(label string, database *db.Store, svc *transcript.Service, repo store.TranscriptRepository) {
 		t.Helper()
+		// Verify SQLite EXPLAIN QUERY PLAN for a miss uses idx_messages_worker_job_ord (no full session scan).
+		planRows, err := database.QueryContext(ctx, `EXPLAIN QUERY PLAN
+SELECT id FROM messages
+WHERE session_id = ?
+  AND worker_job_id = ?
+  AND worker_summary_json IS NOT NULL
+  AND worker_summary_json != ''
+ORDER BY ord DESC, seq DESC, id DESC
+LIMIT 1`, sess.ID, "job-missing")
+		testutil.FailErr(t, label+" explain query plan", err)
+		var plans []string
+		for planRows.Next() {
+			var id, parent, notused int
+			var detail string
+			testutil.FailErr(t, label+" scan plan", planRows.Scan(&id, &parent, &notused, &detail))
+			plans = append(plans, detail)
+		}
+		testutil.FailErr(t, label+" close plan", planRows.Close())
+		planText := strings.Join(plans, " | ")
+		t.Logf("%s EXPLAIN QUERY PLAN (miss): %s", label, planText)
+		if !strings.Contains(planText, "idx_messages_worker_job_ord") {
+			t.Fatalf("%s miss query plan did not use idx_messages_worker_job_ord: %s", label, planText)
+		}
+		if _, found, err := store.LatestWorkerSummary(ctx, database, sess.ID, "job-missing"); err != nil || found {
+			t.Fatalf("%s LatestWorkerSummary(miss) = (found=%v, err=%v), want (false, nil)", label, found, err)
+		}
 		// Verify shared bounded latest-summary lookup directly decodes paired SourceContext via messageFromRow.
 		latestProj, ok, err := store.LatestWorkerSummary(ctx, database, sess.ID, "job-cross-page")
 		testutil.FailErr(t, label+" LatestWorkerSummary", err)
