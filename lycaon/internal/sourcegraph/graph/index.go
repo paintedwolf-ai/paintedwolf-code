@@ -161,7 +161,9 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 		if d.unit.file.Lang == "dart" && dartBodies[i] != 0 {
 			d.owner[i] = dartBodies[i]
 		}
-		d.identify(i, tags[[2]int{v.Start, v.End}])
+		if d.identify(i, tags[[2]int{v.Start, v.End}]) && i != 0 {
+			delete(tags, [2]int{v.Start, v.End})
+		}
 		if i != 0 && d.unit.file.Lang == "json" && a.request["nodes"] {
 			d.names[i] = pointers.pointer(d, i)
 		}
@@ -204,7 +206,7 @@ func (d *document) gap(i int, rel, reason string) {
 	d.analysis.gap(d.unit.file, rel, reason, "resolution", int64(n.Line), int64(n.Column), d.ids[i])
 }
 
-func (d *document) identify(i int, tag Declaration) {
+func (d *document) identify(i int, tag Declaration) bool {
 	v := d.unit.nodes[i]
 	if i == 0 {
 		owner := d.module
@@ -212,26 +214,27 @@ func (d *document) identify(i int, tag Declaration) {
 			owner = d.unit.file.Path
 		}
 		d.define(0, "module", owner, owner)
-		return
+		return false
 	}
 	if d.analysis.request["nodes"] && isName(v.Kind) {
 		d.names[i] = d.unit.name(i)
 	}
 	if d.unit.malformed {
-		return
+		return false
 	}
-	// Taggers may span transparent wrappers such as a QL module member
-	// or Ruby body_statement. Let the concrete declaration own that range.
+	// Taggers may span transparent wrappers such as a QL module member,
+	// Ruby body_statement, Common Lisp list_lit around defun, or Jsonnet
+	// member around field. Let the concrete declaration own that range.
 	if tag.Name != "" && !d.provider.function(v.Kind) && !d.provider.container(v.Kind) {
 		for c := d.unit.first[i]; c > 0 && d.unit.nodes[c].Start == v.Start && d.unit.nodes[c].End == v.End; c = d.unit.first[c] {
-			if d.provider.function(d.unit.nodes[c].Kind) || d.provider.container(d.unit.nodes[c].Kind) {
-				return
+			if d.provider.function(d.unit.nodes[c].Kind) || d.provider.container(d.unit.nodes[c].Kind) || (d.unit.next[c] == 0 && d.unit.first[c] > 0) {
+				return false
 			}
 		}
 	}
 	tag, keep := d.formDefinition(i, tag)
 	if !keep {
-		return
+		return false
 	}
 	kind, name := tag.Kind, strings.TrimSpace(tag.Name)
 	switch {
@@ -239,7 +242,7 @@ func (d *document) identify(i int, tag Declaration) {
 		if k, text := d.documentName(i); k != "" {
 			kind, name = k, text
 		} else if kind == "" {
-			return
+			return false
 		}
 	case d.provider.function(v.Kind):
 		kind = "function"
@@ -248,7 +251,7 @@ func (d *document) identify(i int, tag Declaration) {
 	case kind == "method":
 		kind = "function"
 	case kind == "":
-		return
+		return false
 	}
 	if name == "" {
 		j := d.unit.field(i, "name", "declarator", "operator")
@@ -264,7 +267,7 @@ func (d *document) identify(i int, tag Declaration) {
 		name = "<anonymous@" + strconv.Itoa(v.Start) + ">"
 	}
 	if name == "" {
-		return
+		return false
 	}
 	// The synthetic initializer's display identity is not a namespace.
 	prefix := d.module
@@ -275,6 +278,7 @@ func (d *document) identify(i int, tag Declaration) {
 		prefix += "."
 	}
 	d.define(i, kind, name, prefix+name)
+	return true
 }
 func (d *document) define(i int, kind, name, qualified string) {
 	b := binding{d, i, kind, name, qualified}

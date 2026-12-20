@@ -71,7 +71,6 @@ func importBinds(t *testing.T, m grammar.ImportForm) bool {
 	files := workspace{m.Provider: m.ProviderText, m.Caller: m.CallerText}
 	requireWellFormed(t, files)
 	r := files.inspect(t, graph.NewCacheWithBudget(nil), New())
-	// A grammar may record more than one definition row for a name.
 	defined, callers, named := map[any]bool{}, map[any]bool{}, map[any]bool{}
 	for _, row := range r.Tables["definitions"] {
 		switch {
@@ -95,7 +94,7 @@ func importBinds(t *testing.T, m grammar.ImportForm) bool {
 		}
 	}
 	switch {
-	case len(defined) == 0 || len(named) != 2:
+	case len(defined) != 1 || len(callers) != 2 || len(named) != 2:
 		t.Errorf("%s/%s: %s defined as %v, callers %v", m.Lang, m.Form, m.Member, defined, callers)
 	case len(resolved) == 1 && defined[resolved[0]] && unresolved == 1:
 		return true

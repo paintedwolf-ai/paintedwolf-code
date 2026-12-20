@@ -210,6 +210,14 @@ func (d *document) formDefinition(i int, tag Declaration) (Declaration, bool) {
 			}
 			return Declaration{Name: d.unit.name(key), Kind: "function"}, true
 		}
+		if n.Kind == "field" {
+			for c := d.unit.first[i]; c != 0; c = d.unit.next[c] {
+				if d.unit.nodes[c].Kind == "params" || d.unit.nodes[c].Kind == "anonymous_function" {
+					tag.Kind = "function"
+					break
+				}
+			}
+		}
 	case "julia":
 		// A short function definition may contain calls on both sides.
 		// Only the left-hand call supplies the declaration name.
