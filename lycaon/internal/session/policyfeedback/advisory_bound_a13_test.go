@@ -133,8 +133,10 @@ func a13EligibleOverflowDecisions(t *testing.T) []*oar.Decision {
 	longBlob := strings.Repeat("詳細データ/path/segment/", 40)
 	listData := map[string]map[string]any{
 		toolrejection.EditorConfigMismatchCode: {
-			"editorconfig_lines":       strings.Join(longItems, "; "),
-			"editorconfig_files_total": len(longItems),
+			"editorconfig_entries":          longItems,
+			"editorconfig_entries_total":    len(longItems),
+			"editorconfig_entries_complete": true,
+			"editorconfig_lines":            strings.Join(longItems, "; "),
 		},
 		toolrejection.GrepStoppedFilesCode: {
 			"grep_stopped_inputs": longItems,
