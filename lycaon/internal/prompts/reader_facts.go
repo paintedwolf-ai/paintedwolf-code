@@ -197,7 +197,7 @@ func buildReaderFacts(
 	offered, requestable []string,
 	commandOnFloor bool,
 	effects toolcontract.CommandEffects,
-) (map[string]any, map[string]map[string]any, error) {
+) (map[string]any, map[string][]string, map[string]map[string]any, error) {
 	loadNativeToolFamilies()
 	profileID, surfaceID := turn.ProfileID, turn.SurfaceID
 	isCoordinator := surfaceID != "" || profileID == CoordinatorProfileID
@@ -336,18 +336,130 @@ func buildReaderFacts(
 
 	if isCoordinator {
 		if err := fillCoordinatorReaderFacts(host.Profiles, surfaceID, offered, requestable, offeredSet, command.mutation, command.externalExec, schemas, &f); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	} else {
 		if err := fillWorkerReaderFacts(profile, offered, requestable, command.externalExec, toolViews, schemas, catalog, &f); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 
 	if err := populateReaderFamilyMaps(host.WebSearch, offeredSet, rawCanRequest, reachHeld, catalog, &f); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return f.Map(), effectiveSchemas, nil
+	factTools := buildFactToolDependencies(offeredSet, f)
+	return f.Map(), factTools, effectiveSchemas, nil
+}
+
+func buildFactToolDependencies(offeredSet map[string]bool, f ReaderFacts) map[string][]string {
+	deps := make(map[string][]string)
+	add := func(factKey string, tools ...string) {
+		var kept []string
+		for _, tool := range tools {
+			tool = strings.TrimSpace(tool)
+			if tool == "" || !offeredSet[tool] || slices.Contains(kept, tool) {
+				continue
+			}
+			kept = append(kept, tool)
+		}
+		if len(kept) == 0 {
+			return
+		}
+		slices.Sort(kept)
+		deps[factKey] = kept
+	}
+	for name, ok := range f.ProfileHas {
+		if ok {
+			add("profile_has_"+name, name)
+		}
+	}
+	add("progress_gated_tools", f.ProgressGatedTools...)
+	add("progress_ungated_lifecycle_tools", f.ProgressUngatedLifecycleTools...)
+	add("runner_capability_request_tools", f.RunnerCapabilityRequestTools...)
+	add("runner_direct_ip_tools", f.RunnerDirectIPTools...)
+	add("runner_host_resources_tools", f.RunnerHostResourcesTools...)
+	add("runner_local_listen_tools", f.RunnerLocalListenTools...)
+	add("runner_loopback_connect_tools", f.RunnerLoopbackConnectTools...)
+	add("runner_secret_use_tools", f.RunnerSecretUseTools...)
+	add("runner_secret_variable_tools", f.RunnerSecretVariableTools...)
+	add("runner_socket_tools", f.RunnerSocketTools...)
+	add("runner_socks_proxy_tools", f.RunnerSocksProxyTools...)
+	add("runner_write_root_tools", f.RunnerWriteRootTools...)
+	add("tool_check_scan_drilldown_tools", f.ToolCheckScanDrilldownTools...)
+	add("tool_check_survey_tools", f.ToolCheckSurveyTools...)
+	add("tool_check_verify_tools", f.ToolCheckVerifyTools...)
+	add("tool_check_write_tools", f.ToolCheckWriteTools...)
+	add("lane_sync_tools", f.LaneSSyncTools...)
+	if f.CanAskUserSecret {
+		add("can_ask_user_secret", "ask_user")
+	}
+	if f.CanCommandVerify {
+		add("can_command_verify", "command")
+	}
+	if f.CanNameSecretVariable {
+		add("can_name_secret_variable", "ask_user", "secret_generate")
+	}
+	if f.CanOrient {
+		add("can_orient", "pack_board", "list_dir")
+	}
+	if f.CommandOnFloor {
+		add("command_on_floor", "command")
+	}
+	if f.HasFileTools {
+		var fileTools []string
+		for name, ok := range offeredSet {
+			if ok && IsProjectFileTool(name) {
+				fileTools = append(fileTools, name)
+			}
+		}
+		add("has_file_tools", fileTools...)
+	}
+	if f.ProfileCommandMutation {
+		add("profile_command_mutation", "command")
+	}
+	if f.ProfileCommandExternalExec {
+		add("profile_command_external_exec", "command")
+	}
+	if f.ProfileCommandNetworkEgress {
+		add("profile_command_network_egress", "command")
+	}
+	if f.ProfileHasCodeRewrite {
+		add("profile_has_code_rewrite", "code_rewrite", "command")
+	}
+	if f.PythonResolvesSecrets {
+		add("python_resolves_secrets", "python")
+	}
+	if f.ProfileHasManagedSecrets {
+		add("profile_has_managed_secrets", nativeSecretTools...)
+	}
+	if f.ProfileHasPageControls {
+		var pageTools []string
+		for name, ok := range offeredSet {
+			if ok && strings.HasPrefix(name, "page_") {
+				pageTools = append(pageTools, name)
+			}
+		}
+		add("profile_has_page_controls", pageTools...)
+	}
+	if f.ProfileHasSummarize {
+		add("profile_has_summarize", "summarize", "command")
+	}
+	if f.ProfileHasSurveyRepo {
+		add("profile_has_survey_repo", "survey_repo", "command")
+	}
+	if f.ProfileHasTerminalCapture {
+		add("profile_has_terminal_capture", "command")
+	}
+	if f.ProfileCanParkCommand {
+		add("profile_can_park_command", "command")
+	}
+	if f.ProfileHasWriteTools {
+		add("profile_has_write_tools", append(slices.Clone(f.ToolCheckWriteTools), "command")...)
+	}
+	if f.SecretProcessEnvAdmitted {
+		add("secret_process_env_admitted", f.RunnerSecretVariableTools...)
+	}
+	return deps
 }
 
 func secretVariableReaderFacts(

@@ -65,49 +65,66 @@ func ToolProcedureUnits(renderer *prompts.InjectRenderer, reader prompts.Reader)
 
 // ToolProcedureInputs lists the sorted offered tool names that participate in
 // standing:host-tool-procedures for reader, either by attaching a rendered
-// procedures-slot unit or via a structured reader fact referenced by one.
+// procedures-slot unit or by contributing a typed reader fact that affects the
+// rendered procedures slot output.
 func ToolProcedureInputs(renderer *prompts.InjectRenderer, reader prompts.Reader) ([]string, error) {
 	if renderer == nil || !reader.Valid() || len(reader.Offered()) == 0 {
 		return nil, nil
 	}
-	units, err := ToolProcedureUnits(renderer, reader)
+	catalog, err := renderer.UnitCatalog()
 	if err != nil {
 		return nil, err
+	}
+	sel := reader.Selection()
+	sel.Mode = ""
+	procUnits := catalog.Rendered(sel)[promptunit.SlotProcedures]
+	if len(procUnits) == 0 {
+		return nil, nil
 	}
 	offered := make(map[string]bool, len(reader.Offered()))
 	for _, name := range reader.Offered() {
 		offered[strings.TrimSpace(name)] = true
 	}
-	facts := reader.Facts()
 	participating := make(map[string]bool)
-	for _, u := range units {
-		if u.Slot != promptunit.SlotProcedures {
-			continue
-		}
+	for _, u := range procUnits {
 		for _, tool := range u.Attaches {
 			tool = strings.TrimSpace(tool)
 			if offered[tool] {
 				participating[tool] = true
 			}
 		}
-		for _, factName := range u.TemplateFacts {
-			val, ok := facts[factName]
-			if !ok {
-				continue
+	}
+	candidateSet := make(map[string]bool)
+	for _, tools := range reader.FactToolDependencies() {
+		for _, tool := range tools {
+			tool = strings.TrimSpace(tool)
+			if offered[tool] && !participating[tool] {
+				candidateSet[tool] = true
 			}
-			if tool, hasPrefix := strings.CutPrefix(factName, "profile_has_"); hasPrefix && offered[tool] {
-				if on, _ := val.(bool); on {
-					participating[tool] = true
-				}
-				continue
+		}
+	}
+	if len(candidateSet) > 0 {
+		candidates := make([]string, 0, len(candidateSet))
+		for tool := range candidateSet {
+			candidates = append(candidates, tool)
+		}
+		slices.Sort(candidates)
+		ctx := context.Background()
+		baseline, err := renderProceduresSlot(ctx, renderer, catalog, reader)
+		if err != nil {
+			return nil, err
+		}
+		for _, tool := range candidates {
+			without, err := reader.WithoutOfferedTool(tool)
+			if err != nil {
+				return nil, err
 			}
-			if list, isList := val.([]string); isList {
-				for _, item := range list {
-					item = strings.TrimSpace(item)
-					if offered[item] {
-						participating[item] = true
-					}
-				}
+			renderedWithout, err := renderProceduresSlot(ctx, renderer, catalog, without)
+			if err != nil {
+				return nil, err
+			}
+			if renderedWithout != baseline {
+				participating[tool] = true
 			}
 		}
 	}
@@ -120,4 +137,30 @@ func ToolProcedureInputs(renderer *prompts.InjectRenderer, reader prompts.Reader
 	}
 	slices.Sort(out)
 	return out, nil
+}
+
+func renderProceduresSlot(
+	ctx context.Context,
+	renderer *prompts.InjectRenderer,
+	catalog promptunit.Catalog,
+	reader prompts.Reader,
+) (string, error) {
+	vars, err := prompts.Vars(reader, map[string]any{"offered_tools": reader.Offered()})
+	if err != nil {
+		return "", err
+	}
+	sel := reader.Selection()
+	sel.Mode = ""
+	units := catalog.Rendered(sel)[promptunit.SlotProcedures]
+	parts := make([]string, 0, len(units))
+	for _, u := range units {
+		text, err := renderer.RenderUnit(ctx, u.Ref, vars)
+		if err != nil {
+			return "", err
+		}
+		if text = strings.TrimSpace(text); text != "" {
+			parts = append(parts, text)
+		}
+	}
+	return strings.Join(parts, "\n\n"), nil
 }
