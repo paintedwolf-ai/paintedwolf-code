@@ -50,19 +50,19 @@ def check_gitengine(root):
     pin = root / "lycaon" / "config" / "gitengine" / "pin.yaml"
     dest = root / "lycaon-den" / "src-tauri" / "engine-root" / "gitengine"
     if not verifier.is_file():
-        return f"bundled Git verifier scripts/gitengine-fetch.sh is missing; run {GITENGINE_REPAIR}"
+        return f"run {GITENGINE_REPAIR} (missing scripts/gitengine-fetch.sh)"
     if not pin.is_file():
-        return f"bundled Git pin manifest lycaon/config/gitengine/pin.yaml is missing; run {GITENGINE_REPAIR}"
+        return f"run {GITENGINE_REPAIR} (missing lycaon/config/gitengine/pin.yaml)"
     probe = _run_probe(
         ["bash", str(verifier), "--verify"],
         cwd=root,
         extra_env={"GITENGINE_DEST": str(dest), "GITENGINE_PIN": str(pin)},
     )
     if isinstance(probe, Exception):
-        return f"bundled Git verification failed ({probe}); run {GITENGINE_REPAIR}"
+        return f"run {GITENGINE_REPAIR} (bundled Git check failed: {probe})"
     if probe.returncode != 0:
         reason = (probe.stderr.strip() or probe.stdout.strip() or f"exit {probe.returncode}").splitlines()[-1]
-        return f"bundled Git toolchain at lycaon-den/src-tauri/engine-root/gitengine is unusable ({reason}); run {GITENGINE_REPAIR}"
+        return f"run {GITENGINE_REPAIR} (bundled Git unusable: {reason})"
     return None
 
 
@@ -72,7 +72,7 @@ def check_node_modules(root, spec, scope):
     den = root / "lycaon-den"
     modules = den / "node_modules"
     if not modules.is_dir():
-        return f"frontend dependencies at lycaon-den/node_modules are missing; run {NODE_MODULES_REPAIR}"
+        return f"run {NODE_MODULES_REPAIR} (missing lycaon-den/node_modules)"
     bins = []
     packages = []
     for _, req in matching_consumers(spec, scope):
@@ -85,21 +85,20 @@ def check_node_modules(root, spec, scope):
     for pkg in packages:
         pkg_json = modules / Path(pkg) / "package.json"
         if not pkg_json.is_file():
-            return f"frontend package lycaon-den/node_modules/{pkg} is missing; run {NODE_MODULES_REPAIR}"
+            return f"run {NODE_MODULES_REPAIR} (missing lycaon-den/node_modules/{pkg})"
     if bins:
         bin_dir = modules / ".bin"
         if not bin_dir.is_dir():
-            return f"frontend dependency binaries at lycaon-den/node_modules/.bin are missing; run {NODE_MODULES_REPAIR}"
+            return f"run {NODE_MODULES_REPAIR} (missing lycaon-den/node_modules/.bin)"
         suffix = ".cmd" if os.name == "nt" else ""
         for tool in bins:
             tool_bin = bin_dir / f"{tool}{suffix}"
             if not tool_bin.is_file() or not os.access(tool_bin, os.X_OK):
-                return (f"frontend tool lycaon-den/node_modules/.bin/{tool}{suffix} is missing or not executable; "
-                        f"run {NODE_MODULES_REPAIR}")
+                return f"run {NODE_MODULES_REPAIR} (missing or non-executable lycaon-den/node_modules/.bin/{tool}{suffix})"
             probe = _run_probe([str(tool_bin), "--version"], cwd=den)
             if isinstance(probe, Exception) or probe.returncode != 0 or not (probe.stdout.strip() or probe.stderr.strip()):
                 detail = str(probe) if isinstance(probe, Exception) else f"exit {probe.returncode}"
-                return f"frontend tool {tool} in lycaon-den/node_modules/.bin is not usable ({detail}); run {NODE_MODULES_REPAIR}"
+                return f"run {NODE_MODULES_REPAIR} (unusable frontend tool {tool}: {detail})"
     return None
 
 
@@ -107,8 +106,7 @@ def check_shell_resources(root):
     """Verify staged Tauri shell notices resource is present and non-empty."""
     notices = Path(root) / "lycaon-den" / "src-tauri" / "THIRD-PARTY-NOTICES.md"
     if not notices.is_file() or notices.stat().st_size == 0:
-        return (f"shell resource lycaon-den/src-tauri/THIRD-PARTY-NOTICES.md is missing or empty; "
-                f"run {SHELL_RESOURCES_REPAIR}")
+        return f"run {SHELL_RESOURCES_REPAIR} (missing or empty lycaon-den/src-tauri/THIRD-PARTY-NOTICES.md)"
     return None
 
 

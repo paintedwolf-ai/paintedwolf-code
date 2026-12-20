@@ -141,7 +141,7 @@ class WorktreeInputResolutionTests(unittest.TestCase):
             (root / "scripts").mkdir(parents=True)
             shutil.copy2(SCRIPTS / "gitengine-fetch.sh", root / "scripts" / "gitengine-fetch.sh")
             shutil.copy2(SCRIPTS / "sha256.sh", root / "scripts" / "sha256.sh")
-            self.assertIn("pin.yaml is missing", check_gitengine(root))
+            self.assertIn("missing lycaon/config/gitengine/pin.yaml", check_gitengine(root))
 
             _copy_gitengine_verifier_and_pin(root)
             # Unsupported platform fails clearly.
