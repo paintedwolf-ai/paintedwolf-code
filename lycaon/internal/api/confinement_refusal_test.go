@@ -483,12 +483,13 @@ func newDocumentCoreRefusalFixture(t *testing.T, notices *usernotice.Catalog, ca
 	sqlStore := sessionstore.NewSQL(database)
 
 	// 1. Seed persisted state through a real editordoc service.
+	var editorSvc *editordoc.Service
 	seedSrv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sqlStore), func(d *hostapi.Dependencies) {
 		d.Core.UserNotices = notices
-		editorSvc := editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects)
+		editorSvc = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects)
 		d.Source.EditorDocuments = editorSvc
-		d.Core.Sessions.Chats.Rewinds.SetSourceRewinds(&sourcerewind.Service{Planner: ledger.Comparisons, Documents: editorSvc})
 	})
+	seedSrv.Admin.SessionAdmin.Lifecycle.Sessions.Chats.Rewinds.SetSourceRewinds(&sourcerewind.Service{Planner: ledger.Comparisons, Documents: editorSvc})
 	contractfixture.StopBackgroundOnCleanup(t, seedSrv)
 
 	dir := t.TempDir()
@@ -528,15 +529,16 @@ func newDocumentCoreRefusalFixture(t *testing.T, notices *usernotice.Catalog, ca
 		projectID: p.ID, rootID: p.Roots[0].ID,
 		doc: doc, changeOpID: changeOpID, sessionID: sess.ID, anchorMsgID: anchorID,
 	}
+	var refusingEditor *editordoc.Service
 	f.srv = contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sqlStore), func(d *hostapi.Dependencies) {
 		d.Core.UserNotices = notices
-		refusingEditor := editordoc.NewWithEngine(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, func(context.Context) (*documentcore.Engine, error) {
+		refusingEditor = editordoc.NewWithEngine(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, func(context.Context) (*documentcore.Engine, error) {
 			f.hits.Add(1)
 			return nil, cause
 		})
 		d.Source.EditorDocuments = refusingEditor
-		d.Core.Sessions.Chats.Rewinds.SetSourceRewinds(&sourcerewind.Service{Planner: ledger.Comparisons, Documents: refusingEditor})
 	})
+	f.srv.Admin.SessionAdmin.Lifecycle.Sessions.Chats.Rewinds.SetSourceRewinds(&sourcerewind.Service{Planner: ledger.Comparisons, Documents: refusingEditor})
 	contractfixture.StopBackgroundOnCleanup(t, f.srv)
 	return f
 }
