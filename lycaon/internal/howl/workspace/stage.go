@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"modernc.org/sqlite"
+	lib "modernc.org/sqlite/lib"
 )
 
 // stagedDir holds staged images inside the session's private directory, so
@@ -255,12 +256,11 @@ func (st *Stage) Lease(ctx context.Context) (*shell.Lease, error) {
 				st.mu.Unlock()
 				return nil
 			},
-			Acquire:    st.acquire,
-			Publish:    st.publish,
-			Staged:     st.record,
-			Concurrent: st.concurrent,
-			Validate:   func(ctx context.Context) error { return validate(ctx, key) },
-			Authorize:  validate,
+			Acquire:   st.acquire,
+			Publish:   st.publish,
+			Staged:    st.record,
+			Validate:  func(ctx context.Context) error { return validate(ctx, key) },
+			Authorize: validate,
 		}
 		lease.Close = sync.OnceValue(func() error {
 			closed.Store(true)
@@ -278,12 +278,6 @@ func (st *Stage) Lease(ctx context.Context) (*shell.Lease, error) {
 		return nil, err
 	}
 	return lease, nil
-}
-
-func (st *Stage) concurrent() bool {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return st.leases > 1
 }
 
 func (st *Stage) acquire(ctx context.Context) (func(), error) {
@@ -304,6 +298,10 @@ func (st *Stage) baseSize() int64 {
 func (st *Stage) record(c shell.StagedClose) error {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	if c.Failed {
+		st.failed = true
+		return ErrUnavailable
+	}
 	if !st.opened {
 		st.opened = true
 		st.schema = c.Opened
@@ -321,8 +319,13 @@ func (st *Stage) record(c shell.StagedClose) error {
 	st.b.frame.area.directory.chargeStaged(st.id, max(info.Size()-st.baseSize(), 0))
 	delta, err := sqlite.ConcatChangesets(st.delta, c.Changeset)
 	if err != nil {
-		st.failed = true
-		return err
+		var se *sqlite.Error
+		if st.last != st.schema && errors.As(err, &se) && se.Code()&255 == lib.SQLITE_SCHEMA {
+			delta = append(append([]byte(nil), st.delta...), c.Changeset...)
+		} else {
+			st.failed = true
+			return err
+		}
 	}
 	st.delta = delta
 	return nil

@@ -23,6 +23,9 @@ func (s *workspaceStore) recordChanges(ctx context.Context) error {
 		return err
 	}
 	s.stagedSchema = schema
+	if err := s.leases["main"].Staged(StagedClose{Opened: schema, Closed: schema}); err != nil {
+		return err
+	}
 	return sqlconn.Access(s.c, func(raw sqlconn.Control) error {
 		session, err := raw.NewSession("main", func(table string) bool { return !s.policy.Reserved(table) })
 		s.staged = session
@@ -100,10 +103,12 @@ func (s *workspaceStore) settleStaged(ctx context.Context, rolledBack bool) erro
 		return err
 	})
 	if err != nil {
+		_ = s.leases["main"].Staged(StagedClose{Failed: true})
 		return err
 	}
 	if committed {
 		if out.Closed, err = s.agentSchema(ctx); err != nil {
+			_ = s.leases["main"].Staged(StagedClose{Failed: true})
 			return err
 		}
 	}
@@ -163,9 +168,11 @@ func (s *workspaceStore) flushStagedCommit(ctx context.Context) error {
 		return nil
 	})
 	if err != nil {
+		_ = s.leases["main"].Staged(StagedClose{Failed: true})
 		return err
 	}
 	if out.Closed, err = s.agentSchema(ctx); err != nil {
+		_ = s.leases["main"].Staged(StagedClose{Failed: true})
 		return err
 	}
 	s.stagedCommitted = false
@@ -191,10 +198,7 @@ func (s *session) finishStaged(ctx context.Context, sql string) error {
 		return fmt.Errorf("staged commit: %w", err)
 	}
 	s.store.stagedCommitted = true
-	var flushErr error
-	if st := s.store.leases["main"]; st.Concurrent != nil && st.Concurrent() {
-		flushErr = s.store.flushStagedCommit(context.WithoutCancel(ctx))
-	}
+	flushErr := s.store.flushStagedCommit(context.WithoutCancel(ctx))
 	s.store.releaseWriter()
 	return errors.Join(flushErr, s.flush(ctx))
 }
