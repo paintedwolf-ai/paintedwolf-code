@@ -37047,6 +37047,7 @@ components:
             - draft_changed
             - destination_not_empty
             - cleanup_failed
+            - removal_conflict
             - step_failed
           description: Typed recovery state when a promotion step stopped and kept its phase.
         last_error:

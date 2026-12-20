@@ -115,11 +115,12 @@ CREATE TABLE IF NOT EXISTS project_promotions (
     phase TEXT NOT NULL CHECK (phase IN ('queued', 'staged', 'installed', 'committed')),
     source_sha256 TEXT NOT NULL DEFAULT '',
     manifest_sha256 TEXT NOT NULL DEFAULT '',
-    draft_moved INTEGER NOT NULL DEFAULT 0,
-    recovery_code TEXT NOT NULL DEFAULT '',
     last_error TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    draft_identity TEXT NOT NULL DEFAULT '',
+    draft_moved INTEGER NOT NULL DEFAULT 0,
+    recovery_code TEXT NOT NULL DEFAULT ''
 ) STRICT;
 
 -- Revision-pinned file briefing cache rows.

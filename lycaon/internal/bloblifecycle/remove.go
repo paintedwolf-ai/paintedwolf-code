@@ -25,9 +25,6 @@ func RemoveTreeWithHook(dataDir, path string, beforeRemove func(string) error) e
 	lifecycle := ForDevice(dataDir)
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
-	if beforeRemove == nil {
-		return os.RemoveAll(clean)
-	}
 	return removeTreePostOrder(clean, beforeRemove)
 }
 
@@ -50,8 +47,10 @@ func removeTreePostOrder(path string, beforeRemove func(string) error) error {
 			}
 		}
 	}
-	if err := beforeRemove(path); err != nil {
-		return err
+	if beforeRemove != nil {
+		if err := beforeRemove(path); err != nil {
+			return err
+		}
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

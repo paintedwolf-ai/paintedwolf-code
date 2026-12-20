@@ -14298,7 +14298,7 @@ export interface components {
              * @description Typed recovery state when a promotion step stopped and kept its phase.
              * @enum {string}
              */
-            recovery_code?: "draft_changed" | "destination_not_empty" | "cleanup_failed" | "step_failed";
+            recovery_code?: "draft_changed" | "destination_not_empty" | "cleanup_failed" | "removal_conflict" | "step_failed";
             last_error: string;
             /** Format: date-time */
             updated_at: string;
