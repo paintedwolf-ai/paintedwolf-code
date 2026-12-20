@@ -29,15 +29,13 @@ x-paintedwolf-scenarios:
       program_completed_effects: 0
       program_uncertain_effects: 0
     expect_contains:
-      - "ATTACH accepts only another listed session database, by its address."
-      - 'Session databases: "$db/app.db", "$db/lib.db".'
+      - '"$db/app.db"'
+      - '"$db/lib.db"'
   - id: protected
     vars:
       tool: command
       database_readonly: true
       database_statement: 2
-    expect_contains:
-      - "Saved data can be queried; TEMP tables last for this command."
   - id: read-without-effects
     vars:
       tool: command

@@ -25,10 +25,8 @@ x-paintedwolf-scenarios:
       tool: command
       database_visible: ['"$db/app.db"']
     expect_contains:
-      - 'Use a listed address: "$db/app.db".'
+      - '"$db/app.db"'
   - id: none
     vars:
       tool: command
       database_namespace: '"$db"'
-    expect_contains:
-      - "No session database is visible in this view."

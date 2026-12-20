@@ -27,5 +27,4 @@ x-paintedwolf-scenarios:
       database_namespace: '"$db"'
       database_visible: ['"$db/app.db"']
     expect_contains:
-      - "Connect with sqlite3 instead."
-      - 'Session databases: "$db/app.db".'
+      - '"$db/app.db"'

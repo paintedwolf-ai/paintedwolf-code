@@ -77,9 +77,9 @@ func runDatabaseRedirects(ctx context.Context, s *Stock, h *oarproducers.Harness
 // databaseRecoveryClass keys the inputs a database redirect's copy and calls
 // read from the recipient.
 func databaseRecoveryClass(ctx context.Context, cell oarproducers.AuthCell, facts toolrejection.DatabaseRecovery) string {
-	return fmt.Sprintf("%s|%s|%s|%d|%d|%v|%v|%v|%v|%v|%v", cell.Role, cell.Mode, cell.Posture, cell.Reach.Status("command"), cell.Reach.Status("python"),
+	return fmt.Sprintf("%s|%s|%s|%d|%d|%v|%v|%v|%v|%v|%v|%v|%v", cell.Role, cell.Mode, cell.Posture, cell.Reach.Status("command"), cell.Reach.Status("python"),
 		cell.Reach.AcceptsField("command", "command"), cell.Reach.AcceptsField("python", "module"),
-		cell.Reach.ProgramMode("sqlite3", "session"),
+		cell.Reach.ProgramMode("sqlite3", "query"), cell.Reach.ProgramMode("sqlite3", "session"), cell.Reach.RedirectPublication(),
 		cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", facts.Discovery, ".tables"), cell.Reach.ProgramInvocation(ctx, "ls", facts.Namespace), cell.IsBoundary)
 }
 
@@ -161,7 +161,7 @@ func checkDatabaseRedirect(ctx context.Context, cell oarproducers.AuthCell, redi
 	if listing > 0 && (facts.More == 0 || !cell.Reach.ProgramInvocation(ctx, "ls", facts.Namespace)) {
 		return fmt.Errorf("listing offered without omitted names")
 	}
-	if help > 0 && (!facts.Python || !cell.Reach.AcceptsField("python", "module")) {
+	if help > 0 && (!facts.Python || !cell.Reach.AcceptsField("python", "module") || !cell.Reach.AcceptsField("command", "command") || cell.Reach.Status("command") != toolreach.Callable || !cell.Reach.ProgramMode("sqlite3", "query")) {
 		return fmt.Errorf("python help offered without the managed Python route")
 	}
 	if redirect.code == projectpaths.DatabaseOperandProtectedCode && facts.Discovery != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", facts.Discovery, ".tables") && discovery != 1 {

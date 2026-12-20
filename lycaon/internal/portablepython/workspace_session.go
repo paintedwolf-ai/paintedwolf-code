@@ -127,6 +127,23 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		}
 		out.Names = slices.Clone(s.access.Order)
 		return out, nil, nil
+	case "stat":
+		// Resolve namespace and entry names with the host's case-insensitive
+		// authorized lookup rule, matching sqlite3 and command stat.
+		prefix := "@" + s.access.Namespace
+		if q.Root == prefix {
+			out.Kind = "dir"
+			return out, nil, nil
+		}
+		if name, ok := strings.CutPrefix(q.Root, prefix+"/"); ok && name != "" && !strings.Contains(name, "/") {
+			for _, existing := range s.access.Order {
+				if workspace.Name(existing).Matches(name) {
+					out.Kind = "file"
+					return out, nil, nil
+				}
+			}
+		}
+		return out, nil, nil
 	case "protected":
 		if !strings.HasPrefix(q.Root, "@"+s.access.Namespace) || !slices.Contains(protectedOperations, q.Operation) {
 			return out, nil, errWorkspace

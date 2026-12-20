@@ -423,15 +423,21 @@ def _pw_install_database_paths(namespace):
         raise PermissionError(1, "PYTHON_DATABASE_PROTECTED", target)
 
     def names():
-        return list(request(action="list", root="@" + namespace).get("names", ()))
+        reply = request(action="list", root="@" + namespace)
+        err = reply.get("error")
+        if err:
+            raise OSError(err)
+        listed = reply.get("names")
+        if not isinstance(listed, list):
+            raise OSError("workspace list unavailable")
+        return list(listed)
 
     def entry(target):
-        name = target[len(namespace) + 2:]
-        if not name:
-            return "dir"
-        if "/" not in name and name in names():
-            return "file"
-        return None
+        reply = request(action="stat", root=target)
+        err = reply.get("error")
+        if err:
+            raise OSError(err)
+        return reply.get("kind") or None
 
     class _Entry:
         def __init__(self, folder, name):
@@ -477,11 +483,12 @@ def _pw_install_database_paths(namespace):
         def close(self):
             self._items = iter(())
 
-    def wrap(original, operation, *positions):
+    def wrap(original, operation, *params):
         def call(*args, **kwargs):
-            for i in positions:
-                if i < len(args):
-                    target = managed(args[i])
+            for i, kw in params:
+                val = args[i] if i < len(args) else kwargs.get(kw)
+                if val is not None:
+                    target = managed(val)
                     if target is not None:
                         refuse(target, operation)
             return original(*args, **kwargs)
@@ -506,38 +513,31 @@ def _pw_install_database_paths(namespace):
         return _Listing(os.fsdecode(os.fspath(path)))
 
     def stat_of(original):
-        def call(path, *args, **kwargs):
-            target = managed(path)
+        def call(*args, **kwargs):
+            val = args[0] if args else kwargs.get("path")
+            target = managed(val) if val is not None else None
             if target is None:
-                return original(path, *args, **kwargs)
+                return original(*args, **kwargs)
             kind = entry(target)
             if kind is None:
-                raise FileNotFoundError(2, "No such file or directory", path)
+                raise FileNotFoundError(2, "No such file or directory", val)
             mode = (_stat.S_IFDIR | 0o500) if kind == "dir" else (_stat.S_IFREG | 0o400)
             return os.stat_result((mode, 0, 0, 1, 0, 0, 0, 0, 0, 0))
         return call
 
-    def opener(original):
-        def call(file, *args, **kwargs):
-            target = managed(file)
-            if target is not None:
-                refuse(target, "open")
-            return original(file, *args, **kwargs)
-        return call
-
     os.listdir, os.scandir = listdir, scandir
     os.stat, os.lstat = stat_of(raw_stat), stat_of(raw_lstat)
-    builtins.open = io.open = opener(raw_open)
-    os.open = opener(os.open)
-    os.remove = wrap(os.remove, "remove", 0)
-    os.unlink = wrap(os.unlink, "remove", 0)
-    os.rmdir = wrap(os.rmdir, "remove", 0)
-    os.rename = wrap(os.rename, "rename", 0, 1)
-    os.replace = wrap(os.replace, "rename", 0, 1)
-    os.link = wrap(os.link, "link", 0, 1)
-    os.symlink = wrap(os.symlink, "link", 0, 1)
-    os.chmod = wrap(os.chmod, "chmod", 0)
-    os.mkdir = wrap(os.mkdir, "mkdir", 0)
+    builtins.open = io.open = wrap(raw_open, "open", (0, "file"))
+    os.open = wrap(os.open, "open", (0, "path"))
+    os.remove = wrap(os.remove, "remove", (0, "path"))
+    os.unlink = wrap(os.unlink, "remove", (0, "path"))
+    os.rmdir = wrap(os.rmdir, "remove", (0, "path"))
+    os.rename = wrap(os.rename, "rename", (0, "src"), (1, "dst"))
+    os.replace = wrap(os.replace, "rename", (0, "src"), (1, "dst"))
+    os.link = wrap(os.link, "link", (0, "src"), (1, "dst"))
+    os.symlink = wrap(os.symlink, "link", (0, "src"), (1, "dst"))
+    os.chmod = wrap(os.chmod, "chmod", (0, "path"))
+    os.mkdir = wrap(os.mkdir, "mkdir", (0, "path"))
 
 def _pw_bootstrap():
     cfg = json.loads(%[1]q)
