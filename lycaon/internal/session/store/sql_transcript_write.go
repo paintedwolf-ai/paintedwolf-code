@@ -21,65 +21,34 @@ import (
 
 // AppendMessages appends messages to a session.
 func (s *sqlTranscript) AppendMessages(ctx context.Context, id string, msgs ...api.Message) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	core := s.core
-	unlock := core.lockMutation(id)
-	defer unlock()
-	if _, err := getSessionSQL(ctx, core, id); err != nil {
-		return err
-	}
-	tx, err := core.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := appendMessagesTx(ctx, core, tx, id, msgs...); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	core.outbox.Notify()
-	return nil
+	_, err := s.commitAppend(ctx, id, func(*sql.Tx) ([]api.Message, error) { return msgs, nil }, nil)
+	return err
 }
 
 // AppendWorkerNotice appends one staged worker notice and binds it to notice
 // in the same transaction, rolling back with ErrWorkerNoticeObsolete if the
 // result is no longer pending.
 func (s *sqlTranscript) AppendWorkerNotice(ctx context.Context, id string, msg api.Message, notice api.WorkerResultRef) (api.Message, error) {
-	if err := ctx.Err(); err != nil {
-		return api.Message{}, err
-	}
-	core := s.core
-	unlock := core.lockMutation(id)
-	defer unlock()
-	if _, err := getSessionSQL(ctx, core, id); err != nil {
-		return api.Message{}, err
-	}
-	tx, err := core.db.BeginTx(ctx, nil)
+	rows, err := s.commitAppend(
+		ctx,
+		id,
+		func(*sql.Tx) ([]api.Message, error) { return []api.Message{msg}, nil },
+		func(tx *sql.Tx, appended []api.Message) error {
+			affected, err := s.core.queries.WithTx(tx).RecordWorkerResultNotice(ctx, db.RecordWorkerResultNoticeParams{
+				MessageID: appended[0].ID, JobID: notice.JobID, ResultID: notice.ResultID, Attempt: int64(notice.Attempt),
+			})
+			if err != nil {
+				return err
+			}
+			if affected == 0 {
+				return ErrWorkerNoticeObsolete
+			}
+			return nil
+		},
+	)
 	if err != nil {
 		return api.Message{}, err
 	}
-	defer func() { _ = tx.Rollback() }()
-	rows := []api.Message{msg}
-	if err := appendMessagesTx(ctx, core, tx, id, rows...); err != nil {
-		return api.Message{}, err
-	}
-	affected, err := core.queries.WithTx(tx).RecordWorkerResultNotice(ctx, db.RecordWorkerResultNoticeParams{
-		MessageID: rows[0].ID, JobID: notice.JobID, ResultID: notice.ResultID, Attempt: int64(notice.Attempt),
-	})
-	if err != nil {
-		return api.Message{}, err
-	}
-	if affected == 0 {
-		return api.Message{}, ErrWorkerNoticeObsolete
-	}
-	if err := tx.Commit(); err != nil {
-		return api.Message{}, err
-	}
-	core.outbox.Notify()
 	return rows[0], nil
 }
 
@@ -91,31 +60,49 @@ func (s *sqlTranscript) AppendMessagesWith(ctx context.Context, id string, mutat
 	if mutate == nil {
 		return fmt.Errorf("message transaction mutation required")
 	}
+	_, err := s.commitAppend(ctx, id, mutate, nil)
+	return err
+}
+
+func (s *sqlTranscript) commitAppend(
+	ctx context.Context,
+	id string,
+	prepare func(*sql.Tx) ([]api.Message, error),
+	after func(*sql.Tx, []api.Message) error,
+) ([]api.Message, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	core := s.core
 	unlock := core.lockMutation(id)
 	defer unlock()
 	if _, err := getSessionSQL(ctx, core, id); err != nil {
-		return err
+		return nil, err
 	}
 	tx, err := core.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	msgs, err := mutate(tx)
+	msgs, err := prepare(tx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := appendMessagesTx(ctx, core, tx, id, msgs...); err != nil {
-		return err
+		return nil, err
+	}
+	if after != nil {
+		if err := after(tx, msgs); err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
-		return err
+		return nil, err
 	}
 	if core.outbox != nil {
 		core.outbox.Notify()
 	}
-	return nil
+	return msgs, nil
 }
 
 // AppendMessagesTx appends transcript rows in the caller's transaction.
