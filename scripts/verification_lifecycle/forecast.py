@@ -22,7 +22,11 @@ def list_arguments(stage):
 
 
 def discovery_name(command):
-    return "Go package discovery " + identity(command)
+    # Only the history key treats equivalent pattern sets alike. Keep the
+    # command intact, including build flag order and duplicate arguments.
+    flags = [arg for arg in command[3:] if arg.startswith("-")]
+    patterns = sorted({arg for arg in command[3:] if not arg.startswith("-")})
+    return "Go package discovery " + identity([*command[:3], *flags, *patterns])
 
 
 def forecast(queue, stage, workers, history, packages=None, environment=None):
