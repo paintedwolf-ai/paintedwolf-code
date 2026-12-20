@@ -663,7 +663,7 @@ def test_fixtures(tmp_path, monkeypatch, caplog):
 }
 
 func TestCPythonWASIInterruptibleSleep(t *testing.T) {
-	rt, _, _ := loadRealCPythonRuntime(t, true)
+	rt, _, imageDir := loadRealCPythonRuntime(t, true)
 	t.Cleanup(closeSharedCPythonRuntimes)
 	ctx := context.Background()
 
@@ -711,15 +711,10 @@ func TestCPythonWASIInterruptibleSleep(t *testing.T) {
 			})
 		}
 	})
-}
 
-func TestCPythonWASIFuelMetering(t *testing.T) {
-	imageDir := strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR"))
-	if imageDir == "" {
-		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set; skipping real CPython/WASI integration test")
-	}
+	// Release the shared unmetered runtime before compiling the fuel-metered
+	// variant so two 30 MB CPython Wasm runtimes never overlap in memory.
 	closeSharedCPythonRuntimes()
-	ctx := context.Background()
 	meteredRT, _ := newRealCPythonRuntime(t, imageDir, t.TempDir(), true)
 	t.Cleanup(func() {
 		_ = meteredRT.Close(context.Background())
