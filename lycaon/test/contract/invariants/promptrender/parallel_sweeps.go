@@ -3,8 +3,8 @@ package promptrender
 import (
 	"context"
 	"runtime"
-	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -16,24 +16,33 @@ type sweepResult[T any] struct {
 	err   error
 }
 
-// runOrderedSweeps joins each bounded batch in input order.
+// Workers take the next sweep as soon as they finish. Merge only after the
+// workers join so the first observation and first error follow input order.
 func runOrderedSweeps[Job, Result any](jobs []Job, run func(Job) (Result, error), merge func(Result)) error {
-	for batch := range slices.Chunk(jobs, runtime.GOMAXPROCS(0)) {
-		results := make([]sweepResult[Result], len(batch))
-		var group sync.WaitGroup
-		for i, job := range batch {
-			group.Go(func() {
-				results[i].value, results[i].err = run(job)
-			})
-		}
-		group.Wait()
-		for i := range results {
-			result := &results[i]
-			if result.err != nil {
-				return result.err
+	results := make([]sweepResult[Result], len(jobs))
+	var next atomic.Int64
+	var group sync.WaitGroup
+	for range min(len(jobs), runtime.GOMAXPROCS(0)) {
+		group.Go(func() {
+			for {
+				i := int(next.Add(1) - 1)
+				if i >= len(jobs) {
+					return
+				}
+				results[i].value, results[i].err = run(jobs[i])
+				if results[i].err != nil {
+					next.Store(int64(len(jobs)))
+					return
+				}
 			}
-			merge(result.value)
+		})
+	}
+	group.Wait()
+	for i := range results {
+		if results[i].err != nil {
+			return results[i].err
 		}
+		merge(results[i].value)
 	}
 	return nil
 }
