@@ -273,7 +273,7 @@ class StageRuntimeTests(unittest.TestCase):
         executor = SimpleNamespace(queue=queue, directory=root, running={'request': {0}},
                                    cache={}, finished=set(), stages=[])
         job = {'first': stage, 'key': 'fixture', 'packages': [],
-               'result': {'stage_id': 'stage-001', 'names': [stage['name']], 'started_at': 100,
+               'result': {'stage_id': 'stage-001', 'names': [stage['name']], 'queued_at': 100,
                           'consumers': ['request'], 'log': str(log)},
                'result_path': root / 'stage.json', 'consumers': ['request'],
                'future': SimpleNamespace(result=lambda: code),
@@ -294,7 +294,9 @@ class StageRuntimeTests(unittest.TestCase):
         for entry, code, stage in ((admitted, 1, WHOLE), (admitted, 0, SELECTED), ({}, 0, WHOLE),
                                    ({}, 130, WHOLE), ({}, 2, WHOLE), (admitted, 143, WHOLE)):
             with self.subTest(entry=entry, code=code, stage=stage['name']), tempfile.TemporaryDirectory() as temporary:
-                _, measured = self.publish(Path(temporary), entry, code, stage)
+                result, measured = self.publish(Path(temporary), entry, code, stage)
+                self.assertEqual((result['queued_at'], result['finished_at']), (100, 204))
+                self.assertEqual('started_at' in result, 'started_at' in entry)
                 self.assertEqual(measured, {})
 
 
