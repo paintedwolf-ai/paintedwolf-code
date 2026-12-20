@@ -19,9 +19,13 @@ import (
 const maxWorkspaceConnections = 16
 
 type workspaceConnection struct {
-	reader   *shell.Reader
-	cursor   *shell.Cursor
-	cursorID string
+	reader    *shell.Reader
+	cursor    *shell.Cursor
+	cursorID  string
+	many      *shell.ManyStmt
+	manySQL   string
+	manyBegin bool
+	manyIso   string
 }
 
 type workspaceSession struct {
@@ -83,6 +87,10 @@ func (s *workspaceSession) closeConnection(id string) error {
 	}
 	conn.cursor = nil
 	conn.cursorID = ""
+	if conn.many != nil {
+		conn.many.Close()
+		conn.many = nil
+	}
 	return err
 }
 
@@ -169,13 +177,15 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 	if conn == nil {
 		return out, nil, errWorkspace
 	}
-	if q.Action == "execute" || q.Action == "executemany" || q.Action == "rollback" || q.Action == "commit" || q.Action == "begin" {
+	if q.Action == "execute" || q.Action == "executemany" || q.Action == "many_open" || q.Action == "rollback" || q.Action == "commit" || q.Action == "begin" {
 		s.usage.Statements++
-		if conn.cursor != nil || s.usage.Statements > shell.MaxStatements {
+		if conn.cursor != nil || conn.many != nil || s.usage.Statements > shell.MaxStatements {
 			return out, nil, errWorkspace
 		}
 	}
 	switch q.Action {
+	case "many_open", "many_step", "many_close":
+		return s.handleMany(conn, q)
 	case "begin":
 		err := conn.reader.Begin(q.Isolation)
 		inTx := conn.reader.InTransaction()
@@ -297,8 +307,71 @@ func (s *workspaceSession) handleCursor(conn *workspaceConnection, c *shell.Curs
 			}
 			out.Rows = append(out.Rows, values)
 			s.usage.Rows++
+			if c.Exhausted {
+				conn.cursor = nil
+				conn.cursorID = ""
+				out.Done = true
+				rc, lrid := c.RowCount, c.LastRowID
+				out.RowCount = &rc
+				out.LastRowID = &lrid
+				inTx := conn.reader.InTransaction()
+				out.InTransaction = &inTx
+				return out, c, nil
+			}
 		}
 		return out, c, nil
+	}
+	return out, nil, errWorkspace
+}
+
+func (s *workspaceSession) handleMany(conn *workspaceConnection, q workspaceRequestFrame) (workspaceReply, *shell.Cursor, error) {
+	var out workspaceReply
+	switch q.Action {
+	case "many_open":
+		m, err := conn.reader.OpenMany(q.SQL)
+		if err != nil {
+			return out, nil, err
+		}
+		conn.many = m
+		conn.manySQL = q.SQL
+		conn.manyBegin = q.Begin
+		conn.manyIso = q.Isolation
+		inTx := conn.reader.InTransaction()
+		out.InTransaction = &inTx
+		return out, nil, nil
+	case "many_step":
+		if conn.many == nil || conn.cursor != nil {
+			return out, nil, errWorkspace
+		}
+		p, err := q.parameters()
+		if err != nil {
+			return out, nil, err
+		}
+		if conn.manyBegin {
+			if err := conn.reader.BeginImplicitMode(conn.manySQL, conn.manyIso); err != nil {
+				return out, nil, err
+			}
+		}
+		n, err := conn.many.Step(p)
+		if err != nil {
+			return out, nil, err
+		}
+		inTx := conn.reader.InTransaction()
+		out.RowCount = &n
+		out.InTransaction = &inTx
+		return out, nil, nil
+	case "many_close":
+		if conn.many == nil {
+			return out, nil, errWorkspace
+		}
+		conn.many.Close()
+		conn.many = nil
+		conn.manySQL = ""
+		conn.manyBegin = false
+		conn.manyIso = ""
+		inTx := conn.reader.InTransaction()
+		out.InTransaction = &inTx
+		return out, nil, nil
 	}
 	return out, nil, errWorkspace
 }

@@ -184,6 +184,11 @@ func (p Parameters) bind(plan *admit.Plan) ([]any, map[string]any, error) {
 	return args, named, nil
 }
 
+type cursorRow struct {
+	values []any
+	last   bool
+}
+
 // A request channel makes SQLite advance only at the caller's demand. The
 // statement owner holds the normal meter and authorizer until cursor close.
 type Cursor struct {
@@ -192,13 +197,14 @@ type Cursor struct {
 	RowCount  int64
 	LastRowID int64
 	HasRows   bool
+	Exhausted bool
 	isDML     bool
 	roots     []string
 	broker    Broker
 	fetch     sync.Mutex
 	ready     chan struct{}
 	next      chan struct{}
-	row       chan []any
+	row       chan cursorRow
 	stop      chan struct{}
 	done      chan struct{}
 	once      sync.Once
@@ -230,7 +236,7 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 	cur := &Cursor{
 		owner: r, broker: r.s.store.in.Broker, RowCount: -1, isDML: dml,
 		roots: []string{r.s.store.leases["main"].RootID},
-		ready: make(chan struct{}), next: make(chan struct{}), row: make(chan []any), stop: make(chan struct{}), done: make(chan struct{}),
+		ready: make(chan struct{}), next: make(chan struct{}), row: make(chan cursorRow), stop: make(chan struct{}), done: make(chan struct{}),
 	}
 	r.active = cur
 	go func() {
@@ -302,8 +308,9 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 	}
 	c.Columns = cols
 	c.roots = deps.roots(c.owner.s.store.leases["main"].RootID)
-	// Step the first row during Execute, matching CPython sqlite3 so
-	// DML with RETURNING executes even if the cursor is never read.
+	// Step the first row during Execute and maintain a one-row lookahead so
+	// DML with RETURNING executes even if unread, and fetching the exact final
+	// row immediately finishes the statement without an extra empty Next call.
 	pending, ok, err := c.scanNext(ctx, rows, deps, len(cols))
 	if err != nil {
 		return err
@@ -317,6 +324,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 		c.RowCount = 0
 	}
 	close(c.ready)
+	var pendingErr error
 	for {
 		select {
 		case <-ctx.Done():
@@ -326,20 +334,20 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 			return nil
 		case <-c.next:
 		}
-		var values []any
-		if pending != nil {
-			if err := c.owner.s.store.authorize(ctx, deps); err != nil {
-				return err
-			}
-			values, pending = pending, nil
+		if pendingErr != nil {
+			return pendingErr
+		}
+		if err := c.owner.s.store.authorize(ctx, deps); err != nil {
+			return err
+		}
+		values := pending
+		nextRow, hasMore, scanErr := c.scanNext(ctx, rows, deps, len(cols))
+		if scanErr != nil {
+			pendingErr = scanErr
+			pending = nil
+			hasMore = true
 		} else {
-			values, ok, err = c.scanNext(ctx, rows, deps, len(cols))
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return c.Guard(func() error { return nil })
-			}
+			pending = nextRow
 		}
 		select {
 		case <-ctx.Done():
@@ -347,7 +355,10 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 		case <-c.stop:
 			c.owner.s.store.tracing = nil
 			return nil
-		case c.row <- values:
+		case c.row <- cursorRow{values: values, last: !hasMore}:
+		}
+		if !hasMore {
+			return c.Guard(func() error { return nil })
 		}
 	}
 }
@@ -361,7 +372,14 @@ func (c *Cursor) Next() ([]any, error) {
 	}
 	select {
 	case v := <-c.row:
-		return v, nil
+		if v.last {
+			<-c.done
+			c.Exhausted = true
+			if err := c.Close(); err != nil {
+				return nil, err
+			}
+		}
+		return v.values, nil
 	case <-c.done:
 		return nil, c.Close()
 	}

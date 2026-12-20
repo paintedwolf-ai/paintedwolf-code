@@ -18,6 +18,10 @@ func isDMLToken(tok string) bool {
 	}
 }
 
+func isActualDML(toks []string, p *admit.Plan) bool {
+	return len(toks) > 0 && isDMLToken(toks[0]) && !p.DDL && p.Control == "" && p.Explain == 0 && len(p.Writes) > 0
+}
+
 func beginClause(mode string) (string, error) {
 	switch mode {
 	case "":
@@ -105,41 +109,53 @@ func (r *Reader) beginLocked(mode string) error {
 	return nil
 }
 
-// ExecuteMany validates one write statement and executes it once per parameter
-// set, stopping at the first failure and returning the cumulative row count.
-func (r *Reader) ExecuteMany(text string, paramSets []Parameters) (int64, error) {
+// ManyStmt holds one compiled, DML-validated statement for row-by-row
+// executemany stepping without iterator read-ahead.
+type ManyStmt struct {
+	owner *Reader
+	plan  *admit.Plan
+}
+
+// OpenMany validates one DML statement for executemany, charging a single
+// statement slot and rejecting non-DML statements (including DDL and SELECT)
+// independently of the guest wrapper.
+func (r *Reader) OpenMany(text string) (*ManyStmt, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.openManyLocked(text)
+}
+
+func (r *Reader) openManyLocked(text string) (*ManyStmt, error) {
 	if r.s == nil || r.active != nil {
-		return 0, fail(Admission, "reader unavailable")
+		return nil, fail(Admission, "reader unavailable")
 	}
 	if len(text) > sqlconn.MaxSQL {
-		return 0, fail(BudgetExceeded, "oversized SQL")
+		return nil, fail(BudgetExceeded, "oversized SQL")
 	}
 	text = strings.TrimRight(text, " \t\n\f\r")
 	toks, _, err := sqlconn.Lex(r.s.store.c, text)
 	if err != nil || len(toks) == 0 {
-		return 0, fail(Syntax, "invalid SQL")
+		return nil, fail(Syntax, "invalid SQL")
 	}
 	switch admit.Fold(toks[0]) {
 	case ".", ";", "attach", "detach":
-		return 0, fail(Unsupported, "unsupported executemany operation")
+		return nil, fail(Unsupported, "unsupported executemany operation")
 	}
 	if _, query, err := metadataQuery(toks); err != nil {
-		return 0, &diagnostic{err}
+		return nil, &diagnostic{err}
 	} else if query != "" {
-		return 0, fail(Unsupported, "unsupported executemany operation")
+		return nil, fail(Unsupported, "unsupported executemany operation")
 	}
 	s := r.s
 	s.statements++
 	if s.statements > MaxStatements {
-		return 0, fail(BudgetExceeded, "statement count exceeded")
+		return nil, fail(BudgetExceeded, "statement count exceeded")
 	}
 	if err := s.store.leases["main"].Validate(r.ctx); err != nil {
-		return 0, &diagnostic{err}
+		return nil, &diagnostic{err}
 	}
-	var total int64
-	err = sqlconn.Meter(r.ctx, s.store.c, sqlconn.StatementDeadline, func(ctx context.Context) error {
+	var plan *admit.Plan
+	err = sqlconn.Meter(r.ctx, s.store.c, sqlconn.StatementDeadline, func(_ context.Context) error {
 		before := s.module.Declarations()
 		p, err := s.store.policy.Compile(s.store.c, text, toks)
 		if err == nil && before != s.module.Declarations() {
@@ -148,26 +164,81 @@ func (r *Reader) ExecuteMany(text string, paramSets []Parameters) (int64, error)
 		if err != nil {
 			return prepareError(toks, err)
 		}
-		if p.Control != "" || p.Explain != 0 || len(p.Writes) == 0 {
+		if !isActualDML(toks, p) {
 			return fail(Unsupported, "executemany requires DML")
 		}
-		if len(paramSets) == 0 {
-			return nil
-		}
-		defer func() { s.params = Parameters{}; s.bindings = nil; s.arguments = nil }()
+		plan = p
+		return nil
+	})
+	if err != nil {
+		return nil, &diagnostic{err}
+	}
+	return &ManyStmt{owner: r, plan: plan}, nil
+}
+
+// Step executes one parameter set against the prepared DML statement.
+func (m *ManyStmt) Step(params Parameters) (int64, error) {
+	r := m.owner
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.s == nil || r.active != nil || m.plan == nil {
+		return 0, fail(Admission, "reader unavailable")
+	}
+	if err := r.s.store.leases["main"].Validate(r.ctx); err != nil {
+		return 0, &diagnostic{err}
+	}
+	var changes int64
+	err := sqlconn.Meter(r.ctx, r.s.store.c, sqlconn.StatementDeadline, func(ctx context.Context) error {
+		return r.stepManyLocked(ctx, m.plan, params, &changes)
+	})
+	if err != nil {
+		return 0, &diagnostic{err}
+	}
+	return changes, nil
+}
+
+// Close releases the prepared executemany statement.
+func (m *ManyStmt) Close() { m.plan = nil }
+
+func (r *Reader) stepManyLocked(ctx context.Context, p *admit.Plan, params Parameters, changes *int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s := r.s
+	defer func() { s.params = Parameters{}; s.bindings = nil; s.arguments = nil }()
+	args, named, err := params.bind(p)
+	if err != nil {
+		return err
+	}
+	s.arguments, s.bindings = args, named
+	if err := r.executeManyRow(ctx, p); err != nil {
+		return err
+	}
+	*changes = s.changes
+	return nil
+}
+
+// ExecuteMany validates one DML statement and executes it once per parameter
+// set, stopping at the first failure and returning the cumulative row count.
+func (r *Reader) ExecuteMany(text string, paramSets []Parameters) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m, err := r.openManyLocked(text)
+	if err != nil {
+		return 0, err
+	}
+	defer m.Close()
+	if len(paramSets) == 0 {
+		return 0, nil
+	}
+	var total int64
+	err = sqlconn.Meter(r.ctx, r.s.store.c, sqlconn.StatementDeadline, func(ctx context.Context) error {
 		for _, params := range paramSets {
-			if err := ctx.Err(); err != nil {
+			var n int64
+			if err := r.stepManyLocked(ctx, m.plan, params, &n); err != nil {
 				return err
 			}
-			args, named, err := params.bind(p)
-			if err != nil {
-				return err
-			}
-			s.arguments, s.bindings = args, named
-			if err := r.executeManyRow(ctx, p); err != nil {
-				return err
-			}
-			total += s.changes
+			total += n
 		}
 		return nil
 	})

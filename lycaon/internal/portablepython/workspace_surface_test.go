@@ -94,7 +94,6 @@ def run_surface(connect_fn):
     cur = db.cursor()
     cur.execute("INSERT INTO items(name, qty) VALUES (?, ?), (?, ?)", ("a", 10, "b", 20))
     obs["ins2"] = (cur.rowcount, cur.lastrowid, db.in_transaction)
-    # Exception caught and ignored mid-transaction leaves earlier writes intact.
     try:
         cur.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("a", 99))
         raise AssertionError("expected IntegrityError")
@@ -121,7 +120,67 @@ def run_surface(connect_fn):
         pass
     obs["ctx_err"] = (db.in_transaction, db.execute("SELECT count(*) FROM items WHERE name='ctx_err'").fetchone()[0])
 
-    # 3. executemany: normal, empty, named, failing partway, non-DML rejected.
+    # 3. Normal with-block exit with a still-live unread RETURNING cursor rolls
+    # back in both legacy and autocommit=False modes; later commit cannot resurrect.
+    for label, kw in (("legacy", {}), ("ac_false", {"autocommit": False})):
+        wdb = connect_fn(**kw)
+        live = None
+        try:
+            with wdb:
+                wdb.execute("INSERT INTO items(name, qty) VALUES (?, ?)", (f"with_pre_{label}", 1))
+                live = wdb.execute("INSERT INTO items(name, qty) VALUES (?, ?) RETURNING id", (f"with_live_{label}", 2))
+            raise AssertionError("expected OperationalError on with-exit with live RETURNING")
+        except sqlite3.OperationalError as exc:
+            obs[f"with_live_{label}_before_op"] = (type(exc).__name__, wdb.in_transaction)
+        live.close()
+        wdb.commit()
+        obs[f"with_live_{label}_after_commit"] = (
+            wdb.in_transaction,
+            wdb.execute("SELECT name FROM items WHERE name LIKE ? ORDER BY name", (f"with_%_{label}",)).fetchall(),
+        )
+        wdb.close()
+
+    # 4. Still-live unread RETURNING at explicit commit vs abandoned (del) with
+    # NO intervening statement, both unread and partly consumed.
+    rcur_live = db.execute("INSERT INTO items(name, qty) VALUES (?, ?) RETURNING name, qty", ("ret_live", 70))
+    obs["ret_live_before"] = (rcur_live.rowcount, db.in_transaction)
+    try:
+        db.commit()
+        raise AssertionError("expected OperationalError on live unread RETURNING at commit")
+    except sqlite3.OperationalError as exc:
+        obs["ret_live_commit_err"] = (type(exc).__name__, db.in_transaction)
+    obs["ret_live_fetch_after_err"] = (rcur_live.fetchall(), rcur_live.rowcount, rcur_live.lastrowid, db.in_transaction)
+    db.commit()
+    obs["ret_live_committed"] = (db.in_transaction, db.execute("SELECT name, qty FROM items WHERE name='ret_live'").fetchall())
+
+    # Abandoned unread RETURNING: del with NO intervening statement before commit.
+    ab_unread = db.execute("INSERT INTO items(name, qty) VALUES (?, ?) RETURNING id", ("ab_unread", 71))
+    del ab_unread
+    db.commit()
+    obs["ab_unread_committed"] = (db.in_transaction, db.execute("SELECT name, qty FROM items WHERE name='ab_unread'").fetchall())
+
+    # Abandoned partly consumed RETURNING: fetchone then del with NO intervening statement before commit.
+    ab_part = db.execute("INSERT INTO items(name, qty) VALUES ('ab_p1', 1), ('ab_p2', 2) RETURNING name")
+    obs["ab_part_first"] = ab_part.fetchone()
+    del ab_part
+    db.commit()
+    obs["ab_part_committed"] = (db.in_transaction, db.execute("SELECT name FROM items WHERE name LIKE 'ab_p%' ORDER BY name").fetchall())
+
+    # Exact final RETURNING row via fetchone and exact fetchmany(2), then commit with NO extra fetch.
+    exact1 = db.execute("INSERT INTO items(name, qty) VALUES (?, ?) RETURNING name, qty", ("exact_one", 81))
+    got1 = exact1.fetchone()
+    obs["exact1_before_commit"] = (got1, exact1.rowcount, exact1.lastrowid, db.in_transaction)
+    db.commit()
+    obs["exact1_after_commit"] = (db.in_transaction, exact1.rowcount, exact1.lastrowid)
+
+    exact2 = db.execute("INSERT INTO items(name, qty) VALUES ('exact_2a', 82), ('exact_2b', 83) RETURNING name")
+    got2 = exact2.fetchmany(2)
+    obs["exact2_before_commit"] = (got2, exact2.rowcount, exact2.lastrowid, db.in_transaction)
+    db.commit()
+    obs["exact2_after_commit"] = (db.in_transaction, exact2.rowcount, exact2.lastrowid)
+
+    # 5. executemany: normal, empty, named, lazy generator failure, constraint before
+    # later generator exception, and DDL/SELECT rejection.
     ecur = db.cursor()
     ecur.executemany("INSERT INTO items(name, qty) VALUES (?, ?)", [("m1", 1), ("m2", 2)])
     obs["emany"] = (ecur.rowcount, ecur.lastrowid, db.in_transaction)
@@ -130,48 +189,53 @@ def run_surface(connect_fn):
     ecur.executemany("INSERT INTO items(name, qty) VALUES (?, ?)", [])
     obs["emany_empty"] = (ecur.rowcount, ecur.lastrowid)
     db.commit()
+
+    # Generator yields valid prefix then raises while advancing.
+    consumed_raise = []
+    def gen_raise():
+        consumed_raise.append("g1")
+        yield ("gen_ok", 11)
+        consumed_raise.append("boom")
+        raise RuntimeError("iterator_failed")
     try:
-        ecur.executemany("INSERT INTO items(name, qty) VALUES (?, ?)", [("part1", 1), ("m1", 2), ("part3", 3)])
+        ecur.executemany("INSERT INTO items(name, qty) VALUES (?, ?)", gen_raise())
+        raise AssertionError("expected RuntimeError")
+    except RuntimeError as exc:
+        obs["emany_gen_raise"] = (type(exc).__name__, list(consumed_raise), db.in_transaction)
+    db.commit()
+    obs["emany_gen_raise_committed"] = db.execute("SELECT name FROM items WHERE name='gen_ok'").fetchall()
+
+    # Generator yields valid row, then constraint-failing row, then would raise on next().
+    consumed_dup = []
+    def gen_dup_then_raise():
+        consumed_dup.append("d1")
+        yield ("dup_prefix", 12)
+        consumed_dup.append("d2")
+        yield ("m1", 13)
+        consumed_dup.append("d3_unreached")
+        raise RuntimeError("must_not_mask_constraint")
+    try:
+        ecur.executemany("INSERT INTO items(name, qty) VALUES (?, ?)", gen_dup_then_raise())
         raise AssertionError("expected IntegrityError")
-    except sqlite3.IntegrityError:
-        obs["emany_part_tx"] = db.in_transaction
-    obs["emany_part_in_tx"] = db.execute("SELECT name FROM items WHERE name LIKE 'part%' ORDER BY name").fetchall()
+    except sqlite3.IntegrityError as exc:
+        obs["emany_dup_before_raise"] = (type(exc).__name__, list(consumed_dup), db.in_transaction)
     db.commit()
-    try:
-        ecur.executemany("SELECT 1", [])
-        raise AssertionError("expected ProgrammingError")
-    except sqlite3.ProgrammingError:
-        obs["emany_select_err"] = True
+    obs["emany_dup_prefix_committed"] = db.execute("SELECT name FROM items WHERE name='dup_prefix'").fetchall()
 
-    # 4. RETURNING with a still-live unread cursor at commit vs closed/read cursor.
-    rcur_live = db.execute("INSERT INTO items(name, qty) VALUES (?, ?) RETURNING name, qty", ("ret_live", 70))
-    obs["ret_live_before"] = (rcur_live.rowcount, db.in_transaction)
-    try:
-        db.commit()
-        raise AssertionError("expected OperationalError on live unread RETURNING at commit")
-    except sqlite3.OperationalError:
-        obs["ret_live_commit_err_tx"] = db.in_transaction
-    obs["ret_live_fetch_after_err"] = (rcur_live.fetchall(), rcur_live.rowcount, db.in_transaction)
-    db.commit()
-    obs["ret_live_committed"] = (db.in_transaction, db.execute("SELECT name, qty FROM items WHERE name='ret_live'").fetchall())
-
-    rcur = db.execute("INSERT INTO items(name, qty) VALUES (?, ?) RETURNING id, name", ("ret_unread", 7))
-    obs["ret_before"] = (rcur.rowcount, db.in_transaction)
-    rcur.close()
-    db.commit()
-    rcur2 = db.execute("INSERT INTO items(name, qty) VALUES (?, ?) RETURNING name, qty", ("ret_read", 8))
-    rrows = rcur2.fetchall()
-    obs["ret_after"] = (rrows, rcur2.rowcount)
-    db.commit()
-
-    # 5. Abandoned cursor mid-write (partial fetch of 2-row RETURNING).
-    acur = db.execute("INSERT INTO items(name, qty) VALUES ('ab1', 1), ('ab2', 2) RETURNING name")
-    obs["abandoned_first"] = acur.fetchone()
-    # Abandon acur without reading the second row, then execute another statement.
-    del acur
-    obs["abandoned_seen"] = (db.in_transaction, db.execute("SELECT name FROM items WHERE name LIKE 'ab%' ORDER BY name").fetchall())
-    db.commit()
-    obs["abandoned_committed"] = (db.in_transaction, db.execute("SELECT name FROM items WHERE name LIKE 'ab%' ORDER BY name").fetchall())
+    for bad_sql, seq in (
+        ("SELECT 1", []),
+        ("CREATE TABLE emany_ddl_empty(x)", []),
+        ("CREATE TABLE emany_ddl_one(x)", [()]),
+        ("DROP TABLE items", []),
+    ):
+        try:
+            ecur.executemany(bad_sql, seq)
+            raise AssertionError(f"executemany accepted {bad_sql}")
+        except sqlite3.ProgrammingError as exc:
+            obs[f"emany_bad_{bad_sql}"] = type(exc).__name__
+    obs["emany_ddl_tables"] = [
+        r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'emany_ddl_%'").fetchall()
+    ]
 
     # 6. Bound values with semicolons stay single statements.
     semi = "x; DROP TABLE items; --"
@@ -201,7 +265,7 @@ def run_surface(connect_fn):
     obs["ac_true_after"] = db3.in_transaction
     db3.execute("BEGIN")
     db3.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("ac_true_manual", 4))
-    db3.commit()  # no-op when autocommit=True
+    db3.commit()
     obs["ac_true_noop_commit"] = db3.in_transaction
     db3.execute("COMMIT")
     db3.close()
@@ -219,7 +283,6 @@ def run_surface(connect_fn):
     obs["ac_false_to_true"] = db4.in_transaction
     db4.close()
 
-    # Reopen and read final durable/staged table state.
     final = connect_fn()
     obs["final_rows"] = final.execute("SELECT name, qty FROM items ORDER BY id").fetchall()
     final.close()
@@ -235,7 +298,6 @@ want = run_surface(lambda **kw: sqlite3.connect(oracle_path, **kw))
 got = run_surface(lambda **kw: sqlite3.connect(PATH, **kw))
 for key in want:
     assert got[key] == want[key], f"mismatch on {key}: got={got[key]!r} want={want[key]!r}"
-print("oracle_parity_ok")
 `
 
 // Every transaction surface operation leaves the exact same observables and
@@ -246,11 +308,14 @@ func TestGuestSurfaceTransactionOracleParity(t *testing.T) {
 	before := imageDigest(t, s.committed)
 
 	resp := s.run(t, guestSurfaceOracleProgram)
-	if resp.ExitCode != 0 || resp.Stdout != "oracle_parity_ok\n" {
-		t.Fatalf("oracle parity failed: exit=%d out=%q err=%q stop=%+v", resp.ExitCode, resp.Stdout, resp.Stderr, resp.Stop)
+	if resp.ExitCode != 0 {
+		t.Fatalf("oracle parity failed: exit=%d stderr=%q stop=%+v", resp.ExitCode, resp.Stderr, resp.Stop)
 	}
 	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseUnpublished || resp.Databases.Roots != 1 {
 		t.Fatalf("databases = %+v, want staged_unpublished roots=1", resp.Databases)
+	}
+	if resp.Workspace.Statements == 0 || resp.Workspace.Rows == 0 {
+		t.Fatalf("workspace usage = %+v, want nonzero statements and rows", resp.Workspace)
 	}
 	if imageDigest(t, s.committed) != before {
 		t.Fatal("staging modified committed image")
@@ -259,12 +324,17 @@ func TestGuestSurfaceTransactionOracleParity(t *testing.T) {
 
 type cancelAfterCommitStaging struct {
 	shell.Staging
-	leases atomic.Int32
-	cancel context.CancelFunc
+	leases           atomic.Int32
+	hadStagedChanges atomic.Bool
+	cancel           context.CancelFunc
 }
 
 func (c *cancelAfterCommitStaging) Lease(ctx context.Context) (*shell.Lease, error) {
 	if c.leases.Add(1) == 2 {
+		changes, err := c.Staging.Changes()
+		if err == nil && !changes.Empty() {
+			c.hadStagedChanges.Store(true)
+		}
 		c.cancel()
 		return nil, context.Canceled
 	}
@@ -273,8 +343,9 @@ func (c *cancelAfterCommitStaging) Lease(ctx context.Context) (*shell.Lease, err
 
 type cancelAfterCommitBroker struct {
 	shell.Broker
-	stager shell.Stager
-	cancel context.CancelFunc
+	stager  shell.Stager
+	cancel  context.CancelFunc
+	staging *cancelAfterCommitStaging
 }
 
 func (b *cancelAfterCommitBroker) Stage(ctx context.Context, operand string) (shell.Staging, error) {
@@ -282,11 +353,13 @@ func (b *cancelAfterCommitBroker) Stage(ctx context.Context, operand string) (sh
 	if err != nil {
 		return nil, err
 	}
-	return &cancelAfterCommitStaging{Staging: st, cancel: b.cancel}, nil
+	b.staging = &cancelAfterCommitStaging{Staging: st, cancel: b.cancel}
+	return b.staging, nil
 }
 
 // A program that commits to the staged namespace and is then canceled before
-// settlement reports its commits as staged and discarded (not published).
+// settlement had actual staged writes before cancellation and reports its
+// commits as staged and discarded (not published).
 func TestGuestSurfaceCancelAfterCommitReportsDiscarded(t *testing.T) {
 	seed := "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT)"
 	s := newStagedDatabase(t, true, seed)
@@ -298,7 +371,8 @@ func TestGuestSurfaceCancelAfterCommitReportsDiscarded(t *testing.T) {
 	if !ok {
 		t.Fatal("broker does not implement shell.Stager")
 	}
-	s.databases.Broker = &cancelAfterCommitBroker{Broker: s.databases.Broker, stager: stager, cancel: cancel}
+	wrapper := &cancelAfterCommitBroker{Broker: s.databases.Broker, stager: stager, cancel: cancel}
+	s.databases.Broker = wrapper
 
 	resp := s.runWithContext(t, ctx, `
 db = sqlite3.connect(PATH)
@@ -308,6 +382,9 @@ db.close()
 # Second connect triggers cancellation after commit, before settlement.
 sqlite3.connect(PATH)
 `)
+	if wrapper.staging == nil || !wrapper.staging.hadStagedChanges.Load() {
+		t.Fatal("expected non-empty staged changeset before cancellation")
+	}
 	if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != pythonruntime.StopCancelled {
 		t.Fatalf("canceled program stop: clean=%t stop=%+v exit=%d stderr=%q", resp.CleanCompletion, resp.Stop, resp.ExitCode, resp.Stderr)
 	}
@@ -382,15 +459,13 @@ assert list(out["score"]) == [1.5, 2.25, 3.0, 4.5]
 assert list(out["active"]) == [1, 0, 1, 0]
 db.close()
 
-# Reopen on a fresh connection to verify to_sql committed to the staged image.
 reopened = sqlite3.connect(PATH)
 out2 = pd.read_sql_query("SELECT count(*) AS n FROM metrics", reopened)
 assert int(out2["n"].iloc[0]) == 4
 reopened.close()
-print("pandas_ok")
 `)
-	if resp.ExitCode != 0 || resp.Stdout != "pandas_ok\n" {
-		t.Fatalf("pandas to_sql failed: exit=%d out=%q err=%q stop=%+v", resp.ExitCode, resp.Stdout, resp.Stderr, resp.Stop)
+	if resp.ExitCode != 0 {
+		t.Fatalf("pandas to_sql failed: exit=%d stderr=%q stop=%+v", resp.ExitCode, resp.Stderr, resp.Stop)
 	}
 	if resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseUnpublished || resp.Databases.Roots != 1 {
 		t.Fatalf("pandas settlement = clean=%t databases=%+v", resp.CleanCompletion, resp.Databases)
@@ -402,11 +477,11 @@ print("pandas_ok")
 
 // Read-only refusal and quota exhaustion raise typed OperationalError
 // subclasses carrying the host code; PartialResultError is unchanged;
-// multi-statement SQL, dot commands, and invalid raw bridge frames are refused
-// independently of Python.
+// multi-statement SQL, dot commands, and raw bridge write/DDL frames are
+// refused independently of Python without changing database state.
 func TestGuestSurfaceTypedExceptionsAndBridgeValidation(t *testing.T) {
 	// 1. Read-only refusal carries host_code == "read_only" and is an OperationalError.
-	ro := newStagedDatabase(t, false, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT)")
+	ro := newStagedDatabase(t, false, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(0, 'seed')")
 	roResp := ro.run(t, `
 import json
 db = sqlite3.connect(PATH)
@@ -422,7 +497,6 @@ for op in (
         assert isinstance(e, sqlite3.DatabaseError)
         assert e.host_code == "read_only"
 
-# Single statement and dot command enforcement via both Python and raw bridge.
 for bad_sql in ("SELECT 1; SELECT 2", ".tables", "INSERT INTO notes VALUES(1,'a'); INSERT INTO notes VALUES(2,'b')"):
     try:
         db.execute(bad_sql)
@@ -430,27 +504,58 @@ for bad_sql in ("SELECT 1; SELECT 2", ".tables", "INSERT INTO notes VALUES(1,'a'
     except sqlite3.DatabaseError:
         pass
 
-# Raw bridge validates write requests independently of Python wrapper.
-for frame in (
-    {"action": "execute", "connection": db._id, "sql": "INSERT INTO notes VALUES(1,'raw')", "begin": True},
-    {"action": "executemany", "connection": db._id, "sql": "INSERT INTO notes VALUES(?,?)", "rows": [{"values": [{"t": "i", "v": "1"}, {"t": "s", "v": "raw"}]}]},
-    {"action": "execute", "connection": db._id, "sql": "SELECT 1; SELECT 2"},
-    {"action": "execute", "connection": db._id, "sql": ".tables"},
-    {"action": "begin", "connection": db._id, "isolation": "BOGUS"},
+for frame, want_err in (
+    ({"action": "execute", "connection": db._id, "sql": "INSERT INTO notes VALUES(1,'raw')", "begin": True}, "read_only"),
+    ({"action": "executemany", "connection": db._id, "sql": "INSERT INTO notes VALUES(?,?)", "rows": [{"values": [{"t": "i", "v": "1"}, {"t": "s", "v": "raw"}]}]}, "read_only"),
+    ({"action": "execute", "connection": db._id, "sql": "SELECT 1; SELECT 2"}, "unsupported"),
+    ({"action": "execute", "connection": db._id, "sql": ".tables"}, "unsupported"),
+    ({"action": "begin", "connection": db._id, "isolation": "BOGUS"}, "unsupported"),
 ):
     with open("/.pw_workspace/query", "r+b", buffering=0) as ch:
         ch.write(json.dumps(frame).encode())
         ch.seek(0)
         reply = json.loads(ch.read().decode())
-        assert reply.get("error"), f"bridge accepted {frame}: {reply}"
+        assert reply.get("error") == want_err, f"frame={frame} reply={reply} want={want_err}"
+assert db.execute("SELECT k, v FROM notes").fetchall() == [(0, "seed")]
 db.close()
-print("ro_and_bridge_ok")
 `)
-	if roResp.ExitCode != 0 || !roResp.CleanCompletion || roResp.Stdout != "ro_and_bridge_ok\n" {
-		t.Fatalf("ro/bridge failed: exit=%d clean=%t out=%q err=%q stop=%+v", roResp.ExitCode, roResp.CleanCompletion, roResp.Stdout, roResp.Stderr, roResp.Stop)
+	if roResp.ExitCode != 0 || !roResp.CleanCompletion || roResp.Databases != nil {
+		t.Fatalf("ro/bridge failed: exit=%d clean=%t databases=%+v stderr=%q stop=%+v", roResp.ExitCode, roResp.CleanCompletion, roResp.Databases, roResp.Stderr, roResp.Stop)
+	}
+	if roResp.Workspace.Refused < 10 {
+		t.Fatalf("expected >=10 refused bridge requests, got %+v", roResp.Workspace)
 	}
 
-	// 2. Quota exhaustion raises QuotaExceededError (OperationalError subclass) with host_code == "budget_exceeded".
+	// 2. Raw bridge executemany/many_open on a WRITABLE database rejects DDL
+	// and non-DML (both empty and non-empty inputs) and leaves schema & rows unchanged.
+	rw := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1, 'keep')")
+	rwResp := rw.run(t, `
+import json
+db = sqlite3.connect(PATH)
+for frame in (
+    {"action": "executemany", "connection": db._id, "sql": "CREATE TABLE raw_ddl_empty(x)", "rows": []},
+    {"action": "executemany", "connection": db._id, "sql": "CREATE TABLE raw_ddl_one(x)", "rows": [{"values": []}]},
+    {"action": "executemany", "connection": db._id, "sql": "DROP TABLE notes", "rows": []},
+    {"action": "executemany", "connection": db._id, "sql": "SELECT 1", "rows": []},
+    {"action": "many_open", "connection": db._id, "sql": "CREATE TABLE raw_many_ddl(x)"},
+):
+    with open("/.pw_workspace/query", "r+b", buffering=0) as ch:
+        ch.write(json.dumps(frame).encode())
+        ch.seek(0)
+        reply = json.loads(ch.read().decode())
+        assert reply.get("error") == "unsupported", f"frame={frame} reply={reply}"
+assert db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'raw_%'").fetchall() == []
+assert db.execute("SELECT k, v FROM notes").fetchall() == [(1, "keep")]
+db.close()
+`)
+	if rwResp.ExitCode != 0 || !rwResp.CleanCompletion || rwResp.Databases != nil {
+		t.Fatalf("raw writable DDL control failed: exit=%d clean=%t databases=%+v stderr=%q", rwResp.ExitCode, rwResp.CleanCompletion, rwResp.Databases, rwResp.Stderr)
+	}
+	if rwResp.Workspace.Refused != 5 {
+		t.Fatalf("raw writable DDL refused=%d, want 5", rwResp.Workspace.Refused)
+	}
+
+	// 3. Quota exhaustion raises QuotaExceededError (OperationalError subclass) with host_code == "budget_exceeded".
 	q := newStagedDatabase(t, true, "CREATE TABLE blobs(id INTEGER PRIMARY KEY, payload BLOB)")
 	qResp := q.run(t, `
 db = sqlite3.connect(PATH)
@@ -468,9 +573,8 @@ assert hit, "expected QuotaExceededError"
 db.rollback()
 assert db.execute("SELECT count(*) FROM blobs").fetchone() == (1,)
 db.close()
-print("quota_ok")
 `)
-	if qResp.ExitCode != 0 || qResp.Stdout != "quota_ok\n" {
-		t.Fatalf("quota test failed: exit=%d out=%q err=%q stop=%+v", qResp.ExitCode, qResp.Stdout, qResp.Stderr, qResp.Stop)
+	if qResp.ExitCode != 0 || qResp.Databases == nil || qResp.Databases.Outcome != portablepython.DatabaseUnpublished || qResp.Databases.Roots != 1 {
+		t.Fatalf("quota test failed: exit=%d databases=%+v stderr=%q stop=%+v", qResp.ExitCode, qResp.Databases, qResp.Stderr, qResp.Stop)
 	}
 }

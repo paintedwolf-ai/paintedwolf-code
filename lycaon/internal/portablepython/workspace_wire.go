@@ -220,6 +220,7 @@ func parseWorkspaceFrame(b []byte) (workspaceRequestFrame, error) {
 	required, ok := map[string][]string{
 		"connect": {"root"}, "begin": {"connection"}, "rollback": {"connection"}, "commit": {"connection"}, "close": {"connection"},
 		"execute": {"connection", "sql"}, "executemany": {"connection", "sql", "rows"},
+		"many_open": {"connection", "sql"}, "many_step": {"connection"}, "many_close": {"connection"},
 		"fetch": {"connection", "cursor", "count"}, "close_cursor": {"connection", "cursor"},
 	}[q.Action]
 	if !ok {
@@ -241,9 +242,13 @@ func parseWorkspaceFrame(b []byte) (workspaceRequestFrame, error) {
 		if len(got) == 1 && (got["named"] || got["values"]) {
 			clear(got)
 		}
-	case "executemany":
+	case "executemany", "many_open":
 		delete(got, "begin")
 		delete(got, "isolation")
+	case "many_step":
+		if len(got) == 1 && (got["named"] || got["values"]) {
+			clear(got)
+		}
 	}
 	if len(got) != 0 {
 		return q, errWorkspace

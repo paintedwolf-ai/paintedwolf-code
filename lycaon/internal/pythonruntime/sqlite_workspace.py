@@ -9,6 +9,7 @@ import json as _json
 import math as _math
 import os as _os
 import re as _re
+import weakref as _weakref
 
 from _sqlite3 import (
     DatabaseError,
@@ -42,8 +43,6 @@ class QuotaExceededError(_HostOperationalError):
 _device = "/.pw_workspace/query"
 _reserved = _re.compile(r"^[@$]db(?:_[0-9]+)?(?:$|[/\\])")
 _isolation_levels = {"": "", "DEFERRED": "DEFERRED", "IMMEDIATE": "IMMEDIATE", "EXCLUSIVE": "EXCLUSIVE"}
-_batch_rows = 64
-_batch_bytes = 64 * 1024
 
 
 def _validate_isolation(value):
@@ -168,7 +167,7 @@ class _Connection(_Resource):
     _native_type = Connection
 
     def __init__(self, root, isolation_level="", autocommit=LEGACY_TRANSACTION_CONTROL):
-        self._cursor = None
+        self._cursor_ref = None
         self.row_factory = None
         self._isolation_level = isolation_level
         self._autocommit = autocommit
@@ -178,6 +177,9 @@ class _Connection(_Resource):
         self._in_transaction = bool(reply.get("in_transaction", False))
         if self._autocommit is False:
             self._call("begin", connection=self._id)
+
+    def _live_cursor(self):
+        return self._cursor_ref() if self._cursor_ref is not None else None
 
     def _call(self, action, **fields):
         try:
@@ -239,7 +241,11 @@ class _Connection(_Resource):
 
     def __exit__(self, exc_type, exc_value, traceback):
         if exc_type is None and exc_value is None and traceback is None:
-            self.commit()
+            try:
+                self.commit()
+            except Exception:
+                self.rollback()
+                raise
         else:
             self.rollback()
         return False
@@ -249,7 +255,8 @@ class _Connection(_Resource):
             raise ProgrammingError("closed connection")
         if self._autocommit is True:
             return
-        if self._cursor is not None and self._cursor._id and self._cursor.rowcount == 0:
+        cursor = self._live_cursor()
+        if cursor is not None and cursor._id and cursor.rowcount == 0:
             self._call("commit", connection=self._id)
             return
         self._retire()
@@ -268,8 +275,9 @@ class _Connection(_Resource):
             self._call("begin", connection=self._id)
 
     def _retire(self):
-        if self._cursor is not None:
-            cursor, self._cursor = self._cursor, None
+        cursor = self._live_cursor()
+        self._cursor_ref = None
+        if cursor is not None:
             cursor.close()
 
     def cursor(self):
@@ -287,9 +295,10 @@ class _Connection(_Resource):
         if self._id:
             key, self._id = self._id, None
             self._in_transaction = False
-            if self._cursor is not None:
-                self._cursor._closed, self._cursor._id = True, None
-                self._cursor = None
+            cursor = self._live_cursor()
+            self._cursor_ref = None
+            if cursor is not None:
+                cursor._closed, cursor._id = True, None
             _request("close", connection=key)
 
 
@@ -324,6 +333,13 @@ class _Cursor(_Resource):
         self.rowcount = -1
         self.lastrowid = None
 
+    def __del__(self):
+        if getattr(self, "_id", None):
+            try:
+                self.close()
+            except Exception:
+                pass
+
     def execute(self, sql, parameters=()):
         if self._closed or not self.connection._id:
             raise ProgrammingError("closed cursor")
@@ -342,7 +358,7 @@ class _Cursor(_Resource):
         )
         self._id = result.get("cursor")
         if self._id:
-            self.connection._cursor = self
+            self.connection._cursor_ref = _weakref.ref(self)
         names = result.get("columns")
         self.description = tuple((name,) + (None,) * 6 for name in names) if names else None
         self.rowcount = result.get("rowcount", -1)
@@ -360,45 +376,26 @@ class _Cursor(_Resource):
         self._closed = False
         self.description = None
         begin_fields = self.connection._begin_fields()
+        self.connection._call("many_open", connection=self.connection._id, sql=sql, **begin_fields)
         total = 0
-        batch = []
-        batch_size = 0
-        sent = False
-
-        def flush():
-            nonlocal total, batch, batch_size, sent
-            rows, batch, batch_size = batch, [], 0
-            reply = self.connection._call(
-                "executemany",
-                connection=self.connection._id,
-                sql=sql,
-                rows=rows,
-                **begin_fields,
-            )
-            sent = True
-            total += reply.get("rowcount", 0)
-
-        for item in it:
-            try:
-                encoded = _encode_params(item)
-            except Exception:
-                if batch:
-                    flush()
-                raise
-            est = len(_json.dumps(encoded, ensure_ascii=False).encode())
-            if batch and (len(batch) >= _batch_rows or batch_size + est > _batch_bytes):
-                flush()
-            batch.append(encoded)
-            batch_size += est
-        if batch or not sent:
-            flush()
+        try:
+            for item in it:
+                args = _encode_params(item)
+                reply = self.connection._call("many_step", connection=self.connection._id, **args)
+                total += reply.get("rowcount", 0)
+        finally:
+            if self.connection._id:
+                try:
+                    self.connection._call("many_close", connection=self.connection._id)
+                except Exception:
+                    pass
         self.rowcount = total
         return self
 
     def close(self):
         self._closed = True
-        if self.connection._cursor is self:
-            self.connection._cursor = None
+        if self.connection._live_cursor() is self:
+            self.connection._cursor_ref = None
         if self._id:
             key, self._id = self._id, None
             if self.connection._id:
@@ -434,8 +431,8 @@ class _Cursor(_Resource):
                 )
             except Exception:
                 self._closed, self._id = True, None
-                if self.connection._cursor is self:
-                    self.connection._cursor = None
+                if self.connection._live_cursor() is self:
+                    self.connection._cursor_ref = None
                 raise
             factory = _Row if self.row_factory is Row else self.row_factory
             for row in reply.get("rows", ()):
@@ -443,8 +440,8 @@ class _Cursor(_Resource):
                 out.append(values if factory is None else factory(self, values))
             if reply.get("done"):
                 self._id = None
-                if self.connection._cursor is self:
-                    self.connection._cursor = None
+                if self.connection._live_cursor() is self:
+                    self.connection._cursor_ref = None
                 if "rowcount" in reply:
                     self.rowcount = reply["rowcount"]
                 if "lastrowid" in reply:
