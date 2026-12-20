@@ -498,25 +498,8 @@ func replayOrReconcileSettlement(
 	}
 
 	if prior.OutboxCleanupPending && prior.OutboxID != "" {
-		if access == nil || access.Broker == nil || access.Roots[prior.OutboxRoot] == "" {
-			return nil, fmt.Errorf("cannot delete settled overlay outbox %q without database authority", prior.OutboxID)
-		}
-		if access.Validate != nil {
-			if err := access.Validate(ctx); err != nil {
-				return nil, fmt.Errorf("outbox cleanup authority revoked: %w", err)
-			}
-		}
-		if delErr := shell.DeleteOverlayOutbox(context.WithoutCancel(ctx), shell.Invocation{
-			Args:        []string{access.Roots[prior.OutboxRoot]},
-			Broker:      access.Broker,
-			Budget:      access.Budget,
-			OperationID: execID + ":outbox-del",
-		}, prior.OutboxID); delErr != nil {
-			return nil, fmt.Errorf("delete pending settled overlay outbox %q: %w", prior.OutboxID, delErr)
-		}
-		prior.OutboxCleanupPending = false
-		if saveErr := receipts.Save(*prior); saveErr != nil {
-			return nil, fmt.Errorf("persist cleared outbox cleanup state: %w", saveErr)
+		if err := deletePendingOutbox(ctx, receipts, prior, access, execID); err != nil {
+			return nil, err
 		}
 	}
 
@@ -532,4 +515,34 @@ func replayOrReconcileSettlement(
 		Settlement:      prior.FileReport,
 		Databases:       prior.ToDatabaseSettlement(),
 	}, nil
+}
+
+func deletePendingOutbox(
+	ctx context.Context,
+	receipts *SettlementReceiptStore,
+	prior *SettlementDecision,
+	access *Databases,
+	execID string,
+) error {
+	if access == nil || access.Broker == nil || access.Roots[prior.OutboxRoot] == "" {
+		return fmt.Errorf("cannot delete settled overlay outbox %q without database authority", prior.OutboxID)
+	}
+	if access.Validate != nil {
+		if err := access.Validate(ctx); err != nil {
+			return fmt.Errorf("outbox cleanup authority revoked: %w", err)
+		}
+	}
+	if delErr := shell.DeleteOverlayOutbox(context.WithoutCancel(ctx), shell.Invocation{
+		Args:        []string{access.Roots[prior.OutboxRoot]},
+		Broker:      access.Broker,
+		Budget:      access.Budget,
+		OperationID: execID + ":outbox-del",
+	}, prior.OutboxID); delErr != nil {
+		return fmt.Errorf("delete pending settled overlay outbox %q: %w", prior.OutboxID, delErr)
+	}
+	prior.OutboxCleanupPending = false
+	if saveErr := receipts.Save(*prior); saveErr != nil {
+		return fmt.Errorf("persist cleared outbox cleanup state: %w", saveErr)
+	}
+	return nil
 }

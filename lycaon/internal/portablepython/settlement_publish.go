@@ -53,7 +53,7 @@ func (s *workspaceSession) settleAll(
 				store = overlay.Store()
 			}
 			if prior.Decision == DatabaseCommitting {
-				reconciled, recErr := reconcileInterruptedSettlement(ctx, receipts, prior, &s.access, store)
+				reconciled, recErr := reconcileInterruptedSettlement(ctx, receipts, prior, &s.access, store, overlay)
 				if overlay != nil {
 					overlay.ClearOverlay()
 				}
@@ -64,7 +64,7 @@ func (s *workspaceSession) settleAll(
 			}
 			if prior.OverlayPending {
 				operand := s.access.Roots[prior.OutboxRoot]
-				updated, retryErr := RetryPendingOverlay(ctx, receipts, execID, store, s.access.Broker, operand, s.access.Budget, s.access.Validate)
+				updated, retryErr := retryPendingOverlay(ctx, receipts, execID, store, overlay, s.access.Broker, operand, s.access.Budget, s.access.Validate)
 				if overlay != nil {
 					overlay.ClearOverlay()
 				}
@@ -72,6 +72,14 @@ func (s *workspaceSession) settleAll(
 					return updated.ToDatabaseSettlement(), updated.FileReport, retryErr
 				}
 				return nil, nil, retryErr
+			}
+			if prior.OutboxCleanupPending && prior.OutboxID != "" {
+				if err := deletePendingOutbox(ctx, receipts, prior, &s.access, execID); err != nil {
+					if overlay != nil {
+						overlay.ClearOverlay()
+					}
+					return prior.ToDatabaseSettlement(), prior.FileReport, err
+				}
 			}
 			if overlay != nil {
 				overlay.ClearOverlay()
