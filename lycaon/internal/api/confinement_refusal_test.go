@@ -564,7 +564,7 @@ func newAttachmentRefusalFixture(t *testing.T, notices *usernotice.Catalog, brow
 		t.Fatal("attachment store unavailable in fixture")
 	}
 	mp4Header := []byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'm', 'p', '4', '2', 0x00, 0x00, 0x00, 0x00, 'm', 'p', '4', '2', 'i', 's', 'o', 'm'}
-	blob, err := store.Put("clip.mp4", bytes.NewReader(mp4Header), promptattach.DefaultCaps().Materialization.MaxBody)
+	blob, err := store.Put("clip.mp4", bytes.NewReader(mp4Header), promptattach.Active().Materialization.MaxBody)
 	testutil.FailErr(t, "stage video blob", err)
 	testutil.FailErr(t, "record attachment blob", srv.Admin.Prompt.Attachments.AttachmentBlobs.RecordPromptAttachmentBlob(t.Context(), sess.ProjectID, blob.ID, blob.Size))
 	f.srv = srv
