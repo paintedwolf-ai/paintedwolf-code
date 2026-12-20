@@ -45,6 +45,29 @@ func TestRecordCompletenessComposesAndBindsToStatement(t *testing.T) {
 		{"temp-view", "CREATE TEMP VIEW v AS SELECT sha FROM git_commits; SELECT sha FROM v"},
 	}
 
+	assertIncomplete := func(t *testing.T, label string, res Result, stderr string) {
+		t.Helper()
+		if res.Status != 3 || !res.IncompleteEvidence || !res.Partial() {
+			t.Fatalf("%s: status=%d incomplete=%v partial=%v", label, res.Status, res.IncompleteEvidence, res.Partial())
+		}
+		if len(res.Coverage) != 1 || res.Coverage[0].Relation != recordrelations.GitCommits || res.Coverage[0].Reason != recordrelations.ReasonShallowHistory || res.Coverage[0].Subject != "main" || res.Coverage[0].Count != 1 {
+			t.Fatalf("%s: cov=%+v", label, res.Coverage)
+		}
+		var sawEvidence bool
+		for _, ev := range res.Evidence {
+			if ev.Relation == string(recordrelations.GitCommits) && ev.Reason == string(recordrelations.ReasonShallowHistory) {
+				sawEvidence = true
+				break
+			}
+		}
+		if !sawEvidence {
+			t.Fatalf("%s: evidence=%+v, want git_commits/%s", label, res.Evidence, recordrelations.ReasonShallowHistory)
+		}
+		if !strings.Contains(stderr, string(recordrelations.ReasonShallowHistory)) {
+			t.Fatalf("%s: stderr=%q, want reason token %q", label, stderr, recordrelations.ReasonShallowHistory)
+		}
+	}
+
 	for _, rt := range routes {
 		t.Run("incomplete/"+rt.name, func(t *testing.T) {
 			h := graphHost(t)
@@ -56,43 +79,63 @@ func TestRecordCompletenessComposesAndBindsToStatement(t *testing.T) {
 				Stdout:     io.Discard, Stderr: &stderr,
 			})
 			testutil.FailErr(t, rt.name, err)
-			if res.Status != 3 || !res.IncompleteEvidence || len(res.Coverage) == 0 || res.Coverage[0].Reason != recordrelations.ReasonShallowHistory {
-				t.Fatalf("incomplete %s: status=%d partial=%v cov=%+v", rt.name, res.Status, res.IncompleteEvidence, res.Coverage)
-			}
-			if !strings.Contains(stderr.String(), "incomplete evidence: shallow_history") {
-				t.Fatalf("incomplete %s stderr = %q, want shallow_history pointer", rt.name, stderr.String())
-			}
+			assertIncomplete(t, "incomplete "+rt.name, res, stderr.String())
 		})
 
 		t.Run("control-complete/"+rt.name, func(t *testing.T) {
 			h := graphHost(t)
 			h.records = makeReaders(nil, commitRows)
+			var stderr bytes.Buffer
 			res, err := Run(ctx, Invocation{
 				Args: []string{mainPath, rt.sql}, Broker: h, Budget: h, OperationID: "sd05-ok",
 				AdmitWrite: func(context.Context, Write) error { return nil },
-				Stdout:     io.Discard, Stderr: io.Discard,
+				Stdout:     io.Discard, Stderr: &stderr,
 			})
 			testutil.FailErr(t, rt.name, err)
-			if res.Status != 0 || res.IncompleteEvidence || len(res.Coverage) != 0 {
-				t.Fatalf("complete control %s: status=%d partial=%v cov=%+v", rt.name, res.Status, res.IncompleteEvidence, res.Coverage)
+			if res.Status != 0 || res.IncompleteEvidence || res.Partial() || len(res.Coverage) != 0 || stderr.Len() != 0 {
+				t.Fatalf("complete control %s: status=%d partial=%v cov=%+v stderr=%q", rt.name, res.Status, res.IncompleteEvidence, res.Coverage, stderr.String())
+			}
+			for _, ev := range res.Evidence {
+				if ev.Reason != "" {
+					t.Fatalf("complete control %s recorded incomplete evidence %+v", rt.name, ev)
+				}
+			}
+		})
+	}
+
+	// Output forms: json, csv, and line output preserve typed completeness
+	// status, coverage, evidence, and reason token on stderr without prose matching.
+	for _, flag := range []string{"-json", "-csv", "-line"} {
+		t.Run("output-form/"+flag, func(t *testing.T) {
+			h := graphHost(t)
+			h.records = makeReaders(shallow, commitRows)
+			var stdout, stderr bytes.Buffer
+			res, err := Run(ctx, Invocation{
+				Args: []string{flag, mainPath, "SELECT sha FROM git_commits"}, Broker: h, Budget: h, OperationID: "sd05-fmt-" + flag,
+				AdmitWrite: func(context.Context, Write) error { return nil },
+				Stdout:     &stdout, Stderr: &stderr,
+			})
+			testutil.FailErr(t, flag, err)
+			assertIncomplete(t, "output-form "+flag, res, stderr.String())
+			if !strings.Contains(stdout.String(), "abc") {
+				t.Fatalf("output-form %s stdout=%q, want committed row data", flag, stdout.String())
 			}
 		})
 	}
 
 	// Statement binding: incomplete statement 1 followed by complete statement 2
-	// keeps status 3 and statement 1's coverage.
+	// keeps status 3 and statement 1's coverage and evidence.
 	t.Run("statement-binding", func(t *testing.T) {
 		h := graphHost(t)
 		h.records = makeReaders(shallow, commitRows)
+		var stderr bytes.Buffer
 		res, err := Run(ctx, Invocation{
 			Args: []string{mainPath, "SELECT sha FROM git_commits; SELECT name FROM git_refs"}, Broker: h, Budget: h, OperationID: "sd05-bind",
 			AdmitWrite: func(context.Context, Write) error { return nil },
-			Stdout:     io.Discard, Stderr: io.Discard,
+			Stdout:     io.Discard, Stderr: &stderr,
 		})
 		testutil.FailErr(t, "statement-binding", err)
-		if res.Status != 3 || !res.IncompleteEvidence || len(res.Coverage) != 1 || res.Coverage[0].Relation != recordrelations.GitCommits {
-			t.Fatalf("statement binding: status=%d partial=%v cov=%+v", res.Status, res.IncompleteEvidence, res.Coverage)
-		}
+		assertIncomplete(t, "statement-binding", res, stderr.String())
 	})
 
 	// Python cursor route: fetching one row and closing early still reports status 3.
