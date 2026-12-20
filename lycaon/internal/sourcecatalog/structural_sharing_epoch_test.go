@@ -170,7 +170,7 @@ func TestStructuralCheckpointRecordedAtMatchesPersistedHead(t *testing.T) {
 	}
 
 	store.checkpoint.mu.Lock()
-	store.checkpoint.hasFingerprint = false
+	store.checkpoint.record = checkpointRecord{}
 	store.checkpoint.mu.Unlock()
 	if _, ok := store.checkpoint.recordedAt(t.Context(), store.structureFile, head); ok {
 		t.Fatal("recordedAt(unfingerprinted) = true, want false")
@@ -196,4 +196,136 @@ func TestCloneShareableCompletedRejectsPendingInvalidation(t *testing.T) {
 		dirty.close()
 		t.Fatal("cloneShareableCompleted returned a head with pending invalidations")
 	}
+}
+
+func TestPeerHeadNotReusedWhenCheckpointFileReplaced(t *testing.T) {
+	c, first, _ := completedPeerHead(t)
+	storeA, err := c.Trees.indexStore(t.Context(), "A", first)
+	testutil.FailErr(t, "lookup A store", err)
+	headA, _ := storeA.cloneShareableCompleted(1)
+	if headA == nil {
+		t.Fatal("expected clean completed head from A")
+	}
+	defer headA.close()
+
+	// Replace A's checkpoint file with a different regular file while A's
+	// cached fingerprint remains populated.
+	replacement := storeA.structureFile + ".replacement"
+	testutil.FailErr(t, "write replacement file", os.WriteFile(replacement, []byte("other-record"), 0o600))
+	later := time.Now().Add(time.Minute)
+	testutil.FailErr(t, "date replacement file", os.Chtimes(replacement, later, later))
+	testutil.FailErr(t, "replace checkpoint file", os.Rename(replacement, storeA.structureFile))
+
+	if _, ok := storeA.checkpoint.recordedAt(t.Context(), storeA.structureFile, headA); ok {
+		t.Fatal("recordedAt accepted a replaced checkpoint file")
+	}
+
+	advanceEpochByResync(t, first.Path)
+	before := c.Directories.Metrics()
+	third := Root{ID: "third-registration", Path: first.Path}
+	testutil.FailErr(t, "await third registration", c.Directories.AwaitNavigation(t.Context(), "C", third))
+	if after := c.Directories.Metrics(); after.PhysicalDirectoryReads == before.PhysicalDirectoryReads {
+		t.Fatalf("third registration reused head whose checkpoint file was replaced: %+v -> %+v", before, after)
+	}
+	nav, err := c.Directories.OpenNavigation(t.Context(), "C", third)
+	testutil.FailErr(t, "open third navigation", err)
+	defer func() { _ = nav.Close() }()
+	_, err = nav.Entry(t.Context(), "src/deep/file.txt")
+	testutil.FailErr(t, "third registration sees fresh membership", err)
+}
+
+func TestPeerHeadNotReusedBetweenCheckpointReplaceAndFingerprintPublish(t *testing.T) {
+	c, first, deliveries := completedPeerHead(t)
+	storeA, err := c.Trees.indexStore(t.Context(), "A", first)
+	testutil.FailErr(t, "lookup A store", err)
+	headA, _ := storeA.cloneShareableCompleted(1)
+	if headA == nil {
+		t.Fatal("expected clean completed head from A")
+	}
+	defer headA.close()
+
+	// Produce a newer head B in A by adding a file and re-indexing A.
+	added := deliveries.Begin()
+	added.Write(t, "src/updated.txt", []byte("newer"))
+	added.Await(t)
+	settled := time.Now().Add(-time.Hour)
+	for _, dir := range []string{".", "src", "src/deep"} {
+		testutil.FailErr(t, "date updated directory", os.Chtimes(filepath.Join(first.Path, dir), settled, settled))
+	}
+	c.InvalidateRootChange(first.Path, []string{"src/updated.txt"}, repochange.StructuralPathSet{Paths: []string{"src/updated.txt"}})
+	testutil.WaitFor(t, "A observes src/updated.txt", func() bool {
+		nav, openErr := c.Directories.OpenNavigation(t.Context(), "A", first)
+		if openErr != nil {
+			return false
+		}
+		defer func() { _ = nav.Close() }()
+		_, entryErr := nav.Entry(t.Context(), "src/updated.txt")
+		return entryErr == nil
+	})
+	testutil.FailErr(t, "await A updated navigation", c.Directories.AwaitNavigation(t.Context(), "A", first))
+
+	reached := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var reachOnce sync.Once
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+
+	storeA.checkpoint.mu.Lock()
+	storeA.checkpoint.afterWrite = func() {
+		reachOnce.Do(func() {
+			reached <- struct{}{}
+			<-release
+		})
+	}
+	storeA.checkpoint.mu.Unlock()
+
+	type writeResult struct {
+		written bool
+		err     error
+	}
+	writeDone := make(chan writeResult, 1)
+	go func() {
+		w, werr := storeA.checkpointStructure(t.Context())
+		writeDone <- writeResult{written: w, err: werr}
+	}()
+
+	testutil.Receive(t, "reach checkpoint after-write barrier", reached)
+
+	if _, ok := storeA.checkpoint.recordedAt(t.Context(), storeA.structureFile, headA); ok {
+		t.Fatal("recordedAt accepted head A after checkpoint file was replaced with head B")
+	}
+
+	unblock()
+	res := testutil.Receive(t, "finish checkpointStructure", writeDone)
+	testutil.FailErr(t, "checkpoint head B", res.err)
+	if !res.written {
+		t.Fatal("expected checkpointStructure to write head B")
+	}
+
+	if _, ok := storeA.checkpoint.recordedAt(t.Context(), storeA.structureFile, headA); ok {
+		t.Fatal("recordedAt still accepted head A after head B was published")
+	}
+	headB, _ := storeA.cloneShareableCompleted(2)
+	if headB == nil {
+		t.Fatal("expected clean completed head B from A")
+	}
+	defer headB.close()
+	if recorded, ok := storeA.checkpoint.recordedAt(t.Context(), storeA.structureFile, headB); !ok || recorded.IsZero() {
+		t.Fatalf("recordedAt(headB) = (%v, %v), want non-zero time and true", recorded, ok)
+	}
+
+	// Verify unchanged head B still reuses cleanly without physical reads.
+	advanceEpochByResync(t, first.Path)
+	before := c.Directories.Metrics()
+	third := Root{ID: "third-registration", Path: first.Path}
+	testutil.FailErr(t, "await third registration", c.Directories.AwaitNavigation(t.Context(), "C", third))
+	if after := c.Directories.Metrics(); after.PhysicalDirectoryReads != before.PhysicalDirectoryReads {
+		t.Fatalf("third registration rebuilt verified head B: %+v -> %+v", before, after)
+	}
+	nav, err := c.Directories.OpenNavigation(t.Context(), "C", third)
+	testutil.FailErr(t, "open third navigation", err)
+	defer func() { _ = nav.Close() }()
+	_, err = nav.Entry(t.Context(), "src/updated.txt")
+	testutil.FailErr(t, "third registration sees src/updated.txt", err)
 }
