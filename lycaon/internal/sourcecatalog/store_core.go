@@ -77,11 +77,20 @@ type storeCore struct {
 	done    chan struct{}
 	// readable closes on the first published generation or when reconciliation ends.
 	// It is nil once a generation exists.
-	readable chan struct{}
-	dirty    map[string]struct{}
-	full     bool
-	epoch    repochange.Epoch
-	observed repochange.Epoch
+	readable        chan struct{}
+	dirty           map[string]struct{}
+	full            bool
+	epoch           repochange.Epoch
+	epochProbe      repochange.EpochProbe
+	coverageChecked time.Time
+	lastWatch       repochange.WatchCoverage
+	watchSampled    bool
+	// A full walk alone can reuse listings from a retired watch.
+	invalidateListingsOnGap func()
+	// wholeWalk advances only on a complete index discovery. It cannot be
+	// extended by persisted metadata or a more recent subtree reconciliation.
+	wholeWalk time.Time
+	observed  repochange.Epoch
 	// swept is the epoch a whole-tree pass began at. That pass, running or
 	// published, reflects every change accepted by then.
 	swept    repochange.Epoch
@@ -329,19 +338,31 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, broke
 		}
 		core.mu.Lock()
 	}
-	epoch := repochange.CurrentEpoch(core.root.Path)
+	epoch := core.captureEpochLocked()
 	touch := func() {}
 	if core.status.State == StateReady {
 		touch = core.touchLocked(time.Now())
 	}
 	// A settled pass still running its tail picks up the request before it exits.
-	if !core.publishingLocked() && core.status.State == StateReady && !repochange.EpochCurrent(core.root.Path, core.epoch) && len(core.dirty) == 0 {
+	if !core.publishingLocked() && core.status.State == StateReady && epoch != core.epoch && len(core.dirty) == 0 {
 		core.full = true
 	}
 	// Incomplete watcher coverage requires periodic reconciliation.
-	if !core.publishingLocked() && core.status.State == StateReady && !repochange.Coverage(core.root.watchRoot()).Complete &&
-		time.Since(core.status.ValidatedAt) > repochange.CoverageRevalidationInterval {
-		core.full = true
+	if !core.publishingLocked() && core.status.State == StateReady {
+		coverage := repochange.Coverage(core.root.watchRoot())
+		core.recordCoverageLocked(coverage, false)
+		if coverage.Complete {
+			core.coverageChecked = time.Now()
+		} else {
+			core.coverageChecked = time.Time{}
+			validated := core.status.ValidatedAt
+			if _, ok := s.(*indexStore); ok {
+				validated = core.wholeWalk
+			}
+			if age := time.Since(validated); age < 0 || age > repochange.CoverageRevalidationInterval {
+				core.full = true
+			}
+		}
 	}
 	if !core.building && (core.full || len(core.dirty) > 0) {
 		core.startRefresh(ctx, s, broker, epoch)
@@ -453,14 +474,109 @@ func refreshStore(ctx context.Context, s projectionStore, broker *backgroundwork
 	}
 }
 
+// peekBoardLocked reads the generation proof under the store lock.
+// PeekIndexStatus first selects a live index for this whole-workspace root.
+// Only its complete whole-tree walk can certify an unwatched generation.
+func (s *storeCore) peekBoardLocked(root Root) (TreeStatus, bool) {
+	status := s.status
+	status.Instance = s.instance
+	// The board supplies whole workspace roots. A subtree also needs an
+	// independent parent generation proof, which this peek cannot supply.
+	if root.watchRoot() != root.Path {
+		return TreeStatus{}, false
+	}
+	if status.Error != "" || s.refreshingLocked() {
+		status.Refreshing = s.refreshingLocked()
+		return status, true
+	}
+	current, sampled := repochange.TryEpochSnapshot(s.epochProbe)
+	coverage, known := repochange.TryCoverage(root.Path)
+	if !known || !sampled {
+		return TreeStatus{}, false
+	}
+	// Equality can rule out an old generation, but cannot certify a lost
+	// watch. Unwatched roots rely on the last complete walk, never a prior
+	// check of a now missing stream.
+	now := time.Now()
+	age := now.Sub(s.wholeWalk)
+	recentWalk := !s.wholeWalk.IsZero() && age >= 0 && age <= repochange.CoverageRevalidationInterval
+	if status.State != StateReady || status.Revision == 0 || !status.Complete || status.ValidatedAt.IsZero() {
+		status.Refreshing = true
+		return status, true
+	}
+	if !coverage.Watching {
+		status.Refreshing = current != s.epoch || s.lastWatch.Watching || !recentWalk
+		return status, true
+	}
+	checkedAge := now.Sub(s.coverageChecked)
+	recentCheck := !s.coverageChecked.IsZero() && checkedAge >= 0 && checkedAge <= repochange.CoverageRevalidationInterval
+	status.Refreshing = current != s.epoch || !coverage.Complete || !s.lastWatch.Complete || !s.lastWatch.SameContinuity(coverage) ||
+		coverage.Opened.BootID == "" || coverage.Opened.Value == 0 || coverage.Opened != s.lastWatch.Opened ||
+		(!recentWalk && !recentCheck)
+	return status, true
+}
+
+// captureEpochLocked runs on opens, publication and watch dispatch. Path
+// resolution belongs here, never in a foreground peek. Two physical roots
+// can have the same numeric epoch. A rebind requires a full reconciliation
+// even if it switches back before the next walk.
+func (s *storeCore) captureEpochLocked() repochange.Epoch {
+	epoch, probe := repochange.CaptureEpoch(s.root.Path)
+
+	rebound := s.epochProbe != (repochange.EpochProbe{}) && s.epochProbe != probe
+
+	// Background opens and pass settlement must resolve a busy sample.
+	// A foreground peek instead declines without entering this path.
+	coverage, known := repochange.TryCoverage(s.root.watchRoot())
+	if !known {
+		coverage = repochange.Coverage(s.root.watchRoot())
+	}
+	s.recordCoverageLocked(coverage, rebound)
+	s.epochProbe = probe
+	return epoch
+}
+
+// Direct readers do not necessarily open a tree projection. A busy
+// registry cannot authorize reuse or displace the last confirmed watch.
+func (s *storeCore) pollWatchLocked() bool {
+	coverage, known := repochange.TryCoverage(s.root.watchRoot())
+	if !known {
+		// An unavailable initial sample is an unobserved interval. Never
+		// certify a later registration as though it covered that interval.
+		s.watchSampled = true
+		return false
+	}
+	s.recordCoverageLocked(coverage, false)
+	return true
+}
+
+func (s *storeCore) recordCoverageLocked(coverage repochange.WatchCoverage, rebound bool) {
+	// Listing stores sample at admission. Summary stores start with the
+	// first epoch probe. A new watch cannot cover an unwatched interval.
+	if s.watchSampled && (coverage.Watching || s.lastWatch.Watching) {
+		rebound = rebound || !s.lastWatch.SameContinuity(coverage) || (s.lastWatch.Complete && !coverage.Complete)
+	}
+	s.lastWatch, s.watchSampled = coverage, true
+	if rebound {
+		s.full = true
+		s.dirty = nil
+		s.observed, s.swept = repochange.Epoch{}, repochange.Epoch{}
+		s.coverageChecked, s.wholeWalk = time.Time{}, time.Time{}
+		if s.invalidateListingsOnGap != nil {
+			s.invalidateListingsOnGap()
+		}
+	}
+}
+
 // settleEpoch records the epoch a completed pass observed, and asks for another
 // pass when a write overtook it.
 func (s *storeCore) settleEpoch(epoch repochange.Epoch) {
 	s.epoch = epoch
-	if repochange.EpochCurrent(s.root.Path, epoch) || len(s.dirty) > 0 {
+	current := s.captureEpochLocked()
+	if current == epoch || len(s.dirty) > 0 {
 		return
 	}
-	if repochange.EpochCurrent(s.root.Path, s.observed) {
+	if current == s.observed {
 		s.epoch = s.observed
 		return
 	}
@@ -504,7 +620,7 @@ func (c *TreeStores) invalidateTrees(rootPath string, paths []string, through re
 			changed = filtered
 		}
 		core.mu.Lock()
-		core.observed = repochange.CurrentEpoch(core.root.Path)
+		core.observed = core.captureEpochLocked()
 		swept := len(changed) == 0 && core.sweptThrough(rootPath, through)
 		if index, ok := s.(*indexStore); ok && !swept {
 			index.invalidateObservationsLocked(changed)
@@ -538,7 +654,7 @@ func (c *TreeStores) observeTreeEpoch(rootPath string) {
 			continue
 		}
 		core.mu.Lock()
-		core.observed = repochange.CurrentEpoch(core.root.Path)
+		core.observed = core.captureEpochLocked()
 		if !core.publishingLocked() && !core.full && len(core.dirty) == 0 {
 			core.epoch = core.observed
 		}

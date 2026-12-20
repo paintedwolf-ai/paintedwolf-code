@@ -193,11 +193,8 @@ func TestIndexScopesKeepHumanSearchSeparateFromAgentMetadata(t *testing.T) {
 // A pinned snapshot lends one reader to independent queries. Its row count
 // must include every iterator's coverage probe and candidate scan exactly once.
 func TestIndexReaderCountsConcurrentPathQueries(t *testing.T) {
-	c, root, watch := newTestCatalogWithWatch(t, "shared-reader")
-	for _, rel := range []string{"a/b.go", "a-c.go", "other.txt"} {
-		writeIndexFile(t, root.Path, rel, "x")
-	}
-	watch()
+	c, root, startWatch := newTestCatalogWithWatch(t, "shared-reader")
+	writeFixture(t, startWatch(), "x", "a/b.go", "a-c.go", "other.txt")
 	r := waitIndex(t, c, root)
 	defer func() { testutil.FailErr(t, "close shared reader", r.Close()) }()
 	const readers = 8
@@ -213,6 +210,9 @@ func TestIndexReaderCountsConcurrentPathQueries(t *testing.T) {
 			if err != nil {
 				t.Errorf("open %d: %v", i, err)
 				return
+			}
+			if proof, frontier := it.Proof(), it.Frontier(); !proof.Clean() || len(frontier) != 0 {
+				t.Errorf("open %d: answer is not complete: proof=%+v frontier=%+v", i, proof, frontier)
 			}
 			defer func() {
 				if err := it.Close(); err != nil {

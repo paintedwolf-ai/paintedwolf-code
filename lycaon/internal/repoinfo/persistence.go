@@ -35,6 +35,7 @@ func (p *fileProvider) cachedBrief(root string) *Brief {
 	brief.Root = root
 	// A restored brief is shown but stays partial until this run measures.
 	brief.Materialized = true
+	brief.restored = true
 	brief.Partial = true
 	brief.Refreshing = true
 	return &brief

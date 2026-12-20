@@ -82,6 +82,7 @@ func (e *SymbolExecutor) Run(ctx context.Context, leg search.PlanLeg) (search.Ex
 	if err != nil {
 		return search.ExecutorReport{}, err
 	}
+	defer sourcecatalog.Process().Trees.Foreground()()
 	projects := symbolProjects(leg.Symbol.Roots)
 	legCtx, cancel, allocation := e.bindLegBudget(ctx, leg.Symbol.Budget)
 	defer cancel()

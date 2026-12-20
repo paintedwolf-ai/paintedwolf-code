@@ -299,6 +299,7 @@ func (c *TreeStores) declManager() *declindex.Manager {
 					Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
 				})
 			},
+			YieldBackground: yieldProactiveBatch,
 			StampOf: func(info os.FileInfo) declindex.FileStamp {
 				stamp := directoryStampOf(info)
 				return declindex.FileStamp{Modified: stamp.Modified, Changed: stamp.Changed}
@@ -404,6 +405,15 @@ func (i *cleanDeclIndex) DiscoverFiles(ctx context.Context, subtree string) ([]d
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Path < out[b].Path })
 	return out, nil
+}
+
+// Foreground marks one user-visible query until release, so background
+// declaration warming starts no batch beyond the broker's proactive share.
+func (c *TreeStores) Foreground() func() {
+	if c == nil || c.broker == nil {
+		return func() {}
+	}
+	return c.broker.Foreground(backgroundwork.ResourceCPU)
 }
 
 // WarmDeclarations starts or coalesces a lazy background declaration scan for
