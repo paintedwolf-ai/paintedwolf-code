@@ -237,12 +237,12 @@ WHERE project_id = ? AND phase = ?;
 -- name: RecordProjectPromotionDraftIdentity :execrows
 UPDATE project_promotions
 SET draft_identity = ?, updated_at = ?
-WHERE project_id = ? AND phase = 'committed' AND draft_identity = '';
+WHERE project_id = ? AND phase = 'committed' AND draft_identity = '' AND draft_moved = 0;
 
 -- name: MarkProjectPromotionDraftMoved :execrows
 UPDATE project_promotions
 SET draft_moved = 1, updated_at = ?
-WHERE project_id = ? AND phase = 'committed';
+WHERE project_id = ? AND phase = 'committed' AND draft_identity != '' AND draft_moved = 0;
 
 -- name: SetProjectPromotionResidual :exec
 UPDATE projects

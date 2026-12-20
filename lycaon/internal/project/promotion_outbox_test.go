@@ -60,6 +60,48 @@ func latestProjectOutboxPayload(t *testing.T, sqlDB *db.Store, projectID string)
 	return raw
 }
 
+func assertDecodedEventExcludesPrivateIdentity(t *testing.T, raw, privateIdentity string) api.ProjectEvent {
+	t.Helper()
+	var decoded any
+	testutil.FailErr(t, "decode raw outbox JSON", json.Unmarshal([]byte(raw), &decoded))
+	var walk func(path string, v any)
+	walk = func(path string, v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, val := range x {
+				if strings.EqualFold(k, "draft_identity") || strings.Contains(strings.ToLower(k), "draft_identity") {
+					t.Fatalf("public outbox JSON exposed private key %s.%s", path, k)
+				}
+				walk(path+"."+k, val)
+			}
+		case []any:
+			for _, elem := range x {
+				walk(path+"[]", elem)
+			}
+		case string:
+			if strings.Contains(x, privateIdentity) {
+				t.Fatalf("public outbox JSON value at %s leaked private identity %q: %q", path, privateIdentity, x)
+			}
+		}
+	}
+	walk("$", decoded)
+
+	var ev api.ProjectEvent
+	testutil.FailErr(t, "decode project event", json.Unmarshal([]byte(raw), &ev))
+	if ev.Action != api.ProjectEventUpdated || ev.Project == nil || ev.Project.Promotion == nil {
+		t.Fatalf("unexpected decoded project event: %#v", ev)
+	}
+	if ev.Project.Promotion.Phase != string(project.PromotionCommitted) {
+		t.Fatalf("decoded promotion phase = %q want %q", ev.Project.Promotion.Phase, project.PromotionCommitted)
+	}
+	if strings.Contains(ev.Project.Promotion.LastError, privateIdentity) ||
+		strings.Contains(ev.Project.Promotion.DestinationPath, privateIdentity) ||
+		strings.Contains(ev.Project.Promotion.RecoveryCode, privateIdentity) {
+		t.Fatalf("decoded public promotion fields leaked private identity: %#v", ev.Project.Promotion)
+	}
+	return ev
+}
+
 func setupPromotionOutboxFixture(t *testing.T, commit bool) (string, *db.Store, *project.SQLRegistry, *countingProjectOutbox, string) {
 	t.Helper()
 	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
@@ -89,7 +131,7 @@ func setupPromotionOutboxFixture(t *testing.T, commit bool) (string, *db.Store, 
 func TestPromotionCleanupMutatorsAnnounceCommittedEventsWithoutPrivateIdentity(t *testing.T) {
 	ctx := t.Context()
 	dbPath, sqlDB, reg, outbox, projectID := setupPromotionOutboxFixture(t, true)
-	const privateIdentity = "dev=42:ino=9001:private-draft-identity"
+	const privateIdentity = "dev=42&ino=9001<private>"
 
 	beforeEvents := countProjectOutboxEvents(t, sqlDB, projectID)
 	beforeNotifies := outbox.notifications
@@ -101,15 +143,7 @@ func TestPromotionCleanupMutatorsAnnounceCommittedEventsWithoutPrivateIdentity(t
 	if outbox.notifications != beforeNotifies+1 {
 		t.Fatalf("notifications after RecordPromotionDraftIdentity = %d want %d", outbox.notifications, beforeNotifies+1)
 	}
-	raw := latestProjectOutboxPayload(t, sqlDB, projectID)
-	if strings.Contains(raw, privateIdentity) || strings.Contains(raw, "draft_identity") {
-		t.Fatalf("public outbox payload leaked private draft identity: %s", raw)
-	}
-	var ev api.ProjectEvent
-	testutil.FailErr(t, "decode identity event", json.Unmarshal([]byte(raw), &ev))
-	if ev.Action != api.ProjectEventUpdated || ev.Project == nil || ev.Project.Promotion == nil || ev.Project.Promotion.Phase != string(project.PromotionCommitted) {
-		t.Fatalf("unexpected project event after RecordPromotionDraftIdentity: %#v", ev)
-	}
+	assertDecodedEventExcludesPrivateIdentity(t, latestProjectOutboxPayload(t, sqlDB, projectID), privateIdentity)
 
 	testutil.FailErr(t, "mark draft moved", reg.MarkPromotionDraftMoved(ctx, projectID))
 	if got := countProjectOutboxEvents(t, sqlDB, projectID); got != beforeEvents+2 {
@@ -118,15 +152,7 @@ func TestPromotionCleanupMutatorsAnnounceCommittedEventsWithoutPrivateIdentity(t
 	if outbox.notifications != beforeNotifies+2 {
 		t.Fatalf("notifications after MarkPromotionDraftMoved = %d want %d", outbox.notifications, beforeNotifies+2)
 	}
-	raw = latestProjectOutboxPayload(t, sqlDB, projectID)
-	if strings.Contains(raw, privateIdentity) || strings.Contains(raw, "draft_identity") {
-		t.Fatalf("public outbox payload leaked private draft identity after move: %s", raw)
-	}
-	ev = api.ProjectEvent{}
-	testutil.FailErr(t, "decode moved event", json.Unmarshal([]byte(raw), &ev))
-	if ev.Action != api.ProjectEventUpdated || ev.Project == nil || ev.Project.Promotion == nil || ev.Project.Promotion.Phase != string(project.PromotionCommitted) {
-		t.Fatalf("unexpected project event after MarkPromotionDraftMoved: %#v", ev)
-	}
+	assertDecodedEventExcludesPrivateIdentity(t, latestProjectOutboxPayload(t, sqlDB, projectID), privateIdentity)
 
 	// Verify durable state survives close and reopen through testdbfixture.OpenPath.
 	testutil.FailErr(t, "close store", sqlDB.Close())
@@ -166,7 +192,51 @@ func TestPromotionCleanupMutatorsRejectInvalidTransitionsWithoutEvents(t *testin
 		}
 	})
 
-	t.Run("write-once draft identity duplicate rejected", func(t *testing.T) {
+	t.Run("blank draft identity rejected", func(t *testing.T) {
+		_, sqlDB, reg, outbox, projectID := setupPromotionOutboxFixture(t, true)
+		beforeEvents := countProjectOutboxEvents(t, sqlDB, projectID)
+		beforeNotifies := outbox.notifications
+
+		for _, blank := range []string{"", "   \t\n"} {
+			if err := reg.RecordPromotionDraftIdentity(ctx, projectID, blank); !errors.Is(err, project.ErrPromotionPhase) {
+				t.Fatalf("RecordPromotionDraftIdentity(%q) err = %v want ErrPromotionPhase", blank, err)
+			}
+		}
+		if got := countProjectOutboxEvents(t, sqlDB, projectID); got != beforeEvents {
+			t.Fatalf("outbox events after blank identity = %d want %d", got, beforeEvents)
+		}
+		if outbox.notifications != beforeNotifies {
+			t.Fatalf("notifications after blank identity = %d want %d", outbox.notifications, beforeNotifies)
+		}
+		got, err := reg.GetPromotion(ctx, projectID)
+		testutil.FailErr(t, "read promotion", err)
+		if got.DraftIdentity != "" || got.DraftMoved {
+			t.Fatalf("promotion mutated on blank identity: %#v", got)
+		}
+	})
+
+	t.Run("move without recorded identity rejected", func(t *testing.T) {
+		_, sqlDB, reg, outbox, projectID := setupPromotionOutboxFixture(t, true)
+		beforeEvents := countProjectOutboxEvents(t, sqlDB, projectID)
+		beforeNotifies := outbox.notifications
+
+		if err := reg.MarkPromotionDraftMoved(ctx, projectID); !errors.Is(err, project.ErrPromotionPhase) {
+			t.Fatalf("MarkPromotionDraftMoved without identity err = %v want ErrPromotionPhase", err)
+		}
+		if got := countProjectOutboxEvents(t, sqlDB, projectID); got != beforeEvents {
+			t.Fatalf("outbox events after missing-identity move = %d want %d", got, beforeEvents)
+		}
+		if outbox.notifications != beforeNotifies {
+			t.Fatalf("notifications after missing-identity move = %d want %d", outbox.notifications, beforeNotifies)
+		}
+		got, err := reg.GetPromotion(ctx, projectID)
+		testutil.FailErr(t, "read promotion", err)
+		if got.DraftIdentity != "" || got.DraftMoved {
+			t.Fatalf("promotion mutated on missing-identity move: %#v", got)
+		}
+	})
+
+	t.Run("duplicate identity and duplicate move rejected", func(t *testing.T) {
 		_, sqlDB, reg, outbox, projectID := setupPromotionOutboxFixture(t, true)
 		testutil.FailErr(t, "first record draft identity", reg.RecordPromotionDraftIdentity(ctx, projectID, "id-first"))
 		beforeEvents := countProjectOutboxEvents(t, sqlDB, projectID)
@@ -181,39 +251,86 @@ func TestPromotionCleanupMutatorsRejectInvalidTransitionsWithoutEvents(t *testin
 		if outbox.notifications != beforeNotifies {
 			t.Fatalf("notifications after duplicate identity = %d want %d", outbox.notifications, beforeNotifies)
 		}
+
+		testutil.FailErr(t, "first mark draft moved", reg.MarkPromotionDraftMoved(ctx, projectID))
+		beforeEvents = countProjectOutboxEvents(t, sqlDB, projectID)
+		beforeNotifies = outbox.notifications
+
+		if err := reg.MarkPromotionDraftMoved(ctx, projectID); !errors.Is(err, project.ErrPromotionPhase) {
+			t.Fatalf("second MarkPromotionDraftMoved err = %v want ErrPromotionPhase", err)
+		}
+		if err := reg.RecordPromotionDraftIdentity(ctx, projectID, "id-after-move"); !errors.Is(err, project.ErrPromotionPhase) {
+			t.Fatalf("RecordPromotionDraftIdentity after move err = %v want ErrPromotionPhase", err)
+		}
+		if got := countProjectOutboxEvents(t, sqlDB, projectID); got != beforeEvents {
+			t.Fatalf("outbox events after duplicate move = %d want %d", got, beforeEvents)
+		}
+		if outbox.notifications != beforeNotifies {
+			t.Fatalf("notifications after duplicate move = %d want %d", outbox.notifications, beforeNotifies)
+		}
 		got, err := reg.GetPromotion(ctx, projectID)
 		testutil.FailErr(t, "read promotion", err)
-		if got.DraftIdentity != "id-first" {
-			t.Fatalf("draft identity = %q want id-first", got.DraftIdentity)
+		if got.DraftIdentity != "id-first" || !got.DraftMoved {
+			t.Fatalf("promotion state corrupted: %#v", got)
 		}
 	})
 }
 
 func TestPromotionCleanupMutatorsRollBackOnOutboxFailure(t *testing.T) {
 	ctx := t.Context()
-	dbPath, sqlDB, reg, outbox, projectID := setupPromotionOutboxFixture(t, true)
-	outbox.fail = errors.New("outbox enqueue failed")
-	beforeEvents := countProjectOutboxEvents(t, sqlDB, projectID)
-	beforeNotifies := outbox.notifications
+	errInjected := errors.New("injected outbox enqueue failure")
 
-	if err := reg.RecordPromotionDraftIdentity(ctx, projectID, "id-rolled-back"); err == nil {
-		t.Fatal("RecordPromotionDraftIdentity succeeded despite outbox failure")
-	}
-	if err := reg.MarkPromotionDraftMoved(ctx, projectID); err == nil {
-		t.Fatal("MarkPromotionDraftMoved succeeded despite outbox failure")
-	}
-	if got := countProjectOutboxEvents(t, sqlDB, projectID); got != beforeEvents {
-		t.Fatalf("outbox events after rollback = %d want %d", got, beforeEvents)
-	}
-	if outbox.notifications != beforeNotifies {
-		t.Fatalf("notifications after rollback = %d want %d", outbox.notifications, beforeNotifies)
-	}
+	t.Run("record draft identity rolls back", func(t *testing.T) {
+		dbPath, sqlDB, reg, outbox, projectID := setupPromotionOutboxFixture(t, true)
+		beforeEvents := countProjectOutboxEvents(t, sqlDB, projectID)
+		beforeNotifies := outbox.notifications
+		outbox.fail = errInjected
 
-	testutil.FailErr(t, "close store", sqlDB.Close())
-	reopenedDB := testdbfixture.OpenPath(t, dbPath)
-	got, err := project.NewSQLRegistry(reopenedDB).GetPromotion(ctx, projectID)
-	testutil.FailErr(t, "read promotion after reopen", err)
-	if got == nil || got.DraftIdentity != "" || got.DraftMoved {
-		t.Fatalf("rolled-back promotion persisted state: %#v", got)
-	}
+		err := reg.RecordPromotionDraftIdentity(ctx, projectID, "id-rolled-back")
+		if !errors.Is(err, errInjected) {
+			t.Fatalf("RecordPromotionDraftIdentity err = %v want injected %v", err, errInjected)
+		}
+		if got := countProjectOutboxEvents(t, sqlDB, projectID); got != beforeEvents {
+			t.Fatalf("outbox events after identity rollback = %d want %d", got, beforeEvents)
+		}
+		if outbox.notifications != beforeNotifies {
+			t.Fatalf("notifications after identity rollback = %d want %d", outbox.notifications, beforeNotifies)
+		}
+
+		testutil.FailErr(t, "close store", sqlDB.Close())
+		reopenedDB := testdbfixture.OpenPath(t, dbPath)
+		got, err := project.NewSQLRegistry(reopenedDB).GetPromotion(ctx, projectID)
+		testutil.FailErr(t, "read promotion after reopen", err)
+		if got == nil || got.DraftIdentity != "" || got.DraftMoved {
+			t.Fatalf("rolled-back identity persisted state: %#v", got)
+		}
+	})
+
+	t.Run("mark draft moved rolls back and preserves recorded identity", func(t *testing.T) {
+		dbPath, sqlDB, reg, outbox, projectID := setupPromotionOutboxFixture(t, true)
+		const recordedIdentity = "dev=7:ino=777"
+		testutil.FailErr(t, "seed valid draft identity", reg.RecordPromotionDraftIdentity(ctx, projectID, recordedIdentity))
+		beforeEvents := countProjectOutboxEvents(t, sqlDB, projectID)
+		beforeNotifies := outbox.notifications
+		outbox.fail = errInjected
+
+		err := reg.MarkPromotionDraftMoved(ctx, projectID)
+		if !errors.Is(err, errInjected) {
+			t.Fatalf("MarkPromotionDraftMoved err = %v want injected %v", err, errInjected)
+		}
+		if got := countProjectOutboxEvents(t, sqlDB, projectID); got != beforeEvents {
+			t.Fatalf("outbox events after move rollback = %d want %d", got, beforeEvents)
+		}
+		if outbox.notifications != beforeNotifies {
+			t.Fatalf("notifications after move rollback = %d want %d", outbox.notifications, beforeNotifies)
+		}
+
+		testutil.FailErr(t, "close store", sqlDB.Close())
+		reopenedDB := testdbfixture.OpenPath(t, dbPath)
+		got, err := project.NewSQLRegistry(reopenedDB).GetPromotion(ctx, projectID)
+		testutil.FailErr(t, "read promotion after reopen", err)
+		if got == nil || got.DraftIdentity != recordedIdentity || got.DraftMoved {
+			t.Fatalf("rolled-back move corrupted state: %#v want identity=%q moved=false", got, recordedIdentity)
+		}
+	})
 }
