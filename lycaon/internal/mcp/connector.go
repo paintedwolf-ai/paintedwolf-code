@@ -185,9 +185,6 @@ func prepareStdioCommand(
 	if confine.Available() && !confine.BypassEnabled() && !confine.SandboxDisabled() && len(cleanRootPaths(roots)) == 0 {
 		return stdioSpawn{}, fmt.Errorf("stdio MCP spawn requires project roots for confinement")
 	}
-	if err := confine.RequireApplied(false); err != nil {
-		return stdioSpawn{}, err
-	}
 	cmd, cleanup, err := execpkg.PrepareCommand(lifetime, bin, args, execpkg.ExecOpts{
 		Launch:    execpkg.AgentLaunch(execpkg.LaunchLocalMCP, providerID, nil),
 		Env:       env.base,

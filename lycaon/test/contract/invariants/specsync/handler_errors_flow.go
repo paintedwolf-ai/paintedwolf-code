@@ -42,12 +42,43 @@ func (a *sentinelAnalysis) resolveInterface(m *types.Func, tree handlerErrorTree
 // Inspection sites such as errors.Is(err, sentinel) are excluded.
 // polymorphicSentinelValidators names shared defense-in-depth validators on
 // host/confined multiplexers (such as exec.LaunchPlan.validate) whose confined
-// branches are already enforced at each confined subsystem's own boundary.
-// Excluding them from context-insensitive producer propagation prevents
+// branches are reached only when a caller passes a confined LaunchPlan.
+// Excluding the multiplexer from context-insensitive propagation prevents
 // host-internal callers (e.g. gitexec HostLaunch) from being misclassified as
-// confinement-refusal producers.
+// confinement-refusal producers, while confinedLaunchConstructors below still
+// attributes every confined exec call site (such as mcp/connector.go's
+// PrepareCommand with AgentLaunch(LaunchLocalMCP, ...)).
 var polymorphicSentinelValidators = map[string]bool{
 	"(github.com/lycaon/lycaon/internal/exec.LaunchPlan).validate": true,
+}
+
+var confinedLaunchConstructors = map[string]bool{
+	"github.com/lycaon/lycaon/internal/exec.AgentLaunch":          true,
+	"github.com/lycaon/lycaon/internal/exec.BundledScannerLaunch": true,
+	"github.com/lycaon/lycaon/internal/exec.DocumentCoreLaunch":   true,
+	"github.com/lycaon/lycaon/internal/exec.OCREngineLaunch":      true,
+}
+
+func exprUsesConfinedLaunchConstructor(expr ast.Expr, info *types.Info) bool {
+	if expr == nil {
+		return false
+	}
+	found := false
+	ast.Inspect(expr, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if fn := calledFuncObj(call.Fun, info); fn != nil && confinedLaunchConstructors[fn.FullName()] {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
 }
 
 func (a *sentinelAnalysis) computeSentinelProducers(tree handlerErrorTree, typed *invariants.Program, sentinels map[*types.Var]bool) {
@@ -102,14 +133,29 @@ func (a *sentinelAnalysis) computeSentinelProducers(tree handlerErrorTree, typed
 		a.producers[s] = map[*types.Func]bool{}
 	}
 
-	for fnObj, di := range funcDecls {
+	var validatorFuncs []*types.Func
+	validatorSet := map[*types.Func]bool{}
+	for fnObj := range funcDecls {
 		if polymorphicSentinelValidators[fnObj.FullName()] {
+			validatorFuncs = append(validatorFuncs, fnObj)
+			validatorSet[fnObj] = true
+		}
+	}
+	for fnObj, di := range funcDecls {
+		if validatorSet[fnObj] {
 			continue
 		}
 		if !signatureReturnsError(fnObj.Type().(*types.Signature)) {
 			continue
 		}
-		summaries[fnObj] = analyzeFunctionErrorReturns(di.decl, di.info, sentinels, resolveIface, unwraps)
+		summaries[fnObj] = analyzeFunctionErrorReturns(di.decl, di.info, sentinels, resolveIface, unwraps, validatorFuncs, validatorSet)
+	}
+	// Analyze the validator functions themselves so confined exec call sites
+	// referencing them still propagate their sentinels (without polluting
+	// context-insensitive callers like HostLaunch).
+	for _, fnObj := range validatorFuncs {
+		di := funcDecls[fnObj]
+		summaries[fnObj] = analyzeFunctionErrorReturns(di.decl, di.info, sentinels, resolveIface, unwraps, nil, nil)
 	}
 
 	// Fixed-point 1: determine which error parameters each function wraps into
@@ -313,6 +359,8 @@ func analyzeFunctionErrorReturns(
 	sentinels map[*types.Var]bool,
 	resolveIface func(*types.Func) []*types.Func,
 	unwraps *unwrapResolver,
+	confinedValidators []*types.Func,
+	skipCallees map[*types.Func]bool,
 ) *errorFlow {
 	out := newErrorFlow()
 
@@ -389,12 +437,19 @@ func analyzeFunctionErrorReturns(
 			}
 			if isInterfaceMethod(fn) {
 				for _, impl := range resolveIface(fn) {
-					dst.callees[impl] = true
+					if !skipCallees[impl] {
+						dst.callees[impl] = true
+					}
 				}
-			} else {
+			} else if !skipCallees[fn] {
 				dst.callees[fn] = true
 			}
 			for i, arg := range node.Args {
+				if len(confinedValidators) > 0 && exprUsesConfinedLaunchConstructor(arg, info) {
+					for _, vf := range confinedValidators {
+						dst.callees[vf] = true
+					}
+				}
 				paramPos := callParamIndex(sig, i)
 				if paramPos < 0 || !paramCanCarryError(sig, paramPos) {
 					continue
