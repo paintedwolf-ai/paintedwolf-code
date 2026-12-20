@@ -1,6 +1,8 @@
 package recordsql
 
 import (
+	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -115,4 +117,80 @@ func TestCompletenessRulesAndCoverageTable(t *testing.T) {
 	if len(seenRules) != len(ruleReason) {
 		t.Fatalf("covered %d completeness rules, want %d", len(seenRules), len(ruleReason))
 	}
+}
+
+func TestCoverageEmptySessionDiagnosticsAndErrors(t *testing.T) {
+	ctx := t.Context()
+	diagErr := errors.New("diagnostics reader failed")
+	commitsErr := errors.New("commits reader failed")
+	failDiag := false
+
+	readers := &recordrelations.Readers{
+		Diagnostics: func(context.Context, recordrelations.Request) ([]recordrelations.DiagnosticsRow, []recordrelations.Incomplete, error) {
+			if failDiag {
+				return nil, nil, diagErr
+			}
+			return []recordrelations.DiagnosticsRow{{Reason: "ok"}}, []recordrelations.Incomplete{{Reason: recordrelations.ReasonBudget, Subject: "diag", Count: 1}}, nil
+		},
+		GitCommits: func(context.Context, recordrelations.Request) ([]recordrelations.GitCommitsRow, []recordrelations.Incomplete, error) {
+			return nil, nil, commitsErr
+		},
+	}
+
+	d := sqlite.NewPrivateDriver()
+	m, err := Register(d)
+	testutil.FailErr(t, "register", err)
+	testutil.FailErr(t, "bind", m.Bind("main", readers))
+	db, c, err := sqlconn.Open(ctx, d, ":memory:")
+	testutil.FailErr(t, "open", err)
+	t.Cleanup(func() { _ = c.Close(); _ = db.Close(); d.ReleasePrivateModules() })
+	for _, list := range [](func() ([]schema.Object, error)){schema.Objects, schema.Records} {
+		objects, err := list()
+		testutil.FailErr(t, "objects", err)
+		for _, o := range objects {
+			if o.Kind == schema.Record {
+				_, err := c.ExecContext(ctx, o.PhysicalSQL())
+				testutil.FailErr(t, "declare "+o.Name, err)
+			}
+		}
+	}
+
+	// Empty session coverage before any incomplete read.
+	if got := m.SessionCoverage(); len(got) != 0 {
+		t.Fatalf("empty SessionCoverage = %+v", got)
+	}
+	m.Begin(ctx)
+	n, err := drain(ctx, c, "SELECT * FROM coverage")
+	testutil.FailErr(t, "empty coverage", err)
+	if n != 0 || m.Calls != 0 {
+		t.Fatalf("empty coverage rows=%d calls=%d, want 0/0", n, m.Calls)
+	}
+	m.End()
+
+	// Bound Diagnostics reader returns rows and records session coverage.
+	m.Begin(ctx)
+	row, err := firstRow(ctx, c, "SELECT reason FROM diagnostics", 1)
+	testutil.FailErr(t, "diagnostics", err)
+	if row[0] != "ok" {
+		t.Fatalf("diagnostics row = %v", row)
+	}
+	m.End()
+	if got := m.SessionCoverage(); len(got) != 1 || got[0].Relation != recordrelations.Diagnostics || got[0].Reason != recordrelations.ReasonBudget {
+		t.Fatalf("SessionCoverage after diagnostics = %+v", got)
+	}
+
+	// Diagnostics reader error surfaces via Failure().
+	failDiag = true
+	m.Begin(ctx)
+	if _, err := drain(ctx, c, "SELECT reason FROM diagnostics"); err == nil || !errors.Is(m.Failure(), diagErr) {
+		t.Fatalf("diagnostics error: err=%v failure=%v", err, m.Failure())
+	}
+	m.End()
+
+	// Default relation reader error surfaces via Failure().
+	m.Begin(ctx)
+	if _, err := drain(ctx, c, "SELECT sha FROM git_commits"); err == nil || !errors.Is(m.Failure(), commitsErr) {
+		t.Fatalf("git_commits error: err=%v failure=%v", err, m.Failure())
+	}
+	m.End()
 }
