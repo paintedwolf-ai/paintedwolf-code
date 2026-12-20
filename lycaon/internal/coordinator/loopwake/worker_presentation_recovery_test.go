@@ -102,8 +102,9 @@ func TestWorkerClaimsRecoverAcrossAdmissionAndSettlement(t *testing.T) {
 	testutil.FailErr(t, "start own notice turn", err)
 	var notices []string
 	for _, ref := range results[1:] {
-		msg := api.Message{ID: uuid.NewString(), Role: api.MessageRoleUser, Kind: api.MessageKindHostKick, Origin: api.MessageOriginHost, Content: "worker result", WorkerNotice: &ref, ContentParts: []api.MessageContentPart{{Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, Content: "worker result", Source: api.ContentSourceWorkerResultData}}}
-		testutil.FailErr(t, "commit notice", repository.Transcript.AppendMessages(ctx, session, msg))
+		msg := api.Message{ID: uuid.NewString(), Role: api.MessageRoleUser, Kind: api.MessageKindHostKick, Origin: api.MessageOriginHost, Content: "worker result", ContentParts: []api.MessageContentPart{{Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, Content: "worker result", Source: api.ContentSourceWorkerResultData}}}
+		_, err := repository.Transcript.AppendWorkerNotice(ctx, session, msg, ref)
+		testutil.FailErr(t, "commit notice", err)
 		notices = append(notices, msg.ID)
 		delete(want, awaitstore.WorkerClaim{JobID: ref.JobID, Attempt: ref.Attempt})
 	}

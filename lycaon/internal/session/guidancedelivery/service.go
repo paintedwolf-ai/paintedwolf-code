@@ -28,6 +28,7 @@ type TranscriptStore interface {
 }
 type Transcript interface {
 	Append(context.Context, string, ...api.Message) error
+	AppendWorkerNotice(context.Context, string, api.Message, api.WorkerResultRef) (api.Message, error)
 }
 type CycleState interface {
 	ForSession(context.Context, *api.Session) surface.ImplementSessionState

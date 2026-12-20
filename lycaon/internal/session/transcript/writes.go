@@ -9,6 +9,18 @@ import (
 )
 
 func (m *Service) Append(ctx context.Context, sessionID string, msgs ...api.Message) error {
+	return m.appendMessages(ctx, sessionID, nil, msgs)
+}
+
+func (m *Service) AppendWorkerNotice(ctx context.Context, sessionID string, msg api.Message, notice api.WorkerResultRef) (api.Message, error) {
+	rows := []api.Message{msg}
+	if err := m.appendMessages(ctx, sessionID, &notice, rows); err != nil {
+		return api.Message{}, err
+	}
+	return rows[0], nil
+}
+
+func (m *Service) appendMessages(ctx context.Context, sessionID string, notice *api.WorkerResultRef, msgs []api.Message) error {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) {
 		return fmt.Errorf("session store not configured")
 	}
@@ -19,13 +31,26 @@ func (m *Service) Append(ctx context.Context, sessionID string, msgs ...api.Mess
 	if err != nil {
 		return err
 	}
-	if m.workflows != nil {
-		err = m.workflows.Transcript.StampAndAppendMessages(ctx, sessionID, stamped...)
+	if notice != nil {
+		var saved api.Message
+		if m.workflows != nil {
+			saved, err = m.workflows.Transcript.StampAndAppendWorkerNotice(ctx, sessionID, stamped[0], *notice)
+		} else {
+			saved, err = m.transcriptStore.AppendWorkerNotice(ctx, sessionID, stamped[0], *notice)
+		}
+		if err != nil {
+			return err
+		}
+		stamped[0] = saved
 	} else {
-		err = m.transcriptStore.AppendMessages(ctx, sessionID, stamped...)
-	}
-	if err != nil {
-		return err
+		if m.workflows != nil {
+			err = m.workflows.Transcript.StampAndAppendMessages(ctx, sessionID, stamped...)
+		} else {
+			err = m.transcriptStore.AppendMessages(ctx, sessionID, stamped...)
+		}
+		if err != nil {
+			return err
+		}
 	}
 	copy(msgs, stamped)
 	m.PublishAppends(ctx, sessionID, stamped...)

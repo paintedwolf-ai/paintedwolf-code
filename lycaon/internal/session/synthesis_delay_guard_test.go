@@ -349,6 +349,9 @@ func (s stubWorkflowManifest) TryResolveUserFeedback(context.Context, string, st
 func (s stubWorkflowManifest) StampAndAppendMessages(context.Context, string, ...api.Message) error {
 	return nil
 }
+func (s stubWorkflowManifest) StampAndAppendWorkerNotice(_ context.Context, _ string, msg api.Message, _ api.WorkerResultRef) (api.Message, error) {
+	return msg, nil
+}
 func (s stubWorkflowManifest) AnnouncePendingAsk(context.Context, string) {}
 func (s stubWorkflowManifest) RecordWorkerTerminalProof(context.Context, string, string, string) error {
 	return nil

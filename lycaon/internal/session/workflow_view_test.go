@@ -148,6 +148,11 @@ func (r *recordingWorkflowView) StampAndAppendMessages(ctx context.Context, sess
 	return nil
 }
 
+func (r *recordingWorkflowView) StampAndAppendWorkerNotice(ctx context.Context, sessionID string, msg api.Message, _ api.WorkerResultRef) (api.Message, error) {
+	r.record("StampAndAppendWorkerNotice")
+	return msg, nil
+}
+
 func (r *recordingWorkflowView) AnnouncePendingAsk(ctx context.Context, sessionID string) {
 	r.record("AnnouncePendingAsk")
 }
