@@ -194,3 +194,103 @@ func TestDerivedPublicationKeepsOneOmissionCatalogPerOccurrence(t *testing.T) {
 		t.Fatal("captured declaration lost socket references after reload")
 	}
 }
+
+func TestPythonOutsideRouteSingleSourceProjectionAndEvaluation(t *testing.T) {
+	loader, err := NewLoader(schemaDir(t))
+	if err != nil {
+		t.Fatalf("NewLoader: %v", err)
+	}
+	rs, err := loader.LoadEffectivePolicy()
+	if err != nil {
+		t.Fatalf("LoadEffectivePolicy: %v", err)
+	}
+	pipe := NewGuardPipeline(rs, loader, NewCounterStore())
+	pipe.EnableAnchor(AnchorToolPost)
+
+	t.Run("valid_routes_and_contradictory_flags_overwritten", func(t *testing.T) {
+		cases := []struct {
+			route       string
+			wantCommand bool
+			wantRead    bool
+		}{
+			{"command", true, false},
+			{"read", false, true},
+			{"attach", false, false},
+		}
+		fixes := make(map[string]string, len(cases))
+		for _, tc := range cases {
+			gc := NewGuardContext()
+			gc.ObserveToolCall("python", map[string]any{})
+			// Inject contradictory flags to prove single-source derivation overwrites them.
+			gc.ObservationData = map[string]any{
+				"python_outside_attempts":      int64(2),
+				"python_outside_paths_display": `"/etc/passwd"`,
+				"python_outside_withheld":      false,
+				"python_folders_display":       "$repo",
+				"python_outside_read_route":    tc.route,
+				"python_outside_route_command": !tc.wantCommand,
+				"python_outside_route_read":    !tc.wantRead,
+			}
+			facts := activation(gc)
+			if facts["paintedwolf.python_outside_route_command"] != tc.wantCommand ||
+				facts["paintedwolf.python_outside_route_read"] != tc.wantRead {
+				t.Fatalf("route=%q derived flags = (%v, %v), want (%v, %v)",
+					tc.route, facts["paintedwolf.python_outside_route_command"], facts["paintedwolf.python_outside_route_read"],
+					tc.wantCommand, tc.wantRead)
+			}
+			res, err := pipe.EvaluateBlock(t.Context(), AnchorToolPost, gc)
+			if err != nil {
+				t.Fatalf("EvaluateBlock(route=%q): %v", tc.route, err)
+			}
+			if res == nil || res.Decision == nil || res.Decision.Code != "PYTHON_PATH_OUTSIDE_FOLDERS" {
+				t.Fatalf("route=%q did not emit PYTHON_PATH_OUTSIDE_FOLDERS: res=%+v", tc.route, res)
+			}
+			fixes[tc.route] = res.Decision.Copy["fix"]
+		}
+		if fixes["command"] == "" || fixes["read"] == "" || fixes["attach"] == "" ||
+			fixes["command"] == fixes["read"] || fixes["read"] == fixes["attach"] || fixes["command"] == fixes["attach"] {
+			t.Fatalf("expected three distinct non-empty fixes for valid routes")
+		}
+	})
+
+	t.Run("absent_and_invalid_routes_never_fire", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			route any
+		}{
+			{"absent", nil},
+			{"empty", ""},
+			{"invalid", "bogus"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				gc := NewGuardContext()
+				gc.ObserveToolCall("python", map[string]any{})
+				gc.ObservationData = map[string]any{
+					"python_outside_attempts":      int64(2),
+					"python_outside_paths_display": `"/etc/passwd"`,
+					"python_outside_withheld":      false,
+					"python_folders_display":       "$repo",
+					"python_outside_route_command": true,
+					"python_outside_route_read":    true,
+				}
+				if tc.route != nil {
+					gc.ObservationData["python_outside_read_route"] = tc.route
+				}
+				facts := activation(gc)
+				if _, ok := facts["paintedwolf.python_outside_route_command"]; ok {
+					t.Fatalf("invalid/absent route=%v must not leave derived route_command flag", tc.route)
+				}
+				if _, ok := facts["paintedwolf.python_outside_route_read"]; ok {
+					t.Fatalf("invalid/absent route=%v must not leave derived route_read flag", tc.route)
+				}
+				res, err := pipe.EvaluateBlock(t.Context(), AnchorToolPost, gc)
+				if err != nil {
+					t.Fatalf("EvaluateBlock: %v", err)
+				}
+				if res != nil && res.Decision != nil && res.Decision.Code == "PYTHON_PATH_OUTSIDE_FOLDERS" {
+					t.Fatalf("invalid/absent route=%v must not fire PYTHON_PATH_OUTSIDE_FOLDERS", tc.route)
+				}
+			})
+		}
+	})
+}

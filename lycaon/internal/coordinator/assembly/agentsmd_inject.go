@@ -9,24 +9,29 @@ import (
 	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
-// AgentsMDPolicyDelivery carries resolved policy messages and active-root layout facts.
+// AgentsMDPolicyDelivery carries resolved policy messages and the active root.
 type AgentsMDPolicyDelivery struct {
-	Messages            []api.Message
-	ActiveRootID        string
-	ActiveRootHasNested bool
+	Messages     []api.Message
+	ActiveRootID string
+}
+
+// agentsMDIndex pins the published index for the turn, so a build that
+// finishes mid-turn cannot shift the standing prefix or overlay placement.
+func (e *turnContextAssembler) agentsMDIndex(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) AgentsMDIndex {
+	if e == nil || sess == nil || turn == nil || e.deps.AgentsMD.Index == nil {
+		return AgentsMDIndex{}
+	}
+	if turn.agentsMDIndex == nil {
+		index := e.deps.AgentsMD.Index(ctx, sess, !turn.projection)
+		turn.agentsMDIndex = &index
+	}
+	return *turn.agentsMDIndex
 }
 
 // agentsMDIndexInject keeps the session index in every standing prompt prefix.
 func (e *turnContextAssembler) agentsMDIndexInject(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) []api.Message {
-	if e == nil || sess == nil || turn == nil {
-		return nil
-	}
-	deps := e.deps
-	if deps.AgentsMD.Index == nil {
-		return nil
-	}
-	block, ok := deps.AgentsMD.Index(ctx, sess)
-	if !ok || strings.TrimSpace(block.Content) == "" {
+	block := e.agentsMDIndex(ctx, sess, turn).Message
+	if strings.TrimSpace(block.Content) == "" {
 		return nil
 	}
 	block.ContextPinned = true
@@ -51,7 +56,9 @@ func (e *turnContextAssembler) agentsMDRootInject(ctx context.Context, sess *api
 
 // splitPreHistoryAgentsMDPolicies lifts the active root's stable policy blocks
 // before history when doing so preserves jurisdiction and nested/overlay order.
-func splitPreHistoryAgentsMDPolicies(delivery AgentsMDPolicyDelivery) (preHistory, tail []api.Message) {
+// The overlay follows nested policy, so it is lifted only when the index shows
+// the active root has none.
+func splitPreHistoryAgentsMDPolicies(delivery AgentsMDPolicyDelivery, index AgentsMDIndex) (preHistory, tail []api.Message) {
 	activeRootID := delivery.ActiveRootID
 	if activeRootID == "" {
 		return nil, delivery.Messages
@@ -59,7 +66,7 @@ func splitPreHistoryAgentsMDPolicies(delivery AgentsMDPolicyDelivery) (preHistor
 	overlayRel := settingsoverlay.Rel("AGENTS.md")
 	for _, msg := range delivery.Messages {
 		rootID, path, ok := projectPolicyLocation(msg)
-		if ok && rootID == activeRootID && (path == "AGENTS.md" || (path == overlayRel && !delivery.ActiveRootHasNested)) {
+		if ok && rootID == activeRootID && (path == "AGENTS.md" || (path == overlayRel && index.RootOnly)) {
 			preHistory = append(preHistory, msg)
 			continue
 		}

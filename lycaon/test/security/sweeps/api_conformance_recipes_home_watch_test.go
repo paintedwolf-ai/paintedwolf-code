@@ -72,18 +72,42 @@ func homeReissue(ctx context.Context, s *conformanceSweep, op *conformanceOp) (s
 	}), nil
 }
 
-func watchCreate(_ context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
+func watchModel(ctx context.Context, s *conformanceSweep) (string, error) {
+	return hostRecipeOnce(s, "standing-watch-model", func() (string, error) {
+		fields, err := hostRecipeProviderFields(s, false)
+		if err != nil {
+			return "", err
+		}
+		const model = "conformance-model"
+		supported := wire.ProviderCapabilityEvidence{State: "supported"}
+		unknown := wire.ProviderCapabilityEvidence{State: "unknown"}
+		fields["models"] = []wire.ProviderModelConfig{{ID: model, Capabilities: &wire.ProviderModelCapabilities{
+			Chat: supported, Tools: supported, Streaming: unknown, Vision: unknown, Reasoning: unknown, StructuredOutput: unknown, PromptCaching: unknown,
+		}}}
+		_, err = s.prerequisite(ctx, "createProvider", successInputs{fields: fields})
+		return fields["id"].(string) + ":" + model, err
+	})
+}
+
+func watchCreate(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
+	model, err := watchModel(ctx, s)
+	if err != nil {
+		return successInputs{}, err
+	}
 	return sessionJSON(map[string]string{"id": s.fixture.project.ID}, wire.CreateStandingWatchRequest{
 		Name: "Conformance timer " + uuid.NewString()[:8], Prompt: "Summarize fixture progress.", TimeZone: "UTC",
-		Conditions:    []wire.WatchCondition{{Kind: "timer", EveryMinutes: 1440}},
-		AllowUnpriced: true,
+		Conditions: []wire.WatchCondition{{Kind: "timer", EveryMinutes: new(int64(1440))}},
+		ModelID:    &model, AllowUnpriced: true,
 	}), nil
 }
 
 func watchStanding(purpose string) func(context.Context, *conformanceSweep, *conformanceOp) (successInputs, error) {
 	return func(ctx context.Context, s *conformanceSweep, op *conformanceOp) (successInputs, error) {
 		created, err := sessionOnce(s, "standing-watch:"+purpose, func() (map[string]any, error) {
-			input, _ := watchCreate(ctx, s, op)
+			input, err := watchCreate(ctx, s, op)
+			if err != nil {
+				return nil, err
+			}
 			initial, err := s.prerequisite(ctx, "createStandingWatch", input)
 			if err != nil || purpose != "resume" {
 				return initial, err
@@ -102,7 +126,9 @@ func watchStanding(purpose string) func(context.Context, *conformanceSweep, *con
 		case "update":
 			name := "Updated conformance timer"
 			return sessionJSON(params, wire.UpdateStandingWatchRequest{Revision: revision, Name: &name}), nil
-		case "pause", "resume":
+		case "delete":
+			return successInputs{params: params, query: map[string]string{"revision": fmt.Sprint(revision)}}, nil
+		case "pause", "resume", "run":
 			return sessionJSON(params, wire.StandingWatchRevisionRequest{Revision: revision}), nil
 		default:
 			return successInputs{params: params}, nil
@@ -175,7 +201,11 @@ func watchAgent(purpose string) func(context.Context, *conformanceSweep, *confor
 		}
 		switch purpose {
 		case "keep":
-			return sessionJSON(params, wire.KeepWatchRequest{AllowUnpriced: true}), nil
+			model, err := watchModel(ctx, s)
+			if err != nil {
+				return successInputs{}, err
+			}
+			return sessionJSON(params, wire.KeepWatchRequest{ModelID: &model, AllowUnpriced: new(true)}), nil
 		case "delivery":
 			return sessionJSON(params, wire.UpdateWatchDeliveryRequest{Delivery: "wake"}), nil
 		default:

@@ -70,6 +70,7 @@ func (o PromptSubmissionOrigin) Valid() bool {
 
 // PromptSubmission is the receipt written before asynchronous prompt work begins.
 type PromptSubmission struct {
+	Admission         *SubmissionAdmission `json:"-"`
 	Mode              *api.SessionMode
 	ID                string
 	SessionID         string
@@ -206,4 +207,12 @@ func (s *sqlCore) promptSubmissionFromValues(
 		out.CompletedAt = &value
 	}
 	return &out, nil
+}
+
+// SubmissionAdmission binds the initiating operation to a new prompt receipt.
+// Hooks are transient and never persisted in the submission journal.
+type SubmissionAdmission struct {
+	Eligible     func(context.Context) bool
+	BeforeCommit func(context.Context, *sql.Tx) error
+	AfterCommit  func() error
 }

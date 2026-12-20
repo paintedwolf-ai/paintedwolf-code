@@ -60,6 +60,8 @@ type Row struct {
 // Result is the worker's latest result and what became of it.
 type Result struct {
 	Handle string
+	// Status is the round's actual terminal status (complete, partial, blocked, failed).
+	Status string
 	// Disposition is unaccounted, accounted, landed, rejected, shelved, or
 	// open for changes neither landed, rejected nor shelved.
 	Disposition string
@@ -257,7 +259,13 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 	if round, ok := snap.LatestResult(); ok {
 		d := snap.Dispositions[round.ResultID]
 		disp := workerrecords.ResultDisposition(d.ChangeState, round.CheckpointID, d.AccountedAt)
-		row.Result = &Result{Handle: round.ResultID, Disposition: disp}
+		status := ""
+		if s.Reader.Jobs != nil {
+			if job, found := s.Reader.Jobs.Get(round.JobID); found && job != nil {
+				status = string(api.WorkerTaskLegStatus(*job))
+			}
+		}
+		row.Result = &Result{Handle: round.ResultID, Status: status, Disposition: disp}
 		row.DispositionLabel = dispositionLabel(disp)
 		row.ShelveReason = d.ShelveReason
 	}
@@ -432,12 +440,14 @@ func (r Roster) Vars() []map[string]any {
 			"workspace_state": string(row.WorkspaceState), "workspace_label": row.WorkspaceLabel,
 			"state": string(row.State), "reason": strings.ReplaceAll(string(row.Reason), "_", " "),
 			"state_label": row.StateLabel, "updated_at": row.UpdatedAt, "about": row.About,
-			"question": row.Question, "parked_reason": row.ParkedReason, "shelve_reason": row.ShelveReason,
-			"read": row.Read.Shown, "read_omitted": row.Read.Omitted,
+			"question": row.Question, "parked_reason": strings.TrimSpace(row.ParkedReason),
+			"shelve_reason": row.ShelveReason,
+			"read":          row.Read.Shown, "read_omitted": row.Read.Omitted,
 			"changed": row.Changed.Shown, "changed_omitted": row.Changed.Omitted,
 		}
 		if row.Result != nil {
 			m["result_handle"] = row.Result.Handle
+			m["result_status"] = row.Result.Status
 			m["result_disposition"] = row.Result.Disposition
 			m["disposition_label"] = row.DispositionLabel
 		}

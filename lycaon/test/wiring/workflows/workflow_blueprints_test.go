@@ -135,6 +135,7 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 		}},
 	)
 	call.Identity.ToolCallID = uuid.NewString()
+	call.Turn.TurnWorkerRoster = wiring.ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
 	_, err = h.ToolRegistry.Run(ctx, "instruct_worker", map[string]any{
 		"worker":       "leg-core",
 		"instructions": "Update app.go and run verification.",
@@ -287,6 +288,7 @@ func TestSameRuntimeAmbientAndGatedWorkflowReviewVerifyDecision(t *testing.T) {
 			api.ToolCall{ID: "a-d2", Name: "complete_leg", Args: map[string]any{"leg_status": "complete", "brief": "Updated V() to return 2.", "objectives_met": []any{"Updated V"}}},
 		)
 		call.Identity.ToolCallID = uuid.NewString()
+		call.Turn.TurnWorkerRoster = wiring.ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
 		_, err = h.ToolRegistry.Run(ctx, "instruct_worker", map[string]any{"worker": implW.Name, "instructions": "Update V() to return 2."}, call)
 		testutil.FailErr(t, "instruct R2", err)
 		testutil.FailErr(t, "drain R2", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))

@@ -76,13 +76,26 @@ func (p *Provider) Profile() providerprofile.Profile { return p.profile }
 
 // Prepare projects a completion onto the native content wire.
 func (p *Provider) Prepare(req modelcall.CompletionRequest) Request {
-	model := p.ResolveModel(req)
+	return p.prepareWithProvenance(&req)
+}
+
+func (p *Provider) prepareWithProvenance(req *modelcall.CompletionRequest) Request {
+	model := p.ResolveModel(*req)
 	entry, _ := p.ModelEntry(model)
 	vision := modelinfo.Supported(entry.EffectiveCapabilities().Vision)
-	req.Messages = providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
-	system, contents := ProjectMessages(req.Messages, vision, req.Debug.SessionID)
+	msgs := providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
+	var system *vertexExpressContent
+	var contents []vertexExpressContent
+	if req.Provenance != nil {
+		var sysOrigins []int
+		var msgOrigins []vertexPartOrigin
+		system, contents, sysOrigins, msgOrigins = projectMessagesWithOrigins(msgs, vision, req.Debug.SessionID)
+		attachWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
+	} else {
+		system, contents = ProjectMessages(msgs, vision, req.Debug.SessionID)
+	}
 
-	cfg := p.resolveRequestControls(req, model)
+	cfg := p.resolveRequestControls(*req, model)
 	out := Request{Contents: contents, SystemInstruction: system, Tools: ProjectTools(req.Tools), GenerationConfig: &cfg}
 	if len(req.Tools) > 0 && !req.ToolsCallable() {
 		out.ToolConfig = &vertexExpressToolConfig{FunctionCallingConfig: vertexExpressFunctionCallingConfig{Mode: "NONE"}}
@@ -112,13 +125,14 @@ func (p *Provider) newHTTPRequest(ctx context.Context, url string, body []byte) 
 }
 
 func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	body, err := literaljson.Marshal(p.Prepare(req))
+	body, err := literaljson.Marshal(p.prepareWithProvenance(&req))
 	if err != nil {
 		return nil, err
 	}
 	model := p.ResolveModel(req)
 	url := p.modelURL(model, "generateContent", false)
-	req.ControlCapture.Record(body)
+	req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectVertexExpress, body)
+	ctx = modelcall.WithAttemptCapture(ctx, req.ControlCapture)
 	resp, err := p.doGenerateContentWithHTTPRetry(ctx, model, url, body)
 	if err != nil {
 		return nil, err
@@ -163,13 +177,14 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 }
 
 func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	body, err := literaljson.Marshal(p.Prepare(req))
+	body, err := literaljson.Marshal(p.prepareWithProvenance(&req))
 	if err != nil {
 		return nil, err
 	}
 	model := p.ResolveModel(req)
 	url := p.modelURL(model, "streamGenerateContent", true)
-	req.ControlCapture.Record(body)
+	req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectVertexExpress, body)
+	ctx = modelcall.WithAttemptCapture(ctx, req.ControlCapture)
 	resp, err := p.doGenerateContentWithHTTPRetry(ctx, model, url, body) //nolint:bodyclose // The reader goroutine closes the body.
 	if err != nil {
 		return nil, err
@@ -188,7 +203,7 @@ func (p *Provider) doGenerateContentWithHTTPRetry(ctx context.Context, model, ur
 			if err != nil {
 				return nil, err
 			}
-			return p.client.Do(httpReq)
+			return providerwire.RecordHTTPAttempt(modelcall.AttemptCaptureFromContext(attemptCtx), httpReq, p.client.Do)
 		},
 		Describe: vertexExpressHTTPError,
 	})

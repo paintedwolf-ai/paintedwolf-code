@@ -139,6 +139,9 @@ type supervisor struct {
 	performer *performerClient
 	// targets keeps sandbox processes' handles across their calls.
 	targets *targetHandles
+	// beforeSocketConnect is an in-process synchronization seam; it is never
+	// read from a plan or configuration and carries no authorization.
+	beforeSocketConnect func()
 }
 
 func newSupervisor(control *os.File, network Network, refusals io.Writer) (*supervisor, error) {
@@ -161,6 +164,7 @@ func newSupervisor(control *os.File, network Network, refusals io.Writer) (*supe
 		control:     control, network: network, factory: factory,
 		relays: newDatagramRelays(network, factory), host: newHostSockets(),
 		refusals: &refusalLines{w: refusals}, targets: newTargetHandles(),
+		beforeSocketConnect: loadSocketConnectPauseHook(),
 	}, nil
 }
 

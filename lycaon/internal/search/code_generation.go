@@ -77,18 +77,16 @@ func resolveSearchCodeGeneration(ctx context.Context, catalog *sourcecatalog.Cat
 	if budget.normalize() == BudgetInteractive || selection.include || len(selection.paths) != 0 || !repochange.Coverage(path).Watching {
 		return resolveRequestedCodeGeneration(ctx, catalog, root, wallEnd, selection.include, selection.paths...)
 	}
-	freshnessEnd := time.Now().Add(completeCatalogFreshnessWait)
-	if wallEnd.Before(freshnessEnd) {
-		freshnessEnd = wallEnd
-	}
-	barrierCtx, cancel := context.WithDeadline(ctx, freshnessEnd)
 	workcount.Waited(ctx, workcount.WaitWatcherSettle)
-	settled := repochange.SettleRootStatus(barrierCtx, path, time.Until(freshnessEnd))
-	cancel()
-	if ctx.Err() == nil && (settled != repochange.SettleQuiet || !repochange.Coverage(path).Complete) {
+	settled := repochange.SettleRootStatus(ctx, path, completeCatalogFreshnessWait)
+	if err := ctx.Err(); err != nil {
+		return codeGeneration{}, err
+	}
+	if settled != repochange.SettleQuiet || !repochange.Coverage(path).Complete {
 		catalog.InvalidateRoot(path) //nolint:contextcheck // The catalog owns refresh after the search stops waiting.
 	}
-	return openCodeGeneration(ctx, catalog, root, wallEnd, max(0, time.Until(freshnessEnd)))
+	// A spent watcher budget can force a refresh even while the search has time left.
+	return openCodeGeneration(ctx, catalog, root, wallEnd, max(0, time.Until(wallEnd)))
 }
 
 var errCodeCatalogWarming = errors.New("source catalog is warming")

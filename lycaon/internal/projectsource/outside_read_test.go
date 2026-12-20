@@ -55,7 +55,20 @@ func TestOutsideReadRequiresTheRecordedAddress(t *testing.T) {
 	if _, err := ReadProjectSource(p, req); !errors.Is(err, ErrSourcePathDenied) {
 		t.Fatalf("dangling redirected outside source = %v", err)
 	}
-
+	if os.Geteuid() != 0 {
+		deniedDir := filepath.Join(base, "denied")
+		testutil.FailErr(t, "create denied folder", os.Mkdir(deniedDir, 0o700))
+		deniedFile := filepath.Join(deniedDir, "secret.txt")
+		testutil.FailErr(t, "write denied file", os.WriteFile(deniedFile, []byte("secret"), 0o000))
+		t.Cleanup(func() { _ = os.Chmod(deniedFile, 0o600) })
+		deniedRel, ok := projectroot.OutsideRel(deniedFile)
+		if !ok {
+			t.Fatal("denied fixture lacks an outside address")
+		}
+		if _, err := ReadProjectSource(p, SourceReadRequest{RootID: "outside", Path: deniedRel}); !errors.Is(err, ErrSourcePathDenied) {
+			t.Fatalf("permission-denied outside source = %v, want ErrSourcePathDenied", err)
+		}
+	}
 }
 
 func TestOutsideSourceStreamRejectsAChangedParent(t *testing.T) {

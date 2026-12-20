@@ -163,36 +163,6 @@ func (s Store) Available() bool {
 	return strings.TrimSpace(s.Root) != "" && strings.TrimSpace(s.Dir) != ""
 }
 
-// RemoveAtBefore removes a path last written before cutoff.
-func (s Store) RemoveAtBefore(rel string, cutoff time.Time) (bool, error) {
-	if strings.TrimSpace(s.Root) == "" {
-		return false, ErrNoStore
-	}
-	rel = filepath.ToSlash(strings.TrimSpace(rel))
-	if rel == "" || filepath.IsAbs(rel) || sandbox.HasParentTraversal(rel) {
-		return false, fmt.Errorf("blobstore: invalid relative path %q", rel)
-	}
-	state, releaseState := s.acquireState()
-	defer releaseState()
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	abs := filepath.Join(s.Root, filepath.FromSlash(rel))
-	info, err := os.Stat(abs)
-	if errors.Is(err, os.ErrNotExist) {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if !cutoff.IsZero() && !info.ModTime().Before(cutoff) {
-		return false, nil
-	}
-	if err := os.Remove(abs); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return false, err
-	}
-	return true, nil
-}
-
 // Put streams r into the content-addressed layout and returns its wire path.
 func (s Store) Put(name string, r io.Reader, limit bytebound.Materialization) (Blob, error) {
 	return s.PutContext(context.Background(), name, r, limit)
@@ -478,7 +448,7 @@ func (s Store) OpenDerived(id, name string) (io.ReadCloser, error) {
 
 // derivedRel is the host-data path of a derived file, once the blob it belongs to exists.
 func (s Store) derivedRel(id, name string) (string, error) {
-	if _, _, err := s.findEntry(id); err != nil {
+	if _, err := s.findEntry(id); err != nil {
 		return "", err
 	}
 	leaf := SafeName(name)
@@ -490,59 +460,6 @@ func (s Store) derivedRel(id, name string) (string, error) {
 
 // ErrNotFound means no blob is stored under the given id.
 var ErrNotFound = errors.New("blobstore: no such blob")
-
-// Resolve looks up a blob by ID.
-func (s Store) Resolve(id string) (Blob, error) {
-	if !s.Available() {
-		return Blob{}, ErrNoStore
-	}
-	rel, name, err := s.findEntry(id)
-	if err != nil {
-		return Blob{}, err
-	}
-	// The on-disk file holds a compressed body; Blob.Size is the plaintext
-	// contract every caller budgets against, so it is measured, not stat'd.
-	size, err := plaintextSize(filepath.Join(s.Root, filepath.FromSlash(rel)))
-	if err != nil {
-		return Blob{}, fmt.Errorf("blobstore: measure blob %s: %w", id, err)
-	}
-	return Blob{ID: id, Rel: rel, Name: name, Size: size}, nil
-}
-
-// findEntry locates a blob's stored file without reading its body.
-func (s Store) findEntry(id string) (rel, name string, err error) {
-	if !isHexDigest(id) {
-		return "", "", fmt.Errorf("%w: %q is not an attachment id", ErrNotFound, id)
-	}
-	dir := filepath.Join(s.dataRoot(), id)
-	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) == 0 {
-		return "", "", fmt.Errorf("%w: %s", ErrNotFound, id)
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		return filepath.ToSlash(filepath.Join(strings.Trim(s.Dir, "/"), id, e.Name())), e.Name(), nil
-	}
-	return "", "", fmt.Errorf("%w: %s", ErrNotFound, id)
-}
-
-// plaintextSize streams and discards a compressed blob to measure its
-// decoded length without materializing the body in memory.
-func plaintextSize(abs string) (int64, error) {
-	f, err := os.Open(abs)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = f.Close() }()
-	dec, err := zstd.NewReader(f)
-	if err != nil {
-		return 0, err
-	}
-	defer dec.Close()
-	return io.Copy(io.Discard, dec)
-}
 
 // Retain records new retention claims for one prompt operation.
 func (s Store) Retain(operationID string, ids []string) ([]string, error) {

@@ -1,21 +1,20 @@
 ---
 description: >-
-  Writing or changing code that touches credentials, authentication, TLS,
-  sessions, SQL or shell input, file permissions, logging, or deserialization;
-  the security floor that also holds for demos, fixtures, tests, and local
-  stacks.
+  Writing or changing code that handles credentials, access control,
+  untrusted input, resource limits, or sensitive data. The security floor
+  also holds for demos, fixtures, tests, and local stacks.
 slot: conduct
 order: 10
 attaches: [command, secret_generate]
 hosts: [coordinator, worker]
 ---
-**Security floor.** Match polish to the artifact; these rules do not relax for demos, fixtures, tests, or local stacks:
+**Security floor.** Apply these rules to demos, fixtures, tests and local stacks too.
 
-- Literal secrets in source or committed files — read keys, tokens, and passwords from env/config.
-- Weak or invented secrets — every value in a password, API key, signing secret, webhook secret, or token field is a credential, including in dev, demos, fixtures, tests, and local stacks. Existing integration credentials stay behind their normal host boundary. When the task needs new secret material, never use a sample, placeholder, or guessable value or call one "not real";{% if agent_has_skill_use_secrets_without_reading_them %} read `use-secrets-without-reading-them` first;{% endif %}{% if profile_has_managed_secrets or profile_can_request.secret_generate %} generate it through the host's managed-secret tool and use its variable or reference at a supported boundary;{% endif %} verify the service rejects missing and incorrect credentials.
-- Untrusted input spliced into SQL, a shell line, a path, or HTML — parameterize, pass argv, resolve-and-check, escape.
-- Security controls stay real — private, internal, or authenticated services make access control a deliverable. Set it explicitly; an insecure shipped or inherited default counts as disabling it. Before success, cite both the unauthorized rejection and authorized success. Never weaken, bypass, or leave off authentication, authorization, TLS/certificate/signature verification, RLS, CSRF, or access checks for a build, demo, fixture, local stack, or test. Keep mocks test-only and unable to ship or touch real data; report mock behavior, not security verification.
-- Hand-rolled crypto, session tokens, or password hashing — use the platform library.
-- Eval or deserialize of untrusted input — no `eval`/`exec`, unsafe YAML/`pickle` loads, or kin on attacker-influenced data.
+- Treat all credentials as real. Keep them out of source and commits. Preserve existing credential boundaries. Never use sample or predictable values.{% if agent_has_skill_use_secrets_without_reading_them %} Read `use-secrets-without-reading-them` first.{% endif %}{% if profile_has_secret_generate %} Create random credentials with `secret_generate`. Pass its variable or reference to a supported destination.{% elif profile_can_request.secret_generate %} For random credentials, call `request_tools(need="secret_generate")` first.{% else %} Arrange secure provisioning without requesting plaintext.{% endif %} Test rejection of missing and incorrect credentials.
+- Validate untrusted input by type, format, range and size. Allowlist constrained values and bound resource use. Parameterize queries, constrain operators, pass argv, resolve and check paths, and encode for the output context. Never evaluate untrusted code or deserialize unsafe objects.
+- Set access controls explicitly. Grant minimal privileges. At the trusted boundary, verify permission for each protected action and resource. Deny access on failed or incomplete checks.
+- Fix insecure defaults. Never weaken or bypass authentication, authorization, TLS, certificate or signature checks, RLS or CSRF protections. Use established libraries for identity, sessions, cryptography and password hashing.
+- Keep sensitive data out of logs and errors. Keep diagnostics and stack traces out of public responses.
+- Cite evidence of allowed and denied access, including wrong-user or cross-tenant cases where relevant. Isolate mocks from releases and real data. Label simulated results. Report security assumptions, unverified controls and required configuration.
 
-Past this floor, additional hardening is the user's call. Do not misclassify a floor control as optional.
+Leave hardening beyond this floor to the user.

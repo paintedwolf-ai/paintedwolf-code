@@ -4,11 +4,14 @@ import (
 	"context"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/session/promptassembly"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -40,7 +43,9 @@ func requestReachFromCompletionRequest(req modelcall.CompletionRequest) toolreac
 
 // FitRequest reserves the live frame before allocating history and output, and
 // reports where fitted history starts so prefix reuse can be attributed.
-func (m *Service) FitRequest(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies) (modelcall.CompletionRequest, error) {
+func (m *Service) FitRequest(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies) (fittedReq modelcall.CompletionRequest, retErr error) {
+	ctx, span := observability.BeginBlockingPhase(ctx, observability.PhaseHistoryFitRequest, observability.PhaseOwner{}, nil)
+	defer func() { span.End(retErr) }()
 	return m.fitRequestRun(ctx, sess, history, req, budgets, policies, false)
 }
 
@@ -63,12 +68,17 @@ func (m *Service) fitRequestRun(ctx context.Context, sess *api.Session, history 
 		err = validateRequestIntent(history, fitted.Messages)
 	}
 	if !preview && err == nil && m != nil && sess != nil {
-		fitted.Debug.HistoryCut = m.cutoffs.takeFacts(sess.ID)
+		view := m.requestView(ctx, sess)
+		facts, receipts := m.cutoffs.takeFactsAndReceipts(sess.ID, view, history, fitted.Messages)
+		receipts = mergeContinuityReceipts(receipts, m.continuity.takePendingReceipts(sess.ID), facts.Generation)
+		fitted.Debug.HistoryCut = facts
+		attachFittedProvenance(&fitted, sess.ID, facts, receipts)
 	}
 	return fitted, err
 }
 
 func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies, preview bool) (modelcall.CompletionRequest, error) {
+	origReq := req
 	var policyGroups [][]api.Message
 	if !preview && policies != nil {
 		policyGroups = policies.PolicyMessageGroups(req.Messages)
@@ -99,7 +109,9 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 	measure := func(candidate modelcall.CompletionRequest) modelcall.RequestBudget {
 		budget := modelcall.RequestBudget{Window: cfg.ModelContextWindow, Input: modelcall.EstimateRequestInput(candidate), Output: modelcall.OrchestrationMaxTokens, Headroom: min(1024, max(0, cfg.ModelContextWindow/8))}
 		if budgets != nil {
-			budget = budgets.RequestBudget(ctx, provider, candidate)
+			measureCtx, measureSpan := observability.BeginBlockingPhase(ctx, observability.PhaseHistoryBudgetMeasure, observability.PhaseOwner{}, nil)
+			budget = budgets.RequestBudget(measureCtx, provider, candidate)
+			measureSpan.End(budget.Err)
 		}
 		if budget.Err != nil {
 			return budget
@@ -156,6 +168,16 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 			return req, nil
 		}
 	}
+	if !preview {
+		promoted, ok, adoptErr := m.enrichment.adopt(ctx, m.compactionStore, sess, enrichmentBoundaryNecessaryCut)
+		if adoptErr != nil {
+			return req, adoptErr
+		}
+		if ok && promoted != nil {
+			// Recompute projected history, omission, and budget coherently from the promoted view.
+			return m.fitRequest(ctx, sess, history, origReq, budgets, policies, preview)
+		}
+	}
 	fullHistory := compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(projection.history))
 	capacity := max(1, (ceiling-frameBudget.Input)*fullHistory/max(1, budget.Input-frameBudget.Input))
 	var record *messageview.Continuation
@@ -171,6 +193,7 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 		if err != nil {
 			return req, err
 		}
+		observability.RecordPhaseWork(ctx, 1)
 		candidate := req
 		candidate.Messages = projection.replace(rows)
 		budget = measure(candidate)
@@ -273,7 +296,7 @@ func rowsFromCut(rows []api.Message, held int64) ([]api.Message, int64) {
 	for _, row := range rows {
 		lo := bounds.minOrd(row)
 		switch {
-		case row.RequestAssembly.Role.Properties().HistoryBoundary:
+		case row.RequestAssembly.Role.Properties().HistoryBoundary || messageview.IsHistoryCoverageNotice(row):
 		case row.Ord > 0 && lo < held && !row.ContextPinned:
 			if firstDropped == 0 || lo < firstDropped {
 				firstDropped = lo
@@ -323,23 +346,25 @@ func withOmissionNotice(ctx context.Context, recall bool, kept []api.Message, om
 	if firstDropped == 0 && omission.firstDropped == 0 && !prior {
 		return kept, nil
 	}
-	at, from, through := omission.interval(kept, firstDropped, throughDropped)
+	_, from, through := omission.interval(kept, firstDropped, throughDropped)
 	if from > through {
 		return kept, nil
 	}
-	notice, err := omissionNoticeForRecall(ctx, recall, historyCoverageNoticeID, from, through)
-	if err != nil {
-		return nil, err
+	notices, err := omissionNoticesForRecallInRange(ctx, recall, from-1, through+1, kept)
+	if err != nil || len(notices) == 0 {
+		return kept, err
 	}
-	return slices.Insert(slices.Clone(kept), at, *notice), nil
+	return insertHistoryCoverageNotices(kept, notices, through+1), nil
 }
 
 func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, recall bool, history []api.Message, omission requestOmission, record *messageview.Continuation, cfg compaction.CompactionConfig, tokens int, shrinkTools bool) ([]api.Message, error) {
 	rows := make([]api.Message, 0, len(history))
 	prior := false
+	priorNoticeTokens := 0
 	for i, row := range history {
-		if row.RequestAssembly.Role == requestframe.HistoryCoverage {
+		if row.RequestAssembly.Role == requestframe.HistoryCoverage || messageview.IsHistoryCoverageNotice(row) {
 			prior = true
+			priorNoticeTokens += compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI([]api.Message{row}))
 			for _, after := range history[i+1:] {
 				if after.Ord > 0 {
 					omission.throughDropped = max(omission.throughDropped, after.Ord-1)
@@ -394,7 +419,7 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, reca
 		noticeTokens = compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI([]api.Message{*sized}))
 	}
 	rows = promptassembly.MarkContextPins(sess, rows, min(8192, max(0, tokens/5)))
-	reserve := fitReserve(tokens)
+	reserve := cfg.AdvanceReserve(tokens)
 	canShrinkTools := shrinkTools && m != nil && (m.sessionStore != nil && m.transcriptStore != nil && m.compactionStore != nil) && recall
 	if canShrinkTools {
 		// Sized below the whole allocation so the projection and tail hold across appends.
@@ -405,42 +430,107 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, reca
 		}
 	}
 	contexts := compaction.ContextMessagesFromAPI(rows)
-	fitted := compaction.DeterministicFitWithReserve(cfg, contexts, tokens, reserve)
-	if canShrinkTools && compaction.EstimateMessagesTokens(fitted) > tokens {
+	fitTokens := tokens
+	if prior && priorNoticeTokens > 0 {
+		fitTokens = max(1, tokens-priorNoticeTokens)
+	}
+	fitted := compaction.DeterministicFitWithReserve(cfg, contexts, fitTokens, reserve)
+	if canShrinkTools && compaction.EstimateMessagesTokens(fitted) > fitTokens {
 		rows = projectRecordedToolBodies(ctx, recall, rows)
 		cfg.KeepRecentMessages = max(1, retainedToolTailMessages(rows, 0))
 		contexts = compaction.ContextMessagesFromAPI(rows)
-		fitted = compaction.DeterministicFitWithReserve(cfg, contexts, tokens, reserve)
+		fitted = compaction.DeterministicFitWithReserve(cfg, contexts, fitTokens, reserve)
 	}
 	firstDropped, through := omittedOrdinals(rows, fitted)
 	if through > 0 {
 		var err error
-		if fitted, err = m.fitWithOmissionNotice(ctx, recall, cfg, contexts, rows, tokens, reserve, firstDropped, through); err != nil {
+		if fitted, err = fitWithOmissionNotice(ctx, recall, cfg, contexts, rows, omission, fitted, tokens, reserve, firstDropped, through); err != nil {
 			return nil, err
 		}
-		kept := fitted[:0:0]
-		for _, row := range fitted {
-			if !row.RequestFrame.Properties().HistoryBoundary {
-				kept = append(kept, row)
-			}
-		}
-		fitted = kept
 		firstDropped, through = omittedOrdinals(rows, fitted)
 	}
 	return withOmissionNotice(ctx, recall, compaction.ContextMessagesToAPI(fitted, rows), omission, firstDropped, through, prior)
 }
 
-// fitWithOmissionNotice refits with the notice pinned; its cost can widen the
-// omission once, and the final text names the interval actually left out.
-func (m *Service) fitWithOmissionNotice(ctx context.Context, recall bool, cfg compaction.CompactionConfig, contexts []compaction.ContextMessage, rows []api.Message, tokens, reserve int, from, through int64) ([]compaction.ContextMessage, error) {
-	var fitted []compaction.ContextMessage
-	for range 2 {
-		notice, err := omissionNoticeForRecall(ctx, recall, historyCoverageNoticeID, from, through)
-		if err != nil {
-			return nil, err
+func uniqueFitRefPrefix(rows []api.Message) string {
+	prefix := "__fit-omission-ref:"
+	for slices.ContainsFunc(rows, func(r api.Message) bool { return strings.HasPrefix(r.ID, prefix) }) {
+		prefix += "_"
+	}
+	return prefix
+}
+
+func stripTemporaryFitRefs(fitted []compaction.ContextMessage, refPrefix string, rows []api.Message) []compaction.ContextMessage {
+	canonicalByID := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		if r.Ord > 0 && r.ID != "" {
+			canonicalByID[r.ID] = true
 		}
-		reference := compaction.ContextMessageFromAPI(*notice)
-		fitted = compaction.DeterministicFitWithReserve(cfg, append([]compaction.ContextMessage{reference}, contexts...), tokens, reserve)
+	}
+	kept := fitted[:0:0]
+	for _, row := range fitted {
+		if strings.HasPrefix(row.ID, refPrefix) {
+			continue
+		}
+		if row.ID == "host-context-trim-notice" && !canonicalByID[row.ID] {
+			continue
+		}
+		kept = append(kept, row)
+	}
+	return kept
+}
+
+// fitWithOmissionNotice refits with every disjoint omission notice pinned via
+// unique temporary budget references, stripping only those references before
+// computing omittedOrdinals so canonical rows can never collide by ID.
+func fitWithOmissionNotice(
+	ctx context.Context,
+	recall bool,
+	cfg compaction.CompactionConfig,
+	contexts []compaction.ContextMessage,
+	rows []api.Message,
+	omission requestOmission,
+	initial []compaction.ContextMessage,
+	tokens, reserve int,
+	from, through int64,
+) ([]compaction.ContextMessage, error) {
+	refPrefix := uniqueFitRefPrefix(rows)
+	fitted := initial
+	for range 2 {
+		keptAPI := compaction.ContextMessagesToAPI(fitted, rows)
+		_, ivFrom, ivThrough := omission.interval(keptAPI, from, through)
+		var notices []api.Message
+		if ivFrom > 0 && ivFrom <= ivThrough {
+			var err error
+			notices, err = omissionNoticesForRecallInRange(ctx, recall, ivFrom-1, ivThrough+1, keptAPI)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if len(notices) == 0 {
+			notice, err := omissionNoticeForRecall(ctx, recall, historyCoverageNoticeID, from, through)
+			if err != nil {
+				return nil, err
+			}
+			notices = []api.Message{*notice}
+		}
+		refs := make([]compaction.ContextMessage, 0, len(notices)+len(contexts))
+		for i, notice := range notices {
+			refs = append(refs, compaction.ContextMessage{
+				ID:   refPrefix + strconv.Itoa(i),
+				Role: string(notice.Role),
+				ContextMessageProvenance: compaction.ContextMessageProvenance{
+					Origin: notice.Origin, Authority: notice.Authority, TrustTier: notice.TrustTier,
+				},
+				Content: notice.Content, ContextPinned: true,
+			})
+		}
+		refs = append(refs, contexts...)
+		fitted = stripTemporaryFitRefs(
+			compaction.DeterministicFitWithReserve(cfg, refs, tokens, reserve),
+			refPrefix,
+			rows,
+		)
 		nextFrom, nextThrough := omittedOrdinals(rows, fitted)
 		if nextFrom == from && nextThrough == through {
 			break

@@ -28,5 +28,15 @@
   ],
   "upstream_pr": "https://github.com/gfx-rs/wgpu/pull/9523",
   "upstream_head": "9714094f96449cc6ad234d1120b1d3944db8a76c",
-  "patch_sha256": "be84225016d16253022ff1f641e23f06840cf90c13bce0ae5860b642fda12c8e"
+  "patch_sha256": "be84225016d16253022ff1f641e23f06840cf90c13bce0ae5860b642fda12c8e",
+  "local_patches": [
+    {
+      "crate": "wgpu-hal",
+      "version": "30.0.1",
+      "file": "wgpu-hal/src/auxil/renderdoc.rs",
+      "patch": "wgpu-hal-renderdoc.patch",
+      "patch_sha256": "751f05fe370cadd042f5c9be1afd4c4e2d5c2a68a887e1c52091a54049ae94b1",
+      "summary": "Validate non-null aligned RenderDoc API output pointer before dereference and retain the loaded library."
+    }
+  ]
 }

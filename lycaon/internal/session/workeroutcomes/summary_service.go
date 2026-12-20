@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -49,10 +50,14 @@ type Summaries struct {
 	overlayStatus   func(context.Context, api.WorkerSummaryStatus, *api.WorkerTask) api.WorkerSummaryStatus
 	overlayPending  func(context.Context, *api.WorkerTask) bool
 	names           workercompletion.WorkerNames
+	scratch         *scratch.Folders
 }
 
 // SetWorkerNames names the worker a summarized job's round belongs to.
 func (m *Summaries) SetWorkerNames(names workercompletion.WorkerNames) { m.names = names }
+
+// SetScratch supplies read-only session-area lookup for worker summaries.
+func (m *Summaries) SetScratch(folders *scratch.Folders) { m.scratch = folders }
 
 type SummaryPorts struct {
 	SessionStore    Sessions

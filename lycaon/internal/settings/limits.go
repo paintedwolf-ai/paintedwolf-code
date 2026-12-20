@@ -50,18 +50,6 @@ func NewLimitsStore() (*LimitsStore, error) {
 	return NewLimitsStoreAt(globalPath)
 }
 
-func loadLimitsFile(path string) (SessionLimits, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return SessionLimits{}, err
-	}
-	var lim SessionLimits
-	if err := decodeProjectFile(data, &lim); err != nil {
-		return SessionLimits{}, err
-	}
-	return lim, nil
-}
-
 // Get returns effective limits for scope.
 func (s *LimitsStore) Get(scope llm.SettingsScope, projectDir string) SessionLimits {
 	s.mu.RLock()
@@ -74,15 +62,16 @@ func (s *LimitsStore) Get(scope llm.SettingsScope, projectDir string) SessionLim
 	if scope == llm.SettingsScopeProject && projectDir != "" {
 		if cached, ok := s.projectCache[projectDir]; ok {
 			lim = MergeSessionLimits(lim, cached)
-		} else if proj, ok, _ := readProjectFile(projectDir, settingsoverlay.BasenameLimits, loadLimitsFile); ok {
-			lim = MergeSessionLimits(lim, proj)
+		} else if file, ok, _ := readProjectFile(projectDir, settingsoverlay.BasenameLimits, loadProjectLimitsFile); ok {
+			lim = MergeSessionLimits(lim, file.layer)
 		}
 	}
 	return lim
 }
 
-// ProjectRejected reports a project limits.yaml the host could not apply; the
-// device's limits stand in for it.
+// ProjectRejected reports project limits.yaml content the host did not apply:
+// an unreadable file, for which the device's limits stand in, or device-only
+// keys ignored beside the file's spend guardrail.
 func (s *LimitsStore) ProjectRejected(projectDir string) []ProjectRejection {
 	s.mu.RLock()
 	_, cached := s.projectCache[projectDir]
@@ -90,7 +79,10 @@ func (s *LimitsStore) ProjectRejected(projectDir string) []ProjectRejection {
 	if cached || projectDir == "" {
 		return nil
 	}
-	_, _, rejected := readProjectFile(projectDir, settingsoverlay.BasenameLimits, loadLimitsFile)
+	file, ok, rejected := readProjectFile(projectDir, settingsoverlay.BasenameLimits, loadProjectLimitsFile)
+	if ok {
+		rejected = file.rejection()
+	}
 	return rejections(rejected)
 }
 
@@ -119,7 +111,7 @@ func (s *LimitsStore) MergedFrom(scope llm.SettingsScope, projectDir string) []s
 	if scope == llm.SettingsScopeProject && projectDir != "" {
 		if _, ok := s.projectCache[projectDir]; ok {
 			layers = append(layers, "project")
-		} else if _, ok, _ := readProjectFile(projectDir, settingsoverlay.BasenameLimits, loadLimitsFile); ok {
+		} else if _, ok, _ := readProjectFile(projectDir, settingsoverlay.BasenameLimits, loadProjectLimitsFile); ok {
 			layers = append(layers, "project")
 		}
 	}
@@ -143,11 +135,12 @@ func (s *LimitsStore) PutGlobal(lim SessionLimits) error {
 	return nil
 }
 
-// PutProject persists project overlay at <overlay>/limits.yaml.
+// PutProject persists the limits a project may hold at <overlay>/limits.yaml.
 func (s *LimitsStore) PutProject(projectDir string, lim SessionLimits) error {
 	if len(s.ProjectRejected(projectDir)) > 0 {
 		return ErrProjectSettingsNeedRepair
 	}
+	lim = projectLayer(lim)
 	path := projectLimitsPath(projectDir)
 	if lim == (SessionLimits{}) {
 		if err := fseffect.Remove(fseffect.RemoveRequest{Location: fseffect.PathLocation(path)}); err != nil && !errors.Is(err, os.ErrNotExist) {

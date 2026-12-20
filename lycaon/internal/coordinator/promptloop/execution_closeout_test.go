@@ -97,7 +97,6 @@ func TestForcedCloseoutRepairPreservesPersistedIterationIdentity(t *testing.T) {
 	deps.Model.LLM = client
 	deps.Context.Policy = &recordingToolPolicy{}
 	deps.Context.Tools = registry
-	deps.Context.PromptTurnSurface = func(string) string { return "implement_investigate" }
 	deps.Projection.SettleModelOutput = messages.Turns.SettleModelOutput
 	deps.Closeout.BeforeFinishNoToolTurn = func(_ context.Context, _ *api.Session, _ []api.Message, _ string, _ guidance.CloseoutDraft, _ string, _ bool, _ []string, _ bool) (*guidance.Refusal, bool) {
 		if !gateOpen {
@@ -317,10 +316,9 @@ func newAttemptHarness(t *testing.T, workerChild bool, maxIter int, steps []scri
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
 			},
-			ProjectRootCount:   func(context.Context, *api.Session) int { return 1 },
-			Policy:             &recordingToolPolicy{},
-			Tools:              registry,
-			ContextSurfaceDeps: ContextSurfaceDeps{PromptTurnSurface: func(string) string { return "implement_investigate" }},
+			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			Policy:           &recordingToolPolicy{},
+			Tools:            registry,
 		},
 		Model: ModelDeps{LLM: client},
 		Projection: ProjectionDeps{

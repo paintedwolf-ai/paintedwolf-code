@@ -3,6 +3,8 @@ package toolstest
 import (
 	"context"
 	"fmt"
+	"slices"
+	"testing"
 
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -45,4 +47,22 @@ func (r *Registry) Run(ctx context.Context, name string, args map[string]any, tc
 		return "", err
 	}
 	return r.DefaultRegistry.Run(ctx, name, args, tc)
+}
+
+// OfferNative freezes the model's native bindings for direct handler fixtures.
+func OfferNative(t testing.TB, turn *tools.InvocationTurn, names ...string) {
+	t.Helper()
+	turn.TurnOfferedToolNames = slices.Clone(names)
+	turn.TurnOfferedToolBindings = nil
+	if names == nil {
+		return
+	}
+	turn.TurnOfferedToolBindings = make(map[string]string, len(names))
+	for _, name := range names {
+		id, known := (tools.ToolMeta{Name: name}).BindingIdentity()
+		if !known {
+			t.Fatalf("missing provider for %q", name)
+		}
+		turn.TurnOfferedToolBindings[name] = id
+	}
 }

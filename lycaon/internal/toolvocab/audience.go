@@ -30,6 +30,7 @@ var anchorAudience = map[string]audienceClass{
 	oar.AnchorToolPreInvoke:            audienceAnyCaller,
 	oar.AnchorToolHandler:              audienceAnyCaller,
 	oar.AnchorToolRejected:             audienceAnyCaller,
+	oar.AnchorReferencePublication:     audienceAnyCaller,
 	oar.AnchorToolPost:                 audienceAnyCaller,
 	oar.AnchorCredentialAssignment:     audienceAnyCaller,
 	oar.AnchorSessionPreInvoke:         audienceAnyCaller,

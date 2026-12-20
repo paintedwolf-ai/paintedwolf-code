@@ -64,6 +64,8 @@ type ReviewOutcome struct {
 	// IterationCapExceeded reports a non-terminal verdict rejected because the
 	// phase already reached iteration_cap on a prior attempt.
 	IterationCapExceeded bool
+	// Freeze coverage at acceptance so replay survives a phase change.
+	AcceptedWorkerJobs []string `json:"accepted_worker_jobs,omitempty"`
 	// GroundingCode is the citation-audit reject on a terminal verdict.
 	GroundingCode    policycode.Code
 	UngroundedCount  int

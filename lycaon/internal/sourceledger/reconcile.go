@@ -65,6 +65,7 @@ func (c observationCause) apply(in RecordInput) RecordInput {
 	in.Cause = CauseCommandWindow
 	in.CommandWindowID = c.window.id
 	in.SessionID = c.window.sessionID
+	in.JobID = c.window.jobID
 	in.Turn = c.window.turn
 	in.ToolCallID = c.window.toolCallID
 	in.ToolName = c.window.toolName

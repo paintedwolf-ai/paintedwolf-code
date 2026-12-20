@@ -1,6 +1,7 @@
 package workeroutcomes
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -17,18 +18,10 @@ func BatchReadyForSynthesis(state surface.ImplementSessionState, history []api.M
 	return snapshot.AllTerminal()
 }
 
-// SynthesisBlockedOnlyByOpenProgress isolates the open-progress gate.
-func SynthesisBlockedOnlyByOpenProgress(state surface.ImplementSessionState, history []api.Message, snapshot progress.Snapshot, verifyRequired, verifyOK bool) bool {
-	if !batchReadyIgnoringProgress(state, history, verifyRequired, verifyOK) {
-		return false
-	}
-	return !snapshot.AllTerminal() && !snapshot.Missing()
-}
-
 // batchReadyIgnoringProgress checks every gate except progress completion.
 func batchReadyIgnoringProgress(state surface.ImplementSessionState, history []api.Message, verifyRequired, verifyOK bool) bool {
 	since := api.UserIntentBoundary(history)
-	if state.WorkersInFlight != 0 {
+	if state.WorkerReadUnknown || state.WorkersInFlight != 0 {
 		return false
 	}
 	if len(state.PendingOverlayIDs) > 0 {
@@ -46,47 +39,104 @@ func batchReadyIgnoringProgress(state surface.ImplementSessionState, history []a
 	return true
 }
 
-// OpenRepairSinceUserIntent reports unresolved worker or verification failures.
+// OpenRepairSinceUserIntent reports unresolved worker or verification failures,
+// folding the latest effective outcome per assignment so a later complete round
+// supersedes an earlier partial or failed round for the same worker.
 func OpenRepairSinceUserIntent(history []api.Message, verifyRepair bool) bool {
+	if verifyRepair {
+		return true
+	}
 	since := api.UserIntentBoundary(history)
-	for i := since; i < len(history); i++ {
-		if summary := history[i].WorkerSummary; summary != nil &&
-			(summary.Status == api.WorkerSummaryStatusPartial || summary.Status == api.WorkerSummaryStatusFailed) {
+	for _, entry := range latestWorkerSummariesSince(history, since) {
+		if entry.msg.WorkerSummary.Status == api.WorkerSummaryStatusPartial || entry.msg.WorkerSummary.Status == api.WorkerSummaryStatusFailed {
 			return true
 		}
-	}
-	for _, env := range TerminalWorkerEnvelopesSince(history, since) {
-		leg := EnvelopeLegStatus(env)
-		if leg.IsUnfinished() {
-			return true
+		if entry.hasEnvelope && surface.TerminalWorkerCompletionMessage(entry.msg) {
+			leg := workercompletion.EffectiveLegStatus(entry.env)
+			if leg == workercompletion.LegStatusPartial || leg == workercompletion.LegStatusBlocked {
+				return true
+			}
 		}
 	}
-	return verifyRepair
+	return false
 }
 
-// OpenWorkerEnvelopeSince reports worker states that block wrap-up.
+// OpenWorkerEnvelopeSince reports worker states whose latest effective envelope
+// since sinceIdx remains open and blocks wrap-up.
 func OpenWorkerEnvelopeSince(history []api.Message, sinceIdx int) bool {
-	for i := sinceIdx; i < len(history); i++ {
-		env, ok := ParseMessageWorkerEnvelope(history[i])
-		if !ok {
+	for _, entry := range latestWorkerSummariesSince(history, sinceIdx) {
+		if !entry.hasEnvelope {
 			continue
 		}
-		// Only resumable states keep a worker envelope open.
-		if api.WorkerSummaryStatus(strings.ToLower(strings.TrimSpace(env.State))).IsResumable() {
+		switch api.WorkerSummaryStatus(entry.env.State) {
+		case api.WorkerSummaryStatusOpen, api.WorkerSummaryStatusNeedsDecision, api.WorkerSummaryStatusHeld:
 			return true
+		case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusFailed, api.WorkerSummaryStatusCanceled:
+			continue
 		}
 	}
 	return false
 }
 
 func terminalEnvelopesLegCompleteSince(history []api.Message, sinceIdx int) bool {
-	for _, env := range TerminalWorkerEnvelopesSince(history, sinceIdx) {
-		leg := EnvelopeLegStatus(env)
-		if leg != api.CompletionLegStatusComplete {
+	for _, entry := range latestWorkerSummariesSince(history, sinceIdx) {
+		if !entry.hasEnvelope || !surface.TerminalWorkerCompletionMessage(entry.msg) {
+			continue
+		}
+		leg := workercompletion.EffectiveLegStatus(entry.env)
+		if leg != workercompletion.LegStatusComplete {
 			return false
 		}
 	}
 	return true
+}
+
+type latestWorkerEntry struct {
+	msg         api.Message
+	env         workercompletion.WorkerCompletionEnvelope
+	hasEnvelope bool
+}
+
+// latestWorkerSummariesSince folds the latest effective worker summary per
+// assignment (keyed by child session ID, falling back to worker ID or message
+// index) so a later complete round supersedes an older partial round for the
+// same worker.
+func latestWorkerSummariesSince(history []api.Message, sinceIdx int) []latestWorkerEntry {
+	if sinceIdx < 0 {
+		sinceIdx = 0
+	}
+	byKey := make(map[string]int)
+	var out []latestWorkerEntry
+	for i := sinceIdx; i < len(history); i++ {
+		msg := history[i]
+		if msg.WorkerSummary == nil {
+			continue
+		}
+		env, hasEnv := workercompletion.ParseMessageEnvelope(msg)
+		key := assignmentKey(msg.WorkerSummary, i)
+		entry := latestWorkerEntry{
+			msg:         msg,
+			env:         env,
+			hasEnvelope: hasEnv,
+		}
+		if idx, exists := byKey[key]; exists {
+			out[idx] = entry
+		} else {
+			byKey[key] = len(out)
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+func assignmentKey(meta *api.WorkerSummaryMeta, fallbackIdx int) string {
+	if id := strings.TrimSpace(meta.ChildSessionID); id != "" {
+		return "child:" + id
+	}
+	if id := strings.TrimSpace(meta.WorkerID); id != "" {
+		return "worker:" + id
+	}
+	return "#" + strconv.Itoa(fallbackIdx)
 }
 
 // TerminalWorkerEnvelopesSince returns worker completion envelopes since sinceIdx.
@@ -96,29 +146,11 @@ func TerminalWorkerEnvelopesSince(history []api.Message, sinceIdx int) []workerc
 		if !surface.TerminalWorkerCompletionMessage(history[i]) {
 			continue
 		}
-		env, ok := ParseMessageWorkerEnvelope(history[i])
+		env, ok := workercompletion.ParseMessageEnvelope(history[i])
 		if !ok {
 			continue
 		}
 		out = append(out, env)
 	}
 	return out
-}
-
-func ParseMessageWorkerEnvelope(msg api.Message) (workercompletion.WorkerCompletionEnvelope, bool) {
-	if msg.WorkerSummary == nil {
-		return workercompletion.WorkerCompletionEnvelope{}, false
-	}
-	env, ok := workercompletion.ParseWorkerCompletionEnvelope(msg.WorkerSummary.Envelope)
-	if ok {
-		env.JobID, env.ChildSessionID = msg.WorkerSummary.WorkerID, msg.WorkerSummary.ChildSessionID
-	}
-	return env, ok
-}
-
-func EnvelopeLegStatus(env workercompletion.WorkerCompletionEnvelope) api.CompletionLegStatus {
-	if leg := strings.ToLower(strings.TrimSpace(string(env.Report.LegStatus))); leg != "" {
-		return api.CompletionLegStatus(leg)
-	}
-	return api.CompletionLegStatus(strings.ToLower(strings.TrimSpace(env.State)))
 }

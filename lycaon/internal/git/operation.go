@@ -321,7 +321,11 @@ func readRepositoryStateAndStatus(ctx context.Context, dir string) (RepositorySt
 // an empty identity; failures other than Git's exact absence status remain errors.
 func ResolveOptionalObject(ctx context.Context, dir, ref string) (string, error) {
 	if ctx.Err() == nil {
-		if oid, handled := resolveOptionalObjectFast(ctx, dir, ref); handled {
+		oid, handled, err := resolveOptionalObjectFast(ctx, dir, ref)
+		if err != nil {
+			return "", err
+		}
+		if handled {
 			return oid, nil
 		}
 	}
@@ -342,26 +346,34 @@ func ResolveOptionalObject(ctx context.Context, dir, ref string) (string, error)
 	return oid, nil
 }
 
-func resolveOptionalObjectFast(ctx context.Context, dir, ref string) (string, bool) {
+func resolveOptionalObjectFast(ctx context.Context, dir, ref string) (string, bool, error) {
 	base, commitOnly := strings.CutSuffix(ref, "^{commit}")
 	if base == "HEAD" {
 		if state, err := readRepositoryMetadata(ctx, dir); err == nil && validObjectID(state.Head) {
-			if kind, _, ok := readLooseGitObject(dir, state.Head); ok && kind == "commit" {
-				return state.Head, true
+			kind, _, ok, lErr := readLooseGitObject(dir, state.Head)
+			if lErr != nil {
+				return "", false, lErr
+			}
+			if ok && kind == "commit" {
+				return state.Head, true, nil
 			}
 		}
-		return "", false
+		return "", false, nil
 	}
 	if validObjectID(base) {
-		if kind, _, ok := readLooseGitObject(dir, base); ok && (!commitOnly || kind == "commit") {
-			return base, true
+		kind, _, ok, lErr := readLooseGitObject(dir, base)
+		if lErr != nil {
+			return "", false, lErr
 		}
-		return "", false
+		if ok && (!commitOnly || kind == "commit") {
+			return base, true, nil
+		}
+		return "", false, nil
 	}
 	if strings.HasPrefix(base, "refs/") && !strings.Contains(base, "..") {
 		repo, ok := gitrepo.Discover(dir)
 		if !ok || repo.CommonDir == "" {
-			return "", false
+			return "", false, nil
 		}
 		looseGit, _ := readRestoreContent(filepath.Join(repo.GitDir, filepath.FromSlash(base)))
 		looseCommon, _ := readRestoreContent(filepath.Join(repo.CommonDir, filepath.FromSlash(base)))
@@ -373,17 +385,21 @@ func resolveOptionalObjectFast(ctx context.Context, dir, ref string) (string, bo
 			oid, _ = resolvePackedRef(repo.CommonDir, base)
 		}
 		if validObjectID(oid) {
-			if kind, _, ok := readLooseGitObject(dir, oid); ok && (!commitOnly || kind == "commit") {
-				return oid, true
+			kind, _, ok, lErr := readLooseGitObject(dir, oid)
+			if lErr != nil {
+				return "", false, lErr
 			}
-			return "", false
+			if ok && (!commitOnly || kind == "commit") {
+				return oid, true, nil
+			}
+			return "", false, nil
 		}
 		packed, _ := readRestoreContent(filepath.Join(repo.CommonDir, "packed-refs"))
 		if !looseGit.Exists && !looseCommon.Exists && !bytes.Contains(packed.Bytes, []byte(base)) {
-			return "", true
+			return "", true, nil
 		}
 	}
-	return "", false
+	return "", false, nil
 }
 
 func gitPaths(ctx context.Context, dir string, args ...string) ([]string, error) {

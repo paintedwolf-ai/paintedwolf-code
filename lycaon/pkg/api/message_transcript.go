@@ -252,7 +252,7 @@ func FilterPromptHistory(messages []Message) []Message {
 
 // FilterProviderPromptHistory projects durable history for provider assembly.
 func FilterProviderPromptHistory(messages []Message) []Message {
-	return DropDerivedMidTurnNotes(FilterPromptHistory(messages))
+	return projectHistoricalHostSignals(DropDerivedMidTurnNotes(FilterPromptHistory(messages)))
 }
 
 // rehydrateCanonical always come from the canonical row.

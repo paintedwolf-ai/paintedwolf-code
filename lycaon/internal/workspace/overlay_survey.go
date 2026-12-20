@@ -93,11 +93,30 @@ func OverlaySurveyReadDir(branchRoot, rel string, opts sandbox.SurveyOptions) ([
 		}
 		return out, nil
 	}
+	root, err := os.OpenRoot(branchRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	openRel := "."
 	branchDir := branchRoot
 	if rel != "" && rel != "." {
-		branchDir = filepath.Join(branchRoot, filepath.FromSlash(rel))
+		openRel = filepath.FromSlash(rel)
+		linfo, err := root.Lstat(openRel)
+		if err != nil {
+			return nil, err
+		}
+		if !linfo.IsDir() {
+			return nil, fmt.Errorf("branch path %q is not a directory", rel)
+		}
+		branchDir = filepath.Join(branchRoot, openRel)
 	}
-	entries, err := os.ReadDir(branchDir)
+	dirFile, err := root.Open(openRel)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dirFile.Close() }()
+	entries, err := dirFile.ReadDir(-1)
 	if err != nil {
 		return nil, err
 	}

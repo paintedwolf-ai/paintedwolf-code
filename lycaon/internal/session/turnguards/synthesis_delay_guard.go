@@ -5,11 +5,9 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -19,58 +17,42 @@ import (
 
 const synthesisDelayMaxPerPrompt = 2
 
-// OpenProgress checks whether open progress rows block closeout on non-synthesis surfaces.
-func (m *Service) OpenProgress(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string, workersIdle bool, implState surface.ImplementSessionState, invokeAllowed bool) (*guidance.Refusal, bool) {
-	reject, block, _ := m.openProgressWithWaiver(ctx, sess, history, surfaceID, workersIdle, implState, invokeAllowed)
-	return reject, block
-}
-
-func (m *Service) openProgressWithWaiver(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string, workersIdle bool, implState surface.ImplementSessionState, invokeAllowed bool) (*guidance.Refusal, bool, bool) {
-	if m == nil || m.progress == nil || sess == nil {
-		return nil, false, false
-	}
-	if !invokeAllowed {
-		return nil, false, false
+// openProgressForDecision holds a closeout back while plan rows are open on a
+// surface that finishes with user prose. It allows at most two normal
+// corrective decisions per unchanged blocked state, then settles as stopped
+// rather than waiving unfinished work into success.
+func (m *Service) openProgressForDecision(
+	ctx context.Context,
+	sess *api.Session,
+	surfaceID string,
+	decision workeroutcomes.ReportEligibilityDecision,
+	invokeAllowed bool,
+) (*guidance.Refusal, bool) {
+	if m == nil || sess == nil || !invokeAllowed {
+		return nil, false
 	}
 	surfaceID = strings.TrimSpace(surfaceID)
 	if surfaceID == spawn.SurfaceImplementSynthesis || !guard.SurfaceFinishesWithUserProse(surfaceID) {
-		return nil, false, false
+		return nil, false
+	}
+	pending := decision.PendingProgressCount
+	if !decision.WorkersIdleForCloseout() || pending <= 0 {
+		return nil, false
 	}
 	root := sessiontree.RootID(ctx, m.store, sess.ID)
-	var snapshot progress.Snapshot
-	if s, err := m.progress.Snapshot(ctx, root); err == nil {
-		snapshot = s
-	}
-	var verifyRequired, verifyPassed, verifyUnverified bool
-	if m.Verification != nil {
-		verifyRequired, verifyPassed, _, verifyUnverified = m.Verification.WorkflowGateState(ctx, sess, history)
-	}
-	batchReady := workeroutcomes.SynthesisBlockedOnlyByOpenProgress(implState, history, snapshot, verifyRequired, verifyPassed || verifyUnverified)
-	pending := snapshot.OpenStepCount()
-	eligible := workersIdle && batchReady && pending > 0
-	if eligible && m.closeouts != nil && m.closeouts.ProgressWaived(root, snapshot.DocumentVersion()) {
-		return nil, false, true
-	}
-	delayCount, delayed := m.closeouts.Delay(sess.ID, root, closeouts.ProgressDelay, eligible, synthesisDelayMaxPerPrompt)
+	_, retry := m.closeouts.DelayForState(sess.ID, root, closeouts.ProgressDelay, decision.SubstantiveKey, true, synthesisDelayMaxPerPrompt)
 	reject, block := m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
-		gc.Workers.WorkersIdle = workersIdle
+		gc.Workers.WorkersIdle = true
 		gc.Progress.ProgressOpenItems = int64(pending)
-		gc.Workflow.BatchReadyIgnoringProgress = batchReady
-		gc.Workflow.SynthesisDelayCount = int64(delayCount)
-		if delayed {
-			gc.PutRejectData(policycode.ProgressOpenBeforeCloseout.String(), map[string]any{"pending": pending})
+		data := map[string]any{"pending": pending}
+		if len(decision.PendingRowIDs) > 0 {
+			data["pending_rows"] = decision.PendingRowIDs
 		}
+		gc.PutRejectData(policycode.ProgressOpenBeforeCloseout.String(), data)
 		return nil
 	})
-	return reject, block, eligible && !block
-}
-
-func (m *Service) waiveOpenProgress(ctx context.Context, sess *api.Session) {
-	if m == nil || m.progress == nil || m.closeouts == nil || sess == nil {
-		return
+	if block && !retry {
+		reject = reject.WithCause(guidance.ErrCloseoutStopped)
 	}
-	root := sessiontree.RootID(ctx, m.store, sess.ID)
-	if snapshot, err := m.progress.Snapshot(ctx, root); err == nil {
-		m.closeouts.WaiveProgress(root, snapshot.DocumentVersion())
-	}
+	return reject, block
 }
