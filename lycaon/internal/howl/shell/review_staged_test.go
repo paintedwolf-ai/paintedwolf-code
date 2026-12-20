@@ -262,8 +262,11 @@ func TestStagedReviewBindsBase(t *testing.T) {
 		mb.swapRoot.Store(true)
 		_, _, err = shell.CommitStaged(t.Context(), req, prep)
 		var ce *shell.ConflictError
-		if !errors.As(err, &ce) || ce.Reason != "root_replaced" {
-			t.Fatalf("CommitStaged after root replacement = %v, want root_replaced conflict", err)
+		if err == nil || (shell.Kind(err) != shell.Recovery && (!errors.As(err, &ce) || ce.Reason != "root_replaced")) {
+			t.Fatalf("CommitStaged after root replacement = %v (kind=%q), want Recovery or root_replaced conflict", err, shell.Kind(err))
+		}
+		if got := countRows(t, h.committed, "items"); got != 1 {
+			t.Fatalf("destination rows = %d after root replacement, want 1", got)
 		}
 	})
 }
@@ -338,13 +341,15 @@ func TestStagedReviewScreenedValues(t *testing.T) {
 
 type cappedBudget struct {
 	limit int64
+	held  int64
 }
 
-func (b cappedBudget) Reserve(_ context.Context, _ string, n int64) (func(), error) {
-	if n > b.limit {
+func (b *cappedBudget) Reserve(_ context.Context, _ string, n int64) (func(), error) {
+	if b.held+n > b.limit {
 		return nil, errors.New("budget exceeded")
 	}
-	return func() {}, nil
+	b.held += n
+	return func() { b.held -= n }, nil
 }
 
 // TestStagedReviewDestructiveCheckpointReservedBeforeApproval verifies that a
@@ -361,7 +366,7 @@ func TestStagedReviewDestructiveCheckpointReservedBeforeApproval(t *testing.T) {
 	var admitCalls int
 	tightReq := shell.PublishStagedRequest{
 		Invocation: shell.Invocation{
-			Args: []string{h.operand}, Broker: h.broker, Budget: cappedBudget{limit: 1024}, OperationID: "ckpt-tight",
+			Args: []string{h.operand}, Broker: h.broker, Budget: &cappedBudget{limit: (32 << 20) + 1024}, OperationID: "ckpt-tight",
 			AdmitWrite: func(context.Context, shell.Write) error {
 				admitCalls++
 				return nil

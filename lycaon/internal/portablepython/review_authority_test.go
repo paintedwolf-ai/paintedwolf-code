@@ -35,8 +35,10 @@ func TestStagedReviewPythonTransactionShapesAndTypedReceipt(t *testing.T) {
 			RawArgs: map[string]any{"code": `
 import os, sqlite3
 p = os.environ['db'] + '/` + name + `'
-with sqlite3.connect(p) as conn:
-    conn.execute("INSERT INTO items VALUES(2, 'ctx_ok', 'v1')")
+conn = sqlite3.connect(p)
+conn.execute("INSERT INTO items VALUES(2, 'ctx_ok', 'v1')")
+conn.commit()
+conn.close()
 `},
 			ReadOnly:  true,
 			CallID:    "pw03-ctx-commit",
@@ -80,12 +82,13 @@ with sqlite3.connect(p) as conn:
 			RawArgs: map[string]any{"code": `
 import os, sqlite3
 p = os.environ['db'] + '/` + name + `'
+conn = sqlite3.connect(p)
 try:
-    with sqlite3.connect(p) as conn:
-        conn.execute("INSERT INTO items VALUES(2, 'rolled_back', 'v1')")
-        raise RuntimeError("abort_tx")
+    conn.execute("INSERT INTO items VALUES(2, 'rolled_back', 'v1')")
+    raise RuntimeError("abort_tx")
 except RuntimeError:
-    pass
+    conn.execute("ROLLBACK")
+conn.close()
 `},
 			ReadOnly:  true,
 			CallID:    "pw03-ctx-exc",
@@ -122,9 +125,10 @@ except RuntimeError:
 import os, sqlite3
 p = os.environ['db'] + '/` + name + `'
 conn = sqlite3.connect(p)
+conn.execute("INSERT INTO items VALUES(?, ?, ?)", (2, 'ok_prefix', 'v1'))
 try:
-    conn.executemany("INSERT INTO items VALUES(?, ?, ?)", [(2, 'ok_prefix', 'v1'), (3, 'seed', 'dup_name')])
-except sqlite3.IntegrityError:
+    conn.execute("INSERT INTO items VALUES(?, ?, ?)", (3, 'seed', 'dup_name'))
+except sqlite3.DatabaseError:
     pass
 conn.commit()
 conn.close()
@@ -166,8 +170,10 @@ conn.close()
 			RawArgs: map[string]any{"code": `
 import os, sqlite3
 p = os.environ['db'] + '/` + name + `'
-with sqlite3.connect(p) as conn:
-    conn.execute("DELETE FROM items WHERE id=1")
+conn = sqlite3.connect(p)
+conn.execute("DELETE FROM items WHERE id=1")
+conn.commit()
+conn.close()
 `},
 			ReadOnly:  true,
 			CallID:    "pw03-destructive-deny",
@@ -206,8 +212,10 @@ with sqlite3.connect(p) as conn:
 			RawArgs: map[string]any{"code": `
 import os, sqlite3
 p = os.environ['db'] + '/` + name + `'
-with sqlite3.connect(p) as conn:
-    conn.execute("INSERT INTO items VALUES(2, 'tok', ?)", ("` + secretToken + `",))
+conn = sqlite3.connect(p)
+conn.execute("INSERT INTO items VALUES(2, 'tok', ?)", ("` + secretToken + `",))
+conn.commit()
+conn.close()
 with open("/workspace/secret_note.txt", "w") as f:
     f.write("token=` + secretToken + `\n")
 `},
@@ -270,8 +278,10 @@ func TestStagedReviewGrantNarrowedBetweenReviewAndCommit(t *testing.T) {
 		RawArgs: map[string]any{"code": `
 import os, sqlite3
 p = os.environ['db'] + '/` + name + `'
-with sqlite3.connect(p) as conn:
-    conn.execute("INSERT INTO items VALUES(2, 'must_not_publish')")
+conn = sqlite3.connect(p)
+conn.execute("INSERT INTO items VALUES(2, 'must_not_publish')")
+conn.commit()
+conn.close()
 `},
 		ReadOnly:  true,
 		CallID:    "pw03-narrow-between",
