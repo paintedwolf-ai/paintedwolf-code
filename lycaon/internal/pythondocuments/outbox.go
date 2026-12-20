@@ -20,6 +20,9 @@ type StagedFileMutation struct {
 	HasModifiedBytes   bool                           `json:"has_modified_bytes,omitempty"`
 	Mode               fs.FileMode                    `json:"mode,omitempty"`
 	IsDir              bool                           `json:"is_dir,omitempty"`
+	ParentOperationID  string                         `json:"parent_operation_id,omitempty"`
+	WriteOriginFrame   string                         `json:"write_origin_frame,omitempty"`
+	FlushCloseFrame    string                         `json:"flush_close_frame,omitempty"`
 }
 
 // SnapshotMutations returns the surviving net overlay mutations with their
@@ -39,8 +42,11 @@ func (a *OverlayAdapter) SnapshotMutations() []StagedFileMutation {
 			BaseRevision:     a.pinnedBase(m.target),
 			Data:             append([]byte(nil), m.data...),
 			HasModifiedBytes: m.hasModifiedBytes,
-			Mode:             m.mode,
-			IsDir:            m.isDir,
+			Mode:              m.mode,
+			IsDir:             m.isDir,
+			ParentOperationID: m.parentOpID,
+			WriteOriginFrame:  m.writeOriginFrame,
+			FlushCloseFrame:   m.flushCloseFrame,
 		}
 		if m.source != nil {
 			src := *m.source
@@ -102,6 +108,9 @@ func (a *OverlayAdapter) PublishSingleMutation(ctx context.Context, m StagedFile
 		hasModifiedBytes: m.HasModifiedBytes,
 		mode:             m.Mode,
 		isDir:            m.IsDir,
+		parentOpID:       m.ParentOperationID,
+		writeOriginFrame: m.WriteOriginFrame,
+		flushCloseFrame:  m.FlushCloseFrame,
 	}
 	res, err := publishMutation(ctx, a.store, m)
 	if err != nil {
@@ -112,7 +121,7 @@ func (a *OverlayAdapter) PublishSingleMutation(ctx context.Context, m StagedFile
 			report.Conflicts = append(report.Conflicts, c)
 			report.PartialFailure = err
 			report.PartialFailureError = err.Error()
-			a.recordPublication("", sm, m.BaseRevision, nil, 0, &c, false)
+			a.recordPublication(m.ParentOperationID, sm, m.BaseRevision, nil, 0, &c, false)
 			return report, err
 		}
 		report.CleanCompletion = false
@@ -131,11 +140,11 @@ func (a *OverlayAdapter) PublishSingleMutation(ctx context.Context, m StagedFile
 				BytesWritten:      res.BytesWritten,
 			})
 		}
-		a.recordPublication("", sm, m.BaseRevision, committed, res.BytesWritten, nil, true)
+		a.recordPublication(m.ParentOperationID, sm, m.BaseRevision, committed, res.BytesWritten, nil, true)
 		return report, err
 	}
 	cr := res.CommittedRevision
-	a.recordPublication("", sm, m.BaseRevision, &cr, res.BytesWritten, nil, false)
+	a.recordPublication(m.ParentOperationID, sm, m.BaseRevision, &cr, res.BytesWritten, nil, false)
 	report.Published = append(report.Published, pythonruntime.PublishedChange{
 		Target:            m.Target,
 		Operation:         m.Operation,
