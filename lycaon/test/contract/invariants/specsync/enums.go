@@ -111,10 +111,46 @@ func secretScreenSurfacesMatchTheWire(r *invariants.Run) {
 	r.Expect(len(openAPIValues), "OpenAPI ApprovalSecretSurface enum")
 	goSurfaces := slices.Collect(maps.Values(stringConsts(r, redactionSourceIn, "ScreenSurface")))
 	r.Expect(len(goSurfaces), "secretmatch.ScreenSurface constants")
-	checkSecretScreenSurfaces(openAPIValues, goSurfaces, r.Report)
+	for _, v := range checkSecretScreenSurfaces(openAPIValues, goSurfaces) {
+		r.Report("%s", v.detail)
+	}
 }
 
-func checkSecretScreenSurfaces(openAPIValues, goSurfaces []string, report func(format string, args ...any)) {
+type secretSurfaceViolationKind int
+
+const (
+	secretSurfaceMissingInGo secretSurfaceViolationKind = iota
+	secretSurfaceMissingInOpenAPI
+	secretSurfaceParserRejected
+	secretSurfaceParserAcceptedUndeclared
+	secretSurfaceIncompleteFacts
+)
+
+type secretSurfaceViolation struct {
+	kind    secretSurfaceViolationKind
+	surface string
+	detail  string
+}
+
+func undeclaredSurfaceOutside(sets ...map[string]bool) string {
+	candidate := "undeclared_surface"
+	for {
+		used := false
+		for _, set := range sets {
+			if set[candidate] {
+				used = true
+				break
+			}
+		}
+		if !used {
+			return candidate
+		}
+		candidate += "_x"
+	}
+}
+
+func checkSecretScreenSurfaces(openAPIValues, goSurfaces []string) []secretSurfaceViolation {
+	var violations []secretSurfaceViolation
 	openAPISet := map[string]bool{}
 	for _, value := range openAPIValues {
 		openAPISet[value] = true
@@ -125,34 +161,63 @@ func checkSecretScreenSurfaces(openAPIValues, goSurfaces []string, report func(f
 	}
 	for _, value := range openAPIValues {
 		if !goSet[value] {
-			report("OpenAPI ApprovalSecretSurface %q has no secretmatch.ScreenSurface constant", value)
+			violations = append(violations, secretSurfaceViolation{
+				kind:    secretSurfaceMissingInGo,
+				surface: value,
+				detail:  "OpenAPI ApprovalSecretSurface " + value + " has no secretmatch.ScreenSurface constant",
+			})
 		}
 		surface, ok := secretmatch.ParseScreenSurface(value)
 		if !ok || string(surface) != value {
-			report("secretmatch.ParseScreenSurface(%q) rejected declared OpenAPI surface", value)
+			violations = append(violations, secretSurfaceViolation{
+				kind:    secretSurfaceParserRejected,
+				surface: value,
+				detail:  "secretmatch.ParseScreenSurface(" + value + ") rejected declared OpenAPI surface",
+			})
 			continue
 		}
 		if label := strings.TrimSpace(surface.Label()); label == "" || label == value {
-			report("secretmatch.ScreenSurface %q has no declared presentation label", value)
+			violations = append(violations, secretSurfaceViolation{
+				kind:    secretSurfaceIncompleteFacts,
+				surface: value,
+				detail:  "secretmatch.ScreenSurface " + value + " has no declared presentation label",
+			})
 		}
 		if dest := surface.DestinationKind(); dest == "" || !surface.AcceptsDestination(dest) {
-			report("secretmatch.ScreenSurface %q has no accepted destination kind", value)
+			violations = append(violations, secretSurfaceViolation{
+				kind:    secretSurfaceIncompleteFacts,
+				surface: value,
+				detail:  "secretmatch.ScreenSurface " + value + " has no accepted destination kind",
+			})
 		}
 		note := strings.TrimSpace(surface.RedactionNote())
 		if surface.CanRedact() != (note == "") {
-			report("secretmatch.ScreenSurface %q has inconsistent redaction support (CanRedact=%v, note=%q)", value, surface.CanRedact(), note)
+			violations = append(violations, secretSurfaceViolation{
+				kind:    secretSurfaceIncompleteFacts,
+				surface: value,
+				detail:  "secretmatch.ScreenSurface " + value + " has inconsistent redaction support",
+			})
 		}
 	}
 	for _, value := range goSurfaces {
 		if !openAPISet[value] {
-			report("secretmatch.ScreenSurface %q is missing from OpenAPI ApprovalSecretSurface", value)
+			violations = append(violations, secretSurfaceViolation{
+				kind:    secretSurfaceMissingInOpenAPI,
+				surface: value,
+				detail:  "secretmatch.ScreenSurface " + value + " is missing from OpenAPI ApprovalSecretSurface",
+			})
 		}
 	}
-	for _, undeclared := range []string{"", "model", "surface_nobody_declared"} {
+	for _, undeclared := range []string{"", undeclaredSurfaceOutside(openAPISet, goSet)} {
 		if _, ok := secretmatch.ParseScreenSurface(undeclared); ok {
-			report("secretmatch.ParseScreenSurface(%q) accepted undeclared surface", undeclared)
+			violations = append(violations, secretSurfaceViolation{
+				kind:    secretSurfaceParserAcceptedUndeclared,
+				surface: undeclared,
+				detail:  "secretmatch.ParseScreenSurface(" + undeclared + ") accepted undeclared surface",
+			})
 		}
 	}
+	return violations
 }
 
 // Both scanner pickers use the slot order in ScanCategory.

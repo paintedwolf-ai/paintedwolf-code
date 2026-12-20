@@ -5,6 +5,16 @@ import (
 	"testing"
 )
 
+func undeclaredSurfaceForTest() ScreenSurface {
+	candidate := ScreenSurface("undeclared_surface")
+	for {
+		if _, ok := surfaceFacts[candidate]; !ok {
+			return candidate
+		}
+		candidate += "_x"
+	}
+}
+
 // Redaction support and its explanation are mutually exclusive.
 func TestSurfaceRedactionIsExactlyOneAnswer(t *testing.T) {
 	if len(surfaceFacts) == 0 {
@@ -32,7 +42,7 @@ func TestParseScreenSurfaceValidatesDeclaredSet(t *testing.T) {
 			t.Errorf("%q: destination kind = %q, want accepted non-empty kind", got, got.DestinationKind())
 		}
 	}
-	for _, undeclared := range []string{"", "   ", "model", "surface_nobody_declared"} {
+	for _, undeclared := range []string{"", "   ", string(undeclaredSurfaceForTest())} {
 		if got, ok := ParseScreenSurface(undeclared); ok {
 			t.Errorf("ParseScreenSurface(%q) = (%q, true), want false", undeclared, got)
 		}
@@ -41,7 +51,7 @@ func TestParseScreenSurfaceValidatesDeclaredSet(t *testing.T) {
 
 // Unknown surfaces default to non-redactable.
 func TestUnknownSurfaceFallsBackToStatedNoRedaction(t *testing.T) {
-	unknown := ScreenSurface("surface_nobody_declared")
+	unknown := undeclaredSurfaceForTest()
 	if unknown.CanRedact() {
 		t.Error("an unlisted surface claimed rewrite safety")
 	}
