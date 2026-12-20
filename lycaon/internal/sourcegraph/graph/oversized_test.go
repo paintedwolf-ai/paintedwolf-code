@@ -13,9 +13,9 @@ type headerFixture struct {
 	header map[string][]byte
 }
 
-func (h headerFixture) Identity() Identity                    { return h.view.Identity() }
+func (h headerFixture) Identity() Identity                        { return h.view.Identity() }
 func (h headerFixture) Files(ctx context.Context) ([]File, error) { return h.view.Files(ctx) }
-func (h headerFixture) Validate(ctx context.Context) error    { return h.view.Validate(ctx) }
+func (h headerFixture) Validate(ctx context.Context) error        { return h.view.Validate(ctx) }
 func (h headerFixture) Read(ctx context.Context, f File) ([]byte, error) {
 	if f.Size > MaxFileBytes {
 		return nil, ErrOversized
