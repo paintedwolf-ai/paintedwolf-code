@@ -35,8 +35,7 @@ var (
 	sharedCPython   = map[sharedCPythonKey]*sharedCPythonEntry{}
 )
 
-func TestMain(m *testing.M) {
-	code := m.Run()
+func closeSharedCPythonRuntimes() {
 	sharedCPythonMu.Lock()
 	for k, entry := range sharedCPython {
 		_ = entry.rt.Close(context.Background())
@@ -44,6 +43,12 @@ func TestMain(m *testing.M) {
 		delete(sharedCPython, k)
 	}
 	sharedCPythonMu.Unlock()
+	debug.FreeOSMemory()
+}
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	closeSharedCPythonRuntimes()
 	os.Exit(code)
 }
 
@@ -708,6 +713,7 @@ def test_fixtures(tmp_path, monkeypatch, caplog):
 
 func TestCPythonWASIInterruptibleSleep(t *testing.T) {
 	rt, _, _ := loadRealCPythonRuntime(t, true)
+	t.Cleanup(closeSharedCPythonRuntimes)
 	ctx := context.Background()
 
 	t.Run("short time.sleep succeeds", func(t *testing.T) {
