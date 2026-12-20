@@ -67,9 +67,5 @@ func (m *Cards) Hold(ctx context.Context, parentID string, in HoldInput) error {
 		Status:         api.WorkerSummaryStatusHeld,
 		Envelope:       envelope,
 	}
-	occurrenceID := strings.TrimSpace(in.OccurrenceID)
-	if occurrenceID == "" {
-		occurrenceID = "held"
-	}
-	return m.ProjectOccurrence(ctx, parentID, in.JobID, occurrenceID, ws)
+	return m.ProjectOccurrence(ctx, parentID, in.JobID, strings.TrimSpace(in.OccurrenceID), ws)
 }
