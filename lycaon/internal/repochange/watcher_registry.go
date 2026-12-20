@@ -182,6 +182,15 @@ func watchTarget(root, dir string) string {
 	return target
 }
 
+func (r *watcherRegistry) hasAliasLocked(key string) bool {
+	for _, bound := range r.aliases {
+		if bound == key {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *watcherRegistry) detachWatcherLocked(key string) *worktreeWatcher {
 	if fence := r.replacing[key]; fence != nil {
 		fence.retired = true
@@ -224,8 +233,10 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	var staleWatcher *worktreeWatcher
 	if prevKey, ok := r.aliases[abs]; ok && prevKey != key {
 		delete(r.aliases, abs)
-		if prev := r.byDir[prevKey]; prev != nil && prev.root == abs {
-			staleWatcher = r.detachWatcherLocked(prevKey)
+		if !r.hasAliasLocked(prevKey) {
+			if prev := r.byDir[prevKey]; prev != nil && prev.root == abs {
+				staleWatcher = r.detachWatcherLocked(prevKey)
+			}
 		}
 	}
 	if staleWatcher != nil {
@@ -466,8 +477,14 @@ func (r *watcherRegistry) CloseRoot(root string) {
 		return
 	}
 	r.mu.Lock()
-	key, ok := r.aliases[abs]
-	if !ok {
+	key, hadAlias := r.aliases[abs]
+	if hadAlias {
+		delete(r.aliases, abs)
+		if rootKey(root) != key && r.hasAliasLocked(key) {
+			r.mu.Unlock()
+			return
+		}
+	} else {
 		key = rootKey(root)
 	}
 	if key == "" {

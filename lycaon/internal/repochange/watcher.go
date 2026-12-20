@@ -270,7 +270,7 @@ func (w *worktreeWatcher) verifyRootHealth() bool {
 		return true
 	}
 	watchLost := rootWatchRemoved || (watched && w.watcher != nil && !w.watcher.HasWatch(w.root))
-	currentInfo, statErr := os.Stat(w.root)
+	currentInfo, statErr := os.Stat(w.notifyDir())
 	rootMissing := statErr != nil || !currentInfo.IsDir()
 	identityChanged := !rootMissing && rootInfo != nil && !os.SameFile(rootInfo, currentInfo)
 	if !watchLost && !rootMissing && !identityChanged {

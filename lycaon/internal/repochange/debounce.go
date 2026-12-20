@@ -289,6 +289,16 @@ func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, chang
 // every consumer reads as a whole-tree change.
 const maxDebouncePaths = 65536
 
+func debounceDeliveryDir(root, projectDir string) string {
+	if root == "" || projectDir == root {
+		return projectDir
+	}
+	if rootKey(projectDir) == root {
+		return projectDir
+	}
+	return root
+}
+
 func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry) {
 	d.mu.Lock()
 	if d.pending[key] != ent {
@@ -316,8 +326,9 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 		// The burst cannot attest to intervening generations it did not accept.
 		first = last.Value
 	}
+	deliveryDir := debounceDeliveryDir(ent.root, ent.projectDir)
 	Notify(ctx, Event{
-		ProjectDir: ent.projectDir, Kind: WorktreeChanged, Changes: worktreeChanges(ent.changes),
+		ProjectDir: deliveryDir, Kind: WorktreeChanged, Changes: worktreeChanges(ent.changes),
 		Source: ent.source, FirstWorktreeEpoch: first,
 		WorktreeEpoch: last.Value, EpochBootID: last.BootID,
 	})
@@ -329,7 +340,7 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 		first = ent.epoch.Value
 	}
 	Notify(ctx, Event{
-		ProjectDir: ent.projectDir, Kind: WorktreeChanged, Changes: worktreeChanges(ent.after),
+		ProjectDir: deliveryDir, Kind: WorktreeChanged, Changes: worktreeChanges(ent.after),
 		Source: ent.source, FirstWorktreeEpoch: first,
 		WorktreeEpoch: ent.epoch.Value, EpochBootID: ent.epoch.BootID,
 	})
