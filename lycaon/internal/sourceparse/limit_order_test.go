@@ -409,13 +409,19 @@ func TestPythonSummariesAnswerAtTheirMeasuredNeed(t *testing.T) {
 // or reassign them.
 func TestMixedLimitedSequencePreservesPerStatementEffectsAndAttribution(t *testing.T) {
 	const files, inside = 24, 12
+	var body strings.Builder
+	body.WriteString("package m\n")
+	for j := range 12 {
+		fmt.Fprintf(&body, "func helper%02d(x int) int { return x }\nfunc caller%02d(y int) int { return helper%02d(y) }\n", j, j, j)
+	}
+	src := body.String()
 	w := workspace{}
 	for i := range files {
 		dir := "out"
 		if i < inside {
 			dir = "in"
 		}
-		w[fmt.Sprintf("%s/m%02d/pkg.go", dir, i)] = "package m\nfunc helper(x int) int { return x }\nfunc caller(y int) int { return helper(y) }\n"
+		w[fmt.Sprintf("%s/m%02d/pkg.go", dir, i)] = src
 	}
 	const (
 		scopedSQL   = "SELECT caller_id,callee_id,path,line,col FROM calls ORDER BY 1,2,3,4,5;"
@@ -425,9 +431,10 @@ func TestMixedLimitedSequencePreservesPerStatementEffectsAndAttribution(t *testi
 	)
 	probe := openSession(t, w)
 	fullScoped := probe.run(1<<40, scopedSQL)
+	fullUnscoped := probe.run(1<<40, unscopedSQL)
 	probe.close()
-	cost := fileCost(t, fullScoped.analysis, files)
-	limit := fullScoped.peak - int64(files/2)*cost
+	cost := fileCost(t, fullUnscoped.analysis, files)
+	limit := min(fullScoped.peak, fullUnscoped.peak) - 4*cost
 
 	standalone := map[string]statement{}
 	for _, sql := range []string{scopedSQL, unscopedSQL, successSQL, coverageSQL} {
