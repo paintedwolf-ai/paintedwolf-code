@@ -3,13 +3,16 @@ package specsync
 import (
 	"go/constant"
 	"go/types"
+	"maps"
 	"slices"
 	"sort"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/test/contract/internal/wirespec"
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -30,6 +33,7 @@ var enumRules = []invariants.Invariant{
 	{Name: "string-enums-match-openapi-and-types", Anchors: []invariants.Anchor{openAPI, denTypes, apiPkg}, Check: stringEnumsMatch},
 	{Name: "grouped-vocabularies-match-generated-go-and-den", Anchors: []invariants.Anchor{invariants.Dir("docs/openapi/vocab"), invariants.File(denVocabGroupsPath), apiPkg}, Check: groupedVocabulariesMatchGenerated},
 	{Name: "redaction-sources-match-the-wire", Anchors: []invariants.Anchor{invariants.Decl(redactionSourceIn, "RedactionSource"), invariants.Decl("pkg/api", "RedactionSource")}, Check: redactionSourcesMatchTheWire},
+	{Name: "secret-screen-surfaces-match-the-wire", Anchors: []invariants.Anchor{openAPI, invariants.Decl(redactionSourceIn, "ScreenSurface"), invariants.Decl("pkg/api", "ApprovalSecretSurface")}, Check: secretScreenSurfacesMatchTheWire},
 	{Name: "scanner-slots-match-go", Anchors: []invariants.Anchor{invariants.File(scannerSlotsPath), invariants.Decl("internal/scan/catalog", "SlotCategories")}, Check: scannerSlotsMatchGo},
 	{Name: "wait-triggers-agree", Anchors: []invariants.Anchor{invariants.File(waitToolSchema), invariants.File(waitCatalog), invariants.Decl("internal/coordinator/loopwake", "WaitTrigger")}, Check: waitTriggersAgree},
 	{Name: "verdict-coverage-matches-the-wire", Anchors: []invariants.Anchor{openAPI, invariants.File(toolSchemasDir + "/submit_verdict.yaml"), invariants.File(toolSchemasDir + "/complete_leg.yaml")}, Check: verdictCoverageMatchesTheWire},
@@ -94,6 +98,59 @@ func redactionSourcesMatchTheWire(r *invariants.Run) {
 	for name, value := range stringConsts(r, redactionSourceIn, "RedactionSource") {
 		if !wire[value] {
 			r.Report("secretmatch.%s = %q has no api.RedactionSource", name, value)
+		}
+	}
+}
+
+// Every OpenAPI ApprovalSecretSurface value is bound as a secretmatch.ScreenSurface
+// constant and recognized by ParseScreenSurface with complete presentation facts.
+func secretScreenSurfacesMatchTheWire(r *invariants.Run) {
+	openAPIEnums, err := spec(r).Enums()
+	must(r, "list OpenAPI enums", err)
+	openAPIValues := openAPIEnums["ApprovalSecretSurface"]
+	r.Expect(len(openAPIValues), "OpenAPI ApprovalSecretSurface enum")
+	goSurfaces := slices.Collect(maps.Values(stringConsts(r, redactionSourceIn, "ScreenSurface")))
+	r.Expect(len(goSurfaces), "secretmatch.ScreenSurface constants")
+	checkSecretScreenSurfaces(openAPIValues, goSurfaces, r.Report)
+}
+
+func checkSecretScreenSurfaces(openAPIValues, goSurfaces []string, report func(format string, args ...any)) {
+	openAPISet := map[string]bool{}
+	for _, value := range openAPIValues {
+		openAPISet[value] = true
+	}
+	goSet := map[string]bool{}
+	for _, value := range goSurfaces {
+		goSet[value] = true
+	}
+	for _, value := range openAPIValues {
+		if !goSet[value] {
+			report("OpenAPI ApprovalSecretSurface %q has no secretmatch.ScreenSurface constant", value)
+		}
+		surface, ok := secretmatch.ParseScreenSurface(value)
+		if !ok || string(surface) != value {
+			report("secretmatch.ParseScreenSurface(%q) rejected declared OpenAPI surface", value)
+			continue
+		}
+		if label := strings.TrimSpace(surface.Label()); label == "" || label == value {
+			report("secretmatch.ScreenSurface %q has no declared presentation label", value)
+		}
+		if dest := surface.DestinationKind(); dest == "" || !surface.AcceptsDestination(dest) {
+			report("secretmatch.ScreenSurface %q has no accepted destination kind", value)
+		}
+		note := strings.TrimSpace(surface.RedactionNote())
+		if surface.CanRedact() != (note == "") {
+			report("secretmatch.ScreenSurface %q has inconsistent redaction support (CanRedact=%v, note=%q)", value, surface.CanRedact(), note)
+		}
+	}
+	for _, value := range goSurfaces {
+		if !openAPISet[value] {
+			report("secretmatch.ScreenSurface %q is missing from OpenAPI ApprovalSecretSurface", value)
+		}
+	}
+	for _, undeclared := range []string{"", "model", "surface_nobody_declared"} {
+		if _, ok := secretmatch.ParseScreenSurface(undeclared); ok {
+			report("secretmatch.ParseScreenSurface(%q) accepted undeclared surface", undeclared)
 		}
 	}
 }
