@@ -483,6 +483,7 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	tracker.ExpectZeroRuleBranch(projectpaths.DatabaseOperandProtectedCode, "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	tracker.ExpectZeroRuleBranch("COMMAND_DATABASE_STOPPED", "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	tracker.ExpectZeroRuleBranch("COMMAND_DATABASE_STOPPED", "steps[1].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
+	tracker.ExpectZeroRuleBranch("COMMAND_RECORDS_FILTER_REQUIRED", "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	tracker.ExpectZeroRuleBranch(string(pythonruntime.StopDatabaseProtected), "steps[1].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
 	tracker.ExpectZeroRuleBranch(projectpaths.DatabaseOperandProtectedCode, "steps[1].reach", hoststate.ExpectedZeroFalse,
 		"step.when paintedwolf.database_python requires gc.Reach.AcceptsField(\"python\", \"module\") in BlockPlane, which structurally implies Sequence(python, module=portablepython.help) == true")
