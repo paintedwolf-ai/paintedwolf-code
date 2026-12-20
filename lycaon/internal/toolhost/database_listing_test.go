@@ -414,6 +414,8 @@ type namespaceFixture struct {
 	folders            *scratch.Folders
 	setProfile         func(toolcontract.CommandEffects)
 	writable, readOnly toolcontract.CommandEffects
+	writableCtx        context.Context
+	readOnlyCtx        context.Context
 	latest             tools.ToolContext
 }
 
@@ -425,8 +427,10 @@ func (n *namespaceFixture) setMode(t *testing.T, mode api.SessionMode) {
 	n.sess = sess
 	if mode == api.SessionModeAsk {
 		n.setProfile(n.readOnly)
+		n.ctx = n.readOnlyCtx
 	} else {
 		n.setProfile(n.writable)
+		n.ctx = n.writableCtx
 	}
 }
 
@@ -510,10 +514,12 @@ func newNamespaceFixture(t *testing.T) *namespaceFixture {
 	t.Cleanup(func() { f.Boundary.SetProfileSource(nil) })
 	// The recipient sees the projected command and python schemas, as a
 	// model does; recovery calls are offered only where a schema admits them.
-	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
-	reqCtx := sandbox.WithSessionID(toolreach.WithRequest(ctx, promptstest.StockToolReach(t, "command", "python").WithProgramTable(programs)), f.Session)
+	writablePrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "session": true}})
+	readOnlyPrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	writableCtx := sandbox.WithSessionID(toolreach.WithRequest(ctx, promptstest.StockToolReach(t, "command", "python").WithProgramTable(writablePrograms)), f.Session)
+	readOnlyCtx := sandbox.WithSessionID(toolreach.WithRequest(ctx, promptstest.StockToolReach(t, "command", "python").WithProgramTable(readOnlyPrograms)), f.Session)
 
-	n.f, n.ctx, n.sessions, n.registry, n.folders = f, reqCtx, session, registry, folders
+	n.f, n.ctx, n.writableCtx, n.readOnlyCtx, n.sessions, n.registry, n.folders = f, writableCtx, writableCtx, readOnlyCtx, session, registry, folders
 	n.setProfile, n.writable, n.readOnly = setProfile, writable, readOnly
 	setProfile(writable)
 	return n
