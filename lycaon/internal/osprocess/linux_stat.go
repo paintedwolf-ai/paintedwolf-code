@@ -19,6 +19,7 @@ type LinuxStat struct {
 	SessionID int
 	StartTime uint64
 	Command   string
+	State     byte
 }
 
 // ParseLinuxStat reads the complete prefix through field 22. The command is
@@ -56,7 +57,7 @@ func ParseLinuxStat(raw []byte) (LinuxStat, error) {
 		return LinuxStat{}, err
 	}
 	return LinuxStat{PID: int(pid), ParentPID: int(parent), SessionID: int(session), // #nosec G115 -- parsed with strconv.IntSize-1 bits
-		StartTime: start, Command: string(raw[open+1 : close])}, nil
+		StartTime: start, Command: string(raw[open+1 : close]), State: fields[0][0]}, nil
 }
 
 func linuxStatNumber(raw []byte, bits int, field string) (uint64, error) {
