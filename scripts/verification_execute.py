@@ -19,6 +19,7 @@ from verification_resources import (Reservation, blocked_reason, bounded_environ
                                     go_stage_environment, order_of, profile, bounded_profile, stage_profile)
 from verification_health import identity
 from verification_lifecycle.grants import allocated, limited_git
+from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle.terminal import TerminalSettlement
 from verification_lifecycle.completion import Publisher
 from verification_cache import Maintenance
@@ -581,8 +582,8 @@ class Executor:
         try:
             go_stage = None
             if first["kind"] == "go":
-                race = "--race" in first["options"] or any(flag.partition("=")[0] == "-race" for flag in first["flags"])
-                go_stage = packages, race
+                flags = [*first["options"], *first["flags"]]
+                go_stage = packages, go_flags(env, flags).race
             future = pool.submit(self.run_command, command, log, consumers, env=env, reservation=reservation,
                                  go_stage=go_stage)
         except BaseException:
