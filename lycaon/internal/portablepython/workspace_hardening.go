@@ -40,6 +40,10 @@ func (pythonHardeningSource) Reserve(_ context.Context, _ string, _ int64) (func
 	return func() {}, nil
 }
 
+func (pythonHardeningSource) Admit(context.Context, pythonruntime.ReachedOperation) (pythonruntime.OperationDecision, error) {
+	return pythonruntime.OperationDecision{}, nil
+}
+
 func (pythonHardeningSource) RecordOutcome(context.Context, string, pythonruntime.OperationOutcome) {}
 
 // openPythonHardeningConnection opens a real staged Python workspace session

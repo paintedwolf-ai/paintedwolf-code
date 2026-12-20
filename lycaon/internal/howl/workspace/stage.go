@@ -255,10 +255,11 @@ func (st *Stage) Lease(ctx context.Context) (*shell.Lease, error) {
 				st.mu.Unlock()
 				return nil
 			},
-			Acquire:   st.acquire,
-			Publish:   st.publish,
-			Staged:    st.record,
-			Validate:  func(ctx context.Context) error { return validate(ctx, key) },
+			Acquire:    st.acquire,
+			Publish:    st.publish,
+			Staged:     st.record,
+			Concurrent: st.concurrent,
+			Validate:   func(ctx context.Context) error { return validate(ctx, key) },
 			Authorize: validate,
 		}
 		lease.Close = sync.OnceValue(func() error {
@@ -277,6 +278,12 @@ func (st *Stage) Lease(ctx context.Context) (*shell.Lease, error) {
 		return nil, err
 	}
 	return lease, nil
+}
+
+func (st *Stage) concurrent() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.leases > 1
 }
 
 func (st *Stage) acquire(ctx context.Context) (func(), error) {

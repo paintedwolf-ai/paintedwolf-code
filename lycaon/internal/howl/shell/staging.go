@@ -185,7 +185,10 @@ func (s *session) finishStaged(ctx context.Context, sql string) error {
 	if err != nil {
 		return fmt.Errorf("staged commit: %w", err)
 	}
-	flushErr := s.store.flushStagedCommit(context.WithoutCancel(ctx))
+	var flushErr error
+	if st := s.store.leases["main"]; st.Concurrent != nil && st.Concurrent() {
+		flushErr = s.store.flushStagedCommit(context.WithoutCancel(ctx))
+	}
 	s.store.releaseWriter()
 	return errors.Join(flushErr, s.flush(ctx))
 }
