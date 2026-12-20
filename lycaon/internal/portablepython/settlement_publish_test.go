@@ -530,3 +530,176 @@ db.close()
 		t.Fatalf("expected 1 published row, got %d", got)
 	}
 }
+
+// TestFileOnlySettlementCleanConflictAndDiscard exercises the file-only
+// settlement adapter across clean publish, no-op completion, preflight
+// conflict refusal, and unclean discard.
+func TestFileOnlySettlementCleanConflictAndDiscard(t *testing.T) {
+	receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
+	testutil.FailErr(t, "receipt store", err)
+	memStore := pythondocuments.NewMemoryDocumentStore()
+	target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "shared.txt"}
+	_, err = memStore.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
+		Target: target, Bytes: []byte("v1"), Mode: 0o600,
+	})
+	testutil.FailErr(t, "seed file", err)
+	svc := newRealPortablePythonService(t)
+	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}}
+
+	// 1. Clean publish records a terminal published receipt and updates the store.
+	resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
+		ExecutionID: "file-only-clean",
+		RawArgs:     map[string]any{"code": `open("/workspace/created.txt", "w").write("hello")`},
+		CallID:      "file-only-clean",
+		Actor:       "coordinator",
+		View:        "primary",
+		Surface:     "agent",
+		Store:       memStore,
+		RootSpecs:   specs,
+		Settlement:  portablepython.SettlementOptions{Store: receipts},
+	})
+	testutil.FailErr(t, "clean file-only", err)
+	if !resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePublished {
+		t.Fatalf("expected published file-only outcome, got clean=%t db=%+v", resp.CleanCompletion, resp.Databases)
+	}
+	got, errno := memStore.ReadDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "created.txt"})
+	if errno != 0 || string(got.Bytes) != "hello" {
+		t.Fatalf("expected published file, got errno=%v bytes=%q", errno, string(got.Bytes))
+	}
+
+	// 2. No-op clean run completes without writing a failure.
+	noopResp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
+		ExecutionID: "file-only-noop",
+		RawArgs:     map[string]any{"code": `print("ok")`},
+		CallID:      "file-only-noop",
+		Actor:       "coordinator",
+		View:        "primary",
+		Surface:     "agent",
+		Store:       memStore,
+		RootSpecs:   specs,
+		Settlement:  portablepython.SettlementOptions{Store: receipts},
+	})
+	testutil.FailErr(t, "noop file-only", err)
+	if !noopResp.CleanCompletion {
+		t.Fatalf("expected clean no-op completion, got %+v", noopResp)
+	}
+
+	// 3. Preflight conflict refuses without overwriting external edits.
+	conflictResp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
+		ExecutionID: "file-only-preflight-conflict",
+		RawArgs: map[string]any{"code": `
+_ = open("/workspace/shared.txt").read()
+open("/workspace/shared.txt", "w").write("python-stale")
+`},
+		CallID:    "file-only-preflight-conflict",
+		Actor:     "coordinator",
+		View:      "primary",
+		Surface:   "agent",
+		Store:     memStore,
+		RootSpecs: specs,
+		Settlement: portablepython.SettlementOptions{
+			Store: receipts,
+			StepHook: func(ctx context.Context, step string) error {
+				if step == "preflight" {
+					snap, _ := memStore.StatDocument(ctx, target)
+					_, wErr := memStore.PublishWrite(ctx, pythondocuments.PublishWriteRequest{
+						Target: target, BaseRevision: snap.Revision, Bytes: []byte("external-v2"), Mode: 0o600,
+					})
+					return wErr
+				}
+				return nil
+			},
+		},
+	})
+	testutil.FailErr(t, "preflight conflict", err)
+	if conflictResp.Databases == nil || conflictResp.Databases.Outcome != portablepython.DatabaseRefused || conflictResp.Databases.Reason != "file_conflict" {
+		t.Fatalf("expected file_conflict refusal, got %+v", conflictResp.Databases)
+	}
+	after, errno := memStore.ReadDocument(t.Context(), target)
+	if errno != 0 || string(after.Bytes) != "external-v2" {
+		t.Fatalf("external edit overwritten: errno=%v bytes=%q", errno, string(after.Bytes))
+	}
+
+	// 4. Unclean exit discards staged file writes.
+	discardResp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
+		ExecutionID: "file-only-discard",
+		RawArgs: map[string]any{"code": `
+open("/workspace/unclean.txt", "w").write("discard")
+raise RuntimeError("abort")
+`},
+		CallID:     "file-only-discard",
+		Actor:      "coordinator",
+		View:       "primary",
+		Surface:    "agent",
+		Store:      memStore,
+		RootSpecs:  specs,
+		Settlement: portablepython.SettlementOptions{Store: receipts},
+	})
+	testutil.FailErr(t, "unclean file-only", err)
+	if discardResp.CleanCompletion {
+		t.Fatal("expected unclean exit")
+	}
+	if _, errno := memStore.StatDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "unclean.txt"}); errno != pythonruntime.ErrnoENOENT {
+		t.Fatalf("unclean file published: errno=%v", errno)
+	}
+}
+
+// TestMixedCallPreflightFileConflictRefusesBeforeDatabasePublish verifies that
+// a file-overlay conflict detected during step-3 preflight refuses the entire
+// mixed call before any database root is imported or bumped.
+func TestMixedCallPreflightFileConflictRefusesBeforeDatabasePublish(t *testing.T) {
+	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'seed')")
+	beforeGen := queryInt64(t, s.committed, "SELECT generation FROM howl_owner WHERE id=1")
+	receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
+	testutil.FailErr(t, "receipt store", err)
+	memStore := pythondocuments.NewMemoryDocumentStore()
+	target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "doc.txt"}
+	_, err = memStore.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
+		Target: target, Bytes: []byte("v1"), Mode: 0o600,
+	})
+	testutil.FailErr(t, "seed file", err)
+	svc := newRealPortablePythonService(t)
+	name := s.databases.Order[0]
+	s.databases.SettlementStore = receipts
+	s.databases.StepHook = func(ctx context.Context, step string) error {
+		if step == "preflight" {
+			snap, _ := memStore.StatDocument(ctx, target)
+			_, wErr := memStore.PublishWrite(ctx, pythondocuments.PublishWriteRequest{
+				Target: target, BaseRevision: snap.Revision, Bytes: []byte("external-v2"), Mode: 0o600,
+			})
+			return wErr
+		}
+		return nil
+	}
+
+	resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
+		ExecutionID: "mixed-preflight-conflict",
+		RawArgs: map[string]any{"code": `
+import os, sqlite3
+db = sqlite3.connect(os.environ['db'] + '/` + name + `')
+db.execute("INSERT INTO notes VALUES(2,'must-not-publish')")
+db.commit()
+db.close()
+_ = open("/workspace/doc.txt").read()
+open("/workspace/doc.txt", "w").write("python-stale")
+`},
+		CallID:     "mixed-preflight-conflict",
+		Actor:      "coordinator",
+		View:       "primary",
+		Surface:    "agent",
+		Store:      memStore,
+		RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+		Settlement: portablepython.SettlementOptions{Store: receipts},
+		Databases:  func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil },
+	})
+	testutil.FailErr(t, "mixed preflight conflict", err)
+	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseRefused || resp.Databases.Reason != "file_conflict" {
+		t.Fatalf("expected file_conflict refusal, got %+v", resp.Databases)
+	}
+	if gotGen := queryInt64(t, s.committed, "SELECT generation FROM howl_owner WHERE id=1"); gotGen != beforeGen {
+		t.Fatalf("database generation bumped despite preflight file conflict: got %d want %d", gotGen, beforeGen)
+	}
+	if got := queryInt64(t, s.committed, "SELECT count(*) FROM notes"); got != 1 {
+		t.Fatalf("database row published despite preflight file conflict: count=%d", got)
+	}
+}
