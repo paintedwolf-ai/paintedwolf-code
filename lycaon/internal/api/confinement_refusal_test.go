@@ -484,13 +484,14 @@ func newDocumentCoreRefusalFixture(t *testing.T, notices *usernotice.Catalog, ca
 	sqlStore := sessionstore.NewSQL(database)
 
 	// 1. Seed persisted state through a real editordoc service.
+	var seedEditorSvc *editordoc.Service
 	seedRewind := &sourcerewind.Service{Planner: ledger.Comparisons}
 	seedSrv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sqlStore), func(d *hostapi.Dependencies) {
 		d.Core.UserNotices = notices
-		editorSvc := editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects)
-		d.Source.EditorDocuments = editorSvc
+		seedEditorSvc = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects)
+		d.Source.EditorDocuments = seedEditorSvc
 		seedRewind.Mutations = d.Source.SourceMutations
-		seedRewind.Documents = editorSvc
+		seedRewind.Documents = seedEditorSvc
 	})
 	seedSrv.Admin.SessionAdmin.Lifecycle.Sessions.Chats.Rewinds.SetSourceRewinds(seedRewind)
 	contractfixture.StopBackgroundOnCleanup(t, seedSrv)
@@ -513,10 +514,19 @@ func newDocumentCoreRefusalFixture(t *testing.T, notices *usernotice.Catalog, ca
 	testutil.FailErr(t, "append user anchor", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, wire.Message{
 		ID: anchorID, Role: wire.MessageRoleUser, Content: "edit content",
 	}))
+	_, err = database.ExecContext(t.Context(),
+		`INSERT INTO session_source_turns(session_id, opening_message_id, turn) VALUES (?, ?, 1)`, sess.ID, anchorID)
+	testutil.FailErr(t, "record source turn", err)
+	agentRes, err := seedEditorSvc.ApplyAgentEdit(t.Context(), editordoc.AgentEdit{
+		ProjectID: p.ID, DocumentID: doc.ID, ExpectedRevision: doc.Revision, ReviewedRevision: doc.Revision,
+		Content: "hello agent\n", OperationID: uuid.NewString(), SessionID: sess.ID, Turn: 1,
+		ToolCallID: uuid.NewString(), ToolName: "edit_file",
+	})
+	testutil.FailErr(t, "seed agent edit", err)
 
 	changeOpID := uuid.NewString()
 	replaceW := contractfixture.SourceJSONRequest(t, seedSrv, http.MethodPut, docURL, wire.ReplaceEditorDocumentRequest{
-		ClientID: "window", OperationID: changeOpID, ExpectedRevision: doc.Revision,
+		ClientID: "window", OperationID: changeOpID, ExpectedRevision: agentRes.Document.Revision,
 		Content: "hello edited\n", EOL: "lf", SessionID: &sess.ID,
 	})
 	doc = contractfixture.DecodeSourceDocument(t, replaceW)
@@ -696,9 +706,9 @@ func newMCPContributionRefusalFixture(t *testing.T, notices *usernotice.Catalog,
 	writePackFile("contributions/commands/run-query.yaml",
 		"id: acme/reviewer:run-query\ntitle: Run query\naction:\n  kind: mcp_tool\n  requirement: acme/reviewer:tracker\n  tool: query\n")
 	writePackFile("contributions/commands/pick-item.yaml",
-		"id: acme/reviewer:pick-item\ntitle: Pick item\ninteraction:\n  steps:\n    - id: pick\n      kind: choice\n      label: Item\n      source:\n        requirement: acme/reviewer:tracker\n        tool: query\naction:\n  kind: mcp_tool\n  requirement: acme/reviewer:tracker\n  tool: query\n")
+		"id: acme/reviewer:pick-item\ntitle: Pick item\ninteraction:\n  steps:\n    - id: pick\n      kind: choice\n      title: Item\n      source:\n        requirement: acme/reviewer:tracker\n        tool: query\naction:\n  kind: mcp_tool\n  requirement: acme/reviewer:tracker\n  tool: query\n")
 	writePackFile("contributions/search-sources/issues.yaml",
-		"id: acme/reviewer:issues\ntitle: Issues\nrequirement: acme/reviewer:tracker\ntool: query\nquery: {min_length: 1, max_results: 5}\nresult: {id: id, title: title}\n")
+		"id: acme/reviewer:issues\nlabel: Issues\nprefix: issues\nrequirement: acme/reviewer:tracker\ntool: query\nquery: {min_length: 1, max_results: 5}\nresult: {id: id, title: title}\nactivation:\n  command: acme/reviewer:run-query\n")
 	man, err := extpacks.LoadManifest(packDir)
 	testutil.FailErr(t, "load reviewer manifest", err)
 	reviewerPack, err := extpacks.InventoryPack(extpacks.Pack{ID: "acme/reviewer", Root: extpacks.OnDisk(packDir)}, man)
