@@ -19,7 +19,7 @@ import (
 )
 
 type countingProjectOutbox struct {
-	inner         *eventoutbox.Store
+	inner         *eventoutbox.Outbox
 	fail          error
 	notifications int
 }
