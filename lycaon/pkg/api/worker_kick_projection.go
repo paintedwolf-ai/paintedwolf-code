@@ -1,6 +1,9 @@
 package api
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // Content sources for host kick instruction/data separation and historical
 // wait-event projection. Provider projection uses these typed sources without
@@ -12,23 +15,23 @@ const (
 	ContentSourceWorkerResultData = "worker_result_data"
 	// ContentSourceHistoricalWaitEvent marks a resolved wait replayed as historical data.
 	ContentSourceHistoricalWaitEvent = "historical_wait_event"
+	// LiveHostSignalTailIDPrefix marks live one-turn host wake/kick authority
+	// projected into the volatile decision tail.
+	LiveHostSignalTailIDPrefix = "tail:host_signal:"
 )
 
-// projectHistoricalHostSignals expires one-decision kick instructions and
-// demotes resolved wait wakes to attributed historical data on later requests.
+// projectHistoricalHostSignals projects host wakes and kicks into their stable
+// attributed history form from first exposure so cached history rows never
+// mutate when consumption boundaries advance. Live one-turn authority is
+// emitted separately in the decision tail by LiveHostSignalTailMessages.
 // It operates only on the provider projection slice and never mutates stored rows.
 func projectHistoricalHostSignals(messages []Message) []Message {
 	if len(messages) == 0 {
 		return messages
 	}
-	waitBoundary := lastHistoricalSignalBoundary(messages)
-	kickBoundary := lastHistoricalKickBoundary(messages)
-	if waitBoundary <= 0 && kickBoundary <= 0 {
-		return messages
-	}
 	changed := false
-	for i, msg := range messages {
-		if i < historicalSignalBoundaryFor(msg, waitBoundary, kickBoundary) && needsHistoricalSignalProjection(msg) {
+	for _, msg := range messages {
+		if needsHistoricalSignalProjection(msg) {
 			changed = true
 			break
 		}
@@ -37,8 +40,8 @@ func projectHistoricalHostSignals(messages []Message) []Message {
 		return messages
 	}
 	out := make([]Message, 0, len(messages))
-	for i, msg := range messages {
-		if i >= historicalSignalBoundaryFor(msg, waitBoundary, kickBoundary) || !needsHistoricalSignalProjection(msg) {
+	for _, msg := range messages {
+		if !needsHistoricalSignalProjection(msg) {
 			out = append(out, msg)
 			continue
 		}
@@ -47,6 +50,95 @@ func projectHistoricalHostSignals(messages []Message) []Message {
 		}
 	}
 	return out
+}
+
+// LiveHostSignalTailMessages extracts live, unconsumed one-turn host wake and
+// kick instruction authority for the decision tail. It preserves distinct wake
+// and kick consumption boundaries (including a kick immediately before a
+// triggering user intent) and never elevates worker data to instructions.
+func LiveHostSignalTailMessages(messages []Message) []Message {
+	base := DropDerivedMidTurnNotes(FilterPromptHistory(messages))
+	if len(base) == 0 {
+		return nil
+	}
+	waitBoundary := lastHistoricalSignalBoundary(base)
+	kickBoundary := lastHistoricalKickBoundary(base)
+	var out []Message
+	for i, msg := range base {
+		if i < historicalSignalBoundaryFor(msg, waitBoundary, kickBoundary) {
+			continue
+		}
+		switch msg.Kind {
+		case MessageKindHostLoopWake:
+			if len(msg.ContentParts) == 1 &&
+				msg.ContentParts[0].Source == ContentSourceHistoricalWaitEvent &&
+				msg.ContentParts[0].Authority == ContentAuthorityNone {
+				continue
+			}
+			content := strings.TrimSpace(msg.Content)
+			if content == "" {
+				continue
+			}
+			out = append(out, Message{
+				ID:           liveHostSignalTailID(msg.ID, i),
+				Role:         MessageRoleUser,
+				Origin:       MessageOriginHost,
+				Authority:    ContentAuthoritySystem,
+				TrustTier:    ContentTrustTierTrusted,
+				Kind:         MessageKindHostLoopWake,
+				HostSignalID: msg.HostSignalID,
+				Visibility:   MessageVisibilityInternal,
+				Content:      content,
+			})
+		case MessageKindHostKick:
+			if len(msg.ContentParts) == 0 {
+				continue
+			}
+			var instParts []MessageContentPart
+			var bodies []string
+			for _, part := range msg.ContentParts {
+				if part.Source != ContentSourceKickInstruction {
+					continue
+				}
+				trimmed := strings.TrimSpace(part.Content)
+				if trimmed == "" {
+					continue
+				}
+				instParts = append(instParts, MessageContentPart{
+					Content:   trimmed,
+					Origin:    MessageOriginHost,
+					Authority: ContentAuthoritySystem,
+					TrustTier: ContentTrustTierTrusted,
+					Source:    ContentSourceKickInstruction,
+				})
+				bodies = append(bodies, trimmed)
+			}
+			if len(instParts) == 0 {
+				continue
+			}
+			out = append(out, Message{
+				ID:           liveHostSignalTailID(msg.ID, i),
+				Role:         MessageRoleUser,
+				Origin:       MessageOriginHost,
+				Authority:    ContentAuthoritySystem,
+				TrustTier:    ContentTrustTierTrusted,
+				Kind:         MessageKindHostKick,
+				HostSignalID: msg.HostSignalID,
+				Visibility:   MessageVisibilityInternal,
+				Content:      strings.Join(bodies, "\n\n"),
+				ContentParts: instParts,
+			})
+		}
+	}
+	return out
+}
+
+func liveHostSignalTailID(id string, idx int) string {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return fmt.Sprintf("%s%d", LiveHostSignalTailIDPrefix, idx)
+	}
+	return LiveHostSignalTailIDPrefix + id
 }
 
 func historicalSignalBoundaryFor(msg Message, waitBoundary, kickBoundary int) int {

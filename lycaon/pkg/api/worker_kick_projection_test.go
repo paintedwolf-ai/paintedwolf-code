@@ -111,10 +111,23 @@ func TestFilterProviderPromptHistoryProjectsHistoricalKicksAndWaitsWithoutMutati
 		t.Fatalf("historical kick content = %q, want %q", projKick.Content, "worker data body")
 	}
 
-	// Fresh kick after the last assistant boundary keeps both instruction and data.
+	// Fresh kick in history tier keeps only attributed worker result data from
+	// first exposure so the history prefix never mutates when consumed; its live
+	// instruction authority is emitted in the decision tail.
 	projFresh := projected[4]
-	if projFresh.Authority != ContentAuthoritySystem || len(projFresh.ContentParts) != 2 {
-		t.Fatalf("fresh kick was unexpectedly stripped: authority=%q parts=%+v", projFresh.Authority, projFresh.ContentParts)
+	if projFresh.Authority != ContentAuthorityNone || len(projFresh.ContentParts) != 1 ||
+		projFresh.ContentParts[0].Source != ContentSourceWorkerResultData ||
+		projFresh.ContentParts[0].Authority != ContentAuthorityNone ||
+		projFresh.Content != "fresh data" {
+		t.Fatalf("fresh kick history projection = %+v, want stable none-authority worker data", projFresh)
+	}
+
+	tail := LiveHostSignalTailMessages(durable)
+	if len(tail) != 1 || tail[0].ID != LiveHostSignalTailIDPrefix+"kick-2" ||
+		tail[0].Authority != ContentAuthoritySystem || len(tail[0].ContentParts) != 1 ||
+		tail[0].ContentParts[0].Source != ContentSourceKickInstruction ||
+		tail[0].Content != "fresh instruction" {
+		t.Fatalf("live tail = %+v, want single live instruction for kick-2 without worker data", tail)
 	}
 
 	// Durable transcript must remain completely unmutated.
@@ -270,18 +283,23 @@ func TestFilterProviderPromptHistoryPreservesFirstUseKickBeforeTriggeringUserInt
 		Content:      "Wait ended: all_workers_idle (satisfied)",
 	}
 
-	// 1. Human Prompt() delivers freshKick immediately before user intent: live on first use.
+	// 1. Human Prompt() delivers freshKick immediately before user intent:
+	//    instruction-only kick stays out of history and lives in the decision tail on first use.
 	firstHumanStart := []Message{
 		freshKick,
 		{ID: "u-1", Role: MessageRoleUser, Content: "continue"},
 	}
 	gotFirst := FilterProviderPromptHistory(firstHumanStart)
-	if len(gotFirst) != 2 || gotFirst[0].ID != "kick-fresh" || gotFirst[0].Authority != ContentAuthoritySystem {
-		t.Fatalf("human start dropped or demoted fresh kick: %+v", gotFirst)
+	if len(gotFirst) != 1 || gotFirst[0].ID != "u-1" {
+		t.Fatalf("human start history = %+v, want only u-1", gotFirst)
+	}
+	tailFirst := LiveHostSignalTailMessages(firstHumanStart)
+	if len(tailFirst) != 1 || tailFirst[0].ID != LiveHostSignalTailIDPrefix+"kick-fresh" || tailFirst[0].Authority != ContentAuthoritySystem {
+		t.Fatalf("human start live tail = %+v, want live kick-fresh", tailFirst)
 	}
 
-	// 2. Prior consumed kick before assistant expires, while fresh kick before triggering user intent stays live,
-	//    and historical wait wake before the user intent is still demoted to attributed historical data.
+	// 2. Prior consumed kick before assistant expires, while fresh kick before triggering user intent stays live in tail,
+	//    and historical wait wake before the user intent is demoted in history and expired from tail.
 	mixedHumanStart := []Message{
 		priorKick,
 		{ID: "u-0", Role: MessageRoleUser, Content: "earlier prompt"},
@@ -291,20 +309,23 @@ func TestFilterProviderPromptHistoryPreservesFirstUseKickBeforeTriggeringUserInt
 		{ID: "u-1", Role: MessageRoleUser, Content: "next prompt"},
 	}
 	gotMixed := FilterProviderPromptHistory(mixedHumanStart)
-	if len(gotMixed) != 5 {
-		t.Fatalf("len(gotMixed) = %d, want 5 (prior instruction-only kick dropped, fresh kick retained): %+v", len(gotMixed), gotMixed)
+	if len(gotMixed) != 4 {
+		t.Fatalf("len(gotMixed) = %d, want 4 (instruction-only kicks omitted from history): %+v", len(gotMixed), gotMixed)
 	}
-	if gotMixed[0].ID != "u-0" || gotMixed[2].ID != "wake-1" || gotMixed[3].ID != "kick-fresh" || gotMixed[4].ID != "u-1" {
+	if gotMixed[0].ID != "u-0" || gotMixed[2].ID != "wake-1" || gotMixed[3].ID != "u-1" {
 		t.Fatalf("unexpected mixed IDs: %+v", gotMixed)
 	}
 	if gotMixed[2].Authority != ContentAuthorityNone || len(gotMixed[2].ContentParts) != 1 || gotMixed[2].ContentParts[0].Source != ContentSourceHistoricalWaitEvent {
 		t.Fatalf("historical wake before user intent was not demoted: %+v", gotMixed[2])
 	}
-	if gotMixed[3].Authority != ContentAuthoritySystem || len(gotMixed[3].ContentParts) != 1 || gotMixed[3].ContentParts[0].Source != ContentSourceKickInstruction {
-		t.Fatalf("fresh kick before triggering user intent lost live instruction: %+v", gotMixed[3])
+	tailMixed := LiveHostSignalTailMessages(mixedHumanStart)
+	if len(tailMixed) != 1 || tailMixed[0].ID != LiveHostSignalTailIDPrefix+"kick-fresh" ||
+		tailMixed[0].Authority != ContentAuthoritySystem || len(tailMixed[0].ContentParts) != 1 ||
+		tailMixed[0].ContentParts[0].Source != ContentSourceKickInstruction {
+		t.Fatalf("mixed live tail = %+v, want only kick-fresh instruction (wake expired)", tailMixed)
 	}
 
-	// 3. Once the assistant responds and a later unrelated user turn arrives, freshKick expires.
+	// 3. Once the assistant responds and a later unrelated user turn arrives, freshKick expires from tail.
 	afterUse := []Message{
 		freshKick,
 		{ID: "u-1", Role: MessageRoleUser, Content: "continue"},
@@ -313,7 +334,10 @@ func TestFilterProviderPromptHistoryPreservesFirstUseKickBeforeTriggeringUserInt
 	}
 	gotAfterUse := FilterProviderPromptHistory(afterUse)
 	if len(gotAfterUse) != 3 || gotAfterUse[0].ID != "u-1" {
-		t.Fatalf("consumed kick was not expired on later unrelated user turn: %+v", gotAfterUse)
+		t.Fatalf("consumed kick leaked into history: %+v", gotAfterUse)
+	}
+	if tailAfterUse := LiveHostSignalTailMessages(afterUse); len(tailAfterUse) != 0 {
+		t.Fatalf("consumed kick was not expired from tail: %+v", tailAfterUse)
 	}
 
 	// 4. Two consecutive user intents without an assistant reply expire kicks preceding the earlier user intent,
@@ -336,7 +360,10 @@ func TestFilterProviderPromptHistoryPreservesFirstUseKickBeforeTriggeringUserInt
 	}
 	gotTwoUser := FilterProviderPromptHistory(twoUserTurns)
 	if len(gotTwoUser) != 3 || gotTwoUser[0].ID != "u-1" || gotTwoUser[1].ID != "u-2" || gotTwoUser[2].ID != "guidance-after-u2" {
-		t.Fatalf("kick before earlier user intent stayed live across a second user turn: %+v", gotTwoUser)
+		t.Fatalf("twoUserTurns history = %+v", gotTwoUser)
+	}
+	if tailTwoUser := LiveHostSignalTailMessages(twoUserTurns); len(tailTwoUser) != 0 {
+		t.Fatalf("kick before earlier user intent stayed live in tail across a second user turn: %+v", tailTwoUser)
 	}
 
 	// 5. Trailing non-decision host guidance after the triggering user intent must not expire the fresh kick.
@@ -356,22 +383,93 @@ func TestFilterProviderPromptHistoryPreservesFirstUseKickBeforeTriggeringUserInt
 		},
 	}
 	gotTrailingGuidance := FilterProviderPromptHistory(trailingGuidance)
-	if len(gotTrailingGuidance) != 3 || gotTrailingGuidance[0].ID != "kick-fresh" || gotTrailingGuidance[0].Authority != ContentAuthoritySystem {
-		t.Fatalf("trailing host guidance expired fresh kick before first assistant decision: %+v", gotTrailingGuidance)
+	if len(gotTrailingGuidance) != 2 || gotTrailingGuidance[0].ID != "u-1" || gotTrailingGuidance[1].ID != "guidance-1" {
+		t.Fatalf("trailingGuidance history = %+v", gotTrailingGuidance)
+	}
+	tailTrailingGuidance := LiveHostSignalTailMessages(trailingGuidance)
+	if len(tailTrailingGuidance) != 1 || tailTrailingGuidance[0].ID != LiveHostSignalTailIDPrefix+"kick-fresh" || tailTrailingGuidance[0].Authority != ContentAuthoritySystem {
+		t.Fatalf("trailing host guidance expired fresh kick before first assistant decision: %+v", tailTrailingGuidance)
 	}
 
 	// 6. Another fresh kick arriving after the triggering user intent before the first assistant decision
-	//    must preserve both kicks live.
+	//    must preserve both kicks live in tail.
 	secondFreshKick := makeInstKick("kick-fresh-2", "second fresh process kick handle=bg-10")
 	trailingFreshKick := []Message{
 		freshKick,
 		{ID: "u-1", Role: MessageRoleUser, Content: "continue"},
 		secondFreshKick,
 	}
-	gotTrailingKick := FilterProviderPromptHistory(trailingFreshKick)
-	if len(gotTrailingKick) != 3 ||
-		gotTrailingKick[0].ID != "kick-fresh" || gotTrailingKick[0].Authority != ContentAuthoritySystem ||
-		gotTrailingKick[2].ID != "kick-fresh-2" || gotTrailingKick[2].Authority != ContentAuthoritySystem {
-		t.Fatalf("trailing fresh kick expired first fresh kick before assistant decision: %+v", gotTrailingKick)
+	tailBoth := LiveHostSignalTailMessages(trailingFreshKick)
+	if len(tailBoth) != 2 ||
+		tailBoth[0].ID != LiveHostSignalTailIDPrefix+"kick-fresh" || tailBoth[0].Authority != ContentAuthoritySystem ||
+		tailBoth[1].ID != LiveHostSignalTailIDPrefix+"kick-fresh-2" || tailBoth[1].Authority != ContentAuthoritySystem {
+		t.Fatalf("trailing fresh kick expired first fresh kick before assistant decision: %+v", tailBoth)
+	}
+}
+
+func TestWakeHistoryStableAcrossFirstExposureRetryRestartAndExpiration(t *testing.T) {
+	wake := Message{
+		ID:           "wake-live",
+		Role:         MessageRoleUser,
+		Origin:       MessageOriginHost,
+		Authority:    ContentAuthoritySystem,
+		TrustTier:    ContentTrustTierTrusted,
+		Kind:         MessageKindHostLoopWake,
+		HostSignalID: "loop.wake",
+		Visibility:   MessageVisibilityInternal,
+		Content:      "Wait ended: all_workers_idle (satisfied)",
+	}
+	legacyWorkerKick := Message{
+		ID:           "legacy-worker-1",
+		Role:         MessageRoleUser,
+		Origin:       MessageOriginHost,
+		Authority:    ContentAuthoritySystem,
+		TrustTier:    ContentTrustTierTrusted,
+		Kind:         MessageKindHostKick,
+		HostSignalID: "worker.task.finished",
+		Visibility:   MessageVisibilityInternal,
+		Content:      "worker output payload",
+	}
+	beforeReply := []Message{
+		{ID: "u-1", Role: MessageRoleUser, Content: "Fan out"},
+		{ID: "asst-1", Role: MessageRoleAssistant, Content: "Waiting on workers."},
+		wake,
+		legacyWorkerKick,
+	}
+	// First exposure and retry produce identical stable history and identical live wake tail;
+	// legacy untagged worker data is never elevated to tail instructions.
+	hist1 := FilterProviderPromptHistory(beforeReply)
+	histRetry := FilterProviderPromptHistory(beforeReply)
+	tail1 := LiveHostSignalTailMessages(beforeReply)
+	tailRetry := LiveHostSignalTailMessages(beforeReply)
+	if len(hist1) != 4 || len(histRetry) != 4 || hist1[2].Authority != ContentAuthorityNone ||
+		len(hist1[2].ContentParts) != 1 || hist1[2].ContentParts[0].Source != ContentSourceHistoricalWaitEvent ||
+		hist1[2].ContentParts[0].Content != histRetry[2].ContentParts[0].Content {
+		t.Fatalf("wake history unstable on first exposure/retry: %+v vs %+v", hist1[2], histRetry[2])
+	}
+	if hist1[3].Authority != ContentAuthorityNone || len(hist1[3].ContentParts) != 1 ||
+		hist1[3].ContentParts[0].Source != ContentSourceWorkerResultData {
+		t.Fatalf("legacy worker kick history = %+v, want none-authority worker_result_data", hist1[3])
+	}
+	if len(tail1) != 1 || len(tailRetry) != 1 || tail1[0].ID != LiveHostSignalTailIDPrefix+"wake-live" ||
+		tail1[0].Authority != ContentAuthoritySystem || tail1[0].Content != wake.Content {
+		t.Fatalf("live tail = %+v, want only wake-live (never elevating worker data)", tail1)
+	}
+
+	// After assistant replies, wake history row is byte-for-byte identical while live tail expires.
+	afterReply := append(append([]Message(nil), beforeReply...), Message{
+		ID:      "asst-2",
+		Role:    MessageRoleAssistant,
+		Content: "Acknowledged workers.",
+	})
+	histAfter := FilterProviderPromptHistory(afterReply)
+	if len(histAfter) != 5 || histAfter[2].Authority != hist1[2].Authority ||
+		histAfter[2].Content != hist1[2].Content ||
+		len(histAfter[2].ContentParts) != len(hist1[2].ContentParts) ||
+		histAfter[2].ContentParts[0] != hist1[2].ContentParts[0] {
+		t.Fatalf("wake history mutated across boundary: before=%+v after=%+v", hist1[2], histAfter[2])
+	}
+	if tailAfter := LiveHostSignalTailMessages(afterReply); len(tailAfter) != 0 {
+		t.Fatalf("wake tail did not expire after reply: %+v", tailAfter)
 	}
 }

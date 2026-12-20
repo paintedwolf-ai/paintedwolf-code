@@ -243,10 +243,12 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	deps := e.deps()
 	prompt, contextAssembler := newAssemblyDomains(deps, &e.cache)
 	messages := api.FilterProviderPromptHistory(history)
+	liveSignals := api.LiveHostSignalTailMessages(history)
 	if deps.Prompts == nil {
 		if deps.ScanGuidance != nil {
 			messages = deps.ScanGuidance.PrependGuidance(ctx, sess.ID, messages)
 		}
+		messages = append(messages, liveSignals...)
 		return transcript.ProjectFor(contentAudience(sess, e.cache.LoadTurn(sess.ID).SurfaceID), llm.AppendHostSecretRedactionNotice(messages)), nil
 	}
 
@@ -353,6 +355,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 
 	// Dynamic host state follows cached history.
 	out = append(out, tailInjects...)
+	out = append(out, liveSignals...)
 
 	// Volatile worker context follows cached history.
 	if sess.IsWorkerChild() && deps.Workers.Leg != nil {
