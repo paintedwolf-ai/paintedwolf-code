@@ -2,29 +2,23 @@ package store
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
-	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/messageview"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const latestWorkerSummarySQL = `SELECT COALESCE(worker_summary_json, ''), COALESCE(source_context_json, ''), ord
-FROM messages
-WHERE session_id = ?
-  AND worker_job_id = ?
-  AND worker_summary_json IS NOT NULL
-  AND worker_summary_json != ''
-ORDER BY ord DESC, seq DESC, id DESC
-LIMIT 1`
+const workerSummaryScanPageSize = 16
 
 // LatestWorkerSummary reads the newest durable WorkerSummary and paired
-// SourceContext for one worker job in sessionID, deterministically ordered by
-// (ord DESC, seq DESC, id DESC) and bounded to a single row.
+// SourceContext for one worker job in sessionID using the repository's
+// generated sqlc queries and messageFromRow codec (which decodes SourceContext
+// from navigation_refs_json via sourceref). Results are deterministically
+// ordered newest-first by ord DESC and scanned in bounded pages.
 func LatestWorkerSummary(ctx context.Context, database *db.DB, sessionID, jobID string) (messageview.WorkerSummaryProjection, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return messageview.WorkerSummaryProjection{}, false, err
+	}
 	if database == nil {
 		return messageview.WorkerSummaryProjection{}, false, nil
 	}
@@ -33,38 +27,69 @@ func LatestWorkerSummary(ctx context.Context, database *db.DB, sessionID, jobID 
 	if sessionID == "" || jobID == "" {
 		return messageview.WorkerSummaryProjection{}, false, nil
 	}
-	var rawSummary, rawSourceContext string
-	var ord int64
-	err := database.QueryRowContext(ctx, latestWorkerSummarySQL, sessionID, jobID).Scan(&rawSummary, &rawSourceContext, &ord)
-	if errors.Is(err, sql.ErrNoRows) {
-		return messageview.WorkerSummaryProjection{}, false, nil
-	}
-	if err != nil {
-		return messageview.WorkerSummaryProjection{}, false, err
-	}
-	rawSummary = strings.TrimSpace(rawSummary)
-	if rawSummary == "" {
-		return messageview.WorkerSummaryProjection{}, false, nil
-	}
-	var summary api.WorkerSummaryMeta
-	if err := json.Unmarshal([]byte(rawSummary), &summary); err != nil {
-		return messageview.WorkerSummaryProjection{}, false, err
-	}
-	var srcCtx *api.SourceContext
-	if trimmed := strings.TrimSpace(rawSourceContext); trimmed != "" {
-		var parsed api.SourceContext
-		if err := json.Unmarshal([]byte(trimmed), &parsed); err == nil {
-			srcCtx = &parsed
+	q := db.New(database)
+	var beforeOrd int64
+	firstPage := true
+	for {
+		var rawRows []db.ListSessionMessagesRow
+		if firstPage {
+			rows, err := q.ListWorkerJobMessagesTail(ctx, db.ListWorkerJobMessagesTailParams{
+				SessionID:   sessionID,
+				WorkerJobID: db.NullString(jobID),
+				Limit:       workerSummaryScanPageSize,
+			})
+			if err != nil {
+				return messageview.WorkerSummaryProjection{}, false, err
+			}
+			rawRows = make([]db.ListSessionMessagesRow, len(rows))
+			for i, r := range rows {
+				rawRows[i] = db.ListSessionMessagesRow(r)
+			}
+			firstPage = false
+		} else {
+			rows, err := q.ListWorkerJobMessagesBeforeOrd(ctx, db.ListWorkerJobMessagesBeforeOrdParams{
+				SessionID:   sessionID,
+				WorkerJobID: db.NullString(jobID),
+				Ord:         beforeOrd,
+				Limit:       workerSummaryScanPageSize,
+			})
+			if err != nil {
+				return messageview.WorkerSummaryProjection{}, false, err
+			}
+			rawRows = make([]db.ListSessionMessagesRow, len(rows))
+			for i, r := range rows {
+				rawRows[i] = db.ListSessionMessagesRow(r)
+			}
 		}
+		if len(rawRows) == 0 {
+			return messageview.WorkerSummaryProjection{}, false, nil
+		}
+		for _, r := range rawRows {
+			if !r.WorkerSummaryJson.Valid || strings.TrimSpace(r.WorkerSummaryJson.String) == "" {
+				continue
+			}
+			msg, err := messageFromRow(r)
+			if err != nil {
+				return messageview.WorkerSummaryProjection{}, false, err
+			}
+			if msg.WorkerSummary == nil {
+				continue
+			}
+			srcCtx := msg.SourceContext
+			if srcCtx == nil {
+				srcCtx = msg.WorkerSummary.SourceContext
+			}
+			return messageview.WorkerSummaryProjection{
+				Summary:       msg.WorkerSummary,
+				SourceContext: srcCtx,
+				Ord:           msg.Ord,
+			}, true, nil
+		}
+		if len(rawRows) < workerSummaryScanPageSize {
+			return messageview.WorkerSummaryProjection{}, false, nil
+		}
+		beforeOrd = rawRows[len(rawRows)-1].Ord
 	}
-	if srcCtx == nil {
-		srcCtx = summary.SourceContext
-	}
-	return messageview.WorkerSummaryProjection{
-		Summary:       &summary,
-		SourceContext: srcCtx,
-		Ord:           ord,
-	}, true, nil
 }
 
 // LatestWorkerSummaries returns the newest durable WorkerSummary and paired

@@ -2,6 +2,8 @@ package workerresults
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -239,21 +241,30 @@ func (m *Cards) Project(ctx context.Context, parentID, jobID string, ws *api.Wor
 const workerCompletionMessageNamespace = "worker.completion.summary"
 
 // WorkerCompletionMessageID returns the deterministic message identity for a
-// committed worker result so retries and concurrent replays deduplicate
-// atomically on the transcript primary key, independent of queue availability
-// across restarts.
-func WorkerCompletionMessageID(parentID, jobID string, status api.WorkerSummaryStatus) string {
+// committed worker outcome so retries and concurrent replays deduplicate
+// atomically on the transcript primary key, while remaining invariant across
+// queue availability after restart (ignoring queue-populated wire fields) and
+// never collapsing distinct outcomes that share the same status (for example
+// sequential needs_decision or held observations on one job).
+func WorkerCompletionMessageID(parentID, jobID string, ws *api.WorkerSummaryMeta) string {
+	var status, envHash string
+	if ws != nil {
+		status = strings.TrimSpace(string(ws.Status))
+		sum := sha256.Sum256([]byte(strings.TrimSpace(ws.Envelope)))
+		envHash = hex.EncodeToString(sum[:])
+	}
 	key := workerCompletionMessageNamespace + ":" +
 		strings.TrimSpace(parentID) + ":" +
 		strings.TrimSpace(jobID) + ":" +
-		strings.TrimSpace(string(status))
+		status + ":" +
+		envHash
 	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(key)).String()
 }
 
 func workerCompletionMessage(parentID, jobID string, ws *api.WorkerSummaryMeta) api.Message {
 	envelope := strings.TrimSpace(ws.Envelope)
 	return api.Message{
-		ID:            WorkerCompletionMessageID(parentID, jobID, ws.Status),
+		ID:            WorkerCompletionMessageID(parentID, jobID, ws),
 		Role:          api.MessageRoleUser,
 		Origin:        api.MessageOriginHost,
 		Authority:     api.ContentAuthorityNone,

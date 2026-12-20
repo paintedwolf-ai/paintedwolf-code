@@ -42,6 +42,7 @@ type TranscriptRepository interface {
 	GetMessages(ctx context.Context, id string) ([]api.Message, error)
 	GetTranscriptPage(ctx context.Context, id string, q api.TranscriptPageQuery) (api.SessionTranscriptPage, error)
 	GetWorkerJobMessages(ctx context.Context, sessionID, workerJobID string) ([]api.Message, error)
+	LatestWorkerSummaries(ctx context.Context, sessionID string, jobIDs []string) (map[string]messageview.WorkerSummaryProjection, error)
 	LastAssistantMessageContent(ctx context.Context, sessionID string) (string, error)
 	LastTurnMessageContent(ctx context.Context, sessionID string) (string, error)
 	ListDraftVersions(ctx context.Context, sessionID, slotID string) ([]api.DraftVersion, error)

@@ -49,7 +49,7 @@ func TestCardsRetainDispatchIdentityAcrossCompletionRetries(t *testing.T) {
 		t.Fatalf("persisted dispatch row mutated: before=%+v after=%+v", before[1], after[1])
 	}
 	completion := after[2]
-	wantID := WorkerCompletionMessageID(parent.ID, "job", summary.Status)
+	wantID := WorkerCompletionMessageID(parent.ID, "job", summary)
 	if completion.ID != wantID || completion.WorkerID != "job" ||
 		completion.Role != api.MessageRoleUser || completion.ToolResult != nil ||
 		completion.Visibility != api.MessageVisibilityInternal || completion.WorkerSummary == nil ||
@@ -106,7 +106,10 @@ func TestCardsProjectDeduplicatesConcurrentReplayAtomically(t *testing.T) {
 	if after[1].Content != before[1].Content || after[1].WorkerSummary != nil {
 		t.Fatalf("persisted dispatch row mutated during concurrent replay: %+v", after[1])
 	}
-	wantID := WorkerCompletionMessageID(parent.ID, "job-concurrent", api.WorkerSummaryStatusComplete)
+	wantID := WorkerCompletionMessageID(parent.ID, "job-concurrent", &api.WorkerSummaryMeta{
+		Status:   api.WorkerSummaryStatusComplete,
+		Envelope: envelope,
+	})
 	if after[2].ID != wantID {
 		t.Fatalf("completion ID = %q, want deterministic %q", after[2].ID, wantID)
 	}
@@ -159,9 +162,53 @@ func TestCardsProjectReplayIdentityInvariantAcrossQueueAvailability(t *testing.T
 	if len(after) != 3 {
 		t.Fatalf("expected exactly 1 completion row across queue-availability change, got %d messages: %+v", len(after), after)
 	}
-	wantID := WorkerCompletionMessageID(parent.ID, "job-restart", api.WorkerSummaryStatusComplete)
+	wantID := WorkerCompletionMessageID(parent.ID, "job-restart", &api.WorkerSummaryMeta{
+		Status:   api.WorkerSummaryStatusComplete,
+		Envelope: envelope,
+	})
 	if after[2].ID != wantID {
 		t.Fatalf("completion ID = %q, want %q", after[2].ID, wantID)
+	}
+}
+
+func TestCardsProjectDoesNotCollapseSameStatusDistinctOutcomes(t *testing.T) {
+	messages := storetest.New(t, testdbseed.DefaultProjectID)
+	parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent", err)
+	cards := NewCards(messages.Transcript, memoryTranscript{messages}, nil, nil)
+	testutil.FailErr(t, "ensure dispatch", cards.Ensure(t.Context(), parent.ID, WorkerDispatchRowInput{
+		JobID:          "job-decisions",
+		AgentType:      "implementer",
+		ChildSessionID: "child-decisions",
+		ToolCallID:     "call-decisions",
+	}))
+	env1 := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+		JobID: "job-decisions", ChildSessionID: "child-decisions", AgentType: "implementer",
+		State: string(api.WorkerSummaryStatusNeedsDecision), Summary: "Question 1: choose schema",
+	})
+	env2 := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+		JobID: "job-decisions", ChildSessionID: "child-decisions", AgentType: "implementer",
+		State: string(api.WorkerSummaryStatusNeedsDecision), Summary: "Question 2: choose migration",
+	})
+	ws1 := &api.WorkerSummaryMeta{
+		WorkerID: "job-decisions", ChildSessionID: "child-decisions", AgentType: "implementer",
+		Status: api.WorkerSummaryStatusNeedsDecision, Envelope: env1,
+	}
+	ws2 := &api.WorkerSummaryMeta{
+		WorkerID: "job-decisions", ChildSessionID: "child-decisions", AgentType: "implementer",
+		Status: api.WorkerSummaryStatusNeedsDecision, Envelope: env2,
+	}
+	testutil.FailErr(t, "project decision 1", cards.Project(t.Context(), parent.ID, "job-decisions", ws1))
+	testutil.FailErr(t, "project decision 2", cards.Project(t.Context(), parent.ID, "job-decisions", ws2))
+	// Replaying decision 2 must still deduplicate atomically.
+	testutil.FailErr(t, "replay decision 2", cards.Project(t.Context(), parent.ID, "job-decisions", ws2))
+	after, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
+	testutil.FailErr(t, "read transcript", err)
+	if len(after) != 4 {
+		t.Fatalf("expected dispatch pair + 2 distinct same-status decision rows, got %d: %+v", len(after), after)
+	}
+	if after[2].ID == after[3].ID || after[2].Content != env1 || after[3].Content != env2 {
+		t.Fatalf("same-status distinct outcomes collapsed or corrupted: row2=%+v row3=%+v", after[2], after[3])
 	}
 }
 

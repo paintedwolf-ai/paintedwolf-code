@@ -28,11 +28,15 @@ func (m *Service) GetTranscriptPage(ctx context.Context, id string, q api.Transc
 		return page, err
 	}
 	stamped := m.Streams.StampMessages(id, page.Messages)
-	page.Messages = messageview.TranscriptMessagesWithContext(
-		stamped,
-		m.missingCallOrigins(ctx, id, stamped),
-		m.missingWorkerSummaries(ctx, id, stamped),
-	)
+	origins, err := m.missingCallOrigins(ctx, id, stamped)
+	if err != nil {
+		return page, err
+	}
+	summaries, err := m.missingWorkerSummaries(ctx, id, stamped)
+	if err != nil {
+		return page, err
+	}
+	page.Messages = messageview.TranscriptMessagesWithContext(stamped, origins, summaries)
 	page, err = messageview.BoundTranscriptPage(page, q.After != nil, func(ord int64) (string, error) {
 		return store.MessagePages.Encode(pagecursor.Scope(id), store.MessagePosition{Ord: ord})
 	})
@@ -44,9 +48,9 @@ func (m *Service) GetTranscriptPage(ctx context.Context, id string, q api.Transc
 
 // missingCallOrigins resolves the owning assistant message's origin for any
 // tool result whose call sits on an earlier transcript page in one batched query.
-func (m *Service) missingCallOrigins(ctx context.Context, sessionID string, msgs []api.Message) map[string]api.MessageOrigin {
+func (m *Service) missingCallOrigins(ctx context.Context, sessionID string, msgs []api.Message) (map[string]api.MessageOrigin, error) {
 	if m == nil || m.transcriptStore == nil || len(msgs) == 0 {
-		return nil
+		return nil, nil
 	}
 	present := make(map[string]bool)
 	for _, msg := range msgs {
@@ -68,26 +72,18 @@ func (m *Service) missingCallOrigins(ctx context.Context, sessionID string, msgs
 		missing = append(missing, assistantID)
 	}
 	if len(missing) == 0 {
-		return nil
+		return nil, nil
 	}
-	origins, err := m.transcriptStore.MessageOrigins(ctx, sessionID, missing)
-	if err != nil {
-		return nil
-	}
-	return origins
-}
-
-type latestWorkerSummaryReader interface {
-	LatestWorkerSummaries(ctx context.Context, sessionID string, jobIDs []string) (map[string]messageview.WorkerSummaryProjection, error)
+	return m.transcriptStore.MessageOrigins(ctx, sessionID, missing)
 }
 
 // missingWorkerSummaries resolves the newest durable WorkerSummary and paired
 // SourceContext for any dispatch tool result on the page via the bounded typed
-// store lookup so newer summaries on later pages always win over older in-page
-// summaries.
-func (m *Service) missingWorkerSummaries(ctx context.Context, sessionID string, msgs []api.Message) map[string]messageview.WorkerSummaryProjection {
+// transcript store lookup so newer summaries on later pages always win over
+// older in-page summaries.
+func (m *Service) missingWorkerSummaries(ctx context.Context, sessionID string, msgs []api.Message) (map[string]messageview.WorkerSummaryProjection, error) {
 	if m == nil || m.transcriptStore == nil || len(msgs) == 0 {
-		return nil
+		return nil, nil
 	}
 	var jobIDs []string
 	seen := make(map[string]bool)
@@ -103,42 +99,9 @@ func (m *Service) missingWorkerSummaries(ctx context.Context, sessionID string, 
 		jobIDs = append(jobIDs, jobID)
 	}
 	if len(jobIDs) == 0 {
-		return nil
+		return nil, nil
 	}
-	if reader, ok := m.transcriptStore.(latestWorkerSummaryReader); ok {
-		summaries, err := reader.LatestWorkerSummaries(ctx, sessionID, jobIDs)
-		if err != nil {
-			return nil
-		}
-		return summaries
-	}
-	var out map[string]messageview.WorkerSummaryProjection
-	for _, jobID := range jobIDs {
-		jobMsgs, err := m.transcriptStore.GetWorkerJobMessages(ctx, sessionID, jobID)
-		if err != nil || len(jobMsgs) == 0 {
-			continue
-		}
-		for i := len(jobMsgs) - 1; i >= 0; i-- {
-			ws := jobMsgs[i].WorkerSummary
-			if ws == nil || strings.TrimSpace(ws.WorkerID) != jobID {
-				continue
-			}
-			srcCtx := jobMsgs[i].SourceContext
-			if srcCtx == nil {
-				srcCtx = ws.SourceContext
-			}
-			if out == nil {
-				out = make(map[string]messageview.WorkerSummaryProjection, len(jobIDs))
-			}
-			out[jobID] = messageview.WorkerSummaryProjection{
-				Summary:       ws,
-				SourceContext: srcCtx,
-				Ord:           jobMsgs[i].Ord,
-			}
-			break
-		}
-	}
-	return out
+	return m.transcriptStore.LatestWorkerSummaries(ctx, sessionID, jobIDs)
 }
 
 // withPageTurnFacts keeps the clocks and receipts of the turns the bounded page
