@@ -453,9 +453,10 @@ func TestAliasRetargetPreservesIndependentPhysicalWatchOnOldTarget(t *testing.T)
 					return
 				}
 				mu.Lock()
-				if ev.ProjectDir == wantA {
+				switch ev.ProjectDir {
+				case wantA:
 					aEvents = append(aEvents, ev)
-				} else if ev.ProjectDir == wantLink || ev.ProjectDir == wantB {
+				case wantLink, wantB:
 					bEvents = append(bEvents, ev)
 				}
 				mu.Unlock()
