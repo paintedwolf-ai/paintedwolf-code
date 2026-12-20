@@ -49,6 +49,10 @@ func (c *captureParentCards) Project(_ context.Context, _, _ string, meta *api.W
 	return nil
 }
 
+func (c *captureParentCards) ProjectOccurrence(ctx context.Context, parentID, jobID, _ string, meta *api.WorkerSummaryMeta) error {
+	return c.Project(ctx, parentID, jobID, meta)
+}
+
 type stubWorkerTranscript struct {
 	Transcript
 	byJob map[string][]api.Message

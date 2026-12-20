@@ -49,7 +49,7 @@ func TestCardsRetainDispatchIdentityAcrossCompletionRetries(t *testing.T) {
 		t.Fatalf("persisted dispatch row mutated: before=%+v after=%+v", before[1], after[1])
 	}
 	completion := after[2]
-	wantID := WorkerCompletionMessageID(parent.ID, "job", summary)
+	wantID := WorkerCompletionMessageID(parent.ID, "job", "")
 	if completion.ID != wantID || completion.WorkerID != "job" ||
 		completion.Role != api.MessageRoleUser || completion.ToolResult != nil ||
 		completion.Visibility != api.MessageVisibilityInternal || completion.WorkerSummary == nil ||
@@ -106,10 +106,7 @@ func TestCardsProjectDeduplicatesConcurrentReplayAtomically(t *testing.T) {
 	if after[1].Content != before[1].Content || after[1].WorkerSummary != nil {
 		t.Fatalf("persisted dispatch row mutated during concurrent replay: %+v", after[1])
 	}
-	wantID := WorkerCompletionMessageID(parent.ID, "job-concurrent", &api.WorkerSummaryMeta{
-		Status:   api.WorkerSummaryStatusComplete,
-		Envelope: envelope,
-	})
+	wantID := WorkerCompletionMessageID(parent.ID, "job-concurrent", "")
 	if after[2].ID != wantID {
 		t.Fatalf("completion ID = %q, want deterministic %q", after[2].ID, wantID)
 	}
@@ -162,16 +159,13 @@ func TestCardsProjectReplayIdentityInvariantAcrossQueueAvailability(t *testing.T
 	if len(after) != 3 {
 		t.Fatalf("expected exactly 1 completion row across queue-availability change, got %d messages: %+v", len(after), after)
 	}
-	wantID := WorkerCompletionMessageID(parent.ID, "job-restart", &api.WorkerSummaryMeta{
-		Status:   api.WorkerSummaryStatusComplete,
-		Envelope: envelope,
-	})
+	wantID := WorkerCompletionMessageID(parent.ID, "job-restart", "")
 	if after[2].ID != wantID {
 		t.Fatalf("completion ID = %q, want %q", after[2].ID, wantID)
 	}
 }
 
-func TestCardsProjectDoesNotCollapseSameStatusDistinctOutcomes(t *testing.T) {
+func TestCardsProjectDoesNotCollapseIdenticalPayloadDistinctOccurrences(t *testing.T) {
 	messages := storetest.New(t, testdbseed.DefaultProjectID)
 	parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
@@ -182,33 +176,29 @@ func TestCardsProjectDoesNotCollapseSameStatusDistinctOutcomes(t *testing.T) {
 		ChildSessionID: "child-decisions",
 		ToolCallID:     "call-decisions",
 	}))
-	env1 := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+	// Identical question/envelope on two distinct worker attempts must NOT collapse,
+	// while replaying either attempt deduplicates atomically.
+	sameEnv := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 		JobID: "job-decisions", ChildSessionID: "child-decisions", AgentType: "implementer",
-		State: string(api.WorkerSummaryStatusNeedsDecision), Summary: "Question 1: choose schema",
+		State: string(api.WorkerSummaryStatusNeedsDecision), Summary: "Confirm target schema",
 	})
-	env2 := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
-		JobID: "job-decisions", ChildSessionID: "child-decisions", AgentType: "implementer",
-		State: string(api.WorkerSummaryStatusNeedsDecision), Summary: "Question 2: choose migration",
-	})
-	ws1 := &api.WorkerSummaryMeta{
+	ws := &api.WorkerSummaryMeta{
 		WorkerID: "job-decisions", ChildSessionID: "child-decisions", AgentType: "implementer",
-		Status: api.WorkerSummaryStatusNeedsDecision, Envelope: env1,
+		Status: api.WorkerSummaryStatusNeedsDecision, Envelope: sameEnv,
 	}
-	ws2 := &api.WorkerSummaryMeta{
-		WorkerID: "job-decisions", ChildSessionID: "child-decisions", AgentType: "implementer",
-		Status: api.WorkerSummaryStatusNeedsDecision, Envelope: env2,
-	}
-	testutil.FailErr(t, "project decision 1", cards.Project(t.Context(), parent.ID, "job-decisions", ws1))
-	testutil.FailErr(t, "project decision 2", cards.Project(t.Context(), parent.ID, "job-decisions", ws2))
-	// Replaying decision 2 must still deduplicate atomically.
-	testutil.FailErr(t, "replay decision 2", cards.Project(t.Context(), parent.ID, "job-decisions", ws2))
+	testutil.FailErr(t, "decision attempt 1", cards.ProjectOccurrence(t.Context(), parent.ID, "job-decisions", "decision:attempt:1", ws))
+	testutil.FailErr(t, "decision attempt 1 replay", cards.ProjectOccurrence(t.Context(), parent.ID, "job-decisions", "decision:attempt:1", ws))
+	testutil.FailErr(t, "decision attempt 2", cards.ProjectOccurrence(t.Context(), parent.ID, "job-decisions", "decision:attempt:2", ws))
+	testutil.FailErr(t, "decision attempt 2 replay", cards.ProjectOccurrence(t.Context(), parent.ID, "job-decisions", "decision:attempt:2", ws))
 	after, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
 	testutil.FailErr(t, "read transcript", err)
 	if len(after) != 4 {
-		t.Fatalf("expected dispatch pair + 2 distinct same-status decision rows, got %d: %+v", len(after), after)
+		t.Fatalf("expected dispatch pair + 2 distinct decision occurrences with identical payloads, got %d: %+v", len(after), after)
 	}
-	if after[2].ID == after[3].ID || after[2].Content != env1 || after[3].Content != env2 {
-		t.Fatalf("same-status distinct outcomes collapsed or corrupted: row2=%+v row3=%+v", after[2], after[3])
+	if after[2].ID != WorkerCompletionMessageID(parent.ID, "job-decisions", "decision:attempt:1") ||
+		after[3].ID != WorkerCompletionMessageID(parent.ID, "job-decisions", "decision:attempt:2") ||
+		after[2].ID == after[3].ID {
+		t.Fatalf("distinct decision occurrences collapsed: row2=%q row3=%q", after[2].ID, after[3].ID)
 	}
 }
 
@@ -223,7 +213,6 @@ func TestCardsProjectTerminalIdentityInvariantAcrossMutableMergeAndDeliveryChang
 		ChildSessionID: "child-mutable-replay",
 		ToolCallID:     "call-mutable-replay",
 	}))
-	// First publication: merge_status=pending, state=complete.
 	envPending := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 		JobID: "job-mutable-replay", ChildSessionID: "child-mutable-replay", AgentType: "implementer",
 		State: string(api.WorkerSummaryStatusComplete), MergeStatus: string(api.WorkerMergeStatusPending),
@@ -233,8 +222,6 @@ func TestCardsProjectTerminalIdentityInvariantAcrossMutableMergeAndDeliveryChang
 		WorkerID: "job-mutable-replay", ChildSessionID: "child-mutable-replay", AgentType: "implementer",
 		Status: api.WorkerSummaryStatusComplete, Envelope: envPending,
 	}))
-	// Replay after MergeStatus mutated to landed and delivery evaluation changed state/digest:
-	// must deduplicate onto the exact same terminal outcome ID without appending a duplicate row.
 	envLandedBlocked := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 		JobID: "job-mutable-replay", ChildSessionID: "child-mutable-replay", AgentType: "implementer",
 		State: string(api.WorkerSummaryStatusFailed), MergeStatus: string(api.WorkerMergeStatusLanded),
@@ -250,27 +237,33 @@ func TestCardsProjectTerminalIdentityInvariantAcrossMutableMergeAndDeliveryChang
 		t.Fatalf("mutable merge/delivery replay duplicated terminal completion row: got %d messages: %+v", len(after), after)
 	}
 
-	// Sequential distinct holds on a job must NOT collapse, while replaying the same hold deduplicates.
+	// Sequential holds across two workflow pause revisions with IDENTICAL proof must
+	// NOT collapse, while replaying each pause revision deduplicates atomically.
 	testutil.FailErr(t, "ensure hold job", cards.Ensure(t.Context(), parent.ID, WorkerDispatchRowInput{
 		JobID: "job-holds", AgentType: "implementer", ChildSessionID: "child-holds", ToolCallID: "call-holds",
 	}))
-	testutil.FailErr(t, "hold 1", cards.Hold(t.Context(), parent.ID, HoldInput{
+	sameReport := api.WorkerChangeReport{ReceiptCount: 1, ChangedPaths: []string{"a.go"}}
+	testutil.FailErr(t, "hold rev 3", cards.Hold(t.Context(), parent.ID, HoldInput{
 		JobID: "job-holds", AgentType: "implementer", ChildSessionID: "child-holds",
-		Report: api.WorkerChangeReport{ReceiptCount: 1, ChangedPaths: []string{"a.go"}},
+		OccurrenceID: "hold:run:r1:rev:3", Report: sameReport,
 	}))
-	testutil.FailErr(t, "hold 1 replay", cards.Hold(t.Context(), parent.ID, HoldInput{
+	testutil.FailErr(t, "hold rev 3 replay", cards.Hold(t.Context(), parent.ID, HoldInput{
 		JobID: "job-holds", AgentType: "implementer", ChildSessionID: "child-holds",
-		Report: api.WorkerChangeReport{ReceiptCount: 1, ChangedPaths: []string{"a.go"}},
+		OccurrenceID: "hold:run:r1:rev:3", Report: sameReport,
 	}))
-	testutil.FailErr(t, "hold 2 after resume", cards.Hold(t.Context(), parent.ID, HoldInput{
+	testutil.FailErr(t, "hold rev 5 identical proof", cards.Hold(t.Context(), parent.ID, HoldInput{
 		JobID: "job-holds", AgentType: "implementer", ChildSessionID: "child-holds",
-		Report: api.WorkerChangeReport{ReceiptCount: 3, ChangedPaths: []string{"a.go", "b.go"}},
+		OccurrenceID: "hold:run:r1:rev:5", Report: sameReport,
+	}))
+	testutil.FailErr(t, "hold rev 5 replay", cards.Hold(t.Context(), parent.ID, HoldInput{
+		JobID: "job-holds", AgentType: "implementer", ChildSessionID: "child-holds",
+		OccurrenceID: "hold:run:r1:rev:5", Report: sameReport,
 	}))
 	afterHolds, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
 	testutil.FailErr(t, "read holds", err)
 	// 3 rows from job-mutable-replay + 2 dispatch rows for job-holds + 2 distinct holds = 7 rows.
 	if len(afterHolds) != 7 {
-		t.Fatalf("expected 2 distinct holds (with replay deduped), got %d total messages: %+v", len(afterHolds), afterHolds)
+		t.Fatalf("expected 2 distinct holds with identical proof (replays deduped), got %d total messages: %+v", len(afterHolds), afterHolds)
 	}
 }
 
