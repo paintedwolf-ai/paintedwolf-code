@@ -104,6 +104,11 @@ bootstrap_golangci_lint() {
 
 validate_toolchains
 
+echo "==> Preparing decision heads"
+python3 scripts/stage-decide-heads.py --provision \
+  --manifest lycaon/config/packs/painted-wolf/platform/host/decision-release.json \
+  --destination "${PW_BIN_DIR}/decide-heads"
+
 bootstrap_golangci_lint
 
 echo "==> Installing Den dependencies"

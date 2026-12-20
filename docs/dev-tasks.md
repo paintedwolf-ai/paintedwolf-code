@@ -21,12 +21,13 @@ and updates are in [Release](operations/release.md) and
   also needs `glslc`).
 - Go at the `go` directive in `lycaon/go.mod`, Bun at `.bun-version`, Node at
   `.node-version`, and Rust through rustup, which reads `rust-toolchain.toml`.
-- The decision-engine heads, restored to the shared artifact bin's
-  `decide-heads/` directory or selected with `BIALY_HEADS_DIR`
-  ([decision model](dependencies.md#decision-model)). Without them the
-  development engine build cannot complete.
 
-`./task setup-dev` checks each of these. Native Python engine selection and
+Full setup verifies the [decision heads](dependencies.md#decision-model) in
+the shared artifact bin and downloads the pinned release if needed. To use
+a local bundle instead, set `BIALY_HEADS_DIR`. Setup verifies that directory
+without downloading or modifying it.
+
+Native Python engine selection and
 qualification are in [`scripts/portable-python/README.md`](../scripts/portable-python/README.md).
 The Nix flake also provides Linux development shells (`nix develop`). Nix builds and admitted release rehearsal children, including the candidate executable, receive only variables in the [release build allowlist](../scripts/linux_release/build_environment.py).
 
