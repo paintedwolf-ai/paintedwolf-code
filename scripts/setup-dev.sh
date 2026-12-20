@@ -113,7 +113,7 @@ echo "==> Installing Den dependencies"
 )
 
 # The distribution suites in test:runner and scripts:coverage:changes run these tools.
-if ! missing="$(python3 "${ROOT}/scripts/host_setup.py" repository-tools)"; then
+if ! missing="$(python3 "${ROOT}/scripts/ci_policy/host_setup.py" repository-tools)"; then
   echo "==> Installing repository tools (${missing#missing repository tools: })"
   bash "${ROOT}/scripts/ci_policy/provision.sh" repository-tools || {
     echo "error: repository tool installation failed — rerun ./task setup-dev -- --ci-inputs repository-tools" >&2

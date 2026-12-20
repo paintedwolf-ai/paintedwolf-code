@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.host_setup import require_repository_tools
+from scripts.ci_policy.host_setup import require_repository_tools
 from scripts.linux_release import (native_repositories, pacman_r2, pacman_repository, release_repositories,
                                    repository_r2, repository_withdrawal)
 from scripts.release_distribution_contract.channels import select

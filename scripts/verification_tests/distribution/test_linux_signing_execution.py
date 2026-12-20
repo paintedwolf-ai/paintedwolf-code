@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.host_setup import require_repository_tools
+from scripts.ci_policy.host_setup import require_repository_tools
 from scripts.linux_release import openpgp, signing, signing_rehearsal
 
 ROOT = Path(__file__).resolve().parents[3]

@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import host_setup
+from ci_policy import host_setup
 
 SCRIPT = Path(host_setup.__file__)
 

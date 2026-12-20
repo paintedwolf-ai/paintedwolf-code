@@ -12,9 +12,9 @@ import tempfile
 import unittest
 from unittest import mock
 
+from ci_policy import host_setup
 from ci_policy import search_reference as reference
 from ci_policy import runner_tests
-import host_setup
 
 
 def release_fixture(kind=tarfile.REGTYPE, extra=False):

@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import uuid
 
-from scripts.host_setup import require_repository_tools
+from scripts.ci_policy.host_setup import require_repository_tools
 from scripts.release_distribution_contract.document_signing import prepare
 
 ORIGIN = 'https://distribution.example.invalid'

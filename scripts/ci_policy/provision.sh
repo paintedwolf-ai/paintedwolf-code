@@ -25,7 +25,7 @@ if [[ "${1:-}" == repository-tools ]]; then
   [[ $# -eq 1 ]] || { echo "error: expected repository-tools [--signer DIRECTORY | --python DIRECTORY]" >&2; exit 2; }
   case "$(uname -s)" in
     Linux)
-      packages_output="$(python3 "$ROOT/scripts/host_setup.py" repository-packages --platform linux)"
+      packages_output="$(python3 "$ROOT/scripts/ci_policy/host_setup.py" repository-packages --platform linux)"
       packages=()
       while IFS= read -r pkg; do
         [[ -n "$pkg" ]] && packages+=("$pkg")
@@ -33,7 +33,7 @@ if [[ "${1:-}" == repository-tools ]]; then
       python3 "$ROOT/scripts/ci_policy/apt_origins.py" install --no-recommends -- "${packages[@]}"
       ;;
     Darwin)
-      packages_output="$(python3 "$ROOT/scripts/host_setup.py" repository-packages --platform darwin)"
+      packages_output="$(python3 "$ROOT/scripts/ci_policy/host_setup.py" repository-packages --platform darwin)"
       packages=()
       while IFS= read -r pkg; do
         [[ -n "$pkg" ]] && packages+=("$pkg")

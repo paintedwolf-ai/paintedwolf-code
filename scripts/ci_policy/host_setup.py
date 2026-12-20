@@ -4,7 +4,7 @@ from pathlib import Path
 import shutil
 import sys
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY_TOOLS_STEP = "./task setup-dev -- --ci-inputs repository-tools"
 FRONTEND_STEP = "./task setup-dev -- --frontend"
 # Provisioned packages -> commands the distribution suites require on PATH.

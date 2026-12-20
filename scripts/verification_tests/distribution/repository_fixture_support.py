@@ -6,7 +6,7 @@ import shutil
 import sys
 import unittest
 
-from scripts.host_setup import require_repository_tools
+from scripts.ci_policy.host_setup import require_repository_tools
 from scripts.linux_release.openpgp import isolated_home, primary_fingerprints, run
 
 
