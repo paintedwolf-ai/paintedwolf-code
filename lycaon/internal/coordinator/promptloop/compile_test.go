@@ -221,7 +221,7 @@ func TestEveryCoordinatorSurfaceProjectsItsCompiledImmediateSet(t *testing.T) {
 			for _, name := range plan.AddressableNames() {
 				metas = append(metas, tools.ToolMeta{Name: name, Deferred: true})
 			}
-			offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), plan, metas, nil, nil)
+			offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), plan, surfaceID, metas, nil, nil, nil)
 			for _, name := range plan.ImmediateNames() {
 				if !containsMeta(offered, name) {
 					t.Fatalf("immediate tool %q omitted when profile metadata marks it deferred", name)
@@ -246,7 +246,7 @@ func assertSpawnWithdrawal(t *testing.T, floor toolsurface.Plan, metas []tools.T
 		plan := selection.promote(floor, modelcall.ToolActivation, "task")
 		selection.withhold(plan, metas)
 		plan = filterToolPlanForPermitted(plan, metas, allowed, selection.decisions)
-		offered := trimCoordinatorToolMetasForPlan(selection, plan, metas, allowed, nil)
+		offered := trimCoordinatorToolMetasForPlan(selection, plan, "", metas, nil, allowed, nil)
 		if containsMeta(offered, "task") != (len(allowed) > 0) || plan.Addressable("task") != (len(allowed) > 0) {
 			t.Fatalf("spawn availability and projection disagree with roster %v", allowed)
 		}
@@ -264,6 +264,50 @@ func assertSpawnWithdrawal(t *testing.T, floor toolsurface.Plan, metas []tools.T
 		return r.CoversRemoval(before["tool:task"], "same") && r.Reason == string(modelcall.ToolSpawnScope)
 	}) {
 		t.Fatalf("missing spawn withdrawal: %v", changes)
+	}
+}
+
+func TestCommandSurfaceEffectsTransitionUsesUnprojectedInput(t *testing.T) {
+	unprojected := tools.ToolMeta{
+		Name:        "command",
+		Description: "Run a command.",
+		ArgsSchema:  map[string]any{"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}}},
+	}
+	rawLookup := func(name string) (tools.ToolMeta, bool) {
+		if name == "command" {
+			return unprojected, true
+		}
+		return tools.ToolMeta{}, false
+	}
+	project := func(surfaceID, projectedDesc string) *modelcall.PromptProvenance {
+		t.Helper()
+		plan := toolsurface.Compile([]string{"command", "update_progress"}, nil)
+		selection := newOfferSelection()
+		all := []tools.ToolMeta{
+			{Name: "command", Description: projectedDesc, ArgsSchema: unprojected.ArgsSchema},
+			{Name: "update_progress", Description: "Update progress.", ArgsSchema: map[string]any{"type": "object"}},
+		}
+		offered := trimCoordinatorToolMetasForPlan(selection, plan, surfaceID, all, rawLookup, nil, nil)
+		prov := modelcall.BuildPromptProvenance(nil, offered, "session", "coordinator", "same")
+		prov.ToolSelection = selection.decisions
+		return prov
+	}
+	investigate := project("implement_investigate", "Run a command. Mutation and external.")
+	park := project("implement_park", "Run a command.")
+	before := map[string]modelcall.PromptSourceEntry{}
+	for _, src := range investigate.Sources {
+		before[src.SourceID] = src
+	}
+	changes := park.ToolSelection.TransitionReceipts(investigate.ToolSelection, before, park.Sources)
+	if !slices.ContainsFunc(changes, func(r modelcall.PromptChangeReceipt) bool {
+		return r.SourceID == "tool:command" && r.Reason == string(modelcall.ToolCommandEffects)
+	}) {
+		t.Fatalf("command surface transition receipts = %+v, want %s receipt for tool:command", changes, modelcall.ToolCommandEffects)
+	}
+	// A failed declared-surface lookup must not silently fall back to progress authority.
+	undeclared := project("undeclared_surface", "Run a command.")
+	if got := undeclared.ToolSelection["tool:command"].Schema; got != "" {
+		t.Fatalf("failed declared-surface lookup fell back to schema authority %q, want empty", got)
 	}
 }
 
