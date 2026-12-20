@@ -37,11 +37,11 @@ func (a *OverlayAdapter) SnapshotMutations() []StagedFileMutation {
 	out := make([]StagedFileMutation, 0, len(mutations))
 	for _, m := range mutations {
 		item := StagedFileMutation{
-			Operation:        m.op,
-			Target:           m.target,
-			BaseRevision:     a.pinnedBase(m.target),
-			Data:             append([]byte(nil), m.data...),
-			HasModifiedBytes: m.hasModifiedBytes,
+			Operation:         m.op,
+			Target:            m.target,
+			BaseRevision:      a.pinnedBase(m.target),
+			Data:              append([]byte(nil), m.data...),
+			HasModifiedBytes:  m.hasModifiedBytes,
 			Mode:              m.mode,
 			IsDir:             m.isDir,
 			ParentOperationID: m.parentOpID,
