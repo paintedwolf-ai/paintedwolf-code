@@ -231,26 +231,11 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err := injectAt(inject, stageDirSynced); err != nil {
 			return result, err
 		}
-		verifiedFast := false
-		var postStat unix.Stat_t
-		if stagingUnchanged {
-			if err := unix.Fstatat(parent.fd, parent.name, &postStat, unix.AT_SYMLINK_NOFOLLOW); err == nil {
-				verifiedFast = postStat.Dev == stagedStat.Dev &&
-					postStat.Ino == stagedStat.Ino &&
-					postStat.Mode == stagedStat.Mode &&
-					postStat.Size == result.Bytes &&
-					postStat.Mtim == stagedStat.Mtim
-			}
+		id, err := verifyPublishedTarget(parent, stagedStat, stagingUnchanged, result, req.CopyBuffer)
+		if err != nil {
+			return result, err
 		}
-		if verifiedFast {
-			result.Identity = fileIdentityFromStat(postStat)
-		} else {
-			id, err := verifyTarget(targetAt{parent: parent}, result, req.CopyBuffer)
-			if err != nil {
-				return result, err
-			}
-			result.Identity = id
-		}
+		result.Identity = id
 		result.Publication = PublicationVerified
 		return result, injectAt(inject, stageVerified)
 	}
@@ -343,6 +328,21 @@ func createTempAt(parent *openedParent, mode os.FileMode) (string, int, stagingH
 		return name, fd, held, nil
 	}
 	return "", -1, stagingHold{}, fmt.Errorf("create replacement: exhausted unique names")
+}
+
+func verifyPublishedTarget(parent *openedParent, stagedStat unix.Stat_t, stagingUnchanged bool, result Result, copyBuf []byte) (FileIdentity, error) {
+	if stagingUnchanged {
+		var postStat unix.Stat_t
+		if err := unix.Fstatat(parent.fd, parent.name, &postStat, unix.AT_SYMLINK_NOFOLLOW); err == nil &&
+			postStat.Dev == stagedStat.Dev &&
+			postStat.Ino == stagedStat.Ino &&
+			postStat.Mode == stagedStat.Mode &&
+			postStat.Size == result.Bytes &&
+			postStat.Mtim == stagedStat.Mtim {
+			return fileIdentityFromStat(postStat), nil
+		}
+	}
+	return verifyTarget(targetAt{parent: parent}, result, copyBuf)
 }
 
 func fileIdentityFromStat(st unix.Stat_t) FileIdentity {
