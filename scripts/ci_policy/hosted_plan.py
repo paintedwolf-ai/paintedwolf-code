@@ -63,7 +63,10 @@ def profile_invocations(lane, profile):
     """The task invocations a lane runs in a profile, each a target and its own arguments."""
     if profile in BASED_PROFILES:
         return [[target] for target in lane["targets"]]
-    return [invocation for target in lane["targets"] for invocation in CHANGE_GATES.get(target, [[target]])]
+    # Nightly discovery also compiles every package named by a focused benchmark.
+    return [invocation for target in lane["targets"]
+            if not (profile == "nightly" and lane.get("arguments") and target == "perf:bench")
+            for invocation in CHANGE_GATES.get(target, [[target]])]
 
 
 def profile_targets(lane, profile):
