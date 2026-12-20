@@ -180,9 +180,9 @@ func TestExpediteCoversClaimedInFlightDelivery(t *testing.T) {
 	}()
 	defer func() {
 		releaseDelivery()
-		testutil.Receive(t, "in-flight delivery exits", deliverDone)
+		testutil.AwaitClosed(t, "in-flight delivery exits", deliverDone)
 	}()
-	testutil.Receive(t, "observer entered", entered)
+	testutil.AwaitClosed(t, "observer entered", entered)
 
 	d.mu.Lock()
 	pendingCount, activeCount := len(d.pending), len(d.active)
@@ -205,10 +205,10 @@ func TestExpediteCoversClaimedInFlightDelivery(t *testing.T) {
 		}
 		close(waiterDone)
 	}()
-	testutil.Receive(t, "waiter started", waiterStarted)
+	testutil.AwaitClosed(t, "waiter started", waiterStarted)
 
 	releaseDelivery()
-	testutil.Receive(t, "waiter observed completion", waiterDone)
+	testutil.AwaitClosed(t, "waiter observed completion", waiterDone)
 	if !recorded.Load() {
 		t.Fatal("observer callback had not recorded event when expedite completion settled")
 	}

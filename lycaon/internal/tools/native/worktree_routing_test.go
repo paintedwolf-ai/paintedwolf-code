@@ -110,7 +110,7 @@ func TestMutationRoutingSeparatesAttachedLinkedMovedAndExternalPaths(t *testing.
 		t.Helper()
 		for _, dir := range dirs {
 			for _, done := range repochange.ExpeditePublications(dir) {
-				testutil.Receive(t, "settle debounced publication for "+dir, done)
+				testutil.AwaitClosed(t, "settle debounced publication for "+dir, done)
 			}
 		}
 	}
