@@ -48,3 +48,43 @@ func TestStateOfObservesRunningStoppedAndExited(t *testing.T) {
 		t.Fatalf("zero incarnation state = %v, want StateExited", got)
 	}
 }
+
+func TestSessionMembersCheckedAndInSession(t *testing.T) {
+	cmd := exec.Command("sleep", "30")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	testutil.FailErr(t, "start session leader", cmd.Start())
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
+	inc, ok := osprocess.IncarnationOf(cmd.Process.Pid)
+	if !ok {
+		t.Fatal("leader incarnation unavailable")
+	}
+	members, listed := osprocess.SessionMembersChecked(inc.PID)
+	if !listed {
+		t.Fatal("SessionMembersChecked reported listing failure")
+	}
+	found := false
+	for _, pid := range members {
+		if pid == inc.PID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("session %d members = %v, want leader %d", inc.PID, members, inc.PID)
+	}
+	if !osprocess.InSession(inc, inc.PID) {
+		t.Fatal("InSession(leader, leader.PID) = false, want true")
+	}
+	if osprocess.InSession(osprocess.Incarnation{PID: inc.PID, Start: inc.Start - 1}, inc.PID) {
+		t.Fatal("InSession matched mismatched start time")
+	}
+	if osprocess.InSession(inc, inc.PID+1) {
+		t.Fatal("InSession matched wrong session id")
+	}
+	if _, ok := osprocess.SessionMembersChecked(0); ok {
+		t.Fatal("SessionMembersChecked(0) reported ok")
+	}
+}

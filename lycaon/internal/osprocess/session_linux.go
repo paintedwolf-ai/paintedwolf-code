@@ -10,12 +10,19 @@ import (
 // SessionMembers lists every process whose session id is sid, whatever
 // process group it moved itself into. The leader is included while it exists.
 func SessionMembers(sid int) []int {
+	members, _ := SessionMembersChecked(sid)
+	return members
+}
+
+// SessionMembersChecked lists every process whose session id is sid and reports
+// whether the /proc process table was read successfully.
+func SessionMembersChecked(sid int) ([]int, bool) {
 	if sid <= 0 {
-		return nil
+		return nil, false
 	}
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	var members []int
 	for _, entry := range entries {
@@ -27,7 +34,23 @@ func SessionMembers(sid int) []int {
 			members = append(members, pid)
 		}
 	}
-	return members
+	return members, true
+}
+
+// InSession reports whether inc still names a process belonging to session sid.
+func InSession(inc Incarnation, sid int) bool {
+	if sid <= 0 || inc.PID <= 0 || inc.Start <= 0 {
+		return false
+	}
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(inc.PID) + "/stat")
+	if err != nil {
+		return false
+	}
+	record, err := ParseLinuxStat(raw)
+	if err != nil || record.PID != inc.PID || record.StartTime > 1<<63-1 {
+		return false
+	}
+	return int64(record.StartTime) == inc.Start && record.SessionID == sid
 }
 
 // sessionOf reads field 6 (session) of /proc/<pid>/stat, or 0 when the
