@@ -49,13 +49,14 @@ func (m *Service) LoadedTools(sessionID string) map[string]bool {
 	return m.Ledger.Active(sessionID)
 }
 
-// OfferOrder orders the tools a session's request offers beyond its floor.
-func (m *Service) OfferOrder(sessionID string, joined []string) []string {
+// OfferOrder preserves the relative order of surviving tools a session offers
+// across floor/joined membership changes.
+func (m *Service) OfferOrder(sessionID string, present []string) []string {
 	var ledger *turnload.Ledger
 	if m != nil {
 		ledger = m.Ledger
 	}
-	return ledger.OfferOrder(sessionID, joined)
+	return ledger.OfferOrder(sessionID, present)
 }
 
 // StandingActivations returns the active request_tools activations bound to

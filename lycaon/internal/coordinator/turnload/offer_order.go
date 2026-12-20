@@ -6,23 +6,23 @@ import (
 	"strings"
 )
 
-// OfferOrder orders the tools a request offers beyond its floor and records
-// the result as the session's offer order. Tools already offered keep their
-// order and newly offered tools follow by name, so while tools only join, each
-// request's tools extend the previous request's and its cached tools prefix.
-func (l *Ledger) OfferOrder(sessionID string, joined []string) []string {
+// OfferOrder orders the tools a request offers and records the result as the
+// session's offer order. Tools already offered keep their relative order across
+// floor/joined membership changes, and newly offered tools append in present's
+// deterministic order.
+func (l *Ledger) OfferOrder(sessionID string, present []string) []string {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
-		return sortedNames(joined)
+		return dedupOrder(present)
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := l.session(sessionID)
-	s.offered = extendOrder(s.offered, joined)
+	s.offered = extendOrder(s.offered, present)
 	return slices.Clone(s.offered)
 }
 
 // extendOrder keeps the names of prior that remain in present in their prior
-// order and appends the rest of present by name.
+// relative order and appends the remaining names in present's order.
 func extendOrder(prior, present []string) []string {
 	want := make(map[string]bool, len(present))
 	for _, name := range present {
@@ -35,12 +35,24 @@ func extendOrder(prior, present []string) []string {
 			delete(want, name)
 		}
 	}
-	return append(out, sortedKeys(want)...)
+	for _, name := range present {
+		if want[name] {
+			out = append(out, name)
+			delete(want, name)
+		}
+	}
+	return out
 }
 
-func sortedNames(names []string) []string {
-	out := slices.Clone(names)
-	slices.Sort(out)
+func dedupOrder(names []string) []string {
+	seen := make(map[string]bool, len(names))
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
 	return out
 }
 

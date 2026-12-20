@@ -284,9 +284,10 @@ func phaseVerdictSchema(frame inject.CoordinatorTurnFrame) map[string]any {
 }
 
 // orderOffered orders a request's tools for the provider's cached tools
-// prefix: the floor's tools by name, then the tools that joined the floor in
-// the order they joined the session's requests, so a tool that joins
-// mid-session goes last.
+// prefix: on a first offer, the floor's tools by name precede joined tools by
+// name; on subsequent offers, OfferOrder preserves the relative order of all
+// surviving tools across floor/joined promotion, demotion, additions, and
+// withdrawals.
 func (l *promptContext) orderOffered(sess *api.Session, metas []tools.ToolMeta, floor toolsurface.Plan) []tools.ToolMeta {
 	var floorNames, joined []string
 	byName := make(map[string]tools.ToolMeta, len(metas))
@@ -299,13 +300,13 @@ func (l *promptContext) orderOffered(sess *api.Session, metas []tools.ToolMeta, 
 		}
 	}
 	slices.Sort(floorNames)
+	slices.Sort(joined)
+	ordered := slices.Concat(floorNames, joined)
 	if l != nil && l.Deps.OfferOrder != nil && sess != nil {
-		joined = l.Deps.OfferOrder(sess.ID, joined)
-	} else {
-		slices.Sort(joined)
+		ordered = l.Deps.OfferOrder(sess.ID, ordered)
 	}
 	out := make([]tools.ToolMeta, 0, len(metas))
-	for _, name := range slices.Concat(floorNames, joined) {
+	for _, name := range ordered {
 		out = append(out, byName[name])
 	}
 	return out
