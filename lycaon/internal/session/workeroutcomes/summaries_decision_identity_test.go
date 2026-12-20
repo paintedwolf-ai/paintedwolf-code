@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -29,6 +30,14 @@ func (s stubTaskLookup) Get(string) (*api.WorkerTask, bool) {
 	}
 	cp := *s.task
 	return &cp, true
+}
+
+type repoTranscriptWriter struct {
+	repo store.TranscriptRepository
+}
+
+func (w repoTranscriptWriter) Append(ctx context.Context, sessionID string, msgs ...api.Message) error {
+	return w.repo.AppendMessages(ctx, sessionID, msgs...)
 }
 
 func TestSummariesAppendDecisionIdentityBindsToOriginatingAttempt(t *testing.T) {
@@ -58,7 +67,7 @@ func TestSummariesAppendDecisionIdentityBindsToOriginatingAttempt(t *testing.T) 
 		Question:       "Keep current schema?",
 		Options:        []string{"yes", "no"},
 	}}
-	cards := workerresults.NewCards(data.Transcript, data.Transcript, nil, nil)
+	cards := workerresults.NewCards(data.Transcript, repoTranscriptWriter{repo: data.Transcript}, nil, nil)
 	newSummaries := func(tasks TaskReader) *Summaries {
 		s := NewSummaries(SummaryPorts{
 			SessionStore:    data.Sessions,
@@ -106,7 +115,7 @@ func TestSummariesAppendDecisionIdentityBindsToOriginatingAttempt(t *testing.T) 
 
 	msgs, err := data.Transcript.GetMessages(ctx, parent.ID)
 	testutil.FailErr(t, "get parent messages", err)
-	wantID := api.WorkerCompletionMessageID(parent.ID, jobID, api.WorkerSummaryStatusNeedsDecision, "decision:attempt:2")
+	wantID := workerresults.WorkerCompletionMessageID(parent.ID, jobID, "decision:attempt:2")
 	var completionIDs []string
 	for _, msg := range msgs {
 		if api.IsWorkerCompletionRecordMessage(msg) {

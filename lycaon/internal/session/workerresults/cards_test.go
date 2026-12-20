@@ -224,7 +224,7 @@ func TestCardsProjectTerminalIdentityInvariantAcrossMutableMergeAndDeliveryChang
 	}))
 	envLandedBlocked := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 		JobID: "job-mutable-replay", ChildSessionID: "child-mutable-replay", AgentType: "implementer",
-		State: string(api.WorkerSummaryStatusFailed), MergeStatus: string(api.WorkerMergeStatusLanded),
+		State: string(api.WorkerSummaryStatusFailed), MergeStatus: string(api.WorkerMergeStatusMerged),
 		Summary: "Implemented feature", Digest: "digest v2 blocked",
 	})
 	testutil.FailErr(t, "replay publish", cards.Project(t.Context(), parent.ID, "job-mutable-replay", &api.WorkerSummaryMeta{
