@@ -46,7 +46,7 @@ class GitHub:
     def __init__(self, *nodes):
         self.nodes = list(nodes)
         self.pulls = {n['number']: {'number': n['number'], 'state': 'open', 'created_at': n['createdAt'], 'draft': n['isDraft'], 'base': {'ref': n['baseRefName']},
-                                    'head': {'sha': n['headRefOid'], 'ref': n['headRefName']}, 'mergeable': None}
+                                    'head': {'sha': n['headRefOid'], 'ref': n['headRefName']}, 'mergeable': None, 'labels': []}
                       for n in nodes}
         self.behind = {n['number']: 3 for n in nodes}
         self.update = {}       # number -> 'merge' | 'conflict' | 'refused'
@@ -127,6 +127,8 @@ class GitHub:
             if number in self.mergeable:
                 pull['mergeable'] = self.mergeable[number]
             return json.loads(json.dumps(pull))
+        if path.endswith('/labels') and method == 'POST':
+            self.pulls[int(parts[4])]['labels'].extend({'name': label} for label in body['labels'])
         if path.endswith('/dispatches'):
             name = parts[-2]
             branch = body['ref']
@@ -316,6 +318,27 @@ class LandedTests(unittest.TestCase):
         self.assertIn('#1 landed on `main`', comment[1]['body'])
         self.assertIn(f'`{d.LABEL}` label clears on that push', comment[1]['body'])
         self.assertFalse(any('3' in json.dumps(body) for _, body in github.writes('dispatches')))
+
+    def test_conflict_replays_use_live_label_and_require_the_same_open_target(self):
+        for change in ({}, {'state': 'closed'}, {'base': {'ref': 'stack'}}):
+            github = GitHub(node(3, base='main', moved=moved()))
+            github.update[3] = 'conflict'
+            github.mergeable[3] = False
+            github.pulls[3].update(change)
+            with self.subTest(change=change), patch('builtins.print'):
+                for _ in range(2):
+                    record, _ = github.run(landed())
+                if change:
+                    self.assertEqual(record['failed'], [3])
+                    self.assertFalse(github.writes('issues/3'))
+                    continue
+                self.assertEqual(record['outcomes'], {'3': 'conflict'})
+                self.assertEqual(len(github.writes('issues/3/labels')), 1)
+                self.assertEqual(len(github.writes('issues/3/comments')), 1)
+                github.pulls[3]['labels'].clear()
+                github.run(landed())
+                self.assertEqual(len(github.writes('issues/3/labels')), 2)
+                self.assertEqual(len(github.writes('issues/3/comments')), 2)
 
     def test_an_unexplained_refusal_fails_the_run_without_stopping_other_dependents(self):
         for mergeable in (True, None):

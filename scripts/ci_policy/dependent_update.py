@@ -83,6 +83,8 @@ def refused(repository, number, head, sleep):
     # GitHub computes mergeability in the background after a base change.
     for _ in range(CONFLICT_POLLS):
         pull = api(f'repos/{repository}/pulls/{number}')
+        if pull['state'] != 'open' or pull['base']['ref'] != 'main':
+            return 'unexplained', pull
         if pull['head']['sha'] != head:
             return 'superseded', pull
         if pull['mergeable'] is not None:
@@ -122,6 +124,10 @@ def request(repository, pull, landed, sleep):
             continue
         if outcome == 'unexplained':
             raise refusal
+        # The live label marks an outstanding conflict. A push or explicit removal
+        # clears it, allowing a later conflict to be reported again.
+        if LABEL in {label['name'] for label in current['labels']}:
+            return 'conflict', head
         api(f'repos/{repository}/issues/{number}/labels', 'POST', {'labels': [LABEL]})
         api(f'repos/{repository}/issues/{number}/comments', 'POST', {'body': (
             f'#{landed["number"]} landed on `main`, so this PR now targets `main`. Updating this branch from `main` '

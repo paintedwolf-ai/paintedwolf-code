@@ -3,7 +3,7 @@ from itertools import product
 import unittest
 from unittest.mock import patch
 
-from ci_policy import dispatch_identity as identity, hosted_plan
+from ci_policy import dispatch_identity as identity, hosted_plan, queue_dispatch
 from verification_tests.ci.workflows import render, workflow
 
 
@@ -23,6 +23,14 @@ def title(name, **inputs):
 
 
 class DispatchIdentity(unittest.TestCase):
+    def missing(self, ci=None, dco=None):
+        inventories = {'dco.yml': [{**DCO, 'display_title': dco}] if dco else [],
+                       'ci.yml': [{'head_sha': HEAD, 'head_branch': REF.removeprefix('refs/heads/'),
+                                   'event': 'workflow_dispatch', 'conclusion': None, 'display_title': ci}] if ci else []}
+        with patch.object(queue_dispatch, 'api', return_value={'statuses': []}), \
+                patch.object(identity, 'runs', side_effect=lambda repo, name, **filters: inventories[name]):
+            return queue_dispatch.missing('o/r', REF, HEAD)
+
     def test_ci_profiles_and_diagnostic_lanes_do_not_replace_a_fast_dispatch(self):
         spec = workflow('ci')
         self.assertEqual(set(spec.dispatch_inputs()), {'profile', 'lane', 'pull_request'})
@@ -30,7 +38,8 @@ class DispatchIdentity(unittest.TestCase):
         for profile, lane, number in product(spec.dispatch_inputs()['profile']['options'],
                                               ['', *hosted_plan.lanes(), 'invalid'], ('', '3', '4')):
             marker = title('ci', profile=profile, lane=lane, pull_request=number)
-            self.assertEqual(marker, identity.CI.format(profile, lane, number, HEAD))
+            self.assertEqual(marker, identity.CI.format(profile, lane, '' if profile == 'integration' else number, HEAD))
+            self.assertEqual(self.missing(ci=marker), (True, profile != 'integration' or bool(lane)), marker)
             run = {'conclusion': None, 'head_sha': HEAD, 'head_branch': 'topic', 'event': 'workflow_dispatch', 'display_title': marker}
             with patch.object(identity, 'runs', return_value=[run]), patch.object(identity, 'dispatched', return_value=False):
                 needed = identity.pending_checks('o/r', pull)
@@ -41,7 +50,8 @@ class DispatchIdentity(unittest.TestCase):
         self.assertEqual(set(spec.dispatch_inputs()), {'pull_request', 'pull_request_sha', 'queue_ref', 'queue_sha'})
         for number, head, ref, queue in product(('', '3', '4'), ('', HEAD, OLD), ('', REF), ('', HEAD, OLD)):
             marker = title('dco', pull_request=number, pull_request_sha=head, queue_ref=ref, queue_sha=queue)
-            self.assertEqual(marker, identity.DCO.format(ref, queue, number, head or '-'))
+            self.assertEqual(marker, identity.DCO.format(ref, queue, number, (number and head) or '-'))
+            self.assertEqual(self.missing(dco=marker), (bool(number) or ref != REF or queue != HEAD, True), marker)
             for actual in (marker, 'x' + marker, marker + 'x', marker.swapcase()):
                 with patch.object(identity, 'runs', return_value=[{**DCO, 'display_title': actual}]):
                     self.assertEqual(identity.dispatched('o/r', marker), actual == marker)

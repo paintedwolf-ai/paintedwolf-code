@@ -1,7 +1,8 @@
 name: CI
 run-name: >-
   ${{ github.event_name == 'workflow_dispatch' &&
-      format('CI {0} lane [{1}] PR [{2}] {3}', inputs.profile, inputs.lane, inputs.pull_request, github.sha) ||
+      format('CI {0} lane [{1}] PR [{2}] {3}', inputs.profile, inputs.lane,
+             inputs.profile != 'integration' && inputs.pull_request || '', github.sha) ||
       github.event.pull_request.title || github.event.merge_group.head_sha || 'CI' }}
 
 # A ready pull request runs the fast tier, whose check lets auto-merge add it to
