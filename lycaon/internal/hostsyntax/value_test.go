@@ -24,7 +24,6 @@ func TestSealedValuesExposeGrammarAndCanonicalText(t *testing.T) {
 		{"shell", shell, hostsyntax.GrammarShell, "ls 'a b'"},
 		{"python", py, hostsyntax.GrammarPython, `os.path.join(os.environ["output"], "a.txt")`},
 		{"tool_call", call, hostsyntax.GrammarToolCall, "`recall(query=\"handle:1\")`"},
-		{"call_shape", shape, hostsyntax.GrammarCallShape, "submit_verdict(verdict={verdict: APPROVED})"},
 		{"json", jsonVal, hostsyntax.GrammarJSON, `{"k":1}`},
 	}
 	for _, tc := range cases {
@@ -34,6 +33,11 @@ func TestSealedValuesExposeGrammarAndCanonicalText(t *testing.T) {
 		if tc.val.String() != tc.want {
 			t.Errorf("%s: String() = %q, want %q", tc.name, tc.val.String(), tc.want)
 		}
+	}
+
+	var encodedShape hostsyntax.Encoded = shape
+	if encodedShape.String() != "submit_verdict(verdict={verdict: APPROVED})" {
+		t.Errorf("CallShape.String() = %q", encodedShape.String())
 	}
 
 	if got, want := call.Call(), `recall(query="handle:1")`; got != want {

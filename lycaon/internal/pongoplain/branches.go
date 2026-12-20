@@ -70,8 +70,8 @@ type BranchRecorder struct {
 	// Rendered counts executions of each named template, root or included.
 	Rendered map[string]int
 	// ObserveOutput, when set, receives each completed render's template name,
-	// output, and the sealed hostsyntax.Value inputs that entered the render.
-	ObserveOutput func(name, out string, encoded []hostsyntax.Value)
+	// output, and the sealed hostsyntax.Encoded inputs that entered the render.
+	ObserveOutput func(name, out string, encoded []hostsyntax.Encoded)
 }
 
 // templateNames names the templates Compile and NameTemplate saw, so a

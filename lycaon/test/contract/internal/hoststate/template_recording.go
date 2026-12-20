@@ -166,9 +166,9 @@ func (t *CoverageTracker) MergeRuleRecording(fork *CoverageTracker) {
 }
 
 // ObserveOutputs passes each completed render's template name, output, and
-// sealed hostsyntax.Value inputs to observe, for this tracker and its forks.
+// sealed hostsyntax.Encoded inputs to observe, for this tracker and its forks.
 // Set it before Install or Fork.
-func (t *CoverageTracker) ObserveOutputs(observe func(name, out string, encoded []hostsyntax.Value)) {
+func (t *CoverageTracker) ObserveOutputs(observe func(name, out string, encoded []hostsyntax.Encoded)) {
 	t.templateRec.Mu.Lock()
 	t.templateRec.ObserveOutput = observe
 	t.templateRec.Mu.Unlock()

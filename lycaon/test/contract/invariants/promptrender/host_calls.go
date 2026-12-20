@@ -181,7 +181,7 @@ func newRenderedCallAudit(units []authoredUnit, known func(string) bool, schemas
 // that entered that render. A host-built call must be one its tool accepts;
 // a declared CallShape only accepts spans the call parser classifies as
 // outlines, never bypassing call validation for spans that parse as calls.
-func (a *renderedCallAudit) observe(name, out string, encoded []hostsyntax.Value) {
+func (a *renderedCallAudit) observe(name, out string, encoded []hostsyntax.Encoded) {
 	calls := map[string]bool{}
 	shapes := map[string]bool{}
 	for _, v := range encoded {

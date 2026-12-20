@@ -205,9 +205,9 @@ func TestObserveOutputCapturesSealedHostsyntaxValues(t *testing.T) {
 	tpl, err := Compile("{{ call }} | {{ nested.Nested }} | {{ list.0 }} | {{ map.py }} | {{ json }} | {{ plain }}")
 	testutil.FailErr(t, "compile", err)
 
-	var seen []hostsyntax.Value
+	var seen []hostsyntax.Encoded
 	rec := &BranchRecorder{
-		ObserveOutput: func(_ string, _ string, encoded []hostsyntax.Value) {
+		ObserveOutput: func(_ string, _ string, encoded []hostsyntax.Encoded) {
 			seen = append(seen, encoded...)
 		},
 	}
@@ -224,7 +224,7 @@ func TestObserveOutputCapturesSealedHostsyntaxValues(t *testing.T) {
 	})
 	testutil.FailErr(t, "execute", err)
 
-	want := []hostsyntax.Value{toolCall, callShape, shellCmd, pyPath, jsonVal}
+	want := []hostsyntax.Encoded{toolCall, callShape, shellCmd, pyPath, jsonVal}
 	if len(seen) != len(want) {
 		t.Fatalf("captured %d sealed values (%#v), want %d (plain string must not be captured)", len(seen), seen, len(want))
 	}

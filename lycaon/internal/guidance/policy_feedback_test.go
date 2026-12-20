@@ -24,7 +24,7 @@ func TestExtractHostValuesPreservesSealedProvenance(t *testing.T) {
 		"plain_string":             directCall.String(),
 	})
 
-	want := []hostsyntax.Value{shellCmd, reachCall.Text(), directCall}
+	want := []hostsyntax.Encoded{shellCmd, reachCall.Text(), directCall}
 	if len(got) != len(want) {
 		t.Fatalf("extractHostValues returned %d values (%#v), want %d", len(got), got, len(want))
 	}

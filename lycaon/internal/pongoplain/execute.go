@@ -174,7 +174,7 @@ type contextBudget struct {
 	bytes          int
 	seen           map[visit]bool
 	collectEncoded bool
-	encoded        []hostsyntax.Value
+	encoded        []hostsyntax.Encoded
 }
 
 type visit struct {
@@ -182,7 +182,7 @@ type visit struct {
 	ptr uintptr
 }
 
-func normalizeContext(values map[string]any, collectEncoded bool) (map[string]any, []hostsyntax.Value, error) {
+func normalizeContext(values map[string]any, collectEncoded bool) (map[string]any, []hostsyntax.Encoded, error) {
 	if values == nil {
 		return map[string]any{}, nil, nil
 	}
@@ -227,7 +227,7 @@ func (b *contextBudget) normalize(v reflect.Value, depth int) (reflect.Value, er
 	}()
 
 	if v.CanInterface() {
-		if encoded, ok := v.Interface().(hostsyntax.Value); ok {
+		if encoded, ok := v.Interface().(hostsyntax.Encoded); ok {
 			if b.collectEncoded {
 				b.encoded = append(b.encoded, encoded)
 			}
