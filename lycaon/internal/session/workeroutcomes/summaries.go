@@ -234,7 +234,15 @@ func (m *Summaries) completeWorkerSummary(
 		Grounding:      workercompletion.CitationGroundingWire(draft.input.GroundingOut),
 		Envelope:       envelope,
 	}
-	if err := m.cards.Project(ctx, parentID, draft.input.JobID, ws); err != nil {
+	occurrenceID := ""
+	if ws.Status == api.WorkerSummaryStatusNeedsDecision {
+		attempt := 0
+		if draft.task != nil {
+			attempt = draft.task.Attempt
+		}
+		occurrenceID = fmt.Sprintf("decision:attempt:%d", attempt)
+	}
+	if err := m.cards.ProjectOccurrence(ctx, parentID, draft.input.JobID, occurrenceID, ws); err != nil {
 		return "", err
 	}
 	if err := MergeWorkerUntrustedIntoParent(ctx, m.sessionStore, m.transcriptStore, m.evidenceStore, parentID, draft.input.ChildSessionID); err != nil {

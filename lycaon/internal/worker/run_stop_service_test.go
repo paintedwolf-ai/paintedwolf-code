@@ -171,7 +171,7 @@ func TestRunStopServiceHoldContinuesPastPoisonTask(t *testing.T) {
 
 	sessions := &poisonRunStopSession{failJobID: poisonID}
 	svc := &RunStopService{Queue: queue, Holds: sessions, Cancellations: sessions}
-	err := svc.HoldPendingWorkersByRunID(ctx, runID)
+	err := svc.HoldPendingWorkersByRunID(ctx, runID, "hold:run:"+runID+":rev:1")
 	if err == nil {
 		t.Fatal("hold workers by run: want joined poison error, got nil")
 	}
@@ -221,7 +221,7 @@ func TestRunStopServiceHoldPatchesCanonicalWorkerRow(t *testing.T) {
 	}))
 
 	svc := &RunStopService{Queue: queue, Holds: mgr.Workers.Cards, Cancellations: mgr.Workers.Cancellations}
-	testutil.FailErr(t, "hold workers by run", svc.HoldPendingWorkersByRunID(ctx, runID))
+	testutil.FailErr(t, "hold workers by run", svc.HoldPendingWorkersByRunID(ctx, runID, "hold:run:"+runID+":rev:1"))
 
 	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "get messages", err)

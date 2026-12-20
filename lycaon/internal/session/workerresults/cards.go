@@ -2,8 +2,6 @@ package workerresults
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -177,9 +175,16 @@ func workerDispatchPairFrom(in WorkerDispatchRowInput) (workerDispatchPair, erro
 	}, nil
 }
 
-// Project appends a committed worker result to the transcript without mutating
-// the persisted dispatch row or its tool-call pairing.
+// Project appends a committed terminal worker result to the transcript without
+// mutating the persisted dispatch row or its tool-call pairing.
 func (m *Cards) Project(ctx context.Context, parentID, jobID string, ws *api.WorkerSummaryMeta) error {
+	return m.ProjectOccurrence(ctx, parentID, jobID, "", ws)
+}
+
+// ProjectOccurrence appends a worker outcome keyed by a producer-supplied
+// durable occurrenceID (or "terminal" when empty) without mutating the
+// persisted dispatch row.
+func (m *Cards) ProjectOccurrence(ctx context.Context, parentID, jobID, occurrenceID string, ws *api.WorkerSummaryMeta) error {
 	if m == nil || m.messages == nil {
 		return fmt.Errorf("worker card service unavailable")
 	}
@@ -229,7 +234,7 @@ func (m *Cards) Project(ctx context.Context, parentID, jobID string, ws *api.Wor
 	if m.closeouts != nil {
 		m.closeouts.ResumeWork(ctx, parentID)
 	}
-	if err := m.transcript.Append(ctx, parentID, workerCompletionMessage(parentID, jobID, ws)); err != nil {
+	if err := m.transcript.Append(ctx, parentID, workerCompletionMessage(parentID, jobID, occurrenceID, ws)); err != nil {
 		if errors.Is(err, store.ErrDuplicateMessageID) {
 			return nil
 		}
@@ -240,84 +245,25 @@ func (m *Cards) Project(ctx context.Context, parentID, jobID string, ws *api.Wor
 
 const workerCompletionMessageNamespace = "worker.completion.summary"
 
-// WorkerCompletionMessageID returns the deterministic message identity for a
-// durable worker outcome so retries and concurrent replays deduplicate
-// atomically on the transcript primary key:
-//   - Terminal outcomes (complete, partial, failed, canceled, open) are scoped
-//     strictly to (parentID, jobID, "terminal") because each worker_jobs row
-//     commits at most one terminal outcome, keeping identity invariant even if
-//     mutable MergeStatus, delivery.Evaluate state/digest, or queue metadata
-//     differ on replay.
-//   - Non-terminal needs_decision observations hash the immutable decision
-//     request payload so sequential decisions on the same job never collapse
-//     while replaying the same decision deduplicates atomically.
-//   - Non-terminal held observations hash the immutable hold proof snapshot
-//     (produced solely from HoldInput without merge/delivery evaluation) so
-//     sequential holds after resume never collapse while replaying the same
-//     hold deduplicates atomically.
-func WorkerCompletionMessageID(parentID, jobID string, ws *api.WorkerSummaryMeta) string {
+// WorkerCompletionMessageID derives the deterministic message ID for one
+// worker outcome: (parentID, jobID, "terminal") when occurrenceID is empty,
+// or (parentID, jobID, occurrenceID) for a producer-supplied nonterminal
+// occurrence.
+func WorkerCompletionMessageID(parentID, jobID, occurrenceID string) string {
+	occ := strings.TrimSpace(occurrenceID)
+	if occ == "" {
+		occ = "terminal"
+	}
 	key := workerCompletionMessageNamespace + ":" +
 		strings.TrimSpace(parentID) + ":" +
-		strings.TrimSpace(jobID)
-	if ws != nil {
-		switch ws.Status {
-		case api.WorkerSummaryStatusNeedsDecision:
-			key += ":needs_decision:" + durableDecisionOutcomeDigest(ws.Envelope)
-		case api.WorkerSummaryStatusHeld:
-			key += ":held:" + durableHoldOutcomeDigest(ws.Envelope)
-		default:
-			key += ":terminal"
-		}
-	} else {
-		key += ":terminal"
-	}
+		strings.TrimSpace(jobID) + ":" + occ
 	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(key)).String()
 }
 
-func durableDecisionOutcomeDigest(envelope string) string {
-	env, ok := workercompletion.ParseWorkerCompletionEnvelope(envelope)
-	if !ok {
-		sum := sha256.Sum256([]byte(strings.TrimSpace(envelope)))
-		return hex.EncodeToString(sum[:])
-	}
-	payload, _ := json.Marshal(struct {
-		Decision *api.WorkerDecisionRequest `json:"decision,omitempty"`
-		Summary  string                     `json:"summary,omitempty"`
-	}{
-		Decision: env.DecisionRequest,
-		Summary:  strings.TrimSpace(env.Summary),
-	})
-	sum := sha256.Sum256(payload)
-	return hex.EncodeToString(sum[:])
-}
-
-func durableHoldOutcomeDigest(envelope string) string {
-	env, ok := workercompletion.ParseWorkerCompletionEnvelope(envelope)
-	if !ok {
-		sum := sha256.Sum256([]byte(strings.TrimSpace(envelope)))
-		return hex.EncodeToString(sum[:])
-	}
-	payload, _ := json.Marshal(struct {
-		ReceiptCount   int      `json:"receipt_count"`
-		WorkspaceDirty bool     `json:"workspace_dirty"`
-		ChangedPaths   []string `json:"changed_paths,omitempty"`
-		MutationTools  []string `json:"mutation_tools,omitempty"`
-		SurveyTools    []string `json:"survey_tools,omitempty"`
-	}{
-		ReceiptCount:   env.Proof.ReceiptCount,
-		WorkspaceDirty: env.Proof.WorkspaceDirty,
-		ChangedPaths:   env.Proof.ChangedPaths,
-		MutationTools:  env.Proof.MutationTools,
-		SurveyTools:    env.Proof.SurveyTools,
-	})
-	sum := sha256.Sum256(payload)
-	return hex.EncodeToString(sum[:])
-}
-
-func workerCompletionMessage(parentID, jobID string, ws *api.WorkerSummaryMeta) api.Message {
+func workerCompletionMessage(parentID, jobID, occurrenceID string, ws *api.WorkerSummaryMeta) api.Message {
 	envelope := strings.TrimSpace(ws.Envelope)
 	return api.Message{
-		ID:            WorkerCompletionMessageID(parentID, jobID, ws),
+		ID:            WorkerCompletionMessageID(parentID, jobID, occurrenceID),
 		Role:          api.MessageRoleUser,
 		Origin:        api.MessageOriginHost,
 		Authority:     api.ContentAuthorityNone,

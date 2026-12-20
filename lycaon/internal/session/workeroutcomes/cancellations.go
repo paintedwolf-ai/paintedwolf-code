@@ -41,6 +41,7 @@ type RuntimeStop interface {
 type GracefulFinish interface{ Finish(string) }
 type ParentCards interface {
 	Project(context.Context, string, string, *api.WorkerSummaryMeta) error
+	ProjectOccurrence(context.Context, string, string, string, *api.WorkerSummaryMeta) error
 }
 type GroundingReset interface{ Reset(string) }
 
