@@ -57,9 +57,9 @@ func inspectEpochFunc(rel string, fn *ast.FuncDecl) *epochFunc {
 		case *ast.CallExpr:
 			name, pkg := epochCallName(node)
 			switch {
-			case pkg == "repochange" && name == "EpochCurrent":
+			case pkg == "repochange" && (name == "EpochCurrent" || name == "TryEpochSnapshot"):
 				info.comparesEpochs = true
-			case pkg == "repochange" && (name == "Coverage" || name == "DirWatched"):
+			case pkg == "repochange" && (name == "Coverage" || name == "TryCoverage" || name == "DirWatched"):
 				info.consults = true
 			case name != "":
 				info.calls = append(info.calls, name)

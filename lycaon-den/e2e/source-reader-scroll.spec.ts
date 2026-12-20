@@ -45,6 +45,7 @@ modelIndependentWebE2e("historical CodeMirror reserves unloaded ranges and reach
   await expect.poll(() => historyMenu.getByRole("menuitemradio").count()).toBeGreaterThan(1);
   await historyMenu.getByRole("menuitemradio").last().click();
   const reader = page.getByTestId("source-reader").filter({ visible: true });
+  await reader.waitFor({ state: "visible" });
   await expect(reader.locator(".cm-content")).toHaveAttribute("contenteditable", "false");
   await expect(reader.locator(".cm-content")).toContainText("after0");
   const scroller = reader.locator(".cm-scroller");
