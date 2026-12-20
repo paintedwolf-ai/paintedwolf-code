@@ -404,9 +404,42 @@ class VerificationResultsDiagnosticsTests(unittest.TestCase):
             self.assertEqual(result["process_exit_code"], 0)
             self.assertNotIn("process_diagnostics", result)
 
+    def test_watchdog_and_timeout_diagnostic_flags_propagate_both_boolean_states(self):
+        cases = (
+            (True, False),
+            (False, False),
+            (False, True),
+        )
+        for watchdog_alive, timeout_flag in cases:
+            with self.subTest(watchdog_alive=watchdog_alive, timeout_flag=timeout_flag), \
+                    tempfile.TemporaryDirectory() as directory:
+                result = self._run_results(
+                    Path(directory),
+                    [{"Package": "example/a", "Action": "pass"}],
+                    process_code=1,
+                    digest_code=1,
+                    stderr_text="",
+                    stage_events=[{"package": "example/a", "exit_code": 0}],
+                    go_pgid=7070,
+                    watchdog_alive=watchdog_alive,
+                    timeout_flag=timeout_flag,
+                )
+                self.assertFalse(result["completed"])
+                self.assertEqual(result["process_exit_code"], 1)
+                self.assertEqual(
+                    result["process_diagnostics"],
+                    {
+                        "go_pgid": 7070,
+                        "go_stderr_bytes": 0,
+                        "watchdog_alive_before_reap": watchdog_alive,
+                        "timeout_flag_present": timeout_flag,
+                        "package_events": {"example/a": 0},
+                    },
+                )
+
 
 class GoTestDigestWrapperTests(unittest.TestCase):
-    def _run_wrapper(self, root, *, go_rc, stderr_text="", watchdog_mode="stay_alive"):
+    def _run_wrapper(self, root, *, go_rc, stderr_text=""):
         scripts_src = Path(__file__).resolve().parents[2]
         scripts_dst = root / "scripts"
         scripts_dst.mkdir()
@@ -442,8 +475,6 @@ class GoTestDigestWrapperTests(unittest.TestCase):
             "    raise SystemExit(0)\n"
             "with open(os.environ['STUB_WATCHDOG_READY'], 'w') as fifo:\n"
             "    fifo.write(f'{os.getpid()}\\n')\n"
-            "if os.environ.get('STUB_WATCHDOG_MODE') == 'exit_immediately':\n"
-            "    raise SystemExit(0)\n"
             "signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\n"
             "signal.pause()\n"
         )
@@ -461,14 +492,7 @@ class GoTestDigestWrapperTests(unittest.TestCase):
         fake_go = fake_bin / "go"
         fake_go.write_text(
             "#!/usr/bin/env bash\n"
-            "read -r wd_pid <\"${STUB_WATCHDOG_READY}\"\n"
-            "if [[ \"${STUB_WATCHDOG_MODE}\" == \"exit_immediately\" ]]; then\n"
-            "  while kill -0 \"${wd_pid}\" 2>/dev/null; do\n"
-            "    stat_code=\"$(ps -o stat= -p \"${wd_pid}\" 2>/dev/null | tr -d ' ')\"\n"
-            "    [[ -z \"${stat_code}\" || \"${stat_code}\" == Z* ]] && break\n"
-            "    sleep 0.01\n"
-            "  done\n"
-            "fi\n"
+            "read -r _ <\"${STUB_WATCHDOG_READY}\"\n"
             "printf '%s\\n' '{\"Package\":\"example/a\",\"Test\":\"TestOne\",\"Action\":\"pass\"}'\n"
             "printf '%s\\n' '{\"Package\":\"example/a\",\"Action\":\"pass\"}'\n"
             "if [[ -n \"${STUB_GO_EVENTS_FILE:-}\" ]]; then\n"
@@ -501,14 +525,12 @@ class GoTestDigestWrapperTests(unittest.TestCase):
             "STUB_GO_STDERR": stderr_text,
             "STUB_GO_EVENTS_FILE": str(stage_events),
             "STUB_WATCHDOG_READY": str(ready_fifo),
-            "STUB_WATCHDOG_MODE": watchdog_mode,
         }
         env.pop("PW_TEST_REPLAY_MANIFEST", None)
         proc = subprocess.run(
             ["bash", str(scripts_dst / "go-test-digest.sh"), "--", "./..."],
             cwd=root, env=env, capture_output=True, text=True, check=False,
         )
-        self.assertTrue(stage_result.exists(), f"rc={proc.returncode}\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}")
         return proc, json.loads(stage_result.read_text()), artifacts
 
     def test_wrapper_propagates_zero_exit_and_omits_process_diagnostics(self):
@@ -521,16 +543,10 @@ class GoTestDigestWrapperTests(unittest.TestCase):
             self.assertNotIn("process_diagnostics", result)
 
     def test_wrapper_propagates_nonzero_exit_fail_closed_and_records_diagnostics(self):
-        cases = (
-            ("", "stay_alive", True),
-            ("fatal: synthetic wrapper error\n", "stay_alive", True),
-            ("", "exit_immediately", False),
-        )
-        for stderr_text, watchdog_mode, expected_alive in cases:
-            with self.subTest(stderr_bytes=len(stderr_text.encode()), watchdog_mode=watchdog_mode), \
-                    tempfile.TemporaryDirectory() as directory:
+        for stderr_text in ("", "fatal: synthetic wrapper error\n"):
+            with self.subTest(stderr_bytes=len(stderr_text.encode())), tempfile.TemporaryDirectory() as directory:
                 proc, result, artifacts = self._run_wrapper(
-                    Path(directory), go_rc=1, stderr_text=stderr_text, watchdog_mode=watchdog_mode,
+                    Path(directory), go_rc=1, stderr_text=stderr_text,
                 )
                 self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
                 self.assertFalse(result["completed"])
@@ -540,7 +556,7 @@ class GoTestDigestWrapperTests(unittest.TestCase):
                 self.assertIsInstance(diag["go_pgid"], int)
                 self.assertGreater(diag["go_pgid"], 0)
                 self.assertEqual(diag["go_stderr_bytes"], len(stderr_text.encode()))
-                self.assertEqual(diag["watchdog_alive_before_reap"], expected_alive)
+                self.assertTrue(diag["watchdog_alive_before_reap"])
                 self.assertFalse(diag["timeout_flag_present"])
                 self.assertEqual(diag["package_events"], {"example/a": 0})
                 failure_rel = (artifacts / "last-run" / "latest-go-failure").read_text().strip()
