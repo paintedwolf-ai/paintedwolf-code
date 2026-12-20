@@ -338,7 +338,7 @@ func applyDatabaseRecovery(ctx context.Context, gc *oar.GuardContext, profile st
 	// independent of tee and independent of writable SQL authority (sqlite3 session).
 	notAsk := gc.Session.SessionMode != string(api.SessionModeAsk)
 	canSave := facts.Save && notAsk && canQuery && gc.Reach.RedirectPublication()
-	canWriteSQL := facts.Save && notAsk && gc.Reach.AcceptsField("command", "command") && gc.Reach.ProgramMode("sqlite3", "session")
+	canWriteSQL := notAsk && gc.Reach.AcceptsField("command", "command") && gc.Reach.ProgramMode("sqlite3", "session")
 	gc.ObservationData["database_save"] = canSave
 	if canWriteSQL {
 		gc.ObservationData["database_roots"] = append([]string{}, facts.Roots...)

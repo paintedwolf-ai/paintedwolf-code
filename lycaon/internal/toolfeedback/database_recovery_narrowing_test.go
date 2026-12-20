@@ -261,3 +261,38 @@ func TestDatabaseRecoveryRevokedDeliveryOffersNoRoute(t *testing.T) {
 		t.Fatalf("revoked delivery offered managed route: err=%v observed=%+v", refused, observed)
 	}
 }
+
+// Writable SQL authority (Save=false, Writable=true) must project writable
+// database facts independently of ordinary output save permission.
+func TestDatabaseRecoveryWritableSQLIndependentOfSave(t *testing.T) {
+	ctx := sandbox.WithSessionID(t.Context(), "s1")
+	w0 := workspace.QuotedOperand("db", "w0.db")
+	reject := &toolrejection.ToolReject{
+		Code: projectpaths.DatabaseOperandProtectedCode,
+		Data: map[string]any{"database_raw_read": true},
+		DatabaseRecovery: func(context.Context, string, string) (toolrejection.DatabaseRecovery, bool) {
+			return toolrejection.DatabaseRecovery{
+				Discovery: w0,
+				Namespace: workspace.QuotedNamespace("db"),
+				Visible:   []string{w0},
+				Roots:     []string{w0},
+				Save:      false,
+				Writable:  true,
+			}, true
+		},
+	}
+	gc := oar.NewGuardContext()
+	gc.Session.SessionID, gc.Session.SessionMode, gc.Session.PermissionProfile = "s1", string(api.SessionModeAgent), "writable"
+	gc.Reach = promptstest.StockToolReach(t, "command", "python").WithProgramTable(
+		toolreach.NewProgramTable(
+			map[string]bool{"sqlite3": true},
+			map[string]map[string]bool{"sqlite3": {"query": true, "session": true}},
+		).WithRedirectPublication(true),
+	)
+	ApplyToolRejectObservations(gc, reject)
+	applyDatabaseRecovery(ctx, gc, "writable", reject)
+	roots, _ := gc.ObservationData["database_roots"].([]string)
+	if gc.ObservationData["database_save"] != false || gc.ObservationData["database_writable"] != true || !slices.Equal(roots, []string{w0}) {
+		t.Fatalf("writable SQL without ordinary save: save=%v writable=%v roots=%v", gc.ObservationData["database_save"], gc.ObservationData["database_writable"], roots)
+	}
+}

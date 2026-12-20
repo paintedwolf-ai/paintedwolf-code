@@ -34,16 +34,41 @@ func databaseRedirects() []databaseRedirect {
 // databaseVisibleCounts straddle the listing cap.
 var databaseVisibleCounts = []int{0, 1, toolrejection.DatabaseVisibleCap, toolrejection.DatabaseVisibleCap + 3}
 
+// DatabaseRedirectExecution is one distinct delivered redirect call paired with
+// its staged authority, binding, and destination state.
+type DatabaseRedirectExecution struct {
+	Role         string
+	ProfileID    string
+	SurfaceID    string
+	Mode         string
+	Tool         string
+	Command      string
+	Module       string
+	Need         string
+	VisibleCount int
+	Save         bool
+	Writable     bool
+	Python       bool
+}
+
+func (sum *CartesianSummary) addDatabaseRedirectCall(exec DatabaseRedirectExecution, n int) {
+	if sum.DatabaseRedirectCalls == nil {
+		sum.DatabaseRedirectCalls = map[DatabaseRedirectExecution]int{}
+	}
+	sum.DatabaseRedirectCalls[exec] += n
+}
+
 // runDatabaseRedirects renders every attempted operation for every
-// authority cell, and crosses save reach, the visible operand count and
-// Python reach with every operation once per recovery class: the cells that
-// share role, mode, posture and the reach the recovery copy and its calls
-// depend on. A refusal lists exactly the visible operands it was given, never
-// a hidden one, and offers only calls the recipient can make: the discovery
-// of the first visible database, a namespace listing when names were left
-// out, and Python's sqlite3 help where the managed Python route is reachable.
+// authority cell, and crosses save reach, SQL write authority, the visible
+// operand count and Python reach with every operation once per recovery class:
+// the cells that share role, mode, posture and the reach the recovery copy and
+// its calls depend on. A refusal lists exactly the visible operands it was
+// given, never a hidden one, and offers only calls the recipient can make: the
+// discovery of the first visible database, a namespace listing when names were
+// left out, and Python's sqlite3 help where the managed Python route is
+// reachable.
 func runDatabaseRedirects(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []oarproducers.AuthCell, sum *CartesianSummary) error {
-	widest := databaseRecoveryFacts(toolrejection.DatabaseVisibleCap+3, true, true)
+	widest := databaseRecoveryFacts(toolrejection.DatabaseVisibleCap+3, true, true, true)
 	classes := map[string]bool{}
 	for _, cell := range cells {
 		key := databaseRecoveryClass(ctx, cell, widest)
@@ -51,20 +76,22 @@ func runDatabaseRedirects(ctx context.Context, s *Stock, h *oarproducers.Harness
 		classes[key] = true
 		for _, redirect := range databaseRedirects() {
 			if !crossed {
-				if err := observeDatabaseRedirect(ctx, s, h, cell, redirect, widest, sum); err != nil {
+				if err := observeDatabaseRedirect(ctx, s, h, cell, redirect, widest, toolrejection.DatabaseVisibleCap+3, sum); err != nil {
 					return err
 				}
 				continue
 			}
 			for _, save := range []bool{false, true} {
-				for _, count := range databaseVisibleCounts {
-					pythons := []bool{false}
-					if redirect.tool == "python" || redirect.access == projectpaths.DatabaseRawRead {
-						pythons = append(pythons, true)
-					}
-					for _, python := range pythons {
-						if err := observeDatabaseRedirect(ctx, s, h, cell, redirect, databaseRecoveryFacts(count, save, python), sum); err != nil {
-							return err
+				for _, writable := range []bool{false, true} {
+					for _, count := range databaseVisibleCounts {
+						pythons := []bool{false}
+						if redirect.tool == "python" || redirect.access == projectpaths.DatabaseRawRead {
+							pythons = append(pythons, true)
+						}
+						for _, python := range pythons {
+							if err := observeDatabaseRedirect(ctx, s, h, cell, redirect, databaseRecoveryFacts(count, save, writable, python), count, sum); err != nil {
+								return err
+							}
 						}
 					}
 				}
@@ -83,7 +110,7 @@ func databaseRecoveryClass(ctx context.Context, cell oarproducers.AuthCell, fact
 		cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", facts.Discovery, ".tables"), cell.Reach.ProgramInvocation(ctx, "ls", facts.Namespace), cell.IsBoundary)
 }
 
-func observeDatabaseRedirect(ctx context.Context, s *Stock, h *oarproducers.Harness, cell oarproducers.AuthCell, redirect databaseRedirect, facts toolrejection.DatabaseRecovery, sum *CartesianSummary) error {
+func observeDatabaseRedirect(ctx context.Context, s *Stock, h *oarproducers.Harness, cell oarproducers.AuthCell, redirect databaseRedirect, facts toolrejection.DatabaseRecovery, visibleCount int, sum *CartesianSummary) error {
 	hidden := workspace.QuotedOperand("db", "hidden-label.db")
 	rejection := &toolrejection.ToolReject{Code: redirect.code, NoFallback: true, Data: map[string]any{"path": "@db/hidden-label.db", "database_discovery": hidden}}
 	if redirect.access != "" {
@@ -95,16 +122,45 @@ func observeDatabaseRedirect(ctx context.Context, s *Stock, h *oarproducers.Harn
 		args = map[string]any{"code": "open('@db/hidden-label.db')"}
 	}
 	obs := h.ObserveRejectedTool(ctx, cell, redirect.tool, args, rejection)
-	label := fmt.Sprintf("database-redirect/%s/%s/save=%v/visible=%d/more=%d/python=%v/%s", redirect.code, redirect.access, facts.Save, len(facts.Visible), facts.More, facts.Python, cell.Label)
+	label := fmt.Sprintf("database-redirect/%s/%s/save=%v/writable=%v/visible=%d/more=%d/python=%v/%s", redirect.code, redirect.access, facts.Save, facts.Writable, len(facts.Visible), facts.More, facts.Python, cell.Label)
 	if err := checkDatabaseRedirect(ctx, cell, redirect, facts, obs); err != nil {
 		return fmt.Errorf("%s: %w", label, err)
+	}
+	sum.DatabaseRedirectCells++
+	if len(obs.NextCalls) == 0 {
+		sum.DatabaseRedirectNoCalls++
+	} else {
+		for _, call := range obs.NextCalls {
+			cmd, _ := call.Args["command"].(string)
+			mod, _ := call.Args["module"].(string)
+			need, _ := call.Args["need"].(string)
+			sum.addDatabaseRedirectCall(DatabaseRedirectExecution{
+				Role:         cell.Role,
+				ProfileID:    cell.ProfileID,
+				SurfaceID:    cell.SurfaceID,
+				Mode:         string(cell.Mode),
+				Tool:         call.Tool,
+				Command:      cmd,
+				Module:       mod,
+				Need:         need,
+				VisibleCount: visibleCount,
+				Save:         facts.Save,
+				Writable:     facts.Writable,
+				Python:       facts.Python,
+			}, 1)
+		}
 	}
 	sum.Violations = append(sum.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)
 	return nil
 }
 
-func databaseRecoveryFacts(count int, save, python bool) toolrejection.DatabaseRecovery {
-	facts := toolrejection.DatabaseRecovery{Namespace: workspace.QuotedNamespace("db"), Save: save, Writable: save, Python: python && count > 0}
+func databaseRecoveryFacts(count int, save, writable, python bool) toolrejection.DatabaseRecovery {
+	facts := toolrejection.DatabaseRecovery{
+		Namespace: workspace.QuotedNamespace("db"),
+		Save:      save,
+		Writable:  writable && count > 0,
+		Python:    python && count > 0,
+	}
 	for i := range count {
 		operand := workspace.QuotedOperand("db", fmt.Sprintf("visible-%d.db", i))
 		if i == 0 {
@@ -115,13 +171,18 @@ func databaseRecoveryFacts(count int, save, python bool) toolrejection.DatabaseR
 		} else {
 			facts.More++
 		}
+		// Keep writable roots derived from SQL write authority independently of Save;
+		// when multiple entries exist, index 1 stays read-only so Roots differs from Visible.
+		if writable && (i == 0 || i > 1) {
+			if len(facts.Roots) < toolrejection.DatabaseVisibleCap {
+				facts.Roots = append(facts.Roots, operand)
+			} else {
+				facts.RootsMore++
+			}
+		}
 	}
 	if count > 0 {
 		facts.Discovery = visibleDatabase
-	}
-	if save && count > 0 {
-		facts.Roots = append([]string(nil), facts.Visible...)
-		facts.RootsMore = facts.More
 	}
 	return facts
 }
