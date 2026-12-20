@@ -32,7 +32,7 @@ func (r narrowingRegistry) WithInventory(_ context.Context, fn func(workspace.In
 // revoked authority must never leak writable roots, omitted counts, or save
 // authority from the producer's captured ToolContext.
 func TestDatabaseRecoveryNarrowingDropsWritableRoots(t *testing.T) {
-	ctx := t.Context()
+	ctx := sandbox.WithSessionID(t.Context(), "s1")
 	profileEffects := toolcontract.AllCommandEffects()
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, nil)
 	boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {

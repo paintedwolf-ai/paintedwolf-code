@@ -242,8 +242,9 @@ func RecoveryTarget(reason ErrorKind, err error) (string, bool) {
 	switch reason {
 	case ReadOnly, AttachRefused, UnknownName, RecordsReadOnly:
 		return "", true
+	default:
+		return "", false
 	}
-	return "", false
 }
 
 // Use SQLite lexer tokens only to narrow a failed lookup, never to infer
