@@ -66,6 +66,20 @@ class CertificationRoutes(unittest.TestCase):
             self.assertEqual([step.action() for step in steps], ['paintedwolf-ai/dco-checker'])
         return [render(self.policy['group'], ctx).lower()]
 
+    def test_every_ready_delivery_starts_ci_before_certification(self):
+        ci = workflow('ci')
+        trigger = ci.trigger('pull_request')
+        roots = [job for job in ci.jobs.values() if not job.needs and not job.continues]
+        for action, draft, actor, base in product(trigger['types'], (True, False),
+                                                   ('contributor', 'fork', BOT), trigger['branches']):
+            with self.subTest(action=action, draft=draft, actor=actor, base=base):
+                pr = pull(base=base, draft=draft)
+                ctx = context('pull_request', action, actor=actor, pull_request=pr)
+                started = [job for job in roots if truthy(evaluate(job.condition or 'true', ctx))]
+                self.assertEqual(bool(started), not draft or action == 'ready_for_review')
+                if not started:
+                    self.assertFalse(self.route(completion(pr, 'skipped', actor=actor)))
+
     def test_every_subscription_routes_each_delivery_once(self):
         ci = workflow('ci').trigger('pull_request')
         target = self.dco.trigger('pull_request_target')
@@ -83,7 +97,7 @@ class CertificationRoutes(unittest.TestCase):
                 if has_ci and result:
                     observed += self.route(completion(pr, result, actor=actor))
                 # A completion doesn't carry draft state. The checker rereads it before publication.
-                expected = result not in (None, 'cancelled') if has_ci else ready and actor != BOT
+                expected = result not in (None, 'cancelled', 'skipped') if has_ci else ready and actor != BOT
                 self.assertEqual(len(observed), int(expected))
                 checks = {HEAD: result} if has_ci and result and ready else {}
                 for verdict in ('success', 'failure', None):
