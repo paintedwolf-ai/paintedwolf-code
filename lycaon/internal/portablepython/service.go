@@ -174,22 +174,22 @@ type ServiceConfig struct {
 // constructs per-invocation document overlays, admission observers, host HTTP
 // transports, and preview listeners.
 type Service struct {
-	imageDir        string
-	ownedScratch    string
-	runtime         pythonruntime.Runtime
-	runtimeManifest *pythonruntime.ImageManifest
-	catalogManifest pythoncatalog.ImageManifest
-	clock           pythonruntime.Clock
-	jobRegistry     pythonadmission.SessionJobRegistry
-	screener        pythonevidence.SecretScreener
-	retainedStore   *pythonevidence.RetainedArtifactStore
-	streamPort      pythonevidence.RetainedStreamPort
-	receiptSink     pythonevidence.ReceiptSink
-	receiptStoreMu  sync.RWMutex
-	receiptStore    pythonevidence.ReceiptStore
-	inlineBudget    int
-	httpReadTimer   atomic.Pointer[outboundhttp.IdleTimerFactory]
-	defaultTLS      atomic.Pointer[outboundhttp.ClientTLS]
+	imageDir         string
+	ownedScratch     string
+	runtime          pythonruntime.Runtime
+	runtimeManifest  *pythonruntime.ImageManifest
+	catalogManifest  pythoncatalog.ImageManifest
+	clock            pythonruntime.Clock
+	jobRegistry      pythonadmission.SessionJobRegistry
+	screener         pythonevidence.SecretScreener
+	retainedStore    *pythonevidence.RetainedArtifactStore
+	streamPort       pythonevidence.RetainedStreamPort
+	receiptSink      pythonevidence.ReceiptSink
+	receiptStoreMu   sync.RWMutex
+	receiptStore     pythonevidence.ReceiptStore
+	inlineBudget     int
+	httpReadTimer    atomic.Pointer[outboundhttp.IdleTimerFactory]
+	defaultTLS       atomic.Pointer[outboundhttp.ClientTLS]
 	previewMu        sync.Mutex
 	previewsClosed   bool
 	activePreviews   map[string]*pythonadmission.PreviewListener
