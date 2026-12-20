@@ -314,6 +314,9 @@ func TestWakeAdmissionPredicate_ReadRetryExhaustionPreservesUnrelatedWorkerDefer
 	case <-time.After(3 * time.Second):
 		t.Fatal("read recovery did not exhaust within 3s")
 	}
+	testutil.WaitFor(t, "read retry callback completion after exhaustion", func() bool {
+		return !h.loop.Nudges.sessionPendingQueue(h.sessionID).retry.hasPending()
+	})
 	h.loop.Turns.WaitForAsyncTurns(ctx)
 
 	if !h.loop.Nudges.sessionPendingQueue(h.sessionID).hasDeferred() {
