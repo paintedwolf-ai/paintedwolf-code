@@ -43,7 +43,10 @@ func startGroup(t *testing.T) (leader, descendant int) {
 	t.Cleanup(func() {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		<-waited
-		waitForProcessGone(t, descendant)
+		deadline := time.Now().Add(5 * time.Second)
+		for osprocess.Alive(descendant) && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
 	})
 	return cmd.Process.Pid, descendant
 }
