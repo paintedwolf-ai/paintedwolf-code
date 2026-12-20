@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -32,6 +33,7 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 	write := pythonWrites && databaseWrites(ctx, b, tc)
 	bindings := map[string]string{}
 	writable := map[string]bool{}
+	entries := map[string]workspace.Entry{}
 	var keys, order []string
 	for _, entry := range f.Entries() {
 		for _, root := range roots {
@@ -45,6 +47,7 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 				return nil
 			}
 			bindings[entry.Name] = filepath.Join(projectpaths.DatabaseDir(tc), entry.Name)
+			entries[entry.Name] = entry
 			if write && !entry.ReadOnly() {
 				writable[entry.Name] = true
 			}
@@ -80,7 +83,33 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 		if err != nil {
 			return none, err
 		}
-		return portablepython.Databases{Namespace: f.Namespace(), Roots: bindings, Order: order, Writable: writable, Budget: budget, Broker: broker, Validate: validate}, nil
+		gates := map[string]*workspace.WriteGate{}
+		admitWrite := func(ctx context.Context, rootName string, w shell.Write) error {
+			entry, ok := entries[rootName]
+			if !write || !ok || !writable[rootName] || w.RootID != entry.Key || w.Digest == "" {
+				return workspace.ErrUnavailable
+			}
+			if err := validate(ctx); err != nil {
+				return err
+			}
+			gate := gates[rootName]
+			if gate == nil {
+				gate = f.WriteGate(entry, []string{"python", execution, rootName})
+				gates[rootName] = gate
+			}
+			return gate.Admit(ctx, w)
+		}
+		return portablepython.Databases{
+			Namespace:   f.Namespace(),
+			Roots:       bindings,
+			Order:       order,
+			Writable:    writable,
+			Budget:      budget,
+			Broker:      broker,
+			Validate:    validate,
+			OperationID: execution,
+			AdmitWrite:  admitWrite,
+		}, nil
 	}
 }
 

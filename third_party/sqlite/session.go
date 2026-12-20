@@ -118,6 +118,13 @@ func (s *Session) Delete() {
 // ApplyChangeset applies a changeset to the connection's main database.
 // Any conflict aborts the whole application: it never replaces or omits.
 func (c *conn) ApplyChangeset(changeset []byte) error {
+	return c.ApplyChangesetFiltered(changeset, nil)
+}
+
+// ApplyChangesetFiltered applies a changeset to the connection's main database
+// for tables accepted by filter (or every table when filter is nil). Any
+// conflict aborts the whole application: it never replaces or omits.
+func (c *conn) ApplyChangesetFiltered(changeset []byte, filter func(table string) bool) error {
 	if len(changeset) == 0 {
 		return nil
 	}
@@ -126,7 +133,20 @@ func (c *conn) ApplyChangeset(changeset []byte) error {
 		return err
 	}
 	defer sqlite3.Xsqlite3_free(c.tls, p)
-	if rc := sqlite3.Xsqlite3changeset_apply(c.tls, c.db, int32(len(changeset)), p, 0, cFuncPointer(abortOnConflict), 0); rc != sqlite3.SQLITE_OK {
+	var xFilter, pCtx uintptr
+	if filter != nil {
+		sessionFilters.mu.Lock()
+		sessionFilters.m[p] = filter
+		sessionFilters.mu.Unlock()
+		defer func() {
+			sessionFilters.mu.Lock()
+			delete(sessionFilters.m, p)
+			sessionFilters.mu.Unlock()
+		}()
+		xFilter = cFuncPointer(sessionFilterTrampoline)
+		pCtx = p
+	}
+	if rc := sqlite3.Xsqlite3changeset_apply(c.tls, c.db, int32(len(changeset)), p, xFilter, cFuncPointer(abortOnConflict), pCtx); rc != sqlite3.SQLITE_OK {
 		return c.errstr(rc)
 	}
 	return nil

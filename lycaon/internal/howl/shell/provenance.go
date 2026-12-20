@@ -318,6 +318,11 @@ func (s *workspaceStore) record(ctx context.Context, p *admit.Plan, deps proof) 
 			return err
 		}
 		if p.DDL {
+			if db == "main" && s.isStaged() {
+				if err := s.recordDroppedTables(ctx); err != nil {
+					return err
+				}
+			}
 			// #nosec G202 -- Only quoted main or temp identifiers vary. Values use placeholders.
 			_, err := s.c.ExecContext(ctx, "DELETE FROM "+quote(db)+".howl_objects WHERE name NOT IN (SELECT name FROM "+quote(db)+".sqlite_schema)")
 			if err != nil {

@@ -14,13 +14,17 @@ import (
 // Writable names the roots this invocation stages writes for: the
 // intersection of Python's write access and the command's database authority.
 type Databases struct {
-	Namespace string
-	Order     []string
-	Roots     map[string]string
-	Writable  map[string]bool
-	Broker    shell.Broker
-	Budget    relation.Budget
-	Validate  func(context.Context) error
+	Namespace       string
+	Order           []string
+	Roots           map[string]string
+	Writable        map[string]bool
+	Broker          shell.Broker
+	Budget          relation.Budget
+	Validate        func(context.Context) error
+	OperationID     string
+	AdmitWrite      func(ctx context.Context, rootName string, w shell.Write) error
+	SettlementStore *SettlementReceiptStore
+	StepHook        func(ctx context.Context, step string) error
 }
 
 // DatabaseOutcome is the typed result for an invocation's staged database
@@ -28,19 +32,51 @@ type Databases struct {
 type DatabaseOutcome string
 
 const (
-	// DatabaseUnpublished: the program finished cleanly, but its staged
-	// changes have no publication path yet. Nothing was published.
-	DatabaseUnpublished DatabaseOutcome = "staged_unpublished"
-	// DatabaseDiscarded: the program did not finish cleanly, so its staged
-	// changes were discarded.
+	// DatabasePublished: staged changes committed cleanly (and any file overlay published).
+	DatabasePublished DatabaseOutcome = "published"
+	// DatabaseRefused: preflight, approval, or conflict refused settlement; nothing published.
+	DatabaseRefused DatabaseOutcome = "refused"
+	// DatabasePartialSettlement: database committed, but file overlay conflicted or a later root failed.
+	DatabasePartialSettlement DatabaseOutcome = "partial_settlement"
+	// DatabaseOverlayPending: database committed with file overlay queued in the durable outbox.
+	DatabaseOverlayPending DatabaseOutcome = "overlay_pending"
+	// DatabaseInterrupted: settlement was interrupted; CommittedSteps records what committed.
+	DatabaseInterrupted DatabaseOutcome = "interrupted"
+	// DatabaseDiscarded: the program did not finish cleanly, so its staged changes were discarded.
 	DatabaseDiscarded DatabaseOutcome = "discarded"
+	// DatabaseUnpublished: legacy constant retained for callers checking unpublished status.
+	DatabaseUnpublished DatabaseOutcome = "staged_unpublished"
 )
 
-// DatabaseSettlement reports staged database changes that were not
-// published. Roots counts the roots with a non-empty change.
+// DatabaseRootOutcome records the per-root settlement outcome for a multi-root
+// or single-root invocation.
+type DatabaseRootOutcome struct {
+	Root              string          `json:"root"`
+	Outcome           DatabaseOutcome `json:"outcome"`
+	OperationID       string          `json:"operation_id,omitempty"`
+	Generation        int64           `json:"generation,omitempty"`
+	PriorGeneration   int64           `json:"prior_generation,omitempty"`
+	Objects           []string        `json:"objects,omitempty"`
+	Destructive       bool            `json:"destructive,omitempty"`
+	Digest            string          `json:"digest,omitempty"`
+	Code              string          `json:"code,omitempty"`
+	Reason            string          `json:"reason,omitempty"`
+	RestoreAvailable  bool            `json:"restore_available,omitempty"`
+	RestoreGeneration int64           `json:"restore_generation,omitempty"`
+}
+
+// DatabaseSettlement reports the typed outcome of an invocation's settlement.
 type DatabaseSettlement struct {
-	Outcome DatabaseOutcome `json:"outcome"`
-	Roots   int             `json:"roots"`
+	Outcome          DatabaseOutcome       `json:"outcome"`
+	ExecutionID      string                `json:"execution_id,omitempty"`
+	Roots            int                   `json:"roots"`
+	RootOutcomes     []DatabaseRootOutcome `json:"root_outcomes,omitempty"`
+	OverlayPending   bool                  `json:"overlay_pending,omitempty"`
+	RestoreAvailable bool                  `json:"restore_available,omitempty"`
+	Code             string                `json:"code,omitempty"`
+	Reason           string                `json:"reason,omitempty"`
+	Objects          []string              `json:"objects,omitempty"`
+	CommittedSteps   []string              `json:"committed_steps,omitempty"`
 }
 
 // ErrDatabaseUnpublished keeps a clean program with staged database changes

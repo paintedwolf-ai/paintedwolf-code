@@ -3,8 +3,11 @@ package shell
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
@@ -22,7 +25,13 @@ func (s *workspaceStore) recordChanges(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	seq, err := s.agentSequences(ctx)
+	if err != nil {
+		return err
+	}
 	s.stagedSchema = schema
+	s.stagedSeq = seq
+	s.stagedDropped = map[string]bool{}
 	return sqlconn.Access(s.c, func(raw sqlconn.Control) error {
 		session, err := raw.NewSession("main", func(table string) bool { return !s.policy.Reserved(table) })
 		s.staged = session
@@ -103,7 +112,69 @@ func (s *workspaceStore) settleStaged(ctx context.Context, rolledBack bool) erro
 	if out.Closed, err = s.agentSchema(ctx); err != nil {
 		return err
 	}
+	afterSeq, err := s.agentSequences(ctx)
+	if err != nil {
+		return err
+	}
+	out.SequenceChanged = !maps.Equal(s.stagedSeq, afterSeq)
+	if len(s.stagedDropped) > 0 {
+		out.DroppedTables = slices.Sorted(maps.Keys(s.stagedDropped))
+	}
 	return s.leases["main"].Staged(out)
+}
+
+func (s *workspaceStore) agentSequences(ctx context.Context) (map[string]int64, error) {
+	return readAgentSequences(ctx, s.c, s.policy)
+}
+
+func readAgentSequences(ctx context.Context, c *sql.Conn, policy admit.Policy) (map[string]int64, error) {
+	var exists bool
+	if err := c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name='sqlite_sequence')").Scan(&exists); err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, nil
+	}
+	rows, err := c.QueryContext(ctx, "SELECT name, seq FROM main.sqlite_sequence ORDER BY name")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]int64{}
+	for rows.Next() {
+		var name string
+		var seq int64
+		if err := rows.Scan(&name, &seq); err != nil {
+			return nil, err
+		}
+		if policy.Reserved(name) {
+			continue
+		}
+		out[name] = seq
+	}
+	return out, rows.Err()
+}
+
+func (s *workspaceStore) recordDroppedTables(ctx context.Context) error {
+	rows, err := s.c.QueryContext(ctx, "SELECT name FROM main.howl_objects WHERE kind='table' AND name NOT IN (SELECT name FROM main.sqlite_schema WHERE type='table')")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		if s.policy.Reserved(name) {
+			continue
+		}
+		if s.tx.dropped == nil {
+			s.tx.dropped = map[string]bool{}
+		}
+		s.tx.dropped[admit.Fold(name)] = true
+	}
+	return rows.Err()
 }
 
 func (s *workspaceStore) isStaged() bool { return s.leases["main"].Staged != nil }
@@ -145,6 +216,12 @@ func (s *session) finishStaged(ctx context.Context, sql string) error {
 		}
 		_, err := s.store.c.ExecContext(context.WithoutCancel(ctx), sql)
 		if err == nil {
+			for name := range s.store.tx.dropped {
+				if s.store.stagedDropped == nil {
+					s.store.stagedDropped = map[string]bool{}
+				}
+				s.store.stagedDropped[name] = true
+			}
 			s.store.tx = transaction{}
 		}
 		return err

@@ -6,8 +6,10 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -41,14 +43,16 @@ type Stage struct {
 	fresh  bool
 	size   int64
 	unpin  func()
-	mu     sync.Mutex
-	leases int
-	opened bool
-	schema [32]byte
-	last   [32]byte
-	delta  []byte
-	failed bool
-	closed bool
+	mu         sync.Mutex
+	leases     int
+	opened     bool
+	schema     [32]byte
+	last       [32]byte
+	delta      []byte
+	seqChanged bool
+	dropped    map[string]bool
+	failed     bool
+	closed     bool
 }
 
 // Stage creates the invocation's staged image of a writable root. A
@@ -296,8 +300,20 @@ func (st *Stage) record(c shell.StagedClose) error {
 		return err
 	}
 	st.delta = delta
+	if c.SequenceChanged {
+		st.seqChanged = true
+	}
+	for _, name := range c.DroppedTables {
+		if st.dropped == nil {
+			st.dropped = map[string]bool{}
+		}
+		st.dropped[name] = true
+	}
 	return nil
 }
+
+// Path returns the staged image's private SQLite path for host publication.
+func (st *Stage) Path() string { return st.path }
 
 // Changes reports the staged change set and whether the agent-writable
 // schema differs from the base. Failed recording is never reported as empty.
@@ -307,10 +323,17 @@ func (st *Stage) Changes() (shell.StagedChanges, error) {
 	if st.failed {
 		return shell.StagedChanges{}, ErrUnavailable
 	}
+	var dropped []string
+	if len(st.dropped) > 0 {
+		dropped = slices.Sorted(maps.Keys(st.dropped))
+	}
 	return shell.StagedChanges{
-		Changeset:     append([]byte(nil), st.delta...),
-		SchemaChanged: st.opened && st.last != st.schema,
-		Generation:    st.base,
+		Changeset:       append([]byte(nil), st.delta...),
+		BaseSchema:      st.schema,
+		SchemaChanged:   st.opened && st.last != st.schema,
+		SequenceChanged: st.seqChanged,
+		DroppedTables:   dropped,
+		Generation:      st.base,
 	}, nil
 }
 

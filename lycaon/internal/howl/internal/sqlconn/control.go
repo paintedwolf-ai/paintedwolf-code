@@ -32,6 +32,7 @@ type Control interface {
 	Inspect(string) (tail int, readonly bool, explain int, params []string, err error)
 	Lex(string) (tokens []string, complete bool, err error)
 	NewSession(schema string, record func(table string) bool) (*sqlite.Session, error)
+	ApplyChangesetFiltered(changeset []byte, filter func(table string) bool) error
 	sqlite.AuthorizerRegisterer
 }
 

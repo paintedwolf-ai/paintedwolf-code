@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
@@ -13,6 +14,7 @@ type transaction struct {
 	affected int64
 	dirty    bool
 	deps     proof
+	dropped  map[string]bool
 	marks    []mark
 	outer    bool
 }
@@ -22,6 +24,7 @@ type mark struct {
 	name     string
 	dirty    bool
 	deps     proof
+	dropped  map[string]bool
 }
 
 func (s *session) beginWrite(ctx context.Context, p *admit.Plan, deps proof) (bool, error) {
@@ -189,7 +192,7 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 		}
 		saved := proof{}
 		saved.merge(tx.deps)
-		tx.marks = append(tx.marks, mark{affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, output: len(s.pending)})
+		tx.marks = append(tx.marks, mark{affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, dropped: maps.Clone(tx.dropped), output: len(s.pending)})
 	case "SAVEPOINT ROLLBACK":
 		m := tx.marks[index]
 		tx.affected = m.affected
@@ -197,6 +200,7 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 		tx.dirty = m.dirty
 		tx.deps = proof{}
 		tx.deps.merge(m.deps)
+		tx.dropped = maps.Clone(m.dropped)
 		tx.marks = tx.marks[:index+1]
 	case "SAVEPOINT RELEASE":
 		tx.marks = tx.marks[:index]

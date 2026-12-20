@@ -1,0 +1,607 @@
+package shell
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"modernc.org/sqlite"
+)
+
+// OverlayOutboxPrefix identifies file-overlay outbox entries stored in
+// howl_outbox atomically with a staged database commit.
+const OverlayOutboxPrefix = "overlay:"
+
+// OverlayOutboxEntry is a durable outbox record written in the same SQLite
+// transaction as the database commit so step 6 can publish (and retry across
+// restarts) the file overlay.
+type OverlayOutboxEntry struct {
+	ID      string
+	Payload []byte
+}
+
+// StagedChangeSummary is the computed change set of one staged root against
+// its committed base, used for preflight, approval review, and receipts.
+type StagedChangeSummary struct {
+	RootID         string
+	BaseGeneration int64
+	Created        []string
+	Changed        []string
+	Dropped        []string
+	PriorRows      map[string]int64
+	ResultingRows  map[string]int64
+	Destructive    bool
+	Sequences      map[string]int64
+	Recreated      map[string]bool
+	Digest         string
+}
+
+// AllObjects returns the sorted deduplicated list of all affected object names.
+func (s StagedChangeSummary) AllObjects() []string {
+	seen := map[string]bool{}
+	for _, list := range [][]string{s.Created, s.Changed, s.Dropped} {
+		for _, name := range list {
+			seen[name] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
+// PublishStagedRequest configures publication of one staged root through the
+// existing import path.
+type PublishStagedRequest struct {
+	Invocation    Invocation
+	Stage         Staging
+	OverlayOutbox *OverlayOutboxEntry
+	Preflight     func(ctx context.Context, summary StagedChangeSummary) error
+	BeforeStep    func(ctx context.Context, step string) error
+}
+
+// PublishStaged computes, preflights, approves, and imports one staged root's
+// changes into its committed destination database in a single transaction.
+func PublishStaged(ctx context.Context, req PublishStagedRequest) (Result, StagedChangeSummary, error) {
+	var summary StagedChangeSummary
+	if req.Stage == nil {
+		return Result{Status: 1}, summary, fail(Admission, "missing staged namespace")
+	}
+	if req.OverlayOutbox != nil && !strings.HasPrefix(req.OverlayOutbox.ID, OverlayOutboxPrefix) {
+		return Result{Status: 1}, summary, fail(Admission, "invalid overlay outbox identity")
+	}
+	changes, err := req.Stage.Changes()
+	if err != nil {
+		return Result{Status: 1}, summary, err
+	}
+	if changes.Empty() {
+		return Result{}, summary, nil
+	}
+	res, err := runTransfer(ctx, req.Invocation, func(ctx context.Context, s *session) error {
+		if err := callStepHook(ctx, req.BeforeStep, "revalidate"); err != nil {
+			return err
+		}
+		if err := s.checkDelivery(ctx); err != nil {
+			return err
+		}
+		stagedDB, stagedConn, err := openStagedReadOnly(ctx, req.Stage.Path())
+		if err != nil {
+			return err
+		}
+		defer func() { _ = errors.Join(stagedConn.Close(), stagedDB.Close()) }()
+
+		if err := callStepHook(ctx, req.BeforeStep, "compute"); err != nil {
+			return err
+		}
+		if err := s.verifyBase(ctx, changes, nil); err != nil {
+			return err
+		}
+		in, err := inspectStaged(ctx, s.store.c, stagedConn, s.store.policy, changes)
+		if err != nil {
+			return err
+		}
+		summary, err = buildChangeSummary(ctx, s.store.leases["main"].RootID, s.store.generations["main"], in, changes)
+		if err != nil {
+			return err
+		}
+
+		if err := callStepHook(ctx, req.BeforeStep, "preflight"); err != nil {
+			return err
+		}
+		if err := in.checkShapes(ctx); err != nil {
+			return err
+		}
+		if req.Preflight != nil {
+			if err := req.Preflight(ctx, summary); err != nil {
+				return err
+			}
+		}
+
+		if err := callStepHook(ctx, req.BeforeStep, "approve"); err != nil {
+			return err
+		}
+		w := buildStagedWrite(summary)
+		if err := s.approve(ctx, w); err != nil {
+			return err
+		}
+
+		if err := callStepHook(ctx, req.BeforeStep, "import"); err != nil {
+			return err
+		}
+		return s.importStaged(ctx, in, changes, summary, w, req.OverlayOutbox, req.BeforeStep)
+	})
+	return res, summary, err
+}
+
+func callStepHook(ctx context.Context, hook func(context.Context, string) error, step string) error {
+	if hook == nil {
+		return nil
+	}
+	return hook(ctx, step)
+}
+
+func openStagedReadOnly(ctx context.Context, path string) (*sql.DB, *sql.Conn, error) {
+	uri, err := privatePath(path, true, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	d := sqlite.NewPrivateDriver()
+	db, c, err := sqlconn.Open(ctx, d, uri)
+	if err != nil {
+		d.ReleasePrivateModules()
+		return nil, nil, err
+	}
+	if err := sqlconn.Limits(c); err != nil {
+		_ = errors.Join(c.Close(), db.Close())
+		d.ReleasePrivateModules()
+		return nil, nil, err
+	}
+	if _, err := c.ExecContext(ctx, "PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA foreign_keys=ON"); err != nil {
+		_ = errors.Join(c.Close(), db.Close())
+		d.ReleasePrivateModules()
+		return nil, nil, err
+	}
+	return db, c, nil
+}
+
+func (s *session) verifyBase(ctx context.Context, changes StagedChanges, objects []string) error {
+	expectedGen := changes.Generation
+	if expectedGen < 0 {
+		expectedGen = 0
+	}
+	if s.store.generations["main"] != expectedGen {
+		return &ConflictError{
+			Reason:             "stale_generation",
+			Objects:            objects,
+			ExpectedGeneration: expectedGen,
+			CurrentGeneration:  s.store.generations["main"],
+		}
+	}
+	if changes.Generation >= 0 {
+		currentSchema, err := s.store.agentSchema(ctx)
+		if err != nil {
+			return err
+		}
+		if currentSchema != changes.BaseSchema {
+			return &ConflictError{
+				Reason:             "schema_changed",
+				Objects:            objects,
+				ExpectedGeneration: expectedGen,
+				CurrentGeneration:  s.store.generations["main"],
+			}
+		}
+	}
+	return nil
+}
+
+func buildChangeSummary(ctx context.Context, rootID string, baseGen int64, in *stagedInspect, changes StagedChanges) (StagedChangeSummary, error) {
+	summary := StagedChangeSummary{
+		RootID:         rootID,
+		BaseGeneration: baseGen,
+		PriorRows:      map[string]int64{},
+		ResultingRows:  map[string]int64{},
+		Sequences:      maps.Clone(in.stagedSeq),
+		Recreated:      map[string]bool{},
+	}
+	allObjs := map[string]bool{}
+	for k := range in.destObjs {
+		allObjs[k] = true
+	}
+	for k := range in.stagedObjs {
+		allObjs[k] = true
+	}
+	for _, k := range slices.Sorted(maps.Keys(allObjs)) {
+		do, inDest := in.destObjs[k]
+		so, inStaged := in.stagedObjs[k]
+		switch {
+		case !inDest && inStaged:
+			summary.Created = append(summary.Created, so.Name)
+			if so.Type == "table" {
+				summary.ResultingRows[so.Name] = in.stagedTables[admit.Fold(so.Name)].RowCount
+			}
+		case inDest && !inStaged:
+			summary.Dropped = append(summary.Dropped, do.Name)
+			summary.Destructive = true
+			if do.Type == "table" {
+				summary.PriorRows[do.Name] = in.destTables[admit.Fold(do.Name)].RowCount
+			}
+		case inDest && inStaged:
+			fold := admit.Fold(so.Name)
+			if so.Type == "table" {
+				dt, st := in.destTables[fold], in.stagedTables[fold]
+				recreated := in.droppedTables[fold]
+				if recreated {
+					summary.Recreated[fold] = true
+				}
+				if in.changedTables[fold] {
+					summary.Changed = append(summary.Changed, so.Name)
+					summary.PriorRows[so.Name] = dt.RowCount
+					summary.ResultingRows[so.Name] = st.RowCount
+					if recreated || dt.SQL != st.SQL || st.RowCount < dt.RowCount {
+						summary.Destructive = true
+					} else if dt.RowCount > 0 {
+						preserved, err := baseRowsPreserved(ctx, in.dest, in.staged, dt)
+						if err != nil {
+							return summary, err
+						}
+						if !preserved {
+							summary.Destructive = true
+						}
+					}
+				}
+			} else if do.SQL != so.SQL {
+				summary.Changed = append(summary.Changed, so.Name)
+				summary.Destructive = true
+			}
+		}
+	}
+	slices.Sort(summary.Created)
+	slices.Sort(summary.Changed)
+	slices.Sort(summary.Dropped)
+
+	raw, err := json.Marshal(struct {
+		StagedChangeSummary
+		Changeset []byte
+	}{summary, changes.Changeset})
+	if err != nil {
+		return summary, err
+	}
+	summary.Digest = fmt.Sprintf("%x", sha256.Sum256(raw))
+	return summary, nil
+}
+
+func baseRowsPreserved(ctx context.Context, dest, staged *sql.Conn, ti tableInfo) (bool, error) {
+	baseRows, err := tableRowSnapshot(ctx, dest, ti, "")
+	if err != nil {
+		return false, err
+	}
+	stagedRows, err := tableRowSnapshot(ctx, staged, ti, "")
+	if err != nil {
+		return false, err
+	}
+	counts := make(map[string]int, len(stagedRows))
+	for _, r := range stagedRows {
+		counts[r]++
+	}
+	for _, r := range baseRows {
+		if counts[r] == 0 {
+			return false, nil
+		}
+		counts[r]--
+	}
+	return true, nil
+}
+
+func buildStagedWrite(summary StagedChangeSummary) Write {
+	effects := map[string]string{}
+	for _, name := range summary.Created {
+		effects[name] = "create"
+	}
+	for _, name := range summary.Changed {
+		effects[name] = "update"
+	}
+	for _, name := range summary.Dropped {
+		effects[name] = "drop"
+	}
+	return Write{
+		RootID:      summary.RootID,
+		Generation:  summary.BaseGeneration,
+		Objects:     summary.AllObjects(),
+		Effects:     effects,
+		PriorRows:   maps.Clone(summary.PriorRows),
+		Destructive: summary.Destructive,
+		Digest:      summary.Digest,
+		SQL:         "PUBLISH_STAGED " + summary.Digest,
+		Sources:     []Source{{Root: summary.RootID, Relation: "workspace"}},
+	}
+}
+
+func (s *session) importStaged(
+	ctx context.Context,
+	in *stagedInspect,
+	changes StagedChanges,
+	summary StagedChangeSummary,
+	w Write,
+	outbox *OverlayOutboxEntry,
+	beforeStep func(context.Context, string) error,
+) error {
+	if err := s.store.acquireWriter(ctx); err != nil {
+		return err
+	}
+	if _, err := s.store.c.ExecContext(ctx, "PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	if err := s.store.pin(ctx); err != nil {
+		return err
+	}
+	if err := s.verifyBase(ctx, changes, summary.AllObjects()); err != nil {
+		return err
+	}
+	if summary.Destructive {
+		if err := s.store.checkpoint(ctx, w); err != nil {
+			return err
+		}
+	}
+	if err := s.applyStagedObjects(ctx, in, changes, summary); err != nil {
+		return err
+	}
+	if err := s.reconcileStagedProvenance(ctx, in, summary); err != nil {
+		return err
+	}
+	var fkInvalid bool
+	if err := s.store.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)").Scan(&fkInvalid); err != nil {
+		return err
+	}
+	if fkInvalid {
+		return fail(Execution, "inconsistent foreign keys after staged import")
+	}
+	if _, err := s.store.c.ExecContext(ctx, "PRAGMA foreign_keys=ON"); err != nil {
+		return err
+	}
+	if outbox != nil {
+		if _, err := s.store.c.ExecContext(ctx, "INSERT OR REPLACE INTO main.howl_outbox VALUES(?,?)", outbox.ID, string(outbox.Payload)); err != nil {
+			return err
+		}
+	}
+	deps := proof{}
+	deps.add(Source{Root: s.store.leases["main"].RootID, Relation: "workspace"})
+	s.store.tx.mark(deps)
+	s.result.recordSources(deps)
+	if err := callStepHook(ctx, beforeStep, "commit"); err != nil {
+		return err
+	}
+	return s.finish(ctx, "COMMIT")
+}
+
+func (s *session) applyStagedObjects(ctx context.Context, in *stagedInspect, changes StagedChanges, summary StagedChangeSummary) error {
+	recreateOrDrop := map[string]bool{}
+	changesetTables := map[string]bool{}
+	var toCreate []tableInfo
+
+	for _, k := range slices.Sorted(maps.Keys(in.destTables)) {
+		dt := in.destTables[k]
+		st, inStaged := in.stagedTables[k]
+		if !inStaged {
+			recreateOrDrop[k] = true
+			continue
+		}
+		if dt.SQL != st.SQL || in.droppedTables[k] {
+			recreateOrDrop[k] = true
+			toCreate = append(toCreate, st)
+			continue
+		}
+		if in.changedTables[k] {
+			changesetTables[k] = true
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(in.stagedTables)) {
+		if _, inDest := in.destTables[k]; !inDest {
+			toCreate = append(toCreate, in.stagedTables[k])
+		}
+	}
+
+	if err := s.dropRemovedDependents(ctx, in, recreateOrDrop); err != nil {
+		return err
+	}
+	for _, k := range slices.Sorted(maps.Keys(recreateOrDrop)) {
+		dt := in.destTables[k]
+		// #nosec G202 -- quote escapes the verified table name.
+		if _, err := s.store.c.ExecContext(ctx, "DROP TABLE IF EXISTS main."+quote(dt.Name)); err != nil {
+			return err
+		}
+	}
+	if len(changes.Changeset) > 0 && len(changesetTables) > 0 {
+		err := sqlconn.Access(s.store.c, func(raw sqlconn.Control) error {
+			return raw.ApplyChangesetFiltered(changes.Changeset, func(table string) bool {
+				return changesetTables[admit.Fold(table)]
+			})
+		})
+		if err != nil {
+			return &ConflictError{
+				Reason:             "changeset_conflict",
+				Objects:            summary.AllObjects(),
+				ExpectedGeneration: summary.BaseGeneration,
+				CurrentGeneration:  s.store.generations["main"],
+			}
+		}
+	}
+	for _, ti := range toCreate {
+		if err := s.execAgentDDL(ctx, ti.SQL); err != nil {
+			return err
+		}
+		if err := copyValues(ctx, in.staged, s.store.c, ti.Name, ti.Name); err != nil {
+			return err
+		}
+	}
+	if err := s.createStagedDependents(ctx, in, recreateOrDrop); err != nil {
+		return err
+	}
+	return s.reconcileSequences(ctx, in, changesetTables)
+}
+
+func (s *session) dropRemovedDependents(ctx context.Context, in *stagedInspect, recreateOrDrop map[string]bool) error {
+	for _, kind := range []string{"trigger", "view", "index"} {
+		for _, k := range slices.Sorted(maps.Keys(in.destObjs)) {
+			do := in.destObjs[k]
+			if do.Type != kind {
+				continue
+			}
+			so, inStaged := in.stagedObjs[k]
+			if inStaged && do.SQL == so.SQL && !recreateOrDrop[admit.Fold(do.TblName)] {
+				continue
+			}
+			// #nosec G202 -- kind is from closed list; quote escapes verified name.
+			if _, err := s.store.c.ExecContext(ctx, "DROP "+strings.ToUpper(kind)+" IF EXISTS main."+quote(do.Name)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *session) createStagedDependents(ctx context.Context, in *stagedInspect, recreateOrDrop map[string]bool) error {
+	for _, kind := range []string{"index", "view", "trigger"} {
+		for _, k := range slices.Sorted(maps.Keys(in.stagedObjs)) {
+			so := in.stagedObjs[k]
+			if so.Type != kind {
+				continue
+			}
+			do, inDest := in.destObjs[k]
+			if inDest && do.SQL == so.SQL && !recreateOrDrop[admit.Fold(so.TblName)] {
+				continue
+			}
+			if err := s.execAgentDDL(ctx, so.SQL); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *session) execAgentDDL(ctx context.Context, ddl string) error {
+	toks, _, err := sqlconn.Lex(s.store.c, ddl)
+	if err != nil {
+		return err
+	}
+	plan, err := s.store.policy.Compile(s.store.c, ddl, toks)
+	if err != nil {
+		return err
+	}
+	if !plan.DDL || plan.Intent != "" {
+		return fail(Admission, "unexpected staged DDL")
+	}
+	if err := sqlconn.Authorize(s.store.c, plan.Check); err != nil {
+		return err
+	}
+	_, step := s.store.c.ExecContext(ctx, ddl)
+	return errors.Join(step, sqlconn.Authorize(s.store.c, nil))
+}
+
+func (s *session) reconcileSequences(ctx context.Context, in *stagedInspect, changesetTables map[string]bool) error {
+	if len(in.stagedSeq) == 0 {
+		return nil
+	}
+	var seqExists bool
+	if err := s.store.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name='sqlite_sequence')").Scan(&seqExists); err != nil {
+		return err
+	}
+	if !seqExists {
+		return nil
+	}
+	for _, k := range slices.Sorted(maps.Keys(changesetTables)) {
+		st := in.stagedTables[k]
+		stagedVal, ok := in.stagedSeq[st.Name]
+		if !ok {
+			continue
+		}
+		target := stagedVal
+		if destVal, hasDest := in.destSeq[st.Name]; hasDest && destVal > target {
+			target = destVal
+		}
+		if _, err := s.store.c.ExecContext(ctx, "DELETE FROM main.sqlite_sequence WHERE name=?", st.Name); err != nil {
+			return err
+		}
+		if _, err := s.store.c.ExecContext(ctx, "INSERT INTO main.sqlite_sequence VALUES(?,?)", st.Name, target); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *session) reconcileStagedProvenance(ctx context.Context, in *stagedInspect, summary StagedChangeSummary) error {
+	if _, err := s.store.c.ExecContext(ctx, "DELETE FROM main.howl_objects WHERE name NOT IN (SELECT name FROM main.sqlite_schema)"); err != nil {
+		return err
+	}
+	deps := proof{}
+	deps.add(Source{Root: s.store.leases["main"].RootID, Relation: "workspace"})
+	evidenceJSON, err := json.Marshal(deps.ordered())
+	if err != nil {
+		return err
+	}
+	nextGen := s.store.generations["main"] + 1
+	affected := map[string]bool{}
+	for _, name := range summary.Created {
+		affected[admit.Fold(name)] = true
+	}
+	for _, name := range summary.Changed {
+		affected[admit.Fold(name)] = true
+	}
+	for _, k := range slices.Sorted(maps.Keys(in.stagedObjs)) {
+		so := in.stagedObjs[k]
+		if !affected[admit.Fold(so.Name)] {
+			continue
+		}
+		if _, err := s.store.c.ExecContext(ctx, "INSERT OR REPLACE INTO main.howl_objects VALUES(?,?,?,?)", so.Name, so.Type, nextGen, string(evidenceJSON)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ReadOverlayOutbox returns pending file-overlay outbox entries persisted in
+// main.howl_outbox.
+func ReadOverlayOutbox(ctx context.Context, in Invocation) ([]OverlayOutboxEntry, error) {
+	var out []OverlayOutboxEntry
+	_, err := runTransfer(ctx, in, func(ctx context.Context, s *session) error {
+		rows, err := s.store.c.QueryContext(ctx, "SELECT id, payload FROM main.howl_outbox WHERE id LIKE 'overlay:%' ORDER BY rowid")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var e OverlayOutboxEntry
+			var payload string
+			if err := rows.Scan(&e.ID, &payload); err != nil {
+				return err
+			}
+			e.Payload = []byte(payload)
+			out = append(out, e)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// DeleteOverlayOutbox removes a settled file-overlay outbox entry from
+// main.howl_outbox.
+func DeleteOverlayOutbox(ctx context.Context, in Invocation, id string) error {
+	if !strings.HasPrefix(id, OverlayOutboxPrefix) {
+		return fail(Admission, "invalid overlay outbox identity")
+	}
+	_, err := runTransfer(ctx, in, func(ctx context.Context, s *session) error {
+		if err := s.store.acquireWriter(ctx); err != nil {
+			return err
+		}
+		defer s.store.releaseWriter()
+		return s.store.in.Broker.Guard(ctx, []string{s.store.leases["main"].RootID}, func() error {
+			_, err := s.store.c.ExecContext(ctx, "DELETE FROM main.howl_outbox WHERE id=?", id)
+			return err
+		})
+	})
+	return err
+}

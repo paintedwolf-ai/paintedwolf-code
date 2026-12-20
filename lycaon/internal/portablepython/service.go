@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
@@ -31,6 +32,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonnative"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 )
 
@@ -452,8 +454,10 @@ type AdmissionOptions struct {
 
 // ToolRequest configures one invocation of Service.ExecuteTool.
 type ToolRequest struct {
-	Databases     func(context.Context, string) (Databases, error)
-	WorkspaceHelp func(context.Context, string, string) (string, error)
+	Databases          func(context.Context, string) (Databases, error)
+	WorkspaceHelp      func(context.Context, string, string) (string, error)
+	SettlementStore    *SettlementReceiptStore
+	SettlementStepHook func(context.Context, string) error
 	// RawArgs, when non-nil, is validated via pythoncatalog.ValidateDirectToolArgs
 	// and populates Mode, Code, Script, Module, CWD, and Args.
 	RawArgs map[string]any
@@ -636,6 +640,37 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 
 	// Build per-invocation WorkspaceAdapter (PY03 OverlayAdapter).
 	store, rootSpecs := buildDocumentStore(req)
+	if req.SettlementStore != nil && execID != "" {
+		if prior, ok, err := req.SettlementStore.Load(execID); err == nil && ok {
+			if prior.OverlayPending && store != nil {
+				var dbBroker shell.Broker
+				var dbOperand string
+				var dbBudget relation.Budget
+				if req.Databases != nil {
+					if access, accErr := req.Databases(ctx, execID); accErr == nil {
+						dbBroker = access.Broker
+						dbOperand = access.Roots[prior.OutboxRoot]
+						dbBudget = access.Budget
+					}
+				}
+				if updated, _ := RetryPendingOverlay(ctx, req.SettlementStore, execID, store, dbBroker, dbOperand, dbBudget); updated != nil {
+					prior = updated
+				}
+			}
+			clean := prior.Decision == DatabasePublished && !prior.OverlayPending
+			exitCode := 0
+			if !clean {
+				exitCode = 1
+			}
+			return &ToolResponse{
+				ExecutionID:     execID,
+				ExitCode:        exitCode,
+				CleanCompletion: clean,
+				Settlement:      prior.FileReport,
+				Databases:       prior.ToDatabaseSettlement(),
+			}, nil
+		}
+	}
 	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
 		ExecutionID: execID,
 		Store:       store,
@@ -723,8 +758,18 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		HTTPBridgePath: GuestHTTPBridgePath,
 	}
 	var workspace *workspaceDevice
+	var fileOnly *fileOnlySettlement
 	if req.Databases != nil && s.WorkspaceAvailable() && workspaceImportFree(execCtx, inv) {
 		if access, err := req.Databases(execCtx, execID); err == nil {
+			if access.OperationID == "" {
+				access.OperationID = execID
+			}
+			if access.SettlementStore == nil {
+				access.SettlementStore = req.SettlementStore
+			}
+			if access.StepHook == nil {
+				access.StepHook = req.SettlementStepHook
+			}
 			if session := newWorkspaceSession(execCtx, access, stopLatch, observer); session != nil {
 				workspace = &workspaceDevice{session: session}
 				inv.ExtraSysMounts[pythonruntime.WorkspaceMount] = workspace
@@ -732,6 +777,14 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 				inv.Workspace = workspaceSettlement{inv.Workspace, workspace}
 			}
 		}
+	} else if req.SettlementStore != nil {
+		fileOnly = &fileOnlySettlement{
+			OverlayAdapter: overlay,
+			execID:         execID,
+			receipts:       req.SettlementStore,
+			stepHook:       req.SettlementStepHook,
+		}
+		inv.Workspace = fileOnly
 	}
 	startedAt := s.clock.Now().UTC()
 	res, err := func() (_ *pythonruntime.ExecutionResult, runErr error) {
@@ -772,6 +825,8 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if workspace != nil {
 		resp.Workspace = workspace.session.usage
 		resp.Databases = workspace.databases
+	} else if fileOnly != nil && fileOnly.decision != nil {
+		resp.Databases = fileOnly.decision.ToDatabaseSettlement()
 	}
 	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 	return resp, nil

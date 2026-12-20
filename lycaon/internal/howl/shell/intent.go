@@ -116,7 +116,7 @@ func (s *workspaceStore) deliverIntents(ctx context.Context) error {
 	}
 	for {
 		var id, payload string
-		err := s.c.QueryRowContext(ctx, "SELECT id,payload FROM main.howl_outbox ORDER BY rowid LIMIT 1").Scan(&id, &payload)
+		err := s.c.QueryRowContext(ctx, "SELECT id,payload FROM main.howl_outbox WHERE id NOT LIKE 'overlay:%' ORDER BY rowid LIMIT 1").Scan(&id, &payload)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

@@ -249,30 +249,6 @@ func (s *workspaceSession) staged(public string) (guestBroker, error) {
 	return b, nil
 }
 
-// settleStages discards every staged image. Until publication exists, a
-// staged change is reported as not published, never as an empty change.
-func (s *workspaceSession) settleStages(clean bool) (*DatabaseSettlement, error) {
-	var changed int
-	var errs []error
-	for operand, st := range s.stages {
-		changes, err := st.Changes()
-		if err != nil || !changes.Empty() {
-			changed++
-		}
-		errs = append(errs, st.Close())
-		delete(s.stages, operand)
-	}
-	if changed == 0 {
-		return nil, errors.Join(errs...)
-	}
-	outcome := &DatabaseSettlement{Outcome: DatabaseDiscarded, Roots: changed}
-	if clean {
-		outcome.Outcome = DatabaseUnpublished
-		errs = append(errs, ErrDatabaseUnpublished)
-	}
-	return outcome, errors.Join(errs...)
-}
-
 // WorkspaceAvailable reports importer support. The caller separately verifies
 // that the visible roots are eligible and no project import takes precedence.
 func (s *Service) WorkspaceAvailable() bool {

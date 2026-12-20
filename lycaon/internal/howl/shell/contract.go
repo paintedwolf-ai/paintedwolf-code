@@ -72,26 +72,34 @@ type Stager interface {
 type Staging interface {
 	Lease(context.Context) (*Lease, error)
 	Changes() (StagedChanges, error)
+	Path() string
 	Close() error
 }
 
 // StagedClose is one staged connection's contribution. Opened and Closed
 // digest the agent-writable schema when the connection opened and closed.
 type StagedClose struct {
-	Changeset      []byte
-	Opened, Closed [32]byte
+	Changeset       []byte
+	Opened, Closed  [32]byte
+	DroppedTables   []string
+	SequenceChanged bool
 }
 
 // StagedChanges is everything an invocation staged. Generation is the base
 // generation read with the copy, or -1 when the root had no image yet.
 type StagedChanges struct {
-	Changeset     []byte
-	SchemaChanged bool
-	Generation    int64
+	Changeset       []byte
+	BaseSchema      [32]byte
+	SchemaChanged   bool
+	SequenceChanged bool
+	DroppedTables   []string
+	Generation      int64
 }
 
 // Empty reports whether nothing would change on publication.
-func (c StagedChanges) Empty() bool { return len(c.Changeset) == 0 && !c.SchemaChanged }
+func (c StagedChanges) Empty() bool {
+	return len(c.Changeset) == 0 && !c.SchemaChanged && !c.SequenceChanged && len(c.DroppedTables) == 0
+}
 
 // ErrReadOnlyRoot is the refusal to stage a root the view may only read.
 var ErrReadOnlyRoot = classify(ReadOnly, errors.New("read-only database root"))

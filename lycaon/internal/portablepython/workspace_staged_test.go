@@ -135,8 +135,8 @@ print("ok")
 `
 
 // A writable program reads its own writes across commit, rollback and
-// connections, and settlement reports them as staged and not published:
-// the committed image is unchanged and no staged image remains.
+// connections, and settlement publishes them into the committed root,
+// advancing the committed image and leaving no staged image behind.
 func TestWritableProgramStagesAndDoesNotPublish(t *testing.T) {
 	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v); INSERT INTO notes VALUES(1,'a'),(2,'b')")
 	before := imageDigest(t, s.committed)
@@ -144,11 +144,11 @@ func TestWritableProgramStagesAndDoesNotPublish(t *testing.T) {
 	if resp.ExitCode != 0 || resp.Stdout != "ok\n" {
 		t.Fatalf("exit=%d out=%q err=%q stop=%+v", resp.ExitCode, resp.Stdout, resp.Stderr, resp.Stop)
 	}
-	if resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseUnpublished || resp.Databases.Roots != 1 {
-		t.Fatalf("staged writes read as published: clean=%t databases=%+v", resp.CleanCompletion, resp.Databases)
+	if !resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePublished || resp.Databases.Roots != 1 {
+		t.Fatalf("staged writes did not publish: clean=%t databases=%+v diagnostics=%v", resp.CleanCompletion, resp.Databases, resp.RuntimeDiagnostics)
 	}
-	if imageDigest(t, s.committed) != before {
-		t.Fatal("staging changed the committed image")
+	if imageDigest(t, s.committed) == before {
+		t.Fatal("publication did not advance the committed image")
 	}
 	if left, err := os.ReadDir(filepath.Join(s.private, "staged")); err != nil || len(left) != 0 {
 		t.Fatalf("staged images remain: %v %v", left, err)
