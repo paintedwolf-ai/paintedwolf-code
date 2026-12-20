@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -108,6 +108,8 @@ webE2e("A12: single registered python call stays visible with one row across qui
   // Quiet view (Page 1) opens the session first.
   const project = await bootstrapChatSession(page, request, { debug: { verboseMode: false } });
   const sessionId = await settledChatSessionId(page);
+  const landedPath = path.join(project.roots[0]!.path, "a12_live_check.txt");
+  rmSync(landedPath, { force: true });
 
   // Verbose view (Page 2) opens the exact same session in a separate browser context before execution starts.
   const verboseCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -179,7 +181,6 @@ webE2e("A12: single registered python call stays visible with one row across qui
     await waitForSessionReady(request, sessionId);
 
     // Verify the landed file edit both on disk and in the settled UI.
-    const landedPath = path.join(project.roots[0]!.path, "a12_live_check.txt");
     expect(readFileSync(landedPath, "utf8")).toBe(expectedBody);
 
     // 3. Settled state in quiet view: same title, one row, done, landed file edit reported.
@@ -220,6 +221,7 @@ webE2e("A12: single registered python call stays visible with one row across qui
       await freshCtx.close();
     }
   } finally {
+    rmSync(landedPath, { force: true });
     await gate.close();
     await apiJson(request, "POST", "/harness/llm/auto", { enabled: true }).catch(() => undefined);
     await verboseCtx.close();
