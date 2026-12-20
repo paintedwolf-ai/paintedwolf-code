@@ -21,8 +21,8 @@ type StagedFileMutation struct {
 	Mode               fs.FileMode                    `json:"mode,omitempty"`
 	IsDir              bool                           `json:"is_dir,omitempty"`
 	ParentOperationID  string                         `json:"parent_operation_id,omitempty"`
-	WriteOriginFrame   string                         `json:"write_origin_frame,omitempty"`
-	FlushCloseFrame    string                         `json:"flush_close_frame,omitempty"`
+	WriteOriginFrame   *pythonruntime.DeclaredFrame   `json:"write_origin_frame,omitempty"`
+	FlushCloseFrame    *pythonruntime.DeclaredFrame   `json:"flush_close_frame,omitempty"`
 }
 
 // SnapshotMutations returns the surviving net overlay mutations with their
