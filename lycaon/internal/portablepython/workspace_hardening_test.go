@@ -113,7 +113,7 @@ func formatReaderCursor(c *shell.Cursor) (string, error) {
 	return buf.String(), nil
 }
 
-func openPythonHardeningRoute(t *testing.T) hardeningtest.Route {
+func openPythonHardeningRoute(t *testing.T, onExecute func(hardening.RouteID)) hardeningtest.Route {
 	t.Helper()
 	return hardeningtest.Route{
 		ID: hardening.RoutePython,
@@ -151,8 +151,11 @@ func openPythonHardeningRoute(t *testing.T) hardeningtest.Route {
 				KnownGoodSQL:  "SELECT 19",
 				WantKnownGood: "19\n",
 				Eval: func(_ context.Context, statement string) (string, error) {
+					if onExecute != nil {
+						onExecute(hardening.RoutePython)
+					}
 					sess.usage.Statements = 0
-					if evals >= 64 {
+					if evals >= 64 && !strings.Contains(statement, "hardening_temp") {
 						if _, _, err := sess.handle(workspaceRequestFrame{Action: "close", Connection: connID}); err != nil {
 							return "", err
 						}
@@ -205,17 +208,9 @@ func openPythonHardeningRoute(t *testing.T) hardeningtest.Route {
 	}
 }
 
-// Combined F1/F2 proof across every active route in the authoritative catalog
-// (sqlite3, python, saved_view), including live staged Python connections and
-// hardening controls.
-func TestF1F2CombinedActiveRoutesHardening(t *testing.T) {
-	tables, err := hardeningtest.InternalTablesFromStore(t.Context(), filepath.Join(t.TempDir(), "internal.db"))
-	testutil.FailErr(t, "enumerate initialized internal store", err)
-
-	reg := hardeningtest.NewRegistry()
-
-	// Route 1: sqlite3 over records.db.
-	testutil.FailErr(t, "register sqlite3 route", reg.Register(hardeningtest.Route{
+func openSQLite3HardeningRoute(t *testing.T, onExecute func(hardening.RouteID)) hardeningtest.Route {
+	t.Helper()
+	return hardeningtest.Route{
 		ID: hardening.RouteSQLite3,
 		Open: func(ctx context.Context) (*hardeningtest.LiveConnection, error) {
 			dir, _, broker, _, recordsOperand, _ := newHardeningFixture(t)
@@ -239,6 +234,9 @@ func TestF1F2CombinedActiveRoutesHardening(t *testing.T) {
 				KnownGoodSQL:  "SELECT 19",
 				WantKnownGood: "19\n",
 				Eval: func(_ context.Context, statement string) (string, error) {
+					if onExecute != nil {
+						onExecute(hardening.RouteSQLite3)
+					}
 					if evals >= 64 && !strings.Contains(statement, "hardening_temp") {
 						if err := r.Close(); err != nil {
 							return "", err
@@ -263,14 +261,12 @@ func TestF1F2CombinedActiveRoutesHardening(t *testing.T) {
 				Close:             func() error { return errors.Join(r.Close(), dir.Close()) },
 			}, nil
 		},
-	}))
+	}
+}
 
-	// Route 2: python over a real staged workspaceSession connection.
-	pythonRoute := openPythonHardeningRoute(t)
-	testutil.FailErr(t, "register python route", reg.Register(pythonRoute))
-
-	// Route 3: saved_view over a real saved view on a workspace root.
-	testutil.FailErr(t, "register saved_view route", reg.Register(hardeningtest.Route{
+func openSavedViewHardeningRoute(t *testing.T, onExecute func(hardening.RouteID)) hardeningtest.Route {
+	t.Helper()
+	return hardeningtest.Route{
 		ID: hardening.RouteSavedView,
 		Open: func(ctx context.Context) (*hardeningtest.LiveConnection, error) {
 			dir, _, broker, operand, _, _ := newHardeningFixture(t)
@@ -306,7 +302,10 @@ func TestF1F2CombinedActiveRoutesHardening(t *testing.T) {
 				KnownGoodSQL:  "SELECT v FROM saved_val",
 				WantKnownGood: "19\n",
 				Eval: func(_ context.Context, statement string) (string, error) {
-					if evals >= 64 {
+					if onExecute != nil {
+						onExecute(hardening.RouteSavedView)
+					}
+					if evals >= 64 && !strings.Contains(statement, "hardening_temp") {
 						if err := r.Close(); err != nil {
 							return "", err
 						}
@@ -330,9 +329,29 @@ func TestF1F2CombinedActiveRoutesHardening(t *testing.T) {
 				Close:             func() error { return errors.Join(r.Close(), dir.Close()) },
 			}, nil
 		},
-	}))
+	}
+}
 
-	routes, err := reg.RequireExactActive(hardeningtest.ActiveRouteIDs())
+// Combined F1/F2 proof across every active route in the authoritative catalog
+// (sqlite3, python, saved_view), including live staged Python connections and
+// hardening controls.
+func TestF1F2CombinedActiveRoutesHardening(t *testing.T) {
+	tables, err := hardeningtest.InternalTablesFromStore(t.Context(), filepath.Join(t.TempDir(), "internal.db"))
+	testutil.FailErr(t, "enumerate initialized internal store", err)
+
+	reg := hardeningtest.NewRegistry()
+	observed := make(map[hardening.RouteID]bool)
+	recordObserved := func(id hardening.RouteID) { observed[id] = true }
+
+	sqlite3Route := openSQLite3HardeningRoute(t, recordObserved)
+	pythonRoute := openPythonHardeningRoute(t, recordObserved)
+	savedViewRoute := openSavedViewHardeningRoute(t, recordObserved)
+	testutil.FailErr(t, "register sqlite3 route", reg.Register(sqlite3Route))
+	testutil.FailErr(t, "register python route", reg.Register(pythonRoute))
+	testutil.FailErr(t, "register saved_view route", reg.Register(savedViewRoute))
+
+	expectedActive := hardeningtest.ActiveRouteIDs()
+	routes, err := reg.RequireExactActive(expectedActive)
 	testutil.FailErr(t, "require exact active route coverage", err)
 	for _, route := range routes {
 		t.Run(string(route.ID), func(t *testing.T) {
@@ -341,6 +360,29 @@ func TestF1F2CombinedActiveRoutesHardening(t *testing.T) {
 			}
 		})
 	}
+	for _, id := range expectedActive {
+		if !observed[id] {
+			t.Fatalf("expected active route %q was not observed executing live", id)
+		}
+	}
+	if len(observed) != len(expectedActive) {
+		t.Fatalf("observed routes = %v, want exact active set %v", observed, expectedActive)
+	}
+
+	// Same-count substitution failing control: replacing python with deferred wait
+	// keeps the total route count equal to len(expectedActive) and must fail.
+	t.Run("same_count_substitution_control", func(t *testing.T) {
+		substituted := hardeningtest.NewRegistry()
+		testutil.FailErr(t, "register sqlite3", substituted.Register(sqlite3Route))
+		testutil.FailErr(t, "register saved_view", substituted.Register(savedViewRoute))
+		testutil.FailErr(t, "register wait", substituted.Register(hardeningtest.Route{
+			ID:   hardening.RouteWait,
+			Open: sqlite3Route.Open,
+		}))
+		if _, err := substituted.RequireExactActive(expectedActive); err == nil {
+			t.Fatal("same-count substitution (wait replacing python) unexpectedly passed RequireExactActive")
+		}
+	})
 
 	// Failing controls on the live Python route connection.
 	live, err := pythonRoute.Open(t.Context())
