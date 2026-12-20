@@ -185,6 +185,10 @@ func (r *SQLRegistry) AdvancePromotion(
 }
 
 func (r *SQLRegistry) RecordPromotionDraftIdentity(ctx context.Context, projectID, identity string) error {
+	trimmed := strings.TrimSpace(identity)
+	if trimmed == "" {
+		return ErrPromotionPhase
+	}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -192,7 +196,7 @@ func (r *SQLRegistry) RecordPromotionDraftIdentity(ctx context.Context, projectI
 	defer func() { _ = tx.Rollback() }()
 	q := r.queries.WithTx(tx)
 	n, err := q.RecordProjectPromotionDraftIdentity(ctx, db.RecordProjectPromotionDraftIdentityParams{
-		DraftIdentity: strings.TrimSpace(identity),
+		DraftIdentity: trimmed,
 		UpdatedAt:     timelayout.Format(time.Now().UTC()),
 		ProjectID:     projectID,
 	})
