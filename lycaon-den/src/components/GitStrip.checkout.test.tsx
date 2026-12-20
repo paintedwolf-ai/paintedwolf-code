@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import axe from "axe-core";
 import { GitStrip } from "./GitStrip.tsx";
-import { loadFailed, loaded } from "../store/load-state.ts";
+import { loadFailed, loaded, type LoadState } from "../store/load-state.ts";
 import type {
   GitBranchEntry,
   GitRepoEntry,
@@ -650,7 +650,9 @@ describe("GitStrip checkout flow", () => {
 
   it("keeps an open branch menu while the session's repository resolves and across a same-repo refresh gap", async () => {
     const [repos, setRepos] = createSignal<GitRepoEntry[]>([]);
-    const [status, setStatus] = createSignal(loaded({ ...dirty, repo_id: undefined }));
+    const [status, setStatus] = createSignal<LoadState<GitWorkspaceStatus>>(
+      loaded({ ...dirty, repo_id: "" }),
+    );
     render(() => (
       <GitStrip
         {...worktreeBase(unboundWorktree)}
@@ -677,7 +679,7 @@ describe("GitStrip checkout flow", () => {
 
     // Temporarily losing repo_id during refresh preserves the open menu while disabling the action.
     setRepos([]);
-    setStatus(loaded({ ...dirty, repo_id: undefined }));
+    setStatus(loaded({ ...dirty, repo_id: "" }));
     await waitFor(() => {
       const btn = screen.getByTestId("git-worktree-bind-open") as HTMLButtonElement;
       expect(btn.disabled).toBe(true);
@@ -701,7 +703,9 @@ describe("GitStrip checkout flow", () => {
       kind: "repo",
       repoId: "ra",
     });
-    const [status, setStatus] = createSignal(loaded({ ...dirty, repo_id: "ra" }));
+    const [status, setStatus] = createSignal<LoadState<GitWorkspaceStatus>>(
+      loaded({ ...dirty, repo_id: "ra" }),
+    );
     render(() => (
       <GitStrip
         {...worktreeBase(unboundWorktree)}
@@ -727,7 +731,7 @@ describe("GitStrip checkout flow", () => {
     expect(screen.getByTestId("git-branches")).toBeTruthy();
     setScopePin(undefined);
     setRepos([]);
-    setStatus(loaded({ ...dirty, repo_id: undefined }));
+    setStatus(loaded({ ...dirty, repo_id: "" }));
     await waitFor(() => {
       const btn = screen.getByTestId("git-worktree-bind-open") as HTMLButtonElement;
       expect(btn.disabled).toBe(true);

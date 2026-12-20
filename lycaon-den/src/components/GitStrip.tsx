@@ -754,7 +754,7 @@ export function GitStrip(props: Props) {
             files={files()}
             projectId={props.projectId}
             sessionId={props.sessionId}
-            repoId={worktreeRepoId()}
+            repoId={worktreeRepoId() ?? ""}
             worktreeId={status()?.worktree_id}
             rootRefs={props.rootRefs}
           />
