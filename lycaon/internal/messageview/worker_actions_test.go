@@ -130,9 +130,13 @@ func TestTranscriptMessagesPassesOwningCallOriginNotToolOrigin(t *testing.T) {
 }
 
 func TestTranscriptProjectionEnrichesImmutableDispatchCardFromAppendOnlyCompletion(t *testing.T) {
-	env := `<worker_result worker="fixer" job_id="job-1" child_session_id="child-1" agent_type="implementer" state="complete">
-<summary>Finished the round cleanly</summary>
-</worker_result>`
+	rawEnv, _ := xml.MarshalIndent(workercompletionxml.Doc{
+		Worker:    "fixer",
+		AgentType: "implementer",
+		State:     string(api.WorkerSummaryStatusComplete),
+		Summary:   "Finished the round cleanly",
+	}, "", "  ")
+	env := strings.ReplaceAll(string(rawEnv), "&#xA;", "\n")
 	asst := api.Message{
 		ID:     "asst-1",
 		Role:   api.MessageRoleAssistant,
