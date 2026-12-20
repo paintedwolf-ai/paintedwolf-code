@@ -63,6 +63,9 @@ type Standing struct {
 	// skill this turn; a turn asks once.
 	ToolEvent string `json:"tool_event,omitempty"`
 	Tools     []Load `json:"tools"`
+	// Offered records the exact offered tool order the provider last cached so
+	// restore preserves relative order across surface transitions and restarts.
+	Offered []string `json:"offered,omitempty"`
 	// HistoryEpoch identifies the compaction view the turn's history read.
 	HistoryEpoch string `json:"history_epoch,omitempty"`
 }
@@ -476,7 +479,7 @@ func (s *sessionLoads) standingRecord() Standing {
 		tools = append(tools, load)
 	}
 	sortByOffer(tools, s.offered)
-	return Standing{FullCatalog: s.fullCatalog, Tools: tools, HistoryEpoch: s.epoch, Skill: clonePreload(s.preload), Pointer: clonePointer(s.pointer), ToolEvent: s.toolEvent}
+	return Standing{FullCatalog: s.fullCatalog, Tools: tools, Offered: slices.Clone(s.offered), HistoryEpoch: s.epoch, Skill: clonePreload(s.preload), Pointer: clonePointer(s.pointer), ToolEvent: s.toolEvent}
 }
 
 func sortedKeys[V any](set map[string]V) []string {
@@ -525,11 +528,25 @@ func (l *Ledger) Restore(sessionID string, recorded Standing, history []api.Mess
 			}
 		}
 	}
+	restoreOrderPending := true
+	if len(recorded.Offered) > 0 {
+		offered = make([]string, 0, len(recorded.Offered))
+		seen := make(map[string]bool, len(recorded.Offered))
+		for _, name := range recorded.Offered {
+			name = strings.TrimSpace(name)
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			offered = append(offered, name)
+		}
+		restoreOrderPending = false
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := l.session(sessionID)
 	s.restored = true
-	s.restoreOrderPending = true
+	s.restoreOrderPending = restoreOrderPending
 	s.surfaceKnown = false
 	s.immediate = map[string]bool{}
 	s.loadable = map[string]bool{}
