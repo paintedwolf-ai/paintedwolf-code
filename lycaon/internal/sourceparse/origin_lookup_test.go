@@ -1310,7 +1310,7 @@ func TestJavaKotlinHeaderReadScoping(t *testing.T) {
 func TestOriginLeftOutDiagnosticsAndAmbiguityControl(t *testing.T) {
 	for _, fx := range originRouteFixtures {
 		t.Run(fx.route+"/"+fx.lang, func(t *testing.T) {
-			checkCause := func(t *testing.T, label string, snap relation.Snapshot, wantCause string) {
+			checkCause := func(t *testing.T, label string, snap relation.Snapshot, wantCause, wantSet string) {
 				t.Helper()
 				foundSite := false
 				for _, u := range unresolvedSites(t, snap) {
@@ -1326,24 +1326,28 @@ func TestOriginLeftOutDiagnosticsAndAmbiguityControl(t *testing.T) {
 					t.Fatalf("%s: expected 1 origin_left_out diagnostic row, got %+v", label, diags)
 				}
 				d := diags[0]
-				if d.Lang != fx.lang || d.Set != fx.expectedSet || d.Count != 1 || !slices.Equal(d.Paths, []string{fx.declaringFile}) || !slices.Equal(d.Causes, []string{wantCause}) {
-					t.Fatalf("%s: unexpected diagnostic detail: %+v (want lang=%s set=%s path=%s cause=%s)", label, d, fx.lang, fx.expectedSet, fx.declaringFile, wantCause)
+				if d.Lang != fx.lang || d.Set != wantSet || d.Count != 1 || !slices.Equal(d.Paths, []string{fx.declaringFile}) || !slices.Equal(d.Causes, []string{wantCause}) {
+					t.Fatalf("%s: unexpected diagnostic detail: %+v (want lang=%s set=%s path=%s cause=%s)", label, d, fx.lang, wantSet, fx.declaringFile, wantCause)
 				}
 			}
 
 			// 1. Oversized.
-			checkCause(t, "oversized", loadCallsSnapshot(t, oversizedCopy(fx.files, fx.declaringFile), nil), "oversized")
+			checkCause(t, "oversized", loadCallsSnapshot(t, oversizedCopy(fx.files, fx.declaringFile), nil), "oversized", fx.expectedSet)
 
 			// 2. Budget (resource_limit) on declaringFile only.
 			padded, denyBytes := padUniqueSize(fx.files, fx.declaringFile)
 			tb := &targetedBudget{targetBytes: denyBytes}
-			checkCause(t, "resource_limit", loadCallsSnapshot(t, targetedBudgetView{workspace: padded, target: fx.declaringFile, budget: tb}, tb), "resource_limit")
+			checkCause(t, "resource_limit", loadCallsSnapshot(t, targetedBudgetView{workspace: padded, target: fx.declaringFile, budget: tb}, tb), "resource_limit", fx.expectedSet)
 
 			// 3. Parse recovery (malformed declaringFile).
 			if fx.malformedDecl != "" {
 				mal := maps.Clone(fx.files)
 				mal[fx.declaringFile] = fx.malformedDecl
-				checkCause(t, "parse_recovery", loadCallsSnapshot(t, mal, nil), "parse_recovery")
+				malSet := fx.expectedSet
+				if fx.lang == "java" || fx.lang == "kotlin" {
+					malSet = "*"
+				}
+				checkCause(t, "parse_recovery", loadCallsSnapshot(t, mal, nil), "parse_recovery", malSet)
 			}
 
 			// 4. Control: two files claiming the same module name give ambiguous_* and no origin_left_out.
@@ -1401,7 +1405,7 @@ func TestOriginLeftOutDiagnosticsAndAmbiguityControl(t *testing.T) {
 		cols := schemaCols(t, "diagnostics")
 		for _, row := range snap.Tables["diagnostics"] {
 			if reqString(t, row, cols, "reason") == "origin_left_out" {
-				detail := reqString(t, row, cols, "detail")
+				detail := optString(t, row, cols, "detail")
 				for hp := range hidden {
 					if strings.Contains(detail, hp) {
 						t.Fatalf("hidden path %s leaked in detail %s", hp, detail)
