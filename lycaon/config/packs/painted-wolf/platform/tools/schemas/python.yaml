@@ -1,6 +1,6 @@
 tags: [process]
 description: >-
-  Bundled Python: scripts, data, PDFs. Fixed packages, no subprocesses, private temp folder, os.environ.
+  Bundled Python: scripts, data, PDFs. Fixed packages, no subprocesses; private temp, paths in os.environ.
 description_effects:
   python_resolves_secrets: In os.environ, secret references resolve in requests calls.
 schema:
