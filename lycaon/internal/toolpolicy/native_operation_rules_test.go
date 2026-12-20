@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
@@ -74,8 +75,28 @@ rules:
 
 	catalog, err := toolcontract.ReadOnlyLanguageV1()
 	testutil.FailErr(t, "load language catalog", err)
+	readOnly, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	testutil.FailErr(t, "build read-only effect", err)
 	mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
 	testutil.FailErr(t, "build mutation effect", err)
+
+	assertDecision := func(label string, bound toolcontract.BoundOperation, wantDenied bool) {
+		t.Helper()
+		err := nativeEval.EvaluateNativeOperation(t.Context(), sess, bound, map[string]any{"path": "out.txt"})
+		if wantDenied {
+			refusal, ok := guidance.RefusalFromError(err)
+			if !ok || refusal.Code() != "PROJECT_DENY_WRITE" {
+				t.Fatalf("mutating native op %s: got err=%v, want PROJECT_DENY_WRITE refusal", label, err)
+			}
+			if tr := toolrejection.AsToolReject(err); tr == nil || tr.Code != "PROJECT_DENY_WRITE" {
+				t.Fatalf("mutating native op %s: missing ToolReject cause: %v", label, err)
+			}
+			return
+		}
+		if err != nil {
+			t.Fatalf("non-mutating native op %s: unexpected err=%v", label, err)
+		}
+	}
 
 	deniedCount := 0
 	allowedCount := 0
@@ -83,28 +104,31 @@ rules:
 		def, err := toolcontract.CatalogCommandOperation(spec, catalog.Language.Limits)
 		testutil.FailErr(t, "compile catalog command "+spec.Name, err)
 		for _, eff := range spec.Effects {
-			if _, reqErr := eff.CommandEffects(nil); reqErr != nil {
+			baseMutates := slices.ContainsFunc(eff.Requires, func(req string) bool {
+				return req == "write" || req == "managed-jar-write" || req == "session-owned-process-control"
+			})
+			if slices.Contains(eff.Requires, "bound-child-effect-set") {
+				boundRead, err := toolcontract.BindOperation(def, inv, spec.Name, eff.Mode, &readOnly)
+				testutil.FailErr(t, "bind composed read "+spec.Name+"/"+eff.Mode, err)
+				assertDecision(spec.Name+"/"+eff.Mode+"[child=read_only]", boundRead, baseMutates)
+				if baseMutates {
+					deniedCount++
+				} else {
+					allowedCount++
+				}
+				boundMut, err := toolcontract.BindOperation(def, inv, spec.Name, eff.Mode, &mutation)
+				testutil.FailErr(t, "bind composed mutation "+spec.Name+"/"+eff.Mode, err)
+				assertDecision(spec.Name+"/"+eff.Mode+"[child=mutation]", boundMut, true)
+				deniedCount++
 				continue
 			}
 			bound, err := toolcontract.BindOperation(def, inv, spec.Name, eff.Mode, nil)
-			if err != nil {
-				continue
-			}
-			err = nativeEval.EvaluateNativeOperation(t.Context(), sess, bound, map[string]any{"path": "out.txt"})
-			if bound.Effects().Allows(mutation) {
+			testutil.FailErr(t, "bind "+spec.Name+"/"+eff.Mode, err)
+			assertDecision(spec.Name+"/"+eff.Mode, bound, baseMutates)
+			if baseMutates {
 				deniedCount++
-				refusal, ok := guidance.RefusalFromError(err)
-				if !ok || refusal.Code() != "PROJECT_DENY_WRITE" {
-					t.Fatalf("mutating native op %s/%s: got err=%v, want PROJECT_DENY_WRITE refusal", spec.Name, eff.Mode, err)
-				}
-				if tr := toolrejection.AsToolReject(err); tr == nil || tr.Code != "PROJECT_DENY_WRITE" {
-					t.Fatalf("mutating native op %s/%s: missing ToolReject cause: %v", spec.Name, eff.Mode, err)
-				}
 			} else {
 				allowedCount++
-				if err != nil {
-					t.Fatalf("non-mutating native op %s/%s: unexpected err=%v", spec.Name, eff.Mode, err)
-				}
 			}
 		}
 	}

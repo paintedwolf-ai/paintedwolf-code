@@ -2,6 +2,7 @@ package conditions_test
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
@@ -55,6 +56,8 @@ func TestToolIsWriteEnumeratedBoundNativeEffects(t *testing.T) {
 	catalog, err := toolcontract.ReadOnlyLanguageV1()
 	testutil.FailErr(t, "load command language catalog", err)
 
+	readOnly, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	testutil.FailErr(t, "build read-only effect", err)
 	mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
 	testutil.FailErr(t, "build mutation effect", err)
 
@@ -69,47 +72,68 @@ func TestToolIsWriteEnumeratedBoundNativeEffects(t *testing.T) {
 		CatalogDigest: toolcontract.LanguageCatalogDigest(),
 	}
 
-	// Enumerate every command and every effect mode in the language catalog.
+	assertBound := func(label string, bound toolcontract.BoundOperation, want bool) {
+		t.Helper()
+		if gotEffect := bound.Effects().Allows(mutation); gotEffect != want {
+			t.Errorf("%s: bound.Effects().Allows(CommandMutation) = %v, want %v (effects=%v)",
+				label, gotEffect, want, bound.Effects().Classes())
+		}
+		// ToolName is intentionally set to the outer model tool ("command")
+		// to prove tool_is_write uses the typed NativeOperation, not ToolName.
+		got, err := reg.Evaluate("tool_is_write", conditions.EvalContext{
+			ToolName:        "command",
+			NativeOperation: &bound,
+		})
+		testutil.FailErr(t, "evaluate tool_is_write for "+label, err)
+		if got != want {
+			t.Errorf("tool_is_write(%s, effects=%v) = %v, want %v",
+				label, bound.Effects().Classes(), got, want)
+		}
+	}
+
+	// Enumerate every command and every declared effect mode in the language catalog.
+	// Expectations are derived independently from declared mode requirements and
+	// supplied child effects so a lost mutation in binding cannot pass both sides.
 	mutatingModes := 0
 	readOnlyModes := 0
+	composedReadOnly := 0
+	composedMutating := 0
 	for _, spec := range catalog.Commands {
 		def, err := toolcontract.CatalogCommandOperation(spec, catalog.Language.Limits)
 		testutil.FailErr(t, "compile catalog command "+spec.Name, err)
 		for _, eff := range spec.Effects {
-			var child *toolcontract.CommandEffects
-			if len(eff.Requires) > 0 {
-				// Skip modes whose effects depend on a composed child effect set.
-				effects, reqErr := eff.CommandEffects(nil)
-				if reqErr != nil {
-					continue
+			baseMutates := declaredRequiresMutation(eff.Requires)
+			needsChild := slices.Contains(eff.Requires, "bound-child-effect-set")
+			if needsChild {
+				// Composed effect modes without a bound child effect set are invalid.
+				if _, err := toolcontract.BindOperation(def, inv, spec.Name, eff.Mode, nil); err == nil {
+					t.Errorf("%s/%s: expected BindOperation without child effect set to fail", spec.Name, eff.Mode)
 				}
-				_ = effects
-			}
-			bound, err := toolcontract.BindOperation(def, inv, spec.Name, eff.Mode, child)
-			if err != nil {
+				boundRead, err := toolcontract.BindOperation(def, inv, spec.Name, eff.Mode, &readOnly)
+				testutil.FailErr(t, "bind composed read-only "+spec.Name+"/"+eff.Mode, err)
+				assertBound(spec.Name+"/"+eff.Mode+"[child=read_only]", boundRead, baseMutates)
+				composedReadOnly++
+
+				boundMut, err := toolcontract.BindOperation(def, inv, spec.Name, eff.Mode, &mutation)
+				testutil.FailErr(t, "bind composed mutation "+spec.Name+"/"+eff.Mode, err)
+				assertBound(spec.Name+"/"+eff.Mode+"[child=mutation]", boundMut, true)
+				composedMutating++
 				continue
 			}
-			want := bound.Effects().Allows(mutation)
-			// ToolName is intentionally set to the outer model tool ("command")
-			// to prove tool_is_write uses the typed NativeOperation, not ToolName.
-			got, err := reg.Evaluate("tool_is_write", conditions.EvalContext{
-				ToolName:        "command",
-				NativeOperation: &bound,
-			})
-			testutil.FailErr(t, "evaluate tool_is_write for "+spec.Name+"/"+eff.Mode, err)
-			if got != want {
-				t.Errorf("tool_is_write(command=%q, mode=%q, effects=%v) = %v, want %v",
-					spec.Name, eff.Mode, bound.Effects().Classes(), got, want)
-			}
-			if want {
+
+			bound, err := toolcontract.BindOperation(def, inv, spec.Name, eff.Mode, nil)
+			testutil.FailErr(t, "bind "+spec.Name+"/"+eff.Mode, err)
+			assertBound(spec.Name+"/"+eff.Mode, bound, baseMutates)
+			if baseMutates {
 				mutatingModes++
 			} else {
 				readOnlyModes++
 			}
 		}
 	}
-	if mutatingModes == 0 || readOnlyModes == 0 {
-		t.Fatalf("insufficient bound effect coverage: mutating=%d readOnly=%d", mutatingModes, readOnlyModes)
+	if mutatingModes == 0 || readOnlyModes == 0 || composedReadOnly == 0 || composedMutating == 0 {
+		t.Fatalf("insufficient bound effect coverage: mutating=%d readOnly=%d composedReadOnly=%d composedMutating=%d",
+			mutatingModes, readOnlyModes, composedReadOnly, composedMutating)
 	}
 
 	// Redirect publication (e.g., > and >>) binds the write owner with CommandMutation.
@@ -131,4 +155,14 @@ func TestToolIsWriteEnumeratedBoundNativeEffects(t *testing.T) {
 			t.Errorf("tool_is_write for redirect %q = false, want true", op)
 		}
 	}
+}
+
+func declaredRequiresMutation(requires []string) bool {
+	for _, req := range requires {
+		switch req {
+		case "write", "managed-jar-write", "session-owned-process-control":
+			return true
+		}
+	}
+	return false
 }

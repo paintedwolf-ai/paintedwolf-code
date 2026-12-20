@@ -46,15 +46,6 @@ func TestContentMutationFactHasOneSource(t *testing.T) {
 			t.Errorf("condition tool_is_write is false for %q, which declares file_change", tool)
 		}
 	}
-
-	// Non-file-changing operations never satisfy tool_is_write.
-	for _, tool := range []string{"read", "grep", "stat", "list_dir", "command", "git_status", "git_diff", "http_request"} {
-		ok, err := reg.Evaluate("tool_is_write", conditions.EvalContext{ToolName: tool})
-		contractcheck.FailErr(t, "evaluate tool_is_write for "+tool, err)
-		if ok {
-			t.Errorf("condition tool_is_write is true for non-mutating %q", tool)
-		}
-	}
 }
 
 func TestContentAxisIsContainedInPathAxis(t *testing.T) {
