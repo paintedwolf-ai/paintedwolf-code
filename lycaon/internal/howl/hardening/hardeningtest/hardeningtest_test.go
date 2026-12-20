@@ -3,6 +3,7 @@ package hardeningtest
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/hardening"
@@ -11,8 +12,9 @@ import (
 
 func TestExactActiveRouteCoverageAndStoreEnumeration(t *testing.T) {
 	active := ActiveRouteIDs()
-	if len(active) != 2 {
-		t.Fatalf("got %d active routes (%v), want 2 (sqlite3, saved_view)", len(active), active)
+	wantActive := []hardening.RouteID{hardening.RouteSQLite3, hardening.RouteSavedView}
+	if !slices.Equal(active, wantActive) {
+		t.Fatalf("active routes = %v, want %v", active, wantActive)
 	}
 	noop := func(context.Context) (*LiveConnection, error) { return nil, nil }
 
@@ -23,7 +25,15 @@ func TestExactActiveRouteCoverageAndStoreEnumeration(t *testing.T) {
 		t.Fatal("missing active route must fail RequireExactActive")
 	}
 
-	// Registering all active routes succeeds; duplicate or unknown fails.
+	// Same-count substitution (python in place of saved_view) must also fail.
+	substituted := NewRegistry()
+	testutil.FailErr(t, "register sqlite3", substituted.Register(Route{ID: hardening.RouteSQLite3, Open: noop}))
+	testutil.FailErr(t, "register python", substituted.Register(Route{ID: hardening.RoutePython, Open: noop}))
+	if _, err := substituted.RequireExactActive(active); err == nil {
+		t.Fatal("same-count route substitution must fail RequireExactActive")
+	}
+
+	// Registering the exact active set succeeds; duplicate or unknown fails.
 	testutil.FailErr(t, "register saved_view", partial.Register(Route{ID: hardening.RouteSavedView, Open: noop}))
 	if err := partial.Register(Route{ID: hardening.RouteSavedView, Open: noop}); err == nil {
 		t.Fatal("duplicate route registration must fail")
@@ -33,14 +43,20 @@ func TestExactActiveRouteCoverageAndStoreEnumeration(t *testing.T) {
 	}
 	routes, err := partial.RequireExactActive(active)
 	testutil.FailErr(t, "require exact active routes", err)
-	if len(routes) != 2 || routes[0].ID != hardening.RouteSQLite3 || routes[1].ID != hardening.RouteSavedView {
-		t.Fatalf("unexpected active route order: %+v", routes)
+	gotIDs := make([]hardening.RouteID, len(routes))
+	for i, r := range routes {
+		gotIDs[i] = r.ID
+	}
+	if !slices.Equal(gotIDs, wantActive) {
+		t.Fatalf("resolved active routes = %v, want %v", gotIDs, wantActive)
 	}
 
 	// Enumerate the actual initialized internal store via sqlite_master.
 	tables, err := InternalTablesFromStore(t.Context(), filepath.Join(t.TempDir(), "internal.db"))
 	testutil.FailErr(t, "enumerate initialized internal store", err)
-	if len(tables) < 100 {
-		t.Fatalf("expected full initialized internal schema, got %d tables", len(tables))
+	for _, wantTable := range []string{"people", "projects", "project_roots"} {
+		if !slices.Contains(tables, wantTable) {
+			t.Fatalf("initialized internal store missing expected table %q", wantTable)
+		}
 	}
 }
