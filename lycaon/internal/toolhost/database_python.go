@@ -16,6 +16,25 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
+// hasMatchedDatabaseRoot reports whether at least one workspace root in roots
+// is bound in f. Source-graph Python help is only rendered when a workspace
+// root is bound, never against a records-only mount.
+func hasMatchedDatabaseRoot(f *workspace.Frame, roots []pythondocuments.HostRootConfig) bool {
+	if f == nil || len(roots) == 0 {
+		return false
+	}
+	for _, entry := range f.Entries() {
+		for _, root := range roots {
+			if entry.RootID() == root.ID && entry.Name != "" {
+				if _, err := f.Lookup(entry.Name); err == nil {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // Only the intersection of the Python workspace and the managed database
 // snapshot is visible. A raw broker is never copied to the guest.
 func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext, roots []pythondocuments.HostRootConfig, initiatingTool string) func(context.Context, string) (portablepython.Databases, error) {
