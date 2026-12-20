@@ -28,8 +28,8 @@ func (b *Runtime) BuildPresence(authority interface{ SetVaultUnlocks(*presence.U
 	// The audit and event sinks are built later; each change reads them then.
 	unlocks.SetObserver(presence.UnlockObserver{
 		Ended: func(unlock presence.Unlock, reason presence.EndReason, at time.Time) {
-			if b.Capabilities != nil {
-				b.Capabilities.Reveals.RecordUnlockEnd(b.ctx, unlock, reason, at)
+			if capabilities := b.Capabilities(); capabilities != nil {
+				capabilities.Reveals.RecordUnlockEnd(b.ctx, unlock, reason, at)
 			}
 		},
 		Changed: func(chatSessionID string) {

@@ -2,9 +2,11 @@ package security
 
 import (
 	"bytes"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -53,7 +55,45 @@ func TestCapabilityBootstrapRegistersScreenedDurableSecretsOnce(t *testing.T) {
 	}
 	service := authority.service
 	testutil.FailErr(t, "repeat capability bootstrap", runtime.BuildCapabilities(registry, authority))
-	if authority.calls != 1 || runtime.Capabilities != service {
+	if authority.calls != 1 || runtime.Capabilities() != service {
 		t.Fatal("repeat bootstrap replaced the live secret resolver")
+	}
+}
+
+func TestBuildCapabilitiesIsRaceFreeWithConcurrentLogScreening(t *testing.T) {
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	database := testdbfixture.Open(t, "capabilities-race.db")
+	testdbseed.InsertSession(t, database, "root-1", testdbseed.DefaultProjectID)
+	fp, err := secretmatch.NewFingerprinter(bytes.Repeat([]byte{0x42}, 32))
+	testutil.FailErr(t, "create secret fingerprinter", err)
+	runtime := New(t.Context(), database, nil, nil, nil)
+	matcher := secretmatch.New()
+	matcher.SetFingerprinter(fp)
+	runtime.InstallEvidence(t.Context(), matcher, fp)
+	t.Cleanup(runtime.ReleaseRedactors)
+
+	stop := make(chan struct{})
+	started := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		close(started)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = observability.RedactCaptureText("diagnostic line")
+			}
+		}
+	}()
+	<-started
+	registry, authority := tools.NewDefaultRegistry(), &capabilityAuthority{}
+	testutil.FailErr(t, "bootstrap secret capabilities", runtime.BuildCapabilities(registry, authority))
+	close(stop)
+	wg.Wait()
+	if runtime.Capabilities() == nil {
+		t.Fatal("expected capabilities service to be published")
 	}
 }
