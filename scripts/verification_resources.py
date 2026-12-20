@@ -334,7 +334,8 @@ class Reservation:
             reason = blocked_reason(candidate, records)
             self.entry["blocked_on"] = reason
             if reason is None:
-                self.entry.update(candidate, state="running", started_at=time.time(), blocked_on=None)
+                self.entry.update(candidate, state="running", started_at=time.time(), blocked_on=None,
+                                  admitted_workers=candidate["workers"])
             self.write()
             return reason is None
 

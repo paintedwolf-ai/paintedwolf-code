@@ -649,8 +649,7 @@ class Executor:
         result.update(exit_code=code, finished_at=time.time())
         if "started_at" in job["reservation"].entry:
             result["started_at"] = job["reservation"].entry["started_at"]
-            if "workers" in job["reservation"].entry:
-                result["workers"] = job["reservation"].entry["workers"]
+            result["workers"] = job["reservation"].entry["admitted_workers"]
         for request, index, _, _ in job["needs"]:
             self.running[request["ticket"]].discard(index)
         print(log.read_text(errors="replace"), end="", flush=True)

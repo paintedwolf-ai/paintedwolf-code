@@ -105,6 +105,7 @@ class GrantTests(unittest.TestCase):
                     self.assertTrue(busy.try_acquire())
                     self.assertTrue(held.try_acquire())
                     self.assertEqual(held.entry["workers"], 5)
+                    self.assertEqual(held.entry["admitted_workers"], 5)
                     self.assertEqual(held.entry["locks"], spec["locks"])
                     env = resources.bounded_environment({}, held.entry["workers"])
                     self.assertLessEqual(int(env["GO_TEST_P"]) * int(env["GOMAXPROCS"]), 5)
