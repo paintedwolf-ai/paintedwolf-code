@@ -10,13 +10,15 @@ FRONTEND_STEP = "./task setup-dev -- --frontend"
 # Distinct from exit 1 (unhandled Python exception) and exit 2 (CLI usage error).
 MISSING_TOOLS_EXIT_CODE = 10
 # Provisioned packages -> commands the distribution suites require on PATH.
-# Packages with an empty tuple are installed for metadata rehearsals rather than checked as commands.
+# Packages with an empty tuple are installed for metadata rehearsals rather than
+# checked as commands.
 REPOSITORY_TOOL_PACKAGES = {
     "linux": {
         "apt-utils": ("apt-ftparchive",),
         "aspell-en": (),
         "createrepo-c": ("createrepo_c",),
-        # gpgv is only Recommended by gnupg and provision uses --no-install-recommends; it comes from base apt.
+        # gpgv is only Recommended by gnupg and provision uses
+        # --no-install-recommends; it comes from base apt.
         "gnupg": ("gpg", "gpgconf"),
         "libarchive-tools": ("bsdtar",),
         "lintian": (),
@@ -31,7 +33,8 @@ REPOSITORY_TOOL_PACKAGES = {
         "minisign": ("minisign",),
     },
 }
-# Base OS commands required by distribution suites but not provisioned by apt or Homebrew (dpkg-deb from dpkg, gpgv from base apt).
+# Base OS commands required by distribution suites but not provisioned by apt or
+# Homebrew (dpkg-deb from dpkg, gpgv from base apt).
 BASE_REPOSITORY_TOOLS = {
     "linux": ("dpkg-deb", "gpgv"),
     "darwin": (),
