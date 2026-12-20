@@ -384,9 +384,14 @@ func TestOversizedFileListedNotHidden(t *testing.T) {
 
 	t.Run("decoded_expansion_above_limit_lists_oversized", func(t *testing.T) {
 		root := t.TempDir()
-		// 50 bytes of Windows-1252 0xE9 ('é') decodes to 100 UTF-8 bytes (> 64 byte limit).
-		raw := bytes.Repeat([]byte{0xE9}, 50)
-		full := filepath.Join(root, "latin.py")
+		// UTF-16LE BOM (2 bytes) + 25 × U+4E2D ('中', 50 bytes) = 52 raw bytes (<= 64),
+		// which decodes to 75 UTF-8 bytes (> 64 byte limit).
+		raw := make([]byte, 0, 52)
+		raw = append(raw, 0xFF, 0xFE)
+		for range 25 {
+			raw = append(raw, 0x2D, 0x4E)
+		}
+		full := filepath.Join(root, "utf16.py")
 		testutil.FailErr(t, "write", os.WriteFile(full, raw, 0o600))
 		tc := testfixture.Context(root)
 		tc.Identity.ProjectID = "p"
@@ -398,7 +403,8 @@ func TestOversizedFileListedNotHidden(t *testing.T) {
 		defer closeReads()
 		got, err := capture(t.Context(), full)
 		testutil.FailErr(t, "capture", err)
-		if !got.Oversized || got.Text != "" || got.Size != 100 || len(got.Header) != 16 || got.Digest != sha256Hex([]byte(strings.Repeat("é", 50))) {
+		wantText := strings.Repeat("中", 25)
+		if !got.Oversized || got.Text != "" || got.Size != int64(len(wantText)) || len(got.Header) != 16 || got.Digest != sha256Hex([]byte(wantText)) {
 			t.Fatalf("unexpected decoded oversized capture: %+v", got)
 		}
 		got.Close()
