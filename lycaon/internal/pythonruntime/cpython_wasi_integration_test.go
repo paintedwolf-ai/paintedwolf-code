@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,6 +53,7 @@ func loadRealCPythonRuntime(t *testing.T, useBootstrap bool) (*WazeroRuntime, *I
 	if imageDir == "" {
 		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set; skipping real CPython/WASI integration test")
 	}
+	t.Cleanup(debug.FreeOSMemory)
 
 	key := sharedCPythonKey{imageDir: imageDir, useBootstrap: useBootstrap}
 	sharedCPythonMu.Lock()
@@ -60,6 +62,18 @@ func loadRealCPythonRuntime(t *testing.T, useBootstrap bool) (*WazeroRuntime, *I
 		return entry.rt, entry.manifest, entry.imageDir
 	}
 
+	rt, manifest, scratchRoot := newRealCPythonRuntime(t, imageDir, useBootstrap)
+	sharedCPython[key] = &sharedCPythonEntry{
+		rt:          rt,
+		manifest:    manifest,
+		imageDir:    imageDir,
+		scratchRoot: scratchRoot,
+	}
+	return rt, manifest, imageDir
+}
+
+func newRealCPythonRuntime(t *testing.T, imageDir string, useBootstrap bool) (*WazeroRuntime, *ImageManifest, string) {
+	t.Helper()
 	manifestPath := filepath.Join(imageDir, "image-manifest.json")
 	manifest, err := LoadImageManifest(manifestPath)
 	testutil.FailErr(t, "load real image manifest", err)
@@ -88,13 +102,7 @@ func loadRealCPythonRuntime(t *testing.T, useBootstrap bool) (*WazeroRuntime, *I
 		_ = os.RemoveAll(scratchRoot)
 		testutil.FailErr(t, "create wazero runtime for real CPython/WASI", err)
 	}
-	sharedCPython[key] = &sharedCPythonEntry{
-		rt:          rt,
-		manifest:    manifest,
-		imageDir:    imageDir,
-		scratchRoot: scratchRoot,
-	}
-	return rt, manifest, imageDir
+	return rt, manifest, scratchRoot
 }
 
 func TestCPythonWASIManifestAndImportAudit(t *testing.T) {
@@ -324,7 +332,7 @@ finally:
 }
 
 func TestCPythonWASILoopCancellationAndBundledPackages(t *testing.T) {
-	rt, _, _ := loadRealCPythonRuntime(t, true)
+	rt, _, imageDir := loadRealCPythonRuntime(t, true)
 	ctx := context.Background()
 
 	t.Run("pure python infinite loop cancelled by timeout", func(t *testing.T) {
@@ -346,6 +354,7 @@ func TestCPythonWASILoopCancellationAndBundledPackages(t *testing.T) {
 	})
 
 	t.Run("bundled packages execute through WazeroRuntime", func(t *testing.T) {
+		t.Cleanup(debug.FreeOSMemory)
 		var stdout bytes.Buffer
 		ws := newMemWorkspaceAdapter(nil)
 		res, err := rt.Execute(ctx, Invocation{
@@ -394,9 +403,16 @@ print("ALL_BUNDLED_OK")
 		}
 	})
 
+	meteredRT, _, meteredScratch := newRealCPythonRuntime(t, imageDir, true)
+	t.Cleanup(func() {
+		_ = meteredRT.Close(context.Background())
+		_ = os.RemoveAll(meteredScratch)
+		debug.FreeOSMemory()
+	})
+
 	t.Run("deterministic Wasm fuel stops pure-Python loop without timeout", func(t *testing.T) {
 		ws := newMemWorkspaceAdapter(nil)
-		res, err := rt.Execute(ctx, Invocation{
+		res, err := meteredRT.Execute(ctx, Invocation{
 			ExecutionID: "cpython-fuel-py-loop",
 			Mode:        ModeCode,
 			Code:        "while True:\n    pass\n",
@@ -417,7 +433,7 @@ print("ALL_BUNDLED_OK")
 
 	t.Run("deterministic Wasm fuel stops compiled C regex backtracking without timeout", func(t *testing.T) {
 		ws := newMemWorkspaceAdapter(nil)
-		res, err := rt.Execute(ctx, Invocation{
+		res, err := meteredRT.Execute(ctx, Invocation{
 			ExecutionID: "cpython-fuel-c-regex",
 			Mode:        ModeCode,
 			Code:        "import re\nre.match(r'(a+)+b', 'a' * 28 + 'c')\n",
