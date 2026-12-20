@@ -120,7 +120,7 @@ func TestNeedsDecisionRoundTrip(t *testing.T) {
 		t.Fatal("decision stash not cleared after answer")
 	}
 
-	pending, err := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID, wire.WorkerStatusPending)
+	pending, err := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID, wire.WorkerStatusPending)
 	testutil.FailErr(t, "list pending", err)
 	resume := false
 	for _, p := range pending {

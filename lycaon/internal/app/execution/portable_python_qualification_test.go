@@ -388,8 +388,7 @@ func requireInstalledReadOnlyListing(t *testing.T, entry, out, want string) {
 	if entry == "python" {
 		var listing portablepython.ToolResponse
 		testutil.FailErr(t, "decode Python listing", json.Unmarshal([]byte(out), &listing))
-		stderr := strings.TrimPrefix(listing.Stderr, "Could not find platform dependent libraries <exec_prefix>\n")
-		if !listing.CleanCompletion || listing.ExitCode != 0 || listing.Stop != nil || stderr != "" || listing.Stdout != want {
+		if !listing.CleanCompletion || listing.ExitCode != 0 || listing.Stop != nil || listing.Stderr != "" || listing.Stdout != want {
 			t.Fatalf("read-only Python listing = %s, want clean completion with exactly %q", out, want)
 		}
 		return
@@ -433,9 +432,11 @@ func checkInstalledEvidenceIsolation(t *testing.T, ctx context.Context) {
 	}
 
 	// Execute a denied protected write in the same session.
+	denyTC := workspaceTC("sess-reopen-a", "implement", "", wsDir)
+	denyTC.Identity.ToolCallID = "call-sess-reopen-a-deny"
 	denyResp := runInstalledPython(t, ctx, rt1, map[string]any{
 		"code": `open(".git/config", "w").write("bad")`,
-	}, workspaceTC("sess-reopen-a", "implement", "", wsDir))
+	}, denyTC)
 	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != pythonruntime.StopEffectNotAllowed {
 		t.Fatalf("expected protected write refusal, got %+v", denyResp)
 	}

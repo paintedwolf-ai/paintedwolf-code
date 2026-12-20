@@ -38,7 +38,8 @@ func TestSynthesisGroundingInvariants_closeoutCitationAuditUsesCloseoutEvidenceU
 	_, _, err = sessions.Evidence.CommitEvidenceToolResult(ctx, child.ID, root, "grep", map[string]any{"path": ".", "pattern": "retention"}, grepJSON)
 	testutil.FailErr(t, "commit leg evidence", err)
 
-	queue := worker.NewSQLServices(sqlDB, 4).Queue
+	services := worker.NewSQLServices(sqlDB, 4)
+	queue := services.Queue
 	_, err = queue.Enqueue(ctx, api.WorkerTask{
 		ID: "leg-1", Prompt: "survey", Brief: "survey", ParentSessionID: parent.ID, ChildSessionID: child.ID,
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: root, AgentType: orchestration.ProfileRepoResearcher,
@@ -46,7 +47,7 @@ func TestSynthesisGroundingInvariants_closeoutCitationAuditUsesCloseoutEvidenceU
 	})
 	testutil.FailErr(t, "enqueue leg", err)
 	ledger := closeoutevidence.New(sessions.Sessions, sessions.Evidence)
-	ledger.SetWorkers(queue)
+	ledger.SetWorkers(services.Tasks)
 
 	audit := func(markdown string) guard.CloseoutGroundingVerdict {
 		t.Helper()

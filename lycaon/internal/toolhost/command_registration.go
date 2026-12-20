@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -336,8 +337,12 @@ func buildPortablePythonRequest(
 
 	http.Tool = tc
 	return portablepython.ToolRequest{
+		Databases:          pythonDatabases(ctx, boundary, tc, roots, initiatingTool, !readOnly && runnerEffects.AllowMutation),
+		WorkspaceHelp:      renderWorkspaceHelp,
+		Settlement:         portablepython.SettlementOptions{ProjectID: tc.Identity.ProjectID},
 		ManagedRequestHelp: authority.ResolvesSecrets,
 		HTTP:               http,
+		ExecutionID:        strings.TrimSpace(tc.Identity.ToolCallID),
 		CallID:             tc.Identity.ToolCallID,
 		SessionID:          tc.Identity.SessionID,
 		Actor:              tc.Identity.Agent,
@@ -352,6 +357,10 @@ func buildPortablePythonRequest(
 		Editor:             editorBridge,
 		MutationDoor:       mutationDoor,
 	}
+}
+
+func renderWorkspaceHelp(ctx context.Context, namespace, basename string) (string, error) {
+	return guidance.RenderGuidanceWithReach(ctx, toolreach.FromContext(ctx), "enrich/workspace-python", prompts.WorkspacePythonFacts(namespace, basename))
 }
 
 func buildPythonSessionPolicy(tc tools.ToolContext, readOnly bool) pythonadmission.PolicyEvaluator {

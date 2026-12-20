@@ -76,7 +76,7 @@ func requireCatalogDecision(t *testing.T, anchor string, gc *oar.GuardContext, c
 
 func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
 	ctx := context.Background()
-	q := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "catalog-stacked-parent")
+	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "catalog-stacked-parent")
 	sess := &api.Session{ID: "catalog-stacked-parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), AgentType: "coordinator", Posture: api.SessionPostureBuild}
 	job, err := q.Enqueue(ctx, api.WorkerTask{ParentSessionID: sess.ID, ProjectID: sess.ProjectID, WorkspacePath: sess.WorkspacePath, AgentType: "implementer", Prompt: "fixture", Brief: "fixture", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}})
 	testutil.FailErr(t, "enqueue base", err)
@@ -89,7 +89,7 @@ func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
 		{"scope rejected before base lookup", "absent", "path-explorer", "write", workeradmission.TaskScopeProfileReadOnlyCode},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gc := observeTaskInFlight(t, ctx, workeradmission.WorkerCycleGuardDeps{Workers: finishedBase{q, job}}, sess, map[string]any{"agent_type": tc.agent, "scope": map[string]any{"mode": tc.mode, "base_overlay_id": tc.base}})
+			gc := observeTaskInFlight(t, ctx, workeradmission.WorkerCycleGuardDeps{Workers: finishedBase{qReads, job}}, sess, map[string]any{"agent_type": tc.agent, "scope": map[string]any{"mode": tc.mode, "base_overlay_id": tc.base}})
 			requireCatalogDecision(t, oar.AnchorCoordinatorPreInvoke, gc, tc.code)
 		})
 	}
@@ -97,12 +97,12 @@ func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
 
 // finishedBase reports one queued worker as finished and awaiting promotion.
 type finishedBase struct {
-	*worker.SQLQueue
+	*worker.TaskReads
 	id string
 }
 
 func (f finishedBase) Get(id string) (*api.WorkerTask, bool) {
-	task, ok := f.SQLQueue.Get(id)
+	task, ok := f.TaskReads.Get(id)
 	if ok && task != nil && id == f.id {
 		finished := *task
 		finished.MergeStatus = api.WorkerMergeStatusPending
@@ -113,12 +113,12 @@ func (f finishedBase) Get(id string) (*api.WorkerTask, bool) {
 
 func TestCatalogReadCapacityDoesNotMeanWorkersIdle(t *testing.T) {
 	ctx := context.Background()
-	q := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "catalog-cap-parent")
+	q, qReads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, "catalog-cap-parent")
 	sess := &api.Session{ID: "catalog-cap-parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), AgentType: "coordinator", Posture: api.SessionPostureBuild}
 	_, err := q.Enqueue(ctx, api.WorkerTask{ParentSessionID: sess.ID, ProjectID: sess.ProjectID, WorkspacePath: sess.WorkspacePath, AgentType: "path-explorer", Prompt: "fixture", Brief: "fixture", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}})
 	testutil.FailErr(t, "enqueue read worker", err)
 	for _, cap := range []int{1, 2} {
-		gc := observeTaskInFlight(t, ctx, workeradmission.WorkerCycleGuardDeps{Workers: q, MaxReadWorkers: func(context.Context, string) int { return cap }}, sess, map[string]any{"agent_type": "path-explorer", "scope": map[string]any{"mode": "read"}})
+		gc := observeTaskInFlight(t, ctx, workeradmission.WorkerCycleGuardDeps{Workers: qReads, MaxReadWorkers: func(context.Context, string) int { return cap }}, sess, map[string]any{"agent_type": "path-explorer", "scope": map[string]any{"mode": "read"}})
 		if gc.Workers.WorkersIdle || gc.Workers.ActiveReadCount != 1 || gc.Workers.ActiveWriteCount != 0 {
 			t.Fatalf("roster facts: idle=%v read=%d write=%d", gc.Workers.WorkersIdle, gc.Workers.ActiveReadCount, gc.Workers.ActiveWriteCount)
 		}

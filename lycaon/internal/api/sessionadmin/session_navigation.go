@@ -132,10 +132,10 @@ func (s *Navigation) ResolveNavigationJob(
 		}
 		return out
 	}
-	if s.Workers == nil {
+	if s.Tasks == nil {
 		return unavailable("", "")
 	}
-	task, ok := s.Workers.Get(jobID)
+	task, ok := s.Tasks.Get(jobID)
 	if !ok || task == nil || task.ProjectID != p.ID {
 		return unavailable("", "")
 	}
@@ -218,7 +218,7 @@ func (s *Navigation) resolveReviewerNavigation(
 	refs []wire.NavigationReference,
 	unavailable func(workspaceKey string, reason wire.NavigationUnavailableReason) []wire.NavigationReference,
 ) []wire.NavigationReference {
-	subject, ok := s.Workers.Get(subjectID)
+	subject, ok := s.Tasks.Get(subjectID)
 	if !ok || subject == nil || subject.ProjectID != p.ID {
 		return unavailable("", "")
 	}

@@ -164,6 +164,9 @@ type ServiceConfig struct {
 	// ReceiptStore optionally persists one bounded, screened receipt row per call
 	// in the session SQLite store.
 	ReceiptStore pythonevidence.ReceiptStore
+	// SettlementReceiptDir persists durable settlement decisions across restarts.
+	// Production callers wire private host storage here; empty uses in-memory storage.
+	SettlementReceiptDir string
 	// InlineBudgetBytes caps inline stdout/stderr returned to the caller (default 65536).
 	InlineBudgetBytes int
 	// DefaultTLS supplies request-scoped trust for a test receiver.
@@ -187,6 +190,7 @@ type Service struct {
 	receiptSink     pythonevidence.ReceiptSink
 	receiptStoreMu  sync.RWMutex
 	receiptStore    pythonevidence.ReceiptStore
+	settlementStore *SettlementReceiptStore
 	inlineBudget    int
 	httpReadTimer   atomic.Pointer[outboundhttp.IdleTimerFactory]
 	defaultTLS      atomic.Pointer[outboundhttp.ClientTLS]
@@ -300,6 +304,14 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		inlineBudget = DefaultInlineBudgetBytes
 	}
 
+	defaultSettlement, err := NewSettlementReceiptStore(cfg.SettlementReceiptDir)
+	if err != nil {
+		if ownedScratch != "" {
+			_ = os.RemoveAll(ownedScratch)
+		}
+		return nil, fmt.Errorf("initialize settlement receipt store: %w", err)
+	}
+
 	svc := &Service{
 		imageDir:        absImageDir,
 		ownedScratch:    ownedScratch,
@@ -313,6 +325,7 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		streamPort:      cfg.StreamPort,
 		receiptSink:     cfg.ReceiptSink,
 		receiptStore:    cfg.ReceiptStore,
+		settlementStore: defaultSettlement,
 		inlineBudget:    inlineBudget,
 		activePreviews:  make(map[string]*pythonadmission.PreviewListener),
 	}
@@ -450,8 +463,19 @@ type AdmissionOptions struct {
 	DocumentEvidence  pythondocuments.EvidenceSink
 }
 
+// SettlementOptions configures durable settlement receipts and step hooks for
+// one ToolRequest.
+type SettlementOptions struct {
+	ProjectID string
+	Store     *SettlementReceiptStore
+	StepHook  func(context.Context, string) error
+}
+
 // ToolRequest configures one invocation of Service.ExecuteTool.
 type ToolRequest struct {
+	Databases     func(context.Context, string) (Databases, error)
+	WorkspaceHelp func(context.Context, string, string) (string, error)
+	Settlement    SettlementOptions
 	// RawArgs, when non-nil, is validated via pythoncatalog.ValidateDirectToolArgs
 	// and populates Mode, Code, Script, Module, CWD, and Args.
 	RawArgs map[string]any
@@ -499,6 +523,8 @@ type ToolRequest struct {
 
 // ToolResponse carries the complete trusted host outcome of ExecuteTool.
 type ToolResponse struct {
+	Workspace                WorkspaceUsage                           `json:"workspace"`
+	Databases                *DatabaseSettlement                      `json:"databases,omitempty"`
 	UnresolvedPlaces         []pythonruntime.ReferencePlace           `json:"-"`
 	ExecutionID              string                                   `json:"execution_id"`
 	Backend                  pythonruntime.BackendKind                `json:"backend,omitempty"`
@@ -524,6 +550,30 @@ type ToolResponse struct {
 	Preview                  *pythonadmission.PreviewListener         `json:"-"`
 	AdmissionEvidence        *pythonadmission.MemoryEvidenceStore     `json:"-"`
 	DocumentEvidence         *pythondocuments.EvidenceLog             `json:"-"`
+}
+
+func (s *Service) packageHelp(ctx context.Context, req ToolRequest, execID string) (string, error) {
+	if len(req.Args) == 0 {
+		return s.PackageHelp(), ctx.Err()
+	}
+	ordinary := pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp)
+	if len(req.Args) != 1 || !strings.EqualFold(req.Args[0], "sqlite3") || req.Databases == nil || req.WorkspaceHelp == nil || !s.WorkspaceAvailable() {
+		return ordinary, ctx.Err()
+	}
+	// A refused or revoked optional frame must not suppress ordinary
+	// sqlite3 help or expose host diagnostics. Preserve caller cancellation.
+	d, err := req.Databases(ctx, execID)
+	if err != nil || len(d.Order) == 0 || d.Validate == nil || d.Validate(ctx) != nil {
+		return ordinary, ctx.Err()
+	}
+	text, err := req.WorkspaceHelp(ctx, d.Namespace, d.Order[0])
+	if err != nil {
+		return "", err
+	}
+	if d.Validate(ctx) != nil {
+		return ordinary, ctx.Err()
+	}
+	return ordinary + "\n" + text, ctx.Err()
 }
 
 // ExecuteTool validates direct tool arguments (when RawArgs is supplied),
@@ -560,11 +610,9 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		return s.executePipModule(execID, req.Args, req.ManagedRequestHelp)
 	}
 	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "portablepython.help" {
-		var help string
-		if len(req.Args) == 0 {
-			help = s.PackageHelp()
-		} else {
-			help = pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp)
+		help, err := s.packageHelp(ctx, req, execID)
+		if err != nil {
+			return nil, err
 		}
 		return &ToolResponse{
 			ExecutionID:     execID,
@@ -610,6 +658,14 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 
 	// Build per-invocation WorkspaceAdapter (PY03 OverlayAdapter).
 	store, rootSpecs := buildDocumentStore(req)
+	receiptStore, releaseExec, prior, err := s.acquireAndReplaySettlement(ctx, req, execID, store, rootSpecs)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseExec()
+	if prior != nil {
+		return prior, nil
+	}
 	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
 		ExecutionID: execID,
 		Store:       store,
@@ -696,9 +752,19 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		},
 		HTTPBridgePath: GuestHTTPBridgePath,
 	}
+	var workspace *workspaceDevice
+	var fileOnly *fileOnlySettlement
+	workspace, fileOnly = s.attachWorkspaceSettlement(execCtx, req, execID, receiptStore, rootSpecs, overlay, stopLatch, observer, &inv)
 	startedAt := s.clock.Now().UTC()
-	res, err := func() (*pythonruntime.ExecutionResult, error) {
+	res, err := func() (_ *pythonruntime.ExecutionResult, runErr error) {
 		defer guestHTTPAdapter.CloseAll()
+		if workspace != nil {
+			defer func() {
+				if closeErr := workspace.close(ctx); closeErr != nil {
+					runErr = errors.Join(runErr, closeErr)
+				}
+			}()
+		}
 		return s.runtime.Execute(execCtx, inv)
 	}()
 	if err != nil {
@@ -725,8 +791,88 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		AdmissionEvidence:  memAdm,
 		DocumentEvidence:   memDoc,
 	}
+	if workspace != nil {
+		resp.Workspace = workspace.session.usage
+		resp.Databases = workspace.databases
+	} else if fileOnly != nil && fileOnly.decision != nil {
+		resp.Databases = fileOnly.decision.ToDatabaseSettlement()
+	}
 	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 	return resp, nil
+}
+
+func (s *Service) resolveSettlementStore(req ToolRequest) *SettlementReceiptStore {
+	if req.Settlement.Store != nil {
+		return req.Settlement.Store
+	}
+	return s.settlementStore
+}
+
+func (s *Service) acquireAndReplaySettlement(
+	ctx context.Context,
+	req ToolRequest,
+	execID string,
+	store pythondocuments.DocumentStore,
+	rootSpecs []pythondocuments.RootSpec,
+) (*SettlementReceiptStore, func(), *ToolResponse, error) {
+	receiptStore := s.resolveSettlementStore(req)
+	releaseExec, err := receiptStore.Acquire(ctx, execID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	prior, replayErr := replayOrReconcileSettlement(ctx, req, execID, receiptStore, store, rootSpecs)
+	if replayErr != nil {
+		releaseExec()
+		return nil, nil, nil, replayErr
+	}
+	return receiptStore, releaseExec, prior, nil
+}
+
+func (s *Service) attachWorkspaceSettlement(
+	execCtx context.Context,
+	req ToolRequest,
+	execID string,
+	receiptStore *SettlementReceiptStore,
+	rootSpecs []pythondocuments.RootSpec,
+	overlay *pythondocuments.OverlayAdapter,
+	stopLatch *pythonruntime.StopLatch,
+	observer *pythonadmission.AdmissionObserver,
+	inv *pythonruntime.Invocation,
+) (*workspaceDevice, *fileOnlySettlement) {
+	if req.Databases != nil && s.WorkspaceAvailable() && workspaceImportFree(execCtx, *inv) {
+		if access, err := req.Databases(execCtx, execID); err == nil {
+			if access.OperationID == "" {
+				access.OperationID = execID
+			}
+			if access.SettlementStore == nil {
+				access.SettlementStore = receiptStore
+			}
+			access.SettlementScope = buildSettlementScope(req, rootSpecs, access.Order)
+			if access.StepHook == nil {
+				access.StepHook = req.Settlement.StepHook
+			}
+			if session := newWorkspaceSession(execCtx, access, stopLatch, observer); session != nil {
+				ws := &workspaceDevice{session: session}
+				inv.ExtraSysMounts[pythonruntime.WorkspaceMount] = ws
+				inv.DatabaseNamespace = session.access.Namespace
+				inv.Workspace = workspaceSettlement{inv.Workspace, ws}
+				return ws, nil
+			}
+		}
+		return nil, nil
+	}
+	if receiptStore != nil {
+		fo := &fileOnlySettlement{
+			OverlayAdapter: overlay,
+			execID:         execID,
+			scope:          buildSettlementScope(req, rootSpecs, nil),
+			receipts:       receiptStore,
+			stepHook:       req.Settlement.StepHook,
+		}
+		inv.Workspace = fo
+		return nil, fo
+	}
+	return nil, nil
 }
 
 func (s *Service) executePreview(
