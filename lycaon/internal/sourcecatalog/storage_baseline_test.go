@@ -289,22 +289,12 @@ func TestAwaitStorageReaderWaitsForFinalPublish(t *testing.T) {
 		t.Fatalf("settledGeneration accepted unsettled status before publishFinal: %+v", probeStatus)
 	}
 
-	type waitResult struct {
-		reader *IndexReader
-		status TreeStatus
-	}
-	done := make(chan waitResult, 1)
-	go func() {
-		r, st := awaitStorageReader(t, catalog, "is01-barrier", root, &initialStatus)
-		done <- waitResult{reader: r, status: st}
-	}()
-
 	unblock()
 
-	res := testutil.Receive(t, "await settled storage reader", done)
-	testutil.FailErr(t, "close final reader", res.reader.Close())
-	if !settledGeneration(res.status, &initialStatus) {
-		t.Fatalf("expected settled complete status after barrier release, got %+v", res.status)
+	finalReader, finalStatus := awaitStorageReader(t, catalog, "is01-barrier", root, &initialStatus)
+	testutil.FailErr(t, "close final reader", finalReader.Close())
+	if !settledGeneration(finalStatus, &initialStatus) {
+		t.Fatalf("expected settled complete status after barrier release, got %+v", finalStatus)
 	}
 	if got := workcount.For("catalog_walks_completed").Count(root.ID) - beforeWalks; got < 1 {
 		t.Fatalf("expected >=1 completed catalog walk after publishFinal, got %d", got)
