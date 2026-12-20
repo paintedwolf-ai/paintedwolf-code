@@ -2,6 +2,7 @@ package command
 
 import (
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -27,6 +28,23 @@ func TestStateGrepStopsSummarizesEverySearch(t *testing.T) {
 		details["grep_stop_memory"] != true || details["grep_lines_emitted_before_stop"] != 2 || details["grep_pattern_literal"] != true ||
 		details["grep_stopped_count"] != 2 || details["grep_searched_files"] != 5 || details["grep_matched_files"] != 3 ||
 		!slices.Equal(inputs, []string{"a:4", "b:1"}) {
+		t.Fatalf("details = %+v", details)
+	}
+}
+
+func TestStateDatabaseLimitsCarriesTheProgramCount(t *testing.T) {
+	e := &programEvaluation{run: &programRun{}}
+	e.callTC.Effects.Out = &tools.ToolInvocationOut{}
+	limited := &atomic.Int64{}
+	e.run.tc.Effects.DatabaseLimitedFiles = limited
+	stateDatabaseLimits(e)
+	if e.callTC.Effects.Out.Facts.HasCode(toolrejection.DatabaseLimitedFilesCode) {
+		t.Fatal("a program that left no files out carried the feedback")
+	}
+	limited.Add(5)
+	stateDatabaseLimits(e)
+	details := e.callTC.Effects.Out.Facts.FeedbackFor(toolrejection.DatabaseLimitedFilesCode).Details
+	if details["database_limited_files"] != int64(5) || details["database_limited_prefix"] != true {
 		t.Fatalf("details = %+v", details)
 	}
 }

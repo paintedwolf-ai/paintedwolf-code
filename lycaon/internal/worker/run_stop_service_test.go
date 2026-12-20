@@ -36,7 +36,7 @@ func TestRunStopServiceCancelProjectsWorkerCard(t *testing.T) {
 	runID := uuid.NewString()
 	jobID := uuid.NewString()
 	queue := newTestQueue(t, 2, testdbseed.DefaultProjectID)
-	testdbseed.InsertWorkflowRun(t, queue.db, runID, sess.ID, testdbseed.DefaultProjectID)
+	testdbseed.InsertWorkflowRun(t, queue.store.db, runID, sess.ID, testdbseed.DefaultProjectID)
 	queue.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
 	_, err = queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 		Prompt:          "fixture",
@@ -64,7 +64,7 @@ func TestRunStopServiceCancelProjectsWorkerCard(t *testing.T) {
 		ToolResult: &api.ToolResult{Tool: "task", Content: enqueue, Dispatch: &api.WorkerDispatch{WorkerID: jobID}},
 	}))
 
-	svc := &RunStopService{Queue: queue, Holds: mgr.Workers.Cards, Cancellations: mgr.Workers.Cancellations}
+	svc := &RunStopService{Queue: queue, Tasks: queue.reads, Holds: mgr.Workers.Cards, Cancellations: mgr.Workers.Cancellations}
 	testutil.FailErr(t, "cancel workers by run", svc.CancelWorkersByRunID(ctx, runID, "workflow stopped"))
 
 	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
@@ -79,7 +79,7 @@ func TestRunStopServiceCancelProjectsWorkerCard(t *testing.T) {
 	if row.WorkerSummary == nil || row.WorkerSummary.Status != api.WorkerSummaryStatusCanceled {
 		t.Fatalf("worker_summary status = %+v want canceled", row.WorkerSummary)
 	}
-	got, ok := queue.Get(jobID)
+	got, ok := queue.reads.Get(jobID)
 	if !ok || got.Status != api.WorkerStatusCanceled || got.Result == nil {
 		t.Fatalf("queue status = %+v want canceled", got)
 	}
@@ -114,7 +114,7 @@ func TestRunStopServiceCancelSettlesRemainingTasksPastPoisonTask(t *testing.T) {
 	poisonID := uuid.NewString()
 	victimID := uuid.NewString()
 	queue := newTestQueue(t, 2, testdbseed.DefaultProjectID)
-	testdbseed.InsertWorkflowRun(t, queue.db, runID, "parent", testdbseed.DefaultProjectID)
+	testdbseed.InsertWorkflowRun(t, queue.store.db, runID, "parent", testdbseed.DefaultProjectID)
 	queue.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
 	for _, jobID := range []string{poisonID, victimID} {
 		_, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
@@ -131,13 +131,13 @@ func TestRunStopServiceCancelSettlesRemainingTasksPastPoisonTask(t *testing.T) {
 	}
 
 	sessions := &poisonRunStopSession{failJobID: poisonID}
-	svc := &RunStopService{Queue: queue, Holds: sessions, Cancellations: sessions}
+	svc := &RunStopService{Queue: queue, Tasks: queue.reads, Holds: sessions, Cancellations: sessions}
 	err := svc.CancelWorkersByRunID(ctx, runID, "workflow stopped")
 	if err == nil {
 		t.Fatal("cancel workers by run: want joined poison error, got nil")
 	}
 	for _, jobID := range []string{poisonID, victimID} {
-		got, ok := queue.Get(jobID)
+		got, ok := queue.reads.Get(jobID)
 		if !ok || got.Status != api.WorkerStatusCanceled {
 			t.Fatalf("job %s queue status = %+v want canceled despite poison task", jobID, got)
 		}
@@ -153,7 +153,7 @@ func TestRunStopServiceHoldContinuesPastPoisonTask(t *testing.T) {
 	poisonID := uuid.NewString()
 	victimID := uuid.NewString()
 	queue := newTestQueue(t, 2, testdbseed.DefaultProjectID)
-	testdbseed.InsertWorkflowRun(t, queue.db, runID, "parent", testdbseed.DefaultProjectID)
+	testdbseed.InsertWorkflowRun(t, queue.store.db, runID, "parent", testdbseed.DefaultProjectID)
 	queue.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
 	for _, jobID := range []string{poisonID, victimID} {
 		_, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
@@ -170,13 +170,13 @@ func TestRunStopServiceHoldContinuesPastPoisonTask(t *testing.T) {
 	}
 
 	sessions := &poisonRunStopSession{failJobID: poisonID}
-	svc := &RunStopService{Queue: queue, Holds: sessions, Cancellations: sessions}
+	svc := &RunStopService{Queue: queue, Tasks: queue.reads, Holds: sessions, Cancellations: sessions}
 	err := svc.HoldPendingWorkersByRunID(ctx, runID)
 	if err == nil {
 		t.Fatal("hold workers by run: want joined poison error, got nil")
 	}
 	for _, jobID := range []string{poisonID, victimID} {
-		got, ok := queue.Get(jobID)
+		got, ok := queue.reads.Get(jobID)
 		if !ok || got.Status != api.WorkerStatusHeld {
 			t.Fatalf("job %s queue status = %+v want held despite poison task", jobID, got)
 		}
@@ -196,7 +196,7 @@ func TestRunStopServiceHoldPatchesCanonicalWorkerRow(t *testing.T) {
 	runID := uuid.NewString()
 	jobID := uuid.NewString()
 	queue := newTestQueue(t, 2, testdbseed.DefaultProjectID)
-	testdbseed.InsertWorkflowRun(t, queue.db, runID, sess.ID, testdbseed.DefaultProjectID)
+	testdbseed.InsertWorkflowRun(t, queue.store.db, runID, sess.ID, testdbseed.DefaultProjectID)
 	queue.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
 	_, err = queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 		Prompt:          "fixture",
@@ -220,7 +220,7 @@ func TestRunStopServiceHoldPatchesCanonicalWorkerRow(t *testing.T) {
 		ToolResult: &api.ToolResult{Tool: "task", Content: enqueue, Dispatch: &api.WorkerDispatch{WorkerID: jobID}},
 	}))
 
-	svc := &RunStopService{Queue: queue, Holds: mgr.Workers.Cards, Cancellations: mgr.Workers.Cancellations}
+	svc := &RunStopService{Queue: queue, Tasks: queue.reads, Holds: mgr.Workers.Cards, Cancellations: mgr.Workers.Cancellations}
 	testutil.FailErr(t, "hold workers by run", svc.HoldPendingWorkersByRunID(ctx, runID))
 
 	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
@@ -231,7 +231,7 @@ func TestRunStopServiceHoldPatchesCanonicalWorkerRow(t *testing.T) {
 	if msgs[0].WorkerSummary == nil || msgs[0].WorkerSummary.Status != api.WorkerSummaryStatus("held") {
 		t.Fatalf("worker_summary status = %+v want held", msgs[0].WorkerSummary)
 	}
-	got, ok := queue.Get(jobID)
+	got, ok := queue.reads.Get(jobID)
 	if !ok || got.Status != api.WorkerStatusHeld {
 		t.Fatalf("queue status = %+v want held", got)
 	}

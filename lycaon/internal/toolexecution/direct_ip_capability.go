@@ -58,7 +58,7 @@ func DirectIPReview(tool string, args map[string]any, tc tools.ToolContext, decl
 			NativeInputs:  tc.Invocation.NativeInputs,
 			Tool:          tool,
 			Args:          args,
-			Files:         filesFromArgs(tool, args),
+			Files:         filesForAction(tool, args, nativePathTargets(tool, args, tc)),
 			ResolvedFiles: ResolvedApprovalFiles(tool, args, tc),
 			ActionID:      tc.EffectActionID(),
 		},

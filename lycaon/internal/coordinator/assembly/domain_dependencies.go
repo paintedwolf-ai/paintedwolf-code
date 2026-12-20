@@ -31,6 +31,7 @@ type promptSurfaceDeps struct {
 	SessionView             SessionView
 	WebSearchEnabled        func() bool
 	WorkspaceRoots          WorkspaceRootsLoader
+	ProjectDatabases        func(context.Context, string, string, []map[string]any) []map[string]any
 	CoordinatorProfile      func(context.Context, string) string
 	WorkflowArchive         func(context.Context, string) string
 }
@@ -90,6 +91,7 @@ func newAssemblyDomains(snapshot AssemblyDeps, cache *SessionPromptCache) (*prom
 		SessionView:             snapshot.SessionView,
 		WebSearchEnabled:        snapshot.WebSearchEnabled,
 		WorkspaceRoots:          snapshot.WorkspaceRoots,
+		ProjectDatabases:        snapshot.ProjectDatabases,
 	}
 	if workflows := snapshot.Workflows; workflows != nil {
 		surfaceDeps.CoordinatorProfile = func(ctx context.Context, sessionID string) string {

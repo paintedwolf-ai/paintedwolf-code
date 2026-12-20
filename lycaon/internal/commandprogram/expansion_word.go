@@ -187,9 +187,9 @@ func (r *expansionRun) onlyEmptyPositional(parts []commandsurface.WordNode) bool
 func checkSecretLoadError(scope ExpansionScope, span toolcontract.SourceSpan) error {
 	var err error
 	switch s := scope.(type) {
-	case *frame:
-		if s != nil && s.state != nil && s.state.vars != nil {
-			err = s.state.vars.SecretLoadError()
+	case frameScope:
+		if s.frame != nil && s.frame.state != nil && s.frame.state.vars != nil {
+			err = s.frame.state.vars.SecretLoadError()
 		}
 	case *Variables:
 		err = s.SecretLoadError()
@@ -205,7 +205,7 @@ func (r *expansionRun) parameter(ctx context.Context, part commandsurface.Parame
 		return r.operated(ctx, part, quoted)
 	}
 	if (part.Name == "@" || part.Name == "*") && !part.Length {
-		return r.emitElements(r.scope.Positional(), part.Name, quoted, part.Slice, true, part.Span)
+		return r.emitElements(r.scope.Positional(), nil, part.Name, quoted, part.Slice, true, part.Span)
 	}
 	if part.Subscript == "@" || part.Subscript == "*" {
 		if !part.Length {
@@ -213,7 +213,7 @@ func (r *expansionRun) parameter(ctx context.Context, part commandsurface.Parame
 				return err
 			}
 			elems, _ := scopeArrayElements(r.scope, part.Name)
-			return r.emitElements(elems, part.Subscript, quoted, part.Slice, false, part.Span)
+			return r.emitElements(elems, r.scope.ElementFolders(part.Name), part.Subscript, quoted, part.Slice, false, part.Span)
 		}
 		elems, _ := scopeArrayElements(r.scope, part.Name)
 		return r.emit(ctx, strconv.Itoa(len(elems)), quoted)
@@ -226,13 +226,17 @@ func (r *expansionRun) parameter(ctx context.Context, part commandsurface.Parame
 		if err := checkSecretLoadError(r.scope, part.Span); err != nil {
 			return err
 		}
-		if !set {
-			if err := r.assembly.recordUnset(part.Name, part.Span); err != nil {
+		missing := part.Name
+		if set {
+			missing = r.scope.MissingFolder(part.Name, 0)
+		}
+		if missing != "" {
+			if err := r.assembly.recordUnset(missing, part.Span); err != nil {
 				return err
 			}
 		}
 	}
-	value, err := r.resolveParameterValue(part)
+	value, err := r.resolveParameterValue(part, true)
 	if err != nil {
 		return err
 	}

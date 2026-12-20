@@ -33,8 +33,8 @@ func boardToolFixture(t *testing.T) (*toolexecution.Executor, *tools.DefaultRegi
 	rt, err := NewRuntime(RuntimeConfig{ConfigRoot: root, Catalog: extpackstest.StockCatalog(t)})
 	testutil.FailErr(t, "NewRuntime failed", err)
 	builder := &board.SnapshotBuilder{
-		Workers: workertest.NewQueue(t, 10, testdbseed.DefaultProjectID),
-		Repo:    repotest.NewProvider(t),
+		Tasks: workertest.NewTasks(t, 10, testdbseed.DefaultProjectID),
+		Repo:  repotest.NewProvider(t),
 	}
 	if err := board.RegisterBoardTools(rt.Registry, board.ToolDeps{
 		Builder: builder,
