@@ -199,7 +199,7 @@ func TestRecordCompletenessRealCutDeliveryAndPerRuleComposition(t *testing.T) {
 			sql: "CREATE VIEW v_msg AS SELECT role, count(*) AS n FROM messages GROUP BY role; SELECT role, n FROM v_msg",
 			setup: func() *recordrelations.Readers {
 				return &recordrelations.Readers{Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
-					return []recordrelations.MessagesRow{{ID: "m1", Role: "user", Content: "hi"}}, []recordrelations.Incomplete{{Reason: recordrelations.ReasonUnrecordedHistory, Subject: "session", Count: 1}}, nil
+					return []recordrelations.MessagesRow{{MessageId: "m1", Role: "user", Body: "hi"}}, []recordrelations.Incomplete{{Reason: recordrelations.ReasonUnrecordedHistory, Subject: "session", Count: 1}}, nil
 				}}
 			},
 		},
@@ -208,16 +208,16 @@ func TestRecordCompletenessRealCutDeliveryAndPerRuleComposition(t *testing.T) {
 			sql: "CREATE VIEW v_obs AS SELECT tool, count(*) AS n FROM observations GROUP BY tool; SELECT tool, n FROM v_obs",
 			setup: func() *recordrelations.Readers {
 				return &recordrelations.Readers{Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, []recordrelations.Incomplete, error) {
-					return []recordrelations.ObservationsRow{{HandleID: "h1", Tool: "command"}}, []recordrelations.Incomplete{{Reason: recordrelations.ReasonSettling, Subject: "ledger", Count: 1}}, nil
+					return []recordrelations.ObservationsRow{{HandleId: "h1", Tool: "command"}}, []recordrelations.Incomplete{{Reason: recordrelations.ReasonSettling, Subject: "ledger", Count: 1}}, nil
 				}}
 			},
 		},
 		{
-			name: "inventory_revision", rel: recordrelations.WorkspaceRoots, reason: recordrelations.ReasonInventoryRevisionMoved,
-			sql: "CREATE VIEW v_roots AS SELECT root_id, count(*) AS n FROM workspace_roots GROUP BY root_id; SELECT root_id, n FROM v_roots",
+			name: "inventory_revision", rel: recordrelations.ScanRuns, reason: recordrelations.ReasonInventoryRevisionMoved,
+			sql: "CREATE VIEW v_scans AS SELECT scanner, count(*) AS n FROM scan_runs GROUP BY scanner; SELECT scanner, n FROM v_scans",
 			setup: func() *recordrelations.Readers {
-				return &recordrelations.Readers{WorkspaceRoots: func(context.Context, recordrelations.Request) ([]recordrelations.WorkspaceRootsRow, []recordrelations.Incomplete, error) {
-					return []recordrelations.WorkspaceRootsRow{{RootID: "r1", Name: "main"}}, []recordrelations.Incomplete{{Reason: recordrelations.ReasonInventoryRevisionMoved, Subject: "inventory", Count: 1}}, nil
+				return &recordrelations.Readers{ScanRuns: func(context.Context, recordrelations.Request) ([]recordrelations.ScanRunsRow, []recordrelations.Incomplete, error) {
+					return []recordrelations.ScanRunsRow{{ScanId: "s1", Scanner: "gosec", State: "done", CoverageState: "partial", FingerprintScheme: "v1"}}, []recordrelations.Incomplete{{Reason: recordrelations.ReasonInventoryRevisionMoved, Subject: "inventory", Count: 1}}, nil
 				}}
 			},
 		},
