@@ -174,7 +174,8 @@ func workerDispatchPairFrom(in WorkerDispatchRowInput) (workerDispatchPair, erro
 	}, nil
 }
 
-// Project writes a committed worker result to its transcript projection.
+// Project appends a committed worker result to the transcript without mutating
+// the persisted dispatch row or its tool-call pairing.
 func (m *Cards) Project(ctx context.Context, parentID, jobID string, ws *api.WorkerSummaryMeta) error {
 	if m == nil || m.messages == nil {
 		return fmt.Errorf("worker card service unavailable")
@@ -218,33 +219,58 @@ func (m *Cards) Project(ctx context.Context, parentID, jobID string, ws *api.Wor
 			return err
 		}
 	}
-	toolMsg, ok := EnqueuedTaskToolMessageForJob(msgs, jobID)
-	if !ok {
+	if _, ok := EnqueuedTaskToolMessageForJob(msgs, jobID); !ok {
 		return fmt.Errorf("worker card projection missing for job %s", jobID)
 	}
 	// A terminal observation invalidates earlier conclusions even if publication fails.
 	if m.closeouts != nil {
 		m.closeouts.ResumeWork(ctx, parentID)
 	}
-	toolMsg.WorkerSummary = ws
-	toolMsg.SourceContext = ws.SourceContext
-	promoteWorkerEnvelopeToBody(toolMsg, ws.Envelope)
-	return m.transcript.Update(ctx, parentID, toolMsg.ID, *toolMsg)
+	if hasWorkerSummaryRow(msgs, ws) {
+		return nil
+	}
+	return m.transcript.Append(ctx, parentID, workerCompletionMessage(ws))
 }
 
-// promoteWorkerEnvelopeToBody replaces dispatch content with completion content.
-func promoteWorkerEnvelopeToBody(msg *api.Message, envelope string) {
-	envelope = strings.TrimSpace(envelope)
-	if msg == nil || envelope == "" {
-		return
+func hasWorkerSummaryRow(msgs []api.Message, ws *api.WorkerSummaryMeta) bool {
+	if ws == nil {
+		return false
 	}
-	msg.Content = envelope
-	msg.ContentParts = nil
-	if msg.ToolResult != nil {
-		msg.ToolResult.Content = envelope
+	for _, msg := range msgs {
+		if msg.WorkerSummary == nil {
+			continue
+		}
+		if strings.TrimSpace(msg.WorkerSummary.WorkerID) == ws.WorkerID &&
+			msg.WorkerSummary.Status == ws.Status &&
+			strings.TrimSpace(msg.WorkerSummary.Envelope) == ws.Envelope {
+			return true
+		}
 	}
-	// Preserve completion structure during context compaction.
-	msg.Diet = &api.MessageDiet{Stamp: compaction.DietStampPreserveStructure, Source: api.MessageDietSourceWorkerEnvelope}
+	return false
+}
+
+func workerCompletionMessage(ws *api.WorkerSummaryMeta) api.Message {
+	envelope := strings.TrimSpace(ws.Envelope)
+	return api.Message{
+		ID:         uuid.NewString(),
+		Role:       api.MessageRoleUser,
+		Origin:     api.MessageOriginHost,
+		Authority:  api.ContentAuthorityNone,
+		TrustTier:  api.ContentTrustTierTrusted,
+		Visibility: api.MessageVisibilityInternal,
+		Content:    envelope,
+		ContentParts: []api.MessageContentPart{{
+			Content:   envelope,
+			Origin:    api.MessageOriginHost,
+			Authority: api.ContentAuthorityNone,
+			TrustTier: api.ContentTrustTierTrusted,
+			Source:    api.ContentSourceWorkerResultData,
+		}},
+		WorkerSummary: ws,
+		SourceContext: ws.SourceContext,
+		// Preserve completion structure during context compaction.
+		Diet: &api.MessageDiet{Stamp: compaction.DietStampPreserveStructure, Source: api.MessageDietSourceWorkerEnvelope},
+	}
 }
 
 func validateWorkerSummary(jobID string, ws *api.WorkerSummaryMeta) error {

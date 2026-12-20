@@ -43,8 +43,21 @@ func TestCardsRetainDispatchIdentityAcrossCompletionRetries(t *testing.T) {
 	}
 	after, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
 	testutil.FailErr(t, "read completion", err)
-	if len(before) != 2 || len(after) != 2 || before[1].ID != after[1].ID || after[1].ToolResult.ToolCallID != "call" || after[1].WorkerSummary == nil || after[1].Content != envelope {
-		t.Fatalf("completion changed canonical dispatch identity: before=%+v after=%+v", before, after)
+	if len(before) != 2 || len(after) != 3 {
+		t.Fatalf("expected immutable dispatch pair + one append-only completion row: before=%d after=%d", len(before), len(after))
+	}
+	if before[1].ID != after[1].ID || after[1].ToolResult.ToolCallID != "call" ||
+		after[1].Content != before[1].Content || after[1].ToolResult.Content != before[1].ToolResult.Content ||
+		after[1].WorkerSummary != nil {
+		t.Fatalf("persisted dispatch row mutated: before=%+v after=%+v", before[1], after[1])
+	}
+	completion := after[2]
+	if completion.Role != api.MessageRoleUser || completion.ToolResult != nil ||
+		completion.Visibility != api.MessageVisibilityInternal || completion.WorkerSummary == nil ||
+		completion.Content != envelope || completion.Authority != api.ContentAuthorityNone ||
+		len(completion.ContentParts) != 1 || completion.ContentParts[0].Source != api.ContentSourceWorkerResultData ||
+		completion.Diet == nil || completion.Diet.Source != api.MessageDietSourceWorkerEnvelope {
+		t.Fatalf("append-only completion row malformed: %+v", completion)
 	}
 }
 
@@ -70,8 +83,11 @@ func TestInstructedRoundCompletesOntoItsInstruction(t *testing.T) {
 	testutil.FailErr(t, "project completion", cards.Project(t.Context(), parent.ID, "round-2", summary))
 	after, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
 	testutil.FailErr(t, "read", err)
-	if len(after) != 4 || after[3].Content != envelope || after[3].WorkerSummary == nil || after[1].WorkerSummary != nil {
-		t.Fatalf("completion did not land on the starting instruction: %+v", after)
+	if len(after) != 5 || after[3].Content != `{"worker":"fixer","outcome":"started"}` || after[3].WorkerSummary != nil || after[1].WorkerSummary != nil {
+		t.Fatalf("dispatch rows mutated: %+v", after)
+	}
+	if after[4].Role != api.MessageRoleUser || after[4].ToolResult != nil || after[4].Content != envelope || after[4].WorkerSummary == nil || after[4].WorkerSummary.WorkerID != "round-2" {
+		t.Fatalf("append-only completion did not preserve round-2 identity: %+v", after[4])
 	}
 }
 
@@ -105,12 +121,16 @@ type checkedTerminalWriter struct {
 	failure error
 }
 
-func (w checkedTerminalWriter) Update(ctx context.Context, session, id string, msg api.Message) error {
-	w.before()
-	if w.failure != nil {
-		return w.failure
+func (w checkedTerminalWriter) Append(ctx context.Context, session string, msgs ...api.Message) error {
+	for _, msg := range msgs {
+		if msg.WorkerSummary != nil {
+			w.before()
+			if w.failure != nil {
+				return w.failure
+			}
+		}
 	}
-	return w.memoryTranscript.Update(ctx, session, id, msg)
+	return w.memoryTranscript.Append(ctx, session, msgs...)
 }
 
 func TestTerminalWorkerPublicationRetiresPinnedCloseoutBeforeWake(t *testing.T) {
@@ -208,15 +228,15 @@ func TestProjectAppendsMissingToolRowForOwningAssistantCall(t *testing.T) {
 	testutil.FailErr(t, "project completion", cards.Project(t.Context(), parent.ID, "job-orphan", summary))
 	after, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
 	testutil.FailErr(t, "read projected transcript", err)
-	if len(after) != 2 {
-		t.Fatalf("expected 2 messages (owning assistant + appended tool row), got %d: %+v", len(after), after)
+	if len(after) != 3 {
+		t.Fatalf("expected 3 messages (owning assistant + immutable dispatch tool row + append-only completion row), got %d: %+v", len(after), after)
 	}
 	if after[0].ID != assistantMsg.ID {
 		t.Fatalf("owning assistant changed: got %q want %q", after[0].ID, assistantMsg.ID)
 	}
 	toolMsg := after[1]
 	if toolMsg.Role != api.MessageRoleTool || toolMsg.ToolResult == nil {
-		t.Fatalf("appended message is not a tool result: %+v", toolMsg)
+		t.Fatalf("appended dispatch message is not a tool result: %+v", toolMsg)
 	}
 	if toolMsg.ToolResult.ToolCallID != "call-orphan" || toolMsg.ToolResult.AssistantMessageID != assistantMsg.ID {
 		t.Fatalf("tool row not bound to owning call: call_id=%q assistant_id=%q", toolMsg.ToolResult.ToolCallID, toolMsg.ToolResult.AssistantMessageID)
@@ -224,8 +244,12 @@ func TestProjectAppendsMissingToolRowForOwningAssistantCall(t *testing.T) {
 	if toolMsg.ToolResult.Tool != "task" || toolMsg.ToolResult.Dispatch == nil || toolMsg.ToolResult.Dispatch.WorkerID != "job-orphan" {
 		t.Fatalf("tool row dispatch mismatch: %+v", toolMsg.ToolResult)
 	}
-	if toolMsg.WorkerSummary == nil || toolMsg.Content != envelope || toolMsg.ToolResult.Content != envelope {
-		t.Fatalf("completion envelope not projected onto appended tool row: summary=%+v content=%q", toolMsg.WorkerSummary, toolMsg.Content)
+	if toolMsg.WorkerSummary != nil || toolMsg.Content == envelope {
+		t.Fatalf("persisted dispatch row must stay immutable: summary=%+v content=%q", toolMsg.WorkerSummary, toolMsg.Content)
+	}
+	completion := after[2]
+	if completion.Role != api.MessageRoleUser || completion.ToolResult != nil || completion.WorkerSummary == nil || completion.Content != envelope {
+		t.Fatalf("append-only completion row missing envelope: %+v", completion)
 	}
 }
 
@@ -275,8 +299,8 @@ func TestProjectMissingToolRowIsIdempotentAcrossRepeatedProjection(t *testing.T)
 	testutil.FailErr(t, "second project", cards.Project(t.Context(), parent.ID, "job-repeat", summary))
 	second, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
 	testutil.FailErr(t, "read after second project", err)
-	if len(first) != 2 || len(second) != 2 || first[1].ID != second[1].ID {
-		t.Fatalf("repeated projection appended duplicate tool rows: first=%d (%q) second=%d (%q)", len(first), first[1].ID, len(second), second[1].ID)
+	if len(first) != 3 || len(second) != 3 || first[1].ID != second[1].ID || first[2].ID != second[2].ID {
+		t.Fatalf("repeated projection appended duplicate rows: first=%d second=%d", len(first), len(second))
 	}
 }
 
@@ -327,7 +351,7 @@ func TestProjectMissingToolRowPreservesOwningCallIdentityAndArgs(t *testing.T) {
 	testutil.FailErr(t, "project completion", cards.Project(t.Context(), parent.ID, "job-instruct-2", summary))
 	after, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
 	testutil.FailErr(t, "read projected transcript", err)
-	if len(after) != 2 || after[1].ToolResult == nil {
+	if len(after) != 3 || after[1].ToolResult == nil || after[2].WorkerSummary == nil {
 		t.Fatalf("unexpected transcript after projection: %+v", after)
 	}
 	tr := after[1].ToolResult

@@ -350,6 +350,20 @@ func (s *Workers) loadRoundWorkerSummary(ctx context.Context, parentSessionID, j
 			return &meta
 		}
 	}
+	var raw string
+	err := s.database.QueryRowContext(ctx,
+		`SELECT COALESCE(worker_summary_json, '') FROM messages
+		 WHERE session_id = ? AND worker_summary_json IS NOT NULL AND worker_summary_json != ''
+		   AND json_extract(worker_summary_json, '$.worker_id') = ?
+		 ORDER BY ord DESC LIMIT 1`,
+		parentSessionID, strings.TrimSpace(jobID),
+	).Scan(&raw)
+	if err == nil && strings.TrimSpace(raw) != "" {
+		var meta wire.WorkerSummaryMeta
+		if json.Unmarshal([]byte(raw), &meta) == nil {
+			return &meta
+		}
+	}
 	return nil
 }
 
