@@ -128,16 +128,19 @@ func TestAgentBasisAdvancesOnlyForTextTheAgentProposed(t *testing.T) {
 }
 
 func TestAdapterFixtureCleanupReleasesChildDescriptors(t *testing.T) {
-	before := descriptors.Process().Snapshot().ByClass[descriptors.Child]
 	for range 3 {
+		before := descriptors.Process().Snapshot().ByClass[descriptors.Child]
 		t.Run("open", func(t *testing.T) {
 			adapter, _, p, rootID := newAdapterFixture(t)
 			if _, ok, err := adapter.OpenDocument(t.Context(), p.ID, p.SourceBranch, rootID, "a.txt"); err != nil || !ok {
 				t.Fatalf("open document: ok=%v err=%v", ok, err)
 			}
+			if during := descriptors.Process().Snapshot().ByClass[descriptors.Child]; during <= before {
+				t.Fatalf("child descriptor slots during open document = %d, want > %d", during, before)
+			}
 		})
-	}
-	if after := descriptors.Process().Snapshot().ByClass[descriptors.Child]; after != before {
-		t.Fatalf("child descriptor slots after fixture cleanup = %d, want %d", after, before)
+		if after := descriptors.Process().Snapshot().ByClass[descriptors.Child]; after > before {
+			t.Fatalf("child descriptor slots after fixture cleanup = %d, want <= %d", after, before)
+		}
 	}
 }
