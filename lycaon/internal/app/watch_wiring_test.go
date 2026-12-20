@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -29,7 +31,7 @@ type noopSessionReader struct{}
 func (noopSessionReader) Get(context.Context, string) (*wire.Session, error) { return nil, nil }
 
 func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
-	if got := newCoordinatorWatchStore(nil, nil, nil, nil); got != nil {
+	if got := newCoordinatorWatchStore(nil, nil, nil, nil, nil); got != nil {
 		t.Fatalf("nil database returned non-nil store: %v", got)
 	}
 
@@ -42,7 +44,7 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 		Manager: &session.Host{Processes: procs},
 	}
 	loopEngine := loopwake.NewLoopEngine()
-	ws := newCoordinatorWatchStore(database, sessRuntime, loopEngine.Waits.Subscriptions, nil)
+	ws := newCoordinatorWatchStore(database, watch.ProjectRootAuthority(database), sessRuntime, loopEngine.Waits.Subscriptions, nil)
 	if ws == nil {
 		t.Fatal("expected watch store from database")
 	}
@@ -127,17 +129,35 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 	_, err = ws.Cancel(t.Context(), workerOwner, workerWatch.Handle)
 	testutil.FailErr(t, "cancel worker watch", err)
 
+	entered := make(chan struct{})
+	drained := make(chan struct{})
+	ws.SetAmbientWakeGate(watch.AmbientWakeGate{
+		SessionEligible: func(ctx context.Context, _ string) (bool, bool) {
+			close(entered)
+			<-ctx.Done()
+			close(drained)
+			return false, false
+		},
+		DispatchTurn: func(context.Context, string, string, string, *sessionstore.SubmissionAdmission) error {
+			t.Error("ineligible wake dispatched")
+			return nil
+		},
+	})
+	ws.Heap().Upsert(watch.KindTimerTick, "wake-retry:"+owner.SessionID, ws.Clock().Now())
 	schedCtx, cancel := context.WithCancel(t.Context())
 	doneCh := make(chan error, 1)
 	go func() {
 		doneCh <- runWatchScheduler(schedCtx, ws, time.Millisecond)
 	}()
-	// Wait until AdvanceDue has had at least one tick by cancelling after a timer channel fires.
-	tickTimer := time.NewTimer(15 * time.Millisecond)
-	<-tickTimer.C
+	<-entered
 	cancel()
 	if err := <-doneCh; !errors.Is(err, context.Canceled) {
 		t.Fatalf("scheduler exit err = %v, want context.Canceled", err)
+	}
+	select {
+	case <-drained:
+	default:
+		t.Fatal("scheduler exited before the ambient worker drained")
 	}
 }
 
@@ -148,8 +168,10 @@ func TestBuildWiresWatchProducers(t *testing.T) {
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
 
 	// Keep the workspace and its catalog cache alive until the app drains
-	// the live watcher and its derived source work.
-	root := t.TempDir()
+	// the live watcher and its derived source work. Project roots are stored
+	// resolved, as project registration stores them.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve workspace root", err)
 	cfg := testBuildConfig(t, configlayout.FindModuleRoot())
 	built, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "Build", err)
@@ -171,7 +193,7 @@ func TestBuildWiresWatchProducers(t *testing.T) {
 		t.Fatal("expected background process registry wired by Build")
 	}
 
-	testdbseed.InsertProjectRoot(t, built.DB, testdbseed.DefaultProjectID, root)
+	testdbseed.InsertProjectRootWithID(t, built.DB, testdbseed.DefaultProjectID, "repo", root)
 	if _, exists := built.Server.Sources.Watch.EnsureSourceWatch(t.Context(), testdbseed.DefaultProjectID); !exists || !repochange.Coverage(root).Watching {
 		t.Fatal("Watch fixture did not bind its workspace")
 	}
@@ -182,6 +204,8 @@ func TestBuildWiresWatchProducers(t *testing.T) {
 	probe := watchIngressProbe{store: ws, owner: owner, matched: map[string]bool{}}
 	t.Run("process", func(t *testing.T) {
 		assertBuiltWatchProcessProducer(t, built, probe)
+		assertBuiltSilentOutput(t, built, probe)
+		assertBuiltExitDuringRegistration(t, built, probe)
 	})
 	t.Run("workspace", func(t *testing.T) {
 		assertBuiltWatchWorkspaceProducers(t, probe, root)

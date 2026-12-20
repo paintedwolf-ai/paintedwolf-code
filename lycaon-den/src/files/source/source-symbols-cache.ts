@@ -67,6 +67,8 @@ export async function fetchCachedSourceSymbols(args: {
   client: LycaonClient;
   projectId: string;
   rootId: string;
+  isOutside?: boolean;
+  fileId?: string;
   path: string;
   sha256: string | null;
   sessionId?: string;
@@ -76,8 +78,9 @@ export async function fetchCachedSourceSymbols(args: {
   args.signal?.throwIfAborted();
   const sha = args.sha256?.trim() ?? "";
   if (!sha) return [];
+  if (args.isOutside && !args.fileId) return [];
   const wtKey = Array.isArray(args.worktreeId) ? args.worktreeId.join(",") : (args.worktreeId ?? "");
-  const key = [args.projectId, args.sessionId?.trim() ?? "", wtKey, args.rootId, args.path, sha].join("\0");
+  const key = [args.projectId, args.sessionId?.trim() ?? "", wtKey, args.rootId, args.fileId ?? "", args.path, sha].join("\0");
   const cache = cacheFor(args.client);
   const failure = cache.failures.get(key);
   if (failure && failure.until > Date.now()) throw failure.error;
@@ -93,7 +96,7 @@ export async function fetchCachedSourceSymbols(args: {
     const controller = new AbortController();
     const next: Flight = { controller, users: 0, result: Promise.resolve([]) };
     next.result = args.client.listProjectSourceSymbols(args.projectId, args.path, {
-      rootId: args.rootId, sessionId: args.sessionId, ...(args.worktreeId ? { worktreeId: args.worktreeId } : {}), signal: controller.signal,
+      ...(args.fileId ? { fileId: args.fileId } : {}), rootId: args.rootId, sessionId: args.sessionId, ...(args.worktreeId ? { worktreeId: args.worktreeId } : {}), signal: controller.signal,
     }).then((response): Symbols => {
       controller.signal.throwIfAborted();
       // A file may change between the buffer read and the outline request.

@@ -71,7 +71,8 @@ class AnalysisSetupTests(unittest.TestCase):
                 ready = next(row for row in rows if row["lane"] == "ready")
                 self.assertEqual(ready["ci_input_profile"], "verification")
                 targets = hosted_plan.lanes()["ready"]["targets"]
-                with patch.object(ready_scope, "drift_runs", return_value=[]):
+                with patch.object(ready_scope, "drift_runs", return_value=[]), \
+                        patch("ci_policy.impact.go_scope", return_value=[]):
                     phases = ready_scope.check_phases(targets, scope)
                 self.assertNotIn(["./task", "scripts:coverage:changes"], phases)
                 coverage = [row for row in rows if row["lane"] == "runner"]

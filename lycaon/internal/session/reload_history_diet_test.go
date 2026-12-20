@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
@@ -29,8 +30,7 @@ import (
 func TestReloadHistoryReassemblesDiet(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.HardCeilingTokens = 50000
-	cfg.TargetTokens = 8000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TriggerPct: 38, HardCeilingPct: 38, TargetPct: 6})
 	cfg.PruneProtectTailMessages = 4
 	mgr, store := newCompactionManager(t, cfg)
 	ctx := context.Background()
@@ -83,8 +83,7 @@ func TestReloadHistoryReassemblesDiet(t *testing.T) {
 func TestReloadHistoryDoesNotWriteStore(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.HardCeilingTokens = 20000
-	cfg.TargetTokens = 4000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TriggerPct: 15, HardCeilingPct: 15, TargetPct: 3})
 	cfg.PruneProtectTailMessages = 2
 	mgr, store := newCompactionManager(t, cfg)
 	ctx := context.Background()
@@ -293,7 +292,7 @@ func TestRewindApplyPanicRollsBackInPlace(t *testing.T) {
 	testutil.FailErr(t, "seed a", os.WriteFile(pathA, []byte("before-a"), 0o640))
 	testutil.FailErr(t, "seed b", os.WriteFile(pathB, []byte("before-b"), 0o640))
 
-	cpStore := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Rewind)
+	cpStore := sessioncheckpoint.New(mgr.Workspace.DataDir, dir, repositories.Checkpoints)
 	_, err := cpStore.Open(t.Context(), sessionID, anchor.ID)
 	testutil.FailErr(t, "open checkpoint", err)
 	testutil.FailErr(t, "capture a", cpStore.CapturePreImage(t.Context(), sessionID, anchor.ID, "a.txt", ""))

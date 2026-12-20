@@ -101,7 +101,7 @@ export function FilesEmptyEditor(props: {
                   root={folder.root}
                   path={folder.path}
                   childCount={props.childCount(folder.root.id, folder.path)}
-                  openIn={{ absolutePath: absolutePathForBuffer(folder.root.path, folder.path), projectRoots: props.roots.map((r) => r.path), entryKind: "folder" }}
+                  openIn={{ absolutePath: absolutePathForBuffer(folder.root.path, folder.path), projectId: props.projectId, projectRoots: props.roots.map((r) => r.path), entryKind: "folder" }}
                   onCopyPath={() => props.onCopyPath(folder.root.id, folder.path)}
                   onCopyRelativePath={() => props.onCopyRelativePath(folder.root.id, folder.path)}
                 />

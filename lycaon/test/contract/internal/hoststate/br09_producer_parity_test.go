@@ -2,8 +2,7 @@ package hoststate_test
 
 import (
 	"context"
-	"fmt"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -12,21 +11,14 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
 
-// TestBR09ProductionRefusalProducerMatchesHostStateDirectWorkReturns fulfills
-// Decision 007 (007-br10-render-inputs.md): dispatches a real refused write tool
-// call through promptloop's production batch path (with OrchestrateCounts wired
-// to each hoststate.CoordinatorState's ImplementState and RunContext) and verifies
-// that the delivered COORDINATOR_ORCHESTRATE_WRITE_DENIED refusal carries the
-// exact workers_in_flight, results_pending, and direct_work_returns matching
-// hoststate.CoordinatorState.DirectWorkReturns.
 func TestBR09ProductionRefusalProducerMatchesHostStateDirectWorkReturns(t *testing.T) {
+	t.Cleanup(hoststate.HoldAuthorityMemos())
 	states, err := hoststate.CoordinatorStates(t.Context())
 	contractcheck.FailErr(t, "CoordinatorStates", err)
 
@@ -49,65 +41,7 @@ func TestBR09ProductionRefusalProducerMatchesHostStateDirectWorkReturns(t *testi
 		}
 		enumerated++
 
-		sess := &api.Session{
-			ID:        "sess-" + st.ID,
-			AgentType: toolcontract.CoordinatorProfileID,
-			Mode:      st.SessionMode,
-			Posture:   st.Posture,
-		}
-		implState := st.ImplementState
-		wantPending := surface.ResultsPending(implState)
-
-		loop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
-			Context: promptloop.ContextDeps{
-				OrchestrateCounts: func(context.Context, *api.Session) surface.ImplementSessionState {
-					return implState
-				},
-			},
-			Projection: promptloop.ProjectionDeps{
-				AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
-			},
-			Closeout: promptloop.CloseoutDeps{
-				RejectFmt: rejectFmt,
-			},
-		})
-		res, runErr := loop.ExecuteBatchForContract(
-			t.Context(),
-			sess,
-			st.RunContext,
-			st.History,
-			st.TurnProfile.SurfaceID,
-			promptloop.ContractTurn{Plan: st.Plan},
-			[]api.ToolCall{{ID: "c-write", Name: "write", Args: map[string]any{"path": "src/main.go", "content": "x"}}},
-		)
-		contractcheck.FailErr(t, "ExecuteBatchForContract "+st.ID, runErr)
-
-		var body string
-		for _, msg := range res {
-			if msg.ToolResult != nil && msg.ToolResult.ToolCallID == "c-write" {
-				body = msg.Content
-				break
-			}
-		}
-		if body == "" {
-			t.Fatalf("%s: no tool result delivered for refused write call", st.ID)
-		}
-		if !strings.Contains(body, "Code: COORDINATOR_ORCHESTRATE_WRITE_DENIED") {
-			t.Fatalf("%s: delivered refusal missing COORDINATOR_ORCHESTRATE_WRITE_DENIED:\n%s", st.ID, body)
-		}
-		wantCounts := fmt.Sprintf("%d worker(s) running, %d result(s)", implState.WorkersInFlight, wantPending)
-		if !strings.Contains(body, wantCounts) {
-			t.Fatalf("%s: delivered refusal missing %q:\n%s", st.ID, wantCounts, body)
-		}
-		if st.DirectWorkReturns {
-			if !strings.Contains(body, "You work directly again when no worker is running and no result is waiting.") {
-				t.Fatalf("%s: DirectWorkReturns=true but refusal omitted return clause:\n%s", st.ID, body)
-			}
-		} else {
-			if strings.Contains(body, "You work directly again") {
-				t.Fatalf("%s: DirectWorkReturns=false but refusal promised direct work returns:\n%s", st.ID, body)
-			}
-		}
+		checkDeniedWrite(t, st, st, rejectFmt)
 		delivered++
 		seenDWR[st.DirectWorkReturns]++
 		seenSurface[st.TurnProfile.SurfaceID]++
@@ -126,5 +60,96 @@ func TestBR09ProductionRefusalProducerMatchesHostStateDirectWorkReturns(t *testi
 		enumerated, delivered, seenDWR, seenSurface)
 }
 
-var _ = inject.CoordinatorTurnFrame{}
-var _ = tools.ToolContext{}
+func TestBR09DispatchTracksAssembledSurface(t *testing.T) {
+	t.Cleanup(hoststate.HoldAuthorityMemos())
+	states, err := hoststate.CoordinatorStates(t.Context())
+	contractcheck.FailErr(t, "CoordinatorStates", err)
+	hints, err := guidance.LoadHintConfigStock()
+	contractcheck.FailErr(t, "LoadHintConfigStock", err)
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
+	formatter := guidance.NewStaticRejectFormatter(hints)
+	find := func(surfaceID string) hoststate.CoordinatorState {
+		t.Helper()
+		for _, st := range states {
+			if !st.Excluded && st.TurnProfile.SurfaceID == surfaceID && st.SessionMode == api.SessionModeAgent && st.Posture == api.SessionPostureBuild && st.WorkflowState == hoststate.WorkflowActivePhase {
+				return st
+			}
+		}
+		t.Fatalf("no active build state for %s", surfaceID)
+		return hoststate.CoordinatorState{}
+	}
+	investigate, dispatch := find("implement_investigate"), find(surface.SurfaceImplementDispatch)
+	t.Run("enter orchestration", func(t *testing.T) { checkDeniedWrite(t, investigate, dispatch, formatter) })
+	t.Run("leave orchestration", func(t *testing.T) { checkDeniedWrite(t, dispatch, investigate, formatter) })
+}
+
+type preliminaryFrame struct{ frame inject.CoordinatorTurnFrame }
+
+func (src preliminaryFrame) BuildCoordinatorTurnFrame(context.Context, string, *api.Session) (inject.CoordinatorTurnFrame, error) {
+	return src.frame, nil
+}
+
+func checkDeniedWrite(t *testing.T, initial, st hoststate.CoordinatorState, formatter *guidance.StaticRejectFormatter) {
+	t.Helper()
+	call := api.ToolCall{ID: "c-write", Name: "write", Args: map[string]any{"path": "src/main.go", "content": "x"}}
+	model := &recordingLLMClient{firstCalls: []api.ToolCall{call}}
+	deps, sess, frame := coordinatorSeam(t, st, model)
+	before := frame
+	before.RunContext = initial.RunContext
+	before.SessionState = &initial.ImplementState
+	deps.Context.CoordinatorFrame = preliminaryFrame{before}
+	var surfaces []string
+	deps.Context.SetPromptTurnSurface = func(_ string, id string) { surfaces = append(surfaces, id) }
+	deps.Context.OrchestrateCounts = deps.Context.ImplementSessionState
+	deps.Closeout.RejectFmt = formatter
+	var results []*api.ToolResult
+	deps.Projection.AppendMessages = func(_ context.Context, _ string, msgs ...api.Message) error {
+		for _, msg := range msgs {
+			if res := msg.ToolResult; res != nil && res.ToolCallID == call.ID {
+				if len(surfaces) == 0 || surfaces[0] != initial.TurnProfile.SurfaceID || surfaces[len(surfaces)-1] != st.TurnProfile.SurfaceID {
+					t.Errorf("%s: preliminary and assembled surfaces %v, want %s then %s", st.ID, surfaces, initial.TurnProfile.SurfaceID, st.TurnProfile.SurfaceID)
+				}
+				results = append(results, res)
+			}
+		}
+		return nil
+	}
+	deps.Tools.BeforeToolRun = func(_ context.Context, _ *api.Session, _ []api.Message, tool string, _ map[string]any) (string, bool, error) {
+		t.Errorf("%s: denied call reached execution hook for %s", st.ID, tool)
+		return "", true, nil
+	}
+	loop := promptloop.NewPromptLoop(deps)
+	_, err := loop.Run(t.Context(), promptloop.PromptRunInput{
+		SessionID: sess.ID, Session: sess, History: slices.Clone(st.History), ProfileID: sess.AgentType, Machine: frame.Machine,
+		ToolCtx: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: sess.AgentType}},
+	})
+	contractcheck.FailErr(t, "Run "+st.ID, err)
+	if len(model.requests) == 0 {
+		t.Fatalf("%s: no model request", st.ID)
+	}
+	first := model.requests[0]
+	if first.Debug.Surface != st.TurnProfile.SurfaceID || slices.ContainsFunc(first.Tools, func(meta tools.ToolMeta) bool { return meta.Name == call.Name }) {
+		t.Fatalf("%s: expected %s without write, got %s", st.ID, st.TurnProfile.SurfaceID, first.Debug.Surface)
+	}
+	if len(results) != 1 {
+		t.Fatalf("%s: got %d settlements for one write", st.ID, len(results))
+	}
+	orchestrating := surfacecatalog.ExecutionMode(st.TurnProfile.SurfaceID) == surfacecatalog.ExecutionModeOrchestrate
+	wantCode := "TOOL_NOT_OFFERED"
+	if orchestrating {
+		wantCode = "COORDINATOR_ORCHESTRATE_WRITE_DENIED"
+	}
+	if results[0].Outcome != api.ToolResultOutcomeRejected || results[0].Invocation != nil || len(results[0].Feedback) == 0 || results[0].Feedback[0].Code != wantCode {
+		t.Fatalf("%s: write outcome=%s codes=%v feedback=%+v invocation=%v", st.ID, results[0].Outcome, results[0].Codes, results[0].Feedback, results[0].Invocation)
+	}
+	data := results[0].Feedback[0].Details
+	if data["turn_surface"] != first.Debug.Surface {
+		t.Fatalf("%s: feedback surface %v, model saw %s", st.ID, data["turn_surface"], first.Debug.Surface)
+	}
+	if !orchestrating {
+		return
+	}
+	if data["workers_in_flight"] != st.ImplementState.WorkersInFlight || data["results_pending"] != surface.ResultsPending(st.ImplementState) || data["direct_work_returns"] != st.DirectWorkReturns {
+		t.Fatalf("%s: delivered facts %+v, want running=%d pending=%d return=%t", st.ID, data, st.ImplementState.WorkersInFlight, surface.ResultsPending(st.ImplementState), st.DirectWorkReturns)
+	}
+}

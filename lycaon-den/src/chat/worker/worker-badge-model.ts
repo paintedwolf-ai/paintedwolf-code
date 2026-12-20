@@ -12,6 +12,10 @@ export type WorkersTabBadge = {
   active: boolean;
 };
 
+function isTerminalWorkerStatus(status: WorkerTask["status"]): boolean {
+  return status === "complete" || status === "failed" || status === "canceled";
+}
+
 /**
  * Distinct family workers that count as running for the Workers tab badge:
  * board states `working` and `asking` only. Held/paused jobs, waiting jobs, and
@@ -23,8 +27,14 @@ function runningWorkerCount(
 ): number {
   let count = 0;
   for (const worker of collapseWorkersByIdentity(workers)) {
+    if (isTerminalWorkerStatus(worker.status)) {
+      continue;
+    }
     const bw = boardWorkerForTask(board, worker);
-    if (bw) {
+    const boardMatchesJob =
+      bw != null &&
+      (!bw.latest_job_id?.trim() || bw.latest_job_id.trim() === worker.id.trim());
+    if (boardMatchesJob) {
       if (bw.state === WORKER_STATE.WORKING || bw.state === WORKER_STATE.ASKING) {
         count += 1;
       }

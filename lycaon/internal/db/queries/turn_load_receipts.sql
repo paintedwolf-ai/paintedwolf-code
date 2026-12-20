@@ -35,6 +35,12 @@ WHERE session_id = sqlc.arg(session_id)
 ORDER BY id DESC
 LIMIT 1;
 
+-- name: SessionHasTurnLoadTrigger :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM turn_load_receipts
+    WHERE session_id = sqlc.arg(session_id) AND trigger = sqlc.arg(trigger)
+) AS INTEGER) AS found;
+
 -- name: ListTurnReceiptContexts :many
 -- Turn receipts with the facts a training row reads beside them: the root
 -- session a worker leg belongs to, the project, the status of the turn the

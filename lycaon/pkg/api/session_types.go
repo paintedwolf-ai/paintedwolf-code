@@ -394,6 +394,13 @@ const (
 	MessageReferenceKindSearchHit      MessageReferenceKind = "search_hit"
 )
 
+// WorkerResultRef binds a result to its winning job claim.
+type WorkerResultRef struct {
+	JobID    string `json:"job_id"`
+	ResultID string `json:"result_id"`
+	Attempt  int    `json:"attempt"`
+}
+
 type Message struct {
 	ID        string           `json:"id"`
 	Role      MessageRole      `json:"role"`
@@ -709,6 +716,20 @@ func (t *ToolResult) PrimaryCode() string {
 		return ""
 	}
 	return t.Codes[0]
+}
+
+// HasDurableEffect reports whether the result records an effect that
+// outlives the call: a worker dispatch, an overlay promotion, a recorded
+// verdict, or file edits and their previews. Failed calls can still carry
+// these. A field that records a new durable effect belongs here.
+func (t *ToolResult) HasDurableEffect() bool {
+	return t != nil && (t.Dispatch != nil ||
+		t.OverlayPromotion != nil ||
+		t.Verdict != nil ||
+		t.FileEditsOmitted > 0 ||
+		len(t.FileEdits) > 0 ||
+		len(t.FileEditPreviews) > 0 ||
+		len(t.PromotionPreviews) > 0)
 }
 
 // truncatedToolCallArgsBytes retains the byte size of raw arguments for a

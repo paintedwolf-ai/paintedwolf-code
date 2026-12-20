@@ -13,7 +13,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
+	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
@@ -30,8 +32,7 @@ func TestSymbolExecutorFiltersBeforeRetainingBoundedResults(t *testing.T) {
 	source.WriteString("func TargetWanted() {}\n")
 	root := p.Roots[0]
 	testutil.FailErr(t, "write filtered declarations", os.WriteFile(filepath.Join(root.Path, "f000.go"), []byte(source.String()), 0600))
-	repochange.Advance(root.Path)
-	sourcecatalog.Process().InvalidateRootChange(root.Path, []string{"f000.go"}, repochange.StructuralPathSet{})
+	repochangetest.Publish(t, repochange.Event{ProjectDir: root.Path, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "f000.go", Kind: repochange.WorktreeChangeContent}}})
 	leg.Flags.WholeWord = false
 	leg.Query = search.AndExpr{Exprs: []search.Node{
 		search.TextExpr{Text: "Target"},
@@ -55,8 +56,7 @@ func TestSymbolExecutorExcludedExactNameDoesNotStopAbbreviations(t *testing.T) {
 	} {
 		testutil.FailErr(t, "write abbreviation fixture", os.WriteFile(filepath.Join(root.Path, name), []byte(content), 0600))
 	}
-	repochange.Advance(root.Path)
-	sourcecatalog.Process().InvalidateRootChange(root.Path, []string{"f000.go", "f001.go"}, repochange.StructuralPathSet{})
+	repochangetest.Publish(t, repochange.Event{ProjectDir: root.Path, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "f000.go", Kind: repochange.WorktreeChangeContent}, {Path: "f001.go", Kind: repochange.WorktreeChangeContent}}})
 	leg.Name = "pc"
 	leg.Flags.WholeWord = false
 	leg.Query = search.AndExpr{Exprs: []search.Node{
@@ -133,8 +133,7 @@ func TestSymbolExecutorAdvancesThenInvalidatesContent(t *testing.T) {
 	testutil.FailErr(t, "initial stamp", err)
 	root := p.Roots[0].Path
 	testutil.FailErr(t, "change source bytes", os.WriteFile(filepath.Join(root, "f000.go"), []byte("package p\nfunc Others() {}\n"), 0600))
-	repochange.Advance(root)
-	sourcecatalog.Process().InvalidateRootChange(root, []string{"f000.go"}, repochange.StructuralPathSet{})
+	repochangetest.Publish(t, repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "f000.go", Kind: repochange.WorktreeChangeContent}}})
 	after, err := symbolStamp(t.Context(), p, nil)
 	testutil.FailErr(t, "changed stamp", err)
 	var oldStamp, newStamp []symbolSourceStamp
@@ -223,4 +222,153 @@ func TestSymbolProgressInvalidatesMembership(t *testing.T) {
 	if len(next.Hits) != 2 || len(next.Issues) != 0 {
 		t.Fatalf("new generation hits=%d issues=%+v", len(next.Hits), next.Issues)
 	}
+}
+
+func TestSymbolExecutorResetsOnCatalogRefreshingWithoutEndlessLoop(t *testing.T) {
+	e, p, leg := symbolProgressFixture(t, 2)
+	entry, release, err := e.progress.acquire(t.Context(), p, leg, []string{p.Roots[0].ID}, true)
+	testutil.FailErr(t, "acquire progress", err)
+	called := 0
+	// Simulate a resumed discovery slice detecting an earlier-page change under
+	// incomplete watch coverage without advancing the root epoch.
+	entry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+		called++
+		return nil, projectsource.DeclarationCoverage{
+			Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationCatalogRefreshing}},
+		}, nil
+	}
+	release()
+
+	first, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+	testutil.FailErr(t, "refreshing slice", err)
+	if called != 1 {
+		t.Fatalf("injected discovery callback called %d times, want 1", called)
+	}
+	if len(first.Hits) != 0 || len(first.Issues) != 1 || first.Issues[0].Reason != search.IssueCatalogRefreshing {
+		t.Fatalf("expected catalog_refreshing without stale splice: %+v", first)
+	}
+	second, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+	testutil.FailErr(t, "recovered slice", err)
+	if len(second.Hits) != 2 || len(second.Issues) != 0 {
+		t.Fatalf("expected clean recovery without endless refreshing: hits=%d issues=%+v", len(second.Hits), second.Issues)
+	}
+}
+
+func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
+	t.Run("watch_unproven alone prevents exhaustiveness", func(t *testing.T) {
+		e, p, leg := symbolProgressFixture(t, 2)
+		entry, release, err := e.progress.acquire(t.Context(), p, leg, []string{p.Roots[0].ID}, true)
+		testutil.FailErr(t, "acquire progress", err)
+		called := 0
+		entry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+			called++
+			return []projectsource.DeclarationSearchHit{
+				{RootID: p.Roots[0].ID, Path: "f000.go"},
+				{RootID: p.Roots[0].ID, Path: "f001.go"},
+			}, projectsource.DeclarationCoverage{
+				Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationWatchUnproven}},
+			}, nil
+		}
+		release()
+
+		result, err := search.NewRouter(nil, nil, e).Execute(t.Context(), &search.RoutedPlan{Symbol: leg}, 100)
+		testutil.FailErr(t, "execute watch_unproven symbol search", err)
+		if called != 1 {
+			t.Fatalf("injected discovery callback called %d times, want 1", called)
+		}
+		if result.Exhaustive || result.Status != search.ResultStatusPartial || len(result.Issues) != 1 || result.Issues[0].Reason != search.IssueWatchUnproven {
+			t.Fatalf("expected non-exhaustive partial result with only watch_unproven: exhaustive=%v status=%s issues=%+v", result.Exhaustive, result.Status, result.Issues)
+		}
+	})
+
+	t.Run("mixed gaps preserve catalog_bounded and symbol_budget alongside watch_unproven", func(t *testing.T) {
+		e, p, leg := symbolProgressFixture(t, 2)
+		entry, release, err := e.progress.acquire(t.Context(), p, leg, []string{p.Roots[0].ID}, true)
+		testutil.FailErr(t, "acquire progress", err)
+		called := 0
+		entry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+			called++
+			return []projectsource.DeclarationSearchHit{
+				{RootID: p.Roots[0].ID, Path: "f000.go"},
+				{RootID: p.Roots[0].ID, Path: "f001.go"},
+			}, projectsource.DeclarationCoverage{
+				Gaps: []projectsource.DeclarationGap{
+					{Reason: projectsource.DeclarationWatchUnproven},
+					{Reason: "catalog_bounded", Count: 3},
+					{Reason: projectsource.DeclarationSymbolBudget, Count: 2, Limit: int(symbolRevalidateByteLimit)},
+				},
+			}, nil
+		}
+		release()
+
+		result, err := search.NewRouter(nil, nil, e).Execute(t.Context(), &search.RoutedPlan{Symbol: leg}, 100)
+		testutil.FailErr(t, "execute mixed-gap symbol search", err)
+		if called != 1 {
+			t.Fatalf("injected discovery callback called %d times, want 1", called)
+		}
+		if result.Exhaustive || result.Status != search.ResultStatusPartial {
+			t.Fatalf("expected partial non-exhaustive result, got exhaustive=%v status=%s", result.Exhaustive, result.Status)
+		}
+		var sawUnproven, sawBounded, sawBudget bool
+		for _, iss := range result.Issues {
+			switch iss.Reason {
+			case search.IssueWatchUnproven:
+				sawUnproven = true
+			case search.IssueCatalogBounded:
+				sawBounded = iss.Count == 3
+			case search.IssueSymbolBudget:
+				sawBudget = iss.Count == 2 && iss.Limit == int(symbolRevalidateByteLimit)
+			default:
+				t.Fatalf("unexpected mixed-gap issue reason: %+v", iss)
+			}
+		}
+		if !sawUnproven || !sawBounded || !sawBudget {
+			t.Fatalf("mixed gaps lost or conflated: %+v", result.Issues)
+		}
+	})
+
+	t.Run("expired cached entry clears retained watch_unproven gap", func(t *testing.T) {
+		e, p, leg := symbolProgressFixture(t, 2)
+		expiredEntry, release, err := e.progress.acquire(t.Context(), p, leg, []string{p.Roots[0].ID}, true)
+		testutil.FailErr(t, "acquire progress", err)
+		called := 0
+		expiredEntry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+			called++
+			return []projectsource.DeclarationSearchHit{
+				{RootID: p.Roots[0].ID, Path: "f000.go"},
+			}, projectsource.DeclarationCoverage{
+				Limited: true,
+				Gaps:    []projectsource.DeclarationGap{{Reason: projectsource.DeclarationWatchUnproven}},
+			}, nil
+		}
+		release()
+
+		partial, err := search.NewRouter(nil, nil, e).Execute(t.Context(), &search.RoutedPlan{Symbol: leg}, 100)
+		testutil.FailErr(t, "execute partial watch_unproven slice", err)
+		if called != 1 {
+			t.Fatalf("injected discovery callback called %d times, want 1", called)
+		}
+		if partial.Exhaustive || partial.Status != search.ResultStatusPartial {
+			t.Fatalf("expected partial slice with watch_unproven: exhaustive=%v status=%s issues=%+v", partial.Exhaustive, partial.Status, partial.Issues)
+		}
+
+		// Expire the actual cached entry after release() under the cache lock so
+		// withdraw() cannot overwrite entry.used with time.Now().
+		e.progress.mu.Lock()
+		expiredEntry.used = time.Now().Add(-symbolProgressTTL - time.Second)
+		e.progress.mu.Unlock()
+
+		reacquired, releaseNew, err := e.progress.acquire(t.Context(), p, leg, []string{p.Roots[0].ID}, true)
+		testutil.FailErr(t, "reacquire after expiry", err)
+		releaseNew()
+		if reacquired == expiredEntry {
+			t.Fatal("expected expired cached progress entry to be evicted and replaced")
+		}
+
+		fresh, err := search.NewRouter(nil, nil, e).Execute(t.Context(), &search.RoutedPlan{Symbol: leg}, 100)
+		testutil.FailErr(t, "execute fresh symbol search after expiry", err)
+		if !fresh.Exhaustive || len(fresh.Issues) != 0 || len(fresh.Hits) != 2 {
+			t.Fatalf("expected clean exhaustive result after expiry: exhaustive=%v hits=%d issues=%+v", fresh.Exhaustive, len(fresh.Hits), fresh.Issues)
+		}
+	})
 }

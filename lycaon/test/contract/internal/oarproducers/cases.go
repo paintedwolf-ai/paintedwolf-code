@@ -2,6 +2,7 @@ package oarproducers
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"maps"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/registered"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -44,6 +46,7 @@ const (
 	entryBlock
 	entryAfterTool
 	entryCredential
+	entryPublication
 )
 
 // caseEntry is the production hook that delivers an anchor's occurrences and
@@ -64,6 +67,7 @@ type caseEntry struct {
 var caseEntries = map[string]caseEntry{
 	oar.AnchorToolRejected:             {entryRejected, []string{RecipientCoordinator, RecipientWorker, RecipientUnscoped}, "command"},
 	oar.AnchorToolPost:                 {entryAfterTool, []string{RecipientCoordinator, RecipientUnscoped}, "command"},
+	oar.AnchorReferencePublication:     {entryPublication, []string{RecipientCoordinator, RecipientUnscoped}, "python"},
 	oar.AnchorCredentialAssignment:     {entryCredential, []string{RecipientCoordinator, RecipientUnscoped}, "write"},
 	oar.AnchorSessionPreInvoke:         {entryBlock, []string{RecipientCoordinator, RecipientUnscoped}, "task"},
 	oar.AnchorCoordinatorPreInvoke:     {entryBlock, []string{RecipientCoordinator}, "verify"},
@@ -441,7 +445,32 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 				Name: "args", Facts: []string{"tool_args", "paintedwolf.handle", "paintedwolf.query"},
 				Values: []any{map[string]any{"command": "run"}, map[string]any{"handle": "cmd-1"}, map[string]any{"query": "x"}},
 				Labels: []string{"command", "handle", "query"},
+			},
+			casegen.Knob{
+				Name: "python_outside_attempts",
+				Facts: []string{
+					"paintedwolf.python_outside_attempts",
+					"paintedwolf.python_outside_paths_display",
+					"paintedwolf.python_outside_withheld",
+					"paintedwolf.python_folders_display",
+				},
+				Values: []any{int32(0), int32(1)},
+			},
+			casegen.Knob{
+				Name: "python_outside_read_route",
+				Facts: []string{
+					"paintedwolf.python_outside_read_route",
+					"paintedwolf.python_outside_route_command",
+					"paintedwolf.python_outside_route_read",
+				},
+				Values: []any{"", "command", "read", "attach", "invalid"},
 			})
+	case entryPublication:
+		knobs = append(knobs, casegen.Knob{
+			Name:   "reference_stream",
+			Facts:  []string{"paintedwolf.secret_unresolved_places", "paintedwolf.secret_unresolved_places_display"},
+			Values: []any{defaultReferenceStream, "stderr"},
+		})
 	case entryCredential:
 		values := make([]any, len(credentialValues))
 		for i, v := range credentialValues {
@@ -725,27 +754,30 @@ func reads(sources []string, facts ...string) bool {
 
 // occurrence is one generated case's producer inputs.
 type occurrence struct {
-	rule      *oar.Rule
-	recipient string
-	cell      AuthCell
-	sessID    string
-	tool      string
-	code      policycode.Code
-	mcpCode   string
-	data      map[string]any
-	fields    []fieldValue
-	confine   confine.Observation
-	refusals  []int
-	doomCount int
-	doomCode  string
-	noSession bool
-	args      map[string]any
-	worktree  string
-	count     int
-	content   string
-	harvested bool
-	ignored   bool
-	repeat    int
+	rule                  *oar.Rule
+	recipient             string
+	cell                  AuthCell
+	sessID                string
+	tool                  string
+	code                  policycode.Code
+	mcpCode               string
+	data                  map[string]any
+	fields                []fieldValue
+	confine               confine.Observation
+	refusals              []int
+	doomCount             int
+	doomCode              string
+	noSession             bool
+	args                  map[string]any
+	worktree              string
+	pythonOutsideAttempts int32
+	pythonOutsideRoute    string
+	referenceStream       string
+	count                 int
+	content               string
+	harvested             bool
+	ignored               bool
+	repeat                int
 }
 
 type fieldValue struct {
@@ -828,6 +860,12 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			o.args = v.(map[string]any)
 		case name == "worktree":
 			o.worktree = v.(string)
+		case name == "python_outside_attempts":
+			o.pythonOutsideAttempts = v.(int32)
+		case name == "python_outside_read_route":
+			o.pythonOutsideRoute = v.(string)
+		case name == "reference_stream":
+			o.referenceStream = v.(string)
 		case name == "content":
 			o.content = v.(string)
 		case name == "harvested":
@@ -963,7 +1001,32 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 			return nil
 		})
 	case entryAfterTool:
+		if o.pythonOutsideRoute != "" {
+			_, _, _ = h.Policy.Block(cctx, oar.AnchorToolPost, sess, o.tool, maps.Clone(o.args), func(gc *oar.GuardContext) error {
+				gc.PutRejectData("PYTHON_PATH_OUTSIDE_FOLDERS", map[string]any{
+					"python_outside_attempts":   int64(o.pythonOutsideAttempts),
+					"python_outside_read_route": o.pythonOutsideRoute,
+				})
+				gc.ObservationData["python_outside_paths_display"] = `"/etc/hosts"`
+				gc.ObservationData["python_outside_withheld"] = false
+				gc.ObservationData["python_folders_display"] = "$repo"
+				return nil
+			})
+			return nil
+		}
 		facts := guidance.ToolResultFacts{Confine: o.confine}
+		if o.pythonOutsideAttempts > 0 {
+			facts = facts.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
+				Summary: &pythonruntime.OutsidePathSummary{
+					Attempts: o.pythonOutsideAttempts,
+					Samples: []pythonruntime.OutsidePathSample{{
+						Path:   "/etc/hosts",
+						PathID: sha256.Sum256([]byte("/etc/hosts")),
+					}},
+				},
+				FolderVars: []string{"repo"},
+			})
+		}
 		if o.worktree != "" {
 			snap, cleanup, err := p.worktree.snapshot(ctx, o.worktree)
 			defer cleanup()
@@ -973,6 +1036,8 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 			facts.IndexWatch = snap
 		}
 		_, _ = h.Policy.AfterTool(cctx, sess, o.tool, maps.Clone(o.args), "ok", o.count, facts)
+	case entryPublication:
+		_, _ = h.Policy.AfterTool(cctx, sess, o.tool, maps.Clone(o.args), "ok", 1, PublicationFacts(o.referenceStream))
 	case entryCredential:
 		if o.harvested {
 			for _, root := range []string{o.sessID, "coord-parent-" + o.sessID} {

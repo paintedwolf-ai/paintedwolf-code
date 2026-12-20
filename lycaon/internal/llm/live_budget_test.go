@@ -265,7 +265,7 @@ func TestPromptSizingLimitsFollowTheCappedBudget(t *testing.T) {
 		{name: "fallback sized window", window: 262144, toolBytes: 524288, loops: 256, sum: 16384},
 		{name: "small window lowers every limit", window: 32768, toolBytes: 65536, loops: 32, sum: 2048},
 		{name: "a raised cap raises the sizes", window: 1_048_572, maxLive: 393216, toolBytes: 1048576, loops: 1023, sum: 32768},
-		{name: "explicit window stays uncapped", window: 1_048_572, explicit: true, toolBytes: 2097144, loops: 1023, sum: 65535},
+		{name: "explicit window stays uncapped", window: 1_048_572, explicit: true, toolBytes: 524288, loops: 1023, sum: 16384},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := compaction.DefaultCompactionConfig()
@@ -278,6 +278,11 @@ func TestPromptSizingLimitsFollowTheCappedBudget(t *testing.T) {
 			}
 			out, limits, err := ApplyLiveBudget(cfg, policy, stubContextLength{n: tc.window}, testWindows(t))
 			testutil.FailErr(t, "ApplyLiveBudget", err)
+			if tc.explicit {
+				if out.ModelContextWindow != tc.window || out.WindowSource != compaction.WindowSourceExplicit {
+					t.Fatalf("explicit admission window = (%d, %q), want (%d, %q)", out.ModelContextWindow, out.WindowSource, tc.window, compaction.WindowSourceExplicit)
+				}
+			}
 			if limits.MaxToolResultBytes != tc.toolBytes || limits.MaxCoordinatorLoopCycles != tc.loops || limits.MaxWorkerSummaryChars != tc.sum || out.MaxWorkerSummaryChars != tc.sum {
 				t.Fatalf("limits %+v summary %d", limits, out.MaxWorkerSummaryChars)
 			}

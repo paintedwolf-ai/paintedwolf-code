@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -75,6 +76,7 @@ func (m *Status) Preparing(ctx context.Context, sess *api.Session, sessionID str
 		Kind:       api.ActivityKindPreparingContext,
 		Status:     api.ActivityStatusActive,
 		StartedAt:  time.Now().UTC(),
+		Role:       observability.SessionCallRole(sess.ParentSessionID).Activity(),
 	}
 	m.events.PublishActivity(ctx, sess.ProjectID, event.SessionID, event)
 	var once sync.Once

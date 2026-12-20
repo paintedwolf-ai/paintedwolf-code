@@ -2,6 +2,7 @@ package turnload
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,11 +28,14 @@ func predict(tools ...string) Decision {
 	return d
 }
 
+// standingNames lists the standing set by name; Standing itself lists it in
+// offer order.
 func standingNames(l *Ledger, session string) string {
 	var names []string
 	for _, load := range l.Standing(session).Tools {
 		names = append(names, load.Tool)
 	}
+	slices.Sort(names)
 	return strings.Join(names, ",")
 }
 

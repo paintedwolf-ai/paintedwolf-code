@@ -78,7 +78,7 @@ type stubWatchDeliveryRecorder struct {
 	delivery inject.WatchDelivery
 }
 
-func (r *stubWatchDeliveryRecorder) PrepareWatches(context.Context, *api.Session, string) (inject.WatchDelivery, error) {
+func (r *stubWatchDeliveryRecorder) PrepareWatches(context.Context, *api.Session, inject.WatchDestination) (inject.WatchDelivery, error) {
 	return r.delivery, nil
 }
 func (r *stubWatchDeliveryRecorder) CommitWatches(context.Context, string, inject.WatchDelivery) error {
@@ -202,9 +202,9 @@ func TestReviewSurfaceWatchDeliveryREV01(t *testing.T) {
 				}},
 				Deliveries: assembly.Deliveries{
 					Watches: &stubWatchDeliveryRecorder{delivery: inject.WatchDelivery{
-						DeliveryID: richBatch.DeliveryID,
-						RequestKey: richBatch.RequestKey,
-						Block:      richBlock,
+						DeliveryID:  richBatch.DeliveryID,
+						Destination: inject.WatchDestination{Key: richBatch.RequestKey},
+						Block:       richBlock,
 					}},
 				},
 			})

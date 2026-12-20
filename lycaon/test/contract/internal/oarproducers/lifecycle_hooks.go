@@ -2,6 +2,7 @@ package oarproducers
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/actionenvelope"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -154,6 +156,7 @@ func (h *Harness) RunLifecycleHookProducers(ctx context.Context, cells []AuthCel
 		oar.AnchorCoordinatorPreInvoke:     h.runCoordinatorPreInvokeHook,
 		oar.AnchorContentOutput:            h.runContentOutputHook,
 		oar.AnchorToolPost:                 h.runToolPostHook,
+		oar.AnchorReferencePublication:     h.runPublicationHook,
 		oar.AnchorCredentialAssignment:     h.runCredentialAssignmentHook,
 		oar.AnchorCoordinatorCloseoutCheck: h.runCoordinatorCloseoutHook,
 		oar.AnchorWorkerReportCheck:        h.runWorkerReportHook,
@@ -411,6 +414,55 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/doom_warn_handle", cell, slices.Contains(cell.Auth.Offered, "command_output"))
 			}
 		}
+		if slices.Contains(cell.Auth.Offered, "python") || hasCmd || cell.IsBoundary {
+			_ = h.takeAdvisories()
+			outsideFacts := guidance.ToolResultFacts{}.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
+				Summary: &pythonruntime.OutsidePathSummary{
+					Attempts: 2,
+					Samples: []pythonruntime.OutsidePathSample{{
+						Path:   "/etc/hosts",
+						PathID: sha256.Sum256([]byte("/etc/hosts")),
+					}},
+				},
+				FolderVars: []string{"repo"},
+			})
+			if slices.Contains(cell.Auth.Offered, "python") || cell.IsBoundary {
+				_, _ = h.Policy.AfterTool(cctx, sess, "python", map[string]any{"code": "open('/etc/hosts')"}, "ok", 1, outsideFacts)
+				h.EvalCount++
+				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/python_outside_paths", cell, slices.Contains(cell.Auth.Offered, "python"))
+			} else {
+				_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "python3 -c \"open('/etc/hosts')\""}, "ok", 1, outsideFacts)
+				h.EvalCount++
+				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/command_python_outside_paths", cell, hasCmd)
+			}
+		}
+	}
+	return out
+}
+
+const defaultReferenceStream = "stdout"
+
+// PublicationFacts supplies a published stream to the production post-tool hook.
+func PublicationFacts(stream string) guidance.ToolResultFacts {
+	return guidance.ToolResultFacts{}.WithPythonReferencePlaces(guidance.PythonReferencePlaces{ExecutionID: "run", Places: []pythonruntime.ReferencePlace{{Kind: stream, Count: 1}}})
+}
+
+func (h *Harness) runPublicationHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
+	var out []FiredOutcome
+	for idx, cell := range cells {
+		sessID := fmt.Sprintf("publication-%d", idx)
+		h.bindSession(sessID, cell)
+		for _, tool := range []string{"python", "command"} {
+			offered := slices.Contains(cell.Auth.Offered, tool)
+			if !offered && !cell.IsBoundary {
+				continue
+			}
+			_ = h.takeAdvisories()
+			h.resetExercisedEdges()
+			_, _ = h.Policy.AfterTool(cell.Context(ctx, sessID), cell.Session(sessID), tool, nil, "ok", 1, PublicationFacts(defaultReferenceStream))
+			h.EvalCount++
+			h.drainAdvisoriesTo(&out, oar.AnchorReferencePublication, oar.AnchorReferencePublication+"/"+tool, cell, offered)
+		}
 	}
 	return out
 }
@@ -516,7 +568,7 @@ func (h *Harness) runCoordinatorCloseoutHook(ctx context.Context, cells []AuthCe
 				return nil
 			}},
 			{"progress_open", func(gc *oar.GuardContext) error {
-				gc.Workers.WorkersIdle, gc.Progress.ProgressOpenItems, gc.Workflow.BatchReadyIgnoringProgress = true, 2, true
+				gc.Workers.WorkersIdle, gc.Progress.ProgressOpenItems = true, 2
 				return nil
 			}},
 			{"review_verdict_missing", func(gc *oar.GuardContext) error {
@@ -632,7 +684,13 @@ func (h *Harness) runCoordinatorMidTurnNoteHook(ctx context.Context, cells []Aut
 			h.EvalCount++
 			_ = h.takeAdvisories()
 		}
-		for _, obsCode := range []string{"mid_turn_note_ungrounded", "mid_turn_note_wait_fallback"} {
+		for _, obsCode := range []string{
+			"mid_turn_note_ungrounded",
+			"mid_turn_note_wait_fallback",
+			"mid_turn_note_repair_invalid",
+			"mid_turn_note_repair_stale",
+			"mid_turn_note_repair_published",
+		} {
 			_ = h.takeAdvisories()
 			gc := oar.NewGuardContext()
 			gc.Rejection.RejectObservation = obsCode

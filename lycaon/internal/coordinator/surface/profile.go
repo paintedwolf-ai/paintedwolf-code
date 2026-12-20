@@ -118,7 +118,7 @@ func investigateHardBlockActiveWithOpts(
 	if childSubroutineBlocksInvestigate(runCtx) {
 		return true
 	}
-	if state.WorkersInFlight > 0 {
+	if state.WorkersInFlight > 0 || state.WorkerReadUnknown {
 		return true
 	}
 	// Visible user turns regain investigate after structural blocks clear.

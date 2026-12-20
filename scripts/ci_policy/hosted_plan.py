@@ -106,9 +106,14 @@ def lanes():
         admission = lane.get('admission_checks', [])
         if ('admission_checks' in lane and lane.get('phases') != 'admission'
                 or not isinstance(admission, list)
-                or not all(isinstance(check, dict) and set(check) == {'run', 'inputs'} and strings(check['run'])
-                           and check['run'][0] in targets and strings(check['inputs']) for check in admission)):
-            raise ValueError(f'CI lane {name} has invalid early checks: each runs a task when its input globs change')
+                or not all(isinstance(check, dict) and {'run'} < set(check) <= {'run', 'inputs', 'package'}
+                           and strings(check['run']) and check['run'][0] in targets
+                           and ('inputs' not in check or strings(check['inputs']))
+                           and ('package' not in check or isinstance(check['package'], str)
+                                and check['package'].startswith('./'))
+                           for check in admission)):
+            raise ValueError(f'CI lane {name} has invalid early checks: each runs a task when its input globs '
+                             'or the Go package it names change')
 
         if lane.get("priority", "normal") not in hosted_schedule.PRIORITIES:
             raise ValueError(f"CI lane {name} has an invalid scheduling priority")
@@ -314,7 +319,7 @@ def matrix(profile, suite="all", scope=None, platform=False, timings=None):
         needs = provisioned(lane, profile)
         if lane.get("phases") == "admission":
             # The early checks a change selects run in this lane, so they need what their targets declare.
-            for run in admission_runs(lane, scope):
+            for run in admission_runs(lane, scope, resolve=False):
                 early = provisioned({"targets": run[:1], "arguments": run[2:] if run[1:2] == ["--"] else run[1:]},
                                     profile)
                 needs = {name: used or name != "runtime_engines" and early[name] for name, used in needs.items()}

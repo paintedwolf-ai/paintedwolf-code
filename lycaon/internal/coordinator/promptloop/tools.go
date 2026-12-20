@@ -3,7 +3,6 @@ package promptloop
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -75,7 +74,9 @@ type toolCaptures struct {
 type toolResultProjection struct {
 	reject  *toolrejection.ToolReject
 	content string
-	facts   guidance.ToolResultFacts
+	// outputBanner is the host notice that ends content, if the fit appended one.
+	outputBanner string
+	facts        guidance.ToolResultFacts
 	// limit records how session output limits cut what the model receives.
 	limit agentpresence.OutputLimit
 }
@@ -89,9 +90,11 @@ func (p toolResultProjection) withCode(code policycode.Code) toolResultProjectio
 // invoked records whether the action started.
 type toolInvocation struct {
 	content string
-	facts   guidance.ToolResultFacts
-	reject  *guidance.Refusal
-	invoked bool
+	// outputBanner is the host notice the output fit appended to content.
+	outputBanner string
+	facts        guidance.ToolResultFacts
+	reject       *guidance.Refusal
+	invoked      bool
 	// hostAnswered marks a result produced before the subsystem owner ran.
 	hostAnswered     bool
 	receipt          *api.InvocationReceipt
@@ -105,6 +108,7 @@ type toolInvocation struct {
 // [OAR-OPS-6] Parallel captures cannot deliver content withheld by policy.
 func (t *toolInvocation) replaceContent(content string) {
 	t.content = content
+	t.outputBanner = ""
 	t.facts.ContentReplaced = true
 	t.captures = toolCaptures{}
 	for i := range t.facts.Feedback {
@@ -123,6 +127,7 @@ func (t toolInvocation) refusedBy(reject *guidance.Refusal) toolInvocation {
 		return t
 	}
 	t.content = reject.Body
+	t.outputBanner = ""
 	// The final refusal selects the card; earlier observations remain attached.
 	t.facts = reject.Facts.Merge(t.facts)
 	t.reject = reject
@@ -262,12 +267,8 @@ func (l *toolInvocations) executeToolCall(
 	toolCtx.Effects.ArgsTruncated = tc.ArgsTruncated
 	toolCtx.Effects.ArgsMalformed = tc.ArgsMalformed
 	toolCtx.Identity.ToolCallID = tc.ID
-	if toolCtx.Turn.TurnOfferedToolNames != nil && !slices.Contains(toolCtx.Turn.TurnOfferedToolNames, tc.Name) {
-		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, unofferedToolCode(tc.Name, toolCtx.Turn.TurnSurfaceID), nil))
-	}
-	// The active turn compile determines whether the definition is reachable.
-	if !surfaceAllowsTool(toolCtx.Turn.TurnToolPlan, toolCtx.Turn.TurnSurfaceID, tc.Name) {
-		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, offSurfaceCode(tc.Name, toolCtx.Turn.TurnSurfaceID), nil))
+	if code := turnDenialCode(sess, &toolCtx, tc.Name); code != "" {
+		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, code, nil))
 	}
 	if l.Context.Deps.Tools == nil {
 		out := failedInvocation("", toolCaptures{})
@@ -277,6 +278,9 @@ func (l *toolInvocations) executeToolCall(
 	def, ok := l.Context.Deps.Tools.Definition(tc.Name)
 	if !ok {
 		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, policycode.ToolOwnerFailed, nil))
+	}
+	if reject := toolCtx.Turn.RejectBinding(def.Meta); reject != nil {
+		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, reject.Code, nil))
 	}
 	argsDigest, err := invocation.ToolArgsDigest(tc.Name, tc.Args)
 	if err != nil {
@@ -424,16 +428,10 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 	if l.Deps.AfterToolRun != nil {
 		toolContent = l.Deps.AfterToolRun(ctx, sess, run.call.Name, run.call.Args, toolContent, true, run.toolCtx.Effects.Out)
 	}
-	// Lifecycle hooks contribute facts before this merge.
-	facts := guidance.ToolResultFacts{}
-	if run.toolCtx.Effects.Out != nil {
-		facts = facts.Merge(run.toolCtx.Effects.Out.Facts)
-	}
 	// Record search outcomes before enrichment changes structured output.
 	l.Nudges.recordSearchOutcome(ctx, run.sessionID, run.call.Name, run.call.Args, run.output)
 	return toolInvocation{
 		content:  toolContent,
-		facts:    facts,
 		invoked:  ownerInvoked,
 		receipt:  run.receipt,
 		contract: run.contract,

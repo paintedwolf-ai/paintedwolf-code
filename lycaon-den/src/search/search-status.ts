@@ -21,7 +21,7 @@ export function searchCoverageNote(
   }
   // Background refreshes retain the previous searchable generation.
   if (reasons.size === 1 && reasons.has("catalog_refreshing")) return "";
-  if (result?.exhaustive === false || reasons.has("catalog_bounded") || reasons.has("files_skipped")) {
+  if (result?.exhaustive === false || reasons.has("catalog_bounded") || reasons.has("files_skipped") || reasons.has("watch_unproven")) {
     return "Results may be incomplete.";
   }
   return "";
@@ -48,6 +48,7 @@ export function searchIssueNotes(issues: readonly SearchIssue[] = []): string {
   if (has("time_budget")) notes.push("The search reached its time limit. Narrow the query to cover more files.");
   if (has("symbol_pending")) notes.push("Symbol search is continuing. More declarations may appear.");
   if (has("symbol_budget")) notes.push("The symbol search stopped before checking every candidate. Type more of the name to find more declarations.");
+  if (has("watch_unproven")) notes.push("Watch coverage could not prove earlier pages remained unchanged while continuing this search; some matches may be stale or missing.");
   if (has("result_limit")) notes.push("The result limit was reached. Narrow the query to see additional matches.");
   return notes.join(" ");
 }

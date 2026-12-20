@@ -43,7 +43,7 @@ func TestNormalizeRootDisplayLabel(t *testing.T) {
 
 func TestNormalizeRootDisplayLabelRefusesHostNamespaces(t *testing.T) {
 	t.Parallel()
-	for _, label := range []string{"scratch", "SCRATCH", "  Scratch  "} {
+	for _, label := range []string{"scratch", "SCRATCH", "  Scratch  ", "output", "OUTPUT", "  Output  "} {
 		_, err := project.NormalizeRootDisplayLabel(label)
 		if !errors.Is(err, project.ErrReservedRootLabel) || !errors.Is(err, project.ErrInvalidRootLabel) {
 			t.Fatalf("NormalizeRootDisplayLabel(%q) err = %v, want a reserved invalid label", label, err)

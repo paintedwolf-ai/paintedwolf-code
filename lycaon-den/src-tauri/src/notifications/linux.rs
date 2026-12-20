@@ -3,7 +3,7 @@
 mod activation;
 mod delivery;
 mod identity;
-pub(super) mod launcher;
+mod launcher;
 
 pub(crate) use activation::present_main_window;
 
@@ -23,6 +23,48 @@ use tauri::{AppHandle, Manager};
 
 use delivery::Delivery;
 
+use super::NotificationError;
+
+pub(super) struct LinuxNotifications;
+
+impl LinuxNotifications {
+    pub(super) fn setup(app: AppHandle) -> Result<(), String> {
+        setup(app)
+    }
+
+    pub(super) fn shutdown(app: &AppHandle) {
+        shutdown(app);
+    }
+
+    pub(super) async fn permission_state(host: &AppHandle) -> Result<String, NotificationError> {
+        permission(host).await
+    }
+
+    pub(super) async fn request_permission(host: &AppHandle) -> Result<String, NotificationError> {
+        permission(host).await
+    }
+
+    pub(super) async fn send(
+        host: &AppHandle,
+        title: String,
+        body: String,
+        session_id: Option<String>,
+    ) -> Result<String, NotificationError> {
+        send(host, title, body, session_id).await
+    }
+
+    pub(super) async fn set_badge_count(host: &AppHandle, count: i64) -> Result<(), NotificationError> {
+        launcher::set_badge_count(host, count).await
+    }
+
+    pub(super) async fn cancel_sessions(
+        host: &AppHandle,
+        session_ids: Vec<String>,
+    ) -> Result<(), NotificationError> {
+        cancel(host, session_ids).await
+    }
+}
+
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 const SESSION_CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 
@@ -39,7 +81,7 @@ enum Command {
 struct Request {
     command: Command,
     deadline: Instant,
-    reply: mpsc::SyncSender<Result<String, String>>,
+    reply: mpsc::SyncSender<Result<String, NotificationError>>,
 }
 
 /// Worker-thread state; requests reach it as main-loop callbacks.
@@ -107,12 +149,12 @@ pub(super) fn shutdown(app: &AppHandle) {
     }
 }
 
-async fn request(app: &AppHandle, command: Command) -> Result<String, String> {
+async fn request(app: &AppHandle, command: Command) -> Result<String, NotificationError> {
     let state = app
         .try_state::<NativeNotifications>()
-        .ok_or("Desktop notifications are unavailable")?;
+        .ok_or(NotificationError::Unavailable)?;
     if state.stopped.load(Ordering::Acquire) {
-        return Err("Desktop notifications have stopped".into());
+        return Err(NotificationError::Stopped);
     }
     let context = state.context.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -126,13 +168,13 @@ async fn request(app: &AppHandle, command: Command) -> Result<String, String> {
         context.invoke(move || handle(request));
         receiver
             .recv_timeout(REQUEST_TIMEOUT + Duration::from_secs(1))
-            .map_err(|_| "Desktop notification response timed out".to_string())?
+            .map_err(|_| NotificationError::TimedOut)?
     })
     .await
-    .map_err(|error| error.to_string())?
+    .map_err(|error| NotificationError::Platform(error.to_string()))?
 }
 
-pub(super) async fn permission(app: &AppHandle) -> Result<String, String> {
+pub(super) async fn permission(app: &AppHandle) -> Result<String, NotificationError> {
     request(app, Command::Permission).await
 }
 
@@ -142,7 +184,7 @@ pub(super) async fn send(
     title: String,
     body: String,
     session_id: Option<String>,
-) -> Result<String, String> {
+) -> Result<String, NotificationError> {
     request(
         app,
         Command::Send {
@@ -154,7 +196,7 @@ pub(super) async fn send(
     .await
 }
 
-pub(super) async fn cancel(app: &AppHandle, sessions: Vec<String>) -> Result<(), String> {
+pub(super) async fn cancel(app: &AppHandle, sessions: Vec<String>) -> Result<(), NotificationError> {
     request(app, Command::Cancel(sessions)).await.map(|_| ())
 }
 
@@ -169,7 +211,7 @@ fn handle(request: Request) {
         while let Some(request) = REQUESTS.with(|requests| requests.borrow_mut().pop_front()) {
             let result = match worker.as_mut() {
                 Some(worker) => worker.serve(&request.command, request.deadline),
-                None => Err("Desktop notifications have stopped".into()),
+                None => Err(NotificationError::Stopped),
             };
             let _ = request.reply.send(result);
         }
@@ -177,9 +219,9 @@ fn handle(request: Request) {
 }
 
 impl Worker {
-    fn serve(&mut self, command: &Command, deadline: Instant) -> Result<String, String> {
+    fn serve(&mut self, command: &Command, deadline: Instant) -> Result<String, NotificationError> {
         if deadline <= Instant::now() {
-            return Err("The desktop notification request expired".into());
+            return Err(NotificationError::TimedOut);
         }
         if self
             .delivery
@@ -216,11 +258,13 @@ impl Worker {
                 Some(delivery),
             ) => delivery
                 .send(title.clone(), body.clone(), session_id.clone(), deadline)
-                .map(|outcome| outcome.as_str().to_string()),
-            (Command::Cancel(sessions), Some(delivery)) => {
-                delivery.cancel(sessions, deadline).map(|_| String::new())
-            }
-            _ => Err("The desktop notification service is unavailable".into()),
+                .map(|outcome| outcome.as_str().to_string())
+                .map_err(NotificationError::Platform),
+            (Command::Cancel(sessions), Some(delivery)) => delivery
+                .cancel(sessions, deadline)
+                .map(|_| String::new())
+                .map_err(NotificationError::Platform),
+            _ => Err(NotificationError::Unavailable),
         }
     }
 }
@@ -252,7 +296,7 @@ mod tests {
         for response in [nested_response, next_response] {
             assert_eq!(
                 response.try_recv(),
-                Ok(Err("Desktop notifications have stopped".into()))
+                Ok(Err(NotificationError::Stopped))
             );
         }
     }

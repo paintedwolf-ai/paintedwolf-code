@@ -1,9 +1,13 @@
 package bloblifecycle
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // RemoveTree releases managed files only after all archive readers finish.
@@ -17,5 +21,34 @@ func RemoveTree(dataDir, path string) error {
 	lifecycle := ForDevice(dataDir)
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
-	return os.RemoveAll(path)
+
+	heldRoot, err := os.OpenRoot(root)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	defer func() { _ = heldRoot.Close() }()
+
+	if _, err := heldRoot.Lstat(rel); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	expected, err := fspath.EntryIdentity(filepath.Join(root, rel))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if err := fseffect.RemoveTreeGuarded(fseffect.Location{Root: root, Rel: rel}, expected); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return nil
 }

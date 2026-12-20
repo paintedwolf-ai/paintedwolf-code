@@ -82,4 +82,14 @@ describe("workerTranscriptMarkdownSource", () => {
     expect(out).toBe(raw);
     expect(out).not.toContain("## Complete");
   });
+
+  it("decodes XML entities in one substitution pass and preserves double-encoded text", () => {
+    const singleEncoded = `<task job_id="job-2"><task_result>&lt;b&gt;&quot;hi&quot; &amp; &#39;ok&#39;&lt;/b&gt;</task_result></task>`;
+    expect(workerTranscriptMarkdownSource(singleEncoded)).toBe(`<b>"hi" & 'ok'</b>`);
+
+    const doubleEncoded = `<task job_id="job-3"><task_result>&amp;lt;script&amp;gt;alert(1)&amp;lt;/script&amp;gt; &amp;quot;q&amp;quot; &amp;#39;s&amp;#39; &amp;amp;</task_result></task>`;
+    expect(workerTranscriptMarkdownSource(doubleEncoded)).toBe(
+      "&lt;script&gt;alert(1)&lt;/script&gt; &quot;q&quot; &#39;s&#39; &amp;",
+    );
+  });
 });

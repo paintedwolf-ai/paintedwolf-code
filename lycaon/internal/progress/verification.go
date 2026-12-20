@@ -134,6 +134,7 @@ type VerificationPredicate struct {
 type VerificationObservation struct {
 	InspectionNote string                `json:"inspection_note,omitempty"`
 	Mismatch       bool                  `json:"mismatch,omitempty"`
+	RefusalCode    string                `json:"refusal_code,omitempty"`
 	ReceiptID      string                `json:"receipt_id"`
 	Objective      VerificationObjective `json:"objective"`
 	Method         VerificationMethod    `json:"method"`
@@ -144,21 +145,11 @@ type VerificationObservation struct {
 	Skipped        bool                  `json:"skipped,omitempty"`
 }
 
-// VerificationStatus is the outcome of one verification objective.
-type VerificationStatus string
-
-const (
-	VerificationUnverified VerificationStatus = "unverified"
-	VerificationSkipped    VerificationStatus = "skipped"
-	VerificationFailed     VerificationStatus = "failed"
-	VerificationVerified   VerificationStatus = "verified"
-)
-
 // VerificationDecision records the outcome for the exact requested subject.
 type VerificationDecision struct {
-	ReceiptID string             `json:"receipt_id,omitempty"`
-	Status    VerificationStatus `json:"status"`
-	Reason    string             `json:"reason,omitempty"`
+	ReceiptID string                   `json:"receipt_id,omitempty"`
+	Status    api.VerificationDecision `json:"status"`
+	Reason    string                   `json:"reason,omitempty"`
 }
 
 func (o VerificationObjective) Validate() error {
@@ -194,8 +185,8 @@ func (o VerificationObjective) Validate() error {
 }
 
 func (o VerificationObjective) Evaluate(current VerificationArtifact, observed VerificationObservation) VerificationDecision {
-	d := VerificationDecision{Status: VerificationUnverified}
-	if o.Validate() != nil || current != o.Artifact {
+	d := VerificationDecision{Status: api.VerificationDecisionUnverified}
+	if o.Validate() != nil {
 		d.Reason = "unavailable_or_stale_subject"
 		return d
 	}
@@ -204,12 +195,21 @@ func (o VerificationObjective) Evaluate(current VerificationArtifact, observed V
 		return d
 	}
 	d.ReceiptID = observed.ReceiptID
+	if !observed.Executed && observed.RefusalCode != "" {
+		d.Reason = "blocked"
+		return d
+	}
+	if current != o.Artifact {
+		d.ReceiptID = ""
+		d.Reason = "unavailable_or_stale_subject"
+		return d
+	}
 	if observed.Method == VerificationMethodManualInspection {
 		d.Reason = "manual_inspection"
 		return d
 	}
 	if observed.Skipped {
-		d.Status = VerificationSkipped
+		d.Status = api.VerificationDecisionSkipped
 		return d
 	}
 	if !observed.Executed || observed.Selector != o.Predicate.Selector {
@@ -219,7 +219,7 @@ func (o VerificationObjective) Evaluate(current VerificationArtifact, observed V
 	predicate := verificationPredicates[o.Predicate.Kind]
 	if observed.Method == VerificationMethodChildExit && predicate.method != VerificationMethodChildExit && observed.Executed {
 		if observed.Observed != "0" {
-			d.Status = VerificationFailed
+			d.Status = api.VerificationDecisionFailed
 			d.Reason = "checker_failed"
 		} else {
 			d.Reason = "exit_without_assertion"
@@ -234,9 +234,9 @@ func (o VerificationObjective) Evaluate(current VerificationArtifact, observed V
 	if predicate.pageRange {
 		passed = observed.Count >= o.Predicate.Minimum && observed.Count <= o.Predicate.Maximum
 	}
-	d.Status = VerificationFailed
+	d.Status = api.VerificationDecisionFailed
 	if passed {
-		d.Status = VerificationVerified
+		d.Status = api.VerificationDecisionVerified
 	}
 	return d
 }
@@ -314,12 +314,12 @@ func applyVerificationEdits(session string, m Mutation, opts ApplyOptions, edit 
 				return errors.New("verification objective already bound; create a new objective for a changed subject")
 			}
 			if row.Verification == nil {
-				row.Verification = &VerificationRecord{DeclaredAt: time.Now().UTC(), Objective: objective, Decision: VerificationDecision{Status: VerificationUnverified, Reason: "awaiting_receipt"}}
+				row.Verification = &VerificationRecord{DeclaredAt: time.Now().UTC(), Objective: objective, Decision: VerificationDecision{Status: api.VerificationDecisionUnverified, Reason: "awaiting_receipt"}}
 			}
 		}
-		if skip[row.ID] && row.Verification != nil && row.Verification.Decision.Status == VerificationUnverified {
+		if skip[row.ID] && row.Verification != nil && row.Verification.Decision.Status == api.VerificationDecisionUnverified {
 			next := *row.Verification
-			next.Decision = VerificationDecision{Status: VerificationSkipped, Reason: "item_skipped"}
+			next.Decision = VerificationDecision{Status: api.VerificationDecisionSkipped, Reason: "item_skipped"}
 			row.Verification = &next
 		}
 		if observed := opts.Observation; observed != nil && observed.Objective.ItemID == row.ID {
@@ -342,7 +342,7 @@ func applyVerificationEdits(session string, m Mutation, opts ApplyOptions, edit 
 			if !duplicate {
 				next := *prior
 				next.History = append(slices.Clone(prior.History), VerificationAttempt{Observation: *observed, Decision: decision})
-				if decision.Status != VerificationUnverified && decision.Status != VerificationSkipped || prior.Decision.Status != VerificationFailed {
+				if decision.Status != api.VerificationDecisionUnverified && decision.Status != api.VerificationDecisionSkipped || prior.Decision.Status != api.VerificationDecisionFailed {
 					next.Decision = decision
 				}
 				row.Verification = &next

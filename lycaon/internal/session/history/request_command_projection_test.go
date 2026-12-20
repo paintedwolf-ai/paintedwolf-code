@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -87,8 +88,7 @@ func TestFittingLargeCompletedSourceLeavesRoomForContinuation(t *testing.T) {
 	sessionRepositories := storetest.New(t, testdbseed.DefaultProjectID)
 	svc := &Service{sessionStore: sessionRepositories.Sessions, transcriptStore: sessionRepositories.Transcript, compactionStore: sessionRepositories.Compaction, recallAvailable: func(context.Context, *api.Session) bool { return true }}
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow = 8192
-	cfg.HardCeilingTokens = 6000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 8192, HardCeilingPct: 73})
 	svc.Compactor = compaction.NewSimpleCompactor(cfg, nil)
 	req := modelcall.CompletionRequest{
 		Messages: append([]api.Message{{ID: "standing", Role: api.MessageRoleSystem, Content: strings.Repeat("standing ", 100)}}, rows...),

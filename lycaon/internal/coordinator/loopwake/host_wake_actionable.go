@@ -131,9 +131,15 @@ func BuildHostWakeActionable(deps HostWakeActionableDeps) func(ctx context.Conte
 		state := surface.ImplementSessionState{}
 		if deps.GetSession != nil && deps.ImplementSessionState != nil {
 			sess, sessErr := deps.GetSession(ctx, in.SessionID)
-			if sessErr == nil && sess != nil {
+			if sessErr != nil {
+				return api.WakeReasonLookupFailed
+			}
+			if sess != nil {
 				state = deps.ImplementSessionState(ctx, sess)
 			}
+		}
+		if state.WorkerReadUnknown {
+			return api.WakeReasonLookupFailed
 		}
 		if !HostWakeActionableFromHistory(msgs, state) {
 			return api.WakeReasonNonActionable

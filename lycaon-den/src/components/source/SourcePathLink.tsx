@@ -28,6 +28,7 @@ import { useChatDestinationScope } from "../../chat/composer/chat-destination-sc
 import type { ChatDestination } from "../../chat/composer/shared-composer-document.ts";
 import { startChatAttachmentDrag } from "../../chat/composer/chat-attachment-drag.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
+import { isOutsideRoot } from "../../files/source/outside-namespace.ts";
 import { useNoticesOptional } from "../../notices/notice-reporter.tsx";
 import { beginSourceNavigation } from "../../platform/navigation/source-navigation-intent.ts";
 import type { ScopeChangeKind } from "../../files/components/files-scope-change-mark.ts";
@@ -77,6 +78,30 @@ export type SourcePathLinkProps = SourcePathVariant & {
 };
 
 const MISSING_PATH = "This path is missing from the attached project folders.";
+const MISSING_OUTSIDE_PATH = "This outside path could not be found at its recorded location.";
+const UNAVAILABLE_PATH = "This path is unavailable in the attached project folders.";
+const WORKER_OUTSIDE_TREE_MESSAGE = "This location belongs to a worker workspace, outside the project tree.";
+
+function missingPathNoticeMessage(target: OpenSourceLocationArgs): string {
+  const isOutside = Boolean(target.fileId) || Boolean(target.rootId && isOutsideRoot(target.projectId, target.rootId));
+  return isOutside ? MISSING_OUTSIDE_PATH : MISSING_PATH;
+}
+
+function publishPathNotice(
+  notices: ReturnType<typeof useNoticesOptional>,
+  code: string,
+  title: string,
+  message: string,
+  suggestedAction?: string,
+): void {
+  notices.publish({
+    severity: "warning",
+    code,
+    title,
+    message,
+    ...(suggestedAction ? { suggestedAction } : {}),
+  });
+}
 
 function variantClass(props: SourcePathVariant): string {
   return cn(
@@ -228,7 +253,7 @@ export function SourcePathLink(props: SourcePathLinkProps) {
               setChooser({ anchor: resolvedAnchor, reference: ref, busy: false });
               return;
             }
-            notices.reportError(new Error("This path is unavailable in the attached project folders."));
+            publishPathNotice(notices, "source_path_unavailable", "Could not open that path", UNAVAILABLE_PATH);
           } catch (error) {
             notices.reportError(error);
           }
@@ -263,9 +288,27 @@ export function SourcePathLink(props: SourcePathLinkProps) {
         return;
       }
       beginSourceNavigation();
-      notices.reportError(new Error(resolutionError() === "outside_roots"
-        ? `${p} is outside the attached project folders. Attach its folder to this project to open it here.`
-        : "This path is unavailable in the attached project folders."));
+      if (resolutionError() === "outside_roots") {
+        if (isAbsolutePath(p)) {
+          publishPathNotice(
+            notices,
+            "source_path_outside_roots",
+            "Path is outside this project",
+            `${p} is outside the attached project folders.`,
+            "Attach its folder to this project, or open it from a registered location.",
+          );
+        } else {
+          publishPathNotice(
+            notices,
+            "source_path_unattached_root",
+            "Folder is not attached",
+            `${p} refers to a folder that is not attached to this project.`,
+            "Attach that folder to this project to open it here.",
+          );
+        }
+      } else {
+        publishPathNotice(notices, "source_path_unavailable", "Could not open that path", UNAVAILABLE_PATH);
+      }
       return;
     }
     void openTargetLocation(openTarget());
@@ -276,8 +319,33 @@ export function SourcePathLink(props: SourcePathLinkProps) {
       const result = await (target.entryKind === SOURCE_ENTRY_KIND_UNKNOWN
         ? openSourceLocation(target, { client: getLycaonClient() })
         : openSourceLocation(target));
-      if (result.status === "rejected") notices.reportError(new Error(result.reason));
-      if (result.status === "noop") notices.reportError(new Error(result.reason === "missing" ? MISSING_PATH : "This path is unavailable in the attached project folders."));
+      if (result.status === "rejected") {
+        if (result.kind === "worker_outside_tree") {
+          publishPathNotice(
+            notices,
+            "worker_workspace_outside_tree",
+            "Location is in a worker workspace",
+            WORKER_OUTSIDE_TREE_MESSAGE,
+            "Open the file from the Workers section in Files.",
+          );
+        } else if (result.error !== undefined) {
+          notices.reportError(result.error);
+        } else {
+          publishPathNotice(notices, "source_path_unavailable", "Could not open that path", UNAVAILABLE_PATH);
+        }
+      }
+      if (result.status === "noop") {
+        if (result.reason === "missing") {
+          publishPathNotice(
+            notices,
+            "source_path_missing",
+            "Path could not be found",
+            missingPathNoticeMessage(target),
+          );
+        } else {
+          publishPathNotice(notices, "source_path_unavailable", "Could not open that path", UNAVAILABLE_PATH);
+        }
+      }
     } catch (error) { notices.reportError(error); }
   };
 
@@ -348,7 +416,15 @@ export function SourcePathLink(props: SourcePathLinkProps) {
             worktreeId: target.worktreeId,
           }, getLycaonClient());
       if (generation !== menuGeneration) return;
-      if (kind === SOURCE_ENTRY_KIND_MISSING) throw new Error(MISSING_PATH);
+      if (kind === SOURCE_ENTRY_KIND_MISSING) {
+        publishPathNotice(
+          notices,
+          "source_path_missing",
+          "Path could not be found",
+          missingPathNoticeMessage(target),
+        );
+        return;
+      }
       setMenu({ anchor, items: projectPathMenuItems({
         line: target.line, absolutePath: resolved.absolutePath,
         rootId: target.rootId, jobId: target.jobId, projectId: target.projectId,

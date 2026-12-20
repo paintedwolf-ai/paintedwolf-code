@@ -3,11 +3,33 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// ErrStalePromotionVersion is returned when durable transcript promotion
+// observes a newer worker parent generation or progress document version inside
+// the immediate SQLite writer transaction.
+var ErrStalePromotionVersion = errors.New("stale worker generation or progress version at promotion")
+
+// PromotionVersionGuard binds the expected durable worker parent generation and
+// progress document version checked atomically inside the transcript promotion
+// write transaction.
+type PromotionVersionGuard struct {
+	WorkerGeneration int64
+	ProgressVersion  int64
+	ProgressRootID   string
+}
+
+// GuardedMessagePromoter promotes a provisional message to the transcript only
+// if the observed worker parent generation and progress document version still
+// match inside the same immediate SQLite write transaction.
+type GuardedMessagePromoter interface {
+	PromoteMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message, guard PromotionVersionGuard) (api.Message, error)
+}
 
 // TranscriptRepository persists canonical messages and their durable presentation metadata.
 type TranscriptRepository interface {
@@ -15,6 +37,7 @@ type TranscriptRepository interface {
 	AppendMessages(ctx context.Context, id string, msgs ...api.Message) error
 	AppendMessagesTx(ctx context.Context, tx *sql.Tx, id string, msgs ...api.Message) error
 	AppendMessagesWith(ctx context.Context, id string, mutate func(*sql.Tx) ([]api.Message, error)) error
+	AppendWorkerNotice(ctx context.Context, id string, msg api.Message, notice api.WorkerResultRef) (api.Message, error)
 	CountDraftVersions(ctx context.Context, sessionID, slotID string) (int, error)
 	GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error)
 	GetMessages(ctx context.Context, id string) ([]api.Message, error)
@@ -30,6 +53,7 @@ type TranscriptRepository interface {
 	PatchLiveProjection(ctx context.Context, sessionID, messageID, content string, toolCalls []api.ToolCall) error
 	PatchMessageNavigation(ctx context.Context, sessionID, messageID, contentHash string, expected, refs []api.NavigationReference) (api.Message, error)
 	PatchMessageViewContext(ctx context.Context, sessionID, messageID string, view api.ViewContext) (api.Message, error)
+	PrefixRevision(ctx context.Context, sessionID string, q PrefixRevisionQuery) (PrefixRevisionProof, error)
 	ReadMessageWindow(ctx context.Context, id string, window messageview.MessageWindow) ([]api.Message, error)
 	ReadSourceTurn(ctx context.Context, id string, number int) (messageview.SourceTurn, error)
 	ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error)

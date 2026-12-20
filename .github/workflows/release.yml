@@ -97,7 +97,9 @@ jobs:
       checks: read
       actions: read
     outputs:
+      controller_sha: ${{ steps.source.outputs.controller_sha }}
       source_sha: ${{ steps.source.outputs.source_sha }}
+      source_tree: ${{ steps.source.outputs.source_tree }}
       baseline_sha: ${{ steps.compatibility.outputs.baseline_sha }}
       baseline_tag: ${{ steps.compatibility.outputs.baseline_tag }}
       published_versions: ${{ steps.compatibility.outputs.published_versions }}
@@ -134,6 +136,7 @@ jobs:
           if [[ -n "${release_tag}" ]]; then
             git check-ref-format "refs/tags/${release_tag}"
             git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            git checkout --detach refs/remotes/origin/main
             git fetch --no-tags origin "refs/tags/${release_tag}:refs/tags/${release_tag}"
             source_sha="$(git rev-parse "refs/tags/${release_tag}^{commit}")"
             if [[ "${GITHUB_EVENT_NAME}" == push && "${source_sha}" != "${GITHUB_SHA}" ]]; then
@@ -145,8 +148,8 @@ jobs:
             python3 scripts/ci_verification.py verified "${source_sha}" >> "${GITHUB_OUTPUT}"
             publish=true
           fi
-          echo "source_sha=${source_sha}" >> "${GITHUB_OUTPUT}"
-          echo "publish=${publish}" >> "${GITHUB_OUTPUT}"
+          SOURCE_SHA="${source_sha}" PUBLISH="${publish}" PYTHONPATH=scripts \
+            python3 -m ci_policy.qualification_source release-controller
         # Admission uses the controller's qualification policy before selecting source.
       - name: Install the stable feed verifier
         uses: ./.github/actions/setup-apt
@@ -165,10 +168,12 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/releases/latest" \
             | python3 scripts/release-compatibility-baseline.py "${SOURCE_SHA}" --base-url "${DOWNLOAD_BASE_URL}" --releases-file "${RUNNER_TEMP}/published-releases.json" --publish "${PUBLISH}" >> "${GITHUB_OUTPUT}"
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ steps.source.outputs.source_sha }}
-          fetch-depth: 0
+      - name: Verify the bound source tree before static release checks
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
+          SOURCE_TREE: ${{ steps.source.outputs.source_tree }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-source --controller-head --allow-tooling-drift
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -207,6 +212,7 @@ jobs:
     uses: ./.github/workflows/release-secrets-check.yml
     secrets: inherit
     with:
+      controller_sha: ${{ needs.classify.outputs.controller_sha }}
       source_sha: ${{ needs.classify.outputs.source_sha }}
 
   compatibility:
@@ -216,15 +222,20 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.classify.outputs.source_sha }}
-          fetch-depth: 0
-      - name: Check out the release controller
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
           ref: refs/heads/main
-          path: .release-controller
           fetch-depth: 0
           persist-credentials: false
+      - name: Materialize the bound release controller
+        env:
+          CONTROLLER_SHA: ${{ needs.classify.outputs.controller_sha }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-controller --target .release-controller
+      - name: Verify the bound source tree before compatibility checks
+        env:
+          SOURCE_SHA: ${{ needs.classify.outputs.source_sha }}
+          SOURCE_TREE: ${{ needs.classify.outputs.source_tree }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-source --controller-head --allow-tooling-drift
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: .release-controller/lycaon/go.mod
@@ -268,6 +279,7 @@ jobs:
       actions: read
     with:
       source_sha: ${{ needs.classify.outputs.source_sha }}
+      source_tree: ${{ needs.classify.outputs.source_tree }}
       run_id: ${{ needs.classify.outputs.preparation_run_id }}
 
   # A closure that is not the receipt's stops the release before anything is public.
@@ -281,8 +293,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.classify.outputs.source_sha }}
+          ref: refs/heads/main
+          fetch-depth: 0
           persist-credentials: false
+      - name: Bind immutable controller commit
+        env:
+          CONTROLLER_SHA: ${{ needs.classify.outputs.controller_sha }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-controller
       - name: Select the closures the receipt names
         id: closures
         env:
@@ -315,7 +333,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.classify.outputs.source_sha }}
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind immutable controller commit
+        env:
+          CONTROLLER_SHA: ${{ needs.classify.outputs.controller_sha }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-controller
       - name: Require every release gate
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
@@ -339,8 +364,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.classify.outputs.source_sha }}
+          ref: refs/heads/main
           fetch-depth: 0
+          persist-credentials: false
+      - name: Bind immutable controller commit
+        env:
+          CONTROLLER_SHA: ${{ needs.classify.outputs.controller_sha }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-controller
 
       - name: Download the prepared artifact the receipt names
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -361,13 +392,12 @@ jobs:
             --source-commit "${SOURCE_SHA}" --digest "${DIGEST}"
           rm "${RUNNER_TEMP}/prepared/preparation.json"
 
-      - name: Check out the trusted packaging controller
+      - name: Materialize the trusted packaging controller
         if: ${{ matrix.goos == 'darwin' }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: refs/heads/main
-          path: .release-controller
-          persist-credentials: false
+        env:
+          CONTROLLER_SHA: ${{ needs.classify.outputs.controller_sha }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-controller --target .release-controller
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: ${{ matrix.goos == 'darwin' }}
@@ -404,7 +434,7 @@ jobs:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
           APPLE_ENGINE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_ENGINE_PROVISIONING_PROFILE_BASE64 }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-        run: bash scripts/macos-notary-tools/signing.sh import
+        run: bash .release-controller/scripts/macos-notary-tools/signing.sh import
 
       - name: Install frontend dependencies
         if: ${{ matrix.goos == 'darwin' }}
@@ -414,6 +444,7 @@ jobs:
       - name: Sign, notarize, staple and package the compiled application
         if: ${{ matrix.goos == 'darwin' }}
         env:
+          SOURCE_SHA: ${{ needs.classify.outputs.source_sha }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_ID }}
@@ -424,6 +455,7 @@ jobs:
           : "${TAURI_SIGNING_PRIVATE_KEY:?missing TAURI_SIGNING_PRIVATE_KEY}"
           : "${APPLE_API_ISSUER:?missing APPLE_API_ISSUER}"
           : "${APPLE_API_KEY:?missing APPLE_API_KEY_ID}"
+          git checkout "${SOURCE_SHA}" -- VERSION RELEASE_BUILD packaging/update-keys.json
           export PW_STAPLE_LOG_DIR="${RUNNER_TEMP}/staple-evidence"
           export PATH="${GITHUB_WORKSPACE}/.release-controller/scripts/macos-notary-tools:${PATH}"
           ./task den:bundle -- --phase package --archive "${RUNNER_TEMP}/prepared/compiled.tar"
@@ -501,7 +533,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.classify.outputs.source_sha }}
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind immutable controller commit
+        env:
+          CONTROLLER_SHA: ${{ needs.classify.outputs.controller_sha }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-controller
 
       - name: Download every signed platform result
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -543,8 +582,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.classify.outputs.source_sha }}
+          ref: refs/heads/main
+          fetch-depth: 0
           persist-credentials: false
+      - name: Bind immutable controller commit
+        env:
+          CONTROLLER_SHA: ${{ needs.classify.outputs.controller_sha }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-controller
       - name: Select the shared channel plan from read-only retained controls
         env:
           VERSION: ${{ needs.classify.outputs.version }}
@@ -556,7 +601,7 @@ jobs:
         run: |
           PYTHONPATH=scripts python3 -m scripts.release_distribution_contract.channels select \
             --file "${RUNNER_TEMP}/channel-plan.json" --source "${SOURCE_SHA}" --version "${VERSION}" \
-            --channel "${CHANNEL}" --generation "$(jq -r .signing_generation packaging/update-keys.json)"
+            --channel "${CHANNEL}" --generation "$(git show "${SOURCE_SHA}:packaging/update-keys.json" | jq -r .signing_generation)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-channel-plan
@@ -573,8 +618,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.classify.outputs.source_sha }}
+          ref: refs/heads/main
+          fetch-depth: 0
           persist-credentials: false
+      - name: Bind immutable controller commit
+        env:
+          CONTROLLER_SHA: ${{ needs.classify.outputs.controller_sha }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-controller
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-channel-plan
@@ -634,8 +685,14 @@ jobs:
         run: pacman -Syu --noconfirm --needed python git gnupg
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.classify.outputs.source_sha }}
+          ref: refs/heads/main
+          fetch-depth: 0
           persist-credentials: false
+      - name: Bind immutable controller commit
+        env:
+          CONTROLLER_SHA: ${{ needs.classify.outputs.controller_sha }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-controller
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-channel-plan
@@ -670,16 +727,26 @@ jobs:
     environment: release-publication
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.classify.outputs.source_sha }}
-          persist-credentials: false
       - name: Check out the pinned upgrade controller
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.workflow_sha }}
+          ref: refs/heads/main
+          fetch-depth: 0
           path: .release-controller
           persist-credentials: false
+      - name: Bind immutable upgrade controller commit
+        working-directory: .release-controller
+        env:
+          CONTROLLER_SHA: ${{ needs.classify.outputs.controller_sha }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-controller
+      - name: Materialize the bound candidate source as data
+        working-directory: .release-controller
+        env:
+          SOURCE_SHA: ${{ needs.classify.outputs.source_sha }}
+          SOURCE_TREE: ${{ needs.classify.outputs.source_tree }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-source --controller-head --allow-tooling-drift --target "$GITHUB_WORKSPACE/candidate-source"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: .release-controller/lycaon/go.mod
@@ -713,7 +780,7 @@ jobs:
           ./task upgrade:rehearse -- --prepare-bundle \
             --manifest "${GITHUB_WORKSPACE}/release-metadata/latest.json" \
             --archives "${GITHUB_WORKSPACE}/release-public-artifacts" \
-            --source "${GITHUB_WORKSPACE}" --output "${RUNNER_TEMP}/bundle-upgrade-fixtures"
+            --source "${GITHUB_WORKSPACE}/candidate-source" --output "${RUNNER_TEMP}/bundle-upgrade-fixtures"
       - name: Retain source preparation diagnostics
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -745,13 +812,21 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.workflow_sha }}
+          ref: refs/heads/main
+          fetch-depth: 0
           persist-credentials: false
+      - name: Bind immutable controller commit
+        env:
+          CONTROLLER_SHA: ${{ needs.classify.outputs.controller_sha }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-controller
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: lycaon/go.mod
           cache: false
       - uses: ./.github/actions/cache-go
+        with:
+          exact-key: 'true'
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: .bun-version
@@ -791,7 +866,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.classify.outputs.source_sha }}
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind immutable controller commit
+        env:
+          CONTROLLER_SHA: ${{ needs.classify.outputs.controller_sha }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-controller
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -821,12 +903,13 @@ jobs:
         env:
           VERSION: ${{ needs.classify.outputs.version }}
           CHANNEL: ${{ needs.classify.outputs.channel }}
+          SOURCE_SHA: ${{ needs.classify.outputs.source_sha }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
         run: |
           set -euo pipefail
-          SIGNING_GENERATION="$(jq -r .signing_generation packaging/update-keys.json)"
+          SIGNING_GENERATION="$(git show "${SOURCE_SHA}:packaging/update-keys.json" | jq -r .signing_generation)"
           PYTHONPATH=scripts python3 -m scripts.release_distribution_contract.channels check --file release-plan/channel-plan.json
           python3 scripts/release_distribution.py advance --file release-metadata/latest.json \
             --key "updates/${CHANNEL}/key-${SIGNING_GENERATION}/latest.json"
@@ -834,12 +917,19 @@ jobs:
       - name: Publish immutable release objects
         env:
           VERSION: ${{ needs.classify.outputs.version }}
+          SOURCE_SHA: ${{ needs.classify.outputs.source_sha }}
           CASK_TOKEN: ${{ needs.classify.outputs.cask_token }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/candidate-data"
+          git archive "${SOURCE_SHA}" -- "lycaon/testdata/upgrade-corpus/${VERSION}" | tar -x -C "${RUNNER_TEMP}/candidate-data"
+          if git cat-file -e "${SOURCE_SHA}:.release/recovery.json" 2>/dev/null; then
+            mkdir -p "${RUNNER_TEMP}/candidate-data/.release"
+            git show "${SOURCE_SHA}:.release/recovery.json" > "${RUNNER_TEMP}/candidate-data/.release/recovery.json"
+          fi
           put() {
             bash scripts/release-r2-immutable-put.sh --key "$1" --file "$2" \
               --content-type "${3:-application/octet-stream}"
@@ -853,11 +943,11 @@ jobs:
             put "release-metadata/${VERSION}/$(basename "${cask}")" "${cask}" text/plain
           done
           while IFS= read -r -d '' corpus; do
-            rel="${corpus#lycaon/testdata/upgrade-corpus/${VERSION}/}"
+            rel="${corpus#${RUNNER_TEMP}/candidate-data/lycaon/testdata/upgrade-corpus/${VERSION}/}"
             put "upgrade-corpus/${VERSION}/${rel}" "${corpus}"
-          done < <(find "lycaon/testdata/upgrade-corpus/${VERSION}" -type f -print0)
-          if [[ -f .release/recovery.json ]]; then
-            put "release-metadata/${VERSION}/recovery.json" .release/recovery.json
+          done < <(find "${RUNNER_TEMP}/candidate-data/lycaon/testdata/upgrade-corpus/${VERSION}" -type f -print0)
+          if [[ -f "${RUNNER_TEMP}/candidate-data/.release/recovery.json" ]]; then
+            put "release-metadata/${VERSION}/recovery.json" "${RUNNER_TEMP}/candidate-data/.release/recovery.json"
           fi
 
       - name: Verify immutable objects through the public domain
@@ -879,9 +969,9 @@ jobs:
             verify_public "release-metadata/${VERSION}/$(basename "${cask}")" "${cask}"
           done
           while IFS= read -r -d '' corpus; do
-            rel="${corpus#lycaon/testdata/upgrade-corpus/${VERSION}/}"
+            rel="${corpus#${RUNNER_TEMP}/candidate-data/lycaon/testdata/upgrade-corpus/${VERSION}/}"
             verify_public "upgrade-corpus/${VERSION}/${rel}" "${corpus}"
-          done < <(find "lycaon/testdata/upgrade-corpus/${VERSION}" -type f -print0)
+          done < <(find "${RUNNER_TEMP}/candidate-data/lycaon/testdata/upgrade-corpus/${VERSION}" -type f -print0)
 
   publish-linux-repositories:
     needs: [classify, ship-gates, publish-artifacts, linux-repositories, linux-pacman-repositories]
@@ -896,8 +986,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.classify.outputs.source_sha }}
+          ref: refs/heads/main
+          fetch-depth: 0
           persist-credentials: false
+      - name: Bind immutable controller commit
+        env:
+          CONTROLLER_SHA: ${{ needs.classify.outputs.controller_sha }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-controller
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-channel-plan
@@ -957,6 +1053,7 @@ jobs:
       actions: read
     secrets: inherit
     with:
+      controller_sha: ${{ needs.classify.outputs.controller_sha }}
       source_sha: ${{ needs.classify.outputs.source_sha }}
       version: ${{ needs.classify.outputs.version }}
       channel: ${{ needs.classify.outputs.channel }}
@@ -975,8 +1072,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.classify.outputs.source_sha }}
+          ref: refs/heads/main
+          fetch-depth: 0
           persist-credentials: false
+      - name: Bind immutable controller commit
+        env:
+          CONTROLLER_SHA: ${{ needs.classify.outputs.controller_sha }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-controller
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-channel-plan
@@ -1017,7 +1120,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.classify.outputs.version }}
           SOURCE_SHA: ${{ needs.classify.outputs.source_sha }}
-          CONTROLLER_SHA: ${{ github.workflow_sha }}
+          CONTROLLER_SHA: ${{ needs.classify.outputs.controller_sha }}
           FEED_SIGNING_KEYS_JSON: ${{ secrets.FEED_SIGNING_KEYS_JSON }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -1053,7 +1156,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.classify.outputs.source_sha }}
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind immutable controller commit
+        env:
+          CONTROLLER_SHA: ${{ needs.classify.outputs.controller_sha }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-controller
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1097,8 +1207,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.classify.outputs.source_sha }}
+          ref: refs/heads/main
+          fetch-depth: 0
           persist-credentials: false
+      - name: Bind immutable controller commit
+        env:
+          CONTROLLER_SHA: ${{ needs.classify.outputs.controller_sha }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-controller
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-channel-plan
@@ -1120,6 +1236,7 @@ jobs:
           GH_TOKEN: ${{ secrets.WWW_DISPATCH_TOKEN }}
           VERSION: ${{ needs.classify.outputs.version }}
           CHANNEL: ${{ needs.classify.outputs.channel }}
+          SOURCE_SHA: ${{ needs.classify.outputs.source_sha }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
@@ -1145,7 +1262,7 @@ jobs:
           gh api repos/paintedwolf-ai/paintedwolf-www/dispatches --input "${RUNNER_TEMP}/website-dispatch.json"
           python3 scripts/release_distribution.py website --channel "${CHANNEL}" \
             --version "${VERSION}" --manifest-sha256 "${digest}" --distribution-sha256 "${distribution_digest}" --plan release-plan/channel-plan.json \
-            --generation "$(jq -r .signing_generation packaging/update-keys.json)"
+            --generation "$(git show "${SOURCE_SHA}:packaging/update-keys.json" | jq -r .signing_generation)"
 
   activate-updater:
     needs: [classify, publish-immutable, update-cask, notify-website]
@@ -1154,7 +1271,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.classify.outputs.source_sha }}
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind immutable controller commit
+        env:
+          CONTROLLER_SHA: ${{ needs.classify.outputs.controller_sha }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-controller
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1181,13 +1305,14 @@ jobs:
       - name: Activate release channel last
         env:
           CHANNEL: ${{ needs.classify.outputs.channel }}
+          SOURCE_SHA: ${{ needs.classify.outputs.source_sha }}
           FEED_SIGNING_KEYS_JSON: ${{ secrets.FEED_SIGNING_KEYS_JSON }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           DOWNLOAD_BASE_URL: ${{ vars.DOWNLOAD_BASE_URL }}
         run: |
-          SIGNING_GENERATION="$(jq -r .signing_generation packaging/update-keys.json)"
+          SIGNING_GENERATION="$(git show "${SOURCE_SHA}:packaging/update-keys.json" | jq -r .signing_generation)"
           PYTHONPATH=scripts python3 -m scripts.release_distribution_contract.channels check --file release-plan/channel-plan.json
           while IFS= read -r selected; do
             PYTHONPATH=scripts python3 -m scripts.release_distribution_contract.channels check --file release-plan/channel-plan.json
@@ -1207,7 +1332,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.classify.outputs.source_sha }}
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind immutable controller commit
+        env:
+          CONTROLLER_SHA: ${{ needs.classify.outputs.controller_sha }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-controller
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1234,6 +1366,7 @@ jobs:
       - name: Publish trailing GitHub mirror
         env:
           GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.classify.outputs.source_sha }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
@@ -1243,8 +1376,8 @@ jobs:
           set -euo pipefail
           PYTHONPATH=scripts python3 -m scripts.release_distribution_contract.channels check --file release-plan/channel-plan.json
           NOTES="${RUNNER_TEMP}/release-notes.md"
-          awk -v heading="## [${VERSION}]" \
-            'index($0, heading) == 1 {flag=1; next} /^## \[/ {flag=0} flag' CHANGELOG.md > "${NOTES}"
+          git show "${SOURCE_SHA}:CHANGELOG.md" | awk -v heading="## [${VERSION}]" \
+            'index($0, heading) == 1 {flag=1; next} /^## \[/ {flag=0} flag' > "${NOTES}"
           expected_latest=true
           if [[ "${PRERELEASE}" == true ]]; then expected_latest=false; fi
           if gh release view "v${VERSION}" >/dev/null 2>&1; then

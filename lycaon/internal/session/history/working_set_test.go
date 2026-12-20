@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -47,9 +48,12 @@ func seedTurn(t *testing.T, sqlStore *store.Repositories, sessionID string, exch
 	return canonical
 }
 
-// publishCoverage stores a view whose copies of retained rows are distinguishable from canonical rows.
-func publishCoverage(t *testing.T, sqlStore *store.Repositories, sessionID string, canonical []api.Message, covered, summarized int64, window int) {
+// publishCoverage stores a view whose copies of retained rows are distinguishable
+// from canonical rows. The view is written for the window the session resolves,
+// so the projection reads it as current rather than as a narrower receiver's.
+func publishCoverage(t *testing.T, svc *Service, sqlStore *store.Repositories, sess *api.Session, canonical []api.Message, covered, summarized int64) {
 	t.Helper()
+	sessionID, window := sess.ID, svc.compactionConfig(t.Context(), sess).ModelContextWindow
 	messages := []api.Message{
 		{ID: "checkpoint", Role: api.MessageRoleUser, Origin: api.MessageOriginHost, CompactionCheckpoint: true, Content: "checkpoint"},
 		{ID: "summary", Role: api.MessageRoleAssistant, Content: "summary", ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: "summary"}}},
@@ -122,7 +126,7 @@ func TestShortActiveTurnStaysCanonicalAC_KV_02(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	svc, sqlStore, sess := newTurnSession(t, cfg)
 	canonical := seedTurn(t, sqlStore, sess.ID, 8, "short observation")
-	publishCoverage(t, sqlStore, sess.ID, canonical, canonical[len(canonical)-1].Ord, 1, cfg.ModelContextWindow)
+	publishCoverage(t, svc, sqlStore, sess, canonical, canonical[len(canonical)-1].Ord, 1)
 
 	projected := loadProjected(t, svc, sess)
 
@@ -166,7 +170,7 @@ func TestLongTurnReplacesOnlyValidatedOlderRangeAC_KV_01(t *testing.T) {
 
 	t.Run("coverage before the boundary", func(t *testing.T) {
 		svc, sqlStore, sess, canonical := seeded(t)
-		publishCoverage(t, sqlStore, sess.ID, canonical, start+40, 120, cfg.ModelContextWindow)
+		publishCoverage(t, svc, sqlStore, sess, canonical, start+40, 120)
 		projected := loadProjected(t, svc, sess)
 		if countID(projected, "opener") != 1 || indexOfID(projected, "opener") >= indexOfID(projected, "assistant-100") {
 			t.Fatalf("opener must appear once before later exchanges: %d", countID(projected, "opener"))
@@ -192,7 +196,7 @@ func TestLongTurnReplacesOnlyValidatedOlderRangeAC_KV_01(t *testing.T) {
 		svc, sqlStore, sess, canonical := seeded(t)
 		// Published summaries end on a complete exchange; start is an assistant row.
 		summarized := start + 21
-		publishCoverage(t, sqlStore, sess.ID, canonical, start+40, summarized, cfg.ModelContextWindow)
+		publishCoverage(t, svc, sqlStore, sess, canonical, start+40, summarized)
 		projected := loadProjected(t, svc, sess)
 		if opener, summary := indexOfID(projected, "opener"), indexOfID(projected, "summary"); opener < 0 || opener > summary {
 			t.Fatalf("opener %d must precede intra-turn continuation %d", opener, summary)
@@ -219,7 +223,7 @@ func TestCoverageLagKeepsGapOrNamesOmissionAC_KV_05(t *testing.T) {
 		cfg := compaction.DefaultCompactionConfig()
 		svc, sqlStore, sess := newTurnSession(t, cfg)
 		canonical := seedTurn(t, sqlStore, sess.ID, 100, "recorded observation")
-		publishCoverage(t, sqlStore, sess.ID, canonical, 40, 20, cfg.ModelContextWindow)
+		publishCoverage(t, svc, sqlStore, sess, canonical, 40, 20)
 		projected := loadProjected(t, svc, sess)
 		for _, row := range canonical {
 			if row.Ord > 40 && countID(projected, row.ID) != 1 {
@@ -236,14 +240,18 @@ func TestCoverageLagKeepsGapOrNamesOmissionAC_KV_05(t *testing.T) {
 		cfg := compaction.DefaultCompactionConfig()
 		svc, sqlStore, sess := newTurnSession(t, cfg)
 		canonical := seedTurn(t, sqlStore, sess.ID, 300, "recorded observation")
-		publishCoverage(t, sqlStore, sess.ID, canonical, 40, 20, cfg.ModelContextWindow)
-		projected := loadProjected(t, svc, sess)
+		publishCoverage(t, svc, sqlStore, sess, canonical, 40, 20)
+		// Load would schedule the compaction this gap calls for, and that
+		// compaction may advance coverage before the view is read back. The
+		// property here is that naming the omission does not.
+		projected, err := svc.Project(t.Context(), sess)
+		testutil.FailErr(t, "project history", err)
 		noticeAt := indexOfID(projected, historyCoverageNoticeID)
 		if noticeAt < 0 {
 			t.Fatal("omission lacks a notice")
 		}
 		next := projected[noticeAt+1]
-		want, err := omissionNotice(t.Context(), svc.recallAvailable, sess, historyCoverageNoticeID, 41, next.Ord-1)
+		want, err := omissionNoticeForRecall(t.Context(), effectiveRecallAvailable(t.Context(), svc.recallAvailable, sess), historyCoverageNoticeID, 41, next.Ord-1)
 		testutil.FailErr(t, "render expected notice", err)
 		if projected[noticeAt].Content != want.Content {
 			t.Fatalf("notice does not name interval 41-%d", next.Ord-1)
@@ -271,7 +279,7 @@ func TestCoverageLagKeepsGapOrNamesOmissionAC_KV_05(t *testing.T) {
 		cfg := compaction.DefaultCompactionConfig()
 		svc, sqlStore, sess := newTurnSession(t, cfg)
 		canonical := seedTurn(t, sqlStore, sess.ID, 100, "recorded observation")
-		publishCoverage(t, sqlStore, sess.ID, canonical, 40, 20, cfg.ModelContextWindow)
+		publishCoverage(t, svc, sqlStore, sess, canonical, 40, 20)
 		edited := canonical[5]
 		edited.Content = "edited observation"
 		_, err := sqlStore.Transcript.UpdateMessage(t.Context(), sess.ID, edited.ID, edited)
@@ -285,7 +293,7 @@ func TestCoverageLagKeepsGapOrNamesOmissionAC_KV_05(t *testing.T) {
 
 func TestPublishedSummaryStopsBeforeWorkingSet(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 32768, 27000, 2000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 32768, HardCeilingPct: 82, TargetPct: 6})
 	svc, sqlStore, sess := newTurnSession(t, cfg)
 	seedTurn(t, sqlStore, sess.ID, 120, strings.Repeat("recorded observation ", 12))
 	originals, err := sqlStore.Transcript.GetMessages(t.Context(), sess.ID)
@@ -500,8 +508,8 @@ func TestOneLiveConfigBoundsEveryRequestAC_KV_09(t *testing.T) {
 }
 
 func TestRestoredCoverageNeverClipsSummaryProse(t *testing.T) {
-	prior := &messageview.Continuation{ThroughOrd: 80, SummaryThroughOrd: 60, Reason: "summarized", RecordedRows: 3,
-		Summary: messageview.ContinuationSummary{Facts: []string{"fact"}},
+	prior := &messageview.Continuation{ThroughOrd: 80, SummaryThroughOrd: 60, Reason: "summarized",
+		Summary: messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "fact", StartOrd: 1, EndOrd: 60}}},
 		Sources: []messageview.ContinuationSource{{MessageID: "kept", Ord: 40, Command: "go test ./inventory"}, {MessageID: "restored", Ord: 70, Conclusion: "Inventory checks passed."}}}
 	for _, tc := range []struct {
 		name      string
@@ -511,14 +519,13 @@ func TestRestoredCoverageNeverClipsSummaryProse(t *testing.T) {
 		facts     int
 		reason    string
 		sources   int
-		recorded  int
 	}{
-		{name: "tail after the summary keeps it", tailStart: 71, through: 70, summary: 60, facts: 1, reason: "summarized", sources: 2, recorded: 2},
-		{name: "tail inside the summary drops prose", tailStart: 50, through: 49, reason: "references_only", sources: 1, recorded: 1},
+		{name: "tail after the summary keeps it", tailStart: 71, through: 70, summary: 60, facts: 1, reason: "summarized", sources: 2},
+		{name: "tail inside the summary drops prose", tailStart: 50, through: 49, reason: "references_only", sources: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := restoredCoverage(prior, tc.tailStart)
-			if got.ThroughOrd != tc.through || got.SummaryThroughOrd != tc.summary || len(got.Summary.Facts) != tc.facts || got.Reason != tc.reason || len(got.Sources) != tc.sources || got.RecordedRows != tc.recorded || !got.RecordedRowsClipped {
+			if got.ThroughOrd != tc.through || got.SummaryThroughOrd != tc.summary || len(got.Summary.Facts) != tc.facts || got.Reason != tc.reason || len(got.Sources) != tc.sources {
 				t.Fatalf("restored coverage = %+v", got)
 			}
 		})
@@ -551,7 +558,7 @@ func TestApplyViewPreservesDeferredUnindexedLiveRows(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	svc, sqlStore, sess := newTurnSession(t, cfg)
 	canonical := seedTurn(t, sqlStore, sess.ID, 4, "observation")
-	publishCoverage(t, sqlStore, sess.ID, canonical, canonical[0].Ord, canonical[0].Ord, cfg.ModelContextWindow)
+	publishCoverage(t, svc, sqlStore, sess, canonical, canonical[0].Ord, canonical[0].Ord)
 
 	deferred := api.Message{
 		ID:      "deferred-nudge",
@@ -622,7 +629,7 @@ func TestDraftRecoveryExchangeKeepsCanonicalBoundaryAndViewSpliceIntact(t *testi
 	testutil.FailErr(t, "append draft-recovery exchange", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, draft, recovery, result))
 	all, err := sqlStore.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "read canonical messages", err)
-	publishCoverage(t, sqlStore, sess.ID, all[:len(all)-3], lastOrd, lastOrd, cfg.ModelContextWindow)
+	publishCoverage(t, svc, sqlStore, sess, all[:len(all)-3], lastOrd, lastOrd)
 
 	filtered := api.FilterPromptHistory(all)
 	projected := svc.ApplyView(t.Context(), sess, filtered)
@@ -704,7 +711,7 @@ func TestApplyViewFiltersSplicedPromptHistoryAcrossBoundary(t *testing.T) {
 	testutil.FailErr(t, "append messages", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, u1, carrier, result, derived))
 	all, err := sqlStore.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "get messages", err)
-	publishCoverage(t, sqlStore, sess.ID, all[:3], all[2].Ord, all[0].Ord, cfg.ModelContextWindow)
+	publishCoverage(t, svc, sqlStore, sess, all[:3], all[2].Ord, all[0].Ord)
 
 	projected := svc.ApplyView(t.Context(), sess, all[2:])
 	if indexOfID(projected, "c1") < 0 || indexOfID(projected, derived.ID) < 0 {

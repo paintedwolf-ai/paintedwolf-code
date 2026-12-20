@@ -64,8 +64,12 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	sess, err := m.store.Get(ctx, completion.SessionID)
 	if err == nil && sess != nil && len(completion.Stages) > 0 &&
 		(completion.OriginTool == verification.ProducerVerify || completion.OriginTool == verification.ProducerCommand) {
+		programID := ""
+		if completion.ProgramReceipt != nil {
+			programID = completion.ProgramReceipt.ProgramID
+		}
 		m.Verification.RecordSourceRunTerminal(ctx, sess, completion.RunID, completion.OriginTool, tools.SourceRunCapture{
-			CheckID: completion.ToolCallID, IsCheck: completion.IsCheck,
+			CheckID: completion.ToolCallID, ProgramID: programID, IsCheck: completion.IsCheck,
 			Command: hostcmd.CommandLine(completion.Stages), ExitCode: completion.ExitCode,
 			Verdict: verification.BackgroundOutcome(completion), Cwd: completion.Cwd,
 			SourceRevision: completion.SourceRevision, SourceRootDigest: completion.SourceRootDigest,

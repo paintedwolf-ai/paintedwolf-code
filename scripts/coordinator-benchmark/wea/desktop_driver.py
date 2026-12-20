@@ -24,6 +24,13 @@ from wea.native_den_linux import parse_png_info, run_linux_native_den, run_linux
 from wea.native_den_macos import run_macos_tauri_native
 from wea.observers import blocked_native_den
 from wea.provenance import REPO_ROOT, collect_provenance
+from wea.receipt_sink import (
+    PUBLIC_NATIVE_RECEIPT_KEYS,
+    emit_checked_stdout,
+    emit_native_receipt,
+    serialize_and_screen,
+    token_forbidden_values,
+)
 
 
 def _api_readback(api_url: str, token: str, path: str) -> Any:
@@ -35,12 +42,19 @@ def _api_readback(api_url: str, token: str, path: str) -> Any:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def _write_wkwebview_receipt(out: pathlib.Path, receipt: dict[str, Any]) -> dict[str, Any]:
-    (out / "native-den-macos-wkwebview-receipt.json").write_text(
-        json.dumps(receipt, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
+def _write_wkwebview_receipt(
+    out: pathlib.Path,
+    receipt: dict[str, Any],
+    *,
+    forbidden_values: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    return emit_native_receipt(
+        out / "native-den-macos-wkwebview-receipt.json",
+        receipt,
+        default_schema="wea-native-den-macos-wkwebview-v1",
+        default_tier="native-den-wkwebview",
+        forbidden_values=forbidden_values,
     )
-    return receipt
 
 
 def run_macos_wkwebview_native(
@@ -94,7 +108,7 @@ def run_macos_wkwebview_native(
             "wea-native-den-macos-wkwebview-v1", "native-den-wkwebview",
             "webkit_harness_timeout", prov,
         )
-        return _write_wkwebview_receipt(out, receipt)
+        return _write_wkwebview_receipt(out, receipt, forbidden_values=token_forbidden_values(token))
 
     raw_json_line = ""
     for line in reversed(proc.stdout.splitlines()):
@@ -113,7 +127,7 @@ def run_macos_wkwebview_native(
             f"webkit_harness_no_json_receipt (rc={proc.returncode})", prov,
             stderr_tail=proc.stderr[-1000:],
         )
-        return _write_wkwebview_receipt(out, receipt)
+        return _write_wkwebview_receipt(out, receipt, forbidden_values=token_forbidden_values(token))
 
     png_info = parse_png_info(screenshot_path)
 
@@ -143,7 +157,7 @@ def run_macos_wkwebview_native(
         "provenance": prov,
         "passed": passed,
     }
-    return _write_wkwebview_receipt(out, receipt)
+    return _write_wkwebview_receipt(out, receipt, forbidden_values=token_forbidden_values(token))
 
 
 def run_desktop_driver(
@@ -239,8 +253,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         app_bin=args.app_bin,
         profile_dir=args.profile_dir,
     )
-    print(json.dumps(receipt, indent=2, sort_keys=True))
-    return 0 if receipt.get("passed") else 1
+    checked = serialize_and_screen(
+        receipt,
+        failure_receipt={
+            "schema": receipt.get("schema", "wea-desktop-driver-v1"),
+            "tier": receipt.get("tier", args.mode),
+            "status": "blocked",
+            "blocked_reason": "canary_in_receipt",
+            "passed": False,
+        },
+        allowlist=PUBLIC_NATIVE_RECEIPT_KEYS,
+        forbidden_values=token_forbidden_values(args.token),
+    )
+    emit_checked_stdout(checked)
+    return 0 if checked.payload.get("passed") else 1
 
 
 if __name__ == "__main__":

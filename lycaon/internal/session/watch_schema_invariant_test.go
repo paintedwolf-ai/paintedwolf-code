@@ -228,7 +228,7 @@ func TestWatchConditionOfferMatchesRegistrationAcrossProfiles(t *testing.T) {
 		}
 	}
 	database := testdbfixture.Open(t, "watch-schema-registration.db")
-	store := watch.NewStore(database, nil)
+	store := watch.NewStore(database, nil, watch.ProjectRootAuthority(database))
 	testutil.FailErr(t, "register watch", watch.RegisterWatchTools(rt.Registry, watch.ToolDeps{
 		Store: store, ProfileConditions: allowed,
 	}))
@@ -250,6 +250,7 @@ func TestWatchConditionOfferMatchesRegistrationAcrossProfiles(t *testing.T) {
 
 	rootDir := t.TempDir()
 	testutil.FailErr(t, "create Git marker", os.Mkdir(filepath.Join(rootDir, ".git"), 0o700))
+	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "repo", rootDir)
 	for _, profile := range profiles {
 		for _, access := range []struct {
 			name  string
