@@ -447,33 +447,7 @@ func TestWriteRootPlanInstallsOneDeviceGrantAndProjectsItsAuthority(t *testing.T
 		d["path"] != proposed || d["resolved_path"] != wantRoot || d["access"] != "write" || d["tree"] != true {
 		t.Fatalf("path grant subject = %+v, want granted %q resolving to %q", grant.Subject, proposed, wantRoot)
 	}
-
-	// Retarget the alias symlink and reload from disk: canonical authority must
-	// stay pinned to wantRoot (never extending to the new target), and Saved
-	// approvals must keep the original granted spelling and resolved scope.
-	otherDir := filepath.Join(tmp, "retargeted")
-	otherTarget := filepath.Join(otherDir, "shared-cache")
-	testutil.FailErr(t, "create retargeted dir", os.MkdirAll(otherTarget, 0o755))
-	testutil.FailErr(t, "remove original alias", os.Remove(aliasParent))
-	testutil.FailErr(t, "retarget alias symlink", os.Symlink(otherDir, aliasParent))
-
-	reloadedSvc, err := settings.NewService()
-	testutil.FailErr(t, "reload settings after alias retarget", err)
-	reloadedGate := settings.NewRuleApprovalGate(reloadedSvc.Approvals, settingstest.EmptySources()).(*settings.RuleApprovalGate)
-	reloadedPaths := reloadedGate.PathGrants("", p.ID)
-	if len(reloadedPaths) != 1 || reloadedPaths[0].Path != wantRoot ||
-		!pathgrant.Covers(reloadedPaths[0], wantRoot, pathgrant.AccessWrite) ||
-		pathgrant.Covers(reloadedPaths[0], otherTarget, pathgrant.AccessWrite) ||
-		pathgrant.Covers(reloadedPaths[0], proposed, pathgrant.AccessWrite) {
-		t.Fatalf("reloaded PathGrants = %+v, want canonical authority pinned to %q only", reloadedPaths, wantRoot)
-	}
-	reloadedWire := approvalsapi.ApprovalGrants(reloadedGate.ListGrants(""))
-	if len(reloadedWire) != 1 {
-		t.Fatalf("reloaded wire grants = %+v, want 1", reloadedWire)
-	}
-	if d := reloadedWire[0].Subject.Targets[0].Details; d["path"] != proposed || d["resolved_path"] != wantRoot {
-		t.Fatalf("reloaded display subject = %+v, want granted %q resolving to %q", reloadedWire[0].Subject, proposed, wantRoot)
-	}
+	assertReloadedAliasGrantStaysPinned(t, tmp, p.ID, aliasParent, proposed, wantRoot)
 
 	revokeBody := `{"ids":["` + grant.ID + `"]}`
 	revokeReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/approval-grants/revoke", strings.NewReader(revokeBody))
@@ -489,6 +463,33 @@ func TestWriteRootPlanInstallsOneDeviceGrantAndProjectsItsAuthority(t *testing.T
 	}
 	if grants := approvals.PathGrants("", p.ID); len(grants) != 0 {
 		t.Fatalf("durable path grants after revoke = %+v", grants)
+	}
+}
+
+func assertReloadedAliasGrantStaysPinned(t *testing.T, tmp, projectID, aliasParent, proposed, wantRoot string) {
+	t.Helper()
+	otherDir := filepath.Join(tmp, "retargeted")
+	otherTarget := filepath.Join(otherDir, "shared-cache")
+	testutil.FailErr(t, "create retargeted dir", os.MkdirAll(otherTarget, 0o755))
+	testutil.FailErr(t, "remove original alias", os.Remove(aliasParent))
+	testutil.FailErr(t, "retarget alias symlink", os.Symlink(otherDir, aliasParent))
+
+	reloadedSvc, err := settings.NewService()
+	testutil.FailErr(t, "reload settings after alias retarget", err)
+	reloadedGate := settings.NewRuleApprovalGate(reloadedSvc.Approvals, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	reloadedPaths := reloadedGate.PathGrants("", projectID)
+	if len(reloadedPaths) != 1 || reloadedPaths[0].Path != wantRoot ||
+		!pathgrant.Covers(reloadedPaths[0], wantRoot, pathgrant.AccessWrite) ||
+		pathgrant.Covers(reloadedPaths[0], otherTarget, pathgrant.AccessWrite) ||
+		pathgrant.Covers(reloadedPaths[0], proposed, pathgrant.AccessWrite) {
+		t.Fatalf("reloaded PathGrants = %+v, want canonical authority pinned to %q only", reloadedPaths, wantRoot)
+	}
+	reloadedWire := approvalsapi.ApprovalGrants(reloadedGate.ListGrants(""))
+	if len(reloadedWire) != 1 {
+		t.Fatalf("reloaded wire grants = %+v, want 1", reloadedWire)
+	}
+	if d := reloadedWire[0].Subject.Targets[0].Details; d["path"] != proposed || d["resolved_path"] != wantRoot {
+		t.Fatalf("reloaded display subject = %+v, want granted %q resolving to %q", reloadedWire[0].Subject, proposed, wantRoot)
 	}
 }
 
