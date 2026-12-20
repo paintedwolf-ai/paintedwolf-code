@@ -11,29 +11,36 @@ import (
 // VerificationState binds evidence to admitted source content, not watcher activity.
 // A moving or unavailable snapshot supplies no current passing evidence.
 func VerificationState(ctx context.Context, source *Inventory, root string) (revision, rootDigest string) {
-	return verificationState(ctx, source, root, false)
+	return VerificationIdentity(verificationSnapshot(ctx, source, root, sourcesnapshot.Request{}))
 }
 
 // SettledVerificationState flushes the root's watcher barrier before capturing
 // source content, for authoritative gate evaluation. An unsettled wait fails
 // closed by returning no current revision.
 func SettledVerificationState(ctx context.Context, source *Inventory, root string) (revision, rootDigest string) {
-	return verificationState(ctx, source, root, true)
+	return VerificationIdentity(verificationSnapshot(ctx, source, root, sourcesnapshot.Request{Settle: true}))
 }
 
-func verificationState(ctx context.Context, source *Inventory, root string, settle bool) (revision, rootDigest string) {
+// FailureSourceSnapshot compares repeated commands against admitted content.
+func FailureSourceSnapshot(ctx context.Context, source *Inventory, root string) (sourcesnapshot.Snapshot, error) {
+	return verificationSnapshot(ctx, source, root, sourcesnapshot.Request{})
+}
+
+func verificationSnapshot(ctx context.Context, source *Inventory, root string, req sourcesnapshot.Request) (sourcesnapshot.Snapshot, error) {
 	if source == nil || source.snapshots == nil || strings.TrimSpace(root) == "" {
-		return "", ""
+		return sourcesnapshot.Snapshot{}, nil
 	}
-	snapshot, err := source.snapshots.Ensure(ctx, sourcesnapshot.Request{
-		Roots:  []sourcesnapshot.Root{{Path: root}},
-		Settle: settle,
-	})
+	req.Roots = []sourcesnapshot.Root{{Path: root}}
+	snapshot, err := source.snapshots.Ensure(ctx, req)
 	if err != nil {
 		slog.WarnContext(ctx, "Observe verification source", "error", err)
-		return "", ""
 	}
-	if snapshot.Quality != sourcesnapshot.CaptureExact || snapshot.AdmissionMode == sourcesnapshot.AdmissionScopeBounded {
+	return snapshot, err
+}
+
+// VerificationIdentity admits only complete, exact source observations.
+func VerificationIdentity(snapshot sourcesnapshot.Snapshot, err error) (revision, rootDigest string) {
+	if err != nil || snapshot.Quality != sourcesnapshot.CaptureExact || snapshot.AdmissionMode == sourcesnapshot.AdmissionScopeBounded {
 		return "", ""
 	}
 	return snapshot.MerkleSHA256, snapshot.RootsKey
