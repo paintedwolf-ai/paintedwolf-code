@@ -152,7 +152,8 @@ type rebuildBusyPolicy struct {
 	now          func() time.Time
 	wait         func(context.Context, time.Duration) error
 	onBusy       func(operation string)
-	open         func(dsn string) (*sql.DB, error)
+	sealStep     func(context.Context, *sql.DB) (string, error)
+	checkpoint   func(context.Context, DBTX, WALCheckpointMode) (WALCheckpoint, error)
 }
 
 func defaultRebuildBusyPolicy() rebuildBusyPolicy {
@@ -162,9 +163,12 @@ func defaultRebuildBusyPolicy() rebuildBusyPolicy {
 		maxDelay:     sealBusyMaxDelay,
 		now:          time.Now,
 		wait:         waitSealBusyDelay,
-		open: func(dsn string) (*sql.DB, error) {
-			return openCounted(dsn, nil)
+		sealStep: func(ctx context.Context, database *sql.DB) (string, error) {
+			var mode string
+			err := database.QueryRowContext(ctx, `PRAGMA journal_mode=DELETE`).Scan(&mode)
+			return mode, err
 		},
+		checkpoint: checkpointDatabase,
 	}
 }
 
@@ -199,8 +203,11 @@ func rebuildBusyPolicyFromContext(ctx context.Context) rebuildBusyPolicy {
 	if override.onBusy != nil {
 		base.onBusy = override.onBusy
 	}
-	if override.open != nil {
-		base.open = override.open
+	if override.sealStep != nil {
+		base.sealStep = override.sealStep
+	}
+	if override.checkpoint != nil {
+		base.checkpoint = override.checkpoint
 	}
 	return base
 }
@@ -229,12 +236,11 @@ func sealRebuiltStore(ctx context.Context, path string) error {
 	deadline := policy.now().Add(policy.timeout)
 	delay := policy.initialDelay
 	for {
-		database, err := policy.open(fileDSN(path, rebuildMaintenanceDSNQuery))
+		database, err := openCounted(fileDSN(path, rebuildMaintenanceDSNQuery), nil)
 		if err != nil {
 			return err
 		}
-		var mode string
-		err = database.QueryRowContext(ctx, `PRAGMA journal_mode=DELETE`).Scan(&mode)
+		mode, err := policy.sealStep(ctx, database)
 		err = errors.Join(err, database.Close())
 		if err == nil {
 			if mode != "delete" {
@@ -301,13 +307,13 @@ func checkpointRebuildSource(ctx context.Context, path string) (err error) {
 	policy := rebuildBusyPolicyFromContext(ctx)
 	deadline := policy.now().Add(policy.timeout)
 	delay := policy.initialDelay
-	writer, err := policy.open(fileDSN(path, rebuildCheckpointDSNQuery))
+	writer, err := openCounted(fileDSN(path, rebuildCheckpointDSNQuery), nil)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, writer.Close()) }()
 	for {
-		result, err := checkpointDatabase(ctx, writer, WALCheckpointTruncate)
+		result, err := policy.checkpoint(ctx, writer, WALCheckpointTruncate)
 		if err == nil && result.Complete() {
 			return nil
 		}

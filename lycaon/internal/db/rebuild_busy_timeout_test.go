@@ -363,18 +363,19 @@ func TestCheckpointRebuildSourceHonorsContextCancelWhileBusy(t *testing.T) {
 
 func TestSealRebuiltStorePropagatesNonBusyImmediately(t *testing.T) {
 	source := seedDirtyWALLegacyStore(t)
-	wantDSN := fileDSN(source, rebuildMaintenanceDSNQuery)
 	var attempts atomic.Int32
 	var busyHits atomic.Int32
+	var waitCalls atomic.Int32
 	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
-		open: func(dsn string) (*sql.DB, error) {
-			if dsn != wantDSN {
-				t.Errorf("sealRebuiltStore open DSN = %q, want %q", dsn, wantDSN)
-			}
+		sealStep: func(_ context.Context, _ *sql.DB) (string, error) {
 			attempts.Add(1)
-			return nil, syscall.EIO
+			return "", syscall.EIO
 		},
 		onBusy: func(string) { busyHits.Add(1) },
+		wait: func(context.Context, time.Duration) error {
+			waitCalls.Add(1)
+			return errors.New("unexpected retry wait on non-busy seal error")
+		},
 	})
 
 	err := sealRebuiltStore(opCtx, source)
@@ -386,6 +387,9 @@ func TestSealRebuiltStorePropagatesNonBusyImmediately(t *testing.T) {
 	}
 	if got := busyHits.Load(); got != 0 {
 		t.Fatalf("sealRebuiltStore non-busy busy observations = %d, want 0", got)
+	}
+	if got := waitCalls.Load(); got != 0 {
+		t.Fatalf("sealRebuiltStore non-busy wait calls = %d, want 0", got)
 	}
 }
 
@@ -453,18 +457,22 @@ func TestSealRebuiltStorePersistentContentionTimeoutPreservesRecoverableStore(t 
 
 func TestCheckpointRebuildSourcePropagatesNonBusyImmediately(t *testing.T) {
 	source := seedDirtyWALLegacyStore(t)
-	wantDSN := fileDSN(source, rebuildCheckpointDSNQuery)
 	var attempts atomic.Int32
 	var busyHits atomic.Int32
+	var waitCalls atomic.Int32
 	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
-		open: func(dsn string) (*sql.DB, error) {
-			if dsn != wantDSN {
-				t.Errorf("checkpointRebuildSource open DSN = %q, want %q", dsn, wantDSN)
+		checkpoint: func(_ context.Context, _ DBTX, mode WALCheckpointMode) (WALCheckpoint, error) {
+			if mode != WALCheckpointTruncate {
+				t.Errorf("checkpointRebuildSource mode = %q, want %q", mode, WALCheckpointTruncate)
 			}
 			attempts.Add(1)
-			return nil, syscall.EIO
+			return WALCheckpoint{}, syscall.EIO
 		},
 		onBusy: func(string) { busyHits.Add(1) },
+		wait: func(context.Context, time.Duration) error {
+			waitCalls.Add(1)
+			return errors.New("unexpected retry wait on non-busy checkpoint error")
+		},
 	})
 
 	err := checkpointRebuildSource(opCtx, source)
@@ -476,6 +484,9 @@ func TestCheckpointRebuildSourcePropagatesNonBusyImmediately(t *testing.T) {
 	}
 	if got := busyHits.Load(); got != 0 {
 		t.Fatalf("checkpointRebuildSource non-busy busy observations = %d, want 0", got)
+	}
+	if got := waitCalls.Load(); got != 0 {
+		t.Fatalf("checkpointRebuildSource non-busy wait calls = %d, want 0", got)
 	}
 }
 
