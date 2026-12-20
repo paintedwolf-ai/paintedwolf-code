@@ -1,5 +1,5 @@
 """A late draft delivery cannot displace package preparation for a ready PR."""
-from itertools import permutations, product
+from itertools import product
 import unittest
 
 from verification_tests.ci.workflows import evaluate, render, truthy, workflow
@@ -31,11 +31,10 @@ class CandidateAdmission(unittest.TestCase):
         for stale in (True, False):
             opened = delivery("pull_request", 1, "opened", True, 11)
             ready = delivery("pull_request", 1, "ready_for_review", stale, 12)
-            for order in permutations((opened, ready)):
-                # Concurrency applies before the skipped job can decline its runner.
-                pending = dict(order)
-                self.assertTrue(pending[ready[0]])
-                self.assertFalse(pending[opened[0]])
+            # Group isolation protects the ready run in either delivery order.
+            self.assertNotEqual(opened[0], ready[0])
+            self.assertFalse(opened[1])
+            self.assertTrue(ready[1])
 
         used = set(groups.values())
         for name in set(spec.on) - {"pull_request"}:
