@@ -113,7 +113,7 @@ func CheckLimitBoundaries(ctx context.Context, live *LiveConnection) error {
 		return fmt.Errorf("route %s admitted query exceeding SQLITE_LIMIT_COLUMN", live.Route)
 	}
 	depth := hardening.MaxExprDepth + 15
-	expr := strings.Repeat("(", depth) + "1" + strings.Repeat(")", depth)
+	expr := strings.Repeat("1+", depth) + "1"
 	if _, err := live.Eval(ctx, "SELECT "+expr); err == nil {
 		return fmt.Errorf("route %s admitted expression exceeding SQLITE_LIMIT_EXPR_DEPTH", live.Route)
 	}
