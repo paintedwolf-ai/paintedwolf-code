@@ -207,7 +207,10 @@ func TestEditorConfigRealProducerAndDeliveryPreserveItemBoundaries(t *testing.T)
 	testutil.FailErr(t, "write .editorconfig", os.WriteFile(filepath.Join(workDir, ".editorconfig"),
 		[]byte("root = true\n[*.py]\nindent_style = space\nindent_size = 4\ntrim_trailing_whitespace = true\n"), 0o644))
 
-	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, nil)
+	boundary := sandbox.NewBoundary(
+		sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true},
+		[]sandbox.ToolProfile{{ID: "implement", Tools: map[string]bool{"write": true}}},
+	)
 	writeTool := &native.WriteTool{Boundary: boundary}
 	content := "def f():\n    x = 1\n\t\n    return x\n"
 
