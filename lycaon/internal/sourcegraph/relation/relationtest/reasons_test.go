@@ -1,4 +1,4 @@
-package relation
+package relationtest
 
 import "testing"
 
