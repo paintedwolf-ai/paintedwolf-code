@@ -55,6 +55,16 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 			order = append(order, entry.Name)
 		}
 	}
+	// Admit the read-only records mount alongside workspace-matched roots (and
+	// in no-root sessions) without widening writable authority.
+	if rec, err := f.Lookup(workspace.RecordsName); err == nil && rec.Records() && rec.Name != "" {
+		if bindings[rec.Name] != "" {
+			return nil
+		}
+		bindings[rec.Name] = filepath.Join(projectpaths.DatabaseDir(tc), rec.Name)
+		keys = append(keys, rec.Key)
+		order = append(order, rec.Name)
+	}
 	if len(keys) == 0 {
 		return nil
 	}

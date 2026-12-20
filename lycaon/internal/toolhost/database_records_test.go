@@ -1,6 +1,7 @@
 package toolhost
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,8 +13,13 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
 // The records entry is in every frame, whatever roots it holds. It resolves
@@ -208,6 +214,95 @@ func requireRecordsRefusals(t *testing.T, f *programtest.Fixture, launches *atom
 			if seen := f.Executions(t)["command"]; seen != "" || launches.Load() != 0 {
 				t.Fatalf("%s reached external dispatch %q launches=%d", script, seen, launches.Load())
 			}
+		}
+	}
+}
+
+// The read-only records mount coexists with writable roots across command,
+// Python database bindings, narrowing, no-root frames, and recovery without
+// widening writable authority.
+func TestRecordsEntrySideBySideCommandPythonAndRecovery(t *testing.T) {
+	f, private, frame, _ := recordsFixture(t, []string{"root", "peer"})
+	records := `"$db/` + workspace.RecordsName + `"`
+
+	// Command route: read-only records mount works beside a root and refuses persistent DDL.
+	if got := callComposedProgram(t, f, `ls "$db"`); got.Status != 0 || !strings.Contains(got.Stdout, workspace.RecordsName) || !strings.Contains(got.Stdout, "root.db") {
+		t.Fatalf("command ls: %+v", got)
+	}
+	if got := callComposedProgram(t, f, `sqlite3 `+records+` 'CREATE TABLE forbidden(x)'`); got.Status == 0 || got.CompletedEffects != 0 {
+		t.Fatalf("records entry accepted persistent DDL: %+v", got)
+	}
+
+	// Python route bindings: records.db is admitted alongside matched roots,
+	// survives narrowing, survives no-root frames, and stays read-only even when
+	// opened with readonly=false.
+	effects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	testutil.FailErr(t, "command effects", err)
+	profile := sandbox.ToolProfile{ID: "fixture", Tools: map[string]bool{"command": true, "python": true}, CommandEffects: effects}
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{profile} })
+	defer f.Boundary.SetProfileSource(nil)
+	offered := []string{"command", "python"}
+	plan := toolsurface.Compile(offered, nil)
+	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	ctx := toolreach.WithRequest(t.Context(), toolreach.Freeze(offered, plan).WithProgramTable(programs))
+
+	tc := tools.ToolContext{
+		Identity: tools.IdentityContext{SessionID: f.Session, Agent: "fixture"},
+		Host:     tools.HostContext{Databases: frame, SessionScratchDir: t.TempDir()},
+		Source: tools.SourceContext{Roots: []projectroot.RootRef{
+			{ID: "r1", Label: "root", Path: f.Dir, IsPrimary: true},
+			{ID: "r2", Label: "peer", Path: filepath.Join(f.Dir, "peer")},
+		}},
+	}
+	allRoots := []pythondocuments.HostRootConfig{
+		{ID: "r1", Label: "root", Path: f.Dir},
+		{ID: "r2", Label: "peer", Path: filepath.Join(f.Dir, "peer")},
+	}
+	provider := pythonDatabases(ctx, f.Boundary, tc, allRoots, "python")
+	if provider == nil {
+		t.Fatal("pythonDatabases returned nil for two-root + records frame")
+	}
+	dbs, err := provider(ctx, "exec-all")
+	testutil.FailErr(t, "open python databases (all roots)", err)
+	if !slices.Equal(dbs.Order, []string{"root.db", "peer.db", workspace.RecordsName}) {
+		t.Fatalf("all-roots order = %v, want [root.db peer.db records.db]", dbs.Order)
+	}
+	// Attempting to open records.db with readonly=false must still yield a read-only memory lease.
+	recLease, err := dbs.Broker.Open(ctx, dbs.Roots[workspace.RecordsName], false)
+	testutil.FailErr(t, "open records lease via python broker", err)
+	if !recLease.Records || !recLease.ReadOnly || !recLease.Memory || !recLease.New || recLease.Source != nil {
+		t.Fatalf("records lease widened authority: %+v", recLease)
+	}
+	testutil.FailErr(t, "close records lease", recLease.Close())
+
+	// Narrowing: omitting peer removes peer.db while keeping root.db and records.db.
+	narrowed := pythonDatabases(ctx, f.Boundary, tc, allRoots[:1], "python")
+	if narrowed == nil {
+		t.Fatal("pythonDatabases returned nil for narrowed frame")
+	}
+	narrowDBs, err := narrowed(ctx, "exec-narrow")
+	testutil.FailErr(t, "open python databases (narrowed)", err)
+	if !slices.Equal(narrowDBs.Order, []string{"root.db", workspace.RecordsName}) {
+		t.Fatalf("narrowed order = %v, want [root.db records.db]", narrowDBs.Order)
+	}
+
+	// No-root database frame: records.db remains available in Python and writes no session storage.
+	_, noRootPrivate, noRootFrame, _ := recordsFixture(t, nil)
+	noRootTC := tc
+	noRootTC.Host.Databases = noRootFrame
+	noRootTC.Source.Roots = tc.Source.Roots[:1]
+	noRootProvider := pythonDatabases(ctx, f.Boundary, noRootTC, nil, "python")
+	if noRootProvider == nil {
+		t.Fatal("pythonDatabases returned nil for no-root frame")
+	}
+	noRootDBs, err := noRootProvider(ctx, "exec-noroot")
+	testutil.FailErr(t, "open python databases (no root)", err)
+	if !slices.Equal(noRootDBs.Order, []string{workspace.RecordsName}) {
+		t.Fatalf("no-root order = %v, want [records.db]", noRootDBs.Order)
+	}
+	for _, dir := range []string{private, noRootPrivate} {
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+			t.Fatalf("records mount wrote session storage %s: %v %v", dir, entries, err)
 		}
 	}
 }
