@@ -206,6 +206,25 @@ func (w *metadataWork) next(ctx context.Context) error {
 	return nil
 }
 
+// yieldProactiveBatch gives up the lane before a proactive CPU batch, waits
+// behind foreground work within the broker's share, and readmits the lane.
+// The released lane lets interactive work on the same root run meanwhile.
+func yieldProactiveBatch(ctx context.Context) error {
+	w, ok := ctx.Value(metadataWorkKey{}).(*metadataWork)
+	if !ok {
+		return ctx.Err()
+	}
+	if w.release != nil {
+		w.release()
+		w.release = nil
+	}
+	w.remaining = 0
+	if err := w.broker.Yield(ctx, backgroundwork.ResourceCPU); err != nil {
+		return err
+	}
+	return w.next(ctx)
+}
+
 func nextMetadataEntry(ctx context.Context) error {
 	if w, ok := ctx.Value(metadataWorkKey{}).(*metadataWork); ok {
 		return w.next(ctx)

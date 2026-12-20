@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
 )
@@ -161,6 +160,13 @@ func scanBatches(
 		if err := ctx.Err(); err != nil {
 			return finishPipeline(err)
 		}
+		// Speculative warming parses nothing while foreground work waits,
+		// beyond the host's fixed share. The background path never pipelines.
+		if backgroundWarm && m.host.YieldBackground != nil {
+			if err := m.host.YieldBackground(ctx); err != nil {
+				return scanned, lastRev, pubErrors, pubReasons, err
+			}
+		}
 		end := min(start+batchSize, len(stale))
 		chunk := stale[start:end]
 
@@ -191,15 +197,6 @@ func scanBatches(
 		}
 		if cancelErr != nil {
 			return finishPipeline(cancelErr)
-		}
-		if backgroundWarm && end < len(stale) {
-			timer := time.NewTimer(2 * time.Millisecond)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return scanned, lastRev, pubErrors, pubReasons, ctx.Err()
-			case <-timer.C:
-			}
 		}
 	}
 	return finishPipeline(nil)
