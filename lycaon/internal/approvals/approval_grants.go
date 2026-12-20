@@ -99,26 +99,34 @@ func populatePathSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
 	if grant.Predicate.Path != nil {
 		p = *grant.Predicate.Path
 	}
+	displayPath := strings.TrimSpace(grant.ApprovedPath)
+	if displayPath == "" {
+		displayPath = p.Path
+	}
 	kind := wire.ApprovalSubjectKindPathAccess
-	summary := pathScopeSummary(p.Path, p.Tree)
+	summary := pathScopeSummary(displayPath, p.Tree)
 	if p.Access == pathgrant.AccessWrite && p.Tree {
 		if _, err := os.Lstat(p.Path); err != nil {
 			row.Unavailable = true
 		}
 	}
-	label := fallbackLabel(p.Path, grant.Title)
+	label := fallbackLabel(displayPath, grant.Title)
+	details := map[string]any{
+		"path":   displayPath,
+		"access": string(p.Access),
+		"tree":   p.Tree,
+	}
+	if p.Path != "" && p.Path != displayPath {
+		details["resolved_path"] = p.Path
+	}
 	row.Subject = wire.ApprovalSubject{
 		Kind:    kind,
 		Title:   label,
 		Summary: summary,
 		Targets: []wire.ApprovalTarget{{
-			Kind:  "path",
-			Label: label,
-			Details: map[string]any{
-				"path":   p.Path,
-				"access": string(p.Access),
-				"tree":   p.Tree,
-			},
+			Kind:    "path",
+			Label:   label,
+			Details: details,
 		}},
 	}
 }

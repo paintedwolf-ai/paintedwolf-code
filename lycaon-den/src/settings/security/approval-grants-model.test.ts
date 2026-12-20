@@ -402,3 +402,63 @@ describe("formatGrantExpiry", () => {
     expect(formatGrantExpiry("not-a-date", now)).toBe("—");
   });
 });
+
+describe("savedApprovalRowView for path grants", () => {
+  it("displays the granted spelling and clarifies the resolved scope when different", () => {
+    const row = savedApprovalRowView(
+      grant({
+        id: "path-alias",
+        scope: "device",
+        category: "path",
+        subject: {
+          kind: "path_access",
+          title: "/tmp/shared-cache",
+          summary: "everything in shared-cache/",
+          targets: [
+            {
+              kind: "path",
+              label: "/tmp/shared-cache",
+              details: {
+                path: "/tmp/shared-cache",
+                resolved_path: "/private/tmp/shared-cache",
+                access: "write",
+                tree: true,
+              },
+            },
+          ],
+        },
+      }),
+    );
+    expect(row.subject).toBe("/tmp/shared-cache");
+    expect(row.allows).toContain("everything in shared-cache/");
+    expect(row.allows).toContain("resolves to /private/tmp/shared-cache");
+  });
+
+  it("omits the resolved suffix for records without a distinct resolved path", () => {
+    const row = savedApprovalRowView(
+      grant({
+        id: "path-canonical",
+        scope: "project",
+        category: "path",
+        subject: {
+          kind: "path_access",
+          title: "/private/tmp/shared-cache",
+          summary: "everything in shared-cache/",
+          targets: [
+            {
+              kind: "path",
+              label: "/private/tmp/shared-cache",
+              details: {
+                path: "/private/tmp/shared-cache",
+                access: "write",
+                tree: true,
+              },
+            },
+          ],
+        },
+      }),
+    );
+    expect(row.subject).toBe("/private/tmp/shared-cache");
+    expect(row.allows).not.toContain("resolves to");
+  });
+});

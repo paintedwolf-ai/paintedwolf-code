@@ -376,6 +376,7 @@ func pathAccessDurationOptions(
 				TTLSeconds:    ttlSeconds,
 				ExpiresWhen:   spec.expires,
 				ReaskWhen:     reaskWhen,
+				ApprovedPath:  strings.TrimSpace(subj.Requested),
 				Source:        "checkpoint",
 			}
 			delta := ApprovalAuthorityDelta{
@@ -572,6 +573,13 @@ func materializePathRungs(plan *ApprovalPlan, option ApprovalOption, rungs []int
 		}
 		grantCopy.Predicate.Path = &p
 		grantCopy.Predicate.Pattern = chosenPath
+		if chosen.rung > 0 {
+			grantCopy.ApprovedPath = ""
+		} else if req := strings.TrimSpace(chosen.subject.Requested); req != "" && req != chosenPath {
+			grantCopy.ApprovedPath = req
+		} else if strings.TrimSpace(grantCopy.ApprovedPath) == chosenPath {
+			grantCopy.ApprovedPath = ""
+		}
 		grantCopy.Coverage = pathCoverageFor(p)
 		if option.Rung == ApprovalRungDevice {
 			grantCopy.Coverage += DeviceCoverageSuffix
