@@ -35,11 +35,13 @@ func (c *SimpleCompactor) summaryBudget(ctx context.Context) SummaryBudget {
 }
 
 // summarizePrefix accounts for every source even when synthesis is unavailable.
-func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo, prefix []ContextMessage, beforeCall func(context.Context) error) (compactionSummary, []messageview.ContinuationSource, error) {
+// The returned unreadGapOrd is the lowest canonical Ord of an unsummarized gap
+// that was not loaded into sources (0 when sources covers every outstanding row).
+func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo, prefix []ContextMessage, beforeCall func(context.Context) error) (compactionSummary, []messageview.ContinuationSource, int64, error) {
 	summary := priorSummary(info.PriorContinuation)
-	prefix, deletedSources, err := prepareSynthesisPrefix(ctx, info, prefix)
+	prefix, deletedSources, unreadGapOrd, err := prepareSynthesisPrefix(ctx, info, prefix, max(c.cfg.MessageSlice, defaultMaxContinuationSources))
 	if err != nil {
-		return summary, nil, err
+		return summary, nil, unreadGapOrd, err
 	}
 	sources, segments, sourceErr := continuationSegments(prefix, c.cfg.SummaryMessageTokens)
 	combinedSources := func() []messageview.ContinuationSource {
@@ -49,17 +51,17 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 		return append(append([]messageview.ContinuationSource(nil), deletedSources...), sources...)
 	}
 	if sourceErr != nil {
-		return summary, combinedSources(), sourceErr
+		return summary, combinedSources(), unreadGapOrd, sourceErr
 	}
 	if len(segments) == 0 {
-		return summary, combinedSources(), nil
+		return summary, combinedSources(), unreadGapOrd, nil
 	}
 	if c.summary == nil {
-		return summary, combinedSources(), fmt.Errorf("summarizer unavailable")
+		return summary, combinedSources(), unreadGapOrd, fmt.Errorf("summarizer unavailable")
 	}
 	system, err := guidance.RenderCompactionSystemPrompt(ctx, guidance.CompactionSessionSummarySystemRef)
 	if err != nil {
-		return summary, combinedSources(), err
+		return summary, combinedSources(), unreadGapOrd, err
 	}
 	budget := c.summaryBudget(ctx)
 	calls, position := 0, 0
@@ -79,17 +81,17 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 			}
 			if beforeCall != nil {
 				if err := beforeCall(ctx); err != nil {
-					return compactionSummary{}, nil, err
+					return compactionSummary{}, nil, unreadGapOrd, err
 				}
 			}
 			calls++
 			callCtx := WithSummaryFormat(ctx)
 			raw, callErr := c.summary.Summarize(callCtx, system, input.Text, budget.Output)
 			if ctx.Err() != nil {
-				return summary, combinedSources(), ctx.Err()
+				return summary, combinedSources(), unreadGapOrd, ctx.Err()
 			}
 			if callErr != nil && !retryCompactionProviderError(callErr) {
-				return summary, combinedSources(), callErr
+				return summary, combinedSources(), unreadGapOrd, callErr
 			}
 			var next compactionSummary
 			if callErr == nil {
@@ -117,23 +119,66 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 	if position < len(segments) && err == nil {
 		err = fmt.Errorf("summary work budget exhausted; remaining sources are referenced")
 	}
-	return summary, combinedSources(), err
+	return summary, combinedSources(), unreadGapOrd, err
 }
 
 // prepareSynthesisPrefix offers the prior record's referenced sources, oldest
 // first, ahead of the rows this pass removed, so a bounded pass closes gaps
-// first. Prior referenced rows whose canonical message was deleted are marked
-// with ContinuationSourceDeleted so they do not stall coverage.
-func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []ContextMessage) ([]ContextMessage, []messageview.ContinuationSource, error) {
-	if info.PriorContinuation == nil || info.ReadSource == nil {
-		return removed, nil, nil
+// first. When bounded source retention omitted earlier unsummarized rows, it
+// recovers them from ReadSourcesAfter; if ReadSourcesAfter is unavailable, it
+// preserves UnsummarizedGapOrd so coverage never advances across the gap.
+func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []ContextMessage, scanLimit int) ([]ContextMessage, []messageview.ContinuationSource, int64, error) {
+	if info.PriorContinuation == nil {
+		return removed, nil, 0, nil
 	}
 	offered := make(map[string]bool, len(removed))
 	for _, row := range removed {
 		offered[row.ID] = true
 	}
+	prior := info.PriorContinuation
+	if prior.UnsummarizedGapOrd > 0 && info.ReadSourcesAfter != nil {
+		afterOrd := min(prior.SummaryThroughOrd, prior.UnsummarizedGapOrd-1)
+		windowRows, unreadOrd, err := info.ReadSourcesAfter(ctx, afterOrd, prior.ThroughOrd, scanLimit)
+		if err != nil {
+			return nil, nil, prior.UnsummarizedGapOrd, err
+		}
+		windowRows = api.DropDerivedMidTurnNotes(api.FilterPromptHistory(windowRows))
+		summarized := make(map[string]bool, len(prior.Sources))
+		for _, source := range prior.Sources {
+			if !source.NeedsSynthesis() {
+				summarized[source.MessageID] = true
+			}
+		}
+		windowIDs := make(map[string]bool, len(windowRows))
+		var rows []api.Message
+		for _, row := range windowRows {
+			windowIDs[row.ID] = true
+			if offered[row.ID] || summarized[row.ID] || row.CompactionCheckpoint || messageview.IsCompactionSummary(row.ContentParts) {
+				continue
+			}
+			rows = append(rows, row)
+		}
+		var deleted []messageview.ContinuationSource
+		for _, source := range prior.Sources {
+			if !source.NeedsSynthesis() || offered[source.MessageID] || windowIDs[source.MessageID] {
+				continue
+			}
+			if source.Ord > afterOrd && (unreadOrd == 0 || source.Ord < unreadOrd) {
+				source.Disposition = messageview.ContinuationSourceDeleted
+				deleted = append(deleted, source)
+			}
+		}
+		if len(rows) == 0 {
+			return removed, deleted, unreadOrd, nil
+		}
+		return append(ContextMessagesFromAPI(rows), removed...), deleted, unreadOrd, nil
+	}
+	unreadGapOrd := prior.UnsummarizedGapOrd
+	if info.ReadSource == nil {
+		return removed, nil, unreadGapOrd, nil
+	}
 	var pending []messageview.ContinuationSource
-	for _, source := range info.PriorContinuation.Sources {
+	for _, source := range prior.Sources {
 		if source.NeedsSynthesis() && !offered[source.MessageID] {
 			pending = append(pending, source)
 		}
@@ -144,7 +189,7 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 	for _, source := range pending {
 		row, ok, err := info.ReadSource(ctx, source.MessageID)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, unreadGapOrd, err
 		}
 		if !ok {
 			source.Disposition = messageview.ContinuationSourceDeleted
@@ -154,21 +199,24 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 		rows = append(rows, row)
 	}
 	if len(rows) == 0 {
-		return removed, deleted, nil
+		return removed, deleted, unreadGapOrd, nil
 	}
-	return append(ContextMessagesFromAPI(api.DropDerivedMidTurnNotes(rows)), removed...), deleted, nil
+	return append(ContextMessagesFromAPI(api.DropDerivedMidTurnNotes(rows)), removed...), deleted, unreadGapOrd, nil
 }
 
 // summarizedThrough ends at the last source of the unbroken summarized run from
-// the record's start, so a referenced gap is never reported as covered. Prior
-// coverage below the oldest gap is preserved when bounded source retention no
-// longer holds earlier summarized rows.
-func summarizedThrough(priorThrough int64, sources []messageview.ContinuationSource) int64 {
+// the record's start, so neither a referenced gap nor an omitted unsummarized
+// gap is ever reported as covered. Prior coverage below the oldest gap is
+// preserved when bounded source retention no longer holds earlier summarized rows.
+func summarizedThrough(priorThrough, gapOrd int64, sources []messageview.ContinuationSource) int64 {
 	ordered := append([]messageview.ContinuationSource(nil), sources...)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Ord < ordered[j].Ord })
 	var through int64
-	gapAtOrBeforePrior := false
+	gapAtOrBeforePrior := gapOrd > 0 && gapOrd <= priorThrough
 	for _, source := range ordered {
+		if gapOrd > 0 && source.Ord >= gapOrd {
+			break
+		}
 		if source.NeedsSynthesis() {
 			if source.Ord <= priorThrough {
 				gapAtOrBeforePrior = true

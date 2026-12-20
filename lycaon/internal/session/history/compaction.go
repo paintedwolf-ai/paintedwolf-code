@@ -292,6 +292,30 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 		}
 		return row, err == nil, err
 	}
+	info.ReadSourcesAfter = func(ctx context.Context, afterOrd, throughOrd int64, limit int) ([]api.Message, int64, error) {
+		if limit <= 0 {
+			limit = UncompactedLimit
+		}
+		page, err := m.transcriptStore.ReadMessageWindow(ctx, sess.ID, messageview.MessageWindow{
+			After:    true,
+			AfterOrd: afterOrd,
+			Limit:    limit + 1,
+		})
+		if err != nil {
+			return nil, 0, err
+		}
+		var out []api.Message
+		for _, msg := range page {
+			if msg.Ord > throughOrd {
+				break
+			}
+			if len(out) >= limit {
+				return out, msg.Ord, nil
+			}
+			out = append(out, msg)
+		}
+		return out, 0, nil
+	}
 	info.ProviderID, info.Model = m.Model(ctx, sess)
 	if prior, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID); err == nil && ok {
 		current, err := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, prior.CoveredThroughOrd, prior.CoveredThroughID, prior.SourceSeq)

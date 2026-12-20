@@ -61,6 +61,9 @@ type SessionInfo struct {
 	// ReadSource loads a canonical row so synthesis can re-offer the prior
 	// record's referenced sources; false means the row no longer exists.
 	ReadSource func(ctx context.Context, messageID string) (api.Message, bool, error) `json:"-"`
+	// ReadSourcesAfter loads up to limit canonical rows with afterOrd < Ord <= throughOrd
+	// in ascending Ord order, returning the Ord of the first unread row <= throughOrd (0 if none).
+	ReadSourcesAfter func(ctx context.Context, afterOrd, throughOrd int64, limit int) ([]api.Message, int64, error) `json:"-"`
 }
 
 // SimpleCompactor implements tiered chunk-first then session summarization compaction.

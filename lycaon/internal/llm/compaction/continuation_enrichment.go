@@ -16,11 +16,11 @@ func (c *SimpleCompactor) Baseline() *SimpleCompactor {
 func (c *SimpleCompactor) EnrichContinuation(ctx context.Context, info SessionInfo, rows []api.Message, record *messageview.Continuation, beforeCall func(context.Context) error) (*messageview.Continuation, error) {
 	info.PriorContinuation = record
 	prefix := ContextMessagesFromAPI(api.DropDerivedMidTurnNotes(rows))
-	summary, sources, err := c.summarizePrefix(ctx, info, prefix, beforeCall)
-	return applySynthesisResult(record, summary, sources, err)
+	summary, sources, unreadGapOrd, err := c.summarizePrefix(ctx, info, prefix, beforeCall)
+	return applySynthesisResult(record, summary, sources, unreadGapOrd, c.cfg.MaxContinuationSources, err)
 }
 
-func applySynthesisResult(record *messageview.Continuation, summary compactionSummary, sources []messageview.ContinuationSource, err error) (*messageview.Continuation, error) {
+func applySynthesisResult(record *messageview.Continuation, summary compactionSummary, sources []messageview.ContinuationSource, unreadGapOrd int64, maxSources int, err error) (*messageview.Continuation, error) {
 	enriched := messageview.CloneContinuation(record)
 	dispositions := make(map[string]string)
 	for _, source := range sources {
@@ -31,15 +31,29 @@ func applySynthesisResult(record *messageview.Continuation, summary compactionSu
 	if len(dispositions) == 0 && err != nil {
 		return nil, err
 	}
+	existingSummarized := make(map[string]bool, len(enriched.Sources))
 	for i, source := range enriched.Sources {
 		if disposition, ok := dispositions[source.MessageID]; ok {
 			enriched.Sources[i].Disposition = disposition
 		}
+		if !enriched.Sources[i].NeedsSynthesis() {
+			existingSummarized[source.MessageID] = true
+		}
 	}
-	enriched.SummaryThroughOrd = summarizedThrough(record.SummaryThroughOrd, mergeAllContinuationSources(enriched, sources))
+	mergedInput := make([]messageview.ContinuationSource, 0, len(sources))
+	for _, source := range sources {
+		if source.NeedsSynthesis() && existingSummarized[source.MessageID] {
+			continue
+		}
+		mergedInput = append(mergedInput, source)
+	}
+	allSources := mergeAllContinuationSources(enriched, mergedInput)
+	enriched.Sources = capContinuationSources(allSources, maxSources)
+	enriched.UnsummarizedGapOrd = minPositiveOrd(unreadGapOrd, omittedUnsummarizedOrd(allSources, enriched.Sources))
+	enriched.SummaryThroughOrd = summarizedThrough(record.SummaryThroughOrd, unreadGapOrd, allSources)
 	enriched.Summary = summaryRecord(summary)
 	enriched.Reason = messageview.ContinuationReasonSummarized
-	if err != nil || enriched.SummaryThroughOrd < enriched.ThroughOrd {
+	if err != nil || enriched.SummaryThroughOrd < enriched.ThroughOrd || enriched.UnsummarizedGapOrd > 0 {
 		enriched.Reason = messageview.ContinuationReasonReferencesOnly
 	}
 	return enriched, nil

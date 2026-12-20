@@ -41,6 +41,7 @@ type Continuation struct {
 	Format              int                  `json:"format"`
 	SummaryThroughOrd   int64                `json:"summary_through_ord"`
 	ThroughOrd          int64                `json:"through_ord"`
+	UnsummarizedGapOrd  int64                `json:"unsummarized_gap_ord,omitempty"`
 	RecordedRows        int                  `json:"recorded_rows,omitempty"`
 	RecordedRowsClipped bool                 `json:"-"`
 	RemovedRows         int                  `json:"removed_rows"`

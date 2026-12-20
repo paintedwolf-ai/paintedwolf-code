@@ -84,6 +84,34 @@ func mergeContinuationSources(prior *messageview.Continuation, current []message
 	return capContinuationSources(mergeAllContinuationSources(prior, current), maxSources)
 }
 
+// omittedUnsummarizedOrd returns the lowest canonical Ord among unsummarized
+// sources in allSources that were dropped by bounded retention, or 0 if none.
+func omittedUnsummarizedOrd(allSources, retained []messageview.ContinuationSource) int64 {
+	kept := make(map[string]bool, len(retained))
+	for _, row := range retained {
+		kept[row.MessageID] = true
+	}
+	var minOrd int64
+	for _, row := range allSources {
+		if row.NeedsSynthesis() && !kept[row.MessageID] && row.Ord > 0 {
+			if minOrd == 0 || row.Ord < minOrd {
+				minOrd = row.Ord
+			}
+		}
+	}
+	return minOrd
+}
+
+func minPositiveOrd(a, b int64) int64 {
+	if a <= 0 {
+		return b
+	}
+	if b <= 0 || a < b {
+		return a
+	}
+	return b
+}
+
 // ContinuationRanker orders eligible references; coverage and retention remain host-owned.
 type ContinuationRanker interface {
 	RankContinuation(context.Context, SessionInfo, []messageview.ContinuationSource) ([]string, error)

@@ -229,7 +229,7 @@ func TestContinuationCarriesEarlierSummaryThroughFailedSynthesis(t *testing.T) {
 	cfg := testCompactionConfig()
 	prior := &messageview.Continuation{Format: 1, ThroughOrd: 10, RemovedRows: 8,
 		Summary: messageview.ContinuationSummary{Facts: []string{"sorting is descending"}, Pending: []string{"CLI still needs verification"}}}
-	summary, sources, err := NewSimpleCompactor(cfg, nil).summarizePrefix(t.Context(), SessionInfo{PriorContinuation: prior},
+	summary, sources, _, err := NewSimpleCompactor(cfg, nil).summarizePrefix(t.Context(), SessionInfo{PriorContinuation: prior},
 		[]ContextMessage{{ID: "source", Ord: 11, Role: "assistant", Content: "new observation"}}, nil)
 	if err == nil || len(sources) != 1 || summary.Facts[0] != "sorting is descending" || summary.Pending[0] != "CLI still needs verification" {
 		t.Fatal("failed synthesis lost the earlier continuation")
@@ -252,7 +252,7 @@ func TestRepeatedContinuationKeepsBoundedEvidenceAddresses(t *testing.T) {
 			removed = append(removed, ContextMessage{ID: id, Ord: ord, Role: "assistant", Content: "Ready"})
 			sources = append(sources, messageview.ContinuationSource{MessageID: id, Ord: ord, Disposition: "reference"})
 		}
-		record = continuationFor(SessionInfo{PriorContinuation: record}, removed, priorSummary(record), sources, nil, defaultMaxContinuationSources)
+		record = continuationFor(SessionInfo{PriorContinuation: record}, removed, priorSummary(record), sources, nil, record.UnsummarizedGapOrd, defaultMaxContinuationSources)
 		if len(record.Sources) > defaultMaxContinuationSources || record.ThroughOrd != removed[2].Ord {
 			t.Fatal("repeated continuation grew its index or lost canonical coverage")
 		}

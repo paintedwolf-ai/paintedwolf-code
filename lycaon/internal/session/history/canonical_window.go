@@ -234,6 +234,9 @@ func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Sessi
 func restoredCoverage(prior *messageview.Continuation, tailStart int64) *messageview.Continuation {
 	record := messageview.CloneContinuation(prior)
 	record.ThroughOrd = tailStart - 1
+	if record.UnsummarizedGapOrd > record.ThroughOrd {
+		record.UnsummarizedGapOrd = 0
+	}
 	if record.SummaryThroughOrd > record.ThroughOrd {
 		record.SummaryThroughOrd = 0
 		record.Summary = messageview.ContinuationSummary{}

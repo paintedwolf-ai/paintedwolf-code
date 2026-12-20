@@ -48,11 +48,11 @@ func (c *SimpleCompactor) compactSession(ctx context.Context, info SessionInfo, 
 			return sessionReduction{reason: prior.Reason, cacheHit: true}, nil
 		}
 	}
-	summary, sources, summaryErr := c.summarizePrefix(ctx, info, page.source, nil)
+	summary, sources, unreadGapOrd, summaryErr := c.summarizePrefix(ctx, info, page.source, nil)
 	if ctx.Err() != nil {
 		return sessionReduction{reason: "failed"}, ctx.Err()
 	}
-	record := continuationFor(info, page.source, summary, sources, summaryErr, c.cfg.MaxContinuationSources)
+	record := continuationFor(info, page.source, summary, sources, summaryErr, unreadGapOrd, c.cfg.MaxContinuationSources)
 	record.Window = c.cfg.ModelContextWindow
 	c.rankContinuation(ctx, info, record)
 	text, err := RenderContinuation(ctx, record, info.RecallAvailable, 0)
@@ -140,9 +140,11 @@ func remainingCompactionRows(rows []ContextMessage, removed map[string]struct{})
 	return out
 }
 
-func continuationFor(info SessionInfo, removed []ContextMessage, summary compactionSummary, sources []messageview.ContinuationSource, summaryErr error, maxSources int) *messageview.Continuation {
+func continuationFor(info SessionInfo, removed []ContextMessage, summary compactionSummary, sources []messageview.ContinuationSource, summaryErr error, unreadGapOrd int64, maxSources int) *messageview.Continuation {
 	allSources := mergeAllContinuationSources(info.PriorContinuation, sources)
-	record := &messageview.Continuation{Format: messageview.ContinuationFormat, Sources: capContinuationSources(allSources, maxSources),
+	retained := capContinuationSources(allSources, maxSources)
+	record := &messageview.Continuation{Format: messageview.ContinuationFormat, Sources: retained,
+		UnsummarizedGapOrd: minPositiveOrd(unreadGapOrd, omittedUnsummarizedOrd(allSources, retained)),
 		Receiver: info.Model, Reason: messageview.ContinuationReasonSummarized}
 	var priorSummaryThrough int64
 	if info.PriorContinuation != nil {
@@ -164,8 +166,8 @@ func continuationFor(info SessionInfo, removed []ContextMessage, summary compact
 			record.RecordedRows++
 		}
 	}
-	record.SummaryThroughOrd = summarizedThrough(priorSummaryThrough, allSources)
-	if summaryErr != nil || record.SummaryThroughOrd < record.ThroughOrd {
+	record.SummaryThroughOrd = summarizedThrough(priorSummaryThrough, unreadGapOrd, allSources)
+	if summaryErr != nil || record.SummaryThroughOrd < record.ThroughOrd || record.UnsummarizedGapOrd > 0 {
 		record.Reason = messageview.ContinuationReasonReferencesOnly
 	}
 	record.Summary = messageview.ContinuationSummary{Facts: summary.Facts, Completed: summary.Completed,

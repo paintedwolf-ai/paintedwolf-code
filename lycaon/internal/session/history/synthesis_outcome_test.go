@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -253,5 +254,62 @@ func TestIdleReferencesOnlyContinuationGetsOneBoundedEnrichment(t *testing.T) {
 	testutil.FailErr(t, "wait settled idle pass", svc.Runner.WaitContext(t.Context()))
 	if model.calls != 0 {
 		t.Fatalf("settled summarized view made %d extra calls, want 0", model.calls)
+	}
+}
+
+func TestIdleEnrichmentRecoversOmittedSourcesAboveCapAfterPersistedReload(t *testing.T) {
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.MaxContinuationSources = 4
+	svc, mem := newCompactionManager(t, cfg)
+	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+	model := &synthesisTestModel{callback: func() (string, error) {
+		return `{"facts":["Recovered all omitted sources"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`, nil
+	}}
+	sc := compaction.NewSimpleCompactor(cfg, model)
+	svc.SetCompactor(sc)
+
+	sess, err := mem.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	var msgs []api.Message
+	for i := 1; i <= 6; i++ {
+		msgs = append(msgs, api.Message{
+			ID:      fmt.Sprintf("overcap-%02d", i),
+			Role:    api.MessageRoleAssistant,
+			Content: fmt.Sprintf("canonical observation %02d.", i),
+		})
+	}
+	testutil.FailErr(t, "append canonical rows", mem.Transcript.AppendMessages(t.Context(), sess.ID, msgs...))
+	rows, err := mem.Transcript.GetMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "read canonical rows", err)
+	last := rows[len(rows)-1]
+
+	// Persist a references_only continuation whose bounded Sources (cap=4)
+	// retained rows 3..6 and omitted older unsummarized rows 1..2.
+	record := &messageview.Continuation{
+		Format:             messageview.ContinuationFormat,
+		Window:             8192,
+		ThroughOrd:         last.Ord,
+		UnsummarizedGapOrd: rows[0].Ord,
+		Reason:             messageview.ContinuationReasonReferencesOnly,
+		Sources: []messageview.ContinuationSource{
+			{MessageID: rows[2].ID, Ord: rows[2].Ord, Conclusion: "recorded", Disposition: messageview.ContinuationSourceReference},
+			{MessageID: rows[3].ID, Ord: rows[3].Ord, Conclusion: "recorded", Disposition: messageview.ContinuationSourceReference},
+			{MessageID: rows[4].ID, Ord: rows[4].Ord, Conclusion: "recorded", Disposition: messageview.ContinuationSourceReference},
+			{MessageID: rows[5].ID, Ord: rows[5].Ord, Conclusion: "recorded", Disposition: messageview.ContinuationSourceReference},
+		},
+	}
+	baseline := synthesisTestBaseline(last, record, "published")
+	testutil.FailErr(t, "persist capped baseline", mem.Compaction.PutCompactionView(t.Context(), sess.ID, baseline))
+
+	// Idle pass reloads from SQLite, recovers omitted rows 1..2 via ReadSourcesAfter,
+	// summarizes all 6 rows, clears UnsummarizedGapOrd, and advances SummaryThroughOrd.
+	svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
+	testutil.FailErr(t, "wait idle gap recovery", svc.Runner.WaitContext(t.Context()))
+	view, ok, err := mem.Compaction.GetCompactionView(t.Context(), sess.ID)
+	testutil.FailErr(t, "reload enriched view", err)
+	if !ok || view.Continuation == nil || view.Continuation.SummaryThroughOrd != last.Ord ||
+		view.Continuation.UnsummarizedGapOrd != 0 || view.Continuation.Reason != messageview.ContinuationReasonSummarized ||
+		len(view.Continuation.Sources) > cfg.MaxContinuationSources || model.calls == 0 {
+		t.Fatalf("persisted reload gap recovery failed: view=%+v calls=%d", view.Continuation, model.calls)
 	}
 }
