@@ -196,12 +196,12 @@ func TestIdleReferencesOnlyContinuationGetsOneBoundedEnrichment(t *testing.T) {
 	sc := compaction.NewSimpleCompactor(cfg, model)
 	svc.SetCompactor(sc)
 
-	seedIdleView := func() (*api.Session, []api.Message) {
+	seedIdleView := func(prefix string) (*api.Session, []api.Message) {
 		sess, err := mem.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 		testutil.FailErr(t, "create idle enrichment session", err)
 		testutil.FailErr(t, "append canonical rows", mem.Transcript.AppendMessages(t.Context(), sess.ID,
-			api.Message{ID: "one", Role: api.MessageRoleAssistant, Content: "first recorded observation."},
-			api.Message{ID: "two", Role: api.MessageRoleAssistant, Content: "second recorded observation."}))
+			api.Message{ID: prefix + "-one", Role: api.MessageRoleAssistant, Content: "first recorded observation."},
+			api.Message{ID: prefix + "-two", Role: api.MessageRoleAssistant, Content: "second recorded observation."}))
 		rows, err := mem.Transcript.GetMessages(t.Context(), sess.ID)
 		testutil.FailErr(t, "read canonical rows", err)
 		last := rows[len(rows)-1]
@@ -222,7 +222,7 @@ func TestIdleReferencesOnlyContinuationGetsOneBoundedEnrichment(t *testing.T) {
 
 	// An idle references_only view whose enrichment makes no progress gets one
 	// bounded attempt; the coverage-range no-advance memo stops repeats.
-	sessNoAdvance, _ := seedIdleView()
+	sessNoAdvance, _ := seedIdleView("no-advance")
 	svc.runBackgroundCompactionPage(t.Context(), sessNoAdvance.ID, sc)
 	testutil.FailErr(t, "wait first idle attempt", svc.Runner.WaitContext(t.Context()))
 	if model.calls != 1 {
@@ -239,7 +239,7 @@ func TestIdleReferencesOnlyContinuationGetsOneBoundedEnrichment(t *testing.T) {
 	// to summarized and subsequent idle passes make no further calls.
 	failCalls = false
 	model.calls = 0
-	sessAdvance, rows := seedIdleView()
+	sessAdvance, rows := seedIdleView("advance")
 	svc.runBackgroundCompactionPage(t.Context(), sessAdvance.ID, sc)
 	testutil.FailErr(t, "wait idle enrichment publication", svc.Runner.WaitContext(t.Context()))
 	view, ok, err := mem.Compaction.GetCompactionView(t.Context(), sessAdvance.ID)
