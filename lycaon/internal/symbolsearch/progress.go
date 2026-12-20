@@ -24,6 +24,12 @@ type Progress struct {
 	discoveryGaps []projectsource.DeclarationGap
 }
 
+// Complete reports whether all declaration discovery and outlining phases
+// finished with no pending candidate files remaining.
+func (p *Progress) Complete() bool {
+	return p != nil && p.phase >= 2 && len(p.pending) == 0
+}
+
 // RetainedFileDigests returns the raw content SHA-256 digests observed at the
 // exact source reads that produced the currently retained matches.
 func (p *Progress) RetainedFileDigests() map[projectsource.DeclarationFileKey]string {
@@ -223,6 +229,7 @@ func (r *symbolSearchRun) outlinePending(ctx context.Context, state *Progress) {
 		key := projectsource.DeclarationFileKey{RootID: file.RootID, Path: file.Path}
 		consumed[key] = true
 		r.filesLeft--
+		r.filesOutlined++
 		if n := len(r.passes); n > 0 {
 			r.passes[n-1].Files++
 		}

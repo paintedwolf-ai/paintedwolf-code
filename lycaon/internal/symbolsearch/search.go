@@ -83,6 +83,9 @@ type Result struct {
 	Coverage   projectsource.DeclarationCoverage
 	// Passes say where discovery and outlining spent the request's time.
 	Passes []Pass
+	// FilesOutlined counts candidate files whose outlines were read during this
+	// request, including resumed pending slices that ran no new discovery pass.
+	FilesOutlined int
 }
 
 // Pass reports one discovery pass and the outlining that followed it.
@@ -167,7 +170,7 @@ func Run(
 	if matches == nil {
 		matches = []Match{}
 	}
-	return Result{Symbols: matches, Limited: limited, Incomplete: run.incomplete, Passes: run.passes, Coverage: run.coverage}, nil
+	return Result{Symbols: matches, Limited: limited, Incomplete: run.incomplete, Passes: run.passes, FilesOutlined: run.filesOutlined, Coverage: run.coverage}, nil
 }
 
 type symbolSearchRoot struct {
@@ -208,6 +211,7 @@ type symbolSearchRun struct {
 	excludes      []string
 	admits        func(rootID, path, name string) bool
 	filesLeft     int
+	filesOutlined int
 	matches       []Match
 	fileDigests   map[projectsource.DeclarationFileKey]string
 	incomplete    bool
