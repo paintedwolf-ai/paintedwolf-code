@@ -22,7 +22,7 @@ const supervisorLaunchGrace = 10 * time.Second
 
 type guardOps struct {
 	sessionMembers        func(int) []int
-	sessionMembersChecked func(int) ([]int, bool)
+	sessionMembersChecked func(int) ([]int, osprocess.SessionListingStatus)
 	incarnationOf         func(int) (osprocess.Incarnation, bool)
 	incarnationAlive      func(osprocess.Incarnation) bool
 	incarnationState      func(osprocess.Incarnation) osprocess.ProcessState
@@ -367,8 +367,8 @@ func (g *unixGuard) scanSessionLocked(witness osprocess.Incarnation) []osprocess
 	if !g.ops.incarnationAlive(witness) {
 		return nil
 	}
-	pids, ok := g.ops.listSessionMembers(g.leader.PID)
-	if !ok {
+	pids, status := g.ops.listSessionMembers(g.leader.PID)
+	if status == osprocess.SessionListingFailed {
 		return nil
 	}
 	var members []osprocess.Incarnation

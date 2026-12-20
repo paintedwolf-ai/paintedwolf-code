@@ -6,7 +6,36 @@ import (
 	"errors"
 	"os"
 	"strconv"
+	"syscall"
 )
+
+type linuxSessionOps struct {
+	readProcNames func() ([]string, error)
+	readStat      func(int) ([]byte, error)
+	probeProcess  func(int) error
+}
+
+func defaultLinuxSessionOps() linuxSessionOps {
+	return linuxSessionOps{
+		readProcNames: func() ([]string, error) {
+			entries, err := os.ReadDir("/proc")
+			if err != nil {
+				return nil, err
+			}
+			names := make([]string, len(entries))
+			for i, entry := range entries {
+				names[i] = entry.Name()
+			}
+			return names, nil
+		},
+		readStat: func(pid int) ([]byte, error) {
+			return os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+		},
+		probeProcess: func(pid int) error {
+			return syscall.Kill(pid, 0)
+		},
+	}
+}
 
 // SessionMembers lists every process whose session id is sid, whatever
 // process group it moved itself into. The leader is included while it exists.
@@ -16,26 +45,61 @@ func SessionMembers(sid int) []int {
 }
 
 // SessionMembersChecked lists every process whose session id is sid and reports
-// whether the /proc process table was read successfully.
-func SessionMembersChecked(sid int) ([]int, bool) {
+// whether the /proc scan was complete, incomplete for at least one live
+// possible member, or failed to read the process table.
+func SessionMembersChecked(sid int) ([]int, SessionListingStatus) {
+	return listSessionMembersLinux(sid, defaultLinuxSessionOps())
+}
+
+func listSessionMembersLinux(sid int, ops linuxSessionOps) ([]int, SessionListingStatus) {
 	if sid <= 0 {
-		return nil, false
+		return nil, SessionListingFailed
 	}
-	entries, err := os.ReadDir("/proc")
+	names, err := ops.readProcNames()
 	if err != nil {
-		return nil, false
+		return nil, SessionListingFailed
 	}
 	var members []int
-	for _, entry := range entries {
-		pid, err := strconv.Atoi(entry.Name())
+	incomplete := false
+	for _, name := range names {
+		pid, err := strconv.Atoi(name)
 		if err != nil || pid <= 0 {
 			continue
 		}
-		if sessionOf(pid) == sid {
+		raw, err := ops.readStat(pid)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+				continue
+			}
+			if isPossibleUnreadableMember(ops.probeProcess, pid) {
+				incomplete = true
+			}
+			continue
+		}
+		record, err := ParseLinuxStat(raw)
+		if err != nil || record.PID != pid {
+			if isPossibleUnreadableMember(ops.probeProcess, pid) {
+				incomplete = true
+			}
+			continue
+		}
+		if record.SessionID == sid {
 			members = append(members, pid)
 		}
 	}
-	return members, true
+	if incomplete {
+		return members, SessionListingIncomplete
+	}
+	return members, SessionListingComplete
+}
+
+// isPossibleUnreadableMember reports whether a PID whose /proc/<pid>/stat
+// entry could not be read or parsed might still be one of our live processes.
+// Vanished processes (ESRCH) and other users' protected processes (EPERM) are
+// excluded.
+func isPossibleUnreadableMember(probe func(int) error, pid int) bool {
+	err := probe(pid)
+	return !errors.Is(err, syscall.ESRCH) && !errors.Is(err, syscall.EPERM)
 }
 
 // InSession reports whether inc still names a process belonging to session sid.
@@ -69,18 +133,4 @@ func InspectSessionMember(pid, sid int) (Incarnation, SessionInspection) {
 		return Incarnation{}, SessionMemberAbsentOrReplaced
 	}
 	return Incarnation{PID: pid, Start: int64(record.StartTime)}, SessionMemberVerified
-}
-
-// sessionOf reads field 6 (session) of /proc/<pid>/stat, or 0 when the
-// process is gone.
-func sessionOf(pid int) int {
-	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		return 0
-	}
-	record, err := ParseLinuxStat(raw)
-	if err != nil || record.PID != pid {
-		return 0
-	}
-	return record.SessionID
 }

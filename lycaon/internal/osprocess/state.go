@@ -20,3 +20,12 @@ const (
 	SessionMemberAbsentOrReplaced
 	SessionMemberUncertain
 )
+
+// SessionListingStatus classifies the completeness of a session-table scan.
+type SessionListingStatus uint8
+
+const (
+	SessionListingComplete SessionListingStatus = iota
+	SessionListingIncomplete
+	SessionListingFailed
+)

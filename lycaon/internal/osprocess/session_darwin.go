@@ -9,6 +9,32 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+type darwinSessionOps struct {
+	listPIDs     func() ([]int, error)
+	getsid       func(int) (int, error)
+	probeProcess func(int) error
+}
+
+func defaultDarwinSessionOps() darwinSessionOps {
+	return darwinSessionOps{
+		listPIDs: func() ([]int, error) {
+			procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+			if err != nil {
+				return nil, err
+			}
+			pids := make([]int, len(procs))
+			for i := range procs {
+				pids[i] = int(procs[i].Proc.P_pid)
+			}
+			return pids, nil
+		},
+		getsid: unix.Getsid,
+		probeProcess: func(pid int) error {
+			return syscall.Kill(pid, 0)
+		},
+	}
+}
+
 // SessionMembers lists every process whose session id is sid, whatever
 // process group it moved itself into. The leader is included while it exists.
 func SessionMembers(sid int) []int {
@@ -17,27 +43,45 @@ func SessionMembers(sid int) []int {
 }
 
 // SessionMembersChecked lists every process whose session id is sid and reports
-// whether the kernel process table was read successfully.
-func SessionMembersChecked(sid int) ([]int, bool) {
+// whether the kernel process-table scan was complete, incomplete for at least
+// one live possible member, or failed to read the process table.
+func SessionMembersChecked(sid int) ([]int, SessionListingStatus) {
+	return listSessionMembersDarwin(sid, defaultDarwinSessionOps())
+}
+
+func listSessionMembersDarwin(sid int, ops darwinSessionOps) ([]int, SessionListingStatus) {
 	if sid <= 0 {
-		return nil, false
+		return nil, SessionListingFailed
 	}
-	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+	pids, err := ops.listPIDs()
 	if err != nil {
-		return nil, false
+		return nil, SessionListingFailed
 	}
 	var members []int
-	for i := range procs {
-		pid := int(procs[i].Proc.P_pid)
+	incomplete := false
+	for _, pid := range pids {
 		if pid <= 0 {
 			continue
 		}
-		// Another user's process answers EPERM and is not ours to signal anyway.
-		if got, err := unix.Getsid(pid); err == nil && got == sid {
+		got, err := ops.getsid(pid)
+		if err != nil {
+			if errors.Is(err, syscall.ESRCH) {
+				continue
+			}
+			probeErr := ops.probeProcess(pid)
+			if !errors.Is(probeErr, syscall.ESRCH) && !errors.Is(probeErr, syscall.EPERM) {
+				incomplete = true
+			}
+			continue
+		}
+		if got == sid {
 			members = append(members, pid)
 		}
 	}
-	return members, true
+	if incomplete {
+		return members, SessionListingIncomplete
+	}
+	return members, SessionListingComplete
 }
 
 // InSession reports whether inc still names a process belonging to session sid.

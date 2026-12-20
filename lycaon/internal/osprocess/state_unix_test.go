@@ -64,9 +64,9 @@ func TestSessionMembersCheckedAndInSession(t *testing.T) {
 	if !ok {
 		t.Fatal("leader incarnation unavailable")
 	}
-	members, listed := osprocess.SessionMembersChecked(inc.PID)
-	if !listed {
-		t.Fatal("SessionMembersChecked reported listing failure")
+	members, status := osprocess.SessionMembersChecked(inc.PID)
+	if status != osprocess.SessionListingComplete {
+		t.Fatalf("SessionMembersChecked status = %v, want SessionListingComplete", status)
 	}
 	found := false
 	for _, pid := range members {
@@ -97,8 +97,8 @@ func TestSessionMembersCheckedAndInSession(t *testing.T) {
 	if osprocess.InSession(inc, inc.PID+1) {
 		t.Fatal("InSession matched wrong session id")
 	}
-	if _, ok := osprocess.SessionMembersChecked(0); ok {
-		t.Fatal("SessionMembersChecked(0) reported ok")
+	if _, status := osprocess.SessionMembersChecked(0); status != osprocess.SessionListingFailed {
+		t.Fatalf("SessionMembersChecked(0) status = %v, want SessionListingFailed", status)
 	}
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()

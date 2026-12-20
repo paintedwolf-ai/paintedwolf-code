@@ -501,7 +501,9 @@ func TestSweepReapedSessionListingFailureAndReplacementFiltering(t *testing.T) {
 				stopPoll:              func(d time.Duration) { now = now.Add(d) },
 				incarnationAlive:      func(inc osprocess.Incarnation) bool { return inc == member },
 				incarnationState:      func(osprocess.Incarnation) osprocess.ProcessState { return osprocess.StateStopped },
-				sessionMembersChecked: func(int) ([]int, bool) { return nil, false },
+				sessionMembersChecked: func(int) ([]int, osprocess.SessionListingStatus) {
+					return nil, osprocess.SessionListingFailed
+				},
 				incarnationOf:         func(pid int) (osprocess.Incarnation, bool) { return member, pid == member.PID },
 				signalProcess:         func(osprocess.Incarnation, syscall.Signal) error { return nil },
 			},
@@ -552,6 +554,158 @@ func TestSweepReapedSessionListingFailureAndReplacementFiltering(t *testing.T) {
 			t.Fatalf("replacement PID outside session was signaled or retained: updated=%+v signaled=%+v", updated, signaled)
 		}
 	})
+}
+
+func TestSweepReapedSessionTransientIncompleteEnumerationRecovers(t *testing.T) {
+	leader := osprocess.Incarnation{PID: 780, Start: 10}
+	witness := osprocess.Incarnation{PID: 781, Start: 781}
+	omitted := osprocess.Incarnation{PID: 782, Start: 782}
+	unrelated := osprocess.Incarnation{PID: 789, Start: 789}
+	stopped := map[osprocess.Incarnation]bool{witness: true}
+	killed := map[osprocess.Incarnation]bool{}
+	scans := 0
+	untracked := false
+	now := time.Unix(1_700_000_000, 0)
+
+	g := &unixGuard{
+		leader:     leader,
+		reaped:     true,
+		terminated: true,
+		snapshot:   []osprocess.Incarnation{witness},
+		untrack:    func() { untracked = true },
+		ops: guardOps{
+			now:              func() time.Time { return now },
+			stopPoll:         func(d time.Duration) { now = now.Add(d) },
+			incarnationAlive: func(inc osprocess.Incarnation) bool { return inc == witness || inc == omitted },
+			incarnationState: func(inc osprocess.Incarnation) osprocess.ProcessState {
+				if stopped[inc] {
+					return osprocess.StateStopped
+				}
+				return osprocess.StateRunning
+			},
+			sessionMembersChecked: func(int) ([]int, osprocess.SessionListingStatus) {
+				scans++
+				if scans == 1 {
+					return []int{witness.PID}, osprocess.SessionListingIncomplete
+				}
+				return []int{witness.PID, omitted.PID}, osprocess.SessionListingComplete
+			},
+			inspectSessionMember: func(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
+				if sid != leader.PID {
+					return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
+				}
+				switch pid {
+				case witness.PID:
+					return witness, osprocess.SessionMemberVerified
+				case omitted.PID:
+					return omitted, osprocess.SessionMemberVerified
+				default:
+					return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
+				}
+			},
+			signalProcess: func(inc osprocess.Incarnation, sig syscall.Signal) error {
+				switch sig {
+				case syscall.SIGSTOP:
+					stopped[inc] = true
+				case syscall.SIGKILL:
+					killed[inc] = true
+				default:
+				}
+				return nil
+			},
+		},
+	}
+
+	g.kill(nil)
+	if g.unresolved {
+		t.Fatal("transient incomplete enumeration remained unresolved after retry settled")
+	}
+	if !killed[omitted] || !slices.Contains(g.snapshot, omitted) {
+		t.Fatalf("omitted child missed after transient incomplete enumeration: snapshot=%+v killed=%+v", g.snapshot, killed)
+	}
+	if killed[unrelated] {
+		t.Fatal("unrelated process was signaled")
+	}
+	g.release()
+	if !untracked {
+		t.Fatal("release did not untrack after transient incomplete enumeration settled")
+	}
+}
+
+func TestSweepReapedSessionPersistentIncompleteEnumerationPreservesTracking(t *testing.T) {
+	leader := osprocess.Incarnation{PID: 790, Start: 10}
+	witness := osprocess.Incarnation{PID: 791, Start: 791}
+	verified := osprocess.Incarnation{PID: 792, Start: 792}
+	unrelated := osprocess.Incarnation{PID: 799, Start: 799}
+	stopped := map[osprocess.Incarnation]bool{witness: true}
+	killed := map[osprocess.Incarnation]bool{}
+	scans := 0
+	untracked := false
+	now := time.Unix(1_700_000_000, 0)
+
+	g := &unixGuard{
+		leader:     leader,
+		reaped:     true,
+		terminated: true,
+		snapshot:   []osprocess.Incarnation{witness},
+		untrack:    func() { untracked = true },
+		ops: guardOps{
+			now:              func() time.Time { return now },
+			stopPoll:         func(d time.Duration) { now = now.Add(d) },
+			incarnationAlive: func(inc osprocess.Incarnation) bool { return inc == witness || inc == verified },
+			incarnationState: func(inc osprocess.Incarnation) osprocess.ProcessState {
+				if stopped[inc] {
+					return osprocess.StateStopped
+				}
+				return osprocess.StateRunning
+			},
+			sessionMembersChecked: func(int) ([]int, osprocess.SessionListingStatus) {
+				scans++
+				return []int{witness.PID, verified.PID}, osprocess.SessionListingIncomplete
+			},
+			inspectSessionMember: func(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
+				if sid != leader.PID {
+					return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
+				}
+				switch pid {
+				case witness.PID:
+					return witness, osprocess.SessionMemberVerified
+				case verified.PID:
+					return verified, osprocess.SessionMemberVerified
+				default:
+					return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
+				}
+			},
+			signalProcess: func(inc osprocess.Incarnation, sig syscall.Signal) error {
+				switch sig {
+				case syscall.SIGSTOP:
+					stopped[inc] = true
+				case syscall.SIGKILL:
+					killed[inc] = true
+				default:
+				}
+				return nil
+			},
+		},
+	}
+
+	g.kill(nil)
+	if !g.unresolved {
+		t.Fatal("persistent incomplete enumeration did not mark guard unresolved")
+	}
+	if scans != reapedStopMaxPasses {
+		t.Fatalf("scans = %d, want %d bounded retries", scans, reapedStopMaxPasses)
+	}
+	if !killed[verified] || !slices.Contains(g.snapshot, verified) {
+		t.Fatalf("verified discovery was dropped during incomplete enumeration: snapshot=%+v killed=%+v", g.snapshot, killed)
+	}
+	if killed[unrelated] {
+		t.Fatal("unrelated process was signaled")
+	}
+	g.release()
+	if untracked {
+		t.Fatal("release untracked session despite persistent incomplete enumeration")
+	}
 }
 
 func TestSweepReapedSessionUncertainInspection(t *testing.T) {

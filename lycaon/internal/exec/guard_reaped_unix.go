@@ -25,14 +25,14 @@ const (
 	scanUncertain
 )
 
-func (ops guardOps) listSessionMembers(sid int) ([]int, bool) {
+func (ops guardOps) listSessionMembers(sid int) ([]int, osprocess.SessionListingStatus) {
 	if ops.sessionMembers != nil {
-		return ops.sessionMembers(sid), true
+		return ops.sessionMembers(sid), osprocess.SessionListingComplete
 	}
 	if ops.sessionMembersChecked != nil {
 		return ops.sessionMembersChecked(sid)
 	}
-	return nil, false
+	return nil, osprocess.SessionListingFailed
 }
 
 func (ops guardOps) inspectCandidate(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
@@ -213,12 +213,12 @@ func scanSessionWithOps(sid int, witness osprocess.Incarnation, ops guardOps) ([
 	if !ops.incarnationAlive(witness) {
 		return nil, scanWitnessLost
 	}
-	pids, ok := ops.listSessionMembers(sid)
-	if !ok {
+	pids, status := ops.listSessionMembers(sid)
+	if status == osprocess.SessionListingFailed {
 		return nil, scanListFailed
 	}
 	var members []osprocess.Incarnation
-	uncertain := false
+	uncertain := status == osprocess.SessionListingIncomplete
 	for _, pid := range pids {
 		if pid <= 0 || pid == sid {
 			continue
