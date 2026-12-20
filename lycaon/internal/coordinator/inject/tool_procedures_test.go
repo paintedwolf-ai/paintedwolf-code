@@ -1,6 +1,7 @@
 package inject_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -104,5 +105,31 @@ func TestToolProcedureUnitsAreTheUnitsTheBlockRenders(t *testing.T) {
 		if len(unit.Attaches) > 0 || !unit.HostsFor(promptunit.HostWorker) {
 			t.Fatalf("worker render with no tools included %q", unit.ID)
 		}
+	}
+}
+
+func TestToolProcedureInputsTracksRenderedProcedureFactInputsAndExcludesUnrelatedTools(t *testing.T) {
+	renderer := promptstest.InjectRenderer(t)
+	baseReader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "update_progress"})
+	baseInputs, err := inject.ToolProcedureInputs(renderer, baseReader)
+	testutil.FailErr(t, "base ToolProcedureInputs", err)
+	if slices.Contains(baseInputs, "task") {
+		t.Fatalf("base inputs unexpectedly contain unoffered task: %v", baseInputs)
+	}
+
+	// Offering task participates in coordinator-progress-procedure via progress_gated_tools / profile_has_task.
+	withTaskReader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "update_progress", "task"})
+	withTaskInputs, err := inject.ToolProcedureInputs(renderer, withTaskReader)
+	testutil.FailErr(t, "with-task ToolProcedureInputs", err)
+	if !slices.Contains(withTaskInputs, "task") {
+		t.Fatalf("with-task inputs = %v, want task included", withTaskInputs)
+	}
+
+	// Offering an unrelated tool (web_search) does not participate in any rendered procedures unit.
+	withUnrelatedReader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "update_progress", "web_search"})
+	withUnrelatedInputs, err := inject.ToolProcedureInputs(renderer, withUnrelatedReader)
+	testutil.FailErr(t, "with-unrelated ToolProcedureInputs", err)
+	if slices.Contains(withUnrelatedInputs, "web_search") {
+		t.Fatalf("unrelated tool web_search must not enter ToolProcedureInputs: %v", withUnrelatedInputs)
 	}
 }

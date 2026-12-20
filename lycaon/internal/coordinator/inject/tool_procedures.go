@@ -63,8 +63,9 @@ func ToolProcedureUnits(renderer *prompts.InjectRenderer, reader prompts.Reader)
 	return out, nil
 }
 
-// ToolProcedureInputs lists the sorted offered tool names that actually attach
-// at least one unit rendered by RenderToolProceduresBlock for reader.
+// ToolProcedureInputs lists the sorted offered tool names that participate in
+// standing:host-tool-procedures for reader, either by attaching a rendered
+// procedures-slot unit or via a structured reader fact referenced by one.
 func ToolProcedureInputs(renderer *prompts.InjectRenderer, reader prompts.Reader) ([]string, error) {
 	if renderer == nil || !reader.Valid() || len(reader.Offered()) == 0 {
 		return nil, nil
@@ -77,12 +78,36 @@ func ToolProcedureInputs(renderer *prompts.InjectRenderer, reader prompts.Reader
 	for _, name := range reader.Offered() {
 		offered[strings.TrimSpace(name)] = true
 	}
+	facts := reader.Facts()
 	participating := make(map[string]bool)
 	for _, u := range units {
+		if u.Slot != promptunit.SlotProcedures {
+			continue
+		}
 		for _, tool := range u.Attaches {
 			tool = strings.TrimSpace(tool)
 			if offered[tool] {
 				participating[tool] = true
+			}
+		}
+		for _, factName := range u.TemplateFacts {
+			val, ok := facts[factName]
+			if !ok {
+				continue
+			}
+			if tool, hasPrefix := strings.CutPrefix(factName, "profile_has_"); hasPrefix && offered[tool] {
+				if on, _ := val.(bool); on {
+					participating[tool] = true
+				}
+				continue
+			}
+			if list, isList := val.([]string); isList {
+				for _, item := range list {
+					item = strings.TrimSpace(item)
+					if offered[item] {
+						participating[item] = true
+					}
+				}
 			}
 		}
 	}
