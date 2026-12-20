@@ -15,7 +15,7 @@ import (
 // GetLatestWorkerSummaryMessage query (ORDER BY ord DESC, seq DESC, id DESC
 // LIMIT 1) and messageFromRow codec (which decodes SourceContext from
 // navigation_refs_json via sourceref).
-func LatestWorkerSummary(ctx context.Context, database *db.DB, sessionID, jobID string) (messageview.WorkerSummaryProjection, bool, error) {
+func LatestWorkerSummary(ctx context.Context, database db.DBTX, sessionID, jobID string) (messageview.WorkerSummaryProjection, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return messageview.WorkerSummaryProjection{}, false, err
 	}
