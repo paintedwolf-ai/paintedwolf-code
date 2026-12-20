@@ -99,6 +99,7 @@ class SetupDevRepositoryToolsTests(unittest.TestCase):
         (self.root / "rust-toolchain.toml").write_text('channel = "1.80.0"\n')
         (self.root / "lycaon-den").mkdir()
         (scripts / "artifact-paths.sh").write_text('PW_BIN_DIR="${ROOT}/bin"\n')
+        self._write_exec(scripts / "stage-decide-heads.py", "import sys\nsys.exit(0)\n")
         for rel in ("scripts/lint-go.sh", "scripts/generation/run.sh", "scripts/gitengine-ensure.sh",
                     "scripts/ocrengine-fetch.sh", "scripts/licenses-notices.sh", "task", "bin/task"):
             self._write_exec(self.root / rel, "#!/bin/sh\nexit 0\n")
