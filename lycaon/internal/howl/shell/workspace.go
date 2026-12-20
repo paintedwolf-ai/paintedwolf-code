@@ -31,12 +31,13 @@ type workspaceStore struct {
 	leases      map[string]*Lease
 	policy      admit.Policy
 	generations map[string]int64
-	// staged records a staged lease's changes until the connection closes.
-	staged        *sqlite.Session
-	stagedSchema  [32]byte
-	stagedSeq     map[string]int64
-	stagedDropped map[string]bool
-	stagedWritten bool
+	// staged records a staged lease's changes until flushed or closed.
+	staged          *sqlite.Session
+	stagedSchema    [32]byte
+	stagedCommitted bool
+	stagedSeq       map[string]int64
+	stagedDropped   map[string]bool
+	stagedWritten   bool
 }
 
 // session adds the ephemeral execution and presentation state for one invocation.

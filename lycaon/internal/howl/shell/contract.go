@@ -85,6 +85,7 @@ type Staging interface {
 type StagedClose struct {
 	Changeset       []byte
 	Opened, Closed  [32]byte
+	Committed       bool
 	DroppedTables   []string
 	SequenceChanged bool
 	Written         bool

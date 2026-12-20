@@ -96,7 +96,9 @@ func (s *workspaceStore) agentSchema(ctx context.Context) ([32]byte, error) {
 func (s *workspaceStore) settleStaged(ctx context.Context, rolledBack bool) error {
 	session := s.staged
 	s.staged = nil
-	out := StagedClose{Opened: s.stagedSchema}
+	committed := s.stagedCommitted
+	s.stagedCommitted = false
+	out := StagedClose{Opened: s.stagedSchema, Closed: s.stagedSchema, Committed: committed}
 	err := sqlconn.Access(s.c, func(sqlconn.Control) error {
 		defer session.Delete()
 		if !rolledBack {
@@ -109,14 +111,16 @@ func (s *workspaceStore) settleStaged(ctx context.Context, rolledBack bool) erro
 	if err != nil {
 		return err
 	}
-	if out.Closed, err = s.agentSchema(ctx); err != nil {
-		return err
+	if committed {
+		if out.Closed, err = s.agentSchema(ctx); err != nil {
+			return err
+		}
+		afterSeq, err := s.agentSequences(ctx)
+		if err != nil {
+			return err
+		}
+		out.SequenceChanged = !maps.Equal(s.stagedSeq, afterSeq)
 	}
-	afterSeq, err := s.agentSequences(ctx)
-	if err != nil {
-		return err
-	}
-	out.SequenceChanged = !maps.Equal(s.stagedSeq, afterSeq)
 	out.Written = s.stagedWritten
 	if len(s.stagedDropped) > 0 {
 		out.DroppedTables = slices.Sorted(maps.Keys(s.stagedDropped))
@@ -213,7 +217,7 @@ func (s *workspaceStore) flushStagedCommit(ctx context.Context) error {
 	if s.staged == nil {
 		return nil
 	}
-	out := StagedClose{Opened: s.stagedSchema}
+	out := StagedClose{Opened: s.stagedSchema, Committed: true}
 	err := sqlconn.Access(s.c, func(raw sqlconn.Control) error {
 		session := s.staged
 		s.staged = nil
@@ -236,6 +240,7 @@ func (s *workspaceStore) flushStagedCommit(ctx context.Context) error {
 	if out.Closed, err = s.agentSchema(ctx); err != nil {
 		return err
 	}
+	s.stagedCommitted = false
 	return s.leases["main"].Staged(out)
 }
 
@@ -264,6 +269,7 @@ func (s *session) finishStaged(ctx context.Context, sql string) error {
 	if err != nil {
 		return fmt.Errorf("staged commit: %w", err)
 	}
+	s.store.stagedCommitted = true
 	var flushErr error
 	if st := s.store.leases["main"]; st.Concurrent != nil && st.Concurrent() {
 		flushErr = s.store.flushStagedCommit(context.WithoutCancel(ctx))
