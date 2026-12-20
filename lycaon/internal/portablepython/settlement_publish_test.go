@@ -540,7 +540,7 @@ func TestFileOnlySettlementCleanConflictAndDiscard(t *testing.T) {
 	memStore := pythondocuments.NewMemoryDocumentStore()
 	target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "shared.txt"}
 	_, err = memStore.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
-		Target: target, Bytes: []byte("v1"), Mode: 0o600,
+		Target: target, BaseRevision: pythondocuments.DocumentRevision{RootID: "default", Absent: true}, Bytes: []byte("v1"), Mode: 0o600, Create: true,
 	})
 	testutil.FailErr(t, "seed file", err)
 	svc := newRealPortablePythonService(t)
@@ -655,7 +655,7 @@ func TestMixedCallPreflightFileConflictRefusesBeforeDatabasePublish(t *testing.T
 	memStore := pythondocuments.NewMemoryDocumentStore()
 	target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "doc.txt"}
 	_, err = memStore.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
-		Target: target, Bytes: []byte("v1"), Mode: 0o600,
+		Target: target, BaseRevision: pythondocuments.DocumentRevision{RootID: "default", Absent: true}, Bytes: []byte("v1"), Mode: 0o600, Create: true,
 	})
 	testutil.FailErr(t, "seed file", err)
 	svc := newRealPortablePythonService(t)

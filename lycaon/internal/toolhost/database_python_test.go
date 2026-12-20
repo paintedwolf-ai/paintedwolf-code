@@ -448,12 +448,18 @@ func TestPythonDatabasesAdmitWrite(t *testing.T) {
 	tc := tools.ToolContext{}
 	tc.Identity.SessionID = "s1"
 	tc.Identity.Agent = "implement"
-	tc.Workspace.Root = workDir
+	tc.Host.SessionScratchDir = workDir
 	tc.Host.Databases = frame
+	tc.Source.ActiveRootID = "r-rw"
+	tc.Source.ProjectSourceBranch = sourcebranch.Trunk
+	tc.Source.Roots = []project.Root{
+		{ID: "r-rw", Path: workDir, IsPrimary: true},
+		{ID: "r-ro", Path: workDir},
+	}
 
 	roots := []pythondocuments.HostRootConfig{
-		{ID: "r-rw", HostPath: workDir},
-		{ID: "r-ro", HostPath: workDir},
+		{ID: "r-rw", Dir: workDir},
+		{ID: "r-ro", Dir: workDir},
 	}
 	fn := pythonDatabases(reachCtx, boundary, tc, roots, "python", true)
 	if fn == nil {
