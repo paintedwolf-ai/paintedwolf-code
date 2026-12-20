@@ -648,45 +648,66 @@ describe("GitStrip checkout flow", () => {
     );
   });
 
-  it("keeps an open branch menu when the session's repository resolves from unknown to known", async () => {
+  it("keeps an open branch menu while the session's repository resolves and across a same-repo refresh gap", async () => {
+    const [repos, setRepos] = createSignal<GitRepoEntry[]>([]);
     const [status, setStatus] = createSignal(loaded({ ...dirty, repo_id: undefined }));
-    const [activeRepoId, setActiveRepoId] = createSignal<string | undefined>(undefined);
     render(() => (
       <GitStrip
         {...worktreeBase(unboundWorktree)}
-        activeRepoId={activeRepoId()}
         status={status()}
-        repos={[alpha]}
+        repos={repos()}
       />
     ));
     await waitFor(() =>
       expect(screen.getByTestId("git-checkout-mode-project")).toBeTruthy(),
     );
     await openBranchMenu();
+    const menu = screen.getByTestId("git-branches");
     const createButton = screen.getByTestId("git-worktree-bind-open") as HTMLButtonElement;
     expect(createButton.disabled).toBe(true);
 
-    setActiveRepoId("ra");
+    // Resolving from unknown (undefined) to known ("ra") keeps the same open menu and enables the action.
+    setRepos([alpha]);
     setStatus(loaded({ ...dirty, repo_id: "ra" }));
     await waitFor(() => {
       const btn = screen.getByTestId("git-worktree-bind-open") as HTMLButtonElement;
       expect(btn.disabled).toBe(false);
     });
-    expect(screen.getByTestId("git-branches")).toBeTruthy();
+    expect(screen.getByTestId("git-branches")).toBe(menu);
+
+    // Temporarily losing repo_id during refresh preserves the open menu while disabling the action.
+    setRepos([]);
+    setStatus(loaded({ ...dirty, repo_id: undefined }));
+    await waitFor(() => {
+      const btn = screen.getByTestId("git-worktree-bind-open") as HTMLButtonElement;
+      expect(btn.disabled).toBe(true);
+    });
+    expect(screen.getByTestId("git-branches")).toBe(menu);
+
+    // Re-resolving to the same repository ("ra") keeps the same open menu and re-enables the action.
+    setRepos([alpha]);
+    setStatus(loaded({ ...dirty, repo_id: "ra" }));
+    await waitFor(() => {
+      const btn = screen.getByTestId("git-worktree-bind-open") as HTMLButtonElement;
+      expect(btn.disabled).toBe(false);
+    });
+    expect(screen.getByTestId("git-branches")).toBe(menu);
   });
 
   it("closes an open branch menu when switching sessions or switching known repositories", async () => {
     const [sessionId, setSessionId] = createSignal("s1");
-    const [scopePin, setScopePin] = createSignal<{ kind: "repo"; repoId: string }>({
+    const [repos, setRepos] = createSignal<GitRepoEntry[]>([alpha, beta]);
+    const [scopePin, setScopePin] = createSignal<{ kind: "repo"; repoId: string } | undefined>({
       kind: "repo",
       repoId: "ra",
     });
+    const [status, setStatus] = createSignal(loaded({ ...dirty, repo_id: "ra" }));
     render(() => (
       <GitStrip
         {...worktreeBase(unboundWorktree)}
         sessionId={sessionId()}
-        status={loaded({ ...dirty, repo_id: scopePin().repoId })}
-        repos={[alpha, beta]}
+        status={status()}
+        repos={repos()}
         scopePin={scopePin()}
       />
     ));
@@ -696,12 +717,29 @@ describe("GitStrip checkout flow", () => {
     await openBranchMenu();
     expect(screen.getByTestId("git-branches")).toBeTruthy();
 
+    // Direct switch from known repo "ra" to known repo "rb" closes the menu.
     setScopePin({ kind: "repo", repoId: "rb" });
+    setStatus(loaded({ ...dirty, repo_id: "rb" }));
     await waitFor(() => expect(screen.queryByTestId("git-branches")).toBeNull());
 
+    // Refresh gap ("rb" -> undefined) followed by a different known repo ("ra") also closes the menu.
     await openBranchMenu();
     expect(screen.getByTestId("git-branches")).toBeTruthy();
+    setScopePin(undefined);
+    setRepos([]);
+    setStatus(loaded({ ...dirty, repo_id: undefined }));
+    await waitFor(() => {
+      const btn = screen.getByTestId("git-worktree-bind-open") as HTMLButtonElement;
+      expect(btn.disabled).toBe(true);
+    });
+    setRepos([alpha, beta]);
+    setScopePin({ kind: "repo", repoId: "ra" });
+    setStatus(loaded({ ...dirty, repo_id: "ra" }));
+    await waitFor(() => expect(screen.queryByTestId("git-branches")).toBeNull());
 
+    // Switching sessions closes the menu.
+    await openBranchMenu();
+    expect(screen.getByTestId("git-branches")).toBeTruthy();
     setSessionId("s2");
     await waitFor(() => expect(screen.queryByTestId("git-branches")).toBeNull());
   });

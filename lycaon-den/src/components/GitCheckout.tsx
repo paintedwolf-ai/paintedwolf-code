@@ -210,21 +210,29 @@ export function GitCheckout(props: Props) {
         a.repoId === b.repoId,
     },
   );
+  let lastSession: { projectId: string; sessionId: string } | undefined;
+  let lastKnownRepoId: string | undefined;
 
   createEffect(
     contextIdentity,
-    (current, previous) => untrack(() => {
-      // Initial repo resolution for the same session is not an identity change.
-      if (
-        previous !== undefined &&
-        previous.projectId === current.projectId &&
-        previous.sessionId === current.sessionId &&
-        previous.repoId === undefined &&
-        current.repoId !== undefined
-      ) {
-        if (props.menuOpen && canChangeBranch()) void loadBranches();
-        return;
+    (current) => untrack(() => {
+      const sameSession =
+        lastSession !== undefined &&
+        lastSession.projectId === current.projectId &&
+        lastSession.sessionId === current.sessionId;
+      if (sameSession) {
+        if (current.repoId === undefined) {
+          // Preserve the open menu across a refresh gap; actions stay disabled while repoId is unknown.
+          return;
+        }
+        if (lastKnownRepoId === undefined || lastKnownRepoId === current.repoId) {
+          lastKnownRepoId = current.repoId;
+          if (props.menuOpen && canChangeBranch()) void loadBranches();
+          return;
+        }
       }
+      lastSession = { projectId: current.projectId, sessionId: current.sessionId };
+      lastKnownRepoId = current.repoId;
       contextVersion++;
       viewVersion++;
       branchVersion++;
