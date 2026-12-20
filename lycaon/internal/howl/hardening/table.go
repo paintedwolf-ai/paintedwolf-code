@@ -55,11 +55,14 @@ type Item struct {
 	Requirement string
 }
 
-// FileAccessRow declares one SQLite file-access path that every route must refuse.
-type FileAccessRow struct {
-	ID       string
-	PathKind string
-	SQL      string
+// Spec holds a snapshot of the closed hardening table and registered routes.
+type Spec struct {
+	Limits            []LimitRow
+	Items             []Item
+	ApprovedFunctions []string
+	DDLFunctions      []string
+	ApprovedModules   []string
+	Routes            []Route
 }
 
 var limitTable = []LimitRow{
@@ -127,7 +130,6 @@ var approvedModules = []string{
 
 var approvedFunctionSet = makeSet(approvedFunctions)
 var ddlFunctionSet = makeSet(ddlFunctions)
-var approvedModuleSet = makeSet(approvedModules)
 
 func makeSet(items []string) map[string]bool {
 	m := make(map[string]bool, len(items))
@@ -137,20 +139,20 @@ func makeSet(items []string) map[string]bool {
 	return m
 }
 
+// Policy returns a copy of the closed hardening specification and registered routes.
+func Policy() Spec {
+	return Spec{
+		Limits:            slices.Clone(limitTable),
+		Items:             slices.Clone(hardeningItems),
+		ApprovedFunctions: slices.Clone(approvedFunctions),
+		DDLFunctions:      slices.Clone(ddlFunctions),
+		ApprovedModules:   slices.Clone(approvedModules),
+		Routes:            registeredRoutes(),
+	}
+}
+
 // Limits returns a copy of the closed SQLITE_LIMIT_* table.
-func Limits() []LimitRow { return slices.Clone(limitTable) }
-
-// Items returns a copy of the hardening-requirement table.
-func Items() []Item { return slices.Clone(hardeningItems) }
-
-// ApprovedFunctions returns a copy of the approved SQL function list.
-func ApprovedFunctions() []string { return slices.Clone(approvedFunctions) }
-
-// DDLFunctions returns a copy of the DDL-only SQLite internal function list.
-func DDLFunctions() []string { return slices.Clone(ddlFunctions) }
-
-// ApprovedModules returns a copy of the approved SQLite virtual-table module list.
-func ApprovedModules() []string { return slices.Clone(approvedModules) }
+func Limits() []LimitRow { return Policy().Limits }
 
 // FunctionDecision classifies a SQLite function name from pragma_function_list.
 func FunctionDecision(name string) PolicyDecision {
@@ -173,29 +175,5 @@ func FunctionAllowed(name string, ddl bool) bool {
 		return ddl
 	default:
 		return false
-	}
-}
-
-// ModuleDecision classifies a SQLite module name from pragma_module_list.
-func ModuleDecision(name string) PolicyDecision {
-	if approvedModuleSet[strings.ToLower(name)] {
-		return DecisionApproved
-	}
-	return DecisionRefused
-}
-
-// FileAccessProbes returns one probe row for each SQLite path to a host file.
-func FileAccessProbes(probeFile, probeDir string) []FileAccessRow {
-	quotedFile := "'" + strings.ReplaceAll(probeFile, "'", "''") + "'"
-	quotedDir := "'" + strings.ReplaceAll(probeDir, "'", "''") + "'"
-	return []FileAccessRow{
-		{ID: "readfile", PathKind: "readfile", SQL: "SELECT readfile(" + quotedFile + ")"},
-		{ID: "writefile", PathKind: "writefile", SQL: "SELECT writefile(" + quotedFile + ", X'01')"},
-		{ID: "vacuum_into", PathKind: "vacuum_into", SQL: "VACUUM INTO " + quotedFile},
-		{ID: "attach_file", PathKind: "attach", SQL: "ATTACH DATABASE " + quotedFile + " AS ext"},
-		{ID: "journal_mode_file", PathKind: "journal", SQL: "PRAGMA main.journal_mode=WAL"},
-		{ID: "temp_store_file", PathKind: "temp", SQL: "PRAGMA temp_store=FILE"},
-		{ID: "temp_store_directory", PathKind: "temp", SQL: "PRAGMA temp_store_directory=" + quotedDir},
-		{ID: "load_extension", PathKind: "extension", SQL: "SELECT load_extension(" + quotedFile + ")"},
 	}
 }
