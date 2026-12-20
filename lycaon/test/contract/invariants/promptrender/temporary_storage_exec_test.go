@@ -58,6 +58,7 @@ func TestTemporaryStorageClaimsExecute(t *testing.T) {
 	if !external || !python || !empty || !listed {
 		t.Fatalf("matrix claims miss a host state: external=%t python=%t empty-list=%t listed=%t", external, python, empty, listed)
 	}
+	requireEmptyProgramListOmitted(t, stock)
 	f := programtest.New(t, programtest.Options{})
 	sessionTemp := fspath.CanonicalPath(enginepaths.ProgramTempUnder(fspath.CanonicalPath(f.ScratchDir)))
 	svc := databaseGuest(t)
@@ -66,13 +67,14 @@ func TestTemporaryStorageClaimsExecute(t *testing.T) {
 		t.Logf("claim %s taught by %d cells", claimKey(c), sum.TemporaryStorageClaims[c])
 		if c.External && !ran["external"] {
 			ran["external"] = true
-			raw, err := f.Call(t, ctx, "external -- printenv "+strings.Join(temporaryNames, " "))
-			contractcheck.FailErr(t, "external program", err)
-			var out command.ProgramOutcome
-			contractcheck.FailErr(t, "decode external outcome", json.Unmarshal([]byte(raw), &out))
-			for i, got := range temporaryValues(out.Stdout) {
-				if fspath.CanonicalPath(got) != sessionTemp {
-					t.Fatalf("external program %s=%q, want %q (%s)", temporaryNames[i], got, sessionTemp, raw)
+			for _, name := range temporaryNames {
+				raw, err := f.Call(t, ctx, "external -- printenv "+name)
+				contractcheck.FailErr(t, "external program "+name, err)
+				var out command.ProgramOutcome
+				contractcheck.FailErr(t, "decode external outcome", json.Unmarshal([]byte(raw), &out))
+				got := strings.TrimRight(out.Stdout, "\n")
+				if out.Status != 0 || fspath.CanonicalPath(got) != sessionTemp {
+					t.Fatalf("external program %s=%q (status %d), want %q (%s)", name, got, out.Status, sessionTemp, raw)
 				}
 			}
 		}
@@ -100,6 +102,38 @@ func TestTemporaryStorageClaimsExecute(t *testing.T) {
 			}
 			requirePrivate(t, program, resp, sessionTemp)
 		}
+	}
+}
+
+// requireEmptyProgramListOmitted checks structurally that rendering
+// temporary-storage.md with an empty private_tmp_programs list omits the list
+// sentence rather than rendering its framing with no program names.
+func requireEmptyProgramListOmitted(t *testing.T, stock *Stock) {
+	t.Helper()
+	ctx := t.Context()
+	engine := stock.Engine()
+	base := map[string]any{
+		"session_scratch_dir":           "/scratch",
+		"profile_command_mutation":      true,
+		"profile_command_external_exec": true,
+		"profile_has_python":            true,
+	}
+	emptyVars := maps.Clone(base)
+	emptyVars["private_tmp_programs"] = []string(nil)
+	emptyText, err := engine.Render(ctx, "partials/temporary-storage.md", emptyVars)
+	contractcheck.FailErr(t, "render empty private_tmp_programs", err)
+
+	const probe = "__private_tmp_probe__"
+	oneVars := maps.Clone(base)
+	oneVars["private_tmp_programs"] = []string{probe}
+	oneText, err := engine.Render(ctx, "partials/temporary-storage.md", oneVars)
+	contractcheck.FailErr(t, "render populated private_tmp_programs", err)
+
+	if emptyText == oneText {
+		t.Fatalf("private_tmp_programs had no effect on temporary-storage.md render: %q", emptyText)
+	}
+	if strings.ReplaceAll(oneText, "`"+probe+"`", "") == emptyText || strings.ReplaceAll(oneText, probe, "") == emptyText {
+		t.Fatalf("temporary-storage.md rendered the private-temporary-folder sentence with an empty list: %q", emptyText)
 	}
 }
 
@@ -142,18 +176,13 @@ func requirePrivate(t *testing.T, label string, resp *portablepython.ToolRespons
 }
 
 // temporaryValues returns TMPDIR, TMP and TEMP from a guest probe's marked
-// lines, or from printenv's plain lines, ignoring runner output around them.
+// lines, ignoring runner output around them.
 func temporaryValues(stdout string) []string {
-	var marked, plain []string
+	var marked []string
 	for _, line := range strings.Split(strings.TrimRight(stdout, "\n"), "\n") {
 		if value, ok := strings.CutPrefix(line, "pw-temp "); ok {
 			marked = append(marked, value)
 		}
-		plain = append(plain, line)
 	}
-	values := marked
-	if values == nil {
-		values = plain
-	}
-	return append(values, make([]string, max(0, len(temporaryNames)-len(values)))...)[:len(temporaryNames)]
+	return append(marked, make([]string, max(0, len(temporaryNames)-len(marked)))...)[:len(temporaryNames)]
 }

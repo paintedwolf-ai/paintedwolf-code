@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -136,6 +137,9 @@ func (s *Lifecycle) investigationChoices(ctx context.Context, parent *wire.Sessi
 				visit(c)
 				return nil
 			}
+			if errors.Is(e, shell.ErrOperationConflict) {
+				return workspace.ErrConflict
+			}
 			if e != nil || len(receipts) != 0 || retry.Adopt != adopt {
 				return workspace.ErrStale
 			}
@@ -253,6 +257,10 @@ func (s *Lifecycle) HandleTransferSessionInvestigation(w http.ResponseWriter, r 
 	})
 	if c := choice.received; c != nil {
 		httpio.WriteJSON(w, http.StatusOK, wire.InvestigationReceipt{Generation: c.Generation, Partial: c.Partial})
+		return
+	}
+	if errors.Is(err, workspace.ErrConflict) {
+		s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id was already used for a different investigation transfer")
 		return
 	}
 	if err != nil || choice.offer.Digest == "" || req.Action != "copy" {
