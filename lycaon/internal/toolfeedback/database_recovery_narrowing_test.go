@@ -43,7 +43,7 @@ func newDatabaseRecoveryNarrowingFixture(t *testing.T) (context.Context, *toolre
 		}}
 	})
 
-	roots := []workspace.Root{{ID: "ro", Label: "records", Variable: "records", Authority: "one", Visible: true, ReadOnly: true}}
+	roots := []workspace.Root{{ID: "ro", Label: "readonly", Variable: "readonly", Authority: "one", Visible: true, ReadOnly: true}}
 	var wantRoots []string
 	for i := range toolrejection.DatabaseVisibleCap + 2 {
 		id := fmt.Sprintf("w%d", i)
@@ -59,8 +59,8 @@ func newDatabaseRecoveryNarrowingFixture(t *testing.T) (context.Context, *toolre
 	scope := workspace.Scope{Project: "p", Session: "s1", Actor: "agent"}
 	frame, err := d.Capture(ctx, narrowingRegistry{workspace.Inventory{Scope: scope, Roots: roots}}, scope)
 	testutil.FailErr(t, "capture", err)
-	roEntry, err := frame.Lookup("records.db")
-	testutil.FailErr(t, "lookup records", err)
+	roEntry, err := frame.Lookup("readonly.db")
+	testutil.FailErr(t, "lookup readonly", err)
 
 	var producerTC tools.ToolContext
 	producerTC.Identity.SessionID = "s1"
