@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -55,10 +56,28 @@ func TestMutationRoutingSeparatesAttachedLinkedMovedAndExternalPaths(t *testing.
 	runGitRoutingTest(t, primary, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "seed")
 	runGitRoutingTest(t, primary, "worktree", "add", "-q", "-b", "feat/sib", siblingWT)
 
+	var eventsMu sync.Mutex
 	eventsByDir := map[string][]repochange.Event{}
+	eventsFor := func(dir string) []repochange.Event {
+		eventsMu.Lock()
+		defer eventsMu.Unlock()
+		return slices.Clone(eventsByDir[dir])
+	}
+	snapshotEvents := func() map[string][]repochange.Event {
+		eventsMu.Lock()
+		defer eventsMu.Unlock()
+		out := make(map[string][]repochange.Event, len(eventsByDir))
+		for k, v := range eventsByDir {
+			out[k] = slices.Clone(v)
+		}
+		return out
+	}
 	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
 		if ev.Kind == repochange.WorktreeChanged {
-			eventsByDir[gitrepo.CanonicalDir(ev.ProjectDir)] = append(eventsByDir[gitrepo.CanonicalDir(ev.ProjectDir)], ev)
+			dir := gitrepo.CanonicalDir(ev.ProjectDir)
+			eventsMu.Lock()
+			eventsByDir[dir] = append(eventsByDir[dir], ev)
+			eventsMu.Unlock()
 		}
 	}))
 
@@ -98,8 +117,8 @@ func TestMutationRoutingSeparatesAttachedLinkedMovedAndExternalPaths(t *testing.
 	)
 	repochange.UseDebounce(t.Context(), repochange.DefaultDebounce)()
 
-	if len(eventsByDir[primary]) != 0 || len(eventsByDir[secondary]) != 0 {
-		t.Fatalf("external/linked mutations emitted attached-root events: %v", eventsByDir)
+	if len(eventsFor(primary)) != 0 || len(eventsFor(secondary)) != 0 {
+		t.Fatalf("external/linked mutations emitted attached-root events: %v", snapshotEvents())
 	}
 	if repochange.CurrentEpoch(primary) != primaryStart || repochange.CurrentEpoch(secondary) != secondaryStart {
 		t.Fatal("external/linked mutations advanced attached-root epochs")
@@ -126,8 +145,8 @@ func TestMutationRoutingSeparatesAttachedLinkedMovedAndExternalPaths(t *testing.
 	repochange.UseDebounce(t.Context(), repochange.DefaultDebounce)()
 	relocObsAfter, err := cat.Directories.ObserveDirectory(t.Context(), "proj-routing", relocatedRoot, "pkg", sourcecatalog.DirectoryRead{})
 	testutil.FailErr(t, "re-observe relocated directory", err)
-	if relocObsAfter.Invalidation <= relocObsBefore.Invalidation || len(eventsByDir[primary]) != 0 {
-		t.Fatalf("relocated worktree routing failed: before=%+v after=%+v events=%v", relocObsBefore, relocObsAfter, eventsByDir[primary])
+	if relocObsAfter.Invalidation <= relocObsBefore.Invalidation || len(eventsFor(primary)) != 0 {
+		t.Fatalf("relocated worktree routing failed: before=%+v after=%+v events=%v", relocObsBefore, relocObsAfter, eventsFor(primary))
 	}
 
 	// 3. Cross-root rename, legitimate in-root absolute path, escaping scopeRel guard, and unknown-path root resync.
@@ -137,20 +156,20 @@ func TestMutationRoutingSeparatesAttachedLinkedMovedAndExternalPaths(t *testing.
 		mutationLocation{rootID: "r1", scopeRel: "../escape/.env", abs: filepath.Join(unrelated, ".env")},
 	)
 	repochange.UseDebounce(t.Context(), repochange.DefaultDebounce)()
-	if len(eventsByDir[primary]) != 1 || !slices.Equal(eventsByDir[primary][0].Paths, []string{"pkg/from.go"}) {
-		t.Fatalf("primary events = %+v, want [pkg/from.go]", eventsByDir[primary])
+	if got := eventsFor(primary); len(got) != 1 || !slices.Equal(got[0].Paths, []string{"pkg/from.go"}) {
+		t.Fatalf("primary events = %+v, want [pkg/from.go]", got)
 	}
-	if len(eventsByDir[secondary]) != 1 || !slices.Equal(eventsByDir[secondary][0].Paths, []string{"pkg/to.go"}) {
-		t.Fatalf("secondary events = %+v, want [pkg/to.go]", eventsByDir[secondary])
+	if got := eventsFor(secondary); len(got) != 1 || !slices.Equal(got[0].Paths, []string{"pkg/to.go"}) {
+		t.Fatalf("secondary events = %+v, want [pkg/to.go]", got)
 	}
 
 	// Unknown paths inside secondary root publish a whole-root resync without touching primary.
 	notifyWorktreeChangedLocations(t.Context(), tctx, mutationLocation{rootID: "r2"})
 	repochange.UseDebounce(t.Context(), repochange.DefaultDebounce)()
-	if len(eventsByDir[primary]) != 1 {
-		t.Fatalf("secondary resync touched primary: %+v", eventsByDir[primary])
+	if got := eventsFor(primary); len(got) != 1 {
+		t.Fatalf("secondary resync touched primary: %+v", got)
 	}
-	if len(eventsByDir[secondary]) != 2 || !repochange.StructuralPaths(eventsByDir[secondary][1]).Full {
-		t.Fatalf("secondary resync did not emit full resync: %+v", eventsByDir[secondary])
+	if got := eventsFor(secondary); len(got) != 2 || !repochange.StructuralPaths(got[1]).Full {
+		t.Fatalf("secondary resync did not emit full resync: %+v", got)
 	}
 }
