@@ -13,13 +13,13 @@ import (
 )
 
 type stubProvider struct {
-	warmed      []string
-	briefFn     func(ctx context.Context, projectDir string) (*repoinfo.Brief, error)
-	waitFn      func(ctx context.Context) error
-	busyFn      func() bool
-	epochFn     func() uint64
-	waitCalls   int
-	briefCalls  int
+	warmed     []string
+	briefFn    func(ctx context.Context, projectDir string) (*repoinfo.Brief, error)
+	waitFn     func(ctx context.Context) error
+	busyFn     func() bool
+	epochFn    func() uint64
+	waitCalls  int
+	briefCalls int
 }
 
 func (p *stubProvider) Brief(ctx context.Context, projectDir string) (*repoinfo.Brief, error) {
