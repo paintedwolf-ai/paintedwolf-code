@@ -342,7 +342,7 @@ finally:
 }
 
 func TestCPythonWASILoopCancellationAndBundledPackages(t *testing.T) {
-	rt, _, imageDir := loadRealCPythonRuntime(t, true)
+	rt, _, _ := loadRealCPythonRuntime(t, true)
 	ctx := context.Background()
 
 	t.Run("pure python infinite loop cancelled by timeout", func(t *testing.T) {
@@ -410,55 +410,6 @@ print("ALL_BUNDLED_OK")
 		}
 		if strings.TrimSpace(stdout.String()) != "ALL_BUNDLED_OK" {
 			t.Fatalf("stdout = %q, want ALL_BUNDLED_OK", stdout.String())
-		}
-	})
-
-	meteredRT, _ := newRealCPythonRuntime(t, imageDir, t.TempDir(), true)
-	t.Cleanup(func() {
-		_ = meteredRT.Close(context.Background())
-		debug.FreeOSMemory()
-	})
-
-	t.Run("deterministic Wasm fuel stops pure-Python loop without timeout", func(t *testing.T) {
-		t.Cleanup(debug.FreeOSMemory)
-		ws := newMemWorkspaceAdapter(nil)
-		res, err := meteredRT.Execute(ctx, Invocation{
-			ExecutionID: "cpython-fuel-py-loop",
-			Mode:        ModeCode,
-			Code:        "while True:\n    pass\n",
-			Workspace:   ws,
-			Limits: ResourceLimits{
-				MaxGuestWork: 2_000_000,
-				Timeout:      120 * time.Second,
-			},
-		})
-		testutil.FailErr(t, "execute fuel-bounded python loop", err)
-		if res.CleanCompletion {
-			t.Fatal("expected CleanCompletion=false on fuel exhaustion")
-		}
-		if res.Stop == nil || res.Stop.Code != StopWorkLimitExceeded {
-			t.Fatalf("expected StopWorkLimitExceeded, got %+v (guestWork=%d)", res.Stop, res.Usage.GuestWork)
-		}
-	})
-
-	t.Run("deterministic Wasm fuel stops compiled C regex backtracking without timeout", func(t *testing.T) {
-		ws := newMemWorkspaceAdapter(nil)
-		res, err := meteredRT.Execute(ctx, Invocation{
-			ExecutionID: "cpython-fuel-c-regex",
-			Mode:        ModeCode,
-			Code:        "import re\nre.match(r'(a+)+b', 'a' * 28 + 'c')\n",
-			Workspace:   ws,
-			Limits: ResourceLimits{
-				MaxGuestWork: 3_000_000,
-				Timeout:      120 * time.Second,
-			},
-		})
-		testutil.FailErr(t, "execute fuel-bounded C regex", err)
-		if res.CleanCompletion {
-			t.Fatal("expected CleanCompletion=false on C regex fuel exhaustion")
-		}
-		if res.Stop == nil || res.Stop.Code != StopWorkLimitExceeded {
-			t.Fatalf("expected StopWorkLimitExceeded, got %+v (guestWork=%d)", res.Stop, res.Usage.GuestWork)
 		}
 	})
 }
@@ -758,6 +709,63 @@ func TestCPythonWASIInterruptibleSleep(t *testing.T) {
 					t.Fatalf("interrupted sleep took %v, expected prompt cancellation", elapsed)
 				}
 			})
+		}
+	})
+}
+
+func TestCPythonWASIFuelMetering(t *testing.T) {
+	imageDir := strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR"))
+	if imageDir == "" {
+		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set; skipping real CPython/WASI integration test")
+	}
+	closeSharedCPythonRuntimes()
+	ctx := context.Background()
+	meteredRT, _ := newRealCPythonRuntime(t, imageDir, t.TempDir(), true)
+	t.Cleanup(func() {
+		_ = meteredRT.Close(context.Background())
+		debug.FreeOSMemory()
+	})
+
+	t.Run("deterministic Wasm fuel stops pure-Python loop without timeout", func(t *testing.T) {
+		t.Cleanup(debug.FreeOSMemory)
+		ws := newMemWorkspaceAdapter(nil)
+		res, err := meteredRT.Execute(ctx, Invocation{
+			ExecutionID: "cpython-fuel-py-loop",
+			Mode:        ModeCode,
+			Code:        "while True:\n    pass\n",
+			Workspace:   ws,
+			Limits: ResourceLimits{
+				MaxGuestWork: 2_000_000,
+				Timeout:      120 * time.Second,
+			},
+		})
+		testutil.FailErr(t, "execute fuel-bounded python loop", err)
+		if res.CleanCompletion {
+			t.Fatal("expected CleanCompletion=false on fuel exhaustion")
+		}
+		if res.Stop == nil || res.Stop.Code != StopWorkLimitExceeded {
+			t.Fatalf("expected StopWorkLimitExceeded, got %+v (guestWork=%d)", res.Stop, res.Usage.GuestWork)
+		}
+	})
+
+	t.Run("deterministic Wasm fuel stops compiled C regex backtracking without timeout", func(t *testing.T) {
+		ws := newMemWorkspaceAdapter(nil)
+		res, err := meteredRT.Execute(ctx, Invocation{
+			ExecutionID: "cpython-fuel-c-regex",
+			Mode:        ModeCode,
+			Code:        "import re\nre.match(r'(a+)+b', 'a' * 28 + 'c')\n",
+			Workspace:   ws,
+			Limits: ResourceLimits{
+				MaxGuestWork: 3_000_000,
+				Timeout:      120 * time.Second,
+			},
+		})
+		testutil.FailErr(t, "execute fuel-bounded C regex", err)
+		if res.CleanCompletion {
+			t.Fatal("expected CleanCompletion=false on C regex fuel exhaustion")
+		}
+		if res.Stop == nil || res.Stop.Code != StopWorkLimitExceeded {
+			t.Fatalf("expected StopWorkLimitExceeded, got %+v (guestWork=%d)", res.Stop, res.Usage.GuestWork)
 		}
 	})
 }
