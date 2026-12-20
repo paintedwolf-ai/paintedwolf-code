@@ -238,11 +238,11 @@ func TestWorkspaceExchangeBounds(t *testing.T) {
 	}
 	connect := []byte(`{"action":"connect","root":"@db/src.db"}`)
 	s.usage.Bytes = workspaceTotal - 4
-	if got := reply(connect); got.Error != "limit" || s.reader != nil {
+	if got := reply(connect); got.Error != "limit" || len(s.connections) != 0 {
 		t.Fatalf("over byte account = %+v", got)
 	}
 	s.usage.Bytes, s.usage.Requests = 0, 32768
-	if got := reply(connect); got.Error == "" || s.reader != nil {
+	if got := reply(connect); got.Error == "" || len(s.connections) != 0 {
 		t.Fatalf("over request bound = %+v", got)
 	}
 	s.usage.Requests = 0
