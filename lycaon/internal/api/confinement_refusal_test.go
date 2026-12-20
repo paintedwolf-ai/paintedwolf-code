@@ -514,9 +514,6 @@ func newDocumentCoreRefusalFixture(t *testing.T, notices *usernotice.Catalog, ca
 	testutil.FailErr(t, "append user anchor", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, wire.Message{
 		ID: anchorID, Role: wire.MessageRoleUser, Content: "edit content",
 	}))
-	_, err = database.ExecContext(t.Context(),
-		`INSERT INTO session_source_turns(session_id, opening_message_id, turn) VALUES (?, ?, 1)`, sess.ID, anchorID)
-	testutil.FailErr(t, "record source turn", err)
 	agentRes, err := seedEditorSvc.ApplyAgentEdit(t.Context(), editordoc.AgentEdit{
 		ProjectID: p.ID, DocumentID: doc.ID, ExpectedRevision: doc.Revision, ReviewedRevision: doc.Revision,
 		Content: "hello agent\n", OperationID: uuid.NewString(), SessionID: sess.ID, Turn: 1,
