@@ -225,7 +225,7 @@ func load(cfg Config, root archlint.Root, goos string) (*pass, error) {
 		productRes := rta.Analyze(productRoots, false)
 		p.product = scanProduct(prog, productRes, cfg, root)
 		if cfg.ConfigFields {
-			p.config = scanConfig(prog, productRes, cfg)
+			p.config = scanConfig(prog, productRes, cfg, root)
 		}
 	}
 	reachablePos := map[token.Position]bool{}
