@@ -230,7 +230,7 @@ func TestEditorConfigRealProducerAndDeliveryPreserveItemBoundaries(t *testing.T)
 		"日本語/x; y, z.py",
 	}
 	for i := range 20 {
-		rel := fmt.Sprintf("pkg/a, b; m_%02d.py", i)
+		rel := fmt.Sprintf("packages/service/a, b; module_%02d.py", i)
 		if i < len(specialPaths) {
 			rel = specialPaths[i]
 		}
