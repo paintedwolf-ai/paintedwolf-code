@@ -754,6 +754,7 @@
       "locks": [
         "go"
       ],
+      "floor": 2,
       "workers": "shared",
       "shared_locks": [
         "go"
@@ -1207,6 +1208,7 @@
       "shared_locks": [
         "go"
       ],
+      "floor": 2,
       "workers": "shared"
     },
     "arch-lint:report": {
