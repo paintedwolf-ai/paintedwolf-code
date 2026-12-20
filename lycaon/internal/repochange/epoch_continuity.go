@@ -34,11 +34,10 @@ func normalizeDebouncedChanges(projectDir, key string, changes []WorktreeChange,
 }
 
 func rootKey(root string) string {
-	trimmed := strings.TrimSpace(root)
-	if trimmed == "" {
+	if strings.TrimSpace(root) == "" {
 		return ""
 	}
-	abs, err := filepath.Abs(trimmed)
+	abs, err := filepath.Abs(root)
 	if err != nil {
 		return ""
 	}

@@ -186,7 +186,7 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	if key == "" {
 		return
 	}
-	abs, err := filepath.Abs(strings.TrimSpace(projectDir))
+	abs, err := filepath.Abs(projectDir)
 	if err != nil || abs == "" {
 		return
 	}

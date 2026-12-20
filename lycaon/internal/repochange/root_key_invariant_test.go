@@ -1,8 +1,10 @@
 package repochange
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -77,5 +79,73 @@ func TestRootKeyNormalizesAllSpellings(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Distinct directories whose names differ only by trailing whitespace ("repo"
+// vs "repo ") must remain independent in coverage, event routing, and teardown,
+// while a symlink alias to "repo" deduplicates with "repo".
+func TestRootKeyPreservesSignificantWhitespaceAndDeduplicatesSymlinks(t *testing.T) {
+	base := t.TempDir()
+	repo := filepath.Join(base, "repo")
+	repoSpace := filepath.Join(base, "repo ")
+	repoLink := filepath.Join(base, "repo-link")
+	testutil.FailErr(t, "mkdir repo", os.MkdirAll(repo, 0o755))
+	testutil.FailErr(t, "mkdir repo with trailing space", os.MkdirAll(repoSpace, 0o755))
+	testutil.FailErr(t, "symlink repo", os.Symlink(repo, repoLink))
+
+	wantRepo, err := filepath.Abs(repo)
+	testutil.FailErr(t, "abs repo", err)
+	wantRepoSpace, err := filepath.Abs(repoSpace)
+	testutil.FailErr(t, "abs repo space", err)
+
+	reg := newWatcherRegistry()
+	t.Cleanup(reg.CloseAll)
+
+	reg.Ensure(t.Context(), repo)
+	if !reg.Coverage(repo).Watching || !reg.Coverage(repoLink).Watching {
+		t.Fatalf("expected repo and its symlink alias to share coverage: repo=%+v link=%+v",
+			reg.Coverage(repo), reg.Coverage(repoLink))
+	}
+	if reg.Coverage(repoSpace).Watching {
+		t.Fatalf("watching %q must not report coverage for %q", repo, repoSpace)
+	}
+
+	reg.Ensure(t.Context(), repoSpace)
+	if !reg.Coverage(repoSpace).Watching {
+		t.Fatalf("expected %q to be watched independently", repoSpace)
+	}
+
+	var mu sync.Mutex
+	seen := map[string]int{}
+	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+		if ev.Kind != WorktreeChanged || ev.Source != SourceMutation {
+			return
+		}
+		if ev.ProjectDir == wantRepo || ev.ProjectDir == wantRepoSpace {
+			mu.Lock()
+			seen[ev.ProjectDir]++
+			mu.Unlock()
+		}
+	}))
+	Notify(t.Context(), Event{ProjectDir: repo, Kind: WorktreeChanged, Paths: []string{"a.txt"}, Source: SourceMutation})
+	Notify(t.Context(), Event{ProjectDir: repoSpace, Kind: WorktreeChanged, Paths: []string{"b.txt"}, Source: SourceMutation})
+	mu.Lock()
+	gotRepo, gotSpace := seen[wantRepo], seen[wantRepoSpace]
+	mu.Unlock()
+	if gotRepo != 1 || gotSpace != 1 {
+		t.Fatalf("event counts: repo=%d, repoSpace=%d; want 1, 1", gotRepo, gotSpace)
+	}
+
+	reg.CloseRoot(repoLink)
+	if reg.Coverage(repo).Watching || reg.Coverage(repoLink).Watching {
+		t.Fatal("closing symlink alias did not tear down repo watcher")
+	}
+	if !reg.Coverage(repoSpace).Watching {
+		t.Fatal("closing repo watcher unexpectedly tore down sibling with trailing space")
+	}
+	reg.CloseRoot(repoSpace)
+	if reg.Coverage(repoSpace).Watching {
+		t.Fatal("closing sibling with trailing space did not tear down its watcher")
 	}
 }

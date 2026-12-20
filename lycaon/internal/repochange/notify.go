@@ -4,7 +4,6 @@ package repochange
 import (
 	"context"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"github.com/google/uuid"
@@ -143,7 +142,7 @@ func Notify(ctx context.Context, ev Event) {
 		return
 	}
 	dir := ev.ProjectDir
-	if abs, err := filepath.Abs(strings.TrimSpace(dir)); err == nil {
+	if abs, err := filepath.Abs(dir); err == nil {
 		dir = filepath.Clean(abs)
 	}
 	ev.ProjectDir = dir

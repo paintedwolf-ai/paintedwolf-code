@@ -14,11 +14,11 @@ import (
 // burst reach observers as paths, contiguous after the resync.
 func TestChangesAfterPendingResyncArriveAsPaths(t *testing.T) {
 	dir := t.TempDir()
-	wantDir := rootKey(dir)
+	wantDir := dir
 	var mu sync.Mutex
 	var events []Event
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
-		if rootKey(ev.ProjectDir) == wantDir {
+		if ev.ProjectDir == wantDir {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()

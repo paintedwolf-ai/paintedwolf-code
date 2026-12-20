@@ -3,7 +3,6 @@ package repochange
 import (
 	"context"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -221,7 +220,7 @@ func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, chang
 		return nil
 	}
 	projectDir := dir
-	if abs, err := filepath.Abs(strings.TrimSpace(dir)); err == nil {
+	if abs, err := filepath.Abs(dir); err == nil {
 		projectDir = filepath.Clean(abs)
 	}
 	if source == "" {

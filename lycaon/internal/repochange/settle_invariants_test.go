@@ -162,9 +162,9 @@ func TestSettleUnwatchedNeverReportsQuietAndDeliversBursts(t *testing.T) {
 		wantPaths := map[string]bool{}
 		var deliveredMu sync.Mutex
 		deliveredPaths := map[string]bool{}
-		canonicalRoot := rootKey(root)
+		wantRoot := filepath.Clean(root)
 		unregister := RegisterObserver(func(_ context.Context, ev Event) {
-			if rootKey(ev.ProjectDir) != canonicalRoot {
+			if ev.ProjectDir != wantRoot {
 				return
 			}
 			deliveredMu.Lock()
@@ -245,9 +245,9 @@ func TestSettleSlowObserverCannotHoldCanceledSettle(t *testing.T) {
 			release := make(chan struct{})
 			observerDone := make(chan struct{})
 			var once sync.Once
-			canonicalRoot := rootKey(root)
+			wantRoot := filepath.Clean(root)
 			unregister := RegisterObserver(func(_ context.Context, ev Event) {
-				if rootKey(ev.ProjectDir) != canonicalRoot {
+				if ev.ProjectDir != wantRoot {
 					return
 				}
 				once.Do(func() {

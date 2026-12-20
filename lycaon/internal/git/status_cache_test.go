@@ -516,42 +516,66 @@ func TestStatusCache_PeekOrRevalidateColdWarmsInBackground(t *testing.T) {
 	})
 }
 
-type quietBarrierLoader struct {
+type flushOnFirstStatusLoader struct {
 	inner   *git.Manager
 	statusN atomic.Int32
-	barrier string
 }
 
-func (q *quietBarrierLoader) Status(ctx context.Context, projectDir string) (*git.GitStatus, error) {
-	if q.statusN.Add(1) == 1 {
-		// Flush any duplicate watcher resync queued by StatusCache.GetOrLoad
-		// before the first load returns so a second EnsureRoot reliably triggers
-		// errStatusLoadSuperseded and a third Status exec.
-		repochange.WaitQuiet(ctx, q.barrier, repochange.DefaultDebounce, 5*time.Second)
+func (f *flushOnFirstStatusLoader) Status(ctx context.Context, projectDir string) (*git.GitStatus, error) {
+	if f.statusN.Add(1) == 1 {
+		// Deterministically flush any duplicate watcher initial resync queued by
+		// StatusCache.GetOrLoad before the first Status call returns.
+		repochange.ResetDebouncerForTest(ctx)
 	}
-	return q.inner.Status(ctx, projectDir)
+	return f.inner.Status(ctx, projectDir)
 }
 
-func (q *quietBarrierLoader) Log(ctx context.Context, projectDir string, opts git.GitLogOpts) ([]git.GitCommit, error) {
-	return q.inner.Log(ctx, projectDir, opts)
+func (f *flushOnFirstStatusLoader) Log(ctx context.Context, projectDir string, opts git.GitLogOpts) ([]git.GitCommit, error) {
+	return f.inner.Log(ctx, projectDir, opts)
 }
 
 func TestStatusCache_SymlinkedRootDoesNotStartDuplicateWatcher(t *testing.T) {
-	t.Parallel()
 	realDir := initTestRepo(t)
 	linkDir := filepath.Join(t.TempDir(), "repo-link")
 	testutil.FailErr(t, "symlink repo", os.Symlink(realDir, linkDir))
 
+	wantLink := absOr(linkDir)
+	wantReal, err := filepath.EvalSymlinks(realDir)
+	testutil.FailErr(t, "eval symlinks realDir", err)
+	wantReal = absOr(wantReal)
+
+	resyncs := make(chan string, 4)
+	var resyncCount atomic.Int32
+	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if ev.Kind != repochange.WorktreeChanged || ev.Source != repochange.SourceWatcher {
+			return
+		}
+		if ev.ProjectDir == wantLink || ev.ProjectDir == wantReal || ev.ProjectDir == absOr(realDir) {
+			resyncCount.Add(1)
+			select {
+			case resyncs <- ev.ProjectDir:
+			default:
+			}
+		}
+	}))
+
 	repochange.EnsureRoot(t.Context(), linkDir)
 	t.Cleanup(func() { repochange.CloseRoot(linkDir) })
-	repochange.WaitQuiet(t.Context(), linkDir, repochange.DefaultDebounce, 5*time.Second)
+	// Drain the single initial watcher resync deterministically.
+	repochange.ResetDebouncerForTest(t.Context())
+	testutil.Receive(t, "initial watcher resync for symlinked root", resyncs)
 
-	loader := &quietBarrierLoader{inner: git.NewManager(), barrier: realDir}
+	loader := &flushOnFirstStatusLoader{inner: git.NewManager()}
 	cache := git.NewStatusCache(loader)
 	t.Cleanup(cache.RegisterRepochangeObserver())
 
-	_, err := cache.GetOrLoad(t.Context(), linkDir, false)
+	_, err = cache.GetOrLoad(t.Context(), linkDir, false)
 	testutil.FailErr(t, "first load through symlinked root", err)
+	if !repochange.Coverage(realDir).Watching || !repochange.Coverage(linkDir).Watching {
+		t.Errorf("expected active coverage for both spellings: real=%+v link=%+v",
+			repochange.Coverage(realDir), repochange.Coverage(linkDir))
+	}
+
 	repochange.Notify(t.Context(), repochange.Event{
 		ProjectDir: linkDir,
 		Kind:       repochange.WorktreeChanged,
@@ -560,10 +584,13 @@ func TestStatusCache_SymlinkedRootDoesNotStartDuplicateWatcher(t *testing.T) {
 	})
 	miss, err := cache.GetOrLoad(t.Context(), linkDir, false)
 	testutil.FailErr(t, "reload after WorktreeChanged", err)
-	if loader.statusN.Load() != 2 {
-		t.Fatalf("status execs = %d want 2 after WorktreeChanged", loader.statusN.Load())
+	if got := resyncCount.Load(); got != 1 {
+		t.Errorf("watcher initial resyncs = %d, want 1 across symlink alias", got)
+	}
+	if got := loader.statusN.Load(); got != 2 {
+		t.Errorf("status execs = %d, want 2 after WorktreeChanged", got)
 	}
 	if miss.CacheHit || miss.ChangeSignal != repochange.SourceMutation {
-		t.Fatalf("miss = %+v, want cache miss with SourceMutation", miss)
+		t.Errorf("miss = %+v, want cache miss with SourceMutation", miss)
 	}
 }
