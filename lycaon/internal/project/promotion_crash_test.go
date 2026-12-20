@@ -467,15 +467,22 @@ func TestPromotionRestartsWhenDraftRecreatedAfterRename(t *testing.T) {
 	}
 }
 
+type failMarkMovedRegistry struct {
+	Registry
+}
+
+func (r *failMarkMovedRegistry) MarkPromotionDraftMoved(context.Context, string) error {
+	return errPromotionCrash
+}
+
 func TestPromotionRestartsAfterCrashBetweenRenameAndMoveConfirmation(t *testing.T) {
 	f, reg := newPromotionCrashFixture(t, nil)
 	engine := NewPromotionEngine(reg, nil)
 	advanceToCommitted(t, reg, engine, f.projectID)
 
-	// remaining=1 commits RecordPromotionDraftIdentity, lets os.Rename succeed,
-	// and crashes MarkPromotionDraftMoved before DraftMoved is persisted.
-	crashing := &crashingRegistry{Registry: reg, remaining: 1}
-	_, err := NewPromotionEngine(crashing, nil).Run(t.Context(), f.projectID)
+	// RecordPromotionDraftIdentity commits and RenameGuarded moves the draft,
+	// then MarkPromotionDraftMoved crashes before DraftMoved is persisted.
+	_, err := NewPromotionEngine(&failMarkMovedRegistry{Registry: reg}, nil).Run(t.Context(), f.projectID)
 	if !errors.Is(err, errPromotionCrash) {
 		t.Fatalf("cleanup error = %v want crash", err)
 	}
@@ -488,6 +495,104 @@ func TestPromotionRestartsAfterCrashBetweenRenameAndMoveConfirmation(t *testing.
 		t.Fatalf("removal tree missing after rename: %v", statErr)
 	}
 	f.restart(t)
+}
+
+func TestPromotionDraftIdentityPersistsAcrossInterruptedRename(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		replace bool
+	}{
+		{name: "original directory", replace: false},
+		{name: "byte-identical replacement", replace: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t, nil)
+			engine := NewPromotionEngine(reg, nil)
+			advanceToCommitted(t, reg, engine, f.projectID)
+
+			// remaining=1 commits RecordPromotionDraftIdentity and crashes before RenameGuarded.
+			crashing := &crashingRegistry{Registry: reg, remaining: 1}
+			_, err := NewPromotionEngine(crashing, nil).Run(t.Context(), f.projectID)
+			if !errors.Is(err, errPromotionCrash) {
+				t.Fatalf("cleanup error = %v want crash", err)
+			}
+			beforeRetry, err := reg.GetPromotion(t.Context(), f.projectID)
+			testutil.FailErr(t, "read recorded promotion", err)
+			if beforeRetry.DraftIdentity == "" || beforeRetry.DraftMoved {
+				t.Fatalf("promotion after identity write = %#v", beforeRetry)
+			}
+			if _, statErr := os.Lstat(promotedDraftRemovalPath(f.source)); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("removal tree should not exist before rename: %v", statErr)
+			}
+			if !tc.replace {
+				f.restart(t)
+				return
+			}
+			// Keep the original directory alive so its filesystem identity cannot be reused,
+			// and place a byte-identical replacement at f.source.
+			keptOriginal := filepath.Join(filepath.Dir(f.source), "kept-original-"+f.projectID)
+			testutil.FailErr(t, "move original aside", os.Rename(f.source, keptOriginal))
+			testutil.FailErr(t, "copy byte-identical replacement", workspace.CopyTreeExact(t.Context(), keptOriginal, f.source))
+			replacementID, err := fspath.EntryIdentity(f.source)
+			testutil.FailErr(t, "identify replacement", err)
+			if fspath.SameEntryAcrossRestart(beforeRetry.DraftIdentity, replacementID) {
+				t.Fatalf("replacement reused original identity %s", replacementID)
+			}
+
+			sqlDB, err := db.Open(f.dbPath)
+			testutil.FailErr(t, "reopen store", err)
+			t.Cleanup(func() { _ = sqlDB.Close() })
+			reopened := NewSQLRegistry(sqlDB)
+			_, err = NewPromotionEngine(reopened, nil).Run(t.Context(), f.projectID)
+			var stepErr *PromotionStepError
+			if !errors.As(err, &stepErr) || stepErr.Phase != PromotionCommitted || stepErr.Code != PromotionRecoveryRemovalConflict {
+				t.Fatalf("step error = %#v want committed/removal_conflict", err)
+			}
+			afterRetry, err := reopened.GetPromotion(t.Context(), f.projectID)
+			testutil.FailErr(t, "read promotion after conflict", err)
+			if afterRetry.DraftIdentity != beforeRetry.DraftIdentity {
+				t.Fatalf("draft identity overwritten: got %q want %q", afterRetry.DraftIdentity, beforeRetry.DraftIdentity)
+			}
+			if _, statErr := os.Lstat(filepath.Join(f.source, "idea.txt")); statErr != nil {
+				t.Fatalf("byte-identical replacement was not preserved: %v", statErr)
+			}
+			if _, statErr := os.Lstat(promotedDraftRemovalPath(f.source)); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("replacement was moved to removal path: %v", statErr)
+			}
+		})
+	}
+}
+
+func TestPromotionRefusesLateCollisionAtExclusiveRename(t *testing.T) {
+	f, reg := newPromotionCrashFixture(t, nil)
+	engine := NewPromotionEngine(reg, nil)
+	advanceToCommitted(t, reg, engine, f.projectID)
+
+	removal := promotedDraftRemovalPath(f.source)
+	var lateIdentity string
+	engine.beforeRename = func() error {
+		// An empty directory at the removal path would be silently overwritten by
+		// non-exclusive os.Rename, whereas RenameGuarded must refuse it.
+		if err := os.MkdirAll(removal, 0o700); err != nil {
+			return err
+		}
+		var err error
+		lateIdentity, err = fspath.EntryIdentity(removal)
+		return err
+	}
+	_, err := engine.Run(t.Context(), f.projectID)
+	var stepErr *PromotionStepError
+	if !errors.As(err, &stepErr) || stepErr.Phase != PromotionCommitted || stepErr.Code != PromotionRecoveryRemovalConflict {
+		t.Fatalf("step error = %#v want committed/removal_conflict", err)
+	}
+	gotIdentity, idErr := fspath.EntryIdentity(removal)
+	testutil.FailErr(t, "identify preserved late collision", idErr)
+	if !fspath.SameEntryAcrossRestart(lateIdentity, gotIdentity) {
+		t.Fatalf("late collision directory was overwritten: got %q want %q", gotIdentity, lateIdentity)
+	}
+	if _, statErr := os.Lstat(filepath.Join(f.source, "idea.txt")); statErr != nil {
+		t.Fatalf("draft source was not preserved on late collision: %v", statErr)
+	}
 }
 
 func TestPromotionRefusesCollisionAtRemovalPathBeforeRename(t *testing.T) {

@@ -894,7 +894,7 @@ func (q *Queries) ReassignSessionsWorkspaceRoot(ctx context.Context, arg Reassig
 const recordProjectPromotionDraftIdentity = `-- name: RecordProjectPromotionDraftIdentity :execrows
 UPDATE project_promotions
 SET draft_identity = ?, updated_at = ?
-WHERE project_id = ? AND phase = 'committed'
+WHERE project_id = ? AND phase = 'committed' AND draft_identity = ''
 `
 
 type RecordProjectPromotionDraftIdentityParams struct {

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
@@ -23,6 +24,7 @@ var (
 type PromotionEngine struct {
 	registry          Registry
 	initGit           func(context.Context, string) error
+	beforeRename      func() error
 	beforeRemoveEntry func(string) error
 }
 
@@ -313,23 +315,45 @@ func (e *PromotionEngine) removePromotedDraft(ctx context.Context, promotion *Pr
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return nil, ErrPromotionDraftChanged
 		}
-		if err := verifyPromotionSource(ctx, promotion); err != nil {
-			return nil, err
-		}
-		identity, err := fspath.EntryIdentity(promotion.SourcePath)
+		identityBefore, err := fspath.EntryIdentity(promotion.SourcePath)
 		if err != nil {
 			return nil, fmt.Errorf("identify draft workspace: %w", err)
 		}
-		if err := e.registry.RecordPromotionDraftIdentity(ctx, promotion.ProjectID, identity); err != nil {
-			return nil, err
-		}
-		promotion.DraftIdentity = identity
-		if exists, err := promotionPathExists(removal); err != nil {
-			return nil, err
-		} else if exists {
+		if strings.TrimSpace(promotion.DraftIdentity) != "" &&
+			!fspath.SameEntryAcrossRestart(promotion.DraftIdentity, identityBefore) {
 			return nil, ErrPromotionRemovalConflict
 		}
-		if err := os.Rename(promotion.SourcePath, removal); err != nil {
+		if err := verifyPromotionSource(ctx, promotion); err != nil {
+			return nil, err
+		}
+		identityAfter, err := fspath.EntryIdentity(promotion.SourcePath)
+		if err != nil {
+			return nil, fmt.Errorf("identify draft workspace: %w", err)
+		}
+		if !fspath.SameEntryAcrossRestart(identityBefore, identityAfter) {
+			return nil, ErrPromotionRemovalConflict
+		}
+		if strings.TrimSpace(promotion.DraftIdentity) == "" {
+			if err := e.registry.RecordPromotionDraftIdentity(ctx, promotion.ProjectID, identityBefore); err != nil {
+				return nil, err
+			}
+			promotion.DraftIdentity = identityBefore
+		}
+		if e.beforeRename != nil {
+			if err := e.beforeRename(); err != nil {
+				return nil, err
+			}
+		}
+		draftsDir := filepath.Dir(promotion.SourcePath)
+		if err := fseffect.RenameGuarded(
+			draftsDir,
+			filepath.Base(promotion.SourcePath),
+			filepath.Base(removal),
+			promotion.DraftIdentity,
+		); err != nil {
+			if errors.Is(err, os.ErrExist) || errors.Is(err, fseffect.ErrPostcondition) {
+				return nil, fmt.Errorf("%w: %w", ErrPromotionRemovalConflict, err)
+			}
 			return nil, fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
 		}
 		removalOwned, err = verifyOwnedRemovalDir(removal, promotion.DraftIdentity)
