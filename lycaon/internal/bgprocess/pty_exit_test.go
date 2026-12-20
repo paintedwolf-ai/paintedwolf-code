@@ -154,6 +154,7 @@ func TestUnconfirmedPTYCloseRetainsUnknownLivenessUntilExit(t *testing.T) {
 				buffer:        NewRingBuffer(DefaultRingBufferBytes),
 				pty:           pty,
 				ptyOutputDone: make(chan struct{}),
+				eventCtx:      t.Context(),
 				screen:        newPTYScreen(80, 24),
 			},
 		}

@@ -110,7 +110,8 @@ func (r *Terminal) startPTY(
 	req.ProjectDir = projectDir
 
 	handle := uuid.NewString()
-	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	detached := context.WithoutCancel(ctx)
+	runCtx, cancel := context.WithCancel(detached)
 
 	size := winsize
 	if size.Cols == 0 {
@@ -141,6 +142,7 @@ func (r *Terminal) startPTY(
 		processIOState: processIOState{
 			buffer:        NewRingBuffer(r.ringBufferBytes),
 			ptyOutputDone: make(chan struct{}),
+			eventCtx:      detached,
 			screen:        newPTYScreen(int(size.Cols), int(size.Rows)),
 		},
 		processConfinementState: processConfinementState{
@@ -229,7 +231,6 @@ func (r *Terminal) startPTY(
 		})
 	}
 
-	detached := context.WithoutCancel(ctx)
 	go r.pumpPTY(detached, proc)
 	go r.waitPTY(detached, proc)
 	return handle, nil

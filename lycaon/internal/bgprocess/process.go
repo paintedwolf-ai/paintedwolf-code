@@ -117,6 +117,7 @@ type processIOState struct {
 	buffer        *RingBuffer
 	pty           exec.PTY
 	ptyOutputDone chan struct{}
+	eventCtx      context.Context
 	readCursor    int64
 	// screen tracks terminal state without advancing readCursor.
 	screen      *ptyScreen

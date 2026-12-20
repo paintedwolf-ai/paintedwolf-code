@@ -191,6 +191,7 @@ func (r *ProcessLifecycle) killProcess(proc *Process, reason TerminationReason) 
 	}
 	async := proc.async
 	pty := proc.pty
+	eventCtx := proc.eventCtx
 	screen := proc.screen
 	r.jobs.mu.Unlock()
 	if stopClosed != nil {
@@ -203,7 +204,7 @@ func (r *ProcessLifecycle) killProcess(proc *Process, reason TerminationReason) 
 		async.Kill()
 	}
 	if pty != nil {
-		r.output.closePTY(context.Background(), proc, pty) //nolint:contextcheck // Stop paths publish detached lifecycle events without a request context.
+		r.output.closePTY(eventCtx, proc, pty)
 	}
 	if screen != nil {
 		screen.Close()
