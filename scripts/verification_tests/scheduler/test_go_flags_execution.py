@@ -20,9 +20,23 @@ class GoFlagTests(unittest.TestCase):
                         env = execution_environment({"GOFLAGS": shlex.join([*other, *tokens])})
                         self.assertTrue(go_flags(env).fixed_width)
                         self.assertTrue(go_flags({}, tokens).fixed_width)
+                        self.assertEqual(go_flags(env).race, name == "race")
+                        self.assertEqual(go_flags({}, tokens).race, name == "race")
                         bounded = bounded_environment(env, 3)
                         expected = other if name == "p" else [*other, *tokens]
                         self.assertEqual(shlex.split(bounded["GOFLAGS"]), [*expected, "-p=3"])
+
+    def test_race_uses_the_last_boolean_setting_and_applies_stage_options_last(self):
+        for prefix in ("-", "--"):
+            for value in ("0", "f", "F", "false", "False", "FALSE"):
+                disabled = prefix + "race=" + value
+                enabled = prefix + "race"
+                with self.subTest(disabled=disabled):
+                    env = {"GOFLAGS": f"{enabled} {disabled}"}
+                    self.assertFalse(go_flags(env).race)
+                    self.assertTrue(go_flags(env, [enabled]).race)
+                    self.assertFalse(go_flags({"GOFLAGS": enabled}, [enabled, disabled]).race)
+                    self.assertFalse(go_flags({}, ["-run", enabled]).race)
 
     def test_patterns_are_operands_and_repeated_limits_cannot_override_the_grant(self):
         patterns = ["-run", "-p", "-skip", "--race", "-tags", "-cpu", "-ldflags=-parallel=2"]
