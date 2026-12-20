@@ -85,7 +85,7 @@ func (g *windowsGuard) wait(cmd *exec.Cmd) error {
 }
 
 // confirmEnding ends the job at once; job termination needs no delivery check.
-func (g *windowsGuard) confirmEnding(cmd *exec.Cmd) bool {
+func (g *windowsGuard) confirmEnding(cmd *exec.Cmd, _ <-chan struct{}) bool {
 	g.kill(cmd)
 	return true
 }

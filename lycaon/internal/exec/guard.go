@@ -31,10 +31,12 @@ type runGuard interface {
 	// kill ends the whole tree at once.
 	kill(*exec.Cmd)
 	// confirmEnding reports whether the leader is bound to exit: its exit was
-	// observed, or it accepted a termination signal. When neither holds it
-	// sends a verified SIGKILL to the leader and its group and reports whether
-	// the leader accepted it.
-	confirmEnding(*exec.Cmd) bool
+	// observed (including via waitDone), or it accepted hard escalation. When
+	// graceful termination is in flight for the leader, confirmEnding preserves
+	// the grace window while awaiting exit or the escalation outcome. If exit
+	// remains unobserved and escalation cannot be confirmed for the leader, it
+	// returns false.
+	confirmEnding(*exec.Cmd, <-chan struct{}) bool
 	// relay delivers one signal to the tree without terminating it.
 	relay(*exec.Cmd, syscall.Signal) bool
 	release()

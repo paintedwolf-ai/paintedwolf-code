@@ -503,3 +503,215 @@ func assertEnding(t *testing.T, child closeChild, fault closeFault, waitErr erro
 		t.Fatalf("leader ended by %v, want %v", status.Signal(), want)
 	}
 }
+
+// Partial delivery to a group or snapshot descendant sweeps the tree without
+// falsely confirming that the unreachable leader accepted termination.
+func TestPTYCloseReturnsUnconfirmedOnPartialDescendantDelivery(t *testing.T) {
+	t.Parallel()
+	pidFile := filepath.Join(t.TempDir(), "descendant.pid")
+	child := closeChild{
+		name:        "leader with descendant",
+		script:      fmt.Sprintf("(sleep 60 & echo $! > %s) & wait; trap '' HUP TERM; printf ready; exec sleep 60", strconv.Quote(pidFile)),
+		ignoresTerm: true,
+	}
+	session, guard, leader := startGuardedPTY(t, child)
+	descendant := waitForPIDFile(t, pidFile)
+	t.Cleanup(func() { _ = syscall.Kill(descendant, syscall.SIGKILL) })
+
+	var descendantSignaled atomic.Bool
+	realSignal := guard.ops.signalProcess
+	// Simulate group acceptance by a descendant while direct delivery to the
+	// leader itself is refused; descendant signals still run for tree cleanup.
+	guard.ops.signalGroup = func(osprocess.Incarnation, syscall.Signal) error { return nil }
+	guard.ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+		if inc == leader {
+			return syscall.EPERM
+		}
+		err := realSignal(inc, sig)
+		if inc.PID == descendant && err == nil {
+			descendantSignaled.Store(true)
+		}
+		return err
+	}
+
+	err := session.Close()
+	if !errors.Is(err, ErrStopUnconfirmed) {
+		t.Fatalf("close error = %v, want ErrStopUnconfirmed", err)
+	}
+	if !descendantSignaled.Load() {
+		t.Fatal("descendant was not signalled during tree cleanup")
+	}
+	waitForProcessGone(t, descendant)
+	if leader.Ended() {
+		t.Fatal("leader ended despite refused leader signals")
+	}
+
+	testutil.FailErr(t, "kill leader for background settlement", osprocess.Signal(leader, syscall.SIGKILL))
+	_ = session.Wait()
+	if !leader.Ended() {
+		t.Fatal("leader still exists after background settlement")
+	}
+}
+
+// Accepted SIGTERM preserves graceful termination while awaiting exit or
+// escalation, and returns ErrStopUnconfirmed when hard escalation is rejected.
+func TestPTYCloseAwaitsEscalationAfterAcceptedTerm(t *testing.T) {
+	t.Parallel()
+	ignoresTerm := closeChild{
+		name:        "ignores SIGTERM",
+		script:      "trap '' HUP TERM; printf ready; exec sleep 60",
+		ignoresTerm: true,
+	}
+
+	t.Run("unsupervised accepted TERM then rejected KILL", func(t *testing.T) {
+		t.Parallel()
+		session, guard, leader := startGuardedPTY(t, ignoresTerm)
+		guard.timers.killGrace = time.Hour
+
+		termDelivered := make(chan struct{})
+		var termOnce sync.Once
+		realSignal := guard.ops.signalProcess
+		realGroup := guard.ops.signalGroup
+		guard.ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+			if inc == leader && sig == syscall.SIGKILL {
+				return syscall.EPERM
+			}
+			err := realSignal(inc, sig)
+			if inc == leader && sig == syscall.SIGTERM && err == nil {
+				termOnce.Do(func() { close(termDelivered) })
+			}
+			return err
+		}
+		guard.ops.signalGroup = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+			if sig == syscall.SIGKILL {
+				return syscall.EPERM
+			}
+			return realGroup(inc, sig)
+		}
+
+		closeErr := make(chan error, 1)
+		go func() { closeErr <- session.Close() }()
+
+		testutil.AwaitClosed(t, "leader accepts SIGTERM", termDelivered)
+		testutil.WaitFor(t, "confirmEnding parks awaiting exit or escalation", func() bool {
+			guard.mu.Lock()
+			defer guard.mu.Unlock()
+			return guard.leaderTermDelivered && guard.stateChanged != nil
+		})
+
+		guard.kill(session.cmd)
+
+		var err error
+		select {
+		case err = <-closeErr:
+		case <-t.Context().Done():
+			t.Fatal("Close blocked after rejected SIGKILL")
+		}
+		if !errors.Is(err, ErrStopUnconfirmed) {
+			t.Fatalf("close error = %v, want ErrStopUnconfirmed", err)
+		}
+		if leader.Ended() {
+			t.Fatal("leader ended despite rejected SIGKILL")
+		}
+
+		testutil.FailErr(t, "kill leader for background settlement", osprocess.Signal(leader, syscall.SIGKILL))
+		_ = session.Wait()
+		if !leader.Ended() {
+			t.Fatal("leader still exists after background settlement")
+		}
+	})
+
+	t.Run("supervised accepted TERM then rejected hard escalation", func(t *testing.T) {
+		t.Parallel()
+		session, guard, leader := startGuardedPTY(t, ignoresTerm)
+		guard.supervised = true
+		guard.timers.killGrace = time.Hour
+
+		termDelivered := make(chan struct{})
+		var termOnce sync.Once
+		guard.ops.signalSupervisor = func(inc osprocess.Incarnation, hard bool) bool {
+			if inc != leader {
+				return false
+			}
+			if !hard {
+				termOnce.Do(func() { close(termDelivered) })
+				return true
+			}
+			return false
+		}
+
+		closeErr := make(chan error, 1)
+		go func() { closeErr <- session.Close() }()
+
+		testutil.AwaitClosed(t, "supervisor accepts SIGTERM", termDelivered)
+		testutil.WaitFor(t, "confirmEnding parks awaiting supervisor exit or escalation", func() bool {
+			guard.mu.Lock()
+			defer guard.mu.Unlock()
+			return guard.leaderTermDelivered && guard.stateChanged != nil
+		})
+
+		guard.kill(session.cmd)
+
+		var err error
+		select {
+		case err = <-closeErr:
+		case <-t.Context().Done():
+			t.Fatal("Close blocked after rejected supervised escalation")
+		}
+		if !errors.Is(err, ErrStopUnconfirmed) {
+			t.Fatalf("close error = %v, want ErrStopUnconfirmed", err)
+		}
+		if leader.Ended() {
+			t.Fatal("leader ended despite rejected supervised escalation")
+		}
+
+		testutil.FailErr(t, "kill leader for background settlement", osprocess.Signal(leader, syscall.SIGKILL))
+		_ = session.Wait()
+		if !leader.Ended() {
+			t.Fatal("leader still exists after background settlement")
+		}
+	})
+
+	t.Run("supervised accepted TERM then confirmed hard escalation", func(t *testing.T) {
+		t.Parallel()
+		session, guard, leader := startGuardedPTY(t, ignoresTerm)
+		guard.supervised = true
+		guard.timers.killGrace = time.Hour
+
+		termDelivered := make(chan struct{})
+		var termOnce sync.Once
+		guard.ops.signalSupervisor = func(inc osprocess.Incarnation, hard bool) bool {
+			if inc != leader {
+				return false
+			}
+			if !hard {
+				termOnce.Do(func() { close(termDelivered) })
+				return true
+			}
+			return osprocess.Signal(inc, syscall.SIGKILL) == nil
+		}
+
+		closeErr := make(chan error, 1)
+		go func() { closeErr <- session.Close() }()
+
+		testutil.AwaitClosed(t, "supervisor accepts SIGTERM", termDelivered)
+		testutil.WaitFor(t, "confirmEnding parks awaiting supervisor exit or escalation", func() bool {
+			guard.mu.Lock()
+			defer guard.mu.Unlock()
+			return guard.leaderTermDelivered && guard.stateChanged != nil
+		})
+
+		guard.kill(session.cmd)
+
+		var err error
+		select {
+		case err = <-closeErr:
+		case <-t.Context().Done():
+			t.Fatal("Close blocked after confirmed supervised escalation")
+		}
+		testutil.FailErr(t, "close", err)
+		if !leader.Ended() {
+			t.Fatal("leader still exists after confirmed supervised Close")
+		}
+	})
+}

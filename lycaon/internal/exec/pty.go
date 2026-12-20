@@ -122,13 +122,27 @@ func (p *ptySession) Close() error {
 	p.mu.Unlock()
 
 	p.Kill()
-	if p.guard != nil && !p.guard.confirmEnding(p.cmd) {
-		// Waiting on a leader no signal reached could block for good. Hanging up
-		// the terminal is the last request to exit; the handle settles whenever
-		// the leader does.
+	if p.guard != nil {
+		waitDone := make(chan struct{})
+		go func() {
+			_ = p.Wait()
+			close(waitDone)
+		}()
+		if !p.guard.confirmEnding(p.cmd, waitDone) {
+			// Waiting on a leader whose exit or escalation could not be
+			// confirmed could block for good. Hanging up the terminal is the
+			// last request to exit; the handle settles whenever the leader does.
+			err := p.closeMain()
+			go func() {
+				<-waitDone
+				p.settle()
+			}()
+			return errors.Join(ErrStopUnconfirmed, err)
+		}
+		<-waitDone
 		err := p.closeMain()
-		go p.settle()
-		return errors.Join(ErrStopUnconfirmed, err)
+		p.settle()
+		return err
 	}
 	_ = p.Wait()
 	err := p.closeMain()
