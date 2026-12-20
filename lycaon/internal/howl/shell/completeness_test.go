@@ -298,8 +298,7 @@ func TestRecordCompletenessCrossAliasCoverageAndRevocation(t *testing.T) {
 		Stdout:     &stdout, Stderr: io.Discard,
 	}, mainPath, false)
 	testutil.FailErr(t, "open session", err)
-	s.opts.separator = "|"
-	s.opts.newline = "\n"
+	s.opts.format = format{mode: "list", sep: "|"}
 	t.Cleanup(func() { _ = s.close(ctx) })
 
 	// Attach peer root (Git tables) and rec (records.db with four-column record coverage).
