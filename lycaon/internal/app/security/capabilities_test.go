@@ -2,7 +2,6 @@ package security
 
 import (
 	"bytes"
-	goruntime "runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -103,12 +102,12 @@ func TestBuildCapabilitiesIsRaceFreeWithConcurrentLogScreening(t *testing.T) {
 		wg.Wait()
 	}()
 	<-started
-	beforePublish := reads.Load()
 	registry, authority := tools.NewDefaultRegistry(), &capabilityAuthority{}
 	testutil.FailErr(t, "bootstrap secret capabilities", runtime.BuildCapabilities(registry, authority))
-	for reads.Load() <= beforePublish {
-		goruntime.Gosched()
-	}
+	afterPublish := reads.Load()
+	testutil.WaitFor(t, "post-publication screening read", func() bool {
+		return reads.Load() > afterPublish
+	})
 	stopWorker()
 	wg.Wait()
 	capabilities := runtime.Capabilities()
