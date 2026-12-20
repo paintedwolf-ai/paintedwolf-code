@@ -395,6 +395,26 @@ func TestOversizedDecodedExpansionListsOversized(t *testing.T) {
 		t.Fatalf("unexpected decoded oversized capture: %+v", got)
 	}
 	got.Close()
+	// Directory capture fails cleanly with READ_IS_DIRECTORY without leaking memory.
+	subDir := filepath.Join(root, "sub")
+	testutil.FailErr(t, "mkdir", os.MkdirAll(subDir, 0o700))
+	if _, err := capture(t.Context(), subDir); err == nil {
+		t.Fatal("expected error capturing directory")
+	}
+	// Tight memory budget rejects oversized header reservation without leaking.
+	tight, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 8 << 20, State: 8})
+	testutil.FailErr(t, "tight budget", err)
+	tightRev := native.ExecutionRevisions{Boundary: boundary, Memory: tight}
+	tightCap, closeTight := tightRev.InventorySources(tc, "r1", 64, 16)
+	defer closeTight()
+	bigPath := filepath.Join(root, "big.py")
+	testutil.FailErr(t, "write big", os.WriteFile(bigPath, makeOversizedPayload("x=1\n", 128, 'z'), 0o600))
+	if _, err := tightCap(t.Context(), bigPath); err == nil {
+		t.Fatal("expected memory limit error on tight header reservation")
+	}
+	if usage := tight.InUse(); usage != (toolcontract.ProgramMemoryUsage{}) {
+		t.Fatalf("tight memory leaked: %+v", usage)
+	}
 	if usage := m.InUse(); usage != (toolcontract.ProgramMemoryUsage{}) {
 		t.Fatalf("memory leaked: %+v", usage)
 	}

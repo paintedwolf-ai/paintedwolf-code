@@ -47,20 +47,28 @@ func (e ExecutionRevisions) readCapturedBytes(ctx context.Context, tc tools.Tool
 	return e.readOpenedBytes(ctx, tc, resolved, file, maximum)
 }
 
-// readOpenedBytes takes ownership of the checked descriptor, including
-// close failures, budget reservation and the content observation.
-func (e ExecutionRevisions) readOpenedBytes(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, file *os.File, maximum int64) ([]byte, func(), error) {
+func (e ExecutionRevisions) admitOpenedStat(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, file *os.File) (fs.FileInfo, error) {
 	if err := e.admitOpenedRead(ctx, tc, resolved, file); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	info, err := file.Stat()
 	if err != nil {
 		_ = file.Close()
-		return nil, nil, err
+		return nil, err
 	}
 	if info.IsDir() {
 		_ = file.Close()
-		return nil, nil, &toolrejection.ToolReject{Code: "READ_IS_DIRECTORY", Data: map[string]any{"path": resolved.DisplayPath}}
+		return nil, &toolrejection.ToolReject{Code: "READ_IS_DIRECTORY", Data: map[string]any{"path": resolved.DisplayPath}}
+	}
+	return info, nil
+}
+
+// readOpenedBytes takes ownership of the checked descriptor, including
+// close failures, budget reservation and the content observation.
+func (e ExecutionRevisions) readOpenedBytes(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, file *os.File, maximum int64) ([]byte, func(), error) {
+	info, err := e.admitOpenedStat(ctx, tc, resolved, file)
+	if err != nil {
+		return nil, nil, err
 	}
 	return e.readAdmittedBytes(ctx, resolved, file, info, maximum)
 }
@@ -266,17 +274,9 @@ func (e ExecutionRevisions) InventorySources(tc tools.ToolContext, rootID string
 }
 
 func (e ExecutionRevisions) captureInventoryFile(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, file *os.File, maxBytes, headerBytes int64) (sourceview.InventoryCapture, error) {
-	if err := e.admitOpenedRead(ctx, tc, resolved, file); err != nil {
-		return sourceview.InventoryCapture{}, err
-	}
-	info, err := file.Stat()
+	info, err := e.admitOpenedStat(ctx, tc, resolved, file)
 	if err != nil {
-		_ = file.Close()
 		return sourceview.InventoryCapture{}, err
-	}
-	if info.IsDir() {
-		_ = file.Close()
-		return sourceview.InventoryCapture{}, &toolrejection.ToolReject{Code: "READ_IS_DIRECTORY", Data: map[string]any{"path": resolved.DisplayPath}}
 	}
 	if !resolved.Compressed && maxBytes > 0 && info.Size() > maxBytes {
 		return e.streamOversizedInventory(ctx, file, maxBytes, headerBytes)
@@ -328,16 +328,11 @@ func (e ExecutionRevisions) streamOversizedInventory(ctx context.Context, file *
 	var releaseHeader func()
 	defer func() {
 		if closeErr := file.Close(); closeErr != nil {
-			if releaseHeader != nil {
-				releaseHeader()
-				releaseHeader = nil
-				captured = sourceview.InventoryCapture{}
-			}
-			if finalErr == nil {
-				finalErr = closeErr
-			} else {
-				finalErr = errors.Join(finalErr, closeErr)
-			}
+			finalErr = errors.Join(finalErr, closeErr)
+		}
+		if finalErr != nil && releaseHeader != nil {
+			releaseHeader()
+			captured = sourceview.InventoryCapture{}
 		}
 	}()
 	working, err := e.reserveWorking(ctx, 32<<10)
@@ -356,8 +351,6 @@ func (e ExecutionRevisions) streamOversizedInventory(ctx context.Context, file *
 	var total int64
 	for {
 		if err := ctx.Err(); err != nil {
-			releaseHeader()
-			releaseHeader = nil
 			return sourceview.InventoryCapture{}, err
 		}
 		n, readErr := file.Read(chunk[:])
@@ -372,14 +365,10 @@ func (e ExecutionRevisions) streamOversizedInventory(ctx context.Context, file *
 			break
 		}
 		if readErr != nil {
-			releaseHeader()
-			releaseHeader = nil
 			return sourceview.InventoryCapture{}, readErr
 		}
 	}
 	if total <= maxBytes {
-		releaseHeader()
-		releaseHeader = nil
 		return sourceview.InventoryCapture{}, io.ErrUnexpectedEOF
 	}
 	return sourceview.InventoryCapture{
