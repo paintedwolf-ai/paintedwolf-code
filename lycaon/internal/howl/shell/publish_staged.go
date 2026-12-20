@@ -65,24 +65,32 @@ type PublishStagedRequest struct {
 	BeforeStep    func(ctx context.Context, step string) error
 }
 
-// PublishStaged computes, preflights, approves, and imports one staged root's
-// changes into its committed destination database in a single transaction.
-func PublishStaged(ctx context.Context, req PublishStagedRequest) (Result, StagedChangeSummary, error) {
-	var summary StagedChangeSummary
+// PreparedStagedPublish is the verified, approved plan produced by
+// PreflightStaged before any destination database is mutated.
+type PreparedStagedPublish struct {
+	Summary StagedChangeSummary
+	Write   Write
+	Empty   bool
+}
+
+// PreflightStaged computes, preflights, and obtains required write approvals
+// for one staged root without mutating the destination database.
+func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedStagedPublish, error) {
 	if req.Stage == nil {
-		return Result{Status: 1}, summary, fail(Admission, "missing staged namespace")
+		return nil, fail(Admission, "missing staged namespace")
 	}
 	if req.OverlayOutbox != nil && !strings.HasPrefix(req.OverlayOutbox.ID, OverlayOutboxPrefix) {
-		return Result{Status: 1}, summary, fail(Admission, "invalid overlay outbox identity")
+		return nil, fail(Admission, "invalid overlay outbox identity")
 	}
 	changes, err := req.Stage.Changes()
 	if err != nil {
-		return Result{Status: 1}, summary, err
+		return nil, err
 	}
 	if changes.Empty() {
-		return Result{}, summary, nil
+		return &PreparedStagedPublish{Empty: true}, nil
 	}
-	res, err := runTransfer(ctx, req.Invocation, func(ctx context.Context, s *session) error {
+	var prepared PreparedStagedPublish
+	_, err = runTransfer(ctx, req.Invocation, func(ctx context.Context, s *session) error {
 		if err := callStepHook(ctx, req.BeforeStep, "revalidate"); err != nil {
 			return err
 		}
@@ -106,12 +114,11 @@ func PublishStaged(ctx context.Context, req PublishStagedRequest) (Result, Stage
 		if err != nil {
 			return err
 		}
-		pub.in = in
-		summary, err = buildChangeSummary(ctx, s.store.leases["main"].RootID, s.store.generations["main"], in, changes)
+		summary, err := buildChangeSummary(ctx, s.store.leases["main"].RootID, s.store.generations["main"], in, changes)
 		if err != nil {
 			return err
 		}
-		pub.summary = summary
+		prepared.Summary = summary
 
 		if err := callStepHook(ctx, req.BeforeStep, "preflight"); err != nil {
 			return err
@@ -120,6 +127,7 @@ func PublishStaged(ctx context.Context, req PublishStagedRequest) (Result, Stage
 			return err
 		}
 		if len(summary.Created) == 0 && len(summary.Changed) == 0 && len(summary.Dropped) == 0 {
+			prepared.Empty = true
 			return nil
 		}
 		if req.Preflight != nil {
@@ -135,13 +143,75 @@ func PublishStaged(ctx context.Context, req PublishStagedRequest) (Result, Stage
 		if err := s.approve(ctx, w); err != nil {
 			return err
 		}
+		prepared.Write = w
+		return nil
+	})
+	if err != nil {
+		return &prepared, err
+	}
+	return &prepared, nil
+}
 
+// CommitStaged re-checks destination base generation/schema and imports a
+// preflighted staged root into its committed destination database in one
+// transaction.
+func CommitStaged(ctx context.Context, req PublishStagedRequest, prepared *PreparedStagedPublish) (Result, StagedChangeSummary, error) {
+	if prepared == nil {
+		return Result{Status: 1}, StagedChangeSummary{}, fail(Admission, "missing prepared staged publish")
+	}
+	if prepared.Empty {
+		return Result{}, prepared.Summary, nil
+	}
+	if req.Stage == nil {
+		return Result{Status: 1}, prepared.Summary, fail(Admission, "missing staged namespace")
+	}
+	if req.OverlayOutbox != nil && !strings.HasPrefix(req.OverlayOutbox.ID, OverlayOutboxPrefix) {
+		return Result{Status: 1}, prepared.Summary, fail(Admission, "invalid overlay outbox identity")
+	}
+	changes, err := req.Stage.Changes()
+	if err != nil {
+		return Result{Status: 1}, prepared.Summary, err
+	}
+	summary := prepared.Summary
+	res, err := runTransfer(ctx, req.Invocation, func(ctx context.Context, s *session) error {
+		if err := s.checkDelivery(ctx); err != nil {
+			return err
+		}
+		stagedDB, stagedConn, err := openStagedReadOnly(ctx, req.Stage.Path())
+		if err != nil {
+			return err
+		}
+		defer func() { _ = errors.Join(stagedConn.Close(), stagedDB.Close()) }()
+
+		pub := &stagedPublisher{s: s, changes: changes, summary: summary}
+		if err := pub.verifyBase(ctx, summary.AllObjects()); err != nil {
+			return err
+		}
+		in, err := inspectStaged(ctx, s.store.c, stagedConn, s.store.policy, changes)
+		if err != nil {
+			return err
+		}
+		pub.in = in
 		if err := callStepHook(ctx, req.BeforeStep, "import"); err != nil {
 			return err
 		}
-		return pub.importStaged(ctx, w, req.OverlayOutbox, req.BeforeStep)
+		return pub.importStaged(ctx, prepared.Write, req.OverlayOutbox, req.BeforeStep)
 	})
 	return res, summary, err
+}
+
+// PublishStaged computes, preflights, approves, and imports one staged root's
+// changes into its committed destination database in a single transaction.
+func PublishStaged(ctx context.Context, req PublishStagedRequest) (Result, StagedChangeSummary, error) {
+	prepared, err := PreflightStaged(ctx, req)
+	if err != nil {
+		var summary StagedChangeSummary
+		if prepared != nil {
+			summary = prepared.Summary
+		}
+		return Result{Status: 1}, summary, err
+	}
+	return CommitStaged(ctx, req, prepared)
 }
 
 // stagedPublisher owns the import phase for one staged root against its
@@ -604,6 +674,28 @@ func ReadOverlayOutbox(ctx context.Context, in Invocation) ([]OverlayOutboxEntry
 		return rows.Err()
 	})
 	return out, err
+}
+
+// ReadCommitReceipt inspects main.howl_commits for an operation's committed
+// generation so crash recovery can verify whether a root transaction landed.
+func ReadCommitReceipt(ctx context.Context, in Invocation, operationID string) (int64, bool, error) {
+	if strings.TrimSpace(operationID) == "" {
+		return 0, false, fail(Admission, "missing operation id")
+	}
+	var gen int64
+	var found bool
+	_, err := runTransfer(ctx, in, func(ctx context.Context, s *session) error {
+		err := s.store.c.QueryRowContext(ctx, "SELECT generation FROM main.howl_commits WHERE operation=? ORDER BY ordinal DESC LIMIT 1", operationID).Scan(&gen)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		found = true
+		return nil
+	})
+	return gen, found, err
 }
 
 // DeleteOverlayOutbox removes a settled file-overlay outbox entry from

@@ -22,7 +22,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
-	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
@@ -32,7 +31,6 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonnative"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretcap"
-	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 )
 
@@ -166,6 +164,9 @@ type ServiceConfig struct {
 	// ReceiptStore optionally persists one bounded, screened receipt row per call
 	// in the session SQLite store.
 	ReceiptStore pythonevidence.ReceiptStore
+	// SettlementReceiptDir persists durable settlement decisions across restarts.
+	// Production callers wire private host storage here; empty uses in-memory storage.
+	SettlementReceiptDir string
 	// InlineBudgetBytes caps inline stdout/stderr returned to the caller (default 65536).
 	InlineBudgetBytes int
 	// DefaultTLS supplies request-scoped trust for a test receiver.
@@ -303,7 +304,7 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		inlineBudget = DefaultInlineBudgetBytes
 	}
 
-	defaultSettlement, err := NewSettlementReceiptStore("")
+	defaultSettlement, err := NewSettlementReceiptStore(cfg.SettlementReceiptDir)
 	if err != nil {
 		if ownedScratch != "" {
 			_ = os.RemoveAll(ownedScratch)
@@ -656,7 +657,18 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 
 	// Build per-invocation WorkspaceAdapter (PY03 OverlayAdapter).
 	store, rootSpecs := buildDocumentStore(req)
-	if prior := s.replayDurableSettlement(ctx, req, execID, store); prior != nil {
+	receiptStore := s.resolveSettlementStore(req)
+	releaseExec, err := receiptStore.Acquire(ctx, execID)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseExec()
+
+	prior, replayErr := replayOrReconcileSettlement(ctx, req, execID, receiptStore, store, rootSpecs)
+	if replayErr != nil {
+		return nil, replayErr
+	}
+	if prior != nil {
 		return prior, nil
 	}
 	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
@@ -747,7 +759,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 	var workspace *workspaceDevice
 	var fileOnly *fileOnlySettlement
-	workspace, fileOnly = s.attachWorkspaceSettlement(execCtx, req, execID, overlay, stopLatch, observer, &inv)
+	workspace, fileOnly = s.attachWorkspaceSettlement(execCtx, req, execID, receiptStore, rootSpecs, overlay, stopLatch, observer, &inv)
 	startedAt := s.clock.Now().UTC()
 	res, err := func() (_ *pythonruntime.ExecutionResult, runErr error) {
 		defer guestHTTPAdapter.CloseAll()
@@ -794,10 +806,19 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	return resp, nil
 }
 
+func (s *Service) resolveSettlementStore(req ToolRequest) *SettlementReceiptStore {
+	if req.Settlement.Store != nil {
+		return req.Settlement.Store
+	}
+	return s.settlementStore
+}
+
 func (s *Service) attachWorkspaceSettlement(
 	execCtx context.Context,
 	req ToolRequest,
 	execID string,
+	receiptStore *SettlementReceiptStore,
+	rootSpecs []pythondocuments.RootSpec,
 	overlay *pythondocuments.OverlayAdapter,
 	stopLatch *pythonruntime.StopLatch,
 	observer *pythonadmission.AdmissionObserver,
@@ -809,8 +830,9 @@ func (s *Service) attachWorkspaceSettlement(
 				access.OperationID = execID
 			}
 			if access.SettlementStore == nil {
-				access.SettlementStore = req.Settlement.Store
+				access.SettlementStore = receiptStore
 			}
+			access.SettlementScope = buildSettlementScope(req, rootSpecs, access.Order)
 			if access.StepHook == nil {
 				access.StepHook = req.Settlement.StepHook
 			}
@@ -824,59 +846,18 @@ func (s *Service) attachWorkspaceSettlement(
 		}
 		return nil, nil
 	}
-	if req.Settlement.Store != nil {
+	if receiptStore != nil {
 		fo := &fileOnlySettlement{
 			OverlayAdapter: overlay,
 			execID:         execID,
-			receipts:       req.Settlement.Store,
+			scope:          buildSettlementScope(req, rootSpecs, nil),
+			receipts:       receiptStore,
 			stepHook:       req.Settlement.StepHook,
 		}
 		inv.Workspace = fo
 		return nil, fo
 	}
 	return nil, nil
-}
-
-func (s *Service) replayDurableSettlement(
-	ctx context.Context,
-	req ToolRequest,
-	execID string,
-	store pythondocuments.DocumentStore,
-) *ToolResponse {
-	if req.Settlement.Store == nil || execID == "" {
-		return nil
-	}
-	prior, ok, err := req.Settlement.Store.Load(execID)
-	if err != nil || !ok {
-		return nil
-	}
-	if prior.OverlayPending && store != nil {
-		var dbBroker shell.Broker
-		var dbOperand string
-		var dbBudget relation.Budget
-		if req.Databases != nil {
-			if access, accErr := req.Databases(ctx, execID); accErr == nil {
-				dbBroker = access.Broker
-				dbOperand = access.Roots[prior.OutboxRoot]
-				dbBudget = access.Budget
-			}
-		}
-		if updated, _ := RetryPendingOverlay(ctx, req.Settlement.Store, execID, store, dbBroker, dbOperand, dbBudget); updated != nil {
-			prior = updated
-		}
-	}
-	clean := prior.Decision == DatabasePublished && !prior.OverlayPending
-	exitCode := 0
-	if !clean {
-		exitCode = 1
-	}
-	return &ToolResponse{
-		ExecutionID:     execID,
-		ExitCode:        exitCode,
-		CleanCompletion: clean,
-		Settlement:      prior.FileReport,
-		Databases:       prior.ToDatabaseSettlement(),
-	}
 }
 
 func (s *Service) executePreview(

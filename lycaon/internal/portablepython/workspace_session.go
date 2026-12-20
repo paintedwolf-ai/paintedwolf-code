@@ -34,7 +34,8 @@ type workspaceSession struct {
 	connections map[string]*workspaceConnection
 	usage       WorkspaceUsage
 	// stages holds at most one staged image per root for the invocation.
-	stages map[string]shell.Staging
+	stages          map[string]shell.Staging
+	discardedWrites int
 }
 
 func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.StopLatch, observer pythonruntime.OperationObserver) *workspaceSession {

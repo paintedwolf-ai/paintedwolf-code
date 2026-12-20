@@ -1,0 +1,370 @@
+package portablepython_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func newDurablePortablePythonService(t *testing.T, receiptDir string) *portablepython.Service {
+	t.Helper()
+	image, err := portablepython.DiscoverImageDir()
+	if err != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
+		t.Skip("staged portable Python image unavailable")
+	}
+	testutil.FailErr(t, "discover image", err)
+	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{
+		ImageDir:             image,
+		ScratchRoot:          t.TempDir(),
+		SettlementReceiptDir: receiptDir,
+	})
+	testutil.FailErr(t, "new durable service", err)
+	t.Cleanup(func() { testutil.FailErr(t, "close durable service", svc.Close(t.Context())) })
+	return svc
+}
+
+// TestProductionRestartDurabilityScopeBindingAndSerialization verifies that:
+//  1. A Service configured via ServiceConfig.SettlementReceiptDir (with NO
+//     injected req.Settlement.Store) persists durable receipts for file-only
+//     and database calls across a full Service restart.
+//  2. Replay is bound to project, session, operation, and authorized targets.
+//  3. Corrupt or unreadable receipts fail closed and NEVER re-execute Python.
+//  4. Concurrent duplicate calls sharing an ExecutionID serialize and run once.
+func TestProductionRestartDurabilityScopeBindingAndSerialization(t *testing.T) {
+	receiptDir := t.TempDir()
+	memStore := pythondocuments.NewMemoryDocumentStore()
+	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}}
+
+	// 1. Run file-only call through production ServiceConfig.SettlementReceiptDir (no injected Store).
+	svc1 := newDurablePortablePythonService(t, receiptDir)
+	execID := "prod-durable-file-1"
+	resp1, err := svc1.ExecuteTool(t.Context(), portablepython.ToolRequest{
+		ExecutionID: execID,
+		CallID:      execID,
+		SessionID:   "sess-A",
+		Actor:       "coordinator",
+		View:        "primary",
+		Surface:     "agent",
+		Store:       memStore,
+		RootSpecs:   specs,
+		Settlement:  portablepython.SettlementOptions{ProjectID: "proj-1"},
+		RawArgs:     map[string]any{"code": `open("/workspace/prod.txt", "w").write("first-run")`},
+	})
+	testutil.FailErr(t, "first run", err)
+	if !resp1.CleanCompletion {
+		t.Fatalf("expected clean completion, got %+v", resp1)
+	}
+
+	// 2. Restart with a brand-new Service pointing at the same SettlementReceiptDir.
+	svc2 := newDurablePortablePythonService(t, receiptDir)
+	replayResp, err := svc2.ExecuteTool(t.Context(), portablepython.ToolRequest{
+		ExecutionID: execID,
+		CallID:      execID,
+		SessionID:   "sess-A",
+		Actor:       "coordinator",
+		View:        "primary",
+		Surface:     "agent",
+		Store:       memStore,
+		RootSpecs:   specs,
+		Settlement:  portablepython.SettlementOptions{ProjectID: "proj-1"},
+		RawArgs:     map[string]any{"code": `open("/workspace/prod.txt", "w").write("MUST_NOT_RERUN")`},
+	})
+	testutil.FailErr(t, "restart replay", err)
+	if !replayResp.CleanCompletion || replayResp.Databases == nil || replayResp.Databases.Outcome != portablepython.DatabasePublished {
+		t.Fatalf("expected published replay, got clean=%t db=%+v", replayResp.CleanCompletion, replayResp.Databases)
+	}
+	snap, errno := memStore.ReadDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "prod.txt"})
+	if errno != 0 || string(snap.Bytes) != "first-run" {
+		t.Fatalf("replay re-executed Python: errno=%v bytes=%q", errno, string(snap.Bytes))
+	}
+
+	// 3. Scope binding: wrong project, wrong session, or missing target fails closed.
+	for _, mismatch := range []struct {
+		name      string
+		projectID string
+		sessionID string
+		specs     []pythondocuments.RootSpec
+	}{
+		{name: "wrong_project", projectID: "proj-OTHER", sessionID: "sess-A", specs: specs},
+		{name: "wrong_session", projectID: "proj-1", sessionID: "sess-OTHER", specs: specs},
+		{name: "unauthorized_target", projectID: "proj-1", sessionID: "sess-A", specs: []pythondocuments.RootSpec{{ID: "other-root", Label: "other", Default: true}}},
+	} {
+		t.Run(mismatch.name, func(t *testing.T) {
+			_, mErr := svc2.ExecuteTool(t.Context(), portablepython.ToolRequest{
+				ExecutionID: execID,
+				CallID:      execID,
+				SessionID:   mismatch.sessionID,
+				Actor:       "coordinator",
+				View:        "primary",
+				Surface:     "agent",
+				Store:       memStore,
+				RootSpecs:   mismatch.specs,
+				Settlement:  portablepython.SettlementOptions{ProjectID: mismatch.projectID},
+				RawArgs:     map[string]any{"code": `open("/workspace/prod.txt", "w").write("MUST_NOT_RERUN")`},
+			})
+			if mErr == nil {
+				t.Fatalf("%s: expected scope mismatch refusal, got nil", mismatch.name)
+			}
+		})
+	}
+
+	// 4. Corrupt receipt on disk fails closed and NEVER re-executes Python.
+	corruptID := "prod-corrupt-receipt"
+	testutil.FailErr(t, "write corrupt receipt", os.WriteFile(filepath.Join(receiptDir, corruptID+".json"), []byte("{not-json"), 0o600))
+	_, cErr := svc2.ExecuteTool(t.Context(), portablepython.ToolRequest{
+		ExecutionID: corruptID,
+		CallID:      corruptID,
+		SessionID:   "sess-A",
+		Actor:       "coordinator",
+		View:        "primary",
+		Surface:     "agent",
+		Store:       memStore,
+		RootSpecs:   specs,
+		Settlement:  portablepython.SettlementOptions{ProjectID: "proj-1"},
+		RawArgs:     map[string]any{"code": `open("/workspace/corrupt_ran.txt", "w").write("BAD")`},
+	})
+	if cErr == nil {
+		t.Fatal("expected fail-closed error on corrupt receipt")
+	}
+	if _, errno := memStore.StatDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "corrupt_ran.txt"}); errno != pythonruntime.ErrnoENOENT {
+		t.Fatalf("Python executed despite corrupt receipt lookup failure: errno=%v", errno)
+	}
+
+	// 5. Concurrent duplicate invocations sharing an ExecutionID serialize and run once.
+	dupID := "prod-concurrent-dup"
+	var executions atomic.Int32
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i := range 2 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			r, rErr := svc2.ExecuteTool(t.Context(), portablepython.ToolRequest{
+				ExecutionID: dupID,
+				CallID:      dupID,
+				SessionID:   "sess-A",
+				Actor:       "coordinator",
+				View:        "primary",
+				Surface:     "agent",
+				Store:       memStore,
+				RootSpecs:   specs,
+				Settlement:  portablepython.SettlementOptions{ProjectID: "proj-1"},
+				RawArgs:     map[string]any{"code": `open("/workspace/dup.txt", "w").write("once"); print("RAN")`},
+			})
+			if rErr != nil {
+				errs[idx] = rErr
+				return
+			}
+			if r.Stdout != "" {
+				executions.Add(1)
+			}
+		}(i)
+	}
+	wg.Wait()
+	for _, e := range errs {
+		testutil.FailErr(t, "concurrent dup", e)
+	}
+	if got := executions.Load(); got != 1 {
+		t.Fatalf("expected concurrent duplicate ExecutionID to execute Python exactly once, got %d", got)
+	}
+}
+
+// TestCrashAfterRootCommitBeforeSaveReconciles verifies that a crash strictly
+// after CommitStaged commits howl_commits and before receipts.Save updates the
+// durable receipt is reconciled on restart from the durable intent + actual
+// howl_commits row + howl_outbox, never losing the real commit.
+func TestCrashAfterRootCommitBeforeSaveReconciles(t *testing.T) {
+	receiptDir := t.TempDir()
+	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'seed')")
+	beforeGen := queryInt64(t, s.committed, "SELECT generation FROM howl_owner WHERE id=1")
+	memStore := pythondocuments.NewMemoryDocumentStore()
+	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}}
+	name := s.databases.Order[0]
+	execID := "crash-after-commit-before-save"
+
+	svc1 := newDurablePortablePythonService(t, receiptDir)
+	s.databases.SettlementStore = nil // force production ServiceConfig.SettlementReceiptDir
+	s.databases.StepHook = func(_ context.Context, step string) error {
+		if step == "after_db_commit:"+name {
+			return errors.New("simulated crash immediately after CommitStaged before Save")
+		}
+		return nil
+	}
+
+	resp1, err := svc1.ExecuteTool(t.Context(), portablepython.ToolRequest{
+		ExecutionID: execID,
+		CallID:      execID,
+		SessionID:   "sess-crash",
+		Actor:       "coordinator",
+		View:        "primary",
+		Surface:     "agent",
+		Store:       memStore,
+		RootSpecs:   specs,
+		Settlement:  portablepython.SettlementOptions{ProjectID: "proj-crash"},
+		Databases:   func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil },
+		RawArgs: map[string]any{"code": `
+import os, sqlite3
+db = sqlite3.connect(os.environ['db'] + '/` + name + `')
+db.execute("INSERT INTO notes VALUES(2,'committed-before-crash')")
+db.commit()
+db.close()
+open("/workspace/after.txt", "w").write("delivered-on-reconcile")
+`},
+	})
+	testutil.FailErr(t, "initial run", err)
+	if resp1.Databases == nil || resp1.Databases.Outcome != portablepython.DatabaseInterrupted {
+		t.Fatalf("expected interrupted outcome after crash before Save, got %+v", resp1.Databases)
+	}
+	// DB commit actually landed before the crash!
+	if gotGen := queryInt64(t, s.committed, "SELECT generation FROM howl_owner WHERE id=1"); gotGen != beforeGen+1 {
+		t.Fatalf("expected DB generation %d, got %d", beforeGen+1, gotGen)
+	}
+	// File was NOT published yet.
+	if _, errno := memStore.StatDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "after.txt"}); errno != pythonruntime.ErrnoENOENT {
+		t.Fatalf("expected file absent before reconciliation, errno=%v", errno)
+	}
+
+	// Restart with a fresh Service pointing at receiptDir and no StepHook.
+	s.databases.StepHook = nil
+	svc2 := newDurablePortablePythonService(t, receiptDir)
+	resp2, err := svc2.ExecuteTool(t.Context(), portablepython.ToolRequest{
+		ExecutionID: execID,
+		CallID:      execID,
+		SessionID:   "sess-crash",
+		Actor:       "coordinator",
+		View:        "primary",
+		Surface:     "agent",
+		Store:       memStore,
+		RootSpecs:   specs,
+		Settlement:  portablepython.SettlementOptions{ProjectID: "proj-crash"},
+		Databases:   func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil },
+		RawArgs:     map[string]any{"code": `raise RuntimeError("MUST_NOT_RERUN")`},
+	})
+	testutil.FailErr(t, "reconcile on restart", err)
+	if !resp2.CleanCompletion || resp2.Databases == nil || resp2.Databases.Outcome != portablepython.DatabasePublished {
+		t.Fatalf("expected reconciled published outcome, got clean=%t db=%+v", resp2.CleanCompletion, resp2.Databases)
+	}
+	if len(resp2.Databases.RootOutcomes) != 1 || resp2.Databases.RootOutcomes[0].Generation != beforeGen+1 {
+		t.Fatalf("reconciled root outcome lost generation: %+v", resp2.Databases.RootOutcomes)
+	}
+	snap, errno := memStore.ReadDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "after.txt"})
+	if errno != 0 || string(snap.Bytes) != "delivered-on-reconcile" {
+		t.Fatalf("overlay not delivered during reconciliation: errno=%v bytes=%q", errno, string(snap.Bytes))
+	}
+	if gotOutbox := queryInt64(t, s.committed, "SELECT count(*) FROM howl_outbox WHERE id='overlay:"+execID+"'"); gotOutbox != 0 {
+		t.Fatalf("outbox not deleted after reconciliation: count=%d", gotOutbox)
+	}
+}
+
+// TestRetryPendingOverlayFailClosedAndTwoFileProgress verifies that:
+//  1. RetryPendingOverlay fails closed when broker, operand, or outbox entry is
+//     missing or authority is revoked, never inferring delivery from absence.
+//  2. A two-file overlay interrupted after file 1 persists progress so retry
+//     skips file 1 (never misclassifying our own first write as an external
+//     conflict) and publishes file 2 cleanly.
+func TestRetryPendingOverlayFailClosedAndTwoFileProgress(t *testing.T) {
+	receiptDir := t.TempDir()
+	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO notes VALUES(1,'seed')")
+	memStore := pythondocuments.NewMemoryDocumentStore()
+	specs := []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}}
+	name := s.databases.Order[0]
+	execID := "two-file-overlay-progress"
+
+	// Crash strictly after file 1 (a.txt) is applied and persisted, before file 2 (b.txt).
+	svc1 := newDurablePortablePythonService(t, receiptDir)
+	s.databases.SettlementStore = nil
+	s.databases.StepHook = func(_ context.Context, step string) error {
+		if step == "overlay_mutation_after:workspace/default/a.txt" {
+			return errors.New("simulated crash between file 1 and file 2")
+		}
+		return nil
+	}
+	resp1, err := svc1.ExecuteTool(t.Context(), portablepython.ToolRequest{
+		ExecutionID: execID,
+		CallID:      execID,
+		SessionID:   "sess-2f",
+		Actor:       "coordinator",
+		View:        "primary",
+		Surface:     "agent",
+		Store:       memStore,
+		RootSpecs:   specs,
+		Settlement:  portablepython.SettlementOptions{ProjectID: "proj-2f"},
+		Databases:   func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil },
+		RawArgs: map[string]any{"code": `
+import os, sqlite3
+db = sqlite3.connect(os.environ['db'] + '/` + name + `')
+db.execute("INSERT INTO notes VALUES(2,'two-files')")
+db.commit()
+db.close()
+open("/workspace/a.txt", "w").write("file-1")
+open("/workspace/b.txt", "w").write("file-2")
+`},
+	})
+	testutil.FailErr(t, "initial two-file run", err)
+	if resp1.Databases == nil || !resp1.Databases.OverlayPending {
+		t.Fatalf("expected overlay_pending after mid-overlay crash, got %+v", resp1.Databases)
+	}
+	// File 1 already landed; file 2 has NOT landed yet.
+	snapA, errnoA := memStore.ReadDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "a.txt"})
+	if errnoA != 0 || string(snapA.Bytes) != "file-1" {
+		t.Fatalf("expected a.txt='file-1', got errno=%v bytes=%q", errnoA, string(snapA.Bytes))
+	}
+	if _, errnoB := memStore.StatDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "b.txt"}); errnoB != pythonruntime.ErrnoENOENT {
+		t.Fatalf("expected b.txt absent before retry, errno=%v", errnoB)
+	}
+
+	// Fail-closed checks on RetryPendingOverlay: missing broker, missing operand, revoked authority.
+	reopened, err := portablepython.NewSettlementReceiptStore(receiptDir)
+	testutil.FailErr(t, "reopen store", err)
+	if _, err := portablepython.RetryPendingOverlay(t.Context(), reopened, execID, memStore, nil, s.databases.Roots[name], s.databases.Budget, s.databases.Validate); err == nil {
+		t.Fatal("expected fail-closed error when broker is nil")
+	}
+	if _, err := portablepython.RetryPendingOverlay(t.Context(), reopened, execID, memStore, s.databases.Broker, "", s.databases.Budget, s.databases.Validate); err == nil {
+		t.Fatal("expected fail-closed error when operand is empty")
+	}
+	if _, err := portablepython.RetryPendingOverlay(t.Context(), reopened, execID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget, func(context.Context) error {
+		return errors.New("authority revoked")
+	}); err == nil {
+		t.Fatal("expected fail-closed error when authority revoked")
+	}
+	// Verify pending flag was NOT cleared by any of those failed retries!
+	stillPending, ok, err := reopened.Load(execID)
+	if err != nil || !ok || !stillPending.OverlayPending {
+		t.Fatalf("failed retry cleared OverlayPending: ok=%t err=%v dec=%+v", ok, err, stillPending)
+	}
+
+	// Now retry legitimately: a.txt is skipped (no false conflict!), b.txt publishes cleanly!
+	s.databases.StepHook = nil
+	updated, err := portablepython.RetryPendingOverlay(t.Context(), reopened, execID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget, s.databases.Validate)
+	testutil.FailErr(t, "two-file retry", err)
+	if updated.Decision != portablepython.DatabasePublished || updated.OverlayPending {
+		t.Fatalf("expected published after two-file retry, got %+v", updated)
+	}
+	snapB, errnoB := memStore.ReadDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "b.txt"})
+	if errnoB != 0 || string(snapB.Bytes) != "file-2" {
+		t.Fatalf("expected b.txt='file-2', got errno=%v bytes=%q", errnoB, string(snapB.Bytes))
+	}
+	// Verify missing outbox entry on a pending receipt fails closed (never infers delivery from absence).
+	ghostID := "ghost-missing-outbox"
+	testutil.FailErr(t, "save ghost pending receipt", reopened.Save(portablepython.SettlementDecision{
+		ExecutionID:    ghostID,
+		Kind:           portablepython.CommitKindMixed,
+		Decision:       portablepython.DatabaseOverlayPending,
+		OverlayPending: true,
+		OutboxRoot:     name,
+		OutboxID:       shell.OverlayOutboxPrefix + ghostID,
+	}))
+	if _, err := portablepython.RetryPendingOverlay(t.Context(), reopened, ghostID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget, s.databases.Validate); err == nil {
+		t.Fatal("expected fail-closed error when referenced outbox entry is missing")
+	}
+}

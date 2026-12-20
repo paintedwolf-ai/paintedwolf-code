@@ -8,26 +8,80 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
-	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // CommitKind classifies a settlement receipt's commit shape.
 type CommitKind string
 
 const (
-	CommitKindRootOnly     CommitKind = "root_only"
-	CommitKindFileOnly     CommitKind = "file_only"
-	CommitKindMixed        CommitKind = "mixed"
-	CommitKindPlanOnly     CommitKind = "plan_only"
-	CommitKindFindingsOnly CommitKind = "findings_only"
+	CommitKindRootOnly CommitKind = "root_only"
+	CommitKindFileOnly CommitKind = "file_only"
+	CommitKindMixed    CommitKind = "mixed"
 )
+
+// SettlementScope binds a durable settlement receipt to the exact project,
+// session, and authorized target roots of the originating invocation.
+type SettlementScope struct {
+	ProjectID string   `json:"project_id,omitempty"`
+	SessionID string   `json:"session_id,omitempty"`
+	Targets   []string `json:"targets,omitempty"`
+}
+
+// Normalized returns a copy of s with sorted, deduplicated targets.
+func (s SettlementScope) Normalized() SettlementScope {
+	out := SettlementScope{
+		ProjectID: strings.TrimSpace(s.ProjectID),
+		SessionID: strings.TrimSpace(s.SessionID),
+	}
+	if len(s.Targets) > 0 {
+		out.Targets = slices.Clone(s.Targets)
+		slices.Sort(out.Targets)
+		out.Targets = slices.Compact(out.Targets)
+	}
+	return out
+}
+
+// VerifyReplay ensures caller is authorized to replay a receipt recorded under s.
+func (s SettlementScope) VerifyReplay(caller SettlementScope) error {
+	rec := s.Normalized()
+	cur := caller.Normalized()
+	if rec.ProjectID != cur.ProjectID {
+		return fmt.Errorf("settlement scope project mismatch: receipt=%q caller=%q", rec.ProjectID, cur.ProjectID)
+	}
+	if rec.SessionID != cur.SessionID {
+		return fmt.Errorf("settlement scope session mismatch: receipt=%q caller=%q", rec.SessionID, cur.SessionID)
+	}
+	if len(rec.Targets) > 0 {
+		allowed := make(map[string]bool, len(cur.Targets))
+		for _, t := range cur.Targets {
+			allowed[t] = true
+		}
+		for _, t := range rec.Targets {
+			if !allowed[t] {
+				return fmt.Errorf("settlement scope target %q is not authorized for replay", t)
+			}
+		}
+	}
+	return nil
+}
+
+// PlannedRoot records a preflighted root in the durable intent written before
+// any destination database is mutated, enabling exact reconciliation on crash.
+type PlannedRoot struct {
+	Root            string   `json:"root"`
+	OperationID     string   `json:"operation_id"`
+	PriorGeneration int64    `json:"prior_generation"`
+	Objects         []string `json:"objects,omitempty"`
+	Destructive     bool     `json:"destructive,omitempty"`
+	Digest          string   `json:"digest,omitempty"`
+}
 
 // OverlayOutboxPayload is the durable JSON body stored in main.howl_outbox
 // (for mixed commits) or on SettlementDecision (for file-only commits).
@@ -41,46 +95,64 @@ type OverlayOutboxPayload struct {
 // SettlementDecision is the durable receipt of one invocation's settlement
 // outcome so retries and restarts read the decision instead of replaying.
 type SettlementDecision struct {
-	ExecutionID      string                               `json:"execution_id"`
-	Kind             CommitKind                           `json:"kind"`
-	Decision         DatabaseOutcome                      `json:"decision"`
-	Code             string                               `json:"code,omitempty"`
-	Reason           string                               `json:"reason,omitempty"`
-	Objects          []string                             `json:"objects,omitempty"`
-	RootOutcomes     []DatabaseRootOutcome                `json:"root_outcomes,omitempty"`
-	OverlayPending   bool                                 `json:"overlay_pending,omitempty"`
-	OutboxRoot       string                               `json:"outbox_root,omitempty"`
-	OutboxID         string                               `json:"outbox_id,omitempty"`
-	OverlayMutations []pythondocuments.StagedFileMutation `json:"overlay_mutations,omitempty"`
-	RestoreAvailable bool                                 `json:"restore_available,omitempty"`
-	FileReport       *pythonruntime.SettlementReport      `json:"file_report,omitempty"`
-	CommittedSteps   []string                             `json:"committed_steps,omitempty"`
+	ExecutionID         string                                      `json:"execution_id"`
+	Scope               SettlementScope                             `json:"scope,omitempty"`
+	Kind                CommitKind                                  `json:"kind"`
+	Decision            DatabaseOutcome                             `json:"decision"`
+	Code                string                                      `json:"code,omitempty"`
+	Reason              string                                      `json:"reason,omitempty"`
+	Objects             []string                                    `json:"objects,omitempty"`
+	DiscardedStatements int                                         `json:"discarded_statements,omitempty"`
+	PlannedRoots        []PlannedRoot                               `json:"planned_roots,omitempty"`
+	RootOutcomes        []DatabaseRootOutcome                       `json:"root_outcomes,omitempty"`
+	OverlayPending      bool                                        `json:"overlay_pending,omitempty"`
+	OutboxRoot          string                                      `json:"outbox_root,omitempty"`
+	OutboxID            string                                      `json:"outbox_id,omitempty"`
+	OverlayMutations    []pythondocuments.StagedFileMutation        `json:"overlay_mutations,omitempty"`
+	AppliedMutations    map[string]pythondocuments.DocumentRevision `json:"applied_mutations,omitempty"`
+	RestoreAvailable    bool                                        `json:"restore_available,omitempty"`
+	FileReport          *pythonruntime.SettlementReport             `json:"file_report,omitempty"`
+	CommittedSteps      []string                                    `json:"committed_steps,omitempty"`
 }
 
 // ToDatabaseSettlement projects a durable SettlementDecision onto the
 // ToolResponse's DatabaseSettlement surface.
 func (d SettlementDecision) ToDatabaseSettlement() *DatabaseSettlement {
 	return &DatabaseSettlement{
-		Outcome:          d.Decision,
-		ExecutionID:      d.ExecutionID,
-		Roots:            len(d.RootOutcomes),
-		RootOutcomes:     append([]DatabaseRootOutcome(nil), d.RootOutcomes...),
-		OverlayPending:   d.OverlayPending,
-		RestoreAvailable: d.RestoreAvailable,
-		Code:             d.Code,
-		Reason:           d.Reason,
-		Objects:          append([]string(nil), d.Objects...),
-		CommittedSteps:   append([]string(nil), d.CommittedSteps...),
+		Outcome:             d.Decision,
+		ExecutionID:         d.ExecutionID,
+		Roots:               len(d.RootOutcomes),
+		DiscardedStatements: d.DiscardedStatements,
+		RootOutcomes:        append([]DatabaseRootOutcome(nil), d.RootOutcomes...),
+		OverlayPending:      d.OverlayPending,
+		RestoreAvailable:    d.RestoreAvailable,
+		Code:                d.Code,
+		Reason:              d.Reason,
+		Objects:             append([]string(nil), d.Objects...),
+		CommittedSteps:      append([]string(nil), d.CommittedSteps...),
 	}
 }
 
+// SettlementOptions configures durable settlement receipts and test step hooks
+// for one ToolRequest.
+type SettlementOptions struct {
+	ProjectID string
+	Store     *SettlementReceiptStore
+	StepHook  func(ctx context.Context, step string) error
+}
+
+type inflightSlot struct {
+	ch   chan struct{}
+	refs int
+}
+
 // SettlementReceiptStore persists durable SettlementDecisions atomically via
-// fseffect so retries and restarts observe the committed outcome without
-// re-executing the invocation.
+// fseffect and serializes concurrent executions sharing an ExecutionID.
 type SettlementReceiptStore struct {
-	mu    sync.Mutex
-	dir   string
-	inMem map[string]SettlementDecision
+	mu       sync.Mutex
+	dir      string
+	inMem    map[string]SettlementDecision
+	inflight map[string]*inflightSlot
 }
 
 // NewSettlementReceiptStore opens or creates a disk-backed receipt store at
@@ -93,9 +165,46 @@ func NewSettlementReceiptStore(dir string) (*SettlementReceiptStore, error) {
 		}
 	}
 	return &SettlementReceiptStore{
-		dir:   dir,
-		inMem: make(map[string]SettlementDecision),
+		dir:      dir,
+		inMem:    make(map[string]SettlementDecision),
+		inflight: make(map[string]*inflightSlot),
 	}, nil
+}
+
+// Acquire serializes concurrent invocations with the same executionID.
+func (s *SettlementReceiptStore) Acquire(ctx context.Context, executionID string) (func(), error) {
+	if s == nil || executionID == "" {
+		return func() {}, nil
+	}
+	s.mu.Lock()
+	slot, ok := s.inflight[executionID]
+	if !ok {
+		slot = &inflightSlot{ch: make(chan struct{}, 1)}
+		s.inflight[executionID] = slot
+	}
+	slot.refs++
+	s.mu.Unlock()
+
+	select {
+	case slot.ch <- struct{}{}:
+		return func() {
+			<-slot.ch
+			s.mu.Lock()
+			slot.refs--
+			if slot.refs == 0 {
+				delete(s.inflight, executionID)
+			}
+			s.mu.Unlock()
+		}, nil
+	case <-ctx.Done():
+		s.mu.Lock()
+		slot.refs--
+		if slot.refs == 0 {
+			delete(s.inflight, executionID)
+		}
+		s.mu.Unlock()
+		return nil, ctx.Err()
+	}
 }
 
 func (s *SettlementReceiptStore) pathFor(executionID string) (string, error) {
@@ -108,8 +217,9 @@ func (s *SettlementReceiptStore) pathFor(executionID string) (string, error) {
 // Save atomically persists a SettlementDecision.
 func (s *SettlementReceiptStore) Save(decision SettlementDecision) error {
 	if s == nil {
-		return nil
+		return errors.New("settlement receipt store is nil")
 	}
+	decision.Scope = decision.Scope.Normalized()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.dir == "" {
@@ -133,7 +243,8 @@ func (s *SettlementReceiptStore) Save(decision SettlementDecision) error {
 	return err
 }
 
-// Load reads a persisted SettlementDecision for executionID.
+// Load reads a persisted SettlementDecision for executionID. Missing returns
+// (nil, false, nil); unreadable or corrupt data returns a non-nil error.
 func (s *SettlementReceiptStore) Load(executionID string) (*SettlementDecision, bool, error) {
 	if s == nil || executionID == "" {
 		return nil, false, nil
@@ -156,115 +267,14 @@ func (s *SettlementReceiptStore) Load(executionID string) (*SettlementDecision, 
 		return nil, false, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, false, fmt.Errorf("read settlement receipt: %w", err)
 	}
 	var d SettlementDecision
 	if err := json.Unmarshal(raw, &d); err != nil {
-		return nil, false, err
+		return nil, false, fmt.Errorf("decode settlement receipt: %w", err)
+	}
+	if d.ExecutionID == "" || d.ExecutionID != executionID {
+		return nil, false, fmt.Errorf("corrupt settlement receipt: execution id mismatch (%q != %q)", d.ExecutionID, executionID)
 	}
 	return &d, true, nil
-}
-
-// RetryPendingOverlay drains a pending file-overlay outbox entry (either from
-// main.howl_outbox for a mixed commit, or from the durable receipt for a
-// file-only commit), updating the durable receipt atomically.
-func RetryPendingOverlay(
-	ctx context.Context,
-	receipts *SettlementReceiptStore,
-	executionID string,
-	store pythondocuments.DocumentStore,
-	dbBroker shell.Broker,
-	dbOperand string,
-	budget relation.Budget,
-) (*SettlementDecision, error) {
-	dec, ok, err := receipts.Load(executionID)
-	if err != nil || !ok {
-		return nil, err
-	}
-	if !dec.OverlayPending {
-		return dec, nil
-	}
-	var mutations []pythondocuments.StagedFileMutation
-	outboxID := dec.OutboxID
-	if outboxID != "" && dbBroker != nil && dbOperand != "" {
-		entries, readErr := shell.ReadOverlayOutbox(ctx, shell.Invocation{
-			Args:        []string{dbOperand},
-			Broker:      dbBroker,
-			Budget:      budget,
-			OperationID: executionID + ":outbox-read",
-		})
-		if readErr != nil {
-			return dec, readErr
-		}
-		for _, e := range entries {
-			if e.ID == outboxID {
-				var payload OverlayOutboxPayload
-				if err := json.Unmarshal(e.Payload, &payload); err != nil {
-					return dec, err
-				}
-				mutations = payload.Mutations
-				break
-			}
-		}
-	} else {
-		mutations = dec.OverlayMutations
-	}
-
-	report, pubErr := pythondocuments.PublishMutations(ctx, store, mutations)
-	dec.FileReport = report
-	if pubErr == nil {
-		if outboxID != "" && dbBroker != nil && dbOperand != "" {
-			_ = shell.DeleteOverlayOutbox(ctx, shell.Invocation{
-				Args:        []string{dbOperand},
-				Broker:      dbBroker,
-				Budget:      budget,
-				OperationID: executionID + ":outbox-del",
-			}, outboxID)
-		}
-		dec.Decision = DatabasePublished
-		dec.OverlayPending = false
-		dec.OverlayMutations = nil
-		dec.CommittedSteps = appendUniqueStep(dec.CommittedSteps, "overlay_publish")
-		return dec, receipts.Save(*dec)
-	}
-
-	var conflictErr *pythondocuments.RevisionConflictError
-	if errors.As(pubErr, &conflictErr) {
-		if outboxID != "" && dbBroker != nil && dbOperand != "" {
-			_ = shell.DeleteOverlayOutbox(ctx, shell.Invocation{
-				Args:        []string{dbOperand},
-				Broker:      dbBroker,
-				Budget:      budget,
-				OperationID: executionID + ":outbox-del",
-			}, outboxID)
-		}
-		dec.Decision = DatabasePartialSettlement
-		dec.OverlayPending = false
-		dec.OverlayMutations = nil
-		dec.Reason = "file_conflict"
-		if len(dec.RootOutcomes) > 0 {
-			dec.RestoreAvailable = true
-			for i := range dec.RootOutcomes {
-				if dec.RootOutcomes[i].Outcome == DatabasePublished {
-					dec.RootOutcomes[i].RestoreAvailable = true
-					dec.RootOutcomes[i].RestoreGeneration = dec.RootOutcomes[i].Generation
-				}
-			}
-		}
-		return dec, errors.Join(pubErr, receipts.Save(*dec))
-	}
-
-	// Transient failure: keep outbox entry and OverlayPending=true for retry.
-	dec.Decision = DatabaseOverlayPending
-	dec.OverlayPending = true
-	return dec, errors.Join(pubErr, receipts.Save(*dec))
-}
-
-func appendUniqueStep(steps []string, step string) []string {
-	for _, s := range steps {
-		if s == step {
-			return steps
-		}
-	}
-	return append(steps, step)
 }

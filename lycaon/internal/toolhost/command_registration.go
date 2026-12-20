@@ -339,8 +339,10 @@ func buildPortablePythonRequest(
 	return portablepython.ToolRequest{
 		Databases:          pythonDatabases(ctx, boundary, tc, roots, initiatingTool, !readOnly && runnerEffects.AllowMutation),
 		WorkspaceHelp:      renderWorkspaceHelp,
+		Settlement:         portablepython.SettlementOptions{ProjectID: tc.Identity.ProjectID},
 		ManagedRequestHelp: authority.ResolvesSecrets,
 		HTTP:               http,
+		ExecutionID:        strings.TrimSpace(tc.Identity.ToolCallID),
 		CallID:             tc.Identity.ToolCallID,
 		SessionID:          tc.Identity.SessionID,
 		Actor:              tc.Identity.Agent,

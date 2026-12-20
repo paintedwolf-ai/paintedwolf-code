@@ -24,6 +24,7 @@ type Databases struct {
 	OperationID     string
 	AdmitWrite      func(ctx context.Context, rootName string, w shell.Write) error
 	SettlementStore *SettlementReceiptStore
+	SettlementScope SettlementScope
 	StepHook        func(ctx context.Context, step string) error
 }
 
@@ -32,6 +33,8 @@ type Databases struct {
 type DatabaseOutcome string
 
 const (
+	// DatabaseCommitting: durable intent recorded before side effects; reconciled on crash recovery.
+	DatabaseCommitting DatabaseOutcome = "committing"
 	// DatabasePublished: staged changes committed cleanly (and any file overlay published).
 	DatabasePublished DatabaseOutcome = "published"
 	// DatabaseRefused: preflight, approval, or conflict refused settlement; nothing published.
@@ -67,16 +70,17 @@ type DatabaseRootOutcome struct {
 
 // DatabaseSettlement reports the typed outcome of an invocation's settlement.
 type DatabaseSettlement struct {
-	Outcome          DatabaseOutcome       `json:"outcome"`
-	ExecutionID      string                `json:"execution_id,omitempty"`
-	Roots            int                   `json:"roots"`
-	RootOutcomes     []DatabaseRootOutcome `json:"root_outcomes,omitempty"`
-	OverlayPending   bool                  `json:"overlay_pending,omitempty"`
-	RestoreAvailable bool                  `json:"restore_available,omitempty"`
-	Code             string                `json:"code,omitempty"`
-	Reason           string                `json:"reason,omitempty"`
-	Objects          []string              `json:"objects,omitempty"`
-	CommittedSteps   []string              `json:"committed_steps,omitempty"`
+	Outcome             DatabaseOutcome       `json:"outcome"`
+	ExecutionID         string                `json:"execution_id,omitempty"`
+	Roots               int                   `json:"roots"`
+	DiscardedStatements int                   `json:"discarded_statements,omitempty"`
+	RootOutcomes        []DatabaseRootOutcome `json:"root_outcomes,omitempty"`
+	OverlayPending      bool                  `json:"overlay_pending,omitempty"`
+	RestoreAvailable    bool                  `json:"restore_available,omitempty"`
+	Code                string                `json:"code,omitempty"`
+	Reason              string                `json:"reason,omitempty"`
+	Objects             []string              `json:"objects,omitempty"`
+	CommittedSteps      []string              `json:"committed_steps,omitempty"`
 }
 
 // ErrDatabaseUnpublished keeps a clean program with staged database changes

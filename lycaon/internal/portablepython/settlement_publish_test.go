@@ -160,7 +160,7 @@ with open("/workspace/out.txt", "w") as f:
 		// Simulate restart: reopen receipt store from disk and drain outbox!
 		reopenedReceipts, err := portablepython.NewSettlementReceiptStore(receiptDir)
 		testutil.FailErr(t, "reopen receipt store", err)
-		updated, err := portablepython.RetryPendingOverlay(t.Context(), reopenedReceipts, execID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget)
+		updated, err := portablepython.RetryPendingOverlay(t.Context(), reopenedReceipts, execID, memStore, s.databases.Broker, s.databases.Roots[name], s.databases.Budget, s.databases.Validate)
 		testutil.FailErr(t, "retry pending overlay", err)
 		if updated.Decision != portablepython.DatabasePublished || updated.OverlayPending {
 			t.Fatalf("expected published after recovery, got %+v", updated)
@@ -350,59 +350,86 @@ with open("/workspace/only.txt", "w") as f:
 	}
 }
 
-// TestMultiRootPartialFailureClassifiesPerRootWithRestore verifies that when
-// root A commits and root B fails at settlement (e.g. approval denied or
-// conflict), root A's commit is reported with restore offered and root B's
-// failure is classified separately, while file overlay is discarded.
-func TestMultiRootPartialFailureClassifiesPerRootWithRestore(t *testing.T) {
-	private, dir := t.TempDir(), t.TempDir()
-	reg := &stagedRegistry{inv: workspace.Inventory{
-		Scope: workspace.Scope{Project: "project", Session: "multi", Actor: "coordinator"},
-		Roots: []workspace.Root{
-			{ID: "root-A", Label: "alpha", Authority: "v1", Visible: true},
-			{ID: "root-B", Label: "beta", Authority: "v1", Visible: true},
-		},
-	}}
-	d := workspace.NewDirectory(private, nil)
-	t.Cleanup(func() { testutil.FailErr(t, "close directory", d.Close()) })
-	frame, err := d.Capture(t.Context(), reg, reg.inv.Scope)
-	testutil.FailErr(t, "capture", err)
-	b, err := frame.StoredBroker(dir, true, func(context.Context, string, string) (relation.Source, io.Closer, error) {
-		return &guestAuthority{}, closeFunc(func() error { return nil }), nil
-	})
-	testutil.FailErr(t, "broker", err)
-	budget := &guestAuthority{}
-	entries := frame.Entries()
-	if len(entries) != 2 {
-		t.Fatalf("expected 2 entries, got %d", len(entries))
-	}
-	rootsMap := map[string]string{}
-	writableMap := map[string]bool{}
-	var order, keys []string
-	for _, e := range entries {
-		op := filepath.Join(dir, e.Name)
-		rootsMap[e.Name] = op
-		writableMap[e.Name] = true
-		order = append(order, e.Name)
-		keys = append(keys, e.Key)
-		r, err := shell.Run(t.Context(), shell.Invocation{
-			Args:   []string{op, "CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT); INSERT INTO t VALUES(1,'seed')"},
-			Broker: b, Budget: budget, OperationID: "seed-" + e.Name,
-			AdmitWrite: func(context.Context, shell.Write) error { return nil },
+// TestMultiRootWholeCallPreflightAndCommitTimeFailure verifies two distinct
+// multi-root boundaries:
+//  1. A knowable preflight/approval denial on either root (exercised in BOTH
+//     root orders [A, B] and [B, A]) refuses the entire call before any root
+//     is imported, leaving ALL destination generations and files unchanged.
+//  2. A genuine commit-time failure on root B AFTER whole-call preflight
+//     succeeded (concurrent generation bump on B before B commits) preserves
+//     root A's commit with restore offered and classifies B separately.
+func TestMultiRootWholeCallPreflightAndCommitTimeFailure(t *testing.T) {
+	setupMulti := func(t *testing.T, reverseOrder bool) (string, *workspace.Frame, shell.Broker, relation.Budget, []string, map[string]string, map[string]bool, []string, map[string]string) {
+		t.Helper()
+		private, dir := t.TempDir(), t.TempDir()
+		reg := &stagedRegistry{inv: workspace.Inventory{
+			Scope: workspace.Scope{Project: "project", Session: "multi", Actor: "coordinator"},
+			Roots: []workspace.Root{
+				{ID: "root-A", Label: "alpha", Authority: "v1", Visible: true},
+				{ID: "root-B", Label: "beta", Authority: "v1", Visible: true},
+			},
+		}}
+		d := workspace.NewDirectory(private, nil)
+		t.Cleanup(func() { testutil.FailErr(t, "close directory", d.Close()) })
+		frame, err := d.Capture(t.Context(), reg, reg.inv.Scope)
+		testutil.FailErr(t, "capture", err)
+		b, err := frame.StoredBroker(dir, true, func(context.Context, string, string) (relation.Source, io.Closer, error) {
+			return &guestAuthority{}, closeFunc(func() error { return nil }), nil
 		})
-		if err != nil || r.Status != 0 {
-			t.Fatalf("seed %s: %+v %v", e.Name, r, err)
+		testutil.FailErr(t, "broker", err)
+		budget := &guestAuthority{}
+		entries := frame.Entries()
+		if len(entries) != 2 {
+			t.Fatalf("expected 2 entries, got %d", len(entries))
 		}
+		if reverseOrder {
+			entries[0], entries[1] = entries[1], entries[0]
+		}
+		rootsMap := map[string]string{}
+		writableMap := map[string]bool{}
+		committedPaths := map[string]string{}
+		var order, keys []string
+		for _, e := range entries {
+			op := filepath.Join(dir, e.Name)
+			rootsMap[e.Name] = op
+			writableMap[e.Name] = true
+			order = append(order, e.Name)
+			keys = append(keys, e.Key)
+			r, err := shell.Run(t.Context(), shell.Invocation{
+				Args:   []string{op, "CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT); INSERT INTO t VALUES(1,'seed')"},
+				Broker: b, Budget: budget, OperationID: "seed-" + e.Name,
+				AdmitWrite: func(context.Context, shell.Write) error { return nil },
+			})
+			if err != nil || r.Status != 0 {
+				t.Fatalf("seed %s: %+v %v", e.Name, r, err)
+			}
+			committedPaths[e.Name] = filepath.Join(private, "roots", e.Key, "database.sqlite")
+		}
+		return private, frame, b, budget, order, rootsMap, writableMap, keys, committedPaths
 	}
-	receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
-	testutil.FailErr(t, "receipt store", err)
-	memStore := pythondocuments.NewMemoryDocumentStore()
-	svc := newRealPortablePythonService(t)
 
-	firstName, secondName := order[0], order[1]
-	resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
-		ExecutionID: "multi-root-partial",
-		RawArgs: map[string]any{"code": `
+	// 1. Knowable approval denial on the second root in BOTH root orders leaves
+	// ALL generations and files unchanged.
+	for _, tc := range []struct {
+		name    string
+		reverse bool
+	}{
+		{name: "order_AB_deny_second", reverse: false},
+		{name: "order_BA_deny_second", reverse: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			private, frame, b, budget, order, rootsMap, writableMap, keys, committedPaths := setupMulti(t, tc.reverse)
+			firstName, secondName := order[0], order[1]
+			beforeGen0 := queryInt64(t, committedPaths[firstName], "SELECT generation FROM howl_owner WHERE id=1")
+			beforeGen1 := queryInt64(t, committedPaths[secondName], "SELECT generation FROM howl_owner WHERE id=1")
+			receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
+			testutil.FailErr(t, "receipt store", err)
+			memStore := pythondocuments.NewMemoryDocumentStore()
+			svc := newRealPortablePythonService(t)
+
+			resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
+				ExecutionID: "multi-preflight-deny-" + tc.name,
+				RawArgs: map[string]any{"code": `
 import os, sqlite3
 for name in ("` + firstName + `", "` + secondName + `"):
     db = sqlite3.connect(os.environ['db'] + '/' + name)
@@ -412,53 +439,130 @@ for name in ("` + firstName + `", "` + secondName + `"):
 with open("/workspace/m.txt", "w") as f:
     f.write("must-not-publish")
 `},
-		CallID:     "multi-root-partial",
-		Actor:      "coordinator",
-		View:       "primary",
-		Surface:    "agent",
-		Store:      memStore,
-		RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
-		Settlement: portablepython.SettlementOptions{Store: receipts},
-		Databases: func(context.Context, string) (portablepython.Databases, error) {
-			return portablepython.Databases{
-				Namespace:       frame.Namespace(),
-				Order:           order,
-				Roots:           rootsMap,
-				Writable:        writableMap,
-				Broker:          b,
-				Budget:          budget,
-				Validate:        func(ctx context.Context) error { return frame.Guard(ctx, keys, func() error { return nil }) },
-				SettlementStore: receipts,
-				AdmitWrite: func(_ context.Context, rootName string, _ shell.Write) error {
-					if rootName == secondName {
-						return errors.New("denied second root")
-					}
-					return nil
+				CallID:     "multi-preflight-deny-" + tc.name,
+				Actor:      "coordinator",
+				View:       "primary",
+				Surface:    "agent",
+				Store:      memStore,
+				RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+				Settlement: portablepython.SettlementOptions{Store: receipts},
+				Databases: func(context.Context, string) (portablepython.Databases, error) {
+					return portablepython.Databases{
+						Namespace:       frame.Namespace(),
+						Order:           order,
+						Roots:           rootsMap,
+						Writable:        writableMap,
+						Broker:          b,
+						Budget:          budget,
+						Validate:        func(ctx context.Context) error { return frame.Guard(ctx, keys, func() error { return nil }) },
+						SettlementStore: receipts,
+						AdmitWrite: func(_ context.Context, rootName string, _ shell.Write) error {
+							if rootName == secondName {
+								return errors.New("denied second root")
+							}
+							return nil
+						},
+					}, nil
 				},
-			}, nil
-		},
+			})
+			testutil.FailErr(t, "execute", err)
+			if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseRefused {
+				t.Fatalf("expected whole-call refused when second root denied at preflight, got %+v", resp.Databases)
+			}
+			// Neither root generation changed!
+			if got := queryInt64(t, committedPaths[firstName], "SELECT generation FROM howl_owner WHERE id=1"); got != beforeGen0 {
+				t.Fatalf("first root %s generation bumped despite second root denial: got %d want %d", firstName, got, beforeGen0)
+			}
+			if got := queryInt64(t, committedPaths[secondName], "SELECT generation FROM howl_owner WHERE id=1"); got != beforeGen1 {
+				t.Fatalf("second root %s generation bumped despite denial: got %d want %d", secondName, got, beforeGen1)
+			}
+			// File overlay was NOT published.
+			if _, errno := memStore.StatDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "m.txt"}); errno != pythonruntime.ErrnoENOENT {
+				t.Fatalf("file published despite second root denial: errno=%v", errno)
+			}
+			if left, err := os.ReadDir(filepath.Join(private, "staged")); err != nil || len(left) != 0 {
+				t.Fatalf("staged images left behind: %v %v", left, err)
+			}
+		})
+	}
+
+	// 2. Genuine commit-time conflict on second root AFTER whole-call preflight
+	// succeeded preserves first root with restore offered and classifies second separately.
+	t.Run("commit_time_conflict_on_second_root", func(t *testing.T) {
+		private, frame, b, budget, order, rootsMap, writableMap, keys, committedPaths := setupMulti(t, false)
+		firstName, secondName := order[0], order[1]
+		beforeGen0 := queryInt64(t, committedPaths[firstName], "SELECT generation FROM howl_owner WHERE id=1")
+		receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
+		testutil.FailErr(t, "receipt store", err)
+		memStore := pythondocuments.NewMemoryDocumentStore()
+		svc := newRealPortablePythonService(t)
+
+		resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
+			ExecutionID: "multi-commit-conflict",
+			RawArgs: map[string]any{"code": `
+import os, sqlite3
+for name in ("` + firstName + `", "` + secondName + `"):
+    db = sqlite3.connect(os.environ['db'] + '/' + name)
+    db.execute("DELETE FROM t WHERE id=1")
+    db.commit()
+    db.close()
+with open("/workspace/m.txt", "w") as f:
+    f.write("must-not-publish")
+`},
+			CallID:     "multi-commit-conflict",
+			Actor:      "coordinator",
+			View:       "primary",
+			Surface:    "agent",
+			Store:      memStore,
+			RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+			Settlement: portablepython.SettlementOptions{Store: receipts},
+			Databases: func(context.Context, string) (portablepython.Databases, error) {
+				return portablepython.Databases{
+					Namespace:       frame.Namespace(),
+					Order:           order,
+					Roots:           rootsMap,
+					Writable:        writableMap,
+					Broker:          b,
+					Budget:          budget,
+					Validate:        func(ctx context.Context) error { return frame.Guard(ctx, keys, func() error { return nil }) },
+					SettlementStore: receipts,
+					AdmitWrite:      func(context.Context, string, shell.Write) error { return nil },
+					StepHook: func(ctx context.Context, step string) error {
+						if step == "after_db_save:"+firstName {
+							// Concurrent external write bumps second root AFTER preflight and AFTER first root commits.
+							r, rErr := shell.Run(ctx, shell.Invocation{
+								Args:        []string{rootsMap[secondName], "INSERT INTO t VALUES(99,'concurrent')"},
+								Broker:      b,
+								Budget:      budget,
+								OperationID: "concurrent-second-root",
+								AdmitWrite:  func(context.Context, shell.Write) error { return nil },
+							})
+							if rErr != nil || r.Status != 0 {
+								return fmt.Errorf("concurrent write failed: %+v %v", r, rErr)
+							}
+						}
+						return nil
+					},
+				}, nil
+			},
+		})
+		testutil.FailErr(t, "execute", err)
+		if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement || !resp.Databases.RestoreAvailable {
+			t.Fatalf("expected partial_settlement with restore, got %+v", resp.Databases)
+		}
+		if len(resp.Databases.RootOutcomes) != 2 || resp.Databases.RootOutcomes[0].Outcome != portablepython.DatabasePublished || !resp.Databases.RootOutcomes[0].RestoreAvailable || resp.Databases.RootOutcomes[1].Outcome != portablepython.DatabaseRefused {
+			t.Fatalf("unexpected per-root outcomes: %+v", resp.Databases.RootOutcomes)
+		}
+		if got := queryInt64(t, committedPaths[firstName], "SELECT generation FROM howl_owner WHERE id=1"); got != beforeGen0+1 {
+			t.Fatalf("first root did not commit: gen=%d want %d", got, beforeGen0+1)
+		}
+		if _, errno := memStore.StatDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "m.txt"}); errno != pythonruntime.ErrnoENOENT {
+			t.Fatalf("file published despite second root commit failure: errno=%v", errno)
+		}
+		if left, err := os.ReadDir(filepath.Join(private, "staged")); err != nil || len(left) != 0 {
+			t.Fatalf("staged images left behind: %v %v", left, err)
+		}
 	})
-	testutil.FailErr(t, "execute", err)
-	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement || !resp.Databases.RestoreAvailable {
-		t.Fatalf("expected partial_settlement with restore, got %+v", resp.Databases)
-	}
-	if len(resp.Databases.RootOutcomes) != 2 {
-		t.Fatalf("expected 2 root outcomes, got %+v", resp.Databases.RootOutcomes)
-	}
-	if resp.Databases.RootOutcomes[0].Outcome != portablepython.DatabasePublished || !resp.Databases.RootOutcomes[0].RestoreAvailable {
-		t.Fatalf("expected root 0 published with restore, got %+v", resp.Databases.RootOutcomes[0])
-	}
-	if resp.Databases.RootOutcomes[1].Outcome != portablepython.DatabaseRefused {
-		t.Fatalf("expected root 1 refused, got %+v", resp.Databases.RootOutcomes[1])
-	}
-	// File overlay was NOT published.
-	if _, errno := memStore.StatDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "m.txt"}); errno != pythonruntime.ErrnoENOENT {
-		t.Fatalf("file published despite second root failure: errno=%v", errno)
-	}
-	// Clean staged dir.
-	if left, err := os.ReadDir(filepath.Join(private, "staged")); err != nil || len(left) != 0 {
-		t.Fatalf("staged images left behind: %v %v", left, err)
-	}
 }
 
 // TestUncleanSettlementDiscardsStagedAndReportsIt verifies that an unhandled
@@ -482,52 +586,6 @@ raise RuntimeError("boom")
 	}
 	if gotGen := queryInt64(t, s.committed, "SELECT generation FROM howl_owner WHERE id=1"); gotGen != beforeGen {
 		t.Fatalf("generation bumped on unclean exit: got %d want %d", gotGen, beforeGen)
-	}
-}
-
-// TestPlanCommitIndependentOfRootRefusal verifies SD32/R127 independence:
-// a plan/request commit recorded during an invocation stays applied when the
-// root change set is later refused at settlement, and a refused plan commit
-// leaves the root change set to publish on its own.
-func TestPlanCommitIndependentOfRootRefusal(t *testing.T) {
-	planApplied := 0
-	s := newStagedDatabase(t, true, "CREATE TABLE notes(k TEXT PRIMARY KEY, v TEXT)")
-	receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
-	testutil.FailErr(t, "receipt store", err)
-	s.databases.SettlementStore = receipts
-
-	// Case 1: plan commits independently; root change set is refused for nullable_key.
-	planApplied++ // simulates an SD32 plan commit during the program
-	resp := s.run(t, `
-db = sqlite3.connect(PATH)
-db.execute("INSERT INTO notes VALUES(NULL, 'a'), (NULL, 'b')")
-db.commit()
-db.close()
-`)
-	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseRefused || resp.Databases.Code != shell.CodeShapeUnsupported {
-		t.Fatalf("expected refused shape error, got %+v", resp.Databases)
-	}
-	if planApplied != 1 {
-		t.Fatalf("plan commit was rolled back by root refusal: planApplied=%d", planApplied)
-	}
-
-	// Case 2: a refused plan commit leaves a valid root change set to publish on its own.
-	s2 := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT)")
-	resp2 := s2.run(t, `
-db = sqlite3.connect(PATH)
-try:
-    db.execute("INSERT INTO rename_requests VALUES('bad','d','n')")
-except sqlite3.DatabaseError:
-    pass
-db.execute("INSERT INTO notes VALUES(1, 'ok')")
-db.commit()
-db.close()
-`)
-	if !resp2.CleanCompletion || resp2.Databases == nil || resp2.Databases.Outcome != portablepython.DatabasePublished {
-		t.Fatalf("expected root change set to publish independently of refused request: clean=%t db=%+v", resp2.CleanCompletion, resp2.Databases)
-	}
-	if got := queryInt64(t, s2.committed, "SELECT count(*) FROM notes"); got != 1 {
-		t.Fatalf("expected 1 published row, got %d", got)
 	}
 }
 
