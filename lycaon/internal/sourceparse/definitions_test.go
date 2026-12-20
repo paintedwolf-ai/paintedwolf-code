@@ -25,12 +25,12 @@ var sampleDefinitionSites = map[string]int{
 	"commonlisp": 1, // labels f
 	"cpp":        3, // namespace A, f, g
 	"dart":       1, // g
-	"dockerfile": 1, // stage base
+	"dockerfile": 3, // FROM alpine, stage base, FROM alpine
 	"elixir":     2, // defmodule A, def g
 	"go":         1, // g
 	"groovy":     2, // class A, f
 	"hack":       4, // namespace A, class B, f, g
-	"hcl":        1, // local a
+	"hcl":        3, // locals section, local a, output section
 	"html":       1, // input id a
 	"java":       2, // class A, g
 	"javascript": 1, // g
@@ -40,12 +40,12 @@ var sampleDefinitionSites = map[string]int{
 	"kotlin":     1, // g
 	"lua":        2, // f, g
 	"move":       3, // module A, f, g
-	"ocaml":      3, // module A, f, g
+	"ocaml":      4, // module A, f, module B, g
 	"perl":       3, // package A, f, g
 	"php":        2, // namespace A, g
 	"powershell": 1, // Foo
-	"promql":     0, // expression only
-	"proto":      1, // message A
+	"promql":     1, // metric
+	"proto":      2, // message A, field b
 	"python":     1, // g
 	"ql":         2, // f, g
 	"r":          2, // f, g
@@ -56,9 +56,9 @@ var sampleDefinitionSites = map[string]int{
 	"solidity":   4, // library A, f, contract B, g
 	"swift":      2, // f, g
 	"typescript": 1, // g
-	"vue":        1, // f
-	"xml":        1, // xmlns:b
-	"yaml":       1, // &base
+	"vue":        4, // template, button, script, f
+	"xml":        2, // tag a, xmlns:b
+	"yaml":       3, // field a, &base, field b
 }
 
 // TestDefinitionCountMatchesDeclaredSites verifies that every supported
@@ -99,12 +99,10 @@ func TestDefinitionCountMatchesDeclaredSites(t *testing.T) {
 	})
 }
 
-func checkDefinitionSites(t *testing.T, files workspace, wantNonModule int) {
+func checkDefinitionSites(t *testing.T, files workspace, wantDeclared int) {
 	t.Helper()
 	requireWellFormed(t, files)
 	r := files.inspect(t, graph.NewCacheWithBudget(nil), New())
-	modules := 0
-	nonModule := 0
 	type siteKey struct {
 		path string
 		name string
@@ -120,22 +118,15 @@ func checkDefinitionSites(t *testing.T, files workspace, wantNonModule int) {
 		line := row[5].(int64)
 		col := row[6].(int64)
 		rows = append(rows, fmt.Sprintf("%s(%s@%d:%d)", name, kind, line, col))
-		if kind == "module" {
-			modules++
-			continue
-		}
-		nonModule++
 		k := siteKey{path, name, line, col}
 		if seen[k] {
 			t.Errorf("duplicate definition row at %+v; all=%v", k, rows)
 		}
 		seen[k] = true
 	}
-	if modules != len(files) {
-		t.Errorf("got %d module rows, want %d; all=%v", modules, len(files), rows)
-	}
-	if nonModule != wantNonModule {
-		t.Errorf("got %d non-module definition rows, want %d; all=%v", nonModule, wantNonModule, rows)
+	wantTotal := len(files) + wantDeclared
+	if len(rows) != wantTotal {
+		t.Errorf("got %d definition rows, want %d (%d file root + %d declared); all=%v", len(rows), wantTotal, len(files), wantDeclared, rows)
 	}
 }
 
@@ -143,26 +134,26 @@ func checkDefinitionSites(t *testing.T, files workspace, wantNonModule int) {
 // object field functions are attributed to the field's function definition
 // rather than to the enclosing module.
 func TestJsonnetObjectFieldCallAttribution(t *testing.T) {
-	const src = "local f(x) = x;\n{\n  g(): f(1),\n  h: function(x) f(x),\n  u(): missing(1),\n}\n"
+	const src = "local f(x) = x;\n{\n  g(): f(1),\n  p(x): f(x),\n  h: function(x) f(x),\n  u(): missing(1),\n}\n"
 	files := workspace{"a.jsonnet": src}
 	requireWellFormed(t, files)
 	c := managed(t, files)
 
 	// Each field function must have exactly one definition row of kind function.
-	defs := c.query(t, "SELECT name,kind FROM definitions WHERE name IN ('f','g','h','u') ORDER BY name", 3)
-	const wantDefs = "f|function\ng|function\nh|function\nu|function\n"
+	defs := c.query(t, "SELECT name,kind FROM definitions WHERE name IN ('f','g','p','h','u') ORDER BY name", 3)
+	const wantDefs = "f|function\ng|function\nh|function\np|function\nu|function\n"
 	if defs != wantDefs {
 		t.Fatalf("definitions:\n%s\nwant:\n%s", defs, wantDefs)
 	}
 
-	// Resolved calls inside g() and h must have caller_id equal to that
+	// Resolved calls inside g(), p(x), and h must have caller_id equal to that
 	// field function's definition id, not the module's id.
 	resolved := c.query(t, `SELECT d.name,d.kind,c.caller_id=d.id,t.name
  FROM calls c
  JOIN definitions d ON d.id=c.caller_id
  JOIN definitions t ON t.id=c.callee_id
  ORDER BY c.line`, 3)
-	const wantResolved = "g|function|1|f\nh|function|1|f\n"
+	const wantResolved = "g|function|1|f\np|function|1|f\nh|function|1|f\n"
 	if resolved != wantResolved {
 		t.Fatalf("resolved calls:\n%s\nwant:\n%s", resolved, wantResolved)
 	}

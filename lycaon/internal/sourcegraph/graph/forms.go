@@ -211,10 +211,14 @@ func (d *document) formDefinition(i int, tag Declaration) (Declaration, bool) {
 			return Declaration{Name: d.unit.name(key), Kind: "function"}, true
 		}
 		if n.Kind == "field" {
-			for c := d.unit.first[i]; c != 0; c = d.unit.next[c] {
-				if d.unit.nodes[c].Kind == "params" || d.unit.nodes[c].Kind == "anonymous_function" {
-					tag.Kind = "function"
-					break
+			if d.unit.field(i, "function") >= 0 {
+				tag.Kind = "function"
+			} else {
+				for c := d.unit.first[i]; c != 0; c = d.unit.next[c] {
+					if d.unit.nodes[c].Kind == "anonymous_function" {
+						tag.Kind = "function"
+						break
+					}
 				}
 			}
 		}
