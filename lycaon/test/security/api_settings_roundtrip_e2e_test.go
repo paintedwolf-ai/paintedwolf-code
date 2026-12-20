@@ -2,6 +2,7 @@ package security
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -89,7 +91,9 @@ func TestSettingsRoundTripE2E(t *testing.T) {
 
 	testSettingsModelPolicy(t, base)
 	testSettingsApprovals(t, base)
-	testSettingsLimits(t, base)
+	testSettingsLimits(t, base, func() settings.SessionLimits {
+		return h.Sessions.Manager.Limits.Effective(t.Context(), &wire.Session{ID: "settings-roundtrip"})
+	})
 }
 
 func testSettingsModelPolicy(t *testing.T, base string) {
@@ -164,9 +168,15 @@ func testSettingsApprovals(t *testing.T, base string) {
 	}
 }
 
-func testSettingsLimits(t *testing.T, base string) {
+// testSettingsLimits checks the settings responses against dispatch, the limits a
+// session without a project or pinned model runs under.
+func testSettingsLimits(t *testing.T, base string, dispatch func() settings.SessionLimits) {
 	t.Helper()
 	limits := settingsGetJSON[wire.SettingsLimitsResponse](t, base, "/v1/settings/limits")
+	derived := dispatch()
+	if limits.MaxToolResultBytes != derived.MaxToolResultBytes || limits.MaxCoordinatorLoopCycles != derived.MaxCoordinatorLoopCycles {
+		t.Fatalf("GET limits = %+v, dispatch resolves %+v", limits, derived)
+	}
 	newLimit := wire.SettingsLimitsPatch{MaxIterations: new(limits.MaxIterations + 5)}
 	bodyL, err := json.Marshal(newLimit)
 	testutil.FailErr(t, "marshal limits", err)
@@ -186,15 +196,36 @@ func testSettingsLimits(t *testing.T, base string) {
 	if empty.MaxIterations != getLimits.MaxIterations {
 		t.Fatalf("empty patch changed limit: %+v", empty)
 	}
+	derivedCycles := derived.MaxCoordinatorLoopCycles
+	pinned := SettingsPatchJSON[wire.SettingsLimitsResponse](t, base, "/v1/settings/limits", `{"max_coordinator_loop_cycles":7}`, http.StatusOK)
+	if pinned.MaxCoordinatorLoopCycles != 7 || pinned.MaxIterations != getLimits.MaxIterations {
+		t.Fatalf("positive loop cycles did not apply or changed an unrelated limit: %+v", pinned)
+	}
+	if got := settingsGetJSON[wire.SettingsLimitsResponse](t, base, "/v1/settings/limits"); got.MaxCoordinatorLoopCycles != 7 {
+		t.Fatalf("GET after positive loop cycles = %+v", got)
+	}
+	if got := dispatch().MaxCoordinatorLoopCycles; got != 7 {
+		t.Fatalf("dispatch loop cycles after positive override = %d, want 7", got)
+	}
 	zero := SettingsPatchJSON[wire.SettingsLimitsResponse](t, base, "/v1/settings/limits", `{"max_coordinator_loop_cycles":0}`, http.StatusOK)
-	if zero.MaxCoordinatorLoopCycles != 0 || zero.MaxIterations != getLimits.MaxIterations {
-		t.Fatalf("explicit zero did not preserve unrelated limit: %+v", zero)
+	if zero.MaxCoordinatorLoopCycles != derivedCycles || zero.MaxIterations != getLimits.MaxIterations {
+		t.Fatalf("explicit zero did not restore derived cycles %d or changed an unrelated limit: %+v", derivedCycles, zero)
+	}
+	if got := settingsGetJSON[wire.SettingsLimitsResponse](t, base, "/v1/settings/limits"); got.MaxCoordinatorLoopCycles != zero.MaxCoordinatorLoopCycles || got.MaxIterations != zero.MaxIterations {
+		t.Fatalf("GET after explicit zero differs from PATCH: get=%+v patch=%+v", got, zero)
 	}
 	reset := SettingsPatchJSON[wire.SettingsLimitsResponse](t, base, "/v1/settings/limits", `{"max_iterations":null}`, http.StatusOK)
-	if reset.MaxIterations != limits.MaxIterations || reset.MaxCoordinatorLoopCycles != 0 {
-		t.Fatalf("null reset did not restore default and preserve explicit zero: %+v", reset)
+	if reset.MaxIterations != limits.MaxIterations || reset.MaxCoordinatorLoopCycles != derivedCycles {
+		t.Fatalf("null reset did not restore default and keep derived cycles: %+v", reset)
 	}
-
+	capped := SettingsPatchJSON[wire.SettingsLimitsResponse](t, base, "/v1/settings/limits",
+		fmt.Sprintf(`{"max_tool_result_bytes":%d}`, derived.MaxToolResultBytes+1), http.StatusOK)
+	if capped.MaxToolResultBytes != derived.MaxToolResultBytes {
+		t.Fatalf("override above the derived ceiling %d was exposed: %+v", derived.MaxToolResultBytes, capped)
+	}
+	if got := dispatch().MaxToolResultBytes; got != capped.MaxToolResultBytes {
+		t.Fatalf("dispatch tool result bytes after capped override = %d, response %d", got, capped.MaxToolResultBytes)
+	}
 }
 
 func findProvider(list []wire.ProviderMeta, id string) *wire.ProviderMeta {

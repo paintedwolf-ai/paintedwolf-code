@@ -28,13 +28,8 @@ type Rewind interface {
 	CommitRewind(ctx context.Context, id, sessionID, anchorMessageID string, response api.RewindSessionResponse) (int, error)
 	CommittedRewindOperationsForSweep(ctx context.Context) ([]store.RewindOperationSweepItem, error)
 	DeleteRewindOperation(ctx context.Context, id string, olderThan time.Time) error
-	DropCheckpoint(ctx context.Context, session, anchor string) error
-	DropRootCheckpoints(ctx context.Context, projectID, root string) error
 	GetRewindOperation(ctx context.Context, id string) (*store.RewindOperation, error)
 	PrepareRewind(ctx context.Context, op store.RewindOperation) error
-	PutCheckpoint(ctx context.Context, root, session, anchor, sealed, manifest string, objects []store.CheckpointObject) error
-	ReadCheckpoint(ctx context.Context, root, session, anchor string) (string, error)
-	ReadCheckpointForRewind(ctx context.Context, session, anchor string) (string, error)
 	RewindOperationsForRecovery(ctx context.Context) ([]store.RewindOperation, error)
 	RewindOperationsForRecoverySession(ctx context.Context, sessionID string) ([]store.RewindOperation, error)
 	SetRewindPhase(ctx context.Context, id string, status store.RewindStatus, detail string) error
@@ -44,13 +39,13 @@ type Rewind interface {
 type Capture struct {
 	dataDir      string
 	sessionStore Sessions
-	rewindStore  Rewind
+	references   checkpoint.References
 	workspace    *sessionscope.Service
 	Capture      checkpoint.Capture
 }
 
-func NewCapture(dataDir string, sessionStore Sessions, rewindStore Rewind, workspace *sessionscope.Service) *Capture {
-	return &Capture{dataDir: dataDir, sessionStore: sessionStore, rewindStore: rewindStore, workspace: workspace}
+func NewCapture(dataDir string, sessionStore Sessions, references checkpoint.References, workspace *sessionscope.Service) *Capture {
+	return &Capture{dataDir: dataDir, sessionStore: sessionStore, references: references, workspace: workspace}
 }
 
 // Runtime connects rewind settlement to the domains whose volatile state it invalidates.

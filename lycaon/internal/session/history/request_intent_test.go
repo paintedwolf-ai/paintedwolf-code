@@ -84,7 +84,7 @@ func TestRestoredRequestNamesOmittedHistory(t *testing.T) {
 	if len(restored.Messages) != 3 || restored.Messages[0].ID != opener.ID || restored.Messages[1].ID != historyCoverageNoticeID || restored.Messages[2].ID != latest.ID {
 		t.Fatalf("restored history = %+v", restored.Messages)
 	}
-	want, err := omissionNotice(t.Context(), nil, &api.Session{}, historyCoverageNoticeID, 3, 3)
+	want, err := omissionNoticeForRecall(t.Context(), false, historyCoverageNoticeID, 3, 3)
 	testutil.FailErr(t, "render missing interval", err)
 	if restored.Messages[1].Content != want.Content {
 		t.Fatal("omission did not identify missing history")
@@ -109,7 +109,7 @@ func TestFitRequestRewordedOmissionNoticeNarrowsRecipientWithoutEnglishParsing(t
 		ThroughOrd:        40,
 		SummaryThroughOrd: 20,
 		Reason:            "summarized",
-		Summary:           messageview.ContinuationSummary{Facts: []string{"inventory indexed"}},
+		Summary:           messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "inventory indexed", StartOrd: 1, EndOrd: 20}}},
 		Sources:           []messageview.ContinuationSource{{MessageID: canonical[2].ID, Tool: "read", Handles: []string{"read#2"}}},
 	}
 	summaryMsg := api.Message{

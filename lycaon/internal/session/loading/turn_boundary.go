@@ -17,11 +17,11 @@ type conversationCallReader interface {
 	LastConversationCall(ctx context.Context, sessionID string) (cost.ConversationCall, bool, error)
 }
 
-// turnBoundary reads whether the provider still holds the chat's standing
+// Boundary reads whether the provider still holds the chat's standing
 // prefix as a turn opens, from recorded facts only.
-func (m *Service) Boundary(ctx context.Context, sess *api.Session, recorded bool) turnload.Boundary {
+func (m *Service) Boundary(ctx context.Context, sess *api.Session, decidedBefore bool) turnload.Boundary {
 	facts := turnload.BoundaryFacts{
-		FirstTurn: !recorded,
+		FirstTurn: !decidedBefore,
 		Now:       time.Now().UTC(),
 	}
 	provider, model, policy, ok := m.nextRoutePolicy(ctx, sess)

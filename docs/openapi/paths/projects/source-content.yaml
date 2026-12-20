@@ -543,7 +543,9 @@ paths:
         nearest configuration file between the path's directory and the root.
         A nearer configuration the host cannot read, such as a JavaScript
         file, means that tool declares nothing for the path. The file itself
-        need not exist; unrecognized keys and values are ignored.
+        need not exist; unrecognized keys and values are ignored. When
+        `root_id` matches the project's outside root, returns 200 with empty
+        `sources`.
       parameters:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery

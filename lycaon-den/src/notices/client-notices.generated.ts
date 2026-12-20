@@ -245,7 +245,7 @@ export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>
   },
   standing_watch_paused: {
     title: "Standing watch paused",
-    message: "A standing watch was paused automatically after repeated run failures or because its target chat is no longer available.",
+    message: "A standing watch was paused automatically after repeated run failures or because its source or target chat is unavailable.",
     suggestedAction: "Open Activity to review the watch, update its target or settings if needed, and resume it.",
     scope: "project",
   },

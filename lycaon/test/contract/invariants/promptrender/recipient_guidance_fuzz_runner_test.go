@@ -1585,7 +1585,7 @@ func runCompactionTwoTurnFuzzCheck(
 				"level": "summary", "summary_through_ord": 8, "through_ord": 10,
 				"facts":     []string{"inspected main.go"},
 				"completed": []string{"read package"},
-				"pending":   []string{"verify"},
+				"reacquire": []string{"main.go (read#1)"},
 				"compacted_sources": []map[string]any{
 					{"tool": "command", "message_id": "m-2"},
 				},

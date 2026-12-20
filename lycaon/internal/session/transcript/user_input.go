@@ -27,13 +27,8 @@ func (m *Service) PromptAuthor(ctx context.Context, in promptinput.Input) (strin
 }
 
 func MessageID(in promptinput.Input) string {
-	if id := strings.TrimSpace(in.SubmissionID); id != "" {
+	if id := in.SubmissionMessageID(); id != "" {
 		return id
-	}
-	if len(in.SubmissionIDs) > 0 {
-		if id := strings.TrimSpace(in.SubmissionIDs[0]); id != "" {
-			return id
-		}
 	}
 	return uuid.NewString()
 }

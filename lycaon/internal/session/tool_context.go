@@ -1,11 +1,20 @@
 package session
 
 import (
+	"context"
+	"path"
+
 	"github.com/lycaon/lycaon/internal/agentpresence"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/navigationref"
 	"github.com/lycaon/lycaon/internal/session/instructions"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/tools"
 )
+
+type visibleChatLocationAnchorReader interface {
+	VisibleChatLocationAnchors(ctx context.Context, sessionID string) ([]sourceledger.ChatLocation, error)
+}
 
 // SetSourceLedger wires source recording and history.
 func (m *Host) SetSourceLedger(recorder sourceledger.Recorder, outsideReads sourceledger.ChatFileRecorder, history tools.SourceHistory, commands sourceledger.CommandWindowOpener, mutations tools.SourceGitMutations, checkpoints instructions.ReviewCheckpointer, observations *sourceledger.Inventory) {
@@ -15,6 +24,30 @@ func (m *Host) SetSourceLedger(recorder sourceledger.Recorder, outsideReads sour
 		m.Runner.Instructions.SetReviewCheckpointer(checkpoints)
 		m.SourceBriefs.SetSources(history, checkpoints)
 		m.ToolPolicy.SetSourceAuthorship(history.Authorship)
+		if reader, ok := outsideReads.(visibleChatLocationAnchorReader); ok && reader != nil {
+			m.Runner.Transcript.SetVisibleLocations(func(ctx context.Context, sessionID string) ([]navigationref.VisibleLocation, error) {
+				anchors, err := reader.VisibleChatLocationAnchors(ctx, sessionID)
+				if err != nil {
+					return nil, err
+				}
+				out := make([]navigationref.VisibleLocation, 0, len(anchors))
+				for _, anchor := range anchors {
+					var hideDirs []string
+					if anchor.Kind != sourceledger.ChatLocationFile && path.Base(path.Dir(anchor.Anchor)) == enginepaths.ScratchDirName {
+						hideDirs = []string{enginepaths.ProgramTempDirName}
+					}
+					out = append(out, navigationref.VisibleLocation{
+						LocationID: anchor.ID,
+						Anchor:     anchor.Anchor,
+						ExactFile:  anchor.Kind == sourceledger.ChatLocationFile,
+						HideDirs:   hideDirs,
+					})
+				}
+				return out, nil
+			})
+		} else {
+			m.Runner.Transcript.SetVisibleLocations(nil)
+		}
 	}
 }
 

@@ -10,7 +10,26 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 )
 
+// Only the current worker attempt may contribute cached proof.
+func (m kickMeta) forObservation(live CoordinatorKickRenderContext) kickMeta {
+	obs := live.ObservedWorker
+	if obs == nil {
+		return m
+	}
+	if obs.Attempt == 0 || obs.Attempt != m.workerAttempt || live.DecisionPending != (len(m.workerDecisionRequest) > 0) {
+		m.workerDigest = ""
+		m.completedAt = nil
+	}
+	m.workerDecisionRequest = nil
+	if live.DecisionPending {
+		worker, _ := live.CompletedResult["worker"].(string)
+		WithWorkerDecisionRequest(obs.Decision, worker)(&m)
+	}
+	return m
+}
+
 func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now time.Time) map[string]any {
+	meta = meta.forObservation(live)
 	data := map[string]any{}
 	if live.WorkflowID != "" {
 		data["workflow_id"] = live.WorkflowID
@@ -97,6 +116,15 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 	}
 	if live.DirectWorkReturns {
 		data["direct_work_returns"] = true
+	}
+	if live.CanResumeWait {
+		data["can_resume_wait"] = true
+	}
+	if live.SuppressGroupAction {
+		data["suppress_group_action"] = true
+	}
+	if live.splitPartsDelim != "" {
+		data["split_parts"] = live.splitPartsDelim
 	}
 	return data
 }

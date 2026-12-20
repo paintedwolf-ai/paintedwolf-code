@@ -102,6 +102,31 @@ func (s *ReadSession) hostAddressed(modelPath string) bool {
 	return ok
 }
 
+// Stat reports metadata for a path Resolve returned through the session's held root,
+// following only symlinks that remain inside the root.
+func (s *ReadSession) Stat(resolved Resolved) (fseffect.EntryStat, error) {
+	return s.stat(resolved, true)
+}
+
+// Lstat reports no-follow metadata for a path Resolve returned through the session's held root,
+// refusing symlinks in parent components that escape the root.
+func (s *ReadSession) Lstat(resolved Resolved) (fseffect.EntryStat, error) {
+	return s.stat(resolved, false)
+}
+
+func (s *ReadSession) stat(resolved Resolved, follow bool) (fseffect.EntryStat, error) {
+	loc := resolved.EffectLocation()
+	root, err := s.heldRoot(loc.Root)
+	if err != nil {
+		return fseffect.EntryStat{}, err
+	}
+	rel := loc.Rel
+	if rel == "" {
+		rel = "."
+	}
+	return root.Stat(rel, follow, nil)
+}
+
 // Open opens a path Resolve returned relative to its root's held descriptor,
 // exactly as fseffect.OpenRead would open it.
 func (s *ReadSession) Open(ctx context.Context, resolved Resolved) (*os.File, error) {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -254,7 +255,7 @@ func TestEnsureInventoryReopensAfterEpochAdvance(t *testing.T) {
 	if !state.Complete {
 		t.Fatalf("first inventory incomplete: %+v", state)
 	}
-	repochange.Advance(empty)
+	repochangetest.Touch(t, empty)
 	testutil.FailErr(t, "re-ensure", st.Inventory.EnsureInventory(ctx, req))
 	state, err = st.Inventory.InventoryState(ctx, "p1", "", 1)
 	testutil.FailErr(t, "state after re-ensure", err)

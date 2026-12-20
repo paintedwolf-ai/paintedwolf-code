@@ -56,7 +56,7 @@ func (m *Service) ResolveNavigation(ctx context.Context, sessionID string, req a
 		}
 		ref.ProjectID, ref.RootID, ref.Path, ref.EntryKind, ref.WorkerID = target.ProjectID, target.RootID, target.Path, target.EntryKind, target.WorkerID
 		ref.WorkspaceKey, ref.Incarnation, ref.CheckpointID = target.WorkspaceKey, target.Incarnation, target.CheckpointID
-		ref.FileID, ref.Status, ref.Candidates = target.FileID, api.NavigationResolved, nil
+		ref.FileID, ref.LocationID, ref.Status, ref.Candidates = target.FileID, target.LocationID, api.NavigationResolved, nil
 		refs = []api.NavigationReference{ref}
 	}
 	scopedRoots, err := m.Workspace.Roots(ctx, sess)
@@ -72,17 +72,25 @@ func (m *Service) ResolveNavigation(ctx context.Context, sessionID string, req a
 		refs = resolve(ctx, &scoped, msg, refs)
 	} else {
 		positions := []int{}
-		pending := []api.NavigationReference{}
+		toVerify := []api.NavigationReference{}
 		for i, ref := range refs {
-			if ref.Status == api.NavigationPending {
+			isOutside := scoped.Outside.ID != "" && ref.RootID == scoped.Outside.ID
+			noAnchorUnavailable := ref.Status == api.NavigationUnavailable && ref.FileID == "" && ref.LocationID == ""
+			if ref.Status == api.NavigationPending || (isOutside && ref.Status != api.NavigationAmbiguous && !noAnchorUnavailable) {
 				positions = append(positions, i)
-				pending = append(pending, ref)
+				toVerify = append(toVerify, ref)
 			}
 		}
-		resolved := resolve(ctx, &scoped, msg, pending)
+		resolved := resolve(ctx, &scoped, msg, toVerify)
 		refs = append([]api.NavigationReference{}, refs...)
 		for i, position := range positions {
-			refs[position] = resolved[i]
+			updated := resolved[i]
+			// Location-only references must stay unbound in stored metadata so a
+			// later rename reports missing rather than following a newly minted ID.
+			if refs[position].FileID == "" {
+				updated.FileID = ""
+			}
+			refs[position] = updated
 		}
 	}
 

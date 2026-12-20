@@ -118,10 +118,7 @@ different provider or model, or when the provider or local runner holds
 nothing. A cold boundary inside a request is read at the next request, because
 replacing the surface mid-request would pull tools out from under the work.
 
-A cold decision replaces the standing tools; a warm one adds its predictions,
-since a schema one turn predicts often serves a later one. `request_tools`
-adds on any turn, an abstained decision keeps the standing tools, and tools
-that become unavailable leave at once.
+A cold decision replaces the standing tools; a warm turn runs at most one speculative addition decision at turn open and defers later mid-turn speculative additions until the next turn open or cold boundary so the standing prefix stays byte-identical across sends in the same turn. Explicit `request_tools` calls expand the standing set on demand, an abstained decision keeps the standing tools, and mandatory withdrawals for unavailable or policy-revoked tools take effect immediately on the next send without resurrecting through `request_tools`. Mandatory provider or model failover opens a cold boundary with a typed cause and promotes still-loadable deferred additions. Every standing change records a scoped decision or authority receipt.
 
 ## Receipts
 

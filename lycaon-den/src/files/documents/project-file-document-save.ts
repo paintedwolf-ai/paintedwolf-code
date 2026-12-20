@@ -8,6 +8,7 @@ import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
 import { saveHygieneChanges } from "../../components/source/editor/save-hygiene.ts";
 import { refreshOpenFormatSettings } from "../../components/source/editor/format-settings-load.ts";
+import { isOutsideRoot } from "../source/outside-namespace.ts";
 import { isFormatConfigPath } from "../../components/source/editor/format-settings.ts";
 import {
   canEditLoadedSource,
@@ -141,6 +142,7 @@ async function saveResidentDocument(args: SaveArguments): Promise<ProjectFileDoc
         client: args.client,
         projectId: args.projectId,
         rootId: buffer.rootId,
+        isOutside: isOutsideRoot(args.projectId, buffer.rootId),
         sessionId: args.sessionId,
       });
     }

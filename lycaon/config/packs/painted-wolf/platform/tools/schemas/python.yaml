@@ -8,10 +8,10 @@ schema:
   type: object
   properties:
     code: {type: string, minLength: 1, description: Inline Python source.}
-    script: {type: string, minLength: 1, description: "Script: $name[/sub], @label/sub, relative, or absolute."}
+    script: {type: string, minLength: 1, description: "$name[/sub], @label/sub, absolute, or relative to cwd."}
     module: {type: string, minLength: 1, description: Module name.}
     purpose: {type: string, description: "Run purpose shown as the chat title."}
-    cwd: {type: string, description: "$name[/sub], @label[/sub], or absolute. Default: session folder."}
+    cwd: {type: string, description: "$name, @label, relative or absolute. Default: session folder."}
     args: {type: array, description: "Unchanged sys.argv[1:]; paths may be relative to cwd.", items: {type: string}}
   oneOf:
     - required: [code]

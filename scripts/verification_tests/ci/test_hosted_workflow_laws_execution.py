@@ -5,7 +5,7 @@ import unittest
 
 import yaml
 
-from verification_tests.ci.workflows import (PINNED, ROOT, action, actions, evaluate, invocation, render,
+from verification_tests.ci.workflows import (PINNED, ROOT, action, actions, evaluate, invocation, load, render,
                                              taskfile, truthy, workflow, workflows)
 
 
@@ -27,8 +27,8 @@ UNDRAFTED = event("pull_request", **{"github.event.action": "ready_for_review",
 READY = event("pull_request", **{"github.event.action": "synchronize", "github.event.pull_request.draft": False})
 
 
-# Qualification jobs that check the candidate source itself rather than its verification receipts.
-CANDIDATE_CHECKS = {"static"}
+# Qualification jobs that check out candidate source directly without controller admission first.
+CANDIDATE_CHECKS = set()
 
 
 def is_verdict(step):
@@ -181,6 +181,37 @@ class CacheAndActionLaws(unittest.TestCase):
                     self.assertFalse(truthy(evaluate(guard, branch)), f"{name}: {step.uses}")
         self.assertTrue(writes)
 
+    def test_release_and_qualification_consumers_disable_setup_caches_and_prefix_fallback(self):
+        # Workflows that qualify a bound source or reach a deployment environment restore only exact keys.
+        strict = [spec for spec in workflows()
+                  if any(job.environment for job in spec.jobs.values())
+                  or any("ci_policy.qualification_source" in step.modules()
+                         for job in spec.jobs.values() for step in job.steps)]
+        exact = [name for name in actions()
+                 if "exact-key" in (load(f".github/actions/{name}/action.yml").get("inputs") or {})]
+        self.assertTrue(strict)
+        self.assertTrue(exact)
+        exact_actions = {f"./.github/actions/{name}" for name in exact}
+        for spec in strict:
+            for job in spec.jobs.values():
+                for step in job.steps:
+                    if step.action() == "actions/setup-go":
+                        self.assertEqual(str(step.inputs.get("cache")).lower(), "false", f"{spec.path}.{job.name}")
+                    elif step.action() == "oven-sh/setup-bun":
+                        self.assertEqual(str(step.inputs.get("no-cache")).lower(), "true", f"{spec.path}.{job.name}")
+                    elif step.action() in exact_actions:
+                        self.assertEqual(str(step.inputs.get("exact-key")).lower(), "true",
+                                         f"{spec.path}.{job.name}: {step.action()}")
+        # Ordinary development consumers keep prefix fallback; exact-key disables it.
+        for name in exact:
+            restore = next(step for step in action(name) if step.action() == "actions/cache/restore")
+            expr = restore.inputs["restore-keys"]
+            outputs = {"paths": {"outputs": {"prefix": "p-", "key_prefix": "p-", "build_key": "p-"}}}
+            self.assertEqual(render(expr, {"inputs": {"exact-key": "false", "save": "false", "lookup-only": "false"},
+                                           "steps": outputs}), "p-", name)
+            self.assertEqual(render(expr, {"inputs": {"exact-key": "true", "save": "false", "lookup-only": "false"},
+                                           "steps": outputs}), "", name)
+
     def test_every_external_action_is_pinned_to_a_commit_and_maintained(self):
         steps = [step for spec in workflows() for job in spec.jobs.values() for step in job.steps]
         steps += [step for name in actions() for step in action(name)]
@@ -244,14 +275,53 @@ class QualificationSourceLaws(unittest.TestCase):
         self.assertEqual({name for name, found in refs.items() if found == {"e" * 40}}, CANDIDATE_CHECKS)
         self.assertEqual({name for name, found in refs.items() if found == {"d" * 40}}, set(refs) - CANDIDATE_CHECKS)
 
-    def test_custody_validates_the_bound_source_before_candidate_setup(self):
-        checkout, binding = workflow("qualification").jobs["custody"].steps[:2]
-        self.assertEqual(checkout.action(), "actions/checkout")
-        self.assertEqual(str(checkout.inputs["fetch-depth"]), "0")
-        self.assertEqual(str(checkout.inputs["persist-credentials"]).lower(), "false")
-        self.assertEqual(binding.env["QUALIFICATION_RECORD"], "${{ needs.source.outputs.record }}")
-        self.assertEqual(binding.raw["run"], "python3 -m ci_policy.qualification_source checkout")
-        self.assertEqual((binding.condition, binding.continues), ("", False))
+    def test_qualification_candidate_jobs_validate_the_bound_source_before_candidate_setup(self):
+        for job_name in ("static", "custody"):
+            with self.subTest(job=job_name):
+                checkout, binding = workflow("qualification").jobs[job_name].steps[:2]
+                self.assertEqual(checkout.action(), "actions/checkout")
+                self.assertEqual(str(checkout.inputs["fetch-depth"]), "0")
+                self.assertEqual(str(checkout.inputs["persist-credentials"]).lower(), "false")
+                self.assertEqual(binding.env["QUALIFICATION_RECORD"], "${{ needs.source.outputs.record }}")
+                self.assertEqual(binding.raw["run"], "python3 -m ci_policy.qualification_source checkout")
+                self.assertEqual((binding.condition, binding.continues), ("", False))
+
+    def test_nightly_fuzz_publication_and_linux_candidates_bind_trusted_controllers(self):
+        fuzz = workflow("nightly").jobs["file-fuzz-findings"]
+        (checkout,) = fuzz.checkouts()
+        self.assertEqual(render(checkout.inputs["ref"], {"github": {"workflow_sha": "d" * 40}}), "d" * 40)
+        admitted_main = {
+            "github": {"ref": "refs/heads/main"},
+            "needs": {"source": {"result": "success", "outputs": {"on-main": "true"}}},
+            "inputs": {"suite": "all"},
+        }
+        # Legitimate fuzz failure on admitted main still publishes validated findings.
+        for suite in ("all", "fuzz", ""):
+            with self.subTest(admitted_suite=suite):
+                ctx = {**admitted_main, "inputs": {"suite": suite}}
+                self.assertTrue(truthy(evaluate(fuzz.condition, ctx, "failure")))
+        # Failed source admission, non-main dispatch, untrusted output, cancel, or other suites never publish.
+        refused = [
+            ("failed admission", {**admitted_main, "needs": {"source": {"result": "failure", "outputs": {"on-main": ""}}}}, "failure"),
+            ("non-main ref", {**admitted_main, "github": {"ref": "refs/heads/topic"}}, "failure"),
+            ("untrusted output", {**admitted_main, "needs": {"source": {"result": "success", "outputs": {"on-main": "false"}}}}, "failure"),
+            ("cancelled", admitted_main, "cancelled"),
+            ("unrelated suite", {**admitted_main, "inputs": {"suite": "race"}}, "failure"),
+        ]
+        for label, ctx, status in refused:
+            with self.subTest(refused=label):
+                self.assertFalse(truthy(evaluate(fuzz.condition, ctx, status)))
+
+        candidates = workflow("linux-candidates")
+        self.assertIn("source", candidates.jobs)
+        self.assertEqual(candidates.jobs["prepare"].needs, ["source"])
+        self.assertIn("source_tree", candidates.jobs["prepare"].raw["with"])
+
+        # Reusable release/rehearsal workflows require source_tree / source-tree.
+        for wf_name, key in (("release-prepare", "source_tree"), ("release-rehearsal", "source-tree"),
+                             ("nightly-verification", "source-tree")):
+            inputs = workflow(wf_name).trigger("workflow_call")["inputs"]
+            self.assertIs(inputs[key].get("required"), True, f"{wf_name}.{key}")
 
     def test_qualification_publishes_only_its_completed_attempt_receipt(self):
         job = workflow("qualification").jobs["qualification"]

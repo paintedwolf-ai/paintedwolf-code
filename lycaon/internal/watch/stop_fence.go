@@ -36,6 +36,9 @@ func (s *Store) FenceSessions(ctx context.Context, sessionIDs []string) error {
 	defer func() { _ = tx.Rollback() }()
 
 	for _, id := range ids {
+		if err := releaseSessionUncommittedDeliveriesTx(ctx, tx, id); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO watch_session_state
 			(session_id, next_seq, stop_fence_seq, stopped_at, wake_retry_due_at, queued_wake_batch_id)
 			VALUES (?, 1, 1, ?, NULL, NULL)
@@ -113,7 +116,7 @@ func (s *Store) ReconcileStoppedSessions(ctx context.Context, sessionIDs ...stri
 		if err := releaseSessionUncommittedDeliveriesTx(ctx, tx, id); err != nil {
 			return StopSummary{}, err
 		}
-		regs, err := loadSessionLiveRegistrationsTx(ctx, tx, id)
+		regs, err := loadCancelableSessionRegistrationsTx(ctx, tx, id)
 		if err != nil {
 			return StopSummary{}, err
 		}
@@ -121,7 +124,9 @@ func (s *Store) ReconcileStoppedSessions(ctx context.Context, sessionIDs ...stri
 			if _, _, err := cancelRegistrationTx(ctx, s, tx, reg, OutcomeCanceled, now); err != nil {
 				return StopSummary{}, err
 			}
-			publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1)
+			if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1); err != nil {
+				return StopSummary{}, err
+			}
 			expiredIDs = append(expiredIDs, reg.WatchID)
 			summary.CanceledCount++
 			summary.CanceledHandles = append(summary.CanceledHandles, reg.Handle)
@@ -221,14 +226,7 @@ func releaseSessionUncommittedDeliveriesTx(ctx context.Context, tx *sql.Tx, sess
 	}
 	_ = rows.Close()
 	for _, id := range ids {
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE watch_matches SET reservation_state = 'pending', delivery_id = NULL WHERE delivery_id = ? AND reservation_state = 'reserved'`,
-			id); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx,
-			`DELETE FROM watch_deliveries WHERE delivery_id = ? AND state = 'reserved'`,
-			id); err != nil {
+		if err := releaseReservationTx(ctx, tx, sessionID, id); err != nil {
 			return err
 		}
 	}
@@ -238,9 +236,9 @@ func releaseSessionUncommittedDeliveriesTx(ctx context.Context, tx *sql.Tx, sess
 	return err
 }
 
-func loadSessionLiveRegistrationsTx(ctx context.Context, tx *sql.Tx, sessionID string) ([]Registration, error) {
+func loadCancelableSessionRegistrationsTx(ctx context.Context, tx *sql.Tx, sessionID string) ([]Registration, error) {
 	rows, err := tx.QueryContext(ctx,
-		`SELECT `+registrationColumns+` FROM watch_registrations WHERE session_id = ? AND state = 'live' ORDER BY seq ASC`,
+		`SELECT `+registrationColumns+` FROM watch_registrations WHERE session_id = ? AND owner_kind != 'person' AND (state = 'live' OR (state='terminal' AND final_receipt_id IS NULL AND slot_released=0)) ORDER BY seq ASC`,
 		sessionID)
 	if err != nil {
 		return nil, err

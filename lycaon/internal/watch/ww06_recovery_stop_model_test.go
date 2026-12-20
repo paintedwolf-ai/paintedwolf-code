@@ -16,8 +16,10 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/prompts"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -31,14 +33,14 @@ func ww06OpenStore(t *testing.T, start time.Time) (*Store, *ww02ManualClock, db.
 	testdbseed.InsertSession(t, database, "session-1", testdbseed.DefaultProjectID)
 	testdbseed.InsertSession(t, database, "session-2", testdbseed.DefaultProjectID)
 	clock := newWW02ManualClock(start)
-	store := NewStore(database, clock)
+	store := NewStore(database, clock, ProjectRootAuthority(database))
 	owner := Owner{Kind: OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
 	return store, clock, database, owner
 }
 
 func ww06RestartStore(t *testing.T, database db.Handle, clock Clock) *Store {
 	t.Helper()
-	restarted := NewStore(database, clock)
+	restarted := NewStore(database, clock, ProjectRootAuthority(database))
 	testutil.FailErr(t, "recover restarted watch store", restarted.Recover(t.Context()))
 	return restarted
 }
@@ -150,7 +152,7 @@ func checkWW06RestartAtSourcePublication(t *testing.T, base time.Time) {
 	}
 
 	// Deliver once via collect batch and verify receipt/claim parity.
-	batch, ok, err := ReserveCollectBatch(t.Context(), store, owner, "req-c19-pub-1")
+	batch, ok, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req-c19-pub-1"})
 	testutil.FailErr(t, "reserve after post-pub restart", err)
 	if !ok || len(batch.Matches) != 1 || batch.Matches[0].OccurrenceID != occID {
 		t.Fatalf("unexpected reserved batch after post-pub restart: ok=%v batch=%+v", ok, batch)
@@ -236,20 +238,29 @@ func checkWW06RestartAtDeliveryClaim(t *testing.T, base time.Time) {
 	testutil.FailErr(t, "register watch", err)
 
 	occID := "occ-c19-claim-1"
-	_, inserted, err := store.RecordMatch(t.Context(), rec.WatchID, MatchInput{
-		SourceKind:   ConditionProcessDone,
+	pubOut, err := store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
 		OccurrenceID: occID,
+		Handle:       "cmd-claim-1",
 		Outcome:      "satisfied",
-		Evidence:     map[string]any{"handle": "cmd-claim-1"},
-	}, nil)
-	testutil.FailErr(t, "record match", err)
-	if !inserted {
-		t.Fatal("expected match insertion")
+		Report:       "exit_code=0",
+	})
+	testutil.FailErr(t, "record process completion", err)
+	if len(pubOut.Matches) != 1 || pubOut.Matches[0].WatchID != rec.WatchID {
+		t.Fatalf("expected 1 published match for watch %q, got %+v", rec.WatchID, pubOut)
 	}
+
+	// The reservation belongs to a running provider attempt, so recovery holds it.
+	now := clock.Now().Format(time.RFC3339Nano)
+	_, err = database.ExecContext(t.Context(), `INSERT INTO turns(id,session_id,project_id,origin,input_json,status,active_attempt_id,created_at,updated_at,progressed_at) VALUES('turn-c19','session-1',?,'user','{}','running','attempt-c19',?,?,?)`, owner.ProjectID, now, now, now)
+	testutil.FailErr(t, "insert turn", err)
+	_, err = database.ExecContext(t.Context(), `INSERT INTO turn_attempts(id,turn_id,attempt,status,phase,started_at,updated_at) VALUES('attempt-c19','turn-c19',1,'running','model',?,?)`, now, now)
+	testutil.FailErr(t, "insert turn attempt", err)
+	destination, err := inject.WatchDestinationFor(inject.WithWatchRequest(t.Context(), inject.WatchRequest{AttemptID: "attempt-c19", Iteration: 1}))
+	testutil.FailErr(t, "request destination", err)
 
 	// Boundary 3a: Restart BEFORE delivery claim.
 	store = ww06RestartStore(t, database, clock)
-	batch1, ok, err := ReserveCollectBatch(t.Context(), store, owner, "req-c19-claim-key")
+	batch1, ok, err := ReserveCollectBatch(t.Context(), store, owner, destination)
 	testutil.FailErr(t, "reserve collect batch", err)
 	if !ok || len(batch1.Matches) != 1 {
 		t.Fatalf("expected 1 reserved match, got ok=%v batch=%+v", ok, batch1)
@@ -259,14 +270,14 @@ func checkWW06RestartAtDeliveryClaim(t *testing.T, base time.Time) {
 	store = ww06RestartStore(t, database, clock)
 
 	// Replaying same requestKey after restart must return the exact frozen batch.
-	batchReplay, okReplay, err := ReserveCollectBatch(t.Context(), store, owner, "req-c19-claim-key")
+	batchReplay, okReplay, err := ReserveCollectBatch(t.Context(), store, owner, destination)
 	testutil.FailErr(t, "replay reserved batch after restart", err)
 	if !okReplay || batchReplay.DeliveryID != batch1.DeliveryID || len(batchReplay.Matches) != 1 {
 		t.Fatalf("reserved batch replay diverged across restart: got %+v want %+v", batchReplay, batch1)
 	}
 
 	// A distinct requestKey must NOT steal the already-reserved match.
-	otherBatch, okOther, err := ReserveCollectBatch(t.Context(), store, owner, "req-c19-other-key")
+	otherBatch, okOther, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req-c19-other-key"})
 	testutil.FailErr(t, "other request key while reserved", err)
 	if okOther || len(otherBatch.Matches) != 0 {
 		t.Fatalf("distinct request key stole reserved match: %+v", otherBatch)
@@ -274,7 +285,7 @@ func checkWW06RestartAtDeliveryClaim(t *testing.T, base time.Time) {
 
 	// Commit after restart succeeds once; subsequent reserve is empty.
 	testutil.FailErr(t, "commit after post-claim restart", CommitCollectBatch(t.Context(), store, owner.SessionID, batch1.DeliveryID))
-	afterCommit, okAfter, err := ReserveCollectBatch(t.Context(), store, owner, "req-c19-after-commit")
+	afterCommit, okAfter, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req-c19-after-commit"})
 	testutil.FailErr(t, "reserve after commit", err)
 	if okAfter || len(afterCommit.Matches) != 0 {
 		t.Fatalf("duplicate delivery available after commit: %+v", afterCommit)
@@ -292,8 +303,8 @@ func checkWW06RestartAtAdmission(t *testing.T, base time.Time) {
 	wireGate := func(st *Store) {
 		st.SetAmbientWakeGate(AmbientWakeGate{
 			SessionEligible: func(context.Context, string) (bool, bool) { return eligible, !eligible },
-			DispatchTurn: func(_ context.Context, _, submissionID, _ string, onAdmitted func() error) error {
-				if err := onAdmitted(); err != nil {
+			DispatchTurn: func(ctx context.Context, _, submissionID, _ string, admission *sessionstore.SubmissionAdmission) error {
+				if err := admitTestWake(ctx, st, admission); err != nil {
 					return err
 				}
 				admittedIDs = append(admittedIDs, submissionID)
@@ -474,8 +485,8 @@ func TestWW06C20StopFenceSessionsInProcess(t *testing.T) {
 		var admitted []string
 		store.SetAmbientWakeGate(AmbientWakeGate{
 			SessionEligible: func(context.Context, string) (bool, bool) { return eligible, !eligible },
-			DispatchTurn: func(_ context.Context, _, subID, _ string, onAdmitted func() error) error {
-				if err := onAdmitted(); err != nil {
+			DispatchTurn: func(ctx context.Context, _, subID, _ string, admission *sessionstore.SubmissionAdmission) error {
+				if err := admitTestWake(ctx, store, admission); err != nil {
 					return err
 				}
 				admitted = append(admitted, subID)
@@ -501,6 +512,7 @@ func TestWW06C20StopFenceSessionsInProcess(t *testing.T) {
 			Evidence:     map[string]any{"turn": 1},
 		}, nil)
 		testutil.FailErr(t, "record turn-1 match", err)
+		driveWake(t, store)
 		if !ok || len(admitted) != 1 {
 			t.Fatalf("expected turn-1 wake admission: ok=%v admitted=%v", ok, admitted)
 		}
@@ -517,7 +529,7 @@ func TestWW06C20StopFenceSessionsInProcess(t *testing.T) {
 		if !ok {
 			t.Fatal("expected match during active turn")
 		}
-		_, reserved, err := ReserveCollectBatch(t.Context(), store, owner, "req-during-turn")
+		_, reserved, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req-during-turn"})
 		testutil.FailErr(t, "reserve during turn", err)
 		if !reserved {
 			t.Fatal("expected reserved batch during active turn")
@@ -572,9 +584,9 @@ func checkWW06StopWhileRootAndWorkerWatchesPark(t *testing.T, base time.Time) {
 		leaseWakes.Add(1)
 	})
 	store.SetAmbientWakeGate(AmbientWakeGate{
-		DispatchTurn: func(_ context.Context, _, _, _ string, onAdmitted func() error) error {
+		DispatchTurn: func(ctx context.Context, _, _, _ string, admission *sessionstore.SubmissionAdmission) error {
 			wakeAdmissions.Add(1)
-			return onAdmitted()
+			return admitTestWake(ctx, store, admission)
 		},
 	})
 
@@ -754,11 +766,12 @@ func checkWW06SamplerConcurrencyAndRelease(t *testing.T, base time.Time) {
 		if i == 5 {
 			o = otherOwner
 		}
+		id := testdbseed.InsertProjectRoot(t, store.db, o.ProjectID, dir)
 		rec, err := store.Register(t.Context(), RegisterRequest{
 			Owner: o,
 			Authority: Authority{
 				RootSessionID: o.SessionID,
-				Roots:         []WatchRootGrant{{Label: "repo", RootID: "repo", Path: dir}},
+				Roots:         []WatchRootGrant{{Label: "repo", RootID: id, Path: dir}},
 			},
 			Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "."}},
 		})
@@ -817,8 +830,8 @@ func checkWW06HourlyBudgetAndSessionFairness(t *testing.T, base time.Time) {
 
 	admittedBySession := map[string][]string{}
 	gate := AmbientWakeGate{
-		DispatchTurn: func(_ context.Context, sessionID, _, text string, onAdmitted func() error) error {
-			if err := onAdmitted(); err != nil {
+		DispatchTurn: func(ctx context.Context, sessionID, _, text string, admission *sessionstore.SubmissionAdmission) error {
+			if err := admitTestWake(ctx, store, admission); err != nil {
 				return err
 			}
 			admittedBySession[sessionID] = append(admittedBySession[sessionID], text)
@@ -853,6 +866,7 @@ func checkWW06HourlyBudgetAndSessionFairness(t *testing.T, base time.Time) {
 			Evidence:     map[string]any{"burst": i},
 		}, nil)
 		testutil.FailErr(t, "record noisy burst match", err)
+		driveWake(t, store)
 	}
 	if got := len(admittedBySession[owner.SessionID]); got != DefaultHourlyWakeBudget {
 		t.Fatalf("session-1 wakes = %d, want %d", got, DefaultHourlyWakeBudget)
@@ -866,6 +880,7 @@ func checkWW06HourlyBudgetAndSessionFairness(t *testing.T, base time.Time) {
 		Evidence:     map[string]any{"session": "session-2"},
 	}, nil)
 	testutil.FailErr(t, "record quiet session-2 match", err)
+	driveWake(t, store)
 	if got := len(admittedBySession[otherOwner.SessionID]); got != 1 {
 		t.Fatalf("session-2 starved during session-1 noisy burst: wakes=%d, want 1", got)
 	}
@@ -880,6 +895,7 @@ func checkWW06HourlyBudgetAndSessionFairness(t *testing.T, base time.Time) {
 	// Advance 1 hour -> coalesced retry admits remaining matches 13..15 in one batch.
 	clock.Advance(time.Hour)
 	testutil.FailErr(t, "advance due after 1h window", store.AdvanceDue(t.Context()))
+	driveWake(t, store)
 	if got := len(admittedBySession[owner.SessionID]); got != DefaultHourlyWakeBudget+1 {
 		t.Fatalf("coalesced retry count = %d, want %d", got, DefaultHourlyWakeBudget+1)
 	}
@@ -946,7 +962,7 @@ func TestWW06C21CompactionFailureRecovery(t *testing.T) {
 	sawFailureRecoveryNotice := false
 	for {
 		batchNum++
-		batch, hasWork, err := ReserveCollectBatch(t.Context(), store, owner, fmt.Sprintf("c21-drain-%d", batchNum))
+		batch, hasWork, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: fmt.Sprintf("c21-drain-%d", batchNum)})
 		testutil.FailErr(t, "reserve drain batch", err)
 		if !hasWork {
 			break
@@ -1108,7 +1124,7 @@ func (m *ww06RefModel) tryAmbientWake(sess *ww06RefSession) int {
 			claimed++
 		}
 		w.PendingOccs = nil
-		if w.State == StateTerminal && w.Outcome == OutcomeCompleted {
+		if w.State == StateTerminal {
 			w.SlotReleased = true
 		}
 	}
@@ -1137,7 +1153,7 @@ func (m *ww06RefModel) settleSelectedLeaseIfReady(sess *ww06RefSession) bool {
 			claimed++
 		}
 		w.PendingOccs = nil
-		if w.State == StateTerminal && w.Outcome == OutcomeCompleted {
+		if w.State == StateTerminal {
 			w.SlotReleased = true
 		}
 	}
@@ -1232,8 +1248,8 @@ type ww06Divergence struct {
 func wireWW06ReplayCallbacks(st *Store) {
 	st.SetLeaseWakeHandler(func(context.Context, awaitstore.Lease, awaitstore.Condition) {})
 	st.SetAmbientWakeGate(AmbientWakeGate{
-		DispatchTurn: func(_ context.Context, _, _, _ string, onAdmitted func() error) error {
-			return onAdmitted()
+		DispatchTurn: func(ctx context.Context, _, _, _ string, admission *sessionstore.SubmissionAdmission) error {
+			return admitTestWake(ctx, st, admission)
 		},
 	})
 }
@@ -1297,6 +1313,12 @@ func runWW06History(t *testing.T, seed int64, ops []ww06Op, injectFault func(ste
 					Deadline:   clock.Now().Add(5 * time.Minute),
 				},
 			})
+			if sess.Stopped {
+				if !errors.Is(err, ErrSessionStopped) || res.Parked || len(res.Matches) != 0 {
+					return &ww06Divergence{Seed: seed, Step: step, Reason: fmt.Sprintf("stopped wait admitted result=%+v error=%v", res, err), Choices: ops, SourceFacts: map[string]any{"watch": w.Handle}}
+				}
+				break
+			}
 			if err != nil {
 				return &ww06Divergence{Seed: seed, Step: step, Reason: fmt.Sprintf("SelectOrPark error: %v", err), Choices: ops, SourceFacts: map[string]any{"watch": w.Handle}}
 			}
@@ -1315,7 +1337,7 @@ func runWW06History(t *testing.T, seed int64, ops []ww06Op, injectFault func(ste
 					w.DeliveredOcc[occ] = true
 				}
 				w.PendingOccs = nil
-				if w.State == StateTerminal && w.Outcome == OutcomeCompleted {
+				if w.State == StateTerminal {
 					w.SlotReleased = true
 				}
 			} else if w.State == StateTerminal {
@@ -1375,13 +1397,18 @@ func runWW06History(t *testing.T, seed int64, ops []ww06Op, injectFault func(ste
 			}
 
 		case opRestart:
-			store = NewStore(database, clock)
+			store = NewStore(database, clock, ProjectRootAuthority(database))
 			wireWW06ReplayCallbacks(store)
 			if err := store.Recover(ctx); err != nil {
 				return &ww06Divergence{Seed: seed, Step: step, Reason: fmt.Sprintf("Recover error: %v", err), Choices: ops, SourceFacts: map[string]any{"session": sid}}
 			}
 		}
 
+		for len(store.wakes.queue) > 0 {
+			id := <-store.wakes.queue
+			store.runWake(ctx, id)
+			model.tryAmbientWake(model.Sessions[id])
+		}
 		if divergence := replay.checkStoreParity(ctx, store, model, sessionIDs); divergence != nil {
 			return divergence
 		}
@@ -1485,7 +1512,7 @@ func (r ww06ReplayStep) publish(ctx context.Context, store *Store, model *ww06Re
 
 func (r ww06ReplayStep) collect(ctx context.Context, store *Store, owner Owner, sess *ww06RefSession, commit bool) *ww06Divergence {
 	sid := owner.SessionID
-	batch, ok, err := ReserveCollectBatch(ctx, store, owner, fmt.Sprintf("collect-%d-%d", r.seed, r.step))
+	batch, ok, err := ReserveCollectBatch(ctx, store, owner, inject.WatchDestination{Key: fmt.Sprintf("collect-%d-%d", r.seed, r.step)})
 	if err != nil {
 		return &ww06Divergence{Seed: r.seed, Step: r.step, Reason: fmt.Sprintf("ReserveCollectBatch error: %v", err), Choices: r.ops, SourceFacts: map[string]any{"session": sid}}
 	}
@@ -1509,7 +1536,7 @@ func (r ww06ReplayStep) collect(ctx context.Context, store *Store, owner Owner, 
 					w.DeliveredOcc[occ] = true
 				}
 				w.PendingOccs = nil
-				if w.State == StateTerminal && w.Outcome == OutcomeCompleted {
+				if w.State == StateTerminal {
 					w.SlotReleased = true
 				}
 			}
@@ -1570,9 +1597,9 @@ func (r ww06ReplayStep) interrupt(ctx context.Context, store *Store, sid string,
 		if w.State == StateLive {
 			w.State = StateTerminal
 			w.Outcome = OutcomeCanceled
-			w.SlotReleased = true
-			w.PendingOccs = nil
 		}
+		w.SlotReleased = true
+		w.PendingOccs = nil
 	}
 	if clearFence {
 		if err := store.ClearSessionStopFence(ctx, sid); err != nil {

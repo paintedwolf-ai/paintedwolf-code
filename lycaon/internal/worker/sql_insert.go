@@ -116,6 +116,9 @@ func insertTask(ctx context.Context, queries *db.Queries, task api.WorkerTask) e
 	if err != nil {
 		return err
 	}
+	if err := queries.BindWatchWorker(ctx, task.ID, task.ParentSessionID, task.SourceToolCallID); err != nil {
+		return err
+	}
 	for _, id := range task.AfterWorkers {
 		if err := queries.InsertWorkerPrerequisite(ctx, db.InsertWorkerPrerequisiteParams{WorkerJobID: task.ID, PrerequisiteID: id}); err != nil {
 			return err

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -19,7 +20,7 @@ func TestCheckpointOperationsHonorCancellation(t *testing.T) {
 	repository := sessionstore.NewSQL(database)
 	sess, err := repository.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create checkpoint session", err)
-	checkpoints := New(t.TempDir(), root, repository.Rewind)
+	checkpoints := New(t.TempDir(), root, repository.Checkpoints)
 	_, err = checkpoints.Open(t.Context(), sess.ID, "anchor")
 	testutil.FailErr(t, "open checkpoint", err)
 	writeProjectFile(t, root, "main.go", "before")
@@ -44,7 +45,7 @@ func TestCheckpointOperationsHonorCancellation(t *testing.T) {
 	if len(manifest.Paths) != 0 || manifest.Truncated || manifest.BlueprintPath != "" {
 		t.Fatalf("canceled operation changed checkpoint: %+v", manifest)
 	}
-	if _, err := checkpoints.Load(t.Context(), sess.ID, "other"); !errors.Is(err, sessionstore.ErrCheckpointMissing) {
+	if _, err := checkpoints.Load(t.Context(), sess.ID, "other"); !errors.Is(err, checkpointrefs.ErrMissing) {
 		t.Fatalf("canceled open published checkpoint: %v", err)
 	}
 }

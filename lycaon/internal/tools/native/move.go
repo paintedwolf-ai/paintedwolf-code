@@ -202,8 +202,8 @@ func (t *MoveTool) moveSource(ctx context.Context, tctx tools.ToolContext, from 
 
 // Only a rename on one physical history branch can keep the original file ID.
 func canRenameOutsideFile(tc tools.ToolContext, from, to string) bool {
-	srcRoot, _, srcOK := tc.RecordedLocation(from)
-	dstRoot, _, dstOK := tc.RecordedLocation(to)
+	srcRoot, _, srcOK := tc.RecordedWriteLocation(from)
+	dstRoot, _, dstOK := tc.RecordedWriteLocation(to)
 	if !srcOK || !dstOK || (!srcRoot.Outside && !dstRoot.Outside) {
 		return false
 	}

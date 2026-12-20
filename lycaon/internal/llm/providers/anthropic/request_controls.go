@@ -64,7 +64,7 @@ func (p *Provider) resolveRequestControlsWith(rules *providerprofile.CatalogRule
 		if level == modelcall.ThinkOff && mt.DefaultOn && !mt.AlwaysOn {
 			out.Thinking = &anthropicThinking{Type: "disabled"}
 		} else if effort, on := mt.EffortString(level); on && level != modelcall.ThinkOff {
-			out.Thinking = &anthropicThinking{Type: "adaptive", Display: "omitted"}
+			out.Thinking = &anthropicThinking{Type: "adaptive", Display: "summarized"}
 			out.OutputConfig = &anthropicOutputConfig{Effort: effort}
 			out.Temperature = nil
 		}
@@ -82,7 +82,7 @@ func applyFixedAnthropicThinking(out *Request, mt modelcall.ModelThinking, overr
 	}
 	out.Temperature = nil
 	if mt.Style == modelinfo.ThinkStyleAdaptive {
-		out.Thinking = &anthropicThinking{Type: "adaptive", Display: "omitted"}
+		out.Thinking = &anthropicThinking{Type: "adaptive", Display: "summarized"}
 		if override.Effort != "" {
 			out.OutputConfig = &anthropicOutputConfig{Effort: override.Effort}
 		}

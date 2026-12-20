@@ -84,8 +84,30 @@ type Admission struct {
 }
 
 func (a ProviderAttempt) Admission(ctx context.Context) (*Admission, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		lease, delay, err := a.tryAdmission(ctx)
+		if err != nil || delay <= 0 {
+			return lease, err
+		}
+		status := http.StatusTooManyRequests
+		if a.Policy.Availability != nil {
+			status = 0
+		}
+		ObserveRetry(ctx, RetryAttempt{Attempt: 1, Wait: delay, Status: status, Reason: RetryReasonCooldown})
+		if err := lease.gate.sleep(ctx, delay); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// tryAdmission admits now or reports how long the shared gate holds the
+// attempt. A nil lease with no delay means the policy observes no rate gate.
+func (a ProviderAttempt) tryAdmission(ctx context.Context) (*Admission, time.Duration, error) {
 	if a.Policy.RateLimit == nil {
-		return nil, nil
+		return nil, 0, nil
 	}
 	gate := a.Policy.rateGate
 	if gate == nil {
@@ -101,41 +123,26 @@ func (a ProviderAttempt) Admission(ctx context.Context) (*Admission, error) {
 	}
 	key := fmt.Sprintf("%x", sha256.Sum256([]byte(origin+"\x00"+model)))
 	lease := &Admission{gate: gate, key: key, provider: a.ProviderID, model: model, policy: *a.Policy.RateLimit}
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		var delay time.Duration
-		err := lease.update(ctx, func(s *providerRateState, now time.Time) {
-			if a.Policy.RateLimit.Adaptive || a.Policy.Availability != nil {
-				deadline := max(s.CooldownUntil, s.NextAdmission)
-				if a.Policy.Availability != nil {
-					deadline = max(deadline, s.ServerRetryUntil)
-				}
-				delay = time.UnixMilli(deadline).Sub(now)
+	var delay time.Duration
+	err := lease.update(ctx, func(s *providerRateState, now time.Time) {
+		if a.Policy.RateLimit.Adaptive || a.Policy.Availability != nil {
+			deadline := max(s.CooldownUntil, s.NextAdmission)
+			if a.Policy.Availability != nil {
+				deadline = max(deadline, s.ServerRetryUntil)
 			}
-			if delay <= 0 {
-				s.Admitted++
-				s.window(now).Admitted++
-				lease.generation = s.Generation
-				s.NextAdmission = now.UnixMilli() + int64(s.SpacingMs)
-			}
-		})
-		if err != nil {
-			return nil, err
+			delay = time.UnixMilli(deadline).Sub(now)
 		}
 		if delay <= 0 {
-			return lease, nil
+			s.Admitted++
+			s.window(now).Admitted++
+			lease.generation = s.Generation
+			s.NextAdmission = now.UnixMilli() + int64(s.SpacingMs)
 		}
-		status := http.StatusTooManyRequests
-		if a.Policy.Availability != nil {
-			status = 0
-		}
-		ObserveRetry(ctx, RetryAttempt{Attempt: 1, Wait: delay, Status: status, Reason: RetryReasonCooldown})
-		if err := gate.sleep(ctx, delay); err != nil {
-			return nil, err
-		}
+	})
+	if err != nil {
+		return nil, 0, err
 	}
+	return lease, delay, nil
 }
 
 func (a *Admission) update(ctx context.Context, change func(*providerRateState, time.Time)) error {

@@ -110,7 +110,6 @@ var doorExemptions = []invariants.Exemption{
 	// A worker's private repository is its own: nothing reads it as durable state until initialization
 	// reports it ready, and a retained object's destination is its digest.
 	{Key: "internal/layeredfs/privategit/executor_sync.go", Reason: "restores a file into the view's private worktree stage, which Core holds authoritatively"},
-	{Key: "internal/layeredfs/privategit/init_capture.go", Reason: "fills a private Git staging directory its caller promotes whole"},
 	{Key: "internal/layeredfs/privategit/init_repo.go", Reason: "promotes a fully captured private Git staging directory whole"},
 	{Key: "internal/layeredfs/privategit/materialized_seed.go", Reason: "installs a seed's fully built private Git directory whole, before the view is published"},
 	{Key: "internal/layeredfs/privategit/lower_provider.go", Reason: "opens a private Git metadata file for the view's own serving handle"},

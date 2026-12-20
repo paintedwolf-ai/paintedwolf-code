@@ -91,10 +91,12 @@ export type OpenSourceProjectLookup = (
   projectId: string,
 ) => (ResolveProjectFileInput & { outsideRootId?: string }) | undefined;
 
+type OpenSourceRejectedKind = "worker_outside_tree" | "lookup_failed";
+
 export type OpenSourceLocationResult =
   | { status: "opened-in-app" }
   | { status: "superseded" }
-  | { status: "rejected"; reason: string }
+  | { status: "rejected"; reason: string; kind?: OpenSourceRejectedKind; error?: unknown }
   | { status: "noop"; reason: "no_path" | "no_project" | "resolve_failed" | "missing" };
 
 let openSourceSink: OpenSourceSink | null = null;
@@ -295,6 +297,7 @@ async function absentEntryKind(
 
 const WORKER_OUTSIDE_TREE: OpenSourceLocationResult = {
   status: "rejected",
+  kind: "worker_outside_tree",
   reason: "This location belongs to a worker workspace, outside the project tree.",
 };
 
@@ -335,7 +338,12 @@ export async function openSourceLocation(
       hostKind = await sourceEntryKind({ ...req, ...(args.sessionId ? { sessionId: args.sessionId } : {}) }, options?.client);
     } catch (error) {
       if (!navigation.current()) return { status: "superseded" };
-      return { status: "rejected", reason: error instanceof Error ? error.message : "Could not resolve this source path." };
+      return {
+        status: "rejected",
+        kind: "lookup_failed",
+        reason: error instanceof Error ? error.message : "Could not resolve this source path.",
+        error,
+      };
     }
     if (!navigation.current()) return { status: "superseded" };
     if (hostKind === HOST_ENTRY_KIND_MISSING) return { status: "noop", reason: "missing" };

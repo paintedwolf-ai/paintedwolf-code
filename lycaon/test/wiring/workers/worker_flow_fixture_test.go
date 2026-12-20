@@ -78,20 +78,25 @@ func (f *workerFlow) wantPrimary(rel, content string) {
 	}
 }
 
-// run makes one coordinator tool call that must succeed.
+// The supplied roster stays frozen for the simulated turn.
+func (f *workerFlow) invoke(tool string, args map[string]any, roster tools.TurnWorkerRoster) (string, error) {
+	f.t.Helper()
+	call := f.call
+	call.Identity.ToolCallID = uuid.NewString()
+	call.Turn.TurnWorkerRoster = roster
+	return f.h.ToolRegistry.Run(f.ctx, tool, args, call)
+}
+
 func (f *workerFlow) run(tool string, args map[string]any) string {
 	f.t.Helper()
-	f.call.Identity.ToolCallID = uuid.NewString()
-	out, err := f.h.ToolRegistry.Run(f.ctx, tool, args, f.call)
+	out, err := f.invoke(tool, args, wiring.ObserveTurnWorkerRoster(f.t, f.ctx, f.h, f.sess.ID))
 	testutil.FailErr(f.t, tool, err)
 	return out
 }
 
-// refused makes one coordinator tool call that must be rejected with code.
 func (f *workerFlow) refused(tool string, args map[string]any, code string) *toolrejection.ToolReject {
 	f.t.Helper()
-	f.call.Identity.ToolCallID = uuid.NewString()
-	_, err := f.h.ToolRegistry.Run(f.ctx, tool, args, f.call)
+	_, err := f.invoke(tool, args, wiring.ObserveTurnWorkerRoster(f.t, f.ctx, f.h, f.sess.ID))
 	rej := toolrejection.AsToolReject(err)
 	if rej == nil || rej.Code.String() != code {
 		f.t.Fatalf("%s = %v, want a rejection with code %s", tool, err, code)

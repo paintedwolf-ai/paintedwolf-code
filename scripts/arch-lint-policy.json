@@ -6,10 +6,12 @@
     "goos": {
       "darwin": [
         "darwin",
-        "linux"
+        "linux",
+        "windows"
       ],
       "linux": [
-        "linux"
+        "linux",
+        "windows"
       ]
     },
     "report": "^github.com/lycaon/lycaon/",

@@ -27,32 +27,43 @@ const (
 	cutoffFitAdvanced    = "fit_advanced"
 )
 
+// Limiting dimensions that force a cutoff advance.
+const (
+	cutoffLimitRows   = "rows"
+	cutoffLimitTokens = "tokens"
+	cutoffLimitBytes  = "bytes"
+)
+
 // lessReserve shrinks an allocation by the room a forced advance aims to free.
 // A small allocation keeps most of itself rather than collapsing to its last exchange.
 func (a workingSetAllocation) lessReserve() workingSetAllocation {
 	return workingSetAllocation{
 		rows:   a.rows - min(PrefixGridRowStep, a.rows/2),
-		tokens: a.tokens - fitReserve(a.tokens),
+		tokens: a.tokens - min(max(2048, a.tokens/16), a.tokens/4),
 		bytes:  a.bytes - min(max(8192, a.bytes/16), a.bytes/4),
 	}
 }
 
-// fitReserve is the token room a required advance aims to leave free.
-func fitReserve(tokens int) int { return min(max(2048, tokens/16), tokens/4) }
-
 // fittingStart returns the first index whose suffix stays within alloc.
 func fittingStart(rows []api.Message, alloc workingSetAllocation) int {
+	start, _ := fittingStartWithDimension(rows, alloc)
+	return start
+}
+
+// fittingStartWithDimension returns the first index whose suffix stays within
+// alloc and the limiting dimension that triggered the cut, if any.
+func fittingStartWithDimension(rows []api.Message, alloc workingSetAllocation) (int, string) {
 	var used workingSetUsage
 	for i := len(rows) - 1; i >= 0; i-- {
 		if isProjectedHistoryMetadata(rows[i]) {
 			continue
 		}
 		used.add(rows[i])
-		if used.exceeds(alloc) {
-			return i + 1
+		if dim := used.exceededDimension(alloc); dim != "" {
+			return i + 1, dim
 		}
 	}
-	return 0
+	return 0, ""
 }
 
 // firstAtOrAfter returns the index of the first canonical row at or after ord.
@@ -67,32 +78,120 @@ func firstAtOrAfter(rows []api.Message, ord int64) int {
 }
 
 // advanceCutoff moves past floor toward the reserve target, preferring the
-// nearest anchor. Hard budgets are met by floor; the reserve is best effort, and
-// the latest exchange stays whole however little room that leaves.
+// nearest canonical grid anchor where feasible without erasing feasible reserve
+// or dropping extra history beyond the policy reserve. Hard budgets are met by
+// floor; the reserve is best effort, and the latest exchange stays whole
+// however little room that leaves.
 func advanceCutoff(rows []api.Message, alloc workingSetAllocation, floor int) int {
 	bounds := indexDraftExchanges(rows)
 	protected := latestExchangeStart(rows)
-	pick := max(floor, fittingStart(rows, alloc.lessReserve()))
-	if pick < len(rows) {
+	reserveAlloc := alloc.lessReserve()
+	pick := max(floor, fittingStart(rows, reserveAlloc))
+	pickStart := min(completeExchangeStart(rows, pick), protected)
+	if pick < len(rows) && gridWindowCapable(rows, alloc, floor, protected) {
 		anchor := firstAtOrAfter(rows, (bounds.minOrd(rows[pick])+PrefixGridRowStep/2)/PrefixGridRowStep*PrefixGridRowStep)
 		if anchor <= floor && floor < len(rows) {
 			anchor = firstAtOrAfter(rows, (bounds.minOrd(rows[floor])/PrefixGridRowStep+1)*PrefixGridRowStep)
 		}
-		if anchor <= protected {
-			pick = anchor
+		if anchor > floor && anchor <= protected {
+			anchorStart := min(completeExchangeStart(rows, anchor), protected)
+			if anchorStart < protected || pickStart == protected {
+				if anchorStart >= pickStart {
+					if forwardGridAnchorEligible(rows, pickStart, anchorStart) {
+						return anchorStart
+					}
+				} else if denseGridAnchorEligible(rows, alloc, reserveAlloc, floor, anchorStart) {
+					return anchorStart
+				}
+			}
 		}
 	}
-	return min(completeExchangeStart(rows, pick), protected)
+	return pickStart
 }
 
-// selectCutoff keeps a held ordinal while the rows from it fit, and otherwise
-// advances; it never recomputes a minimal cutoff per request.
-func selectCutoff(rows []api.Message, alloc workingSetAllocation, held int64) (int, bool) {
-	feasible := fittingStart(rows, alloc)
-	if from := firstAtOrAfter(rows, held); from >= feasible && from < len(rows) {
-		return min(completeExchangeStart(rows, from), latestExchangeStart(rows)), false
+// gridWindowCapable reports whether the feasible window from floor can free a
+// full grid stride while still retaining the protected latest exchange.
+func gridWindowCapable(rows []api.Message, alloc workingSetAllocation, floor, protected int) bool {
+	if alloc.rows <= PrefixGridRowStep {
+		return false
 	}
-	return advanceCutoff(rows, alloc, feasible), true
+	protectedRows := canonicalSuffixUsage(rows, protected).rows
+	return canonicalSuffixUsage(rows, floor).rows >= PrefixGridRowStep+protectedRows
+}
+
+// forwardGridAnchorEligible reports whether a forward grid snap (anchorStart >= pickStart)
+// preserves useful surviving history instead of collapsing a constrained window.
+func forwardGridAnchorEligible(rows []api.Message, pickStart, anchorStart int) bool {
+	if anchorStart == pickStart {
+		return true
+	}
+	pickUsed := canonicalSuffixUsage(rows, pickStart)
+	anchorUsed := canonicalSuffixUsage(rows, anchorStart)
+	return anchorUsed.rows*3 >= pickUsed.rows &&
+		anchorUsed.tokens*3 >= pickUsed.tokens &&
+		anchorUsed.bytes*3 >= pickUsed.bytes
+}
+
+// denseGridAnchorEligible reports whether a backward grid snap (anchorStart < pickStart)
+// is eligible to preserve dense phase alignment or an initial shared tail grid.
+// It requires dense canonical ordinals across the full feasible window starting
+// at floor (covering both the proposed discarded portion and surviving suffix),
+// hard-budget satisfaction, and at least half of the policy reserve remaining
+// as headroom in every binding dimension.
+func denseGridAnchorEligible(rows []api.Message, alloc, reserveAlloc workingSetAllocation, floor, anchorStart int) bool {
+	if anchorStart <= floor || !denseCanonicalOrdinals(rows, floor) {
+		return false
+	}
+	used := canonicalSuffixUsage(rows, anchorStart)
+	if used.exceeds(alloc) {
+		return false
+	}
+	return headroomRetainsHalfReserve(alloc.rows, reserveAlloc.rows, used.rows) &&
+		headroomRetainsHalfReserve(alloc.tokens, reserveAlloc.tokens, used.tokens) &&
+		headroomRetainsHalfReserve(alloc.bytes, reserveAlloc.bytes, used.bytes)
+}
+
+func headroomRetainsHalfReserve(limit, reserveLimit, used int) bool {
+	if limit <= 0 || used <= reserveLimit {
+		return true
+	}
+	reserve := limit - reserveLimit
+	return (limit - used) >= (reserve+1)/2
+}
+
+func canonicalSuffixUsage(rows []api.Message, from int) workingSetUsage {
+	var used workingSetUsage
+	for i := max(0, from); i < len(rows); i++ {
+		if !isProjectedHistoryMetadata(rows[i]) {
+			used.add(rows[i])
+		}
+	}
+	return used
+}
+
+func denseCanonicalOrdinals(rows []api.Message, from int) bool {
+	var prev int64
+	for i := max(0, from); i < len(rows); i++ {
+		if isProjectedHistoryMetadata(rows[i]) || rows[i].Ord <= 0 {
+			continue
+		}
+		if prev > 0 && rows[i].Ord != prev+1 {
+			return false
+		}
+		prev = rows[i].Ord
+	}
+	return prev > 0
+}
+
+// selectCutoffWithDimension keeps a held ordinal while the rows from it fit,
+// and otherwise advances and reports the limiting dimension; it never
+// recomputes a minimal cutoff per request.
+func selectCutoffWithDimension(rows []api.Message, alloc workingSetAllocation, held int64) (int, bool, string) {
+	feasible, dim := fittingStartWithDimension(rows, alloc)
+	if from := firstAtOrAfter(rows, held); from >= feasible && from < len(rows) {
+		return min(completeExchangeStart(rows, from), latestExchangeStart(rows)), false, ""
+	}
+	return advanceCutoff(rows, alloc, feasible), true, dim
 }
 
 // cutoffKey scopes held cutoffs to one published view and effective fit config.
@@ -116,14 +215,21 @@ type cutoffState struct {
 	tail, work, fit cutoffMark
 	// bodies is the last ordinal whose recorded tool body later requests replay
 	// as a recoverable projection.
-	bodies int64
-	change string
+	bodies            int64
+	coveredOrd        int64
+	coveredID         string
+	change            string
+	limitingDimension string
+	prev              *cutoffState
 }
 
 // note records why a cutoff moved without hiding a pending reset reason.
-func (st *cutoffState) note(reason string) {
+func (st *cutoffState) note(reason, dim string) {
 	if st.change == "" {
 		st.change = reason
+		st.limitingDimension = dim
+	} else if st.limitingDimension == "" && dim != "" {
+		st.limitingDimension = dim
 	}
 }
 
@@ -154,15 +260,21 @@ func (t *cutoffTracker) update(sessionID string, key cutoffKey, rows []api.Messa
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	st, found := t.sessions.Load(sessionID)
+	prevCopy := st
+	prevCopy.prev = nil
 	switch {
 	case !found:
 		st = cutoffState{key: key, change: cutoffRebuilt}
 	case st.key.generation != key.generation:
-		st = cutoffState{key: key, change: cutoffViewChanged}
+		st = cutoffState{key: key, change: cutoffViewChanged, prev: &prevCopy}
 	case st.key != key:
-		st = cutoffState{key: key, change: cutoffConfigChanged}
+		st = cutoffState{key: key, change: cutoffConfigChanged, prev: &prevCopy}
 	case !st.lineageHolds(rows):
-		st = cutoffState{key: key, change: cutoffLineageChanged}
+		st = cutoffState{key: key, change: cutoffLineageChanged, prev: &prevCopy}
+	default:
+		if st.prev == nil {
+			st.prev = &prevCopy
+		}
 	}
 	apply(&st)
 	t.sessions.Store(sessionID, st)
@@ -173,19 +285,56 @@ func (t *cutoffTracker) heldWorkingSet(sessionID string) int64 {
 	return st.work.ord
 }
 
-// takeFacts reports the current cutoffs and consumes the pending change reason.
-func (t *cutoffTracker) takeFacts(sessionID string) modelcall.HistoryCutFacts {
+func (t *cutoffTracker) hasSession(sessionID string) bool {
+	_, found := t.sessions.Load(sessionID)
+	return found
+}
+
+// takeFactsAndReceipts reports the current cutoffs, disjoint omissions, and
+// scoped change receipts for the transition since the previous dispatch.
+func (t *cutoffTracker) takeFactsAndReceipts(sessionID string, view *store.CompactionView, original, fitted []api.Message) (modelcall.HistoryCutFacts, []modelcall.PromptChangeReceipt) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	st, found := t.sessions.Load(sessionID)
+	omissions := disjointOmissionIntervals(original, fitted)
 	if !found {
-		return modelcall.HistoryCutFacts{}
+		if view == nil && len(omissions) == 0 {
+			return modelcall.HistoryCutFacts{}, nil
+		}
+		facts := modelcall.HistoryCutFacts{Omissions: omissions}
+		if view != nil {
+			facts.Generation = view.Generation
+			facts.CoveredThroughOrd = view.CoveredThroughOrd
+			facts.CoveredThroughID = view.CoveredThroughID
+		}
+		return facts, buildCutoffReceipts(cutoffState{}, cutoffState{key: cutoffKey{generation: facts.Generation}}, view, omissions, fitted)
 	}
-	facts := modelcall.HistoryCutFacts{Generation: st.key.generation, TailOrd: st.tail.ord,
-		WorkingSetOrd: st.work.ord, FitOrd: st.fit.ord, BodiesOrd: st.bodies, Change: st.change}
+	var prev cutoffState
+	if st.prev != nil {
+		prev = *st.prev
+	}
+	if view != nil {
+		st.coveredOrd = view.CoveredThroughOrd
+		st.coveredID = view.CoveredThroughID
+	}
+	receipts := buildCutoffReceipts(prev, st, view, omissions, fitted)
+	facts := modelcall.HistoryCutFacts{
+		Generation:        st.key.generation,
+		CoveredThroughOrd: st.coveredOrd,
+		CoveredThroughID:  st.coveredID,
+		TailOrd:           st.tail.ord,
+		WorkingSetOrd:     st.work.ord,
+		FitOrd:            st.fit.ord,
+		BodiesOrd:         st.bodies,
+		Change:            st.change,
+		LimitingDimension: st.limitingDimension,
+		Omissions:         omissions,
+	}
 	st.change = ""
+	st.limitingDimension = ""
+	st.prev = nil
 	t.sessions.Store(sessionID, st)
-	return facts
+	return facts, receipts
 }
 
 func (m *Service) cutoffKey(ctx context.Context, sess *api.Session, cfg compaction.CompactionConfig, view *store.CompactionView) cutoffKey {
@@ -200,18 +349,23 @@ func (m *Service) cutoffKey(ctx context.Context, sess *api.Session, cfg compacti
 
 // holdCanonicalTail keeps the bounded tail's first row across appends. A read
 // that hard bounds cut below the held row forces one anchored advance.
-func (t *cutoffTracker) holdTail(key cutoffKey, sessionID string, rows []api.Message, truncated bool, bounds tailWindowBounds) ([]api.Message, bool) {
+func (t *cutoffTracker) holdTail(key cutoffKey, sessionID string, rows []api.Message, truncated bool, limitDim string, bounds tailWindowBounds) ([]api.Message, bool, bool) {
 	if len(rows) == 0 {
-		return rows, truncated
+		return rows, truncated, false
 	}
 	alloc := workingSetAllocation{rows: bounds.maxRows, tokens: bounds.maxTokens, bytes: bounds.maxBytes}
 	exchangeBounds := indexDraftExchanges(rows)
-	out, cut := rows, truncated
+	out, cut, advanced := rows, truncated, false
 	t.update(sessionID, key, rows, func(st *cutoffState) {
 		firstOrd := exchangeBounds.minOrd(rows[0])
 		if truncated && st.tail.ord < firstOrd {
 			st.tail = exchangeBounds.mark(rows[advanceCutoff(rows, alloc, 0)])
-			st.note(cutoffTailAdvanced)
+			dim := limitDim
+			if dim == "" {
+				_, dim = fittingStartWithDimension(rows, alloc.lessReserve())
+			}
+			st.note(cutoffTailAdvanced, dim)
+			advanced = true
 		}
 		if st.tail.ord > firstOrd {
 			if at := firstAtOrAfter(rows, st.tail.ord); at < len(rows) {
@@ -219,18 +373,24 @@ func (t *cutoffTracker) holdTail(key cutoffKey, sessionID string, rows []api.Mes
 			}
 		}
 	})
-	return out, cut
+	return out, cut, advanced
 }
 
 // holdWorkingSet returns the first ordinal of the canonical recent suffix.
 func (t *cutoffTracker) holdWorkingSet(key cutoffKey, sessionID string, rows []api.Message, alloc workingSetAllocation) int64 {
+	start, _ := t.holdWorkingSetWithAdvance(key, sessionID, rows, alloc)
+	return start
+}
+
+func (t *cutoffTracker) holdWorkingSetWithAdvance(key cutoffKey, sessionID string, rows []api.Message, alloc workingSetAllocation) (int64, bool) {
 	idx := api.UserIntentBoundary(rows) - 1
 	if idx < 0 || rows[idx].Ord <= 0 {
-		return 0
+		return 0, false
 	}
 	start := rows[idx].Ord + 1
 	after := rows[idx+1:]
 	bounds := indexDraftExchanges(after)
+	advanced := false
 	t.update(sessionID, key, rows, func(st *cutoffState) {
 		boundary := selectWorkingSetBoundary(after, alloc, st.work.ord)
 		if boundary.startOrd == 0 {
@@ -238,13 +398,14 @@ func (t *cutoffTracker) holdWorkingSet(key cutoffKey, sessionID string, rows []a
 		}
 		start = boundary.startOrd
 		if boundary.advanced {
-			st.note(cutoffWorkAdvanced)
+			st.note(cutoffWorkAdvanced, boundary.limitingDimension)
+			advanced = true
 		}
 		if start > st.work.ord {
 			st.work = bounds.mark(after[firstAtOrAfter(after, start)])
 		}
 	})
-	return start
+	return start, advanced
 }
 
 // noteFitCut feeds a tighter final fit back into later projection: the working
@@ -260,13 +421,13 @@ func (t *cutoffTracker) noteFit(key cutoffKey, sessionID string, rows, fitted []
 	t.update(sessionID, key, rows, func(st *cutoffState) {
 		if bodies > st.bodies {
 			st.bodies = bodies
-			st.note(cutoffFitAdvanced)
+			st.note(cutoffFitAdvanced, cutoffLimitTokens)
 		}
 		if through == 0 || at < 0 || bounds.minOrd(fitted[at]) <= st.fit.ord {
 			return
 		}
 		st.fit = bounds.mark(fitted[at])
-		st.note(cutoffFitAdvanced)
+		st.note(cutoffFitAdvanced, cutoffLimitTokens)
 		if st.fit.ord > st.work.ord {
 			st.work = st.fit
 		}

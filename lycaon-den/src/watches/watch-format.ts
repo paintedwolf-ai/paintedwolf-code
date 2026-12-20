@@ -12,18 +12,25 @@ export const DEFAULT_RUN_SPEND_LIMIT_NANO_USD = 2_000_000_000;
 export const DEFAULT_DAILY_RUN_CAP = 8;
 export const DEFAULT_MIN_GAP_MINUTES = 15;
 
-// Calendar wire days are the lowercase English weekday names, independent
-// of the viewer's locale. Derive labels from the same calendar as preview.
-const weekdayFormat = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long" });
-const weekdayLabels = new Map<string, string>();
-for (let day = 1; day <= 7; day++) {
-  const label = weekdayFormat.format(Date.UTC(1970, 0, day));
-  weekdayLabels.set(label.toLowerCase(), label);
-}
+export type Day = WatchCalendarSchedule["days"][number];
+export type Weekday = Exclude<Day, "every_day" | "weekdays">;
 
-export function isCalendarWeekday(day: string): boolean {
-  return weekdayLabels.has(day);
-}
+/** Keyed by the generated day union, so a new wire day fails typecheck until it has a label. */
+export const DAY_LABELS: Record<Day, string> = {
+  every_day: "Every day",
+  weekdays: "Weekdays",
+  monday: "Monday",
+  tuesday: "Tuesday",
+  wednesday: "Wednesday",
+  thursday: "Thursday",
+  friday: "Friday",
+  saturday: "Saturday",
+  sunday: "Sunday",
+};
+
+/** Specific days in calendar order. */
+export const WEEKDAYS: readonly Weekday[] = (Object.keys(DAY_LABELS) as Day[])
+  .filter((day): day is Weekday => day !== "every_day" && day !== "weekdays");
 
 export function viewerTimeZone(): string {
   try {
@@ -37,7 +44,7 @@ export function viewerTimeZone(): string {
 
 export function isValidTimeZone(tz: string): boolean {
   const trimmed = tz.trim();
-  if (!trimmed) return false;
+  if (!trimmed || /^[+-]/.test(trimmed)) return false;
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: trimmed });
     return true;
@@ -47,7 +54,8 @@ export function isValidTimeZone(tz: string): boolean {
 }
 
 /** Formats `every_minutes` in the largest exact unit per standing-watches spec. */
-export function formatEveryMinutes(minutes: number): string {
+function formatEveryMinutes(minutes: number): string {
+  if (minutes === 1) return "Every minute";
   if (minutes === 10_080) return "Every week";
   if (minutes > 0 && minutes % 1_440 === 0) {
     const days = minutes / 1_440;
@@ -66,11 +74,11 @@ function formatCalendarSchedule(
 ): string {
   let daysLabel = "Selected days";
   if (cal.days.includes("every_day")) {
-    daysLabel = "Every day";
+    daysLabel = DAY_LABELS.every_day;
   } else if (cal.days.includes("weekdays")) {
-    daysLabel = "Weekdays";
+    daysLabel = DAY_LABELS.weekdays;
   } else if (cal.days.length > 0) {
-    daysLabel = cal.days.map((d) => weekdayLabels.get(d) ?? d).join(", ");
+    daysLabel = cal.days.map((d) => DAY_LABELS[d]).join(", ");
   }
   const timesLabel = cal.times.join(", ");
   const zoneSuffix = timeZone?.trim() ? ` (${timeZone.trim()})` : "";
@@ -175,7 +183,7 @@ export function formatActivitySpendHeader(
   );
   const count = activeList.length;
   const noun = count === 1 ? "standing watch" : "standing watches";
-  return `Up to ${formatNanoUsdShort(totalNano)} a day across ${count} ${noun}`;
+  return `Estimated limit ${formatNanoUsdShort(totalNano)} a day across ${count} ${noun}`;
 }
 
 export function formatStandingStateLabel(
@@ -187,6 +195,7 @@ export function formatStandingStateLabel(
       return "Enabled";
     case "paused":
       if (reason === "consecutive_failures") return "Paused · 3 failed runs";
+      if (reason === "source_unavailable") return "Paused · source unavailable";
       if (reason === "target_unavailable") return "Paused · target chat closed";
       return "Paused";
     case "disabled":
@@ -196,12 +205,12 @@ export function formatStandingStateLabel(
   }
 }
 
-export function formatWatchRunStatus(status: WatchRun["status"]): string {
+export function formatWatchRunStatus(status: WatchRun["status"], reservedAt?: string): string {
   switch (status) {
     case "pending":
       return "Pending";
     case "queued":
-      return "Queued";
+      return reservedAt ? "Starting" : "Queued";
     case "running":
       return "Running";
     case "waiting_for_owner":

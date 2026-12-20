@@ -2,7 +2,6 @@ package providerwire
 
 import (
 	"encoding/json"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
@@ -27,33 +26,7 @@ func SystemPreambleEnd(messages []api.Message) int {
 
 // SystemPreamble keeps host events in order for templates with one system slot.
 func SystemPreamble(messages []api.Message) []api.Message {
-	out := make([]api.Message, 0, len(messages))
-	leading := SystemPreambleEnd(messages)
-	var parts []string
-	for _, message := range messages[:leading] {
-		parts = append(parts, message.Content)
-	}
-	if leading > 0 {
-		preamble := messages[0]
-		preamble.Content = strings.Join(parts, "\n\n")
-		// The merged block ends at the last boundary inside it.
-		for _, message := range messages[:leading] {
-			if message.PromptCacheBreakpoint != api.PromptCacheTierNone {
-				preamble.PromptCacheBreakpoint = message.PromptCacheBreakpoint
-			}
-		}
-		out = append(out, preamble)
-	}
-	for _, message := range messages[leading:] {
-		if message.Role == api.MessageRoleSystem {
-			if len(out) > 0 && out[len(out)-1].Role == api.MessageRoleTool {
-				foldSystemIntoTool(&out[len(out)-1], message)
-				continue
-			}
-			message.Role = api.MessageRoleUser
-		}
-		out = append(out, message)
-	}
+	out, _ := SystemPreambleWithProvenance(messages)
 	return out
 }
 

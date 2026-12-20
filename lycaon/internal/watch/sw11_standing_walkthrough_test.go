@@ -11,6 +11,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -66,7 +67,7 @@ func TestSW11StandingWatchesEndToEndWalkthrough(t *testing.T) {
 	batchKept, hasKept, err := watch.ReserveCollectBatch(ctx, h.store, watch.Owner{Kind: watch.OwnerSession,
 		ProjectID: h.projectID,
 		SessionID: "chat-1",
-	}, "req:sw11:kept")
+	}, inject.WatchDestination{Key: "req:sw11:kept"})
 	testutil.FailErr(t, "reserve kept receipt", err)
 	if !hasKept || len(batchKept.Matches) != 1 || batchKept.Matches[0].Outcome != string(watch.OutcomeKept) {
 		t.Fatalf("expected kept receipt for agent collection, got %+v", batchKept)
@@ -151,12 +152,6 @@ func TestSW11StandingWatchesOwnRunExclusionDismissalAndScale(t *testing.T) {
 	ctx := t.Context()
 	restartedStore := h.store
 	restartedEngine := h.engine
-	auth := watch.Authority{
-		ProjectDir: h.rootDir,
-		RootPaths:  []string{h.rootDir},
-		Roots:      []watch.WatchRootGrant{{Label: "repo", RootID: h.rootID, Path: h.rootDir}},
-	}
-
 	// 6. File-change standing watch whose own run edits the watched file does NOT retrigger itself.
 	ledger := sourceledger.New(h.db, t.TempDir(), sourceledger.Timing{})
 	fileSW, err := restartedEngine.Create(ctx, h.ownerID, watch.StandingWatchInput{
@@ -165,7 +160,6 @@ func TestSW11StandingWatchesOwnRunExclusionDismissalAndScale(t *testing.T) {
 		Prompt:     "Format watched.txt",
 		Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "watched.txt"}},
 		TimeZone:   "UTC",
-		Authority:  auth,
 	})
 	testutil.FailErr(t, "create file_change standing watch", err)
 
@@ -191,6 +185,7 @@ func TestSW11StandingWatchesOwnRunExclusionDismissalAndScale(t *testing.T) {
 		t.Fatalf("expected 1 running file_change run, got %+v", fileRuns1)
 	}
 	runSessionID := fileRuns1[0].SessionID
+	watch.BindSourceInvocations(t, h.db, h.projectID, h.ownerID, fileRuns1[0])
 
 	// Run's own write-door edit + formatter command-window edit in runSessionID must NOT schedule a second run.
 	h.clock.Advance(20 * time.Minute)
@@ -200,7 +195,7 @@ func TestSW11StandingWatchesOwnRunExclusionDismissalAndScale(t *testing.T) {
 		RecordLocation: sourceledger.RecordLocation{RootID: h.rootID, Path: "watched.txt"},
 		Op:             api.SourceChangeOpWrite,
 		Origin:         api.SourceChangeOriginAgent,
-		SessionID:      runSessionID,
+		SessionID:      runSessionID, ToolCallID: "write", ToolName: "write", Turn: 1,
 		Cause:          "agent_edit",
 		CaptureQuality: "exact",
 		Before:         []byte("v2-ext\n"),
@@ -208,18 +203,7 @@ func TestSW11StandingWatchesOwnRunExclusionDismissalAndScale(t *testing.T) {
 	}))
 	testutil.FailErr(t, "notify own agent edit", restartedStore.NotifyWorkspaceChange(ctx, h.projectID, h.rootDir))
 
-	testutil.FailErr(t, "own formatter edit watched.txt", os.WriteFile(filepath.Join(h.rootDir, "watched.txt"), []byte("v4-own-fmt\n"), 0o644))
-	testutil.FailErr(t, "record own formatter edit", ledger.Record(ctx, sourceledger.RecordInput{
-		ProjectID:      h.projectID,
-		RecordLocation: sourceledger.RecordLocation{RootID: h.rootID, Path: "watched.txt"},
-		Op:             api.SourceChangeOpWrite,
-		Origin:         api.SourceChangeOriginExternal,
-		SessionID:      runSessionID,
-		Cause:          sourceledger.CauseCommandWindow,
-		CaptureQuality: "observed",
-		Before:         []byte("v3-own-edit\n"),
-		After:          []byte("v4-own-fmt\n"),
-	}))
+	watch.FormatWatchedFile(t, h.db, ledger, h.projectID, h.rootID, h.rootDir, runSessionID, "v4-own-fmt\n")
 	testutil.FailErr(t, "notify own formatter edit", restartedStore.NotifyWorkspaceChange(ctx, h.projectID, h.rootDir))
 	testutil.FailErr(t, "settle file run 1", restartedEngine.SettleRun(ctx, runSessionID, watch.RunCompleted))
 
@@ -282,25 +266,32 @@ func TestSW11StandingWatchesOwnRunExclusionDismissalAndScale(t *testing.T) {
 
 func newSW11RestartedStandingStore(t *testing.T, h *standingHarness) (*watch.Store, *watch.StandingEngine) {
 	t.Helper()
-	restartedStore := watch.NewStore(h.db, h.clock)
+	restartedStore := watch.NewStore(h.db, h.clock, watch.ProjectRootAuthority(h.db))
 	restartedEngine := restartedStore.Standing()
-	auth := watch.Authority{
-		ProjectDir: h.rootDir,
-		RootPaths:  []string{h.rootDir},
-		Roots:      []watch.WatchRootGrant{{Label: "repo", RootID: h.rootID, Path: h.rootDir}},
-	}
 	restartedEngine.SetCallbacks(watch.StandingCallbacks{
-		ModelPriceCheck:   func(_ context.Context, _, _ string) (bool, error) { return true, nil },
-		PersonAccessCheck: func(_ context.Context, _, _ string) (bool, error) { return true, nil },
-		ProjectDefaults: func(_ context.Context, _ string) (string, string, string, watch.Authority) {
-			return "default", "openai:gpt-5", "America/New_York", auth
+		ModelPriceCheck: func(_ context.Context, _, _ string) (bool, error) { return true, nil },
+		ProjectDefaults: func(_ context.Context, _ []string) (string, string, string) {
+			return "default", "openai:gpt-5", "America/New_York"
 		},
 		RunDispatcher: func(rCtx context.Context, sw watch.StandingWatch, run watch.WatchRun, prompt string) (watch.StandingRunDispatchOutcome, error) {
 			sid := "catchup-chat-" + run.RunID[:8]
 			testdbseed.InsertSession(t, h.db, sid, sw.ProjectID)
-			_ = restartedEngine.RecordChatProvenance(rCtx, watch.StandingChatProvenance{
-				SessionID: sid, ProjectID: sw.ProjectID, WatchID: sw.WatchID, WatchName: sw.Name, RunID: run.RunID,
-			})
+			tx, err := h.db.BeginTx(rCtx, nil)
+			if err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
+			defer func() { _ = tx.Rollback() }()
+			if sw.Target.Kind == "new_chat" && run.SessionID == "" {
+				if err := restartedEngine.LinkRunSessionTx(rCtx, tx, run.RunID, sid); err != nil {
+					return watch.StandingRunDispatchOutcome{}, err
+				}
+			}
+			if err := restartedEngine.AdmitRunTx(rCtx, tx, run.RunID, sid); err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
+			if err := tx.Commit(); err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
 			h.mu.Lock()
 			h.dispatched = append(h.dispatched, dispatchedRunRecord{WatchID: sw.WatchID, RunID: run.RunID, SessionID: sid, Prompt: prompt})
 			h.mu.Unlock()

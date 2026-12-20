@@ -7,30 +7,30 @@ import type { ProgressStep } from "../api/types.ts";
 describe("ProgressStrip", () => {
   it("replaces verification status and its receipt tip on updates", () => {
     const [steps, setSteps] = createSignal<ProgressStep[]>([
-      { state: "pending", label: "Build app", verification: { status: "Pending", subject: "Den" } },
+      { state: "pending", label: "Build app", verification: { status: "unverified", subject: "Den" } },
     ]);
     render(() => <ProgressStrip steps={steps()} />);
-    const status = screen.getByText("Pending");
+    const status = screen.getByText("Unverified");
     expect(status.getAttribute("data-tip")).toBe("Den");
     expect(status.hasAttribute("title")).toBe(false);
 
     flush(() => setSteps([{
       state: "done", label: "Build app",
-      verification: { status: "Passed", subject: "Den", version: "2.0.4", receipt_id: "receipt-1" },
+      verification: { status: "verified", subject: "Den", version: "2.0.4", receipt_id: "receipt-1" },
     }]));
-    expect(screen.getByText("Passed").getAttribute("data-tip")).toBe("Den · 2.0.4 · receipt-1");
-    expect(screen.queryByText("Pending")).toBeNull();
+    expect(screen.getByText("Verified").getAttribute("data-tip")).toBe("Den · 2.0.4 · receipt-1");
+    expect(screen.queryByText("Unverified")).toBeNull();
     expect(screen.getByTestId("progress-strip-item").getAttribute("data-state")).toBe("done");
 
     flush(() => setSteps([{
       state: "done", label: "Build app",
-      verification: { status: "Superseded", subject: "Den", version: "2.0.4", receipt_id: "receipt-1" },
+      verification: { status: "failed", subject: "Den", version: "2.0.4", receipt_id: "receipt-1" },
     }]));
-    expect(screen.getByText("Superseded")).toBeTruthy();
-    expect(screen.queryByText("Passed")).toBeNull();
+    expect(screen.getByText("Failed")).toBeTruthy();
+    expect(screen.queryByText("Verified")).toBeNull();
 
     flush(() => setSteps([{ state: "done", label: "Build app" }]));
-    expect(screen.queryByText("Superseded")).toBeNull();
+    expect(screen.queryByText("Failed")).toBeNull();
   });
 
   it("renders block-looking labels with inline formatting at row size", () => {

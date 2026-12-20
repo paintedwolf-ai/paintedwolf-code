@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,11 +26,11 @@ func NotifyEvents(s *Store) {
 	}
 }
 
-func publishAgentWatchEventTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registration, revision int) {
+func publishAgentWatchEventTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registration, revision int) error {
 	if s == nil || s.standing == nil {
-		return
+		return nil
 	}
-	publishWatchEventTx(ctx, s.standing, tx, "watch.updated", reg.Owner.ProjectID, reg.Owner.SessionID, reg.WatchID, "", revision)
+	return publishWatchEventTx(ctx, s.standing, tx, "watch.updated", reg.Owner.ProjectID, reg.Owner.SessionID, reg.WatchID, "", revision)
 }
 
 // ListProjectAgentWatches returns session- and job-owned watch registrations in projectID.
@@ -137,9 +138,10 @@ func LoadFinalReceipt(ctx context.Context, database db.DBTX, watchID string) (*C
 	var cancelRec *CancelReceipt
 	if savedReceipt != "" {
 		var r CancelReceipt
-		if json.Unmarshal([]byte(savedReceipt), &r) == nil && r.Handle != "" {
-			cancelRec = &r
+		if err := json.Unmarshal([]byte(savedReceipt), &r); err != nil {
+			return nil, nil, nil, err
 		}
+		cancelRec = &r
 	}
 	var m RecordedMatch
 	var evidenceStr, createdStr string
@@ -169,9 +171,8 @@ func ListWatchRunsWindow(ctx context.Context, s *Store, projectID string, endedS
 	if !s.Configured() || strings.TrimSpace(projectID) == "" {
 		return nil, nil
 	}
-	sinceStr := endedSince.UTC().Format(time.RFC3339Nano)
-	rows, err := s.db.QueryContext(ctx, watchRunsWindowSQL,
-		strings.TrimSpace(projectID), sinceStr)
+	pid := strings.TrimSpace(projectID)
+	rows, err := s.db.QueryContext(ctx, windowQuery, pid, pid, endedSince.UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return nil, err
 	}
@@ -183,6 +184,9 @@ func ListWatchRunsWindow(ctx context.Context, s *Store, projectID string, endedS
 			return nil, sErr
 		}
 		out[r.WatchID] = append(out[r.WatchID], r)
+	}
+	for _, runs := range out {
+		slices.SortFunc(runs, recentRunOrder)
 	}
 	return out, rows.Err()
 }
@@ -215,28 +219,6 @@ func LoadWatchEventRecordTx(ctx context.Context, s *Store, tx *sql.Tx, projectID
 		return nil, nil, rErr
 	}
 	return nil, &reg, nil
-}
-
-// LoadWatchRunEventRecordTx loads a watch run and its standing watch name inside tx.
-func LoadWatchRunEventRecordTx(ctx context.Context, tx *sql.Tx, runID string) (WatchRun, string, int, error) {
-	run, err := scanWatchRun(tx.QueryRowContext(ctx, `SELECT run_id, watch_id, project_id, run_key, status,
-		scheduled_for, COALESCE(session_id, ''), missed_count, condition_detail_json,
-		COALESCE(gate_snapshot_json, ''), prompt_snapshot, spend_limit_usd, allow_unpriced,
-		created_at, COALESCE(started_at, ''), COALESCE(ended_at, '')
-		FROM watch_runs WHERE run_id = ?`, strings.TrimSpace(runID)))
-	if err != nil {
-		return WatchRun{}, "", 0, err
-	}
-	var name string
-	var rev int
-	_ = tx.QueryRowContext(ctx, `SELECT COALESCE(sws.name, ''), COALESCE(wr.revision, 1)
-		FROM watch_registrations wr
-		LEFT JOIN standing_watch_settings sws ON sws.watch_id = wr.watch_id
-		WHERE wr.watch_id = ?`, run.WatchID).Scan(&name, &rev)
-	if rev <= 0 {
-		rev = 1
-	}
-	return run, name, rev, nil
 }
 
 // IsAgentWatchKeepable reports whether reg is live and uses only person-ownable conditions.

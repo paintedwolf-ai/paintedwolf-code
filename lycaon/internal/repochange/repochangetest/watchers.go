@@ -3,11 +3,11 @@ package repochangetest
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -75,39 +75,22 @@ func DisableSentinel(t testing.TB) {
 	t.Cleanup(func() { repochange.SentinelDeviceCheckForTest.Store(previous) })
 }
 
-// CountQuietWaits counts timed waits taken through repochange.WaitQuiet until
-// test cleanup runs.
-func CountQuietWaits(t testing.TB) *atomic.Int64 {
-	t.Helper()
-	var waits atomic.Int64
-	fn := func(ctx context.Context, d time.Duration) bool {
-		waits.Add(1)
-		timer := time.NewTimer(d)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return false
-		case <-timer.C:
-			return true
-		}
-	}
-	previous := repochange.QuietWaitForTest.Swap(&fn)
-	t.Cleanup(func() { repochange.QuietWaitForTest.Store(previous) })
-	return &waits
-}
-
-// HoldDelivery blocks observer delivery for root until release is called (or
-// test cleanup runs), so tests can exercise fail-closed unsettled behavior.
-func HoldDelivery(t testing.TB, root string) (release func()) {
+// HoldDeliverySynced blocks observer delivery for root and returns a channel
+// that closes once an observer callback has actually entered the blocked gate.
+func HoldDeliverySynced(t testing.TB, root string) (entered <-chan struct{}, release func()) {
 	t.Helper()
 	clean := filepath.Clean(root)
+	started := make(chan struct{})
 	gate := make(chan struct{})
 	var closeOnce, blockOnce sync.Once
 	unregister := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
 		if filepath.Clean(ev.ProjectDir) != clean {
 			return
 		}
-		blockOnce.Do(func() { <-gate })
+		blockOnce.Do(func() {
+			close(started)
+			<-gate
+		})
 	})
 	release = func() {
 		closeOnce.Do(func() {
@@ -116,5 +99,43 @@ func HoldDelivery(t testing.TB, root string) (release func()) {
 		})
 	}
 	t.Cleanup(release)
-	return release
+	return started, release
+}
+
+// AwaitDeliveryHeld waits for a HoldDeliverySynced observer to enter, failing
+// with a diagnostic message and releasing the hold if it does not enter within
+// a bounded window.
+func AwaitDeliveryHeld(t testing.TB, entered <-chan struct{}, release func()) {
+	t.Helper()
+	if err := awaitDeliveryHeld(t.Context(), entered, release, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func awaitDeliveryHeld(ctx context.Context, entered <-chan struct{}, release func(), timeout time.Duration) error {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-entered:
+		return nil
+	case <-timer.C:
+		if release != nil {
+			release()
+		}
+		return fmt.Errorf("blocked delivery observer did not enter within %s", timeout)
+	case <-ctx.Done():
+		if release != nil {
+			release()
+		}
+		return fmt.Errorf("test context ended before blocked delivery observer entered: %w", ctx.Err())
+	}
+}
+
+// ControlStream gives root's watch, for the rest of the test, a stream that
+// carries no platform events and proves order on every platform: changes
+// reach observers only through the test's own notifications. Call it before
+// the root is watched.
+func ControlStream(t testing.TB, root string) {
+	t.Helper()
+	t.Cleanup(repochange.ControlStreamForTest(root))
 }

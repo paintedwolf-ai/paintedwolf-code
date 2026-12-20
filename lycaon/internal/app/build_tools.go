@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretspan"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -54,7 +55,10 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 	}
 	waitStore := &awaitstore.Store{DB: b.storage.Database}
 	subscriptions := b.server.Coordinator.CoordinatorLoop().Waits.Subscriptions
-	watchStore := newCoordinatorWatchStore(b.storage.Database, b.sessions, subscriptions, b.workerRuntime)
+	authority := func(ctx context.Context, reg watch.Registration) (bool, watch.AuthorityReason, error) {
+		return checkWatchAuthority(b, ctx, reg)
+	}
+	watchStore := newCoordinatorWatchStore(b.storage.Database, authority, b.sessions, subscriptions, b.workerRuntime)
 	if watchStore != nil {
 		if b.storage.Sessions != nil && b.storage.Sessions.Evidence != nil {
 			watchStore.SetMatchReceiptMint(b.storage.Sessions.Evidence.MintWatchMatchReceiptTx)
@@ -115,6 +119,7 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 	if err := b.wireWaitRecovery(subscriptions, waitStore); err != nil {
 		return err
 	}
+	b.wireCacheRefresh()
 
 	if err := boot.ValidateServeWiring(boot.ServeWiring{
 		PostureRegistry: b.agents.Postures,
@@ -130,6 +135,7 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 
 func newCoordinatorWatchStore(
 	database *db.Store,
+	authority watch.AuthorityChecker,
 	sessRuntime *sessions.Runtime,
 	subscriptions *loopwake.WaitSubscriptions,
 	workerRuntime *workerruntime.Runtime,
@@ -137,7 +143,7 @@ func newCoordinatorWatchStore(
 	if database == nil {
 		return nil
 	}
-	watchStore := watch.NewStore(database, nil)
+	watchStore := watch.NewStore(database, nil, authority)
 	if sessRuntime != nil && sessRuntime.Manager != nil && sessRuntime.Manager.Processes != nil {
 		processes := sessRuntime.Manager.Processes
 		processes.SetWatches(watchStore)
@@ -170,6 +176,9 @@ func wireCoordinatorWatchDelivery(
 		return
 	}
 	mgr := sessRuntime.Manager
+	if mgr.Submissions != nil {
+		mgr.Submissions.WatchStore = watchStore
+	}
 	mgr.SetWatchDelivery(&watch.Delivery{
 		Store: watchStore,
 		WorkerJobID: func(ctx context.Context, childSessionID string) string {
@@ -184,9 +193,9 @@ func wireCoordinatorWatchDelivery(
 		watchStore.SetAmbientWakeGate(watch.AmbientWakeGate{
 			SessionEligible: mgr.Submissions.AmbientWakeEligible,
 			WorkflowAdmit:   coordLoop.Admission.AdmitAmbientWatchWake,
-			DispatchTurn: func(ctx context.Context, sessionID, submissionID, text string, onAdmitted func() error) error {
+			DispatchTurn: func(ctx context.Context, sessionID, submissionID, text string, admission *sessionstore.SubmissionAdmission) error {
 				return coordLoop.Nudges.RunWatchWake(ctx, sessionID, "ambient_watch", func(ctx context.Context) error {
-					_, err := mgr.Submissions.AmbientWatchWake(ctx, sessionID, submissionID, text, onAdmitted)
+					_, err := mgr.Submissions.AmbientWatchWake(ctx, sessionID, submissionID, text, admission)
 					return err
 				})
 			},
@@ -234,6 +243,9 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	taskDeps.Reviews = workerOps
 	b.sessions.Manager.Coordinator.Guards.SetTaskIdentityResolver(taskDeps.IdentityResolver())
 	b.sessions.Manager.Coordinator.Guards.SetAskInstructionCheck(workerOps.CheckAskInstruction)
+	if b.workflows != nil && b.workflows.Manager != nil {
+		b.workflows.Manager.Verdicts.OnVerdictWorkersAccounted = workerOps.AccountVerdictJobs
+	}
 	if err := worker.RegisterTaskTool(b.execution.Host.Registry, taskDeps); err != nil {
 		return fmt.Errorf("task tool: %w", err)
 	}
@@ -399,6 +411,7 @@ func (b *serveBuilder) wireMCP() error {
 			b.interactions.Processes.Output.SetCaptureProjector(captureProjector)
 		}
 		if recorder, ok := b.sessions.Invocations.(*invocation.SQLRecorder); ok && b.execution.Host != nil && b.execution.Host.Commands != nil {
+			b.sessions.Manager.Verification.SetSettlementReader(recorder.VerificationBindings())
 			programSettings, err := settings.LoadCommandProgramsSettings()
 			if err != nil {
 				return err
@@ -513,6 +526,11 @@ func (a derivedCommandWatchAdapter) HandoffCommand(
 		WaitCondition: h.WaitCondition,
 		OutputCursor:  h.OutputCursor,
 	}, true, nil
+}
+
+func (derivedCommandWatchAdapter) HandoffBound(commandHandle string, outputCursor int64) command.DerivedCommandHandoff {
+	h := watch.DerivedCommandHandoffBound(commandHandle, outputCursor)
+	return command.DerivedCommandHandoff{Handle: h.Handle, WatchHandle: h.WatchHandle, WaitCondition: h.WaitCondition, OutputCursor: h.OutputCursor}
 }
 
 func (a derivedCommandWatchAdapter) ReconcileShellJoin(ctx context.Context, tc tools.ToolContext, commandHandle string) error {

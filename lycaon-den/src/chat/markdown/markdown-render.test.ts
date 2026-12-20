@@ -1,6 +1,17 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
+import { createMemo, createRoot, flush } from "solid-js";
+import { marked } from "marked";
+import {
+  recordChatLocations,
+  refreshChatLocations,
+} from "../../files/source/chat-locations.ts";
+import {
+  clearOutsideRoot,
+  recordOutsideRoot,
+} from "../../files/source/outside-namespace.ts";
 import { renderMarkdownHtml } from "./markdown-render.ts";
+import { workerTranscriptMarkdownSource } from "./markdown-output.ts";
 import {
   buildProseCitationIndex,
   buildProseNavigationIndex,
@@ -643,5 +654,177 @@ describe("sanitizer fail-closed", () => {
       forceNullSanitizeOnce = false;
     }
     expect(renderMarkdownHtml("**hi**")).toContain("<strong>hi</strong>");
+  });
+
+  it("renders nested XML entities from worker envelopes as literal text and strips active markup", () => {
+    const doubleEncoded = `<task job_id="job-1"><task_result>&amp;lt;img src=x onerror=alert(1)&amp;gt; and &amp;lt;script&amp;gt;alert(1)&amp;lt;/script&amp;gt;</task_result></task>`;
+    const html = renderMarkdownHtml(workerTranscriptMarkdownSource(doubleEncoded));
+    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain("<script");
+
+    const singleEncoded = `<task job_id="job-2"><task_result>&lt;script&gt;alert(1)&lt;/script&gt;safe</task_result></task>`;
+    const sanitized = renderMarkdownHtml(workerTranscriptMarkdownSource(singleEncoded));
+    expect(sanitized).toContain("safe");
+    expect(sanitized).not.toContain("<script");
+  });
+});
+
+describe("project-scoped location cache invalidation", () => {
+  it("re-renders owning project markdown when locations arrive while unrelated projects keep cached output", () => {
+    const projectA = "p-loc-cache-a";
+    const projectB = "p-loc-cache-b";
+    const anchor = "var/lib/example-workspace/notes";
+    const fileName = "summary.md";
+    const label = "@notes";
+    const outPath = `${anchor}/${fileName}`;
+    const source = `Inspect \`${fileName}\` for details.`;
+    const navFor = (id: string, projectId: string, rootId: string) =>
+      buildProseNavigationIndex([
+        {
+          id,
+          syntax: "code",
+          status: "resolved",
+          explicit: true,
+          mention: fileName,
+          project_id: projectId,
+          root_id: rootId,
+          path: outPath,
+          entry_kind: "file",
+        },
+      ]);
+    const navA = navFor("ref-a", projectA, "outside-a");
+    const navB = navFor("ref-b", projectB, "outside-b");
+
+    flush(() => {
+      recordOutsideRoot(projectA, "outside-a");
+      recordOutsideRoot(projectB, "outside-b");
+    });
+    const parseSpy = vi.spyOn(marked, "parse");
+    let runsA = 0;
+    let runsB = 0;
+    let dispose: (() => void) | undefined;
+
+    try {
+      const { htmlA, htmlB } = createRoot((d) => {
+        dispose = d;
+        return {
+          htmlA: createMemo(() => {
+            runsA += 1;
+            return renderMarkdownHtml(source, {
+              projectId: projectA,
+              navigation: navA,
+              requireValidatedProjectPaths: true,
+            });
+          }),
+          htmlB: createMemo(() => {
+            runsB += 1;
+            return renderMarkdownHtml(source, {
+              projectId: projectB,
+              navigation: navB,
+              requireValidatedProjectPaths: true,
+            });
+          }),
+        };
+      });
+
+      expect(htmlA()).toContain(`data-tip="/${outPath}"`);
+      expect(htmlB()).toContain(`data-tip="/${outPath}"`);
+      expect(runsA).toBe(1);
+      expect(runsB).toBe(1);
+      const parsesAfterInitial = parseSpy.mock.calls.length;
+
+      flush(() => refreshChatLocations(projectA));
+      expect(htmlA()).toContain(`data-tip="/${outPath}"`);
+      expect(htmlB()).toContain(`data-tip="/${outPath}"`);
+      expect(runsA).toBe(1);
+      expect(runsB).toBe(1);
+      expect(parseSpy.mock.calls.length).toBe(parsesAfterInitial);
+
+      const locationA = {
+        id: "loc-notes-a",
+        session_id: "sess-a",
+        root_id: "outside-a",
+        label,
+        kind: "folder" as const,
+        anchor,
+        path: `/${anchor}`,
+        hidden: false,
+        available: true,
+      };
+      flush(() => recordChatLocations(projectA, [locationA]));
+      expect(htmlA()).toContain(`data-tip="${label}/${fileName}"`);
+      expect(runsA).toBe(2);
+      expect(runsB).toBe(1);
+      const parsesAfterUpdateA = parseSpy.mock.calls.length;
+      expect(parsesAfterUpdateA).toBe(parsesAfterInitial + 1);
+
+      const cachedB = renderMarkdownHtml(source, {
+        projectId: projectB,
+        navigation: navB,
+        requireValidatedProjectPaths: true,
+      });
+      expect(cachedB).toContain(`data-tip="/${outPath}"`);
+      expect(parseSpy.mock.calls.length).toBe(parsesAfterUpdateA);
+
+      flush(() => recordChatLocations(projectA, [{ ...locationA }]));
+      expect(htmlA()).toContain(`data-tip="${label}/${fileName}"`);
+      expect(runsA).toBe(2);
+      expect(parseSpy.mock.calls.length).toBe(parsesAfterUpdateA);
+    } finally {
+      dispose?.();
+      parseSpy.mockRestore();
+      recordChatLocations(projectA, []);
+      clearOutsideRoot(projectA);
+      clearOutsideRoot(projectB);
+    }
+  });
+});
+
+describe("literal HTML comment handling", () => {
+  it("strips source comments in a single pass while preserving surrounding text, incomplete delimiters, split literals, code, and ordinary markup", () => {
+    const withSurrounding = renderMarkdownHtml(
+      "before <!-- secret --> after",
+      { literalHtml: true },
+    );
+    expect(withSurrounding).toContain("before");
+    expect(withSurrounding).toContain("after");
+    expect(withSurrounding).not.toContain("secret");
+
+    const adjacent = renderMarkdownHtml(
+      "<!-- one --><!-- two -->visible",
+      { literalHtml: true },
+    );
+    expect(adjacent).toContain("visible");
+    expect(adjacent).not.toContain("one");
+    expect(adjacent).not.toContain("two");
+
+    const unclosed = renderMarkdownHtml(
+      "lead <!-- unclosed tail",
+      { literalHtml: true },
+    );
+    expect(unclosed).toContain("&lt;!-- unclosed tail");
+
+    const splitLiteral = renderMarkdownHtml(
+      "<custom-tag>a<!<!---->--keep-->b</custom-tag>",
+      { literalHtml: true },
+    );
+    expect(splitLiteral).toContain("&lt;custom-tag&gt;a&lt;!--keep--&gt;b&lt;/custom-tag&gt;");
+    expect(splitLiteral).not.toContain("<custom-tag>");
+
+    const literalCode = renderMarkdownHtml(
+      "Inline `<!-- in-code -->` and:\n\n```html\n<!-- fenced -->\n```",
+      { literalHtml: true },
+    );
+    expect(literalCode).toContain("<code>&lt;!-- in-code --&gt;</code>");
+    expect(literalCode).toContain("&lt;!-- fenced --&gt;");
+
+    const ordinaryMarkup = renderMarkdownHtml(
+      "<div>ordinary</div>\n\n**bold**",
+      { literalHtml: true },
+    );
+    expect(ordinaryMarkup).toContain("&lt;div&gt;ordinary&lt;/div&gt;");
+    expect(ordinaryMarkup).toContain("<strong>bold</strong>");
   });
 });

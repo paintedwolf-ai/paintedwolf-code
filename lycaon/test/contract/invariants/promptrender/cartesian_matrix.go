@@ -384,7 +384,6 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	// loadable tools (prompts.NewReader projectReach), so neither is ever
 	// requestable on a coordinator turn.
 	coordinatorFloorOnly := "coordinator-surfaces.yaml never lists %s as loadable; prompts.NewReader makes only the surface's loadable tools requestable"
-	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-core@L5:C443:elif", hoststate.ExpectedZeroTrue, fmt.Sprintf(coordinatorFloorOnly, "command"))
 	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C142:if", hoststate.ExpectedZeroFalse,
 		fmt.Sprintf(coordinatorFloorOnly, "command"))
 	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C184:else", hoststate.ExpectedZeroTrue,
@@ -432,7 +431,6 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	for _, id := range []string{
 		"shared/units/managed-secret-tools@L3:C225:if",
 		"shared/units/managed-secret-tools@L3:C1065:if",
-		"skills/use-secrets-without-reading-them/SKILL.md@L13:C155:if",
 	} {
 		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroFalse, secretVarNaming)
 	}

@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/configdir"
 	lyexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -44,12 +46,20 @@ func initTestRepo(t *testing.T) string {
 	})
 }
 
-func initWatchedTestRepo(t *testing.T) string {
+// initControlledNotifyRepo creates a fixture repo whose OS watcher is
+// suppressed via ObservedOnDemand so cache invalidation tests receive only
+// their own controlled repochange.Notify events, never delayed setup events
+// from fixture cloning.
+func initControlledNotifyRepo(t *testing.T) string {
 	t.Helper()
 	dir := initTestRepo(t)
-	repochange.EnsureRoot(t.Context(), dir)
-	t.Cleanup(func() { repochange.CloseRoot(dir) })
-	repochange.WaitQuiet(t.Context(), dir, repochange.DefaultDebounce, 5*time.Second)
+	t.Setenv(configdir.EnvConfigDir, dir)
+	if !sourcescope.ObservedOnDemand(dir) {
+		t.Fatalf("fixture repo %q was not isolated as on-demand", dir)
+	}
+	if got := repochange.SettleRootStatus(t.Context(), dir, 5*time.Second); got != repochange.SettleUnwatched {
+		t.Fatalf("SettleRootStatus(%q) = %v, want SettleUnwatched", dir, got)
+	}
 	return dir
 }
 
@@ -88,8 +98,7 @@ func TestStatusCache_forceAlwaysExecs(t *testing.T) {
 }
 
 func TestStatusCache_NotifyInvalidates(t *testing.T) {
-	t.Parallel()
-	dir := initWatchedTestRepo(t)
+	dir := initControlledNotifyRepo(t)
 	loader := &countingLoader{inner: git.NewManager()}
 	cache := git.NewStatusCache(loader)
 	t.Cleanup(cache.RegisterRepochangeObserver())
@@ -106,8 +115,7 @@ func TestStatusCache_NotifyInvalidates(t *testing.T) {
 }
 
 func TestStatusCache_WorktreeChangedInvalidates(t *testing.T) {
-	t.Parallel()
-	dir := initWatchedTestRepo(t)
+	dir := initControlledNotifyRepo(t)
 	loader := &countingLoader{inner: git.NewManager()}
 	cache := git.NewStatusCache(loader)
 	t.Cleanup(cache.RegisterRepochangeObserver())
@@ -387,8 +395,7 @@ func (g *gatedLoader) Log(ctx context.Context, projectDir string, opts git.GitLo
 }
 
 func TestStatusCache_RevalidateServesStaleWhileReloading(t *testing.T) {
-	t.Parallel()
-	dir := initWatchedTestRepo(t)
+	dir := initControlledNotifyRepo(t)
 	loader := &gatedLoader{
 		inner:   git.NewManager(),
 		entered: make(chan struct{}, 1),

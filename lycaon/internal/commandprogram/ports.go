@@ -10,6 +10,13 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
+// ProcessSubstitutionWriter ends a stream with either EOF or the error that
+// interrupted delivery. A failed external relay must not publish a prefix.
+type ProcessSubstitutionWriter interface {
+	io.WriteCloser
+	CloseWithError(error) error
+}
+
 // ProcessSubstitution is a typed handle to a concurrent <(list) or >(list)
 // stream created during word expansion. Its Path is the virtual descriptor
 // path (/dev/fd/N) used for display and unsplit word text; consumers bind
@@ -18,11 +25,11 @@ type ProcessSubstitution struct {
 	path   string
 	op     string
 	reader func() (io.ReadCloser, bool)
-	writer func() (io.WriteCloser, bool)
+	writer func() (ProcessSubstitutionWriter, bool)
 }
 
 // NewProcessSubstitution constructs a typed process-substitution handle.
-func NewProcessSubstitution(path, operator string, reader func() (io.ReadCloser, bool), writer func() (io.WriteCloser, bool)) *ProcessSubstitution {
+func NewProcessSubstitution(path, operator string, reader func() (io.ReadCloser, bool), writer func() (ProcessSubstitutionWriter, bool)) *ProcessSubstitution {
 	return &ProcessSubstitution{
 		path:   path,
 		op:     operator,
@@ -66,7 +73,7 @@ func (p *ProcessSubstitution) OpenReader() (io.ReadCloser, bool) {
 }
 
 // OpenWriter returns the producer end of an active >(list) stream.
-func (p *ProcessSubstitution) OpenWriter() (io.WriteCloser, bool) {
+func (p *ProcessSubstitution) OpenWriter() (ProcessSubstitutionWriter, bool) {
 	if p == nil || p.writer == nil {
 		return nil, false
 	}
