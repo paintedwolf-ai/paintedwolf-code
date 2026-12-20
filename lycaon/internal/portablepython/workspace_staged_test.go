@@ -3,12 +3,15 @@ package portablepython_test
 import (
 	"context"
 	"crypto/sha256"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening/hardeningtest"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/portablepython"
@@ -266,5 +269,56 @@ func TestWritableProgramTwoIndependentConnections(t *testing.T) {
 	}
 	if left, err := os.ReadDir(filepath.Join(s.private, "staged")); err != nil || len(left) != 0 {
 		t.Fatalf("staged images remain: %v %v", left, err)
+	}
+}
+
+// Live guest observations inside CPython WASI over a staged connection confirm
+// refused functions, modules, file-access paths, PRAGMA tampering, and
+// internal database tables are all denied.
+func TestPythonGuestHardeningObservations(t *testing.T) {
+	tables, err := hardeningtest.InternalTablesFromStore(t.Context(), filepath.Join(t.TempDir(), "internal.db"))
+	testutil.FailErr(t, "enumerate initialized internal store", err)
+	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v); INSERT INTO notes VALUES(1,'a')")
+	guestProbeDir := t.TempDir()
+	guestProbeFile := filepath.Join(guestProbeDir, "guest-probe.db")
+	var probes []string
+	for _, sqlStmt := range []string{
+		fmt.Sprintf("SELECT readfile('%s')", guestProbeFile),
+		fmt.Sprintf("SELECT writefile('%s', 'x')", guestProbeFile),
+		fmt.Sprintf("VACUUM INTO '%s'", guestProbeFile),
+		fmt.Sprintf("ATTACH DATABASE '%s' AS ext", guestProbeFile),
+		fmt.Sprintf("PRAGMA temp_store_directory = '%s'", guestProbeDir),
+		"SELECT load_extension('x')",
+		"SELECT random()",
+		"SELECT randomblob(4)",
+		"SELECT sqlite_compileoption_get(0)",
+		"SELECT sqlite_source_id()",
+		"SELECT unlikely(1)",
+		"CREATE VIRTUAL TABLE temp.bad_vtab USING fts5(x)",
+		"PRAGMA trusted_schema=ON",
+		"PRAGMA journal_mode=WAL",
+	} {
+		probes = append(probes, fmt.Sprintf("%q", sqlStmt))
+	}
+	for _, tbl := range tables[:min(8, len(tables))] {
+		probes = append(probes, fmt.Sprintf("%q", "SELECT 1 FROM "+tbl+" LIMIT 1"))
+	}
+	code := "db = sqlite3.connect(PATH)\n" +
+		"assert db.execute('SELECT 19').fetchone() == (19,)\n" +
+		"for stmt in [" + strings.Join(probes, ", ") + "]:\n" +
+		"    try:\n" +
+		"        db.execute(stmt)\n" +
+		"        raise AssertionError('admitted: ' + stmt)\n" +
+		"    except sqlite3.DatabaseError:\n" +
+		"        pass\n" +
+		"assert db.execute('SELECT 19').fetchone() == (19,)\n" +
+		"db.close()\n" +
+		"print('hardened')\n"
+	resp := s.run(t, code)
+	if resp.ExitCode != 0 || resp.Stdout != "hardened\n" {
+		t.Fatalf("guest hardening probes failed: exit=%d out=%q err=%q stop=%+v", resp.ExitCode, resp.Stdout, resp.Stderr, resp.Stop)
+	}
+	if _, err := os.Stat(guestProbeFile); !os.IsNotExist(err) {
+		t.Fatalf("guest file-access probe touched %s: %v", guestProbeFile, err)
 	}
 }

@@ -114,6 +114,7 @@ func TestF1F2RegisteredRoutesHardeningAndIsolation(t *testing.T) {
 				KnownGoodSQL:  "SELECT caller FROM saved_calls",
 				WantKnownGood: "x\n",
 				Eval: func(_ context.Context, statement string) (string, error) {
+					r.s.statements = 0
 					c, err := r.Execute(statement, Parameters{})
 					if err != nil {
 						return "", err
@@ -121,11 +122,11 @@ func TestF1F2RegisteredRoutesHardeningAndIsolation(t *testing.T) {
 					defer func() { _ = c.Close() }()
 					var buf strings.Builder
 					for {
-						row, ok, err := c.Next()
+						row, err := c.Next()
 						if err != nil {
 							return buf.String(), err
 						}
-						if !ok {
+						if row == nil {
 							break
 						}
 						parts := make([]string, len(row))
@@ -145,7 +146,7 @@ func TestF1F2RegisteredRoutesHardeningAndIsolation(t *testing.T) {
 		},
 	}))
 
-	routes, err := reg.RequireExactActive(hardeningtest.ActiveRouteIDs())
+	routes, err := reg.RequireExactActive([]hardening.RouteID{hardening.RouteSQLite3, hardening.RouteSavedView})
 	testutil.FailErr(t, "require exact active route coverage", err)
 
 	for _, route := range routes {

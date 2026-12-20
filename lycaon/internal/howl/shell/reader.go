@@ -61,12 +61,17 @@ func openReader(ctx context.Context, in Invocation, readonly bool) (*Reader, err
 	if !readonly && !s.store.isStaged() {
 		return nil, &diagnostic{errors.Join(fail(Admission, errNotStaged.Error()), s.close(ctx))}
 	}
-	if err = sqlconn.LimitRows(s.store.c, ReaderRowLimit); err != nil {
+	child, cancel := context.WithCancel(ctx)
+	r := &Reader{ctx: child, cancel: cancel, parent: ctx, s: s}
+	if err = sqlconn.LimitRows(r.Conn(), ReaderRowLimit); err != nil {
+		cancel()
 		return nil, &diagnostic{errors.Join(err, s.close(ctx))}
 	}
-	child, cancel := context.WithCancel(ctx)
-	return &Reader{ctx: child, cancel: cancel, parent: ctx, s: s}, nil
+	return r, nil
 }
+
+// Conn returns the reader's pinned SQLite connection.
+func (r *Reader) Conn() *sql.Conn { return r.s.store.c }
 func (r *Reader) Close() error {
 	r.cancel()
 	r.mu.Lock()

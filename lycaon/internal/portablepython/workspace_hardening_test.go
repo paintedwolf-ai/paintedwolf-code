@@ -1,40 +1,336 @@
-package portablepython_test
+package portablepython
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"fmt"
-	"os"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/hardening/hardeningtest"
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
 )
 
-// Register the Python route in the shared hardening registry, verify its live
-// staged managed connection against F1/F2 checks and controls, and enforce the
-// same refusals inside the live guest.
-func TestPythonRouteF1F2HardeningAndGuestObservations(t *testing.T) {
-	schemaBytes, err := os.ReadFile(filepath.Join("..", "db", "schema.sql"))
-	testutil.FailErr(t, "read internal schema.sql", err)
-	tables, err := hardeningtest.InternalTablesFromSchema(string(schemaBytes))
-	testutil.FailErr(t, "extract internal tables", err)
+type hardeningTestRegistry struct {
+	inv workspace.Inventory
+}
 
-	route, ok := hardeningtest.LookupRoute(hardening.RoutePython)
-	if !ok {
-		t.Fatal("python route not registered in shared hardening registry")
+func (r hardeningTestRegistry) WithInventory(_ context.Context, fn func(workspace.Inventory) error) error {
+	return fn(r.inv)
+}
+
+type hardeningTestSource struct{}
+
+func (hardeningTestSource) Load(context.Context, []string) (relation.Snapshot, error) {
+	return relation.Snapshot{ID: "hardening", Tables: map[string][][]any{"snapshot": {{int64(1), "hardening", "visible"}}}}, nil
+}
+
+func (hardeningTestSource) Close() error { return nil }
+
+func (hardeningTestSource) Reserve(_ context.Context, _ string, _ int64) (func(), error) {
+	return func() {}, nil
+}
+
+func (hardeningTestSource) Admit(context.Context, pythonruntime.ReachedOperation) (pythonruntime.OperationDecision, error) {
+	return pythonruntime.OperationDecision{}, nil
+}
+
+func (hardeningTestSource) RecordOutcome(context.Context, string, pythonruntime.OperationOutcome) {}
+
+func verifyPythonAdmissionError(err error) error {
+	if kind := shell.Kind(err); kind != shell.Admission {
+		return fmt.Errorf("got error kind %q (%w), want %q", kind, err, shell.Admission)
 	}
-	probeDir := t.TempDir()
-	probeFile := filepath.Join(probeDir, "probe.db")
-	if err := hardeningtest.VerifyRoute(t.Context(), route, tables, probeFile, probeDir); err != nil {
-		t.Fatalf("F1/F2 verification failed for python route: %v", err)
+	return nil
+}
+
+func verifyPythonFileRefusalError(err error) error {
+	switch kind := shell.Kind(err); kind {
+	case shell.Admission, shell.Unsupported, shell.UnknownObject, shell.Missing:
+		return nil
+	default:
+		return fmt.Errorf("got error kind %q (%w), want admission/unsupported/unknown_object/missing", kind, err)
+	}
+}
+
+func verifyPythonMissingOrAdmissionError(err error) error {
+	switch kind := shell.Kind(err); kind {
+	case shell.UnknownObject, shell.Missing, shell.Admission:
+		return nil
+	default:
+		return fmt.Errorf("got error kind %q (%w), want unknown_object/missing/admission", kind, err)
+	}
+}
+
+func newHardeningFixture(t *testing.T) (*workspace.Directory, *workspace.Frame, shell.Broker, string, string, workspace.Entry) {
+	t.Helper()
+	privateDir, mountDir := t.TempDir(), t.TempDir()
+	reg := hardeningTestRegistry{inv: workspace.Inventory{
+		Scope: workspace.Scope{Project: "hardening", Session: "combined", Actor: "coordinator"},
+		Roots: []workspace.Root{{ID: "root-A", Label: "src", Authority: "v1", Visible: true}},
+	}}
+	dir := workspace.NewDirectory(privateDir, nil)
+	frame, err := dir.Capture(t.Context(), reg, reg.inv.Scope)
+	testutil.FailErr(t, "capture hardening frame", err)
+	broker, err := frame.StoredBroker(mountDir, true, func(context.Context, string, string) (relation.Source, io.Closer, error) {
+		return hardeningTestSource{}, hardeningTestSource{}, nil
+	})
+	testutil.FailErr(t, "hardening broker", err)
+	entry := frame.Entries()[0]
+	return dir, frame, broker, filepath.Join(mountDir, entry.Name), filepath.Join(mountDir, workspace.RecordsName), entry
+}
+
+func formatReaderCursor(c *shell.Cursor) (string, error) {
+	defer func() { _ = c.Close() }()
+	var buf strings.Builder
+	for {
+		row, err := c.Next()
+		if err != nil {
+			return buf.String(), err
+		}
+		if row == nil {
+			break
+		}
+		parts := make([]string, len(row))
+		for i, v := range row {
+			parts[i] = fmt.Sprint(v)
+		}
+		buf.WriteString(strings.Join(parts, "|"))
+		buf.WriteByte('\n')
+	}
+	return buf.String(), nil
+}
+
+func openPythonHardeningRoute(t *testing.T) hardeningtest.Route {
+	t.Helper()
+	return hardeningtest.Route{
+		ID: hardening.RoutePython,
+		Open: func(ctx context.Context) (*hardeningtest.LiveConnection, error) {
+			dir, frame, broker, operand, _, entry := newHardeningFixture(t)
+			publicRoot := "$" + frame.Namespace() + "/" + entry.Name
+			sess := newWorkspaceSession(ctx, Databases{
+				Namespace: frame.Namespace(),
+				Order:     []string{entry.Name},
+				Roots:     map[string]string{entry.Name: operand},
+				Writable:  map[string]bool{entry.Name: true},
+				Broker:    broker,
+				Budget:    hardeningTestSource{},
+				Validate:  func(vctx context.Context) error { return frame.Guard(vctx, []string{entry.Key}, func() error { return nil }) },
+			}, pythonruntime.NewStopLatch(nil), hardeningTestSource{})
+			if sess == nil {
+				_ = dir.Close()
+				return nil, errors.New("python hardening workspace session unavailable")
+			}
+			reply, _, err := sess.handle(workspaceRequestFrame{Action: "connect", Root: publicRoot})
+			if err != nil {
+				_, settleErr := sess.settleStages(false)
+				sess.cancel()
+				_ = errors.Join(settleErr, dir.Close())
+				return nil, err
+			}
+			connID := reply.Connection
+			rawConn := sess.connections[connID].reader.Conn()
+			evals := 0
+			return &hardeningtest.LiveConnection{
+				Route:         hardening.RoutePython,
+				RawConn:       rawConn,
+				KnownGoodSQL:  "SELECT 19",
+				WantKnownGood: "19\n",
+				Eval: func(_ context.Context, statement string) (string, error) {
+					sess.usage.Statements = 0
+					if evals >= 64 {
+						if _, _, err := sess.handle(workspaceRequestFrame{Action: "close", Connection: connID}); err != nil {
+							return "", err
+						}
+						next, _, err := sess.handle(workspaceRequestFrame{Action: "connect", Root: publicRoot})
+						if err != nil {
+							return "", err
+						}
+						connID = next.Connection
+						evals = 0
+					}
+					evals++
+					execReply, _, err := sess.handle(workspaceRequestFrame{Action: "execute", Connection: connID, SQL: statement})
+					if err != nil {
+						return "", err
+					}
+					if execReply.Cursor == "" {
+						return "", nil
+					}
+					var buf strings.Builder
+					for {
+						page, _, err := sess.handle(workspaceRequestFrame{Action: "fetch", Connection: connID, Cursor: execReply.Cursor, Count: 32})
+						if err != nil {
+							return buf.String(), err
+						}
+						for _, row := range page.Rows {
+							parts := make([]string, len(row))
+							for i, cell := range row {
+								parts[i] = cell.Data
+							}
+							buf.WriteString(strings.Join(parts, "|"))
+							buf.WriteByte('\n')
+						}
+						if page.Done {
+							break
+						}
+					}
+					return buf.String(), nil
+				},
+				VerifyAdmission:   verifyPythonAdmissionError,
+				VerifyFileRefusal: verifyPythonFileRefusalError,
+				VerifyMissing:     verifyPythonMissingOrAdmissionError,
+				Close: func() error {
+					closeErr := sess.closeConnections()
+					_, stageErr := sess.settleStages(false)
+					sess.cancel()
+					return errors.Join(closeErr, stageErr, dir.Close())
+				},
+			}, nil
+		},
+	}
+}
+
+// Combined F1/F2 proof across every active route in the authoritative catalog
+// (sqlite3, python, saved_view), including live staged Python connections and
+// hardening controls.
+func TestF1F2CombinedActiveRoutesHardening(t *testing.T) {
+	tables, err := hardeningtest.InternalTablesFromStore(t.Context(), filepath.Join(t.TempDir(), "internal.db"))
+	testutil.FailErr(t, "enumerate initialized internal store", err)
+
+	reg := hardeningtest.NewRegistry()
+
+	// Route 1: sqlite3 over records.db.
+	testutil.FailErr(t, "register sqlite3 route", reg.Register(hardeningtest.Route{
+		ID: hardening.RouteSQLite3,
+		Open: func(ctx context.Context) (*hardeningtest.LiveConnection, error) {
+			dir, _, broker, _, recordsOperand, _ := newHardeningFixture(t)
+			r, err := shell.OpenReader(ctx, shell.Invocation{
+				Args:        []string{recordsOperand},
+				Broker:      broker,
+				Budget:      hardeningTestSource{},
+				OperationID: "hardening-sqlite3-inspect",
+			})
+			if err != nil {
+				_ = dir.Close()
+				return nil, err
+			}
+			op := 0
+			return &hardeningtest.LiveConnection{
+				Route:         hardening.RouteSQLite3,
+				RawConn:       r.Conn(),
+				KnownGoodSQL:  "SELECT 19",
+				WantKnownGood: "19\n",
+				Eval: func(evalCtx context.Context, statement string) (string, error) {
+					op++
+					var out bytes.Buffer
+					_, err := shell.Run(evalCtx, shell.Invocation{
+						Args:        []string{"-readonly", recordsOperand, statement},
+						Broker:      broker,
+						Budget:      hardeningTestSource{},
+						OperationID: fmt.Sprintf("hardening-sqlite3-%d", op),
+						Stdout:      &out,
+						Stderr:      io.Discard,
+					})
+					return out.String(), err
+				},
+				VerifyAdmission:   verifyPythonAdmissionError,
+				VerifyFileRefusal: verifyPythonFileRefusalError,
+				VerifyMissing:     verifyPythonMissingOrAdmissionError,
+				Close:             func() error { return errors.Join(r.Close(), dir.Close()) },
+			}, nil
+		},
+	}))
+
+	// Route 2: python over a real staged workspaceSession connection.
+	pythonRoute := openPythonHardeningRoute(t)
+	testutil.FailErr(t, "register python route", reg.Register(pythonRoute))
+
+	// Route 3: saved_view over a real saved view on a workspace root.
+	testutil.FailErr(t, "register saved_view route", reg.Register(hardeningtest.Route{
+		ID: hardening.RouteSavedView,
+		Open: func(ctx context.Context) (*hardeningtest.LiveConnection, error) {
+			dir, _, broker, operand, _, _ := newHardeningFixture(t)
+			if res, err := shell.Run(ctx, shell.Invocation{
+				Args:        []string{operand, "CREATE VIEW saved_val AS SELECT 19 AS v"},
+				Broker:      broker,
+				Budget:      hardeningTestSource{},
+				OperationID: "seed-saved-view",
+				Stdout:      io.Discard,
+				Stderr:      io.Discard,
+				AdmitWrite:  func(context.Context, shell.Write) error { return nil },
+			}); err != nil || res.Status != 0 {
+				_ = dir.Close()
+				return nil, fmt.Errorf("seed saved view: %+v %w", res, err)
+			}
+			open := func() (*shell.Reader, error) {
+				return shell.OpenReader(ctx, shell.Invocation{
+					Args:        []string{operand},
+					Broker:      broker,
+					Budget:      hardeningTestSource{},
+					OperationID: "hardening-saved-view",
+				})
+			}
+			r, err := open()
+			if err != nil {
+				_ = dir.Close()
+				return nil, err
+			}
+			evals := 0
+			return &hardeningtest.LiveConnection{
+				Route:         hardening.RouteSavedView,
+				RawConn:       r.Conn(),
+				KnownGoodSQL:  "SELECT v FROM saved_val",
+				WantKnownGood: "19\n",
+				Eval: func(_ context.Context, statement string) (string, error) {
+					if evals >= 64 {
+						if err := r.Close(); err != nil {
+							return "", err
+						}
+						next, err := open()
+						if err != nil {
+							return "", err
+						}
+						r = next
+						evals = 0
+					}
+					evals++
+					c, err := r.Execute(statement, shell.Parameters{})
+					if err != nil {
+						return "", err
+					}
+					return formatReaderCursor(c)
+				},
+				VerifyAdmission:   verifyPythonAdmissionError,
+				VerifyFileRefusal: verifyPythonFileRefusalError,
+				VerifyMissing:     verifyPythonMissingOrAdmissionError,
+				Close:             func() error { return errors.Join(r.Close(), dir.Close()) },
+			}, nil
+		},
+	}))
+
+	routes, err := reg.RequireExactActive(hardeningtest.ActiveRouteIDs())
+	testutil.FailErr(t, "require exact active route coverage", err)
+	for _, route := range routes {
+		t.Run(string(route.ID), func(t *testing.T) {
+			if err := hardeningtest.VerifyRoute(t.Context(), route, tables, t.TempDir()); err != nil {
+				t.Fatalf("F1/F2 verification failed: %v", err)
+			}
+		})
 	}
 
 	// Failing controls on the live Python route connection.
-	live, err := route.Open(t.Context())
+	live, err := pythonRoute.Open(t.Context())
 	testutil.FailErr(t, "open python route for controls", err)
 	t.Cleanup(func() { _ = live.Close() })
 	if _, err := sqlite.Limit(live.RawConn, lib.SQLITE_LIMIT_ATTACHED, hardening.MaxAttached+1); err != nil {
@@ -51,45 +347,5 @@ func TestPythonRouteF1F2HardeningAndGuestObservations(t *testing.T) {
 	}
 	if err := hardeningtest.CheckPragmas(t.Context(), live.RawConn); err == nil {
 		t.Fatal("CheckPragmas accepted trusted_schema=ON on python route")
-	}
-
-	// Live guest observations inside CPython WASI over the staged connection.
-	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v); INSERT INTO notes VALUES(1,'a')")
-	guestProbeFile := filepath.Join(t.TempDir(), "guest-probe.db")
-	var probes []string
-	for _, p := range hardeningtest.FileAccessProbes(guestProbeFile, filepath.Dir(guestProbeFile)) {
-		probes = append(probes, fmt.Sprintf("%q", p.SQL))
-	}
-	for _, sqlStmt := range []string{
-		"SELECT load_extension('x')",
-		"SELECT random()",
-		"SELECT randomblob(4)",
-		"SELECT sqlite_compileoption_get(0)",
-		"SELECT sqlite_source_id()",
-		"SELECT unlikely(1)",
-		"CREATE VIRTUAL TABLE temp.bad_vtab USING fts5(x)",
-		"PRAGMA trusted_schema=ON",
-		"PRAGMA journal_mode=WAL",
-	} {
-		probes = append(probes, fmt.Sprintf("%q", sqlStmt))
-	}
-	for _, tbl := range tables[:min(8, len(tables))] {
-		probes = append(probes, fmt.Sprintf("%q", "SELECT 1 FROM "+tbl+" LIMIT 1"))
-	}
-	code := "db = sqlite3.connect(PATH)\n" +
-		"for stmt in [" + strings.Join(probes, ", ") + "]:\n" +
-		"    try:\n" +
-		"        db.execute(stmt)\n" +
-		"        raise AssertionError('admitted: ' + stmt)\n" +
-		"    except sqlite3.DatabaseError:\n" +
-		"        pass\n" +
-		"db.close()\n" +
-		"print('hardened')\n"
-	resp := s.run(t, code)
-	if resp.ExitCode != 0 || resp.Stdout != "hardened\n" {
-		t.Fatalf("guest hardening probes failed: exit=%d out=%q err=%q stop=%+v", resp.ExitCode, resp.Stdout, resp.Stderr, resp.Stop)
-	}
-	if _, err := os.Stat(guestProbeFile); !os.IsNotExist(err) {
-		t.Fatalf("guest file-access probe touched %s: %v", guestProbeFile, err)
 	}
 }
