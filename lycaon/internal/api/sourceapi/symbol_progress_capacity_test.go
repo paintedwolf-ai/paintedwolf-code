@@ -342,11 +342,11 @@ func TestSymbolFederationStaleSettlementPreservesCompetingSameStampProgress(t *t
 			}
 
 			// Competing leg2 slice 2 must finish by outlining only third's 1
-			// remaining file (revalidating first without re-outlining it), then
-			// clear firstEntry once leg2 itself settles.
+			// remaining pending file (no new discovery pass on first, so
+			// FilesOutlined stays 0), then clear firstEntry once leg2 settles.
 			comp2, err := e.Run(t.Context(), search.PlanLeg{Symbol: &leg2})
 			testutil.FailErr(t, "competing leg2 slice 2", err)
-			if len(comp2.Hits) != 50 || len(comp2.Issues) != 0 || comp2.Symbol.FilesOutlined != 1 {
+			if len(comp2.Hits) != 50 || len(comp2.Issues) != 0 || comp2.Symbol.FilesOutlined != 0 {
 				t.Fatalf("competing leg2 slice 2 did not preserve firstEntry progress: hits=%d outlined=%d issues=%+v",
 					len(comp2.Hits), comp2.Symbol.FilesOutlined, comp2.Issues)
 			}
