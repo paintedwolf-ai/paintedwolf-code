@@ -98,9 +98,13 @@ func fieldMarks(meta *api.HostSecretRedactionMeta, field string) []api.RedactedS
 
 // WorkerSummaryProjection carries the latest durable WorkerSummary and its
 // paired SourceContext for a worker job across transcript page boundaries.
+// Ord records the durable transcript ordinal of the summary row (0 when
+// unavailable in-memory) so older in-page summaries never overwrite a newer
+// durable projection.
 type WorkerSummaryProjection struct {
 	Summary       *api.WorkerSummaryMeta
 	SourceContext *api.SourceContext
+	Ord           int64
 }
 
 // TranscriptMessagesWithOrigins projects a slice of messages, resolving each
@@ -135,15 +139,18 @@ func TranscriptMessagesWithContext(
 	for _, msg := range msgs {
 		if msg.WorkerSummary != nil {
 			if jobID := strings.TrimSpace(msg.WorkerSummary.WorkerID); jobID != "" {
-				srcCtx := msg.SourceContext
-				if srcCtx == nil {
-					srcCtx = msg.WorkerSummary.SourceContext
-				}
-				// Always overwrite so an older summary's SourceContext never
-				// leaks into a newer summary with nil SourceContext.
-				summaryByJobID[jobID] = WorkerSummaryProjection{
-					Summary:       msg.WorkerSummary,
-					SourceContext: srcCtx,
+				existing, hasExisting := summaryByJobID[jobID]
+				// Never let an older in-page summary overwrite a newer durable projection.
+				if !hasExisting || existing.Ord == 0 || msg.Ord >= existing.Ord {
+					srcCtx := msg.SourceContext
+					if srcCtx == nil {
+						srcCtx = msg.WorkerSummary.SourceContext
+					}
+					summaryByJobID[jobID] = WorkerSummaryProjection{
+						Summary:       msg.WorkerSummary,
+						SourceContext: srcCtx,
+						Ord:           msg.Ord,
+					}
 				}
 			}
 		}

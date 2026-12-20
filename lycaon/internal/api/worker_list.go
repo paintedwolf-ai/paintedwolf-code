@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
@@ -328,6 +329,9 @@ func (s *Workers) loadRoundWorkerSummary(ctx context.Context, parentSessionID, j
 	if s.database == nil || strings.TrimSpace(parentSessionID) == "" || strings.TrimSpace(jobID) == "" {
 		return nil
 	}
+	if proj, ok, err := store.LatestWorkerSummary(ctx, s.database, parentSessionID, jobID); err == nil && ok && proj.Summary != nil {
+		return proj.Summary
+	}
 	q := db.New(s.database)
 	candidates := make([]string, 0, 2)
 	if id := strings.TrimSpace(sourceToolCallID); id != "" {
@@ -348,23 +352,6 @@ func (s *Workers) loadRoundWorkerSummary(ctx context.Context, parentSessionID, j
 		var meta wire.WorkerSummaryMeta
 		if json.Unmarshal([]byte(raw), &meta) == nil {
 			return &meta
-		}
-	}
-	rows, err := q.ListWorkerJobMessagesTail(ctx, db.ListWorkerJobMessagesTailParams{
-		SessionID:   parentSessionID,
-		WorkerJobID: db.NullString(strings.TrimSpace(jobID)),
-		Limit:       10,
-	})
-	if err == nil {
-		for _, row := range rows {
-			raw := strings.TrimSpace(db.StringFromNull(row.WorkerSummaryJson))
-			if raw == "" {
-				continue
-			}
-			var meta wire.WorkerSummaryMeta
-			if json.Unmarshal([]byte(raw), &meta) == nil {
-				return &meta
-			}
 		}
 	}
 	return nil
