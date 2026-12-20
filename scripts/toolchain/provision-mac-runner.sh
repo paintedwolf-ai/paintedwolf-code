@@ -2,10 +2,11 @@
 # Stage a single committed snapshot on an ephemeral Apple silicon runner.
 set -euo pipefail
 if [[ $# != 1 || "$1" == -* ]]; then
-	echo "usage: scripts/provision-mac-runner.sh user@host" >&2
+	echo "usage: scripts/toolchain/provision-mac-runner.sh user@host" >&2
 	exit 2
 fi
-cd "$(dirname "$0")/.."
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$ROOT"
 host=$1
 remote() {
 	ssh -o BatchMode=yes -o PreferredAuthentications=publickey -o ForwardAgent=no \

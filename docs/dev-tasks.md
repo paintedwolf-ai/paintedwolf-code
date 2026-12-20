@@ -14,22 +14,20 @@ and updates are in [Release](operations/release.md) and
 
 ## Prerequisites
 
-- macOS on Apple silicon at or above `lycaon/internal/platformfloor/macos_floor.txt`
-  with Xcode Command Line Tools, or Linux on x86_64 or aarch64 with a C/C++
-  toolchain, CMake, pkg-config, OpenSSL, Vulkan development libraries and the
-  packages in `.github/actions/setup-linux-native/packages.txt` (Linux aarch64
-  also needs `glslc`).
-- Go at the `go` directive in `lycaon/go.mod`, Bun at `.bun-version`, Node at
-  `.node-version`, and Rust through rustup, which reads `rust-toolchain.toml`.
+- macOS on Apple silicon (`>= lycaon/internal/platformfloor/macos_floor.txt`)
+  with Xcode Command Line Tools, or Linux (x86_64/aarch64) with C/C++, CMake,
+  pkg-config, OpenSSL, Vulkan dev libs, `.github/actions/setup-linux-native/packages.txt`
+  (plus `glslc` on Linux aarch64).
+- Go (`lycaon/go.mod`), Bun (`.bun-version`), Node (`.node-version`), and Rust
+  via rustup (`rust-toolchain.toml`).
 
-Full setup verifies the [decision heads](dependencies.md#decision-model) in
-the shared artifact bin and downloads the pinned release if needed. To use
-a local bundle instead, set `BIALY_HEADS_DIR`. Setup verifies that directory
-without downloading or modifying it.
-
-Native Python engine selection and
-qualification are in [`scripts/portable-python/README.md`](../scripts/portable-python/README.md).
-The Nix flake also provides Linux development shells (`nix develop`). Nix builds and admitted release rehearsal children, including the candidate executable, receive only variables in the [release build allowlist](../scripts/linux_release/build_environment.py).
+Full setup verifies pinned [decision heads](dependencies.md#decision-model) in
+the shared artifact bin and downloads them if missing; set `BIALY_HEADS_DIR` to
+verify a local bundle without downloading or modifying it. Native Python
+selection is in [`scripts/portable-python/README.md`](../scripts/portable-python/README.md).
+The Nix flake provides Linux shells (`nix develop`); Nix builds and admitted
+release rehearsal children receive only the
+[release build allowlist](../scripts/linux_release/build_environment.py).
 
 ## First-time setup
 
@@ -38,53 +36,39 @@ The Nix flake also provides Linux development shells (`nix develop`). Nix builds
 ./task gitengine:fetch   # in each fresh worktree, before tests that use Git
 ```
 
-Verification copies the staged Git bundle into its captured tree but never
-provisions a missing one, so a fresh worktree fetches it first. Hosted lanes
-and offline hosts prepare their inputs with `./task setup-dev -- --ci-inputs`
-and related flags; `./task --summary setup-dev` lists them. Run `./task` from the repository root.
-With direnv, setup allows `.envrc` so bare `task` works too.
+Verification copies staged inputs into its captured tree without fetching missing
+ones, so prepare each fresh worktree first. Hosted and offline hosts use
+`./task setup-dev -- --ci-inputs` (`./task --summary setup-dev` lists modes).
+Run `./task` from the repository root; with direnv, setup allows `.envrc`.
 
 ### Apple silicon hosts
 
-Start with a selected, licensed Xcode installation. On the Mac itself,
-`scripts/provision-host.sh` prepares a persistent checkout at
-`~/git/github/paintedwolf-code` (override with `REPO_DIR`). It installs Homebrew
-with noninteractive sudo if needed, adds Homebrew and rustup to `~/.zshenv`,
-and downloads the Metal toolchain if missing. Cloning a missing checkout also
-requires `gh auth login` and repository access.
+With Xcode licensed, run `scripts/provision-host.sh` on the Mac for a persistent
+checkout (`REPO_DIR`, default `~/git/github/paintedwolf-code`; needs passwordless
+sudo for Homebrew and `gh auth login` to clone).
 
-For an ephemeral Mac, run `scripts/provision-mac-runner.sh user@host` from a
-trusted checkout on your workstation. Verify the host key and configure SSH
-key access first. The script sends the committed HEAD snapshot and verified
-decision heads from the local bin cache (override with `BIALY_HEADS_DIR`).
-It needs no agent forwarding or remote GitHub login. It leaves SSH settings,
-firewall policy, VM setup, and account authentication to the operator.
-
-The runner installs additional command-line tools, prepares analysis and
-verification inputs, runs development setup, installs Chromium and WebKit,
-and checks the managed browser, bundled Git, and sample Go and Python tests.
-The temporary checkout and build outputs are removed on exit. Toolchains,
-shared caches and model files remain for subsequent jobs. If the remote
-decision heads differ, verify that no jobs need them before moving them
-aside and rerunning setup.
+For an ephemeral Mac runner, run `scripts/toolchain/provision-mac-runner.sh
+user@host` from a trusted workstation with SSH key access and a verified host
+key. It stages `HEAD` and verified decision heads (`BIALY_HEADS_DIR` overrides
+the local bin cache) without agent forwarding or remote GitHub login, runs
+`provision-host.sh --runner`, and removes the temporary checkout, build tree,
+and direnv approval on exit while keeping shared caches and toolchains. Move
+differing remote decision heads aside only when idle.
 
 ### Build outputs, caches, and locks
 
-Nothing the tooling writes lives inside the checkout.
-[`scripts/artifact_paths.py`](../scripts/artifact_paths.py) resolves four roots
-and `scripts/artifact-paths.sh` exports them to every script:
+Tooling writes outside the checkout. [`scripts/artifact_paths.py`](../scripts/artifact_paths.py)
+resolves four roots (exported by `scripts/artifact-paths.sh`):
 
-- the **artifact root**: receipts, logs, captures, background jobs and
-  performance reports for this checkout;
-- the **build directory**: executables compiled from this checkout;
-- the **tool directory**: pinned third-party tools shared by every checkout;
-- the **lock root**: snapshot and capture locks.
+- **artifact root**: receipts, logs, captures, background jobs, and perf reports;
+- **build directory**: executables compiled from this checkout;
+- **tool directory**: pinned third-party tools shared across checkouts;
+- **lock root**: snapshot and capture locks.
 
-`pw-document-core` builds are also shared, addressed by a digest of their
-sources. Per-checkout roots are keyed by the checkout's name and a hash of its
-path, so a scratch worktree never replaces the main checkout's builds. Print a
-root with `python3 scripts/artifact_paths.py artifacts|build|bin|locks`; the
-script's help lists the override variables.
+`pw-document-core` builds are shared by source digest. Per-checkout roots key on
+checkout name and path hash so scratch worktrees never overwrite main builds.
+Print any root with `python3 scripts/artifact_paths.py artifacts|build|bin|locks`
+(`--help` lists overrides).
 
 ### Credentials in development
 
