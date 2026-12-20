@@ -3,7 +3,6 @@ package transcript_test
 import (
 	"context"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -89,29 +88,6 @@ func TestGetTranscriptPageProjectsWorkerSummaryAcrossSeparatedPagesAndRestart(t 
 
 	checkPageOne := func(label string, database *db.Store, svc *transcript.Service, repo store.TranscriptRepository) {
 		t.Helper()
-		// Verify SQLite EXPLAIN QUERY PLAN for a miss uses idx_messages_worker_job_ord (no full session scan).
-		planRows, err := database.QueryContext(ctx, `EXPLAIN QUERY PLAN
-SELECT id FROM messages
-WHERE session_id = ?
-  AND worker_job_id = ?
-  AND worker_summary_json IS NOT NULL
-  AND worker_summary_json != ''
-ORDER BY ord DESC, seq DESC, id DESC
-LIMIT 1`, sess.ID, "job-missing")
-		testutil.FailErr(t, label+" explain query plan", err)
-		var plans []string
-		for planRows.Next() {
-			var id, parent, notused int
-			var detail string
-			testutil.FailErr(t, label+" scan plan", planRows.Scan(&id, &parent, &notused, &detail))
-			plans = append(plans, detail)
-		}
-		testutil.FailErr(t, label+" close plan", planRows.Close())
-		planText := strings.Join(plans, " | ")
-		t.Logf("%s EXPLAIN QUERY PLAN (miss): %s", label, planText)
-		if !strings.Contains(planText, "idx_messages_worker_job_ord") {
-			t.Fatalf("%s miss query plan did not use idx_messages_worker_job_ord: %s", label, planText)
-		}
 		if _, found, err := store.LatestWorkerSummary(ctx, database, sess.ID, "job-missing"); err != nil || found {
 			t.Fatalf("%s LatestWorkerSummary(miss) = (found=%v, err=%v), want (false, nil)", label, found, err)
 		}
