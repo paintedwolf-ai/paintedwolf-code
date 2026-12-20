@@ -85,7 +85,7 @@ func restoreDatabaseHistory(ctx context.Context, database db.Handle, records map
 	return nil
 }
 
-func readDatabaseSessionHistory(ctx context.Context, conn *sql.DB) (map[string]databaseHistory, error) {
+func readDatabaseSessionHistory(ctx context.Context, conn db.Handle) (map[string]databaseHistory, error) {
 	rows, err := conn.QueryContext(ctx, `SELECT s.project_id,s.scratch_name,substr(m.value,1,?)
  FROM sessions s LEFT JOIN store_meta m ON m.key=?||s.scratch_name
  WHERE s.scratch_name!='' AND s.parent_session_id IS NULL`, maxBindingBytes+1, historyPrefix)
