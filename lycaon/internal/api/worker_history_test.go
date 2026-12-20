@@ -481,4 +481,44 @@ func TestListWorkersFamilyScopeAndRoundWorkerSummary(t *testing.T) {
 	if hist.Rounds[1].WorkerSummary == nil || hist.Rounds[1].WorkerSummary.Envelope != "Round 2 host-pair summary." || hist.Rounds[1].WorkerSummary.Status != wire.WorkerSummaryStatusPartial {
 		t.Fatalf("round 2 worker_summary = %+v", hist.Rounds[1].WorkerSummary)
 	}
+
+	// Append-only completion records (earlier held, then newer complete) supersede
+	// earlier summaries via the shared bounded store.LatestWorkerSummary owner.
+	testutil.FailErr(t, "append newer append-only summaries", env.store.Transcript.AppendMessages(ctx, env.sessionID,
+		wire.Message{
+			ID: uuid.NewString(), Role: wire.MessageRoleUser, Origin: wire.MessageOriginHost,
+			Authority: wire.ContentAuthorityNone, TrustTier: wire.ContentTrustTierTrusted,
+			Visibility: wire.MessageVisibilityInternal, WorkerID: job2,
+			Content: "Round 2 held intermediate.",
+			WorkerSummary: &wire.WorkerSummaryMeta{
+				WorkerID: job2, ChildSessionID: env.childID, AgentType: "implementer",
+				Status: wire.WorkerSummaryStatusHeld, Envelope: "Round 2 held intermediate.",
+			},
+			CreatedAt: base.Add(30 * time.Second),
+		},
+		wire.Message{
+			ID: uuid.NewString(), Role: wire.MessageRoleUser, Origin: wire.MessageOriginHost,
+			Authority: wire.ContentAuthorityNone, TrustTier: wire.ContentTrustTierTrusted,
+			Visibility: wire.MessageVisibilityInternal, WorkerID: job2,
+			Content: "Round 2 final append-only completion.",
+			WorkerSummary: &wire.WorkerSummaryMeta{
+				WorkerID: job2, ChildSessionID: env.childID, AgentType: "implementer",
+				Status: wire.WorkerSummaryStatusComplete, Envelope: "Round 2 final append-only completion.",
+			},
+			CreatedAt: base.Add(40 * time.Second),
+		},
+	))
+	recHist2, hist2 := env.getHistory(t, url.Values{
+		"project_id": {env.projectID},
+		"session_id": {env.sessionID},
+		"worker":     {"audit"},
+	})
+	if recHist2.Code != http.StatusOK {
+		t.Fatalf("history2 status = %d: %s", recHist2.Code, recHist2.Body.String())
+	}
+	if hist2.Rounds[1].WorkerSummary == nil ||
+		hist2.Rounds[1].WorkerSummary.Status != wire.WorkerSummaryStatusComplete ||
+		hist2.Rounds[1].WorkerSummary.Envelope != "Round 2 final append-only completion." {
+		t.Fatalf("round 2 did not resolve newest append-only summary: %+v", hist2.Rounds[1].WorkerSummary)
+	}
 }
