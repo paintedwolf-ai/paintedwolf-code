@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // BlockPlane evaluates policy decisions and renders typed rejections without changing their codes.
@@ -138,35 +139,7 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 			return err
 		}
 	}
-	// Recovery is a live host projection. Never replay observations from
-	// historical arguments or stored rejection details.
-	for _, key := range databaseRecoveryFacts {
-		delete(gc.ObservationData, key)
-	}
-	// The live resolver checks the session, profile and root grant. The
-	// next-step evaluator alone checks whether the recipient can invoke the
-	// complete proposed program before emitting any call.
-	if tr.DatabaseRecovery != nil && (gc.Reach.AcceptsField("command", "command") || gc.Reach.AcceptsField("python", "module")) {
-		if facts, ok := tr.DatabaseRecovery(ctx, gc.Session.SessionID, profile); ok {
-			save := facts.Save && gc.Session.SessionMode != "ask"
-			var roots []string
-			rootsMore := 0
-			if save {
-				roots = append([]string{}, facts.Roots...)
-				rootsMore = facts.RootsMore
-			}
-			gc.ObservationData["database_discovery"] = facts.Discovery
-			gc.ObservationData["database_relation"] = facts.Relation
-			gc.ObservationData["database_namespace"] = facts.Namespace
-			gc.ObservationData["database_visible"] = append([]string{}, facts.Visible...)
-			gc.ObservationData["database_visible_more"] = facts.More
-			gc.ObservationData["database_roots"] = roots
-			gc.ObservationData["database_roots_more"] = rootsMore
-			gc.ObservationData["database_save"] = save
-			gc.ObservationData["database_writable"] = facts.Writable && save
-			gc.ObservationData["database_python"] = facts.Python && gc.Reach.AcceptsField("python", "module")
-		}
-	}
+	applyDatabaseRecovery(ctx, gc, profile, tr)
 	res, err := bp.Pipeline.EvaluateBlock(ctx, anchor, gc)
 	if err != nil {
 		if gc.ObservedRejectCode == "" {
@@ -334,3 +307,42 @@ func (bp *BlockPlane) RejectObservation(ctx context.Context, tool, profile strin
 
 // databaseRecoveryFacts are set only by the live resolver.
 var databaseRecoveryFacts = []string{"database_discovery", "database_relation", "database_namespace", "database_visible", "database_visible_more", "database_roots", "database_roots_more", "database_save", "database_writable", "database_python"}
+
+// applyDatabaseRecovery scrubs stored recovery facts and projects live
+// database recovery narrowed to the recipient's current session, mode,
+// profile, and tool reach.
+func applyDatabaseRecovery(ctx context.Context, gc *oar.GuardContext, profile string, tr *toolrejection.ToolReject) {
+	for _, key := range databaseRecoveryFacts {
+		delete(gc.ObservationData, key)
+	}
+	if tr == nil || tr.DatabaseRecovery == nil || (!gc.Reach.AcceptsField("command", "command") && !gc.Reach.AcceptsField("python", "module")) {
+		return
+	}
+	facts, ok := tr.DatabaseRecovery(ctx, gc.Session.SessionID, profile)
+	if !ok {
+		return
+	}
+	gc.ObservationData["database_discovery"] = facts.Discovery
+	gc.ObservationData["database_relation"] = facts.Relation
+	gc.ObservationData["database_namespace"] = facts.Namespace
+	gc.ObservationData["database_visible"] = append([]string{}, facts.Visible...)
+	gc.ObservationData["database_visible_more"] = facts.More
+	// Writable recovery requires both producer-side save eligibility and
+	// live recipient write authority (not Ask mode, with writable sqlite3 reach).
+	canSave := facts.Save &&
+		gc.Session.SessionMode != string(api.SessionModeAsk) &&
+		gc.Reach.AcceptsField("command", "command") &&
+		gc.Reach.ProgramMode("sqlite3", "session")
+	if canSave {
+		gc.ObservationData["database_roots"] = append([]string{}, facts.Roots...)
+		gc.ObservationData["database_roots_more"] = facts.RootsMore
+		gc.ObservationData["database_save"] = true
+		gc.ObservationData["database_writable"] = facts.Writable
+	} else {
+		gc.ObservationData["database_roots"] = []string{}
+		gc.ObservationData["database_roots_more"] = 0
+		gc.ObservationData["database_save"] = false
+		gc.ObservationData["database_writable"] = false
+	}
+	gc.ObservationData["database_python"] = facts.Python && gc.Reach.AcceptsField("python", "module")
+}

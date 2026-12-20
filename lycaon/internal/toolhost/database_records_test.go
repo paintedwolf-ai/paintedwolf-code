@@ -123,7 +123,9 @@ func TestRecordsReadOnlyNarrowingDropsWritableRoots(t *testing.T) {
 
 	cmdReach := toolreach.Offered([]string{"command"}).WithSchemas(map[string]map[string]any{
 		"command": {"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}}},
-	})
+	}).WithProgramTable(
+		toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "session": true}}),
+	)
 
 	deliver := func(mode, profile string) string {
 		t.Helper()

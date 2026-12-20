@@ -103,7 +103,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != rejection.Code || len(obs.NextCalls) != want || obs.Historical == "" {
 						return fmt.Errorf("%s: incomplete or actionable protected refusal %+v", label, obs)
 					}
-					expectRoots := canSave && len(variant.roots) > 0 && !variant.revoked && discoverable && (cell.Reach.AcceptsField("command", "command") || cell.Reach.AcceptsField("python", "module"))
+					expectRoots := canSave && len(variant.roots) > 0 && !variant.revoked && discoverable && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramMode("sqlite3", "session")
 					if want == 0 && !expectRoots && strings.Contains(obs.Body, "visible.db") {
 						return fmt.Errorf("%s: unreached operand exposed", label)
 					}

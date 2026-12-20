@@ -414,6 +414,9 @@ type namespaceFixture struct {
 	folders            *scratch.Folders
 	setProfile         func(toolcontract.CommandEffects)
 	writable, readOnly toolcontract.CommandEffects
+	writableCtx        context.Context
+	readOnlyCtx        context.Context
+	latest             tools.ToolContext
 }
 
 // setMode switches the session mode and the profile's command effects with it.
@@ -424,8 +427,10 @@ func (n *namespaceFixture) setMode(t *testing.T, mode api.SessionMode) {
 	n.sess = sess
 	if mode == api.SessionModeAsk {
 		n.setProfile(n.readOnly)
+		n.ctx = n.readOnlyCtx
 	} else {
 		n.setProfile(n.writable)
+		n.ctx = n.writableCtx
 	}
 }
 
@@ -470,6 +475,7 @@ func newNamespaceFixture(t *testing.T) *namespaceFixture {
 		tc.Source.ReadOnly = tc.Source.AskMode
 		tc.Host.Databases = live.Host.Databases
 		tc.Turn.TurnOfferedToolNames = []string{"command", "python"}
+		n.latest = *tc
 	}
 
 	// Production stock OAR policy and renderer on the executor's rejection path.
@@ -508,10 +514,12 @@ func newNamespaceFixture(t *testing.T) *namespaceFixture {
 	t.Cleanup(func() { f.Boundary.SetProfileSource(nil) })
 	// The recipient sees the projected command and python schemas, as a
 	// model does; recovery calls are offered only where a schema admits them.
-	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
-	reqCtx := sandbox.WithSessionID(toolreach.WithRequest(ctx, promptstest.StockToolReach(t, "command", "python").WithProgramTable(programs)), f.Session)
+	writablePrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "session": true}})
+	readOnlyPrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	writableCtx := sandbox.WithSessionID(toolreach.WithRequest(ctx, promptstest.StockToolReach(t, "command", "python").WithProgramTable(writablePrograms)), f.Session)
+	readOnlyCtx := sandbox.WithSessionID(toolreach.WithRequest(ctx, promptstest.StockToolReach(t, "command", "python").WithProgramTable(readOnlyPrograms)), f.Session)
 
-	n.f, n.ctx, n.sessions, n.registry, n.folders = f, reqCtx, session, registry, folders
+	n.f, n.ctx, n.writableCtx, n.readOnlyCtx, n.sessions, n.registry, n.folders = f, writableCtx, writableCtx, readOnlyCtx, session, registry, folders
 	n.setProfile, n.writable, n.readOnly = setProfile, writable, readOnly
 	setProfile(writable)
 	return n
@@ -605,12 +613,13 @@ func TestDatabaseNamespaceRedirectsFromRealProducers(t *testing.T) {
 			if tc.code == projectpaths.DatabaseOperandProtectedCode && len(got.calls) == 0 {
 				t.Fatalf("%s %s: no inspection offered", mode, tc.script)
 			}
-			// Verify the save-reach fact matches whether redirecting sqlite3
-			// output into $scratch actually succeeds in this mode.
+			// Verify the live recovery resolver's Save fact matches whether
+			// redirecting sqlite3 output into $scratch actually succeeds in this mode.
 			if tc.access == projectpaths.DatabaseCopy {
 				wantSave := mode == api.SessionModeAgent
-				if gotSave := out.Refusal.Details["database_save"] == true; gotSave != wantSave {
-					t.Fatalf("%s %s: database_save=%v, want %v", mode, tc.script, gotSave, wantSave)
+				facts, ok := projectpaths.DatabaseRecovery(n.latest, f.Boundary, nil, "")(n.ctx, n.latest.Identity.SessionID, n.latest.ProfileID())
+				if !ok || facts.Save != wantSave {
+					t.Fatalf("%s %s: DatabaseRecovery.Save=%v ok=%v, want %v", mode, tc.script, facts.Save, ok, wantSave)
 				}
 				saveRaw, saveErr := f.Call(t, n.ctx, `sqlite3 -readonly "$db/django.db" .tables > "$scratch/tables.txt"`)
 				var saveOut command.ProgramOutcome
