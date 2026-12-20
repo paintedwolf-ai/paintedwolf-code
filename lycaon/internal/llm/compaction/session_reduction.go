@@ -143,9 +143,13 @@ func remainingCompactionRows(rows []ContextMessage, removed map[string]struct{})
 func continuationFor(info SessionInfo, removed []ContextMessage, summary compactionSummary, sources []messageview.ContinuationSource, summaryErr error, gap prefixGapState, maxSources int) *messageview.Continuation {
 	allSources := mergeAllContinuationSources(info.PriorContinuation, sources)
 	retained := capContinuationSources(allSources, maxSources)
-	record := &messageview.Continuation{Format: messageview.ContinuationFormat, Sources: retained,
+	record := &messageview.Continuation{
+		Format:             messageview.ContinuationFormat,
+		Sources:            retained,
 		UnsummarizedGapOrd: minPositiveOrd(gap.unreadGapOrd, omittedUnsummarizedOrd(allSources, retained)),
-		Receiver: info.Model, Reason: messageview.ContinuationReasonSummarized}
+		Receiver:           info.Model,
+		Reason:             messageview.ContinuationReasonSummarized,
+	}
 	var priorSummaryThrough int64
 	if info.PriorContinuation != nil {
 		record.ThroughOrd = info.PriorContinuation.ThroughOrd
