@@ -228,6 +228,85 @@ def run_surface(connect_fn):
     except sqlite3.ProgrammingError as exc:
         obs["emany_bad_select"] = type(exc).__name__
 
+    # 5b. executemany implicit BEGIN & reused-cursor rowcount across all modes.
+    for tag, kw in (
+        ("legacy", {}),
+        ("iso_none", {"isolation_level": None}),
+        ("ac_false", {"autocommit": False}),
+        ("ac_true", {"autocommit": True}),
+    ):
+        mc = connect_fn(**kw)
+        rc = mc.cursor()
+        rc.execute("INSERT INTO items(name, qty) VALUES (?, ?)", (f"em_seed_empty_{tag}", 1))
+        if tag != "ac_true":
+            mc.commit()
+        before_e = mc.in_transaction
+        rc_before_e = rc.rowcount
+        rc.executemany("INSERT INTO items(name, qty) VALUES (?, ?)", [])
+        obs[f"emany_empty_mode_{tag}"] = (before_e, mc.in_transaction, rc_before_e, rc.rowcount)
+        if tag == "legacy" and mc.in_transaction:
+            mc.rollback()
+
+        rc.execute("INSERT INTO items(name, qty) VALUES (?, ?)", (f"em_seed_r0_{tag}", 2))
+        if tag != "ac_true":
+            mc.commit()
+        before_r0 = mc.in_transaction
+        rc_before_r0 = rc.rowcount
+        seen_r0 = []
+        def gen_r0():
+            seen_r0.append(mc.in_transaction)
+            raise RuntimeError("boom_before_yield")
+            yield (f"em_never_{tag}", 99)
+        try:
+            rc.executemany("INSERT INTO items(name, qty) VALUES (?, ?)", gen_r0())
+            raise AssertionError("expected RuntimeError")
+        except RuntimeError as exc:
+            obs[f"emany_r0_mode_{tag}"] = (before_r0, list(seen_r0), mc.in_transaction, type(exc).__name__, rc_before_r0, rc.rowcount)
+        if tag == "legacy" and mc.in_transaction:
+            mc.rollback()
+
+        rc.execute("INSERT INTO items(name, qty) VALUES (?, ?)", (f"em_seed_r1_{tag}", 3))
+        if tag != "ac_true":
+            mc.commit()
+        before_r1 = mc.in_transaction
+        rc_before_r1 = rc.rowcount
+        seen_r1 = []
+        def gen_r1():
+            seen_r1.append(mc.in_transaction)
+            yield (f"em_ok1_{tag}", 10)
+            seen_r1.append(mc.in_transaction)
+            raise RuntimeError("boom_after_1")
+        try:
+            rc.executemany("INSERT INTO items(name, qty) VALUES (?, ?)", gen_r1())
+            raise AssertionError("expected RuntimeError")
+        except RuntimeError as exc:
+            obs[f"emany_r1_mode_{tag}"] = (before_r1, list(seen_r1), mc.in_transaction, type(exc).__name__, rc_before_r1, rc.rowcount)
+        if tag == "legacy" and mc.in_transaction:
+            mc.rollback()
+
+        rc.execute("INSERT INTO items(name, qty) VALUES (?, ?)", (f"em_seed_dup_{tag}", 4))
+        if tag != "ac_true":
+            mc.commit()
+        rc_before_dup = rc.rowcount
+        try:
+            rc.executemany("INSERT INTO items(name, qty) VALUES (?, ?)", [(f"em_dup_{tag}", 20), (f"em_dup_{tag}", 21)])
+            raise AssertionError("expected IntegrityError")
+        except sqlite3.IntegrityError as exc:
+            obs[f"emany_dup_mode_{tag}"] = (mc.in_transaction, type(exc).__name__, rc_before_dup, rc.rowcount)
+        if tag != "ac_true" and mc.in_transaction:
+            mc.rollback()
+
+        rc.execute("INSERT INTO items(name, qty) VALUES (?, ?)", (f"em_seed_bad_{tag}", 5))
+        if tag != "ac_true":
+            mc.commit()
+        rc_before_bad = rc.rowcount
+        try:
+            rc.executemany("INSERT INTO nonexistent_tbl VALUES (?, ?)", [("x", 1)])
+            raise AssertionError("expected OperationalError")
+        except sqlite3.OperationalError as exc:
+            obs[f"emany_bad_mode_{tag}"] = (mc.in_transaction, type(exc).__name__, rc_before_bad, rc.rowcount)
+        mc.close()
+
     # 6. Bound values with semicolons stay single statements.
     semi = "x; DROP TABLE items; --"
     db.execute("INSERT INTO items(name, qty) VALUES (?, ?)", (semi, 42))
@@ -273,6 +352,41 @@ def run_surface(connect_fn):
     db4.autocommit = True
     obs["ac_false_to_true"] = db4.in_transaction
     db4.close()
+
+    # 8b. autocommit=True and isolation_level=None must not retire a live unread
+    # RETURNING cursor or silently publish uncommitted rows.
+    for tag, kw in (("legacy", {}), ("ac_false", {"autocommit": False})):
+        acdb = connect_fn(**kw)
+        acdb.execute("INSERT INTO items(name, qty) VALUES (?, ?)", (f"ac_live_prev_{tag}", 90))
+        acur = acdb.execute(
+            "INSERT INTO items(name, qty) VALUES (?, ?) RETURNING name, qty",
+            (f"ac_live_ret_{tag}", 91),
+        )
+        try:
+            acdb.autocommit = True
+            raise AssertionError("expected OperationalError on autocommit=True with live RETURNING cursor")
+        except sqlite3.OperationalError as exc:
+            obs[f"ac_live_exc_{tag}"] = (type(exc).__name__, acdb.autocommit, acdb.in_transaction)
+        obs[f"ac_live_cursor_{tag}"] = (acur.fetchall(), acur.rowcount, acdb.in_transaction)
+        acdb.rollback()
+        obs[f"ac_live_after_rb_{tag}"] = acdb.in_transaction
+        acdb.close()
+
+    isodb = connect_fn()
+    isodb.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("iso_live_prev", 92))
+    isocur = isodb.execute(
+        "INSERT INTO items(name, qty) VALUES (?, ?) RETURNING name, qty",
+        ("iso_live_ret", 93),
+    )
+    try:
+        isodb.isolation_level = None
+        raise AssertionError("expected OperationalError on isolation_level=None with live RETURNING cursor")
+    except sqlite3.OperationalError as exc:
+        obs["iso_live_exc"] = (type(exc).__name__, isodb.isolation_level, isodb.in_transaction)
+    obs["iso_live_cursor"] = (isocur.fetchall(), isocur.rowcount, isodb.in_transaction)
+    isodb.rollback()
+    obs["iso_live_after_rb"] = isodb.in_transaction
+    isodb.close()
 
     final = connect_fn()
     obs["final_rows"] = final.execute("SELECT name, qty FROM items ORDER BY id").fetchall()

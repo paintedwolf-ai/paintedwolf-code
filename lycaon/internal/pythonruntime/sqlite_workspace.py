@@ -217,26 +217,34 @@ class _Connection(_Resource):
     @isolation_level.setter
     def isolation_level(self, value):
         iso = _validate_isolation(value)
+        self._isolation_level = iso
         if self._autocommit == LEGACY_TRANSACTION_CONTROL and iso is None and self._id and self._in_transaction:
             self.commit()
-        self._isolation_level = iso
 
     @property
     def autocommit(self):
         return self._autocommit
+
+    def _has_live_dml_cursor(self):
+        cursor = self._live_cursor()
+        return cursor is not None and bool(cursor._id) and cursor.rowcount == 0
 
     @autocommit.setter
     def autocommit(self, value):
         ac = _validate_autocommit(value)
         if not self._id:
             raise ProgrammingError("closed connection")
-        if ac is True and self._autocommit is not True and self._in_transaction:
+        prev = self._autocommit
+        self._autocommit = ac
+        if ac is True and prev is not True and self._in_transaction:
+            if self._has_live_dml_cursor():
+                self._call("commit", connection=self._id)
+                return
             self._retire()
             self._call("commit", connection=self._id)
-        elif ac is False and self._autocommit is not False and not self._in_transaction:
+        elif ac is False and prev is not False and not self._in_transaction:
             self._retire()
             self._call("begin", connection=self._id)
-        self._autocommit = ac
 
     def __enter__(self):
         return self
@@ -257,8 +265,7 @@ class _Connection(_Resource):
             raise ProgrammingError("closed connection")
         if self._autocommit is True:
             return
-        cursor = self._live_cursor()
-        if cursor is not None and cursor._id and cursor.rowcount == 0:
+        if self._has_live_dml_cursor():
             self._call("commit", connection=self._id)
             return
         self._retire()
@@ -351,6 +358,7 @@ class _Cursor(_Resource):
         self.connection._retire()
         self._closed = False
         self.description = None
+        self.rowcount = -1
         result = self.connection._call(
             "execute",
             connection=self.connection._id,
@@ -377,6 +385,7 @@ class _Cursor(_Resource):
         self.connection._retire()
         self._closed = False
         self.description = None
+        self.rowcount = -1
         begin_fields = self.connection._begin_fields()
         self.connection._call("many_open", connection=self.connection._id, sql=sql, **begin_fields)
         total = 0

@@ -19,13 +19,10 @@ import (
 const maxWorkspaceConnections = 16
 
 type workspaceConnection struct {
-	reader    *shell.Reader
-	cursor    *shell.Cursor
-	cursorID  string
-	many      *shell.ManyStmt
-	manySQL   string
-	manyBegin bool
-	manyIso   string
+	reader   *shell.Reader
+	cursor   *shell.Cursor
+	cursorID string
+	many     *shell.ManyStmt
 }
 
 type workspaceSession struct {
@@ -332,10 +329,13 @@ func (s *workspaceSession) handleMany(conn *workspaceConnection, q workspaceRequ
 		if err != nil {
 			return out, nil, err
 		}
+		if q.Begin {
+			if err := conn.reader.BeginImplicitMode(q.SQL, q.Isolation); err != nil {
+				m.Close()
+				return out, nil, err
+			}
+		}
 		conn.many = m
-		conn.manySQL = q.SQL
-		conn.manyBegin = q.Begin
-		conn.manyIso = q.Isolation
 		inTx := conn.reader.InTransaction()
 		out.InTransaction = &inTx
 		return out, nil, nil
@@ -346,11 +346,6 @@ func (s *workspaceSession) handleMany(conn *workspaceConnection, q workspaceRequ
 		p, err := q.parameters()
 		if err != nil {
 			return out, nil, err
-		}
-		if conn.manyBegin {
-			if err := conn.reader.BeginImplicitMode(conn.manySQL, conn.manyIso); err != nil {
-				return out, nil, err
-			}
 		}
 		n, err := conn.many.Step(p)
 		if err != nil {
@@ -366,9 +361,6 @@ func (s *workspaceSession) handleMany(conn *workspaceConnection, q workspaceRequ
 		}
 		conn.many.Close()
 		conn.many = nil
-		conn.manySQL = ""
-		conn.manyBegin = false
-		conn.manyIso = ""
 		inTx := conn.reader.InTransaction()
 		out.InTransaction = &inTx
 		return out, nil, nil
