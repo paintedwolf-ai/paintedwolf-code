@@ -1,40 +1,69 @@
 package hardening
 
 import (
-	"context"
+	"slices"
 	"testing"
 )
 
-func TestHardeningPolicyAndRegistration(t *testing.T) {
+func TestHardeningPolicyAndRouteCatalog(t *testing.T) {
 	spec := Policy()
-	if len(spec.Limits) != 15 || len(Limits()) != 15 {
-		t.Fatalf("got %d limits, want 15", len(spec.Limits))
+
+	// Limits: unique IDs and non-empty names, equal to Limits(), with defensive copy semantics.
+	seenLimitIDs := map[int]bool{}
+	seenLimitNames := map[string]bool{}
+	for _, row := range spec.Limits {
+		if row.Name == "" || seenLimitIDs[row.ID] || seenLimitNames[row.Name] {
+			t.Fatalf("invalid or duplicate limit row %+v", row)
+		}
+		seenLimitIDs[row.ID] = true
+		seenLimitNames[row.Name] = true
 	}
-	if len(spec.Items) == 0 || len(spec.ApprovedFunctions) == 0 || len(spec.DDLFunctions) == 0 || len(spec.ApprovedModules) == 0 {
-		t.Fatal("hardening spec lists must be non-empty")
+	if !slices.Equal(spec.Limits, Limits()) {
+		t.Fatal("Limits() diverged from Policy().Limits")
 	}
-	if !FunctionAllowed("count", false) || FunctionAllowed("readfile", false) {
-		t.Fatal("unexpected ordinary function decision")
+	spec.Limits[0].Value = -1
+	if Limits()[0].Value == -1 {
+		t.Fatal("mutating Policy().Limits mutated shared hardening state")
+	}
+
+	// Functional admission behavior: ordinary approved, DDL-only, and refused functions.
+	if !FunctionAllowed("count", false) || !FunctionAllowed("COUNT", false) {
+		t.Fatal("approved function count must be admitted case-insensitively")
+	}
+	if FunctionAllowed("readfile", false) || FunctionAllowed("readfile", true) {
+		t.Fatal("refused function readfile must never be admitted")
 	}
 	if FunctionAllowed("sqlite_rename_table", false) || !FunctionAllowed("sqlite_rename_table", true) {
-		t.Fatal("unexpected DDL-only function decision")
+		t.Fatal("DDL-only function sqlite_rename_table must be admitted only under DDL")
 	}
-	if !ValidRouteID(RouteSQLite3) || ValidRouteID(RouteID("bogus")) {
-		t.Fatal("unexpected route ID validation")
+
+	// Authoritative route catalog: unique IDs, exact active and deferred sets,
+	// and explicit dependencies on every deferred route.
+	seenRoutes := map[RouteID]bool{}
+	var gotActive, gotDeferred []RouteID
+	for _, r := range spec.Routes {
+		if r.ID == "" || seenRoutes[r.ID] {
+			t.Fatalf("invalid or duplicate route %+v", r)
+		}
+		seenRoutes[r.ID] = true
+		if r.Active {
+			if r.Dependency != "" {
+				t.Fatalf("active route %q unexpectedly declares dependency %q", r.ID, r.Dependency)
+			}
+			gotActive = append(gotActive, r.ID)
+		} else {
+			if r.Dependency == "" {
+				t.Fatalf("deferred route %q missing dependency", r.ID)
+			}
+			gotDeferred = append(gotDeferred, r.ID)
+		}
 	}
-	// Exercise RegisterRoute and registeredRoutes in a clean snapshot.
-	RegisterRoute(Route{
-		ID: RouteWait,
-		Open: func(context.Context) (*LiveConnection, error) {
-			return nil, nil
-		},
-	})
-	t.Cleanup(func() {
-		registryMu.Lock()
-		delete(registryRoutes, RouteWait)
-		registryMu.Unlock()
-	})
-	if len(Policy().Routes) == 0 {
-		t.Fatal("registered route not reflected in Policy().Routes")
+	wantActive := []RouteID{RouteSQLite3, RoutePython, RouteSavedView}
+	if !slices.Equal(gotActive, wantActive) {
+		t.Fatalf("active route set = %v, want %v", gotActive, wantActive)
+	}
+	wantDeferred := []RouteID{RouteWait, RouteSubscribe}
+	if !slices.Equal(gotDeferred, wantDeferred) {
+		t.Fatalf("deferred route set = %v, want %v", gotDeferred, wantDeferred)
 	}
 }
