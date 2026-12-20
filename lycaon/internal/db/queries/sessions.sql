@@ -240,9 +240,9 @@ SELECT id, role, content, origin, authority, trust_tier, author_person_id, conte
        progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,
        evidence_handles_json, tool_calls_json, tool_result_json, worker_summary_json,
        grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json, note_carrier_id
-FROM messages
-WHERE worker_job_id = sqlc.arg(worker_job_id)
-  AND +session_id = sqlc.arg(session_id)
+FROM messages INDEXED BY idx_messages_worker_job_ord
+WHERE session_id = sqlc.arg(session_id)
+  AND worker_job_id = sqlc.arg(worker_job_id)
   AND worker_summary_json IS NOT NULL
   AND worker_summary_json != ''
 ORDER BY ord DESC, seq DESC, id DESC
