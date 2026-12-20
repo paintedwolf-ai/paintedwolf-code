@@ -3,6 +3,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import uuid
@@ -11,15 +12,28 @@ from scripts.ci_policy.host_setup import require_repository_tools
 from scripts.release_distribution_contract.document_signing import prepare
 
 ORIGIN = 'https://distribution.example.invalid'
+_MINISIGN_VERSION = re.compile(r'^minisign (\d+)(?:\.\d+)+$')
+
+
+def minisign_generate_args(tool):
+    """Return minisign key-generation flags that always create an Ed25519 key."""
+    result = subprocess.run([tool, '-v'], check=True, capture_output=True, text=True)
+    match = _MINISIGN_VERSION.fullmatch(result.stdout.strip())
+    if match is None:
+        raise ValueError(f'unexpected minisign -v output: {result.stdout.strip()!r}')
+    if int(match.group(1)) >= 2:
+        return ['-G', '-E', '-W']
+    return ['-G', '-W']
 
 
 def signing_identity(root):
     require_repository_tools('distribution fixtures', 'minisign')
     tool = shutil.which('minisign')
+    generate = minisign_generate_args(tool)
     public = {}
     for role in ('artifact', 'feed'):
         key, secret = root / (role + '.pub'), root / (role + '.key')
-        subprocess.run([tool, '-G', '-W', '-p', str(key), '-s', str(secret)], check=True, capture_output=True)
+        subprocess.run([tool, *generate, '-p', str(key), '-s', str(secret)], check=True, capture_output=True)
         public[role] = base64.b64encode(key.read_bytes()).decode()
     registry = {'schema_version': 1, 'signing_generation': 1, 'embedded_generation': 1, 'generations': [
         {'generation': 1, 'public_key': public['artifact'], 'feed_public_key': public['feed'],
