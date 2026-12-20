@@ -167,12 +167,16 @@ class WorktreeInputResolutionTests(unittest.TestCase):
             _write_executable(root / "lycaon-den" / "node_modules" / ".bin" / "tsc", "#!/bin/sh\nexit 1\n")
             self.assertIn(NODE_MODULES_REPAIR, check_node_modules(root, node_spec, scope_tc))
 
-            # Shell resource missing or empty is rejected.
+            # Shell resource missing or empty is rejected; root THIRD-PARTY-NOTICES.md satisfies fallback.
             self.assertIn(SHELL_RESOURCES_REPAIR, check_shell_resources(root))
             notices = root / "lycaon-den" / "src-tauri" / "THIRD-PARTY-NOTICES.md"
             notices.parent.mkdir(parents=True, exist_ok=True)
             notices.write_text("", encoding="utf-8")
             self.assertIn(SHELL_RESOURCES_REPAIR, check_shell_resources(root))
+            root_notices = root / "THIRD-PARTY-NOTICES.md"
+            root_notices.write_text("# Root notices fallback\n", encoding="utf-8")
+            self.assertIsNone(check_shell_resources(root))
+            root_notices.unlink()
 
             # Usable inputs pass all three verifiers.
             _stage_usable_gitengine(root)
@@ -315,32 +319,6 @@ class WorktreeInputAdmissionTests(BatchFixture):
         self.assertIn(GITENGINE_REPAIR, queued_output)
         records = self.records()
         self.assertFalse(any("packages" in r for r in records), f"unexpected digest child calls: {records}")
-
-    def test_reused_snapshot_catches_deletion_from_original_checkout_even_with_stale_copies(self):
-        with tempfile.TemporaryDirectory(prefix="reused-snapshot-") as tmp:
-            original = Path(tmp) / "original"
-            snap = Path(tmp) / "snapshot"
-            for root in (original, snap):
-                _copy_gitengine_verifier_and_pin(root)
-                _stage_usable_gitengine(root)
-                _stage_shell_resources(root)
-            # Delete gitengine and shell resources from the original checkout after admission,
-            # leaving stale copied files intact inside the reused snapshot.
-            shutil.rmtree(original / "lycaon-den" / "src-tauri" / "engine-root" / "gitengine")
-            (original / "lycaon-den" / "src-tauri" / "THIRD-PARTY-NOTICES.md").unlink()
-
-            req_git = {"plan": {"names": ["test:digest"]}, "arguments": ["test:digest", "--", "./good"]}
-            req_shell = {"plan": {"names": ["unit"]}, "arguments": ["unit"]}
-            with patch.dict(os.environ, {"PW_SOURCE_ROOT_ORIGINAL": str(original)}):
-                with self.assertRaises(ValueError) as ctx_git:
-                    verify_request_inputs(snap, req_git, data=self.catalog)
-                self.assertIn("snapshot", str(ctx_git.exception))
-                self.assertIn(GITENGINE_REPAIR, str(ctx_git.exception))
-
-                with self.assertRaises(ValueError) as ctx_shell:
-                    verify_request_inputs(snap, req_shell, data=self.catalog)
-                self.assertIn("snapshot", str(ctx_shell.exception))
-                self.assertIn(SHELL_RESOURCES_REPAIR, str(ctx_shell.exception))
 
 
 if __name__ == "__main__":

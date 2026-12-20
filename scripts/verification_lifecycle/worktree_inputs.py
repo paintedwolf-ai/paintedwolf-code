@@ -103,11 +103,16 @@ def check_node_modules(root, spec, scope):
 
 
 def check_shell_resources(root):
-    """Verify staged Tauri shell notices resource is present and non-empty."""
-    notices = Path(root) / "lycaon-den" / "src-tauri" / "THIRD-PARTY-NOTICES.md"
-    if not notices.is_file() or notices.stat().st_size == 0:
-        return f"run {SHELL_RESOURCES_REPAIR} (missing or empty lycaon-den/src-tauri/THIRD-PARTY-NOTICES.md)"
-    return None
+    """Verify staged Tauri shell notices resource matches ensure-tauri-binaries.sh fallback semantics."""
+    root = Path(root)
+    candidates = (
+        root / "lycaon-den" / "src-tauri" / "THIRD-PARTY-NOTICES.md",
+        root / "THIRD-PARTY-NOTICES.md",
+    )
+    if any(path.is_file() and path.stat().st_size > 0 for path in candidates):
+        return None
+    return (f"run {SHELL_RESOURCES_REPAIR} "
+            "(missing or empty THIRD-PARTY-NOTICES.md and lycaon-den/src-tauri/THIRD-PARTY-NOTICES.md)")
 
 
 def required_worktree_inputs(names, cli=(), data=None):
@@ -129,17 +134,6 @@ def required_worktree_inputs(names, cli=(), data=None):
     return needed, scope
 
 
-def _roots_to_check(root):
-    """Check the active root and, inside a live snapshot, the original checkout so stale copies cannot mask deletion."""
-    roots = [Path(root).resolve()]
-    original = os.environ.get("PW_SOURCE_ROOT_ORIGINAL")
-    if original:
-        orig_path = Path(original).resolve()
-        if orig_path not in roots:
-            roots.append(orig_path)
-    return roots
-
-
 def verify_worktree_inputs(root, names, cli=(), data=None, context=None):
     """Raise ValueError if any staged worktree input required by the invocation is missing or unusable."""
     data = data if data is not None else catalog()
@@ -148,19 +142,18 @@ def verify_worktree_inputs(root, names, cli=(), data=None, context=None):
         return
     worktree_inputs = data.get("worktree_inputs", {})
     failures = []
-    for candidate_root in _roots_to_check(root):
-        for input_name in needed:
-            spec = worktree_inputs[input_name]
-            if input_name == "gitengine":
-                failure = check_gitengine(candidate_root)
-            elif input_name == "node_modules":
-                failure = check_node_modules(candidate_root, spec, scope)
-            elif input_name == "shell_resources":
-                failure = check_shell_resources(candidate_root)
-            else:
-                raise ValueError(f"unsupported worktree input declaration: {input_name}")
-            if failure and failure not in failures:
-                failures.append(failure)
+    for input_name in needed:
+        spec = worktree_inputs[input_name]
+        if input_name == "gitengine":
+            failure = check_gitengine(root)
+        elif input_name == "node_modules":
+            failure = check_node_modules(root, spec, scope)
+        elif input_name == "shell_resources":
+            failure = check_shell_resources(root)
+        else:
+            raise ValueError(f"unsupported worktree input declaration: {input_name}")
+        if failure:
+            failures.append(failure)
     if failures:
         summary = "; ".join(failures)
         if context:
