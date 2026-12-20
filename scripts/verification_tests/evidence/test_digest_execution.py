@@ -295,5 +295,114 @@ class WatchdogValidationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
 
 
+class VerificationResultsDiagnosticsTests(unittest.TestCase):
+    def _run_results(self, root, raw_events, process_code, digest_code, *, stderr_text=None, stage_events=None,
+                     go_pgid=None, watchdog_alive=None, timeout_flag=None):
+        script = str(Path(__file__).resolve().parents[2].joinpath("verification_results.py"))
+        raw = root / "go.json"
+        raw.write_text("\n".join(json.dumps(ev) for ev in raw_events) + ("\n" if raw_events else ""))
+        manifest = root / "manifest.json"
+        manifest.write_text(json.dumps({"id": "run-1"}))
+        output = root / "stage.json"
+        argv = [sys.executable, script, str(output), str(raw), str(process_code), str(digest_code), str(manifest)]
+        if stderr_text is not None:
+            stderr_path = root / "go.stderr"
+            stderr_path.write_text(stderr_text)
+            argv += ["--stderr-file", str(stderr_path)]
+        if stage_events is not None:
+            events_path = root / "events.jsonl"
+            events_path.write_text("\n".join(json.dumps(ev) for ev in stage_events) + "\n")
+            argv += ["--events-file", str(events_path)]
+        if go_pgid is not None:
+            argv += ["--go-pgid", str(go_pgid)]
+        if watchdog_alive is not None:
+            argv += ["--watchdog-alive", "1" if watchdog_alive else "0"]
+        if timeout_flag is not None:
+            argv += ["--timeout-flag", "1" if timeout_flag else "0"]
+        proc = subprocess.run(argv, capture_output=True, text=True, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(output.read_text())
+
+    def test_nonzero_process_exit_without_package_failure_stays_incomplete_and_records_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            result = self._run_results(
+                root,
+                [{"Package": "example/a", "Action": "pass"}],
+                process_code=1,
+                digest_code=1,
+                stderr_text="",
+                stage_events=[{"package": "example/a", "exit_code": 0}],
+                go_pgid=4242,
+                watchdog_alive=True,
+                timeout_flag=False,
+            )
+            self.assertFalse(result["completed"])
+            self.assertEqual(result["process_exit_code"], 1)
+            self.assertEqual(result["packages"], {"example/a": "pass"})
+            self.assertEqual(
+                result["process_diagnostics"],
+                {
+                    "go_pgid": 4242,
+                    "go_stderr_bytes": 0,
+                    "watchdog_alive_before_reap": True,
+                    "timeout_flag_present": False,
+                    "package_events": {"example/a": 0},
+                },
+            )
+
+    def test_nonzero_process_exit_with_stderr_records_bytes_and_feeds_digest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stderr_payload = "go: downloading example.com/mod v1.0.0\nfatal: diagnostic marker\n"
+            result = self._run_results(
+                root,
+                [{"Package": "example/a", "Action": "pass"}],
+                process_code=1,
+                digest_code=1,
+                stderr_text=stderr_payload,
+                stage_events=[{"package": "example/a", "exit_code": 0}],
+                go_pgid=5151,
+                watchdog_alive=False,
+                timeout_flag=True,
+            )
+            self.assertFalse(result["completed"])
+            self.assertEqual(result["process_diagnostics"]["go_stderr_bytes"], len(stderr_payload.encode()))
+            self.assertFalse(result["process_diagnostics"]["watchdog_alive_before_reap"])
+            self.assertTrue(result["process_diagnostics"]["timeout_flag_present"])
+
+            stderr_path = root / "go.stderr"
+            digest_script = str(Path(__file__).resolve().parents[2].joinpath("test-digest.py"))
+            digest = subprocess.run(
+                [sys.executable, digest_script, "--process-rc", "1", "--stderr-file", str(stderr_path)],
+                input=json.dumps({"Package": "example/a", "Action": "pass"}) + "\n",
+                text=True,
+                capture_output=True,
+                env={**os.environ, "LAST_RUN_DIR": directory},
+                check=False,
+            )
+            self.assertEqual(digest.returncode, 1)
+            self.assertIn("fatal: diagnostic marker", digest.stdout)
+            self.assertNotIn("go: downloading", digest.stdout)
+
+    def test_normal_zero_exit_omits_process_diagnostics_and_completes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            result = self._run_results(
+                root,
+                [{"Package": "example/a", "Action": "pass"}],
+                process_code=0,
+                digest_code=0,
+                stderr_text="",
+                stage_events=[{"package": "example/a", "exit_code": 0}],
+                go_pgid=6060,
+                watchdog_alive=True,
+                timeout_flag=False,
+            )
+            self.assertTrue(result["completed"])
+            self.assertEqual(result["process_exit_code"], 0)
+            self.assertNotIn("process_diagnostics", result)
+
+
 if __name__ == "__main__":
     unittest.main()
