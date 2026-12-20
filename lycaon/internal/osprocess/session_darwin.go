@@ -9,14 +9,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-type darwinSessionOps struct {
-	listPIDs     func() ([]int, error)
-	getsid       func(int) (int, error)
-	probeProcess func(int) error
-}
-
-func defaultDarwinSessionOps() darwinSessionOps {
-	return darwinSessionOps{
+func defaultDarwinSessionOps() sidSessionOps {
+	return sidSessionOps{
 		listPIDs: func() ([]int, error) {
 			procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
 			if err != nil {
@@ -46,42 +40,7 @@ func SessionMembers(sid int) []int {
 // whether the kernel process-table scan was complete, incomplete for at least
 // one live possible member, or failed to read the process table.
 func SessionMembersChecked(sid int) ([]int, SessionListingStatus) {
-	return listSessionMembersDarwin(sid, defaultDarwinSessionOps())
-}
-
-func listSessionMembersDarwin(sid int, ops darwinSessionOps) ([]int, SessionListingStatus) {
-	if sid <= 0 {
-		return nil, SessionListingFailed
-	}
-	pids, err := ops.listPIDs()
-	if err != nil {
-		return nil, SessionListingFailed
-	}
-	var members []int
-	incomplete := false
-	for _, pid := range pids {
-		if pid <= 0 {
-			continue
-		}
-		got, err := ops.getsid(pid)
-		if err != nil {
-			if errors.Is(err, syscall.ESRCH) {
-				continue
-			}
-			probeErr := ops.probeProcess(pid)
-			if !errors.Is(probeErr, syscall.ESRCH) && !errors.Is(probeErr, syscall.EPERM) {
-				incomplete = true
-			}
-			continue
-		}
-		if got == sid {
-			members = append(members, pid)
-		}
-	}
-	if incomplete {
-		return members, SessionListingIncomplete
-	}
-	return members, SessionListingComplete
+	return listSessionMembersBySid(sid, defaultDarwinSessionOps())
 }
 
 // InSession reports whether inc still names a process belonging to session sid.

@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build linux || darwin
 
 package osprocess
 
@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestListSessionMembersDarwinClassifiesIncompleteAndExcludedEntries(t *testing.T) {
+func TestListSessionMembersBySidClassifiesIncompleteAndExcludedEntries(t *testing.T) {
 	const (
 		targetSID    = 500
 		memberPID    = 501
@@ -19,7 +19,7 @@ func TestListSessionMembersDarwinClassifiesIncompleteAndExcludedEntries(t *testi
 	)
 
 	t.Run("healthy unrelated, vanished, and other-user entries stay complete", func(t *testing.T) {
-		ops := darwinSessionOps{
+		ops := sidSessionOps{
 			listPIDs: func() ([]int, error) {
 				return []int{0, memberPID, unrelatedPID, vanishedPID, otherUserPID}, nil
 			},
@@ -45,7 +45,7 @@ func TestListSessionMembersDarwinClassifiesIncompleteAndExcludedEntries(t *testi
 			},
 		}
 
-		members, status := listSessionMembersDarwin(targetSID, ops)
+		members, status := listSessionMembersBySid(targetSID, ops)
 		if status != SessionListingComplete {
 			t.Fatalf("status = %v, want SessionListingComplete", status)
 		}
@@ -56,7 +56,7 @@ func TestListSessionMembersDarwinClassifiesIncompleteAndExcludedEntries(t *testi
 
 	t.Run("transient getsid failure on live child marks incomplete then recovers", func(t *testing.T) {
 		lateFail := true
-		ops := darwinSessionOps{
+		ops := sidSessionOps{
 			listPIDs: func() ([]int, error) {
 				return []int{memberPID, lateChildPID, unrelatedPID, vanishedPID, otherUserPID}, nil
 			},
@@ -91,7 +91,7 @@ func TestListSessionMembersDarwinClassifiesIncompleteAndExcludedEntries(t *testi
 			},
 		}
 
-		members, status := listSessionMembersDarwin(targetSID, ops)
+		members, status := listSessionMembersBySid(targetSID, ops)
 		if status != SessionListingIncomplete {
 			t.Fatalf("pass 1 status = %v, want SessionListingIncomplete", status)
 		}
@@ -100,7 +100,7 @@ func TestListSessionMembersDarwinClassifiesIncompleteAndExcludedEntries(t *testi
 		}
 
 		lateFail = false
-		members, status = listSessionMembersDarwin(targetSID, ops)
+		members, status = listSessionMembersBySid(targetSID, ops)
 		if status != SessionListingComplete {
 			t.Fatalf("pass 2 status = %v, want SessionListingComplete", status)
 		}
@@ -109,12 +109,15 @@ func TestListSessionMembersDarwinClassifiesIncompleteAndExcludedEntries(t *testi
 		}
 	})
 
-	t.Run("failed process table sysctl reports SessionListingFailed", func(t *testing.T) {
-		ops := darwinSessionOps{
+	t.Run("failed process table listing reports SessionListingFailed", func(t *testing.T) {
+		ops := sidSessionOps{
 			listPIDs: func() ([]int, error) { return nil, syscall.ENOMEM },
 		}
-		if _, status := listSessionMembersDarwin(targetSID, ops); status != SessionListingFailed {
+		if _, status := listSessionMembersBySid(targetSID, ops); status != SessionListingFailed {
 			t.Fatalf("status = %v, want SessionListingFailed", status)
+		}
+		if _, status := listSessionMembersBySid(0, ops); status != SessionListingFailed {
+			t.Fatalf("sid=0 status = %v, want SessionListingFailed", status)
 		}
 	})
 }
