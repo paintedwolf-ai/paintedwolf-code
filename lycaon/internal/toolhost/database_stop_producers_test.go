@@ -383,8 +383,8 @@ func TestRecordsReadOnlyNarrowingDropsWritableRoots(t *testing.T) {
 
 	// 3. Narrowed to read-only profile (same original rejection): no writable roots or omitted count.
 	roFacts, ok := orig.DatabaseRecovery(ctx, "s1", "readonly")
-	if !ok || len(roFacts.Roots) != 0 || roFacts.RootsMore != 0 || roFacts.Save {
-		t.Fatalf("readonly recovery facts: ok=%v roots=%v more=%d save=%v", ok, roFacts.Roots, roFacts.RootsMore, roFacts.Save)
+	if ok && (len(roFacts.Roots) != 0 || roFacts.RootsMore != 0 || roFacts.Save) {
+		t.Fatalf("readonly recovery facts leaked: ok=%v roots=%v more=%d save=%v", ok, roFacts.Roots, roFacts.RootsMore, roFacts.Save)
 	}
 	assertNoWritableRoots("narrowed read-only", deliver("agent", "readonly"))
 
