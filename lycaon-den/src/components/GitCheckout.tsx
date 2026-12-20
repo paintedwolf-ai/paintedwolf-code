@@ -141,6 +141,7 @@ export function GitCheckout(props: Props) {
     if (!scopedWorktree() || !row) return false;
     return wid ? row.entry.worktree_id !== wid : !row.entry.bound_to_session;
   };
+  const repoResolved = () => !props.sessionId || props.repoId !== undefined;
   const branch = () =>
     scopedWorktree() ? boundBranch() : props.status?.branch;
   const canChangeBranch = () =>
@@ -148,6 +149,7 @@ export function GitCheckout(props: Props) {
     !bound() &&
     checkoutKnown() &&
     !loadError() &&
+    repoResolved() &&
     props.status?.available === true;
   const canCreateWorktree = () =>
     canChangeBranch() &&
@@ -222,7 +224,8 @@ export function GitCheckout(props: Props) {
         lastSession.sessionId === current.sessionId;
       if (sameSession) {
         if (current.repoId === undefined) {
-          // Preserve the open menu across a refresh gap; actions stay disabled while repoId is unknown.
+          branchVersion++;
+          setBranchesLoading(false);
           return;
         }
         if (lastKnownRepoId === undefined || lastKnownRepoId === current.repoId) {
@@ -274,14 +277,15 @@ export function GitCheckout(props: Props) {
   });
 
   const loadBranches = async () => {
+    if (!repoResolved()) return;
     const version = ++branchVersion;
     setBranchesLoading(true);
     setBranchesError(undefined);
     try {
       const list = await props.onListBranches();
-      if (version === branchVersion) setBranches(list);
+      if (version === branchVersion && repoResolved()) setBranches(list);
     } catch (error) {
-      if (version === branchVersion) setBranchesError(errorMessage(error));
+      if (version === branchVersion && repoResolved()) setBranchesError(errorMessage(error));
     } finally {
       if (version === branchVersion) setBranchesLoading(false);
     }
@@ -325,6 +329,9 @@ export function GitCheckout(props: Props) {
   };
 
   const openDialog = (next: Dialog) => {
+    if (next === "branch" && !canChangeBranch()) return;
+    if (next === "worktree" && !canCreateWorktree()) return;
+    if (next === "merge" && !canMerge()) return;
     props.onMenuOpenChange(false);
     setName("");
     setActionError(undefined);
@@ -625,7 +632,7 @@ export function GitCheckout(props: Props) {
                 <p>{branchesError()}</p>
                 <DenButton data-testid="retry-branches"
                   variant="link"
-                  disabled={branchesLoading()}
+                  disabled={branchesLoading() || !canChangeBranch()}
                   onClick={() => void loadBranches()}
                 >
                   Retry branches
@@ -715,7 +722,7 @@ export function GitCheckout(props: Props) {
             heading={heading()}
             creating={creating()}
             pending={pending()}
-            busy={busy()}
+            busy={busy() || (creating() && !repoResolved())}
             name={name()}
             branch={branch()}
             commitLabel={commitLabel()}
