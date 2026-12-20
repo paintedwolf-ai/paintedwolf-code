@@ -120,6 +120,29 @@ func assertPathAbsent(t *testing.T, label, path string) {
 	}
 }
 
+// effectiveWorkerRoot resolves the worker's current root from the queued job.
+// ApplyEnqueueDefaults binds WorkspacePath to the project root, and EnsureBranch
+// lazily allocates WorkspaceRoot on the first admitted mutation. Failing if the
+// job or binding is missing prevents silently falling back to the parent path.
+func effectiveWorkerRoot(t *testing.T, h *wiring.Harness, jobID, childID string) string {
+	t.Helper()
+	stored, ok := h.Workers.Queue.Get(jobID)
+	if !ok {
+		t.Fatalf("worker job %q missing from queue", jobID)
+	}
+	if stored.ChildSessionID != childID {
+		t.Fatalf("worker job %q child_session_id = %q, want %q", jobID, stored.ChildSessionID, childID)
+	}
+	if stored.WorkspaceRoot != "" {
+		return stored.WorkspaceRoot
+	}
+	if stored.WorkspacePath != "" {
+		return stored.WorkspacePath
+	}
+	t.Fatalf("worker job %q has neither WorkspaceRoot nor WorkspacePath", jobID)
+	return ""
+}
+
 func TestProjectRuleBlocksNativeCommandWriteInProductionWiring(t *testing.T) {
 	const readSentinel = "ct14-read-sentinel-bytes\n"
 	mock := newScriptedLLM().
@@ -183,24 +206,6 @@ rules:
 	})
 	testutil.FailErr(t, "spawn implementer", err)
 	testutil.FailErr(t, "link child", h.Workers.Queue.SetChildSessionID(ctx, jobID, child.ID))
-	// Effective worker root: ApplyEnqueueDefaults binds WorkspacePath to projectDir;
-	// if a branch worktree is allocated, WorkspaceRoot overrides it. Require the
-	// queued worker job and its workspace binding explicitly so a missing job can
-	// never silently fall back to checking the parent directory.
-	stored, ok := h.Workers.Queue.Get(jobID)
-	if !ok {
-		t.Fatalf("worker job %q missing from queue", jobID)
-	}
-	if stored.ChildSessionID != child.ID {
-		t.Fatalf("worker job %q child_session_id = %q, want %q", jobID, stored.ChildSessionID, child.ID)
-	}
-	workerRoot := stored.WorkspaceRoot
-	if workerRoot == "" {
-		workerRoot = stored.WorkspacePath
-	}
-	if workerRoot == "" {
-		t.Fatalf("worker job %q has neither WorkspaceRoot nor WorkspacePath", jobID)
-	}
 	workerCtx := workercontext.WithJob(ctx, jobID)
 
 	// 1. Under when: tool_is_write, native write via command is rejected with exact code PROJECT_DENY_WRITE
@@ -214,7 +219,7 @@ rules:
 		t.Fatalf("project-denied native write result = %+v, want exact code [PROJECT_DENY_WRITE]", r)
 	}
 	assertPathAbsent(t, "denied native write in project dir", filepath.Join(projectDir, "out.txt"))
-	assertPathAbsent(t, "denied native write in worker scope", filepath.Join(workerRoot, "out.txt"))
+	assertPathAbsent(t, "denied native write in worker scope", filepath.Join(effectiveWorkerRoot(t, h, jobID, child.ID), "out.txt"))
 
 	// 2. Under the exact same rule, a read-only native command completes and returns the exact seeded bytes.
 	_, err = h.Sessions.Manager.Submissions.Prompt(workerCtx, child.ID, "[[scn:project_rule_native_read]] read existing file")
@@ -231,7 +236,8 @@ rules:
 	}
 
 	// 3. Control: removing the project rule proves the same write-scope worker's native write path is viable
-	// and lands the exact bytes in the worker's effective root.
+	// and lands the exact bytes in the worker's effective root (re-read after the admitted write because
+	// EnsureBranch lazily claims WorkspaceRoot on the first admitted mutation).
 	testutil.FailErr(t, "remove project rules for control", os.Remove(rulesFile))
 	_, err = h.Sessions.Manager.Submissions.Prompt(workerCtx, child.ID, "[[scn:project_rule_native_write_control]] control write without rule")
 	testutil.FailErr(t, "prompt control native write", err)
@@ -245,7 +251,7 @@ rules:
 	if controlOutcome.State != "completed" || controlOutcome.Status != 0 {
 		t.Fatalf("control native write outcome = %+v, want state=completed status=0", controlOutcome)
 	}
-	got, err := os.ReadFile(filepath.Join(workerRoot, "out.txt"))
+	got, err := os.ReadFile(filepath.Join(effectiveWorkerRoot(t, h, jobID, child.ID), "out.txt"))
 	testutil.FailErr(t, "read control write in worker scope", err)
 	if string(got) != "x" {
 		t.Fatalf("control write bytes = %q, want %q", string(got), "x")
