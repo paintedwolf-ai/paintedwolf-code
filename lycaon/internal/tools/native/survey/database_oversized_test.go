@@ -8,11 +8,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -56,9 +58,22 @@ func diagnosticCounts(tables map[string][][]any) map[string]int {
 	return counts
 }
 
+func oversizedOmissionsForRelation(tables map[string][][]any, rel string) []string {
+	var paths []string
+	for _, row := range tables["diagnostics"] {
+		if row[0] == "oversized" && row[2] == rel {
+			if p, ok := row[4].(string); ok {
+				paths = append(paths, p)
+			}
+		}
+	}
+	return paths
+}
+
 // TestOversizedSavedFileTailChangeAndCrossFileCompleteness verifies that
 // listing an oversized saved file keeps the inventory complete, preserves
-// cross-file resolution, refuses Read with ErrOversized, binds Header to the
+// cross-file resolution, adds exactly one oversized omission without changing
+// unrelated rows, refuses Read with ErrOversized, binds Header to the
 // full-content digest, and updates digests on tail changes at constant size
 // and modification time.
 func TestOversizedSavedFileTailChangeAndCrossFileCompleteness(t *testing.T) {
@@ -72,6 +87,17 @@ func TestOversizedSavedFileTailChangeAndCrossFileCompleteness(t *testing.T) {
 	write("pkg/helper.go", []byte("package pkg\nfunc Helper() int { return 1 }\n"))
 	write("pkg/caller.go", []byte("package pkg\nfunc Caller() int { return Helper() }\n"))
 
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+
+	// Baseline before adding the oversized file.
+	_, baseSrc, _ := scopedSource(t, root, tc)
+	baseSnap, err := baseSrc.Load(t.Context(), []string{"files", "definitions", "calls", "coverage", "diagnostics"})
+	testutil.FailErr(t, "load baseline", err)
+	if len(baseSnap.Tables["files"]) != 2 || len(oversizedOmissionsForRelation(baseSnap.Tables, "calls")) != 0 {
+		t.Fatalf("unexpected baseline: files=%d diags=%v", len(baseSnap.Tables["files"]), baseSnap.Tables["diagnostics"])
+	}
+
 	header := "package big\n// " + strings.Repeat("h", 64) + "\n"
 	bodyA := makeOversizedPayload(header, graph.MaxFileBytes+128, 'A')
 	bodyB := makeOversizedPayload(header, graph.MaxFileBytes+128, 'B')
@@ -82,9 +108,6 @@ func TestOversizedSavedFileTailChangeAndCrossFileCompleteness(t *testing.T) {
 	write("big/huge.go", bodyA)
 	fixedTime := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	testutil.FailErr(t, "chtimes A", os.Chtimes(bigPath, fixedTime, fixedTime))
-
-	tc := testfixture.Context(root)
-	tc.Identity.ProjectID = "p"
 
 	viewA, srcA, _ := scopedSource(t, root, tc)
 	diskReads := 0
@@ -114,17 +137,18 @@ func TestOversizedSavedFileTailChangeAndCrossFileCompleteness(t *testing.T) {
 	}
 	assertOversizedReadAndHeader(t, viewA, bigFileA, bodyA[:graph.MaxHeaderBytes])
 
-	snapA, err := srcA.Load(t.Context(), []string{"files", "calls", "coverage", "diagnostics"})
+	snapA, err := srcA.Load(t.Context(), []string{"files", "definitions", "calls", "coverage", "diagnostics"})
 	testutil.FailErr(t, "load A", err)
 	if complete, found := filesCoverageComplete(t, snapA.Tables); !found || !complete {
 		t.Fatalf("files coverage not complete: found=%v complete=%v coverage=%v", found, complete, snapA.Tables["coverage"])
 	}
 	diagsA := diagnosticCounts(snapA.Tables)
-	if diagsA["inventory_partial"] != 0 || diagsA["oversized"] == 0 {
-		t.Fatalf("unexpected diagnostics: %v", diagsA)
+	omittedCalls := oversizedOmissionsForRelation(snapA.Tables, "calls")
+	if diagsA["inventory_partial"] != 0 || len(omittedCalls) != 1 || omittedCalls[0] != "big/huge.go" {
+		t.Fatalf("expected exact +1 oversized omission for big/huge.go: diags=%v omitted=%v", diagsA, omittedCalls)
 	}
-	if len(snapA.Tables["calls"]) != 1 || snapA.Tables["calls"][0][0] != "pkg.Caller" || snapA.Tables["calls"][0][1] != "pkg.Helper" {
-		t.Fatalf("cross-file call in unrelated Go package lost: %v", snapA.Tables["calls"])
+	if !reflect.DeepEqual(snapA.Tables["calls"], baseSnap.Tables["calls"]) || !reflect.DeepEqual(snapA.Tables["definitions"], baseSnap.Tables["definitions"]) {
+		t.Fatalf("unrelated rows changed after adding oversized file: calls=%v/%v defs=%v/%v", snapA.Tables["calls"], baseSnap.Tables["calls"], snapA.Tables["definitions"], baseSnap.Tables["definitions"])
 	}
 	if gotDigest := filesRowDigest(snapA.Tables, "big/huge.go"); gotDigest != wantDigestA {
 		t.Fatalf("files relation digest=%q want=%q", gotDigest, wantDigestA)
@@ -153,7 +177,7 @@ func TestOversizedSavedFileTailChangeAndCrossFileCompleteness(t *testing.T) {
 	if bigFileB.Digest != wantDigestB || bigFileB.Digest == bigFileA.Digest {
 		t.Fatalf("tail change at constant size+mtime did not change digest: A=%s B=%s wantB=%s", bigFileA.Digest, bigFileB.Digest, wantDigestB)
 	}
-	snapB, err := srcB.Load(t.Context(), []string{"files", "calls", "coverage", "diagnostics"})
+	snapB, err := srcB.Load(t.Context(), []string{"files", "definitions", "calls", "coverage", "diagnostics"})
 	testutil.FailErr(t, "load B", err)
 	if snapB.ContentDigest == snapA.ContentDigest {
 		t.Fatalf("tail change did not change source ContentDigest: %s", snapB.ContentDigest)
@@ -417,5 +441,146 @@ func TestOversizedDecodedExpansionListsOversized(t *testing.T) {
 	}
 	if usage := m.InUse(); usage != (toolcontract.ProgramMemoryUsage{}) {
 		t.Fatalf("memory leaked: %+v", usage)
+	}
+}
+
+// TestOversizedWarmedDigestConsumerInvalidatedOnTailChange proves that warmed
+// digest-keyed consumers (shared graph.Cache, ContentDigest-keyed snapshot
+// cache, and File.Digest-keyed entry cache) cannot reuse stale data after a
+// same-size, same-timestamp tail change past 64 KiB.
+func TestOversizedWarmedDigestConsumerInvalidatedOnTailChange(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel string, data []byte) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(full), 0o700))
+		testutil.FailErr(t, "write", os.WriteFile(full, data, 0o600))
+	}
+	write("pkg/helper.go", []byte("package pkg\nfunc Helper() int { return 1 }\n"))
+	write("pkg/caller.go", []byte("package pkg\nfunc Caller() int { return Helper() }\n"))
+
+	header := "package big\n// " + strings.Repeat("c", 64) + "\n"
+	bodyA := makeOversizedPayload(header, graph.MaxFileBytes+256, 'A')
+	bodyB := makeOversizedPayload(header, graph.MaxFileBytes+256, 'B')
+	bigPath := filepath.Join(root, "big", "huge.go")
+	write("big/huge.go", bodyA)
+	fixedTime := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	testutil.FailErr(t, "chtimes A", os.Chtimes(bigPath, fixedTime, fixedTime))
+
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+	baseView, _, _ := scopedSource(t, root, tc)
+	cache := graph.NewCacheWithBudget(nil)
+	defer cache.Close()
+	parser := sourceparse.New()
+
+	warmedSnapshots := map[string]string{}
+	warmedFiles := map[graph.File]string{}
+
+	loadFresh := func(snapshotID string) (*DatabaseView, graph.File, string) {
+		v := *baseView
+		v.IdentityValue.SnapshotID = snapshotID
+		defer v.Close()
+		src := graph.NewSourceWithBudget(cache, &v, parser, nil)
+		defer src.Close()
+		snap, err := src.Load(t.Context(), []string{"files", "calls"})
+		testutil.FailErr(t, "load "+snapshotID, err)
+		files, err := v.Files(t.Context())
+		testutil.FailErr(t, "files "+snapshotID, err)
+		var big graph.File
+		for _, f := range files {
+			if f.Path == "big/huge.go" {
+				big = f
+			}
+		}
+		return &v, big, snap.ContentDigest
+	}
+
+	// Warm invocation 1 and verify invocation 2 hits both the shared graph.Cache and digest caches.
+	_, bigA1, digestA1 := loadFresh("s1")
+	warmedSnapshots[digestA1] = "v1"
+	warmedFiles[bigA1] = "v1"
+	parsesAfterWarm := parser.ParseCount()
+
+	_, bigA2, digestA2 := loadFresh("s2")
+	if digestA2 != digestA1 || bigA2 != bigA1 || warmedSnapshots[digestA2] != "v1" || warmedFiles[bigA2] != "v1" {
+		t.Fatalf("warm repeat missed digest cache: A1=%s A2=%s", digestA1, digestA2)
+	}
+	if parser.ParseCount() != parsesAfterWarm || cache.Stats().Hits == 0 {
+		t.Fatalf("shared graph.Cache did not warm: parses=%d/%d hits=%d", parser.ParseCount(), parsesAfterWarm, cache.Stats().Hits)
+	}
+
+	// Mutate only bytes past 64 KiB at constant size and constant mtime.
+	write("big/huge.go", bodyB)
+	testutil.FailErr(t, "chtimes B", os.Chtimes(bigPath, fixedTime, fixedTime))
+
+	vB := *baseView
+	vB.IdentityValue.SnapshotID = "s3"
+	defer vB.Close()
+	srcB := graph.NewSourceWithBudget(cache, &vB, parser, nil)
+	defer srcB.Close()
+	snapB, err := srcB.Load(t.Context(), []string{"files", "calls"})
+	testutil.FailErr(t, "load s3", err)
+	filesB, err := vB.Files(t.Context())
+	testutil.FailErr(t, "files s3", err)
+	var bigB graph.File
+	for _, f := range filesB {
+		if f.Path == "big/huge.go" {
+			bigB = f
+		}
+	}
+	if _, reused := warmedSnapshots[snapB.ContentDigest]; reused {
+		t.Fatalf("warmed snapshot consumer reused stale ContentDigest %s after tail change", snapB.ContentDigest)
+	}
+	if _, reused := warmedFiles[bigB]; reused {
+		t.Fatalf("warmed file consumer reused stale File key %+v after tail change", bigB)
+	}
+	// Stale File identity from A cannot read a header on view B.
+	if h, err := vB.Header(t.Context(), bigA1); !errors.Is(err, graph.ErrRevoked) || h != nil {
+		t.Fatalf("view B served header for stale digest from A: len=%d err=%v", len(h), err)
+	}
+	// Unchanged normal files still hit the warmed shared cache.
+	if parser.ParseCount() != parsesAfterWarm {
+		t.Fatalf("unchanged files were unexpectedly reparsed: before=%d after=%d", parsesAfterWarm, parser.ParseCount())
+	}
+}
+
+// TestOversizedHeaderExactBoundary proves that Header returns exactly
+// graph.MaxHeaderBytes from byte 0 without extending past 64 KiB to complete a
+// straddling Java package clause or trimming a straddling multibyte UTF-8 rune.
+func TestOversizedHeaderExactBoundary(t *testing.T) {
+	root := t.TempDir()
+	// Java: package clause straddles byte 65536 (MaxHeaderBytes).
+	javaPad := "// " + strings.Repeat("a", graph.MaxHeaderBytes-16) + "\n"
+	javaBody := makeOversizedPayload(javaPad+"package com.example.boundary;\n", graph.MaxFileBytes+64, 'J')
+	// Kotlin: 3-byte UTF-8 rune '中' straddles byte 65535..65537.
+	ktPad := "// " + strings.Repeat("b", graph.MaxHeaderBytes-4)
+	ktBody := makeOversizedPayload(ktPad+"中\npackage demo\n", graph.MaxFileBytes+64, 'K')
+
+	testutil.FailErr(t, "write java", os.WriteFile(filepath.Join(root, "Boundary.java"), javaBody, 0o600))
+	testutil.FailErr(t, "write kt", os.WriteFile(filepath.Join(root, "Boundary.kt"), ktBody, 0o600))
+
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+	view, _, _ := scopedSource(t, root, tc)
+	files, err := view.Files(t.Context())
+	testutil.FailErr(t, "list boundary files", err)
+	if len(files) != 2 {
+		t.Fatalf("expected 2 boundary files, got %d", len(files))
+	}
+	wantBodies := map[string][]byte{"Boundary.java": javaBody, "Boundary.kt": ktBody}
+	for _, f := range files {
+		want := wantBodies[f.Path]
+		if f.Size != int64(len(want)) || f.Digest != sha256Hex(want) {
+			t.Fatalf("%s: metadata mismatch %+v", f.Path, f)
+		}
+		if b, err := view.Read(t.Context(), f); !errors.Is(err, graph.ErrOversized) || b != nil {
+			t.Fatalf("%s: Read returned len=%d err=%v, want ErrOversized", f.Path, len(b), err)
+		}
+		hdr, err := view.Header(t.Context(), f)
+		testutil.FailErr(t, "Header "+f.Path, err)
+		if len(hdr) != graph.MaxHeaderBytes || !bytes.Equal(hdr, want[:graph.MaxHeaderBytes]) {
+			t.Fatalf("%s: Header did not match exact 64 KiB boundary: got len=%d", f.Path, len(hdr))
+		}
 	}
 }
