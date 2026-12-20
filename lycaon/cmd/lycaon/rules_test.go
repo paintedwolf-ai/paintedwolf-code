@@ -5,12 +5,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/exposure"
 )
 
 func TestRunRulesDispatchFaults(t *testing.T) {
@@ -89,5 +92,69 @@ func TestRulesUpgradeRewritesCandidateRulesAndNamesTheRest(t *testing.T) {
 	}
 	if err := runRulesUpgrade([]string{filepath.Join(dir, "absent.yaml")}, &out); err == nil {
 		t.Fatal("upgrade of a missing file succeeded")
+	}
+}
+
+func TestWriteRulesTestTextRedactsDetailAndPreservesRuleSummaries(t *testing.T) {
+	const bearerSecret = "tok_c5_rules_bearer_3322"
+	const keySecret = "sk_c5_rules_apikey_2211"
+
+	results := []oar.RuleCheckResult{
+		{
+			RuleID:    "SAFE_RULE",
+			Path:      "policy/safe.yaml",
+			Code:      oar.RuleCheckOK,
+			Scenarios: 3,
+		},
+		{
+			RuleID: "PACK_FAIL_RULE",
+			Path:   "policy/fail.yaml",
+			Code:   "scenario_mismatch",
+			Detail: "scenario output contained Bearer " + bearerSecret + "\nand api_key=" + keySecret + " in detail",
+		},
+	}
+
+	var out bytes.Buffer
+	writeRulesTestText(&out, results, 1)
+	rendered := out.String()
+
+	exposure.Absent(t, rendered, bearerSecret)
+	exposure.Absent(t, rendered, keySecret)
+	for _, want := range []string{
+		"ok   SAFE_RULE",
+		"3 scenario(s)",
+		"FAIL PACK_FAIL_RULE",
+		"scenario_mismatch",
+		"Bearer [REDACTED]",
+		"api_key=[REDACTED]",
+		"rules test: 2 rule(s), 1 failed",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("rendered rules test output missing %q:\n%s", want, rendered)
+		}
+	}
+
+	var jsonOut bytes.Buffer
+	testutil.FailErr(t, "write rules test JSON", writeRulesTestJSON(&jsonOut, results))
+	rawJSON := jsonOut.String()
+	exposure.Absent(t, rawJSON, bearerSecret)
+	exposure.Absent(t, rawJSON, keySecret)
+
+	var rawItems []map[string]any
+	testutil.FailErr(t, "unmarshal raw rules test JSON", json.Unmarshal(jsonOut.Bytes(), &rawItems))
+	if len(rawItems) != 2 {
+		t.Fatalf("expected 2 JSON results, got %d:\n%s", len(rawItems), rawJSON)
+	}
+	if _, hasDetail := rawItems[0]["detail"]; hasDetail {
+		t.Fatalf("passing rule should omit empty detail via omitempty:\n%s", rawJSON)
+	}
+
+	var parsed []oar.RuleCheckResult
+	testutil.FailErr(t, "unmarshal rules test JSON", json.Unmarshal(jsonOut.Bytes(), &parsed))
+	if parsed[0].RuleID != "SAFE_RULE" || parsed[0].Path != "policy/safe.yaml" || parsed[0].Code != oar.RuleCheckOK || parsed[0].Scenarios != 3 {
+		t.Fatalf("unexpected passing rule JSON: %+v", parsed[0])
+	}
+	if parsed[1].RuleID != "PACK_FAIL_RULE" || parsed[1].Path != "policy/fail.yaml" || parsed[1].Code != "scenario_mismatch" || !strings.Contains(parsed[1].Detail, "Bearer [REDACTED]") || !strings.Contains(parsed[1].Detail, "api_key=[REDACTED]") {
+		t.Fatalf("unexpected failing rule JSON: %+v", parsed[1])
 	}
 }
