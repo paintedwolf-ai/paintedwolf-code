@@ -816,14 +816,9 @@ func TestProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 				},
 			}
 			r.Provenance = modelcall.BuildPromptProvenance(msgs, nil, sess.ID+"-dated", "summarizer", dateRev)
+			r.Provenance.Standing = modelcall.StandingState{SurfaceID: "implement_investigate"}
 			if withReceipt {
-				r.Provenance.AddReceipts(modelcall.PromptChangeReceipt{
-					Kind:     modelcall.ReceiptStandingDecision,
-					Tier:     modelcall.PromptSourceTierStanding,
-					SourceID: "standing:system_prompt",
-					Reason:   "dated_standing_rollover",
-					Revision: dateRev,
-				})
+				r.Provenance.Standing = modelcall.StandingState{SurfaceID: "implement_park"}
 			}
 			return r
 		}
@@ -881,7 +876,7 @@ func TestProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 				!ch.Unattributed &&
 				ch.Cause == observability.BreakCauseAuthorizedChange &&
 				ch.ReceiptKind == string(modelcall.ReceiptStandingDecision) &&
-				ch.ReceiptReason == "dated_standing_rollover" {
+				ch.ReceiptReason == string(modelcall.StandingAuthorityWorkflowSurface) {
 				foundAttrStanding = true
 				break
 			}

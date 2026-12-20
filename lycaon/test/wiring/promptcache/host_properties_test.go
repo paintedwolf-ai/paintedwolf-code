@@ -25,13 +25,15 @@ const wireEstimatorTolerance = 0.25
 // digest, the typed change receipts the history projection attached, and the
 // compaction generation the history was built from.
 type sentLayout struct {
-	call       string
-	selection  modelcall.ToolSelection
-	tools      []modelcall.PromptSourceEntry
-	Generation int                 `json:"generation"`
-	Change     string              `json:"change,omitempty"`
-	Sources    []sentLayoutSource  `json:"sources"`
-	Receipts   []sentLayoutReceipt `json:"receipts,omitempty"`
+	call            string
+	selection       modelcall.ToolSelection
+	standing        modelcall.StandingState
+	tools           []modelcall.PromptSourceEntry
+	standingEntries []modelcall.PromptSourceEntry
+	Generation      int                 `json:"generation"`
+	Change          string              `json:"change,omitempty"`
+	Sources         []sentLayoutSource  `json:"sources"`
+	Receipts        []sentLayoutReceipt `json:"receipts,omitempty"`
 }
 
 type sentLayoutSource struct {
@@ -43,16 +45,18 @@ type sentLayoutSource struct {
 }
 
 type sentLayoutReceipt struct {
-	Tier     string `json:"tier,omitempty"`
-	Reason   string `json:"reason,omitempty"`
-	Previous string `json:"previous,omitempty"`
-	Current  string `json:"current,omitempty"`
-	Before   string `json:"before,omitempty"`
-	After    string `json:"after,omitempty"`
-	Kind     string `json:"kind"`
-	Source   string `json:"source,omitempty"`
-	From     int64  `json:"from,omitempty"`
-	Through  int64  `json:"through,omitempty"`
+	Tier      string `json:"tier,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	Revision  string `json:"revision,omitempty"`
+	RequestID string `json:"request_id,omitempty"`
+	Previous  string `json:"previous,omitempty"`
+	Current   string `json:"current,omitempty"`
+	Before    string `json:"before,omitempty"`
+	After     string `json:"after,omitempty"`
+	Kind      string `json:"kind"`
+	Source    string `json:"source,omitempty"`
+	From      int64  `json:"from,omitempty"`
+	Through   int64  `json:"through,omitempty"`
 }
 
 // hostSendFacts is what a capture records beside the wire: the request's
@@ -73,14 +77,18 @@ func recordSentLayout(routeID, logicalID string, req modelcall.CompletionRequest
 	layout := sentLayout{call: logicalID, Generation: req.Debug.HistoryCut.Generation, Change: req.Debug.HistoryCut.Change}
 	if prov := req.Provenance; prov != nil {
 		layout.selection = prov.ToolSelection
+		layout.standing = prov.Standing.Clone()
 		// Recompute offers from the dispatched tools independently of the builder's side table.
 		layout.tools = modelcall.BuildPromptProvenance(nil, req.Tools, "", "", "").Sources
 		for _, src := range prov.Sources {
+			if src.Tier == modelcall.PromptSourceTierStanding {
+				layout.standingEntries = append(layout.standingEntries, src)
+			}
 			layout.Sources = append(layout.Sources, sentLayoutSource{ID: src.SourceID, Tier: string(src.Tier),
 				From: src.OrdFrom, Through: src.OrdThrough, Digest: hex.EncodeToString(src.ContentDigest[:])})
 		}
 		for _, r := range prov.Receipts {
-			layout.Receipts = append(layout.Receipts, sentLayoutReceipt{Kind: string(r.Kind), Tier: string(r.Tier), Source: r.SourceID, From: r.OrdFrom, Through: r.OrdThrough})
+			layout.Receipts = append(layout.Receipts, sentLayoutReceipt{Kind: string(r.Kind), Tier: string(r.Tier), Source: r.SourceID, Reason: r.Reason, Revision: r.Revision, RequestID: r.RequestID, From: r.OrdFrom, Through: r.OrdThrough})
 		}
 	}
 	owner.(*hostSendLedger).layouts.Store(logicalID, layout)
@@ -303,6 +311,9 @@ func validateAppendOnly(previous, current sentLayout) error {
 	if err := validateToolTransitions(previous, current); err != nil {
 		return err
 	}
+	if err := validateStandingTransitions(previous, current); err != nil {
+		return err
+	}
 	adopted := current.Generation != previous.Generation
 	before := keptAheadOfTurn(previous.Sources, current.Receipts, adopted)
 	after := keptAheadOfTurn(current.Sources, current.Receipts, adopted)
@@ -323,9 +334,8 @@ func keptAheadOfTurn(sources []sentLayoutSource, receipts []sentLayoutReceipt, a
 	var out []sentLayoutSource
 	for _, src := range sources {
 		switch modelcall.PromptSourceTier(src.Tier) {
-		case modelcall.PromptSourceTierTools, modelcall.PromptSourceTierTail, modelcall.PromptSourceTierProviderInserted:
+		case modelcall.PromptSourceTierTools, modelcall.PromptSourceTierStanding, modelcall.PromptSourceTierTail, modelcall.PromptSourceTierProviderInserted:
 			continue
-		case modelcall.PromptSourceTierStanding:
 		case modelcall.PromptSourceTierHistory:
 			if adopted || namedAsCut(src, receipts) {
 				continue

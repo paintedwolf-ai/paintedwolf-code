@@ -2,6 +2,7 @@ package inject
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -59,5 +60,39 @@ func ToolProcedureUnits(renderer *prompts.InjectRenderer, reader prompts.Reader)
 	for _, slot := range promptunit.Slots() {
 		out = append(out, rendered[slot]...)
 	}
+	return out, nil
+}
+
+// ToolProcedureInputs lists the sorted offered tool names that actually attach
+// at least one unit rendered by RenderToolProceduresBlock for reader.
+func ToolProcedureInputs(renderer *prompts.InjectRenderer, reader prompts.Reader) ([]string, error) {
+	if renderer == nil || !reader.Valid() || len(reader.Offered()) == 0 {
+		return nil, nil
+	}
+	units, err := ToolProcedureUnits(renderer, reader)
+	if err != nil {
+		return nil, err
+	}
+	offered := make(map[string]bool, len(reader.Offered()))
+	for _, name := range reader.Offered() {
+		offered[strings.TrimSpace(name)] = true
+	}
+	participating := make(map[string]bool)
+	for _, u := range units {
+		for _, tool := range u.Attaches {
+			tool = strings.TrimSpace(tool)
+			if offered[tool] {
+				participating[tool] = true
+			}
+		}
+	}
+	if len(participating) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(participating))
+	for name := range participating {
+		out = append(out, name)
+	}
+	slices.Sort(out)
 	return out, nil
 }

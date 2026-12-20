@@ -109,6 +109,7 @@ func (l *modelTurn) buildTurnRequest(
 		toolUse = modelcall.ToolUseForbidden
 		callable = []tools.ToolMeta{}
 	}
+	var procedureTools []string
 	readerCtx, readerSpan := observability.BeginBlockingPhase(ctx, observability.PhaseReaderProjection, observability.PhaseOwner{}, nil)
 	reader, readerErr := l.Context.requestReader(readerCtx, sess, projection, callable)
 	if readerErr != nil {
@@ -116,6 +117,9 @@ func (l *modelTurn) buildTurnRequest(
 		slog.WarnContext(ctx, "request reader unavailable; reader-gated copy omitted", "session_id", sessionID, "error", readerErr)
 	} else {
 		messages, err = l.Tools.appendToolProcedures(readerCtx, sess, reader, messages)
+		if err == nil && l.Context.Deps.ToolProcedureInputs != nil {
+			procedureTools, err = l.Context.Deps.ToolProcedureInputs(reader)
+		}
 		readerSpan.End(err)
 		if err != nil {
 			return coordinatorTurnRequest{}, err
@@ -174,6 +178,11 @@ func (l *modelTurn) buildTurnRequest(
 	req.ToolUse = toolUse
 	req.Provenance = modelcall.BuildPromptProvenance(req.Messages, req.Tools, sessionID, sess.AgentType, fmt.Sprintf("wf:%d", frameValue.WorkflowRevision))
 	req.Provenance.ToolSelection = projection.selection
+	req.Provenance.Standing = modelcall.StandingState{
+		SurfaceID:      surfaceID,
+		Activations:    l.Context.standingActivations(sess),
+		ProcedureTools: procedureTools,
+	}
 	var policyBinding tools.AgentPolicyBinding
 	if l.Context.Deps.PrepareAgentPolicy != nil {
 		policyCtx, policySpan := observability.BeginBlockingPhase(ctx, observability.PhasePolicyBinding, observability.PhaseOwner{}, nil)
@@ -220,6 +229,13 @@ func (st *promptLoopTurnState) stampTurnToolSchemas(callable []tools.ToolMeta, d
 			st.offeredToolSchemas[name] = schema
 		}
 	}
+}
+
+func (l *promptContext) standingActivations(sess *api.Session) []modelcall.StandingActivation {
+	if l == nil || l.Deps.StandingActivations == nil || sess == nil {
+		return nil
+	}
+	return l.Deps.StandingActivations(sess.ID)
 }
 
 func validateTurnToolFunctionRoots(metas []tools.ToolMeta) error {

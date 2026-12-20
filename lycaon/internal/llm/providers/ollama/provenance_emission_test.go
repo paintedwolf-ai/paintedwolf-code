@@ -210,7 +210,7 @@ func TestOllamaMergedPreambleAndToolFoldIsolatedEditsAndWireDrift(t *testing.T) 
 
 	// 3. Simultaneous authorized edit of standing:a + unexplained wire drift on standing:b.
 	authReceipt := []modelcall.PromptChangeReceipt{{
-		Kind:     modelcall.ReceiptStandingDecision,
+		Kind:     modelcall.ReceiptConfigChanged,
 		Tier:     modelcall.PromptSourceTierStanding,
 		SourceID: "standing:a",
 		Reason:   "authorized_a",

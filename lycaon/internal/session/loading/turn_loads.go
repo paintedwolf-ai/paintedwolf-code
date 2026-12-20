@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
@@ -55,6 +56,26 @@ func (m *Service) OfferOrder(sessionID string, joined []string) []string {
 		ledger = m.Ledger
 	}
 	return ledger.OfferOrder(sessionID, joined)
+}
+
+// StandingActivations returns the active request_tools activations bound to
+// current standing membership for sessionID without consuming them.
+func (m *Service) StandingActivations(sessionID string) []modelcall.StandingActivation {
+	if m == nil {
+		return nil
+	}
+	records := m.Ledger.StandingActivations(sessionID)
+	if len(records) == 0 {
+		return nil
+	}
+	out := make([]modelcall.StandingActivation, len(records))
+	for i, rec := range records {
+		out[i] = modelcall.StandingActivation{
+			ID:    rec.ID,
+			Tools: rec.Tools,
+		}
+	}
+	return out
 }
 
 func (m *Service) Decider() decide.Decider {

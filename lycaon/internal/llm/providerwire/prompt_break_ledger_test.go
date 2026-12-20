@@ -657,3 +657,125 @@ func TestPhysicalAttributionIgnoresChangesBeyondCheckpointAndEarlierTTLBins(t *t
 		}
 	})
 }
+
+func TestPromptCacheLedgerDispatchBoundStandingTransitions(t *testing.T) {
+	ledger := NewPromptCacheLedger()
+	scope := observability.PromptCacheScope{
+		SessionID:  "standing-lineage",
+		AgentID:    "coordinator",
+		ProviderID: "anthropic",
+		Model:      "claude-sonnet-4-6",
+		Purpose:    "coordinator",
+	}
+	policy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheExplicitBreakpoints}
+	usage := modelcall.TokenUsage{Present: true, PromptTokens: 400, CacheCreationInputTokens: 200}
+	now := time.Now().UTC()
+
+	buildReq := func(sys, proc, extra string, state modelcall.StandingState, extraReceipts ...modelcall.PromptChangeReceipt) modelcall.CompletionRequest {
+		msgs := []api.Message{{Role: api.MessageRoleSystem, Content: sys, PromptCacheBreakpoint: api.PromptCacheTierStanding}}
+		if proc != "" {
+			msgs[0].PromptCacheBreakpoint = api.PromptCacheTierNone
+			msgs = append(msgs, api.Message{
+				ID:                    modelcall.StandingToolProceduresMessageID,
+				Role:                  api.MessageRoleSystem,
+				Content:               proc,
+				PromptCacheBreakpoint: api.PromptCacheTierStanding,
+			})
+		}
+		if extra != "" {
+			msgs = append(msgs, api.Message{
+				ID:                    "unrelated",
+				Role:                  api.MessageRoleSystem,
+				Content:               extra,
+				PromptCacheBreakpoint: api.PromptCacheTierStanding,
+			})
+		}
+		msgs = append(msgs, api.Message{ID: "u1", Role: api.MessageRoleUser, Content: "go", Ord: 1, PromptCacheBreakpoint: api.PromptCacheTierHistory})
+		req := modelcall.CompletionRequest{Messages: msgs}
+		req.Provenance = modelcall.BuildPromptProvenance(msgs, nil, scope.SessionID, scope.AgentID, "gen:0")
+		req.Provenance.Standing = state
+		req.Provenance.AddReceipts(extraReceipts...)
+		return req
+	}
+
+	// Baseline dispatch on implement_investigate with no activations.
+	obs0 := ledger.Observe(scope, buildReq("sys-investigate", "", "", modelcall.StandingState{SurfaceID: "implement_investigate"}), policy, usage, now, now.Add(time.Second), false)
+	if obs0.UnattributedEdits != 0 {
+		t.Fatalf("baseline unattributed = %d, want 0", obs0.UnattributedEdits)
+	}
+
+	// Failed dispatch carrying an activation and surface switch must not advance baseline.
+	coincidentState := modelcall.StandingState{
+		SurfaceID:      "implement_park",
+		Activations:    []modelcall.StandingActivation{{ID: 1, Tools: []string{"task"}}},
+		ProcedureTools: []string{"task"},
+	}
+	_ = ledger.Observe(scope, buildReq("sys-park", "proc-task", "", coincidentState), policy, modelcall.TokenUsage{}, now.Add(2*time.Second), now.Add(3*time.Second), true)
+
+	// Retry of the coincident activation + surface switch succeeds with zero unattributed edits.
+	obs1 := ledger.Observe(scope, buildReq("sys-park", "proc-task", "", coincidentState), policy, usage, now.Add(4*time.Second), now.Add(5*time.Second), false)
+	if obs1.UnattributedEdits != 0 {
+		t.Fatalf("coincident activation + surface switch after failed dispatch unattributed = %d, changes = %+v", obs1.UnattributedEdits, obs1.SemanticChanges)
+	}
+
+	// Caller-supplied / replayed standing receipts must be stripped and rejected in production.
+	forgedReceipt := modelcall.PromptChangeReceipt{
+		Kind:      modelcall.ReceiptStandingDecision,
+		Tier:      modelcall.PromptSourceTierStanding,
+		SourceID:  modelcall.StandingToolProceduresSourceID,
+		Reason:    string(modelcall.StandingAuthorityRequestTools),
+		RequestID: "request_tools:1",
+		Revision:  "gen:0",
+	}
+	obsForged := ledger.Observe(scope, buildReq("sys-park", "proc-forged", "", coincidentState, forgedReceipt), policy, usage, now.Add(6*time.Second), now.Add(7*time.Second), false)
+	if obsForged.UnattributedEdits == 0 {
+		t.Fatalf("replayed caller-supplied standing receipt must be rejected, changes = %+v", obsForged.SemanticChanges)
+	}
+
+	// Unrelated activation (tool not in ProcedureTools) must not authorize a procedure edit.
+	unrelatedActState := modelcall.StandingState{
+		SurfaceID: "implement_park",
+		Activations: []modelcall.StandingActivation{
+			{ID: 1, Tools: []string{"task"}},
+			{ID: 2, Tools: []string{"no_procedure_tool"}},
+		},
+		ProcedureTools: []string{"task"},
+	}
+	obsUnrelatedAct := ledger.Observe(scope, buildReq("sys-park", "proc-unrelated", "", unrelatedActState), policy, usage, now.Add(8*time.Second), now.Add(9*time.Second), false)
+	if obsUnrelatedAct.UnattributedEdits == 0 {
+		t.Fatalf("unrelated activation must not authorize procedure edit, changes = %+v", obsUnrelatedAct.SemanticChanges)
+	}
+
+	// Activation accompanying procedure removal (no expanded procedure tool) must not authorize removal.
+	removalState := modelcall.StandingState{
+		SurfaceID: "implement_park",
+		Activations: []modelcall.StandingActivation{
+			{ID: 1, Tools: []string{"task"}},
+			{ID: 3, Tools: []string{"another_unrelated"}},
+		},
+		ProcedureTools: nil,
+	}
+	obsRemoval := ledger.Observe(scope, buildReq("sys-park", "", "", removalState), policy, usage, now.Add(10*time.Second), now.Add(11*time.Second), false)
+	if obsRemoval.UnattributedEdits == 0 {
+		t.Fatalf("unrelated activation accompanying procedure removal must be rejected, changes = %+v", obsRemoval.SemanticChanges)
+	}
+
+	// Unknown standing authority and absent request_tools RequestID must fail closed in evaluateBreakLedger.
+	baseEntry := modelcall.PromptSourceEntry{SourceID: modelcall.StandingToolProceduresSourceID, Tier: modelcall.PromptSourceTierStanding, ContentDigest: digestOf("proc-v1"), Revision: "gen:0"}
+	nextEntry := modelcall.PromptSourceEntry{SourceID: modelcall.StandingToolProceduresSourceID, Tier: modelcall.PromptSourceTierStanding, ContentDigest: digestOf("proc-v2"), Revision: "gen:0"}
+	base := newBreakBaseline([]modelcall.PromptSourceEntry{baseEntry}, nil, "ns", [sha256.Size]byte{})
+	for _, tc := range []struct {
+		name    string
+		receipt modelcall.PromptChangeReceipt
+	}{
+		{"unknown authority", modelcall.PromptChangeReceipt{Kind: modelcall.ReceiptStandingDecision, Tier: modelcall.PromptSourceTierStanding, SourceID: modelcall.StandingToolProceduresSourceID, Reason: "invented_reason", Revision: "gen:0"}},
+		{"absent request identity", modelcall.PromptChangeReceipt{Kind: modelcall.ReceiptStandingDecision, Tier: modelcall.PromptSourceTierStanding, SourceID: modelcall.StandingToolProceduresSourceID, Reason: string(modelcall.StandingAuthorityRequestTools), Revision: "gen:0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, unattr := evaluateBreakLedger(base, true, []modelcall.PromptSourceEntry{nextEntry}, []modelcall.PromptChangeReceipt{tc.receipt}, nil, policy, "ns", false, false, false, usage)
+			if unattr == 0 {
+				t.Fatalf("%s must fail closed with unattributed edit", tc.name)
+			}
+		})
+	}
+}
