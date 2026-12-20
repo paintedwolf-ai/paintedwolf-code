@@ -450,6 +450,11 @@ func moveImport(d *document, i int) bool {
 		}
 		name := d.unit.name(memberNode)
 		alias := d.unit.name(d.unit.field(j, "alias"))
+		for c := d.unit.first[j]; alias == "" && c != 0; c = d.unit.next[c] {
+			if d.unit.nodes[c].Kind == "use_alias" {
+				alias = d.unit.name(d.unit.field(c, "alias"))
+			}
+		}
 		if alias == "" {
 			alias = name
 		}
