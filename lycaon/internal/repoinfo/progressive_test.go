@@ -552,11 +552,7 @@ func checkContendedBrief(t *testing.T, replaced bool) {
 		gate.Lock()
 		check("admitted", true, true, false)
 	}
-	select {
-	case <-started:
-	case <-time.After(10 * time.Second):
-		t.Fatal("analysis failed to start")
-	}
+	testutil.AwaitClosed(t, "analysis started", started)
 	check("in flight", true, true, false)
 	gate.Unlock()
 	index.status = sourcecatalog.TreeStatus{Instance: instance, Revision: 8, Complete: true}
