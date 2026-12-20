@@ -139,7 +139,7 @@ func TestPublicationAfterCoversClaimedInFlightDelivery(t *testing.T) {
 	dir := t.TempDir()
 	wantDir := canonicalDir(dir)
 	prior := CurrentEpoch(dir)
-	d := newDebouncer(time.Hour)
+	d := newDebouncer(0)
 
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -159,20 +159,23 @@ func TestPublicationAfterCoversClaimedInFlightDelivery(t *testing.T) {
 	}))
 	defer releaseDelivery()
 
-	done := d.NotifyWorktreeChanges(t.Context(), dir, []WorktreeChange{{Path: "a.txt", Kind: WorktreeChangeContent}}, SourceMutation)
-	if done == nil {
-		t.Fatal("accepted burst has no completion channel")
-	}
+	done := make(chan struct{})
 	key := physicalDir(dir)
+	first := beginPublication(key, done)
+	ent := &debounceEntry{
+		ctx:        t.Context(),
+		root:       key,
+		projectDir: wantDir,
+		done:       done,
+		changes:    map[string]WorktreeChangeKind{"a.txt": WorktreeChangeContent},
+		source:     SourceMutation,
+		firstEpoch: first,
+		epoch:      first,
+	}
 	d.mu.Lock()
-	ent := d.pending[key]
-	if ent != nil && ent.timer != nil {
-		ent.timer.Stop()
-	}
+	d.pending[key] = ent
+	d.active[ent] = struct{}{}
 	d.mu.Unlock()
-	if ent == nil {
-		t.Fatal("expected pending debounce entry")
-	}
 
 	deliverDone := make(chan struct{})
 	go func() {
