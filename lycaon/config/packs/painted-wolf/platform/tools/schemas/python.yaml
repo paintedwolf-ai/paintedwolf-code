@@ -1,6 +1,6 @@
 tags: [process]
 description: >-
-  Bundled Python for scripts, data, and PDFs. Fixed packages. No subprocesses. Paths in os.environ.
+  Bundled Python for scripts, data, and PDFs. Fixed packages. No subprocesses. Paths in os.environ. Uses a private temporary folder, not $scratch/.tmp.
 description_effects:
   python_resolves_secrets: In os.environ, secret references resolve in requests calls.
 schema:
