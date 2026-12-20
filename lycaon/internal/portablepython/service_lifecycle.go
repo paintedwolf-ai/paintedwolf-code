@@ -90,9 +90,6 @@ func (s *Service) Close(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 
 	cancels, done, owner := s.lifecycle.beginClose()
 	if !owner {
