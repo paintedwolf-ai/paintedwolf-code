@@ -11,6 +11,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -212,7 +213,12 @@ func newOutputIdleMonitorFixture(t *testing.T, handles map[string]*outputIdleHan
 		handles:   handles,
 		delivered: make(chan awaitstore.Condition, 4),
 		tctx: tools.ToolContext{
-			Identity: tools.InvocationIdentity{SessionID: "s1", Agent: "implement", ToolCallID: "call-output-idle"},
+			Identity: tools.InvocationIdentity{
+				SessionID:  "s1",
+				ProjectID:  testdbseed.DefaultProjectID,
+				Agent:      "implement",
+				ToolCallID: "call-output-idle",
+			},
 		},
 	}
 	deps := busyWaitLoopDeps()
