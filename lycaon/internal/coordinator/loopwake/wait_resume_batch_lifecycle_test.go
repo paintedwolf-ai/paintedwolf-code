@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -24,6 +25,17 @@ func (f *queuedWaitFixture) batchResumeActive() bool {
 	defer d.deliveryMu.Unlock()
 	_, active := d.batchResumes.Load("session")
 	return active
+}
+
+// beginExecutorTurn opens the turn for an admitted submission, as the turn
+// executor does before any in-turn observation.
+func beginExecutorTurn(ctx context.Context, loop *LoopEngine, sessionID string) context.Context {
+	ctx, _ = actionoutcome.BeginTurn(ctx, loop.Outcomes.For(sessionID).Turns, sessionID, uuid.NewString())
+	return ctx
+}
+
+func openLeaseTurn(t *testing.T, loop *LoopEngine, sessionID, leaseID string, handoff *actionoutcome.Handoff) context.Context {
+	return beginExecutorTurn(actionoutcome.WithLease(t.Context(), leaseID, handoff), loop, sessionID)
 }
 
 func TestAllWorkersIdleBatchResumeAdmissionRetryControls(t *testing.T) {
@@ -141,6 +153,7 @@ func TestAllWorkersIdleBatchResumeOwnershipAndCleanupControls(t *testing.T) {
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
+			ctx = beginExecutorTurn(ctx, bf.loop, sessionID)
 			finish := bf.loop.Admission.BeginPromptExecution(ctx, sessionID)
 			bf.loop.Observations.ObservePrompt(ctx, sessionID)(inject.CoordinatorTurnFrame{
 				ObservedWorkerResults: settledBatchResults("job-a", "job-b"), BatchWakeCount: 2,
@@ -197,7 +210,7 @@ func TestAllWorkersIdleBatchResumeOwnershipAndCleanupControls(t *testing.T) {
 			t.Context(), "session", testdbseed.DefaultProjectID, "lease-1",
 			awaitstore.Condition{Kind: string(WaitTriggerAllWorkersIdle)}, WaitLease{},
 		)
-		lease1Ctx := actionoutcome.WithLease(t.Context(), "lease-1", &actionoutcome.Handoff{})
+		lease1Ctx := openLeaseTurn(t, f.loop, "session", "lease-1", &actionoutcome.Handoff{})
 		staleObserve := f.loop.Observations.ObservePrompt(lease1Ctx, "session")
 
 		winner2 := f.loop.Deliveries.rememberWaitDelivery(
@@ -219,7 +232,7 @@ func TestAllWorkersIdleBatchResumeOwnershipAndCleanupControls(t *testing.T) {
 		if len(trail.Wakes) != 1 || trail.Wakes[0].State != api.WakeStateQueued {
 			t.Fatalf("stale or unleased observation released the sibling wake: %+v", trail.Wakes)
 		}
-		lease2Ctx := actionoutcome.WithLease(t.Context(), "lease-2", &winner2.handoff)
+		lease2Ctx := openLeaseTurn(t, f.loop, "session", "lease-2", &winner2.handoff)
 		f.loop.Observations.ObservePrompt(lease2Ctx, "session")(frame)
 		trail = f.loop.Outcomes.Trails()["session"]
 		if len(trail.Defects) != 0 || len(trail.Wakes) != 1 || trail.Wakes[0].State != api.WakeStateRoutedToWait || trail.Wakes[0].LeaseID != "lease-2" {
@@ -273,8 +286,8 @@ func TestBatchSettlementPreservesLateAndUnmatchedClaims(t *testing.T) {
 	winner := deliveries.rememberWaitDelivery(t.Context(), session, testdbseed.DefaultProjectID, lease, awaitstore.Condition{Kind: awaitstore.AllWorkersIdle}, WaitLease{})
 	entry := &activeBatchResume{leaseID: lease, winner: winner}
 	testutil.FailErr(t, "admit lease", deliveries.markWaitWinnerDelivered(t.Context(), session, winner, entry))
-	ctx := actionoutcome.WithLease(t.Context(), lease, &winner.handoff)
-	observe := f.loop.Observations.ObservePrompt(ctx, session)
+	ctx := t.Context()
+	observe := f.loop.Observations.ObservePrompt(openLeaseTurn(t, f.loop, session, lease, &winner.handoff), session)
 	route := func(seq uint64, job string, attempt int) {
 		ticket := f.loop.Outcomes.For(session).Receive(ctx, session, seq, string(anchor.WorkerTaskFinished))
 		pending := pendingLoopWake{seq: seq, ticket: ticket, wake: anchor.WorkerTaskFinished, completingJobID: job, env: anchor.Envelope{WorkerAttempt: attempt}}
