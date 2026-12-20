@@ -11,8 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	"github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -24,10 +24,25 @@ func (m memoryTranscript) Append(ctx context.Context, session string, messages .
 	return m.messages.Transcript.AppendMessages(ctx, session, messages...)
 }
 
+func newCardTestStore(t *testing.T) (*store.Repositories, func(parentID, jobID string)) {
+	t.Helper()
+	database := testdbfixture.Open(t, "sessions.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+	seedJob := func(parentID, jobID string) {
+		t.Helper()
+		_, err := database.ExecContext(t.Context(),
+			`INSERT OR IGNORE INTO worker_jobs (id, project_id, parent_session_id, agent_type, prompt, brief, created_at) VALUES (?, ?, ?, 'implementer', 'fixture', 'fixture', '2026-12-20T00:00:00Z')`,
+			jobID, testdbseed.DefaultProjectID, parentID)
+		testutil.FailErr(t, "seed worker job "+jobID, err)
+	}
+	return store.NewSQL(database), seedJob
+}
+
 func TestCardsRetainDispatchIdentityAcrossCompletionRetries(t *testing.T) {
-	messages := storetest.New(t, testdbseed.DefaultProjectID)
+	messages, seedJob := newCardTestStore(t)
 	parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
+	seedJob(parent.ID, "job")
 	cards := NewCards(messages.Transcript, memoryTranscript{messages}, nil, nil)
 	input := WorkerDispatchRowInput{JobID: "job", AgentType: "implementer", ChildSessionID: "child", ToolCallID: "call"}
 	testutil.FailErr(t, "record dispatch", cards.Ensure(t.Context(), parent.ID, input))
@@ -60,9 +75,10 @@ func TestCardsRetainDispatchIdentityAcrossCompletionRetries(t *testing.T) {
 }
 
 func TestCardsProjectDeduplicatesConcurrentReplayAtomically(t *testing.T) {
-	messages := storetest.New(t, testdbseed.DefaultProjectID)
+	messages, seedJob := newCardTestStore(t)
 	parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
+	seedJob(parent.ID, "job-concurrent")
 	cards := NewCards(messages.Transcript, memoryTranscript{messages}, nil, nil)
 	input := WorkerDispatchRowInput{JobID: "job-concurrent", AgentType: "implementer", ChildSessionID: "child-concurrent", ToolCallID: "call-concurrent"}
 	testutil.FailErr(t, "record dispatch", cards.Ensure(t.Context(), parent.ID, input))
@@ -113,9 +129,10 @@ func TestCardsProjectDeduplicatesConcurrentReplayAtomically(t *testing.T) {
 }
 
 func TestCardsProjectReplayIdentityInvariantAcrossQueueAvailability(t *testing.T) {
-	messages := storetest.New(t, testdbseed.DefaultProjectID)
+	messages, seedJob := newCardTestStore(t)
 	parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
+	seedJob(parent.ID, "job-restart")
 	queue := fakeTaskLookup{
 		"job-restart": {
 			ID:               "job-restart",
@@ -166,9 +183,10 @@ func TestCardsProjectReplayIdentityInvariantAcrossQueueAvailability(t *testing.T
 }
 
 func TestCardsProjectDoesNotCollapseIdenticalPayloadDistinctOccurrences(t *testing.T) {
-	messages := storetest.New(t, testdbseed.DefaultProjectID)
+	messages, seedJob := newCardTestStore(t)
 	parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
+	seedJob(parent.ID, "job-decisions")
 	cards := NewCards(messages.Transcript, memoryTranscript{messages}, nil, nil)
 	testutil.FailErr(t, "ensure dispatch", cards.Ensure(t.Context(), parent.ID, WorkerDispatchRowInput{
 		JobID:          "job-decisions",
@@ -203,9 +221,11 @@ func TestCardsProjectDoesNotCollapseIdenticalPayloadDistinctOccurrences(t *testi
 }
 
 func TestCardsProjectTerminalIdentityInvariantAcrossMutableMergeAndDeliveryChanges(t *testing.T) {
-	messages := storetest.New(t, testdbseed.DefaultProjectID)
+	messages, seedJob := newCardTestStore(t)
 	parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
+	seedJob(parent.ID, "job-mutable-replay")
+	seedJob(parent.ID, "job-holds")
 	cards := NewCards(messages.Transcript, memoryTranscript{messages}, nil, nil)
 	testutil.FailErr(t, "ensure dispatch", cards.Ensure(t.Context(), parent.ID, WorkerDispatchRowInput{
 		JobID:          "job-mutable-replay",
@@ -265,14 +285,33 @@ func TestCardsProjectTerminalIdentityInvariantAcrossMutableMergeAndDeliveryChang
 	if len(afterHolds) != 7 {
 		t.Fatalf("expected 2 distinct holds with identical proof (replays deduped), got %d total messages: %+v", len(afterHolds), afterHolds)
 	}
+
+	// Nonterminal outcomes must fail closed at the writer boundary when occurrenceID is missing.
+	if err := cards.Hold(t.Context(), parent.ID, HoldInput{
+		JobID: "job-holds", AgentType: "implementer", ChildSessionID: "child-holds",
+		OccurrenceID: "", Report: sameReport,
+	}); err == nil {
+		t.Fatal("expected error when Cards.Hold omits OccurrenceID")
+	}
+	missingDecEnv := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+		JobID: "job-holds", ChildSessionID: "child-holds", AgentType: "implementer",
+		State: string(api.WorkerSummaryStatusNeedsDecision), Summary: "Need approval",
+	})
+	if err := cards.Project(t.Context(), parent.ID, "job-holds", &api.WorkerSummaryMeta{
+		WorkerID: "job-holds", ChildSessionID: "child-holds", AgentType: "implementer",
+		Status: api.WorkerSummaryStatusNeedsDecision, Envelope: missingDecEnv,
+	}); err == nil {
+		t.Fatal("expected error when Cards.Project projects needs_decision without occurrenceID")
+	}
 }
 
 // A round an instruction started completes onto that instruction's result;
 // an instruction that reached a running round started nothing to complete.
 func TestInstructedRoundCompletesOntoItsInstruction(t *testing.T) {
-	messages := storetest.New(t, testdbseed.DefaultProjectID)
+	messages, seedJob := newCardTestStore(t)
 	parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
+	seedJob(parent.ID, "round-2")
 	instruct := func(callID string, dispatch *api.WorkerDispatch) []api.Message {
 		return []api.Message{
 			{ID: callID + "-a", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: callID, Name: "instruct_worker"}}},
@@ -305,7 +344,7 @@ func (f fakeTaskLookup) Get(id string) (*api.WorkerTask, bool) {
 }
 
 func TestCardsRejectMismatchedEnvelopeBeforeChangingTranscript(t *testing.T) {
-	messages := storetest.New(t, testdbseed.DefaultProjectID)
+	messages, _ := newCardTestStore(t)
 	parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
 	cards := NewCards(messages.Transcript, memoryTranscript{messages}, nil, nil)
@@ -343,9 +382,10 @@ func TestTerminalWorkerPublicationRetiresPinnedCloseoutBeforeWake(t *testing.T) 
 	for _, status := range []string{"complete", "failed", "canceled"} {
 		for _, fails := range []bool{false, true} {
 			t.Run(status+fmt.Sprint(fails), func(t *testing.T) {
-				messages := storetest.New(t, testdbseed.DefaultProjectID)
+				messages, seedJob := newCardTestStore(t)
 				parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 				testutil.FailErr(t, "create parent", err)
+				seedJob(parent.ID, "job")
 				other, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 				testutil.FailErr(t, "create other", err)
 				recovery := closeouts.New(messages.Sessions)
@@ -388,9 +428,10 @@ func TestTerminalWorkerPublicationRetiresPinnedCloseoutBeforeWake(t *testing.T) 
 // H5: when a stored assistant message already owns SourceToolCallID with no
 // tool row, Project must still land the completion envelope on that call.
 func TestProjectAppendsMissingToolRowForOwningAssistantCall(t *testing.T) {
-	messages := storetest.New(t, testdbseed.DefaultProjectID)
+	messages, seedJob := newCardTestStore(t)
 	parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
+	seedJob(parent.ID, "job-orphan")
 	assistantMsg := api.Message{
 		ID:     "assistant-orphan",
 		Role:   api.MessageRoleAssistant,
@@ -460,9 +501,10 @@ func TestProjectAppendsMissingToolRowForOwningAssistantCall(t *testing.T) {
 }
 
 func TestProjectMissingToolRowIsIdempotentAcrossRepeatedProjection(t *testing.T) {
-	messages := storetest.New(t, testdbseed.DefaultProjectID)
+	messages, seedJob := newCardTestStore(t)
 	parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
+	seedJob(parent.ID, "job-repeat")
 	assistantMsg := api.Message{
 		ID:     "assistant-repeat",
 		Role:   api.MessageRoleAssistant,
@@ -511,9 +553,10 @@ func TestProjectMissingToolRowIsIdempotentAcrossRepeatedProjection(t *testing.T)
 }
 
 func TestProjectMissingToolRowPreservesOwningCallIdentityAndArgs(t *testing.T) {
-	messages := storetest.New(t, testdbseed.DefaultProjectID)
+	messages, seedJob := newCardTestStore(t)
 	parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
+	seedJob(parent.ID, "job-instruct-2")
 	owningArgs := map[string]any{
 		"worker":       "fixer",
 		"instructions": "Run the parser tests and fix failures",
