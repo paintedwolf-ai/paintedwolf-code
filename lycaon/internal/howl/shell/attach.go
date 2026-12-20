@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -148,5 +149,6 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 	if err := s.store.identity(ctx, alias); err != nil {
 		return err
 	}
+	s.records.SetOrigin(alias, l.RootID, fmt.Sprintf("records:%s:g%d", l.RootID, s.store.generations[alias]))
 	return s.store.validateSchema(ctx, alias)
 }

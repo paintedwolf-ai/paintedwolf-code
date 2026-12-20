@@ -15,7 +15,10 @@ import (
 
 func TestCompletenessRulesAndCoverageTable(t *testing.T) {
 	ctx := t.Context()
-	// Exercise one relation per catalog completeness rule, with its allowed reason.
+	// Exercise every non-meta catalog relation against its completeness rule
+	// (allowed reason + disallowed-reason failing control) and verify internal
+	// statement, alias, root, and snapshot provenance alongside the 4 public
+	// coverage columns. Uses stub readers for the shared contract.
 	ruleReason := map[recordrelations.Completeness]recordrelations.IncompleteReason{
 		recordrelations.DeliveryOnly:      recordrelations.ReasonBudget,
 		recordrelations.RetainedBody:      recordrelations.ReasonUnrecordedHistory,
@@ -23,26 +26,35 @@ func TestCompletenessRulesAndCoverageTable(t *testing.T) {
 		recordrelations.GitHistory:        recordrelations.ReasonShallowHistory,
 		recordrelations.InventoryRevision: recordrelations.ReasonInventoryRevisionMoved,
 	}
+	disallowedReason := map[recordrelations.Completeness]recordrelations.IncompleteReason{
+		recordrelations.DeliveryOnly:      recordrelations.ReasonShallowHistory,
+		recordrelations.RetainedBody:      recordrelations.ReasonShallowHistory,
+		recordrelations.LedgerWindow:      recordrelations.ReasonInventoryRevisionMoved,
+		recordrelations.GitHistory:        recordrelations.ReasonSettling,
+		recordrelations.InventoryRevision: recordrelations.ReasonShallowHistory,
+	}
 	seenRules := map[recordrelations.Completeness]bool{}
+	testedRelations := 0
 
 	for _, rel := range catalogRelations(t) {
-		if rel.Name == recordrelations.Coverage || rel.Name == recordrelations.Diagnostics || seenRules[rel.Completeness] {
+		if rel.Name == recordrelations.Coverage || rel.Name == recordrelations.Diagnostics {
 			continue
 		}
 		reason, ok := ruleReason[rel.Completeness]
 		if !ok {
 			t.Fatalf("untested completeness rule %q on %s", rel.Completeness, rel.Name)
 		}
+		badReason := disallowedReason[rel.Completeness]
 		seenRules[rel.Completeness] = true
+		testedRelations++
 
 		t.Run(string(rel.Completeness)+"/"+string(rel.Name), func(t *testing.T) {
 			rec := &recorded{calls: map[recordrelations.Name]int{}, reqs: map[recordrelations.Name][]recordrelations.Request{}}
 			readers := fakeReaders(t, rec)
-			// Inject one incomplete entry on rel.Name.
 			v := reflect.ValueOf(readers).Elem()
 			field := v.FieldByName(goName(string(rel.Name)))
 			rowType := field.Type().Out(0).Elem()
-			incSlice := reflect.ValueOf([]recordrelations.Incomplete{{Reason: reason, Subject: "sub-1", Count: 2}})
+			currentInc := []recordrelations.Incomplete{{Reason: reason, Subject: "sub-1", Count: 2}}
 			field.Set(reflect.MakeFunc(field.Type(), func([]reflect.Value) []reflect.Value {
 				row := reflect.New(rowType).Elem()
 				for i := range row.NumField() {
@@ -54,13 +66,14 @@ func TestCompletenessRulesAndCoverageTable(t *testing.T) {
 					}
 				}
 				rows := reflect.Append(reflect.MakeSlice(field.Type().Out(0), 0, 1), row)
-				return []reflect.Value{rows, incSlice, reflect.Zero(field.Type().Out(2))}
+				return []reflect.Value{rows, reflect.ValueOf(currentInc), reflect.Zero(field.Type().Out(2))}
 			}))
 
 			d := sqlite.NewPrivateDriver()
 			m, err := Register(d)
 			testutil.FailErr(t, "register", err)
 			testutil.FailErr(t, "bind", m.Bind("main", readers))
+			m.SetOrigin("main", "root-main", "records:root-main:g7")
 			db, c, err := sqlconn.Open(ctx, d, ":memory:")
 			testutil.FailErr(t, "open", err)
 			t.Cleanup(func() { _ = c.Close(); _ = db.Close(); d.ReleasePrivateModules() })
@@ -79,8 +92,8 @@ func TestCompletenessRulesAndCoverageTable(t *testing.T) {
 			if ex := rel.Example(); ex != "" {
 				query = ex
 			}
-			// Statement 1: incomplete read.
-			m.Begin(ctx)
+			// Statement 1: incomplete read with allowed reason.
+			m.BeginStatement(ctx, 1)
 			n, err := drain(ctx, c, query)
 			testutil.FailErr(t, query, err)
 			if n < 1 {
@@ -88,12 +101,13 @@ func TestCompletenessRulesAndCoverageTable(t *testing.T) {
 			}
 			cov1 := m.StatementCoverage()
 			m.End()
-			if len(cov1) != 1 || cov1[0].Relation != rel.Name || cov1[0].Reason != reason || cov1[0].Subject != "sub-1" || cov1[0].Count != 2 {
+			if len(cov1) != 1 || cov1[0].Statement != 1 || cov1[0].Alias != "main" || cov1[0].RootID != "root-main" || cov1[0].Snapshot != "records:root-main:g7" ||
+				cov1[0].Entry.Relation != rel.Name || cov1[0].Entry.Reason != reason || cov1[0].Entry.Subject != "sub-1" || cov1[0].Entry.Count != 2 {
 				t.Fatalf("StatementCoverage = %+v", cov1)
 			}
 
 			// Statement 2: complete read does not clear statement 1's coverage.
-			m.Begin(ctx)
+			m.BeginStatement(ctx, 2)
 			_, err = drain(ctx, c, "SELECT * FROM system_info")
 			testutil.FailErr(t, "complete follow-up", err)
 			if got := m.StatementCoverage(); len(got) != 0 {
@@ -101,21 +115,34 @@ func TestCompletenessRulesAndCoverageTable(t *testing.T) {
 			}
 			m.End()
 
-			// Statement 3: reading coverage returns statement 1's row and adds no incompleteness.
-			m.Begin(ctx)
+			// Statement 3: reading coverage returns statement 1's 4 public columns,
+			// records originating provenance for authorization, and adds no incompleteness.
+			m.BeginStatement(ctx, 3)
 			row, err := firstRow(ctx, c, "SELECT relation, reason, subject, count FROM coverage", 4)
 			testutil.FailErr(t, "read coverage", err)
 			if got := m.StatementCoverage(); len(got) != 0 {
 				t.Fatalf("reading coverage reported incompleteness %+v", got)
 			}
+			readOrigins := m.StatementCoverageReads()
 			m.End()
 			if row[0] != string(rel.Name) || row[1] != string(reason) || row[2] != "sub-1" || row[3] != int64(2) {
 				t.Fatalf("coverage row = %v", row)
 			}
+			if len(readOrigins) != 1 || readOrigins[0].RootID != "root-main" || readOrigins[0].Snapshot != "records:root-main:g7" || readOrigins[0].Statement != 1 {
+				t.Fatalf("StatementCoverageReads = %+v", readOrigins)
+			}
+
+			// Failing control: disallowed reason for this relation's completeness rule is rejected.
+			currentInc = []recordrelations.Incomplete{{Reason: badReason, Subject: "bad", Count: 1}}
+			m.BeginStatement(ctx, 4)
+			if _, err := drain(ctx, c, query); err == nil {
+				t.Fatalf("control failed: %s accepted disallowed reason %s", rel.Name, badReason)
+			}
+			m.End()
 		})
 	}
-	if len(seenRules) != len(ruleReason) {
-		t.Fatalf("covered %d completeness rules, want %d", len(seenRules), len(ruleReason))
+	if len(seenRules) != len(ruleReason) || testedRelations < len(ruleReason) {
+		t.Fatalf("covered %d rules across %d relations, want %d rules", len(seenRules), testedRelations, len(ruleReason))
 	}
 }
 
@@ -175,7 +202,7 @@ func TestCoverageEmptySessionDiagnosticsAndErrors(t *testing.T) {
 		t.Fatalf("diagnostics row = %v", row)
 	}
 	m.End()
-	if got := m.SessionCoverage(); len(got) != 1 || got[0].Relation != recordrelations.Diagnostics || got[0].Reason != recordrelations.ReasonBudget {
+	if got := m.SessionCoverage(); len(got) != 1 || got[0].Entry.Relation != recordrelations.Diagnostics || got[0].Entry.Reason != recordrelations.ReasonBudget {
 		t.Fatalf("SessionCoverage after diagnostics = %+v", got)
 	}
 
@@ -193,4 +220,23 @@ func TestCoverageEmptySessionDiagnosticsAndErrors(t *testing.T) {
 		t.Fatalf("git_commits error: err=%v failure=%v", err, m.Failure())
 	}
 	m.End()
+
+	// Delivery truncation records typed budget coverage for read relations and
+	// exposes it through coverage with originating root/snapshot provenance.
+	m.SetOrigin("main", "root-trunc", "records:root-trunc:g3")
+	m.BeginStatement(ctx, 9)
+	failDiag = false
+	_, err = drain(ctx, c, "SELECT reason FROM diagnostics")
+	testutil.FailErr(t, "diagnostics before truncation", err)
+	added := m.RecordDeliveryTruncation("output_truncated")
+	if len(added) != 1 || added[0].Statement != 9 || added[0].RootID != "root-trunc" || added[0].Snapshot != "records:root-trunc:g3" || added[0].Entry.Reason != recordrelations.ReasonBudget {
+		t.Fatalf("RecordDeliveryTruncation = %+v", added)
+	}
+	m.End()
+	if got := m.CoverageForAlias("main"); len(got) < 2 {
+		t.Fatalf("CoverageForAlias(main) = %+v", got)
+	}
+	if got := m.CoverageForAlias("other"); len(got) != 0 {
+		t.Fatalf("CoverageForAlias(other) = %+v, want empty", got)
+	}
 }

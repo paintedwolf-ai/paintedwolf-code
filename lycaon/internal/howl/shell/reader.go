@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
@@ -152,7 +153,7 @@ type Cursor struct {
 	fetch      sync.Mutex
 	mu         sync.Mutex
 	incomplete bool
-	coverage   []recordrelations.CoverageEntry
+	coverage   []recordsql.CoverageRecord
 	ready      chan struct{}
 	next       chan struct{}
 	row        chan []any
@@ -302,18 +303,18 @@ func (c *Cursor) Guard(copyPage func() error) error {
 	}
 	return classify(UnknownObject, c.broker.Guard(c.owner.ctx, c.roots, copyPage))
 }
-func (c *Cursor) captureCoverage(entries []recordrelations.CoverageEntry) {
-	if len(entries) == 0 {
+func (c *Cursor) captureCoverage(records []recordsql.CoverageRecord) {
+	if len(records) == 0 {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.incomplete = true
-	c.coverage = append([]recordrelations.CoverageEntry(nil), entries...)
+	c.coverage = append([]recordsql.CoverageRecord(nil), records...)
 }
 
 // Incomplete reports whether any record relation read by this cursor reported
-// incomplete evidence, bound from the first fetch.
+// incomplete evidence, bound from the first step.
 func (c *Cursor) Incomplete() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -332,7 +333,14 @@ func (c *Cursor) Status() int {
 func (c *Cursor) Coverage() []recordrelations.CoverageEntry {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return append([]recordrelations.CoverageEntry(nil), c.coverage...)
+	if len(c.coverage) == 0 {
+		return nil
+	}
+	out := make([]recordrelations.CoverageEntry, len(c.coverage))
+	for i, rec := range c.coverage {
+		out[i] = rec.Entry
+	}
+	return out
 }
 
 func (c *Cursor) Close() error {
