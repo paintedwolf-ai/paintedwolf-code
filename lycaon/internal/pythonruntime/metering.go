@@ -6,6 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"unicode/utf8"
+)
+
+var (
+	// ErrInvalidWasmModule reports malformed WebAssembly binary framing or sections.
+	ErrInvalidWasmModule = errors.New("invalid wasm module")
+	// ErrImportAuditFailed reports a module whose imports violate the active WASI policy.
+	ErrImportAuditFailed = errors.New("wasm import audit failed")
 )
 
 const (
@@ -195,33 +203,44 @@ func buildFuelCheckBytes(fuelGlobalIdx uint32) []byte {
 	return b.Bytes()
 }
 
-// parseWasmFuncImports validates Wasm binary framing and extracts every
-// imported function from section 2 without compiling function bodies.
+// parseWasmFuncImports validates Wasm binary framing and exact import-section
+// consumption, extracting every imported function from section 2 without
+// compiling function bodies.
 func parseWasmFuncImports(wasmBytes []byte) ([]WasmImportSpec, error) {
 	if len(wasmBytes) < 8 || !bytes.Equal(wasmBytes[:8], []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00}) {
-		return nil, fmt.Errorf("compile wasm module: invalid wasm header")
+		return nil, fmt.Errorf("%w: invalid wasm header", ErrInvalidWasmModule)
 	}
-	var imports []WasmImportSpec
+	var (
+		imports    []WasmImportSpec
+		seenImport bool
+	)
 	pos := 8
 	for pos < len(wasmBytes) {
 		secID := wasmBytes[pos]
 		pos++
+		if secID > 13 {
+			return nil, fmt.Errorf("%w: unknown section id %d", ErrInvalidWasmModule, secID)
+		}
 		secLen, n, err := readULEB128(wasmBytes[pos:])
 		if err != nil {
-			return nil, fmt.Errorf("compile wasm module: section %d length: %w", secID, err)
+			return nil, fmt.Errorf("%w: section %d length: %w", ErrInvalidWasmModule, secID, err)
 		}
 		pos += n
 		if int(secLen) > len(wasmBytes)-pos {
-			return nil, fmt.Errorf("compile wasm module: section %d truncated", secID)
+			return nil, fmt.Errorf("%w: section %d truncated", ErrInvalidWasmModule, secID)
 		}
 		payload := wasmBytes[pos : pos+int(secLen)]
 		pos += int(secLen)
 		if secID != 2 {
 			continue
 		}
+		if seenImport {
+			return nil, fmt.Errorf("%w: duplicate import section", ErrInvalidWasmModule)
+		}
+		seenImport = true
 		parsed, err := scanFuncImports(payload)
 		if err != nil {
-			return nil, fmt.Errorf("compile wasm module: import section: %w", err)
+			return nil, fmt.Errorf("%w: import section: %w", ErrInvalidWasmModule, err)
 		}
 		imports = append(imports, parsed...)
 	}
@@ -243,6 +262,9 @@ func scanFuncImports(payload []byte) ([]WasmImportSpec, error) {
 		if pos, err = advance(payload, pos, n+int(mlen)); err != nil {
 			return nil, err
 		}
+		if !utf8.Valid(payload[modStart:pos]) {
+			return nil, fmt.Errorf("invalid utf-8 in import module name")
+		}
 		modName := string(payload[modStart:pos])
 		flen, n, err := readULEB128(payload[pos:])
 		if err != nil {
@@ -251,6 +273,9 @@ func scanFuncImports(payload []byte) ([]WasmImportSpec, error) {
 		fieldStart := pos + n
 		if pos, err = advance(payload, pos, n+int(flen)); err != nil {
 			return nil, err
+		}
+		if !utf8.Valid(payload[fieldStart:pos]) {
+			return nil, fmt.Errorf("invalid utf-8 in import field name")
 		}
 		fieldName := string(payload[fieldStart:pos])
 		if pos >= len(payload) {
@@ -288,6 +313,9 @@ func scanFuncImports(payload []byte) ([]WasmImportSpec, error) {
 		default:
 			return nil, fmt.Errorf("unsupported import kind %d", kind)
 		}
+	}
+	if pos != len(payload) {
+		return nil, fmt.Errorf("import section has %d trailing byte(s)", len(payload)-pos)
 	}
 	return out, nil
 }

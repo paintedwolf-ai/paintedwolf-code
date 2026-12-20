@@ -10,7 +10,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -52,27 +51,42 @@ func newProcExitListenerFactory() experimental.FunctionListenerFactory {
 	})
 }
 
+// ErrRuntimeClosed is returned when Execute is called on a closed WazeroRuntime
+// or when Close completes while module preparation is in flight.
+var ErrRuntimeClosed = errors.New("wazero runtime closed")
+
+type compiledVariant struct {
+	compiling bool
+	done      bool
+	mod       wazero.CompiledModule
+	err       error
+}
+
 // WazeroRuntime hosts an immutable compiled WASI module and instantiates a
 // fresh guest per Execute call.
 type WazeroRuntime struct {
-	backend             BackendKind
-	rt                  wazero.Runtime
-	wasmBytes           []byte
-	unmeteredOnce       sync.Once
-	compiled            wazero.CompiledModule
-	compiledErr         error
-	meteredOnce         sync.Once
-	compiledMetered     wazero.CompiledModule
-	compiledMeteredErr  error
-	manifest            *ImageManifest
-	imageDir            string
-	scratchRoot         string
-	workspaceMount      string
-	useTrustedBootstrap bool
-	audit               *ImportAuditReport
-	clock               Clock
-	entropy             Entropy
-	memLimitPgs         uint32
+	backend              BackendKind
+	rt                   wazero.Runtime
+	mu                   sync.Mutex
+	cond                 *sync.Cond
+	closed               bool
+	closeDone            bool
+	closeErr             error
+	activeOps            int
+	wasmBytes            []byte
+	unmetered            compiledVariant
+	metered              compiledVariant
+	prepareMeteredHook   func(context.Context)
+	prepareUnmeteredHook func(context.Context)
+	manifest             *ImageManifest
+	imageDir             string
+	scratchRoot          string
+	workspaceMount       string
+	useTrustedBootstrap  bool
+	audit                *ImportAuditReport
+	clock                Clock
+	entropy              Entropy
+	memLimitPgs          uint32
 }
 
 // NewWazeroRuntime validates cfg.WasmBytes, audits its actual Wasm imports,
@@ -108,7 +122,7 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 		return nil, err
 	}
 	if cfg.EnforceImportAudit && !audit.Passed {
-		return nil, fmt.Errorf("wasm import audit failed: %d denied, %d undeclared", len(audit.Denied), len(audit.Undeclared))
+		return nil, fmt.Errorf("%w: %d denied, %d undeclared", ErrImportAuditFailed, len(audit.Denied), len(audit.Undeclared))
 	}
 
 	rtCfg := wazero.NewRuntimeConfigCompiler()
@@ -145,7 +159,7 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 		_, _ = CleanOrphanedScratchDirs(cfg.ScratchRoot)
 	}
 
-	return &WazeroRuntime{
+	wr := &WazeroRuntime{
 		backend:             backend,
 		rt:                  rt,
 		wasmBytes:           append([]byte(nil), cfg.WasmBytes...),
@@ -158,7 +172,9 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 		clock:               clk,
 		entropy:             ent,
 		memLimitPgs:         cfg.DefaultMemoryLimitPages,
-	}, nil
+	}
+	wr.cond = sync.NewCond(&wr.mu)
+	return wr, nil
 }
 
 func auditWasmBytes(wasmBytes []byte, policy []WasmImportSpec) (*ImportAuditReport, error) {
@@ -169,55 +185,122 @@ func auditWasmBytes(wasmBytes []byte, policy []WasmImportSpec) (*ImportAuditRepo
 	return AuditObservedImports(observed, policy), nil
 }
 
-const largeWasmScavengeThreshold = 1 << 20 // 1 MiB
-
-func (r *WazeroRuntime) unmeteredModule(ctx context.Context) (wazero.CompiledModule, error) {
-	r.unmeteredOnce.Do(func() {
-		if len(r.wasmBytes) >= largeWasmScavengeThreshold {
-			debug.FreeOSMemory()
-		}
-		r.compiled, r.compiledErr = r.rt.CompileModule(context.WithoutCancel(ctx), r.wasmBytes)
-		if len(r.wasmBytes) >= largeWasmScavengeThreshold {
-			debug.FreeOSMemory()
-		}
-	})
-	return r.compiled, r.compiledErr
-}
-
-func (r *WazeroRuntime) meteredModule(ctx context.Context) (wazero.CompiledModule, error) {
-	r.meteredOnce.Do(func() {
-		if len(r.wasmBytes) >= largeWasmScavengeThreshold {
-			debug.FreeOSMemory()
-		}
-		r.compiledMetered, r.compiledMeteredErr = r.compileMetered(ctx)
-		if len(r.wasmBytes) >= largeWasmScavengeThreshold {
-			debug.FreeOSMemory()
-		}
-	})
-	return r.compiledMetered, r.compiledMeteredErr
-}
-
-func (r *WazeroRuntime) compileMetered(ctx context.Context) (wazero.CompiledModule, error) {
-	instrumented, err := InstrumentWasmFuel(r.wasmBytes)
-	if err != nil {
-		return nil, err
+func (r *WazeroRuntime) variantCompiled(metered bool) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if metered {
+		return r.metered.mod != nil
 	}
-	return r.rt.CompileModule(context.WithoutCancel(ctx), instrumented)
+	return r.unmetered.mod != nil
 }
 
-func (r *WazeroRuntime) prepareModule(ctx context.Context, maxGuestWork uint64) (wazero.CompiledModule, error) {
-	if maxGuestWork > 0 {
-		mod, err := r.meteredModule(ctx)
+func (r *WazeroRuntime) releaseOp() {
+	r.mu.Lock()
+	r.activeOps--
+	if r.activeOps == 0 && r.closed {
+		r.cond.Broadcast()
+	}
+	r.mu.Unlock()
+}
+
+// prepareModule acquires an active-operation lease and prepares the selected
+// compiled variant (metered or unmetered) outside any per-invocation timeout.
+// Already-cancelled callers skip compilation and return (nil, noop, nil) so
+// Execute can preserve the cancelled outcome while allowing a later live caller
+// to compile.
+func (r *WazeroRuntime) prepareModule(ctx context.Context, metered bool) (wazero.CompiledModule, func(), error) {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil, nil, ErrRuntimeClosed
+	}
+	if ctx.Err() != nil {
+		r.mu.Unlock()
+		return nil, func() {}, nil
+	}
+	v := &r.unmetered
+	if metered {
+		v = &r.metered
+	}
+	for {
+		if r.closed {
+			r.mu.Unlock()
+			return nil, nil, ErrRuntimeClosed
+		}
+		if v.done {
+			if v.err != nil {
+				err := v.err
+				r.mu.Unlock()
+				return nil, nil, wrapCompileErr(metered, err)
+			}
+			mod := v.mod
+			r.activeOps++
+			r.mu.Unlock()
+			return mod, r.releaseOp, nil
+		}
+		if !v.compiling {
+			v.compiling = true
+			r.activeOps++
+			wasmBytes := r.wasmBytes
+			hook := r.prepareUnmeteredHook
+			if metered {
+				hook = r.prepareMeteredHook
+			}
+			r.mu.Unlock()
+
+			mod, compileErr := r.compileVariant(ctx, wasmBytes, metered, hook)
+
+			r.mu.Lock()
+			v.mod = mod
+			v.err = compileErr
+			v.done = true
+			v.compiling = false
+			r.cond.Broadcast()
+			if r.closed {
+				r.activeOps--
+				if r.activeOps == 0 {
+					r.cond.Broadcast()
+				}
+				r.mu.Unlock()
+				return nil, nil, ErrRuntimeClosed
+			}
+			if compileErr != nil {
+				r.activeOps--
+				r.mu.Unlock()
+				return nil, nil, wrapCompileErr(metered, compileErr)
+			}
+			r.mu.Unlock()
+			return mod, r.releaseOp, nil
+		}
+		r.cond.Wait()
+	}
+}
+
+func (r *WazeroRuntime) compileVariant(
+	ctx context.Context,
+	wasmBytes []byte,
+	metered bool,
+	hook func(context.Context),
+) (wazero.CompiledModule, error) {
+	if hook != nil {
+		hook(ctx)
+	}
+	src := wasmBytes
+	if metered {
+		instrumented, err := InstrumentWasmFuel(wasmBytes)
 		if err != nil {
-			return nil, fmt.Errorf("compile metered wasm module: %w", err)
+			return nil, err
 		}
-		return mod, nil
+		src = instrumented
 	}
-	mod, err := r.unmeteredModule(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("compile wasm module: %w", err)
+	return r.rt.CompileModule(context.WithoutCancel(ctx), src)
+}
+
+func wrapCompileErr(metered bool, err error) error {
+	if metered {
+		return fmt.Errorf("compile metered wasm module: %w", err)
 	}
-	return mod, nil
+	return fmt.Errorf("compile wasm module: %w", err)
 }
 
 // Info reports the actual instantiated wazero backend kind.
@@ -231,16 +314,37 @@ func (r *WazeroRuntime) Manifest() *ImageManifest { return r.manifest }
 // ImportAudit returns the compiled module's import audit report.
 func (r *WazeroRuntime) ImportAudit() *ImportAuditReport { return r.audit }
 
-// Close releases the wazero runtime.
+// Close waits for in-flight preparations and executions, releases the wazero
+// runtime once, and clears cached module references. It is safe for concurrent
+// and repeated calls.
 func (r *WazeroRuntime) Close(ctx context.Context) error {
-	large := len(r.wasmBytes) >= largeWasmScavengeThreshold
-	err := r.rt.Close(ctx)
-	r.compiled = nil
-	r.compiledMetered = nil
-	r.wasmBytes = nil
-	if large {
-		debug.FreeOSMemory()
+	r.mu.Lock()
+	if r.closed {
+		for !r.closeDone {
+			r.cond.Wait()
+		}
+		err := r.closeErr
+		r.mu.Unlock()
+		return err
 	}
+	r.closed = true
+	r.cond.Broadcast()
+	for r.activeOps > 0 {
+		r.cond.Wait()
+	}
+	rt := r.rt
+	r.mu.Unlock()
+
+	err := rt.Close(ctx)
+
+	r.mu.Lock()
+	r.unmetered.mod = nil
+	r.metered.mod = nil
+	r.wasmBytes = nil
+	r.closeErr = err
+	r.closeDone = true
+	r.cond.Broadcast()
+	r.mu.Unlock()
 	return err
 }
 
@@ -248,10 +352,11 @@ func (r *WazeroRuntime) Close(ctx context.Context) error {
 // output/time/memory/work boundaries, settles the workspace adapter, and
 // releases all guest resources before returning.
 func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*ExecutionResult, error) {
-	targetMod, prepErr := r.prepareModule(ctx, inv.Limits.MaxGuestWork)
+	targetMod, release, prepErr := r.prepareModule(ctx, inv.Limits.MaxGuestWork > 0)
 	if prepErr != nil {
 		return nil, prepErr
 	}
+	defer release()
 
 	start := r.clock.Now()
 	execCtx, cancel := context.WithCancel(ctx)
@@ -334,34 +439,9 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 		peakPages uint32
 	)
 	if inv.Limits.MaxGuestWork > 0 {
-		// Instantiate without auto-running _start so we can seed __pw_fuel first.
-		mod, runErr = r.rt.InstantiateModule(execCtx, targetMod, modCfg.WithStartFunctions())
-		if runErr == nil && mod != nil {
-			if g := mod.ExportedGlobal(FuelGlobalExportName); g != nil {
-				if mg, ok := g.(api.MutableGlobal); ok {
-					mg.Set(inv.Limits.MaxGuestWork)
-				}
-			}
-			if startFn := mod.ExportedFunction("_start"); startFn != nil {
-				_, runErr = startFn.Call(execCtx)
-			}
-			if g := mod.ExportedGlobal(FuelGlobalExportName); g != nil {
-				rem := signedWASI64(g.Get())
-				if rem < 0 {
-					fuelUsed := inv.Limits.MaxGuestWork
-					if fuelUsed < math.MaxUint64 {
-						fuelUsed++
-					}
-					meter.SetGuestWork(fuelUsed)
-					latch.Trigger(TerminalStop{
-						Code:   StopWorkLimitExceeded,
-						Reason: fmt.Sprintf("guest work fuel exhausted (limit %d)", inv.Limits.MaxGuestWork),
-					})
-				} else if uint64(rem) <= inv.Limits.MaxGuestWork {
-					meter.SetGuestWork(inv.Limits.MaxGuestWork - uint64(rem))
-				}
-			}
-		}
+		mod, runErr = r.executeMeteredModule(execCtx, targetMod, modCfg, inv.Limits.MaxGuestWork, meter, latch)
+	} else if targetMod == nil {
+		runErr = execCtx.Err()
 	} else {
 		mod, runErr = r.rt.InstantiateModule(execCtx, targetMod, modCfg)
 	}
@@ -419,6 +499,49 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 
 func wasiClockResolution(nanos int64) sys.ClockResolution {
 	return sys.ClockResolution(min(max(1, nanos), math.MaxUint32)) // #nosec G115 -- Clamp to the supported ABI range.
+}
+
+func (r *WazeroRuntime) executeMeteredModule(
+	execCtx context.Context,
+	targetMod wazero.CompiledModule,
+	modCfg wazero.ModuleConfig,
+	maxGuestWork uint64,
+	meter *WorkMeter,
+	latch *StopLatch,
+) (api.Module, error) {
+	if targetMod == nil {
+		return nil, execCtx.Err()
+	}
+	// Instantiate without auto-running _start so we can seed __pw_fuel first.
+	mod, runErr := r.rt.InstantiateModule(execCtx, targetMod, modCfg.WithStartFunctions())
+	if runErr != nil || mod == nil {
+		return mod, runErr
+	}
+	if g := mod.ExportedGlobal(FuelGlobalExportName); g != nil {
+		if mg, ok := g.(api.MutableGlobal); ok {
+			mg.Set(maxGuestWork)
+		}
+	}
+	if startFn := mod.ExportedFunction("_start"); startFn != nil {
+		_, runErr = startFn.Call(execCtx)
+	}
+	if g := mod.ExportedGlobal(FuelGlobalExportName); g != nil {
+		rem := signedWASI64(g.Get())
+		if rem < 0 {
+			fuelUsed := maxGuestWork
+			if fuelUsed < math.MaxUint64 {
+				fuelUsed++
+			}
+			meter.SetGuestWork(fuelUsed)
+			latch.Trigger(TerminalStop{
+				Code:   StopWorkLimitExceeded,
+				Reason: fmt.Sprintf("guest work fuel exhausted (limit %d)", maxGuestWork),
+			})
+		} else if uint64(rem) <= maxGuestWork {
+			meter.SetGuestWork(maxGuestWork - uint64(rem))
+		}
+	}
+	return mod, runErr
 }
 
 func (r *WazeroRuntime) buildModuleConfig(
