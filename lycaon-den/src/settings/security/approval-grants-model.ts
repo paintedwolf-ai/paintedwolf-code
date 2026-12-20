@@ -97,7 +97,7 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
       detailString(pathTarget?.details, "access") === "read"
         ? SAVED_APPROVALS_COPY.pathReadAccess
         : SAVED_APPROVALS_COPY.pathWriteAccess;
-    const parts = [access];
+    const parts: string[] = [access];
     if (tree !== undefined) {
       parts.push(pathScopeLabel(path, tree));
     }
