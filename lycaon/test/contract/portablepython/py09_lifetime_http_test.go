@@ -28,18 +28,15 @@ import (
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-// contractTeardownReserve leaves time for test cleanup after a slow run hits go test's deadline.
-const contractTeardownReserve = 5 * time.Second
-
 func contractRequestTimeout(t *testing.T) time.Duration {
 	t.Helper()
 	deadline, ok := t.Deadline()
 	if !ok {
 		return 0
 	}
-	rem := time.Until(deadline) - contractTeardownReserve
+	rem := time.Until(deadline)
 	if rem <= 0 {
-		return time.Second
+		t.Fatalf("test deadline already exhausted (%v remaining)", rem)
 	}
 	return rem
 }
