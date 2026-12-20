@@ -117,8 +117,11 @@ func sessionSeededInvestigation(ctx context.Context, s *conformanceSweep) (sessi
 			ClaimedBy:       "conformance-runner",
 			ExecutionTarget: wire.ExecutionTargetLocal,
 		})
-		if err != nil || claimed == nil {
-			return sessionDatabaseSeed{}, fmt.Errorf("claim investigation worker: %v", err)
+		if err != nil {
+			return sessionDatabaseSeed{}, fmt.Errorf("claim investigation worker: %w", err)
+		}
+		if claimed == nil {
+			return sessionDatabaseSeed{}, errors.New("claim investigation worker: no task claimed")
 		}
 		if claimed.ID != id {
 			return sessionDatabaseSeed{}, fmt.Errorf("claimed worker %s instead of investigation worker %s", claimed.ID, id)
@@ -158,8 +161,11 @@ func sessionPrepareReviewDatabase(ctx context.Context, s *conformanceSweep, _ *c
 		Destructive: true,
 	})
 	pending, err := frame.PendingWrites(scoped, entry, meta.Generation, budget)
-	if err != nil || len(pending) == 0 {
-		return successInputs{}, fmt.Errorf("pending database write challenges: len=%d err=%v", len(pending), err)
+	if err != nil {
+		return successInputs{}, fmt.Errorf("pending database write challenges: %w", err)
+	}
+	if len(pending) == 0 {
+		return successInputs{}, errors.New("pending database write challenges: none recorded")
 	}
 	challenge := pending[len(pending)-1]
 	return sessionJSON(map[string]string{"id": seed.chat}, map[string]any{
