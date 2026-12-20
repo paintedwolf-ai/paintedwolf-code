@@ -242,8 +242,18 @@ func TestEditorConfigRealProducerAndDeliveryPreserveItemBoundaries(t *testing.T)
 	if len(wantEntries) != 40 {
 		t.Fatalf("producer emitted %d entries, want 40 (2 violations × 20 files)", len(wantEntries))
 	}
+	if entriesTotal, _ := details["editorconfig_entries_total"].(int); entriesTotal != 40 {
+		t.Fatalf("editorconfig_entries_total = %d, want 40", entriesTotal)
+	}
 	if filesTotal, _ := details["editorconfig_files_total"].(int); filesTotal != 20 {
 		t.Fatalf("editorconfig_files_total = %d, want 20", filesTotal)
+	}
+	if entriesComplete, _ := details["editorconfig_entries_complete"].(bool); !entriesComplete {
+		t.Fatalf("editorconfig_entries_complete = %v, want true", entriesComplete)
+	}
+	wantFirstInline := guidance.SanitizeInlineDisplayToken(wantEntries[0])
+	if !strings.HasPrefix(wantFirstInline, "a, b; c.py:") {
+		t.Fatalf("first structured entry lost hostile delimiter-bearing filename: %q", wantFirstInline)
 	}
 
 	for _, withReader := range []bool{true, false} {
@@ -276,16 +286,20 @@ func TestEditorConfigRealProducerAndDeliveryPreserveItemBoundaries(t *testing.T)
 		if len(delta) > guidance.MaxOptionalPostInvokeWarnBytes {
 			t.Fatalf("%s: delta %d bytes over ceiling", label, len(delta))
 		}
-		// Inline summary must count 40 entries (not 20 files) and keep whole delimiter-bearing items.
-		if !strings.Contains(delta, "of 40)") {
-			t.Fatalf("%s: inline summary missing accurate entry total 'of 40)':\n%s", label, delta)
-		}
-		if strings.Contains(delta, "a, b") && !strings.Contains(delta, "a, b; c.py:3 trim_trailing_whitespace") {
-			t.Fatalf("%s: delimiter-bearing item split inline:\n%s", label, delta)
+		// Unconditionally verify a nonempty whole hostile item survived inline delivery
+		// and structured totals/completeness match authoritative producer data.
+		if !strings.Contains(delta, wantFirstInline) {
+			t.Fatalf("%s: inline delivery lost or split whole hostile entry %q:\n%s", label, wantFirstInline, delta)
 		}
 		fb := facts.FeedbackFor(toolrejection.EditorConfigMismatchCode)
 		if complete, _ := fb.Details["advisory_detail_complete"].(bool); !complete {
 			t.Fatalf("%s: expected complete retention, got details=%+v", label, fb.Details)
+		}
+		if gotEntriesTotal, _ := fb.Details["editorconfig_entries_total"].(int); gotEntriesTotal != 40 {
+			t.Fatalf("%s: delivered editorconfig_entries_total = %d, want 40", label, gotEntriesTotal)
+		}
+		if gotFilesTotal, _ := fb.Details["editorconfig_files_total"].(int); gotFilesTotal != 20 {
+			t.Fatalf("%s: delivered editorconfig_files_total = %d, want 20", label, gotFilesTotal)
 		}
 		outPath, _ := fb.Details["advisory_output_path"].(string)
 		if withReader {
@@ -297,18 +311,21 @@ func TestEditorConfigRealProducerAndDeliveryPreserveItemBoundaries(t *testing.T)
 			testutil.FailErr(t, "read retained detail", err)
 			retained := string(retainedBytes)
 			for _, entry := range wantEntries {
-				wantBullet := "- " + guidance.SanitizeInlineDisplayToken(entry)
-				if !strings.Contains(retained, wantBullet) {
-					t.Fatalf("%s: retained detail missing whole entry %q:\n%s", label, wantBullet, retained)
+				wantToken := guidance.SanitizeInlineDisplayToken(entry)
+				if !strings.Contains(retained, wantToken) {
+					t.Fatalf("%s: retained detail missing whole entry %q:\n%s", label, wantToken, retained)
 				}
 			}
 		} else if strings.Contains(delta, "@output/") {
 			t.Fatalf("%s: unreachable @output/ pointer advertised:\n%s", label, delta)
 		}
 	}
+}
 
+func TestEditorConfigLegacyOpaqueLinesDelivery(t *testing.T) {
+	f := newA13Fixture(t, 0, nil)
 	// Legacy display-only editorconfig_lines without structured boundaries is
-	// treated as opaque (incomplete, never split on "; ").
+	// treated as opaque (incomplete, never split into list items).
 	legacyLines := strings.Repeat("a, b; c.py:3 trim_trailing_whitespace; ", 30)
 	legacyRes := &oar.PipelineResult{
 		Enforced: true,
@@ -328,15 +345,22 @@ func TestEditorConfigRealProducerAndDeliveryPreserveItemBoundaries(t *testing.T)
 		ToolCallID: "call-legacy-ec", OccurrenceKey: "occ-legacy-ec", SessionOutputDir: f.outputDir,
 		Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 	})
-	_, legacyFacts := f.svc.DeliverPostToolResult(legacyCtx, oar.AnchorToolPost, "ok", legacyRes)
+	legacyGot, legacyFacts := f.svc.DeliverPostToolResult(legacyCtx, oar.AnchorToolPost, "ok", legacyRes)
+	legacyDelta := strings.TrimPrefix(legacyGot, "ok")
+	if len(legacyDelta) > guidance.MaxOptionalPostInvokeWarnBytes {
+		t.Fatalf("legacy delta %d bytes over ceiling", len(legacyDelta))
+	}
 	legacyFB := legacyFacts.FeedbackFor(toolrejection.EditorConfigMismatchCode)
 	if complete, _ := legacyFB.Details["advisory_detail_complete"].(bool); complete {
 		t.Fatalf("opaque legacy editorconfig_lines must not claim complete retention: %+v", legacyFB.Details)
 	}
 	outPath, _ := legacyFB.Details["advisory_output_path"].(string)
-	retainedLegacy, err := os.ReadFile(filepath.Join(f.outputDir, filepath.FromSlash(strings.TrimPrefix(outPath, "@output/"))))
+	retainedLegacyBytes, err := os.ReadFile(filepath.Join(f.outputDir, filepath.FromSlash(strings.TrimPrefix(outPath, "@output/"))))
 	testutil.FailErr(t, "read legacy retained detail", err)
-	if strings.Contains(string(retainedLegacy), "\nItems:\n") {
-		t.Fatalf("opaque legacy editorconfig_lines must not fabricate split Items list:\n%s", string(retainedLegacy))
+	retainedLegacy := string(retainedLegacyBytes)
+	for _, fabricated := range []string{"\n- a, b", "\n- c.py:3 trim_trailing_whitespace"} {
+		if strings.Contains(retainedLegacy, fabricated) {
+			t.Fatalf("opaque legacy editorconfig_lines fabricated split list item %q:\n%s", fabricated, retainedLegacy)
+		}
 	}
 }

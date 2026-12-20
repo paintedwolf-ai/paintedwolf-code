@@ -2,10 +2,12 @@ package policyfeedback
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 type pointerPair struct{ long, short string }
@@ -67,5 +69,87 @@ func TestAdvisoryPointersNameOnlyReachableCompleteLocations(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestExtractAdvisoryListEditorConfigStructuredAndLegacyOpaque(t *testing.T) {
+	hostile := []string{
+		"a, b; c.py:3 trim_trailing_whitespace",
+		" lead; space, name.py:3 indent_style",
+		"日本語/x; y, z.py:3 indent_style",
+		"ctrl\x1b[31m;x,y.py:4 end_of_line",
+	}
+	cases := []struct {
+		name         string
+		data         map[string]any
+		wantItems    []string
+		wantTotal    int
+		wantComplete bool
+	}{
+		{
+			name: "structured-complete-hostile-names",
+			data: map[string]any{
+				"editorconfig_entries":          hostile,
+				"editorconfig_entries_total":    len(hostile),
+				"editorconfig_entries_complete": true,
+				"editorconfig_files_total":      2,
+				"editorconfig_lines":            strings.Join(hostile, "; "),
+			},
+			wantItems:    hostile,
+			wantTotal:    len(hostile),
+			wantComplete: true,
+		},
+		{
+			name: "structured-capped-partial",
+			data: map[string]any{
+				"editorconfig_entries":          hostile[:2],
+				"editorconfig_entries_total":    5,
+				"editorconfig_entries_complete": false,
+			},
+			wantItems:    hostile[:2],
+			wantTotal:    5,
+			wantComplete: false,
+		},
+		{
+			name: "structured-flag-true-but-total-exceeds-retained",
+			data: map[string]any{
+				"editorconfig_entries":          hostile[:2],
+				"editorconfig_entries_total":    3,
+				"editorconfig_entries_complete": true,
+			},
+			wantItems:    hostile[:2],
+			wantTotal:    3,
+			wantComplete: false,
+		},
+		{
+			name: "legacy-display-only-opaque-never-split",
+			data: map[string]any{
+				"editorconfig_lines": strings.Join(hostile, "; "),
+			},
+			wantItems:    nil,
+			wantTotal:    0,
+			wantComplete: false,
+		},
+		{
+			name:         "empty-data",
+			data:         map[string]any{},
+			wantItems:    nil,
+			wantTotal:    0,
+			wantComplete: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, complete := extractAdvisoryList(toolrejection.EditorConfigMismatchCode, tc.data)
+			if !slices.Equal(got.items, tc.wantItems) {
+				t.Fatalf("items = %#v, want %#v", got.items, tc.wantItems)
+			}
+			if got.total != tc.wantTotal {
+				t.Fatalf("total = %d, want %d", got.total, tc.wantTotal)
+			}
+			if complete != tc.wantComplete {
+				t.Fatalf("complete = %v, want %v", complete, tc.wantComplete)
+			}
+		})
 	}
 }
