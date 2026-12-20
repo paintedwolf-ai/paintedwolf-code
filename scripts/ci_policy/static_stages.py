@@ -36,6 +36,7 @@ def main():
             script = command.replace('{{.SCRIPTS_DIR}}', shlex.quote(scripts)).replace('{{.CLI_ARGS}}', '')
             if '{{' in script or not script.strip():
                 raise ValueError(f'Unsupported static command template in {stage}')
+            print(f'[{stage}] ({directory.relative_to(ROOT)}) {script}', flush=True)
             if subprocess.run(['bash', '-ec', script], cwd=directory).returncode:
                 failed = True
     return int(failed)
