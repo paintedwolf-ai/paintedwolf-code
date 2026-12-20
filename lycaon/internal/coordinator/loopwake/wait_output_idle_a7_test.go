@@ -449,43 +449,43 @@ func TestWaitOutputIdleParkedSettlementAndResume(t *testing.T) {
 			f.assertNoActiveLease("independent_alternatives")
 		})
 	})
+}
 
-	t.Run("resumed_saved_wait_settles_through_real_monitor", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			f := newOutputIdleMonitorFixture(t, map[string]*outputIdleHandleState{
-				"job-resume": {sessionID: "s1", running: true, hasOutput: false},
-			})
-			f.parkWait(map[string]any{
-				"conditions": []any{map[string]any{"kind": "output_idle", "handles": []any{"job-resume"}, "idle_ms": 100}},
-				"timeout_ms": 60000,
-			})
-			synctest.Wait()
-
-			// Interrupt the saved wait cleanly, then resume it.
-			f.loop.Waits.InterruptSleep(t.Context(), "s1")
-			synctest.Wait()
-			f.polls.Store(0)
-
-			out, err := f.reg.Run(t.Context(), "wait", map[string]any{"resume": true}, f.tctx)
-			testutil.FailErr(t, "resume saved output_idle wait", err)
-			var resumed WaitToolResult
-			testutil.FailErr(t, "decode resumed wait result", json.Unmarshal([]byte(out), &resumed))
-			if resumed.Status != "parked" || !resumed.Resumed {
-				t.Fatalf("expected resumed parked wait, got %+v", resumed)
-			}
-			synctest.Wait()
-
-			f.setHandle("job-resume", func(st *outputIdleHandleState) {
-				st.hasOutput = true
-				st.lastActivity = time.Now().UTC()
-			})
-			f.advanceAndExpectNoWake("resumed monitor at 50ms", outputIdleMaxPoll)
-			time.Sleep(outputIdleMaxPoll)
-			winner := f.expectDelivered("resumed output_idle winner delivered")
-			if winner.Kind != string(WaitTriggerOutputIdle) || winner.Outcome != "idle" || winner.Handle != "job-resume" || winner.IdleMS != 100 {
-				t.Fatalf("unexpected resumed winner: %+v", winner)
-			}
-			f.assertNoActiveLease("resumed_saved_wait")
+func TestWaitOutputIdleResumedSavedWaitSettlesThroughRealMonitor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newOutputIdleMonitorFixture(t, map[string]*outputIdleHandleState{
+			"job-resume": {sessionID: "s1", running: true, hasOutput: false},
 		})
+		f.parkWait(map[string]any{
+			"conditions": []any{map[string]any{"kind": "output_idle", "handles": []any{"job-resume"}, "idle_ms": 100}},
+			"timeout_ms": 60000,
+		})
+		synctest.Wait()
+
+		// Interrupt the saved wait cleanly, then resume it.
+		f.loop.Waits.InterruptSleep(t.Context(), "s1")
+		synctest.Wait()
+		f.polls.Store(0)
+
+		out, err := f.reg.Run(t.Context(), "wait", map[string]any{"resume": true}, f.tctx)
+		testutil.FailErr(t, "resume saved output_idle wait", err)
+		var resumed WaitToolResult
+		testutil.FailErr(t, "decode resumed wait result", json.Unmarshal([]byte(out), &resumed))
+		if resumed.Status != "parked" || !resumed.Resumed {
+			t.Fatalf("expected resumed parked wait, got %+v", resumed)
+		}
+		synctest.Wait()
+
+		f.setHandle("job-resume", func(st *outputIdleHandleState) {
+			st.hasOutput = true
+			st.lastActivity = time.Now().UTC()
+		})
+		f.advanceAndExpectNoWake("resumed monitor at 50ms", outputIdleMaxPoll)
+		time.Sleep(outputIdleMaxPoll)
+		winner := f.expectDelivered("resumed output_idle winner delivered")
+		if winner.Kind != string(WaitTriggerOutputIdle) || winner.Outcome != "idle" || winner.Handle != "job-resume" || winner.IdleMS != 100 {
+			t.Fatalf("unexpected resumed winner: %+v", winner)
+		}
+		f.assertNoActiveLease("resumed_saved_wait")
 	})
 }
