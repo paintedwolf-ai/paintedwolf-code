@@ -274,6 +274,18 @@ func dumpTableRows(t *testing.T, db *sql.DB, tbl string) []string {
 // shapes (insert/delete, rollback, sequence-only, AUTOINCREMENT drop+recreate,
 // keyless tables, generated columns, foreign keys, shadowed rowid) and proves
 // reopened destination equals staged image in contents, constraints, and next key.
+func publishStaged(ctx context.Context, req shell.PublishStagedRequest) (shell.Result, shell.StagedChangeSummary, error) {
+	prepared, err := shell.PreflightStaged(ctx, req)
+	if err != nil {
+		var summary shell.StagedChangeSummary
+		if prepared != nil {
+			summary = prepared.Summary
+		}
+		return shell.Result{Status: 1}, summary, err
+	}
+	return shell.CommitStaged(ctx, req, prepared)
+}
+
 func TestPublishStagedReopenedStateGenerator(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -349,7 +361,7 @@ func TestPublishStagedReopenedStateGenerator(t *testing.T) {
 			beforeGen := h.generation(t)
 			st := h.stageAndRun(t, tc.stmts...)
 
-			res, _, err := shell.PublishStaged(t.Context(), shell.PublishStagedRequest{
+			res, _, err := publishStaged(t.Context(), shell.PublishStagedRequest{
 				Invocation: shell.Invocation{
 					Args:        []string{h.operand},
 					Broker:      h.broker,
@@ -461,7 +473,7 @@ func TestUnsupportedShapeCatalogRefusesAtPreflight(t *testing.T) {
 					testutil.FailErr(t, "install staged trigger", err)
 				}
 
-				_, _, err := shell.PublishStaged(t.Context(), shell.PublishStagedRequest{
+				_, _, err := publishStaged(t.Context(), shell.PublishStagedRequest{
 					Invocation: shell.Invocation{
 						Args:        []string{h.operand},
 						Broker:      h.broker,
@@ -512,7 +524,7 @@ func TestPublishStagedConcurrentConflictRefusesNothingPublished(t *testing.T) {
 	}
 	genAfterConcurrent := h.generation(t)
 
-	_, _, err = shell.PublishStaged(t.Context(), shell.PublishStagedRequest{
+	_, _, err = publishStaged(t.Context(), shell.PublishStagedRequest{
 		Invocation: shell.Invocation{
 			Args:        []string{h.operand},
 			Broker:      h.broker,
@@ -544,7 +556,7 @@ func TestPublishStagedDestructiveCheckpointAndRestore(t *testing.T) {
 	h := newPublishHarness(t, "CREATE TABLE items(id INTEGER PRIMARY KEY, v TEXT); INSERT INTO items VALUES(1,'keep'),(2,'dropme')")
 	st := h.stageAndRun(t, "DELETE FROM items WHERE id=2", "COMMIT")
 
-	res, summary, err := shell.PublishStaged(t.Context(), shell.PublishStagedRequest{
+	res, summary, err := publishStaged(t.Context(), shell.PublishStagedRequest{
 		Invocation: shell.Invocation{
 			Args:        []string{h.operand},
 			Broker:      h.broker,

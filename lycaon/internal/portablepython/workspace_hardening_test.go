@@ -376,6 +376,11 @@ func TestF1F2CombinedActiveRoutesHardening(t *testing.T) {
 	})
 
 	// Failing controls on the live Python route connection.
+	verifyPythonRouteHardeningControls(t, pythonRoute)
+}
+
+func verifyPythonRouteHardeningControls(t *testing.T, pythonRoute hardeningtest.Route) {
+	t.Helper()
 	live, err := pythonRoute.Open(t.Context())
 	testutil.FailErr(t, "open python route for controls", err)
 	t.Cleanup(func() { _ = live.Close() })

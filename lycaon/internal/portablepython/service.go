@@ -658,17 +658,11 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 
 	// Build per-invocation WorkspaceAdapter (PY03 OverlayAdapter).
 	store, rootSpecs := buildDocumentStore(req)
-	receiptStore := s.resolveSettlementStore(req)
-	releaseExec, err := receiptStore.Acquire(ctx, execID)
+	receiptStore, releaseExec, prior, err := s.acquireAndReplaySettlement(ctx, req, execID, store, rootSpecs)
 	if err != nil {
 		return nil, err
 	}
 	defer releaseExec()
-
-	prior, replayErr := replayOrReconcileSettlement(ctx, req, execID, receiptStore, store, rootSpecs)
-	if replayErr != nil {
-		return nil, replayErr
-	}
 	if prior != nil {
 		return prior, nil
 	}
@@ -812,6 +806,26 @@ func (s *Service) resolveSettlementStore(req ToolRequest) *SettlementReceiptStor
 		return req.Settlement.Store
 	}
 	return s.settlementStore
+}
+
+func (s *Service) acquireAndReplaySettlement(
+	ctx context.Context,
+	req ToolRequest,
+	execID string,
+	store pythondocuments.DocumentStore,
+	rootSpecs []pythondocuments.RootSpec,
+) (*SettlementReceiptStore, func(), *ToolResponse, error) {
+	receiptStore := s.resolveSettlementStore(req)
+	releaseExec, err := receiptStore.Acquire(ctx, execID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	prior, replayErr := replayOrReconcileSettlement(ctx, req, execID, receiptStore, store, rootSpecs)
+	if replayErr != nil {
+		releaseExec()
+		return nil, nil, nil, replayErr
+	}
+	return receiptStore, releaseExec, prior, nil
 }
 
 func (s *Service) attachWorkspaceSettlement(

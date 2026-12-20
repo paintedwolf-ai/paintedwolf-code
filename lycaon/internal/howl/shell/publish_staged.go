@@ -200,20 +200,6 @@ func CommitStaged(ctx context.Context, req PublishStagedRequest, prepared *Prepa
 	return res, summary, err
 }
 
-// PublishStaged computes, preflights, approves, and imports one staged root's
-// changes into its committed destination database in a single transaction.
-func PublishStaged(ctx context.Context, req PublishStagedRequest) (Result, StagedChangeSummary, error) {
-	prepared, err := PreflightStaged(ctx, req)
-	if err != nil {
-		var summary StagedChangeSummary
-		if prepared != nil {
-			summary = prepared.Summary
-		}
-		return Result{Status: 1}, summary, err
-	}
-	return CommitStaged(ctx, req, prepared)
-}
-
 // stagedPublisher owns the import phase for one staged root against its
 // committed destination connection.
 type stagedPublisher struct {

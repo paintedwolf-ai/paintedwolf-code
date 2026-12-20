@@ -350,6 +350,55 @@ with open("/workspace/only.txt", "w") as f:
 	}
 }
 
+func setupMultiRootStaged(t *testing.T, reverseOrder bool) (string, *workspace.Frame, shell.Broker, relation.Budget, []string, map[string]string, map[string]bool, []string, map[string]string) {
+	t.Helper()
+	private, dir := t.TempDir(), t.TempDir()
+	reg := &stagedRegistry{inv: workspace.Inventory{
+		Scope: workspace.Scope{Project: "project", Session: "multi", Actor: "coordinator"},
+		Roots: []workspace.Root{
+			{ID: "root-A", Label: "alpha", Authority: "v1", Visible: true},
+			{ID: "root-B", Label: "beta", Authority: "v1", Visible: true},
+		},
+	}}
+	d := workspace.NewDirectory(private, nil)
+	t.Cleanup(func() { testutil.FailErr(t, "close directory", d.Close()) })
+	frame, err := d.Capture(t.Context(), reg, reg.inv.Scope)
+	testutil.FailErr(t, "capture", err)
+	b, err := frame.StoredBroker(dir, true, func(context.Context, string, string) (relation.Source, io.Closer, error) {
+		return &guestAuthority{}, closeFunc(func() error { return nil }), nil
+	})
+	testutil.FailErr(t, "broker", err)
+	budget := &guestAuthority{}
+	entries := frame.Entries()
+	if len(entries) != 2 {
+		t.Fatalf("expected 2 entries, got %d", len(entries))
+	}
+	if reverseOrder {
+		entries[0], entries[1] = entries[1], entries[0]
+	}
+	rootsMap := map[string]string{}
+	writableMap := map[string]bool{}
+	committedPaths := map[string]string{}
+	var order, keys []string
+	for _, e := range entries {
+		op := filepath.Join(dir, e.Name)
+		rootsMap[e.Name] = op
+		writableMap[e.Name] = true
+		order = append(order, e.Name)
+		keys = append(keys, e.Key)
+		r, err := shell.Run(t.Context(), shell.Invocation{
+			Args:   []string{op, "CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT); INSERT INTO t VALUES(1,'seed')"},
+			Broker: b, Budget: budget, OperationID: "seed-" + e.Name,
+			AdmitWrite: func(context.Context, shell.Write) error { return nil },
+		})
+		if err != nil || r.Status != 0 {
+			t.Fatalf("seed %s: %+v %v", e.Name, r, err)
+		}
+		committedPaths[e.Name] = filepath.Join(private, "roots", e.Key, "database.sqlite")
+	}
+	return private, frame, b, budget, order, rootsMap, writableMap, keys, committedPaths
+}
+
 // TestMultiRootWholeCallPreflightAndCommitTimeFailure verifies two distinct
 // multi-root boundaries:
 //  1. A knowable preflight/approval denial on either root (exercised in BOTH
@@ -359,55 +408,6 @@ with open("/workspace/only.txt", "w") as f:
 //     succeeded (concurrent generation bump on B before B commits) preserves
 //     root A's commit with restore offered and classifies B separately.
 func TestMultiRootWholeCallPreflightAndCommitTimeFailure(t *testing.T) {
-	setupMulti := func(t *testing.T, reverseOrder bool) (string, *workspace.Frame, shell.Broker, relation.Budget, []string, map[string]string, map[string]bool, []string, map[string]string) {
-		t.Helper()
-		private, dir := t.TempDir(), t.TempDir()
-		reg := &stagedRegistry{inv: workspace.Inventory{
-			Scope: workspace.Scope{Project: "project", Session: "multi", Actor: "coordinator"},
-			Roots: []workspace.Root{
-				{ID: "root-A", Label: "alpha", Authority: "v1", Visible: true},
-				{ID: "root-B", Label: "beta", Authority: "v1", Visible: true},
-			},
-		}}
-		d := workspace.NewDirectory(private, nil)
-		t.Cleanup(func() { testutil.FailErr(t, "close directory", d.Close()) })
-		frame, err := d.Capture(t.Context(), reg, reg.inv.Scope)
-		testutil.FailErr(t, "capture", err)
-		b, err := frame.StoredBroker(dir, true, func(context.Context, string, string) (relation.Source, io.Closer, error) {
-			return &guestAuthority{}, closeFunc(func() error { return nil }), nil
-		})
-		testutil.FailErr(t, "broker", err)
-		budget := &guestAuthority{}
-		entries := frame.Entries()
-		if len(entries) != 2 {
-			t.Fatalf("expected 2 entries, got %d", len(entries))
-		}
-		if reverseOrder {
-			entries[0], entries[1] = entries[1], entries[0]
-		}
-		rootsMap := map[string]string{}
-		writableMap := map[string]bool{}
-		committedPaths := map[string]string{}
-		var order, keys []string
-		for _, e := range entries {
-			op := filepath.Join(dir, e.Name)
-			rootsMap[e.Name] = op
-			writableMap[e.Name] = true
-			order = append(order, e.Name)
-			keys = append(keys, e.Key)
-			r, err := shell.Run(t.Context(), shell.Invocation{
-				Args:   []string{op, "CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT); INSERT INTO t VALUES(1,'seed')"},
-				Broker: b, Budget: budget, OperationID: "seed-" + e.Name,
-				AdmitWrite: func(context.Context, shell.Write) error { return nil },
-			})
-			if err != nil || r.Status != 0 {
-				t.Fatalf("seed %s: %+v %v", e.Name, r, err)
-			}
-			committedPaths[e.Name] = filepath.Join(private, "roots", e.Key, "database.sqlite")
-		}
-		return private, frame, b, budget, order, rootsMap, writableMap, keys, committedPaths
-	}
-
 	// 1. Knowable approval denial on the second root in BOTH root orders leaves
 	// ALL generations and files unchanged.
 	for _, tc := range []struct {
@@ -418,7 +418,7 @@ func TestMultiRootWholeCallPreflightAndCommitTimeFailure(t *testing.T) {
 		{name: "order_BA_deny_second", reverse: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			private, frame, b, budget, order, rootsMap, writableMap, keys, committedPaths := setupMulti(t, tc.reverse)
+			private, frame, b, budget, order, rootsMap, writableMap, keys, committedPaths := setupMultiRootStaged(t, tc.reverse)
 			firstName, secondName := order[0], order[1]
 			beforeGen0 := queryInt64(t, committedPaths[firstName], "SELECT generation FROM howl_owner WHERE id=1")
 			beforeGen1 := queryInt64(t, committedPaths[secondName], "SELECT generation FROM howl_owner WHERE id=1")
@@ -489,7 +489,7 @@ with open("/workspace/m.txt", "w") as f:
 	// 2. Genuine commit-time conflict on second root AFTER whole-call preflight
 	// succeeded preserves first root with restore offered and classifies second separately.
 	t.Run("commit_time_conflict_on_second_root", func(t *testing.T) {
-		private, frame, b, budget, order, rootsMap, writableMap, keys, committedPaths := setupMulti(t, false)
+		private, frame, b, budget, order, rootsMap, writableMap, keys, committedPaths := setupMultiRootStaged(t, false)
 		firstName, secondName := order[0], order[1]
 		beforeGen0 := queryInt64(t, committedPaths[firstName], "SELECT generation FROM howl_owner WHERE id=1")
 		receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
@@ -538,7 +538,7 @@ with open("/workspace/m.txt", "w") as f:
 								AdmitWrite:  func(context.Context, shell.Write) error { return nil },
 							})
 							if rErr != nil || r.Status != 0 {
-								return fmt.Errorf("concurrent write failed: %+v %v", r, rErr)
+								return fmt.Errorf("concurrent write failed: %+v %w", r, rErr)
 							}
 						}
 						return nil
