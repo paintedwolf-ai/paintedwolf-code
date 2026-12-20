@@ -131,7 +131,7 @@ func (d *document) importOrigins(module string) []binding {
 	return origins
 }
 
-func (d *document) languageImport(i int) bool {
+func loadLanguageImport(d *document, i int) bool {
 	switch d.unit.nodes[i].Kind {
 	case "using_directive":
 		if d.unit.file.Lang != "c_sharp" {
@@ -167,38 +167,38 @@ func (d *document) languageImport(i int) bool {
 		if d.unit.file.Lang != "scala" {
 			return false
 		}
-		mod := d.scalaImportPath(i)
+		mod := scalaImportPath(d, i)
 		if mod != "" {
 			nameNode := d.unit.field(i, "name")
-			d.bindNamed(i, nameNode, mod, d.unit.name(nameNode), d.unit.name(d.unit.field(i, "alias")))
+			bindNamed(d, i, nameNode, mod, d.unit.name(nameNode), d.unit.name(d.unit.field(i, "alias")))
 		}
 	case "namespace_selectors":
 		if d.unit.file.Lang != "scala" {
 			return false
 		}
-		mod := d.scalaImportPath(i)
+		mod := scalaImportPath(d, i)
 		for c := d.unit.first[i]; mod != "" && c != 0; c = d.unit.next[c] {
 			if d.unit.nodes[c].Kind == "identifier" {
 				name := d.unit.name(c)
-				d.bindNamed(c, c, mod, name, name)
+				bindNamed(d, c, c, mod, name, name)
 			}
 		}
 	case "groovy_import":
-		return d.groovyImport(i)
+		return groovyImport(d, i)
 	case "use_clause":
-		return d.hackImport(i)
+		return hackImport(d, i)
 	case "using_declaration":
-		return d.cppImport(i)
+		return cppImport(d, i)
 	case "import_directive":
-		return d.solidityImport(i)
+		return solidityImport(d, i)
 	case "import_declaration":
-		return d.swiftImport(i)
+		return swiftImport(d, i)
 	case "selected_import":
-		return d.juliaImport(i)
+		return juliaImport(d, i)
 	case "use_statement":
-		return d.perlImport(i)
+		return perlImport(d, i)
 	case "use_module_member", "use_module_members":
-		return d.moveImport(i)
+		return moveImport(d, i)
 	case "namespace_use_clause":
 		if d.unit.file.Lang != "php" || !strings.HasPrefix(d.unit.raw(d.unit.nodes[i].Parent), "use function ") {
 			return false
@@ -219,7 +219,7 @@ func (d *document) languageImport(i int) bool {
 	return true
 }
 
-func (d *document) scalaImportPath(i int) string {
+func scalaImportPath(d *document, i int) string {
 	root := d.unit.ancestor(i, "import_declaration")
 	if root < 0 {
 		return ""
@@ -233,7 +233,7 @@ func (d *document) scalaImportPath(i int) string {
 	return strings.Join(segments, ".")
 }
 
-func (d *document) groovyImport(i int) bool {
+func groovyImport(d *document, i int) bool {
 	if d.unit.file.Lang != "groovy" {
 		return false
 	}
@@ -264,11 +264,11 @@ func (d *document) groovyImport(i int) bool {
 	if a := d.unit.field(i, "alias"); a >= 0 {
 		alias = d.unit.name(a)
 	}
-	d.bindNamed(i, nameNode, full[:k], full[k+1:], alias)
+	bindNamed(d, i, nameNode, full[:k], full[k+1:], alias)
 	return true
 }
 
-func (d *document) hackImport(i int) bool {
+func hackImport(d *document, i int) bool {
 	if d.unit.file.Lang != "hack" {
 		return false
 	}
@@ -306,11 +306,11 @@ func (d *document) hackImport(i int) bool {
 	if alias == "" {
 		alias = full[split+1:]
 	}
-	d.bindNamed(i, nameNode, full[:split], full[split+1:], alias)
+	bindNamed(d, i, nameNode, full[:split], full[split+1:], alias)
 	return true
 }
 
-func (d *document) cppImport(i int) bool {
+func cppImport(d *document, i int) bool {
 	if d.unit.file.Lang != "cpp" {
 		return false
 	}
@@ -324,11 +324,11 @@ func (d *document) cppImport(i int) bool {
 	}
 	mod := strings.TrimPrefix(d.unit.name(scope), "::")
 	name := d.unit.name(nameNode)
-	d.bindNamed(i, nameNode, mod, name, name)
+	bindNamed(d, i, nameNode, mod, name, name)
 	return true
 }
 
-func (d *document) solidityImport(i int) bool {
+func solidityImport(d *document, i int) bool {
 	if d.unit.file.Lang != "solidity" {
 		return false
 	}
@@ -350,12 +350,12 @@ func (d *document) solidityImport(i int) bool {
 		if next := d.unit.next[c]; next != 0 && d.unit.nodes[next].Field == "alias" {
 			alias = d.unit.name(next)
 		}
-		d.bindNamed(c, c, mod, name, alias)
+		bindNamed(d, c, c, mod, name, alias)
 	}
 	return true
 }
 
-func (d *document) swiftImport(i int) bool {
+func swiftImport(d *document, i int) bool {
 	if d.unit.file.Lang != "swift" {
 		return false
 	}
@@ -377,11 +377,11 @@ func (d *document) swiftImport(i int) bool {
 	}
 	nameNode := parts[len(parts)-1]
 	name := d.unit.name(nameNode)
-	d.bindNamed(i, nameNode, strings.Join(modParts, "."), name, name)
+	bindNamed(d, i, nameNode, strings.Join(modParts, "."), name, name)
 	return true
 }
 
-func (d *document) juliaImport(i int) bool {
+func juliaImport(d *document, i int) bool {
 	if d.unit.file.Lang != "julia" {
 		return false
 	}
@@ -394,19 +394,19 @@ func (d *document) juliaImport(i int) bool {
 		switch d.unit.nodes[c].Kind {
 		case "identifier":
 			name := d.unit.name(c)
-			d.bindNamed(c, c, mod, name, name)
+			bindNamed(d, c, c, mod, name, name)
 		case "import_alias":
 			orig := d.unit.first[c]
 			if orig == 0 || d.unit.next[orig] == 0 {
 				continue
 			}
-			d.bindNamed(c, orig, mod, d.unit.name(orig), d.unit.name(d.unit.next[orig]))
+			bindNamed(d, c, orig, mod, d.unit.name(orig), d.unit.name(d.unit.next[orig]))
 		}
 	}
 	return true
 }
 
-func (d *document) perlImport(i int) bool {
+func perlImport(d *document, i int) bool {
 	if d.unit.file.Lang != "perl" {
 		return false
 	}
@@ -425,13 +425,13 @@ func (d *document) perlImport(i int) bool {
 			if len(words) == 1 && d.unit.raw(content) == w {
 				nameNode = content
 			}
-			d.bindNamed(i, nameNode, mod, w, w)
+			bindNamed(d, i, nameNode, mod, w, w)
 		}
 	}
 	return true
 }
 
-func (d *document) moveImport(i int) bool {
+func moveImport(d *document, i int) bool {
 	if d.unit.file.Lang != "move" {
 		return false
 	}
@@ -453,7 +453,7 @@ func (d *document) moveImport(i int) bool {
 		if alias == "" {
 			alias = name
 		}
-		d.bindNamed(j, memberNode, mod, name, alias)
+		bindNamed(d, j, memberNode, mod, name, alias)
 	}
 	return true
 }

@@ -81,6 +81,11 @@ func (u *unit) declarationName(i int) int {
 		}
 		return u.first[i]
 	case "commonlisp":
+		if u.nodes[i].Kind == "defun" {
+			if hdr := u.first[i]; hdr > 0 {
+				return u.field(hdr, "function_name")
+			}
+		}
 		if u.first[i] > 0 && u.nodes[u.first[i]].Kind == "defun" {
 			if hdr := u.first[u.first[i]]; hdr > 0 {
 				return u.field(hdr, "function_name")

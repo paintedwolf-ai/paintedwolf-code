@@ -183,16 +183,26 @@ func TestOmittedSiblingModuleLeavesMemberCallsUnresolved(t *testing.T) {
 
 func TestRustAndCairoLexicalModulePaths(t *testing.T) {
 	cases := []grammar.ImportForm{
-		{"rust", "named", "sub/b.rs", "pub fn f() -> i32 { 1 }\n",
-			"sub/m.rs", "use super::b::f;\nuse super::b::missing;\nfn g() -> i32 { f() }\nfn h() -> i32 { missing() }\n", "f"},
-		{"rust", "module", "sub/b.rs", "pub fn f() -> i32 { 1 }\n",
-			"sub/m.rs", "use super::b;\nfn g() -> i32 { b::f() }\nfn h() -> i32 { b::missing() }\n", "f"},
-		{"rust", "named", "b.rs", "pub fn f() -> i32 { 1 }\n",
-			"sub/m.rs", "use crate::b::f;\nuse crate::b::missing;\nfn g() -> i32 { f() }\nfn h() -> i32 { missing() }\n", "f"},
-		{"cairo", "named", "b.cairo", "pub fn f() -> felt252 { 1 }\n",
-			"m.cairo", "use crate::b::f;\nuse crate::b::missing;\nfn g() -> felt252 { f() }\nfn h() -> felt252 { missing() }\n", "f"},
-		{"cairo", "module", "b.cairo", "pub fn f() -> felt252 { 1 }\n",
-			"m.cairo", "use crate::b;\nfn g() -> felt252 { b::f() }\nfn h() -> felt252 { b::missing() }\n", "f"},
+		{
+			Lang: "rust", Form: "named", Provider: "sub/b.rs", ProviderText: "pub fn f() -> i32 { 1 }\n",
+			Caller: "sub/m.rs", CallerText: "use super::b::f;\nuse super::b::missing;\nfn g() -> i32 { f() }\nfn h() -> i32 { missing() }\n", Member: "f",
+		},
+		{
+			Lang: "rust", Form: "module", Provider: "sub/b.rs", ProviderText: "pub fn f() -> i32 { 1 }\n",
+			Caller: "sub/m.rs", CallerText: "use super::b;\nfn g() -> i32 { b::f() }\nfn h() -> i32 { b::missing() }\n", Member: "f",
+		},
+		{
+			Lang: "rust", Form: "named", Provider: "b.rs", ProviderText: "pub fn f() -> i32 { 1 }\n",
+			Caller: "sub/m.rs", CallerText: "use crate::b::f;\nuse crate::b::missing;\nfn g() -> i32 { f() }\nfn h() -> i32 { missing() }\n", Member: "f",
+		},
+		{
+			Lang: "cairo", Form: "named", Provider: "b.cairo", ProviderText: "pub fn f() -> felt252 { 1 }\n",
+			Caller: "m.cairo", CallerText: "use crate::b::f;\nuse crate::b::missing;\nfn g() -> felt252 { f() }\nfn h() -> felt252 { missing() }\n", Member: "f",
+		},
+		{
+			Lang: "cairo", Form: "module", Provider: "b.cairo", ProviderText: "pub fn f() -> felt252 { 1 }\n",
+			Caller: "m.cairo", CallerText: "use crate::b;\nfn g() -> felt252 { b::f() }\nfn h() -> felt252 { b::missing() }\n", Member: "f",
+		},
 	}
 	for _, m := range cases {
 		t.Run(m.Lang+"/"+m.Form+"/"+m.Caller, func(t *testing.T) {

@@ -63,7 +63,7 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 			return false
 		}
 		if d.unit.raw(j) != b.name {
-			if !d.importedAlias(source.index, d.unit.name(j), b) {
+			if !importedAlias(d, source.index, d.unit.name(j), b) {
 				return false
 			}
 			continue
@@ -85,7 +85,7 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 			key := location{d.unit.file.Path, i}
 			evidence, ok := spans[key]
 			if !ok {
-				if !d.importsDefinition(i, b) && (d != b.doc || !d.exportsDefinition(i, b)) {
+				if !d.importsDefinition(i, b) && (d != b.doc || !exportsDefinition(d, i, b)) {
 					return false
 				}
 				evidence = d.ids[i]
@@ -100,7 +100,7 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 	return len(spans) == 0
 }
 
-func (d *document) importedAlias(site int, alias string, target binding) bool {
+func importedAlias(d *document, site int, alias string, target binding) bool {
 	for owner := d.owner[site]; ; owner = d.owner[owner] {
 		if imp, ok := d.imports[symbol{owner, alias}]; ok {
 			return imp.name == target.name && len(imp.origins) == 1 && imp.origins[0].doc == target.doc
@@ -140,7 +140,7 @@ func (d *document) importsDefinition(i int, target binding) bool {
 	return ok && imp.name == target.name && len(imp.origins) == 1 && imp.origins[0].doc == target.doc
 }
 
-func (d *document) exportsDefinition(i int, target binding) bool {
+func exportsDefinition(d *document, i int, target binding) bool {
 	switch d.unit.file.Lang {
 	case "scheme":
 		p := d.unit.nodes[i].Parent

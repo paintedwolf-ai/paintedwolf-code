@@ -14,7 +14,7 @@ type imported struct {
 }
 
 func (d *document) loadImport(i int) {
-	if d.languageImport(i) {
+	if loadLanguageImport(d, i) {
 		return
 	}
 	switch d.unit.nodes[i].Kind {
@@ -55,7 +55,7 @@ func (d *document) loadImport(i int) {
 		if !has("rust cairo", d.unit.file.Lang) {
 			return
 		}
-		d.rustCairoUse(i)
+		bindRustCairoUse(d, i)
 	case "import_declaration", "import_header":
 		if !has("java kotlin", d.unit.file.Lang) {
 			return
@@ -158,10 +158,10 @@ func (d *document) relative(m string) string {
 }
 
 func (d *document) bind(i int, module, name, alias string) {
-	d.bindNamed(i, -1, module, name, alias)
+	bindNamed(d, i, -1, module, name, alias)
 }
 
-func (d *document) bindNamed(i, nameNode int, module, name, alias string) {
+func bindNamed(d *document, i, nameNode int, module, name, alias string) {
 	matched := d.importOrigins(module)
 	invalid := module == "" || alias == "" || alias == "*" || len(matched) > MaxCandidates
 	if invalid {
@@ -236,7 +236,7 @@ func (a *analysis) webOrigin(imp imported, name string) ([]binding, string) {
 	return nil, "reexport_limit"
 }
 
-func (d *document) rustCairoUse(i int) {
+func bindRustCairoUse(d *document, i int) {
 	j := d.unit.field(i, "argument")
 	if j < 0 {
 		d.gap(i, "imports", "unsupported_import")
@@ -254,7 +254,7 @@ func (d *document) rustCairoUse(i int) {
 		d.gap(i, "imports", "unsupported_import")
 		return
 	}
-	segs := d.rustModulePath(i, d.unit.name(pathNode))
+	segs := rustModulePath(d, i, d.unit.name(pathNode))
 	if len(segs) == 0 {
 		return
 	}
@@ -271,7 +271,7 @@ func (d *document) rustCairoUse(i int) {
 		if alias == "" {
 			alias = member
 		}
-		d.bindNamed(i, d.unit.field(pathNode, "name"), strings.Join(segs[:len(segs)-1], "."), member, alias)
+		bindNamed(d, i, d.unit.field(pathNode, "name"), strings.Join(segs[:len(segs)-1], "."), member, alias)
 		return
 	}
 	if alias == "" {
@@ -280,7 +280,7 @@ func (d *document) rustCairoUse(i int) {
 	d.bind(i, full, "", alias)
 }
 
-func (d *document) rustModulePath(i int, raw string) []string {
+func rustModulePath(d *document, i int, raw string) []string {
 	segs := strings.Split(raw, "::")
 	if len(segs) == 0 {
 		return nil
