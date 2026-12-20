@@ -24,6 +24,8 @@ type debouncer struct {
 	// wait pauses WaitQuiet for one interval; nil falls back to QuietWaitForTest
 	// or waitTimer.
 	wait func(context.Context, time.Duration) bool
+	// schedule arms delayed delivery for a pending burst; nil uses time.AfterFunc.
+	schedule func(time.Duration, func()) *time.Timer
 }
 
 // QuietWaitForTest overrides WaitQuiet's timed-wait function when a debouncer
@@ -240,9 +242,14 @@ func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, chang
 		ent = &debounceEntry{ctx: flushCtx, root: key, projectDir: projectDir, done: done, changes: map[string]WorktreeChangeKind{}, source: source, firstEpoch: first, epoch: first}
 		d.pending[key] = ent
 		d.active[ent] = struct{}{}
-		ent.timer = time.AfterFunc(d.delay, func() {
+		deliverFn := func() {
 			d.deliver(ent.ctx, key, ent)
-		})
+		}
+		if d.schedule != nil {
+			ent.timer = d.schedule(d.delay, deliverFn)
+		} else {
+			ent.timer = time.AfterFunc(d.delay, deliverFn)
+		}
 	}
 	if ent != nil && len(ent.changes) > 0 {
 		epoch := Advance(key)
@@ -326,9 +333,8 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 		// The burst cannot attest to intervening generations it did not accept.
 		first = last.Value
 	}
-	deliveryDir := debounceDeliveryDir(ent.root, ent.projectDir)
 	Notify(ctx, Event{
-		ProjectDir: deliveryDir, Kind: WorktreeChanged, Changes: worktreeChanges(ent.changes),
+		ProjectDir: debounceDeliveryDir(ent.root, ent.projectDir), Kind: WorktreeChanged, Changes: worktreeChanges(ent.changes),
 		Source: ent.source, FirstWorktreeEpoch: first,
 		WorktreeEpoch: last.Value, EpochBootID: last.BootID,
 	})
@@ -339,8 +345,10 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 	if ent.afterGap {
 		first = ent.epoch.Value
 	}
+	// Revalidate deliveryDir after the first Notify callback in case an observer
+	// retargeted or removed the alias during the resync delivery.
 	Notify(ctx, Event{
-		ProjectDir: deliveryDir, Kind: WorktreeChanged, Changes: worktreeChanges(ent.after),
+		ProjectDir: debounceDeliveryDir(ent.root, ent.projectDir), Kind: WorktreeChanged, Changes: worktreeChanges(ent.after),
 		Source: ent.source, FirstWorktreeEpoch: first,
 		WorktreeEpoch: ent.epoch.Value, EpochBootID: ent.epoch.BootID,
 	})
@@ -386,7 +394,7 @@ func (d *debouncer) retire(ctx context.Context) error {
 	entries := make([]*debounceEntry, 0, len(d.active))
 	for ent := range d.active {
 		entries = append(entries, ent)
-		if ent.timer.Stop() {
+		if ent.timer != nil && ent.timer.Stop() {
 			go d.deliver(context.WithoutCancel(ctx), ent.root, ent)
 		}
 	}

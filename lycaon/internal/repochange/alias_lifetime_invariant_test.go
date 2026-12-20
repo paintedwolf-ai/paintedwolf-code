@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -223,78 +224,158 @@ func TestAliasRetargetCloseBeforeReEnsureBindsNewTarget(t *testing.T) {
 	}
 }
 
+func newManualDebouncer() *debouncer {
+	d := newDebouncer(DefaultDebounce)
+	d.schedule = func(time.Duration, func()) *time.Timer { return nil }
+	return d
+}
+
 func TestPendingDebouncedEventAndResyncTailCannotDeliverAsRetargetedAlias(t *testing.T) {
-	base := t.TempDir()
-	dirA := filepath.Join(base, "a")
-	dirB := filepath.Join(base, "b")
-	link := filepath.Join(base, "link")
-	testutil.FailErr(t, "mkdir a", os.MkdirAll(dirA, 0o755))
-	testutil.FailErr(t, "mkdir b", os.MkdirAll(dirB, 0o755))
-	testutil.FailErr(t, "symlink link->a", os.Symlink(dirA, link))
+	t.Run("retarget_before_flush", func(t *testing.T) {
+		base := t.TempDir()
+		dirA := filepath.Join(base, "a")
+		dirB := filepath.Join(base, "b")
+		link := filepath.Join(base, "link")
+		testutil.FailErr(t, "mkdir a", os.MkdirAll(dirA, 0o755))
+		testutil.FailErr(t, "mkdir b", os.MkdirAll(dirB, 0o755))
+		testutil.FailErr(t, "symlink link->a", os.Symlink(dirA, link))
 
-	wantLink := absCleanForTest(t, link)
-	wantB := absCleanForTest(t, dirB)
-	wantPhysA := rootKey(dirA)
+		wantLink := absCleanForTest(t, link)
+		wantB := absCleanForTest(t, dirB)
+		wantPhysA := rootKey(dirA)
 
-	// Hold debounce delivery until explicit flush so the alias retargets while
-	// both the resync and its post-resync tail are pending in the debouncer.
-	d := newDebouncer(time.Hour)
-	t.Cleanup(func() { d.flush(context.Background()) })
+		d := newManualDebouncer()
+		t.Cleanup(func() { d.flush(context.Background()) })
 
-	var mu sync.Mutex
-	var delivered []Event
-	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
-		if ev.Kind != WorktreeChanged {
-			return
+		var mu sync.Mutex
+		var delivered []Event
+		t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+			if ev.Kind != WorktreeChanged {
+				return
+			}
+			if ev.ProjectDir == wantLink || ev.ProjectDir == wantB || ev.ProjectDir == wantPhysA {
+				mu.Lock()
+				delivered = append(delivered, ev)
+				mu.Unlock()
+			}
+		}))
+
+		// While link still points to A, delivery preserves the caller's link spelling.
+		d.NotifyWorktreeChanges(t.Context(), link, []WorktreeChange{{Path: "valid.go", Kind: WorktreeChangeContent}}, SourceWatcher)
+		d.flush(t.Context())
+		mu.Lock()
+		validEvents := append([]Event(nil), delivered...)
+		delivered = nil
+		mu.Unlock()
+		if len(validEvents) != 1 || validEvents[0].ProjectDir != wantLink {
+			t.Fatalf("while alias valid, delivered = %+v, want 1 event with ProjectDir %q", validEvents, wantLink)
 		}
-		if ev.ProjectDir == wantLink || ev.ProjectDir == wantB || ev.ProjectDir == wantPhysA {
+
+		// Queue a resync plus a post-resync tail on link while it points to A.
+		epochABefore := CurrentEpoch(dirA)
+		epochBBefore := CurrentEpoch(dirB)
+		d.NotifyWorktreeChanges(t.Context(), link, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
+		d.NotifyWorktreeChanges(t.Context(), link, []WorktreeChange{{Path: "after.go", Kind: WorktreeChangeStructural}}, SourceMutation)
+		epochAAfterQueue := CurrentEpoch(dirA)
+
+		// Retarget link to B BEFORE the pending burst flushes.
+		testutil.FailErr(t, "remove link->a", os.Remove(link))
+		testutil.FailErr(t, "retarget link->b", os.Symlink(dirB, link))
+
+		d.flush(t.Context())
+
+		if gotB := CurrentEpoch(dirB); gotB != epochBBefore {
+			t.Fatalf("pending A burst advanced B epoch from %+v to %+v", epochBBefore, gotB)
+		}
+		mu.Lock()
+		afterRetarget := append([]Event(nil), delivered...)
+		mu.Unlock()
+		if len(afterRetarget) != 2 {
+			t.Fatalf("delivered %d events after retarget, want 2 (resync + tail): %+v", len(afterRetarget), afterRetarget)
+		}
+		for i, ev := range afterRetarget {
+			if ev.ProjectDir != wantPhysA {
+				t.Errorf("event[%d].ProjectDir = %q, want physical A %q (must not deliver as retargeted link/B)", i, ev.ProjectDir, wantPhysA)
+			}
+			if ev.EpochBootID != epochABefore.BootID || ev.WorktreeEpoch <= epochABefore.Value || ev.WorktreeEpoch > epochAAfterQueue.Value {
+				t.Errorf("event[%d] epoch (%s:%d) outside A's range (%d, %d]", i, ev.EpochBootID, ev.WorktreeEpoch, epochABefore.Value, epochAAfterQueue.Value)
+			}
+		}
+	})
+
+	t.Run("observer_retargets_between_resync_and_tail", func(t *testing.T) {
+		base := t.TempDir()
+		dirA := filepath.Join(base, "a")
+		dirB := filepath.Join(base, "b")
+		link := filepath.Join(base, "link")
+		testutil.FailErr(t, "mkdir a", os.MkdirAll(dirA, 0o755))
+		testutil.FailErr(t, "mkdir b", os.MkdirAll(dirB, 0o755))
+		testutil.FailErr(t, "symlink link->a", os.Symlink(dirA, link))
+
+		wantLink := absCleanForTest(t, link)
+		wantB := absCleanForTest(t, dirB)
+		wantPhysA := rootKey(dirA)
+
+		d := newManualDebouncer()
+		t.Cleanup(func() { d.flush(context.Background()) })
+
+		var mu sync.Mutex
+		var delivered []Event
+		var retargeted bool
+		var retargetErr error
+		t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+			if ev.Kind != WorktreeChanged {
+				return
+			}
+			if ev.ProjectDir != wantLink && ev.ProjectDir != wantB && ev.ProjectDir != wantPhysA {
+				return
+			}
 			mu.Lock()
 			delivered = append(delivered, ev)
+			shouldRetarget := !retargeted && slices.Contains(ev.Paths, ".")
+			if shouldRetarget {
+				retargeted = true
+			}
 			mu.Unlock()
+			if shouldRetarget {
+				if err := os.Remove(link); err != nil {
+					retargetErr = err
+				} else if err := os.Symlink(dirB, link); err != nil {
+					retargetErr = err
+				}
+			}
+		}))
+
+		epochABefore := CurrentEpoch(dirA)
+		epochBBefore := CurrentEpoch(dirB)
+		d.NotifyWorktreeChanges(t.Context(), link, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
+		d.NotifyWorktreeChanges(t.Context(), link, []WorktreeChange{{Path: "tail.go", Kind: WorktreeChangeStructural}}, SourceMutation)
+		epochAAfterQueue := CurrentEpoch(dirA)
+
+		d.flush(t.Context())
+
+		testutil.FailErr(t, "retarget inside first observer callback", retargetErr)
+		if gotB := CurrentEpoch(dirB); gotB != epochBBefore {
+			t.Fatalf("observer-retargeted burst advanced B epoch from %+v to %+v", epochBBefore, gotB)
 		}
-	}))
-
-	// While link still points to A, delivery preserves the caller's link spelling.
-	d.NotifyWorktreeChanges(t.Context(), link, []WorktreeChange{{Path: "valid.go", Kind: WorktreeChangeContent}}, SourceWatcher)
-	d.flush(t.Context())
-	mu.Lock()
-	validEvents := append([]Event(nil), delivered...)
-	delivered = nil
-	mu.Unlock()
-	if len(validEvents) != 1 || validEvents[0].ProjectDir != wantLink {
-		t.Fatalf("while alias valid, delivered = %+v, want 1 event with ProjectDir %q", validEvents, wantLink)
-	}
-
-	// Queue a resync plus a post-resync tail on link while it points to A.
-	epochABefore := CurrentEpoch(dirA)
-	epochBBefore := CurrentEpoch(dirB)
-	d.NotifyWorktreeChanges(t.Context(), link, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
-	d.NotifyWorktreeChanges(t.Context(), link, []WorktreeChange{{Path: "after.go", Kind: WorktreeChangeStructural}}, SourceMutation)
-	epochAAfterQueue := CurrentEpoch(dirA)
-
-	// Retarget link to B BEFORE the pending burst flushes.
-	testutil.FailErr(t, "remove link->a", os.Remove(link))
-	testutil.FailErr(t, "retarget link->b", os.Symlink(dirB, link))
-
-	d.flush(t.Context())
-
-	if gotB := CurrentEpoch(dirB); gotB != epochBBefore {
-		t.Fatalf("pending A burst advanced B epoch from %+v to %+v", epochBBefore, gotB)
-	}
-	mu.Lock()
-	afterRetarget := append([]Event(nil), delivered...)
-	mu.Unlock()
-	if len(afterRetarget) != 2 {
-		t.Fatalf("delivered %d events after retarget, want 2 (resync + tail): %+v", len(afterRetarget), afterRetarget)
-	}
-	for i, ev := range afterRetarget {
-		if ev.ProjectDir != wantPhysA {
-			t.Errorf("event[%d].ProjectDir = %q, want physical A %q (must not deliver as retargeted link/B)", i, ev.ProjectDir, wantPhysA)
+		mu.Lock()
+		got := append([]Event(nil), delivered...)
+		mu.Unlock()
+		if len(got) != 2 {
+			t.Fatalf("delivered %d events, want 2 (resync then tail): %+v", len(got), got)
 		}
-		if ev.EpochBootID != epochABefore.BootID || ev.WorktreeEpoch <= epochABefore.Value || ev.WorktreeEpoch > epochAAfterQueue.Value {
-			t.Errorf("event[%d] epoch (%s:%d) outside A's range (%d, %d]", i, ev.EpochBootID, ev.WorktreeEpoch, epochABefore.Value, epochAAfterQueue.Value)
+		if got[0].ProjectDir != wantLink {
+			t.Errorf("resync delivery ProjectDir = %q, want valid alias %q", got[0].ProjectDir, wantLink)
 		}
-	}
+		if got[1].ProjectDir != wantPhysA {
+			t.Errorf("post-resync tail ProjectDir = %q, want physical A %q (revalidated after observer retarget)", got[1].ProjectDir, wantPhysA)
+		}
+		for i, ev := range got {
+			if ev.EpochBootID != epochABefore.BootID || ev.WorktreeEpoch <= epochABefore.Value || ev.WorktreeEpoch > epochAAfterQueue.Value {
+				t.Errorf("event[%d] epoch (%s:%d) outside A's range (%d, %d]", i, ev.EpochBootID, ev.WorktreeEpoch, epochABefore.Value, epochAAfterQueue.Value)
+			}
+		}
+	})
 }
 
 func TestAliasRetargetPreservesIndependentPhysicalWatchOnOldTarget(t *testing.T) {
@@ -349,6 +430,45 @@ func TestAliasRetargetPreservesIndependentPhysicalWatchOnOldTarget(t *testing.T)
 			if !reg.Coverage(dirA).Watching || !reg.Coverage(dirB).Watching || !reg.Coverage(link).Watching {
 				t.Fatalf("expected active coverage on both A and B: covA=%+v covB=%+v covLink=%+v",
 					reg.Coverage(dirA), reg.Coverage(dirB), reg.Coverage(link))
+			}
+
+			// Verify actual A event delivery after re-Ensure on both registration orders,
+			// ensuring A's surviving watch delivers under A and never advances B.
+			reg.debounce.flush(t.Context())
+			wantA := absCleanForTest(t, dirA)
+			if tc.aliasFirst {
+				wantA = rootKey(dirA)
+			}
+			wantLink := absCleanForTest(t, link)
+			wantB := absCleanForTest(t, dirB)
+			epochBBefore := CurrentEpoch(dirB)
+			var mu sync.Mutex
+			var aEvents []Event
+			var bEvents []Event
+			t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+				if ev.Kind != WorktreeChanged || ev.Source != SourceWatcher || !slices.Contains(ev.Paths, "from-a.go") {
+					return
+				}
+				mu.Lock()
+				if ev.ProjectDir == wantA {
+					aEvents = append(aEvents, ev)
+				} else if ev.ProjectDir == wantLink || ev.ProjectDir == wantB {
+					bEvents = append(bEvents, ev)
+				}
+				mu.Unlock()
+			}))
+			gotA.handleWatcherEvent(t.Context(), fsnotify.Event{Name: filepath.Join(gotA.root, "from-a.go"), Op: fsnotify.Write})
+			reg.debounce.flush(t.Context())
+			if gotB := CurrentEpoch(dirB); gotB != epochBBefore {
+				t.Fatalf("event on surviving watch A advanced B epoch from %+v to %+v", epochBBefore, gotB)
+			}
+			mu.Lock()
+			gotAEvents := append([]Event(nil), aEvents...)
+			gotBEvents := append([]Event(nil), bEvents...)
+			mu.Unlock()
+			if len(gotAEvents) != 1 || len(gotBEvents) != 0 {
+				t.Fatalf("surviving watch A delivery = %d (want 1 under %q), misattributed to B/link = %d",
+					len(gotAEvents), wantA, len(gotBEvents))
 			}
 
 			reg.CloseRoot(link)
