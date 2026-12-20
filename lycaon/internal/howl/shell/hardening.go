@@ -85,7 +85,7 @@ func openSQLite3HardeningConnection(ctx context.Context) (*hardening.LiveConnect
 			s.statements = 0
 			return s.script(evalCtx, strings.NewReader(statement))
 		},
-		Close: func() error { return s.close(context.Background()) },
+		Close: func() error { return s.close(context.WithoutCancel(ctx)) },
 	}, nil
 }
 

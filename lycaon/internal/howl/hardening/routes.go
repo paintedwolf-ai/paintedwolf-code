@@ -3,7 +3,6 @@ package hardening
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -28,9 +27,6 @@ var allRouteIDs = []RouteID{
 	RouteSubscribe,
 }
 
-// AllRouteIDs returns the closed set of agent SQL route identifiers.
-func AllRouteIDs() []RouteID { return slices.Clone(allRouteIDs) }
-
 // ValidRouteID reports whether id is a declared agent SQL route.
 func ValidRouteID(id RouteID) bool { return slices.Contains(allRouteIDs, id) }
 
@@ -51,78 +47,35 @@ type Route struct {
 	Open func(ctx context.Context) (*LiveConnection, error)
 }
 
-// Registry stores typed agent SQL route constructors for F1 and F2 enumeration.
-type Registry struct {
-	mu     sync.RWMutex
-	routes map[RouteID]Route
-}
+var (
+	registryMu     sync.RWMutex
+	registryRoutes = map[RouteID]Route{}
+)
 
-// NewRegistry returns an empty route registry.
-func NewRegistry() *Registry {
-	return &Registry{routes: map[RouteID]Route{}}
-}
-
-// Register adds r to the registry, rejecting unknown IDs, nil constructors, and duplicates.
-func (r *Registry) Register(route Route) error {
+// RegisterRoute adds route to the shared route registry and panics on misregistration.
+func RegisterRoute(route Route) {
 	if !ValidRouteID(route.ID) {
-		return fmt.Errorf("unknown agent SQL route %q", route.ID)
+		panic(fmt.Sprintf("unknown agent SQL route %q", route.ID))
 	}
 	if route.Open == nil {
-		return fmt.Errorf("agent SQL route %q has nil constructor", route.ID)
+		panic(fmt.Sprintf("agent SQL route %q has nil constructor", route.ID))
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, exists := r.routes[route.ID]; exists {
-		return fmt.Errorf("agent SQL route %q already registered", route.ID)
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	if _, exists := registryRoutes[route.ID]; exists {
+		panic(fmt.Sprintf("agent SQL route %q already registered", route.ID))
 	}
-	r.routes[route.ID] = route
-	return nil
+	registryRoutes[route.ID] = route
 }
 
-// Lookup returns the registered route for id, if present.
-func (r *Registry) Lookup(id RouteID) (Route, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	route, ok := r.routes[id]
-	return route, ok
-}
-
-// Routes returns all registered routes in canonical RouteID order.
-func (r *Registry) Routes() []Route {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := make([]Route, 0, len(r.routes))
+func registeredRoutes() []Route {
+	registryMu.RLock()
+	defer registryMu.RUnlock()
+	out := make([]Route, 0, len(registryRoutes))
 	for _, id := range allRouteIDs {
-		if route, ok := r.routes[id]; ok {
+		if route, ok := registryRoutes[id]; ok {
 			out = append(out, route)
 		}
 	}
 	return out
 }
-
-// RequireNonEmpty returns all registered routes or an error if none are registered.
-func (r *Registry) RequireNonEmpty() ([]Route, error) {
-	routes := r.Routes()
-	if len(routes) == 0 {
-		return nil, errors.New("agent SQL route registry is empty")
-	}
-	return routes, nil
-}
-
-var defaultRegistry = NewRegistry()
-
-// RegisterRoute adds route to the shared route registry and panics on misregistration.
-func RegisterRoute(route Route) {
-	if err := defaultRegistry.Register(route); err != nil {
-		panic(err)
-	}
-}
-
-// Routes returns all routes registered in the shared route registry.
-func Routes() []Route { return defaultRegistry.Routes() }
-
-// RequireRoutes returns all shared routes or fails if the registry is empty.
-func RequireRoutes() ([]Route, error) { return defaultRegistry.RequireNonEmpty() }
-
-// LookupRoute looks up a route in the shared route registry.
-func LookupRoute(id RouteID) (Route, bool) { return defaultRegistry.Lookup(id) }
