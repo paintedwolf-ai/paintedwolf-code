@@ -15,13 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// Every wrapped path API in the guest bootstrap must preserve both positional
-// and keyword CPython signatures for ordinary files (producing real effects)
-// while latching StopDatabaseProtected for managed $db/@db paths in every
-// supported position and keyword. stat/lstat must match authorized names
-// case-insensitively through the host, and list errors must propagate instead
-// of returning an empty inventory.
-func TestWorkspaceBootstrapPathWrappersAndLookup(t *testing.T) {
+func openWorkspaceBootstrapGuest(t *testing.T) (*Service, string, func(string) *ToolResponse) {
+	t.Helper()
 	image, err := DiscoverImageDir()
 	if err != nil {
 		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
@@ -34,7 +29,6 @@ func TestWorkspaceBootstrapPathWrappersAndLookup(t *testing.T) {
 	t.Cleanup(func() { testutil.FailErr(t, "close guest", svc.Close(context.Background())) })
 
 	rootDir := t.TempDir()
-	var failValidate atomic.Bool
 	run := func(code string) *ToolResponse {
 		t.Helper()
 		p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
@@ -49,19 +43,23 @@ func TestWorkspaceBootstrapPathWrappersAndLookup(t *testing.T) {
 					Roots:     map[string]string{"App.db": "private"},
 					Broker:    p,
 					Budget:    p,
-					Validate: func(ctx context.Context) error {
-						if failValidate.Load() {
-							return errors.New("revoked")
-						}
-						return ctx.Err()
-					},
-					Refusal: func(err error) string { return string(shell.Kind(err)) },
+					Validate:  func(ctx context.Context) error { return ctx.Err() },
+					Refusal:   func(err error) string { return string(shell.Kind(err)) },
 				}, nil
 			},
 		})
 		testutil.FailErr(t, "execute", err)
 		return resp
 	}
+	return svc, rootDir, run
+}
+
+// Every wrapped path API in the guest bootstrap must preserve both positional
+// and keyword CPython signatures for ordinary files (producing real effects)
+// while latching StopDatabaseProtected for managed $db/@db paths in every
+// supported position and keyword.
+func TestWorkspaceBootstrapPathWrappers(t *testing.T) {
+	_, rootDir, run := openWorkspaceBootstrapGuest(t)
 
 	// 1. Ordinary positional & keyword forms keep working with real effects.
 	ordinary := `
@@ -146,8 +144,14 @@ print("ordinary-ok")
 			}
 		})
 	}
+}
 
-	// 3. Case-insensitive stat/lstat resolves through the host's authorized lookup; unknown raises FileNotFoundError.
+// stat/lstat must match authorized names case-insensitively through the host,
+// and list errors must propagate as OSError instead of returning an empty
+// inventory.
+func TestWorkspaceBootstrapStatAndListErrors(t *testing.T) {
+	svc, rootDir, run := openWorkspaceBootstrapGuest(t)
+
 	statCode := `
 import os, stat
 s1 = os.stat("$db/app.db")
@@ -165,7 +169,6 @@ except FileNotFoundError:
 		t.Fatalf("case-insensitive stat failed: exit=%d stop=%+v stdout=%q stderr=%q", statOut.ExitCode, statOut.Stop, statOut.Stdout, statOut.Stderr)
 	}
 
-	// 4. A workspace list error (e.g. validation revoked mid-run) propagates as OSError instead of returning [].
 	listErrCode := `
 import os
 try:
@@ -174,7 +177,6 @@ try:
 except OSError:
     print("list-error-ok")
 `
-	// Flip validation after session creation using a custom Validate closure that allows initial setup and fails on list.
 	var calls atomic.Int32
 	p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
 	resp, err := svc.ExecuteTool(t.Context(), ToolRequest{

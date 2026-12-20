@@ -146,7 +146,7 @@ func parseWorkspaceFrame(b []byte) (workspaceRequestFrame, error) {
 	required, ok := map[string][]string{
 		"connect": {"root"}, "rollback": {"connection"}, "close": {"connection"},
 		"execute": {"connection", "sql"}, "fetch": {"connection", "cursor", "count"},
-		"close_cursor": {"connection", "cursor"}, "list": {"root"}, "protected": {"root", "operation"},
+		"close_cursor": {"connection", "cursor"}, "list": {"root"}, "stat": {"root"}, "protected": {"root", "operation"},
 	}[q.Action]
 	if !ok {
 		return q, errWorkspace

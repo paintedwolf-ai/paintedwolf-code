@@ -30,12 +30,8 @@ func (r narrowingRegistry) WithInventory(_ context.Context, fn func(workspace.In
 	return fn(r.inv)
 }
 
-// Delivering the same original rejection (created in a writable Agent turn)
-// after narrowing to Ask mode, read-only reach, independent revocation of
-// ordinary save vs SQL write, narrowing command/sqlite3 while Python remains
-// callable, or revoked authority must derive every recovery fact from live
-// recipient capabilities and never offer a revoked route on delivery.
-func TestDatabaseRecoveryNarrowingDropsWritableRoots(t *testing.T) {
+func newDatabaseRecoveryNarrowingFixture(t *testing.T) (context.Context, *toolrejection.ToolReject, []string, *toolcontract.CommandEffects) {
+	t.Helper()
 	ctx := sandbox.WithSessionID(t.Context(), "s1")
 	profileEffects := toolcontract.AllCommandEffects()
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, nil)
@@ -66,7 +62,6 @@ func TestDatabaseRecoveryNarrowingDropsWritableRoots(t *testing.T) {
 	roEntry, err := frame.Lookup("records.db")
 	testutil.FailErr(t, "lookup records", err)
 
-	// Build ONE rejection in a writable Agent turn, with stale facts seeded.
 	var producerTC tools.ToolContext
 	producerTC.Identity.SessionID = "s1"
 	producerTC.Identity.Agent = "writable"
@@ -84,6 +79,16 @@ func TestDatabaseRecoveryNarrowingDropsWritableRoots(t *testing.T) {
 		},
 		DatabaseRecovery: projectpaths.DatabaseRecovery(producerTC, boundary, &roEntry, ""),
 	}
+	return ctx, reject, wantRoots, &profileEffects
+}
+
+// Delivering the same original rejection (created in a writable Agent turn)
+// after narrowing to Ask mode, read-only reach, independent revocation of
+// ordinary save vs SQL write, narrowing command/sqlite3 while Python remains
+// callable, or revoked authority must derive every recovery fact from live
+// recipient capabilities and never offer a revoked route on delivery.
+func TestDatabaseRecoveryNarrowingDropsWritableRoots(t *testing.T) {
+	ctx, reject, wantRoots, profileEffects := newDatabaseRecoveryNarrowingFixture(t)
 
 	fullReach := promptstest.StockToolReach(t, "command", "python").WithProgramTable(
 		toolreach.NewProgramTable(
@@ -190,16 +195,15 @@ func TestDatabaseRecoveryNarrowingDropsWritableRoots(t *testing.T) {
 	}
 
 	// 7. Same rejection delivered after boundary profile narrows to read-only drops both ordinary save and writable roots.
-	profileEffects, _ = toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	*profileEffects, _ = toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	gc = deliver("s1", "writable", string(api.SessionModeAgent), fullReach)
 	gotRoots, _ = gc.ObservationData["database_roots"].([]string)
 	if gc.ObservationData["database_save"] != false || gc.ObservationData["database_writable"] != false || len(gotRoots) != 0 || gc.ObservationData["database_roots_more"] != 0 {
 		t.Fatalf("narrowed boundary profile: save=%v writable=%v roots=%v more=%v", gc.ObservationData["database_save"], gc.ObservationData["database_writable"], gotRoots, gc.ObservationData["database_roots_more"])
 	}
-	profileEffects = toolcontract.AllCommandEffects()
+	*profileEffects = toolcontract.AllCommandEffects()
 
-	// 8. Same rejection delivered after revoking session or tool reach scrubs all recovery facts,
-	// and real BlockPlane delivery offers zero managed routes.
+	// 8. Same rejection delivered after revoking session or tool reach scrubs all recovery facts.
 	for _, tc := range []struct {
 		name    string
 		session string
@@ -215,8 +219,25 @@ func TestDatabaseRecoveryNarrowingDropsWritableRoots(t *testing.T) {
 			}
 		}
 	}
+}
 
-	// Real BlockPlane delivery with revoked reach offers zero managed next-step calls.
+// Real BlockPlane delivery with revoked command/sqlite3 reach must offer zero
+// managed next-step calls even when Python remains callable.
+func TestDatabaseRecoveryRevokedDeliveryOffersNoRoute(t *testing.T) {
+	ctx := sandbox.WithSessionID(t.Context(), "s1")
+	pyReject := &toolrejection.ToolReject{
+		Code: projectpaths.DatabaseOperandProtectedCode,
+		Data: map[string]any{"database_raw_read": true},
+		DatabaseRecovery: func(context.Context, string, string) (toolrejection.DatabaseRecovery, bool) {
+			return toolrejection.DatabaseRecovery{
+				Discovery: workspace.QuotedOperand("db", "w0.db"),
+				Namespace: workspace.QuotedNamespace("db"),
+				Visible:   []string{workspace.QuotedOperand("db", "w0.db")},
+				Python:    true,
+			}, true
+		},
+	}
+
 	testutil.FailErr(t, "anchors", anchorcatalog.InstallBundled())
 	loader, err := oar.NewLoader(filepath.Join(configlayout.FindModuleRoot(), "..", "schemas"))
 	testutil.FailErr(t, "load", err)
@@ -234,7 +255,7 @@ func TestDatabaseRecoveryNarrowingDropsWritableRoots(t *testing.T) {
 		}
 	}))
 	t.Cleanup(func() { oar.ActiveNextStepObservers.Delete(t.Name()) })
-	revokedCtx := toolreach.WithRequest(ctx, pythonOnlyReach)
+	revokedCtx := toolreach.WithRequest(ctx, promptstest.StockToolReach(t, "python"))
 	refused := bp.RejectFromObservation(revokedCtx, oar.AnchorToolRejected, "command", "writable", map[string]any{"command": `cat "$db/w0.db"`}, pyReject)
 	if refused == nil || len(observed) != 1 || len(observed[0].Calls) != 0 {
 		t.Fatalf("revoked delivery offered managed route: err=%v observed=%+v", refused, observed)
