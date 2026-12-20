@@ -10,10 +10,12 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -109,6 +111,27 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 			}
 			return gate.Admit(ctx, w)
 		}
+		revisions := native.ExecutionRevisions{Boundary: b, Memory: mem}
+		previews := map[string]shell.Previews{}
+		var closers []*workspace.Reviews
+		for rootName, entry := range entries {
+			rev, revErr := databaseReviews(tc, entry, broker, revisions, writable[rootName])
+			if revErr != nil {
+				for _, c := range closers {
+					c.Close()
+				}
+				return none, revErr
+			}
+			closers = append(closers, rev)
+			previews[rootName] = rev
+		}
+		origin := relation.Origin{
+			SessionID:  tc.Identity.SessionID,
+			Agent:      tc.Identity.Agent,
+			Turn:       tc.Identity.UserTurn,
+			MessageID:  tc.Identity.MessageID,
+			ToolCallID: tc.Identity.ToolCallID,
+		}
 		return portablepython.Databases{
 			Namespace:   f.Namespace(),
 			Roots:       bindings,
@@ -117,8 +140,15 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 			Budget:      budget,
 			Broker:      broker,
 			Validate:    validate,
+			Origin:      origin,
 			OperationID: execution,
-			AdmitWrite:  admitWrite,
+			Previews:    previews,
+			Close: func() {
+				for _, c := range closers {
+					c.Close()
+				}
+			},
+			AdmitWrite: admitWrite,
 		}, nil
 	}
 }

@@ -54,7 +54,14 @@ func databaseReviews(tc tools.ToolContext, entry workspace.Entry, broker shell.B
 			return preview, bases, lease.Validate(ctx)
 		}
 	}
-	return tc.Host.Databases.Reviews(entry.Key, projectpaths.DatabaseBudget{Memory: revisions.Memory}, propose)
+	reviews, err := tc.Host.Databases.Reviews(entry.Key, projectpaths.DatabaseBudget{Memory: revisions.Memory}, propose)
+	if err != nil {
+		return nil, err
+	}
+	if allow && !tc.Source.ReadOnly && !tc.Source.AskMode && tc.Source.SourceMutations != nil {
+		reviews.WithPublish(revisions.PublishDatabaseChanges(tc, entry, func(string, []string) (func(), bool) { return func() {}, true }))
+	}
+	return reviews, nil
 }
 
 // PersonDatabaseReviews opens a fresh graph view for a stored intent after

@@ -260,13 +260,19 @@ CREATE TABLE changed_values(change_id TEXT NOT NULL, value_id TEXT NOT NULL, rol
 ## rename_requests
 
 ```sql
-CREATE TABLE rename_requests(snapshot_id TEXT NOT NULL, definition_id TEXT NOT NULL, new_name TEXT NOT NULL);
+CREATE TABLE rename_requests(snapshot_id TEXT NOT NULL, definition_id TEXT NOT NULL, new_name TEXT NOT NULL, preview INTEGER NOT NULL DEFAULT 0);
 ```
 
 ## retarget_requests
 
 ```sql
-CREATE TABLE retarget_requests(snapshot_id TEXT NOT NULL, site_id TEXT NOT NULL, expected_callee_id TEXT NOT NULL, replacement_id TEXT NOT NULL);
+CREATE TABLE retarget_requests(snapshot_id TEXT NOT NULL, site_id TEXT NOT NULL, expected_callee_id TEXT NOT NULL, replacement_id TEXT NOT NULL, preview INTEGER NOT NULL DEFAULT 0);
+```
+
+## apply_requests
+
+```sql
+CREATE TABLE apply_requests(plan_id TEXT NOT NULL, digest TEXT NOT NULL);
 ```
 
 ## howl.investigations

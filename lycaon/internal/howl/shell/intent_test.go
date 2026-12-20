@@ -54,23 +54,23 @@ func TestIntentPublication(t *testing.T) {
 		}
 		return r
 	}
-	const rename = "INSERT INTO rename_requests VALUES('pinned','x','better');"
-	const retarget = "INSERT INTO retarget_requests VALUES('pinned','a','b','c'),('pinned','d','e','f');"
+	const rename = "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('pinned','x','better');"
+	const retarget = "INSERT INTO retarget_requests(snapshot_id,site_id,expected_callee_id,replacement_id) VALUES('pinned','a','b','c'),('pinned','d','e','f');"
 	for i, text := range []string{
-		"INSERT INTO rename_requests VALUES('old','x','z')",
-		"INSERT INTO rename_requests VALUES('pinned','x','z'),('pinned','y','z')",
-		"INSERT INTO retarget_requests VALUES('pinned','a','b','c'),('pinned','a','b','f')",
+		"INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('old','x','z')",
+		"INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('pinned','x','z'),('pinned','x','w')",
+		"INSERT INTO retarget_requests(snapshot_id,site_id,expected_callee_id,replacement_id) VALUES('pinned','a','b','c'),('pinned','a','b','f')",
 		"BEGIN;" + rename + "SELECT * FROM missing;",
-		"INSERT INTO rename_requests VALUES('pinned','x',x'6162')",
+		"INSERT INTO rename_requests(snapshot_id,definition_id,new_name) VALUES('pinned','x',x'6162')",
 		"SELECT * FROM rename_requests",
 	} {
 		run(fmt.Sprint(i), text, 1, "")
 	}
 	run("discard", "BEGIN;"+rename+"ROLLBACK;", 0, "")
-	if empty := run("empty", "INSERT INTO rename_requests SELECT 'pinned','x','z' WHERE 0", 0, ""); len(empty.Commits) != 0 {
+	if empty := run("empty", "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT 'pinned','x','z' WHERE 0", 1, ""); len(empty.Commits) != 0 {
 		t.Fatalf("empty committed %+v", empty)
 	}
-	if empty := run("empty tx", "BEGIN; INSERT INTO rename_requests SELECT 'pinned','x','z' WHERE 0; COMMIT;", 0, ""); len(empty.Commits) != 0 {
+	if empty := run("empty tx", "BEGIN; INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT 'pinned','x','z' WHERE 0; COMMIT;", 1, ""); len(empty.Commits) != 0 {
 		t.Fatalf("empty transaction committed %+v", empty)
 	}
 	if q.deliveries != 0 {
@@ -118,7 +118,7 @@ func TestHistoricalRequestSelection(t *testing.T) {
 		testutil.FailErr(t, "close", err)
 	}
 	q := &queue{plans: map[string]relation.Intent{}}
-	r, err := Run(t.Context(), Invocation{Args: []string{mainPath, "INSERT INTO rename_requests SELECT snapshot_id,'x','y' FROM q"}, Broker: h, Budget: h, OperationID: "stale", Previews: q, AdmitWrite: func(context.Context, Write) error { return nil }})
+	r, err := Run(t.Context(), Invocation{Args: []string{mainPath, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT snapshot_id,'x','y' FROM q"}, Broker: h, Budget: h, OperationID: "stale", Previews: q, AdmitWrite: func(context.Context, Write) error { return nil }})
 	if err == nil || len(r.Commits) != 0 || q.deliveries != 0 {
 		t.Fatalf("mixed generations permitted %+v %v", r, err)
 	}

@@ -144,7 +144,7 @@ func readObjects(ctx context.Context, c *sql.Conn, namespace string) ([]Object, 
 			obj.Kind = View
 		case namespace == "howl":
 			obj.Kind = Catalog
-		case obj.Name == "rename_requests" || obj.Name == "retarget_requests":
+		case obj.Name == "rename_requests" || obj.Name == "retarget_requests" || obj.Name == "apply_requests":
 			obj.Kind = Intent
 		case typ == "table":
 			obj.Kind = Graph

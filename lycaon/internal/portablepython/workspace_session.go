@@ -54,6 +54,7 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 	ctx, cancel := context.WithCancel(ctx)
 	latch.RegisterSealer(cancel)
 	d.Writable = maps.Clone(d.Writable)
+	d.Previews = maps.Clone(d.Previews)
 	s := &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, connections: map[string]*workspaceConnection{}, stages: map[string]shell.Staging{}}
 	if !s.valid() {
 		s.cancel()
@@ -137,9 +138,17 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		if len(s.connections) >= maxWorkspaceConnections {
 			return out, nil, errWorkspace
 		}
-		in := shell.Invocation{Args: []string{q.Root}, Broker: guestBroker{Broker: s.access.Broker, access: s.access}, Budget: s.access.Budget}
+		rootName := s.access.name(q.Root)
+		in := shell.Invocation{
+			Origin:      s.access.Origin,
+			Args:        []string{q.Root},
+			Broker:      guestBroker{Broker: s.access.Broker, access: s.access},
+			Budget:      s.access.Budget,
+			OperationID: s.access.OperationID,
+			Previews:    s.access.Previews[rootName],
+		}
 		open := shell.OpenReader
-		if s.access.Writable[s.access.name(q.Root)] {
+		if s.access.Writable[rootName] {
 			b, err := s.staged(q.Root)
 			if err != nil {
 				return out, nil, err

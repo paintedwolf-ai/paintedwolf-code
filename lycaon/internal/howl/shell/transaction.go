@@ -11,20 +11,22 @@ import (
 )
 
 type transaction struct {
-	affected int64
-	dirty    bool
-	deps     proof
-	dropped  map[string]bool
-	marks    []mark
-	outer    bool
+	affected    int64
+	dirty       bool
+	stagedWrite bool
+	deps        proof
+	dropped     map[string]bool
+	marks       []mark
+	outer       bool
 }
 type mark struct {
-	affected int64
-	output   int
-	name     string
-	dirty    bool
-	deps     proof
-	dropped  map[string]bool
+	affected    int64
+	output      int
+	name        string
+	dirty       bool
+	stagedWrite bool
+	deps        proof
+	dropped     map[string]bool
 }
 
 func (s *session) beginWrite(ctx context.Context, p *admit.Plan, deps proof) (bool, error) {
@@ -192,12 +194,13 @@ func (s *session) control(ctx context.Context, p *admit.Plan) error {
 		}
 		saved := proof{}
 		saved.merge(tx.deps)
-		tx.marks = append(tx.marks, mark{affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, dropped: maps.Clone(tx.dropped), output: len(s.pending)})
+		tx.marks = append(tx.marks, mark{affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, stagedWrite: tx.stagedWrite, deps: saved, dropped: maps.Clone(tx.dropped), output: len(s.pending)})
 	case "SAVEPOINT ROLLBACK":
 		m := tx.marks[index]
 		tx.affected = m.affected
 		s.discard(m.output)
 		tx.dirty = m.dirty
+		tx.stagedWrite = m.stagedWrite
 		tx.deps = proof{}
 		tx.deps.merge(m.deps)
 		tx.dropped = maps.Clone(m.dropped)

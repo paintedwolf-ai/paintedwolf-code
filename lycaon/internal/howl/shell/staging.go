@@ -190,9 +190,6 @@ func (s *workspaceStore) recordDroppedTables(ctx context.Context) error {
 func (s *workspaceStore) isStaged() bool { return s.leases["main"].Staged != nil }
 
 func (s *session) beginStaged(ctx context.Context, p *admit.Plan, deps proof) (bool, error) {
-	if p.Intent != "" {
-		return false, fail(Unsupported, "edit requests are not staged")
-	}
 	all := proof{}
 	all.merge(s.store.tx.deps)
 	all.merge(deps)
@@ -210,6 +207,9 @@ func (s *session) beginStaged(ctx context.Context, p *admit.Plan, deps proof) (b
 	}
 	if err := s.store.pin(ctx); err != nil {
 		return false, err
+	}
+	if p.Intent == "" {
+		s.store.tx.stagedWrite = true
 	}
 	s.store.tx.mark(deps)
 	return auto, nil
@@ -262,7 +262,9 @@ func (s *session) finishStaged(ctx context.Context, sql string) error {
 		}
 		_, err := s.store.c.ExecContext(context.WithoutCancel(ctx), sql)
 		if err == nil {
-			s.store.stagedWritten = true
+			if s.store.tx.stagedWrite {
+				s.store.stagedWritten = true
+			}
 			for name := range s.store.tx.dropped {
 				if s.store.stagedDropped == nil {
 					s.store.stagedDropped = map[string]bool{}
@@ -279,7 +281,7 @@ func (s *session) finishStaged(ctx context.Context, sql string) error {
 	s.store.stagedCommitted = true
 	flushErr := s.store.flushStagedCommit(context.WithoutCancel(ctx))
 	s.store.releaseWriter()
-	return errors.Join(flushErr, s.flush(ctx))
+	return errors.Join(flushErr, s.flush(ctx), s.store.deliverIntents(ctx))
 }
 
 var errNotStaged = errors.New("staged lease required")

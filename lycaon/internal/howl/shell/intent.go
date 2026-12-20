@@ -6,103 +6,256 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
+func validIntentText(v any) (string, bool) {
+	x, ok := v.(string)
+	return x, ok && x != "" && len(x) <= 512 && utf8.ValidString(x) && strings.IndexByte(x, 0) < 0
+}
+
+func validPreviewFlag(v any) (bool, bool) {
+	n, ok := v.(int64)
+	return n == 1, ok && (n == 0 || n == 1)
+}
+
+func (s *session) lookupSourceDigests(ctx context.Context, table string, ids []string) map[string]string {
+	if len(ids) == 0 {
+		return nil
+	}
+	var query string
+	switch table {
+	case "rename_requests":
+		query = "SELECT f.path, f.digest FROM main.definitions d JOIN main.files f ON f.path = d.path WHERE d.id = ?"
+	case "retarget_requests":
+		query = "SELECT f.path, f.digest FROM main.calls c JOIN main.files f ON f.path = c.path WHERE c.site_id = ?"
+	default:
+		return nil
+	}
+	digests := map[string]string{}
+	for _, id := range ids {
+		var p, d string
+		if err := s.store.c.QueryRowContext(ctx, query, id).Scan(&p, &d); err == nil && p != "" && d != "" {
+			digests[p] = d
+		}
+	}
+	if len(digests) == 0 {
+		return nil
+	}
+	return digests
+}
+
 // Requests are a statement-local collection point. Only the typed outbox is
 // durable. A savepoint rolls both objects back through SQLite itself.
 func (s *session) stageIntent(ctx context.Context, table string, deps proof) error {
 	if s.store.in.Previews == nil {
-		return errors.New("preview service unavailable")
+		return fail(Admission, "preview service unavailable")
 	}
-	intent := relation.Intent{Origin: s.store.in.Origin, RootID: s.store.leases["main"].RootID, OperationID: s.store.in.OperationID, Ordinal: len(s.result.Commits) + 1, Statement: s.statements}
+	base := relation.Intent{
+		Origin:           s.store.in.Origin,
+		RootID:           s.store.leases["main"].RootID,
+		OperationID:      s.store.in.OperationID,
+		Ordinal:          len(s.result.Commits) + 1,
+		Statement:        s.statements,
+		SourceGeneration: s.store.generations["main"],
+	}
+	if table == "apply_requests" {
+		return s.stageApplyIntent(ctx, base, deps)
+	}
 	for _, src := range deps {
-		if src.Root != intent.RootID || src.Reason != "" {
-			return errors.New("request requires a complete single-root selection")
+		if src.Root != base.RootID || src.Reason != "" {
+			return fail(Admission, "request requires a complete single-root selection")
 		}
 		if src.Relation == "snapshot" {
-			if intent.SnapshotID != "" && intent.SnapshotID != src.Snapshot {
-				return errors.New("mixed request generations")
+			if base.SnapshotID != "" && base.SnapshotID != src.Snapshot {
+				return fail(Admission, "mixed request generations")
 			}
-			intent.SnapshotID = src.Snapshot
+			base.SnapshotID = src.Snapshot
 		}
 	}
-	if intent.SnapshotID == "" {
-		return errors.New("missing authorized snapshot")
+	if base.SnapshotID == "" {
+		return fail(Admission, "missing authorized snapshot")
 	}
 	for _, src := range deps {
-		if src.Snapshot != "" && src.Snapshot != intent.SnapshotID {
-			return errors.New("historical request dependency")
+		if src.Snapshot != "" && src.Snapshot != base.SnapshotID {
+			return fail(Admission, "historical request dependency")
 		}
 	}
-	// #nosec G202 -- quote escapes table names and any values use placeholders.
-	rows, err := s.store.c.QueryContext(ctx, "SELECT * FROM main."+quote(table)+" ORDER BY rowid")
+	intents, err := s.collectEditIntents(ctx, table, base)
+	if err != nil {
+		return err
+	}
+	return s.enqueueOutbox(ctx, table, intents, deps)
+}
+
+func (s *session) stageApplyIntent(ctx context.Context, base relation.Intent, deps proof) error {
+	rows, err := s.store.c.QueryContext(ctx, "SELECT plan_id, digest FROM main.apply_requests ORDER BY rowid")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rows.Close() }()
-	sites := map[string]bool{}
+	seen := map[string]bool{}
+	var intents []relation.Intent
 	for rows.Next() {
-		var values [4]any
-		n := len(s.store.policy.Objects[table].Columns)
-		if n != 3 && n != 4 {
-			return errors.New("unexpected request schema")
-		}
-		var args []any
-		for i := 0; i < n; i++ {
-			args = append(args, &values[i])
-		}
-		if err := rows.Scan(args...); err != nil {
+		var rawPlan, rawDigest any
+		if err := rows.Scan(&rawPlan, &rawDigest); err != nil {
 			return err
 		}
-		var text [4]string
-		for i, v := range values[:n] {
-			x, ok := v.(string)
-			if !ok || x == "" || len(x) > 512 || !utf8.ValidString(x) || strings.IndexByte(x, 0) >= 0 {
-				return errors.New("invalid request field")
-			}
-			text[i] = x
+		planID, ok1 := validIntentText(rawPlan)
+		digest, ok2 := validIntentText(rawDigest)
+		if !ok1 || !ok2 {
+			return fail(Admission, "invalid apply request field")
 		}
-		if text[0] != intent.SnapshotID {
-			return errors.New("stale request snapshot")
+		if seen[planID] {
+			return fail(Admission, "duplicate apply request")
 		}
-		switch table {
-		case "rename_requests":
-			if intent.Rename != nil {
-				return errors.New("ambiguous rename")
-			}
-			intent.Rename = &relation.Rename{DefinitionID: text[1], NewName: text[2]}
-		case "retarget_requests":
-			if sites[text[1]] || len(sites) >= 256 {
-				return errors.New("duplicate or excessive retarget selection")
-			}
-			sites[text[1]] = true
-			intent.Retarget = append(intent.Retarget, relation.Retarget{SiteID: text[1], ExpectedCalleeID: text[2], ReplacementID: text[3]})
-		default:
-			return errors.New("unknown request")
-		}
+		seen[planID] = true
+		item := base
+		item.Row = len(intents) + 1
+		item.Apply = &relation.Apply{PlanID: planID, Digest: digest}
+		intents = append(intents, item)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
-	if intent.Rename == nil && len(intent.Retarget) == 0 {
-		fmt.Fprintln(s.store.in.Stderr, "empty edit selection, no preview queued")
-		return nil
+	if len(intents) == 0 {
+		return fail(Admission, "no_target_matched")
 	}
+	return s.enqueueOutbox(ctx, "apply_requests", intents, deps)
+}
+
+func (s *session) collectEditIntents(ctx context.Context, table string, base relation.Intent) ([]relation.Intent, error) {
+	// #nosec G202 -- quote escapes table names and any values use placeholders.
+	rows, err := s.store.c.QueryContext(ctx, "SELECT * FROM main."+quote(table)+" ORDER BY rowid")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	n := len(s.store.policy.Objects[table].Columns)
+	if n != 4 && n != 5 {
+		return nil, fail(Admission, "unexpected request schema")
+	}
+	switch table {
+	case "rename_requests":
+		return s.collectRenameIntents(ctx, rows, base, n)
+	case "retarget_requests":
+		return s.collectRetargetIntents(ctx, rows, base, n)
+	default:
+		return nil, fail(Admission, "unknown request")
+	}
+}
+
+func (s *session) collectRenameIntents(ctx context.Context, rows *sql.Rows, base relation.Intent, n int) ([]relation.Intent, error) {
+	seen := map[string]bool{}
+	var intents []relation.Intent
+	for rows.Next() {
+		var values [5]any
+		args := make([]any, n)
+		for i := 0; i < n; i++ {
+			args[i] = &values[i]
+		}
+		if err := rows.Scan(args...); err != nil {
+			return nil, err
+		}
+		snap, ok0 := validIntentText(values[0])
+		defID, ok1 := validIntentText(values[1])
+		newName, ok2 := validIntentText(values[2])
+		preview, ok3 := validPreviewFlag(values[3])
+		if !ok0 || !ok1 || !ok2 || !ok3 {
+			return nil, fail(Admission, "invalid request field")
+		}
+		if snap != base.SnapshotID {
+			return nil, fail(Admission, "stale request snapshot")
+		}
+		if seen[defID] || len(seen) >= 256 {
+			return nil, fail(Admission, "duplicate or excessive rename selection")
+		}
+		seen[defID] = true
+		item := base
+		item.Row = len(intents) + 1
+		item.PreviewOnly = preview
+		item.Rename = &relation.Rename{DefinitionID: defID, NewName: newName}
+		intents = append(intents, item)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	if len(intents) == 0 {
+		return nil, fail(Admission, "no_target_matched")
+	}
+	for i := range intents {
+		intents[i].SourceDigests = s.lookupSourceDigests(ctx, "rename_requests", []string{intents[i].Rename.DefinitionID})
+	}
+	return intents, nil
+}
+
+func (s *session) collectRetargetIntents(ctx context.Context, rows *sql.Rows, base relation.Intent, n int) ([]relation.Intent, error) {
+	sites := map[string]bool{}
+	var siteIDs []string
+	var retargets []relation.Retarget
+	var previewFlag bool
+	hasPreview := false
+	for rows.Next() {
+		var values [5]any
+		args := make([]any, n)
+		for i := 0; i < n; i++ {
+			args[i] = &values[i]
+		}
+		if err := rows.Scan(args...); err != nil {
+			return nil, err
+		}
+		snap, ok0 := validIntentText(values[0])
+		siteID, ok1 := validIntentText(values[1])
+		calleeID, ok2 := validIntentText(values[2])
+		replaceID, ok3 := validIntentText(values[3])
+		preview, ok4 := validPreviewFlag(values[4])
+		if !ok0 || !ok1 || !ok2 || !ok3 || !ok4 {
+			return nil, fail(Admission, "invalid request field")
+		}
+		if snap != base.SnapshotID {
+			return nil, fail(Admission, "stale request snapshot")
+		}
+		if hasPreview && previewFlag != preview {
+			return nil, fail(Admission, "mixed preview flags")
+		}
+		previewFlag, hasPreview = preview, true
+		if sites[siteID] || len(sites) >= 256 {
+			return nil, fail(Admission, "duplicate or excessive retarget selection")
+		}
+		sites[siteID] = true
+		siteIDs = append(siteIDs, siteID)
+		retargets = append(retargets, relation.Retarget{SiteID: siteID, ExpectedCalleeID: calleeID, ReplacementID: replaceID})
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	if len(retargets) == 0 {
+		return nil, fail(Admission, "no_target_matched")
+	}
+	item := base
+	item.Row = 1
+	item.PreviewOnly = previewFlag
+	item.Retarget = retargets
+	item.SourceDigests = s.lookupSourceDigests(ctx, "retarget_requests", siteIDs)
+	return []relation.Intent{item}, nil
+}
+
+func (s *session) enqueueOutbox(ctx context.Context, table string, intents []relation.Intent, deps proof) error {
 	// #nosec G202 -- quote escapes table names and any values use placeholders.
 	if _, err := s.store.c.ExecContext(ctx, "DELETE FROM main."+quote(table)); err != nil {
 		return err
 	}
-	id, payload, err := intent.Outbox()
-	if err != nil {
-		return err
-	}
-	if _, err = s.store.c.ExecContext(ctx, "INSERT INTO main.howl_outbox VALUES(?,?)", id, string(payload)); err != nil {
-		return err
+	for _, intent := range intents {
+		id, payload, err := intent.Outbox()
+		if err != nil {
+			return err
+		}
+		if _, err = s.store.c.ExecContext(ctx, "INSERT INTO main.howl_outbox VALUES(?,?)", id, string(payload)); err != nil {
+			return err
+		}
 	}
 	s.store.tx.mark(deps)
 	return nil
@@ -114,35 +267,41 @@ func (s *workspaceStore) deliverIntents(ctx context.Context) error {
 	if s.policy.ReadOnly || s.in.Previews == nil {
 		return nil
 	}
+	var outcomes []error
 	for {
 		var id, payload string
 		err := s.c.QueryRowContext(ctx, "SELECT id,payload FROM main.howl_outbox WHERE id NOT LIKE 'overlay:%' ORDER BY rowid LIMIT 1").Scan(&id, &payload)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil
+			return errors.Join(outcomes...)
 		}
 		if err != nil {
-			return err
+			return errors.Join(append(outcomes, err)...)
 		}
 		var intent relation.Intent
 		if err := json.Unmarshal([]byte(payload), &intent); err != nil || intent.RootID != s.leases["main"].RootID {
-			return errors.New("invalid pending preview")
+			return errors.Join(append(outcomes, errors.New("invalid pending preview"))...)
 		}
 		expected, canonical, err := intent.Outbox()
 		if err != nil {
-			return err
+			return errors.Join(append(outcomes, err)...)
 		}
 		if expected != id || !bytes.Equal(canonical, []byte(payload)) {
-			return errors.New("invalid pending preview identity")
+			return errors.Join(append(outcomes, errors.New("invalid pending preview identity"))...)
 		}
 		intent.PlanID = id
 		if err := s.leases["main"].Validate(ctx); err != nil {
-			return err
+			return errors.Join(append(outcomes, err)...)
 		}
-		if err := s.in.Previews.Enqueue(ctx, intent); err != nil {
-			return err
+		enqueueErr := s.in.Previews.Enqueue(ctx, intent)
+		var outcome *IntentOutcomeError
+		if enqueueErr != nil && !errors.As(enqueueErr, &outcome) {
+			return errors.Join(append(outcomes, enqueueErr)...)
+		}
+		if enqueueErr != nil {
+			outcomes = append(outcomes, enqueueErr)
 		}
 		if err := s.acquireWriter(ctx); err != nil {
-			return err
+			return errors.Join(append(outcomes, err)...)
 		}
 		err = s.in.Broker.Guard(ctx, []string{intent.RootID}, func() error {
 			_, err := s.c.ExecContext(ctx, "DELETE FROM main.howl_outbox WHERE id=?", id)
@@ -150,7 +309,7 @@ func (s *workspaceStore) deliverIntents(ctx context.Context) error {
 		})
 		s.releaseWriter()
 		if err != nil {
-			return err
+			return errors.Join(append(outcomes, err)...)
 		}
 	}
 }

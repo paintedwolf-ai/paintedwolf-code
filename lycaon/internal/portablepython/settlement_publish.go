@@ -707,6 +707,9 @@ func (s *workspaceSession) closeAllStages() {
 		}
 		delete(s.stages, operand)
 	}
+	if s.access.Close != nil {
+		s.access.Close()
+	}
 }
 
 // fileOnlySettlement wraps OverlayAdapter when a Portable Python invocation has

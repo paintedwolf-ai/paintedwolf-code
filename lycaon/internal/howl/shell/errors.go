@@ -59,6 +59,24 @@ func classify(kind ErrorKind, err error) error {
 	}
 	return &failure{kind, err}
 }
+
+// IntentOutcomeError reports a durably recorded non-applied edit plan outcome
+// (refused, failed, or partial) so commit/statement callers fail like an
+// ordinary refused write while outbox delivery clears the delivered row.
+type IntentOutcomeError struct {
+	PlanID, State, Reason string
+	Err                   error
+}
+
+func (e *IntentOutcomeError) Error() string {
+	if e.Reason != "" {
+		return fmt.Sprintf("edit request %s: %s", e.State, e.Reason)
+	}
+	return fmt.Sprintf("edit request %s", e.State)
+}
+
+func (e *IntentOutcomeError) Unwrap() error { return e.Err }
+
 func fail(kind ErrorKind, msg string) error { return classify(kind, errors.New(msg)) }
 func Kind(err error) ErrorKind {
 	if err == nil {
@@ -76,6 +94,13 @@ func Kind(err error) ErrorKind {
 	var duplicate *AlreadyCommittedError
 	if errors.As(err, &duplicate) {
 		return AlreadyPublished
+	}
+	var outcome *IntentOutcomeError
+	if errors.As(err, &outcome) {
+		if outcome.State == "partial" {
+			return Uncertain
+		}
+		return Admission
 	}
 	var wrapped *failure
 	if errors.As(err, &wrapped) {

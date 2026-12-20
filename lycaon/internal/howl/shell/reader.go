@@ -52,7 +52,6 @@ func openReader(ctx context.Context, in Invocation, readonly bool) (*Reader, err
 		return nil, fail(Admission, "single database required")
 	}
 	in.Stdout, in.Stderr = io.Discard, io.Discard
-	in.Previews = nil
 	in.AdmitWrite = nil
 	s, err := openWorkspace(ctx, in, in.Args[0], readonly)
 	if err != nil {

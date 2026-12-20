@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -30,8 +32,17 @@ type Reviews struct {
 	f       *Frame
 	entry   Entry
 	propose Propose
+	publish Publish
 	budget  relation.Budget
 	release []func()
+}
+
+// WithPublish configures commit-time application for preview=0 and apply_requests.
+func (r *Reviews) WithPublish(p Publish) *Reviews {
+	if r != nil && r.propose != nil {
+		r.publish = p
+	}
+	return r
 }
 
 var _ shell.Previews = (*Reviews)(nil)
@@ -119,7 +130,17 @@ func (r *Reviews) proposal(ctx context.Context, in relation.Intent) (Review, err
 	}
 	result := Review{Intent: in, State: "refused", Reason: p.Reason}
 	if p.Reason != "" {
+		if p.Reason == "stale_snapshot" && len(in.SourceDigests) > 0 {
+			result.Reason = "stale_source:" + strings.Join(slices.Sorted(maps.Keys(in.SourceDigests)), ",")
+		}
 		return result, nil
+	}
+	if len(in.SourceDigests) > 0 {
+		for _, h := range p.Hunks {
+			if want, ok := in.SourceDigests[h.Path]; ok && want != "" && want != h.Digest {
+				return Review{Intent: in, State: "refused", Reason: "stale_source:" + h.Path}, nil
+			}
+		}
 	}
 	if p.Digest == "" || len(p.Hunks) == 0 || len(p.Hunks) > 4096 {
 		return Review{}, ErrUnavailable
@@ -188,16 +209,54 @@ func (r *Reviews) get(ctx context.Context, id string) (Review, error) {
 	return review, err
 }
 
+func (r *Reviews) applyCommitted(ctx context.Context, planID, digest string) error {
+	applied, err := r.Decide(ctx, planID, digest, true, r.publish)
+	if err == nil && applied.State == "applied" {
+		return nil
+	}
+	state := applied.State
+	if state == "" {
+		state = "failed"
+	}
+	reason := applied.Reason
+	if reason == "" && err != nil {
+		reason = err.Error()
+	}
+	return &shell.IntentOutcomeError{PlanID: planID, State: state, Reason: reason, Err: err}
+}
+
 func (r *Reviews) Enqueue(ctx context.Context, in relation.Intent) error {
 	defer r.Close()
 	if err := r.reserve(ctx, maxProposalBytes); err != nil {
 		return err
 	}
-	if in.RootID != r.entry.Key || !in.ValidID() || r.propose == nil {
+	if in.RootID != r.entry.Key || !in.ValidID() {
+		return ErrUnavailable
+	}
+	if in.Apply != nil {
+		if r.publish == nil || in.Apply.PlanID == "" || in.Apply.Digest == "" {
+			return &shell.IntentOutcomeError{PlanID: in.Apply.PlanID, State: "refused", Reason: "apply_unavailable", Err: ErrUnavailable}
+		}
+		return r.applyCommitted(ctx, in.Apply.PlanID, in.Apply.Digest)
+	}
+	if r.propose == nil {
 		return ErrUnavailable
 	}
 	if prior, err := r.get(ctx, in.PlanID); err == nil && prior.State != "pending" {
-		return nil
+		switch prior.State {
+		case "applied":
+			return nil
+		case "ready":
+			if !in.PreviewOnly && r.publish != nil {
+				return r.applyCommitted(ctx, in.PlanID, prior.Digest)
+			}
+			return nil
+		default:
+			if r.publish != nil {
+				return &shell.IntentOutcomeError{PlanID: in.PlanID, State: prior.State, Reason: prior.Reason}
+			}
+			return nil
+		}
 	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -223,7 +282,19 @@ func (r *Reviews) Enqueue(ctx context.Context, in relation.Intent) error {
 		}
 		review = Review{Intent: in, State: "failed", Reason: "cannot_validate_source"}
 	}
-	return r.save(ctx, review, "pending")
+	if err := r.save(ctx, review, "pending"); err != nil {
+		return err
+	}
+	if review.State == "refused" || review.State == "failed" {
+		if r.publish != nil {
+			return &shell.IntentOutcomeError{PlanID: in.PlanID, State: review.State, Reason: review.Reason}
+		}
+		return nil
+	}
+	if !in.PreviewOnly && r.publish != nil && review.State == "ready" {
+		return r.applyCommitted(ctx, in.PlanID, review.Digest)
+	}
+	return nil
 }
 
 func (r *Reviews) save(ctx context.Context, item Review, from string) error {
