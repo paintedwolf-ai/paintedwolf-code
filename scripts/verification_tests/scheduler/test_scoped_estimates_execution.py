@@ -84,6 +84,10 @@ class ScopedEstimateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             queue = execution.Queue(Path(root) / "queue", Path(root) / "history")
             stage, = plan.expand(["test:digest"], ["./a", "./b", "-p=1"])
+            reordered = {**stage, "packages": ["./b", "./a", "./a"]}
+            command = list_arguments(reordered)
+            self.assertEqual(discovery_name(list_arguments(stage)), discovery_name(command))
+            self.assertEqual(command[-3:], reordered["packages"])
             tagged = {**stage, "options": ["--tags", "stress", "--race"]}
             self.assertNotEqual(discovery_name(list_arguments(stage)), discovery_name(list_arguments(tagged)))
             timings = {name: {"elapsed": 7, "exit_code": 0} for name in ["a", "b"]}
