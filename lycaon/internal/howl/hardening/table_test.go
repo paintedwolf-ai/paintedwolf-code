@@ -1,11 +1,8 @@
 package hardening
 
-import (
-	"context"
-	"testing"
-)
+import "testing"
 
-func TestHardeningPolicyAndRegistration(t *testing.T) {
+func TestHardeningPolicyAndRouteCatalog(t *testing.T) {
 	spec := Policy()
 	if len(spec.Limits) != 15 || len(Limits()) != 15 {
 		t.Fatalf("got %d limits, want 15", len(spec.Limits))
@@ -19,22 +16,15 @@ func TestHardeningPolicyAndRegistration(t *testing.T) {
 	if FunctionAllowed("sqlite_rename_table", false) || !FunctionAllowed("sqlite_rename_table", true) {
 		t.Fatal("unexpected DDL-only function decision")
 	}
-	if !ValidRouteID(RouteSQLite3) || ValidRouteID(RouteID("bogus")) {
-		t.Fatal("unexpected route ID validation")
+	active := 0
+	for _, r := range spec.Routes {
+		if r.Active {
+			active++
+		} else if r.Dependency == "" {
+			t.Fatalf("deferred route %q missing dependency", r.ID)
+		}
 	}
-	// Exercise RegisterRoute and registeredRoutes in a clean snapshot.
-	RegisterRoute(Route{
-		ID: RouteWait,
-		Open: func(context.Context) (*LiveConnection, error) {
-			return nil, nil
-		},
-	})
-	t.Cleanup(func() {
-		registryMu.Lock()
-		delete(registryRoutes, RouteWait)
-		registryMu.Unlock()
-	})
-	if len(Policy().Routes) == 0 {
-		t.Fatal("registered route not reflected in Policy().Routes")
+	if len(spec.Routes) != 5 || active != 2 {
+		t.Fatalf("got %d routes (%d active), want 5 (2 active)", len(spec.Routes), active)
 	}
 }
