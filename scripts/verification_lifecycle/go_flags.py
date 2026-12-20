@@ -8,6 +8,7 @@ import shlex
 class GoFlags:
     fixed_width: bool
     without_p: tuple
+    race: bool
 
 
 def _options(tokens):
@@ -29,7 +30,13 @@ def _options(tokens):
 def go_flags(environment, flags=()):
     """Inspect inherited and stage options, retaining the inherited tokens except package concurrency."""
     inherited = list(_options(shlex.split(environment.get("GOFLAGS", ""))))
-    names = {name for name, _ in inherited}
-    names.update(name for name, _ in _options(flags))
-    fixed = names.intersection({"-race", "-cpu", "-test.cpu", "-p", "-parallel", "-test.parallel"})
-    return GoFlags(bool(fixed), tuple(token for name, group in inherited if name != "-p" for token in group))
+    options = [*inherited, *_options(flags)]
+    fixed = any(name in {"-race", "-cpu", "-test.cpu", "-p", "-parallel", "-test.parallel"}
+                for name, _ in options)
+    # Go applies GOFLAGS first, then command-line options. A bare boolean
+    # enables the flag without consuming the following argument.
+    race = False
+    for name, group in options:
+        if name == "-race":
+            race = group[0].partition("=")[2] not in {"0", "f", "F", "false", "False", "FALSE"}
+    return GoFlags(fixed, tuple(token for name, group in inherited if name != "-p" for token in group), race)
