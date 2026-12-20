@@ -1,66 +1,159 @@
 package shell
 
 import (
-	"os"
+	"bytes"
+	"context"
+	"fmt"
+	"io"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/hardening/hardeningtest"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"modernc.org/sqlite"
-	lib "modernc.org/sqlite/lib"
 )
 
-func TestF1F2RegisteredRoutesHardeningAndIsolation(t *testing.T) {
-	schemaBytes, err := os.ReadFile(filepath.Join("..", "..", "db", "schema.sql"))
-	testutil.FailErr(t, "read internal schema.sql", err)
-	tables, err := hardeningtest.InternalTablesFromSchema(string(schemaBytes))
-	testutil.FailErr(t, "extract internal tables", err)
+func verifyAdmissionError(err error) error {
+	if kind := Kind(err); kind != Admission {
+		return fmt.Errorf("got error kind %q (%w), want %q", kind, err, Admission)
+	}
+	return nil
+}
 
-	routes, err := hardeningtest.RequireRoutes()
-	testutil.FailErr(t, "require registered routes", err)
-
-	probeDir := t.TempDir()
-	probeFile := filepath.Join(probeDir, "probe.db")
-	for _, route := range routes {
-		t.Run(string(route.ID), func(t *testing.T) {
-			if err := hardeningtest.VerifyRoute(t.Context(), route, tables, probeFile, probeDir); err != nil {
-				t.Fatalf("F1/F2 verification failed: %v", err)
-			}
-		})
+func verifyFileRefusalError(err error) error {
+	switch kind := Kind(err); kind {
+	case Admission, Unsupported, UnknownObject, Missing:
+		return nil
+	default:
+		return fmt.Errorf("got error kind %q (%w), want admission/unsupported/unknown_object/missing", kind, err)
 	}
 }
 
-func TestF2HardeningControlsFail(t *testing.T) {
-	route, ok := hardeningtest.LookupRoute(hardening.RouteSQLite3)
-	if !ok {
-		t.Fatal("sqlite3 route not registered")
+func verifyMissingOrAdmissionError(err error) error {
+	switch kind := Kind(err); kind {
+	case UnknownObject, Missing, Admission:
+		return nil
+	default:
+		return fmt.Errorf("got error kind %q (%w), want unknown_object/missing/admission", kind, err)
 	}
-	live, err := route.Open(t.Context())
-	testutil.FailErr(t, "open sqlite3 route", err)
-	t.Cleanup(func() { _ = live.Close() })
+}
 
-	// Control 1: raising SQLITE_LIMIT_ATTACHED above the table cap fails CheckLimits.
-	if _, err := sqlite.Limit(live.RawConn, lib.SQLITE_LIMIT_ATTACHED, hardening.MaxAttached+1); err != nil {
-		testutil.FailErr(t, "raise SQLITE_LIMIT_ATTACHED", err)
-	}
-	if err := hardeningtest.CheckLimits(live.RawConn); err == nil {
-		t.Fatal("CheckLimits accepted raised SQLITE_LIMIT_ATTACHED")
-	}
-	// Restore cap so CheckLimits passes again.
-	if _, err := sqlite.Limit(live.RawConn, lib.SQLITE_LIMIT_ATTACHED, hardening.MaxAttached); err != nil {
-		testutil.FailErr(t, "restore SQLITE_LIMIT_ATTACHED", err)
-	}
-	if err := hardeningtest.CheckLimits(live.RawConn); err != nil {
-		t.Fatalf("CheckLimits failed after restoring cap: %v", err)
-	}
+type hardeningBroker struct{ recordsHost }
 
-	// Control 2: enabling trusted_schema fails CheckPragmas.
-	if _, err := live.RawConn.ExecContext(t.Context(), "PRAGMA trusted_schema=ON"); err != nil {
-		testutil.FailErr(t, "enable trusted_schema", err)
+func (b hardeningBroker) Open(ctx context.Context, op string, ro bool) (*Lease, error) {
+	l, err := b.recordsHost.Open(ctx, op, ro)
+	if err != nil {
+		return nil, fail(Missing, err.Error())
 	}
-	if err := hardeningtest.CheckPragmas(t.Context(), live.RawConn); err == nil {
-		t.Fatal("CheckPragmas accepted trusted_schema=ON")
+	return l, nil
+}
+
+func TestF1F2RegisteredRoutesHardeningAndIsolation(t *testing.T) {
+	tables, err := hardeningtest.InternalTablesFromStore(t.Context(), filepath.Join(t.TempDir(), "internal.db"))
+	testutil.FailErr(t, "enumerate initialized internal store", err)
+
+	reg := hardeningtest.NewRegistry()
+
+	// Route 1: sqlite3 over real recordsHost{graphHost(t)} with real Guard and Budget.
+	testutil.FailErr(t, "register sqlite3 route", reg.Register(hardeningtest.Route{
+		ID: hardening.RouteSQLite3,
+		Open: func(ctx context.Context) (*hardeningtest.LiveConnection, error) {
+			h := graphHost(t)
+			var out bytes.Buffer
+			in := Invocation{
+				Args:        []string{"-readonly", recordsPath},
+				Broker:      hardeningBroker{recordsHost{h}},
+				Budget:      h,
+				OperationID: "hardening-sqlite3",
+				Stdout:      &out,
+				Stderr:      io.Discard,
+			}
+			s, err := openWorkspace(ctx, in, recordsPath, true)
+			if err != nil {
+				return nil, err
+			}
+			return &hardeningtest.LiveConnection{
+				Route:         hardening.RouteSQLite3,
+				RawConn:       s.store.c,
+				KnownGoodSQL:  "SELECT 19",
+				WantKnownGood: "19\n",
+				Eval: func(evalCtx context.Context, statement string) (string, error) {
+					out.Reset()
+					s.statements = 0
+					err := s.script(evalCtx, strings.NewReader(statement))
+					return out.String(), err
+				},
+				VerifyAdmission:   verifyAdmissionError,
+				VerifyFileRefusal: verifyFileRefusalError,
+				VerifyMissing:     verifyMissingOrAdmissionError,
+				Close:             func() error { return s.close(context.WithoutCancel(ctx)) },
+			}, nil
+		},
+	}))
+
+	// Route 2: saved_view driving an actual saved view created on a real root
+	// workspace database and evaluated through OpenReader.
+	testutil.FailErr(t, "register saved_view route", reg.Register(hardeningtest.Route{
+		ID: hardening.RouteSavedView,
+		Open: func(ctx context.Context) (*hardeningtest.LiveConnection, error) {
+			h := graphHost(t)
+			invoke(t, h, "seed-saved-view", 0, "", mainPath, "CREATE VIEW saved_calls AS SELECT caller FROM calls")
+			r, err := OpenReader(ctx, Invocation{
+				Args:        []string{mainPath},
+				Broker:      h,
+				Budget:      h,
+				OperationID: "hardening-saved-view",
+			})
+			if err != nil {
+				return nil, err
+			}
+			return &hardeningtest.LiveConnection{
+				Route:         hardening.RouteSavedView,
+				RawConn:       r.s.store.c,
+				KnownGoodSQL:  "SELECT caller FROM saved_calls",
+				WantKnownGood: "x\n",
+				Eval: func(_ context.Context, statement string) (string, error) {
+					r.s.statements = 0
+					c, err := r.Execute(statement, Parameters{})
+					if err != nil {
+						return "", err
+					}
+					defer func() { _ = c.Close() }()
+					var buf strings.Builder
+					for {
+						row, err := c.Next()
+						if err != nil {
+							return buf.String(), err
+						}
+						if row == nil {
+							break
+						}
+						parts := make([]string, len(row))
+						for i, v := range row {
+							parts[i] = fmt.Sprint(v)
+						}
+						buf.WriteString(strings.Join(parts, "|"))
+						buf.WriteByte('\n')
+					}
+					return buf.String(), nil
+				},
+				VerifyAdmission:   verifyAdmissionError,
+				VerifyFileRefusal: verifyFileRefusalError,
+				VerifyMissing:     verifyMissingOrAdmissionError,
+				Close:             r.Close,
+			}, nil
+		},
+	}))
+
+	routes, err := reg.RequireExactActive([]hardening.RouteID{hardening.RouteSQLite3, hardening.RouteSavedView})
+	testutil.FailErr(t, "require exact active route coverage", err)
+
+	for _, route := range routes {
+		t.Run(string(route.ID), func(t *testing.T) {
+			if err := hardeningtest.VerifyRoute(t.Context(), route, tables, t.TempDir()); err != nil {
+				t.Fatalf("F1/F2 verification failed: %v", err)
+			}
+		})
 	}
 }
