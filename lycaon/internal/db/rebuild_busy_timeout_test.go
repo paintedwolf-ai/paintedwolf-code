@@ -157,16 +157,16 @@ func TestSealRebuiltStoreWaitsForTransientReaderLock(t *testing.T) {
 	holder := startReadLockHolder(t, source)
 
 	var busyHits atomic.Int32
-	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
+	policy := &rebuildBusyPolicy{
 		onBusy: func(op string) {
 			if op == "seal" {
 				busyHits.Add(1)
 				holder.release()
 			}
 		},
-	})
+	}
 
-	if err := sealRebuiltStore(opCtx, source); err != nil {
+	if err := sealRebuiltStoreWithPolicy(t.Context(), source, policy); err != nil {
 		t.Fatalf("sealRebuiltStore failed under transient reader lock: %v", err)
 	}
 	if got := busyHits.Load(); got < 1 {
@@ -190,16 +190,16 @@ func TestCheckpointRebuildSourceWaitsForTransientWriterLock(t *testing.T) {
 	holder := startWriteLockHolder(t, source)
 
 	var busyHits atomic.Int32
-	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
+	policy := &rebuildBusyPolicy{
 		onBusy: func(op string) {
 			if op == "checkpoint" {
 				busyHits.Add(1)
 				holder.release()
 			}
 		},
-	})
+	}
 
-	if err := checkpointRebuildSource(opCtx, source); err != nil {
+	if err := checkpointRebuildSource(t.Context(), source, policy); err != nil {
 		t.Fatalf("checkpointRebuildSource failed under transient writer lock: %v", err)
 	}
 	if got := busyHits.Load(); got < 1 {
@@ -216,19 +216,22 @@ func TestUpgradeRetainedWaitsForTransientSourceLock(t *testing.T) {
 	// store from WAL to DELETE journal mode (SQLITE_BUSY); release only after
 	// sealRebuiltStore observes that real contention.
 	var busyHits atomic.Int32
-	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
-		onBusy: func(op string) {
-			if op == "seal" {
-				busyHits.Add(1)
-				holder.release()
-			}
+	hooks := UpgradeHooks{
+		Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil },
+		rebuildBusy: &rebuildBusyPolicy{
+			onBusy: func(op string) {
+				if op == "seal" {
+					busyHits.Add(1)
+					holder.release()
+				}
+			},
 		},
-	})
+	}
 
 	store, err := OpenWithOptions(
-		opCtx,
+		t.Context(),
 		source,
-		UpgradeHooks{Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil }},
+		hooks,
 		StoreOptions{FastTestSync: true},
 	)
 	if err != nil {
@@ -266,19 +269,22 @@ func TestUpgradeReleased102StoreWaitsForTransientWALLock(t *testing.T) {
 	// source store from WAL to DELETE journal mode (SQLITE_BUSY); release only
 	// after sealRebuiltStore observes that real contention.
 	var busyHits atomic.Int32
-	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
-		onBusy: func(op string) {
-			if op == "seal" {
-				busyHits.Add(1)
-				holder.release()
-			}
+	hooks := UpgradeHooks{
+		Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil },
+		rebuildBusy: &rebuildBusyPolicy{
+			onBusy: func(op string) {
+				if op == "seal" {
+					busyHits.Add(1)
+					holder.release()
+				}
+			},
 		},
-	})
+	}
 
 	store, err := OpenWithOptions(
-		opCtx,
+		t.Context(),
 		source,
-		UpgradeHooks{Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil }},
+		hooks,
 		StoreOptions{FastTestSync: true},
 	)
 	testutil.FailErr(t, "upgrade 1.0.2 WAL store under transient lock", err)
@@ -370,7 +376,7 @@ func TestSealRebuiltStoreHonorsContextCancelWhileBusy(t *testing.T) {
 
 	var busyHits atomic.Int32
 	baseNow := time.Unix(0, 0)
-	opCtx := withRebuildBusyPolicy(ctx, rebuildBusyPolicy{
+	policy := &rebuildBusyPolicy{
 		now: func() time.Time { return baseNow },
 		onBusy: func(op string) {
 			if op == "seal" {
@@ -378,9 +384,9 @@ func TestSealRebuiltStoreHonorsContextCancelWhileBusy(t *testing.T) {
 				cancel()
 			}
 		},
-	})
+	}
 
-	err := sealRebuiltStore(opCtx, source)
+	err := sealRebuiltStoreWithPolicy(ctx, source, policy)
 	holder.release()
 	if got := busyHits.Load(); got != 1 {
 		t.Fatalf("sealRebuiltStore busy observations = %d, want 1 before cancellation", got)
@@ -404,20 +410,23 @@ func TestCheckpointRebuildSourceHonorsContextCancelWhileBusy(t *testing.T) {
 
 	var busyHits atomic.Int32
 	baseNow := time.Unix(0, 0)
-	opCtx := withRebuildBusyPolicy(ctx, rebuildBusyPolicy{
-		now: func() time.Time { return baseNow },
-		onBusy: func(op string) {
-			if op == "checkpoint" {
-				busyHits.Add(1)
-				cancel()
-			}
+	hooks := UpgradeHooks{
+		Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil },
+		rebuildBusy: &rebuildBusyPolicy{
+			now: func() time.Time { return baseNow },
+			onBusy: func(op string) {
+				if op == "checkpoint" {
+					busyHits.Add(1)
+					cancel()
+				}
+			},
 		},
-	})
+	}
 
 	_, err := OpenWithOptions(
-		opCtx,
+		ctx,
 		source,
-		UpgradeHooks{Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil }},
+		hooks,
 		StoreOptions{FastTestSync: true},
 	)
 	holder.release()
@@ -439,7 +448,7 @@ func TestSealRebuiltStorePropagatesNonBusyImmediately(t *testing.T) {
 	var attempts atomic.Int32
 	var busyHits atomic.Int32
 	var waitCalls atomic.Int32
-	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
+	policy := &rebuildBusyPolicy{
 		sealStep: func(_ context.Context, _ *sql.DB) (string, error) {
 			attempts.Add(1)
 			return "", syscall.EIO
@@ -449,9 +458,9 @@ func TestSealRebuiltStorePropagatesNonBusyImmediately(t *testing.T) {
 			waitCalls.Add(1)
 			return errors.New("unexpected retry wait on non-busy seal error")
 		},
-	})
+	}
 
-	err := sealRebuiltStore(opCtx, source)
+	err := sealRebuiltStoreWithPolicy(t.Context(), source, policy)
 	if !errors.Is(err, syscall.EIO) {
 		t.Fatalf("sealRebuiltStore non-busy error = %v, want syscall.EIO", err)
 	}
@@ -471,7 +480,7 @@ func TestSealRebuiltStorePersistentContentionTimeoutPreservesRecoverableStore(t 
 	now := baseNow
 	deadline := baseNow.Add(sealBusyTimeout)
 	var delays []time.Duration
-	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
+	policy := &rebuildBusyPolicy{
 		now: func() time.Time { return now },
 		wait: func(waitCtx context.Context, delay time.Duration) error {
 			if err := waitCtx.Err(); err != nil {
@@ -489,14 +498,14 @@ func TestSealRebuiltStorePersistentContentionTimeoutPreservesRecoverableStore(t 
 			now = now.Add(delay)
 			return nil
 		},
-	})
+	}
 
 	source := seedDirtyWALLegacyStore(t)
 	holder := startReadLockHolder(t, source)
 
 	// Persistent contention past sealBusyTimeout must fail cleanly with SQLITE_BUSY
 	// without damaging the original store.
-	err := sealRebuiltStore(opCtx, source)
+	err := sealRebuiltStoreWithPolicy(t.Context(), source, policy)
 	holder.release()
 	if !isSQLiteBusy(err) {
 		t.Fatalf("sealRebuiltStore under persistent contention = %v, want SQLITE_BUSY", err)
@@ -531,7 +540,7 @@ func TestCheckpointRebuildSourcePropagatesNonBusyImmediately(t *testing.T) {
 	var attempts atomic.Int32
 	var busyHits atomic.Int32
 	var waitCalls atomic.Int32
-	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
+	policy := &rebuildBusyPolicy{
 		checkpoint: func(_ context.Context, _ DBTX, mode WALCheckpointMode) (WALCheckpoint, error) {
 			if mode != WALCheckpointTruncate {
 				t.Errorf("checkpointRebuildSource mode = %q, want %q", mode, WALCheckpointTruncate)
@@ -544,9 +553,9 @@ func TestCheckpointRebuildSourcePropagatesNonBusyImmediately(t *testing.T) {
 			waitCalls.Add(1)
 			return errors.New("unexpected retry wait on non-busy checkpoint error")
 		},
-	})
+	}
 
-	err := checkpointRebuildSource(opCtx, source)
+	err := checkpointRebuildSource(t.Context(), source, policy)
 	if !errors.Is(err, syscall.EIO) {
 		t.Fatalf("checkpointRebuildSource non-busy error = %v, want syscall.EIO", err)
 	}
@@ -567,7 +576,7 @@ func TestCheckpointRebuildSourcePersistentContentionExhaustsBudgetPreservingStor
 	deadline := baseNow.Add(sealBusyTimeout)
 	var delays []time.Duration
 	var busyHits atomic.Int32
-	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
+	policy := &rebuildBusyPolicy{
 		now: func() time.Time { return now },
 		onBusy: func(op string) {
 			if op == "checkpoint" {
@@ -586,12 +595,12 @@ func TestCheckpointRebuildSourcePersistentContentionExhaustsBudgetPreservingStor
 			now = now.Add(delay)
 			return nil
 		},
-	})
+	}
 
 	source := seedDirtyWALLegacyStore(t)
 	holder := startWriteLockHolder(t, source)
 
-	err := checkpointRebuildSource(opCtx, source)
+	err := checkpointRebuildSource(t.Context(), source, policy)
 	holder.release()
 	if err == nil {
 		t.Fatalf("checkpointRebuildSource under persistent contention succeeded, want error")

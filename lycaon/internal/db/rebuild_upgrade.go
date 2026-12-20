@@ -60,13 +60,13 @@ func upgradeRetained(ctx context.Context, path string, source *sql.DB, plan migr
 	}()
 	// Fold the existing WAL before copying so source reads do not resolve every
 	// page through it. SQLite's checkpoint preserves the original logical store.
-	if err := checkpointRebuildSource(ctx, path); err != nil {
+	if err := checkpointRebuildSource(ctx, path, hooks.rebuildBusy); err != nil {
 		return err
 	}
 	if err := source.Close(); err != nil {
 		return err
 	}
-	if err := sealRebuiltStore(ctx, path); err != nil {
+	if err := sealRebuiltStoreWithPolicy(ctx, path, hooks.rebuildBusy); err != nil {
 		return err
 	}
 	work := filepath.Join(filepath.Dir(path), record.Directory)
@@ -87,7 +87,7 @@ func upgradeRetained(ctx context.Context, path string, source *sql.DB, plan migr
 	if err := executeRetainedRoute(ctx, replacement, plan, hooks.Progress, registry, staged, prepared.sharedOriginal); err != nil {
 		return err
 	}
-	if err := sealRebuiltStore(ctx, replacement); err != nil {
+	if err := sealRebuiltStoreWithPolicy(ctx, replacement, hooks.rebuildBusy); err != nil {
 		return err
 	}
 	if err := prepareRebuildPublication(path, replacement, &record); err != nil {
@@ -143,8 +143,6 @@ const (
 	sealBusyTimeout           = 10 * time.Second
 )
 
-type rebuildBusyPolicyKey struct{}
-
 type rebuildBusyPolicy struct {
 	timeout      time.Duration
 	initialDelay time.Duration
@@ -172,17 +170,9 @@ func defaultRebuildBusyPolicy() rebuildBusyPolicy {
 	}
 }
 
-func withRebuildBusyPolicy(ctx context.Context, policy rebuildBusyPolicy) context.Context {
-	return context.WithValue(ctx, rebuildBusyPolicyKey{}, policy)
-}
-
-func rebuildBusyPolicyFromContext(ctx context.Context) rebuildBusyPolicy {
+func resolveRebuildBusyPolicy(override *rebuildBusyPolicy) rebuildBusyPolicy {
 	base := defaultRebuildBusyPolicy()
-	if ctx == nil {
-		return base
-	}
-	override, ok := ctx.Value(rebuildBusyPolicyKey{}).(rebuildBusyPolicy)
-	if !ok {
+	if override == nil {
 		return base
 	}
 	if override.timeout > 0 {
@@ -232,7 +222,11 @@ func isSQLiteBusy(err error) bool {
 }
 
 func sealRebuiltStore(ctx context.Context, path string) error {
-	policy := rebuildBusyPolicyFromContext(ctx)
+	return sealRebuiltStoreWithPolicy(ctx, path, nil)
+}
+
+func sealRebuiltStoreWithPolicy(ctx context.Context, path string, override *rebuildBusyPolicy) error {
+	policy := resolveRebuildBusyPolicy(override)
 	deadline := policy.now().Add(policy.timeout)
 	delay := policy.initialDelay
 	for {
@@ -303,8 +297,8 @@ func prepareRebuildPublication(path, replacement string, record *rebuildJournal)
 
 // Keep the inspected reader open until checkpoint completes, retaining its WAL
 // index instead of recovering the large log again on a fresh connection.
-func checkpointRebuildSource(ctx context.Context, path string) (err error) {
-	policy := rebuildBusyPolicyFromContext(ctx)
+func checkpointRebuildSource(ctx context.Context, path string, override *rebuildBusyPolicy) (err error) {
+	policy := resolveRebuildBusyPolicy(override)
 	deadline := policy.now().Add(policy.timeout)
 	delay := policy.initialDelay
 	writer, err := openCounted(fileDSN(path, rebuildCheckpointDSNQuery), nil)
