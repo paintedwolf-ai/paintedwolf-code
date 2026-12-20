@@ -77,9 +77,14 @@ func (m *Service) missingCallOrigins(ctx context.Context, sessionID string, msgs
 	return origins
 }
 
-// missingWorkerSummaries resolves the latest durable WorkerSummary and paired
-// SourceContext for any dispatch tool result whose append-only completion row
-// sits on another transcript page, using the typed transcript store owner.
+type latestWorkerSummaryReader interface {
+	LatestWorkerSummaries(ctx context.Context, sessionID string, jobIDs []string) (map[string]messageview.WorkerSummaryProjection, error)
+}
+
+// missingWorkerSummaries resolves the newest durable WorkerSummary and paired
+// SourceContext for any dispatch tool result on the page via the bounded typed
+// store lookup so newer summaries on later pages always win over older in-page
+// summaries.
 func (m *Service) missingWorkerSummaries(ctx context.Context, sessionID string, msgs []api.Message) map[string]messageview.WorkerSummaryProjection {
 	if m == nil || m.transcriptStore == nil || len(msgs) == 0 {
 		return nil
@@ -99,6 +104,13 @@ func (m *Service) missingWorkerSummaries(ctx context.Context, sessionID string, 
 	}
 	if len(jobIDs) == 0 {
 		return nil
+	}
+	if reader, ok := m.transcriptStore.(latestWorkerSummaryReader); ok {
+		summaries, err := reader.LatestWorkerSummaries(ctx, sessionID, jobIDs)
+		if err != nil {
+			return nil
+		}
+		return summaries
 	}
 	var out map[string]messageview.WorkerSummaryProjection
 	for _, jobID := range jobIDs {
@@ -121,6 +133,7 @@ func (m *Service) missingWorkerSummaries(ctx context.Context, sessionID string, 
 			out[jobID] = messageview.WorkerSummaryProjection{
 				Summary:       ws,
 				SourceContext: srcCtx,
+				Ord:           jobMsgs[i].Ord,
 			}
 			break
 		}

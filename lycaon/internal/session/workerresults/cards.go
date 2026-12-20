@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -241,27 +240,20 @@ const workerCompletionMessageNamespace = "worker.completion.summary"
 
 // WorkerCompletionMessageID returns the deterministic message identity for a
 // committed worker result so retries and concurrent replays deduplicate
-// atomically on the transcript primary key.
-func WorkerCompletionMessageID(parentID, jobID string, ws *api.WorkerSummaryMeta) string {
-	key := workerCompletionMessageNamespace + ":" + strings.TrimSpace(parentID) + ":" + strings.TrimSpace(jobID)
-	if ws != nil {
-		if handle := strings.TrimSpace(ws.ResultHandle); handle != "" {
-			key += ":handle:" + handle
-		}
-		if ws.Round > 0 {
-			key += ":round:" + strconv.Itoa(ws.Round)
-		}
-		if status := strings.TrimSpace(string(ws.Status)); status != "" {
-			key += ":status:" + status
-		}
-	}
+// atomically on the transcript primary key, independent of queue availability
+// across restarts.
+func WorkerCompletionMessageID(parentID, jobID string, status api.WorkerSummaryStatus) string {
+	key := workerCompletionMessageNamespace + ":" +
+		strings.TrimSpace(parentID) + ":" +
+		strings.TrimSpace(jobID) + ":" +
+		strings.TrimSpace(string(status))
 	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(key)).String()
 }
 
 func workerCompletionMessage(parentID, jobID string, ws *api.WorkerSummaryMeta) api.Message {
 	envelope := strings.TrimSpace(ws.Envelope)
 	return api.Message{
-		ID:            WorkerCompletionMessageID(parentID, jobID, ws),
+		ID:            WorkerCompletionMessageID(parentID, jobID, ws.Status),
 		Role:          api.MessageRoleUser,
 		Origin:        api.MessageOriginHost,
 		Authority:     api.ContentAuthorityNone,

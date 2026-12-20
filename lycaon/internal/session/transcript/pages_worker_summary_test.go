@@ -30,7 +30,7 @@ func TestGetTranscriptPageProjectsWorkerSummaryAcrossSeparatedPagesAndRestart(t 
 	}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 
-	// Page 1: dispatch assistant+tool pair.
+	// Page 1: dispatch assistant+tool pair PLUS an earlier held summary with stale SourceContext.
 	cards := workerresults.NewCards(repos1.Transcript, svc1, nil, nil)
 	testutil.FailErr(t, "ensure dispatch", cards.Ensure(ctx, sess.ID, workerresults.WorkerDispatchRowInput{
 		JobID:          "job-cross-page",
@@ -38,13 +38,6 @@ func TestGetTranscriptPageProjectsWorkerSummaryAcrossSeparatedPagesAndRestart(t 
 		ChildSessionID: "child-cross-page",
 		ToolCallID:     "call-cross-page",
 	}))
-
-	// Separate pages with intervening messages, then append an earlier held summary
-	// with SourceContext followed by a newer complete summary with nil SourceContext.
-	testutil.FailErr(t, "append filler", svc1.Append(ctx, sess.ID,
-		api.Message{ID: "filler-1", Role: api.MessageRoleUser, Content: "Checking status"},
-		api.Message{ID: "filler-2", Role: api.MessageRoleAssistant, Content: "Still running."},
-	))
 	heldEnv := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 		Worker:         "fixer",
 		JobID:          "job-cross-page",
@@ -64,6 +57,11 @@ func TestGetTranscriptPageProjectsWorkerSummaryAcrossSeparatedPagesAndRestart(t 
 		Envelope:       heldEnv,
 		SourceContext:  &api.SourceContext{PrimaryRootID: "stale-root"},
 	}))
+
+	// Page 2: intervening message PLUS a newer complete summary with nil SourceContext.
+	testutil.FailErr(t, "append filler", svc1.Append(ctx, sess.ID,
+		api.Message{ID: "filler-1", Role: api.MessageRoleUser, Content: "Checking status"},
+	))
 	doneEnv := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 		Worker:         "fixer",
 		JobID:          "job-cross-page",
@@ -83,33 +81,32 @@ func TestGetTranscriptPageProjectsWorkerSummaryAcrossSeparatedPagesAndRestart(t 
 		Envelope:       doneEnv,
 	}))
 
-	checkPageOne := func(label string, svc *transcript.Service, repo store.TranscriptRepository) {
+	checkPageOne := func(label string, database *db.DB, svc *transcript.Service, repo store.TranscriptRepository) {
 		t.Helper()
-		// Read latest page (completion rows) with limit=2, then walk backward by Ord
-		// so the dispatch tool row and the completion rows sit on separate pages.
-		latest, err := svc.GetTranscriptPage(ctx, sess.ID, api.TranscriptPageQuery{Limit: 2})
-		testutil.FailErr(t, label+" read latest page", err)
-		if len(latest.Messages) == 0 || latest.BeforeCursor == "" {
-			t.Fatalf("%s expected separated latest page with before cursor: %+v", label, latest)
+		// Verify shared bounded latest-summary lookup directly.
+		latestProj, ok, err := store.LatestWorkerSummary(ctx, database, sess.ID, "job-cross-page")
+		testutil.FailErr(t, label+" LatestWorkerSummary", err)
+		if !ok || latestProj.Summary == nil || latestProj.Summary.Status != api.WorkerSummaryStatusComplete || latestProj.SourceContext != nil {
+			t.Fatalf("%s LatestWorkerSummary = (%+v, %v), want complete with nil SourceContext", label, latestProj, ok)
 		}
-		beforeLatest := latest.Messages[0].Ord
-		older, err := svc.GetTranscriptPage(ctx, sess.ID, api.TranscriptPageQuery{Limit: 2, Before: &beforeLatest})
-		testutil.FailErr(t, label+" read middle page", err)
-		if len(older.Messages) == 0 || older.BeforeCursor == "" {
-			t.Fatalf("%s expected middle page with before cursor: %+v", label, older)
+		// Read Page 2 (filler + newer complete summary), then Page 1 (dispatch + earlier held summary).
+		page2, err := svc.GetTranscriptPage(ctx, sess.ID, api.TranscriptPageQuery{Limit: 2})
+		testutil.FailErr(t, label+" read page 2", err)
+		if len(page2.Messages) != 2 || page2.BeforeCursor == "" {
+			t.Fatalf("%s expected separated page 2 with before cursor: %+v", label, page2)
 		}
-		beforeOlder := older.Messages[0].Ord
-		first, err := svc.GetTranscriptPage(ctx, sess.ID, api.TranscriptPageQuery{Limit: 2, Before: &beforeOlder})
-		testutil.FailErr(t, label+" read dispatch page", err)
-		if len(first.Messages) != 2 || first.Messages[1].Role != api.MessageRoleTool || first.Messages[1].ToolResult == nil {
-			t.Fatalf("%s unexpected dispatch page: %+v", label, first.Messages)
+		beforePage2 := page2.Messages[0].Ord
+		page1, err := svc.GetTranscriptPage(ctx, sess.ID, api.TranscriptPageQuery{Limit: 3, Before: &beforePage2})
+		testutil.FailErr(t, label+" read page 1", err)
+		if len(page1.Messages) != 3 || page1.Messages[1].Role != api.MessageRoleTool || page1.Messages[1].ToolResult == nil || page1.Messages[2].WorkerSummary == nil || page1.Messages[2].WorkerSummary.Status != api.WorkerSummaryStatusHeld {
+			t.Fatalf("%s expected dispatch + earlier held summary on page 1: %+v", label, page1.Messages)
 		}
-		dispatch := first.Messages[1]
+		dispatch := page1.Messages[1]
 		if dispatch.WorkerSummary == nil || dispatch.WorkerSummary.Status != api.WorkerSummaryStatusComplete {
-			t.Fatalf("%s dispatch card did not receive cross-page complete WorkerSummary: %+v", label, dispatch.WorkerSummary)
+			t.Fatalf("%s older in-page summary overwrote newer durable complete summary: %+v", label, dispatch.WorkerSummary)
 		}
 		if dispatch.SourceContext != nil {
-			t.Fatalf("%s stale SourceContext leaked onto dispatch card: %+v", label, dispatch.SourceContext)
+			t.Fatalf("%s stale SourceContext leaked from earlier in-page summary: %+v", label, dispatch.SourceContext)
 		}
 		if dispatch.ToolResult.Action == nil || dispatch.ToolResult.Action.Preview == nil ||
 			len(dispatch.ToolResult.Action.Preview.Lines) != 1 ||
@@ -124,14 +121,14 @@ func TestGetTranscriptPageProjectsWorkerSummaryAcrossSeparatedPagesAndRestart(t 
 		}
 	}
 
-	checkPageOne("before-restart", svc1, repos1.Transcript)
+	checkPageOne("before-restart", db1, svc1, repos1.Transcript)
 	testutil.FailErr(t, "close initial db", db1.Close())
 
-	// Reopen SQLite from disk (restart) and verify cross-page projection survives.
+	// Reopen SQLite from disk (restart) and verify newer cross-page summary still wins.
 	db2, err := db.Open(dbPath)
 	testutil.FailErr(t, "reopen db after restart", err)
 	defer func() { _ = db2.Close() }()
 	repos2 := store.NewSQL(db2)
 	svc2 := transcript.New(repos2.Sessions, repos2.Transcript, repos2.Turns, nil, nil)
-	checkPageOne("after-restart", svc2, repos2.Transcript)
+	checkPageOne("after-restart", db2, svc2, repos2.Transcript)
 }

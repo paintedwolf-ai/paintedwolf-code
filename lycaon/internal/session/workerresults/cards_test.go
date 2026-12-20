@@ -49,7 +49,7 @@ func TestCardsRetainDispatchIdentityAcrossCompletionRetries(t *testing.T) {
 		t.Fatalf("persisted dispatch row mutated: before=%+v after=%+v", before[1], after[1])
 	}
 	completion := after[2]
-	wantID := WorkerCompletionMessageID(parent.ID, "job", summary)
+	wantID := WorkerCompletionMessageID(parent.ID, "job", summary.Status)
 	if completion.ID != wantID || completion.WorkerID != "job" ||
 		completion.Role != api.MessageRoleUser || completion.ToolResult != nil ||
 		completion.Visibility != api.MessageVisibilityInternal || completion.WorkerSummary == nil ||
@@ -106,14 +106,62 @@ func TestCardsProjectDeduplicatesConcurrentReplayAtomically(t *testing.T) {
 	if after[1].Content != before[1].Content || after[1].WorkerSummary != nil {
 		t.Fatalf("persisted dispatch row mutated during concurrent replay: %+v", after[1])
 	}
-	wantID := WorkerCompletionMessageID(parent.ID, "job-concurrent", &api.WorkerSummaryMeta{
-		WorkerID:     "job-concurrent",
-		ResultHandle: "r-concurrent-1",
-		Round:        1,
-		Status:       api.WorkerSummaryStatusComplete,
-	})
+	wantID := WorkerCompletionMessageID(parent.ID, "job-concurrent", api.WorkerSummaryStatusComplete)
 	if after[2].ID != wantID {
 		t.Fatalf("completion ID = %q, want deterministic %q", after[2].ID, wantID)
+	}
+}
+
+func TestCardsProjectReplayIdentityInvariantAcrossQueueAvailability(t *testing.T) {
+	messages := storetest.New(t, testdbseed.DefaultProjectID)
+	parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent", err)
+	queue := fakeTaskLookup{
+		"job-restart": {
+			ID:               "job-restart",
+			ChildSessionID:   "child-restart",
+			AgentType:        "implementer",
+			SourceToolCallID: "call-restart",
+			WorkerName:       "fixer",
+			ResultHandle:     "r-restart-1",
+			Round:            2,
+		},
+	}
+	cardsWithQueue := NewCards(messages.Transcript, memoryTranscript{messages}, queue, nil)
+	testutil.FailErr(t, "ensure dispatch", cardsWithQueue.Ensure(t.Context(), parent.ID, WorkerDispatchRowInput{
+		JobID:          "job-restart",
+		AgentType:      "implementer",
+		ChildSessionID: "child-restart",
+		ToolCallID:     "call-restart",
+	}))
+	envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+		JobID: "job-restart", ChildSessionID: "child-restart", AgentType: "implementer", State: "complete", Summary: "Done across restart",
+	})
+	// Before restart: queue populates ResultHandle and Round.
+	testutil.FailErr(t, "project with queue", cardsWithQueue.Project(t.Context(), parent.ID, "job-restart", &api.WorkerSummaryMeta{
+		WorkerID:       "job-restart",
+		ChildSessionID: "child-restart",
+		AgentType:      "implementer",
+		Status:         api.WorkerSummaryStatusComplete,
+		Envelope:       envelope,
+	}))
+	// After restart: queue is nil/pruned so ResultHandle and Round are absent.
+	cardsWithoutQueue := NewCards(messages.Transcript, memoryTranscript{messages}, nil, nil)
+	testutil.FailErr(t, "project without queue", cardsWithoutQueue.Project(t.Context(), parent.ID, "job-restart", &api.WorkerSummaryMeta{
+		WorkerID:       "job-restart",
+		ChildSessionID: "child-restart",
+		AgentType:      "implementer",
+		Status:         api.WorkerSummaryStatusComplete,
+		Envelope:       envelope,
+	}))
+	after, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
+	testutil.FailErr(t, "read after restart replay", err)
+	if len(after) != 3 {
+		t.Fatalf("expected exactly 1 completion row across queue-availability change, got %d messages: %+v", len(after), after)
+	}
+	wantID := WorkerCompletionMessageID(parent.ID, "job-restart", api.WorkerSummaryStatusComplete)
+	if after[2].ID != wantID {
+		t.Fatalf("completion ID = %q, want %q", after[2].ID, wantID)
 	}
 }
 
