@@ -124,6 +124,7 @@ func TestCPythonWASITrustedBootstrapCompletionAndAbruptExit(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("normal completion", func(t *testing.T) {
+		t.Cleanup(debug.FreeOSMemory)
 		var stdout bytes.Buffer
 		ws := newMemWorkspaceAdapter(nil)
 		res, err := rt.Execute(ctx, Invocation{
@@ -411,6 +412,7 @@ print("ALL_BUNDLED_OK")
 	})
 
 	t.Run("deterministic Wasm fuel stops pure-Python loop without timeout", func(t *testing.T) {
+		t.Cleanup(debug.FreeOSMemory)
 		ws := newMemWorkspaceAdapter(nil)
 		res, err := meteredRT.Execute(ctx, Invocation{
 			ExecutionID: "cpython-fuel-py-loop",
