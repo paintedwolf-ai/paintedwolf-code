@@ -79,7 +79,7 @@ func TestWaitForStart(t *testing.T) {
 	err := WaitForStart(t, "admission", started, settled)
 	close(release)
 	FailErr(t, "start", err)
-	if got := Receive(t, "completion", settled); got != failed {
+	if got := Receive(t, "completion", settled); !errors.Is(got, failed) {
 		t.Fatalf("lost completion after start: %v", got)
 	}
 }
