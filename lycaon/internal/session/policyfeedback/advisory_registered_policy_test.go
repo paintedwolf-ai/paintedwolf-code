@@ -323,7 +323,7 @@ func TestEditorConfigRealProducerAndDeliveryPreserveItemBoundaries(t *testing.T)
 }
 
 func TestEditorConfigLegacyOpaqueLinesDelivery(t *testing.T) {
-	f := newA13Fixture(t, 0, nil)
+	f := newAdvisoryFixture(t, outputviews.DefaultMaxSessionOutputBytes)
 	// Legacy display-only editorconfig_lines without structured boundaries is
 	// treated as opaque (incomplete, never split into list items).
 	legacyLines := strings.Repeat("a, b; c.py:3 trim_trailing_whitespace; ", 30)
