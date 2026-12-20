@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -231,8 +232,8 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 			return result, err
 		}
 		verifiedFast := false
+		var postStat unix.Stat_t
 		if stagingUnchanged {
-			var postStat unix.Stat_t
 			if err := unix.Fstatat(parent.fd, parent.name, &postStat, unix.AT_SYMLINK_NOFOLLOW); err == nil {
 				verifiedFast = postStat.Dev == stagedStat.Dev &&
 					postStat.Ino == stagedStat.Ino &&
@@ -242,13 +243,13 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 			}
 		}
 		if verifiedFast {
-			result.FileInfo = publishedFileInfo(parent, stagedStat, result.Bytes)
+			result.Identity = fileIdentityFromStat(postStat)
 		} else {
-			info, err := verifyTarget(targetAt{parent: parent}, result, req.CopyBuffer)
+			id, err := verifyTarget(targetAt{parent: parent}, result, req.CopyBuffer)
 			if err != nil {
 				return result, err
 			}
-			result.FileInfo = info
+			result.Identity = id
 		}
 		result.Publication = PublicationVerified
 		return result, injectAt(inject, stageVerified)
@@ -344,41 +345,62 @@ func createTempAt(parent *openedParent, mode os.FileMode) (string, int, stagingH
 	return "", -1, stagingHold{}, fmt.Errorf("create replacement: exhausted unique names")
 }
 
-func publishedFileInfo(parent *openedParent, expected unix.Stat_t, wantBytes int64) os.FileInfo {
-	fd, err := unix.Openat(parent.fd, parent.name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
-	if err != nil {
-		return nil
+func fileIdentityFromStat(st unix.Stat_t) FileIdentity {
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return FileIdentity{}
 	}
-	f := os.NewFile(uintptr(fd), parent.name)
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() != wantBytes {
-		return nil
+	return FileIdentity{
+		Valid:   true,
+		Device:  deviceID(&st),
+		Inode:   st.Ino,
+		Size:    st.Size,
+		ModTime: time.Unix(int64(st.Mtim.Sec), int64(st.Mtim.Nsec)).UTC(),
 	}
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
-		return nil
-	}
-	if st.Dev != expected.Dev || st.Ino != expected.Ino || st.Size != wantBytes || st.Mtim != expected.Mtim {
-		return nil
-	}
-	return info
 }
 
-func verifyTarget(target Target, want Result, buffer []byte) (os.FileInfo, error) {
+func fileIdentityFromInfo(info os.FileInfo) FileIdentity {
+	if info == nil || !info.Mode().IsRegular() {
+		return FileIdentity{}
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return FileIdentity{}
+	}
+	return FileIdentity{
+		Valid:   true,
+		Device:  uint64(st.Dev),
+		Inode:   st.Ino,
+		Size:    info.Size(),
+		ModTime: info.ModTime().UTC(),
+	}
+}
+
+// Matches reports whether info describes the same unmodified regular file as id.
+func (id FileIdentity) Matches(info os.FileInfo) bool {
+	if !id.Valid || info == nil || !info.Mode().IsRegular() {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	return uint64(st.Dev) == id.Device && st.Ino == id.Inode &&
+		info.Size() == id.Size && info.ModTime().Equal(id.ModTime)
+}
+
+func verifyTarget(target Target, want Result, buffer []byte) (FileIdentity, error) {
 	if ta, ok := target.(targetAt); ok {
 		fd, err := unix.Openat(ta.parent.fd, ta.parent.name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 		if err != nil {
 			if errors.Is(err, unix.ELOOP) {
 				err = fmt.Errorf("%w: %s", ErrSymlink, ta.parent.name)
 			}
-			return nil, fmt.Errorf("%w: open destination: %w", ErrPostcondition, err)
+			return FileIdentity{}, fmt.Errorf("%w: open destination: %w", ErrPostcondition, err)
 		}
-		f := os.NewFile(uintptr(fd), ta.parent.name)
-		defer func() { _ = f.Close() }()
-		info, statErr := f.Stat()
-		if statErr != nil || !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("%w: destination is not a regular file", ErrPostcondition)
+		defer func() { _ = unix.Close(fd) }()
+		var st unix.Stat_t
+		if err := unix.Fstat(fd, &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG {
+			return FileIdentity{}, fmt.Errorf("%w: destination is not a regular file", ErrPostcondition)
 		}
 		buf := buffer
 		if len(buf) == 0 {
@@ -390,15 +412,15 @@ func verifyTarget(target Target, want Result, buffer []byte) (os.FileInfo, error
 			if readErr == nil && int64(n) == want.Bytes {
 				sum := sha256.Sum256(buf[:n])
 				if hex.EncodeToString(sum[:]) != want.SHA256 {
-					return nil, fmt.Errorf("%w: destination bytes differ", ErrPostcondition)
+					return FileIdentity{}, fmt.Errorf("%w: destination bytes differ", ErrPostcondition)
 				}
-				return info, nil
+				return fileIdentityFromStat(st), nil
 			}
 			if readErr != nil && !errors.Is(readErr, unix.EINTR) {
-				return nil, fmt.Errorf("%w: read destination: %w", ErrPostcondition, readErr)
+				return FileIdentity{}, fmt.Errorf("%w: read destination: %w", ErrPostcondition, readErr)
 			}
 			if int64(n) > want.Bytes {
-				return nil, fmt.Errorf("%w: destination bytes differ", ErrPostcondition)
+				return FileIdentity{}, fmt.Errorf("%w: destination bytes differ", ErrPostcondition)
 			}
 			_, _ = unix.Seek(fd, 0, io.SeekStart)
 		}
@@ -414,35 +436,35 @@ func verifyTarget(target Target, want Result, buffer []byte) (os.FileInfo, error
 				_, _ = hasher.Write(buf[:n])
 			}
 			if readErr != nil {
-				return nil, fmt.Errorf("%w: read destination: %w", ErrPostcondition, readErr)
+				return FileIdentity{}, fmt.Errorf("%w: read destination: %w", ErrPostcondition, readErr)
 			}
 			if n == 0 {
 				break
 			}
 		}
 		if total != want.Bytes || hex.EncodeToString(hasher.Sum(nil)) != want.SHA256 {
-			return nil, fmt.Errorf("%w: destination bytes differ", ErrPostcondition)
+			return FileIdentity{}, fmt.Errorf("%w: destination bytes differ", ErrPostcondition)
 		}
-		return info, nil
+		return fileIdentityFromStat(st), nil
 	}
 	f, err := target.Open()
 	if err != nil {
-		return nil, fmt.Errorf("%w: open destination: %w", ErrPostcondition, err)
+		return FileIdentity{}, fmt.Errorf("%w: open destination: %w", ErrPostcondition, err)
 	}
 	defer func() { _ = f.Close() }()
 	info, statErr := f.Stat()
 	if statErr != nil || !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w: destination is not a regular file", ErrPostcondition)
+		return FileIdentity{}, fmt.Errorf("%w: destination is not a regular file", ErrPostcondition)
 	}
 	hasher := sha256.New()
 	n, err := io.CopyBuffer(hasher, struct{ io.Reader }{f}, buffer)
 	if err != nil {
-		return nil, fmt.Errorf("%w: read destination: %w", ErrPostcondition, err)
+		return FileIdentity{}, fmt.Errorf("%w: read destination: %w", ErrPostcondition, err)
 	}
 	if n != want.Bytes || hex.EncodeToString(hasher.Sum(nil)) != want.SHA256 {
-		return nil, fmt.Errorf("%w: destination bytes differ", ErrPostcondition)
+		return FileIdentity{}, fmt.Errorf("%w: destination bytes differ", ErrPostcondition)
 	}
-	return info, nil
+	return fileIdentityFromInfo(info), nil
 }
 
 // Rename atomically moves a target beneath one verified root.

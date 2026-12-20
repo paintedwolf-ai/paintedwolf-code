@@ -51,7 +51,7 @@ func TestAbandonedReplacementRemovesOnlyStaging(t *testing.T) {
 	}
 }
 
-func TestReplaceReturnsPublishedFileInfo(t *testing.T) {
+func TestReplaceReturnsPublishedFileIdentity(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "record")
 	res, err := Replace(ReplaceRequest{
@@ -60,12 +60,26 @@ func TestReplaceReturnsPublishedFileInfo(t *testing.T) {
 		Mode:     0o600,
 	})
 	testutil.FailErr(t, "replace record", err)
-	if res.FileInfo == nil || !res.FileInfo.Mode().IsRegular() || res.FileInfo.Size() != res.Bytes {
-		t.Fatalf("FileInfo = %+v, want regular file of %d bytes", res.FileInfo, res.Bytes)
+	if !res.Identity.Valid || res.Identity.Size != res.Bytes || res.Identity.ModTime.IsZero() {
+		t.Fatalf("Identity = %+v, want valid identity for %d bytes", res.Identity, res.Bytes)
 	}
 	info, err := os.Lstat(target)
 	testutil.FailErr(t, "lstat published record", err)
-	if !os.SameFile(info, res.FileInfo) || !info.ModTime().Equal(res.FileInfo.ModTime()) {
-		t.Fatalf("published FileInfo mismatch: lstat=%+v result=%+v", info, res.FileInfo)
+	if !res.Identity.Matches(info) {
+		t.Fatalf("published Identity did not match lstat: identity=%+v info=%+v", res.Identity, info)
+	}
+	replaced, err := Replace(ReplaceRequest{
+		Location: Location{Root: root, Rel: "record"},
+		Source:   bytes.NewBufferString("other-bytes"),
+		Mode:     0o600,
+	})
+	testutil.FailErr(t, "replace with second record", err)
+	info2, err := os.Lstat(target)
+	testutil.FailErr(t, "lstat replaced record", err)
+	if res.Identity.Matches(info2) {
+		t.Fatalf("stale Identity matched replaced file: old=%+v new=%+v", res.Identity, replaced.Identity)
+	}
+	if !replaced.Identity.Matches(info2) {
+		t.Fatalf("replaced Identity did not match new file: id=%+v info=%+v", replaced.Identity, info2)
 	}
 }

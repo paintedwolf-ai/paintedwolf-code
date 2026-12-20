@@ -26,8 +26,7 @@ const structuralCheckpointInterval = 5 * time.Minute
 type checkpointRecord struct {
 	valid       bool
 	fingerprint pagedview.Fingerprint
-	info        os.FileInfo
-	recorded    time.Time
+	identity    fseffect.FileIdentity
 }
 
 // Checkpoint scheduling owns its admission and cancellation independently of publication.
@@ -205,13 +204,12 @@ func (s *indexStore) writePinnedCheckpoint(ctx context.Context, pin *GenerationP
 	if writeErr != nil {
 		return checkpointRecord{}, writeErr
 	}
-	if res.FileInfo == nil || !res.FileInfo.Mode().IsRegular() {
+	if !res.Identity.Valid {
 		return checkpointRecord{}, nil
 	}
 	return checkpointRecord{
 		valid:    true,
-		info:     res.FileInfo,
-		recorded: res.FileInfo.ModTime(),
+		identity: res.Identity,
 	}, nil
 }
 
@@ -258,13 +256,10 @@ func (s *structuralCheckpoint) recordedAt(ctx context.Context, file string, head
 	s.mu.Lock()
 	rec := s.record
 	s.mu.Unlock()
-	if !rec.valid || rec.fingerprint != fingerprint || rec.info == nil {
+	if !rec.valid || rec.fingerprint != fingerprint || !rec.identity.Matches(info) {
 		return time.Time{}, false
 	}
-	if !os.SameFile(info, rec.info) || info.Size() != rec.info.Size() || !info.ModTime().Equal(rec.recorded) {
-		return time.Time{}, false
-	}
-	return rec.recorded, true
+	return rec.identity.ModTime, true
 }
 
 // The recursive range fingerprint excludes generation and observation clocks.

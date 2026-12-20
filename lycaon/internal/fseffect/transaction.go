@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 var (
@@ -29,14 +30,25 @@ type Location struct {
 	Rel  string
 }
 
+// FileIdentity records the verified regular-file identity, size, and
+// modification time observed when Replace published a file.
+type FileIdentity struct {
+	Valid    bool
+	Device   uint64
+	Inode    uint64
+	Size     int64
+	ModTime  time.Time
+	FileInfo os.FileInfo
+}
+
 // Result identifies staged bytes and the publication state actually reached.
 // An error does not imply that the destination remained unchanged.
 type Result struct {
 	Bytes       int64
 	SHA256      string
 	Publication PublicationState
-	// FileInfo carries the verified file metadata observed at publication when available.
-	FileInfo os.FileInfo
+	// Identity carries the verified file identity observed at publication when available.
+	Identity FileIdentity
 }
 
 // Target exposes the destination through its held parent.

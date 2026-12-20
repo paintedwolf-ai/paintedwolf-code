@@ -321,7 +321,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 			return result, err
 		}
 		if req.ReviewStaged != nil {
-			if err := verifyWindowsTarget(windowsTarget{parent: parent, name: tmpName}, result, req.CopyBuffer); err != nil {
+			if _, err := verifyWindowsTarget(windowsTarget{parent: parent, name: tmpName}, result, req.CopyBuffer); err != nil {
 				return result, fmt.Errorf("reviewed staging changed: %w", err)
 			}
 		}
@@ -340,11 +340,11 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err := injectAt(inject, stageDirSynced); err != nil {
 			return result, err
 		}
-		info, err := verifyWindowsTarget(windowsTarget{parent: parent, name: parent.name}, result, req.CopyBuffer)
+		id, err := verifyWindowsTarget(windowsTarget{parent: parent, name: parent.name}, result, req.CopyBuffer)
 		if err != nil {
 			return result, err
 		}
-		result.FileInfo = info
+		result.Identity = id
 		result.Publication = PublicationVerified
 		return result, injectAt(inject, stageVerified)
 	}
@@ -428,22 +428,35 @@ func deleteWindowsHandle(handle windows.Handle) error {
 	return err
 }
 
-func verifyWindowsTarget(target windowsTarget, want Result, buffer []byte) (os.FileInfo, error) {
+// Matches reports whether info describes the same unmodified regular file as id.
+func (id FileIdentity) Matches(info os.FileInfo) bool {
+	if !id.Valid || info == nil || !info.Mode().IsRegular() || id.FileInfo == nil {
+		return false
+	}
+	return os.SameFile(info, id.FileInfo) && info.Size() == id.Size && info.ModTime().Equal(id.ModTime)
+}
+
+func verifyWindowsTarget(target windowsTarget, want Result, buffer []byte) (FileIdentity, error) {
 	f, err := target.Open()
 	if err != nil {
-		return nil, fmt.Errorf("%w: open destination: %v", ErrPostcondition, err)
+		return FileIdentity{}, fmt.Errorf("%w: open destination: %v", ErrPostcondition, err)
 	}
 	defer func() { _ = f.Close() }()
 	info, statErr := f.Stat()
 	if statErr != nil || !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w: destination is not a regular file", ErrPostcondition)
+		return FileIdentity{}, fmt.Errorf("%w: destination is not a regular file", ErrPostcondition)
 	}
 	hasher := sha256.New()
 	n, err := io.CopyBuffer(hasher, struct{ io.Reader }{f}, buffer)
 	if err != nil || n != want.Bytes || hex.EncodeToString(hasher.Sum(nil)) != want.SHA256 {
-		return nil, fmt.Errorf("%w: destination bytes differ", ErrPostcondition)
+		return FileIdentity{}, fmt.Errorf("%w: destination bytes differ", ErrPostcondition)
 	}
-	return info, nil
+	return FileIdentity{
+		Valid:    true,
+		Size:     info.Size(),
+		ModTime:  info.ModTime().UTC(),
+		FileInfo: info,
+	}, nil
 }
 
 // Remove deletes a target by handle without reopening an absolute path.
