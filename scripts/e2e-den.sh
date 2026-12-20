@@ -55,8 +55,8 @@ prepare_engine() {
     echo "e2e-den: no maintained scanner release for linux/${goarch}; scanner specs will fail" >&2
   fi
   # Stage the verified Linux Portable Python runtime (engine + image) once per run.
-  bash "${ROOT}/scripts/harness/stage-portable-python.sh" \
-    --root "${prepared}/portable-python-root" --goos linux --goarch "${goarch}"
+  bash "${ROOT}/scripts/portable-python/stage-bundled.sh" \
+    --root "${prepared}/portable-python-root" --goos linux --goarch "${goarch}" >/dev/null
   # One cgo-enabled container build serves every shard so native AOT Python loads against container glibc.
   mkdir -p "${prepared}/container" "${LYCAON_E2E_GO_CACHE_DIR}/mod" "${LYCAON_E2E_GO_CACHE_DIR}/build"
   docker run --rm \
