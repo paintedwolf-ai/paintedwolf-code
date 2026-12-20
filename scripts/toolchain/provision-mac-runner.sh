@@ -16,9 +16,11 @@ remote() {
 commit=$(git rev-parse HEAD)
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-# Transfer only manifest-pinned model files, never the operator's caches or credentials.
+# Transfer only manifest-pinned model files from the transferred commit, never the operator's caches or credentials.
+manifest="$stage/decision-release.json"
+git show "$commit:lycaon/config/packs/painted-wolf/platform/host/decision-release.json" > "$manifest"
 python3 scripts/stage-decide-heads.py \
-	--manifest lycaon/config/packs/painted-wolf/platform/host/decision-release.json \
+	--manifest "$manifest" \
 	--source "${BIALY_HEADS_DIR:-$(python3 scripts/artifact_paths.py bin "$PWD")/decide-heads}" \
 	--destination "$stage/heads"
 
