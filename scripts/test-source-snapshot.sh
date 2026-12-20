@@ -94,9 +94,9 @@ prepare_runtime() {
   fi
   local tauri_notices=lycaon-den/src-tauri/THIRD-PARTY-NOTICES.md
   local root_notices=THIRD-PARTY-NOTICES.md
-  if [[ -s "$ROOT/$tauri_notices" && ! -e "$SNAPSHOT_DIR/$tauri_notices" && ! -L "$SNAPSHOT_DIR/$tauri_notices" ]]; then
+  if [[ -f "$ROOT/$tauri_notices" && -s "$ROOT/$tauri_notices" && ! -e "$SNAPSHOT_DIR/$tauri_notices" && ! -L "$SNAPSHOT_DIR/$tauri_notices" ]]; then
     cp "$ROOT/$tauri_notices" "$SNAPSHOT_DIR/$tauri_notices"
-  elif [[ -s "$ROOT/$root_notices" && ! -e "$SNAPSHOT_DIR/$root_notices" && ! -L "$SNAPSHOT_DIR/$root_notices" ]]; then
+  elif [[ -f "$ROOT/$root_notices" && -s "$ROOT/$root_notices" && ! -e "$SNAPSHOT_DIR/$root_notices" && ! -L "$SNAPSHOT_DIR/$root_notices" ]]; then
     cp "$ROOT/$root_notices" "$SNAPSHOT_DIR/$root_notices"
   fi
   if [[ -d "$ROOT/lycaon-den/src-tauri/engine-root/gitengine" ]]; then
