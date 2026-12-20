@@ -83,7 +83,16 @@ class DraftAdmissionLaws(unittest.TestCase):
         group = ci.raw["concurrency"]["group"]
         self.assertNotEqual(render(group, DRAFT), render(group, READY))
         check = ci.jobs["check"]
-        self.assertEqual(render(check.raw["name"], READY), "check")
+        for action in ci.trigger("pull_request")["types"]:
+            for draft in (False, True):
+                context = event("pull_request", **{"github.event.action": action,
+                                                   "github.event.pull_request.draft": draft})
+                expected = not draft or action == "ready_for_review"
+                for status in ("success", "failure", "cancelled"):
+                    with self.subTest(action=action, draft=draft, status=status):
+                        self.assertEqual(truthy(evaluate(check.condition, context, status)),
+                                         expected and status != "cancelled")
+                self.assertEqual(render(check.raw["name"], context) == "check", expected)
         self.assertNotEqual(render(check.raw["name"], DRAFT), "check")
         diagnostic = event("workflow_dispatch", **{"inputs.lane": "behavior"})
         self.assertNotEqual(render(check.raw["name"], diagnostic), "check")
