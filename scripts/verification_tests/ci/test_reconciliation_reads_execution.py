@@ -93,3 +93,13 @@ class ReconciliationReads(unittest.TestCase):
             with self.assertRaises(ValueError):
                 controller.reconcile('o/r', {'merged_at': '2026-12-19T01:00:00Z'}, record)
             api.assert_called_once_with('repos/o/r/pulls/1')
+
+    def test_a_source_change_during_dependent_updates_prevents_closure(self):
+        source = {'state': 'open', 'number': 1, 'draft': False, 'head': {'sha': HEAD}}
+        for change in ({'head': {'sha': 'b' * 40}}, {'draft': True}, {'state': 'closed'}):
+            record = {'sources': [{'number': 1, 'headRefOid': HEAD}], 'batch_head': HEAD}
+            with patch.object(controller, 'api', side_effect=[source, {**source, **change}, {}]) as api, \
+                    patch.object(controller, 'update_dependents', return_value={'state': 'reconciled'}):
+                controller.reconcile('o/r', {'number': 3, 'merged_at': '2026-12-19T01:00:00Z'}, record)
+                self.assertEqual([call.args[0] for call in api.call_args_list if len(call.args) > 1],
+                                 ['repos/o/r/pulls/3'])

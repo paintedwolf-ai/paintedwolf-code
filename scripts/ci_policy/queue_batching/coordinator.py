@@ -61,7 +61,10 @@ def reconcile(repository, pull, record):
                 landed = {**current, 'merged': True, 'merged_at': pull['merged_at']}
                 if update_dependents(repository, {'pull_request': landed})['state'] == 'incomplete':
                     raise ValueError('Dependent updates remain incomplete')
-                api(f'repos/{repository}/pulls/{row["number"]}', 'PATCH', {'state': 'closed'})
+                # Dependent merges may take several minutes. Leave later work untouched.
+                live = api(f'repos/{repository}/pulls/{row["number"]}')
+                if live['state'] == 'open' and not live['draft'] and live['head']['sha'] == row['headRefOid']:
+                    api(f'repos/{repository}/pulls/{row["number"]}', 'PATCH', {'state': 'closed'})
         settle(repository, pull, record, 'merged')
         return False
     if pull['state'] != 'open':

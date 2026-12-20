@@ -1,7 +1,7 @@
 name: Original commit certification
 run-name: >-
   ${{ github.event_name == 'workflow_dispatch' &&
-      format('DCO queue [{0}] {1} PR [{2}] {3}', inputs.queue_ref, inputs.queue_sha, inputs.pull_request, inputs.pull_request_sha || '-') ||
+      format('DCO queue [{0}] [{1}] PR [{2}] [{3}]', inputs.queue_ref, inputs.queue_sha, inputs.pull_request, inputs.pull_request_sha || '-') ||
       'Original commit certification' }}
 on:
   pull_request_target:
