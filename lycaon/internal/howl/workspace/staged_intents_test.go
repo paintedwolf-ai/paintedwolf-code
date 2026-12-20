@@ -77,6 +77,11 @@ func (s *intentTestSource) digest(rel string) string {
 
 func (s *intentTestSource) Load(_ context.Context, tables []string) (relation.Snapshot, error) {
 	out := relation.Snapshot{ID: s.snapID, Tables: map[string][][]any{}}
+	for _, p := range slices.Sorted(maps.Keys(s.files)) {
+		for _, rel := range []string{"files", "definitions", "calls"} {
+			out.Tables["coverage"] = append(out.Tables["coverage"], []any{p, rel, int64(1), int64(1), int64(0)})
+		}
+	}
 	for _, name := range tables {
 		switch name {
 		case "snapshot":

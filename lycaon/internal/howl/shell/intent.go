@@ -26,20 +26,51 @@ func (s *session) lookupSourceDigests(ctx context.Context, table string, ids []s
 	if len(ids) == 0 {
 		return nil
 	}
-	var query string
+	lease := s.store.leases["main"]
+	if lease == nil || lease.Source == nil {
+		return nil
+	}
+	var targetTable string
+	var idCol, pathCol int
 	switch table {
 	case "rename_requests":
-		query = "SELECT f.path, f.digest FROM main.definitions d JOIN main.files f ON f.path = d.path WHERE d.id = ?"
+		targetTable, idCol, pathCol = "definitions", 0, 4
 	case "retarget_requests":
-		query = "SELECT f.path, f.digest FROM main.calls c JOIN main.files f ON f.path = c.path WHERE c.site_id = ?"
+		targetTable, idCol, pathCol = "calls", 5, 2
 	default:
 		return nil
 	}
-	digests := map[string]string{}
+	snap, err := lease.Source.Load(ctx, []string{"files", targetTable})
+	if err != nil {
+		return nil
+	}
+	wanted := map[string]bool{}
 	for _, id := range ids {
-		var p, d string
-		if err := s.store.c.QueryRowContext(ctx, query, id).Scan(&p, &d); err == nil && p != "" && d != "" {
-			digests[p] = d
+		wanted[id] = true
+	}
+	fileDigests := map[string]string{}
+	for _, row := range snap.Tables["files"] {
+		if len(row) >= 3 {
+			if p, ok := row[0].(string); ok && p != "" {
+				if d, ok := row[2].(string); ok && d != "" {
+					fileDigests[p] = d
+				}
+			}
+		}
+	}
+	digests := map[string]string{}
+	for _, row := range snap.Tables[targetTable] {
+		if len(row) <= idCol || len(row) <= pathCol {
+			continue
+		}
+		id, _ := row[idCol].(string)
+		if !wanted[id] {
+			continue
+		}
+		if p, _ := row[pathCol].(string); p != "" {
+			if d := fileDigests[p]; d != "" {
+				digests[p] = d
+			}
 		}
 	}
 	if len(digests) == 0 {
