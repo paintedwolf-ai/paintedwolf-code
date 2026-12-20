@@ -44,21 +44,7 @@ func TestRunRejectsRetainedGoroutine(t *testing.T) {
 	}
 }
 
-// warmNativeDescriptorCounter initializes Go's runtime poller before a test
-// snapshots open physical descriptors.
-func warmNativeDescriptorCounter(t *testing.T) {
-	t.Helper()
-	f, err := os.Open(os.DevNull)
-	if err != nil {
-		t.Fatalf("warm the native descriptor counter: %v", err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatalf("close native descriptor warm-up handle: %v", err)
-	}
-}
-
 func TestRunRejectsUntrackedNativeHandle(t *testing.T) {
-	warmNativeDescriptorCounter(t)
 	var escaped *os.File
 	defer func() {
 		if escaped != nil {
@@ -80,7 +66,6 @@ func TestRunRejectsUntrackedNativeHandle(t *testing.T) {
 }
 
 func TestRunRejectsUnreleasedManagedReservation(t *testing.T) {
-	warmNativeDescriptorCounter(t)
 	beforeNative := DescriptorCount(t)
 	beforeManaged := CaptureHandles()
 	var lease *descriptors.Lease
