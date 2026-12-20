@@ -51,10 +51,6 @@ func newProcExitListenerFactory() experimental.FunctionListenerFactory {
 	})
 }
 
-// ErrRuntimeClosed is returned when Execute is called on a closed WazeroRuntime
-// or when Close completes while module preparation is in flight.
-var ErrRuntimeClosed = errors.New("wazero runtime closed")
-
 type compiledVariant struct {
 	compiling bool
 	done      bool
