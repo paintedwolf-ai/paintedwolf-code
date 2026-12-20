@@ -184,11 +184,9 @@ func synthesisOutcomeModel(t *testing.T, mem *store.Repositories, sessionID stri
 
 func TestIdleReferencesOnlyContinuationGetsOneBoundedEnrichment(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ChunkMaxPerPass = 1
-	cfg.SummaryInputTokens, cfg.SummaryRetryInputTokens, cfg.SummaryMessageTokens = 900, 600, 500
 	svc, mem := newCompactionManager(t, cfg)
 	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
-	failCalls := false
+	failCalls := true
 	model := &synthesisTestModel{callback: func() (string, error) {
 		if failCalls {
 			return "", errors.New("fixture provider unavailable")
@@ -198,49 +196,62 @@ func TestIdleReferencesOnlyContinuationGetsOneBoundedEnrichment(t *testing.T) {
 	sc := compaction.NewSimpleCompactor(cfg, model)
 	svc.SetCompactor(sc)
 
-	sess, err := mem.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create idle enrichment session", err)
-	testutil.FailErr(t, "append canonical rows", mem.Transcript.AppendMessages(t.Context(), sess.ID,
-		api.Message{ID: "one", Role: api.MessageRoleAssistant, Content: "first recorded observation."},
-		api.Message{ID: "two", Role: api.MessageRoleAssistant, Content: "second recorded observation."}))
-	rows, err := mem.Transcript.GetMessages(t.Context(), sess.ID)
-	testutil.FailErr(t, "read canonical rows", err)
-	last := rows[len(rows)-1]
-	record := &messageview.Continuation{
-		Format:     messageview.ContinuationFormat,
-		Window:     8192,
-		ThroughOrd: last.Ord,
-		Reason:     messageview.ContinuationReasonReferencesOnly,
-		Sources: []messageview.ContinuationSource{
-			{MessageID: rows[0].ID, Ord: rows[0].Ord, Disposition: messageview.ContinuationSourceReference},
-			{MessageID: rows[1].ID, Ord: rows[1].Ord, Disposition: messageview.ContinuationSourceReference},
-		},
-	}
-	baseline := synthesisTestBaseline(last, record, "published")
-	testutil.FailErr(t, "publish references_only baseline", mem.Compaction.PutCompactionView(t.Context(), sess.ID, baseline))
-
-	// Pass 1 on idle view: enriches one bounded step and advances SummaryThroughOrd.
-	svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
-	svc.Runner.Wait()
-	view, ok, err := mem.Compaction.GetCompactionView(t.Context(), sess.ID)
-	testutil.FailErr(t, "read view after first idle enrichment", err)
-	if !ok || view.Continuation == nil || view.Continuation.SummaryThroughOrd != rows[0].Ord ||
-		view.Continuation.Reason != messageview.ContinuationReasonReferencesOnly || model.calls != 1 {
-		t.Fatalf("first idle enrichment = %+v calls=%d", view, model.calls)
+	seedIdleView := func() (*api.Session, []api.Message) {
+		sess, err := mem.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create idle enrichment session", err)
+		testutil.FailErr(t, "append canonical rows", mem.Transcript.AppendMessages(t.Context(), sess.ID,
+			api.Message{ID: "one", Role: api.MessageRoleAssistant, Content: "first recorded observation."},
+			api.Message{ID: "two", Role: api.MessageRoleAssistant, Content: "second recorded observation."}))
+		rows, err := mem.Transcript.GetMessages(t.Context(), sess.ID)
+		testutil.FailErr(t, "read canonical rows", err)
+		last := rows[len(rows)-1]
+		record := &messageview.Continuation{
+			Format:     messageview.ContinuationFormat,
+			Window:     8192,
+			ThroughOrd: last.Ord,
+			Reason:     messageview.ContinuationReasonReferencesOnly,
+			Sources: []messageview.ContinuationSource{
+				{MessageID: rows[0].ID, Ord: rows[0].Ord, Disposition: messageview.ContinuationSourceReference},
+				{MessageID: rows[1].ID, Ord: rows[1].Ord, Disposition: messageview.ContinuationSourceReference},
+			},
+		}
+		baseline := synthesisTestBaseline(last, record, "published")
+		testutil.FailErr(t, "publish references_only baseline", mem.Compaction.PutCompactionView(t.Context(), sess.ID, baseline))
+		return sess, rows
 	}
 
-	// Pass 2 makes no progress (provider fails); Pass 3 must be stopped by the no-advance memo.
-	failCalls = true
-	model.calls = 0
-	svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
-	svc.Runner.Wait()
+	// An idle references_only view whose enrichment makes no progress gets one
+	// bounded attempt; the coverage-range no-advance memo stops repeats.
+	sessNoAdvance, _ := seedIdleView()
+	svc.runBackgroundCompactionPage(t.Context(), sessNoAdvance.ID, sc)
+	testutil.FailErr(t, "wait first idle attempt", svc.Runner.WaitContext(t.Context()))
 	if model.calls != 1 {
-		t.Fatalf("second idle pass made %d calls, want 1 bounded attempt", model.calls)
+		t.Fatalf("first idle pass made %d calls, want 1 bounded attempt", model.calls)
 	}
 	model.calls = 0
-	svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
-	svc.Runner.Wait()
+	svc.runBackgroundCompactionPage(t.Context(), sessNoAdvance.ID, sc)
+	testutil.FailErr(t, "wait repeated idle attempt", svc.Runner.WaitContext(t.Context()))
 	if model.calls != 0 {
 		t.Fatalf("repeated idle pass without progress made %d calls, want 0", model.calls)
+	}
+
+	// When the provider succeeds, an idle references_only view advances coverage
+	// to summarized and subsequent idle passes make no further calls.
+	failCalls = false
+	model.calls = 0
+	sessAdvance, rows := seedIdleView()
+	svc.runBackgroundCompactionPage(t.Context(), sessAdvance.ID, sc)
+	testutil.FailErr(t, "wait idle enrichment publication", svc.Runner.WaitContext(t.Context()))
+	view, ok, err := mem.Compaction.GetCompactionView(t.Context(), sessAdvance.ID)
+	testutil.FailErr(t, "read enriched view", err)
+	if !ok || view.Continuation == nil || view.Continuation.SummaryThroughOrd != rows[1].Ord ||
+		view.Continuation.Reason != messageview.ContinuationReasonSummarized || model.calls != 1 {
+		t.Fatalf("idle enrichment = %+v calls=%d", view, model.calls)
+	}
+	model.calls = 0
+	svc.runBackgroundCompactionPage(t.Context(), sessAdvance.ID, sc)
+	testutil.FailErr(t, "wait settled idle pass", svc.Runner.WaitContext(t.Context()))
+	if model.calls != 0 {
+		t.Fatalf("settled summarized view made %d extra calls, want 0", model.calls)
 	}
 }
