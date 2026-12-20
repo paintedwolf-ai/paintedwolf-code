@@ -1,6 +1,7 @@
 package testutil
 
 import (
+	"flag"
 	"testing"
 	"time"
 )
@@ -77,6 +78,31 @@ func TestSuiteDeadlineUsesBinaryTimeoutAndReportLead(t *testing.T) {
 	gotMalformed, ok := suiteDeadlineFrom(started, time.Minute, "bad")
 	if !ok || !gotMalformed.Equal(started.Add(time.Minute)) {
 		t.Fatalf("malformed lead = %v, %v, want %v, true", gotMalformed, ok, started.Add(time.Minute))
+	}
+}
+
+func TestBinaryTestTimeoutReadsParsedFlagSet(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		want   time.Duration
+		wantOK bool
+	}{
+		{"positive", []string{"-test.timeout=90s"}, 90 * time.Second, true},
+		{"explicit_zero", []string{"-test.timeout=0"}, 0, false},
+		{"default_zero", nil, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := flag.NewFlagSet("test", flag.ContinueOnError)
+			fs.Duration("test.timeout", 0, "")
+			if err := fs.Parse(tc.args); err != nil {
+				t.Fatalf("parse flags %v: %v", tc.args, err)
+			}
+			got, ok := binaryTestTimeout(fs, nil)
+			if ok != tc.wantOK || got != tc.want {
+				t.Fatalf("binaryTestTimeout(parsed %v) = %v, %v, want %v, %v", tc.args, got, ok, tc.want, tc.wantOK)
+			}
+		})
 	}
 }
 

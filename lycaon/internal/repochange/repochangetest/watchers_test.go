@@ -3,23 +3,25 @@ package repochangetest
 import (
 	"context"
 	"errors"
-	"fmt"
-	"strings"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestSuiteCleanupCancelsBlockedReleaseAtSharedDeadline(t *testing.T) {
 	t.Parallel()
 
-	started := time.Now().Add(-time.Second)
+	started := time.Unix(1_000, 0)
 	wantDeadline := started
 	var seenDeadline time.Time
 	var hadDeadline bool
+	var canceled bool
 
 	cleanup := suiteCleanup(started, func(ctx context.Context) error {
 		seenDeadline, hadDeadline = ctx.Deadline()
 		<-ctx.Done()
+		canceled = errors.Is(ctx.Err(), context.DeadlineExceeded)
 		return ctx.Err()
 	}, func(time.Time) (time.Time, bool) {
 		return wantDeadline, true
@@ -34,23 +36,30 @@ func TestSuiteCleanupCancelsBlockedReleaseAtSharedDeadline(t *testing.T) {
 	if !hadDeadline || !seenDeadline.Equal(wantDeadline) {
 		t.Fatalf("release context deadline = %v (%v), want %v (true)", seenDeadline, hadDeadline, wantDeadline)
 	}
-	msg := fmt.Sprint(recovered)
-	if !strings.Contains(msg, "release repository-change suite after") || !strings.Contains(msg, context.DeadlineExceeded.Error()) {
-		t.Fatalf("blocked suite cleanup panic = %q, want elapsed/deadline diagnostic with %q", msg, context.DeadlineExceeded.Error())
+	if !canceled {
+		t.Fatal("release context was not canceled with context.DeadlineExceeded")
+	}
+	panicErr, ok := recovered.(error)
+	if !ok || !errors.Is(panicErr, context.DeadlineExceeded) {
+		t.Fatalf("blocked suite cleanup panic = %T (%v), want error wrapping context.DeadlineExceeded", recovered, recovered)
 	}
 }
 
 func TestSuiteCleanupCompletesNormallyUnderSharedDeadline(t *testing.T) {
 	t.Parallel()
 
-	started := time.Now()
-	wantDeadline := started.Add(time.Minute)
+	started := time.Unix(1_000, 0)
+	wantDeadline, ok := testutil.WaitDeadline(t)
+	if !ok {
+		wantDeadline = started.Add(time.Minute)
+	}
 	var called bool
 	var seenDeadline time.Time
+	var hadDeadline bool
 
 	cleanup := suiteCleanup(started, func(ctx context.Context) error {
 		called = true
-		seenDeadline, _ = ctx.Deadline()
+		seenDeadline, hadDeadline = ctx.Deadline()
 		return nil
 	}, func(time.Time) (time.Time, bool) {
 		return wantDeadline, true
@@ -60,16 +69,17 @@ func TestSuiteCleanupCompletesNormallyUnderSharedDeadline(t *testing.T) {
 	if !called {
 		t.Fatal("suite cleanup did not call release")
 	}
-	if !seenDeadline.Equal(wantDeadline) {
-		t.Fatalf("release context deadline = %v, want %v", seenDeadline, wantDeadline)
+	if !hadDeadline || !seenDeadline.Equal(wantDeadline) {
+		t.Fatalf("release context deadline = %v (%v), want %v (true)", seenDeadline, hadDeadline, wantDeadline)
 	}
 }
 
 func TestSuiteCleanupRunsUnboundedWithoutSharedDeadline(t *testing.T) {
 	t.Parallel()
 
+	started := time.Unix(1_000, 0)
 	var hadDeadline bool
-	cleanup := suiteCleanup(time.Now(), func(ctx context.Context) error {
+	cleanup := suiteCleanup(started, func(ctx context.Context) error {
 		_, hadDeadline = ctx.Deadline()
 		return nil
 	}, func(time.Time) (time.Time, bool) {
@@ -82,7 +92,7 @@ func TestSuiteCleanupRunsUnboundedWithoutSharedDeadline(t *testing.T) {
 	}
 
 	wantErr := errors.New("shutdown failed")
-	failCleanup := suiteCleanup(time.Now(), func(context.Context) error {
+	failCleanup := suiteCleanup(started, func(context.Context) error {
 		return wantErr
 	}, func(time.Time) (time.Time, bool) {
 		return time.Time{}, false
@@ -92,7 +102,8 @@ func TestSuiteCleanupRunsUnboundedWithoutSharedDeadline(t *testing.T) {
 		defer func() { recovered = recover() }()
 		failCleanup()
 	}()
-	if !strings.Contains(fmt.Sprint(recovered), wantErr.Error()) {
-		t.Fatalf("unbounded failure panic = %q, want substring %q", fmt.Sprint(recovered), wantErr.Error())
+	panicErr, ok := recovered.(error)
+	if !ok || !errors.Is(panicErr, wantErr) {
+		t.Fatalf("unbounded failure panic = %T (%v), want error wrapping %v", recovered, recovered, wantErr)
 	}
 }

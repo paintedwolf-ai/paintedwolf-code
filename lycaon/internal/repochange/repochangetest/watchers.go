@@ -53,9 +53,9 @@ func suiteCleanup(started time.Time, release func(context.Context) error, deadli
 		}
 		if err := release(ctx); err != nil {
 			if bounded {
-				panic(fmt.Sprintf("release repository-change suite after %s (deadline %s): %v", time.Since(started).Round(time.Millisecond), deadline.Format(time.RFC3339), err))
+				panic(fmt.Errorf("release repository-change suite after %s (deadline %s): %w", time.Since(started).Round(time.Millisecond), deadline.Format(time.RFC3339), err))
 			}
-			panic("release repository-change suite: " + err.Error())
+			panic(fmt.Errorf("release repository-change suite: %w", err))
 		}
 	}
 }
