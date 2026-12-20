@@ -76,6 +76,10 @@ func (s *HarnessControl) handleHarnessToolApprovalCheckpoint(w http.ResponseWrit
 	if !ok {
 		return
 	}
+	if err := validateHarnessSecretReq(req.Secret); err != nil {
+		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, err.Error())
+		return
+	}
 	toolCallID := "harness-tc-" + uuid.NewString()
 	assistantID := "harness-a-" + uuid.NewString()
 	toolMsgID := "harness-tr-" + uuid.NewString()
@@ -158,7 +162,10 @@ func (s *HarnessControl) handleHarnessToolApprovalCheckpoint(w http.ResponseWrit
 	applyHarnessSocketCapability(&cpReq, grant, band, code)
 	applyHarnessDirectIPCapability(&cpReq, req, command, band, code)
 	applyHarnessDeclaredEndpoints(&cpReq, req)
-	applyHarnessSecretScreen(&cpReq, req, band, code)
+	if err := applyHarnessSecretScreen(&cpReq, req, band, code); err != nil {
+		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, err.Error())
+		return
+	}
 	applyHarnessFileChanges(&cpReq, req.FileChanges)
 	if err := applyHarnessPathSubjects(&cpReq, req, command, band, code); err != nil {
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, err.Error())
@@ -301,6 +308,26 @@ func applyHarnessDirectIPCapability(
 	}
 }
 
+func validateHarnessSecretReq(secret *harnessSecretReq) error {
+	if secret == nil {
+		return nil
+	}
+	if raw := strings.TrimSpace(secret.Surface); raw != "" {
+		if _, ok := secretmatch.ParseScreenSurface(raw); !ok {
+			return fmt.Errorf("secret.surface %q is not a declared screen surface", raw)
+		}
+	}
+	for i, recipient := range secret.Recipients {
+		if _, ok := secretmatch.ParseScreenSurface(string(recipient.Surface)); !ok {
+			return fmt.Errorf("secret.recipients[%d].surface %q is not a declared screen surface", i, recipient.Surface)
+		}
+		if !recipient.Surface.AcceptsDestination(recipient.Kind) {
+			return fmt.Errorf("secret.recipients[%d].kind %q does not match surface %q", i, recipient.Kind, recipient.Surface)
+		}
+	}
+	return nil
+}
+
 // applyHarnessSecretScreen seeds an outbound secret card through the payload
 // the live screen builds, so the harness exercises the real plan compiler.
 func applyHarnessSecretScreen(
@@ -308,13 +335,16 @@ func applyHarnessSecretScreen(
 	req harnessToolApprovalReq,
 	band wire.ConsequenceBand,
 	code wire.ConsequenceCode,
-) {
+) error {
 	if req.Secret == nil || cpReq == nil {
-		return
+		return nil
 	}
-	surface := secretmatch.ScreenSurface(strings.TrimSpace(req.Secret.Surface))
-	if surface == "" {
-		surface = secretmatch.SurfaceModel
+	if err := validateHarnessSecretReq(req.Secret); err != nil {
+		return err
+	}
+	surface := secretmatch.SurfaceModel
+	if raw := strings.TrimSpace(req.Secret.Surface); raw != "" {
+		surface, _ = secretmatch.ParseScreenSurface(raw)
 	}
 	ruleID := strings.TrimSpace(req.Secret.RuleTitle)
 	if req.Secret.Managed {
@@ -372,6 +402,7 @@ func applyHarnessSecretScreen(
 		IfWrong:   "Denying only blocks this request; the secret stays on your machine.",
 		AllowLine: "sending this outbound request despite the match",
 	}
+	return nil
 }
 
 func firstNonEmpty(values ...string) string {

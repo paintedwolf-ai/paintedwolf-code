@@ -3,13 +3,16 @@ package specsync
 import (
 	"go/constant"
 	"go/types"
+	"maps"
 	"slices"
 	"sort"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/test/contract/internal/wirespec"
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -30,6 +33,7 @@ var enumRules = []invariants.Invariant{
 	{Name: "string-enums-match-openapi-and-types", Anchors: []invariants.Anchor{openAPI, denTypes, apiPkg}, Check: stringEnumsMatch},
 	{Name: "grouped-vocabularies-match-generated-go-and-den", Anchors: []invariants.Anchor{invariants.Dir("docs/openapi/vocab"), invariants.File(denVocabGroupsPath), apiPkg}, Check: groupedVocabulariesMatchGenerated},
 	{Name: "redaction-sources-match-the-wire", Anchors: []invariants.Anchor{invariants.Decl(redactionSourceIn, "RedactionSource"), invariants.Decl("pkg/api", "RedactionSource")}, Check: redactionSourcesMatchTheWire},
+	{Name: "secret-screen-surfaces-match-the-wire", Anchors: []invariants.Anchor{openAPI, invariants.Decl(redactionSourceIn, "ScreenSurface"), invariants.Decl("pkg/api", "ApprovalSecretSurface")}, Check: secretScreenSurfacesMatchTheWire},
 	{Name: "scanner-slots-match-go", Anchors: []invariants.Anchor{invariants.File(scannerSlotsPath), invariants.Decl("internal/scan/catalog", "SlotCategories")}, Check: scannerSlotsMatchGo},
 	{Name: "wait-triggers-agree", Anchors: []invariants.Anchor{invariants.File(waitToolSchema), invariants.File(waitCatalog), invariants.Decl("internal/coordinator/loopwake", "WaitTrigger")}, Check: waitTriggersAgree},
 	{Name: "verdict-coverage-matches-the-wire", Anchors: []invariants.Anchor{openAPI, invariants.File(toolSchemasDir + "/submit_verdict.yaml"), invariants.File(toolSchemasDir + "/complete_leg.yaml")}, Check: verdictCoverageMatchesTheWire},
@@ -96,6 +100,124 @@ func redactionSourcesMatchTheWire(r *invariants.Run) {
 			r.Report("secretmatch.%s = %q has no api.RedactionSource", name, value)
 		}
 	}
+}
+
+// Every OpenAPI ApprovalSecretSurface value is bound as a secretmatch.ScreenSurface
+// constant and recognized by ParseScreenSurface with complete presentation facts.
+func secretScreenSurfacesMatchTheWire(r *invariants.Run) {
+	openAPIEnums, err := spec(r).Enums()
+	must(r, "list OpenAPI enums", err)
+	openAPIValues := openAPIEnums["ApprovalSecretSurface"]
+	r.Expect(len(openAPIValues), "OpenAPI ApprovalSecretSurface enum")
+	goSurfaces := slices.Collect(maps.Values(stringConsts(r, redactionSourceIn, "ScreenSurface")))
+	r.Expect(len(goSurfaces), "secretmatch.ScreenSurface constants")
+	for _, v := range checkSecretScreenSurfaces(openAPIValues, goSurfaces) {
+		r.Report("%s", v.detail)
+	}
+}
+
+type secretSurfaceViolationKind int
+
+const (
+	secretSurfaceMissingInGo secretSurfaceViolationKind = iota
+	secretSurfaceMissingInOpenAPI
+	secretSurfaceParserRejected
+	secretSurfaceParserAcceptedUndeclared
+	secretSurfaceIncompleteFacts
+)
+
+type secretSurfaceViolation struct {
+	kind    secretSurfaceViolationKind
+	surface string
+	detail  string
+}
+
+func undeclaredSurfaceOutside(sets ...map[string]bool) string {
+	candidate := "undeclared_surface"
+	for {
+		used := false
+		for _, set := range sets {
+			if set[candidate] {
+				used = true
+				break
+			}
+		}
+		if !used {
+			return candidate
+		}
+		candidate += "_x"
+	}
+}
+
+func checkSecretScreenSurfaces(openAPIValues, goSurfaces []string) []secretSurfaceViolation {
+	var violations []secretSurfaceViolation
+	openAPISet := map[string]bool{}
+	for _, value := range openAPIValues {
+		openAPISet[value] = true
+	}
+	goSet := map[string]bool{}
+	for _, value := range goSurfaces {
+		goSet[value] = true
+	}
+	for _, value := range openAPIValues {
+		if !goSet[value] {
+			violations = append(violations, secretSurfaceViolation{
+				kind:    secretSurfaceMissingInGo,
+				surface: value,
+				detail:  "OpenAPI ApprovalSecretSurface " + value + " has no secretmatch.ScreenSurface constant",
+			})
+		}
+		surface, ok := secretmatch.ParseScreenSurface(value)
+		if !ok || string(surface) != value {
+			violations = append(violations, secretSurfaceViolation{
+				kind:    secretSurfaceParserRejected,
+				surface: value,
+				detail:  "secretmatch.ParseScreenSurface(" + value + ") rejected declared OpenAPI surface",
+			})
+			continue
+		}
+		if strings.TrimSpace(surface.Label()) == "" {
+			violations = append(violations, secretSurfaceViolation{
+				kind:    secretSurfaceIncompleteFacts,
+				surface: value,
+				detail:  "secretmatch.ScreenSurface " + value + " has no declared presentation label",
+			})
+		}
+		if dest := surface.DestinationKind(); dest == "" || !surface.AcceptsDestination(dest) {
+			violations = append(violations, secretSurfaceViolation{
+				kind:    secretSurfaceIncompleteFacts,
+				surface: value,
+				detail:  "secretmatch.ScreenSurface " + value + " has no accepted destination kind",
+			})
+		}
+		note := strings.TrimSpace(surface.RedactionNote())
+		if surface.CanRedact() != (note == "") {
+			violations = append(violations, secretSurfaceViolation{
+				kind:    secretSurfaceIncompleteFacts,
+				surface: value,
+				detail:  "secretmatch.ScreenSurface " + value + " has inconsistent redaction support",
+			})
+		}
+	}
+	for _, value := range goSurfaces {
+		if !openAPISet[value] {
+			violations = append(violations, secretSurfaceViolation{
+				kind:    secretSurfaceMissingInOpenAPI,
+				surface: value,
+				detail:  "secretmatch.ScreenSurface " + value + " is missing from OpenAPI ApprovalSecretSurface",
+			})
+		}
+	}
+	for _, undeclared := range []string{"", undeclaredSurfaceOutside(openAPISet, goSet)} {
+		if _, ok := secretmatch.ParseScreenSurface(undeclared); ok {
+			violations = append(violations, secretSurfaceViolation{
+				kind:    secretSurfaceParserAcceptedUndeclared,
+				surface: undeclared,
+				detail:  "secretmatch.ParseScreenSurface(" + undeclared + ") accepted undeclared surface",
+			})
+		}
+	}
+	return violations
 }
 
 // Both scanner pickers use the slot order in ScanCategory.

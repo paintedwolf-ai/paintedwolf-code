@@ -13564,6 +13564,11 @@ export interface components {
             preview_note?: string;
         };
         /**
+         * @description Host-mediated outbound seam that raised the secret approval.
+         * @enum {string}
+         */
+        ApprovalSecretSurface: "web_search" | "fetch_url" | "http_request" | "mcp" | "model_request" | "visual_perception" | "command" | "terminal" | "file";
+        /**
          * @description Who receives the value. `model_provider` is the configured AI provider and the model reads the send; `service` is an external destination the host addresses by URL; `process` is a local process whose onward destinations this app does not observe; `file` is a local file on disk.
          * @enum {string}
          */
@@ -13571,7 +13576,7 @@ export interface components {
         /** @description Reviewed handoff identity. It does not assert onward delivery or authentication. */
         ApprovalSecretRecipient: {
             label: string;
-            surface: string;
+            surface: components["schemas"]["ApprovalSecretSurface"];
             kind: components["schemas"]["ApprovalSecretDestinationKind"];
         };
         /** @enum {string} */
@@ -35152,6 +35157,7 @@ export type PackageIdentityStatus = components["schemas"]["PackageIdentityStatus
 export type ApprovalTarget = components["schemas"]["ApprovalTarget"];
 export type ApprovalSubject = components["schemas"]["ApprovalSubject"];
 export type ApprovalFileChange = components["schemas"]["ApprovalFileChange"];
+export type ApprovalSecretSurface = components["schemas"]["ApprovalSecretSurface"];
 export type ApprovalSecretDestinationKind = components["schemas"]["ApprovalSecretDestinationKind"];
 export type ApprovalSecretRecipient = components["schemas"]["ApprovalSecretRecipient"];
 export type ApprovalSecretOriginKind = components["schemas"]["ApprovalSecretOriginKind"];
