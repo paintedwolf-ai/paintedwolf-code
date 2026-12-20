@@ -6,7 +6,7 @@ import unittest
 
 from ci_policy import hosted_plan
 from release_preparation import plan as preparation_plan
-from verification_tests.ci.workflows import ROOT, plan, render, workflow
+from verification_tests.ci.workflows import ROOT, evaluate, plan, render, truthy, workflow, workflows
 
 
 def is_macos(runner):
@@ -47,7 +47,8 @@ def weight(name, job, inputs):
         return 1, int(is_macos(runner))
     limit = strategy.get("max-parallel")
     if (name, job.name) == ("verification", "verify"):
-        limit = hosted_plan.max_parallel(inputs["profile"])
+        outputs = {"max-parallel": str(hosted_plan.max_parallel(inputs["profile"]))}
+        limit = int(render(limit, {"needs": {"plan": {"outputs": outputs}}}))
     elif limit is not None:
         limit = int(render(limit, {"inputs": inputs}))
     if (name, job.name) in DYNAMIC:
@@ -63,15 +64,19 @@ def weight(name, job, inputs):
     return held, min(held, sum(map(is_macos, runners)))
 
 
-def flatten(name, inputs, prefix=""):
+def flatten(name, inputs, prefix="", event=None):
     """Every job of a run, with its weight and the jobs that finish before it starts."""
     spec = workflow(name)
     nodes, members = {}, {}
     for job_name, job in spec.jobs.items():
         key = prefix + job_name
+        if event and not truthy(evaluate(job.condition or "true", event)):
+            members[job_name] = set()
+            continue
         called = job.called()
         if called:
-            values = {field: value for field, value in (job.raw.get("with") or {}).items() if "${{" not in str(value)}
+            values = {field: render(value, event) if event else value
+                      for field, value in (job.raw.get("with") or {}).items() if event or "${{" not in str(value)}
             child = flatten(called.path.removeprefix(".github/workflows/").removesuffix(".yml"), values, key + "/")
             nodes.update(child)
             members[job_name] = set(child)
@@ -109,7 +114,73 @@ def peak(nodes, index):
     return best
 
 
+def ci_peaks(event, profile=""):
+    context = {"github": {"event_name": event, "event": {"pull_request": {"draft": False}}},
+               "inputs": {"profile": profile, "lane": ""}}
+    nodes = flatten("ci", {}, event=context)
+    return tuple(peak(nodes, index) for index in (0, 1))
+
+
+def times(field, size):
+    if field == "*":
+        return range(size)
+    if field.startswith("*/"):
+        return range(0, size, int(field[2:]))
+    return [int(number) for number in field.split(",")]
+
+
 class RunnerBudgetLaws(unittest.TestCase):
+    def test_one_fast_run_one_queue_entry_and_nightly_fit_together(self):
+        # Each run advances independently. Summing their individual peaks bounds
+        # every ordering, including when only a subset of the runs is active.
+        ceilings = plan()["capacity"]["hosted"]
+        self.assertLessEqual(ceilings["jobs"], 20)
+        self.assertLessEqual(ceilings["macos"], 5)
+        nightly = flatten("nightly", {})
+        night = tuple(peak(nightly, index) for index in (0, 1))
+        fast = (ci_peaks("pull_request"), ci_peaks("workflow_dispatch", "fast"))
+        queue = (ci_peaks("merge_group"), ci_peaks("workflow_dispatch", "integration"))
+        for ready, integration in product(fast, queue):
+            with self.subTest(fast=ready, queue=integration, nightly=night):
+                for index, kind in enumerate(("jobs", "macos")):
+                    self.assertLessEqual(ready[index] + integration[index] + night[index], ceilings[kind])
+
+    def test_nightly_ordering_preserves_selected_work_after_skips_and_failures(self):
+        jobs = workflow("nightly-verification").jobs
+        suites = workflow("nightly").dispatch_inputs()["suite"]["options"]
+        for suite, status in product(suites, ("success", "failure", "cancelled")):
+            with self.subTest(suite=suite, status=status):
+                for name, selected in (("verification", suite != "release"),
+                                       ("platform", suite == "all"),
+                                       ("e2e", suite in {"all", "e2e"}),
+                                       ("installed-upgrade", suite in {"all", "release"})):
+                    job = jobs[name]
+                    needs = {key: {"result": status if suite == "all" else "skipped"} for key in job.needs}
+                    if name == "installed-upgrade" and selected:
+                        needs["installed-upgrade-fixtures"]["result"] = "success"
+                    context = {"inputs": {"suite": suite}, "needs": needs}
+                    self.assertEqual(truthy(evaluate(job.condition, context, status)),
+                                     selected and status != "cancelled", name)
+                    if name == "installed-upgrade":
+                        needs["installed-upgrade-fixtures"]["result"] = "failure"
+                        self.assertFalse(truthy(evaluate(job.condition, context, "failure")))
+
+    def test_rehearsal_order_does_not_turn_failure_into_a_skip(self):
+        for job in workflow("release-rehearsal").jobs.values():
+            if job.needs:
+                self.assertTrue(truthy(evaluate(job.condition or "success()", {}, "failure")))
+                self.assertFalse(truthy(evaluate(job.condition or "success()", {}, "cancelled")))
+
+    def test_weekly_and_daily_schedules_have_distinct_start_times(self):
+        starts = {}
+        for spec in workflows():
+            for schedule in spec.trigger("schedule"):
+                minute, hour, day, month, weekday = schedule["cron"].split()
+                self.assertEqual((day, month), ("*", "*"), spec.path)
+                for instant in product(times(weekday, 7), times(hour, 24), times(minute, 60)):
+                    self.assertNotIn(instant, starts, (spec.path, starts.get(instant)))
+                    starts[instant] = spec.path
+
     def test_each_scheduled_run_fits_the_plans_hosted_ceilings(self):
         ceilings = plan()["capacity"]["hosted"]
         self.assertLessEqual(ceilings["macos"], ceilings["jobs"])
