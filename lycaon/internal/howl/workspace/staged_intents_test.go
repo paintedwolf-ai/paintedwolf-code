@@ -246,12 +246,24 @@ func newStagedIntentHarness(t *testing.T, publishHook func(Publish) Publish) *st
 	if publishHook != nil {
 		pub = publishHook(pub)
 	}
-	reviews, err := frame.Reviews(entry.Key, stageBudget{}, propose)
+	reviews, err := frame.Reviews(entry.Key, &stageBudget{}, propose)
 	testutil.FailErr(t, "reviews", err)
 	reviews.WithPublish(pub)
 	t.Cleanup(reviews.Close)
 	h.reviews = reviews
 	return h
+}
+
+type singleStageBroker struct {
+	shell.Broker
+	stage shell.Staging
+}
+
+func (b singleStageBroker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
+	if !readonly {
+		return b.stage.Lease(ctx)
+	}
+	return b.Broker.Open(ctx, operand, true)
 }
 
 func (h *stagedIntentHarness) openStaged(t *testing.T, opID string) (*Stage, *shell.Reader) {
@@ -261,7 +273,7 @@ func (h *stagedIntentHarness) openStaged(t *testing.T, opID string) (*Stage, *sh
 	r, err := shell.OpenStaged(t.Context(), shell.Invocation{
 		Args:        []string{h.operand},
 		Broker:      singleStageBroker{Broker: h.broker, stage: st},
-		Budget:      stageBudget{},
+		Budget:      &stageBudget{},
 		Origin:      relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
 		OperationID: opID,
 		Previews:    h.reviews,
@@ -276,7 +288,7 @@ func (h *stagedIntentHarness) runShell(t *testing.T, opID, sqlText string) (shel
 	res, err := shell.Run(t.Context(), shell.Invocation{
 		Args:        []string{h.operand, sqlText},
 		Broker:      h.broker,
-		Budget:      stageBudget{},
+		Budget:      &stageBudget{},
 		Origin:      relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
 		OperationID: opID,
 		Previews:    h.reviews,

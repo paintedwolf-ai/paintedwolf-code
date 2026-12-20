@@ -3,6 +3,8 @@ package portablepython_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"maps"
@@ -30,18 +32,18 @@ type diskGraphView struct {
 	gen     int64
 }
 
-func (v *diskGraphView) Identity() graph.RootIdentity {
+func (v *diskGraphView) Identity() graph.Identity {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return graph.RootIdentity{RootID: v.rootID, Generation: v.gen, SnapshotID: fmt.Sprintf("%s-g%d", v.rootID, v.gen)}
+	return graph.Identity{RootID: v.rootID, Label: "src", SnapshotID: fmt.Sprintf("%s-g%d", v.rootID, v.gen), Visibility: "v1"}
 }
 
-func (v *diskGraphView) Valid(context.Context) error { return nil }
+func (v *diskGraphView) Validate(context.Context) error { return nil }
 
-func (v *diskGraphView) List(_ context.Context) ([]graph.FileInfo, error) {
+func (v *diskGraphView) Files(_ context.Context) ([]graph.File, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	var out []graph.FileInfo
+	var out []graph.File
 	err := filepath.WalkDir(v.rootDir, func(p string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -50,18 +52,28 @@ func (v *diskGraphView) List(_ context.Context) ([]graph.FileInfo, error) {
 		if err != nil {
 			return err
 		}
-		info, err := d.Info()
+		raw, err := os.ReadFile(p)
 		if err != nil {
 			return err
 		}
-		out = append(out, graph.FileInfo{Path: filepath.ToSlash(rel), Size: info.Size(), ModTime: info.ModTime()})
+		sum := sha256.Sum256(raw)
+		lang := ""
+		switch filepath.Ext(rel) {
+		case ".go":
+			lang = "go"
+		case ".py":
+			lang = "python"
+		case ".js":
+			lang = "javascript"
+		}
+		out = append(out, graph.File{Path: filepath.ToSlash(rel), Lang: lang, Digest: hex.EncodeToString(sum[:]), Size: int64(len(raw))})
 		return nil
 	})
 	return out, err
 }
 
-func (v *diskGraphView) Read(_ context.Context, rel string) ([]byte, error) {
-	return os.ReadFile(filepath.Join(v.rootDir, filepath.FromSlash(rel)))
+func (v *diskGraphView) Read(_ context.Context, f graph.File) ([]byte, error) {
+	return os.ReadFile(filepath.Join(v.rootDir, filepath.FromSlash(f.Path)))
 }
 
 func applyPreviewToDisk(v *diskGraphView) workspace.Publish {
@@ -250,13 +262,13 @@ func TestPythonAndShellRefactorParityMultiLanguage(t *testing.T) {
 }
 
 func TestPythonGuestRenameCommitAndRollbackBoundary(t *testing.T) {
-	imageDir := requireLiveCPythonImage(t)
+	svc := newRealPortablePythonService(t)
+	if !svc.WorkspaceAvailable() {
+		t.Fatal("missing verified importer")
+	}
 	fx := newRefactorFixture(t, map[string]string{
 		"main.py": "def old():\n    return 1\n\ndef run():\n    return old()\n",
 	})
-	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: imageDir, ScratchRoot: t.TempDir()})
-	testutil.FailErr(t, "new service", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close service", svc.Close(t.Context())) })
 
 	keys := []string{fx.entry.Key}
 	dbs := portablepython.Databases{
@@ -307,8 +319,13 @@ print("ok")
 `, dbs.Namespace, fx.entry.Name)
 
 	resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
-		Code:      program,
-		HostRoots: []pythondocuments.HostRootConfig{{ID: "root-A", Dir: fx.rootDir}},
+		RawArgs:   map[string]any{"code": program},
+		ReadOnly:  true,
+		CallID:    "pw04-guest",
+		Actor:     "coordinator",
+		View:      "primary",
+		Surface:   "agent",
+		Roots:     []pythondocuments.HostRootConfig{{ID: "root-A", Dir: fx.rootDir}},
 		Databases: func(context.Context, string) (portablepython.Databases, error) { return dbs, nil },
 	})
 	testutil.FailErr(t, "execute guest program", err)
