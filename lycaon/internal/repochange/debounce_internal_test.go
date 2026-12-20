@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestDebouncerOverflowBecomesStructuralResync(t *testing.T) {
@@ -135,7 +135,7 @@ func TestDebouncerDoesNotCoverAnUnpublishedEpochBetweenChanges(t *testing.T) {
 	}
 }
 
-func TestDebouncerFlushWaitsForClaimedInFlightDelivery(t *testing.T) {
+func TestExpediteCoversClaimedInFlightDelivery(t *testing.T) {
 	dir := t.TempDir()
 	wantDir := canonicalDir(dir)
 	d := newDebouncer(time.Hour)
@@ -180,9 +180,9 @@ func TestDebouncerFlushWaitsForClaimedInFlightDelivery(t *testing.T) {
 	}()
 	defer func() {
 		releaseDelivery()
-		<-deliverDone
+		testutil.Receive(t, "in-flight delivery exits", deliverDone)
 	}()
-	<-entered
+	testutil.Receive(t, "observer entered", entered)
 
 	d.mu.Lock()
 	pendingCount, activeCount := len(d.pending), len(d.active)
@@ -191,28 +191,25 @@ func TestDebouncerFlushWaitsForClaimedInFlightDelivery(t *testing.T) {
 		t.Fatalf("claimed in-flight state: pending=%d active=%d, want pending=0 active=1", pendingCount, activeCount)
 	}
 
-	flushed := make(chan struct{})
-	go func() {
-		d.flush(t.Context())
-		close(flushed)
-	}()
-	for range 16 {
-		runtime.Gosched()
-	}
-	select {
-	case <-flushed:
-		t.Fatal("flush returned before claimed in-flight delivery completed")
-	default:
+	waitSet := d.expedite(dir)
+	if len(waitSet) != 1 || waitSet[0] != done {
+		t.Fatalf("expedite wait set = %d channels (match=%t), want 1 matching claimed delivery", len(waitSet), len(waitSet) == 1 && waitSet[0] == done)
 	}
 
+	waiterStarted := make(chan struct{})
+	waiterDone := make(chan struct{})
+	go func() {
+		close(waiterStarted)
+		for _, ch := range waitSet {
+			<-ch
+		}
+		close(waiterDone)
+	}()
+	testutil.Receive(t, "waiter started", waiterStarted)
+
 	releaseDelivery()
-	<-flushed
+	testutil.Receive(t, "waiter observed completion", waiterDone)
 	if !recorded.Load() {
-		t.Fatal("observer callback had not recorded event when flush returned")
-	}
-	select {
-	case <-done:
-	default:
-		t.Fatal("publication completion channel remained open after flush returned")
+		t.Fatal("observer callback had not recorded event when expedite completion settled")
 	}
 }

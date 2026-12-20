@@ -176,7 +176,7 @@ func (d *debouncer) flush(ctx context.Context) {
 		}
 		d.mu.Unlock()
 		if len(keys) == 0 {
-			break
+			return
 		}
 		for _, k := range keys {
 			d.mu.Lock()
@@ -185,19 +185,6 @@ func (d *debouncer) flush(ctx context.Context) {
 			if ent != nil {
 				d.deliver(ctx, k, ent)
 			}
-		}
-	}
-	d.mu.Lock()
-	active := make([]<-chan struct{}, 0, len(d.active))
-	for ent := range d.active {
-		active = append(active, ent.done)
-	}
-	d.mu.Unlock()
-	for _, done := range active {
-		select {
-		case <-done:
-		case <-ctx.Done():
-			return
 		}
 	}
 }
@@ -354,6 +341,12 @@ func worktreeChanges(byPath map[string]WorktreeChangeKind) []WorktreeChange {
 		changes = append(changes, WorktreeChange{Path: path, Kind: kind})
 	}
 	return changes
+}
+
+// ExpeditePublications starts any pending debounced burst for dir and returns
+// the completion channels of every pending or in-flight delivery for dir.
+func ExpeditePublications(dir string) []<-chan struct{} {
+	return processWatchers().debounce.expedite(dir)
 }
 
 // expedite starts any pending burst for dir on its own goroutine and returns
