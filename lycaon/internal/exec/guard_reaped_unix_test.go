@@ -90,8 +90,11 @@ func TestKillAfterReapWaitsForObservedStopBeforeFinalScan(t *testing.T) {
 	g.ops.now = func() time.Time { return now }
 	g.ops.stopPoll = func(d time.Duration) {
 		// Guard lock must not be held while waiting for stop observation.
-		g.mu.Lock()
-		g.mu.Unlock()
+		if !g.mu.TryLock() {
+			t.Error("guard lock held during stopPoll")
+		} else {
+			g.mu.Unlock()
+		}
 		now = now.Add(d)
 		if stopRequested {
 			stopObserved = true
@@ -200,7 +203,7 @@ func TestSweepReapedSessionWitnessLossSkipsScan(t *testing.T) {
 	}
 }
 
-func TestSweepReapedSessionFailureModesPreserveTrackingAndUnstrandStopped(t *testing.T) {
+func TestSweepReapedSessionSignalFailuresPreserveTrackingAndUnstrandStopped(t *testing.T) {
 	t.Run("SIGKILL failure sends SIGCONT and keeps reaper tracking", func(t *testing.T) {
 		leader := osprocess.Incarnation{PID: 300, Start: 10}
 		member := osprocess.Incarnation{PID: 301, Start: 11}
@@ -334,7 +337,9 @@ func TestSweepReapedSessionFailureModesPreserveTrackingAndUnstrandStopped(t *tes
 			t.Fatal("release untracked session after stop-observation timeout")
 		}
 	})
+}
 
+func TestSweepReapedSessionPassExhaustionAndMidScanWitnessRetry(t *testing.T) {
 	t.Run("pass exhaustion on 8th pass marks unresolved and keeps reaper tracking", func(t *testing.T) {
 		leader := osprocess.Incarnation{PID: 500, Start: 10}
 		initial := osprocess.Incarnation{PID: 501, Start: 501}
@@ -374,6 +379,7 @@ func TestSweepReapedSessionFailureModesPreserveTrackingAndUnstrandStopped(t *tes
 						stopped[inc] = true
 					case syscall.SIGKILL:
 						killed[inc] = true
+					default:
 					}
 					return nil
 				},
@@ -451,6 +457,7 @@ func TestSweepReapedSessionFailureModesPreserveTrackingAndUnstrandStopped(t *tes
 					stopped[inc] = true
 				case syscall.SIGKILL:
 					killed[inc] = true
+				default:
 				}
 				return nil
 			},
@@ -467,7 +474,9 @@ func TestSweepReapedSessionFailureModesPreserveTrackingAndUnstrandStopped(t *tes
 			t.Fatalf("third member m3 missed after mid-scan witness loss: updated=%+v killed=%+v", updated, killed)
 		}
 	})
+}
 
+func TestSweepReapedSessionListingFailureAndReplacementFiltering(t *testing.T) {
 	t.Run("failed process listing marks unresolved and preserves reaper tracking", func(t *testing.T) {
 		leader := osprocess.Incarnation{PID: 650, Start: 10}
 		member := osprocess.Incarnation{PID: 651, Start: 651}
@@ -535,97 +544,99 @@ func TestSweepReapedSessionFailureModesPreserveTrackingAndUnstrandStopped(t *tes
 			t.Fatalf("replacement PID outside session was signaled or retained: updated=%+v signaled=%+v", updated, signaled)
 		}
 	})
+}
 
-	t.Run("overlapping kill and release coordinates completion and preserves late error tracking", func(t *testing.T) {
-		leader := osprocess.Incarnation{PID: 800, Start: 10}
-		m1 := osprocess.Incarnation{PID: 801, Start: 801}
-		m2 := osprocess.Incarnation{PID: 802, Start: 802}
-		sweepEntered := make(chan struct{})
-		releaseSweep := make(chan struct{})
-		enteredOnce := false
-		var untracked atomic.Bool
-		var m2Signals []syscall.Signal
-		now := time.Unix(1_700_000_000, 0)
+func TestSweepReapedSessionOverlappingKillAndReleaseCoordinatesCompletion(t *testing.T) {
+	leader := osprocess.Incarnation{PID: 800, Start: 10}
+	m1 := osprocess.Incarnation{PID: 801, Start: 801}
+	m2 := osprocess.Incarnation{PID: 802, Start: 802}
+	sweepEntered := make(chan struct{})
+	releaseSweep := make(chan struct{})
+	enteredOnce := false
+	var untracked atomic.Bool
+	var m2Signals []syscall.Signal
+	now := time.Unix(1_700_000_000, 0)
 
-		g := &unixGuard{
-			leader:     leader,
-			reaped:     true,
-			terminated: true,
-			snapshot:   []osprocess.Incarnation{m1},
-			untrack:    func() { untracked.Store(true) },
-			ops: guardOps{
-				now:              func() time.Time { return now },
-				stopPoll:         func(d time.Duration) { now = now.Add(d) },
-				incarnationAlive: func(inc osprocess.Incarnation) bool { return inc == m1 || inc == m2 },
-				incarnationState: func(osprocess.Incarnation) osprocess.ProcessState { return osprocess.StateStopped },
-				incarnationInSession: func(inc osprocess.Incarnation, sid int) bool {
-					return sid == leader.PID && (inc == m1 || inc == m2)
-				},
-				sessionMembers: func(int) []int {
-					if !enteredOnce {
-						enteredOnce = true
-						close(sweepEntered)
-						<-releaseSweep
-					}
-					return []int{m1.PID, m2.PID}
-				},
-				incarnationOf: func(pid int) (osprocess.Incarnation, bool) {
-					if pid == m2.PID {
-						return m2, true
-					}
-					return m1, pid == m1.PID
-				},
-				signalProcess: func(inc osprocess.Incarnation, sig syscall.Signal) error {
-					if inc == m2 {
-						m2Signals = append(m2Signals, sig)
-						if sig == syscall.SIGKILL {
-							return syscall.EPERM
-						}
-					}
-					return nil
-				},
+	g := &unixGuard{
+		leader:     leader,
+		reaped:     true,
+		terminated: true,
+		snapshot:   []osprocess.Incarnation{m1},
+		untrack:    func() { untracked.Store(true) },
+		ops: guardOps{
+			now:              func() time.Time { return now },
+			stopPoll:         func(d time.Duration) { now = now.Add(d) },
+			incarnationAlive: func(inc osprocess.Incarnation) bool { return inc == m1 || inc == m2 },
+			incarnationState: func(osprocess.Incarnation) osprocess.ProcessState { return osprocess.StateStopped },
+			incarnationInSession: func(inc osprocess.Incarnation, sid int) bool {
+				return sid == leader.PID && (inc == m1 || inc == m2)
 			},
-		}
+			sessionMembers: func(int) []int {
+				if !enteredOnce {
+					enteredOnce = true
+					close(sweepEntered)
+					<-releaseSweep
+				}
+				return []int{m1.PID, m2.PID}
+			},
+			incarnationOf: func(pid int) (osprocess.Incarnation, bool) {
+				if pid == m2.PID {
+					return m2, true
+				}
+				return m1, pid == m1.PID
+			},
+			signalProcess: func(inc osprocess.Incarnation, sig syscall.Signal) error {
+				if inc == m2 {
+					m2Signals = append(m2Signals, sig)
+					if sig == syscall.SIGKILL {
+						return syscall.EPERM
+					}
+				}
+				return nil
+			},
+		},
+	}
 
-		killDone := make(chan struct{})
-		go func() {
-			defer close(killDone)
-			g.kill(nil)
-		}()
-		<-sweepEntered
+	killDone := make(chan struct{})
+	go func() {
+		defer close(killDone)
+		g.kill(nil)
+	}()
+	<-sweepEntered
 
-		// Confirm guard mutex is not held while kill's sweep is blocked.
-		g.mu.Lock()
-		g.mu.Unlock()
+	// Confirm guard mutex is not held while kill's sweep is blocked.
+	if !g.mu.TryLock() {
+		t.Fatal("guard lock held while kill sweep was blocked")
+	}
+	g.mu.Unlock()
 
-		releaseDone := make(chan struct{})
-		go func() {
-			defer close(releaseDone)
-			g.release()
-		}()
+	releaseDone := make(chan struct{})
+	go func() {
+		defer close(releaseDone)
+		g.release()
+	}()
 
-		// Give release a chance to reach the sweep barrier; it must not complete or untrack.
-		select {
-		case <-releaseDone:
-			t.Fatal("release completed before overlapping kill sweep published results")
-		case <-time.After(20 * time.Millisecond):
-		}
-		if untracked.Load() {
-			t.Fatal("release untracked while kill sweep was still in flight")
-		}
+	// Give release a chance to reach the sweep barrier; it must not complete or untrack.
+	select {
+	case <-releaseDone:
+		t.Fatal("release completed before overlapping kill sweep published results")
+	case <-time.After(20 * time.Millisecond):
+	}
+	if untracked.Load() {
+		t.Fatal("release untracked while kill sweep was still in flight")
+	}
 
-		close(releaseSweep)
-		<-killDone
-		<-releaseDone
+	close(releaseSweep)
+	<-killDone
+	<-releaseDone
 
-		if !g.unresolved {
-			t.Fatal("overlapping kill error was lost")
-		}
-		if untracked.Load() {
-			t.Fatal("release untracked despite error published by overlapping kill sweep")
-		}
-		if !slices.Contains(g.snapshot, m2) || !slices.Contains(m2Signals, syscall.SIGKILL) {
-			t.Fatalf("discovered m2 was not published and signaled: snapshot=%+v m2Signals=%v", g.snapshot, m2Signals)
-		}
-	})
+	if !g.unresolved {
+		t.Fatal("overlapping kill error was lost")
+	}
+	if untracked.Load() {
+		t.Fatal("release untracked despite error published by overlapping kill sweep")
+	}
+	if !slices.Contains(g.snapshot, m2) || !slices.Contains(m2Signals, syscall.SIGKILL) {
+		t.Fatalf("discovered m2 was not published and signaled: snapshot=%+v m2Signals=%v", g.snapshot, m2Signals)
+	}
 }

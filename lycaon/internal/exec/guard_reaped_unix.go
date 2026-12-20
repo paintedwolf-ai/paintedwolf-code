@@ -167,6 +167,7 @@ func awaitStoppedOrExited(inc osprocess.Incarnation, deadline time.Time, ops gua
 		switch ops.incarnationState(inc) {
 		case osprocess.StateStopped, osprocess.StateExited:
 			return true
+		case osprocess.StateRunning, osprocess.StateUnknown:
 		}
 		remaining := deadline.Sub(ops.now())
 		if remaining <= 0 {
