@@ -84,7 +84,7 @@ func TestGetTranscriptPageProjectsWorkerSummaryAcrossSeparatedPagesAndRestart(t 
 		SourceContext:  &api.SourceContext{Locations: []api.NavigationTarget{{RootID: "fresh-root", Path: "fresh.go", EntryKind: api.NavigationEntryKindFile}}},
 	}))
 
-	checkPageOne := func(label string, database *db.DB, svc *transcript.Service, repo store.TranscriptRepository) {
+	checkPageOne := func(label string, database *db.Store, svc *transcript.Service, repo store.TranscriptRepository) {
 		t.Helper()
 		// Verify shared bounded latest-summary lookup directly decodes paired SourceContext via messageFromRow.
 		latestProj, ok, err := store.LatestWorkerSummary(ctx, database, sess.ID, "job-cross-page")
