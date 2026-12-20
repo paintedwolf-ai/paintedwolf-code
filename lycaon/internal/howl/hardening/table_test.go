@@ -24,7 +24,7 @@ func TestHardeningPolicyAndRouteCatalog(t *testing.T) {
 			t.Fatalf("deferred route %q missing dependency", r.ID)
 		}
 	}
-	if len(spec.Routes) != 5 || active != 2 {
-		t.Fatalf("got %d routes (%d active), want 5 (2 active)", len(spec.Routes), active)
+	if len(spec.Routes) != 5 || active != 3 {
+		t.Fatalf("got %d routes (%d active), want 5 (3 active)", len(spec.Routes), active)
 	}
 }
