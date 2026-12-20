@@ -471,7 +471,7 @@ type docCoreFixture struct {
 	projectID   string
 	rootID      string
 	doc         wire.EditorDocument
-	replicaID   uint64
+	replicaID   uint32
 	changeOpID  string
 	sessionID   string
 	anchorMsgID string
