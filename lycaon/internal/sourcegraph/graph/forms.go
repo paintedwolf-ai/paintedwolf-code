@@ -76,7 +76,7 @@ var schemeOperands = map[string]struct {
 	first, last int
 	elements    bool
 }{
-	"define":        {1, 1, false},
+	"define":        {1, 1, true},
 	"let":           {1, 1, true},
 	"let*":          {1, 1, true},
 	"letrec":        {1, 1, true},
@@ -91,7 +91,7 @@ var schemeOperands = map[string]struct {
 	"cond":          {1, 0, false},
 	"case":          {2, 0, false},
 	"case-lambda":   {1, 0, false},
-	"syntax-rules":  {1, 0, false},
+	"syntax-rules":  {1, 0, true},
 }
 
 // schemeSyntax reports a list that an enclosing standard form reads as
