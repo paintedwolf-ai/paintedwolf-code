@@ -8,6 +8,7 @@ import os
 import subprocess
 import time
 
+from ci_policy.dispatch_identity import pending_checks
 from ci_policy.github import api
 
 LABEL = 'update-conflict'
@@ -131,12 +132,19 @@ def request(repository, pull, landed, sleep):
 
 
 def dispatch(repository, pull):
-    # A merge by the Actions token starts no certification and only a CI run held
-    # for approval; dispatch is the supported way to run both.
-    api(f'repos/{repository}/actions/workflows/ci.yml/dispatches', 'POST',
-        {'ref': pull['head']['ref'], 'inputs': {'profile': 'fast'}})
-    api(f'repos/{repository}/actions/workflows/dco.yml/dispatches', 'POST',
-        {'ref': 'main', 'inputs': {'pull_request': str(pull['number'])}})
+    """Revalidate the exact ready head after reading its dispatch history."""
+    fast, certification = pending_checks(repository, pull)
+    number, head = str(pull['number']), pull['head']
+    for needed, workflow, ref, inputs in (
+            (fast, 'ci.yml', head['ref'], {'profile': 'fast', 'pull_request': number}),
+            (certification, 'dco.yml', 'main', {'pull_request': number, 'pull_request_sha': head['sha']})):
+        if not needed:
+            continue
+        current = api(f'repos/{repository}/pulls/{number}')
+        if (current['state'] != 'open' or current['draft'] or current['base']['ref'] != 'main'
+                or current['head']['sha'] != head['sha'] or current['head']['ref'] != head['ref']):
+            raise ValueError(f'PR #{number} changed during dispatch')
+        api(f'repos/{repository}/actions/workflows/{workflow}/dispatches', 'POST', {'ref': ref, 'inputs': inputs})
 
 
 def settle(repository, requested, landed, sleep):
@@ -213,7 +221,7 @@ def update_dependents(repository, event, sleep=time.sleep):
         return {'state': 'not_applicable'}
     outcomes, requested, failures = {}, {}, []
     anchor, anchor_checked = None, False
-    for candidate in open_pulls(repository):
+    for candidate in list(open_pulls(repository)):
         if not dependent(candidate, pull, repository):
             if not auto_retarget_candidate(candidate, pull, repository):
                 continue
@@ -243,7 +251,9 @@ def update_dependents(repository, event, sleep=time.sleep):
 
 def clear_conflict(repository, event):
     pull = event['pull_request']
-    if LABEL not in {label['name'] for label in pull['labels']}:
+    current = api(f'repos/{repository}/pulls/{pull["number"]}')
+    if (current['head']['sha'] != pull['head']['sha'] or current['state'] != 'open'
+            or LABEL not in {label['name'] for label in current['labels']}):
         return {'state': 'not_applicable'}
     api(f'repos/{repository}/issues/{pull["number"]}/labels/{LABEL}', 'DELETE')
     return {'state': 'cleared', 'pull_request': pull['number']}

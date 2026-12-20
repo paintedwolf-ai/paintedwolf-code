@@ -347,7 +347,8 @@ class QueueDispatchTests(unittest.TestCase):
                 return {'workflow_runs': []}
             return {}
         with patch.object(q, 'entries', return_value=[{'state': 'AWAITING_CHECKS', 'headCommit': {'oid': SHA}}]), \
-                patch.object(q, 'context', return_value=OTHER) as context, patch.object(q, 'api', side_effect=api):
+                patch.object(q, 'context', return_value=OTHER) as context, patch.object(q, 'api', side_effect=api), \
+                patch('ci_policy.dispatch_identity.runs', return_value=[]):
             self.assertEqual(q.recover('o/r'), [{'ref': 'gh-readonly-queue/main/pr-3-base', 'sha': SHA}])
         self.assertEqual(context.call_args_list, [unittest.mock.call('o/r', ref['ref'], SHA)] * 2)
         dispatches = [(path, body) for path, method, body in calls if method == 'POST']
@@ -358,49 +359,61 @@ class QueueDispatchTests(unittest.TestCase):
              {'ref': 'gh-readonly-queue/main/pr-3-base', 'inputs': {'profile': 'integration'}}),
         ])
 
-    def test_existing_failed_or_running_run_is_never_replaced(self):
-        from ci_policy import queue_dispatch as q
-        for status in ['failure', 'cancelled', 'in_progress', 'success']:
-            with self.subTest(status=status), \
-                    patch.object(q, 'entries', return_value=[{'state': 'AWAITING_CHECKS', 'headCommit': {'oid': SHA}}]), \
-                    patch.object(q, 'api', side_effect=[
-                        [{'ref': q.PREFIX + 'pr-3-base', 'object': {'sha': SHA}}],
-                        {'statuses': [{'context': 'DCO-owned', 'state': 'success'}]},
-                        {'workflow_runs': [{'conclusion': status}]}]) as api:
-                self.assertEqual(q.recover('o/r'), [])
-                self.assertTrue(all(call.args[1:] == () for call in api.call_args_list))
+    def test_only_missing_purposes_dispatch_once_across_duplicate_refs_and_reconciliation(self):
+        from ci_policy import queue_dispatch as q, dispatch_identity as identity
+        ref = q.PREFIX + 'pr-3-base'
+        branch = ref.removeprefix('refs/heads/')
+        active = [{'state': 'AWAITING_CHECKS', 'headCommit': {'oid': SHA}}]
+        live = {'ref': ref, 'object': {'sha': SHA}}
+        for ci, dco in product(('success', 'failure', 'cancelled', 'in_progress', 'diagnostic', None),
+                               ('success', 'pending', 'in_progress', None)):
+            with self.subTest(ci=ci, dco=dco):
+                inventory = {'ci.yml': [], 'dco.yml': []}
+                statuses = []
+                if dco == 'in_progress':
+                    inventory['dco.yml'].append({'event': 'merge_group', 'head_sha': SHA})
+                elif dco:
+                    statuses.append({'context': 'DCO-owned', 'state': dco})
+                if ci:
+                    inventory['ci.yml'].append({'event': 'workflow_dispatch' if ci == 'diagnostic' else 'merge_group',
+                                                'head_sha': SHA, 'head_branch': branch, 'conclusion': ci,
+                                                'display_title': identity.CI.format('integration', 'one', '', SHA)})
+                writes = []
 
-    def test_missing_certification_recovers_with_existing_ci_and_stays_idempotent(self):
-        from ci_policy import queue_dispatch as q
+                def api(path, method='GET', body=None):
+                    if 'matching-refs' in path:
+                        return [live, live]
+                    if path.endswith('/status'):
+                        return {'statuses': statuses}
+                    self.assertEqual(method, 'POST')
+                    name = path.split('/')[-2]
+                    writes.append(name)
+                    inputs = {key: field.get('default', '') for key, field in workflow(name[:-4]).dispatch_inputs().items()}
+                    inputs.update(body['inputs'])
+                    ctx = {'github': {'event_name': 'workflow_dispatch', 'sha': SHA}, 'inputs': inputs}
+                    marker = render(workflow(name[:-4]).raw['run-name'], ctx)
+                    inventory[name].append({'event': 'workflow_dispatch', 'head_sha': SHA, 'head_branch': body['ref'],
+                                            'conclusion': None, 'display_title': marker})
+
+                with patch.object(q, 'entries', return_value=active), patch.object(q, 'api', api), \
+                        patch.object(q, 'context', return_value=OTHER), \
+                        patch.object(identity, 'runs', side_effect=lambda repo, name, **filters: inventory[name]):
+                    q.recover('o/r')
+                    self.assertEqual(q.recover('o/r'), [])
+                    self.assertEqual(writes, (['dco.yml'] if dco is None else []) +
+                                     (['ci.yml'] if ci in (None, 'diagnostic') else []))
+
+    def test_a_removed_group_or_an_unreadable_inventory_issues_no_dispatch(self):
+        from ci_policy import queue_dispatch as q, dispatch_identity as identity
         ref = {'ref': q.PREFIX + 'pr-3-base', 'object': {'sha': SHA}}
-        calls = []
-        def api(path, method='GET', body=None):
-            calls.append((path, method, body))
-            if 'matching-refs' in path:
-                return [ref]
-            if path.endswith('/status'):
-                return {'statuses': [{'context': 'check', 'state': 'success'}]}
-            if 'dco.yml/runs?' in path:
-                return {'workflow_runs': [{'display_title': f'DCO queue {OTHER}'}]}
-            if 'ci.yml/runs?' in path:
-                return {'workflow_runs': [{'conclusion': 'success'}]}
-            return {}
-        with patch.object(q, 'entries', return_value=[{'state': 'AWAITING_CHECKS', 'headCommit': {'oid': SHA}}]), \
-                patch.object(q, 'context', return_value=OTHER) as context, patch.object(q, 'api', side_effect=api):
-            self.assertEqual(q.recover('o/r'), [])
-        context.assert_called_once_with('o/r', ref['ref'], SHA)
-        posts = [(path, body) for path, method, body in calls if method == 'POST']
-        self.assertEqual(posts, [('repos/o/r/actions/workflows/dco.yml/dispatches',
-                                  {'ref': 'main', 'inputs': {'queue_ref': ref['ref'], 'queue_sha': SHA}})])
-        for state in ('pending', 'success'):
-            with patch.object(q, 'api', return_value={'statuses': [{'context': 'DCO-owned', 'state': state}]}) as mocked:
-                q.certify('o/r', ref['ref'], SHA)
-                mocked.assert_called_once_with(f'repos/o/r/commits/{SHA}/status')
-        with patch.object(q, 'api', side_effect=[
-                {'statuses': []},
-                {'workflow_runs': [{'display_title': f'DCO queue {SHA}', 'status': 'in_progress'}]}]) as mocked:
-            q.certify('o/r', ref['ref'], SHA)
-            self.assertEqual(mocked.call_count, 2)
+        active = [{'state': 'AWAITING_CHECKS', 'headCommit': {'oid': SHA}}]
+        for failure in ('removed', 'inventory'):
+            with patch.object(q, 'entries', side_effect=[active, []]), \
+                    patch.object(q, 'api', side_effect=[[ref], {'statuses': []}, {'object': {'sha': SHA}}]) as api, \
+                    patch.object(identity, 'runs', side_effect=[[], [], ValueError() if failure == 'inventory' else []]):
+                with self.assertRaises(ValueError):
+                    q.recover('o/r')
+                self.assertTrue(all(len(call.args) == 1 for call in api.call_args_list))
 
     def test_dispatch_context_refuses_wrong_ref_changed_sha_and_removed_group(self):
         from ci_policy import queue_dispatch as q
