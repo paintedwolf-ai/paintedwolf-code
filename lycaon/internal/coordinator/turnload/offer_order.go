@@ -17,6 +17,30 @@ func (l *Ledger) OfferOrder(sessionID string, present []string) []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := l.session(sessionID)
+	if s.restored && !s.floorSeeded {
+		// Restore seeds s.offered with persisted standing (joined) tools only;
+		// prepend the session's initial floor tools ahead of restored joined tools
+		// so the restored order matches the pre-restart cached tool prefix.
+		seen := make(map[string]bool, len(s.offered))
+		for _, name := range s.offered {
+			seen[name] = true
+		}
+		var floorPrefix []string
+		for _, name := range present {
+			name = strings.TrimSpace(name)
+			if name == "" || seen[name] {
+				continue
+			}
+			if _, isStanding := s.standing[name]; !isStanding {
+				seen[name] = true
+				floorPrefix = append(floorPrefix, name)
+			}
+		}
+		if len(floorPrefix) > 0 {
+			s.offered = append(floorPrefix, s.offered...)
+		}
+		s.floorSeeded = true
+	}
 	s.offered = extendOrder(s.offered, present)
 	return slices.Clone(s.offered)
 }
