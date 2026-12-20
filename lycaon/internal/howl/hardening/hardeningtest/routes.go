@@ -47,10 +47,10 @@ func ValidRouteID(id hardening.RouteID) bool {
 // statement through the route's real admission, authorizer, and execution path
 // and returns captured output plus any refusal error.
 type LiveConnection struct {
-	Route           hardening.RouteID
-	RawConn         *sql.Conn
-	KnownGoodSQL    string
-	WantKnownGood   string
+	Route             hardening.RouteID
+	RawConn           *sql.Conn
+	KnownGoodSQL      string
+	WantKnownGood     string
 	Eval              func(ctx context.Context, statement string) (string, error)
 	VerifyAdmission   func(err error) error
 	VerifyFileRefusal func(err error) error

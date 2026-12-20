@@ -260,7 +260,7 @@ func (st *Stage) Lease(ctx context.Context) (*shell.Lease, error) {
 			Staged:     st.record,
 			Concurrent: st.concurrent,
 			Validate:   func(ctx context.Context) error { return validate(ctx, key) },
-			Authorize: validate,
+			Authorize:  validate,
 		}
 		lease.Close = sync.OnceValue(func() error {
 			closed.Store(true)

@@ -128,7 +128,9 @@ func openPythonHardeningRoute(t *testing.T) hardeningtest.Route {
 				Writable:  map[string]bool{entry.Name: true},
 				Broker:    broker,
 				Budget:    hardeningTestSource{},
-				Validate:  func(vctx context.Context) error { return frame.Guard(vctx, []string{entry.Key}, func() error { return nil }) },
+				Validate: func(vctx context.Context) error {
+					return frame.Guard(vctx, []string{entry.Key}, func() error { return nil })
+				},
 			}, pythonruntime.NewStopLatch(nil), hardeningTestSource{})
 			if sess == nil {
 				_ = dir.Close()
