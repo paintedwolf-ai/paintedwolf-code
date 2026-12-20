@@ -73,7 +73,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					rejection.Data["database_roots_more"] = 11
 					discoverable := !committed || variant.kind.RecoverySafeAfterCommit()
 					canSave := cell.Mode != api.SessionModeAsk && cell.Auth.Reader.Reachable()[toolcontract.ReachCommandMutation]
-					if discoverable && (variant.command != "" || len(variant.roots) > 0 || variant.fallback) {
+					if discoverable && (variant.command != "" || len(variant.roots) > 0 || variant.fallback || variant.kind == shell.RecordsFilterRequired) {
 						rejection.DatabaseRecovery = func(context.Context, string, string) (toolrejection.DatabaseRecovery, bool) {
 							if variant.revoked {
 								return toolrejection.DatabaseRecovery{}, false

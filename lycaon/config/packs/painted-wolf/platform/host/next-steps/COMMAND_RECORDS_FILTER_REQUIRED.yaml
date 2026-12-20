@@ -1,5 +1,5 @@
 steps:
-  - when: 'paintedwolf.database_discovery != "" && paintedwolf.database_relation != "" && paintedwolf.records_example != ""'
+  - when: 'paintedwolf.database_relation != "" && paintedwolf.records_example != ""'
     program: ["sqlite3", "-readonly", "{{ paintedwolf.database_discovery }}", "{{ paintedwolf.records_example }}"]
     operands: [2]
     complete: true
