@@ -178,19 +178,95 @@ class Script:
         return submission["message_id"]
 
 
-def register_sidecar(pid):
-    """Register a detached sidecar process group with databasejourney.Run.
+class ManagedSidecar:
+    """Sidecar process directly owned and supervised by databasejourney.Run.
 
-    The Go runner records the sidecar's kernel incarnation before acknowledging,
-    so outer SIGKILL cancellation cleans up the sidecar and its descendants
-    even when Python cannot run finally blocks.
+    The Go runner spawns the sidecar under Setpgid, captures its kernel
+    incarnation before replying, and enforces cleanup on outer cancellation or
+    script exit. EOF or a negative response is always treated as an error.
     """
-    reg_fd = os.environ.get("PW_JOURNEY_SIDECAR_FD")
-    ack_fd = os.environ.get("PW_JOURNEY_SIDECAR_ACK_FD")
-    if not reg_fd or not ack_fd:
-        return
-    os.write(int(reg_fd), f"{pid}\n".encode())
-    os.read(int(ack_fd), 1)
+
+    def __init__(self, req_fd, resp_file, sidecar_id, pid):
+        self._req_fd = req_fd
+        self._resp_file = resp_file
+        self._id = sidecar_id
+        self.pid = pid
+        self.returncode = None
+
+    def _call(self, payload):
+        return _control_call(self._req_fd, self._resp_file, payload)
+
+    def poll(self):
+        if self.returncode is not None:
+            return self.returncode
+        resp = self._call({"op": "status", "id": self._id})
+        if resp.get("exited"):
+            self.returncode = resp.get("exit_code")
+        return self.returncode
+
+    def stop(self, *, timeout=25):
+        resp = self._call({"op": "stop", "id": self._id, "signal": "TERM", "timeout_ms": int(timeout * 1000)})
+        self.returncode = resp.get("exit_code")
+        if resp.get("timed_out"):
+            raise subprocess.TimeoutExpired(cmd="sidecar", timeout=timeout)
+        return self.returncode
+
+    def crash(self):
+        require(self.poll() is None, f"sidecar already exited ({self.returncode})")
+        resp = self._call({"op": "stop", "id": self._id, "signal": "KILL"})
+        self.returncode = resp.get("exit_code")
+        return self.returncode
+
+
+_CONTROL_RESP_FILES = {}
+
+
+def _control_fds():
+    req_fd = os.environ.get("PW_JOURNEY_CONTROL_REQ_FD")
+    resp_fd = os.environ.get("PW_JOURNEY_CONTROL_RESP_FD")
+    if not req_fd and not resp_fd:
+        return None
+    if not req_fd or not resp_fd:
+        raise RuntimeError("incomplete sidecar control environment")
+    req_num, resp_num = int(req_fd), int(resp_fd)
+    resp_file = _CONTROL_RESP_FILES.get(resp_num)
+    if resp_file is None:
+        resp_file = os.fdopen(resp_num, "rb", buffering=0)
+        _CONTROL_RESP_FILES[resp_num] = resp_file
+    return req_num, resp_file
+
+
+def _control_call(req_fd, resp_file, payload):
+    raw = (json.dumps(payload, separators=(",", ":")) + "\n").encode()
+    view = memoryview(raw)
+    while view:
+        written = os.write(req_fd, view)
+        if written <= 0:
+            raise RuntimeError("sidecar control request pipe closed")
+        view = view[written:]
+    line = resp_file.readline()
+    if not line:
+        raise RuntimeError(f"sidecar control channel closed (EOF) on {payload.get('op')}")
+    resp = json.loads(line.decode())
+    if not resp.get("ok"):
+        raise RuntimeError(f"sidecar control {payload.get('op')} rejected: {resp.get('error')}")
+    return resp
+
+
+def start_managed_sidecar(argv, *, cwd, env, log_path):
+    """Ask databasejourney.Run to spawn and own a sidecar process group."""
+    fds = _control_fds()
+    if fds is None:
+        raise RuntimeError("missing PW_JOURNEY_CONTROL_REQ_FD / PW_JOURNEY_CONTROL_RESP_FD")
+    req_fd, resp_file = fds
+    resp = _control_call(req_fd, resp_file, {
+        "op": "start",
+        "argv": [str(a) for a in argv],
+        "cwd": str(cwd),
+        "env": {str(k): str(v) for k, v in env.items()},
+        "log_path": str(log_path),
+    })
+    return ManagedSidecar(req_fd, resp_file, resp["id"], resp["pid"])
 
 
 @contextmanager
@@ -211,16 +287,16 @@ def serve(root, executable, home, *, installed=False):
                    LYCAON_CONFIG_ROOT=str(Path.cwd() / "lycaon"))
     client = SidecarSessionClient("http://" + addr, token)
     client.store = home / "store.db"
-    with (home / "service.log").open("ab") as log:
-        proc = subprocess.Popen([str(executable), "serve", "--db", str(home / "store.db")],
-                                cwd=executable.parent if installed else home, env=env, stdout=log, stderr=log,
-                                start_new_session=True)
-        register_sidecar(proc.pid)
+    argv = [str(executable), "serve", "--db", str(home / "store.db")]
+    cwd = executable.parent if installed else home
+    log_path = home / "service.log"
+    if _control_fds() is not None:
+        proc = start_managed_sidecar(argv, cwd=cwd, env=env, log_path=log_path)
         client.process = proc
         try:
             while True:
                 if proc.poll() is not None:
-                    tail = (home / "service.log").read_bytes()[-2048:].lower()
+                    tail = log_path.read_bytes()[-2048:].lower()
                     causes = ("identity", "credential", "vault", "keyring", "keychain", "denied", "sandbox",
                               "schema", "catalog", "gitengine", "configuration", "policy", "not found")
                     hints = [reason for reason in causes if reason.encode() in tail]
@@ -234,19 +310,42 @@ def serve(root, executable, home, *, installed=False):
             yield client
         finally:
             if proc.poll() is None:
-                try:
-                    os.killpg(proc.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
+                proc.stop(timeout=25)
+    else:
+        with log_path.open("ab") as log:
+            proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=log, stderr=log,
+                                    start_new_session=True)
+            client.process = proc
             try:
-                proc.wait(timeout=25)
-            except subprocess.TimeoutExpired:
+                while True:
+                    if proc.poll() is not None:
+                        tail = log_path.read_bytes()[-2048:].lower()
+                        causes = ("identity", "credential", "vault", "keyring", "keychain", "denied", "sandbox",
+                                  "schema", "catalog", "gitengine", "configuration", "policy", "not found")
+                        hints = [reason for reason in causes if reason.encode() in tail]
+                        raise AssertionError(f"sidecar exited at startup ({proc.returncode}, {hints})")
+                    try:
+                        client.health()
+                        break
+                    except URLError:
+                        time.sleep(.1)
+                print("serving", executable.name, flush=True)
+                yield client
+            finally:
+                if proc.poll() is None:
+                    try:
+                        os.killpg(proc.pid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
                 try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                proc.wait()
-                raise
+                    proc.wait(timeout=25)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    proc.wait()
+                    raise
 
 
 def images(home):

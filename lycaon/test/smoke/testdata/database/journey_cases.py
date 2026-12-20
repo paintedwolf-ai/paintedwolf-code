@@ -211,11 +211,15 @@ def recovered(script, client, session, url, databases, root_id, moved, draft, pr
 def crash(client):
     """SIGKILL the sidecar and its private process group without shutdown.
 
-    The sidecar was started with start_new_session=True so its process group ID
-    equals proc.pid. Sending killpg before proc.wait() guarantees the kernel
-    cannot reuse proc.pid or its PGID while the signal is delivered.
+    Under databasejourney.Run the sidecar is owned by Go via ManagedSidecar
+    (incarnation-checked SignalGroup). Standalone callers fall back to killpg
+    before proc.wait() while proc is still an unwaited child.
     """
     proc = client.process
+    if hasattr(proc, "crash"):
+        proc.crash()
+        print("crashed sidecar", proc.pid, flush=True)
+        return
     require(proc.poll() is None, f"sidecar already exited ({proc.returncode})")
     try:
         os.killpg(proc.pid, signal.SIGKILL)
