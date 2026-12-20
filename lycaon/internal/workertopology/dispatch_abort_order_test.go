@@ -714,3 +714,106 @@ func TestRuntimeAbortCanceledWaitReturnsWithoutUnsafeDispatchAndRetriesCleanly(t
 		}
 	}
 }
+
+func TestRuntimeAbortAfterAdmitLastUnitConfirmsAborted(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		withDoneSibling bool
+	}{
+		{name: "single_unit", withDoneSibling: false},
+		{name: "with_completed_sibling", withDoneSibling: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sessionID := "coord-abort-last-" + tc.name
+			wfRunID := "wf-abort-last-" + tc.name
+			records, sqlQueue, _, rt := newProductionTopologyFixture(t, "abort-last-"+tc.name, sessionID, wfRunID)
+			ctx := t.Context()
+
+			planned := []orchestration.TopologyUnit{
+				{ID: "u-target", WorkID: "subtask-0", AgentType: "path-explorer", Prompt: "Target", Phase: "triage"},
+			}
+			if tc.withDoneSibling {
+				planned = []orchestration.TopologyUnit{
+					{ID: "u-done", WorkID: "subtask-0", AgentType: "path-explorer", Prompt: "Done sibling", Phase: "triage"},
+					{ID: "u-target", WorkID: "subtask-1", AgentType: "path-explorer", Prompt: "Target", Phase: "triage"},
+				}
+			}
+			batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
+				SessionID:     sessionID,
+				ProjectID:     testdbseed.DefaultProjectID,
+				WorkspacePath: t.TempDir(),
+				WorkflowRunID: wfRunID,
+				Pattern:       orchestration.TopologyFanOut,
+			}, planned)
+			testutil.FailErr(t, "CreateBatch", err)
+
+			targetUnit := units[0]
+			if tc.withDoneSibling {
+				settled, err := workertopologytest.DispatchAndSettle(ctx, rt, sqlQueue, batch.ID, units[0].ID, api.WorkerResult{
+					Status:  "complete",
+					Summary: "sibling complete",
+				})
+				testutil.FailErr(t, "DispatchAndSettle sibling", err)
+				if settled.Status != api.LegStatusComplete {
+					t.Fatalf("sibling status = %q, want complete", settled.Status)
+				}
+				targetUnit = units[1]
+			}
+
+			admitted := make(chan string, 1)
+			releaseAdmit := make(chan struct{})
+			workertopology.SetOnAfterAdmitForTest(rt, func(_, unitID, jobID string) {
+				if unitID == targetUnit.ID {
+					admitted <- jobID
+					<-releaseAdmit
+				}
+			})
+			abortWaiting := make(chan struct{}, 1)
+			workertopology.SetOnAbortWaitingForTest(rt, func(string) {
+				abortWaiting <- struct{}{}
+			})
+
+			dispatchDone := make(chan error, 1)
+			go func() {
+				_, dErr := rt.DispatchUnit(ctx, batch.ID, targetUnit.ID)
+				dispatchDone <- dErr
+			}()
+
+			jobID := <-admitted
+			abortDone := make(chan error, 1)
+			go func() {
+				abortDone <- rt.AbortBatch(ctx, batch.ID, "human_abort")
+			}()
+			<-abortWaiting
+			close(releaseAdmit)
+
+			dErr := <-dispatchDone
+			if !errors.Is(dErr, orchestration.ErrTopologyBatchAborted) {
+				t.Fatalf("DispatchUnit err = %v, want ErrTopologyBatchAborted", dErr)
+			}
+			testutil.FailErr(t, "AbortBatch", <-abortDone)
+
+			// Job canceled, round settled, batch confirmed TopologyBatchAborted.
+			task, ok := sqlQueue.Get(jobID)
+			if !ok || task.Status != api.WorkerStatusCanceled {
+				t.Fatalf("job %s = (%v, %+v), want canceled", jobID, ok, task)
+			}
+			actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
+			rounds, err := records.Rounds(ctx, actor, targetUnit.WorkerID)
+			testutil.FailErr(t, "Rounds", err)
+			if len(rounds) != 1 || rounds[0].SettledAt == "" {
+				t.Fatalf("rounds = %+v, want 1 settled round", rounds)
+			}
+			gotBatch, err := rt.GetBatch(ctx, batch.ID)
+			testutil.FailErr(t, "GetBatch", err)
+			if gotBatch.Status != orchestration.TopologyBatchAborted || gotBatch.Reason != "human_abort" {
+				t.Fatalf("batch = (%q, %q), want (aborted, human_abort)", gotBatch.Status, gotBatch.Reason)
+			}
+			gotTarget, err := rt.GetUnit(ctx, batch.ID, targetUnit.ID)
+			testutil.FailErr(t, "GetUnit target", err)
+			if gotTarget.Status != api.LegStatusCanceled {
+				t.Fatalf("target unit status = %q, want canceled", gotTarget.Status)
+			}
+		})
+	}
+}

@@ -31,13 +31,14 @@ type Runtime struct {
 }
 
 type batchCoord struct {
-	mu             sync.Mutex
-	changed        chan struct{}
-	inFlight       int
-	abortRequested bool
-	aborting       bool
-	aborted        bool
-	pendingJobs    map[string]struct{}
+	mu                sync.Mutex
+	changed           chan struct{}
+	inFlight          int
+	abortRequested    bool
+	aborting          bool
+	aborted           bool
+	abortCausedCancel bool
+	pendingJobs       map[string]struct{}
 }
 
 func newBatchCoord() *batchCoord {
@@ -118,6 +119,18 @@ func (c *batchCoord) waitAbortOutcome(ctx context.Context) (confirmed bool, err 
 	confirmed = c.aborted
 	c.mu.Unlock()
 	return confirmed, nil
+}
+
+func (c *batchCoord) markAbortCancel() {
+	c.mu.Lock()
+	c.abortCausedCancel = true
+	c.mu.Unlock()
+}
+
+func (c *batchCoord) hadAbortCancel() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.abortCausedCancel
 }
 
 func (c *batchCoord) addPendingJob(jobID string) {

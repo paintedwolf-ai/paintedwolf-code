@@ -82,6 +82,7 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 			coord.addPendingJob(jobID)
 			return nil, fmt.Errorf("cancel held job %s during batch %q abort: %w", jobID, batchID, cancelErr)
 		}
+		coord.markAbortCancel()
 		releaseDispatch()
 		confirmed, waitErr := coord.waitAbortOutcome(ctx)
 		if waitErr != nil {
@@ -115,6 +116,7 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 			r.recordDispatchedUnit(batchID, unitID, jobID, api.LegStatusDispatched)
 			return nil, fmt.Errorf("cancel admitted job %s during batch %q abort: %w", jobID, batchID, cancelErr)
 		}
+		coord.markAbortCancel()
 		r.recordDispatchedUnit(batchID, unitID, jobID, api.LegStatusCanceled)
 		releaseDispatch()
 		confirmed, waitErr := coord.waitAbortOutcome(ctx)
@@ -236,12 +238,16 @@ func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error 
 		coord.endAbort(aborted, terminalNonAborted)
 	}()
 
+	if strings.TrimSpace(reason) == "" {
+		reason = "aborted"
+	}
 	for _, pendingJobID := range coord.pendingJobsSnapshot() {
 		if r.Queue != nil {
 			if err := r.Queue.Cancel(ctx, pendingJobID, nil); err != nil {
 				return err
 			}
 		}
+		coord.markAbortCancel()
 		coord.clearPendingJob(pendingJobID)
 	}
 
@@ -257,6 +263,13 @@ func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error 
 	}
 	b.Status = computeBatchStatus(units, b.Status)
 	if b.Status != orchestration.TopologyBatchActive {
+		if b.Status == orchestration.TopologyBatchFailed && coord.hadAbortCancel() {
+			b.Status = orchestration.TopologyBatchAborted
+			b.Reason = strings.TrimSpace(reason)
+			aborted = true
+			r.mu.Unlock()
+			return nil
+		}
 		aborted = b.Status == orchestration.TopologyBatchAborted
 		terminalNonAborted = !aborted
 		r.mu.Unlock()
@@ -265,9 +278,6 @@ func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error 
 	sessionID := b.SessionID
 	r.mu.Unlock()
 
-	if strings.TrimSpace(reason) == "" {
-		reason = "aborted"
-	}
 	actor := coordinatorActorForSession(sessionID)
 	for _, u := range units {
 		if u.Status.IsTerminal() {
