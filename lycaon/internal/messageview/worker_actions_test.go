@@ -128,3 +128,70 @@ func TestTranscriptMessagesPassesOwningCallOriginNotToolOrigin(t *testing.T) {
 		})
 	}
 }
+
+func TestTranscriptProjectionEnrichesImmutableDispatchCardFromAppendOnlyCompletion(t *testing.T) {
+	env := `<worker_result worker="fixer" job_id="job-1" child_session_id="child-1" agent_type="implementer" state="complete">
+<summary>Finished the round cleanly</summary>
+</worker_result>`
+	asst := api.Message{
+		ID:     "asst-1",
+		Role:   api.MessageRoleAssistant,
+		Origin: api.MessageOriginModel,
+		ToolCalls: []api.ToolCall{{
+			ID:   "call-1",
+			Name: "task",
+			Args: map[string]any{"job_id": "job-1", "agent_type": "implementer"},
+		}},
+	}
+	dispatchTool := api.Message{
+		ID:      "tool-1",
+		Role:    api.MessageRoleTool,
+		Origin:  api.MessageOriginTool,
+		Content: `{"job_id":"job-1","status":"enqueued","agent_type":"implementer"}`,
+		ToolResult: &api.ToolResult{
+			Tool:               "task",
+			ToolCallID:         "call-1",
+			AssistantMessageID: "asst-1",
+			ToolArgs:           map[string]any{"job_id": "job-1", "agent_type": "implementer"},
+			Content:            `{"job_id":"job-1","status":"enqueued","agent_type":"implementer"}`,
+			Dispatch:           &api.WorkerDispatch{WorkerID: "job-1", ChildSessionID: "child-1", AgentType: "implementer"},
+		},
+	}
+	completion := api.Message{
+		ID:         "comp-1",
+		Role:       api.MessageRoleUser,
+		Origin:     api.MessageOriginHost,
+		Authority:  api.ContentAuthorityNone,
+		TrustTier:  api.ContentTrustTierTrusted,
+		Visibility: api.MessageVisibilityInternal,
+		Content:    env,
+		WorkerSummary: &api.WorkerSummaryMeta{
+			WorkerID:       "job-1",
+			ChildSessionID: "child-1",
+			WorkerName:     "fixer",
+			AgentType:      "implementer",
+			Status:         api.WorkerSummaryStatusComplete,
+			Envelope:       env,
+		},
+	}
+	projected := TranscriptMessagesWithOrigins([]api.Message{asst, dispatchTool, completion}, nil)
+	if len(projected) != 3 {
+		t.Fatalf("len(projected) = %d, want 3", len(projected))
+	}
+	// Dispatch row card receives the completed WorkerSummary and preview, while stored dispatchTool stays unmutated.
+	if dispatchTool.WorkerSummary != nil {
+		t.Fatal("input dispatchTool was mutated")
+	}
+	if projected[1].WorkerSummary == nil || projected[1].WorkerSummary.WorkerID != "job-1" {
+		t.Fatalf("projected dispatch row missing WorkerSummary: %+v", projected[1].WorkerSummary)
+	}
+	action := projected[1].ToolResult.Action
+	if action == nil || action.Label != "Start worker" || action.RowTarget != "fixer" ||
+		action.Preview == nil || len(action.Preview.Lines) != 1 || action.Preview.Lines[0].Text != "Finished the round cleanly" {
+		t.Fatalf("projected dispatch card = %+v", action)
+	}
+	// Completion row remains internal with no second tool card.
+	if projected[2].ToolResult != nil || projected[2].Visibility != api.MessageVisibilityInternal {
+		t.Fatalf("completion row must remain internal without a second tool card: %+v", projected[2])
+	}
+}

@@ -2,6 +2,7 @@ package messageview
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/actioncard"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -106,7 +107,19 @@ func TranscriptMessagesWithOrigins(msgs []api.Message, extraAssistantOrigins map
 		}
 	}
 	originByCallID := make(map[string]api.MessageOrigin)
+	summaryByJobID := make(map[string]*api.WorkerSummaryMeta)
+	sourceContextByJobID := make(map[string]*api.SourceContext)
 	for _, msg := range msgs {
+		if msg.WorkerSummary != nil {
+			if jobID := strings.TrimSpace(msg.WorkerSummary.WorkerID); jobID != "" {
+				summaryByJobID[jobID] = msg.WorkerSummary
+				if msg.SourceContext != nil {
+					sourceContextByJobID[jobID] = msg.SourceContext
+				} else if msg.WorkerSummary.SourceContext != nil {
+					sourceContextByJobID[jobID] = msg.WorkerSummary.SourceContext
+				}
+			}
+		}
 		if msg.Role != api.MessageRoleAssistant || msg.Origin == "" {
 			continue
 		}
@@ -127,6 +140,16 @@ func TranscriptMessagesWithOrigins(msgs []api.Message, extraAssistantOrigins map
 				callOrigin = origin
 			} else if origin := originByMsgID[msg.ToolResult.AssistantMessageID]; origin != "" {
 				callOrigin = origin
+			}
+			if msg.WorkerSummary == nil && msg.ToolResult.Dispatch != nil {
+				if jobID := strings.TrimSpace(msg.ToolResult.Dispatch.WorkerID); jobID != "" {
+					if ws := summaryByJobID[jobID]; ws != nil {
+						msg.WorkerSummary = ws
+						if msg.SourceContext == nil {
+							msg.SourceContext = sourceContextByJobID[jobID]
+						}
+					}
+				}
 			}
 		}
 		out[i] = TranscriptMessageWithCallOrigin(msg, callOrigin)
