@@ -8,6 +8,7 @@ import uuid
 
 from ci_policy.resources import race_worker_cap
 from verification_health import owner_identity
+from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle.terminal import UNSETTLED, retained
 from verification_history import estimate, read_history
 
@@ -96,17 +97,8 @@ def bounded_environment(environment, workers):
         if value < 1:
             raise ValueError(f"{name} must be positive")
         env[name] = str(min(value, limit))
-    flags = shlex.split(env.get("GOFLAGS", ""))
-    result = []
-    skip = False
-    for flag in flags:
-        if skip:
-            skip = False
-        elif flag == "-p":
-            skip = True
-        elif not flag.startswith("-p="):
-            result.append(flag)
-    env["GOFLAGS"] = shlex.join([*result, f"-p={env['GO_TEST_P']}"])
+    options = go_flags(env)
+    env["GOFLAGS"] = shlex.join([*options.without_p, f"-p={env['GO_TEST_P']}"])
     env["PW_TEST_WORKERS"] = str(workers)
     return env
 
