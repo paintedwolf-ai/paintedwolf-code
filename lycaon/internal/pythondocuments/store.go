@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
@@ -49,6 +50,9 @@ type DocumentRevision struct {
 	DocumentID       string `json:"document_id,omitempty"`
 	DocumentRevision string `json:"document_revision,omitempty"`
 	DiskSHA256       string `json:"disk_sha256,omitempty"`
+	BackingIdentity  string `json:"backing_identity,omitempty"`
+	ModTimeUnixNano  int64  `json:"mod_time_unix_nano,omitempty"`
+	HasModTime       bool   `json:"has_mod_time,omitempty"`
 	Absent           bool   `json:"absent,omitempty"`
 	UnsavedDraft     bool   `json:"unsaved_draft,omitempty"`
 }
@@ -124,11 +128,14 @@ func (r DocumentRevision) Matches(other DocumentRevision) bool {
 
 // RootSpec describes an attached workspace root and its worker branch/view.
 type RootSpec struct {
-	ID       string
-	Label    string
-	Branch   string
-	Default  bool
-	ReadOnly bool
+	ID          string
+	Label       string
+	Branch      string
+	GuestPath   string
+	PhysicalDir string
+	Folding     layeredfs.NameFolding
+	Default     bool
+	ReadOnly    bool
 }
 
 // DocumentSnapshot is the host-captured representation of a workspace entry,
@@ -138,10 +145,12 @@ type DocumentSnapshot struct {
 	Revision   DocumentRevision
 	Bytes      []byte
 	Mode       fs.FileMode
+	AccessTime time.Time
 	ModTime    time.Time
 	IsDir      bool
 	IsSymlink  bool
 	LinkTarget string
+	Dev        uint64
 	Inode      uint64
 }
 
@@ -182,6 +191,16 @@ type PublishMkdirRequest struct {
 	Mode         fs.FileMode
 }
 
+// PublishSetTimesRequest applies surviving explicit access/modification times
+// through the reviewed metadata door against the target's pinned revision.
+type PublishSetTimesRequest struct {
+	Target       pythonruntime.CanonicalTarget
+	BaseRevision DocumentRevision
+	Access       *time.Time
+	Modify       *time.Time
+	IsDir        bool
+}
+
 // PublishResult reports the authoritative outcome of a host publication call.
 type PublishResult struct {
 	CommittedRevision DocumentRevision
@@ -200,6 +219,7 @@ type DocumentStore interface {
 	PublishDelete(ctx context.Context, req PublishDeleteRequest) (PublishResult, error)
 	PublishMove(ctx context.Context, req PublishMoveRequest) (PublishResult, error)
 	PublishMkdir(ctx context.Context, req PublishMkdirRequest) (PublishResult, error)
+	PublishSetTimes(ctx context.Context, req PublishSetTimesRequest) (PublishResult, error)
 }
 
 // SHA256Hex returns the lowercase hex SHA-256 digest of data.
@@ -853,5 +873,44 @@ func (s *MemoryDocumentStore) PublishMkdir(_ context.Context, req PublishMkdirRe
 	})
 	return PublishResult{
 		CommittedRevision: s.revisionLocked(k, e),
+	}, nil
+}
+
+func (s *MemoryDocumentStore) PublishSetTimes(_ context.Context, req PublishSetTimesRequest) (PublishResult, error) {
+	s.invokeBeforePublish("set_times", req.Target)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	k := CanonicalKeyOf(req.Target)
+	cur := s.currentRevisionLocked(k)
+	if !req.BaseRevision.Matches(cur) {
+		conflict := &pythonruntime.RevisionConflict{
+			Target:           req.Target,
+			ExpectedRevision: req.BaseRevision.Identity(),
+			ActualRevision:   cur.Identity(),
+		}
+		s.publishLog = append(s.publishLog, MemoryPublishCall{
+			Operation: "set_times",
+			Target:    req.Target,
+			Conflict:  true,
+		})
+		return PublishResult{Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
+	}
+	e, ok := s.entries[k]
+	if !ok {
+		return PublishResult{}, pythonruntime.ErrnoENOENT
+	}
+	if req.Modify != nil {
+		e.modTime = req.Modify.UTC()
+	}
+	e.revSeq = s.allocRev()
+	s.publishLog = append(s.publishLog, MemoryPublishCall{
+		Operation: "set_times",
+		Target:    req.Target,
+	})
+	return PublishResult{
+		CommittedRevision: s.revisionLocked(k, e),
+		BytesWritten:      0,
 	}, nil
 }

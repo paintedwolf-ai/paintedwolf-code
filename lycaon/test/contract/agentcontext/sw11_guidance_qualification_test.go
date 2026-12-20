@@ -169,7 +169,7 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 	// 3. Exercise normal and rejected watch calls plus OAR policy rules and host-turn closeout invariants.
 	sqlDB := testdbfixture.Open(t, "sw11-guidance.db")
 	testdbseed.InsertSession(t, sqlDB, "sess-1", testdbseed.DefaultProjectID)
-	watchStore := watch.NewStore(sqlDB, nil)
+	watchStore := watch.NewStore(sqlDB, nil, watch.ProjectRootAuthority(sqlDB))
 	catReg := toolfixture.RegisterCatalogToolsForContract(t)
 	contractcheck.FailErr(t, "register watch tools", watch.RegisterWatchTools(catReg, watch.ToolDeps{
 		Store: watchStore,

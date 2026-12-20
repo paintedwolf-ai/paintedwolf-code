@@ -60,6 +60,17 @@ func (in *Input) ReadJournal(data string) error {
 	return decodeJournal(data, in)
 }
 
+// SubmissionMessageID is the persisted admission identity shared by coalesced inputs.
+func (in Input) SubmissionMessageID() string {
+	if id := strings.TrimSpace(in.SubmissionID); id != "" {
+		return id
+	}
+	if len(in.SubmissionIDs) > 0 {
+		return strings.TrimSpace(in.SubmissionIDs[0])
+	}
+	return ""
+}
+
 func (in Input) HostSignalID() string {
 	if in.HostSignal == nil {
 		return ""

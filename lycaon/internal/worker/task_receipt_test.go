@@ -207,7 +207,10 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 			return nil
 		},
 	}))
+	aff, err := ops.Reader.SessionAffordances(t.Context(), actor, workerops.AffordanceScope{})
+	testutil.FailErr(t, "observe planned worker roster", err)
 	tctx.Identity.ToolCallID = "instruct-planned-1"
+	tctx.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
 	_, err = wReg.Run(t.Context(), worker.InstructWorkerTool, map[string]any{
 		"worker": plannedName, "instructions": "re-check internal/api.go",
 	}, tctx)

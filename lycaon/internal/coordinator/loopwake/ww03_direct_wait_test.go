@@ -642,8 +642,8 @@ func TestWW03C04WorkersWorkflow(t *testing.T) {
 
 	t.Run("scan_done_qualifying_and_control", func(t *testing.T) {
 		loop, _ := newEngine()
-		loop.Waits.EnterSleep(t.Context(), "scan-s", deadline, "wait scan", []WaitTrigger{WaitTriggerTimer, WaitTriggerScanDone}, nil, SleepMoverHost)
-		loop.Waits.EnterSleep(t.Context(), "proc-s", deadline, "wait proc", []WaitTrigger{WaitTriggerTimer, WaitTriggerProcessDone}, nil, SleepMoverHost)
+		loop.Waits.EnterSleep(t.Context(), "scan-s", deadline, "wait scan", []WaitTrigger{WaitTriggerTimer, WaitTriggerScanDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
+		loop.Waits.EnterSleep(t.Context(), "proc-s", deadline, "wait proc", []WaitTrigger{WaitTriggerTimer, WaitTriggerProcessDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
 
 		loop.Nudges.NudgeScanFinished(t.Context(), "scan-s", "scan-42", anchor.Envelope{})
 		loop.Nudges.NudgeScanFinished(t.Context(), "proc-s", "scan-42", anchor.Envelope{})
@@ -658,8 +658,8 @@ func TestWW03C04WorkersWorkflow(t *testing.T) {
 
 	t.Run("interleaved_round_notice_and_reply_needed_message", func(t *testing.T) {
 		loop, informs := newEngine()
-		loop.Waits.EnterSleep(t.Context(), "worker-s", deadline, "wait workers", []WaitTrigger{WaitTriggerTimer, WaitTriggerAllWorkersIdle}, nil, SleepMoverHost)
-		loop.Waits.EnterSleep(t.Context(), "proc-s", deadline, "wait proc", []WaitTrigger{WaitTriggerTimer, WaitTriggerProcessDone}, nil, SleepMoverHost)
+		loop.Waits.EnterSleep(t.Context(), "worker-s", deadline, "wait workers", []WaitTrigger{WaitTriggerTimer, WaitTriggerAllWorkersIdle}, nil, SleepMoverHost, SleepHoldExplicitWait)
+		loop.Waits.EnterSleep(t.Context(), "proc-s", deadline, "wait proc", []WaitTrigger{WaitTriggerTimer, WaitTriggerProcessDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
 
 		// Interleaved round notice wakes worker wait (and queues inform), leaves proc wait sleeping.
 		loop.Nudges.NudgeWorkerRoundNotice(t.Context(), "worker-s", "worker-1", roundNoticeEnvelope("worker-1"))
@@ -675,7 +675,7 @@ func TestWW03C04WorkersWorkflow(t *testing.T) {
 		}
 
 		// Re-arm worker-s and deliver reply-needed message; wakes worker-s without queueing extra inform.
-		loop.Waits.EnterSleep(t.Context(), "worker-s", deadline, "wait workers", []WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost)
+		loop.Waits.EnterSleep(t.Context(), "worker-s", deadline, "wait workers", []WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
 		loop.Nudges.NudgeWorkerMessage(t.Context(), "worker-s", "worker-1")
 		loop.Nudges.NudgeWorkerMessage(t.Context(), "proc-s", "worker-1")
 		if loop.Waits.IsSleeping("worker-s") {

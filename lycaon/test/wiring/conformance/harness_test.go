@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/settings"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -129,7 +128,7 @@ func (r *conformanceRunner) runCaseWithRecommendedApprovals(t *testing.T, c comm
 	t.Helper()
 	dir := r.seedWorkspace(t, c)
 	projectID := uuid.NewString()
-	testdbseed.InsertProjectRoot(t, r.h.DB, projectID, dir)
+	r.h.AttachProjectRoot(t, projectID, dir)
 	sess, err := r.h.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: projectID}, projectID)
 	testutil.FailErr(t, "create session", err)
 	defer r.model.use(t, sess.ID, c)()

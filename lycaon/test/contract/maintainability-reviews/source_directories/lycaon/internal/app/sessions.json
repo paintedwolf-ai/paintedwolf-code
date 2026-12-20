@@ -1,0 +1,9 @@
+{
+  "category": "source_directories",
+  "artifact": "lycaon/internal/app/sessions",
+  "kind": "construction",
+  "workstream": "credential-index",
+  "disposition": "refactor",
+  "reason": "Split at the credential file index. Of 28 source files, 23 implement that index: scanning, pinned-root anchoring, batching, coverage, failure classification, progress, waits and lifetime (credential_index_*, credentials.go, credential_readiness.go, credential_wait_activity.go). They share no transaction or state with session wiring and are reached through credentialFiles, which credential_store.go constructs from the runtime's checkpoint dependencies. The remaining files (build, checkpoints, load, runtime, owned_loopback, credential_store) wire the session host. The index moves to its own package with credentialFiles as its constructed API, its tests move with it, and credential_store.go stays as the wiring seam.",
+  "reviewed_commit": "a5622e3b861b37594c3fcf6c6b3d223bab4b0cde"
+}

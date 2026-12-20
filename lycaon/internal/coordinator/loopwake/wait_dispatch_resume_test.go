@@ -33,7 +33,7 @@ func TestDurableWaitResumePreservesWorkerSubscription(t *testing.T) {
 			loop.SetDeps(busyWaitLoopDeps())
 			t.Cleanup(func() { loop.ForgetSession(context.Background(), id) })
 			deadline := time.Now().UTC().Add(7 * time.Minute)
-			loop.Waits.EnterSleep(t.Context(), id, deadline, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost)
+			loop.Waits.EnterSleep(t.Context(), id, deadline, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
 			loop.Waits.breakSleep(t.Context(), id, "worker.budget.requested", !expired)
 			registry := tools.NewDefaultRegistry()
 			testutil.FailErr(t, "register durable wait", RegisterWaitTool(registry, loop.Subscriptions, WaitToolDeps{Store: store, RuntimeContext: t.Context(), WorkerKnown: func(context.Context, string, string) bool { return true }}))

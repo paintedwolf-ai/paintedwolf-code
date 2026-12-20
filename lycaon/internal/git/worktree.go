@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -145,6 +146,9 @@ func (m *gitBranchManager) ListWorktrees(ctx context.Context, toplevel string) (
 	return parseWorktreePorcelainZ(out), nil
 }
 
+// ErrWorktreeMismatch identifies a checkout that no longer matches its registration.
+var ErrWorktreeMismatch = errors.New("worktree registration mismatch")
+
 // ValidateWorktree confirms a registered branch checkout.
 func (m *Manager) ValidateWorktree(ctx context.Context, toplevel, path, branch string) error {
 	return validateWorktree(ctx, m, toplevel, path, branch)
@@ -163,7 +167,7 @@ func validateWorktree(ctx context.Context, m *Manager, toplevel, path, branch st
 		return fmt.Errorf("worktree path: %w", err)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("worktree path is not a directory: %s", path)
+		return fmt.Errorf("%w: worktree path is not a directory: %s", ErrWorktreeMismatch, path)
 	}
 	path, err = filepath.EvalSymlinks(path)
 	if err != nil {
@@ -188,18 +192,18 @@ func validateWorktree(ctx context.Context, m *Manager, toplevel, path, branch st
 			continue
 		}
 		if strings.TrimSpace(branch) != "" && entry.Branch != branch {
-			return fmt.Errorf("worktree branch is %q, want %q", entry.Branch, branch)
+			return fmt.Errorf("%w: worktree branch is %q, want %q", ErrWorktreeMismatch, entry.Branch, branch)
 		}
 		current, branchErr := m.Branch(ctx, path)
 		if branchErr != nil {
 			return branchErr
 		}
 		if strings.TrimSpace(branch) != "" && current != branch {
-			return fmt.Errorf("worktree branch is %q, want %q", current, branch)
+			return fmt.Errorf("%w: worktree branch is %q, want %q", ErrWorktreeMismatch, current, branch)
 		}
 		return nil
 	}
-	return fmt.Errorf("worktree is not registered: %s", path)
+	return fmt.Errorf("%w: worktree is not registered: %s", ErrWorktreeMismatch, path)
 }
 
 // RemoveStaleWorktreeRegistration removes only the administrative registration for a missing checkout path,

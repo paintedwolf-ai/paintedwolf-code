@@ -33,6 +33,9 @@ type ToolResultFacts struct {
 	CommandExitedZero bool
 	// PythonUnresolvedPlaces records the finished run’s output and published paths for post-invoke guidance.
 	PythonUnresolvedPlaces []PythonReferencePlaces
+	// PythonOutsidePaths records post-activation outside-path denials observed
+	// across one or more Portable Python executions within this tool call.
+	PythonOutsidePaths *PythonOutsidePaths
 	// IndexWatch is the Git index a command started with; post-invoke guidance
 	// releases it.
 	IndexWatch indexwatch.Snapshot
@@ -53,6 +56,44 @@ func (f ToolResultFacts) WithPythonReferencePlaces(observations ...PythonReferen
 		if !slices.ContainsFunc(f.PythonUnresolvedPlaces, func(old PythonReferencePlaces) bool { return old.ExecutionID == observation.ExecutionID }) {
 			f.PythonUnresolvedPlaces = append(slices.Clone(f.PythonUnresolvedPlaces), observation)
 		}
+	}
+	return f
+}
+
+// PythonOutsidePaths carries aggregated post-activation outside-path denials
+// for a single tool invocation along with the invocation's usable folder
+// variables (active folder first).
+type PythonOutsidePaths struct {
+	Summary    *pythonruntime.OutsidePathSummary
+	FolderVars []string
+}
+
+// Empty reports whether no outside-path denials were recorded.
+func (p *PythonOutsidePaths) Empty() bool {
+	return p == nil || p.Summary.Empty()
+}
+
+// WithPythonOutsidePaths merges post-activation outside-path denials in
+// execution order, preserving the saturating counter, first-seen sample cap,
+// and usable folder variable list.
+func (f ToolResultFacts) WithPythonOutsidePaths(obs *PythonOutsidePaths) ToolResultFacts {
+	if obs.Empty() {
+		return f
+	}
+	var mergedSummary *pythonruntime.OutsidePathSummary
+	var folderVars []string
+	if f.PythonOutsidePaths != nil {
+		mergedSummary = pythonruntime.MergeOutsidePathSummaries(f.PythonOutsidePaths.Summary, obs.Summary)
+		folderVars = slices.Clone(f.PythonOutsidePaths.FolderVars)
+	} else {
+		mergedSummary = obs.Summary.Clone()
+	}
+	if len(folderVars) == 0 && len(obs.FolderVars) > 0 {
+		folderVars = slices.Clone(obs.FolderVars)
+	}
+	f.PythonOutsidePaths = &PythonOutsidePaths{
+		Summary:    mergedSummary,
+		FolderVars: folderVars,
 	}
 	return f
 }
@@ -185,12 +226,23 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 		next = next.WithRendered(code)
 	}
 	next = next.WithPythonReferencePlaces(other.PythonUnresolvedPlaces...)
+	next = next.WithPythonOutsidePaths(other.PythonOutsidePaths)
 	next.Confine = f.Confine.Merge(other.Confine)
 	next.CommandExitedZero = f.CommandExitedZero || other.CommandExitedZero
 	if other.IndexWatch.Active() {
 		next.IndexWatch = other.IndexWatch
 	}
 	return next
+}
+
+// Then returns the facts after a later stage that may replace the content.
+// A replacing stage supersedes every fact stated about the replaced body, so
+// only its own facts survive; otherwise the stages merge.
+func (f ToolResultFacts) Then(next ToolResultFacts) ToolResultFacts {
+	if next.ContentReplaced {
+		return next
+	}
+	return f.Merge(next)
 }
 
 // FeedbackFor returns the observation for code.

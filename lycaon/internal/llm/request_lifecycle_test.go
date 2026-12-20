@@ -101,12 +101,16 @@ func TestRequestLifecycleScreensBeforeTransportAndRecordsSafeTimings(t *testing.
 			continue
 		}
 		var row struct {
+			Msg    string `json:"msg"`
 			CallID string `json:"call_id"`
 			Phase  string `json:"phase"`
 			RootID string `json:"root_id"`
 			WaitMS int    `json:"wait_ms"`
 		}
 		testutil.FailErr(t, "decode timing log", json.Unmarshal(line, &row))
+		if row.Msg != "model request phase" {
+			continue
+		}
 		if row.Phase == "root_readiness_wait" && (row.RootID != "root-fixture" || row.WaitMS != 7) {
 			t.Fatalf("incorrect root wait record: %+v", row)
 		}

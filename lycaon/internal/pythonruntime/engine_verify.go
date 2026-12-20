@@ -1,6 +1,7 @@
 package pythonruntime
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -35,7 +36,7 @@ type HandshakeVerificationInput struct {
 //  3. Verifies ImageManifest and full image integrity (including checked-hash
 //     CPython 3.12 .pyc bytecode if present) and confirms exact pairing between
 //     the native engine and image digests.
-func VerifyNativeEngineHandshake(in HandshakeVerificationInput) (*NativeEngineIdentity, error) {
+func VerifyNativeEngineHandshake(ctx context.Context, in HandshakeVerificationInput) (*NativeEngineIdentity, error) {
 	if in.BundledManifest == nil {
 		return nil, &NativeEngineVerificationError{
 			Stage:   "manifest",
@@ -59,7 +60,7 @@ func VerifyNativeEngineHandshake(in HandshakeVerificationInput) (*NativeEngineId
 	}
 	libPath := in.verifiedEngineLibPath
 	if libPath == "" {
-		libPath, err = VerifyEngineDir(in.BundledManifest, in.EngineDir, in.GOOS, in.GOARCH, art)
+		libPath, err = VerifyEngineDir(ctx, in.BundledManifest, in.EngineDir, in.GOOS, in.GOARCH, art)
 		if err != nil {
 			return nil, &NativeEngineVerificationError{
 				Stage:   "artifact",

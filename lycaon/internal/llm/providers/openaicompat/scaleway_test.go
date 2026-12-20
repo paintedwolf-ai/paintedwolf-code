@@ -220,10 +220,8 @@ func TestScalewayStreamCancellationAndFaultClassification(t *testing.T) {
 				BackoffMs:   []int{1},
 				Statuses:    []int{429},
 				WaitHeaders: []string{"Retry-After"},
-				Capacity: &providerretry.ProviderHTTPRetry{
-					MaxRetries:  1,
-					MaxWaitMs:   50,
-					BackoffMs:   []int{1},
+				Capacity: &providerretry.ProviderCapacityMapping{
+					Disabled:    true,
 					Statuses:    []int{503},
 					WaitHeaders: []string{"Retry-After"},
 				},

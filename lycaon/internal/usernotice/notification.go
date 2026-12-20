@@ -29,9 +29,10 @@ const DefaultResolutionID = "default"
 
 // sessionScopeSurfaces can carry session notices.
 var sessionScopeSurfaces = map[string]struct{}{
-	"host_error":     {},
-	"http":           {},
-	"worker_failure": {},
+	"host_error":       {},
+	"http":             {},
+	"worker_failure":   {},
+	"closeout_blocked": {},
 }
 
 // Resolution maps a discriminator value to placement.

@@ -319,7 +319,7 @@ func LandedFileCount(pubs []pythondocuments.PublicationRecord) int {
 	}
 	seen := make(map[fileKey]struct{}, len(pubs))
 	for _, pub := range pubs {
-		if !PublicationLanded(pub) || pub.IsDir || !pythonruntime.WorkspaceOpLandsFile(pub.Operation) {
+		if !PublicationLanded(pub) || pub.IsDir || (!pythonruntime.WorkspaceOpLandsFile(pub.Operation) && pub.Operation != "set_times") {
 			continue
 		}
 		key := pythondocuments.CanonicalKeyOf(pub.Target)

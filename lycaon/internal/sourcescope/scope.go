@@ -227,7 +227,7 @@ func (s *Scope) decideLocked(rel string, isDir bool) (string, bool) {
 	if settingsoverlay.IsRecoveryRelPath(rel) || settingsoverlay.HasRecoverySegment(rel) {
 		return ReasonFloor, true
 	}
-	if _, omitted := s.omitted[rel]; omitted && isDir {
+	if _, omitted := s.omitted[rel]; omitted {
 		return ReasonOmitted, true
 	}
 	segments := strings.Split(rel, "/")

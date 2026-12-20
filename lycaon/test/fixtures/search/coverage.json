@@ -105,5 +105,13 @@
     "limit": 154,
     "retry": false,
     "refine": false
+  },
+  {
+    "executor": "symbol",
+    "reason": "watch_unproven",
+    "count": 15,
+    "limit": 165,
+    "retry": false,
+    "refine": false
   }
 ]

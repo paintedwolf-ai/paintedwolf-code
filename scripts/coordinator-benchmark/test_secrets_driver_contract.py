@@ -109,6 +109,8 @@ class SelectorContractTests(unittest.TestCase):
         self.assertEqual(data["reason"], "raw_in_receipt")
         self.assertEqual(data["observation"], {})
         self.assertNotIn("WEA_CANARY_", ledger)
+        receipt_file = (self.root / data["evidence"][0]).read_bytes()
+        self.assertEqual(receipt_file, (self.root / "results.jsonl").read_bytes())
 
     def test_product_probe_restores_the_callers_profile_after_verification(self):
         config_env = "LYCAON_CONFIG_DIR"

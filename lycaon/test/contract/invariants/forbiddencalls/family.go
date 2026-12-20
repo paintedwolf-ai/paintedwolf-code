@@ -27,6 +27,7 @@ var Family = invariants.Family{Name: "forbidden-calls", NeedsTypes: true, Invari
 	prose,
 	coordinator,
 	utilityLane,
+	producerConsumers,
 	person,
 	promptReader,
 	runVars,

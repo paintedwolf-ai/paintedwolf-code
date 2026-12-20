@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/governance"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -32,11 +33,10 @@ const (
 
 // Delivery is assembled from current sources for one model request.
 type Delivery struct {
-	Messages            []api.Message
-	Manifest            agentpolicy.Manifest
-	Status              Status
-	ActiveRootID        string
-	ActiveRootHasNested bool
+	Messages     []api.Message
+	Manifest     agentpolicy.Manifest
+	Status       Status
+	ActiveRootID string
 }
 
 // Resolve loads each applicable policy once across all resolved scopes.
@@ -160,7 +160,12 @@ func (m *Service) resolveFiles(ctx context.Context, roots []projectroot.RootRef,
 		}
 		valid = append(valid, scope)
 	}
-	files, err := governance.ResolveScopes(ctx, valid, m.maxBodyBytes())
+	resolveCtx, resolveSpan := observability.BeginBlockingPhase(ctx, observability.PhasePolicyScopeResolve, observability.PhaseOwner{}, nil)
+	files, err := governance.ResolveScopes(resolveCtx, valid, m.maxBodyBytes())
+	if len(files) > 0 {
+		observability.RecordPhaseWork(resolveCtx, int64(len(files)))
+	}
+	resolveSpan.End(err)
 	failures = append(failures, err)
 	sort.SliceStable(files, func(i, j int) bool { return policyBefore(files[i].Revision, files[j].Revision) })
 	return files, errors.Join(failures...)

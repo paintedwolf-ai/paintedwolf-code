@@ -8,23 +8,32 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestWaitWithWatchMatchModeTimeoutsUntilCompleteAndResume(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "session-1", testdbseed.DefaultProjectID)
 	clock := testutil.NewFakeClock(time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC))
-	watchStore := watch.NewStore(database, clock)
+	watchStore := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	waitStore := &awaitstore.Store{DB: database}
 
 	loop := loopwake.NewLoopEngine()
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "session-1") })
 	loop.SetDeps(loopwake.LoopDeps{
+		GetSession: func(_ context.Context, id string) (*api.Session, error) {
+			return &api.Session{ID: id, ProjectID: testdbseed.DefaultProjectID}, nil
+		},
+		// The host's reading for a session with no worker runtime.
+		ParentWorkerReading: func(ctx context.Context, s *api.Session) (workeroutcomes.ParentReading, error) {
+			return workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{ProjectID: s.ProjectID, CoordinatorSessionID: s.ID})
+		},
 		LoopProcessDeps: loopwake.LoopProcessDeps{
 			ProcessState: func(sessionID, handle string) (bool, bool) {
 				return sessionID == "session-1" && handle == "cmd-known", true

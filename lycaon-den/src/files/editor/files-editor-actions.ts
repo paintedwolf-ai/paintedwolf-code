@@ -35,6 +35,7 @@ import {
 } from "./files-secret-actions.ts";
 import { addEditorSelectionToChat, editorSelectionRange } from "./files-selection-to-chat.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
+import { isOutsideRoot } from "../source/outside-namespace.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 import { SECRET_SPAN_STATE } from "../../api/vocab.generated.ts";
 
@@ -166,11 +167,15 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
     if (!view) return null;
     editorActionAbort?.abort();
     editorActionAbort = new AbortController();
+    const pid = projectId();
+    const isOutside = isOutsideRoot(pid, buf.rootId);
     return {
       client: c,
-      projectId: projectId(),
+      projectId: pid,
       sessionId,
       rootId: buf.rootId,
+      isOutside,
+      fileId: isOutside ? buf.fileId ?? undefined : undefined,
       path: buf.path,
       bufferKey: buf.key,
       rootLabel: buf.rootLabel,

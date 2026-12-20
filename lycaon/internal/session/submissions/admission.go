@@ -29,7 +29,7 @@ func (m *Service) AdmitPrompt(ctx context.Context, sessionID, operationID string
 	}
 	unlock := m.LockAdmission(sessionID)
 	defer unlock()
-	return m.admitPrompt(ctx, sessionID, operationID, store.PromptSubmissionOriginUser, requestIdentity, in)
+	return m.admitPrompt(ctx, sessionID, operationID, store.PromptSubmissionOriginUser, requestIdentity, in, nil)
 }
 
 func (m *Service) admitPrompt(
@@ -38,6 +38,7 @@ func (m *Service) admitPrompt(
 	origin store.PromptSubmissionOrigin,
 	requestIdentity any,
 	in promptinput.Input,
+	admission *store.SubmissionAdmission,
 ) (*store.PromptSubmission, bool, error) {
 	if m == nil || (m.sessionStore == nil || m.submissionStore == nil || m.people == nil) {
 		return nil, false, fmt.Errorf("prompt manager unavailable")
@@ -106,6 +107,7 @@ func (m *Service) admitPrompt(
 	err = m.Gate.WithSessionTreeAdmission(ctx, sessionID, func() error {
 		var putErr error
 		row, created, putErr = m.submissionStore.PutPromptSubmission(ctx, store.PromptSubmission{
+			Admission:         admission,
 			Mode:              modeIntent,
 			ID:                operationID,
 			SessionID:         sessionID,

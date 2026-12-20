@@ -74,6 +74,9 @@ type ToolInvocationOut struct {
 	mu              sync.Mutex
 	sourceLocations map[string]struct{}
 	SourceContext   *api.SourceContext
+	// ChangedFiles tracks observed completed file effect paths in effect order,
+	// capped in memory at MaxChangedFiles with overflow spilled to an anonymous spool.
+	ChangedFiles ChangedFilesState
 	// OwnerInvoked is set at the handler boundary.
 	OwnerInvoked bool
 	// OwnerRef identifies a concrete resource of the selected subsystem.
@@ -260,6 +263,19 @@ type InvocationSource struct {
 	RepoTopLevel []string
 }
 
+// TurnWorkerRoster freezes the scoped worker round ordinals observed when a
+// model turn was compiled, distinguishing an unreadable roster, an absent
+// worker, a known roundless worker (ordinal 0), and a known round.
+type TurnWorkerRoster struct {
+	// Known is true when the host successfully read the scoped worker roster.
+	Known bool
+	// Unreadable is true when reading the scoped worker roster failed.
+	Unreadable bool
+	// Rounds maps each non-closed observed worker name to its latest round
+	// ordinal (0 when the worker had no rounds yet).
+	Rounds map[string]int64
+}
+
 // InvocationTurn carries the compiled model turn.
 type InvocationTurn struct {
 	ToolAccess    sandbox.ToolAccess
@@ -270,10 +286,14 @@ type InvocationTurn struct {
 	// Nil leaves non-model callers unconstrained; empty permits no tools.
 	TurnOfferedToolNames []string
 	// TurnOfferedToolSchemas freezes argument shapes from the model request.
-	TurnOfferedToolSchemas map[string]map[string]any
+	TurnOfferedToolSchemas  map[string]map[string]any
+	TurnOfferedToolBindings map[string]string
 	// TurnToolPlan freezes availability for this model turn.
 	// Zero indicates a caller without a compiled model surface.
 	TurnToolPlan toolsurface.Plan
+	// TurnWorkerRoster freezes the scoped worker observation captured when the
+	// model turn was compiled, for invocation-time round revalidation.
+	TurnWorkerRoster TurnWorkerRoster
 	// TurnPrograms freezes which native programs and modes this model turn admits.
 	TurnPrograms *toolreach.ProgramTable
 	// Reader projects the model request that carried the call; it is invalid
@@ -289,6 +309,14 @@ type InvocationTurn struct {
 	DirectWorkReturns bool
 }
 
+// ExplicitWriteTarget records a validated write destination declared for one
+// invocation so outside observation can track explicit targets without
+// broadening authority or leaking across invocations.
+type ExplicitWriteTarget struct {
+	Path      string
+	ExactFile bool
+}
+
 // InvocationFiles carries reviewed file authority.
 type InvocationFiles struct {
 	// ResolveProtectedAttachment checks a specifically named file against the current attachments.
@@ -299,6 +327,13 @@ type InvocationFiles struct {
 	PreparedFileAccess []pathgrant.Path
 	// GrantedWriteRoots holds this invocation’s reviewed write roots.
 	GrantedWriteRoots []string
+	// StandingWriteRoots holds write roots inherited from prior-call standing
+	// grants or reviewed parents; they remain in GrantedWriteRoots for sandbox
+	// authority but never select a folder for observation without an explicit
+	// current-action target.
+	StandingWriteRoots []string
+	// ExplicitWriteTargets holds invocation-scoped validated write destinations.
+	ExplicitWriteTargets []ExplicitWriteTarget
 	// PathGrants holds active session and project path grants from the gate.
 	PathGrants []pathgrant.Path
 	// PathGrantsSource queries live path grants for this invocation's session and project.
@@ -343,6 +378,9 @@ type InvocationHost struct {
 	RealizationWriteRoots []string
 	// RealizationSockets are AF_UNIX targets from host resources.
 	RealizationSockets []string
+	// BoundPython preserves host-bound Python cwd and script targets across the
+	// approval pause so execution revalidates the exact reviewed identity.
+	BoundPython any `json:"-"`
 }
 
 // InvocationSocket carries socket permits.
@@ -550,6 +588,34 @@ func (m ToolMeta) IsMCP() bool {
 		return true
 	}
 	return strings.HasPrefix(strings.TrimSpace(m.Name), "mcp_")
+}
+
+// BindingIdentity distinguishes providers behind the same tool name.
+func (m ToolMeta) BindingIdentity() (string, bool) {
+	if !m.IsMCP() {
+		return "", true
+	}
+	id := strings.TrimSpace(m.SourceID)
+	if id == "" {
+		return "", false
+	}
+	return ToolSourceMCP + ":" + id, true
+}
+
+// RejectBinding keeps a replacement provider from inheriting an offered call.
+func (turn InvocationTurn) RejectBinding(meta ToolMeta) *toolrejection.ToolReject {
+	if turn.TurnOfferedToolNames == nil && turn.TurnOfferedToolBindings == nil {
+		return nil
+	}
+	id, ok := turn.TurnOfferedToolBindings[meta.Name]
+	current, known := meta.BindingIdentity()
+	if ok && known && id == current {
+		return nil
+	}
+	return &toolrejection.ToolReject{
+		Code: "TOOL_NOT_OFFERED", FailureClass: api.FailureClassPolicyRejection, BeforeEffect: true,
+		Data: map[string]any{"tool": meta.Name, "surface": turn.TurnSurfaceID, "tool_loadable": false},
+	}
 }
 
 // Invocation is the immutable action envelope passed to a subsystem owner.

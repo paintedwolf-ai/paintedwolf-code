@@ -175,6 +175,7 @@ const (
 	DeclarationCatalogIncomplete DeclarationGapReason = "catalog_incomplete"
 	DeclarationCatalogRefreshing DeclarationGapReason = "catalog_refreshing"
 	DeclarationIndexWarming      DeclarationGapReason = "index_warming"
+	DeclarationWatchUnproven     DeclarationGapReason = "watch_unproven"
 )
 
 // declarationGapRetryable declares, for every gap reason, whether a later

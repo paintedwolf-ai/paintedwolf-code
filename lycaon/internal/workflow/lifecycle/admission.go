@@ -82,6 +82,7 @@ func (m *Admission) beginStartingWorkflowActivity(ctx context.Context, sessionID
 		Kind:       api.ActivityKindStartingWorkflow,
 		Status:     api.ActivityStatusActive,
 		StartedAt:  time.Now().UTC(),
+		Role:       observability.SessionCallRole(sess.ParentSessionID).Activity(),
 	}
 	m.Events.PublishActivity(ctx, key, event.SessionID, event)
 	var once sync.Once

@@ -49,6 +49,10 @@ func readExecutions(ctx context.Context, tx *sql.Tx, program string, after int64
 // readExecutionOutputs attaches each child's latest retained stdout and stderr
 // handle with its stored screened preview. The body stays behind its handle.
 func readExecutionOutputs(ctx context.Context, tx *sql.Tx, program string, executions []api.CommandExecutionReceipt) error {
+	return readExecutionOutputsWithVisibility(ctx, tx, program, executions, false)
+}
+
+func readExecutionOutputsWithVisibility(ctx context.Context, tx *sql.Tx, program string, executions []api.CommandExecutionReceipt, includePending bool) error {
 	if len(executions) == 0 {
 		return nil
 	}
@@ -62,7 +66,11 @@ func readExecutionOutputs(ctx context.Context, tx *sql.Tx, program string, execu
 	if err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, executionOutputsSQL+latestExecutionOutput+publishedProgramOutput+` ORDER BY o.execution_id,o.stream`, program, string(encoded))
+	visibility := publishedProgramOutput
+	if includePending {
+		visibility = ""
+	}
+	rows, err := tx.QueryContext(ctx, executionOutputsSQL+latestExecutionOutput+visibility+` ORDER BY o.execution_id,o.stream`, program, string(encoded))
 	if err != nil {
 		return err
 	}
@@ -86,7 +94,7 @@ func readExecutionOutputs(ctx context.Context, tx *sql.Tx, program string, execu
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	return readExecutionTransports(ctx, tx, program, executions)
+	return readExecutionTransportsWithVisibility(ctx, tx, program, executions, includePending)
 }
 
 //go:embed latest_execution_output.sql

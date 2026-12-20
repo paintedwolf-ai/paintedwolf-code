@@ -119,7 +119,7 @@ func (s *Submission) HandlePrompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prepared.input.ModeIntent = req.Mode
-	row, _, err := s.Sessions.Submissions.AdmitPrompt(r.Context(), id, req.OperationID, req, prepared.input)
+	row, created, err := s.Sessions.Submissions.AdmitPrompt(r.Context(), id, req.OperationID, req, prepared.input)
 	if err != nil {
 		s.revokePromptGrants(r.Context(), installed)
 		if releaseErr := attachStore.Release(req.OperationID, acquired); releaseErr != nil && s.responses.Logger != nil {
@@ -168,6 +168,9 @@ func (s *Submission) HandlePrompt(w http.ResponseWriter, r *http.Request) {
 	}
 	if prepared.scannedNoText {
 		s.publishAttachmentNotice(r.Context(), id, sess, ErrAttachmentScannedNoText)
+	}
+	if created && s.Sessions != nil && s.Sessions.ToolContext != nil && s.Sessions.ToolContext.CredentialFiles != nil {
+		s.Sessions.ToolContext.CredentialFiles.RetryCoverage(sess.ProjectID)
 	}
 	revision := s.EventPublisher.NextSessionRevision()
 	s.Execution.ResumePromptSubmission(r.Context(), id, row)

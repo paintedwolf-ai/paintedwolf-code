@@ -139,7 +139,9 @@ export const API_OPERATIONS = {
   deleteProviderCredential: { method: "DELETE", path: "/v1/providers/{provider_id}/credential" },
   deleteScanner: { method: "DELETE", path: "/v1/scanners/{scanner_id}" },
   deleteSession: { method: "DELETE", path: "/v1/sessions/{id}" },
-  deleteStandingWatch: { method: "DELETE", path: "/v1/projects/{id}/watches/{watch_id}" },
+  deleteStandingWatch: { method: "DELETE", path: "/v1/projects/{id}/watches/{watch_id}", query: [
+    {"name":"revision","type":"integer","required":true,"minimum":1},
+  ] },
   deleteWebResearchCredential: { method: "DELETE", path: "/v1/web-research/providers/{provider_id}/credential" },
   detachProjectRoot: { method: "DELETE", path: "/v1/projects/{id}/roots/{root_id}", query: [
     {"name":"force","type":"boolean"},
@@ -369,6 +371,9 @@ export const API_OPERATIONS = {
   ] },
   getProjectTrust: { method: "GET", path: "/v1/projects/{id}/trust" },
   getProjectWatch: { method: "GET", path: "/v1/projects/{id}/watches/{watch_id}" },
+  getProjectWatchSnapshot: { method: "GET", path: "/v1/projects/{id}/watches", query: [
+    {"name":"owner","type":"string","enum":["agent","person","all"]},
+  ] },
   getReviewSettings: { method: "GET", path: "/v1/settings/review", query: [
     {"name":"project_id","type":"string"},
   ] },
@@ -526,7 +531,8 @@ export const API_OPERATIONS = {
     {"name":"session_id","type":"string"},
   ] },
   listProjectSourceSymbols: { method: "GET", path: "/v1/projects/{id}/source/symbols", query: [
-    {"name":"path","type":"string","required":true},
+    {"name":"file_id","type":"string"},
+    {"name":"path","type":"string"},
     {"name":"root_id","type":"string"},
     {"name":"session_id","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
@@ -546,9 +552,6 @@ export const API_OPERATIONS = {
     {"name":"limit","type":"integer","minimum":1,"maximum":500},
     {"name":"mark_user_edits","type":"boolean"},
     {"name":"session_id","type":"string"},
-  ] },
-  listProjectWatches: { method: "GET", path: "/v1/projects/{id}/watches", query: [
-    {"name":"owner","type":"string","enum":["agent","person","all"]},
   ] },
   listProjects: { method: "GET", path: "/v1/projects", query: [
     {"name":"cursor","type":"string"},
@@ -1032,6 +1035,7 @@ export type OperationPathParameters = {
   getProjectSourceWalkSummary: { id: string | number; };
   getProjectTrust: { id: string | number; };
   getProjectWatch: { id: string | number; watch_id: string | number; };
+  getProjectWatchSnapshot: { id: string | number; };
   getReviewSettings: Record<string, never>;
   getSecretIgnoreCandidate: { id: string | number; candidate_id: string | number; };
   getSecurityScannersSettings: Record<string, never>;
@@ -1098,7 +1102,6 @@ export type OperationPathParameters = {
   listProjectSourceSymbols: { id: string | number; };
   listProjectSourceVersions: { id: string | number; };
   listProjectSourceWalk: { id: string | number; };
-  listProjectWatches: { id: string | number; };
   listProjects: Record<string, never>;
   listProviderKinds: Record<string, never>;
   listProviders: Record<string, never>;

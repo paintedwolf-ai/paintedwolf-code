@@ -94,9 +94,15 @@ func (r *RegistrySummarizer) streamLite(ctx context.Context, p modelcall.Provide
 		MaxTokens:    r.answerTokensWith(ctx, rules, p, model, maxTokens),
 	}
 	req = r.utilityRequest(ctx, req)
+	if budgetErr := r.checkUtilityRequestBudget(ctx, p, model, req); budgetErr != nil {
+		return streamLiteResult{setupErr: budgetErr}
+	}
 	adm := r.newUtilityAdmission(p, r.utilityClass())
-	attempt := r.beginUtilityCall(ctx, p, model)
+	attempt, err := r.beginUtilityCall(ctx, p, model)
 	defer attempt.close()
+	if err != nil {
+		return streamLiteResult{streamErr: err}
+	}
 	callID, occupy := r.beginLaneCall(ctx, attempt.callID, attempt.provider, model)
 	chunks, err := streamWithAdmission(attempt.ctx, p, req, adm) //nolint:contextcheck // attempt.ctx carries this provider's budget
 	if err != nil {
