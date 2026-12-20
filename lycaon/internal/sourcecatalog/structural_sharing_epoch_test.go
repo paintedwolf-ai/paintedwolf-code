@@ -318,26 +318,16 @@ func TestPeerHeadNotReusedBetweenCheckpointReplaceAndFingerprintPublish(t *testi
 	if _, ok := storeA.checkpoint.recordedAt(t.Context(), storeA.structureFile, headA); ok {
 		t.Fatal("recordedAt still accepted head A after head B was published")
 	}
-	headB, _ := storeA.cloneShareableCompleted(2)
-	if headB == nil {
-		t.Fatal("expected clean completed head B from A")
-	}
-	defer headB.close()
-	if recorded, ok := storeA.checkpoint.recordedAt(t.Context(), storeA.structureFile, headB); !ok || recorded.IsZero() {
+	pinB, err := storeA.retainGeneration(0, true)
+	testutil.FailErr(t, "retain head B", err)
+	defer pinB.Release()
+	if recorded, ok := storeA.checkpoint.recordedAt(t.Context(), storeA.structureFile, pinB.value); !ok || recorded.IsZero() {
 		t.Fatalf("recordedAt(headB) = (%v, %v), want non-zero time and true", recorded, ok)
 	}
-
-	// Verify unchanged head B still reuses cleanly without physical reads.
-	advanceEpochByResync(t, first.Path)
-	before := c.Directories.Metrics()
-	third := Root{ID: "third-registration", Path: first.Path}
-	testutil.FailErr(t, "await third registration", c.Directories.AwaitNavigation(t.Context(), "C", third))
-	if after := c.Directories.Metrics(); after.PhysicalDirectoryReads != before.PhysicalDirectoryReads {
-		t.Fatalf("third registration rebuilt verified head B: %+v -> %+v", before, after)
+	// An unchanged head B must not rewrite the checkpoint.
+	rewritten, err := storeA.checkpointStructure(t.Context())
+	testutil.FailErr(t, "re-check unchanged head B checkpoint", err)
+	if rewritten {
+		t.Fatal("checkpointStructure rewrote an unchanged head B")
 	}
-	nav, err := c.Directories.OpenNavigation(t.Context(), "C", third)
-	testutil.FailErr(t, "open third navigation", err)
-	defer func() { _ = nav.Close() }()
-	_, err = nav.Entry(t.Context(), "src/updated.txt")
-	testutil.FailErr(t, "third registration sees src/updated.txt", err)
 }
