@@ -94,11 +94,28 @@ func IsRetractedAttemptMessage(msg Message) bool {
 		msg.DraftStatus == DraftStatusRejected
 }
 
+// IsWorkerCompletionRecordMessage reports an append-only host summary record
+// written by workerresults.Cards.Project. It carries durable WorkerSummary
+// metadata for UI card projection and host grounding without mutating the
+// persisted dispatch row; model-visible delivery is owned exclusively by the
+// worker-finished notice (guidancedelivery / AppendWorkerNotice).
+func IsWorkerCompletionRecordMessage(msg Message) bool {
+	return msg.Role == MessageRoleUser &&
+		msg.Origin == MessageOriginHost &&
+		msg.Visibility == MessageVisibilityInternal &&
+		msg.Kind == "" &&
+		msg.ToolResult == nil &&
+		msg.WorkerSummary != nil
+}
+
 // IsPromptHistoryMessage reports whether a stored row belongs in LLM completion history.
 // Internal host user nudges remain visible to the model; rows whose kind declares
-// model_history excluded and retracted attempts do not.
+// model_history excluded, retracted attempts, and append-only worker completion
+// summary records do not.
 func IsPromptHistoryMessage(msg Message) bool {
-	return !msg.Kind.ExcludedFromModelHistory() && !IsRetractedAttemptMessage(msg)
+	return !msg.Kind.ExcludedFromModelHistory() &&
+		!IsRetractedAttemptMessage(msg) &&
+		!IsWorkerCompletionRecordMessage(msg)
 }
 
 // SpanScrollAnchor returns the message id history should scroll to for a workflow span start.

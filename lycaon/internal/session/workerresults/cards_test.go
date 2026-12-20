@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/citationmd"
@@ -21,10 +22,6 @@ type memoryTranscript struct{ messages *store.Repositories }
 
 func (m memoryTranscript) Append(ctx context.Context, session string, messages ...api.Message) error {
 	return m.messages.Transcript.AppendMessages(ctx, session, messages...)
-}
-func (m memoryTranscript) Update(ctx context.Context, session, id string, message api.Message) error {
-	_, err := m.messages.Transcript.UpdateMessage(ctx, session, id, message)
-	return err
 }
 
 func TestCardsRetainDispatchIdentityAcrossCompletionRetries(t *testing.T) {
@@ -52,11 +49,71 @@ func TestCardsRetainDispatchIdentityAcrossCompletionRetries(t *testing.T) {
 		t.Fatalf("persisted dispatch row mutated: before=%+v after=%+v", before[1], after[1])
 	}
 	completion := after[2]
-	if completion.Role != api.MessageRoleUser || completion.ToolResult != nil ||
+	wantID := WorkerCompletionMessageID(parent.ID, "job", summary)
+	if completion.ID != wantID || completion.WorkerID != "job" ||
+		completion.Role != api.MessageRoleUser || completion.ToolResult != nil ||
 		completion.Visibility != api.MessageVisibilityInternal || completion.WorkerSummary == nil ||
 		completion.Content != envelope || completion.Authority != api.ContentAuthorityNone ||
-		len(completion.ContentParts) != 1 || completion.ContentParts[0].Source != api.ContentSourceWorkerResultData {
+		!api.IsWorkerCompletionRecordMessage(completion) || api.IsPromptHistoryMessage(completion) {
 		t.Fatalf("append-only completion row malformed: %+v", completion)
+	}
+}
+
+func TestCardsProjectDeduplicatesConcurrentReplayAtomically(t *testing.T) {
+	messages := storetest.New(t, testdbseed.DefaultProjectID)
+	parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent", err)
+	cards := NewCards(messages.Transcript, memoryTranscript{messages}, nil, nil)
+	input := WorkerDispatchRowInput{JobID: "job-concurrent", AgentType: "implementer", ChildSessionID: "child-concurrent", ToolCallID: "call-concurrent"}
+	testutil.FailErr(t, "record dispatch", cards.Ensure(t.Context(), parent.ID, input))
+	before, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
+	testutil.FailErr(t, "read dispatch", err)
+	envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+		JobID: "job-concurrent", ChildSessionID: "child-concurrent", AgentType: "implementer", State: "complete", Summary: "Done once",
+	})
+	const replays = 8
+	errs := make(chan error, replays)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for range replays {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			summary := &api.WorkerSummaryMeta{
+				WorkerID:       "job-concurrent",
+				ChildSessionID: "child-concurrent",
+				AgentType:      "implementer",
+				ResultHandle:   "r-concurrent-1",
+				Round:          1,
+				Status:         api.WorkerSummaryStatusComplete,
+				Envelope:       envelope,
+			}
+			errs <- cards.Project(t.Context(), parent.ID, "job-concurrent", summary)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		testutil.FailErr(t, "concurrent project", err)
+	}
+	after, err := messages.Transcript.GetMessages(t.Context(), parent.ID)
+	testutil.FailErr(t, "read after concurrent replay", err)
+	if len(after) != 3 {
+		t.Fatalf("expected exactly 1 completion row after %d concurrent replays, got total %d messages: %+v", replays, len(after), after)
+	}
+	if after[1].Content != before[1].Content || after[1].WorkerSummary != nil {
+		t.Fatalf("persisted dispatch row mutated during concurrent replay: %+v", after[1])
+	}
+	wantID := WorkerCompletionMessageID(parent.ID, "job-concurrent", &api.WorkerSummaryMeta{
+		WorkerID:     "job-concurrent",
+		ResultHandle: "r-concurrent-1",
+		Round:        1,
+		Status:       api.WorkerSummaryStatusComplete,
+	})
+	if after[2].ID != wantID {
+		t.Fatalf("completion ID = %q, want deterministic %q", after[2].ID, wantID)
 	}
 }
 

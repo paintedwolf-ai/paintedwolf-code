@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"context"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/pagecursor"
@@ -27,7 +28,11 @@ func (m *Service) GetTranscriptPage(ctx context.Context, id string, q api.Transc
 		return page, err
 	}
 	stamped := m.Streams.StampMessages(id, page.Messages)
-	page.Messages = messageview.TranscriptMessagesWithOrigins(stamped, m.missingCallOrigins(ctx, id, stamped))
+	page.Messages = messageview.TranscriptMessagesWithContext(
+		stamped,
+		m.missingCallOrigins(ctx, id, stamped),
+		m.missingWorkerSummaries(ctx, id, stamped),
+	)
 	page, err = messageview.BoundTranscriptPage(page, q.After != nil, func(ord int64) (string, error) {
 		return store.MessagePages.Encode(pagecursor.Scope(id), store.MessagePosition{Ord: ord})
 	})
@@ -70,6 +75,57 @@ func (m *Service) missingCallOrigins(ctx context.Context, sessionID string, msgs
 		return nil
 	}
 	return origins
+}
+
+// missingWorkerSummaries resolves the latest durable WorkerSummary and paired
+// SourceContext for any dispatch tool result whose append-only completion row
+// sits on another transcript page, using the typed transcript store owner.
+func (m *Service) missingWorkerSummaries(ctx context.Context, sessionID string, msgs []api.Message) map[string]messageview.WorkerSummaryProjection {
+	if m == nil || m.transcriptStore == nil || len(msgs) == 0 {
+		return nil
+	}
+	var jobIDs []string
+	seen := make(map[string]bool)
+	for _, msg := range msgs {
+		if msg.ToolResult == nil || msg.ToolResult.Dispatch == nil || msg.WorkerSummary != nil {
+			continue
+		}
+		jobID := strings.TrimSpace(msg.ToolResult.Dispatch.WorkerID)
+		if jobID == "" || seen[jobID] {
+			continue
+		}
+		seen[jobID] = true
+		jobIDs = append(jobIDs, jobID)
+	}
+	if len(jobIDs) == 0 {
+		return nil
+	}
+	var out map[string]messageview.WorkerSummaryProjection
+	for _, jobID := range jobIDs {
+		jobMsgs, err := m.transcriptStore.GetWorkerJobMessages(ctx, sessionID, jobID)
+		if err != nil || len(jobMsgs) == 0 {
+			continue
+		}
+		for i := len(jobMsgs) - 1; i >= 0; i-- {
+			ws := jobMsgs[i].WorkerSummary
+			if ws == nil || strings.TrimSpace(ws.WorkerID) != jobID {
+				continue
+			}
+			srcCtx := jobMsgs[i].SourceContext
+			if srcCtx == nil {
+				srcCtx = ws.SourceContext
+			}
+			if out == nil {
+				out = make(map[string]messageview.WorkerSummaryProjection, len(jobIDs))
+			}
+			out[jobID] = messageview.WorkerSummaryProjection{
+				Summary:       ws,
+				SourceContext: srcCtx,
+			}
+			break
+		}
+	}
+	return out
 }
 
 // withPageTurnFacts keeps the clocks and receipts of the turns the bounded page
