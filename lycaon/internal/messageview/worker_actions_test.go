@@ -231,12 +231,13 @@ func TestTranscriptProjectionClearsStaleSourceContextOnNewerSummary(t *testing.T
 			Dispatch:           &api.WorkerDispatch{WorkerID: "job-1", ChildSessionID: "child-1", AgentType: "implementer"},
 		},
 	}
+	staleCtx := &api.SourceContext{Locations: []api.NavigationTarget{{RootID: "root-stale", Path: "stale.go", EntryKind: api.NavigationEntryKindFile}}}
 	heldSummary := api.Message{
 		ID:            "comp-held",
 		Role:          api.MessageRoleUser,
 		Origin:        api.MessageOriginHost,
 		Visibility:    api.MessageVisibilityInternal,
-		SourceContext: &api.SourceContext{PrimaryRootID: "root-stale"},
+		SourceContext: staleCtx,
 		WorkerSummary: &api.WorkerSummaryMeta{
 			WorkerID:       "job-1",
 			ChildSessionID: "child-1",
@@ -244,7 +245,7 @@ func TestTranscriptProjectionClearsStaleSourceContextOnNewerSummary(t *testing.T
 			AgentType:      "implementer",
 			Status:         api.WorkerSummaryStatusHeld,
 			Envelope:       string(heldRaw),
-			SourceContext:  &api.SourceContext{PrimaryRootID: "root-stale"},
+			SourceContext:  staleCtx,
 		},
 	}
 	completeSummary := api.Message{

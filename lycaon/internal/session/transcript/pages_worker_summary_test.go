@@ -56,7 +56,7 @@ func TestGetTranscriptPageProjectsWorkerSummaryAcrossSeparatedPagesAndRestart(t 
 		Round:          1,
 		Status:         api.WorkerSummaryStatusHeld,
 		Envelope:       heldEnv,
-		SourceContext:  &api.SourceContext{PrimaryRootID: "stale-root"},
+		SourceContext:  &api.SourceContext{Locations: []api.NavigationTarget{{RootID: "stale-root", Path: "stale.go", EntryKind: api.NavigationEntryKindFile}}},
 	}))
 
 	// Page 2: intervening message PLUS a newer complete summary with a fresh
@@ -81,7 +81,7 @@ func TestGetTranscriptPageProjectsWorkerSummaryAcrossSeparatedPagesAndRestart(t 
 		Round:          1,
 		Status:         api.WorkerSummaryStatusComplete,
 		Envelope:       doneEnv,
-		SourceContext:  &api.SourceContext{PrimaryRootID: "fresh-root"},
+		SourceContext:  &api.SourceContext{Locations: []api.NavigationTarget{{RootID: "fresh-root", Path: "fresh.go", EntryKind: api.NavigationEntryKindFile}}},
 	}))
 
 	checkPageOne := func(label string, database *db.DB, svc *transcript.Service, repo store.TranscriptRepository) {
@@ -90,8 +90,8 @@ func TestGetTranscriptPageProjectsWorkerSummaryAcrossSeparatedPagesAndRestart(t 
 		latestProj, ok, err := store.LatestWorkerSummary(ctx, database, sess.ID, "job-cross-page")
 		testutil.FailErr(t, label+" LatestWorkerSummary", err)
 		if !ok || latestProj.Summary == nil || latestProj.Summary.Status != api.WorkerSummaryStatusComplete ||
-			latestProj.SourceContext == nil || latestProj.SourceContext.PrimaryRootID != "fresh-root" {
-			t.Fatalf("%s LatestWorkerSummary = (%+v, %v), want complete with PrimaryRootID=fresh-root", label, latestProj, ok)
+			latestProj.SourceContext == nil || len(latestProj.SourceContext.Locations) != 1 || latestProj.SourceContext.Locations[0].RootID != "fresh-root" {
+			t.Fatalf("%s LatestWorkerSummary = (%+v, %v), want complete with fresh-root location", label, latestProj, ok)
 		}
 		// Read Page 2 (filler + newer complete summary), then Page 1 (dispatch + earlier held summary).
 		page2, err := svc.GetTranscriptPage(ctx, sess.ID, api.TranscriptPageQuery{Limit: 2})
@@ -109,8 +109,8 @@ func TestGetTranscriptPageProjectsWorkerSummaryAcrossSeparatedPagesAndRestart(t 
 		if dispatch.WorkerSummary == nil || dispatch.WorkerSummary.Status != api.WorkerSummaryStatusComplete {
 			t.Fatalf("%s older in-page summary overwrote newer durable complete summary: %+v", label, dispatch.WorkerSummary)
 		}
-		if dispatch.SourceContext == nil || dispatch.SourceContext.PrimaryRootID != "fresh-root" {
-			t.Fatalf("%s dispatch SourceContext = %+v, want PrimaryRootID=fresh-root (not stale-root)", label, dispatch.SourceContext)
+		if dispatch.SourceContext == nil || len(dispatch.SourceContext.Locations) != 1 || dispatch.SourceContext.Locations[0].RootID != "fresh-root" {
+			t.Fatalf("%s dispatch SourceContext = %+v, want fresh-root location (not stale-root)", label, dispatch.SourceContext)
 		}
 		if dispatch.ToolResult.Action == nil || dispatch.ToolResult.Action.Preview == nil ||
 			len(dispatch.ToolResult.Action.Preview.Lines) != 1 ||
