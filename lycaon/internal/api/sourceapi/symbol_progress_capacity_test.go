@@ -95,3 +95,68 @@ func TestSymbolActiveCacheCapacityDoesNotAdvertiseLostProgress(t *testing.T) {
 		t.Fatalf("unretained slice advertised resumable progress: %+v", result)
 	}
 }
+
+func TestSymbolFederationConvergesWhenProjectsAreOutOfPhase(t *testing.T) {
+	e, first, leg := symbolProgressFixture(t, 49)
+	secondRoot := t.TempDir()
+	for i := range 49 {
+		testutil.FailErr(t, "write second project declaration", os.WriteFile(filepath.Join(secondRoot, fmt.Sprintf("f%03d.go", i)), []byte("package p\nfunc Target() {}\n"), 0600))
+	}
+	second, err := projecttest.CreateWithRoot(t.Context(), e.registry, secondRoot)
+	testutil.FailErr(t, "attach second project", err)
+	testutil.FailErr(t, "prepare second project index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), second.ID, sourcecatalog.Root{ID: second.Roots[0].ID, Path: second.Roots[0].Path}))
+	leg.Roots = append(leg.Roots, search.CodeRoot{ProjectID: second.ID, RootID: second.Roots[0].ID, Path: second.Roots[0].Path})
+
+	// Force the second project one slice behind the first on request 1 without
+	// relying on wall-clock timing or OS watcher races.
+	entry, release, err := e.progress.acquire(t.Context(), second, leg, []string{second.Roots[0].ID}, true)
+	testutil.FailErr(t, "acquire second project progress", err)
+	injected := 0
+	realDiscovery := entry.discovery
+	entry.discovery = func(ctx context.Context, query projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+		injected++
+		if injected == 1 {
+			return nil, projectsource.DeclarationCoverage{
+				Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationCatalogRefreshing}},
+			}, nil
+		}
+		return realDiscovery(ctx, query)
+	}
+	release()
+
+	hasReason := func(issues []search.Issue, reason search.IssueReason) bool {
+		for _, issue := range issues {
+			if issue.Reason == reason {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Request 1: first outlines 48/49 (symbol_pending), second reports catalog_refreshing.
+	r1, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+	testutil.FailErr(t, "out-of-phase request 1", err)
+	if len(r1.Hits) != 48 || !hasReason(r1.Issues, search.IssueSymbolPending) || !hasReason(r1.Issues, search.IssueCatalogRefreshing) {
+		t.Fatalf("request 1 did not put projects out of phase: hits=%d issues=%+v", len(r1.Hits), r1.Issues)
+	}
+	// Request 2: first finishes 49/49 while second outlines 48/49 (symbol_pending).
+	r2, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+	testutil.FailErr(t, "out-of-phase request 2", err)
+	if len(r2.Hits) != 97 || !hasReason(r2.Issues, search.IssueSymbolPending) {
+		t.Fatalf("request 2 did not retain monotonic progress: hits=%d issues=%+v", len(r2.Hits), r2.Issues)
+	}
+	// Request 3: first keeps its completed slice while second finishes 49/49;
+	// the federated leg converges without oscillating.
+	r3, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+	testutil.FailErr(t, "out-of-phase request 3", err)
+	if len(r3.Hits) != 98 || len(r3.Issues) != 0 {
+		t.Fatalf("out-of-phase federated query did not converge on request 3: hits=%d issues=%+v", len(r3.Hits), r3.Issues)
+	}
+	// Request 4: once the federated leg completed, retained state is cleared so
+	// a subsequent fresh search starts cleanly from slice 1 (48 per project).
+	r4, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+	testutil.FailErr(t, "post-completion fresh request 4", err)
+	if len(r4.Hits) != 96 || !hasReason(r4.Issues, search.IssueSymbolPending) {
+		t.Fatalf("completed federated query retained stale resume state: hits=%d issues=%+v", len(r4.Hits), r4.Issues)
+	}
+}

@@ -59,11 +59,13 @@ type symbolProject struct {
 
 // symbolProjectResult is one project's answer.
 type symbolProjectResult struct {
-	hits          []search.Hit
-	limited       bool
-	coverage      projectsource.DeclarationCoverage
-	filesOutlined int
-	err           error
+	hits           []search.Hit
+	limited        bool
+	coverage       projectsource.DeclarationCoverage
+	filesOutlined  int
+	err            error
+	completedEntry *symbolProgressEntry
+	completedStamp string
 }
 
 // Run searches each project's roots concurrently under the leg's wall clock
@@ -83,6 +85,7 @@ func (e *SymbolExecutor) Run(ctx context.Context, leg search.PlanLeg) (search.Ex
 	legCtx, cancel, allocation := e.bindLegBudget(ctx, leg.Symbol.Budget)
 	defer cancel()
 
+	deferCompletedReset := len(projects) > 1
 	results := make([]symbolProjectResult, len(projects))
 	sem := make(chan struct{}, symbolProjectWorkers)
 	var wg sync.WaitGroup
@@ -97,12 +100,15 @@ func (e *SymbolExecutor) Run(ctx context.Context, leg search.PlanLeg) (search.Ex
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			results[i] = e.searchProject(legCtx, leg.Symbol, filter, p, allocation)
+			results[i] = e.searchProjectSlice(legCtx, leg.Symbol, filter, p, allocation, deferCompletedReset)
 		}()
 	}
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
 		return search.ExecutorReport{}, err
+	}
+	if deferCompletedReset {
+		e.settleFederatedProgress(ctx, legCtx.Err() != nil, projects, results)
 	}
 
 	report := search.ExecutorReport{Symbol: search.SymbolLegReport{Projects: len(projects)}}
@@ -142,7 +148,25 @@ func (e *SymbolExecutor) Run(ctx context.Context, leg search.PlanLeg) (search.Ex
 	return report, nil
 }
 
+func (e *SymbolExecutor) settleFederatedProgress(ctx context.Context, legTimedOut bool, projects []symbolProject, results []symbolProjectResult) {
+	for i, result := range results {
+		if !projects[i].retainProgress {
+			continue
+		}
+		if (result.err != nil && legTimedOut) || hasResumableDeclarationGap(result.coverage.Gaps) {
+			return
+		}
+	}
+	for _, result := range results {
+		result.completedEntry.resetIfCompleted(ctx, result.completedStamp)
+	}
+}
+
 func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPlanLeg, filter search.SymbolFilter, target symbolProject, allocation search.SymbolAllocation) symbolProjectResult {
+	return e.searchProjectSlice(ctx, leg, filter, target, allocation, false)
+}
+
+func (e *SymbolExecutor) searchProjectSlice(ctx context.Context, leg *search.SymbolPlanLeg, filter search.SymbolFilter, target symbolProject, allocation search.SymbolAllocation, deferCompletedReset bool) symbolProjectResult {
 	p, err := e.registry.Get(ctx, target.id)
 	if err != nil {
 		return symbolProjectResult{err: err}
@@ -206,10 +230,20 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 	if e.beforeRetain != nil {
 		e.beforeRetain()
 	}
+	var completedEntry *symbolProgressEntry
+	var completedStamp string
 	if !result.Incomplete {
 		// Completed searches do not retain disposable resume state; subsequent
 		// requests re-validate live file bytes instead of replaying stale hits.
-		entry.reset("", nil)
+		// In a multi-project federated leg, defer clearing completed retained
+		// entries until no retained project still has resumable work, so
+		// out-of-phase projects do not reset and oscillate indefinitely.
+		if deferCompletedReset && entry.retained {
+			completedEntry = entry
+			completedStamp = entry.stamp
+		} else {
+			entry.reset("", nil)
+		}
 	}
 	if !entry.retained {
 		for i, gap := range result.Coverage.Gaps {
@@ -219,7 +253,12 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 		}
 	}
 	logSymbolSearchDone(target.id, result, started)
-	out := symbolProjectResult{limited: result.Limited, coverage: result.Coverage}
+	out := symbolProjectResult{
+		limited:        result.Limited,
+		coverage:       result.Coverage,
+		completedEntry: completedEntry,
+		completedStamp: completedStamp,
+	}
 	for _, pass := range result.Passes {
 		out.filesOutlined += pass.Files
 	}

@@ -47,6 +47,40 @@ func (e *symbolProgressEntry) reset(stamp string, discovery projectsource.Declar
 	e.stamp = stamp
 }
 
+// resetIfCompleted clears a retained entry that finished its project slice once
+// the enclosing federated leg has no remaining resumable project work.
+func (e *symbolProgressEntry) resetIfCompleted(ctx context.Context, stamp string) {
+	if e == nil || stamp == "" {
+		return
+	}
+	select {
+	case <-e.gate:
+	case <-ctx.Done():
+		return
+	}
+	defer func() { e.gate <- struct{}{} }()
+	if e.stamp == stamp && e.state.Complete() {
+		e.reset("", nil)
+	}
+}
+
+func hasResumableDeclarationGap(gaps []projectsource.DeclarationGap) bool {
+	for _, gap := range gaps {
+		switch gap.Reason {
+		case projectsource.DeclarationPending,
+			projectsource.DeclarationTimeBudget,
+			projectsource.DeclarationCatalogWarming,
+			projectsource.DeclarationCatalogIncomplete,
+			projectsource.DeclarationCatalogRefreshing,
+			projectsource.DeclarationIndexWarming:
+			return true
+		default:
+			continue
+		}
+	}
+	return false
+}
+
 // revalidateRetainedMatches re-observes retained match files through the
 // root-confined projectsource reader under ctx and byteLimit, enforcing the
 // byte budget BEFORE reading at the source owner. Changed files are surgically
