@@ -227,9 +227,12 @@ func TestMemberReplacedBetweenScanAndSignalReceivesNoSignal(t *testing.T) {
 func TestKillAfterReapFreezesSurvivingMemberBeforeFinalSessionScan(t *testing.T) {
 	member := exec.Command("sleep", "30")
 	testutil.FailErr(t, "start surviving member", member.Start())
+	memberWaited := false
 	defer func() {
-		_ = member.Process.Kill()
-		_ = member.Wait()
+		if !memberWaited {
+			_ = member.Process.Kill()
+			_ = member.Wait()
+		}
 	}()
 	memberInc, ok := osprocess.IncarnationOf(member.Process.Pid)
 	if !ok {
@@ -238,9 +241,12 @@ func TestKillAfterReapFreezesSurvivingMemberBeforeFinalSessionScan(t *testing.T)
 
 	child := exec.Command("sleep", "30")
 	testutil.FailErr(t, "start late-forked child", child.Start())
+	childWaited := false
 	defer func() {
-		_ = child.Process.Kill()
-		_ = child.Wait()
+		if !childWaited {
+			_ = child.Process.Kill()
+			_ = child.Wait()
+		}
 	}()
 	childInc, ok := osprocess.IncarnationOf(child.Process.Pid)
 	if !ok {
@@ -294,8 +300,25 @@ func TestKillAfterReapFreezesSurvivingMemberBeforeFinalSessionScan(t *testing.T)
 	if len(childSignals) == 0 || childSignals[len(childSignals)-1] != syscall.SIGKILL {
 		t.Fatalf("late-forked child signals = %v, want SIGKILL", childSignals)
 	}
-	waitForProcessGone(t, member.Process.Pid)
-	waitForProcessGone(t, child.Process.Pid)
+	reapKilled := func(name string, c *exec.Cmd, waited *bool) {
+		t.Helper()
+		done := make(chan error, 1)
+		go func() { done <- c.Wait() }()
+		select {
+		case err := <-done:
+			*waited = true
+			if err == nil {
+				t.Fatalf("%s exited 0, want SIGKILL", name)
+			}
+		case <-time.After(5 * time.Second):
+			_ = c.Process.Kill()
+			<-done
+			*waited = true
+			t.Fatalf("%s did not exit after kill", name)
+		}
+	}
+	reapKilled("member", member, &memberWaited)
+	reapKilled("child", child, &childWaited)
 }
 
 func TestRunPipelineTimeoutKillsDescendants(t *testing.T) {
