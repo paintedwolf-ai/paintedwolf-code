@@ -9,7 +9,7 @@ from ci_policy.batch_prs import command, source
 from ci_policy.dependent_update import update_dependents
 from ci_policy.github import api, pages
 from . import github
-from .selection import MARKER, identity, manifest, select, unchanged
+from .selection import HOLDS, MARKER, identity, manifest, select, unchanged
 
 
 def describe(record):
@@ -43,19 +43,29 @@ def dissolve(repository, pull, record, outcome='individual_fallback'):
     settle(repository, pull, record, outcome)
 
 
+def read_sources(repository, record):
+    pulls = [api(f'repos/{repository}/pulls/{row["number"]}') for row in record['sources']]
+    for row, current in zip(record['sources'], pulls):
+        if current['number'] != row['number'] or current['state'] not in ('open', 'closed'):
+            raise ValueError('Unrecognized batch source')
+    return pulls
+
+
 def reconcile(repository, pull, record):
     if record.get('settled'):
         return False
     if pull['merged_at']:
-        for row in record['sources']:
-            current = api(f'repos/{repository}/pulls/{row["number"]}')
+        for row, current in zip(record['sources'], read_sources(repository, record)):
             if current['state'] == 'open' and not current['draft'] and current['head']['sha'] == row['headRefOid']:
+                # A closed source has no merge timestamp. Use the actual batch landing for its children.
+                landed = {**current, 'merged': True, 'merged_at': pull['merged_at']}
+                if update_dependents(repository, {'pull_request': landed})['state'] == 'incomplete':
+                    raise ValueError('Dependent updates remain incomplete')
                 api(f'repos/{repository}/pulls/{row["number"]}', 'PATCH', {'state': 'closed'})
-                # A child based on this source would otherwise never learn that its work landed.
-                update_dependents(repository, {'pull_request': {**current, 'merged': True}})
         settle(repository, pull, record, 'merged')
         return False
     if pull['state'] != 'open':
+        read_sources(repository, record)
         for row in record['sources']:
             github.restore(repository, row)
         settle(repository, pull, record, 'individual_fallback')
@@ -63,15 +73,15 @@ def reconcile(repository, pull, record):
     # A human draft decision is a handoff; never promote the batch again.
     if pull['draft']:
         return True
-    try:
-        current = [source(repository, row['number']) for row in record['sources']]
-    except ValueError:
+    originals = read_sources(repository, record)
+    if any(item['state'] == 'closed' for item in originals):
         dissolve(repository, pull, record)
         return False
+    current = [source(repository, row['number']) for row in record['sources']]
     if any(row.get('mergeQueueEntry') is not None for row in current):
         dissolve(repository, pull, record)
         return False
-    held = any(github.blocked(api(f'repos/{repository}/pulls/{row["number"]}')) for row in record['sources'])
+    held = any(github.blocked(item) for item in originals)
     if pull['head']['sha'] != record['batch_head'] or held or github.blocked(pull) or any(not unchanged(now, row) for now, row in zip(current, record['sources'])):
         dissolve(repository, pull, record, 'no_combine' if held or github.blocked(pull) else 'source_changed')
         return False
@@ -108,6 +118,8 @@ def build(repository, rows, entries):
             for row in rows:
                 entry = snapshot.get(row['number'])
                 if not entry or entry['state'] != 'QUEUED' or entry['position'] <= entries:
+                    return None
+                if not HOLDS.isdisjoint(entry['pullRequest']['labels']):
                     return None
                 if not unchanged(source(repository, row['number']), row):
                     return None

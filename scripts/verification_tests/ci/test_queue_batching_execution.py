@@ -1,13 +1,16 @@
 """Queue batching preserves human holds, exact source ownership and required gates."""
 from copy import deepcopy
+from itertools import permutations, product
 from pathlib import Path
 import subprocess
 import unittest
 from unittest.mock import Mock, patch
 
 from ci_policy.queue_batching import coordinator as c, github as gh, selection as s
+from verification_tests.ci.workflows import evaluate, render, truthy, workflow
 
 
+HOLD = 'no-combine'
 SHA = 'a' * 40
 OTHER = 'b' * 40
 POLICY = {'maximum': 4, 'preserve_front': 2, 'held_branches': ['*linux*'], 'held_paths': ['linux/*']}
@@ -53,6 +56,10 @@ class SelectionTests(unittest.TestCase):
         self.assertNotEqual(s.identity(SHA, record['sources']), s.identity(OTHER, record['sources']))
 
 
+def read_open(path, *args, held=False):
+    return {'number': int(path.split('/')[-1]), 'state': 'open', 'labels': [{'name': HOLD}] if held else []}
+
+
 class LifecycleTests(unittest.TestCase):
     def setUp(self):
         self.record = {'version': 1, 'batch_head': SHA, 'sources': [row(3), row(4)], 'ci.yml_dispatched': True, 'dco.yml_dispatched': True}
@@ -64,7 +71,7 @@ class LifecycleTests(unittest.TestCase):
 
     def test_pass_enables_normal_auto_merge_and_failure_restores_individuals_once(self):
         with self.ports(), patch.object(c, 'source', side_effect=lambda repo, n: row(n)), \
-             patch.object(c, 'api', return_value={'labels': []}):
+             patch.object(c, 'api', side_effect=read_open):
             gh.checks.return_value = 'passed'
             self.assertTrue(c.reconcile('o/r', self.pull, self.record))
             gh.mutation.assert_called_once_with('enablePullRequestAutoMerge', {'pullRequestId': 'ten', 'mergeMethod': 'SQUASH'})
@@ -77,12 +84,12 @@ class LifecycleTests(unittest.TestCase):
 
     def test_source_change_or_label_invalidates_batch_but_human_draft_is_not_promoted(self):
         for change in ({'headRefOid': OTHER}, {'isDraft': True}):
-            with self.subTest(change=change), self.ports(), patch.object(c, 'api', return_value={'labels': []}), \
+            with self.subTest(change=change), self.ports(), patch.object(c, 'api', side_effect=read_open), \
                  patch.object(c, 'source', return_value={**row(3), **change}):
                 record = deepcopy(self.record)
                 self.assertFalse(c.reconcile('o/r', self.pull, record))
                 gh.withdraw.assert_called_once()
-        with self.ports(), patch.object(c, 'api', return_value={'labels': [{'name': s.HOLD}]}), \
+        with self.ports(), patch.object(c, 'api', side_effect=lambda path, *args: read_open(path, *args, held=True)), \
              patch.object(c, 'source', side_effect=lambda repo, n: row(n)):
             self.assertFalse(c.reconcile('o/r', self.pull, deepcopy(self.record)))
         with self.ports():
@@ -91,7 +98,7 @@ class LifecycleTests(unittest.TestCase):
 
     def test_readmitted_source_dissolves_batch_without_stealing_active_work(self):
         with self.ports(), patch.object(c, 'source', return_value={**row(3), 'mergeQueueEntry': {'id': 'active'}}), \
-                patch.object(c, 'api', return_value={'labels': []}):
+                patch.object(c, 'api', side_effect=read_open):
             self.assertFalse(c.reconcile('o/r', self.pull, self.record))
             gh.withdraw.assert_called_once_with('o/r', {'number': 10})
             self.assertEqual(gh.restore.call_count, 2)
@@ -99,7 +106,7 @@ class LifecycleTests(unittest.TestCase):
     def test_queued_batch_with_null_auto_merge_is_not_enabled_again(self):
         def source(repo, number):
             return {**row(number), 'mergeQueueEntry': {'id': 'active'} if number == 10 else None}
-        with self.ports(), patch.object(c, 'source', side_effect=source), patch.object(c, 'api', return_value={'labels': []}):
+        with self.ports(), patch.object(c, 'source', side_effect=source), patch.object(c, 'api', side_effect=read_open):
             gh.checks.return_value = 'passed'
             self.assertTrue(c.reconcile('o/r', self.pull, self.record))
             gh.mutation.assert_not_called()
@@ -108,7 +115,7 @@ class LifecycleTests(unittest.TestCase):
         def api(path, method='GET', body=None):
             if method == 'PATCH':
                 return {}
-            return {'state': 'open', 'draft': False, 'head': {'sha': SHA if path.endswith('/3') else OTHER}}
+            return {'number': int(path.split('/')[-1]), 'state': 'open', 'draft': False, 'head': {'sha': SHA if path.endswith('/3') else OTHER}}
         with patch.object(c, 'api', side_effect=api) as calls, patch.object(c, 'update_dependents') as dependents:
             c.reconcile('o/r', {**self.pull, 'merged_at': 'now'}, self.record)
         # Only the unchanged source landed, so only its children move.
@@ -204,7 +211,7 @@ class LifecycleTests(unittest.TestCase):
             withdraw.assert_not_called()
 
     def test_no_combine_never_withdraws_an_individual_pull_request(self):
-        with patch.object(gh, 'pages', return_value=[{'number': 3, 'labels': [{'name': s.HOLD}]}, {'number': 4, 'labels': []}]), \
+        with patch.object(gh, 'pages', return_value=[{'number': 3, 'labels': [{'name': HOLD}]}, {'number': 4, 'labels': []}]), \
              patch.object(gh, 'batches', return_value=[]), patch.object(gh, 'withdraw') as withdraw:
             gh.enforce_holds('o/r')
             withdraw.assert_not_called()
@@ -226,7 +233,7 @@ class LifecycleTests(unittest.TestCase):
 
     def test_integration_ejection_splits_even_when_fast_checks_still_pass(self):
         with self.ports(), patch.object(c, 'source', side_effect=lambda repo, n: row(n)), \
-             patch.object(c, 'api', return_value={'labels': []}):
+             patch.object(c, 'api', side_effect=read_open):
             gh.checks.return_value = 'passed'
             gh.ejected.return_value = True
             self.assertFalse(c.reconcile('o/r', self.pull, self.record))
@@ -235,7 +242,7 @@ class LifecycleTests(unittest.TestCase):
 
     def test_no_combine_splits_its_batch_without_withdrawing_the_individual_pr(self):
         batch = {**self.pull, 'body': c.describe(self.record)}
-        with patch.object(gh, 'pages', return_value=[{'number': 3, 'labels': [{'name': s.HOLD}]}]), \
+        with patch.object(gh, 'pages', return_value=[{'number': 3, 'labels': [{'name': HOLD}]}]), \
              patch.object(gh, 'batches', return_value=[batch]), patch.object(gh, 'withdraw'), \
              patch.object(c, 'dissolve') as dissolve:
             gh.enforce_holds('o/r')
@@ -243,7 +250,7 @@ class LifecycleTests(unittest.TestCase):
 
     def test_no_combine_original_keeps_its_individual_auto_merge_eligibility(self):
         pull = {'state': 'open', 'draft': False, 'head': {'sha': SHA}, 'node_id': 'three',
-                'labels': [{'name': s.HOLD}], 'auto_merge': None}
+                'labels': [{'name': HOLD}], 'auto_merge': None}
         with patch.object(gh, 'api', return_value=pull), \
              patch('ci_policy.batch_prs.source', return_value={'mergeQueueEntry': None}), \
              patch.object(gh, 'mutation') as mutation:
@@ -263,10 +270,10 @@ class LifecycleTests(unittest.TestCase):
 class GitHubBoundaryTests(unittest.TestCase):
     def test_queue_snapshot_retains_states_and_structured_labels(self):
         result = {'data': {'repository': {'mergeQueue': {'entries': {'nodes': [
-            {'state': 'QUEUED', 'position': 3, 'pullRequest': {'number': 3, 'labels': {'nodes': [{'name': s.HOLD}]}}}
+            {'state': 'QUEUED', 'position': 3, 'pullRequest': {'number': 3, 'labels': {'nodes': [{'name': HOLD}]}}}
         ]}}}}}
         with patch.object(gh, 'api', return_value=result):
-            self.assertEqual(gh.queue('o/r')[0]['pullRequest']['labels'], [s.HOLD])
+            self.assertEqual(gh.queue('o/r')[0]['pullRequest']['labels'], [HOLD])
         with patch.object(gh, 'api', return_value={'errors': [{'message': 'denied'}]}):
             with self.assertRaisesRegex(ValueError, 'denied'):
                 gh.queue('o/r')
@@ -417,3 +424,82 @@ class QueueOwnershipTests(unittest.TestCase):
             self.assertFalse(gh.ejected('o/r', 1))
         with patch.object(gh, 'pages', return_value=events[:-1]):
             self.assertTrue(gh.ejected('o/r', 1))
+
+
+class ReconciliationEvents(unittest.TestCase):
+    def test_only_eligible_deliveries_compete_for_one_pending_slot(self):
+        spec = workflow('queue-batching')
+        job, = spec.jobs.values()
+        self.assertNotIn('concurrency', spec.raw)
+        concurrency = job.raw['concurrency']
+        self.assertIs(concurrency['cancel-in-progress'], False)
+        self.assertNotIn('queue', concurrency)
+        self.assertEqual(spec.trigger('workflow_run')['workflows'], [workflow('ci').name])
+        self.assertEqual(spec.trigger('workflow_run')['types'], ['completed'])
+        self.assertEqual(set(spec.on), {'workflow_dispatch', 'workflow_run', 'pull_request_target'})
+        groups = set()
+        for event in spec.on:
+            for action in spec.trigger(event).get('types', [None]):
+                for result, label, draft in product(('success', 'failure', 'cancelled', 'skipped'),
+                                                     (*s.HOLDS, 'unrelated'), (True, False)):
+                    payload = {'action': action}
+                    if event == 'workflow_run':
+                        payload['workflow_run'] = {'conclusion': result}
+                        expected = result not in ('skipped', 'cancelled')
+                    elif event == 'pull_request_target':
+                        payload['pull_request'] = {'draft': draft}
+                        if action in ('labeled', 'unlabeled'):
+                            payload['label'] = {'name': label}
+                        held = gh.blocked({'labels': [{'name': label}]})
+                        self.assertEqual(held, s.held({**row(1), 'labels': [label]}, [], POLICY))
+                        expected = {'labeled': held, 'unlabeled': held,
+                                    'converted_to_draft': True, 'synchronize': True, 'closed': True}[action]
+                    else:
+                        expected = True
+                    ctx = {'github': {'event_name': event, 'event': payload}}
+                    with self.subTest(context=ctx):
+                        self.assertEqual(truthy(evaluate(job.condition, ctx)), expected)
+                        if expected:
+                            groups.add(render(concurrency['group'], ctx))
+        self.assertEqual(len(groups), 1)
+
+    def test_surviving_delivery_rescans_the_live_queue_after_an_interleaved_hold(self):
+        job = workflow('queue-batching').jobs['reconcile']
+        events = [{'event_name': 'workflow_run', 'event': {'workflow_run': {'conclusion': result}}}
+                  for result in ('success', 'cancelled', 'failure')]
+        events.append({'event_name': 'pull_request_target', 'event': {'action': 'labeled', 'label': {'name': HOLD}}})
+        for order in permutations(events):
+            live = entries()
+            pending = {}
+            batches = []
+
+            def files(path):
+                # A hold arrives during the first scan, after the queue snapshot was read.
+                if not pending:
+                    live[4]['pullRequest']['labels'].append(HOLD)
+                    for delivery in order:
+                        ctx = {'github': delivery}
+                        if truthy(evaluate(job.condition, ctx)):
+                            pending[render(job.raw['concurrency']['group'], ctx)] = delivery
+                return []
+
+            def api(path, method='GET', body=None):
+                if '/git/ref/' in path:
+                    return {'object': {'sha': SHA}}
+                if path.endswith('/pulls'):
+                    batches.append([r['number'] for r in s.manifest(body['body'])['sources']])
+                return {'number': 20, 'node_id': 'twenty', 'html_url': 'url'}
+
+            with patch.object(gh, 'withdraw_drafts'), patch('ci_policy.queue_dispatch.recover'), \
+                    patch.object(gh, 'build_window', return_value=2), patch.object(gh, 'enforce_holds'), \
+                    patch.object(gh, 'batches', return_value=[]), patch.object(c, 'pages', side_effect=files), \
+                    patch.object(gh, 'queue', side_effect=lambda repo: deepcopy(live)), patch.object(c, 'api', api), \
+                    patch.object(c, 'source', side_effect=lambda repo, n: row(n)), patch.object(gh, 'mutation'), \
+                    patch.object(c, 'command', side_effect=lambda args, cwd=None: SHA if args[1] == 'rev-parse' else ''), \
+                    patch.object(gh, 'withdraw') as withdraw:
+                c.run('o/r', POLICY)
+                self.assertEqual(len(pending), 1)
+                withdraw.assert_not_called()
+                c.run('o/r', POLICY)
+                self.assertEqual(batches, [[3, 4]])
+                self.assertEqual([call.args[1]['number'] for call in withdraw.call_args_list], [3, 4])
