@@ -323,6 +323,9 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 		}
 		var values []any
 		if pending != nil {
+			if err := c.owner.s.store.authorize(ctx, deps); err != nil {
+				return err
+			}
 			values, pending = pending, nil
 		} else {
 			values, ok, err = c.scanNext(ctx, rows, deps, len(cols))

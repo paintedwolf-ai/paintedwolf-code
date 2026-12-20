@@ -163,7 +163,8 @@ def run_surface(connect_fn):
     # 5. Abandoned cursor mid-write (partial fetch of 2-row RETURNING).
     acur = db.execute("INSERT INTO items(name, qty) VALUES ('ab1', 1), ('ab2', 2) RETURNING name")
     obs["abandoned_first"] = acur.fetchone()
-    # Abandon acur without reading second row, then execute another statement.
+    # Abandon acur without reading the second row, then execute another statement.
+    del acur
     obs["abandoned_seen"] = db.execute("SELECT name FROM items WHERE name LIKE 'ab%' ORDER BY name").fetchall()
     db.commit()
 
