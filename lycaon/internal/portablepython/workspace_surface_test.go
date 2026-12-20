@@ -228,7 +228,114 @@ def run_surface(connect_fn):
     except sqlite3.ProgrammingError as exc:
         obs["emany_bad_select"] = type(exc).__name__
 
-    # 5b. executemany implicit BEGIN & reused-cursor rowcount across all modes.
+    # 6. Bound values with semicolons stay single statements.
+    semi = "x; DROP TABLE items; --"
+    db.execute("INSERT INTO items(name, qty) VALUES (?, ?)", (semi, 42))
+    db.executemany("INSERT INTO items(name, qty) VALUES (?, ?)", [(semi + "2", 43)])
+    db.commit()
+
+    # 7. close() with an open transaction rolls back.
+    db.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("uncommitted_close", 0))
+    assert db.in_transaction is True
+    db.close()
+
+    # 8. isolation_level variants and autocommit=True / autocommit=False.
+    db2 = connect_fn(isolation_level="immediate")
+    obs["iso_imm"] = db2.isolation_level
+    db2.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("imm", 1))
+    obs["iso_imm_tx"] = db2.in_transaction
+    db2.isolation_level = None
+    obs["iso_none_after"] = (db2.in_transaction, db2.isolation_level)
+    db2.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("auto_legacy", 2))
+    obs["iso_none_tx"] = db2.in_transaction
+    db2.close()
+
+    db3 = connect_fn(autocommit=True)
+    obs["ac_true_init"] = (db3.autocommit, db3.in_transaction)
+    db3.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("ac_true_row", 3))
+    obs["ac_true_after"] = db3.in_transaction
+    db3.execute("BEGIN")
+    db3.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("ac_true_manual", 4))
+    db3.commit()
+    obs["ac_true_noop_commit"] = db3.in_transaction
+    db3.execute("COMMIT")
+    db3.close()
+
+    db4 = connect_fn(autocommit=False)
+    obs["ac_false_init"] = (db4.autocommit, db4.in_transaction)
+    db4.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("ac_false_commit", 5))
+    db4.commit()
+    obs["ac_false_after_commit"] = db4.in_transaction
+    db4.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("ac_false_rb", 6))
+    db4.rollback()
+    obs["ac_false_after_rb"] = db4.in_transaction
+    db4.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("ac_false_toggle", 7))
+    db4.autocommit = True
+    obs["ac_false_to_true"] = db4.in_transaction
+    db4.close()
+
+    final = connect_fn()
+    obs["final_rows"] = final.execute("SELECT name, qty FROM items ORDER BY id").fetchall()
+    final.close()
+    return obs
+
+oracle_path = os.path.join(tempfile.gettempdir(), "oracle_surface.db")
+oc = sqlite3.connect(oracle_path)
+oc.execute("CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT UNIQUE, qty INTEGER)")
+oc.commit()
+oc.close()
+
+want = run_surface(lambda **kw: sqlite3.connect(oracle_path, **kw))
+got = run_surface(lambda **kw: sqlite3.connect(PATH, **kw))
+for key in want:
+    assert got[key] == want[key], f"mismatch on {key}: got={got[key]!r} want={want[key]!r}"
+
+# Managed executemany enforces actual DML and refuses writable DDL (empty or non-empty).
+mdb = sqlite3.connect(PATH)
+for bad_sql, seq in (
+    ("CREATE TABLE emany_ddl_empty(x)", []),
+    ("CREATE TABLE emany_ddl_one(x)", [()]),
+    ("DROP TABLE items", []),
+):
+    try:
+        mdb.executemany(bad_sql, seq)
+        raise AssertionError(f"managed executemany accepted {bad_sql}")
+    except sqlite3.ProgrammingError:
+        pass
+assert mdb.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'emany_ddl_%'").fetchall() == []
+assert mdb.execute("SELECT count(*) FROM items").fetchone()[0] == len(want["final_rows"])
+mdb.close()
+`
+
+// Every transaction surface operation leaves the exact same observables and
+// persisted state on a managed connection as on the shipped CPython oracle.
+func TestGuestSurfaceTransactionOracleParity(t *testing.T) {
+	seed := "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT UNIQUE, qty INTEGER)"
+	s := newStagedDatabase(t, true, seed)
+	before := imageDigest(t, s.committed)
+
+	resp := s.run(t, guestSurfaceOracleProgram)
+	if resp.ExitCode != 0 {
+		t.Fatalf("oracle parity failed: exit=%d stderr=%q stop=%+v", resp.ExitCode, resp.Stderr, resp.Stop)
+	}
+	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseUnpublished || resp.Databases.Roots != 1 {
+		t.Fatalf("databases = %+v, want staged_unpublished roots=1", resp.Databases)
+	}
+	if resp.Workspace.Statements == 0 || resp.Workspace.Rows == 0 {
+		t.Fatalf("workspace usage = %+v, want nonzero statements and rows", resp.Workspace)
+	}
+	if imageDigest(t, s.committed) != before {
+		t.Fatal("staging modified committed image")
+	}
+}
+
+const guestSurfaceImplicitTxAndModeSwitchOracleProgram = `
+import tempfile
+
+def run_implicit_and_mode_switch(connect_fn):
+    obs = {}
+
+    # 1. executemany implicit BEGIN & reused-cursor rowcount across all modes.
     for tag, kw in (
         ("legacy", {}),
         ("iso_none", {"isolation_level": None}),
@@ -307,53 +414,7 @@ def run_surface(connect_fn):
             obs[f"emany_bad_mode_{tag}"] = (mc.in_transaction, type(exc).__name__, rc_before_bad, rc.rowcount)
         mc.close()
 
-    # 6. Bound values with semicolons stay single statements.
-    semi = "x; DROP TABLE items; --"
-    db.execute("INSERT INTO items(name, qty) VALUES (?, ?)", (semi, 42))
-    db.executemany("INSERT INTO items(name, qty) VALUES (?, ?)", [(semi + "2", 43)])
-    db.commit()
-
-    # 7. close() with an open transaction rolls back.
-    db.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("uncommitted_close", 0))
-    assert db.in_transaction is True
-    db.close()
-
-    # 8. isolation_level variants and autocommit=True / autocommit=False.
-    db2 = connect_fn(isolation_level="immediate")
-    obs["iso_imm"] = db2.isolation_level
-    db2.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("imm", 1))
-    obs["iso_imm_tx"] = db2.in_transaction
-    db2.isolation_level = None
-    obs["iso_none_after"] = (db2.in_transaction, db2.isolation_level)
-    db2.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("auto_legacy", 2))
-    obs["iso_none_tx"] = db2.in_transaction
-    db2.close()
-
-    db3 = connect_fn(autocommit=True)
-    obs["ac_true_init"] = (db3.autocommit, db3.in_transaction)
-    db3.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("ac_true_row", 3))
-    obs["ac_true_after"] = db3.in_transaction
-    db3.execute("BEGIN")
-    db3.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("ac_true_manual", 4))
-    db3.commit()
-    obs["ac_true_noop_commit"] = db3.in_transaction
-    db3.execute("COMMIT")
-    db3.close()
-
-    db4 = connect_fn(autocommit=False)
-    obs["ac_false_init"] = (db4.autocommit, db4.in_transaction)
-    db4.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("ac_false_commit", 5))
-    db4.commit()
-    obs["ac_false_after_commit"] = db4.in_transaction
-    db4.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("ac_false_rb", 6))
-    db4.rollback()
-    obs["ac_false_after_rb"] = db4.in_transaction
-    db4.execute("INSERT INTO items(name, qty) VALUES (?, ?)", ("ac_false_toggle", 7))
-    db4.autocommit = True
-    obs["ac_false_to_true"] = db4.in_transaction
-    db4.close()
-
-    # 8b. autocommit=True and isolation_level=None must not retire a live unread
+    # 2. autocommit=True and isolation_level=None must not retire a live unread
     # RETURNING cursor or silently publish uncommitted rows.
     for tag, kw in (("legacy", {}), ("ac_false", {"autocommit": False})):
         acdb = connect_fn(**kw)
@@ -393,50 +454,29 @@ def run_surface(connect_fn):
     final.close()
     return obs
 
-oracle_path = os.path.join(tempfile.gettempdir(), "oracle_surface.db")
+oracle_path = os.path.join(tempfile.gettempdir(), "oracle_implicit_mode.db")
 oc = sqlite3.connect(oracle_path)
 oc.execute("CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT UNIQUE, qty INTEGER)")
 oc.commit()
 oc.close()
 
-want = run_surface(lambda **kw: sqlite3.connect(oracle_path, **kw))
-got = run_surface(lambda **kw: sqlite3.connect(PATH, **kw))
+want = run_implicit_and_mode_switch(lambda **kw: sqlite3.connect(oracle_path, **kw))
+got = run_implicit_and_mode_switch(lambda **kw: sqlite3.connect(PATH, **kw))
 for key in want:
     assert got[key] == want[key], f"mismatch on {key}: got={got[key]!r} want={want[key]!r}"
-
-# Managed executemany enforces actual DML and refuses writable DDL (empty or non-empty).
-mdb = sqlite3.connect(PATH)
-for bad_sql, seq in (
-    ("CREATE TABLE emany_ddl_empty(x)", []),
-    ("CREATE TABLE emany_ddl_one(x)", [()]),
-    ("DROP TABLE items", []),
-):
-    try:
-        mdb.executemany(bad_sql, seq)
-        raise AssertionError(f"managed executemany accepted {bad_sql}")
-    except sqlite3.ProgrammingError:
-        pass
-assert mdb.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'emany_ddl_%'").fetchall() == []
-assert mdb.execute("SELECT count(*) FROM items").fetchone()[0] == len(want["final_rows"])
-mdb.close()
 `
 
-// Every transaction surface operation leaves the exact same observables and
-// persisted state on a managed connection as on the shipped CPython oracle.
-func TestGuestSurfaceTransactionOracleParity(t *testing.T) {
+func TestGuestSurfaceImplicitTransactionAndModeSwitchOracleParity(t *testing.T) {
 	seed := "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT UNIQUE, qty INTEGER)"
 	s := newStagedDatabase(t, true, seed)
 	before := imageDigest(t, s.committed)
 
-	resp := s.run(t, guestSurfaceOracleProgram)
+	resp := s.run(t, guestSurfaceImplicitTxAndModeSwitchOracleProgram)
 	if resp.ExitCode != 0 {
-		t.Fatalf("oracle parity failed: exit=%d stderr=%q stop=%+v", resp.ExitCode, resp.Stderr, resp.Stop)
+		t.Fatalf("implicit/mode-switch oracle parity failed: exit=%d stderr=%q stop=%+v", resp.ExitCode, resp.Stderr, resp.Stop)
 	}
 	if resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseUnpublished || resp.Databases.Roots != 1 {
 		t.Fatalf("databases = %+v, want staged_unpublished roots=1", resp.Databases)
-	}
-	if resp.Workspace.Statements == 0 || resp.Workspace.Rows == 0 {
-		t.Fatalf("workspace usage = %+v, want nonzero statements and rows", resp.Workspace)
 	}
 	if imageDigest(t, s.committed) != before {
 		t.Fatal("staging modified committed image")
