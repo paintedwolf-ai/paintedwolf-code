@@ -351,20 +351,20 @@ func TestOmittedUnsummarizedSourcesPreventFalseAdvanceAndRecoverAfterReload(t *t
 
 func TestGapScanDistinguishesExcludedRowsFromDeletionAndAdvancesBounded(t *testing.T) {
 	// Build a canonical transcript with:
-	// - 1 internal (excluded) row at ord 1 that is present in storage and referenced in prior.Sources
+	// - 1 workflow-boundary (genuinely excluded by IsPromptHistoryMessage) row at ord 1
 	// - 1 genuinely deleted row referenced at ord 2 (absent from canonical)
-	// - 350 excluded checkpoint rows (ord 3..352, > 4*80 scan cap)
+	// - 350 excluded workflow-boundary rows (ord 3..352, > 4*80 scan cap)
 	// - 1 omitted eligible row at ord 353
 	canonical := []api.Message{
-		{ID: "excluded-1", Ord: 1, Role: api.MessageRoleAssistant, Visibility: api.MessageVisibilityInternal, Content: "internal note"},
+		{ID: "excluded-1", Ord: 1, Role: api.MessageRoleUser, Kind: api.MessageKindWorkflowBoundary, Content: "workflow boundary"},
 	}
 	for ord := int64(3); ord <= 352; ord++ {
 		canonical = append(canonical, api.Message{
-			ID:                   fmt.Sprintf("ckpt-%03d", ord),
-			Ord:                  ord,
-			Role:                 api.MessageRoleAssistant,
-			CompactionCheckpoint: true,
-			Content:              "checkpoint",
+			ID:      fmt.Sprintf("wb-%03d", ord),
+			Ord:     ord,
+			Role:    api.MessageRoleUser,
+			Kind:    api.MessageKindWorkflowBoundary,
+			Content: "workflow boundary",
 		})
 	}
 	canonical = append(canonical, api.Message{
@@ -390,8 +390,9 @@ func TestGapScanDistinguishesExcludedRowsFromDeletionAndAdvancesBounded(t *testi
 		return out, 0, nil
 	}
 
-	// Verify exclusion vs deletion: excluded-1 is present in storage so it must NOT
-	// receive ContinuationSourceDeleted; deleted-2 is absent so it DOES receive Deleted.
+	// Verify exclusion vs deletion: excluded-1 is present in storage so it receives
+	// ContinuationSourceExcluded (not Deleted) and does not block summarizedThrough;
+	// deleted-2 is absent so it receives ContinuationSourceDeleted.
 	priorExcl := &messageview.Continuation{
 		Format:             messageview.ContinuationFormat,
 		ThroughOrd:         3,
@@ -402,21 +403,32 @@ func TestGapScanDistinguishesExcludedRowsFromDeletionAndAdvancesBounded(t *testi
 			{MessageID: "deleted-2", Ord: 2, Disposition: messageview.ContinuationSourceReference},
 		},
 	}
-	scan, err := prepareSynthesisPrefix(t.Context(), SessionInfo{
-		PriorContinuation: priorExcl,
-		ReadSourcesAfter:  readRange,
-	}, nil, 80)
-	testutil.FailErr(t, "scan exclusion vs deletion", err)
-	if len(scan.deleted) != 1 || scan.deleted[0].MessageID != "deleted-2" {
-		t.Fatalf("expected only absent deleted-2 to be marked deleted, got %+v", scan.deleted)
+	c := savingsCompactor(t, continuationTestSummarizer(func(_ context.Context, _, _ string, _ int) (string, error) {
+		t.Fatal("excluded/deleted-only scan should not invoke summarizer")
+		return "", nil
+	}))
+	c.cfg.MessageSlice = 80
+	settledExcl, err := c.EnrichContinuation(t.Context(), SessionInfo{ReadSourcesAfter: readRange}, nil, priorExcl, nil)
+	testutil.FailErr(t, "settle excluded and deleted retained references", err)
+	disps := make(map[string]string, len(settledExcl.Sources))
+	for _, src := range settledExcl.Sources {
+		disps[src.MessageID] = src.Disposition
+	}
+	if disps["excluded-1"] != messageview.ContinuationSourceExcluded || disps["deleted-2"] != messageview.ContinuationSourceDeleted {
+		t.Fatalf("expected excluded-1=%q and deleted-2=%q, got %v",
+			messageview.ContinuationSourceExcluded, messageview.ContinuationSourceDeleted, disps)
+	}
+	if settledExcl.SummaryThroughOrd != 3 || settledExcl.UnsummarizedGapOrd != 0 || settledExcl.Reason != messageview.ContinuationReasonSummarized {
+		t.Fatalf("excluded retained reference blocked coverage: through=%d gap=%d reason=%q",
+			settledExcl.SummaryThroughOrd, settledExcl.UnsummarizedGapOrd, settledExcl.Reason)
 	}
 
-	// Verify bounded multi-page advance: 350 excluded checkpoints (> 4*80) before
-	// missing-353 advances SummaryThroughOrd on pass 1 within maxGapScanPages reads
-	// and reaches missing-353 on pass 2.
+	// Verify bounded multi-page advance: 350 excluded workflow-boundary rows (> 4*80)
+	// before missing-353 advances SummaryThroughOrd on pass 1 within maxGapScanPages
+	// reads and reaches missing-353 on pass 2.
 	pagesRead = 0
 	var synthesized []string
-	c := savingsCompactor(t, continuationTestSummarizer(func(_ context.Context, _, input string, _ int) (string, error) {
+	c = savingsCompactor(t, continuationTestSummarizer(func(_ context.Context, _, input string, _ int) (string, error) {
 		if strings.Contains(input, "target-353") {
 			synthesized = append(synthesized, "missing-353")
 		}
@@ -443,5 +455,82 @@ func TestGapScanDistinguishesExcludedRowsFromDeletionAndAdvancesBounded(t *testi
 		pass2.Reason != messageview.ContinuationReasonSummarized || len(synthesized) != 1 {
 		t.Fatalf("pass 2 gap recovery = through=%d gap=%d reason=%q synth=%v",
 			pass2.SummaryThroughOrd, pass2.UnsummarizedGapOrd, pass2.Reason, synthesized)
+	}
+}
+
+func TestGapScanPreservesToolGroupAcrossRawPageBoundary(t *testing.T) {
+	// Place 79 excluded workflow-boundary rows (ord 1..79), an empty assistant
+	// tool-call message right at the raw page boundary (ord 80), and its tool
+	// result on the next raw page (ord 81).
+	var canonical []api.Message
+	for ord := int64(1); ord <= 79; ord++ {
+		canonical = append(canonical, api.Message{
+			ID:      fmt.Sprintf("wb-%02d", ord),
+			Ord:     ord,
+			Role:    api.MessageRoleUser,
+			Kind:    api.MessageKindWorkflowBoundary,
+			Content: "workflow boundary",
+		})
+	}
+	canonical = append(canonical,
+		api.Message{
+			ID:        "tool-call-80",
+			Ord:       80,
+			Role:      api.MessageRoleAssistant,
+			ToolCalls: []api.ToolCall{{ID: "call-boundary-80", Name: "read", Arguments: `{"path":"a.go"}`}},
+		},
+		api.Message{
+			ID:         "tool-res-81",
+			Ord:        81,
+			Role:       api.MessageRoleTool,
+			Content:    "boundary-tool-output-81",
+			ToolResult: &api.ToolResult{ToolCallID: "call-boundary-80", Name: "read", Content: "boundary-tool-output-81"},
+		},
+	)
+	readRange := func(_ context.Context, afterOrd, throughOrd int64, limit int) ([]api.Message, int64, error) {
+		var out []api.Message
+		for _, msg := range canonical {
+			if msg.Ord <= afterOrd || msg.Ord > throughOrd {
+				continue
+			}
+			if limit > 0 && len(out) >= limit {
+				return out, msg.Ord, nil
+			}
+			out = append(out, msg)
+		}
+		return out, 0, nil
+	}
+
+	var sawCall, sawResult bool
+	c := savingsCompactor(t, continuationTestSummarizer(func(_ context.Context, _, input string, _ int) (string, error) {
+		if strings.Contains(input, "read") {
+			sawCall = true
+		}
+		if strings.Contains(input, "boundary-tool-output-81") {
+			sawResult = true
+		}
+		return llmtest.SummaryJSON("Synthesized boundary tool group.")
+	}))
+	c.cfg.MessageSlice = 80
+	prior := roundTripContinuation(t, &messageview.Continuation{
+		Format:             messageview.ContinuationFormat,
+		ThroughOrd:         81,
+		UnsummarizedGapOrd: 1,
+		Reason:             messageview.ContinuationReasonReferencesOnly,
+	})
+	enriched, err := c.EnrichContinuation(t.Context(), SessionInfo{ReadSourcesAfter: readRange}, nil, prior, nil)
+	testutil.FailErr(t, "enrich tool group across raw page boundary", err)
+	if !sawCall || !sawResult || enriched.SummaryThroughOrd != 81 || enriched.UnsummarizedGapOrd != 0 || enriched.Reason != messageview.ContinuationReasonSummarized {
+		t.Fatalf("boundary tool group was dropped or incomplete: sawCall=%v sawResult=%v through=%d gap=%d reason=%q",
+			sawCall, sawResult, enriched.SummaryThroughOrd, enriched.UnsummarizedGapOrd, enriched.Reason)
+	}
+	foundCall := false
+	for _, src := range enriched.Sources {
+		if src.MessageID == "tool-call-80" && src.Disposition == messageview.ContinuationSourceSummary {
+			foundCall = true
+		}
+	}
+	if !foundCall {
+		t.Fatalf("empty assistant tool-call row at page boundary was not retained as summarized: %+v", enriched.Sources)
 	}
 }

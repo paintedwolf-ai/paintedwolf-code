@@ -36,6 +36,7 @@ func TestContinuationSourceNeedsSynthesis(t *testing.T) {
 		{disposition: ContinuationSourcePartialSummary, want: false},
 		{disposition: ContinuationSourceSummary, want: false},
 		{disposition: ContinuationSourceDeleted, want: false},
+		{disposition: ContinuationSourceExcluded, want: false},
 	} {
 		src := ContinuationSource{MessageID: "m1", Ord: 1, Disposition: tc.disposition}
 		if got := src.NeedsSynthesis(); got != tc.want {

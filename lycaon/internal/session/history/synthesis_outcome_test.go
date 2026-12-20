@@ -328,23 +328,32 @@ func TestIdleEnrichmentAdvancesAcrossFullExcludedPagesToReachGap(t *testing.T) {
 
 	sess, err := mem.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	// Seed 340 excluded internal rows (> 4 full pages of 80) followed by one
-	// omitted eligible observation and 4 retained recorded-detail rows.
+	// Seed 319 genuinely excluded workflow-boundary rows followed by an empty
+	// assistant tool-call message right at the 4-page boundary (ord 320), its
+	// tool result on the next page (ord 321), and 4 retained recorded-detail rows.
 	var msgs []api.Message
-	for i := 1; i <= 340; i++ {
+	for i := 1; i <= 319; i++ {
 		msgs = append(msgs, api.Message{
-			ID:         fmt.Sprintf("excl-%03d", i),
-			Role:       api.MessageRoleAssistant,
-			Visibility: api.MessageVisibilityInternal,
-			Content:    fmt.Sprintf("internal excluded row %03d.", i),
+			ID:      fmt.Sprintf("excl-%03d", i),
+			Role:    api.MessageRoleUser,
+			Kind:    api.MessageKindWorkflowBoundary,
+			Content: fmt.Sprintf("workflow boundary %03d.", i),
 		})
 	}
-	msgs = append(msgs, api.Message{
-		ID:      "omitted-gap-341",
-		Role:    api.MessageRoleAssistant,
-		Content: "omitted canonical observation beyond excluded pages.",
-	})
-	for i := 342; i <= 345; i++ {
+	msgs = append(msgs,
+		api.Message{
+			ID:        "omitted-call-320",
+			Role:      api.MessageRoleAssistant,
+			ToolCalls: []api.ToolCall{{ID: "call-320", Name: "read", Arguments: `{"path":"gap.go"}`}},
+		},
+		api.Message{
+			ID:         "omitted-res-321",
+			Role:       api.MessageRoleTool,
+			Content:    "omitted tool result beyond excluded pages.",
+			ToolResult: &api.ToolResult{ToolCallID: "call-320", Name: "read", Content: "omitted tool result beyond excluded pages."},
+		},
+	)
+	for i := 322; i <= 325; i++ {
 		msgs = append(msgs, api.Message{
 			ID:      fmt.Sprintf("retained-%03d", i),
 			Role:    api.MessageRoleAssistant,
@@ -363,30 +372,31 @@ func TestIdleEnrichmentAdvancesAcrossFullExcludedPagesToReachGap(t *testing.T) {
 		UnsummarizedGapOrd: rows[0].Ord,
 		Reason:             messageview.ContinuationReasonReferencesOnly,
 		Sources: []messageview.ContinuationSource{
-			{MessageID: rows[341].ID, Ord: rows[341].Ord, Conclusion: "recorded", Disposition: messageview.ContinuationSourceSummary},
-			{MessageID: rows[342].ID, Ord: rows[342].Ord, Conclusion: "recorded", Disposition: messageview.ContinuationSourceSummary},
-			{MessageID: rows[343].ID, Ord: rows[343].Ord, Conclusion: "recorded", Disposition: messageview.ContinuationSourceSummary},
-			{MessageID: rows[344].ID, Ord: rows[344].Ord, Conclusion: "recorded", Disposition: messageview.ContinuationSourceSummary},
+			{MessageID: rows[321].ID, Ord: rows[321].Ord, Conclusion: "recorded", Disposition: messageview.ContinuationSourceSummary},
+			{MessageID: rows[322].ID, Ord: rows[322].Ord, Conclusion: "recorded", Disposition: messageview.ContinuationSourceSummary},
+			{MessageID: rows[323].ID, Ord: rows[323].Ord, Conclusion: "recorded", Disposition: messageview.ContinuationSourceSummary},
+			{MessageID: rows[324].ID, Ord: rows[324].Ord, Conclusion: "recorded", Disposition: messageview.ContinuationSourceSummary},
 		},
 	}
 	baseline := synthesisTestBaseline(last, record, "published")
 	testutil.FailErr(t, "persist baseline with excluded prefix", mem.Compaction.PutCompactionView(t.Context(), sess.ID, baseline))
 
-	// Pass 1: bounded scan crosses 4 full excluded pages (320 rows) and publishes
-	// advanced SummaryThroughOrd without stalling or calling the model.
+	// Pass 1: bounded scan crosses 319 genuinely excluded workflow-boundary rows,
+	// trims before the open tool-call row at ord 320 (never dropping it), and
+	// publishes SummaryThroughOrd=rows[318].Ord, UnsummarizedGapOrd=rows[319].Ord.
 	svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
 	testutil.FailErr(t, "wait pass 1 excluded scan", svc.Runner.WaitContext(t.Context()))
 	view1, ok, err := mem.Compaction.GetCompactionView(t.Context(), sess.ID)
 	testutil.FailErr(t, "reload after pass 1", err)
-	if !ok || view1.Continuation == nil || view1.Continuation.SummaryThroughOrd == 0 ||
-		view1.Continuation.UnsummarizedGapOrd != view1.Continuation.SummaryThroughOrd+1 ||
+	if !ok || view1.Continuation == nil || view1.Continuation.SummaryThroughOrd != rows[318].Ord ||
+		view1.Continuation.UnsummarizedGapOrd != rows[319].Ord ||
 		view1.Continuation.Reason != messageview.ContinuationReasonReferencesOnly || model.calls != 0 {
-		t.Fatalf("pass 1 did not publish bounded cursor advance: view=%+v calls=%d", view1.Continuation, model.calls)
+		t.Fatalf("pass 1 did not publish bounded cursor advance before tool boundary: view=%+v calls=%d", view1.Continuation, model.calls)
 	}
 
-	// Pass 2: starts at published cursor, crosses remaining 20 excluded rows,
-	// synthesizes omitted-gap-341 without re-synthesizing retained 342..345,
-	// clears UnsummarizedGapOrd, and publishes summarized coverage.
+	// Pass 2: reloads from SQLite, starts at rows[318].Ord, preserves the complete
+	// tool group (rows[319], rows[320]), synthesizes it without re-synthesizing
+	// retained rows 322..325, clears UnsummarizedGapOrd, and publishes summarized coverage.
 	svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
 	testutil.FailErr(t, "wait pass 2 gap synthesis", svc.Runner.WaitContext(t.Context()))
 	view2, ok, err := mem.Compaction.GetCompactionView(t.Context(), sess.ID)
@@ -394,7 +404,7 @@ func TestIdleEnrichmentAdvancesAcrossFullExcludedPagesToReachGap(t *testing.T) {
 	if !ok || view2.Continuation == nil || view2.Continuation.SummaryThroughOrd != last.Ord ||
 		view2.Continuation.UnsummarizedGapOrd != 0 || view2.Continuation.Reason != messageview.ContinuationReasonSummarized ||
 		model.calls != 1 {
-		t.Fatalf("pass 2 did not converge after excluded pages: view=%+v calls=%d", view2.Continuation, model.calls)
+		t.Fatalf("pass 2 did not converge across tool boundary: view=%+v calls=%d", view2.Continuation, model.calls)
 	}
 
 	// Pass 3: settled view makes zero further calls.

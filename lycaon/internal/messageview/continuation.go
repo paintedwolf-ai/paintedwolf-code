@@ -33,6 +33,7 @@ const (
 	ContinuationSourcePartialSummary = "partial_summary_and_reference"
 	ContinuationSourceSummary        = "summary_and_reference"
 	ContinuationSourceDeleted        = "source_deleted"
+	ContinuationSourceExcluded       = "source_excluded"
 )
 
 // Continuation covers canonical observations independently of summary quality.

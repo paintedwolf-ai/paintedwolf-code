@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/messageview"
@@ -161,6 +162,7 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 			}
 		}
 		presentIDs := make(map[string]bool)
+		eligibleIDs := make(map[string]bool)
 		var rows []api.Message
 		var unreadOrd int64
 		var scannedThrough int64
@@ -168,6 +170,37 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 			page, nextUnread, err := info.ReadSourcesAfter(ctx, cursor, prior.ThroughOrd, scanLimit)
 			if err != nil {
 				return prefixScanResult{gap: prefixGapState{unreadGapOrd: prior.UnsummarizedGapOrd}}, err
+			}
+			// Preserve open tool-call groups across raw page boundaries: if an
+			// assistant tool-call row has an unanswered call within this page and
+			// more canonical rows follow, defer it to the next page (or extend
+			// within the bounded read budget when it starts at index 0).
+			for nextUnread > 0 {
+				cut := openToolGroupCut(page)
+				if cut == len(page) {
+					break
+				}
+				if cut > 0 {
+					nextUnread = page[cut].Ord
+					page = page[:cut]
+					break
+				}
+				if pageNum+1 >= maxGapScanPages {
+					nextUnread = page[0].Ord
+					page = nil
+					break
+				}
+				pageNum++
+				extCursor := page[len(page)-1].Ord
+				more, moreUnread, extErr := info.ReadSourcesAfter(ctx, extCursor, prior.ThroughOrd, scanLimit)
+				if extErr != nil {
+					return prefixScanResult{gap: prefixGapState{unreadGapOrd: prior.UnsummarizedGapOrd}}, extErr
+				}
+				page = append(page, more...)
+				nextUnread = moreUnread
+				if len(more) == 0 {
+					break
+				}
 			}
 			unreadOrd = nextUnread
 			for _, raw := range page {
@@ -178,6 +211,7 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 				if offered[row.ID] || summarized[row.ID] || row.CompactionCheckpoint || messageview.IsCompactionSummary(row.ContentParts) {
 					continue
 				}
+				eligibleIDs[row.ID] = true
 				rows = append(rows, row)
 			}
 			if len(rows) > 0 {
@@ -187,19 +221,26 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 				scannedThrough = max(scannedThrough, page[len(page)-1].Ord)
 				cursor = page[len(page)-1].Ord
 			}
-			if nextUnread == 0 || len(page) == 0 {
+			if nextUnread == 0 {
 				scannedThrough = max(scannedThrough, prior.ThroughOrd)
 				break
 			}
+			if len(page) == 0 {
+				break
+			}
 		}
-		var deleted []messageview.ContinuationSource
+		var resolved []messageview.ContinuationSource
 		for _, source := range prior.Sources {
-			if !source.NeedsSynthesis() || offered[source.MessageID] || presentIDs[source.MessageID] {
+			if !source.NeedsSynthesis() || offered[source.MessageID] || eligibleIDs[source.MessageID] {
 				continue
 			}
 			if source.Ord > afterOrd && (unreadOrd == 0 || source.Ord < unreadOrd) {
-				source.Disposition = messageview.ContinuationSourceDeleted
-				deleted = append(deleted, source)
+				if presentIDs[source.MessageID] {
+					source.Disposition = messageview.ContinuationSourceExcluded
+				} else {
+					source.Disposition = messageview.ContinuationSourceDeleted
+				}
+				resolved = append(resolved, source)
 			}
 		}
 		prefix := removed
@@ -208,7 +249,7 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 		}
 		return prefixScanResult{
 			prefix:  prefix,
-			deleted: deleted,
+			deleted: resolved,
 			gap: prefixGapState{
 				unreadGapOrd:      unreadOrd,
 				scannedThroughOrd: scannedThrough,
@@ -249,6 +290,34 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 		deleted: deleted,
 		gap:     prefixGapState{unreadGapOrd: unreadGapOrd},
 	}, nil
+}
+
+// openToolGroupCut returns the index of the earliest assistant message in page
+// that still has an unanswered tool call within page, or len(page) when every
+// tool call in page is answered.
+func openToolGroupCut(page []api.Message) int {
+	answered := make(map[string]struct{})
+	for _, msg := range page {
+		if msg.Role != api.MessageRoleTool || msg.ToolResult == nil {
+			continue
+		}
+		if id := strings.TrimSpace(msg.ToolResult.ToolCallID); id != "" {
+			answered[id] = struct{}{}
+		}
+	}
+	for i, msg := range page {
+		if msg.Role != api.MessageRoleAssistant || len(msg.ToolCalls) == 0 {
+			continue
+		}
+		for _, tc := range msg.ToolCalls {
+			if id := strings.TrimSpace(tc.ID); id != "" {
+				if _, ok := answered[id]; !ok {
+					return i
+				}
+			}
+		}
+	}
+	return len(page)
 }
 
 // summarizedThrough ends at the last source of the unbroken summarized run from
