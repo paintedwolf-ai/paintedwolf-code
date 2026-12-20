@@ -59,8 +59,7 @@ func (e ExecutionRevisions) CaptureBytes(ctx context.Context, tctx tools.ToolCon
 }
 
 func (e ExecutionRevisions) captureBytes(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, maxBytes int64) ([]byte, toolcontract.ExecutionRevision, func(), error) {
-	root, rel := revisionLocation(resolved)
-	revision := toolcontract.ExecutionRevision{Role: toolcontract.SourceRevision, Mode: toolcontract.PublishedDiskRevision, Basis: toolcontract.CapturedRevision, RootID: root, Path: rel, Representation: toolcontract.OriginalEncodedBytes}
+	var revision toolcontract.ExecutionRevision
 	if err := tools.ObserveCommandFileRead(ctx, resolved.Root.ID, resolved.ScopeRel); err != nil {
 		return nil, revision, nil, err
 	}
@@ -71,13 +70,19 @@ func (e ExecutionRevisions) captureBytes(ctx context.Context, tctx tools.ToolCon
 	if err != nil {
 		return nil, revision, nil, err
 	}
-	revision.DiskSHA256 = textfile.SHA256(content)
-	revision.ContentSHA256, revision.ContentBytes = revision.DiskSHA256, int64(len(content))
-	if err := revision.Validate(); err != nil {
+	revision, err = publishedSourceRevision(resolved, content)
+	if err != nil {
 		release()
 		return nil, revision, nil, err
 	}
 	return content, revision, release, nil
+}
+
+func publishedSourceRevision(resolved projectpaths.Resolved, content []byte) (toolcontract.ExecutionRevision, error) {
+	root, rel := revisionLocation(resolved)
+	digest := textfile.SHA256(content)
+	revision := toolcontract.ExecutionRevision{Role: toolcontract.SourceRevision, Mode: toolcontract.PublishedDiskRevision, Basis: toolcontract.CapturedRevision, RootID: root, Path: rel, Representation: toolcontract.OriginalEncodedBytes, DiskSHA256: digest, ContentSHA256: digest, ContentBytes: int64(len(content))}
+	return revision, revision.Validate()
 }
 
 // recaptureBytes reads a literal pin's current state for Verify.
@@ -134,10 +139,7 @@ func (e ExecutionRevisions) OpenNamedStream(ctx context.Context, tctx tools.Tool
 // reusing root when non-nil to avoid re-opening the root directory per file.
 func (e ExecutionRevisions) OpenWalkedStream(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, root *fseffect.ReadRoot, maxBytes int64) (ExecutionStream, error) {
 	return e.openWalkedStream(ctx, tctx, resolved, nil, maxBytes, func() (*os.File, error) {
-		if root != nil {
-			return root.Open(resolved.EffectLocation().Rel)
-		}
-		return fseffect.OpenRead(resolved.EffectLocation())
+		return projectpaths.OpenSessionFile(ctx, tctx, resolved, root)
 	})
 }
 

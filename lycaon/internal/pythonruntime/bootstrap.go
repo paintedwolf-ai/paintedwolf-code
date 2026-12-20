@@ -36,17 +36,18 @@ func OwnsEnvironmentName(name string) bool {
 // zero unclosed workspace write descriptors) — no guest-visible completion
 // nonce or marker is used.
 type BootstrapConfig struct {
-	Mode           ExecutionMode
-	Code           string
-	Script         string
-	Module         string
-	CLI            string
-	ConsoleEntry   string
-	CWD            string
-	Args           []string
-	PackagesMount  string
-	ScratchMount   string
-	HTTPBridgePath string
+	DatabaseNamespace string
+	Mode              ExecutionMode
+	Code              string
+	Script            string
+	Module            string
+	CLI               string
+	ConsoleEntry      string
+	CWD               string
+	Args              []string
+	PackagesMount     string
+	ScratchMount      string
+	HTTPBridgePath    string
 }
 
 // BuildBootstrapArgv returns the isolated CPython argv (`python3 -I -B -c <bootstrap>`)
@@ -64,15 +65,16 @@ func BuildBootstrapArgv(cfg BootstrapConfig) ([]string, error) {
 // TrustedBootstrapSource renders the trusted Python bootstrap preamble for cfg.
 func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 	inv := Invocation{
-		Mode:           cfg.Mode,
-		Code:           cfg.Code,
-		Script:         cfg.Script,
-		Module:         cfg.Module,
-		CLI:            cfg.CLI,
-		ConsoleEntry:   cfg.ConsoleEntry,
-		CWD:            cfg.CWD,
-		Args:           cfg.Args,
-		HTTPBridgePath: cfg.HTTPBridgePath,
+		DatabaseNamespace: cfg.DatabaseNamespace,
+		Mode:              cfg.Mode,
+		Code:              cfg.Code,
+		Script:            cfg.Script,
+		Module:            cfg.Module,
+		CLI:               cfg.CLI,
+		ConsoleEntry:      cfg.ConsoleEntry,
+		CWD:               cfg.CWD,
+		Args:              cfg.Args,
+		HTTPBridgePath:    cfg.HTTPBridgePath,
 	}
 	if err := inv.Validate(); err != nil {
 		return "", err
@@ -92,31 +94,33 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 	}
 
 	payload := struct {
-		MaxBodyBytes   int      `json:"max_body_bytes"`
-		Mode           string   `json:"mode"`
-		Code           string   `json:"code"`
-		Script         string   `json:"script"`
-		Module         string   `json:"module"`
-		CLI            string   `json:"cli"`
-		ConsoleEntry   string   `json:"console_entry,omitempty"`
-		CWD            string   `json:"cwd"`
-		Args           []string `json:"args"`
-		PackagesMount  string   `json:"packages_mount"`
-		ScratchMount   string   `json:"scratch_mount"`
-		HTTPBridgePath string   `json:"http_bridge_path,omitempty"`
+		MaxBodyBytes      int      `json:"max_body_bytes"`
+		Mode              string   `json:"mode"`
+		Code              string   `json:"code"`
+		Script            string   `json:"script"`
+		Module            string   `json:"module"`
+		CLI               string   `json:"cli"`
+		ConsoleEntry      string   `json:"console_entry,omitempty"`
+		CWD               string   `json:"cwd"`
+		Args              []string `json:"args"`
+		PackagesMount     string   `json:"packages_mount"`
+		ScratchMount      string   `json:"scratch_mount"`
+		DatabaseNamespace string   `json:"database_namespace,omitempty"`
+		HTTPBridgePath    string   `json:"http_bridge_path,omitempty"`
 	}{
-		MaxBodyBytes:   limits.HTTPRequestBodyBytes,
-		Mode:           string(cfg.Mode),
-		Code:           cfg.Code,
-		Script:         cfg.Script,
-		Module:         cfg.Module,
-		CLI:            cfg.CLI,
-		ConsoleEntry:   cfg.ConsoleEntry,
-		CWD:            cwd,
-		Args:           cfg.Args,
-		PackagesMount:  pkgMount,
-		ScratchMount:   scratch,
-		HTTPBridgePath: inv.HTTPBridgePath,
+		MaxBodyBytes:      limits.HTTPRequestBodyBytes,
+		Mode:              string(cfg.Mode),
+		Code:              cfg.Code,
+		Script:            cfg.Script,
+		Module:            cfg.Module,
+		CLI:               cfg.CLI,
+		ConsoleEntry:      cfg.ConsoleEntry,
+		CWD:               cwd,
+		Args:              cfg.Args,
+		PackagesMount:     pkgMount,
+		ScratchMount:      scratch,
+		DatabaseNamespace: inv.DatabaseNamespace,
+		HTTPBridgePath:    inv.HTTPBridgePath,
 	}
 	if payload.Args == nil {
 		payload.Args = []string{}
@@ -126,7 +130,8 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 		return "", fmt.Errorf("encode bootstrap config: %w", err)
 	}
 
-	return fmt.Sprintf(trustedBootstrapTemplate, string(rawCfg), secretmatch.ReferenceTokenPattern, strings.Join(removedNames[:], `", "`), strings.Join(scratchNames[:], `", "`), bytecodeName), nil
+	bootstrap := fmt.Sprintf(trustedBootstrapTemplate, string(rawCfg), secretmatch.ReferenceTokenPattern, strings.Join(removedNames[:], `", "`), strings.Join(scratchNames[:], `", "`), bytecodeName)
+	return bootstrap, nil
 }
 
 const trustedBootstrapTemplate = `import atexit, base64, builtins, io, json, os, runpy, sys
@@ -385,10 +390,162 @@ def _pw_install_interruptible_sleep():
 
     time.sleep = _pw_sleep
 
+def _pw_install_database_paths(namespace):
+    # Session databases are opened only through sqlite3. Their folder lists
+    # the authorized names; any other file operation ends the run with a
+    # typed host stop.
+    import builtins, io, json, stat as _stat
+    device = "/.pw_workspace/query"
+    raw_open = builtins.open
+    labels = ("@" + namespace, "$" + namespace)
+
+    def managed(path):
+        try:
+            name = os.fsdecode(os.fspath(path))
+        except TypeError:
+            return None
+        for label in labels:
+            if name == label or name == label + "/":
+                return "@" + namespace
+            if name.startswith(label + "/"):
+                return "@" + namespace + name[len(label):]
+        return None
+
+    def request(**fields):
+        payload = json.dumps(fields).encode()
+        with raw_open(device, "r+b", buffering=0) as channel:
+            channel.write(payload)
+            channel.seek(0)
+            return json.loads(channel.read().decode())
+
+    def refuse(target, operation):
+        request(action="protected", root=target, operation=operation)
+        raise PermissionError(1, "PYTHON_DATABASE_PROTECTED", target)
+
+    def names():
+        reply = request(action="list", root="@" + namespace)
+        err = reply.get("error")
+        if err:
+            raise OSError(err)
+        listed = reply.get("names")
+        if not isinstance(listed, list):
+            raise OSError("workspace list unavailable")
+        return list(listed)
+
+    def entry(target):
+        reply = request(action="stat", root=target)
+        err = reply.get("error")
+        if err:
+            raise OSError(err)
+        return reply.get("kind") or None
+
+    class _Entry:
+        def __init__(self, folder, name):
+            self.name, self.path = name, os.path.join(folder, name)
+
+        def is_dir(self, *, follow_symlinks=True):
+            return False
+
+        def is_file(self, *, follow_symlinks=True):
+            return True
+
+        def is_symlink(self):
+            return False
+
+        def is_junction(self):
+            return False
+
+        def inode(self):
+            return 0
+
+        def stat(self, *, follow_symlinks=True):
+            return os.stat(self.path)
+
+        def __fspath__(self):
+            return self.path
+
+    class _Listing:
+        def __init__(self, folder):
+            self._items = iter([_Entry(folder, n) for n in names()])
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            return next(self._items)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.close()
+
+        def close(self):
+            self._items = iter(())
+
+    def wrap(original, operation, *params):
+        def call(*args, **kwargs):
+            for i, kw in params:
+                val = args[i] if i < len(args) else kwargs.get(kw)
+                if val is not None:
+                    target = managed(val)
+                    if target is not None:
+                        refuse(target, operation)
+            return original(*args, **kwargs)
+        return call
+
+    raw_listdir, raw_scandir, raw_stat, raw_lstat = os.listdir, os.scandir, os.stat, os.lstat
+
+    def listdir(path="."):
+        target = managed(path)
+        if target is None:
+            return raw_listdir(path)
+        if entry(target) != "dir":
+            raise NotADirectoryError(20, "Not a directory", path)
+        return names()
+
+    def scandir(path="."):
+        target = managed(path)
+        if target is None:
+            return raw_scandir(path)
+        if entry(target) != "dir":
+            raise NotADirectoryError(20, "Not a directory", path)
+        return _Listing(os.fsdecode(os.fspath(path)))
+
+    def stat_of(original):
+        def call(*args, **kwargs):
+            val = args[0] if args else kwargs.get("path")
+            target = managed(val) if val is not None else None
+            if target is None:
+                return original(*args, **kwargs)
+            kind = entry(target)
+            if kind is None:
+                raise FileNotFoundError(2, "No such file or directory", val)
+            mode = (_stat.S_IFDIR | 0o500) if kind == "dir" else (_stat.S_IFREG | 0o400)
+            return os.stat_result((mode, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        return call
+
+    os.listdir, os.scandir = listdir, scandir
+    os.stat, os.lstat = stat_of(raw_stat), stat_of(raw_lstat)
+    builtins.open = io.open = wrap(raw_open, "open", (0, "file"))
+    os.open = wrap(os.open, "open", (0, "path"))
+    os.remove = wrap(os.remove, "remove", (0, "path"))
+    os.unlink = wrap(os.unlink, "remove", (0, "path"))
+    os.rmdir = wrap(os.rmdir, "remove", (0, "path"))
+    os.rename = wrap(os.rename, "rename", (0, "src"), (1, "dst"))
+    os.replace = wrap(os.replace, "rename", (0, "src"), (1, "dst"))
+    os.link = wrap(os.link, "link", (0, "src"), (1, "dst"))
+    os.symlink = wrap(os.symlink, "link", (0, "src"), (1, "dst"))
+    os.chmod = wrap(os.chmod, "chmod", (0, "path"))
+    os.mkdir = wrap(os.mkdir, "mkdir", (0, "path"))
+
 def _pw_bootstrap():
     cfg = json.loads(%[1]q)
     for _k in ("%[3]s",):
         os.environ.pop(_k, None)
+    if cfg.get("database_namespace"):
+        os.environ[cfg["database_namespace"]] = "@" + cfg["database_namespace"]
+        _pw_install_database_paths(cfg["database_namespace"])
     scratch = cfg["scratch_mount"]
     for _k in ("%[4]s",):
         os.environ[_k] = scratch

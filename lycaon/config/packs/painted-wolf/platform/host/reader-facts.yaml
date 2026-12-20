@@ -152,6 +152,9 @@ facts:
   - name: profile_mutation_capable
     type: bool
     states: At least one workspace-mutating tool or mutating command is reachable.
+  - name: private_tmp_programs
+    type: "[]string"
+    states: Reachable command programs that run in Portable Python, which gives each run a private temporary folder instead of the session program temporary folder.
   - name: progress_gated_tools
     type: "[]string"
     states: Offered tools gated on an active progress checklist item.

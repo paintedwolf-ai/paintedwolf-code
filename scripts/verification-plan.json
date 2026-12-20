@@ -79,6 +79,7 @@
       "lint:vuln:vendor:check",
       "codegen:native-tool-contracts:check",
       "codegen:worker-branch-tools:check",
+      "codegen:record-relations:check",
       "codegen:approval-explanations:check",
       "codegen:tool-presentation:check",
       "codegen:den-types:check",
@@ -135,17 +136,19 @@
     "test:nativegen:macos": {
       "options": [],
       "packages": [
-        "./internal/llm/providers/nativegen"
+        "./internal/llm/providers/nativegen",
+        "./internal/sourcecatalog/declindex"
       ]
     },
     "test:wiring": {
       "named_selectors": {
         "portable-python-managed-secrets": {
-          "minimum_outcomes": 265,
+          "minimum_outcomes": 274,
           "tests": [
             "TestCommandCurlCodedEmptyAndStreamLimit",
             "TestCommandCurlManagedDeliveryAcross307And308",
             "TestCommandCurlRefusesProtectedRedirect",
+            "TestComposedPythonRegistry",
             "TestGuestEnvironmentRunnerEntries",
             "TestInstalledPythonOnlyProfileLoopbackOncePerPortAndCall",
             "TestManagedRedirectRetainsValueFreeAdmissionHop",
@@ -242,7 +245,15 @@
             "TestPythonStrictFirstContactNamesTheInvokingTool",
             "TestPythonStrictFirstContactOncePerCall",
             "TestPythonUnresolvedPlaceListBound",
-            "TestPythonUnsupportedMethodInStoredHTTPRecord"
+            "TestPythonUnsupportedMethodInStoredHTTPRecord",
+            "TestWorkspaceFrameAuthority",
+            "TestWorkspaceGuest",
+            "TestWorkspaceGuestCleanup",
+            "TestWorkspaceGuestImportPriority",
+            "TestWorkspaceGuestRedaction",
+            "TestWorkspaceGuestRevocation",
+            "TestWorkspaceImporterCoverage",
+            "TestWorkspaceRuntimeInventory"
           ]
         }
       },
@@ -482,6 +493,9 @@
     ],
     "codegen:worker-branch-tools:check": [
       "codegen:worker-branch-tools:check"
+    ],
+    "codegen:record-relations:check": [
+      "codegen:record-relations:check"
     ],
     "comments:check": [
       "comments:check"
@@ -932,6 +946,10 @@
       "workers": "shared"
     },
     "codegen:worker-branch-tools:check": {
+      "locks": [],
+      "workers": "shared"
+    },
+    "codegen:record-relations:check": {
       "locks": [],
       "workers": "shared"
     },
@@ -1824,7 +1842,8 @@
       "runner": "macos-15",
       "changes": [
         "updater-native",
-        "nativegen-macos"
+        "nativegen-macos",
+        "declindex-macos"
       ]
     }
   },
@@ -1985,6 +2004,20 @@
         "lycaon/internal/tools/worker_branch_tools.generated.go"
       ]
     },
+    "codegen:record-relations:check": {
+      "run": [
+        "codegen:record-relations:check"
+      ],
+      "generator": "./cmd/codegen-record-relations",
+      "inputs": [
+        "lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml",
+        "lycaon/config/packs/painted-wolf/platform/tools/native-*.yaml",
+        "lycaon/config/packs/painted-wolf/platform/guidance/evidence-kinds.yaml",
+        "lycaon/internal/howl/schema/schema.sql",
+        "lycaon/internal/recordrelations/*",
+        "lycaon/cmd/codegen-record-relations/*"
+      ]
+    },
     "codegen:approval-explanations:check": {
       "run": [
         "codegen:approval-explanations:check"
@@ -2092,6 +2125,11 @@
       },
       "command-scale": {
         "lane_arguments": true
+      },
+      "declindex-macos": {
+        "paths": [
+          "lycaon/internal/sourcecatalog/declindex/*"
+        ]
       },
       "nativegen-macos": {
         "paths": [

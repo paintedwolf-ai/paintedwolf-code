@@ -15,26 +15,43 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// publishAcceptedDocuments is entered only by an admitted program owner. Its
-// preparation writes use separate native admission and receipts, not the read's
-// permission. The direct InvokeNative below does not reenter this once barrier.
-func (d *ProgramDispatcher) publishAcceptedDocuments(ctx context.Context, parent toolcontract.OperationInvocation) error {
-	d.run.publicationOnce.Do(func() {
-		d.run.publicationErr = preparationFailure(d.publishDocuments(ctx, parent), toolcontract.NoEffect)
-	})
-	return d.run.publicationErr
+// programPublication is one program's accepted-document publication and
+// redirected output admission. Each write it starts is a child with its own
+// receipt, prepared and settled through children; the first typed refusal
+// any of them meets is recorded in the program's shared dispatch state.
+type programPublication struct {
+	run      *programRun
+	children childReceipts
+	shared   *dispatchShared
 }
 
-func (d *ProgramDispatcher) publishDocuments(ctx context.Context, parent toolcontract.OperationInvocation) error {
-	documents, ok := tools.ProjectDocuments(d.run.tc)
+// childReceipts prepares and settles the receipt of one reached child.
+type childReceipts interface {
+	prepareInvocation(ctx context.Context, definition toolcontract.OperationDefinition, invocation toolcontract.OperationInvocation, display string, inputs map[string]any, gap *toolcontract.NativeGap) (programChild, error)
+	settle(ctx context.Context, child programChild, result toolcontract.ProducerResult, ownerInvoked bool, hostStop string) error
+	settleWith(ctx context.Context, child programChild, settlement toolcontract.ProgramChildSettlement) error
+}
+
+// publishAccepted is entered only by an admitted program owner. Its
+// preparation writes use separate native admission and receipts, not the read's
+// permission. The direct InvokeNative below does not reenter this once barrier.
+func (p *programPublication) publishAccepted(ctx context.Context, parent toolcontract.OperationInvocation) error {
+	p.run.publicationOnce.Do(func() {
+		p.run.publicationErr = preparationFailure(p.publishDocuments(ctx, parent), toolcontract.NoEffect)
+	})
+	return p.run.publicationErr
+}
+
+func (p *programPublication) publishDocuments(ctx context.Context, parent toolcontract.OperationInvocation) error {
+	documents, ok := tools.ProjectDocuments(p.run.tc)
 	if !ok {
 		return nil
 	}
 	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-	if !d.run.surface.AllowsEffects(mutation) {
+	if !p.run.surface.AllowsEffects(mutation) {
 		return nil
 	}
-	write, ok := d.run.registry.Operation("write")
+	write, ok := p.run.registry.Operation("write")
 	if !ok {
 		return fmt.Errorf("accepted document publication requires the write owner")
 	}
@@ -43,13 +60,13 @@ func (d *ProgramDispatcher) publishDocuments(ctx context.Context, parent toolcon
 	if err != nil {
 		return err
 	}
-	if err := d.run.surface.ValidateOperation(bound); err != nil {
+	if err := p.run.surface.ValidateOperation(bound); err != nil {
 		//nolint:nilerr // Surfaces without write authority skip accepted-document publication.
 		return nil
 	}
 	seen := map[string]bool{}
-	for _, root := range d.run.tc.Source.Roots {
-		branch, err := d.run.tc.SourceBranch(root.ID)
+	for _, root := range p.run.tc.Source.Roots {
+		branch, err := p.run.tc.SourceBranch(root.ID)
 		if err != nil {
 			return err
 		}
@@ -57,8 +74,8 @@ func (d *ProgramDispatcher) publishDocuments(ctx context.Context, parent toolcon
 			continue
 		}
 		seen[branch.String()] = true
-		err = documents.VisitAgentPublications(ctx, d.run.tc.Identity.ProjectID, branch, d.run.tc.Identity.SessionID, d.run.tc.Identity.UserTurn, d.run.tc.Identity.ToolCallID, func(candidate tools.EditorDocumentPublicationCandidate) error {
-			release, err := d.run.memory.ReserveProgramState(ctx, candidate.DraftBytes+candidate.BaseBytes+2048)
+		err = documents.VisitAgentPublications(ctx, p.run.tc.Identity.ProjectID, branch, p.run.tc.Identity.SessionID, p.run.tc.Identity.UserTurn, p.run.tc.Identity.ToolCallID, func(candidate tools.EditorDocumentPublicationCandidate) error {
+			release, err := p.run.memory.ReserveProgramState(ctx, candidate.DraftBytes+candidate.BaseBytes+2048)
 			if err != nil {
 				return commandDocumentBudgetError(err)
 			}
@@ -67,13 +84,13 @@ func (d *ProgramDispatcher) publishDocuments(ctx context.Context, parent toolcon
 			if err != nil {
 				return err
 			}
-			for _, attached := range d.run.tc.Source.Roots {
+			for _, attached := range p.run.tc.Source.Roots {
 				if attached.ID == publication.RootID {
 					publication.Path = filepath.Join(attached.Path, filepath.FromSlash(publication.Path))
 					break
 				}
 			}
-			return d.publishDocument(ctx, parent, definition, publication)
+			return p.publishDocument(ctx, parent, definition, publication)
 		})
 		if err != nil {
 			return err
@@ -82,15 +99,15 @@ func (d *ProgramDispatcher) publishDocuments(ctx context.Context, parent toolcon
 	return nil
 }
 
-func (d *ProgramDispatcher) publishDocument(ctx context.Context, parent toolcontract.OperationInvocation, definition toolcontract.OperationDefinition, publication tools.EditorDocumentPublication) error {
-	if d.run.publishDocument == nil {
+func (p *programPublication) publishDocument(ctx context.Context, parent toolcontract.OperationInvocation, definition toolcontract.OperationDefinition, publication tools.EditorDocumentPublication) error {
+	if p.run.publishDocument == nil {
 		return fmt.Errorf("accepted document publication requires the write owner")
 	}
 	invocationID := parent
 	invocationID.Identity.ExecutionID = uuid.NewString()
 	invocationID.Identity.ParentExecutionID = parent.Identity.ExecutionID
 	invocationID.Scope.RootID = publication.RootID
-	branch, err := d.run.tc.SourceBranch(publication.RootID)
+	branch, err := p.run.tc.SourceBranch(publication.RootID)
 	if err != nil {
 		return err
 	}
@@ -101,13 +118,13 @@ func (d *ProgramDispatcher) publishDocument(ctx context.Context, parent toolcont
 	}
 	arguments := map[string]any{"path": publication.Path, "content": publication.Document.Text}
 	recorded := map[string]any{"path": publication.Path, "content": publication.Document.Text, "preparation_kind": "accepted_document_publication", "document_id": publication.Document.ID, "accepted_revision": publication.Document.Revision}
-	child, err := d.prepareInvocation(ctx, definition, invocationID, publication.Path, recorded, nil)
+	child, err := p.children.prepareInvocation(ctx, definition, invocationID, publication.Path, recorded, nil)
 	if err != nil {
 		return err
 	}
 	defer child.release()
 	var saved tools.EditorDocumentApplied
-	effect := toolexecution.NativeEffect{Operation: bound, Arguments: arguments, Inspection: d.run.capture,
+	effect := toolexecution.NativeEffect{Operation: bound, Arguments: arguments, Inspection: p.run.capture,
 		Stage: toolcontract.ExecutionStage{ExecutionID: invocationID.Identity.ExecutionID, OperationID: definition.Facts().Identity, Argv: []string{definition.Facts().Identity, publication.Path}},
 		PrepareReviewed: func(_ context.Context, values map[string]any, _ tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
 			if values["path"] != publication.Path || values["content"] != publication.Document.Text {
@@ -115,7 +132,7 @@ func (d *ProgramDispatcher) publishDocument(ctx context.Context, parent toolcont
 			}
 			return toolexecution.PreparedNativeEffect{Operation: bound, InvokeOwner: func(ctx context.Context, tc tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				var err error
-				saved, err = d.run.publishDocument(ctx, tc, d.run.memory, publication)
+				saved, err = p.run.publishDocument(ctx, tc, p.run.memory, publication)
 				if err != nil {
 					certainty := toolcontract.EffectUnknown
 					if errors.Is(err, tools.ErrEditorDocumentMoved) || errors.Is(err, tools.ErrEditorExecutionConflict) {
@@ -128,21 +145,15 @@ func (d *ProgramDispatcher) publishDocument(ctx context.Context, parent toolcont
 			}}, nil
 		},
 	}
-	marker := &invocation.ProgramAdmissionRecorder{Recorder: d.run.recorder, Inputs: d.run.capture}
-	result, runErr := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, d.run.tc)
-	if toolrejection.AsToolReject(runErr) != nil {
-		d.shared.mu.Lock()
-		if d.shared.rejected == nil {
-			d.shared.rejected = &nativeRejection{operation: bound, cause: runErr}
-		}
-		d.shared.mu.Unlock()
-	}
+	marker := &invocation.ProgramAdmissionRecorder{Recorder: p.run.recorder, Inputs: p.run.capture}
+	result, runErr := p.run.executor.InvokeNative(ctx, p.run.frame, p.run.surface, p.run.memory, p.run.progress, marker, effect, p.run.tc)
+	p.noteRefusal(bound, runErr)
 	settlement := toolcontract.ProgramChildSettlement{Result: result.Producer, OwnerInvoked: result.OwnerInvoked || marker.OwnerStartRecorded, HostStopCode: result.HostStopCode}
 	if saved.Saved {
 		settlement.AcceptedRevision = fmt.Sprintf("document:%s@%d", publication.Document.ID, publication.Document.Revision)
 		settlement.PublishedRevision = "sha256:" + saved.Document.BaseSHA256
 	}
-	return errors.Join(runErr, d.settleWith(ctx, child, settlement))
+	return errors.Join(runErr, p.children.settleWith(ctx, child, settlement))
 }
 
 // A preparation error prevents the reached producer, even when a lower owner

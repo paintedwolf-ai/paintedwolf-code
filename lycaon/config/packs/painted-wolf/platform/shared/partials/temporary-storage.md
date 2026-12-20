@@ -1,3 +1,3 @@
-{% if session_scratch_dir %}`$scratch` is this session’s private working folder. Files kept there appear in Files and Review. Programs receive its `.tmp` in `TMPDIR`, `TMP` and `TEMP` for untracked temporary files.
+{% if session_scratch_dir %}Private `$scratch` files appear in Files and Review.{% if profile_command_mutation == false %} Native `command` can’t copy files to `$scratch`.{% endif %}{% if profile_command_external_exec %} External programs get `TMPDIR`, `TMP` and `TEMP` set to the untracked `$scratch/.tmp`.{% endif %}{% if private_tmp_programs %} Programs that use a private temporary folder, not `$scratch/.tmp`: {% for program in private_tmp_programs %}{% if not forloop.First %}, {% endif %}`{{ program }}`{% endfor %}.{% endif %}
 {% endif %}{% if profile_command_mutation != false %}Machine temporary paths such as `/tmp` follow the same access rules as other host paths outside your workspace.
 {% endif %}

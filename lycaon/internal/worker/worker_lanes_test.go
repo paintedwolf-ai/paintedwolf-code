@@ -47,7 +47,7 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 	manager := workspace.NewManager(filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	q.Branches.SetWorkerWorkspaceManager(manager)
 	records := workerrecords.New(sqlDB)
-	q.Branches.SetWorkerLanes(&WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q)})
+	q.Branches.SetWorkerLanes(&WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q.reads)})
 
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child"})
@@ -129,7 +129,7 @@ func countWorkerSyncApplies(t *testing.T) *atomic.Int64 {
 func newMergeServiceForFixture(t *testing.T, f *layeredWorkerFixture) *MergeService {
 	t.Helper()
 	return &MergeService{
-		Queue:     f.queue,
+		Queue:     f.queue.reads,
 		Branches:  f.queue.Branches,
 		Store:     f.promotions,
 		DataDir:   testbaseline.DataDir(t, f.db),
@@ -243,7 +243,7 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 	manager := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	q.Branches.SetWorkerWorkspaceManager(manager)
 	records := workerrecords.New(sqlDB)
-	q.Branches.SetWorkerLanes(&WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q)})
+	q.Branches.SetWorkerLanes(&WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q.reads)})
 
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
@@ -283,7 +283,7 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 		t.Fatal("round 1 did not publish a checkpoint")
 	}
 	svc := &MergeService{
-		Queue: q, Branches: q.Branches, Store: services.Promotions,
+		Queue: q.reads, Branches: q.Branches, Store: services.Promotions,
 		DataDir: testbaseline.DataDir(t, sqlDB), Workspace: manager,
 	}
 	applied := countWorkerSyncApplies(t)

@@ -305,6 +305,7 @@ func buildReaderFacts(
 		ProfileCanParkCommand:         toolschema.SchemaAcceptsField(effectiveSchemas["command"], "until_complete"),
 		ProfileHasWriteTools:          len(writeTools) > 0 || command.mutation,
 		ProfileMutationCapable:        mutationCapable,
+		PrivateTmpPrograms:            toolcontract.PortablePythonPrograms(reachHeld),
 		ProgressGatedTools:            progressGatedOfferedTools(offeredSet, command.mutation),
 		ProgressUngatedLifecycleTools: progress.UngatedLifecycleTools(offeredSet),
 		RecallMayWiden:                isCoordinator,
