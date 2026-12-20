@@ -27,6 +27,7 @@ type UpgradeHooks struct {
 	BeforeCurrentOpen func(context.Context, *sql.DB, migrations.Plan) error
 	After             func(context.Context, migrations.Plan) error
 	Progress          func(migrations.Phase)
+	rebuildBusy       *rebuildBusyPolicy
 }
 
 func schemaRegistry(ctx context.Context) (*migrations.Registry, error) {
