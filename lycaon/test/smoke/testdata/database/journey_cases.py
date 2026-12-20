@@ -7,7 +7,6 @@ import json
 import os
 import signal
 import stat
-import subprocess
 import time
 import urllib.request
 from contextlib import contextmanager
@@ -210,25 +209,17 @@ def recovered(script, client, session, url, databases, root_id, moved, draft, pr
 
 
 def crash(client):
-    """SIGKILL the sidecar and every process it started, without shutdown."""
+    """SIGKILL the sidecar and its private process group without shutdown.
+
+    The sidecar was started with start_new_session=True so its process group ID
+    equals proc.pid. Sending killpg before proc.wait() guarantees the kernel
+    cannot reuse proc.pid or its PGID while the signal is delivered.
+    """
     proc = client.process
-    proc.kill()
+    require(proc.poll() is None, f"sidecar already exited ({proc.returncode})")
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
     proc.wait()
-    # The sidecar shares this script's process group. Its reparented
-    # children are the only other members once it is gone.
-    while survivors := group_members():
-        for pid in survivors:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        time.sleep(.1)
     print("crashed sidecar", proc.pid, flush=True)
-
-
-def group_members():
-    ps = subprocess.Popen(["ps", "-A", "-o", "pid=,pgid=,stat="], stdout=subprocess.PIPE, text=True)
-    listing, _ = ps.communicate()
-    group = os.getpgrp()
-    return [int(pid) for pid, pgid, state in (line.split()[:3] for line in listing.splitlines())
-            if int(pgid) == group and int(pid) not in (os.getpid(), ps.pid) and not state.startswith("Z")]

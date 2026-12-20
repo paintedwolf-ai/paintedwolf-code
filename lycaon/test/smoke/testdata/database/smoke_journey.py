@@ -198,7 +198,8 @@ def serve(root, executable, home, *, installed=False):
     client.store = home / "store.db"
     with (home / "service.log").open("ab") as log:
         proc = subprocess.Popen([str(executable), "serve", "--db", str(home / "store.db")],
-                                cwd=executable.parent if installed else home, env=env, stdout=log, stderr=log)
+                                cwd=executable.parent if installed else home, env=env, stdout=log, stderr=log,
+                                start_new_session=True)
         client.process = proc
         try:
             while True:
@@ -217,11 +218,17 @@ def serve(root, executable, home, *, installed=False):
             yield client
         finally:
             if proc.poll() is None:
-                proc.terminate()
+                try:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
             try:
                 proc.wait(timeout=25)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
                 proc.wait()
                 raise
 
