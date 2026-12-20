@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -17,6 +18,26 @@ const (
 	PromptSourceTierHistory          PromptSourceTier = "history"
 	PromptSourceTierTail             PromptSourceTier = "tail"
 	PromptSourceTierProviderInserted PromptSourceTier = "provider_inserted"
+)
+
+// Standing prompt source identities emitted by host prompt assembly.
+const (
+	StandingSystemPromptSourceID    = "standing:system_prompt"
+	StandingToolProceduresMessageID = "host-tool-procedures"
+	StandingToolProceduresSourceID  = "standing:host-tool-procedures"
+)
+
+// StandingDecisionAuthority names the host decision or workflow authority that
+// authorizes a standing-tier prompt change (ReceiptStandingDecision).
+type StandingDecisionAuthority string
+
+const (
+	// StandingAuthorityRequestTools is an explicit successful request_tools
+	// activation that expands standing tool procedures once for that request.
+	StandingAuthorityRequestTools StandingDecisionAuthority = "request_tools"
+	// StandingAuthorityWorkflowSurface is a mandatory coordinator surface
+	// transition declared by the workflow definition.
+	StandingAuthorityWorkflowSurface StandingDecisionAuthority = "workflow_surface_transition"
 )
 
 // PromptSourceEntry describes one logical prompt source assembled into a request.
@@ -69,6 +90,7 @@ type PromptChangeReceipt struct {
 	OrdThrough int64
 	Reason     string
 	Revision   string
+	RequestID  string
 }
 
 // IsValidReceiptKind reports whether k is a declared typed transformation kind.
@@ -157,6 +179,20 @@ func ReceiptKindAllowsRowKind(k PromptChangeReceiptKind, rowKind string) bool {
 func (r PromptChangeReceipt) Covers(entry PromptSourceEntry) bool {
 	if !IsValidReceiptKind(r.Kind) || !ReceiptKindAllowsTier(r.Kind, entry.Tier) || !ReceiptKindAllowsRowKind(r.Kind, entry.RowKind) || r.Tier != entry.Tier {
 		return false
+	}
+	if r.Kind == ReceiptStandingDecision {
+		switch StandingDecisionAuthority(r.Reason) {
+		case StandingAuthorityRequestTools:
+			if entry.SourceID != StandingToolProceduresSourceID || strings.TrimSpace(r.RequestID) == "" {
+				return false
+			}
+		case StandingAuthorityWorkflowSurface:
+			if entry.SourceID != StandingSystemPromptSourceID && entry.SourceID != StandingToolProceduresSourceID {
+				return false
+			}
+		default:
+			return false
+		}
 	}
 	if r.Revision != "" && entry.Revision != r.Revision {
 		return false
@@ -274,6 +310,7 @@ type HistoryOmissionInterval struct {
 // projection to final wire blocks without entering the provider wire payload.
 type PromptProvenance struct {
 	ToolSelection ToolSelection
+	Standing      StandingState
 	Sources       []PromptSourceEntry
 	Receipts      []PromptChangeReceipt
 	WireBlocks    []WireBlockProvenance
@@ -297,6 +334,7 @@ func (p *PromptProvenance) Clone() *PromptProvenance {
 	return &PromptProvenance{
 		Sources:        slices.Clone(p.Sources),
 		ToolSelection:  maps.Clone(p.ToolSelection),
+		Standing:       p.Standing.Clone(),
 		Receipts:       slices.Clone(p.Receipts),
 		WireBlocks:     cloneWireBlocks(p.WireBlocks),
 		Omissions:      slices.Clone(p.Omissions),

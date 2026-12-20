@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -414,5 +415,41 @@ func TestCitationRepairQuestionCannotParkOrConsumeRetainedAnswer(t *testing.T) {
 	testutil.FailErr(t, "build resumed request", err)
 	if !req.ToolPlan.Addressable("ask_user") {
 		t.Fatal("resumed question unavailable")
+	}
+}
+
+func TestBuildTurnRequestCarriesStandingStateWithoutMutatingAcrossDiscardedPlans(t *testing.T) {
+	activations := []modelcall.StandingActivation{{ID: 1, Tools: []string{"task"}}}
+	surfaceState := surface.ImplementSessionState{WorkersInFlight: 2}
+	loop := NewPromptLoopForTest(PromptLoopDeps{
+		Context: ContextDeps{
+			Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "task", Deferred: true}}},
+			BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+				return append([]api.Message{{Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding}}, h...), nil
+			},
+			ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState { return surfaceState },
+			StandingActivations:   func(string) []modelcall.StandingActivation { return activations },
+			ContextSurfaceDeps: ContextSurfaceDeps{
+				ToolProcedureInputs: func(prompts.Reader) ([]string, error) { return []string{"task"}, nil },
+			},
+		},
+	})
+	sess := &api.Session{ID: "standing-state", AgentType: prompts.CoordinatorProfileID, Posture: api.SessionPostureBuild, WorkspacePath: t.TempDir()}
+	history := []api.Message{{Role: api.MessageRoleUser, Content: "investigate"}}
+
+	// Building and discarding a plan must not consume activations or advance surface state.
+	discarded, err := loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, history, prompts.CoordinatorProfileID, 0, 10, false, &promptLoopTurnState{})
+	testutil.FailErr(t, "build discarded plan", err)
+	rebuilt, err := loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, history, prompts.CoordinatorProfileID, 0, 10, false, &promptLoopTurnState{})
+	testutil.FailErr(t, "build rebuilt plan", err)
+
+	if discarded.Req.Provenance.Standing.SurfaceID == "" || discarded.Req.Provenance.Standing.SurfaceID != rebuilt.Req.Provenance.Standing.SurfaceID {
+		t.Fatalf("surface mismatch across discarded/rebuilt plans: %q vs %q", discarded.Req.Provenance.Standing.SurfaceID, rebuilt.Req.Provenance.Standing.SurfaceID)
+	}
+	if !reflect.DeepEqual(discarded.Req.Provenance.Standing.Activations, activations) || !reflect.DeepEqual(rebuilt.Req.Provenance.Standing.Activations, activations) {
+		t.Fatalf("activations mutated across discarded/rebuilt plans: discarded=%+v rebuilt=%+v", discarded.Req.Provenance.Standing.Activations, rebuilt.Req.Provenance.Standing.Activations)
+	}
+	if !slices.Equal(rebuilt.Req.Provenance.Standing.ProcedureTools, []string{"task"}) {
+		t.Fatalf("ProcedureTools = %v, want [task]", rebuilt.Req.Provenance.Standing.ProcedureTools)
 	}
 }

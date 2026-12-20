@@ -160,13 +160,13 @@ func TestBreakLedgerResolvesCapturedWireBlocksAndDetectsAdapterMutation(t *testi
 	}
 
 	// Single coalesced wire block with two source spans: editing one fragment must not implicate its unchanged neighbor.
-	s1 := modelcall.PromptSourceEntry{SourceID: "standing:core", Tier: modelcall.PromptSourceTierStanding, RowKind: "system", ContentDigest: sha256.Sum256([]byte("core-v1")), ByteLen: 7}
+	s1 := modelcall.PromptSourceEntry{SourceID: modelcall.StandingSystemPromptSourceID, Tier: modelcall.PromptSourceTierStanding, RowKind: "system", ContentDigest: sha256.Sum256([]byte("core-v1")), ByteLen: 7}
 	s2 := modelcall.PromptSourceEntry{SourceID: "standing:agents", Tier: modelcall.PromptSourceTierStanding, RowKind: "system", ContentDigest: sha256.Sum256([]byte("agents-v1")), ByteLen: 9}
 	wb1 := []modelcall.WireBlockProvenance{{
 		Section: modelcall.ModelInputSystem, BlockIndex: 0,
 		ContentDigest: sha256.Sum256([]byte("core-v1\n\nagents-v1")),
 		Sources: []modelcall.PromptSourceSpan{
-			{SourceID: "standing:core", Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("core-v1"))},
+			{SourceID: modelcall.StandingSystemPromptSourceID, Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("core-v1"))},
 			{SourceID: "standing:agents", Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("agents-v1"))},
 		},
 	}}
@@ -176,14 +176,14 @@ func TestBreakLedgerResolvesCapturedWireBlocksAndDetectsAdapterMutation(t *testi
 		Section: modelcall.ModelInputSystem, BlockIndex: 0,
 		ContentDigest: sha256.Sum256([]byte("core-v2\n\nagents-v1")),
 		Sources: []modelcall.PromptSourceSpan{
-			{SourceID: "standing:core", Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("core-v2"))},
+			{SourceID: modelcall.StandingSystemPromptSourceID, Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("core-v2"))},
 			{SourceID: "standing:agents", Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("agents-v1"))},
 		},
 	}}
 	baseCoalesced := newBreakBaseline([]modelcall.PromptSourceEntry{s1, s2}, wb1, "ns-merged", [sha256.Size]byte{})
-	receipt := modelcall.PromptChangeReceipt{Kind: modelcall.ReceiptStandingDecision, Tier: modelcall.PromptSourceTierStanding, SourceID: "standing:core"}
+	receipt := modelcall.PromptChangeReceipt{Kind: modelcall.ReceiptStandingDecision, Tier: modelcall.PromptSourceTierStanding, SourceID: modelcall.StandingSystemPromptSourceID, Reason: string(modelcall.StandingAuthorityWorkflowSurface)}
 	changes, _, unattr := evaluateBreakLedger(baseCoalesced, true, []modelcall.PromptSourceEntry{s1Edited, s2}, []modelcall.PromptChangeReceipt{receipt}, wb2, policy, "ns-merged", false, false, false, modelcall.TokenUsage{Present: true, PromptTokens: 50, CacheCreationInputTokens: 50})
-	if unattr != 0 || len(changes) != 1 || changes[0].SourceID != "standing:core" {
+	if unattr != 0 || len(changes) != 1 || changes[0].SourceID != modelcall.StandingSystemPromptSourceID {
 		t.Fatalf("coalesced neighbor implicated: unattr=%d changes=%+v", unattr, changes)
 	}
 
@@ -191,12 +191,12 @@ func TestBreakLedgerResolvesCapturedWireBlocksAndDetectsAdapterMutation(t *testi
 	singleSys1 := []modelcall.WireBlockProvenance{{
 		Section: modelcall.ModelInputSystem, BlockIndex: 0,
 		ContentDigest: sha256.Sum256([]byte("serialized-v1")),
-		Sources:       []modelcall.PromptSourceSpan{{SourceID: "standing:core", Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("core-v1"))}},
+		Sources:       []modelcall.PromptSourceSpan{{SourceID: modelcall.StandingSystemPromptSourceID, Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("core-v1"))}},
 	}}
 	singleSys2 := []modelcall.WireBlockProvenance{{
 		Section: modelcall.ModelInputSystem, BlockIndex: 0,
 		ContentDigest: sha256.Sum256([]byte("serialized-v2-adapter-drift")),
-		Sources:       []modelcall.PromptSourceSpan{{SourceID: "standing:core", Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("core-v1"))}},
+		Sources:       []modelcall.PromptSourceSpan{{SourceID: modelcall.StandingSystemPromptSourceID, Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("core-v1"))}},
 	}}
 	baseSingle := newBreakBaseline([]modelcall.PromptSourceEntry{s1}, singleSys1, "ns-single", [sha256.Size]byte{})
 	chSingle, _, unattrSingle := evaluateBreakLedger(baseSingle, true, []modelcall.PromptSourceEntry{s1}, nil, singleSys2, policy, "ns-single", false, false, false, modelcall.TokenUsage{Present: true, PromptTokens: 50, CacheCreationInputTokens: 50})

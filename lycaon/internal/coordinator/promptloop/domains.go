@@ -63,6 +63,9 @@ type ContextDeps struct {
 	// OfferOrder orders the tools a request offers beyond its floor in the
 	// order they joined the session's requests.
 	OfferOrder func(sessionID string, joined []string) []string
+	// StandingActivations returns active request_tools activations bound to
+	// current standing membership without mutating or consuming them.
+	StandingActivations func(sessionID string) []modelcall.StandingActivation
 	// WorkerAffordances derives transient worker-control tools and observed
 	// worker round ordinals from the coordinator session's current workers.
 	WorkerAffordances func(ctx context.Context, sess *api.Session, history []api.Message) WorkerToolAffordances
@@ -83,7 +86,8 @@ type ContextSurfaceDeps struct {
 	// CommitTurnContext advances delivered findings and messages after a successful response.
 	CommitTurnContext  func(context.Context, string, string) error
 	PrepareAgentPolicy func(context.Context, *api.Session, []api.Message) (tools.AgentPolicyBinding, error)
-	ToolProcedures     func(ctx context.Context, sess *api.Session, reader prompts.Reader) (string, error)
+	ToolProcedures      func(ctx context.Context, sess *api.Session, reader prompts.Reader) (string, error)
+	ToolProcedureInputs func(reader prompts.Reader) ([]string, error)
 	// PromptSurface reports the host facts that selected a request's tools and units.
 	PromptSurface                   func(ctx context.Context, sess *api.Session, reader prompts.Reader, offered []string) (trainingcapture.PromptSurface, error)
 	CoordinatorSurfaceActivityLabel func(surfaceID string) string
