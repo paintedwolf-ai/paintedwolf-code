@@ -47,19 +47,15 @@ func expectedHostEngineCommit() string {
 	return expectedNativeEngineCommit
 }
 
-// testExecutionTeardownReserve keeps time for Go test cleanup and service
-// shutdown before the test binary's -timeout fires.
-const testExecutionTeardownReserve = 5 * time.Second
-
 func testExecutionTimeout(t *testing.T) time.Duration {
 	t.Helper()
-	deadline, ok := t.Deadline()
+	deadline, ok := testutil.WaitDeadline(t)
 	if !ok {
 		return 0
 	}
-	remaining := time.Until(deadline) - testExecutionTeardownReserve
+	remaining := time.Until(deadline)
 	if remaining <= 0 {
-		return 0
+		t.Fatalf("test wait deadline already exhausted (%s)", deadline.Format(time.RFC3339))
 	}
 	return remaining
 }
