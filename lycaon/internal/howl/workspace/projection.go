@@ -32,14 +32,15 @@ func (e Entry) RootID() string { return e.root.ID }
 // ReadOnly reports whether this view may only read the root.
 func (e Entry) ReadOnly() bool { return e.root.ReadOnly }
 
-// Visible snapshots only current active identities. Listing never opens the
-// storage broker. Direct stat requires the additional dependency check.
+// Visible snapshots only current active identities and the records entry.
+// Listing never opens the storage broker. Direct stat requires the
+// additional dependency check.
 func (f *Frame) Visible(ctx context.Context) ([]Entry, error) {
 	if f == nil {
 		return nil, ErrUnavailable
 	}
-	var keys []string
-	var entries []Entry
+	keys := []string{f.records.Key}
+	entries := []Entry{f.records}
 	for _, entry := range f.entries {
 		if !entry.root.Visible || entry.root.Frozen {
 			continue

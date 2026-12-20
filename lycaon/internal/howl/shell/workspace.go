@@ -134,10 +134,12 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err != nil {
 		return nil, err
 	}
-	if err := s.module.Bind("main", main.RootID, main.Source, in.Budget); err != nil {
-		return nil, err
+	if !main.Records {
+		if err := s.module.Bind("main", main.RootID, main.Source, in.Budget); err != nil {
+			return nil, err
+		}
 	}
-	s.store.policy = admit.Policy{ReadOnly: readonly || main.ReadOnly, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, "howl": true}}
+	s.store.policy = admit.Policy{ReadOnly: readonly || main.ReadOnly, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, "howl": true}, Sourceless: map[string]bool{"main": main.Records}}
 	if err := s.store.openMain(ctx, main); err != nil {
 		return nil, err
 	}
@@ -188,8 +190,11 @@ func (s *workspaceStore) openMain(ctx context.Context, main *Lease) error {
 }
 
 func validLease(ctx context.Context, l *Lease) error {
-	if l == nil || l.RootID == "" || l.Close == nil || l.Validate == nil || l.Authorize == nil || l.Source == nil {
+	if l == nil || l.RootID == "" || l.Close == nil || l.Validate == nil || l.Authorize == nil || (l.Source == nil) != l.Records {
 		return fail(Admission, "invalid database lease")
+	}
+	if l.Records && (!l.New || !l.Memory || !l.ReadOnly) {
+		return fail(Admission, "invalid records lease")
 	}
 	return l.Validate(ctx)
 }
@@ -335,6 +340,10 @@ func (s *workspaceStore) createLayout(ctx context.Context, alias string, objects
 				return err
 			}
 		}
+	}
+	if s.leases[alias].Records {
+		// The records entry holds only the private schema.
+		objects = nil
 	}
 	for _, o := range objects {
 		if o.Kind == schema.Catalog || o.Kind == schema.Index {
