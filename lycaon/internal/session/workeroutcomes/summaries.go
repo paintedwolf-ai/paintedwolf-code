@@ -236,11 +236,10 @@ func (m *Summaries) completeWorkerSummary(
 	}
 	occurrenceID := ""
 	if ws.Status == api.WorkerSummaryStatusNeedsDecision {
-		attempt := 0
-		if draft.task != nil {
-			attempt = draft.task.Attempt
+		if draft.input.Attempt <= 0 {
+			return "", fmt.Errorf("needs_decision worker summary requires originating attempt > 0")
 		}
-		occurrenceID = fmt.Sprintf("decision:attempt:%d", attempt)
+		occurrenceID = fmt.Sprintf("decision:attempt:%d", draft.input.Attempt)
 	}
 	if err := m.cards.ProjectOccurrence(ctx, parentID, draft.input.JobID, occurrenceID, ws); err != nil {
 		return "", err
