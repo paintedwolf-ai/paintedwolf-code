@@ -1,4 +1,7 @@
-package store
+// Package checkpointrefs persists published checkpoint manifests and their
+// shared source-content references. Each operation commits on its own, with no
+// transaction shared with the session store.
+package checkpointrefs
 
 import (
 	"context"
@@ -8,28 +11,27 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 )
 
-var ErrCheckpointMissing = errors.New("session checkpoint missing")
+var ErrMissing = errors.New("session checkpoint missing")
 
-// CheckpointObject joins a rewind path to shared source content.
-type CheckpointObject struct {
+// Object joins a rewind path to shared source content.
+type Object struct {
 	Path, SHA256, Rel, GitSHA1, GitSHA256 string
 	Size, StoredSize, Mode                int64
 }
 
-// CheckpointRepository owns manifest publication and its content references.
-type CheckpointRepository interface {
-	PutCheckpoint(context.Context, string, string, string, string, string, []CheckpointObject) error
-	ReadCheckpoint(context.Context, string, string, string) (string, error)
-	ReadCheckpointForRewind(context.Context, string, string) (string, error)
-	DropRootCheckpoints(context.Context, string, string) error
-	DropCheckpoint(context.Context, string, string) error
+// Store owns the checkpoint_anchors and checkpoint_object_refs rows.
+type Store struct {
+	db      db.Handle
+	queries *db.Queries
 }
 
-func (r *sqlRewind) PutCheckpoint(ctx context.Context, root, session, anchor, sealed, manifest string, objects []CheckpointObject) error {
-	return putCheckpointSQL(ctx, r.core, root, session, anchor, sealed, manifest, objects)
+// New returns the checkpoint reference store for database.
+func New(database db.Handle) *Store {
+	return &Store{db: database, queries: db.New(database)}
 }
 
-func putCheckpointSQL(ctx context.Context, s *sqlCore, root, session, anchor, sealed, manifest string, objects []CheckpointObject) error {
+// PutCheckpoint publishes a manifest and its content references together.
+func (s *Store) PutCheckpoint(ctx context.Context, root, session, anchor, sealed, manifest string, objects []Object) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -73,12 +75,12 @@ func putCheckpointSQL(ctx context.Context, s *sqlCore, root, session, anchor, se
 	return tx.Commit()
 }
 
-func (r *sqlRewind) ReadCheckpoint(ctx context.Context, root, session, anchor string) (string, error) {
-	row, err := r.core.queries.GetCheckpointManifest(ctx, db.GetCheckpointManifestParams{
+func (s *Store) ReadCheckpoint(ctx context.Context, root, session, anchor string) (string, error) {
+	row, err := s.queries.GetCheckpointManifest(ctx, db.GetCheckpointManifestParams{
 		RootKey: root, SessionID: session, AnchorID: anchor,
 	})
 	if db.IsNoRows(err) {
-		return "", ErrCheckpointMissing
+		return "", ErrMissing
 	}
 	if err != nil {
 		return "", err
@@ -89,22 +91,22 @@ func (r *sqlRewind) ReadCheckpoint(ctx context.Context, root, session, anchor st
 	return row.ManifestJson, nil
 }
 
-func (r *sqlRewind) DropCheckpoint(ctx context.Context, session, anchor string) error {
-	return r.core.queries.DeleteCheckpointAnchors(ctx, db.DeleteCheckpointAnchorsParams{SessionID: session, AnchorID: anchor})
+func (s *Store) DropCheckpoint(ctx context.Context, session, anchor string) error {
+	return s.queries.DeleteCheckpointAnchors(ctx, db.DeleteCheckpointAnchorsParams{SessionID: session, AnchorID: anchor})
 }
 
-func (r *sqlRewind) DropRootCheckpoints(ctx context.Context, projectID, root string) error {
-	return r.core.queries.DeleteRootCheckpointAnchors(ctx, db.DeleteRootCheckpointAnchorsParams{ProjectID: projectID, RootKey: root})
+func (s *Store) DropRootCheckpoints(ctx context.Context, projectID, root string) error {
+	return s.queries.DeleteRootCheckpointAnchors(ctx, db.DeleteRootCheckpointAnchorsParams{ProjectID: projectID, RootKey: root})
 }
 
 // ReadCheckpointForRewind reads metadata by its durable session and anchor,
 // independently of the project's current primary root or blob retention.
-func (r *sqlRewind) ReadCheckpointForRewind(ctx context.Context, session, anchor string) (string, error) {
-	raw, err := r.core.queries.GetCheckpointRewindManifest(ctx, db.GetCheckpointRewindManifestParams{
+func (s *Store) ReadCheckpointForRewind(ctx context.Context, session, anchor string) (string, error) {
+	raw, err := s.queries.GetCheckpointRewindManifest(ctx, db.GetCheckpointRewindManifestParams{
 		SessionID: session, AnchorID: anchor,
 	})
 	if db.IsNoRows(err) {
-		return "", ErrCheckpointMissing
+		return "", ErrMissing
 	}
 	return raw, err
 }

@@ -104,7 +104,7 @@ func (m *Service) publishReductionSynthesis(ctx context.Context, info compaction
 	if provider != info.ProviderID || model != info.Model {
 		return false, nil
 	}
-	if err := m.writeCompactionView(ctx, sess, originals, candidate, report, Adoption{Reason: AdoptionSynthesis, Rows: len(originals)}, snapshot.CoveredThroughOrd, snapshot.CoveredThroughID, snapshot.SourceSeq); err != nil {
+	if err := m.writeCompactionView(ctx, sess, originals, candidate, report, snapshot.CoveredThroughOrd, snapshot.CoveredThroughID, snapshot.SourceSeq); err != nil {
 		return false, err
 	}
 	return true, nil
