@@ -110,29 +110,69 @@ func holdReadLockUntil(t *testing.T, dbPath string, release <-chan struct{}) (st
 	return ready, finished
 }
 
-func holdTransientReadLock(t *testing.T, dbPath string, hold time.Duration) (started <-chan struct{}, done <-chan error) {
+type lockHolder struct {
+	releaseOnce sync.Once
+	releaseCh   chan struct{}
+	done        <-chan error
+	joined      bool
+	joinErr     error
+}
+
+func startReadLockHolder(t *testing.T, dbPath string) *lockHolder {
 	t.Helper()
-	release := make(chan struct{})
-	ready, finished := holdReadLockUntil(t, dbPath, release)
-	go func() {
-		<-ready
-		timer := time.NewTimer(hold)
-		defer timer.Stop()
-		<-timer.C
-		close(release)
-	}()
-	return ready, finished
+	h := &lockHolder{releaseCh: make(chan struct{})}
+	var ready <-chan struct{}
+	ready, h.done = holdReadLockUntil(t, dbPath, h.releaseCh)
+	<-ready
+	t.Cleanup(func() { h.releaseAndJoin(t, "cleanup reader lock holder") })
+	return h
+}
+
+func startWriteLockHolder(t *testing.T, dbPath string) *lockHolder {
+	t.Helper()
+	h := &lockHolder{releaseCh: make(chan struct{})}
+	var ready <-chan struct{}
+	ready, h.done = holdWriteLockUntil(t, dbPath, h.releaseCh)
+	<-ready
+	t.Cleanup(func() { h.releaseAndJoin(t, "cleanup writer lock holder") })
+	return h
+}
+
+func (h *lockHolder) release() {
+	h.releaseOnce.Do(func() { close(h.releaseCh) })
+}
+
+func (h *lockHolder) releaseAndJoin(t *testing.T, label string) {
+	t.Helper()
+	h.release()
+	if !h.joined {
+		h.joinErr = <-h.done
+		h.joined = true
+	}
+	testutil.FailErr(t, label, h.joinErr)
 }
 
 func TestSealRebuiltStoreWaitsForTransientReaderLock(t *testing.T) {
 	source := seedDirtyWALLegacyStore(t)
-	ready, done := holdTransientReadLock(t, source, 150*time.Millisecond)
-	<-ready
+	holder := startReadLockHolder(t, source)
 
-	if err := sealRebuiltStore(t.Context(), source); err != nil {
+	var busyHits atomic.Int32
+	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
+		onBusy: func(op string) {
+			if op == "seal" {
+				busyHits.Add(1)
+				holder.release()
+			}
+		},
+	})
+
+	if err := sealRebuiltStore(opCtx, source); err != nil {
 		t.Fatalf("sealRebuiltStore failed under transient reader lock: %v", err)
 	}
-	testutil.FailErr(t, "release transient reader", <-done)
+	if got := busyHits.Load(); got < 1 {
+		t.Fatalf("sealRebuiltStore busy observations = %d, want >= 1 under transient reader lock", got)
+	}
+	holder.releaseAndJoin(t, "release transient reader")
 
 	// Confirm the sealed store is in DELETE mode with no active WAL sidecar.
 	reader, err := OpenReadOnly(t.Context(), source)
@@ -147,17 +187,14 @@ func TestSealRebuiltStoreWaitsForTransientReaderLock(t *testing.T) {
 
 func TestCheckpointRebuildSourceWaitsForTransientWriterLock(t *testing.T) {
 	source := seedDirtyWALLegacyStore(t)
-	release := make(chan struct{})
-	ready, done := holdWriteLockUntil(t, source, release)
-	<-ready
+	holder := startWriteLockHolder(t, source)
 
-	var releaseOnce sync.Once
 	var busyHits atomic.Int32
 	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
 		onBusy: func(op string) {
 			if op == "checkpoint" {
 				busyHits.Add(1)
-				releaseOnce.Do(func() { close(release) })
+				holder.release()
 			}
 		},
 	})
@@ -168,16 +205,25 @@ func TestCheckpointRebuildSourceWaitsForTransientWriterLock(t *testing.T) {
 	if got := busyHits.Load(); got < 1 {
 		t.Fatalf("checkpointRebuildSource busy observations = %d, want >= 1 under transient writer lock", got)
 	}
-	testutil.FailErr(t, "release transient writer", <-done)
+	holder.releaseAndJoin(t, "release transient writer")
 }
 
 func TestUpgradeRetainedWaitsForTransientSourceLock(t *testing.T) {
 	source := seedDirtyWALLegacyStore(t)
-	ready, done := holdTransientReadLock(t, source, 150*time.Millisecond)
-	<-ready
+	holder := startReadLockHolder(t, source)
+
+	var busyHits atomic.Int32
+	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
+		onBusy: func(op string) {
+			if op == "checkpoint" {
+				busyHits.Add(1)
+				holder.release()
+			}
+		},
+	})
 
 	store, err := OpenWithOptions(
-		t.Context(),
+		opCtx,
 		source,
 		UpgradeHooks{Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil }},
 		StoreOptions{FastTestSync: true},
@@ -186,30 +232,55 @@ func TestUpgradeRetainedWaitsForTransientSourceLock(t *testing.T) {
 		t.Fatalf("OpenWithOptions failed upgrading WAL store under transient lock: %v", err)
 	}
 	defer func() { _ = store.Close() }()
-	testutil.FailErr(t, "release transient reader", <-done)
+	if got := busyHits.Load(); got < 1 {
+		t.Fatalf("OpenWithOptions checkpoint busy observations = %d, want >= 1 under transient source lock", got)
+	}
+	holder.releaseAndJoin(t, "release transient reader")
 
+	var integrity string
+	testutil.FailErr(t, "integrity_check upgraded store", store.QueryRowContext(t.Context(), `PRAGMA integrity_check`).Scan(&integrity))
+	if integrity != "ok" {
+		t.Fatalf("upgraded store integrity_check = %q, want ok", integrity)
+	}
 	var rev int
 	testutil.FailErr(t, "read upgraded user_version", store.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&rev))
 	if rev != SchemaVersion {
 		t.Fatalf("upgraded schema version = %d, want %d (dir=%s)", rev, SchemaVersion, filepath.Dir(source))
+	}
+	var probe string
+	testutil.FailErr(t, "read preserved WAL probe row", store.QueryRowContext(t.Context(), `SELECT value FROM store_meta WHERE key = 'd244_wal_probe'`).Scan(&probe))
+	if probe != "1" {
+		t.Fatalf("upgraded store WAL probe = %q, want 1", probe)
 	}
 }
 
 func TestUpgradeReleased102StoreWaitsForTransientWALLock(t *testing.T) {
 	source := copyReleasedStore(t, "1.0.2")
 	enableDirtyWAL(t, source)
-	ready, done := holdTransientReadLock(t, source, 150*time.Millisecond)
-	<-ready
+	holder := startReadLockHolder(t, source)
+
+	var busyHits atomic.Int32
+	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
+		onBusy: func(op string) {
+			if op == "checkpoint" {
+				busyHits.Add(1)
+				holder.release()
+			}
+		},
+	})
 
 	store, err := OpenWithOptions(
-		t.Context(),
+		opCtx,
 		source,
 		UpgradeHooks{Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil }},
 		StoreOptions{FastTestSync: true},
 	)
 	testutil.FailErr(t, "upgrade 1.0.2 WAL store under transient lock", err)
 	defer func() { _ = store.Close() }()
-	testutil.FailErr(t, "release transient reader", <-done)
+	if got := busyHits.Load(); got < 1 {
+		t.Fatalf("OpenWithOptions 1.0.2 checkpoint busy observations = %d, want >= 1 under transient WAL lock", got)
+	}
+	holder.releaseAndJoin(t, "release transient reader")
 
 	var integrity string
 	testutil.FailErr(t, "integrity_check upgraded 1.0.2 store", store.QueryRowContext(t.Context(), `PRAGMA integrity_check`).Scan(&integrity))
@@ -286,9 +357,7 @@ func assertLegacyStoreUsableAndUpgradable(t *testing.T, source string) {
 
 func TestSealRebuiltStoreHonorsContextCancelWhileBusy(t *testing.T) {
 	source := seedDirtyWALLegacyStore(t)
-	release := make(chan struct{})
-	ready, done := holdReadLockUntil(t, source, release)
-	<-ready
+	holder := startReadLockHolder(t, source)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -306,7 +375,7 @@ func TestSealRebuiltStoreHonorsContextCancelWhileBusy(t *testing.T) {
 	})
 
 	err := sealRebuiltStore(opCtx, source)
-	close(release)
+	holder.release()
 	if got := busyHits.Load(); got != 1 {
 		t.Fatalf("sealRebuiltStore busy observations = %d, want 1 before cancellation", got)
 	}
@@ -316,15 +385,13 @@ func TestSealRebuiltStoreHonorsContextCancelWhileBusy(t *testing.T) {
 	if errors.Is(err, ErrStoreIncompatible) {
 		t.Fatalf("cancelled sealRebuiltStore misclassified as store incompatibility: %v", err)
 	}
-	testutil.FailErr(t, "release transient reader", <-done)
+	holder.releaseAndJoin(t, "release transient reader")
 	assertLegacyStoreUsableAndUpgradable(t, source)
 }
 
 func TestCheckpointRebuildSourceHonorsContextCancelWhileBusy(t *testing.T) {
 	source := seedDirtyWALLegacyStore(t)
-	release := make(chan struct{})
-	ready, done := holdWriteLockUntil(t, source, release)
-	<-ready
+	holder := startWriteLockHolder(t, source)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -347,7 +414,7 @@ func TestCheckpointRebuildSourceHonorsContextCancelWhileBusy(t *testing.T) {
 		UpgradeHooks{Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil }},
 		StoreOptions{FastTestSync: true},
 	)
-	close(release)
+	holder.release()
 	if got := busyHits.Load(); got != 1 {
 		t.Fatalf("checkpointRebuildSource busy observations = %d, want 1 before cancellation (err=%v)", got, err)
 	}
@@ -357,7 +424,7 @@ func TestCheckpointRebuildSourceHonorsContextCancelWhileBusy(t *testing.T) {
 	if errors.Is(err, ErrStoreIncompatible) {
 		t.Fatalf("cancelled checkpointRebuildSource misclassified as store incompatibility: %v", err)
 	}
-	testutil.FailErr(t, "release persistent writer", <-done)
+	holder.releaseAndJoin(t, "release persistent writer")
 	assertLegacyStoreUsableAndUpgradable(t, source)
 }
 
@@ -419,14 +486,12 @@ func TestSealRebuiltStorePersistentContentionTimeoutPreservesRecoverableStore(t 
 	})
 
 	source := seedDirtyWALLegacyStore(t)
-	release := make(chan struct{})
-	ready, done := holdReadLockUntil(t, source, release)
-	<-ready
+	holder := startReadLockHolder(t, source)
 
 	// Persistent contention past sealBusyTimeout must fail cleanly with SQLITE_BUSY
 	// without damaging the original store.
 	err := sealRebuiltStore(opCtx, source)
-	close(release)
+	holder.release()
 	if !isSQLiteBusy(err) {
 		t.Fatalf("sealRebuiltStore under persistent contention = %v, want SQLITE_BUSY", err)
 	}
@@ -451,7 +516,7 @@ func TestSealRebuiltStorePersistentContentionTimeoutPreservesRecoverableStore(t 
 	if got := now.Sub(baseNow); got != sealBusyTimeout {
 		t.Fatalf("simulated seal retry budget elapsed = %v, want %v", got, sealBusyTimeout)
 	}
-	testutil.FailErr(t, "release persistent reader", <-done)
+	holder.releaseAndJoin(t, "release persistent reader")
 	assertLegacyStoreUsableAndUpgradable(t, source)
 }
 
@@ -518,12 +583,10 @@ func TestCheckpointRebuildSourcePersistentContentionExhaustsBudgetPreservingStor
 	})
 
 	source := seedDirtyWALLegacyStore(t)
-	release := make(chan struct{})
-	ready, done := holdWriteLockUntil(t, source, release)
-	<-ready
+	holder := startWriteLockHolder(t, source)
 
 	err := checkpointRebuildSource(opCtx, source)
-	close(release)
+	holder.release()
 	if err == nil {
 		t.Fatalf("checkpointRebuildSource under persistent contention succeeded, want error")
 	}
@@ -554,6 +617,6 @@ func TestCheckpointRebuildSourcePersistentContentionExhaustsBudgetPreservingStor
 	if got := now.Sub(baseNow); got != sealBusyTimeout {
 		t.Fatalf("simulated checkpoint retry budget elapsed = %v, want %v", got, sealBusyTimeout)
 	}
-	testutil.FailErr(t, "release persistent writer", <-done)
+	holder.releaseAndJoin(t, "release persistent writer")
 	assertLegacyStoreUsableAndUpgradable(t, source)
 }
