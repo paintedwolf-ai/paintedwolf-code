@@ -1,7 +1,6 @@
 package portablepython
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -220,34 +219,43 @@ func TestF1F2CombinedActiveRoutesHardening(t *testing.T) {
 		ID: hardening.RouteSQLite3,
 		Open: func(ctx context.Context) (*hardeningtest.LiveConnection, error) {
 			dir, _, broker, _, recordsOperand, _ := newHardeningFixture(t)
-			r, err := shell.OpenReader(ctx, shell.Invocation{
-				Args:        []string{recordsOperand},
-				Broker:      broker,
-				Budget:      hardeningTestSource{},
-				OperationID: "hardening-sqlite3-inspect",
-			})
+			open := func() (*shell.Reader, error) {
+				return shell.OpenReader(ctx, shell.Invocation{
+					Args:        []string{recordsOperand},
+					Broker:      broker,
+					Budget:      hardeningTestSource{},
+					OperationID: "hardening-sqlite3",
+				})
+			}
+			r, err := open()
 			if err != nil {
 				_ = dir.Close()
 				return nil, err
 			}
-			op := 0
+			evals := 0
 			return &hardeningtest.LiveConnection{
 				Route:         hardening.RouteSQLite3,
 				RawConn:       r.Conn(),
 				KnownGoodSQL:  "SELECT 19",
 				WantKnownGood: "19\n",
-				Eval: func(evalCtx context.Context, statement string) (string, error) {
-					op++
-					var out bytes.Buffer
-					_, err := shell.Run(evalCtx, shell.Invocation{
-						Args:        []string{"-readonly", recordsOperand, statement},
-						Broker:      broker,
-						Budget:      hardeningTestSource{},
-						OperationID: fmt.Sprintf("hardening-sqlite3-%d", op),
-						Stdout:      &out,
-						Stderr:      io.Discard,
-					})
-					return out.String(), err
+				Eval: func(_ context.Context, statement string) (string, error) {
+					if evals >= 64 && !strings.Contains(statement, "hardening_temp") {
+						if err := r.Close(); err != nil {
+							return "", err
+						}
+						next, err := open()
+						if err != nil {
+							return "", err
+						}
+						r = next
+						evals = 0
+					}
+					evals++
+					c, err := r.Execute(statement, shell.Parameters{})
+					if err != nil {
+						return "", err
+					}
+					return formatReaderCursor(c)
 				},
 				VerifyAdmission:   verifyPythonAdmissionError,
 				VerifyFileRefusal: verifyPythonFileRefusalError,
