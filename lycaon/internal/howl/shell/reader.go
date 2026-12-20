@@ -308,9 +308,39 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 	}
 	c.Columns = cols
 	c.roots = deps.roots(c.owner.s.store.leases["main"].RootID)
-	// Step the first row during Execute and maintain a one-row lookahead so
-	// DML with RETURNING executes even if unread, and fetching the exact final
-	// row immediately finishes the statement without an extra empty Next call.
+	if !c.isDML {
+		c.HasRows = true
+		c.LastRowID = c.owner.s.rowID
+		close(c.ready)
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-c.stop:
+				c.owner.s.store.tracing = nil
+				return nil
+			case <-c.next:
+			}
+			values, ok, err := c.scanNext(ctx, rows, deps, len(cols))
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return c.Guard(func() error { return nil })
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-c.stop:
+				c.owner.s.store.tracing = nil
+				return nil
+			case c.row <- cursorRow{values: values}:
+			}
+		}
+	}
+	// For DML with RETURNING, step the first row during Execute and maintain a
+	// one-row lookahead so writes execute even if unread and fetching the exact
+	// final row finishes the statement without an extra empty Next call.
 	pending, ok, err := c.scanNext(ctx, rows, deps, len(cols))
 	if err != nil {
 		return err

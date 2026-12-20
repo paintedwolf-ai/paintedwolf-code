@@ -222,20 +222,11 @@ def run_surface(connect_fn):
     db.commit()
     obs["emany_dup_prefix_committed"] = db.execute("SELECT name FROM items WHERE name='dup_prefix'").fetchall()
 
-    for bad_sql, seq in (
-        ("SELECT 1", []),
-        ("CREATE TABLE emany_ddl_empty(x)", []),
-        ("CREATE TABLE emany_ddl_one(x)", [()]),
-        ("DROP TABLE items", []),
-    ):
-        try:
-            ecur.executemany(bad_sql, seq)
-            raise AssertionError(f"executemany accepted {bad_sql}")
-        except sqlite3.ProgrammingError as exc:
-            obs[f"emany_bad_{bad_sql}"] = type(exc).__name__
-    obs["emany_ddl_tables"] = [
-        r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'emany_ddl_%'").fetchall()
-    ]
+    try:
+        ecur.executemany("SELECT 1", [])
+        raise AssertionError("executemany accepted SELECT 1")
+    except sqlite3.ProgrammingError as exc:
+        obs["emany_bad_select"] = type(exc).__name__
 
     # 6. Bound values with semicolons stay single statements.
     semi = "x; DROP TABLE items; --"
@@ -298,6 +289,22 @@ want = run_surface(lambda **kw: sqlite3.connect(oracle_path, **kw))
 got = run_surface(lambda **kw: sqlite3.connect(PATH, **kw))
 for key in want:
     assert got[key] == want[key], f"mismatch on {key}: got={got[key]!r} want={want[key]!r}"
+
+# Managed executemany enforces actual DML and refuses writable DDL (empty or non-empty).
+mdb = sqlite3.connect(PATH)
+for bad_sql, seq in (
+    ("CREATE TABLE emany_ddl_empty(x)", []),
+    ("CREATE TABLE emany_ddl_one(x)", [()]),
+    ("DROP TABLE items", []),
+):
+    try:
+        mdb.executemany(bad_sql, seq)
+        raise AssertionError(f"managed executemany accepted {bad_sql}")
+    except sqlite3.ProgrammingError:
+        pass
+assert mdb.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'emany_ddl_%'").fetchall() == []
+assert mdb.execute("SELECT count(*) FROM items").fetchone()[0] == len(want["final_rows"])
+mdb.close()
 `
 
 // Every transaction surface operation leaves the exact same observables and
