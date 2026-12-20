@@ -3,6 +3,7 @@ package sessionadmin
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -109,6 +110,10 @@ func (s *Lifecycle) HandleReviewSessionDatabaseArchive(w http.ResponseWriter, r 
 		OperationID: req.OperationID, Digest: req.Digest, Image: data,
 	})
 	if err != nil {
+		if errors.Is(err, workspace.ErrConflict) {
+			s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id was already used for a different database transfer")
+			return
+		}
 		deny()
 		return
 	}
