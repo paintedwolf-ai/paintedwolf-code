@@ -148,15 +148,22 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 	// complete proposed program before emitting any call.
 	if tr.DatabaseRecovery != nil && (gc.Reach.AcceptsField("command", "command") || gc.Reach.AcceptsField("python", "module")) {
 		if facts, ok := tr.DatabaseRecovery(ctx, gc.Session.SessionID, profile); ok {
+			save := facts.Save && gc.Session.SessionMode != "ask"
+			var roots []string
+			rootsMore := 0
+			if save {
+				roots = append([]string{}, facts.Roots...)
+				rootsMore = facts.RootsMore
+			}
 			gc.ObservationData["database_discovery"] = facts.Discovery
 			gc.ObservationData["database_relation"] = facts.Relation
 			gc.ObservationData["database_namespace"] = facts.Namespace
 			gc.ObservationData["database_visible"] = append([]string{}, facts.Visible...)
 			gc.ObservationData["database_visible_more"] = facts.More
-			gc.ObservationData["database_roots"] = append([]string{}, facts.Roots...)
-			gc.ObservationData["database_roots_more"] = facts.RootsMore
-			gc.ObservationData["database_save"] = facts.Save
-			gc.ObservationData["database_writable"] = facts.Writable
+			gc.ObservationData["database_roots"] = roots
+			gc.ObservationData["database_roots_more"] = rootsMore
+			gc.ObservationData["database_save"] = save
+			gc.ObservationData["database_writable"] = facts.Writable && save
 			gc.ObservationData["database_python"] = facts.Python && gc.Reach.AcceptsField("python", "module")
 		}
 	}
