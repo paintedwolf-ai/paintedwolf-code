@@ -23,6 +23,9 @@ const (
 	MaxVariables         = 999
 	MaxTriggerDepth      = 100
 	MaxWorkerThreads     = 0
+	MaxParserDepth       = 2500
+	MaxSchema            = 10_000_000
+	MaxTriggerSteps      = 65_000
 
 	MaxTicks          = 25_000 // One tick per 1,000 VM instructions.
 	StorageDeadline   = 5 * time.Second
@@ -72,6 +75,9 @@ var limitTable = []LimitRow{
 	{ID: lib.SQLITE_LIMIT_VARIABLE_NUMBER, Name: "SQLITE_LIMIT_VARIABLE_NUMBER", Value: MaxVariables},
 	{ID: lib.SQLITE_LIMIT_TRIGGER_DEPTH, Name: "SQLITE_LIMIT_TRIGGER_DEPTH", Value: MaxTriggerDepth},
 	{ID: lib.SQLITE_LIMIT_WORKER_THREADS, Name: "SQLITE_LIMIT_WORKER_THREADS", Value: MaxWorkerThreads},
+	{ID: lib.SQLITE_LIMIT_PARSER_DEPTH, Name: "SQLITE_LIMIT_PARSER_DEPTH", Value: MaxParserDepth},
+	{ID: lib.SQLITE_LIMIT_SCHEMA, Name: "SQLITE_LIMIT_SCHEMA", Value: MaxSchema},
+	{ID: lib.SQLITE_LIMIT_TRIGGER_STEPS, Name: "SQLITE_LIMIT_TRIGGER_STEPS", Value: MaxTriggerSteps},
 }
 
 var hardeningItems = []Item{

@@ -38,8 +38,8 @@ func TestRegistryValidationAndEmptyFailure(t *testing.T) {
 }
 
 func TestHardeningTableShapeAndSchemaExtraction(t *testing.T) {
-	if len(Limits()) != 12 {
-		t.Fatalf("got %d SQLITE_LIMIT rows, want 12", len(Limits()))
+	if len(Limits()) != 15 {
+		t.Fatalf("got %d SQLITE_LIMIT rows, want 15", len(Limits()))
 	}
 	if len(Items()) == 0 {
 		t.Fatal("hardening items table must be non-empty")
