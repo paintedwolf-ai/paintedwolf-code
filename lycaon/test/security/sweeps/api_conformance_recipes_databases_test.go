@@ -92,10 +92,46 @@ func sessionSeededDatabase(ctx context.Context, s *conformanceSweep, key string)
 
 func sessionSeededInvestigation(ctx context.Context, s *conformanceSweep) (sessionDatabaseSeed, error) {
 	return sessionOnce(s, "database-investigation", func() (sessionDatabaseSeed, error) {
-		seed, err := sessionSeededDatabase(ctx, s, "database-investigation-base")
+		t, err := hostRecipeT(s)
 		if err != nil {
 			return sessionDatabaseSeed{}, err
 		}
+		// Keep the active investigation worker on a project of its own so it
+		// never marks the shared fixture project root busy.
+		dir := s.host.ProjectDir(t, hostRecipeID("conformance-investigation"))
+		body, err := json.Marshal(map[string]any{"roots": []any{map[string]any{"path": dir}}})
+		if err != nil {
+			return sessionDatabaseSeed{}, err
+		}
+		created, err := s.prerequisite(ctx, "createProject", successInputs{body: body, contentType: sessionJSONType})
+		if err != nil {
+			return sessionDatabaseSeed{}, err
+		}
+		var proj wire.Project
+		if raw, err := json.Marshal(created); err != nil || json.Unmarshal(raw, &proj) != nil || len(proj.Roots) == 0 {
+			return sessionDatabaseSeed{}, fmt.Errorf("the investigation project has no root: %v", created)
+		}
+		chat, err := sessionNewChat(ctx, s, proj.ID, string(wire.SessionPostureBuild))
+		if err != nil {
+			return sessionDatabaseSeed{}, err
+		}
+		scoped, frame, entry, budget, err := sessionDatabaseFrame(ctx, s, chat)
+		if err != nil {
+			return sessionDatabaseSeed{}, err
+		}
+		in, err := frame.ReviewOperand(entry, budget, true)
+		if err != nil {
+			return sessionDatabaseSeed{}, err
+		}
+		in.Stdout = io.Discard
+		in.Stderr = io.Discard
+		in.Args = append(in.Args, "BEGIN; CREATE TABLE alpha(i); INSERT INTO alpha VALUES(1); CREATE TABLE beta(i); INSERT INTO beta VALUES(2); COMMIT;")
+		in.OperationID = uuid.NewString()
+		in.AdmitWrite = func(context.Context, shell.Write) error { return nil }
+		if _, err := shell.Run(scoped, in); err != nil {
+			return sessionDatabaseSeed{}, fmt.Errorf("seed investigation workspace database: %w", err)
+		}
+		seed := sessionDatabaseSeed{chat: chat, rootID: entry.RootID()}
 		parent, err := s.host.Store.Sessions.Get(ctx, seed.chat)
 		if err != nil {
 			return sessionDatabaseSeed{}, err
@@ -104,7 +140,7 @@ func sessionSeededInvestigation(ctx context.Context, s *conformanceSweep) (sessi
 		if err != nil {
 			return sessionDatabaseSeed{}, fmt.Errorf("create investigation child session: %w", err)
 		}
-		id, err := s.host.Workers.Queue.EnqueueWithProjectID(ctx, s.fixture.project.ID, wire.WorkerTask{
+		id, err := s.host.Workers.Queue.EnqueueWithProjectID(ctx, proj.ID, wire.WorkerTask{
 			ParentSessionID: seed.chat,
 			AgentType:       "implementer",
 			Brief:           "conformance investigation",
@@ -115,7 +151,7 @@ func sessionSeededInvestigation(ctx context.Context, s *conformanceSweep) (sessi
 			return sessionDatabaseSeed{}, fmt.Errorf("enqueue investigation worker: %w", err)
 		}
 		claimed, err := s.host.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{
-			ProjectID:       s.fixture.project.ID,
+			ProjectID:       proj.ID,
 			ClaimedBy:       "conformance-runner",
 			ExecutionTarget: wire.ExecutionTargetLocal,
 		})
