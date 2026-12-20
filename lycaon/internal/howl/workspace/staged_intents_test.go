@@ -51,10 +51,11 @@ func newIntentTestSource(t *testing.T, rootID string) *intentTestSource {
 		calls:   map[string]intentCall{},
 		onDisk:  true,
 	}
-	s.setFile(t, "main.go", "package app\nfunc Alpha() {}\nfunc Beta() {}\nfunc Run() { Alpha() }\n")
+	s.setFile(t, "main.go", "package app\nfunc Alpha() {}\nfunc Run() { Alpha() }\n")
+	s.setFile(t, "beta.go", "package app\nfunc Beta() {}\n")
 	s.defs["def-alpha"] = intentDef{id: "def-alpha", name: "Alpha", qual: "app.Alpha", kind: "func", path: "main.go", start: 17, end: 22}
-	s.defs["def-beta"] = intentDef{id: "def-beta", name: "Beta", qual: "app.Beta", kind: "func", path: "main.go", start: 33, end: 37}
-	s.calls["site-1"] = intentCall{siteID: "site-1", caller: "Run", callee: "Alpha", calleeID: "def-alpha", path: "main.go", start: 56, end: 61}
+	s.defs["def-beta"] = intentDef{id: "def-beta", name: "Beta", qual: "app.Beta", kind: "func", path: "beta.go", start: 17, end: 21}
+	s.calls["site-1"] = intentCall{siteID: "site-1", caller: "Run", callee: "Alpha", calleeID: "def-alpha", path: "main.go", start: 41, end: 46}
 	return s
 }
 
@@ -229,6 +230,9 @@ func newStagedIntentHarness(t *testing.T, publishHook func(Publish) Publish) *st
 	})
 	testutil.FailErr(t, "broker", err)
 	h := &stagedIntentHarness{dir: dir, frame: frame, entry: entry, broker: broker, operand: filepath.Join(mount, entry.Name), src: src}
+	lease, err := broker.Open(t.Context(), h.operand, false)
+	testutil.FailErr(t, "materialize workspace", err)
+	testutil.FailErr(t, "close initial lease", lease.Close())
 	propose := func(ctx context.Context, in relation.Intent) (relation.Preview, []string, error) {
 		p, err := src.Preview(ctx, in)
 		if err != nil || p.Reason != "" {
