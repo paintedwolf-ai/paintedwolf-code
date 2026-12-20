@@ -246,6 +246,11 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 	if c == nil || conn.cursorID != q.Cursor {
 		return out, nil, errWorkspace
 	}
+	return s.handleCursor(conn, c, q)
+}
+
+func (s *workspaceSession) handleCursor(conn *workspaceConnection, c *shell.Cursor, q workspaceRequestFrame) (workspaceReply, *shell.Cursor, error) {
+	var out workspaceReply
 	switch q.Action {
 	case "close_cursor":
 		conn.cursor = nil

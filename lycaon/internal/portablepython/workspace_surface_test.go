@@ -75,14 +75,7 @@ db.commit()
 	}
 }
 
-// Every transaction surface operation leaves the exact same observables and
-// persisted state on a managed connection as on the shipped CPython oracle.
-func TestGuestSurfaceTransactionOracleParity(t *testing.T) {
-	seed := "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT UNIQUE, qty INTEGER)"
-	s := newStagedDatabase(t, true, seed)
-	before := imageDigest(t, s.committed)
-
-	resp := s.run(t, `
+const guestSurfaceOracleProgram = `
 import tempfile
 
 def run_surface(connect_fn):
@@ -243,7 +236,16 @@ got = run_surface(lambda **kw: sqlite3.connect(PATH, **kw))
 for key in want:
     assert got[key] == want[key], f"mismatch on {key}: got={got[key]!r} want={want[key]!r}"
 print("oracle_parity_ok")
-`)
+`
+
+// Every transaction surface operation leaves the exact same observables and
+// persisted state on a managed connection as on the shipped CPython oracle.
+func TestGuestSurfaceTransactionOracleParity(t *testing.T) {
+	seed := "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT UNIQUE, qty INTEGER)"
+	s := newStagedDatabase(t, true, seed)
+	before := imageDigest(t, s.committed)
+
+	resp := s.run(t, guestSurfaceOracleProgram)
 	if resp.ExitCode != 0 || resp.Stdout != "oracle_parity_ok\n" {
 		t.Fatalf("oracle parity failed: exit=%d out=%q err=%q stop=%+v", resp.ExitCode, resp.Stdout, resp.Stderr, resp.Stop)
 	}

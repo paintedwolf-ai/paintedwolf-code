@@ -104,7 +104,9 @@ func openPythonHardeningConnection(ctx context.Context) (*hardening.LiveConnecti
 		Writable:  map[string]bool{entry.Name: true},
 		Broker:    broker,
 		Budget:    pythonHardeningSource{},
-		Validate:  func(vctx context.Context) error { return frame.Guard(vctx, []string{entry.Key}, func() error { return nil }) },
+		Validate: func(vctx context.Context) error {
+			return frame.Guard(vctx, []string{entry.Key}, func() error { return nil })
+		},
 	}, pythonruntime.NewStopLatch(nil), pythonHardeningSource{})
 	if sess == nil {
 		return nil, errors.New("python hardening workspace session unavailable")
