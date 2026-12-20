@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strings"
 )
 
 // Ledger uses a dedicated private SQLite handle owned and cleared by the
