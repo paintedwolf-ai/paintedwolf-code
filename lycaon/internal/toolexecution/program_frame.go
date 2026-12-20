@@ -3,6 +3,8 @@ package toolexecution
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -20,12 +22,13 @@ import (
 type ProgramFrame struct{ lifetime *programFrameLifetime }
 
 type programFrameFacts struct {
-	parent     toolcontract.OperationInvocation
-	identity   tools.InvocationIdentity
-	roots      map[string]programRoot
-	workerRoot string
-	scratch    string
-	surfaceID  string
+	parent      toolcontract.OperationInvocation
+	identity    tools.InvocationIdentity
+	roots       map[string]programRoot
+	workerRoot  string
+	scratch     string
+	databaseDir string
+	surfaceID   string
 }
 
 type programRoot struct {
@@ -55,6 +58,9 @@ func FreezeProgramFrame(ctx context.Context, parent toolcontract.OperationInvoca
 	lifetime.facts = programFrameFacts{parent: parent, identity: tc.Identity, roots: map[string]programRoot{}, workerRoot: tc.Source.WorkerBranchRoot, surfaceID: tc.Turn.TurnSurfaceID}
 	if parent.Scope.RootID == "" && len(tc.Source.Roots) == 0 && tc.Files.ResolveProtectedAttachment != nil && tc.Source.WorkerBranchRoot == "" {
 		lifetime.facts.scratch = tc.Host.SessionScratchDir
+	} else if parent.Scope.RootID == "" && len(tc.Source.Roots) == 0 && tc.Host.Databases != nil && tc.Source.WorkerBranchRoot == "" &&
+		strings.HasSuffix(parent.Scope.Directory, string(filepath.Separator)+"@"+tc.Host.Databases.Namespace()) {
+		lifetime.facts.databaseDir = parent.Scope.Directory
 	}
 	frame := ProgramFrame{lifetime: lifetime}
 	for _, root := range tc.Source.Roots {
@@ -98,6 +104,12 @@ func (f ProgramFrame) validateScope(scope toolcontract.OperationScope, tc tools.
 			return nil
 		}
 		return fmt.Errorf("program scratch directory changed")
+	}
+	if dbDir := f.lifetime.facts.databaseDir; dbDir != "" {
+		if scope.RootID == "" && scope.BranchID == "" && tc.Host.Databases != nil && scope.Directory == dbDir {
+			return nil
+		}
+		return fmt.Errorf("program database directory changed")
 	}
 	pinned, ok := f.lifetime.facts.roots[scope.RootID]
 	if !ok {
