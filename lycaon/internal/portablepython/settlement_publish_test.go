@@ -85,7 +85,7 @@ with open("/workspace/out.txt", "w") as f:
 			if gotGen := queryInt64(t, s.committed, "SELECT generation FROM howl_owner WHERE id=1"); gotGen != beforeGen {
 				t.Fatalf("generation bumped despite crash at %s: got %d want %d", step, gotGen, beforeGen)
 			}
-			if _, errno := memStore.StatDocument(t.Context(), pythonruntime.CanonicalTarget{RootID: "default", RelPath: "out.txt"}); errno != pythonruntime.ErrnoENOENT {
+			if _, errno := memStore.StatDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "out.txt"}); errno != pythonruntime.ErrnoENOENT {
 				t.Fatalf("file published despite crash at %s: errno=%v", step, errno)
 			}
 			dec, ok, err := receipts.Load("fault-" + step)
@@ -153,7 +153,7 @@ with open("/workspace/out.txt", "w") as f:
 			t.Fatalf("expected 1 outbox row in main.howl_outbox, got %d", gotOutbox)
 		}
 		// File not published yet.
-		if _, errno := memStore.StatDocument(t.Context(), pythonruntime.CanonicalTarget{RootID: "default", RelPath: "out.txt"}); errno != pythonruntime.ErrnoENOENT {
+		if _, errno := memStore.StatDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "out.txt"}); errno != pythonruntime.ErrnoENOENT {
 			t.Fatalf("expected file absent before recovery, errno=%v", errno)
 		}
 
@@ -165,7 +165,7 @@ with open("/workspace/out.txt", "w") as f:
 		if updated.Decision != portablepython.DatabasePublished || updated.OverlayPending {
 			t.Fatalf("expected published after recovery, got %+v", updated)
 		}
-		snap, errno := memStore.ReadDocument(t.Context(), pythonruntime.CanonicalTarget{RootID: "default", RelPath: "out.txt"})
+		snap, errno := memStore.ReadDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "out.txt"})
 		if errno != 0 || string(snap.Bytes) != "from-outbox" {
 			t.Fatalf("expected out.txt='from-outbox', got errno=%v bytes=%q", errno, string(snap.Bytes))
 		}
@@ -185,7 +185,7 @@ func TestOverlayConflictAfterDBCommitProducesPartialSettlementWithRestore(t *tes
 	receipts, err := portablepython.NewSettlementReceiptStore(t.TempDir())
 	testutil.FailErr(t, "receipt store", err)
 	memStore := pythondocuments.NewMemoryDocumentStore()
-	target := pythonruntime.CanonicalTarget{RootID: "default", RelPath: "doc.txt"}
+	target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "doc.txt"}
 	_, err = memStore.PublishWrite(t.Context(), pythondocuments.PublishWriteRequest{
 		Target: target, BaseRevision: pythondocuments.DocumentRevision{RootID: "default", Absent: true}, Bytes: []byte("v1"), Mode: 0o600, Create: true,
 	})
@@ -315,7 +315,7 @@ with open("/workspace/only.txt", "w") as f:
 	if !retryResp.CleanCompletion || retryResp.Databases == nil || retryResp.Databases.Outcome != portablepython.DatabasePublished {
 		t.Fatalf("expected published on retry, got clean=%t db=%+v", retryResp.CleanCompletion, retryResp.Databases)
 	}
-	snap, errno := memStore.ReadDocument(t.Context(), pythonruntime.CanonicalTarget{RootID: "default", RelPath: "only.txt"})
+	snap, errno := memStore.ReadDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "only.txt"})
 	if errno != 0 || string(snap.Bytes) != "once" {
 		t.Fatalf("file-only retry re-executed or lost bytes: errno=%v bytes=%q", errno, string(snap.Bytes))
 	}
@@ -339,7 +339,7 @@ with open("/workspace/only.txt", "w") as f:
 	if !retry2.CleanCompletion {
 		t.Fatalf("expected clean completion from cached receipt")
 	}
-	snap, errno = memStore.ReadDocument(t.Context(), pythonruntime.CanonicalTarget{RootID: "default", RelPath: "only.txt"})
+	snap, errno = memStore.ReadDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "only.txt"})
 	if errno != 0 || string(snap.Bytes) != "once" {
 		t.Fatalf("second retry mutated file: errno=%v bytes=%q", errno, string(snap.Bytes))
 	}
@@ -450,7 +450,7 @@ with open("/workspace/m.txt", "w") as f:
 		t.Fatalf("expected root 1 refused, got %+v", resp.Databases.RootOutcomes[1])
 	}
 	// File overlay was NOT published.
-	if _, errno := memStore.StatDocument(t.Context(), pythonruntime.CanonicalTarget{RootID: "default", RelPath: "m.txt"}); errno != pythonruntime.ErrnoENOENT {
+	if _, errno := memStore.StatDocument(t.Context(), pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "m.txt"}); errno != pythonruntime.ErrnoENOENT {
 		t.Fatalf("file published despite second root failure: errno=%v", errno)
 	}
 	// Clean staged dir.

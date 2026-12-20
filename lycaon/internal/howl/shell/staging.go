@@ -117,6 +117,7 @@ func (s *workspaceStore) settleStaged(ctx context.Context, rolledBack bool) erro
 		return err
 	}
 	out.SequenceChanged = !maps.Equal(s.stagedSeq, afterSeq)
+	out.Written = s.stagedWritten
 	if len(s.stagedDropped) > 0 {
 		out.DroppedTables = slices.Sorted(maps.Keys(s.stagedDropped))
 	}
@@ -216,6 +217,7 @@ func (s *session) finishStaged(ctx context.Context, sql string) error {
 		}
 		_, err := s.store.c.ExecContext(context.WithoutCancel(ctx), sql)
 		if err == nil {
+			s.store.stagedWritten = true
 			for name := range s.store.tx.dropped {
 				if s.store.stagedDropped == nil {
 					s.store.stagedDropped = map[string]bool{}

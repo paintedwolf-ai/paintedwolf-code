@@ -116,6 +116,9 @@ func PublishStaged(ctx context.Context, req PublishStagedRequest) (Result, Stage
 		if err := in.checkShapes(ctx); err != nil {
 			return err
 		}
+		if len(summary.Created) == 0 && len(summary.Changed) == 0 && len(summary.Dropped) == 0 {
+			return nil
+		}
 		if req.Preflight != nil {
 			if err := req.Preflight(ctx, summary); err != nil {
 				return err

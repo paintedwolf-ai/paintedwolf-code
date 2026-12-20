@@ -50,6 +50,7 @@ type Stage struct {
 	last       [32]byte
 	delta      []byte
 	seqChanged bool
+	written    bool
 	dropped    map[string]bool
 	failed     bool
 	closed     bool
@@ -303,6 +304,9 @@ func (st *Stage) record(c shell.StagedClose) error {
 	if c.SequenceChanged {
 		st.seqChanged = true
 	}
+	if c.Written {
+		st.written = true
+	}
 	for _, name := range c.DroppedTables {
 		if st.dropped == nil {
 			st.dropped = map[string]bool{}
@@ -333,6 +337,7 @@ func (st *Stage) Changes() (shell.StagedChanges, error) {
 		SchemaChanged:   st.opened && st.last != st.schema,
 		SequenceChanged: st.seqChanged,
 		DroppedTables:   dropped,
+		Written:         st.written,
 		Generation:      st.base,
 	}, nil
 }

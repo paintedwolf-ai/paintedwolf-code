@@ -32,9 +32,9 @@ func (r *publishRegistry) WithInventory(_ context.Context, fn func(workspace.Inv
 
 type noopSource struct{}
 
-func (*noopSource) Close() error                                         { return nil }
-func (*noopSource) Load(context.Context, []string, relation.Scope) (*relation.Data, error) {
-	return &relation.Data{ID: "snap-1"}, nil
+func (*noopSource) Close() error { return nil }
+func (*noopSource) Load(context.Context, []string) (relation.Snapshot, error) {
+	return relation.Snapshot{ID: "snap-1"}, nil
 }
 func (*noopSource) Reserve(context.Context, string, int64) (func(), error) { return func() {}, nil }
 
@@ -108,7 +108,7 @@ func (h *publishHarness) stageAndRun(t *testing.T, stmts ...string) shell.Stagin
 		case "ROLLBACK":
 			testutil.FailErr(t, "rollback", r.Rollback())
 		default:
-			c, err := r.Execute(stmt, nil)
+			c, err := r.Execute(stmt, shell.Parameters{})
 			testutil.FailErr(t, "execute "+stmt, err)
 			testutil.FailErr(t, "close cursor", c.Close())
 		}

@@ -83,6 +83,7 @@ type StagedClose struct {
 	Opened, Closed  [32]byte
 	DroppedTables   []string
 	SequenceChanged bool
+	Written         bool
 }
 
 // StagedChanges is everything an invocation staged. Generation is the base
@@ -93,12 +94,13 @@ type StagedChanges struct {
 	SchemaChanged   bool
 	SequenceChanged bool
 	DroppedTables   []string
+	Written         bool
 	Generation      int64
 }
 
 // Empty reports whether nothing would change on publication.
 func (c StagedChanges) Empty() bool {
-	return len(c.Changeset) == 0 && !c.SchemaChanged && !c.SequenceChanged && len(c.DroppedTables) == 0
+	return len(c.Changeset) == 0 && !c.SchemaChanged && !c.SequenceChanged && len(c.DroppedTables) == 0 && !c.Written
 }
 
 // ErrReadOnlyRoot is the refusal to stage a root the view may only read.

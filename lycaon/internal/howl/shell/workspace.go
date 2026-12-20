@@ -36,6 +36,7 @@ type workspaceStore struct {
 	stagedSchema  [32]byte
 	stagedSeq     map[string]int64
 	stagedDropped map[string]bool
+	stagedWritten bool
 }
 
 // session adds the ephemeral execution and presentation state for one invocation.
