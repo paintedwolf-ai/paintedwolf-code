@@ -122,7 +122,7 @@ GIT_REL="$(read_platform git)"
 LFS_REL="$(read_platform lfs)"
 EXEC_PATH_REL="$(read_platform exec_path)"
 
-if [[ -z "${GIT_VERSION}" || -z "${LFS_VERSION}" || -z "${URL_TMPL}" || -z "${BUILD}" || -z "${REPORTED_VERSION}" || -z "${EXPECTED_SHA}" || -z "${GIT_REL}" || -z "${LFS_REL}" || -z "${EXEC_PATH_REL}" ]]; then
+if [[ -z "${GIT_VERSION}" || -z "${LFS_VERSION}" || -z "${URL_TMPL}" || -z "${BUILD}" || -z "${REPORTED_VERSION}" || -z "${EXPECTED_SHA}" || -z "${GIT_REL}" || -z "${LFS_REL}" ]] || { (( VERIFY_ONLY )) && [[ -z "${EXEC_PATH_REL}" ]]; }; then
   echo "error: incomplete ${PLATFORM_KEY} pin in ${PIN}" >&2
   echo "  git_version=${GIT_VERSION:-<empty>} lfs_version=${LFS_VERSION:-<empty>} build=${BUILD:-<empty>} reported_version=${REPORTED_VERSION:-<empty>} sha256=${EXPECTED_SHA:-<empty>} git=${GIT_REL:-<empty>} lfs=${LFS_REL:-<empty>} exec_path=${EXEC_PATH_REL:-<empty>}" >&2
   exit 1
@@ -359,7 +359,7 @@ verify_gitengine_tree() {
     echo "error: staged tree missing executable ${LFS_REL}" >&2
     return 1
   fi
-  if [[ ! -d "${root}/${EXEC_PATH_REL}" ]]; then
+  if [[ -n "${EXEC_PATH_REL}" && ! -d "${root}/${EXEC_PATH_REL}" ]]; then
     echo "error: staged tree missing exec_path directory ${EXEC_PATH_REL}" >&2
     return 1
   fi
