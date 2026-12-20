@@ -89,16 +89,33 @@ func TestProjectRootReplacementFlushesPendingResyncOnce(t *testing.T) {
 	watchRegMu.Lock()
 	previous := watchers[watchKey{projectID, ""}]
 	watchRegMu.Unlock()
-	// The window stays open until the replacement closes it.
+	// Hold the pending batch open without arming a real timer so only the
+	// replacement drain can flush it.
+	var scheduled atomic.Int32
 	previous.changes.mu.Lock()
-	previous.changes.quiet, previous.changes.maxDelay = time.Hour, time.Hour
+	previous.changes.afterFunc = func(_ time.Duration, _ func()) *time.Timer {
+		scheduled.Add(1)
+		return nil
+	}
 	previous.changes.mu.Unlock()
 	previous.changes.queueResync(t.Context())
+	if got := scheduled.Load(); got != 1 {
+		t.Fatalf("pending window scheduled %d timers before replacement, want 1", got)
+	}
+	if !previous.changes.busy() {
+		t.Fatal("pending window was not active before replacement")
+	}
 	if got := len(sink.batches()); got != 0 {
 		t.Fatalf("pending window published %d batches before replacement", got)
 	}
+	if got := reconciled.Load(); got != 0 {
+		t.Fatalf("pending window reconciled %d times before replacement", got)
+	}
 	if !EnsureProjectWatch(t.Context(), nil, projectID, "", replaced, observer) {
 		t.Fatal("root replacement was not a new binding")
+	}
+	if previous.changes.busy() {
+		t.Fatal("previous binding remained active after root replacement")
 	}
 	batches := sink.batches()
 	if len(batches) != 1 {

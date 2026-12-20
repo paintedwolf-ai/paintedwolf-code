@@ -10,7 +10,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
@@ -130,20 +129,12 @@ var stopCall = projectWatchCall{op: "stop"}
 
 // awaitSourceEvents waits until the sink holds exactly want events for
 // projectID; other projects' watchers share the process-wide sink and are
-// ignored. An extra event fails at once, and a missing one fails at the
-// shared wait deadline, each reporting the events seen.
+// ignored. An extra event fails at once, reporting the events seen.
 func awaitSourceEvents(t *testing.T, step string, sink *recordingSourceSink, projectID string, want int) []wire.SourceChangesEvent {
 	t.Helper()
-	ctx := t.Context()
-	if deadline, ok := testutil.WaitDeadline(t); ok {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithDeadline(ctx, deadline)
-		defer cancel()
-	}
-	ticker := time.NewTicker(5 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		var events []wire.SourceChangesEvent
+	var events []wire.SourceChangesEvent
+	testutil.WaitFor(t, step, func() bool {
+		events = events[:0]
 		for _, event := range sink.snapshot() {
 			if event.ProjectID == projectID {
 				events = append(events, event)
@@ -152,15 +143,9 @@ func awaitSourceEvents(t *testing.T, step string, sink *recordingSourceSink, pro
 		if len(events) > want {
 			t.Fatalf("%s: got %d events for project %s, want %d: %+v", step, len(events), projectID, want, events)
 		}
-		if len(events) == want {
-			return events
-		}
-		select {
-		case <-ticker.C:
-		case <-ctx.Done():
-			t.Fatalf("%s: got %d events for project %s before the test deadline, want %d: %+v", step, len(events), projectID, want, events)
-		}
-	}
+		return len(events) == want
+	})
+	return events
 }
 
 // linkedRoot returns a directory reached through a symlink, so the root path the
