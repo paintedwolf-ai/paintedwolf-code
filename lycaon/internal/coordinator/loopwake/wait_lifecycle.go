@@ -280,8 +280,8 @@ func (l *Waits) runtimeWaitSubscription(sessionID string) (waitSubscription, boo
 		return waitSubscription{}, false
 	}
 	for _, trigger := range state.waitTriggers {
-		// Readiness parameters are retained only in the durable lease.
-		if trigger == WaitTriggerHTTPReady || trigger == WaitTriggerPortReady {
+		// Readiness and output_idle parameters are retained only in the durable lease.
+		if trigger == WaitTriggerHTTPReady || trigger == WaitTriggerPortReady || trigger == WaitTriggerOutputIdle {
 			return waitSubscription{}, false
 		}
 	}
