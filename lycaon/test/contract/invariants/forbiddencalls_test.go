@@ -494,3 +494,83 @@ func TestPreOpenDescriptorAdmissionOrdering(t *testing.T) {
 		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 0)
 	}
 }
+
+func TestProducerConsumersConstantPurpose(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "producer-consumers-name-registered-producers")
+	baseModelcall := "package modelcall\n\n" +
+		"type SessionProducerKind string\n\n" +
+		"const (\n" +
+		"\tProducerMain    SessionProducerKind = \"main\"\n" +
+		"\tProducerRefresh SessionProducerKind = \"refresh\"\n" +
+		")\n\n" +
+		"const DispatchPurposeRefresh = \"refresh\"\n\n" +
+		"type SessionProducerSpec struct {\n\tKind SessionProducerKind\n\tPurpose string\n}\n\n" +
+		"type RequestDebug struct {\n\tProducerKind SessionProducerKind\n\tPurpose string\n}\n\n"
+	baseFiles := map[string]string{
+		"lycaon/internal/llm/summarizer.go": "package llm\n\nimport \"github.com/lycaon/lycaon/internal/llm/modelcall\"\n\n" +
+			"type RegistrySummarizer struct {\n\tProducerKind modelcall.SessionProducerKind\n\tPurpose string\n}\n",
+		"lycaon/internal/llm/modelcall/producer_kind.go": baseModelcall +
+			"var registeredSessionProducers = []SessionProducerSpec{\n" +
+			"\t{Kind: ProducerMain, Purpose: \"\"},\n" +
+			"\t{Kind: ProducerRefresh, Purpose: DispatchPurposeRefresh},\n" +
+			"}\n",
+		"lycaon/internal/caller/use.go": "package caller\n\nimport (\n\t\"github.com/lycaon/lycaon/internal/llm\"\n\t\"github.com/lycaon/lycaon/internal/llm/modelcall\"\n)\n\n" +
+			"var (\n" +
+			"\t_ = modelcall.RequestDebug{ProducerKind: modelcall.ProducerMain, Purpose: \"\"}\n" +
+			"\t_ = modelcall.RequestDebug{ProducerKind: modelcall.ProducerRefresh, Purpose: modelcall.DispatchPurposeRefresh}\n" +
+			"\t_ = llm.RegistrySummarizer{Purpose: modelcall.DispatchPurposeRefresh}\n" +
+			")\n",
+	}
+
+	for name, tc := range map[string]struct {
+		override  map[string]string
+		want      invariantstest.Outcome
+		wantCount int
+	}{
+		"constant and empty purposes pass": {
+			want: invariantstest.Passes,
+		},
+		"missing registry purpose rejected": {
+			override: map[string]string{
+				"lycaon/internal/llm/modelcall/producer_kind.go": baseModelcall +
+					"var registeredSessionProducers = []SessionProducerSpec{\n" +
+					"\t{Kind: ProducerMain},\n" +
+					"\t{Kind: ProducerRefresh, Purpose: DispatchPurposeRefresh},\n" +
+					"}\n",
+			},
+			want:      invariantstest.Violates,
+			wantCount: 2, // missing purpose in registry + unregistered ProducerMain at consumer
+		},
+		"nonconstant registry purpose rejected": {
+			override: map[string]string{
+				"lycaon/internal/llm/modelcall/producer_kind.go": baseModelcall +
+					"var dynamicPurpose = \"refresh\"\n" +
+					"var registeredSessionProducers = []SessionProducerSpec{\n" +
+					"\t{Kind: ProducerMain, Purpose: \"\"},\n" +
+					"\t{Kind: ProducerRefresh, Purpose: dynamicPurpose},\n" +
+					"}\n",
+			},
+			want:      invariantstest.Violates,
+			wantCount: 3, // nonconstant registry purpose + unregistered ProducerRefresh + unregistered summarizer purpose
+		},
+		"mismatched constant purpose at consumer rejected": {
+			override: map[string]string{
+				"lycaon/internal/caller/use.go": "package caller\n\nimport \"github.com/lycaon/lycaon/internal/llm/modelcall\"\n\n" +
+					"const wrongPurpose = \"other\"\n" +
+					"var _ = modelcall.RequestDebug{ProducerKind: modelcall.ProducerRefresh, Purpose: wrongPurpose}\n",
+			},
+			want:      invariantstest.Violates,
+			wantCount: 1,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files := baseFiles
+			if tc.override != nil {
+				files = invariantstest.With(baseFiles, tc.override)
+			}
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, tc.wantCount)
+		})
+	}
+}
