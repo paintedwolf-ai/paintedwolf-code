@@ -2,7 +2,9 @@ package forbiddencalls
 
 import (
 	"go/ast"
+	"go/constant"
 	"go/token"
+	"go/types"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -28,41 +30,43 @@ var producerConsumers = []invariants.Invariant{{
 		constants := producerKindConstants(r)
 		registered, purposes := registeredProducers(r, constants)
 		consumers := 0
-		for _, f := range r.GoFiles(invariants.Production, ".") {
-			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				lit, ok := n.(*ast.CompositeLit)
-				if !ok {
-					return true
-				}
-				summarizer := namesType(f, lit.Type, llmDir, "RegistrySummarizer")
-				if !summarizer && !namesType(f, lit.Type, modelcallDir, "RequestDebug") {
-					return true
-				}
-				purpose, hasPurpose, kindExpr := producerFields(lit, "ProducerKind")
-				if kindExpr == nil {
-					if summarizer && hasPurpose {
-						consumers++
-						if !purposes[purpose] {
-							r.ReportAt(lit.Pos(), "summarizer purpose %q is not a registered producer purpose", purpose)
+		for _, pkg := range r.TypedPackages(invariants.Source...) {
+			for _, f := range pkg.Files {
+				ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+					lit, ok := n.(*ast.CompositeLit)
+					if !ok {
+						return true
+					}
+					summarizer := namesType(f, lit.Type, llmDir, "RegistrySummarizer")
+					if !summarizer && !namesType(f, lit.Type, modelcallDir, "RequestDebug") {
+						return true
+					}
+					purpose, hasPurpose, kindExpr := producerFields(pkg.Info, lit, "ProducerKind")
+					if kindExpr == nil {
+						if summarizer && hasPurpose {
+							consumers++
+							if !purposes[purpose] {
+								r.ReportAt(lit.Pos(), "summarizer purpose %q is not a registered producer purpose", purpose)
+							}
 						}
+						return true
+					}
+					name, constant := kindConstant(f, kindExpr, constants)
+					if !constant {
+						return true
+					}
+					consumers++
+					want, ok := registered[name]
+					if !ok {
+						r.ReportAt(lit.Pos(), "producer %s is not registered", name)
+						return true
+					}
+					if hasPurpose && purpose != want {
+						r.ReportAt(lit.Pos(), "purpose %q beside producer %s, whose registered purpose is %q", purpose, name, want)
 					}
 					return true
-				}
-				name, constant := kindConstant(f, kindExpr, constants)
-				if !constant {
-					return true
-				}
-				consumers++
-				want, ok := registered[name]
-				if !ok {
-					r.ReportAt(lit.Pos(), "producer %s is not registered", name)
-					return true
-				}
-				if hasPurpose && purpose != want {
-					r.ReportAt(lit.Pos(), "purpose %q beside producer %s, whose registered purpose is %q", purpose, name, want)
-				}
-				return true
-			})
+				})
+			}
 		}
 		r.Expect(consumers, "producer consumers in production code")
 	},
@@ -103,13 +107,14 @@ func producerKindConstants(r *invariants.Run) map[string]string {
 // constant's purpose, and the set of registered purposes.
 func registeredProducers(r *invariants.Run, constants map[string]string) (map[string]string, map[string]bool) {
 	decl := r.Declaration(modelcallDir, "registeredSessionProducers")
+	info := r.TypedPackage(modelcallDir).Info
 	kinds, purposes := map[string]string{}, map[string]bool{}
 	ast.Inspect(decl.Node, func(n ast.Node) bool {
 		lit, ok := n.(*ast.CompositeLit)
 		if !ok {
 			return true
 		}
-		purpose, hasPurpose, kindExpr := producerFields(lit, "Kind")
+		purpose, hasPurpose, kindExpr := producerFields(info, lit, "Kind")
 		id, ok := kindExpr.(*ast.Ident)
 		if !ok {
 			return true
@@ -155,7 +160,7 @@ func kindConstant(f *invariants.GoFile, expr ast.Expr, constants map[string]stri
 
 // producerFields returns a literal's constant Purpose and the value of its
 // kindField.
-func producerFields(lit *ast.CompositeLit, kindField string) (purpose string, hasPurpose bool, kind ast.Expr) {
+func producerFields(info *types.Info, lit *ast.CompositeLit, kindField string) (purpose string, hasPurpose bool, kind ast.Expr) {
 	for _, elt := range lit.Elts {
 		kv, ok := elt.(*ast.KeyValueExpr)
 		if !ok {
@@ -167,10 +172,21 @@ func producerFields(lit *ast.CompositeLit, kindField string) (purpose string, ha
 		}
 		switch key.Name {
 		case "Purpose":
-			purpose, hasPurpose = invariants.StringLit(kv.Value)
+			purpose, hasPurpose = constantString(info, kv.Value)
 		case kindField:
 			kind = kv.Value
 		}
 	}
 	return purpose, hasPurpose, kind
+}
+
+// constantString evaluates expr as a Go string constant using type information.
+func constantString(info *types.Info, expr ast.Expr) (string, bool) {
+	if info == nil {
+		return "", false
+	}
+	if tv, ok := info.Types[expr]; ok && tv.Value != nil && tv.Value.Kind() == constant.String {
+		return constant.StringVal(tv.Value), true
+	}
+	return "", false
 }
