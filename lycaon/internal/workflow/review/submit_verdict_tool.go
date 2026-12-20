@@ -391,8 +391,8 @@ func scanGroupRejectDetails(check ScanGroupCheck) map[string]any {
 // describeVerdictCall renders the call a review phase accepts from its
 // verdict outline; the offered submit_verdict schema carries the types.
 func describeVerdictCall(outline string) string {
-	return hostsyntax.NewCallShape("submit_verdict(verdict=" + outline +
-		`, cited_evidence=[{"handle":"<observed-handle>"}], cited_urls=["<observed-url>"])`).String()
+	return hostsyntax.Value(hostsyntax.NewCallShape("submit_verdict(verdict=" + outline +
+		`, cited_evidence=[{"handle":"<observed-handle>"}], cited_urls=["<observed-url>"])`)).String()
 }
 
 // verdictOutline renders the call a review phase accepts: the phase schema
