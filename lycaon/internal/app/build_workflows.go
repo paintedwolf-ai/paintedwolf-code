@@ -111,7 +111,7 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 	b.sessions.Manager.SetReportDocumentChecker(b.workflows.Manager.Reports)
 	b.sessions.Manager.Coordinator.Scans.Evidence = b.workflows.Manager.Coverage
 
-	b.events.BindWorkers(b.workerRuntime.Queue)
+	b.events.BindWorkers(b.workerRuntime.Tasks)
 	b.workerRuntime.Queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: b.workflows.Manager.Policy, Tasks: b.workflows.Manager.Fanout})
 	b.workflows.Store.Transactions.SetWorkerRunnableNotifier(b.workerRuntime.Queue)
 
@@ -123,7 +123,7 @@ func (b *serveBuilder) wireWorkflowScanServices() error {
 }
 
 func (b *serveBuilder) seedHostPowerWork() error {
-	openWorkers, err := b.workerRuntime.Queue.List(b.startup.ctx, "", api.WorkerStatusPending, api.WorkerStatusRunning)
+	openWorkers, err := b.workerRuntime.Tasks.List(b.startup.ctx, "", api.WorkerStatusPending, api.WorkerStatusRunning)
 	if err != nil {
 		return fmt.Errorf("seed host power from workers: %w", err)
 	}
@@ -155,7 +155,7 @@ func (b *serveBuilder) wireWorkflowConditions() error {
 		GatesCfg:                b.scanning.GatesCfg,
 		SecurityScannersEnabled: scannersEnabled,
 		Checkpoints:             b.sessions.Checkpoints,
-		WorkerQueue:             b.workerRuntime.Queue,
+		WorkerTasks:             b.workerRuntime.Tasks,
 		Agents:                  b.agents.Registry,
 		Postures:                b.agents.Postures,
 		EffectiveCatalog:        b.catalog.Effective,
@@ -183,7 +183,7 @@ func (b *serveBuilder) wireWorkflowConditions() error {
 	}
 	b.workflows.Manager.Obligations.Register(b.scanning.Obligation)
 	workflowTaskQuery1 := func(ctx context.Context, runID string) ([]api.WorkerTask, error) {
-		return b.workerRuntime.Queue.ListByWorkflowRunID(ctx, runID)
+		return b.workerRuntime.Tasks.ListByWorkflowRunID(ctx, runID)
 	}
 	b.workflows.Manager.Fanout.WorkerTasks = workflowTaskQuery1
 	b.workflows.Manager.Coverage.WorkerTasks = workflowTaskQuery1

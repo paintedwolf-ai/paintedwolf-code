@@ -39,7 +39,19 @@ func SetDefaultStemHintResolver(fn StemHintResolver) {
 }
 
 // KickEngine queues coordinator and worker nudges.
+type RootRows func(context.Context, string, string, map[string]any)
+
+func (k *KickEngine) SetRootRows(f RootRows) { k.rootRows.Store(&f) }
+func (k *KickEngine) refreshRootRows(ctx context.Context, sid, id string, reader prompts.Reader, data map[string]any) {
+	if id == "coordinator-roots-changed" {
+		if f := k.rootRows.Load(); f != nil && *f != nil {
+			(*f)(ctx, sid, reader.ProfileID(), data)
+		}
+	}
+}
+
 type KickEngine struct {
+	rootRows     atomic.Pointer[RootRows]
 	cfg          atomic.Pointer[kickEngineConfig]
 	stemHints    atomic.Pointer[StemHintResolver]
 	kickQueues   sync.Map // sessionID -> *sessionKickQueue
@@ -361,6 +373,7 @@ func (k *KickEngine) renderEagerKick(ctx context.Context, sessionID, templateID 
 	for key, value := range data {
 		vars[key] = value
 	}
+	k.refreshRootRows(ctx, sessionID, templateID, reader, vars)
 	text, err := cfg.engine.RenderKick(ctx, reader, templateID, vars)
 	if err != nil {
 		return "", fmt.Errorf("render kick %q: %w", templateID, err)

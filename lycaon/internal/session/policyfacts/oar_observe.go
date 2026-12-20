@@ -393,6 +393,15 @@ func ObserveGrepStoppedFiles(gc *oar.GuardContext, raised guidance.ToolResultFac
 	gc.PutRejectData(toolrejection.GrepStoppedFilesCode, raised.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details)
 }
 
+// ObserveDatabaseLimitedFiles publishes the files a program's database
+// statements left out at the resource limit to post-tool policy.
+func ObserveDatabaseLimitedFiles(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil || !raised.HasCode(toolrejection.DatabaseLimitedFilesCode) {
+		return
+	}
+	gc.PutRejectData(toolrejection.DatabaseLimitedFilesCode, raised.FeedbackFor(toolrejection.DatabaseLimitedFilesCode).Details)
+}
+
 // ObserveHTTPRequestWebPage publishes a web page http_request delivered and
 // its details to post-tool policy.
 func ObserveHTTPRequestWebPage(gc *oar.GuardContext, raised guidance.ToolResultFacts) {

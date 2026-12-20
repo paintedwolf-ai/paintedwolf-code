@@ -1,0 +1,107 @@
+// Package graph derives source relationships from authorized, immutable host views.
+package graph
+
+import (
+	"context"
+	"errors"
+)
+
+const (
+	MaxFiles       = 50000
+	MaxFileBytes   = 4 << 20
+	MaxHeaderBytes = 64 << 10
+	MaxNodes       = 200000
+	MaxCandidates  = 64
+	MaxWorkers     = 4
+)
+
+var (
+	// ErrInventoryPartial may accompany a valid subset of files. Other errors abort the invocation.
+	ErrInventoryPartial = errors.New("incomplete file enumeration")
+	ErrRevoked          = errors.New("source view no longer available")
+	ErrLimit            = errors.New("source work budget reached")
+	ErrOversized        = errors.New("oversized")
+	ErrSyntax           = errors.New("invalid syntax projection")
+)
+
+// Identity is opaque except for the user-facing Label. RootID includes the
+// attachment incarnation. Visibility partitions actor, policy and overlay scope.
+type Identity struct{ RootID, Label, SnapshotID, Visibility string }
+
+// File holds a normalized, root-relative path and the lowercase SHA-256 of
+// the file's full content, including unsaved editor content. For every file
+// Read serves, Digest is the SHA-256 of the bytes returned by Read.
+type File struct {
+	Path, Lang, Digest string
+	Size               int64
+	Generated          bool
+}
+
+// View is pinned for the whole invocation. Reads of different files may run
+// concurrently. Validate rechecks authority, including transitive inputs.
+type View interface {
+	Identity() Identity
+	Files(context.Context) ([]File, error)
+	Read(context.Context, File) ([]byte, error)
+	Validate(context.Context) error
+}
+
+// HeaderView reads up to MaxHeaderBytes from the start of a listed file, bound
+// to its full-content digest, for Java and Kotlin package header reads alone.
+type HeaderView interface {
+	View
+	Header(context.Context, File) ([]byte, error)
+}
+
+// CapturedView can prove membership in an immutable, already authorized
+// inventory without accessing storage. Source still checks the entire lease
+// at admission, between chunks and before delivering any result.
+type CapturedView interface {
+	View
+	ValidateCapture(context.Context, File) error
+}
+
+func validateFile(ctx context.Context, v View, f File) error {
+	if captured, ok := v.(CapturedView); ok {
+		return captured.ValidateCapture(ctx, f)
+	}
+	return v.Validate(ctx)
+}
+
+// History supplies an independently authorized base without changing live scope.
+type History interface {
+	Base(context.Context) (View, error)
+}
+
+// Parser returns a bounded, owned projection of one live syntax tree. Version
+// changes on configuration or grammar changes, including path routing changes.
+type Parser interface {
+	Version() string
+	Parse(context.Context, File, []byte) (Syntax, error)
+}
+
+// CommentSpan records grammar-recognized trivia separately from semantic nodes.
+type CommentSpan struct{ Start, End, Line, Column int }
+
+// Syntax uses preorder with the parent index preceding each non-root child.
+// The root parent is -1. All offsets address the original file.
+type Syntax struct {
+	Comments        []CommentSpan
+	Nodes           []Node
+	Declarations    []Declaration
+	Malformed       bool
+	RecoveredPublic bool
+}
+
+// Node uses a half-open byte range, one-based line and UTF-8 byte column.
+type Node struct {
+	Kind, Field        string
+	Start, End, Parent int
+	Line, Column       int
+}
+
+// Declaration captures a host definition tag sharing the same parse.
+type Declaration struct {
+	Name, Kind string
+	Start, End int
+}

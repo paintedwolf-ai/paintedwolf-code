@@ -114,16 +114,16 @@ func TestPageApprovalRetainsEntryDenials(t *testing.T) {
 }
 
 func TestCaptureApprovalWritesOnlyTheDownloadDirectory(t *testing.T) {
-	read := nativePathTargetsFromArgs("capture_page", map[string]any{"project_dir": "site", "path": "index.html"})
+	read := nativePathTargets("capture_page", map[string]any{"project_dir": "site", "path": "index.html"}, tools.ToolContext{})
 	want := []hitl.NativePathTarget{{Path: "site"}, {Path: "site/index.html"}}
 	if !reflect.DeepEqual(read, want) {
 		t.Fatalf("capture without download_dir targets = %+v, want %+v", read, want)
 	}
-	url := nativePathTargetsFromArgs("capture_page", map[string]any{"url": "http://localhost:3000/"})
+	url := nativePathTargets("capture_page", map[string]any{"url": "http://localhost:3000/"}, tools.ToolContext{})
 	if url == nil || len(url) != 0 {
 		t.Fatalf("url capture targets = %#v, want declared and empty", url)
 	}
-	write := nativePathTargetsFromArgs("capture_page", map[string]any{"project_dir": "site", "download_dir": " downloads "})
+	write := nativePathTargets("capture_page", map[string]any{"project_dir": "site", "download_dir": " downloads "}, tools.ToolContext{})
 	want = append(want, hitl.NativePathTarget{Path: "downloads", Write: true})
 	if !reflect.DeepEqual(write, want) {
 		t.Fatalf("capture with download_dir targets = %+v, want %+v", write, want)

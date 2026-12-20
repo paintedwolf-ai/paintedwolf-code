@@ -263,7 +263,7 @@ func (f *frame) whileLoop(ctx context.Context, s commandsurface.Statement, c com
 }
 
 func (f *frame) forLoop(ctx context.Context, s commandsurface.Statement, c commandsurface.ForLoop) (signal, error) {
-	items := f.Positional()
+	items := f.positional
 	if !c.Positional {
 		var fields Fields
 		prevented, err := f.expanding(s.SyntaxLocation, func(g *frame) error {
@@ -403,7 +403,7 @@ func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c
 	var subject string
 	prevented, err := f.expanding(s.SyntaxLocation, func(g *frame) error {
 		var err error
-		subject, err = g.e.expander.ExpandScalar(ctx, g, c.Word)
+		subject, err = g.e.expander.ExpandScalar(ctx, g.scope(), c.Word)
 		return err
 	})
 	if prevented || err != nil {
@@ -421,7 +421,7 @@ func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c
 			var value PredicateValue
 			prevented, err := f.expanding(item.SyntaxLocation, func(g *frame) error {
 				var err error
-				value, err = g.e.expander.ExpandPattern(ctx, g, word)
+				value, err = g.e.expander.ExpandPattern(ctx, g.scope(), word)
 				return err
 			})
 			if prevented || err != nil {

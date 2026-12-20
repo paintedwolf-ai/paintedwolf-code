@@ -2,12 +2,16 @@ package native
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
@@ -36,13 +40,40 @@ func (e ExecutionRevisions) readCapturedBytes(ctx context.Context, tc tools.Tool
 	if maximum <= 0 {
 		return nil, nil, fmt.Errorf("whole input capture requires a positive bound")
 	}
-	file, err := fseffect.OpenRead(resolved.EffectLocation())
+	file, err := projectpaths.OpenSessionFile(ctx, tc, resolved, nil)
 	if err != nil {
 		return nil, nil, err
 	}
+	return e.readOpenedBytes(ctx, tc, resolved, file, maximum)
+}
+
+func (e ExecutionRevisions) admitOpenedStat(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, file *os.File) (fs.FileInfo, error) {
 	if err := e.admitOpenedRead(ctx, tc, resolved, file); err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	if info.IsDir() {
+		_ = file.Close()
+		return nil, &toolrejection.ToolReject{Code: "READ_IS_DIRECTORY", Data: map[string]any{"path": resolved.DisplayPath}}
+	}
+	return info, nil
+}
+
+// readOpenedBytes takes ownership of the checked descriptor, including
+// close failures, budget reservation and the content observation.
+func (e ExecutionRevisions) readOpenedBytes(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, file *os.File, maximum int64) ([]byte, func(), error) {
+	info, err := e.admitOpenedStat(ctx, tc, resolved, file)
+	if err != nil {
 		return nil, nil, err
 	}
+	return e.readAdmittedBytes(ctx, resolved, file, info, maximum)
+}
+
+func (e ExecutionRevisions) readAdmittedBytes(ctx context.Context, resolved projectpaths.Resolved, file *os.File, info fs.FileInfo, maximum int64) (data []byte, release func(), finalErr error) {
 	var observation *sourcecatalog.ContentRead
 	defer func() {
 		defer observation.Close()
@@ -61,13 +92,6 @@ func (e ExecutionRevisions) readCapturedBytes(ctx context.Context, tc tools.Tool
 			observation.Commit()
 		}
 	}()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, nil, err
-	}
-	if info.IsDir() {
-		return nil, nil, &toolrejection.ToolReject{Code: "READ_IS_DIRECTORY", Data: map[string]any{"path": resolved.DisplayPath}}
-	}
 	if !resolved.Compressed && info.Size() > maximum {
 		return nil, nil, sourceview.AccessCommand.SizeReject("read", resolved.DisplayPath, info.Size(), maximum)
 	}
@@ -223,4 +247,135 @@ func (b *captureBuffer) Close() {
 		b.release = nil
 	}
 	b.bytes = nil
+}
+
+// InventorySources binds a held read session to exactly one root. The survey
+// owner has pinned its draft inventory separately. Rechecking editor state
+// here would mix a later generation into the published disk snapshot.
+func (e ExecutionRevisions) InventorySources(tc tools.ToolContext, rootID string, maxBytes, headerBytes int64) (func(context.Context, string) (sourceview.InventoryCapture, error), func()) {
+	reads := projectpaths.NewReadSession(e.Boundary, tc)
+	return func(ctx context.Context, path string) (sourceview.InventoryCapture, error) {
+		if err := ctx.Err(); err != nil {
+			return sourceview.InventoryCapture{}, err
+		}
+		resolved, err := reads.ResolveChecked(ctx, path)
+		if err != nil {
+			return sourceview.InventoryCapture{}, err
+		}
+		if resolved.External || rootID == "" || resolved.Root.ID != rootID || resolved.Abs != path {
+			return sourceview.InventoryCapture{}, fs.ErrPermission
+		}
+		file, err := reads.Open(ctx, resolved)
+		if err != nil {
+			return sourceview.InventoryCapture{}, err
+		}
+		return e.captureInventoryFile(ctx, tc, resolved, file, maxBytes, headerBytes)
+	}, reads.Close
+}
+
+func (e ExecutionRevisions) captureInventoryFile(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, file *os.File, maxBytes, headerBytes int64) (sourceview.InventoryCapture, error) {
+	info, err := e.admitOpenedStat(ctx, tc, resolved, file)
+	if err != nil {
+		return sourceview.InventoryCapture{}, err
+	}
+	if !resolved.Compressed && maxBytes > 0 && info.Size() > maxBytes {
+		return e.streamOversizedInventory(ctx, file, maxBytes, headerBytes)
+	}
+	raw, release, err := e.readAdmittedBytes(ctx, resolved, file, info, sourceview.AccessCommand.MaxBytes())
+	if err != nil {
+		return sourceview.InventoryCapture{}, err
+	}
+	if maxBytes > 0 && int64(len(raw)) > maxBytes {
+		return e.oversizedInventoryHeader(ctx, textfile.SHA256(raw), int64(len(raw)), raw[:min(len(raw), int(max(int64(0), headerBytes)))], release)
+	}
+	revision, err := publishedSourceRevision(resolved, raw)
+	if err != nil {
+		release()
+		return sourceview.InventoryCapture{}, err
+	}
+	source, err := e.decodeSource(ctx, tc, resolved, raw, revision, release)
+	if err != nil {
+		return sourceview.InventoryCapture{}, err
+	}
+	if maxBytes > 0 && int64(len(source.Content)) > maxBytes {
+		prefix := []byte(source.Content[:min(len(source.Content), int(max(int64(0), headerBytes)))])
+		return e.oversizedInventoryHeader(ctx, textfile.StringSHA256(source.Content), int64(len(source.Content)), prefix, source.Close)
+	}
+	return sourceview.InventoryCapture{
+		Text:  source.Content,
+		Size:  int64(len(source.Content)),
+		Close: source.Close,
+	}, nil
+}
+
+func (e ExecutionRevisions) oversizedInventoryHeader(ctx context.Context, digest string, size int64, prefix []byte, releaseFull func()) (sourceview.InventoryCapture, error) {
+	header := append([]byte(nil), prefix...)
+	releaseFull()
+	releaseHeader, err := e.reserveCapture(ctx, int64(len(header)))
+	if err != nil {
+		return sourceview.InventoryCapture{}, err
+	}
+	return sourceview.InventoryCapture{
+		Header:    header,
+		Digest:    digest,
+		Size:      size,
+		Oversized: true,
+		Close:     releaseHeader,
+	}, nil
+}
+
+func (e ExecutionRevisions) streamOversizedInventory(ctx context.Context, file *os.File, maxBytes, headerBytes int64) (captured sourceview.InventoryCapture, finalErr error) {
+	var releaseHeader func()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			finalErr = errors.Join(finalErr, closeErr)
+		}
+		if finalErr != nil && releaseHeader != nil {
+			releaseHeader()
+			captured = sourceview.InventoryCapture{}
+		}
+	}()
+	working, err := e.reserveWorking(ctx, 32<<10)
+	if err != nil {
+		return sourceview.InventoryCapture{}, err
+	}
+	defer working()
+	headerCap := max(int64(0), headerBytes)
+	releaseHeader, err = e.reserveCapture(ctx, headerCap)
+	if err != nil {
+		return sourceview.InventoryCapture{}, err
+	}
+	header := make([]byte, 0, headerCap)
+	h := sha256.New()
+	var chunk [32 << 10]byte
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return sourceview.InventoryCapture{}, err
+		}
+		n, readErr := file.Read(chunk[:])
+		if n > 0 {
+			_, _ = h.Write(chunk[:n])
+			total += int64(n)
+			if rem := int(headerCap) - len(header); rem > 0 {
+				header = append(header, chunk[:min(n, rem)]...)
+			}
+		}
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			return sourceview.InventoryCapture{}, readErr
+		}
+	}
+	if total <= maxBytes {
+		return sourceview.InventoryCapture{}, io.ErrUnexpectedEOF
+	}
+	return sourceview.InventoryCapture{
+		Header:    header,
+		Digest:    hex.EncodeToString(h.Sum(nil)),
+		Size:      total,
+		Oversized: true,
+		Close:     releaseHeader,
+	}, nil
 }
