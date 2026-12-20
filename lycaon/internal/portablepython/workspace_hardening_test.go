@@ -208,19 +208,9 @@ func openPythonHardeningRoute(t *testing.T, onExecute func(hardening.RouteID)) h
 	}
 }
 
-// Combined F1/F2 proof across every active route in the authoritative catalog
-// (sqlite3, python, saved_view), including live staged Python connections and
-// hardening controls.
-func TestF1F2CombinedActiveRoutesHardening(t *testing.T) {
-	tables, err := hardeningtest.InternalTablesFromStore(t.Context(), filepath.Join(t.TempDir(), "internal.db"))
-	testutil.FailErr(t, "enumerate initialized internal store", err)
-
-	reg := hardeningtest.NewRegistry()
-	observed := make(map[hardening.RouteID]bool)
-	recordObserved := func(id hardening.RouteID) { observed[id] = true }
-
-	// Route 1: sqlite3 over records.db.
-	sqlite3Route := hardeningtest.Route{
+func openSQLite3HardeningRoute(t *testing.T, onExecute func(hardening.RouteID)) hardeningtest.Route {
+	t.Helper()
+	return hardeningtest.Route{
 		ID: hardening.RouteSQLite3,
 		Open: func(ctx context.Context) (*hardeningtest.LiveConnection, error) {
 			dir, _, broker, _, recordsOperand, _ := newHardeningFixture(t)
@@ -244,7 +234,9 @@ func TestF1F2CombinedActiveRoutesHardening(t *testing.T) {
 				KnownGoodSQL:  "SELECT 19",
 				WantKnownGood: "19\n",
 				Eval: func(_ context.Context, statement string) (string, error) {
-					recordObserved(hardening.RouteSQLite3)
+					if onExecute != nil {
+						onExecute(hardening.RouteSQLite3)
+					}
 					if evals >= 64 && !strings.Contains(statement, "hardening_temp") {
 						if err := r.Close(); err != nil {
 							return "", err
@@ -270,14 +262,11 @@ func TestF1F2CombinedActiveRoutesHardening(t *testing.T) {
 			}, nil
 		},
 	}
-	testutil.FailErr(t, "register sqlite3 route", reg.Register(sqlite3Route))
+}
 
-	// Route 2: python over a real staged workspaceSession connection.
-	pythonRoute := openPythonHardeningRoute(t, recordObserved)
-	testutil.FailErr(t, "register python route", reg.Register(pythonRoute))
-
-	// Route 3: saved_view over a real saved view on a workspace root.
-	savedViewRoute := hardeningtest.Route{
+func openSavedViewHardeningRoute(t *testing.T, onExecute func(hardening.RouteID)) hardeningtest.Route {
+	t.Helper()
+	return hardeningtest.Route{
 		ID: hardening.RouteSavedView,
 		Open: func(ctx context.Context) (*hardeningtest.LiveConnection, error) {
 			dir, _, broker, operand, _, _ := newHardeningFixture(t)
@@ -313,7 +302,9 @@ func TestF1F2CombinedActiveRoutesHardening(t *testing.T) {
 				KnownGoodSQL:  "SELECT v FROM saved_val",
 				WantKnownGood: "19\n",
 				Eval: func(_ context.Context, statement string) (string, error) {
-					recordObserved(hardening.RouteSavedView)
+					if onExecute != nil {
+						onExecute(hardening.RouteSavedView)
+					}
 					if evals >= 64 && !strings.Contains(statement, "hardening_temp") {
 						if err := r.Close(); err != nil {
 							return "", err
@@ -339,6 +330,24 @@ func TestF1F2CombinedActiveRoutesHardening(t *testing.T) {
 			}, nil
 		},
 	}
+}
+
+// Combined F1/F2 proof across every active route in the authoritative catalog
+// (sqlite3, python, saved_view), including live staged Python connections and
+// hardening controls.
+func TestF1F2CombinedActiveRoutesHardening(t *testing.T) {
+	tables, err := hardeningtest.InternalTablesFromStore(t.Context(), filepath.Join(t.TempDir(), "internal.db"))
+	testutil.FailErr(t, "enumerate initialized internal store", err)
+
+	reg := hardeningtest.NewRegistry()
+	observed := make(map[hardening.RouteID]bool)
+	recordObserved := func(id hardening.RouteID) { observed[id] = true }
+
+	sqlite3Route := openSQLite3HardeningRoute(t, recordObserved)
+	pythonRoute := openPythonHardeningRoute(t, recordObserved)
+	savedViewRoute := openSavedViewHardeningRoute(t, recordObserved)
+	testutil.FailErr(t, "register sqlite3 route", reg.Register(sqlite3Route))
+	testutil.FailErr(t, "register python route", reg.Register(pythonRoute))
 	testutil.FailErr(t, "register saved_view route", reg.Register(savedViewRoute))
 
 	expectedActive := hardeningtest.ActiveRouteIDs()
