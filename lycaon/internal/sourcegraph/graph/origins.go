@@ -249,14 +249,18 @@ func (l *leftOutIndex) emitDiagnostic(a *analysis, lang, set string) {
 	if len(visiblePaths) > maxLeftOutPaths {
 		visiblePaths = visiblePaths[:maxLeftOutPaths]
 	}
-	detail, _ := json.Marshal(originLeftOutDetail{
+	detail, err := json.Marshal(originLeftOutDetail{
 		Lang:   lang,
 		Set:    set,
 		Causes: causes,
 		Paths:  visiblePaths,
 		Count:  total,
 	})
-	a.rows.add("diagnostics", "origin_left_out", "resolution", "calls", nullable(lang), nil, nil, nil, nullable(set), string(detail))
+	var detailVal any
+	if err == nil {
+		detailVal = string(detail)
+	}
+	a.rows.add("diagnostics", "origin_left_out", "resolution", "calls", nullable(lang), nil, nil, nil, nullable(set), detailVal)
 }
 
 func (a *analysis) prepareOrigins(ctx context.Context, s *Source) error {
