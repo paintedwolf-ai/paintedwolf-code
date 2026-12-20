@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/osprocess"
@@ -109,8 +110,15 @@ func TestKillAfterReapWaitsForObservedStopBeforeFinalScan(t *testing.T) {
 		}
 		return osprocess.StateOf(inc)
 	}
-	g.ops.incarnationInSession = func(inc osprocess.Incarnation, _ int) bool {
-		return inc == memberInc || inc == childInc
+	g.ops.inspectSessionMember = func(pid, _ int) (osprocess.Incarnation, osprocess.SessionInspection) {
+		switch pid {
+		case member.Process.Pid:
+			return memberInc, osprocess.SessionMemberVerified
+		case child.Process.Pid:
+			return childInc, osprocess.SessionMemberVerified
+		default:
+			return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
+		}
 	}
 	g.ops.sessionMembers = func(int) []int {
 		if stopObserved {
@@ -546,97 +554,368 @@ func TestSweepReapedSessionListingFailureAndReplacementFiltering(t *testing.T) {
 	})
 }
 
-func TestSweepReapedSessionOverlappingKillAndReleaseCoordinatesCompletion(t *testing.T) {
-	leader := osprocess.Incarnation{PID: 800, Start: 10}
-	m1 := osprocess.Incarnation{PID: 801, Start: 801}
-	m2 := osprocess.Incarnation{PID: 802, Start: 802}
-	sweepEntered := make(chan struct{})
-	releaseSweep := make(chan struct{})
-	enteredOnce := false
-	var untracked atomic.Bool
-	var m2Signals []syscall.Signal
-	now := time.Unix(1_700_000_000, 0)
-
-	g := &unixGuard{
-		leader:     leader,
-		reaped:     true,
-		terminated: true,
-		snapshot:   []osprocess.Incarnation{m1},
-		untrack:    func() { untracked.Store(true) },
-		ops: guardOps{
-			now:              func() time.Time { return now },
-			stopPoll:         func(d time.Duration) { now = now.Add(d) },
-			incarnationAlive: func(inc osprocess.Incarnation) bool { return inc == m1 || inc == m2 },
-			incarnationState: func(osprocess.Incarnation) osprocess.ProcessState { return osprocess.StateStopped },
-			incarnationInSession: func(inc osprocess.Incarnation, sid int) bool {
-				return sid == leader.PID && (inc == m1 || inc == m2)
-			},
-			sessionMembers: func(int) []int {
-				if !enteredOnce {
-					enteredOnce = true
-					close(sweepEntered)
-					<-releaseSweep
-				}
-				return []int{m1.PID, m2.PID}
-			},
-			incarnationOf: func(pid int) (osprocess.Incarnation, bool) {
-				if pid == m2.PID {
-					return m2, true
-				}
-				return m1, pid == m1.PID
-			},
-			signalProcess: func(inc osprocess.Incarnation, sig syscall.Signal) error {
-				if inc == m2 {
-					m2Signals = append(m2Signals, sig)
-					if sig == syscall.SIGKILL {
-						return syscall.EPERM
+func TestSweepReapedSessionUncertainInspection(t *testing.T) {
+	t.Run("transient uncertain inspection retries then stops kills and settles", func(t *testing.T) {
+		leader := osprocess.Incarnation{PID: 750, Start: 10}
+		member := osprocess.Incarnation{PID: 751, Start: 751}
+		late := osprocess.Incarnation{PID: 752, Start: 752}
+		stopped := map[osprocess.Incarnation]bool{member: true}
+		killed := map[osprocess.Incarnation]bool{}
+		lateInspections := 0
+		untracked := false
+		now := time.Unix(1_700_000_000, 0)
+		g := &unixGuard{
+			leader:     leader,
+			reaped:     true,
+			terminated: true,
+			snapshot:   []osprocess.Incarnation{member},
+			untrack:    func() { untracked = true },
+			ops: guardOps{
+				now:              func() time.Time { return now },
+				stopPoll:         func(d time.Duration) { now = now.Add(d) },
+				incarnationAlive: func(inc osprocess.Incarnation) bool { return inc == member || inc == late },
+				incarnationState: func(inc osprocess.Incarnation) osprocess.ProcessState {
+					if stopped[inc] {
+						return osprocess.StateStopped
 					}
-				}
-				return nil
+					return osprocess.StateRunning
+				},
+				sessionMembers: func(int) []int { return []int{member.PID, late.PID} },
+				inspectSessionMember: func(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
+					if sid != leader.PID {
+						return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
+					}
+					switch pid {
+					case member.PID:
+						return member, osprocess.SessionMemberVerified
+					case late.PID:
+						lateInspections++
+						if lateInspections == 1 {
+							return osprocess.Incarnation{}, osprocess.SessionMemberUncertain
+						}
+						return late, osprocess.SessionMemberVerified
+					default:
+						return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
+					}
+				},
+				signalProcess: func(inc osprocess.Incarnation, sig syscall.Signal) error {
+					switch sig {
+					case syscall.SIGSTOP:
+						stopped[inc] = true
+					case syscall.SIGKILL:
+						killed[inc] = true
+					default:
+					}
+					return nil
+				},
 			},
-		},
-	}
+		}
 
-	killDone := make(chan struct{})
-	go func() {
-		defer close(killDone)
 		g.kill(nil)
-	}()
-	<-sweepEntered
-
-	// Confirm guard mutex is not held while kill's sweep is blocked.
-	if !g.mu.TryLock() {
-		t.Fatal("guard lock held while kill sweep was blocked")
-	}
-	g.mu.Unlock()
-
-	releaseDone := make(chan struct{})
-	go func() {
-		defer close(releaseDone)
+		if g.unresolved {
+			t.Fatal("transient uncertain inspection stayed unresolved after retry settled")
+		}
+		if !killed[late] || !slices.Contains(g.snapshot, late) {
+			t.Fatalf("late member missed after transient uncertain inspection: snapshot=%+v killed=%+v", g.snapshot, killed)
+		}
 		g.release()
-	}()
+		if !untracked {
+			t.Fatal("release did not untrack after transient uncertain inspection settled")
+		}
+	})
 
-	// Give release a chance to reach the sweep barrier; it must not complete or untrack.
-	select {
-	case <-releaseDone:
-		t.Fatal("release completed before overlapping kill sweep published results")
-	case <-time.After(20 * time.Millisecond):
-	}
-	if untracked.Load() {
-		t.Fatal("release untracked while kill sweep was still in flight")
-	}
+	t.Run("persistent uncertain inspection preserves tracking and never signals unverified PID", func(t *testing.T) {
+		leader := osprocess.Incarnation{PID: 760, Start: 10}
+		member := osprocess.Incarnation{PID: 761, Start: 761}
+		const unverifiedPID = 762
+		signaledPIDs := map[int]bool{}
+		scans := 0
+		untracked := false
+		now := time.Unix(1_700_000_000, 0)
+		g := &unixGuard{
+			leader:     leader,
+			reaped:     true,
+			terminated: true,
+			snapshot:   []osprocess.Incarnation{member},
+			untrack:    func() { untracked = true },
+			ops: guardOps{
+				now:              func() time.Time { return now },
+				stopPoll:         func(d time.Duration) { now = now.Add(d) },
+				incarnationAlive: func(inc osprocess.Incarnation) bool { return inc == member },
+				incarnationState: func(osprocess.Incarnation) osprocess.ProcessState { return osprocess.StateStopped },
+				sessionMembers: func(int) []int {
+					scans++
+					return []int{member.PID, unverifiedPID}
+				},
+				inspectSessionMember: func(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
+					if sid == leader.PID && pid == member.PID {
+						return member, osprocess.SessionMemberVerified
+					}
+					if pid == unverifiedPID {
+						return osprocess.Incarnation{}, osprocess.SessionMemberUncertain
+					}
+					return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
+				},
+				signalProcess: func(inc osprocess.Incarnation, _ syscall.Signal) error {
+					signaledPIDs[inc.PID] = true
+					return nil
+				},
+			},
+		}
 
-	close(releaseSweep)
-	<-killDone
-	<-releaseDone
+		g.kill(nil)
+		if !g.unresolved {
+			t.Fatal("persistent uncertain inspection did not mark guard unresolved")
+		}
+		if scans != reapedStopMaxPasses {
+			t.Fatalf("scans = %d, want %d retries before exhaustion", scans, reapedStopMaxPasses)
+		}
+		if signaledPIDs[unverifiedPID] {
+			t.Fatalf("unverified PID %d was signaled", unverifiedPID)
+		}
+		for _, inc := range g.snapshot {
+			if inc.PID == unverifiedPID {
+				t.Fatalf("unverified PID %d was added to snapshot: %+v", unverifiedPID, g.snapshot)
+			}
+		}
+		g.release()
+		if untracked {
+			t.Fatal("release untracked session despite persistent uncertain inspection")
+		}
+	})
+}
 
-	if !g.unresolved {
-		t.Fatal("overlapping kill error was lost")
-	}
-	if untracked.Load() {
-		t.Fatal("release untracked despite error published by overlapping kill sweep")
-	}
-	if !slices.Contains(g.snapshot, m2) || !slices.Contains(m2Signals, syscall.SIGKILL) {
-		t.Fatalf("discovered m2 was not published and signaled: snapshot=%+v m2Signals=%v", g.snapshot, m2Signals)
-	}
+func TestSweepReapedSessionKillFirstBlocksReleaseUntilPublished(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		leader := osprocess.Incarnation{PID: 800, Start: 10}
+		m1 := osprocess.Incarnation{PID: 801, Start: 801}
+		m2 := osprocess.Incarnation{PID: 802, Start: 802}
+		sweepEntered := make(chan struct{})
+		releaseSweep := make(chan struct{})
+		var scans atomic.Int32
+		var untracked atomic.Bool
+		var releaseReturned atomic.Bool
+		var postReleaseSignals atomic.Int32
+		var m2Signals []syscall.Signal
+		now := time.Unix(1_700_000_000, 0)
+
+		g := &unixGuard{
+			leader:     leader,
+			reaped:     true,
+			terminated: true,
+			snapshot:   []osprocess.Incarnation{m1},
+			untrack:    func() { untracked.Store(true) },
+			ops: guardOps{
+				now:              func() time.Time { return now },
+				stopPoll:         func(d time.Duration) { now = now.Add(d) },
+				incarnationAlive: func(inc osprocess.Incarnation) bool { return inc == m1 || inc == m2 },
+				incarnationState: func(osprocess.Incarnation) osprocess.ProcessState { return osprocess.StateStopped },
+				inspectSessionMember: func(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
+					if sid != leader.PID {
+						return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
+					}
+					switch pid {
+					case m1.PID:
+						return m1, osprocess.SessionMemberVerified
+					case m2.PID:
+						return m2, osprocess.SessionMemberVerified
+					default:
+						return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
+					}
+				},
+				sessionMembers: func(int) []int {
+					if scans.Add(1) == 1 {
+						close(sweepEntered)
+						<-releaseSweep
+					}
+					return []int{m1.PID, m2.PID}
+				},
+				signalProcess: func(inc osprocess.Incarnation, sig syscall.Signal) error {
+					if releaseReturned.Load() {
+						postReleaseSignals.Add(1)
+					}
+					if inc == m2 {
+						m2Signals = append(m2Signals, sig)
+						if sig == syscall.SIGKILL {
+							return syscall.EPERM
+						}
+					}
+					return nil
+				},
+			},
+		}
+
+		killDone := make(chan struct{})
+		go func() {
+			defer close(killDone)
+			g.kill(nil)
+		}()
+		<-sweepEntered
+
+		// Guard mutex must not be held while kill's sweep is blocked.
+		if !g.mu.TryLock() {
+			t.Fatal("guard lock held while kill sweep was blocked")
+		}
+		g.mu.Unlock()
+
+		releaseDone := make(chan struct{})
+		go func() {
+			defer close(releaseDone)
+			g.release()
+			releaseReturned.Store(true)
+		}()
+
+		// Wait until release is durably blocked on the in-flight sweep channel.
+		synctest.Wait()
+		select {
+		case <-releaseDone:
+			t.Fatal("release completed before overlapping kill sweep published results")
+		default:
+		}
+		if untracked.Load() {
+			t.Fatal("release untracked while kill sweep was still in flight")
+		}
+
+		close(releaseSweep)
+		<-killDone
+		<-releaseDone
+
+		if !g.unresolved {
+			t.Fatal("overlapping kill error was lost")
+		}
+		if untracked.Load() {
+			t.Fatal("release untracked despite error published by overlapping kill sweep")
+		}
+		if !slices.Contains(g.snapshot, m2) || !slices.Contains(m2Signals, syscall.SIGKILL) {
+			t.Fatalf("discovered m2 was not published and signaled: snapshot=%+v m2Signals=%v", g.snapshot, m2Signals)
+		}
+		if scans.Load() != 2 {
+			t.Fatalf("scans = %d, want 2 (single sweep without redundant release sweep)", scans.Load())
+		}
+		if postReleaseSignals.Load() != 0 {
+			t.Fatalf("post-release signals = %d, want 0", postReleaseSignals.Load())
+		}
+	})
+}
+
+func TestSweepReapedSessionReleaseClosesAdmissionAgainstDelayedKill(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		leader := osprocess.Incarnation{PID: 810, Start: 10}
+		m1 := osprocess.Incarnation{PID: 811, Start: 811}
+		m2 := osprocess.Incarnation{PID: 812, Start: 812}
+		sweepEntered := make(chan struct{})
+		releaseSweep := make(chan struct{})
+		var scans atomic.Int32
+		var totalSignals atomic.Int32
+		var postReleaseSignals atomic.Int32
+		var releaseReturned atomic.Bool
+		var untracked atomic.Bool
+		var m2Signals []syscall.Signal
+		now := time.Unix(1_700_000_000, 0)
+
+		g := &unixGuard{
+			leader:     leader,
+			reaped:     true,
+			terminated: true,
+			snapshot:   []osprocess.Incarnation{m1},
+			untrack:    func() { untracked.Store(true) },
+			ops: guardOps{
+				now:              func() time.Time { return now },
+				stopPoll:         func(d time.Duration) { now = now.Add(d) },
+				incarnationAlive: func(inc osprocess.Incarnation) bool { return inc == m1 || inc == m2 },
+				incarnationState: func(osprocess.Incarnation) osprocess.ProcessState { return osprocess.StateStopped },
+				inspectSessionMember: func(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
+					if sid != leader.PID {
+						return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
+					}
+					switch pid {
+					case m1.PID:
+						return m1, osprocess.SessionMemberVerified
+					case m2.PID:
+						return m2, osprocess.SessionMemberVerified
+					default:
+						return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
+					}
+				},
+				sessionMembers: func(int) []int {
+					if scans.Add(1) == 1 {
+						close(sweepEntered)
+						<-releaseSweep
+					}
+					return []int{m1.PID, m2.PID}
+				},
+				signalProcess: func(inc osprocess.Incarnation, sig syscall.Signal) error {
+					totalSignals.Add(1)
+					if releaseReturned.Load() {
+						postReleaseSignals.Add(1)
+					}
+					if inc == m2 {
+						m2Signals = append(m2Signals, sig)
+					}
+					return nil
+				},
+			},
+		}
+
+		releaseDone := make(chan struct{})
+		go func() {
+			defer close(releaseDone)
+			g.release()
+			releaseReturned.Store(true)
+		}()
+		<-sweepEntered
+
+		// Guard mutex must not be held while release's sweep is blocked.
+		if !g.mu.TryLock() {
+			t.Fatal("guard lock held while release sweep was blocked")
+		}
+		g.mu.Unlock()
+
+		// Delayed kill callback arrives while release owns the sweep.
+		killDone := make(chan struct{})
+		go func() {
+			defer close(killDone)
+			g.kill(nil)
+		}()
+
+		// Wait until delayed kill is durably blocked joining release's sweep.
+		synctest.Wait()
+		select {
+		case <-killDone:
+			t.Fatal("delayed kill returned before release sweep completed")
+		default:
+		}
+		if untracked.Load() {
+			t.Fatal("release untracked while sweep was still in flight")
+		}
+
+		close(releaseSweep)
+		<-releaseDone
+		<-killDone
+
+		if !untracked.Load() {
+			t.Fatal("clean release sweep did not untrack session")
+		}
+		if g.unresolved {
+			t.Fatal("clean release sweep reported unresolved")
+		}
+		if !slices.Contains(g.snapshot, m2) || !slices.Contains(m2Signals, syscall.SIGKILL) {
+			t.Fatalf("discovered m2 was not published and signaled: snapshot=%+v m2Signals=%v", g.snapshot, m2Signals)
+		}
+		if scans.Load() != 2 {
+			t.Fatalf("scans = %d, want 2 (overlapping kill must not start a second sweep)", scans.Load())
+		}
+
+		// A delayed timer callback arriving after release has completed must do nothing.
+		scansAfterRelease := scans.Load()
+		signalsAfterRelease := totalSignals.Load()
+		g.kill(nil)
+		if scans.Load() != scansAfterRelease || totalSignals.Load() != signalsAfterRelease {
+			t.Fatalf("post-release kill ran work: scans %d->%d signals %d->%d",
+				scansAfterRelease, scans.Load(), signalsAfterRelease, totalSignals.Load())
+		}
+		if postReleaseSignals.Load() != 0 {
+			t.Fatalf("post-release signals = %d, want 0", postReleaseSignals.Load())
+		}
+	})
 }

@@ -3,6 +3,7 @@
 package osprocess
 
 import (
+	"errors"
 	"os"
 	"strconv"
 )
@@ -42,15 +43,32 @@ func InSession(inc Incarnation, sid int) bool {
 	if sid <= 0 || inc.PID <= 0 || inc.Start <= 0 {
 		return false
 	}
-	raw, err := os.ReadFile("/proc/" + strconv.Itoa(inc.PID) + "/stat")
+	found, status := InspectSessionMember(inc.PID, sid)
+	return status == SessionMemberVerified && found == inc
+}
+
+// InspectSessionMember binds a candidate PID listed in session sid and
+// distinguishes a verified member from a known exit/replacement or an
+// uncertain inspection failure.
+func InspectSessionMember(pid, sid int) (Incarnation, SessionInspection) {
+	if pid <= 0 || sid <= 0 {
+		return Incarnation{}, SessionMemberAbsentOrReplaced
+	}
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
-		return false
+		if errors.Is(err, os.ErrNotExist) || !Alive(pid) {
+			return Incarnation{}, SessionMemberAbsentOrReplaced
+		}
+		return Incarnation{}, SessionMemberUncertain
 	}
 	record, err := ParseLinuxStat(raw)
-	if err != nil || record.PID != inc.PID || record.StartTime > 1<<63-1 {
-		return false
+	if err != nil || record.PID != pid || record.StartTime > 1<<63-1 {
+		return Incarnation{}, SessionMemberUncertain
 	}
-	return int64(record.StartTime) == inc.Start && record.SessionID == sid
+	if record.SessionID != sid {
+		return Incarnation{}, SessionMemberAbsentOrReplaced
+	}
+	return Incarnation{PID: pid, Start: int64(record.StartTime)}, SessionMemberVerified
 }
 
 // sessionOf reads field 6 (session) of /proc/<pid>/stat, or 0 when the

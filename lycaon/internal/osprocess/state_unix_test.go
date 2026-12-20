@@ -53,9 +53,12 @@ func TestSessionMembersCheckedAndInSession(t *testing.T) {
 	cmd := exec.Command("sleep", "30")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	testutil.FailErr(t, "start session leader", cmd.Start())
+	waited := false
 	defer func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		if !waited {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
 	}()
 	inc, ok := osprocess.IncarnationOf(cmd.Process.Pid)
 	if !ok {
@@ -78,6 +81,16 @@ func TestSessionMembersCheckedAndInSession(t *testing.T) {
 	if !osprocess.InSession(inc, inc.PID) {
 		t.Fatal("InSession(leader, leader.PID) = false, want true")
 	}
+	gotInc, inspection := osprocess.InspectSessionMember(inc.PID, inc.PID)
+	if inspection != osprocess.SessionMemberVerified || gotInc != inc {
+		t.Fatalf("InspectSessionMember(leader, leader.PID) = (%+v, %v), want (%+v, SessionMemberVerified)", gotInc, inspection, inc)
+	}
+	if _, got := osprocess.InspectSessionMember(inc.PID, inc.PID+1); got != osprocess.SessionMemberAbsentOrReplaced {
+		t.Fatalf("InspectSessionMember(leader, wrongSID) = %v, want SessionMemberAbsentOrReplaced", got)
+	}
+	if _, got := osprocess.InspectSessionMember(0, inc.PID); got != osprocess.SessionMemberAbsentOrReplaced {
+		t.Fatalf("InspectSessionMember(0, sid) = %v, want SessionMemberAbsentOrReplaced", got)
+	}
 	if osprocess.InSession(osprocess.Incarnation{PID: inc.PID, Start: inc.Start - 1}, inc.PID) {
 		t.Fatal("InSession matched mismatched start time")
 	}
@@ -86,5 +99,11 @@ func TestSessionMembersCheckedAndInSession(t *testing.T) {
 	}
 	if _, ok := osprocess.SessionMembersChecked(0); ok {
 		t.Fatal("SessionMembersChecked(0) reported ok")
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	waited = true
+	if _, got := osprocess.InspectSessionMember(inc.PID, inc.PID); got != osprocess.SessionMemberAbsentOrReplaced {
+		t.Fatalf("InspectSessionMember(exited, sid) = %v, want SessionMemberAbsentOrReplaced", got)
 	}
 }

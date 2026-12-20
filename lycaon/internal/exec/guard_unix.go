@@ -27,6 +27,7 @@ type guardOps struct {
 	incarnationAlive      func(osprocess.Incarnation) bool
 	incarnationState      func(osprocess.Incarnation) osprocess.ProcessState
 	incarnationInSession  func(osprocess.Incarnation, int) bool
+	inspectSessionMember  func(int, int) (osprocess.Incarnation, osprocess.SessionInspection)
 	signalProcess         func(osprocess.Incarnation, syscall.Signal) error
 	signalGroup           func(osprocess.Incarnation, syscall.Signal) error
 	awaitExit             func(int)
@@ -41,6 +42,7 @@ func defaultGuardOps() guardOps {
 		incarnationAlive:      osprocess.Incarnation.Alive,
 		incarnationState:      osprocess.StateOf,
 		incarnationInSession:  osprocess.InSession,
+		inspectSessionMember:  osprocess.InspectSessionMember,
 		signalProcess:         osprocess.Signal,
 		signalGroup:           osprocess.SignalGroup,
 		awaitExit:             awaitLeaderExit,
@@ -81,6 +83,9 @@ type unixGuard struct {
 	// sweeping is non-nil while a post-reap kill sweep is in flight outside mu
 	// and is closed once its snapshot and unresolved state are published.
 	sweeping chan struct{}
+	// reapedSwept records that a post-reap kill sweep has completed so release
+	// does not start a redundant sweep after joining an admitted kill sweep.
+	reapedSwept bool
 	// awaitingLaunch holds termination until a supervised command reports its
 	// launch: before the supervisor installs its handlers a signal kills it,
 	// and the parent would see a failed start instead of a terminated command.
@@ -273,7 +278,7 @@ func (g *unixGuard) abandonLaunch(cmd *exec.Cmd) {
 func (g *unixGuard) deliverTerminate(cmd *exec.Cmd) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if !g.signalLocked(cmd, syscall.SIGTERM) || g.timers.released {
+	if g.timers.released || !g.signalLocked(cmd, syscall.SIGTERM) {
 		return
 	}
 	if g.timers.kill != nil {
@@ -284,19 +289,32 @@ func (g *unixGuard) deliverTerminate(cmd *exec.Cmd) {
 
 func (g *unixGuard) kill(cmd *exec.Cmd) {
 	g.mu.Lock()
-	g.terminated = true
 	if g.timers.kill != nil {
 		g.timers.kill.Stop()
 		g.timers.kill = nil
 	}
-	reapedSweep := g.reaped && g.leader.PID > 0 && !g.supervised
-	if !reapedSweep {
+	if g.timers.released {
+		ch := g.sweeping
+		g.mu.Unlock()
+		if ch != nil {
+			<-ch
+		}
+		return
+	}
+	g.terminated = true
+	if !g.reaped || g.leader.PID <= 0 || g.supervised {
 		g.signalLocked(cmd, syscall.SIGKILL)
+		g.mu.Unlock()
+		return
 	}
+	if ch := g.sweeping; ch != nil {
+		g.mu.Unlock()
+		<-ch
+		return
+	}
+	done, leader, members, ops := g.admitReapedSweepLocked()
 	g.mu.Unlock()
-	if reapedSweep {
-		g.runReapedSweep()
-	}
+	g.finishReapedSweep(done, leader, members, ops)
 }
 
 // signalLocked delivers sig while holding g.mu. Before the leader is reaped,
@@ -390,22 +408,18 @@ func (g *unixGuard) release() {
 		g.timers.kill.Stop()
 		g.timers.kill = nil
 	}
-	reapedSweep := g.terminated && g.reaped && g.leader.PID > 0 && !g.supervised
-	if !reapedSweep && g.terminated {
-		g.signalLocked(nil, syscall.SIGKILL)
-	}
-	g.mu.Unlock()
-
-	if reapedSweep {
-		g.runReapedSweep()
-	}
-
-	g.mu.Lock()
-	for g.sweeping != nil {
-		ch := g.sweeping
+	if ch := g.sweeping; ch != nil {
 		g.mu.Unlock()
 		<-ch
 		g.mu.Lock()
+	}
+	if g.terminated && g.reaped && g.leader.PID > 0 && !g.supervised && !g.reapedSwept {
+		done, leader, members, ops := g.admitReapedSweepLocked()
+		g.mu.Unlock()
+		g.finishReapedSweep(done, leader, members, ops)
+		g.mu.Lock()
+	} else if g.terminated && (!g.reaped || g.leader.PID <= 0 || g.supervised) {
+		g.signalLocked(nil, syscall.SIGKILL)
 	}
 	untrack := g.untrack
 	if g.unresolved {
@@ -414,6 +428,9 @@ func (g *unixGuard) release() {
 		if _, alive := g.aliveSnapshotMemberLocked(); alive {
 			untrack = nil
 		}
+	}
+	if untrack != nil {
+		g.untrack = nil
 	}
 	g.mu.Unlock()
 	if untrack != nil {

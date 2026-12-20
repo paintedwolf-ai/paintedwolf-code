@@ -22,6 +22,7 @@ const (
 	scanValid sessionScanOutcome = iota
 	scanWitnessLost
 	scanListFailed
+	scanUncertain
 )
 
 func (ops guardOps) listSessionMembers(sid int) ([]int, bool) {
@@ -34,39 +35,50 @@ func (ops guardOps) listSessionMembers(sid int) ([]int, bool) {
 	return nil, false
 }
 
-// runReapedSweep serializes post-reap kill sweeps across concurrent kill() and
-// release() callers without holding unixGuard.mu during waits.
-func (g *unixGuard) runReapedSweep() {
-	for {
-		g.mu.Lock()
-		if ch := g.sweeping; ch != nil {
-			g.mu.Unlock()
-			<-ch
-			continue
-		}
-		if !g.reaped || g.leader.PID <= 0 || g.supervised {
-			g.mu.Unlock()
-			return
-		}
-		done := make(chan struct{})
-		g.sweeping = done
-		leader := g.leader
-		members := append([]osprocess.Incarnation(nil), g.snapshot...)
-		ops := g.ops
-		g.mu.Unlock()
-
-		updated, unresolved := sweepReapedSession(leader, members, ops)
-
-		g.mu.Lock()
-		for _, inc := range updated {
-			g.snapshot = appendIncarnation(g.snapshot, inc)
-		}
-		g.unresolved = g.unresolved || unresolved
-		g.sweeping = nil
-		close(done)
-		g.mu.Unlock()
-		return
+func (ops guardOps) inspectCandidate(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
+	if ops.inspectSessionMember != nil {
+		return ops.inspectSessionMember(pid, sid)
 	}
+	if ops.incarnationOf == nil {
+		return osprocess.Incarnation{}, osprocess.SessionMemberUncertain
+	}
+	inc, ok := ops.incarnationOf(pid)
+	if !ok {
+		return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
+	}
+	if ops.incarnationInSession != nil && !ops.incarnationInSession(inc, sid) {
+		return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
+	}
+	return inc, osprocess.SessionMemberVerified
+}
+
+// admitReapedSweepLocked installs the in-flight sweep channel and snapshots
+// inputs while holding unixGuard.mu so concurrent kill() and release() callers
+// observe admission atomically with timers.released.
+func (g *unixGuard) admitReapedSweepLocked() (chan struct{}, osprocess.Incarnation, []osprocess.Incarnation, guardOps) {
+	done := make(chan struct{})
+	g.sweeping = done
+	leader := g.leader
+	members := append([]osprocess.Incarnation(nil), g.snapshot...)
+	ops := g.ops
+	return done, leader, members, ops
+}
+
+// finishReapedSweep executes an admitted post-reap sweep outside unixGuard.mu
+// and publishes its discovered members and unresolved state before unblocking
+// waiters.
+func (g *unixGuard) finishReapedSweep(done chan struct{}, leader osprocess.Incarnation, members []osprocess.Incarnation, ops guardOps) {
+	updated, unresolved := sweepReapedSession(leader, members, ops)
+
+	g.mu.Lock()
+	for _, inc := range updated {
+		g.snapshot = appendIncarnation(g.snapshot, inc)
+	}
+	g.unresolved = g.unresolved || unresolved
+	g.reapedSwept = true
+	g.sweeping = nil
+	close(done)
+	g.mu.Unlock()
 }
 
 // sweepReapedSession freezes known surviving members of a reaped session with
@@ -118,15 +130,6 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 				break
 			}
 			discovered, outcome := scanSessionWithOps(leader.PID, witness, ops)
-			if outcome != scanValid {
-				if outcome == scanListFailed {
-					unresolved = true
-				}
-				if _, stillAlive := aliveWitness(members, ops); stillAlive {
-					continue
-				}
-				break
-			}
 			var fresh []osprocess.Incarnation
 			for _, inc := range discovered {
 				if !hasIncarnation(members, inc) {
@@ -136,10 +139,29 @@ func sweepReapedSession(leader osprocess.Incarnation, members []osprocess.Incarn
 			}
 			if len(fresh) > 0 {
 				trackReaperMembers(leader.PID, fresh)
-				continue
 			}
-			if allQuiesced {
-				settled = true
+			switch outcome {
+			case scanValid:
+				if len(fresh) > 0 {
+					continue
+				}
+				if allQuiesced {
+					settled = true
+				}
+			case scanWitnessLost:
+				if _, stillAlive := aliveWitness(members, ops); stillAlive {
+					continue
+				}
+			case scanListFailed:
+				unresolved = true
+				if _, stillAlive := aliveWitness(members, ops); stillAlive {
+					continue
+				}
+			case scanUncertain:
+				if _, stillAlive := aliveWitness(members, ops); stillAlive {
+					continue
+				}
+				unresolved = true
 			}
 			break
 		}
@@ -196,21 +218,25 @@ func scanSessionWithOps(sid int, witness osprocess.Incarnation, ops guardOps) ([
 		return nil, scanListFailed
 	}
 	var members []osprocess.Incarnation
+	uncertain := false
 	for _, pid := range pids {
 		if pid <= 0 || pid == sid {
 			continue
 		}
-		inc, ok := ops.incarnationOf(pid)
-		if !ok {
-			continue
+		inc, inspection := ops.inspectCandidate(pid, sid)
+		switch inspection {
+		case osprocess.SessionMemberVerified:
+			members = appendIncarnation(members, inc)
+		case osprocess.SessionMemberAbsentOrReplaced:
+		case osprocess.SessionMemberUncertain:
+			uncertain = true
 		}
-		if ops.incarnationInSession != nil && !ops.incarnationInSession(inc, sid) {
-			continue
-		}
-		members = appendIncarnation(members, inc)
 	}
 	if !ops.incarnationAlive(witness) {
 		return nil, scanWitnessLost
+	}
+	if uncertain {
+		return members, scanUncertain
 	}
 	return members, scanValid
 }

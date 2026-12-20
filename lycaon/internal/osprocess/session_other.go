@@ -10,3 +10,8 @@ func SessionMembersChecked(int) ([]int, bool) { return nil, false }
 
 // InSession reports false when session membership cannot be checked on this platform.
 func InSession(Incarnation, int) bool { return false }
+
+// InspectSessionMember reports uncertain when session inspection is unavailable.
+func InspectSessionMember(int, int) (Incarnation, SessionInspection) {
+	return Incarnation{}, SessionMemberUncertain
+}

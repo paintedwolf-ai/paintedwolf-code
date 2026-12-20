@@ -9,3 +9,14 @@ const (
 	StateStopped
 	StateExited
 )
+
+// SessionInspection classifies whether a candidate PID listed in a session is
+// verified to belong to that session, proven exited or replaced, or could not
+// be verified due to an uncertain inspection error.
+type SessionInspection uint8
+
+const (
+	SessionMemberVerified SessionInspection = iota
+	SessionMemberAbsentOrReplaced
+	SessionMemberUncertain
+)

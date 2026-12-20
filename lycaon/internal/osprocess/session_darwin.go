@@ -2,7 +2,12 @@
 
 package osprocess
 
-import "golang.org/x/sys/unix"
+import (
+	"errors"
+	"syscall"
+
+	"golang.org/x/sys/unix"
+)
 
 // SessionMembers lists every process whose session id is sid, whatever
 // process group it moved itself into. The leader is included while it exists.
@@ -40,14 +45,43 @@ func InSession(inc Incarnation, sid int) bool {
 	if sid <= 0 || inc.PID <= 0 || inc.Start <= 0 {
 		return false
 	}
-	start, ok := StartTime(inc.PID)
-	if !ok || start != inc.Start {
-		return false
+	found, status := InspectSessionMember(inc.PID, sid)
+	return status == SessionMemberVerified && found == inc
+}
+
+// InspectSessionMember binds a candidate PID listed in session sid and
+// distinguishes a verified member from a known exit/replacement or an
+// uncertain inspection failure.
+func InspectSessionMember(pid, sid int) (Incarnation, SessionInspection) {
+	if pid <= 0 || sid <= 0 {
+		return Incarnation{}, SessionMemberAbsentOrReplaced
 	}
-	got, err := unix.Getsid(inc.PID)
-	if err != nil || got != sid {
-		return false
+	start, ok := StartTime(pid)
+	if !ok {
+		if !Alive(pid) {
+			return Incarnation{}, SessionMemberAbsentOrReplaced
+		}
+		return Incarnation{}, SessionMemberUncertain
 	}
-	after, ok := StartTime(inc.PID)
-	return ok && after == inc.Start
+	got, err := unix.Getsid(pid)
+	if err != nil {
+		if errors.Is(err, syscall.ESRCH) || !Alive(pid) {
+			return Incarnation{}, SessionMemberAbsentOrReplaced
+		}
+		return Incarnation{}, SessionMemberUncertain
+	}
+	if got != sid {
+		return Incarnation{}, SessionMemberAbsentOrReplaced
+	}
+	after, ok := StartTime(pid)
+	if !ok {
+		if !Alive(pid) {
+			return Incarnation{}, SessionMemberAbsentOrReplaced
+		}
+		return Incarnation{}, SessionMemberUncertain
+	}
+	if after != start {
+		return Incarnation{}, SessionMemberAbsentOrReplaced
+	}
+	return Incarnation{PID: pid, Start: start}, SessionMemberVerified
 }
