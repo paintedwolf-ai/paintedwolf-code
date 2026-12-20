@@ -176,7 +176,7 @@ func (d *debouncer) flush(ctx context.Context) {
 		}
 		d.mu.Unlock()
 		if len(keys) == 0 {
-			return
+			break
 		}
 		for _, k := range keys {
 			d.mu.Lock()
@@ -185,6 +185,19 @@ func (d *debouncer) flush(ctx context.Context) {
 			if ent != nil {
 				d.deliver(ctx, k, ent)
 			}
+		}
+	}
+	d.mu.Lock()
+	active := make([]<-chan struct{}, 0, len(d.active))
+	for ent := range d.active {
+		active = append(active, ent.done)
+	}
+	d.mu.Unlock()
+	for _, done := range active {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return
 		}
 	}
 }

@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -130,5 +132,87 @@ func TestDebouncerDoesNotCoverAnUnpublishedEpochBetweenChanges(t *testing.T) {
 	case <-done:
 	default:
 		t.Fatal("the delivered burst did not settle its publication")
+	}
+}
+
+func TestDebouncerFlushWaitsForClaimedInFlightDelivery(t *testing.T) {
+	dir := t.TempDir()
+	wantDir := canonicalDir(dir)
+	d := newDebouncer(time.Hour)
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var enterOnce, releaseOnce sync.Once
+	releaseDelivery := func() { releaseOnce.Do(func() { close(release) }) }
+	var recorded atomic.Bool
+
+	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+		if ev.ProjectDir != wantDir {
+			return
+		}
+		enterOnce.Do(func() {
+			close(entered)
+			<-release
+		})
+		recorded.Store(true)
+	}))
+	defer releaseDelivery()
+
+	done := d.NotifyWorktreeChanges(t.Context(), dir, []WorktreeChange{{Path: "a.txt", Kind: WorktreeChangeContent}}, SourceMutation)
+	if done == nil {
+		t.Fatal("accepted burst has no completion channel")
+	}
+	key := physicalDir(dir)
+	d.mu.Lock()
+	ent := d.pending[key]
+	if ent != nil && ent.timer != nil {
+		ent.timer.Stop()
+	}
+	d.mu.Unlock()
+	if ent == nil {
+		t.Fatal("expected pending debounce entry")
+	}
+
+	deliverDone := make(chan struct{})
+	go func() {
+		defer close(deliverDone)
+		d.deliver(t.Context(), key, ent)
+	}()
+	defer func() {
+		releaseDelivery()
+		<-deliverDone
+	}()
+	<-entered
+
+	d.mu.Lock()
+	pendingCount, activeCount := len(d.pending), len(d.active)
+	d.mu.Unlock()
+	if pendingCount != 0 || activeCount != 1 {
+		t.Fatalf("claimed in-flight state: pending=%d active=%d, want pending=0 active=1", pendingCount, activeCount)
+	}
+
+	flushed := make(chan struct{})
+	go func() {
+		d.flush(t.Context())
+		close(flushed)
+	}()
+	for range 16 {
+		runtime.Gosched()
+	}
+	select {
+	case <-flushed:
+		t.Fatal("flush returned before claimed in-flight delivery completed")
+	default:
+	}
+
+	releaseDelivery()
+	<-flushed
+	if !recorded.Load() {
+		t.Fatal("observer callback had not recorded event when flush returned")
+	}
+	select {
+	case <-done:
+	default:
+		t.Fatal("publication completion channel remained open after flush returned")
 	}
 }
