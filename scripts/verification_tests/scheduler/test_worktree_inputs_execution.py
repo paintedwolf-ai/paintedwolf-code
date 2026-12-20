@@ -32,7 +32,7 @@ from verification_lifecycle.worktree_inputs import (
     verify_request_inputs,
     verify_worktree_inputs,
 )
-from verification_tests.support import BatchFixture
+from verification_tests.support import BatchFixture, stage_fixture_gitengine, write_fixture_gitengine_pin
 
 
 def _write_executable(path: Path, body: str):
@@ -46,23 +46,11 @@ def _copy_gitengine_verifier_and_pin(repo: Path):
     scripts.mkdir(parents=True, exist_ok=True)
     for name in ("gitengine-fetch.sh", "sha256.sh"):
         shutil.copy2(SCRIPTS / name, scripts / name)
-    pin_dst = repo / "lycaon" / "config" / "gitengine" / "pin.yaml"
-    pin_dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(REPO_ROOT / "lycaon" / "config" / "gitengine" / "pin.yaml", pin_dst)
+    write_fixture_gitengine_pin(repo)
 
 
-def _stage_usable_gitengine(repo: Path, git_version="2.56.1", lfs_version="3.8.1"):
-    base = repo / "lycaon-den" / "src-tauri" / "engine-root" / "gitengine"
-    (base / "libexec" / "git-core").mkdir(parents=True, exist_ok=True)
-    _write_executable(
-        base / "bin" / "git",
-        f"#!/bin/sh\necho 'git version {git_version}'\n",
-    )
-    _write_executable(
-        base / "bin" / "git-lfs",
-        f"#!/bin/sh\necho 'git-lfs/{lfs_version} (GitHub; linux amd64)'\n",
-    )
-    return base
+def _stage_usable_gitengine(repo: Path):
+    return stage_fixture_gitengine(repo)
 
 
 def _stage_usable_node_modules(repo: Path, tools=("tsc", "vite", "playwright"), packages=("yjs",)):
@@ -152,7 +140,7 @@ class WorktreeInputResolutionTests(unittest.TestCase):
             base = root / "lycaon-den" / "src-tauri" / "engine-root" / "gitengine"
             (base / "libexec" / "git-core").mkdir(parents=True)
             _write_executable(base / "bin" / "git", "#!/bin/sh\nexit 1\n")
-            _write_executable(base / "bin" / "git-lfs", "#!/bin/sh\necho 'git-lfs/3.8.1'\n")
+            _write_executable(base / "bin" / "git-lfs", "#!/bin/sh\necho 'git-lfs/9.8.7'\n")
             self.assertIn(GITENGINE_REPAIR, check_gitengine(root))
 
             # Wrong Git version is rejected by canonical verifier.
@@ -319,6 +307,24 @@ class WorktreeInputAdmissionTests(BatchFixture):
         self.assertIn(GITENGINE_REPAIR, queued_output)
         records = self.records()
         self.assertFalse(any("packages" in r for r in records), f"unexpected digest child calls: {records}")
+
+    def test_root_notice_fallback_with_empty_tauri_notice_survives_snapshot_capture(self):
+        # Both notices paths are gitignored in the real repo; root-only valid notice with an
+        # empty Tauri file must pass admission, stage into the snapshot, and execute cleanly.
+        (self.repo / ".gitignore").write_text(
+            ".task/\n.bin/\nTHIRD-PARTY-NOTICES.md\nlycaon-den/src-tauri/THIRD-PARTY-NOTICES.md\n",
+            encoding="utf-8",
+        )
+        self.git("add", ".gitignore")
+        self.git("-c", "user.name=Verification fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "Ignore notice paths like live repo")
+        tauri_notices = self.repo / "lycaon-den" / "src-tauri" / "THIRD-PARTY-NOTICES.md"
+        tauri_notices.parent.mkdir(parents=True, exist_ok=True)
+        tauri_notices.write_text("", encoding="utf-8")
+        (self.repo / "THIRD-PARTY-NOTICES.md").write_text("# Root notices\n", encoding="utf-8")
+        self.queue.resume()
+        self.collect(self.start("unit"), code=0)
+        self.assertTrue(any(r.get("name") == "unit" for r in self.records()))
 
 
 if __name__ == "__main__":

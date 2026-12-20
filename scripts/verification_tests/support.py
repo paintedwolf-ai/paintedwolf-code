@@ -19,6 +19,44 @@ execution = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(execution)
 
 
+def write_fixture_gitengine_pin(repo: Path, git_version="9.9.9", lfs_version="9.8.7", sha256="0" * 64):
+    """Write a self-contained gitengine pin manifest independent of the live repository pin."""
+    pin = repo / "lycaon" / "config" / "gitengine" / "pin.yaml"
+    pin.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        f'git_version: "{git_version}"',
+        f'lfs_version: "{lfs_version}"',
+        "platforms:",
+    ]
+    for plat in ("darwin-arm64", "linux-amd64", "linux-arm64"):
+        lines.extend([
+            f"  {plat}:",
+            '    url: "https://example.invalid/git.tar.gz"',
+            '    build: "fixture.1"',
+            f'    reported_version: "{git_version}"',
+            f'    sha256: "{sha256}"',
+            '    git: "bin/git"',
+            '    lfs: "bin/git-lfs"',
+            '    exec_path: "libexec/git-core"',
+        ])
+    pin.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return pin
+
+
+def stage_fixture_gitengine(repo: Path, git_version="9.9.9", lfs_version="9.8.7", bin_git_version=None):
+    """Stage a self-contained pin manifest and matching executable git/git-lfs stubs."""
+    write_fixture_gitengine_pin(repo, git_version=git_version, lfs_version=lfs_version)
+    base = repo / "lycaon-den" / "src-tauri" / "engine-root" / "gitengine"
+    (base / "bin").mkdir(parents=True, exist_ok=True)
+    (base / "libexec" / "git-core").mkdir(parents=True, exist_ok=True)
+    reported = bin_git_version or git_version
+    for name, out in (("git", f"git version {reported}"), ("git-lfs", f"git-lfs/{lfs_version} (fixture)")):
+        tool = base / "bin" / name
+        tool.write_text(f"#!/bin/sh\necho '{out}'\n", encoding="utf-8")
+        tool.chmod(0o755)
+    return base
+
+
 @unittest.skipIf(os.name == "nt", "batch leases require inherited POSIX file locks")
 class BatchFixture(unittest.TestCase):
     def setUp(self):
