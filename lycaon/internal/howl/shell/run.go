@@ -119,7 +119,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		}
 		s.module.Begin(ctx)
 		defer s.module.End()
-		s.records.Begin(ctx)
+		s.records.BeginStatement(ctx, s.statements)
 		defer s.records.End()
 		defer func() { s.store.tracing = nil }()
 		if len(p.Writes) != 0 {
@@ -146,8 +146,11 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			return err
 		}
 		for _, cov := range s.records.StatementCoverage() {
-			deps.add(Source{Root: s.store.leases["main"].RootID, Relation: string(cov.Relation), Reason: string(cov.Reason)})
-			s.result.Coverage = append(s.result.Coverage, cov)
+			deps.add(Source{Root: cov.RootID, Snapshot: cov.Snapshot, Relation: string(cov.Entry.Relation), Reason: string(cov.Entry.Reason)})
+			s.result.Coverage = append(s.result.Coverage, cov.Entry)
+		}
+		for _, cov := range s.records.StatementCoverageReads() {
+			deps.add(Source{Root: cov.RootID, Snapshot: cov.Snapshot, Relation: string(cov.Entry.Relation)})
 		}
 		if p.Persistent() && !p.DDL && p.Intent == "" {
 			s.store.tx.affected += s.changes
@@ -225,6 +228,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 			return errors.New("truncated write output")
 		}
 		s.result.OutputTruncated = true
+		s.records.RecordDeliveryTruncation("output_truncated")
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement %d: output truncated\n", s.statements)
 	}
 	return nil

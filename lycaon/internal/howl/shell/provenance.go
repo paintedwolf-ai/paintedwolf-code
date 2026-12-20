@@ -195,7 +195,12 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 			// A record relation is read by its cursor; planning reads nothing.
 			for alias, l := range s.store.leases {
 				if o.DB == "" || o.DB == alias {
-					deps.add(Source{Root: l.RootID, Relation: o.Name})
+					deps.add(Source{Root: l.RootID, Snapshot: s.records.Snapshot(alias), Relation: o.Name})
+					if o.Name == "coverage" {
+						for _, cov := range s.records.CoverageForAlias(alias) {
+							deps.add(Source{Root: cov.RootID, Snapshot: cov.Snapshot, Relation: string(cov.Entry.Relation)})
+						}
+					}
 				}
 			}
 			continue
