@@ -153,14 +153,14 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	queue.Branches.SetWorkerWorkspaceManager(mgr)
 	fw := &faultWorkspaces{inner: mgr}
 	records := workerrecords.New(sqlDB)
-	ls := &mutableLaneState{inner: workerlane.NewM14State(queue)}
+	ls := &mutableLaneState{inner: workerlane.NewM14State(queue.reads)}
 	lanes := &WorkerLanes{Lanes: workerlane.New(fw, records), Records: records, State: ls, Checkpoints: rec}
 	queue.Branches.SetWorkerLanes(lanes)
 
 	decisions := sessiondecisions.NewSQL(sqlDB)
 	ops := &workerops.Service{
 		Reader: workerops.Reader{
-			Records: records, Jobs: queue, Decisions: decisions,
+			Records: records, Jobs: queue.reads, Decisions: decisions,
 			Readiness: func(ctx context.Context, actor workerrecords.Actor, workerID string) (bool, error) {
 				prep, ok, err := records.LatestPreparation(ctx, actor, workerID)
 				if err != nil || !ok {
@@ -181,13 +181,13 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	rejectFmt := guidance.NewStaticRejectFormatter(cfg)
 
 	merge := &MergeService{
-		Queue: queue, Branches: queue.Branches,
+		Queue: queue.reads, Branches: queue.Branches,
 		Store:        queueServices.Promotions,
 		Projects:     projects,
 		Workspace:    mgr,
 		Reject:       rejectFmt,
 		Names:        records,
-		Sessions:     queue,
+		Sessions:     queue.reads,
 		SourceLedger: ledger,
 		DataDir:      dataDir,
 		Lanes:        lanes,
@@ -197,10 +197,10 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	msgStore.SetEventOutbox(outbox, &events.Publisher{})
 	shown := &shownOnce{taken: map[string]bool{}, hidden: map[string]bool{}}
 	answer := &AnswerDecisionService{
-		Queue: queue, Decisions: decisions, Resolver: NewSQLDecisionResolver(msgStore, queue),
+		Queue: queue, Tasks: queue.reads, Decisions: decisions, Resolver: NewSQLDecisionResolver(msgStore, queue),
 		Reject: rejectFmt, Shown: shown,
 	}
-	cancel := &CancelService{Queue: queue, Reject: rejectFmt, Names: records}
+	cancel := &CancelService{Queue: queue, Tasks: queue.reads, Reject: rejectFmt, Names: records}
 
 	reg := tools.NewDefaultRegistry()
 	agents := orchestrationtest.Registry(t)
@@ -208,7 +208,7 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	testutil.FailErr(t, "register task", RegisterTaskTool(reg, TaskToolDeps{
 		Queue: queue, Agents: agents, Workers: DefaultWorkersConfig(), WorkerRecords: records, Reviews: ops, Plan: plan,
 	}))
-	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{Ops: ops, Queue: queue, Workers: DefaultWorkersConfig(), Plan: plan}))
+	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{Ops: ops, Queue: queue, Tasks: queue.reads, Workers: DefaultWorkersConfig(), Plan: plan}))
 	testutil.FailErr(t, "register overlay tools", RegisterOverlayTools(reg, OverlayToolDeps{Merge: merge, Results: ops}))
 	testutil.FailErr(t, "register answer tool", RegisterAnswerDecisionTool(reg, AnswerDecisionToolDeps{Answer: answer, Workers: ops}))
 	testutil.FailErr(t, "register cancel tool", RegisterWorkerCancelTool(reg, CancelToolDeps{Cancel: cancel, Workers: ops}))
@@ -675,7 +675,7 @@ func TestBlockingQuestionStopLineageAndOrdinaryPathContracts(t *testing.T) {
 	_, _, err = e.invoke(t, "answer_decision", "ans-twice", map[string]any{"worker": "asker", "answer": "Actually Latin-1"})
 	wantReject(t, err, DecisionNotFoundCode)
 
-	resumed, ok := e.queue.Get(askJob.ID)
+	resumed, ok := e.queue.reads.Get(askJob.ID)
 	if !ok || resumed.Status != api.WorkerStatusPending {
 		t.Fatalf("resumed job = %+v, want same job pending again", resumed)
 	}
@@ -686,7 +686,7 @@ func TestBlockingQuestionStopLineageAndOrdinaryPathContracts(t *testing.T) {
 	// Stopping asker cancels only asker's lineage; sibling's running job and lane stay untouched.
 	_, _, err = e.invoke(t, "worker_cancel", "stop-asker", map[string]any{"worker": "asker", "reason": "no longer needed"})
 	testutil.FailErr(t, "cancel asker", err)
-	sibAfter, ok := e.queue.Get(sibJob.ID)
+	sibAfter, ok := e.queue.reads.Get(sibJob.ID)
 	if !ok || sibAfter.Status != api.WorkerStatusRunning {
 		t.Fatalf("sibling disturbed by cancelling asker: %+v", sibAfter)
 	}

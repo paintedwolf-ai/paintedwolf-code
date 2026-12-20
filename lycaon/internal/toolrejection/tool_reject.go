@@ -1,6 +1,7 @@
 package toolrejection
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -25,6 +26,7 @@ const (
 
 // ToolReject carries a structured tool-failure observation.
 type ToolReject struct {
+	DatabaseRecovery      DatabaseRecoveryResolver             `json:"-"`
 	SecretRequestPosition string                               `json:"-"`
 	ProtectedRedirect     *ProtectedRedirect                   `json:"-"`
 	CapabilityContract    *toolcontract.ToolCapabilitySnapshot `json:"-"`
@@ -42,6 +44,37 @@ type ToolReject struct {
 	Retryable    bool
 	OwnerRef     string
 }
+
+// DatabaseRecoveryResolver projects live database recovery for a recipient's
+// session and profile. It returns ok=false when the recipient is not the
+// producer's audience or the database view can no longer be verified.
+type DatabaseRecoveryResolver func(ctx context.Context, session, profile string) (DatabaseRecovery, bool)
+
+// DatabaseRecovery holds recipient facts, never sentences. Operands are the
+// host-quoted command words the standing prompt teaches.
+type DatabaseRecovery struct {
+	// Discovery is the referenced entry when still visible, else the first.
+	Discovery, Relation string
+	// Namespace is the quoted namespace folder word.
+	Namespace string
+	// Visible lists at most DatabaseVisibleCap operands in authorized order;
+	// More counts the rest.
+	Visible []string
+	More    int
+	// Roots lists at most DatabaseVisibleCap writable database operands in
+	// authorized order when Save holds (a one-element list for the referenced
+	// writable entry when visible); RootsMore counts the rest.
+	Roots     []string
+	RootsMore int
+	// Save holds when the recipient may write an ordinary file; Writable when
+	// it may also save changes to the referenced database.
+	Save, Writable bool
+	// Python holds when the managed Python route reaches these databases.
+	Python bool
+}
+
+// DatabaseVisibleCap bounds the operands one refusal lists.
+const DatabaseVisibleCap = 5
 
 // ProtectedRedirect carries the already screened facts for a refused redirect.
 type ProtectedRedirect struct {

@@ -16,7 +16,7 @@ func TestTaggerCacheGoSource(t *testing.T) {
 	if parsed.noTagger || parsed.failure != nil {
 		t.Fatalf("parse = %+v", parsed)
 	}
-	if len(parsed.tags) == 0 {
+	if len(parsed.facts.Tags) == 0 {
 		t.Fatal("expected definition tags")
 	}
 }

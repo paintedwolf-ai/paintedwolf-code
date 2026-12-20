@@ -14,8 +14,10 @@ import (
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pongoplain"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
@@ -26,6 +28,16 @@ import (
 // CartesianSummary aggregates reach/claim violations, render cache statistics,
 // skill audit metrics, and branch/cell coverage across every recipient host state.
 type CartesianSummary struct {
+	DatabaseCells, DatabaseReuses int
+	databaseProjections           map[databaseProjection]bool
+	databasePython                map[databaseProjection]databasePython
+	// PythonCells counts eligible cells independently of the program map,
+	// which counts the cells teaching each distinct program.
+	PythonCells    int
+	PythonPrograms map[PythonProgram]int
+	// TemporaryStorageClaims counts the cells rendering each distinct
+	// temporary-storage claim.
+	TemporaryStorageClaims map[TemporaryStorageClaim]int
 	// Accumulated across parallel sweeps; merged by mergeAccumulated.
 	Violations                     []string
 	PythonRoutingViolations        []string
@@ -68,6 +80,12 @@ func (sum *CartesianSummary) mergeAccumulated(part *CartesianSummary) {
 	sum.WorkerArtifactCount += part.WorkerArtifactCount
 	sum.KickAndNudgeCount += part.KickAndNudgeCount
 	sum.InjectAndGuidanceCount += part.InjectAndGuidanceCount
+	sum.DatabaseCells += part.DatabaseCells
+	sum.DatabaseReuses += part.DatabaseReuses
+	sum.addPython(databasePython{part.PythonCells, part.PythonPrograms})
+	for claim, n := range part.TemporaryStorageClaims {
+		sum.addTemporaryStorageClaim(claim, n)
+	}
 	sum.ToolDescriptionCount += part.ToolDescriptionCount
 	sum.OARRuleEvalCount += part.OARRuleEvalCount
 }
@@ -461,6 +479,16 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		"step.when paintedwolf.command_operation_reachable requires ObserveCommandOperationReach() to verify command is Callable/Loadable with >=1 admitted program form, which structurally implies Sequence(command) == true")
 	tracker.ExpectZeroRuleBranch(isolation.CodeTerminalOperationRefused, "steps[0].reach", hoststate.ExpectedZeroFalse,
 		"command_external_reachable requires ProgramMode(external, dispatch), which requires command to be Callable or Loadable; the bare command step has no arguments that Sequence can reject")
+	const dbDiscoveryReach = "BlockPlane sets database_discovery and database_relation only when gc.Reach.AcceptsField(\"command\", \"command\") && gc.Reach.ProgramMode(\"sqlite3\", \"query\"), which structurally implies Sequence(command, sqlite3 -readonly ...) == true"
+	tracker.ExpectZeroRuleBranch(projectpaths.DatabaseOperandProtectedCode, "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
+	tracker.ExpectZeroRuleBranch("COMMAND_DATABASE_STOPPED", "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
+	tracker.ExpectZeroRuleBranch("COMMAND_DATABASE_STOPPED", "steps[1].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
+	tracker.ExpectZeroRuleBranch("COMMAND_RECORDS_FILTER_REQUIRED", "steps[0].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
+	tracker.ExpectZeroRuleBranch(string(pythonruntime.StopDatabaseProtected), "steps[1].reach", hoststate.ExpectedZeroFalse, dbDiscoveryReach)
+	tracker.ExpectZeroRuleBranch(projectpaths.DatabaseOperandProtectedCode, "steps[1].reach", hoststate.ExpectedZeroFalse,
+		"step.when paintedwolf.database_python requires gc.Reach.AcceptsField(\"python\", \"module\") in BlockPlane, which structurally implies Sequence(python, module=portablepython.help) == true")
+	tracker.ExpectZeroRuleBranch(string(pythonruntime.StopDatabaseProtected), "steps[0].reach", hoststate.ExpectedZeroFalse,
+		"step.when paintedwolf.database_python requires gc.Reach.AcceptsField(\"python\", \"module\") in BlockPlane, which structurally implies Sequence(python, module=portablepython.help) == true")
 }
 
 type namedWorkerResolver struct {

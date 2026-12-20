@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -33,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/hostenv"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -135,6 +137,9 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	if resp.Stop != nil {
 		terminalReject = pythonTerminalRejectionForTurn(resp, tc)
 		stopCode = terminalReject.Code
+		if resp.Stop.Code == pythonruntime.StopDatabaseProtected {
+			terminalReject.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, nil, "")
+		}
 	}
 	statePythonCardFactsWithCode(tc.Effects.Out, resp, stopCode)
 	encoded, err := json.Marshal(resp)
@@ -336,6 +341,8 @@ func buildPortablePythonRequest(
 
 	http.Tool = tc
 	return portablepython.ToolRequest{
+		Databases:          pythonDatabases(ctx, boundary, tc, roots, initiatingTool),
+		WorkspaceHelp:      renderWorkspaceHelp,
 		ManagedRequestHelp: authority.ResolvesSecrets,
 		HTTP:               http,
 		CallID:             tc.Identity.ToolCallID,
@@ -352,6 +359,10 @@ func buildPortablePythonRequest(
 		Editor:             editorBridge,
 		MutationDoor:       mutationDoor,
 	}
+}
+
+func renderWorkspaceHelp(ctx context.Context, namespace, basename string) (string, error) {
+	return guidance.RenderGuidanceWithReach(ctx, toolreach.FromContext(ctx), "enrich/workspace-python", prompts.WorkspacePythonFacts(namespace, basename))
 }
 
 func buildPythonSessionPolicy(tc tools.ToolContext, readOnly bool) pythonadmission.PolicyEvaluator {

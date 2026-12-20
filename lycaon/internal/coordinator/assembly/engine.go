@@ -119,6 +119,7 @@ type AssemblyDeps struct {
 	Prompts                 prompts.PromptTemplateEngine
 	Injects                 *prompts.InjectRenderer
 	WorkspaceRoots          WorkspaceRootsLoader
+	ProjectDatabases        func(context.Context, string, string, []map[string]any) []map[string]any
 	ProjectOverlayRootPaths ProjectOverlayRootPaths
 	SessionView             SessionView
 	AgentsMD                AgentsMD

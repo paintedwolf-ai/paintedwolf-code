@@ -82,7 +82,6 @@ func parseCandidates(ctx context.Context, absRoot string, cands []candidate, lan
 	}
 	defer func() { _ = fsRoot.Close() }()
 
-	cache := &taggerCache{}
 	files := make([]scannedFile, 0, len(cands))
 	for _, c := range cands {
 		if ctx.Err() != nil {
@@ -107,7 +106,7 @@ func parseCandidates(ctx context.Context, absRoot string, cands []candidate, lan
 			skip.LangFiltered++
 			continue
 		}
-		outcome := tagSourceWithGrammar(ctx, c.rel, src, *entry, cache)
+		outcome, _ := tagSourceWithGrammarTree(ctx, c.rel, src, *entry, DefinitionFacts, false)
 		if outcome.Failure != nil && len(failures) < tsparse.MaxFailureExamples {
 			failures = append(failures, tsparse.FileFailure{Path: c.rel, Phase: "source", Failure: outcome.Failure})
 		}

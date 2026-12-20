@@ -72,7 +72,8 @@ func TestWorkspaceRootsPromptMarksSessionFolderAndOmittedCount(t *testing.T) {
 				}
 			}
 
-			vars := map[string]any{"project_dir": activePath, "root_count": rootCount, "workspace_roots": rows, "workspace_roots_omitted_count": omitted}
+			vars := map[string]any{"project_dir": activePath, "root_count": rootCount}
+			prompts.SetWorkspaceRootRows(vars, rows, omitted)
 			block, err := engine.Render(ctx, "partials/workspace-roots.md", vars)
 			contractcheck.FailErr(t, "render workspace-roots", err)
 			assertNoHostPaths(t, "workspace-roots", block, refs)

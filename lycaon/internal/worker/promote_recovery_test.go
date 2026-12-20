@@ -28,8 +28,8 @@ func testPromoteCrashAfterCommit(t *testing.T) {
 		_, err := queue.Enqueue(ctx, api.WorkerTask{ID: id, ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: root, AgentType: "implementer", Prompt: "p", Brief: "b", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}})
 		testutil.FailErr(t, "enqueue", err)
 		testutil.FailErr(t, "set merge status", queueServices.Promotions.SetMergeStatus(ctx, id, status))
-		svc := &MergeService{Queue: queue, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
-		task, ok := queue.Get(id)
+		svc := &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: queueServices.Promotions, DataDir: t.TempDir()}
+		task, ok := queue.reads.Get(id)
 		if !ok {
 			t.Fatal("job not found")
 		}
@@ -202,9 +202,9 @@ func TestRecoverOrphanedMergeAppliesEndsWithoutWaitingAfterRepair(t *testing.T) 
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	svc := &MergeService{Queue: queue, Branches: queue.Branches, Store: cancelAfterRepair{MergeStore: queueServices.Promotions, cancel: cancel}, DataDir: t.TempDir()}
+	svc := &MergeService{Queue: queue.reads, Branches: queue.Branches, Store: cancelAfterRepair{MergeStore: queueServices.Promotions, cancel: cancel}, DataDir: t.TempDir()}
 	testutil.FailErr(t, "recover", svc.RecoverOrphanedMergeApplies(ctx))
-	if task, ok := queue.Get(id); !ok || task.MergeStatus == api.WorkerMergeStatusApplying {
+	if task, ok := queue.reads.Get(id); !ok || task.MergeStatus == api.WorkerMergeStatusApplying {
 		t.Fatalf("crashed promotion left applying: %+v", task)
 	}
 }

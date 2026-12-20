@@ -1,0 +1,169 @@
+package recordrelations
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// Relation is the compiled form of one catalog entry and its DDL columns.
+type Relation struct {
+	Name         Name
+	Database     Database
+	Kind         Kind
+	Owner        string
+	Evidence     Evidence
+	Untrusted    []string
+	Persistable  bool
+	Completeness Completeness
+	Requires     []Require
+	// Columns are the visible DDL columns in order; Arguments are the hidden
+	// columns that carry table-valued arguments, after them.
+	Columns   []string
+	Arguments []string
+}
+
+// Lookup returns the compiled relation with this name.
+func Lookup(name string) (Relation, bool) {
+	for _, r := range compiled {
+		if string(r.Name) == name {
+			return r, true
+		}
+	}
+	return Relation{}, false
+}
+
+// Request carries the equality constraints SQLite pushed to a read, keyed by
+// column or argument name. Values are SQLite values (string, int64, float64,
+// []byte or nil).
+type Request struct {
+	Equal map[string]any
+}
+
+// FilterRequiredError reports a read without a value it requires. Column is a
+// required column or table-valued argument.
+type FilterRequiredError struct {
+	Relation Name
+	Column   string
+}
+
+func (e *FilterRequiredError) Error() string {
+	return fmt.Sprintf("record relation %s requires %s", e.Relation, e.Column)
+}
+
+// ErrNoReader reports a relation whose reader is not bound in this session.
+var ErrNoReader = errors.New("record relation has no reader")
+
+// Example is a query of the right shape for a relation that requires a value:
+// each required value comes from the newest row of its declared source.
+// Names are catalog identifiers, never model text.
+func (r Relation) Example() string {
+	if len(r.Requires) == 0 {
+		return ""
+	}
+	type group struct {
+		source  Name
+		order   string
+		columns []string
+		as      []string
+	}
+	var groups []*group
+	pin := make([]string, 0, len(r.Requires))
+	for _, q := range r.Requires {
+		var g *group
+		for _, candidate := range groups {
+			if candidate.source == q.From.Relation && candidate.order == q.From.Order {
+				g = candidate
+			}
+		}
+		if g == nil {
+			g = &group{source: q.From.Relation, order: q.From.Order}
+			groups = append(groups, g)
+		}
+		alias := fmt.Sprintf("v%d", len(pin))
+		g.columns = append(g.columns, q.From.Column)
+		g.as = append(g.as, alias)
+		pin = append(pin, fmt.Sprintf("r.%s = s%d.%s", q.Column, slicesIndex(groups, g), alias))
+	}
+	var b strings.Builder
+	b.WriteString("SELECT r.* FROM ")
+	for i, g := range groups {
+		selected := make([]string, len(g.columns))
+		present := make([]string, len(g.columns))
+		for j, c := range g.columns {
+			selected[j] = c + " AS " + g.as[j]
+			present[j] = c + " IS NOT NULL"
+		}
+		fmt.Fprintf(&b, "(SELECT %s FROM %s WHERE %s ORDER BY %s DESC LIMIT 1) AS s%d CROSS JOIN ",
+			strings.Join(selected, ", "), g.source, strings.Join(present, " AND "), g.order, i)
+	}
+	fmt.Fprintf(&b, "%s AS r WHERE %s LIMIT 20", r.Name, strings.Join(pin, " AND "))
+	return b.String()
+}
+
+func slicesIndex[T comparable](list []T, v T) int {
+	for i, x := range list {
+		if x == v {
+			return i
+		}
+	}
+	return -1
+}
+
+// read dispatches one statement read to a bound reader.
+type reader func(context.Context, Request) ([][]any, []CoverageEntry, error)
+
+// Read calls the reader bound for a relation once and returns its rows as
+// SQLite values in visible column order alongside any typed coverage gaps.
+func (r *Readers) Read(ctx context.Context, name Name, req Request) ([][]any, []CoverageEntry, error) {
+	if r == nil {
+		return nil, nil, ErrNoReader
+	}
+	read := r.reader(name)
+	if read == nil {
+		return nil, nil, ErrNoReader
+	}
+	return read(ctx, req)
+}
+
+func text(v *string) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
+
+func integer(v *int64) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
+
+type row interface{ values() []any }
+
+func adapt[T row](name Name, read func(context.Context, Request) ([]T, []Incomplete, error)) reader {
+	if read == nil {
+		return nil
+	}
+	return func(ctx context.Context, req Request) ([][]any, []CoverageEntry, error) {
+		rel, ok := Lookup(string(name))
+		if !ok {
+			return nil, nil, fmt.Errorf("unknown record relation %s", name)
+		}
+		rows, incomplete, err := read(ctx, req)
+		if err != nil {
+			return nil, nil, err
+		}
+		coverage, err := validateIncomplete(rel, incomplete)
+		if err != nil {
+			return nil, nil, err
+		}
+		out := make([][]any, len(rows))
+		for i, r := range rows {
+			out[i] = r.values()
+		}
+		return out, coverage, nil
+	}
+}

@@ -39,7 +39,7 @@ func TestPendingDecisionControlsDurableWorkerCompletion(t *testing.T) {
 			}))
 			won, err := queue.Complete(t.Context(), claimed, api.WorkerResult{Status: status, Summary: "Waiting for a decision"})
 			testutil.FailErr(t, "settle worker", err)
-			job, ok := NewSQLServices(database, 1).Queue.Get(jobID)
+			job, ok := NewSQLServices(database, 1).Queue.reads.Get(jobID)
 			if !won || !ok || job.Status != api.WorkerStatusHeld || job.Result == nil || job.Result.Status != "needs_decision" || job.MergeStatus != "" || job.WorkspaceRoot != branch {
 				t.Fatalf("decision lifecycle after reopen: won=%v job=%+v", won, job)
 			}
@@ -52,7 +52,7 @@ func TestPendingDecisionControlsDurableWorkerCompletion(t *testing.T) {
 			testutil.FailErr(t, "reload decision", err)
 			resolver := NewSQLDecisionResolver(sessionstore.NewSQL(database), queue)
 			testutil.FailErr(t, "answer decision", resolver.Resolve(t.Context(), decision, api.Message{Role: api.MessageRoleUser, Content: "A"}))
-			job, _ = queue.Get(jobID)
+			job, _ = queue.reads.Get(jobID)
 			if job.Status != api.WorkerStatusPending || job.Result != nil || job.WorkspaceRoot != branch {
 				t.Fatalf("answered worker did not resume: %+v", job)
 			}

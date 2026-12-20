@@ -92,6 +92,9 @@ const (
 	StopMemoryLimitExceeded StopCode = "PYTHON_MEMORY_LIMIT_EXCEEDED"
 	StopOutputLimitExceeded StopCode = "PYTHON_OUTPUT_LIMIT_EXCEEDED"
 	StopCancelled           StopCode = "PYTHON_CANCELLED"
+	// StopDatabaseProtected ends a run that opened, changed or removed a
+	// session database as an ordinary file.
+	StopDatabaseProtected StopCode = "PYTHON_DATABASE_PROTECTED"
 )
 
 // ReferencePlace records the number of complete managed references in a finished output or published file.
