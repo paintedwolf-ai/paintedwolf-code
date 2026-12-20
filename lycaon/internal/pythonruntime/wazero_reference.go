@@ -248,9 +248,9 @@ func (r *WazeroRuntime) Close(ctx context.Context) error {
 // output/time/memory/work boundaries, settles the workspace adapter, and
 // releases all guest resources before returning.
 func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*ExecutionResult, error) {
-	targetMod, err := r.prepareModule(ctx, inv.Limits.MaxGuestWork)
-	if err != nil {
-		return nil, err
+	targetMod, prepErr := r.prepareModule(ctx, inv.Limits.MaxGuestWork)
+	if prepErr != nil {
+		return nil, prepErr
 	}
 
 	start := r.clock.Now()
