@@ -4,26 +4,30 @@ package hostsyntax
 type Grammar string
 
 const (
-	GrammarShell     Grammar = "shell"
-	GrammarPython    Grammar = "python"
-	GrammarToolCall  Grammar = "tool_call"
-	GrammarCallShape Grammar = "call_shape"
-	GrammarJSON      Grammar = "json"
+	GrammarShell    Grammar = "shell"
+	GrammarPython   Grammar = "python"
+	GrammarToolCall Grammar = "tool_call"
+	GrammarJSON     Grammar = "json"
 )
 
-// Value is text built by one of this package's encoders. Only this package's
-// types satisfy it, so holding a Value proves the text came from an encoder.
-type Value interface {
+// Encoded is text built by one of this package's encoders or shape builders.
+// Only this package's types satisfy it, so holding an Encoded value proves
+// the text came from hostsyntax.
+type Encoded interface {
 	String() string
-	Grammar() Grammar
 	encoded()
 }
 
-func (Shell) Grammar() Grammar     { return GrammarShell }
-func (Python) Grammar() Grammar    { return GrammarPython }
-func (ToolCall) Grammar() Grammar  { return GrammarToolCall }
-func (CallShape) Grammar() Grammar { return GrammarCallShape }
-func (JSON) Grammar() Grammar      { return GrammarJSON }
+// Value is executable text built by one of this package's grammar encoders.
+type Value interface {
+	Encoded
+	Grammar() Grammar
+}
+
+func (Shell) Grammar() Grammar    { return GrammarShell }
+func (Python) Grammar() Grammar   { return GrammarPython }
+func (ToolCall) Grammar() Grammar { return GrammarToolCall }
+func (JSON) Grammar() Grammar     { return GrammarJSON }
 
 func (Shell) encoded()     {}
 func (Python) encoded()    {}

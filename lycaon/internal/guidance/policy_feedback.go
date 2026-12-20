@@ -53,10 +53,10 @@ func RenderPolicyCopy(ctx context.Context, code, effect string, copy map[string]
 	})
 }
 
-// extractHostValues returns the sealed hostsyntax.Value inputs from details,
+// extractHostValues returns the sealed hostsyntax.Encoded inputs from details,
 // including host-built calls attached by OAR next_steps, so reject template
 // renders retain per-render provenance for every call they display.
-func extractHostValues(details map[string]any) []hostsyntax.Value {
+func extractHostValues(details map[string]any) []hostsyntax.Encoded {
 	if len(details) == 0 {
 		return nil
 	}
@@ -65,10 +65,10 @@ func extractHostValues(details map[string]any) []hostsyntax.Value {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	var out []hostsyntax.Value
+	var out []hostsyntax.Encoded
 	for _, k := range keys {
 		switch typed := details[k].(type) {
-		case hostsyntax.Value:
+		case hostsyntax.Encoded:
 			out = append(out, typed)
 		case []hostsyntax.Shell:
 			for _, item := range typed {
