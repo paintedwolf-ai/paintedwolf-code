@@ -15,40 +15,33 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func execStagedSQL(t *testing.T, stage shell.Staging, stmts ...string) {
+func execStagedSQL(t *testing.T, h *publishHarness, stage shell.Staging, stmts ...string) {
 	t.Helper()
-	lease, err := stage.Lease(t.Context())
-	testutil.FailErr(t, "stage lease", err)
-	sb := &stagedLeaseBroker{lease: lease}
-	r, err := shell.OpenReader(t.Context(), shell.Invocation{
-		Args:   []string{lease.Path},
+	sb := stageOnlyBroker{Broker: h.broker, operand: h.operand, stage: stage}
+	r, err := shell.OpenStaged(t.Context(), shell.Invocation{
+		Args:   []string{h.operand},
 		Broker: sb,
-		Budget: &noopSource{},
+		Budget: h.budget,
 	})
-	testutil.FailErr(t, "open reader", err)
+	testutil.FailErr(t, "open staged", err)
 	for _, stmt := range stmts {
-		cur, err := r.Execute(stmt, shell.Parameters{})
-		if err != nil {
-			_ = r.Close()
-			t.Fatalf("staged sql %q: %v", stmt, err)
-		}
-		if cur != nil {
-			_ = cur.Close()
+		switch strings.ToUpper(strings.TrimSpace(stmt)) {
+		case "COMMIT":
+			testutil.FailErr(t, "commit", r.Commit())
+		case "ROLLBACK":
+			testutil.FailErr(t, "rollback", r.Rollback())
+		default:
+			cur, err := r.Execute(stmt, shell.Parameters{})
+			if err != nil {
+				_ = r.Close()
+				t.Fatalf("staged sql %q: %v", stmt, err)
+			}
+			if cur != nil {
+				_ = cur.Close()
+			}
 		}
 	}
 	testutil.FailErr(t, "close reader", r.Close())
-}
-
-type stagedLeaseBroker struct {
-	lease *shell.Lease
-}
-
-func (b *stagedLeaseBroker) Open(context.Context, string, bool) (*shell.Lease, error) {
-	return b.lease, nil
-}
-
-func (b *stagedLeaseBroker) Guard(_ context.Context, _ []string, fn func() error) error {
-	return fn()
 }
 
 // TestStagedReviewBindsEveryEffect verifies that approval binds every
@@ -71,7 +64,7 @@ func TestStagedReviewBindsEveryEffect(t *testing.T) {
 			stmts = append(stmts, fmt.Sprintf("INSERT INTO entries(body) VALUES('row-%02d')", i))
 		}
 		stmts = append(stmts, "COMMIT")
-		execStagedSQL(t, stage, stmts...)
+		execStagedSQL(t, h, stage, stmts...)
 
 		req := shell.PublishStagedRequest{
 			Invocation: shell.Invocation{
@@ -104,7 +97,7 @@ func TestStagedReviewBindsEveryEffect(t *testing.T) {
 	t.Run("row outside sample requires fresh review", func(t *testing.T) {
 		h, stage, req, prep := buildStage(t)
 		// Mutate row #22, strictly outside the 10-row review sample.
-		execStagedSQL(t, stage, "UPDATE entries SET body='mutated-outside-sample' WHERE id=22")
+		execStagedSQL(t, h, stage, "UPDATE entries SET body='mutated-outside-sample' WHERE id=22")
 		_, _, err := shell.CommitStaged(t.Context(), req, prep)
 		if err == nil || shell.Kind(err) != shell.ReviewDenied {
 			t.Fatalf("CommitStaged after out-of-sample row edit = %v (kind=%q), want ReviewDenied", err, shell.Kind(err))
@@ -117,7 +110,7 @@ func TestStagedReviewBindsEveryEffect(t *testing.T) {
 	t.Run("sqlite_sequence change requires fresh review", func(t *testing.T) {
 		h, stage, req, prep := buildStage(t)
 		// Advance sqlite_sequence by inserting and deleting a row so table rows stay identical.
-		execStagedSQL(t, stage,
+		execStagedSQL(t, h, stage,
 			"INSERT INTO entries(body) VALUES('ephemeral')",
 			fmt.Sprintf("DELETE FROM entries WHERE id=%d", totalRows+1),
 		)
@@ -192,7 +185,7 @@ func TestStagedReviewBindsBase(t *testing.T) {
 		stage, err := h.stager.Stage(t.Context(), h.operand)
 		testutil.FailErr(t, "stage", err)
 		defer func() { _ = stage.Close() }()
-		execStagedSQL(t, stage, "INSERT INTO items VALUES(2,'staged')")
+		execStagedSQL(t, h, stage, "INSERT INTO items VALUES(2,'staged')")
 
 		req := shell.PublishStagedRequest{
 			Invocation: shell.Invocation{
@@ -227,7 +220,7 @@ func TestStagedReviewBindsBase(t *testing.T) {
 		stage, err := h.stager.Stage(t.Context(), h.operand)
 		testutil.FailErr(t, "stage", err)
 		defer func() { _ = stage.Close() }()
-		execStagedSQL(t, stage, "INSERT INTO items VALUES(2,'staged')")
+		execStagedSQL(t, h, stage, "INSERT INTO items VALUES(2,'staged')")
 
 		req := shell.PublishStagedRequest{
 			Invocation: shell.Invocation{
@@ -254,7 +247,7 @@ func TestStagedReviewBindsBase(t *testing.T) {
 		stage, err := h.stager.Stage(t.Context(), h.operand)
 		testutil.FailErr(t, "stage", err)
 		defer func() { _ = stage.Close() }()
-		execStagedSQL(t, stage, "INSERT INTO items VALUES(2,'staged')")
+		execStagedSQL(t, h, stage, "INSERT INTO items VALUES(2,'staged')")
 
 		req := shell.PublishStagedRequest{
 			Invocation: shell.Invocation{
@@ -301,7 +294,7 @@ func TestStagedReviewScreenedValues(t *testing.T) {
 		stage, err := h.stager.Stage(t.Context(), h.operand)
 		testutil.FailErr(t, "stage", err)
 		defer func() { _ = stage.Close() }()
-		execStagedSQL(t, stage, fmt.Sprintf("INSERT INTO secrets VALUES(1, '%s')", secret))
+		execStagedSQL(t, h, stage, fmt.Sprintf("INSERT INTO secrets VALUES(1, '%s')", secret))
 
 		req := shell.PublishStagedRequest{
 			Invocation: shell.Invocation{
@@ -363,7 +356,7 @@ func TestStagedReviewDestructiveCheckpointReservedBeforeApproval(t *testing.T) {
 	stage, err := h.stager.Stage(t.Context(), h.operand)
 	testutil.FailErr(t, "stage", err)
 	defer func() { _ = stage.Close() }()
-	execStagedSQL(t, stage, "DELETE FROM docs WHERE id=1")
+	execStagedSQL(t, h, stage, "DELETE FROM docs WHERE id=1")
 
 	var admitCalls int
 	tightReq := shell.PublishStagedRequest{
@@ -416,13 +409,11 @@ func TestStagedReviewExcludesRequestTables(t *testing.T) {
 	defer func() { _ = stage.Close() }()
 
 	// A trigger on an agent table that writes rename_requests must be refused.
-	lease, err := stage.Lease(t.Context())
-	testutil.FailErr(t, "stage lease", err)
-	sb := &stagedLeaseBroker{lease: lease}
-	r, err := shell.OpenReader(t.Context(), shell.Invocation{
-		Args: []string{lease.Path}, Broker: sb, Budget: &noopSource{},
+	sb := stageOnlyBroker{Broker: h.broker, operand: h.operand, stage: stage}
+	r, err := shell.OpenStaged(t.Context(), shell.Invocation{
+		Args: []string{h.operand}, Broker: sb, Budget: h.budget,
 	})
-	testutil.FailErr(t, "open reader", err)
+	testutil.FailErr(t, "open staged", err)
 	defer func() { _ = r.Close() }()
 	_, err = r.Execute("CREATE TRIGGER bad_req AFTER INSERT ON items BEGIN INSERT INTO rename_requests VALUES('s','d','n'); END", shell.Parameters{})
 	if err == nil {

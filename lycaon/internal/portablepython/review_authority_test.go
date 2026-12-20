@@ -211,14 +211,14 @@ with sqlite3.connect(p) as conn:
 with open("/workspace/secret_note.txt", "w") as f:
     f.write("token=` + secretToken + `\n")
 `},
-			ReadOnly:      false,
-			CallID:        "pw03-mixed-screen",
-			Actor:         "coordinator",
-			View:          "primary",
-			Surface:       "agent",
-			DocumentStore: memStore,
-			Roots:         []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir()}},
-			Databases:     func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil },
+			ReadOnly:  false,
+			CallID:    "pw03-mixed-screen",
+			Actor:     "coordinator",
+			View:      "primary",
+			Surface:   "agent",
+			Store:     memStore,
+			RootSpecs: []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+			Databases: func(context.Context, string) (portablepython.Databases, error) { return s.databases, nil },
 		})
 		testutil.FailErr(t, "execute", err)
 		if resp.ExitCode != 0 || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePublished {
