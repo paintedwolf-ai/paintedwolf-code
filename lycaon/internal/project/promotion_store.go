@@ -175,6 +175,27 @@ func (r *SQLRegistry) AdvancePromotion(
 	return clonePromotion(p.Promotion), nil
 }
 
+func (r *SQLRegistry) RecordPromotionDraftIdentity(ctx context.Context, projectID, identity string) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := r.queries.WithTx(tx)
+	n, err := q.RecordProjectPromotionDraftIdentity(ctx, db.RecordProjectPromotionDraftIdentityParams{
+		DraftIdentity: strings.TrimSpace(identity),
+		UpdatedAt:     timelayout.Format(time.Now().UTC()),
+		ProjectID:     projectID,
+	})
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrPromotionPhase
+	}
+	return tx.Commit()
+}
+
 func (r *SQLRegistry) MarkPromotionDraftMoved(ctx context.Context, projectID string) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {

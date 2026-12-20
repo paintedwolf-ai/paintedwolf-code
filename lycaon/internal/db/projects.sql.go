@@ -162,8 +162,8 @@ const createProjectPromotion = `-- name: CreateProjectPromotion :exec
 INSERT INTO project_promotions (
     project_id, root_id, source_path, destination_path, stage_path,
     reservation_path, init_git, phase, source_sha256, manifest_sha256,
-    draft_moved, recovery_code, last_error, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', 0, '', '', ?, ?)
+    last_error, created_at, updated_at, draft_identity, draft_moved, recovery_code
+) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', '', '', '', ?, ?, '', 0, '')
 `
 
 type CreateProjectPromotionParams struct {
@@ -337,32 +337,14 @@ func (q *Queries) GetProjectOutsideRootID(ctx context.Context, projectID string)
 const getProjectPromotion = `-- name: GetProjectPromotion :one
 SELECT project_id, root_id, source_path, destination_path, stage_path,
        reservation_path, init_git, phase, source_sha256, manifest_sha256,
-       draft_moved, recovery_code, last_error, created_at, updated_at
+       last_error, created_at, updated_at, draft_identity, draft_moved, recovery_code
 FROM project_promotions
 WHERE project_id = ?
 `
 
-type GetProjectPromotionRow struct {
-	ProjectID       string `json:"project_id"`
-	RootID          string `json:"root_id"`
-	SourcePath      string `json:"source_path"`
-	DestinationPath string `json:"destination_path"`
-	StagePath       string `json:"stage_path"`
-	ReservationPath string `json:"reservation_path"`
-	InitGit         int64  `json:"init_git"`
-	Phase           string `json:"phase"`
-	SourceSha256    string `json:"source_sha256"`
-	ManifestSha256  string `json:"manifest_sha256"`
-	DraftMoved      int64  `json:"draft_moved"`
-	RecoveryCode    string `json:"recovery_code"`
-	LastError       string `json:"last_error"`
-	CreatedAt       string `json:"created_at"`
-	UpdatedAt       string `json:"updated_at"`
-}
-
-func (q *Queries) GetProjectPromotion(ctx context.Context, projectID string) (GetProjectPromotionRow, error) {
+func (q *Queries) GetProjectPromotion(ctx context.Context, projectID string) (ProjectPromotions, error) {
 	row := q.db.QueryRowContext(ctx, getProjectPromotion, projectID)
-	var i GetProjectPromotionRow
+	var i ProjectPromotions
 	err := row.Scan(
 		&i.ProjectID,
 		&i.RootID,
@@ -374,11 +356,12 @@ func (q *Queries) GetProjectPromotion(ctx context.Context, projectID string) (Ge
 		&i.Phase,
 		&i.SourceSha256,
 		&i.ManifestSha256,
-		&i.DraftMoved,
-		&i.RecoveryCode,
 		&i.LastError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DraftIdentity,
+		&i.DraftMoved,
+		&i.RecoveryCode,
 	)
 	return i, err
 }
@@ -631,38 +614,20 @@ func (q *Queries) ListProjectOutsideRoots(ctx context.Context) ([]ListProjectOut
 const listProjectPromotions = `-- name: ListProjectPromotions :many
 SELECT project_id, root_id, source_path, destination_path, stage_path,
        reservation_path, init_git, phase, source_sha256, manifest_sha256,
-       draft_moved, recovery_code, last_error, created_at, updated_at
+       last_error, created_at, updated_at, draft_identity, draft_moved, recovery_code
 FROM project_promotions
 ORDER BY created_at
 `
 
-type ListProjectPromotionsRow struct {
-	ProjectID       string `json:"project_id"`
-	RootID          string `json:"root_id"`
-	SourcePath      string `json:"source_path"`
-	DestinationPath string `json:"destination_path"`
-	StagePath       string `json:"stage_path"`
-	ReservationPath string `json:"reservation_path"`
-	InitGit         int64  `json:"init_git"`
-	Phase           string `json:"phase"`
-	SourceSha256    string `json:"source_sha256"`
-	ManifestSha256  string `json:"manifest_sha256"`
-	DraftMoved      int64  `json:"draft_moved"`
-	RecoveryCode    string `json:"recovery_code"`
-	LastError       string `json:"last_error"`
-	CreatedAt       string `json:"created_at"`
-	UpdatedAt       string `json:"updated_at"`
-}
-
-func (q *Queries) ListProjectPromotions(ctx context.Context) ([]ListProjectPromotionsRow, error) {
+func (q *Queries) ListProjectPromotions(ctx context.Context) ([]ProjectPromotions, error) {
 	rows, err := q.db.QueryContext(ctx, listProjectPromotions)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListProjectPromotionsRow
+	var items []ProjectPromotions
 	for rows.Next() {
-		var i ListProjectPromotionsRow
+		var i ProjectPromotions
 		if err := rows.Scan(
 			&i.ProjectID,
 			&i.RootID,
@@ -674,11 +639,12 @@ func (q *Queries) ListProjectPromotions(ctx context.Context) ([]ListProjectPromo
 			&i.Phase,
 			&i.SourceSha256,
 			&i.ManifestSha256,
-			&i.DraftMoved,
-			&i.RecoveryCode,
 			&i.LastError,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DraftIdentity,
+			&i.DraftMoved,
+			&i.RecoveryCode,
 		); err != nil {
 			return nil, err
 		}
@@ -923,6 +889,26 @@ func (q *Queries) ReassignSessionsWorkspaceRoot(ctx context.Context, arg Reassig
 		arg.WorkspaceRootID_2,
 	)
 	return err
+}
+
+const recordProjectPromotionDraftIdentity = `-- name: RecordProjectPromotionDraftIdentity :execrows
+UPDATE project_promotions
+SET draft_identity = ?, updated_at = ?
+WHERE project_id = ? AND phase = 'committed'
+`
+
+type RecordProjectPromotionDraftIdentityParams struct {
+	DraftIdentity string `json:"draft_identity"`
+	UpdatedAt     string `json:"updated_at"`
+	ProjectID     string `json:"project_id"`
+}
+
+func (q *Queries) RecordProjectPromotionDraftIdentity(ctx context.Context, arg RecordProjectPromotionDraftIdentityParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, recordProjectPromotionDraftIdentity, arg.DraftIdentity, arg.UpdatedAt, arg.ProjectID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setProjectCover = `-- name: SetProjectCover :exec

@@ -80,6 +80,7 @@ const (
 	PromotionRecoveryDraftChanged        PromotionRecoveryCode = "draft_changed"
 	PromotionRecoveryDestinationNotEmpty PromotionRecoveryCode = "destination_not_empty"
 	PromotionRecoveryCleanupFailed       PromotionRecoveryCode = "cleanup_failed"
+	PromotionRecoveryRemovalConflict     PromotionRecoveryCode = "removal_conflict"
 	PromotionRecoveryStepFailed          PromotionRecoveryCode = "step_failed"
 )
 
@@ -110,6 +111,7 @@ type Promotion struct {
 	Phase           PromotionPhase
 	SourceSHA256    string
 	ManifestSHA256  string
+	DraftIdentity   string
 	DraftMoved      bool
 	RecoveryCode    PromotionRecoveryCode
 	LastError       string
@@ -186,6 +188,7 @@ type Registry interface {
 	GetPromotion(ctx context.Context, projectID string) (*Promotion, error)
 	ListPromotions(ctx context.Context) ([]Promotion, error)
 	AdvancePromotion(ctx context.Context, projectID string, from, to PromotionPhase, sourceSHA256, manifestSHA256 string, recoveryCode PromotionRecoveryCode, lastError string) (*Promotion, error)
+	RecordPromotionDraftIdentity(ctx context.Context, projectID, identity string) error
 	MarkPromotionDraftMoved(ctx context.Context, projectID string) error
 	CommitPromotion(ctx context.Context, projectID string) (*Project, error)
 	DeletePromotion(ctx context.Context, projectID string, residual *PromotionResidual) error

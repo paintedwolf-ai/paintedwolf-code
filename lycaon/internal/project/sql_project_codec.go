@@ -230,6 +230,7 @@ func promotionFromRow(row db.ProjectPromotions) (*Promotion, error) {
 		Phase:           PromotionPhase(row.Phase),
 		SourceSHA256:    row.SourceSha256,
 		ManifestSHA256:  row.ManifestSha256,
+		DraftIdentity:   row.DraftIdentity,
 		DraftMoved:      row.DraftMoved != 0,
 		RecoveryCode:    PromotionRecoveryCode(row.RecoveryCode),
 		LastError:       row.LastError,

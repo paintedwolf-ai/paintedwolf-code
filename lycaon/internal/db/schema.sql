@@ -118,6 +118,7 @@ CREATE TABLE IF NOT EXISTS project_promotions (
     last_error TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
+    draft_identity TEXT NOT NULL DEFAULT '',
     draft_moved INTEGER NOT NULL DEFAULT 0,
     recovery_code TEXT NOT NULL DEFAULT ''
 ) STRICT;

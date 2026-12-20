@@ -1284,6 +1284,7 @@ type ProjectPromotions struct {
 	LastError       string `json:"last_error"`
 	CreatedAt       string `json:"created_at"`
 	UpdatedAt       string `json:"updated_at"`
+	DraftIdentity   string `json:"draft_identity"`
 	DraftMoved      int64  `json:"draft_moved"`
 	RecoveryCode    string `json:"recovery_code"`
 }
