@@ -417,6 +417,7 @@ class GoTestDigestWrapperTests(unittest.TestCase):
             "test-run-lease.py", "artifact-paths.sh", "artifact_paths.py",
         ):
             shutil.copy2(scripts_src / name, scripts_dst / name)
+        shutil.copytree(scripts_src / "verification_lifecycle", scripts_dst / "verification_lifecycle")
         (scripts_dst / "test-source-snapshot.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
         (scripts_dst / "repo-snapshot-lock.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
         (scripts_dst / "document-core-env.sh").write_text("#!/usr/bin/env bash\nexport LYCAON_DOCUMENT_CORE_BINARY=/nonexistent\n")
@@ -507,6 +508,7 @@ class GoTestDigestWrapperTests(unittest.TestCase):
             ["bash", str(scripts_dst / "go-test-digest.sh"), "--", "./..."],
             cwd=root, env=env, capture_output=True, text=True, check=False,
         )
+        self.assertTrue(stage_result.exists(), f"rc={proc.returncode}\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}")
         return proc, json.loads(stage_result.read_text()), artifacts
 
     def test_wrapper_propagates_zero_exit_and_omits_process_diagnostics(self):
