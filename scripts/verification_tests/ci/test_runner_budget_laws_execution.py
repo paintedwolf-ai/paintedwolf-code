@@ -1,10 +1,11 @@
 """The plan's hosted ceilings bound every job of a scheduled run that can hold a runner at once,
 through each reusable workflow it calls."""
+from graphlib import TopologicalSorter
 from itertools import product
 import json
 import unittest
 
-from ci_policy import hosted_plan
+from ci_policy import hosted_plan, verification_verdict
 from release_preparation import plan as preparation_plan
 from verification_tests.ci.workflows import ROOT, evaluate, plan, render, truthy, workflow, workflows
 
@@ -148,22 +149,32 @@ class RunnerBudgetLaws(unittest.TestCase):
     def test_nightly_ordering_preserves_selected_work_after_skips_and_failures(self):
         jobs = workflow("nightly-verification").jobs
         suites = workflow("nightly").dispatch_inputs()["suite"]["options"]
-        for suite, status in product(suites, ("success", "failure", "cancelled")):
-            with self.subTest(suite=suite, status=status):
-                for name, selected in (("verification", suite != "release"),
-                                       ("platform", suite == "all"),
-                                       ("e2e", suite in {"all", "e2e"}),
-                                       ("installed-upgrade", suite in {"all", "release"})):
-                    job = jobs[name]
-                    needs = {key: {"result": status if suite == "all" else "skipped"} for key in job.needs}
-                    if name == "installed-upgrade" and selected:
-                        needs["installed-upgrade-fixtures"]["result"] = "success"
-                    context = {"inputs": {"suite": suite}, "needs": needs}
-                    self.assertEqual(truthy(evaluate(job.condition, context, status)),
-                                     selected and status != "cancelled", name)
-                    if name == "installed-upgrade":
-                        needs["installed-upgrade-fixtures"]["result"] = "failure"
-                        self.assertFalse(truthy(evaluate(job.condition, context, "failure")))
+        gate = jobs["nightly"]
+        skips, = (step.env["SKIPPED"] for step in gate.steps if "SKIPPED" in step.env)
+        order = list(TopologicalSorter({key: job.needs for key, job in jobs.items()}).static_order())
+        for suite in suites:
+            inputs = {"suite": suite}
+            skipped = set(filter(None, render(skips, {"inputs": inputs}).split(",")))
+            for failure in [None, *sorted(set(gate.needs) - skipped)]:
+                with self.subTest(suite=suite, failure=failure):
+                    results = {}
+                    for name in order:
+                        job = jobs[name]
+                        needs = {key: results[key] for key in job.needs}
+                        context = {"inputs": inputs, "needs": needs}
+                        status = "failure" if failure in needs else "success"
+                        runs = truthy(evaluate(job.condition or "success()", context, status))
+                        if job.needs:
+                            self.assertFalse(truthy(evaluate(job.condition or "success()", context, "cancelled")))
+                        missing = name == "installed-upgrade" and failure == "installed-upgrade-fixtures"
+                        self.assertEqual(runs, name not in skipped and not missing, name)
+                        results[name] = {"result": "skipped" if not runs else "failure" if name == failure else "success"}
+                    required = {key: results[key] for key in gate.needs}
+                    if failure:
+                        with self.assertRaises(ValueError):
+                            verification_verdict.require_success(required, skipped)
+                    else:
+                        verification_verdict.require_success(required, skipped)
 
     def test_rehearsal_order_does_not_turn_failure_into_a_skip(self):
         for job in workflow("release-rehearsal").jobs.values():
