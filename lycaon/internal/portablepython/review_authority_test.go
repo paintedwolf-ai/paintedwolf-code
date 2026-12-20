@@ -204,7 +204,7 @@ conn.close()
 		s.databases.SettlementStore = receipts
 		s.databases.AdmitWrite = func(context.Context, string, shell.Write) error { return nil }
 
-		secretToken := "ghp_1234567890abcdefghijklmnopqrstuvwxyz"
+		secretToken := "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
 		svc := newRealPortablePythonService(t)
 		name := s.databases.Order[0]
 		resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
