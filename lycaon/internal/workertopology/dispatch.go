@@ -20,7 +20,7 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 	}
 	batchID = strings.TrimSpace(batchID)
 	r.mu.Lock()
-	b, ok := r.batches[batchID]
+	_, ok := r.batches[batchID]
 	var coord *batchCoord
 	if ok {
 		coord = r.batchCoordLocked(batchID)
@@ -42,7 +42,7 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 	defer releaseDispatch()
 
 	r.mu.Lock()
-	b, ok = r.batches[batchID]
+	b, ok := r.batches[batchID]
 	var batchCopy orchestration.TopologyBatch
 	var unitCopy orchestration.TopologyUnit
 	foundUnit := false
