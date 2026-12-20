@@ -22,15 +22,12 @@ func (scriptedTimeoutErr) Timeout() bool   { return true }
 func (scriptedTimeoutErr) Temporary() bool { return true }
 
 type scriptedReadStep struct {
-	data    []byte
-	err     error
-	gate    <-chan struct{}
-	entered chan<- struct{}
+	data []byte
+	err  error
 }
 
 type scriptedRPCConn struct {
-	mu      sync.Mutex
-	steps   []scriptedReadStep
+	stepCh  chan scriptedReadStep
 	cur     []byte
 	writeMu sync.Mutex
 	outBuf  bytes.Buffer
@@ -39,9 +36,9 @@ type scriptedRPCConn struct {
 	once    sync.Once
 }
 
-func newScriptedRPCConn(steps ...scriptedReadStep) *scriptedRPCConn {
+func newScriptedRPCConn() *scriptedRPCConn {
 	return &scriptedRPCConn{
-		steps:   steps,
+		stepCh:  make(chan scriptedReadStep),
 		replies: make(chan []byte, 8),
 		closed:  make(chan struct{}),
 	}
@@ -49,42 +46,25 @@ func newScriptedRPCConn(steps ...scriptedReadStep) *scriptedRPCConn {
 
 func (c *scriptedRPCConn) Read(p []byte) (int, error) {
 	for {
-		c.mu.Lock()
 		if len(c.cur) > 0 {
 			n := copy(p, c.cur)
 			c.cur = c.cur[n:]
-			c.mu.Unlock()
 			return n, nil
 		}
-		if len(c.steps) == 0 {
-			c.mu.Unlock()
-			return 0, io.EOF
-		}
-		step := c.steps[0]
-		c.steps = c.steps[1:]
-		c.mu.Unlock()
-
-		if step.entered != nil {
-			close(step.entered)
-		}
-		if step.gate != nil {
-			select {
-			case <-step.gate:
-			case <-c.closed:
-				return 0, net.ErrClosed
+		select {
+		case step := <-c.stepCh:
+			if len(step.data) > 0 {
+				n := copy(p, step.data)
+				if n < len(step.data) {
+					c.cur = append([]byte(nil), step.data[n:]...)
+				}
+				return n, nil
 			}
-		}
-		if len(step.data) > 0 {
-			n := copy(p, step.data)
-			if n < len(step.data) {
-				c.mu.Lock()
-				c.cur = append([]byte(nil), step.data[n:]...)
-				c.mu.Unlock()
+			if step.err != nil {
+				return 0, step.err
 			}
-			return n, nil
-		}
-		if step.err != nil {
-			return 0, step.err
+		case <-c.closed:
+			return 0, net.ErrClosed
 		}
 	}
 }
@@ -112,11 +92,11 @@ func (c *scriptedRPCConn) Close() error {
 	return nil
 }
 
-func (c *scriptedRPCConn) LocalAddr() net.Addr                { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1} }
-func (c *scriptedRPCConn) RemoteAddr() net.Addr               { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 2} }
-func (c *scriptedRPCConn) SetDeadline(time.Time) error        { return nil }
-func (c *scriptedRPCConn) SetReadDeadline(time.Time) error    { return nil }
-func (c *scriptedRPCConn) SetWriteDeadline(time.Time) error   { return nil }
+func (c *scriptedRPCConn) LocalAddr() net.Addr              { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1} }
+func (c *scriptedRPCConn) RemoteAddr() net.Addr             { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 2} }
+func (c *scriptedRPCConn) SetDeadline(time.Time) error      { return nil }
+func (c *scriptedRPCConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *scriptedRPCConn) SetWriteDeadline(time.Time) error { return nil }
 
 func newLifetimeTestServer(t *testing.T) (*Server, ExportCapability, uint32, uint32) {
 	t.Helper()
@@ -192,13 +172,10 @@ func parseMountReplyFH(t *testing.T, reply []byte, wantXID uint32) []byte {
 	if err != nil || xid != wantXID {
 		t.Fatalf("mount reply xid=%d err=%v, want %d", xid, err, wantXID)
 	}
-	for range 2 { // replyType, replyState
+	for range 3 { // replyType, replyState, verf flavor
 		if _, err := readUint32(r); err != nil {
 			t.Fatalf("mount reply header: %v", err)
 		}
-	}
-	if _, err := readUint32(r); err != nil { // verf flavor
-		t.Fatalf("mount reply verf flavor: %v", err)
 	}
 	if _, err := readOpaqueBounded(r, 400); err != nil { // verf body
 		t.Fatalf("mount reply verf body: %v", err)
@@ -253,6 +230,17 @@ func startServeConn(srv *Server, conn *scriptedRPCConn) <-chan struct{} {
 	return done
 }
 
+func pushStep(t *testing.T, conn *scriptedRPCConn, done <-chan struct{}, step scriptedReadStep, label string) {
+	t.Helper()
+	select {
+	case conn.stepCh <- step:
+	case <-done:
+		t.Fatalf("%s: serveConn terminated before consuming scripted read step", label)
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s: timed out waiting for serveConn to read step", label)
+	}
+}
+
 func requireServeConnTerminates(t *testing.T, done <-chan struct{}, label string) {
 	t.Helper()
 	select {
@@ -279,147 +267,98 @@ func requireReply(t *testing.T, conn *scriptedRPCConn, done <-chan struct{}, lab
 func TestServeConnIdleAndPartialRecordLifetime(t *testing.T) {
 	t.Run("first-byte idle timeout on active bound view survives and serves subsequent RPC", func(t *testing.T) {
 		srv, capCfg, uid, gid := newLifetimeTestServer(t)
-		afterMount := make(chan struct{})
-		atIdleTimeout := make(chan struct{})
-		afterIdleTimeout := make(chan struct{})
-		atNextRPC := make(chan struct{})
-		allowEOF := make(chan struct{})
-
-		// Pre-build GETATTR frame dynamically after MNT returns rootFH by gating the step.
-		var nextRPCFrame []byte
-		conn := newScriptedRPCConn(
-			scriptedReadStep{data: encodeMountCallFrame(1, uid, gid, capCfg.ExportPath)},
-			scriptedReadStep{gate: afterMount, entered: atIdleTimeout, err: scriptedTimeoutErr{}},
-			scriptedReadStep{gate: afterIdleTimeout, entered: atNextRPC},
-		)
-		// Replace step 3 dynamically before unblocking afterIdleTimeout.
+		conn := newScriptedRPCConn()
 		done := startServeConn(srv, conn)
 		t.Cleanup(func() { _ = conn.Close() })
 
+		pushStep(t, conn, done, scriptedReadStep{data: encodeMountCallFrame(1, uid, gid, capCfg.ExportPath)}, "mount")
 		rootFH := parseMountReplyFH(t, requireReply(t, conn, done, "mount"), 1)
-		close(afterMount)
 
-		select {
-		case <-atIdleTimeout:
-		case <-done:
-			t.Fatal("serveConn terminated before idle timeout step")
-		}
-
-		nextRPCFrame = encodeGetAttrCallFrame(2, uid, gid, rootFH)
-		conn.mu.Lock()
-		conn.steps = append([]scriptedReadStep{
-			{data: nextRPCFrame},
-			{gate: allowEOF, err: io.EOF},
-		}, conn.steps...)
-		conn.mu.Unlock()
-		close(afterIdleTimeout)
-
-		select {
-		case <-atNextRPC:
-		case <-done:
-			t.Fatal("serveConn terminated on first-byte idle timeout for an active bound view")
-		}
-
+		pushStep(t, conn, done, scriptedReadStep{err: scriptedTimeoutErr{}}, "first-byte idle timeout")
+		pushStep(t, conn, done, scriptedReadStep{data: encodeGetAttrCallFrame(2, uid, gid, rootFH)}, "post-idle getattr")
 		if st := parseNFSReplyStatus(t, requireReply(t, conn, done, "post-idle getattr"), 2); st != nfs.NFSStatusOk {
 			t.Fatalf("post-idle GETATTR status = %v, want NFSStatusOk", st)
 		}
-		select {
-		case <-done:
-			t.Fatal("serveConn exited while active connection was still open")
-		default:
-		}
-		close(allowEOF)
+
+		pushStep(t, conn, done, scriptedReadStep{err: io.EOF}, "clean EOF")
 		requireServeConnTerminates(t, done, "clean EOF after post-idle RPC")
 	})
 
 	t.Run("first-byte idle timeout on unbound connection terminates", func(t *testing.T) {
 		srv, _, _, _ := newLifetimeTestServer(t)
-		conn := newScriptedRPCConn(scriptedReadStep{err: scriptedTimeoutErr{}})
+		conn := newScriptedRPCConn()
 		done := startServeConn(srv, conn)
+		t.Cleanup(func() { _ = conn.Close() })
+
+		pushStep(t, conn, done, scriptedReadStep{err: scriptedTimeoutErr{}}, "unbound idle timeout")
 		requireServeConnTerminates(t, done, "unbound idle timeout")
 	})
 
 	t.Run("first-byte idle timeout after view release terminates", func(t *testing.T) {
 		srv, capCfg, uid, gid := newLifetimeTestServer(t)
-		afterRelease := make(chan struct{})
-		conn := newScriptedRPCConn(
-			scriptedReadStep{data: encodeMountCallFrame(1, uid, gid, capCfg.ExportPath)},
-			scriptedReadStep{gate: afterRelease, err: scriptedTimeoutErr{}},
-		)
+		conn := newScriptedRPCConn()
 		done := startServeConn(srv, conn)
 		t.Cleanup(func() { _ = conn.Close() })
 
+		pushStep(t, conn, done, scriptedReadStep{data: encodeMountCallFrame(1, uid, gid, capCfg.ExportPath)}, "mount")
 		_ = parseMountReplyFH(t, requireReply(t, conn, done, "mount"), 1)
+
 		srv.ReleaseExport(capCfg.ViewID)
-		close(afterRelease)
+		pushStep(t, conn, done, scriptedReadStep{err: scriptedTimeoutErr{}}, "released-view idle timeout")
 		requireServeConnTerminates(t, done, "released-view idle timeout")
 	})
 
 	t.Run("first-byte idle timeout when server stopped terminates", func(t *testing.T) {
 		srv, capCfg, uid, gid := newLifetimeTestServer(t)
-		afterStop := make(chan struct{})
-		conn := newScriptedRPCConn(
-			scriptedReadStep{data: encodeMountCallFrame(1, uid, gid, capCfg.ExportPath)},
-			scriptedReadStep{gate: afterStop, err: scriptedTimeoutErr{}},
-		)
+		conn := newScriptedRPCConn()
 		done := startServeConn(srv, conn)
 		t.Cleanup(func() { _ = conn.Close() })
 
+		pushStep(t, conn, done, scriptedReadStep{data: encodeMountCallFrame(1, uid, gid, capCfg.ExportPath)}, "mount")
 		_ = parseMountReplyFH(t, requireReply(t, conn, done, "mount"), 1)
+
 		srv.state.closed.Store(true)
-		close(afterStop)
+		pushStep(t, conn, done, scriptedReadStep{err: scriptedTimeoutErr{}}, "stopped-server idle timeout")
 		requireServeConnTerminates(t, done, "stopped-server idle timeout")
 	})
 
 	partialCases := []struct {
 		name  string
-		steps func() []scriptedReadStep
+		bytes func() []byte
 	}{
 		{
 			name: "timeout after first header byte on active view terminates",
-			steps: func() []scriptedReadStep {
-				return []scriptedReadStep{
-					{data: []byte{0x80}},
-					{err: scriptedTimeoutErr{}},
-				}
+			bytes: func() []byte {
+				return []byte{0x80}
 			},
 		},
 		{
 			name: "timeout after partial payload on active view terminates",
-			steps: func() []scriptedReadStep {
+			bytes: func() []byte {
 				var partial bytes.Buffer
 				writeUint32(&partial, 16|0x80000000)
 				partial.Write([]byte{1, 2, 3, 4})
-				return []scriptedReadStep{
-					{data: partial.Bytes()},
-					{err: scriptedTimeoutErr{}},
-				}
+				return partial.Bytes()
 			},
 		},
 		{
 			name: "timeout on continuation fragment header on active view terminates",
-			steps: func() []scriptedReadStep {
+			bytes: func() []byte {
 				var firstFrag bytes.Buffer
 				writeUint32(&firstFrag, 8) // non-last fragment (bit 31 clear)
 				firstFrag.Write([]byte{1, 2, 3, 4, 5, 6, 7, 8})
-				return []scriptedReadStep{
-					{data: firstFrag.Bytes()},
-					{err: scriptedTimeoutErr{}},
-				}
+				return firstFrag.Bytes()
 			},
 		},
 		{
 			name: "timeout on continuation fragment payload on active view terminates",
-			steps: func() []scriptedReadStep {
+			bytes: func() []byte {
 				var frags bytes.Buffer
 				writeUint32(&frags, 8) // non-last fragment
 				frags.Write([]byte{1, 2, 3, 4, 5, 6, 7, 8})
 				writeUint32(&frags, 8|0x80000000) // continuation last fragment claiming 8 bytes
 				frags.Write([]byte{9, 10})        // only 2 bytes delivered before timeout
-				return []scriptedReadStep{
-					{data: frags.Bytes()},
-					{err: scriptedTimeoutErr{}},
-				}
+				return frags.Bytes()
 			},
 		},
 	}
@@ -427,16 +366,15 @@ func TestServeConnIdleAndPartialRecordLifetime(t *testing.T) {
 	for _, tc := range partialCases {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, capCfg, uid, gid := newLifetimeTestServer(t)
-			afterMount := make(chan struct{})
-			rest := tc.steps()
-			rest[0].gate = afterMount
-			steps := append([]scriptedReadStep{{data: encodeMountCallFrame(1, uid, gid, capCfg.ExportPath)}}, rest...)
-			conn := newScriptedRPCConn(steps...)
+			conn := newScriptedRPCConn()
 			done := startServeConn(srv, conn)
 			t.Cleanup(func() { _ = conn.Close() })
 
+			pushStep(t, conn, done, scriptedReadStep{data: encodeMountCallFrame(1, uid, gid, capCfg.ExportPath)}, "mount")
 			_ = parseMountReplyFH(t, requireReply(t, conn, done, "mount"), 1)
-			close(afterMount)
+
+			pushStep(t, conn, done, scriptedReadStep{data: tc.bytes()}, "partial bytes")
+			pushStep(t, conn, done, scriptedReadStep{err: scriptedTimeoutErr{}}, "mid-record timeout")
 			requireServeConnTerminates(t, done, tc.name)
 		})
 	}
