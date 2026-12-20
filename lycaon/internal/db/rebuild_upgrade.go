@@ -132,18 +132,71 @@ func captureRetainedRecovery(ctx context.Context, replacement string, plan migra
 const (
 	// rebuildMaintenanceDSNQuery configures busy_timeout(10000) to match normal
 	// store connections so transient locks (e.g. during post-upgrade restart) do
-	// not immediately fail WAL checkpoint or journal sealing with SQLITE_BUSY.
+	// not immediately fail journal sealing with SQLITE_BUSY.
 	rebuildMaintenanceDSNQuery = "_pragma=busy_timeout(10000)&_pragma=synchronous(full)"
-	sealBusyInitialDelay       = 10 * time.Millisecond
-	sealBusyMaxDelay           = 100 * time.Millisecond
+	// rebuildCheckpointDSNQuery disables SQLite's internal busy sleep so
+	// checkpointRebuildSource retries structured WALCheckpoint.Busy results
+	// through the shared rebuildBusyPolicy loop.
+	rebuildCheckpointDSNQuery = "_pragma=busy_timeout(0)&_pragma=synchronous(full)"
+	sealBusyInitialDelay      = 10 * time.Millisecond
+	sealBusyMaxDelay          = 100 * time.Millisecond
+	sealBusyTimeout           = 10 * time.Second
 )
 
-var (
-	sealBusyTimeout              = 10 * time.Second
-	sealBusyNow                  = time.Now
-	sealBusyWait                 = waitSealBusyDelay
-	checkpointRebuildContextHook func(context.Context, string) context.Context
-)
+type rebuildBusyPolicyKey struct{}
+
+type rebuildBusyPolicy struct {
+	timeout      time.Duration
+	initialDelay time.Duration
+	maxDelay     time.Duration
+	now          func() time.Time
+	wait         func(context.Context, time.Duration) error
+	onBusy       func(operation string)
+}
+
+func defaultRebuildBusyPolicy() rebuildBusyPolicy {
+	return rebuildBusyPolicy{
+		timeout:      sealBusyTimeout,
+		initialDelay: sealBusyInitialDelay,
+		maxDelay:     sealBusyMaxDelay,
+		now:          time.Now,
+		wait:         waitSealBusyDelay,
+	}
+}
+
+func withRebuildBusyPolicy(ctx context.Context, policy rebuildBusyPolicy) context.Context {
+	return context.WithValue(ctx, rebuildBusyPolicyKey{}, policy)
+}
+
+func rebuildBusyPolicyFromContext(ctx context.Context) rebuildBusyPolicy {
+	base := defaultRebuildBusyPolicy()
+	if ctx == nil {
+		return base
+	}
+	override, ok := ctx.Value(rebuildBusyPolicyKey{}).(rebuildBusyPolicy)
+	if !ok {
+		return base
+	}
+	if override.timeout > 0 {
+		base.timeout = override.timeout
+	}
+	if override.initialDelay > 0 {
+		base.initialDelay = override.initialDelay
+	}
+	if override.maxDelay > 0 {
+		base.maxDelay = override.maxDelay
+	}
+	if override.now != nil {
+		base.now = override.now
+	}
+	if override.wait != nil {
+		base.wait = override.wait
+	}
+	if override.onBusy != nil {
+		base.onBusy = override.onBusy
+	}
+	return base
+}
 
 func waitSealBusyDelay(ctx context.Context, delay time.Duration) error {
 	if err := ctx.Err(); err != nil {
@@ -165,8 +218,9 @@ func isSQLiteBusy(err error) bool {
 }
 
 func sealRebuiltStore(ctx context.Context, path string) error {
-	deadline := sealBusyNow().Add(sealBusyTimeout)
-	delay := sealBusyInitialDelay
+	policy := rebuildBusyPolicyFromContext(ctx)
+	deadline := policy.now().Add(policy.timeout)
+	delay := policy.initialDelay
 	for {
 		database, err := openCounted(fileDSN(path, rebuildMaintenanceDSNQuery), nil)
 		if err != nil {
@@ -186,15 +240,17 @@ func sealRebuiltStore(ctx context.Context, path string) error {
 		if !isSQLiteBusy(err) {
 			return err
 		}
-		remaining := deadline.Sub(sealBusyNow())
+		if policy.onBusy != nil {
+			policy.onBusy("seal")
+		}
+		remaining := deadline.Sub(policy.now())
 		if remaining <= 0 {
 			return err
 		}
-		wait := min(delay, remaining)
-		if waitErr := sealBusyWait(ctx, wait); waitErr != nil {
+		if waitErr := policy.wait(ctx, min(delay, remaining)); waitErr != nil {
 			return waitErr
 		}
-		delay = min(delay*2, sealBusyMaxDelay)
+		delay = min(delay*2, policy.maxDelay)
 	}
 }
 
@@ -235,22 +291,41 @@ func prepareRebuildPublication(path, replacement string, record *rebuildJournal)
 // Keep the inspected reader open until checkpoint completes, retaining its WAL
 // index instead of recovering the large log again on a fresh connection.
 func checkpointRebuildSource(ctx context.Context, path string) (err error) {
-	if hook := checkpointRebuildContextHook; hook != nil {
-		ctx = hook(ctx, path)
-	}
-	writer, err := openCounted(fileDSN(path, rebuildMaintenanceDSNQuery), nil)
+	policy := rebuildBusyPolicyFromContext(ctx)
+	deadline := policy.now().Add(policy.timeout)
+	delay := policy.initialDelay
+	writer, err := openCounted(fileDSN(path, rebuildCheckpointDSNQuery), nil)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, writer.Close()) }()
-	result, err := checkpointDatabase(ctx, writer, WALCheckpointTruncate)
-	if err != nil {
-		return err
+	for {
+		result, err := checkpointDatabase(ctx, writer, WALCheckpointTruncate)
+		if err == nil && result.Complete() {
+			return nil
+		}
+		busy := (err == nil && result.Busy) || isSQLiteBusy(err)
+		if !busy {
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("source checkpoint still has active readers")
+		}
+		if policy.onBusy != nil {
+			policy.onBusy("checkpoint")
+		}
+		remaining := deadline.Sub(policy.now())
+		if remaining <= 0 {
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("source checkpoint still has active readers")
+		}
+		if waitErr := policy.wait(ctx, min(delay, remaining)); waitErr != nil {
+			return waitErr
+		}
+		delay = min(delay*2, policy.maxDelay)
 	}
-	if !result.Complete() {
-		return fmt.Errorf("source checkpoint still has active readers")
-	}
-	return nil
 }
 
 // Exercise the same cross-directory exchange as publication, before touching

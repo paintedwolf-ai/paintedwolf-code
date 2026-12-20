@@ -7,9 +7,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
-	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -281,38 +278,6 @@ func assertLegacyStoreUsableAndUpgradable(t *testing.T, source string) {
 	}
 }
 
-type sqliteBusyCancelContext struct {
-	context.Context
-	cancel       context.CancelFunc
-	once         sync.Once
-	observedBusy atomic.Bool
-}
-
-func (c *sqliteBusyCancelContext) Done() <-chan struct{} {
-	if !c.observedBusy.Load() && inSQLiteBusyHandler() {
-		c.once.Do(func() {
-			c.observedBusy.Store(true)
-			c.cancel()
-		})
-	}
-	return c.Context.Done()
-}
-
-func inSQLiteBusyHandler() bool {
-	var pcs [16]uintptr
-	n := runtime.Callers(2, pcs[:])
-	frames := runtime.CallersFrames(pcs[:n])
-	for {
-		frame, more := frames.Next()
-		if strings.HasSuffix(frame.Function, ".busyHandler") && strings.Contains(frame.Function, "modernc.org/sqlite") {
-			return true
-		}
-		if !more {
-			return false
-		}
-	}
-}
-
 func TestSealRebuiltStoreHonorsContextCancelWhileBusy(t *testing.T) {
 	source := seedDirtyWALLegacyStore(t)
 	release := make(chan struct{})
@@ -322,25 +287,22 @@ func TestSealRebuiltStoreHonorsContextCancelWhileBusy(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	var busyWaits atomic.Int32
+	var busyHits atomic.Int32
 	baseNow := time.Unix(0, 0)
-	prevNow := sealBusyNow
-	prevWait := sealBusyWait
-	sealBusyNow = func() time.Time { return baseNow }
-	sealBusyWait = func(waitCtx context.Context, delay time.Duration) error {
-		busyWaits.Add(1)
-		cancel()
-		return prevWait(waitCtx, delay)
-	}
-	t.Cleanup(func() {
-		sealBusyNow = prevNow
-		sealBusyWait = prevWait
+	opCtx := withRebuildBusyPolicy(ctx, rebuildBusyPolicy{
+		now: func() time.Time { return baseNow },
+		onBusy: func(op string) {
+			if op == "seal" {
+				busyHits.Add(1)
+				cancel()
+			}
+		},
 	})
 
-	err := sealRebuiltStore(ctx, source)
+	err := sealRebuiltStore(opCtx, source)
 	close(release)
-	if got := busyWaits.Load(); got != 1 {
-		t.Fatalf("sealRebuiltStore busy waits = %d, want 1 before cancellation", got)
+	if got := busyHits.Load(); got != 1 {
+		t.Fatalf("sealRebuiltStore busy observations = %d, want 1 before cancellation", got)
 	}
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("sealRebuiltStore under cancelled context = %v, want context.Canceled", err)
@@ -361,34 +323,27 @@ func TestCheckpointRebuildSourceHonorsContextCancelWhileBusy(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	var enteredCheckpoint atomic.Bool
-	var busyCtx *sqliteBusyCancelContext
-	prevHook := checkpointRebuildContextHook
-	checkpointRebuildContextHook = func(hookCtx context.Context, path string) context.Context {
-		if filepath.Clean(path) != filepath.Clean(source) {
-			return hookCtx
-		}
-		enteredCheckpoint.Store(true)
-		busyCtx = &sqliteBusyCancelContext{
-			Context: hookCtx,
-			cancel:  cancel,
-		}
-		return busyCtx
-	}
-	t.Cleanup(func() { checkpointRebuildContextHook = prevHook })
+	var busyHits atomic.Int32
+	baseNow := time.Unix(0, 0)
+	opCtx := withRebuildBusyPolicy(ctx, rebuildBusyPolicy{
+		now: func() time.Time { return baseNow },
+		onBusy: func(op string) {
+			if op == "checkpoint" {
+				busyHits.Add(1)
+				cancel()
+			}
+		},
+	})
 
 	_, err := OpenWithOptions(
-		ctx,
+		opCtx,
 		source,
 		UpgradeHooks{Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil }},
 		StoreOptions{FastTestSync: true},
 	)
 	close(release)
-	if !enteredCheckpoint.Load() {
-		t.Fatalf("OpenWithOptions exited before entering checkpointRebuildSource: %v", err)
-	}
-	if busyCtx == nil || !busyCtx.observedBusy.Load() {
-		t.Fatalf("checkpointRebuildSource exited without hitting SQLite busy contention: %v", err)
+	if got := busyHits.Load(); got != 1 {
+		t.Fatalf("checkpointRebuildSource busy observations = %d, want 1 before cancellation (err=%v)", got, err)
 	}
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("OpenWithOptions under cancelled context = %v, want context.Canceled", err)
@@ -435,28 +390,24 @@ func TestSealRebuiltStorePersistentContentionTimeoutPreservesRecoverableStore(t 
 	now := baseNow
 	deadline := baseNow.Add(sealBusyTimeout)
 	var delays []time.Duration
-	prevNow := sealBusyNow
-	prevWait := sealBusyWait
-	sealBusyNow = func() time.Time { return now }
-	sealBusyWait = func(waitCtx context.Context, delay time.Duration) error {
-		if err := waitCtx.Err(); err != nil {
-			return err
-		}
-		delays = append(delays, delay)
-		if delay == sealBusyMaxDelay {
-			// Once backoff has reached sealBusyMaxDelay, advance the virtual clock
-			// directly to the production sealBusyTimeout deadline so exhaustion is
-			// exercised deterministically without wall-clock sleeps or mutating
-			// sealBusyTimeout.
-			now = deadline
+	opCtx := withRebuildBusyPolicy(t.Context(), rebuildBusyPolicy{
+		now: func() time.Time { return now },
+		wait: func(waitCtx context.Context, delay time.Duration) error {
+			if err := waitCtx.Err(); err != nil {
+				return err
+			}
+			delays = append(delays, delay)
+			if delay == sealBusyMaxDelay {
+				// Once backoff has reached sealBusyMaxDelay, advance the virtual clock
+				// directly to the production sealBusyTimeout deadline so exhaustion is
+				// exercised deterministically without wall-clock sleeps or mutating
+				// sealBusyTimeout.
+				now = deadline
+				return nil
+			}
+			now = now.Add(delay)
 			return nil
-		}
-		now = now.Add(delay)
-		return nil
-	}
-	t.Cleanup(func() {
-		sealBusyNow = prevNow
-		sealBusyWait = prevWait
+		},
 	})
 
 	source := seedDirtyWALLegacyStore(t)
@@ -466,7 +417,7 @@ func TestSealRebuiltStorePersistentContentionTimeoutPreservesRecoverableStore(t 
 
 	// Persistent contention past sealBusyTimeout must fail cleanly with SQLITE_BUSY
 	// without damaging the original store.
-	err := sealRebuiltStore(t.Context(), source)
+	err := sealRebuiltStore(opCtx, source)
 	close(release)
 	if !isSQLiteBusy(err) {
 		t.Fatalf("sealRebuiltStore under persistent contention = %v, want SQLITE_BUSY", err)
