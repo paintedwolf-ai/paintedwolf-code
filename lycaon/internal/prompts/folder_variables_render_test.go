@@ -54,6 +54,8 @@ func TestFolderVariablesPartialsRenderMatrix(t *testing.T) {
 		{name: "multi_roots_with_restricted_and_scratch", roots: multiRoots, activeID: "r1", scratchDir: "/state/scratch/s1"},
 		{name: "multi_roots_without_scratch", roots: multiRoots, activeID: "r1", scratchDir: ""},
 		{name: "over_cap_roots_with_scratch", roots: overCap, activeID: "r001", scratchDir: "/state/scratch/s1"},
+		{name: "active_root_listed_second", roots: multiRoots, activeID: "r2", scratchDir: ""},
+		{name: "only_exact_approval_sibling", roots: []projectroot.RootRef{multiRoots[0], multiRoots[2]}, activeID: "r1", scratchDir: ""},
 	}
 
 	for _, tc := range cases {
@@ -63,23 +65,25 @@ func TestFolderVariablesPartialsRenderMatrix(t *testing.T) {
 			ctx := map[string]any{
 				"root_count":                    len(tc.roots),
 				"has_workspace_roots":           len(tc.roots) > 0,
-				"workspace_roots":               rows,
-				"workspace_roots_omitted_count": omitted,
 				"session_scratch_dir":           tc.scratchDir,
 				"profile_has_command":           true,
 				"profile_command_mutation":      true,
 				"profile_command_external_exec": true,
 				"reviews_confined_writes":       true,
 			}
+			prompts.SetWorkspaceRootRows(ctx, rows, omitted)
 			ws := render(t, "partials/workspace-roots.md", ctx)
 			cs := render(t, "partials/command-surface.md", ctx)
 			t.Logf("%s: workspace-roots=%dB command-surface=%dB total=%dB", tc.name, len(ws), len(cs), len(ws)+len(cs))
 			combined := ws + "\n" + cs
 
-			if len(tc.roots) > 0 {
-				sample := tc.roots[min(1, len(tc.roots)-1)].Variable
-				if !strings.Contains(ws, `cat "$`+sample+`/file"`) {
-					t.Fatalf("missing command example for %s in %s", sample, ws)
+			// The cross-root example reads exactly the host-chosen sibling,
+			// and no other listed folder.
+			sibling, _ := ctx["sibling_example_variable"].(string)
+			for _, r := range rows {
+				v := r["variable"].(string)
+				if got := strings.Contains(ws, `cat "$`+v+`/`); got != (v == sibling) {
+					t.Fatalf("example for $%s = %t with sibling %q in %s", v, got, sibling, ws)
 				}
 			}
 			if strings.Contains(combined, "@") {

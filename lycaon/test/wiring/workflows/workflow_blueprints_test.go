@@ -451,7 +451,7 @@ func runGatedWorkflowSubtest(t *testing.T) {
 		t.Fatalf("read_review assignments = %s", assignRaw)
 	}
 
-	runTasks, err := h.Workers.Queue.ListByWorkflowRunID(ctx, run.ID)
+	runTasks, err := h.Workers.Tasks.ListByWorkflowRunID(ctx, run.ID)
 	testutil.FailErr(t, "list workflow tasks", err)
 	var revChildID string
 	for _, rt := range runTasks {
@@ -498,7 +498,7 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	if rej := toolrejection.AsToolReject(prepErr); rej == nil || rej.Data["reason"] != "workflow_phase_changed" {
 		t.Fatalf("expected workflow_phase_changed on stale phase, got %v (rej=%v)", prepErr, rej)
 	}
-	priorTasks, err := h.Workers.Queue.ListByWorkflowRunID(ctx, run.ID)
+	priorTasks, err := h.Workers.Tasks.ListByWorkflowRunID(ctx, run.ID)
 	testutil.FailErr(t, "list prior tasks after stale attempt", err)
 	if len(priorTasks) != 3 {
 		t.Fatalf("prior tasks count = %d, want 3 intact", len(priorTasks))

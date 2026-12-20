@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -104,7 +105,8 @@ func (s *Promotion) PromotionEngine() *project.PromotionEngine {
 	})
 }
 
-// RecoverPromotions resumes every durable promotion intent during boot.
+// RecoverPromotions resumes every durable promotion intent during boot. A
+// failed promotion step stays recorded on its own project and does not stop boot.
 func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 	promotions, err := s.Registry.ListPromotions(ctx)
 	if err != nil {
@@ -113,6 +115,14 @@ func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 	var recoveryErr error
 	for _, promotion := range promotions {
 		p, runErr := s.executeDraftPromote(ctx, promotion.ProjectID, promotion.DestinationPath, promotion.InitGit)
+		var stepErr *project.PromotionStepError
+		if errors.As(runErr, &stepErr) {
+			slog.ErrorContext(ctx, "project promotion recovery stopped", "project_id", promotion.ProjectID, "phase", stepErr.Phase, "recovery_code", stepErr.Code, "err", stepErr.Err)
+			if current, loadErr := s.Registry.Get(ctx, promotion.ProjectID); loadErr == nil {
+				s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, current)
+			}
+			continue
+		}
 		if runErr != nil {
 			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("project %s: %w", promotion.ProjectID, runErr))
 			continue

@@ -33,15 +33,6 @@ func (e *WordExpander) EvaluateArithmeticNode(ctx context.Context, scope Expansi
 }
 
 func scopeArrayElement(scope ExpansionScope, name string, index int64) (string, bool) {
-	if f, ok := scope.(*frame); ok {
-		if value, ok := f.prefix[name]; ok {
-			if index == 0 {
-				return value, true
-			}
-			return "", false
-		}
-		return f.state.vars.VariableElement(name, index)
-	}
 	if indexed, ok := scope.(interface {
 		VariableElement(string, int64) (string, bool)
 	}); ok {
@@ -64,12 +55,6 @@ func scopeArrayElement(scope ExpansionScope, name string, index int64) (string, 
 }
 
 func scopeArrayElements(scope ExpansionScope, name string) ([]string, bool) {
-	if f, ok := scope.(*frame); ok {
-		if value, ok := f.prefix[name]; ok {
-			return []string{value}, true
-		}
-		return f.state.vars.VariableElements(name)
-	}
 	if indexed, ok := scope.(interface {
 		VariableElements(string) ([]string, bool)
 	}); ok {
@@ -84,7 +69,7 @@ func scopeArrayElements(scope ExpansionScope, name string) ([]string, bool) {
 	return nil, false
 }
 
-func (r *expansionRun) resolveParameterValue(part commandsurface.ParameterPart) (string, error) {
+func (r *expansionRun) resolveParameterValue(part commandsurface.ParameterPart, recordFolder bool) (string, error) {
 	if part.Index != nil {
 		index, err := r.arithmeticValue(r.ctx, part.Index)
 		if err != nil {
@@ -97,16 +82,21 @@ func (r *expansionRun) resolveParameterValue(part commandsurface.ParameterPart) 
 		if index < 0 {
 			return "", invalidValue(part.Span, "a non-negative array subscript")
 		}
+		if missing := r.scope.MissingFolder(part.Name, index); missing != "" && !part.Length && recordFolder {
+			if err := r.assembly.recordUnset(missing, part.Span); err != nil {
+				return "", err
+			}
+		}
 		val, _ := scopeArrayElement(r.scope, part.Name, index)
 		return val, nil
 	}
 	return parameterValue(r.scope, part)
 }
 
-func (r *expansionRun) emitElements(elems []string, subscript string, quoted bool, slice *commandsurface.ParameterSlice, positional bool, span toolcontract.SourceSpan) error {
+func (r *expansionRun) emitElements(elems, folders []string, subscript string, quoted bool, slice *commandsurface.ParameterSlice, positional bool, span toolcontract.SourceSpan) error {
 	var err error
 	if slice != nil {
-		elems, err = r.sliceElements(elems, slice, positional, span)
+		elems, err = r.sliceElements(elems, slice, positional, span, &folders)
 		if err != nil {
 			return err
 		}
@@ -118,11 +108,23 @@ func (r *expansionRun) emitElements(elems []string, subscript string, quoted boo
 					return err
 				}
 			}
+			if len(folders) > i && folders[i] != "" {
+				if err := r.assembly.recordUnset(folders[i], span); err != nil {
+					return err
+				}
+			}
 			if err := r.assembly.add(value, true); err != nil {
 				return err
 			}
 		}
 		return nil
+	}
+	for _, folder := range folders {
+		if folder != "" {
+			if err := r.assembly.recordUnset(folder, span); err != nil {
+				return err
+			}
+		}
 	}
 	joined := 0
 	for _, value := range elems {
@@ -179,7 +181,7 @@ func (r *expansionRun) sliceString(value string, slice *commandsurface.Parameter
 	return string(runes[offset:end]), nil
 }
 
-func (r *expansionRun) sliceElements(elems []string, slice *commandsurface.ParameterSlice, positional bool, span toolcontract.SourceSpan) ([]string, error) {
+func (r *expansionRun) sliceElements(elems []string, slice *commandsurface.ParameterSlice, positional bool, span toolcontract.SourceSpan, folders *[]string) ([]string, error) {
 	var offset int64
 	var err error
 	if slice.Offset != nil {
@@ -193,6 +195,7 @@ func (r *expansionRun) sliceElements(elems []string, slice *commandsurface.Param
 		if offset < 0 {
 			offset = int64(len(elems)) + offset
 			if offset < 0 {
+				*folders = nil
 				return nil, nil
 			}
 			elems = elems[offset:]
@@ -206,6 +209,7 @@ func (r *expansionRun) sliceElements(elems []string, slice *commandsurface.Param
 		if offset < 0 {
 			offset = n + offset
 			if offset < 0 {
+				*folders = nil
 				return nil, nil
 			}
 		}
@@ -213,6 +217,9 @@ func (r *expansionRun) sliceElements(elems []string, slice *commandsurface.Param
 			offset = n
 		}
 		elems = elems[offset:]
+		if len(*folders) > 0 {
+			*folders = (*folders)[offset:]
+		}
 	}
 	if slice.Length != nil {
 		length, err := r.arithmeticValue(r.ctx, slice.Length)
@@ -225,6 +232,9 @@ func (r *expansionRun) sliceElements(elems []string, slice *commandsurface.Param
 		if length < int64(len(elems)) {
 			elems = elems[:length]
 		}
+	}
+	if len(*folders) > len(elems) {
+		*folders = (*folders)[:len(elems)]
 	}
 	return elems, nil
 }
@@ -248,15 +258,13 @@ func (r *expansionRun) unboundIndexed(part commandsurface.ParameterPart) (bool, 
 // assignScopeValue assigns a variable, or one indexed array element, in the
 // frame an arithmetic command or assigning parameter operator expands in.
 func assignScopeValue(ctx context.Context, scope ExpansionScope, name string, index *int64, text string, span toolcontract.SourceSpan) error {
-	if f, ok := scope.(*frame); ok {
-		if index != nil {
-			return f.state.vars.AssignIndex(ctx, name, *index, text, false)
-		}
-		return f.state.vars.Assign(ctx, name, text)
+	vars, ok := scope.(*Variables)
+	if view, isFrame := scope.(frameScope); isFrame {
+		vars, ok = view.frame.state.vars, true
 	}
-	if vars, ok := scope.(*Variables); ok {
+	if ok {
 		if index != nil {
-			return vars.AssignIndex(ctx, name, *index, text, false)
+			return vars.assignIndex(ctx, name, *index, scalarAssignment{value: text}, false)
 		}
 		return vars.Assign(ctx, name, text)
 	}

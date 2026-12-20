@@ -107,8 +107,8 @@ func (m *mockGracefulCancelSession) pending(childSessionID string) (mockGraceful
 func setupRunningWorker(t *testing.T, queue *SQLQueue, childSessionID string) string {
 	t.Helper()
 	ctx := context.Background()
-	testdbseed.InsertSession(t, queue.db, "parent-1", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, queue.db, childSessionID, testdbseed.DefaultProjectID)
+	testdbseed.InsertSession(t, queue.store.db, "parent-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertSession(t, queue.store.db, childSessionID, testdbseed.DefaultProjectID)
 	jobID, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 		ParentSessionID: "parent-1",
 		ProjectID:       testdbseed.DefaultProjectID,
@@ -132,7 +132,7 @@ func TestCancelRunningGracefulOutlivesRequest(t *testing.T) {
 	queue := newTestQueue(t, 2, testdbseed.DefaultProjectID)
 	hub := recordWorkerEvents(t, queue)
 	mock := newMockGracefulCancelSession()
-	svc := &CancelService{Queue: queue, Events: mock, Cancellations: mock, Graceful: mock}
+	svc := &CancelService{Queue: queue, Tasks: queue.reads, Events: mock, Cancellations: mock, Graceful: mock}
 
 	const child = "child-outlives"
 	jobID := setupRunningWorker(t, queue, child)
@@ -144,7 +144,7 @@ func TestCancelRunningGracefulOutlivesRequest(t *testing.T) {
 		t.Fatalf("interim status = %q want running (register-and-return)", out.Status)
 	}
 	// The request only registers cancellation.
-	if task, ok := queue.Get(jobID); !ok || task.Status != api.WorkerStatusRunning {
+	if task, ok := queue.reads.Get(jobID); !ok || task.Status != api.WorkerStatusRunning {
 		t.Fatalf("handler finalized the task; want still running, got %v", task)
 	}
 	if n := hub.terminalCount(); n != 0 {
@@ -165,7 +165,7 @@ func TestCancelRunningGracefulOutlivesRequest(t *testing.T) {
 	result := api.WorkerResult{Status: "canceled", Response: "canceled", Summary: "canceled"}
 	testutil.FailErr(t, "FinishCanceled (poller)", queue.FinishCanceled(context.Background(), jobID, &result))
 	waitWorkerEvents(t, queue)
-	if task, ok := queue.Get(jobID); !ok || task.Status != api.WorkerStatusCanceled {
+	if task, ok := queue.reads.Get(jobID); !ok || task.Status != api.WorkerStatusCanceled {
 		t.Fatalf("task status = %v want canceled", task)
 	}
 	if n := hub.terminalCount(); n != 1 {
@@ -184,7 +184,7 @@ func TestCancelRunningGracefulOutlivesRequest(t *testing.T) {
 func TestPersonStopRunsNoCloseout(t *testing.T) {
 	queue := newTestQueue(t, 2, testdbseed.DefaultProjectID)
 	mock := newMockGracefulCancelSession()
-	svc := &CancelService{Queue: queue, Events: mock, Cancellations: mock, Graceful: mock}
+	svc := &CancelService{Queue: queue, Tasks: queue.reads, Events: mock, Cancellations: mock, Graceful: mock}
 	const child = "child-person"
 	jobID := setupRunningWorker(t, queue, child)
 	_, err := svc.CancelJob(t.Context(), jobID, "person stopped")
@@ -197,7 +197,7 @@ func TestPersonStopRunsNoCloseout(t *testing.T) {
 func TestCancelRunningGracefulNonBlockingUnderSlowCloseout(t *testing.T) {
 	queue := newTestQueue(t, 2, testdbseed.DefaultProjectID)
 	mock := newMockGracefulCancelSession()
-	svc := &CancelService{Queue: queue, Events: mock, Cancellations: mock, Graceful: mock}
+	svc := &CancelService{Queue: queue, Tasks: queue.reads, Events: mock, Cancellations: mock, Graceful: mock}
 
 	const child = "child-slow"
 	jobID := setupRunningWorker(t, queue, child)
@@ -210,7 +210,7 @@ func TestCancelRunningGracefulNonBlockingUnderSlowCloseout(t *testing.T) {
 	if _, ok := mock.pending(child); !ok {
 		t.Fatal("expected registration pending")
 	}
-	if task, ok := queue.Get(jobID); !ok || task.Status != api.WorkerStatusRunning {
+	if task, ok := queue.reads.Get(jobID); !ok || task.Status != api.WorkerStatusRunning {
 		t.Fatalf("task status = %v want still running (no finalize during request)", task)
 	}
 }
@@ -229,6 +229,7 @@ func TestCancelPendingAndHeldWorkersFinalizeSynchronously(t *testing.T) {
 
 	svc := &CancelService{
 		Queue:  queue,
+		Tasks:  queue.reads,
 		Events: mgr.Coordinator.Workers, Graceful: mgr.Workers.Cancel,
 		Reports: ChangeReportDeps{
 			Messages: func(context.Context, string) ([]api.Message, error) { return nil, nil },
@@ -254,7 +255,7 @@ func TestCancelPendingAndHeldWorkersFinalizeSynchronously(t *testing.T) {
 		if out.Status != api.WorkerStatusCanceled {
 			t.Fatalf("status=%s: cancel status %q want canceled", status, out.Status)
 		}
-		if task, ok := queue.Get(jobID); !ok || task.Status != api.WorkerStatusCanceled {
+		if task, ok := queue.reads.Get(jobID); !ok || task.Status != api.WorkerStatusCanceled {
 			t.Fatalf("status=%s: task not canceled", status)
 		}
 		waitWorkerEvents(t, queue)
@@ -267,7 +268,7 @@ func TestCancelPendingAndHeldWorkersFinalizeSynchronously(t *testing.T) {
 func recordWorkerEvents(t *testing.T, queue *SQLQueue) *recordingHub {
 	t.Helper()
 	hub := &recordingHub{}
-	outbox := eventoutbox.New(queue.db, hub)
+	outbox := eventoutbox.New(queue.store.db, hub)
 	queue.SetEventOutbox(outbox)
 	outbox.Start(t.Context())
 	t.Cleanup(func() { testutil.FailErr(t, "close worker event delivery", outbox.Close()) })
@@ -278,7 +279,7 @@ func waitWorkerEvents(t *testing.T, queue *SQLQueue) {
 	t.Helper()
 	testutil.WaitFor(t, "committed worker events reach the hub", func() bool {
 		var pending int
-		testutil.FailErr(t, "count queued events", queue.db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM event_outbox").Scan(&pending))
+		testutil.FailErr(t, "count queued events", queue.store.db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM event_outbox").Scan(&pending))
 		return pending == 0
 	})
 }
