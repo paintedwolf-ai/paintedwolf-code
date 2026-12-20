@@ -249,6 +249,9 @@ class _Connection(_Resource):
             raise ProgrammingError("closed connection")
         if self._autocommit is True:
             return
+        if self._cursor is not None and self._cursor._id and self._cursor.rowcount == 0:
+            self._call("commit", connection=self._id)
+            return
         self._retire()
         self._call("commit", connection=self._id)
         if self._autocommit is False:

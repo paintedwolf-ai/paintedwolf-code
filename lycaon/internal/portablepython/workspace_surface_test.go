@@ -150,7 +150,18 @@ def run_surface(connect_fn):
     except sqlite3.ProgrammingError:
         obs["emany_select_err"] = True
 
-    # 4. RETURNING with unread cursor and read cursor.
+    # 4. RETURNING with a still-live unread cursor at commit vs closed/read cursor.
+    rcur_live = db.execute("INSERT INTO items(name, qty) VALUES (?, ?) RETURNING name, qty", ("ret_live", 70))
+    obs["ret_live_before"] = (rcur_live.rowcount, db.in_transaction)
+    try:
+        db.commit()
+        raise AssertionError("expected OperationalError on live unread RETURNING at commit")
+    except sqlite3.OperationalError:
+        obs["ret_live_commit_err_tx"] = db.in_transaction
+    obs["ret_live_fetch_after_err"] = (rcur_live.fetchall(), rcur_live.rowcount, db.in_transaction)
+    db.commit()
+    obs["ret_live_committed"] = (db.in_transaction, db.execute("SELECT name, qty FROM items WHERE name='ret_live'").fetchall())
+
     rcur = db.execute("INSERT INTO items(name, qty) VALUES (?, ?) RETURNING id, name", ("ret_unread", 7))
     obs["ret_before"] = (rcur.rowcount, db.in_transaction)
     rcur.close()
@@ -165,8 +176,9 @@ def run_surface(connect_fn):
     obs["abandoned_first"] = acur.fetchone()
     # Abandon acur without reading the second row, then execute another statement.
     del acur
-    obs["abandoned_seen"] = db.execute("SELECT name FROM items WHERE name LIKE 'ab%' ORDER BY name").fetchall()
+    obs["abandoned_seen"] = (db.in_transaction, db.execute("SELECT name FROM items WHERE name LIKE 'ab%' ORDER BY name").fetchall())
     db.commit()
+    obs["abandoned_committed"] = (db.in_transaction, db.execute("SELECT name FROM items WHERE name LIKE 'ab%' ORDER BY name").fetchall())
 
     # 6. Bound values with semicolons stay single statements.
     semi = "x; DROP TABLE items; --"
