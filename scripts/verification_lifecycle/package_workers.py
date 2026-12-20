@@ -2,6 +2,7 @@
 
 import json
 import math
+import shlex
 
 
 def package_workers(workers, packages, durations):
@@ -44,11 +45,17 @@ def package_workers(workers, packages, durations):
     return min(slots, available), 1, {p: n for p, n in widths.items() if n > 1}
 
 
-def allocate(environment, workers, packages, durations, race):
+def explicit_cpu(environment, flags):
+    # The testing package can reset GOMAXPROCS between runs.
+    return any(arg.partition("=")[0] in {"-cpu", "-test.cpu"}
+               for arg in [*flags, *shlex.split(environment.get("GOFLAGS", ""))])
+
+
+def allocate(environment, workers, packages, durations, race, flags=()):
     """Leave explicit limits and race-specific package caps in force."""
     env = dict(environment)
     env.pop("PW_TEST_PACKAGE_WORKERS", None)
-    if not race and "GOMAXPROCS" not in env and "GO_TEST_P" not in env:
+    if not race and not explicit_cpu(env, flags) and "GOMAXPROCS" not in env and "GO_TEST_P" not in env:
         slots, width, overrides = package_workers(workers, packages, durations)
         if overrides:
             previous = max(1, workers // len(packages))

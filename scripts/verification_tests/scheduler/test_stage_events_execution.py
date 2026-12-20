@@ -132,6 +132,7 @@ exec python3 -c 'import json, os; print(json.dumps(dict(os.environ)))'
             result, event = self.run_wrapper(PW_TEST_PACKAGE_WORKERS=json.dumps(overrides),
                                              PW_TEST_WORKERS="6", GO_TEST_P="3", GOMAXPROCS="1", GOFLAGS="-p=3")
             self.assertEqual((result.returncode, event["exit_code"]), (0, 0))
+            self.assertEqual(event["gomaxprocs"], int(width))
             environment = json.loads(result.stdout)
             self.assertEqual(environment["GOMAXPROCS"], width)
             self.assertEqual(environment["PW_TEST_WORKERS"], width)

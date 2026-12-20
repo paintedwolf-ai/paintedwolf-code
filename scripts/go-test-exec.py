@@ -247,6 +247,8 @@ def main():
         output += diagnostic
         write_all(diagnostic)
     event = {"package": package, "exit_code": code, "elapsed": round(elapsed, 3), "forked": forked}
+    if "PW_TEST_PACKAGE_WORKERS" in environment:
+        event["gomaxprocs"] = int(child_environment["GOMAXPROCS"])
     if scan:
         event["child_scan_seconds"] = scan["seconds"]
     if memory:

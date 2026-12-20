@@ -338,8 +338,8 @@ class Executor:
                 return 130
             workers = reservation.entry["workers"]
             if go_stage is not None:
-                packages, durations, race = go_stage
-                env = allocate(env, workers, packages, durations, race)
+                packages, durations, race, flags = go_stage
+                env = allocate(env, workers, packages, durations, race, flags)
                 env = go_stage_environment(env, workers, packages, race)
             env = bounded_environment(env or os.environ, workers)
             env["PW_TEST_RESOURCE_FD"] = str(reservation.file.fileno())
@@ -548,8 +548,8 @@ class Executor:
             # This host's history takes precedence over hosted measurements.
             durations = {**self.measured, **package_durations(self.queue, key)}
             race = "--race" in first["options"] or any(flag.partition("=")[0] == "-race" for flag in first["flags"])
-            go_stage = packages, durations, race
-            command = digest_command(first, sorted(packages, key=lambda p: (-durations.get(p, 0), p)))
+            go_stage = packages, durations, race, first["flags"]
+            command = digest_command(first, sorted(packages, key=lambda p: (-durations.get(p, float("inf")), p)))
         else:
             command = task_command(first)
         spec = profile(first, self.catalog)

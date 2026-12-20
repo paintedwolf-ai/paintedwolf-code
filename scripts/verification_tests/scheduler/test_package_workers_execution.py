@@ -52,6 +52,7 @@ class PackageWorkerTests(unittest.TestCase):
         for race, env in ((True, {}), (False, {"GO_TEST_P": "1"}), (False, {"GOMAXPROCS": "2"})):
             bounded = allocate({**env, "PW_TEST_PACKAGE_WORKERS": "stale"}, 6, packages, durations, race)
             self.assertEqual(bounded, env)
+        self.assertEqual(allocate({}, 6, packages, durations, False, ["-cpu=1,2"]), {})
         env = allocate({}, 6, packages, durations, False)
         stage = bounded_environment(go_stage_environment(env, 6, packages, False), 6)
         self.assertEqual(stage["GOFLAGS"], "-p=3")
