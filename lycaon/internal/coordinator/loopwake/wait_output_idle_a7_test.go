@@ -261,13 +261,13 @@ func (f *outputIdleMonitorFixture) parkWait(args map[string]any) WaitToolResult 
 	return res
 }
 
-func (f *outputIdleMonitorFixture) advanceAndExpectNoWake(label string, step time.Duration) {
+func (f *outputIdleMonitorFixture) expectPolledNoWake(label string, advance func()) {
 	f.t.Helper()
 	before := f.polls.Load()
-	time.Sleep(step)
+	advance()
 	synctest.Wait()
 	if f.polls.Load() <= before {
-		f.t.Fatalf("%s: monitor did not poll during %v (polls=%d)", label, step, f.polls.Load())
+		f.t.Fatalf("%s: monitor did not poll (polls=%d)", label, f.polls.Load())
 	}
 	select {
 	case unexpected := <-f.delivered:
@@ -311,6 +311,7 @@ func TestWaitOutputIdleParkedSettlementAndResume(t *testing.T) {
 			f := newOutputIdleMonitorFixture(t, map[string]*outputIdleHandleState{
 				"job-active": {sessionID: "s1", running: true, hasOutput: true, lastActivity: time.Now().UTC()},
 			})
+			advance := func(label string, d time.Duration) { f.expectPolledNoWake(label, func() { time.Sleep(d) }) }
 
 			f.parkWait(map[string]any{
 				"conditions": []any{map[string]any{"kind": "output_idle", "handles": []any{"job-active"}, "idle_ms": 120}},
@@ -319,14 +320,14 @@ func TestWaitOutputIdleParkedSettlementAndResume(t *testing.T) {
 			synctest.Wait()
 
 			// 50ms passes: still below 120ms.
-			f.advanceAndExpectNoWake("after 50ms", 50*time.Millisecond)
+			advance("after 50ms", 50*time.Millisecond)
 
 			// Fresh output resets the idle interval at t+50ms.
 			f.setHandle("job-active", func(st *outputIdleHandleState) { st.lastActivity = time.Now().UTC() })
 
 			// 100ms after reset (150ms since park): must stay parked.
-			f.advanceAndExpectNoWake("reset+50ms", 50*time.Millisecond)
-			f.advanceAndExpectNoWake("reset+100ms", 50*time.Millisecond)
+			advance("reset+50ms", 50*time.Millisecond)
+			advance("reset+100ms", 50*time.Millisecond)
 
 			// 19ms later (119ms since fresh output): 1ms short of 120ms, still no wake.
 			time.Sleep(19 * time.Millisecond)
@@ -360,7 +361,7 @@ func TestWaitOutputIdleParkedSettlementAndResume(t *testing.T) {
 
 			// Never-written handle stays parked well past idle_ms.
 			for range 4 {
-				f.advanceAndExpectNoWake("still silent", outputIdleMaxPoll)
+				f.expectPolledNoWake("still silent", func() { time.Sleep(outputIdleMaxPoll) })
 			}
 
 			// Handle ends without ever producing output: monitor settles with outcome=ended.
@@ -386,9 +387,10 @@ func TestWaitOutputIdleParkedSettlementAndResume(t *testing.T) {
 			synctest.Wait()
 
 			// Advance past idle_ms=100 while silent: monitor polls without waking.
-			f.advanceAndExpectNoWake("silent at 50ms", 50*time.Millisecond)
-			f.advanceAndExpectNoWake("silent at 100ms", 50*time.Millisecond)
-			f.advanceAndExpectNoWake("silent at 150ms", 50*time.Millisecond)
+			advance := func(label string, d time.Duration) { f.expectPolledNoWake(label, func() { time.Sleep(d) }) }
+			advance("silent at 50ms", 50*time.Millisecond)
+			advance("silent at 100ms", 50*time.Millisecond)
+			advance("silent at 150ms", 50*time.Millisecond)
 
 			// Advance to the 250ms deadline and let the nudge timer deliver timer/timed_out.
 			time.Sleep(100 * time.Millisecond)
@@ -420,19 +422,20 @@ func TestWaitOutputIdleParkedSettlementAndResume(t *testing.T) {
 			synctest.Wait()
 
 			// Unrelated handle goes idle and ends: must not wake the lease.
-			f.advanceAndExpectNoWake("unrelated idle", outputIdleMaxPoll)
-			f.advanceAndExpectNoWake("unrelated past 100ms", outputIdleMaxPoll)
+			advance := func(label string, d time.Duration) { f.expectPolledNoWake(label, func() { time.Sleep(d) }) }
+			advance("unrelated idle", outputIdleMaxPoll)
+			advance("unrelated past 100ms", outputIdleMaxPoll)
 			f.setHandle("job-unrelated", func(st *outputIdleHandleState) { st.running = false })
-			f.advanceAndExpectNoWake("unrelated ended", outputIdleMaxPoll)
+			advance("unrelated ended", outputIdleMaxPoll)
 
 			// job-b emits output while job-a stays silent; job-b requires its own 200ms window.
 			f.setHandle("job-b", func(st *outputIdleHandleState) {
 				st.hasOutput = true
 				st.lastActivity = time.Now().UTC()
 			})
-			f.advanceAndExpectNoWake("job-b 50ms", 50*time.Millisecond)
-			f.advanceAndExpectNoWake("job-b 100ms", 50*time.Millisecond)
-			f.advanceAndExpectNoWake("job-b 150ms", 50*time.Millisecond)
+			advance("job-b 50ms", 50*time.Millisecond)
+			advance("job-b 100ms", 50*time.Millisecond)
+			advance("job-b 150ms", 50*time.Millisecond)
 			time.Sleep(49 * time.Millisecond)
 			synctest.Wait()
 			select {
@@ -480,7 +483,7 @@ func TestWaitOutputIdleResumedSavedWaitSettlesThroughRealMonitor(t *testing.T) {
 			st.hasOutput = true
 			st.lastActivity = time.Now().UTC()
 		})
-		f.advanceAndExpectNoWake("resumed monitor at 50ms", outputIdleMaxPoll)
+		f.expectPolledNoWake("resumed monitor at 50ms", func() { time.Sleep(outputIdleMaxPoll) })
 		time.Sleep(outputIdleMaxPoll)
 		winner := f.expectDelivered("resumed output_idle winner delivered")
 		if winner.Kind != string(WaitTriggerOutputIdle) || winner.Outcome != "idle" || winner.Handle != "job-resume" || winner.IdleMS != 100 {
