@@ -7,7 +7,7 @@ import "strings"
 func (u *unit) quoted(i int) bool {
 	for p := u.nodes[i].Parent; p > 0; p = u.nodes[p].Parent {
 		switch u.nodes[p].Kind {
-		case "quote", "quote_lit", "quoting_lit", "syntax_quote_lit", "quoted_expression", "quasiquote", "quoted_symbol":
+		case "quote", "quote_lit", "quoting_lit", "syn_quoting_lit", "syntax_quote_lit", "quoted_expression", "quasiquote", "quoted_symbol":
 			return true
 		case "list", "list_lit", "call":
 			if head := u.first[p]; head > 0 && has("quote quasiquote substitute expression", u.name(head)) {
