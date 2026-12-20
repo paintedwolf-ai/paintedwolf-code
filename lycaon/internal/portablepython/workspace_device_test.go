@@ -121,13 +121,15 @@ func TestWorkspaceDeviceBounds(t *testing.T) {
 func TestWorkspaceDeviceRevocation(t *testing.T) {
 	d, p := newDeviceProbe(t)
 	s := d.session
-	if _, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/src.db"}); err != nil {
+	connReply, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/src.db"})
+	if err != nil {
 		testutil.FailErr(t, "s.handle failed", err)
 	}
-	if _, _, err := s.handle(workspaceRequestFrame{Action: "execute", Connection: s.connectionID, SQL: "VALUES(1),(2),(3)"}); err != nil {
+	execReply, _, err := s.handle(workspaceRequestFrame{Action: "execute", Connection: connReply.Connection, SQL: "VALUES(1),(2),(3)"})
+	if err != nil {
 		testutil.FailErr(t, "s.handle failed", err)
 	}
-	f := pendingFrame(t, d, map[string]any{"action": "fetch", "connection": s.connectionID, "cursor": s.cursorID, "count": 2})
+	f := pendingFrame(t, d, map[string]any{"action": "fetch", "connection": connReply.Connection, "cursor": execReply.Cursor, "count": 2})
 	if _, errno := f.Seek(0, io.SeekStart); errno != 0 {
 		t.Fatal(errno)
 	}
@@ -151,10 +153,11 @@ func TestWorkspaceDeviceRevocation(t *testing.T) {
 func TestWorkspaceDeviceStop(t *testing.T) {
 	d, p := newDeviceProbe(t)
 	s := d.session
-	if _, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/src.db"}); err != nil {
+	connReply, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/src.db"})
+	if err != nil {
 		testutil.FailErr(t, "s.handle failed", err)
 	}
-	f := pendingFrame(t, d, map[string]any{"action": "execute", "connection": s.connectionID, "sql": "select path from calls"})
+	f := pendingFrame(t, d, map[string]any{"action": "execute", "connection": connReply.Connection, "sql": "select path from calls"})
 	done := make(chan struct{})
 	go func() { defer close(done); _, _ = f.Seek(0, io.SeekStart) }()
 	select {

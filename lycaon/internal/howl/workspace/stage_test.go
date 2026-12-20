@@ -658,7 +658,7 @@ func TestStagedCopyQuotaExactLimitAndOneByteOver(t *testing.T) {
 	sizeB := infoB.Size()
 
 	// Fill committed space so remaining capacity is exactly sizeB - 1.
-	targetFiller := SessionBytes - infoA.Size() - sizeB - d.usage.stagedTotal - (sizeB - 1)
+	targetFiller := SessionBytes - infoA.Size() - sizeB - d.usage.stagedTotal - d.usage.stagedCopyTotal - (sizeB - 1)
 	var fillers []string
 	rem := targetFiller
 	for i := 0; rem > 0; i++ {
@@ -672,10 +672,11 @@ func TestStagedCopyQuotaExactLimitAndOneByteOver(t *testing.T) {
 	}
 	d.usage.files = nil
 
+	copyTotalBefore := d.usage.stagedCopyTotal
 	stagedBefore, err := os.ReadDir(filepath.Join(private, stagedDir))
 	testutil.FailErr(t, "list staged before", err)
 
-	// One byte over limit: refused with ErrQuota, no staged file.
+	// One byte over limit: refused with ErrQuota, no staged file, no leaked reservation.
 	if _, err := br.Stage(t.Context(), opB); !errors.Is(err, shell.ErrQuota) {
 		t.Fatalf("one byte over limit: got %v, want %v", err, shell.ErrQuota)
 	}
@@ -683,6 +684,9 @@ func TestStagedCopyQuotaExactLimitAndOneByteOver(t *testing.T) {
 	testutil.FailErr(t, "list staged after", err)
 	if len(stagedAfter) != len(stagedBefore) {
 		t.Fatalf("over-quota stage created file: before=%d after=%d", len(stagedBefore), len(stagedAfter))
+	}
+	if d.usage.stagedCopyTotal != copyTotalBefore {
+		t.Fatalf("over-quota stage leaked reservation: got %d, want %d", d.usage.stagedCopyTotal, copyTotalBefore)
 	}
 	if digestFile(t, committedB) != beforeB {
 		t.Fatal("over-quota refusal modified committed image")
@@ -697,10 +701,16 @@ func TestStagedCopyQuotaExactLimitAndOneByteOver(t *testing.T) {
 
 	stB, err := br.Stage(t.Context(), opB)
 	testutil.FailErr(t, "stage B at exact limit", err)
+	if d.usage.stagedCopyTotal != copyTotalBefore+sizeB {
+		t.Fatalf("exact-limit reservation = %d, want %d", d.usage.stagedCopyTotal, copyTotalBefore+sizeB)
+	}
 	testutil.FailErr(t, "close B", stB.Close())
+	if d.usage.stagedCopyTotal != copyTotalBefore {
+		t.Fatalf("reservation after B close = %d, want %d", d.usage.stagedCopyTotal, copyTotalBefore)
+	}
 	testutil.FailErr(t, "close A", stA.Close())
-	if d.usage.stagedTotal != 0 {
-		t.Fatalf("charges after close: growth=%d", d.usage.stagedTotal)
+	if d.usage.stagedCopyTotal != 0 || d.usage.stagedTotal != 0 {
+		t.Fatalf("charges after close: copy=%d growth=%d", d.usage.stagedCopyTotal, d.usage.stagedTotal)
 	}
 }
 
@@ -737,6 +747,9 @@ func TestStagedDeleteJournalAndSidecarRefusal(t *testing.T) {
 		}
 		if entries, err := os.ReadDir(filepath.Join(fx.private, stagedDir)); err == nil && len(entries) != 0 {
 			t.Fatalf("with main + %s left %d staged files", suffix, len(entries))
+		}
+		if fx.d.usage.stagedCopyTotal != 0 {
+			t.Fatalf("with main + %s leaked copy reservation %d", suffix, fx.d.usage.stagedCopyTotal)
 		}
 		testutil.FailErr(t, "remove sidecar "+suffix, os.Remove(sidecar))
 	}

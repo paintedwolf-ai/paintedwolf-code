@@ -134,6 +134,39 @@ func (s *session) beginStaged(ctx context.Context, p *admit.Plan, deps proof) (b
 	return auto, nil
 }
 
+// flushStagedCommit records the changeset of a just-committed staged
+// transaction while the staged writer lock is still held, preserving exact
+// commit order across interleaved handles, then starts a fresh session.
+func (s *workspaceStore) flushStagedCommit(ctx context.Context) error {
+	if s.staged == nil {
+		return nil
+	}
+	out := StagedClose{Opened: s.stagedSchema}
+	err := sqlconn.Access(s.c, func(raw sqlconn.Control) error {
+		session := s.staged
+		s.staged = nil
+		defer session.Delete()
+		var csErr error
+		out.Changeset, csErr = session.Changeset()
+		if csErr != nil {
+			return csErr
+		}
+		next, nextErr := raw.NewSession("main", func(table string) bool { return !s.policy.Reserved(table) })
+		if nextErr != nil {
+			return nextErr
+		}
+		s.staged = next
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if out.Closed, err = s.agentSchema(ctx); err != nil {
+		return err
+	}
+	return s.leases["main"].Staged(out)
+}
+
 func (s *session) finishStaged(ctx context.Context, sql string) error {
 	if err := s.store.validateSchema(ctx, "main"); err != nil {
 		return err
@@ -152,8 +185,9 @@ func (s *session) finishStaged(ctx context.Context, sql string) error {
 	if err != nil {
 		return fmt.Errorf("staged commit: %w", err)
 	}
+	flushErr := s.store.flushStagedCommit(context.WithoutCancel(ctx))
 	s.store.releaseWriter()
-	return s.flush(ctx)
+	return errors.Join(flushErr, s.flush(ctx))
 }
 
 var errNotStaged = errors.New("staged lease required")
