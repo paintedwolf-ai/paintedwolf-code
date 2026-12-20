@@ -202,7 +202,18 @@ func (r *SQLRegistry) RecordPromotionDraftIdentity(ctx context.Context, projectI
 	if n != 1 {
 		return ErrPromotionPhase
 	}
-	return tx.Commit()
+	p, err := loadProject(ctx, q, projectID)
+	if err != nil {
+		return err
+	}
+	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, p); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.notifyProjectEvents()
+	return nil
 }
 
 func (r *SQLRegistry) MarkPromotionDraftMoved(ctx context.Context, projectID string) error {
@@ -222,7 +233,18 @@ func (r *SQLRegistry) MarkPromotionDraftMoved(ctx context.Context, projectID str
 	if n != 1 {
 		return ErrPromotionPhase
 	}
-	return tx.Commit()
+	p, err := loadProject(ctx, q, projectID)
+	if err != nil {
+		return err
+	}
+	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, p); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.notifyProjectEvents()
+	return nil
 }
 
 func (r *SQLRegistry) CommitPromotion(ctx context.Context, projectID string) (*Project, error) {

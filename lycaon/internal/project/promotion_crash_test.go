@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
@@ -100,10 +101,21 @@ func (r *failDeletePromotionRegistry) DeletePromotion(context.Context, string, *
 
 type promotionCrashFixture struct {
 	dbPath      string
+	store       *db.Store
 	projectID   string
 	source      string
 	destination string
 	digest      string
+}
+
+func (f *promotionCrashFixture) reopen(t *testing.T) *SQLRegistry {
+	t.Helper()
+	if f.store != nil {
+		testutil.FailErr(t, "close prior store", f.store.Close())
+		f.store = nil
+	}
+	f.store = testdbfixture.OpenPath(t, f.dbPath)
+	return NewSQLRegistry(f.store)
 }
 
 func unlockTree(root string) error {
@@ -123,10 +135,8 @@ func newPromotionCrashFixture(t *testing.T, lockBeforeStage func(source string) 
 	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
 	ctx := t.Context()
 	f := &promotionCrashFixture{dbPath: filepath.Join(t.TempDir(), "store.db"), destination: t.TempDir()}
-	sqlDB, err := db.Open(f.dbPath)
-	testutil.FailErr(t, "open store", err)
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	reg := NewSQLRegistry(sqlDB)
+	f.store = testdbfixture.OpenPath(t, f.dbPath)
+	reg := NewSQLRegistry(f.store)
 	p, err := reg.Create(ctx, CreateParams{Draft: true})
 	testutil.FailErr(t, "create draft", err)
 	f.projectID, f.source = p.ID, p.Roots[0].Path
@@ -148,14 +158,11 @@ func newPromotionCrashFixture(t *testing.T, lockBeforeStage func(source string) 
 	return f, reg
 }
 
-// restart reopens the store and recovers every durable intent, as boot does.
+// restart closes and reopens the store and recovers every durable intent, as boot does.
 func (f *promotionCrashFixture) restart(t *testing.T) {
 	t.Helper()
 	ctx := t.Context()
-	sqlDB, err := db.Open(f.dbPath)
-	testutil.FailErr(t, "reopen store", err)
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	reg := NewSQLRegistry(sqlDB)
+	reg := f.reopen(t)
 	promotions, err := reg.ListPromotions(ctx)
 	testutil.FailErr(t, "list promotions", err)
 	for _, promotion := range promotions {
@@ -447,10 +454,7 @@ func TestPromotionRestartsWhenDraftRecreatedAfterRename(t *testing.T) {
 				testutil.FailErr(t, "uninterrupted cleanup with recreated draft", err)
 			}
 
-			sqlDB, err := db.Open(f.dbPath)
-			testutil.FailErr(t, "reopen store", err)
-			t.Cleanup(func() { _ = sqlDB.Close() })
-			reopened := NewSQLRegistry(sqlDB)
+			reopened := f.reopen(t)
 			if tc.mode != "uninterrupted" {
 				promotions, err := reopened.ListPromotions(t.Context())
 				testutil.FailErr(t, "list promotions", err)
@@ -559,10 +563,7 @@ func TestPromotionDraftIdentityPersistsAcrossInterruptedRename(t *testing.T) {
 				t.Fatalf("replacement reused original identity %s", replacementID)
 			}
 
-			sqlDB, err := db.Open(f.dbPath)
-			testutil.FailErr(t, "reopen store", err)
-			t.Cleanup(func() { _ = sqlDB.Close() })
-			reopened := NewSQLRegistry(sqlDB)
+			reopened := f.reopen(t)
 			_, err = NewPromotionEngine(reopened, nil).Run(t.Context(), f.projectID)
 			var stepErr *PromotionStepError
 			if !errors.As(err, &stepErr) || stepErr.Phase != PromotionCommitted || stepErr.Code != PromotionRecoveryRemovalConflict {
@@ -661,10 +662,7 @@ func TestPromotionRefusesReplacedRemovalTreeOnRestart(t *testing.T) {
 	replacementFile := filepath.Join(removal, "replaced.txt")
 	testutil.FailErr(t, "write replacement file", os.WriteFile(replacementFile, []byte("foreign-replacement"), 0o600))
 
-	sqlDB, err := db.Open(f.dbPath)
-	testutil.FailErr(t, "reopen store", err)
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	reopened := NewSQLRegistry(sqlDB)
+	reopened := f.reopen(t)
 	_, err = NewPromotionEngine(reopened, nil).Run(t.Context(), f.projectID)
 	var stepErr *PromotionStepError
 	if !errors.As(err, &stepErr) || stepErr.Phase != PromotionCommitted || stepErr.Code != PromotionRecoveryRemovalConflict {
