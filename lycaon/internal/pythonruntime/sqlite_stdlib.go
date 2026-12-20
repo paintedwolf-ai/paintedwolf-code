@@ -5,14 +5,14 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
-	"github.com/tetratelabs/wazero/experimental/sysfs"
 	"github.com/tetratelabs/wazero/sys"
 )
 
@@ -93,36 +93,49 @@ func (s sqliteStdlib) OpenFile(p string, flag experimentalsys.Oflag, perm fs.Fil
 	if e != 0 {
 		return nil, e
 	}
-	// Let wazero handle io.Seeker and io.ReaderAt, including WASI errno
-	// conversion. Open flags are checked above since io/fs cannot express them.
-	adapter := sysfs.AdaptFS{FS: &sqliteModule{stat: st, source: s.module}}
-	return adapter.OpenFile(clean, flag, perm)
+	return &sqliteModuleFile{reader: bytes.NewReader(s.module), stat: st}, 0
 }
 
-// sqliteModule exposes one immutable file with the preopen's exact identity.
-type sqliteModule struct {
-	stat   sys.Stat_t
-	source []byte
-}
-
-func (m *sqliteModule) Open(name string) (fs.File, error) {
-	if name != sqliteModulePath {
-		return nil, fs.ErrNotExist
-	}
-	return &sqliteModuleFile{Reader: bytes.NewReader(m.source), info: m}, nil
-}
-
-func (m *sqliteModule) Name() string       { return filepath.Base(sqliteModulePath) }
-func (m *sqliteModule) Size() int64        { return m.stat.Size }
-func (m *sqliteModule) Mode() fs.FileMode  { return m.stat.Mode }
-func (m *sqliteModule) ModTime() time.Time { return time.Unix(0, m.stat.Mtim) }
-func (m *sqliteModule) IsDir() bool        { return m.stat.Mode.IsDir() }
-func (m *sqliteModule) Sys() any           { return &m.stat }
-
+// sqliteModuleFile exposes one immutable file with the preopen's exact identity.
 type sqliteModuleFile struct {
-	*bytes.Reader
-	info fs.FileInfo
+	experimentalsys.UnimplementedFile
+	reader *bytes.Reader
+	stat   sys.Stat_t
 }
 
-func (f *sqliteModuleFile) Stat() (fs.FileInfo, error) { return f.info, nil }
-func (f *sqliteModuleFile) Close() error               { return nil }
+func (f *sqliteModuleFile) Dev() (uint64, experimentalsys.Errno)    { return f.stat.Dev, 0 }
+func (f *sqliteModuleFile) Ino() (sys.Inode, experimentalsys.Errno) { return f.stat.Ino, 0 }
+func (f *sqliteModuleFile) IsDir() (bool, experimentalsys.Errno)    { return false, 0 }
+func (f *sqliteModuleFile) Stat() (sys.Stat_t, experimentalsys.Errno) {
+	return f.stat, 0
+}
+
+func (f *sqliteModuleFile) Read(buf []byte) (int, experimentalsys.Errno) {
+	n, err := f.reader.Read(buf)
+	if errors.Is(err, io.EOF) {
+		return n, 0
+	}
+	return n, experimentalsys.UnwrapOSError(err)
+}
+
+func (f *sqliteModuleFile) Pread(buf []byte, off int64) (int, experimentalsys.Errno) {
+	if off < 0 {
+		return 0, experimentalsys.EINVAL
+	}
+	n, err := f.reader.ReadAt(buf, off)
+	if errors.Is(err, io.EOF) {
+		return n, 0
+	}
+	return n, experimentalsys.UnwrapOSError(err)
+}
+
+//nolint:govet // The Wazero filesystem interface returns a WASI errno.
+func (f *sqliteModuleFile) Seek(offset int64, whence int) (int64, experimentalsys.Errno) {
+	pos, err := f.reader.Seek(offset, whence)
+	if err != nil {
+		return 0, experimentalsys.EINVAL
+	}
+	return pos, 0
+}
+
+func (f *sqliteModuleFile) Close() experimentalsys.Errno { return 0 }

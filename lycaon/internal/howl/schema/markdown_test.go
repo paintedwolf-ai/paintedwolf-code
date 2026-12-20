@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation/relationtest"
 )
 
 // Markdown describes logical relations, including the catalog namespace.
@@ -32,7 +32,7 @@ func Markdown() (string, error) {
 		}
 		if o.Qualified() == "unresolved_calls" {
 			b.WriteString("\nEvery call site without a unique proven callee is listed here instead of in calls, with exactly one reason. When an incomplete read of calls leaves sites out, its diagnostic ends with `unresolved_calls=N`, the number of such sites in the statement's path and caller scope.\n\n| reason | meaning |\n|---|---|\n")
-			for _, r := range relation.UnresolvedReasons {
+			for _, r := range relationtest.UnresolvedReasons() {
 				fmt.Fprintf(&b, "| `%s` | %s |\n", r.Name, r.Meaning)
 			}
 		}

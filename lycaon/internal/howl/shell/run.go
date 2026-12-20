@@ -54,6 +54,7 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 	}
 	s.opts = opts
 	s.bindings = map[string]any{}
+	s.deadlineAfter = in.DeadlineAfter
 	if len(opts.Statements) == 0 {
 		if in.Stdin != nil {
 			err = s.script(ctx, in.Stdin)
@@ -87,7 +88,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return err
 	}
 	start := len(s.result.Evidence)
-	err := sqlconn.Meter(ctx, s.store.c, sqlconn.StatementDeadline, func(ctx context.Context) error {
+	err := sqlconn.MeterWithClock(ctx, s.store.c, sqlconn.StatementDeadline, s.deadlineAfter, func(ctx context.Context) error {
 		switch admit.Fold(toks[0]) {
 		case "attach", "detach":
 			clear(s.store.evaluated)

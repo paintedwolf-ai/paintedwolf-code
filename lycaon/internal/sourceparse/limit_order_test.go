@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	area "github.com/lycaon/lycaon/internal/howl/workspace"
@@ -98,7 +99,12 @@ func (s *session) run(limit int64, statements ...string) statement {
 	s.budget = &capped{limit: limit}
 	s.sizes = &sizes{account: s.budget, live: map[int64]int{}, seen: map[int64]int{}}
 	var out bytes.Buffer
-	res, err := shell.Run(s.t.Context(), shell.Invocation{Args: []string{"/db/sample.db", strings.Join(statements, mark)}, Stdout: &out, Stderr: io.Discard, Broker: s.broker, Budget: s.budget, OperationID: "1"})
+	// Drive the statement deadline from a manual clock so memory-budget
+	// narrowing does not race wall-clock parse speed under -race.
+	manualDeadline := func(time.Duration) (<-chan time.Time, func()) {
+		return make(chan time.Time), func() {}
+	}
+	res, err := shell.Run(s.t.Context(), shell.Invocation{Args: []string{"/db/sample.db", strings.Join(statements, mark)}, Stdout: &out, Stderr: io.Discard, Broker: s.broker, Budget: s.budget, OperationID: "1", DeadlineAfter: manualDeadline})
 	if s.budget.held != 0 {
 		s.t.Fatalf("invocation left %d bytes charged", s.budget.held)
 	}

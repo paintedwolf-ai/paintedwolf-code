@@ -48,12 +48,13 @@ type session struct {
 	delivered, bytes, statements int
 	// unresolved counts call sites in the current statement's scope that
 	// are listed in unresolved_calls instead of calls.
-	unresolved int64
-	retired    map[string]bool
-	result     Result
-	module     *graphsql.Module
-	records    *recordsql.Module
-	release    func()
+	unresolved    int64
+	retired       map[string]bool
+	result        Result
+	module        *graphsql.Module
+	records       *recordsql.Module
+	deadlineAfter sqlconn.After
+	release       func()
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {

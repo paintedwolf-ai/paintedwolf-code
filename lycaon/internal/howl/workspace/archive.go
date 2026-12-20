@@ -95,6 +95,10 @@ func (f *Frame) seal(ctx context.Context, keys []string, image []byte, key *[32]
 	return nil
 }
 
+// ErrConflict reports that an operation_id was already committed for a
+// different request binding.
+var ErrConflict = errors.New("operation identity conflict")
+
 // Archive returns a review of the exact operation before any file release,
 // table copy or restoration. Only a separate apply bound to that review may
 // publish. Check never initiates a transfer, even with a valid apply digest.
@@ -110,6 +114,9 @@ func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, re
 		commits, err := shell.Receipt(ctx, in)
 		if len(commits) == 1 {
 			return ArchiveReview{Generation: commits[0].Generation, Partial: commits[0].Partial, Digest: req.Digest}, nil
+		}
+		if errors.Is(err, shell.ErrOperationConflict) {
+			return out, ErrConflict
 		}
 		if err != nil || len(commits) != 0 {
 			return out, ErrUnavailable

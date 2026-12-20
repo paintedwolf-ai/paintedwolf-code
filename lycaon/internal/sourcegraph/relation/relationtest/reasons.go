@@ -1,11 +1,11 @@
-package relation
+package relationtest
+
+import "slices"
 
 // Reason is one value of unresolved_calls.reason and its meaning.
 type Reason struct{ Name, Meaning string }
 
-// UnresolvedReasons is the vocabulary of unresolved_calls.reason. Each site
-// has exactly one reason, derived from syntax and binding facts.
-var UnresolvedReasons = []Reason{
+var unresolvedReasons = []Reason{
 	{"dynamic_receiver", "A member call whose receiver is a run-time value: a variable, the current instance, an element, a call result or a name bound to a parameter or local value. It is never looked up by member name."},
 	{"dynamic_dispatch", "The callee is a computed expression, not a name or member path."},
 	{"shadowed_binding", "The callee name is rebound in its scope before the call."},
@@ -26,4 +26,10 @@ var UnresolvedReasons = []Reason{
 	{"ambiguous_target", "Several candidates remain, all listed in call_candidates."},
 	{"candidate_overflow", "More candidates exist than call_candidates retains."},
 	{"candidate_budget", "The file's candidate budget was exhausted before every candidate was retained."},
+}
+
+// UnresolvedReasons returns a copy of the unresolved_calls.reason vocabulary.
+// Each site has exactly one reason, derived from syntax and binding facts.
+func UnresolvedReasons() []Reason {
+	return slices.Clone(unresolvedReasons)
 }

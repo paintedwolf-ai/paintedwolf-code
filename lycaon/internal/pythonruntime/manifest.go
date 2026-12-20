@@ -2,7 +2,6 @@ package pythonruntime
 
 import (
 	"crypto/sha256"
-	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,7 +14,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/tetratelabs/wazero/experimental/sysfs"
+	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
+	"github.com/tetratelabs/wazero/sys"
 )
 
 // ImageManifestSchemaVersion is the pinned JSON schema version for Portable
@@ -625,7 +625,55 @@ func missingExtensionMount(cfg RuntimeConfig) string {
 	return stdlibMount + "/" + rel
 }
 
-// A zero-value embed.FS is an empty read-only tree with no host backing.
-func extensionDirectory() *sysfs.AdaptFS {
-	return &sysfs.AdaptFS{FS: embed.FS{}}
+// extensionDirectory returns an empty read-only directory with no host backing.
+func extensionDirectory() experimentalsys.FS {
+	return emptyDirFS{}
 }
+
+type emptyDirFS struct {
+	experimentalsys.UnimplementedFS
+}
+
+func (emptyDirFS) OpenFile(p string, flag experimentalsys.Oflag, _ fs.FileMode) (experimentalsys.File, experimentalsys.Errno) {
+	if flag&(experimentalsys.O_WRONLY|experimentalsys.O_RDWR|experimentalsys.O_CREAT|experimentalsys.O_TRUNC|experimentalsys.O_APPEND) != 0 {
+		return nil, experimentalsys.EROFS
+	}
+	if cleanGuestRelPath(p) == "." {
+		return &emptyDirFile{}, 0
+	}
+	return nil, experimentalsys.ENOENT
+}
+
+func (emptyDirFS) Stat(p string) (sys.Stat_t, experimentalsys.Errno) {
+	if cleanGuestRelPath(p) == "." {
+		return sys.Stat_t{Dev: 3, Ino: 1, Mode: fs.ModeDir | 0o555, Nlink: 1}, 0
+	}
+	return sys.Stat_t{}, experimentalsys.ENOENT
+}
+
+func (d emptyDirFS) Lstat(p string) (sys.Stat_t, experimentalsys.Errno) { return d.Stat(p) }
+func (emptyDirFS) Mkdir(string, fs.FileMode) experimentalsys.Errno      { return experimentalsys.EROFS }
+func (emptyDirFS) Unlink(string) experimentalsys.Errno                  { return experimentalsys.EROFS }
+func (emptyDirFS) Rmdir(string) experimentalsys.Errno                   { return experimentalsys.EROFS }
+func (emptyDirFS) Rename(string, string) experimentalsys.Errno          { return experimentalsys.EROFS }
+
+type emptyDirFile struct {
+	experimentalsys.UnimplementedFile
+}
+
+func (*emptyDirFile) Dev() (uint64, experimentalsys.Errno)    { return 3, 0 }
+func (*emptyDirFile) Ino() (sys.Inode, experimentalsys.Errno) { return 1, 0 }
+func (*emptyDirFile) IsDir() (bool, experimentalsys.Errno)    { return true, 0 }
+func (*emptyDirFile) Stat() (sys.Stat_t, experimentalsys.Errno) {
+	return sys.Stat_t{Dev: 3, Ino: 1, Mode: fs.ModeDir | 0o555, Nlink: 1}, 0
+}
+func (*emptyDirFile) Readdir(int) ([]experimentalsys.Dirent, experimentalsys.Errno) { return nil, 0 }
+
+//nolint:govet // The Wazero filesystem interface returns a WASI errno.
+func (*emptyDirFile) Seek(offset int64, whence int) (int64, experimentalsys.Errno) {
+	if offset == 0 && whence == io.SeekStart {
+		return 0, 0
+	}
+	return 0, experimentalsys.EINVAL
+}
+func (*emptyDirFile) Close() experimentalsys.Errno { return 0 }
