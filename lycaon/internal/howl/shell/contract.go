@@ -56,13 +56,12 @@ type Lease struct {
 	Publish     func(context.Context, int64, func() error) error
 	Initialized func(context.Context) error
 	// Staged marks a writable invocation's private copy of a committed root.
-	// Commits stay in the copy. Staged receives changes to the objects an
-	// agent may write at commit when concurrent leases are open and at close.
-	Staged     func(StagedClose) error
-	Concurrent func() bool
-	Validate   func(context.Context) error
-	Authorize  func(context.Context, string) error
-	Close      func() error
+	// Commits stay in the copy. Staged receives the opening schema baseline,
+	// committed changes at every commit, final close state, or capture failure.
+	Staged    func(StagedClose) error
+	Validate  func(context.Context) error
+	Authorize func(context.Context, string) error
+	Close     func() error
 }
 
 // Stager is a broker that can give a writable invocation a staged image of
@@ -86,6 +85,7 @@ type StagedClose struct {
 	Changeset       []byte
 	Opened, Closed  [32]byte
 	Committed       bool
+	Failed          bool
 	DroppedTables   []string
 	SequenceChanged bool
 	Written         bool
