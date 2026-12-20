@@ -17,41 +17,89 @@ TREE = "c" * 40
 
 
 class NightlySourceTests(unittest.TestCase):
-    def select(self, environment, tooling=0):
+    def select(self, environment, *, tooling=0, ancestor=0, head=CONTROLLER, candidate=False):
+        defaults = {
+            "GITHUB_REPOSITORY": "owner/repo",
+            "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "GITHUB_REF": "refs/heads/main",
+            "GITHUB_WORKFLOW_SHA": CONTROLLER,
+            "GITHUB_SHA": CONTROLLER,
+        }
+        env = {**defaults, **environment}
+        check_outputs = [TREE + "\n"] if env["GITHUB_EVENT_NAME"] == "pull_request" else [head + "\n", TREE + "\n"]
+
+        def run_side_effect(argv, **kwargs):
+            if argv[:2] == ["git", "merge-base"]:
+                return subprocess.CompletedProcess(argv, ancestor)
+            if argv[:2] == ["git", "diff"]:
+                return subprocess.CompletedProcess(argv, tooling)
+            return subprocess.CompletedProcess(argv, 0)
+
         with patch.object(source, "commit", side_effect=lambda value: value), \
-                patch.object(source.subprocess, "check_output", return_value=TREE + "\n") as git, \
-                patch("ci_policy.qualification_source.subprocess.run") as diff:
-            diff.return_value.returncode = tooling
-            return source.select(environment), git
+                patch.object(source, "api", return_value={"object": {"sha": CONTROLLER}}), \
+                patch.object(source.subprocess, "check_output", side_effect=check_outputs) as git, \
+                patch("ci_policy.qualification_source.subprocess.check_output", side_effect=check_outputs), \
+                patch.object(source.subprocess, "run", side_effect=run_side_effect) as run, \
+                patch("ci_policy.qualification_source.subprocess.run", side_effect=run_side_effect):
+            fn = source.select_candidate if candidate else source.select
+            return fn(env), git, run
 
-    def test_scheduled_run_verifies_its_own_commit(self):
-        record, git = self.select({"GITHUB_SHA": CONTROLLER, "NIGHTLY_SOURCE": ""})
-        self.assertEqual(record, {"sha": CONTROLLER, "tree": TREE})
-        git.assert_called_once_with(["git", "rev-parse", CONTROLLER + "^{tree}"], cwd=source.ROOT, text=True)
+    def test_scheduled_run_verifies_its_own_commit_and_rejects_override(self):
+        record, _, _ = self.select({"GITHUB_EVENT_NAME": "schedule", "NIGHTLY_SOURCE": ""})
+        self.assertEqual(record, {"sha": CONTROLLER, "tree": TREE, "on_main": True})
+        with self.assertRaisesRegex(ValueError, "pinned to their event commit"):
+            self.select({"GITHUB_EVENT_NAME": "schedule", "NIGHTLY_SOURCE": SOURCE})
 
-    def test_dispatch_names_another_commit_with_the_same_tooling(self):
-        record, _ = self.select({"GITHUB_SHA": CONTROLLER, "NIGHTLY_SOURCE": SOURCE})
-        self.assertEqual(record, {"sha": SOURCE, "tree": TREE})
+    def test_dispatch_on_main_requires_controller_ancestry_and_compatible_tooling(self):
+        record, _, _ = self.select({"NIGHTLY_SOURCE": SOURCE})
+        self.assertEqual(record, {"sha": SOURCE, "tree": TREE, "on_main": True})
         with self.assertRaisesRegex(ValueError, "different CI tooling"):
-            self.select({"GITHUB_SHA": CONTROLLER, "NIGHTLY_SOURCE": SOURCE}, tooling=1)
+            self.select({"NIGHTLY_SOURCE": SOURCE}, tooling=1)
+        with self.assertRaisesRegex(ValueError, "ancestor"):
+            self.select({"NIGHTLY_SOURCE": SOURCE}, ancestor=1)
+        with self.assertRaisesRegex(ValueError, "controller checkout"):
+            self.select({"NIGHTLY_SOURCE": SOURCE}, head=SOURCE)
+
+    def test_non_main_rehearsal_allows_branch_commit_with_compatible_tooling(self):
+        record, _, _ = self.select({"GITHUB_REF": "refs/heads/topic", "NIGHTLY_SOURCE": SOURCE}, ancestor=1)
+        self.assertEqual(record, {"sha": SOURCE, "tree": TREE, "on_main": False})
+        with self.assertRaisesRegex(ValueError, "different CI tooling"):
+            self.select({"GITHUB_REF": "refs/heads/topic", "NIGHTLY_SOURCE": SOURCE}, tooling=1)
+
+    def test_candidate_selection_supports_pull_request_schedule_and_dispatch(self):
+        pr, _, _ = self.select({"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/pull/9/merge",
+                                "GITHUB_SHA": SOURCE, "CANDIDATE_SOURCE": ""}, candidate=True)
+        self.assertEqual(pr, {"sha": SOURCE, "tree": TREE, "on_main": False})
+        with self.assertRaisesRegex(ValueError, "pull_request"):
+            self.select({"GITHUB_EVENT_NAME": "pull_request", "GITHUB_SHA": SOURCE}, candidate=False)
+        with self.assertRaisesRegex(ValueError, "unsupported event"):
+            self.select({"GITHUB_EVENT_NAME": "push"}, candidate=True)
+        dispatched, _, _ = self.select({"CANDIDATE_SOURCE": SOURCE}, candidate=True)
+        self.assertEqual(dispatched, {"sha": SOURCE, "tree": TREE, "on_main": True})
+        with self.assertRaisesRegex(ValueError, "ancestor"):
+            self.select({"CANDIDATE_SOURCE": SOURCE}, ancestor=1, candidate=True)
 
     def test_command_reports_the_binding_or_refuses_an_inexact_source(self):
         with tempfile.TemporaryDirectory() as directory:
             output, summary = Path(directory) / "output", Path(directory) / "summary"
             environment = {"GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)}
             with patch.dict(source.os.environ, environment), \
-                    patch.object(source, "select", return_value={"sha": SOURCE, "tree": TREE}):
-                self.assertEqual(source.main(), 0)
+                    patch.object(source, "select", return_value={"sha": SOURCE, "tree": TREE, "on_main": True}):
+                self.assertEqual(source.main([]), 0)
             self.assertEqual(dict(line.split("=", 1) for line in output.read_text().splitlines()),
-                             {"sha": SOURCE, "tree": TREE})
+                             {"sha": SOURCE, "tree": TREE, "on-main": "true"})
             self.assertIn(SOURCE, summary.read_text())
+            with patch.dict(source.os.environ, environment), \
+                    patch.object(source, "select_candidate", return_value={"sha": SOURCE, "tree": TREE, "on_main": False}):
+                self.assertEqual(source.main(["candidate"]), 0)
+            self.assertIn("Candidate source", summary.read_text())
             for refusal in (ValueError("qualification source must be a full commit SHA"),
                             subprocess.CalledProcessError(128, ["git"])):
                 with patch.dict(source.os.environ, environment), patch.object(source, "select", side_effect=refusal), \
                         patch("builtins.print") as said:
-                    self.assertEqual(source.main(), 1)
+                    self.assertEqual(source.main([]), 1)
                 self.assertIn("::error title=Nightly source::", said.call_args.args[0])
-            self.assertEqual(len(output.read_text().splitlines()), 2)
+            self.assertEqual(len(output.read_text().splitlines()), 6)
 
 
 class NightlyEvidenceTests(unittest.TestCase):

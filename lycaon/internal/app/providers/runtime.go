@@ -52,19 +52,20 @@ func (b *Runtime) Build(ctx context.Context, options Options, database *db.Store
 		b.Client = llm.WrapLLMClientIfDebug(b.Client, "mock")
 	}
 
-	b.Service, err = llm.NewService(ctx, b.Client, options.LocalRuntime)
+	var modelFeedOverride *modelfeed.Feed
+	if options.ModelFeedDocument != "" {
+		modelFeedOverride, err = fixtureModelFeed(options.ModelFeedDocument, dataDir)
+		if err != nil {
+			return fmt.Errorf("model feed fixture: %w", err)
+		}
+	}
+
+	b.Service, err = llm.NewService(ctx, b.Client, options.LocalRuntime, modelFeedOverride, options.UtilityCalls)
 	if err != nil {
 		return fmt.Errorf("llm service: %w", err)
 	}
 	service := b.Service
 	resources.Track("llm-service", 45, service.Close)
-	if options.ModelFeedDocument != "" {
-		feed, err := fixtureModelFeed(options.ModelFeedDocument, dataDir)
-		if err != nil {
-			return fmt.Errorf("model feed fixture: %w", err)
-		}
-		service.Registry.SetModelFeed(ctx, feed)
-	}
 	if !mockEnabled && (b.Service == nil || b.Service.Registry == nil || !b.Service.Registry.AnyConfigured()) {
 		slog.WarnContext(ctx, "no LLM provider configured; prompts will fail until a provider API key is set")
 	}
@@ -132,12 +133,13 @@ func (b *Runtime) RegistryPolicy() (*llm.Registry, *llm.PolicyStore) {
 }
 
 func (b *Runtime) BindCurator() {
-	if b.Service != nil && b.Service.Registry != nil && b.Service.Policy != nil && llm.ProviderUtilityCallsEnabled() {
+	if b.Service != nil && b.Service.Registry != nil && b.Service.Policy != nil && b.Service.UtilityCallsEnabled() {
 		curator := b.Service.BindSummarizer(&llm.RegistrySummarizer{
-			Fallback: compaction.TruncateSummarizer{},
-			Cost:     b.Costs,
-			Purpose:  "curate",
-			Class:    llm.UtilityClassQuality,
+			Fallback:     compaction.TruncateSummarizer{},
+			Cost:         b.Costs,
+			Purpose:      "curate",
+			Class:        llm.UtilityClassQuality,
+			ProducerKind: modelcall.ProducerCurate,
 		})
 		b.Curator = curator
 	}
@@ -151,6 +153,9 @@ type Options struct {
 	// ModelFeedDocument is a models.dev document the shared model feed serves
 	// in place of fetching it.
 	ModelFeedDocument string
+	// UtilityCalls is the configuration's test seam; hosts leave it at
+	// UtilityCallsDefault, which the environment decides.
+	UtilityCalls llm.UtilityCallsPolicy
 }
 
 func fixtureModelFeed(document, dataDir string) (*modelfeed.Feed, error) {

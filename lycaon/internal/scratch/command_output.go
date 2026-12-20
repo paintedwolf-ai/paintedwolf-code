@@ -17,7 +17,8 @@ type CommandOutput struct {
 
 func (o CommandOutput) Path() (string, error) {
 	valid := func(id string) bool { return id != "" && id != "." && id != ".." && !strings.ContainsAny(id, `/\`) }
-	if !valid(o.ProgramID) || (o.ExecutionID != "" && !valid(o.ExecutionID)) || (o.Stream != "stdout" && o.Stream != "stderr") {
+	validStream := o.Stream == "stdout" || o.Stream == "stderr" || (o.Stream == "effects" && o.ExecutionID == "")
+	if !valid(o.ProgramID) || (o.ExecutionID != "" && !valid(o.ExecutionID)) || !validStream {
 		return "", fseffect.ErrInvalidPath
 	}
 	if o.ExecutionID != "" {

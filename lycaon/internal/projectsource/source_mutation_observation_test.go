@@ -46,7 +46,7 @@ func pendingObservationWrite(t *testing.T, status SourceMutationStatus) (*Source
 			Response:                  json.RawMessage(`{}`),
 		}}
 	testutil.FailErr(t, "persist pending write", service.Journal.insert(t.Context(), row))
-	testutil.FailErr(t, "publish before attribution", applyProjectSourceWrite(write))
+	testutil.FailErr(t, "publish before attribution", applyProjectSourceWrite(t.Context(), write))
 	return service, p, row
 }
 

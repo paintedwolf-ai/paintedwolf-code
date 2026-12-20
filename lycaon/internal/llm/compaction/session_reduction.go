@@ -31,7 +31,7 @@ func (c *SimpleCompactor) compactSession(ctx context.Context, info SessionInfo, 
 	if len(page.source) == 0 {
 		return sessionReduction{reason: "page_budget"}, nil
 	}
-	possible, err := c.usefulCompaction(info, page.source, compactionReplacement(page.source, nil, compactionSummary{}, ""), c.cfg.SessionMinSavingsTokens)
+	possible, err := c.usefulCompaction(info, page.source, compactionReplacement(page.source, nil, compactionSummary{}, "", info.SessionAreas), c.cfg.SessionMinSavingsTokens)
 	if err != nil || !possible {
 		return sessionReduction{reason: "insufficient_reclaimable_space"}, err
 	}
@@ -59,7 +59,7 @@ func (c *SimpleCompactor) compactSession(ctx context.Context, info SessionInfo, 
 	if err != nil {
 		return sessionReduction{reason: "failed"}, err
 	}
-	page.replacement = compactionReplacement(page.source, nil, summary, text)
+	page.replacement = compactionReplacement(page.source, nil, summary, text, info.SessionAreas)
 	candidate := append(append([]ContextMessage(nil), page.replacement...), page.retained...)
 	useful, err := c.usefulReduction(info, page, messages, candidate)
 	reportReductionPage(ctx, info, page, useful && err == nil)
@@ -146,7 +146,6 @@ func continuationFor(info SessionInfo, removed []ContextMessage, summary compact
 	if info.PriorContinuation != nil {
 		record.ThroughOrd = info.PriorContinuation.ThroughOrd
 		record.RemovedRows = info.PriorContinuation.RemovedRows
-		record.RecordedRows = info.PriorContinuation.RecordedRows
 	}
 	for _, row := range removed {
 		if row.Ord > record.ThroughOrd {
@@ -156,16 +155,12 @@ func continuationFor(info SessionInfo, removed []ContextMessage, summary compact
 			record.RemovedRows++
 		}
 	}
-	for _, source := range sources {
-		if source.HasRecordedDetail() && (info.PriorContinuation == nil || source.Ord > info.PriorContinuation.ThroughOrd) {
-			record.RecordedRows++
-		}
-	}
+	reconcileSourceDispositions(record.Sources, summary)
 	record.SummaryThroughOrd = summarizedThrough(record.Sources)
 	if summaryErr != nil || record.SummaryThroughOrd < record.ThroughOrd {
 		record.Reason = messageview.ContinuationReasonReferencesOnly
 	}
-	record.Summary = messageview.ContinuationSummary{Facts: summary.Facts, Completed: summary.Completed,
-		Pending: summary.Pending, Reacquire: summary.Reacquire, Constraints: summary.Constraints}
+	record.NextSummaryPageID = summary.NextSummaryPageID
+	record.Summary = summaryRecord(summary)
 	return record
 }

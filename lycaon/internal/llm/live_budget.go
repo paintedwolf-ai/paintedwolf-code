@@ -2,6 +2,8 @@ package llm
 
 import (
 	"fmt"
+	"math"
+	"math/big"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -80,17 +82,50 @@ func ResolveTrueWindow(policy ModelPolicy, lookup ContextLengthLookup, windows m
 	return windows.FallbackTrueWindow, WindowResolveFallback
 }
 
+// SizingWindowForBudget computes sizingWindow = min(trueWindow, floor(maxLive * 100 / pct))
+// with normalized positive policy values and overflow-safe exact integer arithmetic
+// across both auto and explicit window modes.
+func SizingWindowForBudget(trueWindow, liveBudgetPct, maxLiveBudgetTokens int) int {
+	if trueWindow < 1 {
+		trueWindow = 1
+	}
+	pct, maxLive := liveBudgetBounds(liveBudgetPct, maxLiveBudgetTokens)
+	num := new(big.Int).Mul(big.NewInt(int64(maxLive)), big.NewInt(100))
+	capVal := new(big.Int).Quo(num, big.NewInt(int64(pct)))
+	if capVal.Sign() <= 0 {
+		return 1
+	}
+	tw := big.NewInt(int64(trueWindow))
+	if tw.Cmp(capVal) <= 0 || !capVal.IsInt64() || capVal.Int64() > int64(math.MaxInt) {
+		return trueWindow
+	}
+	return int(capVal.Int64())
+}
+
+// liveBudgetBounds applies the compaction defaults to unset live budget
+// policy values.
+func liveBudgetBounds(pct, maxLive int) (int, int) {
+	if pct <= 0 {
+		pct = compaction.DefaultLiveBudgetPct
+	}
+	if maxLive <= 0 {
+		maxLive = compaction.DefaultMaxLiveBudgetTokens
+	}
+	return pct, maxLive
+}
+
 // ApplyLiveBudget sets CompactionConfig.ModelContextWindow to the live budget
 // (min(true_window × live_budget_pct, max_live_budget_tokens), or the explicit window), re-derives token
-// ceilings, and stamps MaxWorkerSummaryChars from ScaleLimitsFromTrueWindow
-// unless an overlay already set a positive value.
+// ceilings, and caps MaxWorkerSummaryChars to the smaller of the derived ceiling
+// from sizingWindow and any positive configured override.
 func ApplyLiveBudget(cfg compaction.CompactionConfig, policy ModelPolicy, lookup ContextLengthLookup, windows modelinfo.ModelContextWindows) (compaction.CompactionConfig, SessionLimitFields, error) {
 	trueWindow, _ := ResolveTrueWindow(policy, lookup, windows, cfg)
 
 	overlayWorkerSummary := cfg.MaxWorkerSummaryChars
-	// Limits that size prompt content follow the capped budget; a larger window
-	// must not let one tool result or summary grow past what the budget assumes.
-	sizingWindow := trueWindow
+	pct, maxLive := liveBudgetBounds(cfg.LiveBudgetPct, cfg.MaxLiveBudgetTokens)
+	// Content limits follow sizingWindow across both auto and explicit window
+	// sources so a larger window cannot enlarge single tool results or summaries.
+	sizingWindow := SizingWindowForBudget(trueWindow, pct, maxLive)
 
 	src := strings.TrimSpace(cfg.WindowSource)
 	switch src {
@@ -108,8 +143,18 @@ func ApplyLiveBudget(cfg compaction.CompactionConfig, policy ModelPolicy, lookup
 		if maxLive <= 0 {
 			return compaction.CompactionConfig{}, SessionLimitFields{}, fmt.Errorf("compaction config: max_live_budget_tokens must be positive")
 		}
-		cfg.ModelContextWindow = min(trueWindow*pct/100, maxLive)
-		sizingWindow = min(trueWindow, maxLive*100/pct)
+		num := new(big.Int).Mul(big.NewInt(int64(trueWindow)), big.NewInt(int64(pct)))
+		scaled := new(big.Int).Quo(num, big.NewInt(100))
+		maxLiveBig := big.NewInt(int64(maxLive))
+		if scaled.Cmp(maxLiveBig) > 0 {
+			scaled = maxLiveBig
+		}
+		if scaled.Sign() <= 0 {
+			cfg.ModelContextWindow = 1
+		} else {
+			cfg.ModelContextWindow = int(scaled.Int64())
+		}
+		sizingWindow = SizingWindowForBudget(trueWindow, pct, maxLive)
 	default:
 		return compaction.CompactionConfig{}, SessionLimitFields{}, fmt.Errorf("compaction config: window_source must be %q or %q", compaction.WindowSourceAuto, compaction.WindowSourceExplicit)
 	}
@@ -121,7 +166,7 @@ func ApplyLiveBudget(cfg compaction.CompactionConfig, policy ModelPolicy, lookup
 	}
 	limits := ScaleLimitsFromTrueWindow(sizingWindow)
 	limits.MaxCoordinatorLoopCycles = ScaleLimitsFromTrueWindow(trueWindow).MaxCoordinatorLoopCycles
-	if overlayWorkerSummary > 0 {
+	if overlayWorkerSummary > 0 && overlayWorkerSummary < limits.MaxWorkerSummaryChars {
 		normalized.MaxWorkerSummaryChars = overlayWorkerSummary
 	} else {
 		normalized.MaxWorkerSummaryChars = limits.MaxWorkerSummaryChars
@@ -162,8 +207,12 @@ func ScaleLimitsFromTrueWindow(trueWindow int) SessionLimitFields {
 	if trueWindow < 1 {
 		trueWindow = 1
 	}
+	maxBytes := math.MaxInt
+	if trueWindow <= math.MaxInt/2 {
+		maxBytes = trueWindow * 2
+	}
 	return SessionLimitFields{
-		MaxToolResultBytes:       trueWindow * 2,
+		MaxToolResultBytes:       maxBytes,
 		MaxCoordinatorLoopCycles: max(1, trueWindow/1024),
 		MaxWorkerSummaryChars:    max(1, trueWindow/16),
 	}

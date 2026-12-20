@@ -119,3 +119,104 @@ func TestRecordPromptOutcomeNotesCloseoutBlockedAndEmitsGateBlocked(t *testing.T
 		t.Fatalf("expected GateBlocked kick, got %v", guidance.emitted)
 	}
 }
+
+func TestRecordNoAssistantOutcome_CarriesTypedFieldsWithoutStaleCompletion(t *testing.T) {
+	t.Run("output_truncated preserves blocked eligibility for settlement", func(t *testing.T) {
+		guidance := &recordingGuidance{}
+		settlement := turnsettlement.New(nil, nil, nil, nil, nil, nil)
+		svc := &Service{Guidance: guidance, Settlement: settlement}
+
+		trunc := &promptresult.OutputTruncatedOutcome{FinishReason: "length", NoAutomaticRetry: true}
+		elig := &promptresult.EligibilityDisposition{
+			Status:               promptresult.EligibilityStatusBlocked,
+			BlockReason:          "open_progress",
+			WorkerGeneration:     7,
+			ProgressVersion:      3,
+			PendingProgressCount: 2,
+		}
+		res := svc.recordNoAssistantOutcome("sess-trunc", &promptloop.PromptRunResult{
+			Outcome:         promptresult.OutcomeOutputTruncated,
+			OutputTruncated: trunc,
+			Eligibility:     elig,
+			Reach:           toolreach.Offered([]string{"read"}),
+		})
+		if res == nil || res.Outcome != promptresult.OutcomeOutputTruncated || res.OutputTruncated != trunc || res.CloseoutBlocked != nil || res.Eligibility != elig || res.MessageID != "" {
+			t.Fatalf("unexpected truncated result: %+v", res)
+		}
+		if got := settlement.Eligibility("sess-trunc"); got != elig {
+			t.Fatalf("settlement eligibility = %+v, want blocked disposition %+v", got, elig)
+		}
+		if len(guidance.emitted) != 0 {
+			t.Fatalf("truncated turn must not emit GateBlocked, got %v", guidance.emitted)
+		}
+	})
+
+	t.Run("output_truncated forwards non-nil CloseoutBlocked without closeout refusal", func(t *testing.T) {
+		guidance := &recordingGuidance{}
+		settlement := turnsettlement.New(nil, nil, nil, nil, nil, nil)
+		svc := &Service{Guidance: guidance, Settlement: settlement}
+
+		trunc := &promptresult.OutputTruncatedOutcome{FinishReason: "length", NoAutomaticRetry: true}
+		blocked := &promptresult.CloseoutBlocked{
+			Code:        "PROGRESS_OPEN_BEFORE_CLOSEOUT",
+			Phase:       "execute",
+			PendingRows: []string{"p2"},
+		}
+		res := svc.recordNoAssistantOutcome("sess-trunc-blocked", &promptloop.PromptRunResult{
+			Outcome:         promptresult.OutcomeOutputTruncated,
+			OutputTruncated: trunc,
+			CloseoutBlocked: blocked,
+		})
+		if res == nil || res.Outcome != promptresult.OutcomeOutputTruncated || res.IsCloseoutBlocked() || res.CloseoutBlocked != blocked || res.MessageID != "" {
+			t.Fatalf("unexpected forwarded CloseoutBlocked result: %+v", res)
+		}
+		if len(guidance.emitted) != 0 {
+			t.Fatalf("truncated turn must not emit GateBlocked, got %v", guidance.emitted)
+		}
+	})
+
+	t.Run("spend_limit with nil dispositions produces clean incomplete result", func(t *testing.T) {
+		guidance := &recordingGuidance{}
+		settlement := turnsettlement.New(nil, nil, nil, nil, nil, nil)
+		svc := &Service{Guidance: guidance, Settlement: settlement}
+
+		res := svc.recordNoAssistantOutcome("sess-spend-nil", &promptloop.PromptRunResult{
+			Outcome: promptresult.OutcomeSpendLimit,
+			Reach:   toolreach.Offered([]string{"read"}),
+		})
+		if res == nil || res.Outcome != promptresult.OutcomeSpendLimit || res.CloseoutBlocked != nil || res.Eligibility != nil || res.MessageID != "" {
+			t.Fatalf("unexpected spend_limit nil-disposition result: %+v", res)
+		}
+		if got := settlement.Eligibility("sess-spend-nil"); got != nil {
+			t.Fatalf("nil-disposition spend_limit must not manufacture settlement eligibility, got %+v", got)
+		}
+		if len(guidance.emitted) != 0 {
+			t.Fatalf("spend_limit must not emit GateBlocked, got %v", guidance.emitted)
+		}
+	})
+
+	t.Run("spend_limit carries fields but does not note stale eligible or side_reply", func(t *testing.T) {
+		for _, status := range []promptresult.EligibilityStatus{
+			promptresult.EligibilityStatusEligible,
+			promptresult.EligibilityStatusSideReply,
+		} {
+			settlement := turnsettlement.New(nil, nil, nil, nil, nil, nil)
+			svc := &Service{Settlement: settlement}
+			elig := &promptresult.EligibilityDisposition{
+				Status:           status,
+				WorkerGeneration: 9,
+				ProgressVersion:  4,
+			}
+			res := svc.recordNoAssistantOutcome("sess-spend", &promptloop.PromptRunResult{
+				Outcome:     promptresult.OutcomeSpendLimit,
+				Eligibility: elig,
+			})
+			if res == nil || res.Outcome != promptresult.OutcomeSpendLimit || res.Eligibility != elig || res.MessageID != "" {
+				t.Fatalf("status=%s: unexpected spend_limit result: %+v", status, res)
+			}
+			if got := settlement.Eligibility("sess-spend"); got != nil {
+				t.Fatalf("status=%s: incomplete no-assistant spend_limit turn must not record %s eligibility in settlement, got %+v", status, status, got)
+			}
+		}
+	})
+}

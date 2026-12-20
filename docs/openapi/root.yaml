@@ -921,6 +921,10 @@ components:
       $ref: components/schemas/log_outline.yaml#/components/schemas/LogFormat
     LLMCallStatus:
       $ref: components/schemas/events.yaml#/components/schemas/LLMCallStatus
+    LLMCallWaitPhase:
+      $ref: components/schemas/events.yaml#/components/schemas/LLMCallWaitPhase
+    LLMCallTerminalCause:
+      $ref: components/schemas/events.yaml#/components/schemas/LLMCallTerminalCause
     LLMRetryReason:
       $ref: components/schemas/events.yaml#/components/schemas/LLMRetryReason
     MessageChangeOp:
@@ -1741,6 +1745,8 @@ components:
       $ref: components/schemas/workflow.yaml#/components/schemas/WorkflowTemplateParameter
     WorkflowTemplateSummary:
       $ref: components/schemas/workflow.yaml#/components/schemas/WorkflowTemplateSummary
+    DefaultWorkflowId:
+      $ref: components/schemas/watches.yaml#/components/schemas/DefaultWorkflowId
     WatchCalendarSchedule:
       $ref: components/schemas/watches.yaml#/components/schemas/WatchCalendarSchedule
     WatchCondition:
@@ -1765,8 +1771,8 @@ components:
       $ref: components/schemas/watches.yaml#/components/schemas/StandingWatch
     ProjectWatch:
       $ref: components/schemas/watches.yaml#/components/schemas/ProjectWatch
-    ProjectWatchListResponse:
-      $ref: components/schemas/watches.yaml#/components/schemas/ProjectWatchListResponse
+    ProjectWatchSnapshot:
+      $ref: components/schemas/watches.yaml#/components/schemas/ProjectWatchSnapshot
     AgentWatchListResponse:
       $ref: components/schemas/watches.yaml#/components/schemas/AgentWatchListResponse
     WatchRunListResponse:

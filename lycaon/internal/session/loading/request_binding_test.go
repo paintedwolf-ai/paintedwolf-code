@@ -59,3 +59,47 @@ func TestTurnRequestRetainsResolvedWorkflowAndRecordedDecision(t *testing.T) {
 		t.Fatal("assignment crossed parent session")
 	}
 }
+
+func TestRequestUsesPersistedOpeningAcrossReentry(t *testing.T) {
+	history := []api.Message{
+		{ID: "prior", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "edit"},
+		{ID: "next", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "edit"},
+		{ID: "direction", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Kind: api.MessageKindUserContinuation, Content: "edit"},
+		{ID: "hidden", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Visibility: api.MessageVisibilityInternal, Content: "edit"},
+		{ID: "boundary", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Kind: api.MessageKindWorkflowBoundary, Content: "edit"},
+	}
+	workerHistory := []api.Message{
+		{ID: "round-a", WorkerID: "a", Kind: api.MessageKindWorkerAssignment, Origin: api.MessageOriginUser, Role: api.MessageRoleUser, Content: "review"},
+		{ID: "round-b", WorkerID: "b", Kind: api.MessageKindWorkerAssignment, Origin: api.MessageOriginUser, Role: api.MessageRoleUser, Content: "review"},
+	}
+	for _, tc := range []struct {
+		name     string
+		in       promptinput.Input
+		history  []api.Message
+		id, want string
+	}{
+		{"host continuation", promptinput.Input{HostSignal: &promptinput.HostSignal{}}, history, "wake", "direction"},
+		{"explicit replay", promptinput.Input{Text: "edit"}, history, "prior", "prior"},
+		{"unbound direct input", promptinput.Input{Text: "edit"}, history, "", ""},
+		{"explicit continuation", promptinput.Input{Text: "edit", Continuation: true, SubmissionIDs: []string{"direction", "another"}}, history, "", "direction"},
+		{"recovery", promptinput.Input{Continuation: true, Recovery: &api.PromptRecovery{Action: "retry"}}, history, "", "next"},
+		{"worker retry", promptinput.Input{WorkerJobID: "a"}, workerHistory, "", "round-a"},
+		{"worker host wake", promptinput.Input{WorkerJobID: "b", HostSignal: &promptinput.HostSignal{}}, workerHistory, "wake", "round-b"},
+		{"missing assignment", promptinput.Input{WorkerJobID: "missing"}, workerHistory, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, state := range []Turns{nil, requestReceipts{err: errors.New("read failed")}, requestReceipts{rows: []store.TurnLoadReceipt{{Trigger: store.TurnLoadTriggerTurn, OpeningMessageID: tc.want, Abstained: true}}}} {
+				s := &Service{turnStore: state}
+				opening, _, decide := s.Request(t.Context(), tc.in, tc.history, tc.id, workflowfacts.ResolvedWorkflowRequest{})
+				if opening != tc.want || decide != (tc.want == "" && tc.in.Text != "") {
+					t.Fatalf("opening=%q decide=%v", opening, decide)
+				}
+			}
+			fresh := &Service{turnStore: requestReceipts{}}
+			opening, _, decide := fresh.Request(t.Context(), tc.in, tc.history, tc.id, workflowfacts.ResolvedWorkflowRequest{})
+			if opening != tc.want || decide != (tc.want != "" || tc.in.Text != "") {
+				t.Fatalf("unrecorded opening=%q decide=%v", opening, decide)
+			}
+		})
+	}
+}

@@ -136,7 +136,18 @@ jobs:
           PW_PORTABLE_PYTHON_ENGINE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/engine
         run: |
           ./task test:digest -- ./internal/pythonruntime ./internal/portablepython \
-            -run '^(TestCPythonWASI|TestEndToEndCPythonWASI|TestNativeEngine(LiveExecution|ImportAuditLive|ServiceLifetime)|TestStreamCRemediation)' -count=1
+            -run '^(TestCPythonWASI|TestEndToEndCPythonWASI|TestNativeEngine(LiveExecution|ImportAuditLive|ServiceLifetime)|TestStreamCRemediation|TestCommandPythonParityDuplicateScriptAndTempHandoff|TestPythonApprovalPauseRevalidationWorkerBranchAndAttachmentChange|TestManagedPytestAndMarkdownItFromSiblingAfterCD|TestStagedPythonScratchToProjectRealDocumentMove|TestSharedTempRejectsSymlinkAndReadOnlyParentCannotWriteSharedTemp|TestHostSpelledMountsActivationAndTimesBothEngines)' -count=1
+
+      - name: Portable Python outside-path advisory
+        if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          LYCAON_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
+          PW_PORTABLE_PYTHON_IMAGE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/image
+          PW_PORTABLE_PYTHON_ENGINE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/engine
+        run: |
+          ./task test:digest -- ./internal/pythonruntime ./internal/portablepython ./internal/toolhost \
+            -run '^(TestRealEnginesOutsidePathObservations|TestManagedCommandPropagatesOrderedOutsidePathsAcrossFailedLaterStage|TestDirectAndManagedPythonOutsidePathsReachInvocationFacts)$' -count=1
 
       - name: Portable Python performance and installed refusal controls
         if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
@@ -323,6 +334,7 @@ jobs:
           ./internal/layeredfs/adapter/nfsdarwin
           ./internal/layeredfs/claim
           ./internal/lineage
+          ./internal/pythonnative
           ./internal/repochange
           ./internal/session/approvalstate
           ./internal/socketref
@@ -332,6 +344,11 @@ jobs:
           ./internal/tools/native/command
           ./internal/workspace
           ./test/smoke
+
+      - name: macOS workspace path identity
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: ./task test:digest -- ./internal/session -run '^TestCapturePathIdentityPreservesDeviceID$' -count=1
 
       # Source-transport outages against the kernel's own NFS client, over a
       # loopback volume the tests mount and cut themselves.

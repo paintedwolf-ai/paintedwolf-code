@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/backup"
@@ -204,4 +205,68 @@ func TestPopulatedBackupRestoresRetainedFiles(t *testing.T) {
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("completed restore marker remains: %v", err)
 	}
+}
+
+func TestBackupPendingCompactionSpillRefsRetentionAndOlderSchema(t *testing.T) {
+	t.Run("current_schema_retains_pending_only_spill", func(t *testing.T) {
+		config := t.TempDir()
+		dbPath := filepath.Join(config, "store.db")
+		database := testdbfixture.OpenPath(t, dbPath)
+		testdbseed.InsertSessionWithRoot(t, database, "s-pending", testdbseed.DefaultProjectID, t.TempDir())
+		const spillRel = "tool-output/pending-only.txt"
+		_, err := database.ExecContext(t.Context(), `
+			INSERT INTO pending_compaction_spill_refs (session_id, project_id, rel_path)
+			VALUES ('s-pending', ?, ?)
+		`, testdbseed.DefaultProjectID, spillRel)
+		testutil.FailErr(t, "seed pending spill ref", err)
+
+		// Missing pending spill file must fail backup validation implicating spillRel.
+		missingArchive := filepath.Join(t.TempDir(), "missing.zip")
+		_, err = backup.Create(t.Context(), backup.CreateOpts{
+			ConfigDir: config, DBPath: dbPath, SQLDB: database, SchemaUserVersion: db.SchemaVersion,
+		}, missingArchive)
+		var invalid *backup.InvalidError
+		if !errors.As(err, &invalid) || !strings.Contains(invalid.Detail, spillRel) {
+			t.Fatalf("expected InvalidError naming %q, got %v", spillRel, err)
+		}
+
+		// Present pending spill file must pass backup validation and appear in the archive.
+		spillPath := filepath.Join(config, "projects", testdbseed.DefaultProjectID, filepath.FromSlash(spillRel))
+		testutil.FailErr(t, "mkdir tool-output", os.MkdirAll(filepath.Dir(spillPath), 0o700))
+		testutil.FailErr(t, "write pending spill", os.WriteFile(spillPath, []byte("pending spill body"), 0o600))
+		okArchive := filepath.Join(t.TempDir(), "ok.zip")
+		_, err = backup.Create(t.Context(), backup.CreateOpts{
+			ConfigDir: config, DBPath: dbPath, SQLDB: database, SchemaUserVersion: db.SchemaVersion,
+		}, okArchive)
+		testutil.FailErr(t, "backup.Create with present pending spill", err)
+
+		reader, err := zip.OpenReader(okArchive)
+		testutil.FailErr(t, "open backup archive", err)
+		defer func() { _ = reader.Close() }()
+		wantEntry := filepath.ToSlash(filepath.Join("files", "projects", testdbseed.DefaultProjectID, spillRel))
+		found := false
+		for _, f := range reader.File {
+			if f.Name == wantEntry || strings.HasSuffix(f.Name, "/"+spillRel) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("backup archive missing pending spill entry %q", wantEntry)
+		}
+	})
+
+	t.Run("older_schema_without_pending_table_backs_up_cleanly", func(t *testing.T) {
+		config := t.TempDir()
+		dbPath := filepath.Join(config, "store.db")
+		database := testdbfixture.OpenPath(t, dbPath)
+		testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+		_, err := database.ExecContext(t.Context(), `DROP TABLE pending_compaction_spill_refs`)
+		testutil.FailErr(t, "drop pending_compaction_spill_refs to simulate older schema", err)
+		archive := filepath.Join(t.TempDir(), "older.zip")
+		_, err = backup.Create(t.Context(), backup.CreateOpts{
+			ConfigDir: config, DBPath: dbPath, SQLDB: database, SchemaUserVersion: db.SchemaVersion,
+		}, archive)
+		testutil.FailErr(t, "backup.Create on older schema without pending_compaction_spill_refs", err)
+	})
 }

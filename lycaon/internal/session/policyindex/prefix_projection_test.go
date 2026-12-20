@@ -57,6 +57,11 @@ func (r *toggleRoots) Roots(ctx context.Context, sess *api.Session) ([]projectro
 
 func prefixAssemblyEngine(t *testing.T, m *Service) *assembly.AssemblyEngine {
 	t.Helper()
+	return prefixAssemblyEngineWithIndex(t, m, m.Index)
+}
+
+func prefixAssemblyEngineWithIndex(t *testing.T, m *Service, indexFn func(context.Context, *api.Session, bool) IndexSnapshot) *assembly.AssemblyEngine {
+	t.Helper()
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
 	m.SetRenderer(pe)
 	eng := &assembly.AssemblyEngine{}
@@ -67,22 +72,17 @@ func prefixAssemblyEngine(t *testing.T, m *Service) *assembly.AssemblyEngine {
 		CoordinatorFrame: prefixCoordCtx{},
 		TurnReader:       turnreadertest.Fixture{Lister: prompttest.CoordinatorTools}.TurnReader,
 		AgentsMD: assembly.AgentsMD{
-			Index: m.Index,
+			Index: func(ctx context.Context, sess *api.Session, warm bool) assembly.AgentsMDIndex {
+				index := indexFn(ctx, sess, warm)
+				return assembly.AgentsMDIndex{Message: index.Message, RootOnly: index.RootOnly}
+			},
 			Policies: func(ctx context.Context, sess *api.Session, history []api.Message) (assembly.AgentsMDPolicyDelivery, error) {
 				delivery, err := m.ResolveCurrent(ctx, sess, history)
-				return assembly.AgentsMDPolicyDelivery{
-					Messages:            delivery.Messages,
-					ActiveRootID:        delivery.ActiveRootID,
-					ActiveRootHasNested: delivery.ActiveRootHasNested,
-				}, err
+				return assembly.AgentsMDPolicyDelivery{Messages: delivery.Messages, ActiveRootID: delivery.ActiveRootID}, err
 			},
 			RootPolicies: func(ctx context.Context, sess *api.Session) assembly.AgentsMDPolicyDelivery {
 				delivery := m.ProjectRoot(ctx, sess)
-				return assembly.AgentsMDPolicyDelivery{
-					Messages:            delivery.Messages,
-					ActiveRootID:        delivery.ActiveRootID,
-					ActiveRootHasNested: delivery.ActiveRootHasNested,
-				}
+				return assembly.AgentsMDPolicyDelivery{Messages: delivery.Messages, ActiveRootID: delivery.ActiveRootID}
 			},
 		},
 	})
@@ -346,6 +346,27 @@ func TestCoordinatorPolicyLifecycleTransitions(t *testing.T) {
 	for i := range knownPrefix {
 		if knownPrefix[i].Role != liveFull[i].Role || knownPrefix[i].Content != liveFull[i].Content || knownPrefix[i].PromptCacheBreakpoint != liveFull[i].PromptCacheBreakpoint {
 			t.Fatalf("known prefix diverged from live completion at %d:\nknown=%+v\nlive=%+v", i, knownPrefix[i], liveFull[i])
+		}
+	}
+
+	// 7. Equal warmed state also preserves exact Role, Content, and PromptCacheBreakpoint parity.
+	m.Warm(t.Context(), sess)
+	m.observed.Delete(sess.ID)
+	warmKnown, err := eng.BuildKnownPrefix(t.Context(), sess, []api.Message{intent, subRead}, knownFrame)
+	testutil.FailErr(t, "BuildKnownPrefix warm", err)
+	if _, mutated := m.observed.Load(sess.ID); mutated {
+		t.Fatal("ProjectRoot mutated observed scope memory during warm idle preparation")
+	}
+	eng.BeginPromptTurn(sess.ID)
+	eng.SetTurnSurfaceID(sess.ID, surface.ResolveTurnProfile(knownFrame.RunContext, sess, []api.Message{intent, subRead}).SurfaceID)
+	warmLive, err := eng.BuildCompletionMessages(t.Context(), sess, []api.Message{intent, subRead}, &knownFrame)
+	testutil.FailErr(t, "BuildCompletionMessages warm", err)
+	if len(warmKnown) < 4 || len(warmLive) < len(warmKnown) {
+		t.Fatalf("unexpected warm prefix lengths: known=%d full=%d", len(warmKnown), len(warmLive))
+	}
+	for i := range warmKnown {
+		if warmKnown[i].Role != warmLive[i].Role || warmKnown[i].Content != warmLive[i].Content || warmKnown[i].PromptCacheBreakpoint != warmLive[i].PromptCacheBreakpoint {
+			t.Fatalf("warm known prefix diverged from live completion at %d (role/content/breakpoint mismatch)", i)
 		}
 	}
 }

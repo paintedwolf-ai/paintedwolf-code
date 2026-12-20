@@ -120,3 +120,24 @@ func TestObserveHostTurnRequiresWaitBlocksSynthesisProseWhenWorkersInFlight(t *t
 		t.Fatalf("reject=%q block=%v", reject, block)
 	}
 }
+
+func TestObserveHostTurnRequiresWaitBlocksEvenWithPriorTurnTools(t *testing.T) {
+	t.Parallel()
+	fmt := coordinatorRejectFmt(t)
+	sess := &api.Session{Posture: api.SessionPostureBuild}
+	// Prior update_progress in turnTools is telemetry only and must not defeat
+	// COORDINATOR_HOST_TURN_REQUIRES_WAIT when work remains open.
+	reject, block := guardtest.FormatHostNoToolTurnReject(t,
+		sess, hostLoopHistory(nil),
+		"Acknowledged 6 results; 4 rows remain and 1 worker is parked.",
+		[]string{"update_progress"},
+		"implement_investigate",
+		false,
+		surface.ImplementSessionState{ProgressOpenCount: 4, WorkersInFlight: 1},
+		fmt,
+		guard.BatchTurnGuard{})
+	if !block || !strings.Contains(reject, guard.CoordinatorHostTurnRequiresWaitCode) {
+		t.Fatalf("expected %s even with prior turnTools, got reject=%q block=%v",
+			guard.CoordinatorHostTurnRequiresWaitCode, reject, block)
+	}
+}

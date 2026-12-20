@@ -25,8 +25,10 @@ type WaitDelivery struct {
 }
 
 type waitWinner struct {
+	claims         awaitstore.BatchClaims
 	handoff        actionoutcome.Handoff
 	LeaseID        string
+	ProjectID      string
 	Condition      awaitstore.Condition
 	activity       WaitLease
 	deliveryActive atomic.Bool

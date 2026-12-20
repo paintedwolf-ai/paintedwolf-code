@@ -104,6 +104,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		},
 		Worktree: r.deps.Sessions.Manager.Workspace.BoardWorktree(r.deps.GitMgr),
 	}
+	r.deps.Resources.Track("standing-flags", 80, r.Snapshot.Close)
 
 	r.deps.Sessions.Manager.Coordinator.ConfigureBoard(&board.InjectBuilder{SnapshotBuilder: r.Snapshot, Projects: r.deps.Storage.Projects}, board.DefaultInjectFormatter(), r.deps.Sessions.Manager.Promotion)
 	r.deps.Sessions.Manager.Coordinator.Runtime.Board().SetChangedSummary(r.deps.Sessions.Manager.Workers.Digests.ChangedSummary)
@@ -153,6 +154,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		r.WebWarmer.Cost = r.deps.Providers.Costs
 		if r.deps.Providers.Service != nil {
 			r.WebWarmer.Plane = r.deps.Providers.Service.Utility
+			r.WebWarmer.UtilityCallsEnabled = r.deps.Providers.Service.UtilityCallsEnabled
 		}
 		r.deps.Sessions.Manager.Chats.Research.SetWarmer(r.WebWarmer)
 		r.WarmRunner = &webresearch.WarmRunner{

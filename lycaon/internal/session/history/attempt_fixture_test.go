@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -81,7 +82,7 @@ func (c *virtualClock) pending() []time.Duration {
 }
 
 func summaryAnswer(facts ...string) (string, error) {
-	raw, err := json.Marshal(map[string][]string{"facts": facts, "completed": {}, "pending": {}, "reacquire": {}, "constraints": {}})
+	raw, err := json.Marshal(map[string][]string{"facts": facts, "completed": {}, "reacquire": {}})
 	return string(raw), err
 }
 
@@ -161,17 +162,21 @@ type attemptFixture struct {
 	scans    *scanCountingStore
 }
 
-func attemptConfig() compaction.CompactionConfig {
+// attemptConfig puts every page under pressure: the trigger is 1% of the
+// window, below the cold-start reserve any unobserved session projects. A
+// smaller window renders continuations compactly, which lets the deterministic
+// page shrink the seeded one; at this window only a summarizer could. The
+// ceiling stays near 2,000 tokens, so fitting a long history must trim it.
+func attemptConfig(t *testing.T) compaction.CompactionConfig {
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.TargetTokens, cfg.KeepRecentMessages, cfg.SessionMinSavingsTokens = 1, 1, 1
+	cfg.KeepRecentMessages, cfg.SessionMinSavingsTokens = 1, 1
 	cfg.ChunkTokenThreshold = 1_000_000
-	cfg.HardCeilingTokens = 2048 // below the cold-start overhead, so every page is under pressure
-	return cfg
+	return limitstest.Budget(t, cfg, limitstest.Window{Tokens: compaction.DetailedContinuationWindow, TriggerPct: 1, HardCeilingPct: 12, TargetPct: 1})
 }
 
 func newAttemptFixture(t *testing.T, script ...func() (string, error)) *attemptFixture {
 	t.Helper()
-	cfg := attemptConfig()
+	cfg := attemptConfig(t)
 	svc, sqlStore := newCompactionManager(t, cfg)
 	provider := &scriptedProvider{script: script}
 	svc.SetCompactor(compaction.NewSimpleCompactor(cfg, provider))
@@ -195,7 +200,7 @@ func (f *attemptFixture) seedRejectablePage(t *testing.T) {
 	t.Helper()
 	prior := &messageview.Continuation{Format: messageview.ContinuationFormat, Window: 200_000, ThroughOrd: 1, SummaryThroughOrd: 1}
 	for range 8 {
-		prior.Summary.Facts = append(prior.Summary.Facts, strings.Repeat("earlier clue ", 12))
+		prior.Summary.Facts = append(prior.Summary.Facts, messageview.ContinuationSummaryItem{Text: strings.Repeat("earlier clue ", 12), StartOrd: 1, EndOrd: 1})
 	}
 	text, err := compaction.RenderContinuation(t.Context(), prior, false, 0)
 	testutil.FailErr(t, "render continuation", err)
@@ -225,10 +230,42 @@ func (f *attemptFixture) schedule(t *testing.T) {
 
 func (f *attemptFixture) settle(t *testing.T) {
 	t.Helper()
+	testutil.FailErr(t, "wait for synthesis", f.drain(t.Context()))
+}
+
+func (f *attemptFixture) drain(ctx context.Context) error {
 	for range 3 {
 		f.svc.Runner.Wait()
-		testutil.FailErr(t, "wait for synthesis", f.svc.Runner.Synthesis.WaitContext(t.Context()))
+		if err := f.svc.Runner.Synthesis.WaitContext(ctx); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+// awaitSynthesis returns once a summarizer call is blocked on f.provider.release,
+// and fails if the scheduled work settles without making one.
+func (f *attemptFixture) awaitSynthesis(t *testing.T) {
+	t.Helper()
+	settled := make(chan error, 1)
+	ctx := t.Context()
+	go func() { settled <- f.drain(ctx) }()
+	select {
+	case <-f.provider.entered:
+	case err := <-settled:
+		t.Fatalf("work settled without starting synthesis (%v): %s", err, f.budget(t))
+	}
+}
+
+// budget describes the resolved budget the scheduled work ran under.
+func (f *attemptFixture) budget(t *testing.T) string {
+	t.Helper()
+	sess, err := f.sqlStore.Sessions.Get(t.Context(), f.sess.ID)
+	testutil.FailErr(t, "read session", err)
+	cfg := f.svc.compactionConfig(t.Context(), sess)
+	return fmt.Sprintf("window %d, trigger %d, hard ceiling %d, target %d, unobserved reserve %d, provider calls %d",
+		cfg.ModelContextWindow, cfg.CompactionTriggerTokens(), cfg.HardCeilingTokens, cfg.TargetTokens,
+		f.svc.BudgetTokens(t.Context(), sess, 0), f.provider.count())
 }
 
 func (f *attemptFixture) appendRows(t *testing.T, n int) {
@@ -244,7 +281,7 @@ func (f *attemptFixture) record(t *testing.T) attemptRecord {
 	t.Helper()
 	record, found := f.svc.Runner.attempts.records.Load(f.sess.ID)
 	if !found {
-		t.Fatal("no attempt record")
+		t.Fatalf("no attempt record: %s", f.budget(t))
 	}
 	return record
 }

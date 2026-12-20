@@ -33,6 +33,8 @@ type RequestDebug struct {
 	WorkflowRevision int64
 	// Purpose labels one-shot utility completions.
 	Purpose string
+	// ProducerKind names the typed session producer that composed this dispatch.
+	ProducerKind SessionProducerKind
 	// CommandGuidance records rendered command-guidance templates and facts.
 	CommandGuidance *CommandGuidanceDebug
 	// ReaderFingerprint identifies the prompt Reader this request projects;
@@ -49,8 +51,12 @@ type RequestDebug struct {
 // why a cutoff moved since the previous request, empty when none did.
 type HistoryCutFacts struct {
 	Generation                                int
+	CoveredThroughOrd                         int64
+	CoveredThroughID                          string
 	TailOrd, WorkingSetOrd, FitOrd, BodiesOrd int64
 	Change                                    string
+	LimitingDimension                         string
+	Omissions                                 []HistoryOmissionInterval
 }
 
 // CommandGuidanceDebug records the command guidance templates/partials/units
@@ -58,6 +64,15 @@ type HistoryCutFacts struct {
 type CommandGuidanceDebug struct {
 	Templates []string       `json:"templates,omitempty"`
 	Facts     map[string]any `json:"facts,omitempty"`
+}
+
+// DispatchPurposeRefresh labels a prompt-cache refresh in diagnostics.
+const DispatchPurposeRefresh = "refresh"
+
+// IsCacheRefresh reports whether the refresh producer composed this
+// non-generating prompt-cache refresh.
+func (r CompletionRequest) IsCacheRefresh() bool {
+	return r.Debug.ProducerKind == ProducerRefresh
 }
 
 // RequestComposition says who composed a provider request.
@@ -103,6 +118,9 @@ type CompletionRequest struct {
 	ThinkingOverrideStyle modelinfo.ThinkStyle                  `json:"-" yaml:"-"`
 	CatalogRules          *providerprofile.CatalogRules         `json:"-" yaml:"-"`
 	ControlCapture        *RequestControlCapture                `json:"-" yaml:"-"`
+	// Provenance carries the transient assembly-to-wire source side-table and
+	// scoped change receipts; never serialized onto the provider wire.
+	Provenance *PromptProvenance `json:"-" yaml:"-"`
 	// Urgency orders this request against others for shared local compute.
 	Urgency       RequestUrgency `json:"-" yaml:"-"`
 	sourceCapture *SourceRequestCapture

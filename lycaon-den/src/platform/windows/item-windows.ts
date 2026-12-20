@@ -1,6 +1,6 @@
 import { createSignal } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
-import { isTauriRuntime } from "../runtime.ts";
+import { isTauriRuntime, tauriPlatform, type TauriPlatform } from "../runtime.ts";
 import { listenHostEvent } from "./window-channel.ts";
 
 export type OpenItemWindowArgs =
@@ -145,6 +145,16 @@ export async function beginFileItemWindowDrag(
     positionX: args.position.x,
     positionY: args.position.y,
   });
+}
+
+/**
+ * Whether cross-window file tab transfer uses a native drag on the given
+ * platform (Linux, where windows have no global position).
+ */
+export function supportsNativeFileTabTransfer(
+  platform: TauriPlatform | null = tauriPlatform(),
+): boolean {
+  return platform === "linux";
 }
 
 /** Starts a native drag for the tab while the pointer button is held. */

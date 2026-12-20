@@ -2,6 +2,7 @@ import { createStore, snapshot } from "solid-js";
 import type { LycaonClient } from "../api/client.ts";
 import type { Project, ProjectEvent } from "../api/types.ts";
 import { syncCachedProjectsToDisk } from "../chat/session/session-chat-persist.ts";
+import { clearOutsideRoot, recordOutsideRoot } from "../files/source/outside-namespace.ts";
 import { toProjectSummary, type ProjectSummary } from "../project/project-summary.ts";
 import type { CachedProject } from "../../shared/app-state-types.ts";
 import { cachedToProject } from "./boot-cache-model.ts";
@@ -35,6 +36,24 @@ function sortRecentFirst(projects: readonly Project[]): Project[] {
   return [...projects].sort(
     (a, b) => parseTs(b.last_opened_at) - parseTs(a.last_opened_at),
   );
+}
+
+function syncProjectOutsideRoots(
+  next: readonly Project[],
+  previous: readonly Project[] = [],
+): void {
+  const active = new Set<string>();
+  for (const project of next) {
+    active.add(project.id);
+    if (project.outside_root_id) {
+      recordOutsideRoot(project.id, project.outside_root_id);
+    } else {
+      clearOutsideRoot(project.id);
+    }
+  }
+  for (const prior of previous) {
+    if (!active.has(prior.id)) clearOutsideRoot(prior.id);
+  }
 }
 
 export function createProjectsStore(
@@ -86,6 +105,7 @@ export function createProjectsStore(
 
   function write(project: Project): void {
     registryVersion++;
+    syncProjectOutsideRoots([project]);
     const without = state.projects.filter((p) => p.id !== project.id);
     const next = sortRecentFirst([project, ...without]);
     setRegistryView((draft) => { draft.projects = next; });
@@ -98,6 +118,7 @@ export function createProjectsStore(
     registryVersion++;
     holds.delete(id);
     edits.delete(id);
+    clearOutsideRoot(id);
     const next = state.projects.filter((p) => p.id !== id);
     setRegistryView((draft) => { draft.projects = next; });
     if (isLoaded(state.registry)) {
@@ -150,7 +171,9 @@ export function createProjectsStore(
     load(projects: readonly Project[]) {
       registryRead = undefined;
       registryVersion++;
+      const previous = state.projects;
       const next = sortRecentFirst(projects.map(withHold));
+      syncProjectOutsideRoots(next, previous);
       setRegistryView((draft) => {
         draft.projects = next;
         draft.registry = loaded(null);
@@ -211,7 +234,9 @@ export function createProjectsStore(
     seedFromSnapshot(cached: readonly CachedProject[]) {
       if (cached.length === 0) return;
       // Cached rows do not settle the registry.
-      setRegistryView((draft) => { draft.projects = sortRecentFirst(cached.map(cachedToProject)); });
+      const seeded = sortRecentFirst(cached.map(cachedToProject));
+      syncProjectOutsideRoots(seeded);
+      setRegistryView((draft) => { draft.projects = seeded; });
     },
     recentFirst(): Project[] {
       return sortRecentFirst(state.projects);

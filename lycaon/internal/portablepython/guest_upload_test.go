@@ -19,8 +19,8 @@ func TestPreparedStreamedUploadsRefused(t *testing.T) {
 	var hits atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
 	defer server.Close()
-	const src = `import requests, sys
-with open('/tmp/upload', 'wb+') as f:
+	const src = `import os, requests, sys
+with open(os.path.join(os.environ['TMPDIR'], 'upload'), 'wb+') as f:
     f.write(b'unchanged')
     f.seek(0)
     for body in ((b for b in [b'one',b'two']),f):

@@ -93,6 +93,7 @@ func workflowRouter(h workflowadmin.Handler) chi.Router {
 	r.Post("/v1/workflow-runs/{id}/decisions/{phase_id}", rc.HandleResolveWorkflowDecision)
 	r.Post("/v1/workflow-runs/{id}/feedback/{phase_id}", rc.HandleResolveWorkflowFeedback)
 	r.Post("/v1/workflow-runs/{id}/feedback/{phase_id}/secret", rc.HandleResolveWorkflowSecret)
+	r.Get("/v1/projects/{id}/blueprints", bp.HandleListBlueprints)
 	r.Post("/v1/projects/{id}/blueprints/{blueprint_id}/approve", bp.HandleApproveBlueprint)
 	r.Post("/v1/projects/{id}/blueprints/{blueprint_id}/launch", bp.HandleLaunchBlueprint)
 	return r

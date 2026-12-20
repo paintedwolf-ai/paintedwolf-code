@@ -13,6 +13,7 @@ import {
   PLAIN_TEXT_LABEL,
 } from "../../components/source/editor/codemirror-lang.ts";
 import { declaredLineWidth } from "../../components/source/editor/format-settings.ts";
+import { isOutsideRoot } from "../source/outside-namespace.ts";
 import {
   redactionMarkModifier,
   redactionMarkTitle,
@@ -46,13 +47,16 @@ export function useChatContentLineWidth(
   const [lineWidth, setLineWidth] = createSignal<number | undefined>(undefined);
   createEffect(() => {
     const current = doc();
+    const pid = projectId().trim();
+    const rootId = current.rootId?.trim() || "";
     return {
-      apiClient: client(), pid: projectId().trim(), path: current.path?.trim() || "", rootId: current.rootId?.trim() || "",
+      apiClient: client(), pid, path: current.path?.trim() || "", rootId,
+      outside: isOutsideRoot(pid, rootId),
       sessionId: current.sessionId, tools: formatters(),
     };
-  }, ({ apiClient, pid, path, rootId, sessionId, tools }) => {
+  }, ({ apiClient, pid, path, rootId, outside, sessionId, tools }) => {
     setLineWidth(undefined);
-    if (!apiClient || !pid || !path || !rootId) {
+    if (!apiClient || !pid || !path || !rootId || outside) {
       return;
     }
     let cancelled = false;

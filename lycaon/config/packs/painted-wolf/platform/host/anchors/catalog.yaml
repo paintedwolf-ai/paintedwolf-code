@@ -874,6 +874,16 @@ anchors:
       vars:
         tool: { type: string }
 
+  - id: credential.reference_publication
+    title: Published credential references
+    description: One aggregate of unresolved credential references in a tool's published files and delivered streams, including stopped runs.
+    trigger_class: post_tool
+    surface: coordinator
+    planes: [block]
+    envelope:
+      vars:
+        tool: { type: string }
+
   - id: coordinator.post_turn
     title: Coordinator post-turn
     description: An assembled agent turn after provisional checks and before turn completion. Implements core agent.post_turn.

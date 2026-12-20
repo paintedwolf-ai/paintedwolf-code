@@ -6,13 +6,14 @@ import { externalOpenPrefs, EDITOR_LABELS } from "../../settings/editor/external
 import { hostSharesDevice } from "../connection/host-identity.ts";
 import { isTauriRuntime, tauriPlatform } from "../runtime.ts";
 import { openInExternalEditor } from "./external-source.ts";
-import { pathIsUnderProjectRoots, revealInFileManager } from "../files/reveal-in-file-manager.ts";
+import { pathIsUnderProjectRoots, revealInFileManager, revealTypedPathInFileManager } from "../files/reveal-in-file-manager.ts";
 
 /** A current filesystem location, never a historical source version. */
 export type LocalPathTarget = {
   absolutePath: string;
   /** Device exports are local even when the connected host is remote. */
   origin?: "host" | "device";
+  projectId?: string;
   projectRoots: readonly string[];
   entryKind: "file" | "folder";
   line?: number;
@@ -97,14 +98,18 @@ export async function openLocalPath(target: LocalPathTarget, destination: LocalP
   if (!localPathDestinations(target).includes(destination)) throw new Error("This destination cannot open this kind of item.");
   const prefs = externalOpenPrefs();
   if (destination === "file-manager") {
-    const result = await revealInFileManager(target.absolutePath, target.projectRoots);
+    const result = target.origin === "device" && !target.projectId?.trim()
+      ? await revealTypedPathInFileManager(target.absolutePath)
+      : await revealInFileManager(target.absolutePath, target.projectRoots, { projectId: target.projectId });
     if (result.status !== "revealed") throw new Error("The file manager could not reveal this item.");
   } else if (destination === "editor") {
     const result = await openInExternalEditor({ ...target, preset: prefs.externalEditor, customTemplate: prefs.customOpenCommand, customFolderTemplate: prefs.customOpenFolderCommand });
     if (result.status !== "opened") throw new Error(result.reason);
   } else {
+    const projectId = target.projectId?.trim() ?? "";
+    if (!projectId) throw new Error("This path requires an active project.");
     const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("open_local_path", { absolutePath: target.absolutePath, projectRoots: [...target.projectRoots], destination,
+    await invoke("open_local_path", { absolutePath: target.absolutePath, projectId, destination,
       browser: prefs.browser, customBrowserCommand: prefs.customBrowserCommand ?? null });
   }
 }

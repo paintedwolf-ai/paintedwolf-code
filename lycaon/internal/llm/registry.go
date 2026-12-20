@@ -58,13 +58,16 @@ type registryCore struct {
 	modelFeed atomic.Pointer[modelfeed.Feed]
 	listCache *catalogruntime.SnapshotCache[[]api.ProviderMeta]
 	// outboundSecretScreen is the final provider boundary.
-	outboundSecretScreen OutboundSecretScreen
+	outboundSecretScreen  OutboundSecretScreen
+	outboundScreenRev     atomic.Uint64
+	foregroundDecoratorFn func(modelcall.Provider) modelcall.Provider
 }
 
 type registryState struct {
 	closed         atomic.Bool
 	thinkingPolicy atomic.Pointer[PolicyStore]
 	utilityPlane   atomic.Pointer[UtilityPlane]
+	capacityGate   atomic.Pointer[CapacityGate]
 	rateGate       *providerretry.ProviderRateGate
 	mutationMu     sync.Mutex
 	screenMu       sync.RWMutex
@@ -95,6 +98,36 @@ func (r *Registry) SetUtilityPlane(plane *UtilityPlane) {
 	r.utilityPlane.Store(plane)
 }
 
+// SetCapacityGate attaches the shared capacity gate so provider retry policies
+// coordinate wakeups by capacity scope.
+func (r *Registry) SetCapacityGate(gate *CapacityGate) {
+	if r == nil {
+		return
+	}
+	r.capacityGate.Store(gate)
+}
+
+type registryCapacityCoordinator struct {
+	gate *atomic.Pointer[CapacityGate]
+}
+
+func (c registryCapacityCoordinator) ReserveWakeupWithin(providerID, model string, desired time.Time, deadline time.Time, hasDeadline bool) (time.Time, bool) {
+	if c.gate == nil {
+		if hasDeadline && !desired.Before(deadline) {
+			return desired, false
+		}
+		return desired, true
+	}
+	return c.gate.Load().ReserveWakeupWithin(providerID, model, desired, deadline, hasDeadline)
+}
+
+func (c registryCapacityCoordinator) ReleaseWakeup(providerID, model string, wakeAt time.Time) {
+	if c.gate == nil {
+		return
+	}
+	c.gate.Load().ReleaseWakeup(providerID, model, wakeAt)
+}
+
 // SetOutboundSecretScreen sets the final plaintext screen.
 func (r *Registry) SetOutboundSecretScreen(screen OutboundSecretScreen) {
 	if r == nil {
@@ -102,7 +135,17 @@ func (r *Registry) SetOutboundSecretScreen(screen OutboundSecretScreen) {
 	}
 	r.screenMu.Lock()
 	r.outboundSecretScreen = screen
+	r.outboundScreenRev.Add(1)
 	r.screenMu.Unlock()
+}
+
+// OutboundScreenRevision returns the monotonic revision of the installed
+// outbound secret screen so cached refresh scopes invalidate on screen changes.
+func (r *Registry) OutboundScreenRevision() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.outboundScreenRev.Load()
 }
 
 // ScreenOutbound applies the final plaintext screen a provider request passes.
@@ -318,7 +361,64 @@ func (r *Registry) decorateProvider(snapshot *providerRegistrySnapshot, p modelc
 	if snapshot != nil {
 		snapRules = snapshot.rules
 	}
-	return &lifecycleProvider{limit: limit, Provider: &thinkingPolicyProvider{Provider: p, registry: r, rules: snapRules}, capacity: capacity}
+	if dec := r.foregroundDecorator(); dec != nil {
+		p = dec(p)
+	}
+	p = &lifecycleProvider{limit: limit, Provider: &thinkingPolicyProvider{Provider: p, registry: r, rules: snapRules}, capacity: capacity}
+	return p
+}
+
+// SetForegroundDecorator registers an optional provider wrapper applied to
+// decorated foreground providers returned by Registry.
+func (r *Registry) SetForegroundDecorator(fn func(modelcall.Provider) modelcall.Provider) {
+	if r == nil {
+		return
+	}
+	r.screenMu.Lock()
+	r.foregroundDecoratorFn = fn
+	r.screenMu.Unlock()
+}
+
+func (r *Registry) foregroundDecorator() func(modelcall.Provider) modelcall.Provider {
+	if r == nil {
+		return nil
+	}
+	r.screenMu.RLock()
+	defer r.screenMu.RUnlock()
+	return r.foregroundDecoratorFn
+}
+
+// ProviderGeneration returns the current provider reload generation for id.
+func (r *Registry) ProviderGeneration(id string) (uint64, bool) {
+	if r == nil {
+		return 0, false
+	}
+	snap := r.snapshot.Load()
+	if snap == nil {
+		return 0, false
+	}
+	gen, ok := snap.generations[id]
+	return gen, ok
+}
+
+// rawProviderWithGeneration atomically reads the underlying undecorated provider
+// and its snapshot generation from one registry snapshot.
+func (r *Registry) rawProviderWithGeneration(id string) (modelcall.Provider, uint64, error) {
+	if r == nil {
+		return nil, 0, context.Canceled
+	}
+	snap := r.snapshot.Load()
+	if snap == nil {
+		return nil, 0, context.Canceled
+	}
+	p, ok := snap.providers[id]
+	if !ok || p == nil {
+		return nil, 0, context.Canceled
+	}
+	if lp, ok := p.(*loggingProvider); ok {
+		p = lp.inner
+	}
+	return p, snap.generations[id], nil
 }
 
 // Catalog exposes the underlying catalog.
@@ -340,18 +440,17 @@ func (r *Registry) RenderRequest(ctx context.Context, providerID, model string, 
 		return "", nil, fmt.Errorf("render request: provider %q is not configured", providerID)
 	}
 	entry := cloneCatalogEntry(item.Spec)
-	driver, err := driverFactories.Build(ctx, entry.Kind, providerBuild{localRuntime: r.localRuntime, entry: entry})
+	driver, err := newDriverForEntry(ctx, providerBuild{localRuntime: r.localRuntime, cloudflareUsage: r.cloudflareUsage, discoveryClient: r.discoveryClient, entry: entry})
 	if err != nil {
-		return entry.Kind, nil, fmt.Errorf("render request for %s: %w", entry.ID, err)
-	}
-	if err := configureReasoningWire(driver, entry.ReasoningWire); err != nil {
 		return entry.Kind, nil, fmt.Errorf("render request for %s: %w", entry.ID, err)
 	}
 	renderer, ok := driver.(modelcall.RequestRenderer)
 	if !ok {
 		return entry.Kind, nil, fmt.Errorf("render request: provider kind %q has no offline request serializer", entry.Kind)
 	}
-	req.Model, req.ControlCapture, req.CatalogRules = model, nil, state.rules
+	req = dispatchedRequest(req, model)
+	req.ControlCapture = nil
+	req.CatalogRules = state.rules
 	var declared modelinfo.Entry
 	for _, candidate := range entry.Models {
 		if candidate.ID == model {
@@ -365,6 +464,13 @@ func (r *Registry) RenderRequest(ctx context.Context, providerID, model string, 
 	}
 	body, err := renderer.RenderRequest(ctx, req)
 	return entry.Kind, body, err
+}
+
+// dispatchedRequest is the request a registry dispatch hands its provider.
+func dispatchedRequest(req modelcall.CompletionRequest, model string) modelcall.CompletionRequest {
+	req.Model = model
+	req.Messages = transcript.Project(req.Messages)
+	return req
 }
 
 // StreamWithSelection streams from the configured provider.
@@ -388,9 +494,7 @@ func (r *Registry) streamWithSelectionAdmitted(ctx context.Context, sel *ModelSe
 	if err != nil {
 		return nil, err
 	}
-	req.Model = sel.Model
-	req.Messages = transcript.Project(req.Messages)
-	return streamWithAdmission(ctx, p, req, adm)
+	return streamWithAdmission(ctx, p, dispatchedRequest(req, sel.Model), adm)
 }
 
 var _ modelcall.ProviderRegistry = (*Registry)(nil)

@@ -77,6 +77,7 @@ export function createConnectionReconcile(host: Pick<ConnectionHost, "generation
     ports.shell()?.clearToHome();
     void persistAppStateInBackground({
       lastActiveProjectId: undefined,
+      lastActiveSessionId: undefined,
       lastSessionSnapshot: undefined,
       cachedProjects: undefined,
     });

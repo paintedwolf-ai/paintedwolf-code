@@ -27,6 +27,7 @@ import (
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -145,6 +146,12 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 			return fmt.Errorf("sensitive locations: %w", err)
 		}
 	}
+	var protectedPathsFn func() []string
+	if locations != nil {
+		protectedPathsFn = locations.ProtectedPaths
+	}
+	releaseProtectedPaths := sourcescope.RegisterProtectedObservationPathsSource(protectedPathsFn)
+	deps.Resources.Track("protected-observation-paths", 23, releaseProtectedPaths)
 	writeBroker := &session.WriteRootCheckpointBroker{
 		Checkpoints:       r.Checkpoints,
 		Store:             deps.Sessions.Sessions,

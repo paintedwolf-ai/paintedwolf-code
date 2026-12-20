@@ -79,7 +79,6 @@ source_manifest_layout:insert source_manifests:insert #1
 source_manifest_staging:delete #1
 source_manifest_staging:insert #1
 source_snapshot_heads:insert source_snapshot_roots:insert source_snapshots:insert #1
-source_snapshot_heads:update #1
 turn_attempts:update turns:update #1
 turn_attempts:update turns:update #2
 turn_attempts:update turns:update #3

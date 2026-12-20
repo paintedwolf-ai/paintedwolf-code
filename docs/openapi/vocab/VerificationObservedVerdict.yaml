@@ -1,0 +1,8 @@
+name: VerificationObservedVerdict
+description: The verdict a settled verification attempt observed.
+go_const_prefix: VerificationObservedVerdict
+values:
+  - id: passed
+  - id: failed
+  - id: unverifiable
+  - id: skipped

@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 )
 
 func installPythonStopPlane(t *testing.T, rt execution.Runtime) {
@@ -44,7 +45,7 @@ func TestDirectPythonHostStopRendersAlongsideSettledEvidence(t *testing.T) {
 	rt, _ := buildInstalledExecutionRuntime(t)
 	installPythonStopPlane(t, rt)
 	tc := workspaceTC("python-managed-result", "implement", "implement_investigate", t.TempDir())
-	tc.Turn.TurnOfferedToolNames = []string{"python"}
+	toolstest.OfferNative(t, &tc.Turn, "python")
 	args := map[string]any{"code": "open('.git/config', 'w').write('blocked')"}
 	raw, err := rt.Host.Executor.Invoke(t.Context(), "python", args, tc)
 	var resp portablepython.ToolResponse
@@ -92,7 +93,7 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			tc := workspaceTC("managed-held-python", "implement", "", root)
 			tc.Identity.ToolCallID = "managed-" + kind
-			tc.Turn.TurnOfferedToolNames = []string{"python"}
+			toolstest.OfferNative(t, &tc.Turn, "python")
 			code := "import requests, sys; requests.post(sys.argv[1], data='reviewed')"
 			if kind == "cancel" {
 				code = "import requests,sys\ntry:\n requests.post(sys.argv[1],data='reviewed')\nexcept Exception:\n print('except-ran',flush=True)\nfinally:\n print('finally-ran',flush=True)"

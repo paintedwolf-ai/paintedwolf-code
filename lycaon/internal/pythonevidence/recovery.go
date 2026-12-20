@@ -46,7 +46,7 @@ func ReachableSurfaceFromRequest(req toolreach.Request, readOnly bool, admittedP
 		DirectPythonOffered:   req.Status("python") == toolreach.Callable,
 		CommandOffered:        req.Status(toolreach.ProgramTool) == toolreach.Callable,
 		RequestToolsAvailable: req.Status(toolreach.LoaderTool) == toolreach.Callable,
-		NativeReadOffered:     req.Status("read") == toolreach.Callable,
+		NativeReadOffered:     req.Status(toolreach.ReadTool) == toolreach.Callable,
 		ReadOnly:              readOnly,
 	}
 	if req.Status("python") == toolreach.Loadable {

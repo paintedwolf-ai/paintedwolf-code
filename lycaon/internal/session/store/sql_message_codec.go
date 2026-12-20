@@ -63,7 +63,7 @@ func insertMessage(ctx context.Context, q *db.Queries, sessionID string, msg api
 	if err != nil {
 		return err
 	}
-	return q.InsertMessage(ctx, db.InsertMessageParams{
+	err = q.InsertMessage(ctx, db.InsertMessageParams{
 		ID:                      msg.ID,
 		EntryID:                 msg.ID,
 		SessionID:               sessionID,
@@ -105,6 +105,7 @@ func insertMessage(ctx context.Context, q *db.Queries, sessionID string, msg api
 		Ts:                      timelayout.Format(msg.CreatedAt),
 		ReasoningJson:           encoded.ReasoningJson,
 	})
+	return err
 }
 
 // messageJSONColumn declares one JSON column of the messages table and the

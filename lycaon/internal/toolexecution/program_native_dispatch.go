@@ -142,7 +142,8 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 		if err != nil {
 			scope = tools.MergeStageFailed
 		}
-		program.MergeChild(child, scope)
+		program.MergeChild(context.WithoutCancel(ctx), child, scope)
+		_ = child.CloseChangedFilesSpool()
 	}()
 	tc.Effects.CheckMutationProgress = func(ctx context.Context, rootID, path string) error {
 		return CheckReachedMutationProgress(ctx, progressFacts, definition, invocation, rootID, path)

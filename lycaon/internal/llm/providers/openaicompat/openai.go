@@ -74,6 +74,15 @@ func (p *Provider) WithTokenSource(src func(context.Context) (string, error)) *P
 	return p
 }
 
+// WithHTTPClient overrides the underlying HTTP client used for streaming and non-streaming requests.
+func (p *Provider) WithHTTPClient(client *http.Client) *Provider {
+	if client != nil {
+		p.streamClient = client
+		p.completeClient = client
+	}
+	return p
+}
+
 // New constructs a chat completion provider.
 func New(id, baseURL, apiKey string, models []modelinfo.Entry) *Provider {
 	return &Provider{
@@ -85,7 +94,7 @@ func New(id, baseURL, apiKey string, models []modelinfo.Entry) *Provider {
 		profile:        providerprofile.OpenAI(),
 		http:           defaultHTTPProfile(),
 		streamClient:   providerhttp.NewStreamingClient(httpclient.DefaultResponseHeader),
-		completeClient: providerhttp.NewStreamingClient(providerprofile.HostedCompleteResponseHeaderTimeout),
+		completeClient: providerhttp.NewCompleteClient(providerprofile.HostedCompleteResponseHeaderTimeout),
 	}
 }
 
@@ -98,7 +107,7 @@ func (p *Provider) WithProfile(profile providerprofile.Profile) *Provider {
 	}
 	if profile.CompleteResponseHeaderTimeout > 0 {
 		providerhttp.Retire(p.completeClient)
-		p.completeClient = providerhttp.NewStreamingClient(profile.CompleteResponseHeaderTimeout)
+		p.completeClient = providerhttp.NewCompleteClient(profile.CompleteResponseHeaderTimeout)
 	}
 	return p
 }
@@ -147,11 +156,12 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 }
 
 func (p *Provider) completeWithGuards(ctx context.Context, req modelcall.CompletionRequest, opts controlOpts) (*modelcall.Completion, error) {
-	body, err := encodeChatCompletionRequest(req, p, false, opts)
+	body, err := encodeChatCompletionRequestWithProvenance(&req, p, false, opts)
 	if err != nil {
 		return nil, err
 	}
-	req.ControlCapture.RecordDispatch(req, body)
+	req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectOpenAICompat, body)
+	ctx = modelcall.WithAttemptCapture(ctx, req.ControlCapture)
 	resp, err := p.postChatCompletion(ctx, p.ResolveModel(req), body, p.promptCacheRequestHeaders(req))
 	if err != nil {
 		if retryOut, retryErr, ok := p.retryCompleteAfterProviderError(ctx, req, opts, err); ok {

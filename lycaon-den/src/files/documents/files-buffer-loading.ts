@@ -7,6 +7,7 @@ import { onCleanup } from "solid-js";
 import { LycaonApiError } from "../../api/http.ts";
 import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";
 import { loadFormatSettingsForBuffer } from "../../components/source/editor/format-settings-load.ts";
+import { isOutsideRoot } from "../source/outside-namespace.ts";
 import { sourceSaveErrorMessage } from "../../components/source/editor/source-editor-model.ts";
 import { evictEditorDocument } from "../documents/editor-document.ts";
 import { flushFilesDraftSyncFor } from "../documents/files-draft-sync.ts";
@@ -157,6 +158,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
             projectId: projectId(),
             key: settledKey,
             buffer: forConfig,
+            isOutside: isOutsideRoot(projectId(), forConfig.rootId),
             sessionId: sourceSessionId(),
           });
         }

@@ -6,11 +6,14 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/people/peoplestore"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
+	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
+	"github.com/lycaon/lycaon/internal/session/store/completioncues"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -71,17 +74,19 @@ type sqlRewind struct{ core *sqlCore }
 
 // Repositories shares database transactions and session mutation serialization.
 type Repositories struct {
-	core           *sqlCore
-	People         *peoplestore.Store
-	Sessions       SessionRepository
-	Transcript     TranscriptRepository
-	Compaction     CompactionRepository
-	Turns          TurnRepository
-	CompletionCues CompletionCueRepository
-	Submissions    SubmissionRepository
-	Attachments    AttachmentRepository
-	Evidence       EvidenceRepository
-	Rewind         RewindRepository
+	core               *sqlCore
+	People             *peoplestore.Store
+	Sessions           SessionRepository
+	Transcript         TranscriptRepository
+	Compaction         CompactionRepository
+	Turns              TurnRepository
+	CompletionCues     completioncue.Store
+	MidTurnNoteRepairs MidTurnNoteRepairRepository
+	Submissions        SubmissionRepository
+	Attachments        AttachmentRepository
+	Evidence           EvidenceRepository
+	Rewind             RewindRepository
+	Checkpoints        *checkpointrefs.Store
 }
 
 func mutationShard(id string) uint {
@@ -144,17 +149,20 @@ func NewSQL(database db.ReadHandle) *Repositories {
 		queries:     db.New(database),
 		peopleStore: peoplestore.New(database),
 	}
+	transcript := &sqlTranscript{core: core}
 	return &Repositories{
 		core: core, People: core.peopleStore,
-		Sessions:       &sqlSessions{core: core},
-		Transcript:     &sqlTranscript{core: core},
-		Compaction:     &sqlCompaction{core: core},
-		Turns:          &sqlTurns{core: core},
-		CompletionCues: &sqlCompletionCues{core: core},
-		Submissions:    &sqlSubmissions{core: core},
-		Attachments:    &sqlAttachmentBlobs{core: core},
-		Evidence:       &sqlEvidence{core: core},
-		Rewind:         &sqlRewind{core: core},
+		Sessions:           &sqlSessions{core: core},
+		Transcript:         transcript,
+		Compaction:         &sqlCompaction{core: core},
+		Turns:              &sqlTurns{core: core},
+		CompletionCues:     completioncues.New(database),
+		MidTurnNoteRepairs: &sqlMidTurnNoteRepairs{core: core, transcript: transcript},
+		Submissions:        &sqlSubmissions{core: core},
+		Attachments:        &sqlAttachmentBlobs{core: core},
+		Evidence:           &sqlEvidence{core: core},
+		Rewind:             &sqlRewind{core: core},
+		Checkpoints:        checkpointrefs.New(database),
 	}
 }
 
