@@ -97,7 +97,7 @@ func TestSymbolActiveCacheCapacityDoesNotAdvertiseLostProgress(t *testing.T) {
 }
 
 func TestSymbolFederationConvergesWhenProjectsAreOutOfPhase(t *testing.T) {
-	e, first, leg := symbolProgressFixture(t, 49)
+	e, _, leg := symbolProgressFixture(t, 49)
 	secondRoot := t.TempDir()
 	for i := range 49 {
 		testutil.FailErr(t, "write second project declaration", os.WriteFile(filepath.Join(secondRoot, fmt.Sprintf("f%03d.go", i)), []byte("package p\nfunc Target() {}\n"), 0600))
