@@ -139,12 +139,19 @@ func DatabaseRecovery(tc tools.ToolContext, boundary *sandbox.Boundary, entry *w
 		out := toolrejection.DatabaseRecovery{Namespace: workspace.QuotedNamespace(frame.Namespace())}
 		readOnly := true
 		entryMatched := false
+		hasWorkspaceRoot := false
 		var writable []string
 		writableMore := 0
 		for _, e := range visible {
 			operand, _, entryReadOnly := frame.Operand(e.RootID(), e.Label)
 			if operand == "" {
 				continue
+			}
+			for _, r := range tc.Source.Roots {
+				if !r.Outside && r.ID == e.RootID() {
+					hasWorkspaceRoot = true
+					break
+				}
 			}
 			if len(out.Visible) < toolrejection.DatabaseVisibleCap {
 				out.Visible = append(out.Visible, operand)
@@ -180,7 +187,7 @@ func DatabaseRecovery(tc tools.ToolContext, boundary *sandbox.Boundary, entry *w
 					out.RootsMore = writableMore
 				}
 			}
-			out.Python = len(out.Visible) > 0 && WorkspaceImportAvailable(ctx, tc, boundary)
+			out.Python = hasWorkspaceRoot && WorkspaceImportAvailable(ctx, tc, boundary)
 		}
 		return out, true
 	}

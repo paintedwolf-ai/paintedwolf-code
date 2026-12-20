@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -322,27 +323,37 @@ func applyDatabaseRecovery(ctx context.Context, gc *oar.GuardContext, profile st
 	if !ok {
 		return
 	}
-	gc.ObservationData["database_discovery"] = facts.Discovery
-	gc.ObservationData["database_relation"] = facts.Relation
+	canQuery := gc.Reach.AcceptsField("command", "command") && gc.Reach.ProgramMode("sqlite3", "query")
+	if canQuery {
+		gc.ObservationData["database_discovery"] = facts.Discovery
+		gc.ObservationData["database_relation"] = facts.Relation
+	} else {
+		gc.ObservationData["database_discovery"] = ""
+		gc.ObservationData["database_relation"] = ""
+	}
 	gc.ObservationData["database_namespace"] = facts.Namespace
 	gc.ObservationData["database_visible"] = append([]string{}, facts.Visible...)
 	gc.ObservationData["database_visible_more"] = facts.More
-	// Writable recovery requires both producer-side save eligibility and
-	// live recipient write authority (not Ask mode, with writable sqlite3 reach).
-	canSave := facts.Save &&
-		gc.Session.SessionMode != string(api.SessionModeAsk) &&
-		gc.Reach.AcceptsField("command", "command") &&
-		gc.Reach.ProgramMode("sqlite3", "session")
-	if canSave {
+	// Ordinary output save and writable SQL authority are derived from their
+	// own live recipient capabilities (not coupled to each other).
+	notAsk := gc.Session.SessionMode != string(api.SessionModeAsk)
+	canSave := facts.Save && notAsk && canQuery && gc.Reach.ProgramMode("tee", "each-target")
+	canWriteSQL := facts.Save && notAsk && gc.Reach.AcceptsField("command", "command") && gc.Reach.ProgramMode("sqlite3", "session")
+	gc.ObservationData["database_save"] = canSave
+	if canWriteSQL {
 		gc.ObservationData["database_roots"] = append([]string{}, facts.Roots...)
 		gc.ObservationData["database_roots_more"] = facts.RootsMore
-		gc.ObservationData["database_save"] = true
 		gc.ObservationData["database_writable"] = facts.Writable
 	} else {
 		gc.ObservationData["database_roots"] = []string{}
 		gc.ObservationData["database_roots_more"] = 0
-		gc.ObservationData["database_save"] = false
 		gc.ObservationData["database_writable"] = false
 	}
-	gc.ObservationData["database_python"] = facts.Python && gc.Reach.AcceptsField("python", "module")
+	// Match toolhost.pythonDatabases live admission: command callable, sqlite3
+	// query mode admitted, python module reachable, and producer workspace
+	// intersection eligible.
+	gc.ObservationData["database_python"] = facts.Python &&
+		canQuery &&
+		gc.Reach.Status("command") == toolreach.Callable &&
+		gc.Reach.AcceptsField("python", "module")
 }

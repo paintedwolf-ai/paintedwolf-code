@@ -1,0 +1,205 @@
+package portablepython
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+// Every wrapped path API in the guest bootstrap must preserve both positional
+// and keyword CPython signatures for ordinary files (producing real effects)
+// while latching StopDatabaseProtected for managed $db/@db paths in every
+// supported position and keyword. stat/lstat must match authorized names
+// case-insensitively through the host, and list errors must propagate instead
+// of returning an empty inventory.
+func TestWorkspaceBootstrapPathWrappersAndLookup(t *testing.T) {
+	image, err := DiscoverImageDir()
+	if err != nil {
+		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
+			t.Fatalf("required guest image unavailable: %v", err)
+		}
+		t.Skip("staged portable Python image unavailable")
+	}
+	svc, err := NewService(context.Background(), ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
+	testutil.FailErr(t, "open guest", err)
+	t.Cleanup(func() { testutil.FailErr(t, "close guest", svc.Close(context.Background())) })
+
+	rootDir := t.TempDir()
+	var failValidate atomic.Bool
+	run := func(code string) *ToolResponse {
+		t.Helper()
+		p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
+		resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
+			RawArgs: map[string]any{"code": code},
+			CallID:  "paths", Actor: "agent", View: "primary", Surface: "agent",
+			Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir, Writable: true}},
+			Databases: func(context.Context, string) (Databases, error) {
+				return Databases{
+					Namespace: "db",
+					Order:     []string{"App.db"},
+					Roots:     map[string]string{"App.db": "private"},
+					Broker:    p,
+					Budget:    p,
+					Validate: func(ctx context.Context) error {
+						if failValidate.Load() {
+							return errors.New("revoked")
+						}
+						return ctx.Err()
+					},
+					Refusal: func(err error) string { return string(shell.Kind(err)) },
+				}, nil
+			},
+		})
+		testutil.FailErr(t, "execute", err)
+		return resp
+	}
+
+	// 1. Ordinary positional & keyword forms keep working with real effects.
+	ordinary := `
+import io, os
+with open("a.txt", "w") as f:
+    f.write("one")
+with open(file="b.txt", mode="w") as f:
+    f.write("two")
+with io.open(file="b.txt", mode="r") as f:
+    assert f.read() == "two"
+fd = os.open(path="a.txt", flags=os.O_RDONLY)
+assert os.read(fd, 10) == b"one"
+os.close(fd)
+os.mkdir(path="d1")
+os.rmdir(path="d1")
+os.rename(src="a.txt", dst="a2.txt")
+os.replace(src="a2.txt", dst="a3.txt")
+for fn in (
+    lambda: os.chmod(path="a3.txt", mode=0o600),
+    lambda: os.link(src="a3.txt", dst="a3.link"),
+    lambda: os.symlink(src="a3.txt", dst="a3.sym"),
+):
+    try:
+        fn()
+    except (NotImplementedError, OSError):
+        pass
+for extra in ("a3.link", "a3.sym"):
+    try:
+        os.unlink(path=extra)
+    except FileNotFoundError:
+        pass
+os.unlink(path="a3.txt")
+os.remove(path="b.txt")
+print("ordinary-ok")
+`
+	out := run(ordinary)
+	if out.ExitCode != 0 || out.Stop != nil || strings.TrimSpace(out.Stdout) != "ordinary-ok" {
+		t.Fatalf("ordinary path forms failed: exit=%d stop=%+v stdout=%q stderr=%q", out.ExitCode, out.Stop, out.Stdout, out.Stderr)
+	}
+	for _, removed := range []string{"a.txt", "a2.txt", "a3.txt", "b.txt", "d1"} {
+		if _, err := os.Stat(filepath.Join(rootDir, removed)); !os.IsNotExist(err) {
+			t.Fatalf("ordinary cleanup left %s: %v", removed, err)
+		}
+	}
+
+	// 2. Managed paths in every supported positional and keyword slot latch StopDatabaseProtected.
+	managedCases := []struct {
+		name string
+		code string
+	}{
+		{"open-pos", `open("$db/App.db", "rb")`},
+		{"open-kw", `open(file="$db/App.db", mode="rb")`},
+		{"io-open-kw", `import io; io.open(file="$db/App.db", mode="rb")`},
+		{"os-open-pos", `import os; os.open("$db/App.db", os.O_RDONLY)`},
+		{"os-open-kw", `import os; os.open(path="$db/App.db", flags=os.O_RDONLY)`},
+		{"remove-pos", `import os; os.remove("$db/App.db")`},
+		{"remove-kw", `import os; os.remove(path="$db/App.db")`},
+		{"unlink-pos", `import os; os.unlink("$db/App.db")`},
+		{"unlink-kw", `import os; os.unlink(path="$db/App.db")`},
+		{"rmdir-pos", `import os; os.rmdir("$db")`},
+		{"rmdir-kw", `import os; os.rmdir(path="$db")`},
+		{"rename-pos-src", `import os; os.rename("$db/App.db", "out.db")`},
+		{"rename-pos-dst", `import os; os.rename("in.db", "$db/App.db")`},
+		{"rename-kw-src", `import os; os.rename(src="$db/App.db", dst="out.db")`},
+		{"rename-kw-dst", `import os; os.rename(src="in.db", dst="$db/App.db")`},
+		{"replace-kw-src", `import os; os.replace(src="$db/App.db", dst="out.db")`},
+		{"replace-kw-dst", `import os; os.replace(src="in.db", dst="$db/App.db")`},
+		{"link-kw-src", `import os; os.link(src="$db/App.db", dst="out.db")`},
+		{"link-kw-dst", `import os; os.link(src="in.db", dst="$db/App.db")`},
+		{"symlink-kw-src", `import os; os.symlink(src="$db/App.db", dst="out.db")`},
+		{"symlink-kw-dst", `import os; os.symlink(src="in.db", dst="$db/App.db")`},
+		{"chmod-pos", `import os; os.chmod("$db/App.db", 0o600)`},
+		{"chmod-kw", `import os; os.chmod(path="$db/App.db", mode=0o600)`},
+		{"mkdir-pos", `import os; os.mkdir("$db/sub")`},
+		{"mkdir-kw", `import os; os.mkdir(path="$db/sub")`},
+	}
+	for _, tc := range managedCases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := run(tc.code)
+			if resp.Stop == nil || resp.Stop.Code != pythonruntime.StopDatabaseProtected {
+				t.Fatalf("%s: want StopDatabaseProtected, got stop=%+v exit=%d stderr=%q", tc.name, resp.Stop, resp.ExitCode, resp.Stderr)
+			}
+		})
+	}
+
+	// 3. Case-insensitive stat/lstat resolves through the host's authorized lookup; unknown raises FileNotFoundError.
+	statCode := `
+import os, stat
+s1 = os.stat("$db/app.db")
+s2 = os.lstat(path="$db/APP.DB")
+s3 = os.stat("$db")
+assert stat.S_ISREG(s1.st_mode) and stat.S_ISREG(s2.st_mode) and stat.S_ISDIR(s3.st_mode)
+try:
+    os.stat("$db/missing.db")
+    raise AssertionError("missing succeeded")
+except FileNotFoundError:
+    print("stat-ok")
+`
+	statOut := run(statCode)
+	if statOut.ExitCode != 0 || statOut.Stop != nil || strings.TrimSpace(statOut.Stdout) != "stat-ok" {
+		t.Fatalf("case-insensitive stat failed: exit=%d stop=%+v stdout=%q stderr=%q", statOut.ExitCode, statOut.Stop, statOut.Stdout, statOut.Stderr)
+	}
+
+	// 4. A workspace list error (e.g. validation revoked mid-run) propagates as OSError instead of returning [].
+	listErrCode := `
+import os
+try:
+    got = os.listdir("$db")
+    print("unexpected:", got)
+except OSError:
+    print("list-error-ok")
+`
+	// Flip validation after session creation using a custom Validate closure that allows initial setup and fails on list.
+	var calls atomic.Int32
+	p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
+	resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
+		RawArgs: map[string]any{"code": listErrCode},
+		CallID:  "list-err", Actor: "agent", View: "primary", Surface: "agent",
+		Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
+		Databases: func(context.Context, string) (Databases, error) {
+			return Databases{
+				Namespace: "db",
+				Order:     []string{"App.db"},
+				Roots:     map[string]string{"App.db": "private"},
+				Broker:    p,
+				Budget:    p,
+				Validate: func(ctx context.Context) error {
+					if calls.Add(1) > 1 {
+						return errors.New("revoked")
+					}
+					return ctx.Err()
+				},
+				Refusal: func(err error) string { return string(shell.Kind(err)) },
+			}, nil
+		},
+	})
+	testutil.FailErr(t, "list error execute", err)
+	if resp.ExitCode != 0 || strings.TrimSpace(resp.Stdout) != "list-error-ok" {
+		t.Fatalf("list error did not propagate as OSError: exit=%d stdout=%q stderr=%q", resp.ExitCode, resp.Stdout, resp.Stderr)
+	}
+}

@@ -514,7 +514,10 @@ func newNamespaceFixture(t *testing.T) *namespaceFixture {
 	t.Cleanup(func() { f.Boundary.SetProfileSource(nil) })
 	// The recipient sees the projected command and python schemas, as a
 	// model does; recovery calls are offered only where a schema admits them.
-	writablePrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "session": true}})
+	writablePrograms := toolreach.NewProgramTable(
+		map[string]bool{"sqlite3": true, "tee": true},
+		map[string]map[string]bool{"sqlite3": {"query": true, "session": true}, "tee": {"each-target": true}},
+	)
 	readOnlyPrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
 	writableCtx := sandbox.WithSessionID(toolreach.WithRequest(ctx, promptstest.StockToolReach(t, "command", "python").WithProgramTable(writablePrograms)), f.Session)
 	readOnlyCtx := sandbox.WithSessionID(toolreach.WithRequest(ctx, promptstest.StockToolReach(t, "command", "python").WithProgramTable(readOnlyPrograms)), f.Session)
@@ -719,10 +722,10 @@ func TestDatabaseNamespaceInPortablePython(t *testing.T) {
 		if listed.ExitCode != 0 || len(lines) != 2 || !slices.Equal(strings.Fields(lines[0]), want) || !slices.Equal(strings.Fields(lines[1]), want) {
 			t.Fatalf("%s: python listing %q, command %q stderr=%q", mode, listed.Stdout, want, listed.Stderr)
 		}
-		unknown, err := run("import sqlite3\ntry:\n    sqlite3.connect(\"$db/djnago.db\")\nexcept sqlite3.Error as e:\n    print(str(e).split(\":\")[0])\n")
+		unknown, err := run("import sqlite3\ntry:\n    sqlite3.connect(\"$db/djnago.db\")\nexcept sqlite3.DatabaseError as e:\n    print(e)\n")
 		testutil.FailErr(t, "unknown", err)
-		if strings.TrimSpace(unknown.Stdout) != projectpaths.DatabaseNameUnknownCode {
-			t.Fatalf("%s: guest refusal %q", mode, unknown.Stdout)
+		if unknown.Workspace.Refused != 1 || strings.TrimSpace(unknown.Stdout) != databaseGuestRefusal(shell.ErrUnknownName) {
+			t.Fatalf("%s: guest refusal %q refused=%d want %q", mode, unknown.Stdout, unknown.Workspace.Refused, databaseGuestRefusal(shell.ErrUnknownName))
 		}
 		for _, attempt := range []string{
 			"open(os.environ[\"db\"] + \"/django.db\", \"rb\").read(16)",
