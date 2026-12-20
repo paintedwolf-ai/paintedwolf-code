@@ -517,21 +517,20 @@ func TestStatusCache_PeekOrRevalidateColdWarmsInBackground(t *testing.T) {
 }
 
 type flushOnFirstStatusLoader struct {
-	inner   *git.Manager
 	statusN atomic.Int32
 }
 
-func (f *flushOnFirstStatusLoader) Status(ctx context.Context, projectDir string) (*git.GitStatus, error) {
+func (f *flushOnFirstStatusLoader) Status(ctx context.Context, _ string) (*git.GitStatus, error) {
 	if f.statusN.Add(1) == 1 {
 		// Deterministically flush any duplicate watcher initial resync queued by
 		// StatusCache.GetOrLoad before the first Status call returns.
 		repochange.UseDebounce(ctx, repochange.DefaultDebounce)()
 	}
-	return f.inner.Status(ctx, projectDir)
+	return &git.GitStatus{IsRepo: true}, nil
 }
 
-func (f *flushOnFirstStatusLoader) Log(ctx context.Context, projectDir string, opts git.GitLogOpts) ([]git.GitCommit, error) {
-	return f.inner.Log(ctx, projectDir, opts)
+func (f *flushOnFirstStatusLoader) Log(context.Context, string, git.GitLogOpts) ([]git.GitCommit, error) {
+	return nil, nil
 }
 
 func isRootWatcherResync(ev repochange.Event) bool {
@@ -577,7 +576,7 @@ func TestStatusCache_SymlinkedRootDoesNotStartDuplicateWatcher(t *testing.T) {
 	repochange.UseDebounce(t.Context(), repochange.DefaultDebounce)()
 	testutil.Receive(t, "initial watcher resync for symlinked root", resyncs)
 
-	loader := &flushOnFirstStatusLoader{inner: git.NewManager()}
+	loader := &flushOnFirstStatusLoader{}
 	cache := git.NewStatusCache(loader)
 	t.Cleanup(cache.RegisterRepochangeObserver())
 
