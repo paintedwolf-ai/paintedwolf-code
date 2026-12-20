@@ -229,11 +229,14 @@ func TestSymbolFederationCleanupRespectsLegBudgetWhenGateClaimed(t *testing.T) {
 		err    error
 	}
 	done := make(chan runOutcome, 1)
+	settled := make(chan error, 1)
 	joined := make(chan struct{})
 	go func() {
 		defer close(joined)
 		report, runErr := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
 		done <- runOutcome{report: report, err: runErr}
+		settled <- runErr
+		close(settled)
 	}()
 
 	var gateHeld atomic.Bool
@@ -248,8 +251,10 @@ func TestSymbolFederationCleanupRespectsLegBudgetWhenGateClaimed(t *testing.T) {
 		<-joined
 	}()
 
-	testutil.AwaitClosed(t, "first project enters discovery", firstDiscovered)
-	testutil.AwaitClosed(t, "second project enters discovery", secondInDiscovery)
+	testutil.FailErr(t, "first project enters discovery",
+		testutil.WaitForStart(t, "first project enters discovery", firstDiscovered, settled))
+	testutil.FailErr(t, "second project enters discovery",
+		testutil.WaitForStart(t, "second project enters discovery", secondInDiscovery, settled))
 	// Claim firstEntry's gate after first finishes and hold it across leg
 	// settlement. If settleFederatedProgress waited on parent ctx instead of
 	// legCtx, e.Run would block past leg expiration instead of returning.
@@ -326,11 +331,14 @@ func TestSymbolFederationStaleSettlementPreservesCompetingSameStampProgress(t *t
 				err    error
 			}
 			leg1Done := make(chan runOutcome, 1)
+			leg1Settled := make(chan error, 1)
 			leg1Joined := make(chan struct{})
 			go func() {
 				defer close(leg1Joined)
 				report, runErr := e.Run(t.Context(), search.PlanLeg{Symbol: leg1})
 				leg1Done <- runOutcome{report: report, err: runErr}
+				leg1Settled <- runErr
+				close(leg1Settled)
 			}()
 			defer func() {
 				unblockSecond()
@@ -344,8 +352,10 @@ func TestSymbolFederationStaleSettlementPreservesCompetingSameStampProgress(t *t
 				fn()
 			}
 
-			testutil.AwaitClosed(t, "leg1 first project enters discovery", firstDiscovered)
-			testutil.AwaitClosed(t, "leg1 second project enters discovery", secondInDiscovery)
+			testutil.FailErr(t, "leg1 first project enters discovery",
+				testutil.WaitForStart(t, "leg1 first project enters discovery", firstDiscovered, leg1Settled))
+			testutil.FailErr(t, "leg1 second project enters discovery",
+				testutil.WaitForStart(t, "leg1 second project enters discovery", secondInDiscovery, leg1Settled))
 
 			if tc.resetBeforeCompete {
 				// Simulate a competing request resetting firstEntry before starting
