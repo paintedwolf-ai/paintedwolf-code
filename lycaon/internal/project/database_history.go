@@ -85,14 +85,12 @@ func restoreDatabaseHistory(ctx context.Context, database db.Handle, records map
 	return nil
 }
 
-func (r *SQLRegistry) RestoreDatabaseSessions(ctx context.Context) error {
-	r.rootVarMu.Lock()
-	defer r.rootVarMu.Unlock()
-	rows, err := r.db.QueryContext(ctx, `SELECT s.project_id,s.scratch_name,substr(m.value,1,?)
+func readDatabaseSessionHistory(ctx context.Context, conn *sql.DB) (map[string]databaseHistory, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT s.project_id,s.scratch_name,substr(m.value,1,?)
  FROM sessions s LEFT JOIN store_meta m ON m.key=?||s.scratch_name
  WHERE s.scratch_name!='' AND s.parent_session_id IS NULL`, maxBindingBytes+1, historyPrefix)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	records := map[string]databaseHistory{}
@@ -100,7 +98,7 @@ func (r *SQLRegistry) RestoreDatabaseSessions(ctx context.Context) error {
 		var project, session string
 		var payload sql.NullString
 		if err := rows.Scan(&project, &session, &payload); err != nil {
-			return err
+			return nil, err
 		}
 		record := databaseHistory{Project: project, Session: session}
 		if payload.Valid && (len(payload.String) > maxBindingBytes || json.Unmarshal([]byte(payload.String), &record) != nil || record.Count < 0 || record.Count > maxBindingChanges || record.Project != project || record.Session != session || !workspace.NamespaceName(record.Namespace)) {
@@ -109,12 +107,22 @@ func (r *SQLRegistry) RestoreDatabaseSessions(ctx context.Context) error {
 		records[session] = record
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	if err := rows.Close(); err != nil {
-		return err
+		return nil, err
 	}
-	if err := restoreDatabaseHistory(ctx, r.db, records); err != nil {
+	if err := restoreDatabaseHistory(ctx, conn, records); err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
+func (r *SQLRegistry) RestoreDatabaseSessions(ctx context.Context) error {
+	r.rootVarMu.Lock()
+	defer r.rootVarMu.Unlock()
+	records, err := readDatabaseSessionHistory(ctx, r.db)
+	if err != nil {
 		return err
 	}
 	r.databaseHistory = records
@@ -148,6 +156,47 @@ func (r *SQLRegistry) RestoreDatabaseSessions(ctx context.Context) error {
 	return nil
 }
 
+func persistDatabaseHistoryChanges(ctx context.Context, q *db.Queries, state databaseHistory, ns string, before, after *Project, session string) (databaseHistory, bool, error) {
+	dirty := state.Namespace == ""
+	state.Namespace, state.Project, state.Session = ns, before.ID, session
+	for _, root := range before.Roots {
+		next, ok := rootByID(after.Roots, root.ID)
+		if ok && root.Label == next.Label {
+			continue
+		}
+		if state.known[spelling{root.ID, root.Label, !ok}] {
+			continue
+		}
+		dirty = true
+		change := workspace.NameChange{ID: root.ID, Label: root.Label, Generation: int64(after.RootsGeneration), Detached: !ok}
+		raw, err := json.Marshal(change)
+		if err != nil {
+			return state, false, err
+		}
+		if len(raw) > maxBindingBytes || state.Count >= maxBindingChanges {
+			state.Blocked = true
+			break
+		}
+		state.Count++
+		state.Sum = state.digest(state.Count, state.Sum, raw)
+		state.Changes = append(state.Changes, change)
+		if err := q.UpsertStoreMeta(ctx, db.UpsertStoreMetaParams{Key: state.key(state.Count), Value: string(raw)}); err != nil {
+			return state, false, err
+		}
+	}
+	if !dirty {
+		return state, false, nil
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return state, false, err
+	}
+	if err := q.UpsertStoreMeta(ctx, db.UpsertStoreMetaParams{Key: historyPrefix + session, Value: string(raw)}); err != nil {
+		return state, false, err
+	}
+	return state, true, nil
+}
+
 func (r *SQLRegistry) recordDatabaseHistory(ctx context.Context, tx *sql.Tx, before, after *Project) (func(), error) {
 	pending := map[string]databaseHistory{}
 	q := r.queries.WithTx(tx)
@@ -156,44 +205,13 @@ func (r *SQLRegistry) recordDatabaseHistory(ctx context.Context, tx *sql.Tx, bef
 		if state.Blocked {
 			continue
 		}
-		dirty := state.Namespace == ""
-		state.Namespace, state.Project, state.Session = ns, before.ID, session
-		for _, root := range before.Roots {
-			next, ok := rootByID(after.Roots, root.ID)
-			if ok && root.Label == next.Label {
-				continue
-			}
-			if state.known[spelling{root.ID, root.Label, !ok}] {
-				continue
-			}
-			dirty = true
-			change := workspace.NameChange{ID: root.ID, Label: root.Label, Generation: int64(after.RootsGeneration), Detached: !ok}
-			raw, err := json.Marshal(change)
-			if err != nil {
-				return nil, err
-			}
-			if len(raw) > maxBindingBytes || state.Count >= maxBindingChanges {
-				state.Blocked = true
-				break
-			}
-			state.Count++
-			state.Sum = state.digest(state.Count, state.Sum, raw)
-			state.Changes = append(state.Changes, change)
-			if err := q.UpsertStoreMeta(ctx, db.UpsertStoreMetaParams{Key: state.key(state.Count), Value: string(raw)}); err != nil {
-				return nil, err
-			}
-		}
-		if !dirty {
-			continue
-		}
-		raw, err := json.Marshal(state)
+		next, dirty, err := persistDatabaseHistoryChanges(ctx, q, state, ns, before, after, session)
 		if err != nil {
 			return nil, err
 		}
-		if err := q.UpsertStoreMeta(ctx, db.UpsertStoreMetaParams{Key: historyPrefix + session, Value: string(raw)}); err != nil {
-			return nil, err
+		if dirty {
+			pending[session] = next
 		}
-		pending[session] = state
 	}
 	return func() {
 		if r.databaseHistory == nil {
