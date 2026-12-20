@@ -221,9 +221,9 @@ func TestContinuationSourceCapHonorsConfiguredBudgetAndRetainsUnsummarizedGaps(t
 			Disposition: messageview.ContinuationSourceSummary,
 		})
 	}
-	capped := mergeContinuationSources(nil, current, 6)
+	capped := capContinuationSources(mergeAllContinuationSources(nil, current), 6)
 	if len(capped) != 6 {
-		t.Fatalf("mergeContinuationSources cap = %d, want configured budget 6", len(capped))
+		t.Fatalf("capContinuationSources cap = %d, want configured budget 6", len(capped))
 	}
 	kept := make(map[string]bool, len(capped))
 	for _, src := range capped {

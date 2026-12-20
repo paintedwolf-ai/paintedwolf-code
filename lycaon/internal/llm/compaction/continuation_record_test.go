@@ -264,7 +264,7 @@ func TestRepeatedContinuationKeepsBoundedEvidenceAddresses(t *testing.T) {
 	if !found["original-call"] || !found["original-result"] || record.Summary.Facts[0] != "Recorded checksum" {
 		t.Fatal("later acknowledgments displaced retained facts or their evidence addresses")
 	}
-	updated := mergeContinuationSources(record, []messageview.ContinuationSource{{MessageID: "original-result", Ord: 2, Tool: "read", Disposition: messageview.ContinuationSourceSummary}}, defaultMaxContinuationSources)
+	updated := capContinuationSources(mergeAllContinuationSources(record, []messageview.ContinuationSource{{MessageID: "original-result", Ord: 2, Tool: "read", Disposition: messageview.ContinuationSourceSummary}}), defaultMaxContinuationSources)
 	for _, source := range updated {
 		if source.MessageID == "original-result" && source.Disposition != messageview.ContinuationSourceSummary {
 			t.Fatal("retention kept a superseded source disposition")

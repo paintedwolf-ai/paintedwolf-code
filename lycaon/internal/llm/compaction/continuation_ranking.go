@@ -80,10 +80,6 @@ func capContinuationSources(rows []messageview.ContinuationSource, maxSources in
 	return out
 }
 
-func mergeContinuationSources(prior *messageview.Continuation, current []messageview.ContinuationSource, maxSources int) []messageview.ContinuationSource {
-	return capContinuationSources(mergeAllContinuationSources(prior, current), maxSources)
-}
-
 // omittedUnsummarizedOrd returns the lowest canonical Ord among unsummarized
 // sources in allSources that were dropped by bounded retention, or 0 if none.
 func omittedUnsummarizedOrd(allSources, retained []messageview.ContinuationSource) int64 {
