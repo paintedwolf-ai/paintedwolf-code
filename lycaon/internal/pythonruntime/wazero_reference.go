@@ -419,7 +419,7 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 	if err != nil {
 		return nil, fmt.Errorf("create per-invocation scratch dir: %w", err)
 	}
-	defer func() { _ = os.RemoveAll(invScratch) }()
+	defer func() { _ = os.RemoveAll(invScratch) }() // #nosec G703 -- invScratch is created by os.MkdirTemp under host-owned scratchRoot.
 
 	var stderrCapture bytes.Buffer
 	stderrTarget := io.Writer(&stderrCapture)
