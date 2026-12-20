@@ -527,14 +527,6 @@ components:
         effect:
           type: string
           enum: [block, warn, nudge, allow, transform]
-    JobLiveness:
-      type: string
-      description: >-
-        Whether a running background process is known to be active or its
-        liveness could not be confirmed after a stop attempt.
-      enum:
-      - active
-      - unknown
     BackgroundProcessTerminationReason:
       type: string
       description: >-
@@ -595,7 +587,7 @@ components:
         running:
           type: boolean
         liveness:
-          $ref: '#/components/schemas/JobLiveness'
+          $ref: 'job-liveness.generated.yaml#/components/schemas/JobLiveness'
         exit_code:
           x-go-pointer: true
           type: integer
@@ -654,7 +646,7 @@ components:
         running:
           type: boolean
         liveness:
-          $ref: '#/components/schemas/JobLiveness'
+          $ref: 'job-liveness.generated.yaml#/components/schemas/JobLiveness'
         stages:
           type: array
           items:
@@ -708,7 +700,7 @@ components:
         running:
           type: boolean
         liveness:
-          $ref: '#/components/schemas/JobLiveness'
+          $ref: 'job-liveness.generated.yaml#/components/schemas/JobLiveness'
         truncated:
           type: boolean
           description: Earlier output was evicted from the host buffer or cut from this snapshot.
@@ -739,7 +731,7 @@ components:
           type: boolean
           description: True until the host has observed terminal process state. Wait for the process event instead of repeating stop.
         liveness:
-          $ref: '#/components/schemas/JobLiveness'
+          $ref: 'job-liveness.generated.yaml#/components/schemas/JobLiveness'
         exit_code:
           x-go-pointer: true
           type: integer
@@ -1253,7 +1245,7 @@ components:
         running:
           type: boolean
         liveness:
-          $ref: '#/components/schemas/JobLiveness'
+          $ref: 'job-liveness.generated.yaml#/components/schemas/JobLiveness'
         exit_code:
           x-go-pointer: true
           type: integer
@@ -1313,7 +1305,7 @@ components:
         running:
           type: boolean
         liveness:
-          $ref: '#/components/schemas/JobLiveness'
+          $ref: 'job-liveness.generated.yaml#/components/schemas/JobLiveness'
         ports:
           type: array
           items:

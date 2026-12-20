@@ -23,15 +23,15 @@ type terminalSnapshotArgs struct {
 }
 
 type terminalSnapshotState struct {
-	Cols      int                   `json:"cols"`
-	Rows      int                   `json:"rows"`
-	CursorCol int                   `json:"cursor_col"`
-	CursorRow int                   `json:"cursor_row"`
-	Busy      bool                  `json:"busy"`
-	AltScreen bool                  `json:"alt_screen"`
-	Running   bool                  `json:"running"`
-	Liveness  bgprocess.JobLiveness `json:"liveness,omitempty"`
-	ExitCode  *int                  `json:"exit_code,omitempty"`
+	Cols      int             `json:"cols"`
+	Rows      int             `json:"rows"`
+	CursorCol int             `json:"cursor_col"`
+	CursorRow int             `json:"cursor_row"`
+	Busy      bool            `json:"busy"`
+	AltScreen bool            `json:"alt_screen"`
+	Running   bool            `json:"running"`
+	Liveness  api.JobLiveness `json:"liveness,omitempty"`
+	ExitCode  *int            `json:"exit_code,omitempty"`
 }
 
 // SnapshotResult is the terminal_snapshot tool payload.

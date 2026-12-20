@@ -27,15 +27,6 @@ func backgroundTerminationReasonsMatch(r *invariants.Run) {
 	r.Diff("background process termination reasons", wireTerminationReasons(r), slices.Collect(maps.Values(host)))
 }
 
-func jobLivenessMatches(r *invariants.Run) {
-	enums, err := spec(r).Enums()
-	must(r, "list OpenAPI enums", err)
-	wire := enums["JobLiveness"]
-	r.Expect(len(wire), "wire job liveness values")
-	host := stringConsts(r, "internal/bgprocess", "JobLiveness")
-	r.Diff("job liveness values", wire, slices.Collect(maps.Values(host)))
-}
-
 func heldJobsPreserveStopReasons(r *invariants.Run) {
 	for _, raw := range wireTerminationReasons(r) {
 		reason := bgprocess.TerminationReason(raw)

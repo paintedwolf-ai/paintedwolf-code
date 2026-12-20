@@ -175,7 +175,7 @@ func TestUnconfirmedPTYCloseRetainsUnknownLivenessUntilExit(t *testing.T) {
 
 		closed, err := reg.Terminal.ClosePTY(sessionID, handle)
 		testutil.FailErr(t, "ClosePTY", err)
-		if !closed.Running || closed.Liveness != JobLivenessUnknown || closed.ExitCode != nil {
+		if !closed.Running || closed.Liveness != api.JobLivenessUnknown || closed.ExitCode != nil {
 			t.Fatalf("ClosePTY = %+v, want running=true liveness=unknown exit_code=nil", closed)
 		}
 		if !reg.HasPTYHandles(sessionID) {
@@ -186,12 +186,12 @@ func TestUnconfirmedPTYCloseRetainsUnknownLivenessUntilExit(t *testing.T) {
 		}
 		readRes, err := reg.Terminal.ReadPTY(t.Context(), sessionID, handle, PTYReadOpts{})
 		testutil.FailErr(t, "ReadPTY", err)
-		if !readRes.Running || readRes.Liveness != JobLivenessUnknown {
+		if !readRes.Running || readRes.Liveness != api.JobLivenessUnknown {
 			t.Fatalf("ReadPTY = %+v, want running=true liveness=unknown", readRes)
 		}
 		snapRes, err := reg.Terminal.SnapshotPTY(t.Context(), sessionID, handle, PTYReadOpts{})
 		testutil.FailErr(t, "SnapshotPTY", err)
-		if !snapRes.Running || snapRes.Liveness != JobLivenessUnknown {
+		if !snapRes.Running || snapRes.Liveness != api.JobLivenessUnknown {
 			t.Fatalf("SnapshotPTY = %+v, want running=true liveness=unknown", snapRes)
 		}
 		stopRes, err := reg.Lifecycle.Stop(sessionID, handle, TerminationStoppedByAgent)
@@ -214,7 +214,7 @@ func TestUnconfirmedPTYCloseRetainsUnknownLivenessUntilExit(t *testing.T) {
 			t.Fatalf("ReadOutput = %+v, want running=true liveness=unknown", outRes)
 		}
 		projRows, _ := reg.ListProjectBackground(t.Context(), projectID)
-		if len(projRows) != 1 || !projRows[0].Running || projRows[0].Liveness != JobLivenessUnknown {
+		if len(projRows) != 1 || !projRows[0].Running || projRows[0].Liveness != api.JobLivenessUnknown {
 			t.Fatalf("ListProjectBackground = %+v, want 1 running unknown row", projRows)
 		}
 		mu.Lock()
@@ -242,6 +242,97 @@ func TestUnconfirmedPTYCloseRetainsUnknownLivenessUntilExit(t *testing.T) {
 		}
 		if len(projEvents) != 2 || projEvents[1].Action != "ended" || projEvents[1].Running || projEvents[1].Liveness != "" {
 			t.Fatalf("project events after exit = %+v, want ended event with running=false", projEvents)
+		}
+	})
+}
+
+func TestUnconfirmedPTYClosePreservesSettlementAcrossDelayedProjectHook(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var (
+			mu          sync.Mutex
+			procEvents  []api.BackgroundProcessEvent
+			projEvents  []api.ProjectBackgroundEvent
+			livenessHit = make(chan struct{})
+			unblockProj = make(chan struct{})
+			exitSent    = make(chan struct{})
+		)
+		reg := NewRegistry(DefaultConfig(), Hooks{
+			Publish: func(_ context.Context, _, _ string, ev api.BackgroundProcessEvent) {
+				mu.Lock()
+				procEvents = append(procEvents, ev)
+				mu.Unlock()
+				if ev.Stream == "exit" {
+					close(exitSent)
+				}
+			},
+			PublishProject: func(_ context.Context, ev api.ProjectBackgroundEvent) {
+				if ev.Action == "liveness_changed" {
+					close(livenessHit)
+					<-unblockProj
+				}
+				mu.Lock()
+				projEvents = append(projEvents, ev)
+				mu.Unlock()
+			},
+		})
+		reg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
+		const (
+			projectID = "proj-overlap"
+			sessionID = "sess-overlap"
+			handle    = "pty-overlap"
+		)
+		pty := &unconfirmedStopPTY{release: make(chan struct{})}
+		proc := &Process{
+			Handle:              handle,
+			ProjectID:           projectID,
+			SessionID:           sessionID,
+			RootSessionID:       sessionID,
+			kind:                processKindPTY,
+			mode:                JobModeBackground,
+			running:             true,
+			processRuntimeState: processRuntimeState{done: make(chan struct{})},
+			processIOState: processIOState{
+				buffer:        NewRingBuffer(DefaultRingBufferBytes),
+				pty:           pty,
+				ptyOutputDone: make(chan struct{}),
+				eventCtx:      t.Context(),
+				screen:        newPTYScreen(80, 24),
+			},
+		}
+		reg.jobs.mu.Lock()
+		reg.jobs.sessions[sessionID] = map[string]*Process{handle: proc}
+		_, _ = reg.jobs.indexProjectProcessLocked(proc)
+		reg.jobs.mu.Unlock()
+		go reg.Terminal.waitPTY(t.Context(), proc)
+		var releaseOnce sync.Once
+		release := func() {
+			releaseOnce.Do(func() {
+				close(pty.release)
+				close(proc.ptyOutputDone)
+			})
+		}
+		defer release()
+
+		closeDone := make(chan struct{})
+		go func() {
+			defer close(closeDone)
+			_, _ = reg.Terminal.ClosePTY(sessionID, handle)
+		}()
+		<-livenessHit
+		// Let waitPTY observe exit and publish "exit" while PublishProject is still delayed.
+		release()
+		<-exitSent
+		close(unblockProj)
+		<-closeDone
+		synctest.Wait()
+
+		mu.Lock()
+		defer mu.Unlock()
+		if len(procEvents) != 1 || procEvents[0].Stream != "exit" || procEvents[0].Running {
+			t.Fatalf("process events = %+v, want only settled exit event (no stale status after exit)", procEvents)
+		}
+		if len(projEvents) != 2 || projEvents[0].Action != "ended" || projEvents[1].Action != "liveness_changed" || projEvents[0].Revision <= projEvents[1].Revision {
+			t.Fatalf("project events = %+v, want ended with higher revision than delayed liveness_changed", projEvents)
 		}
 	})
 }

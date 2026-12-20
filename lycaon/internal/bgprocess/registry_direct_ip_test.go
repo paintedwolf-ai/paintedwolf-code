@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // admittedDirectIPLaunch binds the fixture's actual action lease and carries its
@@ -41,13 +42,13 @@ func TestActiveDirectIPJobsActiveUnknownAndCompleted(t *testing.T) {
 	testutil.FailErr(t, "start direct-ip background", err)
 
 	jobs := reg.ActiveDirectIPJobs("sess-1")
-	if len(jobs) != 1 || jobs[0].Handle != handle || jobs[0].Status != bgprocess.JobLivenessActive {
+	if len(jobs) != 1 || jobs[0].Handle != handle || jobs[0].Status != api.JobLivenessActive {
 		t.Fatalf("active jobs = %+v", jobs)
 	}
 
 	testutil.FailErr(t, "mark unknown", reg.MarkDirectIPLivenessUnknown("sess-1", handle))
 	jobs = reg.ActiveDirectIPJobs("sess-1")
-	if len(jobs) != 1 || jobs[0].Status != bgprocess.JobLivenessUnknown {
+	if len(jobs) != 1 || jobs[0].Status != api.JobLivenessUnknown {
 		t.Fatalf("unknown jobs = %+v", jobs)
 	}
 

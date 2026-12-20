@@ -6599,10 +6599,7 @@ export interface components {
             /** @description Present only on indexing_credentials. */
             indexing?: components["schemas"]["CredentialIndexingProgress"];
         };
-        /**
-         * @description Whether a running background process is known to be active or its liveness could not be confirmed after a stop attempt.
-         * @enum {string}
-         */
+        /** @enum {string} */
         JobLiveness: "active" | "unknown";
         /**
          * @description Why a background process ended: natural exit, timeout, explicit stop by the agent or user, or host teardown of the owning chat, project, detached root, app process, or worker runtime.

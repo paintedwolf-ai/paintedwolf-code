@@ -33,7 +33,7 @@ type ProjectProcess struct {
 	StartedAt         time.Time
 	EndedAt           *time.Time
 	Running           bool
-	Liveness          JobLiveness
+	Liveness          api.JobLiveness
 	HasExit           bool
 	ExitCode          int
 	TerminationReason TerminationReason
@@ -111,7 +111,7 @@ func (r *processTable) indexProjectProcessLocked(proc *Process) (api.ProjectBack
 		Action:    "started",
 		Revision:  rev,
 		Running:   true,
-		Liveness:  api.JobLiveness(proc.livenessLocked()),
+		Liveness:  proc.livenessLocked(),
 		Ports:     append([]string(nil), r.ports[proc.Handle]...),
 	}, true
 }
@@ -137,7 +137,7 @@ func (r *processTable) updateProjectLivenessLocked(proc *Process) (api.ProjectBa
 		Action:    "liveness_changed",
 		Revision:  rev,
 		Running:   proc.running,
-		Liveness:  api.JobLiveness(proc.livenessLocked()),
+		Liveness:  proc.livenessLocked(),
 		Ports:     append([]string(nil), r.ports[proc.Handle]...),
 	}, true
 }
@@ -523,7 +523,7 @@ func (r *ProcessLifecycle) StopProjectProcess(
 		ProcessID:         handle,
 		StopRequested:     true,
 		Running:           running,
-		Liveness:          api.JobLiveness(liveness),
+		Liveness:          liveness,
 		TerminationReason: api.BackgroundProcessTerminationReason(settledReason),
 	}
 	if hasExit {

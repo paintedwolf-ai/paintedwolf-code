@@ -83,7 +83,7 @@ func (m *Service) hydrateProjectProcess(
 		StartedAt:       row.StartedAt,
 		EndedAt:         row.EndedAt,
 		Running:         row.Running,
-		Liveness:        api.JobLiveness(row.Liveness),
+		Liveness:        row.Liveness,
 	}
 	if row.HasExit {
 		code := row.ExitCode

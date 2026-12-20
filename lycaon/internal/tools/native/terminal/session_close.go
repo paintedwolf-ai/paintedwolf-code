@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
@@ -16,11 +17,11 @@ type terminalCloseArgs struct {
 }
 
 type terminalCloseResult struct {
-	ID       string                `json:"id"`
-	Running  bool                  `json:"running,omitempty"`
-	Liveness bgprocess.JobLiveness `json:"liveness,omitempty"`
-	ExitCode *int                  `json:"exit_code,omitempty"`
-	Closed   bool                  `json:"closed"`
+	ID       string          `json:"id"`
+	Running  bool            `json:"running,omitempty"`
+	Liveness api.JobLiveness `json:"liveness,omitempty"`
+	ExitCode *int            `json:"exit_code,omitempty"`
+	Closed   bool            `json:"closed"`
 	confine.Report
 }
 
@@ -40,11 +41,19 @@ func CloseHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		if err != nil {
 			return "", mapTerminalLifecycleReject(err, in.ID)
 		}
-		out, _ := literaljson.Marshal(terminalCloseResult{
-			ID: in.ID, Running: res.Running, Liveness: res.Liveness, ExitCode: res.ExitCode, Closed: true,
-			Report: stampBoundary(tctx, CloseToolName, closeObservation(res)),
-		})
+		out, _ := literaljson.Marshal(terminalClosePayload(tctx, in.ID, res))
 		return string(out), nil
+	}
+}
+
+func terminalClosePayload(tctx tools.ToolContext, id string, res bgprocess.PTYCloseResult) terminalCloseResult {
+	return terminalCloseResult{
+		ID:       id,
+		Running:  res.Running,
+		Liveness: res.Liveness,
+		ExitCode: res.ExitCode,
+		Closed:   true,
+		Report:   stampBoundary(tctx, CloseToolName, closeObservation(res)),
 	}
 }
 

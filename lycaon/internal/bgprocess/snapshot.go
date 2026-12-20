@@ -194,7 +194,7 @@ type RawOutput struct {
 	Running bool
 	// AwaitingPerson reports a running job blocked on a person's decision.
 	AwaitingPerson bool
-	Liveness       JobLiveness
+	Liveness       api.JobLiveness
 	Truncated      bool
 	ExitCode       *int
 }
@@ -265,7 +265,7 @@ func (r *Output) ReadOutput(ctx context.Context, sessionID, handle string) (api.
 	out := api.BackgroundProcessOutput{
 		ProcessID:         raw.Handle,
 		Running:           raw.Running,
-		Liveness:          api.JobLiveness(raw.Liveness),
+		Liveness:          raw.Liveness,
 		Truncated:         raw.Truncated,
 		ExitCode:          raw.ExitCode,
 		Activity:          snapshot.Activity,
@@ -325,7 +325,7 @@ func (r *Output) List(ctx context.Context, sessionID string) []api.BackgroundPro
 		item := api.BackgroundProcess{
 			ProcessID: proc.Handle,
 			Running:   proc.running,
-			Liveness:  api.JobLiveness(proc.livenessLocked()),
+			Liveness:  proc.livenessLocked(),
 			Stages:    toAPIStages(proc.Stages),
 		}
 		if proc.hasExit {
@@ -474,7 +474,7 @@ func (r *Registry) CountLivePTYs(sessionID string) int {
 }
 
 // exitState reads the wait goroutine's exit fields under r.jobs.mu.
-func (r *processTable) exitState(proc *Process) (running, hasExit bool, exitCode int, reason TerminationReason, liveness JobLiveness) {
+func (r *processTable) exitState(proc *Process) (running, hasExit bool, exitCode int, reason TerminationReason, liveness api.JobLiveness) {
 	if r == nil || proc == nil {
 		return false, false, 0, "", ""
 	}

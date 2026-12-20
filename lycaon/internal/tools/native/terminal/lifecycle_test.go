@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -9,6 +10,9 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func TestLifecycleRejectionRetainsProcessKindAndCapacity(t *testing.T) {
@@ -40,5 +44,46 @@ func TestLifecycleRejectionMapsMissingPTYBackend(t *testing.T) {
 	reject := toolrejection.AsToolReject(mapTerminalLifecycleReject(err, "fixture-id"))
 	if reject == nil || reject.Code != "TERMINAL_UNSUPPORTED" || reject.Data["reason"] != "pty_unsupported" {
 		t.Fatalf("missing PTY backend: %+v", reject)
+	}
+}
+
+func TestTerminalClosePayloadReportsUnconfirmedStopAndConfirmedExit(t *testing.T) {
+	unconfirmed := terminalClosePayload(tools.ToolContext{}, "term-1", bgprocess.PTYCloseResult{
+		Running:  true,
+		Liveness: api.JobLivenessUnknown,
+	})
+	raw, err := literaljson.Marshal(unconfirmed)
+	if err != nil {
+		t.Fatalf("marshal unconfirmed close: %v", err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("unmarshal unconfirmed close: %v", err)
+	}
+	if got["running"] != true || got["liveness"] != string(api.JobLivenessUnknown) || got["closed"] != true {
+		t.Fatalf("unconfirmed terminal_close JSON = %v, want running=true liveness=unknown closed=true", got)
+	}
+	if _, hasExit := got["exit_code"]; hasExit {
+		t.Fatalf("unconfirmed terminal_close JSON unexpectedly carried exit_code: %v", got)
+	}
+
+	code := 0
+	confirmed := terminalClosePayload(tools.ToolContext{}, "term-2", bgprocess.PTYCloseResult{ExitCode: &code})
+	rawConfirmed, err := literaljson.Marshal(confirmed)
+	if err != nil {
+		t.Fatalf("marshal confirmed close: %v", err)
+	}
+	var gotConfirmed map[string]any
+	if err := json.Unmarshal(rawConfirmed, &gotConfirmed); err != nil {
+		t.Fatalf("unmarshal confirmed close: %v", err)
+	}
+	if _, hasRunning := gotConfirmed["running"]; hasRunning {
+		t.Fatalf("confirmed terminal_close JSON unexpectedly carried running: %v", gotConfirmed)
+	}
+	if _, hasLiveness := gotConfirmed["liveness"]; hasLiveness {
+		t.Fatalf("confirmed terminal_close JSON unexpectedly carried liveness: %v", gotConfirmed)
+	}
+	if gotConfirmed["exit_code"] != float64(0) || gotConfirmed["closed"] != true {
+		t.Fatalf("confirmed terminal_close JSON = %v, want exit_code=0 closed=true", gotConfirmed)
 	}
 }

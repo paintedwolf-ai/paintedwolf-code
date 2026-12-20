@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Default PTY read settle values balance idle quiescence and per-call timeout.
@@ -44,7 +45,7 @@ type PTYReadResult struct {
 	NextCursor             int64
 	AvailableThroughCursor int64
 	Running                bool
-	Liveness               JobLiveness
+	Liveness               api.JobLiveness
 	ExitCode               *int
 	Boundary               confine.Boundary
 	Report                 confine.Report
@@ -55,7 +56,7 @@ type PTYReadResult struct {
 // PTYCloseResult reports termination without observing output.
 type PTYCloseResult struct {
 	Running  bool
-	Liveness JobLiveness
+	Liveness api.JobLiveness
 	ExitCode *int
 	Boundary confine.Boundary
 	Report   confine.Report

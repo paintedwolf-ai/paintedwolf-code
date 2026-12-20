@@ -7,13 +7,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/workcount"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PTYSnapshotResult is a non-consuming terminal snapshot.
 type PTYSnapshotResult struct {
 	Screen   ScreenSnapshot
 	Running  bool
-	Liveness JobLiveness
+	Liveness api.JobLiveness
 	ExitCode *int
 	Boundary confine.Boundary
 	Report   confine.Report

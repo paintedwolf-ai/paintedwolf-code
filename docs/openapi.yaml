@@ -18044,7 +18044,6 @@ components:
           description: Present only on indexing_credentials.
     JobLiveness:
       type: string
-      description: Whether a running background process is known to be active or its liveness could not be confirmed after a stop attempt.
       enum:
         - active
         - unknown

@@ -18,14 +18,6 @@ const (
 	processKindPTY      = "pty"
 )
 
-type JobLiveness string
-
-const (
-	JobLivenessActive JobLiveness = "active"
-	// Unknown liveness retains the warning until an exit is observed.
-	JobLivenessUnknown JobLiveness = "unknown"
-)
-
 // Process is one running or completed background pipeline or pty handle.
 type Process struct {
 	Handle        string
@@ -74,14 +66,14 @@ type processRuntimeState struct {
 	programStopCode     string
 }
 
-func (p *Process) livenessLocked() JobLiveness {
+func (p *Process) livenessLocked() api.JobLiveness {
 	if p == nil || p.hasExit || !p.running {
 		return ""
 	}
 	if p.livenessUnknown {
-		return JobLivenessUnknown
+		return api.JobLivenessUnknown
 	}
-	return JobLivenessActive
+	return api.JobLivenessActive
 }
 
 func (p *Process) settledActivityLocked() *api.BackgroundProcessActivity {

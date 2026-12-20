@@ -150,7 +150,7 @@ func (r *ProcessLifecycle) Stop(sessionID, handle string, reason TerminationReas
 		ProcessID:         handle,
 		StopRequested:     true,
 		Running:           running,
-		Liveness:          api.JobLiveness(liveness),
+		Liveness:          liveness,
 		TerminationReason: api.BackgroundProcessTerminationReason(settledReason),
 	}
 	if hasExit {
@@ -433,6 +433,7 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	}
 	r.jobs.mu.Unlock()
 	if publish != nil {
+		proc.publishMu.Lock()
 		publish(ctx, proc.ProjectID, proc.SessionID, api.BackgroundProcessEvent{
 			ProcessID:         proc.Handle,
 			SessionID:         proc.SessionID,
@@ -443,6 +444,7 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 			Activity:          activity,
 			TerminationReason: api.BackgroundProcessTerminationReason(completion.TerminationReason),
 		})
+		proc.publishMu.Unlock()
 	}
 	if complete != nil {
 		complete(ctx, completion)

@@ -15,8 +15,9 @@ import (
 // ptyCloseTimeout covers termination and the final terminal read.
 const ptyCloseTimeout = execution.TerminateGrace + DefaultPTYReadTimeout + 3*time.Second
 
-// ClosePTY kills a pty handle and removes the entry. It discards residual
-// output so terminal_read remains the only incremental-output channel.
+// ClosePTY closes a terminal for input and output. On confirmed exit it removes
+// the entry; when stop cannot be confirmed it returns immediately and retains
+// the process record with unknown liveness until waitPTY settles it.
 func (r *Terminal) ClosePTY(sessionID, handle string) (PTYCloseResult, error) {
 	proc, err := r.jobs.lookup(sessionID, handle)
 	if err != nil {
@@ -93,7 +94,7 @@ func (r *Output) closePTY(ctx context.Context, proc *Process, pty execution.PTY)
 			Stream:    "status",
 			EndOffset: proc.buffer.NextCursor(),
 			Running:   proc.running,
-			Liveness:  api.JobLiveness(proc.livenessLocked()),
+			Liveness:  proc.livenessLocked(),
 		}
 		projEv, emitProj = r.jobs.updateProjectLivenessLocked(proc)
 	}
@@ -102,7 +103,17 @@ func (r *Output) closePTY(ctx context.Context, proc *Process, pty execution.PTY)
 		publishPr(ctx, projEv)
 	}
 	if emitProc {
-		publish(ctx, proc.ProjectID, proc.SessionID, procEv)
+		proc.publishMu.Lock()
+		r.jobs.mu.Lock()
+		stillLive := !proc.hasExit && !proc.terminalPublished && proc.running && !proc.discarded
+		if stillLive {
+			procEv.EndOffset = proc.buffer.NextCursor()
+		}
+		r.jobs.mu.Unlock()
+		if stillLive {
+			publish(ctx, proc.ProjectID, proc.SessionID, procEv)
+		}
+		proc.publishMu.Unlock()
 	}
 }
 
