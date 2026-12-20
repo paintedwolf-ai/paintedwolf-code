@@ -29,6 +29,14 @@ func assertWatcherClosed(t *testing.T, desc string, w *worktreeWatcher) {
 	}
 }
 
+func newManualBudgetedRegistry(t *testing.T, budget int) *watcherRegistry {
+	t.Helper()
+	reg := newBudgetedRegistry(budget)
+	reg.debounce = newManualDebouncer()
+	t.Cleanup(reg.CloseAll)
+	return reg
+}
+
 func TestAliasRemovalClosesOriginallyBoundWatcher(t *testing.T) {
 	base := t.TempDir()
 	dirA := filepath.Join(base, "a")
@@ -36,8 +44,7 @@ func TestAliasRemovalClosesOriginallyBoundWatcher(t *testing.T) {
 	testutil.FailErr(t, "mkdir a", os.MkdirAll(dirA, 0o755))
 	testutil.FailErr(t, "symlink link->a", os.Symlink(dirA, link))
 
-	reg := newBudgetedRegistry(4096)
-	t.Cleanup(reg.CloseAll)
+	reg := newManualBudgetedRegistry(t, 4096)
 
 	reg.Ensure(t.Context(), link)
 	reg.mu.Lock()
@@ -69,8 +76,7 @@ func TestAliasRetargetCloseRetiresOldWatcherAndPreservesNewTarget(t *testing.T) 
 	testutil.FailErr(t, "mkdir b", os.MkdirAll(dirB, 0o755))
 	testutil.FailErr(t, "symlink link->a", os.Symlink(dirA, link))
 
-	reg := newBudgetedRegistry(4096)
-	t.Cleanup(reg.CloseAll)
+	reg := newManualBudgetedRegistry(t, 4096)
 
 	reg.Ensure(t.Context(), link)
 	reg.Ensure(t.Context(), dirB)
@@ -115,8 +121,7 @@ func TestAliasRetargetReEnsureClosesOldWatcherAndPreventsCrossDelivery(t *testin
 	testutil.FailErr(t, "mkdir b", os.MkdirAll(dirB, 0o755))
 	testutil.FailErr(t, "symlink link->a", os.Symlink(dirA, link))
 
-	reg := newBudgetedRegistry(4096)
-	t.Cleanup(reg.CloseAll)
+	reg := newManualBudgetedRegistry(t, 4096)
 
 	reg.Ensure(t.Context(), link)
 	reg.debounce.flush(t.Context())
@@ -189,8 +194,7 @@ func TestAliasRetargetCloseBeforeReEnsureBindsNewTarget(t *testing.T) {
 	testutil.FailErr(t, "mkdir b", os.MkdirAll(dirB, 0o755))
 	testutil.FailErr(t, "symlink link->a", os.Symlink(dirA, link))
 
-	reg := newBudgetedRegistry(4096)
-	t.Cleanup(reg.CloseAll)
+	reg := newManualBudgetedRegistry(t, 4096)
 
 	reg.Ensure(t.Context(), link)
 	reg.mu.Lock()
@@ -395,8 +399,7 @@ func TestAliasRetargetPreservesIndependentPhysicalWatchOnOldTarget(t *testing.T)
 			testutil.FailErr(t, "mkdir b", os.MkdirAll(dirB, 0o755))
 			testutil.FailErr(t, "symlink link->a", os.Symlink(dirA, link))
 
-			reg := newBudgetedRegistry(4096)
-			t.Cleanup(reg.CloseAll)
+			reg := newManualBudgetedRegistry(t, 4096)
 
 			if tc.aliasFirst {
 				reg.Ensure(t.Context(), link)
