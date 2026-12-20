@@ -136,7 +136,7 @@ func TestRecordsReadOnlyNarrowingDropsWritableRoots(t *testing.T) {
 		if !ok || ref == nil {
 			t.Fatalf("mode=%s profile=%s: expected refusal, got %v", mode, profile, rErr)
 		}
-		return ref.Feedback
+		return ref.Body
 	}
 
 	checkOrder := func(body string, expected []string, more int) error {
