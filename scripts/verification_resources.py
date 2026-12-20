@@ -325,6 +325,16 @@ class Reservation:
             self.write()
         return self
 
+    def release_excess(self, remaining):
+        """Lower only this running stage's worker count. Its locks and lease stay in force."""
+        if not 0 < remaining < self.entry["workers"]:
+            return
+        with self.queue.locked():
+            if self.entry["state"] == "running" and "terminal_settlement" not in self.entry:
+                self.entry["workers"] = remaining
+                self.write()
+                return {"at": time.time(), "workers": remaining}
+
     def try_acquire(self):
         """One admission attempt; the reservation stays queued when blocked."""
         with self.queue.locked():
