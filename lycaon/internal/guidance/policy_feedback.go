@@ -3,9 +3,12 @@ package guidance
 import (
 	"context"
 	"maps"
+	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -46,5 +49,36 @@ func RenderPolicyCopy(ctx context.Context, code, effect string, copy map[string]
 		"code": code, "effect": effect, "category": "", "what": what,
 		"execution": commandRecoveryView(details),
 		"cause":     strings.TrimSpace(copy["cause"]), "why": strings.TrimSpace(copy["why"]), "fix": strings.TrimSpace(copy["fix"]), "instead": strings.TrimSpace(copy["instead"]),
+		"host_calls": extractHostValues(details),
 	})
+}
+
+// extractHostValues returns the sealed hostsyntax.Value inputs from details,
+// including host-built calls attached by OAR next_steps, so reject template
+// renders retain per-render provenance for every call they display.
+func extractHostValues(details map[string]any) []hostsyntax.Value {
+	if len(details) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(details))
+	for k := range details {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var out []hostsyntax.Value
+	for _, k := range keys {
+		switch typed := details[k].(type) {
+		case hostsyntax.Value:
+			out = append(out, typed)
+		case []hostsyntax.Shell:
+			for _, item := range typed {
+				out = append(out, item)
+			}
+		case []toolreach.Call:
+			for _, call := range typed {
+				out = append(out, call.Text())
+			}
+		}
+	}
+	return out
 }
