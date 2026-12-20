@@ -72,6 +72,19 @@ func (p proof) roots(main string) []string {
 func (s *workspaceStore) authorize(ctx context.Context, p proof) error {
 	return classify(UnknownObject, s.in.Broker.Guard(ctx, p.roots(s.leases["main"].RootID), func() error { return nil }))
 }
+
+func (s *workspaceStore) isRecordTable(ctx context.Context, alias, name string) bool {
+	if alias == "" {
+		alias = "main"
+	}
+	if !s.policy.Schemas[alias] {
+		return false
+	}
+	var sqlText string
+	// #nosec G202 -- alias is validated against s.policy.Schemas before lookup.
+	err := s.c.QueryRowContext(ctx, "SELECT sql FROM "+quote(alias)+".sqlite_schema WHERE name=? AND type='table'", name).Scan(&sqlText)
+	return err == nil && strings.Contains(sqlText, "USING "+schema.RecordModule)
+}
 func (s *workspaceStore) objects(ctx context.Context, db, name string) (proof, error) {
 	return s.objectEvidence(ctx, db, name, true)
 }
@@ -191,16 +204,24 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 		if o.DB == "howl" {
 			continue
 		}
+		if o.Name == "coverage" && s.store.isRecordTable(ctx, o.DB, o.Name) {
+			alias := o.DB
+			if alias == "" {
+				alias = "main"
+			}
+			if l, ok := s.store.leases[alias]; ok {
+				deps.add(Source{Root: l.RootID, Snapshot: s.records.ReadSnapshot(alias), Relation: o.Name})
+			}
+			for _, cov := range s.records.SessionCoverage() {
+				deps.add(Source{Root: cov.RootID, Snapshot: cov.Snapshot, Relation: string(cov.Entry.Relation)})
+			}
+			continue
+		}
 		if s.store.policy.Objects[o.Name].Kind == schema.Record {
 			// A record relation is read by its cursor; planning reads nothing.
 			for alias, l := range s.store.leases {
 				if o.DB == "" || o.DB == alias {
-					deps.add(Source{Root: l.RootID, Snapshot: s.records.Snapshot(alias), Relation: o.Name})
-					if o.Name == "coverage" {
-						for _, cov := range s.records.CoverageForAlias(alias) {
-							deps.add(Source{Root: cov.RootID, Snapshot: cov.Snapshot, Relation: string(cov.Entry.Relation)})
-						}
-					}
+					deps.add(Source{Root: l.RootID, Snapshot: s.records.ReadSnapshot(alias), Relation: o.Name})
 				}
 			}
 			continue

@@ -148,7 +148,7 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err := s.store.openMain(ctx, main); err != nil {
 		return nil, err
 	}
-	s.records.SetOrigin("main", main.RootID, fmt.Sprintf("records:%s:g%d", main.RootID, s.store.generations["main"]))
+	s.records.SetOrigin("main", main.RootID, "")
 	ok = true
 	return s, nil
 }
