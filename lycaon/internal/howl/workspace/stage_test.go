@@ -970,8 +970,8 @@ func TestStagedLateOpenPreservesBaselineAndCommitOrder(t *testing.T) {
 		mustRun(t, a, "INSERT INTO late_tbl VALUES(1,'from_a')")
 		// B opens after A's committed schema change and closes before A.
 		b := fx.connect(t.Context(), st)
-		if got := mustQuery(t, b, "SELECT val FROM late_tbl WHERE id=1"); got != "from_a" {
-			t.Fatalf("late open read = %q, want from_a", got)
+		if rows := mustRun(t, b, "SELECT val FROM late_tbl WHERE id=1"); len(rows) != 1 || len(rows[0]) != 1 || rows[0][0] != "from_a" {
+			t.Fatalf("late open read = %v, want [[from_a]]", rows)
 		}
 		closeReader(t, b)
 		closeReader(t, a)
