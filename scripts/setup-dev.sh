@@ -113,13 +113,35 @@ echo "==> Installing Den dependencies"
 )
 
 # The distribution suites in test:runner and scripts:coverage:changes run these tools.
-if ! missing="$(python3 "${ROOT}/scripts/ci_policy/host_setup.py" repository-tools)"; then
+ensure_repository_tools() {
+  local missing status=0
+  missing="$(python3 "${ROOT}/scripts/ci_policy/host_setup.py" repository-tools)" || status=$?
+  if [[ "$status" -eq 0 ]]; then
+    return 0
+  fi
+  if [[ "$status" -ne 10 ]]; then
+    echo "error: repository tool probe failed (exit ${status}) — fix the Python environment before retrying ./task setup-dev" >&2
+    return 1
+  fi
   echo "==> Installing repository tools (${missing#missing repository tools: })"
   bash "${ROOT}/scripts/ci_policy/provision.sh" repository-tools || {
     echo "error: repository tool installation failed — rerun ./task setup-dev -- --ci-inputs repository-tools" >&2
-    exit 1
+    return 1
   }
-fi
+  status=0
+  missing="$(python3 "${ROOT}/scripts/ci_policy/host_setup.py" repository-tools)" || status=$?
+  if [[ "$status" -eq 0 ]]; then
+    return 0
+  fi
+  if [[ "$status" -eq 10 ]]; then
+    echo "error: repository tools are still unavailable after installation (${missing#missing repository tools: }) — check PATH and rerun ./task setup-dev -- --ci-inputs repository-tools" >&2
+    return 1
+  fi
+  echo "error: repository tool post-install probe failed (exit ${status})" >&2
+  return 1
+}
+
+ensure_repository_tools
 
 if [[ "$(uname -s)" == "Linux" ]]; then
   echo "==> Preparing native generation dependencies"
