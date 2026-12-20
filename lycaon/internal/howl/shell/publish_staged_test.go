@@ -175,7 +175,7 @@ func assertReopenedMatchesStaged(t *testing.T, stagedPath, committedPath string)
 	}
 
 	// Check every user table's rows and sqlite_sequence.
-	rows, err := sdb.QueryContext(t.Context(), "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'howl_%' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+	rows, err := sdb.QueryContext(t.Context(), "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'howl_%' AND name NOT LIKE 'sqlite_%' AND sql NOT LIKE 'CREATE VIRTUAL TABLE%' ORDER BY name")
 	testutil.FailErr(t, "list tables", err)
 	var tables []string
 	for rows.Next() {
@@ -391,6 +391,7 @@ func TestUnsupportedShapeCatalogRefusesAtPreflight(t *testing.T) {
 		name       string
 		seed       string
 		stmts      []string
+		stagedSQL  string
 		wantObject string
 	}{
 		shell.ShapeNullableKey: {
@@ -427,11 +428,12 @@ func TestUnsupportedShapeCatalogRefusesAtPreflight(t *testing.T) {
 		shell.ShapeCrossTableTrigger: {
 			{
 				name: "trigger_on_changed_table_writes_other_table",
-				seed: "CREATE TABLE src_t(id INTEGER PRIMARY KEY, v TEXT); CREATE TABLE audit_t(msg TEXT); CREATE TRIGGER tr_audit AFTER INSERT ON src_t BEGIN INSERT INTO audit_t VALUES(NEW.v); END",
+				seed: "CREATE TABLE src_t(id INTEGER PRIMARY KEY, v TEXT); CREATE TABLE audit_t(msg TEXT)",
 				stmts: []string{
 					"INSERT INTO src_t VALUES(1, 'hello')",
 					"COMMIT",
 				},
+				stagedSQL:  "CREATE TRIGGER tr_audit AFTER INSERT ON src_t BEGIN INSERT INTO audit_t VALUES(NEW.v); END",
 				wantObject: "src_t",
 			},
 		},
@@ -447,6 +449,13 @@ func TestUnsupportedShapeCatalogRefusesAtPreflight(t *testing.T) {
 				h := newPublishHarness(t, tc.seed)
 				beforeGen := h.generation(t)
 				st := h.stageAndRun(t, tc.stmts...)
+				if tc.stagedSQL != "" {
+					sdb, err := sql.Open("sqlite", st.Path())
+					testutil.FailErr(t, "open staged for trigger", err)
+					_, err = sdb.ExecContext(t.Context(), tc.stagedSQL)
+					_ = sdb.Close()
+					testutil.FailErr(t, "install staged trigger", err)
+				}
 
 				_, _, err := shell.PublishStaged(t.Context(), shell.PublishStagedRequest{
 					Invocation: shell.Invocation{
