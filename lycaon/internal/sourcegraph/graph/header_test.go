@@ -52,7 +52,7 @@ func TestHeaderPackageChargeFailureReturnsUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("files: %v", err)
 	}
-	hv := headerFixture{view: base, header: map[string][]byte{"Big.java": []byte(text[:MaxHeaderBytes])}}
+	hv := &headerFixture{view: base, header: map[string][]byte{"Big.java": []byte(text[:MaxHeaderBytes])}}
 	cache := NewCacheWithBudget(nil)
 	defer cache.Close()
 	src := NewSourceWithBudget(cache, hv, &countedParser{}, denyBudget{})
@@ -72,7 +72,7 @@ func TestHeaderPackageCanceledContextPropagates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("files: %v", err)
 	}
-	hv := headerFixture{view: base, header: map[string][]byte{"Big.java": []byte(text[:MaxHeaderBytes])}}
+	hv := &headerFixture{view: base, header: map[string][]byte{"Big.java": []byte(text[:MaxHeaderBytes])}}
 	cache := NewCacheWithBudget(nil)
 	defer cache.Close()
 	src := NewSourceWithBudget(cache, hv, &countedParser{}, nil)
