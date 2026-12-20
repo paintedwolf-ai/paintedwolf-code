@@ -214,7 +214,7 @@ var originRouteFixtures = []routeFixture{
 		},
 		unrelatedCaller: "v.go",
 		duplicate: workspace{
-			"example/b/extra.go": "package b\nfunc Other() int { return 2 }\n",
+			"example/b/extra.go": "package b\nfunc F() int { return 2 }\n",
 		},
 	},
 	{
@@ -452,7 +452,7 @@ var originRouteFixtures = []routeFixture{
 			"m.clj": "(ns m (:require [b :as bb]))\n(defn g [] (bb/f))\n",
 		},
 		competing: workspace{
-			"b2.clj": "(ns b)\n(defn f [x] x)\n",
+			"b2.clj": "(ns b)\n(defn f [] 2)\n",
 		},
 		unrelated: workspace{
 			"u.clj": "(ns u)\n(defn u [] 2)\n",
@@ -717,6 +717,9 @@ func leftOutDiagnostics(t *testing.T, snap relation.Snapshot) []leftOutDetail {
 	var out []leftOutDetail
 	for _, row := range snap.Tables["diagnostics"] {
 		if reqString(t, row, cols, "reason") != "origin_left_out" {
+			continue
+		}
+		if optString(t, row, cols, "path") != "" {
 			continue
 		}
 		raw := reqString(t, row, cols, "detail")
