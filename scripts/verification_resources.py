@@ -9,8 +9,10 @@ import uuid
 from ci_policy.resources import race_worker_cap
 from verification_health import owner_identity
 from verification_lifecycle.go_flags import go_flags
+from verification_lifecycle.grants import allocated, minimum, useful_width
 from verification_lifecycle.terminal import UNSETTLED, retained
-from verification_history import estimate, read_history
+from verification_history import estimate, package_durations, read_history
+from verification_plan import stage_key
 
 if os.name != "nt":
     import fcntl
@@ -121,6 +123,24 @@ def demand(spec, requested):
     return min(requested, workers, limit)
 
 
+def bounded_profile(spec, environment, flags):
+    if "floor" in spec and (dedicated_host() or go_flags(environment, flags).fixed_width):
+        return {k: v for k, v in spec.items() if k != "floor"}
+    return spec
+
+
+def stage_profile(queue, stage, catalog, requested, environment, packages=None):
+    flags = [*stage.get("options", []), *stage.get("flags", [])]
+    spec = bounded_profile(profile(stage, catalog), environment, flags)
+    if "floor" not in spec or stage["kind"] != "go" or not packages:
+        return spec
+    workers = demand(spec, requested)
+    env = bounded_environment(go_stage_environment(environment, workers, packages, False), workers)
+    history = package_durations(queue, stage_key(stage))
+    width = useful_width(workers, packages, env, history)
+    return {**spec, "workers": min(workers, max(spec["floor"], width))}
+
+
 def combine(specs):
     """One reservation covering several declarations: every lock, shared only where all holders share it."""
     locks = sorted({lock for spec in specs for lock in spec["locks"]})
@@ -223,14 +243,14 @@ def shadow_start(waiter, running, now):
                 return None
             start = max(start, end)
     free = capacity() - sum(entry["workers"] for entry in running)
-    if free >= waiter["workers"]:
+    if free >= minimum(waiter):
         return start
     for entry in sorted(running, key=lambda item: expected_end(item, now) or float("inf")):
         end = expected_end(entry, now)
         if end is None:
             return None
         free += entry["workers"]
-        if free >= waiter["workers"]:
+        if free >= minimum(waiter):
             return max(start, end)
     return None
 
@@ -248,6 +268,7 @@ def blocked_reason(candidate, records, now=None):
     """Admission is FIFO per conflict. Later work passes an earlier waiter it would delay only when its
     estimated completion falls before that waiter could start anyway."""
     now = time.time() if now is None else now
+    candidate = allocated(candidate, records, capacity())
     running = [entry for entry in records if entry["state"] == "running"]
     used = sum(entry["workers"] for entry in running)
     for entry in running:
@@ -270,7 +291,7 @@ def blocked_reason(candidate, records, now=None):
 
 
 class Reservation:
-    def __init__(self, queue, lock_file, batch, name, spec, requested, order=None, history_name=None):
+    def __init__(self, queue, lock_file, batch, name, spec, requested, order=None, history_name=None, *, flexible=False):
         """`order` is the arrival of the request this work serves; it defaults to now."""
         self.queue = queue
         self.lock_file = lock_file
@@ -281,6 +302,8 @@ class Reservation:
                       "shared_locks": spec.get("shared_locks", []),
                       "estimate": estimate(read_history(queue), history_name or name),
                       "state": "queued", "pid": os.getpid(), "owner_identity": owner_identity(os.getpid())}
+        if flexible and "floor" in spec:
+            self.entry["floor"] = spec["floor"]
         self.path = queue.root / (self.entry["ticket"] + ".resource")
         self.file = None
 
@@ -306,10 +329,12 @@ class Reservation:
     def try_acquire(self):
         """One admission attempt; the reservation stays queued when blocked."""
         with self.queue.locked():
-            reason = blocked_reason(self.entry, entries(self.queue, self.lock_file))
+            records = entries(self.queue, self.lock_file)
+            candidate = allocated(self.entry, records, capacity())
+            reason = blocked_reason(candidate, records)
             self.entry["blocked_on"] = reason
             if reason is None:
-                self.entry.update(state="running", started_at=time.time())
+                self.entry.update(candidate, state="running", started_at=time.time(), blocked_on=None)
             self.write()
             return reason is None
 

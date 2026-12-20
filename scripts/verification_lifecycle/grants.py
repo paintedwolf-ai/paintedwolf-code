@@ -22,3 +22,24 @@ def limited_git(environment):
         index += 1
     env["GIT_CONFIG_COUNT"] = str(index)
     return env
+
+
+def allocated(candidate, records, capacity):
+    """A forecast for a higher parallelism cannot justify backfill at a smaller grant."""
+    workers = grant(candidate, records, capacity)
+    if workers == candidate["workers"]:
+        return candidate
+    return {**candidate, "workers": workers, "estimate": None}
+
+
+def useful_width(workers, packages, bounds, durations):
+    """Release rounding slack only when no measured package could use a wider share."""
+    slots = min(len(packages), int(bounds["GO_TEST_P"]))
+    width = int(bounds["GOMAXPROCS"])
+    assigned = slots * width
+    if assigned >= workers:
+        return workers
+    measured = [durations[name] for name in packages if name in durations]
+    if len(measured) >= 2 and max(measured) * len(measured) > sum(measured):
+        return workers
+    return assigned
