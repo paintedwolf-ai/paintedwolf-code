@@ -247,18 +247,18 @@ func TestRecordsEntrySideBySideCommandPythonAndRecovery(t *testing.T) {
 	ctx := toolreach.WithRequest(t.Context(), toolreach.Freeze(offered, plan).WithProgramTable(programs))
 
 	tc := tools.ToolContext{
-		Identity: tools.IdentityContext{SessionID: f.Session, Agent: "fixture"},
-		Host:     tools.HostContext{Databases: frame, SessionScratchDir: t.TempDir()},
-		Source: tools.SourceContext{Roots: []projectroot.RootRef{
+		Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
+		Host:     tools.InvocationHost{Databases: frame, SessionScratchDir: t.TempDir()},
+		Source: tools.InvocationSource{Roots: []projectroot.RootRef{
 			{ID: "r1", Label: "root", Path: f.Dir, IsPrimary: true},
 			{ID: "r2", Label: "peer", Path: filepath.Join(f.Dir, "peer")},
 		}},
 	}
 	allRoots := []pythondocuments.HostRootConfig{
-		{ID: "r1", Label: "root", Path: f.Dir},
-		{ID: "r2", Label: "peer", Path: filepath.Join(f.Dir, "peer")},
+		{ID: "r1", Dir: f.Dir},
+		{ID: "r2", Dir: filepath.Join(f.Dir, "peer")},
 	}
-	provider := pythonDatabases(ctx, f.Boundary, tc, allRoots, "python")
+	provider := pythonDatabases(ctx, f.Boundary, tc, allRoots, "python", false)
 	if provider == nil {
 		t.Fatal("pythonDatabases returned nil for two-root + records frame")
 	}
@@ -266,6 +266,9 @@ func TestRecordsEntrySideBySideCommandPythonAndRecovery(t *testing.T) {
 	testutil.FailErr(t, "open python databases (all roots)", err)
 	if !slices.Equal(dbs.Order, []string{"root.db", "peer.db", workspace.RecordsName}) {
 		t.Fatalf("all-roots order = %v, want [root.db peer.db records.db]", dbs.Order)
+	}
+	if dbs.Writable[workspace.RecordsName] {
+		t.Fatal("records.db must never be marked writable in python bindings")
 	}
 	// Attempting to open records.db with readonly=false must still yield a read-only memory lease.
 	recLease, err := dbs.Broker.Open(ctx, dbs.Roots[workspace.RecordsName], false)
@@ -276,7 +279,7 @@ func TestRecordsEntrySideBySideCommandPythonAndRecovery(t *testing.T) {
 	testutil.FailErr(t, "close records lease", recLease.Close())
 
 	// Narrowing: omitting peer removes peer.db while keeping root.db and records.db.
-	narrowed := pythonDatabases(ctx, f.Boundary, tc, allRoots[:1], "python")
+	narrowed := pythonDatabases(ctx, f.Boundary, tc, allRoots[:1], "python", false)
 	if narrowed == nil {
 		t.Fatal("pythonDatabases returned nil for narrowed frame")
 	}
@@ -291,7 +294,7 @@ func TestRecordsEntrySideBySideCommandPythonAndRecovery(t *testing.T) {
 	noRootTC := tc
 	noRootTC.Host.Databases = noRootFrame
 	noRootTC.Source.Roots = tc.Source.Roots[:1]
-	noRootProvider := pythonDatabases(ctx, f.Boundary, noRootTC, nil, "python")
+	noRootProvider := pythonDatabases(ctx, f.Boundary, noRootTC, nil, "python", false)
 	if noRootProvider == nil {
 		t.Fatal("pythonDatabases returned nil for no-root frame")
 	}
