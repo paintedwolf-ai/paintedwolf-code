@@ -386,7 +386,7 @@ tasks:
       - python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- test:contract -- {{.CLI_ARGS}}
 
   test:nativegen:macos:
-    desc: Native generation lifecycle and Apple crash diagnostic tests
+    desc: Native generation lifecycle, Apple crash diagnostics and macOS declaration metadata tests
     cmds:
       - python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- test:nativegen:macos -- {{.CLI_ARGS}}
 

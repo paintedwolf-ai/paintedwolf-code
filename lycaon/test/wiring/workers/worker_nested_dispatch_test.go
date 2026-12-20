@@ -33,7 +33,7 @@ func nestedResult(t *testing.T, f *workerFlow, agentType string, args map[string
 
 func nestedJobs(t *testing.T, f *workerFlow, parentSessionID string) []api.WorkerTask {
 	t.Helper()
-	jobs, err := f.h.Workers.Queue.ListBySession(f.ctx, f.sess.ProjectID, parentSessionID)
+	jobs, err := f.h.Workers.Tasks.ListBySession(f.ctx, f.sess.ProjectID, parentSessionID)
 	testutil.FailErr(t, "list nested jobs", err)
 	return jobs
 }

@@ -1,6 +1,7 @@
 package toolrejection
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -25,11 +26,12 @@ const (
 
 // ToolReject carries a structured tool-failure observation.
 type ToolReject struct {
-	SecretRequestPosition string                               `json:"-"`
-	ProtectedRedirect     *ProtectedRedirect                   `json:"-"`
-	CapabilityContract    *toolcontract.ToolCapabilitySnapshot `json:"-"`
-	ArgumentValidation    bool                                 `json:"-"`
-	BeforeEffect          bool                                 `json:"-"`
+	DatabaseDiscovery     func(context.Context, string, string) (operand, relation string) `json:"-"`
+	SecretRequestPosition string                                                           `json:"-"`
+	ProtectedRedirect     *ProtectedRedirect                                               `json:"-"`
+	CapabilityContract    *toolcontract.ToolCapabilitySnapshot                             `json:"-"`
+	ArgumentValidation    bool                                                             `json:"-"`
+	BeforeEffect          bool                                                             `json:"-"`
 	// Guest-visible HTTP facts are set by the native refusal constructors.
 	httpRefusal HTTPRefusalFacts
 	// NoFallback marks a policy refusal that stays terminal instead of falling
@@ -191,6 +193,11 @@ const GitNoRepositoryOnWriteLegCode = "GIT_NO_REPOSITORY_ON_WRITE_LEG"
 // GrepStoppedFilesCode is stated on a command whose multi-file grep stopped
 // one or more inputs on a record budget and searched every other input.
 const GrepStoppedFilesCode = "GREP_STOPPED_FILES"
+
+// DatabaseLimitedFilesCode is stated on a command whose completed database
+// statements left files out at the resource limit, only by reads a path
+// prefix narrows. The statements' results stand.
+const DatabaseLimitedFilesCode = "COMMAND_DATABASE_LIMITED_FILES"
 
 // HTTPRequestWebPageCode is stated on an http_request that delivered a remote
 // HTML document while fetch_url was on the turn's plan. The exchange stands.

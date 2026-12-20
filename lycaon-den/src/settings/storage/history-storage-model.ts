@@ -53,7 +53,7 @@ const STORAGE_LANES: Readonly<Record<string, string>> = {
   web_index: "Web search index", source_observations: "Source observations", source_catalog: "Source catalog",
   fetch_cache: "Downloaded page cache", osv_cache: "Vulnerability cache", modelfeed: "Model catalog cache",
   pricing_cache: "Pricing cache", browser_cache: "Browser cache", extension_cache: "Extension cache", scan_scratch: "Temporary scan files",
-  "session-checkpoints": "Chat checkpoint storage", session_scratch: "Session scratch files",
+  "session-checkpoints": "Chat checkpoint storage", session_scratch: "Session scratch, command output and SQL investigations",
 };
 
 export function historyLaneLabel(id: string): string {

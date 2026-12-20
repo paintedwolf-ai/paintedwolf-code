@@ -15,6 +15,24 @@ func TestEveryMultiModeCatalogCommandHasExplicitModeAndUnrecognizedFailsClosed(t
 		if len(spec.Effects) < 2 {
 			continue
 		}
+		if spec.Name == "sqlite3" {
+			for _, sample := range []struct {
+				words []string
+				mode  string
+			}{
+				{[]string{"sqlite3", "root.db"}, "session"},
+				{[]string{"sqlite3", "-readonly", "root.db"}, "query"},
+			} {
+				got, ok := Resolve(t.Context(), sample.words)
+				if !ok || got.Mode != sample.mode || got.ReadOnlyMode != "query" {
+					t.Fatalf("%v = %+v, %v", sample.words, got, ok)
+				}
+			}
+			if _, ok := Resolve(t.Context(), []string{"sqlite3"}); ok {
+				t.Fatal("missing database selected a mode")
+			}
+			continue
+		}
 		if spec.Name == "sed" {
 			got, ok := Resolve(t.Context(), []string{"sed", "p", "file.txt"})
 			if !ok || got.Mode != "stream-script" {

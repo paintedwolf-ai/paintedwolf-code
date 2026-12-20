@@ -73,7 +73,7 @@ func (c *policyRegistryCache) lookup(key string) ([]Entry, bool) {
 	if !ok {
 		return nil, false
 	}
-	return slices.Clone(entries), true
+	return cloneEntries(entries), true
 }
 
 func (c *policyRegistryCache) store(key string, entries []Entry) {
@@ -86,8 +86,32 @@ func (c *policyRegistryCache) store(key string, entries []Entry) {
 		delete(c.entries, c.order[0])
 		c.order = c.order[1:]
 	}
-	c.entries[key] = slices.Clone(entries)
+	c.entries[key] = cloneEntries(entries)
 	c.order = append(c.order, key)
+}
+
+func cloneEntries(entries []Entry) []Entry {
+	out := make([]Entry, len(entries))
+	for i, e := range entries {
+		e.Body = slices.Clone(e.Body)
+		e.NextSteps = slices.Clone(e.NextSteps)
+		out[i] = e
+	}
+	return out
+}
+
+// allowHostFamilies reports whether a winning policy unit has explicit bundled
+// stock authority to declare host code families. Shared by EffectivePolicyKey
+// and parseEffectiveEntries so cache identity tracks the exact trust inputs.
+func allowHostFamilies(catalog *extpacks.EffectiveCatalog, packID string, at extpacks.Source) bool {
+	return catalog != nil && catalog.StockAuthority(packID) && !at.Empty() && at.IsBundled()
+}
+
+func boolBytes(v bool) []byte {
+	if v {
+		return []byte("1")
+	}
+	return []byte("0")
 }
 
 // EffectivePolicyKey digests everything the registry reads: each policy
@@ -99,7 +123,8 @@ func EffectivePolicyKey(catalog *extpacks.EffectiveCatalog) string {
 	}
 	ids := make([]string, 0, len(catalog.Units))
 	for id := range catalog.Units {
-		if extpacks.KindRootForUnitID(id) == "policy" {
+		kind := extpacks.KindRootForUnitID(id)
+		if kind == "policy" || kind == extpacks.NextStepsKindRoot {
 			ids = append(ids, id)
 		}
 	}
@@ -115,11 +140,19 @@ func EffectivePolicyKey(catalog *extpacks.EffectiveCatalog) string {
 		for _, contribution := range unit.Contributions {
 			field("pack", []byte(contribution.PackID))
 			field("path", []byte(contribution.Path.String()))
+			field("bundled", boolBytes(!contribution.Path.Empty() && contribution.Path.IsBundled()))
 			field("content", contribution.Content)
 		}
 		if content, packID, ok := catalog.UnitContent(id); ok {
+			at, _ := catalog.UnitPath(id)
 			field("winner", []byte(packID))
+			field("winner_path", []byte(at.String()))
+			field("winner_bundled", boolBytes(!at.Empty() && at.IsBundled()))
+			field("stock_authority", boolBytes(catalog.StockAuthority(packID)))
+			field("allow_families", boolBytes(allowHostFamilies(catalog, packID, at)))
 			field("body", content)
+		} else {
+			field("unloaded", nil)
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
@@ -140,7 +173,9 @@ func parseEffectiveEntries(catalog *extpacks.EffectiveCatalog) ([]Entry, error) 
 			continue
 		}
 		at, _ := catalog.UnitPath(id)
-		code, flat, err := parsePolicyFile(at, content)
+		// A cold result goes directly to the caller. YAML normalization can
+		// return its input, so the parser must own its bytes.
+		code, flat, err := parsePolicyFile(at, slices.Clone(content))
 		if err != nil {
 			return nil, err
 		}
@@ -151,7 +186,7 @@ func parseEffectiveEntries(catalog *extpacks.EffectiveCatalog) ([]Entry, error) 
 		seen[code] = true
 		entry := Entry{Code: code, Path: at, Body: flat}
 		if steps, _, ok := catalog.UnitContent(extpacks.NextStepsUnitID(code)); ok {
-			entry.NextSteps = steps
+			entry.NextSteps = slices.Clone(steps)
 		}
 		out = append(out, entry)
 	}

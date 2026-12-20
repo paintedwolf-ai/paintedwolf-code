@@ -35,7 +35,7 @@ type ConditionDependencies struct {
 	GatesCfg                scancfg.GatesConfig
 	SecurityScannersEnabled func() bool
 	Checkpoints             hitl.CheckpointManager
-	WorkerQueue             *worker.SQLQueue
+	WorkerTasks             *worker.TaskReads
 	Agents                  *orchestration.MemoryAgentRegistry
 	Postures                *profiles.PostureRegistry
 	EffectiveCatalog        *extpacks.EffectiveCatalog
@@ -69,7 +69,7 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 		SecurityScannersEnabled: deps.SecurityScannersEnabled,
 		ApprovalDenied:          deps.Checkpoints.SessionApprovalDenied,
 		WorkerCycleIdle: func(projectID, sessionID, completingJobID string) (bool, error) {
-			return workeroutcomes.ParentSessionWorkerCycleIdle(ctx, deps.WorkerQueue, projectID, sessionID, completingJobID)
+			return workeroutcomes.ParentSessionWorkerCycleIdle(ctx, deps.WorkerTasks, projectID, sessionID, completingJobID)
 		},
 		ChildRunStatus: func(parentRunID string) (string, bool) {
 			child, cErr := r.Store.Runs.LatestChildByParentRunID(ctx, parentRunID)

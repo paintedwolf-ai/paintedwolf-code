@@ -91,8 +91,8 @@ func TestSnapshotBuilderPackContentHashNonEmpty(t *testing.T) {
 		testutil.FailErr(t, "write file", err)
 	}
 	builder := &SnapshotBuilder{
-		Repo:    repotest.NewProvider(t),
-		Workers: workertest.NewQueue(t, 4, testdbseed.DefaultProjectID),
+		Repo:  repotest.NewProvider(t),
+		Tasks: workertest.NewTasks(t, 4, testdbseed.DefaultProjectID),
 	}
 	snap, err := builder.Build(context.Background(), testdbseed.DefaultProjectID, dir, "sess-1", api.BoardDetailLevelCompact, nil)
 	testutil.FailErr(t, "builder.Build failed", err)

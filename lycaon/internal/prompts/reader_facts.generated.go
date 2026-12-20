@@ -45,6 +45,7 @@ var declaredReaderFactScalarNames = []string{
 	"multi_root",
 	"native_edit_limit_mib",
 	"on_worker_branch",
+	"private_tmp_programs",
 	"profile_can_park_command",
 	"profile_command_external_exec",
 	"profile_command_mutation",
@@ -141,6 +142,7 @@ var declaredReaderFactScalars = map[string]ReaderFactScalarSpec{
 	"multi_root":                         {Name: "multi_root", Type: "bool", States: "More than one workspace root is attached to the session."},
 	"native_edit_limit_mib":              {Name: "native_edit_limit_mib", Type: "int", States: "Maximum file size in MiB accepted by native file edit tools."},
 	"on_worker_branch":                   {Name: "on_worker_branch", Type: "bool", States: "The workspace is on an isolated worker branch."},
+	"private_tmp_programs":               {Name: "private_tmp_programs", Type: "[]string", States: "Reachable command programs that run in Portable Python, which gives each run a private temporary folder instead of the session program temporary folder."},
 	"profile_can_park_command":           {Name: "profile_can_park_command", Type: "bool", States: "The offered command schema accepts until_complete."},
 	"profile_command_external_exec":      {Name: "profile_command_external_exec", Type: "bool", States: "The executor admits command programs that run external executables."},
 	"profile_command_mutation":           {Name: "profile_command_mutation", Type: "bool", States: "The executor admits command programs that change the workspace."},
@@ -261,6 +263,7 @@ type ReaderFacts struct {
 	MultiRoot                      bool
 	NativeEditLimitMiB             int
 	OnWorkerBranch                 bool
+	PrivateTmpPrograms             []string
 	ProfileCanParkCommand          bool
 	ProfileCommandExternalExec     bool
 	ProfileCommandMutation         bool
@@ -327,7 +330,7 @@ type ReaderFacts struct {
 
 // Map flattens the typed reader facts and family maps into a template variable map.
 func (f ReaderFacts) Map() map[string]any {
-	out := make(map[string]any, 99+len(f.ProfileHas)+len(f.AgentHasSkill))
+	out := make(map[string]any, 100+len(f.ProfileHas)+len(f.AgentHasSkill))
 	out["agent_tools"] = f.AgentTools
 	out["can_any_git_read"] = f.CanAnyGitRead
 	out["can_ask_user_secret"] = f.CanAskUserSecret
@@ -373,6 +376,11 @@ func (f ReaderFacts) Map() map[string]any {
 	out["multi_root"] = f.MultiRoot
 	out["native_edit_limit_mib"] = f.NativeEditLimitMiB
 	out["on_worker_branch"] = f.OnWorkerBranch
+	if f.PrivateTmpPrograms != nil {
+		out["private_tmp_programs"] = append([]string(nil), f.PrivateTmpPrograms...)
+	} else {
+		out["private_tmp_programs"] = []string(nil)
+	}
 	out["profile_can_park_command"] = f.ProfileCanParkCommand
 	out["profile_command_external_exec"] = f.ProfileCommandExternalExec
 	out["profile_command_mutation"] = f.ProfileCommandMutation

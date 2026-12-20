@@ -27,8 +27,8 @@ func TestBeforeWorkerWriteRejectsReadScopedMutation(t *testing.T) {
 	sessions := storetest.New(t)
 	testdbseed.InsertSessionWithRoot(t, sessions.DB(), "parent", testdbseed.DefaultProjectID, t.TempDir())
 	mgr := session.NewHost(sessions, session.Models{Client: nil, Provider: nil, Limits: settings.SessionLimits{}, Cost: nil}, nil)
-	q := workertest.OnDatabase(t, sessions.DB(), 8)
-	mgr.SetWorkerQueue(q, q.Branches)
+	q, qReads := workertest.OnDatabase(t, sessions.DB(), 8)
+	mgr.SetWorkerQueue(qReads, q, nil, q.Branches)
 	dir := t.TempDir()
 	readScope := api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"internal/**"}}
 	_, err := q.Enqueue(context.Background(), api.WorkerTask{
@@ -60,8 +60,8 @@ func TestBeforeWorkerWriteAllowsPathOutsideSuggestion(t *testing.T) {
 	sessions := storetest.New(t)
 	testdbseed.InsertSessionWithRoot(t, sessions.DB(), "parent", testdbseed.DefaultProjectID, t.TempDir())
 	mgr := session.NewHost(sessions, session.Models{Client: nil, Provider: nil, Limits: settings.SessionLimits{}, Cost: nil}, nil)
-	q := workertest.OnDatabase(t, sessions.DB(), 8)
-	mgr.SetWorkerQueue(q, q.Branches)
+	q, qReads := workertest.OnDatabase(t, sessions.DB(), 8)
+	mgr.SetWorkerQueue(qReads, q, nil, q.Branches)
 	writeScope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"src/allowed/**"}}
 	_, err := q.Enqueue(context.Background(), api.WorkerTask{
 		ID: "job-write", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
@@ -100,8 +100,8 @@ func TestWorkerReadToolsIgnoreSuggestedPaths(t *testing.T) {
 	sessions := storetest.New(t)
 	testdbseed.InsertSessionWithRoot(t, sessions.DB(), "parent", testdbseed.DefaultProjectID, t.TempDir())
 	mgr := session.NewHost(sessions, session.Models{Client: nil, Provider: nil, Limits: settings.SessionLimits{}, Cost: nil}, nil)
-	queue := workertest.OnDatabase(t, sessions.DB(), 8)
-	mgr.SetWorkerQueue(queue, queue.Branches)
+	queue, queueReads := workertest.OnDatabase(t, sessions.DB(), 8)
+	mgr.SetWorkerQueue(queueReads, queue, nil, queue.Branches)
 	scope := api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"docs/README.md"}}
 	parent, err := sessions.Sessions.Get(ctx, "parent")
 	testutil.FailErr(t, "read parent", err)
@@ -146,8 +146,8 @@ func readScopedWorkerManager(t *testing.T, jobID string, mode api.TaskScopeMode)
 	sessions := storetest.New(t)
 	testdbseed.InsertSessionWithRoot(t, sessions.DB(), "parent", testdbseed.DefaultProjectID, t.TempDir())
 	mgr := session.NewHost(sessions, session.Models{Client: nil, Provider: nil, Limits: settings.SessionLimits{}, Cost: nil}, nil)
-	q := workertest.OnDatabase(t, sessions.DB(), 8)
-	mgr.SetWorkerQueue(q, q.Branches)
+	q, qReads := workertest.OnDatabase(t, sessions.DB(), 8)
+	mgr.SetWorkerQueue(qReads, q, nil, q.Branches)
 	scope := api.TaskScope{Mode: mode, Paths: []string{"."}}
 	ctx := context.Background()
 	_, err := q.Enqueue(ctx, api.WorkerTask{
