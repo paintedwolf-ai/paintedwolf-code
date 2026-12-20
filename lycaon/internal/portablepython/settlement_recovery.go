@@ -48,12 +48,14 @@ func publishOverlayMutationsStepwise(
 	report := &pythonruntime.SettlementReport{CleanCompletion: true}
 	for _, m := range mutations {
 		key := mutationKey(m)
-		if _, already := dec.AppliedMutations[key]; already {
-			if m.Delete {
-				report.Deleted = append(report.Deleted, m.Target)
-			} else {
-				report.Published = append(report.Published, m.Target)
-			}
+		if prevRev, already := dec.AppliedMutations[key]; already {
+			report.Published = append(report.Published, pythonruntime.PublishedChange{
+				Target:            m.Target,
+				Operation:         m.Operation,
+				PreviousTarget:    m.Source,
+				BaseRevision:      m.BaseRevision.Identity(),
+				CommittedRevision: prevRev.Identity(),
+			})
 			continue
 		}
 		if stepHook != nil {
@@ -67,7 +69,6 @@ func publishOverlayMutationsStepwise(
 		singleReport, pubErr := pythondocuments.PublishMutations(context.WithoutCancel(ctx), store, []pythondocuments.StagedFileMutation{m})
 		if singleReport != nil {
 			report.Published = append(report.Published, singleReport.Published...)
-			report.Deleted = append(report.Deleted, singleReport.Deleted...)
 			report.Conflicts = append(report.Conflicts, singleReport.Conflicts...)
 		}
 		if pubErr != nil {

@@ -466,8 +466,9 @@ type AdmissionOptions struct {
 // SettlementOptions configures durable settlement receipts and step hooks for
 // one ToolRequest.
 type SettlementOptions struct {
-	Store    *SettlementReceiptStore
-	StepHook func(context.Context, string) error
+	ProjectID string
+	Store     *SettlementReceiptStore
+	StepHook  func(context.Context, string) error
 }
 
 // ToolRequest configures one invocation of Service.ExecuteTool.

@@ -133,14 +133,6 @@ func (d SettlementDecision) ToDatabaseSettlement() *DatabaseSettlement {
 	}
 }
 
-// SettlementOptions configures durable settlement receipts and test step hooks
-// for one ToolRequest.
-type SettlementOptions struct {
-	ProjectID string
-	Store     *SettlementReceiptStore
-	StepHook  func(ctx context.Context, step string) error
-}
-
 type inflightSlot struct {
 	ch   chan struct{}
 	refs int
