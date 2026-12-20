@@ -209,8 +209,9 @@ rules:
 	if r := readMsg.ToolResult; r.Tool != "command" || r.Outcome != wire.ToolResultOutcomeCompleted || len(r.Codes) != 0 {
 		t.Fatalf("read-only native command unexpectedly failed = %+v", r)
 	}
-	if !strings.Contains(readMsg.Content, readSentinel) {
-		t.Fatalf("read-only native command content = %q, want %q", readMsg.Content, readSentinel)
+	readPayload := parseCommandResultJSON(t, readMsg.Content)
+	if readPayload.State != "completed" || readPayload.Status != 0 || readPayload.Stdout != readSentinel {
+		t.Fatalf("read-only native command payload = %+v, want state=completed status=0 stdout=%q", readPayload, readSentinel)
 	}
 
 	// 3. Control: removing the project rule proves the same write-scope worker's native write path is viable
@@ -282,4 +283,27 @@ func TestSessionPreparationRejectsInvalidProjectRules(t *testing.T) {
 		}
 		return sess.Status == wire.SessionStatusError
 	})
+}
+
+type commandResultPayload struct {
+	State  string `json:"state"`
+	Status int    `json:"status"`
+	Stdout string `json:"stdout"`
+}
+
+func parseCommandResultJSON(t *testing.T, content string) commandResultPayload {
+	t.Helper()
+	for line := range strings.SplitSeq(content, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "{") {
+			continue
+		}
+		var payload commandResultPayload
+		if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
+			t.Fatalf("unmarshal command tool result JSON %q: %v", trimmed, err)
+		}
+		return payload
+	}
+	t.Fatalf("command tool result missing JSON payload in %q", content)
+	return commandResultPayload{}
 }
