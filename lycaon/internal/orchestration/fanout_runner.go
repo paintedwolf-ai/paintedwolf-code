@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -232,5 +233,8 @@ func (o *OrchestratorImpl) dispatchFanOutUnit(
 		return err
 	}
 	_, err = o.workers.DispatchUnit(ctx, batchID, unitID)
+	if errors.Is(err, ErrTopologyBatchAborted) {
+		return nil
+	}
 	return err
 }

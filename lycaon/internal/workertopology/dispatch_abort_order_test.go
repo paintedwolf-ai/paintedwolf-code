@@ -1,0 +1,408 @@
+package workertopology_test
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/workertopologytest"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workertopology"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+type interceptQueue struct {
+	worker.WorkerQueue
+
+	mu             sync.Mutex
+	onAfterEnqueue func(ctx context.Context, task api.WorkerTask, jobID string)
+	onBeforeRel    func(ctx context.Context, jobID string) error
+	enqueuedJobs   []string
+}
+
+func (q *interceptQueue) Enqueue(ctx context.Context, task api.WorkerTask) (string, error) {
+	jobID, err := q.WorkerQueue.Enqueue(ctx, task)
+	if err != nil {
+		return "", err
+	}
+	q.mu.Lock()
+	q.enqueuedJobs = append(q.enqueuedJobs, jobID)
+	hook := q.onAfterEnqueue
+	q.mu.Unlock()
+	if hook != nil {
+		hook(ctx, task, jobID)
+	}
+	return jobID, nil
+}
+
+func (q *interceptQueue) ReleaseAdmitted(ctx context.Context, jobID string) error {
+	q.mu.Lock()
+	hook := q.onBeforeRel
+	q.mu.Unlock()
+	if hook != nil {
+		if err := hook(ctx, jobID); err != nil {
+			return err
+		}
+	}
+	return q.WorkerQueue.ReleaseAdmitted(ctx, jobID)
+}
+
+func (q *interceptQueue) enqueuedCount() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.enqueuedJobs)
+}
+
+func (q *interceptQueue) lastEnqueuedJob() string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.enqueuedJobs) == 0 {
+		return ""
+	}
+	return q.enqueuedJobs[len(q.enqueuedJobs)-1]
+}
+
+func newProductionTopologyFixture(t *testing.T, name, sessionID, wfRunID string) (*workerrecords.Store, *worker.SQLQueue, *interceptQueue, *workertopology.Runtime) {
+	t.Helper()
+	sqlDB := testdbfixture.Open(t, name+".db")
+	testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
+	if wfRunID != "" {
+		insertWorkflowRun(t, sqlDB, wfRunID, sessionID)
+	}
+	records := workerrecords.New(sqlDB)
+	sqlQueue := worker.NewSQLServices(sqlDB, 8).Queue
+	sqlQueue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
+	iq := &interceptQueue{WorkerQueue: sqlQueue}
+	rt := workertopology.New(records, iq)
+	return records, sqlQueue, iq, rt
+}
+
+func TestRuntimeAbortDuringEnqueueCleansUpHeldJobWithoutOrphanOrRound(t *testing.T) {
+	const sessionID = "coord-abort-enqueue"
+	const wfRunID = "wf-abort-enqueue"
+	records, sqlQueue, iq, rt := newProductionTopologyFixture(t, "abort-enqueue", sessionID, wfRunID)
+	ctx := t.Context()
+
+	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
+		SessionID:     sessionID,
+		ProjectID:     testdbseed.DefaultProjectID,
+		WorkspacePath: t.TempDir(),
+		WorkflowRunID: wfRunID,
+		Pattern:       orchestration.TopologyFanOut,
+	}, []orchestration.TopologyUnit{
+		{ID: "u1", WorkID: "subtask-0", AgentType: "path-explorer", Prompt: "Explore", Phase: "triage"},
+	})
+	testutil.FailErr(t, "CreateBatch", err)
+
+	enqueued := make(chan string, 1)
+	releaseEnqueue := make(chan struct{})
+	iq.onAfterEnqueue = func(_ context.Context, _ api.WorkerTask, jobID string) {
+		enqueued <- jobID
+		<-releaseEnqueue
+	}
+	abortWaiting := make(chan struct{}, 1)
+	workertopology.SetOnAbortWaitingForTest(rt, func(string) {
+		abortWaiting <- struct{}{}
+	})
+
+	dispatchDone := make(chan error, 1)
+	go func() {
+		_, dErr := rt.DispatchUnit(ctx, batch.ID, units[0].ID)
+		dispatchDone <- dErr
+	}()
+
+	jobID := <-enqueued
+	abortDone := make(chan error, 1)
+	go func() {
+		abortDone <- rt.AbortBatch(ctx, batch.ID, "human_abort")
+	}()
+
+	<-abortWaiting
+	close(releaseEnqueue)
+
+	dErr := <-dispatchDone
+	if !errors.Is(dErr, orchestration.ErrTopologyBatchAborted) {
+		t.Fatalf("DispatchUnit err = %v, want ErrTopologyBatchAborted", dErr)
+	}
+	testutil.FailErr(t, "AbortBatch", <-abortDone)
+
+	// Held job must be durably canceled (no orphaned held job).
+	task, ok := sqlQueue.Get(jobID)
+	if !ok || task.Status != api.WorkerStatusCanceled {
+		t.Fatalf("held job %s = (%v, %+v), want canceled", jobID, ok, task)
+	}
+	// No round should have been admitted, and the worker must be durably closed.
+	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
+	rounds, err := records.Rounds(ctx, actor, units[0].WorkerID)
+	testutil.FailErr(t, "Rounds", err)
+	if len(rounds) != 0 {
+		t.Fatalf("rounds = %+v, want 0", rounds)
+	}
+	w, err := records.Worker(ctx, actor, units[0].WorkerID)
+	testutil.FailErr(t, "Worker", err)
+	if w.ClosedAt == "" {
+		t.Fatalf("worker %s not closed after abort", w.ID)
+	}
+
+	// Cold reload projects durable canceled terminal evidence.
+	cold := workertopology.New(records, sqlQueue)
+	reloadedID, ok, err := cold.BatchByWorkflowRun(ctx, wfRunID)
+	testutil.FailErr(t, "cold BatchByWorkflowRun", err)
+	if !ok {
+		t.Fatal("missing reloaded batch")
+	}
+	reloadedUnits, err := cold.ListUnits(ctx, reloadedID)
+	testutil.FailErr(t, "cold ListUnits", err)
+	if len(reloadedUnits) != 1 || reloadedUnits[0].Status != api.LegStatusCanceled {
+		t.Fatalf("reloadedUnits = %+v, want canceled", reloadedUnits)
+	}
+}
+
+func TestRuntimeAbortDuringAdmittedReleaseCancelsJobAndSettlesRound(t *testing.T) {
+	const sessionID = "coord-abort-release"
+	const wfRunID = "wf-abort-release"
+	records, sqlQueue, iq, rt := newProductionTopologyFixture(t, "abort-release", sessionID, wfRunID)
+	ctx := t.Context()
+
+	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
+		SessionID:     sessionID,
+		ProjectID:     testdbseed.DefaultProjectID,
+		WorkspacePath: t.TempDir(),
+		WorkflowRunID: wfRunID,
+		Pattern:       orchestration.TopologyFanOut,
+	}, []orchestration.TopologyUnit{
+		{ID: "u1", WorkID: "subtask-0", AgentType: "path-explorer", Prompt: "Explore", Phase: "triage"},
+	})
+	testutil.FailErr(t, "CreateBatch", err)
+
+	releasing := make(chan string, 1)
+	releaseHook := make(chan struct{})
+	iq.onBeforeRel = func(_ context.Context, jobID string) error {
+		releasing <- jobID
+		<-releaseHook
+		return nil
+	}
+	abortWaiting := make(chan struct{}, 1)
+	workertopology.SetOnAbortWaitingForTest(rt, func(string) {
+		abortWaiting <- struct{}{}
+	})
+
+	dispatchDone := make(chan error, 1)
+	go func() {
+		_, dErr := rt.DispatchUnit(ctx, batch.ID, units[0].ID)
+		dispatchDone <- dErr
+	}()
+
+	jobID := <-releasing
+	abortDone := make(chan error, 1)
+	go func() {
+		abortDone <- rt.AbortBatch(ctx, batch.ID, "human_abort")
+	}()
+
+	<-abortWaiting
+	close(releaseHook)
+
+	testutil.FailErr(t, "DispatchUnit", <-dispatchDone)
+	testutil.FailErr(t, "AbortBatch", <-abortDone)
+
+	// Job must be canceled and its admitted round durably settled.
+	task, ok := sqlQueue.Get(jobID)
+	if !ok || task.Status != api.WorkerStatusCanceled {
+		t.Fatalf("job %s = (%v, %+v), want canceled", jobID, ok, task)
+	}
+	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
+	rounds, err := records.Rounds(ctx, actor, units[0].WorkerID)
+	testutil.FailErr(t, "Rounds", err)
+	if len(rounds) != 1 || rounds[0].SettledAt == "" {
+		t.Fatalf("rounds = %+v, want 1 settled round", rounds)
+	}
+
+	// Cold reload projects durable canceled terminal evidence.
+	cold := workertopology.New(records, sqlQueue)
+	reloadedID, ok, err := cold.BatchByWorkflowRun(ctx, wfRunID)
+	testutil.FailErr(t, "cold BatchByWorkflowRun", err)
+	if !ok {
+		t.Fatal("missing reloaded batch")
+	}
+	reloadedUnits, err := cold.ListUnits(ctx, reloadedID)
+	testutil.FailErr(t, "cold ListUnits", err)
+	if len(reloadedUnits) != 1 || reloadedUnits[0].Status != api.LegStatusCanceled {
+		t.Fatalf("reloadedUnits = %+v, want canceled", reloadedUnits)
+	}
+}
+
+func TestRuntimeFailedAdmissionCleansUpHeldJob(t *testing.T) {
+	const sessionID = "coord-failed-admit"
+	records, sqlQueue, iq, rt := newProductionTopologyFixture(t, "failed-admit", sessionID, "")
+	ctx := t.Context()
+
+	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
+		SessionID:     sessionID,
+		ProjectID:     testdbseed.DefaultProjectID,
+		WorkspacePath: t.TempDir(),
+		Pattern:       orchestration.TopologyFanOut,
+	}, []orchestration.TopologyUnit{
+		{ID: "u1", WorkID: "subtask-0", AgentType: "path-explorer", Prompt: "Explore"},
+	})
+	testutil.FailErr(t, "CreateBatch", err)
+
+	// Close the worker externally so AdmitRound fails after Enqueue.
+	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
+	_, err = records.Close(ctx, actor, workerrecords.Op{ID: "close-before-admit"}, units[0].WorkerID, "external close")
+	testutil.FailErr(t, "Close worker", err)
+
+	_, dErr := rt.DispatchUnit(ctx, batch.ID, units[0].ID)
+	if dErr == nil {
+		t.Fatal("expected AdmitRound error on closed worker")
+	}
+	if errors.Is(dErr, orchestration.ErrTopologyBatchAborted) {
+		t.Fatalf("DispatchUnit err = %v, must not masquerade as ErrTopologyBatchAborted", dErr)
+	}
+
+	jobID := iq.lastEnqueuedJob()
+	if jobID == "" {
+		t.Fatal("expected held job to have been enqueued before AdmitRound")
+	}
+	task, ok := sqlQueue.Get(jobID)
+	if !ok || task.Status != api.WorkerStatusCanceled {
+		t.Fatalf("orphaned held job %s = (%v, %+v), want canceled", jobID, ok, task)
+	}
+}
+
+func TestRuntimeFailedReleaseCleansUpHeldJobAndSettlesRound(t *testing.T) {
+	const sessionID = "coord-failed-release"
+	records, sqlQueue, iq, rt := newProductionTopologyFixture(t, "failed-release", sessionID, "")
+	ctx := t.Context()
+
+	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
+		SessionID:     sessionID,
+		ProjectID:     testdbseed.DefaultProjectID,
+		WorkspacePath: t.TempDir(),
+		Pattern:       orchestration.TopologyFanOut,
+	}, []orchestration.TopologyUnit{
+		{ID: "u1", WorkID: "subtask-0", AgentType: "path-explorer", Prompt: "Explore"},
+	})
+	testutil.FailErr(t, "CreateBatch", err)
+
+	releaseErr := errors.New("release failed")
+	iq.onBeforeRel = func(_ context.Context, _ string) error { return releaseErr }
+
+	_, dErr := rt.DispatchUnit(ctx, batch.ID, units[0].ID)
+	if !errors.Is(dErr, releaseErr) {
+		t.Fatalf("DispatchUnit err = %v, want %v", dErr, releaseErr)
+	}
+	if errors.Is(dErr, orchestration.ErrTopologyBatchAborted) {
+		t.Fatalf("DispatchUnit err = %v, must not wrap ErrTopologyBatchAborted", dErr)
+	}
+
+	jobID := iq.lastEnqueuedJob()
+	task, ok := sqlQueue.Get(jobID)
+	if !ok || task.Status != api.WorkerStatusCanceled {
+		t.Fatalf("held job %s = (%v, %+v), want canceled", jobID, ok, task)
+	}
+	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
+	rounds, err := records.Rounds(ctx, actor, units[0].WorkerID)
+	testutil.FailErr(t, "Rounds", err)
+	if len(rounds) != 1 || rounds[0].SettledAt == "" {
+		t.Fatalf("rounds = %+v, want 1 settled round", rounds)
+	}
+}
+
+func TestRuntimeUnrelatedBatchesDoNotBlockAndStaleUpdatesDoNotResurrect(t *testing.T) {
+	const sessionA = "coord-batch-a"
+	const sessionB = "coord-batch-b"
+	sqlDB := testdbfixture.Open(t, "unrelated-batches.db")
+	testdbseed.InsertSession(t, sqlDB, sessionA, testdbseed.DefaultProjectID)
+	testdbseed.InsertSession(t, sqlDB, sessionB, testdbseed.DefaultProjectID)
+
+	records := workerrecords.New(sqlDB)
+	sqlQueue := worker.NewSQLServices(sqlDB, 8).Queue
+	iq := &interceptQueue{WorkerQueue: sqlQueue}
+	rt := workertopology.New(records, iq)
+	ctx := t.Context()
+
+	batchA, unitsA, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
+		SessionID:     sessionA,
+		ProjectID:     testdbseed.DefaultProjectID,
+		WorkspacePath: t.TempDir(),
+	}, []orchestration.TopologyUnit{
+		{ID: "a1", WorkID: "stage-a", AgentType: "path-explorer", Prompt: "A"},
+	})
+	testutil.FailErr(t, "CreateBatch A", err)
+
+	batchB, unitsB, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
+		SessionID:     sessionB,
+		ProjectID:     testdbseed.DefaultProjectID,
+		WorkspacePath: t.TempDir(),
+	}, []orchestration.TopologyUnit{
+		{ID: "b1", WorkID: "stage-b", AgentType: "path-explorer", Prompt: "B"},
+	})
+	testutil.FailErr(t, "CreateBatch B", err)
+
+	blockedA := make(chan struct{}, 1)
+	releaseA := make(chan struct{})
+	iq.onAfterEnqueue = func(_ context.Context, task api.WorkerTask, _ string) {
+		if task.ParentSessionID == sessionA {
+			blockedA <- struct{}{}
+			<-releaseA
+		}
+	}
+
+	doneA := make(chan error, 1)
+	go func() {
+		_, dErr := rt.DispatchUnit(ctx, batchA.ID, unitsA[0].ID)
+		doneA <- dErr
+	}()
+	<-blockedA
+
+	// While Batch A is blocked in Enqueue, Batch B must dispatch and complete freely.
+	settledB, err := workertopologytest.DispatchAndSettle(ctx, rt, sqlQueue, batchB.ID, unitsB[0].ID, api.WorkerResult{
+		Status:  "complete",
+		Summary: "B done",
+	})
+	testutil.FailErr(t, "DispatchAndSettle B", err)
+	if settledB.Status != api.LegStatusComplete {
+		t.Fatalf("settledB = %+v, want complete", settledB)
+	}
+	gotB, err := rt.GetBatch(ctx, batchB.ID)
+	testutil.FailErr(t, "GetBatch B", err)
+	if gotB.Status != orchestration.TopologyBatchDone {
+		t.Fatalf("batchB status = %q, want done", gotB.Status)
+	}
+
+	close(releaseA)
+	testutil.FailErr(t, "DispatchUnit A", <-doneA)
+	testutil.FailErr(t, "AbortBatch A", rt.AbortBatch(ctx, batchA.ID, "user canceled"))
+
+	// DispatchUnit after AbortBatch must fail with ErrTopologyBatchAborted without enqueuing.
+	beforeJobs := iq.enqueuedCount()
+	_, afterErr := rt.DispatchUnit(ctx, batchA.ID, unitsA[0].ID)
+	if !errors.Is(afterErr, orchestration.ErrTopologyBatchAborted) {
+		t.Fatalf("DispatchUnit after abort = %v, want ErrTopologyBatchAborted", afterErr)
+	}
+	if iq.enqueuedCount() != beforeJobs {
+		t.Fatalf("DispatchUnit after abort enqueued %d extra jobs", iq.enqueuedCount()-beforeJobs)
+	}
+
+	// Stale UpdateUnit with non-terminal status must not resurrect canceled unit or aborted batch.
+	stale := unitsA[0]
+	stale.Status = api.LegStatusPending
+	stale.JobID = ""
+	testutil.FailErr(t, "stale UpdateUnit", rt.UpdateUnit(ctx, batchA.ID, stale))
+	gotUnitA, err := rt.GetUnit(ctx, batchA.ID, unitsA[0].ID)
+	testutil.FailErr(t, "GetUnit A", err)
+	if gotUnitA.Status != api.LegStatusCanceled {
+		t.Fatalf("unitA resurrected to %q, want canceled", gotUnitA.Status)
+	}
+	gotA, err := rt.GetBatch(ctx, batchA.ID)
+	testutil.FailErr(t, "GetBatch A", err)
+	if gotA.Status != orchestration.TopologyBatchAborted {
+		t.Fatalf("batchA resurrected to %q, want aborted", gotA.Status)
+	}
+}

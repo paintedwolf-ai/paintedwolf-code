@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -91,7 +92,10 @@ func (o *OrchestratorImpl) runPack(ctx context.Context, req RunRequest, wf *work
 	results := make([]packLegResult, count)
 	for i, unit := range settled {
 		key := packProbeKey(i)
-		failed := (unit.Status == api.LegStatusFailed || unit.Status == api.LegStatusCanceled)
+		if unit.Status == api.LegStatusCanceled {
+			return nil, newRunFailure(RunFailureCodeStageFailed, TopologyBindStagePack, fmt.Errorf("pack unit %q canceled", key))
+		}
+		failed := unit.Status == api.LegStatusFailed
 		output := ""
 		if !failed {
 			output = key + " complete"
@@ -107,7 +111,7 @@ func (o *OrchestratorImpl) runPack(ctx context.Context, req RunRequest, wf *work
 
 	finalOutput, err := mergePackResults(mergeStrategy, results)
 	if err != nil {
-		return nil, err
+		return nil, newRunFailure(RunFailureCodeStageFailed, TopologyBindStagePack, err)
 	}
 	if err := o.markTopologyPatternComplete(ctx, state, TopologyBindStagePack, finalOutput, ""); err != nil {
 		return nil, err
@@ -232,5 +236,8 @@ func (o *OrchestratorImpl) dispatchPackUnit(
 		return err
 	}
 	_, err = o.workers.DispatchUnit(ctx, batchID, unitID)
+	if errors.Is(err, ErrTopologyBatchAborted) {
+		return nil
+	}
 	return err
 }

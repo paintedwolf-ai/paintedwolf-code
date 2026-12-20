@@ -5,18 +5,44 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+const heldJobCleanupTimeout = 5 * time.Second
+
 func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
 	if r == nil || r.Records == nil || r.Queue == nil {
 		return nil, fmt.Errorf("topology runtime not configured")
 	}
+	batchID = strings.TrimSpace(batchID)
 	r.mu.Lock()
-	b, ok := r.batches[strings.TrimSpace(batchID)]
+	b, ok := r.batches[batchID]
+	var coord *batchCoord
+	if ok {
+		coord = r.batchCoordLocked(batchID)
+	}
+	r.mu.Unlock()
+	if !ok {
+		return nil, fmt.Errorf("topology unit %q not found in batch %q", unitID, batchID)
+	}
+	if !coord.beginDispatch() {
+		return nil, fmt.Errorf("topology batch %q: %w", batchID, orchestration.ErrTopologyBatchAborted)
+	}
+	released := false
+	releaseDispatch := func() {
+		if !released {
+			released = true
+			coord.endDispatch()
+		}
+	}
+	defer releaseDispatch()
+
+	r.mu.Lock()
+	b, ok = r.batches[batchID]
 	var batchCopy orchestration.TopologyBatch
 	var unitCopy orchestration.TopologyUnit
 	foundUnit := false
@@ -35,9 +61,68 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 		return nil, fmt.Errorf("topology unit %q not found in batch %q", unitID, batchID)
 	}
 	if batchCopy.Status == orchestration.TopologyBatchAborted {
-		return nil, fmt.Errorf("topology batch %q is aborted", batchID)
+		return nil, fmt.Errorf("topology batch %q: %w", batchID, orchestration.ErrTopologyBatchAborted)
 	}
 
+	task := buildDispatchTask(batchCopy, unitCopy)
+	jobID, err := r.Queue.Enqueue(ctx, task)
+	if err != nil {
+		return nil, err
+	}
+	if coord.isAborting() {
+		return nil, errors.Join(
+			fmt.Errorf("topology batch %q: %w", batchID, orchestration.ErrTopologyBatchAborted),
+			r.cancelHeldJob(ctx, jobID),
+		)
+	}
+	actor := coordinatorActorForSession(batchCopy.SessionID)
+	roundOp := workerrecords.Op{ID: "topology:" + batchID + ":round:" + unitID}
+	if _, err := r.Records.AdmitRound(ctx, actor, roundOp, unitCopy.WorkerID, workerrecords.RoundSpec{
+		JobID:           jobID,
+		ExecutionTarget: string(api.ExecutionTargetLocal),
+	}); err != nil {
+		return nil, errors.Join(err, r.cancelHeldJob(ctx, jobID))
+	}
+	if coord.isAborting() {
+		cancelErr := r.cancelHeldJob(ctx, jobID)
+		r.recordDispatchedUnit(batchID, unitID, jobID, api.LegStatusCanceled)
+		return nil, errors.Join(
+			fmt.Errorf("topology batch %q: %w", batchID, orchestration.ErrTopologyBatchAborted),
+			cancelErr,
+		)
+	}
+	if err := r.Queue.ReleaseAdmitted(ctx, jobID); err != nil {
+		return nil, errors.Join(err, r.cancelHeldJob(ctx, jobID))
+	}
+
+	r.recordDispatchedUnit(batchID, unitID, jobID, api.LegStatusDispatched)
+	releaseDispatch()
+	return r.GetUnit(ctx, batchID, unitID)
+}
+
+func (r *Runtime) cancelHeldJob(ctx context.Context, jobID string) error {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), heldJobCleanupTimeout)
+	defer cancel()
+	return r.Queue.Cancel(cleanupCtx, jobID, nil)
+}
+
+func (r *Runtime) recordDispatchedUnit(batchID, unitID, jobID string, status api.LegStatus) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	batchAborted := r.batches[batchID] != nil && r.batches[batchID].Status == orchestration.TopologyBatchAborted
+	for i := range r.units[batchID] {
+		if r.units[batchID][i].ID != unitID {
+			continue
+		}
+		r.units[batchID][i].JobID = jobID
+		if !r.units[batchID][i].Status.IsTerminal() && !batchAborted {
+			r.units[batchID][i].Status = status
+		}
+		break
+	}
+}
+
+func buildDispatchTask(batchCopy orchestration.TopologyBatch, unitCopy orchestration.TopologyUnit) api.WorkerTask {
 	mode := api.TaskScopeModeRead
 	if strings.TrimSpace(unitCopy.AgentType) == orchestration.ProfileImplementer {
 		mode = api.TaskScopeModeWrite
@@ -58,7 +143,7 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 	if brief == "" {
 		brief = prompt
 	}
-	task := api.WorkerTask{
+	return api.WorkerTask{
 		ParentSessionID: batchCopy.SessionID,
 		ProjectID:       batchCopy.ProjectID,
 		AgentType:       unitCopy.AgentType,
@@ -76,47 +161,47 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 		Status:          api.WorkerStatusHeld,
 		ExecutionTarget: api.ExecutionTargetLocal,
 	}
-	jobID, err := r.Queue.Enqueue(ctx, task)
-	if err != nil {
-		return nil, err
-	}
-	actor := coordinatorActorForSession(batchCopy.SessionID)
-	roundOp := workerrecords.Op{ID: "topology:" + batchID + ":round:" + unitID}
-	if _, err := r.Records.AdmitRound(ctx, actor, roundOp, unitCopy.WorkerID, workerrecords.RoundSpec{
-		JobID:           jobID,
-		ExecutionTarget: string(api.ExecutionTargetLocal),
-	}); err != nil {
-		return nil, err
-	}
-	if err := r.Queue.ReleaseAdmitted(ctx, jobID); err != nil {
-		return nil, err
-	}
-
-	r.mu.Lock()
-	for i := range r.units[batchID] {
-		if r.units[batchID][i].ID == unitID {
-			r.units[batchID][i].JobID = jobID
-			r.units[batchID][i].Status = api.LegStatusDispatched
-			break
-		}
-	}
-	r.mu.Unlock()
-	return r.GetUnit(ctx, batchID, unitID)
 }
 
 func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error {
+	batchID = strings.TrimSpace(batchID)
+	r.mu.Lock()
+	_, ok := r.batches[batchID]
+	var coord *batchCoord
+	var onWaiting func(string)
+	if ok {
+		coord = r.batchCoordLocked(batchID)
+		onWaiting = r.onAbortWaiting
+	}
+	r.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("topology batch %q not found", batchID)
+	}
+	var notifyWaiting func()
+	if onWaiting != nil {
+		notifyWaiting = func() { onWaiting(batchID) }
+	}
+	if coord.beginAbort(notifyWaiting) {
+		return nil
+	}
+	aborted := false
+	defer func() {
+		coord.endAbort(aborted)
+	}()
+
 	units, err := r.ListUnits(ctx, batchID)
 	if err != nil {
 		return err
 	}
 	r.mu.Lock()
-	b, ok := r.batches[strings.TrimSpace(batchID)]
+	b, ok := r.batches[batchID]
 	if !ok {
 		r.mu.Unlock()
 		return fmt.Errorf("topology batch %q not found", batchID)
 	}
 	b.Status = computeBatchStatus(units, b.Status)
 	if b.Status != orchestration.TopologyBatchActive {
+		aborted = b.Status == orchestration.TopologyBatchAborted
 		r.mu.Unlock()
 		return nil
 	}
@@ -139,7 +224,7 @@ func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error 
 		}
 		if u.WorkerID != "" {
 			op := workerrecords.Op{ID: "topology:" + batchID + ":abort:" + u.ID}
-			if _, err := r.Records.Close(ctx, actor, op, u.WorkerID, reason); err != nil && !errors.Is(err, workerrecords.ErrRoundUnsettled) {
+			if _, err := r.Records.Close(ctx, actor, op, u.WorkerID, reason); err != nil {
 				return err
 			}
 		}
@@ -149,7 +234,13 @@ func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error 
 	if cur, exists := r.batches[batchID]; exists && cur.Status == orchestration.TopologyBatchActive {
 		cur.Status = orchestration.TopologyBatchAborted
 		cur.Reason = strings.TrimSpace(reason)
+		for i := range r.units[batchID] {
+			if !r.units[batchID][i].Status.IsTerminal() {
+				r.units[batchID][i].Status = api.LegStatusCanceled
+			}
+		}
 	}
+	aborted = true
 	r.mu.Unlock()
 	return nil
 }

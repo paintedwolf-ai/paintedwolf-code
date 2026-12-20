@@ -148,7 +148,7 @@ func (m *MemoryTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitI
 		return nil, fmt.Errorf("topology batch %q not found", batchID)
 	}
 	if b.Status == TopologyBatchAborted {
-		return nil, fmt.Errorf("topology batch %q is aborted", batchID)
+		return nil, fmt.Errorf("topology batch %q: %w", batchID, ErrTopologyBatchAborted)
 	}
 	list := m.units[batchID]
 	for i := range list {

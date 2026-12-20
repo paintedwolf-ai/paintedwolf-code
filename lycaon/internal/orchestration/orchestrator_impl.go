@@ -689,7 +689,7 @@ func (o *OrchestratorImpl) executePipelineStage(
 			if err := o.assertWorkflowRunnable(ctx, state.workflowRunID); err != nil {
 				return pipelineStageResult{}, err
 			}
-			if _, err := o.workers.DispatchUnit(ctx, batchID, unitID); err != nil {
+			if _, err := o.workers.DispatchUnit(ctx, batchID, unitID); err != nil && !errors.Is(err, ErrTopologyBatchAborted) {
 				return pipelineStageResult{}, err
 			}
 		case api.LegStatusComplete:
