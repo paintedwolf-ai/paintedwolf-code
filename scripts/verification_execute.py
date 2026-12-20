@@ -18,6 +18,7 @@ from verification_plan import catalog, digest_command, expand, flag_tags, resolv
 from verification_resources import (Reservation, blocked_reason, bounded_environment, capacity, demand, entries,
                                     go_stage_environment, order_of, profile)
 from verification_health import identity
+from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle.package_workers import allocate
 from verification_lifecycle.terminal import TerminalSettlement
 from verification_lifecycle.completion import Publisher
@@ -547,8 +548,8 @@ class Executor:
         if first["kind"] == "go":
             # This host's history takes precedence over hosted measurements.
             durations = {**self.measured, **package_durations(self.queue, key)}
-            race = "--race" in first["options"] or any(flag.partition("=")[0] == "-race" for flag in first["flags"])
-            go_stage = packages, durations, race, [*first["options"], *first["flags"]]
+            flags = [*first["options"], *first["flags"]]
+            go_stage = packages, durations, go_flags(os.environ, flags).race, flags
             command = digest_command(first, sorted(packages, key=lambda p: (-durations.get(p, float("inf")), p)))
         else:
             command = task_command(first)
