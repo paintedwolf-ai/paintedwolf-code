@@ -268,11 +268,11 @@ func TestLedgerStandingActivationsBoundedAcrossWithdrawalAndReactivation(t *test
 	// and assigns a fresh monotonic ID on every reactivation.
 	prevID := both[1].ID
 	for range 20 {
-		l.ReconcileStanding("s1", Surface{Loadable: []string{"task", "verify"}, Authorized: []string{"verify"}})
+		l.ReconcileCatalog("s1", "u1", Surface{Loadable: []string{"task", "verify"}, Authorized: []string{"verify"}}, "")
 		if afterWithdraw := l.StandingActivations("s1"); len(afterWithdraw) != 1 || afterWithdraw[0].Tools[0] != "verify" {
 			t.Fatalf("withdrawn binding not retired: %+v", afterWithdraw)
 		}
-		l.ReconcileStanding("s1", Surface{Loadable: []string{"task", "verify"}, Authorized: []string{"task", "verify"}})
+		l.ReconcileCatalog("s1", "u1", Surface{Loadable: []string{"task", "verify"}, Authorized: []string{"task", "verify"}}, "")
 		l.Activate("s1", []string{"task"}, "task")
 		reactivated := l.StandingActivations("s1")
 		if len(reactivated) != 2 {

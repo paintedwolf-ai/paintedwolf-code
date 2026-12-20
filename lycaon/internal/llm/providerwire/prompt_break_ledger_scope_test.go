@@ -200,7 +200,7 @@ func TestBreakLedgerResolvesCapturedWireBlocksAndDetectsAdapterMutation(t *testi
 	}}
 	baseSingle := newBreakBaseline([]modelcall.PromptSourceEntry{s1}, singleSys1, "ns-single", [sha256.Size]byte{})
 	chSingle, _, unattrSingle := evaluateBreakLedger(baseSingle, true, []modelcall.PromptSourceEntry{s1}, nil, singleSys2, policy, "ns-single", false, false, false, modelcall.TokenUsage{Present: true, PromptTokens: 50, CacheCreationInputTokens: 50})
-	if unattrSingle != 1 || len(chSingle) != 1 || chSingle[0].SourceID != "standing:core" {
+	if unattrSingle != 1 || len(chSingle) != 1 || chSingle[0].SourceID != modelcall.StandingSystemPromptSourceID {
 		t.Fatalf("single-source adapter system drift missed: unattr=%d changes=%+v", unattrSingle, chSingle)
 	}
 
@@ -209,7 +209,7 @@ func TestBreakLedgerResolvesCapturedWireBlocksAndDetectsAdapterMutation(t *testi
 		Section: modelcall.ModelInputSystem, BlockIndex: 0,
 		ContentDigest: sha256.Sum256([]byte("core-v1\n\nINJECTED\n\nagents-v1")),
 		Sources: []modelcall.PromptSourceSpan{
-			{SourceID: "standing:core", Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("core-v1"))},
+			{SourceID: modelcall.StandingSystemPromptSourceID, Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("core-v1"))},
 			{SourceID: "standing:agents", Tier: modelcall.PromptSourceTierStanding, FragmentDigest: sha256.Sum256([]byte("agents-v1"))},
 		},
 	}}
