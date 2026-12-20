@@ -567,9 +567,8 @@ class Executor:
         if first["kind"] == "go":
             # This host's history takes precedence over hosted measurements.
             durations = {**self.measured, **package_durations(self.queue, key)}
-            race = "--race" in first["options"] or any(flag.partition("=")[0] == "-race" for flag in first["flags"])
             flags = [*first["options"], *first["flags"]]
-            go_stage = packages, durations, race, flags
+            go_stage = packages, durations, go_flags(os.environ, flags).race, flags
             command = digest_command(first, sorted(packages, key=lambda p: (-durations.get(p, float("inf")), p)))
         else:
             command = task_command(first)
