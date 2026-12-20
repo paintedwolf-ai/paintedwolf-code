@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -217,7 +219,7 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			return &recordrelations.FilterRequiredError{Relation: t.rel.catalog.Name, Column: column}
 		}
 	}
-	key := t.alias + "\x00" + t.rel.object.Name + "\x00" + fmt.Sprint(req.Equal)
+	key := readCacheKey(t.alias, t.rel.object.Name, req.Equal)
 	rows, ok := t.m.reads[key]
 	if !ok {
 		var err error
@@ -262,3 +264,54 @@ func (c *cursor) Column(col int) (vtab.Value, error) {
 }
 func (c *cursor) Rowid() (int64, error) { return int64(c.offset + 1), nil }
 func (c *cursor) Close() error          { c.rows, c.args = nil, nil; return nil }
+
+// readCacheKey encodes alias, relation name, and the full typed equality map
+// unambiguously so distinct filters (such as sha="a subject:b" vs sha="a" and
+// subject="b", or int64(1) vs string("1")) never collide in the per-statement
+// read cache while equal constraint sets reuse one reader call.
+func readCacheKey(alias, object string, eq map[string]any) string {
+	var b strings.Builder
+	writeLenStr := func(s string) {
+		b.WriteString(strconv.Itoa(len(s)))
+		b.WriteByte(':')
+		b.WriteString(s)
+		b.WriteByte(';')
+	}
+	writeLenStr(alias)
+	writeLenStr(object)
+	keys := make([]string, 0, len(eq))
+	for k := range eq {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	b.WriteString(strconv.Itoa(len(keys)))
+	b.WriteByte(';')
+	for _, k := range keys {
+		writeLenStr(k)
+		switch v := eq[k].(type) {
+		case nil:
+			b.WriteString("N;")
+		case int64:
+			b.WriteString("I:")
+			b.WriteString(strconv.FormatInt(v, 10))
+			b.WriteByte(';')
+		case float64:
+			b.WriteString("F:")
+			b.WriteString(strconv.FormatUint(math.Float64bits(v), 16))
+			b.WriteByte(';')
+		case string:
+			b.WriteString("S:")
+			writeLenStr(v)
+		case []byte:
+			b.WriteString("B:")
+			b.WriteString(strconv.Itoa(len(v)))
+			b.WriteByte(':')
+			b.Write(v)
+			b.WriteByte(';')
+		default:
+			b.WriteString("O:")
+			writeLenStr(fmt.Sprintf("%T=%v", v, v))
+		}
+	}
+	return b.String()
+}
