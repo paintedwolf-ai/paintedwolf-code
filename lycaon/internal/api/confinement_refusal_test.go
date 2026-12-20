@@ -35,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
@@ -42,7 +43,6 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourcerewind"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -209,8 +209,8 @@ func TestConfinementDeclaredOperationsRouteRefusalsToTyped503(t *testing.T) {
 			srv: docFixture.srv, hits: &docFixture.hits,
 			build: func(t *testing.T, op specConfinementOperation) *http.Request {
 				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, docParams), wire.SubmitEditorDocumentUpdateRequest{
-					ClientID: "window", ReplicaID: 1, OperationID: uuid.NewString(),
-					Epoch: docFixture.doc.Epoch, Update: []byte{0x00},
+					ClientID: "window", ReplicaID: docFixture.replicaID, OperationID: uuid.NewString(),
+					Epoch: docFixture.doc.Epoch, Update: []byte{0x00}, BaseSHA256: docFixture.doc.BaseSHA256,
 				})
 			},
 		},
@@ -303,7 +303,7 @@ func TestConfinementDeclaredOperationsRouteRefusalsToTyped503(t *testing.T) {
 			srv: docFixture.srv, hits: &docFixture.hits,
 			build: func(t *testing.T, op specConfinementOperation) *http.Request {
 				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, docParams), wire.FileBriefingRequest{
-					RootID: docFixture.rootID, Path: "content.txt", Presentation: "document", Trigger: "user",
+					RootID: docFixture.rootID, Path: "content.txt", Presentation: "document", Trigger: "automatic",
 					DocumentID: docFixture.doc.ID, DocumentRevision: int(docFixture.doc.Revision),
 				})
 			},
@@ -471,6 +471,7 @@ type docCoreFixture struct {
 	projectID   string
 	rootID      string
 	doc         wire.EditorDocument
+	replicaID   uint64
 	changeOpID  string
 	sessionID   string
 	anchorMsgID string
@@ -483,13 +484,15 @@ func newDocumentCoreRefusalFixture(t *testing.T, notices *usernotice.Catalog, ca
 	sqlStore := sessionstore.NewSQL(database)
 
 	// 1. Seed persisted state through a real editordoc service.
-	var editorSvc *editordoc.Service
+	seedRewind := &sourcerewind.Service{Planner: ledger.Comparisons}
 	seedSrv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sqlStore), func(d *hostapi.Dependencies) {
 		d.Core.UserNotices = notices
-		editorSvc = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects)
+		editorSvc := editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects)
 		d.Source.EditorDocuments = editorSvc
+		seedRewind.Mutations = d.Source.SourceMutations
+		seedRewind.Documents = editorSvc
 	})
-	seedSrv.Admin.SessionAdmin.Lifecycle.Sessions.Chats.Rewinds.SetSourceRewinds(&sourcerewind.Service{Planner: ledger.Comparisons, Documents: editorSvc})
+	seedSrv.Admin.SessionAdmin.Lifecycle.Sessions.Chats.Rewinds.SetSourceRewinds(seedRewind)
 	contractfixture.StopBackgroundOnCleanup(t, seedSrv)
 
 	dir := t.TempDir()
@@ -521,24 +524,34 @@ func newDocumentCoreRefusalFixture(t *testing.T, notices *usernotice.Catalog, ca
 		ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: doc.Revision, SessionID: sess.ID,
 	})
 	doc = contractfixture.DecodeSourceDocument(t, saveW)
+	syncW := contractfixture.SourceJSONRequest(t, seedSrv, http.MethodPost, docURL+"/sync", wire.SyncEditorDocumentRequest{
+		ClientID: "window", Incarnation: uuid.NewString(), Epoch: doc.Epoch,
+	})
+	if syncW.Code != http.StatusOK {
+		t.Fatalf("seed sync status = %d body = %s", syncW.Code, syncW.Body.String())
+	}
+	var syncFrame wire.EditorReplicaFrame
+	testutil.FailErr(t, "decode seed sync frame", json.Unmarshal(syncW.Body.Bytes(), &syncFrame))
 	_ = seedSrv.Sources.Editor.EditorDocuments.Close(t.Context())
 
 	// 2. Construct the server under test over the exact same persisted store,
 	// with a refusing document-core engine starter wired at construction.
 	f := &docCoreFixture{
 		projectID: p.ID, rootID: p.Roots[0].ID,
-		doc: doc, changeOpID: changeOpID, sessionID: sess.ID, anchorMsgID: anchorID,
+		doc: doc, replicaID: syncFrame.ReplicaID, changeOpID: changeOpID, sessionID: sess.ID, anchorMsgID: anchorID,
 	}
-	var refusingEditor *editordoc.Service
+	testRewind := &sourcerewind.Service{Planner: ledger.Comparisons}
 	f.srv = contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sqlStore), func(d *hostapi.Dependencies) {
 		d.Core.UserNotices = notices
-		refusingEditor = editordoc.NewWithEngine(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, func(context.Context) (*documentcore.Engine, error) {
+		refusingEditor := editordoc.NewWithEngine(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, func(context.Context) (*documentcore.Engine, error) {
 			f.hits.Add(1)
 			return nil, cause
 		})
 		d.Source.EditorDocuments = refusingEditor
+		testRewind.Mutations = d.Source.SourceMutations
+		testRewind.Documents = refusingEditor
 	})
-	f.srv.Admin.SessionAdmin.Lifecycle.Sessions.Chats.Rewinds.SetSourceRewinds(&sourcerewind.Service{Planner: ledger.Comparisons, Documents: refusingEditor})
+	f.srv.Admin.SessionAdmin.Lifecycle.Sessions.Chats.Rewinds.SetSourceRewinds(testRewind)
 	contractfixture.StopBackgroundOnCleanup(t, f.srv)
 	return f
 }
@@ -629,8 +642,9 @@ func newMCPContributionRefusalFixture(t *testing.T, notices *usernotice.Catalog,
 	t.Helper()
 	f := &mcpContribFixture{}
 
-	// 1. listMcpProviderTools: MCP connector fails with confinement refusal.
-	contractfixture.StageMCPDistroBody(t, "svca", contractfixture.StdioMCPDistroBody)
+	// 1. listMcpProviderTools: enabled MCP provider whose connector fails with confinement refusal.
+	const enabledStdioDistro = "\n    command: \"true\"\n    args: []\n    enabled: true\n"
+	contractfixture.StageMCPDistroBody(t, "svca", enabledStdioDistro)
 	mcpReg, err := mcp.NewRuntime(mcp.RuntimeOptions{
 		StatePath:          t.TempDir(),
 		GlobalOverridePath: filepath.Join(t.TempDir(), "mcp.yaml"),
@@ -666,15 +680,17 @@ func newMCPContributionRefusalFixture(t *testing.T, notices *usernotice.Catalog,
 	contribMCPReg.Tools.SetToolRegistry(tools.NewDefaultRegistry())
 	testutil.FailErr(t, "load contrib mcp catalog", contribMCPReg.Catalog.Load(t.Context()))
 	t.Cleanup(func() { _ = contribMCPReg.Close(t.Context()) })
+	_, err = contribMCPReg.Calls.ListTools(t.Context(), mcp.CallScope{}, "svca")
+	testutil.FailErr(t, "prime contrib mcp discovery", err)
 
 	dir := t.TempDir()
-	packDir := filepath.Join(dir, ".paintedwolf", "extensions", "acme", "reviewer")
+	packDir := filepath.Join(t.TempDir(), "acme-reviewer")
 	writePackFile := func(rel, content string) {
 		full := filepath.Join(packDir, filepath.FromSlash(rel))
 		testutil.FailErr(t, "mkdir "+rel, os.MkdirAll(filepath.Dir(full), 0o755))
 		testutil.FailErr(t, "write "+rel, os.WriteFile(full, []byte(content), 0o600))
 	}
-	writePackFile("pack.yaml", "id: acme/reviewer\nname: Reviewer\nversion: 1.0.0\n")
+	writePackFile("extension.yaml", "manifest_version: 1\nid: acme/reviewer\nname: Reviewer\nversion: 1.0.0\ncompatibility:\n  extension_api: ^1.0.0\n")
 	writePackFile("contributions/mcp-requirements/tracker.yaml",
 		"id: acme/reviewer:tracker\nprovider_id: svca\nrequired_tools: [query]\npurpose: Query tracker\n")
 	writePackFile("contributions/commands/run-query.yaml",
@@ -683,6 +699,19 @@ func newMCPContributionRefusalFixture(t *testing.T, notices *usernotice.Catalog,
 		"id: acme/reviewer:pick-item\ntitle: Pick item\ninteraction:\n  steps:\n    - id: pick\n      kind: choice\n      label: Item\n      source:\n        requirement: acme/reviewer:tracker\n        tool: query\naction:\n  kind: mcp_tool\n  requirement: acme/reviewer:tracker\n  tool: query\n")
 	writePackFile("contributions/search-sources/issues.yaml",
 		"id: acme/reviewer:issues\ntitle: Issues\nrequirement: acme/reviewer:tracker\ntool: query\nquery: {min_length: 1, max_results: 5}\nresult: {id: id, title: title}\n")
+	man, err := extpacks.LoadManifest(packDir)
+	testutil.FailErr(t, "load reviewer manifest", err)
+	reviewerPack, err := extpacks.InventoryPack(extpacks.Pack{ID: "acme/reviewer", Root: extpacks.OnDisk(packDir)}, man)
+	testutil.FailErr(t, "inventory reviewer pack", err)
+	stock, err := extpacks.DiscoverStockContent()
+	testutil.FailErr(t, "discover stock content", err)
+	desired := extpacks.EmptyDesired()
+	desired.Packs = append(desired.Packs, extpacks.DesiredPack{ID: reviewerPack.Pack.ID})
+	boot := extpacks.Resolve(t.Context(), extpacks.ResolveInput{
+		Packs:   append(stock, reviewerPack),
+		Desired: desired,
+	})
+	testutil.FailErr(t, "resolve boot catalog with reviewer pack", boot.BootError())
 
 	f.contribSrv = contractfixture.NewTestServer(t, func(d *hostapi.Dependencies) {
 		d.Core.UserNotices = notices
@@ -690,7 +719,6 @@ func newMCPContributionRefusalFixture(t *testing.T, notices *usernotice.Catalog,
 	})
 	contractfixture.StopBackgroundOnCleanup(t, f.contribSrv)
 	root := configlayout.FindModuleRoot()
-	boot := extpackstest.StockCatalog(t)
 	f.contribSrv.Admin.SessionAdmin.Lifecycle.Sessions.SetEffectiveCatalogDeps(root, boot, nil)
 	f.contribSrv.Admin.SessionAdmin.Lifecycle.Sessions.Catalog.SetCatalogViewCache(catalogview.NewCache(root, slog.Default()))
 
