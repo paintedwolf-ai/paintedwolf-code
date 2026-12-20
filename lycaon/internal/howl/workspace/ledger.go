@@ -202,14 +202,22 @@ func reserve(ctx context.Context, tx *sql.Tx, scope, key, label string) (string,
 	if err != nil {
 		return "", err
 	}
-	for i := 0; i < 32; i++ {
-		candidate := name
+	stem, forcedSuffix := safeRootBase(name)
+	start := 0
+	if forcedSuffix {
+		start = 1
+	}
+	for i := start; i < start+32; i++ {
+		candidate := stem + ".db"
 		if i > 0 {
-			prefix := strings.TrimSuffix(name, ".db")
+			prefix := stem
 			if len(prefix) > 215 {
 				prefix = prefix[:215]
 			}
 			candidate = fmt.Sprintf("%s~%s-%d.db", prefix, key[:16], i)
+		}
+		if ReservedOperand(candidate) {
+			continue
 		}
 		_, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO reservations VALUES(?,?,?)", scope, candidate, key)
 		if err != nil {

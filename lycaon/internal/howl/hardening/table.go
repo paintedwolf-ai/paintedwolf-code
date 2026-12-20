@@ -1,5 +1,5 @@
-// Package hardening defines the shared route registry and closed SQLite
-// hardening table for managed agent SQL connections.
+// Package hardening defines the authoritative agent SQL route catalog and
+// closed SQLite hardening table for managed connections.
 package hardening
 
 import (
@@ -55,14 +55,14 @@ type Item struct {
 	Requirement string
 }
 
-// Spec holds a snapshot of the closed hardening table and registered routes.
+// Spec holds a snapshot of the closed hardening table and authoritative route catalog.
 type Spec struct {
 	Limits            []LimitRow
 	Items             []Item
 	ApprovedFunctions []string
 	DDLFunctions      []string
 	ApprovedModules   []string
-	Routes            []Route
+	Routes            []RouteSpec
 }
 
 var limitTable = []LimitRow{
@@ -139,7 +139,7 @@ func makeSet(items []string) map[string]bool {
 	return m
 }
 
-// Policy returns a copy of the closed hardening specification and registered routes.
+// Policy returns a copy of the closed hardening specification and authoritative route catalog.
 func Policy() Spec {
 	return Spec{
 		Limits:            slices.Clone(limitTable),
@@ -147,7 +147,7 @@ func Policy() Spec {
 		ApprovedFunctions: slices.Clone(approvedFunctions),
 		DDLFunctions:      slices.Clone(ddlFunctions),
 		ApprovedModules:   slices.Clone(approvedModules),
-		Routes:            registeredRoutes(),
+		Routes:            slices.Clone(routeCatalog),
 	}
 }
 

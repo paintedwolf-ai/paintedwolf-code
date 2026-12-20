@@ -29,13 +29,15 @@ func TestRecordsEntryInEveryFrame(t *testing.T) {
 		{"one root", []string{"root"}},
 		{"root labeled like the entry", []string{strings.TrimSuffix(workspace.RecordsName, ".db")}},
 		{"root labeled like the entry in another case", []string{strings.ToUpper(strings.TrimSuffix(workspace.RecordsName, ".db"))}},
+		{"root labeled with .db suffix", []string{workspace.RecordsName}},
+		{"root labeled in preview namespace", []string{"preview-1"}},
 	} {
 		t.Run(session.name, func(t *testing.T) {
 			f, private, frame, launches := recordsFixture(t, session.labels)
 			names := []string{workspace.RecordsName}
 			for _, e := range frame.Entries() {
-				if strings.EqualFold(e.Name, workspace.RecordsName) {
-					t.Fatalf("root %q took the reserved name", e.Label)
+				if workspace.ReservedOperand(e.Name) {
+					t.Fatalf("root %q took reserved operand %q", e.Label, e.Name)
 				}
 				names = append(names, e.Name)
 			}
@@ -49,6 +51,7 @@ func TestRecordsEntryInEveryFrame(t *testing.T) {
 				{`stat -c '%s' ` + records, "0\n"},
 				{`sqlite3 ` + records + ` 'CREATE TEMP TABLE t(x); INSERT INTO t VALUES(7); SELECT x FROM t'`, "7\n"},
 				{`cd "$db" && sqlite3 ` + workspace.RecordsName + ` 'SELECT 19'`, "19\n"},
+				{`mkdir -p nested/sub && cd nested/sub && sqlite3 "$db/` + workspace.RecordsName + `" 'SELECT 23'`, "23\n"},
 			} {
 				got := callComposedProgram(t, f, probe.script)
 				if got.Status != 0 || got.Stdout != probe.want {

@@ -3,39 +3,81 @@
 package hardeningtest
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 )
 
-var allRouteIDs = []hardening.RouteID{
-	hardening.RouteSQLite3,
-	hardening.RoutePython,
-	hardening.RouteSavedView,
-	hardening.RouteWait,
-	hardening.RouteSubscribe,
+// AllRouteIDs returns every route ID declared in the authoritative route catalog.
+func AllRouteIDs() []hardening.RouteID {
+	catalog := hardening.Policy().Routes
+	out := make([]hardening.RouteID, 0, len(catalog))
+	for _, r := range catalog {
+		out = append(out, r.ID)
+	}
+	return out
 }
 
-// AllRouteIDs returns the closed set of agent SQL route identifiers.
-func AllRouteIDs() []hardening.RouteID { return slices.Clone(allRouteIDs) }
+// ActiveRouteIDs returns the authoritative list of routes active at this revision.
+func ActiveRouteIDs() []hardening.RouteID {
+	catalog := hardening.Policy().Routes
+	var out []hardening.RouteID
+	for _, r := range catalog {
+		if r.Active {
+			out = append(out, r.ID)
+		}
+	}
+	return out
+}
 
-// Registry stores isolated agent SQL route constructors for test controls.
+// ValidRouteID reports whether id is declared in the authoritative route catalog.
+func ValidRouteID(id hardening.RouteID) bool {
+	return slices.Contains(AllRouteIDs(), id)
+}
+
+// LiveConnection exposes a route's live managed SQLite connection to invariant
+// checks. RawConn provides direct SQLite introspection (sqlite3_limit,
+// pragma_function_list, pragma_module_list, PRAGMA readbacks); Eval runs a SQL
+// statement through the route's real admission, authorizer, and execution path
+// and returns captured output plus any refusal error.
+type LiveConnection struct {
+	Route           hardening.RouteID
+	RawConn         *sql.Conn
+	KnownGoodSQL    string
+	WantKnownGood   string
+	Eval              func(ctx context.Context, statement string) (string, error)
+	VerifyAdmission   func(err error) error
+	VerifyFileRefusal func(err error) error
+	VerifyMissing     func(err error) error
+	Close             func() error
+}
+
+// Route binds a declared RouteID to its live managed-connection constructor.
+type Route struct {
+	ID   hardening.RouteID
+	Open func(ctx context.Context) (*LiveConnection, error)
+}
+
+// Registry stores typed agent SQL route constructors for exact active-route verification.
 type Registry struct {
 	mu     sync.RWMutex
-	routes map[hardening.RouteID]hardening.Route
+	routes map[hardening.RouteID]Route
 }
 
 // NewRegistry returns an empty route registry.
 func NewRegistry() *Registry {
-	return &Registry{routes: map[hardening.RouteID]hardening.Route{}}
+	return &Registry{routes: map[hardening.RouteID]Route{}}
 }
 
 // Register adds route to r, rejecting unknown IDs, nil constructors, and duplicates.
-func (r *Registry) Register(route hardening.Route) error {
-	if !hardening.ValidRouteID(route.ID) {
+func (r *Registry) Register(route Route) error {
+	if !ValidRouteID(route.ID) {
 		return fmt.Errorf("unknown agent SQL route %q", route.ID)
 	}
 	if route.Open == nil {
@@ -50,20 +92,12 @@ func (r *Registry) Register(route hardening.Route) error {
 	return nil
 }
 
-// Lookup returns the registered route for id, if present.
-func (r *Registry) Lookup(id hardening.RouteID) (hardening.Route, bool) {
+// Routes returns all registered routes in canonical catalog order.
+func (r *Registry) Routes() []Route {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	route, ok := r.routes[id]
-	return route, ok
-}
-
-// Routes returns all registered routes in canonical RouteID order.
-func (r *Registry) Routes() []hardening.Route {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := make([]hardening.Route, 0, len(r.routes))
-	for _, id := range allRouteIDs {
+	out := make([]Route, 0, len(r.routes))
+	for _, id := range AllRouteIDs() {
 		if route, ok := r.routes[id]; ok {
 			out = append(out, route)
 		}
@@ -71,33 +105,41 @@ func (r *Registry) Routes() []hardening.Route {
 	return out
 }
 
-// RequireNonEmpty returns all registered routes or an error if none are registered.
-func (r *Registry) RequireNonEmpty() ([]hardening.Route, error) {
-	routes := r.Routes()
-	if len(routes) == 0 {
-		return nil, errors.New("agent SQL route registry is empty")
+// RequireExactActive asserts that r holds exact 1-to-1 coverage of expected:
+// every expected active route must be registered and no unexpected route may
+// be present. Removing any active route fails.
+func (r *Registry) RequireExactActive(expected []hardening.RouteID) ([]Route, error) {
+	if len(expected) == 0 {
+		return nil, errors.New("expected active route list is empty")
 	}
-	return routes, nil
-}
-
-// Routes returns all routes registered in the shared hardening registry.
-func Routes() []hardening.Route { return hardening.Policy().Routes }
-
-// RequireRoutes returns all shared routes or fails if the registry is empty.
-func RequireRoutes() ([]hardening.Route, error) {
-	routes := Routes()
-	if len(routes) == 0 {
-		return nil, errors.New("agent SQL route registry is empty")
-	}
-	return routes, nil
-}
-
-// LookupRoute looks up a route in the shared hardening registry.
-func LookupRoute(id hardening.RouteID) (hardening.Route, bool) {
-	for _, route := range Routes() {
-		if route.ID == id {
-			return route, true
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	wantSet := make(map[hardening.RouteID]bool, len(expected))
+	var missing []string
+	for _, id := range expected {
+		if !ValidRouteID(id) {
+			return nil, fmt.Errorf("expected unknown route %q", id)
+		}
+		wantSet[id] = true
+		if _, ok := r.routes[id]; !ok {
+			missing = append(missing, string(id))
 		}
 	}
-	return hardening.Route{}, false
+	var extra []string
+	for id := range r.routes {
+		if !wantSet[id] {
+			extra = append(extra, string(id))
+		}
+	}
+	if len(missing) > 0 || len(extra) > 0 {
+		return nil, fmt.Errorf("active route coverage mismatch: missing=[%s] extra=[%s]",
+			strings.Join(missing, ","), strings.Join(extra, ","))
+	}
+	out := make([]Route, 0, len(expected))
+	for _, id := range AllRouteIDs() {
+		if wantSet[id] {
+			out = append(out, r.routes[id])
+		}
+	}
+	return out, nil
 }
