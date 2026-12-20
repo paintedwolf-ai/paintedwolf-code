@@ -167,7 +167,7 @@ func TestReviewPhaseOffersItsVerdictSchema(t *testing.T) {
 	metas := []tools.ToolMeta{{Name: "submit_verdict", ArgsSchema: catalog}, {Name: "read", ArgsSchema: map[string]any{"type": "object"}}}
 	frame := inject.CoordinatorTurnFrame{Runtime: inject.WorkflowRuntimeSnapshot{PhaseExit: &inject.PhaseExitView{SubmitVerdictArgsSchema: phase}}}
 
-	offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), toolsurface.Compile([]string{"submit_verdict", "read"}, nil), metas, nil, phaseVerdictSchema(frame))
+	offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), toolsurface.Compile([]string{"submit_verdict", "read"}, nil), "", metas, nil, nil, phaseVerdictSchema(frame))
 	var verdict tools.ToolMeta
 	for _, meta := range offered {
 		if meta.Name == "submit_verdict" {

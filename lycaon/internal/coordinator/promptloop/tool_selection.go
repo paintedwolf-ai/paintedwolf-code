@@ -1,12 +1,23 @@
 package promptloop
 
 import (
+	"strings"
+
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
+
+// commandOfferOption binds command schema projection to the surface's declared
+// command_effects and progress visibility.
+type commandOfferOption struct {
+	Effects  []toolcontract.CommandEffectClass `json:"effects,omitempty"`
+	Progress bool                              `json:"progress"`
+}
 
 // offerSelection follows plan promotion through the final schema projection.
 type offerSelection struct {
@@ -46,21 +57,35 @@ func (s offerSelection) offer(input, offered tools.ToolMeta, schema modelcall.To
 }
 
 // Project the plan's callable tools and phase-specific verdict guidance.
-func trimCoordinatorToolMetasForPlan(selection offerSelection, plan toolsurface.Plan, all []tools.ToolMeta, taskAllowlist []string, verdictSchema map[string]any) []tools.ToolMeta {
+func trimCoordinatorToolMetasForPlan(
+	selection offerSelection,
+	plan toolsurface.Plan,
+	surfaceID string,
+	all []tools.ToolMeta,
+	unprojected func(string) (tools.ToolMeta, bool),
+	taskAllowlist []string,
+	verdictSchema map[string]any,
+) []tools.ToolMeta {
 	out := make([]tools.ToolMeta, 0, len(all))
 	for _, meta := range all {
 		if !plan.Immediate(meta.Name) {
 			continue
 		}
-		outMeta, schema, option := projectCoordinatorOffer(plan, meta, taskAllowlist, verdictSchema)
-		selection.offer(meta, outMeta, schema, option)
+		input := meta
+		if meta.Name == "command" && unprojected != nil {
+			if raw, ok := unprojected(meta.Name); ok {
+				input = raw
+			}
+		}
+		outMeta, schema, option := projectCoordinatorOffer(plan, surfaceID, meta, taskAllowlist, verdictSchema)
+		selection.offer(input, outMeta, schema, option)
 		out = append(out, outMeta)
 	}
 	return out
 }
 
 // Immediate and deferred offers share the same schema authority.
-func projectCoordinatorOffer(plan toolsurface.Plan, meta tools.ToolMeta, taskAllowlist []string, verdictSchema map[string]any) (tools.ToolMeta, modelcall.ToolAuthority, any) {
+func projectCoordinatorOffer(plan toolsurface.Plan, surfaceID string, meta tools.ToolMeta, taskAllowlist []string, verdictSchema map[string]any) (tools.ToolMeta, modelcall.ToolAuthority, any) {
 	var schema modelcall.ToolAuthority
 	var option any
 	if meta.Name == "submit_verdict" {
@@ -75,8 +100,21 @@ func projectCoordinatorOffer(plan toolsurface.Plan, meta tools.ToolMeta, taskAll
 		schema, option = modelcall.ToolSpawnScope, taskAllowlist
 		outMeta = guard.ApplySpawnAllowlistSchema(outMeta, taskAllowlist)
 	case "command":
-		schema, option = modelcall.ToolProgress, plan.Immediate(progress.AuthoringToolID)
 		outMeta = projectCoordinatorCommandProgress(outMeta, plan)
+		if strings.TrimSpace(surfaceID) != "" {
+			effects, err := surfacecatalog.CommandEffects(surfaceID)
+			if err != nil {
+				// Do not silently fall back to progress authority on a failed declared-surface lookup.
+				return outMeta, "", nil
+			}
+			schema = modelcall.ToolCommandEffects
+			option = commandOfferOption{
+				Effects:  effects.Classes(),
+				Progress: plan.Immediate(progress.AuthoringToolID),
+			}
+		} else {
+			schema, option = modelcall.ToolProgress, plan.Immediate(progress.AuthoringToolID)
+		}
 	}
 	return outMeta, schema, option
 }

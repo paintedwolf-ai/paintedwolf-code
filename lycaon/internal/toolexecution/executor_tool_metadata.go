@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"context"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/jsonvalue"
@@ -139,7 +140,7 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 		if len(meta.DescriptionEffects) == 0 {
 			if cfg := e.schemasFor(ctx, ""); cfg != nil {
 				if declared, ok := cfg.ToolMeta("command"); ok {
-					meta.DescriptionEffects = declared.DescriptionEffects
+					meta.DescriptionEffects = maps.Clone(declared.DescriptionEffects)
 				}
 			}
 		}

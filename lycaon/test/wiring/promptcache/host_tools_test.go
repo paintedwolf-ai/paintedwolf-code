@@ -106,7 +106,7 @@ func validateToolTransitions(previous, current sentLayout) error {
 			if r.Reason != string(next.Authority) || old.Authority == "" || old.Authority == next.Authority {
 				return fmt.Errorf("no admission change for %q", r.Source)
 			}
-		} else if r.Reason != string(next.Schema) || old.Schema != next.Schema || old.Binding != next.Binding || old.Input != next.Input || old.Option == next.Option {
+		} else if !modelcall.IsAdmittedSchemaAuthority(next.Schema) || r.Reason != string(next.Schema) || old.Schema != next.Schema || old.Binding != next.Binding || old.Input != next.Input || old.Option == next.Option {
 			return fmt.Errorf("no projection change for %q", r.Source)
 		}
 		receipts[r.Source] = r
@@ -438,5 +438,41 @@ func TestValidateStandingTransitionsDispatchBoundContract(t *testing.T) {
 	unrelated.Receipts = transitionReceipts(s2, unrelated)
 	if err := validateAppendOnly(s2, unrelated); err == nil {
 		t.Fatal("expected unrelated standing source during surface switch to fail")
+	}
+}
+
+func TestValidateToolTransitionsAdmitsCommandEffectsAuthority(t *testing.T) {
+	l := newHostSendLedger(t, t.Name())
+	unprojected := tools.ToolMeta{Name: "command", Description: "base command", ArgsSchema: map[string]any{"type": "object"}}
+	send := func(call, desc string, effects []string) sentLayout {
+		t.Helper()
+		offered := tools.ToolMeta{Name: "command", Description: desc, ArgsSchema: map[string]any{"type": "object"}}
+		s := make(modelcall.ToolSelection)
+		s.Decide(unprojected, offered, modelcall.ToolSurface, modelcall.ToolCommandEffects, effects)
+		messages := []api.Message{
+			{ID: "system", Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
+		}
+		prov := modelcall.BuildPromptProvenance(messages, []tools.ToolMeta{offered}, "session", "coordinator", "same")
+		prov.ToolSelection = s
+		recordSentLayout(l.route, call, modelcall.CompletionRequest{Tools: []tools.ToolMeta{offered}, Messages: messages, Provenance: prov})
+		value, _ := l.layouts.Load(call)
+		return value.(sentLayout)
+	}
+	investigate := send("send-1", "base command mutation external", []string{"read_only", "mutation", "external_exec", "network_egress"})
+	park := send("send-2", "base command", []string{"read_only"})
+	park.Receipts = transitionReceipts(investigate, park)
+	if !slices.ContainsFunc(park.Receipts, func(r sentLayoutReceipt) bool {
+		return r.Source == "tool:command" && r.Reason == string(modelcall.ToolCommandEffects)
+	}) {
+		t.Fatalf("transition receipts = %+v, want %s receipt for tool:command", park.Receipts, modelcall.ToolCommandEffects)
+	}
+	if err := validateToolTransitions(investigate, park); err != nil {
+		t.Fatalf("valid command_effects transition failed: %v", err)
+	}
+	// If the option did not change, no transition receipt is emitted and validation rejects the edit.
+	unexplained := send("send-3", "base command drifted", []string{"read_only"})
+	unexplained.Receipts = transitionReceipts(park, unexplained)
+	if err := validateToolTransitions(park, unexplained); err == nil {
+		t.Fatal("expected unexplained command description change with identical option to fail")
 	}
 }
