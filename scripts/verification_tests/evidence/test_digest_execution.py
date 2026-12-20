@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -402,6 +403,117 @@ class VerificationResultsDiagnosticsTests(unittest.TestCase):
             self.assertTrue(result["completed"])
             self.assertEqual(result["process_exit_code"], 0)
             self.assertNotIn("process_diagnostics", result)
+
+
+class GoTestDigestWrapperTests(unittest.TestCase):
+    def _run_wrapper(self, root, *, go_rc, stderr_text=""):
+        scripts_src = Path(__file__).resolve().parents[2]
+        scripts_dst = root / "scripts"
+        scripts_dst.mkdir()
+        for name in (
+            "go-test-digest.sh", "test-digest.py", "verification_results.py",
+            "verification_state.py", "verification_timings.py", "test-run-manifest.py",
+            "process-group-watchdog.py", "digest-run-lock.sh", "test-run-isolation.sh",
+            "test-run-lease.py", "artifact-paths.sh", "artifact_paths.py",
+        ):
+            shutil.copy2(scripts_src / name, scripts_dst / name)
+        (scripts_dst / "test-source-snapshot.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
+        (scripts_dst / "repo-snapshot-lock.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
+        (scripts_dst / "document-core-env.sh").write_text("#!/usr/bin/env bash\nexport LYCAON_DOCUMENT_CORE_BINARY=/nonexistent\n")
+        (scripts_dst / "test-execution.py").write_text(
+            "import sys\n"
+            "action = sys.argv[1]\n"
+            "if action == 'holding':\n"
+            "    raise SystemExit(0)\n"
+            "if action == 'backstop':\n"
+            "    print('60')\n"
+            "    raise SystemExit(0)\n"
+            "if action == 'go-arguments':\n"
+            "    args = sys.argv[sys.argv.index('--') + 1:]\n"
+            "    sys.stdout.buffer.write(('\\0'.join(['1', '1', '1', *args]) + '\\0').encode())\n"
+            "    raise SystemExit(0)\n"
+            "raise SystemExit(2)\n"
+        )
+        (root / "lycaon").mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                        "commit", "--allow-empty", "-qm", "init"], cwd=root, check=True)
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+
+        fake_bin = root / "bin"
+        fake_bin.mkdir()
+        fake_go = fake_bin / "go"
+        fake_go.write_text(
+            "#!/usr/bin/env bash\n"
+            "printf '%s\\n' '{\"Package\":\"example/a\",\"Test\":\"TestOne\",\"Action\":\"pass\"}'\n"
+            "printf '%s\\n' '{\"Package\":\"example/a\",\"Action\":\"pass\"}'\n"
+            "if [[ -n \"${STUB_GO_EVENTS_FILE:-}\" ]]; then\n"
+            "  printf '%s\\n' '{\"package\":\"example/a\",\"exit_code\":0}' >\"${STUB_GO_EVENTS_FILE}\"\n"
+            "fi\n"
+            "if [[ -n \"${STUB_GO_STDERR:-}\" ]]; then\n"
+            "  printf '%s' \"${STUB_GO_STDERR}\" >&2\n"
+            "fi\n"
+            "exit \"${STUB_GO_RC}\"\n"
+        )
+        fake_go.chmod(0o755)
+
+        stage_result = root / "stage-result.json"
+        stage_raw = root / "stage-raw.json"
+        stage_events = root / "stage-events.jsonl"
+        artifacts = root / "artifacts"
+        env = {
+            **os.environ,
+            "PATH": str(fake_bin) + os.pathsep + os.environ["PATH"],
+            "PW_ARTIFACT_ROOT": str(artifacts),
+            "PW_SOURCE_ROOT_ORIGINAL": str(root),
+            "PW_SOURCE_SNAPSHOT_COMMIT": head,
+            "GO_TEST_P": "1",
+            "GO_TEST_PARALLEL": "1",
+            "PW_GO_TEST_TIMEOUT_SECONDS": "60",
+            "PW_TEST_STAGE_RESULT": str(stage_result),
+            "PW_TEST_STAGE_RAW": str(stage_raw),
+            "PW_TEST_STAGE_EVENTS": str(stage_events),
+            "STUB_GO_RC": str(go_rc),
+            "STUB_GO_STDERR": stderr_text,
+            "STUB_GO_EVENTS_FILE": str(stage_events),
+        }
+        env.pop("PW_TEST_REPLAY_MANIFEST", None)
+        proc = subprocess.run(
+            ["bash", str(scripts_dst / "go-test-digest.sh"), "--", "./..."],
+            cwd=root, env=env, capture_output=True, text=True, check=False,
+        )
+        return proc, json.loads(stage_result.read_text()), artifacts
+
+    def test_wrapper_propagates_zero_exit_and_omits_process_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            proc, result, _ = self._run_wrapper(Path(directory), go_rc=0)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertTrue(result["completed"])
+            self.assertEqual(result["process_exit_code"], 0)
+            self.assertEqual(result["packages"], {"example/a": "pass"})
+            self.assertNotIn("process_diagnostics", result)
+
+    def test_wrapper_propagates_nonzero_exit_fail_closed_and_records_diagnostics(self):
+        for stderr_text in ("", "fatal: synthetic wrapper error\n"):
+            with self.subTest(stderr_bytes=len(stderr_text.encode())), tempfile.TemporaryDirectory() as directory:
+                proc, result, artifacts = self._run_wrapper(Path(directory), go_rc=1, stderr_text=stderr_text)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertFalse(result["completed"])
+                self.assertEqual(result["process_exit_code"], 1)
+                self.assertEqual(result["packages"], {"example/a": "pass"})
+                diag = result["process_diagnostics"]
+                self.assertIsInstance(diag["go_pgid"], int)
+                self.assertGreater(diag["go_pgid"], 0)
+                self.assertEqual(diag["go_stderr_bytes"], len(stderr_text.encode()))
+                self.assertTrue(diag["watchdog_alive_before_reap"])
+                self.assertFalse(diag["timeout_flag_present"])
+                self.assertEqual(diag["package_events"], {"example/a": 0})
+                failure_rel = (artifacts / "last-run" / "latest-go-failure").read_text().strip()
+                retained_stderr = artifacts / "last-run" / failure_rel / "go-test.stderr"
+                if stderr_text:
+                    self.assertEqual(retained_stderr.read_text(), stderr_text)
+                else:
+                    self.assertFalse(retained_stderr.exists())
 
 
 if __name__ == "__main__":
