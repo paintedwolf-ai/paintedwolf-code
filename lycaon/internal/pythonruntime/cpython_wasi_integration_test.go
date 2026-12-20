@@ -10,17 +10,54 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+type sharedCPythonKey struct {
+	imageDir     string
+	useBootstrap bool
+}
+
+type sharedCPythonEntry struct {
+	rt          *WazeroRuntime
+	manifest    *ImageManifest
+	imageDir    string
+	scratchRoot string
+}
+
+var (
+	sharedCPythonMu sync.Mutex
+	sharedCPython   = map[sharedCPythonKey]*sharedCPythonEntry{}
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	sharedCPythonMu.Lock()
+	for k, entry := range sharedCPython {
+		_ = entry.rt.Close(context.Background())
+		_ = os.RemoveAll(entry.scratchRoot)
+		delete(sharedCPython, k)
+	}
+	sharedCPythonMu.Unlock()
+	os.Exit(code)
+}
+
 func loadRealCPythonRuntime(t *testing.T, useBootstrap bool) (*WazeroRuntime, *ImageManifest, string) {
 	t.Helper()
 	imageDir := strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR"))
 	if imageDir == "" {
 		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set; skipping real CPython/WASI integration test")
+	}
+
+	key := sharedCPythonKey{imageDir: imageDir, useBootstrap: useBootstrap}
+	sharedCPythonMu.Lock()
+	defer sharedCPythonMu.Unlock()
+	if entry, ok := sharedCPython[key]; ok {
+		return entry.rt, entry.manifest, entry.imageDir
 	}
 
 	manifestPath := filepath.Join(imageDir, "image-manifest.json")
@@ -33,6 +70,9 @@ func loadRealCPythonRuntime(t *testing.T, useBootstrap bool) (*WazeroRuntime, *I
 	wasmBytes, err := os.ReadFile(wasmPath)
 	testutil.FailErr(t, "read python.wasm", err)
 
+	scratchRoot, err := os.MkdirTemp("", "pw-cpython-shared-scratch-*")
+	testutil.FailErr(t, "create shared scratch root", err)
+
 	ctx := context.Background()
 	rt, err := NewWazeroRuntime(ctx, RuntimeConfig{
 		WasmBytes:           wasmBytes,
@@ -40,12 +80,20 @@ func loadRealCPythonRuntime(t *testing.T, useBootstrap bool) (*WazeroRuntime, *I
 		Manifest:            manifest,
 		EnforceImportAudit:  true,
 		UseTrustedBootstrap: useBootstrap,
-		ScratchRoot:         t.TempDir(),
+		ScratchRoot:         scratchRoot,
 		Clock:               NewSystemClock(),
 		Entropy:             CryptoEntropy{},
 	})
-	testutil.FailErr(t, "create wazero runtime for real CPython/WASI", err)
-	t.Cleanup(func() { _ = rt.Close(context.Background()) })
+	if err != nil {
+		_ = os.RemoveAll(scratchRoot)
+		testutil.FailErr(t, "create wazero runtime for real CPython/WASI", err)
+	}
+	sharedCPython[key] = &sharedCPythonEntry{
+		rt:          rt,
+		manifest:    manifest,
+		imageDir:    imageDir,
+		scratchRoot: scratchRoot,
+	}
 	return rt, manifest, imageDir
 }
 
