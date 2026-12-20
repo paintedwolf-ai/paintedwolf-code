@@ -552,18 +552,3 @@ func (r *WazeroRuntime) classifyOutcome(execCtx context.Context, latch *StopLatc
 	res.CleanCompletion = false
 	res.Diagnostics = append(res.Diagnostics, runErr.Error())
 }
-
-// AuditCompiledModule inspects an already-compiled wazero module's imported
-// functions against policy.
-func AuditCompiledModule(compiled wazero.CompiledModule, policy []WasmImportSpec) *ImportAuditReport {
-	imports := compiled.ImportedFunctions()
-	observed := make([]WasmImportSpec, 0, len(imports))
-	for _, fn := range imports {
-		modName, fnName, ok := fn.Import()
-		if !ok {
-			continue
-		}
-		observed = append(observed, WasmImportSpec{Module: modName, Name: fnName, Kind: "func"})
-	}
-	return AuditObservedImports(observed, policy)
-}

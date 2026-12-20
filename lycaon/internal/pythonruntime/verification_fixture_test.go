@@ -43,7 +43,16 @@ func AuditModuleImports(ctx context.Context, wasmBytes []byte, policy []WasmImpo
 	if err != nil {
 		return nil, fmt.Errorf("compile wasm for import audit: %w", err)
 	}
-	return AuditCompiledModule(compiled, policy), nil
+	imports := compiled.ImportedFunctions()
+	observed := make([]WasmImportSpec, 0, len(imports))
+	for _, fn := range imports {
+		modName, fnName, ok := fn.Import()
+		if !ok {
+			continue
+		}
+		observed = append(observed, WasmImportSpec{Module: modName, Name: fnName, Kind: "func"})
+	}
+	return AuditObservedImports(observed, policy), nil
 }
 
 // NewConfiguredRuntime constructs the explicitly requested backend (or
