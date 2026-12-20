@@ -334,10 +334,10 @@ func applyDatabaseRecovery(ctx context.Context, gc *oar.GuardContext, profile st
 	gc.ObservationData["database_namespace"] = facts.Namespace
 	gc.ObservationData["database_visible"] = append([]string{}, facts.Visible...)
 	gc.ObservationData["database_visible_more"] = facts.More
-	// Ordinary output save and writable SQL authority are derived from their
-	// own live recipient capabilities (not coupled to each other).
+	// Ordinary output save derives from RedirectPublication (write owner),
+	// independent of tee and independent of writable SQL authority (sqlite3 session).
 	notAsk := gc.Session.SessionMode != string(api.SessionModeAsk)
-	canSave := facts.Save && notAsk && canQuery && gc.Reach.ProgramMode("tee", "each-target")
+	canSave := facts.Save && notAsk && canQuery && gc.Reach.RedirectPublication()
 	canWriteSQL := facts.Save && notAsk && gc.Reach.AcceptsField("command", "command") && gc.Reach.ProgramMode("sqlite3", "session")
 	gc.ObservationData["database_save"] = canSave
 	if canWriteSQL {

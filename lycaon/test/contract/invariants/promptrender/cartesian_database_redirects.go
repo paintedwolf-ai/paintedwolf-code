@@ -79,7 +79,7 @@ func runDatabaseRedirects(ctx context.Context, s *Stock, h *oarproducers.Harness
 func databaseRecoveryClass(ctx context.Context, cell oarproducers.AuthCell, facts toolrejection.DatabaseRecovery) string {
 	return fmt.Sprintf("%s|%s|%s|%d|%d|%v|%v|%v|%v|%v|%v|%v|%v", cell.Role, cell.Mode, cell.Posture, cell.Reach.Status("command"), cell.Reach.Status("python"),
 		cell.Reach.AcceptsField("command", "command"), cell.Reach.AcceptsField("python", "module"),
-		cell.Reach.ProgramMode("sqlite3", "query"), cell.Reach.ProgramMode("sqlite3", "session"), cell.Reach.ProgramMode("tee", "each-target"),
+		cell.Reach.ProgramMode("sqlite3", "query"), cell.Reach.ProgramMode("sqlite3", "session"), cell.Reach.RedirectPublication(),
 		cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", facts.Discovery, ".tables"), cell.Reach.ProgramInvocation(ctx, "ls", facts.Namespace), cell.IsBoundary)
 }
 

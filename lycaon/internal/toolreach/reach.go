@@ -57,12 +57,13 @@ const (
 
 // Request is one frozen model request; the zero value reaches nothing.
 type Request struct {
-	offered      []string
-	plan         toolsurface.Plan
-	programs     Programs
-	programModes ProgramModes
-	schemas      map[string]map[string]any
-	known        bool
+	offered             []string
+	plan                toolsurface.Plan
+	programs            Programs
+	programModes        ProgramModes
+	redirectPublication bool
+	schemas             map[string]map[string]any
+	known               bool
 }
 
 // Programs reports whether a request's profile and surface admit a native command.
@@ -90,10 +91,12 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 	if table == nil {
 		r.programs = nil
 		r.programModes = nil
+		r.redirectPublication = false
 		return r
 	}
 	r.programs = table.Program
 	r.programModes = table.Mode
+	r.redirectPublication = table.RedirectPublication()
 	return r
 }
 

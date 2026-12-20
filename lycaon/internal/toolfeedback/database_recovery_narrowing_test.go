@@ -87,24 +87,35 @@ func TestDatabaseRecoveryNarrowingDropsWritableRoots(t *testing.T) {
 
 	fullReach := promptstest.StockToolReach(t, "command", "python").WithProgramTable(
 		toolreach.NewProgramTable(
-			map[string]bool{"sqlite3": true, "tee": true},
-			map[string]map[string]bool{"sqlite3": {"query": true, "session": true}, "tee": {"each-target": true}},
-		),
-	)
-	saveOnlyReach := promptstest.StockToolReach(t, "command", "python").WithProgramTable(
-		toolreach.NewProgramTable(
-			map[string]bool{"sqlite3": true, "tee": true},
-			map[string]map[string]bool{"sqlite3": {"query": true}, "tee": {"each-target": true}},
-		),
-	)
-	sqlWriteOnlyReach := promptstest.StockToolReach(t, "command", "python").WithProgramTable(
-		toolreach.NewProgramTable(
 			map[string]bool{"sqlite3": true},
 			map[string]map[string]bool{"sqlite3": {"query": true, "session": true}},
-		),
+		).WithRedirectPublication(true),
+	)
+	// Redirect publication allowed WITHOUT tee and WITHOUT sqlite3 session:
+	// proves ordinary output save derives from RedirectPublication, not tee or writable SQL.
+	saveOnlyNoTeeReach := promptstest.StockToolReach(t, "command", "python").WithProgramTable(
+		toolreach.NewProgramTable(
+			map[string]bool{"sqlite3": true},
+			map[string]map[string]bool{"sqlite3": {"query": true}},
+		).WithRedirectPublication(true),
+	)
+	// tee present and writable SQL allowed, WITHOUT RedirectPublication:
+	// proves tee alone cannot grant database_save while writable SQL stays independent.
+	sqlWriteWithTeeNoRedirectReach := promptstest.StockToolReach(t, "command", "python").WithProgramTable(
+		toolreach.NewProgramTable(
+			map[string]bool{"sqlite3": true, "tee": true},
+			map[string]map[string]bool{"sqlite3": {"query": true, "session": true}, "tee": {"each-target": true}},
+		).WithRedirectPublication(false),
+	)
+	// Deferred/loadable command route with RedirectPublication still preserves save and discovery.
+	loadableCommandReach := promptstest.StockToolReach(t, "request_tools", "command").WithProgramTable(
+		toolreach.NewProgramTable(
+			map[string]bool{"sqlite3": true},
+			map[string]map[string]bool{"sqlite3": {"query": true}},
+		).WithRedirectPublication(true),
 	)
 	readOnlyReach := promptstest.StockToolReach(t, "command", "python").WithProgramTable(
-		toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}),
+		toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}).WithRedirectPublication(false),
 	)
 	pythonOnlyReach := promptstest.StockToolReach(t, "python")
 	noToolReach := promptstest.StockToolReach(t)
@@ -127,18 +138,24 @@ func TestDatabaseRecoveryNarrowingDropsWritableRoots(t *testing.T) {
 		t.Fatalf("writable agent: save=%v writable=%v roots=%v more=%v", gc.ObservationData["database_save"], gc.ObservationData["database_writable"], gotRoots, gc.ObservationData["database_roots_more"])
 	}
 
-	// 2. Read-only SQL + writable ordinary destination: ordinary save=true while SQL write roots are empty.
-	gc = deliver("s1", "writable", string(api.SessionModeAgent), saveOnlyReach)
+	// 2. Read-only SQL + RedirectPublication without tee: ordinary save=true while SQL write roots are empty.
+	gc = deliver("s1", "writable", string(api.SessionModeAgent), saveOnlyNoTeeReach)
 	gotRoots, _ = gc.ObservationData["database_roots"].([]string)
 	if gc.ObservationData["database_save"] != true || gc.ObservationData["database_writable"] != false || len(gotRoots) != 0 || gc.ObservationData["database_roots_more"] != 0 {
-		t.Fatalf("save-only reach: save=%v writable=%v roots=%v more=%v", gc.ObservationData["database_save"], gc.ObservationData["database_writable"], gotRoots, gc.ObservationData["database_roots_more"])
+		t.Fatalf("save-only (no tee) reach: save=%v writable=%v roots=%v more=%v", gc.ObservationData["database_save"], gc.ObservationData["database_writable"], gotRoots, gc.ObservationData["database_roots_more"])
 	}
 
-	// 3. Revoke ordinary save independently while keeping writable SQL: save=false while writable roots stay projected.
-	gc = deliver("s1", "writable", string(api.SessionModeAgent), sqlWriteOnlyReach)
+	// 3. Revoke RedirectPublication while keeping tee and writable SQL: save=false while writable roots stay projected.
+	gc = deliver("s1", "writable", string(api.SessionModeAgent), sqlWriteWithTeeNoRedirectReach)
 	gotRoots, _ = gc.ObservationData["database_roots"].([]string)
 	if gc.ObservationData["database_save"] != false || !slices.Equal(gotRoots, wantRoots) || gc.ObservationData["database_roots_more"] != 2 {
-		t.Fatalf("sql-write-only reach: save=%v roots=%v more=%v", gc.ObservationData["database_save"], gotRoots, gc.ObservationData["database_roots_more"])
+		t.Fatalf("sql-write + tee without redirect reach: save=%v roots=%v more=%v", gc.ObservationData["database_save"], gotRoots, gc.ObservationData["database_roots_more"])
+	}
+
+	// 3b. Loadable command route preserves discovery and save when RedirectPublication holds.
+	gc = deliver("s1", "writable", string(api.SessionModeAgent), loadableCommandReach)
+	if gc.ObservationData["database_save"] != true || gc.ObservationData["database_discovery"] == "" {
+		t.Fatalf("loadable command reach: save=%v discovery=%q", gc.ObservationData["database_save"], gc.ObservationData["database_discovery"])
 	}
 
 	// 4. Same rejection delivered after narrowing to Ask mode drops both ordinary save and writable roots.

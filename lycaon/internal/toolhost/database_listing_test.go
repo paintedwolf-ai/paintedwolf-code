@@ -514,11 +514,16 @@ func newNamespaceFixture(t *testing.T) *namespaceFixture {
 	t.Cleanup(func() { f.Boundary.SetProfileSource(nil) })
 	// The recipient sees the projected command and python schemas, as a
 	// model does; recovery calls are offered only where a schema admits them.
+	// Vary tee independently of RedirectPublication so ordinary save cannot
+	// accidentally agree with a synthetic tee gate.
 	writablePrograms := toolreach.NewProgramTable(
+		map[string]bool{"sqlite3": true},
+		map[string]map[string]bool{"sqlite3": {"query": true, "session": true}},
+	).WithRedirectPublication(true)
+	readOnlyPrograms := toolreach.NewProgramTable(
 		map[string]bool{"sqlite3": true, "tee": true},
-		map[string]map[string]bool{"sqlite3": {"query": true, "session": true}, "tee": {"each-target": true}},
-	)
-	readOnlyPrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+		map[string]map[string]bool{"sqlite3": {"query": true}, "tee": {"each-target": true}},
+	).WithRedirectPublication(false)
 	writableCtx := sandbox.WithSessionID(toolreach.WithRequest(ctx, promptstest.StockToolReach(t, "command", "python").WithProgramTable(writablePrograms)), f.Session)
 	readOnlyCtx := sandbox.WithSessionID(toolreach.WithRequest(ctx, promptstest.StockToolReach(t, "command", "python").WithProgramTable(readOnlyPrograms)), f.Session)
 
@@ -616,13 +621,15 @@ func TestDatabaseNamespaceRedirectsFromRealProducers(t *testing.T) {
 			if tc.code == projectpaths.DatabaseOperandProtectedCode && len(got.calls) == 0 {
 				t.Fatalf("%s %s: no inspection offered", mode, tc.script)
 			}
-			// Verify the live recovery resolver's Save fact matches whether
-			// redirecting sqlite3 output into $scratch actually succeeds in this mode.
+			// Verify the live recovery resolver and frozen RedirectPublication
+			// authority match whether executing `>` into $scratch actually
+			// succeeds in this mode (with tee varied inversely).
 			if tc.access == projectpaths.DatabaseCopy {
 				wantSave := mode == api.SessionModeAgent
 				facts, ok := projectpaths.DatabaseRecovery(n.latest, f.Boundary, nil, "")(n.ctx, n.latest.Identity.SessionID, n.latest.ProfileID())
-				if !ok || facts.Save != wantSave {
-					t.Fatalf("%s %s: DatabaseRecovery.Save=%v ok=%v, want %v", mode, tc.script, facts.Save, ok, wantSave)
+				deliveredSave := ok && facts.Save && toolreach.FromContext(n.ctx).RedirectPublication()
+				if !ok || deliveredSave != wantSave {
+					t.Fatalf("%s %s: deliveredSave=%v (facts.Save=%v redirectPub=%v) ok=%v, want %v", mode, tc.script, deliveredSave, facts.Save, toolreach.FromContext(n.ctx).RedirectPublication(), ok, wantSave)
 				}
 				saveRaw, saveErr := f.Call(t, n.ctx, `sqlite3 -readonly "$db/django.db" .tables > "$scratch/tables.txt"`)
 				var saveOut command.ProgramOutcome
