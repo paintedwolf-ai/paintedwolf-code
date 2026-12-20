@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"modernc.org/sqlite"
+	lib "modernc.org/sqlite/lib"
 )
 
 type stageRegistry struct {
@@ -570,8 +571,13 @@ func TestStagedTwoConnectionsIsolationAndBusyCommit(t *testing.T) {
 	}
 	mustRun(t, rF, "BEGIN")
 	mustRun(t, rF, "INSERT INTO notes(k,v) VALUES(30,'after-release')")
-	if err := rF.Commit(); shell.Kind(err) != shell.Busy {
-		t.Fatalf("commit under main read lock: %v (kind %s), want busy", err, shell.Kind(err))
+	if err := rF.Commit(); shell.Kind(err) != shell.Stale {
+		t.Fatalf("commit under main read lock: %v (kind %s), want stale (SQLITE_BUSY)", err, shell.Kind(err))
+	} else {
+		var se *sqlite.Error
+		if !errors.As(err, &se) || se.Code()&255 != lib.SQLITE_BUSY {
+			t.Fatalf("commit under main read lock: %v, want SQLITE_BUSY", err)
+		}
 	}
 	// A's cursor is preserved and can finish reading.
 	var seen []int64

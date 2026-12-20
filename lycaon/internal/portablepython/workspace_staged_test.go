@@ -214,7 +214,7 @@ try:
     b2.commit()
     raise AssertionError("commit succeeded under main read lock")
 except sqlite3.DatabaseError as exc:
-    assert "busy" in str(exc), str(exc)
+    assert "stale" in str(exc), str(exc)
 rest = cur_m.fetchall()
 assert [r[0] for r in rest] == [2, 10], rest
 cur_m.close()

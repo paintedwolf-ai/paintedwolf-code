@@ -40,6 +40,8 @@ func (pythonHardeningSource) Reserve(_ context.Context, _ string, _ int64) (func
 	return func() {}, nil
 }
 
+func (pythonHardeningSource) RecordOutcome(context.Context, string, pythonruntime.OperationOutcome) {}
+
 // openPythonHardeningConnection opens a real staged Python workspace session
 // connection and exposes its managed SQLite connection for F1/F2 checks.
 func openPythonHardeningConnection(ctx context.Context) (*hardening.LiveConnection, error) {
@@ -99,7 +101,7 @@ func openPythonHardeningConnection(ctx context.Context) (*hardening.LiveConnecti
 		Broker:    broker,
 		Budget:    pythonHardeningSource{},
 		Validate:  func(vctx context.Context) error { return frame.Guard(vctx, []string{entry.Key}, func() error { return nil }) },
-	}, pythonruntime.NewStopLatch(), pythonruntime.NoopOperationObserver{})
+	}, pythonruntime.NewStopLatch(nil), pythonHardeningSource{})
 	if sess == nil {
 		return nil, errors.New("python hardening workspace session unavailable")
 	}
