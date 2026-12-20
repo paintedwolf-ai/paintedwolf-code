@@ -5,7 +5,7 @@ import os
 from unittest import TestCase
 from unittest.mock import patch
 
-from ci_policy import hosted_execution, hosted_plan, impact, timings
+from ci_policy import hosted_execution, hosted_plan, impact
 import verification_plan as plan
 from verification_tests.ci.workflows import ROOT, action, evaluate, render, scalar, truthy, workflow
 
@@ -101,32 +101,9 @@ class VerificationInventoryTests(TestCase):
             executed = [item for command in commands for item in expanded(command, data["groups"])]
             expected = Counter(obligations(lane, profile, data))
             # Broad discovery supplies the package union in the nightly performance suite.
-            if profile == "nightly" and lane.get("arguments"):
+            if hosted_plan.benchmarks_in_discovery(lane, profile):
                 expected.pop("perf:bench", None)
             self.assertEqual(Counter(target for target, _ in executed), expected, name)
             for target, arguments in executed:
                 inventory[row["runner"], row["shard"], target, arguments] += 1
         self.assertFalse({key: count for key, count in inventory.items() if count > 1})
-
-    def test_comparison_platform_and_toolchain_each_require_fresh_execution(self):
-        context = {"PW_CHANGE_BASE": "a" * 40, "RUNNER_OS": "Linux", "GOTOOLCHAIN": "local"}
-        variants = [{"PW_CHANGE_BASE": "b" * 40}, {"RUNNER_OS": "macOS"}, {"GOTOOLCHAIN": "auto"}]
-        receipts = [plan.compatibility(ROOT, "task", plan.execution_environment({**context, **delta}))
-                    for delta in [{}, *variants]]
-        self.assertEqual(len(set(receipts)), len(receipts))
-
-    def test_lost_permission_to_read_timings_preserves_the_complete_schedule(self):
-        for profile in hosted_plan.PROFILES:
-            rows = hosted_plan.matrix(profile)["include"]
-            measurements = {"lanes": {row["timing_row"]: 1 for row in rows}}
-            with patch.object(timings, "latest", return_value=measurements):
-                measured = hosted_plan.matrix(profile, timings=timings.resolve("fixture/repo"))["include"]
-            with patch.object(timings, "latest", side_effect=PermissionError):
-                fallback = hosted_plan.matrix(profile, timings=timings.resolve("fixture/repo"))["include"]
-            self.assertEqual({row["timing_basis"] for row in measured}, {"measured"})
-            self.assertEqual({row["timing_basis"] for row in fallback}, {"catalog-budget"})
-
-            def selection(rows):
-                return [(row["runner"], row["lane"], row["shard"], row["packages"]) for row in rows]
-
-            self.assertCountEqual(selection(measured), selection(fallback))

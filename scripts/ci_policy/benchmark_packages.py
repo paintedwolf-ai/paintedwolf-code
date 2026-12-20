@@ -2,6 +2,7 @@
 from pathlib import PurePosixPath
 import sys
 
+from ci_policy.hosted_plan import benchmarks_in_discovery
 from verification_plan import catalog
 
 
@@ -11,8 +12,7 @@ def packages(files):
     if not discovered:
         raise ValueError("no packages with benchmarks found")
     for lane in catalog()["ci"].values():
-        if "nightly" in lane["profiles"] and "perf:bench" in lane["targets"]:
-            discovered.update(lane.get("arguments", []))
+        discovered.update(benchmarks_in_discovery(lane, "nightly"))
     return sorted(discovered)
 
 

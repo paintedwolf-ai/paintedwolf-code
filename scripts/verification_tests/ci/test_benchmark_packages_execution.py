@@ -44,7 +44,7 @@ class BenchmarkPartitionTests(unittest.TestCase):
                         if lane.get("arguments"):
                             # A targeted diagnostic still needs each companion check on its original scope.
                             for target in lane["targets"]:
-                                if target != "perf:bench" or profile in {"integration", "release"}:
+                                if target != "perf:bench" or not hosted_plan.benchmarks_in_discovery(lane, profile):
                                     self.assertIn(["./task", target, "--", *lane["arguments"]], commands)
                         for command in commands:
                             if "perf:bench" in command:
