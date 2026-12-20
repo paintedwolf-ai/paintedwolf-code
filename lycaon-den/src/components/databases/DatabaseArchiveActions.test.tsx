@@ -1,0 +1,119 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { flush } from "solid-js";
+import { afterEach, expect, it, vi } from "vitest";
+import type { DatabaseArchiveRequest, SessionDatabase } from "../../api/types.ts";
+import { stubClient } from "../../test/client-fixture.ts";
+import { DatabaseArchiveActions } from "./DatabaseArchiveActions.tsx";
+
+afterEach(cleanup);
+
+const invoke = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
+const nativeRuntime = vi.fn(() => true);
+vi.mock("../../platform/runtime.ts", () => ({ isTauriRuntime: () => nativeRuntime() }));
+const session = crypto.randomUUID();
+const row: SessionDatabase = {
+  root_id: crypto.randomUUID(), name: "app.db", label: "app", read_only: false,
+  bytes: 1024, generation: 3, last_commit: "", partial: false, plans: [],
+};
+const click = async (name: string) => fireEvent.click(await screen.findByRole("button", { name }));
+
+function mount() {
+  const review = vi.fn(async (_session: string, req: DatabaseArchiveRequest) => ({
+    generation: req.mode === "inspect" || req.action === "export" ? 3 : 4,
+    source_generation: req.action === "export" ? row.generation : 2, digest: "d".repeat(64), tables: ["notes"],
+    sources: ["app.db · files"], partial: true, replaced_rows: 1,
+    image: req.mode === "apply" && req.action === "export" ? "AAH/" : "",
+  }));
+  const client = stubClient({ reviewSessionDatabaseArchive: review });
+  render(() => <DatabaseArchiveActions client={client} sessionId={session} row={row} />);
+  fireEvent.click(screen.getByRole("button", { name: "Files and recovery" }));
+  flush();
+  return review;
+}
+
+it("waits for an accepted native save grant before fetching and publishing exact SQLite bytes", async () => {
+  const original = Blob.prototype.arrayBuffer;
+  if (!original) {
+    Blob.prototype.arrayBuffer = function() {
+      return new Promise<ArrayBuffer>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as ArrayBuffer);
+        reader.onerror = reject;
+        reader.readAsArrayBuffer(this);
+      });
+    };
+  }
+  try {
+    const review = mount();
+    fireEvent.input(screen.getByRole("textbox"), { target: { value: "notes" } });
+    flush();
+    await click("Review export");
+    invoke.mockResolvedValueOnce(null);
+    await click("Approve export");
+    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+    expect(review).toHaveBeenCalledTimes(1);
+    invoke.mockResolvedValueOnce({ path: "/chosen", grant: "only-once" });
+    await click("Approve export");
+    await waitFor(() => expect(invoke).toHaveBeenLastCalledWith("save_bytes", { grant: "only-once", bytes: [0, 1, 255] }));
+    expect(review).toHaveBeenLastCalledWith(session, {
+      ...review.mock.calls[0]?.[1], mode: "apply", digest: "d".repeat(64),
+    });
+  } finally {
+    Blob.prototype.arrayBuffer = original;
+  }
+});
+
+it("checks an uncertain restore without a second destructive approval", async () => {
+  const review = mount();
+  await click("Review recovery");
+  await screen.findByRole("button", { name: "Approve restore" });
+  review.mockRejectedValueOnce(new Error("lost response"));
+  await click("Approve restore");
+  await click("Check transfer receipt");
+  await waitFor(() => expect(review).toHaveBeenCalledTimes(3));
+  expect(review.mock.calls[2]?.[1]).toEqual({ ...review.mock.calls[1]?.[1], mode: "check" });
+});
+
+it("opens the hidden browser picker and reviews selected bytes before import", async () => {
+  nativeRuntime.mockReturnValue(false);
+  try {
+    const review = mount();
+    const input = screen.getByLabelText<HTMLInputElement>("Review SQLite import");
+    expect(input.hidden).toBe(true);
+    const opened = vi.spyOn(input, "click").mockImplementation(() => {});
+    await click("Review import");
+    expect(opened).toHaveBeenCalledOnce();
+    expect(review).not.toHaveBeenCalled();
+    const file = new File(["x"], "export.sqlite");
+    Object.defineProperty(file, "arrayBuffer", { value: async () => new Uint8Array([120]).buffer });
+    fireEvent.change(input, { target: { files: [file] } });
+    await screen.findByRole("button", { name: "Approve import" });
+    expect(review).toHaveBeenCalledOnce();
+    expect(review).toHaveBeenCalledWith(session, expect.objectContaining({
+      action: "import", mode: "inspect", image: "eA==", root_id: row.root_id, generation: row.generation,
+    }));
+  } finally {
+    nativeRuntime.mockReturnValue(true);
+  }
+});
+
+it.each(["revoked", "mismatched"])("releases an accepted grant without writing after a %s export", async (failure) => {
+  invoke.mockReset();
+  nativeRuntime.mockReturnValue(true);
+  const review = mount();
+  fireEvent.input(screen.getByRole("textbox"), { target: { value: "notes" } });
+  flush();
+  await click("Review export");
+  const accepted = await screen.findByRole("button", { name: "Approve export" });
+  if (failure === "revoked") review.mockRejectedValueOnce(new Error("revoked"));
+  else {
+    const inspected = await review.mock.results[0]!.value;
+    review.mockResolvedValueOnce({ ...inspected, digest: "e".repeat(64), image: "AAH/" });
+  }
+  invoke.mockResolvedValueOnce({ path: "/chosen", grant: "unused" }).mockResolvedValueOnce(undefined);
+  fireEvent.click(accepted);
+  await waitFor(() => expect(invoke).toHaveBeenLastCalledWith("discard_save_grant", { grant: "unused" }));
+  expect(invoke.mock.calls.some(([method]) => method === "save_bytes")).toBe(false);
+  expect(review).toHaveBeenCalledTimes(2);
+});

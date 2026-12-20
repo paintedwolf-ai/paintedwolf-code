@@ -276,7 +276,7 @@ func (r *expansionRun) arithmeticOperand(ctx context.Context, n commandsurface.A
 		switch part := n.Word.Parts[0].(type) {
 		case commandsurface.ParameterPart:
 			if part.Index != nil {
-				text, err = r.resolveParameterValue(part)
+				text, err = r.resolveParameterValue(part, false)
 			} else {
 				text, err = r.expander.ExpandScalar(ctx, r.scope, n.Word)
 			}

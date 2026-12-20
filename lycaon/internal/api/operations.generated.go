@@ -239,6 +239,8 @@ var (
 	operationListScanners                       = generatedOperation{ID: "listScanners", Method: "GET", Path: "/v1/scanners"}
 	operationListSessionArtifacts               = generatedOperation{ID: "listSessionArtifacts", Method: "GET", Path: "/v1/sessions/{id}/artifacts", Params: []string{"id"}}
 	operationListSessionBackgroundProcesses     = generatedOperation{ID: "listSessionBackgroundProcesses", Method: "GET", Path: "/v1/sessions/{id}/background", Params: []string{"id"}}
+	operationListSessionDatabases               = generatedOperation{ID: "listSessionDatabases", Method: "GET", Path: "/v1/sessions/{id}/databases", Params: []string{"id"}}
+	operationListSessionInvestigations          = generatedOperation{ID: "listSessionInvestigations", Method: "GET", Path: "/v1/sessions/{id}/investigations", Params: []string{"id"}}
 	operationListSessionInvocations             = generatedOperation{ID: "listSessionInvocations", Method: "GET", Path: "/v1/sessions/{id}/invocations", Params: []string{"id"}}
 	operationListSessionMessages                = generatedOperation{ID: "listSessionMessages", Method: "GET", Path: "/v1/sessions/{id}/messages", Params: []string{"id"}}
 	operationListSessionPreviews                = generatedOperation{ID: "listSessionPreviews", Method: "GET", Path: "/v1/sessions/{id}/previews", Params: []string{"id"}}
@@ -323,6 +325,8 @@ var (
 	operationResumeWorkflowRun                  = generatedOperation{ID: "resumeWorkflowRun", Method: "POST", Path: "/v1/workflow-runs/{id}/resume", Params: []string{"id"}, RecordsPersonAction: true}
 	operationRetrySourceOperation               = generatedOperation{ID: "retrySourceOperation", Method: "POST", Path: "/v1/projects/{id}/source/operations/{operation_id}/retry", Params: []string{"id", "operation_id"}, RecordsPersonAction: true}
 	operationRevertEditorDocumentChange         = generatedOperation{ID: "revertEditorDocumentChange", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/changes/{change_id}/revert", Params: []string{"id", "document_id", "change_id"}, RecordsPersonAction: true}
+	operationReviewSessionDatabase              = generatedOperation{ID: "reviewSessionDatabase", Method: "POST", Path: "/v1/sessions/{id}/databases/review", Params: []string{"id"}, RecordsPersonAction: true}
+	operationReviewSessionDatabaseArchive       = generatedOperation{ID: "reviewSessionDatabaseArchive", Method: "POST", Path: "/v1/sessions/{id}/archives", Params: []string{"id"}, RecordsPersonAction: true}
 	operationRevokeApprovalGrants               = generatedOperation{ID: "revokeApprovalGrants", Method: "POST", Path: "/v1/approval-grants/revoke", RecordsPersonAction: true}
 	operationRevokeElevatedAccess               = generatedOperation{ID: "revokeElevatedAccess", Method: "POST", Path: "/v1/sessions/{id}/elevated-access/revoke", Params: []string{"id"}, RecordsPersonAction: true}
 	operationRevokeMcpOAuth                     = generatedOperation{ID: "revokeMcpOAuth", Method: "DELETE", Path: "/v1/mcp/providers/{provider_id}/oauth", Params: []string{"provider_id"}, RecordsPersonAction: true}
@@ -351,6 +355,7 @@ var (
 	operationSyncEditorDocument                 = generatedOperation{ID: "syncEditorDocument", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/sync", Params: []string{"id", "document_id"}}
 	operationTestProvider                       = generatedOperation{ID: "testProvider", Method: "POST", Path: "/v1/providers/{provider_id}/test", Params: []string{"provider_id"}}
 	operationTestWebResearchProvider            = generatedOperation{ID: "testWebResearchProvider", Method: "POST", Path: "/v1/web-research/providers/{provider_id}/test", Params: []string{"provider_id"}}
+	operationTransferSessionInvestigation       = generatedOperation{ID: "transferSessionInvestigation", Method: "POST", Path: "/v1/sessions/{id}/investigations", Params: []string{"id"}, RecordsPersonAction: true}
 	operationUndoProjectSourceHistory           = generatedOperation{ID: "undoProjectSourceHistory", Method: "POST", Path: "/v1/projects/{id}/source/history/undo", Params: []string{"id"}, RecordsPersonAction: true}
 	operationUpdateApprovalsSettings            = generatedOperation{ID: "updateApprovalsSettings", Method: "PATCH", Path: "/v1/settings/approvals", RecordsPersonAction: true}
 	operationUpdateBlueprint                    = generatedOperation{ID: "updateBlueprint", Method: "PATCH", Path: "/v1/projects/{id}/blueprints/{blueprint_id}", Params: []string{"id", "blueprint_id"}, RecordsPersonAction: true}
@@ -613,6 +618,8 @@ var allGeneratedOperations = []generatedOperation{
 	operationListScanners,
 	operationListSessionArtifacts,
 	operationListSessionBackgroundProcesses,
+	operationListSessionDatabases,
+	operationListSessionInvestigations,
 	operationListSessionInvocations,
 	operationListSessionMessages,
 	operationListSessionPreviews,
@@ -697,6 +704,8 @@ var allGeneratedOperations = []generatedOperation{
 	operationResumeWorkflowRun,
 	operationRetrySourceOperation,
 	operationRevertEditorDocumentChange,
+	operationReviewSessionDatabase,
+	operationReviewSessionDatabaseArchive,
 	operationRevokeApprovalGrants,
 	operationRevokeElevatedAccess,
 	operationRevokeMcpOAuth,
@@ -725,6 +734,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationSyncEditorDocument,
 	operationTestProvider,
 	operationTestWebResearchProvider,
+	operationTransferSessionInvestigation,
 	operationUndoProjectSourceHistory,
 	operationUpdateApprovalsSettings,
 	operationUpdateBlueprint,

@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
@@ -21,7 +22,27 @@ type GlobFiles struct{ Paths *ProgramPaths }
 
 var _ commandsurface.GlobFiles = GlobFiles{}
 
+// ReservedFolder identifies missing database variables before globbing.
+func (GlobFiles) ReservedFolder(name string) bool { return workspace.NamespaceName(name) }
+
 func (g GlobFiles) ListDir(ctx context.Context, dir string, maximum int) ([]commandsurface.GlobEntry, error) {
+	if _, managed, err := g.Paths.DatabaseDirectory(ctx, dir); managed {
+		if err != nil {
+			return nil, err
+		}
+		entries, err := g.Paths.context.Host.Databases.Visible(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var out []commandsurface.GlobEntry
+		for _, e := range entries {
+			out = append(out, commandsurface.GlobEntry{Name: e.Name})
+			if maximum > 0 && len(out) > maximum {
+				break
+			}
+		}
+		return out, nil
+	}
 	bound, err := g.Paths.Bind(ctx, globOperand(dir), false)
 	if err != nil || bound.Null {
 		return nil, globRefusal(err)
@@ -55,6 +76,9 @@ func (g GlobFiles) ListDir(ctx context.Context, dir string, maximum int) ([]comm
 // is not observed: it continues the walk, and only an admitted directory
 // beneath it can list or match.
 func (g GlobFiles) Entry(ctx context.Context, path string) (commandsurface.GlobEntry, bool, error) {
+	if e, ok, err := g.databaseEntry(ctx, path); ok {
+		return e, err == nil, err
+	}
 	if g.rootParent(path) {
 		return commandsurface.GlobEntry{Dir: true}, true, ctx.Err()
 	}
@@ -82,6 +106,9 @@ func (g GlobFiles) Entry(ctx context.Context, path string) (commandsurface.GlobE
 // Admit applies the invocation's read authority, with its boundary, to the
 // candidate's coordinates beneath its admitted root.
 func (g GlobFiles) Admit(ctx context.Context, path string) (bool, error) {
+	if _, ok, err := g.databaseEntry(ctx, path); ok {
+		return err == nil, err
+	}
 	if g.rootParent(path) {
 		return ctx.Err() == nil, ctx.Err()
 	}

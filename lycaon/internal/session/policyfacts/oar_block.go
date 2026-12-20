@@ -228,6 +228,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveEditorConfigMismatch(gc, raised)
 	ObserveGitNoRepositoryOnWriteLeg(gc, raised)
 	ObserveGrepStoppedFiles(gc, raised)
+	ObserveDatabaseLimitedFiles(gc, raised)
 	if len(raised.PythonUnresolvedPlaces) > 0 {
 		places, display, total := projectPythonReferencePlaces(raised.PythonUnresolvedPlaces)
 		gc.PutRejectData(toolrejection.SecretReferenceNotResolvedCode, map[string]any{"secret_unresolved_places": places, "secret_unresolved_places_total": total, "secret_unresolved_places_omitted": total - len(places)})

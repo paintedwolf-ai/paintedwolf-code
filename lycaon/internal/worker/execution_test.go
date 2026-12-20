@@ -50,16 +50,16 @@ func wireExecutionCloseoutPolicy(t *testing.T, manager *session.Host) {
 func newExecutionStack(t *testing.T) (*session.Host, *SQLQueue, *LocalWorkerExecutor, *LocalWorkerPoller) {
 	t.Helper()
 	queue := newTestQueue(t, DefaultWorkersConfig().Poller.MaxConcurrency, testdbseed.DefaultProjectID)
-	testdbseed.InsertProjectRoot(t, queue.db, testdbseed.DefaultProjectID, t.TempDir())
-	store := store.NewSQL(queue.db.(db.ReadHandle))
+	testdbseed.InsertProjectRoot(t, queue.store.db, testdbseed.DefaultProjectID, t.TempDir())
+	store := store.NewSQL(queue.store.db.(db.ReadHandle))
 	mgr := session.NewHost(store, session.Models{Client: llm.NewMockProvider(testMockConfig(t)), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
-	mgr.SetWorkerQueue(queue, queue.Branches)
+	mgr.SetWorkerQueue(queue.reads, queue, &investigationAssignments{store: queue.store, admit: queue.WithTaskAdmission}, queue.Branches)
 	wireExecutionCloseoutPolicy(t, mgr)
 	cfg := DefaultWorkersConfig()
 	queue.SetWorkersConfig(cfg)
 	exec := NewLocalWorkerExecutor(mgr.Workers, queue, mgr.Workspace, mgr.Submissions, mgr.Runner.Transcript, mgr.Runner.Execution, mgr.Workers.Cancel, mgr.Workers.Cancellations)
 	exec.SetPromptInjects(promptstest.InjectRenderer(t))
-	poller := NewLocalWorkerPoller(queue, exec, cfg, discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, queue.reads, exec, cfg, discardOutcomeRecorder{})
 	queue.SetRunningCancel(poller.Abort)
 	return mgr, queue, exec, poller
 }
@@ -68,7 +68,7 @@ func TestCancelMidRun(t *testing.T) {
 	queue := newTestQueue(t, 2, testdbseed.DefaultProjectID, "parent")
 	exec := newBlockExecutor()
 	cfg := DefaultWorkersConfig()
-	poller := NewLocalWorkerPoller(queue, exec, cfg, discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, queue.reads, exec, cfg, discardOutcomeRecorder{})
 	queue.SetRunningCancel(poller.Abort)
 	ctx := context.Background()
 
@@ -93,7 +93,7 @@ func TestCancelMidRun(t *testing.T) {
 	}
 	poller.inflight.Wait()
 
-	got, ok := queue.Get(id)
+	got, ok := queue.reads.Get(id)
 	if !ok {
 		t.Fatal("task missing")
 	}
@@ -132,7 +132,7 @@ func TestConcurrencyCapEnforced(t *testing.T) {
 
 	var running int32
 	exec := &countingExecutor{running: &running}
-	poller := NewLocalWorkerPoller(queue, exec, cfg, discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, queue.reads, exec, cfg, discardOutcomeRecorder{})
 
 	ctx := context.Background()
 	for i := 0; i < 4; i++ {
@@ -201,12 +201,12 @@ func TestParentMessageCapAfterWorkers(t *testing.T) {
 	}
 
 	testutil.WaitFor(t, "five tasks complete", func() bool {
-		failed, err := queue.List(ctx, testdbseed.DefaultProjectID, api.WorkerStatusFailed)
+		failed, err := queue.reads.List(ctx, testdbseed.DefaultProjectID, api.WorkerStatusFailed)
 		testutil.FailErr(t, "list failed workers", err)
 		if len(failed) != 0 {
 			t.Fatalf("worker failed: %s", failed[0].Error)
 		}
-		tasks, err := queue.List(ctx, testdbseed.DefaultProjectID, api.WorkerStatusComplete)
+		tasks, err := queue.reads.List(ctx, testdbseed.DefaultProjectID, api.WorkerStatusComplete)
 		testutil.FailErr(t, "list completed workers", err)
 		return len(tasks) >= 5
 	})
@@ -230,7 +230,7 @@ func TestLocalWorkerPollerRunWaitsForInflightOnCancel(t *testing.T) {
 	queue := newTestQueue(t, 2, testdbseed.DefaultProjectID, "parent")
 	block := newBlockExecutor()
 	cfg := DefaultWorkersConfig()
-	poller := NewLocalWorkerPoller(queue, block, cfg, discardOutcomeRecorder{})
+	poller := NewLocalWorkerPoller(queue, queue.reads, block, cfg, discardOutcomeRecorder{})
 	queue.SetRunningCancel(poller.Abort)
 
 	ctx := context.Background()
