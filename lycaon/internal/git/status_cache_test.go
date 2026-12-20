@@ -525,13 +525,25 @@ func (f *flushOnFirstStatusLoader) Status(ctx context.Context, projectDir string
 	if f.statusN.Add(1) == 1 {
 		// Deterministically flush any duplicate watcher initial resync queued by
 		// StatusCache.GetOrLoad before the first Status call returns.
-		repochange.ResetDebouncerForTest(ctx)
+		repochange.UseDebounce(ctx, repochange.DefaultDebounce)()
 	}
 	return f.inner.Status(ctx, projectDir)
 }
 
 func (f *flushOnFirstStatusLoader) Log(ctx context.Context, projectDir string, opts git.GitLogOpts) ([]git.GitCommit, error) {
 	return f.inner.Log(ctx, projectDir, opts)
+}
+
+func isRootWatcherResync(ev repochange.Event) bool {
+	if ev.Kind != repochange.WorktreeChanged || ev.Source != repochange.SourceWatcher {
+		return false
+	}
+	for _, ch := range ev.Changes {
+		if ch.Path == "." && ch.Kind == repochange.WorktreeChangeResync {
+			return true
+		}
+	}
+	return false
 }
 
 func TestStatusCache_SymlinkedRootDoesNotStartDuplicateWatcher(t *testing.T) {
@@ -547,7 +559,7 @@ func TestStatusCache_SymlinkedRootDoesNotStartDuplicateWatcher(t *testing.T) {
 	resyncs := make(chan string, 4)
 	var resyncCount atomic.Int32
 	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
-		if ev.Kind != repochange.WorktreeChanged || ev.Source != repochange.SourceWatcher {
+		if !isRootWatcherResync(ev) {
 			return
 		}
 		if ev.ProjectDir == wantLink || ev.ProjectDir == wantReal || ev.ProjectDir == absOr(realDir) {
@@ -561,8 +573,8 @@ func TestStatusCache_SymlinkedRootDoesNotStartDuplicateWatcher(t *testing.T) {
 
 	repochange.EnsureRoot(t.Context(), linkDir)
 	t.Cleanup(func() { repochange.CloseRoot(linkDir) })
-	// Drain the single initial watcher resync deterministically.
-	repochange.ResetDebouncerForTest(t.Context())
+	// Drain the single initial watcher root resync deterministically.
+	repochange.UseDebounce(t.Context(), repochange.DefaultDebounce)()
 	testutil.Receive(t, "initial watcher resync for symlinked root", resyncs)
 
 	loader := &flushOnFirstStatusLoader{inner: git.NewManager()}
