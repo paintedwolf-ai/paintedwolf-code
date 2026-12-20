@@ -30,15 +30,15 @@ class ScopedEstimateTests(unittest.TestCase):
             self.assertIsNone(history.scoped_estimate({**record, "setup": [2, 2]}, packages, 2))
 
             now = 100
-            running = {"ticket": "1", "state": "running", "workers": 2, "locks": ["build"],
+            running = {"ticket": "1", "name": "active", "state": "running", "workers": 2, "locks": ["build"],
                        "started_at": now, "estimate": history.scoped_estimate(record, packages, 2)}
-            waiter = {"ticket": "2", "state": "queued", "workers": 4, "locks": ["*"]}
+            waiter = {"ticket": "2", "name": "exclusive", "state": "queued", "workers": 4, "locks": ["*"]}
             record["packages"]["d"] = [1, 1, 20]
             for selection, locks, admitted in [(packages, [], True), ([*packages, "missing"], [], False),
                                                (packages, ["build"], False), ([*packages, "d"], [], False)]:
                 with self.subTest(selection=selection, locks=locks):
                     duration = history.scoped_estimate(record, selection, 2)
-                    candidate = {"ticket": "3", "state": "queued", "workers": 2, "locks": locks, "estimate": duration}
+                    candidate = {"ticket": "3", "name": "later", "state": "queued", "workers": 2, "locks": locks, "estimate": duration}
                     self.assertEqual(resources.blocked_reason(candidate, [running, waiter], now) is None, admitted)
                     if admitted:
                         extra = {**candidate, "state": "running", "started_at": now}

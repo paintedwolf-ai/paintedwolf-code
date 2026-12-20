@@ -706,7 +706,8 @@ class Executor:
                         entry = json.load(lease)
                         entry["phase"] = "execution"
                         write_lease(lease, entry)
-                record_duration(self.queue, [CAPTURE], time.time() - entry["started_at"])
+                if entry.get("started_at") is not None:
+                    record_duration(self.queue, [CAPTURE], time.time() - entry["started_at"])
                 if self.is_stopping():
                     return 128 + self._terminated_signal
                 for request in self.requests:
