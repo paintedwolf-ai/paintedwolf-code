@@ -343,12 +343,6 @@ func worktreeChanges(byPath map[string]WorktreeChangeKind) []WorktreeChange {
 	return changes
 }
 
-// ExpeditePublications starts any pending debounced burst for dir and returns
-// the completion channels of every pending or in-flight delivery for dir.
-func ExpeditePublications(dir string) []<-chan struct{} {
-	return processWatchers().debounce.expedite(dir)
-}
-
 // expedite starts any pending burst for dir on its own goroutine and returns
 // the completion channels of every pending or running delivery for dir.
 func (d *debouncer) expedite(dir string) []<-chan struct{} {

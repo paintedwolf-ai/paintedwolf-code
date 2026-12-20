@@ -135,9 +135,10 @@ func TestDebouncerDoesNotCoverAnUnpublishedEpochBetweenChanges(t *testing.T) {
 	}
 }
 
-func TestExpediteCoversClaimedInFlightDelivery(t *testing.T) {
+func TestPublicationAfterCoversClaimedInFlightDelivery(t *testing.T) {
 	dir := t.TempDir()
 	wantDir := canonicalDir(dir)
+	prior := CurrentEpoch(dir)
 	d := newDebouncer(time.Hour)
 
 	entered := make(chan struct{})
@@ -191,18 +192,16 @@ func TestExpediteCoversClaimedInFlightDelivery(t *testing.T) {
 		t.Fatalf("claimed in-flight state: pending=%d active=%d, want pending=0 active=1", pendingCount, activeCount)
 	}
 
-	waitSet := d.expedite(dir)
-	if len(waitSet) != 1 || waitSet[0] != done {
-		t.Fatalf("expedite wait set = %d channels (match=%t), want 1 matching claimed delivery", len(waitSet), len(waitSet) == 1 && waitSet[0] == done)
+	got := PublicationAfter(dir, prior)
+	if got != done {
+		t.Fatalf("PublicationAfter returned %v, want claimed delivery completion channel %v", got, done)
 	}
 
 	waiterStarted := make(chan struct{})
 	waiterDone := make(chan struct{})
 	go func() {
 		close(waiterStarted)
-		for _, ch := range waitSet {
-			<-ch
-		}
+		<-got
 		close(waiterDone)
 	}()
 	testutil.AwaitClosed(t, "waiter started", waiterStarted)
@@ -210,6 +209,6 @@ func TestExpediteCoversClaimedInFlightDelivery(t *testing.T) {
 	releaseDelivery()
 	testutil.AwaitClosed(t, "waiter observed completion", waiterDone)
 	if !recorded.Load() {
-		t.Fatal("observer callback had not recorded event when expedite completion settled")
+		t.Fatal("observer callback had not recorded event when publication settled")
 	}
 }

@@ -106,17 +106,30 @@ func TestMutationRoutingSeparatesAttachedLinkedMovedAndExternalPaths(t *testing.
 	primaryStart := repochange.CurrentEpoch(primary)
 	secondaryStart := repochange.CurrentEpoch(secondary)
 
-	settlePublications := func(dirs ...string) {
-		t.Helper()
+	capturePriors := func(dirs ...string) map[string]repochange.Epoch {
+		priors := make(map[string]repochange.Epoch, len(dirs))
 		for _, dir := range dirs {
-			for _, done := range repochange.ExpeditePublications(dir) {
-				testutil.AwaitClosed(t, "settle debounced publication for "+dir, done)
+			priors[dir] = repochange.CurrentEpoch(dir)
+		}
+		return priors
+	}
+	settlePublications := func(priors map[string]repochange.Epoch) {
+		t.Helper()
+		inFlight := make([]<-chan struct{}, 0, len(priors))
+		for dir, prior := range priors {
+			if done := repochange.PublicationAfter(dir, prior); done != nil {
+				inFlight = append(inFlight, done)
 			}
+		}
+		repochange.UseDebounce(t.Context(), repochange.DefaultDebounce)()
+		for _, done := range inFlight {
+			testutil.AwaitClosed(t, "settle debounced publication", done)
 		}
 	}
 
 	// 1. Sibling edit, prefix collision, unrelated external edit, and unclassified empty change:
 	// zero attached-root events or epoch advances; sibling catalog invalidated; hooks preserved.
+	priors := capturePriors(primary, secondary, siblingWT, prefixCollision, unrelated)
 	testutil.FailErr(t, "write new sibling file", os.WriteFile(filepath.Join(siblingWT, "pkg/added.go"), []byte("package pkg\n"), 0o644))
 	afterSuccessfulMutationLocations(t.Context(), tctx,
 		mutationLocation{abs: filepath.Join(siblingWT, "pkg/added.go"), display: "../sibling-wt/pkg/added.go"},
@@ -124,7 +137,7 @@ func TestMutationRoutingSeparatesAttachedLinkedMovedAndExternalPaths(t *testing.
 		mutationLocation{abs: filepath.Join(unrelated, ".env"), display: "../unrelated/.env"},
 		mutationLocation{display: "blueprint.md"},
 	)
-	settlePublications(primary, secondary, siblingWT, prefixCollision, unrelated)
+	settlePublications(priors)
 
 	if len(eventsFor(primary)) != 0 || len(eventsFor(secondary)) != 0 {
 		t.Fatalf("external/linked mutations emitted attached-root events: %v", snapshotEvents())
@@ -147,11 +160,12 @@ func TestMutationRoutingSeparatesAttachedLinkedMovedAndExternalPaths(t *testing.
 	relocatedRoot := sourcecatalog.Root{ID: "r1", Path: relocatedWT}
 	relocObsBefore, err := cat.Directories.ObserveDirectory(t.Context(), "proj-routing", relocatedRoot, "pkg", sourcecatalog.DirectoryRead{})
 	testutil.FailErr(t, "prime relocated directory", err)
+	priors = capturePriors(primary, secondary, relocatedWT)
 	testutil.FailErr(t, "write relocated file", os.WriteFile(filepath.Join(relocatedWT, "pkg/moved_edit.go"), []byte("package pkg\n"), 0o644))
 	notifyWorktreeChangedLocations(t.Context(), tctx,
 		mutationLocation{abs: filepath.Join(relocatedWT, "pkg/moved_edit.go"), display: "moved_edit.go"},
 	)
-	settlePublications(primary, secondary, relocatedWT)
+	settlePublications(priors)
 	relocObsAfter, err := cat.Directories.ObserveDirectory(t.Context(), "proj-routing", relocatedRoot, "pkg", sourcecatalog.DirectoryRead{})
 	testutil.FailErr(t, "re-observe relocated directory", err)
 	if relocObsAfter.Invalidation <= relocObsBefore.Invalidation || len(eventsFor(primary)) != 0 {
@@ -159,12 +173,13 @@ func TestMutationRoutingSeparatesAttachedLinkedMovedAndExternalPaths(t *testing.
 	}
 
 	// 3. Cross-root rename, legitimate in-root absolute path, escaping scopeRel guard, and unknown-path root resync.
+	priors = capturePriors(primary, secondary, unrelated)
 	notifyWorktreeChangedLocations(t.Context(), tctx,
 		mutationLocation{rootID: "r1", scopeRel: "pkg/from.go", abs: filepath.Join(primary, "pkg/from.go")},
 		mutationLocation{abs: filepath.Join(secondary, "pkg/to.go")},
 		mutationLocation{rootID: "r1", scopeRel: "../escape/.env", abs: filepath.Join(unrelated, ".env")},
 	)
-	settlePublications(primary, secondary, unrelated)
+	settlePublications(priors)
 	if got := eventsFor(primary); len(got) != 1 || !slices.Equal(got[0].Paths, []string{"pkg/from.go"}) {
 		t.Fatalf("primary events = %+v, want [pkg/from.go]", got)
 	}
@@ -173,8 +188,9 @@ func TestMutationRoutingSeparatesAttachedLinkedMovedAndExternalPaths(t *testing.
 	}
 
 	// Unknown paths inside secondary root publish a whole-root resync without touching primary.
+	priors = capturePriors(primary, secondary)
 	notifyWorktreeChangedLocations(t.Context(), tctx, mutationLocation{rootID: "r2"})
-	settlePublications(primary, secondary)
+	settlePublications(priors)
 	if got := eventsFor(primary); len(got) != 1 {
 		t.Fatalf("secondary resync touched primary: %+v", got)
 	}
