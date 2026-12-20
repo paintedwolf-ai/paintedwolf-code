@@ -22,6 +22,7 @@ func (d *document) directScope() bool {
 			if b.index > 0 {
 				j := d.unit.field(b.index, "name")
 				names[j] = true
+				names[d.unit.word(j)] = true
 				if j > 0 && d.unit.nodes[j].Kind == "module_identity" {
 					names[d.unit.field(j, "module")] = true
 				}
@@ -63,7 +64,7 @@ func (d *document) directScope() bool {
 		if d.unit.first[i] != 0 {
 			continue
 		}
-		if d.unit.directLeaf(i) {
+		if d.unit.directLeaf(i) || d.unit.directImportLeaf(i) {
 			continue
 		}
 		if names[i] || has("numerical_address int number_literal number integer integer_literal decimal_integer_literal float num_literal int_literal decimal_lit", n.Kind) {
@@ -171,6 +172,141 @@ func (u *unit) directLeaf(i int) bool {
 		return n.Kind == "identifier" && has("defmodule def defp", u.raw(i)) || n.Kind == "alias" || n.Kind == "keyword" && strings.TrimSpace(u.raw(i)) == "do:"
 	case "ql":
 		return n.Kind == "predicate" || n.Kind == "compop" && u.raw(i) == "=" || n.Kind == "call_body" && u.raw(i) == "()"
+	}
+	return false
+}
+
+func (u *unit) directImportLeaf(i int) bool {
+	switch u.file.Lang {
+	case "scala":
+		if u.ancestor(i, "package_clause") > 0 {
+			return true
+		}
+		if imp := u.ancestor(i, "import_declaration"); imp > 0 {
+			for c := u.first[imp]; c != 0; c = u.next[c] {
+				if u.nodes[c].Kind == "namespace_selectors" {
+					for s := u.first[c]; s != 0; s = u.next[s] {
+						if u.nodes[s].Kind != "identifier" {
+							return false
+						}
+					}
+					return true
+				}
+			}
+		}
+	case "groovy":
+		if u.ancestor(i, "groovy_package") > 0 {
+			return true
+		}
+		if imp := u.ancestor(i, "groovy_import"); imp > 0 && !strings.Contains(u.raw(imp), "*") {
+			for c := u.first[imp]; c != 0; c = u.next[c] {
+				if u.nodes[c].Kind == "modifier" && u.raw(c) == "static" {
+					return true
+				}
+			}
+		}
+	case "cpp":
+		if use := u.ancestor(i, "using_declaration"); use > 0 && u.first[use] > 0 {
+			return u.nodes[u.first[use]].Kind == "qualified_identifier"
+		}
+	case "swift":
+		if imp := u.ancestor(i, "import_declaration"); imp > 0 {
+			fields := strings.Fields(strings.TrimSpace(u.raw(imp)))
+			return len(fields) >= 3 && has("func class struct enum protocol typealias var let", fields[1])
+		}
+	case "julia":
+		if use := u.ancestor(i, "using_statement"); use > 0 && u.first[use] > 0 {
+			return u.nodes[u.first[use]].Kind == "selected_import"
+		}
+	case "perl":
+		if u.ancestor(i, "package_statement") > 0 {
+			return true
+		}
+		if use := u.ancestor(i, "use_statement"); use > 0 {
+			for c := u.first[use]; c != 0; c = u.next[c] {
+				if u.nodes[c].Kind == "quoted_word_list" {
+					return true
+				}
+			}
+		}
+	case "solidity":
+		if u.ancestor(i, "pragma_directive") > 0 {
+			return true
+		}
+		if imp := u.ancestor(i, "import_directive"); imp > 0 {
+			for c := u.first[imp]; c != 0; c = u.next[c] {
+				if u.nodes[c].Field == "import_name" {
+					return true
+				}
+			}
+		}
+	case "move":
+		if u.nodes[i].Kind == "identifier" && u.raw(i) == "u64" && u.ancestor(i, "apply_type") > 0 {
+			return true
+		}
+		if use := u.ancestor(i, "use_declaration"); use > 0 && u.first[use] > 0 {
+			return has("use_module_member use_module_members", u.nodes[u.first[use]].Kind)
+		}
+	case "hack":
+		if u.ancestor(i, "namespace_declaration") > 0 {
+			return true
+		}
+		if use := u.ancestor(i, "use_statement"); use > 0 {
+			for j := use + 1; j < len(u.nodes) && u.nodes[j].Start < u.nodes[use].End; j++ {
+				if u.nodes[j].Kind == "use_type" && u.raw(j) == "function" {
+					return true
+				}
+			}
+		}
+	case "scheme":
+		return u.directSchemeLeaf(i)
+	case "commonlisp":
+		return u.directCommonLispLeaf(i)
+	}
+	return false
+}
+
+func (u *unit) directSchemeLeaf(i int) bool {
+	if u.nodes[i].Kind == "symbol" && has("define-library export begin define import only", u.raw(i)) {
+		return true
+	}
+	for p := u.nodes[i].Parent; p > 0; p = u.nodes[p].Parent {
+		if u.nodes[p].Kind != "list" || u.first[p] == 0 {
+			continue
+		}
+		head := u.raw(u.first[p])
+		if head == "export" || head == "only" {
+			return true
+		}
+		if head == "define-library" && u.next[u.first[p]] == u.nodes[i].Parent {
+			return true
+		}
+	}
+	return false
+}
+
+func (u *unit) directCommonLispLeaf(i int) bool {
+	if u.nodes[i].Kind == "defun_keyword" {
+		return true
+	}
+	for p := u.nodes[i].Parent; p > 0; p = u.nodes[p].Parent {
+		if u.nodes[p].Kind != "list_lit" || u.first[p] == 0 {
+			continue
+		}
+		head := strings.ToLower(u.raw(u.first[p]))
+		if head == "in-package" {
+			return true
+		}
+		if head == "defpackage" {
+			for opt := u.next[u.next[u.first[p]]]; opt != 0; opt = u.next[opt] {
+				if u.nodes[opt].Kind == "list_lit" && u.first[opt] != 0 {
+					if optHead, _ := lispDesignator(u, u.first[opt]); !has("export import-from", optHead) {
+						return false
+					}
+				}
+			}
+			return true
+		}
 	}
 	return false
 }

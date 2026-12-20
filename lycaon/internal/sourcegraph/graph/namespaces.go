@@ -31,18 +31,30 @@ func (a *analysis) namespaces() {
 			switch d.unit.nodes[i].Kind {
 			case "package_declaration", "package_header", "package_clause":
 				pkg = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(d.unit.raw(i), "package"), ";"))
+			case "groovy_package":
+				pkg = d.unit.name(d.unit.first[i])
 			case "package_statement":
 				if d.packageName == "" {
 					d.packageName = d.unit.name(d.unit.field(i, "name"))
 				} else {
 					d.packageName = "?"
 				}
+			case "list":
+				if d.unit.file.Lang == "scheme" && d.unit.first[i] > 0 && d.unit.raw(d.unit.first[i]) == "define-library" {
+					pkg = schemeLibraryName(d.unit, d.unit.next[d.unit.first[i]])
+				}
 			case "list_lit":
 				if d.unit.file.Lang == "clojure" && d.unit.raw(d.unit.first[i]) == "ns" {
 					pkg = d.unit.name(d.unit.next[d.unit.first[i]])
+				} else if d.unit.file.Lang == "commonlisp" && d.unit.first[i] > 0 && has("defpackage in-package", strings.ToLower(d.unit.raw(d.unit.first[i]))) {
+					pkg, _ = lispDesignator(d.unit, d.unit.next[d.unit.first[i]])
 				}
 			case "namespace_definition":
 				pkg = d.unit.name(d.unit.field(i, "name"))
+			case "namespace_declaration":
+				if d.unit.file.Lang == "hack" {
+					pkg = d.unit.name(d.unit.field(i, "name"))
+				}
 			}
 		}
 		add := func(name string, index int) {
@@ -63,7 +75,15 @@ func (a *analysis) namespaces() {
 				a.goFunctions[key] = append(a.goFunctions[key], b)
 			}
 		}
-		if has("kotlin scala php clojure", d.unit.file.Lang) {
+		if d.unit.file.Lang == "swift" {
+			if dir := path.Dir(d.unit.file.Path); dir != "." {
+				add(path.Base(dir), 0)
+			}
+		}
+		if d.unit.file.Lang == "perl" && d.packageName != "" && d.packageName != "?" {
+			add(d.packageName, 0)
+		}
+		if has("kotlin scala php clojure hack scheme commonlisp", d.unit.file.Lang) {
 			add(pkg, 0)
 		}
 		for i := 1; i < len(d.unit.nodes); i++ {
@@ -72,10 +92,14 @@ func (a *analysis) namespaces() {
 				continue
 			}
 			switch d.unit.file.Lang {
-			case "java", "scala", "c_sharp", "kotlin":
+			case "java", "groovy", "scala", "c_sharp", "kotlin":
 				add(strings.TrimPrefix(pkg+"."+b.name, "."), i)
-			case "elixir":
+			case "elixir", "julia", "move":
 				add(b.name, i)
+			case "cpp":
+				if d.unit.nodes[i].Kind == "namespace_definition" {
+					add(b.name, i)
+				}
 			}
 		}
 	}
@@ -85,7 +109,7 @@ func (d *document) importOrigins(module string) []binding {
 	if module == "" {
 		return nil
 	}
-	if has("java c_sharp kotlin scala php elixir clojure", d.unit.file.Lang) {
+	if has("java groovy c_sharp kotlin scala php hack elixir clojure cpp swift julia perl scheme commonlisp move", d.unit.file.Lang) {
 		return d.analysis.packages[namespace{d.unit.file.Lang, module}]
 	}
 	if d.unit.file.Lang == "rust" {
@@ -143,17 +167,38 @@ func (d *document) languageImport(i int) bool {
 		if d.unit.file.Lang != "scala" {
 			return false
 		}
-		root := d.unit.ancestor(i, "import_declaration")
-		if root < 0 {
-			return true
+		mod := d.scalaImportPath(i)
+		if mod != "" {
+			nameNode := d.unit.field(i, "name")
+			d.bindNamed(i, nameNode, mod, d.unit.name(nameNode), d.unit.name(d.unit.field(i, "alias")))
 		}
-		var segments []string
-		for j := d.unit.first[root]; j > 0; j = d.unit.next[j] {
-			if d.unit.nodes[j].Field == "path" {
-				segments = append(segments, d.unit.name(j))
+	case "namespace_selectors":
+		if d.unit.file.Lang != "scala" {
+			return false
+		}
+		mod := d.scalaImportPath(i)
+		for c := d.unit.first[i]; mod != "" && c != 0; c = d.unit.next[c] {
+			if d.unit.nodes[c].Kind == "identifier" {
+				name := d.unit.name(c)
+				d.bindNamed(c, c, mod, name, name)
 			}
 		}
-		d.bind(i, strings.Join(segments, "."), d.unit.name(d.unit.field(i, "name")), d.unit.name(d.unit.field(i, "alias")))
+	case "groovy_import":
+		return d.groovyImport(i)
+	case "use_clause":
+		return d.hackImport(i)
+	case "using_declaration":
+		return d.cppImport(i)
+	case "import_directive":
+		return d.solidityImport(i)
+	case "import_declaration":
+		return d.swiftImport(i)
+	case "selected_import":
+		return d.juliaImport(i)
+	case "use_statement":
+		return d.perlImport(i)
+	case "use_module_member", "use_module_members":
+		return d.moveImport(i)
 	case "namespace_use_clause":
 		if d.unit.file.Lang != "php" || !strings.HasPrefix(d.unit.raw(d.unit.nodes[i].Parent), "use function ") {
 			return false
@@ -172,6 +217,266 @@ func (d *document) languageImport(i int) bool {
 		return false
 	}
 	return true
+}
+
+func (d *document) scalaImportPath(i int) string {
+	root := d.unit.ancestor(i, "import_declaration")
+	if root < 0 {
+		return ""
+	}
+	var segments []string
+	for j := d.unit.first[root]; j > 0; j = d.unit.next[j] {
+		if d.unit.nodes[j].Field == "path" {
+			segments = append(segments, d.unit.name(j))
+		}
+	}
+	return strings.Join(segments, ".")
+}
+
+func (d *document) groovyImport(i int) bool {
+	if d.unit.file.Lang != "groovy" {
+		return false
+	}
+	isStatic := false
+	for c := d.unit.first[i]; c != 0; c = d.unit.next[c] {
+		if d.unit.nodes[c].Kind == "modifier" && d.unit.raw(c) == "static" {
+			isStatic = true
+		}
+	}
+	if !isStatic || strings.Contains(d.unit.raw(i), "*") {
+		return true
+	}
+	imp := d.unit.field(i, "import")
+	if imp < 0 {
+		return true
+	}
+	full := d.unit.name(imp)
+	k := strings.LastIndex(full, ".")
+	if k <= 0 {
+		return true
+	}
+	parts := d.unit.children(imp)
+	nameNode := -1
+	if len(parts) > 0 {
+		nameNode = parts[len(parts)-1]
+	}
+	alias := full[k+1:]
+	if a := d.unit.field(i, "alias"); a >= 0 {
+		alias = d.unit.name(a)
+	}
+	d.bindNamed(i, nameNode, full[:k], full[k+1:], alias)
+	return true
+}
+
+func (d *document) hackImport(i int) bool {
+	if d.unit.file.Lang != "hack" {
+		return false
+	}
+	isFunc := false
+	q := -1
+	for c := d.unit.first[i]; c != 0; c = d.unit.next[c] {
+		switch d.unit.nodes[c].Kind {
+		case "use_type":
+			isFunc = d.unit.raw(c) == "function"
+		case "qualified_identifier":
+			q = c
+		}
+	}
+	if !isFunc && d.unit.nodes[i].Parent >= 0 {
+		for c := d.unit.first[d.unit.nodes[i].Parent]; c != 0; c = d.unit.next[c] {
+			if d.unit.nodes[c].Kind == "use_type" && d.unit.raw(c) == "function" {
+				isFunc = true
+			}
+		}
+	}
+	if !isFunc || q < 0 {
+		return true
+	}
+	full := strings.TrimPrefix(d.unit.name(q), "\\")
+	split := strings.LastIndex(full, "\\")
+	if split <= 0 {
+		return true
+	}
+	parts := d.unit.children(q)
+	nameNode := -1
+	if len(parts) > 0 {
+		nameNode = parts[len(parts)-1]
+	}
+	alias := d.unit.name(d.unit.field(i, "alias"))
+	if alias == "" {
+		alias = full[split+1:]
+	}
+	d.bindNamed(i, nameNode, full[:split], full[split+1:], alias)
+	return true
+}
+
+func (d *document) cppImport(i int) bool {
+	if d.unit.file.Lang != "cpp" {
+		return false
+	}
+	q := d.unit.first[i]
+	if q == 0 || d.unit.nodes[q].Kind != "qualified_identifier" {
+		return true
+	}
+	scope, nameNode := d.unit.field(q, "scope"), d.unit.field(q, "name")
+	if scope < 0 || nameNode < 0 {
+		return true
+	}
+	mod := strings.TrimPrefix(d.unit.name(scope), "::")
+	name := d.unit.name(nameNode)
+	d.bindNamed(i, nameNode, mod, name, name)
+	return true
+}
+
+func (d *document) solidityImport(i int) bool {
+	if d.unit.file.Lang != "solidity" {
+		return false
+	}
+	source := d.unit.field(i, "source")
+	if source < 0 {
+		return true
+	}
+	src := d.unit.name(source)
+	if strings.HasPrefix(src, ".") {
+		src = path.Clean(path.Join(path.Dir(d.unit.file.Path), src))
+	}
+	mod := strings.ReplaceAll(strings.TrimSuffix(src, ".sol"), "/", ".")
+	for c := d.unit.first[i]; c != 0; c = d.unit.next[c] {
+		if d.unit.nodes[c].Field != "import_name" {
+			continue
+		}
+		name := d.unit.name(c)
+		alias := name
+		if next := d.unit.next[c]; next != 0 && d.unit.nodes[next].Field == "alias" {
+			alias = d.unit.name(next)
+		}
+		d.bindNamed(c, c, mod, name, alias)
+	}
+	return true
+}
+
+func (d *document) swiftImport(i int) bool {
+	if d.unit.file.Lang != "swift" {
+		return false
+	}
+	fields := strings.Fields(strings.TrimSpace(d.unit.raw(i)))
+	if len(fields) < 3 || !has("func class struct enum protocol typealias var let", fields[1]) {
+		return true
+	}
+	ident := d.unit.first[i]
+	if ident == 0 || d.unit.nodes[ident].Kind != "identifier" {
+		return true
+	}
+	parts := d.unit.children(ident)
+	if len(parts) < 2 {
+		return true
+	}
+	var modParts []string
+	for _, p := range parts[:len(parts)-1] {
+		modParts = append(modParts, d.unit.name(p))
+	}
+	nameNode := parts[len(parts)-1]
+	name := d.unit.name(nameNode)
+	d.bindNamed(i, nameNode, strings.Join(modParts, "."), name, name)
+	return true
+}
+
+func (d *document) juliaImport(i int) bool {
+	if d.unit.file.Lang != "julia" {
+		return false
+	}
+	p := d.unit.first[i]
+	if p == 0 || d.unit.nodes[p].Kind != "import_path" {
+		return true
+	}
+	mod := strings.TrimLeft(d.unit.name(p), ".")
+	for c := d.unit.next[p]; c != 0; c = d.unit.next[c] {
+		switch d.unit.nodes[c].Kind {
+		case "identifier":
+			name := d.unit.name(c)
+			d.bindNamed(c, c, mod, name, name)
+		case "import_alias":
+			orig := d.unit.first[c]
+			if orig == 0 || d.unit.next[orig] == 0 {
+				continue
+			}
+			d.bindNamed(c, orig, mod, d.unit.name(orig), d.unit.name(d.unit.next[orig]))
+		}
+	}
+	return true
+}
+
+func (d *document) perlImport(i int) bool {
+	if d.unit.file.Lang != "perl" {
+		return false
+	}
+	mod := d.unit.name(d.unit.field(i, "module"))
+	for c := d.unit.first[i]; mod != "" && c != 0; c = d.unit.next[c] {
+		if d.unit.nodes[c].Kind != "quoted_word_list" {
+			continue
+		}
+		content := d.unit.field(c, "content")
+		if content < 0 {
+			continue
+		}
+		words := strings.Fields(d.unit.raw(content))
+		for _, w := range words {
+			nameNode := -1
+			if len(words) == 1 && d.unit.raw(content) == w {
+				nameNode = content
+			}
+			d.bindNamed(i, nameNode, mod, w, w)
+		}
+	}
+	return true
+}
+
+func (d *document) moveImport(i int) bool {
+	if d.unit.file.Lang != "move" {
+		return false
+	}
+	m := d.unit.first[i]
+	if m == 0 || d.unit.nodes[m].Kind != "module_identity" {
+		return true
+	}
+	mod := d.unit.name(m)
+	for j := i + 1; j < len(d.unit.nodes) && d.unit.nodes[j].Start < d.unit.nodes[i].End; j++ {
+		if d.unit.nodes[j].Kind != "use_member" {
+			continue
+		}
+		memberNode := d.unit.field(j, "member")
+		if memberNode < 0 {
+			continue
+		}
+		name := d.unit.name(memberNode)
+		alias := d.unit.name(d.unit.field(j, "alias"))
+		if alias == "" {
+			alias = name
+		}
+		d.bindNamed(j, memberNode, mod, name, alias)
+	}
+	return true
+}
+
+func schemeLibraryName(u *unit, listNode int) string {
+	if listNode <= 0 || u.nodes[listNode].Kind != "list" {
+		return ""
+	}
+	var parts []string
+	for c := u.first[listNode]; c != 0; c = u.next[c] {
+		parts = append(parts, u.name(c))
+	}
+	return strings.Join(parts, ".")
+}
+
+func lispDesignator(u *unit, i int) (string, int) {
+	if i <= 0 {
+		return "", -1
+	}
+	if u.nodes[i].Kind == "kwd_lit" && u.first[i] > 0 {
+		return strings.ToLower(u.name(u.first[i])), u.first[i]
+	}
+	return strings.ToLower(strings.TrimLeft(u.name(i), ":#'")), i
 }
 
 func (d *document) static(b binding) bool {
