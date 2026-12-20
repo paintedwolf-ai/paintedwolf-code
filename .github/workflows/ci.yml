@@ -99,7 +99,7 @@ jobs:
   check:
     name: ${{ inputs.lane != '' && 'diagnostic-summary' || (github.event.pull_request.draft == true && github.event.action != 'ready_for_review' && 'draft-check' || 'check') }}
     # Judges failed and timed-out jobs, but a cancelled run must not wait for a runner to do so.
-    if: ${{ !cancelled() && inputs.lane == '' && !(github.event_name == 'pull_request' && github.event.pull_request.draft) }}
+    if: ${{ !cancelled() && inputs.lane == '' && !(github.event_name == 'pull_request' && github.event.pull_request.draft && github.event.action != 'ready_for_review') }}
     needs: [static, fast, integration, platform, platform-lanes]
     runs-on: ubuntu-latest
     timeout-minutes: 5
