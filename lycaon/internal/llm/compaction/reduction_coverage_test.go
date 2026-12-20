@@ -39,17 +39,33 @@ func TestSynthesisCoverageDoesNotDependOnTheRecoveryHintBudget(t *testing.T) {
 			Content: fmt.Sprintf("source-window-%03d %s", i, strings.Repeat("recorded clue ", 20))})
 	}
 	rows = append(rows, ContextMessage{ID: "request", Ord: 201, Role: "user", Content: "Continue.", ContextPinned: true})
-	info := SessionInfo{LatestUserRequestID: "request"}
+	allAPI := ContextMessagesToAPI(rows, nil)
+	info := SessionInfo{
+		LatestUserRequestID: "request",
+		ReadSourcesAfter: func(_ context.Context, afterOrd, throughOrd int64, limit int) ([]api.Message, int64, error) {
+			var out []api.Message
+			for _, msg := range allAPI {
+				if msg.Ord <= afterOrd || msg.Ord > throughOrd {
+					continue
+				}
+				if limit > 0 && len(out) >= limit {
+					return out, msg.Ord, nil
+				}
+				out = append(out, msg)
+			}
+			return out, 0, nil
+		},
+	}
 	_, report, err := c.Baseline().Compact(t.Context(), info, rows, 1)
 	testutil.FailErr(t, "capture baseline page", err)
 	if !report.SessionCompacted || len(report.SynthesisSources) != 100 || len(report.Continuation.Sources) != c.cfg.MaxContinuationSources {
 		t.Fatalf("source page and recovery hints were not independently bounded: sources=%d hints=%d", len(report.SynthesisSources), len(report.Continuation.Sources))
 	}
-	apiRows := ContextMessagesToAPI(report.SynthesisSources, ContextMessagesToAPI(rows, nil))
+	apiRows := ContextMessagesToAPI(report.SynthesisSources, allAPI)
 	enriched, err := c.EnrichContinuation(t.Context(), info, apiRows, report.Continuation, nil)
 	testutil.FailErr(t, "enrich complete captured page", err)
-	if len(summary.seen) != 100 || enriched.SummaryThroughOrd != 100 || summary.calls > c.cfg.ChunkMaxPerPass {
-		t.Fatalf("synthesis skipped sources or exceeded its work budget: seen=%d through=%d calls=%d", len(summary.seen), enriched.SummaryThroughOrd, summary.calls)
+	if len(summary.seen) != 100 || enriched.SummaryThroughOrd != 100 || enriched.UnsummarizedGapOrd != 0 || summary.calls > c.cfg.ChunkMaxPerPass {
+		t.Fatalf("synthesis skipped sources or exceeded its work budget: seen=%d through=%d gap=%d calls=%d", len(summary.seen), enriched.SummaryThroughOrd, enriched.UnsummarizedGapOrd, summary.calls)
 	}
 	for _, row := range apiRows {
 		if row.ID == "request" || row.Role == api.MessageRoleUser {
@@ -630,5 +646,35 @@ func TestGapScanConvergesPastWithdrawnAndUnansweredCallsBeyondScanBudget(t *test
 					pass2.SummaryThroughOrd, pass2.UnsummarizedGapOrd, pass2.Reason, sawEligible)
 			}
 		})
+	}
+}
+
+func TestSparseCaptureWithoutRangeReaderPreservesGapAfterReload(t *testing.T) {
+	c := savingsCompactor(t, continuationTestSummarizer(func(_ context.Context, _, _ string, _ int) (string, error) {
+		return llmtest.SummaryJSON("Synthesized sparse rows.")
+	}))
+	// Reloaded continuation has gap 5..6 omitted (UnsummarizedGapOrd=5, ThroughOrd=7).
+	// Passing sparse rows 4 and 7 without ReadSourcesAfter spans endpoints [4, 7]
+	// yet omits 5 and 6, so the gap must be preserved and SummaryThroughOrd must stop at 4.
+	prior := roundTripContinuation(t, &messageview.Continuation{
+		Format:             messageview.ContinuationFormat,
+		SummaryThroughOrd:  3,
+		ThroughOrd:         7,
+		UnsummarizedGapOrd: 5,
+		Reason:             messageview.ContinuationReasonReferencesOnly,
+		Sources: []messageview.ContinuationSource{
+			{MessageID: "m4", Ord: 4, Disposition: messageview.ContinuationSourceReference},
+			{MessageID: "m7", Ord: 7, Disposition: messageview.ContinuationSourceReference},
+		},
+	})
+	sparse := []api.Message{
+		{ID: "m4", Ord: 4, Role: api.MessageRoleAssistant, Content: "row 4"},
+		{ID: "m7", Ord: 7, Role: api.MessageRoleAssistant, Content: "row 7"},
+	}
+	enriched, err := c.EnrichContinuation(t.Context(), SessionInfo{}, sparse, prior, nil)
+	testutil.FailErr(t, "enrich sparse rows without range reader", err)
+	if enriched.SummaryThroughOrd != 4 || enriched.UnsummarizedGapOrd != 5 || enriched.Reason != messageview.ContinuationReasonReferencesOnly {
+		t.Fatalf("sparse endpoints falsely cleared omitted gap: through=%d gap=%d reason=%q",
+			enriched.SummaryThroughOrd, enriched.UnsummarizedGapOrd, enriched.Reason)
 	}
 }

@@ -255,16 +255,6 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 		}, nil
 	}
 	unreadGapOrd := prior.UnsummarizedGapOrd
-	if unreadGapOrd > 0 && len(removed) > 0 {
-		minOrd, maxOrd := removed[0].Ord, removed[0].Ord
-		for _, row := range removed[1:] {
-			minOrd = min(minOrd, row.Ord)
-			maxOrd = max(maxOrd, row.Ord)
-		}
-		if minOrd <= unreadGapOrd && maxOrd >= prior.ThroughOrd {
-			unreadGapOrd = 0
-		}
-	}
 	if info.ReadSource == nil {
 		return prefixScanResult{prefix: removed, gap: prefixGapState{unreadGapOrd: unreadGapOrd}}, nil
 	}
