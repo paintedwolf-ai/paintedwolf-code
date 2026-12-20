@@ -33,12 +33,16 @@ const (
 type RootTopology string
 
 const (
-	RootsNone            RootTopology = "none"
-	RootsSingleGit       RootTopology = "single_git"
-	RootsSingleNonGit    RootTopology = "single_nongit"
-	RootsDualGitFirst    RootTopology = "dual_git_first"
-	RootsDualNonGitFirst RootTopology = "dual_nongit_first"
-	RootsDualNeitherGit  RootTopology = "dual_neither_git"
+	RootsNone                     RootTopology = "none"
+	RootsSingleGit                RootTopology = "single_git"
+	RootsSingleNonGit             RootTopology = "single_nongit"
+	RootsSingleExactApproval      RootTopology = "single_exact_approval"
+	RootsDraft                    RootTopology = "draft"
+	RootsDualGitFirst             RootTopology = "dual_git_first"
+	RootsDualNonGitFirst          RootTopology = "dual_nongit_first"
+	RootsDualNeitherGit           RootTopology = "dual_neither_git"
+	RootsDualActiveSecond         RootTopology = "dual_active_second"
+	RootsDualSiblingExactApproval RootTopology = "dual_sibling_exact_approval"
 )
 
 // LoadingMode classifies deferred-tool schema activation on a turn.
@@ -161,6 +165,7 @@ type CoordinatorState struct {
 	MCPState              MCPState
 
 	Roots             []RootSpec
+	ActiveRootID      string
 	RootCount         int
 	ProjectChat       bool
 	HasGit            bool
@@ -309,7 +314,9 @@ func buildCoordinatorSeeds(
 	modes := api.AllSessionModeValues()
 	rootsAll := []RootTopology{
 		RootsNone, RootsSingleGit, RootsSingleNonGit,
+		RootsSingleExactApproval, RootsDraft,
 		RootsDualGitFirst, RootsDualNonGitFirst, RootsDualNeitherGit,
+		RootsDualActiveSecond, RootsDualSiblingExactApproval,
 	}
 	loadings := []LoadingMode{LoadingFloorOnly, LoadingPartlyLoaded, LoadingAllLoaded}
 
@@ -535,7 +542,10 @@ func resolveCoordinatorSeed(
 	folderless []string,
 	planCache map[string]toolsurface.Plan,
 ) (CoordinatorState, error) {
-	roots, hasGit, anyGit := buildRootsForTopology(seed.roots)
+	roots, activeRootID, hasGit, anyGit, err := buildRootsForTopology(seed.roots)
+	if err != nil {
+		return CoordinatorState{}, err
+	}
 	scratch := buildTempPath(seed.temp)
 	allowlist := slices.Clone(overlay.SpawnAllowlist)
 	// A bound run's roster is the one its manifest declares (SessionPolicy.RosterFor).
@@ -555,9 +565,9 @@ func resolveCoordinatorSeed(
 		allowlist = prompts.ReadOnlyAgents(allowlist)
 	}
 
-	sess := &api.Session{Mode: seed.mode, Posture: seed.posture}
-	if len(roots) > 0 {
-		sess.WorkspacePath = roots[0].Ref.Path
+	sess := &api.Session{Mode: seed.mode, Posture: seed.posture, WorkspaceRootID: activeRootID}
+	if activePath := activeRootPath(roots, activeRootID); activePath != "" {
+		sess.WorkspacePath = activePath
 	}
 	runCtx, implState := coordinatorRunInputs(seed, allowlist)
 	history := []api.Message{{Role: api.MessageRoleUser, Content: "Inspect current state"}}
@@ -628,7 +638,7 @@ func resolveCoordinatorSeed(
 		WorkflowState:   seed.wf, RequestedSurfaceID: seed.surfaceID, RootTopology: seed.roots,
 		Loading: seed.loading, WebSearch: seed.web, Vision: seed.vision,
 		CommandExternalHidden: seed.extHidden, ApprovalPosture: seed.approval,
-		TempState: seed.temp, MCPState: seed.mcp, Roots: roots, RootCount: len(roots), ProjectChat: len(roots) > 0,
+		TempState: seed.temp, MCPState: seed.mcp, Roots: roots, ActiveRootID: activeRootID, RootCount: len(roots), ProjectChat: len(roots) > 0,
 		HasGit: hasGit, HasAnyGitRoot: anyGit, SessionScratchDir: scratch,
 		SpawnAllowlist: allowlist,
 		RunContext:     runCtx, PhaseBinding: seed.binding, ImplementState: implState, History: history,
@@ -676,9 +686,9 @@ func RunStateVariants(st CoordinatorState) ([]CoordinatorState, error) {
 	if strings.TrimSpace(st.RunContext.RunID) == "" {
 		return nil, nil
 	}
-	sess := &api.Session{Mode: st.SessionMode, Posture: st.Posture}
-	if len(st.Roots) > 0 {
-		sess.WorkspacePath = st.Roots[0].Ref.Path
+	sess := &api.Session{Mode: st.SessionMode, Posture: st.Posture, WorkspaceRootID: st.ActiveRootID}
+	if activePath := activeRootPath(st.Roots, st.ActiveRootID); activePath != "" {
+		sess.WorkspacePath = activePath
 	}
 	contexts := ActiveRunStateContexts(st.RunContext)
 	out := make([]CoordinatorState, 0, len(contexts))

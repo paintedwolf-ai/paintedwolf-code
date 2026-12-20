@@ -199,6 +199,7 @@ type bindingDoc struct {
 	Render     string            `yaml:"render"`
 	HintCode   string            `yaml:"hint_code"`
 	Tier       string            `yaml:"tier"`
+	Parts      string            `yaml:"parts"`
 	Invariants BindingInvariants `yaml:"invariants"`
 }
 
@@ -228,11 +229,8 @@ func (r *Registry) parseBindingDoc(doc bindingDoc) (*Binding, error) {
 		Tier:       tier,
 		Invariants: doc.Invariants,
 	}
-	if b.IsInform() && b.Render == "" {
-		return nil, fmt.Errorf("inform Binding requires render")
-	}
-	if !b.IsInform() && b.HintCode != "" {
-		return nil, fmt.Errorf("hint_code requires effect: inform")
+	if err := b.setLayout(doc.Parts); err != nil {
+		return nil, err
 	}
 	if r.loader != nil && b.When != "" {
 		if err := r.loader.ValidateCondition(b.When); err != nil {

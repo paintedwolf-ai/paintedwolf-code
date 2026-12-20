@@ -58,8 +58,32 @@ func (e *CoverageDenied) Message(label, consequence string) string {
 	return fmt.Sprintf("Part of project root %q cannot be read. %s Restore read access or attach a narrower readable folder.", label, consequence)
 }
 
+const (
+	CoverageReasonPermissionDenied    = "permission_denied"
+	CoverageReasonOversizedFile       = "oversized_file"
+	CoverageReasonCoverageLost        = "coverage_lost"
+	CoverageReasonCoverageUnavailable = "coverage_unavailable"
+	CoverageReasonStorageFailed       = "storage_failed"
+	// CoverageReasonScreeningIncomplete reports a failure with no typed cause.
+	CoverageReasonScreeningIncomplete = "screening_incomplete"
+)
+
+var (
+	ErrCoverageLost        = errors.New("credential watcher coverage lost")
+	ErrCoverageUnavailable = errors.New("credential watcher coverage unavailable")
+	ErrCoverageOversized   = errors.New("credential file exceeds size limit")
+	ErrCoverageStorage     = errors.New("credential evidence storage unavailable")
+	ErrCoverageIncomplete  = errors.New("credential screening incomplete")
+)
+
 // CoverageIssue carries only the user-facing description of incomplete coverage.
-type CoverageIssue struct{ Message string }
+type CoverageIssue struct {
+	Message   string
+	Reason    string
+	Retryable bool
+	Cause     error
+}
 
 func (e *CoverageIssue) Error() string { return e.Message }
-func (e *CoverageIssue) Unwrap() error { return fs.ErrPermission }
+
+func (e *CoverageIssue) Unwrap() error { return e.Cause }

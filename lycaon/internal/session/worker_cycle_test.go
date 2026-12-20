@@ -64,9 +64,29 @@ func TestParentSessionWorkerCycleIdle(t *testing.T) {
 	}
 
 	idle, err = workeroutcomes.ParentSessionWorkerCycleIdle(ctx, q, testdbseed.DefaultProjectID, parent, jobID)
-	testutil.FailErr(t, "workeroutcomes.ParentSessionWorkerCycleIdle excluding completing job", err)
+	testutil.FailErr(t, "workeroutcomes.ParentSessionWorkerCycleIdle excluding non-terminal job", err)
+	if idle {
+		t.Fatal("expected not idle when excluding a non-terminal pending job")
+	}
+
+	task, err := q.ClaimNext(ctx, worker.ClaimRequest{ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "ClaimNext", err)
+	completed, err := q.Complete(ctx, task, api.WorkerResult{Status: "complete"})
+	testutil.FailErr(t, "Complete", err)
+	if !completed {
+		t.Fatal("expected completion to win its claim")
+	}
+
+	idle, err = workeroutcomes.ParentSessionWorkerCycleIdle(ctx, q, testdbseed.DefaultProjectID, parent, "")
+	testutil.FailErr(t, "workeroutcomes.ParentSessionWorkerCycleIdle with pending terminal delivery", err)
+	if idle {
+		t.Fatal("expected not idle while terminal delivery is pending")
+	}
+
+	idle, err = workeroutcomes.ParentSessionWorkerCycleIdle(ctx, q, testdbseed.DefaultProjectID, parent, jobID)
+	testutil.FailErr(t, "workeroutcomes.ParentSessionWorkerCycleIdle excluding publishing terminal job", err)
 	if !idle {
-		t.Fatal("expected idle when excluding the completing job still marked pending")
+		t.Fatal("expected idle when excluding the exact publishing terminal job")
 	}
 }
 

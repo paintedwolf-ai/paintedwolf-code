@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -125,7 +126,7 @@ func TestProgramFailureLoopAdmitsObservedWorkspaceSourceChange(t *testing.T) {
 			t.Fatalf("expected missing file failure: %+v", outcome)
 		}
 	}
-	repochange.Advance(f.Dir)
+	repochangetest.Touch(t, f.Dir)
 	_, err := f.call(t, t.Context(), "test -f ready.txt")
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil || reject.Code != policycode.CommandFailureLoop || reject.Data["failure_source_unchanged"] != true {

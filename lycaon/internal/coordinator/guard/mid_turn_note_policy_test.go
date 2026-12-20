@@ -23,6 +23,7 @@ func TestMidTurnNotePoliciesWarnOnce(t *testing.T) {
 	for _, code := range []string{
 		policycode.MidTurnNoteUngrounded.String(), policycode.MidTurnNoteHandleUnground.String(), policycode.MidTurnNoteUrlOnlyUnground.String(),
 		policycode.MidTurnNoteArtifactUnknown.String(), policycode.MidTurnNoteInvalidSyntax.String(), policycode.MidTurnNoteMarkdownEmbed.String(), policycode.MidTurnNoteWaitFallback.String(), policycode.MidTurnNoteEvidenceUnreadable.String(), policycode.MidTurnNoteImageUnobserved.String(),
+		guidance.MidTurnNoteRepairInvalidCode, guidance.MidTurnNoteRepairStaleCode, guidance.MidTurnNoteRepairPublishedCode,
 	} {
 		t.Run(code, func(t *testing.T) {
 			gc := oar.NewGuardContext()

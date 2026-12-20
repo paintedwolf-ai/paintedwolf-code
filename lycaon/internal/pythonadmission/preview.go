@@ -203,6 +203,9 @@ type PreviewConfig struct {
 	Clock            pythonruntime.Clock
 	Evidence         EvidenceSink
 	DeclaredFrame    *pythonruntime.DeclaredFrame
+	// ScreenDisplay optionally screens user-facing display spellings (such as
+	// the recorded preview directory) before storing or rendering them.
+	ScreenDisplay func(string) string
 }
 
 // PreviewListener is a host-managed static file HTTP listener serving scoped
@@ -255,10 +258,18 @@ func StartPreviewListener(ctx context.Context, cfg PreviewConfig) (*PreviewListe
 		return nil, fmt.Errorf("%w: %s", ErrPreviewModuleShadowed, shadowed)
 	}
 
-	dirPath := joinWorkspacePath(cfg.CWD, spec.Directory)
-	if hasPathEscape(dirPath) {
+	if hasURLTraversalComponent(spec.Directory) {
 		return nil, fmt.Errorf("%w: directory %q escapes workspace", ErrPreviewDenied, spec.Directory)
 	}
+	dirPath := joinWorkspacePath(cfg.CWD, spec.Directory)
+	if hasPathTraversalSegment(dirPath) {
+		return nil, fmt.Errorf("%w: directory %q escapes workspace", ErrPreviewDenied, spec.Directory)
+	}
+	dirStat, statErrno := cfg.Workspace.Stat(ctx, dirPath)
+	if statErrno != pythonruntime.ErrnoSuccess || !dirStat.IsDir {
+		return nil, fmt.Errorf("%w: preview directory %q is not an admitted directory", ErrPreviewDenied, spec.Directory)
+	}
+	boundDir := bindPreviewDir(dirPath, dirStat, cfg.ScreenDisplay)
 
 	clk := cfg.Clock
 	if clk == nil {
@@ -286,14 +297,11 @@ func StartPreviewListener(ctx context.Context, cfg PreviewConfig) (*PreviewListe
 		ExecutionID: cfg.ExecutionID,
 		Family:      pythonruntime.EffectPreviewListener,
 		Operation:   "preview.bind",
-		Target: pythonruntime.CanonicalTarget{
-			Namespace: pythonruntime.NamespaceWorkspace,
-			RelPath:   dirPath,
-		},
+		Target:      boundDir.target,
 		Args: map[string]any{
 			"bind":      spec.BindAddress,
 			"port":      spec.Port,
-			"directory": dirPath,
+			"directory": boundDir.displayDir,
 			"job_id":    jobID,
 		},
 		DeclaredFrame: cfg.DeclaredFrame,
@@ -315,7 +323,7 @@ func StartPreviewListener(ctx context.Context, cfg PreviewConfig) (*PreviewListe
 		return nil, fmt.Errorf("bind preview listener on %s: %w", addr, err)
 	}
 
-	handler := newScopedWorkspaceHandler(cfg.Workspace, cfg.Observer, cfg.StopLatch, cfg.ExecutionID, dirPath, maxBytes)
+	handler := newScopedWorkspaceHandler(cfg.Workspace, cfg.Observer, cfg.StopLatch, cfg.ExecutionID, boundDir, maxBytes)
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -326,7 +334,7 @@ func StartPreviewListener(ctx context.Context, cfg PreviewConfig) (*PreviewListe
 		jobID:       jobID,
 		execID:      cfg.ExecutionID,
 		callID:      cfg.CallID,
-		directory:   dirPath,
+		directory:   boundDir.displayDir,
 		listener:    ln,
 		server:      srv,
 		jobRegistry: cfg.JobRegistry,
@@ -417,12 +425,151 @@ func (p *PreviewListener) Stop(ctx context.Context) error {
 	return stopErr
 }
 
+type boundPreviewDir struct {
+	guestPath   string
+	displayDir  string
+	target      pythonruntime.CanonicalTarget
+	dev         uint64
+	inode       uint64
+	hasIdentity bool
+}
+
+func bindPreviewDir(guestPath string, stat pythonruntime.StatInfo, screen func(string) string) boundPreviewDir {
+	target := normalizePreviewTarget(stat.Target, guestPath)
+	display := guestPath
+	if screen != nil {
+		display = screen(display)
+	}
+	return boundPreviewDir{
+		guestPath:   guestPath,
+		displayDir:  display,
+		target:      target,
+		dev:         stat.Dev,
+		inode:       stat.Inode,
+		hasIdentity: stat.Dev != 0 || stat.Inode != 0,
+	}
+}
+
+func normalizePreviewTarget(t pythonruntime.CanonicalTarget, fallbackPath string) pythonruntime.CanonicalTarget {
+	if t.Namespace == "" {
+		t.Namespace = pythonruntime.NamespaceWorkspace
+		if t.RelPath == "" {
+			t.RelPath = fallbackPath
+		}
+	}
+	if t.RelPath == "." {
+		t.RelPath = ""
+	}
+	return t
+}
+
+func (b boundPreviewDir) verifyCurrent(ctx context.Context, workspace pythonruntime.WorkspaceAdapter) bool {
+	cur, errno := workspace.Stat(ctx, b.guestPath)
+	if errno != pythonruntime.ErrnoSuccess || !cur.IsDir {
+		return false
+	}
+	curTarget := normalizePreviewTarget(cur.Target, b.guestPath)
+	if curTarget != b.target {
+		return false
+	}
+	if b.hasIdentity && (cur.Dev != b.dev || cur.Inode != b.inode) {
+		return false
+	}
+	return true
+}
+
+func targetWithinBoundDir(candidate, bound pythonruntime.CanonicalTarget) bool {
+	if candidate.Namespace != bound.Namespace ||
+		candidate.RootID != bound.RootID ||
+		candidate.Branch != bound.Branch {
+		return false
+	}
+	if bound.RelPath == "" {
+		return true
+	}
+	if candidate.RelPath == bound.RelPath {
+		return true
+	}
+	return strings.HasPrefix(candidate.RelPath, bound.RelPath+"/")
+}
+
+func hasURLTraversalComponent(rawPath string) bool {
+	if rawPath == "" {
+		return false
+	}
+	for _, seg := range strings.FieldsFunc(rawPath, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func isPreviewAccessErrno(errno pythonruntime.Errno) bool {
+	return errno == pythonruntime.ErrnoEACCES || errno == pythonruntime.ErrnoEPERM
+}
+
+func resolvePreviewDirectoryIndex(
+	r *http.Request,
+	w http.ResponseWriter,
+	workspace pythonruntime.WorkspaceAdapter,
+	observer pythonruntime.OperationObserver,
+	reqSeq *atomic.Uint64,
+	execID string,
+	boundDir boundPreviewDir,
+	dirPath string,
+	readOpID string,
+) (string, string, pythonruntime.CanonicalTarget, bool) {
+	ctx := r.Context()
+	indexPath := joinWorkspacePath(dirPath, "index.html")
+	idxInfo, idxErrno := workspace.Stat(ctx, indexPath)
+	if idxErrno != pythonruntime.ErrnoSuccess {
+		observer.RecordOutcome(ctx, readOpID, pythonruntime.OperationOutcome{
+			Succeeded: false,
+			Errno:     idxErrno,
+		})
+		if isPreviewAccessErrno(idxErrno) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return "", "", pythonruntime.CanonicalTarget{}, false
+		}
+		http.NotFound(w, r)
+		return "", "", pythonruntime.CanonicalTarget{}, false
+	}
+	idxTarget := normalizePreviewTarget(idxInfo.Target, indexPath)
+	if idxInfo.IsDir || !targetWithinBoundDir(idxTarget, boundDir.target) {
+		observer.RecordOutcome(ctx, readOpID, pythonruntime.OperationOutcome{
+			Succeeded: false,
+			Errno:     pythonruntime.ErrnoEACCES,
+		})
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return "", "", pythonruntime.CanonicalTarget{}, false
+	}
+	idxOpID := fmt.Sprintf("preview-read-%d", reqSeq.Add(1))
+	idxDec, idxErr := observer.Admit(ctx, pythonruntime.ReachedOperation{
+		OperationID: idxOpID,
+		ExecutionID: execID,
+		Family:      pythonruntime.EffectFilesystemRead,
+		Operation:   "preview.read",
+		Target:      idxTarget,
+	})
+	if idxErr != nil || idxDec.Kind != pythonruntime.DecisionAllow {
+		observer.RecordOutcome(ctx, readOpID, pythonruntime.OperationOutcome{
+			Succeeded: false,
+			Errno:     pythonruntime.ErrnoEACCES,
+		})
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return "", "", pythonruntime.CanonicalTarget{}, false
+	}
+	observer.RecordOutcome(ctx, readOpID, pythonruntime.OperationOutcome{Succeeded: true})
+	return indexPath, idxOpID, idxTarget, true
+}
+
 func newScopedWorkspaceHandler(
 	workspace pythonruntime.WorkspaceAdapter,
 	observer pythonruntime.OperationObserver,
 	stopLatch *pythonruntime.StopLatch,
 	execID string,
-	baseDir string,
+	boundDir boundPreviewDir,
 	maxResponseBytes int64,
 ) http.Handler {
 	var reqSeq atomic.Uint64
@@ -435,28 +582,45 @@ func newScopedWorkspaceHandler(
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		if strings.Contains(r.URL.Path, "..") {
+		if hasURLTraversalComponent(r.URL.Path) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if !boundDir.verifyCurrent(r.Context(), workspace) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
 		cleanReq := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
-		targetPath := joinWorkspacePath(baseDir, cleanReq)
-		if hasPathEscape(targetPath) {
+		targetPath := joinWorkspacePath(boundDir.guestPath, cleanReq)
+		if hasPathTraversalSegment(targetPath) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
 
-		// Re-check read authority through OperationObserver on every served request.
+		info, errno := workspace.Stat(r.Context(), targetPath)
+		if errno != pythonruntime.ErrnoSuccess {
+			if isPreviewAccessErrno(errno) {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			http.NotFound(w, r)
+			return
+		}
+		canonicalTarget := normalizePreviewTarget(info.Target, targetPath)
+		if !targetWithinBoundDir(canonicalTarget, boundDir.target) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+
+		// Re-check read authority through OperationObserver on every served request
+		// using the actual canonical root, branch, and relative target.
 		readOpID := fmt.Sprintf("preview-read-%d", reqSeq.Add(1))
 		dec, admitErr := observer.Admit(r.Context(), pythonruntime.ReachedOperation{
 			OperationID: readOpID,
 			ExecutionID: execID,
 			Family:      pythonruntime.EffectFilesystemRead,
 			Operation:   "preview.read",
-			Target: pythonruntime.CanonicalTarget{
-				Namespace: pythonruntime.NamespaceWorkspace,
-				RelPath:   targetPath,
-			},
+			Target:      canonicalTarget,
 			Args: map[string]any{
 				"method": r.Method,
 				"path":   r.URL.Path,
@@ -467,43 +631,14 @@ func newScopedWorkspaceHandler(
 			return
 		}
 
-		info, errno := workspace.Stat(r.Context(), targetPath)
-		if errno == pythonruntime.ErrnoSuccess && info.IsDir {
-			targetPath = joinWorkspacePath(targetPath, "index.html")
-			// Re-admit resolved index.html target as well.
-			idxOpID := fmt.Sprintf("preview-read-%d", reqSeq.Add(1))
-			idxDec, idxErr := observer.Admit(r.Context(), pythonruntime.ReachedOperation{
-				OperationID: idxOpID,
-				ExecutionID: execID,
-				Family:      pythonruntime.EffectFilesystemRead,
-				Operation:   "preview.read",
-				Target: pythonruntime.CanonicalTarget{
-					Namespace: pythonruntime.NamespaceWorkspace,
-					RelPath:   targetPath,
-				},
-			})
-			if idxErr != nil || idxDec.Kind != pythonruntime.DecisionAllow {
-				http.Error(w, "forbidden", http.StatusForbidden)
+		if info.IsDir {
+			var ok bool
+			targetPath, readOpID, canonicalTarget, ok = resolvePreviewDirectoryIndex(
+				r, w, workspace, observer, &reqSeq, execID, boundDir, targetPath, readOpID,
+			)
+			if !ok {
 				return
 			}
-			readOpID = idxOpID
-			info, errno = workspace.Stat(r.Context(), targetPath)
-		}
-		if errno != pythonruntime.ErrnoSuccess {
-			observer.RecordOutcome(r.Context(), readOpID, pythonruntime.OperationOutcome{
-				Succeeded: false,
-				Errno:     errno,
-			})
-			http.NotFound(w, r)
-			return
-		}
-		if maxResponseBytes > 0 && info.Size > maxResponseBytes {
-			observer.RecordOutcome(r.Context(), readOpID, pythonruntime.OperationOutcome{
-				Succeeded: false,
-				Error:     "response exceeds max_response_bytes",
-			})
-			http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
-			return
 		}
 
 		f, errno := workspace.Open(r.Context(), pythonruntime.OpenRequest{
@@ -515,18 +650,51 @@ func newScopedWorkspaceHandler(
 				Succeeded: false,
 				Errno:     errno,
 			})
+			if isPreviewAccessErrno(errno) {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
 			http.NotFound(w, r)
 			return
 		}
 		defer func() { _ = f.Close() }()
+
+		// Revalidate scope and current authority through the opened object.
+		openedStat, fstatErrno := f.Stat()
+		if fstatErrno != pythonruntime.ErrnoSuccess || openedStat.IsDir {
+			observer.RecordOutcome(r.Context(), readOpID, pythonruntime.OperationOutcome{
+				Succeeded: false,
+				Errno:     fstatErrno,
+			})
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		openedTarget := normalizePreviewTarget(openedStat.Target, targetPath)
+		if openedTarget != canonicalTarget || !targetWithinBoundDir(openedTarget, boundDir.target) || !boundDir.verifyCurrent(r.Context(), workspace) {
+			observer.RecordOutcome(r.Context(), readOpID, pythonruntime.OperationOutcome{
+				Succeeded: false,
+				Errno:     pythonruntime.ErrnoEACCES,
+			})
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+
+		if maxResponseBytes > 0 && openedStat.Size > maxResponseBytes {
+			observer.RecordOutcome(r.Context(), readOpID, pythonruntime.OperationOutcome{
+				Succeeded: false,
+				Error:     "response exceeds max_response_bytes",
+			})
+			http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 
 		if ct := mime.TypeByExtension(path.Ext(targetPath)); ct != "" {
 			w.Header().Set("Content-Type", ct)
 		} else {
 			w.Header().Set("Content-Type", "application/octet-stream")
 		}
-		if info.Size >= 0 {
-			w.Header().Set("Content-Length", strconv.FormatInt(info.Size, 10))
+		if openedStat.Size >= 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(openedStat.Size, 10))
 		}
 		w.WriteHeader(http.StatusOK)
 		if r.Method == http.MethodHead {
@@ -589,6 +757,15 @@ func streamBoundedGuestFile(
 }
 
 func joinWorkspacePath(base, rel string) string {
+	if strings.HasPrefix(rel, "/") {
+		return path.Clean(rel)
+	}
+	if strings.HasPrefix(base, "/") {
+		if rel == "" || rel == "." {
+			return path.Clean(base)
+		}
+		return path.Clean(base + "/" + rel)
+	}
 	base = strings.TrimSpace(base)
 	rel = strings.TrimSpace(rel)
 	if base == "" || base == "." {
@@ -601,4 +778,13 @@ func joinWorkspacePath(base, rel string) string {
 		return path.Clean(base)
 	}
 	return path.Clean(base + "/" + rel)
+}
+
+func hasPathTraversalSegment(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
 }

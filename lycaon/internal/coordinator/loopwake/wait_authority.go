@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"sort"
 	"strconv"
@@ -9,10 +10,10 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/egress"
+	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -40,28 +41,63 @@ func screenWaitURLs(ctx context.Context, deps WaitToolDeps, tctx tools.ToolConte
 	return nil
 }
 
+func parseHTTPWaitTarget(rawURL string) (*url.URL, uint16, error) {
+	target, err := outboundhttp.NormalizeURL(rawURL)
+	if err != nil {
+		return nil, 0, fmt.Errorf("http_ready: %w", err)
+	}
+	port, err := parseHTTPWaitPort(target)
+	if err != nil {
+		return nil, 0, err
+	}
+	return target, port, nil
+}
+
+func parseHTTPWaitPort(target *url.URL) (uint16, error) {
+	if target == nil {
+		return 0, fmt.Errorf("http_ready: invalid url")
+	}
+	if rawPort := target.Port(); rawPort != "" {
+		parsed, err := strconv.ParseUint(rawPort, 10, 16)
+		if err != nil || parsed == 0 {
+			return 0, fmt.Errorf("http_ready port must be within 1..65535")
+		}
+		return uint16(parsed), nil
+	}
+	if strings.HasSuffix(target.Host, ":") {
+		return 0, fmt.Errorf("http_ready port must be within 1..65535")
+	}
+	switch strings.ToLower(target.Scheme) {
+	case "https":
+		return 443, nil
+	case "http":
+		return 80, nil
+	default:
+		return 0, fmt.Errorf("http_ready: url must use http or https")
+	}
+}
+
 func validateConditionAuthority(conditions []awaitstore.Condition, tctx tools.ToolContext) error {
 	for _, condition := range conditions {
 		switch WaitTrigger(condition.Kind) {
 		case WaitTriggerTimer, WaitTriggerNextWorkerDone, WaitTriggerAllWorkersIdle, WaitTriggerOverlayPromote, WaitTriggerScanDone, WaitTriggerProcessDone, WaitTriggerWatchMatch, WaitTriggerProgramDone:
 			continue
 		case WaitTriggerPortReady:
+			if condition.Port == 0 {
+				return waitRequestReject(fmt.Errorf("port_ready requires a port from 1 to 65535"))
+			}
 			if !tctx.Local.LoopbackConnectGranted || !portCovered(tctx.Local.LoopbackConnectPorts, condition.Port) {
 				return &toolrejection.ToolReject{Code: policycode.SandboxTryLoopbackConnect, Data: map[string]any{"port": condition.Port}}
 			}
 		case WaitTriggerHTTPReady:
-			target, _ := url.Parse(condition.URL)
-			if target == nil || !egress.SyntacticLoopback(target.Hostname()) {
+			target, port, err := parseHTTPWaitTarget(condition.URL)
+			if err != nil {
+				return waitRequestReject(err)
+			}
+			if !egress.SyntacticLoopback(target.Hostname()) {
 				continue
 			}
-			port := 80
-			if strings.EqualFold(target.Scheme, "https") {
-				port = 443
-			}
-			if target.Port() != "" {
-				port, _ = strconv.Atoi(target.Port())
-			}
-			if !tctx.Local.LoopbackConnectGranted || !portCovered(tctx.Local.LoopbackConnectPorts, uint16(port)) {
+			if !tctx.Local.LoopbackConnectGranted || !portCovered(tctx.Local.LoopbackConnectPorts, port) {
 				return &toolrejection.ToolReject{Code: policycode.SandboxTryLoopbackConnect, Data: map[string]any{"port": port}}
 			}
 		}

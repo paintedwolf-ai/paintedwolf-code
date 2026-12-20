@@ -53,6 +53,18 @@ type ExecutionProjection struct {
 // ProjectProgram does not infer effects from a command, stdout or utility status.
 // A completed allowed read excludes whole-program resubmission even with EffectNone.
 func (r *SQLRecorder) ProjectProgram(ctx context.Context, sessionID, programID string, maximum int) (ProgramProjection, error) {
+	return projectProgramWithVisibility(ctx, r, sessionID, programID, maximum, false)
+}
+
+// ProjectProgramForPublication projects the post-publication receipt shape
+// (including retained child outputs and transport before publication commits)
+// so settlement can fit delivery windows once before CommitProgramPublication.
+// External readers must use ProjectProgram so pending outputs stay invisible.
+func ProjectProgramForPublication(ctx context.Context, r *SQLRecorder, sessionID, programID string, maximum int) (ProgramProjection, error) {
+	return projectProgramWithVisibility(ctx, r, sessionID, programID, maximum, true)
+}
+
+func projectProgramWithVisibility(ctx context.Context, r *SQLRecorder, sessionID, programID string, maximum int, includePending bool) (ProgramProjection, error) {
 	var out ProgramProjection
 	if r == nil || r.database == nil {
 		return out, fmt.Errorf("invocation recorder is not configured")
@@ -65,14 +77,14 @@ func (r *SQLRecorder) ProjectProgram(ctx context.Context, sessionID, programID s
 		return out, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	out, err = projectProgram(ctx, tx, sessionID, programID, maximum)
+	out, err = projectProgram(ctx, tx, sessionID, programID, maximum, includePending)
 	if err != nil {
 		return out, err
 	}
 	return out, tx.Commit()
 }
 
-func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string, maximum int) (ProgramProjection, error) {
+func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string, maximum int, includePending bool) (ProgramProjection, error) {
 	var out ProgramProjection
 	var err error
 	out.Program, err = readProgram(ctx, tx, sessionID, programID)
@@ -96,22 +108,22 @@ func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string
 	if err != nil {
 		return out, err
 	}
-	out.Effects, err = selectExecutionProjection(ctx, tx, programID, "completed", maximum)
+	out.Effects, err = selectExecutionProjection(ctx, tx, programID, "completed", maximum, includePending)
 	if err != nil {
 		return out, err
 	}
-	out.Unknown, err = selectExecutionProjection(ctx, tx, programID, "uncertain", maximum)
+	out.Unknown, err = selectExecutionProjection(ctx, tx, programID, "uncertain", maximum, includePending)
 	if err != nil {
 		return out, err
 	}
-	stopped, err := selectExecutionProjection(ctx, tx, programID, "stopped", 1)
+	stopped, err := selectExecutionProjection(ctx, tx, programID, "stopped", 1, includePending)
 	if err != nil {
 		return out, err
 	}
 	if len(stopped) > 0 {
 		out.Stopped = &stopped[0]
 	}
-	out.Nonzero, err = selectExecutionProjection(ctx, tx, programID, "nonzero", maximum)
+	out.Nonzero, err = selectExecutionProjection(ctx, tx, programID, "nonzero", maximum, includePending)
 	if err != nil {
 		return out, err
 	}
@@ -137,7 +149,7 @@ func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string
 	return out, nil
 }
 
-func selectExecutionProjection(ctx context.Context, tx *sql.Tx, program, kind string, maximum int) ([]ExecutionProjection, error) {
+func selectExecutionProjection(ctx context.Context, tx *sql.Tx, program, kind string, maximum int, includePending bool) ([]ExecutionProjection, error) {
 	if err := validateExecutionProjectionKind(kind); err != nil {
 		return nil, err
 	}
@@ -178,7 +190,7 @@ func selectExecutionProjection(ctx context.Context, tx *sql.Tx, program, kind st
 		if len(values) != 1 {
 			return nil, fmt.Errorf("selected execution disappeared")
 		}
-		if err := readExecutionOutputs(ctx, tx, program, values); err != nil {
+		if err := readExecutionOutputsWithVisibility(ctx, tx, program, values, includePending); err != nil {
 			return nil, err
 		}
 		entry.projection.Receipt = values[0]

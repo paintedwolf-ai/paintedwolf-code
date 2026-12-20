@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -54,7 +55,7 @@ func TestSourceIndexServesLastReadyGenerationWhileRefreshing(t *testing.T) {
 	warmSourceIndex(t, catalog, p)
 
 	testutil.FailErr(t, "write second file", os.WriteFile(filepath.Join(root, "second.go"), []byte("package second"), 0o644))
-	repochange.Advance(root)
+	repochangetest.Publish(t, repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "second.go", Kind: repochange.WorktreeChangeStructural}}})
 	cache := &SourceIndexCache{catalog: catalog}
 	snapshot := cache.Snapshot(t.Context(), p)
 	defer snapshot.Close()

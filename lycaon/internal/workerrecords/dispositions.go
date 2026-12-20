@@ -94,8 +94,8 @@ func DecodeCriteriaOutcomes(raw string) []CriterionOutcome {
 	return out
 }
 
-// resultWorker returns the open worker a result belongs to, for its coordinator.
-func resultWorker(ctx context.Context, q *db.Queries, actor Actor, resultID string) (db.Workers, db.GetWorkerResultOwnerRow, error) {
+// A settled result can still be acknowledged after its worker closes.
+func resultOwner(ctx context.Context, q *db.Queries, actor Actor, resultID string) (db.Workers, db.GetWorkerResultOwnerRow, error) {
 	owner, err := q.GetWorkerResultOwner(ctx, strings.TrimSpace(resultID))
 	if db.IsNoRows(err) {
 		return db.Workers{}, owner, ErrResultNotFound
@@ -103,18 +103,25 @@ func resultWorker(ctx context.Context, q *db.Queries, actor Actor, resultID stri
 	if err != nil {
 		return db.Workers{}, owner, err
 	}
-	w, err := coordinatorWorker(ctx, q, actor, owner.WorkerID)
+	w, err := coordinatorWorkerAnyState(ctx, q, actor, owner.WorkerID)
 	if errors.Is(err, ErrWorkerNotFound) {
 		return db.Workers{}, owner, ErrResultNotFound
 	}
 	return w, owner, err
 }
 
-// AccountResult records that the coordinator accounted for a result. It lands
-// nothing.
+func openResultWorker(ctx context.Context, q *db.Queries, actor Actor, resultID string) (db.Workers, db.GetWorkerResultOwnerRow, error) {
+	w, owner, err := resultOwner(ctx, q, actor, resultID)
+	if err == nil && w.ClosedAt.Valid {
+		return db.Workers{}, owner, ErrWorkerClosed
+	}
+	return w, owner, err
+}
+
+// AccountResult acknowledges a result without landing its changes.
 func (s *Store) AccountResult(ctx context.Context, actor Actor, op Op, resultID string) (Disposition, error) {
 	return run(ctx, s, actor, op, "account_result", resultID, func(q *db.Queries, _ *sql.Tx) (Disposition, error) {
-		w, _, err := resultWorker(ctx, q, actor, resultID)
+		w, _, err := resultOwner(ctx, q, actor, resultID)
 		if err != nil {
 			return Disposition{}, err
 		}
@@ -162,7 +169,7 @@ func (s *Store) SetChange(ctx context.Context, actor Actor, op Op, resultID stri
 		return Disposition{}, ErrInvalidDisposition
 	}
 	return run(ctx, s, actor, op, "set_change", []any{resultID, change}, func(q *db.Queries, _ *sql.Tx) (Disposition, error) {
-		w, owner, err := resultWorker(ctx, q, actor, resultID)
+		w, owner, err := openResultWorker(ctx, q, actor, resultID)
 		if err != nil {
 			return Disposition{}, err
 		}
@@ -225,7 +232,7 @@ func (s *Store) Result(ctx context.Context, actor Actor, resultID string) (Resul
 	if err := actor.check(); err != nil {
 		return ResultRef{}, err
 	}
-	w, owner, err := resultWorker(ctx, s.q, actor, resultID)
+	w, owner, err := openResultWorker(ctx, s.q, actor, resultID)
 	if err != nil {
 		return ResultRef{}, err
 	}
@@ -250,15 +257,8 @@ func (s *Store) ResolveResultForAckTx(ctx context.Context, tx *sql.Tx, actor Act
 	if tx != nil {
 		q = s.q.WithTx(tx)
 	}
-	owner, err := q.GetWorkerResultOwner(ctx, strings.TrimSpace(resultID))
-	if db.IsNoRows(err) {
-		return ResultRef{}, ErrResultNotFound
-	}
-	if err != nil {
-		return ResultRef{}, err
-	}
-	w, err := coordinatorWorkerAnyState(ctx, q, actor, owner.WorkerID)
-	if errors.Is(err, ErrWorkerNotFound) || errors.Is(err, ErrCoordinatorOnly) {
+	w, owner, err := resultOwner(ctx, q, actor, resultID)
+	if errors.Is(err, ErrCoordinatorOnly) {
 		return ResultRef{}, ErrResultNotFound
 	}
 	if err != nil {

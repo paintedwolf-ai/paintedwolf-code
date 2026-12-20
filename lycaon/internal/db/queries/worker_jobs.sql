@@ -459,6 +459,30 @@ WHERE (
 ORDER BY completed_at, created_at, id
 LIMIT 256;
 
+-- name: ListPendingWorkerOutcomeIDsByParent :many
+SELECT id FROM worker_jobs
+WHERE project_id = sqlc.arg(project_id)
+  AND parent_session_id = sqlc.arg(parent_session_id)
+  AND (
+    status IN ('complete', 'failed', 'canceled') OR
+    (status = 'held' AND json_extract(result_json, '$.status') = 'needs_decision')
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_outcome_deliveries delivery
+    WHERE delivery.worker_job_id = worker_jobs.id
+  )
+ORDER BY completed_at, created_at, id;
+
+-- name: ListPendingWorkerOverlayIDsByParent :many
+SELECT id FROM worker_jobs
+WHERE project_id = sqlc.arg(project_id)
+  AND parent_session_id = sqlc.arg(parent_session_id)
+  AND status = 'complete'
+  AND merge_status = 'pending'
+  AND workspace_relpath IS NOT NULL
+  AND workspace_relpath != ''
+ORDER BY created_at, id;
+
 -- name: MarkWorkerOutcomeDelivered :exec
 INSERT INTO worker_outcome_deliveries (worker_job_id, delivered_at)
 VALUES (?, ?)

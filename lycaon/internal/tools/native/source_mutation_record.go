@@ -86,7 +86,7 @@ func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation a
 		err := journal.Finish(ctx, effectErr)
 		committed := recordCommittedOutsideMutation(context.WithoutCancel(ctx), tctx, mutation, journal.ID())
 		if !committed && effectErr == nil {
-			recordAgentMutationPaths(tctx, mutation)
+			recordAgentMutationPaths(context.WithoutCancel(ctx), tctx, mutation)
 		}
 		return err
 	}
@@ -184,7 +184,7 @@ type txLedger interface {
 
 // Attribution and its source event commit as one fact.
 func commitAgentMutation(ctx context.Context, tctx tools.ToolContext, m agentMutation) error {
-	recordAgentMutationPaths(tctx, m)
+	recordAgentMutationPaths(ctx, tctx, m)
 	in, change, ok := agentCommitInputs(tctx, m)
 	if !ok {
 		return nil
@@ -201,13 +201,13 @@ func agentCommitInputs(tctx tools.ToolContext, m agentMutation) (sourceledger.Re
 }
 
 func agentCommitInputsWithWorkspace(tctx tools.ToolContext, m agentMutation, workspaceID string) (sourceledger.RecordInput, sourcefeed.Change, bool) {
-	root, path, located := tctx.RecordedLocation(m.AbsPath)
+	root, path, located := tctx.RecordedWriteLocation(m.AbsPath)
 	if tctx.Identity.ProjectID == "" || !located {
 		return sourceledger.RecordInput{}, sourcefeed.Change{}, false
 	}
 	var fromRootID, fromPath string
 	if m.FromAbsPath != "" {
-		if fromRoot, from, ok := tctx.RecordedLocation(m.FromAbsPath); ok {
+		if fromRoot, from, ok := tctx.RecordedWriteLocation(m.FromAbsPath); ok {
 			fromPath = from
 			if fromRoot.ID != root.ID {
 				fromRootID = fromRoot.ID
@@ -242,10 +242,14 @@ func agentCommitInputsWithWorkspace(tctx tools.ToolContext, m agentMutation, wor
 	if workspaceID == "" {
 		workspaceID = sourceworkspace.ID(tctx.Identity.ProjectID, tctx.Source.Roots)
 	}
+	workspaceKind := tctx.Source.SourceWorkspaceKind
+	if root.ID != "" && root.ID == tctx.Source.OutsideRoot.ID {
+		workspaceKind = api.SourceWorkspaceKindProject
+	}
 	change := sourcefeed.Change{
 		ProjectID:     tctx.Identity.ProjectID,
 		WorkspaceID:   workspaceID,
-		WorkspaceKind: tctx.Source.SourceWorkspaceKind,
+		WorkspaceKind: workspaceKind,
 		RootID:        root.ID,
 		Path:          path,
 		FromPath:      fromPath,
@@ -321,14 +325,16 @@ func commitAgentMutationWithoutStore(
 	return nil
 }
 
-func recordAgentMutationPaths(tctx tools.ToolContext, m agentMutation) {
+func recordAgentMutationPaths(ctx context.Context, tctx tools.ToolContext, m agentMutation) {
 	kind := api.NavigationEntryKindFile
 	if m.IsDir {
 		kind = api.NavigationEntryKindFolder
 	}
-	tctx.RecordSourcePath(m.AbsPath, kind)
+	tctx.RecordWriteSourcePath(m.AbsPath, kind)
+	tctx.RecordChangedFile(ctx, m.AbsPath)
 	if m.FromAbsPath != "" {
-		tctx.RecordSourcePath(m.FromAbsPath, kind)
+		tctx.RecordWriteSourcePath(m.FromAbsPath, kind)
+		tctx.RecordChangedFile(ctx, m.FromAbsPath)
 	}
 }
 
@@ -368,5 +374,9 @@ func recordCommittedOutsideMutation(ctx context.Context, tc tools.ToolContext, m
 	}
 	record(effect.RootID, effect.Path)
 	record(effect.FromRootID, effect.FromPath)
+	tc.RecordChangedFile(ctx, mutation.AbsPath)
+	if mutation.FromAbsPath != "" {
+		tc.RecordChangedFile(ctx, mutation.FromAbsPath)
+	}
 	return true
 }

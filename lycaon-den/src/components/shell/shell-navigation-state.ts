@@ -1,3 +1,4 @@
+import { navigateFromActivity } from "../../platform/navigation/activity-navigation.ts";
 import { DEFAULT_HOME_SECTION, type HomeSection } from "../../home/home-model.ts";
 import { createEffect, createSignal, createStore, onCleanup } from "solid-js";
 import { focusWithoutScroll } from "../../platform/interaction/focus.ts";
@@ -65,7 +66,10 @@ export function createShellNavigationState(
     });
   };
 
-  const setNav = (next: Nav) => {
+  const visitStage = (next: Nav, open: () => void, project = activeProjectId()) =>
+    navigateFromActivity(open, next === "running" ? project ?? undefined : undefined);
+
+  const setNav = (next: Nav) => visitStage(next, () => {
     navigationIntent.cancel();
     if (next !== "projects") revealContext();
     if ((next === "settings" || next === "context") && nav() !== "settings" && nav() !== "context") {
@@ -75,8 +79,7 @@ export function createShellNavigationState(
         : null;
     }
     updateNavigation(next === "settings" ? { foreground: next, layoutRaised: false } : { foreground: next });
-    return next;
-  };
+  });
 
   // Routed visits retain a return target until navigation leaves the stage.
   const [routedReturn, setRoutedReturn] = createSignal<RoutedReturn<Nav> | null>(null);
@@ -144,7 +147,7 @@ export function createShellNavigationState(
 
   return {
     homeSection, setHomeSection,
-    nav, setNav, navigationIntent, dockTray, closeLayoutTray,
+    nav, setNav, visitStage, navigationIntent, dockTray, closeLayoutTray,
     toggleLayoutTray, isSettingsNav, closeSettingsNav, routedReturn, routeToStage,
     settingsSection, generalInitialTab, advancedInitialTab, contextSection,
     selectSettingsSection, openSettings, openContextSection,

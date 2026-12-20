@@ -1,9 +1,37 @@
 package tools
 
 import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
+
+// ErrChangedFilesSpoolIncomplete reports that an overflow spool encountered a
+// write or merge error and cannot supply a complete effect list.
+var ErrChangedFilesSpoolIncomplete = errors.New("changed files overflow spool is incomplete")
+
+// ChangedFilesState holds observed completed file effect paths in effect order,
+// capped in memory at MaxChangedFiles with overflow spilled to an anonymous spool.
+type ChangedFilesState struct {
+	// Paths holds observed completed file effect paths in effect order,
+	// capped in memory at MaxChangedFiles; overflow spills to spool.
+	Paths []string
+	// Omitted counts completed file effects past MaxChangedFiles.
+	Omitted int
+	// Incomplete is sticky when spilling or merging overflow paths fails so
+	// callers never advertise an incomplete overflow file as complete.
+	Incomplete bool
+
+	seen  map[string]struct{}
+	spool *scratch.ByteSpool
+}
 
 // ProgramRefusalVisibility records the refusal code and whether it preceded admission.
 type ProgramRefusalVisibility struct {
@@ -51,10 +79,15 @@ const (
 // one for every match; its records stay citable by path.
 const MaxSourceDeliveryTags = 16
 
+// MaxChangedFiles caps in-memory collected completed file effect paths per
+// invocation, matching api.MaxSourceContextLocations so memory stays strictly
+// bounded across collection and child merges.
+const MaxChangedFiles = api.MaxSourceContextLocations
+
 // MergeChild moves a child's outputs onto o. Effects that already happened
 // always cross. Advisory facts cross by scope. Program settlement facts cross
 // only with the whole program.
-func (o *ToolInvocationOut) MergeChild(child *ToolInvocationOut, scope MergeScope) {
+func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocationOut, scope MergeScope) {
 	if o == nil || child == nil || o == child {
 		return
 	}
@@ -73,6 +106,28 @@ func (o *ToolInvocationOut) MergeChild(child *ToolInvocationOut, scope MergeScop
 		if context.Truncated {
 			o.truncateSourceContext()
 		}
+	}
+	if child.ChangedFiles.Incomplete {
+		o.ChangedFiles.Incomplete = true
+		o.truncateSourceContext()
+	}
+	for _, path := range child.ChangedFiles.Paths {
+		o.recordChangedFile(ctx, path)
+	}
+	if child.ChangedFiles.spool != nil {
+		err := walkChangedFilesSpool(child.ChangedFiles.spool, func(path string) error {
+			o.recordChangedFile(ctx, path)
+			return nil
+		})
+		_ = child.ChangedFiles.spool.Close()
+		child.ChangedFiles.spool = nil
+		if err != nil {
+			o.ChangedFiles.Incomplete = true
+			o.truncateSourceContext()
+		}
+	} else if child.ChangedFiles.Omitted > 0 {
+		o.ChangedFiles.Omitted += child.ChangedFiles.Omitted
+		o.truncateSourceContext()
 	}
 	o.SourceReads = append(o.SourceReads, child.SourceReads...)
 	for _, tag := range child.SourceDeliveries {
@@ -98,6 +153,7 @@ func (o *ToolInvocationOut) MergeChild(child *ToolInvocationOut, scope MergeScop
 		fallthrough // Both outcomes retain the published reference places.
 	case MergeStageFailed:
 		o.Facts = o.Facts.WithPythonReferencePlaces(child.Facts.PythonUnresolvedPlaces...)
+		o.Facts = o.Facts.WithPythonOutsidePaths(child.Facts.PythonOutsidePaths)
 	case MergeProgram:
 		o.Facts = o.Facts.Merge(child.Facts)
 		o.CommandStarted = o.CommandStarted || child.CommandStarted
@@ -120,6 +176,8 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.omittedFileEdits = o.omittedFileEdits.TakeCommitted()
 	taken.SourceContext, o.SourceContext = o.SourceContext, nil
 	taken.sourceLocations, o.sourceLocations = o.sourceLocations, nil
+	taken.ChangedFiles = o.ChangedFiles
+	o.ChangedFiles = ChangedFilesState{}
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.Listener, o.Listener = o.Listener, nil
@@ -195,6 +253,123 @@ func (o *ToolInvocationOut) recordSourceLocation(target api.NavigationTarget) {
 	}
 	o.sourceLocations[key] = struct{}{}
 	o.SourceContext.Locations = append(o.SourceContext.Locations, target)
+}
+
+// RecordChangedFile records an observed completed file effect path in effect
+// order, deduplicating repeated writes to the same path.
+func (o *ToolInvocationOut) RecordChangedFile(ctx context.Context, absPath string) {
+	o.WithLock(func(o *ToolInvocationOut) { o.recordChangedFile(ctx, absPath) })
+}
+
+func (o *ToolInvocationOut) recordChangedFile(ctx context.Context, absPath string) {
+	if absPath == "" {
+		return
+	}
+	if _, exists := o.ChangedFiles.seen[absPath]; exists {
+		return
+	}
+	if len(o.ChangedFiles.Paths) >= MaxChangedFiles {
+		o.ChangedFiles.Omitted++
+		o.truncateSourceContext()
+		o.spillChangedFile(ctx, absPath)
+		return
+	}
+	if o.ChangedFiles.seen == nil {
+		o.ChangedFiles.seen = make(map[string]struct{})
+	}
+	o.ChangedFiles.seen[absPath] = struct{}{}
+	o.ChangedFiles.Paths = append(o.ChangedFiles.Paths, absPath)
+}
+
+func (o *ToolInvocationOut) spillChangedFile(ctx context.Context, absPath string) {
+	if o.ChangedFiles.Incomplete {
+		return
+	}
+	if o.ChangedFiles.spool == nil {
+		spool, err := scratch.NewByteSpool()
+		if err != nil {
+			o.ChangedFiles.Incomplete = true
+			return
+		}
+		o.ChangedFiles.spool = spool
+	}
+	encoded, err := literaljson.Marshal(absPath)
+	if err != nil {
+		o.ChangedFiles.Incomplete = true
+		return
+	}
+	if _, err := o.ChangedFiles.spool.WriteContext(ctx, append(encoded, '\n')); err != nil {
+		o.ChangedFiles.Incomplete = true
+	}
+}
+
+// WalkSpilledChangedFiles invokes fn only for entries spilled past
+// MaxChangedFiles, streaming from the anonymous spool file.
+func (o *ToolInvocationOut) WalkSpilledChangedFiles(fn func(absPath string) error) error {
+	if o == nil {
+		return nil
+	}
+	o.mu.Lock()
+	if o.ChangedFiles.Incomplete {
+		o.mu.Unlock()
+		return ErrChangedFilesSpoolIncomplete
+	}
+	if o.ChangedFiles.spool == nil {
+		o.mu.Unlock()
+		return nil
+	}
+	reader, err := o.ChangedFiles.spool.Reader()
+	if err != nil {
+		o.ChangedFiles.Incomplete = true
+		o.mu.Unlock()
+		return err
+	}
+	o.mu.Unlock()
+	return walkChangedFilesReader(reader, fn)
+}
+
+// CloseChangedFilesSpool releases any anonymous overflow spool held by o.
+func (o *ToolInvocationOut) CloseChangedFilesSpool() error {
+	if o == nil {
+		return nil
+	}
+	o.mu.Lock()
+	spool := o.ChangedFiles.spool
+	o.ChangedFiles.spool = nil
+	o.mu.Unlock()
+	if spool == nil {
+		return nil
+	}
+	return spool.Close()
+}
+
+func walkChangedFilesSpool(spool *scratch.ByteSpool, fn func(absPath string) error) error {
+	reader, err := spool.Reader()
+	if err != nil {
+		return err
+	}
+	return walkChangedFilesReader(reader, fn)
+}
+
+func walkChangedFilesReader(r io.Reader, fn func(absPath string) error) error {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 0, 16<<10), 1<<20)
+	for scanner.Scan() {
+		var path string
+		if err := json.Unmarshal(scanner.Bytes(), &path); err != nil {
+			return err
+		}
+		if err := fn(path); err != nil {
+			return err
+		}
+	}
+	return scanner.Err()
+}
+
+// TruncateSourceContext marks the invocation's SourceContext as truncated so
+// incomplete lists cannot establish unique bare-name abbreviations.
+func (o *ToolInvocationOut) TruncateSourceContext() {
+	o.WithLock(func(o *ToolInvocationOut) { o.truncateSourceContext() })
 }
 
 func (o *ToolInvocationOut) truncateSourceContext() {

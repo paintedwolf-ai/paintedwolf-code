@@ -32,8 +32,7 @@ func TestSymbolExecutorDoesNotServeStaleDeclarationAfterExternalOverwrite(t *tes
 		t.Fatalf("first = %+v, want 1 OldSidecarSym hit with no issues", first)
 	}
 
-	// Overwrite with identical byte length and do NOT call repochange.Advance,
-	// reproducing the sidecar window before an async OS watcher event arrives.
+	// The reader sees a same-size rewrite before the watcher publishes.
 	testutil.FailErr(t, "write v2", os.WriteFile(renPath, v2, 0o600))
 
 	afterOld, err := e.Run(t.Context(), search.PlanLeg{Symbol: &oldLeg})
@@ -65,8 +64,7 @@ func TestSymbolExecutorInvalidatesPendingProgressOnRestoredMtimeSameSizeEdit(t *
 		t.Fatalf("first hits = %d, want 48 pending slice", len(first.Hits))
 	}
 
-	// Overwrite f000.go with the EXACT same byte length (27 bytes) and restore
-	// the exact original mtime without calling repochange.Advance.
+	// Preserve size and mtime while the watcher is behind.
 	replacement := []byte("package p\nfunc Others() {}\n")
 	if int64(len(replacement)) != origInfo.Size() {
 		t.Fatalf("replacement size %d != original size %d", len(replacement), origInfo.Size())

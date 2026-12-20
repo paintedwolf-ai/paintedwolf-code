@@ -2,6 +2,7 @@ package pythonruntime
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -42,15 +43,15 @@ type signedEngineBinding struct {
 
 // Optional test seams for codesign invocation and host executable resolution.
 var (
-	codesignCommandRunner func(args ...string) ([]byte, error)
+	codesignCommandRunner func(ctx context.Context, args ...string) ([]byte, error)
 	hostExecutablePath    func() (string, error)
 )
 
-func runCodesign(args ...string) ([]byte, error) {
+func runCodesign(ctx context.Context, args ...string) ([]byte, error) {
 	if codesignCommandRunner != nil {
-		return codesignCommandRunner(args...)
+		return codesignCommandRunner(ctx, args...)
 	}
-	return pythonnative.RunCodesign(args...)
+	return pythonnative.RunCodesign(ctx, args...)
 }
 
 func resolveHostExecutablePath() (string, error) {
@@ -85,11 +86,11 @@ func parseCodesignInfo(output []byte) codesignInfo {
 	return info
 }
 
-func requireDeveloperIDSignature(label, target string) (codesignInfo, error) {
-	if out, err := runCodesign("--verify", "--strict", "-R", "="+developerIDApplicationRequirement, target); err != nil {
+func requireDeveloperIDSignature(ctx context.Context, label, target string) (codesignInfo, error) {
+	if out, err := runCodesign(ctx, "--verify", "--strict", "-R", "="+developerIDApplicationRequirement, target); err != nil {
 		return codesignInfo{}, fmt.Errorf("%s failed Developer ID Application code requirement verification: %w (%s)", label, err, bytes.TrimSpace(out))
 	}
-	out, err := runCodesign("-dvv", target)
+	out, err := runCodesign(ctx, "-dvv", target)
 	if err != nil {
 		return codesignInfo{}, fmt.Errorf("%s codesign -dvv failed: %w (%s)", label, err, bytes.TrimSpace(out))
 	}
@@ -261,7 +262,7 @@ func isMachOHeader(path string) error {
 //  4. Host executable, enclosing .app bundle, and dylib all carry non-adhoc
 //     Developer ID signatures with secure Timestamps and the exact same
 //     TeamIdentifier; any missing trust information fails closed.
-func verifySignedDarwinEngineFile(path string, art *EngineReleaseArtifact) error {
+func verifySignedDarwinEngineFile(ctx context.Context, path string, art *EngineReleaseArtifact) error {
 	if art == nil {
 		return errors.New("missing pinned native engine artifact metadata")
 	}
@@ -313,10 +314,10 @@ func verifySignedDarwinEngineFile(path string, art *EngineReleaseArtifact) error
 	}
 
 	// 3. Authenticate the enclosing .app bundle seal (covers signed-engine-binding.json + dylib).
-	if out, err := runCodesign("--verify", "--strict", "--deep", appBundle); err != nil {
+	if out, err := runCodesign(ctx, "--verify", "--strict", "--deep", appBundle); err != nil {
 		return fmt.Errorf("enclosing app bundle codesign --verify --strict --deep failed: %w (%s)", err, bytes.TrimSpace(out))
 	}
-	appSig, err := requireDeveloperIDSignature("enclosing app bundle", appBundle)
+	appSig, err := requireDeveloperIDSignature(ctx, "enclosing app bundle", appBundle)
 	if err != nil {
 		return err
 	}
@@ -326,16 +327,16 @@ func verifySignedDarwinEngineFile(path string, art *EngineReleaseArtifact) error
 	if err != nil || strings.TrimSpace(selfPath) == "" {
 		return fmt.Errorf("host executable path unavailable for trust verification: %w", err)
 	}
-	hostSig, err := requireDeveloperIDSignature("host executable", selfPath)
+	hostSig, err := requireDeveloperIDSignature(ctx, "host executable", selfPath)
 	if err != nil {
 		return err
 	}
 
 	// 5. Authenticate the physically resolved dylib itself and require 3-way TeamIdentifier equality.
-	if out, err := runCodesign("--verify", "--strict", realLib); err != nil {
+	if out, err := runCodesign(ctx, "--verify", "--strict", realLib); err != nil {
 		return fmt.Errorf("codesign --verify --strict failed: %w (%s)", err, bytes.TrimSpace(out))
 	}
-	libSig, err := requireDeveloperIDSignature("python engine library", realLib)
+	libSig, err := requireDeveloperIDSignature(ctx, "python engine library", realLib)
 	if err != nil {
 		return err
 	}

@@ -121,7 +121,7 @@ func (r *SQLRecorder) readProgramFeedback(ctx context.Context, session, program,
 		}
 		out.Execution.StatusCode = optionalStatus(status)
 	}
-	out.Projection, err = projectProgram(ctx, tx, session, program, maximum)
+	out.Projection, err = projectProgram(ctx, tx, session, program, maximum, false)
 	if err != nil {
 		return nil, err
 	}

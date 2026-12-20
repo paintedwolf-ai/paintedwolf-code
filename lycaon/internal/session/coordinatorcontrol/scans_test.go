@@ -5,6 +5,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	setupanchor "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -81,8 +82,10 @@ func verifyScanWake(t *testing.T, terminal api.CodeScanStatus) {
 				},
 				IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 				Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-				WorkerCycleIdle:      func(context.Context, *api.Session, string) (bool, error) { return true, nil },
-				QueueInform:          func(context.Context, string, anchor.ID, anchor.Envelope) {},
+				ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+					return workeroutcomes.ParentReading{Known: true}, nil
+				},
+				QueueInform: func(context.Context, string, anchor.ID, anchor.Envelope) {},
 			}
 		},
 	})
@@ -95,6 +98,7 @@ func verifyScanWake(t *testing.T, terminal api.CodeScanStatus) {
 		[]loopwake.WaitTrigger{loopwake.WaitTriggerScanDone},
 		nil,
 		loopwake.SleepMoverHost,
+		loopwake.SleepHoldExplicitWait,
 	)
 
 	var watched []string

@@ -109,14 +109,14 @@ describe("thinking-activity-label", () => {
     expect(resolveThinkingActivityLabel({
       messages,
       activities: [{
-        activity_id: "host-wait", session_id: "s1", kind: "awaiting_wake", status: "active", started_at: "t",
+        activity_id: "host-wait", session_id: "s1", kind: "awaiting_wake", status: "active", role: "coordinator", seq: 1, epoch: "epoch-1", started_at: "t",
         tool_name: "wait", tool_call_id: "a1-call", wait_delivery: "waiting", wait_triggers: ["all_workers_idle"],
       }],
     })).toBe("Waiting for workers...");
     expect(resolveThinkingActivityLabel({
       messages,
       activities: [{
-        activity_id: "host-wait", session_id: "s1", kind: "awaiting_wake", status: "active", started_at: "t",
+        activity_id: "host-wait", session_id: "s1", kind: "awaiting_wake", status: "active", role: "coordinator", seq: 1, epoch: "epoch-1", started_at: "t",
         tool_name: "wait", tool_call_id: "a1-call", wait_delivery: "waiting", wait_triggers: ["process_done"],
       }],
     })).toBe("Waiting for a command to finish...");
@@ -215,6 +215,9 @@ describe("thinking-activity-label", () => {
             session_id: "s1",
             kind: "preparing_context",
             status: "active",
+            role: "coordinator",
+            seq: 1,
+            epoch: "epoch-1",
             started_at: "2026-01-01T00:00:00Z",
           },
         ],
@@ -225,7 +228,7 @@ describe("thinking-activity-label", () => {
   });
 
   it.each([
-    { status: "active", source: "host_activity", weight: ACTIVITY_LABEL_WEIGHTS.preparingContext },
+    { status: "active", source: "host_activity", weight: ACTIVITY_LABEL_WEIGHTS.indexingCredentials },
     { status: "done", source: "progress_step", weight: ACTIVITY_LABEL_WEIGHTS.progressStepFirstOpen },
   ] as const)("follows the $status credential-file wait lease", ({ status, source, weight }) => {
     const candidate = selectThinkingActivityCandidate({
@@ -235,6 +238,9 @@ describe("thinking-activity-label", () => {
           session_id: "s1",
           kind: "indexing_credentials",
           status,
+          role: "coordinator",
+          seq: 1,
+          epoch: "epoch-1",
           started_at: "2026-01-01T00:00:00Z",
           indexing: { root_id: "r1", root_label: "web-app", directories_visited: 214, credential_files_read: 3 },
         },
@@ -255,6 +261,9 @@ describe("thinking-activity-label", () => {
             session_id: "s1",
             kind: "preparing_context",
             status: "active",
+            role: "coordinator",
+            seq: 1,
+            epoch: "epoch-1",
             started_at: "2026-01-01T00:00:00Z",
           },
           {
@@ -262,6 +271,9 @@ describe("thinking-activity-label", () => {
             session_id: "s1",
             kind: "deciding",
             status: "active",
+            role: "coordinator",
+            seq: 2,
+            epoch: "epoch-1",
             started_at: "2026-01-01T00:00:01Z",
             decision_trigger: "turn",
           },
@@ -279,6 +291,9 @@ describe("thinking-activity-label", () => {
             session_id: "s1",
             kind: "deciding",
             status: "active",
+            role: "coordinator",
+            seq: 1,
+            epoch: "epoch-1",
             started_at: "2026-01-01T00:00:00Z",
             decision_trigger: "request",
             tool_call_id: "call-1",
@@ -297,6 +312,9 @@ describe("thinking-activity-label", () => {
             session_id: "s1",
             kind: "deciding",
             status: "active",
+            role: "coordinator",
+            seq: 1,
+            epoch: "epoch-1",
             started_at: "2026-01-01T00:00:00Z",
             decision_trigger: "visibility",
           },
@@ -344,6 +362,9 @@ describe("thinking-activity-label", () => {
             session_id: "s1",
             kind: "starting_workflow",
             status: "active",
+            role: "coordinator",
+            seq: 1,
+            epoch: "epoch-1",
             started_at: "2026-01-01T00:00:00Z",
           },
         ],
@@ -366,6 +387,9 @@ describe("thinking-activity-label", () => {
             session_id: "s1",
             kind: "running_tool",
             status: "active",
+            role: "coordinator",
+            seq: 1,
+            epoch: "epoch-1",
             started_at: "2026-01-01T00:00:00Z",
             tool_name: "verify",
             tool_call_id: "a1-call",
@@ -393,6 +417,9 @@ describe("thinking-activity-label", () => {
       session_id: "s1",
       kind: "running_tool" as const,
       status: "active" as const,
+      role: "coordinator" as const,
+      seq: 1,
+      epoch: "epoch-1",
       started_at: "2026-01-01T00:00:00Z",
       tool_name: "grep",
       progress: { phase: "searching" as const, files_searched: 120, files_skipped: 8, matches: 3 },
@@ -705,11 +732,12 @@ describe("thinking-activity-label", () => {
           llmTurnActivity: {
             status: "active",
             provider: "anthropic-1",
+            waitPhase: "awaiting_response",
           },
           providers,
           providerKinds,
         }),
-      ).toBe("Waiting on Anthropic...");
+      ).toBe("Waiting for a response");
     });
 
     it("outranks a running tool", () => {
@@ -722,11 +750,71 @@ describe("thinking-activity-label", () => {
           llmTurnActivity: {
             status: "active",
             provider: "anthropic-1",
+            waitPhase: "awaiting_response",
           },
           providers,
           providerKinds,
         }),
-      ).toBe("Waiting on Anthropic...");
+      ).toBe("Waiting for a response");
+    });
+
+    it("formats capacity_backoff countdown from host nextRetryAt without asserting a send at zero", () => {
+      const nowMs = Date.parse("2026-12-13T05:00:00Z");
+      expect(
+        resolveThinkingActivityLabel({
+          llmTurnActivity: {
+            status: "active",
+            provider: "anthropic-1",
+            waitPhase: "capacity_backoff",
+            nextRetryAt: "2026-12-13T05:00:18Z",
+          },
+          nowMs,
+          providers,
+          providerKinds,
+        }),
+      ).toBe("Provider temporarily unavailable. Retrying in 18 seconds.");
+
+      expect(
+        resolveThinkingActivityLabel({
+          llmTurnActivity: {
+            status: "active",
+            provider: "anthropic-1",
+            waitPhase: "capacity_backoff",
+            nextRetryAt: "2026-12-13T05:00:01Z",
+          },
+          nowMs,
+          providers,
+          providerKinds,
+        }),
+      ).toBe("Provider temporarily unavailable. Retrying in 1 second.");
+
+      // Reaching zero holds at 0 seconds without asserting a send occurred.
+      expect(
+        resolveThinkingActivityLabel({
+          llmTurnActivity: {
+            status: "active",
+            provider: "anthropic-1",
+            waitPhase: "capacity_backoff",
+            nextRetryAt: "2026-12-13T04:59:55Z",
+          },
+          nowMs,
+          providers,
+          providerKinds,
+        }),
+      ).toBe("Provider temporarily unavailable. Retrying in 0 seconds.");
+    });
+
+    it("preserves normal activity once waitPhase clears after response headers arrive", () => {
+      expect(
+        resolveThinkingActivityLabel({
+          llmTurnActivity: {
+            status: "active",
+            provider: "anthropic-1",
+          },
+          providers,
+          providerKinds,
+        }),
+      ).toBe("Thinking...");
     });
 
     it("counts retries so a throttled provider reads apart from a slow one", () => {
@@ -804,20 +892,6 @@ describe("thinking-activity-label", () => {
       ).toBe("Waiting on Anthropic · no answer, retrying 2/2...");
     });
 
-    it("names a turn hold as still busy rather than another HTTP retry", () => {
-      expect(
-        resolveThinkingActivityLabel({
-          llmTurnActivity: {
-            status: "active",
-            provider: "anthropic-1",
-            retry: { attempt: 1, maxAttempts: 2, reason: "hold" },
-          },
-          providers,
-          providerKinds,
-        }),
-      ).toBe("Waiting on Anthropic · still busy...");
-    });
-
     it("names a cooling slot as still busy", () => {
       expect(
         resolveThinkingActivityLabel({
@@ -832,7 +906,7 @@ describe("thinking-activity-label", () => {
       ).toBe("Waiting on Anthropic · still busy...");
     });
 
-    it("drops the retry tail once the call stops being reissued", () => {
+    it("drops the retry tail once the call stops being reissued and preserves normal activity", () => {
       expect(
         resolveThinkingActivityLabel({
           llmTurnActivity: {
@@ -842,38 +916,50 @@ describe("thinking-activity-label", () => {
           providers,
           providerKinds,
         }),
-      ).toBe("Waiting on Anthropic...");
+      ).toBe("Thinking...");
     });
 
-    // Waiting labels use the canonical provider kind.
+    // Waiting labels use the canonical provider kind on explicit non-capacity retries.
     it("names the provider, not the instance", () => {
       expect(
         resolveThinkingActivityLabel({
-          llmTurnActivity: { status: "active", provider: "ollama-gpubox" },
+          llmTurnActivity: {
+            status: "active",
+            provider: "ollama-gpubox",
+            retry: { attempt: 2, maxAttempts: 3, reason: "status" },
+          },
           providers,
           providerKinds,
         }),
-      ).toBe("Waiting on Ollama...");
+      ).toBe("Waiting on Ollama · retrying 2/3...");
     });
 
     it("falls back to the instance label when the kind has no template", () => {
       expect(
         resolveThinkingActivityLabel({
-          llmTurnActivity: { status: "active", provider: "anthropic-1" },
+          llmTurnActivity: {
+            status: "active",
+            provider: "anthropic-1",
+            retry: { attempt: 2, maxAttempts: 3, reason: "status" },
+          },
           providers,
           providerKinds: [],
         }),
-      ).toBe("Waiting on Anthropic 1...");
+      ).toBe("Waiting on Anthropic 1 · retrying 2/3...");
     });
 
     it("falls back to the provider id when the catalog has no entry", () => {
       expect(
         resolveThinkingActivityLabel({
-          llmTurnActivity: { status: "active", provider: "ollama-spare" },
+          llmTurnActivity: {
+            status: "active",
+            provider: "ollama-spare",
+            retry: { attempt: 2, maxAttempts: 3, reason: "status" },
+          },
           providers,
           providerKinds,
         }),
-      ).toBe("Waiting on ollama-spare...");
+      ).toBe("Waiting on ollama-spare · retrying 2/3...");
     });
 
     it("contributes nothing once the call is no longer active", () => {

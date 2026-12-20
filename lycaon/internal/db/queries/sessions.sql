@@ -365,6 +365,15 @@ UPDATE messages SET navigation_refs_json = ?, seq = ? WHERE session_id = ? AND i
 UPDATE messages SET content = ?, tool_calls_json = COALESCE(?, tool_calls_json)
 WHERE session_id = ? AND id = ?;
 
+-- name: GetMessageOrdAndDraftStatus :one
+SELECT ord, draft_status FROM messages WHERE session_id = ? AND id = ?;
+
+-- name: GetSessionTailMessageOrd :one
+SELECT ord FROM messages WHERE session_id = ? ORDER BY ord DESC LIMIT 1;
+
+-- name: SetMessageSeq :exec
+UPDATE messages SET seq = ? WHERE session_id = ? AND id = ?;
+
 -- GetMessageOrdAndTS also returns tool_result_json so an update can carry
 -- forward a settled checkpoint decision the updating producer never saw.
 -- name: GetMessageOrdAndTS :one
@@ -548,6 +557,10 @@ UNION
 SELECT DISTINCT r.project_id, r.rel_path
 FROM compaction_spill_refs r
 JOIN tree t ON t.id = r.session_id
+UNION
+SELECT DISTINCT r.project_id, r.rel_path
+FROM pending_compaction_spill_refs r
+JOIN tree t ON t.id = r.session_id
 ORDER BY r.project_id, r.rel_path;
 
 -- name: ListSessionSpillRefsFromOrd :many
@@ -564,6 +577,9 @@ SELECT (
 ) + (
     SELECT COUNT(*) FROM compaction_spill_refs cref
     WHERE cref.project_id = sqlc.arg(target_project_id) AND cref.rel_path = sqlc.arg(target_rel_path)
+) + (
+    SELECT COUNT(*) FROM pending_compaction_spill_refs pref
+    WHERE pref.project_id = sqlc.arg(target_project_id) AND pref.rel_path = sqlc.arg(target_rel_path)
 ) AS count;
 
 

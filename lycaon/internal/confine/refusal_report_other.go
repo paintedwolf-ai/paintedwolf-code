@@ -7,6 +7,12 @@ import (
 	"os/exec"
 )
 
+func resetHelperReportFDs() {}
+
+func setHelperRefusalFD(int) {}
+
+func setHelperSettleFD(int) {}
+
 // supervisedRefusalReports is false where the kernel's own stream, when there
 // is one, carries refusals.
 func supervisedRefusalReports() bool { return false }

@@ -10,10 +10,13 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/history"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -51,8 +54,7 @@ func appliedView(t *testing.T, mgr *Host, store *store.Repositories, sessID stri
 func TestHugePasteCompaction(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.HardCeilingTokens = 50000
-	cfg.TargetTokens = 8000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TriggerPct: 38, HardCeilingPct: 38, TargetPct: 6})
 	cfg.ChunkTokenThreshold = 500
 	cfg.ChunkMinSavingsTokens = 100
 	mgr, store := newCompactionManager(t, cfg)
@@ -109,10 +111,8 @@ func TestHugePasteCompaction(t *testing.T) {
 func TestLongSessionCompaction(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.HardCeilingTokens = 2000
-	cfg.ModelContextWindow = 4000
 	cfg.BudgetTriggerPct = 50
-	cfg.TargetTokens = 1500
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 4000, TriggerPct: 50, HardCeilingPct: 50, TargetPct: 38})
 	cfg.ChunkTokenThreshold = 10000
 	cfg.KeepRecentMessages = 4
 	mgr, store := newCompactionManager(t, cfg)
@@ -165,10 +165,8 @@ func TestLongSessionCompaction(t *testing.T) {
 func TestCompactionViewSplicesNewMessages(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.HardCeilingTokens = 2000
-	cfg.ModelContextWindow = 4000
 	cfg.BudgetTriggerPct = 50
-	cfg.TargetTokens = 1500
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 4000, TriggerPct: 50, HardCeilingPct: 50, TargetPct: 38})
 	cfg.ChunkTokenThreshold = 10000
 	cfg.KeepRecentMessages = 4
 	mgr, store := newCompactionManager(t, cfg)
@@ -266,6 +264,57 @@ func TestPromptHistorySeeksAfterCompactionWatermark(t *testing.T) {
 	}
 }
 
+func TestCompactionViewOmittedWorkerJobExcludedFromObservedIDs(t *testing.T) {
+	ctx := context.Background()
+	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := NewHost(sessionStore, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
+	oartest.InstallCloseoutPolicy(t, mgr)
+	sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	completeEnv := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+		State:  string(api.WorkerSummaryStatusComplete),
+		Report: workercompletion.WorkerCompletionReport{LegStatus: workercompletion.LegStatusComplete},
+	})
+	testutil.FailErr(t, "append covered worker card", sessionStore.Transcript.AppendMessages(ctx, sess.ID,
+		api.Message{ID: "u1", Role: api.MessageRoleUser, Content: "intent"},
+		api.Message{
+			ID: "w1", Role: api.MessageRoleTool, Content: "result",
+			WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "job-compacted-by-view", ResultHandle: "old", Status: api.WorkerSummaryStatusComplete, Envelope: completeEnv},
+		},
+	))
+	covered, err := sessionStore.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "load covered messages", err)
+	last := covered[len(covered)-1]
+	testutil.FailErr(t, "put compaction view", sessionStore.Compaction.PutCompactionView(ctx, sess.ID, store.CompactionView{
+		Generation:        1,
+		CoveredThroughOrd: last.Ord,
+		CoveredThroughID:  last.ID,
+		SourceSeq:         last.Seq,
+		Messages:          []api.Message{{ID: "summary", Role: api.MessageRoleAssistant, Content: "compacted summary"}},
+	}))
+	testutil.FailErr(t, "advance compaction generation", sessionStore.Sessions.UpdateSession(ctx, sess.ID, func(current *api.Session) {
+		current.CompactionGeneration = 1
+	}))
+	testutil.FailErr(t, "append post-watermark worker card", sessionStore.Transcript.AppendMessages(ctx, sess.ID,
+		api.Message{ID: "u2", Role: api.MessageRoleUser, Content: "follow-up intent"},
+		api.Message{
+			ID: "w2", Role: api.MessageRoleTool, Content: "result",
+			WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "job-post-watermark", ResultHandle: "new", Status: api.WorkerSummaryStatusComplete, Envelope: completeEnv},
+		},
+	))
+	sess, err = sessionStore.Sessions.Get(ctx, sess.ID)
+	testutil.FailErr(t, "reload session", err)
+
+	suffix, err := mgr.Runner.History.Load(ctx, sess)
+	testutil.FailErr(t, "load prompt suffix", err)
+	assembled := mgr.Runner.History.ApplyView(ctx, sess, suffix)
+	got := workercompletion.CompleteActionableResults(assembled)
+	if len(got) != 1 || got[0].JobID != "job-post-watermark" || got[0].ResultID != "new" {
+		t.Fatalf("CompleteActionableResults(ApplyView) = %v, want [job-post-watermark] (job-compacted-by-view must be excluded)", got)
+	}
+}
+
 type promptHistoryReadProbe struct {
 	store.TranscriptRepository
 	fullReads int
@@ -295,24 +344,28 @@ func TestPromptHistoryOverflowNeverLoadsFullTranscript(t *testing.T) {
 	oartest.InstallCloseoutPolicy(t, mgr)
 	loaded, err := mgr.Runner.History.Load(t.Context(), sess)
 	testutil.FailErr(t, "load bounded history", err)
-	if len(loaded) > history.UncompactedLimit+2 || probe.fullReads != 0 {
-		t.Fatalf("unbounded prompt load: rows=%d full reads=%d", len(loaded), probe.fullReads)
+	// The bound follows the window the session resolves, plus two coverage notices and the active request.
+	bound := history.TailRows(mgr.Runner.History.Limits.Compaction(t.Context(), sess)) + 3
+	if len(loaded) > bound || len(loaded) >= len(rows) || probe.fullReads != 0 {
+		t.Fatalf("unbounded prompt load: rows=%d bound=%d full reads=%d", len(loaded), bound, probe.fullReads)
 	}
 	if loaded[1].ID != "active-request" || loaded[1].Content != rows[17].Content || loaded[len(loaded)-1].ID != rows[len(rows)-1].ID {
 		t.Fatal("bounded history lost the active request or newest canonical row")
 	}
-	if loaded[0].ID != "host-history-coverage" || loaded[0].ContextPinned != true {
-		t.Fatal("bounded fallback lost its omission notice")
+	if !messageview.IsHistoryCoverageNotice(loaded[0]) || !loaded[0].ContextPinned {
+		t.Fatalf("bounded fallback lost leading omission notice before active-request: %+v", loaded[0])
+	}
+	if loaded[2].ID != messageview.HistoryCoverageNoticeID || !loaded[2].ContextPinned {
+		t.Fatalf("bounded fallback lost trailing omission notice after active-request: %+v", loaded[2])
 	}
 }
 
 func TestNoCompactionBetweenTargetAndTrigger(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.ModelContextWindow = 10000
 	cfg.BudgetTriggerPct = 70 // trigger at 7000 tokens
-	cfg.HardCeilingTokens = 7000
-	cfg.TargetTokens = 4000 // history will sit between target and trigger
+	// history will sit between target and trigger
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 10000, HardCeilingPct: 70, TargetPct: 40})
 	cfg.ChunkTokenThreshold = 100000
 	mgr, store := newCompactionManager(t, cfg)
 	ctx := context.Background()
@@ -416,8 +469,7 @@ func TestWorkerSpawnDoesNotGrowParentMessages(t *testing.T) {
 func TestForceCompactHTTP(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.HardCeilingTokens = 100000
-	cfg.TargetTokens = 100
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, HardCeilingPct: 76, TargetPct: 1})
 	cfg.ChunkTokenThreshold = 50
 	cfg.ChunkStrategyDefault = "truncate"
 	cfg.ChunkMinSavingsTokens = 100

@@ -2,6 +2,7 @@ package pythoncatalog
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -23,6 +24,23 @@ type DirectToolRequest struct {
 	Module string
 	Cwd    string
 	Args   []string
+}
+
+// Modules the service answers from the verified package manifest without starting CPython.
+// They read no project files, so they need no working directory unless one is given.
+const (
+	ModulePip         = "pip"
+	ModulePackageHelp = "portablepython.help"
+)
+
+var manifestModules = []string{ModulePip, ModulePackageHelp}
+
+// ManifestModules lists the modules that RunsFromManifest accepts.
+func ManifestModules() []string { return slices.Clone(manifestModules) }
+
+// RunsFromManifest reports whether r is answered from the package manifest.
+func (r DirectToolRequest) RunsFromManifest() bool {
+	return r.Mode == ModeModule && slices.Contains(manifestModules, strings.TrimSpace(r.Module))
 }
 
 var allowedDirectToolKeys = map[string]bool{

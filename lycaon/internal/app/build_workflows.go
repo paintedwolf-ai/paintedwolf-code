@@ -156,6 +156,7 @@ func (b *serveBuilder) wireWorkflowConditions() error {
 		SecurityScannersEnabled: scannersEnabled,
 		Checkpoints:             b.sessions.Checkpoints,
 		WorkerQueue:             b.workerRuntime.Queue,
+		WorkerState:             b.sessions.Manager.Workers.State,
 		Agents:                  b.agents.Registry,
 		Postures:                b.agents.Postures,
 		EffectiveCatalog:        b.catalog.Effective,

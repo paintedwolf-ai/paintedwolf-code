@@ -68,7 +68,8 @@ func (w *refObserver) arm(register func(string) addOutcome) {
 	if w.dirs == nil {
 		w.dirs = map[string]struct{}{}
 	}
-	if w.states == nil {
+	initial := w.states == nil
+	if initial {
 		w.states = map[string]refFileState{}
 	}
 	w.mu.Unlock()
@@ -82,7 +83,12 @@ func (w *refObserver) arm(register func(string) addOutcome) {
 			w.mu.Unlock()
 		}
 	}
-	w.seedRefState(repo)
+	// A directory event may replay after a ref write reaches disk but
+	// before its notification arrives. Only the first registration sets
+	// the baseline. Even an unseen path may be a pending creation.
+	if initial {
+		w.seedRefState(repo)
+	}
 }
 
 // discover reports the repository in the root's namespace, so ref

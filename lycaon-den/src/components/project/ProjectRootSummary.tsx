@@ -466,7 +466,7 @@ export function ProjectRootSummary(props: Props) {
           <DenButton variant="ghost" compact onClick={copyPath}>
             {copied() ? "Copied" : "Copy path"}
           </DenButton>
-          <OpenInButton compact target={{ absolutePath: root().path, projectRoots: props.roots.map((r) => r.path), entryKind: "folder" }} />
+          <OpenInButton compact target={{ absolutePath: root().path, projectId: props.projectId, projectRoots: props.roots.map((r) => r.path), entryKind: "folder" }} />
         </div>
       </header>
 

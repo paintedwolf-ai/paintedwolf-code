@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -61,10 +62,11 @@ func TestSecondProjectBindingAndSubscriberResyncPreserveCoveredPhysicalObservati
 	)
 	t.Cleanup(func() { _ = snapStore.Close() })
 
-	_, err = snapStore.Ensure(t.Context(), sourcesnapshot.Request{
+	snapA, err := snapStore.Ensure(t.Context(), sourcesnapshot.Request{
 		Roots: []sourcesnapshot.Root{{Path: sharedDir}},
 	})
 	testutil.FailErr(t, "projA snapshot ensure", err)
+	baselineSurveys := measureUnchangedSnapshotBaseline(t, snapStore, sharedDir, snapA.ID)
 
 	cat := sourcecatalog.New()
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", cat.Drain(context.Background())) })
@@ -115,12 +117,18 @@ func TestSecondProjectBindingAndSubscriberResyncPreserveCoveredPhysicalObservati
 		t.Fatal("covered physical epoch advanced on second project bind or subscriber resync")
 	}
 
-	_, err = snapStore.Ensure(t.Context(), sourcesnapshot.Request{
+	snapB, err := snapStore.Ensure(t.Context(), sourcesnapshot.Request{
 		Roots: []sourcesnapshot.Root{{Path: sharedDir}},
 	})
 	testutil.FailErr(t, "projB snapshot ensure", err)
-	if afterSnap := snapStore.Metrics(); afterSnap.Surveys != snapBeforeB.Surveys {
-		t.Fatalf("second project ensure ran %d physical surveys, want 0", afterSnap.Surveys-snapBeforeB.Surveys)
+	if snapB.ID != snapA.ID {
+		t.Fatalf("second project snapshot ID = %s, want %s", snapB.ID, snapA.ID)
+	}
+	if snapB.Quality != sourcesnapshot.CaptureExact {
+		t.Fatalf("second project snapshot quality = %q, want %q", snapB.Quality, sourcesnapshot.CaptureExact)
+	}
+	if gotSurveys := snapStore.Metrics().Surveys - snapBeforeB.Surveys; gotSurveys != baselineSurveys {
+		t.Fatalf("second project ensure ran %d physical surveys, want %d (matching unchanged baseline)", gotSurveys, baselineSurveys)
 	}
 
 	testutil.FailErr(t, "projB await navigation", cat.Directories.AwaitNavigation(t.Context(), projB.ID, rootB))
@@ -130,4 +138,33 @@ func TestSecondProjectBindingAndSubscriberResyncPreserveCoveredPhysicalObservati
 	if uncovered := uncoveredWorkspaceRoots(nil); uncovered != nil {
 		t.Fatalf("uncoveredWorkspaceRoots(nil) = %v, want nil", uncovered)
 	}
+}
+
+func measureUnchangedSnapshotBaseline(t *testing.T, snapStore *sourcesnapshot.Store, sharedDir, wantID string) int64 {
+	t.Helper()
+	wantStatus := repochange.SettleUnproven
+	var wantSurveys int64 = 1
+	if repochange.PlatformBarrierOrdered {
+		wantStatus = repochange.SettleQuiet
+		wantSurveys = 0
+	}
+	if gotStatus := repochange.SettleRootStatus(t.Context(), sharedDir, 5*time.Second); gotStatus != wantStatus {
+		t.Fatalf("SettleRootStatus(sharedDir) = %v, want %v", gotStatus, wantStatus)
+	}
+	before := snapStore.Metrics()
+	snap, err := snapStore.Ensure(t.Context(), sourcesnapshot.Request{
+		Roots: []sourcesnapshot.Root{{Path: sharedDir}},
+	})
+	testutil.FailErr(t, "projA unchanged baseline snapshot ensure", err)
+	if snap.ID != wantID {
+		t.Fatalf("unchanged projA baseline snapshot ID = %s, want %s", snap.ID, wantID)
+	}
+	if snap.Quality != sourcesnapshot.CaptureExact {
+		t.Fatalf("unchanged projA baseline snapshot quality = %q, want %q", snap.Quality, sourcesnapshot.CaptureExact)
+	}
+	surveys := snapStore.Metrics().Surveys - before.Surveys
+	if surveys != wantSurveys {
+		t.Fatalf("unchanged baseline ensure ran %d physical surveys, want %d (ordered=%v)", surveys, wantSurveys, repochange.PlatformBarrierOrdered)
+	}
+	return surveys
 }

@@ -14,10 +14,7 @@ func retryTestPolicy() ProviderHTTPRetry {
 		BackoffMs:   []int{1, 1},
 		Statuses:    []int{429},
 		WaitHeaders: []string{"retry-after-ms"},
-		Capacity: &ProviderHTTPRetry{
-			MaxRetries:  2,
-			MaxWaitMs:   50,
-			BackoffMs:   []int{1, 1},
+		Capacity: &ProviderCapacityMapping{
 			Statuses:    []int{503},
 			WaitHeaders: []string{"retry-after-ms"},
 		},
@@ -26,7 +23,11 @@ func retryTestPolicy() ProviderHTTPRetry {
 			MaxWaitMs:  50,
 			BackoffMs:  []int{1},
 		},
-	}
+	}.BindCapacitySchedule(CapacityRetrySchedule{
+		WindowMs:         500,
+		InitialBackoffMs: 1,
+		MaxBackoffMs:     10,
+	})
 }
 
 // statusFault builds the fault an HTTP answer produces, so these tests drive
@@ -58,8 +59,8 @@ func TestAwaitFaultRetryReportsTheAttemptAboutToRun(t *testing.T) {
 	if seen[0].Attempt != 2 || seen[0].MaxAttempts != 3 {
 		t.Fatalf("first retry = %d/%d want 2/3", seen[0].Attempt, seen[0].MaxAttempts)
 	}
-	if seen[1].Attempt != 3 || seen[1].MaxAttempts != 3 {
-		t.Fatalf("second retry = %d/%d want 3/3", seen[1].Attempt, seen[1].MaxAttempts)
+	if seen[1].Attempt != 3 || seen[1].MaxAttempts != 0 {
+		t.Fatalf("second retry = %d/%d want 3/0 (time-bounded capacity)", seen[1].Attempt, seen[1].MaxAttempts)
 	}
 	if seen[0].Status != 429 || seen[1].Status != 503 {
 		t.Fatalf("statuses = %d,%d want 429,503", seen[0].Status, seen[1].Status)

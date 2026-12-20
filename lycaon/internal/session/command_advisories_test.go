@@ -1,0 +1,303 @@
+package session
+
+import (
+	"context"
+	"crypto/sha256"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/session/promptsource"
+	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+func TestACOP01WriteLegGitWarningAnnotatesTheCommand(t *testing.T) {
+	mgr := newPostToolGuidanceManager(t)
+	sess := &api.Session{ID: "sess-write-leg-git"}
+	const output = `{"status":128}`
+	for _, offered := range []bool{true, false} {
+		names := []string{"command"}
+		if offered {
+			names = append(names, "source_history")
+		}
+		ctx := toolreach.WithRequest(context.Background(), toolreach.Offered(names))
+		raised := guidance.ToolResultFacts{}.WithFeedback(toolrejection.GitNoRepositoryOnWriteLegCode, nil, nil)
+		out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{"command": "git status"}, output, 1, raised)
+		if !facts.HasCode(toolrejection.GitNoRepositoryOnWriteLegCode) || !facts.Succeeded() {
+			t.Fatalf("facts = %+v, want the warning on a result that still succeeded", facts)
+		}
+		if strings.Contains(out, "`source_history(") != offered {
+			t.Fatalf("offered=%v, warning:\n%s", offered, out)
+		}
+	}
+	if plain, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command", map[string]any{"command": "git status"}, output, 1, guidance.ToolResultFacts{}); plain != output {
+		t.Fatalf("a call with no miss was annotated: %q", plain)
+	}
+}
+
+func TestGrepStoppedFilesWarnsOnACompletedCommand(t *testing.T) {
+	mgr := newPostToolGuidanceManager(t)
+	sess := &api.Session{ID: "sess-grep-stopped"}
+	const output = `{"status":2}`
+	raised := guidance.ToolResultFacts{}.WithFeedback(toolrejection.GrepStoppedFilesCode, map[string]any{
+		"grep_input_path": "b.txt", "grep_stop_line": 2, "grep_record_bytes": int64(200001), "grep_stop_resource": "regex_work_steps",
+		"grep_stop_memory": false, "grep_lines_emitted_before_stop": 1, "grep_pattern_literal": false, "grep_stopped_count": 1,
+		"grep_stopped_inputs": []string{"b.txt:2"}, "grep_searched_files": 3, "grep_matched_files": 3,
+	}, nil)
+	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command", map[string]any{"command": "grep -r x ."}, output, 1, raised)
+	if !facts.HasCode(toolrejection.GrepStoppedFilesCode) || out == output {
+		t.Fatalf("facts = %+v, out = %q", facts, out)
+	}
+}
+
+func outsidePathSample(p string) pythonruntime.OutsidePathSample {
+	return pythonruntime.OutsidePathSample{Path: p, PathID: sha256.Sum256([]byte(p))}
+}
+
+func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
+	mgr := newPostToolGuidanceManager(t)
+	sess := &api.Session{ID: "sess-outside-paths"}
+
+	t.Run("clean_python_and_ordinary_command_emit_nothing", func(t *testing.T) {
+		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command", "python", "read"}).WithPrograms(func(name string) bool {
+			return name == "cat"
+		}))
+		base := `{"exit_code":0,"stdout":"ok\n"}`
+		for _, tool := range []string{"python", "command"} {
+			out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, tool, map[string]any{}, base, 1, guidance.ToolResultFacts{})
+			if out != base {
+				t.Fatalf("%s without outside denials modified output: %q", tool, out)
+			}
+			if facts.HasCode(toolrejection.PythonPathOutsideFoldersCode) {
+				t.Fatalf("%s unexpectedly raised %s", tool, toolrejection.PythonPathOutsideFoldersCode)
+			}
+		}
+	})
+
+	t.Run("all_three_read_routes_and_measured_advisory_bytes", func(t *testing.T) {
+		// Only tool reach varies across routes.
+		cases := []struct {
+			name      string
+			reach     toolreach.Request
+			wantRoute string
+		}{
+			{
+				name:      "command_route",
+				reach:     toolreach.Offered([]string{"command", "python", "read"}).WithPrograms(func(name string) bool { return name == "cat" }),
+				wantRoute: "command",
+			},
+			{
+				name:      "read_route",
+				reach:     toolreach.Offered([]string{"command", "python", "read"}).WithPrograms(func(name string) bool { return name == "python3" }),
+				wantRoute: "read",
+			},
+			{
+				name:      "attach_route",
+				reach:     toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "python3" }),
+				wantRoute: "attach",
+			},
+		}
+
+		renderedByRoute := make(map[string]string, len(cases))
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := toolreach.WithRequest(t.Context(), tc.reach)
+				raised := guidance.ToolResultFacts{}.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
+					Summary: &pythonruntime.OutsidePathSummary{
+						Attempts: 3,
+						Samples: []pythonruntime.OutsidePathSample{
+							outsidePathSample("/etc/passwd"),
+							outsidePathSample("/var/log/app.log"),
+						},
+					},
+					FolderVars: []string{"repo", "scratch"},
+				})
+				base := `{"exit_code":0}`
+				out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "python", map[string]any{}, base, 1, raised)
+				if !facts.HasCode(toolrejection.PythonPathOutsideFoldersCode) {
+					t.Fatalf("expected %s advisory, got codes=%v", toolrejection.PythonPathOutsideFoldersCode, facts.Codes)
+				}
+				if !strings.HasPrefix(out, base) {
+					t.Fatalf("primary output prefix was altered")
+				}
+				advisory := strings.TrimPrefix(out, base)
+				if len(advisory) == 0 {
+					t.Fatal("expected non-empty post-invoke advisory")
+				}
+				t.Logf("route=%s full_advisory_bytes=%d", tc.wantRoute, len(advisory))
+				renderedByRoute[tc.wantRoute] = advisory
+
+				fb := facts.FeedbackFor(toolrejection.PythonPathOutsideFoldersCode)
+				if fb.Details["python_outside_read_route"] != tc.wantRoute {
+					t.Fatalf("read_route detail = %v, want %q", fb.Details["python_outside_read_route"], tc.wantRoute)
+				}
+				if got, ok := fb.Details["python_outside_attempts"].(int64); !ok || got != 3 {
+					t.Fatalf("attempts detail = %#v, want int64(3)", fb.Details["python_outside_attempts"])
+				}
+				if _, leaked := fb.Details["python_outside_paths_display"]; leaked {
+					t.Fatalf("display string should not be duplicated into feedback details: %+v", fb.Details)
+				}
+			})
+		}
+		if renderedByRoute["command"] == renderedByRoute["read"] ||
+			renderedByRoute["read"] == renderedByRoute["attach"] ||
+			renderedByRoute["command"] == renderedByRoute["attach"] {
+			t.Fatal("distinct read routes must produce distinct rendered advisories")
+		}
+	})
+
+	t.Run("managed_command_terminal_stop_with_empty_folders", func(t *testing.T) {
+		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "python3" }))
+		raised := guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
+			Summary: &pythonruntime.OutsidePathSummary{
+				Attempts: 1,
+				Samples:  []pythonruntime.OutsidePathSample{outsidePathSample("/etc/passwd")},
+			},
+			FolderVars: nil,
+		})
+		base := `{"exit_code":1}`
+		out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{"command": "pytest -q test_a.py"}, base, 1, raised)
+		if !facts.HasCode(toolrejection.PythonPathOutsideFoldersCode) {
+			t.Fatalf("expected %s advisory on managed terminal stop", toolrejection.PythonPathOutsideFoldersCode)
+		}
+		if !strings.HasPrefix(out, base) || len(out) <= len(base) {
+			t.Fatal("expected primary output followed by rendered advisory")
+		}
+		fb := facts.FeedbackFor(toolrejection.PythonPathOutsideFoldersCode)
+		if fb.Details["python_outside_read_route"] != "attach" {
+			t.Fatalf("read_route detail = %v, want attach", fb.Details["python_outside_read_route"])
+		}
+	})
+
+	t.Run("managed_command_aggregates_multiple_runs_in_order", func(t *testing.T) {
+		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "cat" }))
+		first := &guidance.PythonOutsidePaths{
+			Summary: &pythonruntime.OutsidePathSummary{
+				Attempts: 2,
+				Samples: []pythonruntime.OutsidePathSample{
+					outsidePathSample("/etc/hosts"),
+					outsidePathSample("/var/a.log"),
+				},
+			},
+			FolderVars: []string{"api", "web"},
+		}
+		second := &guidance.PythonOutsidePaths{
+			Summary: &pythonruntime.OutsidePathSummary{
+				Attempts: 2,
+				Samples: []pythonruntime.OutsidePathSample{
+					outsidePathSample("/var/a.log"),
+					outsidePathSample("/opt/b.txt"),
+				},
+			},
+			FolderVars: []string{"api", "web"},
+		}
+		raised := guidance.ToolResultFacts{}.WithPythonOutsidePaths(first).WithPythonOutsidePaths(second)
+		base := `{"exit_code":0}`
+		out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{"command": "pytest -q test_a.py && pytest -q test_b.py"}, base, 1, raised)
+		if !facts.HasCode(toolrejection.PythonPathOutsideFoldersCode) {
+			t.Fatalf("expected %s advisory", toolrejection.PythonPathOutsideFoldersCode)
+		}
+		if !strings.HasPrefix(out, base) || len(out) <= len(base) {
+			t.Fatal("expected primary output followed by rendered advisory")
+		}
+		fb := facts.FeedbackFor(toolrejection.PythonPathOutsideFoldersCode)
+		if got, ok := fb.Details["python_outside_attempts"].(int64); !ok || got != 4 {
+			t.Fatalf("aggregated attempts = %#v, want int64(4)", fb.Details["python_outside_attempts"])
+		}
+	})
+}
+
+func TestPublicationAndCredentialPolicyReplacement(t *testing.T) {
+	const outside = toolrejection.PythonPathOutsideFoldersCode
+	const refs = toolrejection.SecretReferenceNotResolvedCode
+	const literal = "WEAK_CREDENTIAL_LITERAL"
+	const original = "original tool result"
+	for _, tc := range []struct {
+		name, block string
+		want        []string
+	}{
+		{"inline", "", []string{outside, refs, literal}},
+		{"post", outside, []string{outside}},
+		{"publication", refs, []string{refs}},
+		{"assignment", literal, []string{literal}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr, _ := newWeakSecretMintGuidanceManager(t)
+			if tc.block != "" {
+				rule, ok := mgr.ToolPolicy.Pipeline.Rules().Get(tc.block)
+				if !ok {
+					t.Fatalf("missing policy %s", tc.block)
+				}
+				rule.Effect = oarcore.EffectBlock
+			}
+			sess := &api.Session{ID: "publication-" + tc.name}
+			args := map[string]any{"command": "htpasswd -b user password"}
+			raised := guidance.ToolResultFacts{}.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
+				Summary:    &pythonruntime.OutsidePathSummary{Attempts: 1, Samples: []pythonruntime.OutsidePathSample{outsidePathSample("/private")}},
+				FolderVars: []string{"project"},
+			}).WithPythonReferencePlaces(guidance.PythonReferencePlaces{ExecutionID: "run", Places: []pythonruntime.ReferencePlace{{Kind: "stdout", Count: 2}}})
+			out, facts := mgr.ToolPolicy.AfterTool(t.Context(), sess, "command", args, original, 1, raised)
+			if !slices.Equal(facts.Codes, tc.want) || !slices.Equal(facts.Rendered, tc.want) || len(facts.Feedback) != len(tc.want) {
+				t.Fatalf("delivered codes=%v rendered=%v feedback=%d", facts.Codes, facts.Rendered, len(facts.Feedback))
+			}
+			blocked := tc.block != ""
+			if facts.ContentReplaced != blocked || facts.Succeeded() == blocked || strings.Contains(out, original) == blocked {
+				t.Fatalf("replacement=%v outcome=%v", facts.ContentReplaced, facts.Outcome)
+			}
+			for _, code := range []string{outside, refs, literal} {
+				if strings.Contains(out, code) != slices.Contains(tc.want, code) {
+					t.Errorf("inconsistent delivery of %s", code)
+				}
+			}
+		})
+	}
+}
+
+func TestReplacingPostToolPolicySupersedesRaisedBannersAtEnrichment(t *testing.T) {
+	const outside = toolrejection.PythonPathOutsideFoldersCode
+	const raisedCode = toolrejection.CommandNotFoundCode
+	const original = "original tool result"
+	outsidePaths := &guidance.PythonOutsidePaths{
+		Summary:    &pythonruntime.OutsidePathSummary{Attempts: 1, Samples: []pythonruntime.OutsidePathSample{outsidePathSample("/private")}},
+		FolderVars: []string{"project"},
+	}
+	for _, tc := range []struct {
+		name      string
+		effect    oarcore.Effect
+		wantCodes []string
+	}{
+		{"warning keeps raised banners", "", []string{raisedCode, outside}},
+		{"replacement keeps only its own banners", oarcore.EffectBlock, []string{outside}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr, _ := newWeakSecretMintGuidanceManager(t)
+			if tc.effect != "" {
+				rule, ok := mgr.ToolPolicy.Pipeline.Rules().Get(outside)
+				if !ok {
+					t.Fatalf("missing policy %s", outside)
+				}
+				rule.Effect = tc.effect
+			}
+			results := &promptsource.ToolResults{Policy: mgr.ToolPolicy}
+			raised := guidance.ToolResultFacts{}.
+				WithOutcome(api.ToolResultOutcomeCompleted).
+				WithFeedback(raisedCode, nil, nil).
+				WithRendered(raisedCode).
+				WithPythonOutsidePaths(outsidePaths)
+			sess := &api.Session{ID: "enrichment-" + strings.ReplaceAll(tc.name, " ", "-")}
+			out, facts := results.EnrichTool(t.Context(), sess, "python", map[string]any{}, original, raised, nil, 1)
+			if !slices.Equal(facts.Codes, tc.wantCodes) || !slices.Equal(facts.Rendered, tc.wantCodes) || len(facts.Feedback) != len(tc.wantCodes) {
+				t.Fatalf("codes=%v rendered=%v feedback=%d, want %v", facts.Codes, facts.Rendered, len(facts.Feedback), tc.wantCodes)
+			}
+			replaced := tc.effect != ""
+			if facts.ContentReplaced != replaced || strings.Contains(out, original) == replaced {
+				t.Fatalf("replaced=%v output:\n%s", facts.ContentReplaced, out)
+			}
+		})
+	}
+}

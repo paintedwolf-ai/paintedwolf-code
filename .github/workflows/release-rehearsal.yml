@@ -9,6 +9,10 @@ on:
         description: Exact source commit to rehearse
         type: string
         required: true
+      source-tree:
+        description: Expected Git tree of the source commit
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -24,8 +28,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.source-sha }}
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify the bound source tree before running candidate tools
+        env:
+          SOURCE_SHA: ${{ inputs.source-sha }}
+          SOURCE_TREE: ${{ inputs.source-tree }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-source
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -55,8 +67,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.source-sha }}
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify the bound source tree before running candidate tools
+        env:
+          SOURCE_SHA: ${{ inputs.source-sha }}
+          SOURCE_TREE: ${{ inputs.source-tree }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-source
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -83,8 +103,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.source-sha }}
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify the bound source tree before running candidate tools
+        env:
+          SOURCE_SHA: ${{ inputs.source-sha }}
+          SOURCE_TREE: ${{ inputs.source-tree }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-source
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -126,8 +154,16 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.source-sha }}
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify the bound source tree before running candidate tools
+        env:
+          SOURCE_SHA: ${{ inputs.source-sha }}
+          SOURCE_TREE: ${{ inputs.source-tree }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-source
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -159,9 +195,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.source-sha }}
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify the bound source tree before running candidate tools
+        env:
+          SOURCE_SHA: ${{ inputs.source-sha }}
+          SOURCE_TREE: ${{ inputs.source-tree }}
+          PYTHONPATH: scripts
+        run: python3 -m ci_policy.qualification_source checkout-source
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -177,10 +220,18 @@ jobs:
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
 
       - uses: ./.github/actions/cache-decide
+        with:
+          exact-key: 'true'
       - uses: ./.github/actions/cache-go
+        with:
+          exact-key: 'true'
       - uses: ./.github/actions/cache-notices-tools
       - uses: ./.github/actions/cache-document-core
+        with:
+          exact-key: 'true'
       - uses: ./.github/actions/cache-release-build
+        with:
+          exact-key: 'true'
       - uses: ./.github/actions/setup-opengrep
       - uses: ./.github/actions/setup-bialy
 

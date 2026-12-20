@@ -46,6 +46,9 @@ type Load struct {
 	With string `json:"with,omitempty"`
 	// Turn is the message that opened the turn the tool joined on.
 	Turn string `json:"turn,omitempty"`
+	// Identity binds the load to its catalog origin (empty for native tools,
+	// "mcp:<source_id>" for MCP tools) so collisions cannot inherit activation.
+	Identity string `json:"identity,omitempty"`
 }
 
 // Standing is the durable state of a chat's standing surface: the tools the
@@ -73,10 +76,19 @@ type sessionLoads struct {
 	// tool event ranks skills against; empty after a restart.
 	request string
 	// toolEvent names the loadable tool that claimed this turn's skill read.
-	toolEvent string
-	loadable  map[string]bool
-	// standing is the tool set every call of the chat offers beyond the floor.
+	toolEvent    string
+	restored     bool
+	surfaceKnown bool
+	immediate    map[string]bool
+	loadable     map[string]bool
+	authorized   map[string]bool
+	identities   map[string]string
+	// standing is the durable set of loaded tools across turns and surfaces,
+	// including requested tools temporarily on a floor or hidden by a surface.
 	standing map[string]Load
+	// offered is the order the tools offered beyond the floor joined the
+	// session's requests.
+	offered []string
 	// requested and used are what the chat has shown it needs; the engine
 	// reads them as state.
 	requested map[string]string
@@ -89,9 +101,15 @@ type sessionLoads struct {
 	kind string
 }
 
-// Ledger holds every session's standing surface: the schema activation store
-// request_tools writes and the prompt loop reads. The surface is part of the
-// cached prefix, so tools leave only at a cold boundary.
+// WithdrawalReason classifies why a standing tool was mandatorily withdrawn.
+type WithdrawalReason string
+
+const (
+	WithdrawalUnavailability   WithdrawalReason = "unavailability"
+	WithdrawalPolicyRevocation WithdrawalReason = "policy_revocation"
+)
+
+// Ledger holds the standing tools and current authority for each session.
 type Ledger struct {
 	mu       sync.RWMutex
 	sessions map[string]*sessionLoads
@@ -106,14 +124,25 @@ func (l *Ledger) session(id string) *sessionLoads {
 	id = strings.TrimSpace(id)
 	s := l.sessions[id]
 	if s == nil {
-		s = &sessionLoads{loadable: map[string]bool{}, standing: map[string]Load{}, requested: map[string]string{}, used: map[string]bool{}}
+		s = &sessionLoads{
+			immediate:  map[string]bool{},
+			loadable:   map[string]bool{},
+			authorized: map[string]bool{},
+			identities: map[string]string{},
+			standing:   map[string]Load{},
+			requested:  map[string]string{},
+			used:       map[string]bool{},
+		}
 		l.sessions[id] = s
 	}
 	return s
 }
 
-// Active returns the standing tool names for a session. It satisfies the
-// schema activation view the prompt loop and request_tools consume.
+// Active returns the standing tools currently active beyond the turn's floor.
+// Standing requests that are temporarily immediate on the current floor or
+// temporarily absent from the presentation surface remain in Standing but are
+// not returned as active deferred promotions. A restored session confers no
+// active authority until a fresh turn opening or catalog reconciliation runs.
 func (l *Ledger) Active(sessionID string) map[string]bool {
 	if l == nil {
 		return nil
@@ -121,12 +150,12 @@ func (l *Ledger) Active(sessionID string) map[string]bool {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	s := l.sessions[strings.TrimSpace(sessionID)]
-	if s == nil || len(s.standing) == 0 {
+	if s == nil {
 		return nil
 	}
-	out := make(map[string]bool, len(s.standing))
-	for name := range s.standing {
-		out[name] = true
+	out := s.activeSet()
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -141,28 +170,34 @@ func (l *Ledger) RequiredActive(sessionID string) map[string]bool {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	s := l.sessions[strings.TrimSpace(sessionID)]
-	if s == nil || len(s.standing) == 0 {
+	if s == nil || len(s.standing) == 0 || (s.restored && !s.surfaceKnown) {
 		return nil
 	}
 	kept := make(map[string]Load, len(s.standing))
 	for name, load := range s.standing {
+		if s.surfaceKnown && (!s.loadable[name] || !s.authorized[name] || !identityMatches(load, s.identities[name])) {
+			continue
+		}
 		if !load.Source.OptionalForBudget() && load.Source != SourceCompanion {
 			kept[name] = load
 		}
 	}
-	completeFamilies(kept, s.loadable, s.openingMessageID)
+	completeFamilies(kept, s.loadable, s.identities, s.openingMessageID)
 	if len(kept) == 0 {
 		return nil
 	}
 	out := make(map[string]bool, len(kept))
 	for name := range kept {
+		if s.surfaceKnown && (!s.loadable[name] || !s.authorized[name] || !identityMatches(kept[name], s.identities[name])) {
+			continue
+		}
 		out[name] = true
 	}
 	return out
 }
 
-// Activate records tools request_tools loaded for need; they stand while the
-// surface can load them.
+// Activate records tools request_tools loaded for need; they stand while
+// authorized with matching catalog identity.
 func (l *Ledger) Activate(sessionID string, names []string, need string) {
 	if l == nil || strings.TrimSpace(sessionID) == "" || len(names) == 0 {
 		return
@@ -173,9 +208,13 @@ func (l *Ledger) Activate(sessionID string, names []string, need string) {
 	s := l.session(sessionID)
 	for _, name := range names {
 		if name = strings.TrimSpace(name); name != "" {
+			if s.surfaceKnown && !s.loadable[name] {
+				continue
+			}
 			s.requested[name] = need
-			if cur, standing := s.standing[name]; !standing || cur.Source != SourceRequested {
-				s.standing[name] = Load{Tool: name, Source: SourceRequested, Need: need, Turn: s.openingMessageID}
+			id := strings.TrimSpace(s.identities[name])
+			if cur, standing := s.standing[name]; !standing || cur.Source != SourceRequested || cur.Identity != id {
+				s.standing[name] = Load{Tool: name, Source: SourceRequested, Need: need, Turn: s.openingMessageID, Identity: id}
 			}
 		}
 	}
@@ -220,23 +259,35 @@ type TurnOpening struct {
 	// Request is the turn's request in its author's words, bounded as the
 	// engine reads it.
 	Request string
-	// Loadable names the tools the turn could load beyond its floor.
+	// Immediate names the policy-filtered tools on this turn's floor.
+	Immediate []string
+	// Loadable names the policy-filtered tools the turn could load beyond its floor.
 	Loadable []string
-	Boundary Boundary
+	// Authorized names every tool currently permitted by session policy.
+	// When empty, Immediate union Loadable is treated as authorized.
+	Authorized []string
+	// Identities maps tool names to their current catalog binding identity.
+	Identities map[string]string
+	Boundary   Boundary
 	// HistoryEpoch identifies the compaction view the turn's history reads.
 	HistoryEpoch string
+}
+
+// Surface returns the turn's compiled visibility sets.
+func (o TurnOpening) Surface() Surface {
+	return Surface{
+		Immediate:  o.Immediate,
+		Loadable:   o.Loadable,
+		Authorized: o.Authorized,
+		Identities: o.Identities,
+	}
 }
 
 // open resets the per-turn state every kind of turn shares.
 func (s *sessionLoads) open(opening TurnOpening) {
 	s.openingMessageID = strings.TrimSpace(opening.OpeningMessageID)
 	s.request = strings.TrimSpace(opening.Request)
-	s.loadable = make(map[string]bool, len(opening.Loadable))
-	for _, name := range opening.Loadable {
-		if name = strings.TrimSpace(name); name != "" {
-			s.loadable[name] = true
-		}
-	}
+	s.applySurface(opening.Surface())
 	s.epoch = opening.HistoryEpoch
 	s.preload = nil
 	s.pointer = nil
@@ -244,9 +295,10 @@ func (s *sessionLoads) open(opening TurnOpening) {
 }
 
 // BeginTurn applies a turn decision to the standing surface. Tools the chat
-// requested stay while the turn can load them. Cold, the decision replaces
-// predicted tools. Warm, its predictions join the standing tools. Abstained,
-// the tools stay.
+// requested stay while authorized with matching identity, even when temporarily
+// immediate on the floor or hidden by a presentation surface. Cold, the
+// decision replaces predicted tools. Warm, its predictions join the standing
+// tools. Abstained, the tools stay.
 func (l *Ledger) BeginTurn(sessionID string, opening TurnOpening, decision Decision) {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return
@@ -261,19 +313,19 @@ func (l *Ledger) BeginTurn(sessionID string, opening TurnOpening, decision Decis
 	}
 	standing := make(map[string]Load, len(s.standing)+len(decision.Tools))
 	for name, load := range s.standing {
-		if s.loadable[name] && (load.Source == SourceRequested || !cold || decision.Abstained) {
+		if s.retainLoad(name, load, !cold || decision.Abstained) {
 			standing[name] = load
 		}
 	}
 	for tool, p := range decision.Tools {
-		if !s.loadable[tool] {
+		if !s.loadable[tool] || !s.authorized[tool] {
 			continue
 		}
 		if _, kept := standing[tool]; !kept {
-			standing[tool] = Load{Tool: tool, Source: SourcePredicted, P: p, Turn: s.openingMessageID}
+			standing[tool] = Load{Tool: tool, Source: SourcePredicted, P: p, Turn: s.openingMessageID, Identity: s.identities[tool]}
 		}
 	}
-	completeFamilies(standing, s.loadable, s.openingMessageID)
+	completeFamilies(standing, s.loadable, s.identities, s.openingMessageID)
 	s.standing = standing
 	s.kind = decision.Kind
 	if decision.Failure.RequiresFullCatalog() || s.fullCatalog {
@@ -282,8 +334,8 @@ func (l *Ledger) BeginTurn(sessionID string, opening TurnOpening, decision Decis
 }
 
 // BeginUndecidedTurn opens a turn whose workflow takes no turn decisions. The
-// tools the chat requested stay while the turn can load them; predicted tools
-// leave only at cold boundaries.
+// tools the chat requested stay while authorized with matching identity;
+// predicted tools leave only at cold boundaries.
 func (l *Ledger) BeginUndecidedTurn(sessionID string, opening TurnOpening) {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return
@@ -294,11 +346,11 @@ func (l *Ledger) BeginUndecidedTurn(sessionID string, opening TurnOpening) {
 	s.open(opening)
 	standing := make(map[string]Load, len(s.standing))
 	for name, load := range s.standing {
-		if s.loadable[name] && (load.Source == SourceRequested || !opening.Boundary.Cold()) {
+		if s.retainLoad(name, load, !opening.Boundary.Cold()) {
 			standing[name] = load
 		}
 	}
-	completeFamilies(standing, s.loadable, s.openingMessageID)
+	completeFamilies(standing, s.loadable, s.identities, s.openingMessageID)
 	s.standing = standing
 	s.kind = ""
 	if s.fullCatalog {
@@ -409,12 +461,14 @@ func (l *Ledger) Standing(sessionID string) Standing {
 	return s.standingRecord()
 }
 
+// standingRecord lists tools in offer order so a restored session offers them
+// in the order the provider last cached.
 func (s *sessionLoads) standingRecord() Standing {
 	tools := make([]Load, 0, len(s.standing))
 	for _, load := range s.standing {
 		tools = append(tools, load)
 	}
-	sort.Slice(tools, func(i, j int) bool { return tools[i].Tool < tools[j].Tool })
+	sortByOffer(tools, s.offered)
 	return Standing{FullCatalog: s.fullCatalog, Tools: tools, HistoryEpoch: s.epoch, Skill: clonePreload(s.preload), Pointer: clonePointer(s.pointer), ToolEvent: s.toolEvent}
 }
 
@@ -449,6 +503,7 @@ func (l *Ledger) Restore(sessionID string, recorded Standing, history []api.Mess
 	}
 	requested, used := replayLoads(history)
 	standing := make(map[string]Load, len(recorded.Tools))
+	offered := make([]string, 0, len(recorded.Tools))
 	for _, load := range recorded.Tools {
 		name := strings.TrimSpace(load.Tool)
 		if name == "" || (load.Source != SourcePredicted && load.Source != SourceRequested && load.Source != SourceCompanion && load.Source != SourceFallback) {
@@ -456,6 +511,7 @@ func (l *Ledger) Restore(sessionID string, recorded Standing, history []api.Mess
 		}
 		load.Tool = name
 		standing[name] = load
+		offered = append(offered, name)
 		if load.Source == SourceRequested {
 			if _, ok := requested[name]; !ok {
 				requested[name] = load.Need
@@ -465,7 +521,14 @@ func (l *Ledger) Restore(sessionID string, recorded Standing, history []api.Mess
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := l.session(sessionID)
+	s.restored = true
+	s.surfaceKnown = false
+	s.immediate = map[string]bool{}
+	s.loadable = map[string]bool{}
+	s.authorized = map[string]bool{}
+	s.identities = map[string]string{}
 	s.standing = standing
+	s.offered = offered
 	s.fullCatalog = recorded.FullCatalog
 	s.epoch = recorded.HistoryEpoch
 	s.preload = clonePreload(recorded.Skill)

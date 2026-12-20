@@ -206,23 +206,29 @@ func verifyCheckAuthorityRetryAndOverlap(t *testing.T, cache *hoststate.RenderCa
 }
 
 type recordingLLMClient struct {
-	mu       sync.Mutex
-	requests []modelcall.CompletionRequest
+	mu         sync.Mutex
+	requests   []modelcall.CompletionRequest
+	firstCalls []api.ToolCall
 }
 
 func (c *recordingLLMClient) Complete(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.requests = append(c.requests, req)
-	c.mu.Unlock()
+	if len(c.requests) == 1 && len(c.firstCalls) > 0 {
+		return &modelcall.Completion{ToolCalls: c.firstCalls}, nil
+	}
 	return &modelcall.Completion{Content: "Turn settled."}, nil
 }
 
-func (c *recordingLLMClient) Stream(_ context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	c.mu.Lock()
-	c.requests = append(c.requests, req)
-	c.mu.Unlock()
-	ch := make(chan modelcall.StreamChunk, 1)
-	ch <- modelcall.StreamChunk{Content: "Turn settled.", Done: true}
+func (c *recordingLLMClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	reply, err := c.Complete(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	ch := make(chan modelcall.StreamChunk, 2)
+	ch <- modelcall.StreamChunk{Content: reply.Content, ToolCalls: reply.ToolCalls}
+	ch <- modelcall.StreamChunk{Done: true}
 	close(ch)
 	return ch, nil
 }
@@ -301,66 +307,9 @@ func TestFreezeTurnAuthorityMatchesPromptLoopRequestSeam(t *testing.T) {
 			frozen, freezeErr := hoststate.FreezeTurnAuthority(t.Context(), st)
 			contractcheck.FailErr(t, "FreezeTurnAuthority", freezeErr)
 
-			reg, exec, _, bundleErr := hoststate.RegistryAndExecutorForOverlay(
-				st.Overlay, st.Posture, false, st.WebSearch, st.CommandExternalHidden, st.MCPState,
-			)
-			contractcheck.FailErr(t, "RegistryAndExecutorForOverlay", bundleErr)
-
 			recorder := &recordingLLMClient{}
-			sess := &api.Session{
-				ID: "seam-sess", Mode: st.SessionMode, Posture: st.Posture,
-				AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/tmp/fixture-primary",
-			}
-			frame := inject.CoordinatorTurnFrame{
-				RunContext:       st.RunContext,
-				Roster:           &inject.AgentRoster{Effective: slices.Clone(st.SpawnAllowlist)},
-				Machine:          inject.Machine{ProfileID: prompts.CoordinatorProfileID, SkillCount: 1},
-				ProjectRootCount: st.RootCount,
-			}
-			policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
-				ToolLister:       exec.Metadata,
-				ProjectRootCount: func(context.Context, *api.Session) int { return st.RootCount },
-				ProjectChat:      func(context.Context, *api.Session) bool { return st.ProjectChat },
-			})
-			loop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
-				Model: promptloop.ModelDeps{LLM: recorder},
-				Context: promptloop.ContextDeps{
-					Tools:  reg,
-					Policy: policy,
-					ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
-						return store.RootAuthority{RootSessionID: id, Mode: st.SessionMode, Started: true}, nil
-					},
-					Limits: func(context.Context, *api.Session) settings.SessionLimits {
-						return settings.DefaultSessionLimits()
-					},
-					BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, out *inject.CoordinatorTurnFrame) ([]api.Message, error) {
-						if out != nil {
-							*out = frame
-						}
-						return history, nil
-					},
-					ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState {
-						return st.ImplementState
-					},
-					LoadedTools:        func(string) map[string]bool { return maps.Clone(st.Loaded) },
-					ProjectRootCount:   func(context.Context, *api.Session) int { return st.RootCount },
-					ContextSurfaceDeps: promptloop.ContextSurfaceDeps{WebSearchEnabled: func() bool { return st.WebSearch }},
-				},
-				Projection: promptloop.ProjectionDeps{
-					AppendMessages:              func(context.Context, string, ...api.Message) error { return nil },
-					UpdateMessage:               func(context.Context, string, string, api.Message) error { return nil },
-					AppendDraftVersion:          func(context.Context, string, string, string, string) (int, error) { return 1, nil },
-					CountDraftVersions:          func(context.Context, string, string) (int, error) { return 0, nil },
-					SettledModelOutputIteration: func(context.Context, string) (int, error) { return 0, nil },
-				},
-				Closeout: promptloop.CloseoutDeps{
-					EvidenceLedger: seamEvidenceLedger{},
-					EvaluateCloseoutBlock: func(context.Context, *api.Session, *oar.GuardContext) (*oar.Decision, error) {
-						return nil, nil
-					},
-				},
-			})
-
+			deps, sess, frame := coordinatorSeam(t, st, recorder)
+			loop := promptloop.NewPromptLoop(deps)
 			prepReq, prepErr := loop.ProjectPreparation(t.Context(), sess, st.History, st.History, frame)
 			contractcheck.FailErr(t, "ProjectPreparation", prepErr)
 			if !reflect.DeepEqual(frozen.Metas, prepReq.Tools) {
@@ -377,4 +326,67 @@ func TestFreezeTurnAuthorityMatchesPromptLoopRequestSeam(t *testing.T) {
 			}
 		})
 	}
+}
+
+func coordinatorSeam(t *testing.T, st hoststate.CoordinatorState, recorder *recordingLLMClient) (promptloop.PromptLoopDeps, *api.Session, inject.CoordinatorTurnFrame) {
+	t.Helper()
+	reg, exec, _, bundleErr := hoststate.RegistryAndExecutorForOverlay(
+		st.Overlay, st.Posture, false, st.WebSearch, st.CommandExternalHidden, st.MCPState,
+	)
+	contractcheck.FailErr(t, "RegistryAndExecutorForOverlay", bundleErr)
+
+	sess := &api.Session{
+		ID: "seam-sess", Mode: st.SessionMode, Posture: st.Posture,
+		AgentType: prompts.CoordinatorProfileID, WorkspacePath: t.TempDir(),
+	}
+	frame := inject.CoordinatorTurnFrame{
+		RunContext:       st.RunContext,
+		Roster:           &inject.AgentRoster{Effective: slices.Clone(st.SpawnAllowlist)},
+		Machine:          inject.Machine{ProfileID: prompts.CoordinatorProfileID, SkillCount: 1},
+		ProjectRootCount: st.RootCount,
+	}
+	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
+		ToolLister:       exec.Metadata,
+		ProjectRootCount: func(context.Context, *api.Session) int { return st.RootCount },
+		ProjectChat:      func(context.Context, *api.Session) bool { return st.ProjectChat },
+	})
+	deps := promptloop.PromptLoopDeps{
+		Model: promptloop.ModelDeps{LLM: recorder},
+		Context: promptloop.ContextDeps{
+			Tools:  reg,
+			Policy: policy,
+			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
+				return store.RootAuthority{RootSessionID: id, Mode: st.SessionMode, Started: true}, nil
+			},
+			Limits: func(context.Context, *api.Session) settings.SessionLimits {
+				return settings.DefaultSessionLimits()
+			},
+			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, out *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+				if out != nil {
+					*out = frame
+				}
+				return history, nil
+			},
+			ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState {
+				return st.ImplementState
+			},
+			LoadedTools:        func(string) map[string]bool { return maps.Clone(st.Loaded) },
+			ProjectRootCount:   func(context.Context, *api.Session) int { return st.RootCount },
+			ContextSurfaceDeps: promptloop.ContextSurfaceDeps{WebSearchEnabled: func() bool { return st.WebSearch }},
+		},
+		Projection: promptloop.ProjectionDeps{
+			AppendMessages:              func(context.Context, string, ...api.Message) error { return nil },
+			UpdateMessage:               func(context.Context, string, string, api.Message) error { return nil },
+			AppendDraftVersion:          func(context.Context, string, string, string, string) (int, error) { return 1, nil },
+			CountDraftVersions:          func(context.Context, string, string) (int, error) { return 0, nil },
+			SettledModelOutputIteration: func(context.Context, string) (int, error) { return 0, nil },
+		},
+		Closeout: promptloop.CloseoutDeps{
+			EvidenceLedger: seamEvidenceLedger{},
+			EvaluateCloseoutBlock: func(context.Context, *api.Session, *oar.GuardContext) (*oar.Decision, error) {
+				return nil, nil
+			},
+		},
+	}
+	return deps, sess, frame
 }

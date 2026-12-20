@@ -21,7 +21,7 @@ func TestWaitRepairsOwnedWatchConditionAndParks(t *testing.T) {
 	deps := processCycleLoopDeps(true)
 	deps.ProcessState = func(_ string, handle string) (bool, bool) { return handle == "command-1", true }
 	loop.SetDeps(deps)
-	watches := watch.NewStore(leases.DB, clock)
+	watches := watch.NewStore(leases.DB, clock, watch.ProjectRootAuthority(leases.DB))
 	loop.Subscriptions.SetWatchStore(watches)
 	owner := watch.Owner{Kind: watch.OwnerSession, SessionID: "s1", ProjectID: testdbseed.DefaultProjectID}
 	handoff, err := watches.HandoffDerivedCommand(ctx, owner, watch.Authority{RootSessionID: owner.SessionID}, "command-1", 0)

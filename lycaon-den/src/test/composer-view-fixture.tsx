@@ -74,7 +74,7 @@ beforeEach(() => {
   resetDispatcherForTests();
 });
 
-export async function teardownComposerViewFixture(): Promise<void> {
+async function teardownComposerViewFixture(): Promise<void> {
   cleanup();
   resetComposerDocumentStoreForTests();
   await flushComposerDraftsToDisk();

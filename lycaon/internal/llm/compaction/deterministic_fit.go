@@ -29,15 +29,30 @@ func DeterministicFitWithReserve(cfg CompactionConfig, messages []ContextMessage
 
 	// Over budget here, so a notice is certain; reserve its cost before sizing.
 	budget := maxTokens - EstimateMessagesTokens(head) - EstimateMessagesTokens([]ContextMessage{contextTrimNotice()})
+	reserveBudget := budget
+	if reserve > 0 {
+		reserveBudget = max(1, budget-reserve)
+	}
 	defaultFloor := len(body) - recentCompactionStart(body, max(1, cfg.KeepRecentMessages))
-	recent := recentCompactionCount(cfg, body, budget)
+	recent := recentCompactionCount(cfg, body, reserveBudget)
 	keepFloor := len(body) - recentCompactionStart(body, recent)
-	drop := fitFrontDropCount(body, keepFloor, defaultFloor, budget, reserve)
+	kickBoundary := liveHostKickBoundary(body)
+	drop := fitFrontDropCount(body, keepFloor, defaultFloor, budget, reserve, kickBoundary)
 	drop = completeFitStart(body, drop)
 
-	pinned := pinnedRows(body[:drop])
+	pinned := retainedDroppedRows(body, drop, kickBoundary)
 	kept := alignCompactionTail(body[drop:])
 	return assembleFit(head, joinRows(pinned, kept), trimmed || drop > 0)
+}
+
+func retainedDroppedRows(body []ContextMessage, drop, kickBoundary int) []ContextMessage {
+	var out []ContextMessage
+	for i := 0; i < drop && i < len(body); i++ {
+		if isRetainedOutsideTail(body[i], i, kickBoundary) {
+			out = append(out, body[i])
+		}
+	}
+	return out
 }
 
 // joinRows concatenates into fresh backing without changing the source slices.
@@ -78,16 +93,6 @@ func splitCompactionCheckpointHead(messages []ContextMessage) (head, body []Cont
 		}
 	}
 	return nil, messages
-}
-
-func pinnedRows(messages []ContextMessage) []ContextMessage {
-	var out []ContextMessage
-	for i := range messages {
-		if messages[i].ContextPinned {
-			out = append(out, messages[i])
-		}
-	}
-	return out
 }
 
 // completeFitStart advances past results whose call the cut would strand,
@@ -155,12 +160,12 @@ func fitAnchorDrop(body []ContextMessage, minimum, target int) int {
 }
 
 // fitFrontDropCount rounds drops to block boundaries within the retention limit.
-// Pinned rows remain in the budget on both sides of the cut.
-func fitFrontDropCount(body []ContextMessage, keepFloor, defaultFloor, budget, reserve int) int {
+// Retained rows (pinned or undecided live host kicks) remain in the budget on both sides of the cut.
+func fitFrontDropCount(body []ContextMessage, keepFloor, defaultFloor, budget, reserve, kickBoundary int) int {
 	if len(body) <= keepFloor {
 		return 0
 	}
-	// remaining[i] is the cost of body[i:]; pinnedPrefix[i] the pinned rows in
+	// remaining[i] is the cost of body[i:]; pinnedPrefix[i] the retained rows in
 	// body[:i], which survive either way.
 	remaining := make([]int, len(body)+1)
 	pinnedPrefix := make([]int, len(body)+1)
@@ -169,7 +174,7 @@ func fitFrontDropCount(body []ContextMessage, keepFloor, defaultFloor, budget, r
 	}
 	for i := range body {
 		pinnedPrefix[i+1] = pinnedPrefix[i]
-		if body[i].ContextPinned {
+		if isRetainedOutsideTail(body[i], i, kickBoundary) {
 			pinnedPrefix[i+1] += EstimateMessagesTokens(body[i : i+1])
 		}
 	}
@@ -180,23 +185,35 @@ func fitFrontDropCount(body []ContextMessage, keepFloor, defaultFloor, budget, r
 		if pinnedPrefix[drop]+remaining[drop] > budget {
 			continue
 		}
-		if drop >= blockCap {
-			return drop
-		}
 		if drop == 0 {
 			return 0
 		}
 		target := drop
-		for target < blockCap && pinnedPrefix[target]+remaining[target] > budget-reserve {
-			target++
+		if reserve > 0 {
+			targetCap := maxDrop
+			if intentIdx >= 0 && drop <= intentIdx {
+				targetCap = min(targetCap, intentIdx)
+			}
+			for target < targetCap && pinnedPrefix[target]+remaining[target] > budget-reserve {
+				target++
+			}
+		}
+		if target >= blockCap {
+			return target
 		}
 		// Stay on the grid, but never past the recent window floor or into the
 		// active turn when shedding earlier turns satisfies the budget.
 		if intentIdx >= 0 && drop <= intentIdx {
 			blocked := min(intentIdx, fitAnchorDrop(body, drop, min(target, intentIdx)))
+			if reserve > 0 && blocked < target {
+				return target
+			}
 			return min(blockCap, max(drop, blocked))
 		}
 		blocked := fitAnchorDrop(body, drop, target)
+		if reserve > 0 && blocked < target {
+			return target
+		}
 		if blocked > blockCap {
 			return blockCap
 		}
