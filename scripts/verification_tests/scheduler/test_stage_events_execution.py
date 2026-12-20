@@ -14,7 +14,7 @@ from unittest.mock import patch
 from ci_policy import resources
 from verification_execute import StageEvents, read_events
 from verification_history import package_durations, record_package_durations
-from verification_lifecycle import custody
+from verification_lifecycle import backstop, custody
 
 WRAPPER = Path(__file__).resolve().parents[2] / "go-test-exec.py"
 
@@ -87,6 +87,7 @@ if [ "$FIXTURE_MODE" = holder ]; then /bin/sleep 300 & fi
 if [ "$FIXTURE_MODE" = daemon ]; then
   python3 -c 'import os; os.fork() or (os.setsid(), os.closerange(0, 256), os.execv("/bin/sleep", ["sleep", "300"]))'
 fi
+if [ "$FIXTURE_MODE" = arguments ]; then printf 'ARG %s\\n' "$@"; printf 'LEAD %s\\n' "${PW_TEST_REPORT_SECONDS:-unset}"; fi
 if [ "$FIXTURE_MODE" = fail ]; then printf -- '--- FAIL: TestFixture (0.00s)\\nFAIL\\n'; exit 1; fi
 printf -- '--- PASS: TestFixture (0.00s)\\nPASS %s\\n' "$value"
 printf 'GOMEMLIMIT %s RACE %s\\n' "$GOMEMLIMIT" "${PW_TEST_RACE:-unset}"
@@ -123,6 +124,21 @@ fi
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(b"PASS one", result.stdout)
         self.assertFalse(self.events.exists())
+
+    def test_the_binary_gets_what_is_left_of_the_run_as_its_go_timeout(self):
+        result, _ = self.run_wrapper("arguments")
+        self.assertIn(b"ARG -test.timeout=10m0s\n", result.stdout)
+        self.assertIn(b"LEAD unset\n", result.stdout)
+        # Later than any host's clock, so the binary is always bounded; the arithmetic has its own unit test.
+        result, _ = self.run_wrapper("arguments", **{backstop.DEADLINE_ENV: "1e15"})
+        arguments = [line.removeprefix(b"ARG ") for line in result.stdout.splitlines() if line.startswith(b"ARG ")]
+        timeouts = [argument for argument in arguments if argument.startswith(b"-test.timeout=")]
+        self.assertEqual(len(timeouts), 1)
+        self.assertNotEqual(timeouts[0], b"-test.timeout=10m0s")
+        self.assertEqual([argument for argument in arguments if argument not in timeouts],
+                         [b"-test.paniconexit0", b"-test.v=test2json"])
+        # The binary's deadline-bound waits give up when the wrapper asks for its pending waits.
+        self.assertIn(f"LEAD {backstop.REPORT_SECONDS}\n".encode(), result.stdout)
 
     def test_a_race_build_gets_a_scaled_memory_ceiling_the_binary_never_sees(self):
         ceiling = resources.budget("fixture/pkg")
