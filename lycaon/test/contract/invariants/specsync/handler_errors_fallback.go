@@ -2,6 +2,7 @@ package specsync
 
 import (
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"net/http"
@@ -36,7 +37,25 @@ type sentinelAnalysis struct {
 	ifaces       map[*types.Func][]*types.Func
 }
 
-var errorInterfaceType = types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
+var (
+	errorInterfaceType    = types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
+	unwrapSingleInterface = newUnwrapInterface(errorInterfaceType)
+	unwrapMultiInterface  = newUnwrapInterface(types.NewSlice(errorInterfaceType))
+)
+
+func newUnwrapInterface(result types.Type) *types.Interface {
+	sig := types.NewSignatureType(nil, nil, nil, nil, types.NewTuple(types.NewVar(token.NoPos, nil, "", result)), false)
+	iface := types.NewInterfaceType([]*types.Func{types.NewFunc(token.NoPos, nil, "Unwrap", sig)}, nil)
+	iface.Complete()
+	return iface
+}
+
+func implementsUnwrap(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	return types.Implements(t, unwrapSingleInterface) || types.Implements(t, unwrapMultiInterface)
+}
 
 func buildSentinelAnalysis(p *handlerErrorProgram, typed *invariants.Program, status func(string) int) *sentinelAnalysis {
 	a := &sentinelAnalysis{
@@ -276,8 +295,8 @@ func (a *sentinelAnalysis) computeSentinelProducers(tree handlerErrorTree, typed
 		return impls
 	}
 
-	// Build returned-error edges and direct sentinel returns per function.
-	callEdges := map[*types.Func][]*types.Func{}
+	// Build returned-error flow summaries per function.
+	summaries := map[*types.Func]*errorFlow{}
 	for s := range sentinels {
 		a.producers[s] = map[*types.Func]bool{}
 	}
@@ -300,29 +319,97 @@ func (a *sentinelAnalysis) computeSentinelProducers(tree handlerErrorTree, typed
 				if !ok || !signatureReturnsError(fnObj.Type().(*types.Signature)) {
 					continue
 				}
-				direct, callees := analyzeFunctionErrorReturns(fnDecl.Body, pkg.Info, sentinels, resolveIface)
-				for s := range direct {
-					a.producers[s][fnObj] = true
-				}
-				if len(callees) > 0 {
-					callEdges[fnObj] = callees
-				}
+				summaries[fnObj] = analyzeFunctionErrorReturns(fnDecl, pkg.Info, sentinels, resolveIface)
 			}
 		}
 	}
 
-	// Fixed-point propagation: if fn returns/wraps an error from callee and
-	// callee produces sentinel, then fn produces sentinel.
+	// Fixed-point 1: determine which error parameters each function wraps into
+	// its returned error, and activate matching call-argument flows.
+	paramWraps := map[*types.Func]map[int]bool{}
+	for fn, sum := range summaries {
+		if len(sum.params) == 0 {
+			continue
+		}
+		paramWraps[fn] = map[int]bool{}
+		for idx := range sum.params {
+			paramWraps[fn][idx] = true
+		}
+	}
+	calleeWrapsParam := func(callee *types.Func, argIdx int) bool {
+		if callee == nil {
+			return false
+		}
+		if isInterfaceMethod(callee) {
+			for _, impl := range resolveIface(callee) {
+				if paramWraps[impl][argIdx] {
+					return true
+				}
+			}
+			return false
+		}
+		return paramWraps[callee][argIdx]
+	}
+
+	var activateCallArgs func(fn *types.Func, sum *errorFlow, args []callArgFlow) bool
+	activateCallArgs = func(fn *types.Func, sum *errorFlow, args []callArgFlow) bool {
+		changed := false
+		for _, ca := range args {
+			if !calleeWrapsParam(ca.callee, ca.argIdx) {
+				continue
+			}
+			for s := range ca.flow.direct {
+				if !sum.direct[s] {
+					sum.direct[s] = true
+					changed = true
+				}
+			}
+			for c := range ca.flow.callees {
+				if !sum.callees[c] {
+					sum.callees[c] = true
+					changed = true
+				}
+			}
+			for pIdx := range ca.flow.params {
+				if paramWraps[fn] == nil {
+					paramWraps[fn] = map[int]bool{}
+				}
+				if !paramWraps[fn][pIdx] {
+					paramWraps[fn][pIdx] = true
+					changed = true
+				}
+			}
+			if activateCallArgs(fn, sum, ca.flow.callArgs) {
+				changed = true
+			}
+		}
+		return changed
+	}
+
+	for changed := true; changed; {
+		changed = false
+		for fn, sum := range summaries {
+			if activateCallArgs(fn, sum, sum.callArgs) {
+				changed = true
+			}
+		}
+	}
+
+	// Fixed-point 2: propagate sentinel producers along returned-error edges.
 	for s := range sentinels {
 		prod := a.producers[s]
-		changed := true
-		for changed {
+		for fn, sum := range summaries {
+			if sum.direct[s] {
+				prod[fn] = true
+			}
+		}
+		for changed := true; changed; {
 			changed = false
-			for fn, callees := range callEdges {
+			for fn, sum := range summaries {
 				if prod[fn] {
 					continue
 				}
-				for _, callee := range callees {
+				for callee := range sum.callees {
 					if prod[callee] {
 						prod[fn] = true
 						changed = true
@@ -344,122 +431,477 @@ func signatureReturnsError(sig *types.Signature) bool {
 	return false
 }
 
-// analyzeFunctionErrorReturns inspects a function body to find:
-//   - direct: sentinels directly returned or wrapped into a returned error
-//   - callees: error-returning functions whose result flows into a return
-//
-// References inside errors.Is/errors.As calls are excluded because they inspect
-// errors rather than producing or wrapping them.
+type errorFlow struct {
+	direct   map[*types.Var]bool
+	callees  map[*types.Func]bool
+	params   map[int]bool
+	callArgs []callArgFlow
+}
+
+type callArgFlow struct {
+	callee *types.Func
+	argIdx int
+	flow   *errorFlow
+}
+
+func newErrorFlow() *errorFlow {
+	return &errorFlow{
+		direct:  map[*types.Var]bool{},
+		callees: map[*types.Func]bool{},
+		params:  map[int]bool{},
+	}
+}
+
+func (f *errorFlow) empty() bool {
+	return len(f.direct) == 0 && len(f.callees) == 0 && len(f.params) == 0 && len(f.callArgs) == 0
+}
+
+func (f *errorFlow) merge(other *errorFlow) bool {
+	if other == nil {
+		return false
+	}
+	changed := false
+	for s := range other.direct {
+		if !f.direct[s] {
+			f.direct[s] = true
+			changed = true
+		}
+	}
+	for c := range other.callees {
+		if !f.callees[c] {
+			f.callees[c] = true
+			changed = true
+		}
+	}
+	for p := range other.params {
+		if !f.params[p] {
+			f.params[p] = true
+			changed = true
+		}
+	}
+	if len(other.callArgs) > 0 {
+		existing := len(f.callArgs)
+		for _, ca := range other.callArgs {
+			if !hasCallArgFlow(f.callArgs, ca) {
+				f.callArgs = append(f.callArgs, ca)
+			}
+		}
+		if len(f.callArgs) != existing {
+			changed = true
+		}
+	}
+	return changed
+}
+
+func hasCallArgFlow(list []callArgFlow, target callArgFlow) bool {
+	for _, ca := range list {
+		if ca.callee == target.callee && ca.argIdx == target.argIdx && ca.flow == target.flow {
+			return true
+		}
+	}
+	return false
+}
+
+// analyzeFunctionErrorReturns inspects a function's returned-error flow,
+// distinguishing actual wrapping (%w, errors.Join, Unwrap-implementing structs,
+// and parameter-wrapping helpers) from diagnostic formatting (%v) or non-wrapping
+// calls that consume an error without propagating it through errors.Is.
 func analyzeFunctionErrorReturns(
-	body *ast.BlockStmt,
+	fnDecl *ast.FuncDecl,
 	info *types.Info,
 	sentinels map[*types.Var]bool,
 	resolveIface func(*types.Func) []*types.Func,
-) (map[*types.Var]bool, []*types.Func) {
-	direct := map[*types.Var]bool{}
-	calleeSet := map[*types.Func]bool{}
+) *errorFlow {
+	out := newErrorFlow()
 
-	// Track which local error variables receive sentinels or error-returning calls.
-	varDirect := map[*types.Var]map[*types.Var]bool{}
-	varCallees := map[*types.Var]map[*types.Func]bool{}
+	// Map error-typed parameters to their 0-based argument positions.
+	errorParams := map[*types.Var]int{}
+	if fnDecl.Type.Params != nil {
+		paramIdx := 0
+		for _, field := range fnDecl.Type.Params.List {
+			if len(field.Names) == 0 {
+				paramIdx++
+				continue
+			}
+			for _, name := range field.Names {
+				if v, ok := info.Defs[name].(*types.Var); ok && types.Implements(v.Type(), errorInterfaceType) {
+					errorParams[v] = paramIdx
+				}
+				paramIdx++
+			}
+		}
+	}
+	var namedErrorReturns []*types.Var
+	if fnDecl.Type.Results != nil {
+		for _, field := range fnDecl.Type.Results.List {
+			for _, name := range field.Names {
+				if v, ok := info.Defs[name].(*types.Var); ok && types.Implements(v.Type(), errorInterfaceType) {
+					namedErrorReturns = append(namedErrorReturns, v)
+				}
+			}
+		}
+	}
 
-	var collectExpr func(expr ast.Expr, outDirect map[*types.Var]bool, outCallees map[*types.Func]bool)
-	collectExpr = func(expr ast.Expr, outDirect map[*types.Var]bool, outCallees map[*types.Func]bool) {
+	varFlows := map[*types.Var]*errorFlow{}
+
+	var collectExpr func(expr ast.Expr, dst *errorFlow)
+	collectExpr = func(expr ast.Expr, dst *errorFlow) {
 		if expr == nil {
 			return
 		}
-		ast.Inspect(expr, func(n ast.Node) bool {
-			switch node := n.(type) {
-			case *ast.CallExpr:
-				if isErrorInspectorCall(node, info) {
-					return false
-				}
-				if fn := calledFuncObj(node.Fun, info); fn != nil {
-					if sig, ok := fn.Type().(*types.Signature); ok && signatureReturnsError(sig) {
-						if isInterfaceMethod(fn) {
-							for _, impl := range resolveIface(fn) {
-								outCallees[impl] = true
-							}
-						} else {
-							outCallees[fn] = true
-						}
-					}
-				}
-				// Descend into arguments so wrapping calls like fmt.Errorf("%w", err)
-				// or RejectCause(..., err) propagate inner sentinels and error calls.
-				for _, arg := range node.Args {
-					collectExpr(arg, outDirect, outCallees)
-				}
-				return false
-			case *ast.Ident:
-				if v, ok := info.Uses[node].(*types.Var); ok {
-					if sentinels[v] {
-						outDirect[v] = true
-					}
-					for s := range varDirect[v] {
-						outDirect[s] = true
-					}
-					for c := range varCallees[v] {
-						outCallees[c] = true
-					}
+		switch node := expr.(type) {
+		case *ast.ParenExpr:
+			collectExpr(node.X, dst)
+		case *ast.UnaryExpr:
+			if node.Op == token.AND {
+				if lit, ok := node.X.(*ast.CompositeLit); ok {
+					collectCompositeLit(lit, info.TypeOf(node), info, collectExpr, dst)
+					return
 				}
 			}
-			return true
-		})
+		case *ast.CompositeLit:
+			collectCompositeLit(node, info.TypeOf(node), info, collectExpr, dst)
+		case *ast.CallExpr:
+			if isErrorInspectorCall(node, info) {
+				return
+			}
+			fn := calledFuncObj(node.Fun, info)
+			if fn == nil {
+				return
+			}
+			switch fn.FullName() {
+			case "fmt.Errorf":
+				for _, arg := range fmtErrorfWrapArgs(node, info) {
+					collectExpr(arg, dst)
+				}
+				return
+			case "errors.Join":
+				for _, arg := range node.Args {
+					collectExpr(arg, dst)
+				}
+				return
+			}
+			sig, ok := fn.Type().(*types.Signature)
+			if !ok || !signatureReturnsError(sig) {
+				return
+			}
+			if isInterfaceMethod(fn) {
+				for _, impl := range resolveIface(fn) {
+					dst.callees[impl] = true
+				}
+			} else {
+				dst.callees[fn] = true
+			}
+			for i, arg := range node.Args {
+				paramPos := callParamIndex(sig, i)
+				if paramPos < 0 || !paramCanCarryError(sig, paramPos) {
+					continue
+				}
+				argFlow := newErrorFlow()
+				collectExpr(arg, argFlow)
+				if !argFlow.empty() {
+					dst.callArgs = append(dst.callArgs, callArgFlow{
+						callee: fn,
+						argIdx: paramPos,
+						flow:   argFlow,
+					})
+				}
+			}
+		case *ast.Ident:
+			if v, ok := info.Uses[node].(*types.Var); ok {
+				if sentinels[v] {
+					dst.direct[v] = true
+				}
+				if pIdx, ok := errorParams[v]; ok {
+					dst.params[pIdx] = true
+				}
+				if vf := varFlows[v]; vf != nil {
+					dst.merge(vf)
+				}
+			}
+		case *ast.SelectorExpr:
+			if v, ok := info.Uses[node.Sel].(*types.Var); ok && sentinels[v] {
+				dst.direct[v] = true
+			}
+		case *ast.TypeAssertExpr:
+			collectExpr(node.X, dst)
+		case *ast.IndexExpr:
+			collectExpr(node.X, dst)
+		}
 	}
 
-	// Pass 1: collect assignments to local error-typed variables.
-	ast.Inspect(body, func(n ast.Node) bool {
-		assign, ok := n.(*ast.AssignStmt)
-		if !ok {
-			return true
+	// Pass 1: collect assignments to local error-typed variables until fixed point.
+	type varAssign struct {
+		v   *types.Var
+		rhs ast.Expr
+	}
+	var assigns []varAssign
+	ast.Inspect(fnDecl.Body, func(n ast.Node) bool {
+		if _, isLit := n.(*ast.FuncLit); isLit {
+			return false
 		}
-		for i, lhs := range assign.Lhs {
-			ident, ok := lhs.(*ast.Ident)
-			if !ok {
-				continue
+		switch stmt := n.(type) {
+		case *ast.AssignStmt:
+			for i, lhs := range stmt.Lhs {
+				ident, ok := lhs.(*ast.Ident)
+				if !ok {
+					continue
+				}
+				v := resolvedVar(ident, info)
+				if v == nil || !types.Implements(v.Type(), errorInterfaceType) {
+					continue
+				}
+				rhs := stmt.Rhs[0]
+				if len(stmt.Rhs) == len(stmt.Lhs) {
+					rhs = stmt.Rhs[i]
+				}
+				assigns = append(assigns, varAssign{v: v, rhs: rhs})
 			}
-			var v *types.Var
-			if obj, ok := info.Defs[ident].(*types.Var); ok {
-				v = obj
-			} else if obj, ok := info.Uses[ident].(*types.Var); ok {
-				v = obj
+		case *ast.ValueSpec:
+			for i, name := range stmt.Names {
+				if i >= len(stmt.Values) {
+					break
+				}
+				v, ok := info.Defs[name].(*types.Var)
+				if !ok || !types.Implements(v.Type(), errorInterfaceType) {
+					continue
+				}
+				assigns = append(assigns, varAssign{v: v, rhs: stmt.Values[i]})
 			}
-			if v == nil || !types.Implements(v.Type(), errorInterfaceType) {
-				continue
-			}
-			rhs := assign.Rhs[0]
-			if len(assign.Rhs) == len(assign.Lhs) {
-				rhs = assign.Rhs[i]
-			}
-			if varDirect[v] == nil {
-				varDirect[v] = map[*types.Var]bool{}
-			}
-			if varCallees[v] == nil {
-				varCallees[v] = map[*types.Func]bool{}
-			}
-			collectExpr(rhs, varDirect[v], varCallees[v])
 		}
 		return true
 	})
 
-	// Pass 2: inspect return statements (and function literals that return errors).
-	ast.Inspect(body, func(n ast.Node) bool {
+	for changed := true; changed; {
+		changed = false
+		for _, a := range assigns {
+			if varFlows[a.v] == nil {
+				varFlows[a.v] = newErrorFlow()
+			}
+			tmp := newErrorFlow()
+			collectExpr(a.rhs, tmp)
+			if varFlows[a.v].merge(tmp) {
+				changed = true
+			}
+		}
+	}
+
+	// Pass 2: inspect return statements of this function.
+	ast.Inspect(fnDecl.Body, func(n ast.Node) bool {
+		if _, isLit := n.(*ast.FuncLit); isLit {
+			return false
+		}
 		ret, ok := n.(*ast.ReturnStmt)
 		if !ok {
 			return true
 		}
+		if len(ret.Results) == 0 {
+			for _, nr := range namedErrorReturns {
+				if vf := varFlows[nr]; vf != nil {
+					out.merge(vf)
+				}
+			}
+			return true
+		}
 		for _, res := range ret.Results {
-			collectExpr(res, direct, calleeSet)
+			collectExpr(res, out)
 		}
 		return true
 	})
 
-	out := make([]*types.Func, 0, len(calleeSet))
-	for fn := range calleeSet {
-		out = append(out, fn)
+	return out
+}
+
+func collectCompositeLit(
+	lit *ast.CompositeLit,
+	litType types.Type,
+	info *types.Info,
+	collectExpr func(ast.Expr, *errorFlow),
+	dst *errorFlow,
+) {
+	baseType := info.TypeOf(lit)
+	if baseType != nil {
+		if _, isStruct := baseType.Underlying().(*types.Struct); isStruct {
+			if !implementsUnwrap(litType) && !implementsUnwrap(baseType) {
+				return
+			}
+		}
 	}
-	return direct, out
+	for _, elt := range lit.Elts {
+		if kv, ok := elt.(*ast.KeyValueExpr); ok {
+			collectExpr(kv.Value, dst)
+		} else {
+			collectExpr(elt, dst)
+		}
+	}
+}
+
+func resolvedVar(ident *ast.Ident, info *types.Info) *types.Var {
+	if obj, ok := info.Defs[ident].(*types.Var); ok {
+		return obj
+	}
+	if obj, ok := info.Uses[ident].(*types.Var); ok {
+		return obj
+	}
+	return nil
+}
+
+func callParamIndex(sig *types.Signature, argIdx int) int {
+	n := sig.Params().Len()
+	if n == 0 {
+		return -1
+	}
+	if argIdx < n {
+		return argIdx
+	}
+	if sig.Variadic() {
+		return n - 1
+	}
+	return -1
+}
+
+func paramCanCarryError(sig *types.Signature, paramIdx int) bool {
+	t := sig.Params().At(paramIdx).Type()
+	if sig.Variadic() && paramIdx == sig.Params().Len()-1 {
+		if sl, ok := t.(*types.Slice); ok {
+			t = sl.Elem()
+		}
+	}
+	if types.Implements(t, errorInterfaceType) {
+		return true
+	}
+	if iface, ok := t.Underlying().(*types.Interface); ok && iface.Empty() {
+		return true
+	}
+	return false
+}
+
+// fmtErrorfWrapArgs returns only the call arguments bound to %w verbs in a
+// fmt.Errorf call. Diagnostic verbs like %v or %s do not wrap errors for
+// errors.Is. If the format string is non-constant, all error-typed arguments
+// are conservatively returned.
+func fmtErrorfWrapArgs(call *ast.CallExpr, info *types.Info) []ast.Expr {
+	if len(call.Args) < 2 {
+		return nil
+	}
+	if tv, ok := info.Types[call.Args[0]]; ok && tv.Value != nil && tv.Value.Kind() == constant.String {
+		indices := fmtErrorfWrapArgIndices(constant.StringVal(tv.Value))
+		var out []ast.Expr
+		for _, idx := range indices {
+			if 1+idx < len(call.Args) {
+				out = append(out, call.Args[1+idx])
+			}
+		}
+		return out
+	}
+	var out []ast.Expr
+	for _, arg := range call.Args[1:] {
+		if t := info.TypeOf(arg); t != nil && types.Implements(t, errorInterfaceType) {
+			out = append(out, arg)
+		}
+	}
+	return out
+}
+
+// fmtErrorfWrapArgIndices parses a Go fmt format string and returns the 0-based
+// variadic argument indices corresponding to %w verbs.
+func fmtErrorfWrapArgIndices(format string) []int {
+	var indices []int
+	argNum := 0
+	for i := 0; i < len(format); i++ {
+		if format[i] != '%' {
+			continue
+		}
+		i++
+		if i >= len(format) {
+			break
+		}
+		if format[i] == '%' {
+			continue
+		}
+		// Parse flags.
+		for i < len(format) && (format[i] == '+' || format[i] == '-' || format[i] == '#' || format[i] == ' ' || format[i] == '0') {
+			i++
+		}
+		explicitIdx := -1
+		// Optional explicit index before width or verb.
+		if idx, next, ok := parseFormatArgIndex(format, i); ok {
+			explicitIdx = idx
+			i = next
+		}
+		// Width: '*' or digits.
+		if i < len(format) && format[i] == '*' {
+			if explicitIdx >= 0 {
+				argNum = explicitIdx + 1
+				explicitIdx = -1
+			} else {
+				argNum++
+			}
+			i++
+		} else {
+			for i < len(format) && format[i] >= '0' && format[i] <= '9' {
+				i++
+			}
+		}
+		// Precision: '.' followed by optional [n], '*' or digits.
+		if i < len(format) && format[i] == '.' {
+			i++
+			precIdx := -1
+			if idx, next, ok := parseFormatArgIndex(format, i); ok {
+				precIdx = idx
+				i = next
+			}
+			if i < len(format) && format[i] == '*' {
+				if precIdx >= 0 {
+					argNum = precIdx + 1
+				} else {
+					argNum++
+				}
+				i++
+			} else {
+				for i < len(format) && format[i] >= '0' && format[i] <= '9' {
+					i++
+				}
+			}
+		}
+		// Optional explicit index immediately before the verb.
+		if idx, next, ok := parseFormatArgIndex(format, i); ok {
+			explicitIdx = idx
+			i = next
+		}
+		if i >= len(format) {
+			break
+		}
+		verbArg := argNum
+		if explicitIdx >= 0 {
+			verbArg = explicitIdx
+			argNum = explicitIdx + 1
+		} else {
+			argNum++
+		}
+		if format[i] == 'w' {
+			indices = append(indices, verbArg)
+		}
+	}
+	return indices
+}
+
+func parseFormatArgIndex(format string, i int) (int, int, bool) {
+	if i >= len(format) || format[i] != '[' {
+		return -1, i, false
+	}
+	j := i + 1
+	val := 0
+	digits := 0
+	for j < len(format) && format[j] >= '0' && format[j] <= '9' {
+		val = val*10 + int(format[j]-'0')
+		digits++
+		j++
+	}
+	if digits == 0 || j >= len(format) || format[j] != ']' || val <= 0 {
+		return -1, i, false
+	}
+	return val - 1, j + 1, true
 }
 
 func isErrorInspectorCall(call *ast.CallExpr, info *types.Info) bool {
@@ -650,9 +1092,13 @@ func (p *handlerErrorProgram) checkErrorCall(
 		if prod[obj] {
 			*attainable = true
 		}
-		if obj.FullName() == "fmt.Errorf" || obj.FullName() == "errors.Join" {
+		if obj.FullName() == "fmt.Errorf" {
+			traceFmtErrorfCall(common, fn, checkValue)
+			return
+		}
+		if obj.FullName() == "errors.Join" {
 			for _, arg := range common.Args {
-				traceErrorSliceOrValue(arg, fn, checkValue)
+				traceErrorSliceOrValue(arg, nil, fn, checkValue)
 			}
 			return
 		}
@@ -679,11 +1125,36 @@ func (p *handlerErrorProgram) checkErrorCall(
 	}
 }
 
-func traceErrorSliceOrValue(v ssa.Value, fn *ssa.Function, checkValue func(ssa.Value, *ssa.Function)) {
+func traceFmtErrorfCall(common *ssa.CallCommon, fn *ssa.Function, checkValue func(ssa.Value, *ssa.Function)) {
+	if len(common.Args) < 2 {
+		return
+	}
+	var allowed map[int]bool
+	if c, ok := common.Args[0].(*ssa.Const); ok && c.Value != nil && c.Value.Kind() == constant.String {
+		indices := fmtErrorfWrapArgIndices(constant.StringVal(c.Value))
+		if len(indices) == 0 {
+			return
+		}
+		allowed = make(map[int]bool, len(indices))
+		for _, idx := range indices {
+			allowed[idx] = true
+		}
+	}
+	traceErrorSliceOrValue(common.Args[1], allowed, fn, checkValue)
+}
+
+func traceErrorSliceOrValue(v ssa.Value, allowedIndices map[int]bool, fn *ssa.Function, checkValue func(ssa.Value, *ssa.Function)) {
 	if sl, ok := v.(*ssa.Slice); ok {
 		if alloc, ok := sl.X.(*ssa.Alloc); ok {
 			for _, ref := range *alloc.Referrers() {
 				if idx, ok := ref.(*ssa.IndexAddr); ok {
+					if allowedIndices != nil {
+						if c, ok := idx.Index.(*ssa.Const); ok && c.Value != nil {
+							if pos, ok := constant.Int64Val(c.Value); ok && !allowedIndices[int(pos)] {
+								continue
+							}
+						}
+					}
 					for _, iref := range *idx.Referrers() {
 						if st, ok := iref.(*ssa.Store); ok && st.Addr == idx {
 							if types.Implements(st.Val.Type(), errorInterfaceType) {

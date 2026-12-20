@@ -422,6 +422,38 @@ func RunConfined() error {
 	return nil
 }
 
+type wrappedErr struct{ cause error }
+
+func (e *wrappedErr) Error() string { return "wrapped" }
+func (e *wrappedErr) Unwrap() error { return e.cause }
+
+func wrapWithUnwrap(err error) error {
+	return &wrappedErr{cause: err}
+}
+
+func RunWrappedUnwrap() error {
+	if err := confine.RequireApplied(false); err != nil {
+		return wrapWithUnwrap(err)
+	}
+	return nil
+}
+
+func RunDiagnosticFormat() error {
+	if err := confine.RequireApplied(false); err != nil {
+		return fmt.Errorf("diagnostic: %v", err)
+	}
+	return nil
+}
+
+func consumeAndReturnOther(err error) error {
+	_ = err
+	return errors.New("unrelated failure")
+}
+
+func RunConsumedUnrelated() error {
+	return consumeAndReturnOther(confine.RequireApplied(false))
+}
+
 func ClassifyOnly(err error) string {
 	if errors.Is(err, confine.ErrNotConfined) {
 		return "confinement"
@@ -478,21 +510,45 @@ type Server struct{ responses httpio.Responder }
 type operation struct{ id string }
 
 var (
-	operationFallbackProducer = operation{id: "fallbackProducer"}
-	operationClassifierOnly   = operation{id: "classifierOnly"}
-	operationExplicitBoundary = operation{id: "explicitBoundary"}
+	operationFallbackProducer  = operation{id: "fallbackProducer"}
+	operationWrappedUnwrap     = operation{id: "wrappedUnwrap"}
+	operationDiagnosticFormat  = operation{id: "diagnosticFormat"}
+	operationConsumedUnrelated = operation{id: "consumedUnrelated"}
+	operationClassifierOnly    = operation{id: "classifierOnly"}
+	operationExplicitBoundary  = operation{id: "explicitBoundary"}
 )
 
 func (s *Server) registerV1Operation(_ operation, _ http.HandlerFunc) {}
 
 func (s *Server) registerRoutes() {
 	s.registerV1Operation(operationFallbackProducer, s.handleFallbackProducer)
+	s.registerV1Operation(operationWrappedUnwrap, s.handleWrappedUnwrap)
+	s.registerV1Operation(operationDiagnosticFormat, s.handleDiagnosticFormat)
+	s.registerV1Operation(operationConsumedUnrelated, s.handleConsumedUnrelated)
 	s.registerV1Operation(operationClassifierOnly, s.handleClassifierOnly)
 	s.registerV1Operation(operationExplicitBoundary, s.handleExplicitBoundary)
 }
 
 func (s *Server) handleFallbackProducer(w http.ResponseWriter, _ *http.Request) {
 	if err := domain.RunConfined(); err != nil {
+		s.responses.InternalError(w, err)
+	}
+}
+
+func (s *Server) handleWrappedUnwrap(w http.ResponseWriter, _ *http.Request) {
+	if err := domain.RunWrappedUnwrap(); err != nil {
+		s.responses.InternalError(w, err)
+	}
+}
+
+func (s *Server) handleDiagnosticFormat(w http.ResponseWriter, _ *http.Request) {
+	if err := domain.RunDiagnosticFormat(); err != nil {
+		s.responses.InternalError(w, err)
+	}
+}
+
+func (s *Server) handleConsumedUnrelated(w http.ResponseWriter, _ *http.Request) {
+	if err := domain.RunConsumedUnrelated(); err != nil {
 		s.responses.InternalError(w, err)
 	}
 }
@@ -553,8 +609,12 @@ func (s *Server) handleExplicitBoundary(w http.ResponseWriter, _ *http.Request) 
 			t.Errorf("%s: unexpected unresolved sites %v", h.operation, h.unresolved)
 		}
 	}
-	// Fallback-only producer gets confinement_unavailable; classifier-only does not; explicit always does.
+	// Wrapped producers (%w and Unwrap) get confinement_unavailable; %v diagnostic formatting,
+	// consumed-and-replaced errors, and classifier-only paths do not; explicit always does.
 	contractcheck.FailSetEqual(t, "fallbackProducer codes", []string{"internal_error", "confinement_unavailable"}, got["operationFallbackProducer"])
+	contractcheck.FailSetEqual(t, "wrappedUnwrap codes", []string{"internal_error", "confinement_unavailable"}, got["operationWrappedUnwrap"])
+	contractcheck.FailSetEqual(t, "diagnosticFormat codes", []string{"internal_error"}, got["operationDiagnosticFormat"])
+	contractcheck.FailSetEqual(t, "consumedUnrelated codes", []string{"internal_error"}, got["operationConsumedUnrelated"])
 	contractcheck.FailSetEqual(t, "classifierOnly codes", []string{"internal_error"}, got["operationClassifierOnly"])
 	contractcheck.FailSetEqual(t, "explicitBoundary codes", []string{"internal_error", "confinement_unavailable"}, got["operationExplicitBoundary"])
 

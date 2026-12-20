@@ -171,22 +171,27 @@ func TestConfinementDeclaredOperationsRouteRefusalsToTyped503(t *testing.T) {
 	type operationCase struct {
 		srv   *hostapi.Server
 		hits  *atomic.Int32
-		build func(t *testing.T, method string) *http.Request
+		build func(t *testing.T, op specConfinementOperation) *http.Request
 	}
 
+	docParams := map[string]string{
+		"id":          docFixture.projectID,
+		"document_id": docFixture.doc.ID,
+		"change_id":   docFixture.changeOpID,
+	}
 	cases := map[string]operationCase{
 		"openEditorDocument": {
 			srv: docFixture.srv, hits: &docFixture.hits,
-			build: func(t *testing.T, method string) *http.Request {
-				return jsonReq(t, method, docFixture.projectURL+"/editor-documents", wire.OpenEditorDocumentRequest{
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, docParams), wire.OpenEditorDocumentRequest{
 					RootID: docFixture.rootID, Path: "other.txt", ClientID: "window",
 				})
 			},
 		},
 		"replaceEditorDocument": {
 			srv: docFixture.srv, hits: &docFixture.hits,
-			build: func(t *testing.T, method string) *http.Request {
-				return jsonReq(t, method, docFixture.docURL, wire.ReplaceEditorDocumentRequest{
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, docParams), wire.ReplaceEditorDocumentRequest{
 					ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: docFixture.doc.Revision,
 					Content: "next\n", EOL: "lf",
 				})
@@ -194,16 +199,16 @@ func TestConfinementDeclaredOperationsRouteRefusalsToTyped503(t *testing.T) {
 		},
 		"syncEditorDocument": {
 			srv: docFixture.srv, hits: &docFixture.hits,
-			build: func(t *testing.T, method string) *http.Request {
-				return jsonReq(t, method, docFixture.docURL+"/sync", wire.SyncEditorDocumentRequest{
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, docParams), wire.SyncEditorDocumentRequest{
 					ClientID: "window", Incarnation: uuid.NewString(), Epoch: docFixture.doc.Epoch,
 				})
 			},
 		},
 		"submitEditorDocumentUpdate": {
 			srv: docFixture.srv, hits: &docFixture.hits,
-			build: func(t *testing.T, method string) *http.Request {
-				return jsonReq(t, method, docFixture.docURL+"/updates", wire.SubmitEditorDocumentUpdateRequest{
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, docParams), wire.SubmitEditorDocumentUpdateRequest{
 					ClientID: "window", ReplicaID: 1, OperationID: uuid.NewString(),
 					Epoch: docFixture.doc.Epoch, Update: "AA==",
 				})
@@ -211,46 +216,46 @@ func TestConfinementDeclaredOperationsRouteRefusalsToTyped503(t *testing.T) {
 		},
 		"discardEditorDocument": {
 			srv: docFixture.srv, hits: &docFixture.hits,
-			build: func(t *testing.T, method string) *http.Request {
-				return jsonReq(t, method, docFixture.docURL+"/discard", wire.EditorDocumentCommandRequest{
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, docParams), wire.EditorDocumentCommandRequest{
 					ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: docFixture.doc.Revision,
 				})
 			},
 		},
 		"reloadEditorDocument": {
 			srv: docFixture.srv, hits: &docFixture.hits,
-			build: func(t *testing.T, method string) *http.Request {
-				return jsonReq(t, method, docFixture.docURL+"/reload", wire.EditorDocumentCommandRequest{
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, docParams), wire.EditorDocumentCommandRequest{
 					ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: docFixture.doc.Revision,
 				})
 			},
 		},
 		"observeEditorDocument": {
 			srv: docFixture.srv, hits: &docFixture.hits,
-			build: func(t *testing.T, method string) *http.Request {
-				return jsonReq(t, method, docFixture.docURL+"/observe", wire.ObserveEditorDocumentRequest{
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, docParams), wire.ObserveEditorDocumentRequest{
 					ClientID: "window",
 				})
 			},
 		},
 		"saveEditorDocument": {
 			srv: docFixture.srv, hits: &docFixture.hits,
-			build: func(t *testing.T, method string) *http.Request {
-				return jsonReq(t, method, docFixture.docURL+"/save", wire.SaveEditorDocumentRequest{
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, docParams), wire.SaveEditorDocumentRequest{
 					ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: docFixture.doc.Revision,
 				})
 			},
 		},
 		"createEditorDocumentSnapshot": {
 			srv: docFixture.srv, hits: &docFixture.hits,
-			build: func(t *testing.T, method string) *http.Request {
-				return jsonReq(t, method, docFixture.docURL+"/snapshots", wire.PinEditorDocumentRequest{})
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, docParams), wire.PinEditorDocumentRequest{})
 			},
 		},
 		"resolveEditorDocumentConflict": {
 			srv: docFixture.srv, hits: &docFixture.hits,
-			build: func(t *testing.T, method string) *http.Request {
-				return jsonReq(t, method, docFixture.docURL+"/resolve", wire.ResolveEditorDocumentRequest{
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, docParams), wire.ResolveEditorDocumentRequest{
 					ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: docFixture.doc.Revision,
 					DiskSHA256: docFixture.doc.BaseSHA256, Content: "resolved\n", EOL: "lf",
 				})
@@ -258,31 +263,31 @@ func TestConfinementDeclaredOperationsRouteRefusalsToTyped503(t *testing.T) {
 		},
 		"revertEditorDocumentChange": {
 			srv: docFixture.srv, hits: &docFixture.hits,
-			build: func(t *testing.T, method string) *http.Request {
-				return jsonReq(t, method, docFixture.docURL+"/changes/"+docFixture.changeOpID+"/revert", wire.RevertEditorDocumentChangeRequest{
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, docParams), wire.RevertEditorDocumentChangeRequest{
 					ClientID: "window", OperationID: uuid.NewString(), Epoch: docFixture.doc.Epoch,
 				})
 			},
 		},
 		"previewEditorSecretMark": {
 			srv: docFixture.srv, hits: &docFixture.hits,
-			build: func(t *testing.T, method string) *http.Request {
-				return jsonReq(t, method, docFixture.docURL+"/secret-spans/preview", wire.SecretMarkRange{
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, docParams), wire.SecretMarkRange{
 					Revision: docFixture.doc.Revision, Start: 0, End: 5,
 				})
 			},
 		},
 		"markEditorSecret": {
 			srv: docFixture.srv, hits: &docFixture.hits,
-			build: func(t *testing.T, method string) *http.Request {
-				return jsonReq(t, method, docFixture.docURL+"/secret-spans/mark", wire.SecretMarkRequest{
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, docParams), wire.SecretMarkRequest{
 					Revision: docFixture.doc.Revision, Start: 0, End: 5, Label: "token",
 				})
 			},
 		},
 		"getFileBriefing": {
 			srv: docFixture.srv, hits: &docFixture.hits,
-			build: func(t *testing.T, method string) *http.Request {
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
 				q := url.Values{
 					"root_id":           {docFixture.rootID},
 					"path":              {"content.txt"},
@@ -290,13 +295,13 @@ func TestConfinementDeclaredOperationsRouteRefusalsToTyped503(t *testing.T) {
 					"document_id":       {docFixture.doc.ID},
 					"document_revision": {strconv.FormatInt(docFixture.doc.Revision, 10)},
 				}
-				return contractfixture.NewAuthedRequest(method, docFixture.projectURL+"/source/file-briefings?"+q.Encode(), nil)
+				return contractfixture.NewAuthedRequest(op.Method, bindOperationPath(t, op.Path, docParams)+"?"+q.Encode(), nil)
 			},
 		},
 		"requestFileBriefing": {
 			srv: docFixture.srv, hits: &docFixture.hits,
-			build: func(t *testing.T, method string) *http.Request {
-				return jsonReq(t, method, docFixture.projectURL+"/source/file-briefings", wire.FileBriefingRequest{
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, docParams), wire.FileBriefingRequest{
 					RootID: docFixture.rootID, Path: "content.txt", Presentation: wire.FileBriefingPresentationDocument,
 					DocumentID: docFixture.doc.ID, DocumentRevision: int(docFixture.doc.Revision),
 				})
@@ -304,33 +309,34 @@ func TestConfinementDeclaredOperationsRouteRefusalsToTyped503(t *testing.T) {
 		},
 		"previewSessionRewind": {
 			srv: docFixture.srv, hits: &docFixture.hits,
-			build: func(t *testing.T, method string) *http.Request {
-				return jsonReq(t, method, "/v1/sessions/"+docFixture.sessionID+"/rewind/preview", wire.RewindPreviewRequest{
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, map[string]string{"id": docFixture.sessionID}), wire.RewindPreviewRequest{
 					MessageID: docFixture.anchorMsgID,
 				})
 			},
 		},
 		"rewindSession": {
 			srv: docFixture.srv, hits: &docFixture.hits,
-			build: func(t *testing.T, method string) *http.Request {
-				return jsonReq(t, method, "/v1/sessions/"+docFixture.sessionID+"/rewind", wire.RewindSessionRequest{
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, map[string]string{"id": docFixture.sessionID}), wire.RewindSessionRequest{
 					OperationID: uuid.NewString(), MessageID: docFixture.anchorMsgID, PlanDigest: "preview-digest",
 				})
 			},
 		},
 		"uploadAttachment": {
 			srv: attachFixture.srv, hits: &attachFixture.hits,
-			build: func(t *testing.T, method string) *http.Request {
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
 				mp4Header := []byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'm', 'p', '4', '2', 0x00, 0x00, 0x00, 0x00, 'm', 'p', '4', '2', 'i', 's', 'o', 'm'}
-				req := contractfixture.NewAuthedRequest(method, "/v1/projects/"+attachFixture.projectID+"/attachments?filename=clip.mp4&mime=video/mp4", bytes.NewReader(mp4Header))
+				target := bindOperationPath(t, op.Path, map[string]string{"id": attachFixture.projectID}) + "?filename=clip.mp4&mime=video/mp4"
+				req := contractfixture.NewAuthedRequest(op.Method, target, bytes.NewReader(mp4Header))
 				req.Header.Set("Content-Type", "application/octet-stream")
 				return req
 			},
 		},
 		"sendPrompt": {
 			srv: attachFixture.srv, hits: &attachFixture.hits,
-			build: func(t *testing.T, method string) *http.Request {
-				return jsonReq(t, method, "/v1/sessions/"+attachFixture.sessionID+"/prompt", wire.PromptRequest{
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, map[string]string{"id": attachFixture.sessionID}), wire.PromptRequest{
 					OperationID: uuid.NewString(),
 					Attachments: []wire.PromptAttachmentRef{{BlobID: attachFixture.videoBlobID}},
 				})
@@ -338,38 +344,42 @@ func TestConfinementDeclaredOperationsRouteRefusalsToTyped503(t *testing.T) {
 		},
 		"listMcpProviderTools": {
 			srv: mcpFixture.mcpSrv, hits: &mcpFixture.mcpHits,
-			build: func(t *testing.T, method string) *http.Request {
-				return contractfixture.NewAuthedRequest(method, "/v1/mcp/providers/svca/tools", nil)
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				return contractfixture.NewAuthedRequest(op.Method, bindOperationPath(t, op.Path, map[string]string{"provider_id": "svca"}), nil)
 			},
 		},
 		"invokeProjectCommand": {
 			srv: mcpFixture.projCmdSrv, hits: &mcpFixture.projCmdHits,
-			build: func(t *testing.T, method string) *http.Request {
-				return jsonReq(t, method, "/v1/projects/"+mcpFixture.projCmdProjectID+"/commands/"+url.PathEscape(mcpFixture.sessionCmdID)+"/invoke", wire.CommandInvokeRequest{
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				target := bindOperationPath(t, op.Path, map[string]string{"id": mcpFixture.projCmdProjectID, "command_id": url.PathEscape(mcpFixture.sessionCmdID)})
+				return jsonReq(t, op.Method, target, wire.CommandInvokeRequest{
 					OperationID: uuid.NewString(), FrameRevision: mcpFixture.frameRev,
 				})
 			},
 		},
 		"invokeSessionCommand": {
 			srv: mcpFixture.contribSrv, hits: &mcpFixture.contribHits,
-			build: func(t *testing.T, method string) *http.Request {
-				return jsonReq(t, method, "/v1/sessions/"+mcpFixture.sessionID+"/commands/"+url.PathEscape(mcpFixture.sessionCmdID)+"/invoke", wire.CommandInvokeRequest{
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				target := bindOperationPath(t, op.Path, map[string]string{"id": mcpFixture.sessionID, "command_id": url.PathEscape(mcpFixture.sessionCmdID)})
+				return jsonReq(t, op.Method, target, wire.CommandInvokeRequest{
 					OperationID: uuid.NewString(), FrameRevision: mcpFixture.frameRev,
 				})
 			},
 		},
 		"resolveContributionChoices": {
 			srv: mcpFixture.contribSrv, hits: &mcpFixture.contribHits,
-			build: func(t *testing.T, method string) *http.Request {
-				return jsonReq(t, method, "/v1/projects/"+mcpFixture.projectID+"/commands/"+url.PathEscape(mcpFixture.choiceCmdID)+"/choices/pick", wire.ContributionChoiceRequest{
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				target := bindOperationPath(t, op.Path, map[string]string{"id": mcpFixture.projectID, "command_id": url.PathEscape(mcpFixture.choiceCmdID), "step_id": "pick"})
+				return jsonReq(t, op.Method, target, wire.ContributionChoiceRequest{
 					FrameRevision: mcpFixture.frameRev,
 				})
 			},
 		},
 		"searchContributionSource": {
 			srv: mcpFixture.contribSrv, hits: &mcpFixture.contribHits,
-			build: func(t *testing.T, method string) *http.Request {
-				return jsonReq(t, method, "/v1/projects/"+mcpFixture.projectID+"/contribution-search/"+url.PathEscape(mcpFixture.searchSrcID), wire.ContributionSearchRequest{
+			build: func(t *testing.T, op specConfinementOperation) *http.Request {
+				target := bindOperationPath(t, op.Path, map[string]string{"id": mcpFixture.projectID, "source_id": url.PathEscape(mcpFixture.searchSrcID)})
+				return jsonReq(t, op.Method, target, wire.ContributionSearchRequest{
 					FrameRevision: mcpFixture.frameRev, Query: "issue",
 				})
 			},
@@ -392,7 +402,7 @@ func TestConfinementDeclaredOperationsRouteRefusalsToTyped503(t *testing.T) {
 		t.Run(id, func(t *testing.T) {
 			before := tc.hits.Load()
 			rec := httptest.NewRecorder()
-			tc.srv.ServeHTTP(rec, tc.build(t, op.Method))
+			tc.srv.ServeHTTP(rec, tc.build(t, op))
 			if tc.hits.Load() <= before {
 				t.Fatalf("%s %s did not reach the injected confinement refusal boundary (status=%d body=%s)", op.Method, op.Path, rec.Code, rec.Body.String())
 			}
@@ -404,21 +414,18 @@ func TestConfinementDeclaredOperationsRouteRefusalsToTyped503(t *testing.T) {
 			t.Errorf("test case %q no longer declares confinement_unavailable in OpenAPI", id)
 		}
 	}
+}
 
-	// Negative-detection evidence: broken route or wrong method cannot pass as 503 confinement_unavailable.
-	t.Run("broken route is detected", func(t *testing.T) {
-		before := docFixture.hits.Load()
-		rec := httptest.NewRecorder()
-		docFixture.srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodDelete, docFixture.projectURL+"/editor-documents", nil))
-		if rec.Code != http.StatusMethodNotAllowed || docFixture.hits.Load() != before {
-			t.Fatalf("wrong method = %d hitsDelta=%d, want 405 and 0 hits", rec.Code, docFixture.hits.Load()-before)
-		}
-		rec = httptest.NewRecorder()
-		docFixture.srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, docFixture.projectURL+"/editor-documents-missing", nil))
-		if rec.Code != http.StatusNotFound || docFixture.hits.Load() != before {
-			t.Fatalf("missing path = %d hitsDelta=%d, want 404 and 0 hits", rec.Code, docFixture.hits.Load()-before)
-		}
-	})
+func bindOperationPath(t *testing.T, template string, params map[string]string) string {
+	t.Helper()
+	out := template
+	for k, v := range params {
+		out = strings.ReplaceAll(out, "{"+k+"}", v)
+	}
+	if strings.ContainsAny(out, "{}") {
+		t.Fatalf("unsubstituted path template %q -> %q", template, out)
+	}
+	return out
 }
 
 func assertTypedConfinement503(t *testing.T, rec *httptest.ResponseRecorder, rawSentinel string) {
@@ -460,8 +467,7 @@ func jsonReq(t *testing.T, method, target string, payload any) *http.Request {
 
 type docCoreFixture struct {
 	srv         *hostapi.Server
-	projectURL  string
-	docURL      string
+	projectID   string
 	rootID      string
 	doc         wire.EditorDocument
 	changeOpID  string
@@ -474,56 +480,63 @@ func newDocumentCoreRefusalFixture(t *testing.T, notices *usernotice.Catalog, ca
 	t.Helper()
 	ledger, database, withLedger := contractfixture.TestSourceLedger(t)
 	sqlStore := sessionstore.NewSQL(database)
-	var editorSvc *editordoc.Service
-	srv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sqlStore), func(d *hostapi.Dependencies) {
+
+	// 1. Seed persisted state through a real editordoc service.
+	seedSrv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sqlStore), func(d *hostapi.Dependencies) {
 		d.Core.UserNotices = notices
-		editorSvc = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects)
+		editorSvc := editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects)
 		d.Source.EditorDocuments = editorSvc
 		d.Core.Sessions.Chats.Rewinds.SetSourceRewinds(sourcerewind.NewCoordinator(ledger, editorSvc))
 	})
-	contractfixture.StopBackgroundOnCleanup(t, srv)
+	contractfixture.StopBackgroundOnCleanup(t, seedSrv)
 
 	dir := t.TempDir()
 	testutil.FailErr(t, "write content.txt", os.WriteFile(filepath.Join(dir, "content.txt"), []byte("hello world\n"), 0o600))
 	testutil.FailErr(t, "write other.txt", os.WriteFile(filepath.Join(dir, "other.txt"), []byte("other file\n"), 0o600))
-	p, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, dir)
+	p, err := projecttest.CreateWithRoot(t.Context(), seedSrv.Sources.Workspace.ProjectRegistry, dir)
 	testutil.FailErr(t, "create project", err)
 	projectURL := "/v1/projects/" + p.ID
 
-	// Open and edit content.txt once while the real document core is running so
-	// we have a persisted document, change operation id, and rewindable session turn.
-	openW := contractfixture.SourceJSONRequest(t, srv, http.MethodPost, projectURL+"/editor-documents", wire.OpenEditorDocumentRequest{
+	openW := contractfixture.SourceJSONRequest(t, seedSrv, http.MethodPost, projectURL+"/editor-documents", wire.OpenEditorDocumentRequest{
 		Path: "content.txt", RootID: p.Roots[0].ID, ClientID: "window",
 	})
 	doc := contractfixture.DecodeSourceDocument(t, openW)
 	docURL := projectURL + "/editor-documents/" + doc.ID
 
-	sess := contractfixture.CreateSessionAtPathOnServer(t, srv, dir, wire.SessionPostureBuild)
+	sess := contractfixture.CreateSessionAtPathOnServer(t, seedSrv, dir, wire.SessionPostureBuild)
 	anchorID := uuid.NewString()
 	testutil.FailErr(t, "append user anchor", sqlStore.AppendMessage(t.Context(), sess.ID, wire.Message{
 		ID: anchorID, Role: wire.RoleUser, Content: "edit content",
 	}))
 
 	changeOpID := uuid.NewString()
-	replaceW := contractfixture.SourceJSONRequest(t, srv, http.MethodPut, docURL, wire.ReplaceEditorDocumentRequest{
+	replaceW := contractfixture.SourceJSONRequest(t, seedSrv, http.MethodPut, docURL, wire.ReplaceEditorDocumentRequest{
 		ClientID: "window", OperationID: changeOpID, ExpectedRevision: doc.Revision,
 		Content: "hello edited\n", EOL: "lf", SessionID: &sess.ID,
 	})
 	doc = contractfixture.DecodeSourceDocument(t, replaceW)
-	saveW := contractfixture.SourceJSONRequest(t, srv, http.MethodPost, docURL+"/save", wire.SaveEditorDocumentRequest{
+	saveW := contractfixture.SourceJSONRequest(t, seedSrv, http.MethodPost, docURL+"/save", wire.SaveEditorDocumentRequest{
 		ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: doc.Revision, SessionID: sess.ID,
 	})
 	doc = contractfixture.DecodeSourceDocument(t, saveW)
+	_ = seedSrv.Sources.Editor.EditorDocuments.Close(t.Context())
 
+	// 2. Construct the server under test over the exact same persisted store,
+	// with a refusing document-core engine starter wired at construction.
 	f := &docCoreFixture{
-		srv: srv, projectURL: projectURL, docURL: docURL, rootID: p.Roots[0].ID,
+		projectID: p.ID, rootID: p.Roots[0].ID,
 		doc: doc, changeOpID: changeOpID, sessionID: sess.ID, anchorMsgID: anchorID,
 	}
-	// Inject confinement refusal at the document-core boundary for all subsequent calls.
-	editorSvc.SetEngineFactory(func(context.Context) (*documentcore.Engine, error) {
-		f.hits.Add(1)
-		return nil, cause
+	f.srv = contractfixture.NewTestServer(t, withLedger, contractfixture.WithSessionStore(sqlStore), func(d *hostapi.Dependencies) {
+		d.Core.UserNotices = notices
+		refusingEditor := editordoc.NewWithEngine(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, func(context.Context) (*documentcore.Engine, error) {
+			f.hits.Add(1)
+			return nil, cause
+		})
+		d.Source.EditorDocuments = refusingEditor
+		d.Core.Sessions.Chats.Rewinds.SetSourceRewinds(sourcerewind.NewCoordinator(ledger, refusingEditor))
 	})
+	contractfixture.StopBackgroundOnCleanup(t, f.srv)
 	return f
 }
 

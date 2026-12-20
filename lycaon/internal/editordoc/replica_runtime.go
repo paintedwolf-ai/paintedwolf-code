@@ -26,20 +26,6 @@ type replicaRuntime struct {
 	entries   map[string]*replicaEntry
 }
 
-// SetEngineFactory overrides document-core startup and closes any active engine
-// so subsequent operations open a fresh one through fn. Passing nil restores
-// documentcore.New.
-func (s *Service) SetEngineFactory(fn func(context.Context) (*documentcore.Engine, error)) {
-	s.replicas.mu.Lock()
-	defer s.replicas.mu.Unlock()
-	if s.replicas.engine != nil {
-		_ = s.replicas.engine.Close(context.Background())
-		s.replicas.engine = nil
-		s.replicas.entries = nil
-	}
-	s.replicas.newEngine = fn
-}
-
 type replicaEntry struct {
 	documentID string
 	undoFloor  int64
