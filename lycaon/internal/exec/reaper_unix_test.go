@@ -31,7 +31,7 @@ const reaperRoleEnv = "PW_TEST_REAPER_ROLE"
 func startGroup(t *testing.T) (leader, descendant int) {
 	t.Helper()
 	pidFile := filepath.Join(t.TempDir(), "descendant.pid")
-	cmd := exec.Command("sh", "-c", fmt.Sprintf("sleep 30 & echo $! > %s; exec sleep 30", strconv.Quote(pidFile)))
+	cmd := exec.Command("sh", "-c", fmt.Sprintf("sleep 30 & echo $! > %s; sleep 30", strconv.Quote(pidFile)))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	testutil.FailErr(t, "start group leader", cmd.Start())
 	waited := make(chan struct{})
