@@ -89,7 +89,31 @@ func (u *unit) paramName(p int) int {
 	return -1
 }
 
-func (d *document) narrow(options []binding, args []int) []binding {
+func (u *unit) paramShape(i int, kind string) paramShape {
+	if kind != "function" {
+		return paramShape{}
+	}
+	params := u.params(i)
+	shape := paramShape{count: len(params)}
+	switch u.file.Lang {
+	case "swift":
+		if len(params) > 0 {
+			shape.labels = make([]string, len(params))
+			for pos, p := range params {
+				name := u.name(u.field(p, "external_name", "name"))
+				if name == "_" {
+					name = ""
+				}
+				shape.labels[pos] = strings.Clone(name)
+			}
+		}
+	case "cpp":
+		shape.literal, shape.exact = u.cppLiteralParams(i)
+	}
+	return shape
+}
+
+func (d *document) narrow(options []decl, args []int) []decl {
 	if len(options) == 0 || len(options) > MaxCandidates {
 		return options
 	}
@@ -99,20 +123,15 @@ func (d *document) narrow(options []binding, args []int) []binding {
 			return d.literalOverload(options, args)
 		}
 	case "ql", "swift":
-		var found []binding
-		for _, b := range options {
-			params := b.doc.parameters[b.index]
-			if len(args) != len(params) {
+		var found []decl
+		for _, dec := range options {
+			if len(args) != dec.params.count {
 				continue
 			}
 			ok := true
 			if d.unit.file.Lang == "swift" {
-				for pos, p := range params {
-					name := b.doc.unit.name(b.doc.unit.field(p, "external_name", "name"))
+				for pos, name := range dec.params.labels {
 					actual := d.unit.name(d.unit.field(args[pos], "name"))
-					if name == "_" {
-						name = ""
-					}
 					if actual != name {
 						ok = false
 						break
@@ -120,7 +139,7 @@ func (d *document) narrow(options []binding, args []int) []binding {
 				}
 			}
 			if ok {
-				found = append(found, b)
+				found = append(found, dec)
 			}
 		}
 		return found

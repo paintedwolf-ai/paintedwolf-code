@@ -25,7 +25,17 @@ func (w workspace) Files(context.Context) ([]graph.File, error) {
 	return files, nil
 }
 func (w workspace) Read(_ context.Context, f graph.File) ([]byte, error) {
+	if f.Size > graph.MaxFileBytes {
+		return nil, graph.ErrOversized
+	}
 	return []byte(w[f.Path]), nil
+}
+func (w workspace) Header(_ context.Context, f graph.File) ([]byte, error) {
+	text := w[f.Path]
+	if len(text) > graph.MaxHeaderBytes {
+		text = text[:graph.MaxHeaderBytes]
+	}
+	return []byte(text), nil
 }
 func (w workspace) Validate(context.Context) error { return nil }
 

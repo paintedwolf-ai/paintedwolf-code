@@ -3,6 +3,7 @@ package graph
 import (
 	"cmp"
 	"maps"
+	"path"
 	"slices"
 )
 
@@ -17,27 +18,33 @@ type tally struct {
 
 type analysis struct {
 	// prefix limits analysis to files a path LIKE prefix||'%' can match.
-	prefix         string
-	navigation     *callIndex
-	writes         pythonMutations
-	requirements   GoRequirements
-	goFunctions    map[goFunction][]binding
-	missingModules map[namespace]bool
-	incomplete     bool
-	packages       map[namespace][]binding
-	omissions      []omission
-	request        demand
-	rows           rows
-	counts         map[scope]tally
-	docs           []*document
-	modules        map[namespace][]*document
-	pythonPackages pythonPackages
+	prefix          string
+	navigation      *callIndex
+	writes          pythonMutations
+	requirements    GoRequirements
+	origins         origins
+	leftOut         leftOutIndex
+	goFunctions     map[goFunction][]decl
+	excludedModules map[namespace]bool
+	excludedGoDirs  map[string]bool
+	incomplete      bool
+	packages        map[namespace][]decl
+	omissions       []omission
+	request         demand
+	rows            rows
+	counts          map[scope]tally
+	docs            []*document
+	docByPath       map[string]*document
+	modules         map[namespace][]*document
+	pythonPackages  pythonPackages
 }
 
 func newAnalysis(r rows, request demand) *analysis {
 	r["coverage"] = nil
 	r["diagnostics"] = nil
-	return &analysis{request: request, rows: r, counts: map[scope]tally{}, modules: map[namespace][]*document{}}
+	a := &analysis{request: request, rows: r, counts: map[scope]tally{}, docByPath: map[string]*document{}, modules: map[namespace][]*document{}}
+	a.origins = a
+	return a
 }
 
 func (a *analysis) files(files []File, partial bool) {
@@ -58,21 +65,24 @@ func (a *analysis) files(files []File, partial bool) {
 	}
 }
 
-// exclude leaves a file out of a scoped analysis. It publishes no rows, but
-// no call may resolve as if the file could not define the module it names.
+// exclude leaves a file out of a prefix-scoped analysis. It publishes no rows,
+// and no call may resolve as if the file could not define the module it names.
 func (a *analysis) exclude(f File) {
-	if a.missingModules == nil {
-		a.missingModules = map[namespace]bool{}
+	if a.excludedModules == nil {
+		a.excludedModules = map[namespace]bool{}
 	}
 	for _, name := range a.pythonPackages.moduleNames(f) {
-		a.missingModules[namespace{f.Lang, name}] = true
+		a.excludedModules[moduleKey(f.Lang, name)] = true
+	}
+	if f.Lang == "go" {
+		if a.excludedGoDirs == nil {
+			a.excludedGoDirs = map[string]bool{}
+		}
+		a.excludedGoDirs[path.Dir(f.Path)] = true
 	}
 }
 
 func (a *analysis) omit(f File, reason string) {
-	if f.Path != "" {
-		a.exclude(f)
-	}
 	a.omissions = append(a.omissions, omission{f, reason})
 	for _, r := range semantic {
 		a.gap(f, r, reason, "parse", nil, nil, nil)

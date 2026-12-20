@@ -31,6 +31,7 @@ type document struct {
 
 	names       map[int]string
 	definitions map[int]binding
+	decls       map[int]decl
 	symbols     map[symbol][]binding
 	imports     map[symbol]imported
 	masks       map[symbol][]int
@@ -108,8 +109,9 @@ func (pk pythonPackages) moduleNames(f File) []string {
 func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	n := len(u.nodes)
 	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n),
-		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
+		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, decls: map[int]decl{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
 	a.docs = append(a.docs, d)
+	a.docByPath[u.file.Path] = d
 	names := a.pythonPackages.moduleNames(u.file)
 	d.module = names[0]
 	for _, name := range names {
@@ -279,12 +281,25 @@ func (d *document) identify(i int, tag Declaration) {
 func (d *document) define(i int, kind, name, qualified string) {
 	b := binding{d, i, kind, name, qualified}
 	d.definitions[i] = b
+	v := d.unit.nodes[i]
+	d.decls[i] = decl{
+		id:        d.ids[i],
+		file:      d.unit.file.Path,
+		index:     i,
+		node:      v,
+		kind:      kind,
+		name:      name,
+		qualified: qualified,
+		exported:  d.unit.staticExported(i, name),
+		static:    d.unit.isStatic(i),
+		direct:    childFunction(v, kind),
+		params:    d.unit.paramShape(i, kind),
+	}
 	d.names[i] = name
 	k := symbol{d.owner[i], name}
 	if i != 0 {
 		d.symbols[k] = append(d.symbols[k], b)
 	}
-	v := d.unit.nodes[i]
 	d.analysis.definition(d.ids[i], name, qualified, kind, d.unit.file, v)
 }
 func (u *unit) firstName(i int) int {

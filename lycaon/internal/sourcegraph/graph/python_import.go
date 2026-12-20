@@ -82,15 +82,6 @@ func packageChain(module string, requireInert bool, find func(string) pythonModu
 	return false
 }
 
-func (a *analysis) pythonModule(module string) pythonModule {
-	k := moduleKey("python", module)
-	candidates := a.modules[k]
-	if len(candidates) != 1 || a.incomplete || a.missingModules[k] || a.writes[module] {
-		return pythonUnknown
-	}
-	return candidates[0].py
-}
-
 func (v *moduleView) pythonModule(module string) pythonModule {
 	if m := v.modules[module]; m != nil && !v.writes[module] {
 		return m.py
@@ -105,7 +96,7 @@ func childFunction(n Node, kind string) bool {
 	return n.Parent == 0 && n.Kind == "function_definition" && kind == "function"
 }
 
-func (d *document) lookupChild(imp imported, i int, suffix string, deferred *pythonExternal) ([]binding, string) {
+func (d *document) lookupChild(imp imported, i int, suffix string, deferred *pythonExternal) ([]decl, string) {
 	child, valid := d.fromChild(imp, i, suffix)
 	if !valid {
 		return nil, "dynamic_receiver"
@@ -114,12 +105,33 @@ func (d *document) lookupChild(imp imported, i int, suffix string, deferred *pyt
 		*deferred = child
 		return nil, "import_binding"
 	}
-	if !child.eligible(d.module, d.analysis.pythonModule) {
+	var leftOut bool
+	var leftOutSet string
+	find := func(mod string) pythonModule {
+		kind, cert, set := d.analysis.origins.pythonModuleKind(mod)
+		if cert == uncertainLeftOut {
+			leftOut = true
+			leftOutSet = set
+		}
+		return kind
+	}
+	if !child.eligible(d.module, find) {
+		if leftOut {
+			d.analysis.noteLeftOut("python", leftOutSet)
+			return nil, "origin_left_out"
+		}
 		return nil, "unproven_submodule"
 	}
-	origin := d.analysis.modules[moduleKey("python", child.target.module)][0]
-	opts := origin.symbols[symbol{0, suffix}]
-	if len(opts) != 1 || !opts[0].exported() || !childFunction(origin.unit.nodes[opts[0].index], opts[0].kind) {
+	mods, cert, set := d.analysis.origins.moduleOrigins("python", child.target.module)
+	if cert == uncertainLeftOut {
+		d.analysis.noteLeftOut("python", set)
+		return nil, "origin_left_out"
+	}
+	if cert != certain || len(mods) != 1 {
+		return nil, "unproven_submodule"
+	}
+	opts := d.analysis.origins.originDecls(mods[0], suffix)
+	if len(opts) != 1 || !opts[0].exported || !opts[0].direct {
 		return nil, "unproven_submodule"
 	}
 	return opts, "import_binding"

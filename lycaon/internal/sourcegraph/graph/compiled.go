@@ -7,37 +7,76 @@ import (
 	"unicode/utf8"
 )
 
-// Called only for references crossing an import boundary.
-func (b binding) exported() bool {
-	d := b.doc
-	switch d.unit.file.Lang {
-	case "python":
-		// An assignment or another import can replace this binding before
-		// the importer reads it, even when the original definition is unique.
-		k := symbol{d.owner[b.index], b.name}
-		_, competing := d.imports[k]
-		_, wildcard := d.imports[symbol{k.scope, "*"}]
-		return !competing && !wildcard && !d.pyWrites[k] && len(d.masks[k]) == 0
+// staticExported reports whether a declaration is exported using only the
+// declaring file's syntax. Python exports are finalized after imports and
+// writes are collected.
+func (u *unit) staticExported(i int, name string) bool {
+	switch u.file.Lang {
 	case "go":
-		r, _ := utf8.DecodeRuneInString(b.name)
-		return unicode.IsUpper(r) && d.unit.nodes[b.index].Kind != "method_declaration"
+		r, _ := utf8.DecodeRuneInString(name)
+		return unicode.IsUpper(r) && u.nodes[i].Kind != "method_declaration"
 	case "cairo":
-		if d.unit.recoveredPublic && strings.TrimSpace(d.unit.text[:d.unit.nodes[b.index].Start]) == "pub" {
+		if u.recoveredPublic && strings.TrimSpace(u.text[:u.nodes[i].Start]) == "pub" {
 			return true
 		}
 		fallthrough
 	case "rust":
-		return strings.HasPrefix(strings.TrimSpace(d.unit.raw(b.index)), "pub ")
+		return strings.HasPrefix(strings.TrimSpace(u.raw(i)), "pub ")
 	case "typescript", "javascript":
-		parent := d.unit.nodes[b.index].Parent
-		return parent >= 0 && d.unit.nodes[parent].Kind == "export_statement" && !strings.HasPrefix(d.unit.raw(parent), "export default")
+		parent := u.nodes[i].Parent
+		return parent >= 0 && u.nodes[parent].Kind == "export_statement" && !strings.HasPrefix(u.raw(parent), "export default")
 	}
 	return true
 }
 
+func (d *document) finalizePythonExports() {
+	for i, dec := range d.decls {
+		if i == 0 {
+			continue
+		}
+		k := symbol{d.owner[i], dec.name}
+		_, competing := d.imports[k]
+		_, wildcard := d.imports[symbol{k.scope, "*"}]
+		dec.exported = !competing && !wildcard && !d.pyWrites[k] && len(d.masks[k]) == 0
+		d.decls[i] = dec
+	}
+}
+
+func (u *unit) cppLiteralParams(i int) ([]string, bool) {
+	if u.ancestor(i, "template_declaration") >= 0 {
+		return nil, false
+	}
+	declarator := u.field(i, "declarator")
+	if declarator < 0 {
+		return nil, false
+	}
+	params := u.field(declarator, "parameters")
+	if params < 0 || strings.Contains(u.raw(params), "...") {
+		return nil, false
+	}
+	slots := u.children(params)
+	types := make([]string, len(slots))
+	for pos, slot := range slots {
+		if u.nodes[slot].Kind != "parameter_declaration" {
+			return nil, false
+		}
+		kind := u.field(slot, "type")
+		if kind < 0 || !has("int double", u.raw(kind)) {
+			return nil, false
+		}
+		for child := u.first[slot]; child > 0; child = u.next[child] {
+			if child != kind && u.nodes[child].Kind != "identifier" {
+				return nil, false
+			}
+		}
+		types[pos] = strings.Clone(u.raw(kind))
+	}
+	return types, true
+}
+
 // Accept only exact, unqualified scalar signature matches. Deduced, default,
 // converted, template and variadic forms cannot prove a unique overload.
-func (d *document) literalOverload(options []binding, args []int) []binding {
+func (d *document) literalOverload(options []decl, args []int) []decl {
 	if len(args) == 0 {
 		return options
 	}
@@ -57,41 +96,17 @@ func (d *document) literalOverload(options []binding, args []int) []binding {
 		}
 		return options
 	}
-	var found []binding
-	for _, b := range options {
-		if b.doc.unit.ancestor(b.index, "template_declaration") >= 0 {
-			return options
-		}
-		declarator := b.doc.unit.field(b.index, "declarator")
-		if declarator < 0 {
-			return options
-		}
-		params := b.doc.unit.field(declarator, "parameters")
-		if params < 0 || strings.Contains(b.doc.unit.raw(params), "...") {
-			return options
-		}
-		slots := b.doc.unit.children(params)
-		if len(slots) != len(args) {
+	var found []decl
+	for _, dec := range options {
+		if !dec.params.exact || len(dec.params.literal) != len(args) {
 			return options
 		}
 		exact := true
-		for pos, slot := range slots {
-			if b.doc.unit.nodes[slot].Kind != "parameter_declaration" {
-				return options
-			}
-			kind := b.doc.unit.field(slot, "type")
-			if kind < 0 || !has("int double", b.doc.unit.raw(kind)) {
-				return options
-			}
-			for child := b.doc.unit.first[slot]; child > 0; child = b.doc.unit.next[child] {
-				if child != kind && b.doc.unit.nodes[child].Kind != "identifier" {
-					return options
-				}
-			}
-			exact = exact && types[pos] == b.doc.unit.raw(kind)
+		for pos, want := range dec.params.literal {
+			exact = exact && types[pos] == want
 		}
 		if exact {
-			found = append(found, b)
+			found = append(found, dec)
 		}
 	}
 	if len(found) == 0 {

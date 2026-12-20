@@ -76,8 +76,11 @@ func summarize(ctx context.Context, u *unit, pk pythonPackages) (*moduleSummary,
 	}
 	m.py = d.py
 	m.modified = d.modifiedModules()
+	if d.unit.file.Lang == "python" {
+		d.finalizePythonExports()
+	}
 	for i, b := range m.defs {
-		if b.top && !d.definitions[b.index].exported() {
+		if b.top && !d.decls[b.index].exported {
 			m.defs[i].top = false
 		}
 	}
@@ -97,7 +100,7 @@ func summarize(ctx context.Context, u *unit, pk pythonPackages) (*moduleSummary,
 		if site.external.target.module != "" && site.external.target.name != "" {
 			site.external.target.module = strings.Clone(site.external.target.module)
 			site.external.target.name = strings.Clone(site.external.target.name)
-		} else if len(options) == 1 && options[0].kind == "function" && options[0].doc == d {
+		} else if len(options) == 1 && options[0].kind == "function" && options[0].file == d.unit.file.Path {
 			site.target = slots[options[0].index]
 		} else {
 			m.unresolved++

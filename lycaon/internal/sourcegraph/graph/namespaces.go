@@ -20,8 +20,8 @@ func moduleKey(lang, module string) namespace {
 // Index declared packages and static containers independently of file names.
 // The index is scoped to this immutable inventory and cannot outlive a lease.
 func (a *analysis) namespaces() {
-	a.goFunctions = map[goFunction][]binding{}
-	a.packages = map[namespace][]binding{}
+	a.goFunctions = map[goFunction][]decl{}
+	a.packages = map[namespace][]decl{}
 	for _, d := range a.docs {
 		if d.unit.malformed {
 			continue
@@ -50,7 +50,7 @@ func (a *analysis) namespaces() {
 				return
 			}
 			k := namespace{d.unit.file.Lang, name}
-			a.packages[k] = append(a.packages[k], d.definitions[index])
+			a.packages[k] = append(a.packages[k], d.decls[index])
 		}
 		if d.unit.file.Lang == "go" && pkg != "" {
 			d.packageName = pkg
@@ -60,7 +60,7 @@ func (a *analysis) namespaces() {
 					continue
 				}
 				key := goFunction{path.Dir(d.unit.file.Path), pkg, b.name}
-				a.goFunctions[key] = append(a.goFunctions[key], b)
+				a.goFunctions[key] = append(a.goFunctions[key], d.decls[i])
 			}
 		}
 		if has("kotlin scala php clojure", d.unit.file.Lang) {
@@ -81,30 +81,19 @@ func (a *analysis) namespaces() {
 	}
 }
 
-func (d *document) importOrigins(module string) []binding {
+func (d *document) importOrigins(module string) ([]decl, certainty, string) {
 	if module == "" {
-		return nil
+		return nil, certain, ""
 	}
 	if has("java c_sharp kotlin scala php elixir clojure", d.unit.file.Lang) {
-		return d.analysis.packages[namespace{d.unit.file.Lang, module}]
+		return d.analysis.origins.packageOrigins(d.unit.file.Lang, module)
 	}
 	if d.unit.file.Lang == "rust" {
 		if mods := d.symbols[symbol{0, module}]; len(mods) == 1 && d.unit.nodes[mods[0].index].Kind == "mod_item" {
-			return mods
+			return []decl{d.decls[mods[0].index]}, certain, ""
 		}
 	}
-	docs := d.analysis.modules[moduleKey(d.unit.file.Lang, module)]
-	var origins []binding
-	for _, candidate := range docs {
-		if candidate.unit.malformed {
-			continue
-		}
-		origins = append(origins, candidate.definitions[0])
-		if len(origins) > MaxCandidates {
-			break
-		}
-	}
-	return origins
+	return d.analysis.origins.moduleOrigins(d.unit.file.Lang, module)
 }
 
 func (d *document) languageImport(i int) bool {
@@ -174,17 +163,17 @@ func (d *document) languageImport(i int) bool {
 	return true
 }
 
-func (d *document) static(b binding) bool {
-	switch d.unit.file.Lang {
+func (u *unit) isStatic(i int) bool {
+	switch u.file.Lang {
 	case "java", "groovy", "c_sharp", "hack", "apex":
-		for j := b.doc.unit.first[b.index]; j > 0; j = b.doc.unit.next[j] {
-			if has("modifiers modifier static_modifier", b.doc.unit.nodes[j].Kind) && has(b.doc.unit.raw(j), "static") {
+		for j := u.first[i]; j > 0; j = u.next[j] {
+			if has("modifiers modifier static_modifier", u.nodes[j].Kind) && has(u.raw(j), "static") {
 				return true
 			}
 		}
 		return false
 	case "ruby":
-		return b.doc.unit.nodes[b.index].Kind == "singleton_method"
+		return u.nodes[i].Kind == "singleton_method"
 	}
 	return true
 }

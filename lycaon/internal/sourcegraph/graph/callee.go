@@ -197,7 +197,7 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 		if err := s.coldFiles(ctx, a, s.compact.other); err != nil {
 			return relation.Snapshot{}, err
 		}
-		if err := a.resolve(ctx); err != nil {
+		if err := a.resolve(ctx, s); err != nil {
 			return relation.Snapshot{}, err
 		}
 	}

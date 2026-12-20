@@ -9,7 +9,9 @@ type imported struct {
 	node         int
 	invalid      bool
 	module, name string
-	origins      []binding
+	origins      []decl
+	certainty    certainty
+	leftOutSet   string
 }
 
 func (d *document) loadImport(i int) {
@@ -171,7 +173,7 @@ func (d *document) relative(m string) string {
 }
 
 func (d *document) bind(i int, module, name, alias string) {
-	matched := d.importOrigins(module)
+	matched, cert, leftOutSet := d.importOrigins(module)
 	invalid := module == "" || alias == "" || alias == "*" || len(matched) > MaxCandidates
 	if invalid {
 		matched = nil
@@ -189,14 +191,14 @@ func (d *document) bind(i int, module, name, alias string) {
 		matched = nil
 		d.gap(i, "imports", "duplicate_binding")
 	}
-	table[key] = imported{i, invalid, module, name, matched}
+	table[key] = imported{i, invalid, module, name, matched, cert, leftOutSet}
 	var target any
 	resolution := "unresolved"
-	if len(matched) == 1 {
+	if cert == certain && len(matched) == 1 {
 		resolution = "resolved"
-		target = matched[0].doc.unit.file.Path
-		d.analysis.emit("edges", d.ids[i], matched[0].id(), "imports", "proven", d.ids[i])
-	} else if len(matched) > 1 {
+		target = matched[0].file
+		d.analysis.emit("edges", d.ids[i], matched[0].id, "imports", "proven", d.ids[i])
+	} else if cert == uncertainAmbiguous || len(matched) > 1 {
 		resolution = "ambiguous"
 		d.gap(i, "imports", "ambiguous_import")
 	} else {
@@ -216,20 +218,24 @@ func (d *document) mask(i int, name string) {
 // Follow only explicit one-to-one value reexports. Never choose an origin
 // through a cycle, an unresolved module, an omitted file that could define
 // the same module, or a competing local declaration.
-func (a *analysis) webOrigin(imp imported, name string) ([]binding, string) {
+func (a *analysis) webOrigin(lang string, imp imported, name string) ([]decl, string) {
+	matched, cert, leftOutSet := imp.origins, imp.certainty, imp.leftOutSet
 	for range MaxCandidates {
-		if len(imp.origins) != 1 || a.missingModules[namespace{"javascript", imp.module}] || a.missingModules[namespace{"typescript", imp.module}] {
+		if cert == uncertainLeftOut {
+			a.noteLeftOut(lang, leftOutSet)
+			return nil, "origin_left_out"
+		}
+		if cert != certain || len(matched) != 1 {
 			return nil, "ambiguous_module"
 		}
-		origin := imp.origins[0]
-		key := symbol{origin.index, name}
-		direct := origin.doc.symbols[key]
-		forwarding, ok := origin.doc.reexports[key]
+		origin := matched[0]
+		direct := a.origins.originDecls(origin, name)
+		forwarding, ok := a.origins.originReexport(origin, name)
 		if !ok {
-			var visible []binding
-			for _, b := range direct {
-				if b.exported() {
-					visible = append(visible, b)
+			var visible []decl
+			for _, dec := range direct {
+				if dec.exported {
+					visible = append(visible, dec)
 					if len(visible) > MaxCandidates {
 						break
 					}
@@ -240,7 +246,11 @@ func (a *analysis) webOrigin(imp imported, name string) ([]binding, string) {
 		if len(direct) > 0 {
 			return nil, "conflicting_export"
 		}
-		imp, name = forwarding, forwarding.name
+		if forwarding.invalid {
+			return nil, "ambiguous_module"
+		}
+		matched, cert, leftOutSet = a.origins.moduleOrigins(lang, forwarding.module)
+		name = forwarding.name
 	}
 	return nil, "reexport_limit"
 }

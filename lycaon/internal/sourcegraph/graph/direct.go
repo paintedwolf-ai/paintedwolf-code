@@ -37,7 +37,7 @@ func (d *document) directScope() bool {
 				return false
 			}
 			names[name] = true
-			if has("java c_sharp apex groovy", d.unit.file.Lang) && !d.static(b) {
+			if has("java c_sharp apex groovy", d.unit.file.Lang) && !d.decls[b.index].static {
 				return false
 			}
 			if d.unit.file.Lang == "lua" && !strings.HasPrefix(d.unit.raw(b.index), "local function") {

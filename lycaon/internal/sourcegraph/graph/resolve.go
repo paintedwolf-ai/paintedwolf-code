@@ -6,11 +6,14 @@ import (
 	"strings"
 )
 
-func (a *analysis) resolve(ctx context.Context) error {
+func (a *analysis) resolve(ctx context.Context, s *Source) error {
 	if !a.request.bindings() {
 		return nil
 	}
 	a.namespaces()
+	if err := a.prepareOrigins(ctx, s); err != nil {
+		return err
+	}
 	var structures *structuralIndex
 	if a.request["refs"] || a.request["edges"] || a.request["imports"] {
 		structures = indexStructures(a.docs)
@@ -31,6 +34,9 @@ func (a *analysis) resolve(ctx context.Context) error {
 			d.slots(i)
 		}
 		a.writes.include(d.modifiedModules())
+		if d.unit.file.Lang == "python" {
+			d.finalizePythonExports()
+		}
 	}
 	for _, d := range a.docs {
 		if d.unit.malformed {
@@ -93,7 +99,7 @@ func (u *unit) callee(i int) int {
 	return j
 }
 
-func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]binding, string) {
+func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]decl, string) {
 	if d.unit.file.Lang == "vue" {
 		for p := d.unit.nodes[i].Parent; p > 0; p = d.unit.nodes[p].Parent {
 			if d.unit.nodes[p].Field == "scoped_event" {
@@ -132,46 +138,31 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 		}
 		local := d.symbols[k]
 		if owner == 0 && d.unit.file.Lang == "go" && !qualified && d.packageName != "" {
-			if d.analysis.incomplete || d.analysis.missingModules[namespace{"go", d.module}] {
+			fns, cert, leftOutSet := d.analysis.origins.goPackageFunctions(path.Dir(d.unit.file.Path), d.packageName, head)
+			if cert == uncertainLeftOut {
+				d.analysis.noteLeftOut("go", leftOutSet)
+				return nil, "origin_left_out"
+			}
+			if cert != certain {
 				return nil, "incomplete_package"
 			}
-			local = d.analysis.goFunctions[goFunction{path.Dir(d.unit.file.Path), d.packageName, head}]
+			if imp, ok := d.imports[k]; ok {
+				if len(fns) > 0 {
+					return nil, "conflicting_binding"
+				}
+				return d.analysis.lookupImport(d, imp, i, "", false, deferred)
+			}
+			if len(fns) > 0 {
+				return fns, "lexical_binding"
+			}
+			break
 		}
 		imp, ok := d.imports[k]
 		if ok && len(local) > 0 {
 			return nil, "conflicting_binding"
 		}
 		if ok {
-			name := imp.name
-			if qualified {
-				if name != "" {
-					return d.lookupChild(imp, i, suffix, deferred)
-				}
-				name = suffix
-			}
-			if deferred != nil && !imp.invalid && d.unit.file.Lang == "python" {
-				*deferred = pythonExternal{target: externalName{imp.module, name}}
-				return nil, "import_binding"
-			}
-			if d.unit.file.Lang == "python" && (d.analysis.incomplete || len(imp.origins) > 1 || d.analysis.missingModules[namespace{d.unit.file.Lang, imp.module}]) {
-				return nil, "ambiguous_import"
-			}
-			if has("javascript typescript", d.unit.file.Lang) {
-				return d.analysis.webOrigin(imp, name)
-			}
-			var found []binding
-			for _, origin := range imp.origins {
-				for _, b := range origin.doc.symbols[symbol{origin.index, name}] {
-					if !b.exported() || origin.index != 0 && !d.static(b) {
-						continue
-					}
-					found = append(found, b)
-					if len(found) > MaxCandidates {
-						return found, "candidate_overflow"
-					}
-				}
-			}
-			return found, "import_binding"
+			return d.analysis.lookupImport(d, imp, i, suffix, qualified, deferred)
 		}
 		if len(local) > 0 {
 			if qualified {
@@ -179,18 +170,66 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 					return nil, "dynamic_receiver"
 				}
 				matches := d.symbols[symbol{local[0].index, suffix}]
-				if len(matches) == 1 && !d.static(matches[0]) {
+				if len(matches) == 1 && !d.decls[matches[0].index].static {
 					return nil, "dynamic_receiver"
 				}
-				return matches, "static_member"
+				return declsFor(d, matches), "static_member"
 			}
-			return local, "lexical_binding"
+			return declsFor(d, local), "lexical_binding"
 		}
 		if owner == 0 {
 			break
 		}
 	}
 	return nil, "unresolved_target"
+}
+
+func declsFor(d *document, list []binding) []decl {
+	out := make([]decl, 0, len(list))
+	for _, b := range list {
+		out = append(out, d.decls[b.index])
+	}
+	return out
+}
+
+func (a *analysis) lookupImport(d *document, imp imported, i int, suffix string, qualified bool, deferred *pythonExternal) ([]decl, string) {
+	name := imp.name
+	if qualified {
+		if name != "" {
+			return d.lookupChild(imp, i, suffix, deferred)
+		}
+		name = suffix
+	}
+	if deferred != nil && !imp.invalid && d.unit.file.Lang == "python" {
+		*deferred = pythonExternal{target: externalName{imp.module, name}}
+		return nil, "import_binding"
+	}
+	if imp.certainty == uncertainLeftOut {
+		a.noteLeftOut(d.unit.file.Lang, imp.leftOutSet)
+		return nil, "origin_left_out"
+	}
+	if imp.certainty == uncertainAmbiguous {
+		if has("javascript typescript", d.unit.file.Lang) {
+			return nil, "ambiguous_module"
+		}
+		return nil, "ambiguous_import"
+	}
+	if has("javascript typescript", d.unit.file.Lang) {
+		return a.webOrigin(d.unit.file.Lang, imp, name)
+	}
+	var found []decl
+	for _, origin := range imp.origins {
+		for _, dec := range a.origins.originDecls(origin, name) {
+			if !dec.exported || origin.index != 0 && !dec.static {
+				continue
+			}
+			found = append(found, dec)
+			if len(found) > MaxCandidates {
+				return found, "candidate_overflow"
+			}
+		}
+	}
+	return found, "import_binding"
 }
 
 func (d *document) invoke(i int) {
@@ -212,26 +251,30 @@ func (d *document) invoke(i int) {
 		d.unresolved(i, target, candidates, basis)
 		return
 	}
-	b := candidates[0]
+	dec := candidates[0]
 	returned, use := d.result(i)
 	if returned == nil {
 		d.gap(i, "calls", "unknown_result_use")
 	}
 	if d.unit.file.Lang == "circom" && (d.analysis.request["refs"] || d.analysis.request["edges"]) {
-		d.component(i, b)
+		if b, ok := d.analysis.bindingOf(dec); ok {
+			d.component(i, b)
+		}
 	}
 	r := d.analysis
-	d.observe(i, b, false)
-	r.emit("calls", owner.qualified, b.qualified, d.unit.file.Path, int64(n.Line), returned, d.ids[i], owner.id(), b.id(), int64(n.Column), use, d.unit.file.Lang)
-	r.emit("refs", d.ids[i], target, b.id(), owner.id(), d.unit.file.Path, int64(n.Line), int64(n.Column), "resolved")
-	r.emit("edges", owner.id(), b.id(), "invokes", "proven", d.ids[i])
-	r.emit("edges", d.ids[i], b.id(), "resolves", "proven", d.ids[i])
+	d.observe(i, dec.id, false)
+	r.emit("calls", owner.qualified, dec.qualified, d.unit.file.Path, int64(n.Line), returned, d.ids[i], owner.id(), dec.id, int64(n.Column), use, d.unit.file.Lang)
+	r.emit("refs", d.ids[i], target, dec.id, owner.id(), d.unit.file.Path, int64(n.Line), int64(n.Column), "resolved")
+	r.emit("edges", owner.id(), dec.id, "invokes", "proven", d.ids[i])
+	r.emit("edges", d.ids[i], dec.id, "resolves", "proven", d.ids[i])
 	if d.analysis.request["edges"] || d.analysis.request["arguments"] {
-		d.connect(i, b, args)
+		if b, ok := d.analysis.bindingOf(dec); ok {
+			d.connect(i, b, args)
+		}
 	}
 }
 
-func (d *document) unresolved(i int, name string, options []binding, basis string) {
+func (d *document) unresolved(i int, name string, options []decl, basis string) {
 	r := d.analysis
 	n := d.unit.nodes[i]
 	reason := basis
@@ -251,9 +294,9 @@ func (d *document) unresolved(i int, name string, options []binding, basis strin
 	}
 	r.emit("unresolved_calls", d.ids[i], d.ids[d.owner[i]], nullable(name), d.unit.file.Path, int64(n.Line), int64(n.Column), reason, bit(bounded))
 	r.emit("refs", d.ids[i], name, nil, d.ids[d.owner[i]], d.unit.file.Path, int64(n.Line), int64(n.Column), reason)
-	for _, b := range options[:limit] {
-		d.observe(i, b, true)
-		r.emit("call_candidates", d.ids[i], b.id(), basis)
+	for _, dec := range options[:limit] {
+		d.observe(i, dec.id, true)
+		r.emit("call_candidates", d.ids[i], dec.id, basis)
 	}
 	for _, rel := range []string{"calls", "refs", "edges", "arguments"} {
 		d.gap(i, rel, reason)
