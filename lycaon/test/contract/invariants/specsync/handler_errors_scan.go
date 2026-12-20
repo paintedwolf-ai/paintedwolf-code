@@ -66,8 +66,25 @@ type handlerErrorProgram struct {
 	// stores or returns from its parameters.
 	callSites map[*ssa.Function][]callSite
 	// pairs memoizes each function's error bodies with details.
-	pairs   map[*ssa.Function][]detailPair
-	pairing map[*ssa.Function]bool
+	pairs     map[*ssa.Function][]detailPair
+	pairing   map[*ssa.Function]bool
+	sentinels *sentinelAnalysis
+}
+
+func (p *handlerErrorProgram) analyzeFallbacks(typed *invariants.Program, status func(string) int) {
+	p.sentinels = buildSentinelAnalysis(p, typed, status)
+}
+
+func (p *handlerErrorProgram) isFallbackEdge(caller, callee *ssa.Function) bool {
+	if p.sentinels == nil {
+		return false
+	}
+	for _, edge := range p.sentinels.fallbacks[caller] {
+		if edge.emitter.fn == callee {
+			return true
+		}
+	}
+	return false
 }
 
 // callSite is one static call and the function making it.
@@ -503,7 +520,11 @@ func (p *handlerErrorProgram) registration(call *ssa.Call) (*handlerErrors, erro
 	}
 	root := roots[0]
 	codes := newCodeSet()
-	for fn := range p.reach(roots...) {
+	reached, fallbackUnresolved := p.reachWithFallbacks(roots...)
+	for _, site := range fallbackUnresolved {
+		codes.unresolved[site] = true
+	}
+	for fn := range reached {
 		if _, ok := p.emitted[fn]; !ok {
 			p.emitted[fn] = p.emittedIn(fn)
 		}
@@ -581,6 +602,11 @@ func fnPackage(fn *ssa.Function) *types.Package {
 // callees, function values it creates or passes, and every HTTP-layer method
 // an interface call there may dispatch to. Synthetic wrappers are followed.
 func (p *handlerErrorProgram) reach(roots ...*ssa.Function) map[*ssa.Function]bool {
+	reached, _ := p.reachWithFallbacks(roots...)
+	return reached
+}
+
+func (p *handlerErrorProgram) reachWithoutFallbacks(roots ...*ssa.Function) map[*ssa.Function]bool {
 	seen := map[*ssa.Function]bool{}
 	queue := append([]*ssa.Function(nil), roots...)
 	for len(queue) > 0 {
@@ -591,7 +617,7 @@ func (p *handlerErrorProgram) reach(roots ...*ssa.Function) map[*ssa.Function]bo
 		}
 		seen[fn] = true
 		for _, callee := range p.callees(fn) {
-			if isInternalConfinementFallbackEdge(fn, callee) {
+			if p.isFallbackEdge(fn, callee) {
 				continue
 			}
 			if !seen[callee] && (callee.Synthetic != "" || p.inLayer(fnPackage(callee))) {
@@ -602,20 +628,30 @@ func (p *handlerErrorProgram) reach(roots ...*ssa.Function) map[*ssa.Function]bo
 	return seen
 }
 
-// isInternalConfinementFallbackEdge identifies the safety-net call from
-// Responder.InternalError to Responder.ConfinementError so handlers that cannot
-// reach confinement are not forced to declare 503 solely for using InternalError.
-func isInternalConfinementFallbackEdge(caller, callee *ssa.Function) bool {
-	if caller == nil || callee == nil {
-		return false
+func (p *handlerErrorProgram) reachWithFallbacks(roots ...*ssa.Function) (map[*ssa.Function]bool, []string) {
+	seen := p.reachWithoutFallbacks(roots...)
+	if p.sentinels == nil || len(p.sentinels.fallbacks) == 0 {
+		return seen, nil
 	}
-	cf, ok1 := caller.Object().(*types.Func)
-	tf, ok2 := callee.Object().(*types.Func)
-	if !ok1 || !ok2 {
-		return false
+	var unresolved []string
+	for caller, edges := range p.sentinels.fallbacks {
+		if !seen[caller] {
+			continue
+		}
+		for _, edge := range edges {
+			if seen[edge.emitter.fn] {
+				continue
+			}
+			attainable, unres := p.fallbackEdgeAttainable(edge, seen)
+			unresolved = append(unresolved, unres...)
+			if attainable {
+				for fn := range p.reachWithoutFallbacks(edge.emitter.fn) {
+					seen[fn] = true
+				}
+			}
+		}
 	}
-	return strings.HasSuffix(cf.FullName(), "/internal/api/httpio.Responder).InternalError") &&
-		strings.HasSuffix(tf.FullName(), "/internal/api/httpio.Responder).ConfinementError")
+	return seen, unresolved
 }
 
 func (p *handlerErrorProgram) callees(fn *ssa.Function) []*ssa.Function {

@@ -19,10 +19,25 @@ const replicaCacheCapacity = 32
 // Replica runtime state is speculative until its matching document revision
 // commits. A mismatch reloads the accepted checkpoint and journal.
 type replicaRuntime struct {
-	mu      sync.Mutex
-	engine  *documentcore.Engine
-	next    uint32
-	entries map[string]*replicaEntry
+	mu        sync.Mutex
+	engine    *documentcore.Engine
+	newEngine func(context.Context) (*documentcore.Engine, error)
+	next      uint32
+	entries   map[string]*replicaEntry
+}
+
+// SetEngineFactory overrides document-core startup and closes any active engine
+// so subsequent operations open a fresh one through fn. Passing nil restores
+// documentcore.New.
+func (s *Service) SetEngineFactory(fn func(context.Context) (*documentcore.Engine, error)) {
+	s.replicas.mu.Lock()
+	defer s.replicas.mu.Unlock()
+	if s.replicas.engine != nil {
+		_ = s.replicas.engine.Close(context.Background())
+		s.replicas.engine = nil
+		s.replicas.entries = nil
+	}
+	s.replicas.newEngine = fn
 }
 
 type replicaEntry struct {
@@ -56,7 +71,11 @@ func (r *replicaRuntime) ensureEngine(ctx context.Context) error {
 		r.entries = nil
 	}
 	if r.engine == nil {
-		engine, err := documentcore.New(ctx)
+		starter := r.newEngine
+		if starter == nil {
+			starter = documentcore.New
+		}
+		engine, err := starter(ctx)
 		if err != nil {
 			return err
 		}

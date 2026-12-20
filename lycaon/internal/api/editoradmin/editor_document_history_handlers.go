@@ -114,7 +114,7 @@ func (s *Handler) HandleRevertEditorDocumentChange(w http.ResponseWriter, r *htt
 	d, err := s.EditorDocuments.Revert(r.Context(), p.ID, chi.URLParam(r, "document_id"), editordoc.RevertChange{HistoryVector: req.HistoryVector, SessionID: sessionID, Turn: turn,
 		ClientID: req.ClientID, OperationID: req.OperationID, ChangeOperationID: strings.TrimSpace(chi.URLParam(r, "change_id")), Epoch: req.Epoch})
 	if err != nil {
-		s.writeEditorDocumentError(w, r, err)
+		s.writeConfinedDocumentError(w, r, err)
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, s.editorDocumentDTO(r.Context(), d))
