@@ -22,7 +22,7 @@ func TestSealedValuesExposeGrammarAndCanonicalText(t *testing.T) {
 		want    string
 	}{
 		{"shell", shell, hostsyntax.GrammarShell, "ls 'a b'"},
-		{"python", py, hostsyntax.GrammarPython, `"/session/output/a.txt"`},
+		{"python", py, hostsyntax.GrammarPython, `os.path.join(os.environ["output"], "a.txt")`},
 		{"tool_call", call, hostsyntax.GrammarToolCall, "`recall(query=\"handle:1\")`"},
 		{"call_shape", shape, hostsyntax.GrammarCallShape, "submit_verdict(verdict={verdict: APPROVED})"},
 		{"json", jsonVal, hostsyntax.GrammarJSON, `{"k":1}`},
