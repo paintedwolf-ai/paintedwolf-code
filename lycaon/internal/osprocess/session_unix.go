@@ -7,17 +7,18 @@ import (
 	"syscall"
 )
 
-type sidSessionOps struct {
+type sessionScanOps struct {
 	listPIDs     func() ([]int, error)
-	getsid       func(int) (int, error)
+	sessionOf    func(int) (int, error)
 	probeProcess func(int) error
 }
 
-// listSessionMembersBySid scans a PID list using getsid(2) semantics,
-// excluding vanished processes (ESRCH) and other users' protected processes
-// (EPERM) while marking live possible members with failed lookups as
-// SessionListingIncomplete.
-func listSessionMembersBySid(sid int, ops sidSessionOps) ([]int, SessionListingStatus) {
+// listSessionMembersWithOps scans the process table via ops, returning every
+// PID whose session ID matches sid. Vanished processes (ESRCH) and other
+// users' protected processes (EPERM) are excluded; any other per-entry failure
+// on a live possible member marks the listing SessionListingIncomplete while
+// preserving all verified matches.
+func listSessionMembersWithOps(sid int, ops sessionScanOps) ([]int, SessionListingStatus) {
 	if sid <= 0 {
 		return nil, SessionListingFailed
 	}
@@ -31,7 +32,7 @@ func listSessionMembersBySid(sid int, ops sidSessionOps) ([]int, SessionListingS
 		if pid <= 0 {
 			continue
 		}
-		got, err := ops.getsid(pid)
+		got, err := ops.sessionOf(pid)
 		if err != nil {
 			if errors.Is(err, syscall.ESRCH) {
 				continue

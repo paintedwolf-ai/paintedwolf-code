@@ -26,24 +26,23 @@ func TestListSessionMembersLinuxClassifiesIncompleteAndExcludedEntries(t *testin
 	)
 
 	t.Run("healthy unrelated, vanished, and other-user entries stay complete", func(t *testing.T) {
-		ops := linuxSessionOps{
-			readProcNames: func() ([]string, error) {
-				return []string{"self", "501", "600", "700", "800"}, nil
-			},
-			readStat: func(pid int) ([]byte, error) {
-				switch pid {
-				case memberPID:
-					return fakeLinuxStat(memberPID, targetSID), nil
-				case unrelatedPID:
-					return fakeLinuxStat(unrelatedPID, 600), nil
-				case vanishedPID:
-					return nil, os.ErrNotExist
-				case otherUserPID:
-					return nil, os.ErrPermission
-				default:
-					return nil, os.ErrNotExist
-				}
-			},
+		readStat := func(pid int) ([]byte, error) {
+			switch pid {
+			case memberPID:
+				return fakeLinuxStat(memberPID, targetSID), nil
+			case unrelatedPID:
+				return fakeLinuxStat(unrelatedPID, 600), nil
+			case vanishedPID:
+				return nil, os.ErrNotExist
+			case otherUserPID:
+				return nil, os.ErrPermission
+			default:
+				return nil, os.ErrNotExist
+			}
+		}
+		ops := sessionScanOps{
+			listPIDs:  func() ([]int, error) { return []int{memberPID, unrelatedPID, vanishedPID, otherUserPID}, nil },
+			sessionOf: func(pid int) (int, error) { return linuxSessionOf(readStat, pid) },
 			probeProcess: func(pid int) error {
 				if pid == otherUserPID {
 					return syscall.EPERM
@@ -52,7 +51,7 @@ func TestListSessionMembersLinuxClassifiesIncompleteAndExcludedEntries(t *testin
 			},
 		}
 
-		members, status := listSessionMembersLinux(targetSID, ops)
+		members, status := listSessionMembersWithOps(targetSID, ops)
 		if status != SessionListingComplete {
 			t.Fatalf("status = %v, want SessionListingComplete", status)
 		}
@@ -63,29 +62,30 @@ func TestListSessionMembersLinuxClassifiesIncompleteAndExcludedEntries(t *testin
 
 	t.Run("transient stat read error on live child marks incomplete then recovers", func(t *testing.T) {
 		lateFail := true
-		ops := linuxSessionOps{
-			readProcNames: func() ([]string, error) {
-				return []string{"501", "502", "600", "700", "800"}, nil
-			},
-			readStat: func(pid int) ([]byte, error) {
-				switch pid {
-				case memberPID:
-					return fakeLinuxStat(memberPID, targetSID), nil
-				case lateChildPID:
-					if lateFail {
-						return nil, syscall.EIO
-					}
-					return fakeLinuxStat(lateChildPID, targetSID), nil
-				case unrelatedPID:
-					return fakeLinuxStat(unrelatedPID, 600), nil
-				case vanishedPID:
-					return nil, syscall.ESRCH
-				case otherUserPID:
-					return nil, syscall.EACCES
-				default:
-					return nil, os.ErrNotExist
+		readStat := func(pid int) ([]byte, error) {
+			switch pid {
+			case memberPID:
+				return fakeLinuxStat(memberPID, targetSID), nil
+			case lateChildPID:
+				if lateFail {
+					return nil, syscall.EIO
 				}
+				return fakeLinuxStat(lateChildPID, targetSID), nil
+			case unrelatedPID:
+				return fakeLinuxStat(unrelatedPID, 600), nil
+			case vanishedPID:
+				return nil, syscall.ESRCH
+			case otherUserPID:
+				return nil, syscall.EACCES
+			default:
+				return nil, os.ErrNotExist
+			}
+		}
+		ops := sessionScanOps{
+			listPIDs: func() ([]int, error) {
+				return []int{memberPID, lateChildPID, unrelatedPID, vanishedPID, otherUserPID}, nil
 			},
+			sessionOf: func(pid int) (int, error) { return linuxSessionOf(readStat, pid) },
 			probeProcess: func(pid int) error {
 				switch pid {
 				case lateChildPID, memberPID, unrelatedPID:
@@ -98,7 +98,7 @@ func TestListSessionMembersLinuxClassifiesIncompleteAndExcludedEntries(t *testin
 			},
 		}
 
-		members, status := listSessionMembersLinux(targetSID, ops)
+		members, status := listSessionMembersWithOps(targetSID, ops)
 		if status != SessionListingIncomplete {
 			t.Fatalf("pass 1 status = %v, want SessionListingIncomplete", status)
 		}
@@ -107,7 +107,7 @@ func TestListSessionMembersLinuxClassifiesIncompleteAndExcludedEntries(t *testin
 		}
 
 		lateFail = false
-		members, status = listSessionMembersLinux(targetSID, ops)
+		members, status = listSessionMembersWithOps(targetSID, ops)
 		if status != SessionListingComplete {
 			t.Fatalf("pass 2 status = %v, want SessionListingComplete", status)
 		}
@@ -118,16 +118,15 @@ func TestListSessionMembersLinuxClassifiesIncompleteAndExcludedEntries(t *testin
 
 	t.Run("unparseable stat on live process marks incomplete while vanished unparseable is ignored", func(t *testing.T) {
 		corruptAlive := true
-		ops := linuxSessionOps{
-			readProcNames: func() ([]string, error) {
-				return []string{"501", "900"}, nil
-			},
-			readStat: func(pid int) ([]byte, error) {
-				if pid == memberPID {
-					return fakeLinuxStat(memberPID, targetSID), nil
-				}
-				return []byte("corrupt"), nil
-			},
+		readStat := func(pid int) ([]byte, error) {
+			if pid == memberPID {
+				return fakeLinuxStat(memberPID, targetSID), nil
+			}
+			return []byte("corrupt"), nil
+		}
+		ops := sessionScanOps{
+			listPIDs:  func() ([]int, error) { return []int{memberPID, corruptPID}, nil },
+			sessionOf: func(pid int) (int, error) { return linuxSessionOf(readStat, pid) },
 			probeProcess: func(pid int) error {
 				if pid == corruptPID && !corruptAlive {
 					return syscall.ESRCH
@@ -136,7 +135,7 @@ func TestListSessionMembersLinuxClassifiesIncompleteAndExcludedEntries(t *testin
 			},
 		}
 
-		members, status := listSessionMembersLinux(targetSID, ops)
+		members, status := listSessionMembersWithOps(targetSID, ops)
 		if status != SessionListingIncomplete {
 			t.Fatalf("live corrupt stat status = %v, want SessionListingIncomplete", status)
 		}
@@ -145,18 +144,9 @@ func TestListSessionMembersLinuxClassifiesIncompleteAndExcludedEntries(t *testin
 		}
 
 		corruptAlive = false
-		_, status = listSessionMembersLinux(targetSID, ops)
+		_, status = listSessionMembersWithOps(targetSID, ops)
 		if status != SessionListingComplete {
 			t.Fatalf("vanished corrupt stat status = %v, want SessionListingComplete", status)
-		}
-	})
-
-	t.Run("failed proc directory read reports SessionListingFailed", func(t *testing.T) {
-		ops := linuxSessionOps{
-			readProcNames: func() ([]string, error) { return nil, syscall.EIO },
-		}
-		if _, status := listSessionMembersLinux(targetSID, ops); status != SessionListingFailed {
-			t.Fatalf("status = %v, want SessionListingFailed", status)
 		}
 	})
 }

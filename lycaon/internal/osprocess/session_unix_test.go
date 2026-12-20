@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestListSessionMembersBySidClassifiesIncompleteAndExcludedEntries(t *testing.T) {
+func TestListSessionMembersWithOpsClassifiesIncompleteAndExcludedEntries(t *testing.T) {
 	const (
 		targetSID    = 500
 		memberPID    = 501
@@ -19,11 +19,11 @@ func TestListSessionMembersBySidClassifiesIncompleteAndExcludedEntries(t *testin
 	)
 
 	t.Run("healthy unrelated, vanished, and other-user entries stay complete", func(t *testing.T) {
-		ops := sidSessionOps{
+		ops := sessionScanOps{
 			listPIDs: func() ([]int, error) {
 				return []int{0, memberPID, unrelatedPID, vanishedPID, otherUserPID}, nil
 			},
-			getsid: func(pid int) (int, error) {
+			sessionOf: func(pid int) (int, error) {
 				switch pid {
 				case memberPID:
 					return targetSID, nil
@@ -45,7 +45,7 @@ func TestListSessionMembersBySidClassifiesIncompleteAndExcludedEntries(t *testin
 			},
 		}
 
-		members, status := listSessionMembersBySid(targetSID, ops)
+		members, status := listSessionMembersWithOps(targetSID, ops)
 		if status != SessionListingComplete {
 			t.Fatalf("status = %v, want SessionListingComplete", status)
 		}
@@ -54,13 +54,13 @@ func TestListSessionMembersBySidClassifiesIncompleteAndExcludedEntries(t *testin
 		}
 	})
 
-	t.Run("transient getsid failure on live child marks incomplete then recovers", func(t *testing.T) {
+	t.Run("transient lookup failure on live child marks incomplete then recovers", func(t *testing.T) {
 		lateFail := true
-		ops := sidSessionOps{
+		ops := sessionScanOps{
 			listPIDs: func() ([]int, error) {
 				return []int{memberPID, lateChildPID, unrelatedPID, vanishedPID, otherUserPID}, nil
 			},
-			getsid: func(pid int) (int, error) {
+			sessionOf: func(pid int) (int, error) {
 				switch pid {
 				case memberPID:
 					return targetSID, nil
@@ -91,7 +91,7 @@ func TestListSessionMembersBySidClassifiesIncompleteAndExcludedEntries(t *testin
 			},
 		}
 
-		members, status := listSessionMembersBySid(targetSID, ops)
+		members, status := listSessionMembersWithOps(targetSID, ops)
 		if status != SessionListingIncomplete {
 			t.Fatalf("pass 1 status = %v, want SessionListingIncomplete", status)
 		}
@@ -100,7 +100,7 @@ func TestListSessionMembersBySidClassifiesIncompleteAndExcludedEntries(t *testin
 		}
 
 		lateFail = false
-		members, status = listSessionMembersBySid(targetSID, ops)
+		members, status = listSessionMembersWithOps(targetSID, ops)
 		if status != SessionListingComplete {
 			t.Fatalf("pass 2 status = %v, want SessionListingComplete", status)
 		}
@@ -110,13 +110,13 @@ func TestListSessionMembersBySidClassifiesIncompleteAndExcludedEntries(t *testin
 	})
 
 	t.Run("failed process table listing reports SessionListingFailed", func(t *testing.T) {
-		ops := sidSessionOps{
+		ops := sessionScanOps{
 			listPIDs: func() ([]int, error) { return nil, syscall.ENOMEM },
 		}
-		if _, status := listSessionMembersBySid(targetSID, ops); status != SessionListingFailed {
+		if _, status := listSessionMembersWithOps(targetSID, ops); status != SessionListingFailed {
 			t.Fatalf("status = %v, want SessionListingFailed", status)
 		}
-		if _, status := listSessionMembersBySid(0, ops); status != SessionListingFailed {
+		if _, status := listSessionMembersWithOps(0, ops); status != SessionListingFailed {
 			t.Fatalf("sid=0 status = %v, want SessionListingFailed", status)
 		}
 	})

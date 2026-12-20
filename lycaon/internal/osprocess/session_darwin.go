@@ -9,8 +9,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func defaultDarwinSessionOps() sidSessionOps {
-	return sidSessionOps{
+func defaultDarwinSessionOps() sessionScanOps {
+	return sessionScanOps{
 		listPIDs: func() ([]int, error) {
 			procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
 			if err != nil {
@@ -22,7 +22,7 @@ func defaultDarwinSessionOps() sidSessionOps {
 			}
 			return pids, nil
 		},
-		getsid: unix.Getsid,
+		sessionOf: unix.Getsid,
 		probeProcess: func(pid int) error {
 			return syscall.Kill(pid, 0)
 		},
@@ -40,7 +40,7 @@ func SessionMembers(sid int) []int {
 // whether the kernel process-table scan was complete, incomplete for at least
 // one live possible member, or failed to read the process table.
 func SessionMembersChecked(sid int) ([]int, SessionListingStatus) {
-	return listSessionMembersBySid(sid, defaultDarwinSessionOps())
+	return listSessionMembersWithOps(sid, defaultDarwinSessionOps())
 }
 
 // InSession reports whether inc still names a process belonging to session sid.
