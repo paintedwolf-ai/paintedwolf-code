@@ -19,7 +19,6 @@ from verification_resources import (Reservation, blocked_reason, bounded_environ
                                     go_stage_environment, order_of, profile, bounded_profile, stage_profile)
 from verification_health import identity
 from verification_lifecycle.grants import allocated, limited_git
-from verification_lifecycle.forecast import CAPTURE, discovery_name, forecast, list_arguments, shared_stage
 from verification_lifecycle.terminal import TerminalSettlement
 from verification_lifecycle.completion import Publisher
 from verification_cache import Maintenance
@@ -107,6 +106,18 @@ def json_stream(text):
         value, end = decoder.raw_decode(text)
         yield value
         text = text[end:]
+
+
+def list_arguments(stage):
+    flags = []
+    options = stage["options"]
+    for index, option in enumerate(options):
+        if option == "--tags":
+            flags.append("-tags=" + options[index + 1])
+        elif option == "--race":
+            flags.append("-race")
+    flags.extend(flag for flag in stage["flags"] if flag.partition("=")[0] in {"-tags", "-race"})
+    return ["go", "list", "-json", *flags, *stage["packages"]]
 
 
 def tier_tags(data):
@@ -314,13 +325,11 @@ class Executor:
 
     def run_command(self, command, log, consumers, env=None, cwd=None, errors=None, reservation=None, go_stage=None):
         with contextlib.ExitStack() as files:
-            discovery = reservation is None
-            if discovery:
+            if reservation is None:
                 reservation = files.enter_context(Reservation(
                     self.queue, self.queue.lock_file, self.plan["batch"]["ticket"], log.stem,
                     bounded_profile(profile({"kind": "go"}, self.catalog), os.environ, command),
-                    self.plan["batch"]["workers"], self.arrival(consumers),
-                    history_name=discovery_name(command), flexible=True))
+                    self.plan["batch"]["workers"], self.arrival(consumers), flexible=True))
             interested = lambda: self.interested(consumers)
             if not reservation.acquire(interested):
                 log.touch()
@@ -377,8 +386,6 @@ class Executor:
                         cleanup_blocked = TerminalSettlement(self.queue, reservation, child).finish()
                     with self.queue.locked():
                         self.operation_pid(log.stem, None)
-            if discovery and not (cleanup_blocked or cancelled or code):
-                record_duration(self.queue, [discovery_name(command)], time.time() - reservation.entry["started_at"])
             return -1 if cleanup_blocked else (130 if cancelled else code)
 
     def operation_pid(self, name, pid):
@@ -528,7 +535,7 @@ class Executor:
         workers = demand(spec, requested)
         return {"ticket": "~", "name": stage["name"], "state": "queued", "locks": spec["locks"],
                 "shared_locks": spec.get("shared_locks", []),
-                "estimate": forecast(self.queue, stage, workers, self.history, packages, os.environ),
+                "estimate": estimate(self.history, stage["name"]),
                 "workers": workers, "floor": spec.get("floor", workers), "order": order_of(request)}
 
     def ordered_packages(self, stage, packages):
@@ -568,10 +575,6 @@ class Executor:
         reservation = Reservation(self.queue, self.queue.lock_file, self.plan["batch"]["ticket"],
                                   ", ".join(names), spec, self.plan["batch"]["workers"],
                                   self.arrival(consumers), flexible=True)
-        scoped = shared_stage(peers)
-        if scoped["kind"] == "go" and not unscoped(scoped):
-            reservation.entry["estimate"] = forecast(self.queue, scoped, reservation.entry["workers"],
-                                                     self.history, packages, env)
         reservation.__enter__()
         if active_reservations is not None:
             active_reservations.add(reservation)
@@ -689,8 +692,7 @@ class Executor:
             if scans:
                 print(f"test execution: {stage_id}: child process scans took {sum(scans):.1f} s over "
                       f"{len(scans)} packages", flush=True)
-            elapsed = result["finished_at"] - result["started_at"] if valid and code == 0 and "started_at" in result else None
-            record_package_durations(self.queue, key, outcomes, elapsed)
+            record_package_durations(self.queue, key, outcomes)
             result["packages"] = packages
             result["child_scan_seconds"] = round(sum(scans), 3)
         self.history = read_history(self.queue)
@@ -718,8 +720,6 @@ class Executor:
                         entry = json.load(lease)
                         entry["phase"] = "execution"
                         write_lease(lease, entry)
-                if entry.get("started_at") is not None:
-                    record_duration(self.queue, [CAPTURE], time.time() - entry["started_at"])
                 if self.is_stopping():
                     return 128 + self._terminated_signal
                 for request in self.requests:
@@ -766,7 +766,7 @@ class Executor:
                 break
             peers = shared_peers([item, *(other for other in ready if other is not item)])
             packages = sorted({p for _, _, ps, _ in peers for p in ps})
-            candidate = allocated(self.candidate(item[0], shared_stage(peers), packages), records, capacity())
+            candidate = allocated(self.candidate(item[0], item[1], packages), records, capacity())
             admissible = blocked_reason(candidate, records) is None
             if waiting and not admissible:
                 continue
