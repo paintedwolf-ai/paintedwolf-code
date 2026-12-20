@@ -199,7 +199,7 @@ func TestStagedReviewBindsBase(t *testing.T) {
 
 		// Concurrent write mutates destination between review and commit.
 		res, err := shell.Run(t.Context(), shell.Invocation{
-			Args: []string{h.operand, "INSERT INTO items VALUES(99,'concurrent')"},
+			Args:   []string{h.operand, "INSERT INTO items VALUES(99,'concurrent')"},
 			Broker: h.broker, Budget: h.budget, OperationID: "concurrent",
 			AdmitWrite: func(context.Context, shell.Write) error { return nil },
 		})

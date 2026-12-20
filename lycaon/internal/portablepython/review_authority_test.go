@@ -153,6 +153,13 @@ conn.close()
 			t.Fatalf("committed rows = %d, want 2", got)
 		}
 	})
+}
+
+// TestStagedReviewDestructiveDenialAndMixedScreening verifies destructive
+// denial receipts (with checkpoint reservation) and secret screening across
+// mixed database and file-overlay settlement.
+func TestStagedReviewDestructiveDenialAndMixedScreening(t *testing.T) {
+	seed := "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT UNIQUE, val TEXT); INSERT INTO items VALUES(1,'seed','v0')"
 
 	t.Run("destructive denial exposes denied review receipt with checkpoint reserved", func(t *testing.T) {
 		s := newStagedDatabase(t, true, seed)

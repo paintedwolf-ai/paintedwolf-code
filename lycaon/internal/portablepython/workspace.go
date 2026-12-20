@@ -56,16 +56,16 @@ const (
 // DatabaseRootOutcome records the per-root settlement outcome for a multi-root
 // or single-root invocation.
 type DatabaseRootOutcome struct {
-	Root              string          `json:"root"`
-	Outcome           DatabaseOutcome `json:"outcome"`
-	OperationID       string          `json:"operation_id,omitempty"`
-	Generation        int64           `json:"generation,omitempty"`
-	PriorGeneration   int64           `json:"prior_generation,omitempty"`
-	Objects           []string        `json:"objects,omitempty"`
-	Destructive       bool            `json:"destructive,omitempty"`
-	Digest            string          `json:"digest,omitempty"`
-	Code              string          `json:"code,omitempty"`
-	Reason            string          `json:"reason,omitempty"`
+	Root              string                    `json:"root"`
+	Outcome           DatabaseOutcome           `json:"outcome"`
+	OperationID       string                    `json:"operation_id,omitempty"`
+	Generation        int64                     `json:"generation,omitempty"`
+	PriorGeneration   int64                     `json:"prior_generation,omitempty"`
+	Objects           []string                  `json:"objects,omitempty"`
+	Destructive       bool                      `json:"destructive,omitempty"`
+	Digest            string                    `json:"digest,omitempty"`
+	Code              string                    `json:"code,omitempty"`
+	Reason            string                    `json:"reason,omitempty"`
 	RestoreAvailable  bool                      `json:"restore_available,omitempty"`
 	RestoreGeneration int64                     `json:"restore_generation,omitempty"`
 	Review            *shell.StagedReviewRecord `json:"review,omitempty"`
