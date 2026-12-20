@@ -11,7 +11,6 @@
   position: relative;
   display: inline-grid;
   text-align: start;
-  /* Unkerned, a label is no wider than its widest single-digit sizer. */
   font-kerning: none;
 }
 
@@ -20,6 +19,7 @@
   visibility: hidden;
 }
 
+/* Kept out of flow so hidden sizers solely govern box width across step labels. */
 @utility den-step-bar__count-value {
   position: absolute;
   inset: 0;
