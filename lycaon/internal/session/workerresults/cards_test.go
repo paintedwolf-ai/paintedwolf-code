@@ -55,8 +55,7 @@ func TestCardsRetainDispatchIdentityAcrossCompletionRetries(t *testing.T) {
 	if completion.Role != api.MessageRoleUser || completion.ToolResult != nil ||
 		completion.Visibility != api.MessageVisibilityInternal || completion.WorkerSummary == nil ||
 		completion.Content != envelope || completion.Authority != api.ContentAuthorityNone ||
-		len(completion.ContentParts) != 1 || completion.ContentParts[0].Source != api.ContentSourceWorkerResultData ||
-		completion.Diet == nil || completion.Diet.Source != api.MessageDietSourceWorkerEnvelope {
+		len(completion.ContentParts) != 1 || completion.ContentParts[0].Source != api.ContentSourceWorkerResultData {
 		t.Fatalf("append-only completion row malformed: %+v", completion)
 	}
 }

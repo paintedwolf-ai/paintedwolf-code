@@ -76,9 +76,9 @@ type sessionLoads struct {
 	request string
 	// toolEvent names the loadable tool that claimed this turn's skill read.
 	toolEvent    string
-	restored     bool
-	floorSeeded  bool
-	surfaceKnown bool
+	restored            bool
+	restoreOrderPending bool
+	surfaceKnown        bool
 	immediate    map[string]bool
 	loadable     map[string]bool
 	authorized   map[string]bool
@@ -529,7 +529,7 @@ func (l *Ledger) Restore(sessionID string, recorded Standing, history []api.Mess
 	defer l.mu.Unlock()
 	s := l.session(sessionID)
 	s.restored = true
-	s.floorSeeded = false
+	s.restoreOrderPending = true
 	s.surfaceKnown = false
 	s.immediate = map[string]bool{}
 	s.loadable = map[string]bool{}
