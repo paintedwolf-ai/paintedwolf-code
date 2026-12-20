@@ -13,7 +13,9 @@ import (
 	lyexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/rootfacts"
 )
 
 type countingLoader struct {
@@ -517,20 +519,45 @@ func TestStatusCache_PeekOrRevalidateColdWarmsInBackground(t *testing.T) {
 }
 
 type flushOnFirstStatusLoader struct {
+	inner   *git.Manager
 	statusN atomic.Int32
 }
 
-func (f *flushOnFirstStatusLoader) Status(ctx context.Context, _ string) (*git.GitStatus, error) {
+func (f *flushOnFirstStatusLoader) Status(ctx context.Context, projectDir string) (*git.GitStatus, error) {
 	if f.statusN.Add(1) == 1 {
 		// Deterministically flush any duplicate watcher initial resync queued by
 		// StatusCache.GetOrLoad before the first Status call returns.
 		repochange.UseDebounce(ctx, repochange.DefaultDebounce)()
 	}
-	return &git.GitStatus{IsRepo: true}, nil
+	return f.inner.Status(ctx, projectDir)
 }
 
-func (f *flushOnFirstStatusLoader) Log(context.Context, string, git.GitLogOpts) ([]git.GitCommit, error) {
-	return nil, nil
+func (f *flushOnFirstStatusLoader) Log(ctx context.Context, projectDir string, opts git.GitLogOpts) ([]git.GitCommit, error) {
+	return f.inner.Log(ctx, projectDir, opts)
+}
+
+type lateWatcherEventLoader struct {
+	inner   *git.Manager
+	linkDir string
+	statusN atomic.Int32
+}
+
+func (l *lateWatcherEventLoader) Status(ctx context.Context, projectDir string) (*git.GitStatus, error) {
+	if l.statusN.Add(1) == 1 {
+		// Deliver a late watcher invalidation while the first Status load is in
+		// flight (between generation capture and publication).
+		repochange.Notify(ctx, repochange.Event{
+			ProjectDir: l.linkDir,
+			Kind:       repochange.WorktreeChanged,
+			Paths:      []string{"a.txt"},
+			Source:     repochange.SourceWatcher,
+		})
+	}
+	return l.inner.Status(ctx, projectDir)
+}
+
+func (l *lateWatcherEventLoader) Log(ctx context.Context, projectDir string, opts git.GitLogOpts) ([]git.GitCommit, error) {
+	return l.inner.Log(ctx, projectDir, opts)
 }
 
 func isRootWatcherResync(ev repochange.Event) bool {
@@ -554,6 +581,9 @@ func TestStatusCache_SymlinkedRootDoesNotStartDuplicateWatcher(t *testing.T) {
 	wantReal, err := filepath.EvalSymlinks(realDir)
 	testutil.FailErr(t, "eval symlinks realDir", err)
 	wantReal = absOr(wantReal)
+	matchesRepo := func(dir string) bool {
+		return dir == wantLink || dir == wantReal || dir == absOr(realDir)
+	}
 
 	resyncs := make(chan string, 4)
 	var resyncCount atomic.Int32
@@ -561,7 +591,7 @@ func TestStatusCache_SymlinkedRootDoesNotStartDuplicateWatcher(t *testing.T) {
 		if !isRootWatcherResync(ev) {
 			return
 		}
-		if ev.ProjectDir == wantLink || ev.ProjectDir == wantReal || ev.ProjectDir == absOr(realDir) {
+		if matchesRepo(ev.ProjectDir) {
 			resyncCount.Add(1)
 			select {
 			case resyncs <- ev.ProjectDir:
@@ -576,9 +606,28 @@ func TestStatusCache_SymlinkedRootDoesNotStartDuplicateWatcher(t *testing.T) {
 	repochange.UseDebounce(t.Context(), repochange.DefaultDebounce)()
 	testutil.Receive(t, "initial watcher resync for symlinked root", resyncs)
 
-	loader := &flushOnFirstStatusLoader{}
+	loader := &flushOnFirstStatusLoader{inner: git.NewManager()}
 	cache := git.NewStatusCache(loader)
-	t.Cleanup(cache.RegisterRepochangeObserver())
+	// Forward only deterministic watcher root resyncs and explicit non-watcher
+	// events so delayed OS setup echoes (for example macOS FSEvents from
+	// initTestRepo) cannot race with the duplicate-watcher invariant, while a
+	// second watcher's initial resync still supersedes the first load.
+	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if ev.Kind != repochange.HeadMoved && ev.Kind != repochange.WorktreeChanged && ev.Kind != repochange.IndexChanged {
+			return
+		}
+		if !matchesRepo(ev.ProjectDir) {
+			return
+		}
+		if ev.Source == repochange.SourceWatcher && !isRootWatcherResync(ev) {
+			return
+		}
+		src := ev.Source
+		if src == "" {
+			src = repochange.SourceGitHost
+		}
+		cache.InvalidateWithSource(ev.ProjectDir, src)
+	}))
 
 	_, err = cache.GetOrLoad(t.Context(), linkDir, false)
 	testutil.FailErr(t, "first load through symlinked root", err)
@@ -603,5 +652,59 @@ func TestStatusCache_SymlinkedRootDoesNotStartDuplicateWatcher(t *testing.T) {
 	}
 	if miss.CacheHit || miss.ChangeSignal != repochange.SourceMutation {
 		t.Errorf("miss = %+v, want cache miss with SourceMutation", miss)
+	}
+}
+
+func TestStatusCache_ObserverInvalidatesOnLateWatcherEventDuringLoad(t *testing.T) {
+	facts := rootfacts.Install(t)
+	realDir := filepath.Join(facts.InsideState, "repo")
+	testutil.FailErr(t, "mkdir repo", os.MkdirAll(realDir, 0o700))
+	mgr := git.NewManager()
+	testutil.FailErr(t, "init", mgr.Init(t.Context(), realDir))
+	testutil.FailErr(t, "write", writeFile(filepath.Join(realDir, "a.txt"), "one\n"))
+	_, err := mgr.Commit(t.Context(), realDir, git.GitCommitOpts{Message: "init", Paths: []string{"a.txt"}})
+	testutil.FailErr(t, "commit", err)
+	if !sourcescope.ObservedOnDemand(realDir) {
+		t.Fatalf("expected %q to be observed on demand so no background OS watcher runs", realDir)
+	}
+
+	linkDir := filepath.Join(t.TempDir(), "repo-link")
+	testutil.FailErr(t, "symlink repo", os.Symlink(realDir, linkDir))
+
+	loader := &lateWatcherEventLoader{inner: mgr, linkDir: linkDir}
+	cache := git.NewStatusCache(loader)
+	t.Cleanup(cache.RegisterRepochangeObserver())
+
+	first, err := cache.GetOrLoad(t.Context(), linkDir, false)
+	testutil.FailErr(t, "first load superseded by late watcher event", err)
+	if repochange.Coverage(realDir).Watching {
+		t.Fatalf("unexpected background watcher on ObservedOnDemand root %q", realDir)
+	}
+	if got := loader.statusN.Load(); got != 2 {
+		t.Fatalf("status execs = %d, want 2 after late watcher invalidation during first load", got)
+	}
+	if first.CacheHit || first.ChangeSignal != repochange.SourceWatcher {
+		t.Fatalf("first = %+v, want cache miss with SourceWatcher", first)
+	}
+
+	hit, err := cache.GetOrLoad(t.Context(), linkDir, false)
+	testutil.FailErr(t, "cached load after settled retry", err)
+	if !hit.CacheHit || loader.statusN.Load() != 2 {
+		t.Fatalf("hit = %+v, status execs = %d, want cache hit without third exec", hit, loader.statusN.Load())
+	}
+
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: linkDir,
+		Kind:       repochange.WorktreeChanged,
+		Paths:      []string{"a.txt"},
+		Source:     repochange.SourceMutation,
+	})
+	miss, err := cache.GetOrLoad(t.Context(), linkDir, false)
+	testutil.FailErr(t, "reload after WorktreeChanged", err)
+	if got := loader.statusN.Load(); got != 3 {
+		t.Fatalf("status execs = %d, want 3 after SourceMutation", got)
+	}
+	if miss.CacheHit || miss.ChangeSignal != repochange.SourceMutation {
+		t.Fatalf("miss = %+v, want cache miss with SourceMutation", miss)
 	}
 }
