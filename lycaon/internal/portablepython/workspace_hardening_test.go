@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/hardening"
+	"github.com/lycaon/lycaon/internal/howl/hardening/hardeningtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
@@ -19,16 +20,16 @@ import (
 func TestPythonRouteF1F2HardeningAndGuestObservations(t *testing.T) {
 	schemaBytes, err := os.ReadFile(filepath.Join("..", "db", "schema.sql"))
 	testutil.FailErr(t, "read internal schema.sql", err)
-	tables, err := hardening.InternalTablesFromSchema(string(schemaBytes))
+	tables, err := hardeningtest.InternalTablesFromSchema(string(schemaBytes))
 	testutil.FailErr(t, "extract internal tables", err)
 
-	route, ok := hardening.LookupRoute(hardening.RoutePython)
+	route, ok := hardeningtest.LookupRoute(hardening.RoutePython)
 	if !ok {
 		t.Fatal("python route not registered in shared hardening registry")
 	}
 	probeDir := t.TempDir()
 	probeFile := filepath.Join(probeDir, "probe.db")
-	if err := hardening.VerifyRoute(t.Context(), route, tables, probeFile, probeDir); err != nil {
+	if err := hardeningtest.VerifyRoute(t.Context(), route, tables, probeFile, probeDir); err != nil {
 		t.Fatalf("F1/F2 verification failed for python route: %v", err)
 	}
 
@@ -39,7 +40,7 @@ func TestPythonRouteF1F2HardeningAndGuestObservations(t *testing.T) {
 	if _, err := sqlite.Limit(live.RawConn, lib.SQLITE_LIMIT_ATTACHED, hardening.MaxAttached+1); err != nil {
 		testutil.FailErr(t, "raise SQLITE_LIMIT_ATTACHED", err)
 	}
-	if err := hardening.CheckLimits(live.RawConn); err == nil {
+	if err := hardeningtest.CheckLimits(live.RawConn); err == nil {
 		t.Fatal("CheckLimits accepted raised SQLITE_LIMIT_ATTACHED on python route")
 	}
 	if _, err := sqlite.Limit(live.RawConn, lib.SQLITE_LIMIT_ATTACHED, hardening.MaxAttached); err != nil {
@@ -48,7 +49,7 @@ func TestPythonRouteF1F2HardeningAndGuestObservations(t *testing.T) {
 	if _, err := live.RawConn.ExecContext(t.Context(), "PRAGMA trusted_schema=ON"); err != nil {
 		testutil.FailErr(t, "enable trusted_schema", err)
 	}
-	if err := hardening.CheckPragmas(t.Context(), live.RawConn); err == nil {
+	if err := hardeningtest.CheckPragmas(t.Context(), live.RawConn); err == nil {
 		t.Fatal("CheckPragmas accepted trusted_schema=ON on python route")
 	}
 
@@ -56,7 +57,7 @@ func TestPythonRouteF1F2HardeningAndGuestObservations(t *testing.T) {
 	s := newStagedDatabase(t, true, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v); INSERT INTO notes VALUES(1,'a')")
 	guestProbeFile := filepath.Join(t.TempDir(), "guest-probe.db")
 	var probes []string
-	for _, p := range hardening.FileAccessProbes(guestProbeFile, filepath.Dir(guestProbeFile)) {
+	for _, p := range hardeningtest.FileAccessProbes(guestProbeFile, filepath.Dir(guestProbeFile)) {
 		probes = append(probes, fmt.Sprintf("%q", p.SQL))
 	}
 	for _, sqlStmt := range []string{
