@@ -65,6 +65,9 @@ func (d *document) callSite(i int) bool {
 	if !d.provider.call(d.unit.nodes[i].Kind) {
 		return false
 	}
+	if _, def := d.definitions[i]; def {
+		return false
+	}
 	return d.unit.formSite(i)
 }
 func (u *unit) target(i int) string {

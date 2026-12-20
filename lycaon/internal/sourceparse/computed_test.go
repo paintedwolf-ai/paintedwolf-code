@@ -52,6 +52,11 @@ func TestComputedCalleesAreDynamicDispatch(t *testing.T) {
 			if got := strings.TrimSpace(c.query(t, inner, 3)); got == "0" {
 				t.Fatal("the call producing the callee did not resolve to f")
 			}
+			if lang == "scheme" {
+				if got := strings.TrimSpace(c.query(t, "SELECT count(*) FROM unresolved_calls WHERE spelling='define'", status)); got != "0" {
+					t.Fatalf("scheme define forms recorded %s times in unresolved_calls", got)
+				}
+			}
 		})
 	}
 	for lang := range grammar.Computed {
@@ -84,6 +89,15 @@ func TestPunctuatedCalleeNamesResolve(t *testing.T) {
 			if got := strings.TrimSpace(c.query(t, q, status)); got != "1" {
 				t.Fatalf("calls of %s resolved %s times", s.Name, got)
 			}
+			if lang == "scheme" {
+				uStatus := 0
+				if strings.TrimSpace(c.query(t, "SELECT count(*) FROM coverage WHERE relation='unresolved_calls' AND complete=0", 0)) != "0" {
+					uStatus = 3
+				}
+				if got := strings.TrimSpace(c.query(t, "SELECT count(*) FROM unresolved_calls WHERE spelling='define'", uStatus)); got != "0" {
+					t.Fatalf("scheme define forms recorded %s times in unresolved_calls", got)
+				}
+			}
 		})
 	}
 }
@@ -104,5 +118,108 @@ func TestSchemeSyntaxOperandsAreNotCalls(t *testing.T) {
 				t.Fatalf("%s lists of %s recorded as computed calls", got, form)
 			}
 		})
+	}
+}
+
+// Scheme special forms (definitions, bindings, quotation) are never call sites;
+// only executable calls in initializers, unquoted positions and bodies count,
+// each counted once.
+func TestSchemeSpecialFormsAndQuotationCallSites(t *testing.T) {
+	cases := []struct {
+		name              string
+		body              string
+		wantCallsToF      int
+		wantDynamic       int
+		wantUnresolvedMax int
+	}{
+		{
+			name:         "definition-and-body",
+			body:         "(define (caller) (f))\n",
+			wantCallsToF: 1,
+		},
+		{
+			name:         "variable-initializer",
+			body:         "(define v (f))\n",
+			wantCallsToF: 1,
+		},
+		{
+			name:         "formals-and-curried-define",
+			body:         "(define (h a b) (f))\n(define ((curried a) b) (f))\n",
+			wantCallsToF: 2,
+		},
+		{
+			name:         "define-syntax-not-a-call",
+			body:         "(define-syntax m (syntax-rules () ((_ x) x)))\n",
+			wantCallsToF: 0,
+		},
+		{
+			name:         "quoted-data-not-a-call",
+			body:         "(define (q) '(f) '((f)) (quote (f)))\n",
+			wantCallsToF: 0,
+		},
+		{
+			name:         "quasiquote-and-unquote",
+			body:         "(define (qq) `(f) `(a ,(f)) `(a ,@(f)) `(a `,(f)) (quasiquote (a (unquote (f)))))\n",
+			wantCallsToF: 3,
+		},
+		{
+			name:         "let-and-letrec-initializers-and-bodies",
+			body:         "(define (b) (let ((x (f))) (let* ((y (f))) (letrec ((k (lambda () (f)))) (k)))))\n",
+			wantCallsToF: 3,
+		},
+		{
+			name:              "dynamic-and-higher-order-forms",
+			body:              "(define (d fn) (fn) ((f)))\n",
+			wantCallsToF:      1,
+			wantDynamic:       1,
+			wantUnresolvedMax: 2,
+		},
+	}
+	const specialFormFilter = "spelling IN ('define','define-syntax','let','let*','letrec','lambda','quote','quasiquote','unquote','unquote-splicing','syntax-rules','cond','case','do')"
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			files := workspace{"a.scm": "(define (f) 1)\n" + tc.body}
+			requireWellFormed(t, files)
+			c := managed(t, files)
+
+			callStatus := 0
+			if strings.TrimSpace(c.query(t, "SELECT count(*) FROM coverage WHERE relation IN ('calls','definitions') AND complete=0", 0)) != "0" {
+				callStatus = 3
+			}
+			gotCalls := strings.TrimSpace(c.query(t, "SELECT count(*) FROM calls c JOIN definitions d ON d.id=c.callee_id WHERE d.name='f'", callStatus))
+			if gotCalls != fmt.Sprintf("%d", tc.wantCallsToF) {
+				t.Fatalf("calls to f = %s, want %d", gotCalls, tc.wantCallsToF)
+			}
+
+			uStatus := 0
+			if strings.TrimSpace(c.query(t, "SELECT count(*) FROM coverage WHERE relation='unresolved_calls' AND complete=0", 0)) != "0" {
+				uStatus = 3
+			}
+			if got := strings.TrimSpace(c.query(t, "SELECT count(*) FROM unresolved_calls WHERE "+specialFormFilter, uStatus)); got != "0" {
+				t.Fatalf("special forms recorded %s times in unresolved_calls", got)
+			}
+			if got := strings.TrimSpace(c.query(t, "SELECT count(*) FROM unresolved_calls WHERE reason='dynamic_dispatch'", uStatus)); got != fmt.Sprintf("%d", tc.wantDynamic) {
+				t.Fatalf("dynamic_dispatch count = %s, want %d", got, tc.wantDynamic)
+			}
+			if tc.wantUnresolvedMax == 0 {
+				if got := strings.TrimSpace(c.query(t, "SELECT count(*) FROM unresolved_calls", uStatus)); got != "0" {
+					t.Fatalf("unexpected unresolved_calls = %s, want 0", got)
+				}
+			}
+		})
+	}
+}
+
+// A complete caller query over a Scheme file with define forms stays complete:
+// no false define call site makes it partial.
+func TestSchemeDefineFileCallerQueryIsComplete(t *testing.T) {
+	files := workspace{"a.scm": "(define (f) 1)\n(define (g) (f))\n"}
+	requireWellFormed(t, files)
+	c := managed(t, files)
+	if got := strings.TrimSpace(c.query(t, "SELECT count(*) FROM calls c JOIN definitions d ON d.id=c.callee_id WHERE d.name='f'", 0)); got != "1" {
+		t.Fatalf("complete caller count = %s, want 1", got)
+	}
+	if got := strings.TrimSpace(c.query(t, "SELECT count(*) FROM unresolved_calls", 0)); got != "0" {
+		t.Fatalf("unresolved_calls = %s, want 0", got)
 	}
 }

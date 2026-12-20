@@ -83,6 +83,19 @@ var providers = map[string]descriptor{
 }
 var web = descriptor{"function_declaration method_definition arrow_function function_expression generator_function_declaration", "call_expression new_expression", "class_declaration", false, "named_import", lexical}
 
+// specialForms names, per grammar whose call node kind is a general form
+// container (list, list_lit, call), the special forms that are syntax rather
+// than callable procedures.
+var specialForms = map[string]string{
+	"clojure":    "ns def defn defun labels letrec quote lambda",
+	"commonlisp": "ns def defn defun labels letrec quote lambda",
+	"elixir":     "def defp defmodule alias import quote",
+	"r":          "quote substitute expression",
+	"scheme":     "define define-syntax define-values define-record-type define-library lambda case-lambda let let* letrec letrec* let-values let*-values let-syntax letrec-syntax parameterize guard do cond case if when unless begin and or set! quote quasiquote unquote unquote-splicing syntax-rules import export include include-ci cond-expand",
+}
+
+func specialForm(lang, name string) bool { return has(specialForms[lang], name) }
+
 // unboundImports names, per grammar, the import forms of its language that
 // bind no names in the graph, so calls through them stay in unresolved_calls.
 var unboundImports = map[string][]string{

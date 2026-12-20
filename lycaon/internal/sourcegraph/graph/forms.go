@@ -4,14 +4,34 @@ import "strings"
 
 // Forms with executable syntax also occur as data (quotation), binding
 // heads or special forms. They must never become a call by spelling alone.
+// Unquoted positions inside a quasiquote remain executable calls.
 func (u *unit) quoted(i int) bool {
+	unquoteDepth := 0
 	for p := u.nodes[i].Parent; p > 0; p = u.nodes[p].Parent {
 		switch u.nodes[p].Kind {
-		case "quote", "quote_lit", "quoting_lit", "syntax_quote_lit", "quoted_expression", "quasiquote", "quoted_symbol":
+		case "quote", "quote_lit", "quoting_lit", "syntax_quote_lit", "quoted_expression", "quoted_symbol":
 			return true
-		case "list", "list_lit", "call":
-			if head := u.first[p]; head > 0 && has("quote quasiquote substitute expression", u.name(head)) {
+		case "unquote", "unquote_splicing":
+			unquoteDepth++
+		case "quasiquote":
+			if unquoteDepth == 0 {
 				return true
+			}
+			unquoteDepth--
+		case "list", "list_lit", "call":
+			if head := u.first[p]; head > 0 {
+				name := u.name(head)
+				switch {
+				case has("quote substitute expression", name):
+					return true
+				case has("unquote unquote-splicing", name):
+					unquoteDepth++
+				case name == "quasiquote":
+					if unquoteDepth == 0 {
+						return true
+					}
+					unquoteDepth--
+				}
 			}
 		}
 	}
@@ -140,18 +160,18 @@ func (u *unit) formSite(i int) bool {
 		if !has("symbol sym_lit", u.nodes[first].Kind) {
 			return u.computedHead(i)
 		}
-		if has("ns def defn defun labels letrec quote lambda", u.raw(first)) {
+		if specialForm(u.file.Lang, u.raw(first)) {
 			return false
 		}
 		if p := n.Parent; p > 0 && u.recursiveBinding(p) && u.next[u.first[p]] == i && u.file.Lang == "commonlisp" {
 			return false
 		}
 	case "r":
-		if u.quoted(i) || first > 0 && has("quote substitute expression", u.raw(first)) {
+		if u.quoted(i) || first > 0 && specialForm(u.file.Lang, u.raw(first)) {
 			return false
 		}
 	case "elixir":
-		if first == 0 || u.quoted(i) || has("def defp defmodule alias import quote", u.raw(first)) {
+		if first == 0 || u.quoted(i) || specialForm(u.file.Lang, u.raw(first)) {
 			return false
 		}
 		if p := n.Parent; p > 0 && u.nodes[p].Kind == "arguments" && u.first[p] == i {
