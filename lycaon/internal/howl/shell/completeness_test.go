@@ -145,34 +145,64 @@ func TestRecordCompletenessCursorAndHiddenRows(t *testing.T) {
 	ctx := t.Context()
 	shallow := []recordrelations.Incomplete{{Reason: recordrelations.ReasonShallowHistory, Subject: "main", Count: 1}}
 
-	t.Run("cursor-early-close", func(t *testing.T) {
+	t.Run("cursor-lifecycle-isolation", func(t *testing.T) {
 		h := graphHost(t)
 		h.records = testCompletenessReaders(shallow, testCompletenessCommitRows)
 		r, err := OpenReader(ctx, Invocation{Args: []string{mainPath}, Broker: h, Budget: h})
 		testutil.FailErr(t, "OpenReader", err)
 		t.Cleanup(func() { _ = r.Close() })
-		cur, err := r.Execute("SELECT sha FROM git_commits", Parameters{})
-		testutil.FailErr(t, "Execute", err)
-		row, err := cur.Next()
-		testutil.FailErr(t, "Next", err)
+
+		// Zero delivery: closing before any Next never counts as delivered rows.
+		cur0, err := r.Execute("SELECT sha FROM git_commits", Parameters{})
+		testutil.FailErr(t, "Execute zero-delivery", err)
+		if r.s.delivered != 0 {
+			t.Fatalf("zero-delivery delivered=%d, want 0", r.s.delivered)
+		}
+		testutil.FailErr(t, "Close zero-delivery", cur0.Close())
+		if r.s.delivered != 0 {
+			t.Fatalf("zero-delivery after close delivered=%d, want 0", r.s.delivered)
+		}
+
+		// First row and early close: status 3 and coverage bind from the first step.
+		cur1, err := r.Execute("SELECT sha FROM git_commits", Parameters{})
+		testutil.FailErr(t, "Execute first-row", err)
+		row, err := cur1.Next()
+		testutil.FailErr(t, "Next first-row", err)
 		if len(row) != 1 || row[0] != "abc" {
 			t.Fatalf("first row = %v, want [abc]", row)
 		}
-		if cur.Status() != 3 || !cur.Incomplete() || len(cur.Coverage()) != 1 {
-			t.Fatalf("cursor after first fetch: status=%d incomplete=%v cov=%+v", cur.Status(), cur.Incomplete(), cur.Coverage())
+		if cur1.Status() != 3 || !cur1.Incomplete() || len(cur1.Coverage()) != 1 {
+			t.Fatalf("cursor after first fetch: status=%d incomplete=%v cov=%+v", cur1.Status(), cur1.Incomplete(), cur1.Coverage())
 		}
-		testutil.FailErr(t, "Close", cur.Close())
-		if cur.Status() != 3 || !cur.Incomplete() {
-			t.Fatalf("cursor after early close lost status 3: status=%d", cur.Status())
+		testutil.FailErr(t, "Close early", cur1.Close())
+		if cur1.Status() != 3 || !cur1.Incomplete() || len(cur1.Coverage()) != 1 {
+			t.Fatalf("cursor after early close lost status 3: status=%d cov=%+v", cur1.Status(), cur1.Coverage())
 		}
 
-		// Control: complete cursor reports status 0.
+		// Drain: reading every row to EOF preserves status 3 and coverage.
+		curDrain, err := r.Execute("SELECT sha FROM git_commits", Parameters{})
+		testutil.FailErr(t, "Execute drain", err)
+		var drained int
+		for {
+			rrow, rerr := curDrain.Next()
+			testutil.FailErr(t, "Next drain", rerr)
+			if rrow == nil {
+				break
+			}
+			drained++
+		}
+		if drained != 2 || curDrain.Status() != 3 || !curDrain.Incomplete() || len(curDrain.Coverage()) != 1 {
+			t.Fatalf("drained cursor: rows=%d status=%d incomplete=%v cov=%+v", drained, curDrain.Status(), curDrain.Incomplete(), curDrain.Coverage())
+		}
+		testutil.FailErr(t, "Close drain", curDrain.Close())
+
+		// Next statement isolation: a complete statement on the same reader reports status 0.
 		cur2, err := r.Execute("SELECT name FROM git_refs", Parameters{})
 		testutil.FailErr(t, "Execute complete", err)
 		_, err = cur2.Next()
 		testutil.FailErr(t, "Next complete", err)
-		if cur2.Status() != 0 || cur2.Incomplete() {
-			t.Fatalf("complete cursor: status=%d incomplete=%v", cur2.Status(), cur2.Incomplete())
+		if cur2.Status() != 0 || cur2.Incomplete() || len(cur2.Coverage()) != 0 {
+			t.Fatalf("complete cursor: status=%d incomplete=%v cov=%+v", cur2.Status(), cur2.Incomplete(), cur2.Coverage())
 		}
 		testutil.FailErr(t, "Close complete", cur2.Close())
 	})

@@ -223,6 +223,10 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 	}
 	c.Columns = cols
 	c.roots = deps.roots(c.owner.s.store.leases["main"].RootID)
+	// Capture any coverage recorded by the first step (including prefetch)
+	// without advancing delivered counts or running delivery authorization.
+	c.captureCoverage(c.owner.s.records.StatementCoverage())
+	defer func() { c.captureCoverage(c.owner.s.records.StatementCoverage()) }()
 	close(c.ready)
 	for {
 		select {
