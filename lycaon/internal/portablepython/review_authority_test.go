@@ -54,7 +54,7 @@ with sqlite3.connect(p) as conn:
 			t.Fatalf("missing typed review receipt: %+v", resp.Databases)
 		}
 		rev := resp.Databases.RootOutcomes[0].Review
-		if rev.Decision != shell.ReviewApproved || rev.Digest == "" || rev.PriorRows["items"] != 1 || rev.ResultingRows["items"] != 2 {
+		if rev.Decision != shell.ReviewDecisionApproved || rev.Digest == "" || rev.PriorRows["items"] != 1 || rev.ResultingRows["items"] != 2 {
 			t.Fatalf("unexpected review receipt: %+v", rev)
 		}
 		if got := queryInt64(t, s.committed, "SELECT count(*) FROM items"); got != 2 {
@@ -142,7 +142,7 @@ conn.close()
 			t.Fatalf("unexpected settlement: exit=%d stderr=%q db=%+v", resp.ExitCode, resp.Stderr, resp.Databases)
 		}
 		rev := resp.Databases.RootOutcomes[0].Review
-		if rev == nil || rev.Decision != shell.ReviewApproved || rev.ResultingRows["items"] != 2 {
+		if rev == nil || rev.Decision != shell.ReviewDecisionApproved || rev.ResultingRows["items"] != 2 {
 			t.Fatalf("unexpected review receipt: %+v", rev)
 		}
 		if got := queryInt64(t, s.committed, "SELECT count(*) FROM items"); got != 2 {
@@ -182,7 +182,7 @@ with sqlite3.connect(p) as conn:
 			t.Fatalf("expected refused settlement, got %+v", resp.Databases)
 		}
 		rev := resp.Databases.RootOutcomes[0].Review
-		if rev == nil || !rev.Destructive || !rev.CheckpointReserved || rev.Decision != shell.ReviewDenied {
+		if rev == nil || !rev.Destructive || !rev.CheckpointReserved || rev.Decision != shell.ReviewDecisionDenied {
 			t.Fatalf("unexpected denied review receipt: %+v", rev)
 		}
 		if got := queryInt64(t, s.committed, "SELECT count(*) FROM items"); got != 1 {

@@ -157,14 +157,14 @@ func PreflightStaged(ctx context.Context, req PublishStagedRequest) (*PreparedSt
 		}
 		w := buildStagedWrite(summary)
 		if err := s.approve(ctx, w); err != nil {
-			summary.Review.Decision = ReviewDenied
+			summary.Review.Decision = ReviewDecisionDenied
 			prepared.Summary = summary
 			return err
 		}
 		if summary.Destructive || s.store.in.AdmitWrite != nil {
-			summary.Review.Decision = ReviewApproved
+			summary.Review.Decision = ReviewDecisionApproved
 		} else {
-			summary.Review.Decision = ReviewNotRequired
+			summary.Review.Decision = ReviewDecisionNotRequired
 		}
 		prepared.Summary = summary
 		prepared.Write = w

@@ -95,7 +95,7 @@ func TestStagedReviewBindsEveryEffect(t *testing.T) {
 		if sample.SampledRows != shell.ReviewSampleLimit || sample.TotalRows != totalRows || !sample.Truncated {
 			t.Fatalf("sample = %+v, want sampled=%d total=%d truncated=true", sample, shell.ReviewSampleLimit, totalRows)
 		}
-		if prep.Summary.Review.Decision != shell.ReviewApproved {
+		if prep.Summary.Review.Decision != shell.ReviewDecisionApproved {
 			t.Fatalf("review decision = %q, want approved", prep.Summary.Review.Decision)
 		}
 		return h, stage, req, prep

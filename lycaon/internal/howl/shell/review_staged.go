@@ -26,9 +26,9 @@ const ReviewSampleLimit = 10
 type ReviewDecisionKind string
 
 const (
-	ReviewApproved    ReviewDecisionKind = "approved"
-	ReviewDenied      ReviewDecisionKind = "denied"
-	ReviewNotRequired ReviewDecisionKind = "not_required"
+	ReviewDecisionApproved    ReviewDecisionKind = "approved"
+	ReviewDecisionDenied      ReviewDecisionKind = "denied"
+	ReviewDecisionNotRequired ReviewDecisionKind = "not_required"
 )
 
 // StagedFileEffect describes one file-overlay mutation bound into the
