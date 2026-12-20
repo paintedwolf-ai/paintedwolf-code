@@ -331,12 +331,12 @@ func (w *cancelSingleProbeWorkers) DispatchUnit(ctx context.Context, batchID, un
 	}
 	if u.WorkID == w.cancelWorkID {
 		u.Status = api.LegStatusCanceled
-		if err := w.MemoryTopologyWorkers.UpdateUnit(ctx, batchID, *u); err != nil {
+		if err := w.UpdateUnit(ctx, batchID, *u); err != nil {
 			return nil, err
 		}
 		return u, nil
 	}
-	return w.MemoryTopologyWorkers.SettleUnit(batchID, unitID, api.WorkerResult{
+	return w.SettleUnit(batchID, unitID, api.WorkerResult{
 		Status:  "complete",
 		Summary: "shared usable answer",
 	})

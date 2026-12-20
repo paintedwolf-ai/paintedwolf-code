@@ -34,6 +34,7 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 		return nil, err
 	}
 	switch beginRes {
+	case dispatchAllowed:
 	case dispatchBatchAborted:
 		return nil, fmt.Errorf("topology batch %q: %w", batchID, orchestration.ErrTopologyBatchAborted)
 	case dispatchAbortIncomplete:
