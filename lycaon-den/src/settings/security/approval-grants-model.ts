@@ -8,7 +8,7 @@ import { SAVED_APPROVALS_COPY } from "./saved-approvals-copy.ts";
 
 export type GrantCategoryFilter = "all" | ApprovalGrantCategory;
 
-export type SavedApprovalPathScope = "tree" | "exact" | "unspecified";
+type SavedApprovalPathScope = "tree" | "exact" | "unspecified";
 
 export type SavedApprovalRowView = {
   subject: string;
