@@ -4,38 +4,49 @@ import "strings"
 
 // Forms with executable syntax also occur as data (quotation), binding
 // heads or special forms. They must never become a call by spelling alone.
-// Unquoted positions inside a quasiquote remain executable calls.
+// Quotation depth tracks quasiquote/syntax-quote nesting (+1) and
+// unquote/unquote-splicing (-1) from outermost ancestor to innermost; an
+// ordinary quote at depth 0 makes everything beneath it inert data.
 func (u *unit) quoted(i int) bool {
-	unquoteDepth := 0
+	var chain [32]int
+	ancestors := chain[:0]
 	for p := u.nodes[i].Parent; p > 0; p = u.nodes[p].Parent {
+		ancestors = append(ancestors, p)
+	}
+	depth := 0
+	for k := len(ancestors) - 1; k >= 0; k-- {
+		p := ancestors[k]
 		switch u.nodes[p].Kind {
-		case "quote", "quote_lit", "quoting_lit", "syntax_quote_lit", "quoted_expression", "quoted_symbol":
-			return true
-		case "unquote", "unquote_splicing":
-			unquoteDepth++
-		case "quasiquote":
-			if unquoteDepth == 0 {
+		case "quote", "quote_lit", "quoting_lit", "quoted_expression", "quoted_symbol":
+			if depth == 0 {
 				return true
 			}
-			unquoteDepth--
+		case "syn_quoting_lit", "syntax_quote_lit", "quasiquote", "quasisyntax":
+			depth++
+		case "unquote", "unquote_splicing", "unquoting_lit", "unquote_splicing_lit", "unsyntax", "unsyntax_splicing":
+			if depth > 0 {
+				depth--
+			}
 		case "list", "list_lit", "call":
-			if head := u.first[p]; head > 0 {
-				name := u.name(head)
-				switch {
-				case has("quote substitute expression", name):
+			head := u.first[p]
+			if head <= 0 {
+				continue
+			}
+			switch u.name(head) {
+			case "quote", "substitute", "expression":
+				if depth == 0 {
 					return true
-				case has("unquote unquote-splicing", name):
-					unquoteDepth++
-				case name == "quasiquote":
-					if unquoteDepth == 0 {
-						return true
-					}
-					unquoteDepth--
+				}
+			case "quasiquote", "quasisyntax":
+				depth++
+			case "unquote", "unquote-splicing", "unsyntax", "unsyntax-splicing":
+				if depth > 0 {
+					depth--
 				}
 			}
 		}
 	}
-	return false
+	return depth > 0
 }
 
 func (u *unit) recursiveBinding(i int) bool {
@@ -68,56 +79,79 @@ func (u *unit) computedHead(i int) bool {
 	return true
 }
 
+type schemeOperandSpan struct {
+	first, last     int
+	elements        bool
+	headSyntax      bool
+	entryHeadSyntax bool
+	allDescendant   bool
+}
+
 // schemeOperands gives, for each R7RS form whose bindings, formals or
-// clauses are lists but not calls, the first and last operand holding them.
-// A last operand of 0 extends to every later operand. Where elements is set,
-// each element of those operands is syntax too.
-var schemeOperands = map[string]struct {
-	first, last int
-	elements    bool
-}{
-	"define":        {1, 1, true},
-	"let":           {1, 1, true},
-	"let*":          {1, 1, true},
-	"letrec":        {1, 1, true},
-	"letrec*":       {1, 1, true},
-	"let-values":    {1, 1, true},
-	"let*-values":   {1, 1, true},
-	"let-syntax":    {1, 1, true},
-	"letrec-syntax": {1, 1, true},
-	"parameterize":  {1, 1, true},
-	"guard":         {1, 1, true},
-	"do":            {1, 2, false},
-	"cond":          {1, 0, false},
-	"case":          {2, 0, false},
-	"case-lambda":   {1, 0, false},
-	"syntax-rules":  {1, 0, true},
+// clauses are lists but not calls, the operand ranges holding them and how
+// deeply nested binding lists stay syntax while initializers and updates
+// remain executable. A last operand of 0 extends to every later operand.
+var schemeOperands = map[string][]schemeOperandSpan{
+	"define":             {{first: 1, last: 1, allDescendant: true}},
+	"define-values":      {{first: 1, last: 1, allDescendant: true}},
+	"define-record-type": {{first: 2, last: 2}, {first: 4, last: 0}},
+	"lambda":             {{first: 1, last: 1}},
+	"case-lambda":        {{first: 1, last: 0, headSyntax: true}},
+	"let":                {{first: 1, last: 1, elements: true}},
+	"let*":               {{first: 1, last: 1, elements: true}},
+	"letrec":             {{first: 1, last: 1, elements: true}},
+	"letrec*":            {{first: 1, last: 1, elements: true}},
+	"let-values":         {{first: 1, last: 1, elements: true, entryHeadSyntax: true}},
+	"let*-values":        {{first: 1, last: 1, elements: true, entryHeadSyntax: true}},
+	"let-syntax":         {{first: 1, last: 1, elements: true}},
+	"letrec-syntax":      {{first: 1, last: 1, elements: true}},
+	"parameterize":       {{first: 1, last: 1, elements: true}},
+	"guard":              {{first: 1, last: 1, elements: true}},
+	"do":                 {{first: 1, last: 1, elements: true}, {first: 2, last: 2}},
+	"cond":               {{first: 1, last: 0}},
+	"case":               {{first: 2, last: 0, headSyntax: true}},
+	"syntax-rules":       {{first: 1, last: 0, allDescendant: true}},
+	"import":             {{first: 1, last: 0, allDescendant: true}},
+	"export":             {{first: 1, last: 0, allDescendant: true}},
+	"cond-expand":        {{first: 1, last: 0, headSyntax: true}},
 }
 
 // schemeSyntax reports a list that an enclosing standard form reads as
 // syntax rather than evaluating.
 func (u *unit) schemeSyntax(i int) bool {
+	if _, ok := u.schemeOperand(i); ok {
+		return true
+	}
 	if p := u.nodes[i].Parent; p > 0 {
-		if ok, elements := u.schemeOperand(p); ok && elements {
+		if span, ok := u.schemeOperand(p); ok && (span.elements || span.allDescendant || span.headSyntax && u.first[p] == i) {
+			return true
+		}
+		if gp := u.nodes[p].Parent; gp > 0 {
+			if span, ok := u.schemeOperand(gp); ok && span.entryHeadSyntax && u.first[p] == i {
+				return true
+			}
+		}
+	}
+	for a := u.nodes[i].Parent; a > 0; a = u.nodes[a].Parent {
+		if span, ok := u.schemeOperand(a); ok && span.allDescendant {
 			return true
 		}
 	}
-	ok, _ := u.schemeOperand(i)
-	return ok
+	return false
 }
 
 // schemeOperand reports whether i is an operand its enclosing standard form
-// reads as syntax, and whether that operand's elements are syntax too. A
-// named let's bindings follow its name.
-func (u *unit) schemeOperand(i int) (bool, bool) {
+// reads as syntax, along with that operand's nesting rule. A named let's
+// bindings follow its name.
+func (u *unit) schemeOperand(i int) (schemeOperandSpan, bool) {
 	p := u.nodes[i].Parent
 	if p <= 0 || u.first[p] == 0 || u.first[p] == i {
-		return false, false
+		return schemeOperandSpan{}, false
 	}
 	head := u.first[p]
-	span, ok := schemeOperands[u.raw(head)]
+	spans, ok := schemeOperands[u.raw(head)]
 	if !ok {
-		return false, false
+		return schemeOperandSpan{}, false
 	}
 	k := 0
 	for c := u.next[head]; c != 0; c = u.next[c] {
@@ -129,7 +163,12 @@ func (u *unit) schemeOperand(i int) (bool, bool) {
 	if operand := u.next[head]; u.raw(head) == "let" && u.nodes[operand].Kind == "symbol" {
 		k--
 	}
-	return k >= span.first && (span.last == 0 || k <= span.last), span.elements
+	for _, span := range spans {
+		if k >= span.first && (span.last == 0 || k <= span.last) {
+			return span, true
+		}
+	}
+	return schemeOperandSpan{}, false
 }
 
 func (u *unit) formSite(i int) bool {

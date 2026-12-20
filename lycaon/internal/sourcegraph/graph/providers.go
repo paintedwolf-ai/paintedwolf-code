@@ -96,6 +96,10 @@ var specialForms = map[string]string{
 
 func specialForm(lang, name string) bool { return has(specialForms[lang], name) }
 
+// SpecialForms returns the registered special forms for lang that are syntax
+// rather than callable procedures.
+func SpecialForms(lang string) []string { return strings.Fields(specialForms[lang]) }
+
 // unboundImports names, per grammar, the import forms of its language that
 // bind no names in the graph, so calls through them stay in unresolved_calls.
 var unboundImports = map[string][]string{
