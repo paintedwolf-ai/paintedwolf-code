@@ -1,6 +1,11 @@
 package store
 
-import "time"
+import (
+	"time"
+
+	"github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 // TurnPhase is the last durable restart boundary reached by an attempt.
 type TurnPhase string
@@ -68,6 +73,10 @@ type TurnExecution struct {
 
 // ModelOutput is immutable provider output after settlement.
 type ModelOutput struct {
+	WorkerClaims  await.BatchClaims
+	WorkerNotices []string
+	ResumeLease   string
+	WorkerResults []api.WorkerResultRef
 	Scripted      bool
 	ID            string
 	TurnAttemptID string

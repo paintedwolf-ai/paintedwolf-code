@@ -36,6 +36,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 )
 
 // countingListener wraps a net.Listener and counts raw TCP accepts so denied
@@ -162,7 +163,7 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 		return fixture.Invoke(t, ctx, "command", map[string]any{"command": cmdSrc}, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 			tc.Identity.Agent = agent
 			tc.Turn.TurnSurfaceID = surface
-			tc.Turn.TurnOfferedToolNames = offered
+			toolstest.OfferNative(t, &tc.Turn, offered...)
 			tc.Host.SessionScratchDir = scratchDir
 			tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return nil }
 			return rt.Host.Registry.Run(callCtx, "command", args, tc)
@@ -231,7 +232,7 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 			time.Sleep(1 * time.Second)
 			polled, pollErr := fixture.Invoke(t, ctx, "command_output", map[string]any{"handle": parked.Handle}, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 				tc.Identity.Agent = "implement"
-				tc.Turn.TurnOfferedToolNames = []string{"command", "command_output"}
+				toolstest.OfferNative(t, &tc.Turn, "command", "command_output")
 				tc.Host.SessionScratchDir = scratchDir
 				return rt.Host.Registry.Run(callCtx, "command_output", args, tc)
 			})
@@ -334,7 +335,7 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 				out, err := fixture.Invoke(t, t.Context(), entry, args, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 					tc.Identity.Agent = "worker_readonly"
 					tc.Turn.TurnSurfaceID = "implement_investigate"
-					tc.Turn.TurnOfferedToolNames = []string{"command", "python"}
+					toolstest.OfferNative(t, &tc.Turn, "command", "python")
 					tc.Host.SessionScratchDir = scratchDir
 					return rt.Host.Registry.Run(ctx, entry, args, tc)
 				})
@@ -370,7 +371,7 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 			}
 			unscopedOut, err := fixture.Invoke(t, t.Context(), entry, unscopedArgs, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 				tc.Identity.Agent = "implement"
-				tc.Turn.TurnOfferedToolNames = []string{"command", "python"}
+				toolstest.OfferNative(t, &tc.Turn, "command", "python")
 				tc.Host.SessionScratchDir = scratchDir
 				return rt.Host.Registry.Run(ctx, entry, args, tc)
 			})
@@ -790,7 +791,7 @@ func TestInstalledPythonCoordinatorSurfaceEdit(t *testing.T) {
 	out, err := fixture.Invoke(t, t.Context(), "python", map[string]any{"code": "open('allowed.txt','w').write('edited')"}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 		tc.Identity.Agent = "coordinator"
 		tc.Turn.TurnSurfaceID = "implement_investigate"
-		tc.Turn.TurnOfferedToolNames = []string{"command", "python"}
+		toolstest.OfferNative(t, &tc.Turn, "command", "python")
 		tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return nil }
 		return rt.Host.Registry.Run(ctx, "python", args, tc)
 	})

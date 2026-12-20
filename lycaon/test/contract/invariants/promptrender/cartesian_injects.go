@@ -193,12 +193,21 @@ func runCoordinatorInjectRenders(
 			{
 				Reader: cr.auth.Reader, ProgressSnapshot: "- [ ] step 1", ProgressMissing: false, VerifyRequired: true,
 				WorkersOmitted: 2,
-				Workers: []map[string]any{
-					{"name": "w-deliv", "agent": "implementer", "scope_mode": "write", "workspace_state": "overlay", "state": "delivered", "about": "Fix bug", "result_handle": "res-1", "shelve_reason": "superseded", "changed": []string{"a.go", "b.go"}, "changed_omitted": 1, "read": []string{"a.go", "c.go"}, "read_omitted": 1},
-					{"name": "w-ask", "agent": "repo-researcher", "state": "asking", "question": "Use v2?"},
-					{"name": "w-fail", "agent": "implementer", "state": "failed", "reason": "build error"},
-					{"name": "w-idle", "agent": "implementer", "state": "idle", "parked_reason": "awaiting input"},
-				},
+				Workers: workerroster.Roster{Rows: []workerroster.Row{
+					{
+						Name: "w-deliv", Agent: "implementer", ScopeMode: "write", WorkspaceState: "overlay",
+						State: workerstate.Delivered, About: "Fix bug",
+						Result:       &workerroster.Result{Handle: "res-1", Status: "complete", Disposition: "pending"},
+						ShelveReason: "superseded",
+						Changed:      workerroster.Paths{Shown: []string{"a.go", "b.go"}, Omitted: 1},
+						Read:         workerroster.Paths{Shown: []string{"a.go", "c.go"}, Omitted: 1},
+					},
+					{Name: "w-ask", Agent: "repo-researcher", State: workerstate.Asking, Question: "Use v2?"},
+					{Name: "w-fail", Agent: "implementer", State: workerstate.Failed, Reason: workerstate.ReasonNoReport},
+					{Name: "w-parked-sub", Agent: "implementer", State: workerstate.Working, Reason: workerstate.ReasonParked, ParkedReason: "awaiting input"},
+					{Name: "w-parked", Agent: "implementer", State: workerstate.Working, Reason: workerstate.ReasonParked},
+					{Name: "w-idle", Agent: "implementer", State: workerstate.Idle},
+				}}.Vars(),
 			},
 			{
 				Reader: cr.auth.Reader, ProgressMissing: true, VerifyRequired: false, WorkersOmitted: 1,

@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -96,7 +97,7 @@ func TestCompleteRequestFitsColdOllamaWindowWithoutChangingFrame(t *testing.T) {
 		t.Fatalf("fixture must overflow before request fitting: %v", err)
 	}
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow = 12288
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 12288})
 	history := &Service{sessionStore: sessionStore.Sessions, transcriptStore: sessionStore.Transcript, compactionStore: sessionStore.Compaction, Compactor: compaction.NewSimpleCompactor(cfg, nil), recallAvailable: func(context.Context, *api.Session) bool { return true }}
 	fitted, err := history.FitRequest(t.Context(), sess, rows, req, nativeRequestBudgets{provider}, nil)
 	testutil.FailErr(t, "fit complete request", err)
@@ -538,7 +539,7 @@ func assertFitRequestCallbackWithoutRecallTool(t *testing.T, budgets RequestBudg
 		ThroughOrd:        canonical[3].Ord,
 		SummaryThroughOrd: canonical[3].Ord,
 		Reason:            "summarized",
-		Summary:           messageview.ContinuationSummary{Facts: []string{"service port is 8080"}},
+		Summary:           messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "service port is 8080", StartOrd: canonical[0].Ord, EndOrd: canonical[3].Ord}}},
 		Sources:           []messageview.ContinuationSource{{MessageID: canonical[0].ID, Tool: "read", Handles: []string{"read#3"}}},
 	}
 	summaryMsg := api.Message{
@@ -605,7 +606,7 @@ func assertFitRequestBroadContextOverriddenByQueryOnly(t *testing.T, budgets Req
 		ThroughOrd:        canonical[3].Ord,
 		SummaryThroughOrd: canonical[3].Ord,
 		Reason:            "summarized",
-		Summary:           messageview.ContinuationSummary{Facts: []string{"config loaded"}},
+		Summary:           messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "config loaded", StartOrd: canonical[0].Ord, EndOrd: canonical[3].Ord}}},
 		Sources: []messageview.ContinuationSource{
 			{MessageID: canonical[0].ID, Tool: "read", Handles: []string{"read#3"}},
 			{MessageID: canonical[2].ID, Tool: "command"},

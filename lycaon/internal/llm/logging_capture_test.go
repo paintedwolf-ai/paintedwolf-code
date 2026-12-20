@@ -4,21 +4,31 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
+	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/promptcachesim"
 )
 
 func TestCaptureLLMCompleteWritesTiming(t *testing.T) {
@@ -510,4 +520,556 @@ func TestLLMCaptureRecordsBoundedRouteAndArgDiagnostics(t *testing.T) {
 	if zeroDiag.RawArgsBytes != nil || zeroDiag.ArgsParseOutcome != "" || zeroDiag.RequiredFieldsPresent != nil {
 		t.Fatalf("expected no diagnostic fields on legitimate zero-arg tool, got %+v", zeroDiag)
 	}
+}
+
+func dualTTLAnthropicProfile() providerprofile.Profile {
+	prof := providerprofile.Anthropic()
+	prof.PromptCache = providerprofile.PromptCachePolicy{
+		Profile: "anthropic",
+		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
+		Lifetime: providerprofile.PromptCacheLifetime{
+			Standing: providerprofile.CacheDuration(time.Hour),
+			History:  providerprofile.CacheDuration(5 * time.Minute),
+		},
+		Bridge: providerprofile.PromptCacheBridge{
+			MaxSlots: 4, Lookback: 20, CollapseToolRuns: true,
+			MinPrefixTokens: providerprofile.PrefixMinimum{Tokens: 2048},
+		},
+	}
+	return prof
+}
+
+func parsePreparedAnthropicWire(t *testing.T, p *anthropic.Provider, req modelcall.CompletionRequest, simProf promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter) *promptcachesim.ParsedRequest {
+	t.Helper()
+	req.ControlCapture = &modelcall.RequestControlCapture{}
+	raw, err := json.Marshal(p.Prepare(req, false))
+	if err != nil {
+		t.Fatalf("marshal prepared anthropic request: %v", err)
+	}
+	parsed, err := promptcachesim.ParseAnthropicRequest(raw, simProf, counter, promptcachesim.ParseOptions{})
+	if err != nil {
+		t.Fatalf("parse prepared anthropic request: %v", err)
+	}
+	return parsed
+}
+
+func TestAnthropicLiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
+	providerwire.ClearCommittedHistoryBoundaries()
+	t.Cleanup(providerwire.ClearCommittedHistoryBoundaries)
+
+	var mu sync.Mutex
+	var bodies [][]byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, raw)
+		mu.Unlock()
+		w.Header().Set("content-type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"id":"msg_live_two_turn",
+			"type":"message",
+			"role":"assistant",
+			"model":"claude-sonnet-4-6",
+			"content":[{"type":"text","text":"ok"}],
+			"stop_reason":"end_turn",
+			"usage":{"input_tokens":0,"output_tokens":12,"cache_creation_input_tokens":7000,"cache_read_input_tokens":0}
+		}`))
+	}))
+	defer srv.Close()
+
+	anthropicProf := dualTTLAnthropicProfile()
+	p := anthropic.New("anthropic-live", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(anthropicProf.PromptCache)
+	t.Cleanup(p.CloseIdleConnections)
+
+	thinkOff := false
+	standingText := strings.Repeat("standing policy section for prompt cache minimum threshold. ", 260)
+	historyText := strings.Repeat("initial fitted history context for bridge lookup verification. ", 120)
+
+	req1 := modelcall.CompletionRequest{
+		Model:            "claude-sonnet-4-6",
+		ThinkingOverride: &modelcall.ThinkingOverride{Enabled: &thinkOff},
+		ControlCapture:   &modelcall.RequestControlCapture{},
+		Debug:            modelcall.RequestDebug{SessionID: "sess-live-bridge", AgentType: "worker", Purpose: "turn"},
+		Messages: []api.Message{
+			{ID: "sys", Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
+			{ID: "opening", Role: api.MessageRoleUser, Content: "Investigate project changes."},
+			{ID: "assessment", Role: api.MessageRoleAssistant, Content: "The project changes are ready for review."},
+			{ID: "h-1", Role: api.MessageRoleUser, Content: historyText, PromptCacheBreakpoint: api.PromptCacheTierHistory},
+		},
+	}
+	msgs2 := continuedHistory(req1)
+	for i := range 24 {
+		role := api.MessageRoleAssistant
+		if i%2 == 1 {
+			role = api.MessageRoleUser
+		}
+		msgs2 = append(msgs2, api.Message{
+			ID:      fmt.Sprintf("step-%d", i),
+			Role:    role,
+			Content: fmt.Sprintf("alternating step %d payload", i),
+		})
+	}
+	msgs2[len(msgs2)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+	req2 := req1
+	req2.Messages = msgs2
+	req2.ControlCapture = &modelcall.RequestControlCapture{}
+
+	simProf := promptcachesim.ResolveProfile(anthropicProf.PromptCache, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+	probeCounter := promptcachesim.NewFixtureCounter("probe", func(s string) int { return max(1, len(s)/4) })
+
+	fresh := parsePreparedAnthropicWire(t, p, req2, simProf, probeCounter)
+	prior := parsePreparedAnthropicWire(t, p, req1, simProf, probeCounter)
+	if _, err := captureLLMComplete("anthropic-live", anthropicProf, req1, func() (*modelcall.Completion, error) {
+		return p.Complete(context.Background(), req1)
+	}); err != nil {
+		t.Fatalf("turn 1 Complete: %v", err)
+	}
+
+	verifyPreTurn2Isolation(t, srv.URL, anthropicProf, p, req2, simProf, probeCounter, prior, fresh)
+	if _, err := captureLLMComplete("anthropic-live", anthropicProf, req2, func() (*modelcall.Completion, error) {
+		return p.Complete(context.Background(), req2)
+	}); err != nil {
+		t.Fatalf("turn 2 Complete: %v", err)
+	}
+	assertBridgePlacement(t, prior, fresh, parsePreparedAnthropicWire(t, p, req2, simProf, probeCounter), false)
+
+	verifySynctestTTLExpiry(t, anthropicProf, req1, req2, simProf, probeCounter, prior, fresh)
+
+	mu.Lock()
+	if len(bodies) < 2 {
+		n := len(bodies)
+		mu.Unlock()
+		t.Fatalf("expected at least 2 captured wire requests (Turn 1 + Turn 2), got %d", n)
+	}
+	body1, body2 := bodies[0], bodies[1]
+	mu.Unlock()
+
+	parsed1, prof, counter := verifySimulatedTwoTurnReadWrite(t, anthropicProf, body1, body2, fresh)
+
+	t.Run("30 parallel tool calls hit without bridge via collapsed position distance", func(t *testing.T) {
+		verifyParallelToolsCollapseWithoutBridge(t, anthropicProf, p, req1, parsed1, prof, counter)
+	})
+	t.Run("captureLLMStream terminal path seeds boundary on success and skips on error", func(t *testing.T) {
+		verifyStreamBoundarySeeding(t, anthropicProf, req1, req2)
+	})
+}
+
+func continuedHistory(req modelcall.CompletionRequest) []api.Message {
+	rows := slices.Clone(req.Messages)
+	rows[len(rows)-1].PromptCacheBreakpoint = ""
+	return rows
+}
+
+// Compare the emitted checkpoints with the same send prepared before any write.
+func assertBridgePlacement(t *testing.T, prior, fresh, got *promptcachesim.ParsedRequest, bridged bool) {
+	t.Helper()
+	boundary := len(prior.Positions) - 1
+	if boundary <= 1 || boundary >= len(fresh.Positions)-1 || len(got.Positions) != len(fresh.Positions) {
+		t.Fatal("missing distinct opening, prior and current history positions")
+	}
+	previous := prior.Positions[boundary]
+	if previous.Marker == nil || previous.Marker.TTL != 5*time.Minute || fresh.Positions[boundary].Marker != nil || fresh.Positions[boundary].ContentHash != previous.ContentHash {
+		t.Fatal("prior history boundary is not isolated from fresh placement")
+	}
+	for i, ttl := range map[int]time.Duration{0: time.Hour, 1: 5 * time.Minute, len(fresh.Positions) - 1: 5 * time.Minute} {
+		if m := fresh.Positions[i].Marker; m == nil || m.TTL != ttl {
+			t.Fatalf("fresh marker at %d = %+v, want lifetime %v", i, m, ttl)
+		}
+	}
+	var want []promptcachesim.WireMarker
+	for i, pos := range fresh.Positions {
+		if got.Positions[i].ContentHash != pos.ContentHash {
+			t.Fatalf("wire prefix changed at %d", i)
+		}
+		if bridged && i == boundary {
+			want = append(want, *previous.Marker)
+		} else if pos.Marker != nil {
+			want = append(want, *pos.Marker)
+		}
+	}
+	if len(got.Violations) > 0 || !slices.Equal(got.Markers, want) {
+		t.Fatalf("bridge=%v checkpoints=%+v want %+v violations=%+v", bridged, got.Markers, want, got.Violations)
+	}
+}
+
+func verifyPreTurn2Isolation(t *testing.T, srvURL string, anthropicProf providerprofile.Profile, p *anthropic.Provider, req2 modelcall.CompletionRequest, simProf promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter, prior, fresh *promptcachesim.ParsedRequest) {
+	t.Helper()
+	assertBridgePlacement(t, prior, fresh, parsePreparedAnthropicWire(t, p, req2, simProf, counter), true)
+	peerReq := req2
+	peerReq.Debug.SessionID = "sess-live-peer-worker-2"
+	assertBridgePlacement(t, prior, fresh, parsePreparedAnthropicWire(t, p, peerReq, simProf, counter), false)
+	pRotated := anthropic.New("anthropic-live", srvURL, "rotated-fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(anthropicProf.PromptCache)
+	t.Cleanup(pRotated.CloseIdleConnections)
+	assertBridgePlacement(t, prior, fresh, parsePreparedAnthropicWire(t, pRotated, req2, simProf, counter), false)
+}
+
+func verifySynctestTTLExpiry(t *testing.T, anthropicProf providerprofile.Profile, req1, req2 modelcall.CompletionRequest, simProf promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter, prior, fresh *promptcachesim.ParsedRequest) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		pExp := anthropic.New("anthropic-synctest-ttl", "https://example.invalid", "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(anthropicProf.PromptCache)
+		t.Cleanup(pExp.CloseIdleConnections)
+		expReq1 := req1
+		expReq1.Debug.SessionID = "sess-live-synctest-ttl"
+		expReq1.ControlCapture = &modelcall.RequestControlCapture{}
+		_ = pExp.Prepare(expReq1, false)
+		if _, err := captureLLMComplete("anthropic-synctest-ttl", anthropicProf, expReq1, func() (*modelcall.Completion, error) {
+			return &modelcall.Completion{
+				Content: "ok",
+				Usage:   modelcall.TokenUsage{PromptTokens: 7000, CacheCreationInputTokens: 7000, Present: true},
+			}, nil
+		}); err != nil {
+			t.Fatalf("synctest turn 1 captureLLMComplete: %v", err)
+		}
+		expReq2 := req2
+		expReq2.Debug.SessionID = "sess-live-synctest-ttl"
+		assertBridgePlacement(t, prior, fresh, parsePreparedAnthropicWire(t, pExp, expReq2, simProf, counter), true)
+		time.Sleep(anthropicProf.PromptCache.Lifetime.History.Duration() + time.Nanosecond)
+		assertBridgePlacement(t, prior, fresh, parsePreparedAnthropicWire(t, pExp, expReq2, simProf, counter), false)
+	})
+}
+
+func verifySimulatedTwoTurnReadWrite(t *testing.T, anthropicProf providerprofile.Profile, body1, body2 []byte, fresh *promptcachesim.ParsedRequest) (*promptcachesim.ParsedRequest, promptcachesim.ResolvedProfile, promptcachesim.UnitCounter) {
+	t.Helper()
+	clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC))
+	sim := promptcachesim.NewSimulator(clk)
+	prof := promptcachesim.ResolveProfile(anthropicProf.PromptCache, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+	counter := promptcachesim.NewFixtureCounter("live-two-turn", func(s string) int { return max(1, len(s)/4) })
+
+	parsed1, err := promptcachesim.ParseAnthropicRequest(body1, prof, counter, promptcachesim.ParseOptions{})
+	if err != nil {
+		t.Fatalf("parse body1: %v", err)
+	}
+	res1, err := sim.Simulate(promptcachesim.SimRequest{
+		Profile:   prof,
+		Namespace: promptcachesim.Namespace{RouteID: "anthropic-live", Model: "claude-sonnet-4-6"},
+		Parsed:    parsed1,
+		Counter:   counter,
+	})
+	if err != nil {
+		t.Fatalf("simulate turn 1: %v", err)
+	}
+	if res1.Bins.TotalWrites() == 0 {
+		t.Fatalf("turn 1 expected cache write, got %+v", res1.Bins)
+	}
+	clk.Advance(10 * time.Second)
+	parsed2, err := promptcachesim.ParseAnthropicRequest(body2, prof, counter, promptcachesim.ParseOptions{})
+	if err != nil {
+		t.Fatalf("parse body2: %v", err)
+	}
+	assertBridgePlacement(t, parsed1, fresh, parsed2, true)
+	res2, err := sim.Simulate(promptcachesim.SimRequest{
+		Profile:   prof,
+		Namespace: promptcachesim.Namespace{RouteID: "anthropic-live", Model: "claude-sonnet-4-6"},
+		Parsed:    parsed2,
+		Counter:   counter,
+	})
+	if err != nil {
+		t.Fatalf("simulate turn 2: %v", err)
+	}
+	if res2.Bins.Read != parsed1.TotalTokens || res2.Bins.Read != res1.Bins.TotalWrites() {
+		t.Fatalf("expected live bridge to read full Turn 1 prefix (%d tokens), got read=%d bins=%+v", res1.Bins.TotalWrites(), res2.Bins.Read, res2.Bins)
+	}
+	return parsed1, prof, counter
+}
+
+func verifyParallelToolsCollapseWithoutBridge(t *testing.T, anthropicProf providerprofile.Profile, p *anthropic.Provider, req1 modelcall.CompletionRequest, parsed1 *promptcachesim.ParsedRequest, prof promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter) {
+	t.Helper()
+	clkP := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 9, 5, 0, 0, time.UTC))
+	simP := promptcachesim.NewSimulator(clkP)
+	parallelCalls := make([]api.ToolCall, 30)
+	for i := range 30 {
+		parallelCalls[i] = api.ToolCall{ID: fmt.Sprintf("call_%d", i), Name: "read", Args: map[string]any{"path": fmt.Sprintf("f%d.go", i)}}
+	}
+	msgsP := append(continuedHistory(req1), api.Message{ID: "a-batch", Role: api.MessageRoleAssistant, Content: "batch", ToolCalls: parallelCalls})
+	for i := range 30 {
+		msgsP = append(msgsP, api.Message{
+			ID:         fmt.Sprintf("tr-%d", i),
+			Role:       api.MessageRoleTool,
+			ToolResult: &api.ToolResult{Tool: "read", ToolCallID: fmt.Sprintf("call_%d", i), Content: fmt.Sprintf("res %d", i)},
+		})
+	}
+	msgsP[len(msgsP)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+
+	reqP1 := req1
+	reqP1.Debug.SessionID = "sess-parallel-30"
+	reqP1.ControlCapture = &modelcall.RequestControlCapture{}
+	if _, err := captureLLMComplete("anthropic-live", anthropicProf, reqP1, func() (*modelcall.Completion, error) {
+		return p.Complete(context.Background(), reqP1)
+	}); err != nil {
+		t.Fatalf("parallel turn 1 Complete: %v", err)
+	}
+	resP1, err := simP.Simulate(promptcachesim.SimRequest{
+		Profile: prof, Namespace: promptcachesim.Namespace{RouteID: "anthropic-live", Model: "claude-sonnet-4-6"}, Parsed: parsed1, Counter: counter,
+	})
+	if err != nil {
+		t.Fatalf("simulate parallel turn 1: %v", err)
+	}
+	clkP.Advance(5 * time.Second)
+
+	reqP := reqP1
+	reqP.Messages = msgsP
+	reqP.ControlCapture = reqP1.ControlCapture
+	projP := providerwire.ProjectPromptCacheForRoute("anthropic-live", reqP, anthropicProf.PromptCache, modelinfo.ModelCapabilities{})
+	if projP.BridgeConstraint != providerwire.BridgeWithinLookback || projP.BridgeIndex != -1 {
+		t.Fatalf("30 parallel tool calls must stay within lookback without bridge, got %+v", projP)
+	}
+	parsedP := parsePreparedAnthropicWire(t, p, reqP, prof, counter)
+	resP2, err := simP.Simulate(promptcachesim.SimRequest{
+		Profile: prof, Namespace: promptcachesim.Namespace{RouteID: "anthropic-live", Model: "claude-sonnet-4-6"}, Parsed: parsedP, Counter: counter,
+	})
+	if err != nil {
+		t.Fatalf("simulate parallel turn 2: %v", err)
+	}
+	if resP2.Bins.Read < resP1.Bins.TotalWrites() {
+		t.Fatalf("30 parallel tool calls expected full Turn 1 cache read (%d), got read=%d bins=%+v", resP1.Bins.TotalWrites(), resP2.Bins.Read, resP2.Bins)
+	}
+}
+
+func verifyStreamBoundarySeeding(t *testing.T, anthropicProf providerprofile.Profile, req1, req2 modelcall.CompletionRequest) {
+	t.Helper()
+	reqStream := req1
+	reqStream.Debug.SessionID = "sess-stream-bridge"
+	ccStream := &modelcall.RequestControlCapture{}
+	boundary, id, count, ok := req1.ControlCapture.LastEmittedHistoryBoundary()
+	if !ok || boundary != len(req1.Messages)-1 || req1.Messages[boundary].ID != id {
+		t.Fatal("missing initial history checkpoint")
+	}
+	ccStream.RecordEmittedHistoryBoundary(boundary, id, count)
+	reqStream.ControlCapture = ccStream
+
+	chFail, err := captureLLMStream(context.Background(), "anthropic-live", anthropicProf, reqStream, func() (<-chan modelcall.StreamChunk, error) {
+		ch := make(chan modelcall.StreamChunk, 1)
+		ch <- modelcall.StreamChunk{Err: fmt.Errorf("stream interrupted")}
+		close(ch)
+		return ch, nil
+	})
+	if err != nil {
+		t.Fatalf("captureLLMStream open: %v", err)
+	}
+	for range chFail {
+	}
+	reqNext := req2
+	reqNext.Debug.SessionID = "sess-stream-bridge"
+	reqNext.ControlCapture = &modelcall.RequestControlCapture{}
+	if proj := providerwire.ProjectPromptCacheForRoute("anthropic-live", reqNext, anthropicProf.PromptCache, modelinfo.ModelCapabilities{}); proj.BridgeIndex != -1 {
+		t.Fatalf("failed stream must not seed prior boundary, got %+v", proj)
+	}
+
+	chOK, err := captureLLMStream(context.Background(), "anthropic-live", anthropicProf, reqStream, func() (<-chan modelcall.StreamChunk, error) {
+		ch := make(chan modelcall.StreamChunk, 2)
+		ch <- modelcall.StreamChunk{Content: "done", Usage: modelcall.TokenUsage{PromptTokens: 7000, CacheCreationInputTokens: 7000, Present: true}}
+		close(ch)
+		return ch, nil
+	})
+	if err != nil {
+		t.Fatalf("captureLLMStream ok open: %v", err)
+	}
+	for range chOK {
+	}
+	projOK := providerwire.ProjectPromptCacheForRoute("anthropic-live", reqNext, anthropicProf.PromptCache, modelinfo.ModelCapabilities{})
+	if projOK.BridgeConstraint != providerwire.BridgeApplied || projOK.BridgeIndex != boundary {
+		t.Fatalf("successful stream terminal path must seed bridge at %d, got %+v", boundary, projOK)
+	}
+}
+
+type simLoopbackCapture struct {
+	mu       sync.Mutex
+	bodies   [][]byte
+	simRes   []*promptcachesim.SimResult
+	parsedRq []*promptcachesim.ParsedRequest
+}
+
+func newSimLoopbackServer(providerID, modelID string, simProf promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter) (*httptest.Server, *simLoopbackCapture) {
+	clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 11, 0, 0, 0, time.UTC))
+	sim := promptcachesim.NewSimulator(clk)
+	capRec := &simLoopbackCapture{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		parsed, err := promptcachesim.ParseAnthropicRequest(body, simProf, counter, promptcachesim.ParseOptions{})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		capRec.mu.Lock()
+		if len(capRec.bodies) > 0 {
+			clk.Advance(5 * time.Second)
+		}
+		res, simErr := sim.Simulate(promptcachesim.SimRequest{
+			Profile:   simProf,
+			Namespace: promptcachesim.Namespace{RouteID: providerID, Model: modelID},
+			Parsed:    parsed,
+			Counter:   counter,
+		})
+		capRec.bodies = append(capRec.bodies, body)
+		capRec.parsedRq = append(capRec.parsedRq, parsed)
+		capRec.simRes = append(capRec.simRes, res)
+		seq := len(capRec.bodies)
+		capRec.mu.Unlock()
+		if simErr != nil {
+			http.Error(w, simErr.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":          fmt.Sprintf("msg_%d", seq),
+			"type":        "message",
+			"role":        "assistant",
+			"model":       modelID,
+			"stop_reason": "end_turn",
+			"content":     []map[string]any{{"type": "text", "text": "ok"}},
+			"usage": map[string]any{
+				"input_tokens":                res.Bins.Uncached,
+				"cache_read_input_tokens":     res.Bins.Read,
+				"cache_creation_input_tokens": res.Bins.TotalWrites(),
+				"cache_creation": map[string]any{
+					"ephemeral_1h_input_tokens": res.Bins.WriteByTTL[time.Hour],
+					"ephemeral_5m_input_tokens": res.Bins.WriteByTTL[5*time.Minute],
+				},
+				"output_tokens": 12,
+			},
+		})
+	}))
+	return srv, capRec
+}
+
+func buildSevenExchangeMessages(standingText, historyText string) []api.Message {
+	msgs := []api.Message{
+		{ID: "sys", Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
+		{ID: "h-1", Role: api.MessageRoleUser, Content: historyText},
+	}
+	for ex := range 7 {
+		msgs = append(msgs,
+			api.Message{
+				ID:        fmt.Sprintf("a-%d", ex),
+				Role:      api.MessageRoleAssistant,
+				Content:   fmt.Sprintf("step %d explanation", ex),
+				ToolCalls: []api.ToolCall{{ID: fmt.Sprintf("call-%d", ex), Name: "read", Args: map[string]any{"path": fmt.Sprintf("file_%d.go", ex)}}},
+			},
+			api.Message{
+				ID:         fmt.Sprintf("tr-%d", ex),
+				Role:       api.MessageRoleTool,
+				ToolResult: &api.ToolResult{Tool: "read", ToolCallID: fmt.Sprintf("call-%d", ex), Content: fmt.Sprintf("contents %d", ex)},
+			},
+		)
+	}
+	msgs[len(msgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+	return msgs
+}
+
+func assertSevenExchangeTurn2(t *testing.T, body2 []byte, parsed1, parsed2 *promptcachesim.ParsedRequest, res2 *promptcachesim.SimResult) {
+	t.Helper()
+	var wire2 struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content []struct {
+				Type         string `json:"type"`
+				CacheControl *struct {
+					Type string `json:"type"`
+					TTL  string `json:"ttl"`
+				} `json:"cache_control"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(body2, &wire2); err != nil {
+		t.Fatalf("unmarshal wire2: %v", err)
+	}
+	if len(wire2.Messages) == 0 || len(wire2.Messages[0].Content) == 0 || wire2.Messages[0].Content[0].CacheControl == nil || wire2.Messages[0].Content[0].CacheControl.TTL != "5m" {
+		gotTTL := ""
+		if len(wire2.Messages) > 0 && len(wire2.Messages[0].Content) > 0 && wire2.Messages[0].Content[0].CacheControl != nil {
+			gotTTL = wire2.Messages[0].Content[0].CacheControl.TTL
+		}
+		t.Fatalf("expected surviving old bridge marker (5m) on h-1 (messages[0].content[0]), got wireMessages=%d firstBlockTTL=%q parsedMarkers=%d",
+			len(wire2.Messages), gotTTL, len(parsed2.Markers))
+	}
+	if len(parsed2.Markers) != 3 || parsed2.Markers[0].TTL != time.Hour || parsed2.Markers[1].TTL != 5*time.Minute || parsed2.Markers[2].TTL != 5*time.Minute {
+		t.Fatalf("expected 3 markers on Turn 2 (1h standing + 5m surviving bridge + 5m current history), got count=%d", len(parsed2.Markers))
+	}
+	wantRead := parsed1.TotalTokens
+	wantWrite := parsed2.TotalTokens - parsed1.TotalTokens
+	if res2.Bins.Read != wantRead {
+		t.Fatalf("turn 2 expected full Turn 1 prefix read=%d, got read=%d write=%d uncached=%d",
+			wantRead, res2.Bins.Read, res2.Bins.TotalWrites(), res2.Bins.Uncached)
+	}
+	if res2.Bins.TotalWrites() != wantWrite || res2.Bins.WriteByTTL[5*time.Minute] != wantWrite || res2.Bins.Uncached != 0 {
+		t.Fatalf("turn 2 expected exact incremental 5m write=%d and uncached=0, got read=%d write1h=%d write5m=%d uncached=%d",
+			wantWrite, res2.Bins.Read, res2.Bins.WriteByTTL[time.Hour], res2.Bins.WriteByTTL[5*time.Minute], res2.Bins.Uncached)
+	}
+}
+
+func TestAnthropicSevenExchangeMultiBlockTwoDispatchLoopback(t *testing.T) {
+	providerwire.ClearCommittedHistoryBoundaries()
+	t.Cleanup(providerwire.ClearCommittedHistoryBoundaries)
+
+	const (
+		providerID = "anthropic-7ex-loopback"
+		modelID    = "claude-sonnet-4-6"
+	)
+	anthropicProf := dualTTLAnthropicProfile()
+	simProf := promptcachesim.ResolveProfile(anthropicProf.PromptCache, promptcachesim.GrammarAnthropicMessages, modelID)
+	counter := promptcachesim.NewFixtureCounter("seven-exchange", func(s string) int { return max(1, len(s)/4) })
+
+	srv, capRec := newSimLoopbackServer(providerID, modelID, simProf, counter)
+	defer srv.Close()
+
+	p := anthropic.New(providerID, srv.URL, "fixture-key", []modelinfo.Entry{{ID: modelID}}).WithPromptCache(anthropicProf.PromptCache)
+	defer p.CloseIdleConnections()
+
+	standingText := strings.Repeat("standing system prompt ", 600)
+	historyText := strings.Repeat("prior user checkpoint ", 500)
+	thinkOff := false
+
+	req1 := modelcall.CompletionRequest{
+		Model:            modelID,
+		ThinkingOverride: &modelcall.ThinkingOverride{Enabled: &thinkOff},
+		ControlCapture:   &modelcall.RequestControlCapture{},
+		Debug:            modelcall.RequestDebug{SessionID: "sess-7ex", AgentType: "worker", Purpose: "turn"},
+		Messages: []api.Message{
+			{ID: "sys", Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
+			{ID: "h-1", Role: api.MessageRoleUser, Content: historyText, PromptCacheBreakpoint: api.PromptCacheTierHistory},
+		},
+	}
+	if _, err := captureLLMComplete(providerID, anthropicProf, req1, func() (*modelcall.Completion, error) {
+		return p.Complete(context.Background(), req1)
+	}); err != nil {
+		t.Fatalf("turn 1 Complete: %v", err)
+	}
+
+	capRec.mu.Lock()
+	parsed1, res1 := capRec.parsedRq[0], capRec.simRes[0]
+	capRec.mu.Unlock()
+	if len(parsed1.Markers) != 2 || parsed1.Markers[0].TTL != time.Hour || parsed1.Markers[1].TTL != 5*time.Minute {
+		t.Fatalf("turn 1 markers = %d (want 2 with 1h standing + 5m history)", len(parsed1.Markers))
+	}
+	if res1.Bins.WriteByTTL[time.Hour] <= 0 || res1.Bins.WriteByTTL[5*time.Minute] <= 0 || res1.Bins.TotalWrites() != parsed1.TotalTokens || res1.Bins.Uncached != 0 {
+		t.Fatalf("turn 1 expected 1h+5m writes totaling %d with uncached=0, got read=%d write1h=%d write5m=%d uncached=%d",
+			parsed1.TotalTokens, res1.Bins.Read, res1.Bins.WriteByTTL[time.Hour], res1.Bins.WriteByTTL[5*time.Minute], res1.Bins.Uncached)
+	}
+
+	req2 := req1
+	req2.Messages = buildSevenExchangeMessages(standingText, historyText)
+	req2.ControlCapture = &modelcall.RequestControlCapture{}
+	if _, err := captureLLMComplete(providerID, anthropicProf, req2, func() (*modelcall.Completion, error) {
+		return p.Complete(context.Background(), req2)
+	}); err != nil {
+		t.Fatalf("turn 2 Complete: %v", err)
+	}
+
+	capRec.mu.Lock()
+	if len(capRec.bodies) != 2 {
+		nBodies := len(capRec.bodies)
+		capRec.mu.Unlock()
+		t.Fatalf("expected 2 loopback dispatches, got %d", nBodies)
+	}
+	body2, parsed2, res2 := capRec.bodies[1], capRec.parsedRq[1], capRec.simRes[1]
+	capRec.mu.Unlock()
+	assertSevenExchangeTurn2(t, body2, parsed1, parsed2, res2)
+
+	t.Run("disabled policy control emits zero breakpoints", func(t *testing.T) {
+		pDisabled := anthropic.New("anthropic-7ex-disabled", srv.URL, "fixture-key", []modelinfo.Entry{{ID: modelID}})
+		defer pDisabled.CloseIdleConnections()
+		parsedDisabled := parsePreparedAnthropicWire(t, pDisabled, req1, simProf, counter)
+		if len(parsedDisabled.Markers) != 0 || parsedDisabled.TopLevelMarker != nil {
+			t.Fatalf("disabled policy must emit zero markers, got markers=%d topLevel=%v", len(parsedDisabled.Markers), parsedDisabled.TopLevelMarker != nil)
+		}
+	})
 }

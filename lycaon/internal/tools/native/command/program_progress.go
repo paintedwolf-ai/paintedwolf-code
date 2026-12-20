@@ -89,7 +89,7 @@ func applyProgramProgress(
 	observer := invocation.ProgramAdmissionRecorder{Recorder: r.Recorder, Inputs: run.capture}
 	res, err := r.Executor.ApplyProgramProgress(ctx, prepared, store, r.Progress, reconciler, observer, run.tc)
 	settleCtx := context.WithoutCancel(ctx)
-	detailRef := "output:program-source:" + run.root.Identity.ProgramID
+	detailRef := invocation.ProgramSourceReference(run.root.Identity.ProgramID)
 	if err != nil {
 		return nil, settleFailedProgramProgress(settleCtx, r, run, res, detailRef, err)
 	}
@@ -107,7 +107,7 @@ func applyProgramProgress(
 		Identity:        res.Identity,
 		OwnerInvoked:    true,
 		State:           receiptState,
-		DetailReference: "output:progress:" + res.Identity.ExecutionID,
+		DetailReference: invocation.ProgressReference(res.Identity.ExecutionID),
 	}); settleErr != nil {
 		return nil, recoverCommittedProgressSettlementFault(settleCtx, r, run, res, detailRef, settleErr)
 	}
@@ -144,7 +144,7 @@ func settleFailedProgramProgress(
 			Identity:        res.Identity,
 			OwnerInvoked:    res.OwnerInvoked,
 			State:           state,
-			DetailReference: "output:progress:" + res.Identity.ExecutionID,
+			DetailReference: invocation.ProgressReference(res.Identity.ExecutionID),
 		}); sErr != nil {
 			settleErrs = append(settleErrs, fmt.Errorf("settle progress receipt: %w", sErr))
 		}

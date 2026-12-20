@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/jsonfence"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -27,16 +29,15 @@ func SummaryFormatRequested(ctx context.Context) bool {
 }
 
 type compactionSummary struct {
-	Level             string             `json:"-"`
-	SourceContext     *api.SourceContext `json:"-"`
-	SummaryThroughOrd int64              `json:"-"`
-	ThroughOrd        int64              `json:"-"`
-	ReferenceOnly     bool               `json:"-"`
-	Facts             []string           `json:"facts"`
-	Completed         []string           `json:"completed"`
-	Pending           []string           `json:"pending"`
-	Reacquire         []string           `json:"reacquire"`
-	Constraints       []string           `json:"constraints"`
+	Level             string                                `json:"-"`
+	SourceContext     *api.SourceContext                    `json:"-"`
+	SummaryThroughOrd int64                                 `json:"-"`
+	ThroughOrd        int64                                 `json:"-"`
+	NextSummaryPageID uint64                                `json:"-"`
+	ReferenceOnly     bool                                  `json:"-"`
+	Facts             []messageview.ContinuationSummaryItem `json:"facts"`
+	Completed         []messageview.ContinuationSummaryItem `json:"completed"`
+	Reacquire         []messageview.ContinuationSummaryItem `json:"reacquire"`
 }
 
 // parseCompactionSummary decodes one complete continuation record.
@@ -65,15 +66,19 @@ func strictDecodeCompactionSummary(trimmed string) (compactionSummary, error) {
 	if err := json.Unmarshal([]byte(trimmed), &fields); err != nil {
 		return compactionSummary{}, err
 	}
-	for _, key := range []string{"facts", "completed", "pending", "reacquire", "constraints"} {
+	for _, key := range []string{"facts", "completed", "reacquire"} {
 		if _, ok := fields[key]; !ok {
 			return compactionSummary{}, fmt.Errorf("missing %s", key)
 		}
 	}
-	var out compactionSummary
+	var raw struct {
+		Facts     []string `json:"facts"`
+		Completed []string `json:"completed"`
+		Reacquire []string `json:"reacquire"`
+	}
 	decoder := json.NewDecoder(strings.NewReader(trimmed))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&out); err != nil {
+	if err := decoder.Decode(&raw); err != nil {
 		return compactionSummary{}, err
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
@@ -82,14 +87,14 @@ func strictDecodeCompactionSummary(trimmed string) (compactionSummary, error) {
 		}
 		return compactionSummary{}, err
 	}
-	if out.Facts == nil || out.Completed == nil || out.Pending == nil || out.Reacquire == nil || out.Constraints == nil {
+	if raw.Facts == nil || raw.Completed == nil || raw.Reacquire == nil {
 		return compactionSummary{}, fmt.Errorf("list fields must be arrays")
 	}
 	for _, field := range []struct {
 		name  string
 		lines *[]string
 		limit int
-	}{{"facts", &out.Facts, 8}, {"completed", &out.Completed, 5}, {"pending", &out.Pending, 5}, {"reacquire", &out.Reacquire, 8}, {"constraints", &out.Constraints, 5}} {
+	}{{"facts", &raw.Facts, 8}, {"completed", &raw.Completed, 5}, {"reacquire", &raw.Reacquire, 8}} {
 		lines := cleanSummaryLines(*field.lines)
 		if len(lines) > field.limit {
 			return compactionSummary{}, fmt.Errorf("%s exceeds %d items", field.name, field.limit)
@@ -101,10 +106,14 @@ func strictDecodeCompactionSummary(trimmed string) (compactionSummary, error) {
 		}
 		*field.lines = lines
 	}
-	if len(out.Facts) == 0 {
+	if len(raw.Facts) == 0 {
 		return compactionSummary{}, fmt.Errorf("facts must contain at least one item")
 	}
-	return out, nil
+	return compactionSummary{
+		Facts:     summaryItemsFromStrings(raw.Facts, 0, 0),
+		Completed: summaryItemsFromStrings(raw.Completed, 0, 0),
+		Reacquire: summaryItemsFromStrings(raw.Reacquire, 0, 0),
+	}, nil
 }
 
 func cleanSummaryLines(lines []string) []string {
@@ -117,46 +126,95 @@ func cleanSummaryLines(lines []string) []string {
 	return out
 }
 
+func summaryItemsFromStrings(lines []string, startOrd, endOrd int64) []messageview.ContinuationSummaryItem {
+	if len(lines) == 0 {
+		return nil
+	}
+	items := make([]messageview.ContinuationSummaryItem, len(lines))
+	for i, line := range lines {
+		items[i] = messageview.ContinuationSummaryItem{Text: line, StartOrd: startOrd, EndOrd: endOrd}
+	}
+	return items
+}
+
+func summaryItemTexts(items []messageview.ContinuationSummaryItem) []string {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]string, len(items))
+	for i, item := range items {
+		out[i] = item.Text
+	}
+	return out
+}
+
+func summaryItemTextsOrEmpty(items []messageview.ContinuationSummaryItem) []string {
+	out := make([]string, len(items))
+	for i, item := range items {
+		out[i] = item.Text
+	}
+	return out
+}
+
 // CompactedSource identifies a summarized or reduced row for recall.
 type CompactedSource struct {
-	Handles   []string
-	Tool      string
-	MessageID string
+	Handles      []string
+	Tool         string
+	MessageID    string
+	Ord          int64
+	Command      string
+	Conclusion   string
+	ExitCode     *int
+	Verdict      string
+	ProgramState string
+	StopCode     string
+}
+
+func (s CompactedSource) hasDescription() bool {
+	return s.Conclusion != "" || s.Command != "" || s.ExitCode != nil || s.Verdict != "" || s.ProgramState != "" || s.StopCode != ""
+}
+
+func (s CompactedSource) withoutDescription() CompactedSource {
+	s.Command = ""
+	s.Conclusion = ""
+	s.ExitCode = nil
+	s.Verdict = ""
+	s.ProgramState = ""
+	s.StopCode = ""
+	return s
 }
 
 func (s CompactedSource) templateVars() map[string]any {
-	return map[string]any{
+	vars := map[string]any{
 		"handles":    append([]string(nil), s.Handles...),
 		"tool":       s.Tool,
 		"message_id": s.MessageID,
 	}
+	if s.Conclusion != "" {
+		vars["conclusion"] = strconv.Quote(s.Conclusion)
+	}
+	if s.Command != "" {
+		vars["command"] = strconv.Quote(s.Command)
+	}
+	if s.ExitCode != nil {
+		vars["exit_code"] = strconv.Itoa(*s.ExitCode)
+	}
+	if s.Verdict != "" {
+		vars["verdict"] = s.Verdict
+	}
+	if s.ProgramState != "" {
+		vars["program_state"] = s.ProgramState
+	}
+	if s.StopCode != "" {
+		vars["stop_code"] = s.StopCode
+	}
+	return vars
 }
 
 // renderContinuation renders the selected facts and their recovery addresses.
-func renderContinuation(ctx context.Context, summary compactionSummary, sources []CompactedSource, recallAvailable bool, details []map[string]any, omitted int, clipped bool) (string, error) {
-	rows := make([]map[string]any, 0, len(sources))
-	for _, s := range sources {
-		rows = append(rows, s.templateVars())
-	}
-	reach := toolreach.FromContext(ctx)
-	if !recallAvailable || !reach.Known() {
-		reach = toolreach.Offered(nil)
-	}
-	out, err := guidance.RenderGuidanceWithReach(ctx, reach, guidance.CompactionContinuationRecordRef, map[string]any{
-		"level":               summary.Level,
-		"summary_through_ord": summary.SummaryThroughOrd,
-		"through_ord":         summary.ThroughOrd,
-		"reference_only":      summary.ReferenceOnly,
-		"facts":               summary.Facts,
-		"completed":           summary.Completed,
-		"pending":             summary.Pending,
-		"reacquire":           summary.Reacquire,
-		"constraints":         summary.Constraints,
-		"compacted_sources":   rows,
-		"recorded_details":    details,
-		"recorded_omitted":    omitted,
-		"recorded_clipped":    clipped,
-	})
+func renderContinuation(ctx context.Context, summary compactionSummary, sources []CompactedSource, recallAvailable bool, omitted int) (string, error) {
+	reach, occurrence := continuationOccurrence(ctx, summary, sources, recallAvailable, omitted)
+	out, err := guidance.RenderGuidanceWithReach(ctx, reach, guidance.CompactionContinuationRecordRef, occurrence)
 	if err != nil {
 		return "", err
 	}
@@ -166,19 +224,44 @@ func renderContinuation(ctx context.Context, summary compactionSummary, sources 
 	return out, nil
 }
 
+// continuationOccurrence is the reach and facts a continuation record renders
+// from: recall stays out of reach unless the profile offers it and the
+// recipient's reach is established.
+func continuationOccurrence(ctx context.Context, summary compactionSummary, sources []CompactedSource, recallAvailable bool, omitted int) (toolreach.Request, map[string]any) {
+	rows := make([]map[string]any, 0, len(sources))
+	for _, s := range sources {
+		rows = append(rows, s.templateVars())
+	}
+	reach := toolreach.FromContext(ctx)
+	reacquire := summary.Reacquire
+	if !recallAvailable || !reach.Known() {
+		reach = toolreach.Offered(nil)
+		reacquire = nil
+	}
+	return reach, map[string]any{
+		"level":               summary.Level,
+		"summary_through_ord": summary.SummaryThroughOrd,
+		"through_ord":         summary.ThroughOrd,
+		"reference_only":      summary.ReferenceOnly,
+		"facts":               summaryItemTexts(summary.Facts),
+		"completed":           summaryItemTexts(summary.Completed),
+		"reacquire":           summaryItemTexts(reacquire),
+		"compacted_sources":   rows,
+		"sources_omitted":     omitted,
+	}
+}
+
 var (
 	// Bounds keep small local models from writing paragraph-sized items that
 	// exhaust the context before the closing brace. Only facts has a floor.
 	compactionSummarySchema = json.RawMessage(`{
   "type": "object",
   "additionalProperties": false,
-  "required": ["facts", "completed", "pending", "reacquire", "constraints"],
+  "required": ["facts", "completed", "reacquire"],
   "properties": {
     "facts": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string", "minLength": 1, "maxLength": 160 } },
     "completed": { "type": "array", "maxItems": 5, "items": { "type": "string", "minLength": 1, "maxLength": 160 } },
-    "pending": { "type": "array", "maxItems": 5, "items": { "type": "string", "minLength": 1, "maxLength": 160 } },
-    "reacquire": { "type": "array", "maxItems": 8, "items": { "type": "string", "minLength": 1, "maxLength": 160 } },
-    "constraints": { "type": "array", "maxItems": 5, "items": { "type": "string", "minLength": 1, "maxLength": 160 } }
+    "reacquire": { "type": "array", "maxItems": 8, "items": { "type": "string", "minLength": 1, "maxLength": 160 } }
   }
 }`)
 )

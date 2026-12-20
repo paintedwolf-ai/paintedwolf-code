@@ -1,0 +1,12 @@
+name: VerificationDecision
+description: The host decision on a declared verification objective.
+go_const_prefix: VerificationDecision
+values:
+  - id: verified
+    comment: "the objective's assertion held on its subject."
+  - id: failed
+    comment: "the objective's assertion did not hold."
+  - id: unverified
+    comment: "no observation has decided the objective yet."
+  - id: skipped
+    comment: "the objective was set aside without a decision."

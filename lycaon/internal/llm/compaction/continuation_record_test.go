@@ -2,10 +2,11 @@ package compaction
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,51 +24,71 @@ func recallTestCtx(t *testing.T) context.Context {
 	return toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "recall"))
 }
 
+var renderedRecallCallRE = regexp.MustCompile("`(recall\\([^`]*\\))`")
+
+// recallCalls returns the executable recall calls a record emits.
+func recallCalls(text string) []string {
+	var calls []string
+	for _, m := range renderedRecallCallRE.FindAllStringSubmatch(text, -1) {
+		calls = append(calls, m[1])
+	}
+	return calls
+}
+
 func TestContinuationRecordNamesRecallByHandle(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	summary := compactionSummary{
-		Facts:       []string{"registry listens on 127.0.0.1:8200"},
-		Completed:   []string{"crate published"},
-		Pending:     []string{"consume crate from sample app"},
-		Reacquire:   []string{"config.toml (read#4) before editing the registry block"},
-		Constraints: []string{"no pushes"},
+		Facts:     []messageview.ContinuationSummaryItem{{Text: "registry listens on 127.0.0.1:8200"}},
+		Completed: []messageview.ContinuationSummaryItem{{Text: "crate published"}},
+		Reacquire: []messageview.ContinuationSummaryItem{{Text: "config.toml (read#4) before editing the registry block"}},
 	}
 	sources := []CompactedSource{
 		{Handles: []string{"read#4"}, Tool: "read", MessageID: "t1"},
 		{Tool: "command", MessageID: "t2"},
 	}
-
-	withRecall, err := renderContinuation(recallTestCtx(t), summary, sources, true, nil, 0, false)
-	testutil.FailErr(t, "render continuation record with recall", err)
-	for _, want := range []string{"- registry listens on 127.0.0.1:8200", "### Completed", "### Pending", "- config.toml (read#4) before editing the registry block", "- `read#4` (read)", "- command, message `t2`", `recall(query="handle:read#4")`, "### Constraints", "- no pushes"} {
-		if !strings.Contains(withRecall, want) {
-			t.Fatalf("continuation record missing %q:\n%s", want, withRecall)
-		}
+	wantRows := []map[string]any{
+		{"handles": []string{"read#4"}, "tool": "read", "message_id": "t1"},
+		{"handles": []string(nil), "tool": "command", "message_id": "t2"},
 	}
 
-	unestablished, err := renderContinuation(context.Background(), summary, sources, true, nil, 0, false)
-	testutil.FailErr(t, "render continuation record without established reach", err)
-	if strings.Contains(unestablished, "recall(") {
-		t.Fatalf("continuation record without established recipient reach leaked recall call:\n%s", unestablished)
-	}
-	if !strings.Contains(unestablished, "- `read#4` (read)") || !strings.Contains(unestablished, "- command, message `t2`") {
-		t.Fatalf("continuation record without established reach lost occurrence sources:\n%s", unestablished)
-	}
-
-	withoutRecall, err := renderContinuation(recallTestCtx(t), summary, sources, false, nil, 0, false)
-	testutil.FailErr(t, "render continuation record without recall", err)
-	if strings.Contains(withoutRecall, "recall") {
-		t.Fatalf("a profile without recall must not be told to call it:\n%s", withoutRecall)
-	}
-	if !strings.Contains(withoutRecall, "- `read#4` (read)") {
-		t.Fatalf("continuation record without recall must still list the sources:\n%s", withoutRecall)
+	for _, tc := range []struct {
+		name          string
+		ctx           context.Context
+		recall        bool
+		wantReacquire []string
+		wantCalls     []string
+	}{
+		{"established reach with recall", recallTestCtx(t), true, []string{"config.toml (read#4) before editing the registry block"}, []string{`recall(query="handle:read#4")`}},
+		{"unestablished reach", context.Background(), true, nil, nil},
+		{"profile without recall", recallTestCtx(t), false, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reach, occurrence := continuationOccurrence(tc.ctx, summary, sources, tc.recall, 0)
+			if got := occurrence["compacted_sources"]; !reflect.DeepEqual(got, wantRows) {
+				t.Fatalf("source rows = %#v, want %#v", got, wantRows)
+			}
+			if got := occurrence["facts"].([]string); !reflect.DeepEqual(got, []string{"registry listens on 127.0.0.1:8200"}) {
+				t.Fatalf("facts = %v", got)
+			}
+			if got := occurrence["reacquire"].([]string); !reflect.DeepEqual(got, tc.wantReacquire) {
+				t.Fatalf("reacquire = %v, want %v", got, tc.wantReacquire)
+			}
+			if offersRecall := slices.Contains(reach.OfferedNames(), "recall"); offersRecall != (tc.wantCalls != nil) {
+				t.Fatalf("reach offers recall = %v", offersRecall)
+			}
+			text, err := renderContinuation(tc.ctx, summary, sources, tc.recall, 0)
+			testutil.FailErr(t, "render continuation record", err)
+			if got := recallCalls(text); !reflect.DeepEqual(got, tc.wantCalls) {
+				t.Fatalf("recall calls = %v, want %v", got, tc.wantCalls)
+			}
+		})
 	}
 }
 
 func TestContinuationExplicitQuotaKeepsCanonicalRecovery(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	record := &messageview.Continuation{Format: messageview.ContinuationFormat, Window: 1_000_000, ThroughOrd: 700,
-		Summary: messageview.ContinuationSummary{Facts: []string{strings.Repeat("Recorded fact. ", 40)}}}
+		Summary: messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: strings.Repeat("Recorded fact. ", 40)}}}}
 	text, err := RenderContinuation(recallTestCtx(t), record, true, 96)
 	testutil.FailErr(t, "render bounded continuation", err)
 	if record.Level != "references" || !strings.Contains(text, `"through_ord":700`) {
@@ -207,18 +228,22 @@ func TestContinuationWithoutSummarizerKeepsInstructionsAndRecovery(t *testing.T)
 }
 
 func TestContinuationSegmentsCoverWholeUnicodeObservation(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	body := strings.Repeat("αβγ\n", 700)
-	sources, segments, err := continuationSegments([]ContextMessage{{ID: "read", Ord: 7, Role: "tool", Content: body, ToolName: "read"}}, 64)
-	testutil.FailErr(t, "segment sources", err)
+	msg := ContextMessage{ID: "read", Ord: 7, Role: "tool", Content: body, ToolName: "read"}
+	sources, rows, err := prepareContinuationSources([]ContextMessage{msg})
+	testutil.FailErr(t, "prepare sources", err)
 	var recovered strings.Builder
-	for _, segment := range segments {
-		var fragment struct {
-			Source string `json:"source_fragment"`
+	cursor := summaryPageCursor{partNumber: 1}
+	for cursor.rowIndex < len(rows) {
+		page, err := buildCompactionPage(t.Context(), SessionInfo{}, rows, cursor, 1024, 64)
+		testutil.FailErr(t, "build unicode page", err)
+		for _, part := range page.Parts {
+			recovered.WriteString(part.Payload)
 		}
-		testutil.FailErr(t, "decode fragment", json.Unmarshal([]byte(segment.Content), &fragment))
-		recovered.WriteString(fragment.Source)
+		cursor = page.NextCursor
 	}
-	projected, err := sourceData(ContextMessage{ID: "read", Ord: 7, Role: "tool", Content: body, ToolName: "read"})
+	projected, err := sourcePayload(msg)
 	testutil.FailErr(t, "project source", err)
 	if recovered.String() != projected || len(sources) != 1 || sources[0].Disposition != "reference" {
 		t.Fatal("segmentation omitted source material")
@@ -228,17 +253,20 @@ func TestContinuationSegmentsCoverWholeUnicodeObservation(t *testing.T) {
 func TestContinuationCarriesEarlierSummaryThroughFailedSynthesis(t *testing.T) {
 	cfg := testCompactionConfig()
 	prior := &messageview.Continuation{Format: 1, ThroughOrd: 10, RemovedRows: 8,
-		Summary: messageview.ContinuationSummary{Facts: []string{"sorting is descending"}, Pending: []string{"CLI still needs verification"}}}
+		Summary: messageview.ContinuationSummary{
+			Facts:     []messageview.ContinuationSummaryItem{{Text: "sorting is descending", StartOrd: 1, EndOrd: 10}},
+			Completed: []messageview.ContinuationSummaryItem{{Text: "index built", StartOrd: 1, EndOrd: 10}},
+		}}
 	summary, sources, err := NewSimpleCompactor(cfg, nil).summarizePrefix(t.Context(), SessionInfo{PriorContinuation: prior},
 		[]ContextMessage{{ID: "source", Ord: 11, Role: "assistant", Content: "new observation"}}, nil)
-	if err == nil || len(sources) != 1 || summary.Facts[0] != "sorting is descending" || summary.Pending[0] != "CLI still needs verification" {
+	if err == nil || len(sources) != 1 || summary.Facts[0].Text != "sorting is descending" || summary.Completed[0].Text != "index built" {
 		t.Fatal("failed synthesis lost the earlier continuation")
 	}
 }
 
 func TestRepeatedContinuationKeepsBoundedEvidenceAddresses(t *testing.T) {
 	record := &messageview.Continuation{Format: 1, ThroughOrd: 2,
-		Summary: messageview.ContinuationSummary{Facts: []string{"Recorded checksum"}},
+		Summary: messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "Recorded checksum", StartOrd: 1, EndOrd: 2}}},
 		Sources: []messageview.ContinuationSource{
 			{MessageID: "original-call", Ord: 1, Tool: "read"},
 			{MessageID: "original-result", Ord: 2, Tool: "read", Handles: []string{"read#1"}},
@@ -261,7 +289,7 @@ func TestRepeatedContinuationKeepsBoundedEvidenceAddresses(t *testing.T) {
 	for _, source := range record.Sources {
 		found[source.MessageID] = true
 	}
-	if !found["original-call"] || !found["original-result"] || record.Summary.Facts[0] != "Recorded checksum" {
+	if !found["original-call"] || !found["original-result"] || record.Summary.Facts[0].Text != "Recorded checksum" {
 		t.Fatal("later acknowledgments displaced retained facts or their evidence addresses")
 	}
 	updated := mergeContinuationSources(record, []messageview.ContinuationSource{{MessageID: "original-result", Ord: 2, Tool: "read", Disposition: "summary_and_reference"}})
@@ -306,10 +334,10 @@ func TestContinuationRepresentationScalesWithReceiver(t *testing.T) {
 	}{{2048, "references"}, {8192, "compact"}, {131072, "detailed"}} {
 		record := &messageview.Continuation{ThroughOrd: 500, Window: tc.window, Reason: "summarized"}
 		for range 8 {
-			record.Summary.Facts = append(record.Summary.Facts, strings.Repeat("detail ", 20))
+			record.Summary.Facts = append(record.Summary.Facts, messageview.ContinuationSummaryItem{Text: strings.Repeat("detail ", 45)})
 		}
 		for range 5 {
-			record.Summary.Pending = append(record.Summary.Pending, strings.Repeat("pending ", 18))
+			record.Summary.Completed = append(record.Summary.Completed, messageview.ContinuationSummaryItem{Text: strings.Repeat("completed ", 25)})
 		}
 		text, err := RenderContinuation(recallTestCtx(t), record, true, 0)
 		testutil.FailErr(t, "render receiver representation", err)

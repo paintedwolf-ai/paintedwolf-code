@@ -205,22 +205,6 @@ func (p procFS) livePIDs() ([]int, error) {
 	return pids, nil
 }
 
-// forEachFD visits a process's descriptors. A process the host may not
-// inspect, or one that exits mid-walk, contributes nothing.
-func (p procFS) forEachFD(pid int, visit func(fd, target string)) {
-	dir := filepath.Join(p.root, strconv.Itoa(pid), "fd")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		target, err := os.Readlink(filepath.Join(dir, e.Name()))
-		if err == nil {
-			visit(e.Name(), target)
-		}
-	}
-}
-
 // linkInode reads the inode from a descriptor link such as "pipe:[123]".
 func linkInode(target, prefix string) (uint64, bool) {
 	rest, ok := strings.CutPrefix(target, prefix)

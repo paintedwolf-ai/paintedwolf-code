@@ -56,6 +56,12 @@ func (d CloseoutDraft) HasAnswer() bool {
 	return citationmd.Narrative(d.Parsed) != "" && !IsBareJSONResponse(d.Parsed.Source)
 }
 
+// IsBlockedVerificationReport reports whether the draft carries a valid
+// blocked verification assessment.
+func (d CloseoutDraft) IsBlockedVerificationReport() bool {
+	return d.Verification.Valid() && d.Verification.Method == verification.Blocked
+}
+
 // IsBareJSONResponse reports a response that is one JSON object or array and
 // nothing else. JSON meant for the reader goes in a fence, which stays literal.
 func IsBareJSONResponse(text string) bool {

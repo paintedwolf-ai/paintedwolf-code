@@ -1,6 +1,7 @@
 """Read APT's configured policy and cache through apt_pkg without creating or refreshing it."""
 import json
 import sys
+from urllib.parse import urlsplit
 
 try:
     import apt_pkg
@@ -38,6 +39,17 @@ def trusted(package_file):
     return bool(index and index.is_trusted)
 
 
+def origin_id(package_file):
+    value = package_file.origin or package_file.label or package_file.site or ""
+    if "://" in value:
+        parsed = urlsplit(value)
+        host = parsed.hostname or ""
+        return f"{host}:{parsed.port}" if parsed.port else host
+    if "@" in value:
+        return value.rsplit("@", 1)[-1]
+    return value
+
+
 print(json.dumps({
     "schema": 1,
     "adapter_available": True,
@@ -49,7 +61,7 @@ print(json.dumps({
         "architecture": candidate.arch,
         "newer": depcache.is_upgradable(package),
         "priority": depcache.policy.get_priority(candidate),
-        "origins": [{"id": origin.origin or origin.label or origin.site, "suite": origin.archive,
+        "origins": [{"id": origin_id(origin), "suite": origin.archive,
                      "trusted": trusted(origin)}
                     for origin, _ in candidate.file_list if origin.archive != "now"],
     } if candidate else None,

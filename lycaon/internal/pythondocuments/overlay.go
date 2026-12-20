@@ -22,21 +22,31 @@ const (
 )
 
 type overlayNode struct {
-	mu               sync.Mutex
-	kind             nodeKind
-	target           pythonruntime.CanonicalTarget
-	data             []byte
-	mode             fs.FileMode
-	modTime          time.Time
-	inode            uint64
-	linkTarget       string
-	createdInOverlay bool
-	contentModified  bool
-	originTarget     *pythonruntime.CanonicalTarget
-	mutationSeq      uint64
-	parentOpID       string
-	writeOriginFrame *pythonruntime.DeclaredFrame
-	flushCloseFrame  *pythonruntime.DeclaredFrame
+	mu                 sync.Mutex
+	kind               nodeKind
+	target             pythonruntime.CanonicalTarget
+	data               []byte
+	dataShared         bool
+	mode               fs.FileMode
+	accessTime         time.Time
+	modTime            time.Time
+	atimeExplicit      bool
+	mtimeExplicit      bool
+	metadataModified   bool
+	metadataSeq        uint64
+	metadataParentOpID string
+	dev                uint64
+	inode              uint64
+	linkTarget         string
+	createdInOverlay   bool
+	contentModified    bool
+	unlinked           bool
+	openReadHandles    int
+	originTarget       *pythonruntime.CanonicalTarget
+	mutationSeq        uint64
+	parentOpID         string
+	writeOriginFrame   *pythonruntime.DeclaredFrame
+	flushCloseFrame    *pythonruntime.DeclaredFrame
 }
 
 // OverlayConfig configures an OverlayAdapter for one Portable Python execution.
@@ -49,6 +59,11 @@ type OverlayConfig struct {
 	CWD         string
 	Evidence    EvidenceSink
 	Now         func() time.Time
+	// BlockedPaths lists guest paths blocked due to same-path collisions.
+	BlockedPaths []string
+	// SharedTempPath is the untracked shared temp directory (session scratch/.tmp)
+	// excluded from document overlay access even through an enclosing root.
+	SharedTempPath string
 	// ReadOnlyFiles optionally populates immutable NamespaceRuntime and
 	// NamespacePackages entries keyed by CanonicalKey.
 	ReadOnlyFiles map[CanonicalKey][]byte
@@ -63,20 +78,25 @@ type OverlayAdapter struct {
 	evidence    EvidenceSink
 	now         func() time.Time
 
-	defaultRoot RootSpec
-	rootsByID   map[string]RootSpec
-	rootsByLbl  map[string]RootSpec
-	cwd         string
-	roFiles     map[CanonicalKey][]byte
+	defaultRoot    RootSpec
+	rootsByID      map[string]RootSpec
+	rootsByLbl     map[string]RootSpec
+	mountList      []RootSpec
+	blockedPaths   []string
+	sharedTempPath string
+	cwd            string
+	roFiles        map[CanonicalKey][]byte
 
 	pins *RevisionPinTable
 
-	mu        sync.Mutex
-	overlay   map[CanonicalKey]*overlayNode
-	scratch   map[CanonicalKey]*overlayNode
-	nextSeq   uint64
-	nextOpID  uint64
-	nextInode uint64
+	mu          sync.Mutex
+	overlay     map[CanonicalKey]*overlayNode
+	readObjects map[CanonicalKey]*overlayNode
+	scratch     map[CanonicalKey]*overlayNode
+	dirModTime  map[CanonicalKey]time.Time
+	nextSeq     uint64
+	nextOpID    uint64
+	nextInode   uint64
 }
 
 var _ pythonruntime.WorkspaceAdapter = (*OverlayAdapter)(nil)
@@ -114,21 +134,37 @@ func NewOverlayAdapter(cfg OverlayConfig) *OverlayAdapter {
 	for k, v := range cfg.ReadOnlyFiles {
 		roFiles[k] = append([]byte(nil), v...)
 	}
-	return &OverlayAdapter{
-		executionID: cfg.ExecutionID,
-		store:       cfg.Store,
-		evidence:    cfg.Evidence,
-		now:         now,
-		defaultRoot: defaultRoot,
-		rootsByID:   rootsByID,
-		rootsByLbl:  rootsByLbl,
-		cwd:         cleanRelPath(cfg.CWD),
-		roFiles:     roFiles,
-		pins:        NewRevisionPinTable(now),
-		overlay:     make(map[CanonicalKey]*overlayNode),
-		scratch:     make(map[CanonicalKey]*overlayNode),
-		nextInode:   100_000,
+	a := &OverlayAdapter{
+		executionID:    cfg.ExecutionID,
+		store:          cfg.Store,
+		evidence:       cfg.Evidence,
+		now:            now,
+		defaultRoot:    defaultRoot,
+		rootsByID:      rootsByID,
+		rootsByLbl:     rootsByLbl,
+		mountList:      append([]RootSpec(nil), cfg.Roots...),
+		blockedPaths:   append([]string(nil), cfg.BlockedPaths...),
+		sharedTempPath: cfg.SharedTempPath,
+		cwd:            cleanRelPath(cfg.CWD),
+		roFiles:        roFiles,
+		overlay:        make(map[CanonicalKey]*overlayNode),
+		readObjects:    make(map[CanonicalKey]*overlayNode),
+		scratch:        make(map[CanonicalKey]*overlayNode),
+		dirModTime:     make(map[CanonicalKey]time.Time),
+		nextInode:      100_000,
 	}
+	a.pins = NewRevisionPinTableWithKeyFn(now, a.canonicalKey)
+	return a
+}
+
+func (a *OverlayAdapter) canonicalKey(target pythonruntime.CanonicalTarget) CanonicalKey {
+	k := CanonicalKeyOf(target)
+	if k.Namespace == pythonruntime.NamespaceWorkspace && k.RelPath != "" {
+		if r, ok := a.rootsByID[k.RootID]; ok && r.Folding.Folds() {
+			k.RelPath = r.Folding.RelKey(k.RelPath)
+		}
+	}
+	return k
 }
 
 // Pins returns the adapter's canonical earliest-base revision pin table.

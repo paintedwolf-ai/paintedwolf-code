@@ -10,11 +10,9 @@ import {
   openProjectFilesFixture,
   webE2e,
 } from "./helpers.ts";
+import { e2eNavLeader } from "./shortcuts.ts";
 
-// The stock navigation leader of the host the web project runs on
-// (src/shortcuts/keymap.ts): Linux adds Shift to stay clear of desktop reservations.
-const NAV_LEADER_PRESS =
-  process.platform === "linux" ? "ControlOrMeta+Shift+;" : "ControlOrMeta+;";
+const NAV_LEADER = e2eNavLeader();
 
 webE2e("tree browsing keeps focus; the editor focus command transfers scrolling", async ({
   page,
@@ -43,7 +41,7 @@ webE2e("tree browsing keeps focus; the editor focus command transfers scrolling"
   await expect(content).toHaveAttribute("contenteditable", "true");
   await expect(row).toBeFocused();
 
-  await page.keyboard.press(NAV_LEADER_PRESS);
+  await page.keyboard.press(NAV_LEADER.press);
   await page.keyboard.press("t");
   await expect(content).toBeFocused();
   await page.keyboard.press("PageDown");

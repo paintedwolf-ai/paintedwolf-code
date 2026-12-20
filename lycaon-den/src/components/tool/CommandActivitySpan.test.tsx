@@ -276,7 +276,7 @@ it("maintains read-row continuity and per-member Files receipts across live hand
       activity_id: "lease-b",
       kind: "running_tool",
       status: "active",
-      started_at: "2026-11-23T00:00:00Z",
+      role: "coordinator", seq: 1, epoch: "epoch-1", started_at: "2026-11-23T00:00:00Z",
       progress: {
         phase: "executing",
         files_searched: 0,

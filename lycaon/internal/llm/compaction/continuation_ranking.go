@@ -8,7 +8,10 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-const maxContinuationSources = 80
+const (
+	maxContinuationSources     = 80
+	maxRetainedRecordedSources = 16
+)
 
 func mergeContinuationSources(prior *messageview.Continuation, current []messageview.ContinuationSource) []messageview.ContinuationSource {
 	byID := make(map[string]messageview.ContinuationSource)
@@ -40,7 +43,7 @@ func mergeContinuationSources(prior *messageview.Continuation, current []message
 		if row.HasRecordedDetail() {
 			selected[row.MessageID] = true
 			out = append(out, row)
-			if len(out) == maxRecordedDetails {
+			if len(out) == maxRetainedRecordedSources {
 				break
 			}
 		}

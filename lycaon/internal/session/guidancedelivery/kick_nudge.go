@@ -133,6 +133,7 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 	if !ok {
 		return nil
 	}
+	seenWorkerActionGroups := map[string]bool{}
 	for range kick.MaxQueuedGuidance + 1 {
 		var observed workeroutcomes.CompletionObservation
 		var observedSubject string
@@ -166,23 +167,39 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 			return nil
 		}
 		itemRenderCtx := renderCtx
-		if anchor.SameInform(kickID, anchor.WorkerTaskFinished) {
+		isWorkerFinished := anchor.SameInform(kickID, anchor.WorkerTaskFinished)
+		actionGroup := ""
+		var notice *api.WorkerResultRef
+		if isWorkerFinished {
 			subject := strings.TrimSpace(kicks.StagedSubject(sessionID))
+			var subjectObserved workeroutcomes.CompletionObservation
 			if subject != "" && subject == observedSubject {
+				subjectObserved = observed
 				itemRenderCtx.DecisionPending = observed.Facts.DecisionPending
+				itemRenderCtx.ObservedWorker = &kick.WorkerObservation{Attempt: observed.Attempt, Decision: observed.Decision}
 				if observed.HasNotice {
 					itemRenderCtx.CompletedResult = observed.Notice
+					if handle, _ := observed.Notice["result_handle"].(string); handle != "" && observed.Attempt > 0 && !observed.Facts.DecisionPending && !observed.Facts.Presented {
+						notice = &api.WorkerResultRef{JobID: subject, ResultID: handle, Attempt: observed.Attempt}
+					}
 				}
 			}
+			actionGroup = workerFinishedActionGroup(subjectObserved)
+			if actionGroup != "" && seenWorkerActionGroups[actionGroup] {
+				itemRenderCtx.SuppressGroupAction = true
+			}
 		}
-		nudge, lease, ok, err := kicks.RenderPendingNudge(ctx, sessionID, itemRenderCtx)
+		rendered, lease, ok, err := kicks.RenderPendingNudgeParts(ctx, sessionID, itemRenderCtx)
 		if err != nil {
 			return fmt.Errorf("render pending coordinator kick: %w", err)
 		}
 		if !ok {
 			continue
 		}
-		msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, nudge)
+		if isWorkerFinished && actionGroup != "" {
+			seenWorkerActionGroups[actionGroup] = true
+		}
+		msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, rendered.Text, notice, rendered.Parts...)
 		if err != nil {
 			return err
 		}
@@ -194,7 +211,28 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 	return nil
 }
 
-func (m *Service) appendHostKickMessage(ctx context.Context, sessionID, kickID, nudge string) (api.Message, error) {
+// workerFinishedActionGroup classifies one worker-finished kick so mixed wakes
+// preserve distinct required actions (unresolved decisions, pending overlays,
+// and ordinary results) in any order while avoiding duplicate group wrappers.
+func workerFinishedActionGroup(observed workeroutcomes.CompletionObservation) string {
+	if observed.Facts.DecisionPending {
+		// Unresolved decisions are never suppressed by sibling kicks.
+		return ""
+	}
+	if observed.Facts.OverlayPending() {
+		if handle, _ := observed.Notice["result_handle"].(string); strings.TrimSpace(handle) != "" {
+			return "overlay:" + strings.TrimSpace(handle)
+		}
+		return "overlay"
+	}
+	return "ordinary"
+}
+
+func (m *Service) appendHostKickMessage(
+	ctx context.Context,
+	sessionID, kickID, nudge string, notice *api.WorkerResultRef,
+	parts ...api.MessageContentPart,
+) (api.Message, error) {
 	nudge = strings.TrimSpace(nudge)
 	if nudge == "" {
 		return api.Message{}, nil
@@ -208,15 +246,27 @@ func (m *Service) appendHostKickMessage(ctx context.Context, sessionID, kickID, 
 		kind = api.MessageKindCoordinatorGuidance
 	}
 	kickMsg := api.Message{
-		ID:        uuid.NewString(),
-		Role:      api.MessageRoleUser,
-		Content:   nudge,
-		Origin:    api.MessageOriginHost,
-		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
+		ID:           uuid.NewString(),
+		Role:         api.MessageRoleUser,
+		Content:      nudge,
+		ContentParts: parts,
+		Origin:       api.MessageOriginHost,
+		Authority:    api.ContentAuthoritySystem,
+		TrustTier:    api.ContentTrustTierTrusted,
 		Kind:         kind,
 		HostSignalID: kickID,
 		Visibility:   api.MessageVisibilityInternal,
 		CreatedAt:    time.Now().UTC(),
+	}
+	if notice != nil {
+		saved, err := m.transcript.AppendWorkerNotice(ctx, sessionID, kickMsg, *notice)
+		if err != nil {
+			if errors.Is(err, store.ErrWorkerNoticeObsolete) {
+				return api.Message{}, nil
+			}
+			return api.Message{}, err
+		}
+		return saved, nil
 	}
 	rows := []api.Message{kickMsg}
 	if err := m.transcript.Append(ctx, sessionID, rows...); err != nil {
@@ -247,7 +297,7 @@ func (m *Service) TakePhase(ctx context.Context, sessionID string) ([]api.Messag
 	if !ok {
 		return nil, nil
 	}
-	msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, text)
+	msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, text, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -322,6 +372,9 @@ func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.Coo
 	}
 	rc.GateObligations = obs
 	rc.ProgressOpenItems, rc.ProgressClosureArmed = m.closureState(ctx, sessionID)
+	if m.canResumeWait != nil {
+		rc.CanResumeWait = m.canResumeWait(sessionID)
+	}
 	return rc, true, nil
 }
 

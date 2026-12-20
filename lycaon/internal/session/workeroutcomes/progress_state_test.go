@@ -135,6 +135,20 @@ func (l *liveCountsLedger) ListBySession(_ context.Context, projectID, sessionID
 	return selected, nil
 }
 
+func (l *liveCountsLedger) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
+	return nil, nil
+}
+
+func (l *liveCountsLedger) Get(id string) (*api.WorkerTask, bool) {
+	for i := range l.tasks {
+		if l.tasks[i].ID == id {
+			t := l.tasks[i]
+			return &t, true
+		}
+	}
+	return nil, false
+}
+
 type liveCountsBatch map[string]any
 
 func (b liveCountsBatch) ScaffoldVarsForSession(context.Context, string) (map[string]any, error) {
@@ -229,5 +243,14 @@ func TestCountsForSessionAndDeliveredIDsErrors(t *testing.T) {
 		if got.WorkersDelivered != 0 || len(got.DeliveredJobIDs) != 0 || got.WorkersInFlight != 1 {
 			t.Fatalf("counts after delivered IDs failure = %+v", got)
 		}
+	}
+
+	unknownState := workeroutcomes.NewState(workeroutcomes.StatePorts{
+		WorkerEnabled: true,
+		Workflows:     liveCountsBatch{"phase": batch.PhaseIntegrate, "seq": 9},
+	})
+	unknownCounts := unknownState.CountsForSession(t.Context(), sess)
+	if !unknownCounts.WorkerReadUnknown || unknownCounts.BatchPhase != batch.PhaseIntegrate || unknownCounts.BatchSeq != 9 {
+		t.Fatalf("CountsForSession on worker read failure = %+v, want WorkerReadUnknown=true with preserved batch facts", unknownCounts)
 	}
 }

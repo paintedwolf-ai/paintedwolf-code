@@ -15,6 +15,7 @@ type SummaryInput struct {
 	DelegationID    string
 	LegID           string
 	JobID           string
+	Attempt         int
 	AgentType       string
 	ChildSessionID  string
 	ParentSessionID string

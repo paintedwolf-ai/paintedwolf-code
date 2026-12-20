@@ -2,7 +2,7 @@
 No folder is attached. File and shell tools stay off until the user attaches one (Folders button); chat{% if web_search_enabled %} and web research{% endif %} still work.
 {% else %}
 Workspace folders: (shell variable; label shown when it differs)
-{% for r in workspace_roots %}  • ${{ r.variable }}{% if r.label != r.variable %} — {{ r.label }}{% endif %}{% if r.requires_exact_approval %} (exact item access requires approval){% elif r.is_active %} (session folder){% endif %}
+{% for r in workspace_roots %}  • ${{ r.variable }}{% if r.label != r.variable %} — {{ r.label }}{% endif %}{% if r.is_active %} (session folder){% endif %}{% if r.requires_exact_approval %} (exact item access requires approval){% endif %}
 {% endfor %}{% if session_scratch_dir %}  • $scratch (scratch)
 {% endif %}{% if workspace_roots_omitted_count > 0 %}
 {{ workspace_roots_omitted_count }} additional folders are omitted from this prompt view; use the workspace tools for the complete set.

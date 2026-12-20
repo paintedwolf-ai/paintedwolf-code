@@ -1,0 +1,12 @@
+name: VerificationRunDisposition
+description: How a verification attempt relates to the declared objective.
+go_const_prefix: VerificationRunDisposition
+values:
+  - id: exact
+    comment: "runs the declared objective's check."
+  - id: related
+    comment: "is bound to an objective but is not its exact check."
+  - id: configured_project_check
+    comment: "runs the project's configured verify command."
+  - id: observation
+    comment: "is a check observation with no declared objective."

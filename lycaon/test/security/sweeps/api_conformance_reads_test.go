@@ -221,8 +221,8 @@ type hostEffects struct {
 	settle func(context.Context) error
 	// projectDir is the watched fixture tree whose change pipeline must drain.
 	projectDir string
-	// quietGrace is how long the tree's changes must stay idle before the host
-	// counts as settled.
+	// quietGrace bounds the post-drain stability observation window when the
+	// platform watcher barrier cannot prove filesystem event ordering.
 	quietGrace time.Duration
 	// barrierStep numbers barrier files; barrierName is the one in place.
 	barrierStep int
@@ -259,8 +259,8 @@ const settlePasses = 64
 const indexPassQuiet = 2 * time.Second
 
 // openConformanceEffects observes a host running with the given change
-// debounce. The quiet grace is two windows, so a write that reached the
-// platform stream late still lands in the same measurement.
+// debounce. On platforms where the watcher barrier cannot prove filesystem
+// event ordering, quiesce observes two debounce windows for stability.
 func openConformanceEffects(t *testing.T, h *wiring.Harness, hub *events.MemoryHub, projectDir string, debounce time.Duration) *hostEffects {
 	t.Helper()
 	ctx := t.Context()
@@ -462,31 +462,64 @@ func (e *hostEffects) since(ctx context.Context, mark int64) ([]string, error) {
 }
 
 // quiesce waits until the host is still: pending change bursts are delivered,
-// the fixture tree stays idle, detached work has drained, the outbox is empty,
-// and a whole pass committed nothing. A filesystem change travels platform
-// stream → debounce timer → watcher batch → ledger and outbox commits, and
-// only the last legs are joined by WaitForBackground, so one pass can finish
-// while a change is still in flight; a second pass that moves nothing proves
-// the pipeline is empty.
+// detached work has drained, the outbox is empty, and a whole pass committed
+// nothing. On platforms with an ordered watcher barrier, SettleRootStatus
+// establishes an ordered drain; on unproven platforms (such as Darwin),
+// drainWatcher also holds a bounded observation window and drains again rather
+// than claiming an ordered barrier. Any failed drain or exhaustion of
+// settlePasses returns a diagnostic error.
 func (e *hostEffects) quiesce(ctx context.Context) error {
-	version, _ := e.dataVersion(ctx)
+	version, err := e.dataVersion(ctx)
+	if err != nil {
+		return fmt.Errorf("quiesce: read initial data_version: %w", err)
+	}
 	for pass := 0; pass < settlePasses; pass++ {
-		repochange.WaitQuiet(ctx, e.projectDir, e.quietGrace, watcherQuietBound)
+		if err := e.drainWatcher(ctx, pass); err != nil {
+			return err
+		}
 		if err := e.settle(ctx); err != nil {
 			return err
 		}
 		var pending int64
-		if err := e.conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM event_outbox").Scan(&pending); err == nil && pending > 0 {
+		if err := e.conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM event_outbox").Scan(&pending); err != nil {
+			return fmt.Errorf("quiesce: query event_outbox: %w", err)
+		}
+		if pending > 0 {
 			continue
 		}
 		next, err := e.dataVersion(ctx)
-		if err != nil || next == version {
-			break
+		if err != nil {
+			return fmt.Errorf("quiesce: read data_version: %w", err)
+		}
+		if next == version {
+			e.hub.FlushDebounced()
+			return e.awaitIndexIdle(ctx)
 		}
 		version = next
 	}
-	e.hub.FlushDebounced()
-	return e.awaitIndexIdle(ctx)
+	return fmt.Errorf("quiesce: host did not converge within %d passes for %s (last_data_version=%d)", settlePasses, e.projectDir, version)
+}
+
+func (e *hostEffects) drainWatcher(ctx context.Context, pass int) error {
+	switch repochange.SettleRootStatus(ctx, e.projectDir, watcherQuietBound) {
+	case repochange.SettleUnsettled:
+		return fmt.Errorf("quiesce: watcher settle failed for %s on pass %d/%d", e.projectDir, pass+1, settlePasses)
+	case repochange.SettleUnproven:
+		if e.quietGrace > 0 {
+			timer := time.NewTimer(e.quietGrace)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			}
+		}
+		if repochange.SettleRootStatus(ctx, e.projectDir, watcherQuietBound) == repochange.SettleUnsettled {
+			return fmt.Errorf("quiesce: post-observation watcher settle failed for %s on pass %d/%d", e.projectDir, pass+1, settlePasses)
+		}
+	case repochange.SettleQuiet, repochange.SettleUnwatched:
+	}
+	return nil
 }
 
 // noteIndex follows a root's index pass through its coverage events: a pass

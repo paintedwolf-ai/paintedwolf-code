@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -89,7 +90,7 @@ func TestWEATB09_A11_H2_CredentialIndexPathLeavesRootFailsClosed(t *testing.T) {
 		t.Fatalf("mixed escape watcher step error = %v, want 'credential index path leaves root'", err)
 	}
 	files.index.mu.Lock()
-	files.index.settle(credRoot, mixed, err)
+	files.index.settle(credRoot, mixed, repochange.CredentialWatchCoverage{}, err)
 	ready := credRoot.ready
 	files.index.mu.Unlock()
 	if ready {

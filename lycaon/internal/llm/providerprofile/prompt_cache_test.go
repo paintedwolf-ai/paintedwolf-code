@@ -17,7 +17,6 @@ func TestPromptCachePolicyValidateRejectsFieldsItsModeCannotRead(t *testing.T) {
 	}{
 		{"unknown mode", PromptCachePolicy{Mode: "sometimes"}, "unsupported mode"},
 		{"session key off automatic", PromptCachePolicy{Mode: PromptCacheLocalKV, SessionKey: true}, "need mode automatic_prefix"},
-		{"request marker without cache_control", PromptCachePolicy{Mode: PromptCacheAutomaticPrefix, Marker: PromptCacheMarkerBreakpoint, RequestMarker: true}, "needs marker cache_control"},
 		{"keep alive off local", PromptCachePolicy{Mode: PromptCacheAutomaticPrefix, KeepAlive: "24h"}, "need mode local_kv"},
 		{"explicit with one tier named", PromptCachePolicy{Mode: PromptCacheExplicitBreakpoints, Lifetime: PromptCacheLifetime{Standing: CacheDuration(time.Hour)}}, "must be 5m or 1h"},
 		{"explicit with an unsupported lifetime", PromptCachePolicy{Mode: PromptCacheExplicitBreakpoints, Lifetime: PromptCacheLifetime{Standing: CacheDuration(30 * time.Minute), History: CacheDuration(5 * time.Minute)}}, "must be 5m or 1h"},
@@ -118,5 +117,91 @@ func TestPromptCachePolicyDecodesDurations(t *testing.T) {
 	}
 	if err := yaml.Unmarshal([]byte("cold_after: soon\n"), &policy); err == nil {
 		t.Fatal("unparseable duration accepted")
+	}
+}
+
+func TestPromptCacheBridgeDecodesAndValidates(t *testing.T) {
+	var policy PromptCachePolicy
+	doc := "mode: explicit_breakpoints\nbridge: {max_slots: 4, lookback: 20, collapse_tool_runs: true, min_prefix_tokens: unpublished}\n"
+	if err := yaml.Unmarshal([]byte(doc), &policy); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	want := PromptCacheBridge{MaxSlots: 4, Lookback: 20, CollapseToolRuns: true, MinPrefixTokens: PrefixMinimum{Unpublished: true}}
+	if policy.Bridge != want || policy.Validate() != nil {
+		t.Fatalf("bridge = %+v, Validate() = %v", policy.Bridge, policy.Validate())
+	}
+	out, err := yaml.Marshal(policy.Bridge)
+	if err != nil || !strings.Contains(string(out), "min_prefix_tokens: unpublished") {
+		t.Fatalf("encode = %q, %v", out, err)
+	}
+	for _, bad := range []string{"min_prefix_tokens: 0", "min_prefix_tokens: soon"} {
+		var m struct {
+			Min PrefixMinimum `yaml:"min_prefix_tokens"`
+		}
+		if err := yaml.Unmarshal([]byte(bad), &m); err == nil {
+			t.Fatalf("%q decoded as %+v", bad, m.Min)
+		}
+	}
+
+	stated := PrefixMinimum{Tokens: 1024}
+	cases := []struct {
+		name   string
+		policy PromptCachePolicy
+		fault  string
+	}{
+		{"bridge off explicit", PromptCachePolicy{Mode: PromptCacheAutomaticPrefix, Bridge: PromptCacheBridge{MaxSlots: 4, MinPrefixTokens: stated}}, "bridge needs mode explicit_breakpoints"},
+		{"no slots", PromptCachePolicy{Mode: PromptCacheExplicitBreakpoints, Bridge: PromptCacheBridge{MinPrefixTokens: stated}}, "max_slots"},
+		{"negative lookback", PromptCachePolicy{Mode: PromptCacheExplicitBreakpoints, Bridge: PromptCacheBridge{MaxSlots: 4, Lookback: -1, MinPrefixTokens: stated}}, "lookback"},
+		{"minimum unstated", PromptCachePolicy{Mode: PromptCacheExplicitBreakpoints, Bridge: PromptCacheBridge{MaxSlots: 4}}, "min_prefix_tokens"},
+		{"maximum below minimum", PromptCachePolicy{Mode: PromptCacheExplicitBreakpoints, Bridge: PromptCacheBridge{MaxSlots: 4, MinPrefixTokens: stated, MaxPrefixTokens: 512}}, "max_prefix_tokens"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.policy.Validate(); err == nil || !strings.Contains(err.Error(), tc.fault) {
+				t.Fatalf("Validate() = %v, want fault %q", err, tc.fault)
+			}
+		})
+	}
+}
+
+func TestPromptCacheRuleReplacesOnlyTheBridgeMinimum(t *testing.T) {
+	bridge := PromptCacheBridge{MaxSlots: 4, Lookback: 20, CollapseToolRuns: true, MinPrefixTokens: PrefixMinimum{Unpublished: true}}
+	profiles := map[string]PromptCachePolicy{
+		"bridged":   {Profile: "bridged", Mode: PromptCacheExplicitBreakpoints, Bridge: bridge},
+		"automatic": {Profile: "automatic", Mode: PromptCacheAutomaticPrefix},
+	}
+	minimum := PrefixMinimum{Tokens: 4096}
+	rules := []PromptCacheRule{{Profiles: []string{"bridged"}, Match: []string{"m"}, MinPrefixTokens: &minimum}}
+	if err := ValidatePromptCache(profiles, rules); err != nil {
+		t.Fatalf("ValidatePromptCache() = %v", err)
+	}
+	SetPromptCacheRules(rules)
+	t.Cleanup(func() { SetPromptCacheRules(nil) })
+	got := profiles["bridged"].ForModel("m-1").Bridge
+	if want := (PromptCacheBridge{MaxSlots: 4, Lookback: 20, CollapseToolRuns: true, MinPrefixTokens: minimum}); got != want {
+		t.Fatalf("bridge = %+v, want %+v", got, want)
+	}
+
+	automatic := []PromptCacheRule{{Profiles: []string{"automatic"}, Match: []string{"m"}, MinPrefixTokens: &minimum}}
+	if err := ValidatePromptCache(profiles, automatic); err == nil || !strings.Contains(err.Error(), "needs mode explicit_breakpoints") {
+		t.Fatalf("ValidatePromptCache() = %v, want a minimum off explicit breakpoints refused", err)
+	}
+}
+
+func TestRequirePromptCacheBridgesCoversProfilesAndRules(t *testing.T) {
+	bridge := PromptCacheBridge{MaxSlots: 4, MinPrefixTokens: PrefixMinimum{Unpublished: true}}
+	explicit := PromptCacheExplicitBreakpoints
+	profiles := map[string]PromptCachePolicy{
+		"bridged":   {Mode: PromptCacheExplicitBreakpoints, Bridge: bridge},
+		"automatic": {Mode: PromptCacheAutomaticPrefix},
+	}
+	if err := RequirePromptCacheBridges(profiles, []PromptCacheRule{{Profiles: []string{"automatic"}, Match: []string{"m"}, Mode: &explicit, Bridge: &bridge}}); err != nil {
+		t.Fatalf("bridged resolutions refused: %v", err)
+	}
+	if err := RequirePromptCacheBridges(profiles, []PromptCacheRule{{Profiles: []string{"automatic"}, Match: []string{"m"}, Mode: &explicit}}); err == nil {
+		t.Fatal("a rule resolving explicit breakpoints without a bridge was accepted")
+	}
+	if err := RequirePromptCacheBridges(map[string]PromptCachePolicy{"bare": {Mode: PromptCacheExplicitBreakpoints}}, nil); err == nil {
+		t.Fatal("an explicit profile without a bridge was accepted")
 	}
 }

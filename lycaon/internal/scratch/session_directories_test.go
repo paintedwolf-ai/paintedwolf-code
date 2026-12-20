@@ -1,6 +1,7 @@
 package scratch_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,5 +76,41 @@ func TestOutputPreparationRefusesLinkedFolderOrParent(t *testing.T) {
 				t.Fatalf("wrote through planted link: %v", entries)
 			}
 		})
+	}
+}
+
+type staticNames map[string]string
+
+func (m staticNames) NameFor(_ context.Context, id string) (string, bool, error) {
+	name, ok := m[id]
+	return name, ok, nil
+}
+
+func (m staticNames) SessionFor(_ context.Context, name string) (string, bool, error) {
+	for id, candidate := range m {
+		if candidate == name {
+			return id, true, nil
+		}
+	}
+	return "", false, nil
+}
+
+func TestDirectoriesForReadsCanonicalPathsWithoutCreatingFolders(t *testing.T) {
+	state := t.TempDir()
+	folders := scratch.New(state)
+	folders.BindNames(staticNames{"sess-1": "sess-alpha"})
+
+	areas, err := folders.SessionAreasFor(t.Context(), "sess-1")
+	testutil.FailErr(t, "lookup session areas", err)
+	canonState := fspath.CanonicalPath(state)
+	wantScratch := enginepaths.SessionScratchUnder(canonState, "sess-alpha")
+	wantOutput := enginepaths.SessionOutputUnder(canonState, "sess-alpha")
+	if areas.Scratch != wantScratch || areas.Output != wantOutput {
+		t.Fatalf("areas=%+v want scratch=%q output=%q", areas, wantScratch, wantOutput)
+	}
+	for _, dir := range []string{areas.Scratch, areas.Output} {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("read-only lookup created directory %q: %v", dir, err)
+		}
 	}
 }

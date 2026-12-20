@@ -1,5 +1,5 @@
 import { createSignal, flush } from "solid-js";
-import { render, screen, cleanup } from "@solidjs/testing-library";
+import { cleanup, renderHook } from "@solidjs/testing-library";
 import { afterEach, expect, it, vi } from "vitest";
 import { createThinkingLabelHold } from "./thinking-label-hold.ts";
 
@@ -8,23 +8,41 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("shows measured progress immediately and reacts to subsequent counts", () => {
+it("samples lazily on fixed ticks and follows measured progress until live mode ends", () => {
   vi.useFakeTimers();
-  const [visible, setVisible] = createSignal(true);
+  const [source, setSource] = createSignal("a");
+  const [visible, setVisible] = createSignal(false);
   const [immediate, setImmediate] = createSignal(false);
-  const [label, setLabel] = createSignal("Waiting on provider");
-  render(() => {
-    const held = createThinkingLabelHold({ visible, immediate, resolveLabel: label });
-    return <span data-testid="activity-label">{held()}</span>;
-  });
-  expect(screen.getByTestId("activity-label").textContent).toBe("Waiting on provider");
-  flush(() => {
-    setLabel("Searching files · 8 searched");
-    setImmediate(true);
-  });
-  expect(screen.getByTestId("activity-label").textContent).toBe("Searching files · 8 searched");
-  flush(() => setLabel("Searching files · 120 searched"));
-  expect(screen.getByTestId("activity-label").textContent).toBe("Searching files · 120 searched");
+  const resolveLabel = vi.fn(() => source());
+  const { result: displayed } = renderHook(() =>
+    createThinkingLabelHold({ visible, immediate, resolveLabel }));
+  flush();
+  expect(resolveLabel).not.toHaveBeenCalled();
+  flush(() => setVisible(true));
+  expect(displayed()).toBe(source());
+  resolveLabel.mockClear();
+  vi.advanceTimersByTime(4000);
+  flush(() => setSource("b"));
+  expect(resolveLabel).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1000);
+  flush();
+  expect(displayed()).toBe(source());
+  vi.advanceTimersByTime(2000);
+  flush(() => setImmediate(true));
+  for (const count of [8, 120]) {
+    flush(() => setSource(String(count)));
+    expect(displayed()).toBe(source());
+  }
+  flush(() => { setImmediate(false); setSource("c"); });
+  const onExit = source();
+  flush(() => setSource("d"));
+  expect(displayed()).toBe(onExit);
+  vi.advanceTimersByTime(3000);
+  flush();
+  expect(displayed()).toBe(source());
   flush(() => setVisible(false));
-  expect(screen.getByTestId("activity-label").textContent).toBe("");
+  resolveLabel.mockClear();
+  vi.advanceTimersByTime(6000);
+  expect(displayed()).toBeUndefined();
+  expect(resolveLabel).not.toHaveBeenCalled();
 });

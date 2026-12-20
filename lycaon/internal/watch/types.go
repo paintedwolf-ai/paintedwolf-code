@@ -16,10 +16,12 @@ const (
 
 	MaxLiveExplicitWatches = 8
 	MaxTotalExplicitSlots  = 32
-	MaxAlternatives        = 8
-	MaxInlineMatchBytes    = 2048
-	MaxBatchBytes          = 4096
-	MaxBufferedMatches     = 32
+	// MaxWaitHandles caps the handles one watch_match or process_done
+	// condition names; it is a tool argument limit, not a wire bound.
+	MaxWaitHandles      = 8
+	MaxInlineMatchBytes = 2048
+	MaxBatchBytes       = 4096
+	MaxBufferedMatches  = 32
 
 	DefaultLifetime = 7 * 24 * time.Hour
 	MinLifetime     = time.Minute
@@ -114,6 +116,7 @@ type WatchRootGrant struct {
 	Path          string `json:"path"`
 	BranchID      string `json:"branch_id,omitempty"`
 	PrivateBranch bool   `json:"private_branch,omitempty"`
+	SourcePath    string `json:"source_path,omitempty"`
 }
 
 // Authority captures workspace and capability scope frozen at registration.
@@ -215,14 +218,18 @@ type Lifecycle struct {
 	Revision       int
 }
 
-// CapacityError reports an owner at the explicit watch limit.
+// CapacityError reports an exhausted owner or sampler reservation.
 type CapacityError struct {
+	SamplerLimit       int
 	LiveCount          int
 	SlotCount          int
 	ReclaimableHandles []string
 }
 
 func (e *CapacityError) Error() string {
+	if e.SamplerLimit > 0 {
+		return fmt.Sprintf("At most %d probes can run. Pause or cancel another sampled watch, or remove a sampled condition.", e.SamplerLimit)
+	}
 	return fmt.Sprintf("watch capacity reached (live=%d, slots=%d)", e.LiveCount, e.SlotCount)
 }
 

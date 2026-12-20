@@ -397,23 +397,23 @@ func StageEngineArtifact(ctx context.Context, m *BundledEngineManifest, srcDir, 
 	}
 	cleanupTmp = false
 
-	return VerifyStagedEngineArtifact(m, stageRoot, goos, goarch)
+	return VerifyStagedEngineArtifact(ctx, m, stageRoot, goos, goarch)
 }
 
 // VerifyStagedEngineArtifact checks that <stageRoot>/portable-python/engine
 // contains a regular, non-symlink shared library and artifact-manifest.json
 // whose SHA-256, size, ABI, and digests exactly match m.
-func VerifyStagedEngineArtifact(m *BundledEngineManifest, stageRoot, goos, goarch string) (string, error) {
+func VerifyStagedEngineArtifact(ctx context.Context, m *BundledEngineManifest, stageRoot, goos, goarch string) (string, error) {
 	art, err := m.ArtifactForPlatform(goos, goarch)
 	if err != nil {
 		return "", err
 	}
 	dir := StagedEngineDir(stageRoot)
-	return VerifyEngineDir(m, dir, goos, goarch, art)
+	return VerifyEngineDir(ctx, m, dir, goos, goarch, art)
 }
 
 // VerifyEngineDir verifies an engine directory directly against m and art.
-func VerifyEngineDir(m *BundledEngineManifest, engineDir, goos, goarch string, art *EngineReleaseArtifact) (string, error) {
+func VerifyEngineDir(ctx context.Context, m *BundledEngineManifest, engineDir, goos, goarch string, art *EngineReleaseArtifact) (string, error) {
 	if art == nil {
 		var err error
 		art, err = m.ArtifactForPlatform(goos, goarch)
@@ -426,7 +426,7 @@ func VerifyEngineDir(m *BundledEngineManifest, engineDir, goos, goarch string, a
 		if target, targetErr := pythonnative.ResolveTarget(goos, goarch); targetErr != nil || !target.RequiresHardenedSigning {
 			return "", fmt.Errorf("verify staged native python engine library: %w", err)
 		}
-		if sigErr := verifySignedDarwinEngineFile(libPath, art); sigErr != nil {
+		if sigErr := verifySignedDarwinEngineFile(ctx, libPath, art); sigErr != nil {
 			return "", fmt.Errorf("verify staged native python engine library: %w (darwin signed binding: %w)", err, sigErr)
 		}
 	}

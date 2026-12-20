@@ -11,28 +11,69 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// wakeDedupKey deduplicates owed wakes by owner, run, job, outcome, and lease
+// (never by worker name alone).
+type wakeDedupKey struct {
+	owner   string
+	runID   string
+	jobID   string
+	attempt int
+	outcome string
+	leaseID string
+}
+
+func (k wakeDedupKey) active() bool {
+	return k.jobID != "" || k.leaseID != ""
+}
+
 // pendingLoopWake preserves wake ordering across prompt execution.
 type pendingLoopWake struct {
-	queue           *sessionNudgeQueue
-	ticket          *actionoutcome.Ticket
-	wake            anchor.ID
-	seq             uint64
-	raisedAt        time.Time
-	inform          anchor.ID
-	informHandled   bool
-	legID           string
-	completingJobID string
-	env             anchor.Envelope
-	runID           string
-	revision        int64
-	postTurnDrain   bool
+	queue                  *sessionNudgeQueue
+	ticket                 *actionoutcome.Ticket
+	wake                   anchor.ID
+	seq                    uint64
+	raisedAt               time.Time
+	inform                 anchor.ID
+	informHandled          bool
+	legID                  string
+	completingJobID        string
+	env                    anchor.Envelope
+	runID                  string
+	revision               int64
+	leaseID                string
+	postTurnDrain          bool
+	settlementContinuation bool
+	recoverOwedOnRetry     bool
+	retryEpisode           uint64
+	dedupKey               wakeDedupKey
 }
 
 type sessionNudgeQueue struct {
-	mu       sync.Mutex
-	nudges   []pendingLoopWake
-	deferred []pendingLoopWake
-	closed   api.WakeReason
+	mu           sync.Mutex
+	nudges       []pendingLoopWake
+	deferred     []pendingLoopWake
+	held         []pendingLoopWake
+	closed       api.WakeReason
+	retry        completionRetryState
+	continuation settlementContinuationState
+}
+
+func (n pendingLoopWake) alreadyPending(items []pendingLoopWake) bool {
+	if !n.dedupKey.active() {
+		return false
+	}
+	for _, existing := range items {
+		if existing.dedupKey != n.dedupKey {
+			continue
+		}
+		if n.seq > 0 && existing.seq == n.seq {
+			n.ticket.QueuedRetry()
+		} else {
+			n.ticket.Record(api.WakeStateDropped, api.WakeReasonDuplicate, "", n.leaseID)
+		}
+		return true
+	}
+	return false
 }
 
 func (q *sessionNudgeQueue) push(n pendingLoopWake) {
@@ -41,6 +82,10 @@ func (q *sessionNudgeQueue) push(n pendingLoopWake) {
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	q.pushLocked(n)
+}
+
+func (q *sessionNudgeQueue) pushLocked(n pendingLoopWake) {
 	if q.closed != "" {
 		n.ticket.Record(api.WakeStateDropped, q.closed, "", "")
 		return
@@ -51,6 +96,9 @@ func (q *sessionNudgeQueue) push(n pendingLoopWake) {
 		n.ticket.QueuedRetry()
 		return
 	}
+	if n.alreadyPending(q.nudges) {
+		return
+	}
 	n.queue = q
 	n.ticket.Record(api.WakeStateQueued, "", "", "")
 	q.nudges = append(q.nudges, pendingLoopWake{})
@@ -59,13 +107,31 @@ func (q *sessionNudgeQueue) push(n pendingLoopWake) {
 }
 
 func (q *sessionNudgeQueue) close(reason api.WakeReason) {
+	if reason == "" {
+		reason = api.WakeReasonTurnSettled
+	}
 	q.mu.Lock()
+	q.retry.mu.Lock()
 	q.closed = reason
 	q.nudges = append(q.nudges, q.deferred...)
+	q.nudges = append(q.nudges, q.held...)
 	items := q.nudges
 	q.nudges = nil
 	q.deferred = nil
+	q.held = nil
+	q.retry.stopped = true
+	q.retry.cancelReason = reason
+	q.retry.armed = false
+	q.retry.recheck = false
+	if q.retry.timer != nil {
+		q.retry.timer.Stop()
+		q.retry.timer = nil
+	}
+	retryItems := q.retry.pending
+	q.retry.pending = nil
+	q.retry.mu.Unlock()
 	q.mu.Unlock()
+	items = append(items, retryItems...)
 	for _, n := range items {
 		n.ticket.Record(api.WakeStateDropped, reason, "", "")
 	}
@@ -101,9 +167,79 @@ func (q *sessionNudgeQueue) deferWorker(d pendingLoopWake) {
 		d.ticket.Record(api.WakeStateDropped, q.closed, "", "")
 		return
 	}
+	if d.alreadyPending(q.deferred) {
+		return
+	}
 	d.queue = q
 	d.ticket.Record(api.WakeStateDeferred, api.WakeReasonWorkerCycle, "", "")
 	q.deferred = append(q.deferred, d)
+}
+
+// holdForRelease preserves an owed wake behind a genuine human/approval/host
+// hold without waking or replacing that hold. Deduplicated by owner, run, job,
+// outcome, and lease.
+func (q *sessionNudgeQueue) holdForRelease(d pendingLoopWake, holdReason api.WakeReason) {
+	if d.wake == "" {
+		return
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed != "" {
+		d.ticket.Record(api.WakeStateDropped, q.closed, "", "")
+		return
+	}
+	if holdReason == "" {
+		holdReason = api.WakeReasonActiveHold
+	}
+	if d.alreadyPending(q.held) {
+		return
+	}
+	d.ticket.Record(api.WakeStateHeld, holdReason, "", d.leaseID)
+	// The initial ticket reached its terminal Held state; clear it so a later
+	// hold release mints a fresh ticket and close() never double-terminates it.
+	d.ticket = nil
+	d.queue = q
+	q.held = append(q.held, d)
+}
+
+// Move continuations straight to the ready queue so settlement cannot observe a gap.
+func (q *sessionNudgeQueue) release(batch *[]pendingLoopWake, reissue func(*pendingLoopWake)) ([]pendingLoopWake, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	items := *batch
+	*batch = nil
+	others := items[:0]
+	queued := false
+	for _, item := range items {
+		if reissue != nil {
+			reissue(&item)
+		}
+		if item.settlementContinuation {
+			q.pushLocked(item)
+			queued = true
+		} else {
+			others = append(others, item)
+		}
+	}
+	return others, queued
+}
+
+func (q *sessionNudgeQueue) hasPendingLocked() bool {
+	if len(q.nudges) != 0 || len(q.deferred) != 0 {
+		return true
+	}
+	for _, wake := range q.held {
+		if wake.settlementContinuation {
+			return true
+		}
+	}
+	return false
+}
+
+func (q *sessionNudgeQueue) hasHeld() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.held) > 0
 }
 
 // removeRunningWorkerWakesForJob drops a terminal job's deferred wakes about it running.
@@ -126,17 +262,6 @@ func (q *sessionNudgeQueue) removeRunningWorkerWakesForJob(jobID string) bool {
 	}
 	q.deferred = kept
 	return found
-}
-
-func (q *sessionNudgeQueue) drainDeferred() []pendingLoopWake {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if len(q.deferred) == 0 {
-		return nil
-	}
-	out := append([]pendingLoopWake(nil), q.deferred...)
-	q.deferred = nil
-	return out
 }
 
 func (q *sessionNudgeQueue) hasDeferred() bool {

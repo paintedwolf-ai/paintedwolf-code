@@ -84,9 +84,11 @@ func TestGateStateWatcherLag(t *testing.T) {
 	}
 
 	// 2. Hold back watcher delivery past sourcesnapshot's settle wait, then edit externally.
-	release := repochangetest.HoldDelivery(t, root)
+	entered, release := repochangetest.HoldDeliverySynced(t, root)
 
 	testutil.FailErr(t, "external edit gate.go", os.WriteFile(gatePath, []byte("package gate\n\nfunc Verify() bool { return false }\n"), 0o600))
+	repochange.NotifyWorktreeDebounced(ctx, root, []string{"gate.go"}, repochange.SourceWatcher)
+	repochangetest.AwaitDeliveryHeld(t, entered, release)
 
 	// 3. While watcher delivery is held back, authoritative gate MUST fail closed (unverified, never passed).
 	lagPassed, lagRepair, lagUnverified := m.GateState(ctx, sess, history)
@@ -97,8 +99,8 @@ func TestGateStateWatcherLag(t *testing.T) {
 		t.Fatalf("WorkflowSourceVerifyPassed during watcher lag = (%v, %v), want (false, nil)", wfPassed, err)
 	}
 	// Display sharing the fixed path must report SourceUnknown (never SourceCurrent) while unsettled.
-	if obs := m.SourceObservations(ctx, sess, history); obs == nil || len(obs.Checks) != 1 || obs.Checks[0].Match != SourceUnknown {
-		t.Fatalf("SourceObservations during watcher lag = %+v, want SourceUnknown", obs)
+	if sum := m.VerificationSummary(ctx, sess, history); sum == nil || len(sum.Attempts) != 1 || sum.Attempts[0].SourceMatch != string(SourceUnknown) {
+		t.Fatalf("VerificationSummary during watcher lag = %+v, want SourceUnknown", sum)
 	}
 
 	// 4. Release the held-back watcher event: gate settles on the new digest and refuses stale receipt (repair).
@@ -110,8 +112,8 @@ func TestGateStateWatcherLag(t *testing.T) {
 	if wfPassed, err := m.WorkflowSourceVerifyPassed(ctx, sess.ID); err != nil || wfPassed {
 		t.Fatalf("WorkflowSourceVerifyPassed after watcher flush = (%v, %v), want (false, nil)", wfPassed, err)
 	}
-	if obs := m.SourceObservations(ctx, sess, history); obs == nil || len(obs.Checks) != 1 || obs.Checks[0].Match != SourceChanged {
-		t.Fatalf("SourceObservations after watcher flush = %+v, want SourceChanged", obs)
+	if sum := m.VerificationSummary(ctx, sess, history); sum == nil || len(sum.Attempts) != 1 || sum.Attempts[0].SourceMatch != string(SourceChanged) {
+		t.Fatalf("VerificationSummary after watcher flush = %+v, want SourceChanged", sum)
 	}
 
 	// 5. Restoring original bytes and non-content churn settles back to current with no needless refusal.

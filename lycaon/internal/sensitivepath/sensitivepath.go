@@ -149,6 +149,21 @@ func Load(layers ...Layer) (*Catalog, error) {
 	return cat, nil
 }
 
+// ProtectedPaths returns the already-expanded authoritative path prefixes
+// declared on entries with protected: true (excluding basename globs).
+func (c *Catalog) ProtectedPaths() []string {
+	if c == nil || len(c.prefixes) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(c.prefixes))
+	for _, entry := range c.prefixes {
+		if entry.loc.Protected && entry.prefix != "" {
+			out = append(out, entry.prefix)
+		}
+	}
+	return out
+}
+
 func (l Layer) read() ([]Location, error) {
 	var files map[string][]byte
 	var err error

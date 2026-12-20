@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
+	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -65,13 +66,13 @@ func commonPrefix(a, b []string) int {
 // whole, and extend the previous request's wire messages between explained cuts.
 func TestLongTurnThroughLoadPublishFitAndWire_AC_KV_06_AC_KV_07_AC_KV_09(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 196608, 60000, 30000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 196608, TriggerPct: 31, HardCeilingPct: 31, TargetPct: 15})
 	svc, sqlStore, sess := stableTurnSession(t, cfg)
 	svc.SetCompactor(compaction.NewSimpleCompactor(cfg, &scriptedProvider{script: []func() (string, error){answerShort}}))
 	// Recall lets a fit project oversized bodies, the path this request must hold across.
 	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
 	canonical := seedTurn(t, sqlStore, sess.ID, 40, strings.Repeat("early observation ", 30))
-	publishCoverage(t, sqlStore, sess.ID, canonical, canonical[30].Ord, 1, cfg.ModelContextWindow)
+	publishCoverage(t, svc, sqlStore, sess, canonical, canonical[30].Ord, 1)
 
 	request := wireRequest{svc: svc, sess: sess, frame: strings.Repeat("Standing instructions. ", 400), budgets: fixedBudgets{window: cfg.ModelContextWindow},
 		provider: openaicompat.New("fixture", "http://127.0.0.1:1", "fixture", []modelinfo.Entry{{ID: "fixture-model"}}).WithProfile(providerprofile.Fireworks())}
@@ -117,7 +118,7 @@ func TestLongTurnThroughLoadPublishFitAndWire_AC_KV_06_AC_KV_07_AC_KV_09(t *test
 // the row count can move the start of history, and it must not move per request.
 func TestRowBoundHoldsAcrossALongActiveTurn_AC_KV_03(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow = 196608
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 196608})
 	normalized, err := compaction.NormalizeConfig(cfg)
 	testutil.FailErr(t, "normalize", err)
 	svc, sqlStore, sess := stableTurnSession(t, normalized)
@@ -143,7 +144,7 @@ func TestRowBoundHoldsAcrossALongActiveTurn_AC_KV_03(t *testing.T) {
 // tail itself. They must leave the reserve too, or every append moves the cut.
 func TestFitHoldsItsCutWhenBodiesBoundIt_AC_KV_04(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
-	cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 196608, 60000, 30000
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 196608, TriggerPct: 31, HardCeilingPct: 31, TargetPct: 15})
 	svc, sqlStore, sess := stableTurnSession(t, cfg)
 	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
 	body := strings.Repeat("observation ", 125)

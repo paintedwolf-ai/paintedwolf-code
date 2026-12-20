@@ -155,8 +155,12 @@ func (st *promptLoopTurnState) stampOfferedToolNames(metas []tools.ToolMeta) {
 	if st != nil {
 		st.offeredToolNames = offeredToolNames(metas)
 		st.offeredToolSchemas = make(map[string]map[string]any, len(metas))
+		st.offeredToolBindings = make(map[string]string, len(metas))
 		for _, meta := range metas {
 			st.offeredToolSchemas[meta.Name] = jsonvalue.CloneMap(meta.ArgsSchema)
+			if id, known := meta.BindingIdentity(); known {
+				st.offeredToolBindings[meta.Name] = id
+			}
 		}
 	}
 }

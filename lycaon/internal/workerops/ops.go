@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -60,6 +61,11 @@ type Instruction struct {
 	Goal string
 	// AgentType changes the agent between rounds; scope mode follows its lane.
 	AgentType string
+	// RoundCheck selects how ExpectedRound is validated under the worker lock.
+	RoundCheck RoundCheck
+	// ExpectedRound is the worker's latest round ordinal observed when the turn
+	// was compiled (0 for a roundless worker under RoundCheckExact).
+	ExpectedRound int64
 }
 
 // RoundJob is the job a new round runs on.
@@ -160,6 +166,9 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	}
 	if prior, ok, err := s.replay(ctx, actor, op, snap); err != nil || ok {
 		return prior, err
+	}
+	if err := validateObservedRound(snap, in); err != nil {
+		return Receipt{}, err
 	}
 	w, view := snap.Worker, snap.View
 	if in.AskMode {
@@ -560,6 +569,49 @@ func (s *Service) ReviewStarted(ctx context.Context, actor workerrecords.Actor, 
 		return err
 	}
 	s.accounted(actor.SessionID, subject.JobID)
+	return nil
+}
+
+// Publish the whole accepted set to the progress latch after all receipts are durable.
+func (s *Service) AccountVerdictJobs(ctx context.Context, sessionID, toolCallID string, jobIDs []string) error {
+	if len(jobIDs) == 0 {
+		return nil
+	}
+	if s == nil || s.Reader.Records == nil {
+		return fmt.Errorf("verdict worker accounting unavailable")
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	toolCallID = strings.TrimSpace(toolCallID)
+	if sessionID == "" || toolCallID == "" {
+		return fmt.Errorf("verdict worker accounting requires session and tool call identity")
+	}
+	actor := workerrecords.Actor{
+		SessionID:   sessionID,
+		Role:        workerrecords.RoleCoordinator,
+		PrincipalID: sessionID,
+	}
+	var accounted []string
+	for _, jobID := range jobIDs {
+		jobID = strings.TrimSpace(jobID)
+		if jobID == "" {
+			return fmt.Errorf("verdict worker accounting received empty job id")
+		}
+		names, ok, err := s.Reader.Records.NamesByJob(ctx, jobID)
+		if err != nil {
+			return err
+		}
+		if !ok || names.Handle == "" {
+			return fmt.Errorf("accepted verdict worker job %s has no settled worker result", jobID)
+		}
+		op := workerrecords.Op{ID: "verdict:" + toolCallID + ":" + jobID}
+		if _, err := s.Reader.Records.AccountResult(ctx, actor, op, names.Handle); err != nil && !errors.Is(err, workerrecords.ErrAlreadyAccounted) {
+			return err
+		}
+		accounted = append(accounted, jobID)
+	}
+	if s.Accounted != nil {
+		s.Accounted(sessionID, accounted)
+	}
 	return nil
 }
 

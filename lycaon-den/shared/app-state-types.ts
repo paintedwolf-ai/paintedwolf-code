@@ -503,6 +503,8 @@ export type DenAppStateV1 = {
   version: typeof APP_STATE_VERSION;
   recents: RecentSession[];
   lastActiveProjectId?: string;
+  /** Last committed foreground session id for cold-boot restore (independent of snapshot cache). */
+  lastActiveSessionId?: string;
   /** Stale-until-reconcile project summaries for boot-time home/nav. */
   cachedProjects?: CachedProject[];
   /** Last foreground session transcript snapshot for cold-boot restore. */

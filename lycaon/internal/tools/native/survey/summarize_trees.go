@@ -284,20 +284,25 @@ func (g *summaryTrees) warmingChild(ctx context.Context, resolved projectpaths.R
 	if err != nil {
 		return nil
 	}
-	info, err := os.Lstat(child.Abs)
+	info, err := g.access.reads.Lstat(child)
 	if err != nil {
 		return nil
 	}
-	if info.IsDir() && g.caps.Gather.PruneNestedVCS && gitrepo.IsRoot(child.Abs) {
+	if info.Mode&os.ModeSymlink != 0 {
+		if _, statErr := g.access.reads.Stat(child); statErr != nil {
+			return nil
+		}
+	}
+	if info.Mode.IsDir() && g.caps.Gather.PruneNestedVCS && gitrepo.IsRoot(child.Abs) {
 		g.nested.noteNestedRepoPruned(child.Abs)
 		return nil
 	}
-	n := &summarize.SubtreeNode{Path: display, Kind: summarize.SubtreeKindFile, Material: summarize.Material{SourceFiles: 1, Bytes: info.Size()}}
-	if !info.Mode().IsRegular() {
+	n := &summarize.SubtreeNode{Path: display, Kind: summarize.SubtreeKindFile, Material: summarize.Material{SourceFiles: 1, Bytes: info.Size}}
+	if !info.Mode.IsRegular() {
 		n.Material = summarize.Material{}
 		n.RollupOnly = true
 	}
-	if info.IsDir() {
+	if info.Mode.IsDir() {
 		n.UnknownMaterial = true
 		n.Kind = summarize.SubtreeKindDir
 		n.Material = summarize.Material{}
@@ -330,13 +335,13 @@ func (g *summaryTrees) buildSubtreeForTarget(ctx context.Context, target string)
 	if err != nil {
 		return nil
 	}
-	info, err := os.Stat(resolved.Abs)
+	info, err := g.access.reads.Stat(resolved)
 	if err != nil {
 		return nil
 	}
 	maxDepth := g.caps.Gather.MaxListDepth
 	var root *summarize.SubtreeNode
-	if info.IsDir() {
+	if info.Mode.IsDir() {
 		root = g.buildSubtreeDir(ctx, resolved, maxDepth)
 	} else {
 		root = g.buildSubtreeFile(ctx, resolved.DisplayPath, resolved.Abs, maxDepth)

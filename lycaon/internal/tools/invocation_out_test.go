@@ -30,6 +30,7 @@ const (
 // Every exported field of ToolInvocationOut has exactly one merge rule.
 var invocationOutRules = map[string]mergeRule{
 	"SourceContext":         committedEffect,
+	"ChangedFiles":          committedEffect,
 	"FileEdits":             committedEffect,
 	"FileEditsOmitted":      committedEffect,
 	"SourceReads":           committedEffect,
@@ -90,6 +91,7 @@ func filledOut(t *testing.T) *tools.ToolInvocationOut {
 		}
 	}
 	out.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{sourceTarget("a.go")}}
+	out.ChangedFiles = tools.ChangedFilesState{Paths: []string{"/workspace/a.go"}, Omitted: 1, Incomplete: true}
 	out.SourceDeliveries = []tools.SourceDeliveryTag{{Handle: "delivery-1"}}
 	out.Facts = guidance.ToolResultFacts{ProviderErrorCode: "provider"}.WithFeedback(policycode.ToolOutputTruncated, nil, nil)
 	out.Facts.Confine.Applied = true
@@ -120,7 +122,7 @@ func TestMergeChildAppliesEachFieldRule(t *testing.T) {
 	for _, scope := range []tools.MergeScope{tools.MergeStageOK, tools.MergeStageFailed, tools.MergeProgram} {
 		t.Run(fmt.Sprint(scope), func(t *testing.T) {
 			parent := &tools.ToolInvocationOut{}
-			parent.MergeChild(filledOut(t), scope)
+			parent.MergeChild(t.Context(), filledOut(t), scope)
 			value := reflect.ValueOf(parent).Elem()
 			for name, rule := range invocationOutRules {
 				merged := !value.FieldByName(name).IsZero()
@@ -155,9 +157,23 @@ func TestMergeChildAppliesEachFieldRule(t *testing.T) {
 func TestMergeStageFailedPreservesPublishedPythonPlaces(t *testing.T) {
 	child := filledOut(t)
 	place := guidance.PythonReferencePlaces{ExecutionID: "child-stage", Places: []pythonruntime.ReferencePlace{{Kind: "stdout", Count: 2}}}
-	child.Facts = child.Facts.WithPythonReferencePlaces(place)
+	outside := &guidance.PythonOutsidePaths{
+		Summary: &pythonruntime.OutsidePathSummary{
+			Attempts: 2,
+			Samples:  []pythonruntime.OutsidePathSample{{Path: "/etc/passwd"}},
+		},
+		FolderVars: []string{"repo"},
+	}
+	child.Facts = child.Facts.WithPythonReferencePlaces(place).WithPythonOutsidePaths(outside)
+	for _, scope := range []tools.MergeScope{tools.MergeStageOK, tools.MergeStageFailed, tools.MergeProgram} {
+		var parent tools.ToolInvocationOut
+		parent.MergeChild(t.Context(), child, scope)
+		if parent.Facts.PythonOutsidePaths.Empty() || parent.Facts.PythonOutsidePaths.Summary.Attempts != 2 {
+			t.Fatalf("scope %v lost PythonOutsidePaths: %+v", scope, parent.Facts.PythonOutsidePaths)
+		}
+	}
 	var parent tools.ToolInvocationOut
-	parent.MergeChild(child, tools.MergeStageFailed)
+	parent.MergeChild(t.Context(), child, tools.MergeStageFailed)
 	if !reflect.DeepEqual(parent.Facts.PythonUnresolvedPlaces, []guidance.PythonReferencePlaces{place}) {
 		t.Fatal("failed stage lost its published Python place or count")
 	}
@@ -169,7 +185,10 @@ func TestMergeStageFailedPreservesPublishedPythonPlaces(t *testing.T) {
 func TestMergeChildKeepsSourceContextAndDeliveriesBounded(t *testing.T) {
 	parent := &tools.ToolInvocationOut{}
 	for range 2 {
-		parent.MergeChild(filledOut(t), tools.MergeStageOK)
+		child := filledOut(t)
+		child.ChangedFiles.Omitted = 0
+		child.ChangedFiles.Incomplete = false
+		parent.MergeChild(t.Context(), child, tools.MergeStageOK)
 	}
 	if got := len(parent.SourceContext.Locations); got != 1 {
 		t.Fatalf("a repeated location was recorded %d times", got)
@@ -184,12 +203,75 @@ func TestMergeChildKeepsSourceContextAndDeliveriesBounded(t *testing.T) {
 	for i := range tools.MaxSourceDeliveryTags + 1 {
 		wide.SourceDeliveries = append(wide.SourceDeliveries, tools.SourceDeliveryTag{Handle: fmt.Sprintf("wide-%d", i)})
 	}
-	parent.MergeChild(wide, tools.MergeStageOK)
+	parent.MergeChild(t.Context(), wide, tools.MergeStageOK)
 	if got := len(parent.SourceContext.Locations); got != api.MaxSourceContextLocations || !parent.SourceContext.Truncated {
 		t.Fatalf("locations = %d truncated = %v, want the cap and the truncation mark", got, parent.SourceContext.Truncated)
 	}
 	if got := len(parent.SourceDeliveries); got != tools.MaxSourceDeliveryTags {
 		t.Fatalf("delivery tags = %d, want the cap %d", got, tools.MaxSourceDeliveryTags)
+	}
+}
+
+func TestMergeChildBoundsChangedFilesAndPreservesOrder(t *testing.T) {
+	ctx := t.Context()
+	parent := &tools.ToolInvocationOut{}
+	parent.RecordChangedFile(ctx, "/ws/first.go")
+	parent.RecordChangedFile(ctx, "/ws/second.go")
+	parent.RecordChangedFile(ctx, "/ws/first.go") // duplicate must preserve first order
+
+	failedChild := &tools.ToolInvocationOut{}
+	failedChild.RecordChangedFile(ctx, "/ws/second.go")
+	failedChild.RecordChangedFile(ctx, "/ws/third.go")
+	parent.MergeChild(ctx, failedChild, tools.MergeStageFailed)
+
+	want := []string{"/ws/first.go", "/ws/second.go", "/ws/third.go"}
+	if !reflect.DeepEqual(parent.ChangedFiles.Paths, want) {
+		t.Fatalf("ChangedFiles.Paths = %v, want %v", parent.ChangedFiles.Paths, want)
+	}
+	if parent.ChangedFiles.Omitted != 0 {
+		t.Fatalf("ChangedFiles.Omitted = %d, want 0", parent.ChangedFiles.Omitted)
+	}
+
+	wide := &tools.ToolInvocationOut{}
+	defer func() { _ = wide.CloseChangedFilesSpool() }()
+	defer func() { _ = parent.CloseChangedFilesSpool() }()
+	for i := range tools.MaxChangedFiles + 5 {
+		wide.RecordChangedFile(ctx, fmt.Sprintf("/ws/wide/%d.go", i))
+	}
+	if got := len(wide.ChangedFiles.Paths); got != tools.MaxChangedFiles {
+		t.Fatalf("wide ChangedFiles.Paths = %d, want cap %d", got, tools.MaxChangedFiles)
+	}
+	if wide.ChangedFiles.Omitted != 5 {
+		t.Fatalf("wide ChangedFiles.Omitted = %d, want 5", wide.ChangedFiles.Omitted)
+	}
+	if wide.SourceContext == nil || !wide.SourceContext.Truncated {
+		t.Fatalf("wide overflow did not truncate SourceContext: %+v", wide.SourceContext)
+	}
+
+	parent.MergeChild(t.Context(), wide, tools.MergeStageOK)
+	if got := len(parent.ChangedFiles.Paths); got != tools.MaxChangedFiles {
+		t.Fatalf("merged ChangedFiles.Paths = %d, want cap %d", got, tools.MaxChangedFiles)
+	}
+	if parent.ChangedFiles.Omitted != 8 {
+		t.Fatalf("merged ChangedFiles.Omitted = %d, want 8 (3 displaced + 5 child omitted)", parent.ChangedFiles.Omitted)
+	}
+	if parent.SourceContext == nil || !parent.SourceContext.Truncated {
+		t.Fatalf("merged overflow did not truncate SourceContext: %+v", parent.SourceContext)
+	}
+
+	// Verify prefix + WalkSpilledChangedFiles yields all 4096 + 8 = 4104 entries in exact effect order without loss.
+	walked := append([]string(nil), parent.ChangedFiles.Paths...)
+	if err := parent.WalkSpilledChangedFiles(func(absPath string) error {
+		walked = append(walked, absPath)
+		return nil
+	}); err != nil {
+		t.Fatalf("WalkSpilledChangedFiles: %v", err)
+	}
+	if len(walked) != tools.MaxChangedFiles+8 {
+		t.Fatalf("prefix + spilled yielded %d entries, want %d", len(walked), tools.MaxChangedFiles+8)
+	}
+	if walked[0] != "/ws/first.go" || walked[2] != "/ws/third.go" || walked[len(walked)-1] != fmt.Sprintf("/ws/wide/%d.go", tools.MaxChangedFiles+4) {
+		t.Fatalf("changed files order mismatch: first=%q third=%q last=%q", walked[0], walked[2], walked[len(walked)-1])
 	}
 }
 
@@ -204,9 +286,21 @@ func TestTakeCommittedDrainsOnlyCommittedEffects(t *testing.T) {
 		}
 	}
 	// A location taken earlier is new to the drained value.
-	out.MergeChild(&tools.ToolInvocationOut{SourceContext: &api.SourceContext{Locations: []api.NavigationTarget{sourceTarget("a.go")}}}, tools.MergeStageOK)
+	out.MergeChild(t.Context(), &tools.ToolInvocationOut{SourceContext: &api.SourceContext{Locations: []api.NavigationTarget{sourceTarget("a.go")}}}, tools.MergeStageOK)
 	if out.SourceContext == nil || len(out.SourceContext.Locations) != 1 {
 		t.Fatalf("a drained value refused a location it no longer holds: %+v", out.SourceContext)
+	}
+	// ChangedFiles moves exactly once: second take is empty and previously seen paths record anew.
+	if !reflect.DeepEqual(taken.ChangedFiles.Paths, []string{"/workspace/a.go"}) || taken.ChangedFiles.Omitted != 1 || !taken.ChangedFiles.Incomplete {
+		t.Fatalf("taken ChangedFiles = %+v, want full committed state", taken.ChangedFiles)
+	}
+	second := out.TakeCommitted()
+	if len(second.ChangedFiles.Paths) != 0 || second.ChangedFiles.Omitted != 0 || second.ChangedFiles.Incomplete {
+		t.Fatalf("second TakeCommitted unexpectedly carried ChangedFiles: %+v", second.ChangedFiles)
+	}
+	out.RecordChangedFile(t.Context(), "/workspace/a.go")
+	if !reflect.DeepEqual(out.ChangedFiles.Paths, []string{"/workspace/a.go"}) {
+		t.Fatalf("drained value refused re-recorded changed file: %+v", out.ChangedFiles.Paths)
 	}
 }
 
@@ -223,7 +317,7 @@ func TestConcurrentMergeWriteAndTakeLoseNothing(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			child := &tools.ToolInvocationOut{SourceReads: []agentpresence.Read{{}}}
-			program.MergeChild(child, tools.MergeStageOK)
+			program.MergeChild(t.Context(), child, tools.MergeStageOK)
 		}()
 		go func() {
 			defer wg.Done()
@@ -251,7 +345,7 @@ func TestConcurrentMergeWriteAndTakeLoseNothing(t *testing.T) {
 
 func TestNilOutIgnoresMergesTakesAndWrites(t *testing.T) {
 	var out *tools.ToolInvocationOut
-	out.MergeChild(filledOut(t), tools.MergeProgram)
+	out.MergeChild(t.Context(), filledOut(t), tools.MergeProgram)
 	out.WithLock(func(*tools.ToolInvocationOut) { t.Fatal("a nil value ran a write") })
 	out.AddSourceDelivery(tools.SourceDeliveryTag{Handle: "delivery"})
 	if taken := out.TakeCommitted(); taken == nil || taken.SourceContext != nil {

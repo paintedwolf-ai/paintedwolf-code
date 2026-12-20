@@ -1,0 +1,89 @@
+spec_version: "1.0"
+id: PYTHON_PATH_OUTSIDE_FOLDERS
+kind: policy
+on: tool.post_invoke
+selector: {}
+requires_facts:
+  - paintedwolf.python_outside_attempts
+  - paintedwolf.python_outside_paths_display
+  - paintedwolf.python_outside_withheld
+  - paintedwolf.python_folders_display
+  - paintedwolf.python_outside_read_route
+  - paintedwolf.python_outside_route_command
+  - paintedwolf.python_outside_route_read
+when: 'paintedwolf.python_outside_attempts > 0 && paintedwolf.python_outside_read_route in ["command", "read", "attach"]'
+effect: warn
+x-paintedwolf-category: advisory
+x-paintedwolf-emit: guard:python
+message: Python refused a path outside its folders
+what: '{% if paintedwolf.python_outside_paths_display %}Refused paths include {{ paintedwolf.python_outside_paths_display }}.{% if paintedwolf.python_outside_withheld %} Some refused paths were too long to show.{% endif %}{% else %}{% if paintedwolf.python_outside_withheld %}The refused paths were too long to show.{% else %}Python did not record which paths it refused.{% endif %}{% endif %}'
+cause: '{% if paintedwolf.python_folders_display %}Python can use {{ paintedwolf.python_folders_display }}.{% else %}Python can use only its mounted folders.{% endif %}'
+why: Python cannot request additional file access during a run.
+fix: '{% if paintedwolf.python_outside_route_command %}For a host file operation, use an admitted native utility in `command`. For an outside read, use `cat`.{% else %}{% if paintedwolf.python_outside_route_read %}For an outside read, use `read`. To work in Python, ask the person to attach the folder.{% else %}Ask the person to attach the folder, then use its folder variable in Python.{% endif %}{% endif %}'
+x-paintedwolf-scenarios:
+  - id: command_route
+    vars:
+      tool: python
+      python_outside_attempts: 2
+      python_outside_paths_display: '"/etc/passwd", "/var/log/app.log"'
+      python_outside_withheld: false
+      python_folders_display: '$repo, $scratch'
+      python_outside_read_route: command
+      python_outside_route_command: true
+      python_outside_route_read: false
+    expect_contains:
+      - 'Refused paths include "/etc/passwd", "/var/log/app.log".'
+      - 'Python can use $repo, $scratch.'
+      - 'For a host file operation, use an admitted native utility in `command`. For an outside read, use `cat`.'
+  - id: read_route
+    vars:
+      tool: python
+      python_outside_attempts: 1
+      python_outside_paths_display: '"/opt/data.csv"'
+      python_outside_withheld: true
+      python_folders_display: '$repo'
+      python_outside_read_route: read
+      python_outside_route_command: false
+      python_outside_route_read: true
+    expect_contains:
+      - 'Refused paths include "/opt/data.csv". Some refused paths were too long to show.'
+      - 'Python can use $repo.'
+      - 'For an outside read, use `read`. To work in Python, ask the person to attach the folder.'
+  - id: attach_route
+    vars:
+      tool: command
+      python_outside_attempts: 3
+      python_outside_paths_display: '"/tmp/other.txt"'
+      python_outside_withheld: false
+      python_folders_display: ''
+      python_outside_read_route: attach
+      python_outside_route_command: false
+      python_outside_route_read: false
+    expect_contains:
+      - 'Refused paths include "/tmp/other.txt".'
+      - 'Python can use only its mounted folders.'
+      - 'Ask the person to attach the folder, then use its folder variable in Python.'
+  - id: no_paths_recorded
+    vars:
+      tool: python
+      python_outside_attempts: 1
+      python_outside_paths_display: ''
+      python_outside_withheld: false
+      python_folders_display: '$repo'
+      python_outside_read_route: attach
+      python_outside_route_command: false
+      python_outside_route_read: false
+    expect_contains:
+      - 'Python did not record which paths it refused.'
+  - id: only_withheld_paths
+    vars:
+      tool: python
+      python_outside_attempts: 1
+      python_outside_paths_display: ''
+      python_outside_withheld: true
+      python_folders_display: '$repo'
+      python_outside_read_route: attach
+      python_outside_route_command: false
+      python_outside_route_read: false
+    expect_contains:
+      - 'The refused paths were too long to show.'

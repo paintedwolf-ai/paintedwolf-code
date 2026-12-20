@@ -135,9 +135,9 @@ func TestBR07InvariantI7LiveKickStagingAndRender(t *testing.T) {
 							Digests:   workeroutcomes.NewDigests(),
 							Decisions: decisions,
 						})
-						results.SetResultNotices(func(_ context.Context, askedJob string) (map[string]any, bool, error) {
+						results.SetResultNotices(func(_ context.Context, askedJob string) (map[string]any, int, error) {
 							if askedJob != jobID {
-								return nil, false, nil
+								return nil, 0, nil
 							}
 							return map[string]any{
 								"worker":        "builder",
@@ -147,7 +147,7 @@ func TestBR07InvariantI7LiveKickStagingAndRender(t *testing.T) {
 								"acknowledged":  liveAck,
 								"changed":       liveChanged,
 								"not_applied":   []string(nil),
-							}, true, nil
+							}, 1, nil
 						})
 
 						capture := &capturingKickEngine{inner: baseEngine}
@@ -258,9 +258,9 @@ func TestBR07KickStagingTransientDecisionReadFailureThenRecovery(t *testing.T) {
 		Decisions: decisions,
 	})
 	noticeReads := 0
-	results.SetResultNotices(func(_ context.Context, askedJob string) (map[string]any, bool, error) {
+	results.SetResultNotices(func(_ context.Context, askedJob string) (map[string]any, int, error) {
 		if askedJob != jobID {
-			return nil, false, nil
+			return nil, 0, nil
 		}
 		noticeReads++
 		return map[string]any{
@@ -271,7 +271,7 @@ func TestBR07KickStagingTransientDecisionReadFailureThenRecovery(t *testing.T) {
 			"acknowledged":  true,
 			"changed":       []string{"src/app.go"},
 			"not_applied":   []string(nil),
-		}, true, nil
+		}, 1, nil
 	})
 
 	capture := &capturingKickEngine{inner: baseEngine}

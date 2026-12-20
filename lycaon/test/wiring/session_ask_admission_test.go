@@ -78,6 +78,7 @@ func TestAskWorkerToolsRefuseMutatingDispatchAndContinuation(t *testing.T) {
 	_, err = h.ToolRegistry.Run(ctx, "task", reader, tc)
 	testutil.FailErr(t, "start a read-scoped worker", err)
 	tc.Identity.ToolCallID = "deny-reader-to-writer"
+	tc.Turn.TurnWorkerRoster = ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
 	_, err = h.ToolRegistry.Run(ctx, "instruct_worker", map[string]any{
 		"worker": "reader", "instructions": "Modify file.", "agent_type": orchestration.ProfileImplementer,
 	}, tc)

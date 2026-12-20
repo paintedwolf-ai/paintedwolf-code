@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -64,18 +65,32 @@ func (c *supervisionClock) AfterFunc(d time.Duration, fn func()) func() bool {
 	}
 }
 
-// await returns the next timer of this length. The call's own inline wait shares the clock.
-func (c *supervisionClock) await(want time.Duration) supervisionTimer {
+// awaitOrExit returns the next timer of this length or fails if the command
+// call finishes first. The call's own inline wait shares the clock.
+func (c *supervisionClock) awaitOrExit(t *testing.T, ctx context.Context, want time.Duration, done <-chan programCall) supervisionTimer {
+	t.Helper()
 	for {
-		if event := <-c.scheduled; event.after == want {
-			return event
+		select {
+		case event := <-c.scheduled:
+			if event.after == want {
+				return event
+			}
+		case got, ok := <-done:
+			if !ok {
+				t.Fatalf("command call exited before scheduling %v timer without returning a result", want)
+			}
+			t.Fatalf("command call exited before scheduling %v timer: %s", want, formatProgramCall(got))
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for %v timer: %v", want, ctx.Err())
 		}
 	}
 }
 
-// fireNext waits for the program's timer of this length and fires it.
-func (c *supervisionClock) fireNext(want time.Duration) {
-	c.await(want).fire()
+// fireNextOrExit waits for the program's timer of this length and fires it,
+// failing if the command call finishes first.
+func (c *supervisionClock) fireNextOrExit(t *testing.T, ctx context.Context, want time.Duration, done <-chan programCall) {
+	t.Helper()
+	c.awaitOrExit(t, ctx, want, done).fire()
 }
 
 type programCall struct {
@@ -86,6 +101,7 @@ type programCall struct {
 func callAsync(t *testing.T, ctx context.Context, f *pathsFixture, program string) <-chan programCall {
 	done := make(chan programCall, 1)
 	go func() {
+		defer close(done)
 		raw, err := f.Call(t, ctx, program)
 		var out command.ProgramOutcome
 		if err == nil {
@@ -96,14 +112,43 @@ func callAsync(t *testing.T, ctx context.Context, f *pathsFixture, program strin
 	return done
 }
 
-// awaitFile waits for a file a launched process creates once it is ready.
-func awaitFile(t *testing.T, ctx context.Context, path string) {
+func formatProgramCall(got programCall) string {
+	refusal := "<nil>"
+	if got.outcome.Refusal != nil {
+		refusal = fmt.Sprintf("%+v", *got.outcome.Refusal)
+	}
+	return fmt.Sprintf("state=%q status=%d refusal=%s stdout=%q stderr=%q err=%v",
+		got.outcome.State, got.outcome.Status, refusal, got.outcome.Stdout, got.outcome.Stderr, got.err)
+}
+
+func awaitProgramCall(t *testing.T, ctx context.Context, done <-chan programCall) programCall {
+	t.Helper()
+	select {
+	case got, ok := <-done:
+		if !ok {
+			t.Fatal("command call exited without returning a result")
+		}
+		return got
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for command call: %v", ctx.Err())
+		return programCall{}
+	}
+}
+
+// awaitFile waits for a file a launched process creates once it is ready,
+// failing immediately if the command call exits first.
+func awaitFile(t *testing.T, ctx context.Context, path string, done <-chan programCall) {
 	t.Helper()
 	for {
 		if _, err := os.Stat(path); err == nil {
 			return
 		}
 		select {
+		case got, ok := <-done:
+			if !ok {
+				t.Fatalf("command call exited before %s appeared without returning a result", path)
+			}
+			t.Fatalf("command call exited before %s appeared: %s", path, formatProgramCall(got))
 		case <-ctx.Done():
 			t.Fatalf("%s never appeared", path)
 		case <-time.After(10 * time.Millisecond):
@@ -128,12 +173,12 @@ func TestCommandEntryTimeoutEndsTheInnerCommandWith124(t *testing.T) {
 			clock := newSupervisionClock()
 			f.Runtime.Clock = clock
 			done := callAsync(t, t.Context(), f, tc.program)
-			expire := clock.await(time.Second)
+			expire := clock.awaitOrExit(t, t.Context(), time.Second, done)
 			if tc.external {
-				awaitFile(t, t.Context(), filepath.Join(f.Dir, "ready"))
+				awaitFile(t, t.Context(), filepath.Join(f.Dir, "ready"), done)
 			}
 			expire.fire()
-			got := <-done
+			got := awaitProgramCall(t, t.Context(), done)
 			// The program only settles once the inner command is gone.
 			if got.err != nil || got.outcome.Status != 0 || got.outcome.Stdout != tc.stdout || got.outcome.Refusal != nil {
 				t.Fatalf("timeout outcome: %+v, %v", got.outcome, got.err)
@@ -155,11 +200,11 @@ func TestCommandEntryTimeoutKillAfterEscalates(t *testing.T) {
 			f.Runtime.Clock = clock
 			ready := filepath.Join(f.Dir, "ready")
 			done := callAsync(t, t.Context(), f, `timeout -v `+tc.flags+`-k 2 1 /bin/sh -c 'trap "" TERM; : > ready; while :; do :; done'; echo "status $?"`)
-			expire := clock.await(time.Second)
-			awaitFile(t, t.Context(), ready)
+			expire := clock.awaitOrExit(t, t.Context(), time.Second, done)
+			awaitFile(t, t.Context(), ready, done)
 			expire.fire()
-			clock.fireNext(2 * time.Second)
-			got := <-done
+			clock.fireNextOrExit(t, t.Context(), 2*time.Second, done)
+			got := awaitProgramCall(t, t.Context(), done)
 			if got.err != nil || got.outcome.Stdout != "status "+tc.status+"\n" {
 				t.Fatalf("kill-after outcome: %+v, %v", got.outcome, got.err)
 			}
@@ -177,9 +222,9 @@ func TestCommandEntryTimeoutLeavesTheOuterBoundInCharge(t *testing.T) {
 	f.Runtime.Clock = clock
 	ctx, cancel := context.WithCancel(t.Context())
 	done := callAsync(t, ctx, f, `timeout 600 /bin/sleep 30; echo "status $?"`)
-	clock.await(600 * time.Second)
+	clock.awaitOrExit(t, ctx, 600*time.Second, done)
 	cancel()
-	got := <-done
+	got := awaitProgramCall(t, t.Context(), done)
 	if !errors.Is(got.err, context.Canceled) || strings.Contains(got.outcome.Stdout, "124") {
 		t.Fatalf("outer bound outcome: %+v, %v; want the call interrupted, not status 124", got.outcome, got.err)
 	}

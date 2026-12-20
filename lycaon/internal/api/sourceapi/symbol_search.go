@@ -203,6 +203,17 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 		entry.reset("", nil)
 		return symbolProjectResult{coverage: projectsource.DeclarationCoverage{Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationCatalogRefreshing}}}}
 	}
+	if hasDeclarationGap(result.Coverage.Gaps, projectsource.DeclarationCatalogRefreshing) {
+		entry.reset("", nil)
+		gaps := make([]projectsource.DeclarationGap, 0, len(result.Coverage.Gaps))
+		for _, gap := range result.Coverage.Gaps {
+			if gap.Reason == projectsource.DeclarationPending {
+				continue
+			}
+			gaps = append(gaps, gap)
+		}
+		return symbolProjectResult{coverage: projectsource.DeclarationCoverage{Gaps: gaps}}
+	}
 	if e.beforeRetain != nil {
 		e.beforeRetain()
 	}
@@ -241,6 +252,15 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 		}, len(out.hits)))
 	}
 	return out
+}
+
+func hasDeclarationGap(gaps []projectsource.DeclarationGap, reason projectsource.DeclarationGapReason) bool {
+	for _, gap := range gaps {
+		if gap.Reason == reason {
+			return true
+		}
+	}
+	return false
 }
 
 // symbolProjects groups the leg's roots by project, keeping first appearance

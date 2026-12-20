@@ -254,7 +254,7 @@ func (s *Server) registerProjectRoutes(r chi.Router) {
 	s.registerV1Operation(r, operationGetProject, s.Admin.Project.Projects.HandleGetProject)
 	s.registerV1Operation(r, operationListProjectBackgroundProcesses, s.Admin.Project.Projects.HandleListProjectBackgroundProcesses)
 	s.registerV1Operation(r, operationStopProjectBackgroundProcess, s.Admin.Project.Projects.HandleStopProjectBackgroundProcess)
-	s.registerV1Operation(r, operationListProjectWatches, s.Routes.Watches.handleListProjectWatches)
+	s.registerV1Operation(r, operationGetProjectWatchSnapshot, s.Routes.Watches.handleGetProjectWatchSnapshot)
 	s.registerV1Operation(r, operationCreateStandingWatch, s.Routes.Watches.handleCreateStandingWatch)
 	s.registerV1Operation(r, operationGetProjectWatch, s.Routes.Watches.handleGetProjectWatch)
 	s.registerV1Operation(r, operationUpdateStandingWatch, s.Routes.Watches.handleUpdateStandingWatch)

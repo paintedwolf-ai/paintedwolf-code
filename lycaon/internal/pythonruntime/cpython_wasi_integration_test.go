@@ -41,6 +41,7 @@ func loadRealCPythonRuntime(t *testing.T, useBootstrap bool) (*WazeroRuntime, *I
 		Manifest:            manifest,
 		EnforceImportAudit:  true,
 		UseTrustedBootstrap: useBootstrap,
+		WorkspaceMount:      "/test-ws",
 		ScratchRoot:         t.TempDir(),
 		Clock:               NewSystemClock(),
 		Entropy:             CryptoEntropy{},
@@ -217,8 +218,8 @@ func TestCPythonWASIMediatedWorkspaceImportsAndStopSealing(t *testing.T) {
 		if !res.CleanCompletion || res.ExitCode != 0 {
 			t.Fatalf("expected clean exit 0, got exit=%d clean=%v stderr=%q", res.ExitCode, res.CleanCompletion, res.GuestStderr)
 		}
-		if strings.TrimSpace(stdout.String()) != "from-sibling /workspace" {
-			t.Fatalf("stdout = %q, want %q", stdout.String(), "from-sibling /workspace\n")
+		if strings.TrimSpace(stdout.String()) != "from-sibling /test-ws" {
+			t.Fatalf("stdout = %q, want %q", stdout.String(), "from-sibling /test-ws\n")
 		}
 	})
 
@@ -462,12 +463,12 @@ func TestCPythonWASIPerInvocationScratchIsolation(t *testing.T) {
 	rt, _, _ := loadRealCPythonRuntime(t, true)
 	ctx := context.Background()
 
-	// Call 1 writes /tmp/leak.txt.
+	// Call 1 writes TMPDIR/leak.txt.
 	var out1 bytes.Buffer
 	res1, err := rt.Execute(ctx, Invocation{
 		ExecutionID: "scratch-call-1",
 		Mode:        ModeCode,
-		Code:        "open('/tmp/leak.txt', 'w').write('secret'); import os; print(os.path.exists('/tmp/leak.txt'))",
+		Code:        "import os; p = os.path.join(os.environ['TMPDIR'], 'leak.txt'); open(p, 'w').write('secret'); print(os.path.exists(p))",
 		Stdout:      &out1,
 		Workspace:   newMemWorkspaceAdapter(nil),
 		Limits:      ResourceLimits{Timeout: 30 * time.Second},
@@ -477,12 +478,12 @@ func TestCPythonWASIPerInvocationScratchIsolation(t *testing.T) {
 		t.Fatalf("call 1 failed: clean=%v out=%q stderr=%q", res1.CleanCompletion, out1.String(), res1.GuestStderr)
 	}
 
-	// Call 2 must NOT see /tmp/leak.txt.
+	// Call 2 must NOT see leak.txt in its fresh TMPDIR.
 	var out2 bytes.Buffer
 	res2, err := rt.Execute(ctx, Invocation{
 		ExecutionID: "scratch-call-2",
 		Mode:        ModeCode,
-		Code:        "import os; print(os.path.exists('/tmp/leak.txt'))",
+		Code:        "import os; print(os.path.exists(os.path.join(os.environ['TMPDIR'], 'leak.txt')))",
 		Stdout:      &out2,
 		Workspace:   newMemWorkspaceAdapter(nil),
 		Limits:      ResourceLimits{Timeout: 30 * time.Second},
@@ -520,28 +521,28 @@ func TestCPythonWASISubdirectoryCWD(t *testing.T) {
 			cwd:     "",
 			mode:    ModeCode,
 			code:    "from pathlib import Path; print(Path.cwd(), open('root.txt').read())",
-			wantSub: "/workspace root-data",
+			wantSub: "/test-ws root-data",
 		},
 		{
 			name:    "bench cwd code",
 			cwd:     "bench",
 			mode:    ModeCode,
 			code:    "from pathlib import Path; print(Path.cwd(), open('data.txt').read())",
-			wantSub: "/workspace/bench bench-data",
+			wantSub: "/test-ws/bench bench-data",
 		},
 		{
 			name:    "dot-slash tools/helper cwd code",
 			cwd:     "./tools/helper",
 			mode:    ModeCode,
 			code:    "from pathlib import Path; print(Path.cwd(), open('info.txt').read())",
-			wantSub: "/workspace/tools/helper helper-data",
+			wantSub: "/test-ws/tools/helper helper-data",
 		},
 		{
 			name:    "tools/helper cwd script",
 			cwd:     "tools/helper",
 			mode:    ModeScript,
 			script:  "run.py",
-			wantSub: "/workspace/tools/helper helper-data",
+			wantSub: "/test-ws/tools/helper helper-data",
 		},
 		{
 			name:    "tools/helper cwd unittest module discovery",

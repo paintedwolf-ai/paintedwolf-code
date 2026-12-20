@@ -2,6 +2,7 @@ package promptsource
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/guidancedelivery"
@@ -75,7 +77,8 @@ func (m *Loop) Build() loopwake.LoopDeps {
 			slog.InfoContext(ctx, "workflow wake requesting a turn", "session_id", wake.SessionID, "wake", wake.Wake, "inform", wake.Inform)
 			return m.Submissions.LoopWake(ctx, wake.SessionID)
 		},
-		RunWaitResume: m.Submissions.WaitResume,
+		RunWaitResume:          m.Submissions.WaitResume,
+		OnRecoveredWaitFailure: m.PublishRecoveredWaitFailure,
 		GetSession: func(ctx context.Context, sessionID string) (*api.Session, error) {
 			return m.SessionStore.Get(ctx, sessionID)
 		},
@@ -85,11 +88,18 @@ func (m *Loop) Build() loopwake.LoopDeps {
 			m.Guidance.Emit(ctx, sessionID, inform, env)
 		},
 		IsCoordinatorSession: m.CoordinatorSession,
-		WorkerCycleIdle: func(ctx context.Context, sess *api.Session, completingJobID string) (bool, error) {
+		ParentWorkerReading: func(ctx context.Context, sess *api.Session) (workeroutcomes.ParentReading, error) {
 			if m == nil || sess == nil {
-				return true, nil
+				return workeroutcomes.ParentReading{Known: true}, nil
 			}
-			return workeroutcomes.ParentSessionWorkerCycleIdle(ctx, m.Workers, sess.ProjectID, sess.ID, completingJobID)
+			if m.State != nil {
+				return m.State.ReadParent(ctx, sess)
+			}
+			return workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
+				ProjectID:            sess.ProjectID,
+				CoordinatorSessionID: sess.ID,
+				Ledger:               m.Workers,
+			})
 		},
 		PublishWaitLease: m.PublishWaitLease,
 		HostWakeActionable: loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
@@ -130,9 +140,10 @@ func (m *Loop) Build() loopwake.LoopDeps {
 			},
 		}),
 		LoopWakeSignalDeps: loopwake.LoopWakeSignalDeps{
-			HostTurnBlocked:  m.Turns.HostTurnBlocked,
-			IsEscalated:      m.Escalated,
-			CoordinatorFrame: m.Frame,
+			HostTurnBlocked:       m.Turns.HostTurnBlocked,
+			HostTurnBlockedStatus: m.Turns.HostTurnBlockedStatus,
+			IsEscalated:           m.Escalated,
+			CoordinatorFrame:      m.Frame,
 			BoardWillForceInject: func(ctx context.Context, sess *api.Session, run api.CoordinatorRunContext) bool {
 				return m.Runtime.Board().BoardWillForceInject(ctx, sess, run)
 			},
@@ -150,13 +161,7 @@ func (m *Loop) Build() loopwake.LoopDeps {
 				}
 				return name
 			},
-			CompletionOwed: func(ctx context.Context, sessionID, jobID string) (bool, error) {
-				if m == nil || m.Results == nil {
-					return true, nil
-				}
-				owed, _, err := m.Results.CompletionOwed(ctx, sessionID, jobID)
-				return owed, err
-			},
+			ObserveCompletion: m.Results.ObserveCompletion,
 			HostWakeOverlayPromoteDue: func(ctx context.Context, sessionID string) bool {
 				if m == nil {
 					return false
@@ -171,6 +176,8 @@ func (m *Loop) Build() loopwake.LoopDeps {
 			ScanCycleOpen: func(ctx context.Context, sessionID string) bool {
 				return m != nil && m.ScanInFlight != nil && m.ScanInFlight(ctx, sessionID)
 			},
+			OnReadRecoveryExhausted: m.onReadRecoveryExhausted,
+			OnSettlementBlocked:     m.onSettlementBlocked,
 		},
 		LoopProcessDeps: loopwake.LoopProcessDeps{
 			ProcessRunning: m.Processes.HandlesRunning,
@@ -193,6 +200,30 @@ func (m *Loop) Build() loopwake.LoopDeps {
 		},
 	}
 }
+func (m *Loop) onReadRecoveryExhausted(ctx context.Context, sessionID string, cause error) {
+	slog.ErrorContext(ctx, "coordinator read recovery exhausted", "session_id", sessionID, "error", cause)
+	if m != nil && m.Settlement != nil {
+		if err := m.Settlement.SettleBlocked(ctx, sessionID, api.SessionIdleDispositionTurnError, turnsettlement.ReadFailureCode); err != nil {
+			slog.ErrorContext(ctx, "settle read-recovery exhaustion", "session_id", sessionID, "error", err)
+		}
+	}
+	if m != nil && m.Admission != nil {
+		m.Admission.RoundEnd(ctx, sessionID)
+	}
+}
+
+func (m *Loop) onSettlementBlocked(ctx context.Context, sessionID, reason string) {
+	slog.WarnContext(ctx, "coordinator settlement continuation exhausted", "session_id", sessionID, "reason", reason)
+	if m != nil && m.Settlement != nil {
+		if err := m.Settlement.SettleBlocked(ctx, sessionID, api.SessionIdleDispositionCompleted, turnsettlement.ContinuationExhaustedCode); err != nil {
+			slog.ErrorContext(ctx, "settle bounded continuation exhaustion", "session_id", sessionID, "error", err)
+		}
+	}
+	if m != nil && m.Admission != nil {
+		m.Admission.RoundEnd(ctx, sessionID)
+	}
+}
+
 func (m *Loop) Escalated(sessionID string) bool {
 	if m == nil || m.Grounding == nil {
 		return false
@@ -230,6 +261,7 @@ func (m *Loop) PublishWaitLease(ctx context.Context, sessionID string, lease loo
 		SessionID:    sessionID,
 		Kind:         api.ActivityKindAwaitingWake,
 		Status:       status,
+		Role:         observability.SessionCallRole(sess.ParentSessionID).Activity(),
 		StartedAt:    lease.StartedAt,
 		ToolName:     lease.Tool,
 		ToolCallID:   lease.ToolCallID,
@@ -241,4 +273,30 @@ func (m *Loop) PublishWaitLease(ctx context.Context, sessionID string, lease loo
 
 func (m *Loop) CoordinatorSession(_ context.Context, sess *api.Session) bool {
 	return surface.IsCoordinatorSession(sess)
+}
+
+func (m *Loop) PublishRecoveredWaitFailure(ctx context.Context, failure loopwake.RecoveredWaitFailure) error {
+	if m == nil || m.Events == nil {
+		return nil
+	}
+	projectID := strings.TrimSpace(failure.ProjectID)
+	if projectID == "" {
+		if m.SessionStore == nil {
+			return fmt.Errorf("recovered wait failure for session %q missing project scope", failure.SessionID)
+		}
+		sess, err := m.SessionStore.Get(ctx, failure.SessionID)
+		if err != nil {
+			return fmt.Errorf("resolve project scope for recovered wait failure session %q: %w", failure.SessionID, err)
+		}
+		if sess == nil || strings.TrimSpace(sess.ProjectID) == "" {
+			return fmt.Errorf("recovered wait failure for session %q has empty project scope", failure.SessionID)
+		}
+		projectID = strings.TrimSpace(sess.ProjectID)
+	}
+	return m.Events.PublishSessionHostErrorErr(ctx, projectID, failure.SessionID, api.SessionHostError{
+		Title:   "Worker state unavailable",
+		Message: failure.Condition.Report,
+		Tier:    api.NoticeTierNonCatastrophic,
+		Scope:   api.NoticeScopeSession,
+	})
 }
