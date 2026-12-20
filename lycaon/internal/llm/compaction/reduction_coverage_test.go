@@ -108,7 +108,7 @@ func TestEnrichmentOffersPriorReferencesFirstAndBoundsContiguousCoverage(t *test
 	// Summarizing a later row while an earlier gap remains must not advance SummaryThroughOrd past the gap.
 	gapped, err := applySynthesisResult(first, priorSummary(first), []messageview.ContinuationSource{
 		{MessageID: "m3", Ord: 3, Disposition: messageview.ContinuationSourceSummary},
-	}, first.UnsummarizedGapOrd, defaultMaxContinuationSources, nil)
+	}, prefixGapState{unreadGapOrd: first.UnsummarizedGapOrd}, defaultMaxContinuationSources, nil)
 	testutil.FailErr(t, "apply later source behind gap", err)
 	if gapped.SummaryThroughOrd != 1 || gapped.Reason != messageview.ContinuationReasonReferencesOnly {
 		t.Fatalf("gap hidden by later source: summary_through=%d reason=%q", gapped.SummaryThroughOrd, gapped.Reason)
@@ -262,7 +262,7 @@ func TestOmittedUnsummarizedSourcesPreventFalseAdvanceAndRecoverAfterReload(t *t
 		}
 		sources = append(sources, src)
 	}
-	capped := roundTripContinuation(t, continuationFor(SessionInfo{}, removed, compactionSummary{}, sources, ErrNoLiteProvider, 0, 4))
+	capped := roundTripContinuation(t, continuationFor(SessionInfo{}, removed, compactionSummary{}, sources, ErrNoLiteProvider, prefixGapState{}, 4))
 	if len(capped.Sources) != 4 || capped.UnsummarizedGapOrd != 1 || capped.SummaryThroughOrd != 0 || capped.Reason != messageview.ContinuationReasonReferencesOnly {
 		t.Fatalf("capped baseline = len=%d gap=%d through=%d reason=%q", len(capped.Sources), capped.UnsummarizedGapOrd, capped.SummaryThroughOrd, capped.Reason)
 	}
@@ -279,7 +279,7 @@ func TestOmittedUnsummarizedSourcesPreventFalseAdvanceAndRecoverAfterReload(t *t
 		src.Disposition = messageview.ContinuationSourceSummary
 		summarizedRetained = append(summarizedRetained, src)
 	}
-	held, err := applySynthesisResult(capped, compactionSummary{Facts: []string{"m3..m6"}}, summarizedRetained, capped.UnsummarizedGapOrd, 4, nil)
+	held, err := applySynthesisResult(capped, compactionSummary{Facts: []string{"m3..m6"}}, summarizedRetained, prefixGapState{unreadGapOrd: capped.UnsummarizedGapOrd}, 4, nil)
 	testutil.FailErr(t, "apply retained-only summary behind omitted gap", err)
 	if held.SummaryThroughOrd != 0 || held.UnsummarizedGapOrd != 1 || held.Reason != messageview.ContinuationReasonReferencesOnly {
 		t.Fatalf("watermark advanced across omitted older gap: through=%d gap=%d reason=%q", held.SummaryThroughOrd, held.UnsummarizedGapOrd, held.Reason)
@@ -313,7 +313,7 @@ func TestOmittedUnsummarizedSourcesPreventFalseAdvanceAndRecoverAfterReload(t *t
 	for _, msg := range canonical {
 		plainSources = append(plainSources, messageview.ContinuationSource{MessageID: msg.ID, Ord: msg.Ord, Disposition: messageview.ContinuationSourceReference})
 	}
-	overCap := roundTripContinuation(t, continuationFor(SessionInfo{}, removed, compactionSummary{}, plainSources, ErrNoLiteProvider, 0, 4))
+	overCap := roundTripContinuation(t, continuationFor(SessionInfo{}, removed, compactionSummary{}, plainSources, ErrNoLiteProvider, prefixGapState{}, 4))
 	if len(overCap.Sources) != 4 || overCap.UnsummarizedGapOrd != 5 || overCap.SummaryThroughOrd != 0 {
 		t.Fatalf("over-cap baseline = len=%d gap=%d through=%d", len(overCap.Sources), overCap.UnsummarizedGapOrd, overCap.SummaryThroughOrd)
 	}
@@ -322,7 +322,7 @@ func TestOmittedUnsummarizedSourcesPreventFalseAdvanceAndRecoverAfterReload(t *t
 		src.Disposition = messageview.ContinuationSourceSummary
 		firstFour = append(firstFour, src)
 	}
-	afterFirst, err := applySynthesisResult(overCap, compactionSummary{Facts: []string{"m1..m4"}}, firstFour, overCap.UnsummarizedGapOrd, 4, nil)
+	afterFirst, err := applySynthesisResult(overCap, compactionSummary{Facts: []string{"m1..m4"}}, firstFour, prefixGapState{unreadGapOrd: overCap.UnsummarizedGapOrd}, 4, nil)
 	testutil.FailErr(t, "summarize retained m1..m4", err)
 	afterFirst = roundTripContinuation(t, afterFirst)
 	if afterFirst.SummaryThroughOrd != 4 || afterFirst.UnsummarizedGapOrd != 5 || afterFirst.Reason != messageview.ContinuationReasonReferencesOnly {
@@ -333,7 +333,7 @@ func TestOmittedUnsummarizedSourcesPreventFalseAdvanceAndRecoverAfterReload(t *t
 		[]ContextMessage{{ID: "m7", Ord: 7, Role: "assistant", Content: "later"}},
 		priorSummary(afterFirst),
 		[]messageview.ContinuationSource{{MessageID: "m7", Ord: 7, Disposition: messageview.ContinuationSourceSummary}},
-		nil, afterFirst.UnsummarizedGapOrd, 4)
+		nil, prefixGapState{unreadGapOrd: afterFirst.UnsummarizedGapOrd}, 4)
 	if withLater.SummaryThroughOrd != 4 || withLater.UnsummarizedGapOrd != 5 || withLater.Reason != messageview.ContinuationReasonReferencesOnly {
 		t.Fatalf("later row jumped across omitted m5..m6: through=%d gap=%d reason=%q", withLater.SummaryThroughOrd, withLater.UnsummarizedGapOrd, withLater.Reason)
 	}
@@ -346,5 +346,102 @@ func TestOmittedUnsummarizedSourcesPreventFalseAdvanceAndRecoverAfterReload(t *t
 	}
 	if len(seen) != 2 || seen[0] != "rec-05" || seen[1] != "rec-06" {
 		t.Fatalf("expected only omitted m5..m6 to be synthesized, got seen=%v", seen)
+	}
+}
+
+func TestGapScanDistinguishesExcludedRowsFromDeletionAndAdvancesBounded(t *testing.T) {
+	// Build a canonical transcript with:
+	// - 1 internal (excluded) row at ord 1 that is present in storage and referenced in prior.Sources
+	// - 1 genuinely deleted row referenced at ord 2 (absent from canonical)
+	// - 350 excluded checkpoint rows (ord 3..352, > 4*80 scan cap)
+	// - 1 omitted eligible row at ord 353
+	canonical := []api.Message{
+		{ID: "excluded-1", Ord: 1, Role: api.MessageRoleAssistant, Visibility: api.MessageVisibilityInternal, Content: "internal note"},
+	}
+	for ord := int64(3); ord <= 352; ord++ {
+		canonical = append(canonical, api.Message{
+			ID:                   fmt.Sprintf("ckpt-%03d", ord),
+			Ord:                  ord,
+			Role:                 api.MessageRoleAssistant,
+			CompactionCheckpoint: true,
+			Content:              "checkpoint",
+		})
+	}
+	canonical = append(canonical, api.Message{
+		ID:      "missing-353",
+		Ord:     353,
+		Role:    api.MessageRoleAssistant,
+		Content: "target-353 observation",
+	})
+
+	pagesRead := 0
+	readRange := func(_ context.Context, afterOrd, throughOrd int64, limit int) ([]api.Message, int64, error) {
+		pagesRead++
+		var out []api.Message
+		for _, msg := range canonical {
+			if msg.Ord <= afterOrd || msg.Ord > throughOrd {
+				continue
+			}
+			if limit > 0 && len(out) >= limit {
+				return out, msg.Ord, nil
+			}
+			out = append(out, msg)
+		}
+		return out, 0, nil
+	}
+
+	// Verify exclusion vs deletion: excluded-1 is present in storage so it must NOT
+	// receive ContinuationSourceDeleted; deleted-2 is absent so it DOES receive Deleted.
+	priorExcl := &messageview.Continuation{
+		Format:             messageview.ContinuationFormat,
+		ThroughOrd:         3,
+		UnsummarizedGapOrd: 1,
+		Reason:             messageview.ContinuationReasonReferencesOnly,
+		Sources: []messageview.ContinuationSource{
+			{MessageID: "excluded-1", Ord: 1, Disposition: messageview.ContinuationSourceReference},
+			{MessageID: "deleted-2", Ord: 2, Disposition: messageview.ContinuationSourceReference},
+		},
+	}
+	scan, err := prepareSynthesisPrefix(t.Context(), SessionInfo{
+		PriorContinuation: priorExcl,
+		ReadSourcesAfter:  readRange,
+	}, nil, 80)
+	testutil.FailErr(t, "scan exclusion vs deletion", err)
+	if len(scan.deleted) != 1 || scan.deleted[0].MessageID != "deleted-2" {
+		t.Fatalf("expected only absent deleted-2 to be marked deleted, got %+v", scan.deleted)
+	}
+
+	// Verify bounded multi-page advance: 350 excluded checkpoints (> 4*80) before
+	// missing-353 advances SummaryThroughOrd on pass 1 within maxGapScanPages reads
+	// and reaches missing-353 on pass 2.
+	pagesRead = 0
+	var synthesized []string
+	c := savingsCompactor(t, continuationTestSummarizer(func(_ context.Context, _, input string, _ int) (string, error) {
+		if strings.Contains(input, "target-353") {
+			synthesized = append(synthesized, "missing-353")
+		}
+		return llmtest.SummaryJSON("Synthesized target-353.")
+	}))
+	c.cfg.MessageSlice = 80
+	priorLong := &messageview.Continuation{
+		Format:             messageview.ContinuationFormat,
+		ThroughOrd:         353,
+		SummaryThroughOrd:  2,
+		UnsummarizedGapOrd: 3,
+		Reason:             messageview.ContinuationReasonReferencesOnly,
+	}
+	pass1, err := c.EnrichContinuation(t.Context(), SessionInfo{ReadSourcesAfter: readRange}, nil, priorLong, nil)
+	testutil.FailErr(t, "pass 1 bounded excluded scan", err)
+	if pagesRead != maxGapScanPages || pass1.SummaryThroughOrd <= priorLong.SummaryThroughOrd ||
+		pass1.UnsummarizedGapOrd != pass1.SummaryThroughOrd+1 || pass1.Reason != messageview.ContinuationReasonReferencesOnly || len(synthesized) != 0 {
+		t.Fatalf("pass 1 bounded scan = pages=%d through=%d gap=%d reason=%q synth=%v",
+			pagesRead, pass1.SummaryThroughOrd, pass1.UnsummarizedGapOrd, pass1.Reason, synthesized)
+	}
+	pass2, err := c.EnrichContinuation(t.Context(), SessionInfo{ReadSourcesAfter: readRange}, nil, roundTripContinuation(t, pass1), nil)
+	testutil.FailErr(t, "pass 2 reach gap after excluded pages", err)
+	if pass2.SummaryThroughOrd != 353 || pass2.UnsummarizedGapOrd != 0 ||
+		pass2.Reason != messageview.ContinuationReasonSummarized || len(synthesized) != 1 {
+		t.Fatalf("pass 2 gap recovery = through=%d gap=%d reason=%q synth=%v",
+			pass2.SummaryThroughOrd, pass2.UnsummarizedGapOrd, pass2.Reason, synthesized)
 	}
 }

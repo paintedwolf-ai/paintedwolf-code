@@ -34,34 +34,47 @@ func (c *SimpleCompactor) summaryBudget(ctx context.Context) SummaryBudget {
 	return budget
 }
 
+const maxGapScanPages = 4
+
+type prefixGapState struct {
+	unreadGapOrd      int64
+	scannedThroughOrd int64
+}
+
+type prefixScanResult struct {
+	prefix  []ContextMessage
+	deleted []messageview.ContinuationSource
+	gap     prefixGapState
+}
+
 // summarizePrefix accounts for every source even when synthesis is unavailable.
-// The returned unreadGapOrd is the lowest canonical Ord of an unsummarized gap
-// that was not loaded into sources (0 when sources covers every outstanding row).
-func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo, prefix []ContextMessage, beforeCall func(context.Context) error) (compactionSummary, []messageview.ContinuationSource, int64, error) {
+// The returned prefixGapState records the lowest unread gap Ord (0 when sources
+// covers every outstanding row) and any verified-empty/excluded prefix scanned.
+func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo, prefix []ContextMessage, beforeCall func(context.Context) error) (compactionSummary, []messageview.ContinuationSource, prefixGapState, error) {
 	summary := priorSummary(info.PriorContinuation)
-	prefix, deletedSources, unreadGapOrd, err := prepareSynthesisPrefix(ctx, info, prefix, max(c.cfg.MessageSlice, defaultMaxContinuationSources))
+	scan, err := prepareSynthesisPrefix(ctx, info, prefix, max(c.cfg.MessageSlice, defaultMaxContinuationSources))
 	if err != nil {
-		return summary, nil, unreadGapOrd, err
+		return summary, nil, scan.gap, err
 	}
-	sources, segments, sourceErr := continuationSegments(prefix, c.cfg.SummaryMessageTokens)
+	sources, segments, sourceErr := continuationSegments(scan.prefix, c.cfg.SummaryMessageTokens)
 	combinedSources := func() []messageview.ContinuationSource {
-		if len(deletedSources) == 0 {
+		if len(scan.deleted) == 0 {
 			return sources
 		}
-		return append(append([]messageview.ContinuationSource(nil), deletedSources...), sources...)
+		return append(append([]messageview.ContinuationSource(nil), scan.deleted...), sources...)
 	}
 	if sourceErr != nil {
-		return summary, combinedSources(), unreadGapOrd, sourceErr
+		return summary, combinedSources(), scan.gap, sourceErr
 	}
 	if len(segments) == 0 {
-		return summary, combinedSources(), unreadGapOrd, nil
+		return summary, combinedSources(), scan.gap, nil
 	}
 	if c.summary == nil {
-		return summary, combinedSources(), unreadGapOrd, fmt.Errorf("summarizer unavailable")
+		return summary, combinedSources(), scan.gap, fmt.Errorf("summarizer unavailable")
 	}
 	system, err := guidance.RenderCompactionSystemPrompt(ctx, guidance.CompactionSessionSummarySystemRef)
 	if err != nil {
-		return summary, combinedSources(), unreadGapOrd, err
+		return summary, combinedSources(), scan.gap, err
 	}
 	budget := c.summaryBudget(ctx)
 	calls, position := 0, 0
@@ -81,17 +94,17 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 			}
 			if beforeCall != nil {
 				if err := beforeCall(ctx); err != nil {
-					return compactionSummary{}, nil, unreadGapOrd, err
+					return compactionSummary{}, nil, scan.gap, err
 				}
 			}
 			calls++
 			callCtx := WithSummaryFormat(ctx)
 			raw, callErr := c.summary.Summarize(callCtx, system, input.Text, budget.Output)
 			if ctx.Err() != nil {
-				return summary, combinedSources(), unreadGapOrd, ctx.Err()
+				return summary, combinedSources(), scan.gap, ctx.Err()
 			}
 			if callErr != nil && !retryCompactionProviderError(callErr) {
-				return summary, combinedSources(), unreadGapOrd, callErr
+				return summary, combinedSources(), scan.gap, callErr
 			}
 			var next compactionSummary
 			if callErr == nil {
@@ -119,17 +132,19 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 	if position < len(segments) && err == nil {
 		err = fmt.Errorf("summary work budget exhausted; remaining sources are referenced")
 	}
-	return summary, combinedSources(), unreadGapOrd, err
+	return summary, combinedSources(), scan.gap, err
 }
 
 // prepareSynthesisPrefix offers the prior record's referenced sources, oldest
 // first, ahead of the rows this pass removed, so a bounded pass closes gaps
 // first. When bounded source retention omitted earlier unsummarized rows, it
-// recovers them from ReadSourcesAfter; if ReadSourcesAfter is unavailable, it
-// preserves UnsummarizedGapOrd so coverage never advances across the gap.
-func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []ContextMessage, scanLimit int) ([]ContextMessage, []messageview.ContinuationSource, int64, error) {
+// recovers them from ReadSourcesAfter across bounded pages (recording raw
+// presence before filtering so excluded rows are not conflated with deletion);
+// if ReadSourcesAfter is unavailable, it preserves UnsummarizedGapOrd so
+// coverage never advances across the gap.
+func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []ContextMessage, scanLimit int) (prefixScanResult, error) {
 	if info.PriorContinuation == nil {
-		return removed, nil, 0, nil
+		return prefixScanResult{prefix: removed}, nil
 	}
 	offered := make(map[string]bool, len(removed))
 	for _, row := range removed {
@@ -138,29 +153,48 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 	prior := info.PriorContinuation
 	if prior.UnsummarizedGapOrd > 0 && info.ReadSourcesAfter != nil {
 		afterOrd := min(prior.SummaryThroughOrd, prior.UnsummarizedGapOrd-1)
-		windowRows, unreadOrd, err := info.ReadSourcesAfter(ctx, afterOrd, prior.ThroughOrd, scanLimit)
-		if err != nil {
-			return nil, nil, prior.UnsummarizedGapOrd, err
-		}
-		windowRows = api.DropDerivedMidTurnNotes(api.FilterPromptHistory(windowRows))
+		cursor := afterOrd
 		summarized := make(map[string]bool, len(prior.Sources))
 		for _, source := range prior.Sources {
 			if !source.NeedsSynthesis() {
 				summarized[source.MessageID] = true
 			}
 		}
-		windowIDs := make(map[string]bool, len(windowRows))
+		presentIDs := make(map[string]bool)
 		var rows []api.Message
-		for _, row := range windowRows {
-			windowIDs[row.ID] = true
-			if offered[row.ID] || summarized[row.ID] || row.CompactionCheckpoint || messageview.IsCompactionSummary(row.ContentParts) {
-				continue
+		var unreadOrd int64
+		var scannedThrough int64
+		for pageNum := 0; pageNum < maxGapScanPages; pageNum++ {
+			page, nextUnread, err := info.ReadSourcesAfter(ctx, cursor, prior.ThroughOrd, scanLimit)
+			if err != nil {
+				return prefixScanResult{gap: prefixGapState{unreadGapOrd: prior.UnsummarizedGapOrd}}, err
 			}
-			rows = append(rows, row)
+			unreadOrd = nextUnread
+			for _, raw := range page {
+				presentIDs[raw.ID] = true
+			}
+			filtered := api.DropDerivedMidTurnNotes(api.FilterPromptHistory(page))
+			for _, row := range filtered {
+				if offered[row.ID] || summarized[row.ID] || row.CompactionCheckpoint || messageview.IsCompactionSummary(row.ContentParts) {
+					continue
+				}
+				rows = append(rows, row)
+			}
+			if len(rows) > 0 {
+				break
+			}
+			if len(page) > 0 {
+				scannedThrough = max(scannedThrough, page[len(page)-1].Ord)
+				cursor = page[len(page)-1].Ord
+			}
+			if nextUnread == 0 || len(page) == 0 {
+				scannedThrough = max(scannedThrough, prior.ThroughOrd)
+				break
+			}
 		}
 		var deleted []messageview.ContinuationSource
 		for _, source := range prior.Sources {
-			if !source.NeedsSynthesis() || offered[source.MessageID] || windowIDs[source.MessageID] {
+			if !source.NeedsSynthesis() || offered[source.MessageID] || presentIDs[source.MessageID] {
 				continue
 			}
 			if source.Ord > afterOrd && (unreadOrd == 0 || source.Ord < unreadOrd) {
@@ -168,14 +202,22 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 				deleted = append(deleted, source)
 			}
 		}
-		if len(rows) == 0 {
-			return removed, deleted, unreadOrd, nil
+		prefix := removed
+		if len(rows) > 0 {
+			prefix = append(ContextMessagesFromAPI(rows), removed...)
 		}
-		return append(ContextMessagesFromAPI(rows), removed...), deleted, unreadOrd, nil
+		return prefixScanResult{
+			prefix:  prefix,
+			deleted: deleted,
+			gap: prefixGapState{
+				unreadGapOrd:      unreadOrd,
+				scannedThroughOrd: scannedThrough,
+			},
+		}, nil
 	}
 	unreadGapOrd := prior.UnsummarizedGapOrd
 	if info.ReadSource == nil {
-		return removed, nil, unreadGapOrd, nil
+		return prefixScanResult{prefix: removed, gap: prefixGapState{unreadGapOrd: unreadGapOrd}}, nil
 	}
 	var pending []messageview.ContinuationSource
 	for _, source := range prior.Sources {
@@ -189,7 +231,7 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 	for _, source := range pending {
 		row, ok, err := info.ReadSource(ctx, source.MessageID)
 		if err != nil {
-			return nil, nil, unreadGapOrd, err
+			return prefixScanResult{gap: prefixGapState{unreadGapOrd: unreadGapOrd}}, err
 		}
 		if !ok {
 			source.Disposition = messageview.ContinuationSourceDeleted
@@ -198,10 +240,15 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 		}
 		rows = append(rows, row)
 	}
-	if len(rows) == 0 {
-		return removed, deleted, unreadGapOrd, nil
+	prefix := removed
+	if len(rows) > 0 {
+		prefix = append(ContextMessagesFromAPI(api.DropDerivedMidTurnNotes(rows)), removed...)
 	}
-	return append(ContextMessagesFromAPI(api.DropDerivedMidTurnNotes(rows)), removed...), deleted, unreadGapOrd, nil
+	return prefixScanResult{
+		prefix:  prefix,
+		deleted: deleted,
+		gap:     prefixGapState{unreadGapOrd: unreadGapOrd},
+	}, nil
 }
 
 // summarizedThrough ends at the last source of the unbroken summarized run from

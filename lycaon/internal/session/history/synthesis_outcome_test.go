@@ -313,3 +313,95 @@ func TestIdleEnrichmentRecoversOmittedSourcesAboveCapAfterPersistedReload(t *tes
 		t.Fatalf("persisted reload gap recovery failed: view=%+v calls=%d", view.Continuation, model.calls)
 	}
 }
+
+func TestIdleEnrichmentAdvancesAcrossFullExcludedPagesToReachGap(t *testing.T) {
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.MessageSlice = 80
+	cfg.MaxContinuationSources = 4
+	svc, mem := newCompactionManager(t, cfg)
+	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+	model := &synthesisTestModel{callback: func() (string, error) {
+		return `{"facts":["Recovered gap beyond excluded pages"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`, nil
+	}}
+	sc := compaction.NewSimpleCompactor(cfg, model)
+	svc.SetCompactor(sc)
+
+	sess, err := mem.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	// Seed 340 excluded internal rows (> 4 full pages of 80) followed by one
+	// omitted eligible observation and 4 retained recorded-detail rows.
+	var msgs []api.Message
+	for i := 1; i <= 340; i++ {
+		msgs = append(msgs, api.Message{
+			ID:         fmt.Sprintf("excl-%03d", i),
+			Role:       api.MessageRoleAssistant,
+			Visibility: api.MessageVisibilityInternal,
+			Content:    fmt.Sprintf("internal excluded row %03d.", i),
+		})
+	}
+	msgs = append(msgs, api.Message{
+		ID:      "omitted-gap-341",
+		Role:    api.MessageRoleAssistant,
+		Content: "omitted canonical observation beyond excluded pages.",
+	})
+	for i := 342; i <= 345; i++ {
+		msgs = append(msgs, api.Message{
+			ID:      fmt.Sprintf("retained-%03d", i),
+			Role:    api.MessageRoleAssistant,
+			Content: fmt.Sprintf("retained recorded observation %03d.", i),
+		})
+	}
+	testutil.FailErr(t, "append canonical rows", mem.Transcript.AppendMessages(t.Context(), sess.ID, msgs...))
+	rows, err := mem.Transcript.GetMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "read canonical rows", err)
+	last := rows[len(rows)-1]
+
+	record := &messageview.Continuation{
+		Format:             messageview.ContinuationFormat,
+		Window:             8192,
+		ThroughOrd:         last.Ord,
+		UnsummarizedGapOrd: rows[0].Ord,
+		Reason:             messageview.ContinuationReasonReferencesOnly,
+		Sources: []messageview.ContinuationSource{
+			{MessageID: rows[341].ID, Ord: rows[341].Ord, Conclusion: "recorded", Disposition: messageview.ContinuationSourceSummary},
+			{MessageID: rows[342].ID, Ord: rows[342].Ord, Conclusion: "recorded", Disposition: messageview.ContinuationSourceSummary},
+			{MessageID: rows[343].ID, Ord: rows[343].Ord, Conclusion: "recorded", Disposition: messageview.ContinuationSourceSummary},
+			{MessageID: rows[344].ID, Ord: rows[344].Ord, Conclusion: "recorded", Disposition: messageview.ContinuationSourceSummary},
+		},
+	}
+	baseline := synthesisTestBaseline(last, record, "published")
+	testutil.FailErr(t, "persist baseline with excluded prefix", mem.Compaction.PutCompactionView(t.Context(), sess.ID, baseline))
+
+	// Pass 1: bounded scan crosses 4 full excluded pages (320 rows) and publishes
+	// advanced SummaryThroughOrd without stalling or calling the model.
+	svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
+	testutil.FailErr(t, "wait pass 1 excluded scan", svc.Runner.WaitContext(t.Context()))
+	view1, ok, err := mem.Compaction.GetCompactionView(t.Context(), sess.ID)
+	testutil.FailErr(t, "reload after pass 1", err)
+	if !ok || view1.Continuation == nil || view1.Continuation.SummaryThroughOrd == 0 ||
+		view1.Continuation.UnsummarizedGapOrd != view1.Continuation.SummaryThroughOrd+1 ||
+		view1.Continuation.Reason != messageview.ContinuationReasonReferencesOnly || model.calls != 0 {
+		t.Fatalf("pass 1 did not publish bounded cursor advance: view=%+v calls=%d", view1.Continuation, model.calls)
+	}
+
+	// Pass 2: starts at published cursor, crosses remaining 20 excluded rows,
+	// synthesizes omitted-gap-341 without re-synthesizing retained 342..345,
+	// clears UnsummarizedGapOrd, and publishes summarized coverage.
+	svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
+	testutil.FailErr(t, "wait pass 2 gap synthesis", svc.Runner.WaitContext(t.Context()))
+	view2, ok, err := mem.Compaction.GetCompactionView(t.Context(), sess.ID)
+	testutil.FailErr(t, "reload after pass 2", err)
+	if !ok || view2.Continuation == nil || view2.Continuation.SummaryThroughOrd != last.Ord ||
+		view2.Continuation.UnsummarizedGapOrd != 0 || view2.Continuation.Reason != messageview.ContinuationReasonSummarized ||
+		model.calls != 1 {
+		t.Fatalf("pass 2 did not converge after excluded pages: view=%+v calls=%d", view2.Continuation, model.calls)
+	}
+
+	// Pass 3: settled view makes zero further calls.
+	model.calls = 0
+	svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
+	testutil.FailErr(t, "wait pass 3 settled", svc.Runner.WaitContext(t.Context()))
+	if model.calls != 0 {
+		t.Fatalf("settled view made %d extra calls, want 0", model.calls)
+	}
+}

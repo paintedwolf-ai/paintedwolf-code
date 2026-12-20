@@ -252,7 +252,7 @@ func TestRepeatedContinuationKeepsBoundedEvidenceAddresses(t *testing.T) {
 			removed = append(removed, ContextMessage{ID: id, Ord: ord, Role: "assistant", Content: "Ready"})
 			sources = append(sources, messageview.ContinuationSource{MessageID: id, Ord: ord, Disposition: "reference"})
 		}
-		record = continuationFor(SessionInfo{PriorContinuation: record}, removed, priorSummary(record), sources, nil, record.UnsummarizedGapOrd, defaultMaxContinuationSources)
+		record = continuationFor(SessionInfo{PriorContinuation: record}, removed, priorSummary(record), sources, nil, prefixGapState{unreadGapOrd: record.UnsummarizedGapOrd}, defaultMaxContinuationSources)
 		if len(record.Sources) > defaultMaxContinuationSources || record.ThroughOrd != removed[2].Ord {
 			t.Fatal("repeated continuation grew its index or lost canonical coverage")
 		}
