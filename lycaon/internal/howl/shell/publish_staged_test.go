@@ -178,6 +178,7 @@ func assertReopenedMatchesStaged(t *testing.T, stagedPath, committedPath string)
 	// Check every user table's rows and sqlite_sequence.
 	rows, err := sdb.QueryContext(t.Context(), "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'howl_%' AND name NOT LIKE 'sqlite_%' AND sql NOT LIKE 'CREATE VIRTUAL TABLE%' ORDER BY name")
 	testutil.FailErr(t, "list tables", err)
+	defer func() { _ = rows.Close() }()
 	var tables []string
 	for rows.Next() {
 		var name string
@@ -185,7 +186,6 @@ func assertReopenedMatchesStaged(t *testing.T, stagedPath, committedPath string)
 		tables = append(tables, name)
 	}
 	testutil.FailErr(t, "list tables err", rows.Err())
-	_ = rows.Close()
 
 	for _, tbl := range tables {
 		sRows := dumpTableRows(t, sdb, tbl)

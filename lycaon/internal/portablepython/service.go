@@ -747,33 +747,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 	var workspace *workspaceDevice
 	var fileOnly *fileOnlySettlement
-	if req.Databases != nil && s.WorkspaceAvailable() && workspaceImportFree(execCtx, inv) {
-		if access, err := req.Databases(execCtx, execID); err == nil {
-			if access.OperationID == "" {
-				access.OperationID = execID
-			}
-			if access.SettlementStore == nil {
-				access.SettlementStore = req.Settlement.Store
-			}
-			if access.StepHook == nil {
-				access.StepHook = req.Settlement.StepHook
-			}
-			if session := newWorkspaceSession(execCtx, access, stopLatch, observer); session != nil {
-				workspace = &workspaceDevice{session: session}
-				inv.ExtraSysMounts[pythonruntime.WorkspaceMount] = workspace
-				inv.DatabaseNamespace = session.access.Namespace
-				inv.Workspace = workspaceSettlement{inv.Workspace, workspace}
-			}
-		}
-	} else if req.Settlement.Store != nil {
-		fileOnly = &fileOnlySettlement{
-			OverlayAdapter: overlay,
-			execID:         execID,
-			receipts:       req.Settlement.Store,
-			stepHook:       req.Settlement.StepHook,
-		}
-		inv.Workspace = fileOnly
-	}
+	workspace, fileOnly = s.attachWorkspaceSettlement(execCtx, req, execID, overlay, stopLatch, observer, &inv)
 	startedAt := s.clock.Now().UTC()
 	res, err := func() (_ *pythonruntime.ExecutionResult, runErr error) {
 		defer guestHTTPAdapter.CloseAll()
@@ -818,6 +792,49 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 	return resp, nil
+}
+
+func (s *Service) attachWorkspaceSettlement(
+	execCtx context.Context,
+	req ToolRequest,
+	execID string,
+	overlay *pythondocuments.OverlayAdapter,
+	stopLatch *pythonruntime.StopLatch,
+	observer *pythonadmission.AdmissionObserver,
+	inv *pythonruntime.Invocation,
+) (*workspaceDevice, *fileOnlySettlement) {
+	if req.Databases != nil && s.WorkspaceAvailable() && workspaceImportFree(execCtx, *inv) {
+		if access, err := req.Databases(execCtx, execID); err == nil {
+			if access.OperationID == "" {
+				access.OperationID = execID
+			}
+			if access.SettlementStore == nil {
+				access.SettlementStore = req.Settlement.Store
+			}
+			if access.StepHook == nil {
+				access.StepHook = req.Settlement.StepHook
+			}
+			if session := newWorkspaceSession(execCtx, access, stopLatch, observer); session != nil {
+				ws := &workspaceDevice{session: session}
+				inv.ExtraSysMounts[pythonruntime.WorkspaceMount] = ws
+				inv.DatabaseNamespace = session.access.Namespace
+				inv.Workspace = workspaceSettlement{inv.Workspace, ws}
+				return ws, nil
+			}
+		}
+		return nil, nil
+	}
+	if req.Settlement.Store != nil {
+		fo := &fileOnlySettlement{
+			OverlayAdapter: overlay,
+			execID:         execID,
+			receipts:       req.Settlement.Store,
+			stepHook:       req.Settlement.StepHook,
+		}
+		inv.Workspace = fo
+		return nil, fo
+	}
+	return nil, nil
 }
 
 func (s *Service) replayDurableSettlement(

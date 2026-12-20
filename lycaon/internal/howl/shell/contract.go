@@ -61,8 +61,8 @@ type Lease struct {
 	Staged     func(StagedClose) error
 	Concurrent func() bool
 	Validate   func(context.Context) error
-	Authorize func(context.Context, string) error
-	Close     func() error
+	Authorize  func(context.Context, string) error
+	Close      func() error
 }
 
 // Stager is a broker that can give a writable invocation a staged image of

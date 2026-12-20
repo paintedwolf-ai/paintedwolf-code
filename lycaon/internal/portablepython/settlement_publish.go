@@ -570,9 +570,9 @@ func (f *fileOnlySettlement) Settle(ctx context.Context, clean bool) (*pythonrun
 			return report, err
 		}
 	}
-	mutations := f.OverlayAdapter.SnapshotMutations()
+	mutations := f.SnapshotMutations()
 	if len(mutations) == 0 {
-		f.OverlayAdapter.ClearOverlay()
+		f.ClearOverlay()
 		return &pythonruntime.SettlementReport{CleanCompletion: true}, nil
 	}
 	if f.stepHook != nil {
@@ -584,13 +584,13 @@ func (f *fileOnlySettlement) Settle(ctx context.Context, clean bool) (*pythonrun
 			return report, err
 		}
 	}
-	if err := f.OverlayAdapter.Preflight(ctx); err != nil {
+	if err := f.Preflight(ctx); err != nil {
 		report := &pythonruntime.SettlementReport{CleanCompletion: false, PartialFailure: err, PartialFailureError: err.Error()}
 		var conflictErr *pythondocuments.RevisionConflictError
 		if errors.As(err, &conflictErr) {
 			report.Conflicts = append(report.Conflicts, conflictErr.Conflict)
 		}
-		f.OverlayAdapter.ClearOverlay()
+		f.ClearOverlay()
 		dec := SettlementDecision{ExecutionID: f.execID, Kind: CommitKindFileOnly, Decision: DatabaseRefused, Reason: "file_conflict", FileReport: report}
 		_ = f.receipts.Save(dec)
 		f.decision = &dec
@@ -605,18 +605,18 @@ func (f *fileOnlySettlement) Settle(ctx context.Context, clean bool) (*pythonrun
 		CommittedSteps:   []string{"outbox_written"},
 	}
 	if err := f.receipts.Save(pending); err != nil {
-		f.OverlayAdapter.ClearOverlay()
+		f.ClearOverlay()
 		return &pythonruntime.SettlementReport{CleanCompletion: false, PartialFailure: err, PartialFailureError: err.Error()}, err
 	}
 	if f.stepHook != nil {
 		if err := f.stepHook(ctx, "overlay_publish"); err != nil {
-			f.OverlayAdapter.ClearOverlay()
+			f.ClearOverlay()
 			f.decision = &pending
 			return &pythonruntime.SettlementReport{CleanCompletion: false, PartialFailure: err, PartialFailureError: err.Error()}, err
 		}
 	}
-	report, pubErr := pythondocuments.PublishMutations(context.WithoutCancel(ctx), f.OverlayAdapter.Store(), mutations)
-	f.OverlayAdapter.ClearOverlay()
+	report, pubErr := pythondocuments.PublishMutations(context.WithoutCancel(ctx), f.Store(), mutations)
+	f.ClearOverlay()
 	pending.FileReport = report
 	if pubErr == nil {
 		pending.Decision = DatabasePublished

@@ -181,26 +181,12 @@ func readTables(ctx context.Context, c *sql.Conn, objs map[string]schemaObject) 
 		if err := c.QueryRowContext(ctx, "SELECT wr FROM pragma_table_list WHERE schema='main' AND name=?", o.Name).Scan(&ti.WithoutRowID); err != nil {
 			return nil, err
 		}
-		cols, err := c.QueryContext(ctx, "SELECT name,type,\"notnull\",pk,hidden FROM pragma_table_xinfo(?,'main') ORDER BY cid", o.Name)
+		cols, pkCols, err := readTableColumns(ctx, c, o.Name)
 		if err != nil {
 			return nil, err
 		}
-		for cols.Next() {
-			var ci columnInfo
-			var nn int
-			if err := cols.Scan(&ci.Name, &ci.Type, &nn, &ci.PK, &ci.Hidden); err != nil {
-				_ = cols.Close()
-				return nil, err
-			}
-			ci.NotNull = nn != 0
-			ti.Columns = append(ti.Columns, ci)
-			if ci.PK > 0 {
-				ti.PKColumns = append(ti.PKColumns, ci)
-			}
-		}
-		if err := errors.Join(cols.Err(), cols.Close()); err != nil {
-			return nil, err
-		}
+		ti.Columns = cols
+		ti.PKColumns = pkCols
 		// #nosec G202 -- quote escapes the verified table name.
 		if err := c.QueryRowContext(ctx, "SELECT count(*) FROM main."+quote(o.Name)).Scan(&ti.RowCount); err != nil {
 			return nil, err
@@ -208,6 +194,28 @@ func readTables(ctx context.Context, c *sql.Conn, objs map[string]schemaObject) 
 		out[admit.Fold(o.Name)] = ti
 	}
 	return out, nil
+}
+
+func readTableColumns(ctx context.Context, c *sql.Conn, tableName string) ([]columnInfo, []columnInfo, error) {
+	cols, err := c.QueryContext(ctx, "SELECT name,type,\"notnull\",pk,hidden FROM pragma_table_xinfo(?,'main') ORDER BY cid", tableName)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = cols.Close() }()
+	var all, pks []columnInfo
+	for cols.Next() {
+		var ci columnInfo
+		var nn int
+		if err := cols.Scan(&ci.Name, &ci.Type, &nn, &ci.PK, &ci.Hidden); err != nil {
+			return nil, nil, err
+		}
+		ci.NotNull = nn != 0
+		all = append(all, ci)
+		if ci.PK > 0 {
+			pks = append(pks, ci)
+		}
+	}
+	return all, pks, cols.Err()
 }
 
 func (in *stagedInspect) computeChangedTables(ctx context.Context) error {
@@ -468,10 +476,13 @@ func triggerWritesOtherTable(ctx context.Context, c *sql.Conn, ti tableInfo) (bo
 		stmts = append(stmts, "UPDATE main."+quote(ti.Name)+" SET "+strings.Join(sets, ","))
 	}
 	for _, text := range stmts {
-		stmt, err := c.PrepareContext(ctx, text)
-		if err == nil {
-			_ = stmt.Close()
-		}
+		func() {
+			stmt, err := c.PrepareContext(ctx, text)
+			if err != nil {
+				return
+			}
+			defer func() { _ = stmt.Close() }()
+		}()
 		if cross {
 			return true, nil
 		}
