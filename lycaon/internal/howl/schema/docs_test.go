@@ -32,7 +32,7 @@ func parseReferenceSections(doc string) ([]refSection, error) {
 		if inFence {
 			if isClosingFence(trimmed, fenceChar, fenceLen) {
 				sql := strings.TrimSuffix(strings.TrimSpace(strings.Join(buf, "\n")), ";")
-				if cur != nil {
+				if cur != nil && strings.HasPrefix(strings.ToUpper(sql), "CREATE ") {
 					cur.SQLBlocks = append(cur.SQLBlocks, sql)
 				}
 				inFence = false
