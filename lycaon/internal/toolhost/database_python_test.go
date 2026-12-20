@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -452,7 +453,7 @@ func TestPythonDatabasesAdmitWrite(t *testing.T) {
 	tc.Host.Databases = frame
 	tc.Source.ActiveRootID = "r-rw"
 	tc.Source.ProjectSourceBranch = sourcebranch.Trunk
-	tc.Source.Roots = []project.Root{
+	tc.Source.Roots = []projectroot.RootRef{
 		{ID: "r-rw", Path: workDir, IsPrimary: true},
 		{ID: "r-ro", Path: workDir},
 	}
