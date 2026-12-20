@@ -3,13 +3,17 @@ package native
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
@@ -176,5 +180,148 @@ func TestTerminalScreenReportsObservedExitStatus(t *testing.T) {
 				check(raw)
 			}
 		})
+	}
+}
+
+type termTestOutcomeStore struct {
+	mu      sync.Mutex
+	records map[string]scratchexport.ExportOutcome
+}
+
+func (s *termTestOutcomeStore) RecordExportOutcome(_ context.Context, sessionID, invocationID string, outcome scratchexport.ExportOutcome) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.records[sessionID+"\x00"+invocationID] = outcome
+	return nil
+}
+
+func (s *termTestOutcomeStore) LookupExportOutcome(_ context.Context, sessionID, invocationID string) (scratchexport.ExportOutcome, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.records[sessionID+"\x00"+invocationID]
+	return rec, ok, nil
+}
+
+func TestTerminalSnapshotSaveAsRealCapturePreservesVisualCustodyReplayAndLateFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix openpty")
+	}
+	bg := newTestBackgroundRegistry(t)
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register", RegisterTerminalSessionTools(reg, bg))
+
+	dir := t.TempDir()
+	script := filepath.Join(dir, "tui.sh")
+	body := "#!/bin/sh\n" +
+		"printf '\\033[?1049h\\033[H\\033[2J'\n" +
+		"printf 'TERM-SAVEAS-HEADER\\n'\n" +
+		"IFS= read -r _\n"
+	testutil.FailErr(t, "write script", os.WriteFile(script, []byte(body), 0o755))
+
+	scratchDir := t.TempDir()
+	hostMetaDir := t.TempDir()
+	outcomes := &termTestOutcomeStore{records: make(map[string]scratchexport.ExportOutcome)}
+	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), outcomes)
+
+	openCtx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-term-saveas", ProjectID: "proj"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+	}
+	openRaw, err := reg.Run(context.Background(), terminal.OpenToolName, map[string]any{
+		"command": script,
+		"winsize": map[string]any{"cols": 80.0, "rows": 24.0},
+	}, openCtx)
+	testutil.FailErr(t, "terminal_open", err)
+	var opened terminal.OpenResult
+	testutil.FailErr(t, "unmarshal open", json.Unmarshal([]byte(openRaw), &opened))
+	handle := opened.ID
+	defer func() {
+		_, _ = reg.Run(context.Background(), terminal.CloseToolName, map[string]any{"id": handle}, openCtx)
+	}()
+
+	makeSnapCtx := func(invID string, maxSpill int) (tools.ToolContext, *tools.ToolInvocationOut) {
+		out := &tools.ToolInvocationOut{}
+		return tools.ToolContext{
+			Invocation: tools.Invocation{ID: invID},
+			Identity:   tools.InvocationIdentity{SessionID: "sess-term-saveas", ProjectID: "proj", MessageID: "m1", ToolCallID: invID},
+			Source:     openCtx.Source,
+			Host: tools.InvocationHost{
+				SessionScratchDir:           scratchDir,
+				SessionScratchExportMetaDir: hostMetaDir,
+				ScratchExport:               svc,
+				MaxToolSpillBytes:           maxSpill,
+				AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+			},
+			Effects: tools.InvocationEffects{Out: out},
+		}, out
+	}
+
+	// 1. Real authorized terminal_snapshot export preserves visual PNG attachment,
+	// retains native surface/state/snapshot/receipt in saved JSON, and binds
+	// conservative CustodyMixed + ExternalUntrusted + ExactMappingValid=false.
+	snapCtx, snapOut := makeSnapCtx("inv-term-save-1", 64<<20)
+	rawOut, err := reg.Run(context.Background(), terminal.SnapshotToolName, map[string]any{
+		"id":         handle,
+		"idle_ms":    150.0,
+		"timeout_ms": 2000.0,
+		"caption":    "TUI export",
+		"save_as":    "term-snap.json",
+	}, snapCtx)
+	testutil.FailErr(t, "terminal_snapshot save_as", err)
+	if snapOut.Visual == nil || snapOut.Visual.Source != api.VisualArtifactSourceCapture || len(snapOut.Visual.Bytes) == 0 {
+		t.Fatalf("terminal_snapshot save_as lost visual attachment: %+v", snapOut.Visual)
+	}
+	var env struct {
+		ID      string                     `json:"id"`
+		Observe string                     `json:"observe"`
+		Saved   scratchexport.SavedSummary `json:"saved"`
+	}
+	testutil.FailErr(t, "unmarshal term saved envelope", json.Unmarshal([]byte(rawOut), &env))
+	if env.ID != handle || env.Saved.Path != "@scratch/term-snap.json" || !env.Saved.Complete {
+		t.Fatalf("unexpected terminal_snapshot saved envelope: %+v", env)
+	}
+	savedRaw, err := os.ReadFile(filepath.Join(scratchDir, "term-snap.json"))
+	testutil.FailErr(t, "read term-snap.json", err)
+	var savedSnap terminal.SnapshotResult
+	testutil.FailErr(t, "decode saved SnapshotResult", json.Unmarshal(savedRaw, &savedSnap))
+	if savedSnap.Surface != "tui" || !savedSnap.State.AltScreen || !strings.HasPrefix(strings.TrimRight(savedSnap.Snapshot.Lines[0], " "), "TERM-SAVEAS-HEADER") {
+		t.Fatalf("saved term-snap.json missing native state/grid: %+v", savedSnap)
+	}
+	assess, err := svc.Inspect(hostMetaDir, scratchDir, "sess-term-saveas", "term-snap.json", true)
+	testutil.FailErr(t, "inspect term-snap.json custody", err)
+	if !assess.Found || assess.Custody != scratchexport.CustodyMixed || !assess.ExternalUntrusted || assess.ExactMappingValid {
+		t.Fatalf("term-snap.json must bind conservative CustodyMixed + ExternalUntrusted + ExactMappingValid=false: %+v", assess)
+	}
+
+	// 2. Same-occurrence replay after removing saved file does NOT recapture or recreate!
+	testutil.FailErr(t, "remove term-snap.json", os.Remove(filepath.Join(scratchDir, "term-snap.json")))
+	replayed, err := reg.Run(context.Background(), terminal.SnapshotToolName, map[string]any{
+		"id":      handle,
+		"save_as": "term-snap.json",
+	}, snapCtx)
+	testutil.FailErr(t, "terminal_snapshot replay", err)
+	if replayed != rawOut {
+		t.Fatalf("replayed terminal_snapshot differed:\ngot:  %s\nwant: %s", replayed, rawOut)
+	}
+	if _, statErr := os.Lstat(filepath.Join(scratchDir, "term-snap.json")); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("replay recreated removed term-snap.json: %v", statErr)
+	}
+
+	// 3. Late publication failure (tiny ceiling) preserves original snapshot
+	// result with export_error attached AND keeps visual attachment intact!
+	lateCtx, lateOut := makeSnapCtx("inv-term-late", 16)
+	lateRaw, err := reg.Run(context.Background(), terminal.SnapshotToolName, map[string]any{
+		"id":         handle,
+		"idle_ms":    100.0,
+		"timeout_ms": 2000.0,
+		"save_as":    "term-late.json",
+	}, lateCtx)
+	testutil.FailErr(t, "terminal_snapshot late failure must preserve original result", err)
+	if !strings.Contains(lateRaw, "TERM-SAVEAS-HEADER") || !strings.Contains(lateRaw, `"export_error"`) {
+		t.Fatalf("late publication failure lost original terminal snapshot or export_error: %s", lateRaw)
+	}
+	if lateOut.Visual == nil || len(lateOut.Visual.Bytes) == 0 {
+		t.Fatalf("late publication failure lost visual attachment")
 	}
 }

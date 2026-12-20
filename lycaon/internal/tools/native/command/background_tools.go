@@ -15,10 +15,13 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
+
+const commandOutputToolName = "command_output"
 
 // CommandOutputTool returns buffered stdout/stderr for a background process handle.
 type CommandOutputTool struct {
@@ -39,6 +42,20 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 	if err != nil {
 		return "", err
 	}
+	saveAs, hasSaveAs, err := tools.SaveAsArg(args)
+	if err != nil {
+		return "", err
+	}
+	if hasSaveAs {
+		effect, replayed, preErr := tools.PreflightSaveAs(ctx, tctx, commandOutputToolName, saveAs)
+		if preErr != nil {
+			return "", preErr
+		}
+		if replayed != nil {
+			return tools.FormatReplayedSaveAs(replayed)
+		}
+		saveAs = effect.RelPath
+	}
 	snapshot, err := t.Registry.Output.ReadCommandOutput(ctx, tctx.Identity.SessionID, handle, cursor)
 	if err != nil {
 		if errors.Is(err, bgprocess.ErrProcessNotFound) {
@@ -57,12 +74,20 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 	payload := observeBackgroundOutput(tctx, out, snapshot.Confinement, snapshot.TerminationReason, snapshot.SettledProcesses)
 	payload.ExecFailure = snapshot.Failure
 	payload.ProgramStopCode = snapshot.ProgramStopCode
+	if strings.TrimSpace(snapshot.SaveAsResponse) != "" && json.Valid([]byte(snapshot.SaveAsResponse)) {
+		payload.SaveAsResult = json.RawMessage(snapshot.SaveAsResponse)
+	}
 	t.Registry.Output.NoteRefusalsShown(tctx.Identity.SessionID, handle, len(payload.SandboxRefusals))
 	encoded, err := literaljson.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("command_output encode: %w", err)
 	}
 	snapshot.ExitObservation.Observe()
+	if hasSaveAs {
+		origin := scratchexport.OriginInput{Custody: scratchexport.CustodyMixed, ExternalUntrusted: true, SourceTool: commandOutputToolName}
+		meta := map[string]any{"handle": handle, "cursor": cursor, "next_cursor": payload.NextCursor, "running": payload.Running}
+		return tools.PublishSingleJSONResponse(ctx, tctx, saveAs, string(encoded), origin, meta)
+	}
 	return string(encoded), nil
 }
 
@@ -168,6 +193,7 @@ type commandOutputResult struct {
 	// ExecFailure is the run error the exit status does not carry.
 	ExecFailure      *hostcmd.ExecFailure `json:"exec_failure,omitempty"`
 	ProgramStopCode  string               `json:"program_stop_code,omitempty"`
+	SaveAsResult     json.RawMessage      `json:"save_as_result,omitempty"`
 	SettledProcesses int                  `json:"settled_processes,omitempty"`
 	Network          []confine.EgressHost `json:"network,omitempty"`
 	confine.Report

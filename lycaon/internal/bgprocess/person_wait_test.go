@@ -28,8 +28,8 @@ func TestProgramJobReportsItsWaitOnAPerson(t *testing.T) {
 	if awaiting() {
 		t.Fatal("awaiting before any wait")
 	}
-	endFirst := registry.BeginPersonWait("session", handle)
-	endSecond := registry.BeginPersonWait("session", handle)
+	endFirst := registry.BeginPersonWait(t.Context(), "session", handle)
+	endSecond := registry.BeginPersonWait(t.Context(), "session", handle)
 	endFirst()
 	endFirst()
 	if !awaiting() {
@@ -39,7 +39,7 @@ func TestProgramJobReportsItsWaitOnAPerson(t *testing.T) {
 	if awaiting() {
 		t.Fatal("still awaiting after every wait ended")
 	}
-	registry.BeginPersonWait("session", "unknown")()
+	registry.BeginPersonWait(t.Context(), "session", "unknown")()
 	close(finish)
 	completion := testutil.Receive(t, "the completion is delivered", completed)
 	if completion.PersonWait < 0 || completion.PersonWait > completion.Elapsed() || completion.RunTime() != completion.Elapsed()-completion.PersonWait {

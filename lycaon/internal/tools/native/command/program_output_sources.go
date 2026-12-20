@@ -168,6 +168,14 @@ func groupNumberedDeliveries(mappings []toolcontract.StreamSourceMapping) [][]to
 // commitSourceDelivery records one delivered window as one observation.
 func (r *ProgramRuntime) commitSourceDelivery(ctx context.Context, run *programRun, observer invocation.ProgramSourceObserver, programID, ref, responseID string, lines []evidence.DeliveredLine) {
 	first, last := lines[0].Mapping, lines[len(lines)-1].Mapping
+	if strings.HasPrefix(first.Source.SourceID, "disk:") {
+		if scratchRel, ok := run.scratchRelPath(strings.TrimPrefix(first.Source.SourceID, "disk:")); ok {
+			assessment, checked, inspectErr := run.inspectScratchCustody(scratchRel)
+			if inspectErr != nil || !checked || !assessment.Found || assessment.Mutated || assessment.PendingIntent || !assessment.ExactMappingValid {
+				return
+			}
+		}
+	}
 	var deliveredBytes int
 	for _, line := range lines {
 		deliveredBytes += len(line.Bytes)

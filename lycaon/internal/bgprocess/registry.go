@@ -66,22 +66,23 @@ type Registry struct {
 
 // processTable serializes admission, process state, and teardown across services.
 type processTable struct {
-	mu               sync.Mutex
-	drains           map[string]*sessionDrain
-	sessions         map[string]map[string]*Process
-	projectProcs     map[string]map[string]*Process
-	projectRevisions map[string]int64
-	workDirs         map[string]string
-	ports            map[string][]string
-	pids             map[string][]int
-	detachingRoots   map[string][]string
-	deletingProjects map[string]bool
-	deletingSessions map[string]bool
-	closed           bool
-	maxBackground    int
-	maxAwaited       int
-	maxRecent        int
-	onHandleEvicted  func(sessionID, handle string)
+	mu                  sync.Mutex
+	drains              map[string]*sessionDrain
+	sessions            map[string]map[string]*Process
+	projectProcs        map[string]map[string]*Process
+	projectRevisions    map[string]int64
+	workDirs            map[string]string
+	ports               map[string][]string
+	pids                map[string][]int
+	detachingRoots      map[string][]string
+	deletingProjects    map[string]bool
+	deletingSessions    map[string]bool
+	closed              bool
+	maxBackground       int
+	maxAwaited          int
+	maxRecent           int
+	onHandleEvicted     func(sessionID, handle string)
+	onLiveBudgetRelease func(sessionID, handle string)
 }
 
 // Terminal owns held PTY interaction and sealed captures.
@@ -105,6 +106,9 @@ type Output struct {
 	projector       *captureprojection.Projector
 	screenMemory    func() (*toolcontract.ProgramMemory, error)
 	watchOutput     func(ctx context.Context, sessionID, handle string)
+	liveSink        LiveOutputSink
+	liveBudgetMu    sync.Mutex
+	liveBudget      map[string]map[string]*handleLiveBudget
 }
 
 // ProcessLifecycle owns settlement, termination, and resource release.
@@ -162,6 +166,7 @@ func NewRegistry(cfg Config, hooks Hooks) *Registry {
 		complete:        hooks.Complete,
 		refused:         hooks.Refused,
 	}
+	jobs.onLiveBudgetRelease = output.releaseLiveBudget
 	lifecycle := &ProcessLifecycle{jobs: jobs, sweeper: sweeper, output: output}
 	terminal := &Terminal{jobs: jobs, sweeper: sweeper, ringBufferBytes: cfg.RingBufferBytes, Output: output, Lifecycle: lifecycle}
 	return &Registry{
@@ -205,10 +210,17 @@ func (r *processTable) lookup(sessionID, handle string) (*Process, error) {
 
 func (r *processTable) remove(sessionID, handle string) {
 	var owned completionResources
+	var removed *Process
 	r.mu.Lock()
 	defer func() {
 		r.mu.Unlock()
+		if removed != nil {
+			removed.liveOut.stop()
+		}
 		owned.release()
+		if r.onLiveBudgetRelease != nil {
+			r.onLiveBudgetRelease(sessionID, handle)
+		}
 	}()
 	procs := r.sessions[sessionID]
 	if procs == nil {
@@ -216,6 +228,7 @@ func (r *processTable) remove(sessionID, handle string) {
 	}
 	if proc := procs[handle]; proc != nil {
 		proc.discarded = true
+		removed = proc
 		owned = proc.resources.take()
 		r.unindexProjectProcessLocked(proc)
 	}

@@ -122,6 +122,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		r.Output.publishProject(context.WithoutCancel(ctx), event)
 	}
 	r.sweeper.onJobStarted() //nolint:contextcheck // The sweeper loop outlives this call and holds its own context.
+	r.Output.scheduleLiveOutput(context.WithoutCancel(ctx), proc, true)
 	stdout := streamWriter{proc: proc, stream: "stdout", publish: r.Output.publishStream}
 	stderr := streamWriter{proc: proc, stream: "stderr", publish: r.Output.publishStream}
 	go func() {

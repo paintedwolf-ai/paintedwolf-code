@@ -135,6 +135,70 @@ func TestCopyToolRejectsGitPath(t *testing.T) {
 	}
 }
 
+type failingOutputViewRepairer struct{ err error }
+
+func (f failingOutputViewRepairer) VerifyAndRepairView(context.Context, string, string, string) error {
+	return f.err
+}
+
+func (f failingOutputViewRepairer) EnsureSessionViews(context.Context, string, string) error {
+	return f.err
+}
+
+// Every copy entry point refuses each unreadable source class with that
+// source's own code before any destination is created.
+func TestCopyRefusesUnreadableSourcesBeforeAnyDestination(t *testing.T) {
+	sources := []struct{ from, code string }{
+		{from: "@output/prog.stdout", code: tools.CommandOutputReadUnavailableCode},
+		{from: ".git/config", code: "GIT_INTERNALS_WRITE_DENIED"},
+	}
+	entries := map[string]func(tool *CopyTool, tc tools.ToolContext, pair FilePair) error{
+		"run": func(tool *CopyTool, tc tools.ToolContext, pair FilePair) error {
+			_, err := tool.Run(context.Background(), map[string]any{
+				"copies": []any{map[string]any{"from": pair.From, "to": pair.To}},
+			}, tc)
+			return err
+		},
+		"page": func(tool *CopyTool, tc tools.ToolContext, pair FilePair) error {
+			op, err := tool.Begin(CopyInput{Pairs: []FilePair{pair}}, nil)
+			if err != nil {
+				return err
+			}
+			defer op.Close()
+			page, err := newCopyPage(context.Background(), tc, op, &CopyResult{})
+			if err != nil {
+				return err
+			}
+			defer page.Close()
+			return page.Add(pair, defaultCopyMaxBytes)
+		},
+	}
+	for entry, run := range entries {
+		for _, src := range sources {
+			for _, to := range []string{"@scratch/copy.txt", "copy.txt"} {
+				tmpDir, outputDir, scratchDir := t.TempDir(), t.TempDir(), t.TempDir()
+				testutil.FailErr(t, "write output file", os.WriteFile(filepath.Join(outputDir, "prog.stdout"), []byte("payload\n"), 0o600))
+				testutil.FailErr(t, "mkdir .git", os.MkdirAll(filepath.Join(tmpDir, ".git"), 0o755))
+				testutil.FailErr(t, "write .git/config", os.WriteFile(filepath.Join(tmpDir, ".git", "config"), []byte("x"), 0o644))
+				tc := nativefixture.Context(tmpDir)
+				tc.Host.SessionOutputDir = outputDir
+				tc.Host.SessionScratchDir = scratchDir
+				tc.Host.SessionOutputViews = failingOutputViewRepairer{err: errors.New("view digest mismatch")}
+
+				err := run(&CopyTool{Boundary: nativefixture.Boundary(t)}, tc, FilePair{From: src.from, To: to})
+				if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != src.code {
+					t.Fatalf("%s %s -> %s: err = %v, want %s", entry, src.from, to, err, src.code)
+				}
+				for _, dest := range []string{filepath.Join(scratchDir, "copy.txt"), filepath.Join(tmpDir, "copy.txt")} {
+					if _, statErr := os.Lstat(dest); !os.IsNotExist(statErr) {
+						t.Fatalf("%s %s -> %s created %s: %v", entry, src.from, to, dest, statErr)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestMoveToolRenamesFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(tmpDir, "old.go"), []byte("package old"), 0o644); err != nil {
