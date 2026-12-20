@@ -492,6 +492,9 @@ class GoTestDigestWrapperTests(unittest.TestCase):
         fake_go = fake_bin / "go"
         fake_go.write_text(
             "#!/usr/bin/env bash\n"
+            "if [[ \"${1:-}\" != \"test\" ]]; then\n"
+            "  exit 0\n"
+            "fi\n"
             "read -r _ <\"${STUB_WATCHDOG_READY}\"\n"
             "printf '%s\\n' '{\"Package\":\"example/a\",\"Test\":\"TestOne\",\"Action\":\"pass\"}'\n"
             "printf '%s\\n' '{\"Package\":\"example/a\",\"Action\":\"pass\"}'\n"
