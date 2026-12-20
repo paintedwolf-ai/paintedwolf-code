@@ -19,6 +19,7 @@ func TestOrderedSweeps(t *testing.T) {
 			started := make(chan int, len(jobs))
 			first := make(chan struct{})
 			others := make(chan struct{})
+			last := make(chan struct{})
 			fault := errors.New("first failed sweep")
 			run := func(i int) (int, error) {
 				started <- i
@@ -26,6 +27,9 @@ func TestOrderedSweeps(t *testing.T) {
 					<-first
 				} else {
 					<-others
+				}
+				if i == len(jobs)-1 {
+					<-last
 				}
 				if fail && i == 1 {
 					return i, fault
@@ -50,6 +54,11 @@ func TestOrderedSweeps(t *testing.T) {
 				t.Errorf("idle workers left %d sweeps behind the first", len(jobs)-len(started))
 			}
 			close(first)
+			synctest.Wait()
+			if !fail && !slices.Equal(got, jobs[:len(jobs)-1]) {
+				t.Errorf("merged prefix %v before the last sweep finished", got)
+			}
+			close(last)
 			synctest.Wait()
 			want := jobs
 			var wantErr error

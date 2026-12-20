@@ -4,47 +4,54 @@ import (
 	"context"
 	"runtime"
 	"sync"
-	"sync/atomic"
 
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
 
 type templateSweep func(context.Context, *CartesianSummary) error
 
-type sweepResult[T any] struct {
-	value T
-	err   error
-}
-
-// Workers take the next sweep as soon as they finish. Merge only after the
-// workers join so the first observation and first error follow input order.
+// Claim sweeps in order. At the first failure all earlier sweeps have
+// already started, so they still determine the merged prefix and error.
 func runOrderedSweeps[Job, Result any](jobs []Job, run func(Job) (Result, error), merge func(Result)) error {
-	results := make([]sweepResult[Result], len(jobs))
-	var next atomic.Int64
+	var mu sync.Mutex
+	next, cursor, end := 0, 0, len(jobs)
+	var firstErr error
+	pending := make(map[int]Result)
 	var group sync.WaitGroup
 	for range min(len(jobs), runtime.GOMAXPROCS(0)) {
 		group.Go(func() {
-			for {
-				i := int(next.Add(1) - 1)
-				if i >= len(jobs) {
-					return
+			mu.Lock()
+			for next < end {
+				i := next
+				next++
+				mu.Unlock()
+				value, err := run(jobs[i])
+				mu.Lock()
+				if i >= end {
+					break
 				}
-				results[i].value, results[i].err = run(jobs[i])
-				if results[i].err != nil {
-					next.Store(int64(len(jobs)))
-					return
+				if err != nil {
+					end, firstErr = i, err
+					break
+				}
+				// Release completed recording forks as soon as their
+				// predecessors have merged, even while later sweeps run.
+				pending[i] = value
+				for {
+					v, ok := pending[cursor]
+					if !ok {
+						break
+					}
+					merge(v)
+					delete(pending, cursor)
+					cursor++
 				}
 			}
+			mu.Unlock()
 		})
 	}
 	group.Wait()
-	for i := range results {
-		if results[i].err != nil {
-			return results[i].err
-		}
-		merge(results[i].value)
-	}
-	return nil
+	return firstErr
 }
 
 type recordedTemplateSweep struct {
