@@ -260,3 +260,71 @@ func TestArgumentsReachTheReaderAndTheRow(t *testing.T) {
 		}
 	}
 }
+
+// Equal constraint sets reuse a single reader call within a statement, while
+// unequal filters whose fmt.Sprint strings collide (or whose values differ in
+// type) remain isolated so a cached empty result never hides a later match.
+func TestReadCacheKeyIsolatesCollidingAndTypedFilters(t *testing.T) {
+	ctx := t.Context()
+	var seen []recordrelations.Request
+	readers := &recordrelations.Readers{
+		GitCommits: func(_ context.Context, req recordrelations.Request) ([]recordrelations.GitCommitsRow, []recordrelations.Incomplete, error) {
+			seen = append(seen, req)
+			if req.Equal["sha"] == "a" && req.Equal["subject"] == "b" {
+				return []recordrelations.GitCommitsRow{{Sha: "a", Subject: "b", ParentCount: 1}}, []recordrelations.Incomplete{{Reason: recordrelations.ReasonShallowHistory, Subject: "pair", Count: 1}}, nil
+			}
+			if pc, ok := req.Equal["parent_count"].(int64); ok && pc == 1 {
+				return []recordrelations.GitCommitsRow{{Sha: "int-row", Subject: "typed", ParentCount: 1}}, nil, nil
+			}
+			return nil, nil, nil
+		},
+	}
+
+	d := sqlite.NewPrivateDriver()
+	m, err := Register(d)
+	testutil.FailErr(t, "register", err)
+	testutil.FailErr(t, "bind", m.Bind("main", readers))
+	db, c, err := sqlconn.Open(ctx, d, ":memory:")
+	testutil.FailErr(t, "open", err)
+	t.Cleanup(func() { _ = c.Close(); _ = db.Close(); d.ReleasePrivateModules() })
+	objects, err := schema.Objects()
+	testutil.FailErr(t, "objects", err)
+	for _, o := range objects {
+		if o.Kind == schema.Record {
+			_, err := c.ExecContext(ctx, o.PhysicalSQL())
+			testutil.FailErr(t, "declare "+o.Name, err)
+		}
+	}
+
+	// 1. Colliding string representations in one statement: sha='a subject:b'
+	// returns 0 rows first, then (sha='a', subject='b') must still call the
+	// reader and return its match.
+	seen = nil
+	m.Begin(ctx)
+	n, err := drain(ctx, c, "SELECT sha FROM git_commits WHERE sha = 'a subject:b' UNION ALL SELECT sha FROM git_commits WHERE sha = 'a' AND subject = 'b'")
+	testutil.FailErr(t, "colliding filters", err)
+	calls := m.Calls
+	m.End()
+	if n != 1 || calls != 2 || len(seen) != 2 {
+		t.Fatalf("colliding filters: rows=%d calls=%d seen=%+v, want 1 row and 2 distinct reader calls", n, calls, seen)
+	}
+
+	// 2. Equal constraint sets (even with reversed predicate order) reuse 1 call.
+	seen = nil
+	m.Begin(ctx)
+	n, err = drain(ctx, c, "SELECT sha FROM git_commits WHERE sha = 'a' AND subject = 'b' UNION ALL SELECT sha FROM git_commits WHERE subject = 'b' AND sha = 'a'")
+	testutil.FailErr(t, "equal filters", err)
+	calls = m.Calls
+	m.End()
+	if n != 2 || calls != 1 || len(seen) != 1 {
+		t.Fatalf("equal filters: rows=%d calls=%d seen=%+v, want 2 rows and 1 cached reader call", n, calls, seen)
+	}
+
+	// 3. Distinct types (TEXT '1' vs INTEGER 1) do not collide in readCacheKey.
+	if readCacheKey("main", "git_commits", map[string]any{"parent_count": "1"}) == readCacheKey("main", "git_commits", map[string]any{"parent_count": int64(1)}) {
+		t.Fatal("string \"1\" and int64(1) collided in readCacheKey")
+	}
+	if readCacheKey("main", "git_commits", map[string]any{"sha": "a subject:b"}) == readCacheKey("main", "git_commits", map[string]any{"sha": "a", "subject": "b"}) {
+		t.Fatal("colliding string constraint sets produced equal readCacheKey")
+	}
+}
