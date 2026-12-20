@@ -84,6 +84,7 @@ type Staging interface {
 type StagedClose struct {
 	Changeset      []byte
 	Opened, Closed [32]byte
+	Committed      bool
 }
 
 // StagedChanges is everything an invocation staged. Generation is the base

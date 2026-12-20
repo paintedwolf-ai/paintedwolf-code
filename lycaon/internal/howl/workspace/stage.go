@@ -307,8 +307,10 @@ func (st *Stage) record(c shell.StagedClose) error {
 	if !st.opened {
 		st.opened = true
 		st.schema = c.Opened
+		st.last = c.Closed
+	} else if c.Committed {
+		st.last = c.Closed
 	}
-	st.last = c.Closed
 	// The connection's open transaction has rolled back, which also
 	// truncates growth it made. Charge what the image now holds.
 	info, err := os.Lstat(st.path)
