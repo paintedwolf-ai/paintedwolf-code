@@ -237,6 +237,11 @@ func TestWazeroRuntimeCloseLifecycleCoherence(t *testing.T) {
 					closeErrs[idx] = rt.Close(ctx)
 				}(i)
 			}
+			rt.mu.Lock()
+			for !rt.closed {
+				rt.cond.Wait()
+			}
+			rt.mu.Unlock()
 			close(release)
 
 			execErr := <-execDone
