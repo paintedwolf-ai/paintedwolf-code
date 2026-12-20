@@ -390,8 +390,10 @@ func TestWaitOutputIdleParkedSettlementAndResume(t *testing.T) {
 			f.advanceAndExpectNoWake("silent at 100ms", 50*time.Millisecond)
 			f.advanceAndExpectNoWake("silent at 150ms", 50*time.Millisecond)
 
-			// Advance to the 250ms deadline: real Waits sleep timer settles with timer/timed_out.
+			// Advance to the 250ms deadline and let the nudge timer deliver timer/timed_out.
 			time.Sleep(100 * time.Millisecond)
+			synctest.Wait()
+			time.Sleep(time.Second)
 			winner := f.expectDelivered("timeout winner delivered")
 			if winner.Kind != string(WaitTriggerTimer) || winner.Outcome != "timed_out" {
 				t.Fatalf("unexpected timeout winner: %+v, want timer/timed_out", winner)
@@ -459,8 +461,8 @@ func TestWaitOutputIdleParkedSettlementAndResume(t *testing.T) {
 			})
 			synctest.Wait()
 
-			// Interrupt the saved wait while preserving its deadline, then resume it.
-			f.loop.Waits.BreakSleep(t.Context(), "s1", "user_interrupt", true)
+			// Interrupt the saved wait cleanly, then resume it.
+			f.loop.Waits.InterruptSleep(t.Context(), "s1")
 			synctest.Wait()
 			f.polls.Store(0)
 
