@@ -198,21 +198,58 @@ class HarnessSupervisorTest(unittest.TestCase):
 
     def test_socket_dir_is_exported_and_cleaned_up_unless_kept(self) -> None:
         probe = self.root / "socket-probe.sh"
-        probe.write_text("#!/usr/bin/env bash\nprintf '%s\\n' \"$LYCAON_E2E_SOCKET_DIR\"\n")
+        probe.write_text(
+            "#!/usr/bin/env bash\n"
+            "set -euo pipefail\n"
+            'python3 -c \'import os, socket; from pathlib import Path; '
+            'd = Path(os.environ["LYCAON_E2E_SOCKET_DIR"]); '
+            'a = d / "recovery-link.sock"; '
+            's = socket.socket(socket.AF_UNIX); s.bind(str(a)); s.listen(); s.close(); '
+            'print(d)\'\n'
+        )
         probe.chmod(0o755)
+        inherited = self.root / "caller-owned-sockets"
+        inherited.mkdir()
+        socket_root = Path("/tmp").resolve()
         for keep, expect_exists in (("0", False), ("1", True)):
             with self.subTest(keep=keep):
-                env = {**self.env, "HARNESS_KEEP_STATE": keep}
+                env = {**self.env, "HARNESS_KEEP_STATE": keep, "LYCAON_E2E_SOCKET_DIR": str(inherited)}
                 res = subprocess.run(
                     [sys.executable, str(HERE / "supervise.py"), str(probe)],
                     env=env, capture_output=True, text=True, check=False,
                 )
                 self.assertEqual(res.returncode, 0, res.stderr)
-                sock_dir = Path(res.stdout.strip())
+                raw = res.stdout.strip()
+                self.assertTrue(raw, "probe produced empty LYCAON_E2E_SOCKET_DIR")
+                sock_dir = Path(raw)
+                self.assertTrue(sock_dir.is_absolute(), raw)
+                self.assertEqual(sock_dir.parent, socket_root)
+                self.assertTrue(sock_dir.name.startswith("pw-s."), sock_dir.name)
+                self.assertNotEqual(sock_dir, inherited.resolve())
+                self.assertTrue(inherited.is_dir())
                 self.assertLessEqual(len(os.fsencode(sock_dir / "recovery-link.sock")), 103)
                 self.assertEqual(sock_dir.exists(), expect_exists)
                 if expect_exists:
                     supervise.remove_socket_dir(sock_dir)
+                    self.assertFalse(sock_dir.exists())
+
+    def test_remove_socket_dir_rejects_unsafe_targets_and_surfaces_errors(self) -> None:
+        outside = self.root / "do-not-delete"
+        outside.mkdir()
+        for unsafe in ("", ".", "pw-s.relative", "/", "/tmp", str(outside)):
+            with self.subTest(unsafe=unsafe):
+                with self.assertRaises(ValueError):
+                    supervise.remove_socket_dir(unsafe)
+        self.assertTrue(outside.is_dir())
+
+        owned = supervise.create_socket_dir()
+        try:
+            with patch("harness.socket_dir.shutil.rmtree", side_effect=PermissionError("denied")):
+                with self.assertRaises(PermissionError):
+                    supervise.remove_socket_dir(owned)
+        finally:
+            supervise.remove_socket_dir(owned)
+            self.assertFalse(owned.exists())
 
     def test_replacement_sidecar_outside_group_is_stopped(self) -> None:
         child = self.launch()
