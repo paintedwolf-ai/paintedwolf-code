@@ -151,6 +151,69 @@ func TestToolSchemaOrderIsStableAcrossCatalogEnumeration(t *testing.T) {
 	}
 }
 
+func TestOrderOfferedPreservesRelativeOrderAcrossMembershipChanges(t *testing.T) {
+	namesOf := func(metas []tools.ToolMeta) []string {
+		out := make([]string, len(metas))
+		for i, m := range metas {
+			out[i] = m.Name
+		}
+		return out
+	}
+	metasFor := func(names ...string) []tools.ToolMeta {
+		out := make([]tools.ToolMeta, len(names))
+		for i, name := range names {
+			out[i] = tools.ToolMeta{Name: name}
+		}
+		return out
+	}
+
+	pc := &promptContext{Deps: ContextDeps{OfferOrder: turnload.NewLedger().OfferOrder}}
+	sess := &api.Session{ID: "order-session"}
+
+	// Deterministic first offer: floor sorted alphabetically before joined sorted alphabetically.
+	first := pc.orderOffered(sess, metasFor("zeta", "delta", "beta", "alpha"), toolsurface.Compile([]string{"delta", "beta"}, []string{"zeta", "alpha"}))
+	if got, want := namesOf(first), []string{"beta", "delta", "alpha", "zeta"}; !slices.Equal(got, want) {
+		t.Fatalf("first offer = %v, want %v", got, want)
+	}
+
+	// Retry with the same set in scrambled input order is idempotent.
+	retry := pc.orderOffered(sess, metasFor("alpha", "zeta", "beta", "delta"), toolsurface.Compile([]string{"delta", "beta"}, []string{"zeta", "alpha"}))
+	if got, want := namesOf(retry), []string{"beta", "delta", "alpha", "zeta"}; !slices.Equal(got, want) {
+		t.Fatalf("retry offer = %v, want %v", got, want)
+	}
+
+	// Promotion: alpha moves from joined onto the floor, ahead of beta alphabetically,
+	// yet keeps its existing position after delta.
+	promoted := pc.orderOffered(sess, metasFor("alpha", "beta", "delta", "zeta"), toolsurface.Compile([]string{"alpha", "beta", "delta"}, []string{"zeta"}))
+	if got, want := namesOf(promoted), []string{"beta", "delta", "alpha", "zeta"}; !slices.Equal(got, want) {
+		t.Fatalf("promoted offer = %v, want %v", got, want)
+	}
+
+	// Demotion: beta leaves the floor for joined yet keeps its existing position ahead of delta.
+	demoted := pc.orderOffered(sess, metasFor("alpha", "beta", "delta", "zeta"), toolsurface.Compile([]string{"alpha", "delta"}, []string{"beta", "zeta"}))
+	if got, want := namesOf(demoted), []string{"beta", "delta", "alpha", "zeta"}; !slices.Equal(got, want) {
+		t.Fatalf("demoted offer = %v, want %v", got, want)
+	}
+
+	// Additions: new floor tool (aardvark) and new joined tool (omega) append after survivors.
+	added := pc.orderOffered(sess, metasFor("omega", "aardvark", "alpha", "beta", "delta", "zeta"), toolsurface.Compile([]string{"aardvark", "alpha", "delta"}, []string{"beta", "omega", "zeta"}))
+	if got, want := namesOf(added), []string{"beta", "delta", "alpha", "zeta", "aardvark", "omega"}; !slices.Equal(got, want) {
+		t.Fatalf("added offer = %v, want %v", got, want)
+	}
+
+	// Withdrawal: dropping delta and zeta preserves relative order of all remaining survivors.
+	withdrawn := pc.orderOffered(sess, metasFor("omega", "aardvark", "alpha", "beta"), toolsurface.Compile([]string{"aardvark", "alpha"}, []string{"beta", "omega"}))
+	if got, want := namesOf(withdrawn), []string{"beta", "alpha", "aardvark", "omega"}; !slices.Equal(got, want) {
+		t.Fatalf("withdrawn offer = %v, want %v", got, want)
+	}
+
+	// Re-addition after withdrawal appends at the end without reordering survivors.
+	readded := pc.orderOffered(sess, metasFor("delta", "omega", "aardvark", "alpha", "beta"), toolsurface.Compile([]string{"aardvark", "alpha", "delta"}, []string{"beta", "omega"}))
+	if got, want := namesOf(readded), []string{"beta", "alpha", "aardvark", "omega", "delta"}; !slices.Equal(got, want) {
+		t.Fatalf("readded offer = %v, want %v", got, want)
+	}
+}
+
 func TestReviewPhaseOffersItsVerdictSchema(t *testing.T) {
 	catalog := map[string]any{"type": "object", "properties": map[string]any{"verdict": map[string]any{"type": "object"}}}
 	phase := map[string]any{

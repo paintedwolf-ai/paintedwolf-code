@@ -60,9 +60,9 @@ type ContextDeps struct {
 	RefreshToolContext func(ctx context.Context, sess *api.Session, machine inject.Machine) (tools.ToolContext, error)
 	LoadedTools        func(sessionID string) map[string]bool
 	LiveResources      func(ctx context.Context, sessionID string) toolcontract.ResourcePresence
-	// OfferOrder orders the tools a request offers beyond its floor in the
-	// order they joined the session's requests.
-	OfferOrder func(sessionID string, joined []string) []string
+	// OfferOrder preserves the relative order of surviving tools across
+	// membership changes and appends newly offered tools deterministically.
+	OfferOrder func(sessionID string, present []string) []string
 	// StandingActivations returns active request_tools activations bound to
 	// current standing membership without mutating or consuming them.
 	StandingActivations func(sessionID string) []modelcall.StandingActivation
