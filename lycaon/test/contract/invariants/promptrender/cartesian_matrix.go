@@ -33,6 +33,9 @@ type CartesianSummary struct {
 	// which counts the cells teaching each distinct program.
 	PythonCells    int
 	PythonPrograms map[PythonProgram]int
+	// TemporaryStorageClaims counts the cells rendering each distinct
+	// temporary-storage claim.
+	TemporaryStorageClaims map[TemporaryStorageClaim]int
 	// Accumulated across parallel sweeps; merged by mergeAccumulated.
 	Violations                     []string
 	PythonRoutingViolations        []string
@@ -78,6 +81,9 @@ func (sum *CartesianSummary) mergeAccumulated(part *CartesianSummary) {
 	sum.DatabaseCells += part.DatabaseCells
 	sum.DatabaseReuses += part.DatabaseReuses
 	sum.addPython(databasePython{part.PythonCells, part.PythonPrograms})
+	for claim, n := range part.TemporaryStorageClaims {
+		sum.addTemporaryStorageClaim(claim, n)
+	}
 	sum.ToolDescriptionCount += part.ToolDescriptionCount
 	sum.OARRuleEvalCount += part.OARRuleEvalCount
 }

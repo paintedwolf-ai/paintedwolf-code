@@ -561,12 +561,20 @@ host_facts:
    type: (string) -> int
  - name: paintedwolf.tool_arg_bool
    type: (string) -> bool
+ - name: paintedwolf.database_admission
+   type: bool
  - name: paintedwolf.database_commits
    type: int
+ - name: paintedwolf.database_denied
+   type: bool
  - name: paintedwolf.database_discovery
    type: string
+ - name: paintedwolf.database_execution
+   type: bool
  - name: paintedwolf.database_generation
    type: int
+ - name: paintedwolf.database_interrupted
+   type: bool
  - name: paintedwolf.database_invalid
    type: bool
  - name: paintedwolf.database_kind
@@ -590,6 +598,8 @@ host_facts:
  - name: paintedwolf.database_statement
    type: int
  - name: paintedwolf.database_uncertain
+   type: bool
+ - name: paintedwolf.database_unknown_name
    type: bool
  - name: paintedwolf.database_unresolved_calls
    type: int

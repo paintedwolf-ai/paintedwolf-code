@@ -138,19 +138,17 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 			return err
 		}
 	}
-	if tr.Code == "COMMAND_DATABASE_STOPPED" {
-		// Discovery is a live host projection. Never replay observations
-		// from historical arguments or stored rejection details.
-		delete(gc.ObservationData, "database_discovery")
-		delete(gc.ObservationData, "database_relation")
-		// The live resolver checks the session, profile and root grant.
-		// The next-step evaluator alone checks whether the recipient can
-		// invoke the complete proposed program before emitting any call.
-		if tr.DatabaseDiscovery != nil && gc.Reach.AcceptsField("command", "command") {
-			if operand, relation := tr.DatabaseDiscovery(ctx, gc.Session.SessionID, profile); operand != "" {
-				gc.ObservationData["database_discovery"] = operand
-				gc.ObservationData["database_relation"] = relation
-			}
+	// Discovery is a live host projection. Never replay observations from
+	// historical arguments or stored rejection details.
+	delete(gc.ObservationData, "database_discovery")
+	delete(gc.ObservationData, "database_relation")
+	// The live resolver checks the session, profile and root grant. The
+	// next-step evaluator alone checks whether the recipient can invoke the
+	// complete proposed program before emitting any call.
+	if tr.DatabaseDiscovery != nil && gc.Reach.AcceptsField("command", "command") {
+		if operand, relation := tr.DatabaseDiscovery(ctx, gc.Session.SessionID, profile); operand != "" {
+			gc.ObservationData["database_discovery"] = operand
+			gc.ObservationData["database_relation"] = relation
 		}
 	}
 	res, err := bp.Pipeline.EvaluateBlock(ctx, anchor, gc)

@@ -33,12 +33,16 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 	if !workspace.NamespaceName(d.Namespace) || d.Validate == nil || d.Budget == nil || d.Broker == nil || len(d.Order) == 0 || len(d.Order) != len(d.Roots) || len(d.Order) > 512 {
 		return nil
 	}
-	seen := map[string]bool{}
-	for _, v := range d.Order {
-		if !strings.HasSuffix(v, ".db") || strings.ContainsAny(v, "/\\\x00") || len(v) > 256 || d.Roots[v] == "" || seen[v] {
+	for i, v := range d.Order {
+		if !strings.HasSuffix(v, ".db") || strings.ContainsAny(v, "/\\\x00") || len(v) > 256 || d.Roots[v] == "" {
 			return nil
 		}
-		seen[v] = true
+		// Names resolve without regard to case, so each must stay distinct that way.
+		for _, earlier := range d.Order[:i] {
+			if workspace.Name(earlier).Matches(v) {
+				return nil
+			}
+		}
 	}
 	d.Roots = maps.Clone(d.Roots)
 	d.Order = slices.Clone(d.Order)
