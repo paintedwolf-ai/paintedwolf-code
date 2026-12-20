@@ -36,7 +36,7 @@ func AuditModuleImports(ctx context.Context, wasmBytes []byte, policy []WasmImpo
 	if len(wasmBytes) == 0 {
 		return nil, fmt.Errorf("audit module imports: empty wasm binary")
 	}
-	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigInterpreter())
+	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigInterpreter().WithDebugInfoEnabled(false))
 	defer func() { _ = rt.Close(context.WithoutCancel(ctx)) }()
 
 	compiled, err := rt.CompileModule(ctx, wasmBytes)
