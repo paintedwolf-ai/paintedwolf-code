@@ -202,7 +202,10 @@ func (l *promptContext) coordinatorToolsForTurn(
 	verdict := phaseVerdictSchema(frame)
 	var unprojected func(string) (tools.ToolMeta, bool)
 	if l.Deps.Tools != nil {
-		unprojected = l.Deps.Tools.Meta
+		unprojected = func(name string) (tools.ToolMeta, bool) {
+			def, ok := l.Deps.Tools.Definition(name)
+			return def.Meta, ok
+		}
 	}
 	out.Metas, out.Plan = l.orderOffered(sess, trimCoordinatorToolMetasForPlan(selection, plan, surfaceID, all, unprojected, taskAllowlist, verdict), floor), plan
 	out.DeferredSchemas = deferredToolSchemas(plan, surfaceID, all, taskAllowlist, true, verdict)
