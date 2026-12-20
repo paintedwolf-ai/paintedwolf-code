@@ -75,17 +75,54 @@ func LimitRows(c *sql.Conn, limit int) error {
 	return Access(c, func(raw Control) error { raw.SetRawRowLimit(limit); return nil })
 }
 
+// After schedules a one-shot statement deadline, returning a channel that
+// fires when limit elapses and a stop function that releases the timer.
+type After func(limit time.Duration) (<-chan time.Time, func())
+
 // Meter covers preparation, reprepare, every fetch and finalization. The
 // callback must close every result set before returning the connection.
 func Meter(ctx context.Context, c *sql.Conn, limit time.Duration, fn func(context.Context) error) error {
-	return meter(ctx, c, MaxTicks, limit, fn)
+	return meter(ctx, c, MaxTicks, limit, nil, fn)
 }
-func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, fn func(context.Context) error) (err error) {
+
+// MeterWithClock is Meter driven by after when non-nil, or the wall clock when nil.
+func MeterWithClock(ctx context.Context, c *sql.Conn, limit time.Duration, after After, fn func(context.Context) error) error {
+	return meter(ctx, c, MaxTicks, limit, after, fn)
+}
+
+func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, after After, fn func(context.Context) error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	limited, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
+	var limited context.Context
+	if after == nil {
+		var cancel context.CancelFunc
+		limited, cancel = context.WithTimeout(ctx, limit)
+		defer cancel()
+	} else {
+		var cancelCause context.CancelCauseFunc
+		limited, cancelCause = context.WithCancelCause(ctx)
+		ch, stop := after(limit)
+		done := make(chan struct{})
+		exited := make(chan struct{})
+		go func() {
+			defer close(exited)
+			select {
+			case <-ch:
+				cancelCause(context.DeadlineExceeded)
+			case <-done:
+			case <-limited.Done():
+			}
+		}()
+		defer func() {
+			close(done)
+			if stop != nil {
+				stop()
+			}
+			<-exited
+			cancelCause(nil)
+		}()
+	}
 	var spent atomic.Int32
 	spent.Store(1)
 	if err := Access(c, func(raw Control) error {
@@ -98,7 +135,7 @@ func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, f
 		clearErr := Access(c, func(raw Control) error { raw.SetStatementProgress(nil); return nil })
 		if spent.Load() >= ticks {
 			err = ErrBudget
-		} else if e := limited.Err(); e != nil {
+		} else if e := context.Cause(limited); e != nil {
 			err = e
 		}
 		if clearErr != nil {

@@ -23,7 +23,9 @@ func TestSearchProgressSurvivesHTTPAndBelongsToHandler(t *testing.T) {
 		files[fmt.Sprintf("f%03d.go", i)] = "package p\nfunc Target() {}\n"
 	}
 	p := f.addProject(t, "bounded", "source", files)
-	body := jsonBody(t, map[string]any{"query": "kind:symbol Target", "origin_project_id": p.ID, "budget": "complete", "limit": 500})
+	// Keep the query on the resumable outlining path so background declaration
+	// index warming in the process catalog cannot race handler-owned progress.
+	body := jsonBody(t, map[string]any{"query": "kind:symbol Target", "origin_project_id": p.ID, "budget": "complete", "limit": 500, "include_dependencies": true})
 	server := httptest.NewServer(f.router)
 	defer server.Close()
 	first := requestSearchHTTP(t, server, body)
@@ -90,7 +92,7 @@ func TestSearchHTTPFederationStopsAtExplicitRetentionBound(t *testing.T) {
 	}
 	server := httptest.NewServer(f.router)
 	defer server.Close()
-	body := jsonBody(t, map[string]any{"query": "kind:symbol Target", "origin_project_id": origin, "budget": "complete", "limit": 500})
+	body := jsonBody(t, map[string]any{"query": "kind:symbol Target", "origin_project_id": origin, "budget": "complete", "limit": 500, "include_dependencies": true})
 	var result wire.SearchResponse
 	for attempt := range 16 {
 		result = requestSearchHTTP(t, server, body)
