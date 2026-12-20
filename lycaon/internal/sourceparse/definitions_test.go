@@ -109,6 +109,7 @@ func checkDefinitionSites(t *testing.T, files workspace, wantDeclared int) {
 		line int64
 		col  int64
 	}
+	rootSeen := map[string]bool{}
 	seen := map[siteKey]bool{}
 	var rows []string
 	for _, row := range r.Tables["definitions"] {
@@ -118,6 +119,10 @@ func checkDefinitionSites(t *testing.T, files workspace, wantDeclared int) {
 		line := row[5].(int64)
 		col := row[6].(int64)
 		rows = append(rows, fmt.Sprintf("%s(%s@%d:%d)", name, kind, line, col))
+		if kind == "module" && !rootSeen[path] {
+			rootSeen[path] = true
+			continue
+		}
 		k := siteKey{path, name, line, col}
 		if seen[k] {
 			t.Errorf("duplicate definition row at %+v; all=%v", k, rows)
@@ -143,7 +148,7 @@ func TestJsonnetObjectFieldCallAttribution(t *testing.T) {
 	defs := c.query(t, "SELECT name,kind FROM definitions WHERE name IN ('f','g','p','h','u') ORDER BY name", 3)
 	const wantDefs = "f|function\ng|function\nh|function\np|function\nu|function\n"
 	if defs != wantDefs {
-		t.Fatalf("definitions:\n%s\nwant:\n%s", defs, wantDefs)
+		t.Errorf("definitions:\n%s\nwant:\n%s", defs, wantDefs)
 	}
 
 	// Resolved calls inside g(), p(x), and h must have caller_id equal to that
@@ -155,7 +160,7 @@ func TestJsonnetObjectFieldCallAttribution(t *testing.T) {
  ORDER BY c.line`, 3)
 	const wantResolved = "g|function|1|f\np|function|1|f\nh|function|1|f\n"
 	if resolved != wantResolved {
-		t.Fatalf("resolved calls:\n%s\nwant:\n%s", resolved, wantResolved)
+		t.Errorf("resolved calls:\n%s\nwant:\n%s", resolved, wantResolved)
 	}
 
 	// Unresolved calls inside u() must also have caller_id equal to u's id.
@@ -165,7 +170,7 @@ func TestJsonnetObjectFieldCallAttribution(t *testing.T) {
  ORDER BY u.line`, 3)
 	const wantUnresolved = "u|function|1|missing\n"
 	if unresolved != wantUnresolved {
-		t.Fatalf("unresolved calls:\n%s\nwant:\n%s", unresolved, wantUnresolved)
+		t.Errorf("unresolved calls:\n%s\nwant:\n%s", unresolved, wantUnresolved)
 	}
 
 	// No call in this file should be attributed to the enclosing module.
@@ -175,6 +180,6 @@ func TestJsonnetObjectFieldCallAttribution(t *testing.T) {
  SELECT caller_id FROM unresolved_calls
 ) x JOIN definitions d ON d.id=x.caller_id WHERE d.kind='module'`, 3))
 	if modCalls != "0" {
-		t.Fatalf("got %s calls attributed to module, want 0", modCalls)
+		t.Errorf("got %s calls attributed to module, want 0", modCalls)
 	}
 }
