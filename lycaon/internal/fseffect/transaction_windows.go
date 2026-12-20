@@ -340,9 +340,11 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err := injectAt(inject, stageDirSynced); err != nil {
 			return result, err
 		}
-		if err := verifyWindowsTarget(windowsTarget{parent: parent, name: parent.name}, result, req.CopyBuffer); err != nil {
+		info, err := verifyWindowsTarget(windowsTarget{parent: parent, name: parent.name}, result, req.CopyBuffer)
+		if err != nil {
 			return result, err
 		}
+		result.FileInfo = info
 		result.Publication = PublicationVerified
 		return result, injectAt(inject, stageVerified)
 	}
@@ -426,18 +428,22 @@ func deleteWindowsHandle(handle windows.Handle) error {
 	return err
 }
 
-func verifyWindowsTarget(target windowsTarget, want Result, buffer []byte) error {
+func verifyWindowsTarget(target windowsTarget, want Result, buffer []byte) (os.FileInfo, error) {
 	f, err := target.Open()
 	if err != nil {
-		return fmt.Errorf("%w: open destination: %v", ErrPostcondition, err)
+		return nil, fmt.Errorf("%w: open destination: %v", ErrPostcondition, err)
 	}
 	defer func() { _ = f.Close() }()
+	info, statErr := f.Stat()
+	if statErr != nil || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: destination is not a regular file", ErrPostcondition)
+	}
 	hasher := sha256.New()
 	n, err := io.CopyBuffer(hasher, struct{ io.Reader }{f}, buffer)
 	if err != nil || n != want.Bytes || hex.EncodeToString(hasher.Sum(nil)) != want.SHA256 {
-		return fmt.Errorf("%w: destination bytes differ", ErrPostcondition)
+		return nil, fmt.Errorf("%w: destination bytes differ", ErrPostcondition)
 	}
-	return nil
+	return info, nil
 }
 
 // Remove deletes a target by handle without reopening an absolute path.

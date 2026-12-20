@@ -2,8 +2,6 @@ package sourcecatalog
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"io"
 	"log/slog"
 	"os"
@@ -207,31 +205,14 @@ func (s *indexStore) writePinnedCheckpoint(ctx context.Context, pin *GenerationP
 	if writeErr != nil {
 		return checkpointRecord{}, writeErr
 	}
-	return verifyPublishedCheckpoint(s.structureFile, res), nil
-}
-
-func verifyPublishedCheckpoint(file string, res fseffect.Result) checkpointRecord {
-	f, err := os.Open(file)
-	if err != nil {
-		return checkpointRecord{}
-	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() != res.Bytes {
-		return checkpointRecord{}
-	}
-	hasher := sha256.New()
-	if _, err := io.Copy(hasher, f); err != nil {
-		return checkpointRecord{}
-	}
-	if hex.EncodeToString(hasher.Sum(nil)) != res.SHA256 {
-		return checkpointRecord{}
+	if res.FileInfo == nil || !res.FileInfo.Mode().IsRegular() {
+		return checkpointRecord{}, nil
 	}
 	return checkpointRecord{
 		valid:    true,
-		info:     info,
-		recorded: info.ModTime(),
-	}
+		info:     res.FileInfo,
+		recorded: res.FileInfo.ModTime(),
+	}, nil
 }
 
 func (s *structuralCheckpoint) Drain() <-chan struct{} {
@@ -266,7 +247,7 @@ func (s *structuralCheckpoint) Active() bool {
 // checkpoint file holding head's content, or false if the file is missing,
 // replaced, modified, or does not match the published record.
 func (s *structuralCheckpoint) recordedAt(ctx context.Context, file string, head *structuralGeneration) (time.Time, bool) {
-	info, err := os.Stat(file)
+	info, err := os.Lstat(file)
 	if err != nil || !info.Mode().IsRegular() {
 		return time.Time{}, false
 	}

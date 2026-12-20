@@ -35,6 +35,8 @@ type Result struct {
 	Bytes       int64
 	SHA256      string
 	Publication PublicationState
+	// FileInfo carries the verified file metadata observed at publication when available.
+	FileInfo os.FileInfo
 }
 
 // Target exposes the destination through its held parent.

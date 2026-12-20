@@ -50,3 +50,22 @@ func TestAbandonedReplacementRemovesOnlyStaging(t *testing.T) {
 		t.Fatal("abandoned replacement was accepted")
 	}
 }
+
+func TestReplaceReturnsPublishedFileInfo(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "record")
+	res, err := Replace(ReplaceRequest{
+		Location: Location{Root: root, Rel: "record"},
+		Source:   bytes.NewBufferString("published"),
+		Mode:     0o600,
+	})
+	testutil.FailErr(t, "replace record", err)
+	if res.FileInfo == nil || !res.FileInfo.Mode().IsRegular() || res.FileInfo.Size() != res.Bytes {
+		t.Fatalf("FileInfo = %+v, want regular file of %d bytes", res.FileInfo, res.Bytes)
+	}
+	info, err := os.Lstat(target)
+	testutil.FailErr(t, "lstat published record", err)
+	if !os.SameFile(info, res.FileInfo) || !info.ModTime().Equal(res.FileInfo.ModTime()) {
+		t.Fatalf("published FileInfo mismatch: lstat=%+v result=%+v", info, res.FileInfo)
+	}
+}
