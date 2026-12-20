@@ -28,8 +28,10 @@ var databaseRecipes = map[string]successRecipe{
 var databaseTransferSeq atomic.Int64
 
 type sessionDatabaseSeed struct {
-	chat   string
-	rootID string
+	chat       string
+	rootID     string
+	jobID      string
+	claimToken string
 }
 
 func sweepDatabaseBudget() (projectpaths.DatabaseBudget, error) {
@@ -129,6 +131,8 @@ func sessionSeededInvestigation(ctx context.Context, s *conformanceSweep) (sessi
 		if err := s.host.Workers.Queue.SetChildSessionID(ctx, id, child.ID); err != nil {
 			return sessionDatabaseSeed{}, fmt.Errorf("bind investigation child session: %w", err)
 		}
+		seed.jobID = id
+		seed.claimToken = claimed.ClaimToken
 		return seed, nil
 	})
 }
@@ -177,13 +181,26 @@ func sessionPrepareReviewDatabase(ctx context.Context, s *conformanceSweep, _ *c
 }
 
 func sessionPrepareReviewDatabaseArchive(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
-	src, err := sessionSeededDatabase(ctx, s, "database-review")
+	chat, err := sessionNewChat(ctx, s, s.fixture.project.ID, string(wire.SessionPostureBuild))
 	if err != nil {
 		return successInputs{}, err
 	}
-	scoped, frame, entry, budget, err := sessionDatabaseFrame(ctx, s, src.chat)
+	scoped, frame, entry, budget, err := sessionDatabaseFrame(ctx, s, chat)
 	if err != nil {
 		return successInputs{}, err
+	}
+	rootID := entry.RootID()
+	seedIn, err := frame.ReviewOperand(entry, budget, true)
+	if err != nil {
+		return successInputs{}, err
+	}
+	seedIn.Stdout = io.Discard
+	seedIn.Stderr = io.Discard
+	seedIn.Args = append(seedIn.Args, "BEGIN; CREATE TABLE alpha(i); INSERT INTO alpha VALUES(1); CREATE TABLE beta(i); INSERT INTO beta VALUES(2); COMMIT;")
+	seedIn.OperationID = uuid.NewString()
+	seedIn.AdmitWrite = func(context.Context, shell.Write) error { return nil }
+	if _, err := shell.Run(scoped, seedIn); err != nil {
+		return successInputs{}, fmt.Errorf("seed archive database: %w", err)
 	}
 	in, err := frame.ReviewOperand(entry, budget, false)
 	if err != nil {
@@ -194,8 +211,8 @@ func sessionPrepareReviewDatabaseArchive(ctx context.Context, s *conformanceSwee
 		return successInputs{}, fmt.Errorf("inspect source database for archive: %w", err)
 	}
 	exportOpID := uuid.NewString()
-	exportInspectRaw, err := s.prerequisite(ctx, "reviewSessionDatabaseArchive", sessionJSON(map[string]string{"id": src.chat}, map[string]any{
-		"root_id":      src.rootID,
+	exportInspectRaw, err := s.prerequisite(ctx, "reviewSessionDatabaseArchive", sessionJSON(map[string]string{"id": chat}, map[string]any{
+		"root_id":      rootID,
 		"action":       "export",
 		"mode":         "inspect",
 		"generation":   srcMeta.Generation,
@@ -211,8 +228,8 @@ func sessionPrepareReviewDatabaseArchive(ctx context.Context, s *conformanceSwee
 	if raw, err := json.Marshal(exportInspectRaw); err != nil || json.Unmarshal(raw, &exportInspect) != nil || exportInspect.Digest == "" {
 		return successInputs{}, fmt.Errorf("decode archive export inspect: %v", exportInspectRaw)
 	}
-	exportApplyRaw, err := s.prerequisite(ctx, "reviewSessionDatabaseArchive", sessionJSON(map[string]string{"id": src.chat}, map[string]any{
-		"root_id":      src.rootID,
+	exportApplyRaw, err := s.prerequisite(ctx, "reviewSessionDatabaseArchive", sessionJSON(map[string]string{"id": chat}, map[string]any{
+		"root_id":      rootID,
 		"action":       "export",
 		"mode":         "apply",
 		"generation":   srcMeta.Generation,
@@ -228,38 +245,30 @@ func sessionPrepareReviewDatabaseArchive(ctx context.Context, s *conformanceSwee
 	if raw, err := json.Marshal(exportApplyRaw); err != nil || json.Unmarshal(raw, &exportApply) != nil || exportApply.Image == "" {
 		return successInputs{}, fmt.Errorf("decode archive export apply: %v", exportApplyRaw)
 	}
-
-	dstChat, err := sessionNewChat(ctx, s, s.fixture.project.ID, string(wire.SessionPostureBuild))
+	// Drop alpha in the same session so the archive seal matches and import is non-destructive.
+	dropIn, err := frame.ReviewOperand(entry, budget, true)
 	if err != nil {
 		return successInputs{}, err
 	}
-	dstScoped, dstFrame, dstEntry, dstBudget, err := sessionDatabaseFrame(ctx, s, dstChat)
+	dropIn.Stdout = io.Discard
+	dropIn.Stderr = io.Discard
+	dropIn.Args = append(dropIn.Args, "BEGIN; DROP TABLE alpha; COMMIT;")
+	dropIn.OperationID = uuid.NewString()
+	dropIn.AdmitWrite = func(context.Context, shell.Write) error { return nil }
+	if _, err := shell.Run(scoped, dropIn); err != nil {
+		return successInputs{}, fmt.Errorf("drop table before archive import: %w", err)
+	}
+	dstInspectIn, err := frame.ReviewOperand(entry, budget, false)
 	if err != nil {
 		return successInputs{}, err
 	}
-	dstIn, err := dstFrame.ReviewOperand(dstEntry, dstBudget, true)
+	dstMeta, err := shell.Inspect(scoped, dstInspectIn)
 	if err != nil {
-		return successInputs{}, err
-	}
-	dstIn.Stdout = io.Discard
-	dstIn.Stderr = io.Discard
-	dstIn.Args = append(dstIn.Args, "BEGIN; CREATE TABLE seed_dst(i); INSERT INTO seed_dst VALUES(1); COMMIT;")
-	dstIn.OperationID = uuid.NewString()
-	dstIn.AdmitWrite = func(context.Context, shell.Write) error { return nil }
-	if _, err := shell.Run(dstScoped, dstIn); err != nil {
-		return successInputs{}, fmt.Errorf("seed archive destination database: %w", err)
-	}
-	dstInspectIn, err := dstFrame.ReviewOperand(dstEntry, dstBudget, false)
-	if err != nil {
-		return successInputs{}, err
-	}
-	dstMeta, err := shell.Inspect(dstScoped, dstInspectIn)
-	if err != nil {
-		return successInputs{}, fmt.Errorf("inspect destination database for archive: %w", err)
+		return successInputs{}, fmt.Errorf("inspect database before archive import: %w", err)
 	}
 	importOpID := uuid.NewString()
-	importInspectRaw, err := s.prerequisite(ctx, "reviewSessionDatabaseArchive", sessionJSON(map[string]string{"id": dstChat}, map[string]any{
-		"root_id":      dstEntry.RootID(),
+	importInspectRaw, err := s.prerequisite(ctx, "reviewSessionDatabaseArchive", sessionJSON(map[string]string{"id": chat}, map[string]any{
+		"root_id":      rootID,
 		"action":       "import",
 		"mode":         "inspect",
 		"generation":   dstMeta.Generation,
@@ -275,8 +284,8 @@ func sessionPrepareReviewDatabaseArchive(ctx context.Context, s *conformanceSwee
 	if raw, err := json.Marshal(importInspectRaw); err != nil || json.Unmarshal(raw, &importInspect) != nil || importInspect.Digest == "" {
 		return successInputs{}, fmt.Errorf("decode archive import inspect: %v", importInspectRaw)
 	}
-	return sessionJSON(map[string]string{"id": dstChat}, map[string]any{
-		"root_id":      dstEntry.RootID(),
+	return sessionJSON(map[string]string{"id": chat}, map[string]any{
+		"root_id":      rootID,
 		"action":       "import",
 		"mode":         "apply",
 		"generation":   dstMeta.Generation,
@@ -292,6 +301,9 @@ func sessionPrepareListInvestigations(ctx context.Context, s *conformanceSweep, 
 	if err != nil {
 		return successInputs{}, err
 	}
+	if ok, err := s.host.Workers.Queue.RenewClaim(ctx, seed.jobID, seed.claimToken); err != nil || !ok {
+		return successInputs{}, fmt.Errorf("renew investigation worker claim: ok=%v err=%w", ok, err)
+	}
 	return successInputs{
 		params: map[string]string{"id": seed.chat},
 		query:  map[string]string{"root_id": seed.rootID},
@@ -302,6 +314,9 @@ func sessionPrepareTransferInvestigation(ctx context.Context, s *conformanceSwee
 	seed, err := sessionSeededInvestigation(ctx, s)
 	if err != nil {
 		return successInputs{}, err
+	}
+	if ok, err := s.host.Workers.Queue.RenewClaim(ctx, seed.jobID, seed.claimToken); err != nil || !ok {
+		return successInputs{}, fmt.Errorf("renew investigation worker claim: ok=%v err=%w", ok, err)
 	}
 	listed, err := s.prerequisite(ctx, "listSessionInvestigations", successInputs{
 		params: map[string]string{"id": seed.chat},
