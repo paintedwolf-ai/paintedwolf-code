@@ -225,6 +225,16 @@ func (f *attemptFixture) schedule(t *testing.T) {
 	f.settle(t)
 }
 
+func (f *attemptFixture) awaitProvider(t *testing.T) {
+	t.Helper()
+	drained := make(chan error, 1)
+	go func() { drained <- f.svc.Runner.WaitContext(t.Context()) }()
+	if err := testutil.WaitForStart(t, "synthesis provider", f.provider.entered, drained); err != nil {
+		cfg := f.svc.compactionConfig(t.Context(), f.sess)
+		t.Fatalf("%v (window=%d trigger=%d target=%d calls=%d)", err, cfg.ModelContextWindow, cfg.CompactionTriggerTokens(), cfg.TargetTokens, f.provider.count())
+	}
+}
+
 func (f *attemptFixture) settle(t *testing.T) {
 	t.Helper()
 	for range 3 {
