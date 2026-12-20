@@ -14,8 +14,20 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
+
+type persistedToolReceipt struct {
+	Tool    string `json:"tool"`
+	Outcome string `json:"outcome"`
+	Content string `json:"content"`
+	Command struct {
+		State      string `json:"state"`
+		StatusCode int    `json:"status_code"`
+		SettledAt  string `json:"settled_at"`
+	} `json:"command_program"`
+}
 
 type commandDeliveryReceipt struct {
 	State     string `json:"state"`
@@ -58,42 +70,46 @@ func snapshotWorkspaceFiles(t *testing.T, root string) map[string]string {
 	return files
 }
 
-func decodeCommandReceipt(t *testing.T, raw string) commandDeliveryReceipt {
+func readPersistedCommandReceipt(t *testing.T, f *workerFlow, callID string) commandDeliveryReceipt {
 	t.Helper()
-	idx := strings.Index(raw, "{")
-	if idx < 0 {
-		t.Fatalf("command output missing JSON delivery body: %q", raw)
+	var raw string
+	testutil.FailErr(t, "query persisted tool receipt", f.h.DB.QueryRowContext(
+		f.ctx,
+		`SELECT tool_result_json FROM messages WHERE session_id = ? AND tool_result_call_id = ? ORDER BY ord DESC LIMIT 1`,
+		f.sess.ID, callID,
+	).Scan(&raw))
+	var persisted persistedToolReceipt
+	testutil.FailErr(t, "decode persisted tool receipt", json.Unmarshal([]byte(raw), &persisted))
+	if persisted.Tool != "command" || persisted.Outcome != "completed" ||
+		persisted.Command.State != "completed" || persisted.Command.StatusCode != 0 || persisted.Command.SettledAt == "" {
+		t.Fatalf("unexpected persisted command receipt: %+v", persisted)
 	}
-	var receipt commandDeliveryReceipt
-	dec := json.NewDecoder(strings.NewReader(raw[idx:]))
-	testutil.FailErr(t, "decode command delivery receipt", dec.Decode(&receipt))
-	return receipt
+	idx := strings.Index(persisted.Content, "{")
+	if idx < 0 {
+		t.Fatalf("persisted command content missing JSON delivery body: %q", persisted.Content)
+	}
+	var delivery commandDeliveryReceipt
+	dec := json.NewDecoder(strings.NewReader(persisted.Content[idx:]))
+	testutil.FailErr(t, "decode command delivery body", dec.Decode(&delivery))
+	if delivery.State != "completed" || delivery.Status != 0 || delivery.Truncated {
+		t.Fatalf("unexpected command delivery body: %+v", delivery)
+	}
+	return delivery
 }
 
-func runSavedInvestigationAndReceipt(t *testing.T, f *workerFlow) (string, commandDeliveryReceipt) {
-	t.Helper()
+func investigationCalls() (api.ToolCall, api.ToolCall) {
 	saveSQL := `sqlite3 "$db"/*.db "CREATE TABLE review_queue(name TEXT PRIMARY KEY, note TEXT NOT NULL); ` +
 		`INSERT INTO review_queue SELECT name, 'check-'||lower(name) FROM definitions WHERE kind='function'; ` +
 		`CREATE VIEW queue_view AS SELECT d.name AS name, q.name IS NOT NULL AS queued FROM definitions d ` +
 		`LEFT JOIN review_queue q ON q.name=d.name WHERE d.kind='function'; ` +
 		`SELECT 'queued='||count(*) FROM review_queue;"`
-	saveRaw := f.run("command", map[string]any{"command": saveSQL})
-	saveReceipt := decodeCommandReceipt(t, saveRaw)
-	if saveReceipt.State != "completed" || saveReceipt.Status != 0 || saveReceipt.Truncated {
-		t.Fatalf("unexpected save investigation receipt: %+v", saveReceipt)
-	}
-
 	readSQL := `sqlite3 -readonly "$db"/*.db "` +
 		`SELECT 'queue='||group_concat(item, ',') FROM (` +
 		`SELECT q.name||':'||q.note||':'||EXISTS(SELECT 1 FROM definitions d WHERE d.kind='function' AND d.name=q.name) AS item ` +
 		`FROM review_queue q ORDER BY q.name); ` +
 		`SELECT 'view='||group_concat(name||':'||queued, ',') FROM (SELECT name, queued FROM queue_view ORDER BY name)"`
-	readRaw := f.run("command", map[string]any{"command": readSQL})
-	readReceipt := decodeCommandReceipt(t, readRaw)
-	if readReceipt.State != "completed" || readReceipt.Status != 0 || readReceipt.Truncated {
-		t.Fatalf("unexpected read investigation receipt: %+v", readReceipt)
-	}
-	return readReceipt.Stdout, readReceipt
+	return api.ToolCall{ID: "save-investigation", Name: "command", Args: map[string]any{"command": saveSQL}},
+		api.ToolCall{ID: "read-investigation", Name: "command", Args: map[string]any{"command": readSQL}}
 }
 
 // TestSingleSessionAndStackedWorkersReachIdenticalDurableOutcomes proves that
@@ -109,16 +125,29 @@ func TestSingleSessionAndStackedWorkersReachIdenticalDurableOutcomes(t *testing.
 		afterCaller = "package example\nfunc Call() { Before(); Helper() }\n"
 	)
 
-	// 1. Single-session baseline.
+	// 1. Single-session baseline through the real coordinator turn loop.
 	singleFlow := newWorkerFlow(t, "parity-single")
 	singleFlow.seed("origin.go", seedOrigin)
 	singleFlow.seed("caller.go", seedCaller)
-	singleFlow.run("command", map[string]any{"command": "printf 'package example\\nfunc Before() {}\\nfunc Helper() {}\\n' > origin.go"})
-	singleFlow.run("command", map[string]any{"command": "printf 'package example\\nfunc Call() { Before(); Helper() }\\n' > caller.go"})
-	singleInv, singleReceipt := runSavedInvestigationAndReceipt(t, singleFlow)
+	wiring.AttachDefaultAmbient(t, singleFlow.h, singleFlow.ctx, singleFlow.sess.ID)
+	saveCall, readCall := investigationCalls()
+	singleFlow.scripts.SetCoordinatorReply("Applied edits and verified saved investigation. [command#1]\n[verify: inspection - database parity verified]")
+	singleFlow.scripts.Push("coordinator",
+		writes("origin.go", afterOrigin),
+		writes("caller.go", afterCaller),
+		saveCall,
+		readCall,
+		api.ToolCall{ID: "progress-single", Name: "update_progress", Args: singleFlow.h.ProgressUpdateArgs(t, singleFlow.ctx, singleFlow.sess.ID, "## Progress\n- [x] single-session edits and investigation\n")},
+	)
+	_, err := singleFlow.h.Sessions.Manager.Submissions.Prompt(singleFlow.ctx, singleFlow.sess.ID, "Add Helper, update Call, and save the review queue investigation.")
+	testutil.FailErr(t, "single-session coordinator turn", err)
+	if n := singleFlow.workerCount(); n != 0 {
+		t.Fatalf("single-session baseline spawned %d workers", n)
+	}
+	singleReceipt := readPersistedCommandReceipt(t, singleFlow, readCall.ID)
 	single := durableJourneyOutcome{
 		Files:         snapshotWorkspaceFiles(t, singleFlow.dir),
-		Investigation: singleInv,
+		Investigation: singleReceipt.Stdout,
 		Receipt:       singleReceipt,
 	}
 
@@ -159,10 +188,21 @@ func TestSingleSessionAndStackedWorkersReachIdenticalDurableOutcomes(t *testing.
 	stackedFlow.wantChange("lower", r1.ResultID, workerrecords.ChangeLanded)
 	stackedFlow.wantChange("upper", r2.ResultID, workerrecords.ChangeLanded)
 
-	stackedInv, stackedReceipt := runSavedInvestigationAndReceipt(t, stackedFlow)
+	// Run the exact same saved investigation and read-only receipt check after publication.
+	wiring.AttachDefaultAmbient(t, stackedFlow.h, stackedFlow.ctx, stackedFlow.sess.ID)
+	stackedSave, stackedRead := investigationCalls()
+	stackedFlow.scripts.SetCoordinatorReply("Verified saved investigation after stacked worker publication. [command#1]\n[verify: inspection - database parity verified]")
+	stackedFlow.scripts.Push("coordinator",
+		stackedSave,
+		stackedRead,
+		api.ToolCall{ID: "progress-stacked", Name: "update_progress", Args: stackedFlow.h.ProgressUpdateArgs(t, stackedFlow.ctx, stackedFlow.sess.ID, "## Progress\n- [x] stacked-worker publication and investigation\n")},
+	)
+	_, err = stackedFlow.h.Sessions.Manager.Submissions.Prompt(stackedFlow.ctx, stackedFlow.sess.ID, "Save and verify the review queue investigation after publication.")
+	testutil.FailErr(t, "stacked-worker investigation turn", err)
+	stackedReceipt := readPersistedCommandReceipt(t, stackedFlow, stackedRead.ID)
 	stacked := durableJourneyOutcome{
 		Files:         snapshotWorkspaceFiles(t, stackedFlow.dir),
-		Investigation: stackedInv,
+		Investigation: stackedReceipt.Stdout,
 		Receipt:       stackedReceipt,
 	}
 
