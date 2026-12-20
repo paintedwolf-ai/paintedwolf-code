@@ -199,3 +199,73 @@ func TestTranscriptProjectionEnrichesImmutableDispatchCardFromAppendOnlyCompleti
 		t.Fatalf("completion row must remain internal without a second tool card: %+v", projected[2])
 	}
 }
+
+func TestTranscriptProjectionClearsStaleSourceContextOnNewerSummary(t *testing.T) {
+	heldRaw, _ := xml.MarshalIndent(workercompletionxml.Doc{
+		Worker:    "fixer",
+		AgentType: "implementer",
+		State:     string(api.WorkerSummaryStatusHeld),
+		Summary:   "Paused mid-round",
+	}, "", "  ")
+	doneRaw, _ := xml.MarshalIndent(workercompletionxml.Doc{
+		Worker:    "fixer",
+		AgentType: "implementer",
+		State:     string(api.WorkerSummaryStatusComplete),
+		Summary:   "Completed cleanly",
+	}, "", "  ")
+	asst := api.Message{
+		ID:        "asst-1",
+		Role:      api.MessageRoleAssistant,
+		Origin:    api.MessageOriginModel,
+		ToolCalls: []api.ToolCall{{ID: "call-1", Name: "task"}},
+	}
+	dispatchTool := api.Message{
+		ID:      "tool-1",
+		Role:    api.MessageRoleTool,
+		Origin:  api.MessageOriginTool,
+		Content: `{"job_id":"job-1","status":"enqueued"}`,
+		ToolResult: &api.ToolResult{
+			Tool:               "task",
+			ToolCallID:         "call-1",
+			AssistantMessageID: "asst-1",
+			Dispatch:           &api.WorkerDispatch{WorkerID: "job-1", ChildSessionID: "child-1", AgentType: "implementer"},
+		},
+	}
+	heldSummary := api.Message{
+		ID:            "comp-held",
+		Role:          api.MessageRoleUser,
+		Origin:        api.MessageOriginHost,
+		Visibility:    api.MessageVisibilityInternal,
+		SourceContext: &api.SourceContext{PrimaryRootID: "root-stale"},
+		WorkerSummary: &api.WorkerSummaryMeta{
+			WorkerID:       "job-1",
+			ChildSessionID: "child-1",
+			WorkerName:     "fixer",
+			AgentType:      "implementer",
+			Status:         api.WorkerSummaryStatusHeld,
+			Envelope:       string(heldRaw),
+			SourceContext:  &api.SourceContext{PrimaryRootID: "root-stale"},
+		},
+	}
+	completeSummary := api.Message{
+		ID:         "comp-done",
+		Role:       api.MessageRoleUser,
+		Origin:     api.MessageOriginHost,
+		Visibility: api.MessageVisibilityInternal,
+		WorkerSummary: &api.WorkerSummaryMeta{
+			WorkerID:       "job-1",
+			ChildSessionID: "child-1",
+			WorkerName:     "fixer",
+			AgentType:      "implementer",
+			Status:         api.WorkerSummaryStatusComplete,
+			Envelope:       string(doneRaw),
+		},
+	}
+	projected := TranscriptMessagesWithOrigins([]api.Message{asst, dispatchTool, heldSummary, completeSummary}, nil)
+	if projected[1].WorkerSummary == nil || projected[1].WorkerSummary.Status != api.WorkerSummaryStatusComplete {
+		t.Fatalf("expected newer complete summary, got %+v", projected[1].WorkerSummary)
+	}
+	if projected[1].SourceContext != nil {
+		t.Fatalf("stale SourceContext leaked from earlier summary: %+v", projected[1].SourceContext)
+	}
+}

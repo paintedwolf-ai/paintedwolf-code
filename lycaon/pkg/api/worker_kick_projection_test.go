@@ -473,3 +473,107 @@ func TestWakeHistoryStableAcrossFirstExposureRetryRestartAndExpiration(t *testin
 		t.Fatalf("wake tail did not expire after reply: %+v", tailAfter)
 	}
 }
+
+func TestExactlyOneModelDeliveryForWorkerCompletionRecordAndNoticeKick(t *testing.T) {
+	dispatchAsst := Message{
+		ID:   "asst-dispatch",
+		Role: MessageRoleAssistant,
+		ToolCalls: []ToolCall{{
+			ID:   "call-task-1",
+			Name: "task",
+		}},
+	}
+	dispatchTool := Message{
+		ID:      "tool-dispatch",
+		Role:    MessageRoleTool,
+		Origin:  MessageOriginTool,
+		Content: `{"job_id":"job-1","status":"enqueued"}`,
+		ToolResult: &ToolResult{
+			Tool:               "task",
+			ToolCallID:         "call-task-1",
+			AssistantMessageID: "asst-dispatch",
+			Content:            `{"job_id":"job-1","status":"enqueued"}`,
+			Dispatch:           &WorkerDispatch{WorkerID: "job-1", ChildSessionID: "child-1", AgentType: "researcher"},
+		},
+	}
+	// Append-only durable summary record written by Cards.Project: excluded from model history.
+	completionRecord := Message{
+		ID:         "worker-completion-record-1",
+		Role:       MessageRoleUser,
+		Origin:     MessageOriginHost,
+		Authority:  ContentAuthorityNone,
+		TrustTier:  ContentTrustTierTrusted,
+		Visibility: MessageVisibilityInternal,
+		WorkerID:   "job-1",
+		Content:    `<task agent_type="researcher" state="complete"><summary>Inspected worker_a.go</summary></task>`,
+		WorkerSummary: &WorkerSummaryMeta{
+			WorkerID:       "job-1",
+			ChildSessionID: "child-1",
+			AgentType:      "researcher",
+			ResultHandle:   "r-1",
+			Status:         WorkerSummaryStatusComplete,
+			Envelope:       `<task agent_type="researcher" state="complete"><summary>Inspected worker_a.go</summary></task>`,
+		},
+	}
+	// Single model-visible delivery owned by guidancedelivery / AppendWorkerNotice.
+	workerKick := Message{
+		ID:           "kick-worker-1",
+		Role:         MessageRoleUser,
+		Origin:       MessageOriginHost,
+		Authority:    ContentAuthoritySystem,
+		TrustTier:    ContentTrustTierTrusted,
+		Kind:         MessageKindHostKick,
+		HostSignalID: "worker.task.finished",
+		Visibility:   MessageVisibilityInternal,
+		Content:      "Account for r-1.\n\nWorker researcher-1 finished (complete), handle r-1.",
+		ContentParts: []MessageContentPart{
+			{
+				Content:   "Account for r-1.",
+				Origin:    MessageOriginHost,
+				Authority: ContentAuthoritySystem,
+				TrustTier: ContentTrustTierTrusted,
+				Source:    ContentSourceKickInstruction,
+			},
+			{
+				Content:   "Worker researcher-1 finished (complete), handle r-1.",
+				Origin:    MessageOriginHost,
+				Authority: ContentAuthorityNone,
+				TrustTier: ContentTrustTierTrusted,
+				Source:    ContentSourceWorkerResultData,
+			},
+		},
+	}
+
+	durable := []Message{
+		{ID: "u-1", Role: MessageRoleUser, Content: "Inspect worker_a.go"},
+		dispatchAsst,
+		dispatchTool,
+		completionRecord,
+		workerKick,
+	}
+	hist := FilterProviderPromptHistory(durable)
+	if len(hist) != 4 {
+		t.Fatalf("len(hist) = %d, want 4 (completionRecord excluded, single workerKick retained): %+v", len(hist), hist)
+	}
+	if hist[2].ID != "tool-dispatch" || hist[2].Content != dispatchTool.Content {
+		t.Fatalf("dispatch tool row mutated: %+v", hist[2])
+	}
+	workerDataCount := 0
+	for _, msg := range hist {
+		if msg.ID == completionRecord.ID {
+			t.Fatalf("Cards.Project completion record leaked into model history: %+v", msg)
+		}
+		for _, p := range msg.ContentParts {
+			if p.Source == ContentSourceWorkerResultData {
+				workerDataCount++
+			}
+		}
+	}
+	if workerDataCount != 1 || hist[3].ID != "kick-worker-1" {
+		t.Fatalf("expected exactly 1 model-visible worker_result_data delivery on kick-worker-1, got count=%d hist[3]=%+v", workerDataCount, hist[3])
+	}
+	tail := LiveHostSignalTailMessages(durable)
+	if len(tail) != 1 || tail[0].ID != LiveHostSignalTailIDPrefix+"kick-worker-1" || tail[0].Content != "Account for r-1." {
+		t.Fatalf("live tail = %+v, want single live instruction for kick-worker-1", tail)
+	}
+}

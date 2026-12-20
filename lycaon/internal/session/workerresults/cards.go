@@ -3,12 +3,15 @@ package workerresults
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -19,7 +22,6 @@ type MessageReader interface {
 }
 type TranscriptWriter interface {
 	Append(context.Context, string, ...api.Message) error
-	Update(context.Context, string, string, api.Message) error
 }
 type TaskLookup interface {
 	Get(string) (*api.WorkerTask, bool)
@@ -226,46 +228,47 @@ func (m *Cards) Project(ctx context.Context, parentID, jobID string, ws *api.Wor
 	if m.closeouts != nil {
 		m.closeouts.ResumeWork(ctx, parentID)
 	}
-	if hasWorkerSummaryRow(msgs, ws) {
-		return nil
+	if err := m.transcript.Append(ctx, parentID, workerCompletionMessage(parentID, jobID, ws)); err != nil {
+		if errors.Is(err, store.ErrDuplicateMessageID) {
+			return nil
+		}
+		return err
 	}
-	return m.transcript.Append(ctx, parentID, workerCompletionMessage(ws))
+	return nil
 }
 
-func hasWorkerSummaryRow(msgs []api.Message, ws *api.WorkerSummaryMeta) bool {
-	if ws == nil {
-		return false
-	}
-	for _, msg := range msgs {
-		if msg.WorkerSummary == nil {
-			continue
+const workerCompletionMessageNamespace = "worker.completion.summary"
+
+// WorkerCompletionMessageID returns the deterministic message identity for a
+// committed worker result so retries and concurrent replays deduplicate
+// atomically on the transcript primary key.
+func WorkerCompletionMessageID(parentID, jobID string, ws *api.WorkerSummaryMeta) string {
+	key := workerCompletionMessageNamespace + ":" + strings.TrimSpace(parentID) + ":" + strings.TrimSpace(jobID)
+	if ws != nil {
+		if handle := strings.TrimSpace(ws.ResultHandle); handle != "" {
+			key += ":handle:" + handle
 		}
-		if strings.TrimSpace(msg.WorkerSummary.WorkerID) == ws.WorkerID &&
-			msg.WorkerSummary.Status == ws.Status &&
-			strings.TrimSpace(msg.WorkerSummary.Envelope) == ws.Envelope {
-			return true
+		if ws.Round > 0 {
+			key += ":round:" + strconv.Itoa(ws.Round)
+		}
+		if status := strings.TrimSpace(string(ws.Status)); status != "" {
+			key += ":status:" + status
 		}
 	}
-	return false
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(key)).String()
 }
 
-func workerCompletionMessage(ws *api.WorkerSummaryMeta) api.Message {
+func workerCompletionMessage(parentID, jobID string, ws *api.WorkerSummaryMeta) api.Message {
 	envelope := strings.TrimSpace(ws.Envelope)
 	return api.Message{
-		ID:         uuid.NewString(),
-		Role:       api.MessageRoleUser,
-		Origin:     api.MessageOriginHost,
-		Authority:  api.ContentAuthorityNone,
-		TrustTier:  api.ContentTrustTierTrusted,
-		Visibility: api.MessageVisibilityInternal,
-		Content:    envelope,
-		ContentParts: []api.MessageContentPart{{
-			Content:   envelope,
-			Origin:    api.MessageOriginHost,
-			Authority: api.ContentAuthorityNone,
-			TrustTier: api.ContentTrustTierTrusted,
-			Source:    api.ContentSourceWorkerResultData,
-		}},
+		ID:            WorkerCompletionMessageID(parentID, jobID, ws),
+		Role:          api.MessageRoleUser,
+		Origin:        api.MessageOriginHost,
+		Authority:     api.ContentAuthorityNone,
+		TrustTier:     api.ContentTrustTierTrusted,
+		Visibility:    api.MessageVisibilityInternal,
+		WorkerID:      strings.TrimSpace(jobID),
+		Content:       envelope,
 		WorkerSummary: ws,
 		SourceContext: ws.SourceContext,
 		// Preserve completion structure during context compaction.
