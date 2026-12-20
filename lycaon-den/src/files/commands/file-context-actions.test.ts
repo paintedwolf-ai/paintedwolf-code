@@ -124,7 +124,7 @@ it("preserves an outside file's host address and unavailable state when opening 
     surface: "tree-row", rootId: location.root_id, path: location.anchor + "/notes.txt", name: "notes.txt",
     isDir: false, isRoot: false, outsideLocation: location.id, deleted: true,
   })).toEqual({
-    absolutePath: location.path + "/notes.txt", projectRoots: ["/home/me/project"], entryKind: "file",
+    absolutePath: location.path + "/notes.txt", projectId: project, projectRoots: ["/home/me/project"], entryKind: "file",
     unavailable: "This file is not present on disk.",
   });
 });

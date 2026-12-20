@@ -9,7 +9,7 @@ const editor = vi.hoisted(() => vi.fn(async () => ({ status: "opened" })));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("../platform/runtime.ts", () => ({ isTauriRuntime: () => true, tauriPlatform: () => "macos" }));
 vi.mock("../platform/navigation/external-source.ts", () => ({ openInExternalEditor: editor }));
-const target: LocalPathTarget = { absolutePath: "/repo/report.pdf", projectRoots: ["/repo"], entryKind: "file" };
+const target: LocalPathTarget = { absolutePath: "/repo/report.pdf", projectId: "proj-1", projectRoots: ["/repo"], entryKind: "file" };
 const destinations = (value = target) => openInMenuItems(value)[0]?.submenu ?? [];
 beforeEach(() => { vi.clearAllMocks(); resetHostIdentityForTest(testHostInfo()); resetExternalOpenPrefsForTests(); });
 
