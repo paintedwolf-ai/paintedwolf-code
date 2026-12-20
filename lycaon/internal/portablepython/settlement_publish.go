@@ -219,7 +219,6 @@ func (s *workspaceSession) settleDatabaseAndOverlay(
 	overlay *pythondocuments.OverlayAdapter,
 	mutations []pythondocuments.StagedFileMutation,
 ) (*DatabaseSettlement, *pythonruntime.SettlementReport, error) {
-	receipts := s.access.SettlementStore
 	var outboxEntry *shell.OverlayOutboxEntry
 	var outboxRootName, outboxRootOperand string
 	if len(mutations) > 0 {
@@ -239,13 +238,35 @@ func (s *workspaceSession) settleDatabaseAndOverlay(
 		}
 	}
 
+	outcomes, committedSteps, failOutcome, firstErr := s.commitDatabaseRoots(ctx, execID, roots, outboxEntry)
+	if firstErr != nil {
+		return s.handleRootCommitFailure(ctx, execID, kind, overlay, outcomes, committedSteps, failOutcome, firstErr)
+	}
+
+	// Step 5 committed cleanly! From here on, cancellation must report the commit.
+	if len(mutations) == 0 {
+		dec := SettlementDecision{
+			ExecutionID:    execID,
+			Kind:           kind,
+			Decision:       DatabasePublished,
+			RootOutcomes:   outcomes,
+			CommittedSteps: committedSteps,
+		}
+		_ = s.access.SettlementStore.Save(dec)
+		return dec.ToDatabaseSettlement(), &pythonruntime.SettlementReport{CleanCompletion: true}, nil
+	}
+
+	return s.publishOverlayFromOutbox(ctx, execID, kind, outcomes, committedSteps, outboxRootName, outboxRootOperand, outboxEntry, overlay, mutations)
+}
+
+func (s *workspaceSession) commitDatabaseRoots(
+	ctx context.Context,
+	execID string,
+	roots []stagedRootEntry,
+	outboxEntry *shell.OverlayOutboxEntry,
+) ([]DatabaseRootOutcome, []string, DatabaseRootOutcome, error) {
 	var outcomes []DatabaseRootOutcome
 	var committedSteps []string
-	var firstErr error
-	var failCode, failReason string
-	var failObjects []string
-	committedAny := false
-
 	for i, r := range roots {
 		opID := execID
 		if len(roots) > 1 {
@@ -275,19 +296,12 @@ func (s *workspaceSession) settleDatabaseAndOverlay(
 		if err != nil {
 			ro := classifyRootFailure(r.name, opID, summary, err)
 			outcomes = append(outcomes, ro)
-			if firstErr == nil {
-				firstErr = err
-				failCode = ro.Code
-				failReason = ro.Reason
-				failObjects = ro.Objects
-			}
-			break
+			return outcomes, committedSteps, ro, err
 		}
 		var gen int64
 		if len(res.Commits) > 0 {
 			gen = res.Commits[len(res.Commits)-1].Generation
 		}
-		committedAny = true
 		committedSteps = appendUniqueStep(committedSteps, "db_commit:"+r.name)
 		outcomes = append(outcomes, DatabaseRootOutcome{
 			Root:              r.name,
@@ -302,54 +316,63 @@ func (s *workspaceSession) settleDatabaseAndOverlay(
 			RestoreGeneration: gen,
 		})
 	}
+	return outcomes, committedSteps, DatabaseRootOutcome{}, nil
+}
 
-	if firstErr != nil {
-		decision := DatabaseRefused
-		restoreAvail := false
-		if committedAny {
-			decision = DatabasePartialSettlement
-			restoreAvail = true
-			for i := range outcomes {
-				if outcomes[i].Outcome == DatabasePublished {
-					outcomes[i].RestoreAvailable = true
-					outcomes[i].RestoreGeneration = outcomes[i].Generation
-				}
+func (s *workspaceSession) handleRootCommitFailure(
+	ctx context.Context,
+	execID string,
+	kind CommitKind,
+	overlay *pythondocuments.OverlayAdapter,
+	outcomes []DatabaseRootOutcome,
+	committedSteps []string,
+	failOutcome DatabaseRootOutcome,
+	firstErr error,
+) (*DatabaseSettlement, *pythonruntime.SettlementReport, error) {
+	decision := DatabaseRefused
+	restoreAvail := false
+	if len(committedSteps) > 0 {
+		decision = DatabasePartialSettlement
+		restoreAvail = true
+		for i := range outcomes {
+			if outcomes[i].Outcome == DatabasePublished {
+				outcomes[i].RestoreAvailable = true
+				outcomes[i].RestoreGeneration = outcomes[i].Generation
 			}
 		}
-		var report *pythonruntime.SettlementReport
-		if overlay != nil {
-			report, _ = overlay.Settle(context.WithoutCancel(ctx), false)
-		}
-		dec := SettlementDecision{
-			ExecutionID:      execID,
-			Kind:             kind,
-			Decision:         decision,
-			Code:             failCode,
-			Reason:           failReason,
-			Objects:          failObjects,
-			RootOutcomes:     outcomes,
-			RestoreAvailable: restoreAvail,
-			FileReport:       report,
-			CommittedSteps:   committedSteps,
-		}
-		_ = receipts.Save(dec)
-		return dec.ToDatabaseSettlement(), report, firstErr
 	}
-
-	// Step 5 committed cleanly! From here on, cancellation must report the commit.
-	if len(mutations) == 0 {
-		dec := SettlementDecision{
-			ExecutionID:    execID,
-			Kind:           kind,
-			Decision:       DatabasePublished,
-			RootOutcomes:   outcomes,
-			CommittedSteps: committedSteps,
-		}
-		_ = receipts.Save(dec)
-		return dec.ToDatabaseSettlement(), &pythonruntime.SettlementReport{CleanCompletion: true}, nil
+	var report *pythonruntime.SettlementReport
+	if overlay != nil {
+		report, _ = overlay.Settle(context.WithoutCancel(ctx), false)
 	}
+	dec := SettlementDecision{
+		ExecutionID:      execID,
+		Kind:             kind,
+		Decision:         decision,
+		Code:             failOutcome.Code,
+		Reason:           failOutcome.Reason,
+		Objects:          failOutcome.Objects,
+		RootOutcomes:     outcomes,
+		RestoreAvailable: restoreAvail,
+		FileReport:       report,
+		CommittedSteps:   committedSteps,
+	}
+	_ = s.access.SettlementStore.Save(dec)
+	return dec.ToDatabaseSettlement(), report, firstErr
+}
 
-	// Persist durable pending-overlay receipt immediately after DB commit.
+func (s *workspaceSession) publishOverlayFromOutbox(
+	ctx context.Context,
+	execID string,
+	kind CommitKind,
+	outcomes []DatabaseRootOutcome,
+	committedSteps []string,
+	outboxRootName, outboxRootOperand string,
+	outboxEntry *shell.OverlayOutboxEntry,
+	overlay *pythondocuments.OverlayAdapter,
+	mutations []pythondocuments.StagedFileMutation,
+) (*DatabaseSettlement, *pythonruntime.SettlementReport, error) {
+	receipts := s.access.SettlementStore
 	dec := SettlementDecision{
 		ExecutionID:    execID,
 		Kind:           kind,
@@ -362,10 +385,7 @@ func (s *workspaceSession) settleDatabaseAndOverlay(
 	}
 	_ = receipts.Save(dec)
 
-	// Step 6: Publish file overlay from the outbox entry.
 	if err := s.runStepHook(ctx, "overlay_publish"); err != nil {
-		// Simulated crash or failure between step 5 and step 6:
-		// Root commit stands; outbox entry stays in main.howl_outbox; receipt reports pending.
 		if overlay != nil {
 			overlay.ClearOverlay()
 		}
@@ -373,7 +393,6 @@ func (s *workspaceSession) settleDatabaseAndOverlay(
 		return dec.ToDatabaseSettlement(), report, err
 	}
 
-	// Use WithoutCancel so a late cancellation after step 5 still publishes or reports truthfully.
 	pubCtx := context.WithoutCancel(ctx)
 	report, pubErr := pythondocuments.PublishMutations(pubCtx, overlay.Store(), mutations)
 	overlay.ClearOverlay()
@@ -414,7 +433,6 @@ func (s *workspaceSession) settleDatabaseAndOverlay(
 		return dec.ToDatabaseSettlement(), report, pubErr
 	}
 
-	// Transient overlay failure: root commit stands, outbox remains for retry.
 	dec.Decision = DatabaseOverlayPending
 	dec.OverlayPending = true
 	_ = receipts.Save(dec)

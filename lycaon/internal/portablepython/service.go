@@ -656,40 +656,8 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 
 	// Build per-invocation WorkspaceAdapter (PY03 OverlayAdapter).
 	store, rootSpecs := buildDocumentStore(req)
-	settlementStore := req.Settlement.Store
-	if settlementStore == nil {
-		settlementStore = s.settlementStore
-	}
-	if req.Settlement.Store != nil && execID != "" {
-		if prior, ok, err := settlementStore.Load(execID); err == nil && ok {
-			if prior.OverlayPending && store != nil {
-				var dbBroker shell.Broker
-				var dbOperand string
-				var dbBudget relation.Budget
-				if req.Databases != nil {
-					if access, accErr := req.Databases(ctx, execID); accErr == nil {
-						dbBroker = access.Broker
-						dbOperand = access.Roots[prior.OutboxRoot]
-						dbBudget = access.Budget
-					}
-				}
-				if updated, _ := RetryPendingOverlay(ctx, settlementStore, execID, store, dbBroker, dbOperand, dbBudget); updated != nil {
-					prior = updated
-				}
-			}
-			clean := prior.Decision == DatabasePublished && !prior.OverlayPending
-			exitCode := 0
-			if !clean {
-				exitCode = 1
-			}
-			return &ToolResponse{
-				ExecutionID:     execID,
-				ExitCode:        exitCode,
-				CleanCompletion: clean,
-				Settlement:      prior.FileReport,
-				Databases:       prior.ToDatabaseSettlement(),
-			}, nil
-		}
+	if prior := s.replayDurableSettlement(ctx, req, execID, store); prior != nil {
+		return prior, nil
 	}
 	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
 		ExecutionID: execID,
@@ -811,7 +779,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		defer guestHTTPAdapter.CloseAll()
 		if workspace != nil {
 			defer func() {
-				if closeErr := workspace.close(); closeErr != nil {
+				if closeErr := workspace.close(ctx); closeErr != nil {
 					runErr = errors.Join(runErr, closeErr)
 				}
 			}()
@@ -850,6 +818,48 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 	return resp, nil
+}
+
+func (s *Service) replayDurableSettlement(
+	ctx context.Context,
+	req ToolRequest,
+	execID string,
+	store pythondocuments.DocumentStore,
+) *ToolResponse {
+	if req.Settlement.Store == nil || execID == "" {
+		return nil
+	}
+	prior, ok, err := req.Settlement.Store.Load(execID)
+	if err != nil || !ok {
+		return nil
+	}
+	if prior.OverlayPending && store != nil {
+		var dbBroker shell.Broker
+		var dbOperand string
+		var dbBudget relation.Budget
+		if req.Databases != nil {
+			if access, accErr := req.Databases(ctx, execID); accErr == nil {
+				dbBroker = access.Broker
+				dbOperand = access.Roots[prior.OutboxRoot]
+				dbBudget = access.Budget
+			}
+		}
+		if updated, _ := RetryPendingOverlay(ctx, req.Settlement.Store, execID, store, dbBroker, dbOperand, dbBudget); updated != nil {
+			prior = updated
+		}
+	}
+	clean := prior.Decision == DatabasePublished && !prior.OverlayPending
+	exitCode := 0
+	if !clean {
+		exitCode = 1
+	}
+	return &ToolResponse{
+		ExecutionID:     execID,
+		ExitCode:        exitCode,
+		CleanCompletion: clean,
+		Settlement:      prior.FileReport,
+		Databases:       prior.ToDatabaseSettlement(),
+	}
 }
 
 func (s *Service) executePreview(

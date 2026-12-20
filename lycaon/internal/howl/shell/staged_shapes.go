@@ -257,11 +257,11 @@ func tableRowSnapshot(ctx context.Context, c *sql.Conn, ti tableInfo, where stri
 	if err != nil {
 		return nil, err
 	}
+	// #nosec G202 -- quote and storedColumns escape identifiers; where uses quoted column names.
 	query := "SELECT +" + strings.Join(cols, ",+") + " FROM main." + quote(ti.Name)
 	if where != "" {
 		query += " WHERE " + where
 	}
-	// #nosec G202 -- quote and storedColumns escape identifiers; where uses quoted column names.
 	rows, err := c.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
@@ -443,13 +443,8 @@ func triggerWritesOtherTable(ctx context.Context, c *sql.Conn, ti tableInfo) (bo
 	tableFold := admit.Fold(ti.Name)
 	var cross bool
 	auth := func(code sqlite.AuthorizerActionCode, x, _ string, _ string, origin string) sqlite.AuthorizerReturnCode {
-		if origin != "" {
-			switch code {
-			case sqlite.AuthInsert, sqlite.AuthUpdate, sqlite.AuthDelete:
-				if admit.Fold(x) != tableFold {
-					cross = true
-				}
-			}
+		if origin != "" && (code == sqlite.AuthInsert || code == sqlite.AuthUpdate || code == sqlite.AuthDelete) && admit.Fold(x) != tableFold {
+			cross = true
 		}
 		return sqlite.AuthorizerOK
 	}

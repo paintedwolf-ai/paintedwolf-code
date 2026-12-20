@@ -167,6 +167,7 @@ func assertReopenedMatchesStaged(t *testing.T, stagedPath, committedPath string)
 			testutil.FailErr(t, "schema scan", rows.Scan(&typ, &name, &tbl, &ddl))
 			out = append(out, typ+"|"+name+"|"+tbl+"|"+ddl)
 		}
+		testutil.FailErr(t, "schema rows", rows.Err())
 		return out
 	}
 	sSchema, cSchema := readUserSchema(sdb), readUserSchema(cdb)
@@ -183,6 +184,7 @@ func assertReopenedMatchesStaged(t *testing.T, stagedPath, committedPath string)
 		testutil.FailErr(t, "scan table", rows.Scan(&name))
 		tables = append(tables, name)
 	}
+	testutil.FailErr(t, "list tables err", rows.Err())
 	_ = rows.Close()
 
 	for _, tbl := range tables {
@@ -209,6 +211,7 @@ func assertReopenedMatchesStaged(t *testing.T, stagedPath, committedPath string)
 			testutil.FailErr(t, "seq scan", r.Scan(&n, &v))
 			out[n] = v
 		}
+		testutil.FailErr(t, "seq rows", r.Err())
 		return out
 	}
 	sSeq, cSeq := readSeq(sdb), readSeq(cdb)
@@ -262,6 +265,7 @@ func dumpTableRows(t *testing.T, db *sql.DB, tbl string) []string {
 		}
 		out = append(out, strings.Join(parts, "|"))
 	}
+	testutil.FailErr(t, "dump "+tbl+" rows", rows.Err())
 	slices.Sort(out)
 	return out
 }

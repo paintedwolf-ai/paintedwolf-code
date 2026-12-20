@@ -66,13 +66,13 @@ db.close()
 with open("/workspace/out.txt", "w") as f:
     f.write("hello")
 `},
-				CallID:          "fault-" + step,
-				Actor:           "coordinator",
-				View:            "primary",
-				Surface:         "agent",
-				Store:           memStore,
-				RootSpecs:       []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
-				Settlement:      portablepython.SettlementOptions{Store: receipts},
+				CallID:     "fault-" + step,
+				Actor:      "coordinator",
+				View:       "primary",
+				Surface:    "agent",
+				Store:      memStore,
+				RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+				Settlement: portablepython.SettlementOptions{Store: receipts},
 				Databases: func(context.Context, string) (portablepython.Databases, error) {
 					return s.databases, nil
 				},
@@ -129,13 +129,13 @@ db.close()
 with open("/workspace/out.txt", "w") as f:
     f.write("from-outbox")
 `},
-			CallID:          execID,
-			Actor:           "coordinator",
-			View:            "primary",
-			Surface:         "agent",
-			Store:           memStore,
-			RootSpecs:       []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
-			Settlement:      portablepython.SettlementOptions{Store: receipts},
+			CallID:     execID,
+			Actor:      "coordinator",
+			View:       "primary",
+			Surface:    "agent",
+			Store:      memStore,
+			RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+			Settlement: portablepython.SettlementOptions{Store: receipts},
 			Databases: func(context.Context, string) (portablepython.Databases, error) {
 				return s.databases, nil
 			},
@@ -219,13 +219,13 @@ with open("/workspace/doc.txt", "r") as f:
 with open("/workspace/doc.txt", "w") as f:
     f.write("python-v2")
 `},
-		CallID:          "partial-conflict-1",
-		Actor:           "coordinator",
-		View:            "primary",
-		Surface:         "agent",
-		Store:           memStore,
-		RootSpecs:       []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
-		Settlement:      portablepython.SettlementOptions{Store: receipts},
+		CallID:     "partial-conflict-1",
+		Actor:      "coordinator",
+		View:       "primary",
+		Surface:    "agent",
+		Store:      memStore,
+		RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+		Settlement: portablepython.SettlementOptions{Store: receipts},
 		Databases: func(context.Context, string) (portablepython.Databases, error) {
 			return s.databases, nil
 		},
@@ -276,12 +276,12 @@ func TestFileOnlyCallDurableReceiptAndIdempotentRetry(t *testing.T) {
 with open("/workspace/only.txt", "w") as f:
     f.write("once")
 `},
-		CallID:          execID,
-		Actor:           "coordinator",
-		View:            "primary",
-		Surface:         "agent",
-		Store:           memStore,
-		RootSpecs:       []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+		CallID:    execID,
+		Actor:     "coordinator",
+		View:      "primary",
+		Surface:   "agent",
+		Store:     memStore,
+		RootSpecs: []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
 		Settlement: portablepython.SettlementOptions{
 			Store: receipts,
 			StepHook: func(_ context.Context, step string) error {
@@ -305,13 +305,13 @@ with open("/workspace/only.txt", "w") as f:
 with open("/workspace/only.txt", "w") as f:
     f.write("SHOULD_NOT_RUN_TWICE")
 `},
-		CallID:          execID,
-		Actor:           "coordinator",
-		View:            "primary",
-		Surface:         "agent",
-		Store:           memStore,
-		RootSpecs:       []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
-		Settlement:      portablepython.SettlementOptions{Store: receipts},
+		CallID:     execID,
+		Actor:      "coordinator",
+		View:       "primary",
+		Surface:    "agent",
+		Store:      memStore,
+		RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+		Settlement: portablepython.SettlementOptions{Store: receipts},
 	})
 	testutil.FailErr(t, "retry", err)
 	if !retryResp.CleanCompletion || retryResp.Databases == nil || retryResp.Databases.Outcome != portablepython.DatabasePublished {
@@ -329,13 +329,13 @@ with open("/workspace/only.txt", "w") as f:
 with open("/workspace/only.txt", "w") as f:
     f.write("SECOND_RETRY_MUST_NOT_RUN")
 `},
-		CallID:          execID,
-		Actor:           "coordinator",
-		View:            "primary",
-		Surface:         "agent",
-		Store:           memStore,
-		RootSpecs:       []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
-		Settlement:      portablepython.SettlementOptions{Store: receipts},
+		CallID:     execID,
+		Actor:      "coordinator",
+		View:       "primary",
+		Surface:    "agent",
+		Store:      memStore,
+		RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+		Settlement: portablepython.SettlementOptions{Store: receipts},
 	})
 	testutil.FailErr(t, "second retry", err)
 	if !retry2.CleanCompletion {
@@ -386,7 +386,7 @@ func TestMultiRootPartialFailureClassifiesPerRootWithRestore(t *testing.T) {
 		order = append(order, e.Name)
 		keys = append(keys, e.Key)
 		r, err := shell.Run(t.Context(), shell.Invocation{
-			Args: []string{op, "CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT); INSERT INTO t VALUES(1,'seed')"},
+			Args:   []string{op, "CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT); INSERT INTO t VALUES(1,'seed')"},
 			Broker: b, Budget: budget, OperationID: "seed-" + e.Name,
 			AdmitWrite: func(context.Context, shell.Write) error { return nil },
 		})
@@ -412,13 +412,13 @@ for name in ("` + firstName + `", "` + secondName + `"):
 with open("/workspace/m.txt", "w") as f:
     f.write("must-not-publish")
 `},
-		CallID:          "multi-root-partial",
-		Actor:           "coordinator",
-		View:            "primary",
-		Surface:         "agent",
-		Store:           memStore,
-		RootSpecs:       []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
-		Settlement:      portablepython.SettlementOptions{Store: receipts},
+		CallID:     "multi-root-partial",
+		Actor:      "coordinator",
+		View:       "primary",
+		Surface:    "agent",
+		Store:      memStore,
+		RootSpecs:  []pythondocuments.RootSpec{{ID: "default", Label: "workspace", Default: true}},
+		Settlement: portablepython.SettlementOptions{Store: receipts},
 		Databases: func(context.Context, string) (portablepython.Databases, error) {
 			return portablepython.Databases{
 				Namespace:       frame.Namespace(),

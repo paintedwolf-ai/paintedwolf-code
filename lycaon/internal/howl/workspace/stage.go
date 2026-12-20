@@ -35,14 +35,14 @@ var liveStages sync.Map
 // copied where the filesystem cannot clone, inside one read transaction that
 // also reads the base generation. Nothing it does reaches the committed root.
 type Stage struct {
-	b      *broker
-	entry  Entry
-	id     string
-	path   string
-	base   int64
-	fresh  bool
-	size   int64
-	unpin  func()
+	b          *broker
+	entry      Entry
+	id         string
+	path       string
+	base       int64
+	fresh      bool
+	size       int64
+	unpin      func()
 	mu         sync.Mutex
 	leases     int
 	opened     bool
@@ -265,7 +265,7 @@ func (st *Stage) Lease(ctx context.Context) (*shell.Lease, error) {
 			Staged:     st.record,
 			Concurrent: st.concurrent,
 			Validate:   func(ctx context.Context) error { return validate(ctx, key) },
-			Authorize: validate,
+			Authorize:  validate,
 		}
 		lease.Close = sync.OnceValue(func() error {
 			closed.Store(true)

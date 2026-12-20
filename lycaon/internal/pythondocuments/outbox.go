@@ -11,15 +11,15 @@ import (
 // StagedFileMutation is a durable, serializable representation of one
 // surviving file-overlay mutation for outbox persistence and restart replay.
 type StagedFileMutation struct {
-	Operation          string                        `json:"operation"`
-	Target             pythonruntime.CanonicalTarget `json:"target"`
-	BaseRevision       DocumentRevision              `json:"base_revision"`
+	Operation          string                         `json:"operation"`
+	Target             pythonruntime.CanonicalTarget  `json:"target"`
+	BaseRevision       DocumentRevision               `json:"base_revision"`
 	Source             *pythonruntime.CanonicalTarget `json:"source,omitempty"`
-	SourceBaseRevision *DocumentRevision             `json:"source_base_revision,omitempty"`
-	Data               []byte                        `json:"data,omitempty"`
-	HasModifiedBytes   bool                          `json:"has_modified_bytes,omitempty"`
-	Mode               fs.FileMode                   `json:"mode,omitempty"`
-	IsDir              bool                          `json:"is_dir,omitempty"`
+	SourceBaseRevision *DocumentRevision              `json:"source_base_revision,omitempty"`
+	Data               []byte                         `json:"data,omitempty"`
+	HasModifiedBytes   bool                           `json:"has_modified_bytes,omitempty"`
+	Mode               fs.FileMode                    `json:"mode,omitempty"`
+	IsDir              bool                           `json:"is_dir,omitempty"`
 }
 
 // SnapshotMutations returns the surviving net overlay mutations with their

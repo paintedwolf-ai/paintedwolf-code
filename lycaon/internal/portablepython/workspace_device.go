@@ -65,8 +65,8 @@ func (d *workspaceDevice) Stat(name string) (sys.Stat_t, w.Errno) {
 	return sys.Stat_t{}, w.ENOENT
 }
 func (d *workspaceDevice) Lstat(name string) (sys.Stat_t, w.Errno) { return d.Stat(name) }
-func (d *workspaceDevice) close() error {
-	_, err := d.settleWithOverlay(context.Background(), false, nil)
+func (d *workspaceDevice) close(ctx context.Context) error {
+	_, err := d.settleWithOverlay(context.WithoutCancel(ctx), false, nil)
 	return err
 }
 
