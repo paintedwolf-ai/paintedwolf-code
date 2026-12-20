@@ -247,7 +247,7 @@ func TestPeerHeadNotReusedBetweenCheckpointReplaceAndFingerprintPublish(t *testi
 	// Stop background checkpoint scheduling so only this test's explicit
 	// checkpointStructure call writes head B while the barrier is installed.
 	if done := storeA.checkpoint.Drain(); done != nil {
-		<-done
+		testutil.AwaitClosed(t, "drain background checkpoint", done)
 	}
 
 	// Produce a newer head B in A by adding a file and re-indexing A.
@@ -296,7 +296,13 @@ func TestPeerHeadNotReusedBetweenCheckpointReplaceAndFingerprintPublish(t *testi
 		writeDone <- writeResult{written: w, err: werr}
 	}()
 
-	testutil.Receive(t, "reach checkpoint after-write barrier", reached)
+	select {
+	case <-reached:
+	case res := <-writeDone:
+		t.Fatalf("checkpointStructure finished before after-write barrier (written=%v, err=%v)", res.written, res.err)
+	case <-t.Context().Done():
+		t.Fatal("test ended before checkpointStructure reached after-write barrier")
+	}
 
 	if _, ok := storeA.checkpoint.recordedAt(t.Context(), storeA.structureFile, headA); ok {
 		t.Fatal("recordedAt accepted head A after checkpoint file was replaced with head B")
