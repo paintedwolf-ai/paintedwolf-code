@@ -26,14 +26,32 @@ permissions:
   actions: read
   checks: write
   statuses: write
-# Per pull request or merge group, so many open PRs cannot overflow one shared queue.
-concurrency:
-  group: dco-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.event.merge_group.head_ref || inputs.queue_ref || inputs.pull_request || github.event.workflow_run.head_branch || github.run_id }}
-  queue: max
-  cancel-in-progress: false
 jobs:
   certify:
-    if: (github.event_name != 'pull_request_target' || ((github.event.pull_request.draft == false || github.event.action == 'ready_for_review') && github.actor != 'dependabot[bot]')) && (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request')
+    # Main PRs certify after CI. Edits and other bases do not start PR CI.
+    if: >-
+      (github.event_name == 'pull_request_target' &&
+        (github.event.pull_request.draft == false || github.event.action == 'ready_for_review') &&
+        github.actor != 'dependabot[bot]' &&
+        (github.event.action == 'edited' || github.event.pull_request.base.ref != 'main')) ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.conclusion != 'cancelled') ||
+      github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch'
+    # Only admitted jobs compete for the pending slot. A stale completion must
+    # never displace the only wakeup for a newer head or another PR.
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'merge_group' && github.event.merge_group.head_sha &&
+              format('dco-group-{0}', github.event.merge_group.head_sha) ||
+            github.event_name == 'workflow_dispatch' && format('dco-recovery-{0}', github.run_id) ||
+            github.event.pull_request.number && github.event.pull_request.head.sha &&
+              format('dco-pr-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha) ||
+            github.event.workflow_run.pull_requests[0].number && !github.event.workflow_run.pull_requests[1] &&
+              github.event.workflow_run.head_sha &&
+              github.event.workflow_run.pull_requests[0].head.sha == github.event.workflow_run.head_sha &&
+              format('dco-pr-{0}-{1}', github.event.workflow_run.pull_requests[0].number, github.event.workflow_run.head_sha) ||
+            format('dco-run-{0}', github.run_id) }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
