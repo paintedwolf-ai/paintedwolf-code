@@ -492,6 +492,13 @@ class GoTestDigestWrapperTests(unittest.TestCase):
         fake_go = fake_bin / "go"
         fake_go.write_text(
             "#!/usr/bin/env bash\n"
+            "if [[ \"${1:-}\" == \"env\" ]]; then\n"
+            "  case \"${2:-}\" in\n"
+            "    GOROOT) printf '%s\\n' \"${STUB_GOROOT}\" ;;\n"
+            "    *) printf '%s\\n' \"${STUB_GOROOT}/cache\" ;;\n"
+            "  esac\n"
+            "  exit 0\n"
+            "fi\n"
             "if [[ \"${1:-}\" != \"test\" ]]; then\n"
             "  exit 0\n"
             "fi\n"
@@ -527,6 +534,7 @@ class GoTestDigestWrapperTests(unittest.TestCase):
             "STUB_GO_RC": str(go_rc),
             "STUB_GO_STDERR": stderr_text,
             "STUB_GO_EVENTS_FILE": str(stage_events),
+            "STUB_GOROOT": str(root),
             "STUB_WATCHDOG_READY": str(ready_fifo),
         }
         env.pop("PW_TEST_REPLAY_MANIFEST", None)
