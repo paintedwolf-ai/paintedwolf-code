@@ -4,9 +4,54 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 )
+
+// declaredPackageName extracts the grammar-parsed package name from a Java
+// package_declaration or Kotlin package_header node. Both full document
+// indexing and the 64 KiB header read call this function so they always agree
+// on package identity (including combining marks, annotations, and escaped
+// Kotlin identifiers).
+func declaredPackageName(nodes []Node, text string, idx int) (string, bool) {
+	if idx < 0 || idx >= len(nodes) {
+		return "", false
+	}
+	n := nodes[idx]
+	if n.Kind != "package_declaration" && n.Kind != "package_header" {
+		return "", false
+	}
+	if n.Start < 0 || n.Start >= n.End || n.End > len(text) {
+		return "", false
+	}
+	nameIdx := -1
+	for i := idx + 1; i < len(nodes) && nodes[i].Start < n.End; i++ {
+		child := nodes[i]
+		if child.Kind == "ERROR" {
+			return "", false
+		}
+		if child.Parent != idx {
+			continue
+		}
+		if child.Kind == "identifier" || child.Kind == "scoped_identifier" {
+			if nameIdx >= 0 {
+				return "", false
+			}
+			nameIdx = i
+		}
+	}
+	if nameIdx < 0 {
+		return "", false
+	}
+	c := nodes[nameIdx]
+	if c.Start < n.Start || c.Start >= c.End || c.End > n.End {
+		return "", false
+	}
+	pkg := strings.TrimSpace(text[c.Start:c.End])
+	if pkg == "" {
+		return "", false
+	}
+	return pkg, true
+}
 
 // headerPackage parses at most MaxHeaderBytes of a left-out Java or Kotlin
 // file through HeaderView.Header (never Read), charged as a 64 KiB parse.
@@ -96,20 +141,27 @@ func parseHeaderPackage(lang string, data []byte, syn Syntax) (string, bool) {
 	if !ok || termEnd > len(data) || !utf8.Valid(data[:termEnd]) {
 		return "", false
 	}
-	for _, node := range syn.Nodes {
+	// Reject any syntax error at or before the package clause's terminator,
+	// and any unexpected top-level sibling or non-trivia gap before the clause.
+	cursor := 0
+	for i, node := range syn.Nodes {
 		if node.Kind == "ERROR" && node.Start < termEnd {
 			return "", false
 		}
+		if i > 0 && node.Parent == 0 && node.Start < n.Start {
+			if lang != "kotlin" || !has("file_annotation shebang_line", node.Kind) {
+				return "", false
+			}
+			if skipHeaderTrivia(data[:node.Start], cursor, true) != node.Start {
+				return "", false
+			}
+			cursor = node.End
+		}
 	}
-	if !cleanHeaderPrefix(data[:n.Start]) {
+	if skipHeaderTrivia(data[:n.Start], cursor, true) != n.Start {
 		return "", false
 	}
-	raw := string(data[n.Start:n.End])
-	pkg, ok := extractCleanPackageName(raw)
-	if !ok {
-		return "", false
-	}
-	return pkg, true
+	return declaredPackageName(syn.Nodes, string(data), pkgIdx)
 }
 
 func headerTerminatorEnd(lang string, data []byte, n Node) (int, bool) {
@@ -151,110 +203,27 @@ func skipHeaderTrivia(data []byte, pos int, allowNewline bool) int {
 		}
 		if b == '/' && pos+1 < len(data) && data[pos+1] == '*' {
 			end := pos + 2
-			closed := false
-			for end+1 < len(data) {
+			depth := 1
+			for end+1 < len(data) && depth > 0 {
+				if data[end] == '/' && data[end+1] == '*' {
+					depth++
+					end += 2
+					continue
+				}
 				if data[end] == '*' && data[end+1] == '/' {
-					pos = end + 2
-					closed = true
-					break
+					depth--
+					end += 2
+					continue
 				}
 				end++
 			}
-			if !closed {
+			if depth > 0 {
 				return len(data)
 			}
+			pos = end
 			continue
 		}
 		break
 	}
 	return pos
-}
-
-func cleanHeaderPrefix(prefix []byte) bool {
-	if !utf8.Valid(prefix) {
-		return false
-	}
-	pos := skipHeaderTrivia(prefix, 0, true)
-	return pos == len(prefix)
-}
-
-func extractCleanPackageName(raw string) (string, bool) {
-	s := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(raw), ";"))
-	if !strings.HasPrefix(s, "package") {
-		return "", false
-	}
-	rest := s[len("package"):]
-	if rest == "" {
-		return "", false
-	}
-	first, _ := utf8.DecodeRuneInString(rest)
-	if !unicode.IsSpace(first) && !strings.HasPrefix(rest, "/*") {
-		return "", false
-	}
-	rest = stripInlineComments(rest)
-	rest = strings.TrimSpace(rest)
-	if rest == "" {
-		return "", false
-	}
-	var out strings.Builder
-	segments := strings.Split(rest, ".")
-	for i, seg := range segments {
-		seg = strings.TrimSpace(seg)
-		if !validPackageIdent(seg) {
-			return "", false
-		}
-		if i > 0 {
-			out.WriteByte('.')
-		}
-		out.WriteString(seg)
-	}
-	return out.String(), true
-}
-
-func stripInlineComments(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); {
-		if i+1 < len(s) && s[i] == '/' && s[i+1] == '*' {
-			end := strings.Index(s[i+2:], "*/")
-			if end < 0 {
-				return ""
-			}
-			b.WriteByte(' ')
-			i += 2 + end + 2
-			continue
-		}
-		if i+1 < len(s) && s[i] == '/' && s[i+1] == '/' {
-			nl := strings.IndexAny(s[i+2:], "\r\n")
-			if nl < 0 {
-				return ""
-			}
-			b.WriteByte(' ')
-			i += 2 + nl
-			continue
-		}
-		b.WriteByte(s[i])
-		i++
-	}
-	return b.String()
-}
-
-func validPackageIdent(seg string) bool {
-	if seg == "" {
-		return false
-	}
-	if strings.HasPrefix(seg, "`") && strings.HasSuffix(seg, "`") && len(seg) > 2 {
-		inner := seg[1 : len(seg)-1]
-		return !strings.ContainsAny(inner, "`\r\n")
-	}
-	for i, r := range seg {
-		if i == 0 {
-			if !unicode.IsLetter(r) && r != '_' && r != '$' {
-				return false
-			}
-		} else if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '$' {
-			return false
-		}
-	}
-	return true
 }

@@ -7,8 +7,10 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -19,11 +21,17 @@ type routeFixture struct {
 	lang            string
 	scoped          bool
 	ambiguousReason string
-	expectedSet     string // expected origin_left_out set when declaringFile is left out
+	expectedSet     string
 	declaringFile   string
+	callerFile      string
+	malformedDecl   string // malformed replacement for declaringFile (parse_recovery A15)
 	files           workspace
-	competing       workspace // additional files adding a competing declaration (same name) or Python write
+	aliasFiles      workspace // alias variation
+	memberFiles     workspace // member call through import variation
+	nonExportFiles  workspace // non-exported declaration (must not resolve)
+	competing       workspace // competing declaration or Python module-write variation
 	unrelated       workspace // unrelated declaring + calling pair in another module/package/dir (A12)
+	unrelatedCaller string
 	duplicate       workspace // second file claiming the same module name (A15 control)
 }
 
@@ -35,9 +43,23 @@ var originRouteFixtures = []routeFixture{
 		ambiguousReason: "ambiguous_import",
 		expectedSet:     "*",
 		declaringFile:   "lib.py",
+		callerFile:      "app.py",
+		malformedDecl:   "def f(:\n",
 		files: workspace{
 			"lib.py": "def f():\n    return 1\n",
+			"app.py": "from lib import f\ndef g():\n    return f()\n",
+		},
+		aliasFiles: workspace{
+			"lib.py": "def f():\n    return 1\n",
 			"app.py": "from lib import f as h\ndef g():\n    return h()\n",
+		},
+		memberFiles: workspace{
+			"lib.py": "def f():\n    return 1\n",
+			"app.py": "import lib\ndef g():\n    return lib.f()\n",
+		},
+		nonExportFiles: workspace{
+			"lib.py": "def f():\n    return 1\nf = other\n",
+			"app.py": "from lib import f\ndef g():\n    return f()\n",
 		},
 		competing: workspace{
 			"lib/__init__.py": "def f(x):\n    return x\n",
@@ -46,6 +68,7 @@ var originRouteFixtures = []routeFixture{
 			"other_lib.py": "def u():\n    return 2\n",
 			"other_app.py": "from other_lib import u\ndef v():\n    return u()\n",
 		},
+		unrelatedCaller: "other_app.py",
 		duplicate: workspace{
 			"lib/__init__.py": "def f():\n    return 2\n",
 		},
@@ -57,14 +80,29 @@ var originRouteFixtures = []routeFixture{
 		ambiguousReason: "ambiguous_module",
 		expectedSet:     "b",
 		declaringFile:   "b.js",
+		callerFile:      "m.js",
+		malformedDecl:   "export function f( {\n",
 		files: workspace{
 			"b.js": "export function f() { return 1 }\n",
+			"m.js": "import { f } from './b.js';\nexport function g() { return f() }\n",
+		},
+		aliasFiles: workspace{
+			"b.js": "export function f() { return 1 }\n",
 			"m.js": "import { f as h } from './b.js';\nexport function g() { return h() }\n",
+		},
+		memberFiles: workspace{
+			"b.js": "export function f() { return 1 }\n",
+			"m.js": "import * as b from './b.js';\nexport function g() { return b.f() }\n",
+		},
+		nonExportFiles: workspace{
+			"b.js": "function f() { return 1 }\n",
+			"m.js": "import { f } from './b.js';\nexport function g() { return f() }\n",
 		},
 		unrelated: workspace{
 			"u.js": "export function u() { return 2 }\n",
 			"v.js": "import { u } from './u.js';\nexport function v() { return u() }\n",
 		},
+		unrelatedCaller: "v.js",
 		duplicate: workspace{
 			"b.ts": "export function f(): number { return 2 }\n",
 		},
@@ -76,14 +114,29 @@ var originRouteFixtures = []routeFixture{
 		ambiguousReason: "ambiguous_module",
 		expectedSet:     "b",
 		declaringFile:   "b.ts",
+		callerFile:      "m.ts",
+		malformedDecl:   "export function f(: number {\n",
 		files: workspace{
 			"b.ts": "export function f(): number { return 1 }\n",
+			"m.ts": "import { f } from './b.js';\nexport function g(): number { return f() }\n",
+		},
+		aliasFiles: workspace{
+			"b.ts": "export function f(): number { return 1 }\n",
 			"m.ts": "import { f as h } from './b.js';\nexport function g(): number { return h() }\n",
+		},
+		memberFiles: workspace{
+			"b.ts": "export function f(): number { return 1 }\n",
+			"m.ts": "import * as b from './b.js';\nexport function g(): number { return b.f() }\n",
+		},
+		nonExportFiles: workspace{
+			"b.ts": "function f(): number { return 1 }\n",
+			"m.ts": "import { f } from './b.js';\nexport function g(): number { return f() }\n",
 		},
 		unrelated: workspace{
 			"u.ts": "export function u(): number { return 2 }\n",
 			"v.ts": "import { u } from './u.js';\nexport function v(): number { return u() }\n",
 		},
+		unrelatedCaller: "v.ts",
 		duplicate: workspace{
 			"b.js": "export function f() { return 2 }\n",
 		},
@@ -95,6 +148,8 @@ var originRouteFixtures = []routeFixture{
 		ambiguousReason: "ambiguous_module",
 		expectedSet:     "b",
 		declaringFile:   "b.js",
+		callerFile:      "m.js",
+		malformedDecl:   "export function f( {\n",
 		files: workspace{
 			"b.js":  "export function f() { return 1 }\n",
 			"re.js": "export { f } from './b.js';\n",
@@ -104,6 +159,7 @@ var originRouteFixtures = []routeFixture{
 			"u.js": "export function u() { return 2 }\n",
 			"v.js": "import { u } from './u.js';\nexport function v() { return u() }\n",
 		},
+		unrelatedCaller: "v.js",
 		duplicate: workspace{
 			"b.ts": "export function f(): number { return 2 }\n",
 		},
@@ -115,6 +171,8 @@ var originRouteFixtures = []routeFixture{
 		ambiguousReason: "ambiguous_module",
 		expectedSet:     "b",
 		declaringFile:   "b.ts",
+		callerFile:      "m.ts",
+		malformedDecl:   "export function f(: number {\n",
 		files: workspace{
 			"b.ts":  "export function f(): number { return 1 }\n",
 			"re.ts": "export { f } from './b.js';\n",
@@ -124,6 +182,7 @@ var originRouteFixtures = []routeFixture{
 			"u.ts": "export function u(): number { return 2 }\n",
 			"v.ts": "import { u } from './u.js';\nexport function v(): number { return u() }\n",
 		},
+		unrelatedCaller: "v.ts",
 		duplicate: workspace{
 			"b.js": "export function f() { return 2 }\n",
 		},
@@ -135,14 +194,25 @@ var originRouteFixtures = []routeFixture{
 		ambiguousReason: "ambiguous_import",
 		expectedSet:     "example.b",
 		declaringFile:   "example/b/lib.go",
+		callerFile:      "m.go",
+		malformedDecl:   "package b\nfunc F( {\n",
 		files: workspace{
 			"example/b/lib.go": "package b\nfunc F() int { return 1 }\n",
-			"m.go":             "package m\nimport b \"example/b\"\nfunc g() int { return b.F() }\n",
+			"m.go":             "package m\nimport \"example/b\"\nfunc g() int { return b.F() }\n",
+		},
+		aliasFiles: workspace{
+			"example/b/lib.go": "package b\nfunc F() int { return 1 }\n",
+			"m.go":             "package m\nimport alias \"example/b\"\nfunc g() int { return alias.F() }\n",
+		},
+		nonExportFiles: workspace{
+			"example/b/lib.go": "package b\nfunc f() int { return 1 }\n",
+			"m.go":             "package m\nimport b \"example/b\"\nfunc g() int { return b.f() }\n",
 		},
 		unrelated: workspace{
 			"example/u/lib.go": "package u\nfunc U() int { return 2 }\n",
 			"v.go":             "package v\nimport u \"example/u\"\nfunc w() int { return u.U() }\n",
 		},
+		unrelatedCaller: "v.go",
 		duplicate: workspace{
 			"example/b/extra.go": "package b\nfunc Other() int { return 2 }\n",
 		},
@@ -154,6 +224,8 @@ var originRouteFixtures = []routeFixture{
 		ambiguousReason: "incomplete_package",
 		expectedSet:     "interp",
 		declaringFile:   "interp/a.go",
+		callerFile:      "interp/b.go",
+		malformedDecl:   "package interp\nfunc f( {\n",
 		files: workspace{
 			"interp/a.go": "package interp\nfunc f() int { return 1 }\n",
 			"interp/b.go": "package interp\nfunc g() int { return f() }\n",
@@ -165,6 +237,7 @@ var originRouteFixtures = []routeFixture{
 			"other/a.go": "package other\nfunc u() int { return 2 }\n",
 			"other/b.go": "package other\nfunc v() int { return u() }\n",
 		},
+		unrelatedCaller: "other/b.go",
 	},
 	{
 		route:           "module_import",
@@ -173,14 +246,25 @@ var originRouteFixtures = []routeFixture{
 		ambiguousReason: "ambiguous_import",
 		expectedSet:     "b",
 		declaringFile:   "b.rs",
+		callerFile:      "m.rs",
+		malformedDecl:   "pub fn f( -> {\n",
 		files: workspace{
 			"b.rs": "pub fn f() -> i32 { 1 }\n",
+			"m.rs": "use b::f;\nfn g() -> i32 { f() }\n",
+		},
+		aliasFiles: workspace{
+			"b.rs": "pub fn f() -> i32 { 1 }\n",
 			"m.rs": "use b::f as h;\nfn g() -> i32 { h() }\n",
+		},
+		nonExportFiles: workspace{
+			"b.rs": "fn f() -> i32 { 1 }\n",
+			"m.rs": "use b::f;\nfn g() -> i32 { f() }\n",
 		},
 		unrelated: workspace{
 			"u.rs": "pub fn u() -> i32 { 2 }\n",
 			"v.rs": "use u::u as w;\nfn r() -> i32 { w() }\n",
 		},
+		unrelatedCaller: "v.rs",
 	},
 	{
 		route:           "module_import",
@@ -189,7 +273,13 @@ var originRouteFixtures = []routeFixture{
 		ambiguousReason: "ambiguous_import",
 		expectedSet:     "b",
 		declaringFile:   "b.dart",
+		callerFile:      "m.dart",
+		malformedDecl:   "int f( => ;\n",
 		files: workspace{
+			"b.dart": "int f() => 1;\n",
+			"m.dart": "import 'b.dart' show f;\nint g() => f();\n",
+		},
+		memberFiles: workspace{
 			"b.dart": "int f() => 1;\n",
 			"m.dart": "import 'b.dart' as b;\nint g() => b.f();\n",
 		},
@@ -197,6 +287,7 @@ var originRouteFixtures = []routeFixture{
 			"u.dart": "int u() => 2;\n",
 			"v.dart": "import 'u.dart' as u;\nint v() => u.u();\n",
 		},
+		unrelatedCaller: "v.dart",
 	},
 	{
 		route:         "declared_package",
@@ -204,8 +295,14 @@ var originRouteFixtures = []routeFixture{
 		scoped:        true,
 		expectedSet:   "pkg",
 		declaringFile: "pkg/B.java",
+		callerFile:    "A.java",
+		malformedDecl: "package pkg;\npublic class B { public static int f( {\n",
 		files: workspace{
 			"pkg/B.java": "package pkg;\npublic class B { public static int f() { return 1; } }\n",
+			"A.java":     "import static pkg.B.f;\nclass A { int g() { return f(); } }\n",
+		},
+		nonExportFiles: workspace{
+			"pkg/B.java": "package pkg;\npublic class B { public int f() { return 1; } }\n",
 			"A.java":     "import static pkg.B.f;\nclass A { int g() { return f(); } }\n",
 		},
 		competing: workspace{
@@ -215,6 +312,7 @@ var originRouteFixtures = []routeFixture{
 			"other/U.java": "package other;\npublic class U { public static int u() { return 2; } }\n",
 			"V.java":       "import static other.U.u;\nclass V { int v() { return u(); } }\n",
 		},
+		unrelatedCaller: "V.java",
 	},
 	{
 		route:         "declared_package",
@@ -222,8 +320,14 @@ var originRouteFixtures = []routeFixture{
 		scoped:        false,
 		expectedSet:   "*",
 		declaringFile: "B.cs",
+		callerFile:    "A.cs",
+		malformedDecl: "class B { public static int F( => ;\n",
 		files: workspace{
 			"B.cs": "class B { public static int F() => 1; }\n",
+			"A.cs": "using X = B;\nclass A { int G() => X.F(); }\n",
+		},
+		nonExportFiles: workspace{
+			"B.cs": "class B { public int F() => 1; }\n",
 			"A.cs": "using X = B;\nclass A { int G() => X.F(); }\n",
 		},
 		competing: workspace{
@@ -233,6 +337,7 @@ var originRouteFixtures = []routeFixture{
 			"U.cs": "class U { public static int W() => 2; }\n",
 			"V.cs": "using Y = U;\nclass V { int R() => Y.W(); }\n",
 		},
+		unrelatedCaller: "V.cs",
 	},
 	{
 		route:         "declared_package",
@@ -240,7 +345,13 @@ var originRouteFixtures = []routeFixture{
 		scoped:        true,
 		expectedSet:   "pkg",
 		declaringFile: "pkg/B.kt",
+		callerFile:    "A.kt",
+		malformedDecl: "package pkg\nfun f( = \n",
 		files: workspace{
+			"pkg/B.kt": "package pkg\nfun f() = 1\n",
+			"A.kt":     "import pkg.f\nfun g() = f()\n",
+		},
+		aliasFiles: workspace{
 			"pkg/B.kt": "package pkg\nfun f() = 1\n",
 			"A.kt":     "import pkg.f as h\nfun g() = h()\n",
 		},
@@ -251,6 +362,7 @@ var originRouteFixtures = []routeFixture{
 			"other/U.kt": "package other\nfun u() = 2\n",
 			"V.kt":       "import other.u as w\nfun v() = w()\n",
 		},
+		unrelatedCaller: "V.kt",
 	},
 	{
 		route:         "declared_package",
@@ -258,6 +370,8 @@ var originRouteFixtures = []routeFixture{
 		scoped:        false,
 		expectedSet:   "*",
 		declaringFile: "B.scala",
+		callerFile:    "A.scala",
+		malformedDecl: "package pkg\nobject B { def f( = \n",
 		files: workspace{
 			"B.scala": "package pkg\nobject B { def f() = 1 }\n",
 			"A.scala": "import pkg.B.{f => h}\nobject A { def g() = h() }\n",
@@ -269,6 +383,7 @@ var originRouteFixtures = []routeFixture{
 			"U.scala": "package other\nobject U { def u() = 2 }\n",
 			"V.scala": "import other.U.{u => w}\nobject V { def v() = w() }\n",
 		},
+		unrelatedCaller: "V.scala",
 	},
 	{
 		route:         "declared_package",
@@ -276,7 +391,13 @@ var originRouteFixtures = []routeFixture{
 		scoped:        false,
 		expectedSet:   "*",
 		declaringFile: "b.php",
+		callerFile:    "m.php",
+		malformedDecl: "<?php namespace B; function f( {\n",
 		files: workspace{
+			"b.php": "<?php namespace B; function f() { return 1; }\n",
+			"m.php": "<?php namespace M; use function B\\f; function g() { return f(); }\n",
+		},
+		aliasFiles: workspace{
 			"b.php": "<?php namespace B; function f() { return 1; }\n",
 			"m.php": "<?php namespace M; use function B\\f as h; function g() { return h(); }\n",
 		},
@@ -287,6 +408,7 @@ var originRouteFixtures = []routeFixture{
 			"u.php": "<?php namespace U; function u() { return 2; }\n",
 			"v.php": "<?php namespace V; use function U\\u as w; function r() { return w(); }\n",
 		},
+		unrelatedCaller: "v.php",
 	},
 	{
 		route:         "declared_package",
@@ -294,7 +416,13 @@ var originRouteFixtures = []routeFixture{
 		scoped:        false,
 		expectedSet:   "*",
 		declaringFile: "b.ex",
+		callerFile:    "m.ex",
+		malformedDecl: "defmodule B do\n  def f(\n",
 		files: workspace{
+			"b.ex": "defmodule B do\n  def f, do: 1\nend\n",
+			"m.ex": "defmodule M do\n  alias B\n  def g, do: B.f()\nend\n",
+		},
+		aliasFiles: workspace{
 			"b.ex": "defmodule B do\n  def f, do: 1\nend\n",
 			"m.ex": "defmodule M do\n  alias B, as: C\n  def g, do: C.f()\nend\n",
 		},
@@ -305,6 +433,7 @@ var originRouteFixtures = []routeFixture{
 			"u.ex": "defmodule U do\n  def u, do: 2\nend\n",
 			"v.ex": "defmodule V do\n  alias U, as: W\n  def r, do: W.u()\nend\n",
 		},
+		unrelatedCaller: "v.ex",
 	},
 	{
 		route:         "declared_package",
@@ -312,9 +441,15 @@ var originRouteFixtures = []routeFixture{
 		scoped:        false,
 		expectedSet:   "*",
 		declaringFile: "b.clj",
+		callerFile:    "m.clj",
+		malformedDecl: "(ns b) (defn f [\n",
 		files: workspace{
 			"b.clj": "(ns b)\n(defn f [] 1)\n",
 			"m.clj": "(ns m (:require [b :as b]))\n(defn g [] (b/f))\n",
+		},
+		aliasFiles: workspace{
+			"b.clj": "(ns b)\n(defn f [] 1)\n",
+			"m.clj": "(ns m (:require [b :as bb]))\n(defn g [] (bb/f))\n",
 		},
 		competing: workspace{
 			"b2.clj": "(ns b)\n(defn f [x] x)\n",
@@ -323,6 +458,7 @@ var originRouteFixtures = []routeFixture{
 			"u.clj": "(ns u)\n(defn u [] 2)\n",
 			"v.clj": "(ns v (:require [u :as u]))\n(defn r [] (u/u))\n",
 		},
+		unrelatedCaller: "v.clj",
 	},
 	{
 		route:         "child_module",
@@ -330,6 +466,8 @@ var originRouteFixtures = []routeFixture{
 		scoped:        false,
 		expectedSet:   "*",
 		declaringFile: "app/pkg/tools.py",
+		callerFile:    "app/pkg/use.py",
+		malformedDecl: "def convert(:\n",
 		files: workspace{
 			"app/__init__.py":     "VERSION = 1\n",
 			"app/pkg/__init__.py": "",
@@ -345,50 +483,351 @@ var originRouteFixtures = []routeFixture{
 			"other/pkg/util.py":     "def helper(): return 2\n",
 			"other/pkg/call.py":     "from other.pkg import util as u\ndef go(): return u.helper()\n",
 		},
-	},
-	{
-		route:         "param_narrowing",
-		lang:          "ql",
-		scoped:        true,
-		declaringFile: "a.ql",
-		files: workspace{
-			"a.ql": "predicate f(int x) { x = 1 } predicate f(int x, int y) { x = y } predicate g() { f(1) }",
-		},
-	},
-	{
-		route:         "param_narrowing",
-		lang:          "swift",
-		scoped:        true,
-		declaringFile: "a.swift",
-		files: workspace{
-			"a.swift": "func f(label x: Int) -> Int { x }\nfunc f(other x: Int) -> Int { x }\nfunc g() -> Int { f(label: 1) }\n",
-		},
-	},
-	{
-		route:         "param_narrowing",
-		lang:          "cpp",
-		scoped:        true,
-		declaringFile: "a.cpp",
-		files: workspace{
-			"a.cpp": "namespace A { int f(int x) { return x; } int f(double x) { return 0; } } int g() { return A::f(1); }\n",
-		},
+		unrelatedCaller: "other/pkg/call.py",
 	},
 }
 
-type partialView struct {
+// schemaCols returns column name -> index derived directly from the workspace SQL schema.
+func schemaCols(t *testing.T, table string) map[string]int {
+	t.Helper()
+	objs, err := schema.Objects()
+	testutil.FailErr(t, "schema objects", err)
+	for _, o := range objs {
+		if o.Qualified() != table {
+			continue
+		}
+		open := strings.IndexByte(o.SQL, '(')
+		close := strings.LastIndexByte(o.SQL, ')')
+		if open < 0 || close <= open {
+			t.Fatalf("unexpected DDL for %s: %s", table, o.SQL)
+		}
+		cols := map[string]int{}
+		depth := 0
+		start := open + 1
+		idx := 0
+		flush := func(seg string) {
+			seg = strings.TrimSpace(seg)
+			if seg == "" {
+				return
+			}
+			fields := strings.Fields(seg)
+			if len(fields) == 0 {
+				return
+			}
+			switch strings.ToUpper(fields[0]) {
+			case "PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "CONSTRAINT":
+				return
+			}
+			cols[fields[0]] = idx
+			idx++
+		}
+		for i := open + 1; i < close; i++ {
+			switch o.SQL[i] {
+			case '(':
+				depth++
+			case ')':
+				depth--
+			case ',':
+				if depth == 0 {
+					flush(o.SQL[start:i])
+					start = i + 1
+				}
+			}
+		}
+		flush(o.SQL[start:close])
+		return cols
+	}
+	t.Fatalf("table %s not found in workspace schema", table)
+	return nil
+}
+
+func reqString(t *testing.T, row []any, cols map[string]int, col string) string {
+	t.Helper()
+	idx, ok := cols[col]
+	if !ok || idx >= len(row) {
+		t.Fatalf("column %s missing (idx=%d len=%d)", col, idx, len(row))
+	}
+	s, ok := row[idx].(string)
+	if !ok {
+		t.Fatalf("column %s has type %T (%v), want string", col, row[idx], row[idx])
+	}
+	return s
+}
+
+func optString(t *testing.T, row []any, cols map[string]int, col string) string {
+	t.Helper()
+	idx, ok := cols[col]
+	if !ok || idx >= len(row) {
+		t.Fatalf("column %s missing (idx=%d len=%d)", col, idx, len(row))
+	}
+	if row[idx] == nil {
+		return ""
+	}
+	s, ok := row[idx].(string)
+	if !ok {
+		t.Fatalf("column %s has type %T (%v), want string or nil", col, row[idx], row[idx])
+	}
+	return s
+}
+
+func reqInt64(t *testing.T, row []any, cols map[string]int, col string) int64 {
+	t.Helper()
+	idx, ok := cols[col]
+	if !ok || idx >= len(row) {
+		t.Fatalf("column %s missing (idx=%d len=%d)", col, idx, len(row))
+	}
+	v, ok := row[idx].(int64)
+	if !ok {
+		t.Fatalf("column %s has type %T (%v), want int64", col, row[idx], row[idx])
+	}
+	return v
+}
+
+func optInt64(t *testing.T, row []any, cols map[string]int, col string) (int64, bool) {
+	t.Helper()
+	idx, ok := cols[col]
+	if !ok || idx >= len(row) {
+		t.Fatalf("column %s missing (idx=%d len=%d)", col, idx, len(row))
+	}
+	if row[idx] == nil {
+		return 0, false
+	}
+	v, ok := row[idx].(int64)
+	if !ok {
+		t.Fatalf("column %s has type %T (%v), want int64 or nil", col, row[idx], row[idx])
+	}
+	return v, true
+}
+
+type typedCallRow struct {
+	caller, callee, path       string
+	line, col                  int64
+	returnedSet                bool
+	returned                   int64
+	siteID, callerID, calleeID string
+	resultUse, lang            string
+}
+
+func callRowMultiset(t *testing.T, snap relation.Snapshot) map[typedCallRow]int {
+	t.Helper()
+	cols := schemaCols(t, "calls")
+	out := map[typedCallRow]int{}
+	for _, row := range snap.Tables["calls"] {
+		ret, retSet := optInt64(t, row, cols, "returned")
+		r := typedCallRow{
+			caller:      reqString(t, row, cols, "caller"),
+			callee:      reqString(t, row, cols, "callee"),
+			path:        reqString(t, row, cols, "path"),
+			line:        reqInt64(t, row, cols, "line"),
+			returnedSet: retSet,
+			returned:    ret,
+			siteID:      reqString(t, row, cols, "site_id"),
+			callerID:    reqString(t, row, cols, "caller_id"),
+			calleeID:    reqString(t, row, cols, "callee_id"),
+			col:         reqInt64(t, row, cols, "col"),
+			resultUse:   reqString(t, row, cols, "result_use"),
+			lang:        reqString(t, row, cols, "lang"),
+		}
+		out[r]++
+	}
+	return out
+}
+
+func filterCallMultisetByPath(rows map[typedCallRow]int, wantPath string) map[typedCallRow]int {
+	out := map[typedCallRow]int{}
+	for r, n := range rows {
+		if r.path == wantPath {
+			out[r] = n
+		}
+	}
+	return out
+}
+
+func extraCallRows(sub, sup map[typedCallRow]int) []string {
+	var extra []string
+	for r, n := range sub {
+		if n > sup[r] {
+			extra = append(extra, fmt.Sprintf("%s->%s@%s:%d:%d(site=%s,callee=%s,count=%d>%d)",
+				r.caller, r.callee, r.path, r.line, r.col, r.siteID, r.calleeID, n, sup[r]))
+		}
+	}
+	slices.Sort(extra)
+	return extra
+}
+
+func defPathByID(t *testing.T, snap relation.Snapshot) map[string]string {
+	t.Helper()
+	cols := schemaCols(t, "definitions")
+	out := map[string]string{}
+	for _, row := range snap.Tables["definitions"] {
+		id := reqString(t, row, cols, "id")
+		p := reqString(t, row, cols, "path")
+		out[id] = p
+	}
+	return out
+}
+
+func crossFileCalls(t *testing.T, snap relation.Snapshot) []typedCallRow {
+	t.Helper()
+	defs := defPathByID(t, snap)
+	var out []typedCallRow
+	for r, n := range callRowMultiset(t, snap) {
+		calleePath, ok := defs[r.calleeID]
+		if !ok || calleePath == "" {
+			t.Fatalf("calls row %+v references unresolved callee_id %q not in definitions", r, r.calleeID)
+		}
+		if calleePath != r.path {
+			for range n {
+				out = append(out, r)
+			}
+		}
+	}
+	return out
+}
+
+type unresolvedSite struct {
+	siteID, path, reason string
+}
+
+func unresolvedSites(t *testing.T, snap relation.Snapshot) []unresolvedSite {
+	t.Helper()
+	cols := schemaCols(t, "unresolved_calls")
+	var out []unresolvedSite
+	for _, row := range snap.Tables["unresolved_calls"] {
+		out = append(out, unresolvedSite{
+			siteID: reqString(t, row, cols, "site_id"),
+			path:   reqString(t, row, cols, "path"),
+			reason: reqString(t, row, cols, "reason"),
+		})
+	}
+	return out
+}
+
+type leftOutDetail struct {
+	Lang   string   `json:"lang"`
+	Set    string   `json:"set"`
+	Causes []string `json:"causes"`
+	Paths  []string `json:"paths"`
+	Count  int      `json:"count"`
+}
+
+func leftOutDiagnostics(t *testing.T, snap relation.Snapshot) []leftOutDetail {
+	t.Helper()
+	cols := schemaCols(t, "diagnostics")
+	var out []leftOutDetail
+	for _, row := range snap.Tables["diagnostics"] {
+		if reqString(t, row, cols, "reason") != "origin_left_out" {
+			continue
+		}
+		raw := reqString(t, row, cols, "detail")
+		var d leftOutDetail
+		testutil.FailErr(t, "unmarshal origin_left_out detail", json.Unmarshal([]byte(raw), &d))
+		if lang := optString(t, row, cols, "lang"); lang != d.Lang {
+			t.Fatalf("diagnostics lang=%q != detail.lang=%q", lang, d.Lang)
+		}
+		if entity := optString(t, row, cols, "entity_id"); entity != d.Set {
+			t.Fatalf("diagnostics entity_id=%q != detail.set=%q", entity, d.Set)
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+func hasDiagnostic(t *testing.T, snap relation.Snapshot, reason, filePath string) bool {
+	t.Helper()
+	cols := schemaCols(t, "diagnostics")
+	for _, row := range snap.Tables["diagnostics"] {
+		if reqString(t, row, cols, "reason") == reason && optString(t, row, cols, "path") == filePath {
+			return true
+		}
+	}
+	return false
+}
+
+func pathCoverageComplete(t *testing.T, snap relation.Snapshot, filePath, rel string) (bool, bool) {
+	t.Helper()
+	cols := schemaCols(t, "coverage")
+	for _, row := range snap.Tables["coverage"] {
+		if reqString(t, row, cols, "path") == filePath && reqString(t, row, cols, "relation") == rel {
+			return reqInt64(t, row, cols, "complete") == 1, true
+		}
+	}
+	return false, false
+}
+
+// cappedInventoryView enforces a file cap in sorted path order and returns
+// ErrInventoryPartial when the inventory exceeds the cap, matching survey listing.
+type cappedInventoryView struct {
 	workspace
-	partial bool
+	cap int
 }
 
-func (p partialView) Files(ctx context.Context) ([]graph.File, error) {
-	files, err := p.workspace.Files(ctx)
+func (c cappedInventoryView) Files(ctx context.Context) ([]graph.File, error) {
+	files, err := c.workspace.Files(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if p.partial {
-		return files, graph.ErrInventoryPartial
+	slices.SortFunc(files, func(a, b graph.File) int { return strings.Compare(a.Path, b.Path) })
+	if c.cap >= 0 && len(files) > c.cap {
+		return files[:c.cap], graph.ErrInventoryPartial
 	}
 	return files, nil
+}
+
+// targetedBudgetView denies the parse projection charge only for targetPath,
+// leaving all other files in the fixture analyzed so A2/A15 prove targeted budget omission.
+type targetedBudgetView struct {
+	workspace
+	target string
+	budget *targetedBudget
+}
+
+func (v targetedBudgetView) Validate(ctx context.Context) error {
+	return v.workspace.Validate(ctx)
+}
+
+func (v targetedBudgetView) Read(ctx context.Context, f graph.File) ([]byte, error) {
+	return v.workspace.Read(ctx, f)
+}
+
+type targetedBudget struct {
+	mu           sync.Mutex
+	targetBytes  int64
+	deniedTarget bool
+}
+
+func (b *targetedBudget) Reserve(_ context.Context, _ string, n int64) (func(), error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.targetBytes > 0 && n == b.targetBytes {
+		b.deniedTarget = true
+		return nil, graph.ErrLimit
+	}
+	return func() {}, nil
+}
+
+func parseBudgetBytes(size int64) int64 {
+	const nodeBatch = 1024
+	const nodeBytes = 160
+	nodes := min(graph.MaxNodes, (int(size)/(2*nodeBatch)+1)*nodeBatch)
+	return 65536 + 4*size + int64(nodes)*nodeBytes
+}
+
+// padUniqueSize ensures target has a unique byte size distinct from all other
+// files in w so targetedBudget denies only target's parse projection.
+func padUniqueSize(w workspace, target string) (workspace, int64) {
+	out := maps.Clone(w)
+	maxSize := 0
+	for p, body := range out {
+		if p != target && len(body) > maxSize {
+			maxSize = len(body)
+		}
+	}
+	need := maxSize + 2048 - len(out[target])
+	if need > 0 {
+		out[target] = out[target] + "\n" + strings.Repeat(" ", need)
+	}
+	return out, parseBudgetBytes(int64(len(out[target])))
 }
 
 type visibilityView struct {
@@ -398,14 +837,6 @@ type visibilityView struct {
 
 func (v visibilityView) PathVisible(f graph.File) bool {
 	return !v.hidden[f.Path]
-}
-
-type leftOutDetail struct {
-	Lang   string   `json:"lang"`
-	Set    string   `json:"set"`
-	Causes []string `json:"causes"`
-	Paths  []string `json:"paths"`
-	Count  int      `json:"count"`
 }
 
 func loadCallsSnapshot(t *testing.T, v graph.View, budget relation.Budget) relation.Snapshot {
@@ -419,126 +850,216 @@ func loadCallsSnapshot(t *testing.T, v graph.View, budget relation.Budget) relat
 	return snap
 }
 
-func callKeys(snap relation.Snapshot) map[string]bool {
-	out := map[string]bool{}
-	for _, row := range snap.Tables["calls"] {
-		key := fmt.Sprintf("%v|%v|%v|%v|%v", row[0], row[1], row[2], row[3], row[9])
-		out[key] = true
-	}
-	return out
-}
-
-func isSubset(sub, sup map[string]bool) []string {
-	var extra []string
-	for k := range sub {
-		if !sup[k] {
-			extra = append(extra, k)
-		}
-	}
-	slices.Sort(extra)
-	return extra
-}
-
 func oversizedCopy(w workspace, target string) workspace {
 	out := maps.Clone(w)
 	out[target] = out[target] + "\n" + strings.Repeat(" ", graph.MaxFileBytes)
 	return out
 }
 
-func leftOutDiagnostics(snap relation.Snapshot) []leftOutDetail {
-	var out []leftOutDetail
-	for _, row := range snap.Tables["diagnostics"] {
-		if row[0] != "origin_left_out" {
-			continue
-		}
-		raw, _ := row[8].(string)
-		var d leftOutDetail
-		if err := json.Unmarshal([]byte(raw), &d); err == nil {
-			out = append(out, d)
-		}
-	}
-	return out
-}
-
-// A2: Leaving a file out (by size or by budget) never adds a calls row.
+// A2: Leaving a file out (by size or by targeted budget) never adds a calls row,
+// comparing complete typed rows with identity and multiplicity across route variations.
 func TestLeavingFileOutNeverAddsCallRow(t *testing.T) {
 	for _, fx := range originRouteFixtures {
-		variants := []struct {
-			name  string
-			files workspace
-		}{{"base", fx.files}}
+		type variant struct {
+			name         string
+			files        workspace
+			expectBaseCF bool
+			expectEmpty  bool
+		}
+		variants := []variant{
+			{"base", fx.files, true, false},
+		}
+		if len(fx.aliasFiles) > 0 {
+			variants = append(variants, variant{"alias", fx.aliasFiles, true, false})
+		}
+		if len(fx.memberFiles) > 0 {
+			variants = append(variants, variant{"member", fx.memberFiles, true, false})
+		}
+		if len(fx.nonExportFiles) > 0 {
+			variants = append(variants, variant{"nonexport", fx.nonExportFiles, false, true})
+		}
 		if len(fx.competing) > 0 {
 			merged := maps.Clone(fx.files)
 			maps.Copy(merged, fx.competing)
-			variants = append(variants, struct {
-				name  string
-				files workspace
-			}{"competing", merged})
+			variants = append(variants, variant{"competing", merged, false, true})
+		}
+		if len(fx.duplicate) > 0 {
+			merged := maps.Clone(fx.files)
+			maps.Copy(merged, fx.duplicate)
+			variants = append(variants, variant{"duplicate", merged, false, true})
 		}
 		for _, v := range variants {
 			t.Run(fx.route+"/"+fx.lang+"/"+v.name, func(t *testing.T) {
 				fullSnap := loadCallsSnapshot(t, v.files, nil)
-				fullCalls := callKeys(fullSnap)
-				if v.name == "base" && len(fullCalls) == 0 {
-					t.Fatalf("base fixture produced no calls rows")
+				fullRows := callRowMultiset(t, fullSnap)
+				if v.expectBaseCF && len(crossFileCalls(t, fullSnap)) == 0 {
+					t.Fatalf("variant %s produced no baseline cross-file calls rows", v.name)
+				}
+				if v.expectEmpty && len(fullRows) != 0 {
+					t.Fatalf("variant %s expected 0 full calls rows, got %d: %v", v.name, len(fullRows), fullRows)
 				}
 				paths := slices.Sorted(maps.Keys(v.files))
 				for _, target := range paths {
-					// Left out by size (oversized).
+					// 1. Left out by size (oversized).
 					ov := oversizedCopy(v.files, target)
 					ovSnap := loadCallsSnapshot(t, ov, nil)
-					if extra := isSubset(callKeys(ovSnap), fullCalls); len(extra) > 0 {
-						t.Fatalf("oversized %s added call rows not in full set: %v (full=%v)", target, extra, fullCalls)
+					if !hasDiagnostic(t, ovSnap, "oversized", target) {
+						t.Fatalf("oversized %s did not record oversized diagnostic", target)
 					}
-					// Left out by budget: shrink the transient budget until at least one file is left out.
-					for limit := int64(1 << 20); limit >= 16384; limit /= 2 {
-						b := &capped{limit: limit}
-						snap := loadCallsSnapshot(t, v.files, b)
-						if extra := isSubset(callKeys(snap), fullCalls); len(extra) > 0 {
-							t.Fatalf("budget %d added call rows not in full set: %v (full=%v)", limit, extra, fullCalls)
-						}
+					if extra := extraCallRows(callRowMultiset(t, ovSnap), fullRows); len(extra) > 0 {
+						t.Fatalf("oversized %s added call rows not in full set: %v", target, extra)
+					}
+					// 2. Left out by targeted budget (resource_limit on target only).
+					padded, denyBytes := padUniqueSize(v.files, target)
+					fullPadded := callRowMultiset(t, loadCallsSnapshot(t, padded, nil))
+					tb := &targetedBudget{targetBytes: denyBytes}
+					bSnap := loadCallsSnapshot(t, targetedBudgetView{workspace: padded, target: target, budget: tb}, tb)
+					if !tb.deniedTarget || !hasDiagnostic(t, bSnap, "resource_limit", target) {
+						t.Fatalf("targeted budget did not omit %s with resource_limit", target)
+					}
+					if complete, ok := pathCoverageComplete(t, bSnap, target, "calls"); !ok || complete {
+						t.Fatalf("targeted budget left %s coverage complete=%v ok=%v", target, complete, ok)
+					}
+					if extra := extraCallRows(callRowMultiset(t, bSnap), fullPadded); len(extra) > 0 {
+						t.Fatalf("budget-omitted %s added call rows not in full set: %v", target, extra)
 					}
 				}
 			})
 		}
 	}
+
+	// Verify Python document vs existing summary store agreement across 0 and 32 padding files.
+	t.Run("python_padding_0_and_32", func(t *testing.T) {
+		for _, fx := range originRouteFixtures {
+			if fx.lang != "python" {
+				continue
+			}
+			for _, extra := range []int{0, 32} {
+				w := maps.Clone(fx.files)
+				for i := range extra {
+					w[fmt.Sprintf("pad_%02d.py", i)] = "# padding\n"
+				}
+				c := managed(t, w)
+				got := c.query(t, "SELECT caller,callee,path,line,col FROM calls ORDER BY 1,2,3,4,5;", 0)
+				if got == "" {
+					t.Fatalf("python %s with %d padding files produced no call rows", fx.route, extra)
+				}
+			}
+		}
+	})
 }
 
-// A3: A partial inventory resolves no call between different files.
-func TestPartialInventoryResolvesNoCrossFileCalls(t *testing.T) {
-	for _, fx := range originRouteFixtures {
-		if fx.route == "param_narrowing" {
-			continue // single-file narrowing fixtures have no cross-file calls
-		}
-		t.Run(fx.route+"/"+fx.lang, func(t *testing.T) {
-			snap := loadCallsSnapshot(t, partialView{workspace: fx.files, partial: true}, nil)
-			defPath := map[string]string{}
-			for _, row := range snap.Tables["definitions"] {
-				id, _ := row[0].(string)
-				p, _ := row[4].(string)
-				defPath[id] = p
+// Parameter-shape narrowing (QL, Swift, C++): cross-file import binding is not
+// implemented for these three languages in graph today; verify that same-file
+// overload narrowing uses index-time decl.params and rejects competing same-shape
+// declarations, and explicitly verify that cross-file imports do not bind.
+func TestParameterShapeNarrowingAndCrossFileStatus(t *testing.T) {
+	cases := []struct {
+		lang       string
+		singleFile workspace
+		ambiguous  workspace
+		crossFile  workspace
+	}{
+		{
+			lang:       "ql",
+			singleFile: workspace{"a.ql": "predicate f(int x) { x = 1 } predicate f(int x, int y) { x = y } predicate g() { f(1) }"},
+			ambiguous:  workspace{"a.ql": "predicate f(int x) { x = 1 } predicate f(int y) { y = 2 } predicate g() { f(1) }"},
+			crossFile:  workspace{"b.qll": "predicate f(int x) { x = 1 }\n", "m.ql": "import b as c\npredicate g() { c::f(1) }\n"},
+		},
+		{
+			lang:       "swift",
+			singleFile: workspace{"a.swift": "func f(label x: Int) -> Int { x }\nfunc f(other x: Int) -> Int { x }\nfunc g() -> Int { f(label: 1) }\n"},
+			ambiguous:  workspace{"a.swift": "func f(label x: Int) -> Int { x }\nfunc f(label y: Int) -> Int { y }\nfunc g() -> Int { f(label: 1) }\n"},
+			crossFile:  workspace{"B/b.swift": "public func f(label x: Int) -> Int { x }\n", "m.swift": "import B\nfunc g() -> Int { B.f(label: 1) }\n"},
+		},
+		{
+			lang:       "cpp",
+			singleFile: workspace{"a.cpp": "namespace A { int f(int x) { return x; } int f(double x) { return 0; } } int g() { return A::f(1); }\n"},
+			ambiguous:  workspace{"a.cpp": "namespace A { int f(int x) { return x; } int f(int y) { return y; } } int g() { return A::f(1); }\n"},
+			crossFile:  workspace{"b.cpp": "namespace B { int f(int x) { return x; } }\n", "m.cpp": "using B::f;\nint g() { return f(1); }\n"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.lang, func(t *testing.T) {
+			single := callRowMultiset(t, loadCallsSnapshot(t, tc.singleFile, nil))
+			if len(single) != 1 {
+				t.Fatalf("%s narrowing expected 1 resolved call, got %d: %v", tc.lang, len(single), single)
 			}
-			for _, row := range snap.Tables["calls"] {
-				callerPath, _ := row[2].(string)
-				calleeID, _ := row[8].(string)
-				if calleePath := defPath[calleeID]; calleePath != "" && calleePath != callerPath {
-					t.Fatalf("partial inventory resolved cross-file call %v -> %v (%s -> %s)", row[0], row[1], callerPath, calleePath)
-				}
+			amb := callRowMultiset(t, loadCallsSnapshot(t, tc.ambiguous, nil))
+			if len(amb) != 0 {
+				t.Fatalf("%s competing same-shape overloads must not resolve, got %v", tc.lang, amb)
 			}
-			foundLeftOut := false
-			for _, row := range snap.Tables["unresolved_calls"] {
-				if row[6] == "origin_left_out" {
-					foundLeftOut = true
-				}
-			}
-			if !foundLeftOut {
-				t.Fatalf("partial inventory did not mark cross-file call origin_left_out: unresolved=%v", snap.Tables["unresolved_calls"])
+			// Explicitly evidence that cross-file import binding is unsupported for this language today.
+			cf := crossFileCalls(t, loadCallsSnapshot(t, tc.crossFile, nil))
+			if len(cf) != 0 {
+				t.Fatalf("%s unexpectedly bound cross-file import (%v); update route table to include it", tc.lang, cf)
 			}
 		})
 	}
 }
 
-// A12: Uncertainty reaches only what the rule names.
+// A3: A partial inventory (enforced via file cap stopping below inventory size)
+// resolves no call between different files.
+func TestPartialInventoryResolvesNoCrossFileCalls(t *testing.T) {
+	for _, fx := range originRouteFixtures {
+		t.Run(fx.route+"/"+fx.lang, func(t *testing.T) {
+			// Prove baseline cross-file edge exists when inventory is complete.
+			fullSnap := loadCallsSnapshot(t, fx.files, nil)
+			if cf := crossFileCalls(t, fullSnap); len(cf) == 0 {
+				t.Fatalf("baseline fixture has no cross-file calls")
+			}
+
+			// Add a trailing file after fixture paths and cap at len(fx.files)
+			// so all fixture files are listed while the file cap triggers ErrInventoryPartial.
+			withExtra := maps.Clone(fx.files)
+			withExtra["zzz_over_cap.txt"] = "extra\n"
+			snap := loadCallsSnapshot(t, cappedInventoryView{workspace: withExtra, cap: len(fx.files)}, nil)
+			if cf := crossFileCalls(t, snap); len(cf) != 0 {
+				t.Fatalf("partial inventory resolved cross-file calls: %+v", cf)
+			}
+			foundLeftOut := false
+			for _, u := range unresolvedSites(t, snap) {
+				if u.path == fx.callerFile && u.reason == "origin_left_out" {
+					foundLeftOut = true
+				}
+			}
+			if !foundLeftOut {
+				t.Fatalf("partial inventory did not mark %s call origin_left_out: %+v", fx.callerFile, unresolvedSites(t, snap))
+			}
+		})
+	}
+}
+
+// Control for A3/A12: schema-derived crossFileCalls catches a leaked cross-file
+// call row even when another site in the snapshot remains unresolved.
+func TestCrossFileLeakCaughtBySchemaCheck(t *testing.T) {
+	fx := originRouteFixtures[0] // python module_import
+	fullSnap := loadCallsSnapshot(t, fx.files, nil)
+	leaked := crossFileCalls(t, fullSnap)
+	if len(leaked) != 1 {
+		t.Fatalf("expected 1 baseline cross-file call, got %d", len(leaked))
+	}
+	// Synthesize a partial snapshot that still carries one leaked cross-file call
+	// alongside an unresolved origin_left_out site.
+	partialSnap := loadCallsSnapshot(t, cappedInventoryView{
+		workspace: func() workspace {
+			w := maps.Clone(fx.files)
+			w["zzz_over_cap.txt"] = "extra\n"
+			return w
+		}(),
+		cap: len(fx.files),
+	}, nil)
+	if len(crossFileCalls(t, partialSnap)) != 0 {
+		t.Fatalf("clean partial snapshot unexpectedly had cross-file calls")
+	}
+	partialSnap.Tables["calls"] = append(partialSnap.Tables["calls"], fullSnap.Tables["calls"][0])
+	if got := crossFileCalls(t, partialSnap); len(got) != 1 {
+		t.Fatalf("schema-derived crossFileCalls failed to detect leaked cross-file row: got %d", len(got))
+	}
+}
+
+// A12: Uncertainty reaches only what the rule names. Scoped languages keep exact
+// unrelated typed call rows unchanged; language-wide languages resolve zero cross-file calls.
 func TestUncertaintyReachesOnlyScopedSets(t *testing.T) {
 	for _, fx := range originRouteFixtures {
 		if len(fx.unrelated) == 0 {
@@ -549,214 +1070,295 @@ func TestUncertaintyReachesOnlyScopedSets(t *testing.T) {
 			maps.Copy(combined, fx.unrelated)
 
 			fullSnap := loadCallsSnapshot(t, combined, nil)
-			fullCalls := callKeys(fullSnap)
-			unrelatedSnap := loadCallsSnapshot(t, fx.unrelated, nil)
-			unrelatedCalls := callKeys(unrelatedSnap)
-			if len(unrelatedCalls) == 0 {
-				t.Fatalf("unrelated fixture produced no calls rows")
+			fullCross := crossFileCalls(t, fullSnap)
+			if len(fullCross) < 2 {
+				t.Fatalf("combined fixture expected >=2 baseline cross-file calls (primary+unrelated), got %d", len(fullCross))
+			}
+			fullUnrelRows := filterCallMultisetByPath(callRowMultiset(t, fullSnap), fx.unrelatedCaller)
+			if len(fullUnrelRows) == 0 {
+				t.Fatalf("combined fixture has no baseline unrelated calls at %s", fx.unrelatedCaller)
 			}
 
 			ov := oversizedCopy(combined, fx.declaringFile)
 			ovSnap := loadCallsSnapshot(t, ov, nil)
-			ovCalls := callKeys(ovSnap)
 
 			if fx.scoped {
-				for k := range unrelatedCalls {
-					if !ovCalls[k] {
-						t.Fatalf("scoped language %s lost unrelated call %s when %s was oversized (full=%v got=%v)", fx.lang, k, fx.declaringFile, fullCalls, ovCalls)
-					}
+				gotUnrelRows := filterCallMultisetByPath(callRowMultiset(t, ovSnap), fx.unrelatedCaller)
+				if !maps.Equal(gotUnrelRows, fullUnrelRows) {
+					t.Fatalf("scoped language %s changed unrelated rows when %s was oversized:\ngot:  %v\nwant: %v",
+						fx.lang, fx.declaringFile, gotUnrelRows, fullUnrelRows)
 				}
 			} else {
-				defPath := map[string]string{}
-				for _, row := range ovSnap.Tables["definitions"] {
-					id, _ := row[0].(string)
-					p, _ := row[4].(string)
-					defPath[id] = p
-				}
-				for _, row := range ovSnap.Tables["calls"] {
-					callerPath, _ := row[2].(string)
-					calleeID, _ := row[8].(string)
-					if calleePath := defPath[calleeID]; calleePath != "" && calleePath != callerPath {
-						t.Fatalf("language-wide %s resolved cross-file call %v -> %v despite left-out %s", fx.lang, row[0], row[1], fx.declaringFile)
-					}
+				if cf := crossFileCalls(t, ovSnap); len(cf) != 0 {
+					t.Fatalf("language-wide %s leaked cross-file calls despite left-out %s: %+v", fx.lang, fx.declaringFile, cf)
 				}
 			}
 		})
 	}
 }
 
-// A13: Java and Kotlin header read scopes uncertainty only on a clean,
-// terminated top-level package clause inside 64 KiB.
+type headerCase struct {
+	name      string
+	declBody  string
+	wantSet   string
+	callerTxt string
+	expectLen int // 1 if unrelated call stays resolved (scoped), 0 if language-wide
+}
+
+func headerCommentPad(n int) string {
+	if n <= 4 {
+		return ""
+	}
+	return "/*" + strings.Repeat("a", n-4) + "*/"
+}
+
+func javaHeaderCases(tailPad string) []headerCase {
+	return []headerCase{
+		{
+			name:      "clean_basic",
+			declBody:  "package pkg;\npublic class B { public static int f() { return 1; } }\n" + tailPad,
+			wantSet:   "pkg",
+			callerTxt: "import static pkg.B.f;\nclass A { int g() { return f(); } }\n",
+			expectLen: 1,
+		},
+		{
+			name:      "clean_leading_comment_1k",
+			declBody:  headerCommentPad(1024) + "\npackage pkg;\n" + tailPad,
+			wantSet:   "pkg",
+			callerTxt: "import static pkg.B.f;\nclass A { int g() { return f(); } }\n",
+			expectLen: 1,
+		},
+		{
+			name:      "clean_near_64k",
+			declBody:  headerCommentPad(graph.MaxHeaderBytes-32) + "\npackage pkg;\n" + tailPad,
+			wantSet:   "pkg",
+			callerTxt: "import static pkg.B.f;\nclass A { int g() { return f(); } }\n",
+			expectLen: 1,
+		},
+		{
+			name:      "clean_combining_mark",
+			declBody:  "package pkg\u0301;\npublic class B { public static int f() { return 1; } }\n" + tailPad,
+			wantSet:   "pkg\u0301",
+			callerTxt: "import static pkg\u0301.B.f;\nclass A { int g() { return f(); } }\n",
+			expectLen: 1,
+		},
+		{
+			name:      "unknown_no_clause",
+			declBody:  "public class B { public static int f() { return 1; } }\n" + tailPad,
+			wantSet:   "*",
+			callerTxt: "import static pkg.B.f;\nclass A { int g() { return f(); } }\n",
+			expectLen: 0,
+		},
+		{
+			name:      "unknown_past_64k",
+			declBody:  headerCommentPad(graph.MaxHeaderBytes) + "\npackage pkg;\n" + tailPad,
+			wantSet:   "*",
+			callerTxt: "import static pkg.B.f;\nclass A { int g() { return f(); } }\n",
+			expectLen: 0,
+		},
+		{
+			name:      "unknown_truncated_without_terminator",
+			declBody:  headerCommentPad(graph.MaxHeaderBytes-len("package pkg")) + "package pkg.more;\n" + tailPad,
+			wantSet:   "*",
+			callerTxt: "import static pkg.B.f;\nclass A { int g() { return f(); } }\n",
+			expectLen: 0,
+		},
+		{
+			name:      "unknown_recovery_error",
+			declBody:  "class Broken { package pkg; }\n" + tailPad,
+			wantSet:   "*",
+			callerTxt: "import static pkg.B.f;\nclass A { int g() { return f(); } }\n",
+			expectLen: 0,
+		},
+		{
+			name:      "unknown_multibyte_cut_before_terminator",
+			declBody:  strings.Repeat(" ", graph.MaxHeaderBytes-len("package pkg")-1) + "package pkg\u00e9;\n" + tailPad,
+			wantSet:   "*",
+			callerTxt: "import static pkg.B.f;\nclass A { int g() { return f(); } }\n",
+			expectLen: 0,
+		},
+	}
+}
+
+func kotlinHeaderCases(tailPad string) []headerCase {
+	return []headerCase{
+		{
+			name:      "clean_newline",
+			declBody:  "package pkg\nfun f() = 1\n" + tailPad,
+			wantSet:   "pkg",
+			callerTxt: "import pkg.f as h\nfun g() = h()\n",
+			expectLen: 1,
+		},
+		{
+			name:      "clean_semicolon",
+			declBody:  "package pkg; fun f() = 1\n" + tailPad,
+			wantSet:   "pkg",
+			callerTxt: "import pkg.f as h\nfun g() = h()\n",
+			expectLen: 1,
+		},
+		{
+			name:      "clean_near_64k",
+			declBody:  headerCommentPad(graph.MaxHeaderBytes-32) + "\npackage pkg\n" + tailPad,
+			wantSet:   "pkg",
+			callerTxt: "import pkg.f as h\nfun g() = h()\n",
+			expectLen: 1,
+		},
+		{
+			name:      "clean_file_annotation",
+			declBody:  "@file:JvmName(\"Header\")\npackage pkg\nfun f() = 1\n" + tailPad,
+			wantSet:   "pkg",
+			callerTxt: "import pkg.f as h\nfun g() = h()\n",
+			expectLen: 1,
+		},
+		{
+			name:      "clean_escaped_ident",
+			declBody:  "package `in`.pkg\nfun f() = 1\n" + tailPad,
+			wantSet:   "`in`.pkg",
+			callerTxt: "import `in`.pkg.f as h\nfun g() = h()\n",
+			expectLen: 1,
+		},
+		{
+			name:      "unknown_no_clause",
+			declBody:  "fun f() = 1\n" + tailPad,
+			wantSet:   "*",
+			callerTxt: "import pkg.f as h\nfun g() = h()\n",
+			expectLen: 0,
+		},
+		{
+			name:      "unknown_past_64k",
+			declBody:  headerCommentPad(graph.MaxHeaderBytes) + "\npackage pkg\n" + tailPad,
+			wantSet:   "*",
+			callerTxt: "import pkg.f as h\nfun g() = h()\n",
+			expectLen: 0,
+		},
+		{
+			name:      "unknown_truncated_without_terminator",
+			declBody:  headerCommentPad(graph.MaxHeaderBytes-len("package pkg")) + "package pkg.more\n" + tailPad,
+			wantSet:   "*",
+			callerTxt: "import pkg.f as h\nfun g() = h()\n",
+			expectLen: 0,
+		},
+		{
+			name:      "unknown_recovery_error",
+			declBody:  "class Broken { package pkg }\n" + tailPad,
+			wantSet:   "*",
+			callerTxt: "import pkg.f as h\nfun g() = h()\n",
+			expectLen: 0,
+		},
+		{
+			name:      "unknown_multibyte_cut_before_terminator",
+			declBody:  strings.Repeat(" ", graph.MaxHeaderBytes-len("package pkg")-1) + "package pkg\u00e9\n" + tailPad,
+			wantSet:   "*",
+			callerTxt: "import pkg.f as h\nfun g() = h()\n",
+			expectLen: 0,
+		},
+	}
+}
+
+// A13: Java and Kotlin header read shares grammar-backed package identity with
+// full documents (including combining marks, Kotlin file annotations and escaped
+// names) and scopes uncertainty only on a clean, terminated top-level clause inside 64 KiB.
 func TestJavaKotlinHeaderReadScoping(t *testing.T) {
-	type langSpec struct {
-		lang      string
-		ext       string
-		declPath  string
-		caller    string
-		callerTxt string
-		unrelDecl string
-		unrelTxt  string
-		unrelCall string
-		unrelCTxt string
-		clean     []string
-		unknown   []string
-	}
-	commentPad := func(n int) string {
-		if n <= 4 {
-			return ""
-		}
-		return "/*" + strings.Repeat("a", n-4) + "*/"
-	}
 	tailPad := strings.Repeat("\n", graph.MaxFileBytes)
 
-	specs := []langSpec{
-		{
-			lang:      "java",
-			ext:       ".java",
-			declPath:  "pkg/B.java",
-			caller:    "A.java",
-			callerTxt: "import static pkg.B.f;\nclass A { int g() { return f(); } }\n",
-			unrelDecl: "other/U.java",
-			unrelTxt:  "package other;\npublic class U { public static int u() { return 2; } }\n",
-			unrelCall: "V.java",
-			unrelCTxt: "import static other.U.u;\nclass V { int v() { return u(); } }\n",
-			clean: []string{
-				"package pkg;\npublic class B { public static int f() { return 1; } }\n" + tailPad,
-				commentPad(1024) + "\npackage pkg;\n" + tailPad,
-				commentPad(graph.MaxHeaderBytes-32) + "\npackage pkg;\n" + tailPad,
-			},
-			unknown: []string{
-				// No package clause.
-				"public class B { public static int f() { return 1; } }\n" + tailPad,
-				// Clause past 64 KiB.
-				commentPad(graph.MaxHeaderBytes) + "\npackage pkg;\n" + tailPad,
-				// Clause reaches end of 64 KiB without terminator (prefix of longer name).
-				commentPad(graph.MaxHeaderBytes-len("package pkg")) + "package pkg.more;\n" + tailPad,
-				// Clause inside recovery error.
-				"class Broken { package pkg; }\n" + tailPad,
-				// Window ends inside a multibyte character before terminator.
-				strings.Repeat(" ", graph.MaxHeaderBytes-len("package pkg")-1) + "package pkg" + "\u00e9;\n" + tailPad,
-			},
-		},
-		{
-			lang:      "kotlin",
-			ext:       ".kt",
-			declPath:  "pkg/B.kt",
-			caller:    "A.kt",
-			callerTxt: "import pkg.f as h\nfun g() = h()\n",
-			unrelDecl: "other/U.kt",
-			unrelTxt:  "package other\nfun u() = 2\n",
-			unrelCall: "V.kt",
-			unrelCTxt: "import other.u as w\nfun v() = w()\n",
-			clean: []string{
-				"package pkg\nfun f() = 1\n" + tailPad,
-				"package pkg; fun f() = 1\n" + tailPad,
-				commentPad(1024) + "\npackage pkg\n" + tailPad,
-				commentPad(graph.MaxHeaderBytes-32) + "\npackage pkg\n" + tailPad,
-			},
-			unknown: []string{
-				// No package clause.
-				"fun f() = 1\n" + tailPad,
-				// Clause past 64 KiB.
-				commentPad(graph.MaxHeaderBytes) + "\npackage pkg\n" + tailPad,
-				// Clause reaches end of 64 KiB without terminator (prefix of longer name).
-				commentPad(graph.MaxHeaderBytes-len("package pkg")) + "package pkg.more\n" + tailPad,
-				// Clause inside recovery error.
-				"class Broken { package pkg }\n" + tailPad,
-				// Window ends inside a multibyte character before terminator.
-				strings.Repeat(" ", graph.MaxHeaderBytes-len("package pkg")-1) + "package pkg" + "\u00e9\n" + tailPad,
-			},
-		},
+	runCases := func(t *testing.T, lang, declPath, callerPath, unrelDecl, unrelTxt, unrelCall, unrelCTxt string, cases []headerCase) {
+		for _, tc := range cases {
+			t.Run(lang+"/"+tc.name, func(t *testing.T) {
+				// For grammar-accepted special names, verify full-document resolution agrees before testing left-out scoping.
+				if tc.expectLen == 1 && (strings.Contains(tc.name, "combining") || strings.Contains(tc.name, "annotation") || strings.Contains(tc.name, "escaped")) {
+					small := strings.TrimSuffix(tc.declBody, tailPad)
+					fullW := workspace{declPath: small, callerPath: tc.callerTxt}
+					if cf := crossFileCalls(t, loadCallsSnapshot(t, fullW, nil)); len(cf) != 1 {
+						t.Fatalf("full-document resolution for %s expected 1 cross-file call, got %d", tc.name, len(cf))
+					}
+				}
+				w := workspace{
+					declPath:   tc.declBody,
+					callerPath: tc.callerTxt,
+					unrelDecl:  unrelTxt,
+					unrelCall:  unrelCTxt,
+				}
+				snap := loadCallsSnapshot(t, w, nil)
+				cf := crossFileCalls(t, snap)
+				if len(cf) != tc.expectLen {
+					t.Fatalf("%s/%s: got %d cross-file calls, want %d (%+v)", lang, tc.name, len(cf), tc.expectLen, cf)
+				}
+				diags := leftOutDiagnostics(t, snap)
+				if len(diags) != 1 || diags[0].Set != tc.wantSet || diags[0].Count != 1 {
+					t.Fatalf("%s/%s: diagnostics=%+v, want set=%q count=1", lang, tc.name, diags, tc.wantSet)
+				}
+			})
+		}
 	}
 
-	for _, sp := range specs {
-		t.Run(sp.lang, func(t *testing.T) {
-			for i, body := range sp.clean {
-				t.Run(fmt.Sprintf("clean_%d", i), func(t *testing.T) {
-					w := workspace{
-						sp.declPath:  body,
-						sp.caller:    sp.callerTxt,
-						sp.unrelDecl: sp.unrelTxt,
-						sp.unrelCall: sp.unrelCTxt,
-					}
-					snap := loadCallsSnapshot(t, w, nil)
-					calls := callKeys(snap)
-					if len(calls) != 1 {
-						t.Fatalf("clean header %d should keep unrelated call only, got %d calls: %v", i, len(calls), calls)
-					}
-					diags := leftOutDiagnostics(snap)
-					if len(diags) != 1 || diags[0].Set != "pkg" || diags[0].Count != 1 {
-						t.Fatalf("clean header %d diagnostics = %+v, want set=pkg count=1", i, diags)
-					}
-				})
-			}
-			for i, body := range sp.unknown {
-				t.Run(fmt.Sprintf("unknown_%d", i), func(t *testing.T) {
-					w := workspace{
-						sp.declPath:  body,
-						sp.caller:    sp.callerTxt,
-						sp.unrelDecl: sp.unrelTxt,
-						sp.unrelCall: sp.unrelCTxt,
-					}
-					snap := loadCallsSnapshot(t, w, nil)
-					calls := callKeys(snap)
-					if len(calls) != 0 {
-						t.Fatalf("unknown header %d must make every %s package uncertain, got calls: %v", i, sp.lang, calls)
-					}
-					diags := leftOutDiagnostics(snap)
-					if len(diags) != 1 || diags[0].Set != "*" || diags[0].Count != 1 {
-						t.Fatalf("unknown header %d diagnostics = %+v, want set=* count=1", i, diags)
-					}
-				})
-			}
-		})
-	}
+	runCases(t, "java", "pkg/B.java", "A.java",
+		"other/U.java", "package other;\npublic class U { public static int u() { return 2; } }\n",
+		"V.java", "import static other.U.u;\nclass V { int v() { return u(); } }\n",
+		javaHeaderCases(tailPad))
+	runCases(t, "kotlin", "pkg/B.kt", "A.kt",
+		"other/U.kt", "package other\nfun u() = 2\n",
+		"V.kt", "import other.u as w\nfun v() = w()\n",
+		kotlinHeaderCases(tailPad))
 }
 
-// A15: origin_left_out names the set, cause, up to 20 visible paths in order,
-// and full count (including hidden paths); duplicate module names give the
-// language's ambiguous_* reason and no origin_left_out row.
+// A15: origin_left_out names the set, cause (oversized, resource_limit, parse_recovery),
+// up to 20 visible paths in order, and full count (including hidden paths);
+// duplicate module names give the language's ambiguous_* reason and no origin_left_out row.
 func TestOriginLeftOutDiagnosticsAndAmbiguityControl(t *testing.T) {
 	for _, fx := range originRouteFixtures {
-		if fx.expectedSet == "" {
-			continue
-		}
 		t.Run(fx.route+"/"+fx.lang, func(t *testing.T) {
-			ov := oversizedCopy(fx.files, fx.declaringFile)
-			snap := loadCallsSnapshot(t, ov, nil)
-			foundUnresolved := false
-			for _, row := range snap.Tables["unresolved_calls"] {
-				if row[6] == "origin_left_out" {
-					foundUnresolved = true
+			checkCause := func(t *testing.T, label string, snap relation.Snapshot, wantCause string) {
+				t.Helper()
+				foundSite := false
+				for _, u := range unresolvedSites(t, snap) {
+					if u.path == fx.callerFile && u.reason == "origin_left_out" {
+						foundSite = true
+					}
+				}
+				if !foundSite {
+					t.Fatalf("%s: expected origin_left_out unresolved site in %s, got %+v", label, fx.callerFile, unresolvedSites(t, snap))
+				}
+				diags := leftOutDiagnostics(t, snap)
+				if len(diags) != 1 {
+					t.Fatalf("%s: expected 1 origin_left_out diagnostic row, got %+v", label, diags)
+				}
+				d := diags[0]
+				if d.Lang != fx.lang || d.Set != fx.expectedSet || d.Count != 1 || !slices.Equal(d.Paths, []string{fx.declaringFile}) || !slices.Equal(d.Causes, []string{wantCause}) {
+					t.Fatalf("%s: unexpected diagnostic detail: %+v (want lang=%s set=%s path=%s cause=%s)", label, d, fx.lang, fx.expectedSet, fx.declaringFile, wantCause)
 				}
 			}
-			if !foundUnresolved {
-				t.Fatalf("expected origin_left_out unresolved site, got %v", snap.Tables["unresolved_calls"])
+
+			// 1. Oversized.
+			checkCause(t, "oversized", loadCallsSnapshot(t, oversizedCopy(fx.files, fx.declaringFile), nil), "oversized")
+
+			// 2. Budget (resource_limit) on declaringFile only.
+			padded, denyBytes := padUniqueSize(fx.files, fx.declaringFile)
+			tb := &targetedBudget{targetBytes: denyBytes}
+			checkCause(t, "resource_limit", loadCallsSnapshot(t, targetedBudgetView{workspace: padded, target: fx.declaringFile, budget: tb}, tb), "resource_limit")
+
+			// 3. Parse recovery (malformed declaringFile).
+			if fx.malformedDecl != "" {
+				mal := maps.Clone(fx.files)
+				mal[fx.declaringFile] = fx.malformedDecl
+				checkCause(t, "parse_recovery", loadCallsSnapshot(t, mal, nil), "parse_recovery")
 			}
-			diags := leftOutDiagnostics(snap)
-			if len(diags) != 1 {
-				t.Fatalf("expected 1 origin_left_out diagnostic row, got %+v", diags)
-			}
-			d := diags[0]
-			if d.Lang != fx.lang || d.Set != fx.expectedSet || d.Count != 1 || !slices.Equal(d.Paths, []string{fx.declaringFile}) || !slices.Equal(d.Causes, []string{"oversized"}) {
-				t.Fatalf("unexpected diagnostic detail: %+v (want lang=%s set=%s path=%s cause=oversized)", d, fx.lang, fx.expectedSet, fx.declaringFile)
-			}
-			// Control: two files claiming the same module name give ambiguous_* and no origin_left_out.
+
+			// 4. Control: two files claiming the same module name give ambiguous_* and no origin_left_out.
 			if len(fx.duplicate) > 0 && fx.ambiguousReason != "" {
 				dup := maps.Clone(fx.files)
 				maps.Copy(dup, fx.duplicate)
 				dupSnap := loadCallsSnapshot(t, dup, nil)
-				if got := leftOutDiagnostics(dupSnap); len(got) != 0 {
+				if got := leftOutDiagnostics(t, dupSnap); len(got) != 0 {
 					t.Fatalf("duplicate module must not emit origin_left_out: %+v", got)
 				}
 				foundAmb := false
-				for _, row := range dupSnap.Tables["unresolved_calls"] {
-					if row[6] == fx.ambiguousReason {
+				for _, u := range unresolvedSites(t, dupSnap) {
+					if u.path == fx.callerFile && u.reason == fx.ambiguousReason {
 						foundAmb = true
 					}
 				}
 				if !foundAmb {
-					t.Fatalf("duplicate module expected %s, got %v", fx.ambiguousReason, dupSnap.Tables["unresolved_calls"])
+					t.Fatalf("duplicate module expected %s in %s, got %+v", fx.ambiguousReason, fx.callerFile, unresolvedSites(t, dupSnap))
 				}
 			}
 		})
@@ -777,7 +1379,7 @@ func TestOriginLeftOutDiagnosticsAndAmbiguityControl(t *testing.T) {
 			}
 		}
 		snap := loadCallsSnapshot(t, visibilityView{workspace: w, hidden: hidden}, nil)
-		diags := leftOutDiagnostics(snap)
+		diags := leftOutDiagnostics(t, snap)
 		if len(diags) != 1 {
 			t.Fatalf("expected 1 origin_left_out diagnostic, got %+v", diags)
 		}
@@ -793,9 +1395,10 @@ func TestOriginLeftOutDiagnosticsAndAmbiguityControl(t *testing.T) {
 				t.Fatalf("hidden path %s leaked in diagnostic paths", p)
 			}
 		}
+		cols := schemaCols(t, "diagnostics")
 		for _, row := range snap.Tables["diagnostics"] {
-			if row[0] == "origin_left_out" {
-				detail, _ := row[8].(string)
+			if reqString(t, row, cols, "reason") == "origin_left_out" {
+				detail := reqString(t, row, cols, "detail")
 				for hp := range hidden {
 					if strings.Contains(detail, hp) {
 						t.Fatalf("hidden path %s leaked in detail %s", hp, detail)

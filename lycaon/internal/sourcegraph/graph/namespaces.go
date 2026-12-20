@@ -29,7 +29,11 @@ func (a *analysis) namespaces() {
 		pkg := ""
 		for i := d.unit.first[0]; i != 0; i = d.unit.next[i] {
 			switch d.unit.nodes[i].Kind {
-			case "package_declaration", "package_header", "package_clause":
+			case "package_declaration", "package_header":
+				if name, ok := declaredPackageName(d.unit.nodes, d.unit.text, i); ok {
+					pkg = name
+				}
+			case "package_clause":
 				pkg = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(d.unit.raw(i), "package"), ";"))
 			case "package_statement":
 				if d.packageName == "" {
