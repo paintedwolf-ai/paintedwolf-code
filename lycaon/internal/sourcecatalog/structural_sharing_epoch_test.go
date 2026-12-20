@@ -244,6 +244,12 @@ func TestPeerHeadNotReusedBetweenCheckpointReplaceAndFingerprintPublish(t *testi
 	}
 	defer headA.close()
 
+	// Stop background checkpoint scheduling so only this test's explicit
+	// checkpointStructure call writes head B while the barrier is installed.
+	if done := storeA.checkpoint.Drain(); done != nil {
+		<-done
+	}
+
 	// Produce a newer head B in A by adding a file and re-indexing A.
 	added := deliveries.Begin()
 	added.Write(t, "src/updated.txt", []byte("newer"))
