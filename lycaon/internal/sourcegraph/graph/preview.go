@@ -226,7 +226,7 @@ func (o overlay) Read(ctx context.Context, f File) ([]byte, error) {
 		return nil, ErrRevoked
 	}
 	if text, ok := o.content[f.Path]; ok {
-		if err := o.View.Validate(ctx); err != nil {
+		if err := o.Validate(ctx); err != nil {
 			return nil, err
 		}
 		if int64(len(text)) > MaxFileBytes {
@@ -252,7 +252,7 @@ func (o overlay) Header(ctx context.Context, f File) ([]byte, error) {
 		return nil, ErrRevoked
 	}
 	if text, ok := o.content[f.Path]; ok {
-		if err := o.View.Validate(ctx); err != nil {
+		if err := o.Validate(ctx); err != nil {
 			return nil, err
 		}
 		return []byte(text[:min(len(text), MaxHeaderBytes)]), nil
