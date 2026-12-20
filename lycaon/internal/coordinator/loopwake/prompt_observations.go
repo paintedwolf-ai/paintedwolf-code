@@ -13,7 +13,7 @@ import (
 func (l *PromptObservations) ObservePrompt(ctx context.Context, sessionID string) func(inject.CoordinatorTurnFrame) {
 	seq := l.Nudges.nextSequence()
 	turn := actionoutcome.CurrentTurn(ctx)
-	leaseID := turn.LeaseID()
+	leaseID := actionoutcome.CurrentLeaseID(ctx)
 	return func(frame inject.CoordinatorTurnFrame) {
 		l.promptWorkflow.Store(sessionID, observedWorkflow{sequence: seq, runID: frame.RunContext.RunID, revision: frame.WorkflowRevision, turn: turn})
 		if l.Deliveries != nil && leaseID != "" {
