@@ -13,6 +13,15 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+func (r *WazeroRuntime) variantCompiled(metered bool) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if metered {
+		return r.metered.mod != nil
+	}
+	return r.unmetered.mod != nil
+}
+
 func TestWazeroRuntimeCompilesOnlyExecutedVariant(t *testing.T) {
 	ctx := context.Background()
 

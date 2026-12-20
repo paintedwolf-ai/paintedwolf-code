@@ -181,15 +181,6 @@ func auditWasmBytes(wasmBytes []byte, policy []WasmImportSpec) (*ImportAuditRepo
 	return AuditObservedImports(observed, policy), nil
 }
 
-func (r *WazeroRuntime) variantCompiled(metered bool) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if metered {
-		return r.metered.mod != nil
-	}
-	return r.unmetered.mod != nil
-}
-
 func (r *WazeroRuntime) releaseOp() {
 	r.mu.Lock()
 	r.activeOps--
