@@ -37,7 +37,8 @@ class BatchFixture(unittest.TestCase):
                         ignore=shutil.ignore_patterns("__pycache__"))
         for name in ["test-execution.py", "test-source-snapshot.sh", "test-run-isolation.sh", "test-run-lease.py",
                      "digest-run-lock.sh", "repo-snapshot-lock.sh", "snapshot-publish.sh",
-                     "artifact-paths.sh", "artifact_paths.py", "checkout-cache-dir.sh", "sha256.sh"]:
+                     "artifact-paths.sh", "artifact_paths.py", "checkout-cache-dir.sh", "sha256.sh",
+                     "gitengine-fetch.sh"]:
             shutil.copy2(SCRIPT.with_name(name), self.scripts / name)
         live = json.loads(SCRIPT.with_name("verification-plan.json").read_text())
         self.catalog = {"resources": {}, "private": [], "capacity": {}, "provisions": {},

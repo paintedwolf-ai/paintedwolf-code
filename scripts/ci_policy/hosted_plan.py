@@ -251,7 +251,8 @@ def validate_provisions(values, targets):
     needed = {name: False for name in catalog()["provisions"]}
     for label, section in (("provision", catalog()["provisions"]), ("worktree input", catalog()["worktree_inputs"])):
         for name, provision in section.items():
-            missing = sorted(set(provision["targets"]) - declared)
+            referenced = set(provision.get("targets", {})) | set(provision.get("consumers", {}))
+            missing = sorted(referenced - declared)
             missing += [package for package in provision.get("packages", [])
                         if not (ROOT / "lycaon" / package.removeprefix("./")).is_dir()]
             if missing:

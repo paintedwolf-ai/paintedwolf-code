@@ -96,17 +96,31 @@ def backstop_seconds(name):
     return 60 * max(declared or [lane["minutes"] for lane in lanes])
 
 
-def valid_input_declarations(section_name, entries):
-    """Validate `{targets: {name: [legs...]}, packages?: [./...]}` input declarations."""
+def valid_input_declarations(section_name, entries, allow_worktree_fields=False):
+    """Validate `{targets, packages, go_recipes, consumers}` input declarations."""
     if not isinstance(entries, dict):
         raise ValueError(f"{section_name} must be a mapping")
+    allowed = {"targets", "packages"} | ({"go_recipes", "consumers"} if allow_worktree_fields else set())
     for name, spec in entries.items():
-        targets, packages = spec.get("targets"), spec.get("packages", [])
-        if (set(spec) - {"targets", "packages"} or not isinstance(targets, dict) or not targets and not packages
+        targets = spec.get("targets", {})
+        packages = spec.get("packages", [])
+        go_recipes = spec.get("go_recipes", False)
+        consumers = spec.get("consumers", {})
+        if (not isinstance(spec, dict) or set(spec) - allowed
+                or not isinstance(targets, dict) or not isinstance(consumers, dict)
+                or type(go_recipes) is not bool
+                or not (targets or packages or go_recipes or consumers)
                 or not all(isinstance(legs, list) and all(isinstance(leg, str) and leg for leg in legs)
                            for legs in targets.values())
                 or not isinstance(packages, list) or not all(isinstance(p, str) and p.startswith("./") for p in packages)):
-            raise ValueError(f"{section_name} {name} needs targets mapped to the arguments that need them, or packages")
+            raise ValueError(f"{section_name} {name} needs declared targets, packages, consumers, or go_recipes")
+        for consumer, req in consumers.items():
+            if (not isinstance(req, dict) or set(req) - {"bins", "packages", "legs"}
+                    or not (req.get("bins") or req.get("packages"))
+                    or not all(isinstance(req.get(k, []), list)
+                               and all(isinstance(item, str) and item for item in req.get(k, []))
+                               for k in ("bins", "packages", "legs"))):
+                raise ValueError(f"{section_name} {name} consumer {consumer} needs non-empty bins or packages")
 
 
 def catalog():
@@ -118,7 +132,7 @@ def catalog():
     if not isinstance(value["den_shell"], list) or not all(isinstance(name, str) and name for name in value["den_shell"]):
         raise ValueError("den_shell lists the targets that launch the Den shell or its sidecar")
     valid_input_declarations("provision", value["provisions"])
-    valid_input_declarations("worktree input", value["worktree_inputs"])
+    valid_input_declarations("worktree input", value["worktree_inputs"], allow_worktree_fields=True)
     names = set()
     for section in ("groups", "go", "tasks"):
         if not isinstance(value[section], dict) or names.intersection(value[section]):
@@ -651,10 +665,11 @@ def selects_package(pattern, package):
 
 
 def resolve_target_scope(invocations, data=None):
-    """Expand `(target, arguments)` invocations into stage names, per-target arguments, and Go packages."""
+    """Expand `(target, arguments)` invocations into stage names, Go targets, per-target arguments, and Go packages."""
     data = data if data is not None else catalog()
     declared = set(data["groups"]) | set(data["go"]) | set(data["tasks"])
     names = set()
+    go_targets = set()
     target_arguments = {}
     packages = []
     for target, raw_args in invocations:
@@ -673,22 +688,47 @@ def resolve_target_scope(invocations, data=None):
             stage_name = stage["name"]
             names.add(stage_name)
             if stage["kind"] == "go":
+                go_targets.add(stage_name)
                 packages.extend(stage["packages"])
             elif stage_name == target:
                 target_arguments.setdefault(stage_name, []).extend(args)
         if target not in data["go"]:
             target_arguments.setdefault(target, []).extend(args)
-    return {"names": names, "target_arguments": target_arguments, "packages": packages}
+    return {"names": names, "go_targets": go_targets, "target_arguments": target_arguments, "packages": packages}
 
 
-def needs_declared_input(spec, scope):
-    """Whether a declared input `{targets, packages}` is needed by a resolved target scope."""
+def matching_consumers(spec, scope):
+    """Return consumer specs whose target and optional argument legs match a resolved scope."""
+    matched = []
+    for target, req in spec.get("consumers", {}).items():
+        if target not in scope["names"]:
+            continue
+        legs = req.get("legs", [])
+        args = scope["target_arguments"].get(target, [])
+        if not legs or not args or set(legs) & set(args):
+            matched.append((target, req))
+    return matched
+
+
+def needs_declared_input(spec, scope, data=None):
+    """Whether a declared input `{targets, packages, go_recipes, consumers}` is needed by a resolved scope."""
+    if spec.get("go_recipes"):
+        free = (data or {}).get("provisions", {}).get("engine_free", {}).get("targets", {})
+        for go_target in scope.get("go_targets", ()):
+            if go_target not in free:
+                return True
+            legs = free[go_target]
+            args = scope["target_arguments"].get(go_target, [])
+            if legs and not (set(legs) & set(args)):
+                return True
     for target, legs in spec.get("targets", {}).items():
         if target not in scope["names"]:
             continue
         args = scope["target_arguments"].get(target, [])
         if not legs or not args or set(legs) & set(args):
             return True
+    if matching_consumers(spec, scope):
+        return True
     for pattern in scope["packages"]:
         normalized = pattern
         if pattern.endswith(".go"):

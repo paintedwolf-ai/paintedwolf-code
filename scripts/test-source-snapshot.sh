@@ -86,15 +86,25 @@ capture_commit() {
 }
 
 prepare_runtime() {
-  if [[ -d "$ROOT/lycaon-den/node_modules" && ! -e "$SNAPSHOT_DIR/lycaon-den/node_modules" && ! -L "$SNAPSHOT_DIR/lycaon-den/node_modules" ]]; then
-    ln -s "$ROOT/lycaon-den/node_modules" "$SNAPSHOT_DIR/lycaon-den/node_modules"
+  if [[ -d "$ROOT/lycaon-den/node_modules" ]]; then
+    if [[ ! -e "$SNAPSHOT_DIR/lycaon-den/node_modules" && ! -L "$SNAPSHOT_DIR/lycaon-den/node_modules" ]]; then
+      ln -s "$ROOT/lycaon-den/node_modules" "$SNAPSHOT_DIR/lycaon-den/node_modules"
+    fi
+  else
+    rm -rf "$SNAPSHOT_DIR/lycaon-den/node_modules"
   fi
-  if [[ -d "$ROOT/lycaon-den/src-tauri/binaries" && ! -e "$SNAPSHOT_DIR/lycaon-den/src-tauri/binaries" && ! -L "$SNAPSHOT_DIR/lycaon-den/src-tauri/binaries" ]]; then
-    ln -s "$ROOT/lycaon-den/src-tauri/binaries" "$SNAPSHOT_DIR/lycaon-den/src-tauri/binaries"
+  if [[ -d "$ROOT/lycaon-den/src-tauri/binaries" ]]; then
+    if [[ ! -e "$SNAPSHOT_DIR/lycaon-den/src-tauri/binaries" && ! -L "$SNAPSHOT_DIR/lycaon-den/src-tauri/binaries" ]]; then
+      ln -s "$ROOT/lycaon-den/src-tauri/binaries" "$SNAPSHOT_DIR/lycaon-den/src-tauri/binaries"
+    fi
+  else
+    rm -rf "$SNAPSHOT_DIR/lycaon-den/src-tauri/binaries"
   fi
   local notices=lycaon-den/src-tauri/THIRD-PARTY-NOTICES.md
-  if [[ -f "$ROOT/$notices" && ! -e "$SNAPSHOT_DIR/$notices" && ! -L "$SNAPSHOT_DIR/$notices" ]]; then
-    cp "$ROOT/$notices" "$SNAPSHOT_DIR/$notices"
+  if [[ -f "$ROOT/$notices" ]]; then
+    cp -f "$ROOT/$notices" "$SNAPSHOT_DIR/$notices"
+  else
+    rm -f "$SNAPSHOT_DIR/$notices"
   fi
   if [[ -d "$ROOT/lycaon-den/src-tauri/engine-root/gitengine" ]]; then
     local engine_root="$SNAPSHOT_DIR/lycaon-den/src-tauri/engine-root" staged
@@ -108,6 +118,8 @@ prepare_runtime() {
     fi
     rm -rf "$engine_root/gitengine"
     mv "$staged" "$engine_root/gitengine"
+  else
+    rm -rf "$SNAPSHOT_DIR/lycaon-den/src-tauri/engine-root/gitengine"
   fi
   # The staged text recognizer is gitignored; tests resolve it from the snapshot.
   if [[ -d "$ROOT/lycaon-den/src-tauri/engine-root/ocr" ]]; then
@@ -122,6 +134,8 @@ prepare_runtime() {
     fi
     rm -rf "$ocr_root/ocr"
     mv "$staged_ocr" "$ocr_root/ocr"
+  else
+    rm -rf "$SNAPSHOT_DIR/lycaon-den/src-tauri/engine-root/ocr"
   fi
 }
 

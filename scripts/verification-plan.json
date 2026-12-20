@@ -2414,6 +2414,7 @@
   },
   "worktree_inputs": {
     "gitengine": {
+      "go_recipes": true,
       "targets": {
         "coverage:changes": [],
         "test:integration:changes": [],
@@ -2430,136 +2431,114 @@
         "test:confine:linux": [],
         "test:userlands": [],
         "test:conformance:live": []
-      },
-      "packages": [
-        "./cmd/lycaon",
-        "./cmd/release-contracts",
-        "./internal/api",
-        "./internal/api/capabilityadmin",
-        "./internal/api/extensionadmin",
-        "./internal/api/gitadmin",
-        "./internal/api/hostcontracts",
-        "./internal/api/projectadmin",
-        "./internal/api/promptadmin",
-        "./internal/api/searchadmin",
-        "./internal/api/searchcontracts",
-        "./internal/api/sessioncontracts",
-        "./internal/api/settingsadmin",
-        "./internal/api/sourceapi",
-        "./internal/api/sourcecontracts",
-        "./internal/api/workflowadmin",
-        "./internal/app",
-        "./internal/app/configuration",
-        "./internal/backup",
-        "./internal/bgprocess",
-        "./internal/board",
-        "./internal/db",
-        "./internal/eval/episode",
-        "./internal/extensionstate",
-        "./internal/extpacks",
-        "./internal/git",
-        "./internal/gitengine",
-        "./internal/gitexec",
-        "./internal/gitlease",
-        "./internal/gitrepo",
-        "./internal/indexwatch",
-        "./internal/layeredfs/adapter",
-        "./internal/layeredfs/adapter/fuselinux",
-        "./internal/layeredfs/adapter/nfsdarwin",
-        "./internal/layeredfs/adapter/platform",
-        "./internal/layeredfs/checkpoint",
-        "./internal/layeredfs/claim",
-        "./internal/layeredfs/privategit",
-        "./internal/layeredfs/recovery",
-        "./internal/llm",
-        "./internal/llm/compaction",
-        "./internal/preflight",
-        "./internal/project",
-        "./internal/project/worktrees",
-        "./internal/projectsource",
-        "./internal/releasecontract",
-        "./internal/scan",
-        "./internal/scan/cadence",
-        "./internal/scan/catalog",
-        "./internal/scan/configuration",
-        "./internal/scan/execution",
-        "./internal/scan/findings",
-        "./internal/scan/ignores",
-        "./internal/scan/integration",
-        "./internal/scan/output",
-        "./internal/scan/toolapi",
-        "./internal/session",
-        "./internal/session/approvalstate",
-        "./internal/session/checkpoint",
-        "./internal/session/loopguard",
-        "./internal/session/promptassembly",
-        "./internal/session/promptstate",
-        "./internal/session/scope",
-        "./internal/session/workercloseout",
-        "./internal/session/workercompletion",
-        "./internal/sourceledger",
-        "./internal/sourcesnapshot",
-        "./internal/testsetup/git",
-        "./internal/testutil/gittest",
-        "./internal/toolexecution",
-        "./internal/toolhost",
-        "./internal/toolrejection",
-        "./internal/tools",
-        "./internal/tools/native",
-        "./internal/tools/native/command",
-        "./internal/tools/native/gitcmd",
-        "./internal/tools/native/reporting",
-        "./internal/tools/native/skills",
-        "./internal/tools/native/sourceview",
-        "./internal/tools/native/survey",
-        "./internal/tools/native/workercontrol",
-        "./internal/worker",
-        "./internal/workspace",
-        "./test/contract/architecture",
-        "./test/contract/files",
-        "./test/contract/host",
-        "./test/contract/internal/check",
-        "./test/contract/internal/oarproducers",
-        "./test/contract/invariants",
-        "./test/contract/invariants/forbiddencalls",
-        "./test/contract/invariants/promptrender",
-        "./test/contract/portablepython",
-        "./test/contract/readerseam",
-        "./test/contract/release",
-        "./test/contract/tools",
-        "./test/integration",
-        "./test/security",
-        "./test/security/scans",
-        "./test/security/sinks",
-        "./test/security/sweeps",
-        "./test/wea",
-        "./test/wiring",
-        "./test/wiring/commands",
-        "./test/wiring/conformance",
-        "./test/wiring/workers",
-        "./test/wiring/workflows"
-      ]
+      }
     },
     "node_modules": {
+      "consumers": {
+        "den:typecheck": {
+          "bins": [
+            "tsc"
+          ]
+        },
+        "den:lint": {
+          "bins": [
+            "eslint"
+          ]
+        },
+        "den:lint:full": {
+          "bins": [
+            "eslint"
+          ]
+        },
+        "den:test": {
+          "bins": [
+            "vitest"
+          ]
+        },
+        "den:test:digest": {
+          "bins": [
+            "vitest"
+          ]
+        },
+        "den:coverage:changes": {
+          "bins": [
+            "vitest"
+          ]
+        },
+        "den:knip:changes": {
+          "bins": [
+            "knip"
+          ]
+        },
+        "den:harness": {
+          "bins": [
+            "vite",
+            "playwright"
+          ]
+        },
+        "den:harness:test": {
+          "bins": [
+            "vite",
+            "playwright"
+          ]
+        },
+        "den:harness:canary": {
+          "bins": [
+            "vite",
+            "playwright"
+          ]
+        },
+        "den:webkit:scroll": {
+          "bins": [
+            "vite"
+          ]
+        },
+        "den:webkit:atspi": {
+          "bins": [
+            "vite"
+          ]
+        },
+        "den:bundle": {
+          "bins": [
+            "tsc",
+            "vite"
+          ]
+        },
+        "e2e:den": {
+          "bins": [
+            "vite",
+            "playwright"
+          ]
+        },
+        "e2e:den:desktop": {
+          "bins": [
+            "vite",
+            "playwright"
+          ]
+        },
+        "licenses:notices": {
+          "packages": [
+            "solid-js"
+          ]
+        },
+        "test:runner": {
+          "packages": [
+            "yjs"
+          ]
+        },
+        "scripts:coverage:changes": {
+          "packages": [
+            "yjs"
+          ]
+        }
+      }
+    },
+    "shell_resources": {
       "targets": {
-        "den:typecheck": [],
-        "den:lint": [],
-        "den:lint:full": [],
-        "den:test": [],
-        "den:test:digest": [],
-        "den:coverage:changes": [],
-        "den:knip:changes": [],
-        "den:harness": [],
-        "den:harness:test": [],
-        "den:harness:canary": [],
-        "den:webkit:scroll": [],
-        "den:webkit:atspi": [],
+        "den:test:rust": [],
         "den:bundle": [],
-        "e2e:den": [],
         "e2e:den:desktop": [],
-        "licenses:notices": [],
-        "test:runner": [],
-        "scripts:coverage:changes": []
+        "den:webkit:scroll": []
       }
     }
   }
