@@ -43,9 +43,9 @@ type prefixGapState struct {
 }
 
 type prefixScanResult struct {
-	prefix  []ContextMessage
-	deleted []messageview.ContinuationSource
-	gap     prefixGapState
+	prefix   []ContextMessage
+	terminal []messageview.ContinuationSource
+	gap      prefixGapState
 }
 
 // summarizePrefix accounts for every source even when synthesis is unavailable.
@@ -59,10 +59,10 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 	}
 	sources, segments, sourceErr := continuationSegments(scan.prefix, c.cfg.SummaryMessageTokens)
 	combinedSources := func() []messageview.ContinuationSource {
-		if len(scan.deleted) == 0 {
+		if len(scan.terminal) == 0 {
 			return sources
 		}
-		return append(append([]messageview.ContinuationSource(nil), scan.deleted...), sources...)
+		return append(append([]messageview.ContinuationSource(nil), scan.terminal...), sources...)
 	}
 	if sourceErr != nil {
 		return summary, combinedSources(), scan.gap, sourceErr
@@ -186,8 +186,6 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 					break
 				}
 				if pageNum+1 >= maxGapScanPages {
-					nextUnread = page[0].Ord
-					page = nil
 					break
 				}
 				pageNum++
@@ -229,7 +227,7 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 				break
 			}
 		}
-		var resolved []messageview.ContinuationSource
+		var terminal []messageview.ContinuationSource
 		for _, source := range prior.Sources {
 			if !source.NeedsSynthesis() || offered[source.MessageID] || eligibleIDs[source.MessageID] {
 				continue
@@ -240,7 +238,7 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 				} else {
 					source.Disposition = messageview.ContinuationSourceDeleted
 				}
-				resolved = append(resolved, source)
+				terminal = append(terminal, source)
 			}
 		}
 		prefix := removed
@@ -248,8 +246,8 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 			prefix = append(ContextMessagesFromAPI(rows), removed...)
 		}
 		return prefixScanResult{
-			prefix:  prefix,
-			deleted: resolved,
+			prefix:   prefix,
+			terminal: terminal,
 			gap: prefixGapState{
 				unreadGapOrd:      unreadOrd,
 				scannedThroughOrd: scannedThrough,
@@ -268,7 +266,7 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 	}
 	sort.SliceStable(pending, func(i, j int) bool { return continuationSourceLess(pending[i], pending[j]) })
 	var rows []api.Message
-	var deleted []messageview.ContinuationSource
+	var terminal []messageview.ContinuationSource
 	for _, source := range pending {
 		row, ok, err := info.ReadSource(ctx, source.MessageID)
 		if err != nil {
@@ -276,7 +274,7 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 		}
 		if !ok {
 			source.Disposition = messageview.ContinuationSourceDeleted
-			deleted = append(deleted, source)
+			terminal = append(terminal, source)
 			continue
 		}
 		rows = append(rows, row)
@@ -286,38 +284,63 @@ func prepareSynthesisPrefix(ctx context.Context, info SessionInfo, removed []Con
 		prefix = append(ContextMessagesFromAPI(api.DropDerivedMidTurnNotes(rows)), removed...)
 	}
 	return prefixScanResult{
-		prefix:  prefix,
-		deleted: deleted,
-		gap:     prefixGapState{unreadGapOrd: unreadGapOrd},
+		prefix:   prefix,
+		terminal: terminal,
+		gap:      prefixGapState{unreadGapOrd: unreadGapOrd},
 	}, nil
 }
 
-// openToolGroupCut returns the index of the earliest assistant message in page
-// that still has an unanswered tool call within page, or len(page) when every
-// tool call in page is answered.
+// openToolGroupCut returns the index of the trailing eligible assistant message
+// whose tool-call group is still open at the end of page (unanswered and not
+// closed by a subsequent eligible message), or len(page) when no tool-call
+// group is open at the end of page.
 func openToolGroupCut(page []api.Message) int {
-	answered := make(map[string]struct{})
-	for _, msg := range page {
-		if msg.Role != api.MessageRoleTool || msg.ToolResult == nil {
-			continue
-		}
-		if id := strings.TrimSpace(msg.ToolResult.ToolCallID); id != "" {
-			answered[id] = struct{}{}
-		}
-	}
+	openIdx := -1
+	var remaining map[string]struct{}
 	for i, msg := range page {
-		if msg.Role != api.MessageRoleAssistant || len(msg.ToolCalls) == 0 {
+		if !api.IsPromptHistoryMessage(msg) {
 			continue
 		}
-		for _, tc := range msg.ToolCalls {
-			if id := strings.TrimSpace(tc.ID); id != "" {
-				if _, ok := answered[id]; !ok {
-					return i
+		if msg.Role == api.MessageRoleAssistant && len(msg.ToolCalls) > 0 {
+			openIdx = -1
+			remaining = nil
+			pending := make(map[string]struct{}, len(msg.ToolCalls))
+			for _, tc := range msg.ToolCalls {
+				if id := strings.TrimSpace(tc.ID); id != "" {
+					pending[id] = struct{}{}
 				}
 			}
+			if len(pending) > 0 {
+				openIdx = i
+				remaining = pending
+			}
+			continue
 		}
+		if openIdx < 0 {
+			continue
+		}
+		if msg.Role == api.MessageRoleTool {
+			if msg.ToolResult != nil {
+				if id := strings.TrimSpace(msg.ToolResult.ToolCallID); id != "" {
+					delete(remaining, id)
+					if len(remaining) == 0 {
+						openIdx = -1
+						remaining = nil
+					}
+				}
+			}
+			continue
+		}
+		if api.IsInternalHostUserNudge(msg) || api.IsAgentNoteMessage(msg) {
+			continue
+		}
+		openIdx = -1
+		remaining = nil
 	}
-	return len(page)
+	if openIdx < 0 {
+		return len(page)
+	}
+	return openIdx
 }
 
 // summarizedThrough ends at the last source of the unbroken summarized run from

@@ -534,3 +534,101 @@ func TestGapScanPreservesToolGroupAcrossRawPageBoundary(t *testing.T) {
 		t.Fatalf("empty assistant tool-call row at page boundary was not retained as summarized: %+v", enriched.Sources)
 	}
 }
+
+func TestGapScanConvergesPastWithdrawnAndUnansweredCallsBeyondScanBudget(t *testing.T) {
+	cases := []struct {
+		name  string
+		first api.Message
+	}{
+		{
+			name: "withdrawn_unanswered_call_at_cursor",
+			first: api.Message{
+				ID:          "withdrawn-call-1",
+				Ord:         1,
+				Role:        api.MessageRoleAssistant,
+				DraftStatus: api.DraftStatusWithdrawn,
+				ToolCalls:   []api.ToolCall{{ID: "withdrawn-tc-1", Name: "read", Arguments: `{"path":"a.go"}`}},
+			},
+		},
+		{
+			name: "genuinely_unanswered_call_at_cursor",
+			first: api.Message{
+				ID:        "orphan-call-1",
+				Ord:       1,
+				Role:      api.MessageRoleAssistant,
+				ToolCalls: []api.ToolCall{{ID: "orphan-tc-1", Name: "read", Arguments: `{"path":"b.go"}`}},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Put the unanswered/withdrawn call at ord 1, followed by 340 excluded
+			// workflow-boundary rows (> 4*80 scan cap), then an eligible row at ord 342.
+			canonical := []api.Message{tc.first}
+			for ord := int64(2); ord <= 341; ord++ {
+				canonical = append(canonical, api.Message{
+					ID:      fmt.Sprintf("wb-%03d", ord),
+					Ord:     ord,
+					Role:    api.MessageRoleUser,
+					Kind:    api.MessageKindWorkflowBoundary,
+					Content: "workflow boundary",
+				})
+			}
+			canonical = append(canonical, api.Message{
+				ID:      "eligible-342",
+				Ord:     342,
+				Role:    api.MessageRoleAssistant,
+				Content: "eligible-tail-342 observation",
+			})
+
+			readRange := func(_ context.Context, afterOrd, throughOrd int64, limit int) ([]api.Message, int64, error) {
+				var out []api.Message
+				for _, msg := range canonical {
+					if msg.Ord <= afterOrd || msg.Ord > throughOrd {
+						continue
+					}
+					if limit > 0 && len(out) >= limit {
+						return out, msg.Ord, nil
+					}
+					out = append(out, msg)
+				}
+				return out, 0, nil
+			}
+
+			var sawEligible bool
+			c := savingsCompactor(t, continuationTestSummarizer(func(_ context.Context, _, input string, _ int) (string, error) {
+				if strings.Contains(input, "eligible-tail-342") {
+					sawEligible = true
+				}
+				return llmtest.SummaryJSON("Synthesized eligible tail.")
+			}))
+			c.cfg.MessageSlice = 80
+
+			prior := roundTripContinuation(t, &messageview.Continuation{
+				Format:             messageview.ContinuationFormat,
+				ThroughOrd:         342,
+				UnsummarizedGapOrd: 1,
+				Reason:             messageview.ContinuationReasonReferencesOnly,
+			})
+
+			// Pass 1: advances past the withdrawn/unanswered call and 4 full excluded pages.
+			pass1, err := c.EnrichContinuation(t.Context(), SessionInfo{ReadSourcesAfter: readRange}, nil, prior, nil)
+			testutil.FailErr(t, "pass 1 bounded advance", err)
+			if pass1.SummaryThroughOrd == 0 || pass1.UnsummarizedGapOrd != pass1.SummaryThroughOrd+1 ||
+				pass1.Reason != messageview.ContinuationReasonReferencesOnly || sawEligible {
+				t.Fatalf("pass 1 stalled at cursor: through=%d gap=%d reason=%q sawEligible=%v",
+					pass1.SummaryThroughOrd, pass1.UnsummarizedGapOrd, pass1.Reason, sawEligible)
+			}
+
+			// Pass 2 (after persisted reload): reaches and synthesizes eligible-342.
+			pass2, err := c.EnrichContinuation(t.Context(), SessionInfo{ReadSourcesAfter: readRange}, nil, roundTripContinuation(t, pass1), nil)
+			testutil.FailErr(t, "pass 2 converge after reload", err)
+			if !sawEligible || pass2.SummaryThroughOrd != 342 || pass2.UnsummarizedGapOrd != 0 ||
+				pass2.Reason != messageview.ContinuationReasonSummarized {
+				t.Fatalf("pass 2 did not converge: through=%d gap=%d reason=%q sawEligible=%v",
+					pass2.SummaryThroughOrd, pass2.UnsummarizedGapOrd, pass2.Reason, sawEligible)
+			}
+		})
+	}
+}
