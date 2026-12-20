@@ -32,6 +32,25 @@ type closeFunc func() error
 
 func (c closeFunc) Close() error { return c() }
 
+type stagedBudget struct {
+	mu   sync.Mutex
+	held int64
+}
+
+func (b *stagedBudget) Reserve(_ context.Context, _ string, n int64) (func(), error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if n < 0 || b.held+n > workspace.SessionBytes {
+		return nil, os.ErrInvalid
+	}
+	b.held += n
+	return func() {
+		b.mu.Lock()
+		b.held -= n
+		b.mu.Unlock()
+	}, nil
+}
+
 // stagedDatabase is one session database root behind the real directory,
 // with its committed image path for byte comparison.
 type stagedDatabase struct {
@@ -53,7 +72,7 @@ func newStagedDatabase(t *testing.T, writable bool, seed string) stagedDatabase 
 	})
 	testutil.FailErr(t, "broker", err)
 	e := frame.Entries()[0]
-	budget := &guestAuthority{}
+	budget := &stagedBudget{}
 	operand := filepath.Join(dir, e.Name)
 	r, err := shell.Run(t.Context(), shell.Invocation{Args: []string{operand, seed}, Broker: b, Budget: budget, OperationID: "seed", AdmitWrite: func(context.Context, shell.Write) error { return nil }})
 	if err != nil || r.Status != 0 {

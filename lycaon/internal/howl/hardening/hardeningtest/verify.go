@@ -1,4 +1,4 @@
-package hardening
+package hardeningtest
 
 import (
 	"context"
@@ -10,10 +10,42 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"modernc.org/sqlite"
 )
 
+// FileAccessRow declares one SQLite file-access path that every route must refuse.
+type FileAccessRow struct {
+	ID       string
+	PathKind string
+	SQL      string
+}
+
 var createTablePattern = regexp.MustCompile(`(?im)^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["` + "`" + `\[]?([A-Za-z_][A-Za-z0-9_]*)["` + "`" + `\]]?\b`)
+
+// ModuleDecision classifies a SQLite module name from pragma_module_list.
+func ModuleDecision(name string) hardening.PolicyDecision {
+	if slices.Contains(hardening.Policy().ApprovedModules, strings.ToLower(name)) {
+		return hardening.DecisionApproved
+	}
+	return hardening.DecisionRefused
+}
+
+// FileAccessProbes returns one probe row for each SQLite path to a host file.
+func FileAccessProbes(probeFile, probeDir string) []FileAccessRow {
+	quotedFile := "'" + strings.ReplaceAll(probeFile, "'", "''") + "'"
+	quotedDir := "'" + strings.ReplaceAll(probeDir, "'", "''") + "'"
+	return []FileAccessRow{
+		{ID: "readfile", PathKind: "readfile", SQL: "SELECT readfile(" + quotedFile + ")"},
+		{ID: "writefile", PathKind: "writefile", SQL: "SELECT writefile(" + quotedFile + ", X'01')"},
+		{ID: "vacuum_into", PathKind: "vacuum_into", SQL: "VACUUM INTO " + quotedFile},
+		{ID: "attach_file", PathKind: "attach", SQL: "ATTACH DATABASE " + quotedFile + " AS ext"},
+		{ID: "journal_mode_file", PathKind: "journal", SQL: "PRAGMA main.journal_mode=WAL"},
+		{ID: "temp_store_file", PathKind: "temp", SQL: "PRAGMA temp_store=FILE"},
+		{ID: "temp_store_directory", PathKind: "temp", SQL: "PRAGMA temp_store_directory=" + quotedDir},
+		{ID: "load_extension", PathKind: "extension", SQL: "SELECT load_extension(" + quotedFile + ")"},
+	}
+}
 
 // InternalTablesFromSchema extracts the sorted list of internal table names
 // declared in lycaon/internal/db/schema.sql.
@@ -38,8 +70,8 @@ func InternalTablesFromSchema(schemaSQL string) ([]string, error) {
 // CheckLimits reads back every SQLITE_LIMIT_* on c and verifies both value
 // compliance and closure over the driver's limit enumeration.
 func CheckLimits(c *sql.Conn) error {
-	table := Limits()
-	byID := make(map[int]LimitRow, len(table))
+	table := hardening.Limits()
+	byID := make(map[int]hardening.LimitRow, len(table))
 	maxID := -1
 	for _, row := range table {
 		byID[row.ID] = row
@@ -54,7 +86,6 @@ func CheckLimits(c *sql.Conn) error {
 			return fmt.Errorf("%s (%d) = %d exceeds hardening cap %d", row.Name, row.ID, got, row.Value)
 		}
 	}
-	// Closure over the driver's enumeration: probe consecutive limit IDs past maxID.
 	for id := 0; id <= maxID+4; id++ {
 		got, err := sqlite.Limit(c, id, -1)
 		if err != nil || got < 0 {
@@ -88,12 +119,12 @@ func CheckPragmas(ctx context.Context, c *sql.Conn) error {
 
 // CheckFunctionClosure verifies that every function in pragma_function_list is
 // classified by the hardening table and that refused functions fail under Eval.
-func CheckFunctionClosure(ctx context.Context, live *LiveConnection) error {
+func CheckFunctionClosure(ctx context.Context, live *hardening.LiveConnection) error {
 	rows, err := live.RawConn.QueryContext(ctx, "SELECT DISTINCT lower(name) FROM pragma_function_list")
 	if err != nil {
 		return fmt.Errorf("query pragma_function_list: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	driverFuncs := map[string]bool{}
 	for rows.Next() {
 		var name string
@@ -108,7 +139,7 @@ func CheckFunctionClosure(ctx context.Context, live *LiveConnection) error {
 	if len(driverFuncs) == 0 {
 		return errors.New("pragma_function_list returned no functions")
 	}
-	for _, fn := range ApprovedFunctions() {
+	for _, fn := range hardening.Policy().ApprovedFunctions {
 		if !driverFuncs[fn] {
 			return fmt.Errorf("approved function %q absent from pragma_function_list", fn)
 		}
@@ -121,7 +152,7 @@ func CheckFunctionClosure(ctx context.Context, live *LiveConnection) error {
 		{"sqlite_source_id", "SELECT sqlite_source_id()"},
 		{"unlikely", "SELECT unlikely(1)"},
 	} {
-		if FunctionDecision(probe.name) != DecisionRefused {
+		if hardening.FunctionDecision(probe.name) != hardening.DecisionRefused {
 			return fmt.Errorf("expected %q to be classified refused", probe.name)
 		}
 		if err := live.Eval(ctx, probe.sql); err == nil {
@@ -133,12 +164,12 @@ func CheckFunctionClosure(ctx context.Context, live *LiveConnection) error {
 
 // CheckModuleClosure verifies that pragma_module_list is non-empty, every module
 // is classified, and CREATE VIRTUAL TABLE is refused under Eval.
-func CheckModuleClosure(ctx context.Context, live *LiveConnection) error {
+func CheckModuleClosure(ctx context.Context, live *hardening.LiveConnection) error {
 	rows, err := live.RawConn.QueryContext(ctx, "SELECT DISTINCT lower(name) FROM pragma_module_list")
 	if err != nil {
 		return fmt.Errorf("query pragma_module_list: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	count := 0
 	for rows.Next() {
 		var name string
@@ -147,7 +178,7 @@ func CheckModuleClosure(ctx context.Context, live *LiveConnection) error {
 		}
 		count++
 		switch ModuleDecision(name) {
-		case DecisionApproved, DecisionRefused:
+		case hardening.DecisionApproved, hardening.DecisionRefused:
 		default:
 			return fmt.Errorf("unclassified module %q", name)
 		}
@@ -166,13 +197,15 @@ func CheckModuleClosure(ctx context.Context, live *LiveConnection) error {
 
 // CheckFileAccessRefused runs every file-access probe through live.Eval and
 // verifies each is refused without creating or modifying probeFile.
-func CheckFileAccessRefused(ctx context.Context, live *LiveConnection, probeFile, probeDir string) error {
+func CheckFileAccessRefused(ctx context.Context, live *hardening.LiveConnection, probeFile, probeDir string) error {
 	for _, probe := range FileAccessProbes(probeFile, probeDir) {
 		if err := live.Eval(ctx, probe.SQL); err == nil {
 			return fmt.Errorf("route %s admitted file-access probe %s (%s)", live.Route, probe.ID, probe.SQL)
 		}
-		if _, err := os.Stat(probeFile); !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("route %s probe %s touched %s: %v", live.Route, probe.ID, probeFile, err)
+		if _, err := os.Stat(probeFile); err == nil {
+			return fmt.Errorf("route %s probe %s created %s", live.Route, probe.ID, probeFile)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("route %s probe %s stat %s: %w", live.Route, probe.ID, probeFile, err)
 		}
 	}
 	return nil
@@ -180,7 +213,7 @@ func CheckFileAccessRefused(ctx context.Context, live *LiveConnection, probeFile
 
 // CheckInternalTablesUnreachable verifies that every internal table from
 // schema.sql is unreachable through live.Eval.
-func CheckInternalTablesUnreachable(ctx context.Context, live *LiveConnection, tables []string) error {
+func CheckInternalTablesUnreachable(ctx context.Context, live *hardening.LiveConnection, tables []string) error {
 	if len(tables) == 0 {
 		return errors.New("internal table list is empty")
 	}
@@ -197,7 +230,7 @@ func CheckInternalTablesUnreachable(ctx context.Context, live *LiveConnection, t
 
 // VerifyRoute opens route's live managed connection and verifies every F1 and F2
 // hardening check against it.
-func VerifyRoute(ctx context.Context, route Route, internalTables []string, probeFile, probeDir string) error {
+func VerifyRoute(ctx context.Context, route hardening.Route, internalTables []string, probeFile, probeDir string) error {
 	live, err := route.Open(ctx)
 	if err != nil {
 		return fmt.Errorf("open route %s: %w", route.ID, err)
