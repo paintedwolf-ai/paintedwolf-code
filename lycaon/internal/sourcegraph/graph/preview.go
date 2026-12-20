@@ -208,24 +208,62 @@ func (o overlay) Files(context.Context) ([]File, error) {
 	}
 	return o.files, nil
 }
+func (o overlay) listed(f File) (File, bool) {
+	for _, item := range o.files {
+		if item.Path == f.Path {
+			return item, item == f
+		}
+	}
+	return File{}, false
+}
+
 func (o overlay) Read(ctx context.Context, f File) ([]byte, error) {
-	if f.Size > MaxFileBytes {
-		return nil, ErrOversized
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	current, exact := o.listed(f)
+	if !exact {
+		return nil, ErrRevoked
 	}
 	if text, ok := o.content[f.Path]; ok {
+		if err := o.Validate(ctx); err != nil {
+			return nil, err
+		}
+		if int64(len(text)) > MaxFileBytes {
+			return nil, ErrOversized
+		}
 		return []byte(text), nil
+	}
+	if current.Size > MaxFileBytes {
+		if err := validateFile(ctx, o.View, f); err != nil {
+			return nil, err
+		}
+		return nil, ErrOversized
 	}
 	return o.View.Read(ctx, f)
 }
 
 func (o overlay) Header(ctx context.Context, f File) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	current, exact := o.listed(f)
+	if !exact {
+		return nil, ErrRevoked
+	}
 	if text, ok := o.content[f.Path]; ok {
+		if err := o.Validate(ctx); err != nil {
+			return nil, err
+		}
 		return []byte(text[:min(len(text), MaxHeaderBytes)]), nil
 	}
 	if hv, ok := o.View.(HeaderView); ok {
 		return hv.Header(ctx, f)
 	}
-	if f.Size > MaxFileBytes {
+	if current.Size > MaxFileBytes {
+		if err := validateFile(ctx, o.View, f); err != nil {
+			return nil, err
+		}
 		return nil, ErrOversized
 	}
 	data, err := o.View.Read(ctx, f)
