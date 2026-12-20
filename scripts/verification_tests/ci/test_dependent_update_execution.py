@@ -387,6 +387,50 @@ class LandedTests(unittest.TestCase):
 
 
 class DispatchReconciliation(unittest.TestCase):
+    def test_failed_conflict_comment_leaves_a_recovery_summary_and_no_duplicate_on_replay(self):
+        for batch in (False, True):
+            with self.subTest(batch=batch), tempfile.TemporaryDirectory() as directory:
+                github = GitHub(node(2, base='main', moved=moved()))
+                github.update[2] = 'conflict'
+                github.mergeable[2] = False
+                source = landed(merged=False, merged_at=None, state='open', draft=False)['pull_request']
+                record = {'sources': [{'number': 1, 'headRefOid': source['head']['sha']}]}
+                event, summary = Path(directory) / 'event.json', Path(directory) / 'summary.md'
+                event.write_text(json.dumps(landed()))
+                environment = {'GITHUB_REPOSITORY': REPO, 'GITHUB_EVENT_NAME': 'pull_request_target',
+                               'GITHUB_EVENT_PATH': str(event), 'GITHUB_STEP_SUMMARY': str(summary)}
+
+                def api(path, method='GET', body=None):
+                    result = github.api(path, method, body)
+                    if method == 'POST' and path.endswith('/comments'):
+                        raise failure()
+                    return result
+
+                def run():
+                    if batch:
+                        coordinator.reconcile(REPO, {'number': 9, 'merged_at': LANDED_MERGED}, record)
+                    else:
+                        d.main()
+
+                with patch.dict(os.environ, environment), patch('builtins.print'), \
+                        patch.object(d, 'open_pulls', return_value=github.nodes), patch.object(d, 'api', api), \
+                        patch.object(coordinator, 'api', return_value=source) as batch_api:
+                    with self.assertRaises(ValueError if batch else SystemExit) as raised:
+                        run()
+                    if batch:
+                        self.assertNotIn('settled', record)
+                        batch_api.assert_called_once_with('repos/o/r/pulls/1')
+                    else:
+                        self.assertEqual(raised.exception.code, 1)
+                    incident = json.loads(summary.read_text().split('```json\n', 1)[1].split('\n```', 1)[0])
+                    self.assertEqual(incident, {'pull_request': 2, 'label': d.LABEL, 'comment': 'unconfirmed'})
+                    self.assertEqual(github.pulls[2]['labels'], [{'name': d.LABEL}])
+                    run()
+                    self.assertEqual(len(github.writes('issues/2/labels')), 1)
+                    self.assertEqual(len(github.writes('issues/2/comments')), 1)
+                    if batch:
+                        self.assertTrue(record['settled'])
+
     def test_interleaved_multi_dependent_landings_replay_without_duplicate_checks(self):
         for order in permutations((2, 3, 4)):
             with self.subTest(order=order):

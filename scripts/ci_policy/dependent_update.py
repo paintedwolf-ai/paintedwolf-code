@@ -1,8 +1,7 @@
 """Bring PRs that were based on a landed PR's branch up to date with main.
 
-GitHub's update-branch merges main into each dependent on its own side, bound to
-the head read here: a concurrent push is never overwritten and no commit is
-rewritten. A conflict is labelled for the PR's owner instead of resolved."""
+GitHub merges main into the expected head. A concurrent push invalidates
+that request. Conflicts stay on the PR for manual resolution."""
 import json
 import os
 import subprocess
@@ -129,10 +128,21 @@ def request(repository, pull, landed, sleep):
         if LABEL in {label['name'] for label in current['labels']}:
             return 'conflict', head
         api(f'repos/{repository}/issues/{number}/labels', 'POST', {'labels': [LABEL]})
-        api(f'repos/{repository}/issues/{number}/comments', 'POST', {'body': (
-            f'#{landed["number"]} landed on `main`, so this PR now targets `main`. Updating this branch from `main` '
-            f'stopped on a merge conflict. Merge `main` into this branch, resolve the conflict and push; '
-            f'the `{LABEL}` label clears on that push.')})
+        try:
+            api(f'repos/{repository}/issues/{number}/comments', 'POST', {'body': (
+                f'#{landed["number"]} landed on `main`, so this PR now targets `main`. Updating this branch from `main` '
+                'stopped on a merge conflict. Merge `main` into this branch, resolve the conflict and push. '
+                f'The `{LABEL}` label clears on that push.')})
+        except (subprocess.SubprocessError, OSError, ValueError):
+            # Write immediately so both callers retain the recovery instruction
+            # even if another dependent fails before the final report.
+            incident = {'pull_request': number, 'label': LABEL, 'comment': 'unconfirmed'}
+            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+                summary.write(f'### Conflict notice for #{number}\n\n'
+                              f'Posting the comment failed. Check the PR and remove `{LABEL}` '
+                              'before retrying a missing notice.\n\n'
+                              '```json\n' + json.dumps(incident) + '\n```\n\n')
+            raise
         return 'conflict', head
     return 'contended', head
 
