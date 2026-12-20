@@ -84,7 +84,7 @@ func (d *workspaceDevice) settleWithOverlay(ctx context.Context, clean bool, ove
 		d.active.clear()
 	}
 	s := d.session
-	failed := s.closeReader() != nil || s.failed || s.usage.Requests != 0 && !s.valid()
+	failed := s.closeConnections() != nil || s.failed || s.usage.Requests != 0 && !s.valid()
 	outcome, report, err := s.settleAll(ctx, clean && !failed, overlay)
 	d.databases = outcome
 	if failed {

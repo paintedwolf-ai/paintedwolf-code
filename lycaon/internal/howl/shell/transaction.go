@@ -283,10 +283,15 @@ func (s *session) checkDelivery(ctx context.Context) error {
 
 // Assert the generation vector while SQLite holds the read locks. A change
 // between dependency discovery and this point invalidates the whole plan.
+// A staged main image is private to this invocation and verified at open, so
+// TEMP-only transactions never take a SQLite read lock on main.
 func (s *workspaceStore) pin(ctx context.Context) error {
 	for alias, l := range s.leases {
 		if err := l.Validate(ctx); err != nil {
 			return err
+		}
+		if alias == "main" && s.isStaged() {
+			continue
 		}
 		if err := s.identity(ctx, alias); err != nil {
 			return err

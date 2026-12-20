@@ -44,6 +44,7 @@ func OpenLedger(ctx context.Context, db *sql.DB) (*Ledger, error) {
 
 type mapping struct {
 	entries   []Entry
+	records   Entry
 	namespace string
 }
 
@@ -84,6 +85,11 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 	scope := opaque(inv.Scope.Project, inv.Scope.Session)
+	// Reserve the records entry before any root label, current or retired.
+	records, err := reserveRecords(ctx, tx, scope)
+	if err != nil {
+		return nil, err
+	}
 	var previous int64
 	if err := tx.QueryRowContext(ctx, "SELECT epoch FROM generations WHERE scope=?", scope).Scan(&previous); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -153,7 +159,25 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return &mapping{entries: entries, namespace: ns}, nil
+	return &mapping{entries: entries, records: Entry{Key: opaque(records, inv.Scope.Actor), Name: RecordsName, records: true}, namespace: ns}, nil
+}
+
+// reserveRecords fails closed rather than suffixing: the records operand is
+// the same in every session. opaque length-prefixes each part, so this
+// three-part owner key never equals a root's two-part key.
+func reserveRecords(ctx context.Context, tx *sql.Tx, scope string) (string, error) {
+	key := opaque(scope, "", RecordsName)
+	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO reservations VALUES(?,?,?)", scope, RecordsName, key); err != nil {
+		return "", err
+	}
+	var owner string
+	if err := tx.QueryRowContext(ctx, "SELECT owner FROM reservations WHERE scope=? AND name=?", scope, RecordsName).Scan(&owner); err != nil {
+		return "", err
+	}
+	if owner != key {
+		return "", ErrUnavailable
+	}
+	return key, nil
 }
 
 func activeIDs(ctx context.Context, tx *sql.Tx, scope string) (map[string]bool, error) {

@@ -46,6 +46,9 @@ type Lease struct {
 	// New grants exclusive bootstrap authority. Memory additionally
 	// forbids disk creation and requires a read-only user connection.
 	New, Memory bool
+	// Records marks the reserved records entry. It has no source and no
+	// storage: New, Memory and ReadOnly are always set with it.
+	Records bool
 	// Acquire reserves a writer slot and rollback journal until settlement.
 	Acquire func(context.Context) (release func(), err error)
 	// Publish checks the projected database bytes under a session-wide
@@ -53,10 +56,11 @@ type Lease struct {
 	Publish     func(context.Context, int64, func() error) error
 	Initialized func(context.Context) error
 	// Staged marks a writable invocation's private copy of a committed root.
-	// Commits stay in the copy. When a connection closes, Staged receives
-	// its changes to the objects an agent may write.
-	Staged    func(StagedClose) error
-	Validate  func(context.Context) error
+	// Commits stay in the copy. Staged receives changes to the objects an
+	// agent may write at commit when concurrent leases are open and at close.
+	Staged     func(StagedClose) error
+	Concurrent func() bool
+	Validate   func(context.Context) error
 	Authorize func(context.Context, string) error
 	Close     func() error
 }
