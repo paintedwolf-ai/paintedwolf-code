@@ -1,4 +1,5 @@
 """Dependent PR updates merge main only into exact heads and never resolve conflicts."""
+from itertools import permutations, product
 import json
 import os
 from pathlib import Path
@@ -7,7 +8,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from ci_policy import dependent_update as d
+from ci_policy import dependent_update as d, dispatch_identity as identity
+from ci_policy.queue_batching import coordinator
+from verification_tests.ci.workflows import evaluate, render, truthy, workflow
 
 ROOT = Path(__file__).resolve().parents[3]
 REPO = 'o/r'
@@ -42,8 +45,8 @@ class GitHub:
 
     def __init__(self, *nodes):
         self.nodes = list(nodes)
-        self.pulls = {n['number']: {'number': n['number'], 'draft': n['isDraft'], 'base': {'ref': n['baseRefName']},
-                                    'head': {'sha': n['headRefOid'], 'ref': n['headRefName']}, 'mergeable': None}
+        self.pulls = {n['number']: {'number': n['number'], 'state': 'open', 'created_at': n['createdAt'], 'draft': n['isDraft'], 'base': {'ref': n['baseRefName']},
+                                    'head': {'sha': n['headRefOid'], 'ref': n['headRefName']}, 'mergeable': None, 'labels': []}
                       for n in nodes}
         self.behind = {n['number']: 3 for n in nodes}
         self.update = {}       # number -> 'merge' | 'conflict' | 'refused'
@@ -57,6 +60,7 @@ class GitHub:
         self.unheld = set()    # numbers whose bot merge leaves no held CI run
         self.inherited = set() # numbers whose heads contain the landed parent's unique commit
         self.runs = {}         # head -> runs GitHub reports for that head
+        self.inventory = {'ci.yml': [], 'dco.yml': []}
         self.calls = []
 
     def merge_appears(self, number, pull):
@@ -123,6 +127,18 @@ class GitHub:
             if number in self.mergeable:
                 pull['mergeable'] = self.mergeable[number]
             return json.loads(json.dumps(pull))
+        if path.endswith('/labels') and method == 'POST':
+            self.pulls[int(parts[4])]['labels'].extend({'name': label} for label in body['labels'])
+        if path.endswith('/dispatches'):
+            name = parts[-2]
+            branch = body['ref']
+            sha = self.pulls[int(body['inputs']['pull_request'])]['head']['sha'] if name == 'ci.yml' else 'b' * 40
+            spec = workflow(name[:-4])
+            inputs = {key: field.get('default', '') for key, field in spec.dispatch_inputs().items()}
+            inputs.update(body['inputs'])
+            title = render(spec.raw['run-name'], {'github': {'event_name': 'workflow_dispatch', 'sha': sha}, 'inputs': inputs})
+            self.inventory[name].append({'head_sha': sha, 'head_branch': branch, 'event': 'workflow_dispatch',
+                                         'display_title': title, 'conclusion': None})
         if method in {'POST', 'DELETE'}:
             return {}
         raise AssertionError(f'unexpected call {method} {path}')
@@ -132,7 +148,8 @@ class GitHub:
 
     def run(self, event):
         sleeps = []
-        with patch.object(d, 'api', side_effect=self.api), patch.object(d, 'open_pulls', return_value=self.nodes):
+        with patch.object(d, 'api', side_effect=self.api), patch.object(d, 'open_pulls', return_value=self.nodes), \
+                patch.object(identity, 'runs', side_effect=lambda repo, name, **filters: self.inventory[name]):
             record = d.update_dependents(REPO, event, sleep=sleeps.append)
         return record, sleeps
 
@@ -228,10 +245,10 @@ class LandedTests(unittest.TestCase):
         self.assertFalse(any(path == f'repos/{REPO}/pulls/3' for path, _ in github.writes('pulls/3')))
         dispatches = [(path.split('/')[-2], body) for path, body in github.writes('dispatches')]
         self.assertEqual(dispatches, [
-            ('ci.yml', {'ref': 'feat/3', 'inputs': {'profile': 'fast'}}),
-            ('dco.yml', {'ref': 'main', 'inputs': {'pull_request': '3'}}),
-            ('ci.yml', {'ref': 'feat/2', 'inputs': {'profile': 'fast'}}),
-            ('dco.yml', {'ref': 'main', 'inputs': {'pull_request': '2'}})])
+            ('ci.yml', {'ref': 'feat/3', 'inputs': {'profile': 'fast', 'pull_request': '3'}}),
+            ('dco.yml', {'ref': 'main', 'inputs': {'pull_request': '3', 'pull_request_sha': github.pulls[3]['head']['sha']}}),
+            ('ci.yml', {'ref': 'feat/2', 'inputs': {'profile': 'fast', 'pull_request': '2'}}),
+            ('dco.yml', {'ref': 'main', 'inputs': {'pull_request': '2', 'pull_request_sha': github.pulls[2]['head']['sha']}})])
         self.assertEqual(sleeps, [d.INTERVAL, d.INTERVAL])
 
     def test_a_retargeted_ready_branch_gets_checks_even_when_already_current(self):
@@ -240,7 +257,7 @@ class LandedTests(unittest.TestCase):
         record, _ = github.run(landed())
         self.assertEqual(record['outcomes'], {'2': 'updated', '3': 'current_and_checked', '4': 'current'})
         self.assertEqual([body for _, body in github.writes('dispatches')], [
-            {'ref': 'feat/3', 'inputs': {'profile': 'fast'}}, {'ref': 'main', 'inputs': {'pull_request': '3'}}])
+            {'ref': 'feat/3', 'inputs': {'profile': 'fast', 'pull_request': '3'}}, {'ref': 'main', 'inputs': {'pull_request': '3', 'pull_request_sha': github.pulls[3]['head']['sha']}}])
         self.assertEqual(github.writes('update-branch'), [(f'repos/{REPO}/pulls/2/update-branch', {'expected_head_sha': node(2)['headRefOid']})])
 
     def test_an_owner_push_during_the_update_is_kept_and_the_new_head_is_brought_current(self):
@@ -302,6 +319,27 @@ class LandedTests(unittest.TestCase):
         self.assertIn(f'`{d.LABEL}` label clears on that push', comment[1]['body'])
         self.assertFalse(any('3' in json.dumps(body) for _, body in github.writes('dispatches')))
 
+    def test_conflict_replays_use_live_label_and_require_the_same_open_target(self):
+        for change in ({}, {'state': 'closed'}, {'base': {'ref': 'stack'}}):
+            github = GitHub(node(3, base='main', moved=moved()))
+            github.update[3] = 'conflict'
+            github.mergeable[3] = False
+            github.pulls[3].update(change)
+            with self.subTest(change=change), patch('builtins.print'):
+                for _ in range(2):
+                    record, _ = github.run(landed())
+                if change:
+                    self.assertEqual(record['failed'], [3])
+                    self.assertFalse(github.writes('issues/3'))
+                    continue
+                self.assertEqual(record['outcomes'], {'3': 'conflict'})
+                self.assertEqual(len(github.writes('issues/3/labels')), 1)
+                self.assertEqual(len(github.writes('issues/3/comments')), 1)
+                github.pulls[3]['labels'].clear()
+                github.run(landed())
+                self.assertEqual(len(github.writes('issues/3/labels')), 2)
+                self.assertEqual(len(github.writes('issues/3/comments')), 2)
+
     def test_an_unexplained_refusal_fails_the_run_without_stopping_other_dependents(self):
         for mergeable in (True, None):
             with self.subTest(mergeable=mergeable):
@@ -348,17 +386,127 @@ class LandedTests(unittest.TestCase):
         self.assertEqual(len(sleeps), d.POLLS)
 
 
+class DispatchReconciliation(unittest.TestCase):
+    def test_failed_conflict_comment_leaves_a_recovery_summary_and_no_duplicate_on_replay(self):
+        for batch in (False, True):
+            with self.subTest(batch=batch), tempfile.TemporaryDirectory() as directory:
+                github = GitHub(node(2, base='main', moved=moved()))
+                github.update[2] = 'conflict'
+                github.mergeable[2] = False
+                source = landed(merged=False, merged_at=None, state='open', draft=False)['pull_request']
+                record = {'sources': [{'number': 1, 'headRefOid': source['head']['sha']}]}
+                event, summary = Path(directory) / 'event.json', Path(directory) / 'summary.md'
+                event.write_text(json.dumps(landed()))
+                environment = {'GITHUB_REPOSITORY': REPO, 'GITHUB_EVENT_NAME': 'pull_request_target',
+                               'GITHUB_EVENT_PATH': str(event), 'GITHUB_STEP_SUMMARY': str(summary)}
+
+                def api(path, method='GET', body=None):
+                    result = github.api(path, method, body)
+                    if method == 'POST' and path.endswith('/comments'):
+                        raise failure()
+                    return result
+
+                def run():
+                    if batch:
+                        coordinator.reconcile(REPO, {'number': 9, 'merged_at': LANDED_MERGED}, record)
+                    else:
+                        d.main()
+
+                with patch.dict(os.environ, environment), patch('builtins.print'), \
+                        patch.object(d, 'open_pulls', return_value=github.nodes), patch.object(d, 'api', api), \
+                        patch.object(coordinator, 'api', return_value=source) as batch_api:
+                    with self.assertRaises(ValueError if batch else SystemExit) as raised:
+                        run()
+                    if batch:
+                        self.assertNotIn('settled', record)
+                        batch_api.assert_called_once_with('repos/o/r/pulls/1')
+                    else:
+                        self.assertEqual(raised.exception.code, 1)
+                    incident = json.loads(summary.read_text().split('```json\n', 1)[1].split('\n```', 1)[0])
+                    self.assertEqual(incident, {'pull_request': 2, 'label': d.LABEL, 'comment': 'unconfirmed'})
+                    self.assertEqual(github.pulls[2]['labels'], [{'name': d.LABEL}])
+                    run()
+                    self.assertEqual(len(github.writes('issues/2/labels')), 1)
+                    self.assertEqual(len(github.writes('issues/2/comments')), 1)
+                    if batch:
+                        self.assertTrue(record['settled'])
+
+    def test_interleaved_multi_dependent_landings_replay_without_duplicate_checks(self):
+        for order in permutations((2, 3, 4)):
+            with self.subTest(order=order):
+                github = GitHub(*(node(n, base='main', moved=moved(), isDraft=n == 4) for n in order))
+                github.lag = {n: i for i, n in enumerate(order)}
+                github.behind[3] = 0
+                head = github.pulls[3]['head']
+                github.inventory['ci.yml'].append({
+                    'event': 'pull_request', 'head_sha': head['sha'], 'head_branch': head['ref'], 'conclusion': None,
+                    'pull_requests': [{'number': 3, 'head': head, 'base': {'ref': 'main'}}]})
+                self.assertEqual(github.run(landed())[0]['state'], 'reconciled')
+                for candidate in github.nodes:
+                    candidate['headRefOid'] = github.pulls[candidate['number']]['head']['sha']
+                self.assertEqual(github.run(landed())[0]['state'], 'reconciled')
+                self.assertEqual([(path.split('/')[-2], body['inputs']['pull_request'])
+                                  for path, body in github.writes('dispatches')], [('ci.yml', '2'), ('dco.yml', '2')])
+
+    def test_a_batch_landing_identifies_the_dependency_even_after_silent_retarget(self):
+        github = GitHub(node(2, base='main', moved=moved(previous='main', current='feat/parent')))
+        github.behind[2] = 0
+        source = landed(merged=False, merged_at=None, state='open', draft=False)['pull_request']
+        record = {'sources': [{'number': 1, 'headRefOid': source['head']['sha']}]}
+        with patch.object(coordinator, 'api', return_value=source), \
+                patch.object(coordinator, 'update_dependents', side_effect=lambda repo, event: github.run(event)[0]):
+            coordinator.reconcile(REPO, {'number': 9, 'merged_at': LANDED_MERGED}, record)
+        self.assertTrue(record['settled'])
+        self.assertEqual(len(github.writes('dispatches')), 2)
+
+    def test_recheck_refuses_a_changed_head_and_a_retry_resumes_only_the_missing_dispatch(self):
+        github = GitHub(node(2, base='main'))
+        pull = github.pulls[2]
+        with patch.object(identity, 'runs', side_effect=lambda repo, name, **filters: github.inventory[name]), \
+                patch.object(d, 'api', side_effect=github.api):
+            with self.assertRaises(ValueError):
+                d.dispatch(REPO, {**pull, 'head': {**pull['head'], 'sha': 'b' * 40}})
+            self.assertFalse(github.writes('dispatches'))
+            d.dispatch(REPO, pull)
+            github.inventory['dco.yml'][0]['conclusion'] = 'cancelled'
+            d.dispatch(REPO, pull)
+            github.inventory['ci.yml'][0]['conclusion'] = 'skipped'
+            d.dispatch(REPO, pull)
+            d.dispatch(REPO, pull)
+            self.assertEqual([path.split('/')[-2] for path, _ in github.writes('dispatches')],
+                             ['ci.yml', 'dco.yml', 'dco.yml', 'ci.yml'])
+
+
 class EventTests(unittest.TestCase):
-    def test_a_push_clears_only_an_existing_conflict_label(self):
-        event = {'action': 'synchronize', 'pull_request': {'number': 4, 'labels': [{'name': d.LABEL}]}}
-        with patch.object(d, 'api') as api:
-            self.assertEqual(d.reconcile({'GITHUB_REPOSITORY': REPO, 'GITHUB_EVENT_NAME': 'pull_request_target'}, event),
-                             {'state': 'cleared', 'pull_request': 4})
-            api.assert_called_once_with(f'repos/{REPO}/issues/4/labels/{d.LABEL}', 'DELETE')
-            event['pull_request']['labels'] = [{'name': 'no-combine'}]
-            self.assertEqual(d.reconcile({'GITHUB_REPOSITORY': REPO, 'GITHUB_EVENT_NAME': 'pull_request_target'}, event),
-                             {'state': 'not_applicable'})
-            api.assert_called_once()
+    def test_every_subscription_only_changes_a_live_eligible_dependent(self):
+        spec = workflow('dependent-update')
+        self.assertEqual(set(spec.on), {'pull_request_target'})
+        job, = spec.jobs.values()
+        actions = spec.trigger('pull_request_target')['types']
+        self.assertEqual(set(actions), {'closed', 'synchronize'})
+        for action, label, merged, base, repo in product(actions, (d.LABEL, 'other'), (False, True),
+                                                         ('main', 'stack'), (REPO, 'fork/r')):
+            event = landed(merged=merged, labels=[{'name': label}])
+            event['action'] = action
+            pull = event['pull_request']
+            pull['base']['ref'] = base
+            pull['head']['repo']['full_name'] = repo
+            ctx = {'github': {'event_name': 'pull_request_target', 'repository': REPO, 'event': event}}
+            expected = (merged and base == 'main' and repo == REPO) if action == 'closed' else label == d.LABEL
+            self.assertEqual(truthy(evaluate(job.condition, ctx)), expected, event)
+
+        event = landed(labels=[{'name': d.LABEL}])
+        event['action'] = 'synchronize'
+        live = {**event['pull_request'], 'state': 'open'}
+        env = {'GITHUB_REPOSITORY': REPO, 'GITHUB_EVENT_NAME': 'pull_request_target'}
+        with patch.object(d, 'api', return_value=live) as api:
+            self.assertEqual(d.reconcile(env, event)['state'], 'cleared')
+            live['labels'] = []
+            self.assertEqual(d.reconcile(env, event)['state'], 'not_applicable')
+            live.update(labels=[{'name': d.LABEL}], head={'sha': 'e' * 40})
+            self.assertEqual(d.reconcile(env, event)['state'], 'not_applicable')
+            self.assertEqual([call.args for call in api.call_args_list if len(call.args) > 1],
+                             [(f'repos/{REPO}/issues/1/labels/{d.LABEL}', 'DELETE')])
 
     def test_runs_only_from_pull_request_events(self):
         environment = {'GITHUB_REPOSITORY': REPO, 'GITHUB_EVENT_NAME': 'pull_request_target'}
