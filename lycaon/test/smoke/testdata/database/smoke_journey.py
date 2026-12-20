@@ -178,6 +178,21 @@ class Script:
         return submission["message_id"]
 
 
+def register_sidecar(pid):
+    """Register a detached sidecar process group with databasejourney.Run.
+
+    The Go runner records the sidecar's kernel incarnation before acknowledging,
+    so outer SIGKILL cancellation cleans up the sidecar and its descendants
+    even when Python cannot run finally blocks.
+    """
+    reg_fd = os.environ.get("PW_JOURNEY_SIDECAR_FD")
+    ack_fd = os.environ.get("PW_JOURNEY_SIDECAR_ACK_FD")
+    if not reg_fd or not ack_fd:
+        return
+    os.write(int(reg_fd), f"{pid}\n".encode())
+    os.read(int(ack_fd), 1)
+
+
 @contextmanager
 def serve(root, executable, home, *, installed=False):
     home.mkdir(exist_ok=True)
@@ -200,6 +215,7 @@ def serve(root, executable, home, *, installed=False):
         proc = subprocess.Popen([str(executable), "serve", "--db", str(home / "store.db")],
                                 cwd=executable.parent if installed else home, env=env, stdout=log, stderr=log,
                                 start_new_session=True)
+        register_sidecar(proc.pid)
         client.process = proc
         try:
             while True:
