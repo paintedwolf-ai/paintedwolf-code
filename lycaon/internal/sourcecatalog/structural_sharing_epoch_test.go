@@ -330,4 +330,13 @@ func TestPeerHeadNotReusedBetweenCheckpointReplaceAndFingerprintPublish(t *testi
 	if rewritten {
 		t.Fatal("checkpointStructure rewrote an unchanged head B")
 	}
+	// A peer opened after head B is published must observe the new member
+	// rather than reusing stale head A.
+	third := Root{ID: "third-registration", Path: first.Path}
+	testutil.FailErr(t, "await third registration", c.Directories.AwaitNavigation(t.Context(), "C", third))
+	nav, err := c.Directories.OpenNavigation(t.Context(), "C", third)
+	testutil.FailErr(t, "open third navigation", err)
+	defer func() { _ = nav.Close() }()
+	_, err = nav.Entry(t.Context(), "src/updated.txt")
+	testutil.FailErr(t, "third registration sees src/updated.txt", err)
 }
