@@ -34,7 +34,9 @@ func TestHeaderPackageNeverCallsReadWithoutHeaderView(t *testing.T) {
 	defer cache.Close()
 	src := NewSourceWithBudget(cache, v, &countedParser{}, nil)
 	defer src.Close()
-	pkg, known, err := src.headerPackage(t.Context(), files[0])
+	f := files[0]
+	f.Lang = "java"
+	pkg, known, err := src.headerPackage(t.Context(), f)
 	if err != nil || known || pkg != "" {
 		t.Fatalf("without HeaderView: pkg=%q known=%v err=%v", pkg, known, err)
 	}
@@ -55,7 +57,9 @@ func TestHeaderPackageChargeFailureReturnsUnknown(t *testing.T) {
 	defer cache.Close()
 	src := NewSourceWithBudget(cache, hv, &countedParser{}, denyBudget{})
 	defer src.Close()
-	pkg, known, err := src.headerPackage(t.Context(), files[0])
+	f := files[0]
+	f.Lang = "java"
+	pkg, known, err := src.headerPackage(t.Context(), f)
 	if err != nil || known || pkg != "" {
 		t.Fatalf("with failed charge: pkg=%q known=%v err=%v", pkg, known, err)
 	}
@@ -75,7 +79,9 @@ func TestHeaderPackageCanceledContextPropagates(t *testing.T) {
 	defer src.Close()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, _, err = src.headerPackage(ctx, files[0])
+	f := files[0]
+	f.Lang = "java"
+	_, _, err = src.headerPackage(ctx, f)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled context: got %v, want context.Canceled", err)
 	}
