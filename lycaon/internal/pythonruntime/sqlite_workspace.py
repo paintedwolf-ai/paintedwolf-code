@@ -99,7 +99,9 @@ def _raise_host_error(result):
         exc = ProgrammingError(err)
         exc.host_code = err
         raise exc
-    raise _HostOperationalError(err)
+    exc = OperationalError(err)
+    exc.host_code = err
+    raise exc
 
 
 def _request(action, **fields):
