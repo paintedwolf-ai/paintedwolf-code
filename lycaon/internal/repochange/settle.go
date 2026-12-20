@@ -2,7 +2,6 @@ package repochange
 
 import (
 	"context"
-	"path/filepath"
 	"sync/atomic"
 	"time"
 )
@@ -41,8 +40,8 @@ func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, maxWait
 	if r == nil {
 		return SettleUnwatched
 	}
-	key, err := filepath.Abs(root)
-	if err != nil || key == "" {
+	key := rootKey(root)
+	if key == "" {
 		return SettleUnsettled
 	}
 	r.mu.Lock()

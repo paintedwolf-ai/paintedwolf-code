@@ -101,11 +101,11 @@ func TestDebouncerPreservesStructuredChangeKinds(t *testing.T) {
 	t.Cleanup(func() { ResetDebouncerForTest(context.Background()) })
 
 	dir := t.TempDir()
-	wantDir := canonicalDir(dir)
+	wantDir := rootKey(dir)
 	var mu sync.Mutex
 	var got Event
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
-		if ev.ProjectDir != wantDir {
+		if rootKey(ev.ProjectDir) != wantDir {
 			return
 		}
 		mu.Lock()

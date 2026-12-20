@@ -33,17 +33,14 @@ func normalizeDebouncedChanges(projectDir, key string, changes []WorktreeChange,
 	return normalized
 }
 
-func canonicalDir(root string) string {
-	if strings.TrimSpace(root) == "" {
+func rootKey(root string) string {
+	trimmed := strings.TrimSpace(root)
+	if trimmed == "" {
 		return ""
 	}
-	abs, err := filepath.Abs(root)
+	abs, err := filepath.Abs(trimmed)
 	if err != nil {
 		return ""
 	}
-	return filepath.Clean(abs)
-}
-
-func physicalDir(root string) string {
-	return fspath.CanonicalPath(canonicalDir(root))
+	return fspath.CanonicalPath(filepath.Clean(abs))
 }

@@ -22,8 +22,8 @@ func TestEditorOnlyRootsAreNeverWatched(t *testing.T) {
 		t.Fatalf("watchers = %d, want only the admitted root", len(reg.byDir))
 	}
 	for dir := range reg.byDir {
-		if dir != facts.Work {
-			t.Fatalf("watched %s, want %s", dir, facts.Work)
+		if dir != rootKey(facts.Work) {
+			t.Fatalf("watched %s, want %s", dir, rootKey(facts.Work))
 		}
 	}
 }

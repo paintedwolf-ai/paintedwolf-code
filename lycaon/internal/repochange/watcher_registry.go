@@ -122,7 +122,7 @@ func (r *watcherRegistry) NotifyCoverageResync(ctx context.Context, root string)
 
 // Coverage reports one root's watch registration state.
 func (r *watcherRegistry) Coverage(root string) WatchCoverage {
-	key := canonicalDir(root)
+	key := rootKey(root)
 	out := WatchCoverage{Root: key}
 	if r == nil || key == "" {
 		return out
@@ -145,17 +145,20 @@ func (r *watcherRegistry) DirWatched(root, dir string) bool {
 	if r == nil {
 		return false
 	}
-	key := canonicalDir(root)
+	key := rootKey(root)
 	if key == "" {
-		return false
-	}
-	target := watchTarget(key, dir)
-	if target == "" {
 		return false
 	}
 	r.mu.Lock()
 	w := r.byDir[key]
 	r.mu.Unlock()
+	if w == nil {
+		return false
+	}
+	target := watchTarget(w.root, dir)
+	if target == "" {
+		return false
+	}
 	return w.watchesDir(target)
 }
 
@@ -179,8 +182,12 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	if r == nil {
 		return
 	}
-	key, err := filepath.Abs(strings.TrimSpace(projectDir))
-	if err != nil || key == "" {
+	key := rootKey(projectDir)
+	if key == "" {
+		return
+	}
+	abs, err := filepath.Abs(strings.TrimSpace(projectDir))
+	if err != nil || abs == "" {
 		return
 	}
 	if info, err := os.Stat(key); err != nil || !info.IsDir() {
@@ -222,7 +229,7 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 			return
 		}
 	}
-	w, err := newWorktreeWatcher(key, r.maxDirs, r.budget)
+	w, err := newWorktreeWatcher(abs, r.maxDirs, r.budget)
 	if err != nil {
 		r.mu.Unlock()
 		if !errors.Is(err, descriptors.ErrCapacity) && !errors.Is(err, syscall.ENOSPC) {
@@ -249,7 +256,7 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	slog.InfoContext(ctx, "worktree watch bound",
 		"root", key, "recursive", coverage.Recursive, "complete", coverage.Complete)
 	// Reopening coverage must account for changes from the unwatched interval.
-	initial := w.debounce.NotifyWorktreeChanges(loopCtx, key, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
+	initial := w.debounce.NotifyWorktreeChanges(loopCtx, abs, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
 	w.mu.Lock()
 	w.opened = CurrentEpoch(key)
 	w.mu.Unlock()
@@ -273,8 +280,8 @@ func (r *watcherRegistry) SeedExisting(ctx context.Context, root string, directo
 	if r == nil {
 		return
 	}
-	key, err := filepath.Abs(strings.TrimSpace(root))
-	if err != nil || key == "" {
+	key := rootKey(root)
+	if key == "" {
 		return
 	}
 	r.mu.Lock()
@@ -290,26 +297,37 @@ func (r *watcherRegistry) seedWatcher(ctx context.Context, key string, w *worktr
 	policyUnwatched := 0
 	filtered := make([]WatchDirectory, 0, len(directories))
 	for _, directory := range directories {
-		rel, err := filepath.Rel(key, directory.Path)
-		if err == nil && w.scope.BoundaryPath(filepath.ToSlash(rel), true) != "" {
+		dirKey := rootKey(directory.Path)
+		if dirKey == "" {
+			continue
+		}
+		rel, err := filepath.Rel(key, dirKey)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+			continue
+		}
+		if w.scope.BoundaryPath(filepath.ToSlash(rel), true) != "" {
 			if w.scope.BoundaryDir(filepath.ToSlash(rel)) != "" {
 				policyUnwatched++
 			}
 			continue
 		}
-		filtered = append(filtered, directory)
+		targetPath := w.root
+		if rel != "." {
+			targetPath = filepath.Join(w.root, rel)
+		}
+		filtered = append(filtered, WatchDirectory{Path: targetPath, EntryCount: directory.EntryCount})
 	}
 	w.mu.Lock()
 	w.policyUnwatched = policyUnwatched
 	w.mu.Unlock()
-	eligible := watchOrder(key, filtered)
+	eligible := watchOrder(w.root, filtered)
 	// An empty catalog cannot resolve an existing coverage shortfall.
 	if len(eligible) == 0 {
 		return
 	}
 	missing := 0
 	// The root is excluded from eligible; retry it with its live descriptor cost.
-	if w.addMeasuredDir(key) != addRegistered {
+	if w.addMeasuredDir(w.root) != addRegistered {
 		missing++
 	}
 	// A recursive root stream already observes every catalog directory; the
@@ -403,7 +421,7 @@ func (r *watcherRegistry) CloseRoot(root string) {
 	if r == nil {
 		return
 	}
-	key := canonicalDir(root)
+	key := rootKey(root)
 	if key == "" {
 		return
 	}

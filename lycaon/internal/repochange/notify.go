@@ -4,6 +4,7 @@ package repochange
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/google/uuid"
@@ -74,7 +75,7 @@ func StructuralPaths(ev Event) StructuralPathSet {
 	if ev.OpenedEpoch != 0 {
 		through.Value = ev.OpenedEpoch
 	}
-	changes := normalizeWorktreeChanges(canonicalDir(ev.ProjectDir), ev.Paths, ev.Changes)
+	changes := normalizeWorktreeChanges(rootKey(ev.ProjectDir), ev.Paths, ev.Changes)
 	if len(changes) == 0 {
 		return StructuralPathSet{Full: true, Through: through}
 	}
@@ -137,13 +138,17 @@ func Notify(ctx context.Context, ev Event) {
 	if ev.ProjectDir == "" || ev.Kind == 0 {
 		return
 	}
-	dir := canonicalDir(ev.ProjectDir)
-	if dir == "" {
+	key := rootKey(ev.ProjectDir)
+	if key == "" {
 		return
+	}
+	dir := ev.ProjectDir
+	if abs, err := filepath.Abs(strings.TrimSpace(dir)); err == nil {
+		dir = filepath.Clean(abs)
 	}
 	ev.ProjectDir = dir
 	if ev.Kind == WorktreeChanged {
-		ev.Changes = normalizeWorktreeChanges(dir, ev.Paths, ev.Changes)
+		ev.Changes = normalizeWorktreeChanges(key, ev.Paths, ev.Changes)
 		ev.Paths = pathsFromChanges(ev.Changes)
 	}
 	if ev.Kind == WorktreeChanged && ev.Source == SourceWatcher && len(ev.Changes) > 0 {
@@ -160,10 +165,9 @@ func Notify(ctx context.Context, ev Event) {
 		ev.Paths = pathsFromChanges(changes)
 	}
 	if ev.WorktreeEpoch == 0 || ev.EpochBootID == "" {
-		root := physicalDir(dir)
 		done := make(chan struct{})
-		epoch := beginPublication(root, done)
-		defer finishPublication(root, epoch, done)
+		epoch := beginPublication(key, done)
+		defer finishPublication(key, epoch, done)
 		ev.FirstWorktreeEpoch = epoch.Value
 		ev.WorktreeEpoch = epoch.Value
 		ev.EpochBootID = epoch.BootID
@@ -220,7 +224,7 @@ func normalizePathForRoot(dir, path string) string {
 		if rel, ok := relWithinRoot(dir, filepath.Clean(path)); ok {
 			return rel
 		}
-		physDir, physPath := physicalDir(dir), physicalDir(path)
+		physDir, physPath := rootKey(dir), rootKey(path)
 		if physDir != "" && physPath != "" {
 			if rel, ok := relWithinRoot(physDir, physPath); ok {
 				return rel
@@ -267,7 +271,7 @@ func mergeWorktreeChangeKind(left, right WorktreeChangeKind) WorktreeChangeKind 
 
 // Advance marks root dirty immediately and returns its new generation.
 func Advance(root string) Epoch {
-	root = physicalDir(root)
+	root = rootKey(root)
 	epochMu.Lock()
 	defer epochMu.Unlock()
 	return advance(root)
@@ -281,7 +285,7 @@ func advance(root string) Epoch {
 
 // CurrentEpoch returns the current generation, initializing a clean root at one.
 func CurrentEpoch(root string) Epoch {
-	root = physicalDir(root)
+	root = rootKey(root)
 	epochMu.Lock()
 	defer epochMu.Unlock()
 	if epochByDir[root] == 0 {

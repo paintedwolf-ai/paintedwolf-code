@@ -2,6 +2,8 @@ package repochange
 
 import (
 	"context"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -70,7 +72,7 @@ func (d *debouncer) WaitQuiet(ctx context.Context, dir string, grace, maxWait ti
 	if maxWait <= 0 {
 		return false
 	}
-	key := physicalDir(dir)
+	key := rootKey(dir)
 	if key == "" {
 		return false
 	}
@@ -214,10 +216,13 @@ func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, chang
 		Notify(ctx, Event{ProjectDir: dir, Kind: WorktreeChanged, Changes: changes, Source: source})
 		return nil
 	}
-	projectDir := canonicalDir(dir)
-	key := physicalDir(dir)
-	if projectDir == "" || key == "" {
+	key := rootKey(dir)
+	if key == "" {
 		return nil
+	}
+	projectDir := dir
+	if abs, err := filepath.Abs(strings.TrimSpace(dir)); err == nil {
+		projectDir = filepath.Clean(abs)
 	}
 	if source == "" {
 		source = SourceMutation
@@ -349,7 +354,7 @@ func (d *debouncer) expedite(dir string) []<-chan struct{} {
 	if d == nil {
 		return nil
 	}
-	key := physicalDir(dir)
+	key := rootKey(dir)
 	if key == "" {
 		return nil
 	}
