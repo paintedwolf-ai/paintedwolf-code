@@ -2,10 +2,10 @@ package toolhost
 
 import (
 	"errors"
-	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // Database stop codes. A stop that leaves the saved state unverified
@@ -69,10 +69,10 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
 }
 
-// noteLimitedFiles adds the files a completed invocation left out at the
-// resource limit to its program's count when a path prefix narrows them.
-func noteLimitedFiles(limited *atomic.Int64, result shell.Result) {
-	if limited != nil && result.PrefixNarrows() {
-		limited.Add(result.LimitedFiles)
+// noteLimitedFiles records the files a completed invocation left out at the
+// resource limit and whether any omission came from an unscoped read.
+func noteLimitedFiles(limited *tools.DatabaseLimits, result shell.Result) {
+	if limited != nil && result.LimitedFiles > 0 {
+		limited.Add(result.LimitedFiles, result.LimitedUnscoped)
 	}
 }

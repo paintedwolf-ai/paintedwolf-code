@@ -573,15 +573,71 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 	}
 }
 
-// A program counts the files its completed invocations left out at the
-// resource limit only when a path prefix narrows every such read.
-func TestProgramCountsFilesOnlyWhereAPrefixNarrows(t *testing.T) {
-	var limited atomic.Int64
-	for _, result := range []shell.Result{{LimitedFiles: 3}, {LimitedFiles: 2, LimitedUnscoped: true}, {}, {LimitedFiles: 4}} {
-		noteLimitedFiles(&limited, result)
+// A program counts every file its completed invocations left out at the
+// resource limit and keeps narrowing conditional on every omission being
+// prefix-addressable. Later successes neither clear nor reassign either fact.
+func TestProgramDatabaseLimitsAttributeEveryOmission(t *testing.T) {
+	cases := []struct {
+		name       string
+		results    []shell.Result
+		wantFiles  int64
+		wantPrefix bool
+	}{
+		{
+			name:       "mixed scoped unscoped success scoped",
+			results:    []shell.Result{{LimitedFiles: 3}, {LimitedFiles: 2, LimitedUnscoped: true}, {}, {LimitedFiles: 4}},
+			wantFiles:  9,
+			wantPrefix: false,
+		},
+		{
+			name:       "scoped then unscoped then success",
+			results:    []shell.Result{{LimitedFiles: 3}, {LimitedFiles: 2, LimitedUnscoped: true}, {}},
+			wantFiles:  5,
+			wantPrefix: false,
+		},
+		{
+			name:       "unscoped then scoped then success",
+			results:    []shell.Result{{LimitedFiles: 2, LimitedUnscoped: true}, {LimitedFiles: 3}, {}},
+			wantFiles:  5,
+			wantPrefix: false,
+		},
+		{
+			name:       "scoped then success",
+			results:    []shell.Result{{LimitedFiles: 3}, {}},
+			wantFiles:  3,
+			wantPrefix: true,
+		},
+		{
+			name:       "unscoped then success",
+			results:    []shell.Result{{LimitedFiles: 2, LimitedUnscoped: true}, {}},
+			wantFiles:  2,
+			wantPrefix: false,
+		},
+		{
+			name:       "success only",
+			results:    []shell.Result{{}, {}},
+			wantFiles:  0,
+			wantPrefix: false,
+		},
 	}
 	noteLimitedFiles(nil, shell.Result{LimitedFiles: 1})
-	if got := limited.Load(); got != 7 {
-		t.Fatalf("program counted %d files, want 7", got)
+	if files, prefix := (*tools.DatabaseLimits)(nil).Summary(); files != 0 || prefix {
+		t.Fatalf("nil summary = (%d, %v), want (0, false)", files, prefix)
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var limited tools.DatabaseLimits
+			for _, result := range tc.results {
+				beforeFiles, beforePrefix := limited.Summary()
+				noteLimitedFiles(&limited, result)
+				afterFiles, afterPrefix := limited.Summary()
+				if result.LimitedFiles == 0 && (afterFiles != beforeFiles || afterPrefix != beforePrefix) {
+					t.Fatalf("success changed summary from (%d, %v) to (%d, %v)", beforeFiles, beforePrefix, afterFiles, afterPrefix)
+				}
+			}
+			if files, prefix := limited.Summary(); files != tc.wantFiles || prefix != tc.wantPrefix {
+				t.Fatalf("summary = (%d, %v), want (%d, %v)", files, prefix, tc.wantFiles, tc.wantPrefix)
+			}
+		})
 	}
 }

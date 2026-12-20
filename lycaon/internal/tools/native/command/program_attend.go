@@ -199,15 +199,17 @@ func stateGitNoRepository(e *programEvaluation) {
 }
 
 // stateDatabaseLimits puts the files the program's database statements left
-// out at the resource limit on the call's result.
+// out at the resource limit on the call's result, keeping narrowing guidance
+// conditional on every omission being prefix-addressable.
 func stateDatabaseLimits(e *programEvaluation) {
-	out, limited := e.callTC.Effects.Out, e.run.tc.Effects.DatabaseLimitedFiles
-	if out == nil || limited == nil || limited.Load() == 0 {
+	out, limited := e.callTC.Effects.Out, e.run.tc.Effects.DatabaseLimits
+	files, prefix := limited.Summary()
+	if out == nil || files == 0 {
 		return
 	}
 	out.Facts = out.Facts.WithFeedback(toolrejection.DatabaseLimitedFilesCode, map[string]any{
-		"database_limited_files":  limited.Load(),
-		"database_limited_prefix": true,
+		"database_limited_files":  files,
+		"database_limited_prefix": prefix,
 	}, nil)
 }
 

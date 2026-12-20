@@ -84,14 +84,17 @@ func openSession(t *testing.T, w workspace) *session {
 
 // statement is the answer to the last statement of one invocation.
 type statement struct {
-	status     int
-	incomplete bool
-	kind       shell.ErrorKind
-	rows       []string
-	peak       int64
-	analysis   map[int64]int
-	stderr     string
-	narrows    bool
+	status          int
+	incomplete      bool
+	kind            shell.ErrorKind
+	rows            []string
+	perStatement    [][]string
+	peak            int64
+	analysis        map[int64]int
+	stderr          string
+	limitedFiles    int64
+	limitedUnscoped bool
+	narrows         bool
 }
 
 const mark = "SELECT 'statement';"
@@ -111,13 +114,26 @@ func (s *session) run(limit int64, statements ...string) statement {
 	if s.budget.held != 0 {
 		s.t.Fatalf("invocation left %d bytes charged", s.budget.held)
 	}
-	answer := statement{status: res.Status, incomplete: res.IncompleteEvidence, kind: shell.Kind(err), peak: s.budget.peak, analysis: s.sizes.seen, stderr: diagnostics.String(), narrows: res.PrefixNarrows()}
-	text := out.String()
-	if i := strings.LastIndex(text, "statement\n"); i >= 0 {
-		text = text[i+len("statement\n"):]
+	answer := statement{
+		status:          res.Status,
+		incomplete:      res.IncompleteEvidence,
+		kind:            shell.Kind(err),
+		peak:            s.budget.peak,
+		analysis:        s.sizes.seen,
+		stderr:          diagnostics.String(),
+		limitedFiles:    res.LimitedFiles,
+		limitedUnscoped: res.LimitedUnscoped,
+		narrows:         res.PrefixNarrows(),
 	}
-	for line := range strings.Lines(text) {
-		answer.rows = append(answer.rows, strings.TrimSpace(line))
+	parts := strings.Split(out.String(), "statement\n")
+	answer.perStatement = make([][]string, len(parts))
+	for i, part := range parts {
+		for line := range strings.Lines(part) {
+			answer.perStatement[i] = append(answer.perStatement[i], strings.TrimSpace(line))
+		}
+	}
+	if len(answer.perStatement) > 0 {
+		answer.rows = answer.perStatement[len(answer.perStatement)-1]
 	}
 	return answer
 }
@@ -383,5 +399,118 @@ func TestPythonSummariesAnswerAtTheirMeasuredNeed(t *testing.T) {
 		case got.kind != "" || got.status != 3 || !got.incomplete || !strings.Contains(got.stderr, " resource_limit_files="):
 			t.Fatalf("limit %d below the measured need %d: %+v", limit, need.peak, got)
 		}
+	}
+}
+
+// Mixed sequences combining prefix-local and unscoped limited reads followed by
+// a successful read preserve every statement's rows, status, and coverage
+// against standalone runs, and attribute resource-limit counts and prefix
+// narrowing across the whole sequence without letting the later success clear
+// or reassign them.
+func TestMixedLimitedSequencePreservesPerStatementEffectsAndAttribution(t *testing.T) {
+	const files, inside = 24, 12
+	w := workspace{}
+	for i := range files {
+		dir := "out"
+		if i < inside {
+			dir = "in"
+		}
+		w[fmt.Sprintf("%s/m%02d/pkg.go", dir, i)] = "package m\nfunc helper(x int) int { return x }\nfunc caller(y int) int { return helper(y) }\n"
+	}
+	const (
+		scopedSQL   = "SELECT caller_id,callee_id,path,line,col FROM calls ORDER BY 1,2,3,4,5;"
+		unscopedSQL = "SELECT id,function_id,position,name FROM parameters ORDER BY 1,2,3,4;"
+		successSQL  = "SELECT id,name,path FROM definitions WHERE path LIKE 'in/m00/%' ORDER BY 1,2,3;"
+		coverageSQL = "SELECT path,relation,complete,examined,omitted FROM coverage WHERE path LIKE 'in/m00/%' ORDER BY 1,2;"
+	)
+	probe := openSession(t, w)
+	fullScoped := probe.run(1<<40, scopedSQL)
+	probe.close()
+	cost := fileCost(t, fullScoped.analysis, files)
+	limit := fullScoped.peak - int64(files/2)*cost
+
+	standalone := map[string]statement{}
+	for _, sql := range []string{scopedSQL, unscopedSQL, successSQL, coverageSQL} {
+		s := openSession(t, w)
+		standalone[sql] = s.run(limit, sql)
+		s.close()
+	}
+	if standalone[scopedSQL].status != 3 || standalone[scopedSQL].limitedFiles == 0 || standalone[scopedSQL].limitedUnscoped || !standalone[scopedSQL].narrows || len(standalone[scopedSQL].rows) == 0 {
+		t.Fatalf("standalone scoped = %+v", standalone[scopedSQL])
+	}
+	if standalone[unscopedSQL].status != 3 || standalone[unscopedSQL].limitedFiles == 0 || !standalone[unscopedSQL].limitedUnscoped || standalone[unscopedSQL].narrows || len(standalone[unscopedSQL].rows) == 0 {
+		t.Fatalf("standalone unscoped = %+v", standalone[unscopedSQL])
+	}
+	for _, okSQL := range []string{successSQL, coverageSQL} {
+		if standalone[okSQL].status != 0 || standalone[okSQL].incomplete || standalone[okSQL].limitedFiles != 0 || len(standalone[okSQL].rows) == 0 {
+			t.Fatalf("standalone %s = %+v", okSQL, standalone[okSQL])
+		}
+	}
+
+	sequences := []struct {
+		name       string
+		stmts      []string
+		wantPrefix bool
+	}{
+		{name: "scoped-unscoped-success", stmts: []string{scopedSQL, unscopedSQL, successSQL, coverageSQL}, wantPrefix: false},
+		{name: "unscoped-scoped-success", stmts: []string{unscopedSQL, scopedSQL, successSQL, coverageSQL}, wantPrefix: false},
+		{name: "scoped-success", stmts: []string{scopedSQL, successSQL, coverageSQL}, wantPrefix: true},
+		{name: "unscoped-success", stmts: []string{unscopedSQL, successSQL, coverageSQL}, wantPrefix: false},
+	}
+	for _, seq := range sequences {
+		t.Run(seq.name, func(t *testing.T) {
+			var wantLimited int64
+			wantUnscoped := false
+			for _, sql := range seq.stmts {
+				wantLimited += standalone[sql].limitedFiles
+				wantUnscoped = wantUnscoped || standalone[sql].limitedUnscoped
+			}
+
+			// Single invocation: check every statement's rows, per-statement
+			// stderr diagnostics, and whole-invocation attribution.
+			one := openSession(t, w)
+			got := one.run(limit, seq.stmts...)
+			one.close()
+			if len(got.perStatement) != len(seq.stmts) {
+				t.Fatalf("got %d statement outputs, want %d", len(got.perStatement), len(seq.stmts))
+			}
+			for i, sql := range seq.stmts {
+				want := standalone[sql]
+				if !slices.Equal(got.perStatement[i], want.rows) {
+					t.Fatalf("statement %d (%s) rows = %d, standalone %d", i+1, sql, len(got.perStatement[i]), len(want.rows))
+				}
+				stmtNum := 2*i + 1 // mark sits between statements
+				prefix := fmt.Sprintf("sqlite3: statement %d: incomplete evidence:", stmtNum)
+				hasDiag := strings.Contains(got.stderr, prefix)
+				if hasDiag != (want.status == 3) {
+					t.Fatalf("statement %d (%s) diagnostic=%v, want %v; stderr=%q", stmtNum, sql, hasDiag, want.status == 3, got.stderr)
+				}
+				if want.limitedFiles > 0 {
+					wantNote := fmt.Sprintf("resource_limit_files=%d", want.limitedFiles)
+					if !strings.Contains(got.stderr, wantNote) {
+						t.Fatalf("statement %d missing %q in stderr=%q", stmtNum, wantNote, got.stderr)
+					}
+				}
+			}
+			if got.status != 3 || !got.incomplete || got.limitedFiles != wantLimited || got.limitedUnscoped != wantUnscoped || got.narrows != seq.wantPrefix {
+				t.Fatalf("single invocation = (status=%d incomplete=%v limited=%d unscoped=%v narrows=%v), want (3, true, %d, %v, %v)",
+					got.status, got.incomplete, got.limitedFiles, got.limitedUnscoped, got.narrows, wantLimited, wantUnscoped, seq.wantPrefix)
+			}
+
+			// Separate invocations on a warm cache: every statement's rows,
+			// status, coverage, and attribution match standalone runs.
+			warm := openSession(t, w)
+			defer warm.close()
+			for i, sql := range seq.stmts {
+				step := warm.run(limit, sql)
+				want := standalone[sql]
+				if !slices.Equal(step.rows, want.rows) || step.status != want.status || step.incomplete != want.incomplete ||
+					step.limitedFiles != want.limitedFiles || step.limitedUnscoped != want.limitedUnscoped || step.narrows != want.narrows {
+					t.Fatalf("warm step %d (%s) = (rows=%d status=%d incomplete=%v limited=%d unscoped=%v narrows=%v), standalone = (rows=%d status=%d incomplete=%v limited=%d unscoped=%v narrows=%v)",
+						i+1, sql, len(step.rows), step.status, step.incomplete, step.limitedFiles, step.limitedUnscoped, step.narrows,
+						len(want.rows), want.status, want.incomplete, want.limitedFiles, want.limitedUnscoped, want.narrows)
+				}
+			}
+		})
 	}
 }

@@ -333,7 +333,7 @@ func (r *programRun) isolateEvaluationEffects() {
 	r.tc.Effects.Out = &tools.ToolInvocationOut{}
 	r.tc.Effects.GitNoRepository = &atomic.Bool{}
 	r.tc.Effects.GrepStops = &tools.GrepStops{}
-	r.tc.Effects.DatabaseLimitedFiles = &atomic.Int64{}
+	r.tc.Effects.DatabaseLimits = &tools.DatabaseLimits{}
 }
 
 func buildProgramEvaluationPorts(
