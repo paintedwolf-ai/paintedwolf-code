@@ -384,6 +384,16 @@ class TestCF07G01Controls(unittest.TestCase):
         )
         self.assertEqual(ev_ok["verdict"], "PASS_DECLARED_GAP")
 
+        # Completed path output with no reference window cannot be judged -> DEFECT
+        for route in ("find", "rg_files"):
+            unjudged = evaluate_g01_observation(
+                route,
+                _make_call(outcome="completed", stdout="a.txt\n"),
+                cold_no_complete_gen=False,
+                tree_mutated_during_call=False,
+            )
+            self.assertEqual(unjudged["verdict"], "DEFECT", route)
+
         # Wrong wc line count -> DEFECT
         bad_wc = _make_call(outcome="completed", stdout="99 a.txt\n")
         ev_wc = evaluate_g01_observation(
