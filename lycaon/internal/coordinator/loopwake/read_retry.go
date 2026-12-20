@@ -202,11 +202,11 @@ func (l *Nudges) deliverReadRetries(retryCtx context.Context, sessionID string, 
 		}
 		l.deliverNudge(retryCtx, sessionID, item)
 	}
-	l.schedulePendingDrain(retryCtx, sessionID, false)
 	st.mu.Lock()
 	st.inFlight--
 	quiesceCheck := !st.stopped && st.inFlight == 0 && !st.armed && len(st.pending) == 0
 	st.mu.Unlock()
+	l.schedulePendingDrain(retryCtx, sessionID, false)
 	if quiesceCheck {
 		l.notifyLoopQuiescent(retryCtx, sessionID)
 	}
