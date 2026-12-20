@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -195,10 +196,15 @@ func TestSymbolFederationCleanupRespectsLegBudgetWhenGateClaimed(t *testing.T) {
 	testutil.FailErr(t, "acquire second progress", err)
 	secondInDiscovery := make(chan struct{})
 	releaseSecond := make(chan struct{})
+	unblockSecond := sync.OnceFunc(func() { close(releaseSecond) })
 	realSecond := secondEntry.discovery
 	secondEntry.discovery = func(ctx context.Context, query projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
 		close(secondInDiscovery)
-		<-releaseSecond
+		select {
+		case <-releaseSecond:
+		case <-ctx.Done():
+			return nil, projectsource.DeclarationCoverage{}, ctx.Err()
+		}
 		return realSecond(ctx, query)
 	}
 	releaseSecondEntry()
@@ -223,22 +229,37 @@ func TestSymbolFederationCleanupRespectsLegBudgetWhenGateClaimed(t *testing.T) {
 		err    error
 	}
 	done := make(chan runOutcome, 1)
+	joined := make(chan struct{})
 	go func() {
+		defer close(joined)
 		report, runErr := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
 		done <- runOutcome{report: report, err: runErr}
 	}()
 
-	<-firstDiscovered
-	<-secondInDiscovery
+	var gateHeld atomic.Bool
+	releaseGate := func() {
+		if gateHeld.CompareAndSwap(true, false) {
+			firstEntry.gate <- struct{}{}
+		}
+	}
+	defer func() {
+		releaseGate()
+		unblockSecond()
+		<-joined
+	}()
+
+	testutil.AwaitClosed(t, "first project enters discovery", firstDiscovered)
+	testutil.AwaitClosed(t, "second project enters discovery", secondInDiscovery)
 	// Claim firstEntry's gate after first finishes and hold it across leg
 	// settlement. If settleFederatedProgress waited on parent ctx instead of
-	// legCtx, e.Run would block indefinitely on this held gate.
-	<-firstEntry.gate
-	close(releaseSecond)
+	// legCtx, e.Run would block past leg expiration instead of returning.
+	testutil.Receive(t, "claim first progress gate", firstEntry.gate)
+	gateHeld.Store(true)
+	unblockSecond()
 
-	outcome := <-done
+	outcome := testutil.Receive(t, "bounded settlement run completes", done)
 	stillComplete := firstEntry.state.Complete()
-	firstEntry.gate <- struct{}{}
+	releaseGate()
 
 	testutil.FailErr(t, "bounded settlement run", outcome.err)
 	if len(outcome.report.Hits) != 2 || len(outcome.report.Issues) != 0 {
@@ -287,10 +308,15 @@ func TestSymbolFederationStaleSettlementPreservesCompetingSameStampProgress(t *t
 			testutil.FailErr(t, "acquire second progress", err)
 			secondInDiscovery := make(chan struct{})
 			releaseSecond := make(chan struct{})
+			unblockSecond := sync.OnceFunc(func() { close(releaseSecond) })
 			realSecond := secondEntry.discovery
 			secondEntry.discovery = func(ctx context.Context, query projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
 				close(secondInDiscovery)
-				<-releaseSecond
+				select {
+				case <-releaseSecond:
+				case <-ctx.Done():
+					return nil, projectsource.DeclarationCoverage{}, ctx.Err()
+				}
 				return realSecond(ctx, query)
 			}
 			releaseSecondEntry()
@@ -300,20 +326,33 @@ func TestSymbolFederationStaleSettlementPreservesCompetingSameStampProgress(t *t
 				err    error
 			}
 			leg1Done := make(chan runOutcome, 1)
+			leg1Joined := make(chan struct{})
 			go func() {
+				defer close(leg1Joined)
 				report, runErr := e.Run(t.Context(), search.PlanLeg{Symbol: leg1})
 				leg1Done <- runOutcome{report: report, err: runErr}
 			}()
+			defer func() {
+				unblockSecond()
+				<-leg1Joined
+			}()
 
-			<-firstDiscovered
-			<-secondInDiscovery
+			withFirstGate := func(step string, fn func()) {
+				t.Helper()
+				testutil.Receive(t, step, firstEntry.gate)
+				defer func() { firstEntry.gate <- struct{}{} }()
+				fn()
+			}
+
+			testutil.AwaitClosed(t, "leg1 first project enters discovery", firstDiscovered)
+			testutil.AwaitClosed(t, "leg1 second project enters discovery", secondInDiscovery)
 
 			if tc.resetBeforeCompete {
 				// Simulate a competing request resetting firstEntry before starting
 				// a fresh cycle at the exact same source stamp.
-				<-firstEntry.gate
-				firstEntry.reset("", nil)
-				firstEntry.gate <- struct{}{}
+				withFirstGate("reset first progress before competing leg", func() {
+					firstEntry.reset("", nil)
+				})
 			}
 
 			// Competing leg2 runs while leg1 is paused in second: first completes
@@ -326,17 +365,18 @@ func TestSymbolFederationStaleSettlementPreservesCompetingSameStampProgress(t *t
 			}
 
 			// Let leg1 finish second and run its stale settleFederatedProgress.
-			close(releaseSecond)
-			leg1Res := <-leg1Done
+			unblockSecond()
+			leg1Res := testutil.Receive(t, "leg1 finishes after release", leg1Done)
 			testutil.FailErr(t, "leg1 finish", leg1Res.err)
 			if len(leg1Res.report.Hits) != 2 || len(leg1Res.report.Issues) != 0 {
 				t.Fatalf("leg1 unexpected result: hits=%d issues=%+v", len(leg1Res.report.Hits), leg1Res.report.Issues)
 			}
 
 			// Stale leg1 settlement must not have cleared leg2's completed firstEntry.
-			<-firstEntry.gate
-			preserved := firstEntry.state.Complete()
-			firstEntry.gate <- struct{}{}
+			var preserved bool
+			withFirstGate("check first progress preserved after stale leg1 settlement", func() {
+				preserved = firstEntry.state.Complete()
+			})
 			if !preserved {
 				t.Fatal("stale leg1 settlement erased competing leg2 progress at same stamp")
 			}
@@ -351,9 +391,10 @@ func TestSymbolFederationStaleSettlementPreservesCompetingSameStampProgress(t *t
 					len(comp2.Hits), comp2.Symbol.FilesOutlined, comp2.Issues)
 			}
 
-			<-firstEntry.gate
-			clearedAfterLeg2 := !firstEntry.state.Complete()
-			firstEntry.gate <- struct{}{}
+			var clearedAfterLeg2 bool
+			withFirstGate("check first progress cleared after leg2 settlement", func() {
+				clearedAfterLeg2 = !firstEntry.state.Complete()
+			})
 			if !clearedAfterLeg2 {
 				t.Fatal("leg2 did not clear completed firstEntry after settling")
 			}
