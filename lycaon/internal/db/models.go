@@ -1281,11 +1281,11 @@ type ProjectPromotions struct {
 	Phase           string `json:"phase"`
 	SourceSha256    string `json:"source_sha256"`
 	ManifestSha256  string `json:"manifest_sha256"`
-	DraftMoved      int64  `json:"draft_moved"`
-	RecoveryCode    string `json:"recovery_code"`
 	LastError       string `json:"last_error"`
 	CreatedAt       string `json:"created_at"`
 	UpdatedAt       string `json:"updated_at"`
+	DraftMoved      int64  `json:"draft_moved"`
+	RecoveryCode    string `json:"recovery_code"`
 }
 
 type ProjectRemovals struct {

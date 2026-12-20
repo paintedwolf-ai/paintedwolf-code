@@ -342,9 +342,27 @@ FROM project_promotions
 WHERE project_id = ?
 `
 
-func (q *Queries) GetProjectPromotion(ctx context.Context, projectID string) (ProjectPromotions, error) {
+type GetProjectPromotionRow struct {
+	ProjectID       string `json:"project_id"`
+	RootID          string `json:"root_id"`
+	SourcePath      string `json:"source_path"`
+	DestinationPath string `json:"destination_path"`
+	StagePath       string `json:"stage_path"`
+	ReservationPath string `json:"reservation_path"`
+	InitGit         int64  `json:"init_git"`
+	Phase           string `json:"phase"`
+	SourceSha256    string `json:"source_sha256"`
+	ManifestSha256  string `json:"manifest_sha256"`
+	DraftMoved      int64  `json:"draft_moved"`
+	RecoveryCode    string `json:"recovery_code"`
+	LastError       string `json:"last_error"`
+	CreatedAt       string `json:"created_at"`
+	UpdatedAt       string `json:"updated_at"`
+}
+
+func (q *Queries) GetProjectPromotion(ctx context.Context, projectID string) (GetProjectPromotionRow, error) {
 	row := q.db.QueryRowContext(ctx, getProjectPromotion, projectID)
-	var i ProjectPromotions
+	var i GetProjectPromotionRow
 	err := row.Scan(
 		&i.ProjectID,
 		&i.RootID,
@@ -618,15 +636,33 @@ FROM project_promotions
 ORDER BY created_at
 `
 
-func (q *Queries) ListProjectPromotions(ctx context.Context) ([]ProjectPromotions, error) {
+type ListProjectPromotionsRow struct {
+	ProjectID       string `json:"project_id"`
+	RootID          string `json:"root_id"`
+	SourcePath      string `json:"source_path"`
+	DestinationPath string `json:"destination_path"`
+	StagePath       string `json:"stage_path"`
+	ReservationPath string `json:"reservation_path"`
+	InitGit         int64  `json:"init_git"`
+	Phase           string `json:"phase"`
+	SourceSha256    string `json:"source_sha256"`
+	ManifestSha256  string `json:"manifest_sha256"`
+	DraftMoved      int64  `json:"draft_moved"`
+	RecoveryCode    string `json:"recovery_code"`
+	LastError       string `json:"last_error"`
+	CreatedAt       string `json:"created_at"`
+	UpdatedAt       string `json:"updated_at"`
+}
+
+func (q *Queries) ListProjectPromotions(ctx context.Context) ([]ListProjectPromotionsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listProjectPromotions)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ProjectPromotions
+	var items []ListProjectPromotionsRow
 	for rows.Next() {
-		var i ProjectPromotions
+		var i ListProjectPromotionsRow
 		if err := rows.Scan(
 			&i.ProjectID,
 			&i.RootID,

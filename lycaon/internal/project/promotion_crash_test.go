@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -272,6 +273,7 @@ func pathWithinRoot(root, target string) bool {
 }
 
 func TestPromotionRemovalPathOutsideAgentConfinement(t *testing.T) {
+	admissiontest.Enable(t)
 	f, _ := newPromotionCrashFixture(t, nil)
 	dataDir := filepath.Dir(filepath.Dir(f.source))
 	removal := promotedDraftRemovalPath(f.source)
