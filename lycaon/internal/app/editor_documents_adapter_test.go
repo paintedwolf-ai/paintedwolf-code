@@ -32,6 +32,7 @@ func newAdapterFixture(t *testing.T) (editorDocumentsAdapter, *editordoc.Service
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	sourceHistory12 := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
 	service := editordoc.New(editordoctest.NewStore(sqlDB), sourceHistory12, sourceHistory12.History, adapterRoots{p: p})
+	t.Cleanup(func() { _ = service.Close(context.Background()) })
 	return editorDocumentsAdapter{service: service}, service, p, rootID
 }
 
