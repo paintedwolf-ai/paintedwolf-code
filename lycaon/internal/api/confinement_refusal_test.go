@@ -132,11 +132,49 @@ func (s failingReceiptStore) Save(context.Context, commandinvoke.Receipt) error 
 
 func (s failingReceiptStore) DeleteExpired(context.Context) error { return nil }
 
+type confinementOperationCase struct {
+	srv   *hostapi.Server
+	hits  *atomic.Int32
+	build func(t *testing.T, op specConfinementOperation) *http.Request
+}
+
 func TestConfinementDeclaredOperationsRouteRefusalsToTyped503(t *testing.T) {
 	declared := loadConfinementDeclaredOperations(t)
-	notices := loadPlatformNotices(t)
-
 	rawSentinel := "raw-kernel-errno-must-not-appear-on-wire"
+	cases := setupConfinementRefusalCases(t, loadPlatformNotices(t), rawSentinel)
+
+	opIDs := make([]string, 0, len(declared))
+	for id := range declared {
+		opIDs = append(opIDs, id)
+	}
+	sort.Strings(opIDs)
+
+	for _, id := range opIDs {
+		tc, ok := cases[id]
+		if !ok {
+			t.Errorf("OpenAPI operation %q declares confinement_unavailable but has no routed behavioral case", id)
+			continue
+		}
+		op := declared[id]
+		t.Run(id, func(t *testing.T) {
+			before := tc.hits.Load()
+			rec := httptest.NewRecorder()
+			tc.srv.ServeHTTP(rec, tc.build(t, op))
+			if tc.hits.Load() <= before {
+				t.Fatalf("%s %s did not reach the injected confinement refusal boundary (status=%d body=%s)", op.Method, op.Path, rec.Code, rec.Body.String())
+			}
+			assertTypedConfinement503(t, rec, rawSentinel)
+		})
+	}
+	for id := range cases {
+		if _, ok := declared[id]; !ok {
+			t.Errorf("test case %q no longer declares confinement_unavailable in OpenAPI", id)
+		}
+	}
+}
+
+func setupConfinementRefusalCases(t *testing.T, notices *usernotice.Catalog, rawSentinel string) map[string]confinementOperationCase {
+	t.Helper()
 	baseCause := fmt.Errorf("confined subprocess launch: %w: %w", confine.ErrNotConfined, &linuxsandbox.Unavailability{
 		Code:    linuxsandbox.UnavailableUserNamespacesAppArmor,
 		Detail:  rawSentinel,
@@ -144,8 +182,6 @@ func TestConfinementDeclaredOperationsRouteRefusalsToTyped503(t *testing.T) {
 		Profile: linuxsandbox.AppArmorProfile,
 	})
 
-	// Browser boundary wraps ErrNotConfined in RejectError(BROWSER_UNAVAILABLE) so
-	// agent tools keep BROWSER_UNAVAILABLE while HTTP callers still unwrap ErrNotConfined.
 	browserCause := browserengine.RejectCause("BROWSER_UNAVAILABLE", map[string]any{
 		"reason": "confinement_unavailable",
 		"detail": rawSentinel,
@@ -158,28 +194,27 @@ func TestConfinementDeclaredOperationsRouteRefusalsToTyped503(t *testing.T) {
 		t.Fatalf("browser boundary did not unwrap ErrNotConfined: %v", browserCause)
 	}
 
-	// Shared behavioral fixture 1: document-core backed operations (17 ops:
-	// 11 editor-documents, 2 editor-secrets, 2 file-briefings, 2 session rewind).
 	docFixture := newDocumentCoreRefusalFixture(t, notices, baseCause)
-
-	// Shared behavioral fixture 2: browser video decoder / prompt attachment operations (2 ops).
 	attachFixture := newAttachmentRefusalFixture(t, notices, browserCause)
-
-	// Shared behavioral fixture 3: MCP & extension contribution operations (5 ops).
 	mcpFixture := newMCPContributionRefusalFixture(t, notices, baseCause)
 
-	type operationCase struct {
-		srv   *hostapi.Server
-		hits  *atomic.Int32
-		build func(t *testing.T, op specConfinementOperation) *http.Request
+	cases := editorDocumentRefusalCases(docFixture)
+	for id, tc := range editorDependentRefusalCases(docFixture) {
+		cases[id] = tc
 	}
+	for id, tc := range attachmentAndMCPRefusalCases(attachFixture, mcpFixture) {
+		cases[id] = tc
+	}
+	return cases
+}
 
+func editorDocumentRefusalCases(docFixture *docCoreFixture) map[string]confinementOperationCase {
 	docParams := map[string]string{
 		"id":          docFixture.projectID,
 		"document_id": docFixture.doc.ID,
 		"change_id":   docFixture.changeOpID,
 	}
-	cases := map[string]operationCase{
+	return map[string]confinementOperationCase{
 		"openEditorDocument": {
 			srv: docFixture.srv, hits: &docFixture.hits,
 			build: func(t *testing.T, op specConfinementOperation) *http.Request {
@@ -269,6 +304,15 @@ func TestConfinementDeclaredOperationsRouteRefusalsToTyped503(t *testing.T) {
 				})
 			},
 		},
+	}
+}
+
+func editorDependentRefusalCases(docFixture *docCoreFixture) map[string]confinementOperationCase {
+	docParams := map[string]string{
+		"id":          docFixture.projectID,
+		"document_id": docFixture.doc.ID,
+	}
+	return map[string]confinementOperationCase{
 		"previewEditorSecretMark": {
 			srv: docFixture.srv, hits: &docFixture.hits,
 			build: func(t *testing.T, op specConfinementOperation) *http.Request {
@@ -324,6 +368,11 @@ func TestConfinementDeclaredOperationsRouteRefusalsToTyped503(t *testing.T) {
 				})
 			},
 		},
+	}
+}
+
+func attachmentAndMCPRefusalCases(attachFixture *attachRefusalFixture, mcpFixture *mcpContribFixture) map[string]confinementOperationCase {
+	return map[string]confinementOperationCase{
 		"uploadAttachment": {
 			srv: attachFixture.srv, hits: &attachFixture.hits,
 			build: func(t *testing.T, op specConfinementOperation) *http.Request {
@@ -385,35 +434,6 @@ func TestConfinementDeclaredOperationsRouteRefusalsToTyped503(t *testing.T) {
 				})
 			},
 		},
-	}
-
-	opIDs := make([]string, 0, len(declared))
-	for id := range declared {
-		opIDs = append(opIDs, id)
-	}
-	sort.Strings(opIDs)
-
-	for _, id := range opIDs {
-		tc, ok := cases[id]
-		if !ok {
-			t.Errorf("OpenAPI operation %q declares confinement_unavailable but has no routed behavioral case", id)
-			continue
-		}
-		op := declared[id]
-		t.Run(id, func(t *testing.T) {
-			before := tc.hits.Load()
-			rec := httptest.NewRecorder()
-			tc.srv.ServeHTTP(rec, tc.build(t, op))
-			if tc.hits.Load() <= before {
-				t.Fatalf("%s %s did not reach the injected confinement refusal boundary (status=%d body=%s)", op.Method, op.Path, rec.Code, rec.Body.String())
-			}
-			assertTypedConfinement503(t, rec, rawSentinel)
-		})
-	}
-	for id := range cases {
-		if _, ok := declared[id]; !ok {
-			t.Errorf("test case %q no longer declares confinement_unavailable in OpenAPI", id)
-		}
 	}
 }
 
