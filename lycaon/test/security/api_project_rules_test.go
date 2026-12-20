@@ -183,10 +183,28 @@ rules:
 	})
 	testutil.FailErr(t, "spawn implementer", err)
 	testutil.FailErr(t, "link child", h.Workers.Queue.SetChildSessionID(ctx, jobID, child.ID))
+	// Effective worker root: ApplyEnqueueDefaults binds WorkspacePath to projectDir;
+	// if a branch worktree is allocated, WorkspaceRoot overrides it. Require the
+	// queued worker job and its workspace binding explicitly so a missing job can
+	// never silently fall back to checking the parent directory.
+	stored, ok := h.Workers.Queue.Get(jobID)
+	if !ok {
+		t.Fatalf("worker job %q missing from queue", jobID)
+	}
+	if stored.ChildSessionID != child.ID {
+		t.Fatalf("worker job %q child_session_id = %q, want %q", jobID, stored.ChildSessionID, child.ID)
+	}
+	workerRoot := stored.WorkspaceRoot
+	if workerRoot == "" {
+		workerRoot = stored.WorkspacePath
+	}
+	if workerRoot == "" {
+		t.Fatalf("worker job %q has neither WorkspaceRoot nor WorkspacePath", jobID)
+	}
 	workerCtx := workercontext.WithJob(ctx, jobID)
 
 	// 1. Under when: tool_is_write, native write via command is rejected with exact code PROJECT_DENY_WRITE
-	// and writes neither the parent project directory nor the worker's actual workspace.
+	// and writes neither the parent project directory nor the worker's effective root.
 	_, err = h.Sessions.Manager.Submissions.Prompt(workerCtx, child.ID, "[[scn:project_rule_native_write]] attempt project write")
 	testutil.FailErr(t, "prompt denied native write", err)
 	messages, err := h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), child.ID)
@@ -196,9 +214,7 @@ rules:
 		t.Fatalf("project-denied native write result = %+v, want exact code [PROJECT_DENY_WRITE]", r)
 	}
 	assertPathAbsent(t, "denied native write in project dir", filepath.Join(projectDir, "out.txt"))
-	if stored, ok := h.Workers.Queue.Get(jobID); ok && stored.WorkspaceRoot != "" {
-		assertPathAbsent(t, "denied native write in worker scope", filepath.Join(stored.WorkspaceRoot, "out.txt"))
-	}
+	assertPathAbsent(t, "denied native write in worker scope", filepath.Join(workerRoot, "out.txt"))
 
 	// 2. Under the exact same rule, a read-only native command completes and returns the exact seeded bytes.
 	_, err = h.Sessions.Manager.Submissions.Prompt(workerCtx, child.ID, "[[scn:project_rule_native_read]] read existing file")
@@ -209,13 +225,13 @@ rules:
 	if r := readMsg.ToolResult; r.Tool != "command" || r.Outcome != wire.ToolResultOutcomeCompleted || len(r.Codes) != 0 {
 		t.Fatalf("read-only native command unexpectedly failed = %+v", r)
 	}
-	readPayload := parseCommandResultJSON(t, readMsg.Content)
-	if readPayload.State != "completed" || readPayload.Status != 0 || readPayload.Stdout != readSentinel {
-		t.Fatalf("read-only native command payload = %+v, want state=completed status=0 stdout=%q", readPayload, readSentinel)
+	readOutcome := h.SettledCommandOutcome(t, child.ID, readMsg.Content)
+	if readOutcome.State != "completed" || readOutcome.Status != 0 || readOutcome.Stdout != readSentinel {
+		t.Fatalf("read-only native command outcome = %+v, want state=completed status=0 stdout=%q", readOutcome, readSentinel)
 	}
 
 	// 3. Control: removing the project rule proves the same write-scope worker's native write path is viable
-	// and lands the exact bytes in the worker's actual workspace.
+	// and lands the exact bytes in the worker's effective root.
 	testutil.FailErr(t, "remove project rules for control", os.Remove(rulesFile))
 	_, err = h.Sessions.Manager.Submissions.Prompt(workerCtx, child.ID, "[[scn:project_rule_native_write_control]] control write without rule")
 	testutil.FailErr(t, "prompt control native write", err)
@@ -225,11 +241,11 @@ rules:
 	if r := controlMsg.ToolResult; r.Tool != "command" || r.Outcome != wire.ToolResultOutcomeCompleted || len(r.Codes) != 0 {
 		t.Fatalf("control native write without project rule failed = %+v", r)
 	}
-	writeDir := projectDir
-	if stored, ok := h.Workers.Queue.Get(jobID); ok && stored.WorkspaceRoot != "" {
-		writeDir = stored.WorkspaceRoot
+	controlOutcome := h.SettledCommandOutcome(t, child.ID, controlMsg.Content)
+	if controlOutcome.State != "completed" || controlOutcome.Status != 0 {
+		t.Fatalf("control native write outcome = %+v, want state=completed status=0", controlOutcome)
 	}
-	got, err := os.ReadFile(filepath.Join(writeDir, "out.txt"))
+	got, err := os.ReadFile(filepath.Join(workerRoot, "out.txt"))
 	testutil.FailErr(t, "read control write in worker scope", err)
 	if string(got) != "x" {
 		t.Fatalf("control write bytes = %q, want %q", string(got), "x")
@@ -283,27 +299,4 @@ func TestSessionPreparationRejectsInvalidProjectRules(t *testing.T) {
 		}
 		return sess.Status == wire.SessionStatusError
 	})
-}
-
-type commandResultPayload struct {
-	State  string `json:"state"`
-	Status int    `json:"status"`
-	Stdout string `json:"stdout"`
-}
-
-func parseCommandResultJSON(t *testing.T, content string) commandResultPayload {
-	t.Helper()
-	for line := range strings.SplitSeq(content, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if !strings.HasPrefix(trimmed, "{") {
-			continue
-		}
-		var payload commandResultPayload
-		if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
-			t.Fatalf("unmarshal command tool result JSON %q: %v", trimmed, err)
-		}
-		return payload
-	}
-	t.Fatalf("command tool result missing JSON payload in %q", content)
-	return commandResultPayload{}
 }
