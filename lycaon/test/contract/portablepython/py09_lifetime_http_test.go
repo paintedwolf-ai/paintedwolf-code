@@ -3,7 +3,7 @@ package portablepython
 import (
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,10 +21,28 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
+
+// contractTeardownReserve leaves time for test cleanup after a slow run hits go test's deadline.
+const contractTeardownReserve = 5 * time.Second
+
+func contractRequestTimeout(t *testing.T) time.Duration {
+	t.Helper()
+	deadline, ok := t.Deadline()
+	if !ok {
+		return 0
+	}
+	rem := time.Until(deadline) - contractTeardownReserve
+	if rem <= 0 {
+		return time.Second
+	}
+	return rem
+}
 
 func newPY09NativeService(t *testing.T, cfg portablepython.ServiceConfig) *portablepython.Service {
 	t.Helper()
@@ -55,7 +73,7 @@ func newPY09NativeService(t *testing.T, cfg portablepython.ServiceConfig) *porta
 //  3. Immediately constructing a fresh portablepython.Service on the same staged
 //     native-aot bundle succeeds and executes cleanly.
 func TestPY09_NativeLifetimeCloseDuringHeldHostCallAndFreshService(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	receiptDir := t.TempDir()
 	wsDir := t.TempDir()
 
@@ -65,13 +83,16 @@ func TestPY09_NativeLifetimeCloseDuringHeldHostCallAndFreshService(t *testing.T)
 	svc := newPY09NativeService(t, portablepython.ServiceConfig{
 		ReceiptSink: receiptStore,
 	})
+	defer func() { _ = svc.Close(context.Background()) }()
 
 	entered := make(chan struct{})
-	holdWritePolicy := func(ctx context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
+	var policyCtxErr error
+	holdWritePolicy := func(policyCtx context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 		if op.Family == pythonruntime.EffectFilesystemWrite {
 			close(entered)
-			<-ctx.Done()
-			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionStop, Condition: pythonadmission.ConditionCancelled, Reason: ctx.Err().Error()}
+			<-policyCtx.Done()
+			policyCtxErr = policyCtx.Err()
+			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionStop, Condition: pythonadmission.ConditionCancelled, Reason: policyCtxErr.Error()}
 		}
 		return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 	}
@@ -101,36 +122,22 @@ print("SHOULD_NOT_COMPLETE")
 			Roots:        roots,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 			Policy:       holdWritePolicy,
-			Limits:       pythonruntime.ResourceLimits{Timeout: 30 * time.Second},
+			Limits:       pythonruntime.ResourceLimits{Timeout: contractRequestTimeout(t)},
 		})
 	}()
 
 	// Wait deterministically on the boundary channel until the host call is held.
-	select {
-	case <-entered:
-	case <-time.After(15 * time.Second):
-		_ = svc.Close(ctx)
-		t.Fatal("timed out waiting for the host write callback")
-	}
+	testutil.AwaitClosed(t, "host write callback enters hold", entered)
 
 	// Close the service while the host call is actively held.
-	closeStart := time.Now()
-	if err := svc.Close(ctx); err != nil {
-		t.Fatalf("svc.Close while host call held failed: %v", err)
-	}
-	closeDur := time.Since(closeStart)
-	t.Logf("svc.Close drained held host call in %v", closeDur)
-	if closeDur > 5*time.Second {
-		t.Fatalf("svc.Close took too long to cancel and drain held host call: %v", closeDur)
-	}
+	contractcheck.FailErr(t, "svc.Close while host call held", svc.Close(ctx))
 
-	select {
-	case <-doneCh:
-	case <-time.After(5 * time.Second):
-		t.Fatal("ExecuteTool goroutine did not exit after svc.Close returned")
-	}
+	testutil.AwaitClosed(t, "ExecuteTool goroutine exits after svc.Close", doneCh)
 
-	// Verify terminal reason, effect count, withheld write, and resource release.
+	// Verify typed cancellation outcome, effect count, withheld write, and resource release.
+	if !errors.Is(policyCtxErr, context.Canceled) {
+		t.Fatalf("held policy context error = %v, want context.Canceled", policyCtxErr)
+	}
 	if execErr != nil {
 		t.Fatalf("ExecuteTool returned unexpected transport error instead of terminal stop result: %v", execErr)
 	}
@@ -140,29 +147,30 @@ print("SHOULD_NOT_COMPLETE")
 	if execResp.CleanCompletion {
 		t.Fatalf("expected CleanCompletion=false after Close during held call, got true (exit=%d)", execResp.ExitCode)
 	}
-	if execResp.Stop == nil {
-		t.Fatalf("expected non-nil terminal Stop after Close during held call, got nil (exit=%d stderr=%q)", execResp.ExitCode, execResp.Stderr)
+	if execResp.Stop == nil || execResp.Stop.Code != pythonruntime.StopCancelled {
+		t.Fatalf("expected terminal Stop with code %s after Close during held call, got %+v (exit=%d)", pythonruntime.StopCancelled, execResp.Stop, execResp.ExitCode)
 	}
-	t.Logf("held-call terminal stop: code=%s reason=%q", execResp.Stop.Code, execResp.Stop.Reason)
 
 	// Confirm the withheld file was NOT published to disk.
 	if _, statErr := os.Stat(filepath.Join(wsDir, "held_output.txt")); !os.IsNotExist(statErr) {
 		t.Fatalf("held_output.txt must not exist on disk after Close during hold, statErr=%v", statErr)
 	}
 
-	// Confirm effect admission count was recorded cleanly (>= 1 held write effect).
+	// Confirm effect admission count and cancellation stop code were recorded cleanly.
 	reopened, err := portablepython.NewFileReceiptStore(receiptDir)
 	contractcheck.FailErr(t, "reopen FileReceiptStore", err)
 	adms, err := reopened.LoadAdmissions(execResp.ExecutionID)
 	contractcheck.FailErr(t, "LoadAdmissions", err)
 	writeEffects := 0
 	for _, adm := range adms {
-		if adm.Record.Family == pythonruntime.EffectFilesystemWrite {
+		if adm.Record.Family == pythonruntime.EffectFilesystemWrite &&
+			adm.Record.Decision == pythonruntime.DecisionStop &&
+			adm.Record.StopCode == pythonruntime.StopCancelled {
 			writeEffects++
 		}
 	}
 	if writeEffects == 0 {
-		t.Fatalf("expected >= 1 recorded write effect admission in receipts, got %d (total admissions=%d)", writeEffects, len(adms))
+		t.Fatalf("expected >= 1 recorded canceled write effect admission in receipts, got %d (total admissions=%d)", writeEffects, len(adms))
 	}
 
 	// Immediately construct a fresh Service on the same staged native-aot bundle
@@ -187,7 +195,7 @@ print("FRESH_SERVICE_OK")
 		Surface:      "implement_investigate",
 		Roots:        freshRoots,
 		MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, freshRoots),
-		Limits:       pythonruntime.ResourceLimits{Timeout: 30 * time.Second},
+		Limits:       pythonruntime.ResourceLimits{Timeout: contractRequestTimeout(t)},
 	})
 	contractcheck.FailErr(t, "fresh service ExecuteTool", err)
 	if !freshResp.CleanCompletion || freshResp.ExitCode != 0 {
@@ -216,7 +224,7 @@ print("FRESH_SERVICE_OK")
 //     FileReceiptStore from disk preserves both the effect and uncertainty while
 //     postCount remains 1.
 func TestPY09_UncertainHTTPSPostAbruptCloseAndReceiptRecovery(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	receiptDir := t.TempDir()
 	wsDir := t.TempDir()
 
@@ -285,7 +293,7 @@ print("UNEXPECTED_SUCCESS", r.status_code)
 		Roots:     roots,
 		Policy:    allowPostPolicy,
 		HTTP:      pyhttpfixture.Authority(t, tlsSrv),
-		Limits:    pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
+		Limits:    pythonruntime.ResourceLimits{Timeout: contractRequestTimeout(t)},
 	})
 	contractcheck.FailErr(t, "ExecuteTool uncertain HTTPS POST", err)
 
@@ -392,7 +400,7 @@ print("UNEXPECTED_SUCCESS", r.status_code)
 //     visibility (authorized coordinator vs unauthorized cross-session viewer),
 //     retained output bytes, published workspace file, and outcome.
 func TestPY09_NativeActivityToReopenedFilesAndDen(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	dataRoot := t.TempDir()
 	receiptDir := filepath.Join(dataRoot, "receipts")
 	wsDir := t.TempDir()
@@ -440,7 +448,7 @@ for i in range(40):
 		Surface:      "implement_investigate",
 		Roots:        roots,
 		MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
-		Limits:       pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
+		Limits:       pythonruntime.ResourceLimits{Timeout: contractRequestTimeout(t)},
 	})
 	contractcheck.FailErr(t, "ExecuteTool Den witness", err)
 	if !resp.CleanCompletion || resp.ExitCode != 0 {

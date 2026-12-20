@@ -190,8 +190,10 @@ type Service struct {
 	inlineBudget    int
 	httpReadTimer   atomic.Pointer[outboundhttp.IdleTimerFactory]
 	defaultTLS      atomic.Pointer[outboundhttp.ClientTLS]
-	previewMu       sync.Mutex
-	activePreviews  map[string]*pythonadmission.PreviewListener
+	previewMu      sync.Mutex
+	previewsClosed bool
+	activePreviews map[string]*pythonadmission.PreviewListener
+	lifecycle      serviceLifecycle
 }
 
 // NewService discovers, loads, and verifies the Portable Python image, compiles
@@ -380,29 +382,6 @@ func (s *Service) PackageHelp() string {
 	return pythoncatalog.RenderPackageHelp(s.catalogManifest)
 }
 
-// Close shuts down the compiled Wasm runtime, stops any active supervised
-// preview listeners, and cleans up owned scratch state.
-func (s *Service) Close(ctx context.Context) error {
-	s.previewMu.Lock()
-	previews := make([]*pythonadmission.PreviewListener, 0, len(s.activePreviews))
-	for id, pl := range s.activePreviews {
-		previews = append(previews, pl)
-		delete(s.activePreviews, id)
-	}
-	s.previewMu.Unlock()
-	for _, pl := range previews {
-		_ = pl.Stop(ctx)
-	}
-	var err error
-	if s.runtime != nil {
-		err = s.runtime.Close(ctx)
-	}
-	if s.ownedScratch != "" {
-		_ = os.RemoveAll(s.ownedScratch)
-	}
-	return err
-}
-
 // ActivePreviewJobs returns snapshots of all currently active supervised
 // preview listeners owned by this Service.
 func (s *Service) ActivePreviewJobs() []pythonadmission.PreviewListenerRecord {
@@ -535,6 +514,11 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 	if s == nil || s.runtime == nil {
 		return nil, errors.New("portable python service is not initialized")
 	}
+	execCtx, release, err := s.lifecycle.admit(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 
 	if req.RawArgs != nil {
 		validated, err := pythoncatalog.ValidateDirectToolArgs(req.RawArgs)
@@ -588,7 +572,7 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		}
 		req.consoleEntry = entry
 	}
-	return s.executeToolInvocation(ctx, req, execID)
+	return s.executeToolInvocation(execCtx, req, execID)
 }
 
 func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, execID string) (*ToolResponse, error) {
@@ -767,13 +751,10 @@ func (s *Service) executePreview(
 			DocumentEvidence:  memDoc,
 		}, err
 	}
-	rec := pl.Record()
-	s.previewMu.Lock()
-	if s.activePreviews == nil {
-		s.activePreviews = make(map[string]*pythonadmission.PreviewListener)
+	if err := s.registerPreview(ctx, pl); err != nil {
+		return nil, err
 	}
-	s.activePreviews[rec.JobID] = pl
-	s.previewMu.Unlock()
+	rec := pl.Record()
 	resp := &ToolResponse{
 		ExecutionID:       execID,
 		ExitCode:          0,

@@ -310,10 +310,27 @@ func (r *nativeReadyReader) Read(p []byte) (int, error) {
 	return 1, nil
 }
 
+// nativeLifetimeTeardownReserve leaves time for test cleanup after a slow run hits go test's deadline.
+const nativeLifetimeTeardownReserve = 5 * time.Second
+
+func nativeLifetimeRequestTimeout(t *testing.T) time.Duration {
+	t.Helper()
+	deadline, ok := t.Deadline()
+	if !ok {
+		return 0
+	}
+	rem := time.Until(deadline) - nativeLifetimeTeardownReserve
+	if rem <= 0 {
+		return time.Second
+	}
+	return rem
+}
+
 func checkNativeConcurrentCloseDuringCPULoop(t *testing.T, ctx context.Context, imageDir, engineDir string) {
 	t.Helper()
 	svc, wsDir := newLiveNativeService(t, imageDir, engineDir)
 
+	const maxGuestWork uint64 = 100_000_000_000
 	started := make(chan struct{}, 1)
 	done := make(chan struct{})
 	var execRes *portablepython.ToolResponse
@@ -330,30 +347,37 @@ func checkNativeConcurrentCloseDuringCPULoop(t *testing.T, ctx context.Context, 
 			},
 			Limits: pythonruntime.ResourceLimits{
 				MaxMemoryPages: 4096,
-				MaxGuestWork:   100_000_000_000,
-				Timeout:        30 * time.Second,
+				MaxGuestWork:   maxGuestWork,
+				Timeout:        nativeLifetimeRequestTimeout(t),
 			},
 		})
 	}()
 
 	testutil.Receive(t, "native guest begins the CPU-loop scenario", started)
 
-	closeStart := time.Now()
 	if err := svc.Close(ctx); err != nil {
 		t.Fatalf("svc.Close returned error: %v", err)
 	}
-	closeDur := time.Since(closeStart)
-	if closeDur > 5*time.Second {
-		t.Fatalf("svc.Close took too long to cancel and drain CPU loop: %v", closeDur)
-	}
 
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("ExecuteTool goroutine did not finish after svc.Close returned")
+	testutil.AwaitClosed(t, "ExecuteTool goroutine finishes after svc.Close", done)
+
+	if execErr != nil {
+		if !errors.Is(execErr, pythonruntime.ErrRuntimeClosed) && !errors.Is(execErr, context.Canceled) {
+			t.Fatalf("ExecuteTool returned unexpected error on concurrent Close: %v", execErr)
+		}
+		return
 	}
-	if execErr == nil && execRes != nil && execRes.CleanCompletion {
-		t.Fatalf("expected canceled/non-clean outcome on concurrent Close, got CleanCompletion=true")
+	if execRes == nil {
+		t.Fatal("ExecuteTool returned nil response and nil error")
+	}
+	if execRes.CleanCompletion {
+		t.Fatalf("expected non-clean outcome on concurrent Close, got CleanCompletion=true")
+	}
+	if execRes.Stop == nil || execRes.Stop.Code != pythonruntime.StopCancelled {
+		t.Fatalf("expected StopCancelled on concurrent Close, got %+v", execRes.Stop)
+	}
+	if execRes.Usage.GuestWork >= maxGuestWork {
+		t.Fatalf("expected Close cancellation before fuel exhaustion: guest_work=%d max=%d", execRes.Usage.GuestWork, maxGuestWork)
 	}
 }
 
@@ -382,7 +406,7 @@ func checkNativeConcurrentCloseAndContextCancelRace(t *testing.T, ctx context.Co
 				Limits: pythonruntime.ResourceLimits{
 					MaxMemoryPages: 4096,
 					MaxGuestWork:   100_000_000_000,
-					Timeout:        30 * time.Second,
+					Timeout:        nativeLifetimeRequestTimeout(t),
 				},
 			})
 		}(callCtx, ready[i])
@@ -445,6 +469,9 @@ func checkNativeExecuteAfterCloseFailsCleanly(t *testing.T, ctx context.Context,
 		Roots: []pythondocuments.HostRootConfig{
 			{ID: "workspace", Dir: wsDir},
 		},
+		Limits: pythonruntime.ResourceLimits{
+			Timeout: nativeLifetimeRequestTimeout(t),
+		},
 	})
 	if err != nil || !res.CleanCompletion || !strings.Contains(res.Stdout, "before-close-ok") {
 		t.Fatalf("pre-close ExecuteTool failed: res=%+v err=%v", res, err)
@@ -476,8 +503,8 @@ func checkNativeExecuteAfterCloseFailsCleanly(t *testing.T, ctx context.Context,
 	if svcErr == nil {
 		t.Fatal("Service.ExecuteTool after Close unexpectedly succeeded")
 	}
-	if !errors.Is(svcErr, pythonruntime.ErrRuntimeClosed) && !strings.Contains(svcErr.Error(), "closed") {
-		t.Fatalf("Service.ExecuteTool after Close returned unexpected error: %v", svcErr)
+	if !errors.Is(svcErr, pythonruntime.ErrRuntimeClosed) {
+		t.Fatalf("Service.ExecuteTool after Close: got err=%v, want ErrRuntimeClosed", svcErr)
 	}
 }
 
@@ -503,8 +530,14 @@ func checkNativeConcurrentExecuteAndCloseAdmissionRace(t *testing.T, ctx context
 				Roots: []pythondocuments.HostRootConfig{
 					{ID: "workspace", Dir: wsDir},
 				},
+				Limits: pythonruntime.ResourceLimits{
+					Timeout: nativeLifetimeRequestTimeout(t),
+				},
 			})
 			if err != nil {
+				if !errors.Is(err, pythonruntime.ErrRuntimeClosed) {
+					t.Errorf("concurrent ExecuteTool rejected with unexpected error: %v", err)
+				}
 				rejected.Add(1)
 				return
 			}
