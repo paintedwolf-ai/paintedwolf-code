@@ -84,7 +84,7 @@ func TestClaimNextDoesNotProvisionBranch(t *testing.T) {
 	}
 	again, err := q.Branches.ClaimWorkerBranch(context.Background(), id)
 	testutil.FailErr(t, "ClaimWorkerBranch idempotent", err)
-	persisted, ok := q.Get(id)
+	persisted, ok := q.reads.Get(id)
 	if !ok || persisted.WorkspaceRoot != claimed.WorkspaceRoot || persisted.WorkspaceBaselinePath != "" {
 		t.Fatalf("checkpoint workspace binding did not survive SQL read: %+v", persisted)
 	}

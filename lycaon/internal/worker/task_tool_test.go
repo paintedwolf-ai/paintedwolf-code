@@ -77,12 +77,13 @@ func taskStore(t *testing.T, dir string, sessions ...string) *db.Store {
 // wrap observes the queue.
 func taskTool(t *testing.T, sqlDB *db.Store, wrap func(worker.WorkerQueue) worker.WorkerQueue, deps worker.TaskToolDeps) *tools.DefaultRegistry {
 	t.Helper()
-	var queue worker.WorkerQueue = worker.NewSQLServices(sqlDB, 4).Queue
+	services := worker.NewSQLServices(sqlDB, 4)
+	var queue worker.WorkerQueue = services.Queue
 	if wrap != nil {
 		queue = wrap(queue)
 	}
 	deps.Queue, deps.WorkerRecords = queue, workerrecords.New(sqlDB)
-	deps.Reviews = &workerops.Service{Reader: workerops.Reader{Records: deps.WorkerRecords, Jobs: queue}}
+	deps.Reviews = &workerops.Service{Reader: workerops.Reader{Records: deps.WorkerRecords, Jobs: services.Tasks}}
 	if deps.Agents == nil {
 		deps.Agents = orchestrationtest.Registry(t)
 	}

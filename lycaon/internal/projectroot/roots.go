@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
@@ -24,6 +25,15 @@ type RootRef struct {
 	External bool
 	// Outside marks the project's namespace for files beyond every attached root.
 	Outside bool
+}
+
+// PythonVariable returns the folder key exported to the guest, or none.
+// The value names the mount. Access to individual files remains mediated.
+func (root RootRef) PythonVariable() string {
+	if root.Outside || root.Path == "" || root.ID == "" || root.Variable == "" || confine.PathObservationRestricted(root.Path) {
+		return ""
+	}
+	return root.Variable
 }
 
 // DisplayPath renders a ledger (root, relative path) pair in the canonical

@@ -82,7 +82,7 @@ func tb03NewRoundsFixture(t *testing.T, maxRunning int) *tb03RoundsFixture {
 	records := workerrecords.New(database)
 	decisions := sessiondecisions.NewSQL(database)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: services.Queue, Decisions: decisions},
+		Reader:     workerops.Reader{Records: records, Jobs: services.Queue.reads, Decisions: decisions},
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
 		Release:    services.Queue.ReleaseAdmitted,
@@ -100,16 +100,18 @@ func tb03NewRoundsFixture(t *testing.T, maxRunning int) *tb03RoundsFixture {
 	testutil.FailErr(t, "tb03 register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{
 		Ops:     ops,
 		Queue:   services.Queue,
+		Tasks:   services.Queue.reads,
 		Workers: DefaultWorkersConfig(),
 		Plan:    plan,
 	}))
 	testutil.FailErr(t, "tb03 register worker_cancel", RegisterWorkerCancelTool(reg, CancelToolDeps{
-		Cancel:  &CancelService{Queue: services.Queue},
+		Cancel:  &CancelService{Queue: services.Queue, Tasks: services.Queue.reads},
 		Workers: ops,
 	}))
 	resolver := NewSQLDecisionResolver(sessionstore.NewSQL(database), services.Queue)
 	answers := &AnswerDecisionService{
 		Queue:     services.Queue,
+		Tasks:     services.Queue.reads,
 		Decisions: decisions,
 		Resolver:  resolver,
 		Shown:     &tb03ShownTracker{shown: map[string]bool{}},
@@ -469,10 +471,10 @@ func TestWEATB03_W05_01_MultiRoundReuseSequencingAndHistory(t *testing.T) {
 	if h1 == "" || h2 == "" || h1 == h2 {
 		t.Fatalf("expected 2 distinct result handles, got h1=%q h2=%q", h1, h2)
 	}
-	if got1, ok := f.queue.LookupByResult(t.Context(), h1); !ok || got1.ID != job1ID {
+	if got1, ok := f.queue.reads.LookupByResult(t.Context(), h1); !ok || got1.ID != job1ID {
 		t.Fatalf("LookupByResult(%q) = (%+v, %v), want %s", h1, got1, ok, job1ID)
 	}
-	if got2, ok := f.queue.LookupByResult(t.Context(), h2); !ok || got2.ID != eff2.Dispatch.WorkerID {
+	if got2, ok := f.queue.reads.LookupByResult(t.Context(), h2); !ok || got2.ID != eff2.Dispatch.WorkerID {
 		t.Fatalf("LookupByResult(%q) = (%+v, %v), want %s", h2, got2, ok, eff2.Dispatch.WorkerID)
 	}
 	if len(hist.Messages) != 1 || hist.Messages[0]["from"] != "coordinator" || hist.Messages[0]["text"] != "implement the parser fix" {
@@ -653,7 +655,7 @@ func TestWEATB03_W07_01_DecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 	if !won {
 		t.Fatal("Complete did not suspend job")
 	}
-	held, ok := f.queue.Get(jobID)
+	held, ok := f.queue.reads.Get(jobID)
 	if !ok || held.Status != api.WorkerStatusHeld {
 		t.Fatalf("held job = %+v, want status held", held)
 	}
@@ -669,7 +671,7 @@ func TestWEATB03_W07_01_DecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 	if ansResp["status"] != "resumed" || ansResp["worker"] != "decider" || ansResp["answer"] != "JSON" {
 		t.Fatalf("answer response = %s", ansOut)
 	}
-	resumed, ok := f.queue.Get(jobID)
+	resumed, ok := f.queue.reads.Get(jobID)
 	if !ok || resumed.Status != api.WorkerStatusPending || resumed.ChildSessionID != "tb03-w07-child" {
 		t.Fatalf("resumed job = %+v, want pending with same child session", resumed)
 	}
@@ -765,8 +767,8 @@ func TestWEATB03_W07_02_SiblingIsolationWhenOneAsksOrCancels(t *testing.T) {
 	_, _, err = f.runTool(t, "worker_cancel", "w07-cancel-asker", map[string]any{"worker": "asker", "reason": "obsolete"}, false)
 	testutil.FailErr(t, "cancel asker", err)
 
-	askerJob, _ := f.queue.Get(askerClaim.ID)
-	steadyJob, _ := f.queue.Get(steadyClaim.ID)
+	askerJob, _ := f.queue.reads.Get(askerClaim.ID)
+	steadyJob, _ := f.queue.reads.Get(steadyClaim.ID)
 	if askerJob.Status != api.WorkerStatusCanceled {
 		t.Fatalf("asker status = %q, want canceled", askerJob.Status)
 	}
@@ -940,7 +942,7 @@ func tb03NewOutcomeBridgeHarness(q *SQLQueue) *tb03OutcomeBridgeHarness {
 }
 
 func (h *tb03OutcomeBridgeHarness) TaskByID(jobID string) (workeroutcomes.SummaryInput, bool) {
-	task, ok := h.queue.Get(jobID)
+	task, ok := h.queue.reads.Get(jobID)
 	if !ok || task == nil {
 		return workeroutcomes.SummaryInput{}, false
 	}
@@ -1030,7 +1032,7 @@ func TestWEATB03_W11_01_OutcomeDeliveryParentProjectionAndIdempotentWakes(t *tes
 	}
 	cfg := DefaultWorkersConfig()
 	cfg.Poller.MaxConcurrency = fanoutWidth
-	poller := NewLocalWorkerPoller(q, exec, cfg, bridge)
+	poller := NewLocalWorkerPoller(q, q.reads, exec, cfg, bridge)
 
 	jobIDs := make([]string, fanoutWidth)
 	for i := range fanoutWidth {
@@ -1051,7 +1053,7 @@ func TestWEATB03_W11_01_OutcomeDeliveryParentProjectionAndIdempotentWakes(t *tes
 	}
 
 	// Job 0's outcome must still be pending because proof failed transiently; jobs 1..3 are already delivered.
-	pending, err := q.ListPendingOutcomes(t.Context())
+	pending, err := q.reads.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "list pending outcomes after transient proof failure", err)
 	if len(pending) != 1 || pending[0].ID != jobIDs[0] {
 		t.Fatalf("pending outcomes = %+v, want only %s", pending, jobIDs[0])
@@ -1065,7 +1067,7 @@ func TestWEATB03_W11_01_OutcomeDeliveryParentProjectionAndIdempotentWakes(t *tes
 
 	// Retry delivery via deliverPendingOutcomes: job 0 now succeeds and wakes parent exactly once.
 	testutil.FailErr(t, "deliverPendingOutcomes retry", poller.deliverPendingOutcomes(t.Context()))
-	pending, err = q.ListPendingOutcomes(t.Context())
+	pending, err = q.reads.ListPendingOutcomes(t.Context())
 	testutil.FailErr(t, "list pending after retry", err)
 	if len(pending) != 0 {
 		t.Fatalf("pending outcomes after retry = %d, want 0", len(pending))

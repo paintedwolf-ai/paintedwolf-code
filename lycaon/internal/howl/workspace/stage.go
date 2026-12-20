@@ -1,0 +1,396 @@
+package workspace
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/lycaon/lycaon/internal/fileclone"
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"modernc.org/sqlite"
+)
+
+// stagedDir holds staged images inside the session's private directory, so
+// inventory, removal and reclaim cover them. The committed quota audit,
+// which reads only the top level, does not count them as committed work.
+const stagedDir = "staged"
+
+// liveStages names every staged image a running invocation holds. The
+// engine owns each session folder, so this is the complete set.
+var liveStages sync.Map
+
+// Stage is one writable invocation's private image of a committed root. It
+// is the actor's copy-on-write namespace: the committed image is cloned, or
+// copied where the filesystem cannot clone, inside one read transaction that
+// also reads the base generation. Nothing it does reaches the committed root.
+type Stage struct {
+	b      *broker
+	entry  Entry
+	id     string
+	path   string
+	base   int64
+	fresh  bool
+	size   int64
+	unpin  func()
+	mu     sync.Mutex
+	leases int
+	opened bool
+	schema [32]byte
+	last   [32]byte
+	delta  []byte
+	failed bool
+	closed bool
+}
+
+// Stage creates the invocation's staged image of a writable root. A
+// read-only root, a read-only broker or an Ask-mode view never stages.
+func (b *broker) Stage(ctx context.Context, operand string) (shell.Staging, error) {
+	if !filepath.IsAbs(operand) || strings.ContainsRune(operand, 0) || filepath.Clean(operand) != operand || filepath.Dir(operand) != b.dir || b.paired != nil {
+		return nil, ErrUnavailable
+	}
+	e, err := b.frame.Lookup(filepath.Base(operand))
+	if err != nil {
+		return nil, err
+	}
+	if !b.disk || e.root.ReadOnly {
+		return nil, shell.ErrReadOnlyRoot
+	}
+	d := b.frame.area.directory
+	var unpin func()
+	err = b.frame.Guard(ctx, []string{e.Key}, func() error {
+		var err error
+		unpin, err = d.pin(ctx, true)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	st, err := d.stage(ctx, e)
+	if err != nil {
+		unpin()
+		return nil, err
+	}
+	st.b, st.unpin = b, unpin
+	// The copy ran outside the registry lock. Confirm the root is still
+	// authorized before the invocation may use it.
+	if err := b.frame.Guard(ctx, []string{e.Key}, func() error { return nil }); err != nil {
+		return nil, errors.Join(err, st.Close())
+	}
+	return st, nil
+}
+
+func (d *Directory) stage(ctx context.Context, e Entry) (*Stage, error) {
+	dir := filepath.Join(d.dir, stagedDir)
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, ErrUnavailable
+	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return nil, ErrUnavailable
+	}
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return nil, err
+	}
+	st := &Stage{entry: e, id: hex.EncodeToString(raw[:]), base: -1}
+	st.path = filepath.Join(dir, st.id+".sqlite")
+	liveStages.Store(st.path, true)
+	ok := false
+	defer func() {
+		if !ok {
+			d.releaseStaged(st.id)
+			liveStages.Delete(st.path)
+			_ = os.Remove(st.path)
+		}
+	}()
+	committed := filepath.Join(d.dir, e.Key+".sqlite")
+	info, err := os.Lstat(committed)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		d.publishMu.Lock()
+		sidecarErr := privateSidecars(committed, true)
+		d.publishMu.Unlock()
+		if sidecarErr != nil {
+			return nil, sidecarErr
+		}
+		st.fresh = true
+	case err != nil || !info.Mode().IsRegular() || info.Size() == 0:
+		return nil, ErrUnavailable
+	default:
+		if err := d.observeImage(e.Key, info); err != nil {
+			return nil, err
+		}
+		if err := d.copyCommitted(ctx, e.Key, committed, st); err != nil {
+			return nil, err
+		}
+	}
+	ok = true
+	return st, nil
+}
+
+// copyCommitted holds the publication lock so no committed write lands
+// during the copy, and a SQLite read transaction so the image and its
+// generation are one consistent snapshot.
+func (d *Directory) copyCommitted(ctx context.Context, key, committed string, st *Stage) error {
+	d.publishMu.Lock()
+	defer d.publishMu.Unlock()
+	if err := privateSidecars(committed, true); err != nil {
+		return err
+	}
+	uri, err := sqlconn.FileURI(committed)
+	if err != nil {
+		return ErrUnavailable
+	}
+	uri.RawQuery = "mode=ro&cache=private&_pragma=trusted_schema(0)&_pragma=busy_timeout(0)"
+	db, err := sql.Open("sqlite", uri.String())
+	if err != nil {
+		return ErrUnavailable
+	}
+	defer func() { _ = db.Close() }()
+	db.SetMaxOpenConns(1)
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return ErrBusy
+	}
+	defer func() { _ = tx.Rollback() }()
+	var root string
+	if err := tx.QueryRowContext(ctx, "SELECT root, generation FROM howl_owner WHERE id=1").Scan(&root, &st.base); err != nil || root != key || st.base < 0 {
+		return ErrUnavailable
+	}
+	committedInfo, err := os.Lstat(committed)
+	if err != nil || !committedInfo.Mode().IsRegular() || committedInfo.Size() == 0 {
+		return ErrUnavailable
+	}
+	if err := d.reserveStagedCopyLocked(ctx, st.id, committedInfo.Size()); err != nil {
+		return err
+	}
+	cloned, err := fileclone.Clone(committed, st.path)
+	if err != nil {
+		return ErrUnavailable
+	}
+	if !cloned {
+		if err := copyImage(committed, st.path); err != nil {
+			return err
+		}
+	}
+	info, err := os.Lstat(st.path)
+	if err != nil || !info.Mode().IsRegular() {
+		return ErrUnavailable
+	}
+	st.size = info.Size()
+	return tx.Commit()
+}
+
+func copyImage(src, dst string) error {
+	// #nosec G304 -- src is the directory's own committed image under its read lock.
+	in, err := os.Open(src)
+	if err != nil {
+		return ErrUnavailable
+	}
+	defer func() { _ = in.Close() }()
+	_, err = fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.PathLocation(dst),
+		Source:   in,
+		Mode:     0o600,
+		DirMode:  0o700,
+		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
+			if _, err := target.Lstat(); !errors.Is(err, os.ErrNotExist) {
+				return ErrUnavailable
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return ErrUnavailable
+	}
+	return nil
+}
+
+// Lease opens one connection's view of the staged image. Multiple handles may
+// lease the same staged image concurrently with independent SQLite state.
+func (st *Stage) Lease(ctx context.Context) (*shell.Lease, error) {
+	st.mu.Lock()
+	if st.closed || st.failed {
+		st.mu.Unlock()
+		return nil, ErrUnavailable
+	}
+	st.leases++
+	fresh := st.fresh && !st.opened
+	st.mu.Unlock()
+	b, key := st.b, st.entry.Key
+	var closed atomic.Bool
+	validate := func(ctx context.Context, k string) error {
+		return b.frame.Guard(ctx, []string{key, k}, func() error {
+			if closed.Load() {
+				return ErrStale
+			}
+			return nil
+		})
+	}
+	var lease *shell.Lease
+	err := b.frame.Guard(ctx, []string{key}, func() error {
+		source, hold, err := b.acquire(ctx, key, st.entry.root.ID)
+		if err != nil || source == nil || hold == nil {
+			if hold != nil {
+				_ = hold.Close()
+			}
+			if err != nil {
+				return err
+			}
+			return ErrUnavailable
+		}
+		lease = &shell.Lease{
+			RootID: key, Path: st.path, Source: source, New: fresh,
+			Initialized: func(context.Context) error {
+				st.mu.Lock()
+				st.fresh = false
+				st.mu.Unlock()
+				return nil
+			},
+			Acquire:    st.acquire,
+			Publish:    st.publish,
+			Staged:     st.record,
+			Concurrent: st.concurrent,
+			Validate:   func(ctx context.Context) error { return validate(ctx, key) },
+			Authorize:  validate,
+		}
+		lease.Close = sync.OnceValue(func() error {
+			closed.Store(true)
+			st.mu.Lock()
+			st.leases--
+			st.mu.Unlock()
+			return hold.Close()
+		})
+		return nil
+	})
+	if err != nil {
+		st.mu.Lock()
+		st.leases--
+		st.mu.Unlock()
+		return nil, err
+	}
+	return lease, nil
+}
+
+func (st *Stage) concurrent() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.leases > 1
+}
+
+func (st *Stage) acquire(ctx context.Context) (func(), error) {
+	return st.b.frame.area.directory.acquireStaged(ctx, st.id, st.path)
+}
+
+func (st *Stage) publish(ctx context.Context, n int64, commit func() error) error {
+	return st.b.frame.area.directory.publishStaged(ctx, st.id, st.path, st.baseSize(), n, commit)
+}
+
+func (st *Stage) baseSize() int64 {
+	if st.fresh {
+		return 0
+	}
+	return st.size
+}
+
+func (st *Stage) record(c shell.StagedClose) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if !st.opened {
+		st.opened = true
+		st.schema = c.Opened
+		st.last = c.Closed
+	} else if c.Committed {
+		st.last = c.Closed
+	}
+	// The connection's open transaction has rolled back, which also
+	// truncates growth it made. Charge what the image now holds.
+	info, err := os.Lstat(st.path)
+	if err != nil || !info.Mode().IsRegular() {
+		st.failed = true
+		return ErrUnavailable
+	}
+	st.b.frame.area.directory.chargeStaged(st.id, max(info.Size()-st.baseSize(), 0))
+	delta, err := sqlite.ConcatChangesets(st.delta, c.Changeset)
+	if err != nil {
+		st.failed = true
+		return err
+	}
+	st.delta = delta
+	return nil
+}
+
+// Changes reports the staged change set and whether the agent-writable
+// schema differs from the base. Failed recording is never reported as empty.
+func (st *Stage) Changes() (shell.StagedChanges, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.failed {
+		return shell.StagedChanges{}, ErrUnavailable
+	}
+	return shell.StagedChanges{
+		Changeset:     append([]byte(nil), st.delta...),
+		SchemaChanged: st.opened && st.last != st.schema,
+		Generation:    st.base,
+	}, nil
+}
+
+// Close discards the staged image and returns its charge.
+func (st *Stage) Close() error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.closed {
+		return nil
+	}
+	if st.leases != 0 {
+		return ErrBusy
+	}
+	st.closed = true
+	d := st.b.frame.area.directory
+	d.releaseStaged(st.id)
+	err := errors.Join(removeImage(st.path), removeImage(st.path+"-journal"))
+	liveStages.Delete(st.path)
+	st.unpin()
+	return err
+}
+
+func removeImage(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// sweepStaged removes staged images left by an earlier process. An image a
+// running invocation holds is never removed.
+func sweepStaged(dir string) error {
+	entries, err := os.ReadDir(filepath.Join(dir, stagedDir))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return ErrUnavailable
+	}
+	var errs []error
+	for _, e := range entries {
+		name := e.Name()
+		image := strings.TrimSuffix(name, "-journal")
+		if !strings.HasSuffix(image, ".sqlite") || !e.Type().IsRegular() {
+			continue
+		}
+		path := filepath.Join(dir, stagedDir, image)
+		if _, live := liveStages.Load(path); live {
+			continue
+		}
+		errs = append(errs, removeImage(filepath.Join(dir, stagedDir, name)))
+	}
+	return errors.Join(errs...)
+}

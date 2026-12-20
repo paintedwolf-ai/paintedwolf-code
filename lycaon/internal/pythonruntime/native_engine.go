@@ -34,11 +34,13 @@ type NativeEngineRuntime struct {
 	nextExecID          uint64
 	lib                 *pythonnative.Library
 	identity            NativeEngineIdentity
+	extensionMount      string
 	manifest            *ImageManifest
 	imageDir            string
 	scratchRoot         string
 	workspaceMount      string
 	useTrustedBootstrap bool
+	sqliteModule        []byte
 	audit               *ImportAuditReport
 	clock               Clock
 	entropy             Entropy
@@ -186,11 +188,13 @@ func newNativeEngineRuntime(_ context.Context, cfg RuntimeConfig, verified *veri
 		activeExecs:         make(map[uint64]*nativeActiveExec),
 		lib:                 lib,
 		identity:            *verifiedID,
+		extensionMount:      missingExtensionMount(cfg),
 		manifest:            cfg.Manifest,
 		imageDir:            cfg.ImageDir,
 		scratchRoot:         cfg.ScratchRoot,
 		workspaceMount:      wsMount,
 		useTrustedBootstrap: cfg.UseTrustedBootstrap,
+		sqliteModule:        assembleSQLite(verified, bundled.Image),
 		audit:               audit,
 		clock:               clk,
 		entropy:             ent,
@@ -484,17 +488,18 @@ func (r *NativeEngineRuntime) nativeInvocationArgs(inv Invocation) ([]string, er
 		return BuildArgv(inv)
 	}
 	return BuildBootstrapArgv(BootstrapConfig{
-		Mode:           inv.Mode,
-		Code:           inv.Code,
-		Script:         inv.Script,
-		Module:         inv.Module,
-		CLI:            inv.CLI,
-		ConsoleEntry:   inv.ConsoleEntry,
-		CWD:            normalizeGuestCWD(r.workspaceMount, inv.CWD),
-		Args:           inv.Args,
-		PackagesMount:  DefaultGuestPackagesMount,
-		ScratchMount:   DefaultGuestScratchMount,
-		HTTPBridgePath: inv.HTTPBridgePath,
+		Mode:              inv.Mode,
+		Code:              inv.Code,
+		Script:            inv.Script,
+		Module:            inv.Module,
+		CLI:               inv.CLI,
+		ConsoleEntry:      inv.ConsoleEntry,
+		CWD:               normalizeGuestCWD(r.workspaceMount, inv.CWD),
+		Args:              inv.Args,
+		PackagesMount:     DefaultGuestPackagesMount,
+		ScratchMount:      DefaultGuestScratchMount,
+		HTTPBridgePath:    inv.HTTPBridgePath,
+		DatabaseNamespace: inv.DatabaseNamespace,
 	})
 }
 
@@ -588,7 +593,15 @@ func (r *NativeEngineRuntime) buildPreopens(
 	out = append(out, nativePreopen{guestPath: "/dev", fs: NullDeviceFS{}})
 	if r.imageDir != "" && r.manifest != nil {
 		if stdlibAbs, err := resolveInsideDir(r.imageDir, r.manifest.Interpreter.StdlibPath); err == nil {
-			out = append(out, nativePreopen{guestPath: "/usr/local/lib", fs: newHostDirSysFS(stdlibAbs, true)})
+			base := newHostDirSysFS(stdlibAbs, true)
+			lib := nativePreopen{guestPath: stdlibMount, fs: base}
+			if r.useTrustedBootstrap && len(r.sqliteModule) != 0 {
+				lib.fs = sqliteStdlib{base, r.sqliteModule}
+			}
+			out = append(out, lib)
+			if r.extensionMount != "" {
+				out = append(out, nativePreopen{guestPath: r.extensionMount, fs: extensionDirectory()})
+			}
 		}
 		if r.manifest.PackagesRoot != "" {
 			if pkgAbs, err := resolveInsideDir(r.imageDir, r.manifest.PackagesRoot); err == nil {

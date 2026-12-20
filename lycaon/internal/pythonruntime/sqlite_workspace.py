@@ -1,0 +1,463 @@
+# Painted Wolf Code extension to CPython's original sqlite3.dbapi2 above.
+"""Managed paths in the bundled CPython sqlite3 package.
+
+The verified package includes this dispatch at assembly. Ordinary opens always go
+through CPython. Reserved spellings go exclusively through the guest device.
+"""
+import base64 as _base64
+import json as _json
+import math as _math
+import os as _os
+import re as _re
+import weakref as _weakref
+
+from _sqlite3 import (
+    DatabaseError,
+    IntegrityError,
+    LEGACY_TRANSACTION_CONTROL,
+    OperationalError,
+    ProgrammingError,
+    Row,
+    connect as _connect,
+)
+
+
+class PartialResultError(DatabaseError):
+    """The host cannot establish complete coverage, even for an empty result."""
+
+
+class _HostOperationalError(OperationalError):
+    def __init__(self, code):
+        super().__init__(code)
+        self.host_code = code
+
+
+class ReadOnlyError(_HostOperationalError):
+    """The managed database is read-only for this invocation."""
+
+
+class QuotaExceededError(_HostOperationalError):
+    """The managed database exceeded its host budget or quota."""
+
+
+_device = "/.pw_workspace/query"
+_reserved = _re.compile(r"^[@$]db(?:_[0-9]+)?(?:$|[/\\])")
+_isolation_levels = {"": "", "DEFERRED": "DEFERRED", "IMMEDIATE": "IMMEDIATE", "EXCLUSIVE": "EXCLUSIVE"}
+
+
+def _validate_isolation(value):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        key = value.upper()
+        if key in _isolation_levels:
+            return _isolation_levels[key]
+        raise ValueError("invalid value for isolation_level")
+    raise TypeError("isolation_level must be str or None")
+
+
+def _validate_autocommit(value):
+    if value is True or value is False:
+        return value
+    if type(value) is int and value == LEGACY_TRANSACTION_CONTROL:
+        return LEGACY_TRANSACTION_CONTROL
+    raise ValueError("autocommit must be True, False, or sqlite3.LEGACY_TRANSACTION_CONTROL")
+
+
+def connect(database, *args, **kwargs):
+    filename = _os.fspath(database)
+    name = _os.fsdecode(filename)
+    if name.startswith("file:"):
+        from urllib.parse import unquote
+        path = unquote(name[5:].split("?", 1)[0].split("#", 1)[0])
+        if path.lower().startswith("//localhost/"):
+            path = path[len("//localhost"):]
+        if _reserved.match(path.lstrip("/")):
+            raise ProgrammingError("managed databases do not accept URIs")
+    if not _reserved.match(name):
+        return _connect(filename, *args, **kwargs)
+    if args or type(filename) is not str or any(k not in ("isolation_level", "autocommit") for k in kwargs):
+        raise ProgrammingError("unsupported managed connection options")
+    iso = _validate_isolation(kwargs.get("isolation_level", ""))
+    ac = _validate_autocommit(kwargs.get("autocommit", LEGACY_TRANSACTION_CONTROL))
+    return _Connection(name, isolation_level=iso, autocommit=ac)
+
+
+def _raise_host_error(result):
+    err = result.get("error")
+    if err == "partial":
+        raise PartialResultError("Incomplete analysis. Inspect coverage and diagnostics.")
+    if err == "read_only":
+        raise ReadOnlyError(err)
+    if err in ("budget_exceeded", "limit"):
+        raise QuotaExceededError(err)
+    if result.get("error_class") == "integrity":
+        exc = IntegrityError(err)
+        exc.host_code = err
+        raise exc
+    if err == "unsupported":
+        exc = ProgrammingError(err)
+        exc.host_code = err
+        raise exc
+    exc = OperationalError(err)
+    exc.host_code = err
+    raise exc
+
+
+def _request(action, **fields):
+    try:
+        payload = _json.dumps(dict(action=action, **fields), ensure_ascii=False).encode()
+        with open(_device, "r+b", buffering=0) as channel:
+            if channel.write(payload) != len(payload):
+                raise DatabaseError("incomplete request")
+            channel.seek(0)
+            result = _json.loads(channel.read().decode())
+    except (OSError, UnicodeError, _json.JSONDecodeError):
+        raise DatabaseError("workspace unavailable") from None
+    if result.get("error"):
+        _raise_host_error(result)
+    return result
+
+
+def _encode(value):
+    if value is None:
+        return {"t": "n", "v": ""}
+    if isinstance(value, int) and -(2**63) <= int(value) < 2**63:
+        return {"t": "i", "v": str(int(value))}
+    if isinstance(value, float) and _math.isfinite(value):
+        return {"t": "f", "v": repr(float(value))}
+    if isinstance(value, str):
+        return {"t": "s", "v": str(value)}
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return {"t": "b", "v": _base64.b64encode(bytes(value)).decode()}
+    raise TypeError("unsupported SQLite parameter")
+
+
+def _encode_params(parameters):
+    if isinstance(parameters, dict):
+        if not all(isinstance(k, str) for k in parameters):
+            raise TypeError("expected named parameters")
+        return {"named": {k: _encode(v) for k, v in parameters.items()}}
+    if isinstance(parameters, (list, tuple)):
+        return {"values": [_encode(v) for v in parameters]}
+    raise TypeError("expected a tuple, list or mapping")
+
+
+def _decode(cell):
+    t, value = cell["t"], cell["v"]
+    if t == "n":
+        return None
+    return {"i": int, "f": float, "b": _base64.b64decode, "s": str}[t](value)
+
+
+class _Resource:
+    def __getattr__(self, name):
+        if not name.startswith("_") and hasattr(self._native_type, name):
+            raise NotSupportedError("unsupported managed database operation")
+        raise AttributeError(name)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
+
+
+class _Connection(_Resource):
+    """One live cursor. Starting another operation closes the previous cursor."""
+
+    _native_type = Connection
+
+    def __init__(self, root, isolation_level="", autocommit=LEGACY_TRANSACTION_CONTROL):
+        self._cursor_ref = None
+        self.row_factory = None
+        self._isolation_level = isolation_level
+        self._autocommit = autocommit
+        self._in_transaction = False
+        reply = _request("connect", root=root)
+        self._id = reply["connection"]
+        self._in_transaction = bool(reply.get("in_transaction", False))
+        if self._autocommit is False:
+            self._call("begin", connection=self._id)
+
+    def _live_cursor(self):
+        return self._cursor_ref() if self._cursor_ref is not None else None
+
+    def _call(self, action, **fields):
+        try:
+            payload = _json.dumps(dict(action=action, **fields), ensure_ascii=False).encode()
+            with open(_device, "r+b", buffering=0) as channel:
+                if channel.write(payload) != len(payload):
+                    raise DatabaseError("incomplete request")
+                channel.seek(0)
+                result = _json.loads(channel.read().decode())
+        except (OSError, UnicodeError, _json.JSONDecodeError):
+            raise DatabaseError("workspace unavailable") from None
+        if "in_transaction" in result:
+            self._in_transaction = bool(result["in_transaction"])
+        if result.get("error"):
+            _raise_host_error(result)
+        return result
+
+    def _begin_fields(self):
+        if self._autocommit == LEGACY_TRANSACTION_CONTROL and self._isolation_level is not None:
+            if self._isolation_level:
+                return {"begin": True, "isolation": self._isolation_level}
+            return {"begin": True}
+        return {}
+
+    @property
+    def in_transaction(self):
+        return bool(self._id and self._in_transaction)
+
+    @property
+    def isolation_level(self):
+        return self._isolation_level
+
+    @isolation_level.setter
+    def isolation_level(self, value):
+        iso = _validate_isolation(value)
+        self._isolation_level = iso
+        if self._autocommit == LEGACY_TRANSACTION_CONTROL and iso is None and self._id and self._in_transaction:
+            self.commit()
+
+    @property
+    def autocommit(self):
+        return self._autocommit
+
+    def _has_live_dml_cursor(self):
+        cursor = self._live_cursor()
+        return cursor is not None and bool(cursor._id) and cursor.rowcount == 0
+
+    @autocommit.setter
+    def autocommit(self, value):
+        ac = _validate_autocommit(value)
+        if not self._id:
+            raise ProgrammingError("closed connection")
+        prev = self._autocommit
+        self._autocommit = ac
+        if ac is True and prev is not True and self._in_transaction:
+            if self._has_live_dml_cursor():
+                self._call("commit", connection=self._id)
+                return
+            self._retire()
+            self._call("commit", connection=self._id)
+        elif ac is False and prev is not False and not self._in_transaction:
+            self._retire()
+            self._call("begin", connection=self._id)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        if exc_type is None and exc_value is None and traceback is None:
+            try:
+                self.commit()
+            except Exception:
+                self.rollback()
+                raise
+        else:
+            self.rollback()
+        return False
+
+    def commit(self):
+        if not self._id:
+            raise ProgrammingError("closed connection")
+        if self._autocommit is True:
+            return
+        if self._has_live_dml_cursor():
+            self._call("commit", connection=self._id)
+            return
+        self._retire()
+        self._call("commit", connection=self._id)
+        if self._autocommit is False:
+            self._call("begin", connection=self._id)
+
+    def rollback(self):
+        if not self._id:
+            raise ProgrammingError("closed connection")
+        if self._autocommit is True:
+            return
+        self._retire()
+        self._call("rollback", connection=self._id)
+        if self._autocommit is False:
+            self._call("begin", connection=self._id)
+
+    def _retire(self):
+        cursor = self._live_cursor()
+        self._cursor_ref = None
+        if cursor is not None:
+            cursor.close()
+
+    def cursor(self):
+        if not self._id:
+            raise ProgrammingError("closed connection")
+        return _Cursor(self)
+
+    def execute(self, sql, parameters=()):
+        return self.cursor().execute(sql, parameters)
+
+    def executemany(self, sql, parameters):
+        return self.cursor().executemany(sql, parameters)
+
+    def close(self):
+        if self._id:
+            key, self._id = self._id, None
+            self._in_transaction = False
+            cursor = self._live_cursor()
+            self._cursor_ref = None
+            if cursor is not None:
+                cursor._closed, cursor._id = True, None
+            _request("close", connection=key)
+
+
+class _Row(tuple):
+    def __new__(cls, cursor, values):
+        row = super().__new__(cls, values)
+        row._names = tuple(column[0] for column in cursor.description)
+        return row
+
+    def keys(self):
+        return list(self._names)
+
+    def __getitem__(self, key):
+        if isinstance(key, str):
+            for i, name in enumerate(self._names):
+                if key == name or (key.isascii() and name.isascii() and key.lower() == name.lower()):
+                    return super().__getitem__(i)
+            raise IndexError("No item with that key")
+        return super().__getitem__(key)
+
+
+class _Cursor(_Resource):
+    _native_type = Cursor
+    arraysize = 1
+
+    def __init__(self, connection):
+        self.connection = connection
+        self.row_factory = connection.row_factory
+        self._id = None
+        self._closed = False
+        self.description = None
+        self.rowcount = -1
+        self.lastrowid = None
+
+    def __del__(self):
+        if getattr(self, "_id", None):
+            try:
+                self.close()
+            except Exception:
+                pass
+
+    def execute(self, sql, parameters=()):
+        if self._closed or not self.connection._id:
+            raise ProgrammingError("closed cursor")
+        if type(sql) is not str:
+            raise TypeError("expected SQL string")
+        args = _encode_params(parameters)
+        self.connection._retire()
+        self._closed = False
+        self.description = None
+        self.rowcount = -1
+        result = self.connection._call(
+            "execute",
+            connection=self.connection._id,
+            sql=sql,
+            **self.connection._begin_fields(),
+            **args,
+        )
+        self._id = result.get("cursor")
+        if self._id:
+            self.connection._cursor_ref = _weakref.ref(self)
+        names = result.get("columns")
+        self.description = tuple((name,) + (None,) * 6 for name in names) if names else None
+        self.rowcount = result.get("rowcount", -1)
+        if "lastrowid" in result:
+            self.lastrowid = result["lastrowid"]
+        return self
+
+    def executemany(self, sql, seq_of_parameters):
+        if self._closed or not self.connection._id:
+            raise ProgrammingError("closed cursor")
+        if type(sql) is not str:
+            raise TypeError("expected SQL string")
+        it = iter(seq_of_parameters)
+        self.connection._retire()
+        self._closed = False
+        self.description = None
+        self.rowcount = -1
+        begin_fields = self.connection._begin_fields()
+        self.connection._call("many_open", connection=self.connection._id, sql=sql, **begin_fields)
+        total = 0
+        try:
+            for item in it:
+                args = _encode_params(item)
+                reply = self.connection._call("many_step", connection=self.connection._id, **args)
+                total += reply.get("rowcount", 0)
+        finally:
+            if self.connection._id:
+                try:
+                    self.connection._call("many_close", connection=self.connection._id)
+                except Exception:
+                    pass
+        self.rowcount = total
+        return self
+
+    def close(self):
+        self._closed = True
+        if self.connection._live_cursor() is self:
+            self.connection._cursor_ref = None
+        if self._id:
+            key, self._id = self._id, None
+            if self.connection._id:
+                self.connection._call("close_cursor", connection=self.connection._id, cursor=key)
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        row = self.fetchone()
+        if row is None:
+            raise StopIteration
+        return row
+
+    def fetchone(self):
+        rows = self.fetchmany(1)
+        return rows[0] if rows else None
+
+    def fetchmany(self, size=None):
+        if self._closed or not self.connection._id:
+            raise ProgrammingError("cursor closed")
+        size = self.arraysize if size is None else size
+        if type(size) is not int or size < 0:
+            raise ValueError("expected nonnegative batch size")
+        out = []
+        while self._id and len(out) < size:
+            try:
+                reply = self.connection._call(
+                    "fetch",
+                    connection=self.connection._id,
+                    cursor=self._id,
+                    count=min(32, size - len(out)),
+                )
+            except Exception:
+                self._closed, self._id = True, None
+                if self.connection._live_cursor() is self:
+                    self.connection._cursor_ref = None
+                raise
+            factory = _Row if self.row_factory is Row else self.row_factory
+            for row in reply.get("rows", ()):
+                values = tuple(map(_decode, row))
+                out.append(values if factory is None else factory(self, values))
+            if reply.get("done"):
+                self._id = None
+                if self.connection._live_cursor() is self:
+                    self.connection._cursor_ref = None
+                if "rowcount" in reply:
+                    self.rowcount = reply["rowcount"]
+                if "lastrowid" in reply:
+                    self.lastrowid = reply["lastrowid"]
+        return out
+
+    def fetchall(self):
+        return self.fetchmany(2**63 - 1)

@@ -481,6 +481,7 @@ func (c *TreeStores) invalidateTrees(rootPath string, paths []string, through re
 	if c == nil {
 		return
 	}
+	c.invalidateDeclarations(rootPath, paths)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, s := range c.trees {

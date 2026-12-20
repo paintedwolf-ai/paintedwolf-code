@@ -149,8 +149,8 @@ func TestExecutionObservationUsesApplicationOwners(t *testing.T) {
 			t.Fatalf("stale failure projection: %+v", observation.Failures)
 		}
 	}
-	q := workertest.OnDatabase(t, database, 1)
-	manager.SetWorkerQueue(q, q.Branches)
+	q, qReads := workertest.OnDatabase(t, database, 1)
+	manager.SetWorkerQueue(qReads, q, nil, q.Branches)
 	jobID, err := q.Enqueue(t.Context(), api.WorkerTask{ParentSessionID: parent.ID, ProjectID: parent.ProjectID, Prompt: "work", Brief: "work", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "enqueue worker", err)
 	check(false)
