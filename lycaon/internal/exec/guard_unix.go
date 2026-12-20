@@ -31,6 +31,8 @@ type guardOps struct {
 	awaitExit func(int) bool
 	// exited reports, without blocking, whether the leader has exited.
 	exited func(int) bool
+	// afterFunc schedules a callback after d and returns its stop function.
+	afterFunc func(time.Duration, func()) func() bool
 }
 
 func defaultGuardOps() guardOps {
@@ -45,14 +47,17 @@ func defaultGuardOps() guardOps {
 		},
 		awaitExit: awaitLeaderExit,
 		exited:    leaderExited,
+		afterFunc: func(d time.Duration, fn func()) func() bool {
+			timer := time.AfterFunc(d, fn)
+			return timer.Stop
+		},
 	}
 }
 
 type guardTimers struct {
 	launchGrace time.Duration
-	killGrace   time.Duration
-	launch      *time.Timer
-	kill        *time.Timer
+	launch      func() bool
+	kill        func() bool
 	released    bool
 }
 
@@ -103,10 +108,7 @@ func newRunGuard(priority ProcessPriority) (runGuard, error) {
 	return &unixGuard{
 		belowNormal: priority == ProcessPriorityBelowNormal,
 		ops:         defaultGuardOps(),
-		timers: guardTimers{
-			launchGrace: supervisorLaunchGrace,
-			killGrace:   TerminateGrace,
-		},
+		timers:      guardTimers{launchGrace: supervisorLaunchGrace},
 	}, nil
 }
 
@@ -182,7 +184,7 @@ func (g *unixGuard) confirmLaunch(cmd *exec.Cmd) error {
 	held := g.heldTerminate && err == nil
 	g.awaitingLaunch, g.heldTerminate = false, false
 	if g.timers.launch != nil {
-		g.timers.launch.Stop()
+		g.timers.launch()
 		g.timers.launch = nil
 	}
 	if held {
@@ -258,7 +260,7 @@ func (g *unixGuard) terminate(cmd *exec.Cmd) {
 	g.terminated = true
 	if g.awaitingLaunch {
 		g.heldTerminate = true
-		g.timers.launch = time.AfterFunc(g.timers.launchGrace, func() { g.abandonLaunch(cmd) })
+		g.timers.launch = g.ops.afterFunc(g.timers.launchGrace, func() { g.abandonLaunch(cmd) })
 		return
 	}
 	g.deliverTerminateLocked(cmd)
@@ -300,13 +302,9 @@ func (g *unixGuard) deliverTerminateLocked(cmd *exec.Cmd) {
 		return
 	}
 	if g.timers.kill != nil {
-		g.timers.kill.Stop()
+		g.timers.kill()
 	}
-	grace := g.timers.killGrace
-	if grace <= 0 {
-		grace = TerminateGrace
-	}
-	g.timers.kill = time.AfterFunc(grace, func() { g.kill(cmd) })
+	g.timers.kill = g.ops.afterFunc(TerminateGrace, func() { g.kill(cmd) })
 }
 
 func (g *unixGuard) kill(cmd *exec.Cmd) {
@@ -315,7 +313,7 @@ func (g *unixGuard) kill(cmd *exec.Cmd) {
 	g.terminated = true
 	g.killAttempted = true
 	if g.timers.kill != nil {
-		g.timers.kill.Stop()
+		g.timers.kill()
 		g.timers.kill = nil
 	}
 	if g.signalLocked(cmd, syscall.SIGKILL).leader {
@@ -386,7 +384,7 @@ func (g *unixGuard) confirmEnding(cmd *exec.Cmd, waitDone <-chan struct{}) bool 
 		}
 		g.terminated = true
 		if g.timers.kill != nil {
-			g.timers.kill.Stop()
+			g.timers.kill()
 			g.timers.kill = nil
 		}
 		ok := g.escalateLeaderLocked(cmd)
@@ -504,11 +502,11 @@ func (g *unixGuard) release() {
 	g.mu.Lock()
 	g.timers.released = true
 	if g.timers.launch != nil {
-		g.timers.launch.Stop()
+		g.timers.launch()
 		g.timers.launch = nil
 	}
 	if g.timers.kill != nil {
-		g.timers.kill.Stop()
+		g.timers.kill()
 		g.timers.kill = nil
 	}
 	if g.terminated {

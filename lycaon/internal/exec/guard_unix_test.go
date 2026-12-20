@@ -563,10 +563,23 @@ func TestPTYCloseAwaitsEscalationAfterAcceptedTerm(t *testing.T) {
 		ignoresTerm: true,
 	}
 
+	interceptEscalation := func(t *testing.T, guard *unixGuard) <-chan func() {
+		t.Helper()
+		armed := make(chan func(), 1)
+		guard.ops.afterFunc = func(d time.Duration, fn func()) func() bool {
+			if d != TerminateGrace {
+				t.Errorf("escalation grace = %v, want %v", d, TerminateGrace)
+			}
+			armed <- fn
+			return func() bool { return true }
+		}
+		return armed
+	}
+
 	t.Run("unsupervised accepted TERM then rejected KILL", func(t *testing.T) {
 		t.Parallel()
 		session, guard, leader := startGuardedPTY(t, ignoresTerm)
-		guard.timers.killGrace = time.Hour
+		armed := interceptEscalation(t, guard)
 
 		termDelivered := make(chan struct{})
 		var termOnce sync.Once
@@ -593,20 +606,10 @@ func TestPTYCloseAwaitsEscalationAfterAcceptedTerm(t *testing.T) {
 		go func() { closeErr <- session.Close() }()
 
 		testutil.AwaitClosed(t, "leader accepts SIGTERM", termDelivered)
-		testutil.WaitFor(t, "confirmEnding parks awaiting exit or escalation", func() bool {
-			guard.mu.Lock()
-			defer guard.mu.Unlock()
-			return guard.leaderTermDelivered && guard.stateChanged != nil
-		})
+		escalate := testutil.Receive(t, "guard arms TerminateGrace escalation", armed)
+		escalate()
 
-		guard.kill(session.cmd)
-
-		var err error
-		select {
-		case err = <-closeErr:
-		case <-t.Context().Done():
-			t.Fatal("Close blocked after rejected SIGKILL")
-		}
+		err := testutil.Receive(t, "Close returns after rejected SIGKILL", closeErr)
 		if !errors.Is(err, ErrStopUnconfirmed) {
 			t.Fatalf("close error = %v, want ErrStopUnconfirmed", err)
 		}
@@ -625,7 +628,7 @@ func TestPTYCloseAwaitsEscalationAfterAcceptedTerm(t *testing.T) {
 		t.Parallel()
 		session, guard, leader := startGuardedPTY(t, ignoresTerm)
 		guard.supervised = true
-		guard.timers.killGrace = time.Hour
+		armed := interceptEscalation(t, guard)
 
 		termDelivered := make(chan struct{})
 		var termOnce sync.Once
@@ -644,20 +647,10 @@ func TestPTYCloseAwaitsEscalationAfterAcceptedTerm(t *testing.T) {
 		go func() { closeErr <- session.Close() }()
 
 		testutil.AwaitClosed(t, "supervisor accepts SIGTERM", termDelivered)
-		testutil.WaitFor(t, "confirmEnding parks awaiting supervisor exit or escalation", func() bool {
-			guard.mu.Lock()
-			defer guard.mu.Unlock()
-			return guard.leaderTermDelivered && guard.stateChanged != nil
-		})
+		escalate := testutil.Receive(t, "guard arms TerminateGrace escalation", armed)
+		escalate()
 
-		guard.kill(session.cmd)
-
-		var err error
-		select {
-		case err = <-closeErr:
-		case <-t.Context().Done():
-			t.Fatal("Close blocked after rejected supervised escalation")
-		}
+		err := testutil.Receive(t, "Close returns after rejected supervised escalation", closeErr)
 		if !errors.Is(err, ErrStopUnconfirmed) {
 			t.Fatalf("close error = %v, want ErrStopUnconfirmed", err)
 		}
@@ -676,7 +669,7 @@ func TestPTYCloseAwaitsEscalationAfterAcceptedTerm(t *testing.T) {
 		t.Parallel()
 		session, guard, leader := startGuardedPTY(t, ignoresTerm)
 		guard.supervised = true
-		guard.timers.killGrace = time.Hour
+		armed := interceptEscalation(t, guard)
 
 		termDelivered := make(chan struct{})
 		var termOnce sync.Once
@@ -695,20 +688,10 @@ func TestPTYCloseAwaitsEscalationAfterAcceptedTerm(t *testing.T) {
 		go func() { closeErr <- session.Close() }()
 
 		testutil.AwaitClosed(t, "supervisor accepts SIGTERM", termDelivered)
-		testutil.WaitFor(t, "confirmEnding parks awaiting supervisor exit or escalation", func() bool {
-			guard.mu.Lock()
-			defer guard.mu.Unlock()
-			return guard.leaderTermDelivered && guard.stateChanged != nil
-		})
+		escalate := testutil.Receive(t, "guard arms TerminateGrace escalation", armed)
+		escalate()
 
-		guard.kill(session.cmd)
-
-		var err error
-		select {
-		case err = <-closeErr:
-		case <-t.Context().Done():
-			t.Fatal("Close blocked after confirmed supervised escalation")
-		}
+		err := testutil.Receive(t, "Close returns after confirmed supervised escalation", closeErr)
 		testutil.FailErr(t, "close", err)
 		if !leader.Ended() {
 			t.Fatal("leader still exists after confirmed supervised Close")
