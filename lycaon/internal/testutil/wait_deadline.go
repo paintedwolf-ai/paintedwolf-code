@@ -1,0 +1,38 @@
+package testutil
+
+import (
+	"math"
+	"os"
+	"strconv"
+	"testing"
+	"time"
+)
+
+// reportLeadEnv carries the seconds before the Go timeout at which the runner's
+// exec program asks a test binary for its pending waits.
+const reportLeadEnv = "PW_TEST_REPORT_SECONDS"
+
+// WaitDeadline returns when a wait bounded by the test's deadline gives up, so
+// its own report lands before Go's timeout panic: the test deadline less the
+// runner's report lead. ok is false when the test has no deadline.
+func WaitDeadline(t testing.TB) (time.Time, bool) {
+	t.Helper()
+	timed, ok := t.(interface{ Deadline() (time.Time, bool) })
+	if !ok {
+		return time.Time{}, false
+	}
+	deadline, ok := timed.Deadline()
+	if !ok {
+		return time.Time{}, false
+	}
+	lead := os.Getenv(reportLeadEnv)
+	if lead == "" {
+		return deadline, true
+	}
+	seconds, err := strconv.ParseFloat(lead, 64)
+	if err != nil || seconds < 0 || math.IsInf(seconds, 0) || math.IsNaN(seconds) {
+		t.Fatalf("%s=%q is not a lead in seconds", reportLeadEnv, lead)
+		return time.Time{}, false
+	}
+	return deadline.Add(-time.Duration(seconds * float64(time.Second))), true
+}

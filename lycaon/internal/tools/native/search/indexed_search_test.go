@@ -657,11 +657,7 @@ func TestIndexedEarlyPipeClose(t *testing.T) {
 			if line != tc.want {
 				t.Fatalf("first line = %q, want %q", line, tc.want)
 			}
-			select {
-			case <-done:
-			case <-time.After(5 * time.Second):
-				t.Fatal("indexed producer hung after early pipe close")
-			}
+			_ = testutil.Receive(t, "indexed producer exit after early pipe close", done)
 		})
 	}
 }

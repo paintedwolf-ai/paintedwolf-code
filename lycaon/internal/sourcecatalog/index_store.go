@@ -242,6 +242,8 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 	}}
 	s.invalidateObservationsLocked(nil)
 	s.invalidation.initial = s.invalidation.full
+	s.pollWatchLocked()
+	s.invalidateListingsOnGap = func() { s.invalidateObservationsLocked(nil) }
 	c.trees[key] = s
 	return s, storeAdmission{release: c.evictTreeStores(key)}, nil
 }
@@ -318,6 +320,34 @@ func (c *TreeStores) IndexStatus(ctx context.Context, projectID string, root Roo
 		return TreeStatus{}, err
 	}
 	return openStore(ctx, s, 0, c.broker)
+}
+
+// PeekIndexStatus observes the current in-memory generation without admitting
+// a store, joining a gate, or waiting for a publisher. An empty status with ok
+// means there is no store. A busy or fenced catalog cannot certify a generation.
+func (c *TreeStores) PeekIndexStatus(ctx context.Context, projectID string, root Root) (TreeStatus, bool) {
+	roots, err := cleanRoots([]Root{root})
+	if err != nil || ctx.Err() != nil || !c.treeLifecycle.TryRLock() {
+		return TreeStatus{}, false
+	}
+	defer c.treeLifecycle.RUnlock()
+	root = roots[0]
+	if c.fenced[rootBinding{projectID, root.Path}] > 0 || !c.mu.TryLock() {
+		return TreeStatus{}, false
+	}
+	s, _ := c.trees["index\x00"+rootKey(projectID, root)].(*indexStore)
+	c.mu.Unlock()
+	if s == nil {
+		return TreeStatus{}, true
+	}
+	if !s.mu.TryLock() {
+		return TreeStatus{}, false
+	}
+	defer s.mu.Unlock()
+	if s.retired || s.pins.drained || s.root.watchRoot() != root.watchRoot() {
+		return TreeStatus{}, false
+	}
+	return s.peekBoardLocked(root)
 }
 
 // RootFiles is what a root's index knows about its file population.

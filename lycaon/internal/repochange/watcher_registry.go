@@ -98,6 +98,18 @@ type WatchCoverage struct {
 	// Opened is the generation of the watch's opening resync; every later
 	// change reaches observers as an event.
 	Opened Epoch
+	stream uint64
+}
+
+// Continuity identifies uninterrupted coverage in this process. Zero means
+// unknown. Replacing a watch or restoring truncated coverage starts a new
+// interval. Persist this token only with its corresponding boot epoch.
+func (c WatchCoverage) Continuity() uint64 { return c.stream }
+
+// SameContinuity reports whether snapshots share one coverage interval.
+// Check Complete separately. An alias can move between equal numeric epochs.
+func (c WatchCoverage) SameContinuity(other WatchCoverage) bool {
+	return c.stream != 0 && c.stream == other.stream
 }
 
 // Coverage reports one root's watch registration state.

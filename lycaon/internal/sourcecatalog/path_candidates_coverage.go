@@ -67,8 +67,11 @@ type ScopeCoverageProof struct {
 	WatcherComplete   bool
 	WatcherFaulted    bool
 	AncestorsValid    bool
-	ProvenExclusion   bool
-	FrontierCount     int
+	// ProvenExclusion reports that the query's predicates can exclude rows
+	// soundly. It says nothing about completeness: only Clean, with no live
+	// frontier, makes the indexed answer the whole answer.
+	ProvenExclusion bool
+	FrontierCount   int
 }
 
 // Clean reports whether the catalog proves complete, fresh, authoritative
