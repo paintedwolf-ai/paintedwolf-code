@@ -287,6 +287,9 @@ func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error 
 			if err := r.Queue.Cancel(ctx, u.JobID, nil); err != nil {
 				return err
 			}
+			if task, ok := r.Queue.Get(u.JobID); !ok || task == nil || task.Status == api.WorkerStatusCanceled {
+				coord.markAbortCancel()
+			}
 			continue
 		}
 		if u.WorkerID != "" {
@@ -294,20 +297,24 @@ func (r *Runtime) AbortBatch(ctx context.Context, batchID, reason string) error 
 			if _, err := r.Records.Close(ctx, actor, op, u.WorkerID, reason); err != nil {
 				return err
 			}
+			coord.markAbortCancel()
 		}
 	}
 
 	r.mu.Lock()
-	if cur, exists := r.batches[batchID]; exists && cur.Status == orchestration.TopologyBatchActive {
-		cur.Status = orchestration.TopologyBatchAborted
-		cur.Reason = strings.TrimSpace(reason)
-		for i := range r.units[batchID] {
-			if !r.units[batchID][i].Status.IsTerminal() {
-				r.units[batchID][i].Status = api.LegStatusCanceled
+	if cur, exists := r.batches[batchID]; exists {
+		if cur.Status == orchestration.TopologyBatchActive || (cur.Status == orchestration.TopologyBatchFailed && coord.hadAbortCancel()) {
+			cur.Status = orchestration.TopologyBatchAborted
+			cur.Reason = strings.TrimSpace(reason)
+			for i := range r.units[batchID] {
+				if !r.units[batchID][i].Status.IsTerminal() {
+					r.units[batchID][i].Status = api.LegStatusCanceled
+				}
 			}
 		}
+		aborted = cur.Status == orchestration.TopologyBatchAborted
+		terminalNonAborted = !aborted && cur.Status != orchestration.TopologyBatchActive
 	}
-	aborted = true
 	r.mu.Unlock()
 	return nil
 }

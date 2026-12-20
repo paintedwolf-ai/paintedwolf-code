@@ -24,6 +24,7 @@ type interceptQueue struct {
 	onAfterEnqueue func(ctx context.Context, task api.WorkerTask, jobID string)
 	onBeforeRel    func(ctx context.Context, jobID string) error
 	onBeforeCancel func(ctx context.Context, jobID string) error
+	onAfterCancel  func(ctx context.Context, jobID string)
 	enqueuedJobs   []string
 }
 
@@ -56,14 +57,21 @@ func (q *interceptQueue) ReleaseAdmitted(ctx context.Context, jobID string) erro
 
 func (q *interceptQueue) Cancel(ctx context.Context, jobID string, result *api.WorkerResult) error {
 	q.mu.Lock()
-	hook := q.onBeforeCancel
+	before := q.onBeforeCancel
+	after := q.onAfterCancel
 	q.mu.Unlock()
-	if hook != nil {
-		if err := hook(ctx, jobID); err != nil {
+	if before != nil {
+		if err := before(ctx, jobID); err != nil {
 			return err
 		}
 	}
-	return q.WorkerQueue.Cancel(ctx, jobID, result)
+	if err := q.WorkerQueue.Cancel(ctx, jobID, result); err != nil {
+		return err
+	}
+	if after != nil {
+		after(ctx, jobID)
+	}
+	return nil
 }
 
 func (q *interceptQueue) enqueuedCount() int {
@@ -815,5 +823,68 @@ func TestRuntimeAbortAfterAdmitLastUnitConfirmsAborted(t *testing.T) {
 				t.Fatalf("target unit status = %q, want canceled", gotTarget.Status)
 			}
 		})
+	}
+}
+
+func TestRuntimeAbortPublishesAbortedWhenGetBatchRacesAfterQueueCancel(t *testing.T) {
+	const sessionID = "coord-abort-pub-race"
+	const wfRunID = "wf-abort-pub-race"
+	records, sqlQueue, iq, rt := newProductionTopologyFixture(t, "abort-pub-race", sessionID, wfRunID)
+	ctx := t.Context()
+
+	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
+		SessionID:     sessionID,
+		ProjectID:     testdbseed.DefaultProjectID,
+		WorkspacePath: t.TempDir(),
+		WorkflowRunID: wfRunID,
+		Pattern:       orchestration.TopologyPack,
+	}, []orchestration.TopologyUnit{
+		{ID: "u-done", WorkID: "probe-0", AgentType: "path-explorer", Prompt: "Done probe", Phase: "triage"},
+		{ID: "u-active", WorkID: "probe-1", AgentType: "path-explorer", Prompt: "Active probe", Phase: "triage"},
+	})
+	testutil.FailErr(t, "CreateBatch", err)
+
+	settled, err := workertopologytest.DispatchAndSettle(ctx, rt, sqlQueue, batch.ID, units[0].ID, api.WorkerResult{
+		Status:  "complete",
+		Summary: "usable sibling",
+	})
+	testutil.FailErr(t, "DispatchAndSettle sibling", err)
+	if settled.Status != api.LegStatusComplete {
+		t.Fatalf("sibling status = %q, want complete", settled.Status)
+	}
+	dispatched, err := rt.DispatchUnit(ctx, batch.ID, units[1].ID)
+	testutil.FailErr(t, "DispatchUnit active", err)
+
+	// Deterministically run GetBatch between AbortBatch's Queue.Cancel and final
+	// state update so GetBatch writes TopologyBatchFailed first.
+	racedGetBatch := false
+	iq.mu.Lock()
+	iq.onAfterCancel = func(c context.Context, jobID string) {
+		if jobID == dispatched.JobID {
+			racedGetBatch = true
+			_, _ = rt.GetBatch(c, batch.ID)
+		}
+	}
+	iq.mu.Unlock()
+
+	testutil.FailErr(t, "AbortBatch", rt.AbortBatch(ctx, batch.ID, "human_abort"))
+	if !racedGetBatch {
+		t.Fatal("expected onAfterCancel to run GetBatch before AbortBatch state update")
+	}
+
+	gotBatch, err := rt.GetBatch(ctx, batch.ID)
+	testutil.FailErr(t, "GetBatch after abort", err)
+	if gotBatch.Status != orchestration.TopologyBatchAborted || gotBatch.Reason != "human_abort" {
+		t.Fatalf("batch = (%q, %q), want (aborted, human_abort)", gotBatch.Status, gotBatch.Reason)
+	}
+	_, afterErr := rt.DispatchUnit(ctx, batch.ID, units[1].ID)
+	if !errors.Is(afterErr, orchestration.ErrTopologyBatchAborted) {
+		t.Fatalf("DispatchUnit after abort = %v, want ErrTopologyBatchAborted", afterErr)
+	}
+	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
+	rounds, err := records.Rounds(ctx, actor, units[1].WorkerID)
+	testutil.FailErr(t, "Rounds", err)
+	if len(rounds) != 1 || rounds[0].SettledAt == "" {
+		t.Fatalf("rounds = %+v, want 1 settled round", rounds)
 	}
 }
