@@ -154,7 +154,7 @@ func redirectWriteScopeReject(ctx context.Context, boundary *sandbox.Boundary, t
 	}
 	var globs []string
 	if boundary != nil {
-		globs = boundary.WriteGlobsForProfile(ctx, profileID)
+		globs, _ = boundary.WriteScopeForProfile(ctx, profileID)
 	}
 	if profileID == "" {
 		profileID = toolprofiles.DefaultToolProfileID

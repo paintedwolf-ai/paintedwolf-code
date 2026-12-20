@@ -101,7 +101,7 @@ func TestCancelRetainsAMaterializedWorkersChangedBytesThenDeletesTheTree(t *test
 
 	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 
-	if got, _ := f.engine.Queue.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+	if got, _ := f.engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusCanceled {
 		t.Fatalf("cancel: %+v", got)
 	}
 	if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
@@ -193,7 +193,7 @@ func assertRetentionBlocked(t *testing.T, f *engineFixture, task *api.WorkerTask
 	if !unresolved.RetainedCustody || !slices.Contains(unresolved.RetainedStorageRefs, task.WorkspaceRoot) {
 		t.Fatalf("unresolved %+v", unresolved)
 	}
-	if got, _ := f.engine.Queue.Get(task.ID); got.Status.IsTerminal() {
+	if got, _ := f.engine.Tasks.Get(task.ID); got.Status.IsTerminal() {
 		t.Fatalf("cancel committed over failed retention: %+v", got)
 	}
 	if got := f.readBranch(task.WorkspaceRoot, "app.txt"); got != "unpromoted edit\n" {
@@ -225,14 +225,14 @@ func TestFailedRetentionKeepsTheTreeAndReportsUnresolvedThroughEveryCancelPath(t
 				if path == "queue_cancel" {
 					return f.engine.Queue.Cancel(t.Context(), task.ID, nil)
 				}
-				return (&worker.RunStopService{Queue: f.engine.Queue}).CancelWorkersByRunID(t.Context(), runID, "stop")
+				return (&worker.RunStopService{Queue: f.engine.Queue, Tasks: f.engine.Tasks}).CancelWorkersByRunID(t.Context(), runID, "stop")
 			}
 
 			assertRetentionBlocked(t, f, task, cancel())
 
 			diskFull = false
 			testutil.FailErr(t, "retry", cancel())
-			if got, _ := f.engine.Queue.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+			if got, _ := f.engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusCanceled {
 				t.Fatalf("retry: %+v", got)
 			}
 			if got := retainedFile(t, onlyRecord(t, f.engine, task.ID), "app.txt"); got != "unpromoted edit\n" {
@@ -263,7 +263,7 @@ func TestCancelWithNoUsableBaseRetainsTheWholeTreeWithUnknownScope(t *testing.T)
 
 			testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 
-			if got, _ := f.engine.Queue.Get(task.ID); got.Status != api.WorkerStatusCanceled {
+			if got, _ := f.engine.Tasks.Get(task.ID); got.Status != api.WorkerStatusCanceled {
 				t.Fatalf("cancel: %+v", got)
 			}
 			if _, err := os.Lstat(task.WorkspaceRoot); !errors.Is(err, os.ErrNotExist) {

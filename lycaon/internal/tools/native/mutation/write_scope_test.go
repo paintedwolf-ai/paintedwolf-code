@@ -48,3 +48,29 @@ func TestTouchCoordinatorWriteScopeRefusal(t *testing.T) {
 		})
 	}
 }
+
+func TestRecursiveCopyScopePreflightsDescendants(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		patterns []string
+		allowed  bool
+	}{
+		{"unrestricted", nil, true},
+		{"unresolved", []string{"{job}/**"}, false},
+		{"excluded child", []string{"tree", "tree/**", "copy", "copy/a", "copy/{job}"}, false},
+		{"admitted children", []string{"tree", "tree/**", "copy", "copy/**", "{job}/**"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := mutationBoundary(tc.patterns...)
+			h := newHarnessWithBoundary(t, map[string]string{"tree/a": "a", "tree/b": "b"}, b)
+			r := h.run("", "cp", "-r", "tree", "copy")
+			if tc.allowed {
+				if r.err != nil || r.result.Status != 0 || h.read("copy/a") != "a" || h.read("copy/b") != "b" {
+					t.Fatalf("admitted copy %v %v", r.result, r.err)
+				}
+			} else if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != "WRITE_SCOPE_DENIED" || r.result.EffectCertainty != toolcontract.NoEffect || !h.absent("copy") {
+				t.Fatalf("copy escaped scope %v %v", r.result, r.err)
+			}
+		})
+	}
+}

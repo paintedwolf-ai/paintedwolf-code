@@ -261,7 +261,7 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, filesystem *mutation.
 	}
 	mode := effectMode(spec, parsed, bound)
 	review := bound.Review(reviewID)
-	review.PathTargets = gitPathTargets(bound, parsed, mode, paths.Cwd().Abs)
+	review.PathTargets = gitPathTargets(bound, parsed, mode, paths)
 	return Prepared{
 		Command:    spec.Name,
 		Operation:  o.ops[spec.Name],

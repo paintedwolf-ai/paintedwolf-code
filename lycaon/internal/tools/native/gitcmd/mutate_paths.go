@@ -22,7 +22,8 @@ import (
 
 func resolveCommandDir(ctx context.Context, p Prepared, stderr io.Writer, write bool) (string, int, error) {
 	dir := p.paths.Cwd().Abs
-	for _, next := range p.command.dirs {
+	for _, field := range p.command.dirs {
+		next := field.Value
 		if filepath.IsAbs(next) {
 			dir = next
 		} else {
@@ -49,7 +50,8 @@ func resolveCommandDir(ctx context.Context, p Prepared, stderr io.Writer, write 
 // command binds it before it runs anything there.
 func (p Prepared) commandDir() string {
 	dir := p.paths.Cwd().Abs
-	for _, next := range p.command.dirs {
+	for _, field := range p.command.dirs {
+		next := field.Value
 		if filepath.IsAbs(next) {
 			dir = next
 		} else {

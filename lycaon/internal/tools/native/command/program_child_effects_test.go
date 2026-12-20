@@ -17,13 +17,13 @@ import (
 func TestDispatcherPreflightClassifiesItsChild(t *testing.T) {
 	catalog, err := toolcontract.ReadOnlyLanguageV1()
 	testutil.FailErr(t, "catalog", err)
-	d := &ProgramDispatcher{binder: commandprogram.CatalogBinder{}, run: &programRun{commands: commandIndex(catalog)}}
+	c := &childEffects{binder: commandprogram.CatalogBinder{}, commands: commandIndex(catalog)}
 	effects := func(source string) toolcontract.CommandEffects {
 		var argv commandprogram.Fields
 		for _, word := range strings.Fields(source) {
 			argv = append(argv, commandprogram.Field{Value: word})
 		}
-		return d.boundChildEffects(t.Context(), d.run.commands[argv[0].Value], commandprogram.OperationRequest{Argv: argv})
+		return c.boundChild(t.Context(), c.commands[argv[0].Value], commandprogram.OperationRequest{Argv: argv})
 	}
 	has := func(set toolcontract.CommandEffects, class toolcontract.CommandEffectClass) bool {
 		for _, c := range set.Classes() {
@@ -76,14 +76,14 @@ func TestDispatcherPreflightUsesTheChildsSelectedMode(t *testing.T) {
 		}
 		return "", false
 	}
-	d := &ProgramDispatcher{binder: commandprogram.CatalogBinder{}, run: &programRun{commands: commandIndex(catalog)},
+	c := &childEffects{binder: commandprogram.CatalogBinder{}, commands: commandIndex(catalog),
 		natives: map[string]NativeOperation{"sort": {SelectMode: selector}, "yq": {SelectMode: selector}}}
 	effects := func(source string) toolcontract.CommandEffects {
 		var argv commandprogram.Fields
 		for _, word := range strings.Fields(source) {
 			argv = append(argv, commandprogram.Field{Value: word})
 		}
-		return d.boundChildEffects(t.Context(), d.run.commands[argv[0].Value], commandprogram.OperationRequest{Argv: argv})
+		return c.boundChild(t.Context(), c.commands[argv[0].Value], commandprogram.OperationRequest{Argv: argv})
 	}
 	mutates := func(set toolcontract.CommandEffects) bool {
 		return slices.Contains(set.Classes(), toolcontract.CommandMutation)
@@ -99,5 +99,58 @@ func TestDispatcherPreflightUsesTheChildsSelectedMode(t *testing.T) {
 	}
 	if !slices.Contains(asked, "sort file") || !slices.Contains(asked, "yq .a {} +") {
 		t.Errorf("selectors asked %q", asked)
+	}
+}
+
+type reopeningStreams struct{ opened *int }
+
+func (reopeningStreams) RequiredEffects() toolcontract.CommandEffects { return 0 }
+func (reopeningStreams) CheckOutputAdmission(context.Context) error   { return nil }
+func (s reopeningStreams) PrepareStreams(context.Context) (commandprogram.Streams, error) {
+	*s.opened++
+	return commandprogram.Streams{}, nil
+}
+
+// A nested child is its own execution under the parent's scope and process
+// controls. Its effect mode and gap are its own facts, it never reopens the
+// parent's redirections, and a lost reserved folder stays attached to every
+// variable the child inherits with the parent's value.
+func TestNestedRequestDerivesItsOwnAuthority(t *testing.T) {
+	opened := 0
+	parent := commandprogram.OperationRequest{
+		Wait: &commandprogram.ExecutionWait{},
+		Invocation: toolcontract.OperationInvocation{
+			Identity: toolcontract.ExecutionIdentity{ProgramID: "program", NodeID: "node", ExecutionID: "parent"},
+			Scope:    toolcontract.OperationScope{Kind: toolcontract.ProjectOperationScope, ProjectID: "project"},
+		},
+		OperationID:           "env",
+		Argv:                  commandprogram.Fields{{Value: "env"}, {Value: "rm"}, {Value: "x"}},
+		Environment:           []string{"KEPT=@db/a", "OVERRIDDEN=@db/b", "REMOVED=@db/c", "PLAIN=ok"},
+		UnresolvedEnvironment: []string{"KEPT", "OVERRIDDEN", "REMOVED"},
+		EffectMode:            "read",
+		Gap:                   &toolcontract.NativeGap{Command: "env", Code: "COMMAND_OPTION_UNSUPPORTED"},
+		StreamPreparation:     reopeningStreams{opened: &opened},
+		Process:               commandprogram.ChildProcess{IgnoreHangup: true},
+	}
+	argv := commandprogram.Fields{{Value: "rm"}, {Value: "x"}}
+	child := nestedRequest(parent, argv, map[string]string{"KEPT": "@db/a", "OVERRIDDEN": "./local", "PLAIN": "ok", "ADDED": "@db/a"})
+
+	if child.Invocation.Identity.ParentExecutionID != "parent" || child.Invocation.Identity.ExecutionID == "parent" || child.Invocation.Scope != parent.Invocation.Scope {
+		t.Fatalf("child identity = %+v scope %+v, want a new execution under the parent's scope", child.Invocation.Identity, child.Invocation.Scope)
+	}
+	if child.Wait != parent.Wait || !child.Process.IgnoreHangup || child.OperationID != "rm" || len(child.Argv) != 2 {
+		t.Fatalf("child = %+v, want the parent's wait and process controls on its own argv", child)
+	}
+	if want := []string{"ADDED=@db/a", "KEPT=@db/a", "OVERRIDDEN=./local", "PLAIN=ok"}; !slices.Equal(child.Environment, want) {
+		t.Fatalf("child environment = %q, want %q", child.Environment, want)
+	}
+	if want := []string{"KEPT"}; !slices.Equal(child.UnresolvedEnvironment, want) {
+		t.Fatalf("child unresolved environment = %q, want %q", child.UnresolvedEnvironment, want)
+	}
+	if child.EffectMode != "" || child.Gap != nil {
+		t.Fatalf("child effect mode %q gap %+v, want neither inherited from the parent", child.EffectMode, child.Gap)
+	}
+	if err := child.CheckOutputAdmission(t.Context()); err != nil || child.StreamPreparation != nil || opened != 0 {
+		t.Fatalf("child stream preparation %v opened %d err %v, want the parent's prepared streams only", child.StreamPreparation, opened, err)
 	}
 }

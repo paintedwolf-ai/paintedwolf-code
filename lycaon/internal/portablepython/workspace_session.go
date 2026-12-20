@@ -1,0 +1,329 @@
+package portablepython
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"maps"
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
+)
+
+const maxWorkspaceConnections = 16
+
+type workspaceConnection struct {
+	reader   *shell.Reader
+	cursor   *shell.Cursor
+	cursorID string
+}
+
+type workspaceSession struct {
+	access      Databases
+	cancel      context.CancelFunc
+	failed      bool
+	ctx         context.Context
+	latch       *pythonruntime.StopLatch
+	observer    pythonruntime.OperationObserver
+	connections map[string]*workspaceConnection
+	usage       WorkspaceUsage
+	// stages holds at most one staged image per root for the invocation.
+	stages map[string]shell.Staging
+}
+
+func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.StopLatch, observer pythonruntime.OperationObserver) *workspaceSession {
+	if !workspace.NamespaceName(d.Namespace) || d.Validate == nil || d.Budget == nil || d.Broker == nil || len(d.Order) == 0 || len(d.Order) != len(d.Roots) || len(d.Order) > 512 {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, v := range d.Order {
+		if !strings.HasSuffix(v, ".db") || strings.ContainsAny(v, "/\\\x00") || len(v) > 256 || d.Roots[v] == "" || seen[v] {
+			return nil
+		}
+		seen[v] = true
+	}
+	d.Roots = maps.Clone(d.Roots)
+	d.Order = slices.Clone(d.Order)
+	ctx, cancel := context.WithCancel(ctx)
+	latch.RegisterSealer(cancel)
+	d.Writable = maps.Clone(d.Writable)
+	s := &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, connections: map[string]*workspaceConnection{}, stages: map[string]shell.Staging{}}
+	if !s.valid() {
+		s.cancel()
+		return nil
+	}
+	return s
+}
+func (s *workspaceSession) valid() bool {
+	return s.ctx.Err() == nil && !s.latch.Stopped() && s.access.Validate(s.ctx) == nil
+}
+func workspaceID() string {
+	var b [16]byte
+	rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+func (s *workspaceSession) closeConnection(id string) error {
+	conn := s.connections[id]
+	if conn == nil {
+		return nil
+	}
+	delete(s.connections, id)
+	err := conn.reader.Close()
+	if err != nil {
+		s.failed = true
+	}
+	conn.cursor = nil
+	conn.cursorID = ""
+	return err
+}
+
+func (s *workspaceSession) closeConnections() error {
+	var errs []error
+	for id := range s.connections {
+		errs = append(errs, s.closeConnection(id))
+	}
+	return errors.Join(errs...)
+}
+
+func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor) {
+	s.usage.Requests++
+	s.observer.RecordOutcome(s.ctx, "workspace", pythonruntime.OperationOutcome{HostWorkCharged: 1 + uint64(len(b)/1024)})
+	req, err := parseWorkspaceFrame(b)
+	var reply workspaceReply
+	var guard *shell.Cursor
+	if err == nil && s.valid() && s.usage.Requests <= 32768 {
+		reply, guard, err = s.handle(req)
+	} else {
+		err = errWorkspace
+	}
+	if err != nil {
+		s.usage.Refused++
+		reason := string(shell.Kind(err))
+		if errors.Is(err, shell.ErrPartial) {
+			s.usage.Partial++
+			reason = "partial"
+		}
+		reply = workspaceReply{Error: reason}
+		guard = nil
+	}
+	data, err := json.Marshal(reply)
+	if err != nil || len(data) > workspaceResponse || len(data) > workspaceTotal-s.usage.Bytes {
+		s.usage.Refused++
+		_ = s.closeConnections()
+		return []byte(`{"error":"limit"}`), nil
+	}
+	s.observer.RecordOutcome(s.ctx, "workspace", pythonruntime.OperationOutcome{
+		Succeeded: reply.Error == "", BytesTransferred: int64(len(data)), HostWorkCharged: 1 + uint64(len(data)/1024+len(reply.Rows)),
+	})
+	if !s.valid() {
+		s.failed = true
+		return nil, nil
+	}
+	s.usage.Bytes += len(data)
+	return data, guard
+}
+
+func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *shell.Cursor, error) {
+	var out workspaceReply
+	if q.Action == "connect" {
+		if len(s.connections) >= maxWorkspaceConnections {
+			return out, nil, errWorkspace
+		}
+		in := shell.Invocation{Args: []string{q.Root}, Broker: guestBroker{Broker: s.access.Broker, access: s.access}, Budget: s.access.Budget}
+		open := shell.OpenReader
+		if s.access.Writable[s.access.name(q.Root)] {
+			b, err := s.staged(q.Root)
+			if err != nil {
+				return out, nil, err
+			}
+			in.Broker, open = b, shell.OpenStaged
+		}
+		r, err := open(s.ctx, in)
+		if err != nil {
+			return out, nil, err
+		}
+		id := workspaceID()
+		s.connections[id] = &workspaceConnection{reader: r}
+		out.Connection = id
+		return out, nil, nil
+	}
+	conn := s.connections[q.Connection]
+	if conn == nil {
+		return out, nil, errWorkspace
+	}
+	if q.Action == "execute" || q.Action == "rollback" || q.Action == "commit" {
+		s.usage.Statements++
+		if conn.cursor != nil || s.usage.Statements > shell.MaxStatements {
+			return out, nil, errWorkspace
+		}
+	}
+	switch q.Action {
+	case "rollback":
+		return out, nil, conn.reader.Rollback()
+	case "commit":
+		return out, nil, conn.reader.Commit()
+	case "close":
+		return out, nil, s.closeConnection(q.Connection)
+	case "execute":
+		p, err := q.parameters()
+		if err != nil {
+			return out, nil, err
+		}
+		if q.Begin {
+			if err := conn.reader.BeginImplicit(q.SQL); err != nil {
+				return out, nil, err
+			}
+		}
+		c, err := conn.reader.Execute(q.SQL, p)
+		if err != nil {
+			return out, nil, err
+		}
+		if len(c.Columns) == 0 {
+			closeErr := c.Close()
+			return out, c, closeErr
+		}
+		conn.cursorID = workspaceID()
+		conn.cursor = c
+		out.Cursor = conn.cursorID
+		out.Columns = c.Columns
+		return out, c, nil
+	}
+	c := conn.cursor
+	if c == nil || conn.cursorID != q.Cursor {
+		return out, nil, errWorkspace
+	}
+	switch q.Action {
+	case "close_cursor":
+		conn.cursor = nil
+		conn.cursorID = ""
+		closeErr := c.Close()
+		return out, c, closeErr
+	case "fetch":
+		if q.Count < 1 || q.Count > 32 {
+			return out, nil, errWorkspace
+		}
+		size := 0
+		for len(out.Rows) < q.Count && size < workspaceResponse/8 {
+			row, err := c.Next()
+			if err != nil || row == nil {
+				conn.cursor = nil
+				conn.cursorID = ""
+				out.Done = true
+				return out, c, err
+			}
+			values := make([]wireValue, len(row))
+			for i, v := range row {
+				enc, err := workspaceValue(v)
+				if err != nil {
+					_ = c.Close()
+					conn.cursor = nil
+					conn.cursorID = ""
+					return out, nil, err
+				}
+				values[i] = enc
+				size += len(enc.Data)*6 + 32
+				if size > workspaceResponse {
+					_ = c.Close()
+					conn.cursor = nil
+					conn.cursorID = ""
+					return out, nil, errWorkspace
+				}
+			}
+			out.Rows = append(out.Rows, values)
+			s.usage.Rows++
+		}
+		return out, c, nil
+	}
+	return out, nil, errWorkspace
+}
+
+// staged returns the invocation's staged image of a writable root, created
+// at the first connect so TEMP and transactions stay on one connection.
+func (s *workspaceSession) staged(public string) (guestBroker, error) {
+	b := guestBroker{Broker: s.access.Broker, access: s.access, operand: s.access.operand(public)}
+	if b.operand == "" {
+		return b, errWorkspace
+	}
+	if st := s.stages[b.operand]; st != nil {
+		b.stage = st
+		return b, nil
+	}
+	stager, ok := s.access.Broker.(shell.Stager)
+	if !ok {
+		return b, errWorkspace
+	}
+	st, err := stager.Stage(s.ctx, b.operand)
+	if err != nil {
+		return b, err
+	}
+	s.stages[b.operand] = st
+	b.stage = st
+	return b, nil
+}
+
+// settleStages discards every staged image. Until publication exists, a
+// staged change is reported as not published, never as an empty change.
+func (s *workspaceSession) settleStages(clean bool) (*DatabaseSettlement, error) {
+	var changed int
+	var errs []error
+	for operand, st := range s.stages {
+		changes, err := st.Changes()
+		if err != nil || !changes.Empty() {
+			changed++
+		}
+		errs = append(errs, st.Close())
+		delete(s.stages, operand)
+	}
+	if changed == 0 {
+		return nil, errors.Join(errs...)
+	}
+	outcome := &DatabaseSettlement{Outcome: DatabaseDiscarded, Roots: changed}
+	if clean {
+		outcome.Outcome = DatabaseUnpublished
+		errs = append(errs, ErrDatabaseUnpublished)
+	}
+	return outcome, errors.Join(errs...)
+}
+
+// WorkspaceAvailable reports importer support. The caller separately verifies
+// that the visible roots are eligible and no project import takes precedence.
+func (s *Service) WorkspaceAvailable() bool {
+	if s == nil || s.runtimeManifest == nil {
+		return false
+	}
+	r, ok := s.runtime.(*pythonruntime.NativeEngineRuntime)
+	return ok && r.WorkspaceAvailable()
+}
+
+// Mirror the verified bootstrap's project path. Never import project code to
+// decide eligibility. A denied lookup suppresses the extension only.
+func workspaceImportFree(ctx context.Context, inv pythonruntime.Invocation) bool {
+	if inv.Workspace == nil || inv.Mode == pythonruntime.ModeCLI {
+		return false
+	}
+	dir := path.Clean(inv.CWD)
+	if inv.Mode == pythonruntime.ModeScript {
+		script := inv.Script
+		if !path.IsAbs(script) {
+			script = path.Join(dir, script)
+		}
+		dir = path.Dir(script)
+	}
+	const mount = pythonruntime.DefaultGuestWorkspaceMount
+	if dir != mount && !strings.HasPrefix(dir, mount+"/") {
+		return false
+	}
+	for _, name := range pythonruntime.WorkspaceImportCandidates() {
+		if _, errno := inv.Workspace.Lstat(ctx, path.Join(dir, name)); errno != pythonruntime.ErrnoENOENT {
+			return false
+		}
+	}
+	return ctx.Err() == nil
+}

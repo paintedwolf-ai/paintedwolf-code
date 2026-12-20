@@ -1,0 +1,230 @@
+package workspace
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+)
+
+// OpenSource must only pin a lazy source. Parsing and registry lookups must
+// wait until after the guarded lease acquisition.
+type OpenSource func(ctx context.Context, key, rootID string) (relation.Source, io.Closer, error)
+
+type broker struct {
+	frame   *Frame
+	paired  *handoffGuard
+	acquire OpenSource
+	dir     string
+	disk    bool
+}
+
+// StoredBroker exposes a synthetic directory to SQLite and keeps the backing
+// files outside that directory and all ordinary command mounts.
+func (f *Frame) StoredBroker(dir string, allowDisk bool, source OpenSource) (shell.Broker, error) {
+	if f == nil || f.area.directory == nil || source == nil || !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || dir == f.area.directory.dir {
+		return nil, ErrUnavailable
+	}
+	return &broker{frame: f, acquire: source, dir: dir, disk: allowDisk}, nil
+}
+
+func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
+	if !filepath.IsAbs(operand) || strings.ContainsRune(operand, 0) || filepath.Clean(operand) != operand || filepath.Dir(operand) != b.dir {
+		return nil, ErrUnavailable
+	}
+	e, err := b.frame.Lookup(filepath.Base(operand))
+	if err != nil {
+		return nil, err
+	}
+	if e.records {
+		return b.openRecords(ctx, e)
+	}
+	var lease *shell.Lease
+	var closed atomic.Bool
+	validate := func(ctx context.Context, key string) error {
+		return b.frame.Guard(ctx, []string{e.Key, key}, func() error {
+			if closed.Load() {
+				return ErrStale
+			}
+			return nil
+		})
+	}
+	err = b.frame.Guard(ctx, []string{e.Key}, func() error {
+		ro := readonly || e.root.ReadOnly
+		candidate := &shell.Lease{RootID: e.Key, ReadOnly: ro || !b.disk, Validate: func(ctx context.Context) error { return validate(ctx, e.Key) }, Authorize: validate}
+		unpin, err := b.frame.area.directory.pin(ctx, !candidate.ReadOnly)
+		if err != nil {
+			return err
+		}
+		done, err := b.activate(ctx, candidate)
+		if err != nil {
+			unpin()
+			return err
+		}
+		release := func() { done(); unpin() }
+		source, hold, err := b.acquire(ctx, e.Key, e.root.ID)
+		if err != nil || source == nil || hold == nil {
+			release()
+			if hold != nil {
+				_ = hold.Close()
+			}
+			if err != nil {
+				return err
+			}
+			return ErrUnavailable
+		}
+		lease = candidate
+		lease.Source = source
+		lease.Close = sync.OnceValue(func() error { closed.Store(true); defer release(); return hold.Close() })
+		return nil
+	})
+	if err != nil {
+		if lease != nil {
+			_ = lease.Close()
+		}
+		return nil, err
+	}
+	if lease == nil {
+		return nil, ErrUnavailable
+	}
+	return lease, nil
+}
+
+// openRecords never touches session storage. The lease is memory only and
+// read-only, so the connection can hold TEMP objects and nothing else.
+func (b *broker) openRecords(ctx context.Context, e Entry) (*shell.Lease, error) {
+	var closed atomic.Bool
+	validate := func(ctx context.Context, key string) error {
+		return b.frame.Guard(ctx, []string{e.Key, key}, func() error {
+			if closed.Load() {
+				return ErrStale
+			}
+			return nil
+		})
+	}
+	var lease *shell.Lease
+	err := b.frame.Guard(ctx, []string{e.Key}, func() error {
+		unpin, err := b.frame.area.directory.pin(ctx, false)
+		if err != nil {
+			return err
+		}
+		lease = &shell.Lease{RootID: e.Key, ReadOnly: true, New: true, Memory: true, Records: true,
+			Validate: func(ctx context.Context) error { return validate(ctx, e.Key) }, Authorize: validate,
+			Close: sync.OnceValue(func() error { closed.Store(true); unpin(); return nil })}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return lease, nil
+}
+
+// The engine owns each session folder exclusively. A pending marker survives
+// process death; the next lease validates a completed but unacknowledged file
+// before recording success. A ready lease never grants creation authority.
+var initializing sync.Map
+
+func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
+	key := l.RootID
+	if !l.ReadOnly {
+		l.Acquire = func(ctx context.Context) (func(), error) { return b.frame.area.directory.acquire(ctx, key) }
+		l.Publish = func(ctx context.Context, n int64, commit func() error) error {
+			return b.frame.area.directory.publish(ctx, key, n, commit)
+		}
+	}
+	path := filepath.Join(b.frame.area.directory.dir, key+".sqlite")
+	mode := "rw"
+	if l.ReadOnly {
+		mode = "ro"
+		if !b.frame.area.directory.persisted() {
+			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+				return nil, ErrUnavailable
+			}
+			l.Memory = true
+			l.New = true
+			return func() {}, nil
+		}
+	}
+	db, err := privateDB(b.frame.area.directory.dir, mode)
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	defer func() { _ = db.Close() }()
+	var ready bool
+	err = db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE owner=?", key).Scan(&ready)
+	if err := privateSidecars(path, l.ReadOnly); err != nil {
+		return nil, err
+	}
+	info, statErr := os.Lstat(path)
+	missing := errors.Is(statErr, os.ErrNotExist)
+	if !missing && (statErr != nil || !info.Mode().IsRegular() || info.Size() == 0 && (ready || l.ReadOnly)) {
+		return nil, ErrUnavailable
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		if !missing {
+			return nil, ErrUnavailable
+		}
+		if l.ReadOnly {
+			l.Memory = true
+			l.New = true
+			return func() {}, nil
+		}
+		if _, err = db.ExecContext(ctx, "INSERT INTO activations VALUES(?,0)", key); err != nil {
+			return nil, ErrUnavailable
+		}
+	} else if err != nil {
+		return nil, ErrUnavailable
+	}
+	l.Path = path
+	if !missing {
+		if err := b.frame.area.directory.observeImage(key, info); err != nil {
+			return nil, err
+		}
+	}
+	if ready {
+		if missing {
+			return nil, ErrUnavailable
+		}
+		return func() {}, nil
+	}
+	if l.ReadOnly {
+		return nil, ErrUnavailable
+	}
+	if _, busy := initializing.LoadOrStore(path, true); busy {
+		return nil, ErrBusy
+	}
+	l.New = true
+	l.Initialized = func(ctx context.Context) error {
+		return b.frame.Guard(ctx, []string{key}, func() error {
+			info, err := os.Lstat(path)
+			if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+				return ErrUnavailable
+			}
+			if err := b.frame.area.directory.observeImage(key, info); err != nil {
+				return err
+			}
+			db, err := privateDB(b.frame.area.directory.dir, "rw")
+			if err != nil {
+				return ErrUnavailable
+			}
+			defer func() { _ = db.Close() }()
+			result, err := db.ExecContext(ctx, "UPDATE activations SET ready=1 WHERE owner=?", key)
+			if err != nil {
+				return ErrUnavailable
+			}
+			if n, err := result.RowsAffected(); err != nil || n != 1 {
+				return ErrUnavailable
+			}
+			return nil
+		})
+	}
+	return func() { initializing.Delete(path) }, nil
+}

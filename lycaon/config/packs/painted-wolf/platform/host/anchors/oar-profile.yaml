@@ -561,6 +561,44 @@ host_facts:
    type: (string) -> int
  - name: paintedwolf.tool_arg_bool
    type: (string) -> bool
+ - name: paintedwolf.database_commits
+   type: int
+ - name: paintedwolf.database_discovery
+   type: string
+ - name: paintedwolf.database_generation
+   type: int
+ - name: paintedwolf.database_invalid
+   type: bool
+ - name: paintedwolf.database_kind
+   type: string
+ - name: paintedwolf.database_limit
+   type: bool
+ - name: paintedwolf.database_partial
+   type: bool
+ - name: paintedwolf.database_readonly
+   type: bool
+ - name: paintedwolf.database_recovery
+   type: bool
+ - name: paintedwolf.database_relation
+   type: string
+ - name: paintedwolf.database_replay
+   type: bool
+ - name: paintedwolf.database_review
+   type: bool
+ - name: paintedwolf.database_stale
+   type: bool
+ - name: paintedwolf.database_statement
+   type: int
+ - name: paintedwolf.database_uncertain
+   type: bool
+ - name: paintedwolf.database_unresolved_calls
+   type: int
+ - name: paintedwolf.program_effects_final
+   type: bool
+ - name: paintedwolf.program_completed_effects
+   type: int
+ - name: paintedwolf.program_uncertain_effects
+   type: int
  - name: paintedwolf.native_command
    type: string
  - name: paintedwolf.source_line

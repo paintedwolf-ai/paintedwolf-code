@@ -38,9 +38,17 @@ import type {
   FindingsDigest,
   DraftVersionsResponse,
   ProgressDigest,
+  DatabaseReviewRequest,
+  DatabaseReviewResult,
+  SessionDatabases,
   ArtifactListResponse,
   InvocationReceiptList,
   CommandProgramReceiptPage,
+  InvestigationOptions,
+  InvestigationTransfer,
+  InvestigationReceipt,
+  DatabaseArchiveRequest,
+  DatabaseArchiveResult,
   QueueDraft,
   QueueMutateRequest,
   BackgroundProcessStopResult,
@@ -111,6 +119,9 @@ export interface SessionsClient {
   markSessionSeen(sessionId: string): Promise<Session>;
   previewSessionRewind(sessionId: string, req: RewindPreviewRequest): Promise<RewindPreviewResponse>;
   /** Reverses the reviewed source suffix and removes its transcript rows. */
+  reviewSessionDatabaseArchive(sessionId: string, req: DatabaseArchiveRequest): Promise<DatabaseArchiveResult>;
+  listSessionInvestigations(sessionId: string, rootId: string, cursor?: string): Promise<InvestigationOptions>;
+  transferSessionInvestigation(sessionId: string, req: InvestigationTransfer): Promise<InvestigationReceipt>;
   rewindSession(
     sessionId: string,
     req: RewindSessionRequest,
@@ -126,6 +137,8 @@ export interface SessionsClient {
   getSessionProgress(sessionId: string): Promise<ProgressDigest>;
   getSessionArtifact(sessionId: string, artifactId: string): Promise<Blob>;
   /** Every artifact of the session tree, following pages. */
+  listSessionDatabases(sessionId: string): Promise<SessionDatabases>;
+  reviewSessionDatabase(sessionId: string, request: DatabaseReviewRequest): Promise<DatabaseReviewResult>;
   listSessionArtifacts(sessionId: string): Promise<ArtifactListResponse>;
   listSessionInvocations(sessionId: string, opts?: { limit?: number; cursor?: string }): Promise<InvocationReceiptList>;
   /** One bounded page of a command program's host child receipts. */
@@ -256,6 +269,12 @@ export function createSessionsClient(j: JsonRequester, connection: BackendConnec
       j(`/v1/sessions/${sessionId}/abort`, jsonRequest("POST", req ?? {})),
     previewSessionRewind: (sessionId, req) =>
       j(`/v1/sessions/${sessionId}/rewind/preview`, jsonRequest("POST", req)),
+    reviewSessionDatabaseArchive: (sessionId, req) =>
+      j(`/v1/sessions/${sessionId}/archives`, jsonRequest("POST", req)),
+    listSessionInvestigations: (sessionId, rootId, cursor) =>
+      j(`/v1/sessions/${sessionId}/investigations${formatQuery({ root_id: rootId, cursor })}`),
+    transferSessionInvestigation: (sessionId, req) =>
+      j(`/v1/sessions/${sessionId}/investigations`, jsonRequest("POST", req)),
     rewindSession: (sessionId, req) =>
       j(`/v1/sessions/${sessionId}/rewind`, jsonRequest("POST", req)),
     markSessionSeen: (sessionId) =>
@@ -279,6 +298,10 @@ export function createSessionsClient(j: JsonRequester, connection: BackendConnec
         `/v1/sessions/${sessionId}/artifacts/${artifactId}`,
         { cache: "no-store" },
       ),
+    listSessionDatabases: (sessionId) =>
+      j(`/v1/sessions/${sessionId}/databases`, { cache: "no-store" }),
+    reviewSessionDatabase: (sessionId, request) =>
+      j(`/v1/sessions/${sessionId}/databases/review`, jsonRequest("POST", request)),
     listSessionArtifacts: async (sessionId) => {
       const artifacts: ArtifactListResponse["artifacts"] = [];
       let cursor: string | undefined;
