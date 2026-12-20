@@ -1,6 +1,6 @@
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
@@ -388,8 +388,12 @@ const stableAppStateE2e = livenessE2e.extend<{ stableAppState: void; requiresDef
   requiresDefaultModel: [true, { option: true }],
   stableAppState: [
     async ({ page, request, requiresDefaultModel }, use) => {
-      createdProjects.set(request, new Set());
-      createdTempDirs.set(request, new Set());
+      const projects = new Set<string>();
+      const tempDirs = new Set<string>();
+      createdProjects.set(request, projects);
+      createdProjects.set(page.request, projects);
+      createdTempDirs.set(request, tempDirs);
+      createdTempDirs.set(page.request, tempDirs);
       if (process.env.LYCAON_LLM_MANUAL === "1") {
         const { apiUrl, token } = apiConfig();
         const response = await request.post(`${apiUrl}/harness/llm/auto`, {
@@ -409,10 +413,12 @@ const stableAppStateE2e = livenessE2e.extend<{ stableAppState: void; requiresDef
           for (const id of ids) await apiRemoveProject(request, id);
         } finally {
           createdProjects.delete(request);
-          for (const dir of [...(createdTempDirs.get(request) ?? [])].reverse()) {
+          createdProjects.delete(page.request);
+          for (const dir of [...tempDirs].reverse()) {
             rmSync(dir, { recursive: true, force: true });
           }
           createdTempDirs.delete(request);
+          createdTempDirs.delete(page.request);
         }
       }
     },
@@ -463,6 +469,13 @@ export function e2eTempDir(
   mkdirSync(base, { recursive: true });
   const dir = mkdtempSync(path.join(base, `${prefix}-`));
   createdTempDirs.get(request)?.add(dir);
+  return dir;
+}
+
+/** Copies the shared fixture project into an isolated per-test directory cleaned up on teardown. */
+export function e2eFixtureCopy(request: APIRequestContext): string {
+  const dir = e2eTempDir(request, "e2e-fixture");
+  cpSync(E2E_FIXTURE_PROJECT, dir, { recursive: true });
   return dir;
 }
 
@@ -741,7 +754,7 @@ export async function openNewChatSession(page: Page): Promise<string> {
 export async function bootstrapActiveProject(
   page: Page,
   request: APIRequestContext,
-  rootPath = E2E_FIXTURE_PROJECT,
+  rootPath = e2eFixtureCopy(request),
   name = e2eUniqueLabel("E2E"),
   opts?: {
     contextNav?: { visible?: string[] };
@@ -777,7 +790,7 @@ export async function bootstrapChatSession(
   const project = await bootstrapActiveProject(
     page,
     req,
-    E2E_FIXTURE_PROJECT,
+    e2eFixtureCopy(req),
     e2eUniqueLabel("E2E"),
     opts,
   );
