@@ -344,13 +344,13 @@ func TestIdleEnrichmentAdvancesAcrossFullExcludedPagesToReachGap(t *testing.T) {
 		api.Message{
 			ID:        "omitted-call-320",
 			Role:      api.MessageRoleAssistant,
-			ToolCalls: []api.ToolCall{{ID: "call-320", Name: "read", Arguments: `{"path":"gap.go"}`}},
+			ToolCalls: []api.ToolCall{{ID: "call-320", Name: "read", Args: map[string]any{"path": "gap.go"}}},
 		},
 		api.Message{
 			ID:         "omitted-res-321",
 			Role:       api.MessageRoleTool,
 			Content:    "omitted tool result beyond excluded pages.",
-			ToolResult: &api.ToolResult{ToolCallID: "call-320", Name: "read", Content: "omitted tool result beyond excluded pages."},
+			ToolResult: &api.ToolResult{ToolCallID: "call-320", Tool: "read", Content: "omitted tool result beyond excluded pages."},
 		},
 	)
 	for i := 322; i <= 325; i++ {

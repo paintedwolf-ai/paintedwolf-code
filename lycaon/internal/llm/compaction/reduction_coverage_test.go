@@ -477,14 +477,14 @@ func TestGapScanPreservesToolGroupAcrossRawPageBoundary(t *testing.T) {
 			ID:        "tool-call-80",
 			Ord:       80,
 			Role:      api.MessageRoleAssistant,
-			ToolCalls: []api.ToolCall{{ID: "call-boundary-80", Name: "read", Arguments: `{"path":"a.go"}`}},
+			ToolCalls: []api.ToolCall{{ID: "call-boundary-80", Name: "read", Args: map[string]any{"path": "a.go"}}},
 		},
 		api.Message{
 			ID:         "tool-res-81",
 			Ord:        81,
 			Role:       api.MessageRoleTool,
 			Content:    "boundary-tool-output-81",
-			ToolResult: &api.ToolResult{ToolCallID: "call-boundary-80", Name: "read", Content: "boundary-tool-output-81"},
+			ToolResult: &api.ToolResult{ToolCallID: "call-boundary-80", Tool: "read", Content: "boundary-tool-output-81"},
 		},
 	)
 	readRange := func(_ context.Context, afterOrd, throughOrd int64, limit int) ([]api.Message, int64, error) {
@@ -547,7 +547,7 @@ func TestGapScanConvergesPastWithdrawnAndUnansweredCallsBeyondScanBudget(t *test
 				Ord:         1,
 				Role:        api.MessageRoleAssistant,
 				DraftStatus: api.DraftStatusWithdrawn,
-				ToolCalls:   []api.ToolCall{{ID: "withdrawn-tc-1", Name: "read", Arguments: `{"path":"a.go"}`}},
+				ToolCalls:   []api.ToolCall{{ID: "withdrawn-tc-1", Name: "read", Args: map[string]any{"path": "a.go"}}},
 			},
 		},
 		{
@@ -556,7 +556,7 @@ func TestGapScanConvergesPastWithdrawnAndUnansweredCallsBeyondScanBudget(t *test
 				ID:        "orphan-call-1",
 				Ord:       1,
 				Role:      api.MessageRoleAssistant,
-				ToolCalls: []api.ToolCall{{ID: "orphan-tc-1", Name: "read", Arguments: `{"path":"b.go"}`}},
+				ToolCalls: []api.ToolCall{{ID: "orphan-tc-1", Name: "read", Args: map[string]any{"path": "b.go"}}},
 			},
 		},
 	}
