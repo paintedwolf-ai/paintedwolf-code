@@ -48,29 +48,34 @@ func TestSuiteCleanupCancelsBlockedReleaseAtSharedDeadline(t *testing.T) {
 func TestSuiteCleanupCompletesNormallyUnderSharedDeadline(t *testing.T) {
 	t.Parallel()
 
-	started := time.Unix(1_000, 0)
-	wantDeadline, ok := testutil.WaitDeadline(t)
-	if !ok {
-		wantDeadline = started.Add(time.Minute)
-	}
+	started := time.Now()
+	wantDeadline, wantBounded := testutil.WaitDeadline(t)
 	var called bool
 	var seenDeadline time.Time
 	var hadDeadline bool
+	var releaseErr error
 
 	cleanup := suiteCleanup(started, func(ctx context.Context) error {
 		called = true
 		seenDeadline, hadDeadline = ctx.Deadline()
-		return nil
+		releaseErr = ctx.Err()
+		return releaseErr
 	}, func(time.Time) (time.Time, bool) {
-		return wantDeadline, true
+		return wantDeadline, wantBounded
 	})
 
 	cleanup()
 	if !called {
 		t.Fatal("suite cleanup did not call release")
 	}
-	if !hadDeadline || !seenDeadline.Equal(wantDeadline) {
-		t.Fatalf("release context deadline = %v (%v), want %v (true)", seenDeadline, hadDeadline, wantDeadline)
+	if releaseErr != nil {
+		t.Fatalf("release observed canceled context: %v", releaseErr)
+	}
+	if hadDeadline != wantBounded {
+		t.Fatalf("release context has deadline = %v, want %v", hadDeadline, wantBounded)
+	}
+	if wantBounded && !seenDeadline.Equal(wantDeadline) {
+		t.Fatalf("release context deadline = %v, want %v", seenDeadline, wantDeadline)
 	}
 }
 
