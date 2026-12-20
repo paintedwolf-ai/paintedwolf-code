@@ -9,7 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -277,6 +277,20 @@ func TestRecordsStopRecoveryTargetsAndPostCommitSafety(t *testing.T) {
 	}
 }
 
+type capturingRejectFormatter struct {
+	inner oar.RejectFormatter
+	last  map[string]any
+}
+
+func (f *capturingRejectFormatter) Format(code string, data map[string]any) (string, error) {
+	cp := make(map[string]any, len(data))
+	for k, v := range data {
+		cp[k] = v
+	}
+	f.last = cp
+	return f.inner.Format(code, data)
+}
+
 // Delivering the same original COMMAND_RECORDS_READ_ONLY rejection after
 // narrowing to Ask mode, a read-only profile or revoked authority must emit no
 // writable roots and no omitted count.
@@ -291,7 +305,8 @@ func TestRecordsReadOnlyNarrowingDropsWritableRoots(t *testing.T) {
 	pipeline.EnableAnchor(oar.AnchorToolRejected)
 	cfg, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "hints", err)
-	plane := &toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(guidance.NewStaticRejectFormatter(cfg), nil)}
+	capture := &capturingRejectFormatter{inner: guidance.NewStaticRejectFormatter(cfg)}
+	plane := &toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(capture, nil)}
 
 	roEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	testutil.FailErr(t, "ro effects", err)
@@ -338,8 +353,9 @@ func TestRecordsReadOnlyNarrowingDropsWritableRoots(t *testing.T) {
 		toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "session": true}}),
 	)
 
-	deliver := func(mode, profile string) string {
+	deliver := func(mode, profile string) (string, map[string]any) {
 		t.Helper()
+		capture.last = nil
 		dctx := curationctx.WithSession(ctx, curationctx.Session{SessionID: "s1", Mode: mode})
 		dctx = toolreach.WithRequest(dctx, cmdReach)
 		rErr := plane.RejectObservation(dctx, "command", profile, map[string]any{"command": `sqlite3 "$db/records.db" 'DELETE FROM messages'`}, orig)
@@ -347,65 +363,45 @@ func TestRecordsReadOnlyNarrowingDropsWritableRoots(t *testing.T) {
 		if !ok || ref == nil {
 			t.Fatalf("mode=%s profile=%s: expected refusal, got %v", mode, profile, rErr)
 		}
-		return ref.Body
+		return ref.Body, capture.last
 	}
 
-	checkOrder := func(body string, expected []string, more int) error {
-		pos := 0
-		for _, op := range expected {
-			idx := strings.Index(body[pos:], op)
-			if idx < 0 {
-				return fmt.Errorf("missing %s in order", op)
+	assertNoWritableFacts := func(label, body string, data map[string]any) {
+		t.Helper()
+		gotRoots, _ := data["database_roots"].([]string)
+		gotMore, _ := data["database_roots_more"].(int)
+		if len(gotRoots) != 0 || gotMore != 0 || data["database_writable"] == true {
+			t.Fatalf("%s leaked writable facts: roots=%v more=%d writable=%v", label, gotRoots, gotMore, data["database_writable"])
+		}
+		for _, op := range wantRoots {
+			if strings.Contains(body, op) {
+				t.Fatalf("%s rendered leaked writable root %s: %s", label, op, body)
 			}
-			pos += idx + len(op)
 		}
-		if more > 0 && !strings.Contains(body[pos:], strconv.Itoa(more)) {
-			return fmt.Errorf("missing omitted count %d", more)
-		}
-		return nil
 	}
 
-	// 1. Original writable Agent recipient gets every capped root in order + omitted count, never stale roots.
-	agentBody := deliver("agent", "writable")
-	if strings.Contains(agentBody, "hidden-label") || strings.Contains(agentBody, "13") {
+	// 1. Original writable Agent recipient gets exact capped roots list in order
+	// and exact omitted count (never stale planted roots).
+	agentBody, agentData := deliver("agent", "writable")
+	gotRoots, _ := agentData["database_roots"].([]string)
+	gotMore, _ := agentData["database_roots_more"].(int)
+	if !slices.Equal(gotRoots, wantRoots) || gotMore != omitted {
+		t.Fatalf("writable agent facts: roots=%v (want %v), more=%d (want %d)", gotRoots, wantRoots, gotMore, omitted)
+	}
+	if strings.Contains(agentBody, "hidden-label") {
 		t.Fatalf("stale database_roots survived scrub: %s", agentBody)
-	}
-	if err := checkOrder(agentBody, wantRoots, omitted); err != nil {
-		t.Fatalf("writable agent delivery: %v\n%s", err, agentBody)
-	}
-	// Controls: dropping an interior operand or the omitted count fails checkOrder.
-	if err := checkOrder(strings.ReplaceAll(agentBody, wantRoots[len(wantRoots)/2], ""), wantRoots, omitted); err == nil {
-		t.Fatal("control failed: dropped interior operand passed")
-	}
-	if err := checkOrder(strings.ReplaceAll(agentBody, strconv.Itoa(omitted), ""), wantRoots, omitted); err == nil {
-		t.Fatal("control failed: dropped omitted count passed")
 	}
 
 	// 2. Narrowed to Ask mode (same original rejection): no writable roots or omitted count.
-	askBody := deliver("ask", "writable")
-	for _, op := range wantRoots {
-		if strings.Contains(askBody, op) {
-			t.Fatalf("narrowed Ask delivery leaked writable root %s: %s", op, askBody)
-		}
-	}
-	if strings.Contains(askBody, strconv.Itoa(omitted)) {
-		t.Fatalf("narrowed Ask delivery leaked omitted count %d: %s", omitted, askBody)
-	}
+	askBody, askData := deliver("ask", "writable")
+	assertNoWritableFacts("narrowed Ask", askBody, askData)
 
 	// 3. Narrowed to read-only profile (same original rejection): no writable roots or omitted count.
-	roBody := deliver("agent", "readonly")
-	for _, op := range wantRoots {
-		if strings.Contains(roBody, op) {
-			t.Fatalf("narrowed read-only delivery leaked writable root %s: %s", op, roBody)
-		}
-	}
+	roBody, roData := deliver("agent", "readonly")
+	assertNoWritableFacts("narrowed read-only", roBody, roData)
 
 	// 4. Narrowed to revoked authority (roots detached): no writable roots or omitted count.
 	reg.Roots = nil
-	revokedBody := deliver("agent", "writable")
-	for _, op := range wantRoots {
-		if strings.Contains(revokedBody, op) {
-			t.Fatalf("revoked delivery leaked writable root %s: %s", op, revokedBody)
-		}
-	}
+	revokedBody, revokedData := deliver("agent", "writable")
+	assertNoWritableFacts("revoked authority", revokedBody, revokedData)
 }
