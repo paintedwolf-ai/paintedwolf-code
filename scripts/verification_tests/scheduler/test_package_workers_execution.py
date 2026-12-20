@@ -5,6 +5,7 @@ import random
 import unittest
 
 from verification_lifecycle.package_workers import allocate, package_workers
+from verification_plan import execution_environment, request
 from verification_resources import bounded_environment, go_stage_environment
 
 
@@ -53,6 +54,11 @@ class PackageWorkerTests(unittest.TestCase):
             bounded = allocate({**env, "PW_TEST_PACKAGE_WORKERS": "stale"}, 6, packages, durations, race)
             self.assertEqual(bounded, env)
         self.assertEqual(allocate({}, 6, packages, durations, False, ["-cpu=1,2"]), {})
+        for name in ("race", "race=true", "cpu=1,2", "test.cpu=2", "parallel=1", "p=1"):
+            for prefix in ("-", "--"):
+                env = execution_environment({"GOFLAGS": f"-tags=integration {prefix}{name}"})
+                stage = request(["test:digest"], env)["stages"][0]
+                self.assertNotIn("PW_TEST_PACKAGE_WORKERS", allocate(env, 6, packages, durations, False, stage["flags"]))
         env = allocate({}, 6, packages, durations, False)
         stage = bounded_environment(go_stage_environment(env, 6, packages, False), 6)
         self.assertEqual(stage["GOFLAGS"], "-p=3")
