@@ -15,6 +15,7 @@ import tarfile
 import tempfile
 
 from .openpgp import keyring, run, selection
+from scripts.ci_policy.download import package_payload
 
 PACKAGE = "paintedwolf-repository-fixture"
 
@@ -78,9 +79,9 @@ def main():
         root = Path(__file__).resolve().parents[2]
         with tempfile.TemporaryFile() as archive:
             with tarfile.open(fileobj=archive, mode="w:gz") as bundle:
+                for rel_path, src_path in package_payload():
+                    bundle.add(src_path, arcname=f"scripts/{rel_path}")
                 for name in (
-                    "scripts/ci_policy/__init__.py",
-                    "scripts/ci_policy/download.py",
                     "scripts/release_semver.py",
                     "packaging/release-platforms.json",
                     "packaging/linux/support-matrix.json",

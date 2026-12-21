@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -206,23 +207,30 @@ class BuildImageTests(unittest.TestCase):
                 runpy.run_path(str(BUILDER), run_name="__main__")
                 initial_tar = (out / "portable-python-image.tar.gz").read_bytes()
                 kit = standalone_builder(root)
+                relocated = root / "relocated-standalone-builder"
+                shutil.copytree(kit, relocated)
+                # Ensure an unrelated parent directory cannot supply or shadow ci_policy.
+                decoy = root / "ci_policy"
+                decoy.mkdir()
+                (decoy / "__init__.py").write_text("")
+                (decoy / "download.py").write_text("raise AssertionError('unrelated parent ci_policy must not load')\n")
                 no_pythonpath_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
                 resolved_download = subprocess.check_output(
                     [
                         sys.executable,
                         "-B",
                         "-c",
-                        "import runpy, sys; ns = runpy.run_path(sys.argv[1]); "
-                        "print(ns['download_file'].__globals__['__file__'])",
-                        str(kit / BUILDER.name),
+                        "import runpy, sys; runpy.run_path(sys.argv[1]); "
+                        "print(sys.modules['ci_policy.download'].__file__)",
+                        str(relocated / BUILDER.name),
                     ],
                     cwd=root,
                     env=no_pythonpath_env,
                     text=True,
                 ).strip()
-                self.assertEqual(Path(resolved_download).resolve(), (kit / "ci_policy/download.py").resolve())
+                self.assertEqual(Path(resolved_download).resolve(), (relocated / "ci_policy/download.py").resolve())
                 subprocess.run(
-                    [sys.executable, "-B", str(kit / BUILDER.name), *standalone_command],
+                    [sys.executable, "-B", str(relocated / BUILDER.name), *standalone_command],
                     cwd=root,
                     env=isolated_kit_env(),
                     check=True,
