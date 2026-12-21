@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -18,8 +19,7 @@ import (
 func TestGetTranscriptPageProjectsWorkerSummaryAcrossSeparatedPagesAndRestart(t *testing.T) {
 	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "sessions.db")
-	db1, err := db.Open(dbPath)
-	testutil.FailErr(t, "open initial db", err)
+	db1 := testdbfixture.OpenPath(t, dbPath)
 	testdbseed.InsertProjectRoot(t, db1, testdbseed.DefaultProjectID, t.TempDir())
 	repos1 := store.NewSQL(db1)
 	svc1 := transcript.New(repos1.Sessions, repos1.Transcript, repos1.Turns, repos1.People, nil)
@@ -140,9 +140,7 @@ func TestGetTranscriptPageProjectsWorkerSummaryAcrossSeparatedPagesAndRestart(t 
 	testutil.FailErr(t, "close initial db", db1.Close())
 
 	// Reopen SQLite from disk (restart) and verify newer cross-page summary still wins.
-	db2, err := db.Open(dbPath)
-	testutil.FailErr(t, "reopen db after restart", err)
-	defer func() { _ = db2.Close() }()
+	db2 := testdbfixture.OpenPath(t, dbPath)
 	repos2 := store.NewSQL(db2)
 	svc2 := transcript.New(repos2.Sessions, repos2.Transcript, repos2.Turns, repos2.People, nil)
 	checkPageOne("after-restart", db2, svc2, repos2.Transcript)
