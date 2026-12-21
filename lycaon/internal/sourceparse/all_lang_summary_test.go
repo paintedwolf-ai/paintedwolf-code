@@ -293,7 +293,7 @@ func TestSummaryThresholdTwinsAcrossAllLanguages(t *testing.T) {
 			for _, size := range []int{31, 32, 33} {
 				w := padWorkspaceTo(workspace{tc.file: tc.src}, size)
 				sess := openSession(t, w)
-				defer sess.close()
+				t.Cleanup(sess.close)
 				defStatus := 0
 				if tc.lang == "java" {
 					defStatus = 3
