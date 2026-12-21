@@ -84,8 +84,8 @@ func (s staticSource) Load(_ context.Context, tables []string) (relation.Snapsho
 }
 
 func (s staticSource) EditCapabilities(context.Context) ([][]any, error) { return nil, nil }
-func (s staticSource) Preview(context.Context, relation.Intent) (relation.Plan, error) {
-	return relation.Plan{}, nil
+func (s staticSource) Preview(context.Context, relation.Intent) (relation.Preview, error) {
+	return relation.Preview{}, nil
 }
 
 type unlimitedBudget struct{}
@@ -144,9 +144,9 @@ func TestRecordsReachAliasesAndParameters(t *testing.T) {
 		t.Fatalf("Execute self-join: %v", err)
 	}
 	defer func() { _ = cur.Close() }()
-	row, ok, err := cur.Next()
-	if err != nil || !ok {
-		t.Fatalf("Next: ok=%t err=%v", ok, err)
+	row, err := cur.Next()
+	if err != nil || row == nil {
+		t.Fatalf("Next: row=%v err=%v", row, err)
 	}
 	if row[0] != "h-own" || row[1] != nil {
 		t.Fatalf("self-join row = %v, want [h-own <nil>] (other leg must be absent)", row)
@@ -434,7 +434,7 @@ func TestRecordsReachNoExistenceLeak(t *testing.T) {
 	}
 
 	kEmpty, dEmpty, mEmpty := probe(nil)
-	kFull, dFull, mFull := probe([]recordrelations.ProcessesRow{{Pid: 42, Ppid: 1, Name: "secret-proc", State: "running", Owned: 1, StartedAt: "2026-12-20T00:00:00Z"}})
+	kFull, dFull, mFull := probe([]recordrelations.ProcessesRow{{Pid: 42, Ppid: 1, Name: "secret-proc", State: "running", Owned: 1, StartedAt: strPtr("2026-12-20T00:00:00Z")}})
 	if kEmpty != shell.RecordsNotAvailable || kEmpty != kFull {
 		t.Fatalf("existence leaked via ErrorKind: empty=%q full=%q", kEmpty, kFull)
 	}
@@ -471,13 +471,13 @@ func TestRecordsReachRevocationAbortsOpenCursor(t *testing.T) {
 		t.Fatalf("Execute: %v", err)
 	}
 	defer func() { _ = cur.Close() }()
-	row, ok, err := cur.Next()
-	if err != nil || !ok || row[0] != "h1" {
-		t.Fatalf("first row = %v ok=%t err=%v", row, ok, err)
+	row, err := cur.Next()
+	if err != nil || row == nil || row[0] != "h1" {
+		t.Fatalf("first row = %v err=%v", row, err)
 	}
 	broker.revoked.Store(true)
-	if _, ok, err := cur.Next(); err == nil || ok {
-		t.Fatalf("revoked cursor yielded row ok=%t err=%v, want revocation error", ok, err)
+	if row, err := cur.Next(); err == nil || row != nil {
+		t.Fatalf("revoked cursor yielded row=%v err=%v, want revocation error", row, err)
 	}
 }
 
