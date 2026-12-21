@@ -38,6 +38,13 @@ components:
         provenance:
           type: string
           description: Host-recorded origin of the result.
+        next_round:
+          type: integer
+          minimum: 1
+          description: Round ordinal admitted in this round's settlement. Absent when none was.
+        next_refused:
+          $ref: worker.yaml#/components/schemas/WorkerRoundNextRefused
+          description: Why a round called for at settlement was not admitted. Absent when none was refused.
         policy_feedback:
           x-go-pointer: true
           $ref: worker.yaml#/components/schemas/WorkerPolicyFeedback

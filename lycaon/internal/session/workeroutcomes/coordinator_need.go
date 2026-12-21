@@ -169,8 +169,12 @@ func TaskResultWakesCoordinator(task *api.WorkerTask) bool {
 	}
 	var status api.WorkerSummaryStatus
 	legStatus := ""
+	nextRound := 0
+	var nextRefused api.WorkerRoundNextRefused
 	if task.Result != nil {
 		status = api.WorkerSummaryStatus(strings.TrimSpace(task.Result.Status))
+		nextRound = task.Result.NextRound
+		nextRefused = task.Result.NextRefused
 		if task.Result.CompletionReport != nil {
 			legStatus = strings.ToLower(strings.TrimSpace(task.Result.CompletionReport.LegStatus))
 		}
@@ -179,12 +183,12 @@ func TaskResultWakesCoordinator(task *api.WorkerTask) bool {
 		}
 	}
 	if status == "" {
-		if task.NextRound > 0 && task.NextRefused == "" {
+		if nextRound > 0 && nextRefused == "" {
 			return false
 		}
 		return true
 	}
-	return resultWakesCoordinator(status, legStatus, task.NextRound, task.NextRefused)
+	return resultWakesCoordinator(status, legStatus, nextRound, nextRefused)
 }
 
 // SummaryInputWakesCoordinator applies the same wake decision to a projected

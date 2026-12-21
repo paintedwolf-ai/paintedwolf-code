@@ -353,8 +353,6 @@ type WorkerTask struct {
 	WorkerName        string                  `json:"worker_name,omitempty"`
 	ParentWorkerName  string                  `json:"parent_worker_name,omitempty"`
 	Round             int                     `json:"round,omitempty"`
-	NextRound         int                     `json:"-"`
-	NextRefused       WorkerRoundNextRefused  `json:"-"`
 	ResultHandle      string                  `json:"result_handle,omitempty"`
 	ResultDisposition WorkerResultDisposition `json:"result_disposition,omitempty"`
 	ShelveReason      string                  `json:"shelve_reason,omitempty"`

@@ -216,7 +216,9 @@ func (m *State) parentSessionWorkerCycleIdleForWake(
 	if completing != nil {
 		excludeID = strings.TrimSpace(completing.ID)
 		workerRecordID = strings.TrimSpace(completing.WorkerRecordID)
-		nextRound = completing.NextRound
+		if completing.Result != nil {
+			nextRound = completing.Result.NextRound
+		}
 	}
 	for _, task := range active {
 		if excludeID != "" && task.ID == excludeID {
