@@ -224,163 +224,16 @@ func TestGeneratedStatusFromAuthoritativeFactsAndLegalDirectives(t *testing.T) {
 	}
 }
 
-func TestDocumentationOnlyChangesFromParsedStructure(t *testing.T) {
+type docOnlyCase struct {
+	name, path, body, before, after, want string
+}
+
+func runDocOnlyCases(t *testing.T, cases []docOnlyCase) {
+	t.Helper()
 	const query = `SELECT x.kind,x.match_state,coalesce(d.line,0),coalesce(d.col,0)
  FROM changes x LEFT JOIN diagnostics d ON d.entity_id=x.change_id AND d.reason='documentation_only'
  AND d.stage='comparison' AND d.relation='changes' AND d.path=x.path;`
-	longA := "// " + strings.Repeat("documentation ", 45) + "alpha."
-	longB := "// " + strings.Repeat("documentation ", 45) + "beta."
-	pyLongA := "# " + strings.Repeat("documentation ", 45) + "alpha."
-	pyLongB := "# " + strings.Repeat("documentation ", 45) + "beta."
-
-	for _, tc := range []struct {
-		name, path, body, before, after, want string
-	}{
-		{
-			name:   "go non-english comment",
-			path:   "a.go",
-			body:   "package p\nfunc F() int {\n\t%s\n\treturn 1\n}\n",
-			before: "// 日本語の説明",
-			after:  "// 更新された説明",
-			want:   "3|2",
-		},
-		{
-			name:   "go single-word comment",
-			path:   "a.go",
-			body:   "package p\nfunc F() int {\n\t%s\n\treturn 1\n}\n",
-			before: "// Clarify",
-			after:  "// Revise",
-			want:   "3|2",
-		},
-		{
-			name:   "go long comment over 512 chars",
-			path:   "a.go",
-			body:   "package p\nfunc F() int {\n\t%s\n\treturn 1\n}\n",
-			before: longA,
-			after:  longB,
-			want:   "3|2",
-		},
-		{
-			name:   "go prose with colon punctuation and literal C and func Example",
-			path:   "a.go",
-			body:   "package p\nconst lit = `\"C\" func Example`\nfunc F() int {\n\t%s\n\treturn 1\n}\n",
-			before: "// Note: build the line output type warning without go export.",
-			after:  "// Summary: ignore the line output type warning during build (1:2).",
-			want:   "4|2",
-		},
-		{
-			name:   "go comment in regular func beside real import C and Example func",
-			path:   "a.go",
-			body:   "package p\nimport \"C\"\nfunc ExampleDemo() {}\nfunc Helper() int {\n\t%s\n\treturn 1\n}\n",
-			before: "// Regular helper note.",
-			after:  "// Updated helper note.",
-			want:   "5|2",
-		},
-		{
-			name:   "go legacy +build constraint with space before package excluded",
-			path:   "a.go",
-			body:   "%s\n\npackage p\n",
-			before: "// +build linux",
-			after:  "// Ordinary comment.",
-			want:   "",
-		},
-		{
-			name:   "go legacy +build constraint with tab before package excluded",
-			path:   "a.go",
-			body:   "%s\n\npackage p\n",
-			before: "// +build\tlinux",
-			after:  "// Ordinary comment.",
-			want:   "",
-		},
-		{
-			name:   "go unknown compact directive excluded",
-			path:   "a.go",
-			body:   "package p\nfunc F() int {\n\t%s\n\treturn 1\n}\n",
-			before: "//custom:flag",
-			after:  "// Ordinary comment.",
-			want:   "",
-		},
-		{
-			name:   "go spaced unknown directive excluded",
-			path:   "a.go",
-			body:   "package p\nfunc F() int {\n\t%s\n\treturn 1\n}\n",
-			before: "// custom:directive",
-			after:  "// Ordinary comment.",
-			want:   "",
-		},
-		{
-			name:   "go example output syntax excluded",
-			path:   "a.go",
-			body:   "package p\nfunc F() int {\n\t%s\n\treturn 1\n}\n",
-			before: "// Output: 1",
-			after:  "// Output: 2",
-			want:   "",
-		},
-		{
-			name:   "python non-english single-word comment",
-			path:   "a.py",
-			body:   "def f():\n    %s\n    return 4\n",
-			before: "# Résumé",
-			after:  "# Corrigé",
-			want:   "2|5",
-		},
-		{
-			name:   "python long comment over 512 chars",
-			path:   "a.py",
-			body:   "def f():\n    %s\n    return 4\n",
-			before: pyLongA,
-			after:  pyLongB,
-			want:   "2|5",
-		},
-		{
-			name:   "python prose with colon punctuation and previously blacklisted words",
-			path:   "a.py",
-			body:   "def f():\n    %s\n    return 4\n",
-			before: "# Note: check the type and line output warning for coding style.",
-			after:  "# Summary: update the type and line output warning (ratio 1:2).",
-			want:   "2|5",
-		},
-		{
-			name:   "python coding comment past line 2 is ordinary comment",
-			path:   "a.py",
-			body:   "x = 1\ny = 2\ndef f():\n    %s\n    return 4\n",
-			before: "# coding: utf-8",
-			after:  "# Updated note.",
-			want:   "4|5",
-		},
-		{
-			name:   "python encoding on line 2 excluded",
-			path:   "a.py",
-			body:   "#!/usr/bin/python\n%s\ndef f(): return 4\n",
-			before: "# coding: utf-8",
-			after:  "# Ordinary note.",
-			want:   "",
-		},
-		{
-			name:   "python compact unknown directive excluded",
-			path:   "a.py",
-			body:   "def f():\n    %s\n    return 4\n",
-			before: "#custom:directive",
-			after:  "# Ordinary note.",
-			want:   "",
-		},
-		{
-			name:   "python spaced unknown directive excluded",
-			path:   "a.py",
-			body:   "def f():\n    %s\n    return 4\n",
-			before: "# custom:directive",
-			after:  "# Ordinary note.",
-			want:   "",
-		},
-		{
-			name:   "python double-spaced unknown directive excluded",
-			path:   "a.py",
-			body:   "def f():\n    %s\n    return 4\n",
-			before: "#  custom:directive",
-			after:  "# Ordinary note.",
-			want:   "",
-		},
-	} {
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, reverse := range []bool{false, true} {
 				a, b := tc.before, tc.after
@@ -410,9 +263,179 @@ func TestDocumentationOnlyChangesFromParsedStructure(t *testing.T) {
 	}
 }
 
-func TestProviderEditPolicyBehavioralSweep(t *testing.T) {
-	// Enumerate the authoritative edit capability inventory and account for
-	// callable, label, and unsupported/inapplicable cells.
+func TestGoDocumentationOnlyChangesFromParsedStructure(t *testing.T) {
+	longA := "// " + strings.Repeat("documentation ", 45) + "alpha."
+	longB := "// " + strings.Repeat("documentation ", 45) + "beta."
+	runDocOnlyCases(t, []docOnlyCase{
+		{
+			name:   "non-english comment",
+			path:   "a.go",
+			body:   "package p\nfunc F() int {\n\t%s\n\treturn 1\n}\n",
+			before: "// 日本語の説明",
+			after:  "// 更新された説明",
+			want:   "3|2",
+		},
+		{
+			name:   "single-word comment",
+			path:   "a.go",
+			body:   "package p\nfunc F() int {\n\t%s\n\treturn 1\n}\n",
+			before: "// Clarify",
+			after:  "// Revise",
+			want:   "3|2",
+		},
+		{
+			name:   "long comment over 512 chars",
+			path:   "a.go",
+			body:   "package p\nfunc F() int {\n\t%s\n\treturn 1\n}\n",
+			before: longA,
+			after:  longB,
+			want:   "3|2",
+		},
+		{
+			name:   "prose with colon punctuation and literal C and func Example",
+			path:   "a.go",
+			body:   "package p\nconst lit = `\"C\" func Example`\nfunc F() int {\n\t%s\n\treturn 1\n}\n",
+			before: "// Note: build the line output type warning without go export.",
+			after:  "// Summary: ignore the line output type warning during build (1:2).",
+			want:   "4|2",
+		},
+		{
+			name:   "comment in regular func beside real import C and Example func",
+			path:   "a.go",
+			body:   "package p\nimport \"C\"\nfunc ExampleDemo() {}\nfunc Helper() int {\n\t%s\n\treturn 1\n}\n",
+			before: "// Regular helper note.",
+			after:  "// Updated helper note.",
+			want:   "5|2",
+		},
+		{
+			name:   "legacy +build constraint with space before package excluded",
+			path:   "a.go",
+			body:   "%s\n\npackage p\n",
+			before: "// +build linux",
+			after:  "// Ordinary comment.",
+			want:   "",
+		},
+		{
+			name:   "legacy +build constraint with tab before package excluded",
+			path:   "a.go",
+			body:   "%s\n\npackage p\n",
+			before: "// +build\tlinux",
+			after:  "// Ordinary comment.",
+			want:   "",
+		},
+		{
+			name:   "unknown compact directive excluded",
+			path:   "a.go",
+			body:   "package p\nfunc F() int {\n\t%s\n\treturn 1\n}\n",
+			before: "//custom:flag",
+			after:  "// Ordinary comment.",
+			want:   "",
+		},
+		{
+			name:   "spaced unknown directive excluded",
+			path:   "a.go",
+			body:   "package p\nfunc F() int {\n\t%s\n\treturn 1\n}\n",
+			before: "// custom:directive",
+			after:  "// Ordinary comment.",
+			want:   "",
+		},
+		{
+			name:   "example output syntax excluded",
+			path:   "a.go",
+			body:   "package p\nfunc F() int {\n\t%s\n\treturn 1\n}\n",
+			before: "// Output: 1",
+			after:  "// Output: 2",
+			want:   "",
+		},
+	})
+}
+
+func TestPythonDocumentationOnlyChangesFromParsedStructure(t *testing.T) {
+	pyLongA := "# " + strings.Repeat("documentation ", 45) + "alpha."
+	pyLongB := "# " + strings.Repeat("documentation ", 45) + "beta."
+	runDocOnlyCases(t, []docOnlyCase{
+		{
+			name:   "non-english single-word comment",
+			path:   "a.py",
+			body:   "def f():\n    %s\n    return 4\n",
+			before: "# Résumé",
+			after:  "# Corrigé",
+			want:   "2|5",
+		},
+		{
+			name:   "long comment over 512 chars",
+			path:   "a.py",
+			body:   "def f():\n    %s\n    return 4\n",
+			before: pyLongA,
+			after:  pyLongB,
+			want:   "2|5",
+		},
+		{
+			name:   "prose with colon punctuation and previously blacklisted words",
+			path:   "a.py",
+			body:   "def f():\n    %s\n    return 4\n",
+			before: "# Note: check the type and line output warning for coding style.",
+			after:  "# Summary: update the type and line output warning (ratio 1:2).",
+			want:   "2|5",
+		},
+		{
+			name:   "coding comment past line 2 is ordinary comment",
+			path:   "a.py",
+			body:   "x = 1\ny = 2\ndef f():\n    %s\n    return 4\n",
+			before: "# coding: utf-8",
+			after:  "# Updated note.",
+			want:   "4|5",
+		},
+		{
+			name:   "encoding on line 2 excluded",
+			path:   "a.py",
+			body:   "#!/usr/bin/python\n%s\ndef f(): return 4\n",
+			before: "# coding: utf-8",
+			after:  "# Ordinary note.",
+			want:   "",
+		},
+		{
+			name:   "compact unknown directive excluded",
+			path:   "a.py",
+			body:   "def f():\n    %s\n    return 4\n",
+			before: "#custom:directive",
+			after:  "# Ordinary note.",
+			want:   "",
+		},
+		{
+			name:   "spaced unknown directive excluded",
+			path:   "a.py",
+			body:   "def f():\n    %s\n    return 4\n",
+			before: "# custom:directive",
+			after:  "# Ordinary note.",
+			want:   "",
+		},
+		{
+			name:   "double-spaced unknown directive excluded",
+			path:   "a.py",
+			body:   "def f():\n    %s\n    return 4\n",
+			before: "#  custom:directive",
+			after:  "# Ordinary note.",
+			want:   "",
+		},
+	})
+}
+
+type renameSweepCase struct {
+	name          string
+	lang          string
+	path          string
+	source        string
+	oldName       string
+	newName       string
+	competingName string
+	isLabel       bool
+	wantHunks     int
+	wantReason    string
+}
+
+func loadRenameCapabilities(t *testing.T) map[string]string {
+	t.Helper()
 	probe := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), workspace{}, New(), nil)
 	defer probe.Close()
 	caps, err := probe.EditCapabilities(t.Context())
@@ -424,24 +447,33 @@ func TestProviderEditPolicyBehavioralSweep(t *testing.T) {
 			renameSupport[lang] = support
 		}
 	}
-	if renameSupport["promql"] != "inapplicable" {
-		t.Fatalf("promql rename capability = %q, want inapplicable", renameSupport["promql"])
-	}
+	return renameSupport
+}
 
-	type sweepCase struct {
-		name          string
-		lang          string
-		path          string
-		source        string
-		oldName       string
-		newName       string
-		competingName string
-		isLabel       bool
-		wantHunks     int
-		wantReason    string
+func runRenameSweepCases(t *testing.T, renameSupport map[string]string, cases []renameSweepCase) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if renameSupport[tc.lang] != "partial" {
+				t.Fatalf("provider %q rename support = %q, want partial", tc.lang, renameSupport[tc.lang])
+			}
+			plan := previewRename(t, workspace{tc.path: tc.source}, tc.oldName, tc.newName)
+			if tc.wantReason == "" {
+				if plan.Reason != "" || len(plan.Hunks) != tc.wantHunks || plan.Digest == "" {
+					t.Fatalf("expected rename to succeed with %d hunks, got %+v", tc.wantHunks, plan)
+				}
+				updated := applyHunks(t, tc.source, plan.Hunks)
+				verifyReloadedTargetIdentity(t, tc.path, updated, tc.newName, tc.competingName, tc.isLabel)
+			} else if plan.Reason != tc.wantReason || len(plan.Hunks) != 0 {
+				t.Fatalf("got reason=%q hunks=%d, want reason=%q hunks=0", plan.Reason, len(plan.Hunks), tc.wantReason)
+			}
+		})
 	}
-	cases := []sweepCase{
-		// Callable providers — accepted cases with competing bindings
+}
+
+func TestCallableProviderRenameAdmissibilitySweep(t *testing.T) {
+	renameSupport := loadRenameCapabilities(t)
+	runRenameSweepCases(t, renameSupport, []renameSweepCase{
 		{
 			name:          "java accepts End",
 			lang:          "java",
@@ -473,6 +505,62 @@ func TestProviderEditPolicyBehavioralSweep(t *testing.T) {
 			wantHunks:     2,
 		},
 		{
+			name:          "go accepts val",
+			lang:          "go",
+			path:          "a.go",
+			source:        "package a\nfunc helper() int { return 1 }\nfunc other() int { return 2 }\nfunc run() int { return helper() + other() }\n",
+			oldName:       "helper",
+			newName:       "val",
+			competingName: "other",
+			wantHunks:     2,
+		},
+		{
+			name:          "python accepts end",
+			lang:          "python",
+			path:          "a.py",
+			source:        "def helper(): return 1\ndef other(): return 2\ndef run(): return helper() + other()\n",
+			oldName:       "helper",
+			newName:       "end",
+			competingName: "other",
+			wantHunks:     2,
+		},
+		{
+			name:          "rust accepts val",
+			lang:          "rust",
+			path:          "a.rs",
+			source:        "fn helper() -> i32 { 1 }\nfn other() -> i32 { 2 }\nfn run() -> i32 { helper() + other() }\n",
+			oldName:       "helper",
+			newName:       "val",
+			competingName: "other",
+			wantHunks:     2,
+		},
+		{
+			name:          "javascript accepts val",
+			lang:          "javascript",
+			path:          "a.js",
+			source:        "function helper() { return 1; }\nfunction other() { return 2; }\nfunction run() { return helper() + other(); }\n",
+			oldName:       "helper",
+			newName:       "val",
+			competingName: "other",
+			wantHunks:     2,
+		},
+		{
+			name:          "c accepts val",
+			lang:          "c",
+			path:          "a.c",
+			source:        "int helper(void) { return 1; }\nint other(void) { return 2; }\nint run(void) { return helper() + other(); }\n",
+			oldName:       "helper",
+			newName:       "val",
+			competingName: "other",
+			wantHunks:     2,
+		},
+	})
+}
+
+func TestCallableProviderRenameRefusalSweep(t *testing.T) {
+	renameSupport := loadRenameCapabilities(t)
+	runRenameSweepCases(t, renameSupport, []renameSweepCase{
+		{
 			name:       "java refuses standalone underscore _",
 			lang:       "java",
 			path:       "Calc.java",
@@ -489,16 +577,6 @@ func TestProviderEditPolicyBehavioralSweep(t *testing.T) {
 			oldName:    "helper",
 			newName:    "class",
 			wantReason: "unsafe_rename",
-		},
-		{
-			name:          "go accepts val",
-			lang:          "go",
-			path:          "a.go",
-			source:        "package a\nfunc helper() int { return 1 }\nfunc other() int { return 2 }\nfunc run() int { return helper() + other() }\n",
-			oldName:       "helper",
-			newName:       "val",
-			competingName: "other",
-			wantHunks:     2,
 		},
 		{
 			name:       "go refuses visibility flip to Exported",
@@ -519,16 +597,6 @@ func TestProviderEditPolicyBehavioralSweep(t *testing.T) {
 			wantReason: "unsafe_rename",
 		},
 		{
-			name:          "python accepts end",
-			lang:          "python",
-			path:          "a.py",
-			source:        "def helper(): return 1\ndef other(): return 2\ndef run(): return helper() + other()\n",
-			oldName:       "helper",
-			newName:       "end",
-			competingName: "other",
-			wantHunks:     2,
-		},
-		{
 			name:       "python refuses visibility flip to _helper",
 			lang:       "python",
 			path:       "a.py",
@@ -547,16 +615,6 @@ func TestProviderEditPolicyBehavioralSweep(t *testing.T) {
 			wantReason: "unsafe_rename",
 		},
 		{
-			name:          "rust accepts val",
-			lang:          "rust",
-			path:          "a.rs",
-			source:        "fn helper() -> i32 { 1 }\nfn other() -> i32 { 2 }\nfn run() -> i32 { helper() + other() }\n",
-			oldName:       "helper",
-			newName:       "val",
-			competingName: "other",
-			wantHunks:     2,
-		},
-		{
 			name:       "rust refuses keyword fn",
 			lang:       "rust",
 			path:       "a.rs",
@@ -564,16 +622,6 @@ func TestProviderEditPolicyBehavioralSweep(t *testing.T) {
 			oldName:    "helper",
 			newName:    "fn",
 			wantReason: "unsafe_rename",
-		},
-		{
-			name:          "javascript accepts val",
-			lang:          "javascript",
-			path:          "a.js",
-			source:        "function helper() { return 1; }\nfunction other() { return 2; }\nfunction run() { return helper() + other(); }\n",
-			oldName:       "helper",
-			newName:       "val",
-			competingName: "other",
-			wantHunks:     2,
 		},
 		{
 			name:       "javascript refuses keyword class",
@@ -585,16 +633,6 @@ func TestProviderEditPolicyBehavioralSweep(t *testing.T) {
 			wantReason: "unsafe_rename",
 		},
 		{
-			name:          "c accepts val",
-			lang:          "c",
-			path:          "a.c",
-			source:        "int helper(void) { return 1; }\nint other(void) { return 2; }\nint run(void) { return helper() + other(); }\n",
-			oldName:       "helper",
-			newName:       "val",
-			competingName: "other",
-			wantHunks:     2,
-		},
-		{
 			name:       "c refuses leading underscore",
 			lang:       "c",
 			path:       "a.c",
@@ -603,7 +641,15 @@ func TestProviderEditPolicyBehavioralSweep(t *testing.T) {
 			newName:    "_helper",
 			wantReason: "unsafe_rename",
 		},
-		// Label providers — accepted with competing binding & refused cases
+	})
+}
+
+func TestLabelProviderEditPolicySweep(t *testing.T) {
+	renameSupport := loadRenameCapabilities(t)
+	if renameSupport["promql"] != "inapplicable" {
+		t.Fatalf("promql rename capability = %q, want inapplicable", renameSupport["promql"])
+	}
+	runRenameSweepCases(t, renameSupport, []renameSweepCase{
 		{
 			name:          "xml accepts alt namespace",
 			lang:          "xml",
@@ -669,23 +715,5 @@ func TestProviderEditPolicyBehavioralSweep(t *testing.T) {
 			isLabel:       true,
 			wantHunks:     2,
 		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if renameSupport[tc.lang] != "partial" {
-				t.Fatalf("provider %q rename support = %q, want partial", tc.lang, renameSupport[tc.lang])
-			}
-			plan := previewRename(t, workspace{tc.path: tc.source}, tc.oldName, tc.newName)
-			if tc.wantReason == "" {
-				if plan.Reason != "" || len(plan.Hunks) != tc.wantHunks || plan.Digest == "" {
-					t.Fatalf("expected rename to succeed with %d hunks, got %+v", tc.wantHunks, plan)
-				}
-				updated := applyHunks(t, tc.source, plan.Hunks)
-				verifyReloadedTargetIdentity(t, tc.path, updated, tc.newName, tc.competingName, tc.isLabel)
-			} else if plan.Reason != tc.wantReason || len(plan.Hunks) != 0 {
-				t.Fatalf("got reason=%q hunks=%d, want reason=%q hunks=0", plan.Reason, len(plan.Hunks), tc.wantReason)
-			}
-		})
-	}
+	})
 }
