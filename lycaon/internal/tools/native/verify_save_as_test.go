@@ -983,7 +983,7 @@ func TestUnsettledVerifyLifecycleFailsClosedOnUnknownInFlightState(t *testing.T)
 	// Terminal states settle cleanly.
 	for _, terminal := range []string{"completed", "failed", "refused", "rejected", "interrupted", "cancelled"} {
 		raw := `{"program_id":"p1","state":"` + terminal + `"}`
-		if unsettled, _ := UnsettledVerifyLifecycle(raw, tools.ToolContext{}); unsettled {
+		if unsettled, _ := native.UnsettledVerifyLifecycle(raw, tools.ToolContext{}); unsettled {
 			t.Errorf("terminal state %q reported unsettled", terminal)
 		}
 	}
@@ -992,7 +992,7 @@ func TestUnsettledVerifyLifecycleFailsClosedOnUnknownInFlightState(t *testing.T)
 	// so an unknown in-flight state is never published as complete.
 	for _, state := range []string{"parked", "held", "running", "background", "pending", "awaiting_approval", "future_inflight"} {
 		raw := `{"program_id":"p2","state":"` + state + `"}`
-		unsettled, handle := UnsettledVerifyLifecycle(raw, tools.ToolContext{})
+		unsettled, handle := native.UnsettledVerifyLifecycle(raw, tools.ToolContext{})
 		if !unsettled || handle != "p2" {
 			t.Errorf("state %q: UnsettledVerifyLifecycle = (%v, %q), want (true, p2)", state, unsettled, handle)
 		}

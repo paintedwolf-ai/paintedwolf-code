@@ -79,11 +79,10 @@ func TestSettleSourceNavigationChecksEmittedNoteNotSurroundingOutput(t *testing.
 	deliveredWithPointer := outputWithPointer + "\nNote: see " + pointer
 
 	factsRendered := guidance.ToolResultFacts{}.
-		WithFeedback(sourcenav.PolicyWriteCalls, "", "").
+		WithFeedback(sourcenav.PolicyWriteCalls, nil, nil).
 		WithRendered(sourcenav.PolicyWriteCalls)
 
-	navSvc := sourcenav.NewService(sourcenav.Deps{})
-	svc := &Service{sourceNav: navSvc}
+	svc := &Service{}
 
 	// Verify emittedNote extraction: pointer only in output must NOT match emittedNote.
 	emittedClipped := ""

@@ -374,17 +374,17 @@ var _ = sandbox.Boundary{}
 func TestLegacyDeniedToolsAndUnsupportedVariantFailClosed(t *testing.T) {
 	t.Parallel()
 
-	if got, ok := (&Request{Kind: KindGuardedLineReplace, Command: "sed"}).LegacyDeniedTools(); !ok || len(got) != 2 || got[0] != "write" || got[1] != "edit" {
+	if got, ok := (&managedwrite.Request{Kind: managedwrite.KindGuardedLineReplace, Command: "sed"}).LegacyDeniedTools(); !ok || len(got) != 2 || got[0] != "write" || got[1] != "edit" {
 		t.Fatalf("sed guarded line replace = (%v, %v), want ([write edit], true)", got, ok)
 	}
-	if got, ok := (&Request{Kind: KindScalarAssign, Command: "yq"}).LegacyDeniedTools(); !ok || len(got) != 2 || got[0] != "write" || got[1] != "jq_edit" {
+	if got, ok := (&managedwrite.Request{Kind: managedwrite.KindScalarAssign, Command: "yq"}).LegacyDeniedTools(); !ok || len(got) != 2 || got[0] != "write" || got[1] != "jq_edit" {
 		t.Fatalf("yq scalar assign = (%v, %v), want ([write jq_edit], true)", got, ok)
 	}
-	for _, bad := range []*Request{
+	for _, bad := range []*managedwrite.Request{
 		nil,
-		{Kind: KindGuardedLineReplace, Command: "yq"},
-		{Kind: KindScalarAssign, Command: "sed"},
-		{Kind: KindGuardedLineReplace, Command: "awk"},
+		{Kind: managedwrite.KindGuardedLineReplace, Command: "yq"},
+		{Kind: managedwrite.KindScalarAssign, Command: "sed"},
+		{Kind: managedwrite.KindGuardedLineReplace, Command: "awk"},
 		{Kind: "unknown_kind", Command: "sed"},
 	} {
 		if got, ok := bad.LegacyDeniedTools(); ok || len(got) != 0 {
@@ -394,7 +394,7 @@ func TestLegacyDeniedToolsAndUnsupportedVariantFailClosed(t *testing.T) {
 			if req := bad.FileSecretWriteRequest(); req != nil {
 				t.Fatalf("unsupported request %+v produced FileSecretWriteRequest %+v, want nil", bad, req)
 			}
-			if _, err := Execute(t.Context(), ExecuteDeps{}, tools.ToolContext{}, bad); err == nil {
+			if _, err := managedwrite.Execute(t.Context(), managedwrite.ExecuteDeps{}, tools.ToolContext{}, bad); err == nil {
 				t.Fatalf("unsupported request %+v succeeded Execute, want fail-closed error", bad)
 			}
 		}

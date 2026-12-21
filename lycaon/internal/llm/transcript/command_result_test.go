@@ -288,7 +288,7 @@ func TestCommandProvenanceRetainsHistoricalFormToolsAndRejectsSwappedIdentities(
 
 	// Behavioral witness: verify retains CommandProvenance (ProgramResultTool),
 	// while stream-fence projection remains scoped strictly to "command".
-	verifyMsg := commandResultMessage(t, map[string]any{"program_id": "program", "state": "completed", "status": 0, "stdout": "ok\n"})
+	verifyMsg := commandResultMessage(t)
 	verifyMsg.ToolResult.Tool = "verify"
 	verifyMsg.ToolResult.Invocation.Tool = "verify"
 	verifyMsg.ToolResult.CommandProgram.State = "completed"

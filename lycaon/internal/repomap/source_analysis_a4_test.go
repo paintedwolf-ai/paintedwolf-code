@@ -1144,19 +1144,24 @@ function computeScore(id: UserId): number {
 	outSpaced := repomap.TagsFromBytes(t.Context(), "Comp.vue", []byte(spacedTS))
 	foundType := false
 	foundFunc := false
-	for _, d := range outSpaced.Definitions {
-		if d.Name == "UserId" {
+	for _, u := range outSpaced.StructuralUnits {
+		if u.Name == "UserId" {
 			foundType = true
 		}
-		if d.Name == "computeScore" {
+		if u.Name == "computeScore" {
+			foundFunc = true
+		}
+	}
+	for _, c := range outSpaced.Callables {
+		if c.Name == "computeScore" {
 			foundFunc = true
 		}
 	}
 	if !foundType || !foundFunc {
-		t.Fatalf("spaced lang = \"ts\" should parse as TypeScript; defs=%+v", outSpaced.Definitions)
+		t.Fatalf("spaced lang = \"ts\" should parse as TypeScript; units=%+v callables=%+v", outSpaced.StructuralUnits, outSpaced.Callables)
 	}
 
-	// `data-lang="ts"` must NOT match `lang="ts"`; it must remain JavaScript (so TS `type UserId = string` is not a valid JS type def).
+	// `data-lang="ts"` must NOT match `lang="ts"`; it must remain JavaScript (so TS `type UserId = string` is not parsed as a TS type unit).
 	dataLang := `<template><div/></template>
 <script data-lang="ts">
 type UserId = string;
@@ -1166,9 +1171,9 @@ function plainJs(x) {
 </script>
 `
 	outDataLang := repomap.TagsFromBytes(t.Context(), "Comp.vue", []byte(dataLang))
-	for _, d := range outDataLang.Definitions {
-		if d.Name == "UserId" {
-			t.Fatalf("data-lang=\"ts\" was misclassified as TypeScript; defs=%+v", outDataLang.Definitions)
+	for _, u := range outDataLang.StructuralUnits {
+		if u.Name == "UserId" {
+			t.Fatalf("data-lang=\"ts\" was misclassified as TypeScript; units=%+v", outDataLang.StructuralUnits)
 		}
 	}
 }

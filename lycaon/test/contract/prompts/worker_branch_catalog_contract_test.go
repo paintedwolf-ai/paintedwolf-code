@@ -97,7 +97,7 @@ func TestWorkerBranchCatalogCoversWriteAndExecDoors(t *testing.T) {
 			t.Errorf("requires_worker_branch entry %q has no toolcontract", name)
 			continue
 		}
-		mutatesOrExecs := toolcontract.MutatesPath(name) || toolcontract.MutatesContent(name) || c.SpawnsProcess || c.Lifecycle != toolcontract.LifecycleReadOnly
+		mutatesOrExecs := toolcontract.MutatesContent(name) || c.MutatesWorld() || c.Lifecycle != toolcontract.LifecycleReadOnly
 		if !mutatesOrExecs {
 			t.Errorf("read-only non-mutating tool %q must not require worker branch", name)
 		}

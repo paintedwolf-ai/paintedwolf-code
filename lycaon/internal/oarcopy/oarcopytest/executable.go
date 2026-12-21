@@ -5,19 +5,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/hostsyntax"
 )
 
 // ExecutableFacts returns every executable host fact and its grammar from
 // internal/oarcopy/executable_facts.json.
 func ExecutableFacts() map[string]hostsyntax.Grammar {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		panic("oarcopytest: resolve source path")
-	}
-	path := filepath.Join(filepath.Dir(file), "..", "executable_facts.json")
+	path := filepath.Join(configlayout.FindModuleRoot(), "internal", "oarcopy", "executable_facts.json")
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		panic(fmt.Sprintf("oarcopytest: read %s: %v", path, err))
