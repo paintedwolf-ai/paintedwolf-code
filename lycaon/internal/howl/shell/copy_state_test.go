@@ -380,10 +380,6 @@ func TestSD07DiscardUncommittedWorkAndPreserveCommittedRequests(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 
-	// Attach records before opening the transaction (SQLite forbids ATTACH inside a transaction).
-	if _, err := conn.Execute("ATTACH 'records.db' AS records", Parameters{}); err != nil {
-		t.Fatalf("ATTACH: %v", err)
-	}
 	// Begin a transaction, insert into root table, and stage an uncommitted plan edit.
 	if _, err := conn.Execute("BEGIN", Parameters{}); err != nil {
 		t.Fatalf("BEGIN: %v", err)
@@ -395,8 +391,24 @@ func TestSD07DiscardUncommittedWorkAndPreserveCommittedRequests(t *testing.T) {
 		t.Fatalf("stage uncommitted plan edit: %v", err)
 	}
 
-	// Attempt a protected copy; refusal must discard both the first insert and the uncommitted plan edit.
-	_, err = conn.Execute("INSERT INTO notes SELECT body FROM records.messages", Parameters{})
+	// Read a non-persistable relation on another connection in the same invocation.
+	connRead, err := OpenReader(t.Context(), Invocation{Args: []string{"records.db"}, Broker: broker, Budget: copyBudget{}, CopyState: cs})
+	if err != nil {
+		t.Fatalf("open records reader: %v", err)
+	}
+	cur, err := connRead.Execute("SELECT body FROM messages", Parameters{})
+	if err != nil {
+		t.Fatalf("read messages: %v", err)
+	}
+	row, err := cur.Next()
+	if err != nil || len(row) != 1 {
+		t.Fatalf("fetch message: row=%v err=%v", row, err)
+	}
+	_ = cur.Close()
+	_ = connRead.Close()
+
+	// Attempt a protected copy on conn; refusal must discard both the first insert and the uncommitted plan edit.
+	_, err = conn.Execute("INSERT INTO notes VALUES (?)", Parameters{Positional: []any{row[0]}})
 	if Kind(err) != RecordsCopyRefused {
 		t.Fatalf("protected copy: kind=%q err=%v, want %q", Kind(err), err, RecordsCopyRefused)
 	}
