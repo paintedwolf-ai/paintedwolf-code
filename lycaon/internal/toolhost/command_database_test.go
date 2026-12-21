@@ -24,6 +24,8 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse"
@@ -423,6 +425,7 @@ func TestDatabaseAnalysisCohortSurvivor(t *testing.T) {
 func (j *databaseJourney) checkReadRevocation(t *testing.T, ctx context.Context, effective *sandbox.ToolProfile) {
 	t.Helper()
 	tc := *j.latest
+	tc.Host.RecordsApprovalGate = settings.NewRuleApprovalGate(nil, settingstest.EmptySources())
 	ctx = tools.SandboxScopeContext(ctx, tc)
 	ctx, _, err := toolprofiles.NewProfilePolicyEngine(j.f.Boundary).FreezeCommandProfile(ctx, tc.ProfileID())
 	testutil.FailErr(t, "freeze effective command profile", err)

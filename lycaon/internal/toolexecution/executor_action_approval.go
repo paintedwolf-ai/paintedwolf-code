@@ -230,6 +230,7 @@ func (e *Approvals) ApproveRecordsKinds(
 		ExpiresWhen:    hitl.ExpiresAfterThisAction,
 		ReaskWhen:      hitl.ReaskWhenActionRunsAgain,
 		DecisionAction: "approve",
+		Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityCurrentAction}},
 	}
 	plan, err := hitl.NewApprovalPlan(
 		action,
