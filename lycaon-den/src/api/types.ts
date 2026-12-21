@@ -9368,6 +9368,10 @@ export interface components {
             worker_record_id?: string;
             worker_name?: string;
             round?: number;
+            /** @description Round ordinal admitted in this round's settlement. Absent when none was. */
+            next_round?: number;
+            /** @description Why a round called for at settlement was not admitted. Absent when none was refused. */
+            next_refused?: components["schemas"]["WorkerRoundNextRefused"];
             /** Format: uuid */
             result_handle?: string;
             /** Format: uuid */
@@ -13087,6 +13091,8 @@ export interface components {
             truncated: boolean;
             view?: components["schemas"]["ViewContext"];
         };
+        /** @enum {string} */
+        WorkerRoundNextRefused: "spend_limit" | "workflow_stopped" | "approval_withdrawn" | "results_waiting" | "result_unsealed" | "write_overlap" | "coordination_denied";
         /** @enum {string} */
         NavigationStatus: "pending" | "resolved" | "ambiguous" | "missing" | "unavailable";
         /**
@@ -16990,8 +16996,6 @@ export interface components {
         };
         /** @enum {string} */
         WorkerRoundStartedBy: "dispatch" | "instruction" | "continuation";
-        /** @enum {string} */
-        WorkerRoundNextRefused: "spend_limit" | "workflow_stopped" | "approval_withdrawn" | "results_waiting" | "result_unsealed" | "write_overlap" | "coordination_denied";
         OverlayMergeSharedPath: {
             path: string;
             /** @description Handles of the pending results that change this path. */
@@ -34663,6 +34667,7 @@ export type NavigationEntryKind = components["schemas"]["NavigationEntryKind"];
 export type NavigationTarget = components["schemas"]["NavigationTarget"];
 export type ViewWorkerFile = components["schemas"]["ViewWorkerFile"];
 export type SourceContext = components["schemas"]["SourceContext"];
+export type WorkerRoundNextRefused = components["schemas"]["WorkerRoundNextRefused"];
 export type NavigationStatus = components["schemas"]["NavigationStatus"];
 export type NavigationUnavailableReason = components["schemas"]["NavigationUnavailableReason"];
 export type NavigationReference = components["schemas"]["NavigationReference"];
@@ -34983,7 +34988,6 @@ export type WorkflowRunUi = components["schemas"]["WorkflowRunUi"];
 export type WorkflowRunPage = components["schemas"]["WorkflowRunPage"];
 export type WorkerListResponse = components["schemas"]["WorkerListResponse"];
 export type WorkerRoundStartedBy = components["schemas"]["WorkerRoundStartedBy"];
-export type WorkerRoundNextRefused = components["schemas"]["WorkerRoundNextRefused"];
 export type OverlayMergeSharedPath = components["schemas"]["OverlayMergeSharedPath"];
 export type OverlayMergePlanEntry = components["schemas"]["OverlayMergePlanEntry"];
 export type OverlayMergePlan = components["schemas"]["OverlayMergePlan"];

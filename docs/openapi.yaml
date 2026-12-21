@@ -24798,6 +24798,13 @@ components:
         round:
           type: integer
           minimum: 1
+        next_round:
+          type: integer
+          minimum: 1
+          description: Round ordinal admitted in this round's settlement. Absent when none was.
+        next_refused:
+          $ref: '#/components/schemas/WorkerRoundNextRefused'
+          description: Why a round called for at settlement was not admitted. Absent when none was refused.
         result_handle:
           type: string
           format: uuid
@@ -34171,6 +34178,16 @@ components:
         view:
           x-go-pointer: true
           $ref: '#/components/schemas/ViewContext'
+    WorkerRoundNextRefused:
+      type: string
+      enum:
+        - spend_limit
+        - workflow_stopped
+        - approval_withdrawn
+        - results_waiting
+        - result_unsealed
+        - write_overlap
+        - coordination_denied
     NavigationStatus:
       type: string
       enum:
@@ -42822,16 +42839,6 @@ components:
         - dispatch
         - instruction
         - continuation
-    WorkerRoundNextRefused:
-      type: string
-      enum:
-        - spend_limit
-        - workflow_stopped
-        - approval_withdrawn
-        - results_waiting
-        - result_unsealed
-        - write_overlap
-        - coordination_denied
     OverlayMergeSharedPath:
       x-go-generate: true
       type: object

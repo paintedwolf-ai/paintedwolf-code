@@ -969,6 +969,7 @@ func (q *Queries) GetWorkerRoundProvenanceByJob(ctx context.Context, jobID strin
 
 const getWorkerRoundWireByJob = `-- name: GetWorkerRoundWireByJob :one
 SELECT w.id AS worker_record_id, w.name AS worker_name, r.ordinal,
+       r.next_round, r.next_refused,
        CAST(COALESCE(res.id, '') AS TEXT) AS result_id,
        r.checkpoint_id, r.review_subject_json,
        CAST(COALESCE(r.settled_at, '') AS TEXT) AS settled_at,
@@ -983,16 +984,18 @@ WHERE r.job_id = ?
 `
 
 type GetWorkerRoundWireByJobRow struct {
-	WorkerRecordID    string `json:"worker_record_id"`
-	WorkerName        string `json:"worker_name"`
-	Ordinal           int64  `json:"ordinal"`
-	ResultID          string `json:"result_id"`
-	CheckpointID      string `json:"checkpoint_id"`
-	ReviewSubjectJson string `json:"review_subject_json"`
-	SettledAt         string `json:"settled_at"`
-	AccountedAt       string `json:"accounted_at"`
-	ChangeState       string `json:"change_state"`
-	ShelveReason      string `json:"shelve_reason"`
+	WorkerRecordID    string        `json:"worker_record_id"`
+	WorkerName        string        `json:"worker_name"`
+	Ordinal           int64         `json:"ordinal"`
+	NextRound         sql.NullInt64 `json:"next_round"`
+	NextRefused       string        `json:"next_refused"`
+	ResultID          string        `json:"result_id"`
+	CheckpointID      string        `json:"checkpoint_id"`
+	ReviewSubjectJson string        `json:"review_subject_json"`
+	SettledAt         string        `json:"settled_at"`
+	AccountedAt       string        `json:"accounted_at"`
+	ChangeState       string        `json:"change_state"`
+	ShelveReason      string        `json:"shelve_reason"`
 }
 
 func (q *Queries) GetWorkerRoundWireByJob(ctx context.Context, jobID string) (GetWorkerRoundWireByJobRow, error) {
@@ -1002,6 +1005,8 @@ func (q *Queries) GetWorkerRoundWireByJob(ctx context.Context, jobID string) (Ge
 		&i.WorkerRecordID,
 		&i.WorkerName,
 		&i.Ordinal,
+		&i.NextRound,
+		&i.NextRefused,
 		&i.ResultID,
 		&i.CheckpointID,
 		&i.ReviewSubjectJson,

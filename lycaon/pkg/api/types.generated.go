@@ -13203,9 +13203,13 @@ type WorkerSummaryMeta struct {
 	WorkerRecordID string         `json:"worker_record_id,omitempty"`
 	WorkerName     string         `json:"worker_name,omitempty"`
 	Round          int            `json:"round,omitempty"`
-	ResultHandle   string         `json:"result_handle,omitempty"`
-	ReviewOf       string         `json:"review_of,omitempty"`
-	WorkerID       string         `json:"worker_id"`
+	// Round ordinal admitted in this round's settlement. Absent when none was.
+	NextRound int `json:"next_round,omitempty"`
+	// Why a round called for at settlement was not admitted. Absent when none was refused.
+	NextRefused  WorkerRoundNextRefused `json:"next_refused,omitempty"`
+	ResultHandle string                 `json:"result_handle,omitempty"`
+	ReviewOf     string                 `json:"review_of,omitempty"`
+	WorkerID     string                 `json:"worker_id"`
 	// Absent for a worker cancelled before it started a session.
 	ChildSessionID  string                 `json:"child_session_id,omitempty"`
 	AgentType       string                 `json:"agent_type"`
