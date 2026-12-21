@@ -61,5 +61,5 @@ class PackageWorkerTests(unittest.TestCase):
                 self.assertNotIn("PW_TEST_PACKAGE_WORKERS", allocate(env, 6, packages, durations, False, stage["flags"]))
         env = allocate({}, 6, packages, durations, False)
         stage = bounded_environment(go_stage_environment(env, 6, packages, False), 6)
-        self.assertEqual(stage["GOFLAGS"], "-p=3")
+        self.assertEqual(stage["GOFLAGS"], "-trimpath -p=3")
         self.assertEqual(stage["GOMAXPROCS"], "1")
