@@ -113,7 +113,7 @@ func (d *document) importOrigins(module string) []binding {
 		return d.analysis.packages[namespace{d.unit.file.Lang, module}]
 	}
 	if d.unit.file.Lang == "rust" {
-		if mods := d.symbols[symbol{0, module}]; len(mods) == 1 && d.unit.nodes[mods[0].index].Kind == "mod_item" {
+		if mods := d.symbols[symbol{0, module}]; len(mods) == 1 && d.unit.nodes[mods[0].index].Kind == "mod_item" && d.unit.field(mods[0].index, "body") > 0 {
 			return mods
 		}
 	}

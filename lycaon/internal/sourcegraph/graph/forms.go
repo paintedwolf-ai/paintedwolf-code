@@ -307,7 +307,7 @@ func (d *document) formImport(i int) {
 					continue
 				}
 				for _, name := range d.unit.children(v) {
-					bindNamed(d, name, name, module, d.unit.name(name), d.unit.name(name))
+					bindNamed(d, name, d.unit.word(name), module, d.unit.name(name), d.unit.name(name))
 				}
 			}
 		}

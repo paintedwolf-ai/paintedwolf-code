@@ -204,6 +204,15 @@ func (u *unit) directImportLeaf(i int) bool {
 			}
 		}
 	case "java":
+		if u.nodes[i].Kind == "modifiers" {
+			ok := true
+			for w := range strings.FieldsSeq(u.raw(i)) {
+				ok = ok && has("public private protected static final", w)
+			}
+			if ok {
+				return true
+			}
+		}
 		if u.ancestor(i, "package_declaration") > 0 {
 			return true
 		}
