@@ -461,15 +461,16 @@ func refreshStore(ctx context.Context, s projectionStore, broker *backgroundwork
 		core.releaseReadableLocked()
 		if core.cancel != nil {
 			core.cancel()
-			core.cancel = nil
 		}
-		// Deliver failure coverage before clearing building and closing done so
-		// WaitIndexIdle cannot observe idle ahead of the failure notification.
+		// Deliver failure coverage before clearing building/cancel and closing
+		// done so WaitIndexIdle cannot observe idle ahead of the notification
+		// and concurrent retirement/Drain always sees a callable core.cancel.
 		if failed && indexed {
 			core.mu.Unlock()
 			index.stores.notifyCoverage(change)
 			core.mu.Lock()
 		}
+		core.cancel = nil
 		core.building = false
 		close(core.done)
 		core.mu.Unlock()

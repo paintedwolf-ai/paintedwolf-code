@@ -37,9 +37,11 @@ func (c *TreeStores) notifyCoverage(change CoverageChange) {
 	}
 }
 
-// WaitIndexIdle waits until every in-flight tree index build (including any
-// completion or failure coverage notification) has finished or been retired
-// without canceling or sealing any store.
+// WaitIndexIdle waits until every in-flight tree index build currently
+// registered in c.trees (including any completion or failure coverage
+// notification) has finished without canceling or sealing any store.
+// Stores already removed from c.trees by root retirement are drained by the
+// retiring operation rather than discovered by a later WaitIndexIdle call.
 func (c *TreeStores) WaitIndexIdle(ctx context.Context) error {
 	return c.waitIndexIdle(ctx, nil)
 }
