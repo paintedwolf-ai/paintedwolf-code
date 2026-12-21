@@ -89,6 +89,9 @@ func newPlatformWatcher(root string) (platformWatcher, error) {
 	w.wg.Add(2)
 	go w.pump(sp)
 	go w.deliver()
+	// Synchronize with fseventsd now that pump is running so the live since-now
+	// stream is registered before callers write files or take an initial walk.
+	stream.Flush(true)
 	return w, nil
 }
 
@@ -157,10 +160,12 @@ func (w *fseventsPlatformWatcher) Add(path string) error {
 	w.pumps = append(w.pumps, sp)
 	w.wg.Add(1)
 	w.mu.Unlock()
-	// Queue the registration resync before starting the pump so observers
-	// reconcile any pre-Start changes ahead of live events on this stream.
-	w.enqueue(fseventsDelivery{resync: true})
 	go w.pump(sp)
+	// Synchronize with fseventsd while pump is running so live events on the
+	// extended stream are active before returning, then emit a resync so
+	// observers reconcile any pre-registration writes.
+	stream.Flush(true)
+	w.enqueue(fseventsDelivery{resync: true})
 	return nil
 }
 

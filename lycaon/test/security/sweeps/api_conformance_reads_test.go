@@ -713,7 +713,10 @@ func TestConformanceEffectsSettleLandedWritesBeforeMark(t *testing.T) {
 	}
 	projectDir := h.ProjectDir(t, "effects")
 	testutil.FailErr(t, "write fixture file", os.WriteFile(filepath.Join(projectDir, "README.md"), []byte("effects\n"), 0o644))
-	security.CreateTestProjectHTTP(t, h.Server, projectDir)
+	project := security.CreateTestProjectHTTP(t, h.Server, projectDir)
+	if len(project.Roots) > 0 && project.Roots[0].Path != "" {
+		projectDir = project.Roots[0].Path
+	}
 	settleSourceWatcher(t, h.Server.WaitForBackground, hub, projectDir)
 	ctx := t.Context()
 	published, unsubscribe, err := hub.Subscribe(ctx, events.Subscription{Viewer: testutil.HostOwner()})
@@ -765,6 +768,9 @@ func TestConformanceEffectsWaitForHeldBackgroundCommitBeforeRead(t *testing.T) {
 	projectDir := h.ProjectDir(t, "held-commit")
 	testutil.FailErr(t, "write fixture file", os.WriteFile(filepath.Join(projectDir, "README.md"), []byte("held\n"), 0o644))
 	project := security.CreateTestProjectHTTP(t, h.Server, projectDir)
+	if len(project.Roots) > 0 && project.Roots[0].Path != "" {
+		projectDir = project.Roots[0].Path
+	}
 	t.Cleanup(h.ProjectLiveness.ClaimWorkspace(project.ID))
 	sess := security.CreateSessionForProjectHTTP(t, h.Server, project.ID, wire.SessionPostureBuild)
 	settleSourceWatcher(t, h.Server.WaitForBackground, hub, projectDir)
