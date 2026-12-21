@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workscope"
 )
 
 func TestProjectWatchStopReportsUndrainedCallbackAndSealsCopies(t *testing.T) {
@@ -106,22 +107,32 @@ func TestProjectWatchReplacementFlushesPendingChangeWithoutBlockingOnHeldCallbac
 		_ = StopProjectWatch(context.Background(), projectID)
 	})
 
-	EnsureProjectWatch(t.Context(), nil, projectID, "", []RootSpec{{ID: "root", WorkspaceID: "workspace", Path: t.TempDir()}}, func(_ context.Context, _ string, batch ExternalBatch) {
-		if stopped.Load() {
-			postStopCalls.Add(1)
-			return
-		}
-		if batch.HeadMoved {
-			headMovedFlushes.Add(1)
-			return
-		}
-		if held.CompareAndSwap(false, true) {
-			close(entered)
-			<-release
-		}
-	})
+	// Bind the old watch directly without a live repochange OS subscription so no
+	// live watcher events or in-flight converger deliveries can race the staging
+	// window before EnsureProjectWatch replaces the binding.
+	watch := &projectWatch{
+		callbacks: &workscope.Group{},
+		projectID: projectID,
+		roots:     []RootSpec{{ID: "root", WorkspaceID: "workspace", Path: t.TempDir()}},
+		unbind:    func() {},
+		external: func(_ context.Context, _ string, batch ExternalBatch) {
+			if stopped.Load() {
+				postStopCalls.Add(1)
+				return
+			}
+			if batch.HeadMoved {
+				headMovedFlushes.Add(1)
+				return
+			}
+			if held.CompareAndSwap(false, true) {
+				close(entered)
+				<-release
+			}
+		},
+	}
+	watch.changes = newChangeConverger(externalChangeQuietWindow, externalChangeMaxDelay, watch.flushExternalChanges)
 	watchRegMu.Lock()
-	watch := watchers[watchKey{projectID, ""}]
+	watchers[watchKey{projectID, ""}] = watch
 	watchRegMu.Unlock()
 
 	go func() { defer close(done); watch.flushExternalChanges(t.Context(), pendingExternalBatch{resync: true}) }()
