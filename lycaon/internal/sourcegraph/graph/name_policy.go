@@ -187,6 +187,8 @@ func (p namePolicy) allows(original, next string) bool {
 	origFirst, _ := utf8.DecodeRuneInString(original)
 	nextFirst, _ := utf8.DecodeRuneInString(next)
 	switch p.visibility {
+	case visibilityModifier:
+		return true
 	case visibilityGoExport:
 		return token.IsExported(original) == token.IsExported(next)
 	case visibilityLeadingUnderscore:
