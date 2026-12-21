@@ -1504,7 +1504,7 @@
       ],
       "suite": "behavior",
       "setup": "verification",
-      "workers": 2,
+      "workers": 4,
       "shards": 6,
       "priority": "critical",
       "changes": [
@@ -2217,6 +2217,12 @@
     "userlands": {
       "targets": {
         "test:userlands": []
+      }
+    },
+    "python_suites": {
+      "targets": {
+        "test:runner": [],
+        "scripts:coverage:changes": []
       }
     },
     "repository_tools": {
