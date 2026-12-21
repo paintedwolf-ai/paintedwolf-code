@@ -212,7 +212,7 @@ func buildScreenedAnthropicProvider(t *testing.T, baseURL string, files *credent
 	raw := anthropic.New("anthropic", baseURL+"/v1", "test-key", []modelinfo.Entry{{
 		ID: "claude-opus-4-7", ContextLength: 200000, MaxTokens: 4096,
 	}})
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	rt := &security.Runtime{CredentialFiles: files}
 	_, err = rt.LoadMatcher(t.Context(), matcher)

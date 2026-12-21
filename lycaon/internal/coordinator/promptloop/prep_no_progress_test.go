@@ -132,7 +132,7 @@ func buildScreenedPromptLoopService(
 	t.Helper()
 	t.Setenv("LYCAON_LLM_MOCK", "0")
 	t.Setenv("LYCAON_LLM_MANUAL", "0")
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	screen := llm.NewModelSecretScreen(matcher, nil)
 	screen.SetManagedSecretEvidence(evidenceFn)

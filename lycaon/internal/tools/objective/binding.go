@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/argv"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -71,7 +72,7 @@ func ValidateCommandArgs(args map[string]any) (string, bool, error) {
 	}
 	id, ok := raw.(string)
 	if !ok || !progress.IsValidRowID(id) {
-		return "", false, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+		return "", false, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"tool":   "command",
 			"field":  "objective_id",
 			"reason": "objective_id must match p<N>",
@@ -79,7 +80,7 @@ func ValidateCommandArgs(args map[string]any) (string, bool, error) {
 	}
 	verificationRequested, _ := args["verification"].(bool)
 	if !verificationRequested {
-		return "", false, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+		return "", false, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"tool":   "command",
 			"field":  "verification",
 			"reason": "objective_id on command requires verification: true",
@@ -88,7 +89,7 @@ func ValidateCommandArgs(args map[string]any) (string, bool, error) {
 	_, terminal := args["terminal_capture"]
 	_, snapshot := args["snapshot_capture"]
 	if terminal || snapshot {
-		return "", false, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+		return "", false, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"tool":   "command",
 			"field":  "objective_id",
 			"reason": "objective_id cannot be combined with terminal_capture or snapshot_capture",
@@ -108,14 +109,14 @@ func Resolve(
 	id string,
 ) (ResolvedObjective, error) {
 	if !progress.IsValidRowID(id) {
-		return ResolvedObjective{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+		return ResolvedObjective{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"tool":   tool,
 			"field":  "objective_id",
 			"reason": "objective_id must match p<N>",
 		})
 	}
 	if store == nil || rootSession == nil || tc.Identity.SessionID == "" || tc.Identity.ToolCallID == "" {
-		return ResolvedObjective{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+		return ResolvedObjective{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"tool":   tool,
 			"field":  "objective_id",
 			"reason": "verification requires a scoped tool invocation",
@@ -123,7 +124,7 @@ func Resolve(
 	}
 	root := rootSession(ctx, tc.Identity.SessionID)
 	if root == "" || root != tc.Identity.SessionID {
-		return ResolvedObjective{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+		return ResolvedObjective{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"tool":   tool,
 			"field":  "objective_id",
 			"reason": "verification objective belongs to another session",
@@ -143,14 +144,14 @@ func Resolve(
 		}
 	}
 	if objective.ItemID == "" || objective.TurnID != tc.Turn.UserIntentID || objective.SessionID != root {
-		return ResolvedObjective{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+		return ResolvedObjective{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"tool":   tool,
 			"field":  "objective_id",
 			"reason": "verification objective is unavailable in this turn",
 		})
 	}
 	if err := objective.Validate(); err != nil {
-		return ResolvedObjective{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+		return ResolvedObjective{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"tool":   tool,
 			"field":  "objective_id",
 			"reason": err.Error(),

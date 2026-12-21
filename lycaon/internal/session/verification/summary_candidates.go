@@ -17,7 +17,7 @@ import (
 )
 
 var defaultSummaryMatcher = sync.OnceValues(func() (*secretmatch.Matcher, error) {
-	return secretmatch.BuildMatcher(secretmatch.Bundled())
+	return secretmatch.BuildMatcher()
 })
 
 func defaultSummaryScreen(s string) string {

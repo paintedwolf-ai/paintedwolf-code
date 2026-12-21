@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -45,7 +46,7 @@ type PythonBoundInvocation struct {
 func ValidatePythonToolArgs(args map[string]any) (pythoncatalog.DirectToolRequest, error) {
 	validated, err := pythoncatalog.ValidateDirectToolArgs(args)
 	if err != nil {
-		return pythoncatalog.DirectToolRequest{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error(), "tool": "python"})
+		return pythoncatalog.DirectToolRequest{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": err.Error(), "tool": "python"})
 	}
 	return validated, nil
 }
@@ -91,7 +92,7 @@ func BindPythonCWD(ctx context.Context, tc tools.ToolContext, layout PythonLayou
 	if rawCWD == "" || rawCWD == "." || rawCWD == "./" {
 		if layout.DefaultEntry == nil {
 			return PythonBoundTarget{}, &toolrejection.ToolReject{
-				Code: "CWD_OUT_OF_SCOPE",
+				Code: policycode.CwdOutOfScope,
 				Data: map[string]any{"cwd": rawCWD, "tool": "python"},
 			}
 		}
@@ -104,7 +105,7 @@ func BindPythonCWD(ctx context.Context, tc tools.ToolContext, layout PythonLayou
 	}
 	if reason != "" {
 		return PythonBoundTarget{}, &toolrejection.ToolReject{
-			Code: "CWD_OUT_OF_SCOPE",
+			Code: policycode.CwdOutOfScope,
 			Data: map[string]any{"cwd": rawCWD, "tool": "python"},
 		}
 	}
@@ -122,7 +123,7 @@ func BindPythonScript(ctx context.Context, tc tools.ToolContext, layout PythonLa
 		return PythonBoundTarget{}, err
 	}
 	if rawScript == "" {
-		return PythonBoundTarget{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "script must not be empty", "tool": "python"})
+		return PythonBoundTarget{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "script must not be empty", "tool": "python"})
 	}
 
 	entry, rel, reason, err := resolvePythonField(tc, layout, &boundCWD, rawScript, true)
@@ -130,7 +131,7 @@ func BindPythonScript(ctx context.Context, tc tools.ToolContext, layout PythonLa
 		return PythonBoundTarget{}, err
 	}
 	if reason != "" {
-		return PythonBoundTarget{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+		return PythonBoundTarget{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"reason": "This script path is unavailable in the Python view. Use a host file operation.",
 			"tool":   "python",
 		})
@@ -153,13 +154,13 @@ func BindPythonScript(ctx context.Context, tc tools.ToolContext, layout PythonLa
 			}
 		}
 		if !hasDraft {
-			return PythonBoundTarget{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+			return PythonBoundTarget{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 				"reason": "script path does not exist in admitted Python view: " + rawScript,
 				"tool":   "python",
 			})
 		}
 	} else if !mode.IsRegular() {
-		return PythonBoundTarget{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+		return PythonBoundTarget{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"reason": "script path is not a regular file: " + rawScript,
 			"tool":   "python",
 		})
@@ -188,7 +189,7 @@ func RevalidatePythonBoundTarget(ctx context.Context, tc tools.ToolContext, layo
 		return err
 	}
 	if bound.BackingIdentity == "" {
-		return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+		return toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"reason": "bound path is missing backing identity",
 			"tool":   "python",
 		})
@@ -197,25 +198,25 @@ func RevalidatePythonBoundTarget(ctx context.Context, tc tools.ToolContext, layo
 	if !ok || entry.RootID != bound.RootID || entry.Branch != bound.Branch || rel != bound.RelPath {
 		if bound.IsDir {
 			return &toolrejection.ToolReject{
-				Code: "CWD_OUT_OF_SCOPE",
+				Code: policycode.CwdOutOfScope,
 				Data: map[string]any{"cwd": bound.Submitted, "tool": "python"},
 			}
 		}
-		return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+		return toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"reason": "bound path changed between approval and execution",
 			"tool":   "python",
 		})
 	}
 	if strings.HasPrefix(bound.BackingIdentity, "editor:") {
 		if tc.Source.EditorDocuments == nil {
-			return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+			return toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 				"reason": "bound editor script is no longer available",
 				"tool":   "python",
 			})
 		}
 		branch, berr := tc.SourceBranch(entry.RootID)
 		if berr != nil {
-			return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+			return toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 				"reason": "bound editor branch changed between approval and execution",
 				"tool":   "python",
 			})
@@ -228,7 +229,7 @@ func RevalidatePythonBoundTarget(ctx context.Context, tc tools.ToolContext, layo
 			return nil
 		})
 		if curID == "" || curID != bound.BackingIdentity {
-			return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+			return toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 				"reason": "bound editor script changed between approval and execution",
 				"tool":   "python",
 			})
@@ -237,20 +238,20 @@ func RevalidatePythonBoundTarget(ctx context.Context, tc tools.ToolContext, layo
 	}
 	curID, curMode, err := probeConfinedEntryIdentity(entry, rel)
 	if err != nil || curID == "" || curID != bound.BackingIdentity {
-		return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+		return toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"reason": "bound path changed between approval and execution",
 			"tool":   "python",
 		})
 	}
 	if bound.IsDir {
 		if !curMode.IsDir() {
-			return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+			return toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 				"reason": "bound cwd is no longer a directory",
 				"tool":   "python",
 			})
 		}
 	} else if !curMode.IsRegular() {
-		return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+		return toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"reason": "bound script is no longer a regular file",
 			"tool":   "python",
 		})
@@ -287,14 +288,14 @@ func validatePythonDirTarget(submitted string, entry PythonMountEntry, rel strin
 	guestPath := joinGuestPosix(entry.LogicalDir, rel)
 	if pythonruntime.IsReservedGuestPath(guestPath) {
 		return PythonBoundTarget{}, &toolrejection.ToolReject{
-			Code: "CWD_OUT_OF_SCOPE",
+			Code: policycode.CwdOutOfScope,
 			Data: map[string]any{"cwd": submitted, "tool": "python"},
 		}
 	}
 	backingID, mode, err := probeConfinedEntryIdentity(entry, rel)
 	if err != nil || !mode.IsDir() {
 		return PythonBoundTarget{}, &toolrejection.ToolReject{
-			Code: "CWD_NOT_DIRECTORY",
+			Code: policycode.CwdNotDirectory,
 			Data: map[string]any{"cwd": submitted, "tool": "python"},
 		}
 	}

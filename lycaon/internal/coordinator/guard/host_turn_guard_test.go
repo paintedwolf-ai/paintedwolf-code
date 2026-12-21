@@ -136,8 +136,8 @@ func TestObserveHostTurnRequiresWaitBlocksEvenWithPriorTurnTools(t *testing.T) {
 		surface.ImplementSessionState{ProgressOpenCount: 4, WorkersInFlight: 1},
 		fmt,
 		guard.BatchTurnGuard{})
-	if !block || !strings.Contains(reject, guard.CoordinatorHostTurnRequiresWaitCode) {
+	if !block || !strings.Contains(reject, policycode.CoordinatorHostTurnRequiresWait.String()) {
 		t.Fatalf("expected %s even with prior turnTools, got reject=%q block=%v",
-			guard.CoordinatorHostTurnRequiresWaitCode, reject, block)
+			policycode.CoordinatorHostTurnRequiresWait.String(), reject, block)
 	}
 }

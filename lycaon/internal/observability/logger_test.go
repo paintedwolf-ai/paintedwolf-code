@@ -61,7 +61,7 @@ func TestNewServeLoggerRedactsSyntheticCredentialsInBothDestinations(t *testing.
 	const catalogSecret = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
 	const nestedSecret = "sk_c5_serve_nested_2288"
 
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	release := SetCaptureRedactor(func(s string) string { return matcher.RedactString(context.Background(), s) })
 	t.Cleanup(release)

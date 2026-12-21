@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/citationmd"
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -53,9 +53,9 @@ func TestBeforeFinish_ProgressUpdatesCannotOverrideWorkerOrPlanObligations(t *te
 		"Card 1 is verified [cite: bad#1]; cards 2-5 remain pending while w7 is still running.",
 		guidance.CloseoutDraft{}, "implement_investigate", true, []string{"update_progress"}, true,
 	)
-	if !blocked || reject == nil || reject.Code() != guard.CoordinatorHostTurnRequiresWaitCode {
+	if !blocked || reject == nil || reject.Code() != policycode.CoordinatorHostTurnRequiresWait {
 		t.Fatalf("parked worker with progress update must block with %s: blocked=%v reject=%v",
-			guard.CoordinatorHostTurnRequiresWaitCode, blocked, reject)
+			policycode.CoordinatorHostTurnRequiresWait, blocked, reject)
 	}
 
 	// After worker settlement, open progress still prevents closeout.
@@ -77,9 +77,9 @@ func TestBeforeFinish_ProgressUpdatesCannotOverrideWorkerOrPlanObligations(t *te
 		"Everything is finished! All cards are done.",
 		guidance.CloseoutDraft{}, "implement_investigate", true, []string{"update_progress"}, true,
 	)
-	if !blocked2 || reject2 == nil || reject2.Code() != guard.ProgressOpenBeforeCloseoutCode {
+	if !blocked2 || reject2 == nil || reject2.Code() != policycode.ProgressOpenBeforeCloseout {
 		t.Fatalf("all workers idle + 4 pending rows + partial outcomes + turnTools=[update_progress] must block with %s: blocked=%v reject=%v",
-			guard.ProgressOpenBeforeCloseoutCode, blocked2, reject2)
+			policycode.ProgressOpenBeforeCloseout, blocked2, reject2)
 	}
 }
 
@@ -100,7 +100,7 @@ func TestBeforeFinish_NoLexicalHeuristicsNonEnglishAndFinishedProse(t *testing.T
 		"Everything is finished and complete! Nothing remains.",
 		guidance.CloseoutDraft{}, "implement_investigate", true, []string{"read"}, true,
 	)
-	if !blocked || reject == nil || reject.Code() != guard.ProgressOpenBeforeCloseoutCode {
+	if !blocked || reject == nil || reject.Code() != policycode.ProgressOpenBeforeCloseout {
 		t.Fatalf("non-English request with 'everything is finished' prose and typed pending work must block: blocked=%v reject=%v", blocked, reject)
 	}
 }
@@ -192,8 +192,8 @@ func TestBeforeFinish_HostTurnExhaustionStopsAfterTwoDecisions(t *testing.T) {
 	}
 	for i := 0; i < 2; i++ {
 		reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "Waiting prose", guidance.CloseoutDraft{}, "implement_investigate", false, []string{"read"}, true)
-		if !blocked || reject == nil || reject.Code() != guard.CoordinatorHostTurnRequiresWaitCode || errors.Is(reject, guidance.ErrCloseoutStopped) {
-			t.Fatalf("attempt %d: want normal corrective %s, got blocked=%v reject=%v", i+1, guard.CoordinatorHostTurnRequiresWaitCode, blocked, reject)
+		if !blocked || reject == nil || reject.Code() != policycode.CoordinatorHostTurnRequiresWait || errors.Is(reject, guidance.ErrCloseoutStopped) {
+			t.Fatalf("attempt %d: want normal corrective %s, got blocked=%v reject=%v", i+1, policycode.CoordinatorHostTurnRequiresWait, blocked, reject)
 		}
 	}
 	reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "Waiting prose again", guidance.CloseoutDraft{}, "implement_investigate", false, []string{"read"}, true)

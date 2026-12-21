@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -117,8 +118,8 @@ func newMidTurnRepairHarness(t *testing.T) *midTurnRepairHarness {
 				}
 				gc := oar.NewGuardContext()
 				guard.ObserveWaitVisibility(sess, history, tool, true, gc)
-				if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, guard.WaitHiddenTextCode) {
-					return "", false, guidance.NewRefusal(guard.WaitHiddenTextCode, "")
+				if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText) {
+					return "", false, guidance.NewRefusal(policycode.WaitHiddenText, "")
 				}
 				return "", false, nil
 			},

@@ -3,7 +3,6 @@ package turnguards
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"log/slog"
 	"strings"
 
@@ -163,7 +162,7 @@ func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session, mode 
 	if decision.Status == promptresult.EligibilityStatusBlockedReport {
 		if mode != promptresult.CompletionBarrierBlockedReport {
 			cause := guidance.ErrCloseoutStopped
-			return guidance.NewRefusal(guard.ProgressOpenBeforeCloseoutCode, cause.Error()).WithCause(cause)
+			return guidance.NewRefusal(policycode.ProgressOpenBeforeCloseout, cause.Error()).WithCause(cause)
 		}
 	} else if decision.Status == promptresult.EligibilityStatusBlocked && mode == promptresult.CompletionBarrierBlockedReport {
 		cause := guidance.ErrCloseoutStopped
