@@ -20,6 +20,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bytebound"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/zstdcodec"
@@ -79,13 +80,15 @@ const (
 )
 
 type storeState struct {
-	users        int
-	uploadMu     sync.Mutex
-	mu           sync.Mutex
-	activeMu     sync.Mutex
-	active       map[string]struct{}
-	contentPrune directoryCursor
-	stagingPrune directoryCursor
+	users         int
+	root          string
+	canonicalRoot string
+	uploadMu      sync.Mutex
+	mu            sync.Mutex
+	activeMu      sync.Mutex
+	active        map[string]struct{}
+	contentPrune  directoryCursor
+	stagingPrune  directoryCursor
 }
 
 type directoryCursor struct {
@@ -98,14 +101,23 @@ var storeStates = struct {
 }{byKey: make(map[string]*storeState)}
 
 func (s Store) acquireState() (*storeState, func()) {
-	key := filepath.Clean(s.Root) + "\x00" + filepath.ToSlash(strings.Trim(s.Dir, "/"))
+	cleanRoot := filepath.Clean(s.Root)
+	key := cleanRoot + "\x00" + filepath.ToSlash(strings.Trim(s.Dir, "/"))
 	storeStates.Lock()
 	state := storeStates.byKey[key]
 	if state == nil {
-		state = &storeState{
-			active: make(map[string]struct{}),
+		storeStates.Unlock()
+		canonical := fspath.CanonicalPath(cleanRoot)
+		storeStates.Lock()
+		state = storeStates.byKey[key]
+		if state == nil {
+			state = &storeState{
+				root:          cleanRoot,
+				canonicalRoot: canonical,
+				active:        make(map[string]struct{}),
+			}
+			storeStates.byKey[key] = state
 		}
-		storeStates.byKey[key] = state
 	}
 	state.users++
 	storeStates.Unlock()

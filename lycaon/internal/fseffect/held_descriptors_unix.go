@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/unix"
 )
 
@@ -314,6 +315,26 @@ func (t targetAt) Lstat() (os.FileInfo, error) {
 	}
 	defer func() { _ = f.Close() }()
 	return f.Stat()
+}
+
+// ReleaseCachedParents drops the cache's reference to a cached parent directory
+// when its root equals or lies beneath root. Concurrent callers holding their
+// own reference keep their descriptor valid until they release it.
+func ReleaseCachedParents(root string) {
+	matcher := fspath.NewRootMatcher(root)
+	if matcher.Empty() {
+		return
+	}
+	sharedParentCache.mu.Lock()
+	var evicted *sharedParentDir
+	if d := sharedParentCache.dir; d != nil && matcher.Contains(d.rawRoot, d.rootPath) {
+		evicted = d
+		sharedParentCache.dir = nil
+	}
+	sharedParentCache.mu.Unlock()
+	if evicted != nil {
+		evicted.release()
+	}
 }
 
 // deviceID widens Stat_t.Dev, which is int32 on Darwin and uint64 on Linux.
