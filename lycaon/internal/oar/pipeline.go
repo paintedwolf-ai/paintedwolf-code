@@ -315,7 +315,7 @@ func (p *GuardPipeline) evalRule(ctx context.Context, holder *evalHolder, r *Rul
 		return notFiredOutcome(r), nil
 	}
 	if r.document != nil {
-		if _, err := r.document.RenderCopy(activation(gc)); err != nil {
+		if _, err := r.document.RenderCopy(holder.ruleFacts(gc)); err != nil {
 			return TraceErrored, err
 		}
 	}

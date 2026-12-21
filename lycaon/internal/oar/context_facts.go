@@ -287,6 +287,7 @@ type providerState struct {
 	providers         map[string]FactProvider
 	computed          map[string]bool
 	providerRunning   map[string]chan struct{}
+	providerCalls     uint64
 	providerErrors    map[string]error
 	mcpSchemaComputed bool
 	mcpSchemaError    error
