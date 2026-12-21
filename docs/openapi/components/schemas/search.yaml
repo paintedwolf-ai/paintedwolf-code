@@ -59,6 +59,7 @@ components:
     SearchParseErrorKind:
       $ref: './search-parse-error-kind.generated.yaml#/components/schemas/SearchParseErrorKind'
     SearchQueryInvalidDetails:
+      x-go-generate: true
       type: object
       additionalProperties: true
       description: Structured details returned on search_query_invalid (and search_pattern_invalid) 400 responses.

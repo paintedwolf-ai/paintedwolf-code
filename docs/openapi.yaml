@@ -43849,6 +43849,7 @@ components:
           type: boolean
       description: One recognized filter with its polarity preserved
     SearchQueryInvalidDetails:
+      x-go-generate: true
       type: object
       additionalProperties: true
       description: Structured details returned on search_query_invalid (and search_pattern_invalid) 400 responses.
