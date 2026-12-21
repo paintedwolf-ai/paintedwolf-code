@@ -236,20 +236,29 @@ def _control_fds():
     return req_num, resp_file
 
 
+class ControlError(RuntimeError):
+    """Structured failure on the Go-owned sidecar control channel."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
 def _control_call(req_fd, resp_file, payload):
     raw = (json.dumps(payload, separators=(",", ":")) + "\n").encode()
     view = memoryview(raw)
     while view:
         written = os.write(req_fd, view)
         if written <= 0:
-            raise RuntimeError("sidecar control request pipe closed")
+            raise ControlError("pipe_closed", "sidecar control request pipe closed")
         view = view[written:]
     line = resp_file.readline()
     if not line:
-        raise RuntimeError(f"sidecar control channel closed (EOF) on {payload.get('op')}")
+        raise ControlError("eof", f"sidecar control channel closed on {payload.get('op')}")
     resp = json.loads(line.decode())
     if not resp.get("ok"):
-        raise RuntimeError(f"sidecar control {payload.get('op')} rejected: {resp.get('error')}")
+        raise ControlError(resp.get("code") or "rejected",
+                           f"sidecar control {payload.get('op')} failed: {resp.get('error')}")
     return resp
 
 

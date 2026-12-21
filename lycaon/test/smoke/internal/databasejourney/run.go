@@ -38,6 +38,18 @@ func Run(t *testing.T, probe string, args ...string) {
 	t.Log(out)
 }
 
+const (
+	codeRunnerCanceled    = "runner_canceled"
+	codeEmptyArgv         = "empty_argv"
+	codeOpenLogFailed     = "open_log_failed"
+	codeStartFailed       = "start_failed"
+	codeIncarnationFailed = "incarnation_failed"
+	codeUnknownSidecar    = "unknown_sidecar"
+	codeUnknownOp         = "unknown_op"
+	codeDecodeFailed      = "decode_failed"
+	codeCleanupFailed     = "cleanup_failed"
+)
+
 type sidecarRequest struct {
 	Op        string            `json:"op"`
 	ID        int               `json:"id,omitempty"`
@@ -51,6 +63,7 @@ type sidecarRequest struct {
 
 type sidecarResponse struct {
 	OK       bool   `json:"ok"`
+	Code     string `json:"code,omitempty"`
 	ID       int    `json:"id,omitempty"`
 	PID      int    `json:"pid,omitempty"`
 	Exited   bool   `json:"exited,omitempty"`
@@ -60,29 +73,61 @@ type sidecarResponse struct {
 }
 
 type managedSidecar struct {
-	id       int
-	inc      osprocess.Incarnation
-	done     chan struct{}
+	id           int
+	cmd          *exec.Cmd
+	pid          int
+	leaderExited chan struct{}
+
+	reapMu   sync.Mutex
+	reaped   bool
 	exitCode int
 }
 
-type sidecarSupervisor struct {
-	mu       sync.Mutex
-	canceled bool
-	nextID   int
-	procs    map[int]*managedSidecar
-}
-
-func newSidecarSupervisor() *sidecarSupervisor {
-	return &sidecarSupervisor{procs: make(map[int]*managedSidecar)}
-}
-
-func signalGroupIgnoreDone(inc osprocess.Incarnation, sig syscall.Signal) error {
-	err := osprocess.SignalGroup(inc, sig)
-	if err == nil || errors.Is(err, syscall.ESRCH) || errors.Is(err, os.ErrProcessDone) {
+// signalOwnedGroup signals -pid while cmd is an unreaped direct child of this
+// process. POSIX guarantees the PID and PGID cannot be reused until cmd.Wait
+// reaps the leader, so this reaches surviving descendants even after the leader
+// has exited and become a zombie.
+func signalOwnedGroup(pid int, sig syscall.Signal) error {
+	if pid <= 0 {
+		return nil
+	}
+	err := syscall.Kill(-pid, sig)
+	if err == nil || errors.Is(err, syscall.ESRCH) {
 		return nil
 	}
 	return err
+}
+
+func (sc *managedSidecar) killGroupAndReap() (int, error) {
+	sc.reapMu.Lock()
+	defer sc.reapMu.Unlock()
+	if sc.reaped {
+		return sc.exitCode, nil
+	}
+	sigErr := signalOwnedGroup(sc.pid, syscall.SIGKILL)
+	waitErr := sc.cmd.Wait()
+	sc.reaped = true
+	if sc.cmd.ProcessState != nil {
+		sc.exitCode = sc.cmd.ProcessState.ExitCode()
+	} else if waitErr != nil {
+		sc.exitCode = -1
+	}
+	return sc.exitCode, sigErr
+}
+
+type sidecarSupervisor struct {
+	mu            sync.Mutex
+	canceled      bool
+	nextID        int
+	procs         map[int]*managedSidecar
+	incarnationOf func(int) (osprocess.Incarnation, bool)
+}
+
+func newSidecarSupervisor() *sidecarSupervisor {
+	return &sidecarSupervisor{
+		procs:         make(map[int]*managedSidecar),
+		incarnationOf: osprocess.IncarnationOf,
+	}
 }
 
 func (s *sidecarSupervisor) handle(req sidecarRequest) sidecarResponse {
@@ -94,22 +139,22 @@ func (s *sidecarSupervisor) handle(req sidecarRequest) sidecarResponse {
 	case "stop":
 		return s.stop(req.ID, req.Signal, req.TimeoutMS)
 	default:
-		return sidecarResponse{Error: fmt.Sprintf("unknown op %q", req.Op)}
+		return sidecarResponse{Code: codeUnknownOp, Error: fmt.Sprintf("unknown op %q", req.Op)}
 	}
 }
 
 func (s *sidecarSupervisor) start(req sidecarRequest) sidecarResponse {
 	if len(req.Argv) == 0 {
-		return sidecarResponse{Error: "empty argv"}
+		return sidecarResponse{Code: codeEmptyArgv, Error: "empty argv"}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.canceled {
-		return sidecarResponse{Error: "runner canceled"}
+		return sidecarResponse{Code: codeRunnerCanceled, Error: "runner canceled"}
 	}
 	logFile, err := os.OpenFile(req.LogPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		return sidecarResponse{Error: fmt.Sprintf("open log: %v", err)}
+		return sidecarResponse{Code: codeOpenLogFailed, Error: fmt.Sprintf("open log: %v", err)}
 	}
 	cmd := exec.Command(req.Argv[0], req.Argv[1:]...) // #nosec G204 -- controlled test harness sidecar command
 	cmd.Dir = req.Cwd
@@ -125,29 +170,44 @@ func (s *sidecarSupervisor) start(req sidecarRequest) sidecarResponse {
 	}
 	if err := cmd.Start(); err != nil {
 		_ = logFile.Close()
-		return sidecarResponse{Error: fmt.Sprintf("start sidecar: %v", err)}
+		return sidecarResponse{Code: codeStartFailed, Error: fmt.Sprintf("start sidecar: %v", err)}
 	}
 	_ = logFile.Close()
 	pid := cmd.Process.Pid
-	inc, ok := osprocess.IncarnationOf(pid)
-	if !ok {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		return sidecarResponse{Error: fmt.Sprintf("failed to capture incarnation for pid %d", pid)}
+	if _, ok := s.incarnationOf(pid); !ok {
+		// Kill the entire owned process group before reaping so no descendant
+		// escapes if ownership capture fails after spawn.
+		sigErr := signalOwnedGroup(pid, syscall.SIGKILL)
+		waitErr := cmd.Wait()
+		detail := fmt.Sprintf("failed to capture incarnation for pid %d", pid)
+		if cleanupErr := errors.Join(sigErr, ignoreExitError(waitErr)); cleanupErr != nil {
+			detail = fmt.Sprintf("%s (cleanup: %v)", detail, cleanupErr)
+		}
+		return sidecarResponse{Code: codeIncarnationFailed, Error: detail}
 	}
 	s.nextID++
-	sc := &managedSidecar{id: s.nextID, inc: inc, done: make(chan struct{})}
+	sc := &managedSidecar{
+		id:           s.nextID,
+		cmd:          cmd,
+		pid:          pid,
+		leaderExited: make(chan struct{}),
+	}
 	s.procs[sc.id] = sc
+	// Observe leader exit without reaping so the leader's PID and process group
+	// remain reserved until killGroupAndReap has killed any surviving descendants.
 	go func() {
-		waitErr := cmd.Wait()
-		if cmd.ProcessState != nil {
-			sc.exitCode = cmd.ProcessState.ExitCode()
-		} else if waitErr != nil {
-			sc.exitCode = -1
-		}
-		close(sc.done)
+		awaitLeaderExit(pid)
+		close(sc.leaderExited)
 	}()
 	return sidecarResponse{OK: true, ID: sc.id, PID: pid}
+}
+
+func ignoreExitError(err error) error {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return nil
+	}
+	return err
 }
 
 func (s *sidecarSupervisor) status(id int) sidecarResponse {
@@ -155,11 +215,23 @@ func (s *sidecarSupervisor) status(id int) sidecarResponse {
 	sc := s.procs[id]
 	s.mu.Unlock()
 	if sc == nil {
-		return sidecarResponse{Error: fmt.Sprintf("unknown sidecar %d", id)}
+		return sidecarResponse{Code: codeUnknownSidecar, Error: fmt.Sprintf("unknown sidecar %d", id)}
 	}
+	sc.reapMu.Lock()
+	if sc.reaped {
+		code := sc.exitCode
+		sc.reapMu.Unlock()
+		return sidecarResponse{OK: true, ID: id, Exited: true, ExitCode: code}
+	}
+	sc.reapMu.Unlock()
+
 	select {
-	case <-sc.done:
-		return sidecarResponse{OK: true, ID: id, Exited: true, ExitCode: sc.exitCode}
+	case <-sc.leaderExited:
+		exitCode, err := sc.killGroupAndReap()
+		if err != nil {
+			return sidecarResponse{Code: codeCleanupFailed, ID: id, Error: fmt.Sprintf("cleanup sidecar %d: %v", id, err)}
+		}
+		return sidecarResponse{OK: true, ID: id, Exited: true, ExitCode: exitCode}
 	default:
 		return sidecarResponse{OK: true, ID: id, Exited: false}
 	}
@@ -170,32 +242,39 @@ func (s *sidecarSupervisor) stop(id int, sigName string, timeoutMS int) sidecarR
 	sc := s.procs[id]
 	s.mu.Unlock()
 	if sc == nil {
-		return sidecarResponse{Error: fmt.Sprintf("unknown sidecar %d", id)}
-	}
-	sig := syscall.SIGTERM
-	if sigName == "KILL" {
-		sig = syscall.SIGKILL
-	}
-	if err := signalGroupIgnoreDone(sc.inc, sig); err != nil {
-		return sidecarResponse{Error: fmt.Sprintf("signal sidecar %d: %v", id, err)}
+		return sidecarResponse{Code: codeUnknownSidecar, Error: fmt.Sprintf("unknown sidecar %d", id)}
 	}
 	timedOut := false
-	if sig == syscall.SIGTERM && timeoutMS > 0 {
-		timer := time.NewTimer(time.Duration(timeoutMS) * time.Millisecond)
-		select {
-		case <-sc.done:
-			timer.Stop()
-		case <-timer.C:
-			timedOut = true
-			if err := signalGroupIgnoreDone(sc.inc, syscall.SIGKILL); err != nil {
-				return sidecarResponse{Error: fmt.Sprintf("kill sidecar %d after timeout: %v", id, err)}
-			}
-			<-sc.done
+	if sigName != "KILL" {
+		sc.reapMu.Lock()
+		alreadyReaped := sc.reaped
+		var termErr error
+		if !alreadyReaped {
+			termErr = signalOwnedGroup(sc.pid, syscall.SIGTERM)
 		}
-	} else {
-		<-sc.done
+		sc.reapMu.Unlock()
+		if termErr != nil {
+			return sidecarResponse{Code: codeCleanupFailed, ID: id, Error: fmt.Sprintf("signal sidecar %d: %v", id, termErr)}
+		}
+		if !alreadyReaped && timeoutMS > 0 {
+			timer := time.NewTimer(time.Duration(timeoutMS) * time.Millisecond)
+			select {
+			case <-sc.leaderExited:
+				timer.Stop()
+			case <-timer.C:
+				timedOut = true
+			}
+		} else if !alreadyReaped {
+			<-sc.leaderExited
+		}
 	}
-	return sidecarResponse{OK: true, ID: id, Exited: true, ExitCode: sc.exitCode, TimedOut: timedOut}
+	// Always SIGKILL the still-owned process group before reaping so any
+	// TERM-ignoring descendant is terminated even if the leader exited cleanly.
+	exitCode, err := sc.killGroupAndReap()
+	if err != nil {
+		return sidecarResponse{Code: codeCleanupFailed, ID: id, Error: fmt.Sprintf("kill sidecar %d: %v", id, err)}
+	}
+	return sidecarResponse{OK: true, ID: id, Exited: true, ExitCode: exitCode, TimedOut: timedOut}
 }
 
 func (s *sidecarSupervisor) killAll() error {
@@ -209,14 +288,8 @@ func (s *sidecarSupervisor) killAll() error {
 
 	var errs []error
 	for _, sc := range list {
-		if err := signalGroupIgnoreDone(sc.inc, syscall.SIGKILL); err != nil {
+		if _, err := sc.killGroupAndReap(); err != nil {
 			errs = append(errs, fmt.Errorf("kill sidecar %d: %w", sc.id, err))
-			continue
-		}
-		select {
-		case <-sc.done:
-		case <-time.After(10 * time.Second):
-			errs = append(errs, fmt.Errorf("sidecar %d (pid %d) did not exit after SIGKILL", sc.id, sc.inc.PID))
 		}
 	}
 	return errors.Join(errs...)
@@ -262,9 +335,7 @@ func runScript(ctx context.Context, workDir, scriptPath string, args ...string) 
 	)
 
 	// Go directly owns every sidecar process group (Setpgid: true) from before
-	// start returns, so there is no unowned startup interval. Outer cancellation
-	// marks the supervisor canceled and kills every owned sidecar group before
-	// killing the script's process group, surfacing any cleanup failure.
+	// start returns and holds the leader unreaped until group cleanup completes.
 	cmd.Cancel = func() error {
 		addCleanupEr(sup.killAll())
 		if inc := leader.Load(); inc != nil {
@@ -296,7 +367,7 @@ func runScript(ctx context.Context, workDir, scriptPath string, args ...string) 
 			var req sidecarRequest
 			var resp sidecarResponse
 			if err := json.Unmarshal(scanner.Bytes(), &req); err != nil {
-				resp = sidecarResponse{Error: fmt.Sprintf("decode request: %v", err)}
+				resp = sidecarResponse{Code: codeDecodeFailed, Error: fmt.Sprintf("decode request: %v", err)}
 			} else {
 				resp = sup.handle(req)
 			}

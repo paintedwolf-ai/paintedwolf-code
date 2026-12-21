@@ -8,7 +8,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -22,6 +21,41 @@ type probePIDs struct {
 	Script     int `json:"script"`
 	Sidecar    int `json:"sidecar"`
 	Descendant int `json:"descendant"`
+}
+
+func waitForReadyPIDs(t *testing.T, readyPath string, onTimeout func()) probePIDs {
+	t.Helper()
+	var pids probePIDs
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		raw, err := os.ReadFile(readyPath)
+		if err == nil {
+			testutil.FailErr(t, "decode ready PIDs", json.Unmarshal(raw, &pids))
+			return pids
+		}
+		if time.Now().After(deadline) {
+			if onTimeout != nil {
+				onTimeout()
+			}
+			t.Fatalf("deadlock guard: probe never became ready: %v", err)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+func assertReparentedDescendantGone(t *testing.T, inc osprocess.Incarnation, label string) {
+	t.Helper()
+	reapDeadline := time.Now().Add(5 * time.Second)
+	for {
+		err := osprocess.Signal(inc, 0)
+		if errors.Is(err, syscall.ESRCH) {
+			return
+		}
+		if time.Now().After(reapDeadline) {
+			t.Fatalf("%s incarnation %+v survived cleanup: %v", label, inc, err)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 }
 
 func TestOuterCancellationCleansUpDetachedSidecarAndDescendants(t *testing.T) {
@@ -69,20 +103,7 @@ finally:
 		done <- err
 	}()
 
-	var pids probePIDs
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		raw, err := os.ReadFile(readyPath)
-		if err == nil {
-			testutil.FailErr(t, "decode ready PIDs", json.Unmarshal(raw, &pids))
-			break
-		}
-		if time.Now().After(deadline) {
-			cancel()
-			t.Fatalf("deadlock guard: probe never became ready: %v", err)
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
+	pids := waitForReadyPIDs(t, readyPath, cancel)
 
 	scriptInc, ok := osprocess.IncarnationOf(pids.Script)
 	if !ok {
@@ -121,19 +142,117 @@ finally:
 	if err := osprocess.Signal(sidecarInc, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Fatalf("detached sidecar incarnation %+v survived outer cancellation: %v", sidecarInc, err)
 	}
-	// The grandchild was reparented to init when the sidecar died; allow init
-	// to reap the zombie while still asserting ESRCH as the decisive outcome.
-	reapDeadline := time.Now().Add(5 * time.Second)
-	for {
-		err := osprocess.Signal(descendantInc, 0)
-		if errors.Is(err, syscall.ESRCH) {
-			break
-		}
-		if time.Now().After(reapDeadline) {
-			t.Fatalf("sidecar descendant incarnation %+v survived outer cancellation: %v", descendantInc, err)
-		}
-		time.Sleep(25 * time.Millisecond)
+	assertReparentedDescendantGone(t, descendantInc, "sidecar descendant")
+}
+
+func TestLeaderExitStillCleansUpTermIgnoringDescendant(t *testing.T) {
+	tmp := t.TempDir()
+	readyPath := filepath.Join(tmp, "ready.json")
+	logPath := filepath.Join(tmp, "sidecar.log")
+	sup := newSidecarSupervisor()
+
+	// Sidecar spawns a descendant that ignores SIGTERM, publishes its PID, and
+	// exits immediately. Group ownership must survive leader exit until cleanup.
+	resp := sup.handle(sidecarRequest{
+		Op: "start",
+		Argv: []string{
+			"python3", "-c",
+			"import json, os, subprocess, sys\n" +
+				"child = subprocess.Popen([sys.executable, '-c', " +
+				"'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(300)'])\n" +
+				"with open(sys.argv[1] + '.tmp', 'w') as f:\n" +
+				"    json.dump({'sidecar': os.getpid(), 'descendant': child.pid}, f)\n" +
+				"os.replace(sys.argv[1] + '.tmp', sys.argv[1])\n",
+			readyPath,
+		},
+		Cwd:     tmp,
+		LogPath: logPath,
+	})
+	if !resp.OK || resp.ID == 0 {
+		t.Fatalf("expected sidecar start to succeed, got %+v", resp)
 	}
+
+	pids := waitForReadyPIDs(t, readyPath, nil)
+	descendantInc, ok := osprocess.IncarnationOf(pids.Descendant)
+	if !ok {
+		t.Fatalf("descendant pid %d not alive before leader exit cleanup", pids.Descendant)
+	}
+	t.Cleanup(func() {
+		_ = osprocess.Signal(descendantInc, syscall.SIGKILL)
+		_ = sup.killAll()
+	})
+
+	// Wait until the leader has definitely exited (while still held unreaped).
+	sc := sup.procs[resp.ID]
+	select {
+	case <-sc.leaderExited:
+	case <-time.After(15 * time.Second):
+		t.Fatal("deadlock guard: sidecar leader never exited")
+	}
+
+	// Descendant must still be alive before cleanup, proving this test exercises
+	// post-leader-exit group cleanup rather than an already-dead child.
+	if err := osprocess.Signal(descendantInc, 0); err != nil {
+		t.Fatalf("descendant exited before cleanup: %v", err)
+	}
+
+	testutil.FailErr(t, "killAll after leader exit", sup.killAll())
+	assertReparentedDescendantGone(t, descendantInc, "TERM-ignoring descendant after leader exit")
+}
+
+func TestFailedOwnershipAfterSpawnKillsGroupAndRejects(t *testing.T) {
+	tmp := t.TempDir()
+	readyPath := filepath.Join(tmp, "ready.json")
+	logPath := filepath.Join(tmp, "sidecar.log")
+	sup := newSidecarSupervisor()
+
+	var sidecarInc, descendantInc osprocess.Incarnation
+	var captured bool
+	sup.incarnationOf = func(pid int) (osprocess.Incarnation, bool) {
+		pids := waitForReadyPIDs(t, readyPath, nil)
+		var ok1, ok2 bool
+		sidecarInc, ok1 = osprocess.IncarnationOf(pids.Sidecar)
+		descendantInc, ok2 = osprocess.IncarnationOf(pids.Descendant)
+		captured = ok1 && ok2
+		// Inject ownership capture failure AFTER cmd.Start() and descendant spawn.
+		return osprocess.Incarnation{}, false
+	}
+
+	resp := sup.handle(sidecarRequest{
+		Op: "start",
+		Argv: []string{
+			"python3", "-c",
+			"import json, os, subprocess, sys, time\n" +
+				"child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'])\n" +
+				"with open(sys.argv[1] + '.tmp', 'w') as f:\n" +
+				"    json.dump({'sidecar': os.getpid(), 'descendant': child.pid}, f)\n" +
+				"os.replace(sys.argv[1] + '.tmp', sys.argv[1])\n" +
+				"time.sleep(300)\n",
+			readyPath,
+		},
+		Cwd:     tmp,
+		LogPath: logPath,
+	})
+	t.Cleanup(func() {
+		if captured {
+			_ = osprocess.SignalGroup(sidecarInc, syscall.SIGKILL)
+			_ = osprocess.Signal(descendantInc, syscall.SIGKILL)
+		}
+	})
+
+	if !captured {
+		t.Fatal("failed to capture live sidecar and descendant incarnations before injected failure")
+	}
+	if resp.OK || resp.Code != codeIncarnationFailed {
+		t.Fatalf("expected structured incarnation_failed rejection, got %+v", resp)
+	}
+	if len(sup.procs) != 0 {
+		t.Fatalf("failed ownership left %d tracked sidecars", len(sup.procs))
+	}
+	if err := osprocess.Signal(sidecarInc, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("sidecar incarnation %+v survived failed ownership cleanup: %v", sidecarInc, err)
+	}
+	assertReparentedDescendantGone(t, descendantInc, "descendant after failed ownership")
 }
 
 func TestManagedSidecarLifecycleAndOwnershipRejection(t *testing.T) {
@@ -144,10 +263,11 @@ func TestManagedSidecarLifecycleAndOwnershipRejection(t *testing.T) {
 	scriptPath := filepath.Join(tmp, "lifecycle.py")
 
 	// Exercises positive ownership (start, poll, graceful stop, crash),
-	// negative-ACK rejection, and closed-pipe EOF rejection.
+	// structured negative-ACK rejection, and closed-pipe EOF rejection without
+	// matching error prose.
 	script := `import os, sys
 sys.path.insert(0, sys.argv[1])
-from smoke_journey import _control_call, start_managed_sidecar
+from smoke_journey import ControlError, _control_call, start_managed_sidecar
 
 sc = start_managed_sidecar(
     [sys.executable, "-c", "import time; time.sleep(300)"],
@@ -175,10 +295,10 @@ try:
         env=dict(os.environ),
         log_path=sys.argv[2],
     )
-except RuntimeError as exc:
-    assert "rejected" in str(exc), str(exc)
+except ControlError as exc:
+    assert exc.code == "start_failed", exc.code
 else:
-    raise AssertionError("expected RuntimeError on failed sidecar start")
+    raise AssertionError("expected ControlError on failed sidecar start")
 
 # EOF on the control response pipe must never be treated as success.
 r_req, w_req = os.pipe()
@@ -188,10 +308,10 @@ try:
     with os.fdopen(r_resp, "rb", buffering=0) as rf:
         try:
             _control_call(w_req, rf, {"op": "status", "id": 1})
-        except RuntimeError as exc:
-            assert "EOF" in str(exc), str(exc)
+        except ControlError as exc:
+            assert exc.code == "eof", exc.code
         else:
-            raise AssertionError("expected RuntimeError on control EOF")
+            raise AssertionError("expected ControlError on control EOF")
 finally:
     os.close(r_req)
     os.close(w_req)
@@ -202,14 +322,23 @@ finally:
 		t.Fatalf("lifecycle script failed: %v\n%s", err, out)
 	}
 
-	// Verify supervisor rejects start after cancellation without spawning.
+	// Verify supervisor rejects start after cancellation without spawning any process.
+	markerPath := filepath.Join(tmp, "must-not-exist")
 	sup := newSidecarSupervisor()
 	testutil.FailErr(t, "killAll on empty supervisor", sup.killAll())
-	resp := sup.handle(sidecarRequest{Op: "start", Argv: []string{"/bin/true"}, LogPath: logPath})
-	if resp.OK || !strings.Contains(resp.Error, "canceled") {
-		t.Fatalf("expected canceled rejection, got %+v", resp)
+	resp := sup.handle(sidecarRequest{
+		Op:      "start",
+		Argv:    []string{"python3", "-c", "open('" + markerPath + "', 'w').close()"},
+		Cwd:     tmp,
+		LogPath: logPath,
+	})
+	if resp.OK || resp.Code != codeRunnerCanceled {
+		t.Fatalf("expected structured runner_canceled rejection, got %+v", resp)
 	}
-	if bad := sup.handle(sidecarRequest{Op: "bogus"}); bad.OK || bad.Error == "" {
-		t.Fatalf("expected unknown-op rejection, got %+v", bad)
+	if _, statErr := os.Stat(markerPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("canceled supervisor spawned process (marker stat=%v)", statErr)
+	}
+	if bad := sup.handle(sidecarRequest{Op: "bogus"}); bad.OK || bad.Code != codeUnknownOp {
+		t.Fatalf("expected structured unknown_op rejection, got %+v", bad)
 	}
 }
