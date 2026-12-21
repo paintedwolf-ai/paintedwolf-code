@@ -166,8 +166,7 @@ func TestWatchAdmissionRejectsUnknownAndInappropriateKinds(t *testing.T) {
 	// 3. Standing watch gate admission rejects unknown and non-source-backed gate kinds projected via GateFromWire.
 	engine := &StandingEngine{}
 	engine.SetCallbacks(StandingCallbacks{
-		ProjectDefaults: func(_ context.Context, _ []string) (string, string, string) { return "", "", "" }
-		},
+		ProjectDefaults: func(_ context.Context, _ []string) (string, string, string) { return "", "", "" },
 	})
 	validTimer := ConditionFromWire(wire.WatchCondition{Kind: "timer", EveryMinutes: int64Ptr(15)})
 	for _, badGate := range []wire.WatchGateKind{"", "unknown_gate", "timer", "process_output", "http_ready", "next_worker_done"} {
