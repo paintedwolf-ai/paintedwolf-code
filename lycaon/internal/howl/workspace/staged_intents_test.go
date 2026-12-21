@@ -1011,13 +1011,12 @@ func TestStagedIntentsDurableApplyOutcomesOverlapAndFailedSave(t *testing.T) {
 	// 1. Same-request overlap while winner A1 is in progress.
 	started := make(chan struct{})
 	release := make(chan struct{})
-	h := newStagedIntentHarness(t, func(ctx context.Context, _ relation.Intent, _ relation.Preview, _ []string, record func([]string) error) (int, bool, error) {
-		close(started)
-		<-release
-		if err := record([]string{"j-overlap-1"}); err != nil {
-			return 0, false, err
+	h := newStagedIntentHarness(t, func(base Publish) Publish {
+		return func(ctx context.Context, in relation.Intent, p relation.Preview, bases []string, record func([]string) error) (int, bool, error) {
+			close(started)
+			<-release
+			return base(ctx, in, p, bases, record)
 		}
-		return 1, false, nil
 	})
 	st, r := h.openStaged(t, "overlap-preview")
 	mustRun(t, r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'OverlapOK',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
