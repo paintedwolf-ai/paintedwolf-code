@@ -45,9 +45,9 @@ type programProvenanceState struct {
 }
 
 type opProvenanceTracker struct {
-	mu              sync.Mutex
-	exchanges       []evidence.ExchangeProvenance
-	readPaths       []string
+	mu        sync.Mutex
+	exchanges []evidence.ExchangeProvenance
+	readPaths []string
 	// networkURLs are destinations an external process of the op reached;
 	// what it read from them may be in any stream it wrote.
 	networkURLs     []string
