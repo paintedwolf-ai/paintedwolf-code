@@ -26,6 +26,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/lycaon/lycaon/internal/launchguard/testdata/fixturebuild"
 	"github.com/lycaon/lycaon/internal/pkgmanifest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -341,16 +342,6 @@ func goBuild(t *testing.T, output, pkg string, ldflags string, options ...string
 	testutil.FailErr(t, "build fixture binary", buildBinary(output, pkg, ldflags, options...))
 }
 
-// buildBinaries builds each main package into dir under its package name.
-func buildBinaries(dir string, pkgs []string) error {
-	cmd := exec.Command("go", append([]string{"build", "-o", dir + string(filepath.Separator)}, pkgs...)...)
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("build %v: %w\n%s", pkgs, err, out)
-	}
-	return nil
-}
-
 func buildBinary(output, pkg string, ldflags string, options ...string) error {
 	args := append([]string{"build", "-o", output}, options...)
 	if ldflags != "" {
@@ -364,13 +355,7 @@ func buildBinary(output, pkg string, ldflags string, options ...string) error {
 	return nil
 }
 
-// launchFixtureTag builds pw-launch to read its layout beside its executable.
-const launchFixtureTag = "-tags=launchfixture"
-
-// fixtureBinaries builds every fixture binary once per test process into one
-// directory: pw-launch with launchFixtureTag, so one link serves every fixture
-// directory, and the helpers it launches, with the release desktop and the
-// fixed mount transition.
+// Every installation in this process uses the same images.
 var fixtureBinaries = sync.OnceValues(func() (string, error) {
 	dir, err := os.MkdirTemp("", "pw-launch-fixtures")
 	if err != nil {
@@ -379,22 +364,7 @@ var fixtureBinaries = sync.OnceValues(func() (string, error) {
 	if err := os.Chmod(dir, 0o755); err != nil {
 		return "", err
 	}
-	if err := buildBinary(filepath.Join(dir, "pw-launch"), "github.com/lycaon/lycaon/cmd/pw-launch", "", launchFixtureTag); err != nil {
-		return "", err
-	}
-	plain := []string{
-		"github.com/lycaon/lycaon/cmd/pw-launch-entry",
-		"github.com/lycaon/lycaon/cmd/pw-vault-identity",
-		"./testdata/bwrapshim",
-		"./testdata/blobcommit",
-	}
-	if err := buildBinaries(dir, plain); err != nil {
-		return "", err
-	}
-	if err := os.Rename(filepath.Join(dir, "bwrapshim"), filepath.Join(dir, "bwrap")); err != nil {
-		return "", err
-	}
-	if err := buildBinary(filepath.Join(dir, "painted-wolf-code"), "./testdata/protecteddesktop", "", "-tags=paintedwolf_release"); err != nil {
+	if err := fixturebuild.Build(dir); err != nil {
 		return "", err
 	}
 	return dir, buildMountTransitionImage(filepath.Join(dir, "pw-mount-intake-transition"))
@@ -434,7 +404,7 @@ func installLaunchFixture(t *testing.T, modes ...launchFixtureBuild) launchFixtu
 		overlay, linked := launchCoverageOverlay(t, build, dir)
 		options := []string{"-cover", "-covermode=" + nativeCoverageMode(), "-coverpkg=" + module + ",github.com/lycaon/lycaon/cmd/pw-launch,github.com/lycaon/lycaon/cmd/pw-launch-entry", "-overlay=" + overlay, launchCoverageTool(t, overlay)}
 		binaries[0], binaries[1] = filepath.Join(build, "pw-launch"), filepath.Join(build, "pw-launch-entry")
-		goBuild(t, binaries[0], "github.com/lycaon/lycaon/cmd/pw-launch", linked, append(options, launchFixtureTag)...)
+		goBuild(t, binaries[0], "github.com/lycaon/lycaon/cmd/pw-launch", linked, append(options, fixturebuild.LaunchTag)...)
 		goBuild(t, binaries[1], "github.com/lycaon/lycaon/cmd/pw-launch-entry", linked, options...)
 		for _, binary := range binaries[:2] {
 			testutil.FailErr(t, "fixture binary readable", os.Chmod(binary, 0o755))

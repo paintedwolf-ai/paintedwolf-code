@@ -20,6 +20,12 @@ import feed_signature
 import feed_signing
 from update_keys import fingerprint, generation, load_registry, validate_binding
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from ci_policy.download import fetch_bytes
+
 
 def published_version(release, channel):
     if release.get("draft") is not False or release.get("prerelease") is not (channel == "preview"):
@@ -69,11 +75,13 @@ def resolve(release, candidate_ref="HEAD", publish=True):
 
 def read_public(url):
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=PUBLIC_READ_HEADERS), timeout=30) as response:
-            raw = response.read(2 * 1024 * 1024 + 1)
-            if len(raw) > 2 * 1024 * 1024:
-                raise ValueError("published feed exceeds its size bound")
-            return raw
+        return fetch_bytes(
+            url,
+            max_bytes=2 * 1024 * 1024,
+            headers=PUBLIC_READ_HEADERS,
+            socket_timeout=30.0,
+            total_timeout=90.0,
+        )
     except urllib.error.HTTPError as error:
         if error.code == 404:
             return None

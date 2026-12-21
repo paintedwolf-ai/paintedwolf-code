@@ -30,10 +30,10 @@ class FakeResponse:
     status = 200
 
     def __init__(self, body):
-        self.body = json.dumps(body).encode("utf-8")
+        self._stream = io.BytesIO(json.dumps(body).encode("utf-8"))
 
-    def read(self):
-        return self.body
+    def read(self, size=-1):
+        return self._stream.read(size)
 
     def __enter__(self):
         return self
