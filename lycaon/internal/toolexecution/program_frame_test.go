@@ -274,8 +274,9 @@ func TestFreezeProgramFrameRootlessVirtualDatabaseAndScratchIdentity(t *testing.
 	// 3. With ResolveProtectedAttachment installed and zero visible roots:
 	// both default scratch and explicit canonical virtual /@db freeze and validate feedback,
 	// while a lookalike directory fails scratch containment.
-	tc.Files.ResolveProtectedAttachment = func(name string, allowMissing bool) (string, projectroot.RootRef, error) {
-		return projectpaths.ResolveProtectedAttachmentPath(nil, name, allowMissing)
+	tc.Files.ResolveProtectedAttachment = func(_ context.Context, name string) (string, error) {
+		path, _, err := projectpaths.ResolveProtectedAttachmentPath(nil, name, false)
+		return path, err
 	}
 	scratchParent := parent
 	scratchParent.Scope.Directory = scratch
