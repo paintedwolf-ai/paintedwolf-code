@@ -91,9 +91,9 @@ func TestDeviceRulesKeepTheCatalogBridge(t *testing.T) {
 	}
 	explicit := "    mode: explicit_breakpoints\n    lifetime: {standing: 1h, history: 5m}\n"
 	local := "model_prompt_cache:\n" +
-		"  - profiles: [bedrock]\n    match: [\"anthropic.claude-opus-4-6\"]\n" + explicit +
-		"  - profiles: [bedrock]\n    match: [\"anthropic.claude-sonnet-4-6\"]\n" + explicit + "    min_prefix_tokens: 3000\n" +
-		"  - profiles: [bedrock]\n    match: [\"meta.llama\"]\n" + explicit
+		"  - profiles: [bedrock]\n    prefixes: [\"anthropic.claude-opus-4-6\"]\n" + explicit +
+		"  - profiles: [bedrock]\n    prefixes: [\"anthropic.claude-sonnet-4-6\"]\n" + explicit + "    min_prefix_tokens: 3000\n" +
+		"  - profiles: [bedrock]\n    prefixes: [\"meta.llama\"]\n" + explicit
 	localPath := filepath.Join(t.TempDir(), "providers.local.yaml")
 	writeProvidersLocal(t, localPath, []byte(local))
 	prev := providerprofile.ActiveCatalogRules()
@@ -130,7 +130,7 @@ func TestDeviceRulesKeepTheCatalogBridge(t *testing.T) {
 func TestReleasedRequestMarkerRuleRendersTheSameMarkedParts(t *testing.T) {
 	const model = "anthropic/claude-sonnet-5"
 	const rule = "providers:\n  - id: openrouter\n    kind: openrouter\n    models:\n      - id: " + model + "\n" +
-		"model_prompt_cache:\n  - profiles: [openrouter]\n    match: [\"anthropic/\"]\n    marker: cache_control\n"
+		"model_prompt_cache:\n  - profiles: [openrouter]\n    prefixes: [\"anthropic/\"]\n    marker: cache_control\n"
 	req := modelcall.CompletionRequest{
 		Messages: []api.Message{
 			{Role: api.MessageRoleSystem, Content: "stable", PromptCacheBreakpoint: api.PromptCacheTierStanding},
