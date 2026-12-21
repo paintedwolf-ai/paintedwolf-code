@@ -137,21 +137,12 @@ func RetryPendingOverlay(
 	dbOperand string,
 	budget relation.Budget,
 	validate func(context.Context) error,
+	overlays ...*pythondocuments.OverlayAdapter,
 ) (*SettlementDecision, error) {
-	return retryPendingOverlay(ctx, receipts, executionID, store, nil, dbBroker, dbOperand, budget, validate)
-}
-
-func retryPendingOverlay(
-	ctx context.Context,
-	receipts *SettlementReceiptStore,
-	executionID string,
-	store pythondocuments.DocumentStore,
-	overlay *pythondocuments.OverlayAdapter,
-	dbBroker shell.Broker,
-	dbOperand string,
-	budget relation.Budget,
-	validate func(context.Context) error,
-) (*SettlementDecision, error) {
+	var overlay *pythondocuments.OverlayAdapter
+	if len(overlays) > 0 {
+		overlay = overlays[0]
+	}
 	if receipts == nil {
 		return nil, errors.New("settlement receipt store is nil")
 	}
@@ -309,7 +300,7 @@ func reconcileInterruptedSettlement(
 		if overlayStore == nil {
 			return dec, errors.New("cannot reconcile pending file-only settlement without document store")
 		}
-		return retryPendingOverlay(ctx, receipts, dec.ExecutionID, overlayStore, overlay, nil, "", nil, nil)
+		return RetryPendingOverlay(ctx, receipts, dec.ExecutionID, overlayStore, nil, "", nil, nil, overlay)
 	}
 	if access == nil || access.Broker == nil {
 		return dec, errors.New("cannot reconcile interrupted database settlement without database broker")
@@ -396,7 +387,7 @@ func reconcileInterruptedSettlement(
 		if overlayStore == nil {
 			return dec, errors.New("cannot resume pending overlay without document store")
 		}
-		return retryPendingOverlay(ctx, receipts, dec.ExecutionID, overlayStore, overlay, access.Broker, access.Roots[dec.OutboxRoot], access.Budget, access.Validate)
+		return RetryPendingOverlay(ctx, receipts, dec.ExecutionID, overlayStore, access.Broker, access.Roots[dec.OutboxRoot], access.Budget, access.Validate, overlay)
 	}
 	dec.Decision = DatabasePublished
 	dec.OverlayPending = false
@@ -486,7 +477,7 @@ func replayOrReconcileSettlement(
 			dbBudget = access.Budget
 			validate = access.Validate
 		}
-		updated, retryErr := retryPendingOverlay(ctx, receipts, execID, store, overlay, dbBroker, dbOperand, dbBudget, validate)
+		updated, retryErr := RetryPendingOverlay(ctx, receipts, execID, store, dbBroker, dbOperand, dbBudget, validate, overlay)
 		if updated != nil {
 			prior = updated
 		}

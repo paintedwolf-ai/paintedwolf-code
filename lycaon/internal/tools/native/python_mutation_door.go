@@ -209,6 +209,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 
 	if req.HasModifiedBytes {
 		writeRes, err := d.ApplyFile(ctx, pythondocuments.PublishWriteRequest{
+			OperationID:  req.OperationID,
 			Target:       req.Target,
 			BaseRevision: req.TargetBaseRevision,
 			Bytes:        req.Bytes,
@@ -222,6 +223,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 			d.BeforeRemoveSource()
 		}
 		rmRes, rmErr := d.RemovePath(ctx, pythondocuments.PublishDeleteRequest{
+			OperationID:  req.OperationID,
 			Target:       req.Source,
 			BaseRevision: req.SourceBaseRevision,
 		})

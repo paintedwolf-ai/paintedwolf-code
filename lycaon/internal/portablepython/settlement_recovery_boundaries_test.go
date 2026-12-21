@@ -262,46 +262,46 @@ open("/workspace/b.txt", "w").write("beta")
 			t.Fatalf("expected DocumentEvidence publications on file-only replay, got %+v", resp2.DocumentEvidence.Publications())
 		}
 	})
+}
 
-	t.Run("external_conflict_preserved", func(t *testing.T) {
-		receiptDir := t.TempDir()
-		workDir := t.TempDir()
-		testutil.FailErr(t, "seed a.txt", os.WriteFile(filepath.Join(workDir, "a.txt"), []byte("v1"), 0o600))
-		door := newCountingDiskDoor(workDir)
-		execID := "external-conflict-not-guessed"
-		roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
+func TestExternalConflictPreservedEvenWithEqualBytes(t *testing.T) {
+	receiptDir := t.TempDir()
+	workDir := t.TempDir()
+	testutil.FailErr(t, "seed a.txt", os.WriteFile(filepath.Join(workDir, "a.txt"), []byte("v1"), 0o600))
+	door := newCountingDiskDoor(workDir)
+	execID := "external-conflict-not-guessed"
+	roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
 
-		svc1 := newDurablePortablePythonService(t, receiptDir)
-		req := portablepython.ToolRequest{
-			ExecutionID:  execID,
-			CallID:       execID,
-			SessionID:    "sess-ext-conflict",
-			Actor:        "coordinator",
-			View:         "primary",
-			Surface:      "agent",
-			Roots:        roots,
-			MutationDoor: door,
-			Settlement: portablepython.SettlementOptions{
-				ProjectID: "proj-ext",
-				StepHook: func(_ context.Context, step string) error {
-					if step == "overlay_publish" {
-						// External writer modifies a.txt with identical target bytes (not in our operation ledger!).
-						return os.WriteFile(filepath.Join(workDir, "a.txt"), []byte("v2"), 0o600)
-					}
-					return nil
-				},
+	svc1 := newDurablePortablePythonService(t, receiptDir)
+	req := portablepython.ToolRequest{
+		ExecutionID:  execID,
+		CallID:       execID,
+		SessionID:    "sess-ext-conflict",
+		Actor:        "coordinator",
+		View:         "primary",
+		Surface:      "agent",
+		Roots:        roots,
+		MutationDoor: door,
+		Settlement: portablepython.SettlementOptions{
+			ProjectID: "proj-ext",
+			StepHook: func(_ context.Context, step string) error {
+				if step == "overlay_publish" {
+					// External writer modifies a.txt with identical target bytes (not in our operation ledger!).
+					return os.WriteFile(filepath.Join(workDir, "a.txt"), []byte("v2"), 0o600)
+				}
+				return nil
 			},
-			RawArgs: map[string]any{"code": `open("/workspace/a.txt", "w").write("v2")`},
-		}
-		resp1, err := svc1.ExecuteTool(t.Context(), req)
-		testutil.FailErr(t, "external conflict run", err)
-		if resp1.Databases == nil || resp1.Databases.Outcome != portablepython.DatabasePartialSettlement {
-			t.Fatalf("expected partial_settlement on external conflict even with equal bytes, got %+v", resp1.Databases)
-		}
-		if door.count("a.txt") != 0 {
-			t.Fatalf("expected zero door writes on external conflict, got %d", door.count("a.txt"))
-		}
-	})
+		},
+		RawArgs: map[string]any{"code": `open("/workspace/a.txt", "w").write("v2")`},
+	}
+	resp1, err := svc1.ExecuteTool(t.Context(), req)
+	testutil.FailErr(t, "external conflict run", err)
+	if resp1.Databases == nil || resp1.Databases.Outcome != portablepython.DatabasePartialSettlement {
+		t.Fatalf("expected partial_settlement on external conflict even with equal bytes, got %+v", resp1.Databases)
+	}
+	if door.count("a.txt") != 0 {
+		t.Fatalf("expected zero door writes on external conflict, got %d", door.count("a.txt"))
+	}
 }
 
 // TestOutboxPreservedOnFailedConflictSaveAndDeletedOnReplay verifies both:
