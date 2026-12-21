@@ -56,22 +56,28 @@ func (q *interceptQueue) ReleaseAdmitted(ctx context.Context, jobID string) erro
 }
 
 func (q *interceptQueue) Cancel(ctx context.Context, jobID string, result *api.WorkerResult) error {
+	_, err := q.CancelTransition(ctx, jobID, result)
+	return err
+}
+
+func (q *interceptQueue) CancelTransition(ctx context.Context, jobID string, result *api.WorkerResult) (bool, error) {
 	q.mu.Lock()
 	before := q.onBeforeCancel
 	after := q.onAfterCancel
 	q.mu.Unlock()
 	if before != nil {
 		if err := before(ctx, jobID); err != nil {
-			return err
+			return false, err
 		}
 	}
-	if err := q.WorkerQueue.Cancel(ctx, jobID, result); err != nil {
-		return err
+	won, err := q.WorkerQueue.CancelTransition(ctx, jobID, result)
+	if err != nil {
+		return false, err
 	}
 	if after != nil {
 		after(ctx, jobID)
 	}
-	return nil
+	return won, nil
 }
 
 func (q *interceptQueue) enqueuedCount() int {
@@ -880,6 +886,132 @@ func TestRuntimeAbortPublishesAbortedWhenGetBatchRacesAfterQueueCancel(t *testin
 	_, afterErr := rt.DispatchUnit(ctx, batch.ID, units[1].ID)
 	if !errors.Is(afterErr, orchestration.ErrTopologyBatchAborted) {
 		t.Fatalf("DispatchUnit after abort = %v, want ErrTopologyBatchAborted", afterErr)
+	}
+	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
+	rounds, err := records.Rounds(ctx, actor, units[1].WorkerID)
+	testutil.FailErr(t, "Rounds", err)
+	if len(rounds) != 1 || rounds[0].SettledAt == "" {
+		t.Fatalf("rounds = %+v, want 1 settled round", rounds)
+	}
+}
+
+func TestRuntimeAbortPreservesIndependentCompletionBetweenListAndCancel(t *testing.T) {
+	const sessionID = "coord-indep-complete"
+	const wfRunID = "wf-indep-complete"
+	records, sqlQueue, iq, rt := newProductionTopologyFixture(t, "indep-complete", sessionID, wfRunID)
+	ctx := t.Context()
+
+	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
+		SessionID:     sessionID,
+		ProjectID:     testdbseed.DefaultProjectID,
+		WorkspacePath: t.TempDir(),
+		WorkflowRunID: wfRunID,
+		Pattern:       orchestration.TopologyFanOut,
+	}, []orchestration.TopologyUnit{
+		{ID: "u-last", WorkID: "subtask-0", AgentType: "path-explorer", Prompt: "Last unit", Phase: "triage"},
+	})
+	testutil.FailErr(t, "CreateBatch", err)
+
+	dispatched, err := rt.DispatchUnit(ctx, batch.ID, units[0].ID)
+	testutil.FailErr(t, "DispatchUnit", err)
+
+	// Deterministically complete the job in SQLQueue right before AbortBatch's
+	// CancelTransition runs (with NO concurrent GetBatch/ListUnits observer).
+	completedInHook := false
+	iq.mu.Lock()
+	iq.onBeforeCancel = func(c context.Context, jobID string) error {
+		if jobID == dispatched.JobID && !completedInHook {
+			completedInHook = true
+			claimed, cErr := sqlQueue.ClaimNext(c, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID})
+			if cErr != nil || claimed == nil {
+				t.Fatalf("ClaimNext = (%+v, %v)", claimed, cErr)
+			}
+			won, compErr := sqlQueue.Complete(c, claimed, api.WorkerResult{Status: "complete", Summary: "finished independently"})
+			if compErr != nil || !won {
+				t.Fatalf("Complete = (%v, %v)", won, compErr)
+			}
+		}
+		return nil
+	}
+	iq.mu.Unlock()
+
+	testutil.FailErr(t, "AbortBatch", rt.AbortBatch(ctx, batch.ID, "human_abort"))
+	if !completedInHook {
+		t.Fatal("expected onBeforeCancel hook to complete the job independently")
+	}
+
+	gotBatch, err := rt.GetBatch(ctx, batch.ID)
+	testutil.FailErr(t, "GetBatch", err)
+	if gotBatch.Status != orchestration.TopologyBatchDone {
+		t.Fatalf("batch status = %q, want done (must not overwrite independent completion with aborted)", gotBatch.Status)
+	}
+	gotUnit, err := rt.GetUnit(ctx, batch.ID, units[0].ID)
+	testutil.FailErr(t, "GetUnit", err)
+	if gotUnit.Status != api.LegStatusComplete {
+		t.Fatalf("unit status = %q, want complete", gotUnit.Status)
+	}
+	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
+	rounds, err := records.Rounds(ctx, actor, units[0].WorkerID)
+	testutil.FailErr(t, "Rounds", err)
+	if len(rounds) != 1 || rounds[0].SettledAt == "" {
+		t.Fatalf("rounds = %+v, want 1 settled round", rounds)
+	}
+}
+
+func TestRuntimeAbortPreservesIndependentIndividualCancellation(t *testing.T) {
+	const sessionID = "coord-indep-cancel"
+	const wfRunID = "wf-indep-cancel"
+	records, sqlQueue, iq, rt := newProductionTopologyFixture(t, "indep-cancel", sessionID, wfRunID)
+	ctx := t.Context()
+
+	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
+		SessionID:     sessionID,
+		ProjectID:     testdbseed.DefaultProjectID,
+		WorkspacePath: t.TempDir(),
+		WorkflowRunID: wfRunID,
+		Pattern:       orchestration.TopologyPack,
+	}, []orchestration.TopologyUnit{
+		{ID: "u-done", WorkID: "probe-0", AgentType: "path-explorer", Prompt: "Done probe", Phase: "triage"},
+		{ID: "u-indep", WorkID: "probe-1", AgentType: "path-explorer", Prompt: "Independently canceled probe", Phase: "triage"},
+	})
+	testutil.FailErr(t, "CreateBatch", err)
+
+	settled, err := workertopologytest.DispatchAndSettle(ctx, rt, sqlQueue, batch.ID, units[0].ID, api.WorkerResult{
+		Status:  "complete",
+		Summary: "usable probe",
+	})
+	testutil.FailErr(t, "DispatchAndSettle sibling", err)
+	if settled.Status != api.LegStatusComplete {
+		t.Fatalf("sibling status = %q, want complete", settled.Status)
+	}
+	dispatched, err := rt.DispatchUnit(ctx, batch.ID, units[1].ID)
+	testutil.FailErr(t, "DispatchUnit probe-1", err)
+
+	// Cancel probe-1 independently in SQLQueue right before AbortBatch's
+	// CancelTransition runs, so AbortBatch loses the cancel transition.
+	canceledIndependently := false
+	iq.mu.Lock()
+	iq.onBeforeCancel = func(c context.Context, jobID string) error {
+		if jobID == dispatched.JobID && !canceledIndependently {
+			canceledIndependently = true
+			won, cErr := sqlQueue.CancelTransition(c, jobID, nil)
+			if cErr != nil || !won {
+				t.Fatalf("independent CancelTransition = (%v, %v)", won, cErr)
+			}
+		}
+		return nil
+	}
+	iq.mu.Unlock()
+
+	testutil.FailErr(t, "AbortBatch", rt.AbortBatch(ctx, batch.ID, "human_abort"))
+	if !canceledIndependently {
+		t.Fatal("expected onBeforeCancel hook to cancel probe-1 independently")
+	}
+
+	gotBatch, err := rt.GetBatch(ctx, batch.ID)
+	testutil.FailErr(t, "GetBatch", err)
+	if gotBatch.Status != orchestration.TopologyBatchFailed {
+		t.Fatalf("batch status = %q, want failed (independent individual cancellation must not become TopologyBatchAborted)", gotBatch.Status)
 	}
 	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
 	rounds, err := records.Rounds(ctx, actor, units[1].WorkerID)
