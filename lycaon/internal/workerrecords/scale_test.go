@@ -42,8 +42,8 @@ func TestLongHistoryPagingFrameBoundsAndRevisionCache(t *testing.T) {
 
 	// Start round 121 and append 80 instructions including multi-kilobyte bodies.
 	f.insertJob(t, "job-121", coordSession, "child-long", "pending")
-	_, err = f.store.StartRound(t.Context(), f.coord, op("start-121"), w.WorkerID, workerrecords.RoundStart{
-		JobID: "job-121", ExecutionTarget: "local", Instruction: "round 121 anchor instruction",
+	_, err = f.store.AdmitRound(t.Context(), f.coord, op("start-121"), w.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-121", StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "round 121 anchor instruction",
 	})
 	testutil.FailErr(t, "start 121", err)
 	_, err = f.store.RecordPreparation(t.Context(), f.coord, op("prep-121"), w.WorkerID, workerrecords.Preparation{
@@ -171,8 +171,8 @@ func seedSettledRounds(t *testing.T, f *fixture, workerID, childID string, settl
 			})
 			testutil.FailErr(t, "admit round 1", err)
 		} else {
-			_, err := f.store.StartRound(t.Context(), f.coord, op(fmt.Sprintf("start-%03d", i)), workerID, workerrecords.RoundStart{
-				JobID: jobID, ExecutionTarget: "local", Instruction: fmt.Sprintf("round %d goal", i),
+			_, err := f.store.AdmitRound(t.Context(), f.coord, op(fmt.Sprintf("start-%03d", i)), workerID, workerrecords.RoundSpec{
+				JobID: jobID, StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: fmt.Sprintf("round %d goal", i),
 			})
 			testutil.FailErr(t, "start round", err)
 		}

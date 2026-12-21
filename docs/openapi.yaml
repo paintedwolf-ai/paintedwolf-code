@@ -22833,6 +22833,7 @@ components:
         - host_secret_redaction_notice
         - user_continuation
         - worker_assignment
+        - worker_continuation
         - worker_decision_answer
         - closeout_blocked
     MessageRole:
@@ -24797,6 +24798,13 @@ components:
         round:
           type: integer
           minimum: 1
+        next_round:
+          type: integer
+          minimum: 1
+          description: Round ordinal admitted in this round's settlement. Absent when none was.
+        next_refused:
+          $ref: '#/components/schemas/WorkerRoundNextRefused'
+          description: Why a round called for at settlement was not admitted. Absent when none was refused.
         result_handle:
           type: string
           format: uuid
@@ -28350,6 +28358,16 @@ components:
           type: string
         hint_code:
           type: string
+        provenance:
+          type: string
+          description: Host-recorded origin of the result.
+        next_round:
+          type: integer
+          minimum: 1
+          description: Round ordinal admitted in this round's settlement. Absent when none was.
+        next_refused:
+          $ref: '#/components/schemas/WorkerRoundNextRefused'
+          description: Why a round called for at settlement was not admitted. Absent when none was refused.
         policy_feedback:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerPolicyFeedback'
@@ -28365,6 +28383,7 @@ components:
         - retry
         - human_request
         - closeout
+        - continuation
     WorkerStatus:
       type: string
       enum:
@@ -28994,6 +29013,15 @@ components:
         brief:
           type: string
           description: The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
+        started_by:
+          $ref: '#/components/schemas/WorkerRoundStartedBy'
+        next_round:
+          type: integer
+          minimum: 2
+          description: The round ordinal admitted in this round's settlement. Absent when none was admitted.
+        next_refused:
+          $ref: '#/components/schemas/WorkerRoundNextRefused'
+          description: Why a round called for at settlement was not admitted. Absent when none was refused.
         result:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerResult'
@@ -34157,6 +34185,16 @@ components:
         view:
           x-go-pointer: true
           $ref: '#/components/schemas/ViewContext'
+    WorkerRoundNextRefused:
+      type: string
+      enum:
+        - spend_limit
+        - workflow_stopped
+        - approval_withdrawn
+        - results_waiting
+        - result_unsealed
+        - write_overlap
+        - coordination_denied
     NavigationStatus:
       type: string
       enum:
@@ -42802,6 +42840,12 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerTask'
+    WorkerRoundStartedBy:
+      type: string
+      enum:
+        - dispatch
+        - instruction
+        - continuation
     OverlayMergeSharedPath:
       x-go-generate: true
       type: object

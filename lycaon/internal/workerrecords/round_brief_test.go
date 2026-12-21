@@ -24,8 +24,8 @@ func TestEachRoundKeepsTheBriefItWasAdmittedWith(t *testing.T) {
 	start := func(jobID, brief string) {
 		t.Helper()
 		f.insertJob(t, jobID, coordSession, "child-1", "pending")
-		_, err := f.store.StartRound(t.Context(), f.coord, op("start-"+jobID), w.WorkerID,
-			workerrecords.RoundStart{JobID: jobID, ExecutionTarget: "local", Instruction: "continue", Goal: brief})
+		_, err := f.store.AdmitRound(t.Context(), f.coord, op("start-"+jobID), w.WorkerID,
+			workerrecords.RoundSpec{JobID: jobID, StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "continue", Goal: brief})
 		testutil.FailErr(t, "start "+jobID, err)
 	}
 	setBrief := func(id, brief string) {

@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
@@ -17,7 +18,7 @@ func HostWakeActionableFromHistory(
 	if state.BatchPhase == batch.PhaseClosed {
 		return false
 	}
-	if len(state.PendingOverlayIDs) > 0 {
+	if hasWakeablePendingOverlay(history, state) {
 		return true
 	}
 	// needs_decision stays actionable while sibling workers are in flight.
@@ -33,6 +34,32 @@ func HostWakeActionableFromHistory(
 		return false
 	}
 	return true
+}
+
+// hasWakeablePendingOverlay reports whether any pending overlay belongs to a
+// job that is not a continuing part (partial with next_round and no refusal).
+func hasWakeablePendingOverlay(history []api.Message, state surface.ImplementSessionState) bool {
+	if len(state.PendingOverlayIDs) == 0 {
+		return false
+	}
+	continuing := make(map[string]struct{})
+	for i := range history {
+		ws := history[i].WorkerSummary
+		if ws == nil {
+			continue
+		}
+		if (ws.Status == api.WorkerSummaryStatusPartial || ws.Status == api.WorkerSummaryStatusOpen) && ws.NextRound > 0 && ws.NextRefused == "" {
+			if id := strings.TrimSpace(ws.WorkerID); id != "" {
+				continuing[id] = struct{}{}
+			}
+		}
+	}
+	for _, id := range state.PendingOverlayIDs {
+		if _, isPart := continuing[strings.TrimSpace(id)]; !isPart {
+			return true
+		}
+	}
+	return false
 }
 
 func historyHasNeedsDecision(history []api.Message) bool {
@@ -153,7 +180,7 @@ func BuildHostWakeActionable(deps HostWakeActionableDeps) func(ctx context.Conte
 			return ""
 		}
 		// Without a running workflow, only pending promotion or a worker decision is actionable.
-		if len(state.PendingOverlayIDs) > 0 || historyHasNeedsDecision(msgs) {
+		if hasWakeablePendingOverlay(msgs, state) || historyHasNeedsDecision(msgs) {
 			return ""
 		}
 		return api.WakeReasonNonActionable

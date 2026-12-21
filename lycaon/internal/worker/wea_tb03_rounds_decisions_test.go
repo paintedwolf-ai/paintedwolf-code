@@ -1001,7 +1001,8 @@ func (h *tb03OutcomeBridgeHarness) Terminal(_ context.Context, _ string, jobID s
 	h.terminals[jobID]++
 }
 
-func (h *tb03OutcomeBridgeHarness) NudgeLegFinished(context.Context, string, time.Time, string) {}
+func (h *tb03OutcomeBridgeHarness) NudgeLegFinished(context.Context, string, time.Time, string, int, string, bool) {
+}
 
 func (h *tb03OutcomeBridgeHarness) Arm(_ context.Context, _ string, jobID string) {
 	h.mu.Lock()

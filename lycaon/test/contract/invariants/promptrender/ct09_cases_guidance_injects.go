@@ -19,6 +19,8 @@ import (
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/casegen"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
@@ -69,10 +71,21 @@ func viewContextCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 	}}, nil
 }
 
-// workerRoundCases renders inject.RenderWorkerRoundBlock over the round
-// frames workerrecords produces: the first round, and later rounds that
-// retained, refreshed or reset the workspace after the prior change settled.
-func workerRoundCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) {
+// workerRoundCases renders inject.RenderWorkerRoundBlock over hoststate.WorkerStates
+// and the Cartesian product of started_by, brief, instructions, workspace/prior
+// state, and results_ahead / unhandled_results bounds.
+func workerRoundCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
+	reps := workerRepsBy(e.wReps, func(workerRep) bool { return true },
+		func(wr workerRep) string { return wr.ws.AgentID })
+	startedByValues := []workerrecords.RoundStartedBy{
+		workerrecords.StartedByDispatch,
+		workerrecords.StartedByInstruction,
+		workerrecords.StartedByContinuation,
+	}
+	startedLabels := make([]string, len(startedByValues))
+	for i, s := range startedByValues {
+		startedLabels[i] = string(s)
+	}
 	rounds := []struct {
 		label, workspace, prior string
 	}{
@@ -84,20 +97,48 @@ func workerRoundCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 		{"refreshed", "refreshed", "landed"},
 		{"reset", "reset", "rejected"},
 	}
-	labels := make([]string, len(rounds))
+	roundLabels := make([]string, len(rounds))
 	for i, r := range rounds {
-		labels[i] = r.label
+		roundLabels[i] = r.label
+	}
+	bounds := []struct {
+		label            string
+		resultsAhead     int64
+		unhandledResults int64
+	}{
+		{"zero-at-limit", 0, 0},
+		{"default-none", workerrecords.DefaultResultsAhead, 0},
+		{"default-one", workerrecords.DefaultResultsAhead, 1},
+		{"default-below", workerrecords.DefaultResultsAhead, 3},
+		{"default-at-limit", workerrecords.DefaultResultsAhead, workerrecords.DefaultResultsAhead},
+		{"high-below", 20, 5},
+	}
+	boundLabels := make([]string, len(bounds))
+	for i, b := range bounds {
+		boundLabels[i] = b.label
 	}
 	knobs := []casegen.Knob{
+		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
+		indexKnob("started_by", []string{"started_by"}, startedLabels),
 		indexKnob("brief", []string{"has_brief"}, []string{"brief", "none"}),
 		indexKnob("instructions", []string{"instruction_count"}, []string{"two", "none"}),
-		indexKnob("round", []string{"workspace", "prior_change", "earlier_results"}, labels),
+		indexKnob("round", []string{"workspace", "prior_change", "earlier_results"}, roundLabels),
+		indexKnob("bounds", []string{"results_ahead", "unhandled_results", "next_result_reaches_limit"}, boundLabels),
 	}
 	return []guidanceCase{{
-		unit: "guidance/worker-round", recipient: unscopedRecipient, knobs: knobs,
+		unit: "guidance/worker-round", recipient: interactions.RecipientWorker, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
+			wr := reps[knobValue[int](knobs, set, "rep")]
 			r := rounds[knobValue[int](knobs, set, "round")]
-			frame := inject.WorkerRoundFrame{Ordinal: 1, Workspace: r.workspace, PriorChange: r.prior}
+			b := bounds[knobValue[int](knobs, set, "bounds")]
+			frame := inject.WorkerRoundFrame{
+				Ordinal:          1,
+				StartedBy:        string(startedByValues[knobValue[int](knobs, set, "started_by")]),
+				Workspace:        r.workspace,
+				PriorChange:      r.prior,
+				ResultsAhead:     b.resultsAhead,
+				UnhandledResults: b.unhandledResults,
+			}
 			if r.workspace != "" {
 				frame.Ordinal, frame.EarlierResults = 2, []string{"res-1"}
 			}
@@ -108,7 +149,45 @@ func workerRoundCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 				frame.Instructions = []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Start with tests."}, {Worker: "coordinator", Seq: 2, Body: "Keep the API."}}
 			}
 			block := inject.RenderWorkerRoundBlock(ctx, e.inj, "sess-round", frame)
-			return e.unscopedRender(block.Header), nil
+			return workerRender(block.Header, wr), nil
+		},
+	}}, nil
+}
+
+// workerContinuationCases renders worker.RenderWorkerContinuationEntry over
+// hoststate.WorkerStates and the Cartesian product of brief, delivered result,
+// and opening instructions.
+func workerContinuationCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
+	reps := workerRepsBy(e.wReps, func(workerRep) bool { return true },
+		func(wr workerRep) string { return wr.ws.AgentID })
+	knobs := []casegen.Knob{
+		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
+		indexKnob("brief", []string{"has_brief", "brief"}, []string{"none", "present"}),
+		indexKnob("delivered", []string{"delivered_result"}, []string{"none", "present"}),
+		indexKnob("opening", []string{"opening_instruction_count", "opening_instructions"}, []string{"none", "one", "two"}),
+	}
+	return []guidanceCase{{
+		unit: "guidance/worker-continuation", recipient: interactions.RecipientWorker, knobs: knobs,
+		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
+			wr := reps[knobValue[int](knobs, set, "rep")]
+			var facts worker.ContinuationEntryFacts
+			if knobValue[int](knobs, set, "brief") == 1 {
+				facts.Brief = "Ship the parser."
+			}
+			if knobValue[int](knobs, set, "delivered") == 1 {
+				facts.DeliveredResult = "res-1"
+			}
+			switch knobValue[int](knobs, set, "opening") {
+			case 1:
+				facts.OpeningInstructions = []string{"Keep the public signature."}
+			case 2:
+				facts.OpeningInstructions = []string{"Keep the public signature.", "Cover empty input."}
+			}
+			text, err := worker.RenderWorkerContinuationEntry(ctx, e.inj, "wsess-cont", facts)
+			if err != nil {
+				return guidanceRender{}, err
+			}
+			return workerRender(text, wr), nil
 		},
 	}}, nil
 }

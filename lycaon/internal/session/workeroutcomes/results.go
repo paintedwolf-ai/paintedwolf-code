@@ -194,10 +194,17 @@ func (m *Results) TaskByID(jobID string) (SummaryInput, bool) {
 		AgentType:       task.AgentType,
 		DelegationID:    task.DelegationID,
 		LegID:           task.LegID,
+		WorkerRecordID:  task.WorkerRecordID,
+		Round:           task.Round,
+		ResultHandle:    task.ResultHandle,
 		ParentSessionID: task.ParentSessionID,
 		ChildSessionID:  task.ChildSessionID,
 		ProjectDir:      task.WorkspacePath,
 		ProjectID:       task.ProjectID,
+	}
+	if task.Result != nil {
+		out.NextRound = task.Result.NextRound
+		out.NextRefused = task.Result.NextRefused
 	}
 	if task.Status == api.WorkerStatusFailed && task.Result != nil && task.Result.CompletionReport != nil {
 		out.Report = workercompletion.ReportFromWire(task.Result.CompletionReport)

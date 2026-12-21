@@ -116,6 +116,10 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		if err != nil {
 			return "", err
 		}
+		resultsAhead, err := optionalResultsAheadArg("task", args)
+		if err != nil {
+			return "", err
+		}
 		projScope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
 		plannedWorker, after, files, err := applyPlannedWorkerTask(ctx, deps, tctx, projScope.ProjectID, identity.WorkflowWorkID, name, scopePtr, files, after)
 		if err != nil {
@@ -179,7 +183,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		}
 
 		task.SourceArgsDigest = sourceDigest
-		created, discardOnFail, err := ensureTaskWorker(ctx, deps, tctx, task, name, brief, plannedWorker)
+		created, discardOnFail, err := ensureTaskWorker(ctx, deps, tctx, task, name, brief, plannedWorker, resultsAhead)
 		if err != nil {
 			return "", err
 		}
@@ -209,7 +213,13 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		if err := deps.Queue.ReleaseAdmitted(ctx, task.ID); err != nil {
 			return "", err
 		}
-		return taskEnqueueOutput(tctx, projScope, task, workerName)
+		effectiveResultsAhead := workerrecords.DefaultResultsAhead
+		if resultsAhead != nil {
+			effectiveResultsAhead = *resultsAhead
+		} else if plannedWorker != nil {
+			effectiveResultsAhead = plannedWorker.ResultsAhead
+		}
+		return taskEnqueueOutput(tctx, projScope, task, workerName, effectiveResultsAhead)
 	})
 }
 
@@ -235,7 +245,7 @@ func taskIncludesLinkedCheckout(tctx tools.ToolContext, scope project.ProjectSco
 	return false
 }
 
-func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, task api.WorkerTask, worker string) (string, error) {
+func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, task api.WorkerTask, worker string, resultsAhead int64) (string, error) {
 	jobID, childSessionID, agentType := task.ID, task.ChildSessionID, task.AgentType
 	if tctx.Effects.Out != nil {
 		tctx.Effects.Out.OwnerRef = jobID
@@ -258,6 +268,7 @@ func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, task 
 		"status":             "enqueued",
 		"scope_mode":         task.EffectiveScope().Mode,
 		"sibling_files_live": false,
+		"results_ahead":      resultsAhead,
 	}
 	if task.EffectiveScope().IsWrite() {
 		out["workspace_kind"] = "private_snapshot"

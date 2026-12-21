@@ -165,8 +165,7 @@ func (m *Loop) Build() loopwake.LoopDeps {
 				if err != nil || sess == nil {
 					return false
 				}
-				state := m.State.ForSession(ctx, sess)
-				return len(state.PendingOverlayIDs) > 0
+				return m.State.HasWakeablePendingOverlay(ctx, sess)
 			},
 			ScanCycleOpen: func(ctx context.Context, sessionID string) bool {
 				return m != nil && m.ScanInFlight != nil && m.ScanInFlight(ctx, sessionID)

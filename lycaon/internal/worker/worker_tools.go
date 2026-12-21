@@ -24,6 +24,7 @@ import (
 // Coordinator tools that act on long-lived workers.
 const (
 	InstructWorkerTool = "instruct_worker"
+	AdjustWorkerTool   = "adjust_worker"
 	ShelveOverlayTool  = "shelve_overlay"
 	WorkerHistoryTool  = "worker_history"
 )
@@ -38,14 +39,15 @@ type WorkerToolDeps struct {
 	ComposePrompt    func(context.Context, tools.ToolContext, string, api.WorkerTaskCharter, *api.WorkerTask) (string, error)
 }
 
-// RegisterWorkerTools registers instruct_worker, shelve_overlay and
-// worker_history.
+// RegisterWorkerTools registers instruct_worker, adjust_worker,
+// shelve_overlay and worker_history.
 func RegisterWorkerTools(reg *tools.DefaultRegistry, deps WorkerToolDeps) error {
 	if reg == nil || deps.Ops == nil || deps.Queue == nil || deps.Plan == nil {
 		return fmt.Errorf("registry, worker operations, queue and plan required")
 	}
 	for name, h := range map[string]tools.ToolHandler{
 		InstructWorkerTool: instructWorkerHandler(deps),
+		AdjustWorkerTool:   adjustWorkerHandler(deps),
 		ShelveOverlayTool:  shelveOverlayHandler(deps),
 		WorkerHistoryTool:  workerHistoryHandler(deps),
 	} {
@@ -146,7 +148,9 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		// The paths a worker was scoped to carry over while its mode holds.
 		taskScope := &api.TaskScope{Mode: api.TaskScopeMode(mode)}
 		if prior, ok := deps.Queue.GetLatestByChildSessionID(ctx, w.ChildSessionID); ok && prior.EffectiveScope().Mode == taskScope.Mode {
-			taskScope.Paths = append([]string(nil), prior.EffectiveScope().Paths...)
+			priorScope := prior.EffectiveScope()
+			taskScope.Paths = append([]string(nil), priorScope.Paths...)
+			taskScope.BaseOverlayID = priorScope.BaseOverlayID
 		} else if len(w.Files) > 0 && taskScope.Mode == api.TaskScopeMode(w.ScopeMode) {
 			taskScope.Paths = append([]string(nil), w.Files...)
 		}
@@ -218,6 +222,39 @@ func instructArgsDigest(args map[string]any, tctx tools.ToolContext) (string, er
 	}
 	sum := sha256.Sum256(raw)
 	return fmt.Sprintf("%x", sum[:]), nil
+}
+
+func adjustWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
+	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+		op, err := toolOp(AdjustWorkerTool, tctx)
+		if err != nil {
+			return "", err
+		}
+		name := strings.TrimSpace(stringArg(args["worker"]))
+		if name == "" {
+			return "", fmt.Errorf("worker is required")
+		}
+		raw, has := args["results_ahead"]
+		if !has || raw == nil {
+			return "", &toolrejection.ToolReject{
+				Code: "TOOL_ARGS_INVALID",
+				Data: map[string]any{"tool": AdjustWorkerTool, "field": "results_ahead", "reason": "invalid_results_ahead"},
+			}
+		}
+		resultsAhead, err := parseNonNegativeInt64(raw)
+		if err != nil {
+			return "", &toolrejection.ToolReject{
+				Code: "TOOL_ARGS_INVALID",
+				Data: map[string]any{"tool": AdjustWorkerTool, "field": "results_ahead", "reason": "invalid_results_ahead"},
+			}
+		}
+		receipt, err := deps.Ops.SetResultsAhead(ctx, coordinatorActor(tctx), op, name, resultsAhead)
+		if err != nil {
+			return "", workerToolReject(AdjustWorkerTool, name, "", err)
+		}
+		rawOut, err := json.Marshal(receipt)
+		return string(rawOut), err
+	}
 }
 
 func shelveOverlayHandler(deps WorkerToolDeps) tools.ToolHandler {

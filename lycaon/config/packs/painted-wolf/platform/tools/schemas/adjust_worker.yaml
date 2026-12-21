@@ -1,0 +1,14 @@
+tags: [workers]
+description: Change how far a worker runs ahead without stopping or starting a round. Sets results_ahead on a worker in any state; sends no message, accounts for nothing, and changes nothing about when anyone is woken.
+schema:
+  type: object
+  properties:
+    worker:
+      type: string
+      description: The worker's name.
+    results_ahead:
+      type: integer
+      minimum: 0
+      description: How many results the worker may deliver that you have not dealt with and still go on by itself. Zero stops after every part.
+  required: [worker, results_ahead]
+  additionalProperties: false

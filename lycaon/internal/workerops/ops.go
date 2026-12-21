@@ -221,8 +221,8 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if err != nil {
 		return Receipt{}, err
 	}
-	start, err := s.Reader.Records.StartRound(ctx, actor, op, w.ID, workerrecords.RoundStart{
-		JobID: jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
+	start, err := s.Reader.Records.AdmitRound(ctx, actor, op, w.ID, workerrecords.RoundSpec{
+		JobID: jobID, StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
 		ReviewSubject: reviewSubject(snap),
 	})
 	if err != nil {
@@ -257,8 +257,8 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 		return Receipt{}, false, err
 	}
 	switch kind {
-	case "start_round":
-		var start workerrecords.RoundStartReceipt
+	case "admit_round":
+		var start workerrecords.RoundReceipt
 		if err := json.Unmarshal(raw, &start); err != nil {
 			return Receipt{}, false, err
 		}
@@ -470,13 +470,26 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 	latest, hasRound := snap.Latest()
 	switch {
 	case snap.View.Admits(workerstate.OpCancel):
-		out.JobID = latest.JobID
-		return out, cancel(ctx, latest.JobID)
+		jobID, err := s.Reader.Records.RequestStop(ctx, actor, snap.Worker.ID)
+		if err != nil {
+			return Stop{}, err
+		}
+		if jobID == "" {
+			return out, nil
+		}
+		out.JobID = jobID
+		return out, cancel(ctx, jobID)
 	case snap.View.Admits(workerstate.OpWithdraw):
 		if hasRound && latest.SettledAt == "" {
-			out.JobID = latest.JobID
-			if err := cancel(ctx, latest.JobID); err != nil {
+			jobID, err := s.Reader.Records.RequestStop(ctx, actor, snap.Worker.ID)
+			if err != nil {
 				return Stop{}, err
+			}
+			if jobID != "" {
+				out.JobID = jobID
+				if err := cancel(ctx, jobID); err != nil {
+					return Stop{}, err
+				}
 			}
 		}
 		if strings.TrimSpace(reason) == "" {
@@ -489,6 +502,32 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 		return out, nil
 	}
 	return Stop{}, refusal(snap, workerstate.OpCancel)
+}
+
+// AdjustReceipt confirms an updated results_ahead bound on a worker.
+type AdjustReceipt struct {
+	Worker       string `json:"worker"`
+	ResultsAhead int64  `json:"results_ahead"`
+}
+
+// SetResultsAhead changes how many unhandled results a worker may deliver
+// before automatic continuation stops. Admitted in any worker state; sends no
+// message, starts and stops no round, accounts for nothing, and changes
+// nothing about wakes.
+func (s *Service) SetResultsAhead(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, name string, resultsAhead int64) (AdjustReceipt, error) {
+	if resultsAhead < 0 {
+		return AdjustReceipt{}, workerrecords.ErrInvalidResultsAhead
+	}
+	w, err := s.Reader.Records.Resolve(ctx, actor, strings.TrimSpace(name))
+	if err != nil {
+		return AdjustReceipt{}, err
+	}
+	defer s.lockWorker(w.ID)()
+	receipt, err := s.Reader.Records.SetResultsAhead(ctx, actor, op, w.ID, resultsAhead)
+	if err != nil {
+		return AdjustReceipt{}, err
+	}
+	return AdjustReceipt{Worker: receipt.Name, ResultsAhead: receipt.ResultsAhead}, nil
 }
 
 // Asking returns the job of the round a worker's pending question suspended

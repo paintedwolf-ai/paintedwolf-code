@@ -80,7 +80,7 @@ func (m *Service) Reconcile(ctx context.Context, sessionID string) {
 	if msgErr != nil {
 		return
 	}
-	if len(surface.PartialWorkerSummaryJobIDs(msgs)) > 0 {
+	if len(workeroutcomes.WorkersNeedingCoordinator(msgs, 0)) > 0 {
 		return
 	}
 	if state.WorkersInFlight > 0 {

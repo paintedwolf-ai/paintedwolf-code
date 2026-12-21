@@ -299,7 +299,7 @@ func TestWorkerEnvelopeStateVocabularyFullyClassified(t *testing.T) {
 		since := api.UserIntentBoundary(history)
 
 		blocks := workeroutcomes.OpenWorkerEnvelopeSince(history, since)
-		finishedLeg := surface.TerminalWorkerCompletionMessage(msg)
+		finishedLeg := surface.TerminalWorkerCompletionSince(history, since)
 		_, deliberateStop := deliberateStopStates[state]
 		_, repairOnly := repairOnlyStates[state]
 

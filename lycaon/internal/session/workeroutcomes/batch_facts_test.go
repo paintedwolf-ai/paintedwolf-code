@@ -146,8 +146,8 @@ func TestBatchReady_canceledLegDoesNotWedge(t *testing.T) {
 	if workeroutcomes.OpenWorkerEnvelopeSince(history, since) {
 		t.Fatal("canceled leg must not register as an open worker envelope")
 	}
-	if workeroutcomes.OpenRepairSinceUserIntent(history, false) {
-		t.Fatal("canceled leg must not be flagged as open repair")
+	if !workeroutcomes.OpenRepairSinceUserIntent(history, false) {
+		t.Fatal("canceled leg needs the coordinator until instructed or closed")
 	}
 	if !workeroutcomes.BatchReadyForSynthesis(state, history, allTerminalProgress(), false, false) {
 		t.Fatal("canceled leg must not wedge BatchReadyForSynthesis")

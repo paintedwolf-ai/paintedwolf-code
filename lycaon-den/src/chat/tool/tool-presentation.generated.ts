@@ -54,6 +54,7 @@ workflow_compose: "Workflow definition",
 export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   Record<string, readonly string[]>
 > = {
+  adjust_worker: ["worker"],
   answer_decision: ["answer"],
   ask_user: ["prompt"],
   capture_page: ["caption", "url", "project_dir"],
@@ -206,6 +207,7 @@ export const TOOL_CHAT_ITEMS: Readonly<Record<string, ToolChatItem>> = {
 
 /** Action card name each tool declares. */
 export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
+  adjust_worker: "Adjust worker",
   answer_decision: "Answer decision",
   ask_user: "Ask you",
   capture_page: "Capture page",
@@ -321,6 +323,7 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
 export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   Record<string, string>
 > = {
+  adjust_worker: "Adjusting a worker…",
   answer_decision: "Answering a worker…",
   ask_user: "Asking you…",
   capture_page: "Capturing page…",
@@ -476,6 +479,7 @@ export type ToolActivityPresentation = {
 export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   Record<string, ToolActivityPresentation>
 > = {
+  adjust_worker: { headline: "adjusting workers", weight: 1, role: "coordination" },
   answer_decision: { headline: "resolving decisions", weight: 6, role: "coordination" },
   ask_user: { headline: "coordinating", weight: 0, role: "coordination" },
   capture_page: { headline: "testing the interface", weight: 6, role: "interface_test" },

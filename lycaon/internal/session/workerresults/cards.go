@@ -287,6 +287,14 @@ func populateSummaryRoundWire(ws *api.WorkerSummaryMeta, task *api.WorkerTask) {
 	if ws.Round == 0 && task.Round > 0 {
 		ws.Round = task.Round
 	}
+	if task.Result != nil {
+		if ws.NextRound == 0 && task.Result.NextRound > 0 {
+			ws.NextRound = task.Result.NextRound
+		}
+		if ws.NextRefused == "" && task.Result.NextRefused != "" {
+			ws.NextRefused = task.Result.NextRefused
+		}
+	}
 	if ws.ResultHandle == "" {
 		ws.ResultHandle = task.ResultHandle
 	}

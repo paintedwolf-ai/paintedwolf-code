@@ -81,6 +81,7 @@ func newGuidanceCaseEnv(ctx context.Context, s *Stock) (*guidanceCaseEnv, error)
 var guidanceCaseBuilders = []func(context.Context, *guidanceCaseEnv) ([]guidanceCase, error){
 	viewContextCases,
 	workerRoundCases,
+	workerContinuationCases,
 	scanGuidanceCases,
 	rejectCases,
 	continuationRecordCases,

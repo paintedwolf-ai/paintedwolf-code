@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -198,7 +199,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 			return
 		}
 	}
-	dedupLegID := kickDedupLegID(inform, legID, completingJobID)
+	dedupLegID := kickDedupLegID(inform, legID, completingJobID, env)
 	shouldKick := !pending.informHandled && inform != "" && !l.recentKick(sessionID, runID, dedupLegID, wake)
 	if shouldKick && inform == anchor.LegFinished && anchor.OmitInformWhenBoardReinjected(inform) &&
 		deps.BoardWillForceInject != nil && deps.CoordinatorFrame != nil {
@@ -268,16 +269,25 @@ func (l *Nudges) NudgeWorkerPrerequisiteBlocked(ctx context.Context, sessionID, 
 func (l *Nudges) NudgeWorkerMessage(ctx context.Context, sessionID, jobID string) {
 	_ = l.Nudge(ctx, sessionID, anchor.WorkerMessageReceived, "", jobID, anchor.Envelope{})
 }
-func (l *Nudges) NudgeLegFinished(ctx context.Context, parentID string, completedAt time.Time, legID string) {
+func (l *Nudges) NudgeLegFinished(ctx context.Context, parentID string, completedAt time.Time, legID string, round int, resultID string, legFinished bool) {
 	env := anchor.Envelope{}
 	if !completedAt.IsZero() {
 		t := completedAt
 		env.CompletedAt = &t
 	}
-	// The kick names the leg so a recall for omitted detail can address it.
+	// The kick names the leg, round, result, and whether the assignment finished
+	// so two results of one leg are distinct notices.
+	vars := map[string]any{"leg_finished": legFinished}
 	if id := strings.TrimSpace(legID); id != "" {
-		env.Vars = map[string]any{"leg_id": id}
+		vars["leg_id"] = id
 	}
+	if round > 0 {
+		vars["round"] = round
+	}
+	if rid := strings.TrimSpace(resultID); rid != "" {
+		vars["result_id"] = rid
+	}
+	env.Vars = vars
 	_ = l.Nudge(ctx, parentID, anchor.LegFinished, anchor.LegFinished, legID, env)
 }
 func (l *Nudges) ClearPending(sessionID string, reason api.WakeReason) {
@@ -580,10 +590,18 @@ type loopKickStamp struct {
 	at time.Time
 }
 
-func kickDedupLegID(inform anchor.ID, legID, completingJobID string) string {
+func kickDedupLegID(inform anchor.ID, legID, completingJobID string, env anchor.Envelope) string {
 	if inform == anchor.WorkerTaskFinished {
 		if jobID := strings.TrimSpace(completingJobID); jobID != "" {
 			return jobID
+		}
+	}
+	if inform == anchor.LegFinished && env.Vars != nil {
+		round, _ := env.Vars["round"].(int)
+		resultID, _ := env.Vars["result_id"].(string)
+		resultID = strings.TrimSpace(resultID)
+		if round > 0 || resultID != "" {
+			return fmt.Sprintf("%s:r%d:%s", strings.TrimSpace(legID), round, resultID)
 		}
 	}
 	return legID

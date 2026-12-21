@@ -15,6 +15,7 @@ tools:
   worker_cancel: sticky
   answer_decision: sticky
   instruct_worker: sticky
+  adjust_worker: sticky
   worker_history: sticky
   promote_overlay: sticky
   reject_overlay: sticky

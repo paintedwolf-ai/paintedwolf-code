@@ -237,8 +237,9 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 	job2 := uuid.NewString()
 	res2 := uuid.NewString()
 	enqueueTask(job2, wire.WorkerStatusComplete)
-	started2, err := env.records.StartRound(ctx, coord, workerrecords.Op{ID: "start-2"}, created.WorkerID, workerrecords.RoundStart{
+	started2, err := env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "start-2"}, created.WorkerID, workerrecords.RoundSpec{
 		JobID:           job2,
+		StartedBy:       workerrecords.StartedByInstruction,
 		ExecutionTarget: "local",
 		Instruction:     "Add jitter to the retry timer",
 	})
@@ -251,8 +252,9 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 
 	job3 := uuid.NewString()
 	enqueueTask(job3, wire.WorkerStatusRunning)
-	started3, err := env.records.StartRound(ctx, coord, workerrecords.Op{ID: "start-3"}, created.WorkerID, workerrecords.RoundStart{
+	started3, err := env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "start-3"}, created.WorkerID, workerrecords.RoundSpec{
 		JobID:           job3,
+		StartedBy:       workerrecords.StartedByInstruction,
 		ExecutionTarget: "local",
 		Instruction:     "Verify zero-duration floor",
 		Goal:            "Fix retry backoff and its zero-duration floor",
@@ -400,8 +402,8 @@ func TestListWorkersFamilyScopeAndRoundWorkerSummary(t *testing.T) {
 	})
 	testutil.FailErr(t, "admit round 1", err)
 	settleRound(job1)
-	_, err = env.records.StartRound(ctx, coord, workerrecords.Op{ID: "r2"}, created.WorkerID, workerrecords.RoundStart{
-		JobID: job2, ExecutionTarget: "local", Instruction: "Second pass",
+	_, err = env.records.AdmitRound(ctx, coord, workerrecords.Op{ID: "r2"}, created.WorkerID, workerrecords.RoundSpec{
+		JobID: job2, StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "Second pass",
 	})
 	testutil.FailErr(t, "start round 2", err)
 	settleRound(job2)

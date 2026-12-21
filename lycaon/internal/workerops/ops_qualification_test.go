@@ -54,7 +54,7 @@ func stateMatrixCells() []stateCell {
 				f := newFixture(t)
 				f.round(t, "job-0", "complete", "cp-0")
 				f.job(t, "job-1", api.WorkerStatusRunning, "")
-				_, err := f.records.StartRound(t.Context(), f.coord, op("start-1"), f.workerID, workerrecords.RoundStart{JobID: "job-1", ExecutionTarget: "local", Instruction: "continue"})
+				_, err := f.records.AdmitRound(t.Context(), f.coord, op("start-1"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "continue"})
 				testutil.FailErr(t, "start", err)
 				return f, "result-job-0"
 			},
@@ -96,7 +96,7 @@ func stateMatrixCells() []stateCell {
 				f := newFixture(t)
 				f.round(t, "job-0", "complete", "cp-0")
 				f.job(t, "job-1", api.WorkerStatusHeld, "")
-				_, err := f.records.StartRound(t.Context(), f.coord, op("start-1"), f.workerID, workerrecords.RoundStart{JobID: "job-1", ExecutionTarget: "local", Instruction: "continue"})
+				_, err := f.records.AdmitRound(t.Context(), f.coord, op("start-1"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", StartedBy: workerrecords.StartedByInstruction, ExecutionTarget: "local", Instruction: "continue"})
 				testutil.FailErr(t, "start", err)
 				f.dec["child"] = api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: "job-1", Question: "which encoding?"}
 				return f, "result-job-0"

@@ -233,3 +233,67 @@ func TestTaskToolDispatchWriteScopeInsideLinkedWorktree(t *testing.T) {
 		t.Fatalf("read leg receipt must not report write-only linked_checkout restriction: %#v", readReceipt)
 	}
 }
+
+func TestTaskToolResultsAhead(t *testing.T) {
+	dir := t.TempDir()
+	sqlDB := taskStore(t, dir, "parent-ra")
+	var enqueued api.WorkerTask
+	reg := taskTool(t, sqlDB, capture(&enqueued), worker.TaskToolDeps{})
+	records := workerrecords.New(sqlDB)
+	actor := workerrecords.Actor{SessionID: "parent-ra", Role: workerrecords.RoleCoordinator, PrincipalID: "parent-ra"}
+
+	// Default when omitted is DefaultResultsAhead (8).
+	tctx := toolContext("parent-ra", dir)
+	rawDefault, err := reg.Run(t.Context(), "task", map[string]any{
+		"name":       "w-default",
+		"agent_type": "repo-researcher",
+		"brief":      taskBrief("inspect default"),
+		"scope":      map[string]any{"mode": "read"},
+	}, tctx)
+	testutil.FailErr(t, "dispatch default results_ahead", err)
+	var outDefault map[string]any
+	testutil.FailErr(t, "decode default", json.Unmarshal([]byte(rawDefault), &outDefault))
+	if outDefault["results_ahead"] != float64(workerrecords.DefaultResultsAhead) {
+		t.Fatalf("default results_ahead = %v, want %d", outDefault["results_ahead"], workerrecords.DefaultResultsAhead)
+	}
+	wDef, err := records.Resolve(t.Context(), actor, "w-default")
+	testutil.FailErr(t, "resolve default worker", err)
+	if wDef.ResultsAhead != workerrecords.DefaultResultsAhead {
+		t.Fatalf("stored default results_ahead = %d, want %d", wDef.ResultsAhead, workerrecords.DefaultResultsAhead)
+	}
+
+	// Explicit 0 is stored as 0 (not defaulted).
+	tctx.Identity.ToolCallID = "call-zero"
+	rawZero, err := reg.Run(t.Context(), "task", map[string]any{
+		"name":          "w-zero",
+		"agent_type":    "repo-researcher",
+		"brief":         taskBrief("inspect zero"),
+		"scope":         map[string]any{"mode": "read"},
+		"results_ahead": float64(0),
+	}, tctx)
+	testutil.FailErr(t, "dispatch zero results_ahead", err)
+	var outZero map[string]any
+	testutil.FailErr(t, "decode zero", json.Unmarshal([]byte(rawZero), &outZero))
+	if outZero["results_ahead"] != float64(0) {
+		t.Fatalf("zero results_ahead = %v, want 0", outZero["results_ahead"])
+	}
+	wZero, err := records.Resolve(t.Context(), actor, "w-zero")
+	testutil.FailErr(t, "resolve zero worker", err)
+	if wZero.ResultsAhead != 0 {
+		t.Fatalf("stored zero results_ahead = %d, want 0", wZero.ResultsAhead)
+	}
+
+	// Negative results_ahead is rejected.
+	tctx.Identity.ToolCallID = "call-neg"
+	_, err = reg.Run(t.Context(), "task", map[string]any{
+		"name":          "w-neg",
+		"agent_type":    "repo-researcher",
+		"brief":         taskBrief("inspect neg"),
+		"scope":         map[string]any{"mode": "read"},
+		"results_ahead": float64(-1),
+	}, tctx)
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+		t.Fatalf("negative results_ahead err = %v, want TOOL_ARGS_INVALID", err)
+	}
+}

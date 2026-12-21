@@ -185,6 +185,53 @@ func ParentSessionWorkerCycleIdle(
 	return true, nil
 }
 
+// parentSessionWorkerCycleIdleForWake checks whether any job other than the
+// completing job and the same worker's admitted next round is active.
+// ParentSessionWorkerCycleIdle itself is unchanged because its other callers
+// treat a continuing worker as active.
+func (m *State) parentSessionWorkerCycleIdleForWake(
+	ctx context.Context,
+	projectID, parentSessionID string,
+	completing *api.WorkerTask,
+) (bool, error) {
+	if m == nil || m.workers == nil {
+		return true, nil
+	}
+	active, err := ParentSessionInFlightWorkers(ctx, m.workers, projectID, parentSessionID)
+	if err != nil {
+		return false, err
+	}
+	pending, err := m.workers.ListPendingOutcomes(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, task := range pending {
+		if task.ProjectID == projectID && task.ParentSessionID == parentSessionID {
+			active = append(active, task)
+		}
+	}
+	excludeID := ""
+	workerRecordID := ""
+	nextRound := 0
+	if completing != nil {
+		excludeID = strings.TrimSpace(completing.ID)
+		workerRecordID = strings.TrimSpace(completing.WorkerRecordID)
+		if completing.Result != nil {
+			nextRound = completing.Result.NextRound
+		}
+	}
+	for _, task := range active {
+		if excludeID != "" && task.ID == excludeID {
+			continue
+		}
+		if workerRecordID != "" && nextRound > 0 && task.WorkerRecordID == workerRecordID && task.Round == nextRound {
+			continue
+		}
+		return false, nil
+	}
+	return true, nil
+}
+
 // ShouldNudge decides whether a terminal job wakes coordination.
 func (m *State) ShouldNudge(
 	ctx context.Context,
@@ -195,9 +242,14 @@ func (m *State) ShouldNudge(
 	}
 	completingJobID = strings.TrimSpace(completingJobID)
 	if completingJobID != "" && m.workers != nil {
-		if task, ok := m.workers.Get(completingJobID); ok && task.EffectiveScope().IsWrite() {
-			idle, err := ParentSessionWorkerCycleIdle(ctx, m.workers, projectID, parentID, completingJobID)
-			return err == nil && idle
+		if task, ok := m.workers.Get(completingJobID); ok && task != nil {
+			if !TaskResultWakesCoordinator(task) {
+				return false
+			}
+			if task.EffectiveScope().IsWrite() {
+				idle, err := m.parentSessionWorkerCycleIdleForWake(ctx, projectID, parentID, task)
+				return err == nil && idle
+			}
 		}
 		return true
 	}
@@ -206,6 +258,25 @@ func (m *State) ShouldNudge(
 	}
 	idle, err := ParentSessionWorkerCycleIdle(ctx, m.workers, projectID, parentID, "")
 	return err == nil && idle
+}
+
+// HasWakeablePendingOverlay reports whether the session has any pending write
+// overlay whose job wakes the coordinator (excluding continuing parts with
+// next_round).
+func (m *State) HasWakeablePendingOverlay(ctx context.Context, sess *api.Session) bool {
+	if m == nil || sess == nil || m.workers == nil {
+		return false
+	}
+	pending, err := ParentSessionPendingOverlayPromote(ctx, m.workers, sess.ProjectID, sess.ID)
+	if err != nil {
+		return false
+	}
+	for i := range pending {
+		if TaskResultWakesCoordinator(&pending[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // ParentSessionMergedWriteChangedPaths returns deduplicated changed paths from merged write workers.

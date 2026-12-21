@@ -77,6 +77,11 @@ tools:
     title_keys: [worker]
     visibility: long_running
     activity: {headline: "directing workers", salience: defining, role: coordination}
+  adjust_worker:
+    label: "Adjust worker"
+    running_label: "Adjusting a worker…"
+    title_keys: [worker]
+    activity: {headline: "adjusting workers", salience: supporting, role: coordination}
   process_list:
     label: "Processes"
     title_keys: []

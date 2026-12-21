@@ -10,14 +10,18 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // JobCompletion records the durable outcome of settling one worker claim.
 type JobCompletion struct {
-	Committed bool
-	Suspended bool
+	Committed   bool
+	Suspended   bool
+	NextJobID   string
+	NextRound   int64
+	NextRefused workerstate.NextRefusal
 }
 
 // CompleteJob commits a job's result. A job that runs a worker round settles
@@ -38,6 +42,7 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 	suspended := decisionErr == nil
 	if suspended {
 		result.Status = string(api.WorkerSummaryStatusNeedsDecision)
+		result.Provenance = "decision_pending"
 		mergeStatus = ""
 		clearWorkspace = false
 		overlayPath = ""
@@ -96,6 +101,7 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 	if attemptRows != 1 {
 		return JobCompletion{}, fmt.Errorf("running worker %s missing active attempt", id)
 	}
+	var next settlementOutcome
 	if !suspended {
 		resultID := uuid.NewString()
 		if err := q.InsertWorkerResult(ctx, db.InsertWorkerResultParams{
@@ -114,9 +120,8 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 		if mergeStatus != api.WorkerMergeStatusPending {
 			checkpointID = ""
 		}
-		if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
-			SettledAt: db.NullString(completedAt), CheckpointID: checkpointID, JobID: id,
-		}); err != nil {
+		next, err = s.settleWorkerRoundTx(ctx, tx, q, id, resultID, result, mergeStatus, overlayPath, checkpointID, completedAt)
+		if err != nil {
 			return JobCompletion{}, err
 		}
 	}
@@ -144,7 +149,13 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 		return JobCompletion{}, err
 	}
 	s.notify()
-	return JobCompletion{Committed: true, Suspended: suspended}, nil
+	return JobCompletion{
+		Committed:   true,
+		Suspended:   suspended,
+		NextJobID:   next.nextJobID,
+		NextRound:   next.nextRound,
+		NextRefused: next.nextRefused,
+	}, nil
 }
 
 // FailJob atomically fails the active claim. A non-empty keptCheckpoint is
