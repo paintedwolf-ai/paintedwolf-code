@@ -359,6 +359,7 @@ func (b pipelineRecordsBroker) Guard(_ context.Context, _ []string, publish func
 
 func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 	f := newComposedProgramFixture(t)
+	testutil.FailErr(t, "register sqlite3", f.Runtime.Registry.RegisterOperation("sqlite3"))
 	ctx := t.Context()
 
 	const row1 = "m1|first recall line\n"

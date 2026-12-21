@@ -125,8 +125,10 @@ func DatabaseRecovery(tc tools.ToolContext, boundary *sandbox.Boundary, entry *w
 		return nil
 	}
 	var rootID, label string
+	recordsEntry := false
 	if entry != nil {
 		rootID, label = entry.RootID(), entry.Label
+		recordsEntry = entry.Records()
 	}
 	return func(ctx context.Context, session, profile string) (toolrejection.DatabaseRecovery, bool) {
 		if session == "" || session != tc.Identity.SessionID || profile != tc.ProfileID() {
@@ -171,7 +173,9 @@ func DatabaseRecovery(tc tools.ToolContext, boundary *sandbox.Boundary, entry *w
 		}
 		if out.Discovery == "" && len(out.Visible) > 0 {
 			out.Discovery = out.Visible[0]
-			_, _, readOnly = frame.Operand(visible[0].RootID(), visible[0].Label)
+			if !recordsEntry {
+				_, _, readOnly = frame.Operand(visible[0].RootID(), visible[0].Label)
+			}
 			out.Relation = ""
 		}
 		if boundary != nil {
