@@ -47,11 +47,13 @@ func TestRuleFactsAcrossStockScenarios(t *testing.T) {
 			gc.Published = prior
 			counts := reflect.ValueOf(&gc.Counters).Elem()
 			for i := range counts.NumField() {
-				switch counts.Field(i).Kind() {
-				case reflect.Int64:
-					counts.Field(i).SetInt(int64(i + 1))
-				case reflect.String:
-					counts.Field(i).SetString(rule.ID)
+				switch field := counts.Field(i).Addr().Interface().(type) {
+				case *int64:
+					*field = int64(i + 1)
+				case *string:
+					*field = rule.ID
+				default:
+					t.Fatalf("unhandled counter %s of type %T", counts.Type().Field(i).Name, field)
 				}
 			}
 			requireFreshFacts(t, holder, gc)
