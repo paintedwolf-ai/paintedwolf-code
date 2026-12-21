@@ -97,9 +97,9 @@ func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, sna
 	facts, _ := coordinatorSnapshotMatches(req, snap, true)
 	for _, fact := range facts {
 		var cursors map[string]string
-		if fact.Outcome == "needs_decision" {
+		if fact.Outcome == WorkerOutcomeNeedsDecision {
 			handle, _ := fact.Evidence["worker"].(string)
-			cursors = map[string]string{decisionStatusCursorKey(handle): "open"}
+			cursors = map[string]string{decisionStatusCursorKey(handle): decisionStatusOpen}
 		}
 		if _, matched, err := recordObservation(ctx, s, reg.WatchID, fact, cursors, &PresentationDecision{}); err != nil || (matched && !reg.Lifecycle.Repeat) {
 			return err
@@ -117,12 +117,12 @@ func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, sna
 	}
 	for i, cond := range reg.Conditions {
 		switch cond.Kind {
-		case "all_workers_idle":
+		case awaitstore.AllWorkersIdle:
 			matched, err := evaluateAllWorkersIdleEvent(s, ctx, reg, i, stateEvent)
 			if err != nil || (matched && !reg.Lifecycle.Repeat) {
 				return err
 			}
-		case "overlay_promote_pending":
+		case awaitstore.OverlayPromotePending:
 			if _, err := evaluateLevelCondition(s, ctx, reg, i, cond.Kind, stateEvent.OverlayPromotePending); err != nil {
 				return err
 			}
@@ -137,8 +137,8 @@ func reconcileDecisionStatus(ctx context.Context, s *Store, reg Registration, sn
 		open[nonEmptyHandle(decision.WorkerHandle, decision.JobID)] = true
 	}
 	for handle, status := range extractDecisionStatusMap(reg.Cursors) {
-		if status == "open" && !open[handle] {
-			if err := closeDecisionStatus(ctx, s, reg.Owner.SessionID, reg.WatchID, handle, "closed"); err != nil {
+		if status == decisionStatusOpen && !open[handle] {
+			if err := closeDecisionStatus(ctx, s, reg.Owner.SessionID, reg.WatchID, handle, decisionStatusClosed); err != nil {
 				return err
 			}
 		}

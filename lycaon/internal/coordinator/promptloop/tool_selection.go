@@ -71,7 +71,7 @@ func trimCoordinatorToolMetasForPlan(
 			continue
 		}
 		input := meta
-		if meta.Name == "command" && unprojected != nil {
+		if meta.Name == toolcontract.ToolCommand && unprojected != nil {
 			if raw, ok := unprojected(meta.Name); ok {
 				input = raw
 			}
@@ -87,7 +87,7 @@ func trimCoordinatorToolMetasForPlan(
 func projectCoordinatorOffer(plan toolsurface.Plan, surfaceID string, meta tools.ToolMeta, taskAllowlist []string, verdictSchema map[string]any) (tools.ToolMeta, modelcall.ToolAuthority, any) {
 	var schema modelcall.ToolAuthority
 	var option any
-	if meta.Name == "submit_verdict" {
+	if meta.Name == toolcontract.ToolSubmitVerdict {
 		schema, option = modelcall.ToolVerdict, verdictSchema
 		if verdictSchema != nil {
 			meta.ArgsSchema = verdictSchema
@@ -95,10 +95,10 @@ func projectCoordinatorOffer(plan toolsurface.Plan, surfaceID string, meta tools
 	}
 	outMeta := tools.ProjectProviderToolMeta(meta)
 	switch meta.Name {
-	case "task", "instruct_worker":
+	case toolcontract.ToolTask, toolcontract.ToolInstructWorker:
 		schema, option = modelcall.ToolSpawnScope, taskAllowlist
 		outMeta = guard.ApplySpawnAllowlistSchema(outMeta, taskAllowlist)
-	case "command":
+	case toolcontract.ToolCommand:
 		outMeta = projectCoordinatorCommandProgress(outMeta, plan)
 		if strings.TrimSpace(surfaceID) != "" {
 			effects, err := surfacecatalog.CommandEffects(surfaceID)
@@ -109,10 +109,10 @@ func projectCoordinatorOffer(plan toolsurface.Plan, surfaceID string, meta tools
 			schema = modelcall.ToolCommandEffects
 			option = commandOfferOption{
 				Effects:  effects.Classes(),
-				Progress: plan.Immediate("progress"),
+				Progress: plan.Immediate(toolcontract.OwnerProgress),
 			}
 		} else {
-			schema, option = modelcall.ToolProgress, plan.Immediate("progress")
+			schema, option = modelcall.ToolProgress, plan.Immediate(toolcontract.OwnerProgress)
 		}
 	}
 	return outMeta, schema, option
