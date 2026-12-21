@@ -291,7 +291,7 @@ type editorClient struct {
 	t      *testing.T
 	srv    *hostapi.Server
 	base   string
-	stream <-chan events.Envelope
+	stream <-chan wire.EventEnvelope
 }
 
 func (c editorClient) raw(method, suffix string, body any) *httptest.ResponseRecorder {
@@ -421,5 +421,21 @@ func assertDirSnapshot(t *testing.T, dir string, want map[string]string) {
 	}
 	if !maps.Equal(got, want) {
 		t.Fatalf("dir %s = %v, want %v", dir, got, want)
+	}
+}
+
+func wantFiles(t *testing.T, dir string, present map[string]string, absent ...string) {
+	t.Helper()
+	for name, content := range present {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		testutil.FailErr(t, "read "+name, err)
+		if string(got) != content {
+			t.Fatalf("%s = %q, want %q", name, got, content)
+		}
+	}
+	for _, name := range absent {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s still exists (err %v)", name, err)
+		}
 	}
 }
