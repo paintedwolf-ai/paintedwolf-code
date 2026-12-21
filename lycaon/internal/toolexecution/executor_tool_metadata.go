@@ -44,6 +44,15 @@ func (e *Metadata) schemasFor(ctx context.Context, sessionID string) *toolschema
 	return e.toolSchemas
 }
 
+// PathArguments returns the declared path_arguments for tool from the
+// session/registry schema SSOT (the same declaration bindInvocationSchema uses).
+func (e *Metadata) PathArguments(ctx context.Context, sessionID, tool string) []string {
+	if e == nil || e.registry == nil {
+		return nil
+	}
+	return e.registry.ApprovalPathArguments(tool, e.schemasFor(ctx, sessionID))
+}
+
 func (e *Metadata) bindInvocationSchema(ctx context.Context, tool string, tc *tools.ToolContext) (map[string]any, *toolrejection.ToolReject) {
 	cfg := e.schemasFor(ctx, tc.Identity.SessionID)
 	if cfg == nil && e.schemaSource != nil {

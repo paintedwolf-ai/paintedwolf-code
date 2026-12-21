@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -121,8 +122,11 @@ func (e *StandingEngine) applyDispatchOutcome(ctx context.Context, id, sid strin
 	switch status {
 	case RunPending:
 		return e.RequeueBusyRunByID(ctx, id)
-	default:
+	case RunQueued, RunRunning, RunWaitingForOwner, RunCompleted, RunFailed, RunFenced, RunCanceled,
+		RunSkippedOverlap, RunSkippedUnchanged, RunSkippedDailyCap, RunSkippedBusy, RunMissed:
 		return e.SettleRunByID(ctx, id, sid, status)
+	default:
+		return fmt.Errorf("unexpected watch run dispatch status %q", status)
 	}
 }
 

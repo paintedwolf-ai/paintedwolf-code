@@ -1,4 +1,5 @@
 import { Show } from "solid-js";
+import { WATCH_CONDITION_KIND, WATCH_GATE_KIND } from "../../api/vocab.generated.ts";
 import {
   NANO_USD_PER_CENT, RUN_LIMITS, draftLimits, targetProblem, type WatchDraft,
 } from "../../watches/watch-draft.ts";
@@ -20,8 +21,8 @@ const targets = [
 ];
 const gates = [
   { value: "", label: "No gate" },
-  { value: "git_ref", label: "Git ref changed" },
-  { value: "file_change", label: "Files changed" },
+  { value: WATCH_GATE_KIND.GIT_REF, label: "Git ref changed" },
+  { value: WATCH_GATE_KIND.FILE_CHANGE, label: "Files changed" },
 ];
 
 type Props = {
@@ -49,11 +50,11 @@ export function WatchRunFields(props: Props) {
     if ("field" in limits) return "";
     return "Estimated limit " + formatNanoUsdShort(limits.cap * limits.cents * NANO_USD_PER_CENT) + " a day";
   };
-  const timerOnly = () => props.draft.conditions.every(c => c.kind === "timer");
+  const timerOnly = () => props.draft.conditions.every(c => c.kind === WATCH_CONDITION_KIND.TIMER);
   const gateOptions = () => gates.map(gate => ({ ...gate, disabled: !!gate.value && !timerOnly() }));
   const changeGate = (kind: string) => {
     if (!kind) props.change({ gate: null });
-    else if (kind !== props.draft.gate?.kind && (kind === "git_ref" || kind === "file_change")) {
+    else if (kind !== props.draft.gate?.kind && (kind === WATCH_GATE_KIND.GIT_REF || kind === WATCH_GATE_KIND.FILE_CHANGE)) {
       props.change({ gate: { kind, root_id: "" } });
     }
   };

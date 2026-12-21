@@ -108,14 +108,31 @@ func TestRunStopSettlesWorkersThroughTheSessionTranscript(t *testing.T) {
 
 	msgs, err := h.Store.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "read parent transcript", err)
-	var dispatch *wire.Message
+	var dispatch, summary *wire.Message
 	for i := range msgs {
 		if msgs[i].ID == dispatchID {
 			dispatch = &msgs[i]
 		}
+		if msgs[i].Role == wire.MessageRoleUser && msgs[i].Origin == wire.MessageOriginHost && msgs[i].WorkerSummary != nil && msgs[i].WorkerSummary.WorkerID == jobID {
+			summary = &msgs[i]
+		}
 	}
-	if dispatch == nil || dispatch.WorkerSummary == nil || dispatch.WorkerSummary.Status != wire.WorkerSummaryStatusCanceled {
-		t.Fatalf("dispatch row = %+v, want a canceled worker summary", dispatch)
+	if dispatch == nil || dispatch.WorkerSummary != nil || dispatch.Content != enqueue {
+		t.Fatalf("dispatch row = %+v, want immutable enqueued dispatch row", dispatch)
+	}
+	if summary == nil || summary.WorkerSummary.Status != wire.WorkerSummaryStatusCanceled {
+		t.Fatalf("appended worker summary = %+v, want a canceled worker summary", summary)
+	}
+	page, err := h.Sessions.Manager.Runner.Transcript.GetTranscriptPage(ctx, sess.ID, wire.TranscriptPageQuery{Limit: 20})
+	testutil.FailErr(t, "get transcript page", err)
+	var projected *wire.Message
+	for i := range page.Messages {
+		if page.Messages[i].ID == dispatchID {
+			projected = &page.Messages[i]
+		}
+	}
+	if projected == nil || projected.WorkerSummary == nil || projected.WorkerSummary.Status != wire.WorkerSummaryStatusCanceled {
+		t.Fatalf("projected dispatch card = %+v, want a canceled worker summary", projected)
 	}
 	task, ok := h.Workers.Queue.Get(jobID)
 	if !ok || task.Status != wire.WorkerStatusCanceled {

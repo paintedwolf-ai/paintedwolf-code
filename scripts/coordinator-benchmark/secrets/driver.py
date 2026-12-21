@@ -25,6 +25,7 @@ from wea.provenance import inspect_harness_source, inspect_product_source
 from wea.receipt_sink import (
     append_checked_ledger,
     emit_checked_stdout,
+    screen_bytes,
     serialize_and_screen,
     write_checked_receipt,
 )
@@ -222,8 +223,11 @@ def run(args, command):
                 expected = expect_protect()
                 actual, facts = run_protect(args, variant, scratch, generator)
         except ValueError as error:
-            forbidden = _forbidden_spellings(set(tokens.values()) | set(generator.tokens))
-            raise ValueError(_scrub_text(str(error), forbidden)) from None
+            sensitive = set(tokens.values()) | set(generator.tokens)
+            message = str(error)
+            if not screen_bytes(message.encode("utf-8", errors="replace"), sensitive):
+                message = "<redacted>"
+            raise ValueError(message) from None
         except Exception as error:
             raise DriverExecutionError(args.slot, type(error).__name__) from None
     control = family in ("H01", "H02")
@@ -231,8 +235,6 @@ def run(args, command):
     lane = "component" if component else ("driver" if control else "app")
     invariants = {"A03": ["K08"], "D01": ["K01"], "L01": ["K03"], "V02": ["K11", "K12"], "A01": ["K06"], "H01": ["K02"], "H02": ["K01", "K03"], "J01": ["K01", "K08"], "J03": ["K06", "K07"]}
     harness = inspect_harness_source(REPO)
-    sensitive_values = set(tokens.values()) | set(generator.tokens)
-    forbidden = _forbidden_spellings(sensitive_values)
     receipt = {
         "run_id": run_id, "selector": args.slot, "child_observation": None, "attempt": args.attempt,
         "product_sha": product.get("effective_git_head"), "product_tree": product.get("effective_git_tree"),

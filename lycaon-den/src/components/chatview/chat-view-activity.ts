@@ -21,7 +21,7 @@ import { projectIdForPath } from "../../store/app-state.ts";
 import { sessionLauncherTiles, shouldShowSessionLauncher } from "../../workflow/session-launcher-model.ts";
 import { contiguousWindowRows } from "../../chat/transcript/layout/transcript-window.ts";
 import type { ChatViewProps } from "./chat-view-props.ts";
-import { ACTIVITY_KIND, ACTIVITY_STATUS, MESSAGE_ROLE } from "../../api/vocab.generated.ts";
+import { ACTIVITY_KIND, ACTIVITY_STATUS, LLM_CALL_WAIT_PHASE, MESSAGE_ROLE } from "../../api/vocab.generated.ts";
 
 export function createChatViewActivity(props: ChatViewProps) {
   const [backgroundProcessRevision, setBackgroundProcessRevision] =
@@ -47,7 +47,7 @@ export function createChatViewActivity(props: ChatViewProps) {
     "second",
     () =>
       llmTurn()?.status === "active" &&
-      llmTurn()?.waitPhase === "capacity_backoff" &&
+      llmTurn()?.waitPhase === LLM_CALL_WAIT_PHASE.CAPACITY_BACKOFF &&
       Boolean(llmTurn()?.nextRetryAt),
   );
   // During an active model wait, bind the existing turn clock to the logical

@@ -30,9 +30,11 @@ func (s *Handler) writeEffectiveLimits(w http.ResponseWriter, scope llm.Settings
 	))
 }
 
-var projectSpendRefusalMessage = map[wire.ApiErrorCode]string{
-	wire.ApiErrorCodeProjectSpendLooser:          "a project can only tighten the device's spend guardrail",
-	wire.ApiErrorCodeProjectSpendCeilingRequired: "a project's spend settings apply only with a spend ceiling turned on for it",
+func projectSpendRefusalMessage(refusal *settings.ProjectSpendRefusal) string {
+	if refusal.Looser {
+		return "a project can only tighten the device's spend guardrail"
+	}
+	return "a project's spend settings apply only with a spend ceiling turned on for it"
 }
 
 func (s *Handler) HandleGetLimits(w http.ResponseWriter, r *http.Request) {
@@ -83,8 +85,7 @@ func (s *Handler) HandleUpdateLimits(w http.ResponseWriter, r *http.Request) {
 	case llm.SettingsScopeProject:
 		overlay, refusal := settings.ProjectSpendOverlay(lim, base, slices.Collect(maps.Keys(raw)))
 		if refusal != nil {
-			code := refusal.Code()
-			s.responses.FailDetails(w, code, map[string]any{"field": refusal.Field}, projectSpendRefusalMessage[code])
+			s.responses.FailDetails(w, refusal.Code(), map[string]any{"field": refusal.Field}, projectSpendRefusalMessage(refusal))
 			return
 		}
 		lim = overlay

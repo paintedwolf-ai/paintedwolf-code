@@ -414,3 +414,84 @@ func TestHarnessAutoControlSettlesWaitingTurnAndCanReturnToManual(t *testing.T) 
 		t.Fatal("restored manual stream remained open")
 	}
 }
+
+func TestHarnessManualPendingCarriesAndOmitsCloseoutObservations(t *testing.T) {
+	server, provider := manualHarnessServer(t)
+
+	// 1. Absent observations: closeout_observations key must be omitted.
+	streamNil, err := provider.Stream(t.Context(), modelcall.CompletionRequest{
+		Model:    "fixture-model",
+		Debug:    modelcall.RequestDebug{SessionID: "sess-absent"},
+		Messages: []wire.Message{{Role: wire.MessageRoleUser, Content: "check"}},
+	})
+	testutil.FailErr(t, "start absent-observations request", err)
+	respNil := manualHarnessRequest(server, http.MethodGet, "/harness/llm/pending?session_id=sess-absent", "", true)
+	if respNil.Code != http.StatusOK {
+		t.Fatalf("absent pending status = %d body = %s", respNil.Code, respNil.Body.String())
+	}
+	var rawNil map[string]any
+	testutil.FailErr(t, "decode raw absent pending", json.Unmarshal(respNil.Body.Bytes(), &rawNil))
+	if _, present := rawNil["closeout_observations"]; present {
+		t.Fatalf("absent closeout_observations must be omitted, got %s", respNil.Body.String())
+	}
+	pendNil, ok := provider.Pending(t.Context(), "sess-absent", 0)
+	if !ok {
+		t.Fatal("absent-observations request was not pending")
+	}
+	testutil.FailErr(t, "settle absent request", provider.RespondWithChunks(pendNil.ID, "done", nil, nil))
+	for range streamNil {
+	}
+
+	// 2. Populated observations: round-trips checklist and verification_summary identically.
+	obs := &modelcall.CloseoutObservations{
+		ModelChecklist: "- [x] Run verification",
+		VerificationSummary: &wire.CompletionReportVerificationSummary{
+			Attempts: []wire.CompletionReportVerificationAttempt{{
+				CheckRef:        "call-verify-1",
+				ToolCallID:      "call-verify-1",
+				DisplayName:     "echo VERIFY_OK gate.go",
+				RunDisposition:  wire.VerificationRunDispositionObservation,
+				ExecutionState:  wire.VerificationExecutionStateExecuted,
+				ObservedVerdict: wire.VerificationObservedVerdictPassed,
+				SourceMatch:     "unknown",
+				Coverage:        wire.VerificationCoverageUndeclared,
+			}},
+		},
+	}
+	reqWithObs := modelcall.CompletionRequest{
+		Model: "fixture-model",
+		Debug: modelcall.RequestDebug{
+			SessionID:            "sess-present",
+			CloseoutObservations: obs,
+		},
+		Messages: []wire.Message{{Role: wire.MessageRoleUser, Content: "check"}},
+	}
+	// RequestDebug.CloseoutObservations is tagged json:"-" so it never leaks onto wire JSON.
+	rawDebug, err := json.Marshal(reqWithObs.Debug)
+	testutil.FailErr(t, "marshal RequestDebug", err)
+	if strings.Contains(string(rawDebug), "call-verify-1") || strings.Contains(string(rawDebug), "closeout_observations") {
+		t.Fatalf("RequestDebug serialized CloseoutObservations: %s", string(rawDebug))
+	}
+
+	streamObs, err := provider.Stream(t.Context(), reqWithObs)
+	testutil.FailErr(t, "start populated-observations request", err)
+	respObs := manualHarnessRequest(server, http.MethodGet, "/harness/llm/pending?session_id=sess-present", "", true)
+	if respObs.Code != http.StatusOK {
+		t.Fatalf("populated pending status = %d body = %s", respObs.Code, respObs.Body.String())
+	}
+	var dto harnessPendingDTO
+	testutil.FailErr(t, "decode populated pending", json.Unmarshal(respObs.Body.Bytes(), &dto))
+	if dto.CloseoutObservations == nil {
+		t.Fatalf("expected typed closeout_observations, got nil: %s", respObs.Body.String())
+	}
+	if !encodesAlike(t, dto.CloseoutObservations, obs) {
+		t.Fatalf("closeout_observations mismatch: got=%+v want=%+v", dto.CloseoutObservations, obs)
+	}
+	pendObs, ok := provider.Pending(t.Context(), "sess-present", 0)
+	if !ok {
+		t.Fatal("populated-observations request was not pending")
+	}
+	testutil.FailErr(t, "settle populated request", provider.RespondWithChunks(pendObs.ID, "done", nil, nil))
+	for range streamObs {
+	}
+}

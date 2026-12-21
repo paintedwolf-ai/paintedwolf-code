@@ -604,6 +604,7 @@ var generatedDTOs = map[string]any{
 	"SearchInterpretation":                  api.SearchInterpretation{},
 	"SearchInterpretedFilter":               api.SearchInterpretedFilter{},
 	"SearchIssue":                           api.SearchIssue{},
+	"SearchQueryInvalidDetails":             api.SearchQueryInvalidDetails{},
 	"SearchReplaceApplyFile":                api.SearchReplaceApplyFile{},
 	"SearchReplaceApplyRequest":             api.SearchReplaceApplyRequest{},
 	"SearchReplaceApplyResponse":            api.SearchReplaceApplyResponse{},

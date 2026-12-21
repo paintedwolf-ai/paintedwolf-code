@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -199,14 +200,36 @@ func mockVerifyForSourceEvidenceHold(messages []api.Message, available []tools.T
 			strings.TrimSpace(msg.ToolResult.Tool) == "verify" {
 			return nil
 		}
-		if strings.Contains(msg.Content, policycode.SourceEvidenceUnmetBeforeCloseout.String()) {
+		if hasSourceEvidenceHoldEvidence(msg) {
 			return &modelcall.Completion{ToolCalls: []api.ToolCall{{
 				ID: "mock-source-evidence-verify", Name: "verify",
 				Args: map[string]any{"command": "true"},
 			}}}
 		}
+		if isMockUserPrompt(msg) {
+			return nil
+		}
 	}
 	return nil
+}
+
+func hasSourceEvidenceHoldEvidence(msg api.Message) bool {
+	code := policycode.SourceEvidenceUnmetBeforeCloseout.String()
+	if api.IsActiveRepair(msg) {
+		_, _, repair := api.ParseHostSignal(msg.HostSignalID)
+		return repair != nil && repair.Code == code
+	}
+	if msg.Role == api.MessageRoleTool && msg.ToolResult != nil {
+		if slices.Contains(msg.ToolResult.Codes, code) {
+			return true
+		}
+		for _, fb := range msg.ToolResult.Feedback {
+			if strings.TrimSpace(fb.Code) == code {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func toolNamed(available []tools.ToolMeta, name string) bool {

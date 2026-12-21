@@ -45,6 +45,18 @@ type RequestDebug struct {
 	LoadedTools []string
 	// HistoryCut records where fitted history starts for prefix-reuse attribution.
 	HistoryCut HistoryCutFacts
+	// CloseoutObservations carries the host-assembled closeout observations
+	// rendered into this request's synthesis-evidence inject; metadata only,
+	// never serialized onto external provider wires.
+	CloseoutObservations *CloseoutObservations `json:"-"`
+}
+
+// CloseoutObservations carries host-assembled closeout observations for the
+// harness pending DTO, drawn from the same snapshot rendered into the
+// synthesis-evidence inject.
+type CloseoutObservations struct {
+	ModelChecklist      string                                   `json:"model_authored_checklist,omitempty"`
+	VerificationSummary *api.CompletionReportVerificationSummary `json:"verification_summary,omitempty"`
 }
 
 // HistoryCutFacts are the host's history cutoffs for one request. Change names

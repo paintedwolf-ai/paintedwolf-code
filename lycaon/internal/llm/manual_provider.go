@@ -29,10 +29,11 @@ type ManualPending struct {
 	ID string
 	// SessionID names the session whose turn is waiting.
 	SessionID string
-	Model     string
-	Messages  []api.Message
-	Tools     []tools.ToolMeta
-	respond   chan manualResponse
+	Model                string
+	Messages             []api.Message
+	Tools                []tools.ToolMeta
+	CloseoutObservations *modelcall.CloseoutObservations
+	respond              chan manualResponse
 }
 
 // manualWaiter takes the next matching request; an empty sessionID matches any.
@@ -91,12 +92,13 @@ func (p *ManualProvider) Complete(ctx context.Context, req modelcall.CompletionR
 // enqueueLocked registers one waiting completion; the caller holds p.mu.
 func (p *ManualProvider) enqueueLocked(req modelcall.CompletionRequest) *ManualPending {
 	pend := &ManualPending{
-		ID:        fmt.Sprintf("manual-%d", p.seq.Add(1)),
-		SessionID: req.Debug.SessionID,
-		Model:     req.Model,
-		Messages:  req.Messages,
-		Tools:     req.Tools,
-		respond:   make(chan manualResponse, 1),
+		ID:                   fmt.Sprintf("manual-%d", p.seq.Add(1)),
+		SessionID:            req.Debug.SessionID,
+		Model:                req.Model,
+		Messages:             req.Messages,
+		Tools:                req.Tools,
+		CloseoutObservations: req.Debug.CloseoutObservations,
+		respond:              make(chan manualResponse, 1),
 	}
 	p.queue = append(p.queue, pend)
 	p.notifyWaitersLocked(pend)

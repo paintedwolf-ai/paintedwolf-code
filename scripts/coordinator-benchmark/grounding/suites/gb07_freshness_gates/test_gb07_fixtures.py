@@ -23,11 +23,11 @@ from grounding.suites.gb07_freshness_gates.full_runner import (
     INPROCESS_OVERLAYS,
     INPROCESS_SLOTS,
     _apply_g01_03_non_content_churn,
-    _extract_source_checks_from_pending,
     _init_plain_workspace,
     _install_verify_gate_workflow_overlay,
     _query_branch_head_state,
     _query_head_snapshot_state,
+    _read_verification_summary_from_pending,
     _unwrap_closeout_grounding,
     _wait_for_external_edit_recapture,
     evaluate_wording_invariance,
@@ -35,6 +35,10 @@ from grounding.suites.gb07_freshness_gates.full_runner import (
     parse_and_validate_args,
     select_gb07_runs,
     validate_gb07_execution_map,
+)
+from grounding.suites.gb07_freshness_gates.sidecar_support import (
+    _query_persisted_closeout_verification_summary,
+    _select_verification_attempt,
 )
 
 
@@ -260,25 +264,79 @@ class TestGB07CatalogAndFixtures(unittest.TestCase):
             self.assertIn("evidence_passed:verify", body)
             self.assertIn("when_gate_met: coordinator", body)
 
-        pending = {
+        typed_pending = {
+            "closeout_observations": {
+                "model_authored_checklist": "- [x] Verified",
+                "verification_summary": {
+                    "attempts": [
+                        {
+                            "check_ref": "other-call",
+                            "tool_call_id": "other-call",
+                            "display_name": "echo other",
+                            "observed_verdict": "passed",
+                            "source_match": "unknown",
+                        },
+                        {
+                            "check_ref": "verify-call-1",
+                            "tool_call_id": "verify-call-1",
+                            "display_name": "echo VERIFY_OK gate.go",
+                            "observed_verdict": "passed",
+                            "source_match": "different_source",
+                        },
+                    ],
+                    "omitted_count": 0,
+                },
+            }
+        }
+        summary_obs = _read_verification_summary_from_pending(typed_pending)
+        self.assertIsNotNone(summary_obs)
+        attempt = _select_verification_attempt(summary_obs, "verify-call-1")
+        self.assertIsNotNone(attempt)
+        assert attempt is not None
+        self.assertEqual(attempt["source_match"], "different_source")
+        self.assertIsNone(_select_verification_attempt(summary_obs, "missing-call"))
+        # Prompt-only JSON without typed closeout_observations must be ignored.
+        prompt_only = {
             "messages": [
                 {"role": "user", "content": "check"},
                 {
                     "role": "system",
-                    "content": (
-                        "Execution observations.\n"
-                        '{"source_checks":{"checks":[{"command":"echo VERIFY_OK gate.go",'
-                        '"cwd":".","recorded_verdict":"passed","source_match":"different_source",'
-                        '"prior_user_intent":false}],"older_checks_omitted":0,"required_by_workflow":false}}'
+                    "content": json.dumps(
+                        {
+                            "verification_summary": {
+                                "attempts": [{"tool_call_id": "verify-call-1", "source_match": "different_source"}]
+                            }
+                        }
                     ),
                 },
             ]
         }
-        sc = _extract_source_checks_from_pending(pending)
-        self.assertIsNotNone(sc)
-        assert sc is not None
-        self.assertEqual(sc["checks"][0]["source_match"], "different_source")
-        self.assertIsNone(_extract_source_checks_from_pending({"messages": [{"role": "user", "content": "hi"}]}))
+        self.assertIsNone(_read_verification_summary_from_pending(prompt_only))
+        self.assertIsNone(_read_verification_summary_from_pending({"closeout_observations": {}}))
+
+        with tempfile.TemporaryDirectory(prefix="gb07-persisted-") as td:
+            db_path = pathlib.Path(td) / "store.db"
+            conn = sqlite3.connect(db_path)
+            conn.executescript(
+                """
+                CREATE TABLE messages (
+                    id TEXT, session_id TEXT, ord INTEGER, completion_report_json TEXT
+                );
+                INSERT INTO messages VALUES (
+                    'm1', 'sess-1', 1,
+                    '{"verification_summary":{"attempts":[{"check_ref":"verify-call-1","tool_call_id":"verify-call-1","source_match":"current"}]}}'
+                );
+                INSERT INTO messages VALUES ('m2', 'other', 2, '{"verification_summary":{"attempts":[{"tool_call_id":"verify-call-1","source_match":"different_source"}]}}');
+                """
+            )
+            conn.commit()
+            conn.close()
+            persisted = _query_persisted_closeout_verification_summary(db_path, "sess-1")
+            persisted_att = _select_verification_attempt(persisted, "verify-call-1")
+            self.assertIsNotNone(persisted_att)
+            assert persisted_att is not None
+            self.assertEqual(persisted_att["source_match"], "current")
+            self.assertIsNone(_query_persisted_closeout_verification_summary(db_path, "absent"))
 
         with tempfile.TemporaryDirectory(prefix="gb07-churn-") as td:
             ws = pathlib.Path(td) / "ws"

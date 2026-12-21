@@ -89,6 +89,9 @@ type BatchClaims map[WorkerClaim]struct{}
 // AllWorkersIdle identifies a whole-set worker resume.
 const AllWorkersIdle = "all_workers_idle"
 
+// OverlayPromotePending identifies a pending worker overlay promotion condition.
+const OverlayPromotePending = "overlay_promote_pending"
+
 type Condition struct {
 	Kind         string        `json:"kind"`
 	Outcome      Outcome       `json:"outcome,omitempty"`

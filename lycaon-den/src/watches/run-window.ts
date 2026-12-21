@@ -1,4 +1,5 @@
 import type { StandingWatch, WatchRun } from "../api/types.ts";
+import { WATCH_RUN_WATCH_STATE } from "../api/vocab.generated.ts";
 
 const windowMs = 24 * 3_600_000;
 const priorities = new Map([
@@ -56,7 +57,7 @@ export class RunWindow {
     let expiry = Infinity;
     this.dispose();
     for (const [id, row] of this.rows) {
-      const state = deleted.has(row.watch_id) ? "deleted" : byId.get(row.watch_id)?.state ?? row.watch_state;
+      const state = deleted.has(row.watch_id) ? WATCH_RUN_WATCH_STATE.DELETED : byId.get(row.watch_id)?.state ?? row.watch_state;
       const run = row.watch_state === state ? row : { ...row, watch_state: state };
       if (priority(run)) {
         outstandingRuns.push(run);

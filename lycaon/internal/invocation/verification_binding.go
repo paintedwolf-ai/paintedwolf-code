@@ -89,7 +89,7 @@ type VerificationSettlement struct {
 // (for example, after an interrupted write).
 type UnsettledTerminalObjective struct {
 	Binding         ProgramObjectiveBinding
-	ProgramState    string
+	ProgramState    db.InvocationProgramState
 	StatusCode      *int
 	StopCode        string
 	DetailRef       string

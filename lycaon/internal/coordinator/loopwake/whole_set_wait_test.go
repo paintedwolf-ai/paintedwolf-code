@@ -651,7 +651,7 @@ func TestWatchSelectionAndAllWorkersIdleAgreement(t *testing.T) {
 	}, nil)
 
 	reg, err := h.watchDB.Register(t.Context(), watch.RegisterRequest{
-		Owner:      watch.Owner{ProjectID: h.projectID, SessionID: h.sessionID},
+		Owner:      watch.Owner{Kind: watch.OwnerSession, ProjectID: h.projectID, SessionID: h.sessionID},
 		Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"cmd-1"}}},
 		ExpiresAt:  h.clock.Now().Add(5 * time.Minute),
 	})

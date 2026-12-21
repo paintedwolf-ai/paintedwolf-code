@@ -1,4 +1,5 @@
 import type { Project, ProjectRoot, WatchGate } from "../api/types.ts";
+import { WATCH_GATE_KIND } from "../api/vocab.generated.ts";
 
 export type Folder = Pick<ProjectRoot, "id" | "label" | "path">;
 export type FieldProblem = { field: string; reason: string };
@@ -32,7 +33,7 @@ export function prepareSelector(selector: WatchGate, folders: readonly Folder[],
   if (!boundFolder(folders, root_id)) {
     return { field: prefix + "-root", reason: "Choose an attached project folder with an unambiguous binding." };
   }
-  if (selector.kind === "git_ref") {
+  if (selector.kind === WATCH_GATE_KIND.GIT_REF) {
     const ref = selector.ref?.trim() ?? "";
     if (!ref.startsWith("refs/") || ref.length === 5 || ref.includes("..")) {
       return { field: prefix + "-ref", reason: "Enter a full Git ref beginning with refs/ and without two consecutive dots." };

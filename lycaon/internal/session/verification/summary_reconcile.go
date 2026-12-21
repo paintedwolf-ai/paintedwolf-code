@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -57,7 +58,7 @@ func ReconcileTerminalObjectives(
 		refusalCode := strings.TrimSpace(u.StopCode)
 
 		switch u.ProgramState {
-		case "rejected":
+		case db.InvocationProgramStateRejected:
 			if u.ExecutedChildNo == 0 {
 				execState = api.VerificationExecutionStateUnstarted
 				observedVerdict = ""
@@ -65,7 +66,7 @@ func ReconcileTerminalObjectives(
 				exitCode = u.StatusCode
 				observedVerdict = api.VerificationObservedVerdictUnverifiable
 			}
-		case "interrupted":
+		case db.InvocationProgramStateInterrupted:
 			exitCode = u.StatusCode
 			if exitCode == nil {
 				execState = api.VerificationExecutionStateUnknown

@@ -1,4 +1,5 @@
-import type { SearchHit } from "../api/types.ts";
+import type { SearchHit, SearchParseErrorKind } from "../api/types.ts";
+import { SEARCH_PARSE_ERROR_KIND } from "../api/vocab.generated.ts";
 import {
   collectQueryFilters,
   pruneQueryFilters,
@@ -9,11 +10,13 @@ import {
 import type { SearchResultType } from "./search-result-types.ts";
 import grammar from "../../../lycaon/config/runtime/search/grammar.json";
 
-/** Parse-error kinds the host compiler reports. */
-const HOST_QUERY_LINT_KINDS = ["syntax", "empty_value", "invalid_value"] as const;
+/** Parse-error kinds the host compiler reports, derived from the wire vocabulary. */
+const HOST_QUERY_LINT_KINDS: readonly SearchParseErrorKind[] = Object.values(
+  SEARCH_PARSE_ERROR_KIND,
+);
 
 /** An empty query is caught before the host sees it; a host kind this version does not know is unknown. */
-type QueryLintKind = (typeof HOST_QUERY_LINT_KINDS)[number] | "empty_query" | "unknown";
+type QueryLintKind = SearchParseErrorKind | "empty_query" | "unknown";
 
 export type QueryLintError = {
   offset: number;
@@ -85,7 +88,7 @@ export function lintSearchQuery(query: string): QueryLintError | null {
     if (!value) {
       return {
         offset: current.start,
-        kind: "empty_value",
+        kind: SEARCH_PARSE_ERROR_KIND.EMPTY_VALUE,
         field: current.field,
         message: `empty value for ${current.field}`,
       };
@@ -98,7 +101,7 @@ export function lintSearchQuery(query: string): QueryLintError | null {
     ) {
       return {
         offset: current.start,
-        kind: "invalid_value",
+        kind: SEARCH_PARSE_ERROR_KIND.INVALID_VALUE,
         field: current.field,
         message: `unknown ${current.field} value "${value}" — one of ${allowed.join(", ")}`,
       };
@@ -109,12 +112,12 @@ export function lintSearchQuery(query: string): QueryLintError | null {
 
 export function formatLintMessage(error: QueryLintError): string {
   switch (error.kind) {
-    case "empty_value":
+    case SEARCH_PARSE_ERROR_KIND.EMPTY_VALUE:
       return `Add a value after ${error.field}: (e.g. ${error.field}:finding)`;
     case "empty_query":
       return "Enter keywords or filters to search";
-    case "invalid_value":
-    case "syntax":
+    case SEARCH_PARSE_ERROR_KIND.INVALID_VALUE:
+    case SEARCH_PARSE_ERROR_KIND.SYNTAX:
     case "unknown":
       return error.message;
   }

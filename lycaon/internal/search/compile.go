@@ -3,6 +3,8 @@ package search
 import (
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type compileState struct {
@@ -50,7 +52,7 @@ func CompileQuery(query string, ctx CompileContext) (*RoutedPlan, error) {
 
 func compileSearchAST(ast Node, ctx CompileContext) (*RoutedPlan, error) {
 	if ast == nil {
-		return nil, newParseError(0, ParseErrSyntax, "", "empty query")
+		return nil, newParseError(0, api.SearchParseErrorKindSyntax, "", "empty query")
 	}
 	st := &compileState{
 		ctx:                ctx,
@@ -113,7 +115,7 @@ func (st *compileState) walk(n Node, negated bool) error {
 	switch v := n.(type) {
 	case AndExpr:
 		if len(v.Exprs) == 0 {
-			return newParseError(0, ParseErrSyntax, "", "AND requires an expression")
+			return newParseError(0, api.SearchParseErrorKindSyntax, "", "AND requires an expression")
 		}
 		for _, child := range v.Exprs {
 			if err := st.walk(child, negated); err != nil {
@@ -122,10 +124,10 @@ func (st *compileState) walk(n Node, negated bool) error {
 		}
 	case OrExpr:
 		if len(v.Exprs) == 0 {
-			return newParseError(0, ParseErrSyntax, "", "OR requires an expression")
+			return newParseError(0, api.SearchParseErrorKindSyntax, "", "OR requires an expression")
 		}
 		if containsProjectScope(v) {
-			return newParseError(0, ParseErrInvalidValue, "project", "project scope cannot be used inside OR")
+			return newParseError(0, api.SearchParseErrorKindInvalidValue, "project", "project scope cannot be used inside OR")
 		}
 		for _, child := range v.Exprs {
 			if err := st.walk(child, negated); err != nil {
@@ -146,7 +148,7 @@ func (st *compileState) walk(n Node, negated bool) error {
 		}
 		return nil
 	default:
-		return newParseError(0, ParseErrSyntax, "", "invalid AST node")
+		return newParseError(0, api.SearchParseErrorKindSyntax, "", "invalid AST node")
 	}
 	return nil
 }
@@ -162,7 +164,7 @@ func (st *compileState) compileFilter(f FilterExpr, negated bool) error {
 
 	if field == "project" {
 		if negated {
-			return newParseError(f.Offset, ParseErrInvalidValue, field, "project scope cannot be negated")
+			return newParseError(f.Offset, api.SearchParseErrorKindInvalidValue, field, "project scope cannot be negated")
 		}
 		return st.applyProjectScope(value, f.Offset)
 	}
@@ -197,29 +199,29 @@ func (st *compileState) applyProjectScope(value string, offset int) error {
 	if strings.EqualFold(v, ProjectScopeCurrent) {
 		projectID := strings.TrimSpace(st.ctx.OriginProjectID)
 		if projectID == "" {
-			return newParseError(offset, ParseErrInvalidValue, "project", "project:current requires origin_project_id")
+			return newParseError(offset, api.SearchParseErrorKindInvalidValue, "project", "project:current requires origin_project_id")
 		}
 		return st.setProjectScope(ScopeCurrent, "", projectID, offset)
 	}
 	if v == "" {
-		return newParseError(offset, ParseErrEmptyValue, "project", "empty project scope")
+		return newParseError(offset, api.SearchParseErrorKindEmptyValue, "project", "empty project scope")
 	}
 	if st.ctx.ResolveProjectBySlug == nil {
-		return newParseError(offset, ParseErrInvalidValue, "project", "project slug resolution unavailable")
+		return newParseError(offset, api.SearchParseErrorKindInvalidValue, "project", "project slug resolution unavailable")
 	}
 	id, err := st.ctx.ResolveProjectBySlug(v)
 	if err != nil {
-		return newParseError(offset, ParseErrInvalidValue, "project", err.Error())
+		return newParseError(offset, api.SearchParseErrorKindInvalidValue, "project", err.Error())
 	}
 	if strings.TrimSpace(id) == "" {
-		return newParseError(offset, ParseErrInvalidValue, "project", "unknown project slug")
+		return newParseError(offset, api.SearchParseErrorKindInvalidValue, "project", "unknown project slug")
 	}
 	return st.setProjectScope(ScopeSlug, v, id, offset)
 }
 
 func (st *compileState) setProjectScope(scope ProjectScopeMode, slug, projectID string, offset int) error {
 	if st.scope != ScopeGlobal && (st.scope != scope || st.scopeProjectID != projectID) {
-		return newParseError(offset, ParseErrInvalidValue, "project", "query contains conflicting project scopes")
+		return newParseError(offset, api.SearchParseErrorKindInvalidValue, "project", "query contains conflicting project scopes")
 	}
 	st.scope = scope
 	st.scopeSlug = slug
@@ -239,7 +241,7 @@ func checkFilterVocabulary(field, value string, offset int) error {
 			return nil
 		}
 	}
-	return newParseError(offset, ParseErrInvalidValue, field,
+	return newParseError(offset, api.SearchParseErrorKindInvalidValue, field,
 		fmt.Sprintf("unknown %s value %q — one of %s", field, value, strings.Join(allowed, ", ")))
 }
 
@@ -279,7 +281,7 @@ func checkFilterContradictions(n Node) error {
 				continue
 			}
 			if positive != nil && equality && !filterValuesEqual(field, positive.value, e.value) {
-				return newParseError(e.offset, ParseErrInvalidValue, field, fmt.Sprintf(
+				return newParseError(e.offset, api.SearchParseErrorKindInvalidValue, field, fmt.Sprintf(
 					"%s:%s and %s:%s cannot both match one hit — join alternatives with OR, e.g. (%s:%s OR %s:%s)",
 					field, positive.value, field, e.value, field, positive.value, field, e.value))
 			}
@@ -291,7 +293,7 @@ func checkFilterContradictions(n Node) error {
 			if !e.negated || positive == nil || !filterValuesEqual(field, positive.value, e.value) {
 				continue
 			}
-			return newParseError(e.offset, ParseErrInvalidValue, field, fmt.Sprintf(
+			return newParseError(e.offset, api.SearchParseErrorKindInvalidValue, field, fmt.Sprintf(
 				"%s:%s is both required and negated — remove one of the two", field, e.value))
 		}
 	}
@@ -362,13 +364,13 @@ func filterPredicate(field, value string, offset int) (string, []any, error) {
 	case "verified":
 		b, err := parseVerified(value)
 		if err != nil {
-			return "", nil, newParseError(offset, ParseErrInvalidValue, field, err.Error())
+			return "", nil, newParseError(offset, api.SearchParseErrorKindInvalidValue, field, err.Error())
 		}
 		return "e.verified = ?", []any{b}, nil
 	case "untrusted":
 		b, err := parseVerified(value)
 		if err != nil {
-			return "", nil, newParseError(offset, ParseErrInvalidValue, field, err.Error())
+			return "", nil, newParseError(offset, api.SearchParseErrorKindInvalidValue, field, err.Error())
 		}
 		return "e.untrusted = ?", []any{b}, nil
 	case "check":
@@ -399,7 +401,7 @@ func filterPredicate(field, value string, offset int) (string, []any, error) {
 	case "ref":
 		return "e.source_ref = ?", []any{value}, nil
 	default:
-		return "", nil, newParseError(offset, ParseErrSyntax, field, "invalid filter field "+field)
+		return "", nil, newParseError(offset, api.SearchParseErrorKindSyntax, field, "invalid filter field "+field)
 	}
 }
 

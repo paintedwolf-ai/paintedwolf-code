@@ -11,7 +11,7 @@ requires_facts:
   - paintedwolf.python_outside_read_route
   - paintedwolf.python_outside_route_command
   - paintedwolf.python_outside_route_read
-when: 'paintedwolf.python_outside_attempts > 0 && paintedwolf.python_outside_read_route in ["command", "read", "attach"]'
+when: 'paintedwolf.python_outside_attempts > 0 && paintedwolf.python_outside_read_route != ""'
 effect: warn
 x-paintedwolf-category: advisory
 x-paintedwolf-emit: guard:python

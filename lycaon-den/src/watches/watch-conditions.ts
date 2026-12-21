@@ -1,5 +1,6 @@
 import { SCHEMA_BOUNDS } from "../api/schema-bounds.generated.ts";
 import type { WatchCondition } from "../api/types.ts";
+import { WATCH_CONDITION_KIND } from "../api/vocab.generated.ts";
 import { isValidTimeZone, type Day } from "./watch-format.ts";
 import { resolveWatchInstant } from "./watch-instant.ts";
 import { prepareSelector, type FieldProblem, type Folder } from "./watch-selectors.ts";
@@ -50,13 +51,13 @@ export function prepareConditions(
   const conditions: WatchCondition[] = [];
   for (const row of rows) {
     const prefix = "condition-" + row.id;
-    if (row.kind === "git_ref" || row.kind === "file_change") {
+    if (row.kind === WATCH_CONDITION_KIND.GIT_REF || row.kind === WATCH_CONDITION_KIND.FILE_CHANGE) {
       const selector = prepareSelector({ ...row, kind: row.kind }, folders, prefix);
       if ("field" in selector) return selector;
       conditions.push(selector);
       continue;
     }
-    if (row.kind !== "timer") return { field: prefix + "-kind", reason: "Choose a supported condition." };
+    if (row.kind !== WATCH_CONDITION_KIND.TIMER) return { field: prefix + "-kind", reason: "Choose a supported condition." };
     const { every_minutes, at, calendar } = row;
     if ([every_minutes, at, calendar].filter(value => value !== undefined).length !== 1 || row.delay_ms != null) {
       return { field: prefix + "-mode", reason: "Choose exactly one timer schedule." };

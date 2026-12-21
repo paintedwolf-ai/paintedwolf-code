@@ -209,53 +209,60 @@ func TestPythonOutsideRouteSingleSourceProjectionAndEvaluation(t *testing.T) {
 	pipe.EnableAnchor(AnchorToolPost)
 
 	t.Run("valid_routes_and_contradictory_flags_overwritten", func(t *testing.T) {
-		cases := []struct {
-			route       string
-			wantCommand bool
-			wantRead    bool
-		}{
-			{"command", true, false},
-			{"read", false, true},
-			{"attach", false, false},
-		}
-		fixes := make(map[string]string, len(cases))
-		for _, tc := range cases {
+		fixes := make(map[PythonOutsideReadRoute]string, len(pythonOutsideReadRoutes))
+		seenFixes := make(map[string]PythonOutsideReadRoute, len(pythonOutsideReadRoutes))
+		for _, route := range pythonOutsideReadRoutes {
+			if !route.Valid() {
+				t.Fatalf("declared route %q reported invalid", route)
+			}
+			wantCommand := route == PythonOutsideReadRouteCommand
+			wantRead := route == PythonOutsideReadRouteRead
 			gc := NewGuardContext()
 			gc.ObserveToolCall("python", map[string]any{})
 			// Inject contradictory flags to prove single-source derivation overwrites them.
 			gc.Invocation.PythonOutsideAttempts = 2
-			gc.Invocation.PythonOutsideReadRoute = tc.route
+			gc.Invocation.PythonOutsideReadRoute = route
 			gc.ObservationData = map[string]any{
 				"python_outside_attempts":      int64(2),
 				"python_outside_paths_display": `"/etc/passwd"`,
 				"python_outside_withheld":      false,
 				"python_folders_display":       "$repo",
-				"python_outside_read_route":    tc.route,
-				"python_outside_route_command": !tc.wantCommand,
-				"python_outside_route_read":    !tc.wantRead,
+				"python_outside_read_route":    string(route),
+				"python_outside_route_command": !wantCommand,
+				"python_outside_route_read":    !wantRead,
 			}
 			facts, err := ProjectActivation(gc)
 			if err != nil {
 				t.Fatalf("ProjectActivation: %v", err)
 			}
-			if facts["paintedwolf.python_outside_route_command"] != tc.wantCommand ||
-				facts["paintedwolf.python_outside_route_read"] != tc.wantRead {
+			if facts["paintedwolf.python_outside_read_route"] != string(route) {
+				t.Fatalf("route=%q projected read_route = %v, want %q", route, facts["paintedwolf.python_outside_read_route"], route)
+			}
+			if facts["paintedwolf.python_outside_route_command"] != wantCommand ||
+				facts["paintedwolf.python_outside_route_read"] != wantRead {
 				t.Fatalf("route=%q derived flags = (%v, %v), want (%v, %v)",
-					tc.route, facts["paintedwolf.python_outside_route_command"], facts["paintedwolf.python_outside_route_read"],
-					tc.wantCommand, tc.wantRead)
+					route, facts["paintedwolf.python_outside_route_command"], facts["paintedwolf.python_outside_route_read"],
+					wantCommand, wantRead)
 			}
 			res, err := pipe.EvaluateBlock(t.Context(), AnchorToolPost, gc)
 			if err != nil {
-				t.Fatalf("EvaluateBlock(route=%q): %v", tc.route, err)
+				t.Fatalf("EvaluateBlock(route=%q): %v", route, err)
 			}
 			if res == nil || res.Decision == nil || res.Decision.Code != policycode.PythonPathOutsideFolders {
-				t.Fatalf("route=%q did not emit PYTHON_PATH_OUTSIDE_FOLDERS: res=%+v", tc.route, res)
+				t.Fatalf("route=%q did not emit PYTHON_PATH_OUTSIDE_FOLDERS: res=%+v", route, res)
 			}
-			fixes[tc.route] = res.Decision.Copy["fix"]
+			fix := res.Decision.Copy["fix"]
+			if fix == "" {
+				t.Fatalf("route=%q produced empty fix copy", route)
+			}
+			if prev, dup := seenFixes[fix]; dup {
+				t.Fatalf("routes %q and %q produced identical fix copy %q", prev, route, fix)
+			}
+			seenFixes[fix] = route
+			fixes[route] = fix
 		}
-		if fixes["command"] == "" || fixes["read"] == "" || fixes["attach"] == "" ||
-			fixes["command"] == fixes["read"] || fixes["read"] == fixes["attach"] || fixes["command"] == fixes["attach"] {
-			t.Fatalf("expected three distinct non-empty fixes for valid routes")
+		if len(fixes) != len(routes) {
+			t.Fatalf("verified %d routes, want %d", len(fixes), len(routes))
 		}
 	})
 
@@ -273,7 +280,7 @@ func TestPythonOutsideRouteSingleSourceProjectionAndEvaluation(t *testing.T) {
 				gc.ObserveToolCall("python", map[string]any{})
 				gc.Invocation.PythonOutsideAttempts = 2
 				if routeStr, ok := tc.route.(string); ok {
-					gc.Invocation.PythonOutsideReadRoute = routeStr
+					gc.Invocation.PythonOutsideReadRoute = PythonOutsideReadRoute(routeStr)
 				}
 				gc.ObservationData = map[string]any{
 					"python_outside_attempts":      int64(2),
@@ -287,9 +294,12 @@ func TestPythonOutsideRouteSingleSourceProjectionAndEvaluation(t *testing.T) {
 					gc.ObservationData["python_outside_read_route"] = tc.route
 				}
 				facts, err := ProjectActivation(gc)
-			if err != nil {
-				t.Fatalf("ProjectActivation: %v", err)
-			}
+				if err != nil {
+					t.Fatalf("ProjectActivation: %v", err)
+				}
+				if got := facts["paintedwolf.python_outside_read_route"]; got != "" {
+					t.Fatalf("invalid/absent route=%v projected read_route = %q, want empty", tc.route, got)
+				}
 				if _, ok := facts["paintedwolf.python_outside_route_command"]; ok {
 					t.Fatalf("invalid/absent route=%v must not leave derived route_command flag", tc.route)
 				}

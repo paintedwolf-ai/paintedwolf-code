@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
@@ -12,24 +13,19 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type executionObservations struct {
-	ModelChecklist      string                                   `json:"model_authored_checklist,omitempty"`
-	VerificationSummary *api.CompletionReportVerificationSummary `json:"verification_summary"`
-}
-
 type SourceVerification interface {
 	AssemblyVerificationSummary(context.Context, *api.Session, []api.Message) *api.CompletionReportVerificationSummary
 }
 
 func (m *Service) SetSourceVerification(source SourceVerification) { m.sourceVerification = source }
 
-func (m *Service) executionObservations(ctx context.Context, sessionID string) string {
+func (m *Service) executionObservations(ctx context.Context, sessionID string) (*modelcall.CloseoutObservations, string) {
 	if m.sessionStore == nil || m.transcriptStore == nil || m.evidenceStore == nil {
-		return ""
+		return nil, ""
 	}
 	messages, err := m.transcriptStore.GetMessages(ctx, sessionID)
 	if err != nil {
-		return ""
+		return nil, ""
 	}
 	var summary *api.CompletionReportVerificationSummary
 	if m.sourceVerification != nil {
@@ -45,15 +41,15 @@ func (m *Service) executionObservations(ctx context.Context, sessionID string) s
 			snapshot = &loaded
 		}
 	}
-	return executionObservationJSON(messages, summary, snapshot)
+	return executionObservationPayload(messages, summary, snapshot)
 }
 
 // Checklist rows remain model-authored and cannot establish source freshness.
-func executionObservationJSON(messages []api.Message, summary *api.CompletionReportVerificationSummary, snapshot *progress.Snapshot) string {
+func executionObservationPayload(messages []api.Message, summary *api.CompletionReportVerificationSummary, snapshot *progress.Snapshot) (*modelcall.CloseoutObservations, string) {
 	if summary == nil {
-		return ""
+		return nil, ""
 	}
-	out := executionObservations{VerificationSummary: summary}
+	out := &modelcall.CloseoutObservations{VerificationSummary: summary}
 	updatedInTurn := false
 	var fallbackRows []progress.Row
 	for _, message := range messages[api.UserIntentBoundary(messages):] {
@@ -77,9 +73,9 @@ func executionObservationJSON(messages []api.Message, summary *api.CompletionRep
 	}
 	raw, err := json.Marshal(out)
 	if err != nil {
-		return ""
+		return nil, ""
 	}
-	return string(raw)
+	return out, string(raw)
 }
 
 func extractToolResultRows(output string) []progress.Row {

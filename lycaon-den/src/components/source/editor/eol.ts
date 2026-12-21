@@ -2,7 +2,7 @@
 
 import { TAURI_PLATFORM } from "../../../../shared/shell-vocabulary.generated.ts";
 import {
-  detectedPlatform,
+  tauriPlatform,
   type TauriPlatform,
 } from "../../../platform/runtime.ts";
 
@@ -36,7 +36,7 @@ export function analyzeEol(text: string): EolAnalysis {
 
 /** Use the platform's default line ending. */
 export function defaultEol(
-  platform: TauriPlatform | null = detectedPlatform(),
+  platform: TauriPlatform | null = tauriPlatform(),
 ): EolKind {
   return platform === TAURI_PLATFORM.WINDOWS ? "crlf" : "lf";
 }
