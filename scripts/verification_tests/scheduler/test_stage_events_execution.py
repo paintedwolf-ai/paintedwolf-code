@@ -118,6 +118,22 @@ fi
                       f"stdout: {result.stdout.decode(errors='replace')}\nstderr: {result.stderr.decode(errors='replace')}")
         return result, events["fixture/pkg"]
 
+    def test_fallback_preserves_both_run_directories_and_reaches_the_failure_receipt(self):
+        self.binary.write_text("""#!/bin/sh
+exec python3 -c 'import json, os, sys; print(json.dumps(dict(os.environ))); sys.exit(1)'
+""")
+        rule = {"files": 2048, "rss": 512}
+        result, event = self.run_wrapper(
+            TMPDIR=str(self.scratch), GOTMPDIR=str(self.scratch), GOMAXPROCS="1", GO_TEST_PARALLEL="1",
+            PW_TEST_PACKAGE_SCRATCH=json.dumps({"fixture/pkg": rule}))
+        self.assertEqual(result.returncode, 1)
+        env = json.loads(result.stdout)
+        self.assertNotIn("PW_TEST_PACKAGE_SCRATCH", env)
+        self.assertEqual((env["TMPDIR"], env["GOTMPDIR"]), (str(self.scratch),) * 2)
+        failed = StageEvents(self.events, self.root / "raw").failures()["fixture/pkg"]
+        self.assertEqual(failed["scratch"], event["scratch"])
+        self.assertEqual(failed["scratch"]["reason"], "grant" if sys.platform == "linux" else "platform")
+
     def test_outside_a_stage_the_binary_runs_unchanged(self):
         result = subprocess.run([sys.executable, str(WRAPPER), str(self.binary)], cwd=self.package,
                                 env={"PATH": os.environ["PATH"]}, capture_output=True)
@@ -229,14 +245,14 @@ exec python3 -c 'import json, os, sys; print(json.dumps([dict(os.environ), sys.a
     def test_missing_mount_data_never_invents_a_filesystem(self):
         wrapper = self.load_wrapper()
         with patch.object(Path, "read_bytes", side_effect=FileNotFoundError):
-            self.assertEqual(wrapper.scratch_filesystems(self.scratch), {})
+            self.assertEqual(wrapper.go_scratch.scratch_filesystems(self.scratch), {})
 
         device = self.scratch.stat().st_dev
         key = f"{os.major(device)}:{os.minor(device)}"
         mounts = f"1 0 {key} / / rw - tmpfs tmpfs rw\n".encode()
         with patch.object(Path, "read_bytes", return_value=mounts), \
                 patch.object(wrapper.os, "stat", side_effect=[self.scratch.stat(), FileNotFoundError]):
-            self.assertEqual(wrapper.scratch_filesystems(self.scratch), {"tmpdir": "tmpfs"})
+            self.assertEqual(wrapper.go_scratch.scratch_filesystems(self.scratch), {"tmpdir": "tmpfs"})
 
     def test_a_process_gone_before_it_is_named_is_not_a_leak(self):
         wrapper = self.load_wrapper()
