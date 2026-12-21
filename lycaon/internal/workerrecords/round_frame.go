@@ -50,6 +50,11 @@ type RoundFrame struct {
 	// PriorLegStatus is the last settled result's leg_status when this round
 	// follows a blocked result; empty otherwise.
 	PriorLegStatus string
+	// ResultsAhead is the worker's current bound on unhandled results.
+	ResultsAhead int64
+	// UnhandledResults is the count of this worker's results neither accounted
+	// for nor landed, rejected, or shelved.
+	UnhandledResults int64
 }
 
 func cloneRoundFrame(f RoundFrame) RoundFrame {
@@ -72,8 +77,10 @@ type roundFrameRevKey struct {
 	PriorResultID   string
 	PriorSettledAt  string
 	PriorChange     string
-	DeliveredResult string
-	PriorLegStatus  string
+	DeliveredResult  string
+	PriorLegStatus   string
+	ResultsAhead     int64
+	UnhandledResults int64
 }
 
 type roundFrameCacheEntry struct {
@@ -182,14 +189,20 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	if err != nil {
 		return RoundFrame{}, false, err
 	}
+	unhandled, err := s.q.CountWorkerUnhandledResults(ctx, w.ID)
+	if err != nil {
+		return RoundFrame{}, false, err
+	}
 	rev := roundFrameRevKey{
-		WorkerID:       w.ID,
-		UpdatedAt:      w.UpdatedAt,
-		Charter:        charter,
-		NextRoundOrd:   w.NextRoundOrdinal,
-		NextMessageSeq: w.NextMessageSeq,
-		RoundOrdinal:   current.Ordinal,
-		StartedBy:      current.StartedBy,
+		WorkerID:         w.ID,
+		UpdatedAt:        w.UpdatedAt,
+		Charter:          charter,
+		NextRoundOrd:     w.NextRoundOrdinal,
+		NextMessageSeq:   w.NextMessageSeq,
+		RoundOrdinal:     current.Ordinal,
+		StartedBy:        current.StartedBy,
+		ResultsAhead:     w.ResultsAhead,
+		UnhandledResults: unhandled,
 	}
 	if current.Ordinal > 1 {
 		prior, pErr := s.q.GetLatestSettledChangedWorkerRoundBefore(ctx, db.GetLatestSettledChangedWorkerRoundBeforeParams{
@@ -230,11 +243,13 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 		return cached, true, nil
 	}
 	frame := RoundFrame{
-		Ordinal:         current.Ordinal,
-		StartedBy:       RoundStartedBy(current.StartedBy),
-		Charter:         w.Charter,
-		DeliveredResult: rev.DeliveredResult,
-		PriorLegStatus:  rev.PriorLegStatus,
+		Ordinal:          current.Ordinal,
+		StartedBy:        RoundStartedBy(current.StartedBy),
+		Charter:          w.Charter,
+		DeliveredResult:  rev.DeliveredResult,
+		PriorLegStatus:   rev.PriorLegStatus,
+		ResultsAhead:     w.ResultsAhead,
+		UnhandledResults: unhandled,
 	}
 	rows, err := s.q.ListRoundInstructionsAfter(ctx, db.ListRoundInstructionsAfterParams{
 		WorkerID: w.ID, RoundOrdinal: nullInt(current.Ordinal), AfterSeq: 0,

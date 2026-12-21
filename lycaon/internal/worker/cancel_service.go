@@ -219,6 +219,27 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 	}
 	// A task a concurrent stop already canceled still gets this stop's transcript record.
 	if task.Status.IsTerminal() && task.Status != api.WorkerStatusCanceled {
+		// If this non-terminal job settled and admitted a continuation round
+		// while cancellation was racing with settlement, stop the worker row
+		// and cancel the admitted round instead of leaving it runnable.
+		if sq, ok := s.Queue.(*SQLQueue); ok {
+			nextJobID, raced, raceErr := sq.RequestWorkerStopByJob(settleCtx, jobID)
+			if raceErr != nil {
+				return api.WorkerCancelResult{}, raceErr
+			}
+			if raced {
+				if nextJobID == "" {
+					return api.WorkerCancelResult{
+						JobID:     task.ID,
+						Status:    task.Status,
+						AgentType: task.AgentType,
+					}, nil
+				}
+				if nextTask, found := s.Queue.Get(nextJobID); found {
+					return s.cancelImmediate(ctx, nextTask, sessionID, reason)
+				}
+			}
+		}
 		return api.WorkerCancelResult{}, s.reject(ctx, WorkerCancelTerminalCode, map[string]any{"job_id": jobID, "status": string(task.Status)})
 	}
 	result := hostCancellationResult(settleCtx, *task, reason, s.reports())

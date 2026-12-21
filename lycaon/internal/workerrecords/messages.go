@@ -96,6 +96,11 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 			}
 		}
 		now := s.stamp()
+		if sd == sideCoordinator {
+			if _, err := q.ClearWorkerStopRequested(ctx, db.ClearWorkerStopRequestedParams{UpdatedAt: now, ID: w.ID}); err != nil {
+				return MessageReceipt{}, err
+			}
+		}
 		seq, err := q.AllocateWorkerMessageSeq(ctx, db.AllocateWorkerMessageSeqParams{UpdatedAt: now, ID: w.ID})
 		if err != nil {
 			return MessageReceipt{}, err

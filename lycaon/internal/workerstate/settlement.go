@@ -8,6 +8,7 @@ const (
 	RefusalSpendLimit        NextRefusal = "spend_limit"
 	RefusalWorkflowStopped   NextRefusal = "workflow_stopped"
 	RefusalApprovalWithdrawn NextRefusal = "approval_withdrawn"
+	RefusalResultsWaiting    NextRefusal = "results_waiting"
 	RefusalResultUnsealed    NextRefusal = "result_unsealed"
 	RefusalWriteOverlap      NextRefusal = "write_overlap"
 )
@@ -18,6 +19,7 @@ var AllNextRefusals = []NextRefusal{
 	RefusalSpendLimit,
 	RefusalWorkflowStopped,
 	RefusalApprovalWithdrawn,
+	RefusalResultsWaiting,
 	RefusalResultUnsealed,
 	RefusalWriteOverlap,
 }
@@ -60,6 +62,11 @@ type SettlementFacts struct {
 	// Refusal is any pre-checked policy refusal (spend_limit, workflow_stopped,
 	// approval_withdrawn, write_overlap).
 	Refusal NextRefusal
+	// ResultsAhead is the worker's configured bound on unhandled results.
+	ResultsAhead int
+	// UnhandledResults is the count of the worker's results neither accounted
+	// for nor landed, rejected, or shelved (including the result settling now).
+	UnhandledResults int
 }
 
 // SettlementDecision is the host's decision on what follows a settled round.
@@ -101,6 +108,9 @@ func DecideSettlement(f SettlementFacts) SettlementDecision {
 	}
 	if f.Refusal != RefusalNone {
 		return SettlementDecision{Refused: f.Refusal}
+	}
+	if f.OutstandingInstructions == 0 && f.UnhandledResults > f.ResultsAhead {
+		return SettlementDecision{Refused: RefusalResultsWaiting}
 	}
 	return SettlementDecision{AdmitNext: true, StartedBy: startedBy}
 }

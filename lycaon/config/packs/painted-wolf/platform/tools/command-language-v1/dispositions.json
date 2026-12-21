@@ -926,6 +926,23 @@
       ]
     },
     {
+      "tool": "adjust_worker",
+      "owner": "workers",
+      "disposition": "retain-domain-structured",
+      "command": "",
+      "lifecycle": "db_transaction",
+      "reuse": "Native registration over worker operations; updates a worker's results_ahead bound without starting or stopping a round.",
+      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/adjust_worker.yaml",
+      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
+      "cleanup": "Offered as a structured tool; transitions to a writable workers relation once record writes land.",
+      "selected_disposition": "Retain domain capability",
+      "behavior_change_or_retention": "Keep explicit domain contract; language exposure only if it improves a real task",
+      "existing_semantic_difference": "Host-held worker setting; see current description",
+      "implementing_issues": [],
+      "existing_rejection_code": "",
+      "command_forms": []
+    },
+    {
       "tool": "instruct_worker",
       "owner": "workers",
       "disposition": "retain-domain-structured",

@@ -4,6 +4,7 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
+    - adjust_worker
     - answer_decision
     - instruct_worker
     - task

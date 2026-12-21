@@ -4888,6 +4888,8 @@ CREATE TABLE workers (
     closed_reason TEXT NOT NULL DEFAULT '',
     next_round_ordinal INTEGER NOT NULL DEFAULT 1 CHECK (next_round_ordinal > 0),
     next_message_seq INTEGER NOT NULL DEFAULT 1 CHECK (next_message_seq > 0),
+    results_ahead INTEGER NOT NULL DEFAULT 8 CHECK (results_ahead >= 0),
+    stop_requested_at TEXT,
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
