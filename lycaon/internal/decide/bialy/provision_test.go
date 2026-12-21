@@ -65,7 +65,7 @@ func TestFetchFileRecoversFromTransientFailures(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, file.Path)
 
-	testutil.FailErr(t, "fetchFile recovery", fetchFileWith(t.Context(), srv.Client(), srv.URL, policy, model, file, target, nil))
+	testutil.FailErr(t, "fetchFile recovery", fetchFile(t.Context(), srv.Client(), srv.URL, policy, model, file, target, nil))
 	if calls.Load() != 4 {
 		t.Fatalf("calls = %d, want 4", calls.Load())
 	}
@@ -105,7 +105,7 @@ func TestFetchFileFailsFastOnTerminalErrorsWithoutLeakingTempFiles(t *testing.T)
 			dir := t.TempDir()
 			target := filepath.Join(dir, file.Path)
 
-			err := fetchFileWith(ctx, srv.Client(), srv.URL, policy, model, file, target, nil)
+			err := fetchFile(ctx, srv.Client(), srv.URL, policy, model, file, target, nil)
 			if err == nil {
 				t.Fatalf("mode %s unexpectedly succeeded", mode)
 			}

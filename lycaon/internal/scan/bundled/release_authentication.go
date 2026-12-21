@@ -56,7 +56,7 @@ func selectAttestedRelease(ctx context.Context, selection AttestedReleaseSelecti
 	if err != nil {
 		return err
 	}
-	raw, err := readAttestedDescriptor(ctx, selection)
+	raw, err := readAttestedDescriptor(ctx, selection, httpclient.DefaultDownloadRetry())
 	if err != nil {
 		return err
 	}
@@ -108,11 +108,7 @@ func selectAttestedRelease(ctx context.Context, selection AttestedReleaseSelecti
 	return WriteReleaseManifest(ctx, resolved.Manifest, selection.Destination)
 }
 
-func readAttestedDescriptor(ctx context.Context, selection AttestedReleaseSelection) ([]byte, error) {
-	return readAttestedDescriptorWithPolicy(ctx, selection, httpclient.DefaultDownloadRetry())
-}
-
-func readAttestedDescriptorWithPolicy(ctx context.Context, selection AttestedReleaseSelection, policy httpclient.RetryPolicy) ([]byte, error) {
+func readAttestedDescriptor(ctx context.Context, selection AttestedReleaseSelection, policy httpclient.RetryPolicy) ([]byte, error) {
 	var raw []byte
 	var err error
 	if strings.Contains(selection.Descriptor, "://") {

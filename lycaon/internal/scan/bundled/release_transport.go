@@ -90,11 +90,7 @@ func (r *releaseContextReader) Read(data []byte) (int, error) {
 	return r.reader.Read(data)
 }
 
-func storeReleaseArchive(ctx context.Context, root string, pin *ReleaseArtifact, options ReleaseFetchOptions) error {
-	return storeReleaseArchiveWithPolicy(ctx, root, pin, options, httpclient.DefaultDownloadRetry())
-}
-
-func storeReleaseArchiveWithPolicy(ctx context.Context, root string, pin *ReleaseArtifact, options ReleaseFetchOptions, policy httpclient.RetryPolicy) error {
+func storeReleaseArchive(ctx context.Context, root string, pin *ReleaseArtifact, options ReleaseFetchOptions, policy httpclient.RetryPolicy) error {
 	if options.Archive != "" {
 		file, err := openReleaseFile(options.Archive)
 		if err != nil {

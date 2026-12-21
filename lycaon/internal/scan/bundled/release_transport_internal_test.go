@@ -65,7 +65,7 @@ func TestStoreReleaseArchiveRetriesTransientAndFailsFastOnTerminal(t *testing.T)
 
 		root := t.TempDir()
 		pin := &ReleaseArtifact{URL: srv.URL + "/opengrep.tar.gz", SHA256: digest, Bytes: int64(len(raw))}
-		testutil.FailErr(t, "storeReleaseArchive recovery", storeReleaseArchiveWithPolicy(t.Context(), root, pin, ReleaseFetchOptions{Client: srv.Client()}, fastReleaseRetry()))
+		testutil.FailErr(t, "storeReleaseArchive recovery", storeReleaseArchive(t.Context(), root, pin, ReleaseFetchOptions{Client: srv.Client()}, fastReleaseRetry()))
 		if calls.Load() != 4 {
 			t.Fatalf("calls = %d, want 4", calls.Load())
 		}
@@ -102,7 +102,7 @@ func TestStoreReleaseArchiveRetriesTransientAndFailsFastOnTerminal(t *testing.T)
 
 				root := t.TempDir()
 				pin := &ReleaseArtifact{URL: srv.URL + "/opengrep.tar.gz", SHA256: digest, Bytes: int64(len(raw))}
-				err := storeReleaseArchiveWithPolicy(ctx, root, pin, ReleaseFetchOptions{Client: srv.Client()}, fastReleaseRetry())
+				err := storeReleaseArchive(ctx, root, pin, ReleaseFetchOptions{Client: srv.Client()}, fastReleaseRetry())
 				if err == nil {
 					t.Fatalf("mode %s unexpectedly succeeded", mode)
 				}
@@ -143,7 +143,7 @@ func TestReadAttestedDescriptorRetriesTransientFailures(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	got, err := readAttestedDescriptorWithPolicy(t.Context(), AttestedReleaseSelection{
+	got, err := readAttestedDescriptor(t.Context(), AttestedReleaseSelection{
 		Descriptor: srv.URL + "/release.json",
 		Fetch:      ReleaseFetchOptions{Client: srv.Client()},
 	}, fastReleaseRetry())

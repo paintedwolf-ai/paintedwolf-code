@@ -58,12 +58,14 @@ func EnsureModel(ctx context.Context, dir string, progress Progress) error {
 		return err
 	}
 	model := ShippedModel
+	client := httpclient.Download(egressclass.DecideModelDownload)
+	policy := httpclient.DefaultDownloadRetry()
 	for _, f := range model.Files {
 		target := filepath.Join(dir, filepath.FromSlash(f.Path))
 		if verified(target, f) {
 			continue
 		}
-		if err := fetchFile(ctx, model, f, target, progress); err != nil {
+		if err := fetchFile(ctx, client, egressclass.DecideModelEndpoint, policy, model, f, target, progress); err != nil {
 			return fmt.Errorf("decide: fetch %s: %w", f.Path, err)
 		}
 	}
@@ -99,20 +101,7 @@ func fileSHA256(path string) (string, error) {
 
 // fetchFile downloads one pinned file to a sibling temporary path, verifies
 // the digest, and renames it into place; a mismatch leaves nothing behind.
-func fetchFile(ctx context.Context, model Model, f ModelFile, target string, progress Progress) error {
-	return fetchFileWith(
-		ctx,
-		httpclient.Download(egressclass.DecideModelDownload),
-		egressclass.DecideModelEndpoint,
-		httpclient.DefaultDownloadRetry(),
-		model,
-		f,
-		target,
-		progress,
-	)
-}
-
-func fetchFileWith(
+func fetchFile(
 	ctx context.Context,
 	client *http.Client,
 	endpoint string,
