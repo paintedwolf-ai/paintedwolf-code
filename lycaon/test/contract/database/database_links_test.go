@@ -2,14 +2,18 @@ package database
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -18,6 +22,47 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
+
+type approvingCheckpointManager struct {
+	hitl.CheckpointManager
+	mu       sync.Mutex
+	requests int
+}
+
+func (m *approvingCheckpointManager) RequestCheckpoint(_ context.Context, _ hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	m.mu.Lock()
+	m.requests++
+	m.mu.Unlock()
+	return &hitl.CheckpointResponse{
+		CheckpointID: "approve-once",
+		Status:       hitl.DecisionStatusApproved,
+		ResolvedBy:   authzledger.ResolvedByHuman,
+		Result:       &hitl.DecisionResult{Approved: true, OptionID: "allow_once"},
+	}, nil
+}
+
+func (m *approvingCheckpointManager) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
+	return &hitl.CheckpointResponse{
+		CheckpointID: checkpointID,
+		Status:       hitl.DecisionStatusApproved,
+		ResolvedBy:   authzledger.ResolvedByHuman,
+		Result:       &hitl.DecisionResult{Approved: true, OptionID: "allow_once"},
+	}, nil
+}
+
+func (*approvingCheckpointManager) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+
+func (*approvingCheckpointManager) SessionApprovalDenied(context.Context, string) (bool, error) {
+	return false, nil
+}
+
+func (m *approvingCheckpointManager) count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.requests
+}
 
 func TestDatabaseLinkAdmission(t *testing.T) {
 	f := newComposedProgramFixture(t)
@@ -44,7 +89,22 @@ func TestDatabaseLinkAdmission(t *testing.T) {
 		return n
 	}
 	gate := new(observedDatabaseGate)
+	approver := new(approvingCheckpointManager)
 	f.Host.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), gate))
+	f.Host.Executor.Approvals.SetCheckpointManager(ctx, approver, gate)
+	// Ordinary writable control outside the project root proves the approval
+	// path is live and can grant ordinary writes, so protected refusals below
+	// cannot be masked by a missing approval service.
+	outsideTarget := filepath.Join(t.TempDir(), "approved-outside.txt")
+	if got := callComposedProgram(t, f, fmt.Sprintf("printf approved > '%s'", outsideTarget)); got.Status != 0 {
+		t.Fatalf("ordinary outside-root write control failed: %+v", got)
+	}
+	if data, err := os.ReadFile(outsideTarget); err != nil || string(data) != "approved" {
+		t.Fatalf("ordinary outside-root write control content=%q err=%v", data, err)
+	}
+	if approver.count() == 0 {
+		t.Fatal("ordinary outside-root write control bypassed approval path")
+	}
 	// A missing ordinary path retains device ownership. The external program
 	// can be absent or subject to its existing device policy.
 	fresh := filepath.Join(f.Dir, "fresh.db")
@@ -128,8 +188,7 @@ func TestDatabaseLinkAdmission(t *testing.T) {
 					} else {
 						testutil.FailErr(t, "settlement", json.Unmarshal([]byte(raw), &out))
 						t.Logf("%s status=%d stop=%s children=%d", probe.name, out.Status, out.StopCode, out.ExecutedChildren)
-						allowedStop := out.StopCode == "COMMAND_OPERAND_INVALID" || out.StopCode == "SURVEY_PATH_ESCAPE" || (probe.name == "write" && out.StopCode == "SANDBOX_APPROVAL_UNAVAILABLE")
-						if out.Status == 0 || out.Stdout != "" || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.NativeGaps != 0 || !allowedStop {
+						if out.Status == 0 || out.Stdout != "" || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.NativeGaps != 0 || out.StopCode != "COMMAND_OPERAND_INVALID" && out.StopCode != "SURVEY_PATH_ESCAPE" {
 							t.Errorf("%s unexpected outcome status=%d stop=%s", probe.name, out.Status, out.StopCode)
 						}
 					}
