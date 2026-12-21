@@ -32,8 +32,10 @@ func TestPreviousContinuationFormatRejectedAndRebuiltOnce(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 
 	seed := make([]api.Message, 0, 12)
+	exitCode := 0
 	for i := range 6 {
 		callID := fmt.Sprintf("call-%d", i)
+		rcptID := fmt.Sprintf("rcpt-%d", i)
 		seed = append(seed,
 			api.Message{
 				ID:        fmt.Sprintf("asst-%d", i),
@@ -46,10 +48,12 @@ func TestPreviousContinuationFormatRejectedAndRebuiltOnce(t *testing.T) {
 				Role:            api.MessageRoleTool,
 				EvidenceHandles: []string{fmt.Sprintf("command#%d", i+1)},
 				ToolResult: &api.ToolResult{
-					ToolCallID: callID,
-					Tool:       "command",
-					Outcome:    api.ToolResultOutcomeCompleted,
-					Content:    fmt.Sprintf("Output %d: %s", i, strings.Repeat("verified ", 80)),
+					ToolCallID:     callID,
+					Tool:           "command",
+					Outcome:        api.ToolResultOutcomeCompleted,
+					Content:        fmt.Sprintf("Output %d: %s", i, strings.Repeat("verified ", 80)),
+					Invocation:     &api.InvocationReceipt{ID: rcptID, ToolCallID: callID, Invoked: true, Status: "completed", SourceVerdict: "passed"},
+					CommandProgram: &api.CommandProgramReceipt{ID: fmt.Sprintf("prog-%d", i), ParentReceiptID: rcptID, State: "completed", StatusCode: &exitCode},
 				},
 			},
 		)
