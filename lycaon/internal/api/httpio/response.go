@@ -154,21 +154,35 @@ func (s *Responder) InvalidQuery(w http.ResponseWriter, err error) {
 	}, queryErr.Error())
 }
 
-// ModelAssignmentError answers a refused provider and model assignment. The
-// refusal's own text stays in the log; it quotes caller input.
+// ModelAssignmentError answers a refused provider and model assignment. Only stable
+// role and rejection codes enter the log, never model IDs or upstream text.
 func (s *Responder) ModelAssignmentError(w http.ResponseWriter, r *http.Request, err error) {
 	var unavailable *llm.ModelCatalogUnavailableError
-	if errors.As(err, &unavailable) {
-		s.FailDetails(w, wire.ApiErrorCodeProviderCatalogUnavailable,
-			map[string]any{"provider_id": unavailable.ProviderID, "model": unavailable.Model}, "Model catalog unavailable")
-		return
-	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	var declined *llm.ModelAssignmentError
+	code := wire.ApiErrorCodeInvalidRequest
+	switch {
+	case errors.As(err, &unavailable):
+		code = wire.ApiErrorCodeProviderCatalogUnavailable
+		declined = &llm.ModelAssignmentError{
+			Ref:  llm.ModelRef{ProviderID: unavailable.ProviderID, Model: unavailable.Model},
+			Role: unavailable.Role, Code: string(code), Reason: "Check the provider connection and try again.",
+		}
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		s.InternalError(w, r, err)
 		return
+	case !errors.As(err, &declined):
+		s.FailReason(w, code, "Check the model settings and try again.")
+		return
 	}
-	s.Logger.DebugContext(r.Context(), "model assignment refused", "path", r.URL.Path, "err", err)
-	s.FailReason(w, wire.ApiErrorCodeInvalidRequest, "the provider and model cannot be assigned to this role")
+	label := map[string]string{
+		llm.PolicySlotCoordinator: "Coordinator", llm.PolicySlotLite: "Summarizer", llm.PolicySlotAgentPool: "Worker",
+	}[declined.Role]
+	reason := fmt.Sprintf("Could not assign %q from %q as %s. %s", declined.Ref.Model, declined.Ref.ProviderID, label, declined.Reason)
+	s.Logger.InfoContext(r.Context(), "model assignment refused", "role", declined.Role, "reject_code", declined.Code)
+	s.FailDetails(w, code, map[string]any{
+		"provider_id": declined.Ref.ProviderID, "model": declined.Ref.Model, "role": declined.Role,
+		"reject_code": declined.Code, "reason": reason,
+	}, reason)
 }
 
 // RequireJSONObjectKeys rejects bodies that omit top-level keys required by OpenAPI.

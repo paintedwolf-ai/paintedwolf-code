@@ -841,13 +841,19 @@ export function summarizerPatch(ref: ModelRef): ModelPolicyPatch {
   return { lite: assignedOrNull(ref) };
 }
 
-/** A draft's role assignments as a patch; an unassigned slot clears to null. */
-export function assignmentPatch(policy: ModelPolicy): ModelPolicyPatch {
-  return {
-    coordinator: policy.coordinator ? assignedOrNull(policy.coordinator) : null,
-    lite: policy.lite ? assignedOrNull(policy.lite) : null,
-    agent_pool: policy.agent_pool,
-  };
+/** Send only edited roles. Empty slots restore inheritance. */
+export function assignmentPatch(policy: ModelPolicy, stored?: ModelPolicy): ModelPolicyPatch {
+  const patch: ModelPolicyPatch = {};
+  if (!stored || !modelRefsEqual(policy.coordinator, stored.coordinator)) {
+    patch.coordinator = policy.coordinator ? assignedOrNull(policy.coordinator) : null;
+  }
+  if (!stored || !modelRefsEqual(policy.lite, stored.lite)) {
+    patch.lite = policy.lite ? assignedOrNull(policy.lite) : null;
+  }
+  if (!stored || JSON.stringify(policy.agent_pool) !== JSON.stringify(stored.agent_pool)) {
+    patch.agent_pool = { ...policy.agent_pool, models: policy.agent_pool.models.filter(isAssigned) };
+  }
+  return patch;
 }
 
 function modelRefsEqual(a: ModelRef | undefined, b: ModelRef | undefined): boolean {

@@ -356,7 +356,6 @@ func (s *PolicyStore) projectPolicy(projectDir string) (ModelPolicy, bool, error
 		}
 		return ModelPolicy{}, false, err
 	}
-	proj = normalizePolicy(proj)
 	s.projectCache[projectDir] = proj
 	return proj, true, nil
 }
@@ -387,7 +386,7 @@ func applyPolicyPatch(base ModelPolicy, patch ModelPolicyPatch) ModelPolicy {
 	if patch.AgentPool != nil {
 		out.AgentPool = *patch.AgentPool
 	}
-	return normalizePolicy(out)
+	return cloneModelPolicy(out)
 }
 
 // PutGlobal persists global user policy overlay fields.
@@ -421,7 +420,7 @@ func (s *PolicyStore) PutProject(projectDir string, p ModelPolicy) error {
 	projectDir = policyProjectKey(projectDir)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p = normalizePolicy(p)
+	p = cloneModelPolicy(p)
 	path := projectModelPolicyPath(projectDir)
 	if !policyHasContent(p) {
 		delete(s.projectCache, projectDir)
