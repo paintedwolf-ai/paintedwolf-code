@@ -271,15 +271,15 @@ func TestSettleStatusPreservesSingleBudgetAndFailClosedInvariants(t *testing.T) 
 		}
 	})
 
-	t.Run("stream error reports unproven", func(t *testing.T) {
+	t.Run("stream error reports interrupted", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
 		w, fw := newStubBarrierWatcher(t, ctx, r, key, SettleQuiet, true)
 		r.byDir[key] = w
 		fw.errs <- fmt.Errorf("stream fault")
 		waitCtx, maxWait := settleTestBudget(t)
-		if got := r.SettleStatus(waitCtx, root, maxWait); got != SettleUnproven {
-			t.Fatalf("SettleStatus after stream error = %v, want SettleUnproven", got)
+		if got := r.SettleStatus(waitCtx, root, maxWait); got != SettleInterrupted {
+			t.Fatalf("SettleStatus after stream error = %v, want SettleInterrupted", got)
 		}
 	})
 
@@ -447,7 +447,7 @@ func awaitDeliveryEntered(t testing.TB, entered <-chan struct{}, cleanup func())
 	}
 }
 
-func TestSettleOutcomeDistinguishesHealthyUnorderedFromStreamInterruption(t *testing.T) {
+func TestSettleStatusDistinguishesHealthyUnorderedFromStreamInterruption(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
 	key, err := filepath.Abs(root)
@@ -477,10 +477,8 @@ func TestSettleOutcomeDistinguishesHealthyUnorderedFromStreamInterruption(t *tes
 
 		r.debounce.NotifyWorktreeChanges(ctx, key, []WorktreeChange{{Path: "healthy.go", Kind: WorktreeChangeContent}}, SourceWatcher)
 		waitCtx, maxWait := settleTestBudget(t)
-		got := r.SettleOutcome(waitCtx, root, maxWait)
-		want := SettleOutcome{Status: SettleUnproven, Interrupted: false}
-		if got != want {
-			t.Fatalf("SettleOutcome(healthy unordered) = %+v, want %+v", got, want)
+		if got := r.SettleStatus(waitCtx, root, maxWait); got != SettleUnproven {
+			t.Fatalf("SettleStatus(healthy unordered) = %v, want SettleUnproven", got)
 		}
 		mu.Lock()
 		defer mu.Unlock()
@@ -489,7 +487,7 @@ func TestSettleOutcomeDistinguishesHealthyUnorderedFromStreamInterruption(t *tes
 		}
 	})
 
-	t.Run("overflow error during flush marks unordered settle interrupted", func(t *testing.T) {
+	t.Run("overflow error during flush reports interrupted", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
 		w, fw := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
@@ -505,14 +503,12 @@ func TestSettleOutcomeDistinguishesHealthyUnorderedFromStreamInterruption(t *tes
 		r.byDir[key] = w
 
 		waitCtx, maxWait := settleTestBudget(t)
-		got := r.SettleOutcome(waitCtx, root, maxWait)
-		want := SettleOutcome{Status: SettleUnproven, Interrupted: true}
-		if got != want {
-			t.Fatalf("SettleOutcome(overflow during flush) = %+v, want %+v", got, want)
+		if got := r.SettleStatus(waitCtx, root, maxWait); got != SettleInterrupted {
+			t.Fatalf("SettleStatus(overflow during flush) = %v, want SettleInterrupted", got)
 		}
 	})
 
-	t.Run("buffered error drained during sync marks settle interrupted", func(t *testing.T) {
+	t.Run("buffered error drained during sync reports interrupted", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
 		w, fw := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
@@ -523,14 +519,12 @@ func TestSettleOutcomeDistinguishesHealthyUnorderedFromStreamInterruption(t *tes
 		r.byDir[key] = w
 
 		waitCtx, maxWait := settleTestBudget(t)
-		got := r.SettleOutcome(waitCtx, root, maxWait)
-		want := SettleOutcome{Status: SettleUnproven, Interrupted: true}
-		if got != want {
-			t.Fatalf("SettleOutcome(error in drain) = %+v, want %+v", got, want)
+		if got := r.SettleStatus(waitCtx, root, maxWait); got != SettleInterrupted {
+			t.Fatalf("SettleStatus(error in drain) = %v, want SettleInterrupted", got)
 		}
 	})
 
-	t.Run("prior faulted stream marks unordered settle interrupted", func(t *testing.T) {
+	t.Run("prior faulted stream reports interrupted", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
 		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
@@ -540,19 +534,8 @@ func TestSettleOutcomeDistinguishesHealthyUnorderedFromStreamInterruption(t *tes
 		r.byDir[key] = w
 
 		waitCtx, maxWait := settleTestBudget(t)
-		got := r.SettleOutcome(waitCtx, root, maxWait)
-		want := SettleOutcome{Status: SettleUnproven, Interrupted: true}
-		if got != want {
-			t.Fatalf("SettleOutcome(prior fault) = %+v, want %+v", got, want)
-		}
-	})
-
-	t.Run("package SettleRootOutcome reports unwatched root without interruption", func(t *testing.T) {
-		waitCtx, maxWait := settleTestBudget(t)
-		got := SettleRootOutcome(waitCtx, t.TempDir(), maxWait)
-		want := SettleOutcome{Status: SettleUnwatched, Interrupted: false}
-		if got != want {
-			t.Fatalf("SettleRootOutcome(unwatched) = %+v, want %+v", got, want)
+		if got := r.SettleStatus(waitCtx, root, maxWait); got != SettleInterrupted {
+			t.Fatalf("SettleStatus(prior fault) = %v, want SettleInterrupted", got)
 		}
 	})
 }

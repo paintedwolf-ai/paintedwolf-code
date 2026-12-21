@@ -31,26 +31,21 @@ const (
 	// event can be in flight and none can be proven delivered; any locally
 	// notified bursts for the root were still expedited and delivered.
 	SettleUnwatched
-	// SettleUnproven means a watcher exists for the root and in-process
+	// SettleUnproven means a healthy watcher exists for the root and in-process
 	// delivery succeeded, but the platform stream cannot prove causal
-	// filesystem order (e.g. macOS FSEvents, cross-volume root, secondary
-	// stream, or faulted stream). Callers requiring exactness must verify
-	// admitted content directly rather than trusting incremental deltas.
+	// filesystem order (e.g. macOS FSEvents, cross-volume root, or secondary
+	// stream). Callers requiring exactness must verify admitted content
+	// directly rather than trusting incremental deltas.
 	SettleUnproven
+	// SettleInterrupted means a watcher exists for the root and in-process
+	// delivery succeeded, but the stream is faulted or observed a stream error
+	// during flush or drain. Callers requiring exactness must fail closed to
+	// direct content verification, and setup checks must reject the stream.
+	SettleInterrupted
 	// SettleUnsettled means the barrier or expedited delivery wait timed out
 	// or was canceled before settling; authoritative callers must fail closed.
 	SettleUnsettled
 )
-
-// SettleOutcome pairs the ordering guarantee of a settle pass with whether the
-// watched stream remained uninterrupted through flush and drain. A healthy
-// unordered watcher reports Status == SettleUnproven with Interrupted == false;
-// a faulted stream or one that observed a stream error during flush or drain
-// reports Status == SettleUnproven with Interrupted == true.
-type SettleOutcome struct {
-	Status      SettleStatus
-	Interrupted bool
-}
 
 // flushingPlatformWatcher is implemented by platform watchers that can flush
 // events up to "now" into EventChannel/ResyncChannel on demand.

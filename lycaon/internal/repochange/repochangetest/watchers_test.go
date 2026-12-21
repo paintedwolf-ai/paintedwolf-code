@@ -201,22 +201,22 @@ func TestSettleWatchDrainsHealthySetupAndRejectsInterruptedOrIncompleteStreams(t
 	}
 
 	healthyCov := repochange.WatchCoverage{Watching: true, Complete: true}
-	if err := checkSettleWatch(repochange.SettleOutcome{Status: repochange.SettleUnproven}, false, healthyCov); err != nil {
+	if err := checkSettleWatch(repochange.SettleUnproven, false, healthyCov); err != nil {
 		t.Fatalf("healthy unordered settle rejected: %v", err)
 	}
-	if err := checkSettleWatch(repochange.SettleOutcome{Status: repochange.SettleUnproven}, true, healthyCov); err == nil {
+	if err := checkSettleWatch(repochange.SettleUnproven, true, healthyCov); err == nil {
 		t.Fatal("ordered platform accepted SettleUnproven")
 	}
-	if err := checkSettleWatch(repochange.SettleOutcome{Status: repochange.SettleUnproven, Interrupted: true}, false, healthyCov); err == nil {
+	if err := checkSettleWatch(repochange.SettleInterrupted, false, healthyCov); err == nil {
 		t.Fatal("interrupted unordered stream accepted as healthy setup")
 	}
-	if err := checkSettleWatch(repochange.SettleOutcome{Status: repochange.SettleUnproven}, false, repochange.WatchCoverage{Watching: true, Complete: true, Faulted: true}); err == nil {
+	if err := checkSettleWatch(repochange.SettleUnproven, false, repochange.WatchCoverage{Watching: true, Complete: true, Faulted: true}); err == nil {
 		t.Fatal("faulted watcher coverage accepted as healthy setup")
 	}
-	if err := checkSettleWatch(repochange.SettleOutcome{Status: repochange.SettleUnproven}, false, repochange.WatchCoverage{Watching: true, Complete: false}); err == nil {
+	if err := checkSettleWatch(repochange.SettleUnproven, false, repochange.WatchCoverage{Watching: true, Complete: false}); err == nil {
 		t.Fatal("incomplete watcher coverage accepted as healthy setup")
 	}
-	if err := checkSettleWatch(repochange.SettleOutcome{Status: repochange.SettleUnsettled}, false, healthyCov); err == nil {
+	if err := checkSettleWatch(repochange.SettleUnsettled, false, healthyCov); err == nil {
 		t.Fatal("unsettled watcher accepted as healthy setup")
 	}
 }

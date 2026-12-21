@@ -48,7 +48,7 @@ func (req Request) initialRead(ctx context.Context, s *Store, root Root) (Reques
 			return rootReq, deltaPlan{upTo: s.deltas.sequence(), reason: SurveyExplicitVerifyContent}, false, false
 		}
 		return rootReq, s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity()), false, false
-	case repochange.SettleUnproven:
+	case repochange.SettleUnproven, repochange.SettleInterrupted:
 		// The watcher cannot prove causal filesystem order: do not rely on a
 		// timed quiet wait or incremental deltas. Verify admitted content
 		// directly and require a confirming survey (including for explicit
