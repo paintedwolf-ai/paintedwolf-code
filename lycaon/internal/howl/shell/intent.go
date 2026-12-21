@@ -27,6 +27,10 @@ type previewAuthority interface {
 	CanApply() bool
 }
 
+type previewRecovery interface {
+	RecoverPending(context.Context) error
+}
+
 func lookupSourceDigests(ctx context.Context, lease *Lease, snapshotID, table string, ids []string) (map[string]string, error) {
 	if len(ids) == 0 || lease == nil || lease.Source == nil {
 		return nil, fail(Admission, "missing source lease")
@@ -361,6 +365,11 @@ func (s *workspaceStore) deliverIntents(ctx context.Context) error {
 		var id, payload string
 		err := s.c.QueryRowContext(ctx, "SELECT id,payload FROM main.howl_outbox WHERE id NOT LIKE 'overlay:%' ORDER BY rowid LIMIT 1").Scan(&id, &payload)
 		if errors.Is(err, sql.ErrNoRows) {
+			if rec, ok := s.in.Previews.(previewRecovery); ok {
+				if recErr := rec.RecoverPending(ctx); recErr != nil {
+					outcomes = append(outcomes, recErr)
+				}
+			}
 			return errors.Join(outcomes...)
 		}
 		if err != nil {

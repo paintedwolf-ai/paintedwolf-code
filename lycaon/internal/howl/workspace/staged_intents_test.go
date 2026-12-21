@@ -490,6 +490,7 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	}
 
 	// 2. Durable restart before plan creation (pending intent persisted, no apply yet).
+	// Production discovers and finishes via writable reopen (SELECT 1) with ZERO caller resubmission.
 	h1 := newStagedIntentHarness(t, nil)
 	in := relation.Intent{
 		Origin: relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
@@ -503,7 +504,8 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	in.PlanID = id
 	testutil.FailErr(t, "persist pending before crash", h1.reviews.insertPending(t.Context(), in))
 	h1.reopen(t, true) // full durable restart on fresh Directory/Reviews
-	testutil.FailErr(t, "recover pending after restart", h1.reviews.Enqueue(t.Context(), in))
+	_, _, err = h1.runShell(t, "reopen-discover-pending", "SELECT 1")
+	testutil.FailErr(t, "production reopen discovers pending", err)
 	if h1.applies != 1 {
 		t.Fatalf("pending recovery applied %d times, want 1", h1.applies)
 	}
@@ -515,7 +517,8 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	}
 
 	// 3. Durable restart after effect landed on disk before acknowledgement,
-	// including an abandoned Python stage, recovering independently of settlement.
+	// including an abandoned Python stage: production reopen discovers & reconciles
+	// without caller resubmission or live stage.
 	h2 := newStagedIntentHarness(t, func(base Publish) Publish {
 		return func(ctx context.Context, intent relation.Intent, p relation.Preview, bases []string, prepared func([]string) error) (int, bool, error) {
 			n, unc, err := base(ctx, intent, p, bases, prepared)
@@ -527,7 +530,6 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	})
 	st2, r2 := h2.openStaged(t, "crash-after-effect")
 	mustRun(t, r2, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'LandedBeforeCrash',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
-	// Abandon Python stage without publishing; trigger crash after effect on disk before acknowledgement.
 	closeReader(t, r2)
 	testutil.FailErr(t, "abandon stage", st2.Close())
 	readyPlans, err := h2.reviews.List(t.Context())
@@ -556,8 +558,9 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	if len(stuck) != 1 || stuck[0].State != "applying" {
 		t.Fatalf("expected durable applying state after crash, got %+v", stuck)
 	}
-	// Recover via Enqueue on fresh Reviews -> reconciles via ObservePublication without re-applying.
-	testutil.FailErr(t, "reconcile applying after restart", h2.reviews.Enqueue(t.Context(), stuck[0].Intent))
+	// Production reopen (SELECT 1) discovers and reconciles without caller resubmission or replay.
+	_, _, err = h2.runShell(t, "reopen-reconcile", "SELECT 1")
+	testutil.FailErr(t, "production reopen reconciles applying", err)
 	if h2.applies != 1 {
 		t.Fatalf("post-effect recovery re-applied (%d), want 1", h2.applies)
 	}
@@ -567,8 +570,8 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 		t.Fatalf("reconciled plan = %+v, want applied", settled)
 	}
 
-	// 4. apply_requests: identical replay succeeds; independent request against
-	// already-settled plan or superseded plan is refused.
+	// 4. apply_requests atomic claim cut point (applying with no JournalIDs yet),
+	// contender refusal, failed receipt save recovery, supersession, and identical replay.
 	h3 := newStagedIntentHarness(t, nil)
 	st3, r3 := h3.openStaged(t, "apply-idemp")
 	mustRun(t, r3, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'Superseded',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
@@ -583,7 +586,9 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	if _, err := run(r3, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','%s')", p1.Intent.PlanID, p1.Digest)); err == nil || shell.Kind(err) != shell.Admission {
 		t.Fatalf("superseded apply_requests err = %v, want admission refusal", err)
 	}
-	// Apply p2 via apply_requests intent A1.
+	closeReader(t, r3)
+	testutil.FailErr(t, "close stage", st3.Close())
+	// Cut point: A1 atomically claims p2 (p2 -> applying with ClaimedBy=A1, no JournalIDs; A1 -> applying) then crashes before publish.
 	applyA1 := relation.Intent{
 		Origin: relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
 		RootID: h3.entry.Key, OperationID: "apply-a1", Ordinal: 1, Statement: 1, Row: 1,
@@ -592,22 +597,40 @@ func TestStagedIntentsCrashRecoveryBothDirections(t *testing.T) {
 	a1ID, _, err := applyA1.Outbox()
 	testutil.FailErr(t, "a1 outbox", err)
 	applyA1.PlanID = a1ID
-	testutil.FailErr(t, "apply A1", h3.reviews.Enqueue(t.Context(), applyA1))
-	closeReader(t, r3)
-	testutil.FailErr(t, "close stage", st3.Close())
-	// Identical replay of A1 after restart succeeds without re-applying.
-	h3.reopen(t, true)
-	testutil.FailErr(t, "replay A1", h3.reviews.Enqueue(t.Context(), applyA1))
-	if h3.applies != 1 {
-		t.Fatalf("apply_requests replay applied %d times, want 1", h3.applies)
+	claim, err := h3.reviews.claimApply(t.Context(), applyA1)
+	testutil.FailErr(t, "atomic claim A1", err)
+	if claim.kind != applyRunClaimed || claim.target.ClaimedBy != a1ID {
+		t.Fatalf("unexpected claim %+v", claim)
 	}
-	// Independent request A2 against already-settled p2 must be refused.
+	// Contender A2 observing the same target while A1 holds the claim must be refused.
 	applyA2 := applyA1
 	applyA2.OperationID = "apply-a2"
 	a2ID, _, err := applyA2.Outbox()
 	testutil.FailErr(t, "a2 outbox", err)
 	applyA2.PlanID = a2ID
 	if err := h3.reviews.Enqueue(t.Context(), applyA2); err == nil || shell.Kind(err) != shell.Admission {
+		t.Fatalf("contender A2 while A1 claimed must be refused: %v", err)
+	}
+	// Restart and let production reopen discover & resume demonstrably unstarted A1/p2 with ZERO caller resubmission!
+	h3.reopen(t, true)
+	_, _, err = h3.runShell(t, "reopen-resume-apply", "SELECT 1")
+	testutil.FailErr(t, "production reopen resumes unstarted apply_requests", err)
+	if h3.applies != 1 {
+		t.Fatalf("resumed apply_requests applied %d times, want 1", h3.applies)
+	}
+	// Identical replay of A1 after restart succeeds without re-applying.
+	h3.reopen(t, true)
+	testutil.FailErr(t, "replay A1", h3.reviews.Enqueue(t.Context(), applyA1))
+	if h3.applies != 1 {
+		t.Fatalf("apply_requests replay applied %d times, want 1", h3.applies)
+	}
+	// Independent request A3 against already-settled p2 must be refused.
+	applyA3 := applyA1
+	applyA3.OperationID = "apply-a3"
+	a3ID, _, err := applyA3.Outbox()
+	testutil.FailErr(t, "a3 outbox", err)
+	applyA3.PlanID = a3ID
+	if err := h3.reviews.Enqueue(t.Context(), applyA3); err == nil || shell.Kind(err) != shell.Admission {
 		t.Fatalf("independent apply against settled plan err = %v, want admission refusal", err)
 	}
 }
@@ -641,6 +664,47 @@ func TestStagedIntentsMovedSourceYieldsStalePlan(t *testing.T) {
 	testutil.FailErr(t, "read file", err)
 	if string(after) != moved || h.applies != 0 {
 		t.Fatalf("moved source was mutated: %q applies=%d", after, h.applies)
+	}
+
+	// Move ONLY main.go (including namesake replacement) BETWEEN preview=1 and explicit apply_requests:
+	// MovedSources must be preserved in plan, apply receipt, error, and identical replay.
+	h2 := newStagedIntentHarness(t, nil)
+	st2, r2 := h2.openStaged(t, "moved-between-preview-apply")
+	mustRun(t, r2, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'ShouldNotApply',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
+	closeReader(t, r2)
+	testutil.FailErr(t, "close stage", st2.Close())
+	ready, err := h2.reviews.List(t.Context())
+	testutil.FailErr(t, "list ready", err)
+	if len(ready) != 1 || ready[0].State != "ready" {
+		t.Fatalf("expected ready plan, got %+v", ready)
+	}
+	h2.src.setFile(t, "main.go", moved)
+	h2.src.snapID = "snap-v2"
+	applyIn := relation.Intent{
+		Origin: relation.Origin{SessionID: "s1", Agent: "agent", Turn: 1},
+		RootID: h2.entry.Key, OperationID: "apply-moved", Ordinal: 1, Statement: 1, Row: 1,
+		Apply: &relation.Apply{PlanID: ready[0].Intent.PlanID, Digest: ready[0].Digest},
+	}
+	applyID, _, err := applyIn.Outbox()
+	testutil.FailErr(t, "apply outbox", err)
+	applyIn.PlanID = applyID
+	applyErr := h2.reviews.Enqueue(t.Context(), applyIn)
+	var applyOut *shell.IntentOutcomeError
+	if !errors.As(applyErr, &applyOut) || applyOut.State != "failed" || !slices.Equal(applyOut.MovedSources, []string{"main.go"}) {
+		t.Fatalf("apply after move err = %v, want failed with MovedSources=[main.go]", applyErr)
+	}
+	// Plan itself preserves MovedSources=[main.go].
+	failedPlans, err := h2.reviews.List(t.Context())
+	testutil.FailErr(t, "list failed plan", err)
+	if len(failedPlans) != 1 || failedPlans[0].State != "failed" || !slices.Equal(failedPlans[0].MovedSources, []string{"main.go"}) {
+		t.Fatalf("plan lost MovedSources after Decide revalidation: %+v", failedPlans)
+	}
+	// Identical replay of applyIn after restart preserves MovedSources=[main.go].
+	h2.reopen(t, true)
+	replayErr := h2.reviews.Enqueue(t.Context(), applyIn)
+	var replayOut *shell.IntentOutcomeError
+	if !errors.As(replayErr, &replayOut) || replayOut.State != "failed" || !slices.Equal(replayOut.MovedSources, []string{"main.go"}) {
+		t.Fatalf("replayed apply err = %v, want failed with MovedSources=[main.go]", replayErr)
 	}
 }
 

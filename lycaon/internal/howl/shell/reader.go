@@ -60,6 +60,14 @@ func openReader(ctx context.Context, in Invocation, readonly bool) (*Reader, err
 	if !readonly && !s.store.isStaged() {
 		return nil, &diagnostic{errors.Join(fail(Admission, errNotStaged.Error()), s.close(ctx))}
 	}
+	if !readonly {
+		if err := s.store.deliverIntents(ctx); err != nil {
+			var outcome *IntentOutcomeError
+			if !errors.As(err, &outcome) {
+				return nil, &diagnostic{errors.Join(err, s.close(ctx))}
+			}
+		}
+	}
 	child, cancel := context.WithCancel(ctx)
 	r := &Reader{ctx: child, cancel: cancel, parent: ctx, s: s}
 	if err = sqlconn.LimitRows(r.Conn(), ReaderRowLimit); err != nil {

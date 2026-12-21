@@ -6,6 +6,8 @@ import (
 
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -117,14 +119,58 @@ func (r *Reviews) Decide(ctx context.Context, id, digest string, apply bool, pub
 	default:
 		return Review{}, ErrStale
 	}
+	return r.decideLocked(ctx, item, digest, "ready", publish)
+}
+
+func (r *Reviews) decideClaimed(ctx context.Context, item Review, digest string, publish Publish) (Review, error) {
+	if r.propose == nil || item.Intent.PlanID == "" || digest == "" || publish == nil {
+		return Review{}, ErrUnavailable
+	}
+	done, err := r.f.area.directory.pin(ctx, false)
+	if err != nil {
+		return Review{}, err
+	}
+	defer done()
+	if _, active := r.f.area.directory.deciding.LoadOrStore(item.Intent.PlanID, true); active {
+		return Review{}, ErrBusy
+	}
+	defer r.f.area.directory.deciding.Delete(item.Intent.PlanID)
+	defer r.Close()
+	current, err := r.get(ctx, item.Intent.PlanID)
+	if err != nil || current.Digest != digest {
+		return Review{}, ErrUnavailable
+	}
+	switch current.State {
+	case "applied", "partial", "failed":
+		return current, nil
+	case "applying":
+		if len(current.JournalIDs) > 0 {
+			r.f.area.directory.deciding.Delete(item.Intent.PlanID)
+			return r.reconcileApplying(ctx, current.Intent.PlanID, current.Digest)
+		}
+		return r.decideLocked(ctx, current, digest, "applying", publish)
+	default:
+		return Review{}, ErrStale
+	}
+}
+
+func (r *Reviews) decideLocked(ctx context.Context, item Review, digest, from string, publish Publish) (Review, error) {
 	fresh, err := r.proposal(ctx, item.Intent)
 	if err != nil || fresh.Digest != digest || fresh.State != "ready" {
-		item.State, item.Reason = "failed", "source_changed"
-		return item, errors.Join(ErrStale, r.save(ctx, item, "ready"))
+		item.State = "failed"
+		item.MovedSources = slices.Clone(fresh.MovedSources)
+		if len(item.MovedSources) > 0 {
+			item.Reason = "stale_source:" + strings.Join(item.MovedSources, ",")
+		} else {
+			item.Reason = "source_changed"
+		}
+		return item, errors.Join(ErrStale, r.save(ctx, item, from))
 	}
-	item.State = "applying"
-	if err := r.save(ctx, item, "ready"); err != nil {
-		return Review{}, err
+	if from == "ready" {
+		item.State = "applying"
+		if err := r.save(ctx, item, "ready"); err != nil {
+			return Review{}, err
+		}
 	}
 	committed, uncertain, pubErr := publish(ctx, fresh.Intent, fresh.Preview, fresh.Bases, func(ids []string) error {
 		if len(ids) != len(item.Bases) || len(item.JournalIDs) != 0 {

@@ -46,7 +46,7 @@ func (r *Reviews) Close() {
 // proposalWire binds the original ready proposal, regardless of later
 // disposition or journal updates. Normalize only this value copy.
 func (item Review) proposalWire() ([]byte, error) {
-	item.Digest, item.State, item.Reason, item.JournalIDs = "", "ready", "", nil
+	item.Digest, item.State, item.Reason, item.MovedSources, item.ClaimedBy, item.JournalIDs = "", "ready", "", nil, "", nil
 	return json.Marshal(item)
 }
 

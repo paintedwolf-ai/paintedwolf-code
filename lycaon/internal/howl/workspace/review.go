@@ -25,6 +25,7 @@ type Review struct {
 	Bases                 []string
 	Digest, State, Reason string
 	MovedSources          []string `json:",omitempty"`
+	ClaimedBy             string   `json:",omitempty"`
 	JournalIDs            []string
 }
 type Propose func(context.Context, relation.Intent) (relation.Preview, []string, error)
@@ -235,20 +236,13 @@ func (r *Reviews) applyCommitted(ctx context.Context, planID, digest string) (Re
 	if err == nil && applied.State == "applied" {
 		return applied, nil
 	}
-	state := applied.State
-	if state == "" {
-		state = "failed"
-	}
-	reason := applied.Reason
-	if reason == "" && err != nil {
-		reason = err.Error()
-	}
-	return applied, &shell.IntentOutcomeError{PlanID: planID, State: state, Reason: reason, MovedSources: applied.MovedSources, Err: err}
+	return applied, outcomeError(planID, applied, err)
 }
 
 func (r *Reviews) reconcileApplying(ctx context.Context, planID, digest string) (Review, error) {
 	if r.observe == nil {
-		return Review{State: "partial", Reason: "inspect_source_ledger"}, &shell.IntentOutcomeError{PlanID: planID, State: "partial", Reason: "inspect_source_ledger"}
+		rec := Review{State: "partial", Reason: "inspect_source_ledger"}
+		return rec, outcomeError(planID, rec, nil)
 	}
 	rec, err := r.Reconcile(ctx, planID, digest, r.observe)
 	if err != nil {
@@ -257,61 +251,7 @@ func (r *Reviews) reconcileApplying(ctx context.Context, planID, digest string) 
 	if rec.State == "applied" {
 		return rec, nil
 	}
-	return rec, &shell.IntentOutcomeError{PlanID: planID, State: rec.State, Reason: rec.Reason, MovedSources: rec.MovedSources}
-}
-
-func (r *Reviews) enqueueApply(ctx context.Context, in relation.Intent) error {
-	if r.propose == nil {
-		return ErrUnavailable
-	}
-	if prior, err := r.get(ctx, in.PlanID); err == nil && prior.State != "pending" {
-		switch prior.State {
-		case "applied":
-			return nil
-		case "applying":
-			rec, err := r.reconcileApplying(ctx, in.Apply.PlanID, in.Apply.Digest)
-			if rec.State == "applied" || rec.State == "partial" || rec.State == "failed" {
-				_ = r.save(ctx, Review{Intent: in, State: rec.State, Reason: rec.Reason}, "applying")
-			}
-			return err
-		default:
-			return &shell.IntentOutcomeError{PlanID: in.PlanID, State: prior.State, Reason: prior.Reason, MovedSources: prior.MovedSources}
-		}
-	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if r.publish == nil || in.Apply.PlanID == "" || in.Apply.Digest == "" {
-		return &shell.IntentOutcomeError{PlanID: in.PlanID, State: "refused", Reason: "apply_unavailable", Err: ErrUnavailable}
-	}
-	if err := r.insertPending(ctx, in); err != nil {
-		return err
-	}
-	targetPlan, err := r.get(ctx, in.Apply.PlanID)
-	if err != nil || targetPlan.Digest != in.Apply.Digest {
-		rec := Review{Intent: in, State: "refused", Reason: "invalid_plan"}
-		_ = r.save(ctx, rec, "pending")
-		return &shell.IntentOutcomeError{PlanID: in.PlanID, State: rec.State, Reason: rec.Reason, MovedSources: rec.MovedSources, Err: ErrUnavailable}
-	}
-	if targetPlan.State != "ready" {
-		rec := Review{Intent: in, State: "refused", Reason: "plan_already_" + targetPlan.State}
-		_ = r.save(ctx, rec, "pending")
-		return &shell.IntentOutcomeError{PlanID: in.PlanID, State: rec.State, Reason: rec.Reason, MovedSources: rec.MovedSources, Err: ErrStale}
-	}
-	if err := r.save(ctx, Review{Intent: in, State: "applying"}, "pending"); err != nil {
-		return err
-	}
-	applied, applyErr := r.applyCommitted(ctx, in.Apply.PlanID, in.Apply.Digest)
-	state, reason := applied.State, applied.Reason
-	if applyErr == nil {
-		state, reason = "applied", ""
-	} else if state == "" {
-		state = "failed"
-		if reason == "" {
-			reason = applyErr.Error()
-		}
-	}
-	_ = r.save(ctx, Review{Intent: in, State: state, Reason: reason, MovedSources: applied.MovedSources}, "applying")
-	return applyErr
+	return rec, outcomeError(planID, rec, nil)
 }
 
 func (r *Reviews) insertPending(ctx context.Context, in relation.Intent) error {
@@ -351,6 +291,13 @@ func (r *Reviews) Enqueue(ctx context.Context, in relation.Intent) error {
 		case "applied":
 			return nil
 		case "applying":
+			if len(prior.JournalIDs) == 0 {
+				applied, err := r.decideClaimed(ctx, prior, prior.Digest, r.publish)
+				if err == nil && applied.State == "applied" {
+					return nil
+				}
+				return outcomeError(in.PlanID, applied, err)
+			}
 			_, err := r.reconcileApplying(ctx, in.PlanID, prior.Digest)
 			return err
 		case "ready":

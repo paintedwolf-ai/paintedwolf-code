@@ -1,7 +1,10 @@
 package toolhost
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -228,42 +232,127 @@ func TestAgentDatabasePublishPreservesAdmissionAndMutationRecording(t *testing.T
 				t.Fatalf("databaseReviews(%s) should authorize agent apply", route)
 			}
 
-			offset1 := strings.Index(before, "Old")
-			offset2 := strings.LastIndex(before, "Old")
-			digest := textfile.SHA256([]byte(before))
-			preview := relation.Preview{
-				Digest: digest,
-				Hunks: []relation.Hunk{
-					{Path: name, Start: offset1, End: offset1 + 3, Original: "Old", Replacement: "New", Digest: digest},
-					{Path: name, Start: offset2, End: offset2 + 3, Original: "Old", Replacement: "New", Digest: digest},
-				},
+			// 1. Real route execution (sqlite3 shell.Run vs Python shell.OpenStaged) through databaseReviews:
+			// default preview=0 applies through PublishAgentDatabaseChanges and preserves MutationRecorder.
+			operand := filepath.Join(projectpaths.DatabaseDir(tc), entry.Name)
+			renameSQL := "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'New' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Old' AND d.path='" + name + "'"
+			execRoute := func(t *testing.T, curTC tools.ToolContext, curRev *workspace.Reviews, curBroker shell.Broker, opID, sqlText string, beforeCommit func()) error {
+				t.Helper()
+				origin := relation.Origin{SessionID: curTC.Identity.SessionID, Agent: curTC.Identity.Agent, Turn: curTC.Identity.UserTurn, ToolCallID: curTC.Identity.ToolCallID}
+				if route == "command" {
+					if beforeCommit != nil {
+						beforeCommit()
+					}
+					var out bytes.Buffer
+					_, runErr := shell.Run(ctx, shell.Invocation{
+						Args: []string{operand, sqlText}, Broker: curBroker, Budget: projectpaths.DatabaseBudget{Memory: memory},
+						Origin: origin, OperationID: opID, Previews: curRev,
+						AdmitWrite: func(context.Context, shell.Write) error { return nil },
+						Stdout:     &out, Stderr: io.Discard,
+					})
+					return runErr
+				}
+				st, stErr := curBroker.(shell.Stager).Stage(ctx, operand)
+				if stErr != nil {
+					return stErr
+				}
+				defer func() { _ = st.Close() }()
+				r, openErr := shell.OpenStaged(ctx, shell.Invocation{
+					Args: []string{operand}, Broker: &routeStageBroker{Broker: curBroker, stage: st}, Budget: projectpaths.DatabaseBudget{Memory: memory},
+					Origin: origin, OperationID: opID, Previews: curRev,
+				})
+				if openErr != nil {
+					return openErr
+				}
+				defer func() { _ = r.Close() }()
+				if beforeCommit != nil {
+					c0, e0 := r.Execute("BEGIN", shell.Parameters{})
+					if c0 != nil {
+						_ = c0.Close()
+					}
+					if e0 != nil {
+						return e0
+					}
+					c1, e1 := r.Execute(sqlText, shell.Parameters{})
+					if c1 != nil {
+						_ = c1.Close()
+					}
+					if e1 != nil {
+						return e1
+					}
+					beforeCommit()
+					return r.Commit()
+				}
+				c, runErr := r.Execute(sqlText, shell.Parameters{})
+				if c != nil {
+					_ = c.Close()
+				}
+				return runErr
 			}
-			bases, err := revisions.DatabaseBases(ctx, tc, entry, preview)
-			testutil.FailErr(t, "bases", err)
-			pub := revisions.PublishAgentDatabaseChanges(tc, entry, route)
-			var recordedIDs []string
-			n, unc, err := pub(ctx, relation.Intent{OperationID: tc.Identity.ToolCallID, RootID: entry.Key}, preview, bases, func(ids []string) error {
-				recordedIDs = append(recordedIDs, ids...)
-				return nil
-			})
-			testutil.FailErr(t, "agent publish", err)
-			if n != 1 || unc || len(recordedIDs) != 1 {
-				t.Fatalf("agent publish n=%d unc=%v ids=%v", n, unc, recordedIDs)
-			}
+
+			testutil.FailErr(t, "route default rename", execRoute(t, tc, rev, broker, "apply-"+route, renameSQL, nil))
 			if !slices.Contains(spy.paths, name) {
 				t.Fatalf("MutationRecorder lost path %q: recorded=%v", name, spy.paths)
 			}
 			after, err := os.ReadFile(path)
 			testutil.FailErr(t, "read updated file", err)
 			if !strings.Contains(string(after), "func New()") || !strings.Contains(string(after), "New()") {
-				t.Fatalf("file not updated: %q", after)
+				t.Fatalf("file not updated on %s route: %q", route, after)
 			}
 
-			tcDenied := tc
-			tcDenied.Source.ReadOnly = true
-			if _, _, err := revisions.PublishAgentDatabaseChanges(tcDenied, entry, route)(ctx, relation.Intent{OperationID: "denied", RootID: entry.Key}, preview, bases, func([]string) error { return nil }); err == nil {
-				t.Fatalf("%s read-only agent publish must be refused", route)
+			// 2. Mode parity (AskMode & ReadOnly): both routes refuse at execute with zero mutation.
+			for _, denyMode := range []string{"ask", "readonly"} {
+				tcDenied := tc
+				if denyMode == "ask" {
+					tcDenied.Source.AskMode = true
+				} else {
+					tcDenied.Source.ReadOnly = true
+				}
+				revDenied, err := databaseReviews(tcDenied, entry, broker, revisions, false, route)
+				testutil.FailErr(t, "denied reviews", err)
+				if err := execRoute(t, tcDenied, revDenied, broker, "deny-"+denyMode+"-"+route, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Blocked' FROM definitions d CROSS JOIN snapshot s WHERE d.name='New' AND d.path='"+name+"'", nil); err == nil {
+					t.Fatalf("%s route allowed %s request", route, denyMode)
+				}
+				revDenied.Close()
+			}
+
+			// 3. Exact-path / review denial (FileChangeReview refuses publication): both routes refuse with zero mutation.
+			tcReviewDeny := tc
+			tcReviewDeny.Files.FileChangeReview = func(context.Context, []tools.FileChange) error {
+				return errors.New("exact path approval denied")
+			}
+			revReviewDeny, err := databaseReviews(tcReviewDeny, entry, broker, revisions, true, route)
+			testutil.FailErr(t, "review-deny reviews", err)
+			if err := execRoute(t, tcReviewDeny, revReviewDeny, broker, "review-deny-"+route, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'BlockedReview' FROM definitions d CROSS JOIN snapshot s WHERE d.name='New' AND d.path='"+name+"'", nil); err == nil {
+				t.Fatalf("%s route bypassed exact-path review denial", route)
+			}
+			revReviewDeny.Close()
+
+			// 4. Changed authority before publication (mode switched to Ask between selection and commit): refused on both routes.
+			if err := execRoute(t, tc, rev, broker, "revoked-"+route, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Revoked' FROM definitions d CROSS JOIN snapshot s WHERE d.name='New' AND d.path='"+name+"'", func() {
+				_, _ = store.SetMode(ctx, f.Session, api.SessionModeAsk)
+			}); err == nil {
+				t.Fatalf("%s route published after session authority changed to Ask", route)
+			}
+			_, err = store.SetMode(ctx, f.Session, api.SessionModeAgent)
+			testutil.FailErr(t, "restore agent mode", err)
+			finalAfter, err := os.ReadFile(path)
+			testutil.FailErr(t, "read final file", err)
+			if string(finalAfter) != string(after) {
+				t.Fatalf("%s denied/revoked paths mutated file: %q", route, finalAfter)
 			}
 		})
 	}
+}
+
+type routeStageBroker struct {
+	shell.Broker
+	stage shell.Staging
+}
+
+func (b *routeStageBroker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
+	if !readonly {
+		return b.stage.Lease(ctx)
+	}
+	return b.Broker.Open(ctx, operand, true)
 }

@@ -234,7 +234,22 @@ func TestPythonAndShellRefactorParityMultiLanguage(t *testing.T) {
 		conflictSQL  = "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'other' FROM definitions d CROSS JOIN snapshot s WHERE d.name='old'"
 	)
 
-	tested := 0
+	expected := map[string]bool{}
+	for _, lang := range filekind.SupportedLanguages() {
+		if lang == "promql" {
+			continue
+		}
+		if _, ok := grammar.Editable[lang]; !ok {
+			t.Fatalf("missing grammar.Editable entry for supported language %s", lang)
+		}
+	}
+	for _, row := range caps {
+		lang, op, support := row[0].(string), row[2].(string), row[3].(string)
+		if (op == "rename" || op == "retarget") && (support == "supported" || support == "partial") {
+			expected[lang+"/"+op] = true
+		}
+	}
+	tested := map[string]bool{}
 	for _, row := range caps {
 		lang, op, support := row[0].(string), row[2].(string), row[3].(string)
 		if (op != "rename" && op != "retarget") || (support != "supported" && support != "partial") {
@@ -244,7 +259,7 @@ func TestPythonAndShellRefactorParityMultiLanguage(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing grammar.Editable fixture for supported %s/%s", lang, op)
 		}
-		tested++
+		tested[lang+"/"+op] = true
 		t.Run(lang+"/"+op, func(t *testing.T) {
 			files := map[string]string{tc.Path: tc.Source}
 			sql0, sql1 := renameSQL0, renameSQL1
@@ -298,8 +313,8 @@ func TestPythonAndShellRefactorParityMultiLanguage(t *testing.T) {
 			}
 		})
 	}
-	if tested < 70 {
-		t.Fatalf("expected full supported language*operation catalog (>=70 pairs), tested %d", tested)
+	if !maps.Equal(tested, expected) {
+		t.Fatalf("tested catalog mismatch: got %d pairs, expected %d pairs", len(tested), len(expected))
 	}
 }
 
