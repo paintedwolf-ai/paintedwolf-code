@@ -10,9 +10,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/runeclamp"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // Limit the published labels to the same scale as the 16 source delivery tags.
@@ -25,7 +25,7 @@ type pythonPublication struct {
 }
 
 func (p pythonPublication) observe(gc *oar.GuardContext) {
-	gc.PutRejectData(toolrejection.SecretReferenceNotResolvedCode, map[string]any{"secret_unresolved_places": p.places, "secret_unresolved_places_total": p.total, "secret_unresolved_places_omitted": p.total - len(p.places)})
+	gc.PutRejectData(policycode.SecretReferenceNotResolved.String(), map[string]any{"secret_unresolved_places": p.places, "secret_unresolved_places_total": p.total, "secret_unresolved_places_omitted": p.total - len(p.places)})
 	gc.ObservationData["secret_unresolved_places_display"] = p.display
 }
 
