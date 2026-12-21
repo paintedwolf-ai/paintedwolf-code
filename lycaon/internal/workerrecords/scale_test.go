@@ -94,7 +94,7 @@ func TestLongHistoryPagingFrameBoundsAndRevisionCache(t *testing.T) {
 
 	// HistoryBounded enforces byte limits and never advances unread cursors.
 	deliveriesBefore := countRows(t, f.db, `SELECT COUNT(*) FROM worker_message_deliveries WHERE worker_id = ?`, w.WorkerID)
-	hist1, next1, err := f.store.HistoryBounded(t.Context(), f.coord, w.WorkerID, 0, 50, 9*1024)
+	hist1, next1, err := f.store.HistoryBounded(t.Context(), f.coord, w.WorkerID, 0, 50, workerrecords.MaxMessageBodyBytes+16)
 	testutil.FailErr(t, "history bounded 1", err)
 	if len(hist1) != 1 || next1 == 0 || len(hist1[0].Body) != workerrecords.MaxMessageBodyBytes {
 		t.Fatalf("history page 1: len=%d next=%d bodyLen=%d", len(hist1), next1, len(hist1[0].Body))
