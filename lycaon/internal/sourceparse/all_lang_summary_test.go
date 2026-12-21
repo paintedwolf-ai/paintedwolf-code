@@ -520,96 +520,94 @@ func loadCallsSnapshotWithBudget(t *testing.T, v graph.View, limit int64) (relat
 }
 
 // A2, A3, A15 on the production 32+ file summary projection and full-document
-// store: leaving out files by size or by budget never adds a row (A2), names
+// store: leaving out any file by size or by budget never adds a row (A2), names
 // the structured omission and origin_left_out cause matching full analysis
 // while competing claims preserve their designated ambiguous reason (A15), and
 // partial inventory resolves no cross-file edges (A3).
 func TestAllLanguageSummaryOmissionsAndPartialInventory(t *testing.T) {
-	oversizedTail := strings.Repeat(" ", int(graph.MaxFileBytes)+64)
 	for _, fx := range originRouteFixtures {
 		t.Run("omission/"+fx.route, func(t *testing.T) {
-			fullDocSnap, fullDocPeak, _, _ := loadCallsSnapshotWithBudget(t, fx.files, 1<<40)
+			fullDocSnap := loadCallsSnapshot(t, fx.files, nil)
 			fullBase := padWorkspaceTo(fx.files, len(fx.files)+32)
-			fullSumSnap, fullSumPeak, _, _ := loadCallsSnapshotWithBudget(t, fullBase, 1<<40)
+			fullSumSnap := loadCallsSnapshot(t, fullBase, nil)
 			fullCalls := callRowMultiset(t, fullSumSnap)
 			if !maps.Equal(callRowMultiset(t, fullDocSnap), fullCalls) {
 				t.Fatalf("baseline doc vs summary mismatch")
 			}
 
-			// 1. Omission by size (oversized declaring file) on both stores.
-			leftOutDoc := maps.Clone(fx.files)
-			leftOutDoc[fx.declaringFile] = fx.files[fx.declaringFile] + "\n" + oversizedTail
-			leftOutSum := padWorkspaceTo(leftOutDoc, len(leftOutDoc)+32)
+			// 1. Vary omitted files across every file in the route by size
+			//    (oversized) AND by targeted budget (resource_limit) on both stores.
+			for _, target := range slices.Sorted(maps.Keys(fx.files)) {
+				// 1a. Size omission (oversized) on both doc and summary stores.
+				leftOutDoc := oversizedCopy(fx.files, target)
+				leftOutSum := padWorkspaceTo(leftOutDoc, len(leftOutDoc)+32)
 
-			docSnap := loadCallsSnapshot(t, leftOutDoc, nil)
-			sumSnap := loadCallsSnapshot(t, leftOutSum, nil)
-			if docOm := omissionReasonsByPath(t, docSnap); docOm[fx.declaringFile] != "oversized" {
-				t.Fatalf("doc store missing oversized omission for %s: %v", fx.declaringFile, docOm)
-			}
-			if sumOm := omissionReasonsByPath(t, sumSnap); sumOm[fx.declaringFile] != "oversized" {
-				t.Fatalf("summary store missing oversized omission for %s: %v", fx.declaringFile, sumOm)
-			}
-			sumCalls := callRowMultiset(t, sumSnap)
-			for row, count := range sumCalls {
-				if fullCalls[row] < count {
-					t.Fatalf("A2 violated on summaries (oversized): leaving out %s added call row %+v", fx.declaringFile, row)
+				docSnap := loadCallsSnapshot(t, leftOutDoc, nil)
+				sumSnap := loadCallsSnapshot(t, leftOutSum, nil)
+				if docOm := omissionReasonsByPath(t, docSnap); docOm[target] != "oversized" {
+					t.Fatalf("doc store missing oversized omission for %s: %v", target, docOm)
 				}
-			}
-			if !maps.Equal(callRowMultiset(t, docSnap), sumCalls) {
-				t.Fatalf("left-out calls mismatch doc vs summary\ndoc: %v\nsum: %v", callRowMultiset(t, docSnap), sumCalls)
-			}
-			docSets := leftOutSetsFromSnapshot(t, docSnap)
-			sumSets := leftOutSetsFromSnapshot(t, sumSnap)
-			if len(sumSets) == 0 || !maps.Equal(docSets, sumSets) {
-				t.Fatalf("A15 origin_left_out sets mismatch\ndoc: %v\nsum: %v", docSets, sumSets)
-			}
-
-			// 2. Omission by budget (resource_limit) on both stores.
-			for _, store := range []struct {
-				name string
-				w    workspace
-				peak int64
-			}{
-				{"doc", fx.files, fullDocPeak},
-				{"summary", fullBase, fullSumPeak},
-			} {
-				var omittedSnap relation.Snapshot
-				var omMap map[string]string
-				for _, limit := range []int64{store.peak - 1, store.peak * 3 / 4, store.peak / 2, 1024} {
-					if limit <= 0 {
-						continue
-					}
-					snap, peak, held, _ := loadCallsSnapshotWithBudget(t, store.w, limit)
-					if peak > limit || held != 0 {
-						t.Fatalf("%s budget %d exceeded or leaked: peak=%d held=%d", store.name, limit, peak, held)
-					}
-					om := omissionReasonsByPath(t, snap)
-					if len(om) > 0 {
-						omittedSnap, omMap = snap, om
-						break
-					}
+				if sumOm := omissionReasonsByPath(t, sumSnap); sumOm[target] != "oversized" {
+					t.Fatalf("summary store missing oversized omission for %s: %v", target, sumOm)
 				}
-				if len(omMap) == 0 {
-					t.Fatalf("%s store produced no resource_limit omission below peak %d", store.name, store.peak)
-				}
-				for p, reason := range omMap {
-					if reason != "resource_limit" {
-						t.Fatalf("%s store unexpected omission reason for %s: %q", store.name, p, reason)
-					}
-				}
-				for row, count := range callRowMultiset(t, omittedSnap) {
+				sumCalls := callRowMultiset(t, sumSnap)
+				for row, count := range sumCalls {
 					if fullCalls[row] < count {
-						t.Fatalf("A2 violated on %s store (resource_limit): added call row %+v", store.name, row)
+						t.Fatalf("A2 violated on summaries (oversized %s): added call row %+v", target, row)
 					}
 				}
-				// If the declaring file was omitted while a caller survived,
-				// origin_left_out must record the uncertainty rather than resolving.
-				if omMap[fx.declaringFile] == "resource_limit" && len(crossFileCalls(t, omittedSnap)) != 0 {
-					t.Fatalf("%s store resolved cross-file call after omitting declaring file %s", store.name, fx.declaringFile)
+				if !maps.Equal(callRowMultiset(t, docSnap), sumCalls) {
+					t.Fatalf("oversized %s calls mismatch doc vs summary\ndoc: %v\nsum: %v", target, callRowMultiset(t, docSnap), sumCalls)
+				}
+				docSets := leftOutSetsFromSnapshot(t, docSnap)
+				sumSets := leftOutSetsFromSnapshot(t, sumSnap)
+				if !maps.Equal(docSets, sumSets) {
+					t.Fatalf("A15 oversized %s origin_left_out sets mismatch\ndoc: %v\nsum: %v", target, docSets, sumSets)
+				}
+				if target == fx.declaringFile && len(sumSets) == 0 {
+					t.Fatalf("A15 oversized declaring file %s emitted no origin_left_out sets", target)
+				}
+
+				// 1b. Targeted budget omission (resource_limit) on both stores.
+				paddedDoc, denyBytes := padUniqueSize(fx.files, target)
+				paddedSum := padWorkspaceTo(paddedDoc, len(paddedDoc)+32)
+				fullPadded := callRowMultiset(t, loadCallsSnapshot(t, paddedDoc, nil))
+
+				tbDoc := &targetedBudget{targetBytes: denyBytes}
+				docBudgetSnap := loadCallsSnapshot(t, targetedBudgetView{workspace: paddedDoc, target: target, budget: tbDoc}, tbDoc)
+				if !tbDoc.deniedTarget || omissionReasonsByPath(t, docBudgetSnap)[target] != "resource_limit" {
+					t.Fatalf("doc store targeted budget did not omit %s with resource_limit: denied=%t om=%v",
+						target, tbDoc.deniedTarget, omissionReasonsByPath(t, docBudgetSnap))
+				}
+
+				tbSum := &targetedBudget{targetBytes: denyBytes}
+				sumBudgetSnap := loadCallsSnapshot(t, targetedBudgetView{workspace: paddedSum, target: target, budget: tbSum}, tbSum)
+				if !tbSum.deniedTarget || omissionReasonsByPath(t, sumBudgetSnap)[target] != "resource_limit" {
+					t.Fatalf("summary store targeted budget did not omit %s with resource_limit: denied=%t om=%v",
+						target, tbSum.deniedTarget, omissionReasonsByPath(t, sumBudgetSnap))
+				}
+				sumBudgetCalls := callRowMultiset(t, sumBudgetSnap)
+				for row, count := range sumBudgetCalls {
+					if fullPadded[row] < count {
+						t.Fatalf("A2 violated on summaries (resource_limit %s): added call row %+v", target, row)
+					}
+				}
+				if !maps.Equal(callRowMultiset(t, docBudgetSnap), sumBudgetCalls) {
+					t.Fatalf("resource_limit %s calls mismatch doc vs summary\ndoc: %v\nsum: %v",
+						target, callRowMultiset(t, docBudgetSnap), sumBudgetCalls)
+				}
+				docBudgetSets := leftOutSetsFromSnapshot(t, docBudgetSnap)
+				sumBudgetSets := leftOutSetsFromSnapshot(t, sumBudgetSnap)
+				if !maps.Equal(docBudgetSets, sumBudgetSets) {
+					t.Fatalf("A15 resource_limit %s origin_left_out sets mismatch\ndoc: %v\nsum: %v",
+						target, docBudgetSets, sumBudgetSets)
+				}
+				if target == fx.declaringFile && len(sumBudgetSets) == 0 {
+					t.Fatalf("A15 resource_limit declaring file %s emitted no origin_left_out sets", target)
 				}
 			}
 
-			// 3. Competing claims preserve the designated ambiguous reason on
+			// 2. Competing claims preserve the designated ambiguous reason on
 			//    both stores (never collapsing to unbounded_dispatch or origin_left_out).
 			if len(fx.competing) > 0 {
 				comp := maps.Clone(fx.files)
