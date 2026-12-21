@@ -106,7 +106,7 @@ func fireStandingTimer(ctx context.Context, e *StandingEngine, watchID string, n
 		if due.Before(now) {
 			due = now
 		}
-		e.store.heap.scheduleIfAbsent(DeadlineEntry{Key: DeadlineKey{KindScheduleRun, standingTimerPrefix + watchID}, DueAt: due})
+		e.store.heap.scheduleIfAbsent(DeadlineEntry{Key: DeadlineKey{KindStandingTimer, watchID}, DueAt: due})
 	}
 	if page.eligible {
 		return dispatchStandingOrRetry(ctx, e, sw.ProjectID)

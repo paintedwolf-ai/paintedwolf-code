@@ -259,7 +259,7 @@ func (outputs screenedProgramOutputs) close() {
 
 // screeningLimit is the output limit the receipt states for the first stream
 // whose screening stopped at a limit, as delivery recording reports it.
-func (outputs screenedProgramOutputs) screeningLimit(state string, exit *int) *api.CommandProgramOutputLimit {
+func (outputs screenedProgramOutputs) screeningLimit(state api.CommandProgramState, exit *int) *api.CommandProgramOutputLimit {
 	for _, output := range outputs {
 		if output.spill == nil {
 			continue

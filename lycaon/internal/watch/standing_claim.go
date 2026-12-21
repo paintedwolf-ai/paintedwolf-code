@@ -70,7 +70,7 @@ func reserveStandingRun(ctx context.Context, e *StandingEngine, sw StandingWatch
 				return false, err
 			}
 			if end := start.Add(time.Duration(sw.MinGapMinutes) * time.Minute); now.Before(end) {
-				e.store.heap.Upsert(KindScheduleRun, standingGapPrefix+sw.WatchID, end)
+				e.store.heap.Upsert(KindStandingGap, sw.WatchID, end)
 				return false, nil
 			}
 		}
@@ -103,7 +103,7 @@ func reserveStandingRun(ctx context.Context, e *StandingEngine, sw StandingWatch
 }
 
 func (e *StandingEngine) retryProjectAt(projectID string, due time.Time) {
-	e.store.heap.scheduleEarlier(DeadlineEntry{Key: DeadlineKey{KindScheduleRun, standingRetryPrefix + projectID}, DueAt: due})
+	e.store.heap.scheduleEarlier(DeadlineEntry{Key: DeadlineKey{KindStandingRetry, projectID}, DueAt: due})
 }
 
 // AdmitRunTx converts one exclusive reservation to a start inside the host submission transaction.

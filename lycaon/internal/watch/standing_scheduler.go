@@ -112,6 +112,10 @@ func handleStandingScheduleEntry(ctx context.Context, e *StandingEngine, key Dea
 		return flushPendingStandingChange(ctx, e, key.ID, now)
 	case KindStandingRetry:
 		return e.DispatchProjectRuns(ctx, key.ID)
+	case KindStandingSession:
+		return e.reconcileExecutions(ctx, key.ID)
+	case KindStandingOutcome:
+		return e.retryDispatchOutcome(ctx, key.ID)
 	default:
 		return fmt.Errorf("deadline kind %d is not standing schedule work", key.Kind)
 	}

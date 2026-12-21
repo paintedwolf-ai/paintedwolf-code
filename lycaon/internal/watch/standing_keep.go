@@ -12,6 +12,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -73,7 +74,7 @@ func (e *StandingEngine) prepareKeepInput(ctx context.Context, actorPersonID str
 	action := replaceWatch
 	if in.Enable != nil && *in.Enable {
 		if replacesID == "" {
-			return "", "", &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "enable", Message: "enable requires a disabled replacement"}
+			return "", "", &ValidationError{Code: policycode.WatchConditionInvalid, Field: "enable", Message: "enable requires a disabled replacement"}
 		}
 		action = takeWatch
 	}
@@ -184,7 +185,7 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 	}
 	actorPersonID, sessionID, handle = strings.TrimSpace(actorPersonID), strings.TrimSpace(sessionID), strings.TrimSpace(handle)
 	if actorPersonID == "" {
-		return StandingWatch{}, CancelReceipt{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "owner_person_id", Message: "person owner is required"}
+		return StandingWatch{}, CancelReceipt{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "owner_person_id", Message: "person owner is required"}
 	}
 	agentReg, err := loadAgentWatchForKeep(ctx, e.store, sessionID, handle)
 	if err != nil {

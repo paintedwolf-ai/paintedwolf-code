@@ -58,7 +58,7 @@ func (s *Store) OfferAmbientWake(id string) {
 	case w.queue <- id:
 		w.scheduled[id] = true
 	default:
-		s.heap.Upsert(KindTimerTick, "wake-retry:"+id, s.clock.Now().Add(time.Second))
+		s.heap.Upsert(KindWakeRetry, id, s.clock.Now().Add(time.Second))
 	}
 }
 
@@ -112,5 +112,5 @@ func (s *Store) runWake(ctx context.Context, id string) {
 			retryAt = now.Add(5 * time.Second)
 		}
 	}
-	s.heap.Upsert(KindTimerTick, "wake-retry:"+id, retryAt)
+	s.heap.Upsert(KindWakeRetry, id, retryAt)
 }

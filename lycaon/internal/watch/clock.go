@@ -32,6 +32,10 @@ const (
 	KindStandingGap
 	// KindStandingRetry redispatches a project's standing runs; its ID is the project.
 	KindStandingRetry
+	// KindStandingSession reconciles a standing session's executions; its ID is the session.
+	KindStandingSession
+	// KindStandingOutcome retries recording a standing dispatch outcome; its ID is status:run_id.
+	KindStandingOutcome
 	// KindStandingRetention prunes completed standing watches; it has no ID.
 	KindStandingRetention
 	KindSamplerProbe
