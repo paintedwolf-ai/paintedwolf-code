@@ -172,15 +172,15 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 		(len(start.ReviewSubject) > 0 && !json.Valid(start.ReviewSubject)) {
 		return RoundStartReceipt{}, ErrInvalidRound
 	}
-	if len(start.Instruction) > MaxMessageBodyBytes {
-		return RoundStartReceipt{}, ErrMessageTooLarge
-	}
 	if (start.AgentType == "") != (start.ScopeMode == "") || (start.ScopeMode != "" && start.ScopeMode != "read" && start.ScopeMode != "write") {
 		return RoundStartReceipt{}, ErrInvalidProfile
 	}
 	return run(ctx, s, actor, op, "start_round", []any{workerID, start}, func(q *db.Queries, _ *sql.Tx) (RoundStartReceipt, error) {
 		w, err := coordinatorWorker(ctx, q, actor, workerID)
 		if err != nil {
+			return RoundStartReceipt{}, err
+		}
+		if err := checkMessageSize(Message{Seq: w.NextMessageSeq, Body: start.Instruction}, ""); err != nil {
 			return RoundStartReceipt{}, err
 		}
 		if _, err := q.GetUnsettledWorkerRound(ctx, w.ID); err == nil {

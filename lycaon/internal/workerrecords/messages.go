@@ -3,6 +3,7 @@ package workerrecords
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -13,12 +14,31 @@ import (
 )
 
 // MaxMessageBodyBytes, MaxPageMessages and MaxHistoryPageBytes bound stored
-// message bodies and message pages by count and bytes.
+// framed messages and message pages by count and bytes.
 const (
 	MaxMessageBodyBytes = 8 * 1024
 	MaxPageMessages     = 64
 	MaxHistoryPageBytes = 16 * 1024
 )
+
+// MessageTooLargeError reports a message whose framed UTF-8 byte length exceeds Cap.
+type MessageTooLargeError struct {
+	Bytes int
+	Cap   int
+}
+
+func (e *MessageTooLargeError) Error() string {
+	return fmt.Sprintf("message is %d UTF-8 bytes, above the %d-byte limit", e.Bytes, e.Cap)
+}
+
+func (e *MessageTooLargeError) Unwrap() error { return ErrMessageTooLarge }
+
+func checkMessageSize(m Message, workerName string) error {
+	if n := FramedMessageBytes(m, workerName); n > MaxMessageBodyBytes {
+		return &MessageTooLargeError{Bytes: n, Cap: MaxMessageBodyBytes}
+	}
+	return nil
+}
 
 // Message is one stored message.
 type Message struct {
@@ -73,9 +93,6 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 	if strings.TrimSpace(spec.Body) == "" && spec.ArtifactRef == "" {
 		return MessageReceipt{}, ErrInvalidMessage
 	}
-	if len(spec.Body) > MaxMessageBodyBytes {
-		return MessageReceipt{}, ErrMessageTooLarge
-	}
 	return run(ctx, s, actor, op, "append_message", []any{workerID, spec}, func(q *db.Queries, _ *sql.Tx) (MessageReceipt, error) {
 		w, sd, err := loadWorker(ctx, q, actor, workerID)
 		if err != nil {
@@ -91,6 +108,7 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		// instructs a running round here; a stopped worker starts one with
 		// StartRound instead.
 		recipient := RoleWorker
+		framedName := ""
 		var round sql.NullInt64
 		roundJobID := ""
 		r, err := q.GetUnsettledWorkerRound(ctx, w.ID)
@@ -105,6 +123,13 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		}
 		if sd == sideWorker {
 			recipient = RoleCoordinator
+			framedName = w.Name
+		}
+		if err := checkMessageSize(Message{
+			Seq: w.NextMessageSeq, Body: spec.Body, ArtifactRef: spec.ArtifactRef,
+			ReplyToSeq: spec.ReplyToSeq, NeedsReply: spec.NeedsReply,
+		}, framedName); err != nil {
+			return MessageReceipt{}, err
 		}
 		if spec.ReplyToSeq != 0 {
 			if spec.ReplyToSeq < 0 || spec.ReplyToSeq >= w.NextMessageSeq {

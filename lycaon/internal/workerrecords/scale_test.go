@@ -56,10 +56,12 @@ func TestLongHistoryPagingFrameBoundsAndRevisionCache(t *testing.T) {
 		_, err := f.store.AppendMessage(t.Context(), f.coord, op(fmt.Sprintf("steer-121-%02d", i)), w.WorkerID, workerrecords.MessageSpec{Body: body})
 		testutil.FailErr(t, "append steer", err)
 	}
-	// Worker sends unread messages including one at the maximum body limit.
+	// Worker sends unread messages including one at the maximum framed limit.
 	_, err = f.store.AppendMessage(t.Context(), child, op("worker-note-1"), w.WorkerID, workerrecords.MessageSpec{Body: "small unread note"})
 	testutil.FailErr(t, "worker note 1", err)
-	_, err = f.store.AppendMessage(t.Context(), child, op("worker-note-big"), w.WorkerID, workerrecords.MessageSpec{Body: strings.Repeat("B", workerrecords.MaxMessageBodyBytes)})
+	bigOverhead := workerrecords.FramedMessageBytes(workerrecords.Message{Seq: 202}, "long-runner")
+	bigBody := strings.Repeat("B", workerrecords.MaxMessageBodyBytes-bigOverhead)
+	_, err = f.store.AppendMessage(t.Context(), child, op("worker-note-big"), w.WorkerID, workerrecords.MessageSpec{Body: bigBody})
 	testutil.FailErr(t, "worker note big", err)
 
 	summary, err := f.store.ReadStateSummary(t.Context(), f.coord, w.WorkerID)
@@ -94,10 +96,10 @@ func TestLongHistoryPagingFrameBoundsAndRevisionCache(t *testing.T) {
 
 	// HistoryBounded enforces byte limits and never advances unread cursors.
 	deliveriesBefore := countRows(t, f.db, `SELECT COUNT(*) FROM worker_message_deliveries WHERE worker_id = ?`, w.WorkerID)
-	hist1, next1, err := f.store.HistoryBounded(t.Context(), f.coord, w.WorkerID, 0, 50, workerrecords.MaxMessageBodyBytes+16)
+	hist1, next1, err := f.store.HistoryBounded(t.Context(), f.coord, w.WorkerID, 0, 50, workerrecords.MaxMessageBodyBytes)
 	testutil.FailErr(t, "history bounded 1", err)
-	if len(hist1) != 1 || next1 == 0 || len(hist1[0].Body) != workerrecords.MaxMessageBodyBytes {
-		t.Fatalf("history page 1: len=%d next=%d bodyLen=%d", len(hist1), next1, len(hist1[0].Body))
+	if len(hist1) != 1 || next1 == 0 || len(hist1[0].Body) != len(bigBody) {
+		t.Fatalf("history page 1: len=%d next=%d bodyLen=%d want=%d", len(hist1), next1, len(hist1[0].Body), len(bigBody))
 	}
 	hist2, next2, err := f.store.HistoryBounded(t.Context(), f.coord, w.WorkerID, next1, 50, workerrecords.MaxHistoryPageBytes)
 	testutil.FailErr(t, "history bounded 2", err)

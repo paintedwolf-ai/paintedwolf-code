@@ -8,13 +8,12 @@ schema:
       description: The worker's name.
     instructions:
       type: string
-      maxLength: 8192
-      description: What to do next, up to 8,192 UTF-8 bytes. Corrections need no restated brief.
+      description: What to do next. Corrections need no restated brief.
     brief:
       type: string
       description: A new standing goal, only when the goal itself changes.
     agent_type:
       type: string
-      description: Change the worker's agent between rounds; scope follows the agent. Refused while working, for reviewers or plan-bound workers, and from write to read with open changes.
+      description: Change the worker's agent between rounds, such as a surveyor becoming the implementer. Scope follows the agent. Refused while it works, for reviewers and plan-bound workers, and from write to read while its changes are open.
   required: [worker, instructions]
   additionalProperties: false

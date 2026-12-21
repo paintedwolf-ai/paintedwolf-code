@@ -79,7 +79,7 @@ var (
 	ErrInvalidRound        = errors.New("round needs a job, an execution target and a valid instruction range")
 	ErrJobBinding          = errors.New("job belongs to another worker")
 	ErrInvalidMessage      = errors.New("message needs a body or an artifact and valid roles")
-	ErrMessageTooLarge     = errors.New("message body exceeds size limit")
+	ErrMessageTooLarge     = errors.New("message exceeds size limit")
 	ErrReplyUnknown        = errors.New("reply names no earlier message of this worker")
 	ErrPageStale           = errors.New("delivery page is not the outstanding page")
 	ErrNoRunningRound      = errors.New("worker has no running round to instruct")

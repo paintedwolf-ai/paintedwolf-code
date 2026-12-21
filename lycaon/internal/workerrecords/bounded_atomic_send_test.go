@@ -12,23 +12,36 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func bodyForFramedSize(seq int64, workerName string, targetBytes int, fill byte) string {
+	overhead := workerrecords.FramedMessageBytes(workerrecords.Message{Seq: seq}, workerName)
+	return strings.Repeat(string(fill), targetBytes-overhead)
+}
+
 func TestBodyLimitRefusesOversizedUTF8AndStoresNothing(t *testing.T) {
 	f := newFixture(t)
 	w, child := f.workerWithRound(t, "fixer", "child-1", "job-1")
 
-	exactASCII := strings.Repeat("a", workerrecords.MaxMessageBodyBytes)
+	// Exact framed limit (ASCII) is accepted and stored whole.
+	exactASCII := bodyForFramedSize(1, "", workerrecords.MaxMessageBodyBytes, 'a')
 	r1, err := f.store.AppendMessage(t.Context(), f.coord, op("exact-ascii"), w.WorkerID, workerrecords.MessageSpec{Body: exactASCII})
-	testutil.FailErr(t, "exact ASCII limit", err)
+	testutil.FailErr(t, "exact ASCII framed limit", err)
 	if r1.Seq != 1 || r1.RoundOrdinal != 1 || r1.JobID != "job-1" {
 		t.Fatalf("receipt = %+v", r1)
 	}
 
-	// 2,730 * 3-byte runes = 8,190 bytes + 2 ASCII bytes = 8,192 UTF-8 bytes.
-	exactMultiByte := strings.Repeat("é", 4096) // 4096 * 2 = 8192 bytes
+	// Exact framed limit (multi-byte UTF-8) from worker (includes worker name prefix) is accepted and stored whole.
+	workerOverhead := workerrecords.FramedMessageBytes(workerrecords.Message{Seq: 2}, "fixer")
+	rem := workerrecords.MaxMessageBodyBytes - workerOverhead
+	exactMultiByte := strings.Repeat("é", rem/2) + strings.Repeat("a", rem%2)
 	r2, err := f.store.AppendMessage(t.Context(), child, op("exact-utf8"), w.WorkerID, workerrecords.MessageSpec{Body: exactMultiByte})
-	testutil.FailErr(t, "exact UTF-8 limit", err)
+	testutil.FailErr(t, "exact UTF-8 framed limit", err)
 	if r2.Seq != 2 {
 		t.Fatalf("receipt = %+v", r2)
+	}
+	stored, err := f.store.History(t.Context(), f.coord, w.WorkerID, 0, 10)
+	testutil.FailErr(t, "history after exact-limit sends", err)
+	if len(stored) != 2 || stored[0].Body != exactMultiByte || stored[1].Body != exactASCII {
+		t.Fatalf("stored messages did not preserve whole bodies: count=%d", len(stored))
 	}
 
 	msgsBefore := countRows(t, f.db, `SELECT COUNT(*) FROM worker_messages WHERE worker_id = ?`, w.WorkerID)
@@ -37,14 +50,19 @@ func TestBodyLimitRefusesOversizedUTF8AndStoresNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		actor workerrecords.Actor
-		body  string
+		spec  workerrecords.MessageSpec
 	}{
-		{"ascii over by 1", f.coord, strings.Repeat("a", workerrecords.MaxMessageBodyBytes+1)},
-		{"multibyte over by 2 bytes with fewer runes", child, strings.Repeat("é", 4097)},
+		{"ascii over framed limit by 1", f.coord, workerrecords.MessageSpec{Body: bodyForFramedSize(3, "", workerrecords.MaxMessageBodyBytes+1, 'a'), Goal: "Should not commit"}},
+		{"multibyte over framed limit with fewer runes", child, workerrecords.MessageSpec{Body: strings.Repeat("é", workerrecords.MaxMessageBodyBytes/2)}},
+		{"oversized artifact_ref", f.coord, workerrecords.MessageSpec{Body: "see ref", ArtifactRef: strings.Repeat("r", workerrecords.MaxMessageBodyBytes)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := f.store.AppendMessage(t.Context(), tc.actor, op("over-"+tc.name), w.WorkerID, workerrecords.MessageSpec{Body: tc.body, Goal: "Should not commit"})
+			_, err := f.store.AppendMessage(t.Context(), tc.actor, op("over-"+tc.name), w.WorkerID, tc.spec)
 			wantErr(t, "oversized append", err, workerrecords.ErrMessageTooLarge)
+			var tooLarge *workerrecords.MessageTooLargeError
+			if !errors.As(err, &tooLarge) || tooLarge.Bytes <= workerrecords.MaxMessageBodyBytes || tooLarge.Cap != workerrecords.MaxMessageBodyBytes || tooLarge.Error() == "" {
+				t.Fatalf("err = %v, want *MessageTooLargeError over %d", err, workerrecords.MaxMessageBodyBytes)
+			}
 		})
 	}
 
@@ -55,15 +73,24 @@ func TestBodyLimitRefusesOversizedUTF8AndStoresNothing(t *testing.T) {
 		t.Fatalf("oversized append recorded an operation: before=%d after=%d", opsBefore, got)
 	}
 
-	// StartRound also enforces the limit and stores nothing.
+	// StartRound also enforces the framed limit (accepts exact, refuses +1 and stores nothing).
 	f.settle(t, "job-1", "")
 	f.insertJob(t, "job-2", coordSession, "child-1", "pending")
 	_, err = f.store.StartRound(t.Context(), f.coord, op("start-over"), w.WorkerID, workerrecords.RoundStart{
-		JobID: "job-2", ExecutionTarget: "local", Instruction: strings.Repeat("x", workerrecords.MaxMessageBodyBytes+1),
+		JobID: "job-2", ExecutionTarget: "local", Instruction: bodyForFramedSize(3, "", workerrecords.MaxMessageBodyBytes+1, 'x'),
 	})
 	wantErr(t, "oversized start round", err, workerrecords.ErrMessageTooLarge)
 	if got := countRows(t, f.db, `SELECT COUNT(*) FROM worker_rounds WHERE worker_id = ?`, w.WorkerID); got != 1 {
 		t.Fatalf("oversized StartRound created a round: count=%d", got)
+	}
+
+	exactStart := bodyForFramedSize(3, "", workerrecords.MaxMessageBodyBytes, 'y')
+	started, err := f.store.StartRound(t.Context(), f.coord, op("start-exact"), w.WorkerID, workerrecords.RoundStart{
+		JobID: "job-2", ExecutionTarget: "local", Instruction: exactStart,
+	})
+	testutil.FailErr(t, "exact framed StartRound", err)
+	if started.Ordinal != 2 || started.InstructionSeq != 3 {
+		t.Fatalf("started = %+v", started)
 	}
 }
 
@@ -71,15 +98,16 @@ func TestHardPageAndFrameBoundsCountFramingOverhead(t *testing.T) {
 	f := newFixture(t)
 	w, child := f.workerWithRound(t, "fixer", "child-1", "job-1")
 
-	maxBody := strings.Repeat("m", workerrecords.MaxMessageBodyBytes)
-	_, err := f.store.AppendMessage(t.Context(), f.coord, op("m1"), w.WorkerID, workerrecords.MessageSpec{Body: maxBody})
+	m1Body := bodyForFramedSize(1, "", workerrecords.MaxMessageBodyBytes, 'm')
+	m2Body := bodyForFramedSize(2, "", workerrecords.MaxMessageBodyBytes, 'n')
+	_, err := f.store.AppendMessage(t.Context(), f.coord, op("m1"), w.WorkerID, workerrecords.MessageSpec{Body: m1Body})
 	testutil.FailErr(t, "m1", err)
-	_, err = f.store.AppendMessage(t.Context(), f.coord, op("m2"), w.WorkerID, workerrecords.MessageSpec{Body: maxBody})
+	_, err = f.store.AppendMessage(t.Context(), f.coord, op("m2"), w.WorkerID, workerrecords.MessageSpec{Body: m2Body})
 	testutil.FailErr(t, "m2", err)
 
 	// OpenPageBounded with a budget smaller than the first message's framed size
 	// returns nothing with More=true and opens no delivery page.
-	tiny, err := f.store.OpenPageBounded(t.Context(), child, w.WorkerID, 0, 10, workerrecords.MaxMessageBodyBytes)
+	tiny, err := f.store.OpenPageBounded(t.Context(), child, w.WorkerID, 0, 10, workerrecords.MaxMessageBodyBytes-1)
 	testutil.FailErr(t, "tiny budget", err)
 	if tiny.ID != "" || len(tiny.Messages) != 0 || !tiny.More {
 		t.Fatalf("tiny budget page = %+v, want empty with More=true", tiny)
@@ -88,8 +116,8 @@ func TestHardPageAndFrameBoundsCountFramingOverhead(t *testing.T) {
 		t.Fatalf("tiny budget opened a delivery row: %d", n)
 	}
 
-	// Two 8 KiB messages plus framing exceed MaxHistoryPageBytes (16 KiB), so
-	// page 1 delivers only the first message and never exceeds the budget.
+	// Two 8 KiB framed messages plus "\n" separator exceed MaxHistoryPageBytes (16 KiB),
+	// so page 1 delivers only the first message and never exceeds the budget.
 	page1, err := f.store.OpenPageBounded(t.Context(), child, w.WorkerID, 0, 10, workerrecords.MaxHistoryPageBytes)
 	testutil.FailErr(t, "page 1", err)
 	if len(page1.Messages) != 1 || !page1.More {
@@ -107,7 +135,7 @@ func TestHardPageAndFrameBoundsCountFramingOverhead(t *testing.T) {
 	}
 
 	// RoundFrame keeps only instructions whose framed bytes fit strictly within
-	// MaxFrameInstructionBytes (two 8 KiB instructions + framing exceed 16 KiB).
+	// MaxFrameInstructionBytes (two 8 KiB framed instructions + header + "\n" exceed 16 KiB).
 	frame, ok, err := f.store.RoundFrame(t.Context(), child)
 	testutil.FailErr(t, "round frame", err)
 	if !ok || len(frame.Instructions) != 1 || frame.Instructions[0].Seq != 1 {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
@@ -45,31 +46,28 @@ func TestWorkerMessageBodyLimitCartesianMatrix(t *testing.T) {
 		t.Fatalf("coordinating read-only violations:\n%s", strings.Join(sum.CoordinatingReadOnlyViolations, "\n"))
 	}
 
-	for _, toolSpec := range hoststate.MessageSendTools() {
+	sendTools, err := hoststate.DeriveMessageSendTools(harness.Rules, s.Schemas)
+	if err != nil {
+		t.Fatalf("DeriveMessageSendTools: %v", err)
+	}
+	for _, toolSpec := range sendTools {
 		roleCells := selectWorkerMessageLimitCells(cells, toolSpec.Role, toolSpec.Tool)
 		seenWritable := map[bool]bool{}
 		for _, cell := range roleCells {
-			canWrite := cellCanWrite(cell)
+			canWrite := tools.CanCallTool(cell.Reach, "write")
 			if seenWritable[canWrite] {
 				continue
 			}
 			seenWritable[canWrite] = true
+			rej := toolrejection.WorkerMessageTooLarge(toolSpec.Tool, toolSpec.Field, workerrecords.MaxMessageBodyBytes+1, workerrecords.MaxMessageBodyBytes)
 			obs := harness.ObserveRejectedTool(
 				ctx,
 				cell,
 				toolSpec.Tool,
 				map[string]any{toolSpec.Field: strings.Repeat("x", workerrecords.MaxMessageBodyBytes+1)},
-				&toolrejection.ToolReject{
-					Code: "WORKER_MESSAGE_TOO_LARGE",
-					Data: map[string]any{
-						"tool":            toolSpec.Tool,
-						"rejection_field": toolSpec.Field,
-						"bytes":           workerrecords.MaxMessageBodyBytes + 1,
-						"cap":             workerrecords.MaxMessageBodyBytes,
-					},
-				},
+				rej,
 			)
-			t.Logf("rendered cell tool=%s role=%s can_write=%t label=%s:\n%s", toolSpec.Tool, toolSpec.Role, canWrite, cell.Label, obs.HostActions)
+			t.Logf("rendered cell tool=%s role=%s field=%s can_write=%t label=%s:\n%s", toolSpec.Tool, toolSpec.Role, obs.RejectionField, canWrite, cell.Label, obs.HostActions)
 		}
 		if !seenWritable[true] || !seenWritable[false] {
 			t.Fatalf("tool=%s role=%s missing write polarity coverage: seen=%v", toolSpec.Tool, toolSpec.Role, seenWritable)

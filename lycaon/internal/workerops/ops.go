@@ -158,9 +158,6 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if in.Instructions == "" {
 		return Receipt{}, workerrecords.ErrInvalidMessage
 	}
-	if len(in.Instructions) > workerrecords.MaxMessageBodyBytes {
-		return Receipt{}, workerrecords.ErrMessageTooLarge
-	}
 	snap, err := s.resolve(ctx, actor, in.Worker)
 	if err != nil {
 		return Receipt{}, err

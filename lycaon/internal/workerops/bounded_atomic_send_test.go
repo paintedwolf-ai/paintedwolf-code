@@ -35,7 +35,7 @@ func TestInstructOversizedBodyRefusedAndStoresNothing(t *testing.T) {
 		t.Fatalf("oversized instruct stored messages: %+v", msgs)
 	}
 
-	// Stopped worker also refuses oversized body before enqueueing a job.
+	// Stopped worker also refuses oversized body in StartRound and stores no round or message.
 	f.settle(t, "job-1", "complete", "")
 	_, err = f.svc.Instruct(t.Context(), f.coord, op("over-stopped"), workerops.Instruction{
 		Worker: "surveyor", Instructions: oversized, Goal: "Should not start",
@@ -43,8 +43,13 @@ func TestInstructOversizedBodyRefusedAndStoresNothing(t *testing.T) {
 	if !errors.Is(err, workerrecords.ErrMessageTooLarge) {
 		t.Fatalf("stopped worker oversized err = %v, want ErrMessageTooLarge", err)
 	}
-	if len(f.enqueued) != 0 {
-		t.Fatalf("oversized instruct enqueued a job: %+v", f.enqueued)
+	if len(f.released) != 0 {
+		t.Fatalf("oversized instruct released a job: %+v", f.released)
+	}
+	rounds, err := f.records.Rounds(t.Context(), f.coord, f.workerID)
+	testutil.FailErr(t, "rounds", err)
+	if len(rounds) != 1 {
+		t.Fatalf("oversized instruct stored a round: %+v", rounds)
 	}
 }
 
