@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 )
@@ -34,7 +33,7 @@ func (s *workspaceStore) refresh(ctx context.Context, visible proof) error {
 			}
 			return err
 		}
-		live, evaluated := s.evaluated[admit.Fold(name)]
+		live, evaluated := s.evaluated[schema.Fold(name)]
 		if kind == "view" && evaluated {
 			deps.merge(live)
 		}

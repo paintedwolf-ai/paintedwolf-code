@@ -12,8 +12,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"modernc.org/sqlite"
 )
 
@@ -434,16 +434,16 @@ func buildChangeSummary(ctx context.Context, rootID string, baseGen int64, in *s
 		case !inDest && inStaged:
 			summary.Created = append(summary.Created, so.Name)
 			if so.Type == "table" {
-				summary.ResultingRows[so.Name] = in.stagedTables[admit.Fold(so.Name)].RowCount
+				summary.ResultingRows[so.Name] = in.stagedTables[schema.Fold(so.Name)].RowCount
 			}
 		case inDest && !inStaged:
 			summary.Dropped = append(summary.Dropped, do.Name)
 			summary.Destructive = true
 			if do.Type == "table" {
-				summary.PriorRows[do.Name] = in.destTables[admit.Fold(do.Name)].RowCount
+				summary.PriorRows[do.Name] = in.destTables[schema.Fold(do.Name)].RowCount
 			}
 		case inDest && inStaged:
-			fold := admit.Fold(so.Name)
+			fold := schema.Fold(so.Name)
 			if so.Type == "table" {
 				dt, st := in.destTables[fold], in.stagedTables[fold]
 				recreated := in.droppedTables[fold]
@@ -639,7 +639,7 @@ func (p *stagedPublisher) applyStagedObjects(ctx context.Context) error {
 	if len(changes.Changeset) > 0 && len(changesetTables) > 0 {
 		err := sqlconn.Access(s.store.c, func(raw sqlconn.Control) error {
 			return raw.ApplyChangesetFiltered(changes.Changeset, func(table string) bool {
-				return changesetTables[admit.Fold(table)]
+				return changesetTables[schema.Fold(table)]
 			})
 		})
 		if err != nil {
@@ -674,7 +674,7 @@ func (p *stagedPublisher) dropRemovedDependents(ctx context.Context, recreateOrD
 				continue
 			}
 			so, inStaged := in.stagedObjs[k]
-			if inStaged && do.SQL == so.SQL && !recreateOrDrop[admit.Fold(do.TblName)] {
+			if inStaged && do.SQL == so.SQL && !recreateOrDrop[schema.Fold(do.TblName)] {
 				continue
 			}
 			// #nosec G202 -- kind is from closed list; quote escapes verified name.
@@ -695,7 +695,7 @@ func (p *stagedPublisher) createStagedDependents(ctx context.Context, recreateOr
 				continue
 			}
 			do, inDest := in.destObjs[k]
-			if inDest && do.SQL == so.SQL && !recreateOrDrop[admit.Fold(so.TblName)] {
+			if inDest && do.SQL == so.SQL && !recreateOrDrop[schema.Fold(so.TblName)] {
 				continue
 			}
 			if err := p.execAgentDDL(ctx, so.SQL); err != nil {
@@ -772,14 +772,14 @@ func (p *stagedPublisher) reconcileStagedProvenance(ctx context.Context) error {
 	nextGen := s.store.generations["main"] + 1
 	affected := map[string]bool{}
 	for _, name := range summary.Created {
-		affected[admit.Fold(name)] = true
+		affected[schema.Fold(name)] = true
 	}
 	for _, name := range summary.Changed {
-		affected[admit.Fold(name)] = true
+		affected[schema.Fold(name)] = true
 	}
 	for _, k := range slices.Sorted(maps.Keys(in.stagedObjs)) {
 		so := in.stagedObjs[k]
-		if !affected[admit.Fold(so.Name)] {
+		if !affected[schema.Fold(so.Name)] {
 			continue
 		}
 		if _, err := s.store.c.ExecContext(ctx, "INSERT OR REPLACE INTO main.howl_objects VALUES(?,?,?,?)", so.Name, so.Type, nextGen, string(evidenceJSON)); err != nil {

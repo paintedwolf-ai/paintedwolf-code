@@ -994,18 +994,119 @@ func TestStagedReviewExcludesRequestTables(t *testing.T) {
 
 func injectIntentRow(t *testing.T, dbPath string, obj schema.Object) {
 	t.Helper()
+	injectIntentRowAs(t, dbPath, obj, obj.Name)
+}
+
+func injectIntentRowAs(t *testing.T, dbPath string, obj schema.Object, tableName string) {
+	t.Helper()
 	db, err := sql.Open("sqlite", dbPath)
 	testutil.FailErr(t, "open staged db", err)
 	defer func() { _ = db.Close() }()
-	createSQL := strings.Replace(obj.SQL, "CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", 1)
+	createSQL := strings.Replace(obj.SQL, "CREATE TABLE "+obj.Name, "CREATE TABLE IF NOT EXISTS "+tableName, 1)
 	_, err = db.Exec(createSQL)
-	testutil.FailErr(t, "ensure intent table "+obj.Name, err)
+	testutil.FailErr(t, "ensure intent table "+tableName, err)
 	vals := make([]string, len(obj.Columns))
 	for i := range vals {
 		vals[i] = fmt.Sprintf("'v%d'", i)
 	}
-	_, err = db.Exec(fmt.Sprintf("INSERT INTO %s VALUES(%s)", obj.Name, strings.Join(vals, ",")))
-	testutil.FailErr(t, "inject intent row "+obj.Name, err)
+	_, err = db.Exec(fmt.Sprintf("INSERT INTO %s VALUES(%s)", tableName, strings.Join(vals, ",")))
+	testutil.FailErr(t, "inject intent row "+tableName, err)
+}
+
+// TestStagedReviewIntentIdentityAndQuotedLookalikes verifies SQLite identifier
+// identity across schema classification, staging, review, and publication:
+// ASCII case variants of registered intent tables stay excluded, while distinct
+// quoted whitespace lookalikes (such as " rename_requests ") remain ordinary
+// tables whose effects and committed rows survive both in isolation and mixed
+// with genuine intent rows.
+func TestStagedReviewIntentIdentityAndQuotedLookalikes(t *testing.T) {
+	objects, err := schema.Objects()
+	testutil.FailErr(t, "schema objects", err)
+	var intents []schema.Object
+	for _, obj := range objects {
+		if obj.Kind == schema.Intent {
+			intents = append(intents, obj)
+		}
+	}
+	if len(intents) == 0 {
+		t.Fatal("expected at least one declared intent table in howl/schema")
+	}
+
+	const seed = "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT)"
+	for _, intentObj := range intents {
+		t.Run(intentObj.Name, func(t *testing.T) {
+			// 1. ASCII case variant of the declared intent relation stays excluded.
+			hUpper := newPublishHarness(t, seed)
+			stUpper, err := hUpper.stager.Stage(t.Context(), hUpper.operand)
+			testutil.FailErr(t, "stage uppercase intent", err)
+			defer func() { _ = stUpper.Close() }()
+			injectIntentRowAs(t, stUpper.Path(), intentObj, strings.ToUpper(intentObj.Name))
+			prepUpper, err := shell.PreflightStaged(t.Context(), shell.PublishStagedRequest{
+				Invocation: shell.Invocation{Args: []string{hUpper.operand}, Broker: hUpper.broker, Budget: hUpper.budget, OperationID: "upper-" + intentObj.Name},
+				Stage:      stUpper,
+			})
+			testutil.FailErr(t, "preflight uppercase intent", err)
+			if !prepUpper.Empty {
+				t.Fatalf("uppercase intent %s entered review: objects=%v", strings.ToUpper(intentObj.Name), prepUpper.Summary.AllObjects())
+			}
+
+			// 2. Quoted whitespace lookalike in isolation vs mixed with genuine request.
+			lookalike := " " + intentObj.Name + " "
+			quoted := `"` + lookalike + `"`
+			runLookalike := func(withGenuine bool) (string, string) {
+				h := newPublishHarness(t, seed)
+				st, err := h.stager.Stage(t.Context(), h.operand)
+				testutil.FailErr(t, "stage lookalike", err)
+				defer func() { _ = st.Close() }()
+				execStagedSQL(t, h, st, fmt.Sprintf("CREATE TABLE %s(id INTEGER PRIMARY KEY, body TEXT); INSERT INTO %s VALUES(1, 'ordinary-%s')", quoted, quoted, intentObj.Name))
+				if withGenuine {
+					injectIntentRow(t, st.Path(), intentObj)
+				}
+				req := shell.PublishStagedRequest{
+					Invocation: shell.Invocation{
+						Args: []string{h.operand}, Broker: h.broker, Budget: h.budget, OperationID: "lookalike-" + intentObj.Name,
+						AdmitWrite: func(context.Context, shell.Write) error { return nil },
+					},
+					Stage: st,
+				}
+				prep, err := shell.PreflightStaged(t.Context(), req)
+				testutil.FailErr(t, "preflight lookalike", err)
+				if prep.Empty {
+					t.Fatalf("quoted lookalike %q was wrongly excluded as intent (withGenuine=%v)", lookalike, withGenuine)
+				}
+				objs := prep.Summary.AllObjects()
+				if len(objs) != 1 || objs[0] != lookalike {
+					t.Fatalf("lookalike objects (withGenuine=%v) = %q, want [%q]", withGenuine, objs, lookalike)
+				}
+				if prep.Summary.ResultingRows[lookalike] != 1 {
+					t.Fatalf("lookalike resulting rows = %d, want 1", prep.Summary.ResultingRows[lookalike])
+				}
+				_, _, err = shell.CommitStaged(t.Context(), req, prep)
+				testutil.FailErr(t, "commit lookalike", err)
+
+				// Verify committed DB holds the ordinary lookalike row and no staged intent rows.
+				db, err := sql.Open("sqlite", h.committed)
+				testutil.FailErr(t, "open committed db", err)
+				defer func() { _ = db.Close() }()
+				var body string
+				testutil.FailErr(t, "query committed lookalike", db.QueryRow("SELECT body FROM "+quoted+" WHERE id=1").Scan(&body))
+				if body != "ordinary-"+intentObj.Name {
+					t.Fatalf("committed lookalike body = %q, want %q", body, "ordinary-"+intentObj.Name)
+				}
+				var intentCount int
+				if err := db.QueryRow("SELECT count(*) FROM " + intentObj.Name).Scan(&intentCount); err == nil && intentCount != 0 {
+					t.Fatalf("committed genuine intent table %s has %d rows after staged commit, want 0", intentObj.Name, intentCount)
+				}
+				return prep.Summary.Digest, h.committed
+			}
+
+			isolatedDigest, _ := runLookalike(false)
+			mixedDigest, _ := runLookalike(true)
+			if isolatedDigest != mixedDigest {
+				t.Fatalf("genuine intent row altered lookalike digest: isolated=%q mixed=%q", isolatedDigest, mixedDigest)
+			}
+		})
+	}
 }
 
 func countRows(t *testing.T, dbPath, table string) int {

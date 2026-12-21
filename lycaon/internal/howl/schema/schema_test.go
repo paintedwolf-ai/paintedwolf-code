@@ -38,6 +38,13 @@ func TestManifest(t *testing.T) {
 		if o.Kind == Intent && (!IsIntentTable(o.Name) || !IsIntentTable(strings.ToUpper(o.Name))) {
 			t.Errorf("declared intent table %s missing or misclassified", o.Name)
 		}
+		if o.Kind == Intent {
+			for _, lookalike := range []string{" " + o.Name, o.Name + " ", " " + o.Name + " ", "\t" + o.Name} {
+				if IsIntentTable(lookalike) {
+					t.Errorf("quoted whitespace lookalike %q misclassified as intent", lookalike)
+				}
+			}
+		}
 	}
 	if IsIntentTable("calls") || IsIntentTable("items") {
 		t.Errorf("ordinary or graph table misclassified as intent")

@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
 // Keep the first preimage per affected table in the current publication.
@@ -142,7 +142,7 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 		return err
 	}
 	var m preimage
-	if json.Unmarshal([]byte(descriptor), &m) != nil || m.Generation != generation || m.Root != s.store.leases["main"].RootID || admit.Fold(m.Table) != admit.Fold(name) {
+	if json.Unmarshal([]byte(descriptor), &m) != nil || m.Generation != generation || m.Root != s.store.leases["main"].RootID || schema.Fold(m.Table) != schema.Fold(name) {
 		return fail(Recovery, "invalid checkpoint")
 	}
 	deps := proof{}
@@ -174,7 +174,7 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 		return err
 	}
 	for obj := range plan.Writes {
-		if obj.DB != "main" || obj.Name != admit.Fold(name) {
+		if obj.DB != "main" || obj.Name != schema.Fold(name) {
 			return errors.New("checkpoint would change dependent objects")
 		}
 	}

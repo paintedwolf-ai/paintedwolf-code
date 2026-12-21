@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
@@ -75,13 +76,13 @@ func Recognize(p *admit.Plan, bindings map[string]any) Scope {
 		if len(prefix) < 3 {
 			return Scope{}
 		}
-		switch admit.Fold(prefix[0]) {
+		switch schema.Fold(prefix[0]) {
 		case "create":
-			if admit.Fold(prefix[1]) != "table" || admit.Fold(prefix[len(prefix)-1]) != "as" {
+			if schema.Fold(prefix[1]) != "table" || schema.Fold(prefix[len(prefix)-1]) != "as" {
 				return Scope{}
 			}
 		case "insert":
-			if admit.Fold(prefix[1]) != "into" {
+			if schema.Fold(prefix[1]) != "into" {
 				return Scope{}
 			}
 		default:
