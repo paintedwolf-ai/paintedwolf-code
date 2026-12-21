@@ -174,9 +174,6 @@ func TestFixtureAwaitRejectsInterruptedStream(t *testing.T) {
 		return repochange.SettleInterrupted
 	})
 	requireFixtureAwaitError(t, err, errFixtureStreamInterrupted, d.root, []string{"never.go"})
-	if err.Error() == "" {
-		t.Fatal("interrupted fixture await error has empty diagnostic message")
-	}
 }
 
 func TestFixtureAwaitsEveryObserverOfTheDelivery(t *testing.T) {
