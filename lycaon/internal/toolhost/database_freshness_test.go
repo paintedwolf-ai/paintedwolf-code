@@ -33,8 +33,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -106,9 +108,13 @@ func newFreshnessRoutes(t *testing.T) *freshnessRoutes {
 	t.Cleanup(func() { f.Boundary.SetProfileSource(nil) })
 
 	routes.hasPy = true
+	offered := []string{"command", "python"}
+	plan := toolsurface.Compile(offered, nil)
+	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	pyCtx := toolreach.WithRequest(ctx, toolreach.Freeze(offered, plan).WithProgramTable(programs))
 	routes.runPy = func(t *testing.T, code string) portablepython.ToolResponse {
 		t.Helper()
-		raw, err := f.Invoke(t, ctx, "python", map[string]any{"code": code}, runner.Run)
+		raw, err := f.Invoke(t, pyCtx, "python", map[string]any{"code": code}, runner.Run)
 		testutil.FailErr(t, "python invoke", err)
 		var out portablepython.ToolResponse
 		testutil.FailErr(t, "decode python response", json.Unmarshal([]byte(raw), &out))
