@@ -66,8 +66,19 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 	if err := insertCanceledWorkerResult(ctx, tx, id, claimToken, resultJSON, completedAt); err != nil {
 		return false, err
 	}
+	alreadyOrphaned := api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(job.MergeStatus))) == api.WorkerMergeStatusOrphaned
 	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(completedAt), CheckpointID: keptCheckpoint, JobID: id}); err != nil {
 		return false, err
+	}
+	if alreadyOrphaned {
+		if _, err := q.SetWorkerJobMergeStatus(ctx, db.SetWorkerJobMergeStatusParams{
+			MergeStatus: db.NullString(string(api.WorkerMergeStatusOrphaned)), ID: id,
+		}); err != nil {
+			return false, err
+		}
+		if err := disposeWorkerRound(ctx, q, id, api.WorkerMergeStatusOrphaned, ""); err != nil {
+			return false, err
+		}
 	}
 	// A stopped worker's unanswered question goes with its round.
 	if err := q.DeleteWorkerDecisionByJob(ctx, id); err != nil {
