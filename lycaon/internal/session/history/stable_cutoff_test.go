@@ -267,6 +267,7 @@ func TestEightEditBurstDoesNotSlideTheTailAC_KV_06(t *testing.T) {
 // Oversized bodies keep one projection across requests instead of rewriting a
 // row on each append, and the request stays under its ceiling.
 func TestOversizedBodiesHoldTheirProjectionAC_KV_06(t *testing.T) {
+	t.Parallel()
 	cfg := limitstest.Budget(t, burstConfig(t), limitstest.Window{Tokens: 196608, TriggerPct: 20, HardCeilingPct: 20, TargetPct: 10})
 	svc, sqlStore, sess := stableTurnSession(t, cfg)
 	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
@@ -331,6 +332,7 @@ func commonRows(a, b []api.Message) int {
 }
 
 func TestTighterFitFeedsLaterProjectionAC_KV_04(t *testing.T) {
+	t.Parallel()
 	// A 40,000-token ceiling and 20,000-token target, with the trigger just under
 	// the ceiling: the boundaries tightFitStarts were measured at.
 	cfg := limitstest.Budget(t, compaction.DefaultCompactionConfig(), limitstest.Window{Tokens: 80000, TriggerPct: 49, HardCeilingPct: 50, TargetPct: 25})
@@ -389,6 +391,7 @@ func TestTighterFitFeedsLaterProjectionAC_KV_04(t *testing.T) {
 var tightFitStarts = []int64{3, 129, 237, 353, 461}
 
 func TestSecondCollapseSignatureHoldsBehindAViewAC_KV_07(t *testing.T) {
+	t.Parallel()
 	// Fixture shape only: a stable prefix of view rows, then a long active turn.
 	cfg := compaction.DefaultCompactionConfig()
 	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 196608, TriggerPct: 20, HardCeilingPct: 20, TargetPct: 10})
