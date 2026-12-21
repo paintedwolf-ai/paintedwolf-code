@@ -2,8 +2,6 @@ package assembly
 
 import (
 	"context"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -14,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil/prompttest"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -25,7 +24,7 @@ func (s prefixStabilityCoordCtx) BuildCoordinatorTurnFrame(_ context.Context, _ 
 
 func prefixStabilityEngine(t *testing.T) *AssemblyEngine {
 	t.Helper()
-	root := prefixStabilityTestRoot(t)
+	root := testpath.ModuleRoot()
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	deps := AssemblyDeps{
 		Prompts: pe,
@@ -56,15 +55,6 @@ func prefixStabilityWorkspaceRoots() WorkspaceRootsLoader {
 			"is_active":  true,
 		}}, 1, path, 0
 	}
-}
-
-func prefixStabilityTestRoot(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	return filepath.Join(filepath.Dir(file), "..", "..", "..")
 }
 
 func TestPromptCacheStableBlockByteIdenticalAcrossTurns(t *testing.T) {
