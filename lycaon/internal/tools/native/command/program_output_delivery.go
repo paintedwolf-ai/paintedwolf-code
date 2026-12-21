@@ -333,10 +333,16 @@ func (r *ProgramRuntime) recordProgramStreamDelivery(ctx context.Context, run *p
 		return err
 	}
 	defer resolved.Close()
+	creditedRecords := map[string]bool{}
+	hasData := false
 	for _, part := range output.ranges {
-		r.commitStreamSourceDeliveries(ctx, run, program, window.Ref, part.data, resolved.Mappings, [][2]int64{{part.start, part.start + int64(len(part.data))}})
+		if len(part.data) > 0 {
+			hasData = true
+		}
+		r.commitStreamSourceDeliveries(ctx, run, program, window.Ref, part.data, resolved.Mappings, [][2]int64{{part.start, part.start + int64(len(part.data))}}, creditedRecords)
 	}
 	if window.Stream == "stdout" {
+		settleRecordProvenance(run, hasData, resolved.Mappings, creditedRecords)
 		commitProgramWindows(ctx, r.SourceObserver, run, program, window.Ref, output.ranges)
 	}
 	if output.spill != nil {

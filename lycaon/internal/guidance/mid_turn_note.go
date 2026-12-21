@@ -72,6 +72,7 @@ type MidTurnNoteAudit struct {
 	ArtifactIDs []string
 	Code        string
 	Data        map[string]any
+	Offenders   []string
 	// Attempted reports that the text supplied a citation, valid or not.
 	Attempted bool
 	// CitationsRequired echoes the requirement this audit applied.
@@ -113,7 +114,9 @@ func AuditMidTurnNote(in MidTurnNoteInput) MidTurnNoteAudit {
 		if len(draft.CitedEvidence) == 0 && !CloseoutLedgerHasCitableEvidence(in.Evidence) {
 			return audit.withhold(MidTurnNoteURLOnlyCode, OffenderHintData(unresolved))
 		}
-		return audit.withhold(MidTurnNoteHandleUngroundCode, midTurnHandleData(GroundingHintData(unresolved, in.Evidence.Ledger), in.RecentHandles))
+		out := audit.withhold(MidTurnNoteHandleUngroundCode, midTurnHandleData(GroundingHintData(unresolved, in.Evidence.Ledger), in.RecentHandles))
+		out.Offenders = append([]string(nil), unresolved...)
+		return out
 	}
 	cited := midTurnCitationCount(draft.Parsed) > 0
 	if !cited && in.CitationsRequired {

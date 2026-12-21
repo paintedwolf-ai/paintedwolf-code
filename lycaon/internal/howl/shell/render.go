@@ -197,16 +197,25 @@ func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int,
 			return nil, err
 		}
 		var pos int64
-		mi := 0
 		for line := range bytes.Lines(out.Bytes()) {
 			lineEnd := pos + int64(len(line))
 			var lineMappings []toolcontract.StreamSourceMapping
-			for mi < len(mappings) && mappings[mi].OutputEndByte <= lineEnd {
-				m := mappings[mi]
-				m.OutputStartByte -= pos
-				m.OutputEndByte -= pos
-				lineMappings = append(lineMappings, m)
-				mi++
+			for _, m := range mappings {
+				if m.OutputEndByte <= pos || m.OutputStartByte >= lineEnd {
+					continue
+				}
+				overlapStart := max(m.OutputStartByte, pos)
+				overlapEnd := min(m.OutputEndByte, lineEnd)
+				if overlapStart >= overlapEnd {
+					continue
+				}
+				lineMappings = append(lineMappings, toolcontract.StreamSourceMapping{
+					Source:          m.Source,
+					SourceStartByte: m.SourceStartByte + (overlapStart - m.OutputStartByte),
+					SourceEndByte:   m.SourceStartByte + (overlapEnd - m.OutputStartByte),
+					OutputStartByte: overlapStart - pos,
+					OutputEndByte:   overlapEnd - pos,
+				})
 			}
 			if err := delivery.row(line, lineMappings...); err != nil {
 				return nil, err
@@ -264,7 +273,7 @@ func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int,
 		}
 		chunk := []byte(prefix + row)
 		var mappings []toolcontract.StreamSourceMapping
-		if pin, ok := credit.rowPin(values, []byte(row)); ok {
+		if pin, ok := credit.rowPin(f.mode, values, []byte(row)); ok {
 			mappings = []toolcontract.StreamSourceMapping{{
 				Source:          pin,
 				SourceStartByte: 0,
@@ -415,7 +424,7 @@ func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left
 		}
 		if i < len(rawRows) {
 			rowBytes := out.Bytes()[rowStart:out.Len()]
-			if pin, ok := credit.rowPin(rawRows[i], rowBytes); ok {
+			if pin, ok := credit.rowPin(f.mode, rawRows[i], rowBytes); ok {
 				mappings = append(mappings, toolcontract.StreamSourceMapping{
 					Source:          pin,
 					SourceStartByte: 0,

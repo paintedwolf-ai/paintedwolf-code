@@ -212,7 +212,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	if s.reader != nil {
 		return s.reader.consume(ctx, rows, deps)
 	}
-	credit := planRowCredit(p, colInfo)
+	credit := planRowCredit(p, colInfo, s.store.recordsSchemas())
 	delivery := rowDelivery{emit: func(b []byte, mappings []toolcontract.StreamSourceMapping) error {
 		return s.emit(ctx, deps, b, mappings)
 	}}

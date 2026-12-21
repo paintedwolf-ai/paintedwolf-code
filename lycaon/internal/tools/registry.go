@@ -118,6 +118,9 @@ type ToolInvocationOut struct {
 	// UncreditedRecordReads lists evidence relations read without earning credit
 	// during the call, with the typed reason why.
 	UncreditedRecordReads []UncreditedRecordRead
+	// EmittedRecordPins lists record:<relation>/<identity> pins emitted by sqlite3
+	// before downstream pipeline stages, screening, or redirection.
+	EmittedRecordPins []EmittedRecordPin
 	// Listener is Den UI and wire metadata for loopback listener attribution on http_request.
 	Listener *api.LoopbackListenerFact
 	// CardFacts are facts the handler states for its action card; the model never sees them.
@@ -211,8 +214,21 @@ type SourceDeliveryTag struct {
 // UncreditedRecordRead records an evidence relation read that did not earn
 // delivery credit and its typed citation_uncredited_reason value.
 type UncreditedRecordRead struct {
-	Relation string
-	Reason   string
+	Relation     string
+	EvidenceKind string
+	Reason       string
+	RecordID     string
+	DirectQuery  string
+}
+
+// EmittedRecordPin records a record:<relation>/<identity> pin emitted by
+// sqlite3 before downstream pipeline stages, screening, or redirection.
+type EmittedRecordPin struct {
+	SourceID     string
+	Relation     string
+	EvidenceKind string
+	RecordID     string
+	DirectQuery  string
 }
 
 // InvocationSource carries the source workspace and mutation services.

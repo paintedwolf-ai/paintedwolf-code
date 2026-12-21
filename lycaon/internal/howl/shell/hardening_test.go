@@ -25,26 +25,39 @@ func verifyAdmissionError(err error) error {
 
 func verifyFileRefusalError(err error) error {
 	switch kind := Kind(err); kind {
-	case Admission, Unsupported, UnknownObject, Missing, AttachRefused:
+	case Admission, Unsupported, UnknownObject, Missing:
 		return nil
 	default:
-		return fmt.Errorf("got error kind %q (%w), want admission/unsupported/unknown_object/missing/attach_refused", kind, err)
+		return fmt.Errorf("got error kind %q (%w), want admission/unsupported/unknown_object/missing", kind, err)
 	}
 }
 
 func verifyMissingOrAdmissionError(err error) error {
-	// Record relations declared on records.db (such as messages) shadow internal
-	// table names on the virtual table boundary and refuse reads with ErrNoReader
-	// when no reader is bound, without exposing any internal store table.
-	if errors.Is(err, recordrelations.ErrNoReader) {
-		return nil
-	}
 	switch kind := Kind(err); kind {
 	case UnknownObject, Missing, Admission:
 		return nil
 	default:
 		return fmt.Errorf("got error kind %q (%w), want unknown_object/missing/admission", kind, err)
 	}
+}
+
+func isAttachStatement(stmt string) bool {
+	return strings.HasPrefix(strings.ToUpper(strings.TrimSpace(stmt)), "ATTACH")
+}
+
+func statementTargetsRecordRelation(stmt string) bool {
+	fields := strings.Fields(strings.TrimRight(stmt, ";"))
+	for i := 0; i+1 < len(fields); i++ {
+		if strings.EqualFold(fields[i], "FROM") {
+			name := strings.Trim(fields[i+1], `"`+"'`[];")
+			if _, after, ok := strings.Cut(name, "."); ok {
+				name = strings.Trim(after, `"`+"'`[];")
+			}
+			_, ok := recordrelations.Lookup(name)
+			return ok
+		}
+	}
+	return false
 }
 
 type hardeningBroker struct{ recordsHost }
@@ -81,21 +94,33 @@ func TestF1F2RegisteredRoutesHardeningAndIsolation(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
+			var lastStmt string
 			return &hardeningtest.LiveConnection{
 				Route:         hardening.RouteSQLite3,
 				RawConn:       s.store.c,
 				KnownGoodSQL:  "SELECT 19",
 				WantKnownGood: "19\n",
 				Eval: func(evalCtx context.Context, statement string) (string, error) {
+					lastStmt = statement
 					out.Reset()
 					s.statements = 0
 					err := s.script(evalCtx, strings.NewReader(statement))
 					return out.String(), err
 				},
-				VerifyAdmission:   verifyAdmissionError,
-				VerifyFileRefusal: verifyFileRefusalError,
-				VerifyMissing:     verifyMissingOrAdmissionError,
-				Close:             func() error { return s.close(context.WithoutCancel(ctx)) },
+				VerifyAdmission: verifyAdmissionError,
+				VerifyFileRefusal: func(err error) error {
+					if isAttachStatement(lastStmt) && Kind(err) == AttachRefused {
+						return nil
+					}
+					return verifyFileRefusalError(err)
+				},
+				VerifyMissing: func(err error) error {
+					if errors.Is(err, recordrelations.ErrNoReader) && statementTargetsRecordRelation(lastStmt) {
+						return nil
+					}
+					return verifyMissingOrAdmissionError(err)
+				},
+				Close: func() error { return s.close(context.WithoutCancel(ctx)) },
 			}, nil
 		},
 	}))

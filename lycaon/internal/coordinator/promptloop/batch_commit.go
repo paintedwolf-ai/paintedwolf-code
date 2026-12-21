@@ -30,7 +30,6 @@ func (l *toolBatch) persistClassifiedToolOutcome(
 	bindReviewResult(&out.toolMsg, st)
 	stored, transient := l.Projection.storageSafeMessage(ctx, out.toolMsg)
 	st.noteDeliveryCoverage(out.deliveries)
-	st.noteUncreditedRecordReads(out.uncreditedRecordReads)
 	if err := l.enrichToolRow(ctx, sessionID, sess, out.toolName, out.toolArgs, &stored, out.handleEligible, st); err != nil {
 		return history, err
 	}
@@ -150,7 +149,6 @@ func (l *toolBatch) appendParallelOutcomeLocked(
 	// Handles mint as calls finish, so a parallel batch numbers them in
 	// completion order; the result is never stored untagged.
 	commit.st.noteDeliveryCoverage(out.deliveries)
-	commit.st.noteUncreditedRecordReads(out.uncreditedRecordReads)
 	if err := l.enrichToolRow(ctx, commit.sessionID, commit.sess, out.toolName, out.toolArgs, &stored, out.handleEligible, commit.st); err != nil {
 		return err
 	}

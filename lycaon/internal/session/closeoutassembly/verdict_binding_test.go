@@ -1,10 +1,12 @@
 package closeoutassembly
 
 import (
+	"context"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -66,5 +68,48 @@ func TestBindReviewerVerdictEvidenceFallsBackToCoordinatorLedger(t *testing.T) {
 	cited, _, assembled := bindObservedReviewerVerdictEvidence(nil, nil, nil, union)
 	if !assembled || len(cited) != 1 || cited[0].Handle != "read#1" {
 		t.Fatalf("assembled/cited = %v/%+v", assembled, cited)
+	}
+}
+
+func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
+	const sessID = "verdict-uncredited-scope"
+	const directQuery = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
+	evidence.ClearUncreditedRecords(sessID)
+	t.Cleanup(func() { evidence.ClearUncreditedRecords(sessID) })
+	evidence.RecordUncreditedRecord(sessID, evidence.UncreditedRecordEntry{
+		Relation:     "messages",
+		EvidenceKind: "recall",
+		Reason:       "transformed",
+		DirectQuery:  directQuery,
+	})
+
+	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	authCtx := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command"}).WithProgramTable(programs))
+
+	eval := guidance.VerdictGroundingEval{
+		Code:             guidance.VerdictCitationUngroundedCode,
+		UngroundedSample: []string{"recall#1"},
+	}
+	attachVerdictUncredited(authCtx, sessID, &eval)
+	if eval.UncreditedReason != "transformed" || eval.UncreditedQuery != directQuery {
+		t.Fatalf("authorized verdict eval = %+v want transformed + directQuery", eval)
+	}
+
+	unauth := guidance.VerdictGroundingEval{
+		Code:             guidance.VerdictCitationUngroundedCode,
+		UngroundedSample: []string{"recall#1"},
+	}
+	attachVerdictUncredited(context.Background(), sessID, &unauth)
+	if unauth.UncreditedReason != "transformed" || unauth.UncreditedQuery != "" {
+		t.Fatalf("unauthorized verdict eval = %+v want empty query", unauth)
+	}
+
+	unrelated := guidance.VerdictGroundingEval{
+		Code:             guidance.VerdictCitationUngroundedCode,
+		UngroundedSample: []string{"read#9"},
+	}
+	attachVerdictUncredited(authCtx, sessID, &unrelated)
+	if unrelated.UncreditedReason != "" || unrelated.UncreditedQuery != "" {
+		t.Fatalf("unrelated verdict eval = %+v want omitted", unrelated)
 	}
 }

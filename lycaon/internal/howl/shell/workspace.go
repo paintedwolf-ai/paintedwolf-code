@@ -153,6 +153,16 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	ok = true
 	return s, nil
 }
+func (s *workspaceStore) recordsSchemas() map[string]bool {
+	out := make(map[string]bool, len(s.leases))
+	for alias, l := range s.leases {
+		if l != nil && l.Records {
+			out[admit.Fold(alias)] = true
+		}
+	}
+	return out
+}
+
 func (s *workspaceStore) openMain(ctx context.Context, main *Lease) error {
 	if main.Memory && (!main.New || !s.policy.ReadOnly) {
 		return errors.New("invalid memory-only lease")

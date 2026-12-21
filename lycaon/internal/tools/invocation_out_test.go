@@ -34,6 +34,7 @@ var invocationOutRules = map[string]mergeRule{
 	"SourceReads":           committedEffect,
 	"SourceDeliveries":      committedEffect,
 	"UncreditedRecordReads": committedEffect,
+	"EmittedRecordPins":     committedEffect,
 	"Listener":              committedEffect,
 	"ExternalAccess":        committedEffect,
 	"Facts":                 advisoryFact,
@@ -90,7 +91,8 @@ func filledOut(t *testing.T) *tools.ToolInvocationOut {
 	}
 	out.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{sourceTarget("a.go")}}
 	out.SourceDeliveries = []tools.SourceDeliveryTag{{Handle: "delivery-1"}}
-	out.UncreditedRecordReads = []tools.UncreditedRecordRead{{Relation: "messages", Reason: "cut"}}
+	out.UncreditedRecordReads = []tools.UncreditedRecordRead{{Relation: "messages", EvidenceKind: "recall", Reason: "cut"}}
+	out.EmittedRecordPins = []tools.EmittedRecordPin{{SourceID: "record:messages/m1", Relation: "messages", EvidenceKind: "recall", RecordID: "m1"}}
 	out.Facts = guidance.ToolResultFacts{ProviderErrorCode: "provider"}.WithFeedback("STAGE_NOTE", nil, nil)
 	out.Facts.Confine.Applied = true
 	return out

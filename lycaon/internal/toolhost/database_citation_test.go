@@ -2,25 +2,20 @@ package toolhost
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
-	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/closeoutevidence"
@@ -28,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -160,179 +156,6 @@ func checkQueryCitations(t *testing.T, f *programtest.Fixture) {
 	t.Logf("program=%s observation=%s displayed=%q new_source_reads=%d", result.ProgramID, handle, result.Stdout, len(f.Delivered())-before)
 }
 
-func makeRecordPin(relation, identity string, rowBytes []byte) toolcontract.SourcePin {
-	sum := sha256.Sum256(rowBytes)
-	digest := hex.EncodeToString(sum[:])
-	return toolcontract.SourcePin{
-		SourceID:       "record:" + relation + "/" + identity,
-		Revision:       digest,
-		SHA256:         digest,
-		Representation: toolcontract.UTF8SourceBytes,
-		StartByte:      0,
-		EndByte:        int64(len(rowBytes)),
-	}
-}
-
-func TestRecordDeliveryCreditAndCitationGrounding(t *testing.T) {
-	f := programtest.New(t, programtest.Options{})
-	ctx := t.Context()
-	sessions := store.NewSQL(f.Database)
-	sessions.SetDataDir(t.TempDir())
-
-	cases := []struct {
-		relation   string
-		identity   string
-		kind       string
-		row        string
-		wantPrefix string
-	}{
-		{"messages", "m1", "recall", "m1|observed recall body\n", "recall#"},
-		{"source_lines", "root-1/src%2Fa.go/1", "provenance", "root-1|src/a.go|1|coordinator\n", "provenance#"},
-		{"scan_findings", "scan-1/fp-1", "scan", "scan-1|fp-1|G101|hardcoded check\n", "scan#"},
-	}
-
-	var handles []string
-	for i, tc := range cases {
-		raw := []byte(tc.row)
-		pin := makeRecordPin(tc.relation, tc.identity, raw)
-		mapping := toolcontract.StreamSourceMapping{
-			Source:          pin,
-			SourceStartByte: 0,
-			SourceEndByte:   int64(len(raw)),
-			OutputStartByte: 0,
-			OutputEndByte:   int64(len(raw)),
-		}
-		obs, err := evidence.ConfirmDeliveredRecord(tc.relation, tc.identity, tc.kind, pin, raw, mapping, "resp-1", fmt.Sprintf("del-%d", i))
-		testutil.FailErr(t, "confirm delivered record", err)
-
-		handle, err := sessions.Evidence.CommitDeliveredSource(ctx, f.Session, obs)
-		testutil.FailErr(t, "commit delivered record", err)
-		if !strings.HasPrefix(handle, tc.wantPrefix) {
-			t.Fatalf("relation=%s handle=%q want prefix %q", tc.relation, handle, tc.wantPrefix)
-		}
-		handles = append(handles, handle)
-
-		// Cut mid-content earns nothing.
-		cut := raw[:len(raw)-5]
-		cutMapping := mapping
-		cutMapping.SourceEndByte = int64(len(cut))
-		cutMapping.OutputEndByte = int64(len(cut))
-		if _, err := evidence.ConfirmDeliveredRecord(tc.relation, tc.identity, tc.kind, pin, cut, cutMapping, "resp-1", fmt.Sprintf("cut-%d", i)); err == nil {
-			t.Fatalf("relation=%s: cut row unexpectedly confirmed", tc.relation)
-		}
-
-		// Screened/modified cell earns nothing.
-		screened := append([]byte(nil), raw...)
-		screened[len(screened)-2] = 'X'
-		if _, err := evidence.ConfirmDeliveredRecord(tc.relation, tc.identity, tc.kind, pin, screened, mapping, "resp-1", fmt.Sprintf("screened-%d", i)); err == nil {
-			t.Fatalf("relation=%s: screened row unexpectedly confirmed", tc.relation)
-		}
-	}
-
-	ledger, err := sessions.Evidence.LoadLedger(ctx, f.Session)
-	testutil.FailErr(t, "load ledger", err)
-	roots := evidence.CitationRoots{ProjectDir: f.Dir}
-
-	for i, tc := range cases {
-		h := handles[i]
-		bare := evidence.ResolveObservation(roots, ledger, h, evidence.Triple{})
-		if bare.Verdict != evidence.VerdictTraced {
-			t.Fatalf("handle %s bare verdict=%+v want traced", h, bare)
-		}
-		excerpt := strings.TrimSuffix(tc.row, "\n")
-		matched := evidence.ResolveObservation(roots, ledger, h, evidence.Triple{Excerpt: excerpt})
-		if matched.Verdict != evidence.VerdictMatched {
-			t.Fatalf("handle %s excerpt verdict=%+v want matched", h, matched)
-		}
-		wrong := evidence.ResolveObservation(roots, ledger, h, evidence.Triple{Excerpt: "unobserved claim text"})
-		if wrong.Verdict != evidence.VerdictUnverifiable {
-			t.Fatalf("handle %s wrong excerpt verdict=%+v want unverifiable", h, wrong)
-		}
-	}
-
-	// Grounding gate accepts all three credited record handles cleanly.
-	sess, err := sessions.Sessions.Get(ctx, f.Session)
-	testutil.FailErr(t, "load session", err)
-	route := surface.ResolveTurnProfile(api.CoordinatorRunContext{}, sess, nil)
-	reader := closeoutevidence.New(sessions.Sessions, sessions.Evidence)
-	for _, h := range handles {
-		draft := guidance.ParseCloseoutDraft("Verified ["+h+"]", guidance.DraftParseOptions(roots, ledger))
-		verdict, err := guard.EvaluateCoordinatorCloseoutGrounding(ctx, reader, sess, nil, route.SurfaceID, draft, roots)
-		testutil.FailErr(t, "evaluate closeout", err)
-		if verdict.Code != "" || verdict.Grounding == nil || !verdict.Grounding.Traced || len(verdict.Resolved.Issues) != 0 {
-			t.Fatalf("handle %s failed closeout grounding: %+v", h, verdict)
-		}
-	}
-}
-
-func TestSevenCitationRejectionsRenderUncreditedReason(t *testing.T) {
-	cfg, err := guidance.LoadHintConfigStock()
-	testutil.FailErr(t, "load hint config", err)
-	formatter := guidance.NewStaticRejectFormatter(cfg)
-
-	codes := []string{
-		guidance.InvestCitationUnverifiableCode,
-		guidance.InvestHandleNotObservedCode,
-		guidance.SynthCitationUnverifiableCode,
-		guidance.SynthHandleNotInLegsCode,
-		guidance.WorkerEvidenceHandleUnknownCode,
-		guidance.MidTurnNoteHandleUngroundCode,
-		guidance.VerdictCitationUngroundedCode,
-	}
-	reasons := []struct {
-		value string
-		want  string
-	}{
-		{"transformed", "(transformed)"},
-		{"aggregated", "(aggregated)"},
-		{"cut", "(cut)"},
-		{"not_identified", "(not_identified)"},
-	}
-
-	// Verify all 7 policies declare the 4 scenarios in the stock pack.
-	testutil.FailErr(t, "anchors", anchorcatalog.InstallBundled())
-	loader, err := oar.NewLoader(filepath.Join(configlayout.FindModuleRoot(), "..", "schemas"))
-	testutil.FailErr(t, "oar loader", err)
-	rules, err := loader.LoadEffectivePolicy()
-	testutil.FailErr(t, "load oar rules", err)
-
-	for _, code := range codes {
-		rule, ok := rules.Get(code)
-		if !ok {
-			t.Fatalf("missing policy rule %s", code)
-		}
-		scenarioIDs := map[string]bool{}
-		for _, sc := range rule.Scenarios {
-			scenarioIDs[sc.ID] = true
-		}
-		for _, r := range reasons {
-			wantScenario := "uncredited_" + r.value
-			if !scenarioIDs[wantScenario] {
-				t.Errorf("policy %s missing scenario %s", code, wantScenario)
-			}
-			body, err := formatter.Format(code, map[string]any{
-				"offender_count":             1,
-				"offenders_omitted":          0,
-				"offenders_sample":           "recall#1",
-				"review_ungrounded_sample":   []string{"recall#1"},
-				"citation_uncredited_reason": r.value,
-			})
-			if err != nil || !strings.Contains(body, r.want) {
-				t.Errorf("policy %s reason=%s rendered without %q: err=%v body=%s", code, r.value, r.want, err, body)
-			}
-		}
-		emptyBody, err := formatter.Format(code, map[string]any{
-			"offender_count":           1,
-			"offenders_omitted":        0,
-			"offenders_sample":         "recall#1",
-			"review_ungrounded_sample": []string{"recall#1"},
-		})
-		if err != nil || strings.Contains(emptyBody, "without earning evidence credit") {
-			t.Errorf("policy %s leaked uncredited reason when empty: err=%v body=%s", code, err, emptyBody)
-		}
-	}
-}
-
 type pipelineRecordsBroker struct {
 	readers *recordrelations.Readers
 }
@@ -357,22 +180,11 @@ func (b pipelineRecordsBroker) Guard(_ context.Context, _ []string, publish func
 	return publish()
 }
 
-func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
+func wireRecordsSQLiteFixture(t *testing.T, readers *recordrelations.Readers) *programtest.Fixture {
+	t.Helper()
 	f, _, _, _ := recordsFixture(t, nil)
-	ctx := t.Context()
-
-	const row1 = "m1|first recall line\n"
-	const row2 = "M2|second recall line\n"
-	testutil.FailErr(t, "write parity file", os.WriteFile(filepath.Join(f.Dir, "rows.txt"), []byte(row1+row2), 0o600))
-
-	readers := &recordrelations.Readers{
-		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
-			return []recordrelations.MessagesRow{
-				{MessageId: "m1", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "first recall line"},
-				{MessageId: "M2", Ord: 2, Role: "assistant", CreatedAt: "2026-12-20T00:01:00Z", SourceSeq: 2, Body: "second recall line"},
-			}, nil
-		},
-	}
+	evidence.ClearUncreditedRecords(f.Session)
+	t.Cleanup(func() { evidence.ClearUncreditedRecords(f.Session) })
 
 	baseOwners := f.Runtime.Owners
 	f.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, spill tooloutput.SpillAdmission) (command.ProgramOwners, error) {
@@ -389,7 +201,26 @@ func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 				return command.NativePrepared{
 					Mode: "query",
 					Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-						out := &databaseOutput{sink: streams.Output}
+						out := &databaseOutput{
+							sink: streams.Output,
+							onRecordPin: func(pin toolcontract.SourcePin) {
+								relName, id, ok := evidence.ParseRecordSourcePin(pin.SourceID)
+								if !ok {
+									return
+								}
+								rel, ok := recordrelations.Lookup(relName)
+								if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
+									return
+								}
+								tc.Effects.Out.AddEmittedRecordPin(tools.EmittedRecordPin{
+									SourceID:     pin.SourceID,
+									Relation:     relName,
+									EvidenceKind: string(rel.Evidence.Kind),
+									RecordID:     id,
+									DirectQuery:  shell.DirectRecordQuery(rel),
+								})
+							},
+						}
 						res, err := shell.Run(ctx, shell.Invocation{
 							Args:        args,
 							Stdin:       streams.Input,
@@ -400,7 +231,12 @@ func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 							OperationID: req.Invocation.Identity.ExecutionID,
 						})
 						for _, u := range res.UncreditedRecordReads {
-							tc.Effects.Out.AddUncreditedRecordRead(tools.UncreditedRecordRead{Relation: u.Relation, Reason: u.Reason})
+							tc.Effects.Out.AddUncreditedRecordRead(tools.UncreditedRecordRead{
+								Relation:     u.Relation,
+								EvidenceKind: u.EvidenceKind,
+								Reason:       u.Reason,
+								DirectQuery:  u.DirectQuery,
+							})
 						}
 						if err != nil {
 							if witness := out.closure(err); witness != nil {
@@ -415,62 +251,265 @@ func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 		}
 		return owners, nil
 	}
+	return f
+}
 
-	run := func(t *testing.T, script string) (command.ProgramOutcome, []evidence.Record) {
-		t.Helper()
-		before := len(f.Delivered())
-		raw, err := f.Call(t, ctx, script)
-		testutil.FailErr(t, "call "+script, err)
-		var out command.ProgramOutcome
-		testutil.FailErr(t, "decode outcome", json.Unmarshal([]byte(raw), &out))
-		if out.Status != 0 {
-			t.Fatalf("%s: status=%d stderr=%q", script, out.Status, out.Stderr)
-		}
-		all := f.Delivered()
-		return out, all[before:]
+func runRecordsCommand(t *testing.T, f *programtest.Fixture, script string) (command.ProgramOutcome, []evidence.Record) {
+	t.Helper()
+	before := len(f.Delivered())
+	raw, err := f.Call(t, t.Context(), script)
+	testutil.FailErr(t, "call "+script, err)
+	var out command.ProgramOutcome
+	testutil.FailErr(t, "decode outcome", json.Unmarshal([]byte(raw), &out))
+	if out.Status != 0 {
+		t.Fatalf("%s: status=%d stderr=%q", script, out.Status, out.Stderr)
 	}
+	all := f.Delivered()
+	return out, all[before:]
+}
+
+func TestRecordDeliveryCreditAndCitationGrounding(t *testing.T) {
+	readers := &recordrelations.Readers{
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+			return []recordrelations.MessagesRow{
+				{MessageId: "m1", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "first line\nsecond line"},
+			}, nil
+		},
+		SourceChanges: func(context.Context, recordrelations.Request) ([]recordrelations.SourceChangesRow, error) {
+			return []recordrelations.SourceChangesRow{
+				{Ordinal: 7, RootId: "root-1", Path: "src/a.go", Actor: "coordinator", EffectKind: "edit", Timestamp: "2026-12-20T00:00:00Z"},
+			}, nil
+		},
+		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
+			return []recordrelations.ScanFindingsRow{
+				{ScanId: "scan-1", Fingerprint: "fp-1", Scanner: "gosec", Kind: "static", RuleId: "G101", Severity: "high", State: "open", Summary: "hardcoded check"},
+			}, nil
+		},
+	}
+	f := wireRecordsSQLiteFixture(t, readers)
+	ctx := t.Context()
+	sessions := store.NewSQL(f.Database)
+	sessions.SetDataDir(t.TempDir())
+
+	// Exercise direct sqlite3 commands across all three catalog evidence kinds
+	// (including a multiline recall row) through commit, ledger, and grounding.
+	cases := []struct {
+		name       string
+		sql        string
+		wantKind   string
+		wantSource string
+		wantBody   string
+	}{
+		{"messages_multiline", `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`, "recall", "record:messages/m1", "first line"},
+		{"source_changes", `sqlite3 -readonly "$db/records.db" "SELECT ordinal, path FROM source_changes"`, "provenance", "record:source_changes/7", "7|src/a.go"},
+		{"scan_findings", `sqlite3 -readonly "$db/records.db" "SELECT scan_id, fingerprint, rule_id, summary FROM scan_findings"`, "scan", "record:scan_findings/scan-1/fp-1", "G101"},
+	}
+	for _, tc := range cases {
+		_, del := runRecordsCommand(t, f, tc.sql)
+		if len(del) != 1 || del[0].Kind != tc.wantKind || del[0].SourceDelivery == nil || del[0].SourceDelivery.Source.SourceID != tc.wantSource {
+			t.Fatalf("%s: deliveries=%+v want 1 %s/%s", tc.name, del, tc.wantKind, tc.wantSource)
+		}
+	}
+
+	// Multiline row survives intact across supported output modes, while a
+	// partial-line cut via head -n 1 earns zero credit and records "cut".
+	for _, flag := range []string{"-csv", "-column", "-line", "-json"} {
+		_, del := runRecordsCommand(t, f, `sqlite3 -readonly `+flag+` "$db/records.db" "SELECT message_id, body FROM messages"`)
+		if len(del) != 1 || del[0].SourceDelivery == nil || del[0].SourceDelivery.Source.SourceID != "record:messages/m1" {
+			t.Fatalf("multiline mode %s: deliveries=%+v want record:messages/m1", flag, del)
+		}
+	}
+	evidence.ClearUncreditedRecords(f.Session)
+	_, cutDel := runRecordsCommand(t, f, `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages" | head -n 1`)
+	if len(cutDel) != 0 {
+		t.Fatalf("partial multiline row unexpectedly earned credit: %+v", cutDel)
+	}
+	if res, ok := evidence.ResolveUncreditedCitation(f.Session, []string{"recall#1"}, func(string) bool { return true }); !ok || res.Reason != "cut" {
+		t.Fatalf("partial multiline cut provenance = %+v ok=%v, want cut", res, ok)
+	}
+
+	// Screened/modified delivered bytes fail ConfirmDeliveredRecord.
+	sample := f.Delivered()[0].SourceDelivery
+	screened := []byte("m1|first line\nsecond linX\n")
+	if _, err := evidence.ConfirmDeliveredRecord("messages", "m1", "recall", sample.Source, screened, toolcontract.StreamSourceMapping{
+		Source: sample.Source, SourceEndByte: sample.Source.EndByte, OutputEndByte: int64(len(screened)),
+	}, "resp-screened", "del-screened"); err == nil {
+		t.Fatal("screened row unexpectedly confirmed")
+	}
+
+	// Verify real committed ledger handles resolve and pass closeout grounding.
+	ledger, err := sessions.Evidence.LoadLedger(ctx, f.Session)
+	testutil.FailErr(t, "load ledger", err)
+	roots := evidence.CitationRoots{ProjectDir: f.Dir}
+	sess, err := sessions.Sessions.Get(ctx, f.Session)
+	testutil.FailErr(t, "load session", err)
+	route := surface.ResolveTurnProfile(api.CoordinatorRunContext{}, sess, nil)
+	reader := closeoutevidence.New(sessions.Sessions, sessions.Evidence)
+	for _, wantPrefix := range []string{"recall#", "provenance#", "scan#"} {
+		foundHandle := ""
+		for handle := range ledger.Handles {
+			if strings.HasPrefix(handle, wantPrefix) {
+				foundHandle = handle
+				break
+			}
+		}
+		if foundHandle == "" {
+			t.Fatalf("ledger missing committed handle with prefix %q (have %v)", wantPrefix, ledger.Handles)
+		}
+		bare := evidence.ResolveObservation(roots, ledger, foundHandle, evidence.Triple{})
+		if bare.Verdict != evidence.VerdictTraced {
+			t.Fatalf("handle %s bare verdict=%+v want traced", foundHandle, bare)
+		}
+		draft := guidance.ParseCloseoutDraft("Verified ["+foundHandle+"]", guidance.DraftParseOptions(roots, ledger))
+		verdict, err := guard.EvaluateCoordinatorCloseoutGrounding(ctx, reader, sess, nil, route.SurfaceID, draft, roots)
+		testutil.FailErr(t, "evaluate closeout", err)
+		if verdict.Code != "" || verdict.Grounding == nil || !verdict.Grounding.Traced || len(verdict.Resolved.Issues) != 0 {
+			t.Fatalf("handle %s failed closeout grounding: %+v", foundHandle, verdict)
+		}
+	}
+}
+
+func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
+	const row1 = "m1|first recall line\n"
+	const row2 = "M2|second recall line\n"
+	readers := &recordrelations.Readers{
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+			return []recordrelations.MessagesRow{
+				{MessageId: "m1", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "first recall line"},
+				{MessageId: "M2", Ord: 2, Role: "assistant", CreatedAt: "2026-12-20T00:01:00Z", SourceSeq: 2, Body: "second recall line"},
+			}, nil
+		},
+	}
+	f := wireRecordsSQLiteFixture(t, readers)
+	testutil.FailErr(t, "write parity file", os.WriteFile(filepath.Join(f.Dir, "rows.txt"), []byte(row1+row2), 0o600))
 
 	const baseSQL = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
-
-	// Direct read: credits both rows with recall kind.
-	_, direct := run(t, baseSQL)
-	if len(direct) != 2 || direct[0].Kind != "recall" || direct[1].Kind != "recall" {
-		t.Fatalf("direct read deliveries=%+v want 2 recall records", direct)
-	}
-
-	// Parity across pipeline stages: stages that keep file credit keep record credit,
-	// and stages that drop file credit drop record credit.
 	for _, stage := range []struct {
-		name      string
-		pipe      string
-		wantRecs  int
-		wantFiles int
+		name           string
+		pipe           string
+		wantIDs        []string
+		wantFileBytes  int64
+		wantUncredited string
 	}{
-		{"head keeps surviving row", ` | head -n 1`, 1, 1},
-		{"grep keeps matching row", ` | grep second`, 1, 1},
-		{"sed duplicate credits once per row", ` | sed 'p'`, 2, 2},
-		{"wc -l drops credit", ` | wc -l`, 0, 0},
-		{"sort uniq -c drops credit", ` | sort | uniq -c`, 0, 0},
-		{"redirect drops credit", ` > redirected.txt`, 0, 0},
+		{"cat preserves all rows", ` | cat`, []string{"record:messages/m1", "record:messages/M2"}, int64(len(row1) + len(row2)), ""},
+		{"head keeps surviving row", ` | head -n 1`, []string{"record:messages/m1"}, int64(len(row1)), "cut"},
+		{"tail keeps surviving row", ` | tail -n 1`, []string{"record:messages/M2"}, int64(len(row2)), "cut"},
+		{"grep keeps matching row", ` | grep second`, []string{"record:messages/M2"}, int64(len(row2)), "cut"},
+		{"sed duplicate credits once per row", ` | sed 'p'`, []string{"record:messages/m1", "record:messages/M2"}, int64(len(row1) + len(row2)), ""},
+		{"wc -l drops credit", ` | wc -l`, nil, 0, "transformed"},
+		{"sort uniq -c drops credit", ` | sort | uniq -c`, nil, 0, "transformed"},
+		{"redirect drops credit", ` > redirected.txt`, nil, 0, "cut"},
 	} {
 		t.Run(stage.name, func(t *testing.T) {
-			_, recDel := run(t, baseSQL+stage.pipe)
-			_, fileDel := run(t, `cat rows.txt`+stage.pipe)
-			if len(recDel) != stage.wantRecs {
-				t.Fatalf("record pipeline got %d deliveries, want %d", len(recDel), stage.wantRecs)
+			evidence.ClearUncreditedRecords(f.Session)
+			_, recDel := runRecordsCommand(t, f, baseSQL+stage.pipe)
+			_, fileDel := runRecordsCommand(t, f, `cat rows.txt`+stage.pipe)
+
+			var gotIDs []string
+			var recBytes int64
+			for _, d := range recDel {
+				if d.SourceDelivery != nil {
+					gotIDs = append(gotIDs, d.SourceDelivery.Source.SourceID)
+					recBytes += d.SourceDelivery.SourceEndByte - d.SourceDelivery.SourceStartByte
+				}
 			}
-			if (len(recDel) > 0) != (len(fileDel) > 0) {
-				t.Fatalf("parity mismatch: record=%d file=%d", len(recDel), len(fileDel))
+			var fileBytes int64
+			for _, d := range fileDel {
+				if d.SourceDelivery != nil {
+					fileBytes += d.SourceDelivery.SourceEndByte - d.SourceDelivery.SourceStartByte
+				}
 			}
-			if stage.wantFiles >= 0 && len(fileDel) != stage.wantFiles && stage.wantFiles == 0 {
-				t.Fatalf("file pipeline got %d deliveries, want 0", len(fileDel))
+			if !slices.Equal(gotIDs, stage.wantIDs) {
+				t.Fatalf("surviving record IDs=%v want %v", gotIDs, stage.wantIDs)
+			}
+			if stage.wantFileBytes == 0 && fileBytes != 0 {
+				t.Fatalf("file pipeline bytes=%d want 0", fileBytes)
+			}
+			if stage.wantFileBytes > 0 && (fileBytes == 0 || recBytes != stage.wantFileBytes) {
+				t.Fatalf("span parity mismatch: recordBytes=%d fileBytes=%d want=%d", recBytes, fileBytes, stage.wantFileBytes)
+			}
+			if stage.wantUncredited != "" {
+				res, ok := evidence.ResolveUncreditedCitation(f.Session, []string{"recall#99"}, func(string) bool { return true })
+				if !ok || res.Reason != stage.wantUncredited {
+					t.Fatalf("uncredited provenance=%+v ok=%v want %s", res, ok, stage.wantUncredited)
+				}
 			}
 		})
 	}
 
 	// Header line only through head -n 1 earns nothing.
-	_, headerOnly := run(t, `sqlite3 -readonly -header "$db/records.db" "SELECT message_id, body FROM messages" | head -n 1`)
+	_, headerOnly := runRecordsCommand(t, f, `sqlite3 -readonly -header "$db/records.db" "SELECT message_id, body FROM messages" | head -n 1`)
 	if len(headerOnly) != 0 {
 		t.Fatalf("header-only pipeline earned %d deliveries", len(headerOnly))
+	}
+}
+
+func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
+	readers := &recordrelations.Readers{
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+			return []recordrelations.MessagesRow{
+				{MessageId: "m1", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "line one\nline two"},
+			}, nil
+		},
+	}
+	f := wireRecordsSQLiteFixture(t, readers)
+
+	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	authorizedReach := toolreach.Offered([]string{"command"}).WithProgramTable(programs)
+	unauthorizedReach := toolreach.Offered([]string{"read_file"})
+
+	cases := []struct {
+		name       string
+		script     string
+		wantReason string
+	}{
+		{"aggregated", `sqlite3 -readonly "$db/records.db" "SELECT count(*) FROM messages"`, "aggregated"},
+		{"transformed", `sqlite3 -readonly "$db/records.db" "SELECT message_id, substr(body, 1, 4) FROM messages"`, "transformed"},
+		{"not_identified", `sqlite3 -readonly "$db/records.db" "SELECT a.message_id, b.body FROM messages a JOIN messages b"`, "not_identified"},
+		{"cut", `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages" | head -n 1`, "cut"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			evidence.ClearUncreditedRecords(f.Session)
+			_, del := runRecordsCommand(t, f, tc.script)
+			if len(del) != 0 {
+				t.Fatalf("uncredited query unexpectedly delivered %+v", del)
+			}
+
+			// Authorized recipient receives structured reason + executable direct query.
+			auth, ok := evidence.ResolveUncreditedCitation(f.Session, []string{"recall#1"}, func(string) bool {
+				return authorizedReach.ProgramMode("sqlite3", "query")
+			})
+			if !ok || auth.Reason != tc.wantReason || auth.Relation != "messages" || auth.DirectQuery == "" {
+				t.Fatalf("authorized resolution=%+v ok=%v want reason=%s with DirectQuery", auth, ok, tc.wantReason)
+			}
+
+			// Unauthorized recipient omits the direct query.
+			unauth, ok := evidence.ResolveUncreditedCitation(f.Session, []string{"recall#1"}, func(string) bool {
+				return unauthorizedReach.ProgramMode("sqlite3", "query")
+			})
+			if !ok || unauth.Reason != tc.wantReason || unauth.DirectQuery != "" {
+				t.Fatalf("unauthorized resolution=%+v ok=%v want empty DirectQuery", unauth, ok)
+			}
+
+			// Unrelated file citation or different evidence kind omits the reason.
+			if unrelated, ok := evidence.ResolveUncreditedCitation(f.Session, []string{"read#9"}, func(string) bool { return true }); ok {
+				t.Fatalf("unrelated read#9 blamed %+v", unrelated)
+			}
+			if otherKind, ok := evidence.ResolveUncreditedCitation(f.Session, []string{"scan#3"}, func(string) bool { return true }); ok {
+				t.Fatalf("unrelated scan#3 blamed %+v", otherKind)
+			}
+
+			// Executing the returned DirectQuery actually credits the record and clears
+			// the uncredited attribution so subsequent unrelated failures don't blame it.
+			_, recovered := runRecordsCommand(t, f, auth.DirectQuery)
+			if len(recovered) != 1 || recovered[0].Kind != "recall" {
+				t.Fatalf("executing DirectQuery %q delivered %+v, want 1 recall", auth.DirectQuery, recovered)
+			}
+			if after, ok := evidence.ResolveUncreditedCitation(f.Session, []string{"recall#1"}, func(string) bool { return true }); ok {
+				t.Fatalf("successful recovery did not clear uncredited entry: %+v", after)
+			}
+		})
 	}
 }
