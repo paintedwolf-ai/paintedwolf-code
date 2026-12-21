@@ -149,8 +149,13 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			deps.add(Source{Root: cov.RootID, Snapshot: cov.Snapshot, Relation: string(cov.Entry.Relation), Reason: string(cov.Entry.Reason)})
 			s.result.Coverage = append(s.result.Coverage, cov.Entry)
 		}
-		for _, cov := range s.records.StatementCoverageReads() {
-			deps.add(Source{Root: cov.RootID, Snapshot: cov.Snapshot, Relation: string(cov.Entry.Relation)})
+		if len(s.records.StatementCoverageReads()) > 0 {
+			if err := s.mergeCoverageReads(deps); err != nil {
+				return err
+			}
+			if err := s.store.authorize(ctx, deps); err != nil {
+				return err
+			}
 		}
 		if p.Persistent() && !p.DDL && p.Intent == "" {
 			s.store.tx.affected += s.changes
@@ -242,6 +247,9 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte) error {
 	}
 	if s.store.tx.dirty {
 		return s.hold(ctx, deps, b)
+	}
+	if err := s.mergeCoverageReads(deps); err != nil {
+		return err
 	}
 	var admitted []byte
 	err := s.store.in.Broker.Guard(ctx, deps.roots(s.store.leases["main"].RootID), func() error {

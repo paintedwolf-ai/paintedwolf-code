@@ -223,6 +223,9 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 		return rows.Err()
 	}
 	c.Columns = cols
+	if err := c.owner.s.mergeCoverageReads(deps); err != nil {
+		return err
+	}
 	c.roots = deps.roots(c.owner.s.store.leases["main"].RootID)
 	// Capture any coverage recorded by the first step (including prefetch)
 	// without advancing delivered counts or running delivery authorization.

@@ -46,6 +46,7 @@ type Module struct {
 	objects                map[string]relation
 	readers                map[string]*recordrelations.Readers
 	origins                map[string]Origin
+	boundTables            map[string]map[string]bool
 	statement              context.Context
 	statementNum           int
 	reads                  map[string][][]any
@@ -76,9 +77,10 @@ func Register(d *sqlite.Driver) (*Module, error) {
 	}
 	tables := map[recordrelations.Name]recordrelations.Table{}
 	m := &Module{
-		objects: map[string]relation{},
-		readers: map[string]*recordrelations.Readers{},
-		origins: map[string]Origin{},
+		objects:     map[string]relation{},
+		readers:     map[string]*recordrelations.Readers{},
+		origins:     map[string]Origin{},
+		boundTables: map[string]map[string]bool{},
 	}
 	for _, o := range append(roots, records...) {
 		if o.Kind != schema.Record {
@@ -152,6 +154,27 @@ func (m *Module) origin(alias string) Origin {
 func (m *Module) Unbind(alias string) {
 	delete(m.readers, alias)
 	delete(m.origins, alias)
+	delete(m.boundTables, strings.ToLower(alias))
+}
+
+// HasBoundTable reports whether alias has a bound record virtual table named
+// name, derived directly from structured Connect/Create bindings.
+func (m *Module) HasBoundTable(alias, name string) bool {
+	return m.boundTables[strings.ToLower(alias)][strings.ToLower(name)]
+}
+
+// BoundTableAliases returns the sorted schema aliases that currently host a
+// bound record virtual table named name.
+func (m *Module) BoundTableAliases(name string) []string {
+	target := strings.ToLower(name)
+	var out []string
+	for alias, tables := range m.boundTables {
+		if tables[target] {
+			out = append(out, alias)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Begin starts a statement with an auto-incremented statement ordinal.
@@ -250,6 +273,11 @@ func (m *Module) Connect(c vtab.Context, args []string) (vtab.Table, error) {
 	if err := c.Declare(r.object.SQL); err != nil {
 		return nil, err
 	}
+	alias := strings.ToLower(args[1])
+	if m.boundTables[alias] == nil {
+		m.boundTables[alias] = map[string]bool{}
+	}
+	m.boundTables[alias][strings.ToLower(r.object.Name)] = true
 	return &table{m: m, alias: args[1], rel: r}, nil
 }
 
