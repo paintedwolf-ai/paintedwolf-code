@@ -1046,7 +1046,7 @@ func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished
 			ReadBytes: func(context.Context) ([]byte, error) { return callerSrc, nil },
 		}},
 	}
-	manifests := staticManifestProvider{manifest: manifest, ok: true}
+	manifests := stubManifests{manifest: manifest, ok: true}
 
 	areaObs := guidance.SourceNavObservation{
 		AreaReads: []guidance.SourceNavAreaRead{{
@@ -1136,7 +1136,7 @@ func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished
 					publishCalls++
 					return "@output/reach/should-not-publish.txt", true
 				}}
-				svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), staticManifestProvider{manifest: slowManifest, ok: true}, pub)
+				svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), stubManifests{manifest: slowManifest, ok: true}, pub)
 				pExp, okExp := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
 					SessionID: "s-preexp", ProjectID: "proj-exp", SessionOutputDir: "/out",
 					TurnID: "t1", CallerID: "c1", Observation: pol.obs,
