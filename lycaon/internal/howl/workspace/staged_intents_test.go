@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -900,5 +901,84 @@ func TestStagedIntentsApplyReconcileAndReceiptSync(t *testing.T) {
 	badApply.PlanID = badID
 	if err := h2.reviews.Enqueue(t.Context(), badApply); err == nil {
 		t.Fatal("empty Apply must be refused")
+	}
+}
+
+// TestStagedIntentsSingleSourceOfTruthEveryDeclaredIntentAndOrdinaryTable
+// enforces F26: every declared intent table in schema.IntentTables() is excluded
+// from staged database changesets while delivering its host request, whereas an
+// ordinary user table enters the staged changeset both standalone and in mixed
+// transactions alongside each declared intent table.
+func TestStagedIntentsSingleSourceOfTruthEveryDeclaredIntentAndOrdinaryTable(t *testing.T) {
+	declared := schema.IntentTables()
+	if len(declared) == 0 {
+		t.Fatal("schema.IntentTables() must not be empty")
+	}
+	covered := map[string]bool{}
+	for _, intent := range declared {
+		covered[intent.Name] = true
+		t.Run("standalone/"+intent.Name, func(t *testing.T) {
+			h := newStagedIntentHarness(t, nil)
+			st, r := h.openStaged(t, "ssot-standalone-"+intent.Name)
+			switch intent.Name {
+			case "rename_requests":
+				mustRun(t, r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'RenamedSSOT',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
+			case "retarget_requests":
+				mustRun(t, r, "INSERT INTO retarget_requests(snapshot_id,site_id,new_target,preview) SELECT s.snapshot_id,c.id,'Beta',1 FROM calls c CROSS JOIN snapshot s WHERE c.callee='Alpha'")
+			case "apply_requests":
+				mustRun(t, r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'PreviewSSOT',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
+				plans, err := h.reviews.List(t.Context())
+				testutil.FailErr(t, "list preview", err)
+				mustRun(t, r, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','%s')", plans[0].Intent.PlanID, plans[0].Digest))
+			default:
+				t.Fatalf("unhandled declared intent table %q in F26 guard", intent.Name)
+			}
+			closeReader(t, r)
+			ch, err := st.Changes()
+			testutil.FailErr(t, "staged changes", err)
+			if len(ch.Changeset) != 0 || ch.Written {
+				t.Fatalf("standalone %s polluted staged changeset: len=%d written=%t", intent.Name, len(ch.Changeset), ch.Written)
+			}
+			testutil.FailErr(t, "close stage", st.Close())
+		})
+
+		t.Run("mixed/"+intent.Name, func(t *testing.T) {
+			h := newStagedIntentHarness(t, nil)
+			st, r := h.openStaged(t, "ssot-mixed-"+intent.Name)
+			mustRun(t, r, "CREATE TABLE notes(k INTEGER PRIMARY KEY, v TEXT)")
+			var previewPlan Review
+			if intent.Name == "apply_requests" {
+				mustRun(t, r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'MixedApply',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
+				plans, err := h.reviews.List(t.Context())
+				testutil.FailErr(t, "list preview", err)
+				previewPlan = plans[0]
+			}
+			mustRun(t, r, "BEGIN")
+			mustRun(t, r, "INSERT INTO notes VALUES(1, 'ordinary')")
+			switch intent.Name {
+			case "rename_requests":
+				mustRun(t, r, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT s.snapshot_id,d.id,'MixedRename',1 FROM definitions d CROSS JOIN snapshot s WHERE d.name='Alpha'")
+			case "retarget_requests":
+				mustRun(t, r, "INSERT INTO retarget_requests(snapshot_id,site_id,new_target,preview) SELECT s.snapshot_id,c.id,'Beta',1 FROM calls c CROSS JOIN snapshot s WHERE c.callee='Alpha'")
+			case "apply_requests":
+				mustRun(t, r, fmt.Sprintf("INSERT INTO apply_requests(plan_id,digest) VALUES('%s','%s')", previewPlan.Intent.PlanID, previewPlan.Digest))
+			}
+			testutil.FailErr(t, "mixed commit", r.Commit())
+			closeReader(t, r)
+			ch, err := st.Changes()
+			testutil.FailErr(t, "mixed staged changes", err)
+			if len(ch.Changeset) == 0 || !ch.Written {
+				t.Fatalf("mixed %s + ordinary table must record ordinary table in staged changeset: len=%d written=%t", intent.Name, len(ch.Changeset), ch.Written)
+			}
+			plans, err := h.reviews.List(t.Context())
+			testutil.FailErr(t, "list mixed plans", err)
+			if len(plans) == 0 {
+				t.Fatalf("mixed %s did not deliver host intent", intent.Name)
+			}
+			testutil.FailErr(t, "close stage", st.Close())
+		})
+	}
+	if len(covered) != len(declared) {
+		t.Fatalf("covered %d of %d declared intent tables", len(covered), len(declared))
 	}
 }

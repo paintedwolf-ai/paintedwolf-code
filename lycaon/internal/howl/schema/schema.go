@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -35,6 +36,44 @@ const (
 	Catalog
 	Intent
 )
+
+// IntentTable declares one host-owned request table in the workspace schema.
+// All staged exclusions, provenance requirements, and schema classification
+// derive from this single typed inventory.
+type IntentTable struct {
+	Name             string
+	RequiresSnapshot bool
+}
+
+var intentTables = []IntentTable{
+	{Name: "rename_requests", RequiresSnapshot: true},
+	{Name: "retarget_requests", RequiresSnapshot: true},
+	{Name: "apply_requests", RequiresSnapshot: false},
+}
+
+// IntentTables returns a copy of the declared host-owned intent tables.
+func IntentTables() []IntentTable { return slices.Clone(intentTables) }
+
+// IsIntentTable reports whether name is a declared host-owned intent table.
+func IsIntentTable(name string) bool {
+	for _, t := range intentTables {
+		if strings.EqualFold(t.Name, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// IntentRequiresSnapshot reports whether the named intent table requires a
+// snapshot dependency in its selection.
+func IntentRequiresSnapshot(name string) bool {
+	for _, t := range intentTables {
+		if strings.EqualFold(t.Name, name) {
+			return t.RequiresSnapshot
+		}
+	}
+	return false
+}
 
 type Column struct {
 	Name, Type string
@@ -144,7 +183,7 @@ func readObjects(ctx context.Context, c *sql.Conn, namespace string) ([]Object, 
 			obj.Kind = View
 		case namespace == "howl":
 			obj.Kind = Catalog
-		case obj.Name == "rename_requests" || obj.Name == "retarget_requests" || obj.Name == "apply_requests":
+		case IsIntentTable(obj.Name):
 			obj.Kind = Intent
 		case typ == "table":
 			obj.Kind = Graph
