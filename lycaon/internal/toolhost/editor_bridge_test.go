@@ -381,7 +381,7 @@ func (s *replayingEditorDocsStub) ApplyAgentEdit(_ context.Context, _ string, ed
 		}
 		if origRev, ok := s.applied[edit.OperationID]; ok {
 			return tools.EditorDocumentApplied{
-				Document:          doc,
+				Document:          *doc,
 				Saved:             true,
 				Replayed:          true,
 				CommittedRevision: origRev,
@@ -394,7 +394,7 @@ func (s *replayingEditorDocsStub) ApplyAgentEdit(_ context.Context, _ string, ed
 		s.docs[k] = doc
 		s.applied[edit.OperationID] = doc.Revision
 		return tools.EditorDocumentApplied{
-			Document:          doc,
+			Document:          *doc,
 			Saved:             true,
 			Replayed:          false,
 			CommittedRevision: doc.Revision,
@@ -411,12 +411,12 @@ func TestEditorBridgeReplayUsesOriginalRevisionAndRecordsSingleFileEdit(t *testi
 	dir := t.TempDir()
 	docs := &replayingEditorDocsStub{
 		pythonEditorDocsStub: pythonEditorDocsStub{
-			docs: map[string]tools.EditorDocumentText{
+			docs: map[string]*tools.EditorDocumentText{
 				"r1/a.txt": {ID: "doc-a", RootID: "r1", Path: "a.txt", Revision: 1, Text: "v1\n"},
 			},
 		},
 	}
-	out := &tools.ToolOutput{}
+	out := &tools.ToolInvocationOut{}
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-1", UserTurn: 1, ToolCallID: "call-1"},
 		Source: tools.InvocationSource{
