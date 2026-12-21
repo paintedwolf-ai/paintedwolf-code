@@ -365,6 +365,50 @@ func (l *modelTurn) prepareTurnWithMonitor(
 	return turn, err
 }
 
+func (l *modelTurn) prepareStreamRequestForDispatch(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID string,
+	req modelcall.CompletionRequest,
+	st *promptLoopTurnState,
+) (modelcall.CompletionRequest, *modelcall.SourceRequestCapture) {
+	req.EmptyResponseRecovery = l.emptyResponseRecovery(sess, req, st)
+	req = trainingcapture.Prepare(ctx, req, l.trainingCapturePolicy(ctx, sess, turnReader(st)))
+	req, sourceRequest := modelcall.CaptureSourceRequest(req)
+	if l.Deps.SessionAreasFor != nil {
+		areasFor := projectroot.MemoizeSessionAreas(func(id string) projectroot.SessionAreas {
+			return l.Deps.SessionAreasFor(ctx, id)
+		})
+		sourceRequest.WithSessionAreas(areasFor(sessionID), areasFor)
+	}
+	if st != nil {
+		st.output.recoveryAdmitted = false
+		if lease := actionoutcome.CurrentLeaseID(ctx); lease != "" && st.observePrompt != nil && l.Context.Deps.BatchSnapshot != nil {
+			st.coordinatorFrame.BatchWakeCount, st.coordinatorFrame.WorkerClaims = l.Context.Deps.BatchSnapshot(sessionID, lease)
+		}
+	}
+	return req, sourceRequest
+}
+
+func (l *modelTurn) recordStreamObservations(
+	ctx context.Context,
+	sessionID, callProvider, callModel string,
+	transcriptEstimate int,
+	req modelcall.CompletionRequest,
+	completion *modelcall.Completion,
+	st *promptLoopTurnState,
+) {
+	if input := completion.ContextInputTokens(); l.Deps.RecordCompactionTokenObservation != nil && input > 0 {
+		l.Deps.RecordCompactionTokenObservation(sessionID, callProvider, callModel, input, transcriptEstimate)
+	}
+	if st != nil {
+		st.coordinatorFrame.WorkerNotices = workercompletion.CurrentWorkerNotices(req.Messages)
+		if st.observePrompt != nil && actionoutcome.CurrentLeaseID(ctx) != "" {
+			st.coordinatorFrame.ObservedWorkerResults = workercompletion.CompleteActionableResults(req.Messages)
+		}
+	}
+}
+
 func resetCoordinatorFrameObservations(st *promptLoopTurnState) {
 	if st == nil {
 		return
@@ -463,21 +507,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		}
 	}()
 
-	req.EmptyResponseRecovery = l.emptyResponseRecovery(sess, req, st)
-	req = trainingcapture.Prepare(ctx, req, l.trainingCapturePolicy(ctx, sess, turnReader(st)))
-	req, sourceRequest := modelcall.CaptureSourceRequest(req)
-	if l.Deps.SessionAreasFor != nil {
-		areasFor := projectroot.MemoizeSessionAreas(func(id string) projectroot.SessionAreas {
-			return l.Deps.SessionAreasFor(ctx, id)
-		})
-		sourceRequest.WithSessionAreas(areasFor(sessionID), areasFor)
-	}
-	if st != nil {
-		st.output.recoveryAdmitted = false
-		if lease := actionoutcome.CurrentLeaseID(ctx); lease != "" && st.observePrompt != nil && l.Context.Deps.BatchSnapshot != nil {
-			st.coordinatorFrame.BatchWakeCount, st.coordinatorFrame.WorkerClaims = l.Context.Deps.BatchSnapshot(sessionID, lease)
-		}
-	}
+	req, sourceRequest := l.prepareStreamRequestForDispatch(ctx, sess, sessionID, req, st)
 	if gateCtx.Err() != nil {
 		suppressCallFailed = true
 		return nil, nil, context.Cause(gateCtx)
@@ -533,15 +563,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	if stop, gateErr := l.checkModelOutput(ctx, sess, st, req, response, llmCallID, sessionID); stop {
 		return nil, nil, gateErr
 	}
-	if input := completion.ContextInputTokens(); l.Deps.RecordCompactionTokenObservation != nil && input > 0 {
-		l.Deps.RecordCompactionTokenObservation(sessionID, callProvider, callModel, input, transcriptEstimate)
-	}
-	if st != nil {
-		st.coordinatorFrame.WorkerNotices = workercompletion.CurrentWorkerNotices(req.Messages)
-	}
-	if st != nil && st.observePrompt != nil && actionoutcome.CurrentLeaseID(ctx) != "" {
-		st.coordinatorFrame.ObservedWorkerResults = workercompletion.CompleteActionableResults(req.Messages)
-	}
+	l.recordStreamObservations(ctx, sessionID, callProvider, callModel, transcriptEstimate, req, completion, st)
 	if proseFinish {
 		completion, tokens, err = l.finalizeProseFinishCompletion(
 			ctx, sess, st, client, req, sourceRequest, onProgress, llmCallID, providerID, model, completion, tokens,
