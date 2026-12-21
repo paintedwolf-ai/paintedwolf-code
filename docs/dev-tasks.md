@@ -191,6 +191,8 @@ times. `perf:bench` gates allocations and bytes per operation. Profiling through
 `LYCAON_PPROF_ADDR` is served on a separate loopback listener behind the API
 token.
 
+`./task debug:queue-replay -- TRACE BEFORE AFTER` compares per-request waits across checkouts.
+
 ### Debug capture
 
 `./task den:sidecar:full-debug` starts an engine that writes a session
