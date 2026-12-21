@@ -4,12 +4,13 @@ import (
 	"context"
 	"maps"
 	"strings"
+	"unicode"
 
 	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/pongoplain"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -35,22 +36,22 @@ func (f PolicyFeedback) Clone() PolicyFeedback {
 
 type emittedCopyFieldsKey struct{}
 
-// WithEmittedCopyFields attaches the per-field hostsyntax.Encoded values that
+// WithEmittedCopyFields attaches the per-field hostsyntax.Encoded spans that
 // were actually interpolated into pre-rendered OAR copy fields so
 // RenderPolicyCopy can forward only the values emitted by reject/_reject.md
 // when output observation is active.
-func WithEmittedCopyFields(ctx context.Context, fields map[string][]hostsyntax.Encoded) context.Context {
+func WithEmittedCopyFields(ctx context.Context, fields map[string][]pongoplain.EmittedValue) context.Context {
 	if ctx == nil || len(fields) == 0 {
 		return ctx
 	}
 	return context.WithValue(ctx, emittedCopyFieldsKey{}, fields)
 }
 
-func emittedCopyFieldsFromContext(ctx context.Context) map[string][]hostsyntax.Encoded {
+func emittedCopyFieldsFromContext(ctx context.Context) map[string][]pongoplain.EmittedValue {
 	if ctx == nil {
 		return nil
 	}
-	fields, _ := ctx.Value(emittedCopyFieldsKey{}).(map[string][]hostsyntax.Encoded)
+	fields, _ := ctx.Value(emittedCopyFieldsKey{}).(map[string][]pongoplain.EmittedValue)
 	return fields
 }
 
@@ -58,32 +59,32 @@ func emittedCopyFieldsFromContext(ctx context.Context) map[string][]hostsyntax.E
 // [OAR-COPY-1] Its templates are not re-evaluated against later host state.
 func RenderPolicyCopy(ctx context.Context, code, effect string, copy map[string]string, details map[string]any) (string, error) {
 	whatKey := "what"
-	what := strings.TrimSpace(copy["what"])
+	what, whatLead := trimSpaceOffset(copy["what"])
 	if what == "" {
 		whatKey = "title"
-		what = strings.TrimSpace(copy["title"])
+		what, whatLead = trimSpaceOffset(copy["title"])
 	}
 	if what == "" {
 		whatKey = "cause"
-		what = strings.TrimSpace(copy["cause"])
+		what, whatLead = trimSpaceOffset(copy["cause"])
 	}
 	if what == "" {
 		whatKey = ""
-		what = code
+		what, whatLead = code, 0
 	}
-	cause := strings.TrimSpace(copy["cause"])
-	why := strings.TrimSpace(copy["why"])
-	fix := strings.TrimSpace(copy["fix"])
-	instead := strings.TrimSpace(copy["instead"])
+	cause, causeLead := trimSpaceOffset(copy["cause"])
+	why, whyLead := trimSpaceOffset(copy["why"])
+	fix, fixLead := trimSpaceOffset(copy["fix"])
+	instead, insteadLead := trimSpaceOffset(copy["instead"])
 
 	var whatVal, causeVal, whyVal, fixVal, insteadVal any = what, cause, why, fix, instead
 	if pongoplain.ObservingOutput(ctx) {
 		if fields := emittedCopyFieldsFromContext(ctx); len(fields) > 0 {
-			whatVal = composedField(what, fields[whatKey])
-			causeVal = composedField(cause, fields["cause"])
-			whyVal = composedField(why, fields["why"])
-			fixVal = composedField(fix, fields["fix"])
-			insteadVal = composedField(instead, fields["instead"])
+			whatVal = composedField(what, whatLead, fields[whatKey])
+			causeVal = composedField(cause, causeLead, fields["cause"])
+			whyVal = composedField(why, whyLead, fields["why"])
+			fixVal = composedField(fix, fixLead, fields["fix"])
+			insteadVal = composedField(instead, insteadLead, fields["instead"])
 		}
 	}
 	return RenderGuidance(ctx, "reject/_reject", map[string]any{
@@ -93,49 +94,67 @@ func RenderPolicyCopy(ctx context.Context, code, effect string, copy map[string]
 	})
 }
 
-func composedField(text string, values []hostsyntax.Encoded) any {
-	if len(values) == 0 {
-		return text
-	}
-	return pongoplain.ComposedText(text, values...)
+func trimSpaceOffset(raw string) (string, int) {
+	leftTrimmed := strings.TrimLeftFunc(raw, unicode.IsSpace)
+	return strings.TrimRightFunc(leftTrimmed, unicode.IsSpace), len(raw) - len(leftTrimmed)
 }
 
-// resolveEmittedDataValues maps binding names actually interpolated into a
-// copy field back to their sealed hostsyntax.Encoded values in data.
-func resolveEmittedDataValues(bindings []string, data map[string]any) []hostsyntax.Encoded {
+func composedField(text string, lead int, spans []pongoplain.EmittedValue) any {
+	if len(spans) == 0 {
+		return text
+	}
+	shifted := make([]pongoplain.EmittedValue, 0, len(spans))
+	for _, s := range spans {
+		start := s.Start - lead
+		end := s.End - lead
+		if start < 0 || end <= start || end > len(text) {
+			continue
+		}
+		shifted = append(shifted, pongoplain.EmittedValue{Start: start, End: end, Value: s.Value})
+	}
+	if len(shifted) == 0 {
+		return text
+	}
+	return pongoplain.ComposedSpans(text, shifted...)
+}
+
+// resolveEmittedDataValues maps interpolated copy bindings back to their
+// sealed hostsyntax.Encoded values using only the exact byte spans produced by
+// the formatter. When provenance is unavailable for a binding, none is invented.
+func resolveEmittedDataValues(bindings []oarcore.EmittedBinding, data map[string]any) []pongoplain.EmittedValue {
 	if len(bindings) == 0 || len(data) == 0 {
 		return nil
 	}
-	var out []hostsyntax.Encoded
-	for _, name := range bindings {
-		bare := strings.TrimPrefix(strings.TrimSpace(name), oarcopy.HostFactNamespace+".")
-		raw, ok := data[name]
-		if !ok && bare != name {
+	var out []pongoplain.EmittedValue
+	for _, b := range bindings {
+		bare := strings.TrimPrefix(strings.TrimSpace(b.Name), oarcopy.HostFactNamespace+".")
+		raw, ok := data[b.Name]
+		if !ok && bare != b.Name {
 			raw, ok = data[bare]
 		}
-		if ok {
-			out = appendEncodedValue(out, raw)
+		if !ok {
+			continue
 		}
-		if bare == "next_steps" {
-			if nextCalls, hasNext := data[api.ToolFeedbackNextCalls]; hasNext {
-				out = appendEncodedValue(out, nextCalls)
-			}
-		}
+		out = appendEncodedSpans(out, b, raw)
 	}
 	return out
 }
 
-func appendEncodedValue(out []hostsyntax.Encoded, raw any) []hostsyntax.Encoded {
+func appendEncodedSpans(out []pongoplain.EmittedValue, b oarcore.EmittedBinding, raw any) []pongoplain.EmittedValue {
 	switch typed := raw.(type) {
 	case hostsyntax.Encoded:
-		return append(out, typed)
-	case []hostsyntax.Shell:
-		for _, item := range typed {
-			out = append(out, item)
+		if b.End > b.Start {
+			return append(out, pongoplain.EmittedValue{Start: b.Start, End: b.End, Value: typed})
 		}
-	case []toolreach.Call:
-		for _, call := range typed {
-			out = append(out, call.Text())
+	case []hostsyntax.Shell:
+		if len(b.Elements) != len(typed) {
+			return out
+		}
+		for i, item := range typed {
+			el := b.Elements[i]
+			if el.End > el.Start {
+				out = append(out, pongoplain.EmittedValue{Start: el.Start, End: el.End, Value: item})
+			}
 		}
 	}
 	return out

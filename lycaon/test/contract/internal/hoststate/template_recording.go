@@ -5,7 +5,6 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 )
@@ -166,9 +165,9 @@ func (t *CoverageTracker) MergeRuleRecording(fork *CoverageTracker) {
 }
 
 // ObserveOutputs passes each completed render's template name, output, and
-// sealed hostsyntax.Encoded inputs to observe, for this tracker and its forks.
-// Set it before Install or Fork.
-func (t *CoverageTracker) ObserveOutputs(observe func(name, out string, encoded []hostsyntax.Encoded)) {
+// exact emitted hostsyntax.Encoded byte spans to observe, for this tracker and
+// its forks. Set it before Install or Fork.
+func (t *CoverageTracker) ObserveOutputs(observe func(name, out string, emitted []pongoplain.EmittedValue)) {
 	t.templateRec.Mu.Lock()
 	t.templateRec.ObserveOutput = observe
 	t.templateRec.Mu.Unlock()

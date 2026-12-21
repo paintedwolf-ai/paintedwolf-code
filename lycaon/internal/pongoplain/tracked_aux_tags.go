@@ -105,9 +105,19 @@ func (node *trackedFirstofNode) Execute(ctx *pongo2.ExecutionContext, writer pon
 			return err
 		}
 		if val.IsTrue() {
+			base := 0
+			if state.obsBuf != nil {
+				base = state.obsBuf.Len()
+			}
 			if state.provActive {
 				if pv, ok := val.Interface().(provValue); ok {
-					state.emitted = append(state.emitted, pv.values...)
+					for _, s := range pv.spans {
+						state.emitted = append(state.emitted, EmittedValue{
+							Start: base + s.Start,
+							End:   base + s.End,
+							Value: s.Value,
+						})
+					}
 				}
 			}
 			if ctx.Autoescape && !arg.FilterApplied("safe") {

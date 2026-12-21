@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -364,6 +365,7 @@ type StepResolution struct {
 type ResolvedSteps struct {
 	Text        string
 	Calls       []toolreach.Call
+	CallSpans   []pongoplain.EmittedValue
 	Resolutions []StepResolution
 	Err         error
 }
@@ -403,12 +405,25 @@ func ResolveNextSteps(ctx context.Context, r *Rule, gc *GuardContext) ResolvedSt
 	failed := map[string]error{}
 	assembleNextStepFacts("steps", r.NextSteps.Steps, gc, failed)
 	facts := activation(gc)
-	resolver := stepResolver{rule: r, gc: gc, facts: facts, resolutions: resolutions, failed: failed, recorder: selectRuleRecorder(ctx, installed)}
+	observing := pongoplain.ObservingOutput(ctx)
+	resolver := stepResolver{rule: r, gc: gc, facts: facts, resolutions: resolutions, failed: failed, recorder: selectRuleRecorder(ctx, installed), observing: observing}
 	var sentences []string
+	offset := 0
 	for i, step := range r.NextSteps.Steps {
-		text, calls := resolver.resolve(ctx, fmt.Sprintf("steps[%d]", i), i, step)
+		text, calls, spans := resolver.resolve(ctx, fmt.Sprintf("steps[%d]", i), i, step)
 		if strings.TrimSpace(text) != "" {
+			if len(sentences) > 0 {
+				offset++ // single space separator in strings.Join
+			}
+			for _, s := range spans {
+				out.CallSpans = append(out.CallSpans, pongoplain.EmittedValue{
+					Start: offset + s.Start,
+					End:   offset + s.End,
+					Value: s.Value,
+				})
+			}
 			sentences = append(sentences, text)
+			offset += len(text)
 		}
 		out.Calls = append(out.Calls, calls...)
 	}
@@ -446,6 +461,7 @@ type stepResolver struct {
 	resolutions *[]StepResolution
 	failed      map[string]error
 	recorder    *RuleBranchRecorder
+	observing   bool
 }
 
 func (sr stepResolver) joinedFailures() error {
@@ -464,7 +480,7 @@ func (sr stepResolver) joinedFailures() error {
 	return errors.Join(errs...)
 }
 
-func (sr stepResolver) resolve(ctx context.Context, branchPrefix string, stepIndex int, step NextStep) (string, []toolreach.Call) {
+func (sr stepResolver) resolve(ctx context.Context, branchPrefix string, stepIndex int, step NextStep) (string, []toolreach.Call, []pongoplain.EmittedValue) {
 	r, gc, facts, resolutions := sr.rule, sr.gc, sr.facts, sr.resolutions
 	ruleID := r.Qualified()
 	if _, unavailable := sr.failed[branchPrefix]; unavailable {
@@ -479,7 +495,7 @@ func (sr stepResolver) resolve(ctx context.Context, branchPrefix string, stepInd
 			})
 			appendUnselectedAlternatives(r, branchPrefix, 0, step.Or, resolutions)
 		}
-		return "", nil
+		return "", nil, nil
 	}
 	hasGuard := strings.TrimSpace(step.When) != ""
 	holder := newEvalHolder(gc, nil, nil)
@@ -503,7 +519,7 @@ func (sr stepResolver) resolve(ctx context.Context, branchPrefix string, stepInd
 			})
 			appendUnselectedAlternatives(r, branchPrefix, 0, step.Or, resolutions)
 		}
-		return "", nil
+		return "", nil, nil
 	}
 	if call, built := stepCall(step, gc, facts); built {
 		if sequence, reachable := gc.Reach.Sequence(ctx, call); reachable {
@@ -513,7 +529,32 @@ func (sr stepResolver) resolve(ctx context.Context, branchPrefix string, stepInd
 				bound[name] = value
 			}
 			bound[stepCallBinding], bound[stepLoadBinding] = sequenceBindings(sequence)
-			say := oarcore.RenderCopy(step.Say, bound)
+			var say string
+			var spans []pongoplain.EmittedValue
+			if sr.observing {
+				var bindings []oarcore.EmittedBinding
+				say, bindings = oarcore.RenderCopyWithBindings(step.Say, bound)
+				for _, b := range bindings {
+					switch b.Name {
+					case stepCallBinding:
+						spans = append(spans, pongoplain.EmittedValue{
+							Start: b.Start,
+							End:   b.End,
+							Value: sequence[len(sequence)-1].Text(),
+						})
+					case stepLoadBinding:
+						if len(sequence) == 2 {
+							spans = append(spans, pongoplain.EmittedValue{
+								Start: b.Start,
+								End:   b.End,
+								Value: sequence[0].Text(),
+							})
+						}
+					}
+				}
+			} else {
+				say = oarcore.RenderCopy(step.Say, bound)
+			}
 			if resolutions != nil {
 				outcome := StepOutcomeOmitted
 				var selected []toolreach.Call
@@ -537,7 +578,7 @@ func (sr stepResolver) resolve(ctx context.Context, branchPrefix string, stepInd
 				})
 				appendUnselectedAlternatives(r, branchPrefix, 0, step.Or, resolutions)
 			}
-			return say, sequence
+			return say, sequence, spans
 		}
 	}
 	recordRuleBranch(sr.recorder, ruleID, branchPrefix+".reach", stepIndex, gc, false)
@@ -555,11 +596,11 @@ func (sr stepResolver) resolve(ctx context.Context, branchPrefix string, stepInd
 		})
 	}
 	for j, alternative := range step.Or {
-		if text, calls := sr.resolve(ctx, fmt.Sprintf("%s.or[%d]", branchPrefix, j), stepIndex, alternative); strings.TrimSpace(text) != "" {
+		if text, calls, spans := sr.resolve(ctx, fmt.Sprintf("%s.or[%d]", branchPrefix, j), stepIndex, alternative); strings.TrimSpace(text) != "" {
 			if resolutions != nil {
 				appendUnselectedAlternatives(r, branchPrefix, j+1, step.Or[j+1:], resolutions)
 			}
-			return text, calls
+			return text, calls, spans
 		}
 	}
 	otherwise := oarcore.RenderCopy(step.Otherwise, facts)
@@ -567,7 +608,7 @@ func (sr stepResolver) resolve(ctx context.Context, branchPrefix string, stepInd
 		(*resolutions)[parentIdx].Outcome = StepOutcomeEmittedOtherwise
 		(*resolutions)[parentIdx].RenderedText = otherwise
 	}
-	return otherwise, nil
+	return otherwise, nil, nil
 }
 
 // sequenceBindings returns the step's own call text and, when the reader must
