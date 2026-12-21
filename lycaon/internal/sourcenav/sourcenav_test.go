@@ -2,11 +2,13 @@ package sourcenav_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -1073,72 +1075,96 @@ func TestReachPublicationExpiryPreservesCommittedPointerAndSuppressesUnpublished
 
 	for _, pol := range policies {
 		t.Run(pol.name, func(t *testing.T) {
-			// 1. evalCtx expires AFTER PublishReach succeeds while parentCtx is live:
+			// 1. Real 25 ms evalCtx expires AFTER PublishReach succeeds while parentCtx is live:
 			// the already-published pointer MUST be preserved (not dropped).
-			var cancelEval context.CancelFunc
-			var observedBudget time.Duration
-			pub := hookPublisher{fn: func(_ context.Context, _ sourcenav.ReachPublishRequest) (string, bool) {
-				cancelEval()
-				return "@output/reach/committed.txt", true
-			}}
-			svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), manifests, pub)
-			svc.SetEvalContextForTest(func(parent context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
-				observedBudget = budget
-				ctx, cancel := context.WithCancel(parent)
-				cancelEval = cancel
-				return ctx, cancel
+			synctest.Test(t, func(t *testing.T) {
+				pub := hookPublisher{fn: func(ctx context.Context, _ sourcenav.ReachPublishRequest) (string, bool) {
+					time.Sleep(sourcenav.DefaultForegroundBudget + time.Millisecond)
+					if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+						t.Errorf("expected real foreground deadline expiry, got %v", ctx.Err())
+					}
+					return "@output/reach/committed.txt", true
+				}}
+				svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), manifests, pub)
+				p, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
+					SessionID: "s1", ProjectID: "proj-exp", SessionOutputDir: "/out",
+					TurnID: "t1", CallerID: "c1", Observation: pol.obs,
+				})
+				if !ok || !p.HasNote() || p.Note.Policy != pol.want {
+					t.Fatalf("got ok=%v note=%+v, want policy %s", ok, p.Note, pol.want)
+				}
+				if p.Note.Pointer != "@output/reach/committed.txt" || !strings.Contains(p.Note.Summary, "@output/reach/committed.txt") {
+					t.Fatalf("committed publication dropped on post-commit evalCtx expiry: pointer=%q summary=%q", p.Note.Pointer, p.Note.Summary)
+				}
 			})
-			p, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
-				SessionID: "s1", ProjectID: "proj-exp", SessionOutputDir: "/out",
-				TurnID: "t1", CallerID: "c1", Observation: pol.obs,
-			})
-			if observedBudget != sourcenav.DefaultForegroundBudget {
-				t.Fatalf("foreground budget = %v, want %v", observedBudget, sourcenav.DefaultForegroundBudget)
-			}
-			if !ok || !p.HasNote() || p.Note.Policy != pol.want {
-				t.Fatalf("got ok=%v note=%+v, want policy %s", ok, p.Note, pol.want)
-			}
-			if p.Note.Pointer != "@output/reach/committed.txt" || !strings.Contains(p.Note.Summary, "@output/reach/committed.txt") {
-				t.Fatalf("committed publication dropped on post-commit evalCtx expiry: pointer=%q summary=%q", p.Note.Pointer, p.Note.Summary)
-			}
 
 			// 2. PublishReach declines (screening/storage/publish failure):
 			// note still renders without any false @output/reach/ link.
-			declinePub := hookPublisher{fn: func(context.Context, sourcenav.ReachPublishRequest) (string, bool) {
-				return "", false
-			}}
-			svcDecline := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), manifests, declinePub)
-			svcDecline.SetEvalContextForTest(func(parent context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
-				return context.WithCancel(parent)
+			synctest.Test(t, func(t *testing.T) {
+				declinePub := hookPublisher{fn: func(context.Context, sourcenav.ReachPublishRequest) (string, bool) {
+					return "", false
+				}}
+				svcDecline := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), manifests, declinePub)
+				pDec, okDec := svcDecline.Prepare(t.Context(), sourcenav.EvaluateInput{
+					SessionID: "s2", ProjectID: "proj-exp", SessionOutputDir: "/out",
+					TurnID: "t1", CallerID: "c1", Observation: pol.obs,
+				})
+				if !okDec || !pDec.HasNote() || pDec.Note.Policy != pol.want {
+					t.Fatalf("declined publish got ok=%v note=%+v, want policy %s", okDec, pDec.Note, pol.want)
+				}
+				if pDec.Note.Pointer != "" || strings.Contains(pDec.Note.Summary, "@output/reach/") {
+					t.Fatalf("declined publish leaked false pointer: pointer=%q summary=%q", pDec.Note.Pointer, pDec.Note.Summary)
+				}
 			})
-			pDec, okDec := svcDecline.Prepare(t.Context(), sourcenav.EvaluateInput{
-				SessionID: "s2", ProjectID: "proj-exp", SessionOutputDir: "/out",
-				TurnID: "t1", CallerID: "c1", Observation: pol.obs,
-			})
-			if !okDec || !pDec.HasNote() || pDec.Note.Policy != pol.want {
-				t.Fatalf("declined publish got ok=%v note=%+v, want policy %s", okDec, pDec.Note, pol.want)
-			}
-			if pDec.Note.Pointer != "" || strings.Contains(pDec.Note.Summary, "@output/reach/") {
-				t.Fatalf("declined publish leaked false pointer: pointer=%q summary=%q", pDec.Note.Pointer, pDec.Note.Summary)
-			}
 
-			// 3. parentCtx canceled during PublishReach: note is suppressed cleanly.
-			parentCtx, cancelParent := context.WithCancel(t.Context())
-			cancelParentPub := hookPublisher{fn: func(context.Context, sourcenav.ReachPublishRequest) (string, bool) {
-				cancelParent()
-				return "@output/reach/canceled.txt", true
-			}}
-			svcCanceled := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), manifests, cancelParentPub)
-			svcCanceled.SetEvalContextForTest(func(parent context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
-				return context.WithCancel(parent)
+			// 3. Real 25 ms evalCtx expires BEFORE PublishReach is called:
+			// PublishReach is not called and no false @output/reach/ link is emitted.
+			synctest.Test(t, func(t *testing.T) {
+				var publishCalls int
+				slowManifest := manifest
+				slowManifest.Files = []navcapture.PinnedFile{{
+					RootID: "r1", Path: "caller/use.go", Size: int64(len(callerSrc)), ContentDigest: "d-caller-slow",
+					ReadBytes: func(ctx context.Context) ([]byte, error) {
+						time.Sleep(sourcenav.DefaultForegroundBudget + time.Millisecond)
+						if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+							t.Errorf("expected real foreground deadline expiry in ReadBytes, got %v", ctx.Err())
+						}
+						return callerSrc, nil
+					},
+				}}
+				pub := hookPublisher{fn: func(context.Context, sourcenav.ReachPublishRequest) (string, bool) {
+					publishCalls++
+					return "@output/reach/should-not-publish.txt", true
+				}}
+				svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), staticManifestProvider{manifest: slowManifest, ok: true}, pub)
+				pExp, okExp := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
+					SessionID: "s-preexp", ProjectID: "proj-exp", SessionOutputDir: "/out",
+					TurnID: "t1", CallerID: "c1", Observation: pol.obs,
+				})
+				if publishCalls != 0 {
+					t.Fatalf("PublishReach called %d times after evalCtx expiry, want 0", publishCalls)
+				}
+				if okExp && pExp.HasNote() && (pExp.Note.Pointer != "" || strings.Contains(pExp.Note.Summary, "@output/reach/")) {
+					t.Fatalf("expired pre-publish emitted false pointer: pointer=%q summary=%q", pExp.Note.Pointer, pExp.Note.Summary)
+				}
 			})
-			pCan, okCan := svcCanceled.Prepare(parentCtx, sourcenav.EvaluateInput{
-				SessionID: "s3", ProjectID: "proj-exp", SessionOutputDir: "/out",
-				TurnID: "t1", CallerID: "c1", Observation: pol.obs,
+
+			// 4. parentCtx canceled during PublishReach: note is suppressed cleanly.
+			synctest.Test(t, func(t *testing.T) {
+				parentCtx, cancelParent := context.WithCancel(t.Context())
+				cancelParentPub := hookPublisher{fn: func(context.Context, sourcenav.ReachPublishRequest) (string, bool) {
+					cancelParent()
+					return "@output/reach/canceled.txt", true
+				}}
+				svcCanceled := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 16, 1<<20), manifests, cancelParentPub)
+				pCan, okCan := svcCanceled.Prepare(parentCtx, sourcenav.EvaluateInput{
+					SessionID: "s3", ProjectID: "proj-exp", SessionOutputDir: "/out",
+					TurnID: "t1", CallerID: "c1", Observation: pol.obs,
+				})
+				if okCan && pCan.HasNote() {
+					t.Fatalf("canceled parentCtx must suppress note, got %+v", pCan.Note)
+				}
 			})
-			if okCan && pCan.HasNote() {
-				t.Fatalf("canceled parentCtx must suppress note, got %+v", pCan.Note)
-			}
 		})
 	}
 }

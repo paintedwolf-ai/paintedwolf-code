@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
@@ -327,7 +328,6 @@ type endToEndSourceNavFixture struct {
 	outputViews *outputviews.Manager
 	sess        *api.Session
 	pfSvc       *policyfacts.Service
-	navSvc      *sourcenav.Service
 	getLastOut  func() *tools.ToolInvocationOut
 }
 
@@ -341,11 +341,6 @@ func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
 
 	env := setupEndToEndSourceNavFixture(t, endToEndSourceNavOptions{})
-	var observedBudget time.Duration
-	env.navSvc.SetEvalContextForTest(func(parent context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
-		observedBudget = budget
-		return context.WithCancel(parent)
-	})
 
 	// 1. Run a REAL command reading pkg/target.go so SourceNav facts come from production command delivery.
 	raw1, err := env.f.Call(t, t.Context(), "cat pkg/target.go")
@@ -355,20 +350,22 @@ func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 		t.Fatalf("real command did not record SourceNav.AreaReads: out=%+v", lastOut)
 	}
 
-	// 2. Run REAL OAR post-tool evaluation and verify rendered SOURCE_AREA_CONTEXT note with @output/reach/ pointer.
-	advisoryCtx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
-		SessionID:        env.sess.ID,
-		ProjectID:        env.proj.ID,
-		TurnID:           "turn-e2e-1",
-		CallerID:         env.sess.ID,
-		OccurrenceKey:    "call-e2e-1",
-		SessionOutputDir: env.f.OutputDir,
-		Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+	// 2. Run REAL OAR post-tool evaluation inside a synctest bubble so the real production
+	// 25 ms context.WithTimeout is enforced without racing host disk/SQLite I/O.
+	var delivered string
+	var afterFacts guidance.ToolResultFacts
+	synctest.Test(t, func(t *testing.T) {
+		advisoryCtx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
+			SessionID:        env.sess.ID,
+			ProjectID:        env.proj.ID,
+			TurnID:           "turn-e2e-1",
+			CallerID:         env.sess.ID,
+			OccurrenceKey:    "call-e2e-1",
+			SessionOutputDir: env.f.OutputDir,
+			Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+		})
+		delivered, afterFacts = env.pfSvc.AfterTool(advisoryCtx, env.sess, "command", map[string]any{"command": "cat pkg/target.go"}, raw1, 1, lastOut.Facts)
 	})
-	delivered, afterFacts := env.pfSvc.AfterTool(advisoryCtx, env.sess, "command", map[string]any{"command": "cat pkg/target.go"}, raw1, 1, lastOut.Facts)
-	if observedBudget != sourcenav.DefaultForegroundBudget {
-		t.Fatalf("foreground budget = %v, want %v", observedBudget, sourcenav.DefaultForegroundBudget)
-	}
 	if !afterFacts.HasCode(sourcenav.PolicyAreaContext) {
 		t.Fatalf("expected SOURCE_AREA_CONTEXT from real command delivery, got codes=%v delivered=%q", afterFacts.Codes, delivered)
 	}
@@ -384,11 +381,6 @@ func TestEndToEndWriteCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.
 	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
 
 	env := setupEndToEndSourceNavFixture(t, endToEndSourceNavOptions{})
-	var observedBudget time.Duration
-	env.navSvc.SetEvalContextForTest(func(parent context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
-		observedBudget = budget
-		return context.WithCancel(parent)
-	})
 
 	// 1. Run a REAL command mutating pkg/target.go signature so SourceNav.Writes comes from production command delivery.
 	writeCmd := "printf 'package pkg\\n\\nfunc Alpha(n int) int {\\n\\treturn n\\n}\\n' > pkg/target.go"
@@ -399,20 +391,22 @@ func TestEndToEndWriteCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.
 		t.Fatalf("real write command did not record SourceNav.Writes: out=%+v", lastOut)
 	}
 
-	// 2. Run REAL OAR post-tool evaluation and verify rendered SOURCE_WRITE_CALLS note with @output/reach/ pointer.
-	advisoryCtx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
-		SessionID:        env.sess.ID,
-		ProjectID:        env.proj.ID,
-		TurnID:           "turn-e2e-write-1",
-		CallerID:         env.sess.ID,
-		OccurrenceKey:    "call-e2e-write-1",
-		SessionOutputDir: env.f.OutputDir,
-		Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+	// 2. Run REAL OAR post-tool evaluation inside a synctest bubble so the real production
+	// 25 ms context.WithTimeout is enforced without racing host disk/SQLite I/O.
+	var delivered string
+	var afterFacts guidance.ToolResultFacts
+	synctest.Test(t, func(t *testing.T) {
+		advisoryCtx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
+			SessionID:        env.sess.ID,
+			ProjectID:        env.proj.ID,
+			TurnID:           "turn-e2e-write-1",
+			CallerID:         env.sess.ID,
+			OccurrenceKey:    "call-e2e-write-1",
+			SessionOutputDir: env.f.OutputDir,
+			Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+		})
+		delivered, afterFacts = env.pfSvc.AfterTool(advisoryCtx, env.sess, "command", map[string]any{"command": writeCmd}, raw1, 1, lastOut.Facts)
 	})
-	delivered, afterFacts := env.pfSvc.AfterTool(advisoryCtx, env.sess, "command", map[string]any{"command": writeCmd}, raw1, 1, lastOut.Facts)
-	if observedBudget != sourcenav.DefaultForegroundBudget {
-		t.Fatalf("foreground budget = %v, want %v", observedBudget, sourcenav.DefaultForegroundBudget)
-	}
 	if !afterFacts.HasCode(sourcenav.PolicyWriteCalls) {
 		t.Fatalf("expected SOURCE_WRITE_CALLS from real write command delivery, got codes=%v delivered=%q", afterFacts.Codes, delivered)
 	}
@@ -450,30 +444,17 @@ func TestEndToEndReachPublicationUnavailableOrExpiredLeavesNoFalseLinkOrAccess(t
 	for _, mode := range modes {
 		for _, tc := range cases {
 			t.Run(mode.name+"/"+tc, func(t *testing.T) {
-				var cancelEval context.CancelFunc
-				opts := endToEndSourceNavOptions{}
-				switch tc {
-				case "screen_error":
-					opts.screenText = func(context.Context, string, string) (string, error) {
-						return "", errors.New("screening failed")
-					}
-				case "output_views_unavailable":
-					opts.disableOutputViews = true
-				case "eval_expired_during_screen":
-					opts.screenText = func(_ context.Context, _, text string) (string, error) {
-						cancelEval()
+				var screenHook func(ctx context.Context, sessionID, text string) (string, error)
+				opts := endToEndSourceNavOptions{
+					disableOutputViews: tc == "output_views_unavailable",
+					screenText: func(ctx context.Context, sessionID, text string) (string, error) {
+						if screenHook != nil {
+							return screenHook(ctx, sessionID, text)
+						}
 						return text, nil
-					}
+					},
 				}
 				env := setupEndToEndSourceNavFixture(t, opts)
-				env.navSvc.SetEvalContextForTest(func(parent context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
-					if budget != sourcenav.DefaultForegroundBudget {
-						t.Errorf("foreground budget = %v, want %v", budget, sourcenav.DefaultForegroundBudget)
-					}
-					ctx, cancel := context.WithCancel(parent)
-					cancelEval = cancel
-					return ctx, cancel
-				})
 
 				raw, err := env.f.Call(t, t.Context(), mode.cmd)
 				testutil.FailErr(t, "real command "+mode.name, err)
@@ -488,16 +469,34 @@ func TestEndToEndReachPublicationUnavailableOrExpiredLeavesNoFalseLinkOrAccess(t
 					t.Fatalf("missing SourceNav.AreaReads for %s", mode.name)
 				}
 
-				advisoryCtx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
-					SessionID:        env.sess.ID,
-					ProjectID:        env.proj.ID,
-					TurnID:           "turn-unavail-" + mode.name + "-" + tc,
-					CallerID:         env.sess.ID,
-					OccurrenceKey:    "call-unavail-" + mode.name + "-" + tc,
-					SessionOutputDir: env.f.OutputDir,
-					Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+				var delivered string
+				var afterFacts guidance.ToolResultFacts
+				synctest.Test(t, func(t *testing.T) {
+					switch tc {
+					case "screen_error":
+						screenHook = func(context.Context, string, string) (string, error) {
+							return "", errors.New("screening failed")
+						}
+					case "eval_expired_during_screen":
+						screenHook = func(ctx context.Context, _, text string) (string, error) {
+							time.Sleep(sourcenav.DefaultForegroundBudget + time.Millisecond)
+							if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+								t.Errorf("expected real foreground deadline expiry during screenText, got %v", ctx.Err())
+							}
+							return text, nil
+						}
+					}
+					advisoryCtx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
+						SessionID:        env.sess.ID,
+						ProjectID:        env.proj.ID,
+						TurnID:           "turn-unavail-" + mode.name + "-" + tc,
+						CallerID:         env.sess.ID,
+						OccurrenceKey:    "call-unavail-" + mode.name + "-" + tc,
+						SessionOutputDir: env.f.OutputDir,
+						Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+					})
+					delivered, afterFacts = env.pfSvc.AfterTool(advisoryCtx, env.sess, "command", map[string]any{"command": mode.cmd}, raw, 1, lastOut.Facts)
 				})
-				delivered, afterFacts := env.pfSvc.AfterTool(advisoryCtx, env.sess, "command", map[string]any{"command": mode.cmd}, raw, 1, lastOut.Facts)
 				if !afterFacts.HasCode(mode.wantPolicy) {
 					t.Fatalf("expected %s note without false pointer, got codes=%v delivered=%q", mode.wantPolicy, afterFacts.Codes, delivered)
 				}
@@ -603,7 +602,6 @@ func setupEndToEndSourceNavFixture(t *testing.T, opts endToEndSourceNavOptions) 
 		outputViews: outputViews,
 		sess:        sess,
 		pfSvc:       pfSvc,
-		navSvc:      navSvc,
 		getLastOut:  func() *tools.ToolInvocationOut { return lastOut },
 	}
 }
