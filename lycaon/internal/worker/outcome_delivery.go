@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -57,6 +58,10 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 	}
 	if status != string(api.WorkerSummaryStatusNeedsDecision) && b.OnJobRetired != nil {
 		b.OnJobRetired(ctx, task.ChildSessionID, jobID)
+	}
+	task.Report = workercompletion.ReportFromWire(result.CompletionReport)
+	if !workeroutcomes.SummaryInputWakesCoordinator(task, status) {
+		return errors.Join(errs...)
 	}
 	watchClaimed := false
 	if b.OnWorkerWatchTerminal != nil {
@@ -131,11 +136,26 @@ func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task work
 	if parentID == "" || b.Workers == nil {
 		return
 	}
+	if !workeroutcomes.SummaryInputWakesCoordinator(task, status) {
+		return
+	}
 	if api.WorkerSummaryLegSucceeded(api.WorkerSummaryStatus(status)) {
 		b.Closure.Arm(ctx, parentID, jobID)
 	}
 	if (strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "") && b.Loop != nil {
-		b.Loop.NudgeLegFinished(ctx, parentID, time.Now().UTC(), task.LegID)
+		resultID := strings.TrimSpace(task.ResultHandle)
+		if resultID == "" {
+			resultID = strings.TrimSpace(jobID)
+		}
+		b.Loop.NudgeLegFinished(
+			ctx,
+			parentID,
+			time.Now().UTC(),
+			task.LegID,
+			task.Round,
+			resultID,
+			workeroutcomes.SummaryInputAssignmentComplete(task, status),
+		)
 		return
 	}
 	if !api.WorkerResultStatusReactable(status) {
@@ -157,7 +177,7 @@ type WorkerTerminalEvents interface {
 	AfterTerminal(context.Context, string, string, anchor.Envelope)
 }
 type WorkerLegWakes interface {
-	NudgeLegFinished(context.Context, string, time.Time, string)
+	NudgeLegFinished(ctx context.Context, parentID string, completedAt time.Time, legID string, round int, resultID string, legFinished bool)
 }
 
 type WorkerCycleWakeState interface {

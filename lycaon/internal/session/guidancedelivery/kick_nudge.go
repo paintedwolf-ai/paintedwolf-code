@@ -285,7 +285,7 @@ func (m *Service) renderContext(ctx context.Context, sessionID string) (kick.Coo
 	if err != nil {
 		return kick.CoordinatorKickRenderContext{}, false, fmt.Errorf("load session transcript: %w", err)
 	}
-	rc.PartialWorkers = len(surface.PartialWorkerSummaryJobIDs(msgs))
+	rc.PartialWorkers = len(workeroutcomes.WorkersNeedingCoordinator(msgs, 0))
 	if !sess.IsWorkerChild() {
 		paths := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workers, sess.ProjectID, sess.ID)
 		if len(paths) > 0 {

@@ -60,6 +60,11 @@ func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (
 	if m == nil || jobID == "" {
 		return true, facts, nil
 	}
+	if m.tasks != nil {
+		if task, ok := m.tasks.Get(jobID); ok && task != nil && !TaskResultWakesCoordinator(task) {
+			return false, facts, nil
+		}
+	}
 	var factsLoaded bool
 	if m.resultFacts != nil {
 		disp, ack, ok, err := m.resultFacts(ctx, jobID)
@@ -113,6 +118,11 @@ func (m *Results) ObserveCompletion(ctx context.Context, sessionID, jobID string
 	jobID = strings.TrimSpace(jobID)
 	if m == nil || jobID == "" {
 		return CompletionObservation{Owed: true, Facts: facts}, nil
+	}
+	if m.tasks != nil {
+		if task, ok := m.tasks.Get(jobID); ok && task != nil && !TaskResultWakesCoordinator(task) {
+			return CompletionObservation{Owed: false, Facts: facts}, nil
+		}
 	}
 	var notice map[string]any
 	var hasNotice bool

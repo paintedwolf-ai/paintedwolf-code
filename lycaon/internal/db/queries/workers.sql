@@ -530,6 +530,7 @@ ORDER BY oldest_unread_at, w.created_at, w.id;
 
 -- name: GetWorkerRoundWireByJob :one
 SELECT w.id AS worker_record_id, w.name AS worker_name, r.ordinal,
+       r.next_round, r.next_refused,
        CAST(COALESCE(res.id, '') AS TEXT) AS result_id,
        r.checkpoint_id, r.review_subject_json,
        CAST(COALESCE(r.settled_at, '') AS TEXT) AS settled_at,

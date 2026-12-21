@@ -49,17 +49,8 @@ func batchReadyIgnoringProgress(state surface.ImplementSessionState, history []a
 // OpenRepairSinceUserIntent reports unresolved worker or verification failures.
 func OpenRepairSinceUserIntent(history []api.Message, verifyRepair bool) bool {
 	since := api.UserIntentBoundary(history)
-	for i := since; i < len(history); i++ {
-		if summary := history[i].WorkerSummary; summary != nil &&
-			(summary.Status == api.WorkerSummaryStatusPartial || summary.Status == api.WorkerSummaryStatusFailed) {
-			return true
-		}
-	}
-	for _, env := range TerminalWorkerEnvelopesSince(history, since) {
-		leg := EnvelopeLegStatus(env)
-		if leg == "partial" || leg == "blocked" {
-			return true
-		}
+	if len(WorkersNeedingCoordinator(history, since)) > 0 {
+		return true
 	}
 	return verifyRepair
 }
@@ -87,20 +78,22 @@ func OpenWorkerEnvelopeSince(history []api.Message, sinceIdx int) bool {
 }
 
 func terminalEnvelopesLegCompleteSince(history []api.Message, sinceIdx int) bool {
-	for _, env := range TerminalWorkerEnvelopesSince(history, sinceIdx) {
-		leg := EnvelopeLegStatus(env)
-		if leg != "complete" {
-			return false
+	for _, w := range WorkersNeedingCoordinator(history, sinceIdx) {
+		if w.Status == api.WorkerSummaryStatusFailed || w.Status == api.WorkerSummaryStatusCanceled {
+			continue
 		}
+		return false
 	}
 	return true
 }
 
-// TerminalWorkerEnvelopesSince returns worker completion envelopes since sinceIdx.
+// TerminalWorkerEnvelopesSince returns delivered worker completion envelopes
+// since sinceIdx for evidence collection.
 func TerminalWorkerEnvelopesSince(history []api.Message, sinceIdx int) []workercompletion.WorkerCompletionEnvelope {
 	var out []workercompletion.WorkerCompletionEnvelope
 	for i := sinceIdx; i < len(history); i++ {
-		if !surface.TerminalWorkerCompletionMessage(history[i]) {
+		meta := history[i].WorkerSummary
+		if meta == nil || (meta.Status != api.WorkerSummaryStatusComplete && meta.Status != api.WorkerSummaryStatusPartial) {
 			continue
 		}
 		env, ok := ParseMessageWorkerEnvelope(history[i])
