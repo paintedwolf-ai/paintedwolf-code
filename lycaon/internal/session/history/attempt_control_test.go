@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
-	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -106,7 +105,7 @@ func TestRelevantChangeResumesSuppressedWorkAC_COMP_02(t *testing.T) {
 			testutil.FailErr(t, "publish coverage", f.sqlStore.Compaction.PutCompactionView(t.Context(), f.sess.ID, *view))
 		}},
 		{"relevant configuration", func(t *testing.T, f *attemptFixture) {
-			cfg := attemptConfig(t)
+			cfg := attemptConfig()
 			cfg.MinSavingsPct++
 			f.svc.SetCompactor(compaction.NewSimpleCompactor(cfg, f.provider))
 		}},
@@ -143,7 +142,7 @@ func TestRelevantChangeResumesSuppressedWorkAC_COMP_02(t *testing.T) {
 			_, err := f.svc.ForceCompact(t.Context(), f.sess.ID)
 			testutil.FailErr(t, "force compact", err)
 		}
-		f.awaitSynthesis(t)
+		f.awaitProvider(t)
 		close(f.provider.release)
 		f.settle(t)
 		if f.provider.count() != 2 {
@@ -162,7 +161,7 @@ func TestStaleCompletionLeavesNewerStateAC_COMP_03(t *testing.T) {
 		sess, err := f.sqlStore.Sessions.Get(t.Context(), f.sess.ID)
 		testutil.FailErr(t, "read session", err)
 		f.svc.Schedule(t.Context(), sess)
-		f.awaitSynthesis(t)
+		f.awaitProvider(t)
 		return f
 	}
 	publishNewer := func(t *testing.T, f *attemptFixture) {
@@ -323,7 +322,8 @@ func TestTransientFailureRetriesOnVirtualClockAC_COMP_04(t *testing.T) {
 		f := newAttemptFixture(t, failWith(overloaded(0)))
 		f.seedRejectablePage(t)
 		f.schedule(t)
-		cfg := limitstest.Budget(t, attemptConfig(t), limitstest.Window{Tokens: 1 << 21, TriggerPct: 50, HardCeilingPct: 50, TargetPct: 5})
+		cfg := attemptConfig()
+		cfg.HardCeilingTokens, cfg.TargetTokens = 1_000_000, 100_000
 		f.svc.SetCompactor(compaction.NewSimpleCompactor(cfg, f.provider))
 		f.clock.advance(transientRetryDelays[0])
 		f.settle(t)
@@ -358,14 +358,7 @@ func TestTransientFailureRetriesOnVirtualClockAC_COMP_04(t *testing.T) {
 		f.seedRejectablePage(t)
 		f.schedule(t)
 		occupied, release := make(chan struct{}), make(chan struct{})
-		occupy := func(ctx context.Context) {
-			close(occupied)
-			select {
-			case <-release:
-			case <-ctx.Done():
-			}
-		}
-		if !f.svc.Runner.Synthesis.Start(t.Context(), f.sess.ID, occupy) {
+		if !f.svc.Runner.Synthesis.Start(t.Context(), f.sess.ID, func(context.Context) { close(occupied); <-release }) {
 			t.Fatal("could not occupy synthesis")
 		}
 		<-occupied
@@ -400,7 +393,7 @@ func TestTransientFailureRetriesOnVirtualClockAC_COMP_04(t *testing.T) {
 		testutil.FailErr(t, "load", err)
 		fitted, err := f.svc.FitRequest(t.Context(), sess, history, requestFor(sess, "Standing instructions.", history), feedBudgets{&feedWindow{window: 1 << 20}}, nil)
 		testutil.FailErr(t, "fit during backoff", err)
-		if input, hard := modelcall.EstimateRequestInput(fitted), attemptConfig(t).HardCeilingTokens; input > hard {
+		if input, hard := modelcall.EstimateRequestInput(fitted), attemptConfig().HardCeilingTokens; input > hard {
 			t.Fatalf("input %d exceeds ceiling %d", input, hard)
 		}
 		f.settle(t)
@@ -613,7 +606,7 @@ func TestAttemptControlFailsOpenOnStoreFaults(t *testing.T) {
 // rewindFrom truncates a session from anchor through the committed rewind path.
 func rewindFrom(t *testing.T, st interface {
 	PrepareRewind(context.Context, store.RewindOperation) error
-	SetRewindPhase(context.Context, string, store.RewindStatus, string) error
+	SetRewindPhase(context.Context, string, string, string) error
 	CommitRewind(context.Context, string, string, string, api.RewindSessionResponse) (int, error)
 }, sessionID, anchor string) {
 	t.Helper()

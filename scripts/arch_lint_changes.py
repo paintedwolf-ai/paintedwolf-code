@@ -15,7 +15,7 @@ Policy, including the test-support package rule, is scripts/arch-lint-policy.jso
 """
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 import os
 from pathlib import Path
@@ -227,7 +227,7 @@ def unparam(root, base, linter, packages, env=None):
         return []
     run_env = analysis_tools.toolchain_env(root) if env is None else env
     result = subprocess.run(
-        [str(linter), "run", "--no-config", "--default=none", "--enable=unparam", "--tests=false",
+        [str(linter), "run", "--concurrency", os.environ.get("GOMAXPROCS", "0"), "--no-config", "--default=none", "--enable=unparam", "--tests=false",
          f"--new-from-rev={base}", "--output.json.path=stdout", "--output.text.path=stderr", *packages],
         cwd=root / "lycaon", capture_output=True, text=True, env=run_env)
     if result.returncode not in (0, 1):
@@ -282,6 +282,22 @@ def everything(root, policy, binary, env=None):
     return header, findings, False
 
 
+@contextmanager
+def module_toolchain(root):
+    """Keep go/packages on the module toolchain even when probing with modules off."""
+    goroot = run(["go", "env", "GOROOT"], cwd=root / "lycaon").strip()
+    path, previous = os.environ["PATH"], os.environ.get("GOROOT")
+    try:
+        os.environ.update(GOROOT=goroot, PATH=str(Path(goroot) / "bin") + os.pathsep + path)
+        yield
+    finally:
+        os.environ["PATH"] = path
+        if previous is None:
+            os.environ.pop("GOROOT", None)
+        else:
+            os.environ["GOROOT"] = previous
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--all", action="store_true", help="list every finding at the working tree")
@@ -290,7 +306,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     policy = json.loads(POLICY.read_text())
     # Each run builds its binary and judges its base in its own directory.
-    with tempfile.TemporaryDirectory(prefix="arch-lint-") as directory:
+    den_only = args.prepare_den_base or (args.den and not args.all)
+    toolchain = nullcontext() if den_only else module_toolchain(ROOT)
+    with toolchain, tempfile.TemporaryDirectory(prefix="arch-lint-") as directory:
         work = Path(directory)
         if args.prepare_den_base:
             prepare_den_dependencies(ROOT, policy, work)

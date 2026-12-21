@@ -14,30 +14,20 @@ and updates are in [Release](operations/release.md) and
 
 ## Prerequisites
 
-- macOS on Apple silicon at or above `lycaon/internal/platformfloor/macos_floor.txt`
-  with Xcode Command Line Tools, or Linux on x86_64 or aarch64 with a C/C++
-  toolchain, CMake, pkg-config, OpenSSL, Vulkan development libraries and the
-  packages in `.github/actions/setup-linux-native/packages.txt` (Linux aarch64
-  also needs `glslc`).
-- Go at the `go` directive in `lycaon/go.mod`, Bun at `.bun-version`, Node at
-  `.node-version`, and Rust through rustup, which reads `rust-toolchain.toml`.
-- The decision-engine heads, restored to the shared artifact bin's
-  `decide-heads/` directory or selected with `BIALY_HEADS_DIR`
-  ([decision model](dependencies.md#decision-model)). Without them the
-  development engine build cannot complete.
+- macOS on Apple silicon (`>= lycaon/internal/platformfloor/macos_floor.txt`)
+  with Xcode Command Line Tools, or Linux (x86_64/aarch64) with C/C++, CMake,
+  pkg-config, OpenSSL, Vulkan dev libs, `.github/actions/setup-linux-native/packages.txt`
+  (plus `glslc` on Linux aarch64).
+- Go (`lycaon/go.mod`), Bun (`.bun-version`), Node (`.node-version`), and Rust
+  via rustup (`rust-toolchain.toml`).
 
-`./task setup-dev` checks each of these. Native Python engine selection and
-qualification are in [`scripts/portable-python/README.md`](../scripts/portable-python/README.md).
-The Nix flake also provides Linux development shells (`nix develop`). Nix builds and admitted release rehearsal children, including the candidate executable, receive only variables in the [release build allowlist](../scripts/linux_release/build_environment.py).
-
-Linux hosts with `kernel.apparmor_restrict_unprivileged_userns = 1` keep that
-sysctl; `setup-dev` neither checks nor installs AppArmor profiles. Installed
-packages ship the `painted-wolf-code` AppArmor profile, which grants user
-namespaces to the package's own executables ([security](security.md)). For
-development, the static
-[verification profile](../.github/actions/setup-verification/apparmor-verification-userns)
-covers compiled test binaries, and [`action.yml`](../.github/actions/setup-verification/action.yml)
-generates further rules for development sidecars.
+Full setup verifies pinned [decision heads](dependencies.md#decision-model) in
+the shared artifact bin and downloads them if missing; set `BIALY_HEADS_DIR` to
+verify a local bundle without downloading or modifying it. Native Python
+selection is in [`scripts/portable-python/README.md`](../scripts/portable-python/README.md).
+The Nix flake provides Linux shells (`nix develop`); Nix builds and admitted
+release rehearsal children receive only the
+[release build allowlist](../scripts/linux_release/build_environment.py).
 
 ## First-time setup
 
@@ -46,31 +36,39 @@ generates further rules for development sidecars.
 ./task gitengine:fetch   # in each fresh worktree, before tests that use Git
 ```
 
-Verification copies the staged Git bundle without provisioning it, so fresh
-worktrees fetch it first. Hosted and offline lanes use
-`./task setup-dev -- --ci-inputs` (`./task --summary setup-dev` lists flags).
-On fresh macOS hosts, `scripts/provision-host.sh` handles everything except
-GitHub SSH, passwordless sudo, and `gh auth login`.
+Verification copies staged inputs into its captured tree without fetching missing
+ones, so prepare each fresh worktree first. Hosted and offline hosts use
+`./task setup-dev -- --ci-inputs` (`./task --summary setup-dev` lists modes).
+Run `./task` from the repository root; with direnv, setup allows `.envrc`.
 
-Run `./task` from the repo root (with direnv, `.envrc` enables bare `task`;
-setup never edits shell profiles).
+### Apple silicon hosts
+
+With Xcode licensed, run `scripts/provision-host.sh` on the Mac for a persistent
+checkout (`REPO_DIR`, default `~/git/github/paintedwolf-code`; needs passwordless
+sudo for Homebrew and `gh auth login` to clone).
+
+For an ephemeral Mac runner, run `scripts/toolchain/provision-mac-runner.sh
+user@host` from a trusted workstation with SSH key access and a verified host
+key. It stages `HEAD` and verified decision heads (`BIALY_HEADS_DIR` overrides
+the local bin cache) without agent forwarding or remote GitHub login, runs
+`provision-host.sh --runner`, and removes the temporary checkout, build tree,
+and direnv approval on exit while keeping shared caches and toolchains. Move
+differing remote decision heads aside only when idle.
 
 ### Build outputs, caches, and locks
 
-Nothing the tooling writes lives inside the checkout.
-[`scripts/artifact_paths.py`](../scripts/artifact_paths.py) resolves four roots
-and `scripts/artifact-paths.sh` exports them to every script:
+Tooling writes outside the checkout. [`scripts/artifact_paths.py`](../scripts/artifact_paths.py)
+resolves four roots (exported by `scripts/artifact-paths.sh`):
 
-- the **artifact root**: receipts, logs, captures, background jobs and
-  performance reports for this checkout;
-- the **build directory**: executables compiled from this checkout;
-- the **tool directory**: pinned third-party tools shared by every checkout;
-- the **lock root**: snapshot and capture locks.
+- **artifact root**: receipts, logs, captures, background jobs, and perf reports;
+- **build directory**: executables compiled from this checkout;
+- **tool directory**: pinned third-party tools shared across checkouts;
+- **lock root**: snapshot and capture locks.
 
 `pw-document-core` builds are shared by source digest. Per-checkout roots key on
-checkout name and path hash, so scratch worktrees never overwrite main builds.
-Run `python3 scripts/artifact_paths.py artifacts|build|bin|locks` to print a
-root (`--help` lists override variables).
+checkout name and path hash so scratch worktrees never overwrite main builds.
+Print any root with `python3 scripts/artifact_paths.py artifacts|build|bin|locks`
+(`--help` lists overrides).
 
 ### Credentials in development
 
@@ -217,12 +215,10 @@ sessions before you open the large provider log.
   capture means naming it once.
 - **Capture never slows product work.** Performance records and console output
   go through bounded asynchronous sinks that drop and count instead of blocking.
-- **Timeline captures.** Compositing and repaint cost show only in a Web
+- **Timeline captures.** Compositing and repaint cost are visible only in a Web
   Inspector timeline of a `den:app` build. Pair each recording with
-  `den-perf.jsonl`, which names what ran during each stall; record one
-  interaction per capture.
-- **Foreground waits.** `msg="host phase"` records carry `call_id`, `phase`
-  and `state`; credential waits add `joined_job_id`.
+  `den-perf.jsonl`, which names what was running during each stall, and record
+  one interaction per capture.
 
 ## Scanner and engine pins
 
@@ -251,8 +247,6 @@ bundled-or-absent rule ([dependencies](dependencies.md)).
   name, `x-go-type` supplies an explicit representation, and `x-go-field-order`
   is needed only when Go order differs from schema order. Unsupported shapes
   fail generation rather than inventing a representation.
-- **Exported bounds and wire constants:** schemas marked `x-export-bounds` or
-  `x-wire-constant` are projected by `lycaon/cmd/codegen-operations`.
 - **Person actions:** every non-read operation declares `x-person-action:
   record` or `none` ([who acted](authorization.md#who-acted)).
 - **Closed wire enums:** edit `docs/openapi/vocab/<Enum>.yaml` →
@@ -331,10 +325,10 @@ therefore declare their variables in `FIXTURE_REFRESHES` in
 copies changed files back; a refresh variable missing from that list is a false
 green. Rerun without the variable to prove the new fixture.
 
-Each operation runs under a leased directory on the host's configured `TMPDIR`
-volume (shared admission) with its own home, config and temp directories,
-reclaimed once no descendant holds the lease, including stuck FUSE mounts.
-Publishing evidence takes only a short lock. Repository generators take an exclusive writer slot and publish changed
+Each operation runs under a leased directory with its own home, config and
+temporary directories, reclaimed once no descendant holds the lease, including
+processes stuck on their own FUSE mounts. Publishing evidence takes only a short
+lock. Repository generators take an exclusive writer slot and publish changed
 files under an epoch, while compiles and tests hold nothing and rerun if a real
 publish landed mid-run, so a slow suite never starves code generation
 (`bash scripts/repo-snapshot-lock.sh status` shows the writer and queue). Git

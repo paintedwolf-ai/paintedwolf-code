@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 from pathlib import Path
 import struct
 import subprocess
@@ -45,6 +46,109 @@ class DecisionReleaseTests(unittest.TestCase):
 
     def save(self):
         self.manifest.write_text(json.dumps(self.release))
+
+    def setup_fixture(self):
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        for name in ("setup-dev.sh", "stage-decide-heads.py"):
+            shutil.copyfile(Path(__file__).with_name(name), scripts / name)
+        self.manifest = self.root / "lycaon/config/packs/painted-wolf/platform/host/decision-release.json"
+        self.manifest.parent.mkdir(parents=True)
+        self.save()
+        (self.root / "lycaon/go.mod").write_text("go 1.26.0\n")
+        (self.root / ".bun-version").write_text("1.0.0")
+        (self.root / ".node-version").write_text("20.0.0")
+        (self.root / "rust-toolchain.toml").write_text('channel = "1.99.0"\n')
+        self.cache = self.root / "bin/decide-heads"
+        self.calls = self.root / "requests"
+        (scripts / "artifact-paths.sh").write_text('export PW_BIN_DIR="$PWD/bin"\n')
+        (scripts / "lint-go.sh").write_text("exit 0\n")
+        (scripts / "workflow_lint").mkdir()
+        (scripts / "workflow_lint" / "__main__.py").write_text("import sys\nsys.exit(0)\n")
+        (scripts / "generation").mkdir()
+        for name in ("generation/run.sh", "gitengine-ensure.sh", "ocrengine-fetch.sh", "licenses-notices.sh"):
+            (scripts / name).write_text("exit 0\n")
+        (self.root / "lycaon-den").mkdir()
+        tools = self.root / "tools"
+        tools.mkdir()
+        for name, code in {
+            "uname": "case $1 in -s) echo Linux;; -m) echo x86_64;; esac",
+            "go": "echo go1.26.0", "node": "echo v20.0.0", "rustc": "echo rustc 1.99.0",
+            "bun": "echo 1.0.0", "cargo": "exit 0", "direnv": "exit 0",
+            "curl": (
+                'url="${@: -3:1}"\necho "$url" >> requests\n'
+                'cp "source/${url##*/}" "${@: -1}"'
+            ),
+            "../task": (
+                'test "$1" = browser:ensure\n'
+                'python3 scripts/stage-decide-heads.py --manifest lycaon/config/packs/painted-wolf/platform/host/decision-release.json '
+                '--source "${BIALY_HEADS_DIR:-$PW_BIN_DIR/decide-heads}" --destination engine/heads'
+            ),
+            "../bin/task": "exit 0",
+        }.items():
+            tool = tools / name
+            tool.parent.mkdir(exist_ok=True)
+            tool.write_text("#!/bin/bash\nset -eu\n" + code + "\n")
+            tool.chmod(0o755)
+        self.env = {**os.environ, "BIALY_HEADS_DIR": "", "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
+
+    def setup_dev(self):
+        return subprocess.run(["bash", "scripts/setup-dev.sh"], env=self.env, cwd=self.root,
+                              capture_output=True, text=True, check=False)
+
+    def test_full_setup_supplies_a_pinned_release_before_browser_build_then_works_offline(self):
+        self.setup_fixture()
+        result = self.setup_dev()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads((self.destination / "release.json").read_text()), self.release)
+        self.assertCountEqual(self.calls.read_text().splitlines(), [
+            f"https://huggingface.co/o/heads/resolve/{'a' * 40}/{head}.safetensors" for head in staging.REQUIRED])
+        self.calls.unlink()
+        shutil.rmtree(self.source)
+        shutil.rmtree(self.destination)
+        result = self.setup_dev()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.destination / "release.json").exists())
+        self.assertFalse(self.calls.exists())
+
+    def test_invalid_download_preserves_previous_release_until_refresh_succeeds(self):
+        self.setup_fixture()
+        staging.stage(self.manifest, self.source, self.cache)
+        prior = {p.name: p.read_bytes() for p in self.cache.iterdir()}
+        artifact = self.source / "turn-load.safetensors"
+        data = artifact.read_bytes() + b"new weights"
+        self.release["heads"]["turn-load"]["sha256"] = hashlib.sha256(data).hexdigest()
+        self.save()
+        self.assertNotEqual(self.setup_dev().returncode, 0)
+        self.assertTrue(self.calls.exists())
+        self.assertEqual(prior, {p.name: p.read_bytes() for p in self.cache.iterdir()})
+        self.assertTrue((self.destination / "prior-release").exists())
+        artifact.write_bytes(data)
+        result = self.setup_dev()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.destination / artifact.name).read_bytes(), data)
+
+    def test_unpinned_or_unsafe_origin_is_rejected_before_contacting_the_network(self):
+        self.setup_fixture()
+        self.release["heads"]["unit-rank"]["sha256"] = ""
+        self.save()
+        self.assertNotEqual(self.setup_dev().returncode, 0)
+        self.release["heads"]["unit-rank"]["sha256"] = "a" * 64
+        self.release["source"]["heads"]["repo"] = "../somewhere"
+        self.save()
+        self.assertNotEqual(self.setup_dev().returncode, 0)
+        self.assertFalse(self.calls.exists())
+
+    def test_explicit_bundle_is_authoritative_and_never_repaired(self):
+        self.setup_fixture()
+        self.env["BIALY_HEADS_DIR"] = str(self.source)
+        result = self.setup_dev()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.destination / "release.json").exists())
+        (self.source / "unit-rank.safetensors").unlink()
+        self.assertNotEqual(self.setup_dev().returncode, 0)
+        self.assertFalse(self.cache.exists())
+        self.assertFalse(self.calls.exists())
 
     def test_complete_release_replaces_old_stage_and_records_manifest(self):
         staging.stage(self.manifest, self.source, self.destination)

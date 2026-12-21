@@ -7,7 +7,8 @@ from ci_policy import hosted_schedule
 from ci_policy.timings import row_key
 from ci_policy.native_admission import admission_runs
 from ci_policy.native_impact import DEPENDENCIES as NATIVE_DEPENDENCIES
-from verification_plan import EVERY_SUITE, catalog, expand, strings
+from verification_plan import (EVERY_SUITE, catalog, expand, needs_declared_input,
+                               resolve_target_scope, selects_package, strings)
 
 ROOT = Path(__file__).resolve().parents[2]
 PROFILES = {"fast", "check", "nightly", "release", "integration"}
@@ -59,11 +60,20 @@ def supplemental(lane):
     return GATE not in lane["profiles"] and bool({"integration", "release"} & set(lane["profiles"]))
 
 
+def benchmarks_in_discovery(lane, profile):
+    """Packages compiled by broad discovery instead of a focused benchmark run."""
+    if profile == "nightly" and profile in lane["profiles"] and "perf:bench" in lane["targets"]:
+        return lane.get("arguments", [])
+    return []
+
+
 def profile_invocations(lane, profile):
     """The task invocations a lane runs in a profile, each a target and its own arguments."""
     if profile in BASED_PROFILES:
         return [[target] for target in lane["targets"]]
-    return [invocation for target in lane["targets"] for invocation in CHANGE_GATES.get(target, [[target]])]
+    return [invocation for target in lane["targets"]
+            if not (target == "perf:bench" and benchmarks_in_discovery(lane, profile))
+            for invocation in CHANGE_GATES.get(target, [[target]])]
 
 
 def profile_targets(lane, profile):
@@ -222,14 +232,6 @@ def max_parallel(profile):
     return caps[profile]
 
 
-def selects_package(pattern, package):
-    """Whether a Go package pattern names package, directly or through a `/...` tree."""
-    if pattern.endswith("/..."):
-        root = pattern[:-len("/...")]
-        return package == root or package.startswith(root + "/")
-    return pattern == package
-
-
 def stages_of(targets):
     """A lane's stages; a Task target the catalog does not plan runs as itself."""
     declared = set(catalog()["groups"]) | set(catalog()["go"]) | set(catalog()["tasks"])
@@ -241,40 +243,34 @@ def provisioned(lane, profile=GATE):
     """The setup inputs a lane needs in a profile, derived from the targets and Go packages it runs.
     A target's provision may apply only to some of its arguments, such as one leg of a script."""
     invocations = profile_invocations(lane, profile)
-    stages = stages_of([invocation[0] for invocation in invocations])
-    names = {invocation[0] for invocation in invocations} | {stage["name"] for stage in stages}
-    arguments = lane.get("arguments", []) or [argument for invocation in invocations for argument in invocation[2:]]
-    packages = [package for stage in stages if stage["kind"] == "go"
-                for package in (arguments or stage["packages"])]
-
-    def needs(provision):
-        if any(target in names and (not legs or not arguments or set(legs) & set(arguments))
-               for target, legs in provision["targets"].items()):
-            return True
-        return any(selects_package(pattern, needed) for pattern in packages for needed in provision.get("packages", []))
-
+    lane_args = lane.get("arguments", [])
+    scope = resolve_target_scope([(invocation[0], lane_args or invocation[2:]) for invocation in invocations])
     provisions = catalog()["provisions"]
-    result = {name: needs(provisions[name]) for name in inputs()}
+    result = {name: needs_declared_input(provisions[name], scope) for name in inputs()}
     free = provisions.get(ENGINE_FREE, {"targets": {}})["targets"]
-    result["runtime_engines"] = not all(name in free and (not free[name] or set(free[name]) & set(arguments))
-                                        for name in names)
+    result["runtime_engines"] = not all(
+        name in free and (not free[name] or set(free[name]) & set(scope["target_arguments"].get(name, [])))
+        for name in scope["names"]
+    )
     return result
 
 
 def validate_provisions(values, targets):
-    """Each provision names real targets and packages, and some lane needs it."""
+    """Each provision and worktree input names real targets and packages, and some lane needs each provision."""
     declared = targets | set(catalog()["groups"]) | set(catalog()["go"]) | set(catalog()["tasks"])
     workflow = (ROOT / ".github" / "workflows" / "verification.yml").read_text()
     unread = sorted(name for name in inputs() if name not in ANALYSIS and f"matrix.{name}" not in workflow)
     if unread:
         raise ValueError(f"the verification workflow reads no matrix field for provisions {', '.join(unread)}")
     needed = {name: False for name in catalog()["provisions"]}
-    for name, provision in catalog()["provisions"].items():
-        missing = sorted(set(provision["targets"]) - declared)
-        missing += [package for package in provision.get("packages", [])
-                    if not (ROOT / "lycaon" / package.removeprefix("./")).is_dir()]
-        if missing:
-            raise ValueError(f"provision {name} names what nothing declares: {', '.join(missing)}")
+    for label, section in (("provision", catalog()["provisions"]), ("worktree input", catalog()["worktree_inputs"])):
+        for name, provision in section.items():
+            referenced = set(provision.get("targets", {})) | set(provision.get("consumers", {}))
+            missing = sorted(referenced - declared)
+            missing += [package for package in provision.get("packages", [])
+                        if not (ROOT / "lycaon" / package.removeprefix("./")).is_dir()]
+            if missing:
+                raise ValueError(f"{label} {name} names what nothing declares: {', '.join(missing)}")
     for lane in values.values():
         for profile in lane["profiles"]:
             for name, used in provisioned({**lane, "arguments": []}, profile).items():

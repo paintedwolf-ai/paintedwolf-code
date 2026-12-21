@@ -10,7 +10,7 @@ import (
 // table. A local union with the same spelling is not a declaration source.
 func generatedRecordDomains(r *invariants.Run, modules tsModules) map[string][]string {
 	domains := map[string][]string{}
-	enums, err := r.Corpus.OpenAPI().Enums()
+	enums, err := invariants.OpenAPI(r.Corpus).Enums()
 	r.Must(err)
 	for name, members := range enums {
 		if _, indexed := r.Vocabularies().ByName(name); !indexed {

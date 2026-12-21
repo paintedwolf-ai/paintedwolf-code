@@ -416,14 +416,14 @@ class AdmissionTests(unittest.TestCase):
                 'first': {'kind': 'go', 'name': 'test:short', 'options': [], 'flags': [], 'exclude': ''},
                 'key': 'go:test:short',
                 'packages': ['example/pass', 'example/fail'],
-                'result': {'stage_id': 'stage-001', 'names': ['test:short'], 'started_at': 100,
+                'result': {'stage_id': 'stage-001', 'names': ['test:short'], 'queued_at': 100,
                            'consumers': ['req'], 'log': str(log)},
                 'result_path': result_path,
                 'events_path': events_path,
                 'events': execution.StageEvents(events_path, raw_path),
                 'failures': {},
                 'future': types.SimpleNamespace(result=lambda: 1),
-                'reservation': types.SimpleNamespace(entry={'started_at': 100}),
+                'reservation': types.SimpleNamespace(entry={'started_at': 100, 'admitted_workers': 2}),
                 'needs': [({'ticket': 'req'}, 0, {}, ['example/pass', 'example/fail'])],
             }
             execution.Executor.publish_stage(executor, job)
