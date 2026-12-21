@@ -563,29 +563,38 @@ func (p *provenanceCapture) StageProgramPublication(ctx context.Context, target 
 // untrusted and undergo final-delivery secret screening, while unmarked
 // controls (trusted column only, clean local row) stay unmarked.
 func TestF25CommandPipelineUntrustedMarkingAndScreening(t *testing.T) {
-	const syntheticSecret = "ghp_0123456789abcdefghijklmnopqrstuvwxyz"
+	const syntheticSecret = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
 	webSnip := "web snippet " + syntheticSecret
 	localSnip := "local clean snippet"
+
+	f, _, _, _ := recordsFixture(t, []string{"root"})
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+		return []sandbox.ToolProfile{{
+			ID:             "fixture",
+			Tools:          map[string]bool{"command": true},
+			CommandEffects: toolcontract.AllCommandEffects(),
+			Records:        []string{"session", "root"},
+		}}
+	})
 	readers := &recordrelations.Readers{
 		Observations: func(context.Context, recordrelations.Request) ([]recordrelations.ObservationsRow, error) {
 			return []recordrelations.ObservationsRow{
-				{HandleId: "web#1", SessionId: "s1", Tool: "fetch_url", Kind: "web", Status: "ok", Untrusted: 1, Snippet: &webSnip, CreatedAt: "2026-01-01T00:00:01Z"},
-				{HandleId: "local#1", SessionId: "s1", Tool: "read", Kind: "file", Status: "ok", Untrusted: 0, Snippet: &localSnip, CreatedAt: "2026-01-01T00:00:02Z"},
+				{HandleId: "web#1", SessionId: f.Session, Tool: "fetch_url", Kind: "web", Status: "ok", Untrusted: 1, Snippet: &webSnip, CreatedAt: "2026-01-01T00:00:01Z"},
+				{HandleId: "local#1", SessionId: f.Session, Tool: "read", Kind: "file", Status: "ok", Untrusted: 0, Snippet: &localSnip, CreatedAt: "2026-01-01T00:00:02Z"},
 			}, nil
 		},
 		ObservationLines: func(_ context.Context, req recordrelations.Request) ([]recordrelations.ObservationLinesRow, error) {
 			if req.Equal["handle_id"] == "web#1" {
 				return []recordrelations.ObservationLinesRow{
-					{HandleId: "web#1", SessionId: "s1", LineNo: 1, Text: "web line " + syntheticSecret, RowUntrusted: true},
+					{HandleId: "web#1", SessionId: f.Session, LineNo: 1, Text: "web line " + syntheticSecret, RowUntrusted: true},
 				}, nil
 			}
 			return []recordrelations.ObservationLinesRow{
-				{HandleId: "local#1", SessionId: "s1", LineNo: 1, Text: "local clean line", RowUntrusted: false},
+				{HandleId: "local#1", SessionId: f.Session, LineNo: 1, Text: "local clean line", RowUntrusted: false},
 			}, nil
 		},
 	}
 
-	f, _, _, _ := recordsFixture(t, []string{"root"})
 	baseConfigure := f.Configure
 	f.Configure = func(tc *tools.ToolContext) {
 		baseConfigure(tc)
@@ -598,36 +607,42 @@ func TestF25CommandPipelineUntrustedMarkingAndScreening(t *testing.T) {
 	cases := []struct {
 		name          string
 		script        string
+		wantSubstring string
 		wantUntrusted bool
 		wantScreened  bool
 	}{
 		{
 			name:          "direct-untrusted-with-secret",
 			script:        `sqlite3 ` + records + ` "SELECT text FROM observation_lines WHERE handle_id='web#1'"`,
+			wantSubstring: "web line ",
 			wantUntrusted: true,
 			wantScreened:  true,
 		},
 		{
 			name:          "piped-jq-mixed-trusted-and-untrusted",
 			script:        `sqlite3 -json ` + records + ` "SELECT handle_id, snippet FROM observations ORDER BY handle_id" | jq -r '.[].snippet'`,
+			wantSubstring: "local clean snippet",
 			wantUntrusted: true,
 			wantScreened:  true,
 		},
 		{
 			name:          "indirect-cte-untrusted",
 			script:        `sqlite3 ` + records + ` "WITH c AS (SELECT text FROM observation_lines WHERE handle_id='web#1') SELECT text FROM c"`,
+			wantSubstring: "web line ",
 			wantUntrusted: true,
 			wantScreened:  true,
 		},
 		{
 			name:          "unmarked-control-trusted-column-only",
 			script:        `sqlite3 ` + records + ` "SELECT handle_id FROM observations WHERE handle_id='web#1'"`,
+			wantSubstring: "web#1",
 			wantUntrusted: false,
 			wantScreened:  false,
 		},
 		{
 			name:          "unmarked-control-clean-local-row",
 			script:        `sqlite3 ` + records + ` "SELECT text FROM observation_lines WHERE handle_id='local#1'"`,
+			wantSubstring: "local clean line",
 			wantUntrusted: false,
 			wantScreened:  false,
 		},
@@ -639,6 +654,9 @@ func TestF25CommandPipelineUntrustedMarkingAndScreening(t *testing.T) {
 			got := callComposedProgram(t, f, tc.script)
 			if got.Status != 0 {
 				t.Fatalf("%s: status=%d stderr=%q stdout=%q", tc.name, got.Status, got.Stderr, got.Stdout)
+			}
+			if !strings.Contains(got.Stdout, tc.wantSubstring) {
+				t.Fatalf("%s: stdout=%q missing expected fetched content %q", tc.name, got.Stdout, tc.wantSubstring)
 			}
 			var observedUntrusted bool
 			for _, p := range spy.staged {

@@ -85,7 +85,7 @@ func TestF25GuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
 	testutil.FailErr(t, "open guest", err)
 	t.Cleanup(func() { testutil.FailErr(t, "close guest", svc.Close(context.Background())) })
 
-	const syntheticSecret = "ghp_0123456789abcdefghijklmnopqrstuvwxyz"
+	const syntheticSecret = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
 	rootDir := t.TempDir()
 	runGuest := func(code string, cs *shell.CopyState) *ToolResponse {
 		t.Helper()
