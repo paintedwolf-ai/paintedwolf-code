@@ -264,6 +264,10 @@ func (s *Source) Trim() bool {
 	return false
 }
 
+func (s *Source) trimmable() bool {
+	return s.calls == nil && s.compact == nil && s.comparison == nil && len(s.paths) == 0
+}
+
 func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
