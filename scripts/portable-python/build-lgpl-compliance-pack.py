@@ -15,13 +15,16 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import urllib.request
 import zipfile
 from pathlib import Path
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
+_SCRIPTS_DIR = str(SCRIPT_DIR.parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+from ci_policy.download import download_file  # noqa: E402
 from image_assets import apply_wasi_package_patches  # noqa: E402
 from license_policy import GuestLicense, guest_license
 
@@ -38,14 +41,17 @@ def download_verified(url: str, dest: Path, expected_sha256: str) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.is_file() and sha256_file(dest) == expected_sha256:
         return dest
-    req = urllib.request.Request(url, headers={"User-Agent": "pw-lgpl-compliance/1.0"})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        data = resp.read()
-    got = hashlib.sha256(data).hexdigest()
-    if got != expected_sha256:
-        raise RuntimeError(f"SHA-256 mismatch for {url}: got {got}, want {expected_sha256}")
-    dest.write_bytes(data)
-    return dest
+    try:
+        return download_file(
+            url,
+            dest,
+            sha256=expected_sha256,
+            headers={"User-Agent": "pw-lgpl-compliance/1.0"},
+            socket_timeout=60.0,
+            total_timeout=300.0,
+        )
+    except ValueError as error:
+        raise RuntimeError(f"SHA-256 mismatch for {url}: {error}") from error
 
 
 def extract_license_and_copyright(sdist_path: Path, out_dir: Path) -> dict[str, Any]:
