@@ -336,11 +336,6 @@ func RehydrateTranscriptProjectionFields(projected, canonical Message) Message {
 			out.Field(i).Set(from.Field(i))
 		}
 	}
-	if projected.CompactedChunk != nil || strings.TrimSpace(projected.Content) == "" {
-		projected.Projection.NoticeMessageID = ""
-	} else if projected.Projection.NoticeMessageID == "" {
-		projected.Projection.NoticeMessageID = canonical.Projection.NoticeMessageID
-	}
 	projected.ModelReasoning = nil
 	if unchangedTurn {
 		projected.ModelReasoning = canonical.ModelReasoning

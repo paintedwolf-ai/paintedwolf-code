@@ -126,7 +126,7 @@ func TestCurrentWorkerNoticesUsesTypedNoticeIdentityAndRejectsAbsentIDs(t *testi
 			makeKick("notice-removed", "job-removed"),
 		}
 		assembled := append(api.FilterProviderPromptHistory(durable), api.LiveHostSignalTailMessages(durable)...)
-		projected := transcript.ProjectFor(transcript.AudienceCoordinator, assembled)
+		projected := transcript.ProjectFor(transcript.AudiencePublisher, assembled)
 
 		// Round-trip through compaction IR + canonical rehydration while dropping job-removed's completion row.
 		ir := compaction.ContextMessagesFromAPI(projected)
@@ -149,8 +149,8 @@ func TestCurrentWorkerNoticesUsesTypedNoticeIdentityAndRejectsAbsentIDs(t *testi
 			t.Fatalf("CurrentWorkerNotices after IR round trip = %v, want [notice-retained]", got)
 		}
 
-		// Rehydrating a lossy retained kick restores NoticeMessageID while keeping ModelProjected;
-		// rehydrating a compacted or emptied kick clears NoticeMessageID so removed content is never credited.
+		// When a projection clears Projection (e.g., applyChunkProjection on a compacted row),
+		// rehydration must keep it cleared and never resurrect NoticeMessageID from canonical.
 		var canonicalKick api.Message
 		for _, m := range projected {
 			if m.ID == api.LiveHostSignalTailIDPrefix+"notice-retained" {
@@ -158,23 +158,11 @@ func TestCurrentWorkerNoticesUsesTypedNoticeIdentityAndRejectsAbsentIDs(t *testi
 				break
 			}
 		}
-		lossyRetained := canonicalKick
-		lossyRetained.Projection = api.MessageProjectionMeta{ModelProjected: false}
-		rehydrated := api.RehydrateTranscriptProjectionFields(lossyRetained, canonicalKick)
-		if rehydrated.Projection.ModelProjected || rehydrated.Projection.NoticeMessageID != "notice-retained" {
-			t.Fatalf("lossy retained rehydration = %+v, want ModelProjected=false NoticeMessageID=notice-retained", rehydrated.Projection)
-		}
-
 		compactedKick := canonicalKick
+		compactedKick.Projection = api.MessageProjectionMeta{}
 		compactedKick.CompactedChunk = &api.CompactedChunkMeta{Kind: "summary"}
-		if got := api.RehydrateTranscriptProjectionFields(compactedKick, canonicalKick); got.Projection.NoticeMessageID != "" {
-			t.Fatalf("compacted kick retained NoticeMessageID %q", got.Projection.NoticeMessageID)
-		}
-
-		emptiedKick := canonicalKick
-		emptiedKick.Content = "   "
-		if got := api.RehydrateTranscriptProjectionFields(emptiedKick, canonicalKick); got.Projection.NoticeMessageID != "" {
-			t.Fatalf("emptied kick retained NoticeMessageID %q", got.Projection.NoticeMessageID)
+		if got := api.RehydrateTranscriptProjectionFields(compactedKick, canonicalKick); got.Projection.NoticeMessageID != "" || got.Projection.ModelProjected {
+			t.Fatalf("compacted kick resurrected projection metadata: %+v", got.Projection)
 		}
 	})
 }
