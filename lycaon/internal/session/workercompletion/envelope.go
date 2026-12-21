@@ -224,16 +224,7 @@ func CurrentWorkerNotices(messages []api.Message) []string {
 	boundary := api.LastHistoricalKickBoundaryBy(len(messages), func(i int) api.Message { return messages[i] })
 	var deliveredJobs map[string]struct{}
 	for _, msg := range messages {
-		if !api.IsWorkerCompletionRecordMessage(msg) || msg.WorkerSummary == nil {
-			continue
-		}
-		if msg.WorkerSummary.Status == api.WorkerSummaryStatusHeld || msg.WorkerSummary.Status == api.WorkerSummaryStatusNeedsDecision {
-			continue
-		}
-		jobID := strings.TrimSpace(msg.WorkerID)
-		if jobID == "" {
-			jobID = strings.TrimSpace(msg.WorkerSummary.WorkerID)
-		}
+		jobID := api.TerminalCompletionRecordJobID(msg)
 		if jobID == "" {
 			continue
 		}
@@ -255,21 +246,20 @@ func CurrentWorkerNotices(messages []api.Message) []string {
 		ids = append(ids, id)
 	}
 	for _, msg := range messages[boundary+1:] {
-		if msg.Kind != api.MessageKindHostKick || msg.ID == "" {
+		if msg.Kind != api.MessageKindHostKick {
 			continue
 		}
-		for _, part := range msg.ContentParts {
-			if part.Source == api.ContentSourceWorkerResultData && part.Origin == api.MessageOriginHost && part.Authority == api.ContentAuthorityNone && strings.TrimSpace(part.Content) != "" {
-				addID(msg.ID)
-				break
+		if msg.ID != "" {
+			for _, part := range msg.ContentParts {
+				if part.Source == api.ContentSourceWorkerResultData && part.Origin == api.MessageOriginHost && part.Authority == api.ContentAuthorityNone && strings.TrimSpace(part.Content) != "" {
+					addID(msg.ID)
+					break
+				}
 			}
 		}
-		if strings.HasPrefix(msg.ID, api.LiveHostSignalTailIDPrefix) {
-			noticeID := strings.TrimPrefix(msg.ID, api.LiveHostSignalTailIDPrefix)
-			if noticeID != "" && !strings.HasPrefix(noticeID, "idx-") {
-				if _, ok := deliveredJobs[strings.TrimSpace(msg.WorkerID)]; ok {
-					addID(noticeID)
-				}
+		if noticeID := strings.TrimSpace(msg.NoticeMessageID); noticeID != "" {
+			if _, ok := deliveredJobs[strings.TrimSpace(msg.WorkerID)]; ok {
+				addID(noticeID)
 			}
 		}
 	}
