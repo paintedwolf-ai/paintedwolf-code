@@ -24,11 +24,6 @@ func activation(gc *GuardContext) map[string]any {
 	out, _ := projectOccurrence(gc)
 	if gc != nil {
 		maps.Copy(out, gc.Published)
-		// Enforce the coupled nonblank-summary invariant on the final effective
-		// source-navigation pair after ObservationData and Published overlays.
-		effPolicy, _ := out["paintedwolf.source_nav_policy"].(string)
-		effSummary, _ := out["paintedwolf.source_nav_summary"].(string)
-		out["paintedwolf.source_nav_policy"] = projectedSourceNavPolicy(effPolicy, effSummary)
 		publishRecovery(out, gc)
 		publishRuleIdentity(out, gc)
 	}

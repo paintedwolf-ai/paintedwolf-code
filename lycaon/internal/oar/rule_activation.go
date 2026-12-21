@@ -50,6 +50,10 @@ func (h *evalHolder) ruleFacts(gc *GuardContext) map[string]any {
 		f.values[name] = value
 	}
 	// These derivations depend on the effective publications of this rule.
+	if _, alreadyDisplaced := gc.Published["paintedwolf.source_nav_policy"]; !alreadyDisplaced {
+		prior, present := f.values["paintedwolf.source_nav_policy"]
+		f.displaced = append(f.displaced, displacedFact{"paintedwolf.source_nav_policy", prior, present})
+	}
 	oarcopy.PublishArgumentSchemaMatch(f.values, gc.Invocation.Tool)
 	publishRuleIdentity(f.values, gc)
 	return f.values
@@ -72,6 +76,11 @@ func (f *occurrenceFacts) refresh(gc *GuardContext) {
 }
 
 func publishRuleIdentity(out map[string]any, gc *GuardContext) {
+	// Enforce the coupled nonblank-summary invariant on the final effective
+	// source-navigation pair after ObservationData and Published overlays.
+	effPolicy, _ := out["paintedwolf.source_nav_policy"].(string)
+	effSummary, _ := out["paintedwolf.source_nav_summary"].(string)
+	out["paintedwolf.source_nav_policy"] = projectedSourceNavPolicy(effPolicy, effSummary)
 	// The operation is the reached native operation beneath command, otherwise
 	// the actual tool. Selectors name it without impersonating a tool call.
 	operation, _ := out["paintedwolf.native_operation"].(string)
