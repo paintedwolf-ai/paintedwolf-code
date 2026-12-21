@@ -208,7 +208,7 @@ func classifyTurnAdoption(history []api.Message, turnTools []string) turnAdoptio
 	unknown := false
 	for i := since; i < len(history); i++ {
 		msg := history[i]
-		if msg.ProgressUpdate != nil || msg.Kind == api.MessageKindProgressUpdate {
+		if api.IsProgressUpdateMessage(msg) {
 			return turnAdoptionAdopted
 		}
 		if msg.Role == api.MessageRoleAssistant {

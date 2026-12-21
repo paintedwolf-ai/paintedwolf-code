@@ -282,7 +282,7 @@ func CurrentWorkerNotices(messages []api.Message) []string {
 		}
 		if msg.ID != "" {
 			for _, part := range msg.ContentParts {
-				if part.Source == api.ContentSourceWorkerResultData && part.Origin == api.MessageOriginHost && part.Authority == api.ContentAuthorityNone && strings.TrimSpace(part.Content) != "" {
+				if part.Source == api.ContentSourceWorkerResultData && part.Origin == api.MessageOriginHost && part.Authority.Effective() == api.ContentAuthorityNone && strings.TrimSpace(part.Content) != "" {
 					addID(msg.ID)
 					break
 				}
