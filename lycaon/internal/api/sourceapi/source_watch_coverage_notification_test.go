@@ -157,6 +157,19 @@ func linkedRoot(t *testing.T) string {
 	testutil.FailErr(t, "create root", os.Mkdir(target, 0o750))
 	link := filepath.Join(dir, "link")
 	testutil.FailErr(t, "link root", os.Symlink(target, link))
+	resolved, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		resolved = target
+	}
+	t.Cleanup(func() {
+		ctx := context.Background()
+		if deadline, ok := testutil.WaitDeadline(t); ok {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, deadline)
+			defer cancel()
+		}
+		testutil.FailErr(t, "release catalog root "+resolved, sourcecatalog.Process().Trees.ReleaseTreeRoot(ctx, resolved))
+	})
 	return link
 }
 

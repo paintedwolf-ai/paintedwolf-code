@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/taskgroup"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/apitestdeps"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -87,6 +89,17 @@ func newSourceHandlerFixture(t *testing.T, opts ...func(*Deps)) *Handler {
 		defer cancel()
 		group.Wait(ctx)
 		testutil.FailErr(t, "drain source watches", handler.Watch.Wait(ctx))
+		if handler.Workspace.ProjectRegistry != nil {
+			projects, err := handler.Workspace.ProjectRegistry.List(ctx)
+			testutil.FailErr(t, "list projects for source release", err)
+			for i := range projects {
+				for _, root := range projects[i].Roots {
+					if path := strings.TrimSpace(root.Path); path != "" {
+						testutil.FailErr(t, "release catalog root "+path, sourcecatalog.Process().Trees.ReleaseTreeRoot(ctx, path))
+					}
+				}
+			}
+		}
 		testutil.FailErr(t, "drain source background", ctx.Err())
 	})
 	return &handler
