@@ -1,22 +1,52 @@
 package closure
 
 import (
+	"go/types"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/odvcencio/gotreesitter"
 )
 
 // Non-test Python scripts under scripts/ must consume closeout observations
-// through the typed /harness/llm/pending field rather than scraping legacy
-// source_checks or execution_observations JSON from prompt injects (DV11 / Decision 691).
+// through the typed /harness/llm/pending field declared on harnessPendingDTO
+// rather than scraping legacy source_checks or execution_observations JSON
+// from prompt injects (DV11 / Decision 691 / Decision 848).
 func harnessScriptsReadTypedCloseoutObservations(r *invariants.Run) {
-	forbidden := []string{
-		`"source_checks"`,
-		`'source_checks'`,
-		`"execution_observations"`,
-		`'execution_observations'`,
-		`_extract_source_checks_from_pending`,
+	apiPkg := r.TypedPackage("internal/api")
+	dtoObj := apiPkg.Types.Scope().Lookup("harnessPendingDTO")
+	if dtoObj == nil {
+		r.Report("internal/api.harnessPendingDTO not found")
+		return
+	}
+	st, ok := dtoObj.Type().Underlying().(*types.Struct)
+	if !ok {
+		r.Report("internal/api.harnessPendingDTO is not a struct")
+		return
+	}
+	typedJSONField := ""
+	for i := range st.NumFields() {
+		if st.Field(i).Name() == "CloseoutObservations" {
+			tag := st.Tag(i)
+			if start := strings.Index(tag, `json:"`); start >= 0 {
+				rest := tag[start+len(`json:"`):]
+				if end := strings.IndexAny(rest, `,"`); end > 0 {
+					typedJSONField = rest[:end]
+				}
+			}
+			break
+		}
+	}
+	if typedJSONField == "" {
+		r.Report("internal/api.harnessPendingDTO is missing CloseoutObservations json field")
+		return
+	}
+
+	forbiddenStrings := map[string]bool{
+		"source_checks":          true,
+		"execution_observations": true,
 	}
 	scanned := 0
 	typedReaders := 0
@@ -27,16 +57,55 @@ func harnessScriptsReadTypedCloseoutObservations(r *invariants.Run) {
 			continue
 		}
 		scanned++
-		body := string(f.Bytes())
-		if strings.Contains(body, `"closeout_observations"`) || strings.Contains(body, `'closeout_observations'`) {
-			typedReaders++
+		src := f.Bytes()
+		tree, lang, err := invariants.ParseTreeSitter("python", src)
+		if err != nil {
+			r.Fatalf("parse %s: %v", rel, err)
 		}
-		for _, token := range forbidden {
-			if strings.Contains(body, token) && !r.Exempt(rel+":"+token) {
-				r.Report("%s references %s; read typed closeout_observations from /harness/llm/pending instead of scraping prompt injects", rel, token)
+		fileHasTypedReader := false
+		var walk func(*gotreesitter.Node)
+		walk = func(n *gotreesitter.Node) {
+			if n == nil {
+				return
 			}
+			switch n.Type(lang) {
+			case "identifier":
+				if n.Text(src) == "_extract_source_checks_from_pending" && !r.Exempt(rel+":_extract_source_checks_from_pending") {
+					r.Report("%s references _extract_source_checks_from_pending; read typed %s from /harness/llm/pending", rel, typedJSONField)
+				}
+			case "string":
+				lit := unquotePythonString(n.Text(src))
+				if lit == typedJSONField {
+					fileHasTypedReader = true
+				}
+				if forbiddenStrings[lit] && !r.Exempt(rel+":"+lit) {
+					r.Report("%s references legacy inject key %q; read typed %s from /harness/llm/pending", rel, lit, typedJSONField)
+				}
+			}
+			for i := 0; i < n.NamedChildCount(); i++ {
+				walk(n.NamedChild(i))
+			}
+		}
+		walk(tree.RootNode())
+		tree.Release()
+		if fileHasTypedReader {
+			typedReaders++
 		}
 	}
 	r.Expect(scanned, "non-test Python scripts under scripts/")
 	r.Expect(typedReaders, "typed closeout_observations readers in scripts/")
+}
+
+func unquotePythonString(raw string) string {
+	s := strings.TrimLeft(raw, "rRbBuUfF")
+	if len(s) >= 6 && (strings.HasPrefix(s, `"""`) && strings.HasSuffix(s, `"""`) || strings.HasPrefix(s, `'''`) && strings.HasSuffix(s, `'''`)) {
+		return s[3 : len(s)-3]
+	}
+	if len(s) >= 2 && s[0] == '\'' && s[len(s)-1] == '\'' {
+		return s[1 : len(s)-1]
+	}
+	if unquoted, err := strconv.Unquote(s); err == nil {
+		return unquoted
+	}
+	return ""
 }
