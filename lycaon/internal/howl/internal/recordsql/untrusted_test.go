@@ -2,10 +2,180 @@ package recordsql
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
+
+func fakeUntrustedReaders(t *testing.T, untrusted bool) *recordrelations.Readers {
+	t.Helper()
+	readers := &recordrelations.Readers{}
+	v := reflect.ValueOf(readers).Elem()
+	for _, rel := range catalogRelations(t) {
+		field := v.FieldByName(goName(string(rel.Name)))
+		if !field.IsValid() {
+			t.Fatalf("no reader slot for %s", rel.Name)
+		}
+		rowType := field.Type().Out(0).Elem()
+		field.Set(reflect.MakeFunc(field.Type(), func([]reflect.Value) []reflect.Value {
+			row := reflect.New(rowType).Elem()
+			for i := range row.NumField() {
+				sf := rowType.Field(i)
+				f := row.Field(i)
+				target := f
+				if f.Kind() == reflect.Pointer {
+					f.Set(reflect.New(f.Type().Elem()))
+					target = f.Elem()
+				}
+				switch {
+				case sf.Name == "RowUntrusted" && target.Kind() == reflect.Bool:
+					target.SetBool(untrusted)
+				case sf.Name == "Untrusted" && target.Kind() == reflect.Int64:
+					if untrusted {
+						target.SetInt(1)
+					} else {
+						target.SetInt(0)
+					}
+				case target.Kind() == reflect.String:
+					target.SetString("x")
+				case target.Kind() == reflect.Bool:
+					target.SetBool(false)
+				default:
+					target.SetInt(1)
+				}
+			}
+			rows := reflect.MakeSlice(field.Type().Out(0), 0, 1)
+			return []reflect.Value{reflect.Append(rows, row), reflect.Zero(field.Type().Out(1))}
+		}))
+	}
+	return readers
+}
+
+func whereClauseForRequires(t *testing.T, rel recordrelations.Relation) string {
+	t.Helper()
+	if len(rel.Requires) == 0 {
+		return ""
+	}
+	readersType := reflect.TypeOf(recordrelations.Readers{})
+	rf, ok := readersType.FieldByName(goName(string(rel.Name)))
+	if !ok {
+		t.Fatalf("no reader field for %s", rel.Name)
+	}
+	rowType := rf.Type.Out(0).Elem()
+	parts := make([]string, 0, len(rel.Requires))
+	for _, req := range rel.Requires {
+		lit := "'x'"
+		if sf, ok := rowType.FieldByName(goName(req.Column)); ok {
+			ft := sf.Type
+			if ft.Kind() == reflect.Pointer {
+				ft = ft.Elem()
+			}
+			if ft.Kind() != reflect.String {
+				lit = "1"
+			}
+		}
+		parts = append(parts, fmt.Sprintf("%s = %s", req.Column, lit))
+	}
+	return " WHERE " + strings.Join(parts, " AND ")
+}
+
+func runUntrustedCheck(t *testing.T, m *Module, conn *sql.Conn, query string, readCols map[string]map[string]bool) (int, bool, error) {
+	t.Helper()
+	m.Begin(t.Context())
+	m.SetReadColumns(readCols)
+	defer m.End()
+	rows, err := conn.QueryContext(t.Context(), query)
+	if err != nil {
+		return 0, false, err
+	}
+	n := 0
+	for rows.Next() {
+		var v any
+		if err := rows.Scan(&v); err != nil {
+			_ = rows.Close()
+			return n, false, err
+		}
+		n++
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return n, false, err
+	}
+	if err := rows.Close(); err != nil {
+		return n, false, err
+	}
+	return n, m.Untrusted(), nil
+}
+
+// TestUntrustedMarkingCatalogInvariant enforces across every relation in
+// record-relations.yaml (discovery root: recordrelations.Load) that output is
+// marked untrusted if and only if a fetched row is untrusted and at least one
+// catalog-declared Untrusted column is in the statement's read set.
+func TestUntrustedMarkingCatalogInvariant(t *testing.T) {
+	rels := catalogRelations(t)
+	if len(rels) == 0 {
+		t.Fatal("catalog discovery returned zero relations")
+	}
+	mUntrusted, connUntrusted := openRecordsWithReaders(t, fakeUntrustedReaders(t, true))
+	mClean, connClean := openRecordsWithReaders(t, fakeUntrustedReaders(t, false))
+
+	for _, rel := range rels {
+		name := string(rel.Name)
+		where := whereClauseForRequires(t, rel)
+		baseCols := map[string]bool{}
+		for _, req := range rel.Requires {
+			baseCols[req.Column] = true
+		}
+
+		if len(rel.Untrusted) == 0 {
+			allRead := map[string]bool{}
+			for _, c := range rel.Columns {
+				allRead[c] = true
+			}
+			for k := range baseCols {
+				allRead[k] = true
+			}
+			q := fmt.Sprintf("SELECT %s FROM %s%s", rel.Columns[0], name, where)
+			n, got, err := runUntrustedCheck(t, mUntrusted, connUntrusted, q, map[string]map[string]bool{name: allRead})
+			if err != nil || n == 0 || got {
+				t.Errorf("%s (no catalog untrusted cols): rows=%d untrusted=%v err=%v, want rows>=1 untrusted=false", name, n, got, err)
+			}
+			continue
+		}
+
+		uCol := rel.Untrusted[0]
+		uRead := map[string]bool{uCol: true}
+		for k := range baseCols {
+			uRead[k] = true
+		}
+		qUntrusted := fmt.Sprintf("SELECT %s FROM %s%s", uCol, name, where)
+		if n, got, err := runUntrustedCheck(t, mUntrusted, connUntrusted, qUntrusted, map[string]map[string]bool{name: uRead}); err != nil || n == 0 || !got {
+			t.Errorf("%s (untrusted row + untrusted col %s): rows=%d untrusted=%v err=%v, want rows>=1 untrusted=true", name, uCol, n, got, err)
+		}
+		if n, got, err := runUntrustedCheck(t, mClean, connClean, qUntrusted, map[string]map[string]bool{name: uRead}); err != nil || n == 0 || got {
+			t.Errorf("%s (clean row + untrusted col %s): rows=%d untrusted=%v err=%v, want rows>=1 untrusted=false", name, uCol, n, got, err)
+		}
+		for _, c := range rel.Columns {
+			if slices.Contains(rel.Untrusted, c) {
+				continue
+			}
+			cRead := map[string]bool{c: true}
+			for k := range baseCols {
+				cRead[k] = true
+			}
+			qCleanCol := fmt.Sprintf("SELECT %s FROM %s%s", c, name, where)
+			if n, got, err := runUntrustedCheck(t, mUntrusted, connUntrusted, qCleanCol, map[string]map[string]bool{name: cRead}); err != nil || n == 0 || got {
+				t.Errorf("%s (untrusted row + clean col %s): rows=%d untrusted=%v err=%v, want rows>=1 untrusted=false", name, c, n, got, err)
+			}
+			break
+		}
+	}
+}
 
 func TestUntrustedMarkingRequiresUntrustedRowAndReadColumn(t *testing.T) {
 	snipWeb := "untrusted web snippet"

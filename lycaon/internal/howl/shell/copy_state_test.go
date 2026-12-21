@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -499,5 +501,145 @@ func TestSD07PersistableCopyLineageReadableByAnotherWorker(t *testing.T) {
 		"SELECT object_name, root_id, relation FROM howl.investigation_sources WHERE object_name='saved_scans' AND relation='scan_findings'")
 	if err != nil || strings.TrimSpace(lineageOut) != "saved_scans|root-A|scan_findings" {
 		t.Fatalf("actor 2 read investigation_sources: out=%q err=%v", lineageOut, err)
+	}
+}
+
+func copyGoName(snake string) string {
+	var b strings.Builder
+	for _, part := range strings.Split(snake, "_") {
+		b.WriteString(strings.ToUpper(part[:1]) + part[1:])
+	}
+	return b.String()
+}
+
+func catalogAllFakeReaders(t *testing.T, rels []recordrelations.Relation) *recordrelations.Readers {
+	t.Helper()
+	readers := &recordrelations.Readers{}
+	v := reflect.ValueOf(readers).Elem()
+	for _, rel := range rels {
+		field := v.FieldByName(copyGoName(string(rel.Name)))
+		if !field.IsValid() {
+			t.Fatalf("no reader slot for %s", rel.Name)
+		}
+		rowType := field.Type().Out(0).Elem()
+		field.Set(reflect.MakeFunc(field.Type(), func([]reflect.Value) []reflect.Value {
+			row := reflect.New(rowType).Elem()
+			for i := range row.NumField() {
+				f := row.Field(i)
+				target := f
+				if f.Kind() == reflect.Pointer {
+					f.Set(reflect.New(f.Type().Elem()))
+					target = f.Elem()
+				}
+				switch target.Kind() {
+				case reflect.String:
+					target.SetString("x")
+				case reflect.Bool:
+					target.SetBool(false)
+				default:
+					target.SetInt(1)
+				}
+			}
+			rows := reflect.MakeSlice(field.Type().Out(0), 0, 1)
+			return []reflect.Value{reflect.Append(rows, row), reflect.Zero(field.Type().Out(1))}
+		}))
+	}
+	return readers
+}
+
+func catalogWhereRequires(t *testing.T, rel recordrelations.Relation) string {
+	t.Helper()
+	if len(rel.Requires) == 0 {
+		return ""
+	}
+	readersType := reflect.TypeOf(recordrelations.Readers{})
+	rf, ok := readersType.FieldByName(copyGoName(string(rel.Name)))
+	if !ok {
+		t.Fatalf("no reader field for %s", rel.Name)
+	}
+	rowType := rf.Type.Out(0).Elem()
+	parts := make([]string, 0, len(rel.Requires))
+	for _, req := range rel.Requires {
+		lit := "'x'"
+		if sf, ok := rowType.FieldByName(copyGoName(req.Column)); ok {
+			ft := sf.Type
+			if ft.Kind() == reflect.Pointer {
+				ft = ft.Elem()
+			}
+			if ft.Kind() != reflect.String {
+				lit = "1"
+			}
+		}
+		parts = append(parts, fmt.Sprintf("%s = %s", req.Column, lit))
+	}
+	return " WHERE " + strings.Join(parts, " AND ")
+}
+
+// TestSavedCopyPersistabilityCatalogInvariant enforces across every relation in
+// record-relations.yaml (discovery root: recordrelations.Load) that persistent
+// copies into root tables and host-owned text-bearing writes are refused with
+// RecordsCopyRefused if and only if the catalog marks Persistable == false.
+func TestSavedCopyPersistabilityCatalogInvariant(t *testing.T) {
+	cat, err := recordrelations.Load()
+	if err != nil {
+		t.Fatalf("load catalog: %v", err)
+	}
+	names := cat.Names()
+	if len(names) == 0 {
+		t.Fatal("catalog discovery returned zero relations")
+	}
+	rels := make([]recordrelations.Relation, 0, len(names))
+	for _, n := range names {
+		rel, ok := recordrelations.Lookup(string(n))
+		if !ok {
+			t.Fatalf("missing compiled relation %s", n)
+		}
+		rels = append(rels, rel)
+	}
+
+	broker := newCopyFixtureBroker(t, "root-A", "rec-actor-1", catalogAllFakeReaders(t, rels))
+	if _, _, err := runSQL(t, broker, nil, "seed-cat", "root.db", "CREATE TABLE notes(val TEXT)"); err != nil {
+		t.Fatalf("seed notes: %v", err)
+	}
+
+	for i, rel := range rels {
+		name := string(rel.Name)
+		where := catalogWhereRequires(t, rel)
+		col := rel.Columns[0]
+		var sqlStmt string
+		if rel.Database == recordrelations.RootDatabase {
+			sqlStmt = fmt.Sprintf("INSERT INTO notes SELECT CAST(%s AS TEXT) FROM %s%s", col, name, where)
+		} else {
+			sqlStmt = fmt.Sprintf("ATTACH 'records.db' AS records; INSERT INTO notes SELECT CAST(%s AS TEXT) FROM records.%s%s", col, name, where)
+		}
+		_, _, runErr := runSQL(t, broker, nil, fmt.Sprintf("cat-copy-%d", i), "root.db", sqlStmt)
+		if !rel.Persistable {
+			if Kind(runErr) != RecordsCopyRefused {
+				t.Errorf("%s (persistable=false) SQLite copy: kind=%q err=%v, want %q", name, Kind(runErr), runErr, RecordsCopyRefused)
+			} else if copyErr, ok := RecordsCopy(runErr); !ok || copyErr.Target != "notes" || !slices.Contains(copyErr.Relations, name) {
+				t.Errorf("%s (persistable=false) RecordsCopy=%+v (ok=%v), want target=notes relation=%s", name, copyErr, ok, name)
+			}
+			_, cnt, cntErr := runSQL(t, broker, nil, fmt.Sprintf("cat-cnt-%d", i), "root.db", "SELECT count(*) FROM notes")
+			if cntErr != nil || strings.TrimSpace(cnt) != "0" {
+				t.Errorf("%s (persistable=false) left rows in notes: out=%q err=%v", name, cnt, cntErr)
+			}
+		} else {
+			if runErr != nil {
+				t.Errorf("%s (persistable=true) SQLite copy failed: %v", name, runErr)
+			}
+			_, _, _ = runSQL(t, broker, nil, fmt.Sprintf("cat-clr-%d", i), "root.db", "DELETE FROM notes")
+		}
+
+		// Independent host-owned text-bearing write check (shared_findings).
+		cs := NewCopyState()
+		cs.RecordRead(name)
+		hostErr := cs.CheckHostRequest("shared_findings", []string{"summary", "body", "ref"}, nil)
+		if !rel.Persistable {
+			if Kind(hostErr) != RecordsCopyRefused {
+				t.Errorf("%s (persistable=false) shared_findings write: kind=%q err=%v, want %q", name, Kind(hostErr), hostErr, RecordsCopyRefused)
+			}
+		} else if hostErr != nil {
+			t.Errorf("%s (persistable=true) shared_findings write refused: %v", name, hostErr)
+		}
 	}
 }
