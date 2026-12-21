@@ -92,6 +92,11 @@ func filledOut(t *testing.T) *tools.ToolInvocationOut {
 	out.SourceDeliveries = []tools.SourceDeliveryTag{{Handle: "delivery-1"}}
 	out.Facts = guidance.ToolResultFacts{ProviderErrorCode: "provider"}.WithFeedback("STAGE_NOTE", nil, nil)
 	out.Facts.Confine.Applied = true
+	out.Facts.SourceNav.Writes = []guidance.SourceNavCommittedWrite{{
+		RootID: "r1", ViewID: "primary", Path: "pkg/a.go",
+		BeforeRevision: "rev1", AfterRevision: "rev2",
+		BeforeBytes: []byte("package pkg\n"), AfterBytes: []byte("package pkg\nfunc A() {}\n"),
+	}}
 	return out
 }
 
@@ -141,8 +146,8 @@ func TestMergeChildAppliesEachFieldRule(t *testing.T) {
 			}
 			facts := parent.Facts
 			wantFeedback := scope != tools.MergeStageFailed
-			if got := len(facts.Feedback) == 1 && facts.Confine.Applied; got != wantFeedback {
-				t.Errorf("feedback and confinement crossed = %v, want %v: %+v", got, wantFeedback, facts)
+			if got := len(facts.Feedback) == 1 && facts.Confine.Applied && len(facts.SourceNav.Writes) == 1; got != wantFeedback {
+				t.Errorf("feedback, confinement, and source nav crossed = %v, want %v: %+v", got, wantFeedback, facts)
 			}
 			if got := facts.ProviderErrorCode != ""; got != (scope == tools.MergeProgram) {
 				t.Errorf("whole facts crossed = %v at scope %v", got, scope)
@@ -160,7 +165,7 @@ func TestMergeStageFailedPreservesPublishedPythonPlaces(t *testing.T) {
 	if !reflect.DeepEqual(parent.Facts.PythonUnresolvedPlaces, []guidance.PythonReferencePlaces{place}) {
 		t.Fatal("failed stage lost its published Python place or count")
 	}
-	if len(parent.Facts.Feedback) != 0 || parent.Facts.Confine.Applied || parent.Facts.ProviderErrorCode != "" {
+	if len(parent.Facts.Feedback) != 0 || parent.Facts.Confine.Applied || len(parent.Facts.SourceNav.Writes) != 0 || parent.Facts.ProviderErrorCode != "" {
 		t.Fatal("failed stage propagated successful-stage or whole-program facts")
 	}
 }

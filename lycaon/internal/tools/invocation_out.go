@@ -96,6 +96,7 @@ func (o *ToolInvocationOut) MergeChild(child *ToolInvocationOut, scope MergeScop
 			o.Facts = o.Facts.WithFeedback(item.Code, item.Details, item.Subject)
 		}
 		o.Facts.Confine = o.Facts.Confine.Merge(child.Facts.Confine)
+		o.Facts.SourceNav = o.Facts.SourceNav.Merge(child.Facts.SourceNav)
 		fallthrough // Both outcomes retain the published reference places.
 	case MergeStageFailed:
 		o.mergeSourceWrites(child)

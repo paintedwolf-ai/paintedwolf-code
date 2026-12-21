@@ -107,7 +107,7 @@ func (p outputReachPublisher) PublishReach(ctx context.Context, req sourcenav.Re
 		return sourcenav.PublishedReach{}
 	}
 	view, err := p.outputViews.Publish(ctx, binding)
-	if err != nil {
+	if err != nil || strings.TrimSpace(view.OutputPath) == "" {
 		return sourcenav.PublishedReach{}
 	}
 	// The subscriber owns the mutable generation. Withdrawal uses only the
