@@ -2291,7 +2291,9 @@
         "lint:fast": [],
         "lint:full": [],
         "lint:deadcode": [],
-        "arch-lint:changes": []
+        "arch-lint:changes": [],
+        "test:runner": [],
+        "scripts:coverage:changes": []
       }
     },
     "analysis_vulnerabilities": {

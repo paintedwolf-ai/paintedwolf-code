@@ -92,6 +92,7 @@ class AnalysisSetupTests(unittest.TestCase):
                 if coverage:
                     self.assertTrue(coverage[0]["repository_tools"])
                     self.assertEqual(coverage[0]["ci_input_profile"], "verification")
+                    self.assertEqual(coverage[0]["analysis"], "lint")
                     self.assertFalse(ready["repository_tools"])
 
 

@@ -137,8 +137,15 @@ class LintScopeTests(unittest.TestCase):
             self.assertEqual(lint_scope.main(['fast', 'golangci-lint', '--scope', './internal/launchguard']), 1)
             self.assertEqual(run.call_count, 2)
 
+    def test_prepared_fails_closed_without_downloading_when_tool_is_missing(self):
+        with tempfile.TemporaryDirectory(prefix="pw-empty-tools-") as tmp:
+            with patch.object(analysis_tools, "run_go") as run_go:
+                with self.assertRaises(ValueError):
+                    analysis_tools.prepared("golangci-lint", directory=Path(tmp))
+                run_go.assert_not_called()
+
     def test_cgo_lint_across_disposable_checkouts_preserves_build_trimpath_and_diagnostics(self):
-        golangci = analysis_tools.ensure("golangci-lint")
+        golangci = analysis_tools.prepared("golangci-lint")
         toolchain = analysis_tools.toolchain()
         with tempfile.TemporaryDirectory(prefix="pw-lint-cgo-trimpath-") as tmp:
             root = Path(tmp)

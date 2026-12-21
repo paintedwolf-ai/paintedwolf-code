@@ -60,6 +60,20 @@ def matches(binary, module, version, compiler, requirements=None):
     )
 
 
+def prepared(name, root=ROOT, directory=None, compiler=None):
+    directory = directory or bin_dir(root)
+    compiler = compiler or toolchain(root)
+    _, module, version = pin(name, root)
+    binary = directory / name
+    requirements = BUILD_REQUIREMENTS.get(name, {})
+    if matches(binary, module, version, compiler, requirements):
+        return binary
+    raise ValueError(
+        f"pinned {name} {version} ({compiler}) is not provisioned at {binary}; "
+        f"run python3 scripts/analysis_tools.py ensure {name}"
+    )
+
+
 def ensure(name, root=ROOT, directory=None, compiler=None):
     directory = directory or bin_dir(root)
     compiler = compiler or toolchain(root)
