@@ -244,9 +244,6 @@ type hostEffects struct {
 // conformanceDebounce is the change coalesce window the sweep's host runs with.
 const conformanceDebounce = time.Millisecond
 
-// watcherBarrierFile proves the watcher has delivered every earlier change.
-const watcherBarrierFile = "conformance-barrier.txt"
-
 // settlePasses bounds the convergence loop against continuous producers.
 const settlePasses = 64
 
@@ -269,8 +266,17 @@ func openConformanceEffects(t *testing.T, h *wiring.Harness, hub *events.MemoryH
 	deadline, hasDeadline := testutil.WaitDeadline(t)
 	return &hostEffects{
 		conn: conn, hub: hub, events: pump.out, pump: pump, settle: hostSettle(h),
-		projectDir: projectDir, deadline: deadline, hasDeadline: hasDeadline,
+		projectDir: canonicalWatchDir(projectDir), deadline: deadline, hasDeadline: hasDeadline,
 	}
+}
+
+// canonicalWatchDir resolves symlinks such as macOS /tmp -> /private/tmp so
+// repochange.Coverage and SettleRootStatus match the server's bound watch key.
+func canonicalWatchDir(dir string) string {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil && resolved != "" {
+		return resolved
+	}
+	return dir
 }
 
 func (e *hostEffects) withDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -623,6 +629,7 @@ func (e *hostEffects) drain() []string {
 // delivered a fresh barrier file, bounded by the shared test deadline.
 func settleSourceWatcher(t *testing.T, settle func(context.Context) error, hub *events.MemoryHub, projectDir string) {
 	t.Helper()
+	watchDir := canonicalWatchDir(projectDir)
 	ctx := t.Context()
 	if deadline, ok := testutil.WaitDeadline(t); ok {
 		var cancel context.CancelFunc
@@ -631,15 +638,20 @@ func settleSourceWatcher(t *testing.T, settle func(context.Context) error, hub *
 	}
 	testutil.FailErr(t, "settle background work", settle(ctx))
 	testutil.WaitFor(t, "source watcher coverage complete", func() bool {
-		return repochange.Coverage(projectDir).Complete
+		return repochange.Coverage(watchDir).Complete
 	})
 	ch, unsubscribe, err := hub.Subscribe(ctx, events.Subscription{Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "subscribe to source changes", err)
 	defer unsubscribe()
-	barrier := watcherBarrierFile
-	barrierPath := filepath.Join(projectDir, barrier)
+	var barrier string
 	writeBarrier := func(step int) {
-		testutil.FailErr(t, "write the watcher barrier", os.WriteFile(barrierPath, fmt.Appendf(nil, "barrier-%d\n", step), 0o644))
+		if barrier != "" {
+			if err := os.Remove(filepath.Join(watchDir, barrier)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("remove previous watcher barrier: %v", err)
+			}
+		}
+		barrier = fmt.Sprintf("conformance-barrier-init-%d.txt", step)
+		testutil.FailErr(t, "write the watcher barrier", os.WriteFile(filepath.Join(watchDir, barrier), fmt.Appendf(nil, "barrier-%d\n", step), 0o644))
 	}
 	step := 1
 	writeBarrier(step)
@@ -658,7 +670,7 @@ func settleSourceWatcher(t *testing.T, settle func(context.Context) error, hub *
 				writeBarrier(step)
 			}
 		case <-ctx.Done():
-			t.Fatalf("the source watcher did not report the barrier file before deadline (coverage=%+v): %v", repochange.Coverage(projectDir), ctx.Err())
+			t.Fatalf("the source watcher did not report the barrier file before deadline (coverage=%+v): %v", repochange.Coverage(watchDir), ctx.Err())
 		}
 	}
 }
@@ -677,7 +689,8 @@ func TestConformanceEffectsSettleLandedWritesBeforeMark(t *testing.T) {
 	}
 	projectDir := h.ProjectDir(t, "effects")
 	testutil.FailErr(t, "write fixture file", os.WriteFile(filepath.Join(projectDir, "README.md"), []byte("effects\n"), 0o644))
-	security.CreateTestProjectHTTP(t, h.Server, projectDir)
+	project := security.CreateTestProjectHTTP(t, h.Server, projectDir)
+	t.Cleanup(h.ProjectLiveness.ClaimWorkspace(project.ID))
 	settleSourceWatcher(t, h.Server.WaitForBackground, hub, projectDir)
 	ctx := t.Context()
 	published, unsubscribe, err := hub.Subscribe(ctx, events.Subscription{Viewer: testutil.HostOwner()})
@@ -685,16 +698,17 @@ func TestConformanceEffectsSettleLandedWritesBeforeMark(t *testing.T) {
 	defer unsubscribe()
 	effects := openConformanceEffects(t, h, hub, projectDir)
 
-	const landed = "landed.txt"
+	var lastLanded string
 	for step := range 3 {
+		lastLanded = fmt.Sprintf("landed-%d.txt", step)
 		testutil.FailErr(t, "write the landed file",
-			os.WriteFile(filepath.Join(projectDir, landed), []byte{byte('a' + step), '\n'}, 0o644))
+			os.WriteFile(filepath.Join(projectDir, lastLanded), []byte{byte('a' + step), '\n'}, 0o644))
 		var mark int64
 		var err error
 		if repochange.PlatformBarrierOrdered {
 			mark, err = effects.mark(ctx)
 		} else {
-			mark, err = effects.markPaths(ctx, landed)
+			mark, err = effects.markPaths(ctx, lastLanded)
 		}
 		testutil.FailErr(t, "mark host state", err)
 		changes, err := effects.since(ctx, mark)
@@ -703,7 +717,7 @@ func TestConformanceEffectsSettleLandedWritesBeforeMark(t *testing.T) {
 			t.Fatalf("step %d: a write that landed before mark was charged to the read: %v", step, changes)
 		}
 	}
-	if !sourceChangeNamed(published, landed) {
+	if !sourceChangeNamed(published, lastLanded) {
 		t.Fatal("the watcher never reported the landed file, so the settle was not exercised")
 	}
 }
