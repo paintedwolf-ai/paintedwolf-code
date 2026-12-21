@@ -99,6 +99,34 @@ class ArchLintChangesTest(unittest.TestCase):
         again = arch_lint_changes.base_checks(self.repo, self.base, self.binary, POLICY, self.work)
         self.assertEqual(list(again), [("dead-func", "x/store.Old")])
 
+    def test_reach_uses_the_build_toolchain_for_both_trees_with_modules_off(self):
+        toolchain = self.tmp / "module toolchain"
+        (toolchain / "bin").mkdir(parents=True)
+        self.executable("module toolchain/bin/go", '#!/bin/sh\necho module\n')
+        self.executable("go", """#!/bin/sh
+if [ "$GO111MODULE" = off ]; then
+    echo system
+elif [ "$PWD" = "$MODULE" ] && [ "$*" = "env GOROOT" ]; then
+    echo resolve >> "$PROBES"
+    echo "$TOOLCHAIN"
+else
+    exit 1
+fi
+""")
+        binary = self.executable("probe", """#!/bin/sh
+version=$(GO111MODULE=off go version) || exit 1
+echo "$1 $version" >> "$PROBES"
+echo '[]'
+""")
+        probes = self.tmp / "probes"
+        scope = change_report.Scope(self.base, "test base", ["lycaon/go.mod"])
+        env = {"PATH": str(self.tmp) + os.pathsep + os.environ["PATH"], "MODULE": str((self.repo / "lycaon").resolve()),
+               "TOOLCHAIN": str(toolchain), "PROBES": str(probes)}
+        with mock.patch.dict(os.environ, env):
+            arch_lint_changes.changes(self.repo, scope, POLICY, self.work, binary, self.linter)
+        self.assertCountEqual(probes.read_text().splitlines(),
+                              ["resolve"] + ["reach module", "vet system", "refs system"] * 2)
+
     def test_a_change_without_go_runs_only_cross_language_checks(self):
         self.write_findings({
             "reach": [finding("dead-func", "x/store.New")],
