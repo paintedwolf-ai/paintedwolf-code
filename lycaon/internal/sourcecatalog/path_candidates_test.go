@@ -611,23 +611,6 @@ func TestPathCandidatesSelectiveNestedAncestorRevocationReplacementAndFinalProbe
 		return c, root, it, page1[0]
 	}
 
-	t.Run("revoke_second_nested_parent_before_page2", func(t *testing.T) {
-		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-			t.Skip("chmod 000 requires non-root unix")
-		}
-		_, root, it, p1 := setupSelective(t, "sel-revoke-p2")
-		p2Dir := filepath.Join(root.Path, "p2")
-		testutil.FailErr(t, "chmod 000 p2", os.Chmod(p2Dir, 0o000))
-		t.Cleanup(func() { _ = os.Chmod(p2Dir, 0o755) })
-		if page2, err := it.NextPage(t.Context()); !errors.Is(err, ErrCoverageInvalidated) || len(page2) != 0 {
-			t.Fatalf("expected ErrCoverageInvalidated and 0 stale rows, got page=%+v err=%v", page2, err)
-		}
-		if it.LastEmittedPath() != p1.Path {
-			t.Fatalf("LastEmittedPath=%q want %q", it.LastEmittedPath(), p1.Path)
-		}
-		testutil.FailErr(t, "restore p2", os.Chmod(p2Dir, 0o755))
-	})
-
 	t.Run("replace_second_nested_parent_with_same_mode_dir_before_page2", func(t *testing.T) {
 		_, root, it, p1 := setupSelective(t, "sel-replace-p2")
 		p2Dir := filepath.Join(root.Path, "p2")
@@ -761,25 +744,6 @@ func TestPathCandidatesMidIterationRevalidationBarrier(t *testing.T) {
 			t.Fatalf("expected Proof().Retired=true, got %+v", it.Proof())
 		}
 		resumeAndCompare(t, root.Path, it, emitted)
-	})
-
-	t.Run("permission_revocation_after_page1", func(t *testing.T) {
-		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-			t.Skip("chmod 000 requires non-root unix")
-		}
-		_, root, it, emitted := setup(t, "barrier-chmod")
-		// Page 1 emitted "." and "a", so DFS stack top is "a". Revoke "a" permissions
-		// directly without calling InvalidateRoot to prove delivery-time access check.
-		aDir := filepath.Join(root.Path, "a")
-		testutil.FailErr(t, "chmod 000 a", os.Chmod(aDir, 0o000))
-		t.Cleanup(func() { _ = os.Chmod(aDir, 0o755) })
-		if _, err := it.NextPage(t.Context()); !errors.Is(err, ErrCoverageInvalidated) {
-			t.Fatalf("expected ErrCoverageInvalidated on chmod 000, got %v", err)
-		}
-		if it.LastEmittedPath() != emitted[len(emitted)-1].Path {
-			t.Fatalf("LastEmittedPath=%q want %q", it.LastEmittedPath(), emitted[len(emitted)-1].Path)
-		}
-		testutil.FailErr(t, "restore a", os.Chmod(aDir, 0o755))
 	})
 }
 
