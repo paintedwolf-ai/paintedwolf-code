@@ -17589,6 +17589,15 @@ export interface components {
             value: string;
             negated?: boolean;
         };
+        /** @description Structured details returned on search_query_invalid (and search_pattern_invalid) 400 responses. */
+        SearchQueryInvalidDetails: {
+            reason?: string;
+            offset?: number;
+            field?: string;
+            kind?: components["schemas"]["SearchParseErrorKind"];
+        } & {
+            [key: string]: unknown;
+        };
         SearchReplacePreviewRequest: {
             query: string;
             replacement: string;
@@ -28900,7 +28909,9 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    "application/json": components["schemas"]["Error"] & {
+                        details?: components["schemas"]["SearchQueryInvalidDetails"];
+                    };
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -35768,6 +35779,7 @@ export type CostPricingProvenance = components["schemas"]["CostPricingProvenance
 export type SearchBudget = components["schemas"]["SearchBudget"];
 export type SearchHitKind = components["schemas"]["SearchHitKind"];
 export type SearchInterpretedFilter = components["schemas"]["SearchInterpretedFilter"];
+export type SearchQueryInvalidDetails = components["schemas"]["SearchQueryInvalidDetails"];
 export type SearchReplacePreviewRequest = components["schemas"]["SearchReplacePreviewRequest"];
 export type SearchReplacePreviewState = components["schemas"]["SearchReplacePreviewState"];
 export type SearchReplaceHunkContext = components["schemas"]["SearchReplaceHunkContext"];
