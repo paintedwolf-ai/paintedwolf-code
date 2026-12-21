@@ -33,21 +33,16 @@ func (s *Responder) ConfinementError(w http.ResponseWriter, r *http.Request, err
 			details = nil
 		}
 	}
-	if s.Logger != nil {
-		attrs := []any{"error", err}
+	if s.Logger != nil && r != nil {
+		ctx := r.Context()
+		attrs := []any{"error", err, "path", r.URL.Path, "method", r.Method}
+		if reqID := middleware.GetReqID(ctx); reqID != "" {
+			attrs = append(attrs, "request_id", reqID)
+		}
 		if unavailable != nil && unavailable.Code != "" {
 			attrs = append(attrs, "reason", unavailable.Code)
 		}
-		if r != nil {
-			ctx := r.Context()
-			attrs = append(attrs, "path", r.URL.Path, "method", r.Method)
-			if reqID := middleware.GetReqID(ctx); reqID != "" {
-				attrs = append(attrs, "request_id", reqID)
-			}
-			s.Logger.WarnContext(ctx, "confinement unavailable", attrs...)
-		} else {
-			s.Logger.Warn("confinement unavailable", attrs...)
-		}
+		s.Logger.WarnContext(ctx, "confinement unavailable", attrs...)
 	}
 	s.FailDetails(w, wire.ApiErrorCodeConfinementUnavailable, details, "process confinement is unavailable on this host")
 	return true
