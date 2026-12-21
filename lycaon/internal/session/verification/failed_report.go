@@ -56,7 +56,7 @@ func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api
 			continue
 		}
 		receiptID := strings.TrimSpace(row.Verification.Decision.ReceiptID)
-		if sourceMatch(obj.Artifact.Version, obj.Artifact.Identity, currentRev, currentRoot) != SourceCurrent {
+		if sourceMatch(obj.Artifact.Version, obj.Artifact.Identity, currentRev, currentRoot) != api.VerificationSourceMatchCurrent {
 			continue
 		}
 		if !hasCurrentFailedSettlement(settlements, rootID, obj, receiptID, currentRev, currentRoot) {
@@ -94,7 +94,7 @@ func hasCurrentFailedSettlement(
 		if strings.TrimSpace(s.ChildReceiptID) != receiptID {
 			continue
 		}
-		if sourceMatch(s.SourceRevision, s.SourceRootDigest, currentRev, currentRoot) == SourceCurrent {
+		if sourceMatch(s.SourceRevision, s.SourceRootDigest, currentRev, currentRoot) == api.VerificationSourceMatchCurrent {
 			return true
 		}
 	}
