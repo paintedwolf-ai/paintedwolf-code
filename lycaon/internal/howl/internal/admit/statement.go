@@ -254,10 +254,13 @@ func (a Policy) record(p *Plan, v Action) bool {
 		return true
 	case sqlite.AuthRead:
 		// SQLite sometimes omits the schema for count(*) or EXISTS.
-		// Every graph-bearing schema is a possible origin in that case.
+		// Every graph-bearing schema is a possible origin for graph tables,
+		// and every non-temp, non-howl schema (including sourceless records
+		// databases) is a possible origin for record relations.
 		if db == "" && (a.Objects[x].Kind == schema.Graph || a.Objects[x].Kind == schema.Record) {
+			isRecord := a.Objects[x].Kind == schema.Record
 			for alias := range a.Schemas {
-				if alias != "temp" && alias != "howl" && !a.Sourceless[alias] {
+				if alias != "temp" && alias != "howl" && (isRecord || !a.Sourceless[alias]) {
 					p.read(Object{alias, x}, y)
 				}
 			}
