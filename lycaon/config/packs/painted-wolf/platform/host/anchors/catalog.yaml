@@ -678,6 +678,24 @@ anchors:
         prior_change: { type: string }
         earlier_results: { type: "string[]" }
 
+  - id: inject.worker_continuation
+    title: Worker continuation entry
+    description: >-
+      Host-authored opening entry for a worker round admitted at settlement
+      as a continuation: the standing brief, the result just delivered,
+      opening instructions if any, and that background processes from the
+      previous round have ended.
+    trigger_class: assembly_inject
+    surface: worker
+    planes: [inform]
+    envelope:
+      vars:
+        has_brief: { type: bool, required: true }
+        brief: { type: string }
+        delivered_result: { type: string }
+        opening_instruction_count: { type: int, required: true }
+        opening_instructions: { type: "string[]" }
+
   - id: inject.source_changes
     title: Source change brief inject
     description: >-

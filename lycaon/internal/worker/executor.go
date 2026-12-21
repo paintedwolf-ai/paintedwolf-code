@@ -124,12 +124,16 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 		return api.WorkerResult{}, &PermanentExecutionError{Err: errors.New("worker task missing agent_type")}
 	}
 	isContinuation := task.SpawnReason == api.SpawnReasonContinuation
-	prompt := guidance.StripHostBlocks(task.Prompt)
+	var prompt string
 	if isContinuation {
-		if prompt == "" {
-			prompt = FormatContinuationEntry(task.Brief, "", nil)
+		facts := ParseContinuationEntryFacts(task.Prompt, task.Brief)
+		rendered, err := RenderWorkerContinuationEntry(ctx, e.Injects, parentID, facts)
+		if err != nil {
+			return api.WorkerResult{}, fmt.Errorf("worker continuation entry: %w", err)
 		}
+		prompt = rendered
 	} else {
+		prompt = guidance.StripHostBlocks(task.Prompt)
 		if prompt == "" {
 			return api.WorkerResult{}, &PermanentExecutionError{Err: errors.New("worker task missing prompt")}
 		}

@@ -8,7 +8,9 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -42,37 +44,75 @@ type SettlementAdmissionRequest struct {
 // storage/infrastructure failure that rolls settlement back.
 type SettlementAdmissionCheck func(ctx context.Context, req SettlementAdmissionRequest) (workerstate.NextRefusal, error)
 
-// FormatContinuationEntry builds the typed host continuation entry stored once
-// on a continuation job. It carries the standing brief, the delivered result
-// handle, any opening instructions, and states that the previous round's
-// background processes have ended.
-func FormatContinuationEntry(brief, deliveredResultID string, openingInstructions []string) string {
-	var b strings.Builder
-	b.WriteString("Continuation round opened by the host.\n")
-	if brief = strings.TrimSpace(brief); brief != "" {
-		b.WriteString("Standing brief: ")
-		b.WriteString(brief)
-		b.WriteString("\n")
-	}
-	if deliveredResultID = strings.TrimSpace(deliveredResultID); deliveredResultID != "" {
-		b.WriteString("Delivered result: ")
-		b.WriteString(deliveredResultID)
-		b.WriteString("\n")
-	}
-	b.WriteString("Runtime: background processes from the previous round have ended.\n")
-	if len(openingInstructions) > 0 {
-		b.WriteString("Opening instructions:\n")
-		for _, inst := range openingInstructions {
-			inst = strings.TrimSpace(inst)
-			if inst == "" {
-				continue
-			}
-			b.WriteString("- ")
-			b.WriteString(inst)
-			b.WriteString("\n")
+// ContinuationEntryFacts are the typed host facts stored once on a
+// continuation job and rendered through the worker-continuation pack template.
+type ContinuationEntryFacts struct {
+	Brief               string   `json:"brief,omitempty"`
+	DeliveredResult     string   `json:"delivered_result,omitempty"`
+	OpeningInstructions []string `json:"opening_instructions,omitempty"`
+}
+
+// ToMap projects ContinuationEntryFacts to the declared inject.worker_continuation
+// envelope variables.
+func (f ContinuationEntryFacts) ToMap() map[string]any {
+	brief := strings.TrimSpace(f.Brief)
+	var cleaned []string
+	for _, inst := range f.OpeningInstructions {
+		if s := strings.TrimSpace(inst); s != "" {
+			cleaned = append(cleaned, s)
 		}
 	}
-	return strings.TrimSpace(b.String())
+	return map[string]any{
+		"has_brief":                 brief != "",
+		"brief":                     brief,
+		"delivered_result":          strings.TrimSpace(f.DeliveredResult),
+		"opening_instruction_count": len(cleaned),
+		"opening_instructions":      cleaned,
+	}
+}
+
+// MarshalContinuationEntryFacts serializes typed continuation facts for storage
+// on the admitted job.
+func MarshalContinuationEntryFacts(facts ContinuationEntryFacts) string {
+	raw, err := json.Marshal(facts)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
+}
+
+// ParseContinuationEntryFacts decodes continuation facts stored on a job,
+// falling back to the job's standing brief when empty.
+func ParseContinuationEntryFacts(raw, fallbackBrief string) ContinuationEntryFacts {
+	var facts ContinuationEntryFacts
+	if s := strings.TrimSpace(raw); s != "" {
+		_ = json.Unmarshal([]byte(s), &facts)
+	}
+	if strings.TrimSpace(facts.Brief) == "" {
+		facts.Brief = strings.TrimSpace(fallbackBrief)
+	}
+	return facts
+}
+
+// RenderWorkerContinuationEntry renders the host continuation opening entry
+// from typed facts through the worker-continuation pack template.
+func RenderWorkerContinuationEntry(
+	ctx context.Context,
+	renderer *prompts.InjectRenderer,
+	sessionID string,
+	facts ContinuationEntryFacts,
+) (string, error) {
+	if renderer == nil {
+		return "", fmt.Errorf("inject renderer not configured")
+	}
+	block, err := anchor.RenderInform(ctx, anchor.InjectWorkerContinuation, anchor.MatchContext{
+		Surface:   "worker",
+		SessionID: sessionID,
+	}, renderer, facts.ToMap())
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(block), nil
 }
 
 type settlementOutcome struct {
@@ -238,7 +278,7 @@ func buildContinuationTask(settled *api.WorkerTask, nextJobID, deliveredResultID
 		Status:          api.WorkerStatusPending,
 		SpawnReason:     api.SpawnReasonContinuation,
 		Brief:           settled.Brief,
-		Prompt:          FormatContinuationEntry(settled.Brief, deliveredResultID, nil),
+		Prompt:          MarshalContinuationEntryFacts(ContinuationEntryFacts{Brief: settled.Brief, DeliveredResult: deliveredResultID}),
 		Files:           append([]string(nil), settled.Files...),
 		Scope:           scopeCopy,
 	}
