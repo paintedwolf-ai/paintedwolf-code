@@ -76,7 +76,7 @@ func BuildVerificationSummary(in SummaryInput) *api.CompletionReportVerification
 			ObjectiveID: v.Objective.ItemID,
 			Subject:     runeclamp.ClampBytes(strings.TrimSpace(screen(v.Objective.Artifact.Identity)), 240),
 			Version:     v.Objective.Artifact.Version,
-			Assertion:   v.Objective.Predicate.Kind,
+			Assertion:   string(v.Objective.Predicate.Kind),
 			Selector:    runeclamp.ClampBytes(strings.TrimSpace(screen(v.Objective.Predicate.Selector)), 240),
 			Expected:    runeclamp.ClampBytes(strings.TrimSpace(screen(v.Objective.Predicate.Expected)), 240),
 			Decision:    v.Decision.Status,

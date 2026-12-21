@@ -306,9 +306,9 @@ func TestTruncateToolResultForSessionStructuredJSONNeverByteCut(t *testing.T) {
 	//    with TOOL_RESULT_TOO_LARGE rather than byte-cutting JSON into invalid syntax.
 	unshrinkable := `{"program_id":"00000000-0000-0000-0000-000000000001","state":"completed","status":0,"stdout":"` + strings.Repeat("x", 600) + `"}`
 	gotRefuse := loop.Tools.truncateToolResultForSession(t.Context(), "command", toolResultStorageProjection{content: unshrinkable}, unshrinkable, 240, 0, sess)
-	if gotRefuse.reject == nil || gotRefuse.reject.Code != tooloutput.ToolResultTooLargeCode {
+	if gotRefuse.reject == nil || gotRefuse.reject.Code != policycode.ToolResultTooLarge {
 		t.Fatalf("small positive budget unable to fit JSON must reject with %s, got content=%q reject=%+v",
-			tooloutput.ToolResultTooLargeCode, gotRefuse.content, gotRefuse.reject)
+			policycode.ToolResultTooLarge, gotRefuse.content, gotRefuse.reject)
 	}
 
 	// 2. Compact-banner budget where WireSpillToolOutput's fitted JSON already

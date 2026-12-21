@@ -72,7 +72,7 @@ func (m *Service) WaitResume(ctx context.Context, id string, delivery loopwake.W
 	if !delivery.Pending() {
 		return nil, nil
 	}
-	if delivery.Condition.Outcome == string(workeroutcomes.WaitInterruptUnknown) {
+	if delivery.Condition.Outcome == awaitstore.Outcome(workeroutcomes.WaitInterruptUnknown) {
 		if delivery.Admitted != nil {
 			if err := delivery.Admitted(); err != nil {
 				return nil, err

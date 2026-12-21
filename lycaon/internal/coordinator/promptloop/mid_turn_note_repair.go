@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -342,7 +343,8 @@ func (l *PromptLoop) retractMidTurnRepairTurn(
 		return nil
 	}
 	if l.Projection.Deps.AppendDraftVersion != nil {
-		history, err := l.Tools.retractRejectedAssistantTurn(ctx, sessionID, st.history, assistantMessageID, st.draftSlotID, guidance.NewRefusal(code, ""))
+		refusalCode, _ := policycode.Resolve(code)
+		history, err := l.Tools.retractRejectedAssistantTurn(ctx, sessionID, st.history, assistantMessageID, st.draftSlotID, guidance.NewRefusal(refusalCode, ""))
 		if err != nil {
 			return err
 		}

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -124,7 +125,7 @@ func (l *toolBatch) fitToolOutput(ctx context.Context, sess *api.Session, tool s
 			if maxBytes <= overhead {
 				return toolResultProjection{
 					reject: &toolrejection.ToolReject{
-						Code: tooloutput.ToolResultTooLargeCode,
+						Code: policycode.ToolResultTooLarge,
 						Data: map[string]any{
 							"bytes":          len(content),
 							"cap":            maxBytes,
@@ -162,7 +163,7 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 	run *toolInvocation,
 ) (singleToolOutcome, bool) {
 	frameSource := ""
-	if api.ExternallyAuthored(toolOrigin) {
+	if toolOrigin.IsExternallyAuthored() {
 		frameSource = retrievalSourceLabel(tc.Name, run.captures.retrievedFrom)
 	}
 	rawContent, rawFacts := run.content, run.facts
@@ -246,7 +247,7 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 		run.captures.sourceReads = agentpresence.WithinLimit(run.captures.sourceReads, refit.limit)
 	}
 	if finalWireBytes := measureProjected(*run); finalWireBytes > effectiveMaxBytes {
-		*run = l.Tools.refuseOutputDelivery(ctx, sess, tc, toolCtx, *run, tooloutput.ToolResultTooLargeCode, map[string]any{
+		*run = l.Tools.refuseOutputDelivery(ctx, sess, tc, toolCtx, *run, policycode.ToolResultTooLarge, map[string]any{
 			"bytes":  finalWireBytes,
 			"cap":    effectiveMaxBytes,
 			"reason": "projected_wire_exceeds_cap",
@@ -338,19 +339,19 @@ func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.S
 	}
 	// Fail closed: emit a bounded TOOL_RESULT_TOO_LARGE delivery refusal and
 	// verify its final projected wire bytes fit; otherwise propagate an error.
-	refusal := fitCompactTruncationIndicator(tooloutput.ToolResultTooLargeCode, effectiveMaxBytes)
+	refusal := fitCompactTruncationIndicator(policycode.ToolResultTooLarge.String(), effectiveMaxBytes)
 	stored.Content = refusal
 	if stored.ToolResult != nil {
 		stored.ToolResult.Outcome = api.ToolResultOutcomeRejected
 		stored.ToolResult.Content = refusal
-		if !slices.Contains(stored.ToolResult.Codes, tooloutput.ToolResultTooLargeCode) {
-			stored.ToolResult.Codes = append(stored.ToolResult.Codes, tooloutput.ToolResultTooLargeCode)
+		if !slices.Contains(stored.ToolResult.Codes, policycode.ToolResultTooLarge.String()) {
+			stored.ToolResult.Codes = append(stored.ToolResult.Codes, policycode.ToolResultTooLarge.String())
 		}
 	}
 	if got := toolWireProjectionBytes(*stored); got > effectiveMaxBytes {
 		overhead := got - len(refusal)
 		if effectiveMaxBytes > overhead {
-			bounded := fitCompactTruncationIndicator(tooloutput.ToolResultTooLargeCode, effectiveMaxBytes-overhead)
+			bounded := fitCompactTruncationIndicator(policycode.ToolResultTooLarge.String(), effectiveMaxBytes-overhead)
 			stored.Content = bounded
 			if stored.ToolResult != nil {
 				stored.ToolResult.Content = bounded
@@ -358,7 +359,7 @@ func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.S
 		}
 	}
 	if finalBytes := toolWireProjectionBytes(*stored); finalBytes > effectiveMaxBytes {
-		return fmt.Errorf("%s: projected wire size %d exceeds effective cap %d", tooloutput.ToolResultTooLargeCode, finalBytes, effectiveMaxBytes)
+		return fmt.Errorf("%s: projected wire size %d exceeds effective cap %d", policycode.ToolResultTooLarge, finalBytes, effectiveMaxBytes)
 	}
 	return nil
 }
