@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -84,48 +86,57 @@ func TestWebResearchKeyLeakInvariant(t *testing.T) {
 			testutil.FailErr(t, "register providers", RegisterCatalogProviders(t.Context(), reg))
 			rt := Runtime{Catalog: cat, Registry: reg, Config: cfg, Creds: creds}
 
+			// Providers can share a pacing gate. Carry its timeline across
+			// subtests even though each bubble starts at the same instant.
+			var elapsed time.Duration
 			for _, entry := range cat.Entries() {
 				if isDirectProvider(entry.ID) {
 					continue
 				}
 				t.Run(entry.ID, func(t *testing.T) {
-					// 1. SearchProvider.Search
-					p := reg.Get(entry.ID)
-					if p != nil {
+					synctest.Test(t, func(t *testing.T) {
+						start := time.Now()
+						time.Sleep(elapsed)
+						defer func() { elapsed = time.Since(start) }()
+
+						// 1. SearchProvider.Search
+						p := reg.Get(entry.ID)
+						if p != nil {
+							settings := DefaultSettings(creds, cfg, cat)
+							settings.Keys[entry.ID] = sentinelKeySecret
+							outcome := p.Search(t.Context(), settings, "test query", 5)
+							assertNoSecretLeak(t, "providerOutcome.detail", outcome.detail)
+							assertNoSecretLeak(t, "providerOutcome.reason", string(outcome.reason))
+						}
+
+						// 2. High-level Search
 						settings := DefaultSettings(creds, cfg, cat)
 						settings.Keys[entry.ID] = sentinelKeySecret
-						outcome := p.Search(t.Context(), settings, "test query", 5)
-						assertNoSecretLeak(t, "providerOutcome.detail", outcome.detail)
-						assertNoSecretLeak(t, "providerOutcome.reason", string(outcome.reason))
-					}
+						searchRes := Search(t.Context(), SearchOptions{Discovery: NewDiscovery(newTestCrawler()),
+							Query:           "test query",
+							Limit:           5,
+							Provider:        entry.ID,
+							Settings:        settings,
+							Registry:        reg,
+							SkipResultCache: true,
+						})
+						assertNoSecretLeak(t, "searchRes.Error", searchRes.Error)
+						for _, skip := range searchRes.ProvidersSkipped {
+							assertNoSecretLeak(t, "ProvidersSkipped.Reason", string(skip.Reason))
+						}
+						for _, hit := range searchRes.Results {
+							assertNoSecretLeak(t, "hit.Title", hit.Title)
+							assertNoSecretLeak(t, "hit.Snippet", hit.Snippet)
+							assertNoSecretLeak(t, "hit.URL", hit.URL)
+						}
 
-					// 2. High-level Search
-					settings := DefaultSettings(creds, cfg, cat)
-					settings.Keys[entry.ID] = sentinelKeySecret
-					searchRes := Search(t.Context(), SearchOptions{Discovery: NewDiscovery(newTestCrawler()),
-						Query:           "test query",
-						Limit:           5,
-						Provider:        entry.ID,
-						Settings:        settings,
-						Registry:        reg,
-						SkipResultCache: true,
+						// 3. Runtime.TestProvider
+						testRes, err := rt.TestProvider(t.Context(), entry.ID, nil)
+						if err != nil {
+							assertNoSecretLeak(t, "TestProvider err", err.Error())
+						}
+						assertNoSecretLeak(t, "testRes.Error", testRes.Error)
 					})
-					assertNoSecretLeak(t, "searchRes.Error", searchRes.Error)
-					for _, skip := range searchRes.ProvidersSkipped {
-						assertNoSecretLeak(t, "ProvidersSkipped.Reason", string(skip.Reason))
-					}
-					for _, hit := range searchRes.Results {
-						assertNoSecretLeak(t, "hit.Title", hit.Title)
-						assertNoSecretLeak(t, "hit.Snippet", hit.Snippet)
-						assertNoSecretLeak(t, "hit.URL", hit.URL)
-					}
-
-					// 3. Runtime.TestProvider
-					testRes, err := rt.TestProvider(t.Context(), entry.ID, nil)
-					if err != nil {
-						assertNoSecretLeak(t, "TestProvider err", err.Error())
-					}
-					assertNoSecretLeak(t, "testRes.Error", testRes.Error)
 				})
 			}
 		})

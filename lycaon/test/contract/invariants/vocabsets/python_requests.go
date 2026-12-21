@@ -60,7 +60,7 @@ func verifyRequestFields(r *invariants.Run, sets []LiteralSet) {
 		}
 		Components struct{ Schemas map[string]yaml.Node }
 	}
-	r.Must(r.Corpus.OpenAPI().Decode(&api))
+	r.Must(invariants.OpenAPI(r.Corpus).Decode(&api))
 	var edit struct{ Schema requestObject }
 	r.Must(yaml.Unmarshal(r.Bytes(platformTools+"operation-schemas/edit.yaml"), &edit))
 	const installed = "scripts/linux_release/installed_cases/workflow.py"

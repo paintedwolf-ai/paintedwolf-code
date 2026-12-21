@@ -53,6 +53,11 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 	}
 
 	started := time.Now()
+	if req.Verify == VerifyContentOnLag {
+		req = req.forComparison(func(path string) repochange.SettleStatus {
+			return repochange.SettleRootStatus(ctx, path, deltaQuietWait)
+		})
+	}
 	unsettledWait := false
 	captures := make([]rootCapture, 0, len(req.Roots))
 	defer func() {
@@ -61,49 +66,8 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 		}
 	}()
 	for _, root := range req.Roots {
-		rootReq := req
-		var plan deltaPlan
-		confirmRequired := false
-		if req.Unwatched {
-			reason := SurveyIncompleteWatcher
-			if req.Verify == VerifyContent {
-				reason = SurveyExplicitVerifyContent
-			}
-			plan = deltaPlan{upTo: s.deltas.sequence(), reason: reason}
-		} else {
-			settle := s.settleRoot
-			if settle == nil {
-				settle = repochange.SettleRootStatus
-			}
-			switch settle(ctx, root.Path, QuietWait) {
-			case repochange.SettleQuiet, repochange.SettleUnwatched:
-				if req.Verify == VerifyContent {
-					plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyExplicitVerifyContent}
-				} else {
-					plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
-				}
-			case repochange.SettleUnproven:
-				// The watcher cannot prove causal filesystem order: do not rely
-				// on a timed quiet wait or incremental deltas. Verify admitted
-				// content directly and require a confirming survey (including
-				// for explicit VerifyContent requests), and never promote a
-				// trusted delta baseline.
-				rootReq.Verify = VerifyContent
-				reason := SurveyIncompleteWatcher
-				if req.Verify == VerifyContent {
-					reason = SurveyExplicitVerifyContent
-				}
-				plan = deltaPlan{upTo: s.deltas.sequence(), reason: reason}
-				confirmRequired = true
-			default:
-				unsettledWait = true
-				if req.Verify == VerifyContent {
-					plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyExplicitVerifyContent}
-				} else {
-					plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
-				}
-			}
-		}
+		rootReq, plan, unsettled, confirmRequired := req.initialRead(ctx, s, root)
+		unsettledWait = unsettledWait || unsettled
 		candidate, err := s.candidate(ctx, rootReq, root, plan)
 		if err != nil {
 			return Snapshot{}, 0, false, err
@@ -434,6 +398,7 @@ func (s *Store) publishCandidates(ctx context.Context, req Request, captures []r
 	if err != nil {
 		return Snapshot{}, 0, false, err
 	}
+	snapshot.ComparisonOnly = req.Unwatched && req.Verify == VerifyContentOnLag
 	allExact := !req.Unwatched && quality == CaptureExact
 	if !req.Unwatched {
 		_, storedManifests, err := s.load(ctx, snapshot.ID)

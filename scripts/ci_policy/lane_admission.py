@@ -50,9 +50,6 @@ def violations(scopes=None):
             if not hosted_plan.profile_invocations(lane, profile):
                 continue
             for scope in scopes:
-                # The planner gives the changed-package lane a change scope whenever it selects it.
-                if scope is None and lane.get("phases") == "changed-packages":
-                    continue
                 label = f"{name} ({profile}, {'no scope' if scope is None else 'every path changed'})"
                 try:
                     commands, _ = lane_commands(name, lane, profile, scope, goos)
