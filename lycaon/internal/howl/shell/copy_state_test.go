@@ -11,7 +11,22 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
+
+type copyStaticSource struct{}
+
+func (copyStaticSource) Load(context.Context, []string) (relation.Snapshot, error) {
+	return relation.Snapshot{ID: "pinned", Tables: map[string][][]any{}}, nil
+}
+func (copyStaticSource) EditCapabilities(context.Context) ([][]any, error) { return nil, nil }
+func (copyStaticSource) Preview(context.Context, relation.Intent) (relation.Preview, error) {
+	return relation.Preview{}, nil
+}
+
+type copyBudget struct{}
+
+func (copyBudget) Reserve(context.Context, string, int64) (func(), error) { return func() {}, nil }
 
 type copyFixtureBroker struct {
 	mu      sync.Mutex
@@ -56,7 +71,7 @@ func (b *copyFixtureBroker) Open(_ context.Context, operand string, readonly boo
 	return &Lease{
 		RootID:        b.rootID,
 		Path:          b.dbPath,
-		Source:        &staticSource{},
+		Source:        copyStaticSource{},
 		RecordReaders: b.readers,
 		ReadOnly:      readonly,
 		New:           isNew,
@@ -135,7 +150,7 @@ func runSQL(t *testing.T, broker Broker, cs *CopyState, opID, operand string, st
 		Stdout:      &out,
 		Stderr:      &errBuf,
 		Broker:      broker,
-		Budget:      unlimitedBudget{},
+		Budget:      copyBudget{},
 		OperationID: opID,
 		CopyState:   cs,
 		AdmitWrite:  func(context.Context, Write) error { return nil },
@@ -247,7 +262,7 @@ func TestSD07AcrossConnectionsAndPreparedStatements(t *testing.T) {
 	// Subcase 1: Connection A reads messages, closes A, then Connection B binds fetched value into INSERT.
 	t.Run("read-on-A-close-A-insert-on-B", func(t *testing.T) {
 		cs := NewCopyState()
-		connA, err := OpenReader(t.Context(), Invocation{Args: []string{"records.db"}, Broker: broker, Budget: unlimitedBudget{}, CopyState: cs})
+		connA, err := OpenReader(t.Context(), Invocation{Args: []string{"records.db"}, Broker: broker, Budget: copyBudget{}, CopyState: cs})
 		if err != nil {
 			t.Fatalf("open A: %v", err)
 		}
@@ -272,7 +287,7 @@ func TestSD07AcrossConnectionsAndPreparedStatements(t *testing.T) {
 		connB, err := OpenSession(t.Context(), Invocation{
 			Args:        []string{"root.db"},
 			Broker:      broker,
-			Budget:      unlimitedBudget{},
+			Budget:      copyBudget{},
 			OperationID: "py-insert-B",
 			CopyState:   cs,
 			AdmitWrite:  func(context.Context, Write) error { return nil },
@@ -296,7 +311,7 @@ func TestSD07AcrossConnectionsAndPreparedStatements(t *testing.T) {
 		connB, err := OpenSession(t.Context(), Invocation{
 			Args:        []string{"root.db"},
 			Broker:      broker,
-			Budget:      unlimitedBudget{},
+			Budget:      copyBudget{},
 			OperationID: "py-prep-B",
 			CopyState:   cs,
 			AdmitWrite:  func(context.Context, Write) error { return nil },
@@ -310,7 +325,7 @@ func TestSD07AcrossConnectionsAndPreparedStatements(t *testing.T) {
 			t.Fatalf("prepare B: %v", err)
 		}
 
-		connA, err := OpenReader(t.Context(), Invocation{Args: []string{"records.db"}, Broker: broker, Budget: unlimitedBudget{}, CopyState: cs})
+		connA, err := OpenReader(t.Context(), Invocation{Args: []string{"records.db"}, Broker: broker, Budget: copyBudget{}, CopyState: cs})
 		if err != nil {
 			t.Fatalf("open A: %v", err)
 		}
@@ -355,7 +370,7 @@ func TestSD07DiscardUncommittedWorkAndPreserveCommittedRequests(t *testing.T) {
 	conn, err := OpenSession(t.Context(), Invocation{
 		Args:        []string{"root.db"},
 		Broker:      broker,
-		Budget:      unlimitedBudget{},
+		Budget:      copyBudget{},
 		OperationID: "py-discard",
 		CopyState:   cs,
 		AdmitWrite:  func(context.Context, Write) error { return nil },
