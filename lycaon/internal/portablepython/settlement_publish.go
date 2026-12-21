@@ -64,7 +64,7 @@ func (s *workspaceSession) settleAll(
 			}
 			if prior.OverlayPending {
 				operand := s.access.Roots[prior.OutboxRoot]
-				updated, retryErr := retryPendingOverlay(ctx, receipts, execID, store, overlay, s.access.Broker, operand, s.access.Budget, s.access.Validate)
+				updated, retryErr := RetryPendingOverlay(ctx, receipts, execID, store, s.access.Broker, operand, s.access.Budget, s.access.Validate, overlay)
 				if overlay != nil {
 					overlay.ClearOverlay()
 				}
