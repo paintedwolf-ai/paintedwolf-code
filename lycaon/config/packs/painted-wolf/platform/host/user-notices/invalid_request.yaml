@@ -5,6 +5,9 @@ context_schema:
     - field
     - reason
     - reject_code
+    - role
+    - model
+    - provider_id
 title: This request was not valid
 message: >-
   {% if reason %}{{ reason }}{% else %}Something in the request could not be accepted.{% endif %}
