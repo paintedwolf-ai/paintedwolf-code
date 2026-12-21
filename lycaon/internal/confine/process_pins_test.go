@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
 
@@ -281,8 +280,8 @@ func TestConfirmProcessLaunchReleaseHookAndCanceledRead(t *testing.T) {
 	testutil.FailErr(t, "signal helper readiness", err)
 
 	var hookRan bool
-	hook := func(handoffCtx context.Context, target *exec.Cmd) {
-		if target != cmd {
+	hook := func(gotLaunchCtx, handoffCtx context.Context, target *exec.Cmd) {
+		if target != cmd || gotLaunchCtx != launchCtx {
 			return
 		}
 		hookRan = true
@@ -296,7 +295,7 @@ func TestConfirmProcessLaunchReleaseHookAndCanceledRead(t *testing.T) {
 	if !hookRan {
 		t.Fatal("release hook did not run")
 	}
-	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "native exec acknowledgment") {
-		t.Fatalf("ConfirmProcessLaunch = %v, want native exec acknowledgment context.Canceled", err)
+	if !errors.Is(err, ErrLaunchAcknowledgment) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("ConfirmProcessLaunch = %v, want ErrLaunchAcknowledgment wrapping context.Canceled", err)
 	}
 }

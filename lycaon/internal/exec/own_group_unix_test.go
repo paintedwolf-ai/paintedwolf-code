@@ -3,6 +3,7 @@
 package exec
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -144,33 +145,74 @@ func TestRunInOwnGroupCancellationKillsAShellIgnoringTerm(t *testing.T) {
 	waitForProcessGone(t, helperPID)
 }
 
+func readShellAndHelperPIDs(ctx context.Context, r *os.File) (int, int, error) {
+	type lineResult struct {
+		line string
+		err  error
+	}
+	ch := make(chan lineResult, 1)
+	go func() {
+		line, err := bufio.NewReader(r).ReadString('\n')
+		ch <- lineResult{line: line, err: err}
+	}()
+	select {
+	case <-ctx.Done():
+		_ = r.Close()
+		return 0, 0, ctx.Err()
+	case res := <-ch:
+		if res.err != nil {
+			return 0, 0, res.err
+		}
+		fields := strings.Fields(res.line)
+		if len(fields) != 2 {
+			return 0, 0, fmt.Errorf("unexpected pid line %q", res.line)
+		}
+		s, err1 := strconv.Atoi(fields[0])
+		h, err2 := strconv.Atoi(fields[1])
+		if err1 != nil || err2 != nil || s <= 0 || h <= 0 {
+			return 0, 0, fmt.Errorf("invalid pid line %q", res.line)
+		}
+		return s, h, nil
+	}
+}
+
 func TestRunInOwnGroupStartupOverlapCancellationKillsShellIgnoringTermAndDescendants(t *testing.T) {
-	dir := t.TempDir()
-	pidFile := filepath.Join(dir, "helper.pid")
-	tmpFile := filepath.Join(dir, "helper.pid.tmp")
 	holdRead := newHeldPipe(t)
+	pidRead, pidWrite, err := os.Pipe()
+	testutil.FailErr(t, "create pid report pipe", err)
+	t.Cleanup(func() {
+		_ = pidWrite.Close()
+		_ = pidRead.Close()
+	})
 	recordPIDs := registerKillOnCleanup(t)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	cmd, cleanup, err := PrepareCommand(ctx, "sh",
-		[]string{"-c", fmt.Sprintf("trap '' TERM; exec 3<&0; cat <&3 >/dev/null & printf '%%s %%s\\n' \"$$\" \"$!\" > %s && mv %s %s; wait", strconv.Quote(tmpFile), strconv.Quote(tmpFile), strconv.Quote(pidFile))},
+		[]string{"-c", `trap '' TERM; exec 3<&0; cat <&3 >/dev/null & printf '%s %s\n' "$$" "$!"; wait`},
 		ExecOpts{Launch: HostLaunch("exec test")})
 	testutil.FailErr(t, "prepare", err)
 	defer cleanup()
 	cmd.Stdin = holdRead
+	cmd.Stdout = pidWrite
 
 	var hookCalled atomic.Bool
+	var hookErr atomic.Pointer[error]
 	var shellPID, helperPID atomic.Int64
-	hook := func(handoffCtx context.Context, _ *exec.Cmd) {
-		if !hookCalled.CompareAndSwap(false, true) {
+	hook := func(launchCtx, handoffCtx context.Context, target *exec.Cmd) {
+		if target != cmd || launchCtx != ctx {
 			return
 		}
-		sPID, hPID := waitForShellAndHelperPIDs(t, pidFile)
-		shellPID.Store(int64(sPID))
-		helperPID.Store(int64(hPID))
-		recordPIDs(sPID, hPID)
+		hookCalled.Store(true)
+		sPID, hPID, readErr := readShellAndHelperPIDs(handoffCtx, pidRead)
+		if readErr != nil {
+			hookErr.Store(&readErr)
+		} else {
+			shellPID.Store(int64(sPID))
+			helperPID.Store(int64(hPID))
+			recordPIDs(sPID, hPID)
+		}
 		cancel()
 		<-handoffCtx.Done()
 	}
@@ -181,8 +223,11 @@ func TestRunInOwnGroupStartupOverlapCancellationKillsShellIgnoringTermAndDescend
 	if !hookCalled.Load() {
 		t.Fatal("launch release hook did not run")
 	}
-	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "native exec acknowledgment") {
-		t.Fatalf("run error = %v, want native exec acknowledgment context.Canceled", err)
+	if errPtr := hookErr.Load(); errPtr != nil {
+		t.Fatalf("read shell and descendant pids during launch overlap: %v", *errPtr)
+	}
+	if !errors.Is(err, confine.ErrLaunchAcknowledgment) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("run error = %v, want ErrLaunchAcknowledgment wrapping context.Canceled", err)
 	}
 	waitForProcessGone(t, int(shellPID.Load()))
 	waitForProcessGone(t, int(helperPID.Load()))
