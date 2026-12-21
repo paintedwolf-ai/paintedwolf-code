@@ -264,7 +264,7 @@ class AdmissionTests(unittest.TestCase):
                 pkg = module / 'p'
                 pkg.mkdir(parents=True)
                 (module / 'go.mod').write_text('module example.com/m\n')
-                main_env = {'PATH': os.environ['PATH'], 'PW_TEST_STAGE_EVENTS': str(events),
+                main_env = {**env, 'GOMAXPROCS': '1', 'GO_TEST_PARALLEL': '1', 'PW_TEST_STAGE_EVENTS': str(events),
                             'PW_TEST_SCRATCH_ROOT': str(root), 'PW_TEST_MODULE_ROOT': str(module)}
                 with patch.object(wrapper.sys, 'argv', ['go-test-exec.py', str(passing)]), \
                         patch.dict(wrapper.os.environ, main_env, clear=True), \
