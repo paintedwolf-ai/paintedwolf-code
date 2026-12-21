@@ -4,7 +4,14 @@ import (
 	"context"
 	"path/filepath"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 )
+
+// WatcherLifetimeResource names the engine resource that holds the watcher
+// lifetime. A resource whose work posts changes or ensures roots declares it
+// as a dependency, so the lifetime retires only after that work has drained.
+const WatcherLifetimeResource resourcelifecycle.Dependency = "source-watchers"
 
 type streamLifetimes struct {
 	sync.Mutex
