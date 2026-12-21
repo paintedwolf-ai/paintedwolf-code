@@ -3,11 +3,15 @@
 package repochange
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/fsnotify/fsevents"
 	"github.com/fsnotify/fsnotify"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
@@ -79,6 +83,92 @@ func TestFSEventsWatcherCloseDoesNotDependOnConsumerDrain(t *testing.T) {
 		close(closed)
 	}()
 	testutil.AwaitClosed(t, "Close returns with the consumer undrained", closed)
+}
+
+func TestFSEventsResyncFlagsDeliverWholeTreeResyncThroughWatcher(t *testing.T) {
+	root := t.TempDir()
+	resolved, err := resolveWatchPath(root)
+	testutil.FailErr(t, "resolve root", err)
+
+	reg := newWatcherRegistry()
+	t.Cleanup(reg.CloseAll)
+	reg.Ensure(t.Context(), root)
+	if status := reg.SettleStatus(t.Context(), root, 5*time.Second); status != SettleQuiet {
+		t.Fatalf("initial settle = %v, want %v", status, SettleQuiet)
+	}
+
+	key, err := filepath.Abs(root)
+	testutil.FailErr(t, "abs root", err)
+	reg.mu.Lock()
+	ww := reg.byDir[key]
+	reg.mu.Unlock()
+	if ww == nil {
+		t.Fatal("watcher not registered for root")
+	}
+	fw, ok := ww.watcher.(*fseventsPlatformWatcher)
+	if !ok {
+		t.Fatalf("platform watcher type = %T, want *fseventsPlatformWatcher", ww.watcher)
+	}
+	fw.mu.Lock()
+	streamEvents := fw.pumps[0].stream.Events
+	fw.mu.Unlock()
+
+	var (
+		mu       sync.Mutex
+		observed []Event
+	)
+	unbind := RegisterObserver(func(_ context.Context, ev Event) {
+		if canonicalDir(ev.ProjectDir) != canonicalDir(root) || ev.Kind != WorktreeChanged {
+			return
+		}
+		mu.Lock()
+		observed = append(observed, ev)
+		mu.Unlock()
+	})
+	defer unbind()
+
+	cases := []struct {
+		name string
+		flag fsevents.EventFlags
+	}{
+		{name: "MustScanSubDirs", flag: fsevents.MustScanSubDirs},
+		{name: "KernelDropped", flag: fsevents.KernelDropped},
+		{name: "UserDropped", flag: fsevents.UserDropped},
+		{name: "EventIDsWrapped", flag: fsevents.EventIDsWrapped},
+		{name: "RootChanged", flag: fsevents.RootChanged},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mu.Lock()
+			observed = observed[:0]
+			mu.Unlock()
+
+			streamEvents <- []fsevents.Event{{
+				Path:  filepath.Join(resolved, "watched"),
+				Flags: tc.flag,
+			}}
+			if status := reg.SettleStatus(t.Context(), root, 5*time.Second); status != SettleQuiet {
+				t.Fatalf("settle after %s = %v, want %v", tc.name, status, SettleQuiet)
+			}
+
+			mu.Lock()
+			got := slices.Clone(observed)
+			mu.Unlock()
+			if len(got) != 1 {
+				t.Fatalf("observed %d WorktreeChanged events for %s, want 1: %+v", len(got), tc.name, got)
+			}
+			ev := got[0]
+			if !slices.Equal(ev.Paths, []string{"."}) {
+				t.Fatalf("paths for %s = %v, want [.]", tc.name, ev.Paths)
+			}
+			if len(ev.Changes) != 1 || ev.Changes[0] != (WorktreeChange{Path: ".", Kind: WorktreeChangeResync}) {
+				t.Fatalf("changes for %s = %+v, want [{Path:. Kind:WorktreeChangeResync}]", tc.name, ev.Changes)
+			}
+			if !StructuralPaths(ev).Full {
+				t.Fatalf("StructuralPaths(%s).Full = false, want true", tc.name)
+			}
+		})
+	}
 }
 
 func wantWatcherEvent(t *testing.T, w platformWatcher, target string) {
