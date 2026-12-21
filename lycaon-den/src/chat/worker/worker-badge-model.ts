@@ -4,6 +4,7 @@ import { boardWorkerForTask } from "../../store/workers-board-sync.ts";
 import { pendingWorkerApprovals } from "./worker-approval-model.ts";
 import { collapseWorkersByIdentity } from "./worker-identity.ts";
 import { WORKER_STATE, WORKER_STATUS } from "../../api/vocab.generated.ts";
+import { isWorkerStatusTerminal } from "../../api/vocab-groups.generated.ts";
 
 export type WorkersTabBadge = {
   kind: "need_you" | "running";
@@ -11,10 +12,6 @@ export type WorkersTabBadge = {
   label: string;
   active: boolean;
 };
-
-function isTerminalWorkerStatus(status: WorkerTask["status"]): boolean {
-  return status === "complete" || status === "failed" || status === "canceled";
-}
 
 /**
  * Distinct family workers that count as running for the Workers tab badge:
@@ -27,7 +24,7 @@ function runningWorkerCount(
 ): number {
   let count = 0;
   for (const worker of collapseWorkersByIdentity(workers)) {
-    if (isTerminalWorkerStatus(worker.status)) {
+    if (isWorkerStatusTerminal(worker.status)) {
       continue;
     }
     const bw = boardWorkerForTask(board, worker);

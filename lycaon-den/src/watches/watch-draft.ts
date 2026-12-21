@@ -2,6 +2,7 @@ import { SCHEMA_BOUNDS, SCHEMA_CONSTANTS } from "../api/schema-bounds.generated.
 import type {
   CreateStandingWatchRequest, UpdateStandingWatchRequest, WatchGate,
 } from "../api/types.ts";
+import { STANDING_WATCH_TARGET_KIND, WATCH_CONDITION_KIND } from "../api/vocab.generated.ts";
 import {
   countText, draftCondition, prepareConditions, wholeNumber, type ConditionDraft,
 } from "./watch-conditions.ts";
@@ -73,7 +74,7 @@ export function draftLimits(draft: WatchDraft): { gap: number; cents: number; ca
 }
 
 export function usesFolders(draft: WatchDraft) {
-  return !!draft.gate || draft.conditions.some(c => c.kind === "file_change" || c.kind === "git_ref");
+  return !!draft.gate || draft.conditions.some(c => c.kind === WATCH_CONDITION_KIND.FILE_CHANGE || c.kind === WATCH_CONDITION_KIND.GIT_REF);
 }
 
 export function targetProblem(kind: WatchDraft["targetKind"], hasPrimaryRoot: boolean | undefined): FieldProblem | undefined {
@@ -113,7 +114,7 @@ export function normalizeDraft(
   if (!existing && !workflows.includes(draft.workflowId)) {
     return { field: "workflow", reason: "Choose a registered workflow." };
   }
-  if (draft.gate && conditions.some(c => c.kind !== "timer")) {
+  if (draft.gate && conditions.some(c => c.kind !== WATCH_CONDITION_KIND.TIMER)) {
     return { field: "gate", reason: "Remove the gate or use only timer conditions." };
   }
   const gate = draft.gate && prepareSelector(draft.gate, folders, "gate");
@@ -155,7 +156,7 @@ export function editPatch(
   if (value.allow_unpriced !== seed.allowUnpriced) patch.allow_unpriced = value.allow_unpriced;
   const target = value.target;
   if (target && (target.kind !== seed.targetKind || (target.session_id ?? "") !== seed.targetSessionId)) patch.target = target;
-  if (target?.kind === "new_chat") {
+  if (target?.kind === STANDING_WATCH_TARGET_KIND.NEW_CHAT) {
     if (value.workflow_id !== seed.workflowId || target.kind !== seed.targetKind) patch.workflow_id = value.workflow_id;
     if (value.model_id !== seed.modelId || target.kind !== seed.targetKind) patch.model_id = value.model_id;
   }

@@ -1,6 +1,7 @@
 import type { LycaonClient } from "../api/client.ts";
 import { SCHEMA_CONSTANTS } from "../api/schema-bounds.generated.ts";
 import type { AgentWatch, CreateStandingWatchRequest, KeepWatchRequest } from "../api/types.ts";
+import { STANDING_WATCH_TARGET_KIND } from "../api/vocab.generated.ts";
 import { draftFromSeed, editPatch, normalizeDraft, usesFolders } from "./watch-draft.ts";
 import { scheduleKey } from "./watch-schedule-key.ts";
 import type { StandingWatchEditorSeed } from "./watch-schedule-preview.ts";
@@ -20,7 +21,7 @@ function keepRequest(seed: StandingWatchEditorSeed, value: CreateStandingWatchRe
   if (seed.watchId) body.revision = reviewedRevision(seed);
   if (seed.gate && !value.gate) body.clear_gate = true;
   if (enable) body.enable = true;
-  if (value.target?.kind === "existing_chat") body.workflow_id = SCHEMA_CONSTANTS.DefaultWorkflowId;
+  if (value.target?.kind === STANDING_WATCH_TARGET_KIND.EXISTING_CHAT) body.workflow_id = SCHEMA_CONSTANTS.DefaultWorkflowId;
   if (seed.name !== name) body.name = name;
   if (seed.prompt !== prompt) body.prompt = prompt;
   // An unchanged source is converted by the host against the actual timer cursor.
