@@ -17,10 +17,16 @@ type batch struct {
 	quote                                  byte
 	lineComment, blockComment, hasSQL, bol bool
 	read, lexed                            int
+	onStmt                                 func(text string, toks []string) error
 }
 
 func (s *session) script(ctx context.Context, r io.Reader) error {
 	b := batch{src: bufio.NewReaderSize(r, 4096), bol: true}
+	return b.run(ctx, s)
+}
+
+func (s *session) scanStatements(ctx context.Context, r io.Reader, fn func(text string, toks []string) error) error {
+	b := batch{src: bufio.NewReaderSize(r, 4096), bol: true, onStmt: fn}
 	return b.run(ctx, s)
 }
 func (b *batch) push(ch byte) error {
@@ -72,8 +78,10 @@ func (b *batch) run(ctx context.Context, s *session) error {
 					return err
 				}
 			}
-			if err := s.dot(ctx, strings.TrimRight(b.text.String(), "\r\n")); err != nil {
-				return err
+			if b.onStmt == nil {
+				if err := s.dot(ctx, strings.TrimRight(b.text.String(), "\r\n")); err != nil {
+					return err
+				}
 			}
 			b.text.Reset()
 			continue
@@ -144,5 +152,8 @@ func (b *batch) flush(ctx context.Context, s *session, terminated bool) error {
 	}
 	b.text.Reset()
 	b.hasSQL = false
+	if b.onStmt != nil {
+		return b.onStmt(text, toks)
+	}
 	return s.statement(ctx, text, toks)
 }

@@ -140,7 +140,7 @@ func (m *Service) bindWorkerSubtree(ctx context.Context, sess *api.Session, tctx
 	}
 	queue := []string{strings.TrimSpace(sess.ID)}
 	visited := map[string]bool{queue[0]: true}
-	var childSessions, childWorkers map[string]bool
+	var childWorkerSessions map[string]string
 	for len(queue) > 0 {
 		parentID := queue[0]
 		queue = queue[1:]
@@ -149,26 +149,21 @@ func (m *Service) bindWorkerSubtree(ctx context.Context, sess *api.Session, tctx
 			return err
 		}
 		for _, task := range tasks {
-			if wid := strings.TrimSpace(task.ID); wid != "" {
-				if childWorkers == nil {
-					childWorkers = map[string]bool{}
+			wid := strings.TrimSpace(task.ID)
+			csid := strings.TrimSpace(task.ChildSessionID)
+			if wid != "" {
+				if childWorkerSessions == nil {
+					childWorkerSessions = map[string]string{}
 				}
-				childWorkers[wid] = true
+				childWorkerSessions[wid] = csid
 			}
-			if csid := strings.TrimSpace(task.ChildSessionID); csid != "" {
-				if childSessions == nil {
-					childSessions = map[string]bool{}
-				}
-				childSessions[csid] = true
-				if !visited[csid] {
-					visited[csid] = true
-					queue = append(queue, csid)
-				}
+			if csid != "" && !visited[csid] {
+				visited[csid] = true
+				queue = append(queue, csid)
 			}
 		}
 	}
-	tctx.Host.ChildSessionIDs = childSessions
-	tctx.Host.ChildWorkerIDs = childWorkers
+	tctx.Host.ChildWorkerSessions = childWorkerSessions
 	return nil
 }
 

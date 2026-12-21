@@ -40,16 +40,15 @@ func (e *NotAvailableError) Error() string {
 // visibility and review assignment. Reach derives solely from these facts and
 // never from tool names.
 type Topology struct {
-	SessionID         string
-	RootSessionID     string
-	LegID             string
-	WorkerID          string
-	SandboxID         string
-	IsWorker          bool
-	VisibleRoots      map[string]bool
-	ReviewAssignments map[string]bool
-	ChildSessions     map[string]bool
-	ChildWorkers      map[string]bool
+	SessionID           string
+	RootSessionID       string
+	LegID               string
+	WorkerID            string
+	SandboxID           string
+	IsWorker            bool
+	VisibleRoots        map[string]bool
+	ReviewAssignments   map[string]bool
+	ChildWorkerSessions map[string]string
 }
 
 // Reach pins an actor's effective record-kind, execution-capability, command-scope
@@ -65,6 +64,7 @@ type Reach struct {
 	CommandExecution bool
 	LoopbackProbe    bool
 	Topology         Topology
+	askDecided       bool
 	approvedAsk      map[Kind]bool
 }
 
@@ -99,8 +99,11 @@ func (r Reach) NeedsApproval(k Kind) bool {
 }
 
 // CheckAskScope enforces pending ask approval rules for all requested kinds in
-// one call before any reader runs. Missing or refusing approval fails closed
-// with NotAvailableError, and approval never extends beyond the reviewed kinds.
+// one call before any reader runs. At most one approval decision is made per
+// invocation: missing or refusing approval fails closed with NotAvailableError,
+// approval never extends beyond the reviewed kinds, and any subsequent unreviewed
+// ask kind after the first decision (including after a caught denial) is refused
+// without re-prompting.
 func (r *Reach) CheckAskScope(ctx context.Context, kinds []Kind, rels []Name) *NotAvailableError {
 	if r == nil || len(kinds) == 0 {
 		return nil
@@ -126,6 +129,15 @@ func (r *Reach) CheckAskScope(ctx context.Context, kinds []Kind, rels []Name) *N
 	if len(uniqueRels) > 0 {
 		firstRel = uniqueRels[0]
 	}
+	if r.askDecided {
+		return &NotAvailableError{
+			Relation: firstRel,
+			Kind:     pending[0],
+			Reader:   r.ReaderRole(),
+			Reason:   "approval_denied",
+		}
+	}
+	r.askDecided = true
 	if r.AdmitAsk == nil {
 		return &NotAvailableError{
 			Relation: firstRel,
@@ -327,15 +339,14 @@ func (r Reach) rowPermitted(
 			return false
 		}
 	}
+	sid := strAt(row, sessionIdx)
+	wid := strAt(row, workerIdx)
 	switch meta.Kind {
 	case SessionKind:
 		if widened {
 			return true
 		}
-		if sessionIdx >= 0 && !top.ownsSession(strAt(row, sessionIdx)) {
-			return false
-		}
-		if wid := strAt(row, workerIdx); wid != "" && !top.ownsWorker(wid) {
+		if !top.ownsSessionAndWorker(sessionIdx >= 0, sid, wid) {
 			return false
 		}
 		if top.IsWorker {
@@ -347,15 +358,10 @@ func (r Reach) rowPermitted(
 		if meta.Name == SharedFindings {
 			return true
 		}
-		if top.IsWorker && workerIdx >= 0 && !top.ownsWorker(strAt(row, workerIdx)) {
+		if top.IsWorker && workerIdx >= 0 && !top.ownsWorker(wid) {
 			return false
 		}
-		if !top.IsWorker {
-			if wid := strAt(row, workerIdx); wid != "" && !top.ownsWorker(wid) {
-				return false
-			}
-		}
-		if sid := strAt(row, sessionIdx); sid != "" && !top.ownsSession(sid) {
+		if !top.ownsSessionAndWorker(false, sid, wid) {
 			return false
 		}
 		if top.IsWorker {
@@ -372,26 +378,56 @@ func (r Reach) rowPermitted(
 				return false
 			}
 		}
-		if sid := strAt(row, sessionIdx); sid != "" && !top.ownsSession(sid) {
-			return false
-		}
-		if wid := strAt(row, workerIdx); wid != "" && !top.ownsWorker(wid) {
+		if !top.ownsSessionAndWorker(false, sid, wid) {
 			return false
 		}
 	case SandboxKind:
-		if sid := strAt(row, sessionIdx); sid != "" && !top.ownsSession(sid) {
+		if sandboxIdx >= 0 && !top.ownsSandbox(strAt(row, sandboxIdx)) {
 			return false
 		}
-		if sb := strAt(row, sandboxIdx); sb != "" && !top.ownsSandbox(sb) {
-			return false
-		}
-		if wid := strAt(row, workerIdx); wid != "" && !top.ownsWorker(wid) {
+		if !top.ownsSessionAndWorker(sessionIdx >= 0, sid, wid) {
 			return false
 		}
 	case RootKind:
 		// Visible-root filter already enforced above.
 	}
 	return true
+}
+
+func (top Topology) ownsSessionAndWorker(requireSession bool, sid, wid string) bool {
+	if requireSession && sid == "" {
+		return false
+	}
+	if sid != "" && wid != "" {
+		return top.ownsSessionWorkerPair(sid, wid)
+	}
+	if sid != "" && !top.ownsSession(sid) {
+		return false
+	}
+	if wid != "" && !top.ownsWorker(wid) {
+		return false
+	}
+	return true
+}
+
+func (top Topology) ownsSessionWorkerPair(sid, wid string) bool {
+	if sid == "" || wid == "" {
+		return false
+	}
+	if top.IsWorker {
+		return top.SessionID != "" && sid == top.SessionID && top.WorkerID != "" && wid == top.WorkerID
+	}
+	if top.ChildWorkerSessions == nil {
+		return false
+	}
+	expectedSess, ok := top.ChildWorkerSessions[wid]
+	if !ok {
+		return false
+	}
+	if expectedSess != "" {
+		return sid == expectedSess
+	}
+	return top.SessionID != "" && sid == top.SessionID
 }
 
 func (top Topology) ownsSession(sid string) bool {
@@ -401,7 +437,15 @@ func (top Topology) ownsSession(sid string) bool {
 	if top.IsWorker {
 		return sid == top.SessionID
 	}
-	return sid == top.SessionID || (top.ChildSessions != nil && top.ChildSessions[sid])
+	if sid == top.SessionID {
+		return true
+	}
+	for _, csid := range top.ChildWorkerSessions {
+		if csid != "" && csid == sid {
+			return true
+		}
+	}
+	return false
 }
 
 func (top Topology) ownsWorker(wid string) bool {
@@ -411,7 +455,11 @@ func (top Topology) ownsWorker(wid string) bool {
 	if top.IsWorker {
 		return top.WorkerID != "" && wid == top.WorkerID
 	}
-	return top.ChildWorkers != nil && top.ChildWorkers[wid]
+	if top.ChildWorkerSessions == nil {
+		return false
+	}
+	_, ok := top.ChildWorkerSessions[wid]
+	return ok
 }
 
 func (top Topology) ownsLeg(lid string) bool {

@@ -58,12 +58,28 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 	s.deadlineAfter = in.DeadlineAfter
 	if len(opts.Statements) == 0 {
 		if in.Stdin != nil {
-			err = s.script(ctx, in.Stdin)
+			if s.records != nil && s.records.HasAnyAsk() {
+				var buf []byte
+				buf, err = io.ReadAll(io.LimitReader(in.Stdin, int64(sqlconn.MaxSQL*MaxStatements)+1))
+				if err == nil && len(buf) <= sqlconn.MaxSQL*MaxStatements {
+					err = s.precheckRecordsAsk(ctx, []string{string(buf)})
+				}
+				if err == nil {
+					err = s.script(ctx, bytes.NewReader(buf))
+				}
+			} else {
+				err = s.script(ctx, in.Stdin)
+			}
 		}
 	} else {
-		for _, text := range opts.Statements {
-			if err = s.script(ctx, strings.NewReader(text)); err != nil {
-				break
+		if s.records != nil && s.records.HasAnyAsk() {
+			err = s.precheckRecordsAsk(ctx, opts.Statements)
+		}
+		if err == nil {
+			for _, text := range opts.Statements {
+				if err = s.script(ctx, strings.NewReader(text)); err != nil {
+					break
+				}
 			}
 		}
 	}
@@ -183,19 +199,16 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 	return err
 }
 
-// checkRecordsAsk enforces ask approval rules once per statement across every
-// record relation the planned statement reads, before any backing reader runs.
-func (s *session) checkRecordsAsk(ctx context.Context, p *admit.Plan) error {
+type recordsAskGroup struct {
+	reach *recordrelations.Reach
+	kinds []recordrelations.Kind
+	rels  []recordrelations.Name
+}
+
+func (s *session) collectRecordsAsk(p *admit.Plan, order *[]*recordrelations.Reach, groups map[*recordrelations.Reach]*recordsAskGroup) {
 	if s == nil || s.records == nil || p == nil || len(p.Reads) == 0 {
-		return nil
+		return
 	}
-	type askGroup struct {
-		reach *recordrelations.Reach
-		kinds []recordrelations.Kind
-		rels  []recordrelations.Name
-	}
-	var order []*recordrelations.Reach
-	groups := map[*recordrelations.Reach]*askGroup{}
 	for obj := range p.Reads {
 		reach := s.records.Reach(strings.ToLower(obj.DB))
 		if reach == nil {
@@ -207,13 +220,67 @@ func (s *session) checkRecordsAsk(ctx context.Context, p *admit.Plan) error {
 		}
 		g := groups[reach]
 		if g == nil {
-			g = &askGroup{reach: reach}
+			g = &recordsAskGroup{reach: reach}
 			groups[reach] = g
-			order = append(order, reach)
+			*order = append(*order, reach)
 		}
 		g.kinds = append(g.kinds, meta.Kind)
 		g.rels = append(g.rels, meta.Name)
 	}
+}
+
+// precheckRecordsAsk combines known ask demand across every plannable SQL
+// statement in one invocation before statement 1 executes, so sequential
+// statements share a single approval decision with zero reader effects before
+// approval.
+func (s *session) precheckRecordsAsk(ctx context.Context, scripts []string) error {
+	if s == nil || s.records == nil || !s.records.HasAnyAsk() {
+		return nil
+	}
+	var order []*recordrelations.Reach
+	groups := map[*recordrelations.Reach]*recordsAskGroup{}
+	for _, script := range scripts {
+		_ = s.scanStatements(ctx, strings.NewReader(script), func(text string, toks []string) error {
+			if len(toks) == 0 || (len(toks) == 1 && toks[0] == ";") {
+				return nil
+			}
+			switch admit.Fold(toks[0]) {
+			case "attach", "detach":
+				return nil
+			}
+			if _, query, err := metadataQuery(toks); err != nil || query != "" {
+				return nil
+			}
+			before := s.module.Declarations()
+			p, err := s.store.policy.Compile(s.store.c, text, toks)
+			if err == nil && before != s.module.Declarations() {
+				p, err = s.store.policy.Compile(s.store.c, text, toks)
+			}
+			if err != nil {
+				return nil
+			}
+			s.collectRecordsAsk(p, &order, groups)
+			return nil
+		})
+	}
+	for _, reach := range order {
+		g := groups[reach]
+		if err := reach.CheckAskScope(ctx, g.kinds, g.rels); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkRecordsAsk enforces ask approval rules once per statement across every
+// record relation the planned statement reads, before any backing reader runs.
+func (s *session) checkRecordsAsk(ctx context.Context, p *admit.Plan) error {
+	if s == nil || s.records == nil || p == nil || len(p.Reads) == 0 {
+		return nil
+	}
+	var order []*recordrelations.Reach
+	groups := map[*recordrelations.Reach]*recordsAskGroup{}
+	s.collectRecordsAsk(p, &order, groups)
 	for _, reach := range order {
 		g := groups[reach]
 		if err := reach.CheckAskScope(ctx, g.kinds, g.rels); err != nil {

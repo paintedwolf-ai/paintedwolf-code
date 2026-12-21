@@ -350,17 +350,28 @@ func buildRecordsTopology(tc tools.ToolContext) recordrelations.Topology {
 		}
 		return out
 	}
+	clonePairs := func(in map[string]string) map[string]string {
+		if in == nil {
+			return nil
+		}
+		out := make(map[string]string, len(in))
+		for k, v := range in {
+			if wk := strings.TrimSpace(k); wk != "" {
+				out[wk] = strings.TrimSpace(v)
+			}
+		}
+		return out
+	}
 	return recordrelations.Topology{
-		SessionID:         tc.Identity.SessionID,
-		RootSessionID:     tc.ChatSessionID(),
-		LegID:             legID,
-		WorkerID:          workerID,
-		SandboxID:         sandboxID,
-		IsWorker:          isWorker,
-		VisibleRoots:      visibleRoots,
-		ReviewAssignments: cloneSet(tc.Host.ReviewAssignments),
-		ChildSessions:     cloneSet(tc.Host.ChildSessionIDs),
-		ChildWorkers:      cloneSet(tc.Host.ChildWorkerIDs),
+		SessionID:           tc.Identity.SessionID,
+		RootSessionID:       tc.ChatSessionID(),
+		LegID:               legID,
+		WorkerID:            workerID,
+		SandboxID:           sandboxID,
+		IsWorker:            isWorker,
+		VisibleRoots:        visibleRoots,
+		ReviewAssignments:   cloneSet(tc.Host.ReviewAssignments),
+		ChildWorkerSessions: clonePairs(tc.Host.ChildWorkerSessions),
 	}
 }
 

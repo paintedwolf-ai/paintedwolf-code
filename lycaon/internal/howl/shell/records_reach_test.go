@@ -733,4 +733,50 @@ func TestRecordsAskOneCardMixedKindsZeroReadsBeforeApproval(t *testing.T) {
 	if len(approvedCalls) != 1 || !slices.Equal(approvedCalls[0], []recordrelations.Kind{recordrelations.ReviewKind, recordrelations.SandboxKind}) {
 		t.Fatalf("approved mixed ask calls = %v, want single [review sandbox]", approvedCalls)
 	}
+
+	// 3. Sequential SQL statements in one invocation combine known demand into ONE card
+	// before statement 1 runs (zero reader calls on denial; both statements run on approval).
+	reviewReads, processReads = 0, 0
+	var seqDenied [][]recordrelations.Kind
+	seqDeniedReach := &recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		AskKinds: map[recordrelations.Kind]bool{
+			recordrelations.ReviewKind:  true,
+			recordrelations.SandboxKind: true,
+		},
+		AdmitAsk: func(_ context.Context, kinds []recordrelations.Kind, _ []recordrelations.Name) error {
+			seqDenied = append(seqDenied, slices.Clone(kinds))
+			return errors.New("denied")
+		},
+	}
+	_, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", "SELECT run_id FROM review_runs; SELECT pid FROM processes;"},
+		Broker: &reachBrokerStub{leases: map[string]*shell.Lease{"records.db": newRecordsLease("records", readers, seqDeniedReach)}},
+		Budget: unlimitedBudget{},
+	})
+	if shell.Kind(err) != shell.RecordsNotAvailable || len(seqDenied) != 1 || !slices.Equal(seqDenied[0], []recordrelations.Kind{recordrelations.ReviewKind, recordrelations.SandboxKind}) || reviewReads != 0 || processReads != 0 {
+		t.Fatalf("sequential denied: err=%v calls=%v reads=(%d,%d)", err, seqDenied, reviewReads, processReads)
+	}
+	var seqApproved [][]recordrelations.Kind
+	seqApprovedReach := &recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(),
+		AskKinds: map[recordrelations.Kind]bool{
+			recordrelations.ReviewKind:  true,
+			recordrelations.SandboxKind: true,
+		},
+		AdmitAsk: func(_ context.Context, kinds []recordrelations.Kind, _ []recordrelations.Name) error {
+			seqApproved = append(seqApproved, slices.Clone(kinds))
+			return nil
+		},
+	}
+	out.Reset()
+	res, err = shell.Run(t.Context(), shell.Invocation{
+		Args:   []string{"records.db", "SELECT run_id FROM review_runs; SELECT pid FROM processes;"},
+		Stdout: &out,
+		Broker: &reachBrokerStub{leases: map[string]*shell.Lease{"records.db": newRecordsLease("records", readers, seqApprovedReach)}},
+		Budget: unlimitedBudget{},
+	})
+	if err != nil || res.Status != 0 || strings.TrimSpace(out.String()) != "r1\n42" || len(seqApproved) != 1 || !slices.Equal(seqApproved[0], []recordrelations.Kind{recordrelations.ReviewKind, recordrelations.SandboxKind}) {
+		t.Fatalf("sequential approved: status=%d err=%v out=%q calls=%v", res.Status, err, out.String(), seqApproved)
+	}
 }

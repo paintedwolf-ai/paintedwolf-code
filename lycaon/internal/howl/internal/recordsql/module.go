@@ -97,6 +97,19 @@ func (m *Module) Reach(alias string) *recordrelations.Reach {
 	return m.reach[alias]
 }
 
+// HasAnyAsk reports whether any bound schema alias has active ask approval rules.
+func (m *Module) HasAnyAsk() bool {
+	if m == nil {
+		return false
+	}
+	for _, r := range m.reach {
+		if r != nil && len(r.AskKinds) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // Unbind forgets an alias, for example after DETACH.
 func (m *Module) Unbind(alias string) {
 	delete(m.readers, alias)
