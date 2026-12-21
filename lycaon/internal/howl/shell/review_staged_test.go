@@ -409,12 +409,13 @@ func TestStagedReviewDestructiveCheckpointReservedBeforeApproval(t *testing.T) {
 	heldReq.Invocation.OperationID = "ckpt-held"
 	heldPrep, err := shell.PreflightStaged(t.Context(), heldReq)
 	testutil.FailErr(t, "preflight holding checkpoint", err)
-	if _, compErr := shared.Reserve(t.Context(), "competing", 4096); compErr == nil {
+	competingBytes := shared.limit - 2048
+	if _, compErr := shared.Reserve(t.Context(), "competing", competingBytes); compErr == nil {
 		heldPrep.Release()
 		t.Fatal("competing reservation succeeded while destructive checkpoint reservation should be held")
 	}
 	heldPrep.Release()
-	compRel, compErr := shared.Reserve(t.Context(), "competing", 4096)
+	compRel, compErr := shared.Reserve(t.Context(), "competing", competingBytes)
 	testutil.FailErr(t, "competing reservation after discharge", compErr)
 	compRel()
 }
