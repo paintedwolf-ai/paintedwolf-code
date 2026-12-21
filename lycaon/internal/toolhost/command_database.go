@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
@@ -21,20 +22,20 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/survey"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type databaseRelease func() error
 
 func (f databaseRelease) Close() error { return f() }
 
-func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, approvalGate hitl.ApprovalGate, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths) command.NativeOperation {
+func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, getGate func() hitl.ApprovalGate, getReviews func() *toolexecution.Approvals, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths) command.NativeOperation {
 	return command.NativeOperation{Tool: "sqlite3", ClosedForms: true, SelectMode: func(ctx context.Context, args commandprogram.Fields) (string, bool) {
 		spec, ok, err := commandprogram.ResolveCommand(args)
 		if err != nil || !ok {
@@ -127,8 +128,15 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				budget := projectpaths.DatabaseBudget{Memory: memory}
 				parser := sourceparse.New()
 				execution := request.Invocation.Identity.ExecutionID
-				if tc.Host.RecordsApprovalGate == nil {
-					tc.Host.RecordsApprovalGate = approvalGate
+				if tc.Host.RecordsApprovalGate == nil && getGate != nil {
+					tc.Host.RecordsApprovalGate = getGate()
+				}
+				if tc.Host.RecordsAdmitAsk == nil && getReviews != nil {
+					if rev := getReviews(); rev != nil {
+						tc.Host.RecordsAdmitAsk = func(ctx context.Context, kinds []recordrelations.Kind, rels []recordrelations.Name) error {
+							return rev.ApproveRecordsKinds(ctx, tc, kinds, rels)
+						}
+					}
 				}
 				// A session mutation uses the profile effect ceiling and live
 				// root lease. Product-file scopes apply at source publication.
@@ -273,7 +281,7 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 func evaluateRecordsApprovalRules(ctx context.Context, tc tools.ToolContext) (map[recordrelations.Kind]bool, map[recordrelations.Kind]bool, error) {
 	gate := tc.Host.RecordsApprovalGate
 	if gate == nil {
-		return nil, nil, nil
+		return nil, nil, workspace.ErrUnavailable
 	}
 	var denied, asked map[recordrelations.Kind]bool
 	for _, kind := range recordrelations.Kinds {
@@ -320,25 +328,11 @@ func buildRecordsTopology(tc tools.ToolContext) recordrelations.Topology {
 			visibleRoots[r.ID] = true
 		}
 	}
-	isWorker := tc.Identity.WorkerJobID != "" ||
-		tc.Identity.ParentSessionID != "" ||
-		tc.Source.WorkerBranchRoot != "" ||
-		tc.Source.SourceWorkspaceKind == api.SourceWorkspaceKindWorker
-	workerID := tc.Identity.WorkerJobID
-	if isWorker && workerID == "" {
-		workerID = tc.Identity.SessionID
-	}
-	legID := tc.Identity.WorkerLegID
-	if legID == "" && tc.Source.ProjectSourceBranch != "" {
-		legID = string(tc.Source.ProjectSourceBranch)
-	}
-	if isWorker && legID == "" {
-		legID = workerID
-	}
-	sandboxID := tc.Host.SessionScratchDir
-	if sandboxID == "" {
-		sandboxID = tc.Identity.SessionID
-	}
+	isWorker := strings.TrimSpace(tc.Identity.WorkerJobID) != "" ||
+		strings.TrimSpace(tc.Identity.ParentSessionID) != ""
+	workerID := strings.TrimSpace(tc.Identity.WorkerJobID)
+	legID := strings.TrimSpace(tc.Identity.WorkerLegID)
+	sandboxID := strings.TrimSpace(tc.Host.SandboxID)
 	cloneSet := func(in map[string]bool) map[string]bool {
 		if in == nil {
 			return nil

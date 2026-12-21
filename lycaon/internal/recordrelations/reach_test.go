@@ -137,7 +137,12 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 	}
 
 	// Root session sees only its own session and declared child lineage, never
-	// an unrelated session merely because worker_id is nonempty.
+	// an unrelated session merely because worker_id is nonempty, and never a
+	// foreign session paired with a known child worker or a foreign worker on an owned session.
+	rows = append(rows,
+		makeObs("h-foreign-sess-known-worker", "sess-foreign", "w-child", "leg-child"),
+		makeObs("h-own-sess-foreign-worker", "sess-child", "w-foreign", "leg-child"),
+	)
 	root := recordrelations.Reach{
 		Kinds: recordrelations.AllKinds(),
 		Topology: recordrelations.Topology{
@@ -148,26 +153,42 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 	}
 	gotRoot := root.FilterRows(recordrelations.Observations, rows, "")
 	if len(gotRoot) != 2 || gotRoot[0][0] != "h-root" || gotRoot[1][0] != "h-child" {
-		t.Fatalf("root filtered = %v, want [h-root h-child] (unrelated worker must be excluded)", gotRoot)
+		t.Fatalf("root filtered = %v, want [h-root h-child] (mismatched session/worker must be excluded)", gotRoot)
+	}
+	// Explicit root observations widening preserves all rows.
+	if widened := root.FilterRows(recordrelations.Observations, rows, "project"); len(widened) != len(rows) {
+		t.Fatalf("root widened filtered = %d rows, want %d", len(widened), len(rows))
+	}
+	// Shared findings remain visible regardless of worker_id.
+	sfMeta, _ := recordrelations.Lookup(string(recordrelations.SharedFindings))
+	sfRow := make([]any, len(sfMeta.Columns))
+	sfRow[slices.Index(sfMeta.Columns, "finding_id")] = "f-1"
+	sfRow[slices.Index(sfMeta.Columns, "worker_id")] = "w-other"
+	if gotSF := root.FilterRows(recordrelations.SharedFindings, [][]any{sfRow}, ""); len(gotSF) != 1 {
+		t.Fatalf("shared_findings filtered = %d, want 1", len(gotSF))
 	}
 
-	// Ask rule fails closed when AdmitAsk is nil or denies, and prompts once when approved.
+	// Ask rule fails closed when AdmitAsk is nil or denies, prompts once for mixed
+	// kinds, and never grants unreviewed kinds.
 	asked := recordrelations.Reach{
-		Kinds:    recordrelations.AllKinds(),
-		AskKinds: map[recordrelations.Kind]bool{recordrelations.ReviewKind: true},
+		Kinds: recordrelations.AllKinds(),
+		AskKinds: map[recordrelations.Kind]bool{
+			recordrelations.ReviewKind:  true,
+			recordrelations.SandboxKind: true,
+		},
 	}
 	if err := asked.CheckAsk(context.Background(), recordrelations.ReviewKind, recordrelations.ReviewRuns); err == nil {
 		t.Fatal("CheckAsk with nil AdmitAsk must fail closed")
 	}
-	asked.AdmitAsk = func(context.Context, recordrelations.Kind, recordrelations.Name) error {
+	asked.AdmitAsk = func(context.Context, []recordrelations.Kind, []recordrelations.Name) error {
 		return errors.New("denied")
 	}
 	if err := asked.CheckAsk(context.Background(), recordrelations.ReviewKind, recordrelations.ReviewRuns); err == nil {
 		t.Fatal("CheckAsk with denying AdmitAsk must fail closed")
 	}
-	prompts := 0
-	asked.AdmitAsk = func(context.Context, recordrelations.Kind, recordrelations.Name) error {
-		prompts++
+	var seenKinds [][]recordrelations.Kind
+	asked.AdmitAsk = func(_ context.Context, kinds []recordrelations.Kind, _ []recordrelations.Name) error {
+		seenKinds = append(seenKinds, slices.Clone(kinds))
 		return nil
 	}
 	if err := asked.CheckAsk(context.Background(), recordrelations.ReviewKind, recordrelations.ReviewRuns); err != nil {
@@ -176,7 +197,14 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 	if err := asked.CheckAsk(context.Background(), recordrelations.ReviewKind, recordrelations.ReviewRuns); err != nil {
 		t.Fatalf("second approved CheckAsk failed: %v", err)
 	}
-	if prompts != 1 {
-		t.Fatalf("CheckAsk prompted %d times in one invocation, want 1", prompts)
+	if len(seenKinds) != 1 || !slices.Equal(seenKinds[0], []recordrelations.Kind{recordrelations.ReviewKind}) {
+		t.Fatalf("review ask calls = %v, want single [review]", seenKinds)
+	}
+	// Approving review must NOT grant sandbox: a mixed scope prompts only for unapproved sandbox.
+	if err := asked.CheckAskScope(context.Background(), []recordrelations.Kind{recordrelations.ReviewKind, recordrelations.SandboxKind}, []recordrelations.Name{recordrelations.ReviewRuns, recordrelations.Processes}); err != nil {
+		t.Fatalf("mixed CheckAskScope failed: %v", err)
+	}
+	if len(seenKinds) != 2 || !slices.Equal(seenKinds[1], []recordrelations.Kind{recordrelations.SandboxKind}) {
+		t.Fatalf("second ask call = %v, want [sandbox]", seenKinds)
 	}
 }

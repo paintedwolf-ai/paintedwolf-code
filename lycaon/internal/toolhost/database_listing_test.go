@@ -498,7 +498,7 @@ func newNamespaceFixture(t *testing.T) *namespaceFixture {
 	py, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "open guest", err)
 	t.Cleanup(func() { _ = py.Close(context.Background()) })
-	runner := &portablePythonRunner{boundary: f.Boundary}
+	runner := &portablePythonRunner{boundary: f.Boundary, approvalGate: settings.NewRuleApprovalGate(nil, settingstest.EmptySources())}
 	commands := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Programs: f.Runtime}}
 	commands.SetPortablePython(py)
 	commands.setProgramExecutor(f.Runtime.Executor)

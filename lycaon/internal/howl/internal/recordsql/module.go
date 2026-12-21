@@ -89,6 +89,14 @@ func (m *Module) BindReach(alias string, r *recordrelations.Reach) {
 	}
 }
 
+// Reach returns the pinned Reach for alias, or nil when unbound.
+func (m *Module) Reach(alias string) *recordrelations.Reach {
+	if m == nil {
+		return nil
+	}
+	return m.reach[alias]
+}
+
 // Unbind forgets an alias, for example after DETACH.
 func (m *Module) Unbind(alias string) {
 	delete(m.readers, alias)

@@ -7,6 +7,8 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/survey"
@@ -47,9 +49,11 @@ func newComposedProgramFixture(t *testing.T, toolsEnabled ...string) *programtes
 		summarize: summarizeTool,
 		repo:      surveyRepo,
 		catalog:   catalog,
-		git:       git.NewManager(),
-		registry:  f.Runtime.Registry,
-		operations: mutation.Operations{
+		git:          git.NewManager(),
+		registry:     f.Runtime.Registry,
+		approvalGate: settings.NewRuleApprovalGate(nil, settingstest.EmptySources()),
+		reviews:      f.Runtime.Executor.Approvals,
+		operations:   mutation.Operations{
 			Write:   &native.WriteTool{Boundary: b},
 			Delete:  &native.DeleteTool{Boundary: b},
 			Move:    &native.MoveTool{Boundary: b},

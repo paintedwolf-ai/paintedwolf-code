@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -451,11 +452,19 @@ func TestDatabaseBrokerFailClosedRuleGateAndConcreteType(t *testing.T) {
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: f.Dir, IsPrimary: true}}},
 	}
 
-	// 1. Missing boundary or unknown profile fails closed (never returns undecorated broker).
+	// 1. Missing boundary, missing approval gate, or unknown profile fails closed (never returns undecorated broker).
 	if _, err := databaseBroker(ctx, baseTC, nil, nil, mem, frame, parser, budget, "exec-1", false); !errors.Is(err, workspace.ErrUnavailable) {
 		t.Fatalf("nil boundary err = %v, want ErrUnavailable", err)
 	}
-	unknownTC := baseTC
+	if _, err := databaseBroker(ctx, baseTC, f.Boundary, nil, mem, frame, parser, budget, "exec-1b", false); !errors.Is(err, workspace.ErrUnavailable) {
+		t.Fatalf("nil approval gate err = %v, want ErrUnavailable", err)
+	}
+	emptyGateTC := baseTC
+	emptyGateTC.Host.RecordsApprovalGate = settings.NewRuleApprovalGate(nil, settingstest.EmptySources())
+	if _, err := databaseBroker(ctx, emptyGateTC, f.Boundary, nil, mem, frame, parser, budget, "exec-1c", false); err != nil {
+		t.Fatalf("explicitly empty approval gate err = %v, want nil", err)
+	}
+	unknownTC := emptyGateTC
 	unknownTC.Identity.Agent = "nonexistent-profile"
 	if _, err := databaseBroker(ctx, unknownTC, f.Boundary, nil, mem, frame, parser, budget, "exec-2", false); !errors.Is(err, workspace.ErrUnavailable) {
 		t.Fatalf("unknown profile err = %v, want ErrUnavailable", err)
@@ -473,12 +482,12 @@ func TestDatabaseBrokerFailClosedRuleGateAndConcreteType(t *testing.T) {
 	tc := baseTC
 	tc.Host.RecordsApprovalGate = gate
 	var askPrompts atomic.Int32
-	tc.Host.RecordsAdmitAsk = func(_ context.Context, kind recordrelations.Kind, _ recordrelations.Name) error {
-		if kind == recordrelations.ReviewKind {
+	tc.Host.RecordsAdmitAsk = func(_ context.Context, kinds []recordrelations.Kind, _ []recordrelations.Name) error {
+		if slices.Equal(kinds, []recordrelations.Kind{recordrelations.ReviewKind}) {
 			askPrompts.Add(1)
 			return nil
 		}
-		return errors.New("unexpected ask kind")
+		return errors.New("unexpected ask kinds")
 	}
 
 	broker, err := databaseBroker(ctx, tc, f.Boundary, nil, mem, frame, parser, budget, "exec-3", false)
@@ -515,7 +524,7 @@ func TestDatabaseBrokerFailClosedRuleGateAndConcreteType(t *testing.T) {
 
 func TestDatabaseBrokerTopologyBindingAndWorkerIsolation(t *testing.T) {
 	// Worker WITHOUT a branch root must still be classified IsWorker=true with
-	// bound SessionID, WorkerID, LegID, SandboxID, and ReviewAssignments.
+	// authoritative SessionID, WorkerID, LegID, SandboxID, and ReviewAssignments.
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{
 			ProjectID:       "p",
@@ -524,12 +533,21 @@ func TestDatabaseBrokerTopologyBindingAndWorkerIsolation(t *testing.T) {
 			WorkerLegID:     "leg-w1",
 			ParentSessionID: "sess-root",
 		},
-		Host:   tools.InvocationHost{SessionScratchDir: "/tmp/sandbox-w1", ReviewAssignments: map[string]bool{"rev-1": true}},
+		Host:   tools.InvocationHost{SandboxID: "sandbox-w1", SessionScratchDir: "/tmp/scratch-not-sandbox", ReviewAssignments: map[string]bool{"rev-1": true}},
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: "/tmp/r1"}}},
 	}
 	top := buildRecordsTopology(tc)
-	if !top.IsWorker || top.SessionID != "sess-w1" || top.WorkerID != "job-w1" || top.LegID != "leg-w1" || top.SandboxID != "/tmp/sandbox-w1" || !top.ReviewAssignments["rev-1"] {
+	if !top.IsWorker || top.SessionID != "sess-w1" || top.WorkerID != "job-w1" || top.LegID != "leg-w1" || top.SandboxID != "sandbox-w1" || !top.ReviewAssignments["rev-1"] {
 		t.Fatalf("worker without branch root topology = %+v", top)
+	}
+	// A scratch path or branch alone must never fabricate worker, leg, or sandbox identities.
+	plainRoot := buildRecordsTopology(tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-plain"},
+		Host:     tools.InvocationHost{SessionScratchDir: "/tmp/scratch-only"},
+		Source:   tools.InvocationSource{ProjectSourceBranch: "branch-only"},
+	})
+	if plainRoot.IsWorker || plainRoot.LegID != "" || plainRoot.SandboxID != "" || plainRoot.WorkerID != "" {
+		t.Fatalf("non-authoritative fields fabricated topology = %+v", plainRoot)
 	}
 	reach := recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: top}
 	obsMeta, _ := recordrelations.Lookup(string(recordrelations.Observations))
@@ -638,6 +656,40 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 	}
 }
 
+type recordsTestCheckpointMgr struct {
+	hitl.CheckpointManager
+	approve atomic.Bool
+	cards   atomic.Int32
+	lastSub string
+}
+
+func (m *recordsTestCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	m.cards.Add(1)
+	if req.ApprovalPlan != nil {
+		m.lastSub = req.ApprovalPlan.Action.Resources.ApprovalSubject
+	}
+	if m.approve.Load() {
+		return &hitl.CheckpointResponse{
+			CheckpointID: "cp-records-1",
+			Status:       hitl.DecisionStatusApproved,
+			ToolResult:   &hitl.DecisionResult{Action: "approve", OptionID: "approve_records_once"},
+		}, nil
+	}
+	return &hitl.CheckpointResponse{
+		CheckpointID: "cp-records-1",
+		Status:       hitl.DecisionStatusRejected,
+		ToolResult:   &hitl.DecisionResult{Action: "reject"},
+	}, nil
+}
+
+func (m *recordsTestCheckpointMgr) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+
+func (m *recordsTestCheckpointMgr) SessionApprovalDenied(context.Context, string) (bool, error) {
+	return false, nil
+}
+
 func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	f, _, frame, _ := recordsFixture(t, []string{"root"})
 	profile := sandbox.ToolProfile{
@@ -650,46 +702,46 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	defer f.Boundary.SetProfileSource(nil)
 
 	rulesPath := filepath.Join(t.TempDir(), "approvals.yaml")
-	rulesYAML := "rules:\n  - category: records\n    pattern: sandbox\n    effect: deny\n  - category: records\n    pattern: review\n    effect: ask\n"
+	rulesYAML := "rules:\n  - category: records\n    pattern: sandbox\n    effect: deny\n  - category: records\n    pattern: review\n    effect: ask\n  - category: records\n    pattern: coordination\n    effect: ask\n"
 	testutil.FailErr(t, "write approvals.yaml", os.WriteFile(rulesPath, []byte(rulesYAML), 0o600))
 	store, err := settings.NewApprovalStoreAt(rulesPath)
 	testutil.FailErr(t, "approval store", err)
 	defer store.Close()
 	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 
-	var admitAsk func(context.Context, recordrelations.Kind, recordrelations.Name) error
 	origConfigure := f.Configure
 	f.Configure = func(tc *tools.ToolContext) {
 		origConfigure(tc)
 		tc.Host.Databases = frame
 		tc.Host.RecordsApprovalGate = gate
-		tc.Host.RecordsAdmitAsk = admitAsk
 	}
 
 	// Command route: sandbox denied by RuleApprovalGate.
 	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM processes'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
 		t.Fatalf("sandbox deny in command: status=%d refusal=%+v", got.Status, got.Refusal)
 	}
-	// Command route: review ask fails closed when RecordsAdmitAsk is nil or denies.
+	// Command route: review ask fails closed when CheckpointManager is unwired.
 	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
-		t.Fatalf("review ask with nil admit in command: status=%d refusal=%+v", got.Status, got.Refusal)
+		t.Fatalf("review ask with unwired checkpoint manager: status=%d refusal=%+v", got.Status, got.Refusal)
 	}
-	admitAsk = func(context.Context, recordrelations.Kind, recordrelations.Name) error { return errors.New("denied") }
-	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
-		t.Fatalf("review ask denied in command: status=%d refusal=%+v", got.Status, got.Refusal)
+	// Wire real production CheckpointManager review path onto Executor.Approvals.
+	cpMgr := &recordsTestCheckpointMgr{}
+	f.Runtime.Executor.Approvals.SetCheckpointManager(t.Context(), cpMgr, gate)
+
+	// Mixed-kind query (coordination + review) denied: ONE card covering both kinds.
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs JOIN workers'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
+		t.Fatalf("mixed ask denied in command: status=%d refusal=%+v", got.Status, got.Refusal)
 	}
-	// Command route: review ask succeeds once approved.
-	var askCount atomic.Int32
-	admitAsk = func(_ context.Context, kind recordrelations.Kind, _ recordrelations.Name) error {
-		if kind == recordrelations.ReviewKind {
-			askCount.Add(1)
-			return nil
-		}
-		return errors.New("unexpected")
+	if cpMgr.cards.Load() != 1 || cpMgr.lastSub != "coordination,review" {
+		t.Fatalf("mixed denied cards=%d subject=%q, want 1 and coordination,review", cpMgr.cards.Load(), cpMgr.lastSub)
 	}
-	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs'`); askCount.Load() != 1 || (got.Refusal != nil && got.Refusal.Code == "COMMAND_RECORDS_NOT_AVAILABLE") {
-		t.Fatalf("review ask approved in command: status=%d asks=%d refusal=%+v stderr=%q", got.Status, askCount.Load(), got.Refusal, got.Stderr)
+
+	// Mixed-kind query approved: ONE card covering both kinds, clears authority gate.
+	cpMgr.approve.Store(true)
+	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM review_runs JOIN workers'`); cpMgr.cards.Load() != 2 || cpMgr.lastSub != "coordination,review" || (got.Refusal != nil && got.Refusal.Code == "COMMAND_RECORDS_NOT_AVAILABLE") {
+		t.Fatalf("mixed ask approved in command: cards=%d subject=%q refusal=%+v", cpMgr.cards.Load(), cpMgr.lastSub, got.Refusal)
 	}
+
 	// Revoking session kind in profile immediately withholds observations.
 	profile.Records = []recordrelations.Kind{recordrelations.RootKind}
 	if got := callComposedProgram(t, f, `sqlite3 "$db/records.db" 'SELECT COUNT(*) FROM observations'`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != "COMMAND_RECORDS_NOT_AVAILABLE" {
@@ -697,7 +749,7 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	}
 	profile.Records = slices.Clone(recordrelations.Kinds)
 
-	// Guest Python route: RuleApprovalGate sandbox deny is enforced identically.
+	// Guest Python route: RuleApprovalGate sandbox deny and ask denial are enforced through production review path.
 	image, err := portablepython.DiscoverImageDir()
 	if err != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
 		return
@@ -710,16 +762,31 @@ func TestRecordsRuleGateCommandAndGuestEnforcement(t *testing.T) {
 	commands.SetPortablePython(py)
 	commands.setProgramExecutor(f.Runtime.Executor)
 
-	guestCode := `import os, sqlite3
+	guestDeny := `import os, sqlite3
 from pathlib import Path
 with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
     con.execute("SELECT COUNT(*) FROM processes").fetchone()
 `
-	raw, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": guestCode}, runner.Run)
-	testutil.FailErr(t, "invoke python guest", err)
+	raw, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": guestDeny}, runner.Run)
+	testutil.FailErr(t, "invoke python guest deny", err)
 	var pyOut portablepython.ToolResponse
-	testutil.FailErr(t, "decode python guest", json.Unmarshal([]byte(raw), &pyOut))
+	testutil.FailErr(t, "decode python guest deny", json.Unmarshal([]byte(raw), &pyOut))
 	if pyOut.ExitCode == 0 {
 		t.Fatalf("sandbox deny in python guest unexpectedly succeeded: %s", raw)
+	}
+
+	cpMgr.approve.Store(false)
+	beforeGuestCards := cpMgr.cards.Load()
+	guestAsk := `import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "records.db") as con:
+    con.execute("SELECT COUNT(*) FROM review_runs").fetchone()
+`
+	rawAsk, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": guestAsk}, runner.Run)
+	testutil.FailErr(t, "invoke python guest ask", err)
+	var pyAskOut portablepython.ToolResponse
+	testutil.FailErr(t, "decode python guest ask", json.Unmarshal([]byte(rawAsk), &pyAskOut))
+	if pyAskOut.ExitCode == 0 || cpMgr.cards.Load() != beforeGuestCards+1 {
+		t.Fatalf("review ask denial in python guest: exit=%d cards=%d (want %d) raw=%s", pyAskOut.ExitCode, cpMgr.cards.Load(), beforeGuestCards+1, rawAsk)
 	}
 }

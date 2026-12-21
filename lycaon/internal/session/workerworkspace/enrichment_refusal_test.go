@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -182,5 +183,47 @@ func TestWorkerBranchProviderRequiredBeforeMutation(t *testing.T) {
 	out, err := service.Enrich(t.Context(), &api.Session{ID: "child", ParentSessionID: "parent"}, input)
 	if err == nil || !reflect.DeepEqual(out, input) || jobs.claims != 0 {
 		t.Fatalf("missing branch provider: context=%+v error=%v claims=%d", out, err, jobs.claims)
+	}
+}
+
+type stubReviewAssignments struct {
+	bindings map[string]*reviewcoverage.Binding
+	err      error
+}
+
+func (s stubReviewAssignments) ReviewBinding(_ context.Context, id string) (*reviewcoverage.Binding, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.bindings[id], nil
+}
+
+func TestWorkerEnrichBindsAuthoritativeRecordsTopology(t *testing.T) {
+	service := New(nil, nil, nil)
+	defer service.Close()
+	service.SetTasks(&enrichmentJobs{task: &api.WorkerTask{
+		ID:       "rev-job-1",
+		LegID:    "leg-review-1",
+		RunnerID: "sandbox-runner-1",
+		Scope:    &api.TaskScope{Mode: api.TaskScopeModeRead},
+	}})
+	service.SetReviewAssignments(stubReviewAssignments{
+		bindings: map[string]*reviewcoverage.Binding{
+			"rev-job-1": {ID: "assign-1"},
+		},
+	})
+	out, err := service.Enrich(t.Context(), &api.Session{ID: "sess-rev-1", ParentSessionID: "sess-root"}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{WorkerJobID: "rev-job-1"},
+	})
+	testutil.FailErr(t, "enrich worker topology", err)
+	if out.Identity.WorkerJobID != "rev-job-1" || out.Identity.WorkerLegID != "leg-review-1" || out.Host.SandboxID != "sandbox-runner-1" || !out.Host.ReviewAssignments["assign-1"] || len(out.Host.ReviewAssignments) != 1 {
+		t.Fatalf("authoritative worker bindings = id:%+v host:%+v", out.Identity, out.Host)
+	}
+	// Review assignment lookup error fails closed.
+	service.SetReviewAssignments(stubReviewAssignments{err: errors.New("db unavailable")})
+	if _, err := service.Enrich(t.Context(), &api.Session{ID: "sess-rev-1", ParentSessionID: "sess-root"}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{WorkerJobID: "rev-job-1"},
+	}); err == nil {
+		t.Fatal("review assignment lookup error must fail closed")
 	}
 }

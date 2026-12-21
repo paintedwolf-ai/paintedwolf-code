@@ -39,6 +39,7 @@ type CommandServices struct {
 	commandOutputTool *command.CommandOutputTool
 	commandStopTool   *command.CommandStopTool
 	pythonRunner      *portablePythonRunner
+	approvalGate      hitl.ApprovalGate
 	reviews           *toolexecution.Approvals
 	paths             *toolexecution.Boundary
 }
@@ -47,6 +48,7 @@ func (c *CommandServices) setApprovalGate(gate hitl.ApprovalGate) {
 	if c == nil {
 		return
 	}
+	c.approvalGate = gate
 	c.owners.approvalGate = gate
 	if c.pythonRunner != nil {
 		c.pythonRunner.SetApprovalGate(gate)
@@ -300,6 +302,8 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 		r.owners.reviewRoot = programs.Executor.Boundary.ReviewRedirectRoot
 		r.owners.reviewRead = programs.Executor.Boundary.ReviewRedirectRead
 	}
+	r.owners.getApprovalGate = func() hitl.ApprovalGate { return r.approvalGate }
+	r.owners.getReviews = func() *toolexecution.Approvals { return r.reviews }
 	owners, err := r.owners.compose(services.Recorder)
 	if err != nil {
 		return fmt.Errorf("compose command program owners: %w", err)
@@ -357,12 +361,17 @@ func (r *CommandServices) RecoverProgramPublications(ctx context.Context, output
 
 // setProgramExecutor binds the executor that admits each native child.
 func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
+	if executor != nil {
+		r.reviews = executor.Approvals
+		r.owners.reviews = executor.Approvals
+	}
 	if programs := r.programs(); programs != nil {
 		programs.Executor = executor
 		if r.pythonRunner != nil {
 			r.pythonRunner.mu.Lock()
 			r.pythonRunner.http.ReviewLoopback = executor.Capabilities.ReviewHTTPPort
 			r.pythonRunner.secrets = executor.Secrets
+			r.pythonRunner.reviews = executor.Approvals
 			r.pythonRunner.mu.Unlock()
 		}
 		executor.SetProgramEntry("command", command.CaptureInvocation)

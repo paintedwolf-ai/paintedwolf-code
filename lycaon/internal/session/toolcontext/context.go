@@ -123,10 +123,53 @@ func (m *Service) bindExecutionContext(ctx context.Context, sess *api.Session, p
 		}
 		tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir = directories.Scratch, directories.Output
 		tctx.Host.Databases = m.workspace.DatabaseFrame(ctx, sess, tctx.ProfileID())
+		if err := m.bindWorkerSubtree(ctx, sess, &tctx); err != nil {
+			return tools.ToolContext{}, err
+		}
 	}
 	m.attachRepoSizeFact(ctx, &tctx)
 	m.AttachSkillReadRoots(ctx, sess, profileID, machine, &tctx)
 	return tctx, nil
+}
+
+// bindWorkerSubtree populates authoritative descendant worker and child session
+// identities for non-worker sessions from the worker ledger.
+func (m *Service) bindWorkerSubtree(ctx context.Context, sess *api.Session, tctx *tools.ToolContext) error {
+	if m == nil || m.workers == nil || sess == nil || sess.IsWorkerChild() || strings.TrimSpace(sess.ID) == "" {
+		return nil
+	}
+	queue := []string{strings.TrimSpace(sess.ID)}
+	visited := map[string]bool{queue[0]: true}
+	var childSessions, childWorkers map[string]bool
+	for len(queue) > 0 {
+		parentID := queue[0]
+		queue = queue[1:]
+		tasks, err := m.workers.ListBySession(ctx, sess.ProjectID, parentID)
+		if err != nil {
+			return err
+		}
+		for _, task := range tasks {
+			if wid := strings.TrimSpace(task.ID); wid != "" {
+				if childWorkers == nil {
+					childWorkers = map[string]bool{}
+				}
+				childWorkers[wid] = true
+			}
+			if csid := strings.TrimSpace(task.ChildSessionID); csid != "" {
+				if childSessions == nil {
+					childSessions = map[string]bool{}
+				}
+				childSessions[csid] = true
+				if !visited[csid] {
+					visited[csid] = true
+					queue = append(queue, csid)
+				}
+			}
+		}
+	}
+	tctx.Host.ChildSessionIDs = childSessions
+	tctx.Host.ChildWorkerIDs = childWorkers
+	return nil
 }
 
 // AttachSkillReadRoots derives confinement read roots from the compiled machine or effective skills.
