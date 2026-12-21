@@ -33,16 +33,24 @@ func TestPreviousContinuationFormatRejectedAndRebuiltOnce(t *testing.T) {
 
 	seed := make([]api.Message, 0, 12)
 	for i := range 6 {
+		callID := fmt.Sprintf("call-%d", i)
 		seed = append(seed,
 			api.Message{
-				ID:      fmt.Sprintf("asst-%d", i),
-				Role:    api.MessageRoleAssistant,
-				Content: fmt.Sprintf("Observation %d: %s", i, strings.Repeat("details ", 420)),
+				ID:        fmt.Sprintf("asst-%d", i),
+				Role:      api.MessageRoleAssistant,
+				Content:   fmt.Sprintf("Observation %d: %s", i, strings.Repeat("details ", 420)),
+				ToolCalls: []api.ToolCall{{ID: callID, Name: "command"}},
 			},
 			api.Message{
-				ID:      fmt.Sprintf("user-%d", i),
-				Role:    api.MessageRoleUser,
-				Content: fmt.Sprintf("Follow up %d", i),
+				ID:              fmt.Sprintf("tool-%d", i),
+				Role:            api.MessageRoleTool,
+				EvidenceHandles: []string{fmt.Sprintf("command#%d", i+1)},
+				ToolResult: &api.ToolResult{
+					ToolCallID: callID,
+					Tool:       "command",
+					Outcome:    api.ToolResultOutcomeCompleted,
+					Content:    fmt.Sprintf("Output %d: %s", i, strings.Repeat("verified ", 80)),
+				},
 			},
 		)
 	}

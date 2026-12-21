@@ -34,12 +34,16 @@ func applySynthesisResult(record *messageview.Continuation, summary compactionSu
 	if !hasSummarized && err != nil {
 		return nil, err
 	}
-	for i, source := range enriched.Sources {
-		if updated, ok := byID[source.MessageID]; ok {
-			enriched.Sources[i].Disposition = updated.Disposition
-			enriched.Sources[i].SummaryPages = append([]uint64(nil), updated.SummaryPages...)
-			enriched.Sources[i].SummaryComplete = updated.SummaryComplete
-			enriched.Sources[i].SummaryEvicted = updated.SummaryEvicted
+	if len(enriched.Sources) == 0 && len(sources) > 0 {
+		enriched.Sources = append([]messageview.ContinuationSource(nil), sources...)
+	} else {
+		for i, source := range enriched.Sources {
+			if updated, ok := byID[source.MessageID]; ok {
+				enriched.Sources[i].Disposition = updated.Disposition
+				enriched.Sources[i].SummaryPages = append([]uint64(nil), updated.SummaryPages...)
+				enriched.Sources[i].SummaryComplete = updated.SummaryComplete
+				enriched.Sources[i].SummaryEvicted = updated.SummaryEvicted
+			}
 		}
 	}
 	reconcileSourceDispositions(enriched.Sources, summary)
