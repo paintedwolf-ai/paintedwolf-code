@@ -1,5 +1,6 @@
 import { Show, createEffect, untrack } from "solid-js";
 import type { WatchGate } from "../../api/types.ts";
+import { WATCH_GATE_KIND } from "../../api/vocab.generated.ts";
 import { boundFolder, type Folder } from "../../watches/watch-selectors.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenField } from "../primitives/DenField.tsx";
@@ -56,7 +57,7 @@ export function WatchSelectorFields(props: Props) {
           options={options()} value={root()?.id ?? props.selector.root_id}
           onValueChange={root_id => props.onChange({ ...props.selector, root_id })} />
       </DenField>
-      <Show when={props.selector.kind === "git_ref"} fallback={
+      <Show when={props.selector.kind === WATCH_GATE_KIND.GIT_REF} fallback={
         <>
           <DenField label="Relative path">
             <DenInput id={props.fields.id(field("path"))} aria-label={props.label + " file path"}

@@ -60,17 +60,18 @@ A09_EXCEPTIONAL_CODES = (
 ) | frozenset({_require_hint_code("SANDBOX_TERMINAL_PATH_REFUSED")})
 
 OPERATION_RECOVERY_TO_CODE: dict[str, str] = {
-    "write_root": "SANDBOX_TRY_WRITE_ROOT",
-    "read_path": "SANDBOX_TRY_READ_PATH",
-    "credential_store": "SANDBOX_TRY_CREDENTIAL_STORE",
-    "socket_paths": "SANDBOX_TRY_SOCKET_PATH",
-    "local_listen": "SANDBOX_TRY_LOCAL_NETWORK",
-    "loopback_connect_or_direct_ip": "SANDBOX_TRY_LOCAL_NETWORK",
-    "process_control": "SANDBOX_TRY_PROCESS_CONTROL",
-    "host_execution": "SANDBOX_TRY_HOST_EXECUTION",
-    "control_plane": "SANDBOX_TERMINAL_PATH_REFUSED",
-    "unattributed": "SANDBOX_BOUNDARY_REFUSED",
+    "write_root": _require_hint_code("SANDBOX_TRY_WRITE_ROOT"),
+    "read_path": _require_hint_code("SANDBOX_TRY_READ_PATH"),
+    "credential_store": _require_hint_code("SANDBOX_TRY_CREDENTIAL_STORE"),
+    "socket_paths": _require_hint_code("SANDBOX_TRY_SOCKET_PATH"),
+    "local_listen": _require_hint_code("SANDBOX_TRY_LOCAL_NETWORK"),
+    "loopback_connect_or_direct_ip": _require_hint_code("SANDBOX_TRY_LOCAL_NETWORK"),
+    "process_control": _require_hint_code("SANDBOX_TRY_PROCESS_CONTROL"),
+    "host_execution": _require_hint_code("SANDBOX_TRY_HOST_EXECUTION"),
+    "control_plane": _require_hint_code("SANDBOX_TERMINAL_PATH_REFUSED"),
+    "unattributed": _require_hint_code("SANDBOX_BOUNDARY_REFUSED"),
 }
+vocab_catalog.require_live_policy_codes(tuple(OPERATION_RECOVERY_TO_CODE.values()))
 
 # ---------------------------------------------------------------------------
 # D13 Documented Platform Differences (macOS Seatbelt vs Linux namespaces)

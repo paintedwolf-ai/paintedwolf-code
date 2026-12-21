@@ -104,7 +104,7 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
     const destination = loc?.destination?.trim() ?? "";
     if (!origin || !destination) return undefined;
     const kind = loc?.origin_kind;
-    if (kind !== APPROVAL_SECRET_ORIGIN_KIND.FILE && kind !== "field") return undefined;
+    if (kind !== APPROVAL_SECRET_ORIGIN_KIND.FILE && kind !== APPROVAL_SECRET_ORIGIN_KIND.FIELD) return undefined;
     return {
       origin,
       destination,
@@ -135,7 +135,7 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
   const onLocationOrigin = () => {
     const loc = location();
     if (!loc) return;
-    if (loc.originKind === "file" && loc.path && props.projectId) {
+    if (loc.originKind === APPROVAL_SECRET_ORIGIN_KIND.FILE && loc.path && props.projectId) {
       void openSourceLocation({
         projectId: props.projectId,
         path: loc.path,
@@ -457,7 +457,7 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
           agent={agent()}
           detailRows={detailRows()}
           detailActions={<>
-            <Show when={location()?.originKind === "file" && location()?.revealToolCallId}>
+            <Show when={location()?.originKind === APPROVAL_SECRET_ORIGIN_KIND.FILE && location()?.revealToolCallId}>
               <button type="button" class="den-approval-card-location-origin" data-testid="approval-show-in-chat"
                 onClick={() => { const id = location()?.revealToolCallId; if (id) showInChat(id); }}>{copy.showInChat}</button>
             </Show>

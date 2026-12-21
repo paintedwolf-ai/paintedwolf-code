@@ -47,3 +47,50 @@ CREATE TABLE notes (id TEXT PRIMARY KEY, author_person_id TEXT NOT NULL REFERENC
 		})
 	}
 }
+
+func TestSQLSchemaVocabularyListsOnlyStripValuesMarkInSchema(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, sqlschema.Family, "vocabulary-lists-have-declared-sources")
+	markedSchema := `CREATE TABLE items (
+    status TEXT NOT NULL CHECK (status IN (
+        -- values:internal/sample.Status
+        'open', 'closed'
+    ))
+) STRICT;
+`
+	markedQuery := `SELECT * FROM items WHERE status IN (
+    -- values:internal/sample.Status
+    'open', 'closed'
+);
+`
+	markedGo := "package db\n\nconst q = \"SELECT * FROM items WHERE status IN (\\n-- values:internal/sample.Status\\n'open', 'closed')\"\n"
+
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  invariantstest.Outcome
+	}{
+		"schema values mark allowed": {
+			files: map[string]string{invariants.SchemaPath: markedSchema},
+			want:  invariantstest.Passes,
+		},
+		"non-schema sql values mark rejected": {
+			files: map[string]string{
+				invariants.SchemaPath:              markedSchema,
+				"lycaon/internal/db/queries/a.sql": markedQuery,
+			},
+			want: invariantstest.Violates,
+		},
+		"go sql literal values mark rejected": {
+			files: map[string]string{
+				invariants.SchemaPath:          markedSchema,
+				"lycaon/internal/db/sample.go": markedGo,
+			},
+			want: invariantstest.Violates,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule), tc.want, 1)
+		})
+	}
+}
