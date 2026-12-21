@@ -206,7 +206,7 @@ func TestMockProviderCallsVerifyAfterSourceEvidenceHold(t *testing.T) {
 				name: "tool output containing policy code prose",
 				messages: []api.Message{
 					{Role: api.MessageRoleUser, Content: "implement the change"},
-					{Role: api.MessageRoleTool, Content: proseHold, ToolResult: &api.ToolResult{Tool: "read", Outcome: api.ToolResultOutcomeOK}},
+					{Role: api.MessageRoleTool, Content: proseHold, ToolResult: &api.ToolResult{Tool: "read", Outcome: api.ToolResultOutcomeCompleted}},
 				},
 			},
 			{
