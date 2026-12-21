@@ -24,29 +24,9 @@ components:
       - ok
       - error
     LLMCallWaitPhase:
-      type: string
-      enum:
-      - awaiting_response
-      - capacity_backoff
-      description: >-
-        Host-authoritative wait phase for an active logical model call.
-        awaiting_response begins when a request write is observed on the wire
-        and clears when response headers arrive; capacity_backoff begins on a
-        classified capacity rejection and carries next_retry_at. Omitted once
-        headers arrive, during normal streaming between headers and first
-        output, or on terminal status.
+      $ref: './l-l-m-call-wait-phase.generated.yaml#/components/schemas/LLMCallWaitPhase'
     LLMCallTerminalCause:
-      type: string
-      enum:
-      - ok
-      - canceled
-      - capacity_exhausted
-      - response_header_timeout
-      - uncertain_delivery
-      - provider_error
-      description: >-
-        Structured host cause when a logical model call reaches a terminal
-        status. Omitted while status is active.
+      $ref: './l-l-m-call-terminal-cause.generated.yaml#/components/schemas/LLMCallTerminalCause'
     LLMRetryReason:
       type: string
       description: >-
@@ -570,34 +550,11 @@ components:
           type: boolean
           description: True when a required local preparation child crossed the no-progress stall threshold.
     ActivityCallRole:
-      type: string
-      description: Why a host activity lease exists on behalf of a call or background job.
-      enum:
-      - coordinator
-      - worker
-      - utility
-      - background
+      $ref: './activity-call-role.generated.yaml#/components/schemas/ActivityCallRole'
     ActivityLocalPhase:
-      type: string
-      description: Closed local preparation phase active or stalled before provider transport.
-      enum:
-      - turn_preparation
-      - message_assembly
-      - tool_projection
-      - policy_binding
-      - history_read
-      - history_fit
-      - outbound_gate
-      - credential_wait
+      $ref: './activity-local-phase.generated.yaml#/components/schemas/ActivityLocalPhase'
     CredentialIndexingStepReason:
-      type: string
-      description: Closed reason why the credential indexer is running the current step.
-      enum:
-      - cold_admit
-      - delta_refresh
-      - full_refresh
-      - coverage_repair
-      - publication_wait
+      $ref: './credential-indexing-step-reason.generated.yaml#/components/schemas/CredentialIndexingStepReason'
     WaitDeliveryState:
       type: string
       enum: [waiting, report_pending, delivering]

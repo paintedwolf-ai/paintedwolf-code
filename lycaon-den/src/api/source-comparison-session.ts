@@ -10,6 +10,7 @@ import { SourceViewSession } from "../ui/paged-view/source-view-session.ts";
 import {
   SOURCE_COMPARISON_LINE_SIDE,
   SOURCE_READER_ROW_KIND,
+  SOURCE_VIEW_FAILURE_CODE,
   SOURCE_VIEW_KIND,
   SOURCE_VIEW_STATE,
 } from "./vocab.generated.ts";
@@ -37,7 +38,7 @@ export class SourceComparisonSession extends SourceViewSession<"comparison"> {
     catch (error) {
       signal?.throwIfAborted();
       const code = (error as { code?: string }).code ?? this.state()?.failure?.code;
-      if ((code !== "expired" && !isApiErrorCodeSourceViewReopen(code)) || this.source.kind === "retained" && !this.resolveSource) throw error;
+      if ((code !== SOURCE_VIEW_FAILURE_CODE.EXPIRED && !isApiErrorCodeSourceViewReopen(code)) || this.source.kind === "retained" && !this.resolveSource) throw error;
       this.recovering ??= this.retry().finally(() => { this.recovering = undefined; });
       await this.interested(this.recovering, signal);
       return super.ready(signal);

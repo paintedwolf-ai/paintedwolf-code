@@ -91,8 +91,8 @@ func TestObservedDependencyAndIncompleteAttributionInvalidateVerificationChecks(
 		t.Fatal("expected unrelated change outside complete observed set to keep CheckMatchesCurrentSource true")
 	}
 	sum1 := m.VerificationSummary(ctx, sess, history)
-	if sum1 == nil || len(sum1.Attempts) != 1 || sum1.Attempts[0].SourceMatch != string(SourceCurrent) {
-		t.Fatalf("expected unrelated change outside complete observed set to keep SourceCurrent, got %+v", sum1)
+	if sum1 == nil || len(sum1.Attempts) != 1 || sum1.Attempts[0].SourceMatch != api.VerificationSourceMatchCurrent {
+		t.Fatalf("expected unrelated change outside complete observed set to keep VerificationSourceMatchCurrent, got %+v", sum1)
 	}
 	passed, _, _ := m.GateState(ctx, sess, history)
 	if !passed {
@@ -114,11 +114,11 @@ func TestObservedDependencyAndIncompleteAttributionInvalidateVerificationChecks(
 		t.Fatalf("expected StaleReasonObservedDependencyChanged, got ok=%v res=%+v", ok, res)
 	}
 	sum2 := m.VerificationSummary(ctx, sess, history)
-	if sum2 == nil || len(sum2.Attempts) != 1 || sum2.Attempts[0].SourceMatch != string(SourceChanged) {
-		t.Fatalf("expected cross-root dependency change to mark SourceChanged, got %+v", sum2)
+	if sum2 == nil || len(sum2.Attempts) != 1 || sum2.Attempts[0].SourceMatch != api.VerificationSourceMatchDifferentSource {
+		t.Fatalf("expected cross-root dependency change to mark VerificationSourceMatchDifferentSource, got %+v", sum2)
 	}
 	display := m.AssemblyVerificationSummary(ctx, sess, history)
-	if display == nil || len(display.Attempts) != 1 || display.Attempts[0].SourceMatch != string(SourceChanged) ||
+	if display == nil || len(display.Attempts) != 1 || display.Attempts[0].SourceMatch != api.VerificationSourceMatchDifferentSource ||
 		display.Attempts[0].StaleReason != sum2.Attempts[0].StaleReason || display.Attempts[0].ObservedVerdict != sum2.Attempts[0].ObservedVerdict {
 		t.Fatal("assembly lost the observed invalidation or its provenance")
 	}

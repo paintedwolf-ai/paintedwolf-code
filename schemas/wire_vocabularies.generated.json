@@ -54,6 +54,26 @@
         ]
       }
     },
+    "ActivityCallRole": {
+      "values": [
+        "coordinator",
+        "worker",
+        "utility",
+        "background"
+      ]
+    },
+    "ActivityLocalPhase": {
+      "values": [
+        "turn_preparation",
+        "message_assembly",
+        "tool_projection",
+        "policy_binding",
+        "history_read",
+        "history_fit",
+        "outbound_gate",
+        "credential_wait"
+      ]
+    },
     "AdvanceWhenGateMet": {
       "values": [
         "auto",
@@ -657,6 +677,48 @@
         ]
       }
     },
+    "ApprovalSecretSurface": {
+      "values": [
+        "web_search",
+        "fetch_url",
+        "http_request",
+        "mcp",
+        "model_request",
+        "visual_perception",
+        "command",
+        "terminal",
+        "file"
+      ]
+    },
+    "ApprovalTargetKind": {
+      "values": [
+        "action",
+        "action_set",
+        "tool",
+        "host_resource",
+        "package",
+        "socket",
+        "destination",
+        "direct_ip",
+        "secret",
+        "secret_recipient",
+        "process_inventory",
+        "process",
+        "process_control",
+        "credential_store",
+        "host_execution",
+        "local_port",
+        "local_listen",
+        "loopback_connect",
+        "path",
+        "read_path",
+        "write_root",
+        "credential_file",
+        "key_material",
+        "control_plane_read",
+        "control_plane_write"
+      ]
+    },
     "ArtifactRetentionClass": {
       "values": [
         "artifact",
@@ -1239,6 +1301,15 @@
           "essential_open"
         ]
       }
+    },
+    "CredentialIndexingStepReason": {
+      "values": [
+        "cold_admit",
+        "delta_refresh",
+        "full_refresh",
+        "coverage_repair",
+        "publication_wait"
+      ]
     },
     "DetectionPackRejectCode": {
       "values": [
@@ -1937,6 +2008,22 @@
         ]
       }
     },
+    "LLMCallTerminalCause": {
+      "values": [
+        "ok",
+        "canceled",
+        "capacity_exhausted",
+        "response_header_timeout",
+        "uncertain_delivery",
+        "provider_error"
+      ]
+    },
+    "LLMCallWaitPhase": {
+      "values": [
+        "awaiting_response",
+        "capacity_backoff"
+      ]
+    },
     "LLMCaller": {
       "values": [
         "coordinator",
@@ -2325,6 +2412,12 @@
       "values": [
         "checked",
         "unknown"
+      ]
+    },
+    "ProjectSettingsRejectCode": {
+      "values": [
+        "project_unreadable",
+        "project_fields_forbidden"
       ]
     },
     "PromptSubmissionStatus": {
@@ -2963,6 +3056,14 @@
         ]
       }
     },
+    "SourceViewFailureCode": {
+      "values": [
+        "unavailable",
+        "resource_limit",
+        "preparation_failed",
+        "expired"
+      ]
+    },
     "SourceViewKind": {
       "values": [
         "tree",
@@ -3188,6 +3289,13 @@
         ]
       }
     },
+    "VerificationSourceMatch": {
+      "values": [
+        "current",
+        "different_source",
+        "unknown"
+      ]
+    },
     "WaitLeaseStatus": {
       "values": [
         "armed",
@@ -3353,6 +3461,15 @@
           "waiting_for_owner"
         ]
       }
+    },
+    "WatchRunWatchState": {
+      "values": [
+        "enabled",
+        "paused",
+        "disabled",
+        "completed",
+        "deleted"
+      ]
     },
     "WatchState": {
       "values": [

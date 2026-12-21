@@ -195,21 +195,21 @@ const sourceStorageFullMessage = "There is not enough disk space to prepare the 
 const sourceViewCapacityMessage = "Source presentation capacity is busy. Close an unused view and try again."
 
 func sourcePreparationFailure(err error, message string) *wire.SourceViewFailure {
-	code := "preparation_failed"
+	code := wire.SourceViewFailureCodePreparationFailed
 	var failure *comparisonFailure
 	switch {
 	case pagedview.StorageFull(err):
-		code, message = "resource_limit", sourceStorageFullMessage
+		code, message = wire.SourceViewFailureCodeResourceLimit, sourceStorageFullMessage
 	case errors.Is(err, pagedview.ErrBudget):
-		code, message = "resource_limit", sourceViewCapacityMessage
+		code, message = wire.SourceViewFailureCodeResourceLimit, sourceViewCapacityMessage
 	case errors.Is(err, pagedview.ErrExpired):
-		code, message = "expired", "The retained source presentation expired. Reopen it to continue."
+		code, message = wire.SourceViewFailureCodeExpired, "The retained source presentation expired. Reopen it to continue."
 	case errors.Is(err, store.ErrSessionNotFound):
-		code, message = "unavailable", "This chat no longer exists."
+		code, message = wire.SourceViewFailureCodeUnavailable, "This chat no longer exists."
 	case errors.Is(err, sourcetree.ErrUnknownRoot):
-		code, message = "unavailable", "That folder is not attached to this project."
+		code, message = wire.SourceViewFailureCodeUnavailable, "That folder is not attached to this project."
 	case errors.As(err, &failure):
-		code, message = "unavailable", failure.message
+		code, message = wire.SourceViewFailureCodeUnavailable, failure.message
 	}
 	return &wire.SourceViewFailure{Code: code, Message: message}
 }
