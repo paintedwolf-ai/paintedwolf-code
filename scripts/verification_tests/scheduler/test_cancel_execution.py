@@ -20,6 +20,8 @@ import verification_lifecycle.custody as custody
 from verification_state import read_state
 from verification_tests import support
 
+from verification_tests.support import GoFixture
+
 SCRIPT = Path(__file__).resolve().parents[2].joinpath("test-execution.py")
 spec = importlib.util.spec_from_file_location("test_execution", SCRIPT)
 execution = importlib.util.module_from_spec(spec)
@@ -155,14 +157,12 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(logged[-1]["reason"], f"reason {cancel.MAX_RECORDS + 4}")
 
 
-class LifecycleTests(unittest.TestCase):
+class LifecycleTests(GoFixture):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        super().setUp()
         self.queue = execution.Queue(self.root / "queue", self.root / "user-cache/paintedwolf/verification")
         self.env = {**os.environ, "PW_TEST_EXECUTION_ROOT": str(self.queue.root), "PW_TEST_WORKERS": "1",
-                    "GOCACHE": str(self.root / "go-cache"), "XDG_CACHE_HOME": str(self.root / "user-cache")}
+                    "XDG_CACHE_HOME": str(self.root / "user-cache")}
         self.env.pop("PW_TEST_EXECUTION_TICKET", None)
 
     def start(self, name, body):
