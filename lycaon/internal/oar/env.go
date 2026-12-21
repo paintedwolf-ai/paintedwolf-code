@@ -17,6 +17,7 @@ type evalHolder struct {
 	counters    *CounterStore
 	rules       *RuleSet
 	currentRule *Rule
+	facts       occurrenceFacts
 	// snapshot precedes this occurrence's side-effects ([OAR-FIRE-5]).
 	snapshot map[string]map[CounterKind]int64
 }
@@ -137,7 +138,7 @@ func evalCondition(holder *evalHolder, when string, gc *GuardContext) (bool, map
 	if err != nil {
 		return false, nil, err
 	}
-	facts := activation(gc)
+	facts := holder.ruleFacts(gc)
 	ok, err := oarcore.EvaluateCondition(when, env, facts, specObservationFuncs(holder))
 	return ok, facts, err
 }
@@ -157,7 +158,7 @@ func evalRuleWhen(ctx context.Context, holder *evalHolder, r *Rule, gc *GuardCon
 		err   error
 	)
 	if r.document != nil {
-		facts = activation(gc)
+		facts = holder.ruleFacts(gc)
 		ok, err = r.document.EvaluateCondition(facts, specObservationFuncs(holder))
 	} else {
 		ok, facts, err = evalCondition(holder, r.When, gc)
