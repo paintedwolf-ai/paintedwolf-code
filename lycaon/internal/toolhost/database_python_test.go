@@ -727,12 +727,16 @@ func verifyAuthorityMatrixCell(
 		cmdAllow := mode == "session" && !tc.Source.ReadOnly && !tc.Source.AskMode
 		cmdBroker, err := databaseBroker(reachCtx, tc, boundary, nil, memory, frame, sourceparse.New(), budget, fmt.Sprintf("cmd-%d-%s", cell.id, target.probeTag), cmdAllow)
 		testutil.FailErr(t, "provision command broker", err)
-		_, cmdErr := shell.Run(reachCtx, shell.Invocation{
+		cmdInv := shell.Invocation{
 			Args:        []string{operand, sqlStmt},
 			Broker:      cmdBroker,
 			Budget:      budget,
 			OperationID: fmt.Sprintf("cmd-run-%d-%s", cell.id, target.probeTag),
-		})
+		}
+		if entry, lookupErr := frame.Lookup(target.name); lookupErr == nil {
+			cmdInv.AdmitWrite = frame.WriteGate(entry, cmdInv.Args).Admit
+		}
+		_, cmdErr := shell.Run(reachCtx, cmdInv)
 		if target.wantCmd {
 			testutil.FailErr(t, "permitted command write "+target.name, cmdErr)
 			if got := readCommittedProbeCount(t, reachCtx, tc, boundary, memory, frame, budget, target.name, "cmd_probe", cell.id); got != 1 {
