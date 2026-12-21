@@ -211,8 +211,8 @@ func TestBindWorkerOutcomeWatchesTransfersSubscriptionsAcrossRounds(t *testing.T
 		testutil.FailErr(t, "insert "+job.id, err)
 	}
 	_, err = database.ExecContext(t.Context(), `INSERT INTO workers
-		(id, session_id, project_id, name, agent, scope_mode, brief, child_session_id, next_round_ordinal, next_message_seq, created_at, updated_at)
-		VALUES ('w-1', ?, ?, 'fixer', 'implementer', 'write', 'work', ?, 3, 1, '2026-12-21T12:00:00Z', '2026-12-21T12:00:00Z')`,
+		(id, session_id, project_id, name, agent_type, scope_mode, charter_json, child_session_id, next_round_ordinal, next_message_seq, created_at, updated_at)
+		VALUES ('w-1', ?, ?, 'fixer', 'implementer', 'write', '{"goal":"work"}', ?, 3, 1, '2026-12-21T12:00:00Z', '2026-12-21T12:00:00Z')`,
 		parent.ID, testdbseed.DefaultProjectID, childID)
 	testutil.FailErr(t, "insert worker", err)
 	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_rounds
