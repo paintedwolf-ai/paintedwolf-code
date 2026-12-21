@@ -169,7 +169,11 @@ func (e *StandingEngine) Create(ctx context.Context, actorPersonID string, in St
 	if actorPersonID == "" {
 		return StandingWatch{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "owner_person_id", Message: "person owner is required"}
 	}
-	if err := requireActor(ctx, e.store.db, strings.TrimSpace(in.ProjectID), actorPersonID, ""); err != nil {
+	projectID := strings.TrimSpace(in.ProjectID)
+	if projectID == "" {
+		return StandingWatch{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "project_id", Message: "project_id is required"}
+	}
+	if err := requireActor(ctx, e.store.db, projectID, actorPersonID, ""); err != nil {
 		return StandingWatch{}, err
 	}
 	now := e.store.clock.Now()
