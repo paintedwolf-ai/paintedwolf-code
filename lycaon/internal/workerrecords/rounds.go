@@ -414,6 +414,7 @@ func latestSettledResult(ctx context.Context, q *db.Queries, workerID string) (R
 		WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 		InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
 		OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
+		StartedBy: r.StartedBy, NextRound: r.NextRound, NextRefused: r.NextRefused,
 	})
 	round.ResultID = r.ResultID
 	disp := Disposition{ResultID: r.ResultID, WorkerID: r.WorkerID, ChangeState: r.ChangeState, AccountedAt: r.AccountedAt}

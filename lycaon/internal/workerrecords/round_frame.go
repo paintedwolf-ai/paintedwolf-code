@@ -233,6 +233,7 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 		Ordinal:         current.Ordinal,
 		StartedBy:       RoundStartedBy(current.StartedBy),
 		Charter:         w.Charter,
+		PriorChange:     rev.PriorChange,
 		DeliveredResult: rev.DeliveredResult,
 		PriorLegStatus:  rev.PriorLegStatus,
 	}
