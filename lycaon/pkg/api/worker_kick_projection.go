@@ -293,14 +293,13 @@ func needsHistoricalSignalProjection(msg Message) bool {
 	if !msg.Kind.IsLiveHostSignal() {
 		return false
 	}
-	switch msg.Kind {
-	case MessageKindHostKick:
+	if msg.Kind == MessageKindHostKick {
 		return hostKickNeedsHistoricalProjection(msg.ContentParts, msg.HostSignalID, msg.Content)
-	case MessageKindHostLoopWake:
-		return !isProjectedHistoricalWaitEvent(msg.ContentParts)
-	default:
-		return false
 	}
+	if msg.Kind == MessageKindHostLoopWake {
+		return !isProjectedHistoricalWaitEvent(msg.ContentParts)
+	}
+	return false
 }
 
 func projectHistoricalHostSignal(msg Message) (Message, bool) {

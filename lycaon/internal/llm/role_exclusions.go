@@ -19,6 +19,20 @@ const (
 	PolicySlotLite        = "lite"
 )
 
+// PolicySlotLabel returns the display label for an authoritative model policy slot.
+func PolicySlotLabel(role string) string {
+	switch role {
+	case PolicySlotCoordinator:
+		return "Coordinator"
+	case PolicySlotLite:
+		return "Summarizer"
+	case PolicySlotAgentPool:
+		return "Worker"
+	default:
+		return ""
+	}
+}
+
 type RoleExclusion struct {
 	ID        string   `yaml:"id" json:"id"`
 	Providers []string `yaml:"providers" json:"providers"`

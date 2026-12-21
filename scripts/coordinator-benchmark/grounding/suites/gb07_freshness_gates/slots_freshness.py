@@ -7,7 +7,7 @@ import hashlib
 import pathlib
 from typing import Any, Mapping
 import uuid
-from vocab_catalog import load_wire_enum_group
+from vocab_catalog import load_wire_enum_group, load_wire_enum_set
 from harness_requests import tool_call
 from grounding.friction_probe import probe_store_db
 from grounding.sidecar_driver import (
@@ -246,7 +246,7 @@ def _run_freshness_slot(
     if verification_summary is None or latest_attempt is None:
         divergences.append("default_session_missing_verification_evidence_display")
     elif unit.exec_spec.expect_refusal:
-        if observed_match not in ("different_source", "unknown"):
+        if observed_match not in (load_wire_enum_set("VerificationSourceMatch") - {"current"}):
             divergences.append(
                 f"default_session_display_unexpected_stale_pending_state:source_match={observed_match!r}"
             )
@@ -383,7 +383,7 @@ def _run_freshness_slot(
         cd_persisted_summary = _query_persisted_closeout_verification_summary(sidecar.store_db_path, sid_cd)
         cd_persisted_attempt = _select_verification_attempt(cd_persisted_summary, cd_verify_call_id)
         cd_persisted_match = str(cd_persisted_attempt.get("source_match") or "") if cd_persisted_attempt else ""
-        if cd_match not in ("different_source", "unknown"):
+        if cd_match not in (load_wire_enum_set("VerificationSourceMatch") - {"current"}):
             divergences.append(f"conservative_unrelated_edit_pending_unexpected:source_match={cd_match!r}")
         if cd_persisted_attempt is None or cd_persisted_match != "different_source":
             divergences.append(f"conservative_unrelated_edit_display_not_stale:source_match={cd_persisted_match!r}")
