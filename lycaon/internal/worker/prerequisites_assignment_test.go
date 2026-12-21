@@ -29,6 +29,8 @@ func TestDependentReleasesWhenFinalCompleteRoundChangedNothing(t *testing.T) {
 	database := testdbfixture.Open(t, "events.db")
 	testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
 	testdbseed.InsertSession(t, database, "child-p", testdbseed.DefaultProjectID)
+	_, err := database.ExecContext(t.Context(), `UPDATE sessions SET parent_session_id = 'coord' WHERE id = 'child-p'`)
+	testutil.FailErr(t, "bind child session", err)
 	svc := NewSQLServices(database, 2)
 	q := svc.Queue
 	q.SetEventOutbox(eventoutbox.New(database, nil))
@@ -244,6 +246,8 @@ func TestAllReadinessReadersAgreeWithCanonicalRuleAcrossHistories(t *testing.T) 
 			database := testdbfixture.Open(t, "workers.db")
 			testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
 			testdbseed.InsertSession(t, database, "child-p", testdbseed.DefaultProjectID)
+			_, err := database.ExecContext(t.Context(), `UPDATE sessions SET parent_session_id = 'coord' WHERE id = 'child-p'`)
+			testutil.FailErr(t, "bind child session", err)
 			svc := NewSQLServices(database, 4)
 			q := svc.Queue
 			queries := db.New(database)
@@ -306,7 +310,7 @@ func TestAllReadinessReadersAgreeWithCanonicalRuleAcrossHistories(t *testing.T) 
 			wantState := api.WorkerAssignmentState(facts)
 
 			// 1. NextPendingWorkerJob
-			nextRow, nextErr := queries.NextPendingWorkerJob(t.Context(), db.NextPendingWorkerJobParams{ExecutionTarget: "local"})
+			nextRow, nextErr := queries.NextPendingWorkerJob(t.Context(), db.NextPendingWorkerJobParams{ExecutionTarget: "local", ProjectID: ""})
 			gotNextDep := nextErr == nil && nextRow.ID == depID
 			if gotNextDep != wantReady {
 				t.Fatalf("NextPendingWorkerJob selected dep=%v (id=%q err=%v), want ready=%v", gotNextDep, nextRow.ID, nextErr, wantReady)
@@ -481,7 +485,7 @@ func setJobState(t *testing.T, database *db.Store, jobID string, status api.Work
 
 func assertDependentState(t *testing.T, q *SQLQueue, queries *db.Queries, records *workerrecords.Store, depID string, wantReady bool, wantDepState string, wantBlocked bool) {
 	t.Helper()
-	row, err := queries.NextPendingWorkerJob(t.Context(), db.NextPendingWorkerJobParams{ExecutionTarget: "local"})
+	row, err := queries.NextPendingWorkerJob(t.Context(), db.NextPendingWorkerJobParams{ExecutionTarget: "local", ProjectID: ""})
 	gotReady := err == nil && row.ID == depID
 	if gotReady != wantReady {
 		t.Fatalf("NextPendingWorkerJob ready=%v (id=%q err=%v), want %v", gotReady, row.ID, err, wantReady)
