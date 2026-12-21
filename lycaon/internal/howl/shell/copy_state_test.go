@@ -137,7 +137,7 @@ func sd07TestReaders() *recordrelations.Readers {
 		},
 		ScanFindings: func(context.Context, recordrelations.Request) ([]recordrelations.ScanFindingsRow, error) {
 			return []recordrelations.ScanFindingsRow{
-				{Fingerprint: "fp1", ScanId: "scan1", Scanner: "gosec", Kind: "sast", RuleId: "G101", Level: "warning", Severity: "medium", SeverityRank: 2, State: "open", RootId: &scanRoot, Path: &scanPath, Summary: "leaked token ghp_0123456789abcdefghijklmnopqrstuvwxyz"},
+				{Fingerprint: "fp1", ScanId: "scan1", Scanner: "gosec", Kind: "sast", RuleId: "G101", Level: "warning", Severity: "medium", SeverityRank: 2, State: "open", RootId: &scanRoot, Path: &scanPath, Summary: "leaked token ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"},
 			}, nil
 		},
 	}
@@ -618,7 +618,7 @@ func TestSD07PersistableCopyLineageReadableByAnotherWorker(t *testing.T) {
 	}
 	_, rowsOut, err := runSQL(t, brokerActor2, nil, "read-saved", "root.db",
 		"SELECT fingerprint, summary FROM saved_scans")
-	if err != nil || !strings.Contains(rowsOut, "fp1|leaked token ghp_0123456789abcdefghijklmnopqrstuvwxyz") {
+	if err != nil || !strings.Contains(rowsOut, "fp1|leaked token ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3") {
 		t.Fatalf("actor 2 read saved_scans: out=%q err=%v", rowsOut, err)
 	}
 	_, lineageOut, err := runSQL(t, brokerActor2, nil, "read-lineage", "root.db",
