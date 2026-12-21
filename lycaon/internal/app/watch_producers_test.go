@@ -211,14 +211,14 @@ func TestBindWorkerOutcomeWatchesTransfersSubscriptionsAcrossRounds(t *testing.T
 		testutil.FailErr(t, "insert "+job.id, err)
 	}
 	_, err = database.ExecContext(t.Context(), `INSERT INTO workers
-		(id, session_id, project_id, name, agent_type, scope_mode, charter_json, child_session_id, next_round_ordinal, next_message_seq, created_at, updated_at)
-		VALUES ('w-1', ?, ?, 'fixer', 'implementer', 'write', '{"goal":"work"}', ?, 3, 1, '2026-12-21T12:00:00Z', '2026-12-21T12:00:00Z')`,
+		(id, session_id, project_id, name, agent_type, scope_mode, charter_json, child_session_id, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at)
+		VALUES ('w-1', ?, ?, 'fixer', 'implementer', 'write', '{"goal":"work"}', ?, 3, 1, 'op-w1', '2026-12-21T12:00:00Z', '2026-12-21T12:00:00Z')`,
 		parent.ID, testdbseed.DefaultProjectID, childID)
 	testutil.FailErr(t, "insert worker", err)
 	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_rounds
-		(worker_id, ordinal, job_id, execution_target, created_at, settled_at, started_by, next_round)
-		VALUES ('w-1', 1, 'job-round-1', 'local', '2026-12-21T12:00:00Z', '2026-12-21T12:01:00Z', 'dispatch', 2),
-		       ('w-1', 2, 'job-round-2', 'local', '2026-12-21T12:01:00Z', NULL, 'continuation', NULL)`)
+		(worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, started_by, next_round)
+		VALUES ('w-1', 1, 'job-round-1', 'local', 'op-r1', '2026-12-21T12:00:00Z', '2026-12-21T12:01:00Z', 'dispatch', 2),
+		       ('w-1', 2, 'job-round-2', 'local', 'op-r2', '2026-12-21T12:01:00Z', NULL, 'continuation', NULL)`)
 	testutil.FailErr(t, "insert worker rounds", err)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC))
