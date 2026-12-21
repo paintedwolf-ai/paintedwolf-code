@@ -275,8 +275,10 @@ class Maintenance:
 
     def record(self, result, budget):
         report(result, budget)
-        state = {**result, "checked_at": time.time(), "maximum_bytes": budget.maximum,
-                 "target_bytes": budget.target}
+        # This queue only needs its scan cooldown and measurements. Trim history lives with the cache.
+        state = {"checked_at": time.time(), "maximum_bytes": budget.maximum, "target_bytes": budget.target}
+        if "skipped" not in result:
+            state.update((key, value) for key, value in result.items() if key != "last_trim_at")
         with self.queue.locked():
             path = self.state_path(budget)
             temporary = path.with_suffix(".tmp")

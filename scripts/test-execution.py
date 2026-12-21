@@ -579,7 +579,7 @@ def main():
         from verification_cache import SCAN_INTERVAL
         from verification_lifecycle.cache_lock import cache_advisories
         status = status_details(queue)
-        status["advisories"].extend(cache_advisories(queue, SCAN_INTERVAL))
+        status["advisories"].extend(cache_advisories(os.environ, SCAN_INTERVAL))
         print(json.dumps(status, indent=2))
         return 0
     if args.action == "cancel":

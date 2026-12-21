@@ -8,7 +8,7 @@ import sys
 from unittest.mock import patch
 
 import verification_cache as cache
-from verification_lifecycle.cache_lock import holder_pids, report_unavailable, stage_cache
+from verification_lifecycle.cache_lock import HISTORY, holder_pids, report_unavailable, stage_cache
 from verification_tests import support
 
 
@@ -32,9 +32,9 @@ class CacheReaderTests(support.BatchFixture):
         budget = cache.Budget(1, 1)
         with patch.object(cache.Budget, "environment", return_value=budget):
             maintenance.scheduled("another-batch")
-        state = json.loads(maintenance.state_path(budget).read_text())
-        self.assertEqual(state["skipped"], "cache busy")
-        self.assertEqual(state["removed_entries"], 0)
+        state = json.loads((self.cache / HISTORY).read_text())
+        self.assertEqual(state["skip_count"], 1)
+        self.assertTrue(self.entry.exists())
         command = [sys.executable, cache.__file__, str(self.cache), "--unused-hours", "0"]
         subprocess.run(command, env=self.env, check=True)
         self.assertEqual(self.entry.read_bytes(), b"x" * 4096)
@@ -71,10 +71,11 @@ class CacheReaderTests(support.BatchFixture):
         with stage_cache(self.env, "gocache:trim"):
             self.assertEqual(cache.trim(self.cache, cache.Budget(), unused_seconds=0)["removed_entries"], 1)
 
-    def test_status_reports_a_persistent_reader_until_the_next_successful_trim(self):
-        maintenance = cache.Maintenance(self.queue, self.env)
-        budget = maintenance.configuration()
-        cache.trim(self.cache, budget, now=100)
+    def test_status_combines_explicit_and_automatic_skips_across_queues_until_success(self):
+        other = support.execution.Queue(self.root / "other-queue", self.root / "other-history")
+        scheduled = cache.Maintenance(other, self.env)
+        budget = cache.Budget(1, 1)
+        cache.trim(self.cache, cache.Budget(), now=100)
 
         def advisories():
             command = [sys.executable, str(support.SCRIPT), "status"]
@@ -83,17 +84,27 @@ class CacheReaderTests(support.BatchFixture):
 
         with stage_cache(self.env, "go"):
             for i in range(4):
-                result = cache.trim(self.cache, budget, now=200 + i * cache.SCAN_INTERVAL, unused_seconds=0)
-                maintenance.record(result, budget)
-                self.assertEqual(result["last_trim_at"], 100)
+                now = 200 + i * cache.SCAN_INTERVAL
+                if i % 2 == 0:
+                    result = cache.trim(self.cache, budget, now=now, unused_seconds=0)
+                    self.assertEqual(result["skipped"], "cache busy")
+                else:
+                    with patch.object(cache.time, "time", return_value=now), \
+                            patch.object(cache.Budget, "environment", return_value=budget):
+                        scheduled.scheduled("another-batch")
+                state = json.loads((self.cache / HISTORY).read_text())
+                self.assertEqual((state["skip_count"], state["last_trim_at"]), (i + 1, 100))
                 if i < 3:
                     self.assertEqual(advisories(), [])
             alert, = advisories()
-            self.assertEqual(alert["skipped_since"], 200)
-            self.assertEqual(alert["last_trim_at"], 100)
+            self.assertEqual((alert["skipped_since"], alert["last_trim_at"], alert["skip_count"]), (200, 100, 4))
             self.assertTrue(self.entry.exists())
+            cooldown = json.loads(scheduled.state_path(budget).read_text())
+            self.assertFalse(cooldown.keys() & state.keys())
+            self.assertFalse(list(self.queue.root.glob("go-cache-*.json")))
         cache.trim(self.cache, budget, now=500, unused_seconds=0)
         self.assertFalse(self.entry.exists())
+        self.assertEqual(json.loads((self.cache / HISTORY).read_text()), {"last_trim_at": 500})
         self.assertEqual(advisories(), [])
 
 

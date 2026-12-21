@@ -12,7 +12,6 @@ from verification_state import read_state, write_json
 
 LOCK = ".paintedwolf-cache.lock"
 HISTORY = ".paintedwolf-cache-trim.json"
-BUSY = ".paintedwolf-cache-busy.json"
 
 
 @cache
@@ -64,17 +63,20 @@ def stage_cache(environment, name, timeline=None):
 
 def trim_history(root, now, *, busy):
     """Preserve a run of skipped attempts across queues and explicit maintenance."""
-    # Write different records so a skip cannot overwrite a concurrent successful trim.
-    if busy:
-        last = read_state(root / HISTORY).get("last_trim_at")
-        previous = read_state(root / BUSY)
-        start = previous.get("skipped_since", now) if last == previous.get("last_trim_at") else now
-        state = {"last_trim_at": last, "skipped_since": start, "last_skipped_at": now}
-        write_json(root / BUSY, state)
-    else:
-        state = {"last_trim_at": now}
+    import fcntl
+    # A skipped trim cannot hold the eviction lock. Serialize only the small
+    # read/modify/write, independently of readers and the eviction scan.
+    with (root / (HISTORY + ".lock")).open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = read_state(root / HISTORY)
+        if busy:
+            state.setdefault("skipped_since", now)
+            state["last_skipped_at"] = now
+            state["skip_count"] = state.get("skip_count", 0) + 1
+        else:
+            state = {"last_trim_at": now}
         write_json(root / HISTORY, state)
-    return state
+        return state
 
 
 def holder_pids(path):
@@ -94,17 +96,15 @@ def holder_pids(path):
         return []
 
 
-def cache_advisories(queue, interval):
-    """Report repeated contention, never a single old skip or an under-budget scan."""
-    records = (read_state(path) for path in queue.root.glob("go-cache-*.json"))
-    caches = {r["cache"] for r in records if isinstance(r.get("cache"), str) and r.get("skipped") == "cache busy"}
-    for cache in sorted(caches):
-        root = Path(cache)
-        state = read_state(root / BUSY)
-        if state.get("last_trim_at") != read_state(root / HISTORY).get("last_trim_at"):
-            continue
-        start, end = state.get("skipped_since"), state.get("last_skipped_at")
-        if type(start) in (float, int) and type(end) in (float, int) and end - start >= 3 * interval:
-            yield {"code": "go_cache_busy", "cache": cache, "holder_pids": holder_pids(root / LOCK),
-                   "skipped_since": start, "last_skipped_at": end, "last_trim_at": state.get("last_trim_at"),
-                   "summary": f"Go cache trims have been skipped for {int(end - start)} seconds"}
+def cache_advisories(environment, interval):
+    """Read the same cache as this host's stages, regardless of which queue attempted eviction."""
+    root = None if os.name == "nt" else cache_root(environment)
+    if root is None:
+        return
+    state = read_state(root / HISTORY)
+    start, end = state.get("skipped_since"), state.get("last_skipped_at")
+    if type(start) in (float, int) and type(end) in (float, int) and end - start >= 3 * interval:
+        yield {"code": "go_cache_busy", "cache": str(root), "holder_pids": holder_pids(root / LOCK),
+               "skipped_since": start, "last_skipped_at": end, "last_trim_at": state.get("last_trim_at"),
+               "skip_count": state["skip_count"],
+               "summary": f"Go cache trims have been skipped for {int(end - start)} seconds"}
