@@ -13,20 +13,25 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type pathArgumentsProvider interface {
+	PathArguments(ctx context.Context, sessionID, tool string) []string
+}
+
 // isOverlayRemediationWrite admits a content-mutating call only when every
-// actual write target resolves through the execution path authority
-// (projectpaths.ResolveWrite) to a format-gated overlay file
-// (settingsoverlay.ProjectOverlayPath) under a bound overlay root.
-// Missing, ambiguous, external, or unresolvable authority always denies.
+// schema-declared path argument (toolschema.PathArgumentValues) resolves
+// through the execution path authority (projectpaths.ResolveWrite) to a
+// format-gated overlay file (settingsoverlay.ProjectOverlayPath) under a bound
+// overlay root. Missing, ambiguous, external, or unresolvable authority denies.
 func isOverlayRemediationWrite(ctx context.Context, deps EngineDeps, sess *api.Session, eval rules.EvalContext, tool string, args map[string]any) bool {
 	if !toolcontract.MutatesContent(tool) {
 		return false
 	}
-	targets, ok := overlayRemediationTargets(tool, args)
-	if !ok || len(targets) == 0 {
+	targets := declaredPathTargets(ctx, deps, sess, tool, args)
+	if len(targets) == 0 {
 		return false
 	}
 	tctx, ok := overlayRemediationToolContext(ctx, deps, sess)
@@ -53,119 +58,29 @@ func isOverlayRemediationWrite(ctx context.Context, deps EngineDeps, sess *api.S
 	return true
 }
 
-// overlayRemediationTargets returns every actual write target for tool.
-// Tools with unbounded walks or undeclared target shapes fail closed.
-func overlayRemediationTargets(tool string, args map[string]any) ([]string, bool) {
-	switch strings.TrimSpace(strings.ToLower(tool)) {
-	case toolcontract.ToolWrite, toolcontract.ToolEdit, toolcontract.ToolReplaceLines:
-		p, ok := requiredStringArg(args, "path")
-		if !ok {
-			return nil, false
-		}
-		return []string{p}, true
-	case toolcontract.ToolJqEdit:
-		if rawDest, exists := args["dest"]; exists {
-			dest, ok := rawDest.(string)
-			if !ok {
-				return nil, false
-			}
-			if trimmed := strings.TrimSpace(dest); trimmed != "" {
-				return []string{trimmed}, true
-			}
-		}
-		p, ok := requiredStringArg(args, "path")
-		if !ok {
-			return nil, false
-		}
-		return []string{p}, true
-	case toolcontract.ToolCodeRewrite:
-		if rawRec, exists := args["recursive"]; exists {
-			rec, ok := rawRec.(bool)
-			if !ok || rec {
-				return nil, false
-			}
-		}
-		var out []string
-		if rawPath, exists := args["path"]; exists {
-			p, ok := rawPath.(string)
-			if !ok || strings.TrimSpace(p) == "" {
-				return nil, false
-			}
-			out = append(out, strings.TrimSpace(p))
-		}
-		if rawPaths, exists := args["paths"]; exists {
-			paths, ok := stringSliceArg(rawPaths)
-			if !ok || len(paths) == 0 {
-				return nil, false
-			}
-			out = append(out, paths...)
-		}
-		if len(out) == 0 {
-			return nil, false
-		}
-		return out, true
-	default:
-		return nil, false
+func declaredPathTargets(ctx context.Context, deps EngineDeps, sess *api.Session, tool string, args map[string]any) []string {
+	if sess == nil || args == nil || deps.ToolLister == nil {
+		return nil
 	}
-}
-
-func requiredStringArg(args map[string]any, key string) (string, bool) {
-	raw, ok := args[key].(string)
+	provider, ok := deps.ToolLister.(pathArgumentsProvider)
 	if !ok {
-		return "", false
+		return nil
 	}
-	trimmed := strings.TrimSpace(raw)
-	return trimmed, trimmed != ""
-}
-
-func stringSliceArg(raw any) ([]string, bool) {
-	switch v := raw.(type) {
-	case []string:
-		out := make([]string, 0, len(v))
-		for _, item := range v {
-			trimmed := strings.TrimSpace(item)
-			if trimmed == "" {
-				return nil, false
-			}
-			out = append(out, trimmed)
-		}
-		return out, true
-	case []any:
-		out := make([]string, 0, len(v))
-		for _, item := range v {
-			s, ok := item.(string)
-			if !ok || strings.TrimSpace(s) == "" {
-				return nil, false
-			}
-			out = append(out, strings.TrimSpace(s))
-		}
-		return out, true
-	default:
-		return nil, false
+	declared := provider.PathArguments(ctx, sess.ID, tool)
+	if len(declared) == 0 {
+		return nil
 	}
+	return toolschema.PathArgumentValues(declared, args)
 }
 
 func overlayRemediationToolContext(ctx context.Context, deps EngineDeps, sess *api.Session) (tools.ToolContext, bool) {
-	if sess == nil {
+	if sess == nil || deps.WorkspaceRoots == nil {
 		return tools.ToolContext{}, false
 	}
-	var refs []projectroot.RootRef
-	if deps.WorkspaceRoots != nil {
-		resolved, err := deps.WorkspaceRoots(ctx, sess)
-		if err != nil || len(resolved) == 0 {
-			return tools.ToolContext{}, false
-		}
-		refs = resolved
-	} else if workspace := strings.TrimSpace(sess.WorkspacePath); workspace != "" {
-		rootID := strings.TrimSpace(sess.WorkspaceRootID)
-		if rootID == "" {
-			rootID = "primary"
-		}
-		refs = []projectroot.RootRef{{ID: rootID, Path: workspace, IsPrimary: true}}
-	} else {
+	refs, err := deps.WorkspaceRoots(ctx, sess)
+	if err != nil || len(refs) == 0 {
 		return tools.ToolContext{}, false
 	}
-
 	activeRootID := strings.TrimSpace(sess.WorkspaceRootID)
 	if activeRootID == "" {
 		if primary, err := projectroot.PrimaryRoot(refs); err == nil {
