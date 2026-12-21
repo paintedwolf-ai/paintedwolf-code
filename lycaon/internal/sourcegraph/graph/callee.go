@@ -34,7 +34,8 @@ func (s *Source) summaryInventory(ctx context.Context) error {
 	if s.compact != nil {
 		return nil
 	}
-	mark := len(s.releases)
+	s.compactMark = len(s.releases)
+	mark := s.compactMark
 	defer func() {
 		if s.compact == nil {
 			s.rollback(mark)

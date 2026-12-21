@@ -292,31 +292,36 @@ func TestSummaryThresholdTwinsAcrossAllLanguages(t *testing.T) {
 		t.Run("caller_scope/"+tc.lang, func(t *testing.T) {
 			for _, size := range []int{31, 32, 33} {
 				w := padWorkspaceTo(workspace{tc.file: tc.src}, size)
-				c := managed(t, w)
+				sess := openSession(t, w)
+				defer sess.close()
 				defStatus := 0
 				if tc.lang == "java" {
 					defStatus = 3
 				}
-				cleanID := strings.TrimSpace(c.query(t, "SELECT id FROM definitions WHERE name='clean';", defStatus))
-				unresID := strings.TrimSpace(c.query(t, "SELECT id FROM definitions WHERE name='broken';", defStatus))
-				if cleanID == "" || unresID == "" {
-					t.Fatalf("missing caller IDs in %s: clean=%q unres=%q", tc.file, cleanID, unresID)
+				cleanRes := sess.run(1<<40, "SELECT id FROM definitions WHERE name='clean';")
+				unresRes := sess.run(1<<40, "SELECT id FROM definitions WHERE name='broken';")
+				if cleanRes.status != defStatus || len(cleanRes.rows) != 1 || unresRes.status != defStatus || len(unresRes.rows) != 1 {
+					t.Fatalf("size=%d missing caller IDs: clean=%+v unres=%+v", size, cleanRes, unresRes)
 				}
+				cleanID, unresID := cleanRes.rows[0], unresRes.rows[0]
 				// Unresolved caller MUST remain incomplete (status 3) at 31, 32, and 33 files.
-				unresOut := c.query(t, fmt.Sprintf("SELECT callee FROM calls WHERE caller_id='%s';", unresID), 3)
-				if unresOut != "" {
-					t.Fatalf("size=%d unresolved caller unexpectedly resolved: %q", size, unresOut)
+				unresOut := sess.run(1<<40, fmt.Sprintf("SELECT callee FROM calls WHERE caller_id='%s';", unresID))
+				if unresOut.status != 3 || !unresOut.incomplete || len(unresOut.rows) != 0 {
+					t.Fatalf("size=%d unresolved caller got status=%d incomplete=%t rows=%v, want status 3 with 0 rows",
+						size, unresOut.status, unresOut.incomplete, unresOut.rows)
 				}
 				// Clean caller with sibling unresolved site in same file:
-				// at 32 and 33 files (summaries), per-file completeness is always
-				// incomplete (status 3), never a proven absence.
+				// complete (status 0, or partial_provider status 3 for specialized
+				// languages) at 31 files; at 32 and 33 files (summaries), per-file
+				// completeness is always incomplete (status 3), never a proven absence.
 				cleanStatus := defStatus
 				if size >= 32 {
 					cleanStatus = 3
 				}
-				cleanOut := c.query(t, fmt.Sprintf("SELECT callee FROM calls WHERE caller_id='%s';", cleanID), cleanStatus)
-				if lines := strings.Count(cleanOut, "\n"); lines != tc.wantCalls {
-					t.Fatalf("size=%d clean caller rows=%d, want %d (%q)", size, lines, tc.wantCalls, cleanOut)
+				cleanOut := sess.run(1<<40, fmt.Sprintf("SELECT callee FROM calls WHERE caller_id='%s';", cleanID))
+				if cleanOut.status != cleanStatus || len(cleanOut.rows) != tc.wantCalls {
+					t.Fatalf("size=%d clean caller got status=%d (want %d) rows=%d (want %d): %+v",
+						size, cleanOut.status, cleanStatus, len(cleanOut.rows), tc.wantCalls, cleanOut)
 				}
 			}
 		})
