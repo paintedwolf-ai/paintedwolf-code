@@ -39,15 +39,22 @@ type sourceMappingRecorder interface {
 type rowCreditPlan struct {
 	relation          recordrelations.Relation
 	identityCols      []int
+	contentCols       []int
 	uncredited        []UncreditedRecordRead
 	notedNullIdentity bool
+	notedTransformed  bool
 }
 
-func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo) rowCreditPlan {
-	if p == nil {
+type dbTableKey struct {
+	db    string
+	table string
+}
+
+func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, recordsSchemas map[string]bool) rowCreditPlan {
+	if p == nil || len(recordsSchemas) == 0 {
 		return rowCreditPlan{}
 	}
-	readEvidence := evidenceRelationsRead(p)
+	readEvidence := evidenceRelationsRead(p, recordsSchemas)
 	if len(readEvidence) == 0 {
 		return rowCreditPlan{}
 	}
@@ -61,32 +68,46 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo) rowCreditPlan {
 		return uncreditedPlan(readEvidence, reason)
 	}
 
-	// Map unmodified source columns by folded table name -> folded origin column -> index.
-	unmodified := map[string]map[string]int{}
+	// Map unmodified source columns by (bound records schema, folded table) -> folded origin column -> index.
+	// Columns from non-record schemas (e.g. temp or root namesakes) are ignored.
+	unmodified := map[dbTableKey]map[string]int{}
 	for i, col := range cols {
+		db := admit.Fold(col.DatabaseName)
 		table := admit.Fold(col.TableName)
 		origin := admit.Fold(col.OriginName)
-		if table == "" || origin == "" {
+		if !recordsSchemas[db] || table == "" || origin == "" {
 			continue
 		}
-		if unmodified[table] == nil {
-			unmodified[table] = map[string]int{}
+		key := dbTableKey{db: db, table: table}
+		if unmodified[key] == nil {
+			unmodified[key] = map[string]int{}
 		}
-		if _, exists := unmodified[table][origin]; !exists {
-			unmodified[table][origin] = i
+		if _, exists := unmodified[key][origin]; !exists {
+			unmodified[key][origin] = i
 		}
 	}
 
-	var candidates []recordrelations.Relation
+	type candidate struct {
+		rel         recordrelations.Relation
+		db          string
+		contentCols []int
+	}
+	var candidates []candidate
 	for _, rel := range readEvidence {
-		byCol := unmodified[admit.Fold(string(rel.Name))]
-		if len(byCol) == 0 {
-			continue
-		}
-		for _, contentCol := range rel.Evidence.Content {
-			if _, ok := byCol[admit.Fold(contentCol)]; ok {
-				candidates = append(candidates, rel)
-				break
+		tableKey := admit.Fold(string(rel.Name))
+		for db := range recordsSchemas {
+			byCol := unmodified[dbTableKey{db: db, table: tableKey}]
+			if len(byCol) == 0 {
+				continue
+			}
+			var contentIdx []int
+			for _, contentCol := range rel.Evidence.Content {
+				if idx, ok := byCol[admit.Fold(contentCol)]; ok {
+					contentIdx = append(contentIdx, idx)
+				}
+			}
+			if len(contentIdx) > 0 {
+				candidates = append(candidates, candidate{rel: rel, db: db, contentCols: contentIdx})
 			}
 		}
 	}
@@ -95,17 +116,27 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo) rowCreditPlan {
 		return uncreditedPlan(readEvidence, UncreditedTransformed)
 	}
 	if len(candidates) > 1 {
-		return uncreditedPlan(candidates, UncreditedNotIdentified)
+		rels := make([]recordrelations.Relation, 0, len(candidates))
+		seen := map[recordrelations.Name]bool{}
+		for _, c := range candidates {
+			if !seen[c.rel.Name] {
+				seen[c.rel.Name] = true
+				rels = append(rels, c.rel)
+			}
+		}
+		return uncreditedPlan(rels, UncreditedNotIdentified)
 	}
 
-	rel := candidates[0]
+	cand := candidates[0]
+	rel := cand.rel
 	tableKey := admit.Fold(string(rel.Name))
 	ref, ok := shape.Tables[tableKey]
-	if !ok || ref.Count != 1 || ref.Nullable {
+	count, nullable := ref.CountForSchema(cand.db, true)
+	if !ok || count != 1 || nullable {
 		return uncreditedPlan([]recordrelations.Relation{rel}, UncreditedNotIdentified)
 	}
 
-	byCol := unmodified[tableKey]
+	byCol := unmodified[dbTableKey{db: cand.db, table: tableKey}]
 	if len(rel.Evidence.Identity) == 0 {
 		return uncreditedPlan([]recordrelations.Relation{rel}, UncreditedNotIdentified)
 	}
@@ -121,13 +152,17 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo) rowCreditPlan {
 	return rowCreditPlan{
 		relation:     rel,
 		identityCols: idCols,
+		contentCols:  cand.contentCols,
 	}
 }
 
-func evidenceRelationsRead(p *admit.Plan) []recordrelations.Relation {
+func evidenceRelationsRead(p *admit.Plan, recordsSchemas map[string]bool) []recordrelations.Relation {
 	seen := map[recordrelations.Name]bool{}
 	var out []recordrelations.Relation
 	for obj := range p.Reads {
+		if !recordsSchemas[admit.Fold(obj.Schema)] {
+			continue
+		}
 		rel, ok := recordrelations.Lookup(obj.Name)
 		if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
 			continue
@@ -144,13 +179,53 @@ func evidenceRelationsRead(p *admit.Plan) []recordrelations.Relation {
 	return out
 }
 
+// DirectRecordQuery returns an executable read-only sqlite3 query that projects
+// the relation's unmodified identity and content columns, or "" if the relation
+// requires table-valued function arguments.
+func DirectRecordQuery(rel recordrelations.Relation) string {
+	if rel.Name == "" || len(rel.Arguments) > 0 || len(rel.Evidence.Identity) == 0 || len(rel.Evidence.Content) == 0 {
+		return ""
+	}
+	cols := make([]string, 0, len(rel.Evidence.Identity)+len(rel.Evidence.Content))
+	seen := map[string]bool{}
+	for _, c := range append(append([]string(nil), rel.Evidence.Identity...), rel.Evidence.Content...) {
+		if !seen[c] {
+			seen[c] = true
+			cols = append(cols, c)
+		}
+	}
+	q := "SELECT " + strings.Join(cols, ", ") + " FROM " + string(rel.Name)
+	if len(rel.Requires) > 0 {
+		preds := make([]string, 0, len(rel.Requires))
+		for _, req := range rel.Requires {
+			if req.Column == "" || req.From.Relation == "" || req.From.Column == "" {
+				return ""
+			}
+			sub := "SELECT " + req.From.Column + " FROM " + req.From.Relation
+			if req.From.Order != "" {
+				sub += " ORDER BY " + req.From.Order + " DESC"
+			}
+			sub += " LIMIT 1"
+			preds = append(preds, req.Column+" = ("+sub+")")
+		}
+		q += " WHERE " + strings.Join(preds, " AND ")
+	}
+	return `sqlite3 -readonly "$db/records.db" "` + q + `"`
+}
+
+func newUncreditedRead(rel recordrelations.Relation, reason string) UncreditedRecordRead {
+	return UncreditedRecordRead{
+		Relation:     string(rel.Name),
+		EvidenceKind: string(rel.Evidence.Kind),
+		Reason:       reason,
+		DirectQuery:  DirectRecordQuery(rel),
+	}
+}
+
 func uncreditedPlan(rels []recordrelations.Relation, reason string) rowCreditPlan {
 	out := rowCreditPlan{uncredited: make([]UncreditedRecordRead, 0, len(rels))}
 	for _, rel := range rels {
-		out.uncredited = append(out.uncredited, UncreditedRecordRead{
-			Relation: string(rel.Name),
-			Reason:   reason,
-		})
+		out.uncredited = append(out.uncredited, newUncreditedRead(rel, reason))
 	}
 	return out
 }
@@ -159,8 +234,54 @@ func (c *rowCreditPlan) active() bool {
 	return c != nil && c.relation.Name != "" && len(c.identityCols) > 0
 }
 
-func (c *rowCreditPlan) rowPin(values []any, rowBytes []byte) (toolcontract.SourcePin, bool) {
+// lossyForMode reports whether formatting values in mode would alter or
+// truncate any projected content or identity column (e.g. JSON cutting at NUL,
+// blobs, invalid UTF-8, or column/line whitespace normalization).
+func (c *rowCreditPlan) lossyForMode(mode string, values []any) bool {
+	if !c.active() {
+		return false
+	}
+	check := func(idx int) bool {
+		if idx < 0 || idx >= len(values) {
+			return false
+		}
+		switch x := values[idx].(type) {
+		case nil:
+			return false
+		case []byte:
+			return true
+		case string:
+			if !utf8.ValidString(x) || strings.ContainsRune(x, 0) {
+				return true
+			}
+			if mode == "line" && strings.HasSuffix(x, "\n") {
+				return true
+			}
+			if mode == "column" && (strings.Contains(x, "\r\n") || strings.Contains(x, "\t") || strings.HasSuffix(x, "\n")) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, idx := range c.contentCols {
+		if check(idx) {
+			return true
+		}
+	}
+	for _, idx := range c.identityCols {
+		if check(idx) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *rowCreditPlan) rowPin(mode string, values []any, rowBytes []byte) (toolcontract.SourcePin, bool) {
 	if !c.active() || len(rowBytes) == 0 || !utf8.Valid(rowBytes) {
+		return toolcontract.SourcePin{}, false
+	}
+	if c.lossyForMode(mode, values) {
+		c.noteTransformed()
 		return toolcontract.SourcePin{}, false
 	}
 	parts := make([]string, len(c.identityCols))
@@ -189,25 +310,27 @@ func (c *rowCreditPlan) rowPin(values []any, rowBytes []byte) (toolcontract.Sour
 	}, true
 }
 
+func (c *rowCreditPlan) noteTransformed() {
+	if c == nil || c.notedTransformed || c.relation.Name == "" {
+		return
+	}
+	c.notedTransformed = true
+	c.uncredited = append(c.uncredited, newUncreditedRead(c.relation, UncreditedTransformed))
+}
+
 func (c *rowCreditPlan) noteNullIdentity() {
 	if c == nil || c.notedNullIdentity || c.relation.Name == "" {
 		return
 	}
 	c.notedNullIdentity = true
-	c.uncredited = append(c.uncredited, UncreditedRecordRead{
-		Relation: string(c.relation.Name),
-		Reason:   UncreditedNotIdentified,
-	})
+	c.uncredited = append(c.uncredited, newUncreditedRead(c.relation, UncreditedNotIdentified))
 }
 
 func (c *rowCreditPlan) noteCut() {
 	if c == nil || c.relation.Name == "" {
 		return
 	}
-	c.uncredited = append(c.uncredited, UncreditedRecordRead{
-		Relation: string(c.relation.Name),
-		Reason:   UncreditedCut,
-	})
+	c.uncredited = append(c.uncredited, newUncreditedRead(c.relation, UncreditedCut))
 }
 
 func formatIdentityValue(v any) (string, bool) {

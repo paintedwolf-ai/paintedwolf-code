@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
-	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -221,6 +220,21 @@ func TestRecordCreditRejectsInferredIdentityAggregatesAndTransforms(t *testing.T
 			sql:        "SELECT message_id FROM messages",
 			wantReason: UncreditedTransformed,
 		},
+		{
+			name:       "outer projection from grouped inner select",
+			sql:        "SELECT message_id, body FROM (SELECT message_id, body FROM messages GROUP BY message_id)",
+			wantReason: UncreditedAggregated,
+		},
+		{
+			name:       "outer projection from distinct inner select",
+			sql:        "SELECT message_id, body FROM (SELECT DISTINCT message_id, body FROM messages)",
+			wantReason: UncreditedAggregated,
+		},
+		{
+			name:       "window function in order by",
+			sql:        "SELECT message_id, body FROM messages ORDER BY row_number() OVER ()",
+			wantReason: UncreditedAggregated,
+		},
 	}
 
 	for _, tc := range cases {
@@ -233,10 +247,128 @@ func TestRecordCreditRejectsInferredIdentityAggregatesAndTransforms(t *testing.T
 			if len(out.mappings) != 0 {
 				t.Fatalf("expected 0 mappings, got %+v", out.mappings)
 			}
-			if !slices.Contains(res.UncreditedRecordReads, UncreditedRecordRead{Relation: "messages", Reason: tc.wantReason}) {
-				t.Fatalf("uncredited=%+v want messages/%s", res.UncreditedRecordReads, tc.wantReason)
+			found := false
+			for _, u := range res.UncreditedRecordReads {
+				if u.Relation == "messages" && u.Reason == tc.wantReason && u.EvidenceKind == "recall" && u.DirectQuery != "" {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("uncredited=%+v want messages/recall/%s with DirectQuery", res.UncreditedRecordReads, tc.wantReason)
 			}
 		})
+	}
+}
+
+func TestRecordCreditSchemaOriginNamesakeAndSingleRefJoin(t *testing.T) {
+	h := creditRecordsHost{testHost: graphHost(t), readers: seededRecordReaders()}
+
+	// Non-record temp.messages namesake earns zero mappings and zero uncredited record reads.
+	var tempOut mappedBuffer
+	res, err := Run(t.Context(), Invocation{
+		Args: []string{
+			"-readonly", recordsPath,
+			"CREATE TEMP TABLE messages(message_id TEXT, body TEXT); INSERT INTO temp.messages VALUES ('m1', 'temp body'); SELECT message_id, body FROM temp.messages;",
+		},
+		Broker: h, Budget: h, OperationID: "temp-namesake", Stdout: &tempOut, Stderr: io.Discard,
+	})
+	if err != nil || res.Status != 0 {
+		t.Fatalf("temp namesake failed: res=%+v err=%v", res, err)
+	}
+	if len(tempOut.mappings) != 0 || len(res.UncreditedRecordReads) != 0 {
+		t.Fatalf("temp namesake should not touch record credit: mappings=%+v uncredited=%+v", tempOut.mappings, res.UncreditedRecordReads)
+	}
+
+	// Legitimate single-reference join of main.messages with temp.messages preserves credit.
+	var joinOut mappedBuffer
+	res, err = Run(t.Context(), Invocation{
+		Args: []string{
+			"-readonly", recordsPath,
+			"CREATE TEMP TABLE messages(message_id TEXT, body TEXT); INSERT INTO temp.messages VALUES ('m1', 'temp body'); SELECT m.message_id, m.body FROM main.messages m JOIN temp.messages t ON m.message_id = t.message_id;",
+		},
+		Broker: h, Budget: h, OperationID: "main-join-temp", Stdout: &joinOut, Stderr: io.Discard,
+	})
+	if err != nil || res.Status != 0 {
+		t.Fatalf("main join temp failed: res=%+v err=%v", res, err)
+	}
+	if len(joinOut.mappings) != 1 || joinOut.mappings[0].Source.SourceID != "record:messages/m1" {
+		t.Fatalf("main join temp mappings=%+v want [record:messages/m1]", joinOut.mappings)
+	}
+}
+
+func TestRecordCreditMultilineModesAndLossyJSONRefusal(t *testing.T) {
+	readers := &recordrelations.Readers{
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+			return []recordrelations.MessagesRow{
+				{MessageId: "m1", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "line one\nline two"},
+			}, nil
+		},
+	}
+	h := creditRecordsHost{testHost: graphHost(t), readers: readers}
+	for _, flag := range []string{"-list", "-csv", "-tabs", "-column", "-line", "-json"} {
+		t.Run("multiline_"+flag, func(t *testing.T) {
+			var out mappedBuffer
+			res, err := Run(t.Context(), Invocation{
+				Args:        []string{"-readonly", flag, recordsPath, "SELECT message_id, body FROM messages"},
+				Broker:      h,
+				Budget:      h,
+				OperationID: "multiline-" + flag,
+				Stdout:      &out,
+				Stderr:      io.Discard,
+			})
+			if err != nil || res.Status != 0 {
+				t.Fatalf("mode %s failed: res=%+v err=%v", flag, res, err)
+			}
+			if len(out.mappings) == 0 {
+				t.Fatalf("mode %s emitted 0 mappings for multiline row", flag)
+			}
+			first := out.mappings[0].Source
+			var assembled []byte
+			var wantSrc int64
+			for _, m := range out.mappings {
+				if m.Source != first || m.SourceStartByte != wantSrc {
+					t.Fatalf("mode %s non-contiguous mapping %+v (want srcStart=%d)", flag, m, wantSrc)
+				}
+				assembled = append(assembled, out.Bytes()[m.OutputStartByte:m.OutputEndByte]...)
+				wantSrc = m.SourceEndByte
+			}
+			if wantSrc != first.EndByte {
+				t.Fatalf("mode %s reassembled %d bytes, want %d", flag, wantSrc, first.EndByte)
+			}
+			sum := sha256.Sum256(assembled)
+			if got := hex.EncodeToString(sum[:]); got != first.SHA256 {
+				t.Fatalf("mode %s digest mismatch: got %s want %s", flag, got, first.SHA256)
+			}
+		})
+	}
+
+	// JSON truncates strings at NUL: refuse credit before rowPin and record transformed.
+	nulReaders := &recordrelations.Readers{
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, error) {
+			return []recordrelations.MessagesRow{
+				{MessageId: "m-nul", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "before\x00after"},
+			}, nil
+		},
+	}
+	hNul := creditRecordsHost{testHost: graphHost(t), readers: nulReaders}
+	var nulOut mappedBuffer
+	res, err := Run(t.Context(), Invocation{
+		Args:        []string{"-readonly", "-json", recordsPath, "SELECT message_id, body FROM messages"},
+		Broker:      hNul,
+		Budget:      hNul,
+		OperationID: "nul-json",
+		Stdout:      &nulOut,
+		Stderr:      io.Discard,
+	})
+	if err != nil || res.Status != 0 {
+		t.Fatalf("nul json failed: res=%+v err=%v", res, err)
+	}
+	if len(nulOut.mappings) != 0 {
+		t.Fatalf("lossy NUL json row unexpectedly emitted mappings: %+v", nulOut.mappings)
+	}
+	if len(res.UncreditedRecordReads) != 1 || res.UncreditedRecordReads[0].Reason != UncreditedTransformed {
+		t.Fatalf("nul json uncredited=%+v want transformed", res.UncreditedRecordReads)
 	}
 }
 

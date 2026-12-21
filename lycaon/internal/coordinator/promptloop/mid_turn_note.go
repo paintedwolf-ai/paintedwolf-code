@@ -12,11 +12,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceref"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -62,11 +64,22 @@ func (l *toolBatch) publishMidTurnText(
 		return l.settleExhaustedVisibility(ctx, sess, sessionID, history, carrierID, surfaceID, lastToolTS, st)
 	}
 	if audit.Outcome == guidance.MidTurnWithhold {
-		if audit.Code == guidance.MidTurnNoteHandleUngroundCode && st != nil && st.uncreditedRecordReason != "" {
-			if audit.Data == nil {
-				audit.Data = map[string]any{}
+		if audit.Code == guidance.MidTurnNoteHandleUngroundCode {
+			var reach toolreach.Request
+			if st != nil {
+				reach = st.requestReach()
 			}
-			audit.Data["citation_uncredited_reason"] = st.uncreditedRecordReason
+			if resolved, ok := evidence.ResolveUncreditedCitation(sessionID, audit.Offenders, func(string) bool {
+				return reach.ProgramMode("sqlite3", "query")
+			}); ok {
+				if audit.Data == nil {
+					audit.Data = map[string]any{}
+				}
+				audit.Data["citation_uncredited_reason"] = resolved.Reason
+				if resolved.DirectQuery != "" {
+					audit.Data["citation_uncredited_query"] = resolved.DirectQuery
+				}
+			}
 		}
 		l.notifyMidTurnWithheld(ctx, sess, sessionID, surfaceID, audit)
 	}

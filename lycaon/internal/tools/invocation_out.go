@@ -81,6 +81,9 @@ func (o *ToolInvocationOut) MergeChild(child *ToolInvocationOut, scope MergeScop
 	for _, read := range child.UncreditedRecordReads {
 		o.addUncreditedRecordRead(read)
 	}
+	for _, pin := range child.EmittedRecordPins {
+		o.addEmittedRecordPin(pin)
+	}
 	if child.Listener != nil {
 		o.Listener = child.Listener
 	}
@@ -124,6 +127,7 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.UncreditedRecordReads, o.UncreditedRecordReads = o.UncreditedRecordReads, nil
+	taken.EmittedRecordPins, o.EmittedRecordPins = o.EmittedRecordPins, nil
 	taken.Listener, o.Listener = o.Listener, nil
 	taken.ExternalAccess, o.ExternalAccess = o.ExternalAccess, nil
 	if o.planItemCompleted.Swap(false) {
@@ -193,6 +197,23 @@ func (o *ToolInvocationOut) addUncreditedRecordRead(read UncreditedRecordRead) {
 		}
 	}
 	o.UncreditedRecordReads = append(o.UncreditedRecordReads, read)
+}
+
+// AddEmittedRecordPin records a record pin emitted before downstream stages.
+func (o *ToolInvocationOut) AddEmittedRecordPin(pin EmittedRecordPin) {
+	o.WithLock(func(o *ToolInvocationOut) { o.addEmittedRecordPin(pin) })
+}
+
+func (o *ToolInvocationOut) addEmittedRecordPin(pin EmittedRecordPin) {
+	if pin.SourceID == "" || pin.Relation == "" || len(o.EmittedRecordPins) >= MaxSourceDeliveryTags {
+		return
+	}
+	for _, seen := range o.EmittedRecordPins {
+		if seen.SourceID == pin.SourceID {
+			return
+		}
+	}
+	o.EmittedRecordPins = append(o.EmittedRecordPins, pin)
 }
 
 func (o *ToolInvocationOut) recordSourceLocation(target api.NavigationTarget) {

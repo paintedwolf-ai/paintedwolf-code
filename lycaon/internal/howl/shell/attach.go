@@ -142,15 +142,15 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 	}
 	attached = true
 	if l.New {
-		objects, err := schema.Objects()
+		var objects []schema.Object
+		if l.Records {
+			objects, err = schema.Records()
+		} else {
+			objects, err = schema.Objects()
+		}
 		if err != nil {
 			return err
 		}
-		records, err := schema.Records()
-		if err != nil {
-			return err
-		}
-		objects = append(objects, records...)
 		if err := s.store.createLayout(ctx, alias, objects); err != nil {
 			return err
 		}

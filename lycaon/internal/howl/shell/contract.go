@@ -82,8 +82,10 @@ type Result struct {
 // UncreditedRecordRead records an evidence relation read that did not earn
 // delivery credit and the typed reason why.
 type UncreditedRecordRead struct {
-	Relation string
-	Reason   string
+	Relation     string
+	EvidenceKind string
+	Reason       string
+	DirectQuery  string
 }
 
 // Partial describes delivery completeness independently of exit status. A

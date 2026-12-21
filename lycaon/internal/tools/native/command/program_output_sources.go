@@ -111,13 +111,12 @@ func parseOutputSource(sourceID, outputDir string) (programID, stream string, ok
 	return prog, ext, true
 }
 
-func (r *ProgramRuntime) commitStreamSourceDeliveries(ctx context.Context, run *programRun, programID, ref string, screenedBytes []byte, mappings []toolcontract.StreamSourceMapping, ranges [][2]int64) {
+func (r *ProgramRuntime) commitStreamSourceDeliveries(ctx context.Context, run *programRun, programID, ref string, screenedBytes []byte, mappings []toolcontract.StreamSourceMapping, ranges [][2]int64, creditedRecords map[string]bool) {
 	observer := r.SourceObserver
 	responseID := run.parentReceipt
 	if responseID == "" {
 		responseID = programID
 	}
-	creditedRecords := map[string]bool{}
 	for _, rng := range ranges {
 		winStart, winEnd := rng[0], rng[1]
 		if winEnd <= winStart || winEnd-winStart > int64(len(screenedBytes)) {
@@ -154,9 +153,91 @@ func (r *ProgramRuntime) commitStreamSourceDeliveries(ctx context.Context, run *
 		}
 		_ = proj.Close()
 	}
-	for _, m := range mappings {
-		if rel, _, ok := evidence.ParseRecordSourcePin(m.Source.SourceID); ok && !creditedRecords[m.Source.SourceID] {
-			run.tc.Effects.Out.AddUncreditedRecordRead(tools.UncreditedRecordRead{Relation: rel, Reason: "cut"})
+}
+
+func settleRecordProvenance(run *programRun, hasStdout bool, finalMappings []toolcontract.StreamSourceMapping, creditedRecords map[string]bool) {
+	if run == nil || run.tc.Effects.Out == nil {
+		return
+	}
+	sessionID := run.tc.Identity.SessionID
+	inFinal := map[string]bool{}
+	for _, m := range finalMappings {
+		if strings.HasPrefix(m.Source.SourceID, "record:") {
+			inFinal[m.Source.SourceID] = true
+		}
+	}
+	var emitted []tools.EmittedRecordPin
+	var existing []tools.UncreditedRecordRead
+	run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		emitted = append(emitted, out.EmittedRecordPins...)
+		existing = append(existing, out.UncreditedRecordReads...)
+	})
+	for _, u := range existing {
+		evidence.RecordUncreditedRecord(sessionID, evidence.UncreditedRecordEntry{
+			Relation:     u.Relation,
+			EvidenceKind: u.EvidenceKind,
+			Reason:       u.Reason,
+			RecordID:     u.RecordID,
+			DirectQuery:  u.DirectQuery,
+		})
+	}
+	seenUncredited := map[string]bool{}
+	for _, pin := range emitted {
+		if creditedRecords[pin.SourceID] {
+			evidence.RecordCreditedRecord(sessionID, pin.Relation, pin.RecordID)
+			continue
+		}
+		reason := "cut"
+		if !inFinal[pin.SourceID] && hasStdout {
+			reason = "transformed"
+		}
+		seenUncredited[pin.SourceID] = true
+		read := tools.UncreditedRecordRead{
+			Relation:     pin.Relation,
+			EvidenceKind: pin.EvidenceKind,
+			Reason:       reason,
+			RecordID:     pin.RecordID,
+			DirectQuery:  pin.DirectQuery,
+		}
+		run.tc.Effects.Out.AddUncreditedRecordRead(read)
+		evidence.RecordUncreditedRecord(sessionID, evidence.UncreditedRecordEntry{
+			Relation:     read.Relation,
+			EvidenceKind: read.EvidenceKind,
+			Reason:       read.Reason,
+			RecordID:     read.RecordID,
+			DirectQuery:  read.DirectQuery,
+		})
+	}
+	for _, m := range finalMappings {
+		if creditedRecords[m.Source.SourceID] || seenUncredited[m.Source.SourceID] {
+			continue
+		}
+		relName, id, ok := evidence.ParseRecordSourcePin(m.Source.SourceID)
+		if !ok {
+			continue
+		}
+		rel, ok := recordrelations.Lookup(relName)
+		if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
+			continue
+		}
+		seenUncredited[m.Source.SourceID] = true
+		read := tools.UncreditedRecordRead{
+			Relation:     relName,
+			EvidenceKind: string(rel.Evidence.Kind),
+			Reason:       "cut",
+			RecordID:     id,
+		}
+		run.tc.Effects.Out.AddUncreditedRecordRead(read)
+		evidence.RecordUncreditedRecord(sessionID, evidence.UncreditedRecordEntry{
+			Relation:     read.Relation,
+			EvidenceKind: read.EvidenceKind,
+			Reason:       read.Reason,
+			RecordID:     read.RecordID,
+		})
+	}
+	for sourceID := range creditedRecords {
+		if relName, id, ok := evidence.ParseRecordSourcePin(sourceID); ok {
+			evidence.RecordCreditedRecord(sessionID, relName, id)
 		}
 	}
 }
@@ -174,16 +255,24 @@ func commitRecordDelivery(ctx context.Context, recorder *invocation.SQLRecorder,
 	if credited[first.Source.SourceID] {
 		return
 	}
-	if len(lines) != 1 || first.PrintedLine != 0 {
-		run.tc.Effects.Out.AddUncreditedRecordRead(tools.UncreditedRecordRead{Relation: relName, Reason: "cut"})
-		return
+	var delivered []byte
+	merged := first
+	merged.OutputStartByte = 0
+	for i, line := range lines {
+		if line.Mapping.PrintedLine != 0 || line.Mapping.Source != first.Source {
+			return
+		}
+		if i > 0 && (line.Mapping.SourceStartByte != merged.SourceEndByte || line.Mapping.OutputStartByte != lines[i-1].Mapping.OutputEndByte) {
+			return
+		}
+		delivered = append(delivered, line.Bytes...)
+		merged.SourceEndByte = line.Mapping.SourceEndByte
 	}
-	local := first
-	local.OutputStartByte, local.OutputEndByte = 0, int64(len(lines[0].Bytes))
-	deliveryID := fmt.Sprintf("%s:%d:%d", ref, first.OutputStartByte, first.OutputEndByte)
-	obs, err := evidence.ConfirmDeliveredRecord(relName, identity, string(rel.Evidence.Kind), first.Source, lines[0].Bytes, local, responseID, deliveryID)
+	merged.OutputEndByte = int64(len(delivered))
+	last := lines[len(lines)-1].Mapping
+	deliveryID := fmt.Sprintf("%s:%d:%d", ref, first.OutputStartByte, last.OutputEndByte)
+	obs, err := evidence.ConfirmDeliveredRecord(relName, identity, string(rel.Evidence.Kind), first.Source, delivered, merged, responseID, deliveryID)
 	if err != nil {
-		run.tc.Effects.Out.AddUncreditedRecordRead(tools.UncreditedRecordRead{Relation: relName, Reason: "cut"})
 		return
 	}
 	delivery := invocation.ProgramSourceDelivery{
@@ -192,7 +281,7 @@ func commitRecordDelivery(ctx context.Context, recorder *invocation.SQLRecorder,
 		OutputReference: ref,
 		Observation:     obs,
 		OutputStartByte: first.OutputStartByte,
-		OutputEndByte:   first.OutputEndByte,
+		OutputEndByte:   last.OutputEndByte,
 	}
 	settlement, commitErr := recorder.CommitProgramSourceDelivery(ctx, delivery, observer, admission)
 	if commitErr == nil {
@@ -220,6 +309,10 @@ func groupNumberedDeliveries(mappings []toolcontract.StreamSourceMapping) [][]to
 		if n := len(groups); n > 0 {
 			last := groups[n-1][len(groups[n-1])-1]
 			if m.PrintedLine != 0 && last.PrintedLine+1 == m.PrintedLine && last.Source == m.Source && last.SourceEndByte == m.SourceStartByte {
+				groups[n-1] = append(groups[n-1], m)
+				continue
+			}
+			if m.PrintedLine == 0 && last.PrintedLine == 0 && strings.HasPrefix(m.Source.SourceID, "record:") && last.Source == m.Source && last.SourceEndByte == m.SourceStartByte && last.OutputEndByte == m.OutputStartByte {
 				groups[n-1] = append(groups[n-1], m)
 				continue
 			}

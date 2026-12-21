@@ -9,8 +9,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -120,7 +122,26 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				if err != nil {
 					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
 				}
-				output := &databaseOutput{sink: streams.Output}
+				output := &databaseOutput{
+					sink: streams.Output,
+					onRecordPin: func(pin toolcontract.SourcePin) {
+						relName, id, ok := evidence.ParseRecordSourcePin(pin.SourceID)
+						if !ok {
+							return
+						}
+						rel, ok := recordrelations.Lookup(relName)
+						if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
+							return
+						}
+						tc.Effects.Out.AddEmittedRecordPin(tools.EmittedRecordPin{
+							SourceID:     pin.SourceID,
+							Relation:     relName,
+							EvidenceKind: string(rel.Evidence.Kind),
+							RecordID:     id,
+							DirectQuery:  shell.DirectRecordQuery(rel),
+						})
+					},
+				}
 				identity := tc.Identity
 				origin := relation.Origin{SessionID: identity.SessionID, Agent: identity.Agent, Turn: identity.UserTurn, MessageID: identity.MessageID, ToolCallID: identity.ToolCallID}
 				if parent := root.ToolContext().Invocation; parent.SessionID == origin.SessionID && parent.ToolCallID == origin.ToolCallID && parent.MessageID != "" {
@@ -146,7 +167,12 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				result, err := shell.Run(ctx, in)
 				gate.Finish(ctx, result, err)
 				for _, u := range result.UncreditedRecordReads {
-					tc.Effects.Out.AddUncreditedRecordRead(tools.UncreditedRecordRead{Relation: u.Relation, Reason: u.Reason})
+					tc.Effects.Out.AddUncreditedRecordRead(tools.UncreditedRecordRead{
+						Relation:     u.Relation,
+						EvidenceKind: u.EvidenceKind,
+						Reason:       u.Reason,
+						DirectQuery:  u.DirectQuery,
+					})
 				}
 				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.NoEffect}
 				if n := len(result.Commits); n != 0 {

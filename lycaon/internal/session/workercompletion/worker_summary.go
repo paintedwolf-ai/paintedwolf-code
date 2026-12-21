@@ -218,7 +218,7 @@ func decideWorkerSummary(
 	gc.Session.WorkerLeg = true
 	tools.RegisterRecoveryFacts(toolreach.WithRequest(ctx, in.Reach), gc)
 	publishWorkerSummaryFacts(gc, in.AgentType, obs)
-	putWorkerRejectData(gc, obs, data)
+	putWorkerRejectData(gc, in.ChildSessionID, in.Reach, obs, data)
 	var code string
 	var effect oarcore.Effect
 	var copy map[string]string
@@ -275,7 +275,7 @@ func publishWorkerSummaryFacts(gc *oar.GuardContext, agentType string, obs worke
 	}
 }
 
-func putWorkerRejectData(gc *oar.GuardContext, obs workerSummaryObs, data map[string]any) {
+func putWorkerRejectData(gc *oar.GuardContext, sessionID string, reach toolreach.Request, obs workerSummaryObs, data map[string]any) {
 	if gc == nil {
 		return
 	}
@@ -301,7 +301,19 @@ func putWorkerRejectData(gc *oar.GuardContext, obs workerSummaryObs, data map[st
 		gc.PutRejectData(guidance.PageMeasureUngroundedCode, data)
 	}
 	if len(obs.UnobservedCitedHandles) > 0 {
-		gc.PutRejectData(guidance.WorkerEvidenceHandleUnknownCode, data)
+		handleData := maps.Clone(data)
+		if handleData == nil {
+			handleData = map[string]any{}
+		}
+		if resolved, ok := evidence.ResolveUncreditedCitation(sessionID, obs.UnobservedCitedHandles, func(string) bool {
+			return reach.ProgramMode("sqlite3", "query")
+		}); ok {
+			handleData["citation_uncredited_reason"] = resolved.Reason
+			if resolved.DirectQuery != "" {
+				handleData["citation_uncredited_query"] = resolved.DirectQuery
+			}
+		}
+		gc.PutRejectData(guidance.WorkerEvidenceHandleUnknownCode, handleData)
 	}
 	if len(obs.UnobservedCitedURLs) > 0 {
 		gc.PutRejectData(guidance.WorkerURLNotObservedCode, data)

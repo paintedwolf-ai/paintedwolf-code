@@ -7,8 +7,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,7 +22,7 @@ type closeoutReportObservation struct {
 // Order: document fields, image embeds, the run's document checks, then references:
 // a refused repair, damaged syntax, every supplied reference, the citation-required
 // decision, and last a repeat of the previous closeout.
-func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string, read guidance.CloseoutRead, deliversRunReport bool, uncreditedReason string) (closeoutReportObservation, error) {
+func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string, read guidance.CloseoutRead, deliversRunReport bool, reach toolreach.Request) (closeoutReportObservation, error) {
 	observation := closeoutReportObservation{facts: oar.NewGuardContext()}
 	gc := observation.facts
 	gc.Session.Surface = strings.TrimSpace(surfaceID)
@@ -66,11 +68,22 @@ func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Sess
 		putCitationDefect(gc, "citation_syntax_invalid", guidance.CitationSyntaxInvalidCode, verdict.HintData, guidance.CitationSyntaxRefusalData(draft.Issues))
 		return observation, nil
 	}
-	if uncreditedReason != "" {
-		if verdict.HintData == nil {
-			verdict.HintData = map[string]any{}
+	if len(verdict.UnobservedHandles) > 0 || verdict.CitationUnverifiable {
+		offenders := verdict.Offenders
+		if len(offenders) == 0 {
+			offenders = verdict.UnobservedHandles
 		}
-		verdict.HintData["citation_uncredited_reason"] = uncreditedReason
+		if resolved, ok := evidence.ResolveUncreditedCitation(sess.ID, offenders, func(string) bool {
+			return reach.ProgramMode("sqlite3", "query")
+		}); ok {
+			if verdict.HintData == nil {
+				verdict.HintData = map[string]any{}
+			}
+			verdict.HintData["citation_uncredited_reason"] = resolved.Reason
+			if resolved.DirectQuery != "" {
+				verdict.HintData["citation_uncredited_query"] = resolved.DirectQuery
+			}
+		}
 	}
 	guard.PublishCloseoutGrounding(gc, surfaceID, draft, verdict)
 	if closeoutHasCitationIssues(gc) {

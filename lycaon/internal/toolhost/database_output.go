@@ -12,9 +12,10 @@ import (
 // match it to a consumer. Never recover authority from a wrapped or joined
 // writer error, a numeric shell status or a generic broken pipe.
 type databaseOutput struct {
-	sink    io.Writer
-	witness error
-	marker  *databaseStopMarker
+	sink        io.Writer
+	witness     error
+	marker      *databaseStopMarker
+	onRecordPin func(toolcontract.SourcePin)
 }
 
 type databaseStopMarker struct{ owner *databaseOutput }
@@ -37,6 +38,9 @@ func (o *databaseOutput) Write(p []byte) (int, error) {
 func (o *databaseOutput) stopped() bool { return o.marker != nil }
 
 func (o *databaseOutput) RecordSourceMapping(m toolcontract.StreamSourceMapping) error {
+	if o.onRecordPin != nil && m.Source.SourceID != "" {
+		o.onRecordPin(m.Source)
+	}
 	if o.stopped() {
 		return nil
 	}

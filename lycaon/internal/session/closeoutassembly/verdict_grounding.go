@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -41,6 +42,7 @@ func (m *Service) EvaluateVerdictGrounding(
 	}
 	eval := guidance.EvaluateVerdictGrounding(roots, ev, cited, citedURLs, reviewers)
 	if eval.Code != guidance.VerdictCitationsRequiredCode && eval.Code != guidance.VerdictReviewerUncitedCode {
+		attachVerdictUncredited(ctx, sessionID, &eval)
 		return eval, nil
 	}
 	forcingCode := eval.Code
@@ -60,6 +62,7 @@ func (m *Service) EvaluateVerdictGrounding(
 			return bound, nil
 		}
 		if bound.Code != guidance.VerdictCitationsRequiredCode && bound.Code != guidance.VerdictReviewerUncitedCode {
+			attachVerdictUncredited(ctx, sessionID, &bound)
 			return bound, nil
 		}
 		eval = bound
@@ -77,12 +80,26 @@ func (m *Service) EvaluateVerdictGrounding(
 	}
 	bound := guidance.EvaluateVerdictGrounding(roots, ev, boundEvidence, boundURLs, reviewers)
 	if bound.Code != "" || bound.Grounding == nil {
+		attachVerdictUncredited(ctx, sessionID, &bound)
 		return bound, nil
 	}
 	bound.Grounding.HostAssembled = true
 	bound.Grounding.Traced = false
 	bound.Grounding.HintCode = forcingCode
 	return bound, nil
+}
+
+func attachVerdictUncredited(ctx context.Context, sessionID string, eval *guidance.VerdictGroundingEval) {
+	if eval == nil || eval.Code != guidance.VerdictCitationUngroundedCode {
+		return
+	}
+	reach := toolreach.FromContext(ctx)
+	if resolved, ok := evidence.ResolveUncreditedCitation(sessionID, eval.UngroundedSample, func(string) bool {
+		return reach.ProgramMode("sqlite3", "query")
+	}); ok {
+		eval.UncreditedReason = resolved.Reason
+		eval.UncreditedQuery = resolved.DirectQuery
+	}
 }
 
 // bindReviewerCloseoutEvidence reuses the validated citations already carried
