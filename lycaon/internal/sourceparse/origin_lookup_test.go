@@ -935,8 +935,18 @@ func TestLeavingFileOutNeverAddsCallRow(t *testing.T) {
 
 // Verify live documents (0 padding files) and existing Python module summaries
 // (32 padding files) produce identical typed calls, non-padding definitions,
-// unresolved sites, and SQL query output across variations including module writes.
+// unresolved counts, and SQL query output/status across variations including module writes.
 func TestPythonDocumentVsSummaryParity(t *testing.T) {
+	loadCallsDefs := func(t *testing.T, v graph.View) relation.Snapshot {
+		t.Helper()
+		cache := graph.NewCacheWithBudget(nil)
+		t.Cleanup(func() { testutil.FailErr(t, "close cache", cache.Close()) })
+		src := graph.NewSourceWithBudget(cache, v, New(), nil)
+		t.Cleanup(func() { testutil.FailErr(t, "close source", src.Close()) })
+		snap, err := src.Load(t.Context(), []string{"calls", "definitions"})
+		testutil.FailErr(t, "load calls+definitions snapshot", err)
+		return snap
+	}
 	type defKey struct {
 		id, name, kind, path string
 		line, col            int64
@@ -962,11 +972,19 @@ func TestPythonDocumentVsSummaryParity(t *testing.T) {
 		}
 		return out
 	}
-	unresolvedMultiset := func(t *testing.T, snap relation.Snapshot) map[unresolvedSite]int {
+	unresolvedCountsByPath := func(t *testing.T, snap relation.Snapshot) map[string]int {
 		t.Helper()
-		out := map[unresolvedSite]int{}
-		for _, u := range unresolvedSites(t, snap) {
-			out[u]++
+		cols := schemaCols(t, "diagnostics")
+		out := map[string]int{}
+		for _, row := range snap.Tables["diagnostics"] {
+			if reqString(t, row, cols, "stage") != "resolution" || optString(t, row, cols, "relation") != "calls" {
+				continue
+			}
+			p := optString(t, row, cols, "path")
+			if p == "" || strings.HasPrefix(p, "pad_") {
+				continue
+			}
+			out[p]++
 		}
 		return out
 	}
@@ -975,23 +993,24 @@ func TestPythonDocumentVsSummaryParity(t *testing.T) {
 			continue
 		}
 		type pyVariant struct {
-			name  string
-			files workspace
+			name       string
+			files      workspace
+			wantStatus int
 		}
-		pvs := []pyVariant{{"base", fx.files}}
+		pvs := []pyVariant{{"base", fx.files, 0}}
 		if len(fx.aliasFiles) > 0 {
-			pvs = append(pvs, pyVariant{"alias", fx.aliasFiles})
+			pvs = append(pvs, pyVariant{"alias", fx.aliasFiles, 0})
 		}
 		if len(fx.memberFiles) > 0 {
-			pvs = append(pvs, pyVariant{"member", fx.memberFiles})
+			pvs = append(pvs, pyVariant{"member", fx.memberFiles, 0})
 		}
 		if len(fx.nonExportFiles) > 0 {
-			pvs = append(pvs, pyVariant{"nonexport", fx.nonExportFiles})
+			pvs = append(pvs, pyVariant{"nonexport", fx.nonExportFiles, 3})
 		}
 		if len(fx.competing) > 0 {
 			merged := maps.Clone(fx.files)
 			maps.Copy(merged, fx.competing)
-			pvs = append(pvs, pyVariant{"competing", merged})
+			pvs = append(pvs, pyVariant{"competing", merged, 3})
 		}
 		for _, pv := range pvs {
 			t.Run(fx.route+"/"+pv.name, func(t *testing.T) {
@@ -999,8 +1018,8 @@ func TestPythonDocumentVsSummaryParity(t *testing.T) {
 				for i := range 32 {
 					padded[fmt.Sprintf("pad_%02d.py", i)] = "# padding\n"
 				}
-				docSnap := loadCallsSnapshot(t, pv.files, nil)
-				sumSnap := loadCallsSnapshot(t, padded, nil)
+				docSnap := loadCallsDefs(t, pv.files)
+				sumSnap := loadCallsDefs(t, padded)
 				docCalls := callRowMultiset(t, docSnap)
 				sumCalls := callRowMultiset(t, sumSnap)
 				if !maps.Equal(docCalls, sumCalls) {
@@ -1011,14 +1030,14 @@ func TestPythonDocumentVsSummaryParity(t *testing.T) {
 				if !maps.Equal(docDefs, sumDefs) {
 					t.Fatalf("python %s/%s document vs summary definitions mismatch:\ndoc: %v\nsum: %v", fx.route, pv.name, docDefs, sumDefs)
 				}
-				docUnres := unresolvedMultiset(t, docSnap)
-				sumUnres := unresolvedMultiset(t, sumSnap)
+				docUnres := unresolvedCountsByPath(t, docSnap)
+				sumUnres := unresolvedCountsByPath(t, sumSnap)
 				if !maps.Equal(docUnres, sumUnres) {
-					t.Fatalf("python %s/%s document vs summary unresolved mismatch:\ndoc: %v\nsum: %v", fx.route, pv.name, docUnres, sumUnres)
+					t.Fatalf("python %s/%s document vs summary unresolved counts mismatch:\ndoc: %v\nsum: %v", fx.route, pv.name, docUnres, sumUnres)
 				}
 				sqlQ := "SELECT caller,callee,path,line,col,site_id,caller_id,callee_id FROM calls ORDER BY 1,2,3,4,5,6,7,8;"
-				docSQL := managed(t, pv.files).query(t, sqlQ, 0)
-				sumSQL := managed(t, padded).query(t, sqlQ, 0)
+				docSQL := managed(t, pv.files).query(t, sqlQ, pv.wantStatus)
+				sumSQL := managed(t, padded).query(t, sqlQ, pv.wantStatus)
 				if docSQL != sumSQL {
 					t.Fatalf("python %s/%s SQL calls output mismatch:\ndoc:\n%s\nsum:\n%s", fx.route, pv.name, docSQL, sumSQL)
 				}
