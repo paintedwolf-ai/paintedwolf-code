@@ -403,9 +403,9 @@ func TestRecordCreditPipelinesMatchFileReadParity(t *testing.T) {
 							tc.Effects.Out.AddUncreditedRecordRead(tools.UncreditedRecordRead{Relation: u.Relation, Reason: u.Reason})
 						}
 						if err != nil {
-							return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
+							return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
 						}
-						return toolcontract.ProducerResult{Status: res.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true}, nil
+						return toolcontract.ProducerResult{Status: res.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
 					},
 				}, nil
 			},
