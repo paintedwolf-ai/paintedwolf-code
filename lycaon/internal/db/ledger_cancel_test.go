@@ -2,102 +2,172 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"path/filepath"
-	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db/migrations"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// ledgerInterruptDBTX delegates schema inspection queries to the underlying
-// database and switches to an interrupted context specifically when CheckLedger
-// queries schema_migrations.
-type ledgerInterruptDBTX struct {
-	inner     DBTX
-	ledgerCtx func() context.Context
-	hitLedger bool
+// manualDeadlineContext exposes a caller context that remains live until expire
+// triggers context.DeadlineExceeded at a deterministic boundary.
+type manualDeadlineContext struct {
+	context.Context
+	done     chan struct{}
+	mu       sync.Mutex
+	deadline time.Time
+	err      error
 }
 
-func (d *ledgerInterruptDBTX) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	return d.inner.ExecContext(ctx, query, args...)
-}
-
-func (d *ledgerInterruptDBTX) PrepareContext(ctx context.Context, query string) (*sql.Stmt, error) {
-	return d.inner.PrepareContext(ctx, query)
-}
-
-func (d *ledgerInterruptDBTX) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	return d.inner.QueryRowContext(ctx, query, args...)
-}
-
-func (d *ledgerInterruptDBTX) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	if strings.Contains(query, "FROM schema_migrations") {
-		d.hitLedger = true
-		return d.inner.QueryContext(d.ledgerCtx(), query, args...)
+func newManualDeadlineContext(parent context.Context) *manualDeadlineContext {
+	return &manualDeadlineContext{
+		Context: parent,
+		done:    make(chan struct{}),
 	}
-	return d.inner.QueryContext(ctx, query, args...)
 }
 
-func TestPlanUpgradePreservesLedgerContextInterruption(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "store.db")
-	store, err := OpenWithOptions(t.Context(), dbPath, UpgradeHooks{}, StoreOptions{FastTestSync: true})
-	testutil.FailErr(t, "open fresh store", err)
-	testutil.FailErr(t, "close fresh store", store.Close())
+func (c *manualDeadlineContext) expire() {
+	c.mu.Lock()
+	if c.err == nil {
+		c.deadline = time.Now()
+		c.err = context.DeadlineExceeded
+		close(c.done)
+	}
+	c.mu.Unlock()
+}
 
-	reader, err := OpenReadOnly(t.Context(), dbPath)
-	testutil.FailErr(t, "open read-only store", err)
-	defer func() { _ = reader.Close() }()
+func (c *manualDeadlineContext) Deadline() (time.Time, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.deadline.IsZero() {
+		return c.deadline, true
+	}
+	return c.Context.Deadline()
+}
 
-	t.Run("context canceled during CheckLedger preserves context.Canceled", func(t *testing.T) {
-		wrapped := &ledgerInterruptDBTX{
-			inner: reader,
-			ledgerCtx: func() context.Context {
-				c, cancel := context.WithCancel(t.Context())
-				cancel()
-				return c
+func (c *manualDeadlineContext) Done() <-chan struct{} {
+	return c.done
+}
+
+func (c *manualDeadlineContext) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		return c.err
+	}
+	return c.Context.Err()
+}
+
+func TestOpenWithOptionsPreservesLedgerContextInterruption(t *testing.T) {
+	t.Run("context canceled during CheckLedger on legacy store preserves context.Canceled and remains upgradable", func(t *testing.T) {
+		source := seedDirtyWALLegacyStore(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		var reachedLedger atomic.Bool
+		_, err := OpenWithOptions(
+			ctx,
+			source,
+			UpgradeHooks{
+				Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil },
+				beforeCheckLedger: func() {
+					reachedLedger.Store(true)
+					cancel()
+				},
 			},
-		}
-		_, err := PlanUpgrade(t.Context(), wrapped)
-		if !wrapped.hitLedger {
-			t.Fatal("PlanUpgrade did not reach CheckLedger")
+			StoreOptions{FastTestSync: true},
+		)
+		if !reachedLedger.Load() {
+			t.Fatalf("OpenWithOptions exited before reaching CheckLedger: %v", err)
 		}
 		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("PlanUpgrade error = %v, want context.Canceled", err)
+			t.Fatalf("OpenWithOptions error = %v, want context.Canceled", err)
 		}
 		if errors.Is(err, ErrStoreIncompatible) {
-			t.Fatalf("PlanUpgrade misclassified ledger cancellation as ErrStoreIncompatible: %v", err)
+			t.Fatalf("OpenWithOptions misclassified ledger cancellation as ErrStoreIncompatible: %v", err)
 		}
-		classified := ClassifyStoreFailure(err)
-		if !errors.Is(classified, context.Canceled) || errors.Is(classified, ErrStoreIncompatible) {
-			t.Fatalf("ClassifyStoreFailure(PlanUpgrade cancel) = %v, want context.Canceled without ErrStoreIncompatible", classified)
-		}
+		assertLegacyStoreUsableAndUpgradable(t, source)
 	})
 
-	t.Run("context deadline exceeded during CheckLedger preserves context.DeadlineExceeded", func(t *testing.T) {
-		wrapped := &ledgerInterruptDBTX{
-			inner: reader,
-			ledgerCtx: func() context.Context {
-				c, cancel := context.WithDeadline(t.Context(), time.Unix(0, 0))
-				t.Cleanup(cancel)
-				return c
+	t.Run("context deadline exceeded during CheckLedger on legacy store preserves context.DeadlineExceeded and remains upgradable", func(t *testing.T) {
+		source := seedDirtyWALLegacyStore(t)
+		ctx := newManualDeadlineContext(t.Context())
+
+		var reachedLedger atomic.Bool
+		_, err := OpenWithOptions(
+			ctx,
+			source,
+			UpgradeHooks{
+				Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil },
+				beforeCheckLedger: func() {
+					reachedLedger.Store(true)
+					ctx.expire()
+				},
 			},
-		}
-		_, err := PlanUpgrade(t.Context(), wrapped)
-		if !wrapped.hitLedger {
-			t.Fatal("PlanUpgrade did not reach CheckLedger")
+			StoreOptions{FastTestSync: true},
+		)
+		if !reachedLedger.Load() {
+			t.Fatalf("OpenWithOptions exited before reaching CheckLedger: %v", err)
 		}
 		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("PlanUpgrade error = %v, want context.DeadlineExceeded", err)
+			t.Fatalf("OpenWithOptions error = %v, want context.DeadlineExceeded", err)
 		}
 		if errors.Is(err, ErrStoreIncompatible) {
-			t.Fatalf("PlanUpgrade misclassified ledger deadline as ErrStoreIncompatible: %v", err)
+			t.Fatalf("OpenWithOptions misclassified ledger deadline as ErrStoreIncompatible: %v", err)
 		}
-		classified := ClassifyStoreFailure(err)
-		if !errors.Is(classified, context.DeadlineExceeded) || errors.Is(classified, ErrStoreIncompatible) {
-			t.Fatalf("ClassifyStoreFailure(PlanUpgrade deadline) = %v, want context.DeadlineExceeded without ErrStoreIncompatible", classified)
+		assertLegacyStoreUsableAndUpgradable(t, source)
+	})
+
+	t.Run("context canceled during CheckLedger on current store preserves context.Canceled and remains openable", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "current.db")
+		store, err := OpenWithOptions(t.Context(), dbPath, UpgradeHooks{}, StoreOptions{FastTestSync: true})
+		testutil.FailErr(t, "open fresh store", err)
+		_, err = store.ExecContext(t.Context(), `INSERT OR REPLACE INTO store_meta(key, value) VALUES('ledger_cancel_probe', 'ok')`)
+		testutil.FailErr(t, "write probe row", err)
+		testutil.FailErr(t, "close fresh store", store.Close())
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		var reachedLedger atomic.Bool
+		_, err = OpenWithOptions(
+			ctx,
+			dbPath,
+			UpgradeHooks{
+				beforeCheckLedger: func() {
+					reachedLedger.Store(true)
+					cancel()
+				},
+			},
+			StoreOptions{FastTestSync: true},
+		)
+		if !reachedLedger.Load() {
+			t.Fatalf("OpenWithOptions exited before reaching CheckLedger: %v", err)
+		}
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("OpenWithOptions error = %v, want context.Canceled", err)
+		}
+		if errors.Is(err, ErrStoreIncompatible) {
+			t.Fatalf("OpenWithOptions misclassified ledger cancellation as ErrStoreIncompatible: %v", err)
+		}
+
+		reopened, err := OpenWithOptions(t.Context(), dbPath, UpgradeHooks{}, StoreOptions{FastTestSync: true})
+		testutil.FailErr(t, "reopen interrupted current store", err)
+		defer func() { _ = reopened.Close() }()
+
+		var integrity string
+		testutil.FailErr(t, "integrity_check reopened store", reopened.QueryRowContext(t.Context(), `PRAGMA integrity_check`).Scan(&integrity))
+		if integrity != "ok" {
+			t.Fatalf("reopened store integrity_check = %q, want ok", integrity)
+		}
+		var probe string
+		testutil.FailErr(t, "read preserved probe row", reopened.QueryRowContext(t.Context(), `SELECT value FROM store_meta WHERE key = 'ledger_cancel_probe'`).Scan(&probe))
+		if probe != "ok" {
+			t.Fatalf("reopened store probe = %q, want ok", probe)
 		}
 	})
 
@@ -113,20 +183,16 @@ func TestPlanUpgradePreservesLedgerContextInterruption(t *testing.T) {
 		testutil.FailErr(t, "insert unregistered migration ledger row", err)
 		testutil.FailErr(t, "close mismatch store", s.Close())
 
-		r, err := OpenReadOnly(t.Context(), mismatchPath)
-		testutil.FailErr(t, "open mismatch store read-only", err)
-		defer func() { _ = r.Close() }()
-
-		_, err = PlanUpgrade(t.Context(), r)
+		_, err = OpenWithOptions(t.Context(), mismatchPath, UpgradeHooks{}, StoreOptions{FastTestSync: true})
 		if !errors.Is(err, ErrStoreIncompatible) {
-			t.Fatalf("PlanUpgrade on ledger mismatch = %v, want ErrStoreIncompatible", err)
+			t.Fatalf("OpenWithOptions on ledger mismatch = %v, want ErrStoreIncompatible", err)
 		}
 		var incomp *StoreIncompatibleError
 		if !errors.As(err, &incomp) || incomp.Reason != RecoveryReasonSchemaMismatch {
-			t.Fatalf("PlanUpgrade on ledger mismatch = %v, want RecoveryReasonSchemaMismatch", err)
+			t.Fatalf("OpenWithOptions on ledger mismatch = %v, want RecoveryReasonSchemaMismatch", err)
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("PlanUpgrade on ledger mismatch unexpectedly wrapped context error: %v", err)
+			t.Fatalf("OpenWithOptions on ledger mismatch unexpectedly wrapped context error: %v", err)
 		}
 	})
 }

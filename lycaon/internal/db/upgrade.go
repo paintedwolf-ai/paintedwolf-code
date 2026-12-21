@@ -27,6 +27,9 @@ type UpgradeHooks struct {
 	BeforeCurrentOpen func(context.Context, *sql.DB, migrations.Plan) error
 	After             func(context.Context, migrations.Plan) error
 	Progress          func(migrations.Phase)
+
+	beforeCheckLedger func()
+	onCheckpointBusy  func()
 }
 
 func schemaRegistry(ctx context.Context) (*migrations.Registry, error) {
@@ -93,10 +96,10 @@ func PlanUpgrade(ctx context.Context, database DBTX) (migrations.Plan, error) {
 	if err != nil {
 		return migrations.Plan{}, err
 	}
-	return planUpgrade(ctx, database, registry)
+	return planUpgrade(ctx, database, registry, nil)
 }
 
-func planUpgrade(ctx context.Context, database DBTX, registry *migrations.Registry) (migrations.Plan, error) {
+func planUpgrade(ctx context.Context, database DBTX, registry *migrations.Registry, beforeCheckLedger func()) (migrations.Plan, error) {
 	source, err := inspectSchema(ctx, database)
 	if err != nil {
 		return migrations.Plan{}, err
@@ -104,6 +107,9 @@ func planUpgrade(ctx context.Context, database DBTX, registry *migrations.Regist
 	plan, err := registry.Plan(source)
 	if err != nil {
 		return plan, storeIncompatible(RecoveryReasonSchemaMismatch, source.Revision, err.Error())
+	}
+	if beforeCheckLedger != nil {
+		beforeCheckLedger()
 	}
 	if err := registry.CheckLedger(ctx, database, source.Revision); err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -162,7 +168,7 @@ func upgradeExistingUsing(ctx context.Context, path string, hooks UpgradeHooks, 
 		return ClassifyStoreFailure(err)
 	}
 	defer func() { _ = reader.Close() }()
-	plan, err := planUpgrade(ctx, reader, registry)
+	plan, err := planUpgrade(ctx, reader, registry, hooks.beforeCheckLedger)
 	if err != nil {
 		return err
 	}

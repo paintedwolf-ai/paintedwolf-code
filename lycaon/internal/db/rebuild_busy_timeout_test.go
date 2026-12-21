@@ -304,43 +304,23 @@ func TestCheckpointRebuildSourceHonorsContextCancelWhileBusy(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	var hookActive atomic.Bool
-	var checkpointOpened atomic.Bool
-	var cancelTimer atomic.Pointer[time.Timer]
-	hookActive.Store(true)
-	t.Cleanup(func() {
-		hookActive.Store(false)
-		if timer := cancelTimer.Load(); timer != nil {
-			timer.Stop()
-		}
-	})
-	sqlite.RegisterConnectionHook(func(_ sqlite.ExecQuerierContext, dsn string) error {
-		if !hookActive.Load() {
-			return nil
-		}
-		u, err := url.Parse(dsn)
-		if err != nil {
-			return nil
-		}
-		if filepath.Clean(u.Path) == filepath.Clean(source) && u.RawQuery == rebuildMaintenanceDSNQuery {
-			if checkpointOpened.CompareAndSwap(false, true) {
-				// Arm cancellation only after OpenWithOptions has passed schema/ledger
-				// inspection and opened the maintenance connection for checkpointRebuildSource.
-				cancelTimer.Store(time.AfterFunc(25*time.Millisecond, cancel))
-			}
-		}
-		return nil
-	})
-
+	var busyObserved atomic.Bool
 	_, err := OpenWithOptions(
 		ctx,
 		source,
-		UpgradeHooks{Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil }},
+		UpgradeHooks{
+			Before: func(context.Context, UpgradeSource, migrations.Plan) error { return nil },
+			onCheckpointBusy: func() {
+				if busyObserved.CompareAndSwap(false, true) {
+					cancel()
+				}
+			},
+		},
 		StoreOptions{FastTestSync: true},
 	)
 	close(release)
-	if !checkpointOpened.Load() {
-		t.Fatalf("OpenWithOptions exited before reaching checkpointRebuildSource: %v", err)
+	if !busyObserved.Load() {
+		t.Fatalf("OpenWithOptions exited without observing checkpoint contention: %v", err)
 	}
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("OpenWithOptions under cancelled context = %v, want context.Canceled", err)
@@ -403,5 +383,27 @@ func TestSealRebuiltStorePersistentContentionTimeoutPreservesRecoverableStore(t 
 		t.Fatalf("persistent SQLITE_BUSY misclassified as store incompatibility: %v", err)
 	}
 	testutil.FailErr(t, "release persistent reader", <-done)
+	assertLegacyStoreUsableAndUpgradable(t, source)
+}
+
+func TestCheckpointRebuildSourcePersistentContentionTimeoutPreservesRecoverableStore(t *testing.T) {
+	previousTimeout := sealBusyTimeout
+	sealBusyTimeout = 40 * time.Millisecond
+	t.Cleanup(func() { sealBusyTimeout = previousTimeout })
+
+	source := seedDirtyWALLegacyStore(t)
+	release := make(chan struct{})
+	ready, done := holdWriteLockUntil(t, source, release)
+	<-ready
+
+	err := checkpointRebuildSource(t.Context(), source)
+	close(release)
+	if err == nil {
+		t.Fatal("checkpointRebuildSource under persistent write lock = nil, want error")
+	}
+	if errors.Is(err, ErrStoreIncompatible) {
+		t.Fatalf("persistent checkpoint contention misclassified as store incompatibility: %v", err)
+	}
+	testutil.FailErr(t, "release persistent writer", <-done)
 	assertLegacyStoreUsableAndUpgradable(t, source)
 }

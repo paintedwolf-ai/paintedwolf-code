@@ -60,7 +60,7 @@ func upgradeRetained(ctx context.Context, path string, source *sql.DB, plan migr
 	}()
 	// Fold the existing WAL before copying so source reads do not resolve every
 	// page through it. SQLite's checkpoint preserves the original logical store.
-	if err := checkpointRebuildSource(ctx, path); err != nil {
+	if err := checkpointRebuildSourceWithHook(ctx, path, hooks.onCheckpointBusy); err != nil {
 		return err
 	}
 	if err := source.Close(); err != nil {
@@ -134,8 +134,12 @@ const (
 	// store connections so transient locks (e.g. during post-upgrade restart) do
 	// not immediately fail WAL checkpoint or journal sealing with SQLITE_BUSY.
 	rebuildMaintenanceDSNQuery = "_pragma=busy_timeout(10000)&_pragma=synchronous(full)"
-	sealBusyInitialDelay       = 10 * time.Millisecond
-	sealBusyMaxDelay           = 100 * time.Millisecond
+	// rebuildCheckpointDSNQuery disables SQLite's internal busy sleep so
+	// checkpointRebuildSource retries contention in Go and observes cancellation
+	// immediately between attempts.
+	rebuildCheckpointDSNQuery = "_pragma=busy_timeout(0)&_pragma=synchronous(full)"
+	sealBusyInitialDelay      = 10 * time.Millisecond
+	sealBusyMaxDelay          = 100 * time.Millisecond
 )
 
 var sealBusyTimeout = 10 * time.Second
@@ -219,20 +223,45 @@ func prepareRebuildPublication(path, replacement string, record *rebuildJournal)
 
 // Keep the inspected reader open until checkpoint completes, retaining its WAL
 // index instead of recovering the large log again on a fresh connection.
-func checkpointRebuildSource(ctx context.Context, path string) (err error) {
-	writer, err := openCounted(fileDSN(path, rebuildMaintenanceDSNQuery), nil)
+func checkpointRebuildSource(ctx context.Context, path string) error {
+	return checkpointRebuildSourceWithHook(ctx, path, nil)
+}
+
+func checkpointRebuildSourceWithHook(ctx context.Context, path string, onBusy func()) (err error) {
+	writer, err := openCounted(fileDSN(path, rebuildCheckpointDSNQuery), nil)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, writer.Close()) }()
-	result, err := checkpointDatabase(ctx, writer, WALCheckpointTruncate)
-	if err != nil {
-		return err
+	deadline := time.Now().Add(sealBusyTimeout)
+	delay := sealBusyInitialDelay
+	for {
+		result, ckptErr := checkpointDatabase(ctx, writer, WALCheckpointTruncate)
+		if ckptErr == nil && result.Complete() {
+			return nil
+		}
+		if ckptErr != nil && !isSQLiteBusy(ckptErr) {
+			return ckptErr
+		}
+		if onBusy != nil {
+			onBusy()
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			if ckptErr != nil {
+				return ckptErr
+			}
+			return fmt.Errorf("source checkpoint still has active readers")
+		}
+		timer := time.NewTimer(min(delay, remaining))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		delay = min(delay*2, sealBusyMaxDelay)
 	}
-	if !result.Complete() {
-		return fmt.Errorf("source checkpoint still has active readers")
-	}
-	return nil
 }
 
 // Exercise the same cross-directory exchange as publication, before touching
