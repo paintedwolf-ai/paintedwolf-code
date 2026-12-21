@@ -1,6 +1,6 @@
 //! Public metadata from an actual validated failed startup, never the startup frame.
 
-use super::{validate_startup_record, StartupKind, StartupPhase, StartupRecord};
+use super::{shell_contract, validate_startup_record, StartupKind, StartupPhase, StartupRecord};
 use crate::sidecar::logging::engine_failure_message;
 use crate::sidecar::SidecarStartError;
 use serde_json::{json, Value};
@@ -9,6 +9,7 @@ use std::io::Write;
 const PREFIX: &str = "Native startup outcome: ";
 
 /// Closed set of structured startup failure codes emitted by the Go engine.
+/// Wire strings are owned by `lycaon/internal/shellcontract/contract.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EngineStartupFailureCode {
     StoreLocked,
@@ -33,27 +34,38 @@ impl EngineStartupFailureCode {
     ];
 
     pub(super) fn from_wire(code: &str) -> Option<Self> {
-        match code {
-            "store_locked" => Some(Self::StoreLocked),
-            "credential_vault_custodian_absent" => Some(Self::CredentialVaultCustodianAbsent),
-            "credential_vault_custodian_unavailable" => Some(Self::CredentialVaultCustodianUnavailable),
-            "credential_vault_launcher_refused" => Some(Self::CredentialVaultLauncherRefused),
-            "credential_vault_identity_missing" => Some(Self::CredentialVaultIdentityMissing),
-            "credential_vault_corrupt" => Some(Self::CredentialVaultCorrupt),
-            "build_failed" => Some(Self::BuildFailed),
-            _ => None,
+        let codes = &shell_contract().startup_failure_codes;
+        if code == codes.store_locked {
+            Some(Self::StoreLocked)
+        } else if code == codes.credential_vault_custodian_absent {
+            Some(Self::CredentialVaultCustodianAbsent)
+        } else if code == codes.credential_vault_custodian_unavailable {
+            Some(Self::CredentialVaultCustodianUnavailable)
+        } else if code == codes.credential_vault_launcher_refused {
+            Some(Self::CredentialVaultLauncherRefused)
+        } else if code == codes.credential_vault_identity_missing {
+            Some(Self::CredentialVaultIdentityMissing)
+        } else if code == codes.credential_vault_corrupt {
+            Some(Self::CredentialVaultCorrupt)
+        } else if code == codes.build_failed {
+            Some(Self::BuildFailed)
+        } else {
+            None
         }
     }
 
-    pub(super) const fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
+        let codes = &shell_contract().startup_failure_codes;
         match self {
-            Self::StoreLocked => "store_locked",
-            Self::CredentialVaultCustodianAbsent => "credential_vault_custodian_absent",
-            Self::CredentialVaultCustodianUnavailable => "credential_vault_custodian_unavailable",
-            Self::CredentialVaultLauncherRefused => "credential_vault_launcher_refused",
-            Self::CredentialVaultIdentityMissing => "credential_vault_identity_missing",
-            Self::CredentialVaultCorrupt => "credential_vault_corrupt",
-            Self::BuildFailed => "build_failed",
+            Self::StoreLocked => &codes.store_locked,
+            Self::CredentialVaultCustodianAbsent => &codes.credential_vault_custodian_absent,
+            Self::CredentialVaultCustodianUnavailable => {
+                &codes.credential_vault_custodian_unavailable
+            }
+            Self::CredentialVaultLauncherRefused => &codes.credential_vault_launcher_refused,
+            Self::CredentialVaultIdentityMissing => &codes.credential_vault_identity_missing,
+            Self::CredentialVaultCorrupt => &codes.credential_vault_corrupt,
+            Self::BuildFailed => &codes.build_failed,
         }
     }
 

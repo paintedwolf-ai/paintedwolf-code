@@ -80,7 +80,11 @@ func promptCacheSelections(r *invariants.Run, doc *yaml.Node) map[string][]strin
 	r.Must(providerprofile.ValidatePromptCache(catalog.Profiles, catalog.Rules))
 	selections := map[string][]string{}
 	for i, rule := range catalog.Rules {
-		selections[fmt.Sprintf("/model_prompt_cache/%d/profiles", i)] = rule.Profiles
+		seg := fmt.Sprintf("%d", i)
+		if len(rule.Prefixes) > 0 && rule.Prefixes[0] != "" {
+			seg = rule.Prefixes[0]
+		}
+		selections[invariants.YAMLChild("/model_prompt_cache", seg)+"/profiles"] = rule.Profiles
 	}
 	return selections
 }
