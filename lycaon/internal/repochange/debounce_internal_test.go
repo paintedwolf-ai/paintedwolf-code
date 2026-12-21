@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestDebouncerOverflowBecomesStructuralResync(t *testing.T) {
@@ -130,5 +132,86 @@ func TestDebouncerDoesNotCoverAnUnpublishedEpochBetweenChanges(t *testing.T) {
 	case <-done:
 	default:
 		t.Fatal("the delivered burst did not settle its publication")
+	}
+}
+
+func TestPublicationAfterCoversClaimedInFlightDelivery(t *testing.T) {
+	dir := t.TempDir()
+	wantDir := canonicalDir(dir)
+	prior := CurrentEpoch(dir)
+	d := newDebouncer(0)
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var enterOnce, releaseOnce sync.Once
+	releaseDelivery := func() { releaseOnce.Do(func() { close(release) }) }
+	var recorded atomic.Bool
+
+	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
+		if ev.ProjectDir != wantDir {
+			return
+		}
+		enterOnce.Do(func() {
+			close(entered)
+			<-release
+		})
+		recorded.Store(true)
+	}))
+	defer releaseDelivery()
+
+	done := make(chan struct{})
+	key := physicalDir(dir)
+	first := beginPublication(key, done)
+	ent := &debounceEntry{
+		ctx:        t.Context(),
+		root:       key,
+		projectDir: wantDir,
+		done:       done,
+		changes:    map[string]WorktreeChangeKind{"a.txt": WorktreeChangeContent},
+		source:     SourceMutation,
+		firstEpoch: first,
+		epoch:      first,
+	}
+	d.mu.Lock()
+	d.pending[key] = ent
+	d.active[ent] = struct{}{}
+	d.mu.Unlock()
+
+	deliverDone := make(chan struct{})
+	go func() {
+		defer close(deliverDone)
+		d.deliver(t.Context(), key, ent)
+	}()
+	defer func() {
+		releaseDelivery()
+		testutil.AwaitClosed(t, "in-flight delivery exits", deliverDone)
+	}()
+	testutil.AwaitClosed(t, "observer entered", entered)
+
+	d.mu.Lock()
+	pendingCount, activeCount := len(d.pending), len(d.active)
+	d.mu.Unlock()
+	if pendingCount != 0 || activeCount != 1 {
+		t.Fatalf("claimed in-flight state: pending=%d active=%d, want pending=0 active=1", pendingCount, activeCount)
+	}
+
+	got := PublicationAfter(dir, prior)
+	if got != done {
+		t.Fatalf("PublicationAfter returned %v, want claimed delivery completion channel %v", got, done)
+	}
+
+	waiterStarted := make(chan struct{})
+	waiterDone := make(chan struct{})
+	go func() {
+		close(waiterStarted)
+		<-got
+		close(waiterDone)
+	}()
+	testutil.AwaitClosed(t, "waiter started", waiterStarted)
+
+	releaseDelivery()
+	testutil.AwaitClosed(t, "waiter observed completion", waiterDone)
+	if !recorded.Load() {
+		t.Fatal("observer callback had not recorded event when publication settled")
 	}
 }
