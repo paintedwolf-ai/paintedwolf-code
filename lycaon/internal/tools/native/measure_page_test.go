@@ -3,9 +3,9 @@ package native
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/browser"
@@ -18,11 +18,7 @@ import (
 
 func captureFixtureRoot(t *testing.T, name string) string {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	root := filepath.Join(filepath.Dir(file), "..", "..", "..", "test", "fixtures", "capture-page", name)
+	root := filepath.Join(testpath.ModuleRoot(), "test", "fixtures", "capture-page", name)
 	abs, err := filepath.Abs(root)
 	testutil.FailErr(t, "filepath.Abs failed", err)
 	return abs

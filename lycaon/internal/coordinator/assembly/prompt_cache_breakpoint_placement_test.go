@@ -2,8 +2,6 @@ package assembly
 
 import (
 	"context"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -16,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil/prompttest"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -25,15 +24,6 @@ type placementWorkerCtx struct {
 
 func (s placementWorkerCtx) BuildWorkerPromptContext(_ context.Context, _ string, _ *api.Session) (inject.WorkerLegContext, error) {
 	return s.leg, nil
-}
-
-func placementTestRoot(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	return filepath.Join(filepath.Dir(file), "..", "..", "..")
 }
 
 func assertPromptCacheBreakpointBeforeVolatile(t *testing.T, msgs []api.Message, requireMarker bool) {
@@ -112,7 +102,7 @@ func isVolatilePromptBlock(content string) bool {
 }
 
 func TestPromptCacheBreakpointPlacementTable(t *testing.T) {
-	root := placementTestRoot(t)
+	root := testpath.ModuleRoot()
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	inj := prompts.NewInjectRenderer(pe)
 
