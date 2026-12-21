@@ -179,3 +179,40 @@ func TestRoundProvenanceNamesTheWorkersLatestMessageToItsCoordinator(t *testing.
 		t.Fatalf("latest sent = %d, want the worker's message %d", prov.LatestSentSeq, sent.Seq)
 	}
 }
+
+func TestAdmitRoundTxContinuationAndValidation(t *testing.T) {
+	f := newFixture(t)
+	w, _ := f.workerWithRound(t, "fixer", "child-1", "job-1")
+	f.settle(t, "job-1", "")
+	f.insertJob(t, "job-2", coordSession, "child-1", "pending")
+
+	host := workerrecords.Actor{SessionID: coordSession, Role: workerrecords.RoleHost, PrincipalID: "settlement:job-1"}
+	tx, err := f.db.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin tx", err)
+	defer func() { _ = tx.Rollback() }()
+
+	// Host continuation may not write a coordinator message or change profile.
+	_, err = f.store.AdmitRoundTx(t.Context(), tx, host, "settle-bad-1", w.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-2", StartedBy: workerrecords.StartedByContinuation, ExecutionTarget: "local", Instruction: "forbidden",
+	})
+	wantErr(t, "continuation with instruction", err, workerrecords.ErrInvalidRound)
+	_, err = f.store.AdmitRoundTx(t.Context(), tx, host, "settle-bad-2", w.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-2", StartedBy: workerrecords.StartedByContinuation, ExecutionTarget: "local", Goal: "forbidden",
+	})
+	wantErr(t, "continuation with goal", err, workerrecords.ErrInvalidRound)
+
+	rec, err := f.store.AdmitRoundTx(t.Context(), tx, host, "settle-ok", w.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-2", StartedBy: workerrecords.StartedByContinuation, ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit continuation tx", err)
+	if rec.Ordinal != 2 || rec.InstructionSeq != 0 {
+		t.Fatalf("receipt = %+v", rec)
+	}
+	testutil.FailErr(t, "commit tx", tx.Commit())
+
+	rounds, err := f.store.Rounds(t.Context(), f.coord, w.WorkerID)
+	testutil.FailErr(t, "rounds", err)
+	if len(rounds) != 2 || rounds[1].StartedBy != workerrecords.StartedByContinuation {
+		t.Fatalf("rounds = %+v", rounds)
+	}
+}
