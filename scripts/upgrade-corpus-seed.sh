@@ -78,9 +78,14 @@ CREDENTIAL_RELS=(
 )
 
 WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/upgrade-corpus-seed.XXXXXX")"
+SIDECAR_LOG=""
 cleanup() {
   local code=$?
   upgrade_stop_owned_child || exit 1
+  if [[ ${code} -ne 0 && -n "${SIDECAR_LOG}" && -s "${SIDECAR_LOG}" ]]; then
+    echo "upgrade-corpus:seed failed (exit ${code}); sidecar log:" >&2
+    cat "${SIDECAR_LOG}" >&2 || true
+  fi
   rm -rf "${WORKDIR}"
   if [[ ${code} -ne 0 && -e "${OUT}" ]]; then
     rm -rf "${OUT}"
