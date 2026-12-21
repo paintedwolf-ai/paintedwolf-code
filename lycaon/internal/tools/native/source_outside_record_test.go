@@ -194,7 +194,7 @@ func TestWorkerOutsideWriteEmitsProjectWorkspaceAndPersistsChatLocations(t *test
 	})
 	t.Cleanup(unsub)
 
-	// 1. Native outside create + edit + retry in root chat.
+	// Native outside create + edit + retry in root chat.
 	notePath := filepath.Join(outside, "note.txt")
 	target := testMutationTarget(notePath)
 	v1, v2, v3 := []byte("v1\n"), []byte("v2\n"), []byte("v3\n")
@@ -206,7 +206,7 @@ func TestWorkerOutsideWriteEmitsProjectWorkspaceAndPersistsChatLocations(t *test
 	notices = nil
 	noticeMu.Unlock()
 
-	// 2. Worker native outside write must emit project WorkspaceID + project WorkspaceKind while preserving JobID.
+	// Worker native outside write must emit project WorkspaceID + project WorkspaceKind while preserving JobID.
 	workerTC := tc
 	workerTC.Identity.SessionID = "worker-1"
 	workerTC.Identity.WorkerJobID = "job-1"
@@ -232,7 +232,7 @@ func TestWorkerOutsideWriteEmitsProjectWorkspaceAndPersistsChatLocations(t *test
 		t.Fatalf("project workspace subscriber notices = %+v, want project workspace kind", gotNotices)
 	}
 
-	// 3. Worker write inside attached project root stays on worker workspace kind and branch.
+	// Worker write inside attached project root stays on worker workspace kind and branch.
 	testutil.FailErr(t, "worker project write", commitAgentMutation(ctx, workerTC, agentMutation{
 		Op: api.SourceChangeOpCreate, AbsPath: filepath.Join(inside, "branch.go"), After: []byte("package b\n"),
 	}))
@@ -241,7 +241,7 @@ func TestWorkerOutsideWriteEmitsProjectWorkspaceAndPersistsChatLocations(t *test
 		t.Fatalf("worker project write events = %+v, want worker workspace kind with worker_id=job-1", workerEvents)
 	}
 
-	// 4. Control-plane and program-temp stay excluded from outside history.
+	// Control-plane and program-temp stay excluded from outside history.
 	if _, _, ok := agentCommitInputs(tc, agentMutation{Op: api.SourceChangeOpWrite, AbsPath: filepath.Join(controlPlane, "state.db")}); ok {
 		t.Fatal("control-plane write entered outside source history")
 	}
@@ -250,7 +250,7 @@ func TestWorkerOutsideWriteEmitsProjectWorkspaceAndPersistsChatLocations(t *test
 		t.Fatal("program-temp write entered outside source history")
 	}
 
-	// 5. Owning root chat sees one deduplicated location covering both files; independent chat-2 sees none.
+	// Owning root chat sees one deduplicated location covering both files; independent chat-2 sees none.
 	locs, err := st.ChatLocations(ctx, "chat-1")
 	testutil.FailErr(t, "list chat-1 locations", err)
 	if len(locs) != 1 || !locs[0].Available() {
@@ -268,7 +268,7 @@ func TestWorkerOutsideWriteEmitsProjectWorkspaceAndPersistsChatLocations(t *test
 		t.Fatalf("source_chat_files counts: chat-1=%d chat-2=%d, want 2 and 0", chat1Files, chat2Files)
 	}
 
-	// 6. Restart/reopen preserves location and availability.
+	// Restart/reopen preserves location and availability.
 	reopenedDB := testdbfixture.OpenPath(t, dbPath)
 	reopenedStore := sourceledger.New(reopenedDB, blobDir, sourceledger.Timing{})
 	persisted, err := reopenedStore.ChatLocations(ctx, "chat-1")
@@ -286,6 +286,8 @@ func TestNativeWriteToOutsideTargetsRecordsWhileProtectedStaysExcluded(t *testin
 	t.Setenv("HOME", home)
 	xdgData := filepath.Join(home, "cfg-data")
 	t.Setenv("XDG_DATA_HOME", xdgData)
+	xdgCache := filepath.Join(home, "cfg-cache")
+	t.Setenv("XDG_CACHE_HOME", xdgCache)
 
 	protectedVault := filepath.Join(home, "vault-root", "secrets")
 	overlayDir := t.TempDir()
@@ -316,7 +318,7 @@ func TestNativeWriteToOutsideTargetsRecordsWhileProtectedStaysExcluded(t *testin
 	if _, _, ok := agentCommitInputs(tctx, agentMutation{Op: api.SourceChangeOpWrite, AbsPath: protectedFile}); ok {
 		t.Fatal("protected catalog native write must not enter source history")
 	}
-	protectedStore := filepath.Join(xdgData, "pnpm", "store", "pkg")
+	protectedStore := filepath.Join(xdgCache, "pnpm", "store", "pkg")
 	if _, _, ok := agentCommitInputs(tctx, agentMutation{Op: api.SourceChangeOpWrite, AbsPath: protectedStore}); ok {
 		t.Fatal("protected pnpm/store native write must not enter source history")
 	}

@@ -19,6 +19,13 @@ func TestOutsideRecordingPolicyLocationIndependentParity(t *testing.T) {
 	t.Setenv("HOME", home)
 	xdgData := filepath.Join(home, "cfg-data")
 	t.Setenv("XDG_DATA_HOME", xdgData)
+	xdgCache := filepath.Join(home, "cfg-cache")
+	t.Setenv("XDG_CACHE_HOME", xdgCache)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "cfg-config"))
+	t.Setenv("APPDATA", filepath.Join(home, "cfg-config"))
+	userConfigDir, err := os.UserConfigDir()
+	testutil.FailErr(t, "user config dir", err)
+	residualTelemetry := filepath.Join(userConfigDir, "go", "telemetry")
 	configDir := filepath.Join(home, ".config", "paintedwolf-test")
 	t.Setenv("LYCAON_CONFIG_DIR", configDir)
 	scratchDir := filepath.Join(configDir, "scratch", "sess-1")
@@ -45,13 +52,15 @@ func TestOutsideRecordingPolicyLocationIndependentParity(t *testing.T) {
 		sameBasenameDir,
 		xdgTarget,
 		protectedVault,
-		filepath.Join(xdgData, "pnpm", "store"),
-		filepath.Join(xdgData, "NuGet", "http-cache"),
+		filepath.Join(xdgCache, "pnpm", "store"),
+		filepath.Join(xdgCache, "NuGet", "http-cache"),
+		residualTelemetry,
 		filepath.Join(home, ".ssh"),
 		scratchDir,
 	} {
 		testutil.FailErr(t, "mkdir "+dir, os.MkdirAll(dir, 0o700))
 	}
+	residualTelemetry = fspath.CanonicalPath(residualTelemetry)
 
 	escapeLink := filepath.Join(ordinaryDir, "escape-vault")
 	testutil.FailErr(t, "symlink escape", os.Symlink(protectedVault, escapeLink))
@@ -74,14 +83,16 @@ func TestOutsideRecordingPolicyLocationIndependentParity(t *testing.T) {
 		}
 	}
 
-	// Protected catalogs, narrow package stores, caches, state, control plane,
-	// and symlink escapes stay excluded everywhere.
+	// Protected catalogs, OS cache package stores, residual toolchain state,
+	// caches, state, control plane, and symlink escapes stay excluded everywhere.
 	for _, denied := range []string{
 		protectedVault,
 		filepath.Join(protectedVault, "token.dat"),
-		filepath.Join(xdgData, "pnpm", "store"),
-		filepath.Join(xdgData, "pnpm", "store", "v3", "pkg"),
-		filepath.Join(xdgData, "NuGet", "http-cache", "pkg"),
+		filepath.Join(xdgCache, "pnpm", "store"),
+		filepath.Join(xdgCache, "pnpm", "store", "v3", "pkg"),
+		filepath.Join(xdgCache, "NuGet", "http-cache", "pkg"),
+		residualTelemetry,
+		filepath.Join(residualTelemetry, "local", "counter"),
 		filepath.Join(home, ".cache", "foo"),
 		filepath.Join(home, ".local", "state", "foo"),
 		filepath.Join(home, ".ssh", "id_rsa"),
@@ -95,13 +106,14 @@ func TestOutsideRecordingPolicyLocationIndependentParity(t *testing.T) {
 		}
 	}
 
-	// Broad parent (~) omits caches, state, narrow stores, and protected roots,
-	// NOT a blanket data-home category.
+	// Broad parent (~) omits caches, state, residual toolchain state, and
+	// protected roots, NOT a blanket data-home category.
 	omits := policy.OmissionsFor(home)
 	for _, wantOmit := range []string{
 		filepath.Join(home, ".local", "state"),
 		filepath.Join(home, ".cache"),
-		filepath.Join(xdgData, "pnpm", "store"),
+		xdgCache,
+		residualTelemetry,
 		protectedVault,
 		configDir,
 	} {
