@@ -471,7 +471,7 @@ func (c *Catalog) Drain(ctx context.Context) error {
 	for _, rec := range c.records {
 		if rec.building {
 			rec.cancel()
-			pending = append(pending, rec.done)
+			pending = append(pending, rec.attempt.done)
 		}
 	}
 

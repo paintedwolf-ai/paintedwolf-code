@@ -24,7 +24,7 @@ type claimResult struct {
 	snapshot Snapshot
 	building bool
 	build    bool
-	done     <-chan struct{}
+	attempt  *buildAttempt
 	context  context.Context
 }
 
@@ -51,10 +51,16 @@ func (c *Catalog) snapshotRoot(ctx context.Context, projectID string, root Root,
 			go c.runRootBuild(claim.context, projectID, root, key, 0) //nolint:contextcheck // claim derives and registers this cancelable context from ctx.
 		}
 		if claim.building || claim.build {
+			if !claim.build && c.onJoinWait != nil {
+				c.onJoinWait()
+			}
 			select {
 			case <-ctx.Done():
 				return c.snapshotAfterCancel(key, root, ctx.Err())
-			case <-claim.done:
+			case <-claim.attempt.done:
+			}
+			if claim.attempt.unresolved {
+				continue
 			}
 		}
 		published := c.published(key)
@@ -207,14 +213,14 @@ func (c *Catalog) claim(ctx context.Context, key, projectID string, roots []Root
 	rec.lastUsed = now
 	if rec.building || (!rec.stale && rec.snapshot.State == StateReady) ||
 		(policy == rebuildExceptMoving && rec.snapshot.Moving) {
-		return claimResult{snapshot: rec.snapshot, building: rec.building, done: rec.done}
+		return claimResult{snapshot: rec.snapshot, building: rec.building, attempt: rec.attempt}
 	}
 	rec.building = true
-	rec.done = make(chan struct{})
+	rec.attempt = &buildAttempt{done: make(chan struct{})}
 	buildCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	rec.cancel = cancel
 	c.evictLocked(key)
-	return claimResult{snapshot: rec.snapshot, building: true, build: true, done: rec.done, context: buildCtx}
+	return claimResult{snapshot: rec.snapshot, building: true, build: true, attempt: rec.attempt, context: buildCtx}
 }
 
 func (c *Catalog) publish(key string, snapshot Snapshot, buildErr error) Snapshot {
@@ -263,7 +269,7 @@ func (c *Catalog) publish(key string, snapshot Snapshot, buildErr error) Snapsho
 		rec.mustAdvanceRevision = false
 		rec.validatedAt = c.now()
 	}
-	rec.settle()
+	rec.settle(buildErr != nil && unresolvedBuild(buildErr))
 	c.evictLocked(key)
 	return rec.snapshot
 }

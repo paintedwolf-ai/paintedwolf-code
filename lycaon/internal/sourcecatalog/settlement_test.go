@@ -5,18 +5,28 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+func newSettlementTestCatalog() *Catalog {
+	catalog := New()
+	catalog.Trees.broker = backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
+		backgroundwork.ResourceMetadata: {Total: 2, PerLane: 1},
+	})
+	return catalog
+}
+
 func TestObserveServesMovingGenerationWhileReconciling(t *testing.T) {
 	t.Parallel()
 	rootPath := t.TempDir()
-	catalog := New()
+	catalog := newSettlementTestCatalog()
 	var builds atomic.Int32
 	refreshStarted := make(chan struct{})
 	releaseRefresh := make(chan struct{})
@@ -73,10 +83,13 @@ func TestObserveServesMovingGenerationWhileReconciling(t *testing.T) {
 func TestObserveJoinsKnownInvalidationOnce(t *testing.T) {
 	t.Parallel()
 	rootPath := t.TempDir()
-	catalog := New()
+	catalog := newSettlementTestCatalog()
 	var builds atomic.Int32
 	buildStarted := make(chan struct{})
 	releaseBuild := make(chan struct{})
+	var releaseOnce sync.Once
+	closeRelease := func() { releaseOnce.Do(func() { close(releaseBuild) }) }
+	t.Cleanup(closeRelease)
 	catalog.build = func(ctx context.Context, roots []Root, _ walkPolicy) (Snapshot, error) {
 		if builds.Add(1) == 2 {
 			repochange.Notify(ctx, repochange.Event{
@@ -111,15 +124,93 @@ func TestObserveJoinsKnownInvalidationOnce(t *testing.T) {
 
 	select {
 	case <-buildStarted:
+	case res := <-obsCh:
+		t.Fatalf("Observe returned before build 2 started: snap={state:%s moving:%t epochs:%d builds:%d} err=%v",
+			res.snap.State, res.snap.Moving, len(res.snap.Epochs), builds.Load(), res.err)
 	case <-t.Context().Done():
 		t.Fatal("build 2 did not start")
 	}
-	close(releaseBuild)
+	closeRelease()
 
 	res := <-obsCh
 	testutil.FailErr(t, "observe invalidated generation", res.err)
 	if !res.snap.Moving || len(res.snap.Epochs) != 0 || builds.Load() != 2 {
 		t.Fatalf("snapshot = {moving:%t epochs:%d builds:%d}", res.snap.Moving, len(res.snap.Epochs), builds.Load())
+	}
+}
+
+func TestObserveRetriesSupersededInvalidatedBuild(t *testing.T) {
+	t.Parallel()
+	rootPath := t.TempDir()
+	catalog := newSettlementTestCatalog()
+	var builds atomic.Int32
+	attemptStarted := make(chan struct{})
+	releaseAttempt := make(chan struct{})
+	var releaseOnce sync.Once
+	closeRelease := func() { releaseOnce.Do(func() { close(releaseAttempt) }) }
+	t.Cleanup(closeRelease)
+	observeJoined := make(chan struct{})
+	var joinOnce sync.Once
+	catalog.onJoinWait = func() {
+		joinOnce.Do(func() { close(observeJoined) })
+	}
+	catalog.build = func(ctx context.Context, roots []Root, _ walkPolicy) (Snapshot, error) {
+		switch builds.Add(1) {
+		case 1:
+			return Snapshot{State: StateReady, Roots: append([]Root(nil), roots...), Entries: []Entry{{Path: "v1.go"}}}, nil
+		case 2:
+			close(attemptStarted)
+			select {
+			case <-releaseAttempt:
+			case <-ctx.Done():
+				return Snapshot{}, ctx.Err()
+			}
+			return Snapshot{}, backgroundwork.ErrSuperseded
+		default:
+			return Snapshot{State: StateReady, Roots: append([]Root(nil), roots...), Entries: []Entry{{Path: "v2.go"}}}, nil
+		}
+	}
+
+	roots := []Root{{ID: "root", Path: rootPath}}
+	first, err := catalog.Snapshot(t.Context(), "project", roots)
+	testutil.FailErr(t, "build initial generation", err)
+	if len(first.Entries) != 1 || first.Entries[0].Path != "v1.go" {
+		t.Fatalf("initial entries = %v, want [v1.go]", first.Entries)
+	}
+	catalog.InvalidateRoot(rootPath)
+
+	type obsResult struct {
+		snap Snapshot
+		err  error
+	}
+	obsCh := make(chan obsResult, 1)
+	go func() {
+		snap, err := catalog.Observe(t.Context(), "project", roots)
+		obsCh <- obsResult{snap, err}
+	}()
+
+	select {
+	case <-attemptStarted:
+	case res := <-obsCh:
+		t.Fatalf("Observe returned before invalidated build started: snap={state:%s entries:%v builds:%d} err=%v",
+			res.snap.State, res.snap.Entries, builds.Load(), res.err)
+	case <-t.Context().Done():
+		t.Fatal("invalidated build did not start")
+	}
+	select {
+	case <-observeJoined:
+	case res := <-obsCh:
+		t.Fatalf("Observe returned before joining invalidated build: snap={state:%s entries:%v builds:%d} err=%v",
+			res.snap.State, res.snap.Entries, builds.Load(), res.err)
+	case <-t.Context().Done():
+		t.Fatal("Observe did not join invalidated build")
+	}
+	closeRelease()
+
+	res := <-obsCh
+	testutil.FailErr(t, "observe after superseded invalidated build", res.err)
+	if builds.Load() != 3 || len(res.snap.Entries) != 1 || res.snap.Entries[0].Path != "v2.go" {
+		t.Fatalf("observe after superseded build = {builds:%d entries:%v}, want builds=3 entries=[v2.go]", builds.Load(), res.snap.Entries)
 	}
 }
 
@@ -131,7 +222,7 @@ func TestSettlementBoundsReuseWithoutCompleteWatcherCoverage(t *testing.T) {
 	}
 
 	now := time.Date(2026, time.August, 22, 12, 0, 0, 0, time.UTC)
-	catalog := New()
+	catalog := newSettlementTestCatalog()
 	catalog.now = func() time.Time { return now }
 	root := Root{ID: "root", Path: rootPath}
 	first, err := catalog.Snapshot(context.Background(), "project", []Root{root})
@@ -169,7 +260,7 @@ func TestSettlementKeepsRevisionWhenTreeIsUnchanged(t *testing.T) {
 	}
 
 	now := time.Date(2026, time.August, 22, 12, 0, 0, 0, time.UTC)
-	catalog := New()
+	catalog := newSettlementTestCatalog()
 	catalog.now = func() time.Time { return now }
 	root := Root{ID: "root", Path: rootPath}
 	first, err := catalog.Snapshot(context.Background(), "project", []Root{root})
@@ -185,7 +276,7 @@ func TestSettlementKeepsRevisionWhenTreeIsUnchanged(t *testing.T) {
 
 func TestObserveWithinReturnsAnExpiredWaitWithoutAGeneration(t *testing.T) {
 	t.Parallel()
-	catalog := New()
+	catalog := newSettlementTestCatalog()
 	buildStarted := make(chan struct{})
 	releaseBuild := make(chan struct{})
 	var builds atomic.Int32
@@ -224,7 +315,7 @@ func TestObserveWithinReturnsAnExpiredWaitWithoutAGeneration(t *testing.T) {
 func TestObserveWithinServesTheCompleteGenerationWhileItIsStale(t *testing.T) {
 	t.Parallel()
 	rootPath := t.TempDir()
-	catalog := New()
+	catalog := newSettlementTestCatalog()
 	var builds atomic.Int32
 	rebuildStarted := make(chan struct{})
 	releaseRebuild := make(chan struct{})
