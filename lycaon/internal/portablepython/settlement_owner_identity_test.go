@@ -275,177 +275,178 @@ func TestPreEffectFailuresAndChangedDstOnPartialMove(t *testing.T) {
 			t.Fatalf("unexpected retry result: %+v", res)
 		}
 	})
+}
 
-	t.Run("partial_move_changed_missing_unchanged_and_completed_idempotence", func(t *testing.T) {
-		runPartialMove := func(t *testing.T, execID string, tamperDst func(workDir string)) (*portablepython.ToolResponse, *portablepython.ToolResponse, string, string) {
-			t.Helper()
-			receiptDir := t.TempDir()
-			workDir := t.TempDir()
-			testutil.FailErr(t, "seed src.txt", os.WriteFile(filepath.Join(workDir, "src.txt"), []byte("before"), 0o600))
-			roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
+func runPartialMoveFixture(t *testing.T, execID string, tamperDst func(workDir string)) (*portablepython.ToolResponse, *portablepython.ToolResponse, string) {
+	t.Helper()
+	receiptDir := t.TempDir()
+	workDir := t.TempDir()
+	testutil.FailErr(t, "seed src.txt", os.WriteFile(filepath.Join(workDir, "src.txt"), []byte("before"), 0o600))
+	roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
 
-			door1 := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
-			door1.BeforeRemoveSource = func() {
-				if tamperDst != nil {
-					tamperDst(workDir)
-				}
-			}
-			door1.BeforeRemoveSourceErr = func() error {
-				return errors.New("interrupted before source removal")
-			}
-
-			svc1 := newDurablePortablePythonService(t, receiptDir)
-			req := portablepython.ToolRequest{
-				ExecutionID:  execID,
-				CallID:       execID,
-				SessionID:    "sess-mv-dst",
-				Actor:        "coordinator",
-				View:         "primary",
-				Surface:      "agent",
-				Roots:        roots,
-				MutationDoor: door1,
-				Settlement:   portablepython.SettlementOptions{ProjectID: "proj-mv-dst"},
-				RawArgs: map[string]any{"code": `
-import os
-open("/workspace/src.txt", "w").write("agent-move")
-os.rename("/workspace/src.txt", "/workspace/dst.txt")
-`},
-			}
-			resp1, err := svc1.ExecuteTool(t.Context(), req)
-			testutil.FailErr(t, "initial partial move", err)
-			if resp1.Databases == nil || !resp1.Databases.OverlayPending {
-				t.Fatalf("expected overlay_pending, got %+v", resp1.Databases)
-			}
-
-			// Fresh Service recovery.
-			req.MutationDoor = native.NewPythonMutationDoor(tools.ToolContext{}, roots)
-			svc2 := newDurablePortablePythonService(t, receiptDir)
-			resp2, err := svc2.ExecuteTool(t.Context(), req)
-			testutil.FailErr(t, "fresh-service recovery", err)
-
-			// Second fresh Service replay to verify restart idempotence.
-			req.MutationDoor = native.NewPythonMutationDoor(tools.ToolContext{}, roots)
-			svc3 := newDurablePortablePythonService(t, receiptDir)
-			resp3, err := svc3.ExecuteTool(t.Context(), req)
-			testutil.FailErr(t, "second fresh-service replay", err)
-			return resp2, resp3, workDir, receiptDir
+	door1 := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
+	door1.BeforeRemoveSource = func() {
+		if tamperDst != nil {
+			tamperDst(workDir)
 		}
+	}
+	door1.BeforeRemoveSourceErr = func() error {
+		return errors.New("interrupted before source removal")
+	}
 
-		t.Run("changed_destination_preserves_source_and_reports_partial", func(t *testing.T) {
-			resp2, resp3, workDir, _ := runPartialMove(t, "partial-move-changed-dst", func(w string) {
-				_ = os.WriteFile(filepath.Join(w, "dst.txt"), []byte("external-dst-edit"), 0o600)
-			})
-			for label, resp := range map[string]*portablepython.ToolResponse{"recovery": resp2, "restart_replay": resp3} {
-				if resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement {
-					t.Fatalf("%s: expected partial settlement, got clean=%t db=%+v", label, resp.CleanCompletion, resp.Databases)
-				}
-				if resp.Databases.Reason != "file_conflict" || !resp.Databases.RestoreAvailable {
-					t.Fatalf("%s: expected file_conflict with RestoreAvailable, got %+v", label, resp.Databases)
-				}
-				if resp.Settlement == nil || len(resp.Settlement.Published) != 1 || len(resp.Settlement.Conflicts) != 1 {
-					t.Fatalf("%s: expected original committed receipt + typed conflict, got %+v", label, resp.Settlement)
-				}
-			}
-			gotSrc, err := os.ReadFile(filepath.Join(workDir, "src.txt"))
-			testutil.FailErr(t, "read preserved src.txt", err)
-			if string(gotSrc) != "before" {
-				t.Fatalf("src.txt altered: got %q, want before", string(gotSrc))
-			}
-			gotDst, err := os.ReadFile(filepath.Join(workDir, "dst.txt"))
-			testutil.FailErr(t, "read preserved dst.txt", err)
-			if string(gotDst) != "external-dst-edit" {
-				t.Fatalf("dst.txt overwritten: got %q, want external-dst-edit", string(gotDst))
-			}
-		})
-
-		t.Run("missing_destination_preserves_source_and_reports_partial", func(t *testing.T) {
-			resp2, resp3, workDir, _ := runPartialMove(t, "partial-move-missing-dst", func(w string) {
-				_ = os.Remove(filepath.Join(w, "dst.txt"))
-			})
-			for label, resp := range map[string]*portablepython.ToolResponse{"recovery": resp2, "restart_replay": resp3} {
-				if resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement {
-					t.Fatalf("%s: expected partial settlement, got clean=%t db=%+v", label, resp.CleanCompletion, resp.Databases)
-				}
-				if !resp.Databases.RestoreAvailable || resp.Settlement == nil || len(resp.Settlement.Published) != 1 || len(resp.Settlement.Conflicts) != 1 {
-					t.Fatalf("%s: expected RestoreAvailable + original receipt + conflict, got db=%+v settlement=%+v", label, resp.Databases, resp.Settlement)
-				}
-				if resp.Settlement.Conflicts[0].ActualRevision != "absent" {
-					t.Fatalf("%s: expected absent actual revision, got %+v", label, resp.Settlement.Conflicts[0])
-				}
-			}
-			gotSrc, err := os.ReadFile(filepath.Join(workDir, "src.txt"))
-			testutil.FailErr(t, "read preserved src.txt", err)
-			if string(gotSrc) != "before" {
-				t.Fatalf("src.txt altered: got %q, want before", string(gotSrc))
-			}
-			if _, err := os.Stat(filepath.Join(workDir, "dst.txt")); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("expected dst.txt to remain absent, got %v", err)
-			}
-		})
-
-		t.Run("unchanged_destination_completes_move_on_restart", func(t *testing.T) {
-			resp2, resp3, workDir, _ := runPartialMove(t, "partial-move-unchanged-dst", nil)
-			for label, resp := range map[string]*portablepython.ToolResponse{"recovery": resp2, "restart_replay": resp3} {
-				if !resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePublished {
-					t.Fatalf("%s: expected published move, got clean=%t db=%+v", label, resp.CleanCompletion, resp.Databases)
-				}
-			}
-			gotDst, err := os.ReadFile(filepath.Join(workDir, "dst.txt"))
-			testutil.FailErr(t, "read dst.txt", err)
-			if string(gotDst) != "agent-move" {
-				t.Fatalf("dst.txt = %q, want agent-move", string(gotDst))
-			}
-			if _, err := os.Stat(filepath.Join(workDir, "src.txt")); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("expected src.txt removed, got %v", err)
-			}
-		})
-
-		t.Run("completed_move_idempotent_after_subsequent_external_edit", func(t *testing.T) {
-			receiptDir := t.TempDir()
-			workDir := t.TempDir()
-			testutil.FailErr(t, "seed src.txt", os.WriteFile(filepath.Join(workDir, "src.txt"), []byte("before"), 0o600))
-			roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
-			execID := "completed-move-idempotent"
-
-			svc1 := newDurablePortablePythonService(t, receiptDir)
-			req := portablepython.ToolRequest{
-				ExecutionID:  execID,
-				CallID:       execID,
-				SessionID:    "sess-mv-idem",
-				Actor:        "coordinator",
-				View:         "primary",
-				Surface:      "agent",
-				Roots:        roots,
-				MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
-				Settlement:   portablepython.SettlementOptions{ProjectID: "proj-mv-idem"},
-				RawArgs: map[string]any{"code": `
+	svc1 := newDurablePortablePythonService(t, receiptDir)
+	req := portablepython.ToolRequest{
+		ExecutionID:  execID,
+		CallID:       execID,
+		SessionID:    "sess-mv-dst",
+		Actor:        "coordinator",
+		View:         "primary",
+		Surface:      "agent",
+		Roots:        roots,
+		MutationDoor: door1,
+		Settlement:   portablepython.SettlementOptions{ProjectID: "proj-mv-dst"},
+		RawArgs: map[string]any{"code": `
 import os
 open("/workspace/src.txt", "w").write("agent-move")
 os.rename("/workspace/src.txt", "/workspace/dst.txt")
 `},
-			}
-			resp1, err := svc1.ExecuteTool(t.Context(), req)
-			testutil.FailErr(t, "initial move", err)
-			if !resp1.CleanCompletion || resp1.Databases == nil || resp1.Databases.Outcome != portablepython.DatabasePublished {
-				t.Fatalf("expected published move, got clean=%t db=%+v", resp1.CleanCompletion, resp1.Databases)
-			}
-			// Subsequent external edit to dst.txt after move completed.
-			testutil.FailErr(t, "external edit dst.txt", os.WriteFile(filepath.Join(workDir, "dst.txt"), []byte("later-external-edit"), 0o600))
+	}
+	resp1, err := svc1.ExecuteTool(t.Context(), req)
+	testutil.FailErr(t, "initial partial move", err)
+	if resp1.Databases == nil || !resp1.Databases.OverlayPending {
+		t.Fatalf("expected overlay_pending, got %+v", resp1.Databases)
+	}
 
-			// Fresh Service replay must stay idempotent and preserve later external edit.
-			req.MutationDoor = native.NewPythonMutationDoor(tools.ToolContext{}, roots)
-			svc2 := newDurablePortablePythonService(t, receiptDir)
-			resp2, err := svc2.ExecuteTool(t.Context(), req)
-			testutil.FailErr(t, "replay completed move", err)
-			if !resp2.CleanCompletion || resp2.Databases == nil || resp2.Databases.Outcome != portablepython.DatabasePublished {
-				t.Fatalf("expected idempotent published replay, got clean=%t db=%+v", resp2.CleanCompletion, resp2.Databases)
-			}
-			gotDst, err := os.ReadFile(filepath.Join(workDir, "dst.txt"))
-			testutil.FailErr(t, "read dst.txt", err)
-			if string(gotDst) != "later-external-edit" {
-				t.Fatalf("completed move replay overwrote later edit: got %q", string(gotDst))
-			}
+	req.MutationDoor = native.NewPythonMutationDoor(tools.ToolContext{}, roots)
+	svc2 := newDurablePortablePythonService(t, receiptDir)
+	resp2, err := svc2.ExecuteTool(t.Context(), req)
+	testutil.FailErr(t, "fresh-service recovery", err)
+
+	req.MutationDoor = native.NewPythonMutationDoor(tools.ToolContext{}, roots)
+	svc3 := newDurablePortablePythonService(t, receiptDir)
+	resp3, err := svc3.ExecuteTool(t.Context(), req)
+	testutil.FailErr(t, "second fresh-service replay", err)
+	return resp2, resp3, workDir
+}
+
+// TestPartialMoveDestinationVerificationAndIdempotence verifies that a pending
+// source removal checks the committed destination before deleting src.txt
+// (preserving src.txt and external state on changed or missing destination),
+// completes cleanly on an unchanged destination, and keeps completed moves
+// idempotent across subsequent external edits.
+func TestPartialMoveDestinationVerificationAndIdempotence(t *testing.T) {
+	t.Run("changed_destination_preserves_source_and_reports_partial", func(t *testing.T) {
+		resp2, resp3, workDir := runPartialMoveFixture(t, "partial-move-changed-dst", func(w string) {
+			_ = os.WriteFile(filepath.Join(w, "dst.txt"), []byte("external-dst-edit"), 0o600)
 		})
+		for label, resp := range map[string]*portablepython.ToolResponse{"recovery": resp2, "restart_replay": resp3} {
+			if resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement {
+				t.Fatalf("%s: expected partial settlement, got clean=%t db=%+v", label, resp.CleanCompletion, resp.Databases)
+			}
+			if resp.Databases.Reason != "file_conflict" || !resp.Databases.RestoreAvailable {
+				t.Fatalf("%s: expected file_conflict with RestoreAvailable, got %+v", label, resp.Databases)
+			}
+			if resp.Settlement == nil || len(resp.Settlement.Published) != 1 || len(resp.Settlement.Conflicts) != 1 {
+				t.Fatalf("%s: expected original committed receipt + typed conflict, got %+v", label, resp.Settlement)
+			}
+		}
+		gotSrc, err := os.ReadFile(filepath.Join(workDir, "src.txt"))
+		testutil.FailErr(t, "read preserved src.txt", err)
+		if string(gotSrc) != "before" {
+			t.Fatalf("src.txt altered: got %q, want before", string(gotSrc))
+		}
+		gotDst, err := os.ReadFile(filepath.Join(workDir, "dst.txt"))
+		testutil.FailErr(t, "read preserved dst.txt", err)
+		if string(gotDst) != "external-dst-edit" {
+			t.Fatalf("dst.txt overwritten: got %q, want external-dst-edit", string(gotDst))
+		}
+	})
+
+	t.Run("missing_destination_preserves_source_and_reports_partial", func(t *testing.T) {
+		resp2, resp3, workDir := runPartialMoveFixture(t, "partial-move-missing-dst", func(w string) {
+			_ = os.Remove(filepath.Join(w, "dst.txt"))
+		})
+		for label, resp := range map[string]*portablepython.ToolResponse{"recovery": resp2, "restart_replay": resp3} {
+			if resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePartialSettlement {
+				t.Fatalf("%s: expected partial settlement, got clean=%t db=%+v", label, resp.CleanCompletion, resp.Databases)
+			}
+			if !resp.Databases.RestoreAvailable || resp.Settlement == nil || len(resp.Settlement.Published) != 1 || len(resp.Settlement.Conflicts) != 1 {
+				t.Fatalf("%s: expected RestoreAvailable + original receipt + conflict, got db=%+v settlement=%+v", label, resp.Databases, resp.Settlement)
+			}
+			if resp.Settlement.Conflicts[0].ActualRevision != "absent" {
+				t.Fatalf("%s: expected absent actual revision, got %+v", label, resp.Settlement.Conflicts[0])
+			}
+		}
+		gotSrc, err := os.ReadFile(filepath.Join(workDir, "src.txt"))
+		testutil.FailErr(t, "read preserved src.txt", err)
+		if string(gotSrc) != "before" {
+			t.Fatalf("src.txt altered: got %q, want before", string(gotSrc))
+		}
+		if _, err := os.Stat(filepath.Join(workDir, "dst.txt")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected dst.txt to remain absent, got %v", err)
+		}
+	})
+
+	t.Run("unchanged_destination_completes_move_on_restart", func(t *testing.T) {
+		resp2, resp3, workDir := runPartialMoveFixture(t, "partial-move-unchanged-dst", nil)
+		for label, resp := range map[string]*portablepython.ToolResponse{"recovery": resp2, "restart_replay": resp3} {
+			if !resp.CleanCompletion || resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabasePublished {
+				t.Fatalf("%s: expected published move, got clean=%t db=%+v", label, resp.CleanCompletion, resp.Databases)
+			}
+		}
+		gotDst, err := os.ReadFile(filepath.Join(workDir, "dst.txt"))
+		testutil.FailErr(t, "read dst.txt", err)
+		if string(gotDst) != "agent-move" {
+			t.Fatalf("dst.txt = %q, want agent-move", string(gotDst))
+		}
+		if _, err := os.Stat(filepath.Join(workDir, "src.txt")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected src.txt removed, got %v", err)
+		}
+	})
+
+	t.Run("completed_move_idempotent_after_subsequent_external_edit", func(t *testing.T) {
+		receiptDir := t.TempDir()
+		workDir := t.TempDir()
+		testutil.FailErr(t, "seed src.txt", os.WriteFile(filepath.Join(workDir, "src.txt"), []byte("before"), 0o600))
+		roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
+		execID := "completed-move-idempotent"
+
+		svc1 := newDurablePortablePythonService(t, receiptDir)
+		req := portablepython.ToolRequest{
+			ExecutionID:  execID,
+			CallID:       execID,
+			SessionID:    "sess-mv-idem",
+			Actor:        "coordinator",
+			View:         "primary",
+			Surface:      "agent",
+			Roots:        roots,
+			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
+			Settlement:   portablepython.SettlementOptions{ProjectID: "proj-mv-idem"},
+			RawArgs: map[string]any{"code": `
+import os
+open("/workspace/src.txt", "w").write("agent-move")
+os.rename("/workspace/src.txt", "/workspace/dst.txt")
+`},
+		}
+		resp1, err := svc1.ExecuteTool(t.Context(), req)
+		testutil.FailErr(t, "initial move", err)
+		if !resp1.CleanCompletion || resp1.Databases == nil || resp1.Databases.Outcome != portablepython.DatabasePublished {
+			t.Fatalf("expected published move, got clean=%t db=%+v", resp1.CleanCompletion, resp1.Databases)
+		}
+		testutil.FailErr(t, "external edit dst.txt", os.WriteFile(filepath.Join(workDir, "dst.txt"), []byte("later-external-edit"), 0o600))
+
+		req.MutationDoor = native.NewPythonMutationDoor(tools.ToolContext{}, roots)
+		svc2 := newDurablePortablePythonService(t, receiptDir)
+		resp2, err := svc2.ExecuteTool(t.Context(), req)
+		testutil.FailErr(t, "replay completed move", err)
+		if !resp2.CleanCompletion || resp2.Databases == nil || resp2.Databases.Outcome != portablepython.DatabasePublished {
+			t.Fatalf("expected idempotent published replay, got clean=%t db=%+v", resp2.CleanCompletion, resp2.Databases)
+		}
+		gotDst, err := os.ReadFile(filepath.Join(workDir, "dst.txt"))
+		testutil.FailErr(t, "read dst.txt", err)
+		if string(gotDst) != "later-external-edit" {
+			t.Fatalf("completed move replay overwrote later edit: got %q", string(gotDst))
+		}
 	})
 }
 
@@ -582,84 +583,88 @@ func TestEditorDispatchBindingAndClosedEditorReceipts(t *testing.T) {
 			t.Fatalf("disk file mutated on pending replay: got %q", string(gotDisk))
 		}
 	})
+}
 
-	t.Run("closed_editor_committed_and_rejected_receipts_recover_fresh", func(t *testing.T) {
-		workDir := t.TempDir()
-		receiptDir := t.TempDir()
-		testutil.FailErr(t, "seed disk", os.WriteFile(filepath.Join(workDir, "a.txt"), []byte("disk-original"), 0o600))
-		roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
-		door1 := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
-		ledger1, err := portablepython.NewSettlementReceiptStore(receiptDir)
-		testutil.FailErr(t, "new ledger1", err)
+// TestClosedEditorCommittedAndRejectedReceipts verifies that committed and
+// rejected editor receipts recover cleanly across fresh stores when the editor
+// is no longer open, retaining exactly one original edit without touching disk.
+func TestClosedEditorCommittedAndRejectedReceipts(t *testing.T) {
+	target := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "default", RelPath: "a.txt"}
+	workDir := t.TempDir()
+	receiptDir := t.TempDir()
+	testutil.FailErr(t, "seed disk", os.WriteFile(filepath.Join(workDir, "a.txt"), []byte("disk-original"), 0o600))
+	roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: workDir}}
+	door1 := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
+	ledger1, err := portablepython.NewSettlementReceiptStore(receiptDir)
+	testutil.FailErr(t, "new ledger1", err)
 
-		// 1. Committed editor write.
-		editor1 := &intervalSwitchingEditorBridge{
-			open:  true,
-			draft: pythondocuments.EditorDraft{DocumentID: "doc-A", Revision: "1", Bytes: []byte("v1")},
-			onPublish: func(_ string, baseRev pythondocuments.DocumentRevision, _ []byte) (pythondocuments.DocumentRevision, bool, error) {
-				return pythondocuments.DocumentRevision{RootID: "default", DocumentID: baseRev.DocumentID, DocumentRevision: "2"}, true, nil
-			},
-		}
-		store1 := pythondocuments.NewHostDocumentStore(roots, editor1, door1)
-		store1.SetOperationLedger(ledger1)
-		commitReq := pythondocuments.PublishWriteRequest{
-			OperationID:  pythondocuments.OperationIdentity("exec-closed-commit", "write", target, nil),
-			Target:       target,
-			BaseRevision: pythondocuments.DocumentRevision{RootID: "default", DocumentID: "doc-A", DocumentRevision: "1"},
-			Bytes:        []byte("v2"),
-		}
-		res1, err := store1.PublishWrite(t.Context(), commitReq)
-		testutil.FailErr(t, "initial editor commit", err)
-		if res1.CommittedRevision.DocumentRevision != "2" || editor1.publishHits != 1 {
-			t.Fatalf("unexpected initial commit: res=%+v hits=%d", res1, editor1.publishHits)
-		}
+	// 1. Committed editor write.
+	editor1 := &intervalSwitchingEditorBridge{
+		open:  true,
+		draft: pythondocuments.EditorDraft{DocumentID: "doc-A", Revision: "1", Bytes: []byte("v1")},
+		onPublish: func(_ string, baseRev pythondocuments.DocumentRevision, _ []byte) (pythondocuments.DocumentRevision, bool, error) {
+			return pythondocuments.DocumentRevision{RootID: "default", DocumentID: baseRev.DocumentID, DocumentRevision: "2"}, true, nil
+		},
+	}
+	store1 := pythondocuments.NewHostDocumentStore(roots, editor1, door1)
+	store1.SetOperationLedger(ledger1)
+	commitReq := pythondocuments.PublishWriteRequest{
+		OperationID:  pythondocuments.OperationIdentity("exec-closed-commit", "write", target, nil),
+		Target:       target,
+		BaseRevision: pythondocuments.DocumentRevision{RootID: "default", DocumentID: "doc-A", DocumentRevision: "1"},
+		Bytes:        []byte("v2"),
+	}
+	res1, err := store1.PublishWrite(t.Context(), commitReq)
+	testutil.FailErr(t, "initial editor commit", err)
+	if res1.CommittedRevision.DocumentRevision != "2" || editor1.publishHits != 1 {
+		t.Fatalf("unexpected initial commit: res=%+v hits=%d", res1, editor1.publishHits)
+	}
 
-		// 2. Rejected editor write.
-		rejectEditor := &intervalSwitchingEditorBridge{
-			open:  true,
-			draft: pythondocuments.EditorDraft{DocumentID: "doc-A", Revision: "2", Bytes: []byte("v2")},
-			onPublish: func(_ string, baseRev pythondocuments.DocumentRevision, _ []byte) (pythondocuments.DocumentRevision, bool, error) {
-				return pythondocuments.DocumentRevision{}, true, &pythondocuments.RevisionConflictError{
-					Conflict: pythonruntime.RevisionConflict{Target: target, ExpectedRevision: baseRev.Identity(), ActualRevision: "3"},
-				}
-			},
-		}
-		storeReject := pythondocuments.NewHostDocumentStore(roots, rejectEditor, door1)
-		storeReject.SetOperationLedger(ledger1)
-		rejectReq := pythondocuments.PublishWriteRequest{
-			OperationID:  pythondocuments.OperationIdentity("exec-closed-reject", "write", target, nil),
-			Target:       target,
-			BaseRevision: pythondocuments.DocumentRevision{RootID: "default", DocumentID: "doc-A", DocumentRevision: "1"},
-			Bytes:        []byte("stale"),
-		}
-		_, rejErr := storeReject.PublishWrite(t.Context(), rejectReq)
-		var c1 *pythondocuments.RevisionConflictError
-		if !errors.As(rejErr, &c1) {
-			t.Fatalf("expected initial RevisionConflictError, got %v", rejErr)
-		}
+	// 2. Rejected editor write.
+	rejectEditor := &intervalSwitchingEditorBridge{
+		open:  true,
+		draft: pythondocuments.EditorDraft{DocumentID: "doc-A", Revision: "2", Bytes: []byte("v2")},
+		onPublish: func(_ string, baseRev pythondocuments.DocumentRevision, _ []byte) (pythondocuments.DocumentRevision, bool, error) {
+			return pythondocuments.DocumentRevision{}, true, &pythondocuments.RevisionConflictError{
+				Conflict: pythonruntime.RevisionConflict{Target: target, ExpectedRevision: baseRev.Identity(), ActualRevision: "3"},
+			}
+		},
+	}
+	storeReject := pythondocuments.NewHostDocumentStore(roots, rejectEditor, door1)
+	storeReject.SetOperationLedger(ledger1)
+	rejectReq := pythondocuments.PublishWriteRequest{
+		OperationID:  pythondocuments.OperationIdentity("exec-closed-reject", "write", target, nil),
+		Target:       target,
+		BaseRevision: pythondocuments.DocumentRevision{RootID: "default", DocumentID: "doc-A", DocumentRevision: "1"},
+		Bytes:        []byte("stale"),
+	}
+	_, rejErr := storeReject.PublishWrite(t.Context(), rejectReq)
+	var c1 *pythondocuments.RevisionConflictError
+	if !errors.As(rejErr, &c1) {
+		t.Fatalf("expected initial RevisionConflictError, got %v", rejErr)
+	}
 
-		// 3. Editor is now closed (nil / open=false). Fresh HostDocumentStore + reopened ledger
-		// must replay both committed and rejected receipts without touching disk or re-applying.
-		ledger2, err := portablepython.NewSettlementReceiptStore(receiptDir)
-		testutil.FailErr(t, "reopen ledger2", err)
-		closedEditor := &intervalSwitchingEditorBridge{open: false}
-		store2 := pythondocuments.NewHostDocumentStore(roots, closedEditor, native.NewPythonMutationDoor(tools.ToolContext{}, roots))
-		store2.SetOperationLedger(ledger2)
+	// 3. Editor is now closed. Fresh HostDocumentStore + reopened ledger must
+	// replay both committed and rejected receipts without touching disk.
+	ledger2, err := portablepython.NewSettlementReceiptStore(receiptDir)
+	testutil.FailErr(t, "reopen ledger2", err)
+	closedEditor := &intervalSwitchingEditorBridge{open: false}
+	store2 := pythondocuments.NewHostDocumentStore(roots, closedEditor, native.NewPythonMutationDoor(tools.ToolContext{}, roots))
+	store2.SetOperationLedger(ledger2)
 
-		resReplay, err := store2.PublishWrite(t.Context(), commitReq)
-		testutil.FailErr(t, "closed-editor committed replay", err)
-		if resReplay.CommittedRevision.DocumentRevision != "2" || closedEditor.publishHits != 0 {
-			t.Fatalf("unexpected closed-editor committed replay: res=%+v hits=%d", resReplay, closedEditor.publishHits)
-		}
-		_, rejReplayErr := store2.PublishWrite(t.Context(), rejectReq)
-		var c2 *pythondocuments.RevisionConflictError
-		if !errors.As(rejReplayErr, &c2) {
-			t.Fatalf("expected closed-editor RevisionConflictError replay, got %v", rejReplayErr)
-		}
-		gotDisk, rErr := os.ReadFile(filepath.Join(workDir, "a.txt"))
-		testutil.FailErr(t, "read disk", rErr)
-		if string(gotDisk) != "disk-original" {
-			t.Fatalf("closed-editor replay mutated disk: got %q", string(gotDisk))
-		}
-	})
+	resReplay, err := store2.PublishWrite(t.Context(), commitReq)
+	testutil.FailErr(t, "closed-editor committed replay", err)
+	if resReplay.CommittedRevision.DocumentRevision != "2" || closedEditor.publishHits != 0 {
+		t.Fatalf("unexpected closed-editor committed replay: res=%+v hits=%d", resReplay, closedEditor.publishHits)
+	}
+	_, rejReplayErr := store2.PublishWrite(t.Context(), rejectReq)
+	var c2 *pythondocuments.RevisionConflictError
+	if !errors.As(rejReplayErr, &c2) {
+		t.Fatalf("expected closed-editor RevisionConflictError replay, got %v", rejReplayErr)
+	}
+	gotDisk, rErr := os.ReadFile(filepath.Join(workDir, "a.txt"))
+	testutil.FailErr(t, "read disk", rErr)
+	if string(gotDisk) != "disk-original" {
+		t.Fatalf("closed-editor replay mutated disk: got %q", string(gotDisk))
+	}
 }
