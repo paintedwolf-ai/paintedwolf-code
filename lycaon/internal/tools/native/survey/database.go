@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -36,6 +37,8 @@ type DatabaseView struct {
 	blockedAtPin  bool
 	epoch         repochange.Epoch
 	watched       bool
+	settled       bool
+	settleWatch   func(context.Context, string, time.Duration) repochange.SettleStatus
 	history       *historyView
 	index         []graph.File
 	indexErr      error
@@ -110,8 +113,11 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 	}
 	v.ensureScope()
 	if v.files == nil {
+		v.watched = v.settleCatalog(ctx)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		v.epoch = repochange.CurrentEpoch(v.Root.Path)
-		v.watched = repochange.Coverage(v.Root.Path).Complete
 		drafts, blocked, err := v.drafts(ctx)
 		if err != nil {
 			return nil, graph.ErrRevoked
@@ -284,6 +290,8 @@ func (v *DatabaseView) Close() {
 	v.module.close()
 	v.files = nil
 	v.loaded = false
+	v.watched = false
+	v.settled = false
 	v.narrow = nil
 	v.draftsAtPin = nil
 	v.index = nil
