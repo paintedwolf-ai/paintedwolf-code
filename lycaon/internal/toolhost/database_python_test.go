@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"go/build"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -197,8 +198,14 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
 // dependency. Caller names and call order come from the Go source itself.
 func verifyPythonStandardLibrary(t *testing.T, f *programtest.Fixture, run func(map[string]any) portablepython.ToolResponse) {
 	t.Helper()
+	goroot := build.Default.GOROOT
+	if goroot == "" {
+		out, err := exec.CommandContext(t.Context(), "go", "env", "GOROOT").Output()
+		testutil.FailErr(t, "resolve GOROOT", err)
+		goroot = strings.TrimSpace(string(out))
+	}
 	stage := func(rel string) {
-		path := filepath.Join(build.Default.GOROOT, "src", filepath.FromSlash(rel))
+		path := filepath.Join(goroot, "src", filepath.FromSlash(rel))
 		src, err := os.ReadFile(path)
 		testutil.FailErr(t, "read Go source", err)
 		t.Logf("%s %s SHA256=%x", runtime.Version(), rel, sha256.Sum256(src))
